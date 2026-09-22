@@ -67,8 +67,16 @@ fn expected_usage(argv0: &str) -> String {
 }
 
 fn run_dot(args: &[&str]) -> (String, String, Option<i32>) {
+    // `Stdio::null()` for stdin: runs that reach the not-yet-implemented input
+    // path must not hang on the runner's stdin, and null is exactly the empty
+    // stream the oracle sees from `dot < /dev/null`.
+    run_dot_with_stdin(args, Stdio::null())
+}
+
+fn run_dot_with_stdin(args: &[&str], stdin: Stdio) -> (String, String, Option<i32>) {
     let out = Command::new(env!("CARGO_BIN_EXE_dot"))
         .args(args)
+        .stdin(stdin)
         .output()
         .unwrap();
     (
@@ -322,6 +330,13 @@ fn version_prefix_and_long_forms() {
 
 #[test]
 fn version_after_dash_dash_is_a_file() {
+    // Brief extension: `--` terminates option parsing (upstream has no `--`
+    // and reports `option -- unrecognized`). Files are not opened until the
+    // input task lands, so this is quietly 0 today. That task's real target
+    // is C's open-failure path (input.c:529, probed on the oracle): a missing
+    // file prints `Error: dot: can't open <file>: No such file or directory`
+    // and exits 2 — `graphviz_errors++` per unopenable file, `gvFreeContext`
+    // returns that count, `main` exits `MAX(rc, …)` = 2.
     let (out, err, code) = run_dot(&["--", "-V"]);
     assert_eq!(err, "");
     assert_eq!(out, "");
@@ -370,22 +385,21 @@ fn unknown_option_prints_error_and_usage_to_stderr_and_exits_one() {
 }
 
 #[test]
-fn no_input_files_reads_stdin_and_empty_stdin_mirrors_c() {
+fn empty_stdin_is_drained_silently_like_c() {
     // Upstream reads stdin when no input file is named (gvNextInputGraph,
     // input.c:522-527: `input_filenames[0] == NULL` → `fp = stdin`). An empty
-    // stream fails the parse at the very first token, reported by the cgraph
-    // error path (aagerror, lib/cgraph/scan.l:151) as
-    // `Error: <stdin>: syntax error in line 1`; `cmd/dot/dot.c:main` then
-    // exits with `gvFreeContext` = `graphviz_errors + agerrors()` = 1.
+    // stream is *not* an error there: the oracle prints nothing and exits 0
+    // for `dot < /dev/null` (also with -Tcanon/-Tsvg, and for a lone `\n`,
+    // spaces-only, or comment-only input). `Error: <stdin>: syntax error in
+    // line 1` + exit 1 needs a real parse error, i.e. the parser tasks; until
+    // they land this placeholder only has to drain stdin and stay quiet.
     let out = Command::new(env!("CARGO_BIN_EXE_dot"))
         .stdin(Stdio::null())
         .output()
         .unwrap();
-    assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
-        "Error: <stdin>: syntax error in line 1\n"
-    );
-    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(out.status.code(), Some(0));
+    assert!(out.stdout.is_empty());
+    assert!(out.stderr.is_empty());
 }
 
 #[test]
@@ -431,4 +445,140 @@ fn verbose_plus_version_prints_banner_twice_like_upstream() {
         "dot - graphviz version 16.1.0\ndot - graphviz version 16.1.0\n"
     );
     assert_eq!(code, Some(0));
+}
+
+// ------------------------------------ review round: oracle-verified deltas
+
+#[test]
+fn verbose_swallows_the_rest_of_its_argument_like_c() {
+    // `config_extra_args` (lib/common/args.c:92-95) consumes every argument
+    // whose second character is `v`, digits or not, so nothing bundled after
+    // the `v` ever reaches the flag loop: `dot -verbose`, `dot -vfoo` and even
+    // `dot -vZ` are all verbose with rc 0 (probed), not
+    // `option -Z unrecognized`.
+    for arg in ["-verbose", "-vfoo", "-vZ", "-v2x"] {
+        let (out, err, code) = run_dot(&[arg]);
+        assert_eq!(err, "dot - graphviz version 16.1.0\n", "{arg}");
+        assert!(out.is_empty(), "{arg}");
+        assert_eq!(code, Some(0), "{arg}");
+    }
+    let o = parsed(&["-vZ"]);
+    assert!(o.verbose, "-vZ sets verbose");
+    assert!(o.files.is_empty(), "-vZ is not an input file");
+}
+
+#[test]
+fn quiet_flag_warns_on_nonpositive_level_like_c() {
+    // input.c:384-397: an attached level is read with atoi; <= 0 draws a
+    // plain `fprintf` warning — no `Error: ` prefix, no usage, no exit — and
+    // parsing continues (all probed: rc 0, empty stdout).
+    for (arg, level) in [("-q0", "0"), ("-qfoo", "foo"), ("-q-3", "-3")] {
+        let (out, err, code) = run_dot(&[arg]);
+        assert_eq!(
+            err,
+            format!("Invalid parameter \"{level}\" for -q flag - ignored\n"),
+            "{arg}"
+        );
+        assert!(out.is_empty(), "{arg}");
+        assert_eq!(code, Some(0), "{arg}");
+    }
+    for arg in ["-q", "-q1", "-q2x"] {
+        let (_, err, code) = run_dot(&[arg]);
+        assert!(err.is_empty(), "{arg}: {err}");
+        assert_eq!(code, Some(0), "{arg}");
+    }
+}
+
+#[test]
+fn quiet_warning_ordering_matches_c() {
+    // The banner comes from argument initialization (input.c:239-243) and the
+    // warning from the ordered flag loop, so `-v -q0` is banner first;
+    // `-q0 -V` warns before the `-V` banner, while `-V -q0` exits at `-V` and
+    // never warns (all three probed).
+    let (_, err, code) = run_dot(&["-v", "-q0"]);
+    assert_eq!(
+        err,
+        "dot - graphviz version 16.1.0\nInvalid parameter \"0\" for -q flag - ignored\n"
+    );
+    assert_eq!(code, Some(0));
+
+    let (_, err, code) = run_dot(&["-q0", "-V"]);
+    assert_eq!(
+        err,
+        "Invalid parameter \"0\" for -q flag - ignored\ndot - graphviz version 16.1.0\n"
+    );
+    assert_eq!(code, Some(0));
+
+    let (_, err, code) = run_dot(&["-V", "-q0"]);
+    assert_eq!(err, "dot - graphviz version 16.1.0\n");
+    assert_eq!(code, Some(0));
+}
+
+#[test]
+fn quiet_warning_precedes_a_later_error_like_c() {
+    // Probed: `dot -q0 -Z` warns, then reports `-Z` with usage, rc 1.
+    let exe = env!("CARGO_BIN_EXE_dot");
+    let out = Command::new(exe)
+        .args(["-q0", "-Z"])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(
+        stderr,
+        format!(
+            "Invalid parameter \"0\" for -q flag - ignored\n\
+             Error: dot: option -Z unrecognized\n\n{}",
+            expected_usage(exe)
+        ),
+        "{stderr}"
+    );
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn no_layout_follows_c_atoi_on_overflow() {
+    // `Nop = atoi(arg + 2)` (lib/common/args.c:51) is glibc's
+    // `(int)strtol`: saturation at LONG_MAX/LONG_MIN, then truncation to the
+    // low 32 bits. Probed: `-n2147483647` is accepted, `-n2147483648`
+    // (`(int)…` = INT_MIN) and `-n4294967296` (`(int)…` = 0) are rejected.
+    let err = parse_args(&argv(&["-n4294967296"])).unwrap_err();
+    assert!(
+        err.starts_with("Error: Invalid parameter \"4294967296\" for -n flag\n"),
+        "{err}"
+    );
+    assert!(err.contains("Usage: dot "), "{err}");
+
+    assert_eq!(
+        parsed(&["-n2147483647"]).no_layout,
+        u8::MAX,
+        "accepted; the brief fixes `no_layout: u8`, so the level saturates"
+    );
+    assert_eq!(
+        parsed(&["-n2x"]).no_layout,
+        2,
+        "atoi stops at the first non-digit"
+    );
+    assert_eq!(
+        parsed(&["-n 2"]).no_layout,
+        2,
+        "atoi skips leading whitespace (probed: `dot -n\\ 2` rc 0)"
+    );
+}
+
+#[test]
+fn no_layout_overflow_matches_c_end_to_end() {
+    let (out, err, code) = run_dot(&["-n4294967296"]);
+    assert!(
+        err.starts_with("Error: Invalid parameter \"4294967296\" for -n flag\n"),
+        "{err}"
+    );
+    assert!(err.contains("Usage: "), "{err}");
+    assert_eq!(code, Some(1));
+    assert!(out.is_empty());
+
+    let (_, err, code) = run_dot(&["-n2147483647"]);
+    assert_eq!(code, Some(0), "{err}");
+    assert!(err.is_empty(), "{err}");
 }

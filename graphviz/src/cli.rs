@@ -14,8 +14,10 @@
 //!   16.1.0` (upstream appends the build date);
 //! - `--` terminates option parsing (upstream has no `--` and reports
 //!   `option -- unrecognized`);
-//! - getopt-style bundling of single-character flags (`-vy`) is accepted;
-//!   upstream's config pre-pass swallows everything after `-v`;
+//! - getopt-style bundling of single-character flags (`-yx`) is accepted;
+//!   upstream's main loop reads only `argv[i][1]` and drops the rest of the
+//!   argument (`-v` consumes its whole argument here too, mirroring the
+//!   config pre-pass that removes it from argv);
 //! - `-G`/`-N`/`-E`/`-A` declarations without `=value` record an empty value;
 //!   upstream `global_def` defaults the value to `"true"`;
 //! - the brief fixes the `Options` fields, so flags whose upstream effect has
@@ -170,6 +172,38 @@ fn split_def(dcl: &str) -> (String, String) {
     }
 }
 
+/// glibc `atoi`, i.e. `(int)strtol(s, NULL, 10)`: leading whitespace and an
+/// optional sign are skipped, base-10 digits are consumed up to the first
+/// other character, overflow saturates at `LONG_MAX`/`LONG_MIN`, and the
+/// result is truncated to the low 32 bits of `long`. Upstream feeds every
+/// `-n`/`-q`/`-v` value through it (args.c:51, input.c:386, args.c:94), so
+/// the truncation is observable: the oracle rejects `-n2147483648`
+/// (`(int)…` = `INT_MIN`) and `-n4294967296` (`(int)…` = 0) but accepts
+/// `-n2147483647`.
+fn atoi(s: &str) -> i32 {
+    let body = s.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let negative = body.starts_with('-');
+    let digits = body
+        .strip_prefix('-')
+        .or_else(|| body.strip_prefix('+'))
+        .unwrap_or(body);
+    let mut acc = 0i64;
+    for b in digits.bytes() {
+        let d = match b {
+            b'0'..=b'9' => i64::from(b - b'0'),
+            _ => break,
+        };
+        // Accumulate sign-aware so a negative overflow saturates at `i64::MIN`
+        // exactly like `strtol`, not at `-i64::MAX`.
+        acc = if negative {
+            acc.saturating_mul(10).saturating_sub(d)
+        } else {
+            acc.saturating_mul(10).saturating_add(d)
+        };
+    }
+    acc as i32
+}
+
 /// Upstream `getFlagOpt` (`$GV_C/lib/common/input.c:181-196`): the value is
 /// whatever follows the flag character inside the same argument, else — only
 /// if the next argument exists and neither is empty nor starts with `-` —
@@ -196,14 +230,17 @@ enum Termination {
 }
 
 /// Applies one `-`-introduced argument; `body` is everything after the `-`.
-/// Flag characters are walked getopt-style, so bundles like `-vy` work; a
-/// value-taking flag consumes the rest of the argument.
+/// Flag characters are walked getopt-style, so bundles like `-yx` work; a
+/// value-taking flag consumes the rest of the argument. Non-fatal upstream
+/// diagnostics (the `-q` warning) are appended to `warnings` in argument
+/// order; `run` emits them after the `-v` banner, like C.
 fn apply_flags(
     body: &str,
     args: &[String],
     i: &mut usize,
     opts: &mut Options,
     argv0: &str,
+    warnings: &mut Vec<String>,
 ) -> Result<(), String> {
     if body.is_empty() {
         // Bare `-`: upstream reads `argv[i][1] == '\0'` and feeds it to `%c`
@@ -266,27 +303,24 @@ fn apply_flags(
                 return Ok(());
             }
             'n' => {
-                // lib/common/args.c:49-59: `-n` alone is level 1, `-n<digits>`
-                // takes the leading number, and anything that parses to <= 0
-                // is rejected.
+                // lib/common/args.c:49-59: `-n` alone is level 1 and
+                // `-n<val>` is read with `atoi` (prefix, whitespace, sign and
+                // int truncation included); anything <= 0 is rejected.
                 let level = if rest.is_empty() {
                     1
                 } else {
-                    let digits =
-                        rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-                    match rest[..digits].parse::<u32>() {
-                        Ok(0) | Err(_) => {
-                            return Err(usage_error(
-                                argv0,
-                                &format!("Error: Invalid parameter \"{rest}\" for -n flag\n"),
-                            ));
-                        }
-                        Ok(v) => v,
+                    let v = atoi(rest);
+                    if v <= 0 {
+                        return Err(usage_error(
+                            argv0,
+                            &format!("Error: Invalid parameter \"{rest}\" for -n flag\n"),
+                        ));
                     }
+                    v
                 };
                 // The brief fixes `no_layout` to `u8` (upstream keeps an
                 // `int`); larger levels saturate.
-                opts.no_layout = level.min(u8::MAX as u32) as u8;
+                opts.no_layout = u8::try_from(level).unwrap_or(u8::MAX);
                 return Ok(());
             }
             's' => {
@@ -303,19 +337,27 @@ fn apply_flags(
             }
             'v' => {
                 opts.verbose = true;
-                // Upstream allows a level (`-v2`, lib/common/args.c:92-95);
-                // `Options.verbose` is a `bool`, so the level is folded in
-                // and skipped to keep bundling going.
-                let digits =
-                    rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-                pos += digits;
+                // The config pre-pass (lib/common/args.c:92-95) removes the
+                // whole `-v…` argument from argv, digits or not, so nothing
+                // bundled after the `v` ever reaches the flag loop: the
+                // oracle takes `-verbose`, `-vfoo` and even `-vZ` as verbose
+                // with rc 0. `Options.verbose` is a `bool`, so an attached
+                // level (`-v2`) folds into it.
+                return Ok(());
             }
             'q' => {
-                // Message suppression (`agseterr`) lands with the error
-                // reporting task; skip an attached level like `-v`.
-                let digits =
-                    rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-                pos += digits;
+                // input.c:384-397: an attached level is read with `atoi`; a
+                // value <= 0 draws a plain `fprintf` warning — no `Error: `
+                // prefix, no usage, no exit — and parsing continues. The
+                // level itself (`agseterr`) lands with the error-reporting
+                // task. Like every upstream main-loop case this owns the
+                // whole argument, so the tail is not re-parsed as flags.
+                if !rest.is_empty() && atoi(rest) <= 0 {
+                    warnings.push(format!(
+                        "Invalid parameter \"{rest}\" for -q flag - ignored\n"
+                    ));
+                }
+                return Ok(());
             }
             'L' => {
                 // fdp tuning flags are consumed wholesale by upstream's
@@ -348,8 +390,13 @@ fn verbose_pre_pass(args: &[String]) -> bool {
 }
 
 /// Walks argv (without `argv[0]`) exactly once, in order, like upstream's
-/// single scan in `dotneato_args_initialize`.
-fn scan_args(argv: &[String]) -> Result<(Options, Option<Termination>), String> {
+/// single scan in `dotneato_args_initialize`. Warnings raised along the way
+/// (`-q`) are appended to `warnings` in argument order — including on the
+/// error path, since C prints them before the failure that ends the loop.
+fn scan_args(
+    argv: &[String],
+    warnings: &mut Vec<String>,
+) -> Result<(Options, Option<Termination>), String> {
     let mut opts = Options::default();
     let argv0 = argv.first().map(String::as_str).unwrap_or(CMD_NAME);
     let args: &[String] = if argv.is_empty() { &[] } else { &argv[1..] };
@@ -383,7 +430,7 @@ fn scan_args(argv: &[String]) -> Result<(Options, Option<Termination>), String> 
         }
 
         if let Some(body) = arg.strip_prefix('-') {
-            apply_flags(body, args, &mut i, &mut opts, argv0)?;
+            apply_flags(body, args, &mut i, &mut opts, argv0, warnings)?;
         } else {
             opts.files.push(arg.to_string());
         }
@@ -399,29 +446,34 @@ fn scan_args(argv: &[String]) -> Result<(Options, Option<Termination>), String> 
 /// has no field for them, so `parse_args` folds them into a plain `Ok` and
 /// `run` performs their side effects (version banner, usage on stdout).
 pub fn parse_args(argv: &[String]) -> Result<Options, String> {
-    scan_args(argv).map(|(opts, _)| opts)
+    scan_args(argv, &mut Vec::new()).map(|(opts, _)| opts)
 }
 
 /// Runs the `dot` CLI over `argv` (including `argv[0]`) and returns the exit code.
 pub fn run(argv: Vec<String>) -> i32 {
     let argv0 = argv.first().map(String::as_str);
-    let (opts, termination) = match scan_args(&argv) {
+    let mut warnings = Vec::new();
+    let scanned = scan_args(&argv, &mut warnings);
+
+    // Upstream prints the `-v` banner during argument initialization
+    // (input.c:239-243), i.e. before anything the flag loop reports; the
+    // loop's own output (`-q` warnings, then the `-V` banner or an error)
+    // follows in argument order.
+    if verbose_pre_pass(&argv) {
+        eprintln!("{}", version_banner());
+    }
+    for warning in &warnings {
+        eprint!("{warning}");
+    }
+
+    let (opts, termination) = match scanned {
         Ok(ok) => ok,
         Err(err) => {
-            // Upstream prints the `-v` banner during argument initialization
-            // (input.c:239-243), i.e. before a later bad argument is
-            // reported.
-            if verbose_pre_pass(&argv) {
-                eprintln!("{}", version_banner());
-            }
             eprint!("{err}");
             return EXIT_USAGE;
         }
     };
 
-    if verbose_pre_pass(&argv) {
-        eprintln!("{}", version_banner());
-    }
     match termination {
         Some(Termination::Version) => {
             eprintln!("{}", version_banner());
@@ -437,20 +489,14 @@ pub fn run(argv: Vec<String>) -> i32 {
 
     // No input file: upstream reads stdin (input.c:522-527,
     // `input_filenames[0] == NULL` → `fp = stdin`). Parsing/rendering land
-    // with the cgraph and render tasks; the one input state observable end to
-    // end today is the empty stream, which fails upstream's parse at the very
-    // first token. C reports it through the cgraph error path (`aagerror`,
-    // lib/cgraph/scan.l:151) as `Error: <stdin>: syntax error in line 1` and
-    // `cmd/dot/dot.c:main` exits with `gvFreeContext` =
-    // `graphviz_errors + agerrors()` = `AGERR` = 1.
+    // with the cgraph and render tasks, and until they are wired in there is
+    // nothing to report: the oracle prints nothing and exits 0 for an empty
+    // stream (`dot < /dev/null`, a lone `\n`, spaces or a comment), and a
+    // real parse error (`Error: <stdin>: syntax error in line 1`, exit 1,
+    // via the cgraph error path) belongs to the parser task.
     if opts.files.is_empty() {
-        let mut buf = Vec::new();
-        if std::io::stdin().read_to_end(&mut buf).is_ok() && buf.is_empty() {
-            eprintln!("Error: <stdin>: syntax error in line 1");
-            return 1;
-        }
-        // Non-empty input needs the parser (later M0 tasks); draining stdin to
-        // EOF so the writer is never left blocked is all this task can do.
+        // Drain stdin to EOF so a writer is never left blocked on us.
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
     }
     0
 }
