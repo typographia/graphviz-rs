@@ -20,29 +20,40 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Path of the reference `dot` (built by `cross-validate/build-ref.sh`), next
-/// to the crate's manifest directory's parent.
-fn oracle() -> Option<PathBuf> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cross-validate/ref-root/bin/dot");
-    if path.exists() {
-        Some(path)
-    } else {
-        eprintln!("skipping oracle check: {} not found", path.display());
-        None
+/// Resolves a path under `cross-validate/`, which lives in the repository
+/// root. In a `.superpowers/wt/<task>` worktree the checkout root is three
+/// levels up from the crate, and the worktree's own `cross-validate` may not
+/// carry the generated reference assets — the main checkout's do.
+fn under_cross_validate(rel: &[&str]) -> Option<PathBuf> {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for root in [manifest.join(".."), manifest.join("../../../..")] {
+        let mut p = root.join("cross-validate");
+        for part in rel {
+            p.push(part);
+        }
+        if p.exists() {
+            return Some(p);
+        }
     }
+    None
+}
+
+/// Path of the reference `dot` (built by `cross-validate/build-ref.sh`).
+fn oracle() -> Option<PathBuf> {
+    let path = under_cross_validate(&["ref-root", "bin", "dot"]);
+    if path.is_none() {
+        eprintln!("skipping oracle check: cross-validate/ref-root/bin/dot not found");
+    }
+    path
 }
 
 fn corpus_files() -> Option<Vec<PathBuf>> {
-    let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cross-validate/corpus.list");
+    let list = under_cross_validate(&["corpus.list"])?;
     let body = std::fs::read_to_string(list).ok()?;
     Some(
         body.lines()
             .filter(|l| !l.trim().is_empty())
-            .map(|rel| {
-                Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../cross-validate")
-                    .join(rel)
-            })
+            .filter_map(|rel| under_cross_validate(&[rel]))
             .collect(),
     )
 }
@@ -87,6 +98,15 @@ fn run_ref(dot: &Path, args: &[&str], stdin: &[u8]) -> std::process::Output {
         .as_mut()
         .expect("stdin piped")
         .write_all(stdin)
+        .or_else(|e| {
+            // mirror run_dot: a reference run that exits before reading stdin
+            // (e.g. `-V`) must not flake on the broken pipe
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        })
         .expect("write stdin");
     child.wait_with_output().expect("wait for reference dot")
 }
@@ -180,6 +200,54 @@ fn unknown_format_is_rejected_like_c() {
          dot_json eps fig gv imap imap_np ismap json json0 pic plain plain-ext pov ps \
          ps2 svg svg_inline svgz tk vt vt-24bit vt-4up vt-6up vt-8up vt-8up2 xdot \
          xdot1.2 xdot1.4 xdot_json\n"
+    );
+}
+
+#[test]
+fn unknown_format_stops_at_its_argument_position() {
+    // input.c:321-341: the check lives in the flag loop and `graphviz_exit(1)`s
+    // immediately, so it wins over anything later on the command line (probed):
+    // `-Tbogus -V` prints no version banner and exits 1, `-Tbogus -?` prints no
+    // usage, `-Tbogus -q0` never warns — while `-q0 -Tbogus` warns first.
+    let expected = "Format: \"bogus\" not recognized. Use one of: canon cmap cmapx cmapx_np dot dot_json eps fig gv imap imap_np ismap json json0 pic plain plain-ext pov ps ps2 svg svg_inline svgz tk vt vt-24bit vt-4up vt-6up vt-8up vt-8up2 xdot xdot1.2 xdot1.4 xdot_json\n";
+    let out = run_dot(&["-Tbogus", "-V"], b"");
+    assert_eq!(code(&out), 1);
+    assert_eq!(out.stdout, b"");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        expected,
+        "-V not reached"
+    );
+
+    let out = run_dot(&["-Tbogus", "-?"], b"");
+    assert_eq!(code(&out), 1);
+    assert_eq!(out.stdout, b"", "-? not reached");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), expected);
+
+    let out = run_dot(&["-Tbogus", "-q0"], b"");
+    assert_eq!(code(&out), 1);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        expected,
+        "-q0 not reached"
+    );
+
+    let out = run_dot(&["-q0", "-Tbogus"], b"");
+    assert_eq!(code(&out), 1);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!("Invalid parameter \"0\" for -q flag - ignored\n{expected}"),
+        "the earlier -q warning still precedes the error"
+    );
+
+    // the -v banner comes from argument initialization, before the flag loop:
+    // banner, then the error (probed; C's banner carries a build date, so only
+    // our own line is pinned here)
+    let out = run_dot(&["-v", "-Tbogus"], b"");
+    assert_eq!(code(&out), 1);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!("dot - graphviz version 16.1.0\n{expected}")
     );
 }
 
@@ -551,34 +619,83 @@ fn empty_command_line_values_print_only_when_the_file_prints_them() {
 
 // ------------------------------------------------------------ output file
 
+/// The canon of `digraph{name}` — one small graph per input file.
+fn one_node_canon(name: &str) -> Vec<u8> {
+    format!("digraph {{\n\tnode [label=\"\\N\"];\n\t{name};\n}}\n").into_bytes()
+}
+
 #[test]
-fn outfile_receives_the_output_bytes() {
-    // Probed: `dot -Tcanon a.gv b.gv -o out` writes every graph's canon to the
-    // file, opened once, and prints nothing to stdout.
-    let one = std::env::temp_dir().join("graphviz-rs-e2e-out-a.gv");
-    let two = std::env::temp_dir().join("graphviz-rs-e2e-out-b.gv");
+fn outfile_takes_the_first_graph_then_stdout_takes_over() {
+    // gvdevice_close (gvdevice.c:318-330) closes `-o`'s file *and* clears
+    // `job->output_filename` when the first job finalizes, so the next
+    // graph's `gvdevice_initialize` falls back to stdout (gvdevice.c:142):
+    // probed with 2 and 3 inputs, `-o` before and after the file list —
+    // the file gets graph 1 only, stdout gets graphs 2.., rc 0.
+    let inputs: Vec<_> = ["a", "c", "e"]
+        .iter()
+        .map(|n| {
+            let p = std::env::temp_dir().join(format!("graphviz-rs-e2e-out-{n}.gv"));
+            std::fs::write(&p, format!("digraph{{{n}}}\n")).unwrap();
+            p
+        })
+        .collect();
     let out_path = std::env::temp_dir().join("graphviz-rs-e2e-out.canon");
-    std::fs::write(&one, b"digraph{a->b}\n").unwrap();
-    std::fs::write(&two, b"digraph{c->d}\n").unwrap();
+    let _ = std::fs::remove_file(&out_path);
     let out = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .arg(&inputs[0])
+        .arg(&inputs[1])
+        .arg(&inputs[2])
         .args(["-Tcanon", "-o"])
         .arg(&out_path)
-        .arg(&one)
-        .arg(&two)
         .stdin(Stdio::null())
         .output()
         .unwrap();
     let body = std::fs::read(&out_path);
-    for p in [&one, &two, &out_path] {
+    for p in inputs.iter() {
         let _ = std::fs::remove_file(p);
     }
+    let _ = std::fs::remove_file(&out_path);
     assert_eq!(code(&out), 0);
-    assert_eq!(out.stdout, b"", "-o diverts stdout");
     assert_eq!(
         body.expect("outfile is readable"),
-        b"digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n\
-          digraph {\n\tnode [label=\"\\N\"];\n\tc -> d;\n}\n"
-            .to_vec()
+        one_node_canon("a"),
+        "graph 1 goes to -o"
+    );
+    assert_eq!(
+        out.stdout,
+        [one_node_canon("c"), one_node_canon("e")].concat(),
+        "graphs 2.. fall back to stdout"
+    );
+}
+
+#[test]
+fn outfile_takes_the_first_graph_that_renders() {
+    // The filename is only cleared by a job that ran: a graph that failed to
+    // parse consumes no job, so the next good graph is what lands in `-o`
+    // (probed: error file then good file → file has the good graph, rc 1).
+    let bad = std::env::temp_dir().join("graphviz-rs-e2e-out-bad.gv");
+    let good = std::env::temp_dir().join("graphviz-rs-e2e-out-good.gv");
+    let out_path = std::env::temp_dir().join("graphviz-rs-e2e-out2.canon");
+    std::fs::write(&bad, b"digraph{\n").unwrap();
+    std::fs::write(&good, b"digraph{a->b}\n").unwrap();
+    let _ = std::fs::remove_file(&out_path);
+    let out = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tcanon", "-o"])
+        .arg(&out_path)
+        .arg(&bad)
+        .arg(&good)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let body = std::fs::read(&out_path);
+    for p in [&bad, &good, &out_path] {
+        let _ = std::fs::remove_file(p);
+    }
+    assert_eq!(code(&out), 1);
+    assert_eq!(out.stdout, b"", "no graph reaches stdout");
+    assert_eq!(
+        body.expect("outfile is readable"),
+        b"digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n".to_vec()
     );
 }
 
@@ -662,6 +779,10 @@ fn one_graph_per_input_documented_m0_deviation() {
 /// (font metrics, UTF-8 widths, port resolution — Tasks 12/13/14), so the
 /// port's stderr is required to be an in-order subset of the reference's, not
 /// byte-equal. stdout and the exit code are compared exactly.
+///
+/// Limitation: this walks `lines()`, so it cannot see a missing or extra
+/// trailing newline (nor a warning printed without one, like nomacros'). Those
+/// are covered by the byte-exact pinned tests instead.
 fn stderr_is_in_order_subset(ours: &str, theirs: &str) -> bool {
     let mut expected = theirs.lines();
     for line in ours.lines() {

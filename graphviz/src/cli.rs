@@ -244,10 +244,16 @@ fn take_value(rest: &str, args: &[String], i: &mut usize) -> Option<String> {
 /// What the ordered scan terminated early with. Upstream checks `-V…` /
 /// `--version` and `-?…` / `--help` inline in the same loop that parses every
 /// other flag (input.c:264-274), so an earlier flag error wins over a later
-/// `-V`, and vice versa.
+/// `-V`, and vice versa; it likewise rejects an unknown `-T` value right in
+/// its own case (input.c:321-341, `graphviz_exit(1)`), so all three fire at
+/// the argument's position: `-Tbogus -V` never reaches the banner, `-Tbogus
+/// -?` never reaches the usage, `-Tbogus -q0` never warns — while an earlier
+/// `-q0` still warns first (all probed).
 enum Termination {
     Version,
     Help,
+    /// The unrecognized `-T` value.
+    Format(String),
 }
 
 /// Applies one `-`-introduced argument; `body` is everything after the `-`.
@@ -262,7 +268,7 @@ fn apply_flags(
     opts: &mut Options,
     argv0: &str,
     warnings: &mut Vec<String>,
-) -> Result<(), String> {
+) -> Result<Option<Termination>, String> {
     if body.is_empty() {
         // Bare `-`: upstream reads `argv[i][1] == '\0'` and feeds it to `%c`
         // in the unrecognized-option message; we render no option character.
@@ -297,31 +303,38 @@ fn apply_flags(
                     opts.node_attrs.push((name.clone(), val.clone()));
                     opts.edge_attrs.push((name, val));
                 }
-                return Ok(());
+                return Ok(None);
             }
             'T' => {
                 let val =
                     take_value(rest, args, i).ok_or_else(|| missing_argument_error(argv0, 'T'))?;
+                // input.c:321-341: `gvjobs_output_langname` fails for an
+                // unknown device, the message goes out with no `Error: `
+                // prefix, and `GvExitOnUsage` exits 1 — right here, before any
+                // later argument (`-V`, `-?`, `-q0`) is looked at.
+                if !is_known_device(&val) {
+                    return Ok(Some(Termination::Format(val)));
+                }
                 opts.format = val;
-                return Ok(());
+                return Ok(None);
             }
             'K' => {
                 let val =
                     take_value(rest, args, i).ok_or_else(|| missing_argument_error(argv0, 'K'))?;
                 opts.engine = Some(val);
-                return Ok(());
+                return Ok(None);
             }
             'o' => {
                 let val =
                     take_value(rest, args, i).ok_or_else(|| missing_argument_error(argv0, 'o'))?;
                 opts.outfile = Some(val);
-                return Ok(());
+                return Ok(None);
             }
             'l' => {
                 // Consumed for argument-position fidelity; external libraries
                 // (`use_library`) land with the plugin tasks.
                 take_value(rest, args, i).ok_or_else(|| missing_argument_error(argv0, 'l'))?;
-                return Ok(());
+                return Ok(None);
             }
             'n' => {
                 // lib/common/args.c:49-59: `-n` alone is level 1 and
@@ -342,7 +355,7 @@ fn apply_flags(
                 // The brief fixes `no_layout` to `u8` (upstream keeps an
                 // `int`); larger levels saturate.
                 opts.no_layout = u8::try_from(level).unwrap_or(u8::MAX);
-                return Ok(());
+                return Ok(None);
             }
             's' => {
                 // Attached value only (input.c:398-411); `-s` alone means
@@ -354,7 +367,7 @@ fn apply_flags(
                         &format!("Invalid parameter \"{rest}\" for -s flag\n"),
                     ));
                 }
-                return Ok(());
+                return Ok(None);
             }
             'v' => {
                 // The config pre-pass (lib/common/args.c:92-95) removes the
@@ -364,7 +377,7 @@ fn apply_flags(
                 // the oracle takes `-verbose`, `-vfoo` and even `-vZ` as
                 // verbose with rc 0, while `-v0`/`-v0x` are level 0.
                 opts.verbose = verbose_of_v_body(rest);
-                return Ok(());
+                return Ok(None);
             }
             'q' => {
                 // input.c:384-397: an attached level is read with `atoi`; a
@@ -378,13 +391,13 @@ fn apply_flags(
                         "Invalid parameter \"{rest}\" for -q flag - ignored\n"
                     ));
                 }
-                return Ok(());
+                return Ok(None);
             }
             'L' => {
                 // fdp tuning flags are consumed wholesale by upstream's
                 // pre-pass (lib/common/args.c:197-220); the values land with
                 // the fdp layout task.
-                return Ok(());
+                return Ok(None);
             }
             'y' | 'x' | 'O' | 'c' | 'P' => {
                 // Recognized upstream, no `Options` field yet: `-y` inverts
@@ -395,7 +408,7 @@ fn apply_flags(
             _ => return Err(unrecognized_option_error(argv0, Some(c))),
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 /// `config_extra_args`' `-v` case (`lib/common/args.c:92-95`):
@@ -472,7 +485,10 @@ fn scan_args(
         }
 
         if let Some(body) = arg.strip_prefix('-') {
-            apply_flags(body, args, &mut i, &mut opts, argv0, warnings)?;
+            if let Some(termination) = apply_flags(body, args, &mut i, &mut opts, argv0, warnings)?
+            {
+                return Ok((opts, Some(termination)));
+            }
         } else {
             opts.files.push(arg.to_string());
         }
@@ -517,7 +533,12 @@ const M0_FORMATS: [&str; 3] = ["canon", "dot", "gv"];
 /// has no plugin configuration, so the reference build's list stands in for
 /// the plugin lookup.
 fn is_known_device(format: &str) -> bool {
-    REFERENCE_DEVICES.split(' ').any(|d| d == format)
+    // `filter` drops the empty first segment the pinned leading space produces,
+    // so an empty `-T` value cannot match
+    REFERENCE_DEVICES
+        .split(' ')
+        .filter(|d| !d.is_empty())
+        .any(|d| d == format)
 }
 
 /// One input to read: a named file, or the stdin stream (`input_filenames[0]
@@ -631,28 +652,63 @@ fn apply_global_defs(g: &mut Graph, opts: &Options) {
     }
 }
 
-/// Renders one parsed graph the way C's job does: into `-o`'s file (opened on
-/// first use, reused afterwards — gvdevice.c:129 `if (!job->output_file)`) or
-/// stdout. A file that cannot be opened reports per job (gvdevice.c:135) and
-/// leaves the graph unwritten.
-fn render(g: &Graph, opts: &Options, mode: Mode, out_file: &mut Option<std::fs::File>) -> bool {
-    let mut stdout = std::io::stdout().lock();
-    let sink: &mut dyn Write = match (&opts.outfile, out_file) {
-        (Some(name), slot) => {
-            if slot.is_none()
-                && let Err(e) = std::fs::File::create(name).map(|f| *slot = Some(f))
-            {
-                eprintln!(
-                    "Error: Could not open \"{name}\" for writing : {}",
-                    strerror(&e)
-                );
-                return false;
-            }
-            slot.as_mut().expect("opened above")
+/// The `-o` state across a run's graphs. C finalizes a job per graph, and
+/// `gvdevice_close` (gvdevice.c:318-330) closes the output file *and* clears
+/// `job->output_filename` once `output_file != stdout`, so the next graph's
+/// `gvdevice_initialize` (gvdevice.c:129-142) finds no filename and falls back
+/// to stdout: only the first graph that renders reaches `-o`, everything after
+/// goes to stdout (probed with 2 and 3 inputs, `-o` on either side of the file
+/// list). A graph that never renders (parse failure) runs no job, so the next
+/// good graph is the one the file takes (probed); an unopenable file is
+/// reported per graph, because the failed open clears nothing.
+struct OutTarget {
+    /// `-o`'s file while its (single) write is in flight.
+    file: Option<std::fs::File>,
+    /// True once the file was written and closed: later graphs hit stdout.
+    diverted: bool,
+}
+
+impl OutTarget {
+    fn new() -> OutTarget {
+        OutTarget {
+            file: None,
+            diverted: false,
         }
-        (None, _) => &mut stdout,
+    }
+}
+
+/// Renders one parsed graph the way C's job does: into `-o`'s file — once,
+/// see [`OutTarget`] — or stdout. A file that cannot be opened reports per
+/// job (gvdevice.c:135) and leaves the graph unwritten.
+fn render(g: &Graph, opts: &Options, mode: Mode, out: &mut OutTarget) -> bool {
+    let mut stdout = std::io::stdout().lock();
+    // `to_file` is decided per job, exactly like C's `if (!job->output_file)`
+    // branch: after the first write the filename is gone, so this is false.
+    let to_file = opts.outfile.is_some() && !out.diverted;
+    let name = opts.outfile.as_deref().filter(|_| to_file);
+    let sink: &mut dyn Write = if let Some(name) = name {
+        if out.file.is_none() {
+            match std::fs::File::create(name) {
+                Ok(f) => out.file = Some(f),
+                Err(e) => {
+                    eprintln!(
+                        "Error: Could not open \"{name}\" for writing : {}",
+                        strerror(&e)
+                    );
+                    return false;
+                }
+            }
+        }
+        out.file.as_mut().expect("just opened")
+    } else {
+        &mut stdout
     };
     let _ = write::agwrite_mode(g, sink, mode);
+    // gvdevice_close: the file is closed and its name forgotten
+    if to_file {
+        out.file = None;
+        out.diverted = true;
+    }
     true
 }
 
@@ -691,18 +747,16 @@ pub fn run(argv: Vec<String>) -> i32 {
             print!("{}", usage_message(argv0));
             return 0;
         }
+        Some(Termination::Format(val)) => {
+            // input.c:321-341: an unrecognized `-T` value is reported at its
+            // own position in the flag loop — before any input is read (probed:
+            // also with a closed stdin) and before any later `-V`/`-?`/`-q0`
+            // is looked at — with no `Error: ` prefix, and `GvExitOnUsage`
+            // exits 1.
+            eprintln!("Format: \"{val}\" not recognized. Use one of:{REFERENCE_DEVICES}");
+            return 1;
+        }
         None => {}
-    }
-
-    // input.c:321-341: an unrecognized `-T` value is reported while the
-    // arguments are scanned, i.e. before any input is read (probed: also with
-    // a closed stdin), with no `Error: ` prefix, and `GvExitOnUsage` exits 1.
-    if !is_known_device(&opts.format) {
-        eprintln!(
-            "Format: \"{}\" not recognized. Use one of:{REFERENCE_DEVICES}",
-            opts.format
-        );
-        return 1;
     }
 
     // gvjobs_output_langname accepts every installed device; the renderers
@@ -727,7 +781,7 @@ pub fn run(argv: Vec<String>) -> i32 {
     let mut graphviz_errors: i32 = 0;
     let mut max_err: i32 = 0;
     let mut rc: i32 = 0;
-    let mut out_file: Option<std::fs::File> = None;
+    let mut out = OutTarget::new();
 
     for input in &inputs {
         let name = match input {
@@ -757,12 +811,17 @@ pub fn run(argv: Vec<String>) -> i32 {
         let graph = match parsed {
             Ok(graph) => graph,
             Err(e) => {
-                if e.kind == ErrorKind::Syntax {
+                match e.kind {
                     // aagerror (scan.l): `Error: <file>: <msg>`, where the
                     // file is the name `agconcat` was handed — `<stdin>` or
                     // the command-line spelling.
-                    eprintln!("Error: {name}: {}", e.msg);
-                    max_err = max_err.max(AGERR);
+                    ErrorKind::Syntax => {
+                        eprintln!("Error: {name}: {}", e.msg);
+                        max_err = max_err.max(AGERR);
+                    }
+                    // unreachable through this entry point (the empty input is
+                    // `Ok(None)` here), and C treats it as no graph at all
+                    ErrorKind::NoGraph => {}
                 }
                 continue;
             }
@@ -780,7 +839,7 @@ pub fn run(argv: Vec<String>) -> i32 {
         };
 
         apply_global_defs(&mut graph, &opts);
-        if !render(&graph, &opts, mode, &mut out_file) {
+        if !render(&graph, &opts, mode, &mut out) {
             max_err = max_err.max(AGERR);
         }
         rc = rc.max(max_err);
