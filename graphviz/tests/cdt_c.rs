@@ -277,9 +277,12 @@ fn lcg_keys(n: usize) -> Vec<String> {
 }
 
 /// `count` pairs of distinct keys landing in the same hash bucket
-/// (`hash & 255`), found with the Rust port of `dtstrhash`.
+/// (`hash & 255`), found with the Rust port of `dtstrhash`. The pairs use
+/// *distinct* buckets, so within one chain there is exactly one collided pair
+/// (insertion order puts the pair's second key at the chain head).
 fn bucket_collision_pairs(count: usize) -> Vec<(String, String)> {
     let mut first_in_bucket: HashMap<u32, String> = HashMap::new();
+    let mut used_buckets: HashMap<u32, ()> = HashMap::new();
     let mut pairs = Vec::new();
     for i in 0..500_000u32 {
         if pairs.len() == count {
@@ -287,8 +290,14 @@ fn bucket_collision_pairs(count: usize) -> Vec<(String, String)> {
         }
         let key = format!("c{i:06}");
         let bucket = dtstrhash(key.as_bytes()) & 255;
+        if used_buckets.contains_key(&bucket) && !first_in_bucket.contains_key(&bucket) {
+            continue; // bucket already taken by a completed pair
+        }
         match first_in_bucket.remove(&bucket) {
-            Some(first) => pairs.push((first, key)),
+            Some(first) => {
+                pairs.push((first, key));
+                used_buckets.insert(bucket, ());
+            }
             None => {
                 first_in_bucket.insert(bucket, key);
             }
@@ -302,18 +311,32 @@ fn bucket_collision_pairs(count: usize) -> Vec<(String, String)> {
     pairs
 }
 
-/// Apply `-key` (delete) / `key` (insert) commands to a `Dict`, mirroring the
-/// harness protocol.
-fn rust_dict_from_ops(ops: &[String]) -> Dict<usize> {
+/// Apply `-key` (delete) / `key` (insert) / `?key` (dtsearch probe) commands to
+/// a `Dict`, mirroring the harness protocol.
+///
+/// The `?key` branch is where the move-to-front heuristic lives: C's
+/// `dtsearch` reorders the bucket chain, so the lookup the model uses has to
+/// be the MTF one. The `probe_with_get` switch exists to demonstrate the
+/// divergence the non-MTF (`&self`) lookup would produce.
+fn rust_dict_from_ops(ops: &[String], probe_with_get: bool) -> Dict<usize> {
     let mut dict: Dict<usize> = Dict::new();
     for (i, op) in ops.iter().enumerate() {
         match op.strip_prefix('-') {
             Some(key) => {
                 dict.remove(key);
             }
-            None => {
-                dict.insert(op, i);
-            }
+            None => match op.strip_prefix('?') {
+                Some(key) => {
+                    if probe_with_get {
+                        let _ = dict.get(key);
+                    } else {
+                        let _ = dict.get_mtf(key);
+                    }
+                }
+                None => {
+                    dict.insert(op, i);
+                }
+            },
         }
     }
     dict
@@ -333,7 +356,7 @@ fn assert_same_order_as_c(ops: &[String]) {
     if !harness_available() {
         return;
     }
-    let dict = rust_dict_from_ops(ops);
+    let dict = rust_dict_from_ops(ops, false);
     let rust: Vec<String> = dict.iter().map(|(k, _)| k.to_string()).collect();
     let c = cdt_order(ops).expect("harness output");
     assert_eq!(
@@ -514,7 +537,7 @@ fn dict_matches_harness_order_for_values_too() {
         return;
     }
     let keys = lcg_keys(50);
-    let dict = rust_dict_from_ops(&keys);
+    let dict = rust_dict_from_ops(&keys, false);
     let with_values: Vec<String> = dict.iter().map(|(k, v)| format!("{k}={v}")).collect();
     let order = cdt_order(&keys).expect("harness output");
     // every enumerated key must carry the index of its (first) insertion
@@ -524,4 +547,105 @@ fn dict_matches_harness_order_for_values_too() {
             "enumeration order diverges: {entry} vs {key}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// dtsearch move-to-front: interleaved lookups reorder the chains, and the
+// enumeration order afterwards follows them (dthash.c:149-154, Dtset method,
+// `loop <= 0`). cgraph probes its node dicts this way on every node
+// statement, so the model's lookups must go through `Dict::get_mtf`.
+// ---------------------------------------------------------------------------
+
+/// Insert the collided keys, then dtsearch-probe a caller-chosen half of them
+/// before enumerating.
+fn mtf_probe_ops(heads: bool) -> Vec<String> {
+    let pairs = bucket_collision_pairs(8);
+    let mut ops: Vec<String> = Vec::new();
+    for (first, second) in &pairs {
+        // insertion order: `second` ends up at the chain head, `first` behind it
+        ops.push(first.clone());
+        ops.push(second.clone());
+    }
+    for (first, second) in &pairs {
+        let probed = if heads { second } else { first };
+        ops.push(format!("?{probed}"));
+    }
+    ops.push("?absent-key".into()); // a miss must not reorder anything
+    ops
+}
+
+#[test]
+fn iter_order_matches_c_harness_after_dtsearch_probes() {
+    // probing the non-head element of every collided chain moves it to the
+    // front; the enumeration order must follow
+    assert_same_order_as_c(&mtf_probe_ops(false));
+}
+
+#[test]
+fn iter_order_matches_c_harness_after_head_probes() {
+    // probing the chain head is a no-op for cdt (it is already in front), so
+    // this pins that get_mtf does not reorder beyond what C does
+    assert_same_order_as_c(&mtf_probe_ops(true));
+}
+
+#[test]
+fn non_mtf_lookup_diverges_from_c_after_probes() {
+    // the reason the MTF lookup exists: a `&self` lookup cannot reproduce C
+    // here. Documented divergence, asserted positively.
+    if !harness_available() {
+        return;
+    }
+    let ops = mtf_probe_ops(false);
+    let c = cdt_order(&ops).expect("harness output");
+    let dict = rust_dict_from_ops(&ops, true);
+    let rust: Vec<String> = dict.iter().map(|(k, _)| k.to_string()).collect();
+    assert_ne!(
+        rust, c,
+        "plain get() unexpectedly reproduced C's post-dtsearch order"
+    );
+}
+
+#[test]
+fn get_mtf_moves_non_head_hit_to_front_of_its_bucket() {
+    let pairs = bucket_collision_pairs(1);
+    let (first, second) = &pairs[0];
+    let mut d: Dict<u32> = Dict::new();
+    d.insert(first, 1);
+    d.insert(second, 2); // prepended: `second` is the chain head
+
+    // head hit: returns the value, chain untouched
+    let before: Vec<String> = d.iter().map(|(k, _)| k.to_string()).collect();
+    assert_eq!(d.get_mtf(second), Some(&mut 2));
+    assert_eq!(
+        d.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>(),
+        before,
+        "a head hit must not reorder"
+    );
+
+    // non-head hit: value returned, key moved to the front of its bucket
+    assert_eq!(d.get_mtf(first), Some(&mut 1));
+    let after: Vec<String> = d.iter().map(|(k, _)| k.to_string()).collect();
+    assert_eq!(after[0], *first, "hit must move to its bucket's head");
+    assert_eq!(after.len(), before.len());
+
+    // miss: nothing returned, nothing reordered
+    assert_eq!(d.get_mtf("absent"), None);
+    assert_eq!(
+        d.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>(),
+        after,
+        "a miss must not reorder"
+    );
+}
+
+#[test]
+fn plain_get_does_not_reorder() {
+    let pairs = bucket_collision_pairs(1);
+    let (first, _) = &pairs[0];
+    let mut d: Dict<u32> = Dict::new();
+    d.insert(first, 1);
+    d.insert("other", 2);
+    let before: Vec<String> = d.iter().map(|(k, _)| k.to_string()).collect();
+    assert_eq!(d.get(first), Some(&1));
+    assert!(d.contains_key(first));
+    assert_eq!(d.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>(), before);
 }
