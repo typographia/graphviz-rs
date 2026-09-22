@@ -8,6 +8,9 @@
  *
  *   key     insert "key" (dtinsert; a duplicate key keeps the stored object)
  *   -key    delete "key" (dtdelete; unknown keys are ignored)
+ *   ?key    look up "key" (dtsearch without inserting; a hit that is not its
+ *           bucket's chain head is moved to the front, so interleaved probes
+ *           change the order dtfirst/dtnext report afterwards)
  *
  * That order is the ground truth for graphviz-rs' `Dict::iter()`: it must be
  * identical, because cgraph's node/edge processing order follows it.
@@ -57,6 +60,13 @@ int main(void) {
       Keyobj_t probe;
       probe.name = line + 1;
       dtdelete(d, &probe);
+      continue;
+    }
+
+    if (line[0] == '?') { /* "?key": dtsearch probe, no insert */
+      Keyobj_t probe;
+      probe.name = line + 1;
+      (void)dtsearch(d, &probe);
       continue;
     }
 

@@ -76,6 +76,17 @@ struct Slot<T> {
 /// - a new element is prepended to its bucket (`r->right = *s; *s = r;`);
 /// - `dtfirst`/`dtnext` walk bucket 0..ntab and, inside a bucket, follow the
 ///   chain from its head — [`Dict::iter`] reproduces that order.
+///
+/// # Enumeration-order contract
+///
+/// [`Dict::iter`] is identical to C's `dtfirst`/`dtnext` order across any
+/// sequence of inserts, deletes and iterations. **Interleaved lookups are the
+/// exception**: C's `dtsearch`/`dtmatch` move a non-head hit to its bucket's
+/// chain front and thereby change the order of everything enumerated
+/// afterwards. Callers that look keys up between mutations and then enumerate
+/// must route those lookups through [`Dict::get_mtf`]; the non-reordering
+/// [`Dict::get`] is only for read paths that do not depend on later
+/// enumeration order.
 pub struct Dict<T> {
     /// `ntab` bucket heads; index = `hash & (ntab - 1)` (`HINDEX`).
     buckets: Vec<Vec<Slot<T>>>,
@@ -182,6 +193,33 @@ impl<T> Dict<T> {
             },
         );
         None
+    }
+
+    /// `dtsearch`/`dtmatch` **with** cdt's move-to-front heuristic: a hit that
+    /// is not already its bucket's chain head is unlinked and prepended
+    /// (dthash.c, the `DT_MATCH|DT_SEARCH` return path:
+    /// `if (p && (dt->data.type & DT_SET) && dt->data.loop <= 0)
+    /// { p->right = t->right; t->right = *s; *s = t; }`).
+    ///
+    /// The reordering is observable in the [`Dict::iter`] order of everything
+    /// that comes after it, and cgraph probes its node tables on essentially
+    /// every node statement, so callers that interleave lookups with
+    /// insert/enumerate must use this and not [`Dict::get`] to stay
+    /// byte-compatible with C. Pinned against the C harness by
+    /// `iter_order_matches_c_harness_after_dtsearch_probes` in
+    /// `graphviz/tests/cdt_c.rs`.
+    ///
+    /// (`loop <= 0` in C disables the heuristic during a `dtfirst`/`dtnext`
+    /// walk; [`Dict::iter`] borrows `&self`, so a walk cannot interleave with
+    /// this `&mut self` call and the guard is unobservable here.)
+    pub fn get_mtf(&mut self, key: &str) -> Option<&mut T> {
+        let hash = dtstrhash(key.as_bytes());
+        let (bucket, pos) = self.find_slot(hash, key)?;
+        if pos > 0 {
+            let slot = self.buckets[bucket].remove(pos);
+            self.buckets[bucket].insert(0, slot);
+        }
+        Some(&mut self.buckets[bucket][0].value)
     }
 
     /// `dtmatch`: look a key up without touching the structure.
