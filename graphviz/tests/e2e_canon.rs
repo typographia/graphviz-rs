@@ -750,25 +750,20 @@ fn v0_disables_the_banner_like_c() {
 // --------------------------------------------------- documented deviations
 
 #[test]
-fn one_graph_per_input_documented_m0_deviation() {
-    // C's `gvNextInputGraph` keeps calling `agconcat` on the same FILE*, so a
-    // file holding several graphs (each ending its own root `}`) yields all of
-    // them — as long as each `}` ends its line, because the scanner reads
-    // line-wise (io.c: `fgets`): `digraph{a->b}\n\ndigraph{c->d}` renders twice
-    // (probed), while `digraph{a->b} digraph{c->d}` renders once (the rest of
-    // the pulled line is lost — probed too).
-    //
-    // M0's `parse_dot` is a one-graph-per-input API: everything after the root
-    // `}` is swallowed (the Task 9 contract). Replicating C's line-wise resume
-    // needs the parser to report where the root `}` ended, which is upstream
-    // API surface Task 12's job dispatch can own; until then the port reads
-    // one graph per file/stdin and this pins that (deliberate) gap.
+fn every_graph_of_an_input_renders_like_c() {
+    // Task 12 landed the multi-graph resume: C's `gvNextInputGraph` keeps
+    // calling `agconcat` on the same FILE*, so a file holding several graphs
+    // (each ending its own root `}`) yields all of them — as long as each `}`
+    // ends its line, because the scanner reads line-wise (io.c: `fgets`):
+    // `digraph{a->b}\n\ndigraph{c->d}` renders twice (probed), while
+    // `digraph{a->b} digraph{c->d}` renders once (the rest of the pulled line
+    // is dropped — probed too). The resume mechanism and its probes now live
+    // in `tests/nop_c.rs`; this pins the once-documented deviation's corner.
     let out = run_dot(&["-Tcanon"], b"digraph{a->b}\n\ndigraph{c->d}\n");
     assert_eq!(code(&out), 0);
     assert_eq!(
         String::from_utf8_lossy(&out.stdout),
-        "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n",
-        "M0 renders the first graph only; C renders both"
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\ndigraph {\n\tnode [label=\"\\N\"];\n\tc -> d;\n}\n"
     );
 }
 

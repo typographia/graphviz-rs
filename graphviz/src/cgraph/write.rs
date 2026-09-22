@@ -130,13 +130,41 @@ pub enum Mode {
     Dot,
 }
 
+/// Which structural prefix preceded the write. `agwrite` itself is engine
+/// independent — what differs is the graph *state* the writer sees: under the
+/// dot engine (`-Tcanon`, `-Tdot` under `-Kdot`) the ranking phase's
+/// `collapse_sets`/`node_induce` mutations ([`Structure`]) ran first, while
+/// every other engine (`-Knop1`, `-Knop2`, …) writes the graph exactly as it
+/// was parsed (probed: `dot -Knop1 -Tcanon clust1.gv` keeps `a1 -> a3` at the
+/// root where `-Tcanon` induces it into `cluster_c0`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Prefix {
+    /// The dot engine's ranking phase ran (the default engine).
+    DotRank,
+    /// No structural mutation preceded the write (the nop engines, or any
+    /// non-dot engine).
+    None,
+}
+
 /// `agwrite` (write.c:669): write `g` in canonical form.
 pub fn agwrite(g: &Graph, w: &mut dyn io::Write) -> io::Result<()> {
     agwrite_mode(g, w, Mode::Canon)
 }
 
 /// [`agwrite`] with an explicit output mode.
-pub fn agwrite_mode(g: &Graph, w: &mut dyn io::Write, _mode: Mode) -> io::Result<()> {
+pub fn agwrite_mode(g: &Graph, w: &mut dyn io::Write, mode: Mode) -> io::Result<()> {
+    agwrite_prefix(g, w, mode, Prefix::DotRank)
+}
+
+/// [`agwrite_mode`] for a write that follows a different engine: `prefix`
+/// says whether the dot ranking phase's virtual mutations are part of the
+/// state being written.
+pub fn agwrite_prefix(
+    g: &Graph,
+    w: &mut dyn io::Write,
+    _mode: Mode,
+    prefix: Prefix,
+) -> io::Result<()> {
     // agwrite (write.c:672-677): the graph attribute `linelength` overrides
     // the fold limit; 0 disables folding. C reads it with strtoul, so the
     // longest numeric prefix counts.
@@ -157,7 +185,7 @@ pub fn agwrite_mode(g: &Graph, w: &mut dyn io::Write, _mode: Mode) -> io::Result
     let mut wr = Writer {
         root: g,
         out: w,
-        tree: Structure::build(g),
+        tree: Structure::build(g, prefix),
         level: 0,
         max_outputline,
         // before_write (write.c:707) runs set_attrwf(g, true, false): every
@@ -233,7 +261,7 @@ struct Structure<'a> {
 }
 
 impl<'a> Structure<'a> {
-    fn build(root: &'a Graph) -> Structure<'a> {
+    fn build(root: &'a Graph, prefix: Prefix) -> Structure<'a> {
         let node_len = root.iter_nodes().count();
 
         let mut identity: Vec<(NodeId, NodeId, String, usize)> = root
@@ -313,7 +341,13 @@ impl<'a> Structure<'a> {
             ranktype: vec![0; node_len],
         };
         st.subgdfs(0, 1);
-        st.dot1_rank(0);
+        // Without the dot ranking phase nothing registers clusters, collapses
+        // rank sets or induces edges: every graph keeps exactly the members
+        // and edges it was parsed with, which is the state the writer sees
+        // under `-Knop…`.
+        if prefix == Prefix::DotRank {
+            st.dot1_rank(0);
+        }
         st
     }
 

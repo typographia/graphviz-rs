@@ -27,26 +27,29 @@
 //! reference binary):
 //! - `-Tcanon` is byte-exact; `-Tdot`/`-Tgv` reuse the same writer without a
 //!   layout (upstream lays the graph out first, so their output carries `pos`,
-//!   `bb` and the layout-time attribute order — Task 12);
+//!   `bb` and the layout-time attribute order — real layout is M1);
 //! - every other recognized format (C's device list) is accepted at argument
 //!   time but renders nothing yet (SVG lands with Task 14, plain with Task 15);
-//! - only the first graph of an input is read. C re-enters `agconcat` on the
-//!   same channel, so a file holding several graphs yields all of them (each
-//!   `}` ending its line); the port's `parse_dot` is a one-graph-per-input API.
-//!   Rendering the rest needs the parser to report the resume offset, which
-//!   lands with Task 12's job dispatch;
-//! - layout-engine diagnostics are absent: `-v` prints no `Using
+//!   for the same reason a stub format does not consume the `-o` slot the way
+//!   C's render would (see `gvc::Job::render`);
+//! - the layout engines that really lay out (`neato`, `fdp`, `sfdp`, `twopi`,
+//!   `circo`, `osage`, `patchwork`) fail with an explicit not-implemented
+//!   error where C runs a real layout (`gvc` documents the boundary); the nop
+//!   family (`-Knop`, `-Knop1`, `-Knop2`) is ported, and `-Tcanon` under it
+//!   is byte-exact;
+//! - layout-engine diagnostics are partly absent: `-v` prints no `Using
 //!   render/device/layout` lines, `-q` does not yet raise the reporting level
 //!   (`agseterr` lands with the error-reporting task), and the layout-time
-//!   warnings (charset, font metrics, port resolution) are not produced.
+//!   warnings (charset, font metrics, port resolution, `layout` set on a
+//!   non-root graph) are not produced.
 
 use std::io::Read;
 use std::io::Write;
 
 use crate::VERSION;
-use crate::cgraph::model::{Graph, NodeId};
-use crate::cgraph::parser::{ErrorKind, parse_dot_named_with_warnings};
-use crate::cgraph::write::{self, Mode};
+use crate::cgraph::model::{AttrCat, Graph, NodeId};
+use crate::cgraph::parser::{ErrorKind, parse_stream_named_with_warnings};
+use crate::gvc::{self, Engine, LAYOUT_PLUGIN_LIST, LayoutFailure};
 
 /// Program name used in messages. Upstream derives it from `argv[0]`'s basename
 /// (`dotneato_basename`); the binary installed by this crate is always `dot`.
@@ -254,6 +257,8 @@ enum Termination {
     Help,
     /// The unrecognized `-T` value.
     Format(String),
+    /// The unrecognized `-K` value.
+    Engine(String),
 }
 
 /// Applies one `-`-introduced argument; `body` is everything after the `-`.
@@ -321,6 +326,13 @@ fn apply_flags(
             'K' => {
                 let val =
                     take_value(rest, args, i).ok_or_else(|| missing_argument_error(argv0, 'K'))?;
+                // input.c:343-361, symmetric with the `-T` case: the engine is
+                // resolved (`gvlayout_select`) right here, so an unknown value
+                // reports at its own position — before any later `-V`/`-?`/`-q0`
+                // is looked at — and `GvExitOnUsage` exits 1.
+                if Engine::parse(&val).is_none() {
+                    return Ok(Some(Termination::Engine(val)));
+                }
                 opts.engine = Some(val);
                 return Ok(None);
             }
@@ -523,15 +535,35 @@ const REFERENCE_DEVICES: &str = concat!(
     " vt vt-24bit vt-4up vt-6up vt-8up vt-8up2 xdot xdot1.2 xdot1.4 xdot_json",
 );
 
-/// The `-T` formats M0 renders. `canon` skips layout in C too
-/// (`LAYOUT_NOT_REQUIRED`, gvcjob.h:77), so it is byte-exact; `dot` and `gv`
-/// share its writer (`gvrender_core_dot.c:470-472`) but run the layout first
-/// upstream, so the port's output for them is canon-shaped until Task 12.
-const M0_FORMATS: [&str; 3] = ["canon", "dot", "gv"];
+/// Writes a diagnostic to stderr with P13's inverse projection: the text
+/// holds the Latin-1 projection of the raw input bytes (one `char` per byte),
+/// and C prints those bytes verbatim, so each char goes back out as a single
+/// byte — a plain `eprint!` would re-encode them as UTF-8 and corrupt every
+/// non-ASCII node name, `pos` value or quoted lexeme the message quotes.
+/// Chars above U+00FF cannot come from an input (`read_input`); like the
+/// writer's projection, hitting one is a bug.
+fn eprint_raw(text: &str) {
+    use std::io::Write as _;
+    if text.is_ascii() {
+        eprint!("{text}");
+        return;
+    }
+    let mut buf = Vec::with_capacity(text.len());
+    for c in text.chars() {
+        debug_assert!(
+            c as u32 <= 0xFF,
+            "model holds a char above U+00FF: non-Latin-1 projection"
+        );
+        buf.push(c as u8);
+    }
+    let _ = std::io::stderr().write_all(&buf);
+}
 
 /// `gvjobs_output_langname`: whether `format` names an installed device. M0
 /// has no plugin configuration, so the reference build's list stands in for
-/// the plugin lookup.
+/// the plugin lookup — and every name on it must resolve to a
+/// [`gvc::Format`] (`gvc::Format::parse` maps it, kept in sync by a
+/// `nop_c.rs` test).
 fn is_known_device(format: &str) -> bool {
     // `filter` drops the empty first segment the pinned leading space produces,
     // so an empty `-T` value cannot match
@@ -677,10 +709,76 @@ impl OutTarget {
     }
 }
 
-/// Renders one parsed graph the way C's job does: into `-o`'s file — once,
-/// see [`OutTarget`] — or stdout. A file that cannot be opened reports per
-/// job (gvdevice.c:135) and leaves the graph unwritten.
-fn render(g: &Graph, opts: &Options, mode: Mode, out: &mut OutTarget) -> bool {
+/// Lays out and renders one parsed graph the way C's job does: into `-o`'s
+/// file — once, see [`OutTarget`] — or stdout. A file that cannot be opened
+/// reports per job (gvdevice.c:135) and leaves the graph unwritten. Returns
+/// whether an error was reported (C's `agreseterrors` sees one).
+fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool {
+    let mut reported = false;
+    // `gvLayoutJobs` first re-selects the engine from the `layout` graph
+    // attribute (gvlayout.c:76-85, `agget(g, "layout")` — set and non-NULL
+    // even when empty), which `-Glayout=…` injects like any other default.
+    let engine = match g.attr(&[], AttrCat::Graph, "layout") {
+        Some(name) => match Engine::parse(name) {
+            Some(engine) => engine,
+            None => {
+                // NO_SUPPORT: `gvLayoutJobs` returns before `graph_init`, so
+                // emit aborts with nothing written at all (probed: no stdout,
+                // no `-o` file) — unlike a nop failure, which still renders.
+                eprintln!(
+                    "Error: Layout type: \"{name}\" not recognized. Use one of:{LAYOUT_PLUGIN_LIST}"
+                );
+                eprintln!("Error: Layout was not done.  Missing layout plugins? ");
+                return true;
+            }
+        },
+        // no `-K` (or an accepted one): the engine is the command name, `dot`
+        None => Engine::parse(opts.engine.as_deref().unwrap_or("dot")).expect("validated -K"),
+    };
+
+    // The dot engine is the one engine M0 already ships a canon pipeline for:
+    // its ranking phase's structural mutations are the writer's
+    // `Prefix::DotRank` (see `cgraph::write`), and its geometry lands with the
+    // real layout work in M1 — `Job::layout` skips it. Every other engine
+    // goes through `gvc::layout`.
+    let job = gvc::Job {
+        engine,
+        format: gvc::Format::parse(&opts.format).expect("validated -T"),
+    };
+    match job.layout(g) {
+        Ok(()) => {}
+        Err(LayoutFailure::Nop { bad_pos, no_pos }) => {
+            // user_pos's per-node diagnostics, then init_nop's pair — one
+            // message across two lines (`agerr(AGPREV, …)` appends without a
+            // new `Error: ` prefix)
+            for (node, pos) in &bad_pos {
+                eprint_raw(&format!(
+                    "Error: node {node}, position {pos}, expected two doubles\n"
+                ));
+            }
+            if let Some((node, graph)) = &no_pos {
+                eprint_raw(&format!(
+                    "Error: node {node} in graph {graph} has no position\n"
+                ));
+                eprint_raw("as required by the -n flag\n");
+            }
+            // `neato_layout` returns normally after the error and
+            // `gvLayoutJobs` reports success, so the graph still renders —
+            // fall through to the render below with the error recorded.
+            reported = true;
+        }
+        Err(LayoutFailure::Unimplemented(engine)) => {
+            // M0 boundary: upstream runs a real layout here (probed:
+            // `-Kneato -Tcanon` succeeds on a pos-less graph); the port
+            // refuses to fake that output, reports like any layout failure
+            // and writes nothing — so the `-o` slot is not consumed.
+            eprintln!(
+                "Error: layout engine \"{engine}\" is not implemented in this build (M0 implements dot, nop and nop2)"
+            );
+            return true;
+        }
+    }
+
     let mut stdout = std::io::stdout().lock();
     // `to_file` is decided per job, exactly like C's `if (!job->output_file)`
     // branch: after the first write the filename is gone, so this is false.
@@ -695,7 +793,7 @@ fn render(g: &Graph, opts: &Options, mode: Mode, out: &mut OutTarget) -> bool {
                         "Error: Could not open \"{name}\" for writing : {}",
                         strerror(&e)
                     );
-                    return false;
+                    return true;
                 }
             }
         }
@@ -703,13 +801,13 @@ fn render(g: &Graph, opts: &Options, mode: Mode, out: &mut OutTarget) -> bool {
     } else {
         &mut stdout
     };
-    let _ = write::agwrite_mode(g, sink, mode);
+    let _ = job.render(g, sink);
     // gvdevice_close: the file is closed and its name forgotten
     if to_file {
         out.file = None;
         out.diverted = true;
     }
-    true
+    reported
 }
 
 /// Runs the `dot` CLI over `argv` (including `argv[0]`) and returns the exit code.
@@ -756,15 +854,19 @@ pub fn run(argv: Vec<String>) -> i32 {
             eprintln!("Format: \"{val}\" not recognized. Use one of:{REFERENCE_DEVICES}");
             return 1;
         }
+        Some(Termination::Engine(val)) => {
+            // input.c:343-361: the `-K` twin of the `-T` case, at its own
+            // position, with no `Error: ` prefix and exit 1. C branches again
+            // on the value — `dot` draws a "Perhaps \"dot -c\" …" hint and an
+            // empty plugin list a "No layouts found." note — but both arms are
+            // unreachable in the reference build (the dot engine is installed
+            // and the list is never empty), so the one reachable arm is pinned.
+            eprintln!("There is no layout engine support for \"{val}\"");
+            eprintln!(" Use one of:{LAYOUT_PLUGIN_LIST}");
+            return 1;
+        }
         None => {}
     }
-
-    // gvjobs_output_langname accepts every installed device; the renderers
-    // for everything but the canonical writer land with Tasks 12-15.
-    let mode = M0_FORMATS
-        .iter()
-        .position(|f| *f == opts.format)
-        .map(|i| if i == 0 { Mode::Canon } else { Mode::Dot });
 
     // `gvNextInputGraph`'s inputs: the file list in order, or stdin once when
     // the list is empty (input.c:521-532).
@@ -801,49 +903,54 @@ pub fn run(argv: Vec<String>) -> i32 {
         // P13: the input is bytes, projected one character per byte (Latin-1);
         // the model and the writer round-trip those characters byte for byte.
         let src: String = bytes.iter().map(|&b| b as char).collect();
-        let mut graph_warnings = Vec::new();
-        let parsed = parse_dot_named_with_warnings(&src, Some(name), &mut graph_warnings);
-        // C prints warnings as the scanner raises them, so they all precede
-        // the error that stops the graph (there are none after it).
-        for w in &graph_warnings {
-            eprint!("Warning: {w}");
-        }
-        let graph = match parsed {
-            Ok(graph) => graph,
-            Err(e) => {
-                match e.kind {
-                    // aagerror (scan.l): `Error: <file>: <msg>`, where the
-                    // file is the name `agconcat` was handed — `<stdin>` or
-                    // the command-line spelling.
-                    ErrorKind::Syntax => {
-                        eprintln!("Error: {name}: {}", e.msg);
-                        max_err = max_err.max(AGERR);
-                    }
-                    // unreachable through this entry point (the empty input is
-                    // `Ok(None)` here), and C treats it as no graph at all
-                    ErrorKind::NoGraph => {}
-                }
-                continue;
+        // `gvNextInputGraph` re-enters `agconcat` on the same channel, so an
+        // input holding several graphs renders them all: each parse stops at
+        // its root `}` and the channel resumes at the next line boundary (see
+        // `parser::StreamGraph`). A parse failure closes the channel — C moves
+        // on to the *next input*, dropping the rest of this one.
+        let mut rest = src.as_str();
+        loop {
+            let mut graph_warnings = Vec::new();
+            let parsed = parse_stream_named_with_warnings(rest, Some(name), &mut graph_warnings);
+            // C prints warnings as the scanner raises them, so they all precede
+            // the error that stops the graph (there are none after it).
+            for w in &graph_warnings {
+                eprint_raw(&format!("Warning: {w}"));
             }
-        };
-        // `graph : /* empty */`: C's `agconcat` returns NULL with no message
-        // and the next input is read (probed: empty stream, exit 0).
-        let Some(mut graph) = graph else { continue };
+            let stream = match parsed {
+                Ok(stream) => stream,
+                Err(e) => {
+                    match e.kind {
+                        // aagerror (scan.l): `Error: <file>: <msg>`, where the
+                        // file is the name `agconcat` was handed — `<stdin>` or
+                        // the command-line spelling.
+                        ErrorKind::Syntax => {
+                            eprint_raw(&format!("Error: {name}: {}\n", e.msg));
+                            max_err = max_err.max(AGERR);
+                        }
+                        // unreachable through this entry point (the empty input is
+                        // `Ok(None)` here), and C treats it as no graph at all
+                        ErrorKind::NoGraph => {}
+                    }
+                    break;
+                }
+            };
+            // `graph : /* empty */`: C's `agconcat` returns NULL with no
+            // message and the channel ends there (probed: empty stream, exit
+            // 0; a trailing `@` behaves the same way).
+            let Some(mut graph) = stream.graph else { break };
+            rest = &rest[stream.resume..];
 
-        let Some(mode) = mode else {
-            // M0 stub: an accepted format whose renderer lands with Tasks
-            // 14/15 produces no output yet (see the module docs).
+            apply_global_defs(&mut graph, &opts);
+            // `gvLayoutJobs` + `gvRenderJobs`, then `agreseterrors()` (dot.c):
+            // the per-graph errors fold into `rc` and the level resets, so a
+            // later graph's success does not wash out an earlier failure.
+            if layout_and_render(&mut graph, &opts, &mut out) {
+                max_err = max_err.max(AGERR);
+            }
             rc = rc.max(max_err);
             max_err = 0;
-            continue;
-        };
-
-        apply_global_defs(&mut graph, &opts);
-        if !render(&graph, &opts, mode, &mut out) {
-            max_err = max_err.max(AGERR);
         }
-        rc = rc.max(max_err);
-        max_err = 0;
     }
 
     rc.max(graphviz_errors.saturating_add(max_err))

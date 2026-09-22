@@ -145,6 +145,33 @@ pub fn parse_dot_named_with_warnings(
     file_name: Option<&str>,
     warnings: &mut Vec<String>,
 ) -> Result<Option<Graph>, ParseError> {
+    Ok(parse_stream_named_with_warnings(input, file_name, warnings)?.graph)
+}
+
+/// One graph parsed out of a longer stream — what C's `agconcat` yields per
+/// call over an `fgets` channel.
+pub struct StreamGraph {
+    /// The graph, or `None` for "nothing here" (C returns NULL for both an
+    /// empty channel and — as the first outcome — an input that never starts
+    /// a graph; see [`ErrorKind::NoGraph`]).
+    pub graph: Option<Graph>,
+    /// The byte offset where C's channel resumes after this parse: the start
+    /// of the line following the one holding the graph's closing `}` (see
+    /// [`Parser::resume_after`], which documents the mechanism and its
+    /// one deviation). Feed `&input[resume..]` to the next call to read the
+    /// graph after this one, exactly like `gvNextInputGraph` re-entering
+    /// `agconcat` on the same `FILE*`.
+    pub resume: usize,
+}
+
+/// [`parse_dot_named_with_warnings`] keeping the resume offset, for inputs
+/// that hold several graphs (C renders every graph of a file; the port's CLI
+/// loops over [`StreamGraph::resume`]).
+pub fn parse_stream_named_with_warnings(
+    input: &str,
+    file_name: Option<&str>,
+    warnings: &mut Vec<String>,
+) -> Result<StreamGraph, ParseError> {
     // The grammar recurses per open brace and C's bison stack still holds
     // 3331 nested subgraphs, so run on a thread with a generous stack rather
     // than risk overflowing the caller's.
@@ -156,7 +183,8 @@ pub fn parse_dot_named_with_warnings(
                 if let Some(name) = file_name {
                     parser.lex.set_file_name(name);
                 }
-                parser.parse()
+                let (graph, resume) = parser.parse()?;
+                Ok(StreamGraph { graph, resume })
             })
             .expect("spawn parse thread")
             .join()
@@ -362,20 +390,41 @@ impl<'a> Parser<'a> {
 
     // -- graph : hdr body | error | empty ------------------------------------
 
-    fn parse(&mut self) -> Result<Option<Graph>, ParseError> {
+    fn parse(&mut self) -> Result<(Option<Graph>, usize), ParseError> {
         self.advance()?;
         match self.cur {
             // `graph : /* empty */`: C returns NULL and dot exits 0 silently.
-            Tok::Eof => Ok(None),
+            Tok::Eof => Ok((None, self.src.len())),
             Tok::Id(ref s) if s == "strict" || s == "graph" || s == "digraph" => {
                 self.hdr()?;
-                self.body()?;
+                let close = self.body()?;
+                self.advance()?;
                 // `graph : hdr body {freestack; endgraph;}`: endgraph calls
                 // aglexeof, so whatever follows the root `}` is swallowed.
-                Ok(self.root.take())
+                Ok((self.root.take(), self.resume_after(close)))
             }
             // `graph : error {graph_error;}`: the graph is discarded.
             _ => Err(self.syntax_error()),
+        }
+    }
+
+    /// The byte offset C's `fgets` channel sits at after this parse. The
+    /// default IO discipline delivers one line per `afread` (`io.c`'s
+    /// `iofread` → `fgets`), and the parse ends at the root `}` — `endgraph`'s
+    /// `aglexeof` unputs the EOF sentinel right there, so the scanner never
+    /// reads past that line. C therefore resumes at the *start of the next
+    /// line*, dropping everything after the `}` on its own line; both facts
+    /// are observable through `dot` (probed: `digraph{a} digraph{b}` renders
+    /// one graph, `digraph{a}\ndigraph{b}` renders two, and the second
+    /// `agconcat`'s diagnostics restart at line 1).
+    ///
+    /// A line longer than flex's 16384-byte buffer splits mid-line in C, so
+    /// its resume point can differ; the port always resumes at the line
+    /// boundary (documented deviation, unreachable below the buffer size).
+    fn resume_after(&self, close: usize) -> usize {
+        match self.src[close..].find('\n') {
+            Some(at) => close + at + 1,
+            None => self.src.len(),
         }
     }
 
@@ -431,8 +480,9 @@ impl<'a> Parser<'a> {
         });
     }
 
-    /// `body : '{' optstmtlist '}'`.
-    fn body(&mut self) -> Result<(), ParseError> {
+    /// `body : '{' optstmtlist '}'`. Returns the byte offset of the closing
+    /// `}` — the lookahead that ends the graph (see `resume_after`).
+    fn body(&mut self) -> Result<usize, ParseError> {
         if self.cur != Tok::LBrace {
             return Err(self.syntax_error());
         }
@@ -444,7 +494,9 @@ impl<'a> Parser<'a> {
             }
             self.stmt()?;
         }
-        self.advance()
+        let close = self.cur_start;
+        self.advance()?;
+        Ok(close)
     }
 
     // -- stmt ---------------------------------------------------------------

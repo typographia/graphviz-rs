@@ -297,6 +297,33 @@ pub struct Graph {
     /// root only: shared counter for anonymous edge keys and subgraph names
     /// (id.c's odd-id counter)
     anon_seq: u64,
+    /// root only: the layout layer's per-node positions, filled by
+    /// [`crate::gvc::layout`] (see [`Layout`]).
+    pub layout: Layout,
+}
+
+/// The layout engine's node coordinates — C keeps them on the node's
+/// `Agnodeinfo_t` record outside cgraph proper (`ND_pos`, `ND_pinned`,
+/// `lib/neatogen`), so they live here as a side table instead of inside
+/// [`Node`].
+///
+/// [`Layout::pos`] holds the `pos` attribute's **own numbers** (points, the
+/// values the attribute spells): C's `user_pos` divides them by
+/// `PSinputscale` (= 72 in the nop path, neatoinit.c:1354) before storing
+/// `ND_pos` in inches, and `init_nop`/`spline_edges` multiply by
+/// `POINTS_PER_INCH` on the way to `ND_coord` — the raw attribute value is
+/// both engines' starting point and the M0 cache stores it verbatim.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layout {
+    /// `ND_pos(n)[0..2]` after `gvc::layout`, indexed by [`NodeId`] exactly
+    /// like [`Graph::node_table`]; `None` while the node has no position
+    /// (`hasPos(n)` is false: `ND_pinned(n) == 0`).
+    pub pos: Vec<Option<[f64; 2]>>,
+    /// `Ndim` after `neato_init_graph` (neatoinit.c:1175-1184): the `dim`
+    /// graph attribute, else `dimen`, else 2, clamped to `MAXDIM` (10,
+    /// const.h:160). The third `pos` component and the `z` attribute feed
+    /// `ND_pos(n)[2]`; only the first two land in [`Layout::pos`].
+    pub ndim: usize,
 }
 
 impl Graph {
@@ -312,6 +339,7 @@ impl Graph {
             attrs: AttrLists::default(),
             node_table: Vec::new(),
             anon_seq: 0,
+            layout: Layout::default(),
         }
     }
 
@@ -386,6 +414,7 @@ impl Graph {
             attrs,
             node_table: Vec::new(),
             anon_seq: 0,
+            layout: Layout::default(),
         });
         parent_graph.subgraphs.len() - 1
     }
