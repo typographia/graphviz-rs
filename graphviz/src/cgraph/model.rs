@@ -838,7 +838,7 @@ impl Graph {
     }
 
     /// Preorder list of every graph path (root first) — `rec_apply`'s walk.
-    fn all_graph_paths(&self) -> Vec<Vec<usize>> {
+    pub fn all_graph_paths(&self) -> Vec<Vec<usize>> {
         fn walk(g: &Graph, prefix: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
             out.push(prefix.clone());
             for (i, s) in g.subgraphs.iter().enumerate() {

@@ -270,6 +270,16 @@ impl<'a> Lexer<'a> {
         self.file.as_deref()
     }
 
+    /// Names the input, the way `agconcat(g, filename, …)` does
+    /// (grammar.c:2038: `.InputFile = filename` — the CLI passes `<stdin>` or
+    /// the command-line spelling). C raises the `chkNum` warning through
+    /// `agwarningf` with this name in the message, so it must be settable by
+    /// the caller; a later `#line "file"` directive still overwrites it, as
+    /// upstream's `storeFileName` does.
+    pub fn set_file_name(&mut self, name: &str) {
+        self.file = Some(name.to_string());
+    }
+
     // ------------------------------------------------------------- internals
 
     /// Skips everything the INITIAL rules discard, then produces one token.

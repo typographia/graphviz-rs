@@ -18,16 +18,35 @@
 //!   upstream's main loop reads only `argv[i][1]` and drops the rest of the
 //!   argument (`-v` consumes its whole argument here too, mirroring the
 //!   config pre-pass that removes it from argv);
-//! - `-G`/`-N`/`-E`/`-A` declarations without `=value` record an empty value;
-//!   upstream `global_def` defaults the value to `"true"`;
 //! - the brief fixes the `Options` fields, so flags whose upstream effect has
 //!   no field yet (`-q`, `-y`, `-x`, `-s`, `-l`, `-P`, `-O`, `-c`, `-L…`,
 //!   `--filepath=`) are recognized and consumed — keeping argument positions
 //!   faithful — while their effects land with the tasks that own them.
+//!
+//! Deviations introduced with the M0 input pipeline (Task 11, probed on the
+//! reference binary):
+//! - `-Tcanon` is byte-exact; `-Tdot`/`-Tgv` reuse the same writer without a
+//!   layout (upstream lays the graph out first, so their output carries `pos`,
+//!   `bb` and the layout-time attribute order — Task 12);
+//! - every other recognized format (C's device list) is accepted at argument
+//!   time but renders nothing yet (SVG lands with Task 14, plain with Task 15);
+//! - only the first graph of an input is read. C re-enters `agconcat` on the
+//!   same channel, so a file holding several graphs yields all of them (each
+//!   `}` ending its line); the port's `parse_dot` is a one-graph-per-input API.
+//!   Rendering the rest needs the parser to report the resume offset, which
+//!   lands with Task 12's job dispatch;
+//! - layout-engine diagnostics are absent: `-v` prints no `Using
+//!   render/device/layout` lines, `-q` does not yet raise the reporting level
+//!   (`agseterr` lands with the error-reporting task), and the layout-time
+//!   warnings (charset, font metrics, port resolution) are not produced.
 
 use std::io::Read;
+use std::io::Write;
 
 use crate::VERSION;
+use crate::cgraph::model::{Graph, NodeId};
+use crate::cgraph::parser::{ErrorKind, parse_dot_named_with_warnings};
+use crate::cgraph::write::{self, Mode};
 
 /// Program name used in messages. Upstream derives it from `argv[0]`'s basename
 /// (`dotneato_basename`); the binary installed by this crate is always `dot`.
@@ -163,12 +182,13 @@ fn missing_argument_error(argv0: &str, flag: char) -> String {
 }
 
 /// Splits an upstream `global_def` declaration `name[=value]`
-/// (`$GV_C/lib/common/input.c:199-213`). The brief fixes the missing-value
-/// case to the empty string (upstream uses `"true"`).
+/// (`$GV_C/lib/common/input.c:178-193`). A declaration without `=` keeps C's
+/// default right-hand side `"true"` (`char *rhs = "true"`), which is what the
+/// oracle prints for `dot -Tcanon -Gfoo` (`graph [foo=true]`).
 fn split_def(dcl: &str) -> (String, String) {
     match dcl.split_once('=') {
         Some((name, val)) => (name.to_string(), val.to_string()),
-        None => (dcl.to_string(), String::new()),
+        None => (dcl.to_string(), "true".to_string()),
     }
 }
 
@@ -179,9 +199,10 @@ fn split_def(dcl: &str) -> (String, String) {
 /// `-n`/`-q`/`-v` value through it (args.c:51, input.c:386, args.c:94), so
 /// the truncation is observable: the oracle rejects `-n2147483648`
 /// (`(int)…` = `INT_MIN`) and `-n4294967296` (`(int)…` = 0) but accepts
-/// `-n2147483647`.
+/// `-n2147483647`. `strtol` skips C `isspace`, which includes `\v` — the one
+/// member Rust's `char::is_ascii_whitespace` leaves out.
 fn atoi(s: &str) -> i32 {
-    let body = s.trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let body = s.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '\u{0B}');
     let negative = body.starts_with('-');
     let digits = body
         .strip_prefix('-')
@@ -336,13 +357,13 @@ fn apply_flags(
                 return Ok(());
             }
             'v' => {
-                opts.verbose = true;
                 // The config pre-pass (lib/common/args.c:92-95) removes the
-                // whole `-v…` argument from argv, digits or not, so nothing
-                // bundled after the `v` ever reaches the flag loop: the
-                // oracle takes `-verbose`, `-vfoo` and even `-vZ` as verbose
-                // with rc 0. `Options.verbose` is a `bool`, so an attached
-                // level (`-v2`) folds into it.
+                // whole `-v…` argument from argv — setting verbose=1, or, when
+                // the character after `v` is a digit, `atoi` of the rest — so
+                // nothing bundled after the `v` ever reaches the flag loop:
+                // the oracle takes `-verbose`, `-vfoo` and even `-vZ` as
+                // verbose with rc 0, while `-v0`/`-v0x` are level 0.
+                opts.verbose = verbose_of_v_body(rest);
                 return Ok(());
             }
             'q' => {
@@ -377,16 +398,37 @@ fn apply_flags(
     Ok(())
 }
 
+/// `config_extra_args`' `-v` case (`lib/common/args.c:92-95`):
+/// ```c
+/// case 'v':
+///     gvc->common.verbose = 1;
+///     if (gv_isdigit(arg[2]))
+///         gvc->common.verbose = atoi(&arg[2]);
+///     break;
+/// ```
+/// applied to `rest`, everything after the flag character: a bare `-v` (or
+/// `-v<non-digit>…`) is verbose level 1, while an attached digit run replaces
+/// the level with `atoi` — so `-v0` and `-v0x` are level 0 (no banner,
+/// probed) and `-v2x` is level 2.
+fn verbose_of_v_body(rest: &str) -> bool {
+    if rest.starts_with(|c: char| c.is_ascii_digit()) {
+        atoi(rest) != 0
+    } else {
+        true
+    }
+}
+
 /// Upstream's config pre-pass (`lib/common/args.c:81-119`) strips `-v…`
-/// arguments from argv *before* the main flag loop, so `-v` takes effect even
+/// arguments from argv *before* the main flag loop — each one updating
+/// `gvc->common.verbose` per [`verbose_of_v_body`] — so `-v` takes effect even
 /// when the loop stops early (`dot -V -v` prints the banner twice, `dot -v
-/// -Z` still prints the `-v` banner before failing). Only the pure `-v` /
-/// `-v<digits>` forms are consumed there, which is what the banner depends
-/// on; bundled forms keep flowing through the main loop.
+/// -Z` still prints the `-v` banner before failing), and `-v0` prints none.
+/// The last `-v` argument wins, like the sequential assignment in C.
 fn verbose_pre_pass(args: &[String]) -> bool {
     args.iter()
         .take_while(|a| a.as_str() != "--")
-        .any(|a| a.strip_prefix('-').is_some_and(|b| b.starts_with('v')))
+        .filter(|a| a.strip_prefix('-').is_some_and(|b| b.starts_with('v')))
+        .fold(false, |_, a| verbose_of_v_body(&a[2..]))
 }
 
 /// Walks argv (without `argv[0]`) exactly once, in order, like upstream's
@@ -449,6 +491,171 @@ pub fn parse_args(argv: &[String]) -> Result<Options, String> {
     scan_args(argv, &mut Vec::new()).map(|(opts, _)| opts)
 }
 
+/// `agerr`'s levels (cgraph.h:948 `enum { AGWARN, AGERR, AGMAX, AGPREV }`).
+/// `agerrors()` returns the *maximum* level seen (`agmaxerr`), so any error
+/// makes it 1 while warnings leave it alone.
+const AGERR: i32 = 1;
+
+/// The output devices the reference build installs — the list C prints for an
+/// unrecognized `-T` value, `gvplugin_list(gvc, API_device, val)`
+/// (input.c:328-331; each name is prefixed with a space). M0 has no plugin
+/// configuration, so the reference build's list is pinned verbatim (probed
+/// byte-exactly, leading space included).
+const REFERENCE_DEVICES: &str = concat!(
+    " canon cmap cmapx cmapx_np dot dot_json eps fig gv imap imap_np ismap",
+    " json json0 pic plain plain-ext pov ps ps2 svg svg_inline svgz tk",
+    " vt vt-24bit vt-4up vt-6up vt-8up vt-8up2 xdot xdot1.2 xdot1.4 xdot_json",
+);
+
+/// The `-T` formats M0 renders. `canon` skips layout in C too
+/// (`LAYOUT_NOT_REQUIRED`, gvcjob.h:77), so it is byte-exact; `dot` and `gv`
+/// share its writer (`gvrender_core_dot.c:470-472`) but run the layout first
+/// upstream, so the port's output for them is canon-shaped until Task 12.
+const M0_FORMATS: [&str; 3] = ["canon", "dot", "gv"];
+
+/// `gvjobs_output_langname`: whether `format` names an installed device. M0
+/// has no plugin configuration, so the reference build's list stands in for
+/// the plugin lookup.
+fn is_known_device(format: &str) -> bool {
+    REFERENCE_DEVICES.split(' ').any(|d| d == format)
+}
+
+/// One input to read: a named file, or the stdin stream (`input_filenames[0]
+/// == NULL` → `fp = stdin`, input.c:522-527).
+enum Input {
+    File(String),
+    Stdin,
+}
+
+/// C's `strerror(errno)`: the text of an OS error without the
+/// ` (os error N)` suffix Rust's `io::Error` Display appends.
+fn strerror(e: &std::io::Error) -> String {
+    let text = e.to_string();
+    match e.raw_os_error() {
+        Some(code) => match text.rfind(&format!(" (os error {code})")) {
+            Some(at) => text[..at].to_string(),
+            None => text,
+        },
+        None => text,
+    }
+}
+
+/// Reads one input as raw bytes, with C's `fgets`-shaped failure semantics.
+/// An unopenable file is a reported error (input.c:529); a read failure after
+/// a successful open is indistinguishable from end of input through the
+/// `Agiodisc_t` channel (io.c:24 returns 0 both ways), which is why the
+/// reference binary reads a directory as an empty stream (probed: `dot
+/// -Tcanon /tmp` exits 0 silently).
+fn read_input(input: &Input) -> Result<Vec<u8>, String> {
+    match input {
+        Input::Stdin => {
+            let mut bytes = Vec::new();
+            let _ = std::io::stdin().read_to_end(&mut bytes);
+            Ok(bytes)
+        }
+        Input::File(name) => {
+            let mut file = std::fs::File::open(name).map_err(|e| strerror(&e))?;
+            let mut bytes = Vec::new();
+            let _ = file.read_to_end(&mut bytes);
+            Ok(bytes)
+        }
+    }
+}
+
+/// `global_def`'s effect on a graph read afterwards: the command-line
+/// declaration lives in the proto-graph dict (`agattr_text(NULL, kind, …)`,
+/// input.c:190) with `fixed` set, and `agcopydict` transfers it into every
+/// graph that opens — *before* any statement is parsed, so every object's
+/// value slot is seeded with the command-line value. The M0 plan pins the
+/// injection to run after the parse, which is the same state except where the
+/// port's own creation-time seeding saw the file's default instead of C's;
+/// re-seeding those slots (objects still holding the pre-injection default)
+/// closes that gap. What stays invisible, matching C:
+///
+/// * the *default* takes the command-line value, and `grammar.c:1780`
+///   (`if (!aptr->u.asym->fixed || S->g != G)`) means a root-level
+///   `graph[kk=9]` cannot overwrite it;
+/// * an object the file *explicitly* set keeps that value (`a [color=blue]`
+///   stays blue with `-Ncolor=red`);
+/// * `print` stays as the file left it, so an empty command-line value prints
+///   only when the file's own statement made the attribute printable
+///   (`-Gkk=` + `graph[kk=9]` → `kk=""`, probed).
+///
+/// Still off in this approximation (M0 gap, resolved when Task 12 owns the
+/// proto-graph): a value the file *explicitly* assigns to an object is
+/// indistinguishable from the creation-time seed when the texts are equal, so
+/// `-Nlabel=foo` with a literal `a[label="\N"]` re-seeds `a` where C keeps
+/// the file's value. The M0 plan pins injection to run after the parse
+/// (plan Task 11: 「属性在解析后注入」); C's timing is the proto-graph dict.
+fn apply_global_defs(g: &mut Graph, opts: &Options) {
+    for (name, val) in &opts.graph_attrs {
+        let old = g.attrs.graph.get(name).map(str::to_string);
+        g.attrs.graph.set(name, val);
+        // the graph's own slot is initialized from the dict when it opens
+        if g.attrs.own.get(name).is_none() {
+            g.attrs.own.set(name, val);
+        }
+        if let Some(old) = old {
+            for path in g.all_graph_paths() {
+                let sub = g.subgraph_mut(&path);
+                if sub.attrs.own.get(name) == Some(old.as_str()) {
+                    sub.attrs.own.set(name, val);
+                }
+            }
+        }
+    }
+    for (name, val) in &opts.node_attrs {
+        let old = g.attrs.node.get(name).map(str::to_string);
+        g.attrs.node.set(name, val);
+        if let Some(old) = old {
+            // creation seeds a node's slots from the dict in scope
+            // (`addattr`): re-seed the ones still holding the old default
+            let ids: Vec<NodeId> = g.iter_nodes().map(|(id, _)| id).collect();
+            for id in ids {
+                if g.node(id).attrs.get(name) == Some(old.as_str()) {
+                    g.node_mut(id).attrs.set(name, val);
+                }
+            }
+        }
+    }
+    for (name, val) in &opts.edge_attrs {
+        let old = g.attrs.edge.get(name).map(str::to_string);
+        g.attrs.edge.set(name, val);
+        if let Some(old) = old {
+            for i in 0..g.edges.len() {
+                if g.edges[i].attrs.get(name) == Some(old.as_str()) {
+                    g.edges[i].attrs.set(name, val);
+                }
+            }
+        }
+    }
+}
+
+/// Renders one parsed graph the way C's job does: into `-o`'s file (opened on
+/// first use, reused afterwards — gvdevice.c:129 `if (!job->output_file)`) or
+/// stdout. A file that cannot be opened reports per job (gvdevice.c:135) and
+/// leaves the graph unwritten.
+fn render(g: &Graph, opts: &Options, mode: Mode, out_file: &mut Option<std::fs::File>) -> bool {
+    let mut stdout = std::io::stdout().lock();
+    let sink: &mut dyn Write = match (&opts.outfile, out_file) {
+        (Some(name), slot) => {
+            if slot.is_none()
+                && let Err(e) = std::fs::File::create(name).map(|f| *slot = Some(f))
+            {
+                eprintln!(
+                    "Error: Could not open \"{name}\" for writing : {}",
+                    strerror(&e)
+                );
+                return false;
+            }
+            slot.as_mut().expect("opened above")
+        }
+        (None, _) => &mut stdout,
+    };
+    let _ = write::agwrite_mode(g, sink, mode);
+    true
+}
+
 /// Runs the `dot` CLI over `argv` (including `argv[0]`) and returns the exit code.
 pub fn run(argv: Vec<String>) -> i32 {
     let argv0 = argv.first().map(String::as_str);
@@ -487,16 +694,98 @@ pub fn run(argv: Vec<String>) -> i32 {
         None => {}
     }
 
-    // No input file: upstream reads stdin (input.c:522-527,
-    // `input_filenames[0] == NULL` → `fp = stdin`). Parsing/rendering land
-    // with the cgraph and render tasks, and until they are wired in there is
-    // nothing to report: the oracle prints nothing and exits 0 for an empty
-    // stream (`dot < /dev/null`, a lone `\n`, spaces or a comment), and a
-    // real parse error (`Error: <stdin>: syntax error in line 1`, exit 1,
-    // via the cgraph error path) belongs to the parser task.
-    if opts.files.is_empty() {
-        // Drain stdin to EOF so a writer is never left blocked on us.
-        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+    // input.c:321-341: an unrecognized `-T` value is reported while the
+    // arguments are scanned, i.e. before any input is read (probed: also with
+    // a closed stdin), with no `Error: ` prefix, and `GvExitOnUsage` exits 1.
+    if !is_known_device(&opts.format) {
+        eprintln!(
+            "Format: \"{}\" not recognized. Use one of:{REFERENCE_DEVICES}",
+            opts.format
+        );
+        return 1;
     }
-    0
+
+    // gvjobs_output_langname accepts every installed device; the renderers
+    // for everything but the canonical writer land with Tasks 12-15.
+    let mode = M0_FORMATS
+        .iter()
+        .position(|f| *f == opts.format)
+        .map(|i| if i == 0 { Mode::Canon } else { Mode::Dot });
+
+    // `gvNextInputGraph`'s inputs: the file list in order, or stdin once when
+    // the list is empty (input.c:521-532).
+    let inputs: Vec<Input> = if opts.files.is_empty() {
+        vec![Input::Stdin]
+    } else {
+        opts.files.iter().map(|f| Input::File(f.clone())).collect()
+    };
+
+    // C's exit accounting (cmd/dot/dot.c:39-59): `graphviz_errors` counts
+    // unopenable inputs and is never reset; `agerrors()` is the *maximum*
+    // error level since the last `agreseterrors()`, which runs after each
+    // rendered graph; `main` exits `MAX(rc, graphviz_errors + agerrors())`.
+    let mut graphviz_errors: i32 = 0;
+    let mut max_err: i32 = 0;
+    let mut rc: i32 = 0;
+    let mut out_file: Option<std::fs::File> = None;
+
+    for input in &inputs {
+        let name = match input {
+            Input::File(name) => name.as_str(),
+            Input::Stdin => "<stdin>",
+        };
+        let bytes = match read_input(input) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                eprintln!("Error: {CMD_NAME}: can't open {name}: {err}");
+                graphviz_errors += 1;
+                max_err = max_err.max(AGERR);
+                continue;
+            }
+        };
+
+        // P13: the input is bytes, projected one character per byte (Latin-1);
+        // the model and the writer round-trip those characters byte for byte.
+        let src: String = bytes.iter().map(|&b| b as char).collect();
+        let mut graph_warnings = Vec::new();
+        let parsed = parse_dot_named_with_warnings(&src, Some(name), &mut graph_warnings);
+        // C prints warnings as the scanner raises them, so they all precede
+        // the error that stops the graph (there are none after it).
+        for w in &graph_warnings {
+            eprint!("Warning: {w}");
+        }
+        let graph = match parsed {
+            Ok(graph) => graph,
+            Err(e) => {
+                if e.kind == ErrorKind::Syntax {
+                    // aagerror (scan.l): `Error: <file>: <msg>`, where the
+                    // file is the name `agconcat` was handed — `<stdin>` or
+                    // the command-line spelling.
+                    eprintln!("Error: {name}: {}", e.msg);
+                    max_err = max_err.max(AGERR);
+                }
+                continue;
+            }
+        };
+        // `graph : /* empty */`: C's `agconcat` returns NULL with no message
+        // and the next input is read (probed: empty stream, exit 0).
+        let Some(mut graph) = graph else { continue };
+
+        let Some(mode) = mode else {
+            // M0 stub: an accepted format whose renderer lands with Tasks
+            // 14/15 produces no output yet (see the module docs).
+            rc = rc.max(max_err);
+            max_err = 0;
+            continue;
+        };
+
+        apply_global_defs(&mut graph, &opts);
+        if !render(&graph, &opts, mode, &mut out_file) {
+            max_err = max_err.max(AGERR);
+        }
+        rc = rc.max(max_err);
+        max_err = 0;
+    }
+
+    rc.max(graphviz_errors.saturating_add(max_err))
 }

@@ -130,10 +130,12 @@ fn graph_attr_with_value() {
 }
 
 #[test]
-fn graph_attr_without_value_records_empty() {
+fn graph_attr_without_value_records_true() {
+    // `global_def` (input.c:180) defaults the right-hand side to `"true"`,
+    // which the reference binary prints for `-Gdpi` (`graph [dpi=true]`).
     assert_eq!(
         parsed(&["-Gdpi"]).graph_attrs,
-        [("dpi".to_string(), "".to_string())]
+        [("dpi".to_string(), "true".to_string())]
     );
 }
 
@@ -331,20 +333,18 @@ fn version_prefix_and_long_forms() {
 #[test]
 fn version_after_dash_dash_is_a_file() {
     // Brief extension: `--` terminates option parsing (upstream has no `--`
-    // and reports `option -- unrecognized`). Files are not opened until the
-    // input task lands, so this is quietly 0 today. That task's real target
-    // is C's open-failure path (input.c:529, probed on the oracle): a missing
-    // file prints `Error: dot: can't open <file>: No such file or directory`
-    // and exits 2 — `graphviz_errors++` per unopenable file, `gvFreeContext`
-    // returns that count, `main` exits `MAX(rc, …)` = 2.
+    // and reports `option -- unrecognized`). Everything after it is an input
+    // file, so `-V` is now opened as one — C's open-failure path
+    // (input.c:529, probed on the oracle): `Error: dot: can't open -V: No
+    // such file or directory`, `graphviz_errors++` per unopenable file,
+    // `gvFreeContext` returns that count, `main` exits `MAX(rc, …)` = 2.
     let (out, err, code) = run_dot(&["--", "-V"]);
-    assert_eq!(err, "");
-    assert_eq!(out, "");
     assert_eq!(
-        code,
-        Some(0),
-        "input files are not read until parsing lands"
+        err,
+        "Error: dot: can't open -V: No such file or directory\n"
     );
+    assert_eq!(out, "");
+    assert_eq!(code, Some(2));
 }
 
 #[test]
@@ -403,11 +403,11 @@ fn empty_stdin_is_drained_silently_like_c() {
 }
 
 #[test]
-fn nonempty_stdin_is_drained_without_hanging() {
-    // Input parsing lands with the cgraph tasks; until then, reading stdin to
-    // EOF and exiting 0 quietly is the contract. Revisit this test when the
-    // read/layout pipeline is wired into `run`.
+fn nonempty_stdin_is_read_without_hanging() {
+    // The input pipeline is wired (Task 11): stdin is read to EOF and the
+    // graph is rendered — canon bytes here, since `-Tcanon` is exact.
     let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tcanon"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -421,16 +421,32 @@ fn nonempty_stdin_is_drained_without_hanging() {
         .unwrap();
     let out = child.wait_with_output().unwrap();
     assert_eq!(out.status.code(), Some(0));
-    assert!(out.stdout.is_empty());
+    assert_eq!(out.stdout, b"digraph {\n\tnode [label=\"\\N\"];\n}\n");
     assert!(out.stderr.is_empty());
 }
 
 #[test]
 fn verbose_prints_version_banner_like_upstream() {
     // input.c:239-243 prints the banner once `-v` is seen, during argument
-    // initialization. The date is omitted on purpose (deterministic port).
-    let (out, err, code) = run_dot(&["-v", "f.gv"]);
+    // initialization. The date is omitted on purpose (deterministic port);
+    // upstream's plugin dump (`Using layout: …` and the lists that follow)
+    // lands with the plugin/config task.
+    let (out, err, code) = run_dot(&["-v", "-Tcanon"]);
     assert_eq!(err, "dot - graphviz version 16.1.0\n");
+    assert!(out.is_empty());
+    assert_eq!(code, Some(0));
+}
+
+#[test]
+fn verbose_level_zero_prints_no_banner() {
+    // args.c:92-95: an attached digit replaces the level with `atoi`, so
+    // `-v0` (and `-v0x`, `dot -v0` probed) is level 0 — parsed as verbose=0,
+    // no banner.
+    assert!(!parsed(&["-v0"]).verbose);
+    assert!(!parsed(&["-v0x"]).verbose);
+    assert!(parsed(&["-vZ"]).verbose, "a non-digit keeps level 1");
+    let (out, err, code) = run_dot(&["-v0", "-Tcanon"]);
+    assert_eq!(err, "", "-v0 prints no banner");
     assert!(out.is_empty());
     assert_eq!(code, Some(0));
 }

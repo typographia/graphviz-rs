@@ -131,13 +131,33 @@ pub fn parse_dot_with_warnings(
     input: &str,
     warnings: &mut Vec<String>,
 ) -> Result<Option<Graph>, ParseError> {
+    parse_dot_named_with_warnings(input, None, warnings)
+}
+
+/// [`parse_dot_with_warnings`] with the input named, as C's
+/// `agconcat(g, filename, chan, disc)` names it (grammar.c:2038:
+/// `.InputFile = filename`; the CLI passes `<stdin>` or the command-line
+/// spelling). The name is what the `chkNum` warning prints
+/// (`… in line N of <name> splits …`); a `#line "file"` directive inside the
+/// input still overrides it, as upstream's `storeFileName` does.
+pub fn parse_dot_named_with_warnings(
+    input: &str,
+    file_name: Option<&str>,
+    warnings: &mut Vec<String>,
+) -> Result<Option<Graph>, ParseError> {
     // The grammar recurses per open brace and C's bison stack still holds
     // 3331 nested subgraphs, so run on a thread with a generous stack rather
     // than risk overflowing the caller's.
     std::thread::scope(|s| {
         std::thread::Builder::new()
             .stack_size(64 * 1024 * 1024)
-            .spawn_scoped(s, move || Parser::new(input, warnings).parse())
+            .spawn_scoped(s, move || {
+                let mut parser = Parser::new(input, warnings);
+                if let Some(name) = file_name {
+                    parser.lex.set_file_name(name);
+                }
+                parser.parse()
+            })
             .expect("spawn parse thread")
             .join()
             .unwrap_or_else(|e| std::panic::resume_unwind(e))

@@ -1,0 +1,777 @@
+//! End-to-end `dot` CLI tests for the M0 pipeline: read (files or stdin, raw
+//! bytes) → Latin-1 projection → `parse_dot` → `-G`/`-N`/`-E` injection →
+//! canonical write (`-Tcanon`/`-Tdot`/`-Tgv`).
+//!
+//! Every user-visible expectation here was probed on the reference binary
+//! (`cross-validate/ref-root/bin/dot`, graphviz 16.1.0):
+//! * `-Tcanon` sets `LAYOUT_NOT_REQUIRED` (gvcjob.h:77), so its output is the
+//!   parsed graph and nothing else — this is the one format M0 reproduces
+//!   byte-exactly;
+//! * `-Tdot`/`-Tgv` go through the same `agwrite` (gvrender_core_dot.c:470)
+//!   after layout, so M0's canon-shaped output for them is a documented
+//!   deviation until the layout engine lands (Task 12);
+//! * errors, exit codes and the `-G`/`-N`/`-E` (`fixed`) semantics are pinned
+//!   against `lib/common/input.c` and the observed reference behavior.
+//!
+//! Tests comparing against the reference binary skip with a notice when it is
+//! absent; the pinned-literal tests always run.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// Path of the reference `dot` (built by `cross-validate/build-ref.sh`), next
+/// to the crate's manifest directory's parent.
+fn oracle() -> Option<PathBuf> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cross-validate/ref-root/bin/dot");
+    if path.exists() {
+        Some(path)
+    } else {
+        eprintln!("skipping oracle check: {} not found", path.display());
+        None
+    }
+}
+
+fn corpus_files() -> Option<Vec<PathBuf>> {
+    let list = Path::new(env!("CARGO_MANIFEST_DIR")).join("../cross-validate/corpus.list");
+    let body = std::fs::read_to_string(list).ok()?;
+    Some(
+        body.lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|rel| {
+                Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../cross-validate")
+                    .join(rel)
+            })
+            .collect(),
+    )
+}
+
+/// Runs our `dot` with `args`, feeding `stdin` bytes.
+fn run_dot(args: &[&str], stdin: &[u8]) -> std::process::Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn our dot");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin piped")
+        .write_all(stdin)
+        .or_else(|e| {
+            // a closed stdin (e.g. `-V` paths) is fine; a broken pipe is not
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        })
+        .expect("write stdin");
+    child.wait_with_output().expect("wait for our dot")
+}
+
+/// Runs the reference `dot` the same way.
+fn run_ref(dot: &Path, args: &[&str], stdin: &[u8]) -> std::process::Output {
+    let mut child = Command::new(dot)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn reference dot");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin piped")
+        .write_all(stdin)
+        .expect("write stdin");
+    child.wait_with_output().expect("wait for reference dot")
+}
+
+fn code(out: &std::process::Output) -> i32 {
+    out.status.code().expect("exit code")
+}
+
+// ------------------------------------------------------- pinned pipelines
+
+#[test]
+fn canon_of_a_digraph_is_the_parsed_graph() {
+    // Probed: `printf 'digraph{a->b}' | dot -Tcanon`
+    let out = run_dot(&["-Tcanon"], b"digraph{a->b}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n"
+    );
+    assert_eq!(out.stderr, b"");
+}
+
+#[test]
+fn canon_reads_stdin_as_raw_bytes_latin1_projected() {
+    // P13: the input is bytes, never UTF-8, and the writer emits each
+    // Latin-1-projected character back as one byte (`write.rs`: `c as u8`).
+    // Probed: `printf 'digraph{a\xffb}' | dot -Tcanon` writes the node name
+    // with the raw 0xff byte. (C additionally prints two render-path warnings
+    // for the non-ASCII label — text metrics land with Task 13.)
+    let out = run_dot(&["-Tcanon"], b"digraph{a\xffb}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        out.stdout,
+        b"digraph {\n\tnode [label=\"\\N\"];\n\ta\xffb;\n}\n"
+    );
+    assert_eq!(out.stderr, b"");
+}
+
+#[test]
+fn empty_input_is_silent_success() {
+    // Probed: `dot -Tcanon` on an empty stream, and on a comment-only stream:
+    // no output, exit 0 (`graph : /* empty */`).
+    for input in [&b""[..], &b"// hi\n"[..], &b"\n"[..]] {
+        let out = run_dot(&["-Tcanon"], input);
+        assert_eq!(code(&out), 0, "{input:?}");
+        assert_eq!(out.stdout, b"", "{input:?}");
+        assert_eq!(out.stderr, b"", "{input:?}");
+    }
+}
+
+#[test]
+fn tdot_and_tgv_take_the_same_writer_in_m0() {
+    // gvrender_core_dot.c:470-472: FORMAT_DOT and FORMAT_CANON both end in
+    // `agwrite`. C runs layout first for `-Tdot`, so its bytes carry `pos` et
+    // al.; M0 has no layout, and `Mode::Dot` is a documented no-op — so the
+    // port's `-Tdot`/`-Tgv` output equals its `-Tcanon` output for now.
+    for format in ["-Tdot", "-Tgv"] {
+        let out = run_dot(&[format], b"digraph{a->b}");
+        assert_eq!(code(&out), 0, "{format}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n",
+            "{format}: M0 renders the canonical graph (layout lands with Task 12)"
+        );
+    }
+}
+
+#[test]
+fn default_format_is_dot() {
+    // input.c:439-446: without `-T` the format defaults to `dot`.
+    let bare = run_dot(&[], b"digraph{a->b}");
+    let tdot = run_dot(&["-Tdot"], b"digraph{a->b}");
+    assert_eq!(bare.stdout, tdot.stdout, "default format is dot");
+    assert_eq!(code(&bare), 0);
+}
+
+// --------------------------------------------------------- format dispatch
+
+#[test]
+fn unknown_format_is_rejected_like_c() {
+    // input.c:321-341: the check runs while scanning arguments, so it fires
+    // before any input is read (probed: also with a closed stdin), prints to
+    // stderr with no `Error: ` prefix and exits 1. The list is the reference
+    // build's installed devices (`gvplugin_list(gvc, API_device, val)`).
+    let out = run_dot(&["-Tbogus"], b"digraph{a->b}");
+    assert_eq!(code(&out), 1);
+    assert_eq!(out.stdout, b"");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Format: \"bogus\" not recognized. Use one of: canon cmap cmapx cmapx_np dot \
+         dot_json eps fig gv imap imap_np ismap json json0 pic plain plain-ext pov ps \
+         ps2 svg svg_inline svgz tk vt vt-24bit vt-4up vt-6up vt-8up vt-8up2 xdot \
+         xdot1.2 xdot1.4 xdot_json\n"
+    );
+}
+
+#[test]
+fn formats_without_an_m0_renderer_stay_silent() {
+    // M0 stub: formats whose renderer lands with Task 14/15 are accepted at
+    // argument time (C's list) but produce no output yet. Documented in
+    // `cli::run`; this pins the stub so the arrival of the real renderer is a
+    // conscious change here.
+    let out = run_dot(&["-Tsvg"], b"digraph{a->b}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(out.stdout, b"", "svg lands with Task 14");
+    assert_eq!(out.stderr, b"");
+}
+
+// ----------------------------------------------------------- input errors
+
+#[test]
+fn missing_file_reports_and_exits_two() {
+    // input.c:529: `agerrorf("%s: can't open %s: %s\n", cmdname, fn,
+    // strerror(errno))`, `graphviz_errors++` and `agmaxerr` = AGERR, and
+    // `main` exits MAX(rc, graphviz_errors + agerrors()) = 2 (probed).
+    let out = run_dot(&["-Tcanon", "/nonexistent.gv"], b"");
+    assert_eq!(code(&out), 2);
+    assert_eq!(out.stdout, b"");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Error: dot: can't open /nonexistent.gv: No such file or directory\n"
+    );
+}
+
+#[test]
+fn unreadable_file_reports_the_errno_text() {
+    // Probed: an unreadable file gives `Permission denied` (strerror), rc 2.
+    // A rootly test runner would bypass the mode, so the assertion is gated on
+    // the open actually having failed.
+    let path = std::env::temp_dir().join("graphviz-rs-e2e-noperm.gv");
+    std::fs::write(&path, b"digraph{a->b}\n").unwrap();
+    let mut perm = std::fs::metadata(&path).unwrap().permissions();
+    use std::os::unix::fs::PermissionsExt;
+    perm.set_mode(0o000);
+    std::fs::set_permissions(&path, perm).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tcanon"])
+        .arg(&path)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    if out.status.success() && out.stderr.is_empty() {
+        eprintln!("skipping unreadable-file check: running with elevated privileges");
+        return;
+    }
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!(
+            "Error: dot: can't open {}: Permission denied\n",
+            path.display()
+        )
+    );
+    assert_eq!(code(&out), 2);
+}
+
+#[test]
+fn unreadable_stream_is_treated_as_end_of_input_like_c() {
+    // C reads through `fgets` (io.c:24), so a read error is indistinguishable
+    // from EOF: `dot -Tcanon /tmp` (a directory — fopen succeeds, read fails)
+    // prints nothing and exits 0 (probed).
+    let out = run_dot(&["-Tcanon", "/tmp"], b"");
+    assert_eq!(code(&out), 0);
+    assert_eq!(out.stdout, b"");
+    assert_eq!(out.stderr, b"");
+}
+
+// ------------------------------------------------------------ parse errors
+
+#[test]
+fn parse_error_on_stdin_names_stdin() {
+    // aagerror (scan.l): `Error: <stdin>: syntax error in line 2`, exit 1 and
+    // no output (probed). The line is the one the scanner reached.
+    let out = run_dot(&["-Tcanon"], b"digraph{\n");
+    assert_eq!(code(&out), 1);
+    assert_eq!(out.stdout, b"");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Error: <stdin>: syntax error in line 2\n"
+    );
+}
+
+#[test]
+fn parse_error_on_a_file_names_the_file_as_given() {
+    // Probed: the name is the command-line spelling, not a basename.
+    let dir = std::env::temp_dir().join("graphviz-rs-e2e-bad.gv");
+    std::fs::write(&dir, b"digraph{\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tcanon"])
+        .arg(&dir)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&dir);
+    assert_eq!(code(&out), 1);
+    assert_eq!(out.stdout, b"");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!("Error: {}: syntax error in line 2\n", dir.display())
+    );
+}
+
+#[test]
+fn a_failed_graph_does_not_stop_the_next_file() {
+    // gvNextInputGraph keeps going after a failed `agconcat` (input.c:541-544):
+    // probed `dot -Tcanon err1.gv good.gv` prints the error, then good.gv's
+    // canon, exit 1 (the per-graph `agreseterrors` picked the error up).
+    let dir = std::env::temp_dir();
+    let bad = dir.join("graphviz-rs-e2e-err1.gv");
+    let good = dir.join("graphviz-rs-e2e-good.gv");
+    std::fs::write(&bad, b"digraph{\n").unwrap();
+    std::fs::write(&good, b"digraph{a->b}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tcanon"])
+        .arg(&bad)
+        .arg(&good)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&bad);
+    let _ = std::fs::remove_file(&good);
+    assert_eq!(code(&out), 1);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!("Error: {}: syntax error in line 2\n", bad.display())
+    );
+}
+
+#[test]
+fn multiple_files_concatenate_their_output() {
+    // Probed: each file is its own graph and the canon outputs concatenate.
+    let dir = std::env::temp_dir();
+    let one = dir.join("graphviz-rs-e2e-two-a.gv");
+    let two = dir.join("graphviz-rs-e2e-two-b.gv");
+    std::fs::write(&one, b"digraph{a->b}\n").unwrap();
+    std::fs::write(&two, b"digraph{c->d}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tcanon"])
+        .arg(&one)
+        .arg(&two)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&one);
+    let _ = std::fs::remove_file(&two);
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n\
+         digraph {\n\tnode [label=\"\\N\"];\n\tc -> d;\n}\n"
+    );
+    assert_eq!(out.stderr, b"");
+}
+
+#[test]
+fn two_unopenable_files_exit_three() {
+    // `graphviz_errors` counts open failures (input.c:530) and is not reset,
+    // while `agerrors()` is a *level* (agerror.c:183 `return agmaxerr`), so
+    // two failures give 2 + 1 = 3 (probed).
+    let out = run_dot(&["-Tcanon", "/nope1", "/nope2"], b"");
+    assert_eq!(code(&out), 3);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Error: dot: can't open /nope1: No such file or directory\n\
+         Error: dot: can't open /nope2: No such file or directory\n"
+    );
+}
+
+#[test]
+fn an_unopenable_file_before_a_good_one_exits_one() {
+    // Probed: the good graph's `agreseterrors` absorbs the open-failure level,
+    // leaving `graphviz_errors` (1) + `agerrors` (0) = 1.
+    let good = std::env::temp_dir().join("graphviz-rs-e2e-good2.gv");
+    std::fs::write(&good, b"digraph{a->b}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tcanon", "/nope"])
+        .arg(&good)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&good);
+    assert_eq!(code(&out), 1);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n"
+    );
+}
+
+// ------------------------------------------------------------- warnings
+
+#[test]
+fn lexer_warnings_are_prefixed_and_ordered() {
+    // Probed: `printf 'digraph{a 1x b}' | dot -Tcanon` prints the `chkNum`
+    // warning to stderr before the graph, and keeps parsing (`1` and `x`
+    // split into two nodes). `agwarningf` adds the `Warning: ` prefix; the
+    // scanner names its input `<stdin>`.
+    let out = run_dot(&["-Tcanon"], b"digraph{a 1x b}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Warning: syntax ambiguity - badly delimited number '1x' in line 1 of <stdin> \
+         splits into two tokens\n"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta;\n\t1;\n\tx;\n\tb;\n}\n"
+    );
+}
+
+#[test]
+fn warnings_name_a_file_input_by_its_command_line_spelling() {
+    // Probed: `dot -Tcanon err2.gv` → `... in line 1 of err2.gv splits ...`.
+    let path = std::env::temp_dir().join("graphviz-rs-e2e-warn.gv");
+    std::fs::write(&path, b"digraph{z 1q y}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tcanon"])
+        .arg(&path)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&path);
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        format!(
+            "Warning: syntax ambiguity - badly delimited number '1q' in line 1 of {} \
+             splits into two tokens\n",
+            path.display()
+        )
+    );
+}
+
+#[test]
+fn warnings_precede_a_later_parse_error() {
+    // C prints warnings as the scanner raises them, so a warning from a token
+    // before the error precedes it. The error itself is at end of input, where
+    // C has no lexeme to quote (probed: `syntax error in line 1`, no `near`).
+    let out = run_dot(&["-Tcanon"], b"digraph{a 1x b");
+    assert_eq!(code(&out), 1);
+    assert_eq!(out.stdout, b"");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Warning: syntax ambiguity - badly delimited number '1x' in line 1 of <stdin> \
+         splits into two tokens\n\
+         Error: <stdin>: syntax error in line 1\n"
+    );
+}
+
+#[test]
+fn attribute_macro_warning_has_no_trailing_newline() {
+    // nomacros() (grammar.y): agwarningf("attribute macros not implemented")
+    // — no `\n` in the format string, so the reference binary's stderr ends
+    // mid-line (probed byte-exactly).
+    let out = run_dot(&["-Tcanon"], b"digraph{node n=[color=red] a->b}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(out.stderr, b"Warning: attribute macros not implemented");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tnode [color=red,\n\t\tlabel=\"\\N\"\n\t];\n\ta -> b;\n}\n"
+    );
+}
+
+// ------------------------------------------------- -G/-N/-E injection
+
+#[test]
+fn graph_attr_defaults_landing_in_the_canon_output() {
+    // input.c:283 (`global_def(rest, AGRAPH)`) → `agattr_text(NULL, AGRAPH, …)`
+    // on the proto graph, copied into every graph it opens. The reference
+    // binary prints it in the graph defaults block (probed).
+    let out = run_dot(&["-Tcanon", "-Gsize=1,2"], b"digraph{a->b}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tgraph [size=\"1,2\"];\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n"
+    );
+}
+
+#[test]
+fn node_and_edge_defaults_landing_in_the_canon_output() {
+    // Probed: `-Ncolor=red -Estyle=bold` fill the node/edge default dicts;
+    // the edge block prints even though the graph below has no edge.
+    let out = run_dot(&["-Tcanon", "-Ncolor=red", "-Estyle=bold"], b"digraph{a}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tnode [color=red,\n\t\tlabel=\"\\N\"\n\t];\n\tedge [style=bold];\n\ta;\n}\n"
+    );
+}
+
+#[test]
+fn declaration_without_a_value_means_true() {
+    // input.c:180 (`char *rhs = "true"`): `-Gfoo` declares `foo` with the
+    // value `true` (probed: `graph [foo=true]`).
+    let out = run_dot(&["-Tcanon", "-Gfoo"], b"digraph{a->b}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tgraph [foo=true];\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n"
+    );
+}
+
+#[test]
+fn command_line_value_wins_over_the_file_at_the_root() {
+    // grammar.c:1780: `if (!aptr->u.asym->fixed || S->g != G)` — a `fixed`
+    // (command-line) default keeps its value when the *root* graph redeclares
+    // it (probed: `graph[kk=9]` with `-Gkk=8` prints `kk=8`).
+    let out = run_dot(&["-Tcanon", "-Gkk=8"], b"digraph{a->b; graph[kk=9]}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tgraph [kk=8];\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n"
+    );
+}
+
+#[test]
+fn subgraph_defaults_are_not_fixed() {
+    // grammar.c:1780 (`S->g != G`): a subgraph's own declaration wins in the
+    // subgraph while the root keeps the command-line value (probed).
+    let out = run_dot(&["-Tcanon", "-Gkk=8"], b"digraph{subgraph s {graph[kk=9]}}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tgraph [kk=8];\n\tnode [label=\"\\N\"];\n\tsubgraph s {\n\t\tgraph [kk=9];\n\t}\n}\n"
+    );
+}
+
+#[test]
+fn node_objects_keep_their_own_values() {
+    // The `-N` default only fixes the *default*: a node's own attribute is
+    // unaffected (probed: `a[color=blue]` with `-Ncolor=red`).
+    let out = run_dot(&["-Tcanon", "-Ncolor=red"], b"digraph{a[color=blue]}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tnode [color=red,\n\t\tlabel=\"\\N\"\n\t];\n\ta\t[color=blue];\n}\n"
+    );
+}
+
+#[test]
+fn empty_command_line_values_print_only_when_the_file_prints_them() {
+    // write.c's write_dict skips empty, unprinted defaults: `-Gx=` alone is
+    // invisible (probed), while `-Gkk=` with a file-level `graph[kk=9]` keeps
+    // the (empty) fixed value and the file's print flag → `kk=""` (probed).
+    let out = run_dot(&["-Tcanon", "-Gx="], b"digraph{a->b}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n"
+    );
+
+    let out = run_dot(&["-Tcanon", "-Gkk="], b"digraph{a->b; graph[kk=9]}");
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tgraph [kk=\"\"];\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n"
+    );
+}
+
+// ------------------------------------------------------------ output file
+
+#[test]
+fn outfile_receives_the_output_bytes() {
+    // Probed: `dot -Tcanon a.gv b.gv -o out` writes every graph's canon to the
+    // file, opened once, and prints nothing to stdout.
+    let one = std::env::temp_dir().join("graphviz-rs-e2e-out-a.gv");
+    let two = std::env::temp_dir().join("graphviz-rs-e2e-out-b.gv");
+    let out_path = std::env::temp_dir().join("graphviz-rs-e2e-out.canon");
+    std::fs::write(&one, b"digraph{a->b}\n").unwrap();
+    std::fs::write(&two, b"digraph{c->d}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tcanon", "-o"])
+        .arg(&out_path)
+        .arg(&one)
+        .arg(&two)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let body = std::fs::read(&out_path);
+    for p in [&one, &two, &out_path] {
+        let _ = std::fs::remove_file(p);
+    }
+    assert_eq!(code(&out), 0);
+    assert_eq!(out.stdout, b"", "-o diverts stdout");
+    assert_eq!(
+        body.expect("outfile is readable"),
+        b"digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n\
+          digraph {\n\tnode [label=\"\\N\"];\n\tc -> d;\n}\n"
+            .to_vec()
+    );
+}
+
+#[test]
+fn unwritable_outfile_reports_once_per_graph() {
+    // gvdevice_initialize (gvdevice.c:129-139): the open is attempted per job,
+    // and the failure prints `Error: Could not open "…" for writing : <errno>`
+    // each time (probed: two graphs → two messages, exit 1).
+    let one = std::env::temp_dir().join("graphviz-rs-e2e-out2-a.gv");
+    let two = std::env::temp_dir().join("graphviz-rs-e2e-out2-b.gv");
+    std::fs::write(&one, b"digraph{a->b}\n").unwrap();
+    std::fs::write(&two, b"digraph{c->d}\n").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tcanon", "-o", "/nonexistent-dir/out.gv"])
+        .arg(&one)
+        .arg(&two)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let _ = std::fs::remove_file(&one);
+    let _ = std::fs::remove_file(&two);
+    assert_eq!(code(&out), 1);
+    assert_eq!(out.stdout, b"");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Error: Could not open \"/nonexistent-dir/out.gv\" for writing : \
+         No such file or directory\n\
+         Error: Could not open \"/nonexistent-dir/out.gv\" for writing : \
+         No such file or directory\n"
+    );
+}
+
+// --------------------------------------------------------- verbose levels
+
+#[test]
+fn v0_disables_the_banner_like_c() {
+    // args.c:92-95: `-v` sets verbose=1, and an attached *digit* replaces it
+    // with `atoi` — so `-v0`/`-v0x` are verbose level 0: no banner (probed),
+    // while `-v2x` still prints it.
+    for arg in ["-v0", "-v0x", "-v00"] {
+        let out = run_dot(&[arg, "-Tcanon"], b"digraph{a->b}");
+        assert_eq!(out.stderr, b"", "{arg}");
+        assert_eq!(code(&out), 0, "{arg}");
+    }
+    let out = run_dot(&["-v2x", "-Tcanon"], b"digraph{a->b}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "dot - graphviz version 16.1.0\n"
+    );
+}
+
+// --------------------------------------------------- documented deviations
+
+#[test]
+fn one_graph_per_input_documented_m0_deviation() {
+    // C's `gvNextInputGraph` keeps calling `agconcat` on the same FILE*, so a
+    // file holding several graphs (each ending its own root `}`) yields all of
+    // them — as long as each `}` ends its line, because the scanner reads
+    // line-wise (io.c: `fgets`): `digraph{a->b}\n\ndigraph{c->d}` renders twice
+    // (probed), while `digraph{a->b} digraph{c->d}` renders once (the rest of
+    // the pulled line is lost — probed too).
+    //
+    // M0's `parse_dot` is a one-graph-per-input API: everything after the root
+    // `}` is swallowed (the Task 9 contract). Replicating C's line-wise resume
+    // needs the parser to report where the root `}` ended, which is upstream
+    // API surface Task 12's job dispatch can own; until then the port reads
+    // one graph per file/stdin and this pins that (deliberate) gap.
+    let out = run_dot(&["-Tcanon"], b"digraph{a->b}\n\ndigraph{c->d}\n");
+    assert_eq!(code(&out), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n",
+        "M0 renders the first graph only; C renders both"
+    );
+}
+
+// ---------------------------------------------------------- oracle sweeps
+
+/// True when every line of `ours` appears in `theirs` in the same order. The
+/// reference binary prints *render-path* diagnostics M0 does not produce yet
+/// (font metrics, UTF-8 widths, port resolution — Tasks 12/13/14), so the
+/// port's stderr is required to be an in-order subset of the reference's, not
+/// byte-equal. stdout and the exit code are compared exactly.
+fn stderr_is_in_order_subset(ours: &str, theirs: &str) -> bool {
+    let mut expected = theirs.lines();
+    for line in ours.lines() {
+        if !expected.any(|l| l == line) {
+            return false;
+        }
+    }
+    true
+}
+
+#[test]
+fn canon_pipeline_matches_the_reference_on_the_corpus() {
+    let Some(dot) = oracle() else { return };
+    let Some(files) = corpus_files() else {
+        eprintln!("skipping oracle corpus check: cross-validate/corpus not found");
+        return;
+    };
+    let mut failures = 0;
+    for path in files {
+        let bytes = std::fs::read(&path).expect("read corpus file");
+        let mine = run_dot(&["-Tcanon"], &bytes);
+        let theirs = run_ref(&dot, &["-Tcanon"], &bytes);
+        let ours_err = String::from_utf8_lossy(&mine.stderr);
+        let their_err = String::from_utf8_lossy(&theirs.stderr);
+        if mine.stdout != theirs.stdout
+            || mine.status.code() != theirs.status.code()
+            || !stderr_is_in_order_subset(&ours_err, &their_err)
+        {
+            failures += 1;
+            eprintln!(
+                "MISMATCH {}: status {:?} vs {:?}, stdout {} vs {} bytes, stderr {:?} vs {:?}",
+                path.display(),
+                mine.status.code(),
+                theirs.status.code(),
+                mine.stdout.len(),
+                theirs.stdout.len(),
+                ours_err,
+                their_err,
+            );
+            let a = String::from_utf8_lossy(&mine.stdout);
+            let b = String::from_utf8_lossy(&theirs.stdout);
+            if a != b {
+                for (i, (x, y)) in a.lines().zip(b.lines()).enumerate() {
+                    if x != y {
+                        eprintln!("  line {}: ours {:?} vs ref {:?}", i + 1, x, y);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(
+        failures, 0,
+        "{failures} corpus file(s) differ from the reference"
+    );
+}
+
+#[test]
+fn canon_pipeline_matches_the_reference_on_probes() {
+    let Some(dot) = oracle() else { return };
+    let probes: &[(&[&str], &[u8])] = &[
+        (&["-Tcanon"], b"digraph{a->b}"),
+        (&["-Tcanon"], b"digraph{a 1x b}"),
+        (&["-Tcanon"], b"graph {x [label=<<b>x</b>>]}"),
+        (&["-Tcanon", "-Gsize=1,2"], b"digraph{a->b}"),
+        (
+            &["-Tcanon", "-Ncolor=red", "-Estyle=bold"],
+            b"digraph{a->b}",
+        ),
+        (&["-Tcanon", "-Gkk=8"], b"digraph{a->b; graph[kk=9]}"),
+        (&["-Tcanon", "-Gkk="], b"digraph{a->b; graph[kk=9]}"),
+        (&["-Tcanon", "-Gfoo"], b"digraph{a->b}"),
+        (&["-Tcanon", "-Nlabel=foo"], b"digraph{a->b}"),
+        (&["-Tcanon", "-Nlabel=foo"], b"digraph{a[label=x]}"),
+        (
+            &["-Tcanon", "-Ncolor=red"],
+            b"digraph{node[color=blue] a b}",
+        ),
+        (&["-Tcanon", "-Elabel=e1"], b"digraph{a->b}"),
+        (&["-Tcanon", "-Gkk=8"], b"digraph{{graph[kk=9] a}}"),
+        (&["-Tcanon"], b"strict graph{a->b;a->b}"),
+        (
+            &["-Tcanon"],
+            b"digraph{\nsubgraph cluster_x {\n a -> b \n}\n}",
+        ),
+        (&["-Tcanon"], b"digraph{a->b [key=\"x\"]}"),
+        (&["-Tcanon"], b"digraph{a:por -> b:n [color=red]}"),
+        (&["-Tcanon"], b"digraph{1x -> 2.3.4}"),
+        (&["-Tcanon"], b"digraph{-1 -> -.5 -> 1.}"),
+        (&["-Tcanon"], b"digraph{a -> {b c} -> d}"),
+        (
+            &["-Tcanon"],
+            b"digraph{node[style=filled] {rank=same; a; b}}",
+        ),
+        (&["-Tcanon"], b"digraph{#comment\n}"),
+        (&["-Tcanon"], b"digraph{a[b] }"),
+        (&["-Tcanon", "-Gkk="], b"digraph{subgraph s {graph[kk=9]}}"),
+        (&["-Tcanon"], b"digraph{a 12abc b}"),
+    ];
+    for (args, input) in probes {
+        let mine = run_dot(args, input);
+        let theirs = run_ref(&dot, args, input);
+        assert_eq!(mine.status.code(), theirs.status.code(), "{args:?}");
+        let ours_err = String::from_utf8_lossy(&mine.stderr);
+        let their_err = String::from_utf8_lossy(&theirs.stderr);
+        assert!(
+            stderr_is_in_order_subset(&ours_err, &their_err),
+            "{args:?} stderr for {:?}: ours {ours_err:?} vs ref {their_err:?}",
+            String::from_utf8_lossy(input)
+        );
+        assert_eq!(mine.stdout, theirs.stdout, "{args:?} for {input:?}");
+    }
+}
