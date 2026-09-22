@@ -4,9 +4,13 @@
  * Effect: prints one formatted value per line (the brief's sketch omitted the
  * newline that its own "one result per line" contract requires; added here).
  *
+ * Dispatch uses literal "%.*<conv>\n" formats: no dynamic format string (no
+ * -Wformat-security noise) and no spec-buffer truncation ceiling.
+ *
  * Compiled on the fly by graphviz/tests/fmt_c.rs through `cc`.  Per the
- * no-runtime-dependency constraint there is no build-system wiring: if no C
- * compiler is available the Rust side prints a skip notice and passes.
+ * no-runtime-dependency constraint there is no build-system wiring: a missing
+ * C compiler makes the Rust side print a skip notice and pass, while a failed
+ * build with a compiler present is a hard error.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,11 +21,24 @@ int main(int argc, char **argv) {
         return 1;
     }
     int prec = atoi(argv[2]);
-    char spec[16];
-    snprintf(spec, sizeof spec, "%%.%d%s", prec, argv[1]);
+    if (prec < 0) {
+        fprintf(stderr, "prec must be >= 0, got %d\n", prec);
+        return 1;
+    }
+    char conv = argv[1][0];
     for (int i = 3; i < argc; i++) {
-        printf(spec, strtod(argv[i], NULL));
-        putchar('\n');
+        double v = strtod(argv[i], NULL);
+        switch (conv) {
+        case 'e':
+            printf("%.*e\n", prec, v);
+            break;
+        case 'g':
+            printf("%.*g\n", prec, v);
+            break;
+        default: /* 'f' */
+            printf("%.*f\n", prec, v);
+            break;
+        }
     }
     return 0;
 }

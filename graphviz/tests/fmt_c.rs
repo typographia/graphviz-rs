@@ -3,14 +3,19 @@
 //!
 //! The oracle (`cross-validate/c_harness/fmt_harness.c`) is compiled on the
 //! fly with `cc` from `std::process::Command`.  Per the no-runtime-dependency
-//! global constraint there is no build wiring: if no C compiler is present the
-//! tests print a skip notice and pass.
+//! global constraint there is no build wiring: a missing C compiler makes the
+//! tests print a skip notice and pass, while a compiler that fails to build
+//! the harness is a hard error.
 //!
-//! Values are compared for byte equality across `prec { 0, 2, 3, 6 }` for a
-//! deterministic pseudo-random sample (~200 values, linear congruential
+//! Values are compared for byte equality across `prec { 0, 2, 3, 6, 60 }` for
+//! a deterministic pseudo-random sample (~200 values, linear congruential
 //! generator -- the `rand` crate is deliberately not introduced) plus a set
 //! of boundary values: 0, +-denormal, +-1e300, neighbourhoods of powers of
 //! 0.5, and half-way (tie) cases.
+//!
+//! `prec = 60` forces `m * 5^prec` past the u128 range for every mantissa
+//! (5^60 > 2^138), routing the whole sample through the decimal bignum path,
+//! including its rounding branch.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -18,7 +23,7 @@ use std::sync::OnceLock;
 
 use graphviz::render::fmt::fmt_f;
 
-const PRECS: [usize; 4] = [0, 2, 3, 6];
+const PRECS: [usize; 5] = [0, 2, 3, 6, 60];
 const RANDOM_COUNT: usize = 200;
 
 /// Deterministic linear congruential generator (numerical Recipes constants).
@@ -55,18 +60,19 @@ fn oracle() -> Option<&'static Path> {
                 .arg(&exe)
                 .output()
             {
-                Ok(out) if out.status.success() => Some(exe),
-                Ok(out) => {
-                    eprintln!(
-                        "SKIP fmt cross-validation: cc could not build fmt_harness: {}",
-                        String::from_utf8_lossy(&out.stderr)
-                    );
-                    None
-                }
+                // No C compiler at all: per the no-runtime-dependency
+                // constraint this suite skips (passes) with a notice.
                 Err(err) => {
                     eprintln!("SKIP fmt cross-validation: no C compiler ({err})");
                     None
                 }
+                // A compiler that cannot build the harness is a real
+                // breakage and must fail loudly, not skip silently.
+                Ok(out) if !out.status.success() => panic!(
+                    "cc is available but failed to build fmt_harness: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                ),
+                Ok(_) => Some(exe),
             }
         })
         .as_deref()

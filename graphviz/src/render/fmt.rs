@@ -16,11 +16,12 @@
 //! * `t < 0`: `Q = round_half_even(s / 2^-t)`; `Q`'s digits with the point
 //!   `p` places from the right are the answer.
 //!
-//! `prec <= 20` keeps `s` inside a `u128` (`m <= 2^53`, `5^20 < 2^47`), which
-//! is the fast path.  Otherwise (huge magnitudes such as `1e300` where
-//! `s << t` leaves the `u128` range, or very small `prec`-scaled products) the
-//! same computation runs on a little decimal bignum (`Vec<u8>` digits), which
-//! rounds at the decimal-string level.  inf/nan/negative-zero follow C forms.
+//! `prec <= 20` keeps `s` inside a `u128` (`m <= 2^53`, `5^20 < 2^47`), so it
+//! gates the u128 fast path.  Everything else -- larger precisions and huge
+//! magnitudes such as `1e300`, whose `s << t` leaves the `u128` range -- runs
+//! the same computation on a little decimal bignum (`Vec<u8>` digits), which
+//! rounds at the decimal-string level and is byte-identical; `fmt_f` is total
+//! (also in debug builds).  inf/nan/negative-zero follow C forms.
 
 /// Hard cap on `prec`: the smallest binary exponent is -1074, so for
 /// `prec >= 1074` we already have `e + prec >= 0` and `|v| * 10^prec` is an
@@ -68,18 +69,25 @@ fn fmt_finite(v: f64, prec: usize) -> String {
 
     // |v| * 10^prec == m * 5^prec * 2^(e + prec)
     let t = e + prec as i32;
-    if let Some(s) = pow5_mul(m, prec) {
+    // Path gate (replaces the plan's original `debug_assert!(prec <= 20)` on
+    // the u128 path, which made fmt_f trap in debug builds for prec 21..=55
+    // while release produced correct output): prec <= 20 always fits the u128
+    // (`m <= 2^53`, `5^20 < 2^47`), anything else -- larger precisions and
+    // scaled products that leave the u128 range -- takes the exact decimal
+    // bignum, which is byte-identical.  fmt_f is therefore total for every
+    // (finite value, prec) pair in debug builds too.
+    if prec <= 20
+        && let Some(s) = pow5_mul(m, prec)
+    {
         if t >= 0 {
             // Exact integer s << t: nothing to round.
             let shift = t as u32;
             // `s << shift` fits the u128 iff bitlen(s) + shift <= 128.
             if shift <= s.leading_zeros() {
-                debug_assert!(prec <= 20, "u128 fast path contract: prec <= 20");
                 return assemble(neg, &(s << shift).to_string(), prec);
             }
         } else {
             let d = (-t) as u32;
-            debug_assert!(prec <= 20, "u128 fast path contract: prec <= 20");
             let q: u128 = if d <= 127 {
                 let den = 1u128 << d;
                 let mut q = s >> d;
@@ -103,9 +111,9 @@ fn fmt_finite(v: f64, prec: usize) -> String {
     fmt_finite_bignum(m, e, t, prec, neg)
 }
 
-/// Decimal bignum fallback for the cases the u128 fast path cannot hold:
-/// magnitudes whose scaled integer overflows (1e300 and friends), scaled
-/// values below 2^-128, and `prec` beyond the fast-path contract.
+/// Decimal bignum fallback for everything the u128 fast path does not take:
+/// `prec > 20` (its rounding block), magnitudes whose scaled integer
+/// overflows the u128 (1e300 and friends), and scaled values below 2^-128.
 fn fmt_finite_bignum(m: u64, e: i32, t: i32, prec: usize, neg: bool) -> String {
     let mut dig = digits_from(m);
     if t >= 0 {
@@ -267,14 +275,17 @@ mod tests {
     }
 
     #[test]
-    fn tiny_and_huge_magnitudes_bignum_path() {
+    fn tiny_and_huge_magnitudes_edge_cases() {
         // Denormals: sign is still kept even when the digits vanish.
+        // (At these precisions the u128 fast path handles them via its
+        // "scaled value below 1/2" branch.)
         assert_eq!(fmt_f(5e-324, 6), "0.000000");
         assert_eq!(fmt_f(-5e-324, 2), "-0.00");
         assert_eq!(fmt_f(f64::MIN_POSITIVE, 3), "0.000");
         assert_eq!(fmt_f(-1e-300, 6), "-0.000000");
 
-        // 1e300 leaves the u128 range: the integer part is 301 digits.
+        // 1e300 leaves the u128 range: decimal bignum, no-rounding branch;
+        // the integer part is 301 digits.
         const E300: &str = "1000000000000000052504760255204420248704468581108159154915854115511802457988908195786371375080447864043704443832883878176942523235360430575644792184786706982848387200926575803737830233794788090059368953234970799945081119038967640880074652742780142494579258788820056842838115669472196386865459400540160";
         assert_eq!(fmt_f(1e300, 0), E300);
         assert_eq!(fmt_f(1e300, 1), format!("{E300}.0"));
@@ -283,6 +294,40 @@ mod tests {
         const F64_MAX: &str = "179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368";
         assert_eq!(fmt_f(f64::MAX, 0), F64_MAX);
         assert_eq!(fmt_f(f64::MAX, 6), format!("{F64_MAX}.000000"));
+    }
+
+    #[test]
+    fn bignum_rounding_path_prec_beyond_u128() {
+        // prec >= 56 makes m * 5^prec overflow u128 (5^60 > 2^138), so every
+        // case here runs the decimal bignum -- including its t < 0 rounding
+        // block.  Anchors verified against glibc printf("%.60f").
+        // 2^-61 * 10^60 == 5^60 / 2 exactly: a true tie.  The floor
+        // 433680868994201773602981120347976684570312 is even -> round down.
+        let two_pow_neg = |n: i32| f64::from_bits(((1023 - n) as u64) << 52);
+        assert_eq!(
+            fmt_f(two_pow_neg(61), 60),
+            "0.000000000000000000433680868994201773602981120347976684570312"
+        );
+        // 3 * 2^-61 * 10^60 == 3 * 5^60 / 2, also an exact tie, but this
+        // floor is odd -> round up to ...053710938.
+        assert_eq!(
+            fmt_f(3.0 * two_pow_neg(61), 60),
+            "0.000000000000000001301042606982605320808943361043930053710938"
+        );
+        // Non-tie bignum rounding (discarded digits neither 0 nor a half).
+        assert_eq!(
+            fmt_f(two_pow_neg(70), 60),
+            "0.000000000000000000000847032947254300339068322500679641962051"
+        );
+        // Sign kept when every digit vanishes.
+        assert_eq!(fmt_f(5e-324, 60), format!("0.{}", "0".repeat(60)));
+        assert_eq!(fmt_f(-5e-324, 60), format!("-0.{}", "0".repeat(60)));
+        // Trailing zeros beyond the exact expansion (0.1 has exactly 55
+        // binary-exact decimal digits; prec 60 pads five zeros).
+        assert_eq!(
+            fmt_f(0.1, 60),
+            "0.100000000000000005551115123125782702118158340454101562500000"
+        );
     }
 
     #[test]
