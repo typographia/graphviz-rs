@@ -21,13 +21,22 @@ fn version_banner() -> String {
 }
 
 /// Full usage message; upstream interpolates `argv[0]` verbatim into the
-/// `Usage:` line, then appends the flag reference below. The flag reference is
-/// byte-matched to upstream `dotneato_usage` (`$GV_C/lib/common/input.c`),
-/// including its trailing spaces.
+/// `Usage:` line, then appends the flag reference below. Emission order and
+/// bytes mirror upstream `dotneato_usage` (`$GV_C/lib/common/input.c`):
+/// `usageFmt`, then the three `(additional options for …)` flag headers, then
+/// `genericItems`, `neatoItems`, `fdpItems`, `configItems` — trailing spaces
+/// included.
 fn usage_message(argv0: Option<&str>) -> String {
     let argv0 = argv0.unwrap_or(CMD_NAME);
-    let usage_line = format!("Usage: {argv0} [-Vv?] [-(GNEA)name=val] [-(KTlso)<val>] <dot files>");
+    let usage_line = format!("Usage: {argv0} [-Vv?] [-(GNEA)name=val] [-(KTlso)<val>] <dot files>\n");
     let body = concat!(
+        // neatoFlags
+        "(additional options for neato)    [-x] [-n<v>]\n",
+        // fdpFlags
+        "(additional options for fdp)      [-L(gO)] [-L(nUCT)<val>]\n",
+        // configFlags
+        "(additional options for config)  [-cv]\n",
+        // genericItems
         "\n",
         " -V          - Print version and exit\n",
         " -v[n]       - Enable verbose mode at level 1, or set to the level 'n' if provided\n",
@@ -44,11 +53,11 @@ fn usage_message(argv0: Option<&str>) -> String {
         " -q[l]       - Set level of message suppression (=1)\n",
         " -s[v]       - Scale input by 'v' (=72)\n",
         " -y          - Invert y coordinate in output\n",
-        "(additional options for neato)    [-x] [-n<v>]\n",
+        // neatoItems
         "\n",
         " -n[v]       - No layout mode 'v' (=1)\n",
         " -x          - Reduce graph\n",
-        "(additional options for fdp)      [-L(gO)] [-L(nUCT)<val>]\n",
+        // fdpItems
         "\n",
         " -Lg         - Don't use grid\n",
         " -LO         - Use old attractive force\n",
@@ -57,7 +66,7 @@ fn usage_message(argv0: Option<&str>) -> String {
         " -LU<i>      - Set unscaled factor to i\n",
         " -LC<v>      - Set overlap expansion factor to v\n",
         " -LT[*]<v>   - Set temperature (temperature factor) to v\n",
-        "(additional options for config)  [-cv]\n",
+        // configItems
         "\n",
         " -c          - Configure plugins (Writes $prefix/lib/graphviz/config \n",
         "               with available plugin information.  Needs write privilege.)\n",
