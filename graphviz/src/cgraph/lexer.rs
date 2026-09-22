@@ -117,6 +117,27 @@ impl std::error::Error for LexError {}
 /// so byte-wise scanning yields exactly the token boundaries upstream gets.
 const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
 
+/// flex's buffer size, which `aagerror` quotes in its unterminated-string and
+/// unterminated-comment messages (`scan.l`: `YY_BUF_SIZE`).
+const YY_BUF_SIZE: usize = 16384;
+
+/// `aagerror`'s "String starting:" line: the buffer accumulated so far, cut to
+/// a `%.80s` prefix (C prints raw bytes; here the cut backs up to a character
+/// boundary so the message never carries a replacement character).
+fn string_starting(prefix: char, sbuf: &[u8]) -> Option<String> {
+    if sbuf.is_empty() {
+        return None;
+    }
+    let mut end = sbuf.len().min(80);
+    while end > 0 && std::str::from_utf8(&sbuf[..end]).is_err() {
+        end -= 1;
+    }
+    Some(format!(
+        "\nString starting:{prefix}{}",
+        String::from_utf8_lossy(&sbuf[..end])
+    ))
+}
+
 /// scan.l `LETTER`: `[A-Za-z_\200-\377]`.
 fn is_letter(b: u8) -> bool {
     b.is_ascii_alphabetic() || b == b'_' || b >= 0x80
@@ -311,11 +332,17 @@ impl<'a> Lexer<'a> {
                 Ok(())
             }
             None => {
-                // aagerror: "... scanning a /*...*/ comment (missing '*/'? ...)"
+                // aagerror: "scanning a /*...*/ comment (missing '*/? longer
+                // than 16384?)" -- including upstream's unbalanced quote
                 let rest = self.src.len() - body;
                 self.pos = body;
                 self.advance(rest);
-                Err(self.error_at(self.pos, "scanning a /*...*/ comment (missing '*/'?)"))
+                Err(self.error_at(
+                    self.pos,
+                    &format!(
+                        "scanning a /*...*/ comment (missing '*/? longer than {YY_BUF_SIZE}?)"
+                    ),
+                ))
             }
         }
     }
@@ -524,7 +551,7 @@ impl<'a> Lexer<'a> {
         if (!last.is_ascii_digit() && last != b'.') || (last == b'.' && two_dots) {
             let full = self.text(start, end);
             self.warnings.push(format!(
-                "syntax ambiguity - badly delimited number '{}' in line {} of {} splits into two tokens",
+                "syntax ambiguity - badly delimited number '{}' in line {} of {} splits into two tokens\n",
                 full,
                 self.line,
                 self.file.as_deref().unwrap_or("input")
@@ -609,9 +636,13 @@ impl<'a> Lexer<'a> {
                 }
                 // end of input inside the string: aagerror's qstring case
                 None => {
-                    return Err(
-                        self.error_at(self.pos, "scanning a quoted string (missing endquote?)")
+                    let mut detail = format!(
+                        "scanning a quoted string (missing endquote? longer than {YY_BUF_SIZE}?)"
                     );
+                    if let Some(extra) = string_starting('"', &self.sbuf) {
+                        detail.push_str(&extra);
+                    }
+                    return Err(self.error_at(self.pos, &detail));
                 }
                 Some(_) => unreachable!("the run above consumes all other bytes"),
             }
@@ -661,10 +692,13 @@ impl<'a> Lexer<'a> {
                 }
                 // aagerror's hstring case
                 None => {
-                    return Err(self.error_at(
-                        self.pos,
-                        "scanning a HTML string (missing '>'? bad nesting?)",
-                    ));
+                    let mut detail = format!(
+                        "scanning a HTML string (missing '>'? bad nesting? longer than {YY_BUF_SIZE}?)"
+                    );
+                    if let Some(extra) = string_starting('<', &self.sbuf) {
+                        detail.push_str(&extra);
+                    }
+                    return Err(self.error_at(self.pos, &detail));
                 }
                 Some(_) => unreachable!("the run above consumes all other bytes"),
             }
