@@ -1,0 +1,17 @@
+# graphviz-rs workspace(spec 2026-09-22 §3)。graphviz 主 crate + web wasm 组件;
+# cross-validate/ 为非 crate 基建目录。
+[workspace]
+resolver = "2"
+members = ["graphviz", "web"]
+
+[workspace.package]
+edition = "2024"
+license = "EPL-2.0"
+authors = ["kookyleo <kookyleo@gmail.com>"]
+
+# wasm 尺寸取向(沿 d2-rs profile)
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true

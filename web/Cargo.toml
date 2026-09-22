@@ -1,0 +1,18 @@
+[package]
+name = "graphviz-rs-web"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "WebAssembly bindings for graphviz-rs (wasm-bindgen)"
+repository = "https://github.com/Actrium/supramark"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+graphviz-rs = { path = "../graphviz" }
+wasm-bindgen = "0.2"
+
+[package.metadata.wasm-pack.profile.release]
+wasm-opt = ["-O", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]

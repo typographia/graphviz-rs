@@ -1,0 +1,22 @@
+[package]
+name = "graphviz-rs"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Pure-Rust port of Graphviz (dot CLI + lib), byte-compatible via compat projection"
+repository = "https://github.com/Actrium/supramark"
+
+[package.metadata.upstream]
+project = "graphviz"
+repository = "https://gitlab.com/graphviz/graphviz"
+version = "16.1.0"
+tag = "16.1.0"
+commit = "e41c710710be080ad37af1b51c6e2f8beffa9ee5"
+
+[lib]
+name = "graphviz"
+
+[[bin]]
+name = "dot"
+path = "src/bin/dot.rs"
