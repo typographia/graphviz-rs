@@ -513,7 +513,9 @@ fn graph_name(g: &Graph) -> Option<&str> {
     }
 }
 
-/// `mapbool` (utils.c:341-344 via mapBool).
+/// `mapbool` (utils.c:325-340 via mapbool): `false`/`no` → false,
+/// `true`/`yes` → true, `atoi(p) != 0` **only when the first char is a
+/// digit**, else the default (false). So `"-1"` and `" 1"` are not true.
 fn mapbool(s: &str) -> bool {
     if s.is_empty() {
         return false;
@@ -524,17 +526,12 @@ fn mapbool(s: &str) -> bool {
     if s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("yes") {
         return true;
     }
-    // atoi(s) != 0: longest numeric prefix, 0 when there is none
-    let t = s.trim_start();
-    let mut digits = String::new();
-    for (i, c) in t.char_indices() {
-        if (i == 0 && (c == '-' || c == '+')) || c.is_ascii_digit() {
-            digits.push(c);
-        } else {
-            break;
-        }
+    if s.as_bytes()[0].is_ascii_digit() {
+        let digits = &s[..s.bytes().take_while(u8::is_ascii_digit).count()];
+        // an all-digit prefix too long for i64 is nonzero in C's atoi
+        return digits.parse::<i64>().map(|v| v != 0).unwrap_or(true);
     }
-    digits.parse::<i64>().map(|v| v != 0).unwrap_or(false)
+    false
 }
 
 /// `is_id_char` (write.c:69): alphanumeric, '.', '-', or non-ASCII.
@@ -957,7 +954,7 @@ impl<'a> Writer<'a> {
         for def in Self::table(&root.attrs, cat).iter() {
             if own
                 .get(&def.name)
-                .is_some_and(|val| val != def.defval || (own.is_html(&def.name) && !def.html))
+                .is_some_and(|val| own.is_html(&def.name) != def.html || val != def.defval)
             {
                 return true;
             }
@@ -1065,10 +1062,10 @@ impl<'a> Writer<'a> {
                 }
             };
             let Some(val) = val else { continue };
-            // data->str[sym->id] != sym->defval (write.c:494): refstr
-            // pointers differ unless content *and* html bit agree — see the
-            // module docs for the seeded-value caveat
-            if !(val != sym.defval || (html && !sym.html)) {
+            // data->str[sym->id] != sym->defval (write.c:494): interned
+            // refstr pointers differ whenever the (content, html-bit) pair
+            // differs, in either direction
+            if !(html != sym.html || val != sym.defval) {
                 continue;
             }
             if cnt == 0 {

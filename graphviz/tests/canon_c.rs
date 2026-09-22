@@ -577,6 +577,127 @@ fn evicting_a_node_deletes_its_incident_edge_images() {
 }
 
 #[test]
+fn html_default_versus_plain_same_text_still_prints() {
+    // fix-round 1 repro (oracle-pinned): C compares interned refstr pointers
+    // (write.c:494), which differ whenever (content, html-bit) differs in
+    // either direction — a plain `label="<i>b</i>"` under an html default
+    // `label=<<i>b</i>>` is non-default and prints quoted.
+    assert_canon(
+        "digraph{ node[label=<<i>b</i>>] a[label=\"<i>b</i>\"] }",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=<<i>b</i>>];\n",
+            "\ta\t[label=\"<i>b</i>\"];\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn graph_attr_in_a_subgraph_pins_its_children_dicts() {
+    // fix-round 1 repro (oracle-pinned): setattr's tail agxset_ (attr.c:507-
+    // 521) inserts the new default into the declaring subgraph's local dict,
+    // so the value assignment becomes an update-local whose
+    // unviewsubgraphsattr pins cluster_b with its own value — printed here as
+    // `graph [rank=""]`.
+    assert_canon(
+        "digraph{ subgraph { subgraph cluster_b {a} rank=same; } }",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\t{\n",
+            "\t\tgraph [rank=same];\n",
+            "\t\tsubgraph cluster_b {\n",
+            "\t\t\tgraph [rank=\"\"];\n",
+            "\t\t\ta;\n",
+            "\t\t}\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn edge_seeded_from_an_html_default_prints_angle_quoted() {
+    // fix-round 1 repro (oracle-pinned): agmakeattrs/addattr seed an object's
+    // own value with agstrdup_html when the default is html (attr.c:215-220),
+    // so `a -> c` owns the html-interned label and prints `<...>` at a graph
+    // whose shadowing default differs.
+    assert_canon(
+        "digraph{ edge [label=<<i>x</i>>]; subgraph cluster_b { a->c; edge [label=\"\"] } }",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tedge [label=<<i>x</i>>];\n",
+            "\tsubgraph cluster_b {\n",
+            "\t\tedge [label=\"\"];\n",
+            "\t\ta -> c\t[label=<<i>x</i>>];\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn cluster_graph_attribute_makes_a_subgraph_a_cluster() {
+    // fix-round 1 (oracle-pinned): is_a_cluster also consults the `cluster`
+    // graph attribute via mapBool (utils.c:325-340) — `true`/`1` make s a
+    // cluster (the root edge is induced into it), while `-1`, `0` and
+    // `" 1"` do not (atoi applies only when the first char is a digit).
+    let truthy: &[(&str, &str)] = &[
+        (
+            "digraph{subgraph s {cluster=true a b} a->b}",
+            "cluster=true",
+        ),
+        ("digraph{subgraph s {cluster=1 a b} a->b}", "cluster=1"),
+    ];
+    for (input, attr) in truthy {
+        assert_canon(
+            input,
+            &format!(
+                concat!(
+                    "digraph {{\n",
+                    "\tnode [label=\"\\N\"];\n",
+                    "\tsubgraph s {{\n",
+                    "\t\tgraph [{}];\n",
+                    "\t\ta -> b;\n",
+                    "\t}}\n",
+                    "}}\n"
+                ),
+                attr
+            ),
+        );
+    }
+    let falsy: &[(&str, &str)] = &[
+        ("digraph{subgraph s {cluster=-1 a b} a->b}", "cluster=-1"),
+        ("digraph{subgraph s {cluster=0 a b} a->b}", "cluster=0"),
+        (
+            "digraph{subgraph s {cluster=\" 1\" a b} a->b}",
+            "cluster=\" 1\"",
+        ),
+    ];
+    for (input, attr) in falsy {
+        assert_canon(
+            input,
+            &format!(
+                concat!(
+                    "digraph {{\n",
+                    "\tnode [label=\"\\N\"];\n",
+                    "\tsubgraph s {{\n",
+                    "\t\tgraph [{}];\n",
+                    "\t\ta;\n",
+                    "\t\tb;\n",
+                    "\t}}\n",
+                    "\ta -> b;\n",
+                    "}}\n"
+                ),
+                attr
+            ),
+        );
+    }
+}
+
+#[test]
 fn rankset_members_are_evicted_from_later_clusters() {
     // probe: `digraph{{rank=same a b} subgraph cluster_c {a d}}` — the rank
     // set marks `a` before cluster_c collapses, and node_induce evicts it

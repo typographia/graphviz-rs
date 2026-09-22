@@ -1,0 +1,250 @@
+//! Randomized differential test for the canonical writer: generated DOT
+//! graphs must produce byte-identical output to the reference binary's
+//! `dot -Tcanon`.
+//!
+//! The generator (deterministic xorshift, seeded per run) covers the shapes
+//! that historically diverged: names needing quotes, HTML-like values,
+//! graph/node/edge defaults (including `rank=same` and `cluster=`), anonymous,
+//! named and cluster subgraphs, parallel and self edges, and strict graphs.
+//! Cases the reference binary rejects (parse errors) are skipped.
+//!
+//! Skips with a notice when `cross-validate/ref-root/bin/dot` is not
+//! installed (see `cross-validate/build-ref.sh`). The companion C harness
+//! `cross-validate/c_harness/parse_write.c` pins the underlying pure
+//! parse→write layer, which `dot -Tcanon` wraps.
+
+use std::process::{Command, Stdio};
+
+use graphviz::cgraph::parser::parse_dot;
+use graphviz::cgraph::write::agwrite;
+
+/// Resolves a path under `cross-validate/` (repository root; in a worktree
+/// the checkout root is three levels up from the crate).
+fn under_cross_validate(rel: &[&str]) -> Option<std::path::PathBuf> {
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for root in [manifest.join(".."), manifest.join("../../../..")] {
+        let mut p = root.join("cross-validate");
+        for part in rel {
+            p.push(part);
+        }
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+fn oracle() -> Option<std::path::PathBuf> {
+    let p = under_cross_validate(&["ref-root", "bin", "dot"]);
+    if p.is_none() {
+        println!(
+            "skipping differential fuzz: cross-validate/ref-root/bin/dot not found (see cross-validate/build-ref.sh)"
+        );
+    }
+    p
+}
+
+/// Deterministic xorshift64* — same sequence for the same seed, so a failure
+/// names a reproducible case.
+struct Rng(u64);
+
+impl Rng {
+    fn new(seed: u64) -> Self {
+        Rng(seed | 1)
+    }
+    fn next(&mut self) -> u64 {
+        let mut x = self.0;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.0 = x;
+        x.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+    fn pick<'a, T>(&mut self, xs: &'a [T]) -> &'a T {
+        &xs[self.below(xs.len() as u64) as usize]
+    }
+    /// `n` distinct items of a `&str` pool.
+    fn sample_strs<'a>(&mut self, xs: &[&'a str], n: usize) -> Vec<&'a str> {
+        let mut pool: Vec<&'a str> = xs.to_vec();
+        let mut out = Vec::new();
+        for _ in 0..n {
+            let i = self.below(pool.len() as u64) as usize;
+            out.push(pool.swap_remove(i));
+        }
+        out
+    }
+}
+
+const ATTRS: &[(&str, &[&str])] = &[
+    ("color", &["red", "blue", "\"\"", "\"light grey\""]),
+    ("label", &["\"\\N\"", "\"\"", "\"a b\"", "<<i>x</i>>"]),
+    ("shape", &["box", "ellipse"]),
+    ("style", &["bold", "\"\""]),
+    ("minlen", &["1", "2"]),
+    ("tailport", &["ne", "\"\""]),
+    ("headport", &["sw", "\"\""]),
+    ("key", &["k1", "\"\""]),
+    ("rank", &["same"]),
+    ("cluster", &["true", "1", "-1", "0"]),
+];
+const SUBNAMES: &[Option<&str>] = &[
+    Some("cluster_a"),
+    Some("cluster_b"),
+    Some("\"s 1\""),
+    None,
+    None,
+    Some("cluster_c"),
+];
+
+fn rand_attr(rng: &mut Rng) -> String {
+    let (name, vals) = rng.pick(ATTRS);
+    format!("{}={}", name, rng.pick(vals))
+}
+
+fn gen_stmt(rng: &mut Rng, depth: u32, names: &[&str]) -> String {
+    let r = rng.below(100);
+    if r < 15 && !names.is_empty() {
+        let n = rng.below(3) as usize;
+        let attrs: Vec<String> = (0..n).map(|_| rand_attr(rng)).collect();
+        return format!("{} [{}];", rng.pick(names), attrs.join(", "));
+    }
+    if r < 25 && !names.is_empty() {
+        let n = rng.below(3) as usize;
+        let attrs: Vec<String> = (0..n).map(|_| rand_attr(rng)).collect();
+        return format!(
+            "{} -> {} [{}];",
+            rng.pick(names),
+            rng.pick(names),
+            attrs.join(", ")
+        );
+    }
+    if r < 32 {
+        let n = 1 + rng.below(2) as usize;
+        let attrs: Vec<String> = (0..n).map(|_| rand_attr(rng)).collect();
+        return format!(
+            "{} [{}];",
+            rng.pick(&["graph", "node", "edge"]),
+            attrs.join(", ")
+        );
+    }
+    if r < 40 && !names.is_empty() {
+        let n_pick = 1 + rng.below(2) as usize;
+        let picked = rng.sample_strs(names, n_pick);
+        return format!("{};", picked.join(" "));
+    }
+    if r < 55 {
+        let inner: Vec<String> = (0..(1 + rng.below(3)))
+            .map(|_| gen_stmt(rng, depth + 1, names))
+            .collect();
+        let mut stmts = inner;
+        if rng.below(10) < 4 {
+            stmts.push("rank=same;".to_string());
+        }
+        return format!("{{ {} }}", stmts.join(" "));
+    }
+    if r < 70 && depth < 3 {
+        let head = match rng.pick(SUBNAMES) {
+            Some(name) => format!("subgraph {} ", name),
+            None => String::new(),
+        };
+        let inner: Vec<String> = (0..(1 + rng.below(4)))
+            .map(|_| gen_stmt(rng, depth + 1, names))
+            .collect();
+        let mut stmts = inner;
+        if !names.is_empty() && rng.below(10) < 6 {
+            stmts.push(format!("{} -> {};", rng.pick(names), rng.pick(names)));
+        }
+        if !names.is_empty() && rng.below(10) < 4 {
+            stmts.push(format!("{} -> {};", rng.pick(names), rng.pick(names)));
+        }
+        return format!("{}{{ {} }}", head, stmts.join(" "));
+    }
+    if !names.is_empty() {
+        return format!("{} -> {};", rng.pick(names), rng.pick(names));
+    }
+    "a;".to_string()
+}
+
+fn gen_graph(rng: &mut Rng) -> String {
+    let kind = rng.pick(&["digraph", "digraph", "graph"]);
+    let strict = if rng.below(10) < 2 { "strict " } else { "" };
+    let mut hdr = format!("{}{}", strict, kind);
+    if let Some(name) = rng.pick(&[Some("G"), Some("\"g h\""), Some(""), None]) {
+        hdr.push(' ');
+        hdr.push_str(name);
+    }
+    hdr.push_str(" {");
+    let pool = ["a", "b", "c", "d", "e"];
+    let n_names = 2 + rng.below(4) as usize;
+    let names = rng.sample_strs(&pool, n_names);
+    let mut body: Vec<String> = names
+        .iter()
+        .filter(|_| rng.below(10) < 5)
+        .map(|n| format!("{};", n))
+        .collect();
+    for _ in 0..(2 + rng.below(7)) {
+        body.push(gen_stmt(rng, 0, &names));
+    }
+    format!("{}\n{}}}", hdr, body.join("\n"))
+}
+
+fn run_mine(src: &str) -> Vec<u8> {
+    let g = parse_dot(src).expect("generated input must parse");
+    let mut out = Vec::new();
+    agwrite(&g, &mut out).expect("write");
+    out
+}
+
+fn run_oracle(dot: &std::path::Path, src: &str) -> Option<Vec<u8>> {
+    let mut child = Command::new(dot)
+        .arg("-Tcanon")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn reference dot");
+    use std::io::Write;
+    child.stdin.as_mut().unwrap().write_all(src.as_bytes()).ok();
+    let out = child.wait_with_output().expect("wait for reference dot");
+    if out.status.success() {
+        Some(out.stdout)
+    } else {
+        None // reference rejected the case; nothing to compare
+    }
+}
+
+#[test]
+fn generated_graphs_match_dot_tcanon_byte_for_byte() {
+    let Some(dot) = oracle() else { return };
+    const CASES: u64 = 120;
+    let mut checked = 0u64;
+    let mut skipped = 0u64;
+    for i in 0..CASES {
+        let mut rng = Rng::new(0x5EED_600D + i);
+        let src = gen_graph(&mut rng);
+        let Some(expected) = run_oracle(&dot, &src) else {
+            skipped += 1;
+            continue;
+        };
+        let mine = run_mine(&src);
+        if mine != expected {
+            let show = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+            panic!(
+                "case {i} (seed 0x{:08X}+{i}) diverged.\ninput:\n{}\nexpected:\n{}\nactual:\n{}",
+                0x5EED_600Du32 as u64,
+                src,
+                show(&expected),
+                show(&mine)
+            );
+        }
+        checked += 1;
+    }
+    println!(
+        "differential fuzz: {checked}/{} cases byte-exact ({} rejected by the reference)",
+        CASES, skipped
+    );
+    assert!(checked > 0, "no case survived the reference parser");
+}

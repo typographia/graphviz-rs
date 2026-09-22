@@ -365,11 +365,12 @@ impl Graph {
             None => self.fresh_anon_name(),
         };
         // localsubg: the descriptor is inherited; agmakeattrs snapshots the
-        // graph-kind defaults in effect at the parent into the own values
-        let snapshot = self.default_attrs(parent, AttrCat::Graph);
+        // graph-kind defaults in effect at the parent into the own values,
+        // html-interned when the default is (attr.c agmakeattrs)
+        let snapshot = self.default_attrs_html(parent, AttrCat::Graph);
         let mut attrs = AttrLists::default();
-        for (n, v) in snapshot {
-            attrs.own.set(n, v);
+        for (n, v, html) in snapshot {
+            attrs.own.set_with_html(n, v, html);
         }
         let inherited = self.subgraph(parent);
         let kind = inherited.kind;
@@ -454,8 +455,8 @@ impl Graph {
             name: name.to_string(),
             attrs: AttrList::default(),
         };
-        for (n, v) in self.default_attrs(path, AttrCat::Node) {
-            node.attrs.set(n, v);
+        for (n, v, html) in self.default_attrs_html(path, AttrCat::Node) {
+            node.attrs.set_with_html(n, v, html);
         }
         let id = self.node_table.len();
         self.node_table.push(node);
@@ -539,8 +540,8 @@ impl Graph {
             key: key_owned,
             attrs: AttrList::default(),
         };
-        for (n, v) in self.default_attrs(path, AttrCat::Edge) {
-            edge.attrs.set(n, v);
+        for (n, v, html) in self.default_attrs_html(path, AttrCat::Edge) {
+            edge.attrs.set_with_html(n, v, html);
         }
         EdgeSlot::New(self.install_edge_up(path, &edge))
     }
@@ -572,15 +573,58 @@ impl Graph {
     /// the path to the root becomes a root-level declaration whose default is
     /// pushed into every existing object (`addattr`); a name declared higher
     /// up gets a local shadow; for [`AttrCat::Graph`] the graph's own value
-    /// follows (`setattr` tail call).
+    /// follows (`setattr` tail call). `html` is the HTML-like bit of `val`
+    /// (`agattr_html`/`agxset_html` keep it on the stored string).
     pub fn set_attr(&mut self, path: &[usize], cat: AttrCat, name: &str, val: &str) {
+        self.set_attr_html(path, cat, name, val, false);
+    }
+
+    /// [`Self::set_attr`] for an HTML-like value.
+    pub fn set_attr_html(
+        &mut self,
+        path: &[usize],
+        cat: AttrCat,
+        name: &str,
+        val: &str,
+        html: bool,
+    ) {
+        self.set_attr_inner(path, cat, name, val, html, true);
+    }
+
+    /// `agattr_text(g, kind, name, "")` as grammar.y's `bindattrs` issues it
+    /// (grammar.y:309-317): a declare-with-empty-default, which — unlike
+    /// `attrstmt` — never sets `print`. The name must not be visible on the
+    /// path to the root yet (bindattrs searches first).
+    pub fn declare_attr(&mut self, path: &[usize], cat: AttrCat, name: &str) {
+        if self.attr_def(path, cat, name).is_some() {
+            return;
+        }
+        self.set_attr_inner(path, cat, name, "", false, false);
+    }
+
+    /// The body of C `setattr` (attr.c:257-309), with its `agxset_` tail
+    /// (attr.c:306 + 497-524). `mark_print` mirrors grammar.y's
+    /// `if (S->g == G) sym->print = true`, which only `attrstmt` reaches.
+    fn set_attr_inner(
+        &mut self,
+        path: &[usize],
+        cat: AttrCat,
+        name: &str,
+        val: &str,
+        html: bool,
+        mark_print: bool,
+    ) {
         let at_root = path.is_empty();
         if self.subgraph(path).attrs.table(cat).def(name).is_some() {
-            // update old local definition
-            self.subgraph_mut(path).attrs.table_mut(cat).set(name, val);
+            // update old local definition: unviewsubgraphsattr() pins each
+            // direct subgraph without its own definition to its current own
+            // value (with that value's html bit), so the new default does not
+            // reach it (attr.c:230-248)
+            self.subgraph_mut(path)
+                .attrs
+                .table_mut(cat)
+                .set_with_html(name, val, html);
             if matches!(cat, AttrCat::Graph) {
-                // unviewsubgraphsattr(): pin each direct subgraph to its
-                // current own value, so the new default does not reach it
                 let n_subs = self.subgraph(path).subgraphs.len();
                 for i in 0..n_subs {
                     let mut child = path.to_vec();
@@ -589,45 +633,68 @@ impl Graph {
                         .attr(&child, AttrCat::Graph, name)
                         .unwrap_or_default()
                         .to_string();
+                    let pinned_html = self.subgraph(&child).attrs.own.is_html(name);
                     let c = self.subgraph_mut(&child);
                     if c.attrs.graph.def(name).is_none() {
-                        c.attrs.graph.set(name, &pinned);
+                        c.attrs.graph.set_with_html(name, &pinned, pinned_html);
                     }
                 }
             }
         } else if self.attr_def(path, cat, name).is_some() {
             // new local definition shadowing the inherited one
-            self.subgraph_mut(path).attrs.table_mut(cat).set(name, val);
+            self.subgraph_mut(path)
+                .attrs
+                .table_mut(cat)
+                .set_with_html(name, val, html);
         } else {
             // new global definition: lives in the root's table, and every
             // existing object receives the default (addattr)
-            self.attrs.table_mut(cat).set(name, val);
+            self.attrs.table_mut(cat).set_with_html(name, val, html);
             match cat {
                 AttrCat::Graph => {
                     for sub in self.all_graph_paths() {
-                        self.subgraph_mut(&sub).attrs.own.set(name, val);
+                        self.subgraph_mut(&sub)
+                            .attrs
+                            .own
+                            .set_with_html(name, val, html);
                     }
                 }
                 AttrCat::Node => {
                     for i in 0..self.node_table.len() {
-                        self.node_table[i].attrs.set(name, val);
+                        self.node_table[i].attrs.set_with_html(name, val, html);
                     }
                 }
                 AttrCat::Edge => {
                     for sub in self.all_graph_paths() {
                         for i in 0..self.subgraph(&sub).edges.len() {
-                            self.subgraph_mut(&sub).edges[i].attrs.set(name, val);
+                            self.subgraph_mut(&sub).edges[i]
+                                .attrs
+                                .set_with_html(name, val, html);
                         }
                     }
                 }
             }
+            // setattr's tail agxset_ (attr.c:306, 507-521) also updates the
+            // graph's dict default; for a subgraph with no local entry that
+            // *inserts* one carrying the new value — which is what makes the
+            // next assignment at this subgraph an update-local (and with it
+            // unviewsubgraphsattr's pinning) reachable from a parse.
+            if matches!(cat, AttrCat::Graph) && !path.is_empty() {
+                self.subgraph_mut(path)
+                    .attrs
+                    .graph
+                    .set_with_html(name, val, html);
+            }
         }
         if matches!(cat, AttrCat::Graph) {
-            self.subgraph_mut(path).attrs.own.set(name, val);
+            self.subgraph_mut(path)
+                .attrs
+                .own
+                .set_with_html(name, val, html);
         }
         // attrstmt(): only declarations made at the root are printed as
         // defaults by the canonical writer
-        if at_root {
+        if mark_print && at_root {
             self.attrs.table_mut(cat).mark_print(name, true);
         }
     }
@@ -646,12 +713,26 @@ impl Graph {
     /// The merged default table for `cat` at `path` — locals shadowing
     /// ancestors, in name order (what the writer iterates).
     pub fn default_attrs(&self, path: &[usize], cat: AttrCat) -> Vec<(&str, &str)> {
-        let mut merged: Vec<(&str, &str)> = Vec::new();
+        self.default_attrs_html(path, cat)
+            .into_iter()
+            .map(|(n, v, _)| (n, v))
+            .collect()
+    }
+
+    /// [`Self::default_attrs`] keeping each entry's html bit: C seeds an
+    /// object's own value with `agstrdup_html` when the winning default is
+    /// html (attr.c `agmakeattrs`/`addattr`), so the bit must travel with the
+    /// snapshot.
+    fn default_attrs_html(&self, path: &[usize], cat: AttrCat) -> Vec<(&str, &str, bool)> {
+        let mut merged: Vec<(&str, &str, bool)> = Vec::new();
         for depth in 0..=path.len() {
             for d in self.subgraph(&path[..depth]).attrs.table(cat).iter() {
-                match merged.iter_mut().find(|(n, _)| *n == d.name.as_str()) {
-                    Some(slot) => slot.1 = d.defval.as_str(),
-                    None => merged.push((d.name.as_str(), d.defval.as_str())),
+                match merged.iter_mut().find(|(n, _, _)| *n == d.name.as_str()) {
+                    Some(slot) => {
+                        slot.1 = d.defval.as_str();
+                        slot.2 = d.html;
+                    }
+                    None => merged.push((d.name.as_str(), d.defval.as_str(), d.html)),
                 }
             }
         }

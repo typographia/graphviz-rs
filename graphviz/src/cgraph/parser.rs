@@ -340,24 +340,6 @@ impl<'a> Parser<'a> {
         format!("{LOCAL_NAME_PREFIX}{}", self.counter)
     }
 
-    /// Preorder list of every graph path (root first), for `addattr`'s walk
-    /// over the existing objects of a kind.
-    fn all_paths(&self) -> Vec<Vec<usize>> {
-        fn walk(g: &Graph, prefix: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
-            out.push(prefix.clone());
-            for (i, s) in g.subgraphs.iter().enumerate() {
-                prefix.push(i);
-                walk(s, prefix, out);
-                prefix.pop();
-            }
-        }
-        let mut out = Vec::new();
-        if let Some(root) = &self.root {
-            walk(root, &mut Vec::new(), &mut out);
-        }
-        out
-    }
-
     // -- graph : hdr body | error | empty ------------------------------------
 
     fn parse(&mut self) -> Result<Option<Graph>, ParseError> {
@@ -779,64 +761,23 @@ impl<'a> Parser<'a> {
     /// unknown on the path to the root becomes a root-level declaration with
     /// an empty default and `print` unset (`setattr` never sets it — only
     /// `attrstmt`'s loop does), and `addattr` seeds every *existing* object of
-    /// that kind with the default.
+    /// that kind with the default. The model's `declare_attr` is exactly that
+    /// `setattr` call, including its tail `agxset_` (attr.c:507-521), which
+    /// for graph-kind attributes also inserts the empty default into the
+    /// declaring subgraph's own dict.
     fn declare_attr(&mut self, cat: AttrCat, name: &str) {
         let path = self.path();
-        if self.g().attr_def(&path, cat, name).is_some() {
-            return;
-        }
-        {
-            let g = self.g();
-            match cat {
-                AttrCat::Graph => g.attrs.graph.set(name, ""),
-                AttrCat::Node => g.attrs.node.set(name, ""),
-                AttrCat::Edge => g.attrs.edge.set(name, ""),
-            }
-        }
-        let paths = self.all_paths();
-        let g = self.g();
-        match cat {
-            AttrCat::Graph => {
-                for p in &paths {
-                    g.subgraph_mut(p).attrs.own.set(name, "");
-                }
-            }
-            AttrCat::Node => {
-                let n = g.iter_nodes().count();
-                for i in 0..n {
-                    g.node_mut(i).attrs.set(name, "");
-                }
-            }
-            AttrCat::Edge => {
-                for p in &paths {
-                    let n = g.subgraph(p).edges.len();
-                    for i in 0..n {
-                        g.subgraph_mut(p).edges[i].attrs.set(name, "");
-                    }
-                }
-            }
-        }
+        self.g().declare_attr(&path, cat, name);
     }
 
-    /// `attrstmt`'s value assignment: `agattr_text(S->g, kind, name, value)`
-    /// (through `agattr_html` for HTML-like values) — the default of the
-    /// current graph, and for graph-kind attributes the graph's own value too.
-    /// `set_attr` sets `print` when this is the root, as `attrstmt` does.
+    /// `attrstmt`'s value assignment: `agattr_html`/`agattr_text(S->g, kind,
+    /// name, value)` — the default of the current graph, and for graph-kind
+    /// attributes the graph's own value too. `set_attr_html` keeps the
+    /// HTML-like bit on every slot it touches and sets `print` when this is
+    /// the root, as `attrstmt` does.
     fn set_default(&mut self, cat: AttrCat, name: &str, value: &str, html: bool) {
         let path = self.path();
-        self.g().set_attr(&path, cat, name, value);
-        if html {
-            let g = self.g();
-            let table = match cat {
-                AttrCat::Graph => &mut g.subgraph_mut(&path).attrs.graph,
-                AttrCat::Node => &mut g.subgraph_mut(&path).attrs.node,
-                AttrCat::Edge => &mut g.subgraph_mut(&path).attrs.edge,
-            };
-            table.set_html(name, value);
-            if matches!(cat, AttrCat::Graph) {
-                g.subgraph_mut(&path).attrs.own.set_html(name, value);
-            }
-        }
+        self.g().set_attr_html(&path, cat, name, value, html);
     }
 
     fn appendattr(&mut self, name: String, value: String, html: bool) {
