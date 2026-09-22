@@ -117,10 +117,11 @@ impl std::fmt::Display for Engine {
 pub const LAYOUT_PLUGIN_LIST: &str =
     " circo dot fdp neato nop nop1 nop2 osage patchwork sfdp twopi";
 
-/// The output devices M0 distinguishes. `svg` and `plain` have renderers of
-/// their own from Tasks 14/15; the rest of the reference build's device list
-/// is accepted at argument time (the CLI validates against it) and renders
-/// nothing yet.
+/// The output devices M0 distinguishes. `canon`, `dot` and `gv` render through
+/// the canonical writer; `svg` and `plain` dispatch to their renderer modules
+/// (stubs until Tasks 14/15); the rest of the reference build's device list is
+/// accepted at argument time (the CLI validates against it) and reports the
+/// same boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Canon,
@@ -128,8 +129,9 @@ pub enum Format {
     Gv,
     Svg,
     Plain,
-    /// A recognized device whose renderer is not ported yet.
-    Other,
+    /// A recognized device whose renderer is not ported yet, carrying its
+    /// spelling for the boundary diagnostic (`-Tps` names "ps").
+    Other(&'static str),
 }
 
 impl Format {
@@ -145,11 +147,48 @@ impl Format {
             "plain" => Some(Format::Plain),
             // the rest of the reference build's device list (probed via
             // `Format: "x" not recognized`), rendered by no M0 core yet
-            "cmap" | "cmapx" | "cmapx_np" | "dot_json" | "eps" | "fig" | "imap" | "imap_np"
-            | "ismap" | "json" | "json0" | "pic" | "plain-ext" | "pov" | "ps" | "ps2"
-            | "svg_inline" | "svgz" | "tk" | "vt" | "vt-24bit" | "vt-4up" | "vt-6up" | "vt-8up"
-            | "vt-8up2" | "xdot" | "xdot1.2" | "xdot1.4" | "xdot_json" => Some(Format::Other),
+            "cmap" => Some(Format::Other("cmap")),
+            "cmapx" => Some(Format::Other("cmapx")),
+            "cmapx_np" => Some(Format::Other("cmapx_np")),
+            "dot_json" => Some(Format::Other("dot_json")),
+            "eps" => Some(Format::Other("eps")),
+            "fig" => Some(Format::Other("fig")),
+            "imap" => Some(Format::Other("imap")),
+            "imap_np" => Some(Format::Other("imap_np")),
+            "ismap" => Some(Format::Other("ismap")),
+            "json" => Some(Format::Other("json")),
+            "json0" => Some(Format::Other("json0")),
+            "pic" => Some(Format::Other("pic")),
+            "plain-ext" => Some(Format::Other("plain-ext")),
+            "pov" => Some(Format::Other("pov")),
+            "ps" => Some(Format::Other("ps")),
+            "ps2" => Some(Format::Other("ps2")),
+            "svg_inline" => Some(Format::Other("svg_inline")),
+            "svgz" => Some(Format::Other("svgz")),
+            "tk" => Some(Format::Other("tk")),
+            "vt" => Some(Format::Other("vt")),
+            "vt-24bit" => Some(Format::Other("vt-24bit")),
+            "vt-4up" => Some(Format::Other("vt-4up")),
+            "vt-6up" => Some(Format::Other("vt-6up")),
+            "vt-8up" => Some(Format::Other("vt-8up")),
+            "vt-8up2" => Some(Format::Other("vt-8up2")),
+            "xdot" => Some(Format::Other("xdot")),
+            "xdot1.2" => Some(Format::Other("xdot1.2")),
+            "xdot1.4" => Some(Format::Other("xdot1.4")),
+            "xdot_json" => Some(Format::Other("xdot_json")),
             _ => None,
+        }
+    }
+
+    /// The spelling this format was parsed from (`Engine::name`'s twin).
+    pub fn name(&self) -> &'static str {
+        match self {
+            Format::Canon => "canon",
+            Format::Dot => "dot",
+            Format::Gv => "gv",
+            Format::Svg => "svg",
+            Format::Plain => "plain",
+            Format::Other(name) => name,
         }
     }
 }
@@ -188,18 +227,26 @@ impl Job {
     }
 
     /// `gvRenderJobs`: renders the (already laid-out) graph into `w`. The
-    /// canonical-writer formats dispatch on [`Prefix`]; the rest are M0 stubs.
+    /// canonical-writer formats dispatch on [`Prefix`]; every other device
+    /// reports the M0 boundary through its (stub) renderer until Tasks 14/15
+    /// fill it in.
     ///
-    /// Note for the CLI: for a stub format upstream *would* render into the
-    /// `-o` file here, consuming the first-graph output slot
-    /// (gvdevice.c:318-330); the stub renders nothing, so the port's `-o`
-    /// slot stays untouched for stub formats until Tasks 14/15 fill the
-    /// renderers in.
+    /// Note for the CLI: for a stub format the caller still opens the `-o`
+    /// file and consumes the first-graph output slot (gvdevice.c:318-330
+    /// semantics are kept), but nothing is written — so the file exists
+    /// **empty** where C's render would have filled it. Documented deviation.
     pub fn render(&self, g: &Graph, w: &mut dyn io::Write) -> io::Result<()> {
         let mode = match self.format {
             Format::Canon => Mode::Canon,
             Format::Dot | Format::Gv => Mode::Dot,
-            Format::Svg | Format::Plain | Format::Other => return Ok(()),
+            Format::Svg => return crate::render::svg::render_svg(g, w),
+            Format::Plain => return crate::render::plain::render_plain(g, w),
+            Format::Other(_) => {
+                return Err(io::Error::other(format!(
+                    "output format \"{}\" is not implemented in this build (M0 renders canon, dot and gv)",
+                    self.format.name()
+                )));
+            }
         };
         write::agwrite_prefix(g, w, mode, self.prefix())
     }
@@ -212,11 +259,12 @@ pub enum LayoutFailure {
     /// The nop path's failure (`neato_layout` → `init_nop`). `bad_pos` holds
     /// one `(node, pos)` pair per unparseable non-empty `pos` value, in node
     /// creation order (`user_pos`, neatoinit.c:135-137) — these print even
-    /// when the graph is otherwise fine (probed: a `cluster`-prefixed node
-    /// with a malformed `pos` errors and still exits 0 on the render). At
-    /// most one `no_pos` follows: the first node without a position, with the
-    /// graph name for `node %s in graph %s has no position` +
-    /// `as required by the -n flag` (neatoinit.c:529, 1357).
+    /// when every node is otherwise exempt from the position check (probed: a
+    /// `cluster`-prefixed node with a malformed `pos` errors here, still
+    /// renders, and the run exits 1 through `agerrors`). At most one `no_pos`
+    /// follows: the first node without a position, with the graph name for
+    /// `node %s in graph %s has no position` + `as required by the -n flag`
+    /// (neatoinit.c:529, 1357).
     Nop {
         bad_pos: Vec<(String, String)>,
         no_pos: Option<(String, String)>,
@@ -430,8 +478,9 @@ fn strtod_body(s: &str) -> Option<(f64, usize)> {
         return Some((f64::NAN, used));
     }
     if lower.starts_with("0x") {
-        // the sign was already peeled, so only the bare form can appear
-        return hex_float(&s[2..]);
+        // the sign was already peeled, so only the bare form can appear;
+        // hex_float measures past the prefix, which belongs to the count
+        return hex_float(&s[2..]).map(|(value, used)| (value, used + 2));
     }
     decimal_float(s)
 }

@@ -29,9 +29,10 @@
 //!   layout (upstream lays the graph out first, so their output carries `pos`,
 //!   `bb` and the layout-time attribute order — real layout is M1);
 //! - every other recognized format (C's device list) is accepted at argument
-//!   time but renders nothing yet (SVG lands with Task 14, plain with Task 15);
-//!   for the same reason a stub format does not consume the `-o` slot the way
-//!   C's render would (see `gvc::Job::render`);
+//!   time but its render reports the M0 boundary — an explicit
+//!   not-implemented error, exit 1 — instead of bytes (SVG lands with Task
+//!   14, plain with Task 15); the `-o` file is still created and its
+//!   first-graph slot consumed, it just stays empty (see `gvc::Job::render`);
 //! - the layout engines that really lay out (`neato`, `fdp`, `sfdp`, `twopi`,
 //!   `circo`, `osage`, `patchwork`) fail with an explicit not-implemented
 //!   error where C runs a real layout (`gvc` documents the boundary); the nop
@@ -528,8 +529,9 @@ const AGERR: i32 = 1;
 /// unrecognized `-T` value, `gvplugin_list(gvc, API_device, val)`
 /// (input.c:328-331; each name is prefixed with a space). M0 has no plugin
 /// configuration, so the reference build's list is pinned verbatim (probed
-/// byte-exactly, leading space included).
-const REFERENCE_DEVICES: &str = concat!(
+/// byte-exactly, leading space included). Public so the tests can pin
+/// `gvc::Format::parse` against it.
+pub const REFERENCE_DEVICES: &str = concat!(
     " canon cmap cmapx cmapx_np dot dot_json eps fig gv imap imap_np ismap",
     " json json0 pic plain plain-ext pov ps ps2 svg svg_inline svgz tk",
     " vt vt-24bit vt-4up vt-6up vt-8up vt-8up2 xdot xdot1.2 xdot1.4 xdot_json",
@@ -801,7 +803,14 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
     } else {
         &mut stdout
     };
-    let _ = job.render(g, sink);
+    // A stub renderer's boundary report counts like a render error (exit 1);
+    // the `-o` file above was already created and the slot consumed — where
+    // C's render would have written bytes, the file stays empty until Tasks
+    // 14/15 fill the renderers in.
+    if let Err(e) = job.render(g, sink) {
+        eprintln!("Error: {e}");
+        reported = true;
+    }
     // gvdevice_close: the file is closed and its name forgotten
     if to_file {
         out.file = None;
@@ -925,7 +934,13 @@ pub fn run(argv: Vec<String>) -> i32 {
                         // file is the name `agconcat` was handed — `<stdin>` or
                         // the command-line spelling.
                         ErrorKind::Syntax => {
-                            eprint_raw(&format!("Error: {name}: {}\n", e.msg));
+                            // two domains: `name` comes from argv (real
+                            // UTF-8, which C echoes byte for byte — plain
+                            // stderr writing), while `e.msg` quotes input
+                            // lexemes (the Latin-1 projection, which must go
+                            // back out one byte per char)
+                            eprint!("Error: {name}: ");
+                            eprint_raw(&format!("{}\n", e.msg));
                             max_err = max_err.max(AGERR);
                         }
                         // unreachable through this entry point (the empty input is

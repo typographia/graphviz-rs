@@ -252,15 +252,20 @@ fn unknown_format_stops_at_its_argument_position() {
 }
 
 #[test]
-fn formats_without_an_m0_renderer_stay_silent() {
-    // M0 stub: formats whose renderer lands with Task 14/15 are accepted at
-    // argument time (C's list) but produce no output yet. Documented in
-    // `cli::run`; this pins the stub so the arrival of the real renderer is a
-    // conscious change here.
+fn formats_without_an_m0_renderer_fail_loudly() {
+    // P4 amendment (Task 12 fix round 1): formats whose renderer lands with
+    // Task 14/15 are accepted at argument time (C's list) but their render
+    // reports the M0 boundary instead of silently producing nothing — the
+    // same honest failure the unimplemented layout engines give. Documented
+    // in `cli::run` and `gvc::Job::render`; this pins the stub so the arrival
+    // of the real renderer is a conscious change here.
     let out = run_dot(&["-Tsvg"], b"digraph{a->b}");
-    assert_eq!(code(&out), 0);
+    assert_eq!(code(&out), 1);
     assert_eq!(out.stdout, b"", "svg lands with Task 14");
-    assert_eq!(out.stderr, b"");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Error: output format \"svg\" is not implemented in this build (M0 renders canon, dot and gv)\n"
+    );
 }
 
 // ----------------------------------------------------------- input errors

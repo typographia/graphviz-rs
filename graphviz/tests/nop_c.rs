@@ -567,6 +567,33 @@ fn pos_parsing_follows_sscanf() {
     assert_eq!(bad("digraph{a [pos=\"\"]}").len(), 0); // empty is simply no pos
 }
 
+/// Hex-float `pos` values parse like glibc strtod: `0x1` = 1, `0x10` = 16,
+/// `0xA.8p1` = 21 — and the value's `,` separator must be looked for *after*
+/// the whole number, prefix included (fix round 1: the `0x` length was
+/// dropped from the consumed count, so every hex pos misparsed as
+/// `expected two doubles`).
+#[test]
+fn hex_float_pos_parses() {
+    let Some(dot) = oracle() else { return };
+    for (pos, x, y) in [
+        ("0x1,2", 1.0, 2.0),
+        ("0x10,1", 16.0, 1.0),
+        ("0xA.8p1,2", 21.0, 2.0),
+        ("0X10,2", 16.0, 2.0),
+    ] {
+        let src = format!("digraph{{a [pos=\"{pos}\"]}}");
+        // the oracle accepts every form with exit 0
+        let mine = run_dot(&["-Knop1", "-Tcanon"], src.as_bytes());
+        let theirs = run_ref(&dot, &["-Knop1", "-Tcanon"], src.as_bytes());
+        assert_eq!(code(&mine), 0, "{pos}");
+        assert_eq!(mine.stdout, theirs.stdout, "{pos}");
+        // and the cache holds the decoded values
+        let mut g = parse_dot(&src).expect("parse");
+        layout(&mut g, Engine::Nop1).expect("layout");
+        assert_eq!(g.layout.pos[0], Some([x, y]), "{pos}");
+    }
+}
+
 /// The failure shapes of the nop path, in C's emission order: one
 /// `expected two doubles` per malformed node first, then the first node
 /// without a position — with `cluster`-prefixed names exempt from the check
@@ -706,24 +733,86 @@ fn ndim_follows_the_dim_attribute() {
 
 // ------------------------------------------------------------ format stubs
 
-/// An accepted format whose renderer lands with Tasks 14/15 still *lays out*
-/// (so its errors surface) and renders nothing yet — the documented M0 stub.
+/// P4 amendment (fix round 1): a recognized format whose renderer has not
+/// landed fails **loudly** — the layout still runs first (so nop errors
+/// surface), then the render reports the boundary like the unimplemented
+/// engines do. Rendering nothing with exit 0 was the pre-review stub.
 #[test]
-fn stub_formats_lay_out_but_render_nothing() {
+fn stub_formats_fail_loudly() {
     let Some(dot) = oracle() else { return };
-    // pos-carrying: the layout succeeds, the render is the stub
+    // pos-carrying: the layout succeeds, the render reports the boundary
     let mine = run_dot(&["-Knop1", "-Tsvg"], b"digraph{a [pos=\"1,2\"]}");
-    assert_eq!(code(&mine), 0);
+    assert_eq!(code(&mine), 1);
     assert!(mine.stdout.is_empty());
-    // pos-less: the layout failure surfaces with exit 1
+    assert_eq!(
+        String::from_utf8_lossy(&mine.stderr),
+        "Error: output format \"svg\" is not implemented in this build (M0 renders canon, dot and gv)\n"
+    );
+    // the same for a `plain` run, and for the rest of the device list (`-Tps`
+    // names its own spelling)
+    let mine = run_dot(&["-Knop1", "-Tplain"], b"digraph{a [pos=\"1,2\"]}");
+    assert_eq!(
+        String::from_utf8_lossy(&mine.stderr),
+        "Error: output format \"plain\" is not implemented in this build (M0 renders canon, dot and gv)\n"
+    );
+    let mine = run_dot(&["-Knop1", "-Tps"], b"digraph{a [pos=\"1,2\"]}");
+    assert_eq!(
+        String::from_utf8_lossy(&mine.stderr),
+        "Error: output format \"ps\" is not implemented in this build (M0 renders canon, dot and gv)\n"
+    );
+    // pos-less: the layout failure surfaces *before* the stub report (C's
+    // stderr stops after the pair; ours adds the boundary line where C would
+    // have written svg bytes)
     let mine = run_dot(&["-Knop1", "-Tsvg"], b"digraph{a}");
     let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], b"digraph{a}");
     assert_eq!(code(&mine), 1);
     assert_eq!(
-        error_lines(&String::from_utf8_lossy(&mine.stderr)),
+        error_lines(&String::from_utf8_lossy(&theirs.stderr)),
         "Error: node a in graph %1 has no position\nas required by the -n flag\n"
     );
-    assert_eq!(mine.stderr, theirs.stderr);
+    assert_eq!(
+        String::from_utf8_lossy(&mine.stderr),
+        "Error: node a in graph %1 has no position\nas required by the -n flag\n\
+         Error: output format \"svg\" is not implemented in this build (M0 renders canon, dot and gv)\n"
+    );
+    // the `-o` file is still created and the slot consumed, but stays empty
+    // until Tasks 14/15 fill the renderers (documented stub deviation)
+    let file = std::env::temp_dir().join("graphviz-rs-stub-o-test.txt");
+    let _ = std::fs::remove_file(&file);
+    let path = file.to_str().expect("temp path");
+    let mine = run_dot(
+        &["-Knop1", "-Tsvg", "-o", path],
+        b"digraph{a [pos=\"1,2\"]}",
+    );
+    assert_eq!(code(&mine), 1);
+    assert!(file.exists(), "-o file created even for the stub");
+    let written = std::fs::read(&file).expect("read -o file");
+    assert!(written.is_empty(), "no bytes until Task 14 renders svg");
+    let _ = std::fs::remove_file(&file);
+}
+
+/// The device list the `-T` validation pins (`REFERENCE_DEVICES`) and the
+/// `gvc::Format` dispatch must agree: every name C accepts resolves to a
+/// format, and nothing else does.
+#[test]
+fn every_reference_device_maps_to_a_format() {
+    let devices: Vec<&str> = graphviz::cli::REFERENCE_DEVICES
+        .split(' ')
+        .filter(|d| !d.is_empty())
+        .collect();
+    assert!(!devices.is_empty());
+    for device in devices {
+        assert!(
+            graphviz::gvc::Format::parse(device).is_some(),
+            "-T{device} is a reference device but gvc::Format::parse rejects it"
+        );
+    }
+    for bogus in ["", "bogus", "SVG", "canon "] {
+        assert!(
+            graphviz::gvc::Format::parse(bogus).is_none(),
+            "-T{bogus:?} is not a device but gvc::Format::parse accepts it"
+        );
+    }
 }
 
 /// The canon writer runs *without* the dot-engine prefix under nop: the
