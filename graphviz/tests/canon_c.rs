@@ -1,0 +1,698 @@
+//! Behavioural tests for the canonical writer (`graphviz/src/cgraph/write.rs`),
+//! a port of `$GV_C/lib/cgraph/write.c` — the byte-exact `-Tcanon` output.
+//!
+//! The exact-string expectations below were pinned against the reference
+//! binary (`cross-validate/ref-root/bin/dot -Tcanon`), with the probe input
+//! quoted in each test. The corpus gate at the bottom is the M0 acceptance
+//! check: `parse_dot(corpus) -> agwrite` must reproduce
+//! `golden/canon/<name>.canon` byte for byte for all 85 corpus files.
+
+use graphviz::cgraph::parser::parse_dot;
+use graphviz::cgraph::write::{Mode, agwrite, agwrite_mode};
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+/// Parses `input` (Latin-1 projected, i.e. one char per input byte) and
+/// returns the canonical bytes the writer emits.
+fn canon(input: &str) -> Vec<u8> {
+    let g = parse_dot(input).expect("input should parse");
+    let mut out = Vec::new();
+    agwrite(&g, &mut out).expect("write should succeed");
+    out
+}
+
+fn canon_str(input: &str) -> String {
+    String::from_utf8(canon(input)).expect("canon output is valid UTF-8 for ASCII inputs")
+}
+
+/// Asserts the exact canonical output of `input`.
+fn assert_canon(input: &str, expected: &str) {
+    assert_eq!(canon_str(input), expected, "input: {input:?}");
+}
+
+/// Resolves a path under `cross-validate/`, which lives in the repository
+/// root. In a `.superpowers/wt/<task>` worktree the checkout root is three
+/// levels up from the crate; the worktree's own `cross-validate` may carry
+/// symlinks to the main checkout's reference assets.
+fn under_cross_validate(rel: &[&str]) -> Option<std::path::PathBuf> {
+    let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for root in [manifest.join(".."), manifest.join("../../../..")] {
+        let mut p = root.join("cross-validate");
+        for part in rel {
+            p.push(part);
+        }
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Every line of `corpus.list` (85 corpus files, relative to `cross-validate/`).
+fn corpus_list() -> Option<Vec<String>> {
+    let list = under_cross_validate(&["corpus.list"])?;
+    let text = std::fs::read_to_string(list).ok()?;
+    Some(
+        text.lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(str::to_string)
+            .collect(),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// the exact form of the simplest graphs (golden excerpts)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn empty_graph_prints_the_seeded_default_only() {
+    // probe: `digraph {}` — the gvContext-seeded node default prints because
+    // its value is non-empty, even though `print` is unset; the anonymous
+    // root prints no name (write.c write_hdr).
+    assert_canon("digraph {}", "digraph {\n\tnode [label=\"\\N\"];\n}\n");
+}
+
+#[test]
+fn single_edge_graph() {
+    // probe: `digraph{a->b}` — the head node is swallowed into the edge line
+    assert_canon(
+        "digraph{a->b}",
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n",
+    );
+}
+
+#[test]
+fn named_and_strict_roots() {
+    // probe: `digraph G {}` / `strict digraph {a->b a->b}`
+    assert_canon("digraph G {}", "digraph G {\n\tnode [label=\"\\N\"];\n}\n");
+    assert_canon(
+        "strict digraph{a->b a->b}",
+        "strict digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n",
+    );
+    // undirected edges print with ` -- `
+    assert_canon(
+        "graph{a--b}",
+        "graph {\n\tnode [label=\"\\N\"];\n\ta -- b;\n}\n",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// print flags (attrstmt at the root vs bindattrs declarations)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn node_statement_does_not_create_a_default_section() {
+    // probe: `digraph{a [color=red]}` — bindattrs declares `color` with an
+    // empty default and no print flag, so the node section stays empty
+    assert_canon(
+        "digraph{a [color=red]}",
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta\t[color=red];\n}\n",
+    );
+}
+
+#[test]
+fn root_attr_statement_prints_defaults_and_evicts_seeded_values() {
+    // probe: `digraph{a node [color=red]}` — the attrstmt prints the default
+    // section, and a node created under it shows its (seeded, then changed)
+    // own value as non-default
+    assert_canon(
+        "digraph{a node [color=red]}",
+        concat!(
+            "digraph {\n",
+            "\tnode [color=red,\n",
+            "\t\tlabel=\"\\N\"\n",
+            "\t];\n",
+            "\ta\t[color=\"\"];\n",
+            "}\n",
+        ),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// string canonicalization (write.c _agstrcanon)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn quoting_rules_table() {
+    // each case: input statement -> the node line of the canon output
+    // (probed with `dot -Tcanon`)
+    let cases: &[(&str, &str)] = &[
+        ("digraph{\"node\"}", "\t\"node\";\n"),     // token protection
+        ("digraph{123}", "\t123;\n"),               // numeric prefix stays bare
+        ("digraph{-1.5}", "\t-1.5;\n"),             // negative number
+        ("digraph{\"123\"}", "\t123;\n"),           // quoted input, bare output
+        ("digraph{a_b}", "\ta_b;\n"),               // identifier chars
+        ("digraph{\"a b\"}", "\t\"a b\";\n"),       // space forces quotes
+        ("digraph{\"a\\\"b\"}", "\t\"a\\\"b\";\n"), // quote escaped
+        ("digraph{\"a\\\\N\"}", "\t\"a\\\\N\";\n"), // escape start forces quotes
+        ("digraph{\"-\"}", "\t\"-\";\n"),           // lone minus is quoted
+        ("digraph{\"\"}", "\t\"\";\n"),             // empty name prints as ""
+        // a dot outside a numeric prefix is an ordinary punctuation char and
+        // forces quotes (write.c:161: only alnum/_/non-ASCII are exempt)
+        ("digraph{\"a.b\"}", "\t\"a.b\";\n"),
+    ];
+    for (input, line) in cases {
+        let out = canon_str(input);
+        let expected = format!("digraph {{\n\tnode [label=\"\\N\"];\n{line}}}\n");
+        assert_eq!(out, expected, "input: {input:?}");
+    }
+}
+
+#[test]
+fn graph_names_are_canonicalized_too() {
+    // probe: `digraph "" {}` / `digraph "my graph" { a }` /
+    // `digraph{subgraph "s 1" {a}}`
+    assert_canon(
+        "digraph \"\" {}",
+        "digraph \"\" {\n\tnode [label=\"\\N\"];\n}\n",
+    );
+    assert_canon(
+        "digraph \"my graph\" { a }",
+        "digraph \"my graph\" {\n\tnode [label=\"\\N\"];\n\ta;\n}\n",
+    );
+    assert_canon(
+        "digraph{subgraph \"s 1\" {a}}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tsubgraph \"s 1\" {\n",
+            "\t\ta;\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn deep_anonymous_nesting_splices_flat() {
+    // irrelevant anonymous subgraphs splice recursively (the parser itself is
+    // bounded at 3331 open bodies; the writer must survive the same depth)
+    for depth in [50usize, 500] {
+        let input = format!("digraph{{{}a{}}}", "{".repeat(depth), "}".repeat(depth));
+        assert_canon(&input, "digraph {\n\tnode [label=\"\\N\"];\n\ta;\n}\n");
+    }
+}
+
+#[test]
+fn html_like_values_print_angle_quoted() {
+    // probe: `digraph{a[label=<>]}` / custom-html-label.gv
+    assert_canon(
+        "digraph{a[label=<>]}",
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta\t[label=<>];\n}\n",
+    );
+}
+
+#[test]
+fn long_strings_fold_at_non_id_boundaries() {
+    // probe: a 199-char label of "word " groups folds after 130 chars
+    let words = "word ".repeat(39) + "word";
+    let out = canon_str(&format!("digraph{{n[label=\"{words}\"]}}"));
+    // the exact fold position: 130 chars, then `\<newline>`
+    let first = &words[..130];
+    let rest = &words[130..];
+    let expected_label = format!("\"{first}\\\n{rest}\"");
+    assert!(
+        out.contains(&format!("\tn\t[label={expected_label}];\n")),
+        "no fold in:\n{out}"
+    );
+}
+
+#[test]
+fn strings_without_boundaries_never_fold() {
+    // probe: 200 `a`s stay on one line (no non-id char to fold after)
+    let long = "a".repeat(200);
+    let out = canon_str(&format!("digraph{{n[label=\"{long}\"]}}"));
+    assert!(out.contains(&format!("\tn\t[label={long}];\n")), "{out}");
+}
+
+#[test]
+fn linelength_attribute_overrides_the_fold_limit() {
+    // probe: `graph[linelength=60]` folds a 145-char label at 60-char
+    // boundaries (60/60/25)
+    let words = "word ".repeat(29) + "wor";
+    let out = canon_str(&format!(
+        "digraph{{graph[linelength=60] n[label=\"{words}\"]}}"
+    ));
+    let expected_label = format!(
+        "\"{}\\\n{}\\\n{}\"",
+        &words[..60],
+        &words[60..120],
+        &words[120..]
+    );
+    assert!(
+        out.contains(&format!("\tn\t[label={expected_label}];\n")),
+        "unexpected folding:\n{out}"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// attribute sections and merging
+// ---------------------------------------------------------------------------
+
+#[test]
+fn subgraph_defaults_print_inside_the_subgraph() {
+    // probe: `digraph{node[color=red] subgraph C{node[color=blue] a}}`
+    assert_canon(
+        "digraph{node[color=red] subgraph C{node[color=blue] a}}",
+        concat!(
+            "digraph {\n",
+            "\tnode [color=red,\n",
+            "\t\tlabel=\"\\N\"\n",
+            "\t];\n",
+            "\tsubgraph C {\n",
+            "\t\tnode [color=blue];\n",
+            "\t\ta;\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn anonymous_but_relevant_subgraphs_print_a_bare_block() {
+    // probe: `digraph{{rank=same a b}}` — the own `rank` value differs from
+    // the parent's, so the anonymous subgraph is relevant; it has no name,
+    // so write_hdr prints no "subgraph" keyword
+    assert_canon(
+        "digraph{{rank=same a b}}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\t{\n",
+            "\t\tgraph [rank=same];\n",
+            "\t\ta;\n",
+            "\t\tb;\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn anonymous_irrelevant_subgraphs_are_spliced_into_the_parent() {
+    // probe: `digraph{{a} b}` — no own values, no local defaults
+    assert_canon(
+        "digraph{{a} b}",
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta;\n\tb;\n}\n",
+    );
+    // probe: `digraph{ {graph[rankdir=LR] a} }` — a local graph attribute
+    // makes the subgraph relevant again
+    assert_canon(
+        "digraph{ {graph[rankdir=LR] a} }",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\t{\n",
+            "\t\tgraph [rankdir=LR];\n",
+            "\t\ta;\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// edge lines: keys, ports, order
+// ---------------------------------------------------------------------------
+
+#[test]
+fn edge_key_prints_first_and_folds_with_the_attrs() {
+    // probe: `digraph{a->b[key=x]}` and `digraph{a->b[key=x;label=y]}`
+    assert_canon(
+        "digraph{a->b[key=x]}",
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b\t[key=x];\n}\n",
+    );
+    assert_canon(
+        "digraph{a->b[key=x;label=y]}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\ta -> b\t[key=x,\n",
+            "\t\tlabel=y];\n",
+            "}\n",
+        ),
+    );
+    // an empty key is not a name (write.c EMPTY(p))
+    assert_canon(
+        "digraph{a->b[key=\"\"]}",
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n",
+    );
+}
+
+#[test]
+fn ports_move_from_attributes_to_colon_syntax() {
+    // probe: `digraph{a:ne->b}` / `digraph{a->b[tailport=ne]}` /
+    // `digraph{a->b:por:t1}`
+    assert_canon(
+        "digraph{a:ne->b}",
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta:ne -> b;\n}\n",
+    );
+    assert_canon(
+        "digraph{a->b[tailport=ne]}",
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta:ne -> b;\n}\n",
+    );
+    assert_canon(
+        "digraph{a->b:por:t1}",
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b:por:t1;\n}\n",
+    );
+    // an edge-default tailport prints as a default *and* as port syntax
+    assert_canon(
+        "digraph{edge[tailport=x] a->b}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tedge [tailport=x];\n",
+            "\ta:x -> b;\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn out_edges_are_sorted_by_head_creation_order() {
+    // probe: `digraph{a->c;a->b;a->a}` prints `a -> a; a -> c; a -> b;`
+    // (the head AGSEQ order: a=0, c=1, b=2)
+    assert_canon(
+        "digraph{a->c;a->b;a->a}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\ta -> a;\n",
+            "\ta -> c;\n",
+            "\ta -> b;\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn default_section_skip_rules() {
+    // probe: `digraph{ node [color=""] }` — a root declaration prints even
+    // with an empty value (the print flag is set)
+    assert_canon(
+        "digraph{ node [color=\"\"] }",
+        concat!(
+            "digraph {\n",
+            "\tnode [color=\"\",\n",
+            "\t\tlabel=\"\\N\"\n",
+            "\t];\n",
+            "}\n",
+        ),
+    );
+    // probe: a subgraph's empty unprinted shadow of a root entry that is
+    // empty *and* printed is skipped (write.c:273-279)
+    assert_canon(
+        "digraph{ edge [tailport=\"\"] subgraph s { edge [tailport=\"\"] a->b } }",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tedge [tailport=\"\"];\n",
+            "\tsubgraph s {\n",
+            "\t\ta -> b;\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+    // probe: a subgraph's empty unprinted shadow of a root entry that is
+    // empty and *unprinted* is printed (the parent check does not skip it)
+    assert_canon(
+        "digraph{ subgraph s { node [color=\"\"] a } }",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tsubgraph s {\n",
+            "\t\tnode [color=\"\"];\n",
+            "\t\ta;\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn node_written_before_its_edge_when_it_has_own_attributes() {
+    // probe: `digraph{a->b b[color=red]}` — b qualifies for a standalone
+    // write (non-default attrs) and is written inline before the edge
+    assert_canon(
+        "digraph{a->b b[color=red]}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tb\t[color=red];\n",
+            "\ta -> b;\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn node_rewritten_in_a_sibling_subgraph_prints_bare() {
+    // probe: `digraph{subgraph A { x [color=red] } subgraph B { x } }` —
+    // the second write finds AGATTRWF set and prints the name only
+    assert_canon(
+        "digraph{subgraph A { x [color=red] } subgraph B { x } }",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tsubgraph A {\n",
+            "\t\tx\t[color=red];\n",
+            "\t}\n",
+            "\tsubgraph B {\n",
+            "\t\tx;\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// the ranking-phase structure mutations the reference -Tcanon applies
+// ---------------------------------------------------------------------------
+
+#[test]
+fn root_edges_between_cluster_members_print_inside_the_cluster() {
+    // probe: `digraph{subgraph cluster_outer {a b subgraph cluster_inner {b c}} a->c b->d}`
+    // — dot's node_induce installs a->c into cluster_outer (head c is a
+    // member), so it prints there and is suppressed at the root; b->d has a
+    // root-only head and stays at the root.
+    assert_canon(
+        "digraph{subgraph cluster_outer {a b subgraph cluster_inner {b c}} a->c b->d}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tsubgraph cluster_outer {\n",
+            "\t\tsubgraph cluster_inner {\n",
+            "\t\t\tb;\n",
+            "\t\t\tc;\n",
+            "\t\t}\n",
+            "\t\ta -> c;\n",
+            "\t}\n",
+            "\tb -> d;\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn cluster_edges_only_induce_when_the_head_is_a_member() {
+    // probe: `digraph{subgraph cluster_outer {x subgraph cluster_inner {x} y} x->y}`
+    assert_canon(
+        "digraph{subgraph cluster_outer {x subgraph cluster_inner {x} y} x->y}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tsubgraph cluster_outer {\n",
+            "\t\tsubgraph cluster_inner {\n",
+            "\t\t\tx;\n",
+            "\t\t}\n",
+            "\t\tx -> y;\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn a_node_in_two_sibling_clusters_is_evicted_from_the_later_one() {
+    // probe: `digraph{subgraph cluster_x {a b} subgraph cluster_y {a c}}` —
+    // node_induce's "at most one cluster per level" evicts `a` from
+    // cluster_y, which also keeps a->c out of it
+    assert_canon(
+        "digraph{subgraph cluster_x {a b} subgraph cluster_y {a c}}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tsubgraph cluster_x {\n",
+            "\t\ta;\n",
+            "\t\tb;\n",
+            "\t}\n",
+            "\tsubgraph cluster_y {\n",
+            "\t\tc;\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+    assert_canon(
+        "digraph{subgraph cluster_x {a b} subgraph cluster_y {a c} a->c}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tsubgraph cluster_x {\n",
+            "\t\ta;\n",
+            "\t\tb;\n",
+            "\t}\n",
+            "\tsubgraph cluster_y {\n",
+            "\t\tc;\n",
+            "\t}\n",
+            "\ta -> c;\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn evicting_a_node_deletes_its_incident_edge_images() {
+    // probe: `digraph{subgraph cluster_x {a b} subgraph cluster_y {c->b}}` —
+    // `b` is evicted from cluster_y (a member of the earlier cluster_x), and
+    // agdelnodeimage removes c->b from cluster_y with it, so the edge only
+    // prints at the root
+    assert_canon(
+        "digraph{subgraph cluster_x {a b} subgraph cluster_y {c->b}}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tsubgraph cluster_x {\n",
+            "\t\ta;\n",
+            "\t\tb;\n",
+            "\t}\n",
+            "\tsubgraph cluster_y {\n",
+            "\t\tc;\n",
+            "\t}\n",
+            "\tc -> b;\n",
+            "}\n",
+        ),
+    );
+}
+
+#[test]
+fn rankset_members_are_evicted_from_later_clusters() {
+    // probe: `digraph{{rank=same a b} subgraph cluster_c {a d}}` — the rank
+    // set marks `a` before cluster_c collapses, and node_induce evicts it
+    assert_canon(
+        "digraph{{rank=same a b} subgraph cluster_c {a d}}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\t{\n",
+            "\t\tgraph [rank=same];\n",
+            "\t\ta;\n",
+            "\t\tb;\n",
+            "\t}\n",
+            "\tsubgraph cluster_c {\n",
+            "\t\td;\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+    // the reverse order evicts through mark_clusters (cluster.c:317-321)
+    assert_canon(
+        "digraph{subgraph cluster_c {a d} {rank=same a b}}",
+        concat!(
+            "digraph {\n",
+            "\tnode [label=\"\\N\"];\n",
+            "\tsubgraph cluster_c {\n",
+            "\t\td;\n",
+            "\t}\n",
+            "\t{\n",
+            "\t\tgraph [rank=same];\n",
+            "\t\ta;\n",
+            "\t\tb;\n",
+            "\t}\n",
+            "}\n",
+        ),
+    );
+}
+
+// ---------------------------------------------------------------------------
+// the corpus gate (M0 acceptance)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn corpus_canon_matches_the_reference_goldens_byte_for_byte() {
+    let Some(list) = corpus_list() else {
+        println!("skipping corpus gate: cross-validate/corpus.list not found");
+        return;
+    };
+    let corpus_root = under_cross_validate(&["corpus"]).expect("corpus.list implies corpus/");
+    let cross_root = corpus_root.parent().expect("cross-validate/").to_path_buf();
+    let Some(golden_root) = under_cross_validate(&["golden", "canon"]) else {
+        println!(
+            "skipping corpus gate: cross-validate/golden/canon not found (regenerate with cross-validate/generate_corpus.sh)"
+        );
+        return;
+    };
+
+    let mut checked = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+    for entry in &list {
+        let src_path = cross_root.join(entry);
+        let file_name = src_path.file_name().expect("corpus file").to_string_lossy();
+        let golden_path = golden_root.join(format!("{file_name}.canon"));
+        let Ok(golden) = std::fs::read(&golden_path) else {
+            failures.push(format!("{entry}: golden {} missing", golden_path.display()));
+            continue;
+        };
+        let bytes = std::fs::read(&src_path).expect("read corpus file");
+        // the CLI's Latin-1 projection of raw bytes (P13)
+        let src: String = bytes.iter().map(|&b| b as char).collect();
+        let g = match parse_dot(&src) {
+            Ok(g) => g,
+            Err(e) => {
+                failures.push(format!("{entry}: parse failed: {e}"));
+                continue;
+            }
+        };
+        let mut out = Vec::new();
+        if let Err(e) = agwrite(&g, &mut out) {
+            failures.push(format!("{entry}: write failed: {e}"));
+            continue;
+        }
+        if out == golden {
+            checked += 1;
+        } else {
+            failures.push(format!(
+                "{entry}: {} bytes, golden {} bytes (first diff at byte {})",
+                out.len(),
+                golden.len(),
+                out.iter()
+                    .zip(golden.iter())
+                    .position(|(a, b)| a != b)
+                    .map(|i| i + 1)
+                    .unwrap_or(out.len().min(golden.len()) + 1),
+            ));
+        }
+    }
+    println!("corpus gate: {checked}/{} byte-exact", list.len());
+    assert!(
+        failures.is_empty(),
+        "corpus gate failures ({}):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    assert_eq!(checked, list.len(), "every corpus file must be checked");
+}
+
+#[test]
+fn mode_dot_shares_the_canon_source_in_m0() {
+    // -Tdot differs from -Tcanon only by layout-injected attribute values
+    // (bb/pos/width, added by the render core in M1); the writer mode is a
+    // no-op for now.
+    let g = parse_dot("digraph{a->b}").expect("parse");
+    let mut a = Vec::new();
+    let mut b = Vec::new();
+    agwrite_mode(&g, &mut a, Mode::Canon).expect("write");
+    agwrite_mode(&g, &mut b, Mode::Dot).expect("write");
+    assert_eq!(a, b);
+}
