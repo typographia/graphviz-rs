@@ -825,7 +825,7 @@ impl<'a> Writer<'a> {
                 self.put(",\n")?;
                 self.indent()?;
             }
-            let canon_name = self.canonstr(&sym.name, sym.html);
+            let canon_name = self.canonstr(&sym.name, false);
             self.put(&canon_name)?;
             self.put("=")?;
             let canon_val = self.canonstr(&sym.defval, sym.html);
@@ -1078,7 +1078,9 @@ impl<'a> Writer<'a> {
                 self.put(",\n")?;
                 self.indent()?;
             }
-            let canon_name = self.canonstr(&sym.name, sym.html);
+            // sym->name is agstrdup'd without the html bit (attr.c agnewsym),
+            // so the name always canonicalizes as an ordinary string
+            let canon_name = self.canonstr(&sym.name, false);
             self.put(&canon_name)?;
             self.put("=")?;
             let canon_val = self.canonstr(val, html);
