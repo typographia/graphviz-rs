@@ -116,11 +116,18 @@ impl Edge {
 /// One declared attribute — an `Agsym_t`: name, default value, and the
 /// `print` flag attr.c sets when the attribute is declared at the root graph
 /// (`write_dict` skips defaults that are empty and unprinted).
+///
+/// `html` is the HTML-like bit of the stored C string (`agstrdup_html`,
+/// `lib/cgraph/refstr.c`): `agstrcanon` writes such a value back as
+/// `<...>` instead of quoting it (`write.c: agcanonhtmlstr`). C keeps the bit
+/// on every string it stores — a declaration's default *and* an object's own
+/// value — so it rides on the slot here.
 #[derive(Clone)]
 pub struct AttrDef {
     pub name: String,
     pub defval: String,
     pub print: bool,
+    pub html: bool,
 }
 
 /// A graph's attribute table for one kind — cgraph's per-kind data dict
@@ -154,19 +161,38 @@ impl AttrList {
     }
 
     /// Insert `name`, or update it in place (C's Dtset insert keeps the stored
-    /// entry where it is).
+    /// entry where it is). Clears the HTML-like bit, like `agstrdup`.
     pub fn set(&mut self, name: &str, val: &str) {
+        self.set_with_html(name, val, false);
+    }
+
+    /// [`AttrList::set`] for an HTML-like value (`agstrdup_html`): the writer
+    /// prints such a value back as `<...>` (`write.c: agcanonhtmlstr`).
+    pub fn set_html(&mut self, name: &str, val: &str) {
+        self.set_with_html(name, val, true);
+    }
+
+    fn set_with_html(&mut self, name: &str, val: &str, html: bool) {
         match self.defs.binary_search_by(|d| d.name.as_str().cmp(name)) {
-            Ok(i) => self.defs[i].defval = val.to_string(),
+            Ok(i) => {
+                self.defs[i].defval = val.to_string();
+                self.defs[i].html = html;
+            }
             Err(i) => self.defs.insert(
                 i,
                 AttrDef {
                     name: name.to_string(),
                     defval: val.to_string(),
                     print: false,
+                    html,
                 },
             ),
         }
+    }
+
+    /// The HTML-like bit of `name`'s stored value (`aghtmlstr`).
+    pub fn is_html(&self, name: &str) -> bool {
+        self.position(name).is_some_and(|i| self.defs[i].html)
     }
 
     fn mark_print(&mut self, name: &str, print: bool) {
@@ -659,10 +685,20 @@ impl Graph {
     /// `agset(n, name, value)`: set a node's own value; fails on an
     /// undeclared name, like `agset`.
     pub fn set_node_attr(&mut self, id: NodeId, name: &str, val: &str) -> bool {
+        self.set_node_attr_html(id, name, val, false)
+    }
+
+    /// [`Graph::set_node_attr`] for an HTML-like value (`agxset_html`).
+    pub fn set_node_attr_html(&mut self, id: NodeId, name: &str, val: &str, html: bool) -> bool {
         if self.attrs.node.def(name).is_none() {
             return false;
         }
-        self.node_table[id].attrs.set(name, val);
+        let node = &mut self.node_table[id];
+        if html {
+            node.attrs.set_html(name, val);
+        } else {
+            node.attrs.set(name, val);
+        }
         true
     }
 
@@ -679,6 +715,18 @@ impl Graph {
     /// identity matches receives the write. Fails on an undeclared name, like
     /// `agset`.
     pub fn set_edge_attr(&mut self, path: &[usize], idx: usize, name: &str, val: &str) -> bool {
+        self.set_edge_attr_html(path, idx, name, val, false)
+    }
+
+    /// [`Graph::set_edge_attr`] for an HTML-like value (`agxset_html`).
+    pub fn set_edge_attr_html(
+        &mut self,
+        path: &[usize],
+        idx: usize,
+        name: &str,
+        val: &str,
+        html: bool,
+    ) -> bool {
         if self.attrs.edge.def(name).is_none() {
             return false;
         }
@@ -689,7 +737,11 @@ impl Graph {
         for sub in self.all_graph_paths() {
             let g = self.subgraph_mut(&sub);
             if let Some(i) = g.edge_position(tail, head, Some(&key)) {
-                g.edges[i].attrs.set(name, val);
+                if html {
+                    g.edges[i].attrs.set_html(name, val);
+                } else {
+                    g.edges[i].attrs.set(name, val);
+                }
             }
         }
         true
