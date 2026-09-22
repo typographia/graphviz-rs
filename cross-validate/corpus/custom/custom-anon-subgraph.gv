@@ -1,0 +1,17 @@
+// corpus/custom: 匿名子图(语句分组 + rank=same + 边属性作用域)
+digraph {
+  subgraph {
+    a -> b
+    b -> c
+  }
+  subgraph {
+    rank=same
+    a
+    c
+  }
+  subgraph {
+    node [shape=box]
+    d -> e
+  }
+  c -> d
+}

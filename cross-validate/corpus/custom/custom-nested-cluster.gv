@@ -1,0 +1,24 @@
+// corpus/custom: 命名嵌套 cluster(外层 cluster 内含内层 cluster)
+digraph {
+  graph [compound=true]
+  subgraph cluster_outer {
+    label="outer cluster"
+    style=filled
+    color=lightgrey
+    a
+    b
+    subgraph cluster_inner {
+      label="inner cluster"
+      style=dashed
+      color=blue
+      b
+      c
+    }
+    subgraph cluster_inner2 {
+      label="second inner"
+      d
+    }
+  }
+  a -> c
+  b -> d [ltail=cluster_inner, lhead=cluster_inner2]
+}

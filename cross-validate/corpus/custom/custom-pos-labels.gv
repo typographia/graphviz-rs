@@ -1,0 +1,10 @@
+// corpus/custom: pos + 文本度量(多行/对齐换行、字体族、字号、字色)
+digraph {
+  t1 [pos="0,0", label="top\lmiddle\lbottom\l", fontname="Helvetica"]
+  t2 [pos="160,0", label="Times\nRoman\nhere", fontname="Times-Roman", fontsize=20]
+  t3 [pos="320,0", label="colored text", fontname="Courier", fontcolor="#aa0055"]
+  t4 [pos="480,0", label="one two three four five six seven eight", fontsize=11]
+  t1 -> t2
+  t2 -> t3
+  t3 -> t4
+}

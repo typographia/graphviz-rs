@@ -1,0 +1,7 @@
+// corpus/custom: 自环(单节点自指边)+ 多个自环混合普通边
+digraph {
+  a -> a
+  b -> b [color=red]
+  b -> c
+  c -> c [style=dashed]
+}

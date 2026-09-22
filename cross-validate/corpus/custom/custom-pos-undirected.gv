@@ -1,0 +1,8 @@
+// corpus/custom: pos + 无向图(nop 下的 graph {} 渲染)
+graph {
+  a [pos="0,0", label="A"]
+  b [pos="150,90", label="B"]
+  c [pos="300,0", label="C"]
+  a -- b [label="ab"]
+  b -- c
+}

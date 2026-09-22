@@ -1,0 +1,15 @@
+// corpus/custom: 属性缺省值(graph/node/edge 级缺省 + 逐项覆盖 + 继承)
+digraph {
+  graph [rankdir=LR, splines=true, dpi=72]
+  node [shape=ellipse, style=filled, fillcolor=lightgrey, fontsize=10, fontname="Helvetica"]
+  edge [color=blue, arrowhead=vee, penwidth=1.5, fontname="Helvetica"]
+
+  a [label="override: box", shape=box, fillcolor=yellow]
+  b
+  c
+  d [style=solid, fillcolor="", color=red]
+
+  a -> b
+  b -> c [color=green, penwidth=0.5]
+  c -> d
+}

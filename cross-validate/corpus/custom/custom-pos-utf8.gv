@@ -1,0 +1,8 @@
+// corpus/custom: pos + UTF-8 标签(估算器宽度路径作用于多字节文本)
+digraph {
+  u1 [pos="0,0", label="中文节点"]
+  u2 [pos="180,60", label="Русский узел"]
+  u3 [pos="360,0", label="日本語 🎉"]
+  u1 -> u2 [label="次へ →"]
+  u2 -> u3
+}
