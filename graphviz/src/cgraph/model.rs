@@ -1,1 +1,717 @@
-//! stub — implemented in a later M0 task
+//! The cgraph object model: graphs, subgraphs, nodes, edges and attributes.
+//!
+//! This is the Rust counterpart of `lib/cgraph` (16.1.0) — `graph.c`
+//! (`agopen`, subgraph descriptors), `node.c` (`agnode`, `agsubnode`,
+//! `installnodetoroot`), `edge.c` (`agedge`, `agfindedge_by_key`,
+//! `ok_to_make_edge`, `installedge`), `attr.c` (`setattr`, `agmakeattrs`,
+//! `addattr`, `unviewsubgraphsattr`) and `subg.c` (`agsubg`) — reduced to the
+//! state the parser (T9), the canonical writer (T10) and the renderers need.
+//! Method doc-comments cite the C function they mirror; behaviour that only
+//! shows up in output ordering is cross-checked against the reference binary
+//! by `graphviz/tests/cgraph_model.rs`.
+//!
+//! # Representation choices
+//!
+//! * **`NodeId` is an index into the root graph's node table** (a private,
+//!   append-only `Vec<Node>`). cgraph has one `Agnode_t` per name per root,
+//!   shared by every subgraph that installs it; the index gives edges and
+//!   subgraphs a handle that stays valid no matter how many subgraphs the node
+//!   is later installed in (nodes are never removed in this model). Only the
+//!   root's table is populated; `node`/`node_mut` must be called on the root.
+//!   The table's order is the global creation order — the analogue of cgraph's
+//!   `AGSEQ`-ordered `n_seq`, i.e. what `agfstnode`/`agnxtnode` walk.
+//! * **`Graph::nodes` maps name → `NodeId`** in a cdt [`Dict`], so its
+//!   iteration is the cdt bucket order the plan pins node enumeration to.
+//!   Node lookups go through [`Dict::get_mtf`] because cgraph probes its node
+//!   table (dtsearch) on essentially every node statement, and that probe
+//!   reorders the chains the enumeration walks.
+//! * **Anonymous objects carry `LOCAL_NAME_PREFIX`-prefixed unique names** —
+//!   cgraph's `LOCALNAMEPREFIX` (`cghdr.h`) marks compiler-generated local
+//!   names, and its writer treats such names as absent. Here an anonymous edge
+//!   key / subgraph name is `%<n>` with `n` from a root-wide counter, which
+//!   mirrors the root-wide odd-id counter of `id.c`: every anonymous edge is
+//!   its own object (so parallel `a->b` edges never merge, and an edge created
+//!   in a subgraph installs into the root as a *new* object), while a named
+//!   edge's key is shared exactly like the id its name maps to.
+//! * **Attribute defaults are snapshotted into objects** (`agmakeattrs`):
+//!   an object's `attrs` hold its own values, seeded with the defaults in
+//!   effect where it was created and refreshed by later *new* declarations
+//!   (`addattr`); re-declaring an existing default only affects objects
+//!   created afterwards. Effective merge order is therefore graph default <
+//!   subgraph default < object's own value, and lookups never have to walk
+//!   for defaults at read time.
+//!
+//! # Root-handle API
+//!
+//! Operations take the root graph as `self` and locate the target (sub)graph
+//! by a `path: &[usize]` of subgraph indices, exactly as the C parser keeps
+//! `ctx->G` (the root) plus the `gstack` of open subgraphs. A bare `&mut
+//! Graph` of a subgraph cannot be handed out because installing a node or edge
+//! has to touch every graph on the path to the root.
+
+use crate::cdt::Dict;
+
+/// cgraph's `LOCALNAMEPREFIX` (`lib/cgraph/cghdr.h:46`): names starting with
+/// this character are compiler-local; the canonical writer treats them as
+/// absent (`write.c: is_anonymous`).
+pub const LOCAL_NAME_PREFIX: char = '%';
+
+/// `Agdesc_t.directed`: dot's `digraph` vs `graph`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GraphKind {
+    Digraph,
+    Graph,
+}
+
+/// Index of a node in the root graph's node table (see the module docs).
+pub type NodeId = usize;
+
+/// An `Agnode_t`: a name plus the node's own attribute values (ports and
+/// labels are attributes too — the parser stores ports on the *edge*, as
+/// `tailport`/`headport`).
+#[derive(Clone)]
+pub struct Node {
+    pub name: String,
+    pub attrs: AttrList,
+}
+
+/// An `Agedgepair_t` image as installed in one graph: endpoints (as
+/// [`NodeId`]s into the root node table), the edge key and the edge's own
+/// attribute values.
+///
+/// One logical edge is installed in several graphs (`installedge` walks to the
+/// root), so it appears once per graph here; [`Graph::add_edge`] and
+/// [`Graph::set_edge_attr`] keep the images in sync. `key` holds the edge's
+/// name verbatim; anonymous edges carry a unique `%<n>` key (see the module
+/// docs), so "same (tail, head, key)" identifies an edge exactly like C's
+/// id-keyed edge dicts do.
+#[derive(Clone)]
+pub struct Edge {
+    pub tail: NodeId,
+    pub head: NodeId,
+    pub key: String,
+    pub attrs: AttrList,
+}
+
+impl Edge {
+    /// True when the edge was given an explicit `key` (cgraph: `agnameof`
+    /// returns a name only for such edges). An edge keyed with the *empty*
+    /// string is named like any other (its name is a valid shared identity in
+    /// C too) but prints nothing — the writer checks emptiness separately,
+    /// exactly like `write_edge_name`'s `EMPTY(p)` guard.
+    pub fn is_named(&self) -> bool {
+        !self.key.starts_with(LOCAL_NAME_PREFIX)
+    }
+
+    /// The edge's name, `None` when anonymous (`agnameof`).
+    pub fn name(&self) -> Option<&str> {
+        if self.is_named() {
+            Some(&self.key)
+        } else {
+            None
+        }
+    }
+}
+
+/// One declared attribute — an `Agsym_t`: name, default value, and the
+/// `print` flag attr.c sets when the attribute is declared at the root graph
+/// (`write_dict` skips defaults that are empty and unprinted).
+#[derive(Clone)]
+pub struct AttrDef {
+    pub name: String,
+    pub defval: String,
+    pub print: bool,
+}
+
+/// A graph's attribute table for one kind — cgraph's per-kind data dict
+/// (`dd->dict.{g,n,e}`) and, for an object's own values, its `Agattr_t` slots.
+///
+/// Entries are kept **sorted by name** (byte order), which is the iteration
+/// order of C's name-keyed `Dttree` — the order `agnxtattr` walks and the
+/// canonical writer emits defaults in.
+#[derive(Clone, Default)]
+pub struct AttrList {
+    defs: Vec<AttrDef>,
+}
+
+impl AttrList {
+    fn position(&self, name: &str) -> Option<usize> {
+        self.defs
+            .binary_search_by(|d| d.name.as_str().cmp(name))
+            .ok()
+    }
+
+    /// The default (or own) value of `name`.
+    pub fn get(&self, name: &str) -> Option<&str> {
+        let i = self.position(name)?;
+        Some(self.defs[i].defval.as_str())
+    }
+
+    /// The full declaration of `name`.
+    pub fn def(&self, name: &str) -> Option<&AttrDef> {
+        let i = self.position(name)?;
+        Some(&self.defs[i])
+    }
+
+    /// Insert `name`, or update it in place (C's Dtset insert keeps the stored
+    /// entry where it is).
+    pub fn set(&mut self, name: &str, val: &str) {
+        match self.defs.binary_search_by(|d| d.name.as_str().cmp(name)) {
+            Ok(i) => self.defs[i].defval = val.to_string(),
+            Err(i) => self.defs.insert(
+                i,
+                AttrDef {
+                    name: name.to_string(),
+                    defval: val.to_string(),
+                    print: false,
+                },
+            ),
+        }
+    }
+
+    fn mark_print(&mut self, name: &str, print: bool) {
+        if let Ok(i) = self.defs.binary_search_by(|d| d.name.as_str().cmp(name)) {
+            self.defs[i].print = print;
+        }
+    }
+
+    /// Number of declared attributes.
+    pub fn len(&self) -> usize {
+        self.defs.len()
+    }
+
+    /// True when nothing is declared.
+    pub fn is_empty(&self) -> bool {
+        self.defs.is_empty()
+    }
+
+    /// Declarations in name order (the writer's dict order).
+    pub fn iter(&self) -> impl Iterator<Item = &AttrDef> {
+        self.defs.iter()
+    }
+}
+
+/// Which of a graph's attribute tables a call addresses — the `kind` argument
+/// of `agattr`/`agget` (`AGRAPH`/`AGNODE`/`AGEDGE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttrCat {
+    Graph,
+    Node,
+    Edge,
+}
+
+/// The four attribute tables a graph carries (brief: "graph/node/edge/default
+/// 四张"): the declared defaults for graph-, node- and edge-kind attributes —
+/// cgraph's `Agdatadict_t` — plus the graph's *own* attribute values (`own`),
+/// the `Agattr_t` slots of the graph object itself. Only `own` exists per
+/// subgraph image in C terms; the three default tables are shadowed per
+/// subgraph exactly like `dtview`ed dicts: a local entry hides the ancestors'
+/// entry of the same name.
+#[derive(Clone, Default)]
+pub struct AttrLists {
+    /// graph-kind defaults declared here (`dd->dict.g`)
+    pub graph: AttrList,
+    /// node-kind defaults declared here (`dd->dict.n`)
+    pub node: AttrList,
+    /// edge-kind defaults declared here (`dd->dict.e`)
+    pub edge: AttrList,
+    /// this graph's own attribute values (`g->base.data`)
+    pub own: AttrList,
+}
+
+impl AttrLists {
+    fn table(&self, cat: AttrCat) -> &AttrList {
+        match cat {
+            AttrCat::Graph => &self.graph,
+            AttrCat::Node => &self.node,
+            AttrCat::Edge => &self.edge,
+        }
+    }
+
+    fn table_mut(&mut self, cat: AttrCat) -> &mut AttrList {
+        match cat {
+            AttrCat::Graph => &mut self.graph,
+            AttrCat::Node => &mut self.node,
+            AttrCat::Edge => &mut self.edge,
+        }
+    }
+}
+
+/// Result of [`Graph::add_edge`]: the index of the edge in the target graph's
+/// `edges`, whether it was found or created — or [`EdgeSlot::Refused`] when a
+/// strict graph declined to create a second edge over the same pair
+/// (`ok_to_make_edge`), in which case no attribute of the statement may be
+/// applied (grammar.y `newedge`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EdgeSlot {
+    Existing(usize),
+    New(usize),
+    Refused,
+}
+
+/// An `Agraph_t`: the root graph or one of its subgraphs.
+///
+/// The root owns the node table and the anonymous-name counter; subgraphs
+/// carry their node/edge membership (`nodes`, `edges`), their subgraph tree
+/// and their attribute tables.
+pub struct Graph {
+    pub kind: GraphKind,
+    pub name: String,
+    pub strict: bool,
+    /// name → [`NodeId`] for the nodes installed in *this* graph, in cdt order
+    /// (see the module docs for the lookup/enumeration contract).
+    pub nodes: Dict<NodeId>,
+    /// the edges installed in this graph, in creation order
+    pub edges: Vec<Edge>,
+    /// subgraphs in creation order (`g_seq` is AGSEQ-ordered)
+    pub subgraphs: Vec<Graph>,
+    pub attrs: AttrLists,
+    /// root only: every node of the graph, in creation order (`AGSEQ` order)
+    node_table: Vec<Node>,
+    /// root only: shared counter for anonymous edge keys and subgraph names
+    /// (id.c's odd-id counter)
+    anon_seq: u64,
+}
+
+impl Graph {
+    /// `agopen`: a new main graph with the given descriptor.
+    pub fn new(kind: GraphKind, name: &str, strict: bool) -> Self {
+        Graph {
+            kind,
+            name: name.to_string(),
+            strict,
+            nodes: Dict::new(),
+            edges: Vec::new(),
+            subgraphs: Vec::new(),
+            attrs: AttrLists::default(),
+            node_table: Vec::new(),
+            anon_seq: 0,
+        }
+    }
+
+    /// True for an anonymous (compiler-local) subgraph name.
+    pub fn is_anonymous(&self) -> bool {
+        self.name.starts_with(LOCAL_NAME_PREFIX)
+    }
+
+    // -- structure ---------------------------------------------------------
+
+    /// The graph at `path` (subgraph indices from `self`).
+    ///
+    /// Panics when the path does not name an existing subgraph.
+    pub fn subgraph(&self, path: &[usize]) -> &Graph {
+        let mut g = self;
+        for i in path {
+            g = g.subgraphs.get(*i).unwrap_or_else(|| {
+                panic!("no subgraph at index {i} of path {path:?}");
+            });
+        }
+        g
+    }
+
+    /// [`Graph::subgraph`] with unique access.
+    pub fn subgraph_mut(&mut self, path: &[usize]) -> &mut Graph {
+        let mut g = self;
+        for i in path {
+            g = g.subgraphs.get_mut(*i).unwrap_or_else(|| {
+                panic!("no subgraph at index {i} of path {path:?}");
+            });
+        }
+        g
+    }
+
+    /// `agsubg(parent, name, 1)`: open the named subgraph of `parent`,
+    /// creating it on first use; same-named subgraphs of the same parent are
+    /// the same object, an unnamed one is always new (its local `%<n>` name).
+    /// Returns the subgraph's index within `parent`.
+    pub fn open_subgraph(&mut self, parent: &[usize], name: Option<&str>) -> usize {
+        if let Some(nm) = name
+            && let Some(i) = self
+                .subgraph(parent)
+                .subgraphs
+                .iter()
+                .position(|s| s.name == nm)
+        {
+            return i;
+        }
+        let name = match name {
+            Some(nm) => nm.to_string(),
+            None => self.fresh_anon_name(),
+        };
+        // localsubg: the descriptor is inherited; agmakeattrs snapshots the
+        // graph-kind defaults in effect at the parent into the own values
+        let snapshot = self.default_attrs(parent, AttrCat::Graph);
+        let mut attrs = AttrLists::default();
+        for (n, v) in snapshot {
+            attrs.own.set(n, v);
+        }
+        let inherited = self.subgraph(parent);
+        let kind = inherited.kind;
+        let strict = inherited.strict;
+        let parent_graph = self.subgraph_mut(parent);
+        parent_graph.subgraphs.push(Graph {
+            kind,
+            name,
+            strict,
+            nodes: Dict::new(),
+            edges: Vec::new(),
+            subgraphs: Vec::new(),
+            attrs,
+            node_table: Vec::new(),
+            anon_seq: 0,
+        });
+        parent_graph.subgraphs.len() - 1
+    }
+
+    // -- nodes ---------------------------------------------------------------
+
+    /// The node record for `id`. Only the root graph carries the node table
+    /// (see the module docs), so `self` must be the root.
+    pub fn node(&self, id: NodeId) -> &Node {
+        &self.node_table[id]
+    }
+
+    /// Unique access to a node's record; `self` must be the root graph.
+    pub fn node_mut(&mut self, id: NodeId) -> &mut Node {
+        &mut self.node_table[id]
+    }
+
+    /// Every node of the graph, in creation order (`agfstnode`/`agnxtnode`
+    /// walk `n_seq` in `AGSEQ` order). `self` must be the root graph.
+    pub fn iter_nodes(&self) -> impl Iterator<Item = (NodeId, &Node)> {
+        self.node_table.iter().enumerate()
+    }
+
+    /// The nodes installed in the graph at `path`, in creation order.
+    pub fn iter_local_nodes(&self, path: &[usize]) -> impl Iterator<Item = (NodeId, &Node)> + '_ {
+        let scope = self.subgraph(path);
+        self.node_table
+            .iter()
+            .enumerate()
+            .filter(move |(_, n)| scope.nodes.contains_key(&n.name))
+    }
+
+    /// `agsubnode(g, n, 1)`: find `name` in the graph at `path`, then in each
+    /// ancestor (先本层后父层); a node found higher up is installed into every
+    /// graph in between, so the returned node belongs to the target too.
+    /// Lookups probe the cdt tables the way `dtsearch` does — with
+    /// move-to-front — so the enumeration order of `nodes` follows C.
+    pub fn lookup_node(&mut self, path: &[usize], name: &str) -> Option<NodeId> {
+        if let Some(id) = self.subgraph_mut(path).nodes.get_mtf(name) {
+            return Some(*id);
+        }
+        // the nearest ancestor that has the node owns it
+        for depth in (0..path.len()).rev() {
+            if let Some(id) = self.subgraph_mut(&path[..depth]).nodes.get_mtf(name) {
+                let id = *id;
+                // install the image at every level between the owner and the
+                // target (both exclusive of the owner, which already has it)
+                for d in (depth + 1..=path.len()).rev() {
+                    self.subgraph_mut(&path[..d]).nodes.insert(name, id);
+                }
+                return Some(id);
+            }
+        }
+        None
+    }
+
+    /// `agnode(g, name, 1)`: find the node here (or install the image of one
+    /// that an ancestor has), or create it — appending to the root's node
+    /// table and installing it into every graph up to the root
+    /// (`installnodetoroot`). Its own attributes start as a snapshot of the
+    /// node-kind defaults in effect at `path` (`agmakeattrs`).
+    pub fn add_node(&mut self, path: &[usize], name: &str) -> NodeId {
+        if let Some(id) = self.lookup_node(path, name) {
+            return id;
+        }
+        let mut node = Node {
+            name: name.to_string(),
+            attrs: AttrList::default(),
+        };
+        for (n, v) in self.default_attrs(path, AttrCat::Node) {
+            node.attrs.set(n, v);
+        }
+        let id = self.node_table.len();
+        self.node_table.push(node);
+        for depth in (0..=path.len()).rev() {
+            self.subgraph_mut(&path[..depth]).nodes.insert(name, id);
+        }
+        id
+    }
+
+    // -- edges ---------------------------------------------------------------
+
+    /// `agfindedge_by_key`: the index of the edge joining `tail` to `head` in
+    /// the graph at `path`. `key` is the edge's name; `None` is the wildcard
+    /// probe (`AGTYPE == 0`), matching any key.
+    pub fn find_edge(
+        &self,
+        path: &[usize],
+        tail: NodeId,
+        head: NodeId,
+        key: Option<&str>,
+    ) -> Option<usize> {
+        self.subgraph(path).edge_position(tail, head, key)
+    }
+
+    fn edge_position(&self, tail: NodeId, head: NodeId, key: Option<&str>) -> Option<usize> {
+        self.edges
+            .iter()
+            .position(|e| e.tail == tail && e.head == head && key.is_none_or(|k| e.key == k))
+    }
+
+    /// `agedge(g, tail, head, key, 1)`: find the edge, install the image of
+    /// one an ancestor has (`subedge`), or create it — refusing in a strict
+    /// graph when any `tail → head` edge exists (`ok_to_make_edge`). A new
+    /// edge is installed into every graph up to the root (`installedge`) and
+    /// starts as a snapshot of the edge-kind defaults in effect at `path`.
+    /// Returns the edge's index in the target graph's `edges`.
+    pub fn add_edge(
+        &mut self,
+        path: &[usize],
+        tail: NodeId,
+        head: NodeId,
+        key: Option<&str>,
+    ) -> EdgeSlot {
+        let strict = self.strict;
+        let undirected = matches!(self.kind, GraphKind::Graph);
+
+        // agedge(): probe for a pre-existing edge when the key is known, and
+        // for a keyless statement in a strict graph (wildcard probe)
+        if key.is_some() || strict {
+            if let Some(i) = self.find_edge(path, tail, head, key) {
+                return EdgeSlot::Existing(i);
+            }
+            if undirected && let Some(i) = self.find_edge(path, head, tail, key) {
+                return EdgeSlot::Existing(i);
+            }
+            // cflag: an edge the root already has is installed here
+            if let Some(i) = self.find_edge(&[], tail, head, key) {
+                let edge = self.edges[i].clone();
+                return EdgeSlot::Existing(self.install_edge_up(path, &edge));
+            }
+            if undirected && let Some(i) = self.find_edge(&[], head, tail, key) {
+                let edge = self.edges[i].clone();
+                return EdgeSlot::Existing(self.install_edge_up(path, &edge));
+            }
+        }
+
+        // ok_to_make_edge(): protect against multi-edges in strict graphs
+        if strict && self.find_edge(path, tail, head, None).is_some() {
+            return EdgeSlot::Refused;
+        }
+
+        // newedge(): an anonymous edge gets its own identity, a named edge
+        // shares the identity of its name
+        let key_owned = match key {
+            Some(k) => k.to_string(),
+            None => self.fresh_anon_name(),
+        };
+        let mut edge = Edge {
+            tail,
+            head,
+            key: key_owned,
+            attrs: AttrList::default(),
+        };
+        for (n, v) in self.default_attrs(path, AttrCat::Edge) {
+            edge.attrs.set(n, v);
+        }
+        EdgeSlot::New(self.install_edge_up(path, &edge))
+    }
+
+    /// `installedge()`: insert `edge` at every level from the creating graph
+    /// up to the root, stopping at the first level that already holds it.
+    /// Returns the index of the edge in the deepest level.
+    fn install_edge_up(&mut self, path: &[usize], edge: &Edge) -> usize {
+        let depth = path.len();
+        for d in (0..=depth).rev() {
+            let g = self.subgraph_mut(&path[..d]);
+            if let Some(i) = g.edge_position(edge.tail, edge.head, Some(&edge.key)) {
+                if d == depth {
+                    return i;
+                }
+                break;
+            }
+            g.edges.push(edge.clone());
+        }
+        self.subgraph(path)
+            .edge_position(edge.tail, edge.head, Some(&edge.key))
+            .expect("edge was just installed at the target graph")
+    }
+
+    // -- attributes ----------------------------------------------------------
+
+    /// `setattr`/`agattr_text(g, kind, name, value)`: declare or update the
+    /// `cat`-kind default at the graph at `path`. A name unknown anywhere on
+    /// the path to the root becomes a root-level declaration whose default is
+    /// pushed into every existing object (`addattr`); a name declared higher
+    /// up gets a local shadow; for [`AttrCat::Graph`] the graph's own value
+    /// follows (`setattr` tail call).
+    pub fn set_attr(&mut self, path: &[usize], cat: AttrCat, name: &str, val: &str) {
+        let at_root = path.is_empty();
+        if self.subgraph(path).attrs.table(cat).def(name).is_some() {
+            // update old local definition
+            self.subgraph_mut(path).attrs.table_mut(cat).set(name, val);
+            if matches!(cat, AttrCat::Graph) {
+                // unviewsubgraphsattr(): pin each direct subgraph to its
+                // current own value, so the new default does not reach it
+                let n_subs = self.subgraph(path).subgraphs.len();
+                for i in 0..n_subs {
+                    let mut child = path.to_vec();
+                    child.push(i);
+                    let pinned = self
+                        .attr(&child, AttrCat::Graph, name)
+                        .unwrap_or_default()
+                        .to_string();
+                    let c = self.subgraph_mut(&child);
+                    if c.attrs.graph.def(name).is_none() {
+                        c.attrs.graph.set(name, &pinned);
+                    }
+                }
+            }
+        } else if self.attr_def(path, cat, name).is_some() {
+            // new local definition shadowing the inherited one
+            self.subgraph_mut(path).attrs.table_mut(cat).set(name, val);
+        } else {
+            // new global definition: lives in the root's table, and every
+            // existing object receives the default (addattr)
+            self.attrs.table_mut(cat).set(name, val);
+            match cat {
+                AttrCat::Graph => {
+                    for sub in self.all_graph_paths() {
+                        self.subgraph_mut(&sub).attrs.own.set(name, val);
+                    }
+                }
+                AttrCat::Node => {
+                    for i in 0..self.node_table.len() {
+                        self.node_table[i].attrs.set(name, val);
+                    }
+                }
+                AttrCat::Edge => {
+                    for sub in self.all_graph_paths() {
+                        for i in 0..self.subgraph(&sub).edges.len() {
+                            self.subgraph_mut(&sub).edges[i].attrs.set(name, val);
+                        }
+                    }
+                }
+            }
+        }
+        if matches!(cat, AttrCat::Graph) {
+            self.subgraph_mut(path).attrs.own.set(name, val);
+        }
+        // attrstmt(): only declarations made at the root are printed as
+        // defaults by the canonical writer
+        if at_root {
+            self.attrs.table_mut(cat).mark_print(name, true);
+        }
+    }
+
+    /// `getattr`: the declared default of `cat`-kind `name` for the graph at
+    /// `path`, local definitions shadowing ancestors (the `dtview` chain).
+    pub fn attr_def(&self, path: &[usize], cat: AttrCat, name: &str) -> Option<&AttrDef> {
+        for depth in (0..=path.len()).rev() {
+            if let Some(d) = self.subgraph(&path[..depth]).attrs.table(cat).def(name) {
+                return Some(d);
+            }
+        }
+        None
+    }
+
+    /// The merged default table for `cat` at `path` — locals shadowing
+    /// ancestors, in name order (what the writer iterates).
+    pub fn default_attrs(&self, path: &[usize], cat: AttrCat) -> Vec<(&str, &str)> {
+        let mut merged: Vec<(&str, &str)> = Vec::new();
+        for depth in 0..=path.len() {
+            for d in self.subgraph(&path[..depth]).attrs.table(cat).iter() {
+                match merged.iter_mut().find(|(n, _)| *n == d.name.as_str()) {
+                    Some(slot) => slot.1 = d.defval.as_str(),
+                    None => merged.push((d.name.as_str(), d.defval.as_str())),
+                }
+            }
+        }
+        merged.sort_by(|a, b| a.0.cmp(b.0));
+        merged
+    }
+
+    /// `agget(g, name)` for the graph at `path`: its own value — which the
+    /// snapshot keeps in step with the defaults — falling back to the
+    /// effective default. `None` when the name is undeclared.
+    pub fn attr(&self, path: &[usize], cat: AttrCat, name: &str) -> Option<&str> {
+        match cat {
+            AttrCat::Graph => {
+                if let Some(v) = self.subgraph(path).attrs.own.get(name) {
+                    return Some(v);
+                }
+                self.attr_def(path, cat, name).map(|d| d.defval.as_str())
+            }
+            AttrCat::Node | AttrCat::Edge => {
+                self.attr_def(path, cat, name).map(|d| d.defval.as_str())
+            }
+        }
+    }
+
+    /// `agget(n, name)`: the node's own value (seeded from the defaults in
+    /// effect when it was created). `None` when the name is undeclared.
+    pub fn node_attr(&self, id: NodeId, name: &str) -> Option<&str> {
+        self.node_table[id].attrs.get(name)
+    }
+
+    /// `agset(n, name, value)`: set a node's own value; fails on an
+    /// undeclared name, like `agset`.
+    pub fn set_node_attr(&mut self, id: NodeId, name: &str, val: &str) -> bool {
+        if self.attrs.node.def(name).is_none() {
+            return false;
+        }
+        self.node_table[id].attrs.set(name, val);
+        true
+    }
+
+    /// `agget(e, name)`: the value on the edge image at `edges[idx]` of the
+    /// graph at `path` (all images of an edge are kept in sync).
+    pub fn edge_attr(&self, path: &[usize], idx: usize, name: &str) -> Option<&str> {
+        self.subgraph(path).edges[idx].attrs.get(name)
+    }
+
+    /// `agset(e, name, value)`: set the value on every installed image of the
+    /// edge; fails on an undeclared name, like `agset`.
+    pub fn set_edge_attr(&mut self, path: &[usize], idx: usize, name: &str, val: &str) -> bool {
+        if self.attrs.edge.def(name).is_none() {
+            return false;
+        }
+        let (tail, head, key) = {
+            let e = &self.subgraph(path).edges[idx];
+            (e.tail, e.head, e.key.clone())
+        };
+        for depth in (0..=path.len()).rev() {
+            let g = self.subgraph_mut(&path[..depth]);
+            if let Some(i) = g.edge_position(tail, head, Some(&key)) {
+                g.edges[i].attrs.set(name, val);
+            }
+        }
+        true
+    }
+
+    // -- internals -----------------------------------------------------------
+
+    /// id.c's anonymous counter, shared by anonymous edge keys and subgraph
+    /// names: `%1`, `%2`, ...
+    fn fresh_anon_name(&mut self) -> String {
+        self.anon_seq += 1;
+        format!("{LOCAL_NAME_PREFIX}{}", self.anon_seq)
+    }
+
+    /// Preorder list of every graph path (root first) — `rec_apply`'s walk.
+    fn all_graph_paths(&self) -> Vec<Vec<usize>> {
+        fn walk(g: &Graph, prefix: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+            out.push(prefix.clone());
+            for (i, s) in g.subgraphs.iter().enumerate() {
+                prefix.push(i);
+                walk(s, prefix, out);
+                prefix.pop();
+            }
+        }
+        let mut out = Vec::new();
+        walk(self, &mut Vec::new(), &mut out);
+        out
+    }
+}

@@ -647,5 +647,8 @@ fn plain_get_does_not_reorder() {
     let before: Vec<String> = d.iter().map(|(k, _)| k.to_string()).collect();
     assert_eq!(d.get(first), Some(&1));
     assert!(d.contains_key(first));
-    assert_eq!(d.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>(), before);
+    assert_eq!(
+        d.iter().map(|(k, _)| k.to_string()).collect::<Vec<_>>(),
+        before
+    );
 }
