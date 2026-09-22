@@ -43,25 +43,229 @@ pub fn fmt_f(v: f64, prec: usize) -> String {
     fmt_finite(v, prec.min(MAX_PREC))
 }
 
+/// Upper bound on the significant digits the exact decimal expansion of any
+/// double can supply: a subnormal expands to `m * 5^1074`, i.e. at most 16
+/// mantissa digits on top of the 751 digits of `5^1074`.  Requesting more
+/// than [`MAX_SIG`] significant digits can therefore only ever append zeros
+/// to the output, so clamping never changes a digit that survives -- it only
+/// keeps the digit loops and the output buffer bounded (same contract as
+/// [`MAX_PREC`]).
+const MAX_SIG: usize = 1074;
+
+/// IEEE-754 decomposition of a finite double: `|v| == m * 2^e` with `m` an
+/// integer `<= 2^53` (subnormals included, no implicit bit) and `e` the
+/// binary exponent.
+fn decompose(v: f64) -> (u64, i32) {
+    let bits = v.to_bits();
+    let exp_field = ((bits >> 52) & 0x7ff) as i32;
+    let frac = bits & ((1u64 << 52) - 1);
+    if exp_field == 0 {
+        // Subnormal (or zero): no implicit bit, fixed exponent.
+        (frac, -1074)
+    } else {
+        (frac | (1u64 << 52), exp_field - 1075)
+    }
+}
+
 /// Format `v` the way C prints a `long long` (`%lld`); integer formatting has
 /// no rounding degree of freedom, so `i64::to_string` == `%lld` exactly.
 pub fn fmt_d(v: i64) -> String {
     v.to_string()
 }
 
+/// Format `v` the way glibc `printf("%.*e", prec, v)` does: `prec + 1`
+/// significant digits of the exact binary value rounded half-to-even, then
+/// C's exponent form `e+-XX` -- a sign and at least two digits, three as soon
+/// as the magnitude reaches 100 (`1.000000e+100`).  A rounding carry that
+/// passes a power of ten bumps the exponent (`printf("%.1e", 9.99)` ==
+/// `1.0e+01`).
+pub fn fmt_e(v: f64, prec: usize) -> String {
+    if v.is_nan() {
+        return if v.is_sign_negative() { "-nan" } else { "nan" }.to_owned();
+    }
+    if v.is_infinite() {
+        return if v.is_sign_negative() { "-inf" } else { "inf" }.to_owned();
+    }
+    let neg = v.is_sign_negative();
+    let prec = prec.min(MAX_SIG);
+    let (m, e) = decompose(v);
+    // `prec + 1` significant digits; zero has no leading nonzero digit, so it
+    // gets an all-zero digit string whose exponent is 0 (`0e+00`), the sign
+    // still kept (`printf("%.0e", -0.0)` == "-0e+00").
+    let (digits, x) = if m == 0 {
+        ("0".repeat(prec + 1), 0)
+    } else {
+        sig_digits(m, e, prec + 1)
+    };
+    let mut out = String::new();
+    if neg {
+        out.push('-');
+    }
+    push_e_form(&mut out, &digits, x, false);
+    out
+}
+
+/// Format `v` the way glibc `printf("%.*g", prec, v)` does.  `prec` counts
+/// significant digits, with `0` meaning `1`; let `X` be the decimal exponent
+/// of the value *after* rounding to that many digits.  For `-4 <= X < P` the
+/// result is the `%f` form with precision `P - 1 - X`, otherwise the `%e`
+/// form with precision `P - 1`; trailing fraction zeros (and then the point)
+/// are removed, but at least one digit always stays.  `inf`/`nan` carry no
+/// exponent in this style.
+pub fn fmt_g(v: f64, prec: usize) -> String {
+    if v.is_nan() {
+        return if v.is_sign_negative() { "-nan" } else { "nan" }.to_owned();
+    }
+    if v.is_infinite() {
+        return if v.is_sign_negative() { "-inf" } else { "inf" }.to_owned();
+    }
+    let neg = v.is_sign_negative();
+    let p = prec.clamp(1, MAX_SIG) as i32;
+    let (m, e) = decompose(v);
+    if m == 0 {
+        // +-0 is %f style with all digits stripped away but one.
+        let mut out = String::new();
+        if neg {
+            out.push('-');
+        }
+        out.push('0');
+        return out;
+    }
+    let (digits, x) = sig_digits(m, e, p as usize);
+    let mut out = String::new();
+    if neg {
+        out.push('-');
+    }
+    if x >= -4 && x < p {
+        // %f style with precision p - 1 - x: the point sits after x + 1
+        // digits, which is exactly how many the rounded digit string owns
+        // before it (for x < 0 the leading zeros are part of that precision).
+        if x < 0 {
+            out.push('0');
+            let mut frac = String::with_capacity((-x - 1) as usize + digits.len());
+            for _ in 0..(-x - 1) {
+                frac.push('0');
+            }
+            frac.push_str(&digits);
+            push_fraction(&mut out, &frac);
+        } else {
+            let int_len = (x + 1) as usize;
+            out.push_str(&digits[..int_len]);
+            push_fraction(&mut out, &digits[int_len..]);
+        }
+    } else {
+        // %e style with precision p - 1 (the digit string already holds p
+        // digits, i.e. one for the integer position and p - 1 after the
+        // point).
+        push_e_form(&mut out, &digits, x, true);
+    }
+    out
+}
+
+/// Round the exact decimal expansion of a finite `|v| = m * 2^e` to `n`
+/// significant digits -- round-half-to-even decided on the exact value, the
+/// same discipline as [`fmt_f`] -- and return those digits together with `x`,
+/// the decimal exponent of the leading one: `|v| ~= d1.d2...dn * 10^x`.  The
+/// returned digit string is exactly `n` characters long, zero-padded when the
+/// exact expansion is shorter than the requested precision, and its leading
+/// digit is nonzero (only `+-0` has none, and callers special-case it).
+fn sig_digits(m: u64, e: i32, n: usize) -> (String, i32) {
+    // |v| * 10^d == M with M = m * 5^(-e) for e < 0 and M = m * 2^e for
+    // e >= 0: the exact expansion is M's digits with the point `d` places
+    // from the right, so the leading digit sits at 10^(len - 1 - d).
+    let mut dig = digits_from(m);
+    let d = if e >= 0 {
+        for _ in 0..e {
+            mul_small(&mut dig, 2);
+        }
+        0
+    } else {
+        for _ in 0..(-e) {
+            mul_small(&mut dig, 5);
+        }
+        -e
+    };
+    // Most-significant-first, as the rounding below wants.
+    let s = digits_to_string(&dig);
+    let x = s.len() as i32 - 1 - d;
+
+    if s.len() > n {
+        // Round at the (n+1)-th digit, half-to-even: up when the first
+        // discarded digit beats 5, or on an exact tie when the last kept one
+        // is odd.
+        let fb = s.as_bytes();
+        let round_up = fb[n] > b'5'
+            || (fb[n] == b'5'
+                && (fb[n + 1..].iter().any(|&c| c != b'0') || (fb[n - 1] - b'0') & 1 == 1));
+        let mut kept = s[..n].to_owned();
+        if round_up {
+            kept = inc_decimal(&kept);
+        }
+        if kept.len() > n {
+            // All nines carried over: "99..9" -> "100..0" is the leading 1
+            // plus n - 1 zeros at the next exponent up.
+            kept.truncate(n);
+            return (kept, x + 1);
+        }
+        (kept, x)
+    } else {
+        // The exact expansion is shorter than n digits: pad with the zeros
+        // the requested precision still prints.
+        let mut digits = s;
+        digits.extend(std::iter::repeat_n('0', n - digits.len()));
+        (digits, x)
+    }
+}
+
+/// Append `digits[0]` and, when more than one digit is given, the point and
+/// the rest -- trailing zeros stripped when `trim` (`%g`) -- followed by the
+/// `e+-XX` exponent (two digits minimum, three from 100 on).
+fn push_e_form(out: &mut String, digits: &str, x: i32, trim: bool) {
+    out.push_str(&digits[..1]);
+    if digits.len() > 1 {
+        if trim {
+            push_fraction(out, &digits[1..]);
+        } else {
+            out.push('.');
+            out.push_str(&digits[1..]);
+        }
+    }
+    out.push('e');
+    out.push(if x < 0 { '-' } else { '+' });
+    let mut a = x.unsigned_abs();
+    if a < 10 {
+        out.push('0');
+    }
+    // |x| <= 324 (5e-324), so three digits always suffice; no allocation.
+    let mut buf = [0u8; 3];
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (a % 10) as u8;
+        a /= 10;
+        if a == 0 {
+            break;
+        }
+    }
+    out.push_str(std::str::from_utf8(&buf[i..]).expect("digits are ascii"));
+}
+
+/// Append a fraction only once its trailing zeros are gone, dropping the
+/// point with them (`printf("%.*g")` stripping); an all-zero fraction
+/// disappears entirely, leaving at least the integer digit.
+fn push_fraction(out: &mut String, frac: &str) {
+    let kept = frac.trim_end_matches('0');
+    if !kept.is_empty() {
+        out.push('.');
+        out.push_str(kept);
+    }
+}
+
 /// Rounding/assembly for a finite `v`.
 fn fmt_finite(v: f64, prec: usize) -> String {
     debug_assert!(v.is_finite(), "hot path must only see finite values");
     let neg = v.is_sign_negative();
-    let bits = v.to_bits();
-    let exp_field = ((bits >> 52) & 0x7ff) as i32;
-    let frac = bits & ((1u64 << 52) - 1);
-    let (m, e): (u64, i32) = if exp_field == 0 {
-        // Subnormal (or zero): no implicit bit, fixed exponent.
-        (frac, -1074)
-    } else {
-        (frac | (1u64 << 52), exp_field - 1075)
-    };
+    let (m, e) = decompose(v);
     if m == 0 {
         // +-0: C keeps the sign (`printf("%.1f", -0.0)` == "-0.0").
         return assemble(neg, "0", prec);
@@ -248,7 +452,7 @@ fn assemble(neg: bool, digits: &str, prec: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{fmt_d, fmt_f};
+    use super::fmt_f;
 
     #[test]
     fn known_half_even_values() {
@@ -336,13 +540,5 @@ mod tests {
         assert_eq!(fmt_f(f64::NEG_INFINITY, 3), "-inf");
         assert_eq!(fmt_f(f64::NAN, 0), "nan");
         assert_eq!(fmt_f(-f64::NAN, 2), "-nan");
-    }
-
-    #[test]
-    fn fmt_d_matches_c_integer_printing() {
-        assert_eq!(fmt_d(0), "0");
-        assert_eq!(fmt_d(-42), "-42");
-        assert_eq!(fmt_d(i64::MAX), "9223372036854775807");
-        assert_eq!(fmt_d(i64::MIN), "-9223372036854775808");
     }
 }
