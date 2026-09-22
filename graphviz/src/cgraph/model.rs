@@ -672,8 +672,12 @@ impl Graph {
         self.subgraph(path).edges[idx].attrs.get(name)
     }
 
-    /// `agset(e, name, value)`: set the value on every installed image of the
-    /// edge; fails on an undeclared name, like `agset`.
+    /// `agset(e, name, value)`: set the value on the edge object. C keeps one
+    /// shared `Agedgepair_t` no matter how many graphs install it, and
+    /// installation is not limited to one ancestor chain (a root-probe reuse
+    /// puts the same edge in sibling subgraphs), so every graph's image whose
+    /// identity matches receives the write. Fails on an undeclared name, like
+    /// `agset`.
     pub fn set_edge_attr(&mut self, path: &[usize], idx: usize, name: &str, val: &str) -> bool {
         if self.attrs.edge.def(name).is_none() {
             return false;
@@ -682,8 +686,8 @@ impl Graph {
             let e = &self.subgraph(path).edges[idx];
             (e.tail, e.head, e.key.clone())
         };
-        for depth in (0..=path.len()).rev() {
-            let g = self.subgraph_mut(&path[..depth]);
+        for sub in self.all_graph_paths() {
+            let g = self.subgraph_mut(&sub);
             if let Some(i) = g.edge_position(tail, head, Some(&key)) {
                 g.edges[i].attrs.set(name, val);
             }

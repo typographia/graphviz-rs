@@ -430,6 +430,45 @@ fn edge_attrs_are_set_on_every_installed_image() {
 }
 
 #[test]
+fn edge_attr_write_reaches_sibling_subgraph_images() {
+    // one logical edge can be installed in several *sibling* subgraphs via the
+    // root probe:
+    //   digraph m {a; b; a->b [key=e1];
+    //              subgraph s1 {a->b [key=e1, color=red]};
+    //              subgraph s2 {a->b [key=e1, shape=oval]}}
+    // writes `color=red` and `shape=oval` on the *same* edge (ref binary
+    // probe: canon emits both together on one `a -> b`), so a write through
+    // one image must be visible from the root and both siblings.
+    let mut g = digraph("m", false);
+    let a = g.add_node(&[], "a");
+    let b = g.add_node(&[], "b");
+    assert_eq!(g.add_edge(&[], a, b, Some("e1")), EdgeSlot::New(0));
+    let s1 = g.open_subgraph(&[], Some("s1"));
+    assert_eq!(g.add_edge(&[s1], a, b, Some("e1")), EdgeSlot::Existing(0));
+    let s2 = g.open_subgraph(&[], Some("s2"));
+    assert_eq!(g.add_edge(&[s2], a, b, Some("e1")), EdgeSlot::Existing(0));
+    assert_eq!(g.edges.len(), 1, "one logical edge in the root");
+    assert_eq!(g.subgraph(&[s1]).edges.len(), 1);
+    assert_eq!(g.subgraph(&[s2]).edges.len(), 1);
+    assert_eq!(
+        g.subgraph(&[s1]).edges[0].key,
+        g.subgraph(&[s2]).edges[0].key
+    );
+
+    g.set_attr(&[], AttrCat::Edge, "color", "");
+    g.set_attr(&[], AttrCat::Edge, "shape", "");
+
+    // write through s1's image, then through s2's
+    assert!(g.set_edge_attr(&[s1], 0, "color", "red"));
+    assert!(g.set_edge_attr(&[s2], 0, "shape", "oval"));
+
+    for (path, who) in [(&[][..], "root"), (&[s1][..], "s1"), (&[s2][..], "s2")] {
+        assert_eq!(g.edge_attr(path, 0, "color"), Some("red"), "{who} image");
+        assert_eq!(g.edge_attr(path, 0, "shape"), Some("oval"), "{who} image");
+    }
+}
+
+#[test]
 fn graph_attrs_of_subgraph_are_snapshotted_from_parent() {
     // `digraph {rankdir=LR; subgraph s {}; rankdir=TB}` writes
     // `graph [rankdir=LR]` inside s: a subgraph's own values are fixed at
