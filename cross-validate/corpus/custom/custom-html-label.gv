@@ -1,0 +1,16 @@
+// corpus/custom: HTML-like 标签(TABLE/字体/换行/边标签)
+digraph {
+  node [shape=plaintext]
+
+  table [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0">
+    <TR><TD>name</TD><TD BGCOLOR="lightblue">value</TD></TR>
+    <TR><TD>rows</TD><TD PORT="r2">2</TD></TR>
+  </TABLE>>]
+
+  styled [label=<<B>bold</B> <I>italic</I> <U>under</U><BR ALIGN="LEFT"/>second line<BR ALIGN="LEFT"/>>]
+
+  font [label=<<FONT POINT-SIZE="18" COLOR="red">big red</FONT> <SUB>sub</SUB><SUP>sup</SUP>>]
+
+  table -> styled
+  table:r2 -> font [label=<<FONT COLOR="blue">edge<br/>label</FONT>>]
+}

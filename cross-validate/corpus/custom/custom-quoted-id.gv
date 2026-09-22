@@ -1,0 +1,18 @@
+// corpus/custom: ID 引号规则(数字开头/连字符/空格/转义/超长 ID)
+digraph {
+  plain123
+  "123starts_with_digit"
+  "with space"
+  "with-dash"
+  "with.dot"
+  "-leading-dash"
+  "with\"escaped\"quotes"
+  "back\\slash"
+  a_1 [label="line one\nline two"]
+  aaaa_bbbb_cccc_dddd_eeee_ffff_gggg_hhhh_iiii_jjjj_kkkk_llll_mmmm_nnnn_oooo_pppp_qqqq [label="a very long identifier name used to exercise identifier length handling"]
+  plain123 -> "123starts_with_digit"
+  "with space" -> "with-dash"
+  "with.dot" -> "-leading-dash"
+  "with\"escaped\"quotes" -> "back\\slash"
+  a_1 -> aaaa_bbbb_cccc_dddd_eeee_ffff_gggg_hhhh_iiii_jjjj_kkkk_llll_mmmm_nnnn_oooo_pppp_qqqq
+}

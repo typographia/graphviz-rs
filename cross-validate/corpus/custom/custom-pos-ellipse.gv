@@ -1,0 +1,8 @@
+// corpus/custom: pos + 椭圆节点(nop 路径 svg 可渲染的最小集)
+digraph {
+  a [pos="0,0", label="a"]
+  b [pos="120,60", label="bee"]
+  c [pos="240,0", label="cee", fillcolor=lightblue, style=filled]
+  a -> b
+  b -> c
+}

@@ -1,0 +1,12 @@
+// corpus/custom: pos + 钉住(!后缀)与 3 维 pos(ndim 路径)、自环与平行边
+digraph {
+  p1 [pos="10,10!", label="pinned"]
+  p2 [pos="140,80!", label="pinned too"]
+  p3 [pos="270,10!", label="3d", ndim=3]
+  p4 [pos="400,80", label="free"]
+  p1 -> p2
+  p2 -> p3
+  p3 -> p4
+  p4 -> p4
+  p1 -> p2 [color=red]
+}

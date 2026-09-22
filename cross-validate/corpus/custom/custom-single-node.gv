@@ -1,0 +1,4 @@
+// corpus/custom: 单节点(无任何边)
+digraph {
+  only
+}

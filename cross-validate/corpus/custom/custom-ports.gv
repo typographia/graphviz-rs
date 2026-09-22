@@ -1,0 +1,12 @@
+// corpus/custom: 端口与罗盘点(a:ne / a:s / record 端口)
+digraph {
+  a [shape=box, style=rounded]
+  b [shape=box]
+  c [shape=record, label="{<n> north|<s> south}"]
+
+  a:ne -> b:sw
+  a:s -> b:n
+  b:e -> a:w
+  c:n -> a:n
+  b:se -> c:s
+}

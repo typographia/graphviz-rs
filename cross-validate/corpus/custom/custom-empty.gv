@@ -1,0 +1,2 @@
+// corpus/custom: 空图(无节点、无边、无语句)
+digraph {}

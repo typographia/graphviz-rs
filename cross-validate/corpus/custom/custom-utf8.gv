@@ -1,0 +1,10 @@
+// corpus/custom: UTF-8 节点名/标签(中日俄文、emoji、带引号与不带引号)
+digraph {
+  节点甲 [label="中文标签 ✓"]
+  узел_б [label="Русский текст"]
+  ノードC [label="日本語ラベル"]
+  emoji [label="graph 🎉 graphviz"]
+  节点甲 -> узел_б [label="边的标签 →"]
+  узел_б -> ノードC
+  ノードC -> emoji [label="→ 🚀"]
+}

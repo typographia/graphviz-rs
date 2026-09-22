@@ -1,0 +1,10 @@
+// corpus/custom: pos + 边(nop 下无样条:验证 C 对边/箭头/边标签的发出行为)
+digraph {
+  a [pos="0,0", label="A"]
+  b [pos="200,100", label="B"]
+  c [pos="400,0", label="C"]
+  a -> b [label="ab"]
+  b -> c [label="bc"]
+  a -> c [label="ac", color=purple, fontcolor=purple]
+  c -> a [constraint=false]
+}

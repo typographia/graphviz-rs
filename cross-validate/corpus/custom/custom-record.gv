@@ -1,0 +1,10 @@
+// corpus/custom: record 标签(竖排字段 + 端口字段 + 嵌套花括号分组)
+digraph {
+  node [shape=record]
+  plain [label="left|middle|right"]
+  ports [label="<f0> in|<f1> mid|<f2> out"]
+  nested [label="{<top> top|{a|b|c}|<bottom> bottom}"]
+  plain -> ports
+  ports:f1 -> nested:top
+  nested:bottom -> plain:right
+}

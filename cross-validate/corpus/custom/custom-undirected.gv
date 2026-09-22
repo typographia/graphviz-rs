@@ -1,0 +1,11 @@
+// corpus/custom: 无向图(graph {} 与 -- 边、a -- b -- c 链式写法)
+graph {
+  a [shape=box]
+  b [label="bee"]
+  c
+  d
+
+  a -- b -- c
+  b -- d [label="edge attr"]
+  c -- a [color=red]
+}

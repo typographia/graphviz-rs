@@ -1,0 +1,17 @@
+// corpus/custom: pos + cluster(nop 路径的 cluster 边界框与标签)
+digraph {
+  subgraph cluster_c1 {
+    label="cluster one"
+    style=filled
+    fillcolor=lightgrey
+    a [pos="0,0", label="A"]
+    b [pos="100,60", label="B"]
+  }
+  subgraph cluster_c2 {
+    label="cluster two"
+    c [pos="260,60", label="C"]
+    d [pos="360,0", label="D"]
+  }
+  a -> c
+  d -> b
+}

@@ -1,0 +1,9 @@
+// corpus/custom: pos + box 节点(默认 \N 标签与显式标签)
+digraph {
+  node [shape=box]
+  n1 [pos="10,10"]
+  n2 [pos="150,80", label="boxed"]
+  n3 [pos="300,10", style=filled, fillcolor="#a0d0ff"]
+  n1 -> n2 [label="e1"]
+  n2 -> n3
+}

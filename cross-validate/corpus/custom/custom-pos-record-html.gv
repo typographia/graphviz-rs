@@ -1,0 +1,8 @@
+// corpus/custom: pos + record/HTML-like 标签(nop 路径的复合标签渲染)
+digraph {
+  r [shape=record, pos="0,0", label="{<a> left|<b> right}"]
+  h [shape=plaintext, pos="220,0", label=<<B>HTML</B><BR/>label>]
+  p [shape=plaintext, pos="440,0", label=< <TABLE BORDER="0"><TR><TD>x</TD><TD>y</TD></TR></TABLE> >]
+  r:a -> h
+  h -> p
+}

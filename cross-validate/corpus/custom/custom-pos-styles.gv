@@ -1,0 +1,12 @@
+// corpus/custom: pos + 样式与颜色(filled/dashed/dotted/bold/invis、penwidth、命名色/#rgb)
+digraph {
+  a [pos="0,0", style=filled, fillcolor=gold, color=darkgreen, penwidth=2]
+  b [pos="120,0", style=dashed]
+  c [pos="240,0", style=dotted]
+  d [pos="360,0", style=bold]
+  e [pos="480,0", style=invis]
+  a -> b [color=red, penwidth=3]
+  b -> c [style=dotted, color="#3366cc"]
+  c -> d [style=bold]
+  d -> e
+}

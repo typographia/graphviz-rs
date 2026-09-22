@@ -1,0 +1,8 @@
+// corpus/custom: 平行边(同端点间多条边,不同属性)
+digraph {
+  a -> b
+  a -> b [label="second"]
+  a -> b [style=dotted, color=blue]
+  b -> a
+  b -> a [label="back"]
+}
