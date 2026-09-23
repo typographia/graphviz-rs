@@ -1092,3 +1092,31 @@ fn nop2_reuses_edge_pos_splines_and_nop1_routes() {
         );
     }
 }
+
+/// N5: the label scan walks each node's out-edges in `agfstout`/`agnxtout`
+/// order (postproc.c:491) — ascending (head AGSEQ, edge AGSEQ) — so the label
+/// objects feed the placer in dictionary order, not file order.  `a -> c` is
+/// declared before `a -> b`, yet `b` precedes `c` in AGSEQ, so the anchors
+/// are added `L1` then `L2` (byte-exact against the oracle).
+#[test]
+fn xlabel_scan_walks_the_out_edge_dict() {
+    let Some(dot) = oracle() else { return };
+    let source = "digraph{a [pos=\"0,0\"]; b [pos=\"120,0\"]; c [pos=\"0,120\"]; \
+                  a -> c [label=\"L2\"]; a -> b [label=\"L1\"]; b -> c [label=\"L3\"]}";
+    let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+    assert_eq!(code(&ours), 0);
+    let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+    assert_eq!(
+        String::from_utf8_lossy(&ours.stdout),
+        String::from_utf8_lossy(&theirs.stdout)
+    );
+    let doc = String::from_utf8_lossy(&ours.stdout);
+    let l1 = doc.find(">L1<").expect("L1 rendered");
+    let l2 = doc.find(">L2<").expect("L2 rendered");
+    // L1 anchors before L2: the placer sees b's edge first
+    let ours_order = l1 < l2;
+    // and the emit draws each edge group in the same dict order
+    let b_edge = doc.find("a&#45;&gt;b").expect("a->b group");
+    let c_edge = doc.find("a&#45;&gt;c").expect("a->c group");
+    assert_eq!(ours_order, b_edge < c_edge, "label order follows the dict walk");
+}
