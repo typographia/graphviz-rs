@@ -29,6 +29,97 @@ pub fn size_zoom(size: Option<&str>, drawing: (f64, f64)) -> Option<f64> {
     }
 }
 
+/// The resolved viewport override: the view size, the zoom and the focus.
+pub type ViewportOverride = ((f64, f64), f64, (f64, f64));
+
+/// The resolved focus of the node-name forms.
+type NodeLookup<'a> = &'a dyn Fn(&str) -> Option<(f64, f64)>;
+
+/// C: `init_job_viewport`'s `viewport` attribute read (emit.c:3394-3416).
+///
+/// Three sscanf forms are tried in order — `"%lf,%lf,%lf,'%[^']'"`,
+/// `"%lf,%lf,%lf,%[^,]%c"` and `"%lf,%lf,%lf,%lf,%lf"` — and *all* of them
+/// write the leading doubles they convert into `XY`/`Z` (sscanf keeps prior
+/// values for the rest).  So the view size and zoom fill in from however many
+/// leading numbers convert, the focus comes from the node-name/pair forms
+/// once the zoom converted, and everything unconverted keeps the default
+/// (`view_default`/`focus_default`, zoom 1).  `node_coord` resolves the
+/// named-node focus (`agfindnode` + `ND_coord`).  `None` when the attribute
+/// is absent, empty, or converts nothing.
+pub fn viewport_override(
+    attr: Option<&str>,
+    view_default: (f64, f64),
+    focus_default: (f64, f64),
+    node_coord: Option<NodeLookup<'_>>,
+) -> Option<ViewportOverride> {
+    let s = attr?;
+    if s.is_empty() {
+        return None;
+    }
+    let b = s.as_bytes();
+
+    // `sscanf(str, "%lf,%lf,%lf…")` — the leading doubles every form shares;
+    // `number(at)` reads the double that must follow a literal comma
+    let number = |at: usize| -> Option<(f64, usize)> {
+        if b.get(at) == Some(&b',') {
+            scan_lf(s, at + 1)
+        } else {
+            None
+        }
+    };
+    let mut view = view_default;
+    let mut zoom = 1.0f64;
+    let mut focus = focus_default;
+    let (x, n1) = scan_lf(s, 0)?;
+    view.0 = x;
+    if b.get(n1) != Some(&b',') {
+        return Some((view, zoom, focus));
+    }
+    let Some((y, n2)) = scan_lf(s, n1 + 1) else {
+        return Some((view, zoom, focus));
+    };
+    view.1 = y;
+    if b.get(n2) != Some(&b',') {
+        return Some((view, zoom, focus));
+    }
+    let Some((z, n3)) = scan_lf(s, n2 + 1) else {
+        return Some((view, zoom, focus));
+    };
+    zoom = z;
+
+    // form 1: `,'%[^']'` — a comma, then a quoted node name
+    if b.get(n3) == Some(&b',') && b.get(n3 + 1) == Some(&b'\'') {
+        if let Some(close) = s[n3 + 2..].find('\'') {
+            let name = &s[n3 + 2..n3 + 2 + close];
+            if let Some(c) = node_coord.and_then(|f| f(name)) {
+                focus = c;
+            }
+        }
+        return Some((view, zoom, focus));
+    }
+    // form 2: `%[^,]%c` — a bare node name running to the next comma (or
+    // end); the trailing `%c` only converts when something follows it, so
+    // `rv == 4` — the name *is* used — means end-of-string, and `rv == 5`
+    // falls through to form 3
+    let name_end = s[n3..].find(',').map_or(s.len(), |comma| n3 + comma);
+    let name = &s[n3..name_end];
+    let has_tail = name_end < s.len();
+    if !has_tail {
+        if let Some(c) = node_coord.and_then(|f| f(name)) {
+            focus = c;
+        }
+        return Some((view, zoom, focus));
+    }
+    // form 3: `%lf,%lf` — the focus pair
+    if let Some((fx, n4)) = number(n3) {
+        focus.0 = fx;
+        if let Some((fy, _)) = number(n4) {
+            focus.1 = fy;
+        }
+    }
+    Some((view, zoom, focus))
+}
+
 /// C: `getdoubles2ptf` (input.c:476-501) — `sscanf(p, "%lf,%lf%c")`, falling
 /// back to `sscanf(p, "%lf%c")` when the two-double form does not convert two
 /// positive values; `POINTS()` rounds whole points.  Returns the size in
@@ -140,5 +231,55 @@ mod tests {
         // an exactly-fitting drawing needs no scale, `!` or not
         assert_eq!(zoom("3.638,2"), None);
         assert_eq!(zoom("3.638,2!"), None);
+    }
+
+    /// The viewport read fills view/zoom/focus from however many leading
+    /// numbers convert, keeping the defaults elsewhere (probed: `"262"` on a
+    /// 262pt-wide drawing changes nothing; `"100,100"` resizes the page;
+    /// `"1,1,0.5"` sets the zoom C prints on the plain `graph` line).
+    #[test]
+    fn viewport_override_mirrors_the_reference_readings() {
+        let (view, zoom, focus) =
+            viewport_override(Some("262"), (262.0, 144.0), (131.0, 72.0), None)
+                .expect("converts");
+        assert_eq!(view, (262.0, 144.0), "the drawing keeps its page");
+        assert_eq!(zoom, 1.0);
+        assert_eq!(focus, (131.0, 72.0));
+        let (view, zoom, _) =
+            viewport_override(Some("100,100"), (262.0, 144.0), (131.0, 72.0), None)
+                .expect("converts");
+        assert_eq!(view, (100.0, 100.0));
+        assert_eq!(zoom, 1.0);
+        let (view, zoom, _) =
+            viewport_override(Some("1,1,0.5"), (262.0, 144.0), (131.0, 72.0), None)
+                .expect("converts");
+        assert_eq!(view, (1.0, 1.0));
+        assert_eq!(zoom, 0.5);
+        // the quoted-name form resolves the focus through the node table
+        let lookup = |name: &str| -> Option<(f64, f64)> {
+            (name == "a").then_some((27.0, 18.0))
+        };
+        let (_, _, focus) = viewport_override(
+            Some("1,1,0.5,'a'"),
+            (262.0, 144.0),
+            (131.0, 72.0),
+            Some(&lookup),
+        )
+        .expect("converts");
+        assert_eq!(focus, (27.0, 18.0));
+        // a comma-terminated name leaves rv == 3 in C (the `%[^,]` scan hits
+        // the comma), so the focus keeps its default
+        let (_, _, focus) = viewport_override(
+            Some("100,100,1,a"),
+            (262.0, 144.0),
+            (131.0, 72.0),
+            Some(&lookup),
+        )
+        .expect("converts");
+        assert_eq!(focus, (131.0, 72.0));
+        // junk and emptiness change nothing
+        assert_eq!(viewport_override(Some("junk"), (262.0, 144.0), (131.0, 72.0), None), None);
+        assert_eq!(viewport_override(Some(""), (262.0, 144.0), (131.0, 72.0), None), None);
+        assert_eq!(viewport_override(None, (262.0, 144.0), (131.0, 72.0), None), None);
     }
 }

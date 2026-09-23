@@ -380,3 +380,27 @@ fn entity_labels_match_the_reference_in_plain() {
         );
     }
 }
+
+/// N-1/N-5 on the plain surface: the self-arc router family follows the port
+/// sides (a `tailport=n, headport=w` arc mirrors left — probed against the
+/// oracle), and a `viewport` zoom component prints on the `graph` line
+/// (output.c:141): `viewport="1,1,0.5"` → `graph 0.5 …`.
+#[test]
+fn self_arc_ports_and_viewport_zoom_match_the_reference() {
+    let Some(dot) = oracle() else { return };
+    for source in [
+        "digraph{a [pos=\"0,0\"]; a -> a [tailport=n, headport=w]}",
+        "digraph{a [pos=\"0,0\"]; a -> a [tailport=n, headport=s, label=\"cccc\"]}",
+        "digraph{viewport=\"1,1,0.5\"; a [pos=\"0,0\"]; b [pos=\"120,0\"]; a -> b}",
+        "digraph{viewport=\"262\"; a [pos=\"0,0\"]; b [pos=\"200,0\"]; a -> b [tailport=n]; a -> b}",
+    ] {
+        let ours = run_dot(&["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{source}");
+        let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{source}"
+        );
+    }
+}

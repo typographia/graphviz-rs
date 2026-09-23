@@ -27,8 +27,8 @@
 //!    (`makeStraightEdges`, routespl.c:975) clipped to the node shapes
 //!    (`clip_and_install` + `bezier_clip`'s 0.5pt bisection, splines.c:107),
 //!    trimmed by the arrowhead (`arrowEndClip`, arrows.c:285), offset
-//!    perpendicularly for parallel edges and routed by `selfRight`
-//!    (splines.c:994) for self arcs.
+//!    perpendicularly for parallel edges and routed by `makeSelfEdge`'s
+//!    self-arc router family (splines.c:1162-1200) for self arcs.
 //! 4. **`gv_postprocess(g, 0)`**: `addXLabels` (postproc.c:404) runs the
 //!    xlabel placement solver (`lib/label/xlabels.c`) over every unset edge
 //!    label, anchored at the edge midpoint (`edgeMidpoint`), and grows the
@@ -543,13 +543,17 @@ fn make_simple_label(lbl: &mut Label) {
 /// drift (the model holds one char per byte, and the shared version returns
 /// the bytes).
 ///
-/// Known C nondeterminism (I-4): when the *first* `&`-reference in a label
-/// decodes to a non-ASCII value, C's own `-Tplain` label bytes are garbage
-/// read back from a freed buffer — 8 runs of
-/// `label="x&copy;y&times;z"` produce 8 distinct outputs while the *width*
-/// stays stable — so those bytes cannot be matched by any implementation.
-/// This port emits the decoded UTF-8, deterministically; only the width and
-/// everything after the label are comparable there.
+/// Known C nondeterminism (I-4): `write_plain`'s label goes through
+/// `canon()` (output.c:103-108), which duplicates the text, canonicalizes it
+/// and frees the duplicate — and `_agstrcanon` (write.c:195-203) returns the
+/// *argument itself* when the decoded text needs no quoting, so `-Tplain`
+/// prints bytes `agstrfree` has just released.  Empirically: whenever the
+/// decoded label is "clean" (letters/digits/`_`/`.`/`-` only — e.g.
+/// `a&#65;b` → `aAb`), 8 runs produce 8 distinct byte strings while the
+/// *width* stays stable, so those bytes cannot be matched by any
+/// implementation; a decoded text that forces quoting (space, `&`, `<`,
+/// `"`, a non-ASCII byte, …) is byte-stable and byte-exact here.  This port
+/// emits the decoded UTF-8, deterministically.
 fn html_entity_utf8(text: &str) -> String {
     crate::rich::text::html_entity_utf8(text)
         .iter()
@@ -874,6 +878,9 @@ struct Model {
     /// `GD_bb(g)`
     bb_ll: Pt,
     bb_ur: Pt,
+    /// `job->zoom` — 1 unless a `viewport` override sets its third component
+    /// (init_job_viewport, emit.c:3413; printed by output.c:141)
+    zoom: f64,
 }
 
 // ------------------------------------------------------------- label making
@@ -1195,7 +1202,8 @@ impl<'a> HtmlParser<'a> {
                 if v == 0 {
                     out.push('&');
                 } else {
-                    crate::rich::text::push_code_point_utf8(out, v);
+                    // expat emits well-formed UTF-8 for `&#NNN;`
+                    crate::rich::text::push_code_point_xml(out, v);
                 }
                 *pos += 1 + used;
                 continue;
@@ -2850,7 +2858,10 @@ fn bezier_clip(sp: &mut [Pt; 4], left_inside: bool, inside: &mut dyn FnMut(Pt) -
                 low = t;
             }
         }
-        if (opt.x - pt.x).abs() <= 0.5 && (opt.y - pt.y).abs() <= 0.5 {
+        // C: `while (fabs(opt.x - pt.x) > .5 || fabs(opt.y - pt.y) > .5)` —
+        // written as a positive exit test this never fires for NaN points and
+        // the loop does not terminate (a NaN node `pos` reaches it)
+        if !((opt.x - pt.x).abs() > 0.5 || (opt.y - pt.y).abs() > 0.5) {
             break;
         }
     }
@@ -3433,6 +3444,8 @@ fn self_right(
     nodes: &[NodeGeom],
     edges: &mut [EdgeGeom],
     class: &[usize],
+    tp: Pt,
+    hp: Pt,
     bb: &mut (Pt, Pt),
 ) -> io::Result<()> {
     let leader = class[0];
@@ -3441,9 +3454,6 @@ fn self_right(
     let cnt = class.len();
     let stepy = (nodesep(g) / 2.0 / cnt as f64).max(2.0);
     let stepx = nodesep(g);
-    // tp = hp = ND_coord (no ports)
-    let tp = np;
-    let hp = np;
     let sgn = if tp.y >= hp.y { 1.0 } else { -1.0 };
     let mut dx = nodes[n].rw;
     let mut tx = dx.min(3.0 * (np.x + dx - tp.x));
@@ -3485,6 +3495,264 @@ fn self_right(
         }
     }
     Ok(())
+}
+
+/// `convert_sides_to_points` (splines.c:772-803).
+fn convert_sides_to_points(tail_side: u8, head_side: u8) -> i32 {
+    const VERTICES: [u8; 8] = [12, 4, 6, 2, 3, 1, 9, 8];
+    let mut tail_i = -1i32;
+    let mut head_i = -1i32;
+    for (i, v) in VERTICES.iter().enumerate() {
+        if head_side == *v {
+            head_i = i as i32;
+            break;
+        }
+    }
+    for (i, v) in VERTICES.iter().enumerate() {
+        if tail_side == *v {
+            tail_i = i as i32;
+            break;
+        }
+    }
+    if tail_i < 0 || head_i < 0 {
+        return 0;
+    }
+    (tail_i + 1) * 10 + (head_i + 1)
+}
+
+/// `selfLeft` (splines.c:1055-1133).
+#[allow(clippy::too_many_arguments)]
+fn self_left(
+    g: &Graph,
+    nodes: &[NodeGeom],
+    edges: &mut [EdgeGeom],
+    class: &[usize],
+    tp: Pt,
+    hp: Pt,
+    bb: &mut (Pt, Pt),
+) -> io::Result<()> {
+    let leader = class[0];
+    let n = edges[leader].tail;
+    let np = nodes[n].coord;
+    let cnt = class.len();
+    let stepy = (nodesep(g) / 2.0 / cnt as f64).max(2.0);
+    let stepx = nodesep(g);
+    let mut sgn = if tp.y >= hp.y { 1.0 } else { -1.0 };
+    let mut dx = nodes[n].lw;
+    let mut dy = 0.0f64;
+    let pair = convert_sides_to_points(edges[leader].tail_port.side, edges[leader].head_port.side);
+    if (pair == 12 || pair == 67) && tp.y == hp.y {
+        sgn = -sgn;
+    }
+    let mut tx = dx.min(3.0 * (tp.x + dx - np.x));
+    let mut hx = dx.min(3.0 * (hp.x + dx - np.x));
+    for &eidx in class {
+        dx += stepx;
+        tx += stepx;
+        hx += stepx;
+        dy += sgn * stepy;
+        let points = [
+            tp,
+            Pt::new(tp.x - tx / 3.0, tp.y + dy),
+            Pt::new(np.x - dx, tp.y + dy),
+            Pt::new(np.x - dx, (tp.y + hp.y) / 2.0),
+            Pt::new(np.x - dx, hp.y - dy),
+            Pt::new(hp.x - hx / 3.0, hp.y - dy),
+            hp,
+        ];
+        {
+            let lp = edges[eidx].label.as_mut();
+            if let Some(lp) = lp {
+                let width = lp.dimen.x;
+                lp.pos = Pt::new(np.x - dx - width / 2.0, np.y);
+                lp.set = true;
+                if width > stepx {
+                    dx += width - stepx;
+                }
+            }
+        }
+        let mut ps = points.to_vec();
+        clip_and_install(g, nodes, edges, eidx, &mut ps, bb)?;
+        if let Some(lp) = &edges[eidx].label
+            && lp.set
+        {
+            update_bb(bb, lp);
+        }
+    }
+    Ok(())
+}
+
+/// `selfTop` (splines.c:877-983).
+#[allow(clippy::too_many_arguments)]
+fn self_top(
+    g: &Graph,
+    nodes: &[NodeGeom],
+    edges: &mut [EdgeGeom],
+    class: &[usize],
+    tp: Pt,
+    hp: Pt,
+    bb: &mut (Pt, Pt),
+) -> io::Result<()> {
+    let leader = class[0];
+    let n = edges[leader].tail;
+    let np = nodes[n].coord;
+    let cnt = class.len();
+    let step = (nodesep(g) / 2.0 / cnt as f64).max(2.0);
+    let stepy = nodesep(g);
+    let sgn = if tp.x >= hp.x { 1.0 } else { -1.0 };
+    let mut dy = nodes[n].ht / 2.0;
+    let mut dx = 0.0f64;
+    let pair = convert_sides_to_points(edges[leader].tail_port.side, edges[leader].head_port.side);
+    match pair {
+        15 => dx = sgn * (nodes[n].rw - (hp.x - np.x) + step),
+        38 => dx = sgn * (nodes[n].lw - (np.x - hp.x) + step),
+        41 | 48 => dx = sgn * (nodes[n].rw - (tp.x - np.x) + step),
+        14 | 37 | 47 | 51 | 57 | 58 => {
+            dx = sgn * ((nodes[n].lw - (np.x - tp.x) + (nodes[n].rw - (hp.x - np.x))) / 3.0)
+        }
+        73 => dx = sgn * (nodes[n].lw - (np.x - tp.x) + step),
+        83 => dx = sgn * (nodes[n].lw - (np.x - tp.x)),
+        84 => {
+            dx = sgn * ((nodes[n].lw - (np.x - tp.x) + (nodes[n].rw - (hp.x - np.x))) / 2.0
+                + step)
+        }
+        74 | 75 | 85 => {
+            dx = sgn * ((nodes[n].lw - (np.x - tp.x) + (nodes[n].rw - (hp.x - np.x))) / 2.0
+                + 2.0 * step)
+        }
+        _ => {}
+    }
+    let mut ty = dy.min(3.0 * (np.y + dy - tp.y));
+    let mut hy = dy.min(3.0 * (np.y + dy - hp.y));
+    for &eidx in class {
+        dy += stepy;
+        ty += stepy;
+        hy += stepy;
+        dx += sgn * step;
+        let points = [
+            tp,
+            Pt::new(tp.x + dx, tp.y + ty / 3.0),
+            Pt::new(tp.x + dx, np.y + dy),
+            Pt::new((tp.x + hp.x) / 2.0, np.y + dy),
+            Pt::new(hp.x - dx, np.y + dy),
+            Pt::new(hp.x - dx, hp.y + hy / 3.0),
+            hp,
+        ];
+        {
+            let lp = edges[eidx].label.as_mut();
+            if let Some(lp) = lp {
+                let height = lp.dimen.y;
+                lp.pos = Pt::new(np.x, np.y + dy + height / 2.0);
+                lp.set = true;
+                if height > stepy {
+                    dy += height - stepy;
+                }
+            }
+        }
+        let mut ps = points.to_vec();
+        clip_and_install(g, nodes, edges, eidx, &mut ps, bb)?;
+        if let Some(lp) = &edges[eidx].label
+            && lp.set
+        {
+            update_bb(bb, lp);
+        }
+    }
+    Ok(())
+}
+
+/// `selfBottom` (splines.c:807-876).
+#[allow(clippy::too_many_arguments)]
+fn self_bottom(
+    g: &Graph,
+    nodes: &[NodeGeom],
+    edges: &mut [EdgeGeom],
+    class: &[usize],
+    tp: Pt,
+    hp: Pt,
+    bb: &mut (Pt, Pt),
+) -> io::Result<()> {
+    let leader = class[0];
+    let n = edges[leader].tail;
+    let np = nodes[n].coord;
+    let cnt = class.len();
+    let step = (nodesep(g) / 2.0 / cnt as f64).max(2.0);
+    let stepy = nodesep(g);
+    let mut sgn = if tp.x >= hp.x { 1.0 } else { -1.0 };
+    let mut dy = nodes[n].ht / 2.0;
+    let mut dx = 0.0f64;
+    let pair = convert_sides_to_points(edges[leader].tail_port.side, edges[leader].head_port.side);
+    if pair == 67 {
+        sgn = -sgn;
+    }
+    let mut ty = dy.min(3.0 * (tp.y + dy - np.y));
+    let mut hy = dy.min(3.0 * (hp.y + dy - np.y));
+    for &eidx in class {
+        dy += stepy;
+        ty += stepy;
+        hy += stepy;
+        dx += sgn * step;
+        let points = [
+            tp,
+            Pt::new(tp.x + dx, tp.y - ty / 3.0),
+            Pt::new(tp.x + dx, np.y - dy),
+            Pt::new((tp.x + hp.x) / 2.0, np.y - dy),
+            Pt::new(hp.x - dx, np.y - dy),
+            Pt::new(hp.x - dx, hp.y - hy / 3.0),
+            hp,
+        ];
+        {
+            let lp = edges[eidx].label.as_mut();
+            if let Some(lp) = lp {
+                let height = lp.dimen.y;
+                lp.pos = Pt::new(np.x, np.y - dy - height / 2.0);
+                lp.set = true;
+                if height > stepy {
+                    dy += height - stepy;
+                }
+            }
+        }
+        let mut ps = points.to_vec();
+        clip_and_install(g, nodes, edges, eidx, &mut ps, bb)?;
+        if let Some(lp) = &edges[eidx].label
+            && lp.set
+        {
+            update_bb(bb, lp);
+        }
+    }
+    Ok(())
+}
+
+/// `makeSelfEdge` (splines.c:1162-1200) — the router dispatch.
+fn make_self_edge(
+    g: &Graph,
+    nodes: &[NodeGeom],
+    edges: &mut [EdgeGeom],
+    class: &[usize],
+    bb: &mut (Pt, Pt),
+) -> io::Result<()> {
+    let leader = class[0];
+    let tail_port = edges[leader].tail_port.clone();
+    let head_port = edges[leader].head_port.clone();
+    let np = nodes[edges[leader].tail].coord;
+    let tp = Pt::new(tail_port.p.x + np.x, tail_port.p.y + np.y);
+    let hp = Pt::new(head_port.p.x + np.x, head_port.p.y + np.y);
+    if (!tail_port.defined && !head_port.defined)
+        || ((tail_port.side & 8) == 0
+            && (head_port.side & 8) == 0
+            && (tail_port.side != head_port.side || (tail_port.side & (4 | 1)) == 0))
+    {
+        self_right(g, nodes, edges, class, tp, hp, bb)
+    } else if (tail_port.side & 8) != 0 || (head_port.side & 8) != 0 {
+        if (tail_port.side & 2) != 0 || (head_port.side & 2) != 0 {
+            self_top(g, nodes, edges, class, tp, hp, bb)
+        } else {
+            self_left(g, nodes, edges, class, tp, hp, bb)
+        }
+    } else if (tail_port.side & 4) != 0 {
+        self_top(g, nodes, edges, class, tp, hp, bb)
+    } else {
+        self_bottom(g, nodes, edges, class, tp, hp, bb)
+    }
 }
 
 /// `polylineMidpoint` (splines.c:1229-1258).
@@ -3961,12 +4229,13 @@ fn center_pt(xlp: &XLabel) -> Pt {
     Pt::new(xlp.pos.x + xlp.sz.x / 2.0, xlp.pos.y + xlp.sz.y / 2.0)
 }
 
+// ------------------------------------------------------------------- ports
+
 /// `NODECARD` (label/index.h:43): the R-tree keeps every object in one leaf
 /// up to this count, so `RTreeSearch`'s scan order stays the reversed insert
 /// order. Past it the leaf splits and the scan order becomes tree-structural
 /// — the renderer refuses instead of guessing.
-// ------------------------------------------------------------------- ports
-
+///
 /// The verified Hilbert/RTree candidate scan order — shared with the SVG
 /// renderer's placer (rich/xlabel.rs), which owns the implementation
 /// (byte-exact on 187/187 previously-diverging graphs).
@@ -4031,7 +4300,10 @@ fn compass_port(
     };
     let ctr = p;
     let mut theta_set = false;
+    // C: `defined` starts at `bp != NULL` and is set true by every
+    // *recognized* compass spelling (`_`/`c`/unrecognized keep it)
     let defined = bp.is_some();
+    let mut recognized = false;
     let mut side = 0u8;
     let mut clip = true;
     let mut dyna = false;
@@ -4043,6 +4315,7 @@ fn compass_port(
         let rest: &str = chars.as_str();
         match c0 {
             'e' if rest.is_empty() => {
+                recognized = true;
                 p = match inside.as_deref_mut() {
                     Some(f) => compass_point(f, ctr.y, maxv),
                     None => Pt::new(bur.x, p.y),
@@ -4053,6 +4326,7 @@ fn compass_port(
                 side = sides & RIGHT;
             }
             'w' if rest.is_empty() => {
+                recognized = true;
                 p = match inside.as_deref_mut() {
                     Some(f) => compass_point(f, ctr.y, -maxv),
                     None => Pt::new(bll.x, p.y),
@@ -4063,6 +4337,7 @@ fn compass_port(
                 side = sides & LEFT;
             }
             'n' | 's' => {
+                recognized = true;
                 let top = c0 == 'n';
                 p.y = if top { bur.y } else { bll.y };
                 constrain = true;
@@ -4108,7 +4383,7 @@ fn compass_port(
         p,
         bp,
         side,
-        defined: defined && !unrecognized,
+        defined: (defined || recognized) && !unrecognized,
         clip,
         dyna,
         name: String::new(),
@@ -4437,7 +4712,7 @@ fn spline_edges(
         }
         if edges[i].tail == edges[i].head {
             let class = chain_of(i);
-            self_right(g, nodes, edges, &class, bb)?;
+            make_self_edge(g, nodes, edges, &class, bb)?;
         } else {
             let class = chain_of(i);
             make_straight_edges(g, nodes, edges, &class, bb)?;
@@ -4765,6 +5040,7 @@ fn build(g: &Graph) -> io::Result<Model> {
         edges,
         bb_ll: Pt::default(),
         bb_ur: Pt::default(),
+        zoom: 1.0,
     };
     // P23/neatoinit.c:365-418: `nop_init_edges` + `user_spline` give an edge
     // whose `pos` attribute is non-empty its spline verbatim for Nop = 2 (and
@@ -4859,6 +5135,17 @@ fn build(g: &Graph) -> io::Result<Model> {
             "the drawing extent is not finite (inf/nan in a pos attribute): C's page arithmetic is undefined there",
         ));
     }
+    // `job->zoom` from the `viewport` attribute (emit.c:3394-3416) — the only
+    // part of a viewport override `-Tplain` prints (output.c:141).  The dot
+    // core's renderer pads nothing, so the default view is the bb itself.
+    if let Some((_, zoom, _)) = crate::render::viewport_override(
+        g.attr(&[], AttrCat::Graph, "viewport"),
+        (model.bb_ur.x - model.bb_ll.x, model.bb_ur.y - model.bb_ll.y),
+        (0.0, 0.0),
+        None,
+    ) {
+        model.zoom = zoom;
+    }
     // `neato_translate` (neatosplines.c:992-1020): bbox LL to the origin
     let translate = !mapbool(late_nnstring(
         g.attr(&[], AttrCat::Graph, "notranslate"),
@@ -4925,9 +5212,10 @@ fn build(g: &Graph) -> io::Result<Model> {
 
 /// `write_plain` (output.c:129-213).
 fn write_plain(model: &Model, w: &mut dyn io::Write) -> io::Result<()> {
-    // `graph <zoom> <W> <H>` (output.c:140-144); `job->zoom` is 1
+    // `graph <zoom> <W> <H>` (output.c:140-144); `job->zoom` is 1 unless a
+    // `viewport` override set its third component
     put(w, "graph ")?;
-    put(w, &printdouble(1.0))?;
+    put(w, &printdouble(model.zoom))?;
     put(w, " ")?;
     put(w, &printdouble(ps2inch(model.bb_ur.x)))?;
     put(w, " ")?;

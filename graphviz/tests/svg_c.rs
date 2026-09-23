@@ -1354,3 +1354,132 @@ fn scale_and_viewport_fitting_is_a_boundary() {
         }
     }
 }
+
+/// N-2: a `pos` of `nan,0` used to hang `-Tplain` forever — plain's
+/// `bezier_clip` exit test (`abs() <= 0.5 &&`) is never true for NaN, where
+/// C's `do {} while (fabs(...) > .5 || fabs(...) > .5)` (splines.c:144)
+/// terminates.  With that fixed the run completes, `-Tplain` prints the
+/// `nan` coordinates like C, and `-Tsvg` *omits* the NaN node entirely (its
+/// box fails `node_in_box`'s overlap, emit.c:1808 + 1636-1639), as does the
+/// edge whose spline bb is NaN.  The child is polled with a deadline so a
+/// regression reports a hang instead of hanging the suite.
+#[test]
+fn nan_pos_terminates_and_matches_the_reference() {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+    let source = b"digraph{a [pos=\"nan,0\"]; b [pos=\"100,0\"]; a -> b}";
+    for format in ["-Tplain", "-Tsvg"] {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
+            .args(["-Knop1", format])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn dot");
+        {
+            let mut stdin = child.stdin.take().expect("piped stdin");
+            stdin.write_all(source).expect("write graph");
+        }
+        let started = Instant::now();
+        let status = loop {
+            match child.try_wait().expect("wait for dot") {
+                Some(status) => break status,
+                None => {
+                    assert!(
+                        started.elapsed() < Duration::from_secs(20),
+                        "{format}: nan pos must not hang the renderer"
+                    );
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+            }
+        };
+        assert_eq!(status.code(), Some(0), "{format}");
+        let mut out = Vec::new();
+        child
+            .stdout
+            .take()
+            .expect("piped stdout")
+            .read_to_end(&mut out)
+            .expect("read stdout");
+        let text = String::from_utf8_lossy(&out).to_string();
+        if format == "-Tplain" {
+            assert!(text.contains("node a nan 0.25"), "{text:?}");
+        } else {
+            assert_eq!(
+                text.matches("<ellipse").count(),
+                1,
+                "the NaN node is omitted entirely: {text:?}"
+            );
+            assert!(!text.contains("nan"), "{text:?}");
+        }
+        if let Some(dot) = oracle() {
+            let theirs = run_ref(&dot, &["-Knop1", format], source);
+            assert_eq!(text, String::from_utf8_lossy(&theirs.stdout), "{format}");
+        }
+    }
+}
+
+/// N-1: `makeSelfEdge` (splines.c:1162-1200) picks the self-arc router from
+/// the leader's port sides, so `tailport=n, headport=w` mirrors the arc to the
+/// *left* (probed: a 98×50pt page, C 80pt for the right-routing case is not
+/// what C draws) and `tailport=e, headport=w` takes `selfTop` over the node.
+#[test]
+fn self_arc_routers_follow_the_port_sides() {
+    let Some(dot) = oracle() else { return };
+    // probed pages for the left-mirror and over-the-top routers
+    let cases = [
+        ("digraph{a [pos=\"0,0\"]; a -> a [tailport=n, headport=w]}", 80),
+        ("digraph{a [pos=\"0,0\"]; a -> a [tailport=w, headport=n]}", 80),
+        ("digraph{a [pos=\"0,0\"]; a -> a [tailport=e, headport=w]}", 85),
+        ("digraph{a [pos=\"0,0\"]; a -> a [tailport=n, headport=s]}", 80),
+    ];
+    for (source, page) in &cases {
+        for spelling in ["-Knop1", "-Knop2"] {
+            let ours = run_dot(&[spelling, "-Tsvg"], source.as_bytes());
+            assert_eq!(code(&ours), 0, "{spelling} {source}");
+            let doc = String::from_utf8_lossy(&ours.stdout).to_string();
+            assert!(
+                doc.contains(&format!("width=\"{page}pt\"")),
+                "{source}: expected page {page}pt, got {doc:?}"
+            );
+            let theirs = run_ref(&dot, &[spelling, "-Tsvg"], source.as_bytes());
+            assert_eq!(doc, String::from_utf8_lossy(&theirs.stdout), "{spelling} {source}");
+        }
+    }
+}
+
+/// N-4: `removeOverlapWith` returns before `simpleScale` for fewer than two
+/// nodes (adjust.c:903), so a single-node graph renders normally even with a
+/// scaling `scale`.
+#[test]
+fn scale_is_inert_below_two_nodes() {
+    let source = "digraph{scale=\"0.5\"; a [pos=\"0,0\"]}";
+    let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+    assert_eq!(code(&ours), 0, "{source}");
+    assert!(!String::from_utf8_lossy(&ours.stderr).contains("scale attribute"));
+    if let Some(dot) = oracle() {
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout)
+        );
+    }
+}
+
+/// N-6: a `viewport` that leaves the page transform unchanged renders
+/// byte-identically with no viewport (probed: `viewport="262"` on a 262pt
+/// drawing).
+#[test]
+fn unchanged_viewport_renders_normally() {
+    let source =
+        "digraph{viewport=\"262\"; a [pos=\"0,0\"]; b [pos=\"200,0\"]; a -> b [tailport=n]; a -> b}";
+    let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+    assert_eq!(code(&ours), 0, "{source}");
+    if let Some(dot) = oracle() {
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout)
+        );
+    }
+}

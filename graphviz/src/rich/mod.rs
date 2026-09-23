@@ -1344,26 +1344,51 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     }
 
     // P24: `viewport` (init_job_viewport, emit.c:3394-3416) overrides the
-    // page transform and focus; M0 renders the default view.  Any declared
-    // viewport that converts a leading number changes C's page (probed:
+    // page transform and focus; M0 renders the default view.  A viewport that
+    // leaves view/zoom/focus at their defaults is accepted (probed:
+    // `viewport="262"` on a 262pt-wide drawing is byte-identical with no
+    // viewport), anything that moves them refuses (probed:
     // `viewport="100,100"` → a 100×100 page with a shifted focus).
-    if boundary.is_none()
-        && graph
-            .attr(&[], AttrCat::Graph, "viewport")
-            .is_some_and(|v| !v.is_empty())
-        && crate::gvc::c_strtod(graph.attr(&[], AttrCat::Graph, "viewport").expect("declared"))
-            .is_some()
-    {
-        boundary = Some(
-            "the viewport attribute's page transform is not implemented in this build (M0 nop SVG boundary)"
-                .to_string(),
+    if boundary.is_none() {
+        // the page box is the bb plus the svg core's 4-point pad per side —
+        // the same box `paginate` builds
+        let view_default = (
+            bb.1 .0 - bb.0 .0 + 2.0 * DEFAULT_PAD,
+            bb.1 .1 - bb.0 .1 + 2.0 * DEFAULT_PAD,
         );
+        let focus_default = ((bb.0 .0 + bb.1 .0) / 2.0, (bb.0 .1 + bb.1 .1) / 2.0);
+        let node_lookup = |name: &str| -> Option<(f64, f64)> {
+            graph
+                .iter_nodes()
+                .find(|(_, n)| n.name == name)
+                .and_then(|(id, _)| nodes.get(id))
+                .map(|n| (n.coord.0, n.coord.1))
+        };
+        if let Some((view, zoom, focus)) = crate::render::viewport_override(
+            graph.attr(&[], AttrCat::Graph, "viewport"),
+            view_default,
+            focus_default,
+            Some(&node_lookup),
+        ) {
+            let unchanged = view == view_default && zoom == 1.0 && focus == focus_default;
+            if !unchanged {
+                boundary = Some(
+                    "the viewport attribute's page transform is not implemented in this build (M0 nop SVG boundary)"
+                        .to_string(),
+                );
+            }
+        }
     }
 
     // P24: `scale` (simpleScale, adjust.c:870-894) rescales every node
     // position inside `adjustNodes`, which only nop1 reaches (init_nop's
-    // `adjust && Nop == 1`), with at least two nodes.
-    if boundary.is_none() && graph.layout.nop_level == 1 && simple_scale_applies(graph) {
+    // `adjust && Nop == 1`), and only with at least two nodes
+    // (removeOverlapWith's early return, adjust.c:903).
+    if boundary.is_none()
+        && graph.layout.nop_level == 1
+        && graph.iter_nodes().count() >= 2
+        && simple_scale_applies(graph)
+    {
         boundary = Some(
             "the scale attribute's position scaling is not implemented in this build (M0 nop SVG boundary)"
                 .to_string(),
@@ -1662,27 +1687,30 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
         // member's own label (neatosplines.c:226-244)
         let mut label_positions: Vec<Option<Pt>> = Vec::new();
         if tail == head {
-            // makeSelfArcs → selfRight (no ports); each member carries its
-            // own label, and a wide label pushes the arcs after it
-            let label_widths: Vec<Option<f64>> = members
+            // makeSelfArcs → makeSelfEdge (neatosplines.c:217-249,
+            // splines.c:1162-1200): the router family follows the leader's
+            // port sides; each member carries its own label and a wide label
+            // pushes the arcs after it
+            let label_sizes: Vec<Option<(f64, f64)>> = members
                 .iter()
-                .map(|&j| edges[j].label.as_ref().map(|l| l.dimen.0))
+                .map(|&j| edges[j].label.as_ref().map(|l| l.dimen))
                 .collect();
-            let (list, lpos) = spline::self_right(
-                tail_coord,
-                nodes[tail].rw,
-                &tail_shape,
-                &edges[i].tail_port,
-                &edges[i].head_port,
-                edges[i].sflag,
-                edges[i].eflag,
+            let params = spline::SelfArcParams {
+                coord: tail_coord,
+                lw: nodes[tail].lw,
+                rw: nodes[tail].rw,
+                ht: nodes[tail].ht,
+                shape: &tail_shape,
+                sflag: edges[i].sflag,
+                eflag: edges[i].eflag,
                 cnt,
-                sep,
-                edges[i].penwidth,
-                edges[i].arrowsize,
-                &label_widths,
-                bb,
-            );
+                stepx: sep,
+                penwidth: edges[i].penwidth,
+                arrowsize: edges[i].arrowsize,
+                label_sizes: &label_sizes,
+            };
+            let (list, lpos) =
+                spline::make_self_edge(&params, &edges[i].tail_port, &edges[i].head_port, bb);
             drawn = list;
             label_positions = lpos;
         } else {
@@ -2387,17 +2415,29 @@ fn emit(graph: &Graph, nodes: &[NodeRt], edges: &[EdgeRt], clip: (Pt, Pt)) -> Ve
         list.sort_by_key(|&ei| (graph.edges[ei].head, ei));
     }
     let mut drawn = vec![false; nodes.len()];
+    // C: `emit_node` skips a node whose own box does not overlap the page
+    // (`node_in_box`, emit.c:1808 + 1636-1639, box from `init_bb_node`
+    // emit.c:4136-4144).  A node whose `pos` is NaN has a NaN box, which
+    // `boxf_overlap`'s comparisons all reject — so C omits it (and its
+    // id slot stays spent), probed.
+    let node_in_box = |n: &NodeRt| -> bool {
+        let (ll, ur) = (
+            (n.coord.0 - n.lw, n.coord.1 - n.ht / 2.0),
+            (n.coord.0 + n.rw, n.coord.1 + n.ht / 2.0),
+        );
+        clip.1 .0 >= ll.0 && ur.0 >= clip.0 .0 && clip.1 .1 >= ll.1 && ur.1 >= clip.0 .1
+    };
     // C's ids are `AGSEQ`: the creation order of each object kind, 1-based
     // (`getObjId`)
     for id in 0..nodes.len() {
-        if !drawn[id] {
+        if !drawn[id] && node_in_box(&nodes[id]) {
             drawn[id] = true;
             emit_node(&mut out, graph, nodes, id, id + 1);
         }
         for &ei in &out_edges[id] {
             let ge = &graph.edges[ei];
             let head = ge.head;
-            if !drawn[head] {
+            if !drawn[head] && node_in_box(&nodes[head]) {
                 drawn[head] = true;
                 emit_node(&mut out, graph, nodes, head, head + 1);
             }

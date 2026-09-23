@@ -584,13 +584,15 @@ pub(crate) fn html_entity_chars(s: &[char]) -> Option<(u32, usize)> {
     html_entity(&s.iter().map(|c| *c as u8).collect::<Vec<u8>>())
 }
 
-/// A resolved code point written back as UTF-8 bytes-as-chars
-/// (utils.c:1221-1240 — note the strict `v < 0x7F` single-byte bound, so
-/// `&#127;` takes the two-byte form).
-pub(crate) fn push_code_point_utf8(out: &mut String, v: u32) {
-    if v < 0x7F {
+/// The numeric-reference decoding of the HTML-like label path: libexpat
+/// emits *well-formed* UTF-8 for `&#NNN;`, so its single-byte bound is
+/// inclusive — `&#127;` is the one byte `0x7F`, not htmlEntityUTF8's
+/// two-byte overlong form.  (rich/html.rs's `push_utf8` models the same
+/// boundary.)
+pub(crate) fn push_code_point_xml(out: &mut String, v: u32) {
+    if v <= 0x7F {
         out.push(v as u8 as char);
-    } else if v < 0x07FF {
+    } else if v <= 0x7FF {
         out.push((0xC0 | (v >> 6)) as u8 as char);
         out.push((0x80 | (v & 0x3F)) as u8 as char);
     } else {
