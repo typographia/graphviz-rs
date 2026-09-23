@@ -15,8 +15,18 @@ use super::shape::{NodeDims, PolyInfo};
 
 pub type Pt = (f64, f64);
 
-const ARR_TYPE_NONE: u32 = 0;
-const ARR_TYPE_NORM: u32 = 1;
+pub const ARR_TYPE_NONE: u32 = 0;
+/// C: `ARR_TYPE_NORM` — the one arrow shape this port draws.
+pub const ARR_TYPE_NORM: u32 = 1;
+/// arrows.c:39-46 — the remaining arrow types (recognized by the name grammar
+/// so the guard can name what it refuses).
+const ARR_TYPE_CROW: u32 = 2;
+const ARR_TYPE_TEE: u32 = 3;
+const ARR_TYPE_BOX: u32 = 4;
+const ARR_TYPE_DIAMOND: u32 = 5;
+const ARR_TYPE_DOT: u32 = 6;
+const ARR_TYPE_CURVE: u32 = 7;
+const ARR_TYPE_GAP: u32 = 8;
 const ARR_MOD_OPEN: u32 = 1 << 4;
 const ARR_MOD_INV: u32 = 1 << 5;
 const ARR_MOD_LEFT: u32 = 1 << 6;
@@ -33,9 +43,16 @@ pub const MILLIPOINT: f64 = 0.001;
 /// MIN_NODESEP)` with `NODESSEP = 14` in const.h).
 pub const NODESSEP: f64 = 14.0;
 
-/// C: `arrow_flags` reduced to the `dir` attribute and the graph's directedness
-/// (the `arrowhead`/`arrowtail` name grammar is an M0 boundary).
-pub fn arrow_flags(directed: bool, dir_attr: Option<&str>) -> (u32, u32) {
+/// C: `arrow_flags` (arrows.c:225-250) — the `dir` attribute, the graph's
+/// directedness, then the `arrowhead`/`arrowtail` name grammar (each consulted
+/// only when its side would draw an arrow at all, exactly like C's
+/// `if (*eflag == ARR_TYPE_NORM)` gates).
+pub fn arrow_flags(
+    directed: bool,
+    dir_attr: Option<&str>,
+    head_attr: Option<&str>,
+    tail_attr: Option<&str>,
+) -> (u32, u32) {
     let mut sflag = ARR_TYPE_NONE;
     let mut eflag = if directed { ARR_TYPE_NORM } else { ARR_TYPE_NONE };
     if let Some(dir) = dir_attr
@@ -60,7 +77,109 @@ pub fn arrow_flags(directed: bool, dir_attr: Option<&str>) -> (u32, u32) {
                 _ => {}
             }
         }
+    if eflag == ARR_TYPE_NORM
+        && let Some(head) = head_attr
+        && !head.is_empty()
+    {
+        eflag = arrow_match_name(head);
+    }
+    if sflag == ARR_TYPE_NORM
+        && let Some(tail) = tail_attr
+        && !tail.is_empty()
+    {
+        sflag = arrow_match_name(tail);
+    }
     (sflag, eflag)
+}
+
+/// C: `Arrowsynonyms`/`Arrowmods`/`Arrownames` (arrows.c:78-110).
+const ARROW_SYNONYMS: &[(&str, u32)] = &[("invempty", ARR_TYPE_NORM | ARR_MOD_INV | ARR_MOD_OPEN)];
+const ARROW_MODS: &[(&str, u32)] = &[
+    ("o", ARR_MOD_OPEN),
+    ("r", ARR_MOD_RIGHT),
+    ("l", ARR_MOD_LEFT),
+    ("e", ARR_MOD_OPEN),
+    ("half", ARR_MOD_LEFT),
+];
+const ARROW_NAMES: &[(&str, u32)] = &[
+    ("normal", ARR_TYPE_NORM),
+    ("crow", ARR_TYPE_CROW),
+    ("tee", ARR_TYPE_TEE),
+    ("box", ARR_TYPE_BOX),
+    ("diamond", ARR_TYPE_DIAMOND),
+    ("dot", ARR_TYPE_DOT),
+    ("none", ARR_TYPE_GAP),
+    ("inv", ARR_TYPE_NORM | ARR_MOD_INV),
+    ("vee", ARR_TYPE_CROW | ARR_MOD_INV),
+    ("pen", ARR_TYPE_CROW | ARR_MOD_INV),
+    ("mpty", ARR_TYPE_NORM),
+    ("curve", ARR_TYPE_CURVE),
+    ("icurve", ARR_TYPE_CURVE | ARR_MOD_INV),
+];
+
+/// C: `arrow_match_name_frag` (arrows.c:160-172) — the first table entry that
+/// prefixes `name`, returning the rest.
+fn arrow_match_name_frag<'a>(name: &'a str, names: &[(&str, u32)], flag: &mut u32) -> Option<&'a str> {
+    for (n, t) in names {
+        if let Some(rest) = name.strip_prefix(*n) {
+            *flag |= *t;
+            return Some(rest);
+        }
+    }
+    None
+}
+
+/// C: `arrow_match_shape` (arrows.c:167-182) — one arrow name with its mods,
+/// returning the rest and the shape bits; a shape-only name with no type bits
+/// promotes to `normal` (`o` alone is `onormal`).
+fn arrow_match_shape(name: &str) -> (&str, u32) {
+    let mut f: u32 = 0;
+    let mut rest = name;
+    let mut matched = false;
+    if let Some(r) = arrow_match_name_frag(name, ARROW_SYNONYMS, &mut f) {
+        rest = r;
+        matched = true;
+    }
+    if !matched {
+        // C's `if (rest == name)`: the synonyms shadow the mods/names
+        while let Some(r) = arrow_match_name_frag(rest, ARROW_MODS, &mut f) {
+            rest = r;
+        }
+        if let Some(r) = arrow_match_name_frag(rest, ARROW_NAMES, &mut f) {
+            rest = r;
+        }
+    }
+    if f != 0 && f & 0x0F == 0 {
+        f |= ARR_TYPE_NORM;
+    }
+    (rest, f)
+}
+
+/// C: `arrow_match_name` (arrows.c:195-214) — up to four 8-bit arrow slots; an
+/// unknown shape warns in C (`Arrow type "%s" unknown - ignoring`) and
+/// resolves to *no arrow at all*, and a trailing `none` slot drops out.
+pub fn arrow_match_name(name: &str) -> u32 {
+    let mut flag: u32 = 0;
+    let mut rest = name;
+    let mut i = 0usize;
+    while !rest.is_empty() && i < 4 {
+        let (r, mut f) = arrow_match_shape(rest);
+        rest = r;
+        if f == ARR_TYPE_NONE {
+            return 0;
+        }
+        if f == ARR_TYPE_GAP && i == 3 {
+            f = ARR_TYPE_NONE;
+        }
+        if f == ARR_TYPE_GAP && i == 0 && rest.is_empty() {
+            f = ARR_TYPE_NONE;
+        }
+        if f != ARR_TYPE_NONE {
+            flag |= f << (i * 8);
+            i += 1;
+        }
+    }
+    flag
 }
 
 /// C: `DIST(p, q)`.

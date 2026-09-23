@@ -1073,16 +1073,25 @@ fn setup_edge(
     let (sflag, eflag) = spline::arrow_flags(
         matches!(graph.kind, GraphKind::Digraph),
         attr("dir"),
+        attr("arrowhead"),
+        attr("arrowtail"),
     );
-    // P24: the arrowhead/arrowtail name grammar (only the default normal
-    // arrow and `dir=` are ported)
-    for name in ["arrowhead", "arrowtail"] {
-        if let Some(v) = attr(name) {
-            if boundary.is_none() {
-                *boundary = Some(format!(
-                    "edge {name}=\"{v}\" is not implemented in this build (M0 nop SVG boundary)"
-                ));
-            }
+    // P24: the arrowhead/arrowtail name grammar resolves to an arrow *shape*
+    // (arrows.c:195-214); this port draws only the plain normal arrow, so a
+    // name resolving to another shape is the boundary. A name that resolves to
+    // no arrow at all (`none`, an unknown name — C warns and ignores) draws
+    // the edge without that arrow, and an attribute whose side draws no arrow
+    // anyway (`dir=none`, an undirected graph's `arrowhead`) is never read
+    // by C at all: in all three cases the edge renders normally.
+    for (name, value, flag) in [
+        ("arrowhead", attr("arrowhead"), eflag),
+        ("arrowtail", attr("arrowtail"), sflag),
+    ] {
+        if flag != 0 && flag != spline::ARR_TYPE_NORM && boundary.is_none() {
+            *boundary = Some(format!(
+                "edge {name}=\"{}\" is not implemented in this build (M0 nop SVG boundary)",
+                value.unwrap_or_default()
+            ));
         }
     }
     // P24: exterior labels beyond the plain edge label

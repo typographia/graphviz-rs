@@ -792,3 +792,80 @@ fn rotate_parses_with_atoi_semantics() {
         }
     }
 }
+
+/// `arrowhead`/`arrowtail` go through C's name grammar (arrows.c:160-250):
+/// a name that resolves to *no arrow* (`none`, an unknown name — C warns and
+/// ignores) or to the plain `normal` arrow renders normally, and a name whose
+/// shape this port does not draw (`dot`, `onormal`, …) is the P24 boundary.
+/// The attribute is only read on a side that would draw an arrow at all, so
+/// an undirected `arrowhead` and `arrowtail` under `dir=forward` are inert
+/// (probed on the oracle for each case below).
+#[test]
+fn arrow_names_follow_the_reference_grammar() {
+    let cases: &[(&str, Result<(), &str>)] = &[
+        // (attribute value, Ok = renders like the oracle / Err = refused)
+        ("none", Ok(())),
+        ("normal", Ok(())),
+        ("mpty", Ok(())),
+        ("bogus", Ok(())),
+        ("dot", Err("arrowhead=\"dot\"")),
+        ("onormal", Err("arrowhead=\"onormal\"")),
+        ("normaltee", Err("arrowhead=\"normaltee\"")),
+        ("onone", Err("arrowhead=\"onone\"")),
+    ];
+    for (value, want) in cases {
+        let source = format!(
+            "digraph{{a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -> b [arrowhead=\"{value}\"]}}"
+        );
+        let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+        match want {
+            Ok(()) => {
+                assert_eq!(code(&ours), 0, "arrowhead={value}");
+                assert!(
+                    !String::from_utf8_lossy(&ours.stderr).contains("M0 nop SVG boundary"),
+                    "arrowhead={value}: must not refuse"
+                );
+                if let Some(dot) = oracle() {
+                    let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+                    assert_eq!(
+                        String::from_utf8_lossy(&ours.stdout),
+                        String::from_utf8_lossy(&theirs.stdout),
+                        "arrowhead={value}"
+                    );
+                }
+            }
+            Err(name) => {
+                assert!(
+                    String::from_utf8_lossy(&ours.stderr).contains(name),
+                    "arrowhead={value}: expected the boundary naming {name}"
+                );
+                assert_eq!(code(&ours), 1);
+                assert!(ours.stdout.is_empty(), "boundary failures write nothing");
+            }
+        }
+    }
+    // arrowtail under the default dir is never read; under dir=both it is
+    for (extra, refused) in [("", false), ("dir=both, ", true)] {
+        let source = format!(
+            "digraph{{a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -> b [{extra}arrowtail=\"dot\"]}}"
+        );
+        let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stderr).contains("arrowtail=\"dot\""),
+            refused,
+            "{extra}arrowtail=dot"
+        );
+    }
+    // an undirected graph's arrowhead is never read at all
+    let source = "graph{a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -- b [arrowhead=dot]}";
+    let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+    assert_eq!(code(&ours), 0, "{source}");
+    assert!(!String::from_utf8_lossy(&ours.stderr).contains("M0 nop SVG boundary"));
+    if let Some(dot) = oracle() {
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout)
+        );
+    }
+}
