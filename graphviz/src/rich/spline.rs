@@ -182,6 +182,34 @@ pub fn arrow_match_name(name: &str) -> u32 {
     flag
 }
 
+/// C: `arrow_bb` (arrows.c:1107-1144) — the bounding box of the arrowhead
+/// drawn at `p` pointing along `u` (from `u` toward `p`), at the standard
+/// length factor.
+pub fn arrow_bb(p: Pt, u: Pt, arrowsize: f64) -> (Pt, Pt) {
+    let mut u = (u.0 - p.0, u.1 - p.1);
+    let eps = ARROW_EPSILON;
+    let s = ARROW_LENGTH * arrowsize / (u.0.hypot(u.1) + eps);
+    u.0 += if u.0 >= 0.0 { eps } else { -eps };
+    u.1 += if u.1 >= 0.0 { eps } else { -eps };
+    u.0 *= s;
+    u.1 *= s;
+    // the 4 corners of the rotated arrowhead box
+    let ux2 = u.0 / 2.0;
+    let uy2 = u.1 / 2.0;
+    let ax = p.0 - uy2;
+    let ay = p.1 - ux2;
+    let bx = p.0 + uy2;
+    let by = p.1 + ux2;
+    let cx = ax + u.0;
+    let cy = ay + u.1;
+    let dx = bx + u.0;
+    let dy = by + u.1;
+    (
+        (ax.min(bx.min(cx.min(dx))), ay.min(by.min(cy.min(dy)))),
+        (ax.max(bx.max(cx.max(dx))), ay.max(by.max(cy.max(dy)))),
+    )
+}
+
 /// C: `DIST(p, q)`.
 pub fn dist(p: Pt, q: Pt) -> f64 {
     ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt()
@@ -900,4 +928,23 @@ pub fn self_right(
         ));
     }
     (out, label_pos)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// C: `arrow_bb` (arrows.c:1107-1144) with `p == u` — the degenerate
+    /// direction a user spline can hand `arrow_gen`, where the EPSILON
+    /// nudges decide the vector: (10.0001, 10.0001)·(10/(0+ε)) = (10.0001,
+    /// 10.0001) scaled to 10.0001... i.e. the box sits past `p` along +x,+y.
+    #[test]
+    fn arrow_bb_of_a_degenerate_direction() {
+        let p = (0.0, 0.0);
+        let bb = arrow_bb(p, (0.0, 0.0), 1.0);
+        // u = ((0+ε)·10/(0+ε), (0+ε)·10/(0+ε)) = (10.000001, 10.000001)
+        assert!(bb.0 .0 < 0.0 && bb.1 .0 > 10.0, "{bb:?}");
+        assert!(bb.0 .1 < 0.0 && bb.1 .1 > 10.0, "{bb:?}");
+    }
+
 }

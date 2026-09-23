@@ -2044,15 +2044,46 @@ fn edge_in_box(e: &EdgeRt, b: (Pt, Pt)) -> bool {
     false
 }
 
-/// C: `init_splines_bb`/`bezier_bb` — the spline's bounding box, including the
-/// midpoints of control-point pairs and the arrow endpoints.
+/// C: `init_splines_bb`/`bezier_bb` (emit.c:4076-4124) — the spline's bounding
+/// box: per three-point segment the *midpoint* of the two control points and
+/// the segment's end point (not the raw control points), plus the arrow boxes
+/// (`arrow_bb(sp|ep, end, 1)`).  The port carries one Bézier per edge where C
+/// carries a `spl->list`, so `init_splines_bb`'s loop reduces to one pass.
 fn spline_bb(spl: &spline::Bezier) -> (Pt, Pt) {
-    let mut bb = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-    for p in &spl.list {
+    let Some(&first) = spl.list.first() else {
+        return ((0.0, 0.0), (0.0, 0.0));
+    };
+    debug_assert!(spl.list.len() % 3 == 1);
+    let mut bb = (first, first);
+    // expandbp(&bb, p) (geomprocs.h:45)
+    let expand = |bb: &mut (Pt, Pt), p: Pt| {
         bb.0 .0 = bb.0 .0.min(p.0);
         bb.0 .1 = bb.0 .1.min(p.1);
         bb.1 .0 = bb.1 .0.max(p.0);
         bb.1 .1 = bb.1 .1.max(p.1);
+    };
+    let mut i = 1;
+    while i < spl.list.len() {
+        let p1 = spl.list[i];
+        i += 1;
+        let p2 = spl.list[i];
+        i += 1;
+        expand(&mut bb, ((p1.0 + p2.0) / 2.0, (p1.1 + p2.1) / 2.0));
+        let p = spl.list[i];
+        expand(&mut bb, p);
+        i += 1;
+    }
+    if spl.sflag != 0 {
+        // C: `arrow_bb(bz.sp, bz.list[0], 1)`
+        let b = spline::arrow_bb(spl.sp, spl.list[0], 1.0);
+        expand(&mut bb, b.0);
+        expand(&mut bb, b.1);
+    }
+    if spl.eflag != 0 {
+        // C: `arrow_bb(bz.ep, bz.list[bz.size - 1], 1)`
+        let b = spline::arrow_bb(spl.ep, spl.list[spl.list.len() - 1], 1.0);
+        expand(&mut bb, b.0);
+        expand(&mut bb, b.1);
     }
     bb
 }
@@ -2198,4 +2229,60 @@ fn emit_edge(
         title: Some(title.clone()),
         children,
     });
+}
+
+#[cfg(test)]
+mod spline_bb_tests {
+    use super::spline_bb;
+    use crate::rich::spline::{Bezier, Pt};
+
+    /// A straight line's `bezier_bb` (emit.c:4076-4110): midpoint of the two
+    /// control points, then the segment's end point — for collinear points the
+    /// same box as the control-point hull.
+    #[test]
+    fn straight_line_spline_bb_matches_the_control_hull() {
+        let spl = Bezier {
+            list: vec![(0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (30.0, 0.0)],
+            sflag: 0,
+            eflag: 0,
+            sp: (0.0, 0.0),
+            ep: (30.0, 0.0),
+        };
+        assert_eq!(spline_bb(&spl), ((0.0, 0.0), (30.0, 0.0)));
+    }
+
+    /// A bulging control point is *not* in the box: C takes the midpoint of
+    /// the pair and the second control point, so a lone outlying cp[1] only
+    /// pulls the box to (midpoint, cp[2]).
+    #[test]
+    fn bulging_control_point_is_clipped_to_the_midpoint() {
+        let spl = Bezier {
+            list: vec![(0.0, 0.0), (0.0, 100.0), (10.0, 0.0), (30.0, 0.0)],
+            sflag: 0,
+            eflag: 0,
+            sp: (0.0, 0.0),
+            ep: (30.0, 0.0),
+        };
+        assert_eq!(spline_bb(&spl), ((0.0, 0.0), (30.0, 50.0)));
+    }
+
+    /// `init_splines_bb`'s arrow expansion (emit.c:4114-4121): with an end
+    /// arrow the box grows to `arrow_bb(ep, list[last], 1)`.  For the
+    /// degenerate direction u == ep the EPSILON nudge points the arrow
+    /// (10, 10), so the corners span (24.9999995, -5.0000005) to
+    /// (45.0000015, 15.0000015) around the end point (30, 0).
+    #[test]
+    fn end_arrow_grows_the_spline_bb() {
+        let spl = Bezier {
+            list: vec![(0.0, 0.0), (10.0, 0.0), (20.0, 0.0), (30.0, 0.0)],
+            sflag: 0,
+            eflag: crate::rich::spline::ARR_TYPE_NORM,
+            sp: (0.0, 0.0),
+            ep: (30.0, 0.0),
+        };
+        let bb = spline_bb(&spl);
+        let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        assert!(close(bb.0 .0, 0.0) && close(bb.0 .1, -5.0), "{bb:?}");
+        assert!(close(bb.1 .0, 45.0) && close(bb.1 .1, 15.0), "{bb:?}");
+    }
 }
