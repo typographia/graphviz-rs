@@ -684,3 +684,75 @@ fn utf8_label_survives_the_round_trip() {
     let ellipse = text.lines().find(|l| l.contains("<ellipse")).unwrap();
     assert!(ellipse.contains("rx=\"27\""), "{ellipse}");
 }
+
+// ----------------------------------------------------------------- entities
+
+/// The named-entity table (`lib/common/entities.h`), ported whole: byte-sorted
+/// for C's `bsearch`, 252 entries, spot-checked values.
+#[test]
+fn entity_table_is_the_full_transcription() {
+    let table = graphviz::rich::text::ENTITIES;
+    assert_eq!(table.len(), 252, "entities.h carries 252 entries");
+    for pair in table.windows(2) {
+        assert!(
+            pair[0].0.as_bytes() < pair[1].0.as_bytes(),
+            "table must stay byte-sorted for the bsearch: {:?} {:?}",
+            pair[0],
+            pair[1]
+        );
+    }
+    for (name, value) in [("copy", 169), ("nbsp", 160), ("times", 215), ("mdash", 8212), ("thetasym", 977), ("theta", 952), ("amp", 38)] {
+        assert_eq!(
+            graphviz::rich::text::ENTITIES
+                .iter()
+                .find(|(n, _)| *n == name)
+                .map(|(_, v)| *v),
+            Some(value),
+            "entity {name}"
+        );
+    }
+}
+
+/// `htmlEntity`'s exact grammar (utils.c:1103-1160): numeric references with
+/// C's 7-digit cap, and names of up to 7 bytes through the table.  A
+/// reference that *ends* but carries no value (`&#;`, `&#x;`, `&#0;`) is
+/// consumed and substituted with nothing — C writes the bare `&` there
+/// (probed: `dot -Knop1 -Tsvg` on `label="A&#;B&#x;C&#0;D&amp;E&lt;"`).
+#[test]
+fn html_entity_grammar_matches_the_reference() {
+    let conv = graphviz::rich::text::html_entity_utf8;
+    let s = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap();
+    // valueless references eat the reference and leave the `&`
+    assert_eq!(s(&conv("A&#;B")), "A&B");
+    assert_eq!(s(&conv("A&#x;B")), "A&B");
+    assert_eq!(s(&conv("A&#0;B")), "A&B");
+    // an unterminated or over-long reference stays literal
+    assert_eq!(s(&conv("A&#38")), "A&#38");
+    assert_eq!(s(&conv("A&#12345678;B")), "A&#12345678;B");
+    // the full table decodes beyond the XML set; an 8-byte name does not
+    // (C's scan stops at ENTITY_NAME_LENGTH_MAX-1 bytes before the `;`)
+    assert_eq!(s(&conv("x&copy;y&times;z&mdash;w&not;")), "x\u{a9}y\u{d7}z\u{2014}w\u{ac}");
+    assert_eq!(s(&conv("p&thetasym;q&theta;r")), "p&thetasym;q\u{3b8}r");
+    // and the decoded bytes are the character's UTF-8 sequence
+    assert_eq!(conv("&mdash;"), [0xE2, 0x80, 0x94]);
+}
+
+/// The reference agrees with the entity fold on a whole document, both label
+/// kinds (probed byte for byte; the oracle path skips without it).
+#[test]
+fn entity_labels_match_the_reference_document() {
+    let Some(dot) = oracle() else { return };
+    for source in [
+        "digraph{a [pos=\"0,0\" label=\"A&#;B&#x;C&#0;D&amp;E&lt;\"] b [pos=\"200,0\" label=\"x&copy;y&times;z&mdash;w&not;\"] a->b}",
+        "digraph{a [pos=\"0,0\" label=<p&thetasym;q&theta;r&amp;a;s>] b [pos=\"200,0\" label=<x&#169;y&#8212;z&#x263A;w>] a->b}",
+    ] {
+        let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{source}");
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{source}"
+        );
+    }
+}

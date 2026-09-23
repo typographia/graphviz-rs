@@ -11,7 +11,7 @@
 //! error, as in C.
 
 use super::shape::Pt;
-use crate::common::textspan::{textspan_size, Font};
+use crate::common::textspan::{textspan_size_from_bytes, Font};
 
 /// C: `UNSET_ALIGN`.
 pub const UNSET_ALIGN: u8 = 0;
@@ -536,6 +536,27 @@ impl<'a> Lexer<'a> {
     }
 }
 
+/// The model holds one char per byte (the CLI's Latin-1 projection), so an
+/// entity's code point lands as the UTF-8 byte sequence expat itself emits —
+/// each byte as its own char.
+fn push_utf8(out: &mut String, v: u32) {
+    if v <= 0x7F {
+        out.push(v as u8 as char);
+    } else if v <= 0x7FF {
+        out.push((0xC0 | (v >> 6)) as u8 as char);
+        out.push((0x80 | (v & 0x3F)) as u8 as char);
+    } else if v <= 0xFFFF {
+        out.push((0xE0 | (v >> 12)) as u8 as char);
+        out.push((0x80 | ((v >> 6) & 0x3F)) as u8 as char);
+        out.push((0x80 | (v & 0x3F)) as u8 as char);
+    } else {
+        out.push((0xF0 | (v >> 18)) as u8 as char);
+        out.push((0x80 | ((v >> 12) & 0x3F)) as u8 as char);
+        out.push((0x80 | ((v >> 6) & 0x3F)) as u8 as char);
+        out.push((0x80 | (v & 0x3F)) as u8 as char);
+    }
+}
+
 /// Entity decoding at the text level (expat does this for C).
 fn decode_entities(s: &str) -> String {
     if !s.contains('&') {
@@ -577,29 +598,28 @@ fn decode_entities(s: &str) -> String {
                 } else {
                     s[ds..j].parse::<u32>().ok()
                 };
-                if let Some(c) = cp.and_then(char::from_u32) {
-                    out.push(c);
+                if let Some(v) = cp.filter(|v| char::from_u32(*v).is_some()) {
+                    // expat decodes `&#NNN;` to the character's UTF-8 bytes
+                    push_utf8(&mut out, v);
                     i = j + 1;
                     continue;
                 }
             }
         } else {
+            // C: `scanEntity` (utils.c:1080-1094) — the name is everything up
+            // to the first `;`, accepted when its length is in 2..=8 and the
+            // name is in the entities table; the `&` then stands for the
+            // table's value (C rewrites `&name;` as `&#NNN;` for expat)
             let ds = j;
-            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+            while j < bytes.len() && bytes[j] != b';' {
                 j += 1;
             }
-            if bytes.get(j) == Some(&b';') && j > ds {
-                let cp = match &s[ds..j] {
-                    "amp" => Some(38),
-                    "lt" => Some(60),
-                    "gt" => Some(62),
-                    "quot" => Some(34),
-                    "apos" => Some(39),
-                    "nbsp" => Some(160),
-                    _ => None,
-                };
-                if let Some(c) = cp.and_then(char::from_u32) {
-                    out.push(c);
+            if bytes.get(j) == Some(&b';') {
+                let len = j - ds;
+                if (2..=8).contains(&len)
+                    && let Some(v) = crate::rich::text::entity_value(&bytes[ds..j])
+                {
+                    push_utf8(&mut out, v);
                     i = j + 1;
                     continue;
                 }
@@ -824,7 +844,9 @@ fn measure_item(item: &mut Item, env: &Env) -> (f64, f64, f64, f64, f64) {
             tf.flags = 0;
         }
     }
-    let sz = textspan_size(&item.text, &tf);
+    // the model holds one char per byte, so C's byte loop walks the projected
+    // bytes (a decoded entity's UTF-8 bytes are that many chars here)
+    let sz = textspan_size_from_bytes(&crate::rich::text::project_latin1(&item.text), &tf);
     item.size = (sz.size.0, sz.size.1);
     item.yoffset_layout = sz.yoffset_layout;
     item.yoffset_centerline = sz.yoffset_centerline;

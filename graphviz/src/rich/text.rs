@@ -281,11 +281,271 @@ fn subst_obj_node(graph: &Graph, id: NodeId, s: &str) -> String {
     out
 }
 
+/// C: `entities` (lib/common/entities.h) — the generated HTML4 table, in its
+/// file (byte-sorted) order so a binary search can find names.
+pub const ENTITIES: &[(&str, u32)] = &[
+    ("AElig", 198),
+    ("Aacute", 193),
+    ("Acirc", 194),
+    ("Agrave", 192),
+    ("Alpha", 913),
+    ("Aring", 197),
+    ("Atilde", 195),
+    ("Auml", 196),
+    ("Beta", 914),
+    ("Ccedil", 199),
+    ("Chi", 935),
+    ("Dagger", 8225),
+    ("Delta", 916),
+    ("ETH", 208),
+    ("Eacute", 201),
+    ("Ecirc", 202),
+    ("Egrave", 200),
+    ("Epsilon", 917),
+    ("Eta", 919),
+    ("Euml", 203),
+    ("Gamma", 915),
+    ("Iacute", 205),
+    ("Icirc", 206),
+    ("Igrave", 204),
+    ("Iota", 921),
+    ("Iuml", 207),
+    ("Kappa", 922),
+    ("Lambda", 923),
+    ("Mu", 924),
+    ("Ntilde", 209),
+    ("Nu", 925),
+    ("OElig", 338),
+    ("Oacute", 211),
+    ("Ocirc", 212),
+    ("Ograve", 210),
+    ("Omega", 937),
+    ("Omicron", 927),
+    ("Oslash", 216),
+    ("Otilde", 213),
+    ("Ouml", 214),
+    ("Phi", 934),
+    ("Pi", 928),
+    ("Prime", 8243),
+    ("Psi", 936),
+    ("Rho", 929),
+    ("Scaron", 352),
+    ("Sigma", 931),
+    ("THORN", 222),
+    ("Tau", 932),
+    ("Theta", 920),
+    ("Uacute", 218),
+    ("Ucirc", 219),
+    ("Ugrave", 217),
+    ("Upsilon", 933),
+    ("Uuml", 220),
+    ("Xi", 926),
+    ("Yacute", 221),
+    ("Yuml", 376),
+    ("Zeta", 918),
+    ("aacute", 225),
+    ("acirc", 226),
+    ("acute", 180),
+    ("aelig", 230),
+    ("agrave", 224),
+    ("alefsym", 8501),
+    ("alpha", 945),
+    ("amp", 38),
+    ("and", 8743),
+    ("ang", 8736),
+    ("aring", 229),
+    ("asymp", 8776),
+    ("atilde", 227),
+    ("auml", 228),
+    ("bdquo", 8222),
+    ("beta", 946),
+    ("brvbar", 166),
+    ("bull", 8226),
+    ("cap", 8745),
+    ("ccedil", 231),
+    ("cedil", 184),
+    ("cent", 162),
+    ("chi", 967),
+    ("circ", 710),
+    ("clubs", 9827),
+    ("cong", 8773),
+    ("copy", 169),
+    ("crarr", 8629),
+    ("cup", 8746),
+    ("curren", 164),
+    ("dArr", 8659),
+    ("dagger", 8224),
+    ("darr", 8595),
+    ("deg", 176),
+    ("delta", 948),
+    ("diams", 9830),
+    ("divide", 247),
+    ("eacute", 233),
+    ("ecirc", 234),
+    ("egrave", 232),
+    ("empty", 8709),
+    ("emsp", 8195),
+    ("ensp", 8194),
+    ("epsilon", 949),
+    ("equiv", 8801),
+    ("eta", 951),
+    ("eth", 240),
+    ("euml", 235),
+    ("euro", 8364),
+    ("exist", 8707),
+    ("fnof", 402),
+    ("forall", 8704),
+    ("frac12", 189),
+    ("frac14", 188),
+    ("frac34", 190),
+    ("frasl", 8260),
+    ("gamma", 947),
+    ("ge", 8805),
+    ("gt", 62),
+    ("hArr", 8660),
+    ("harr", 8596),
+    ("hearts", 9829),
+    ("hellip", 8230),
+    ("iacute", 237),
+    ("icirc", 238),
+    ("iexcl", 161),
+    ("igrave", 236),
+    ("image", 8465),
+    ("infin", 8734),
+    ("int", 8747),
+    ("iota", 953),
+    ("iquest", 191),
+    ("isin", 8712),
+    ("iuml", 239),
+    ("kappa", 954),
+    ("lArr", 8656),
+    ("lambda", 955),
+    ("lang", 9001),
+    ("laquo", 171),
+    ("larr", 8592),
+    ("lceil", 8968),
+    ("ldquo", 8220),
+    ("le", 8804),
+    ("lfloor", 8970),
+    ("lowast", 8727),
+    ("loz", 9674),
+    ("lrm", 8206),
+    ("lsaquo", 8249),
+    ("lsquo", 8216),
+    ("lt", 60),
+    ("macr", 175),
+    ("mdash", 8212),
+    ("micro", 181),
+    ("middot", 183),
+    ("minus", 8722),
+    ("mu", 956),
+    ("nabla", 8711),
+    ("nbsp", 160),
+    ("ndash", 8211),
+    ("ne", 8800),
+    ("ni", 8715),
+    ("not", 172),
+    ("notin", 8713),
+    ("nsub", 8836),
+    ("ntilde", 241),
+    ("nu", 957),
+    ("oacute", 243),
+    ("ocirc", 244),
+    ("oelig", 339),
+    ("ograve", 242),
+    ("oline", 8254),
+    ("omega", 969),
+    ("omicron", 959),
+    ("oplus", 8853),
+    ("or", 8744),
+    ("ordf", 170),
+    ("ordm", 186),
+    ("oslash", 248),
+    ("otilde", 245),
+    ("otimes", 8855),
+    ("ouml", 246),
+    ("para", 182),
+    ("part", 8706),
+    ("permil", 8240),
+    ("perp", 8869),
+    ("phi", 966),
+    ("pi", 960),
+    ("piv", 982),
+    ("plusmn", 177),
+    ("pound", 163),
+    ("prime", 8242),
+    ("prod", 8719),
+    ("prop", 8733),
+    ("psi", 968),
+    ("quot", 34),
+    ("rArr", 8658),
+    ("radic", 8730),
+    ("rang", 9002),
+    ("raquo", 187),
+    ("rarr", 8594),
+    ("rceil", 8969),
+    ("rdquo", 8221),
+    ("real", 8476),
+    ("reg", 174),
+    ("rfloor", 8971),
+    ("rho", 961),
+    ("rlm", 8207),
+    ("rsaquo", 8250),
+    ("rsquo", 8217),
+    ("sbquo", 8218),
+    ("scaron", 353),
+    ("sdot", 8901),
+    ("sect", 167),
+    ("shy", 173),
+    ("sigma", 963),
+    ("sigmaf", 962),
+    ("sim", 8764),
+    ("spades", 9824),
+    ("sub", 8834),
+    ("sube", 8838),
+    ("sum", 8721),
+    ("sup", 8835),
+    ("sup1", 185),
+    ("sup2", 178),
+    ("sup3", 179),
+    ("supe", 8839),
+    ("szlig", 223),
+    ("tau", 964),
+    ("there4", 8756),
+    ("theta", 952),
+    ("thetasym", 977),
+    ("thinsp", 8201),
+    ("thorn", 254),
+    ("tilde", 732),
+    ("times", 215),
+    ("trade", 8482),
+    ("uArr", 8657),
+    ("uacute", 250),
+    ("uarr", 8593),
+    ("ucirc", 251),
+    ("ugrave", 249),
+    ("uml", 168),
+    ("upsih", 978),
+    ("upsilon", 965),
+    ("uuml", 252),
+    ("weierp", 8472),
+    ("xi", 958),
+    ("yacute", 253),
+    ("yen", 165),
+    ("yuml", 255),
+    ("zeta", 950),
+    ("zwj", 8205),
+    ("zwnj", 8204),
+];
+
 /// C: `htmlEntity` (utils.c:1103-1160) over the byte slice starting *after*
 /// the `&`: numeric `#NNN;` / `#xHH;` references (with C's exact digit-count
 /// caps and the `;` requirement) and named references through the entities
-/// table (M0 carries the predefined XML set; C's generated table is larger).
-/// Returns `(value, bytes consumed past the &)` or `None` (s unchanged).
+/// table ([`ENTITIES`]).
+///
+/// The `Option` only says whether the reference *ended* (C consumed it,
+/// advancing past the `;`); a `0` value means C substituted nothing —
+/// `html_entity_utf8` writes the bare `&` either way and skips `used` bytes.
 fn html_entity(s: &[u8]) -> Option<(u32, usize)> {
     if s.first() == Some(&b'#') {
         let hex = s.get(1) == Some(&b'x') || s.get(1) == Some(&b'X');
@@ -321,25 +581,32 @@ fn html_entity(s: &[u8]) -> Option<(u32, usize)> {
         }
         return None;
     }
-    // named form: alphanumerics up to the `;`
+    // named form: C scans ENTITY_NAME_LENGTH_MAX (8) bytes for the `;`, so a
+    // name of up to 7 bytes can match — `&thetasym;` (8) stays literal text
     let mut i = 0;
-    while i < s.len() && s[i].is_ascii_alphanumeric() {
+    while i < 8 {
+        let byte = match s.get(i) {
+            Some(&b) => b,
+            None => break,
+        };
+        if byte == b';' {
+            if i > 0 && let Some(cp) = entity_value(&s[..i]) {
+                return Some((cp, i + 1));
+            }
+            return None;
+        }
         i += 1;
     }
-    if i < s.len() && s[i] == b';' && i > 0 {
-        let name = std::str::from_utf8(&s[..i]).ok()?;
-        let cp = match name {
-            "amp" => Some(38),
-            "lt" => Some(60),
-            "gt" => Some(62),
-            "quot" => Some(34),
-            "apos" => Some(39),
-            "nbsp" => Some(160),
-            _ => None,
-        }?;
-        return Some((cp, i + 1));
-    }
     None
+}
+
+/// The entities table lookup (C's `bsearch` over `entities`).
+pub(crate) fn entity_value(name: &[u8]) -> Option<u32> {
+    let name = std::str::from_utf8(name).ok()?;
+    ENTITIES
+        .binary_search_by(|(key, _)| (*key).as_bytes().cmp(name.as_bytes()))
+        .ok()
+        .map(|i| ENTITIES[i].1)
 }
 
 /// C: `htmlEntityUTF8` (utils.c:1183-1253) over the model's projected bytes:
@@ -368,8 +635,13 @@ pub fn html_entity_utf8(s: &str) -> Vec<u8> {
 
         if uc == 0 && c == b'&' {
             if let Some((v, used)) = html_entity(&s[i + 1..]) {
-                // cvtAndAppend: encode v as UTF-8 (1–3 bytes; values fit in 3)
-                if v <= 0x7F {
+                // `if (v)` (utils.c:1244): a *valueless* reference (`&#;`,
+                // `&#x;`, `&#0;`) is consumed but substituted with nothing, so
+                // the `&` itself lands in the output; a valued one replaces it
+                if v == 0 {
+                    xb.push(b'&');
+                } else if v <= 0x7F {
+                    // cvtAndAppend: encode v as UTF-8 (1–3 bytes)
                     xb.push(v as u8);
                 } else if v < 0x07FF {
                     xb.push(((v >> 6) | 0xC0) as u8);
