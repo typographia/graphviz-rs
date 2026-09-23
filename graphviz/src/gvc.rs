@@ -372,6 +372,11 @@ fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
         }
     }
     if no_pos.is_some() || !bad_pos.is_empty() {
+        // `init_nop` returned before `neato_set_aspect` copied `ND_pos` into
+        // `ND_coord`, so every node renders at the origin — including the
+        // ones whose `pos` parsed. The cache stands for `ND_coord` downstream
+        // (rich + plain both read it), so drop the parsed values here.
+        g.layout.pos = vec![None; node_len];
         return Err(LayoutFailure::Nop { bad_pos, no_pos });
     }
     Ok(())

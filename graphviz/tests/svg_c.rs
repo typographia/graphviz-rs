@@ -960,3 +960,27 @@ fn parallel_edge_classes_follow_the_dict_walk() {
     }
     assert_eq!(paths, 6, "every edge still draws its own spline");
 }
+
+/// A layout that failed on the *position scan* renders every `ND_coord` at
+/// the origin: `init_nop` returns before `neato_set_aspect` ever assigns
+/// coordinates, so nodes that did carry a parseable `pos` still land at 0,0
+/// (probed: `digraph{a; b [pos="100,0"]; a->b}` draws two coincident nodes on
+/// the degenerate 8×8 page, and `-Tplain` prints `0 0` for both).
+#[test]
+fn failed_layout_zeroes_every_parsed_position() {
+    let Some(dot) = oracle() else { return };
+    for spelling in ["-Knop1", "-Knop2"] {
+        for format in ["-Tsvg", "-Tplain"] {
+            let source = b"digraph{a; b [pos=\"100,0\"]; a->b}";
+            let theirs = run_ref(&dot, &[spelling, format], source);
+            assert_eq!(code(&theirs), 1, "{spelling} {format}");
+            let ours = run_dot(&[spelling, format], source);
+            assert_eq!(code(&ours), 1, "{spelling} {format}");
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "{spelling} {format}"
+            );
+        }
+    }
+}
