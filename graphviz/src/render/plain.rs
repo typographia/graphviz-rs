@@ -45,11 +45,15 @@
 //!
 //! # M0 boundaries (each fails loudly rather than faking numbers)
 //!
-//! Cluster registration (`nop_init_graphs` needs a declared cluster `bb`
-//! attribute), non-default `overlap` adjustment, `ratio` scaling, non-TB
-//! `rankdir`, `splines` values other than the neato straight line,
-//! `shapefile` images, and non-normal arrow types. C's named-entity table
-//! and port labels (`headlabel`/`taillabel` with `labelangle`/
+//! Non-default `overlap` adjustment, `ratio` scaling, non-TB `rankdir`
+//! rotations, `splines` values other than the neato straight line,
+//! `shapefile` images, and non-normal arrow types on *routed* edges. A nop2
+//! run whose edges carry `pos` is refused too: `nop_init_edges`
+//! (neatoinit.c:365-418) would reuse those splines where this port routes
+//! straight lines. Cluster registration is ported for the bounding box (a
+//! declared cluster `bb` folds into `compute_bb`, neatoinit.c:455-495);
+//! cluster label placement has no plain-visible effect. C's named-entity
+//! table and port labels (`headlabel`/`taillabel` with `labelangle`/
 //! `labeldistance`) are not ported; neither affects any accepted byte.
 //!
 //! # Byte projection (P13)
@@ -993,15 +997,30 @@ fn make_label(
     }
     if html {
         lbl.text = raw.to_string();
-        if !make_html_label(&mut lbl) {
-            // htmltable.c:1884-1905: a parse failure reverts to a simple
-            // label of the object name
-            lbl.html = false;
-            lbl.text = match obj {
-                ObjRef::Node { name, .. } => name.clone(),
-                ObjRef::Edge { tail, head, .. } => format!("{tail}{head}"),
-            };
-            make_simple_label(&mut lbl);
+        match make_html_label(&mut lbl) {
+            // htmltable.c:1906-1913: a table label's text becomes the literal
+            // `<TABLE>` (used for image-map titles); plain prints it verbatim
+            // for edges (`write_plain` canonifies `ED_label->text`)
+            Some(HtmlForm::Table) => lbl.text = "<TABLE>".to_string(),
+            Some(HtmlForm::Text) => {}
+            None => {
+                // htmltable.c:1884-1905: a parse failure reverts to a simple
+                // label of the object name (`nameOf`)
+                lbl.html = false;
+                lbl.text = match obj {
+                    ObjRef::Node { name, .. } => name.clone(),
+                    ObjRef::Edge {
+                        tail,
+                        head,
+                        directed,
+                        ..
+                    } => {
+                        let arrow = if *directed { "->" } else { "--" };
+                        format!("{tail}{arrow}{head}")
+                    }
+                };
+                make_simple_label(&mut lbl);
+            }
         }
         return lbl;
     }
@@ -1012,19 +1031,27 @@ fn make_label(
 }
 
 /// `make_html_label` (htmltable.c:1858-1920) reduced to its dimension effect.
-fn make_html_label(lbl: &mut Label) -> bool {
+/// The parse outcome that `make_label` needs: the dimension plus whether the
+/// label is a table (whose text C replaces with the literal `<TABLE>`,
+/// htmltable.c:1906-1913).
+enum HtmlForm {
+    Text,
+    Table,
+}
+
+fn make_html_label(lbl: &mut Label) -> Option<HtmlForm> {
     match parse_html_label(&lbl.text) {
         HtmlLabel::Txt(spans) => {
             let (w, h) = size_html_txt(&spans, lbl.fontsize, &lbl.fontname);
             lbl.dimen = Pt::new(w, h);
-            true
+            Some(HtmlForm::Text)
         }
         HtmlLabel::Tbl(mut tbl) => {
             size_html_tbl(&mut tbl, lbl.fontsize, &lbl.fontname);
             lbl.dimen = html_tbl_dimension(&tbl);
-            true
+            Some(HtmlForm::Table)
         }
-        HtmlLabel::None => false,
+        HtmlLabel::None => None,
     }
 }
 
@@ -3584,9 +3611,23 @@ fn polyline_midpoint(spl: &[Bez]) -> Pt {
     unreachable!("polylineMidpoint: no segment")
 }
 
-/// `edgeMidpoint` (splines.c:1270-1300) for `EDGETYPE_LINE`.
+/// `edgeMidpoint` (splines.c:1270-1300) for `EDGETYPE_LINE`: a degenerate
+/// (zero-length) spline short-circuits to its endpoint before
+/// `polylineMidpoint` would divide by zero.
 fn edge_midpoint(e: &EdgeGeom) -> Pt {
     let spl = e.spl.as_deref().expect("edgeMidpoint: no splines");
+    // `endPoints` (splines.c:1210-1225)
+    let first = &spl[0];
+    let p = if first.sflag { first.sp } else { first.list[0] };
+    let last = &spl[spl.len() - 1];
+    let q = if last.eflag {
+        last.ep
+    } else {
+        last.list[last.list.len() - 1]
+    };
+    if dist2(p, q) < MILLIPOINT * MILLIPOINT {
+        return p; // APPROXEQPT: degenerate spline
+    }
     polyline_midpoint(spl)
 }
 
@@ -3748,14 +3789,17 @@ fn record_intrsx(
     }
 }
 
-/// `xlintersections` (xlabels.c:306-356), brute force over the objects in
-/// place of the R-tree index: the candidate set is identical and the
-/// accumulated areas are exact (integral rects), so the results — which only
-/// ever feed `n`, `area` and slot *presence* — do not depend on the order.
+/// `xlintersections` (xlabels.c:306-356), iterating candidates in
+/// `candidate_order` — the replication of `RTreeSearch`'s scan order (see
+/// [`hilbert_candidate_order`]). The order matters: `recordointrsx`
+/// (xlabels.c:246-273) keeps or replaces each slot's representative by scan
+/// order, `intrsx` persists across the nine probes, and `nbp.area < bp.area`
+/// (xlabels.c:383 and friends) picks a probe from it.
 fn xl_intersections(
     objs: &[XObject],
     xls: &[XLabel],
     objp: usize,
+    candidate_order: &[usize],
     intrsx: &mut [Option<usize>; XLNBR],
 ) -> BestPos {
     let li = objs[objp]
@@ -3785,7 +3829,7 @@ fn xl_intersections(
     }
     let l = &xls[li];
     let rect = objplp2rect(l.pos, l.sz);
-    for ci in 0..objs.len() {
+    for &ci in candidate_order {
         if ci == objp {
             continue;
         }
@@ -3817,7 +3861,12 @@ fn xl_intersections(
 
 /// `xladjust` (xlabels.c:363-494): the nine candidate positions, then the
 /// two sliding sweeps.
-fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
+fn xl_adjust(
+    objs: &mut [XObject],
+    xls: &mut [XLabel],
+    objp: usize,
+    candidate_order: &[usize],
+) -> BestPos {
     let li = objs[objp].lbl.expect("xladjust: object carries a label");
     let xincr = (2.0 * xls[li].sz.x + objs[objp].sz.x) / XLXDENOM;
     let yincr = (2.0 * xls[li].sz.y + objs[objp].sz.y) / XLYDENOM;
@@ -3829,13 +3878,13 @@ fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
     // x left / top
     xls[li].pos.x = obj_pos.x - lsz_x;
     xls[li].pos.y = obj_pos.y + obj_sz.y;
-    let mut bp = xl_intersections(objs, xls, objp, &mut intrsx);
+    let mut bp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
     if bp.n == 0 {
         return bp;
     }
     // x left / mid
     xls[li].pos.y = obj_pos.y;
-    let mut nbp = xl_intersections(objs, xls, objp, &mut intrsx);
+    let mut nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -3844,7 +3893,7 @@ fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
     }
     // x left / bottom
     xls[li].pos.y = obj_pos.y - lsz_y;
-    nbp = xl_intersections(objs, xls, objp, &mut intrsx);
+    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -3854,7 +3903,7 @@ fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
     // x mid / top
     xls[li].pos.x = obj_pos.x;
     xls[li].pos.y = obj_pos.y + obj_sz.y;
-    nbp = xl_intersections(objs, xls, objp, &mut intrsx);
+    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -3863,7 +3912,7 @@ fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
     }
     // x mid / bottom
     xls[li].pos.y = obj_pos.y - lsz_y;
-    nbp = xl_intersections(objs, xls, objp, &mut intrsx);
+    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -3873,7 +3922,7 @@ fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
     // x right / top
     xls[li].pos.x = obj_pos.x + obj_sz.x;
     xls[li].pos.y = obj_pos.y + obj_sz.y;
-    nbp = xl_intersections(objs, xls, objp, &mut intrsx);
+    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -3882,7 +3931,7 @@ fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
     }
     // x right / mid
     xls[li].pos.y = obj_pos.y;
-    nbp = xl_intersections(objs, xls, objp, &mut intrsx);
+    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -3891,7 +3940,7 @@ fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
     }
     // x right / bottom
     xls[li].pos.y = obj_pos.y - lsz_y;
-    nbp = xl_intersections(objs, xls, objp, &mut intrsx);
+    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -3911,7 +3960,7 @@ fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
             xls[li].pos.x = obj_pos.x - lsz_x;
             xls[li].pos.y = obj_pos.y + obj_sz.y;
             while xls[li].pos.x <= obj_pos.x + obj_sz.x {
-                nbp = xl_intersections(objs, xls, objp, &mut intrsx);
+                nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
                 if nbp.n == 0 {
                     return nbp;
                 }
@@ -3926,7 +3975,7 @@ fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
             xls[li].pos.x = obj_pos.x - lsz_x;
             xls[li].pos.y = obj_pos.y + obj_sz.y;
             while xls[li].pos.y >= obj_pos.y - lsz_y {
-                nbp = xl_intersections(objs, xls, objp, &mut intrsx);
+                nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
                 if nbp.n == 0 {
                     return nbp;
                 }
@@ -3952,7 +4001,7 @@ fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
             xls[li].pos.x = obj_pos.x + obj_sz.x;
             xls[li].pos.y = obj_pos.y - lsz_y;
             while xls[li].pos.x >= obj_pos.x - lsz_x {
-                nbp = xl_intersections(objs, xls, objp, &mut intrsx);
+                nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
                 if nbp.n == 0 {
                     return nbp;
                 }
@@ -3967,7 +4016,7 @@ fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
             xls[li].pos.x = obj_pos.x + obj_sz.x;
             xls[li].pos.y = obj_pos.y - lsz_y;
             while xls[li].pos.y <= obj_pos.y + obj_sz.y {
-                nbp = xl_intersections(objs, xls, objp, &mut intrsx);
+                nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
                 if nbp.n == 0 {
                     return nbp;
                 }
@@ -3983,12 +4032,12 @@ fn xl_adjust(objs: &mut [XObject], xls: &mut [XLabel], objp: usize) -> BestPos {
 
 /// `placeLabels` (xlabels.c:541-583) with `force` from the `forcelabels`
 /// attribute (postproc.c:564, default true).
-fn place_labels(objs: &mut [XObject], xls: &mut [XLabel], force: bool) {
+fn place_labels(objs: &mut [XObject], xls: &mut [XLabel], candidate_order: &[usize], force: bool) {
     for i in 0..objs.len() {
         if objs[i].lbl.is_none() {
             continue;
         }
-        let bp = xl_adjust(objs, xls, i);
+        let bp = xl_adjust(objs, xls, i, candidate_order);
         let li = objs[i].lbl.unwrap();
         if bp.n == 0 {
             xls[li].set = true;
@@ -4002,6 +4051,97 @@ fn place_labels(objs: &mut [XObject], xls: &mut [XLabel], force: bool) {
 /// `centerPt` (postproc.c:202-212).
 fn center_pt(xlp: &XLabel) -> Pt {
     Pt::new(xlp.pos.x + xlp.sz.x / 2.0, xlp.pos.y + xlp.sz.y / 2.0)
+}
+
+/// `NODECARD` (label/index.h:43): the R-tree keeps every object in one leaf
+/// up to this count, so `RTreeSearch`'s scan order stays the reversed insert
+/// order. Past it the leaf splits and the scan order becomes tree-structural
+/// — the renderer refuses instead of guessing.
+const NODECARD: usize = 64;
+
+/// `xlhorder` (xlabels.c:77-80): the Hilbert curve depth for the object
+/// bounding box.
+fn xlhorder(bb: (Pt, Pt)) -> u32 {
+    let m = bb.1.x.max(bb.1.y);
+    // `(unsigned)floor(log2(round(m))) + 1`; `round` is half-away-from-zero
+    let rounded = (m + 0.5).floor();
+    if rounded < 1.0 {
+        return 1; // C's log2(0) is -inf; unreachable for a non-empty object set
+    }
+    (rounded.log2().floor() as u32) + 1
+}
+
+/// `hd_hil_s_from_xy` (xlabels.c:114-134): the Hilbert curve length up to
+/// `(x, y)` on the `2^n × 2^n` square, in C's wrapping `int`/`unsigned`
+/// arithmetic.
+fn hd_hil_s_from_xy(x: i32, y: i32, n: u32) -> u32 {
+    let (mut x, mut y) = (x, y);
+    let mut s: u32 = 0;
+    let mut i = n.wrapping_sub(1);
+    while n > 0 {
+        let xi = (x >> i) & 1;
+        let yi = (y >> i) & 1;
+        s = s
+            .wrapping_mul(4)
+            .wrapping_add(2 * xi as u32)
+            .wrapping_add((xi as u32) ^ (yi as u32));
+
+        x ^= y;
+        y ^= x & (yi.wrapping_sub(1));
+        x ^= y;
+        x ^= (xi.wrapping_neg()) & (yi.wrapping_sub(1));
+        y ^= (xi.wrapping_neg()) & (yi.wrapping_sub(1));
+        if i == 0 {
+            break;
+        }
+        i -= 1;
+    }
+    s
+}
+
+/// `objplpmks` (xlabels.c:196-210): the boundary enclosing every label
+/// position the object's label could occupy.
+fn objplpmks(pos: Pt, sz: Pt, lbl_sz: Pt) -> [f64; 4] {
+    [
+        (pos.x - lbl_sz.x).floor(),
+        (pos.y - lbl_sz.y).floor(),
+        (pos.x + sz.x + lbl_sz.x).ceil(),
+        (pos.y + sz.y + lbl_sz.y).ceil(),
+    ]
+}
+
+/// The candidate scan order of `xlspdxload` + `RTreeSearch`
+/// (xlabels.c:525-530, label/index.c): objects are inserted into the R-tree
+/// walking the Hilbert-keyed bag — key ascending, equal keys in reverse
+/// insertion order (cdt's `Dttree` puts the newer duplicate first) — and
+/// `RTreeSearch` returns the leaf's branches reversed. With `NODECARD`
+/// objects the tree is one leaf, so the scan order is exactly
+/// `(key desc, insertion index asc)`.
+fn hilbert_candidate_order(
+    objs: &[XObject],
+    xls: &[XLabel],
+    bb: (Pt, Pt),
+) -> io::Result<Vec<usize>> {
+    if objs.len() > NODECARD {
+        return Err(io::Error::other(format!(
+            "more than {NODECARD} label-placement objects: the R-tree scan order beyond one leaf is not ported in this build"
+        )));
+    }
+    let order = xlhorder(bb);
+    let mut keyed: Vec<(u32, usize)> = objs
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            let lbl_sz = o.lbl.map(|l| xls[l].sz).unwrap_or_default();
+            let r = objplpmks(o.pos, o.sz, lbl_sz);
+            let x = r[0] + (r[2] - r[0]) / 2.0;
+            let y = r[1] + (r[3] - r[1]) / 2.0;
+            // C truncates the centers with an `(int)` cast
+            (hd_hil_s_from_xy(x as i32, y as i32, order), i)
+        })
+        .collect();
+    keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    Ok(keyed.into_iter().map(|(_, i)| i).collect())
 }
 
 // ------------------------------------------------------------------- ports
@@ -4287,10 +4427,11 @@ fn edge_type(g: &Graph) -> io::Result<bool> {
     ))
 }
 
-/// `compute_bb` (utils.c:633-702) at `init_nop` time: nodes only (no splines
-/// or labels exist yet, and no cluster carries a `bb` attribute).
-fn compute_bb(nodes: &[NodeGeom]) -> (Pt, Pt) {
-    if nodes.is_empty() {
+/// `compute_bb` (utils.c:633-702) at `init_nop` time: nodes (no splines or
+/// labels exist yet) plus the bounding boxes of the clusters that declared a
+/// `bb` attribute (utils.c:694-697).
+fn compute_bb(nodes: &[NodeGeom], clusters: &[(Pt, Pt)]) -> (Pt, Pt) {
+    if nodes.is_empty() && clusters.is_empty() {
         return (Pt::default(), Pt::default());
     }
     let mut bb = (Pt::new(IN_MAX, IN_MAX), Pt::new(-IN_MAX, -IN_MAX));
@@ -4310,7 +4451,74 @@ fn compute_bb(nodes: &[NodeGeom]) -> (Pt, Pt) {
             add_label_bb(&mut bb, xl.pos, xl.dimen);
         }
     }
+    // `for (int i = 1; i <= GD_n_cluster(g); i++) EXPANDBB(&bb, B2BF(...))`
+    for (ll, ur) in clusters {
+        bb.0.x = bb.0.x.min(ll.x);
+        bb.0.y = bb.0.y.min(ll.y);
+        bb.1.x = bb.1.x.max(ur.x);
+        bb.1.y = bb.1.y.max(ur.y);
+    }
     bb
+}
+
+/// `is_a_cluster` (utils.c:704-710): the name starts with `cluster`
+/// (case-insensitive `strncasecmp`) or the `cluster` attribute is true.
+fn is_a_cluster(name: &str, cluster_attr: Option<&str>) -> bool {
+    name.get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("cluster"))
+        || mapbool(cluster_attr.unwrap_or_default())
+}
+
+/// `chkBB` (neatoinit.c:412-433): a parseable `bb` attribute of the subgraph's
+/// own value; a LL.y above UR.y is normalized (the `-y` form).
+fn chk_bb(sub: &Graph) -> Option<(Pt, Pt)> {
+    let s = sub.attrs.own.get("bb")?;
+    let mut it = s.split(',');
+    let llx = strtod_prefix(it.next()?)?;
+    let lly = strtod_prefix(it.next()?)?;
+    let urx = strtod_prefix(it.next()?)?;
+    let ury = strtod_prefix(it.next()?)?;
+    // C checks `sscanf(...) == 4`: a trailing junk token would still parse in
+    // C (no %c), so any four leading doubles count
+    let (mut ll, mut ur) = (Pt::new(llx, lly), Pt::new(urx, ury));
+    if ll.y > ur.y {
+        std::mem::swap(&mut ll.y, &mut ur.y);
+    }
+    Some((ll, ur))
+}
+
+/// `nop_init_graphs` + `dfs` (neatoinit.c:455-495): every subgraph that
+/// `is_a_cluster` and carries a parseable `bb` registers as a cluster of its
+/// parent; non-cluster subgraphs are transparent (their own subgraphs attach
+/// to the same parent). Only the bbs seen outside an already-registered
+/// cluster fold into the root's bounding box.
+fn collect_cluster_bbs(g: &Graph) -> Vec<(Pt, Pt)> {
+    fn walk(g: &Graph, path: &[usize], out: &mut Vec<(Pt, Pt)>, registered: bool) {
+        for (i, sub) in g.subgraph(path).subgraphs.iter().enumerate() {
+            let mut child = path.to_vec();
+            child.push(i);
+            let bb = if is_a_cluster(&sub.name, sub.attrs.own.get("cluster")) {
+                chk_bb(sub)
+            } else {
+                None
+            };
+            match bb {
+                Some(bb) => {
+                    if !registered {
+                        out.push(bb);
+                    }
+                    // registered: further clusters attach to this cluster
+                    walk(g, &child, out, true);
+                }
+                // `dfs`'s transparent branch: this subgraph's own subgraphs
+                // attach to the same parent
+                None => walk(g, &child, out, registered),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(g, &[], &mut out, false);
+    out
 }
 
 /// The equivalence classes of `splineEdges` (neatosplines.c:754-774): edges
@@ -4403,26 +4611,52 @@ fn spline_edges(
 /// xlabel solver and grow the bbox. Only node xlabels and edge labels exist
 /// in this port (edge `xlabel`/`headlabel`/`taillabel` are not produced by
 /// any accepted input).
-fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) {
+fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()> {
     let any_node_xlabel = model.nodes.iter().any(|n| n.xlabel.is_some());
     let any_edge_label = model.edges.iter().any(|e| e.label.is_some());
     if !any_node_xlabel && !any_edge_label {
-        return;
+        return Ok(());
     }
+    // `HAVE_EDGE` (postproc.c:399)
     let have_edge = |e: &EdgeGeom| et_present && e.spl.is_some();
+    // the out-edge walk order of `agfstout`/`agnxtout`: (head seq, edge seq)
+    let mut walk: Vec<usize> = (0..model.edges.len()).collect();
+    walk.sort_by_key(|&i| {
+        let e = &model.edges[i];
+        (e.tail, e.head, e.index)
+    });
+    let mut out_edges_of: Vec<Vec<usize>> = vec![Vec::new(); model.nodes.len()];
+    for &i in &walk {
+        out_edges_of[model.edges[i].tail].push(i);
+    }
+
+    // the object array of `addXLabels`, filled in C's order
+    // (postproc.c:444-556): per node — the node box, its own xlabel, then its
+    // out-edges' labels in the walk order, each consuming one object slot
     let mut objs: Vec<XObject> = Vec::new();
     let mut xls: Vec<XLabel> = Vec::new();
     let mut targets: Vec<XTarget> = Vec::new();
+    // the `bb` accumulator of addNodeObj/addLabelObj/adjustBB
+    // (postproc.c:292-361) — the placement parameters' bounding box
+    let mut obj_bb = (Pt::new(f64::MAX, f64::MAX), Pt::new(-f64::MAX, -f64::MAX));
+    let adjust = |bb: &mut (Pt, Pt), pos: Pt, sz: Pt| {
+        bb.0.x = bb.0.x.min(pos.x);
+        bb.0.y = bb.0.y.min(pos.y);
+        bb.1.x = bb.1.x.max(pos.x + sz.x);
+        bb.1.y = bb.1.y.max(pos.y + sz.y);
+    };
     for n in model.nodes.iter() {
         // `addNodeObj` (postproc.c:345-361)
         let sz = Pt::new(inch2ps(n.width), inch2ps(n.height));
         let pos = Pt::new(n.coord.x - sz.x / 2.0, n.coord.y - sz.y / 2.0);
+        adjust(&mut obj_bb, pos, sz);
         objs.push(XObject { pos, sz, lbl: None });
         let obji = objs.len() - 1;
         if let Some(xl) = &n.xlabel {
             if xl.set {
                 // `addLabelObj` in its own slot
                 let p = Pt::new(xl.pos.x - xl.dimen.x / 2.0, xl.pos.y - xl.dimen.y / 2.0);
+                adjust(&mut obj_bb, p, xl.dimen);
                 objs.push(XObject {
                     pos: p,
                     sz: xl.dimen,
@@ -4440,43 +4674,48 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) {
                 objs[obji].lbl = Some(xi);
             }
         }
-    }
-    for (i, e) in model.edges.iter().enumerate() {
-        let Some(l) = &e.label else { continue };
-        if l.set {
-            let p = Pt::new(l.pos.x - l.dimen.x / 2.0, l.pos.y - l.dimen.y / 2.0);
-            objs.push(XObject {
-                pos: p,
-                sz: l.dimen,
-                lbl: None,
-            });
-        } else if have_edge(e) {
-            // `addXLabel` with initObj = 1: a point object at the midpoint
-            let pos = edge_midpoint(e);
-            let oi = objs.len();
-            objs.push(XObject {
-                pos,
-                sz: Pt::default(),
-                lbl: None,
-            });
-            let xi = xls.len();
-            xls.push(XLabel {
-                sz: l.dimen,
-                pos: l.pos,
-                set: false,
-            });
-            targets.push(XTarget::EdgeLabel(i));
-            objs[oi].lbl = Some(xi);
+        for &ei in &out_edges_of[n.id] {
+            let Some(l) = &model.edges[ei].label else {
+                continue;
+            };
+            if l.set {
+                let p = Pt::new(l.pos.x - l.dimen.x / 2.0, l.pos.y - l.dimen.y / 2.0);
+                adjust(&mut obj_bb, p, l.dimen);
+                objs.push(XObject {
+                    pos: p,
+                    sz: l.dimen,
+                    lbl: None,
+                });
+            } else if have_edge(&model.edges[ei]) {
+                // `addXLabel` with initObj = 1: a point object at the midpoint
+                let pos = edge_midpoint(&model.edges[ei]);
+                objs.push(XObject {
+                    pos,
+                    sz: Pt::default(),
+                    lbl: None,
+                });
+                let xi = xls.len();
+                xls.push(XLabel {
+                    sz: l.dimen,
+                    pos: l.pos,
+                    set: false,
+                });
+                targets.push(XTarget::EdgeLabel(ei));
+                let oi = objs.len() - 1;
+                objs[oi].lbl = Some(xi);
+            }
         }
     }
     if xls.is_empty() {
-        return; // `if (n_lbls == 0) return` (postproc.c:474)
+        return Ok(()); // `if (n_lbls == 0) return` (postproc.c:474)
     }
+    // `xlinitialize`: the R-tree scan order over the finished object array
+    let candidate_order = hilbert_candidate_order(&objs, &xls, obj_bb)?;
     let force = mapbool(late_nnstring(
         g.attr(&[], AttrCat::Graph, "forcelabels"),
         "true",
     ));
-    place_labels(&mut objs, &mut xls, force);
+    place_labels(&mut objs, &mut xls, &candidate_order, force);
     // the tail loop (postproc.c:569-580): centers go back on the labels
     for (xi, xlp) in xls.iter().enumerate() {
         if !xlp.set {
@@ -4504,13 +4743,15 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) {
             }
         }
     }
+    Ok(())
 }
 
 /// `gv_postprocess(g, 0)` (postproc.c:607-644) without translation.
-fn gv_postprocess(model: &mut Model, g: &Graph, et_present: bool) {
+fn gv_postprocess(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()> {
     // `place_graph_label`: no cluster carries a label in this port; the root
     // graph label is NULL in the nop path
-    add_xlabels(model, g, et_present);
+    add_xlabels(model, g, et_present)?;
+    Ok(())
 }
 
 // ------------------------------------------------------------------- build
@@ -4551,6 +4792,14 @@ fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8) -> io::Result
         &obj,
     );
     let label_html = label.html && shape.kind != ShapeKind::Record;
+    let mut label = label;
+    if label_html {
+        // `write_plain` prints `agxget(n, N_label)` — the raw attribute — for
+        // an html node label, unaffected by make_label's `<TABLE>` text
+        // replacement (htmltable.c:1906-1913 only touches `lp->text`, which
+        // plain reads for edges)
+        label.text = raw.to_string();
+    }
     let mut n = NodeGeom {
         id,
         name: node.name.clone(),
@@ -4678,6 +4927,21 @@ fn build(g: &Graph) -> io::Result<Model> {
         bb_ll: Pt::default(),
         bb_ur: Pt::default(),
     };
+    // P23/neatoinit.c:365-418: `nop_init_edges` + `user_spline` give an edge
+    // whose `pos` attribute is non-empty its spline verbatim for Nop = 2 (and
+    // `neato_translate` then shifts it), while this port routes straight
+    // lines — such a run must not render here
+    if g.layout.nop_level == 2
+        && g.attr_def(&[], AttrCat::Edge, "pos").is_some()
+        && g.subgraph(&[])
+            .edges
+            .iter()
+            .any(|e| !e.attrs.get("pos").unwrap_or_default().is_empty())
+    {
+        return Err(io::Error::other(
+            "nop2 edge-pos spline reuse (neatoinit.c:365-418) is not ported in this build",
+        ));
+    }
     // `init_nop`'s position scan (neatoinit.c:527-534): the failure form —
     // the first node without a position (unless its name starts with
     // `cluster`) killed the layout before any geometry was assigned. The dot
@@ -4720,8 +4984,11 @@ fn build(g: &Graph) -> io::Result<Model> {
             model.nodes[id].pos = Pt::new(p[0] / POINTS_PER_INCH, p[1] / POINTS_PER_INCH);
         }
     }
+    // `nop_init_graphs` (neatoinit.c:455-495): the clusters that declared a
+    // `bb` attribute register here and fold into the bounding box
+    let clusters = collect_cluster_bbs(g);
     // `compute_bb` (utils.c:633)
-    let bb = compute_bb(&model.nodes);
+    let bb = compute_bb(&model.nodes, &clusters);
     model.bb_ll = bb.0;
     model.bb_ur = bb.1;
     // `neato_translate` (neatosplines.c:992-1020): bbox LL to the origin
@@ -4767,7 +5034,7 @@ fn build(g: &Graph) -> io::Result<Model> {
         model.bb_ur = bb.1;
     }
     // `gv_postprocess(g, 0)`
-    gv_postprocess(&mut model, g, et_present);
+    gv_postprocess(&mut model, g, et_present)?;
     Ok(model)
 }
 

@@ -171,7 +171,7 @@ fn plain_matches_the_goldens() {
         eprintln!("skipping: cross-validate/golden/plain not found");
         return;
     };
-    assert_eq!(goldens.len(), 12, "expected the 12 pos-carrying goldens");
+    assert_eq!(goldens.len(), 13, "expected the 13 pos-carrying goldens");
     for (corpus, golden) in goldens {
         let bytes = std::fs::read(&corpus).expect("read corpus file");
         let mine = run_dot(&["-Knop1", "-Tplain"], &bytes);
@@ -268,6 +268,32 @@ fn plain_failure_path_matches_the_reference() {
             graph
         );
     }
+}
+
+/// The order-sensitive corpus pin: a labeled edge whose label placement
+/// depends on the xlabel solver's candidate scan order (Hilbert-keyed R-tree
+/// insertion, equal keys in reverse insertion order, leaf scan reversed) and
+/// on the per-node interleaving of the placement objects. The generated
+/// golden pins the solver's chosen position.
+#[test]
+fn plain_xlabel_order_corpus_pin() {
+    let Some(goldens) = plain_goldens() else {
+        eprintln!("skipping: cross-validate/golden/plain not found");
+        return;
+    };
+    let Some((corpus, golden)) = goldens.into_iter().find(|(c, _)| {
+        c.file_name()
+            .is_some_and(|n| n.to_str() == Some("custom-pos-xlabel-order.gv"))
+    }) else {
+        panic!("custom-pos-xlabel-order.gv must stay in the corpus with a plain golden");
+    };
+    let bytes = std::fs::read(&corpus).expect("read corpus file");
+    let mine = run_dot(&["-Knop1", "-Tplain"], &bytes);
+    assert_eq!(
+        String::from_utf8_lossy(&mine.stdout),
+        String::from_utf8_lossy(&golden),
+        "xlabel candidate scan order regressed"
+    );
 }
 
 /// Several graphs per input render one plain document per graph, byte-exact

@@ -193,8 +193,8 @@ fn nop_canon_matches_the_goldens() {
     };
     assert_eq!(
         goldens.len(),
-        24,
-        "expected the 12 pos-carrying files x nop1/nop2 goldens"
+        26,
+        "expected the 13 pos-carrying files x nop1/nop2 goldens"
     );
     for (corpus, spelling, golden) in goldens {
         let bytes = std::fs::read(&corpus).expect("read corpus file");

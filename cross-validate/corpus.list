@@ -36,6 +36,7 @@ corpus/custom/custom-pos-shapes.gv
 corpus/custom/custom-pos-styles.gv
 corpus/custom/custom-pos-undirected.gv
 corpus/custom/custom-pos-utf8.gv
+corpus/custom/custom-pos-xlabel-order.gv
 corpus/custom/custom-quoted-id.gv
 corpus/custom/custom-record.gv
 corpus/custom/custom-selfloop.gv
