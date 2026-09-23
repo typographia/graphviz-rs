@@ -1227,7 +1227,13 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         run_splines(graph, &mut nodes, &mut edges, &mut bb);
 
         // gv_postprocess/addXLabels: place unplaced edge labels, growing the box
-        add_xlabels(&nodes, &mut edges, &mut bb, &mut boundary);
+        add_xlabels(
+            &nodes,
+            &mut edges,
+            &mut bb,
+            &mut boundary,
+            late_bool(graph, "forcelabels", true),
+        );
     }
 
     // P24: the root graph label (do_graph_label → place_root_label, and the
@@ -1301,6 +1307,32 @@ fn nodesep(graph: &Graph) -> f64 {
         _ => DEFAULT_NODESEP,
     };
     inches * 72.0
+}
+
+/// C: `late_bool(obj, attr, default)` (utils.c:98-103) over a graph attribute:
+/// an undeclared name keeps the default, a declared one reads through
+/// `mapBool(p, false)` — so a declared-but-unset value is *false*, not the
+/// `late_bool` default.
+fn late_bool(graph: &Graph, name: &str, default: bool) -> bool {
+    if graph.attr_def(&[], AttrCat::Graph, name).is_none() {
+        return default;
+    }
+    let value = graph.attr(&[], AttrCat::Graph, name).unwrap_or_default();
+    // C: `mapBool(p, false)` (utils.c:325-339)
+    if value.is_empty() {
+        return false;
+    }
+    match value.to_ascii_lowercase().as_str() {
+        "false" | "no" => false,
+        "true" | "yes" => true,
+        _ => {
+            if value.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                text::c_atoi(value) != 0
+            } else {
+                false
+            }
+        }
+    }
 }
 
 /// C: `compute_bb` — the node boxes (labels only enter through xlabels and
@@ -1491,6 +1523,7 @@ fn add_xlabels(
     edges: &mut [EdgeRt],
     bb: &mut (Pt, Pt),
     boundary: &mut Option<String>,
+    force: bool,
 ) {
     if !edges.iter().any(|e| e.label.is_some()) {
         return;
@@ -1505,6 +1538,15 @@ fn add_xlabels(
     );
     // per edge: the lbls slot its unplaced label landed in (obj order)
     let mut label_slot: Vec<Option<usize>> = vec![None; edges.len()];
+    // C walks `agfstout`/`agnxtout` = per tail, ascending (head AGSEQ, edge
+    // AGSEQ) — the same dict order the emit walk uses, not file order
+    let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    for (ei, ge) in edges.iter().enumerate() {
+        out_edges[ge.tail].push(ei);
+    }
+    for list in out_edges.iter_mut() {
+        list.sort_by_key(|&ei| (edges[ei].head, ei));
+    }
     for (ni, n) in nodes.iter().enumerate() {
         // addNodeObj: the box, lower-left corner at pos
         let sz = (n.lw + n.rw, n.ht);
@@ -1513,11 +1555,8 @@ fn add_xlabels(
             sz,
             lbl: None,
         });
-        // the node's out-edges in creation order (`agfstout`/`agnxtout`)
-        for (ei, e) in edges.iter_mut().enumerate() {
-            if e.tail != ni {
-                continue;
-            }
+        for &ei in &out_edges[ni] {
+            let e = &mut edges[ei];
             let Some(label) = e.label.as_mut() else {
                 continue;
             };
@@ -1571,7 +1610,7 @@ fn add_xlabels(
             return;
         }
     };
-    xlabel::place_labels(&mut objs, &mut lbls, &candidate_order, true);
+    xlabel::place_labels(&mut objs, &mut lbls, &candidate_order, force);
     for (ei, e) in edges.iter_mut().enumerate() {
         let Some(Some(slot)) = label_slot.get(ei).copied() else {
             continue;
@@ -1580,6 +1619,12 @@ fn add_xlabels(
             continue;
         };
         let xl = &lbls[slot];
+        // C: `if (xlp->set)` — a label the placer could not place (impossible
+        // with force, its default, but forcelabels=false leaves it unset)
+        // stays unpositioned and out of the bounding box
+        if !xl.set {
+            continue;
+        }
         // C: `lp->pos = centerPt(xlp)` — the box center
         label.pos = (xl.pos.0 + xl.sz.0 / 2.0, xl.pos.1 + xl.sz.1 / 2.0);
         label.set = true;

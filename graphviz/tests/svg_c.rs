@@ -869,3 +869,44 @@ fn arrow_names_follow_the_reference_grammar() {
         );
     }
 }
+
+/// `forcelabels` is read (`postproc.c:563-565`, `late_bool(g, attr, true)`):
+/// the default forces every exterior label to some position, `forcelabels=false`
+/// leaves labels the placer cannot place unpositioned — so they do not render
+/// and the page stays smaller (probed against the oracle).
+#[test]
+fn forcelabels_defaults_true_and_reads_false() {
+    let body = "a [pos=\"0,0\"]; b [pos=\"60,0\"]; c [pos=\"30,40\"]; \
+                a -> b [label=\"a very long edge label here\"]; \
+                a -> c [label=\"another long label\"]; c -> b [label=\"third\"]";
+    let forced = format!("digraph{{{body}}}");
+    let unforced = format!("digraph{{forcelabels=false; {body}}}");
+
+    let ours = run_dot(&["-Knop1", "-Tsvg"], unforced.as_bytes());
+    let ours_forced = run_dot(&["-Knop1", "-Tsvg"], forced.as_bytes());
+    // with the default, every label renders; with false, none of these three
+    // does
+    let count = |out: &[u8]| {
+        let text = String::from_utf8_lossy(out);
+        ["a very long edge label here", "another long label", "third"]
+            .iter()
+            .filter(|l| text.contains(*l))
+            .count()
+    };
+    assert_eq!(count(&ours.stdout), 0, "forcelabels=false drops the labels");
+    assert_eq!(count(&ours_forced.stdout), 3, "the default forces all three");
+    assert_ne!(ours.stdout, ours_forced.stdout, "the pages must differ");
+
+    if let Some(dot) = oracle() {
+        for source in [&forced, &unforced] {
+            let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+            assert_eq!(code(&theirs), 0, "{source}");
+            let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "{source}"
+            );
+        }
+    }
+}
