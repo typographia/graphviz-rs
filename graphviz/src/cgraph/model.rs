@@ -324,6 +324,12 @@ pub struct Layout {
     /// const.h:160). The third `pos` component and the `z` attribute feed
     /// `ND_pos(n)[2]`; only the first two land in [`Layout::pos`].
     pub ndim: usize,
+    /// The nop level of the run that filled `pos`: the neato family's global
+    /// `Nop` (gvlayout_neato_layout.c:59-70 — `nop`/`nop1` → 1, `nop2` → 2,
+    /// any other engine → 0 = not a nop run). It selects rendering-path
+    /// behavior: `nop_init_edges` reuses an edge's `pos` attribute as its
+    /// spline only for level 2 (neatoinit.c:365-418).
+    pub nop_level: u8,
 }
 
 impl Graph {

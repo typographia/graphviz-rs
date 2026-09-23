@@ -1,0 +1,313 @@
+//! The plain renderer (`-Tplain`, `write_plain`, `lib/common/output.c`) plus
+//! the nop1 geometry pipeline whose numbers it prints.
+//!
+//! C reference behavior, probed on `cross-validate/ref-root/bin/dot`
+//! (graphviz 16.1.0) and traced to source:
+//!
+//! * *Emission order* (`write_plain`, output.c:129-213): `graph <zoom> <W>
+//!   <H>` (`%.5g`, `W`/`H` are `PS2INCH(GD_bb.UR)`), then one `node` line per
+//!   node in creation order (skipping cluster-collapsed nodes, which the nop
+//!   path never creates), then `edge` lines grouped by tail node with each
+//!   tail's out-edges ordered by (head seq, edge seq) — cgraph's `e_seq`
+//!   tree (`agedgeseqcmpf`), *not* plain creation order — then `stop\n`.
+//! * *Geometry* (`neato_layout`'s `Nop` branch, neatoinit.c:1350-1361):
+//!   `PSinputscale = 72`, `user_pos` divides the `pos` attribute into inches,
+//!   `init_nop(g, 1)` runs `adjustNodes` (the default `overlap` value maps to
+//!   `AM_NONE`, i.e. no movement), `compute_bb`, `neato_translate` (bbox LL
+//!   to the origin), `neato_set_aspect` (`ND_coord = 72 * ND_pos`) and
+//!   `spline_edges0` — straight-line Béziers clipped to the node shapes
+//!   (`bezier_clip`'s 0.5pt bisection), arrowhead trims, self arcs
+//!   (`selfRight`), and the perpendicular offset for multi-edges
+//!   (`makeStraightEdges`). `gv_postprocess(g, 0)` then runs `addXLabels`,
+//!   whose xlabel solver (`lib/label/xlabels.c`) positions every unset edge
+//!   label at the edge midpoint ± half the label size and grows the bbox.
+//! * *Layout failure still renders*: after `init_nop`'s position error the
+//!   coordinates were never copied (`ND_coord` stays zero), `GD_bb` is zero,
+//!   edges have no splines and the label block of the edge line still prints
+//!   (`<label> 0 0`), but the `edge tail head n points` prefix does not —
+//!   probed byte-exactly below, like the canon failure path.
+//!
+//! Tests comparing against the reference binary skip with a notice when the
+//! oracle or the generated goldens are absent.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// Resolves a path under `cross-validate/`, which lives in the repository
+/// root. In a `.superpowers/wt/<task>` worktree the checkout root is three
+/// levels up from the crate, and the worktree's own `cross-validate` may not
+/// carry the generated reference assets — the main checkout's do.
+fn under_cross_validate(rel: &[&str]) -> Option<PathBuf> {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for root in [manifest.join(".."), manifest.join("../../../..")] {
+        let mut p = root.join("cross-validate");
+        for part in rel {
+            p.push(part);
+        }
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Path of the reference `dot` (built by `cross-validate/build-ref.sh`).
+fn oracle() -> Option<PathBuf> {
+    let path = under_cross_validate(&["ref-root", "bin", "dot"]);
+    if path.is_none() {
+        eprintln!("skipping oracle check: cross-validate/ref-root/bin/dot not found");
+    }
+    path
+}
+
+/// Every corpus file, in `corpus.list` order (upstream first, then custom).
+fn corpus_files() -> Option<Vec<PathBuf>> {
+    let root = under_cross_validate(&[])?;
+    let list = std::fs::read_to_string(under_cross_validate(&["corpus.list"])?).ok()?;
+    let mut ordered = Vec::new();
+    for name in list.split('\n') {
+        let name = name.trim();
+        if name.is_empty() {
+            continue;
+        }
+        // list entries are spelled `corpus/<file>.gv` or `<file>.gv`
+        let rel = name.strip_prefix("corpus/").unwrap_or(name);
+        let path = root.join("corpus").join(rel);
+        if path.exists() {
+            ordered.push(path);
+        }
+    }
+    Some(ordered)
+}
+
+/// The twelve `-Knop1 -Tplain` goldens paired with their corpus file.
+fn plain_goldens() -> Option<Vec<(PathBuf, Vec<u8>)>> {
+    let mut out = Vec::new();
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(under_cross_validate(&["golden", "plain"])?)
+        .ok()?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .collect();
+    entries.sort();
+    for entry in entries {
+        let name = entry
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let Some(base) = name.strip_suffix(".gv.plain") else {
+            continue;
+        };
+        let corpus = under_cross_validate(&["corpus", "custom"])
+            .map(|d| d.join(format!("{base}.gv")))
+            .filter(|p| p.exists())?;
+        let bytes = std::fs::read(entry).ok()?;
+        out.push((corpus, bytes));
+    }
+    Some(out)
+}
+
+/// Runs our `dot` with `args`, feeding `stdin` bytes.
+fn run_dot(args: &[&str], stdin: &[u8]) -> std::process::Output {
+    run_in(Command::new(env!("CARGO_BIN_EXE_dot")), args, stdin)
+}
+
+/// Runs the reference `dot` the same way.
+fn run_ref(dot: &Path, args: &[&str], stdin: &[u8]) -> std::process::Output {
+    run_in(Command::new(dot), args, stdin)
+}
+
+fn run_in(mut cmd: Command, args: &[&str], stdin: &[u8]) -> std::process::Output {
+    let mut child = cmd
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn dot");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin piped")
+        .write_all(stdin)
+        .or_else(|e| {
+            // a closed stdin (e.g. `-V` paths) is fine; a broken pipe is not
+            if e.kind() == std::io::ErrorKind::BrokenPipe {
+                Ok(())
+            } else {
+                Err(e)
+            }
+        })
+        .expect("write stdin");
+    child.wait_with_output().expect("wait for dot")
+}
+
+fn code(out: &std::process::Output) -> i32 {
+    out.status.code().expect("exit code")
+}
+
+/// C's stderr with its `Warning: `-prefixed lines removed. The warnings are
+/// M0's documented diagnostics gap (charset, font metrics, UTF-8 widths —
+/// Task 11's gap list); the *error* lines are expected byte-exactly, in
+/// order, so the comparison drops warnings from both sides.
+fn error_lines(stderr: &str) -> String {
+    let mut out = String::new();
+    for line in stderr.split_inclusive('\n') {
+        if line.starts_with("Warning: ") {
+            continue;
+        }
+        out.push_str(line);
+    }
+    out
+}
+
+// ---------------------------------------------------------------- goldens
+
+/// The acceptance gate: `-Knop1 -Tplain` on the twelve pos-carrying corpus
+/// files reproduces `golden/plain/*.gv.plain` byte-exactly.
+#[test]
+fn plain_matches_the_goldens() {
+    let Some(goldens) = plain_goldens() else {
+        eprintln!("skipping: cross-validate/golden/plain not found");
+        return;
+    };
+    assert_eq!(goldens.len(), 13, "expected the 13 pos-carrying goldens");
+    for (corpus, golden) in goldens {
+        let bytes = std::fs::read(&corpus).expect("read corpus file");
+        let mine = run_dot(&["-Knop1", "-Tplain"], &bytes);
+        assert_eq!(code(&mine), 0, "-Knop1 -Tplain {}", corpus.display());
+        assert_eq!(
+            String::from_utf8_lossy(&mine.stdout),
+            String::from_utf8_lossy(&golden),
+            "-Knop1 -Tplain {}",
+            corpus.display()
+        );
+    }
+}
+
+/// Every corpus file against the live reference: stdout bytes and exit codes
+/// equal, and stderr equal once C's render-path warnings are set aside. The
+/// twelve pos-carrying files pin the golden gate against the oracle too; the
+/// pos-less ones pin the failure form *and* the partial plain stdout C
+/// writes before exiting 1.
+#[test]
+fn plain_matches_the_reference_on_the_corpus() {
+    let Some(dot) = oracle() else { return };
+    let Some(files) = corpus_files() else { return };
+    let mut failures = 0;
+    for path in &files {
+        let bytes = std::fs::read(path).expect("read corpus file");
+        // `charset=latin1` runs C's latin1ToUTF8 recovery, whose bytes for
+        // multi-byte input are not reproducible here (module docs); one file
+        // in the corpus
+        if bytes
+            .windows(14)
+            .any(|w| w.eq_ignore_ascii_case(b"charset=latin1"))
+        {
+            eprintln!("skipping (charset=latin1 boundary): {}", path.display());
+            continue;
+        }
+        let mine = run_dot(&["-Knop1", "-Tplain"], &bytes);
+        let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], &bytes);
+        let ours_err = String::from_utf8_lossy(&mine.stderr);
+        let their_err = String::from_utf8_lossy(&theirs.stderr);
+        if mine.stdout != theirs.stdout
+            || mine.status.code() != theirs.status.code()
+            || error_lines(&ours_err) != error_lines(&their_err)
+        {
+            failures += 1;
+            eprintln!(
+                "MISMATCH -Knop1 -Tplain {}: status {:?} vs {:?}, stdout {} vs {} bytes\n  our stderr {:?}\n  ref stderr {:?}\n  our stdout:\n{}\n  ref stdout:\n{}",
+                path.display(),
+                mine.status.code(),
+                theirs.status.code(),
+                mine.stdout.len(),
+                theirs.stdout.len(),
+                ours_err,
+                their_err,
+                String::from_utf8_lossy(&mine.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+            );
+        }
+    }
+    assert_eq!(failures, 0, "{failures} corpus files mismatch the oracle");
+}
+
+// ------------------------------------------------------- failure path pins
+
+/// A graph whose nodes lack `pos` still renders partial plain stdout with
+/// exit 1: coordinates and the bounding box stay zero (the layout died
+/// before `ND_coord` was ever assigned), but node lines carry the full
+/// label-driven sizes and each edge line degrades to `<label> 0 0` — the
+/// `edge tail head n points` prefix lives inside the `ED_spl(e)` block
+/// (output.c:184-199) and disappears with it.
+#[test]
+fn plain_failure_path_matches_the_reference() {
+    let Some(dot) = oracle() else { return };
+    for graph in [
+        &b"digraph { a [pos=\"1,2\"]; b; a->b [label=\"xy\"] }"[..],
+        b"digraph { a; b [shape=box, label=\"hello world\"]; a->b [label=\"xy\"] }",
+        b"digraph { a [pos=\"1,2\", shape=record, label=\"{<a> x|<b> y}\"]; b }",
+        b"digraph { a [pos=\"1,2\"]; b [shape=plaintext, label=<<B>HTML</B><BR/>label>] }",
+        b"graph { a [pos=\"1,2\"]; b; a -- b }",
+    ] {
+        let mine = run_dot(&["-Knop1", "-Tplain"], graph);
+        let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], graph);
+        assert_eq!(code(&theirs), 1, "reference exits 1 for {:?}", graph);
+        assert_eq!(code(&mine), 1, "we exit 1 for {:?}", graph);
+        assert_eq!(
+            String::from_utf8_lossy(&mine.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "plain stdout for {:?}",
+            graph
+        );
+        assert_eq!(
+            error_lines(&String::from_utf8_lossy(&mine.stderr)),
+            error_lines(&String::from_utf8_lossy(&theirs.stderr)),
+            "stderr for {:?}",
+            graph
+        );
+    }
+}
+
+/// The order-sensitive corpus pin: a labeled edge whose label placement
+/// depends on the xlabel solver's candidate scan order (Hilbert-keyed R-tree
+/// insertion, equal keys in reverse insertion order, leaf scan reversed) and
+/// on the per-node interleaving of the placement objects. The generated
+/// golden pins the solver's chosen position.
+#[test]
+fn plain_xlabel_order_corpus_pin() {
+    let Some(goldens) = plain_goldens() else {
+        eprintln!("skipping: cross-validate/golden/plain not found");
+        return;
+    };
+    let Some((corpus, golden)) = goldens.into_iter().find(|(c, _)| {
+        c.file_name()
+            .is_some_and(|n| n.to_str() == Some("custom-pos-xlabel-order.gv"))
+    }) else {
+        panic!("custom-pos-xlabel-order.gv must stay in the corpus with a plain golden");
+    };
+    let bytes = std::fs::read(&corpus).expect("read corpus file");
+    let mine = run_dot(&["-Knop1", "-Tplain"], &bytes);
+    assert_eq!(
+        String::from_utf8_lossy(&mine.stdout),
+        String::from_utf8_lossy(&golden),
+        "xlabel candidate scan order regressed"
+    );
+}
+
+/// Several graphs per input render one plain document per graph, byte-exact
+/// (C's per-job `write_plain`).
+#[test]
+fn plain_renders_each_graph_of_a_stream() {
+    let Some(dot) = oracle() else { return };
+    let input = b"digraph { a [pos=\"0,0\"]; b [pos=\"72,72\"]; a -> b }\n\
+                  digraph { c [pos=\"10,10\"] }\n";
+    let mine = run_dot(&["-Knop1", "-Tplain"], input);
+    let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], input);
+    assert_eq!(code(&mine), code(&theirs));
+    assert_eq!(
+        String::from_utf8_lossy(&mine.stdout),
+        String::from_utf8_lossy(&theirs.stdout)
+    );
+}

@@ -1,16 +1,5150 @@
-//! plain-text output (`gvrender_core_plain.c`: `graph scale width height`,
-//! `node name x y w h …`, `stop`) — pre-stubbed so Task 15 can fill this in.
+//! plain-text output (`-Tplain`) — the port of `write_plain`
+//! (`lib/common/output.c:129-213`) together with the slice of the neato nop
+//! pipeline whose numbers it prints.
+//!
+//! # The pipeline behind the bytes
+//!
+//! `dot -Knop1 -Tplain` prints the model state after `neato_layout`'s `Nop`
+//! branch (neatoinit.c:1350-1361) plus `gv_postprocess(g, 0)`
+//! (postproc.c:607-616). The numbers are reproduced in the same operation
+//! order because they round through `%.5g`:
+//!
+//! 1. **Node/edge init** (`common_init_node`/`common_init_edge`,
+//!    utils.c:427/505): `ND_width`/`ND_height` defaults, the label
+//!    (`make_label`, labels.c:121 — object escapes, HTML entities, then the
+//!    line split of `make_simple_label`) and the shape sizing
+//!    (`poly_init`/`record_init`/`point_init`, shapes.c) that lifts the node
+//!    size to fit the label.
+//! 2. **Positions** (`user_pos`, neatoinit.c:75): the `pos` attribute's own
+//!    numbers divided by `PSinputscale` (72) — cached by
+//!    [`crate::gvc::layout`] in [`crate::cgraph::model::Layout::pos`].
+//! 3. **`init_nop(g, 1)`** (neatoinit.c:509): `adjustNodes` is a no-op for
+//!    the default `overlap` value (`adjustMode[0]` is `AM_NONE`,
+//!    adjust.c:776); `compute_bb` (utils.c:633) over the node boxes;
+//!    `neato_translate` (neatosplines.c:992) moves the bbox LL to the
+//!    origin; `neato_set_aspect` (neatosplines.c:1111) assigns
+//!    `ND_coord = 72 * ND_pos`; `spline_edges0` routes straight-line Béziers
+//!    (`makeStraightEdges`, routespl.c:975) clipped to the node shapes
+//!    (`clip_and_install` + `bezier_clip`'s 0.5pt bisection, splines.c:107),
+//!    trimmed by the arrowhead (`arrowEndClip`, arrows.c:285), offset
+//!    perpendicularly for parallel edges and routed by `selfRight`
+//!    (splines.c:994) for self arcs.
+//! 4. **`gv_postprocess(g, 0)`**: `addXLabels` (postproc.c:404) runs the
+//!    xlabel placement solver (`lib/label/xlabels.c`) over every unset edge
+//!    label, anchored at the edge midpoint (`edgeMidpoint`), and grows the
+//!    bbox with each placed label.
+//!
+//! A layout that *failed* (`init_nop` returned -1) never reaches steps 3-4:
+//! `ND_coord` and `GD_bb` stay zero and edges have no splines, but
+//! `write_plain` still prints the edge's label block (`<label> 0 0`) — the
+//! probed failure form. The node lines keep their full label-driven sizes,
+//! because `neato_init_graph` ran before the position check. The same form is
+//! what `-Tplain` prints under the dot engine in this build: M0 computes no
+//! dot geometry, so the graph has no cached positions at all (upstream runs
+//! the real dot layout there; its numbers land in M1).
+//!
+//! # M0 boundaries (each fails loudly rather than faking numbers)
+//!
+//! Non-default `overlap` adjustment, `ratio` scaling, non-TB `rankdir`
+//! rotations, `splines` values other than the neato straight line,
+//! `shapefile` images, and non-normal arrow types on *routed* edges. A nop2
+//! run whose edges carry `pos` is refused too: `nop_init_edges`
+//! (neatoinit.c:365-418) would reuse those splines where this port routes
+//! straight lines. Cluster registration is ported for the bounding box (a
+//! declared cluster `bb` folds into `compute_bb`, neatoinit.c:455-495);
+//! cluster label placement has no plain-visible effect. C's named-entity
+//! table and port labels (`headlabel`/`taillabel` with `labelangle`/
+//! `labeldistance`) are not ported; neither affects any accepted byte.
+//!
+//! # Byte projection (P13)
+//!
+//! The model holds one `char` per input byte (the CLI's Latin-1 projection),
+//! so the C byte loops here walk `char`s: text measurement counts one byte
+//! per char, `htmlEntityUTF8`'s UTF-8 validation runs on `char`s as bytes,
+//! and the writer emits `c as u8`. A `char` above U+00FF in the model is a
+//! bug and trips a `debug_assert!`, exactly like `cgraph::write`.
+
+// The renderer transcribes C control flow literally in a few places (the
+// `parse_reclbl`/`makeStraightEdges` loops, the miter bisector offsets);
+// these lints flag exactly those mirrors.
+#![allow(
+    clippy::while_let_loop,
+    clippy::unnecessary_wraps,
+    clippy::needless_range_loop
+)]
 
 use std::io;
 
-use crate::cgraph::model::Graph;
+use crate::cgraph::model::{AttrCat, Graph, GraphKind, NodeId};
+use crate::common::textspan::{HTML_BF, HTML_IF, LINESPACING, estimate_text_width_1pt};
+use crate::render::fmt::fmt_g;
 
-/// Renders the laid-out graph in the plain format. M0 stub: the renderer
-/// lands with Task 15, so the dispatch reports the boundary instead of
-/// producing bytes (the same honest failure the unimplemented layout engines
-/// give).
-pub fn render_plain(_g: &Graph, _w: &mut dyn io::Write) -> io::Result<()> {
-    Err(io::Error::other(
-        "output format \"plain\" is not implemented in this build (M0 renders canon, dot and gv)",
+const POINTS_PER_INCH: f64 = 72.0;
+/// const.h:251 — whitespace in points around labels and between peripheries.
+const GAP: f64 = 4.0;
+const SQRT2: f64 = std::f64::consts::SQRT_2;
+const PI: f64 = std::f64::consts::PI;
+/// const.h:48/69/61/63/65/67/72-77 — the default spellings and bounds.
+const DEFAULT_COLOR: &str = "black";
+const DEFAULT_FILL: &str = "lightgrey";
+const DEFAULT_NODEWIDTH: f64 = 0.75;
+const DEFAULT_NODEHEIGHT: f64 = 0.5;
+const MIN_NODEWIDTH: f64 = 0.01;
+const MIN_NODEHEIGHT: f64 = 0.01;
+const DEFAULT_FONTSIZE: f64 = 14.0;
+const MIN_FONTSIZE: f64 = 1.0;
+/// const.h:67 — the non-`_WIN32` spelling.
+const DEFAULT_FONTNAME: &str = "Times-Roman";
+const DEFAULT_NODESHAPE: &str = "ellipse";
+const DEFAULT_NODEPENWIDTH: f64 = 1.0;
+/// const.h:78.
+const MIN_NODEPENWIDTH: f64 = 0.0;
+/// shapes.c:42/47 — `point` shape defaults.
+const DEF_POINT: f64 = 0.05;
+const MIN_POINT: f64 = 0.0003;
+/// htmltable.c:56-58 — HTML table defaults.
+const DEFAULT_BORDER: f64 = 1.0;
+const DEFAULT_CELLPADDING: f64 = 2.0;
+const DEFAULT_CELLSPACING: f64 = 2.0;
+/// arrows.c:29/385 — arrow geometry constants.
+const ARROW_LENGTH: f64 = 10.0;
+const ARROW_WIDTH: f64 = 0.35;
+/// geom.h:74 — the APPROXEQPT tolerance of the spline degeneracy checks.
+const MILLIPOINT: f64 = 0.001;
+/// emit.c:739 — `check_control_points`' maximum distance from the line.
+const HW: f64 = 2.0;
+/// xlabels.h — the candidate grid denominators.
+const XLXDENOM: f64 = 8.0;
+const XLYDENOM: f64 = 2.0;
+/// xlabels.h — the nine neighbor slots of `xlintersections`.
+const XLNBR: usize = 9;
+/// `graph_init`'s `GD_nodesep = POINTS(nodesep)` (input.c:658-659) with the
+/// `DEFAULT_NODESEP`/`MIN_NODESEP` of const.h:85-86.
+const DEFAULT_NODESEP: f64 = 0.25;
+const MIN_NODESEP: f64 = 0.02;
+/// `INT_MAX` as the `compute_bb` seed (utils.c:646-647).
+const IN_MAX: f64 = 2147483647.0;
+
+// ---------------------------------------------------------------- small lib
+
+/// lib/common `pointf`.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Pt {
+    x: f64,
+    y: f64,
+}
+
+impl Pt {
+    fn new(x: f64, y: f64) -> Pt {
+        Pt { x, y }
+    }
+    fn add(self, o: Pt) -> Pt {
+        Pt::new(self.x + o.x, self.y + o.y)
+    }
+    fn sub(self, o: Pt) -> Pt {
+        Pt::new(self.x - o.x, self.y - o.y)
+    }
+    fn dist(self, o: Pt) -> f64 {
+        let dx = self.x - o.x;
+        let dy = self.y - o.y;
+        (dx * dx + dy * dy).sqrt()
+    }
+}
+
+/// `PS2INCH`/`INCH2PS` (convert.h).
+fn ps2inch(v: f64) -> f64 {
+    v / POINTS_PER_INCH
+}
+
+fn inch2ps(v: f64) -> f64 {
+    v * POINTS_PER_INCH
+}
+
+/// `DIST2` (geom.h).
+fn dist2(p: Pt, q: Pt) -> f64 {
+    let dx = p.x - q.x;
+    let dy = p.y - q.y;
+    dx * dx + dy * dy
+}
+
+/// `mapbool` (utils.c:325): "false"/"no" → false, "true"/"yes" → true, a
+/// leading digit runs `atoi`, anything else (including empty) → false.
+fn mapbool(s: &str) -> bool {
+    if s.is_empty() {
+        return false;
+    }
+    if s.eq_ignore_ascii_case("false") || s.eq_ignore_ascii_case("no") {
+        return false;
+    }
+    if s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("yes") {
+        return true;
+    }
+    if s.as_bytes()[0].is_ascii_digit() {
+        let digits = &s[..s.bytes().take_while(u8::is_ascii_digit).count()];
+        return digits.parse::<i64>().map(|v| v != 0).unwrap_or(true);
+    }
+    false
+}
+
+/// C `strtod`'s numeric prefix; `None` when no conversion happens.
+fn strtod_prefix(s: &str) -> Option<f64> {
+    let bytes = s.as_bytes();
+    let mut i = bytes
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C))
+        .unwrap_or(bytes.len());
+    if matches!(bytes.get(i), Some(b'+') | Some(b'-')) {
+        i += 1;
+    }
+    let mut digits = 0;
+    while bytes.get(i).is_some_and(|b| b.is_ascii_digit()) {
+        i += 1;
+        digits += 1;
+    }
+    if bytes.get(i) == Some(&b'.') {
+        i += 1;
+        while bytes.get(i).is_some_and(|b| b.is_ascii_digit()) {
+            i += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    let mut end = i;
+    if matches!(bytes.get(i), Some(b'e') | Some(b'E')) {
+        let mut j = end + 1;
+        if matches!(bytes.get(j), Some(b'+') | Some(b'-')) {
+            j += 1;
+        }
+        let exp = bytes[j..].iter().take_while(|b| b.is_ascii_digit()).count();
+        if exp > 0 {
+            end = j + exp;
+        }
+    }
+    // trim back to the longest Rust-parseable prefix of the C float literal
+    let mut text = &s[..end];
+    while matches!(
+        text.as_bytes().last(),
+        Some(b'.' | b'e' | b'E' | b'+' | b'-')
+    ) {
+        text = &text[..text.len() - 1];
+    }
+    text.parse::<f64>().ok()
+}
+
+/// `late_double` (utils.c:55): `strtod` prefix, the default when the value
+/// is empty or unparsable, clamped to `minimum`.
+fn late_double(value: Option<&str>, default: f64, minimum: f64) -> f64 {
+    let Some(raw) = value else { return default };
+    if raw.is_empty() {
+        return default;
+    }
+    match strtod_prefix(raw) {
+        Some(v) if v < minimum => minimum,
+        Some(v) => v,
+        None => default,
+    }
+}
+
+/// C `strtol`'s base-10 prefix.
+fn strtol_prefix(s: &str) -> Option<i64> {
+    let bytes = s.as_bytes();
+    let start = bytes
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C))
+        .unwrap_or(bytes.len());
+    let (negative, digits_at) = match bytes.get(start) {
+        Some(b'-') => (true, start + 1),
+        Some(b'+') => (false, start + 1),
+        _ => (false, start),
+    };
+    let count = bytes[digits_at..]
+        .iter()
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    if count == 0 {
+        return None;
+    }
+    let mut acc: i64 = 0;
+    for b in &bytes[digits_at..digits_at + count] {
+        acc = if negative {
+            acc.saturating_mul(10).saturating_sub(i64::from(b - b'0'))
+        } else {
+            acc.saturating_mul(10).saturating_add(i64::from(b - b'0'))
+        };
+    }
+    Some(acc)
+}
+
+/// `late_int` (utils.c:30).
+fn late_int(value: Option<&str>, default: i64, minimum: i64) -> i64 {
+    let Some(raw) = value else { return default };
+    if raw.is_empty() {
+        return default;
+    }
+    match strtol_prefix(raw) {
+        Some(v) if v < minimum => minimum,
+        Some(v) => v,
+        None => default,
+    }
+}
+
+/// `late_nnstring` (utils.c:91): empty or missing falls back to the default.
+fn late_nnstring<'a>(value: Option<&'a str>, default: &'a str) -> &'a str {
+    match value {
+        Some(v) if !v.is_empty() => v,
+        _ => default,
+    }
+}
+
+// ------------------------------------------------------- string canonical
+
+/// `_agstrcanon` (write.c:113-204): the exact text `write_plain` emits for a
+/// name or label; HTML-like values print as `<...>` (handled by callers via
+/// `agcanonhtmlstr`, write.c:209).
+fn agstrcanon(arg: &str) -> String {
+    if arg.is_empty() {
+        return "\"\"".to_string(); // EMPTY(arg)
+    }
+    let chars: Vec<char> = arg.chars().collect();
+    let mut out = String::with_capacity(arg.len() + 2);
+    out.push('"');
+    let mut needs_quotes = false;
+    let mut part_of_escape = false;
+    let mut maybe_num = {
+        let c = chars[0];
+        c.is_ascii_digit() || c == '.' || c == '-'
+    };
+    let mut dotcnt = 0usize;
+    let mut cnt = 0usize;
+    for (i, &uc) in chars.iter().enumerate() {
+        if uc == '"' && !part_of_escape {
+            out.push('\\');
+            needs_quotes = true;
+        } else if !part_of_escape && is_escape(&chars, i) {
+            needs_quotes = true;
+            part_of_escape = true;
+        } else if maybe_num {
+            if uc == '-' {
+                if cnt != 0 {
+                    maybe_num = false;
+                    needs_quotes = true;
+                }
+            } else if uc == '.' {
+                let prev = dotcnt;
+                dotcnt += 1;
+                if prev != 0 {
+                    maybe_num = false;
+                    needs_quotes = true;
+                }
+            } else if !uc.is_ascii_digit() {
+                maybe_num = false;
+                needs_quotes = true;
+            }
+            part_of_escape = false;
+        } else if !(uc.is_ascii_alphanumeric() || uc == '_' || !uc.is_ascii()) {
+            needs_quotes = true;
+            part_of_escape = false;
+        } else {
+            part_of_escape = false;
+        }
+        out.push(uc);
+        cnt += 1;
+        // Max_outputline is 0 in this build: write.c:174-191 never folds
+    }
+    out.push('"');
+    if needs_quotes || (cnt == 1 && (chars[0] == '.' || chars[0] == '-')) {
+        return out;
+    }
+    // the scan.l token protection (write.c:196-202)
+    for tok in ["node", "edge", "strict", "graph", "digraph", "subgraph"] {
+        if tok.eq_ignore_ascii_case(arg) {
+            return out;
+        }
+    }
+    arg.to_string()
+}
+
+/// `is_escape` (write.c:75), as `cgraph::write` ports it.
+fn is_escape(chars: &[char], i: usize) -> bool {
+    if chars[i] != '\\' {
+        return false;
+    }
+    matches!(
+        chars.get(i + 1),
+        Some('E' | 'G' | 'H' | 'L' | 'N' | 'T' | 'l' | 'n' | 'r' | '\\' | '"')
+    )
+}
+
+/// P13 projection: one output byte per model char.
+fn put(w: &mut dyn io::Write, s: &str) -> io::Result<()> {
+    if s.is_ascii() {
+        return w.write_all(s.as_bytes());
+    }
+    let mut buf = Vec::with_capacity(s.len());
+    for c in s.chars() {
+        debug_assert!(
+            c as u32 <= 0xFF,
+            "model holds a char above U+00FF: non-Latin-1 projection"
+        );
+        buf.push(c as u8);
+    }
+    w.write_all(&buf)
+}
+
+/// `printdouble` (output.c:66-74): `%.5g`.
+fn printdouble(v: f64) -> String {
+    fmt_g(v, 5)
+}
+
+/// `printint` (output.c:56-64): `%zu`.
+fn printint(v: usize) -> String {
+    v.to_string()
+}
+
+// --------------------------------------------------------------- textlabel
+
+/// C `textlabel_t` (types.h) reduced to what plain prints and the geometry
+/// reads: the processed text, the dimension, and the position the edge line
+/// reports.
+#[derive(Clone, Debug)]
+struct Label {
+    text: String,
+    /// the label carries the HTML-like bit (`write_plain` prints those as
+    /// `<…>`; only node labels reach that path, output.c:153-159)
+    html: bool,
+    fontname: String,
+    fontsize: f64,
+    fontcolor: String,
+    dimen: Pt,
+    space: Pt,
+    pos: Pt,
+    set: bool,
+    valign: char,
+}
+
+impl Label {
+    fn new(fontname: &str, fontsize: f64, fontcolor: &str) -> Label {
+        Label {
+            text: String::new(),
+            html: false,
+            fontname: fontname.to_string(),
+            fontsize,
+            fontcolor: fontcolor.to_string(),
+            dimen: Pt::default(),
+            space: Pt::default(),
+            pos: Pt::default(),
+            set: false,
+            valign: 'c',
+        }
+    }
+}
+
+/// `estimate_text_width_1pt` (textspan.c:129) over the *projected* model
+/// string: C sums the widths of the raw input bytes, and the model holds one
+/// char per byte, so each char contributes exactly one byte's width
+/// (non-ASCII bytes share the space's width, unknown ASCII chars zero).
+fn text_width_1pt(fontname: &str, text: &str, bold: bool, italic: bool) -> f64 {
+    let space = estimate_text_width_1pt(fontname, " ", bold, italic);
+    let mut total = 0.0;
+    for c in text.chars() {
+        if c.is_ascii() && c != '\0' {
+            total += estimate_text_width_1pt(fontname, &c.to_string(), bold, italic);
+        } else {
+            total += space;
+        }
+    }
+    total
+}
+
+/// The estimator path of `textspan_size` (textspan.c:151-176): span width
+/// from the per-byte sum, height `fontsize * LINESPACING`, and the
+/// estimator's fixed offsets (yoffset_layout = fontsize,
+/// yoffset_centerline = 0.1 * fontsize).
+fn textspan_size(fontname: &str, text: &str, fontsize: f64, flags: u32) -> (Pt, f64, f64) {
+    let bold = flags & HTML_BF != 0;
+    let italic = flags & HTML_IF != 0;
+    let width = fontsize * text_width_1pt(fontname, text, bold, italic);
+    (
+        Pt::new(width, fontsize * LINESPACING),
+        fontsize,
+        0.1 * fontsize,
+    )
+}
+
+/// `make_simple_label` (labels.c:59-104): split the text on `\n`/`\l`/`\r`
+/// and real newlines, measuring each line into `dimen`. The processed text
+/// keeps its escapes (`write_plain` prints `ND_label->text` verbatim).
+fn make_simple_label(lbl: &mut Label) {
+    lbl.dimen = Pt::default();
+    if lbl.text.is_empty() {
+        lbl.space = lbl.dimen;
+        return;
+    }
+    let chars: Vec<char> = lbl.text.chars().collect();
+    let mut line: Vec<char> = Vec::new();
+    // `hstsp` is the index of the char written as part of a hard space;
+    // once set, `ishardspace` never clears again — C quirk, kept
+    let mut ishardspace = false;
+    let mut i = 0usize;
+    let store = |line: &[char], lbl: &mut Label| {
+        let text: String = line.iter().collect();
+        if !text.is_empty() {
+            let (size, _, _) = textspan_size(&lbl.fontname, &text, lbl.fontsize, 0);
+            lbl.dimen.x = lbl.dimen.x.max(size.x);
+            lbl.dimen.y += size.y;
+        } else {
+            // labels.c:49-51: `(int)(fontsize * LINESPACING)`
+            let y = (lbl.fontsize * LINESPACING) as i32;
+            lbl.dimen.y += f64::from(y);
+        }
+    };
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' {
+            match chars.get(i + 1) {
+                Some('n') | Some('l') | Some('r') => {
+                    store(&line, lbl);
+                    line.clear();
+                }
+                Some(' ') => ishardspace = true,
+                Some(_) => line.push('\\'),
+                None => {}
+            }
+            if i + 1 < chars.len() {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '\n' {
+            // labels.c:104-107: tcldot can enter real newline characters
+            store(&line, lbl);
+            line.clear();
+            i += 1;
+            continue;
+        }
+        let prev_space = line.last() == Some(&' ');
+        if !(c == ' ' && !ishardspace && prev_space) {
+            line.push(c);
+        }
+        i += 1;
+    }
+    if !line.is_empty() {
+        store(&line, lbl);
+    }
+    lbl.space = lbl.dimen;
+}
+
+/// `htmlEntityUTF8` (utils.c:1183-1251) over the projected model. Entities
+/// resolve numerically (`&#NNN;`/`&#xHH;`); C's named-entity table is not
+/// ported, so a named reference stays literal exactly like an unknown name
+/// does upstream. Invalid UTF-8 bytes are treated as Latin-1, byte for byte.
+fn html_entity_utf8(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        let v = c as u32;
+        if v >= 0xF8 {
+            // > 4-byte codes are treated as Latin-1 (utils.c:1207-1215)
+            push_latin1(&mut out, v);
+            i += 1;
+            continue;
+        }
+        if v < 0x80 {
+            if c == '&'
+                && let Some((value, used)) = html_entity(&chars[i + 1..])
+            {
+                push_code_point(&mut out, value);
+                i += 1 + used;
+                continue;
+            }
+            out.push(c);
+            i += 1;
+            continue;
+        }
+        // a multi-byte sequence: 1-3 continuation chars must follow
+        let uc = if v < 0xE0 {
+            1
+        } else if v < 0xF0 {
+            2
+        } else {
+            3
+        };
+        let mut j = i + 1;
+        let mut ok = true;
+        for _ in 0..uc {
+            match chars.get(j) {
+                Some(&b) if (b as u32 & 0xC0) == 0x80 => j += 1,
+                _ => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            out.extend(&chars[i..j]);
+            i = j;
+        } else {
+            push_latin1(&mut out, v);
+            i += 1;
+        }
+    }
+    out
+}
+
+/// `cvtAndAppend`'s byte step: one Latin-1 byte becomes its two-char UTF-8
+/// encoding in the model.
+fn push_latin1(out: &mut String, v: u32) {
+    out.push(char::from_u32(0xC0 | (v >> 6)).unwrap_or('\u{fffd}'));
+    out.push(char::from_u32(0x80 | (v & 0x3F)).unwrap_or('\u{fffd}'));
+}
+
+/// A resolved numeric code point written back as UTF-8 (utils.c:1221-1240).
+fn push_code_point(out: &mut String, v: u32) {
+    if v < 0x80 {
+        out.push(char::from_u32(v).unwrap_or('\u{fffd}'));
+    } else if v < 0x7FF {
+        out.push(char::from_u32(0xC0 | (v >> 6)).unwrap_or('\u{fffd}'));
+        out.push(char::from_u32(0x80 | (v & 0x3F)).unwrap_or('\u{fffd}'));
+    } else {
+        out.push(char::from_u32(0xE0 | (v >> 12)).unwrap_or('\u{fffd}'));
+        out.push(char::from_u32(0x80 | ((v >> 6) & 0x3F)).unwrap_or('\u{fffd}'));
+        out.push(char::from_u32(0x80 | (v & 0x3F)).unwrap_or('\u{fffd}'));
+    }
+}
+
+/// `htmlEntity` (utils.c:1088-1147): a numeric character reference at the
+/// front of `s`, returning its value and the consumed length. Named entities
+/// are not ported (see the module docs).
+fn html_entity(s: &[char]) -> Option<(u32, usize)> {
+    if s.first() != Some(&'#') {
+        return None;
+    }
+    let mut n: u32 = 0;
+    let mut i = 1usize;
+    if matches!(s.get(1), Some('x') | Some('X')) {
+        i = 2;
+        while let Some(&b) = s.get(i) {
+            let digit = match b {
+                '0'..='9' => b as u32 - '0' as u32,
+                'a'..='f' => b as u32 - 'a' as u32 + 10,
+                'A'..='F' => b as u32 - 'A' as u32 + 10,
+                _ => break,
+            };
+            n = n.wrapping_mul(16).wrapping_add(digit);
+            i += 1;
+        }
+    } else {
+        while let Some(&b) = s.get(i) {
+            if !b.is_ascii_digit() {
+                break;
+            }
+            n = n.wrapping_mul(10).wrapping_add(b as u32 - '0' as u32);
+            i += 1;
+        }
+    }
+    if s.get(i) == Some(&';') && i > 1 {
+        Some((n, i + 1))
+    } else {
+        None
+    }
+}
+
+/// The object a label is made for — the pieces `strdup_and_subst_obj0`
+/// substitutes from (labels.c:483-516).
+enum ObjRef {
+    Node {
+        graph: String,
+        name: String,
+    },
+    Edge {
+        graph: String,
+        tail: String,
+        head: String,
+        tail_port: String,
+        head_port: String,
+        directed: bool,
+    },
+}
+
+/// `strdup_and_subst_obj0` (labels.c:475-569). `\L` never substitutes here:
+/// `ND_label`/`ED_label` are still NULL while `make_label` runs, so C keeps
+/// the literal `\L`.
+fn strdup_and_subst_obj0(text: &str, obj: &ObjRef) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '\\' && i + 1 < chars.len() {
+            let next = chars[i + 1];
+            if let Some(s) = substitute(next, obj) {
+                out.push_str(&s);
+                i += 2;
+                continue;
+            }
+        }
+        out.push(c);
+        i += 1;
+    }
+    out
+}
+
+fn substitute(esc: char, obj: &ObjRef) -> Option<String> {
+    Some(match esc {
+        'G' => match obj {
+            ObjRef::Node { graph, .. } => graph.clone(),
+            ObjRef::Edge { graph, .. } => graph.clone(),
+        },
+        'E' => match obj {
+            ObjRef::Edge {
+                tail,
+                head,
+                tail_port,
+                head_port,
+                directed,
+                ..
+            } => {
+                let arrow = if *directed { "->" } else { "--" };
+                let tp = if tail_port.is_empty() {
+                    String::new()
+                } else {
+                    format!(":{tail_port}")
+                };
+                let hp = if head_port.is_empty() {
+                    String::new()
+                } else {
+                    format!(":{head_port}")
+                };
+                format!("{tail}{tp}{arrow}{head}{hp}")
+            }
+            // labels.c:531-540: guarded by `isEdge`, so a node label gets
+            // nothing at all
+            ObjRef::Node { .. } => String::new(),
+        },
+        'T' => match obj {
+            ObjRef::Edge { tail, .. } => tail.clone(),
+            ObjRef::Node { .. } => "\\T".to_string(),
+        },
+        'H' => match obj {
+            ObjRef::Edge { head, .. } => head.clone(),
+            ObjRef::Node { .. } => "\\H".to_string(),
+        },
+        'N' => match obj {
+            ObjRef::Node { name, .. } => name.clone(),
+            ObjRef::Edge { .. } => "\\N".to_string(),
+        },
+        'L' => "\\L".to_string(),
+        '\\' => "\\".to_string(),
+        other => format!("\\{other}"),
+    })
+}
+
+// ------------------------------------------------------------------ shapes
+
+/// C `polygon_t` descriptor for a builtin shape (shapes.c:106-330).
+#[derive(Clone, Copy, Debug)]
+struct PolygonDesc {
+    regular: bool,
+    peripheries: usize,
+    sides: usize,
+    orientation: f64,
+    distortion: f64,
+    skew: f64,
+}
+
+const fn desc(
+    regular: bool,
+    peripheries: usize,
+    sides: usize,
+    orientation: f64,
+    distortion: f64,
+    skew: f64,
+) -> PolygonDesc {
+    PolygonDesc {
+        regular,
+        peripheries,
+        sides,
+        orientation,
+        distortion,
+        skew,
+    }
+}
+
+/// The builtin polygon table (shapes.c:106-330); an unknown name binds
+/// `p_polygon` exactly like `user_shape` does (shapes.c:1948).
+fn builtin_polygon(name: &str) -> PolygonDesc {
+    match name {
+        "box" | "rect" | "rectangle" => desc(false, 1, 4, 0.0, 0.0, 0.0),
+        "polygon" => desc(false, 1, 0, 0.0, 0.0, 0.0),
+        // `p_plaintext = {.sides = 4}`: peripheries defaults to **0**
+        "plaintext" | "none" | "plain" => desc(false, 0, 4, 0.0, 0.0, 0.0),
+        "ellipse" | "oval" => desc(false, 1, 1, 0.0, 0.0, 0.0),
+        "circle" => desc(true, 1, 1, 0.0, 0.0, 0.0),
+        "point" => desc(true, 1, 1, 0.0, 0.0, 0.0),
+        "egg" => desc(false, 1, 1, 0.0, -0.3, 0.0),
+        "triangle" => desc(false, 1, 3, 0.0, 0.0, 0.0),
+        "square" => desc(true, 1, 4, 0.0, 0.0, 0.0),
+        "diamond" => desc(false, 1, 4, 45.0, 0.0, 0.0),
+        "trapezium" => desc(false, 1, 4, 0.0, -0.4, 0.0),
+        "parallelogram" => desc(false, 1, 4, 0.0, 0.0, 0.6),
+        "house" => desc(false, 1, 5, 0.0, -0.64, 0.0),
+        "pentagon" => desc(false, 1, 5, 0.0, 0.0, 0.0),
+        "hexagon" => desc(false, 1, 6, 0.0, 0.0, 0.0),
+        "septagon" => desc(false, 1, 7, 0.0, 0.0, 0.0),
+        "octagon" => desc(false, 1, 8, 0.0, 0.0, 0.0),
+        "invtriangle" => desc(false, 1, 3, 180.0, 0.0, 0.0),
+        "invtrapezium" => desc(false, 1, 4, 180.0, -0.4, 0.0),
+        "invhouse" => desc(false, 1, 5, 180.0, -0.64, 0.0),
+        "doublecircle" => desc(true, 2, 1, 0.0, 0.0, 0.0),
+        "doubleoctagon" => desc(false, 2, 8, 0.0, 0.0, 0.0),
+        "tripleoctagon" => desc(false, 3, 8, 0.0, 0.0, 0.0),
+        "Mdiamond" => desc(false, 1, 4, 45.0, 0.0, 0.0),
+        "Msquare" => desc(true, 1, 4, 0.0, 0.0, 0.0),
+        "Mcircle" => desc(true, 1, 1, 0.0, 0.0, 0.0),
+        _ => desc(false, 1, 0, 0.0, 0.0, 0.0),
+    }
+}
+
+/// `IS_PLAIN` (shapes.c:328): only the exact `plain` shape skips label
+/// padding and sizing.
+fn is_plain_shape(name: &str) -> bool {
+    name == "plain"
+}
+
+/// Which shape family a node binds (`shapeOf`, shapes.c:1908).
+#[derive(Clone, Copy, PartialEq)]
+enum ShapeKind {
+    Poly,
+    Record,
+    Point,
+    Epsf,
+}
+
+struct Shape {
+    name: String,
+    kind: ShapeKind,
+    desc: PolygonDesc,
+}
+
+/// `bind_shape` (shapes.c:1929): the builtin table, `record`/`Mrecord`,
+/// `epsf`, and the `p_polygon` fallback for anything else.
+fn bind_shape(name: &str) -> Shape {
+    let (kind, desc) = match name {
+        "record" | "Mrecord" => (ShapeKind::Record, builtin_polygon("polygon")),
+        "epsf" => (ShapeKind::Epsf, builtin_polygon("polygon")),
+        "point" => (ShapeKind::Point, builtin_polygon("point")),
+        other => (ShapeKind::Poly, builtin_polygon(other)),
+    };
+    Shape {
+        name: name.to_string(),
+        kind,
+        desc,
+    }
+}
+
+/// C `polygon_t` as stored per node after `poly_init`/`point_init`.
+struct PolyInfo {
+    peripheries: usize,
+    sides: usize,
+    /// `poly->option.fixedshape` (`fixedsize=shape`); affects only rendering
+    #[allow(dead_code)]
+    fixedshape: bool,
+    vertices: Vec<Pt>,
+}
+
+/// C `field_t` (shapes.c:3356) — a record node's label tree.
+struct Field {
+    n_flds: usize,
+    fld: Vec<Field>,
+    lp: Option<Label>,
+    id: Option<String>,
+    lr: bool,
+    size: Pt,
+    b_ll: Pt,
+    b_ur: Pt,
+    sides: u8,
+}
+
+/// The per-node shape data the inside functions read.
+enum ShapeInfo {
+    Poly(PolyInfo),
+    Record(Box<Field>),
+    Point(PolyInfo),
+}
+
+/// The per-node state `write_plain` and the pipeline read — the `ND_*`
+/// equivalent, plus the line's style/color reads.
+struct NodeGeom {
+    id: NodeId,
+    name: String,
+    /// `ND_pos` — inches (the `pos` attribute divided by 72).
+    pos: Pt,
+    /// `ND_coord` — points.
+    coord: Pt,
+    width: f64,
+    height: f64,
+    outline_width: f64,
+    outline_height: f64,
+    lw: f64,
+    rw: f64,
+    ht: f64,
+    label: Label,
+    /// whether `write_plain` prints this label as `<…>`
+    label_html: bool,
+    xlabel: Option<Label>,
+    shape: Shape,
+    info: Option<ShapeInfo>,
+    penwidth: f64,
+    style: String,
+    pencolor: String,
+    fillcolor: String,
+}
+
+/// The side bits (const.h:111-120).
+const BOTTOM: u8 = 1 << 0;
+const RIGHT: u8 = 1 << 1;
+const TOP: u8 = 1 << 2;
+const LEFT: u8 = 1 << 3;
+
+/// C `port` (types.h:40-64) reduced to what the pipeline reads.
+#[derive(Clone, Debug)]
+struct Port {
+    p: Pt,
+    /// the port's box (`port.bp`), for record fields
+    bp: Option<(Pt, Pt)>,
+    side: u8,
+    defined: bool,
+    clip: bool,
+    dyna: bool,
+    name: String,
+}
+
+impl Default for Port {
+    fn default() -> Port {
+        // `Center` (shapes.c:38): `{.theta = -1, .clip = true}`
+        Port {
+            p: Pt::default(),
+            bp: None,
+            side: 0,
+            defined: false,
+            clip: true,
+            dyna: false,
+            name: String::new(),
+        }
+    }
+}
+
+/// One Bézier of `ED_spl` (`bezier`): points plus the arrow ends.
+struct Bez {
+    list: Vec<Pt>,
+    sflag: bool,
+    eflag: bool,
+    sp: Pt,
+    ep: Pt,
+}
+
+/// The per-edge state: label, ports, splines, style/color, and the
+/// equivalence-class links (`ED_count`/`ED_to_virt`).
+struct EdgeGeom {
+    index: usize,
+    tail: NodeId,
+    head: NodeId,
+    label: Option<Label>,
+    tail_port: Port,
+    head_port: Port,
+    spl: Option<Vec<Bez>>,
+    penwidth: f64,
+    arrowsize: f64,
+    style: String,
+    color: String,
+}
+
+/// The whole computed model `write_plain` prints.
+struct Model {
+    nodes: Vec<NodeGeom>,
+    edges: Vec<EdgeGeom>,
+    /// `GD_bb(g)`
+    bb_ll: Pt,
+    bb_ur: Pt,
+}
+
+// ------------------------------------------------------------- label making
+
+/// `make_label` (labels.c:121-190): the escape/entity processing, the line
+/// split, and — for HTML-like text — `make_html_label`'s dimension.
+fn make_label(
+    raw: &str,
+    html: bool,
+    is_record: bool,
+    fontsize: f64,
+    fontname: &str,
+    fontcolor: &str,
+    obj: &ObjRef,
+) -> Label {
+    // labels.c:136-137: "disregard HTML intent for empty string labels"
+    let html = html && !raw.is_empty();
+    let mut lbl = Label::new(fontname, fontsize, fontcolor);
+    lbl.html = html;
+    if is_record {
+        // labels.c:143-149: the record text stays raw; `record_init` sizes it
+        lbl.text = raw.to_string();
+        return lbl;
+    }
+    if html {
+        lbl.text = raw.to_string();
+        match make_html_label(&mut lbl) {
+            // htmltable.c:1906-1913: a table label's text becomes the literal
+            // `<TABLE>` (used for image-map titles); plain prints it verbatim
+            // for edges (`write_plain` canonifies `ED_label->text`)
+            Some(HtmlForm::Table) => lbl.text = "<TABLE>".to_string(),
+            Some(HtmlForm::Text) => {}
+            None => {
+                // htmltable.c:1884-1905: a parse failure reverts to a simple
+                // label of the object name (`nameOf`)
+                lbl.html = false;
+                lbl.text = match obj {
+                    ObjRef::Node { name, .. } => name.clone(),
+                    ObjRef::Edge {
+                        tail,
+                        head,
+                        directed,
+                        ..
+                    } => {
+                        let arrow = if *directed { "->" } else { "--" };
+                        format!("{tail}{arrow}{head}")
+                    }
+                };
+                make_simple_label(&mut lbl);
+            }
+        }
+        return lbl;
+    }
+    lbl.text = strdup_and_subst_obj0(raw, obj);
+    lbl.text = html_entity_utf8(&lbl.text);
+    make_simple_label(&mut lbl);
+    lbl
+}
+
+/// `make_html_label` (htmltable.c:1858-1920) reduced to its dimension effect.
+/// The parse outcome that `make_label` needs: the dimension plus whether the
+/// label is a table (whose text C replaces with the literal `<TABLE>`,
+/// htmltable.c:1906-1913).
+enum HtmlForm {
+    Text,
+    Table,
+}
+
+fn make_html_label(lbl: &mut Label) -> Option<HtmlForm> {
+    match parse_html_label(&lbl.text) {
+        HtmlLabel::Txt(spans) => {
+            let (w, h) = size_html_txt(&spans, lbl.fontsize, &lbl.fontname);
+            lbl.dimen = Pt::new(w, h);
+            Some(HtmlForm::Text)
+        }
+        HtmlLabel::Tbl(mut tbl) => {
+            size_html_tbl(&mut tbl, lbl.fontsize, &lbl.fontname);
+            lbl.dimen = html_tbl_dimension(&tbl);
+            Some(HtmlForm::Table)
+        }
+        HtmlLabel::None => None,
+    }
+}
+
+// ------------------------------------------------------------- html parsing
+
+/// HTML flags (textspan.h), the subset the parser tracks.
+const HTML_UL_FLAG: u32 = 1 << 2;
+const HTML_SUP_FLAG: u32 = 1 << 3;
+const HTML_SUB_FLAG: u32 = 1 << 4;
+const HTML_S_FLAG: u32 = 1 << 5;
+const HTML_OL_FLAG: u32 = 1 << 6;
+
+/// One HTML-like text item: a string plus its font state. `None` mirrors
+/// upstream's NULL font — no font-affecting tag was open.
+struct HtmlItem {
+    text: String,
+    font: Option<HtmlFont>,
+}
+
+#[derive(Default, Clone)]
+struct HtmlFont {
+    flags: u32,
+    size: f64,
+    name: Option<String>,
+}
+
+/// One line of an HTML-like text block.
+struct HtmlSpan {
+    items: Vec<HtmlItem>,
+}
+
+/// The cell/table attributes plain's sizing reads (`htmldata_t`).
+#[derive(Default, Clone)]
+struct HtmlData {
+    pad: Option<f64>,
+    border: Option<f64>,
+    space: Option<f64>,
+    width: f64,
+    height: f64,
+}
+
+struct HtmlCell {
+    data: HtmlData,
+    child: HtmlChild,
+    colspan: usize,
+    rowspan: usize,
+    box_ur: Pt,
+}
+
+enum HtmlChild {
+    Txt(Vec<HtmlSpan>),
+    Tbl(Box<HtmlTbl>),
+}
+
+struct HtmlTbl {
+    data: HtmlData,
+    rows: Vec<Vec<HtmlCell>>,
+    cellborder: Option<f64>,
+    column_count: usize,
+    row_count: usize,
+    widths: Vec<f64>,
+    heights: Vec<f64>,
+}
+
+/// The HTML-like label forms plain can size.
+enum HtmlLabel {
+    /// parse failure — upstream reverts to a simple text label
+    None,
+    Txt(Vec<HtmlSpan>),
+    Tbl(Box<HtmlTbl>),
+}
+
+/// A reduced HTML-like label parser: text, `<BR/>`, the font modifiers
+/// (`<B>`, `<I>`, `<U>`, `<S>`, `<SUB>`, `<SUP>`, `<O>`, `<FONT>`),
+/// `<TABLE>/<TR>/<TD>` with the sizing attributes, and numeric entities.
+/// The upstream lexer/parser (htmllex.c + htmlparse.y) accept more; anything
+/// unhandled falls back like an upstream parse failure.
+fn parse_html_label(text: &str) -> HtmlLabel {
+    let chars: Vec<char> = text.chars().collect();
+    let p = HtmlParser { chars: &chars };
+    let mut pos = 0usize;
+    while matches!(p.peek(pos), Some(c) if c.is_ascii_whitespace()) {
+        pos += 1;
+    }
+    if p.peek(pos) == Some('<') {
+        let mut probe = pos;
+        if let Some((tag, _, _)) = p.parse_tag(&mut probe)
+            && tag == "table"
+        {
+            let mut tagpos = pos;
+            let Some((_, _, attrs)) = p.parse_tag(&mut tagpos) else {
+                return HtmlLabel::None;
+            };
+            pos = tagpos;
+            let Some(tbl) = p.parse_table(&mut pos, attrs) else {
+                return HtmlLabel::None;
+            };
+            return HtmlLabel::Tbl(Box::new(tbl));
+        }
+    }
+    let mut fonts = vec![HtmlFont::default()];
+    match p.parse_spans(&mut pos, &mut fonts, false) {
+        Some(spans) => HtmlLabel::Txt(spans),
+        None => HtmlLabel::None,
+    }
+}
+
+struct HtmlParser<'a> {
+    chars: &'a [char],
+}
+
+impl<'a> HtmlParser<'a> {
+    fn peek(&self, pos: usize) -> Option<char> {
+        self.chars.get(pos).copied()
+    }
+
+    /// `<TAG ...>`: returns (name, self-closing, attributes).
+    #[allow(clippy::type_complexity)]
+    fn parse_tag(&self, pos: &mut usize) -> Option<(String, bool, Vec<(String, String)>)> {
+        let mut i = *pos;
+        if self.peek(i) != Some('<') || self.peek(i + 1) == Some('/') {
+            return None;
+        }
+        i += 1;
+        let mut name = String::new();
+        while let Some(c) = self.peek(i) {
+            if c.is_ascii_alphanumeric() {
+                name.push(c.to_ascii_lowercase());
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        if name.is_empty() {
+            return None;
+        }
+        let mut attrs = Vec::new();
+        loop {
+            while matches!(self.peek(i), Some(c) if c.is_ascii_whitespace()) {
+                i += 1;
+            }
+            match self.peek(i) {
+                Some('>') => {
+                    *pos = i + 1;
+                    return Some((name, false, attrs));
+                }
+                Some('/') if self.peek(i + 1) == Some('>') => {
+                    *pos = i + 2;
+                    return Some((name, true, attrs));
+                }
+                Some(_) => {
+                    let mut attr = String::new();
+                    while let Some(c) = self.peek(i) {
+                        if c.is_ascii_alphanumeric() || c == '-' {
+                            attr.push(c.to_ascii_lowercase());
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    let mut value = String::new();
+                    while matches!(self.peek(i), Some(c) if c.is_ascii_whitespace()) {
+                        i += 1;
+                    }
+                    if self.peek(i) == Some('=') {
+                        i += 1;
+                        while matches!(self.peek(i), Some(c) if c.is_ascii_whitespace()) {
+                            i += 1;
+                        }
+                        let quote = self.peek(i);
+                        if matches!(quote, Some('"') | Some('\'')) {
+                            i += 1;
+                            while let Some(c) = self.peek(i) {
+                                if Some(c) == quote {
+                                    i += 1;
+                                    break;
+                                }
+                                value.push(c);
+                                i += 1;
+                            }
+                        } else {
+                            while let Some(c) = self.peek(i) {
+                                if c.is_ascii_whitespace() || c == '>' {
+                                    break;
+                                }
+                                value.push(c);
+                                i += 1;
+                            }
+                        }
+                    }
+                    if attr.is_empty() {
+                        i += 1;
+                    } else {
+                        attrs.push((attr, value));
+                    }
+                }
+                None => return None,
+            }
+        }
+    }
+
+    /// `</TAG>` for exactly `tag`.
+    fn skip_close(&self, pos: &mut usize, tag: &str) -> bool {
+        let mut i = *pos;
+        if self.peek(i) != Some('<') || self.peek(i + 1) != Some('/') {
+            return false;
+        }
+        i += 2;
+        let mut name = String::new();
+        while let Some(c) = self.peek(i) {
+            if c.is_ascii_alphanumeric() {
+                name.push(c.to_ascii_lowercase());
+                i += 1;
+            } else {
+                break;
+            }
+        }
+        while matches!(self.peek(i), Some(c) if c.is_ascii_whitespace()) {
+            i += 1;
+        }
+        if name != tag || self.peek(i) != Some('>') {
+            return false;
+        }
+        *pos = i + 1;
+        true
+    }
+
+    /// Text until the next `<`, resolving numeric entities.
+    fn read_text(&self, pos: &mut usize, out: &mut String) {
+        while let Some(c) = self.peek(*pos) {
+            if c == '<' {
+                break;
+            }
+            if c == '&'
+                && let Some((v, used)) = html_entity(&self.chars[*pos + 1..])
+            {
+                push_code_point(out, v);
+                *pos += 1 + used;
+                continue;
+            }
+            out.push(c);
+            *pos += 1;
+        }
+    }
+
+    /// The flat item stream of a text block, split into lines by `<BR/>`.
+    /// `in_cell` stops at the enclosing `</TD>`/`</TABLE>`.
+    fn parse_spans(
+        &self,
+        pos: &mut usize,
+        fonts: &mut Vec<HtmlFont>,
+        in_cell: bool,
+    ) -> Option<Vec<HtmlSpan>> {
+        let mut spans: Vec<HtmlSpan> = Vec::new();
+        let mut current = HtmlSpan { items: Vec::new() };
+        let mut text = String::new();
+        fn flush(fonts: &[HtmlFont], text: &mut String, current: &mut HtmlSpan) {
+            if !text.is_empty() {
+                let st = fonts.last().cloned().unwrap_or_default();
+                let font = if st.flags != 0 || st.size != 0.0 || st.name.is_some() {
+                    Some(st)
+                } else {
+                    None
+                };
+                current.items.push(HtmlItem {
+                    text: std::mem::take(text),
+                    font,
+                });
+            }
+        }
+        loop {
+            let Some(c) = self.peek(*pos) else {
+                break;
+            };
+            if c == '<' {
+                if self.peek(*pos + 1) == Some('/') {
+                    let mut i = *pos + 2;
+                    let mut name = String::new();
+                    while let Some(ch) = self.peek(i) {
+                        if ch.is_ascii_alphanumeric() {
+                            name.push(ch.to_ascii_lowercase());
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if self.peek(i) != Some('>') {
+                        return None;
+                    }
+                    if name == "br" {
+                        flush(fonts, &mut text, &mut current);
+                        spans.push(std::mem::replace(
+                            &mut current,
+                            HtmlSpan { items: Vec::new() },
+                        ));
+                        *pos = i + 1;
+                        continue;
+                    }
+                    if is_font_tag(&name) && fonts.len() > 1 {
+                        flush(fonts, &mut text, &mut current);
+                        fonts.pop();
+                        *pos = i + 1;
+                        continue;
+                    }
+                    if (in_cell && (name == "td" || name == "tr" || name == "table"))
+                        || (!in_cell && name == "table")
+                    {
+                        break;
+                    }
+                    return None;
+                }
+                let mut tagpos = *pos;
+                let (tag, selfclosing, attrs) = self.parse_tag(&mut tagpos)?;
+                if tag == "br" {
+                    flush(fonts, &mut text, &mut current);
+                    spans.push(std::mem::replace(
+                        &mut current,
+                        HtmlSpan { items: Vec::new() },
+                    ));
+                    *pos = tagpos;
+                    continue;
+                }
+                if let Some(flag) = font_flag_of(&tag) {
+                    flush(fonts, &mut text, &mut current);
+                    let mut st = fonts.last().cloned().unwrap_or_default();
+                    st.flags |= flag;
+                    fonts.push(st);
+                    *pos = tagpos;
+                    if selfclosing {
+                        fonts.pop();
+                    }
+                    continue;
+                }
+                if tag == "font" {
+                    flush(fonts, &mut text, &mut current);
+                    let mut st = fonts.last().cloned().unwrap_or_default();
+                    for (k, v) in &attrs {
+                        match k.as_str() {
+                            "point-size" | "fontsize" => st.size = strtod_prefix(v).unwrap_or(0.0),
+                            "fontname" | "face" => st.name = Some(v.clone()),
+                            _ => {}
+                        }
+                    }
+                    fonts.push(st);
+                    *pos = tagpos;
+                    if selfclosing {
+                        fonts.pop();
+                    }
+                    continue;
+                }
+                return None;
+            }
+            self.read_text(pos, &mut text);
+        }
+        flush(fonts, &mut text, &mut current);
+        spans.push(current);
+        Some(spans)
+    }
+
+    /// `<TABLE ...>` bodies.
+    fn parse_table(&self, pos: &mut usize, attrs: Vec<(String, String)>) -> Option<HtmlTbl> {
+        let mut tbl = HtmlTbl {
+            data: html_data_from_attrs(&attrs),
+            rows: Vec::new(),
+            cellborder: attrs
+                .iter()
+                .find(|(k, _)| k == "cellborder")
+                .and_then(|(_, v)| strtod_prefix(v)),
+            column_count: 0,
+            row_count: 0,
+            widths: Vec::new(),
+            heights: Vec::new(),
+        };
+        loop {
+            while matches!(self.peek(*pos), Some(c) if c.is_ascii_whitespace()) {
+                *pos += 1;
+            }
+            match self.peek(*pos) {
+                Some('<') if self.peek(*pos + 1) == Some('/') => {
+                    let mut i = *pos + 2;
+                    let mut name = String::new();
+                    while let Some(ch) = self.peek(i) {
+                        if ch.is_ascii_alphanumeric() {
+                            name.push(ch.to_ascii_lowercase());
+                            i += 1;
+                        } else {
+                            break;
+                        }
+                    }
+                    if name == "table" && self.peek(i) == Some('>') {
+                        *pos = i + 1;
+                        return Some(tbl);
+                    }
+                    return None;
+                }
+                Some('<') => {
+                    let mut tagpos = *pos;
+                    let (tag, _, attrs) = self.parse_tag(&mut tagpos)?;
+                    if tag != "tr" {
+                        return None;
+                    }
+                    let _ = &attrs;
+                    *pos = tagpos;
+                    let row = self.parse_row(pos)?;
+                    tbl.rows.push(row);
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    fn parse_row(&self, pos: &mut usize) -> Option<Vec<HtmlCell>> {
+        let mut row = Vec::new();
+        loop {
+            while matches!(self.peek(*pos), Some(c) if c.is_ascii_whitespace()) {
+                *pos += 1;
+            }
+            if self.peek(*pos) == Some('<') && self.peek(*pos + 1) == Some('/') {
+                let mut i = *pos + 2;
+                let mut name = String::new();
+                while let Some(ch) = self.peek(i) {
+                    if ch.is_ascii_alphanumeric() {
+                        name.push(ch.to_ascii_lowercase());
+                        i += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if name == "tr" && self.peek(i) == Some('>') {
+                    *pos = i + 1;
+                    return Some(row);
+                }
+                return None;
+            }
+            let mut tagpos = *pos;
+            let (tag, selfclosing, attrs) = self.parse_tag(&mut tagpos)?;
+            if tag != "td" {
+                return None;
+            }
+            *pos = tagpos;
+            let cell = self.parse_cell(pos, attrs, selfclosing)?;
+            row.push(cell);
+        }
+    }
+
+    fn parse_cell(
+        &self,
+        pos: &mut usize,
+        attrs: Vec<(String, String)>,
+        selfclosing: bool,
+    ) -> Option<HtmlCell> {
+        let mut colspan = 1usize;
+        let mut rowspan = 1usize;
+        for (k, v) in &attrs {
+            match k.as_str() {
+                "colspan" => colspan = strtod_prefix(v).unwrap_or(1.0).max(1.0) as usize,
+                "rowspan" => rowspan = strtod_prefix(v).unwrap_or(1.0).max(1.0) as usize,
+                _ => {}
+            }
+        }
+        let child = if selfclosing {
+            HtmlChild::Txt(Vec::new())
+        } else {
+            self.parse_cell_content(pos)?
+        };
+        Some(HtmlCell {
+            data: html_data_from_attrs(&attrs),
+            child,
+            colspan,
+            rowspan,
+            box_ur: Pt::default(),
+        })
+    }
+
+    fn parse_cell_content(&self, pos: &mut usize) -> Option<HtmlChild> {
+        while matches!(self.peek(*pos), Some(c) if c.is_ascii_whitespace()) {
+            *pos += 1;
+        }
+        if self.peek(*pos) == Some('<') && self.peek(*pos + 1) != Some('/') {
+            let mut probe = *pos;
+            if let Some((tag, _, _)) = self.parse_tag(&mut probe)
+                && tag == "table"
+            {
+                let mut tagpos = *pos;
+                let (_, _, attrs) = self.parse_tag(&mut tagpos)?;
+                *pos = tagpos;
+                let tbl = self.parse_table(pos, attrs)?;
+                self.skip_close(pos, "td");
+                return Some(HtmlChild::Tbl(Box::new(tbl)));
+            }
+        }
+        let mut fonts = vec![HtmlFont::default()];
+        let spans = self.parse_spans(pos, &mut fonts, true)?;
+        self.skip_close(pos, "td");
+        Some(HtmlChild::Txt(spans))
+    }
+}
+
+fn font_flag_of(tag: &str) -> Option<u32> {
+    match tag {
+        "b" | "strong" => Some(HTML_BF),
+        "i" | "em" => Some(HTML_IF),
+        "u" => Some(HTML_UL_FLAG),
+        "s" | "strike" | "del" => Some(HTML_S_FLAG),
+        "o" => Some(HTML_OL_FLAG),
+        "sub" => Some(HTML_SUB_FLAG),
+        "sup" => Some(HTML_SUP_FLAG),
+        _ => None,
+    }
+}
+
+fn is_font_tag(name: &str) -> bool {
+    font_flag_of(name).is_some() || name == "font"
+}
+
+fn html_data_from_attrs(attrs: &[(String, String)]) -> HtmlData {
+    let mut data = HtmlData::default();
+    for (k, v) in attrs {
+        match k.as_str() {
+            "cellpadding" => data.pad = strtod_prefix(v),
+            "border" => data.border = strtod_prefix(v),
+            "cellspacing" => data.space = strtod_prefix(v),
+            // `widthfn`/`heightfn` (htmllex.c:330-344) store raw integers
+            "width" => data.width = strtod_prefix(v).unwrap_or(0.0),
+            "height" => data.height = strtod_prefix(v).unwrap_or(0.0),
+            _ => {}
+        }
+    }
+    data
+}
+
+/// `size_html_txt` (htmltable.c:936-1058), estimator path.
+fn size_html_txt(spans: &[HtmlSpan], env_size: f64, env_name: &str) -> (f64, f64) {
+    // the `simple` scan (htmltable.c:962-1017): one item per span, same font
+    // size/face, no flags
+    let mut simple = true;
+    let mut prev_fsize = -1.0;
+    let mut prev_fname: Option<&str> = None;
+    for span in spans {
+        if span.items.len() != 1 {
+            simple = false;
+            break;
+        }
+        let item = &span.items[0];
+        let (size, name) = match &item.font {
+            Some(f) => {
+                if f.flags != 0 {
+                    simple = false;
+                    break;
+                }
+                (
+                    if f.size > 0.0 { f.size } else { env_size },
+                    f.name.as_deref().unwrap_or(env_name),
+                )
+            }
+            None => (env_size, env_name),
+        };
+        if prev_fsize < 0.0 {
+            prev_fsize = size;
+        } else if size != prev_fsize {
+            simple = false;
+            break;
+        }
+        match prev_fname {
+            None => prev_fname = Some(name),
+            Some(p) if p != name => {
+                simple = false;
+                break;
+            }
+            _ => {}
+        }
+    }
+    let mut xsize = 0.0f64;
+    let mut ysize = 0.0f64;
+    let mut curbline = 0.0f64;
+    let mut mxysize_single = 0.0f64;
+    for (i, span) in spans.iter().enumerate() {
+        let mut width = 0.0f64;
+        let mut mxfsize = 0.0f64;
+        let mut mxysize = 0.0f64;
+        let mut maxoffset = 0.0f64;
+        let mut maxlayout = 0.0f64;
+        for item in &span.items {
+            let (fsize, fname, flags) = match &item.font {
+                Some(f) => (
+                    if f.size > 0.0 { f.size } else { env_size },
+                    f.name.as_deref().unwrap_or(env_name),
+                    f.flags,
+                ),
+                None => (env_size, env_name, 0),
+            };
+            let (size, yoffset_layout, yoffset_centerline) =
+                textspan_size(fname, &item.text, fsize, flags);
+            width += size.x;
+            mxfsize = mxfsize.max(fsize);
+            mxysize = mxysize.max(size.y);
+            maxoffset = maxoffset.max(yoffset_centerline);
+            maxlayout = maxlayout.max(yoffset_layout);
+        }
+        // htmltable.c:1027-1044
+        let lsize = if simple { mxysize } else { mxfsize };
+        let lfsize = if simple {
+            if i == 0 {
+                maxlayout + maxoffset
+            } else {
+                mxysize
+            }
+        } else if i == 0 {
+            mxfsize - maxoffset
+        } else {
+            mxfsize + ysize - curbline - maxoffset
+        };
+        curbline += lfsize;
+        xsize = xsize.max(width);
+        ysize += lsize;
+        mxysize_single = mxysize;
+    }
+    let height = if spans.len() == 1 {
+        mxysize_single
+    } else {
+        ysize
+    };
+    (xsize, height)
+}
+
+/// `size_html_cell` (htmltable.c:1092-1165).
+fn size_html_cell(
+    cell: &mut HtmlCell,
+    parent_pad: Option<f64>,
+    parent_border: Option<f64>,
+    parent_cellborder: Option<f64>,
+    env_size: f64,
+    env_name: &str,
+) {
+    let pad = cell.data.pad.or(parent_pad).unwrap_or(DEFAULT_CELLPADDING);
+    let border = cell
+        .data
+        .border
+        .or(parent_cellborder)
+        .or(parent_border)
+        .unwrap_or(DEFAULT_BORDER);
+    let child_sz = match &mut cell.child {
+        HtmlChild::Tbl(t) => {
+            size_html_tbl(t, env_size, env_name);
+            html_tbl_dimension(t)
+        }
+        HtmlChild::Txt(spans) => {
+            let (w, h) = size_html_txt(spans, env_size, env_name);
+            Pt::new(w, h)
+        }
+    };
+    let margin = 2.0 * (pad + border);
+    cell.box_ur = Pt::new(
+        (child_sz.x + margin).max(cell.data.width),
+        (child_sz.y + margin).max(cell.data.height),
+    );
+}
+
+/// `size_html_tbl` (htmltable.c:1620-1690): `processTbl`'s placement,
+/// `set_cell_widths`/`set_cell_heights`, then the size tail.
+fn size_html_tbl(tbl: &mut HtmlTbl, env_size: f64, env_name: &str) {
+    // size the cells (the parent's inherited values are read first)
+    let parent_pad = tbl.data.pad;
+    let parent_border = tbl.data.border;
+    let parent_cellborder = tbl.cellborder;
+    for row in tbl.rows.iter_mut() {
+        for cell in row.iter_mut() {
+            size_html_cell(
+                cell,
+                parent_pad,
+                parent_border,
+                parent_cellborder,
+                env_size,
+                env_name,
+            );
+        }
+    }
+    // processTbl: assign row/col with the point-set conflict scan
+    let mut occupied: Vec<Vec<bool>> = Vec::new();
+    let mut cells: Vec<(usize, usize, usize, usize, Pt)> = Vec::new();
+    let mut n_cols = 0usize;
+    let mut n_rows = 0usize;
+    for (r, row) in tbl.rows.iter().enumerate() {
+        let mut c = 0usize;
+        for cell in row {
+            let end = cell.colspan.saturating_sub(1);
+            loop {
+                let lastc = c + end;
+                let mut conflict = None;
+                for cc in (c..=lastc).rev() {
+                    if occupied
+                        .get(r)
+                        .and_then(|row| row.get(cc))
+                        .copied()
+                        .unwrap_or(false)
+                    {
+                        conflict = Some(cc);
+                        break;
+                    }
+                }
+                match conflict {
+                    Some(cc) => c = cc + 1,
+                    None => break,
+                }
+            }
+            for j in c..c + cell.colspan {
+                for i in r..r + cell.rowspan {
+                    while occupied.len() <= i {
+                        occupied.push(Vec::new());
+                    }
+                    let orow = &mut occupied[i];
+                    while orow.len() <= j {
+                        orow.push(false);
+                    }
+                    orow[j] = true;
+                }
+            }
+            cells.push((r, c, cell.colspan, cell.rowspan, cell.box_ur));
+            c += cell.colspan;
+            n_cols = n_cols.max(c);
+            n_rows = n_rows.max(r + cell.rowspan);
+        }
+    }
+    tbl.column_count = n_cols;
+    tbl.row_count = n_rows;
+    let space = tbl.data.space.unwrap_or(DEFAULT_CELLSPACING);
+    // set_cell_widths (htmltable.c:1280-1345)
+    tbl.widths = vec![0.0; n_cols.max(1)];
+    for (_, col, colspan, _, box_ur) in &cells {
+        if *colspan > 1 {
+            continue;
+        }
+        tbl.widths[*col] = tbl.widths[*col].max(box_ur.x);
+    }
+    for (_, col, colspan, _, box_ur) in &cells {
+        if *colspan == 1 {
+            continue;
+        }
+        let span_width: f64 = (0..*colspan).map(|j| tbl.widths[col + j]).sum();
+        let spacing = (*colspan - 1) as f64 * space;
+        if span_width + spacing < box_ur.x {
+            let widen_by = (box_ur.x - spacing - span_width) / *colspan as f64;
+            for j in 0..*colspan {
+                tbl.widths[col + j] += widen_by;
+            }
+        }
+    }
+    for (_, col, colspan, _, box_ur) in &cells {
+        // the widened cell box only feeds `pos_html_tbl`; the table size is
+        // the column widths, already settled above
+        let _ = (col, colspan, box_ur);
+        let _min_width: f64 = (0..*colspan).map(|j| tbl.widths[col + j]).sum();
+        let _spacing = (*colspan - 1) as f64 * space;
+    }
+    // set_cell_heights (htmltable.c:1352-1417)
+    tbl.heights = vec![0.0; n_rows.max(1)];
+    for (row, _, _, rowspan, box_ur) in &cells {
+        if *rowspan > 1 {
+            continue;
+        }
+        tbl.heights[*row] = tbl.heights[*row].max(box_ur.y);
+    }
+    for (row, _, _, rowspan, box_ur) in &cells {
+        if *rowspan == 1 {
+            continue;
+        }
+        let span_height: f64 = (0..*rowspan).map(|j| tbl.heights[row + j]).sum();
+        let spacing = (*rowspan - 1) as f64 * space;
+        if span_height + spacing < box_ur.y {
+            let heighten_by = (box_ur.y - spacing - span_height) / *rowspan as f64;
+            for j in 0..*rowspan {
+                tbl.heights[row + j] += heighten_by;
+            }
+        }
+    }
+    for (row, _, _, rowspan, box_ur) in &cells {
+        let _ = (row, rowspan, box_ur);
+        let _min_height: f64 = (0..*rowspan).map(|j| tbl.heights[row + j]).sum();
+        let _spacing = (*rowspan - 1) as f64 * space;
+    }
+}
+
+/// `size_html_tbl`'s final dimension (htmltable.c:1667-1688).
+fn html_tbl_dimension(tbl: &HtmlTbl) -> Pt {
+    let space = tbl.data.space.unwrap_or(DEFAULT_CELLSPACING);
+    let border = tbl.data.border.unwrap_or(DEFAULT_BORDER);
+    let mut wd = (tbl.column_count as f64 + 1.0) * space + 2.0 * border;
+    let mut ht = (tbl.row_count as f64 + 1.0) * space + 2.0 * border;
+    for i in 0..tbl.column_count {
+        wd += tbl.widths[i];
+    }
+    for i in 0..tbl.row_count {
+        ht += tbl.heights[i];
+    }
+    Pt::new(wd.max(tbl.data.width), ht.max(tbl.data.height))
+}
+
+// -------------------------------------------------------------- poly sizing
+
+/// Attribute view of a node: the `late_*` lookups `poly_init` makes.
+struct NodeAttrs<'a> {
+    g: &'a Graph,
+    id: NodeId,
+}
+
+impl<'a> NodeAttrs<'a> {
+    fn get(&self, name: &str) -> Option<&str> {
+        self.g.node_attr(self.id, name)
+    }
+}
+
+/// `quant` (shapes.c:3158-3166).
+fn quant(v: f64, q: f64) -> f64 {
+    let r = (v / q + 0.5).floor() * q;
+    if r < 0.0 { 0.0 } else { r }
+}
+
+/// `poly_init` (shapes.c:1933-2500): every calculation in points, ending
+/// with the final `ND_width`/`ND_height` and the vertex set the clipper
+/// reads.
+fn poly_init(n: &mut NodeGeom, attrs: &NodeAttrs) {
+    let d = n.shape.desc;
+    let is_plain = is_plain_shape(&n.shape.name);
+    let regular = d.regular || mapbool(attrs.get("regular").unwrap_or_default());
+    let mut peripheries = d.peripheries;
+    let mut sides = d.sides;
+    let mut orientation = d.orientation;
+    let mut skew = d.skew;
+    let mut distortion = d.distortion;
+
+    let (mut width, mut height) = if is_plain {
+        (0.0, 0.0)
+    } else if regular {
+        // userSize (shapes.c:1895): the larger of the width/height in points
+        let w = inch2ps(late_double(attrs.get("width"), 0.0, MIN_NODEWIDTH));
+        let h = inch2ps(late_double(attrs.get("height"), 0.0, MIN_NODEHEIGHT));
+        let sz = w.max(h);
+        if sz > 0.0 {
+            (sz, sz)
+        } else {
+            let w = inch2ps(n.width);
+            let h = inch2ps(n.height);
+            let m = w.min(h);
+            (m, m)
+        }
+    } else {
+        (inch2ps(n.width), inch2ps(n.height))
+    };
+
+    peripheries = late_int(attrs.get("peripheries"), peripheries as i64, 0) as usize;
+    orientation += late_double(attrs.get("orientation"), 0.0, -360.0);
+    if sides == 0 {
+        skew = late_double(attrs.get("skew"), 0.0, -100.0);
+        sides = late_int(attrs.get("sides"), 4, 0) as usize;
+        distortion = late_double(attrs.get("distortion"), 0.0, -100.0);
+    }
+
+    // the label dimension plus the minimal whitespace (shapes.c:1985-2006)
+    let mut dimen = n.label.dimen;
+    if (dimen.x > 0.0 || dimen.y > 0.0) && !is_plain {
+        let margin = attrs.get("margin").unwrap_or_default();
+        if margin.is_empty() {
+            dimen.x += 4.0 * GAP;
+            dimen.y += 2.0 * GAP;
+        } else {
+            // shapes.c:1990-2001: `sscanf(p, "%lf,%lf", …)` gates on i > 0
+            let mut it = margin.split(',');
+            let mx = strtod_prefix(it.next().unwrap_or("")).unwrap_or(0.0);
+            let my = it.next().and_then(strtod_prefix);
+            let mx = mx.max(0.0);
+            let my = my.unwrap_or(mx).max(0.0);
+            dimen.x += 2.0 * inch2ps(mx);
+            dimen.y += 2.0 * inch2ps(my);
+        }
+    }
+    let spacex = dimen.x - n.label.dimen.x;
+
+    // quantum (shapes.c:2009-2015)
+    let quantum = late_double(attrs.get("quantum"), 0.0, 0.0);
+    if quantum > 0.0 {
+        let q = inch2ps(quantum);
+        dimen.x = quant(dimen.x, q);
+        dimen.y = quant(dimen.y, q);
+    }
+
+    // imagesize: the `image`/`shapefile` sizing reads files; C treats a
+    // missing file as 0x0 and no accepted input uses it
+    let imagesize = Pt::default();
+
+    // the node bb starts at the label size (shapes.c:2046-2048)
+    let mut bb = Pt::new(dimen.x.max(imagesize.x), dimen.y.max(imagesize.y));
+
+    if sides <= 2 && (distortion != 0.0 || skew != 0.0) {
+        sides = 120;
+    }
+
+    // labelloc → valign (shapes.c:2051-2057)
+    let labelloc = attrs.get("labelloc").unwrap_or_default();
+    match labelloc.as_bytes().first() {
+        Some(&b't') | Some(&b'b') => n.label.valign = labelloc.as_bytes()[0] as char,
+        _ => n.label.valign = 'c',
+    }
+
+    let is_box = sides == 4 && (orientation % 90.0).abs() < 0.5 && distortion == 0.0 && skew == 0.0;
+    if is_box {
+        // for regular boxes the fit is exact (shapes.c:2061-2063)
+    } else {
+        // the smallest ellipse containing bb, padded for the shape
+        let temp = bb.y * SQRT2;
+        if height > temp && n.label.valign == 'c' {
+            bb.x *= (1.0 / (1.0 - (bb.y / height) * (bb.y / height))).sqrt();
+        } else {
+            bb.x *= SQRT2;
+            bb.y = temp;
+        }
+        if sides > 2 {
+            let temp = (PI / sides as f64).cos();
+            bb.x /= temp;
+            bb.y /= temp;
+        }
+    }
+
+    // increase node size to width/height if needed (shapes.c:2095-2114)
+    let fixed_raw = attrs.get("fixedsize").unwrap_or("false").to_string();
+    let fixedshape = fixed_raw == "shape";
+    let fixed = mapbool(&fixed_raw);
+    if fixedshape || fixed {
+        bb = Pt::new(width, height);
+    } else {
+        width = width.max(bb.x);
+        height = height.max(bb.y);
+        bb.x = width;
+        bb.y = height;
+    }
+    if regular {
+        width = bb.x.max(bb.y);
+        height = width;
+        bb.x = width;
+        bb.y = height;
+    }
+
+    // the label's justification space (shapes.c:2117-2140)
+    if !mapbool(attrs.get("nojustify").unwrap_or("false")) {
+        if is_box {
+            n.label.space.x = dimen.x.max(bb.x) - spacex;
+        } else if dimen.y < bb.y {
+            let temp = bb.x * (1.0 - (dimen.y * dimen.y) / (bb.y * bb.y)).sqrt();
+            n.label.space.x = dimen.x.max(temp) - spacex;
+        } else {
+            n.label.space.x = dimen.x - spacex;
+        }
+    } else {
+        n.label.space.x = dimen.x - spacex;
+    }
+
+    let penwidth = late_double(
+        attrs.get("penwidth"),
+        DEFAULT_NODEPENWIDTH,
+        MIN_NODEPENWIDTH,
+    );
+    n.penwidth = penwidth;
+    let mut outp = peripheries;
+    if peripheries < 1 {
+        outp = 1;
+    }
+    if peripheries >= 1 && penwidth > 0.0 {
+        outp += 1;
+    }
+
+    if sides < 3 {
+        // ellipses (shapes.c:2157-2201)
+        sides = 2;
+        let p = Pt::new(bb.x / 2.0, bb.y / 2.0);
+        let mut vertices = Vec::with_capacity(outp * sides);
+        vertices.push(Pt::new(-p.x, -p.y));
+        vertices.push(p);
+        if peripheries > 1 {
+            let mut pp = p;
+            for _ in 1..peripheries {
+                pp.x += GAP;
+                pp.y += GAP;
+                vertices.push(Pt::new(-pp.x, -pp.y));
+                vertices.push(pp);
+            }
+            bb.x = 2.0 * pp.x;
+            bb.y = 2.0 * pp.y;
+        }
+        let mut outline_bb = bb;
+        if outp > peripheries {
+            // an outline half the penwidth outside the outermost periphery;
+            // C keeps the loop's final P (the last periphery corner)
+            let mut pp = if peripheries > 1 {
+                let last = vertices[vertices.len() - 1];
+                Pt::new(last.x.abs(), last.y.abs())
+            } else {
+                p
+            };
+            pp.x += penwidth / 2.0;
+            pp.y += penwidth / 2.0;
+            vertices.push(Pt::new(-pp.x, -pp.y));
+            vertices.push(pp);
+            outline_bb = Pt::new(2.0 * pp.x, 2.0 * pp.y);
+        }
+        n.width = ps2inch(bb.x);
+        n.height = ps2inch(bb.y);
+        n.outline_width = ps2inch(outline_bb.x);
+        n.outline_height = ps2inch(outline_bb.y);
+        n.info = Some(ShapeInfo::Poly(PolyInfo {
+            peripheries,
+            sides,
+            fixedshape,
+            vertices,
+        }));
+        return;
+    }
+
+    // polygons (shapes.c:2204-2416)
+    let mut vertices: Vec<Pt> = vec![Pt::default(); outp * sides];
+    let mut xmax = 0.0f64;
+    let mut ymax = 0.0f64;
+    {
+        let sectorangle = 2.0 * PI / sides as f64;
+        let sidelength = (sectorangle / 2.0).sin();
+        let skewsum = distortion.abs() + skew.abs();
+        let skewdist = (skewsum * skewsum + 1.0).sqrt();
+        let gdistortion = distortion * SQRT2 / (sectorangle / 2.0).cos();
+        let gskew = skew / 2.0;
+        let mut angle = (sectorangle - PI) / 2.0;
+        let sinx = angle.sin();
+        let cosx = angle.cos();
+        let mut r = Pt::new(0.5 * cosx, 0.5 * sinx);
+        angle += (PI - sectorangle) / 2.0;
+        for i in 0..sides {
+            angle += sectorangle;
+            let sinx = angle.sin();
+            let cosx = angle.cos();
+            r.x += sidelength * cosx;
+            r.y += sidelength * sinx;
+            let mut p = Pt::new(r.x * (skewdist + r.y * gdistortion) + r.y * gskew, r.y);
+            let alpha = orientation.to_radians() + p.y.atan2(p.x);
+            let sinx = alpha.sin();
+            let cosx = alpha.cos();
+            let h = (p.x * p.x + p.y * p.y).sqrt();
+            p.x = h;
+            p.y = h;
+            p.x *= cosx;
+            p.y *= sinx;
+            p.x *= bb.x;
+            p.y *= bb.y;
+            xmax = xmax.max(p.x.abs());
+            ymax = ymax.max(p.y.abs());
+            vertices[i] = p;
+            if is_box {
+                // enforce exact symmetry of a box (shapes.c:2284-2290)
+                vertices[1] = Pt::new(-p.x, p.y);
+                vertices[2] = Pt::new(-p.x, -p.y);
+                vertices[3] = Pt::new(p.x, -p.y);
+                break;
+            }
+        }
+    }
+    xmax *= 2.0;
+    ymax *= 2.0;
+    bb = Pt::new(width.max(xmax), height.max(ymax));
+    let mut outline_bb = bb;
+    let scalex = bb.x / xmax;
+    let scaley = bb.y / ymax;
+    for v in vertices.iter_mut().take(sides) {
+        v.x *= scalex;
+        v.y *= scaley;
+    }
+    if outp > 1 {
+        // the periphery and outline expansion (shapes.c:2419-2470)
+        let r0 = vertices[0];
+        let mut q = r0;
+        for j in 1..sides {
+            q = vertices[(sides - j) % sides];
+            if q != r0 {
+                break;
+            }
+        }
+        let mut beta = (r0.y - q.y).atan2(r0.x - q.x);
+        let mut q_prev = q;
+        let mut cosx = 0.0;
+        let mut sinx = 0.0;
+        for i in 0..sides {
+            let mut q = vertices[i];
+            if q != q_prev {
+                let mut rr = q;
+                for j in 1..sides {
+                    rr = vertices[(i + j) % sides];
+                    if rr != q {
+                        break;
+                    }
+                }
+                let alpha = beta;
+                beta = (rr.y - q.y).atan2(rr.x - q.x);
+                let gamma = (alpha + PI - beta) / 2.0;
+                let temp = GAP / gamma.sin();
+                sinx = (alpha - gamma).sin() * temp;
+                cosx = (alpha - gamma).cos() * temp;
+            }
+            q_prev = q;
+            for j in 1..peripheries {
+                q.x += cosx;
+                q.y += sinx;
+                vertices[i + j * sides] = q;
+            }
+            if outp > peripheries {
+                q.x += cosx * penwidth / 2.0 / GAP;
+                q.y += sinx * penwidth / 2.0 / GAP;
+                vertices[i + peripheries * sides] = q;
+            }
+        }
+        for i in 0..sides {
+            let p = vertices[i + (peripheries - 1) * sides];
+            bb.x = bb.x.max(2.0 * p.x.abs());
+            bb.y = bb.y.max(2.0 * p.y.abs());
+            let q = vertices[i + (outp - 1) * sides];
+            outline_bb.x = outline_bb.x.max(2.0 * q.x.abs());
+            outline_bb.y = outline_bb.y.max(2.0 * q.y.abs());
+        }
+    }
+    n.width = ps2inch(bb.x);
+    n.height = ps2inch(bb.y);
+    n.outline_width = ps2inch(outline_bb.x);
+    n.outline_height = ps2inch(outline_bb.y);
+    n.info = Some(ShapeInfo::Poly(PolyInfo {
+        peripheries,
+        sides,
+        fixedshape,
+        vertices,
+    }));
+}
+
+/// `point_init` (shapes.c:3102-3185).
+fn point_init(n: &mut NodeGeom, attrs: &NodeAttrs) {
+    let peripheries0 = n.shape.desc.peripheries;
+    let w = late_double(attrs.get("width"), f64::MAX, MIN_NODEWIDTH);
+    let h = late_double(attrs.get("height"), f64::MAX, MIN_NODEHEIGHT);
+    if w == f64::MAX && h == f64::MAX {
+        n.width = DEF_POINT;
+        n.height = DEF_POINT;
+    } else {
+        let mut w = w.min(h);
+        if w > 0.0 {
+            w = w.max(MIN_POINT);
+        }
+        n.width = w;
+        n.height = w;
+    }
+    let mut sz = inch2ps(n.width);
+    let peripheries = late_int(attrs.get("peripheries"), peripheries0 as i64, 0) as usize;
+    let mut outp = if peripheries < 1 { 1 } else { peripheries };
+    let penwidth = late_double(
+        attrs.get("penwidth"),
+        DEFAULT_NODEPENWIDTH,
+        MIN_NODEPENWIDTH,
+    );
+    if peripheries >= 1 && penwidth > 0.0 {
+        outp += 1;
+    }
+    let sides = 2usize;
+    let mut vertices = Vec::with_capacity(outp * sides);
+    let p = sz / 2.0;
+    vertices.push(Pt::new(-p, -p));
+    vertices.push(Pt::new(p, p));
+    let mut pp = Pt::new(p, p);
+    if peripheries > 1 {
+        for _ in 1..peripheries {
+            pp.x += GAP;
+            pp.y += GAP;
+            vertices.push(Pt::new(-pp.x, -pp.y));
+            vertices.push(pp);
+        }
+        sz = 2.0 * pp.x;
+    }
+    if peripheries >= 1 && penwidth > 0.0 && outp > peripheries {
+        pp.x += penwidth / 2.0;
+        pp.y += penwidth / 2.0;
+        vertices.push(Pt::new(-pp.x, -pp.y));
+        vertices.push(pp);
+    }
+    let sz_outline = 2.0 * pp.x;
+    n.width = ps2inch(sz);
+    n.height = ps2inch(sz);
+    n.outline_width = ps2inch(sz_outline);
+    n.outline_height = ps2inch(sz_outline);
+    n.penwidth = penwidth;
+    n.info = Some(ShapeInfo::Point(PolyInfo {
+        peripheries,
+        sides: 2,
+        fixedshape: false,
+        vertices,
+    }));
+}
+
+// ------------------------------------------------------------- record parse
+
+const HASTEXT: u32 = 1;
+const HASPORT: u32 = 2;
+const HASTABLE: u32 = 4;
+const INTEXT: u32 = 8;
+const INPORT: u32 = 16;
+
+fn is_ctrl(c: char) -> bool {
+    matches!(c, '{' | '}' | '|' | '<' | '>')
+}
+
+/// `parse_reclbl` (shapes.c:3358-3501), byte for byte over the label text.
+struct RecordParser {
+    chars: Vec<char>,
+    pos: usize,
+}
+
+/// The per-field context `parse_reclbl` builds (`text`/`port` buffers with
+/// their hardspace marks).
+struct FieldBuf {
+    text: Vec<char>,
+    port: Vec<char>,
+    hstsp: usize,
+    hspsp: usize,
+}
+
+impl FieldBuf {
+    fn new() -> FieldBuf {
+        FieldBuf {
+            text: Vec::new(),
+            port: Vec::new(),
+            hstsp: 0,
+            hspsp: 0,
+        }
+    }
+}
+
+impl RecordParser {
+    fn cur(&self) -> Option<char> {
+        self.chars.get(self.pos).copied()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn parse_reclbl(
+        &mut self,
+        lr: bool,
+        flag: bool,
+        graph: &str,
+        name: &str,
+        fontname: &str,
+        fontsize: f64,
+        fontcolor: &str,
+    ) -> Option<Field> {
+        let mut rv = Field {
+            n_flds: 0,
+            fld: Vec::new(),
+            lp: None,
+            id: None,
+            lr,
+            size: Pt::default(),
+            b_ll: Pt::default(),
+            b_ur: Pt::default(),
+            sides: 0,
+        };
+        // the `maxf` scan (shapes.c:3369-3384)
+        let mut cnt = 0i32;
+        let mut maxf = 1usize;
+        let mut i = self.pos;
+        while let Some(&c) = self.chars.get(i) {
+            if c == '\\' {
+                i += 1;
+                if let Some(&nx) = self.chars.get(i)
+                    && (nx == '{' || nx == '}' || nx == '|' || nx == '\\')
+                {
+                    i += 1;
+                    continue;
+                }
+            }
+            match c {
+                '{' => cnt += 1,
+                '}' => cnt -= 1,
+                '|' if cnt == 0 => maxf += 1,
+                _ => {}
+            }
+            if cnt < 0 {
+                break;
+            }
+            i += 1;
+        }
+        rv.fld = Vec::with_capacity(maxf);
+        let mut mode = 0u32;
+        let mut fi = 0usize;
+        let mut buf = FieldBuf::new();
+        let mut tmpport: Option<String> = None;
+        let mut ishardspace = false;
+        let mut wflag = true;
+        while wflag {
+            match self.cur() {
+                None => {
+                    // the `'\000'` arm
+                    if !flag || (mode & INPORT) != 0 {
+                        return None;
+                    }
+                    if (mode & HASTABLE) == 0 {
+                        rv.fld.push(Field {
+                            n_flds: 0,
+                            fld: Vec::new(),
+                            lp: None,
+                            id: None,
+                            lr: true,
+                            size: Pt::default(),
+                            b_ll: Pt::default(),
+                            b_ur: Pt::default(),
+                            sides: 0,
+                        });
+                        let idx = fi;
+                        fi += 1;
+                        if let Some(p) = tmpport.take() {
+                            rv.fld[idx].id = Some(p);
+                        }
+                        if (mode & (HASTEXT | HASTABLE)) == 0 {
+                            mode |= HASTEXT;
+                            buf.text.push(' ');
+                        }
+                        if (mode & HASTEXT) != 0 {
+                            let lp = close_field_text(
+                                &mut buf, graph, name, fontname, fontsize, fontcolor,
+                            );
+                            rv.fld[idx].lp = Some(lp);
+                        }
+                    }
+                    wflag = false;
+                }
+                Some(c) if (c as u32) < ' ' as u32 => {
+                    // "Ignore non-0 control characters" (shapes.c:3396)
+                    self.pos += 1;
+                }
+                Some('<') => {
+                    if (mode & (HASTABLE | HASPORT)) != 0 {
+                        return None;
+                    }
+                    mode |= HASPORT | INPORT;
+                    self.pos += 1;
+                    buf.port.clear();
+                    buf.hspsp = 0;
+                }
+                Some('>') => {
+                    if (mode & INPORT) == 0 {
+                        return None;
+                    }
+                    let len = buf.port.len();
+                    if len > 1 && buf.port[len - 1] == ' ' && len - 1 != buf.hspsp {
+                        buf.port.pop();
+                    }
+                    tmpport = Some(buf.port.iter().collect());
+                    mode &= !INPORT;
+                    self.pos += 1;
+                }
+                Some('{') => {
+                    self.pos += 1;
+                    if mode != 0 || self.cur().is_none() {
+                        return None;
+                    }
+                    mode = HASTABLE;
+                    let sub =
+                        self.parse_reclbl(!lr, false, graph, name, fontname, fontsize, fontcolor)?;
+                    rv.fld.push(sub);
+                    fi += 1;
+                }
+                Some('}') | Some('|') => {
+                    if (mode & INPORT) != 0 {
+                        return None;
+                    }
+                    if (mode & HASTABLE) == 0 {
+                        rv.fld.push(Field {
+                            n_flds: 0,
+                            fld: Vec::new(),
+                            lp: None,
+                            id: None,
+                            lr: true,
+                            size: Pt::default(),
+                            b_ll: Pt::default(),
+                            b_ur: Pt::default(),
+                            sides: 0,
+                        });
+                        let idx = fi;
+                        fi += 1;
+                        if let Some(p) = tmpport.take() {
+                            rv.fld[idx].id = Some(p);
+                        }
+                        if (mode & (HASTEXT | HASTABLE)) == 0 {
+                            mode |= HASTEXT;
+                            buf.text.push(' ');
+                        }
+                        if (mode & HASTEXT) != 0 {
+                            let lp = close_field_text(
+                                &mut buf, graph, name, fontname, fontsize, fontcolor,
+                            );
+                            rv.fld[idx].lp = Some(lp);
+                        }
+                    }
+                    if self.cur() == Some('}') {
+                        self.pos += 1;
+                        rv.n_flds = fi;
+                        return Some(rv);
+                    }
+                    mode = 0;
+                    self.pos += 1;
+                }
+                Some('\\') => {
+                    if let Some(next) = self.chars.get(self.pos + 1).copied() {
+                        if is_ctrl(next) {
+                            // nothing
+                        } else if next == ' ' {
+                            ishardspace = true;
+                        } else {
+                            buf.text.push('\\');
+                            mode |= INTEXT | HASTEXT;
+                        }
+                        self.pos += 1;
+                    }
+                    // fall through to dotext with the current char
+                    if self.dotext(&mut buf, &mut mode, ishardspace) {
+                        return None;
+                    }
+                }
+                Some(_) => {
+                    if self.dotext(&mut buf, &mut mode, ishardspace) {
+                        return None;
+                    }
+                }
+            }
+        }
+        rv.n_flds = fi;
+        Some(rv)
+    }
+
+    /// The `default: dotext:` block; `true` is a parse error.
+    fn dotext(&mut self, buf: &mut FieldBuf, mode: &mut u32, ishardspace: bool) -> bool {
+        let Some(c) = self.cur() else {
+            return false;
+        };
+        if (*mode & HASTABLE) != 0 && c != ' ' {
+            return true;
+        }
+        if (*mode & (INTEXT | INPORT)) == 0 && c != ' ' {
+            *mode |= INTEXT | HASTEXT;
+        }
+        if (*mode & INTEXT) != 0 {
+            let prev_space = buf.text.last() == Some(&' ');
+            if !(c == ' ' && !ishardspace && prev_space) {
+                buf.text.push(c);
+                if ishardspace {
+                    buf.hstsp = buf.text.len() - 1;
+                }
+            }
+        } else if (*mode & INPORT) != 0 {
+            let prev_space = buf.port.last() == Some(&' ');
+            if !(c == ' ' && !ishardspace && prev_space) {
+                buf.port.push(c);
+                if ishardspace {
+                    buf.hspsp = buf.port.len() - 1;
+                }
+            }
+        }
+        self.pos += 1;
+        // `while ((*reclblp & 0xc0) == 0x80) *tsp++ = *reclblp++;`
+        while let Some(b) = self.cur() {
+            if (b as u32 & 0xC0) == 0x80 && b as u32 >= 0x80 {
+                buf.text.push(b);
+                self.pos += 1;
+            } else {
+                break;
+            }
+        }
+        false
+    }
+}
+
+/// The `if (mode & HASTEXT)` tail of the field-closing arm: trim one
+/// trailing space and make the field's label.
+#[allow(clippy::too_many_arguments)]
+fn close_field_text(
+    buf: &mut FieldBuf,
+    graph: &str,
+    name: &str,
+    fontname: &str,
+    fontsize: f64,
+    fontcolor: &str,
+) -> Label {
+    let len = buf.text.len();
+    if len > 1 && buf.text[len - 1] == ' ' && len - 1 != buf.hstsp {
+        buf.text.pop();
+    }
+    let t: String = buf.text.iter().collect();
+    buf.text.clear();
+    buf.hstsp = 0;
+    make_label(
+        &t,
+        false,
+        false,
+        fontsize,
+        fontname,
+        fontcolor,
+        &ObjRef::Node {
+            graph: graph.to_string(),
+            name: name.to_string(),
+        },
+    )
+}
+
+/// `record_init` (shapes.c:3663-3715).
+fn record_init(n: &mut NodeGeom, attrs: &NodeAttrs, rankdir: u8) -> io::Result<()> {
+    // `flip = !GD_realflip(agraphof(n))` (types.h:380): true unless the
+    // rankdir is LR/RL
+    let flip = rankdir & 1 == 0;
+    let parse = |text: &str| {
+        let mut parser = RecordParser {
+            chars: text.chars().collect(),
+            pos: 0,
+        };
+        parser.parse_reclbl(
+            flip,
+            true,
+            "",
+            &n.name,
+            &n.label.fontname,
+            n.label.fontsize,
+            &n.label.fontcolor,
+        )
+    };
+    let info = match parse(&n.label.text) {
+        Some(info) => info,
+        None => {
+            // shapes.c:3688-3693: an unparseable label re-parses as `\N`
+            match parse("\\N") {
+                Some(info) => info,
+                None => {
+                    return Err(io::Error::other(format!(
+                        "bad label format {}",
+                        n.label.text
+                    )));
+                }
+            }
+        }
+    };
+    finish_record(n, info, attrs);
+    Ok(())
+}
+
+/// `record_init`'s tail: size, resize, position, and the final node size.
+fn finish_record(n: &mut NodeGeom, mut info: Field, attrs: &NodeAttrs) {
+    size_reclbl(&mut info, attrs);
+    let mut sz = Pt::new(inch2ps(n.width), inch2ps(n.height));
+    let fixed = mapbool(attrs.get("fixedsize").unwrap_or("false"));
+    if !fixed {
+        sz.x = sz.x.max(info.size.x);
+        sz.y = sz.y.max(info.size.y);
+    }
+    let nojustify = mapbool(attrs.get("nojustify").unwrap_or("false"));
+    resize_reclbl(&mut info, sz, nojustify);
+    pos_reclbl(&mut info, Pt::new(-sz.x / 2.0, sz.y / 2.0), 0b1111);
+    n.width = ps2inch(info.size.x);
+    // shapes.c:3711: "+1 to fix rounding diff between layout and rendering"
+    n.height = ps2inch(info.size.y + 1.0);
+    n.outline_width = n.width;
+    n.outline_height = n.height;
+    n.info = Some(ShapeInfo::Record(Box::new(info)));
+}
+
+/// `size_reclbl` (shapes.c:3502-3545).
+fn size_reclbl(f: &mut Field, attrs: &NodeAttrs) -> Pt {
+    let d = if let Some(lp) = f.lp.as_mut() {
+        let mut dimen = lp.dimen;
+        if dimen.x > 0.0 || dimen.y > 0.0 {
+            let margin = attrs.get("margin").unwrap_or_default();
+            if margin.is_empty() {
+                dimen.x += 4.0 * GAP;
+                dimen.y += 2.0 * GAP;
+            } else {
+                let mut it = margin.split(',');
+                let mx = strtod_prefix(it.next().unwrap_or("")).unwrap_or(0.0);
+                let my = it.next().and_then(strtod_prefix);
+                dimen.x += 2.0 * inch2ps(mx);
+                dimen.y += 2.0 * inch2ps(my.unwrap_or(mx));
+            }
+        }
+        dimen
+    } else {
+        let mut d = Pt::default();
+        for i in 0..f.fld.len() {
+            let d0 = size_reclbl(&mut f.fld[i], attrs);
+            if f.lr {
+                d.x += d0.x;
+                d.y = d.y.max(d0.y);
+            } else {
+                d.y += d0.y;
+                d.x = d.x.max(d0.x);
+            }
+        }
+        d
+    };
+    f.size = d;
+    d
+}
+
+/// `resize_reclbl` (shapes.c:3547-3590).
+fn resize_reclbl(f: &mut Field, sz: Pt, nojustify: bool) {
+    let d = sz.sub(f.size);
+    f.size = sz;
+    if let Some(lp) = f.lp.as_mut().filter(|_| !nojustify) {
+        // C: `f->lp->space.x += d.x` — the field carries a label here
+        lp.space.x += d.x;
+        lp.space.y += d.y;
+    }
+    if !f.fld.is_empty() {
+        let inc = if f.lr {
+            d.x / f.n_flds as f64
+        } else {
+            d.y / f.n_flds as f64
+        };
+        for i in 0..f.n_flds {
+            // `amt = (int)((i + 1) * inc) - (int)(i * inc)`
+            let amt = (((i + 1) as f64 * inc) as i32 - ((i as f64) * inc) as i32) as f64;
+            let newsz = if f.lr {
+                Pt::new(f.fld[i].size.x + amt, sz.y)
+            } else {
+                Pt::new(sz.x, f.fld[i].size.y + amt)
+            };
+            resize_reclbl(&mut f.fld[i], newsz, nojustify);
+        }
+    }
+}
+
+/// `pos_reclbl` (shapes.c:3600-3628).
+fn pos_reclbl(f: &mut Field, ul: Pt, sides: u8) {
+    f.sides = sides;
+    f.b_ll = Pt::new(ul.x, ul.y - f.size.y);
+    f.b_ur = Pt::new(ul.x + f.size.x, ul.y);
+    let last = f.n_flds as i64 - 1;
+    let mut ul = ul;
+    for i in 0..f.n_flds {
+        let mask;
+        if sides != 0 {
+            if f.lr {
+                if i as i64 == 0 {
+                    mask = if i as i64 == last {
+                        TOP | BOTTOM | LEFT | RIGHT
+                    } else {
+                        TOP | BOTTOM | LEFT
+                    };
+                } else if i as i64 == last {
+                    mask = TOP | BOTTOM | RIGHT;
+                } else {
+                    mask = TOP | BOTTOM;
+                }
+            } else if i as i64 == 0 {
+                mask = if i as i64 == last {
+                    TOP | BOTTOM | LEFT | RIGHT
+                } else {
+                    TOP | RIGHT | LEFT
+                };
+            } else if i as i64 == last {
+                mask = LEFT | BOTTOM | RIGHT;
+            } else {
+                mask = LEFT | RIGHT;
+            }
+        } else {
+            mask = 0;
+        }
+        // split the borrow: children are positioned one at a time
+        let child = &mut f.fld[i];
+        pos_reclbl(child, ul, sides & mask);
+        if f.lr {
+            ul.x += f.fld[i].size.x;
+        } else {
+            ul.y -= f.fld[i].size.y;
+        }
+    }
+}
+
+// -------------------------------------------------------- shape containment
+
+/// `same_side` (shapes.c:373-388): both p0 and p1 on the same side of L0-L1.
+fn same_side(p0: Pt, p1: Pt, l0: Pt, l1: Pt) -> bool {
+    let a = -(l1.y - l0.y);
+    let b = l1.x - l0.x;
+    let c = a * l0.x + b * l0.y;
+    let s0 = a * p0.x + b * p0.y - c >= 0.0;
+    let s1 = a * p1.x + b * p1.y - c >= 0.0;
+    s0 == s1
+}
+
+/// The cached state of `inside_t` (shapes.c:2432-2452).
+#[derive(Default)]
+struct InsideCtx {
+    lastn: Option<NodeId>,
+    last: usize,
+    scalex: f64,
+    scaley: f64,
+    box_urx: f64,
+    box_ury: f64,
+    outp: usize,
+}
+
+/// `poly_inside` (shapes.c:2455-2545) for rankdir TB (no rotation).
+fn poly_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
+    let Some(ShapeInfo::Poly(poly)) = n.info.as_ref() else {
+        return false;
+    };
+    let sides = poly.sides;
+    let vertices = &poly.vertices;
+    let peripheries = poly.peripheries;
+    if ctx.lastn != Some(n.id) {
+        let xsize = n.lw + n.rw;
+        let ysize = n.ht;
+        let n_width = inch2ps(n.width);
+        let n_height = inch2ps(n.height);
+        let n_outline_width = inch2ps(n.outline_width);
+        let n_outline_height = inch2ps(n.outline_height);
+        ctx.scalex = n_width;
+        if xsize != 0.0 {
+            ctx.scalex /= xsize;
+        }
+        ctx.scaley = n_height;
+        if ysize != 0.0 {
+            ctx.scaley /= ysize;
+        }
+        ctx.box_urx = n_outline_width / 2.0;
+        ctx.box_ury = n_outline_height / 2.0;
+        let penwidth = n.penwidth;
+        if peripheries >= 1 && penwidth > 0.0 {
+            ctx.outp = peripheries * sides;
+        } else if peripheries < 1 {
+            ctx.outp = 0;
+        } else {
+            ctx.outp = (peripheries - 1) * sides;
+        }
+        ctx.last = 0;
+        ctx.lastn = Some(n.id);
+    }
+    let p = Pt::new(p.x * ctx.scalex, p.y * ctx.scaley);
+    if p.x.abs() > ctx.box_urx || p.y.abs() > ctx.box_ury {
+        return false;
+    }
+    if sides <= 2 {
+        return (p.x / ctx.box_urx).hypot(p.y / ctx.box_ury) < 1.0;
+    }
+    let o = ctx.outp;
+    let origin = Pt::new(0.0, 0.0);
+    // the fast segment test, then the full scan (shapes.c:2508-2543)
+    let mut i = ctx.last % sides;
+    let mut i1 = (i + 1) % sides;
+    let q = vertices[i + o];
+    let r = vertices[i1 + o];
+    if !same_side(p, origin, q, r) {
+        return false;
+    }
+    let s = same_side(p, q, r, origin);
+    if s && same_side(p, r, origin, q) {
+        return true;
+    }
+    let side = s;
+    for _ in 1..sides {
+        if side {
+            i = i1;
+            i1 = (i + 1) % sides;
+        } else {
+            i1 = i;
+            i = (i + sides - 1) % sides;
+        }
+        let q = vertices[i + o];
+        let r = vertices[i1 + o];
+        if !same_side(p, origin, q, r) {
+            ctx.last = i;
+            return false;
+        }
+    }
+    ctx.last = i;
+    true
+}
+
+/// `point_inside` (shapes.c:3196-3230) for rankdir TB.
+fn point_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
+    let Some(ShapeInfo::Point(poly)) = n.info.as_ref() else {
+        return false;
+    };
+    let sides = 2usize;
+    if ctx.lastn != Some(n.id) {
+        let penwidth = n.penwidth;
+        if poly.peripheries >= 1 && penwidth > 0.0 {
+            ctx.outp = sides * poly.peripheries;
+        } else if poly.peripheries < 1 {
+            ctx.outp = 0;
+        } else {
+            ctx.outp = sides * (poly.peripheries - 1);
+        }
+        ctx.lastn = Some(n.id);
+    }
+    let radius = poly.vertices[ctx.outp + 1].x;
+    if p.x.abs() > radius || p.y.abs() > radius {
+        return false;
+    }
+    p.x.hypot(p.y) <= radius
+}
+
+/// `record_inside` (shapes.c:3762-3790): the whole-record box extended by
+/// half the penwidth.
+fn record_inside(field: &Field, n: &NodeGeom, p: Pt) -> bool {
+    let ext = n.penwidth / 2.0;
+    let ll = Pt::new(field.b_ll.x - ext, field.b_ll.y - ext);
+    let ur = Pt::new(field.b_ur.x + ext, field.b_ur.y + ext);
+    // INSIDE(p, bb): LL < p && p < UR (geom.h)
+    p.x > ll.x && p.x < ur.x && p.y > ll.y && p.y < ur.y
+}
+
+/// The node's inside function (`shape_clip`'s `insidefn`); `p` is relative
+/// to the node center.
+fn node_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
+    match n.shape.kind {
+        ShapeKind::Poly => poly_inside(ctx, n, p),
+        ShapeKind::Point => point_inside(ctx, n, p),
+        ShapeKind::Record => match n.info.as_ref() {
+            Some(ShapeInfo::Record(f)) => record_inside(f, n, p),
+            _ => false,
+        },
+        ShapeKind::Epsf => false,
+    }
+}
+
+// ------------------------------------------------------------------ Béziers
+
+/// `Bezier` (utils.c:1007-1035): de Casteljau evaluation and split.
+fn bezier(v: &[Pt; 4], t: f64, left: Option<&mut [Pt; 4]>, right: Option<&mut [Pt; 4]>) -> Pt {
+    const DEGREE: usize = 3;
+    let mut vtemp = [[Pt::default(); 4]; 4];
+    // utils.c:1017-1019 copies the control points element by element
+    #[allow(clippy::manual_memcpy)]
+    for j in 0..=DEGREE {
+        vtemp[0][j] = v[j];
+    }
+    for i in 1..=DEGREE {
+        for j in 0..=(DEGREE - i) {
+            vtemp[i][j] = Pt::new(
+                (1.0 - t) * vtemp[i - 1][j].x + t * vtemp[i - 1][j + 1].x,
+                (1.0 - t) * vtemp[i - 1][j].y + t * vtemp[i - 1][j + 1].y,
+            );
+        }
+    }
+    if let Some(left) = left {
+        for j in 0..=DEGREE {
+            left[j] = vtemp[j][0];
+        }
+    }
+    if let Some(right) = right {
+        for j in 0..=DEGREE {
+            right[j] = vtemp[DEGREE - j][j];
+        }
+    }
+    vtemp[DEGREE][0]
+}
+
+/// `bezier_clip` (splines.c:117-168): binary search the curve into the shape.
+fn bezier_clip(sp: &mut [Pt; 4], left_inside: bool, inside: &mut dyn FnMut(Pt) -> bool) {
+    let mut seg = [Pt::default(); 4];
+    let mut best = [Pt::default(); 4];
+    let mut pt = if left_inside { sp[0] } else { sp[3] };
+    let mut low = 0.0;
+    let mut high = 1.0;
+    let mut found = false;
+    loop {
+        let opt = pt;
+        let t = (high + low) / 2.0;
+        if left_inside {
+            pt = bezier(sp, t, None, Some(&mut seg));
+            if inside(pt) {
+                low = t;
+                best = seg;
+                found = true;
+            } else {
+                high = t;
+            }
+        } else {
+            pt = bezier(sp, t, Some(&mut seg), None);
+            if inside(pt) {
+                high = t;
+                best = seg;
+                found = true;
+            } else {
+                low = t;
+            }
+        }
+        if (opt.x - pt.x).abs() <= 0.5 && (opt.y - pt.y).abs() <= 0.5 {
+            break;
+        }
+    }
+    if found {
+        *sp = best;
+    } else {
+        *sp = seg;
+    }
+}
+
+/// `shape_clip0` (splines.c:141-166).
+fn shape_clip0(
+    ctx: &mut InsideCtx,
+    inside: &mut dyn FnMut(&mut InsideCtx, Pt) -> bool,
+    n: &NodeGeom,
+    curve: &mut [Pt; 4],
+    left_inside: bool,
+) {
+    let coord = n.coord;
+    let mut c = [
+        curve[0].sub(coord),
+        curve[1].sub(coord),
+        curve[2].sub(coord),
+        curve[3].sub(coord),
+    ];
+    // the nested closure hands the context through
+    let mut wrapped = |p: Pt| inside(ctx, p);
+    bezier_clip(&mut c, left_inside, &mut wrapped);
+    for i in 0..4 {
+        curve[i] = c[i].add(coord);
+    }
+}
+
+/// `miter_shape` (arrows.c:449-513): the three line-join points.
+fn miter_shape(base_left: Pt, p: Pt, base_right: Pt, penwidth: f64) -> [Pt; 3] {
+    if (base_left.x == p.x && base_left.y == p.y) || (base_right.x == p.x && base_right.y == p.y) {
+        return [p, p, p];
+    }
+    let dxa = p.x - base_left.x;
+    let dya = p.y - base_left.y;
+    let hypota = dxa.hypot(dya);
+    let cos_alpha = dxa / hypota;
+    let sin_alpha = dya / hypota;
+    let alpha = if dya > 0.0 {
+        cos_alpha.acos()
+    } else {
+        -cos_alpha.acos()
+    };
+    let p1 = Pt::new(
+        p.x - penwidth / 2.0 * sin_alpha,
+        p.y + penwidth / 2.0 * cos_alpha,
+    );
+    let dxb = base_right.x - p.x;
+    let dyb = base_right.y - p.y;
+    let hypotb = dxb.hypot(dyb);
+    let cos_beta = dxb / hypotb;
+    let beta = if dyb > 0.0 {
+        cos_beta.acos()
+    } else {
+        -cos_beta.acos()
+    };
+    let beta_rev = beta - PI;
+    let mut theta = beta_rev - alpha;
+    if theta <= -PI {
+        theta += 2.0 * PI;
+    }
+    let stroke_miterlimit = 4.0;
+    let normalized_miter_length = 1.0 / (theta / 2.0).sin();
+    let sin_beta = dyb / hypotb;
+    let sin_beta_minus_pi = -sin_beta;
+    let cos_beta_minus_pi = -cos_beta;
+    let p2 = Pt::new(
+        p.x + penwidth / 2.0 * sin_beta_minus_pi,
+        p.y - penwidth / 2.0 * cos_beta_minus_pi,
+    );
+    if normalized_miter_length > stroke_miterlimit {
+        // the bevel fallback: the midpoint of P1-P2 approximates the miter
+        let pbevel = Pt::new((p1.x + p2.x) / 2.0, (p1.y + p2.y) / 2.0);
+        return [pbevel, p1, p2];
+    }
+    let l = penwidth / 2.0 / (theta / 2.0).tan();
+    let p3 = Pt::new(p1.x + l * cos_alpha, p1.y + l * sin_alpha);
+    [p3, p1, p2]
+}
+
+/// `arrow_type_normal0` (arrows.c:516-614) for a plain `normal` arrow laid
+/// along the x-axis with the tip towards -x, reduced to the length
+/// `arrow_length_normal` (arrows.c:618-660) derives from it:
+/// `full_length - overlap` where the base shift `delta_base` carries
+/// `cosPhi = -1` (the tip points down the -x axis), so the two half-penwidth
+/// terms cancel and the length is `-P3.x` of the miter join.
+fn arrow_normal_length(lenfact: f64, arrowsize: f64, penwidth: f64) -> f64 {
+    let arrowwidth = if penwidth > 4.0 {
+        ARROW_WIDTH * penwidth / 4.0
+    } else {
+        ARROW_WIDTH
+    };
+    let u = Pt::new(lenfact * arrowsize * ARROW_LENGTH, 0.0);
+    let v = Pt::new(-u.y * arrowwidth, u.x * arrowwidth);
+    let q = u; // q = p + u with p at the origin
+    let base_left = Pt::new(-v.x, -v.y);
+    let base_right = v;
+    let tip = Pt::new(-u.x, -u.y);
+    let shape = miter_shape(base_left, tip, base_right, penwidth);
+    let delta_tip = shape[0].sub(tip);
+    let delta_base = Pt::new(-penwidth / 2.0, 0.0); // cosPhi = -1 (tip towards -x)
+    // the non-INV branch
+    let q = q.sub(delta_tip);
+    let q = q.sub(delta_base);
+    let full_length = q.x;
+    let overlap = penwidth / 2.0; // overlap_at_base (no ARR_MOD_INV)
+    full_length - overlap
+}
+
+const ARR_TYPE_NONE: u32 = 0;
+const ARR_TYPE_NORM: u32 = 1;
+const ARR_MOD_INV: u32 = 1 << 5;
+
+/// `arrow_match_name` (arrows.c:163-194): up to four arrow spellings packed
+/// 8 bits apart; unknown names keep what was parsed so far.
+fn arrow_match_name(name: &str) -> Option<u32> {
+    let one = |_rest: &str| -> Option<(u32, usize)> {
+        // the Arrownames table (arrows.c:79-101), longest-modified spellings
+        // folded to their type plus the INV/LEFT/RIGHT mods plain reports
+        const NAMES: &[(&str, u32)] = &[
+            ("box", 4),
+            ("crow", 2),
+            ("curve", 7),
+            ("diamond", 5),
+            ("empty", ARR_TYPE_NORM | ARR_MOD_INV),
+            ("gap", 8),
+            ("half", 8 | (1 << 4)),
+            ("inv", ARR_TYPE_NORM | ARR_MOD_INV),
+            ("tee", 3),
+            ("dot", 6),
+            ("normal", ARR_TYPE_NORM),
+            ("none", ARR_TYPE_NONE),
+            ("odot", 6 | (1 << 4)),
+            ("obox", 4 | (1 << 4)),
+            ("odiamond", 5 | (1 << 4)),
+            ("onormal", ARR_TYPE_NORM | (1 << 4)),
+            ("otee", 3 | (1 << 4)),
+            ("ocrow", 2 | (1 << 4)),
+            ("ocurve", 7 | (1 << 4)),
+        ];
+        for (spelling, flag) in NAMES {
+            if let Some(idx) = name.strip_prefix(*spelling) {
+                let _ = idx;
+                return Some((*flag, spelling.len()));
+            }
+        }
+        None
+    };
+    let mut rest = name;
+    let mut flag = 0u32;
+    let mut i = 0usize;
+    while !rest.is_empty() && i < 4 {
+        let Some((f, used)) = one(rest) else {
+            return None; // unknown: C warns and keeps what it has
+        };
+        if f & 0xF == 8 && i == 3 {
+            // a trailing GAP is dropped
+        } else if f & 0xF != 0 {
+            flag |= f << (i * 8);
+            i += 1;
+        }
+        rest = &rest[used..];
+    }
+    Some(flag)
+}
+
+/// `arrow_flags` (arrows.c:215-246) reduced to plain's inputs: the graph
+/// directedness plus `dir`/`arrowhead`/`arrowtail`. Resolved at clip time,
+/// like C's `arrow_clip`, so a failed layout never touches it.
+fn arrow_flags(g: &Graph, eidx: usize) -> io::Result<(u32, u32)> {
+    let directed = g.kind == GraphKind::Digraph;
+    let mut sflag = ARR_TYPE_NONE;
+    let mut eflag = if directed {
+        ARR_TYPE_NORM
+    } else {
+        ARR_TYPE_NONE
+    };
+    let dir = late_nnstring(g.edge_attr(&[], eidx, "dir"), "");
+    if !dir.is_empty() {
+        match dir.to_ascii_lowercase().as_str() {
+            "forward" => {
+                sflag = ARR_TYPE_NONE;
+                eflag = ARR_TYPE_NORM;
+            }
+            "back" => {
+                sflag = ARR_TYPE_NORM;
+                eflag = ARR_TYPE_NONE;
+            }
+            "both" => {
+                sflag = ARR_TYPE_NORM;
+                eflag = ARR_TYPE_NORM;
+            }
+            "none" => {
+                sflag = ARR_TYPE_NONE;
+                eflag = ARR_TYPE_NONE;
+            }
+            _ => {}
+        }
+    }
+    if eflag == ARR_TYPE_NORM {
+        let head = late_nnstring(g.edge_attr(&[], eidx, "arrowhead"), "");
+        if !head.is_empty() {
+            match arrow_match_name(head) {
+                Some(f) => eflag = f,
+                None => {
+                    return Err(io::Error::other(format!(
+                        "arrow type \"{head}\" is not ported in this build"
+                    )));
+                }
+            }
+        }
+    }
+    if sflag == ARR_TYPE_NORM {
+        let tail = late_nnstring(g.edge_attr(&[], eidx, "arrowtail"), "");
+        if !tail.is_empty() {
+            match arrow_match_name(tail) {
+                Some(f) => sflag = f,
+                None => {
+                    return Err(io::Error::other(format!(
+                        "arrow type \"{tail}\" is not ported in this build"
+                    )));
+                }
+            }
+        }
+    }
+    Ok((sflag, eflag))
+}
+
+/// `arrow_length` (arrows.c:253-283): the sum over the four packed arrows.
+fn arrow_length(flag: u32, penwidth: f64, arrowsize: f64) -> f64 {
+    if arrowsize == 0.0 {
+        return 0.0;
+    }
+    let mut length = 0.0;
+    for i in 0..4u32 {
+        let f = (flag >> (i * 8)) & 0xF;
+        match f {
+            0 => {}
+            1 => length += arrow_normal_length(1.0, arrowsize, penwidth),
+            8 => length += 0.5 * arrowsize * ARROW_LENGTH, // ARR_TYPE_GAP
+            _ => return f64::NAN,                          // other arrow types are not ported
+        }
+    }
+    length
+}
+
+/// `arrowEndClip` (arrows.c:285-312): pull the head end in by the arrow
+/// length, recording the tip on the spline.
+fn arrow_end_clip(
+    ps: &mut [Pt],
+    mut endp: usize,
+    startp: usize,
+    elen: f64,
+    bez: &mut Bez,
+) -> usize {
+    bez.eflag = true;
+    bez.ep = ps[endp + 3];
+    if endp > startp && ps[endp].dist(ps[endp + 3]) < elen {
+        endp -= 3;
+    }
+    let mut sp = [Pt::default(); 4];
+    sp[3] = ps[endp];
+    sp[2] = ps[endp + 1];
+    sp[1] = ps[endp + 2];
+    sp[0] = bez.ep; // ensure endpoint starts inside
+    if elen > 0.0 {
+        let tip = sp[0];
+        let mut inside = |p: Pt| p.dist(tip) <= elen;
+        bezier_clip(&mut sp, true, &mut inside);
+    }
+    ps[endp] = sp[3];
+    ps[endp + 1] = sp[2];
+    ps[endp + 2] = sp[1];
+    ps[endp + 3] = sp[0];
+    endp
+}
+
+/// `arrowStartClip` (arrows.c:314-341).
+fn arrow_start_clip(
+    ps: &mut [Pt],
+    mut startp: usize,
+    endp: usize,
+    slen: f64,
+    bez: &mut Bez,
+) -> usize {
+    bez.sflag = true;
+    bez.sp = ps[startp];
+    if endp > startp && ps[startp].dist(ps[startp + 3]) < slen {
+        startp += 3;
+    }
+    let mut sp = [Pt::default(); 4];
+    sp[0] = ps[startp + 3];
+    sp[1] = ps[startp + 2];
+    sp[2] = ps[startp + 1];
+    sp[3] = bez.sp; // ensure endpoint starts inside
+    if slen > 0.0 {
+        let tip = sp[3];
+        let mut inside = |p: Pt| p.dist(tip) <= slen;
+        bezier_clip(&mut sp, false, &mut inside);
+    }
+    ps[startp + 3] = sp[0];
+    ps[startp + 2] = sp[1];
+    ps[startp + 1] = sp[2];
+    ps[startp] = sp[3];
+    startp
+}
+
+/// `ptToLine2` (geom.c:171-181).
+fn pt_to_line2(a: Pt, b: Pt, p: Pt) -> f64 {
+    const SMALL: f64 = 0.0000000001;
+    let dx = b.x - a.x;
+    let dy = b.y - a.y;
+    let mut a2 = (p.y - a.y) * dx - (p.x - a.x) * dy;
+    a2 *= a2;
+    if a2 < SMALL {
+        return 0.0;
+    }
+    a2 / (dx * dx + dy * dy)
+}
+
+/// `check_control_points` (emit.c:743-751).
+fn check_control_points(cp: &[Pt; 4]) -> bool {
+    let dis1 = pt_to_line2(cp[0], cp[3], cp[1]);
+    let dis2 = pt_to_line2(cp[0], cp[3], cp[2]);
+    dis1 < HW * HW && dis2 < HW * HW
+}
+
+/// `update_bb_bz` (emit.c:754-792).
+fn update_bb_bz(bb: &mut (Pt, Pt), cp: &[Pt; 4]) {
+    let outside = cp
+        .iter()
+        .any(|p| p.x > bb.1.x || p.x < bb.0.x || p.y > bb.1.y || p.y < bb.0.y);
+    if !outside {
+        return;
+    }
+    if check_control_points(cp) {
+        for p in cp {
+            if p.x > bb.1.x {
+                bb.1.x = p.x;
+            } else if p.x < bb.0.x {
+                bb.0.x = p.x;
+            }
+            if p.y > bb.1.y {
+                bb.1.y = p.y;
+            } else if p.y < bb.0.y {
+                bb.0.y = p.y;
+            }
+        }
+    } else {
+        let mut left = [Pt::default(); 4];
+        let mut right = [Pt::default(); 4];
+        bezier(cp, 0.5, Some(&mut left), Some(&mut right));
+        update_bb_bz(bb, &left);
+        update_bb_bz(bb, &right);
+    }
+}
+
+/// `addLabelBB` (utils.c:569-600).
+fn add_label_bb(bb: &mut (Pt, Pt), pos: Pt, dimen: Pt) {
+    let min = pos.x - dimen.x / 2.0;
+    let max = pos.x + dimen.x / 2.0;
+    if min < bb.0.x {
+        bb.0.x = min;
+    }
+    if max > bb.1.x {
+        bb.1.x = max;
+    }
+    let min = pos.y - dimen.y / 2.0;
+    let max = pos.y + dimen.y / 2.0;
+    if min < bb.0.y {
+        bb.0.y = min;
+    }
+    if max > bb.1.y {
+        bb.1.y = max;
+    }
+}
+
+/// `updateBB` (utils.c:619-627).
+fn update_bb(bb: &mut (Pt, Pt), lp: &Label) {
+    add_label_bb(bb, lp.pos, lp.dimen);
+}
+
+/// `clip_and_install` (splines.c:234-318): clip the raw spline to the tail
+/// and head shapes, trim the arrows, attach the result and grow the bbox.
+fn clip_and_install(
+    g: &Graph,
+    nodes: &[NodeGeom],
+    edges: &mut [EdgeGeom],
+    eidx: usize,
+    ps: &mut [Pt],
+    bb: &mut (Pt, Pt),
+) -> io::Result<()> {
+    let e = &edges[eidx];
+    let pn = ps.len();
+    let (tail, head) = (e.tail, e.head);
+    let clip_tail = e.tail_port.clip;
+    let clip_head = e.head_port.clip;
+    // `new_spline`
+    let mut bez = Bez {
+        list: vec![Pt::default(); pn],
+        sflag: false,
+        eflag: false,
+        sp: Pt::default(),
+        ep: Pt::default(),
+    };
+    // `clip_and_install`'s swap guard never fires under neato (ranks equal)
+    let mut start = 0usize;
+    // spline may be interior to node
+    if clip_tail {
+        let tn = &nodes[tail];
+        let mut ctx = InsideCtx::default();
+        let mut inside = |c: &mut InsideCtx, p: Pt| node_inside(c, tn, p);
+        while start + 4 < pn {
+            let p2 = ps[start + 3].sub(nodes[tail].coord);
+            if !inside(&mut ctx, p2) {
+                break;
+            }
+            start += 3;
+        }
+        let mut seg: [Pt; 4] = ps[start..start + 4].try_into().unwrap();
+        shape_clip0(&mut ctx, &mut inside, tn, &mut seg, true);
+        ps[start..start + 4].copy_from_slice(&seg);
+    }
+    if clip_head {
+        let hn = &nodes[head];
+        let mut ctx = InsideCtx::default();
+        let mut inside = |c: &mut InsideCtx, p: Pt| node_inside(c, hn, p);
+        let mut end = pn - 4;
+        while end > 0 {
+            let p2 = ps[end].sub(nodes[head].coord);
+            if !inside(&mut ctx, p2) {
+                break;
+            }
+            end -= 3;
+        }
+        let mut seg: [Pt; 4] = ps[end..end + 4].try_into().unwrap();
+        shape_clip0(&mut ctx, &mut inside, hn, &mut seg, false);
+        ps[end..end + 4].copy_from_slice(&seg);
+    }
+    // the degenerate-segment skips (splines.c:291-298)
+    while start + 4 < pn && ps[start].dist(ps[start + 3]) < MILLIPOINT {
+        start += 3;
+    }
+    let mut end = pn.saturating_sub(4);
+    while end > 0 && ps[end].dist(ps[end + 3]) < MILLIPOINT {
+        end -= 3;
+    }
+    // `arrow_clip` (splines.c:97-135): swapEnds and splineMerge are false in
+    // the neato path; the flags resolve here, at clip time
+    #[allow(clippy::collapsible_if)]
+    let (sflag, eflag) = arrow_flags(g, eidx)?;
+    if sflag != 0 {
+        let slen = arrow_length(sflag, e.penwidth, e.arrowsize);
+        if slen.is_nan() {
+            return Err(io::Error::other("arrow type is not ported in this build"));
+        }
+        start = arrow_start_clip(ps, start, end, slen, &mut bez);
+    }
+    if eflag != 0 {
+        let elen = arrow_length(eflag, e.penwidth, e.arrowsize);
+        if elen.is_nan() {
+            return Err(io::Error::other("arrow type is not ported in this build"));
+        }
+        end = arrow_end_clip(ps, end, start, elen, &mut bez);
+    }
+    // copy ps[start..end+4], growing the bbox per segment (splines.c:300-315)
+    let mut list = Vec::with_capacity(end - start + 4);
+    let mut i = start;
+    while i < end + 4 {
+        let cp0 = ps[i];
+        list.push(cp0);
+        i += 1;
+        if i >= end + 4 {
+            break;
+        }
+        let cp1 = ps[i];
+        list.push(cp1);
+        i += 1;
+        if i >= end + 4 {
+            break;
+        }
+        let cp2 = ps[i];
+        list.push(cp2);
+        i += 1;
+        // C's loop stores cp[3] only on the *next* iteration
+        let cp3 = ps[i];
+        update_bb_bz(bb, &[cp0, cp1, cp2, cp3]);
+    }
+    let e = &mut edges[eidx];
+    bez.list = list;
+    e.spl = Some(vec![bez]);
+    Ok(())
+}
+
+// ------------------------------------------------------------ edge routing
+
+/// `GD_nodesep` (input.c:658-659): `POINTS(late_double(nodesep, 0.25, 0.02))`.
+fn nodesep(g: &Graph) -> f64 {
+    inch2ps(late_double(
+        g.attr(&[], AttrCat::Graph, "nodesep"),
+        DEFAULT_NODESEP,
+        MIN_NODESEP,
     ))
+}
+
+/// `makeStraightEdges` (routespl.c:975-1054) for `EDGETYPE_LINE`: one
+/// equivalence class of straight-line edges with the perpendicular offsets.
+fn make_straight_edges(
+    g: &Graph,
+    nodes: &[NodeGeom],
+    edges: &mut [EdgeGeom],
+    class: &[usize],
+    bb: &mut (Pt, Pt),
+) -> io::Result<()> {
+    let leader = class[0];
+    let e_cnt = class.len();
+    let head = edges[leader].head;
+    let tail = edges[leader].tail;
+    let head_coord = nodes[head].coord;
+    let tail_port_p = edges[leader].tail_port.p;
+    let head_port_p = edges[leader].head_port.p;
+    let mut dumb = [
+        nodes[tail].coord.add(tail_port_p),
+        nodes[tail].coord.add(tail_port_p),
+        head_coord.add(head_port_p),
+        head_coord.add(head_port_p),
+    ];
+    if e_cnt == 1 {
+        let mut ps = dumb.to_vec();
+        clip_and_install(g, nodes, edges, leader, &mut ps, bb)?;
+        return Ok(());
+    }
+    // the parallel-offset branch (routespl.c:1005-1024); `xstep` is C's
+    // `int xstep = GD_nodesep(...)`, `dx` is integer arithmetic
+    let perp = Pt::new(dumb[0].y - dumb[3].y, dumb[3].x - dumb[0].x);
+    let l_perp = perp.x.hypot(perp.y);
+    let xstep = nodesep(g) as i64;
+    let del = if dist2(dumb[0], dumb[3]) < MILLIPOINT * MILLIPOINT {
+        // routespl.c:1007-1013: the degenerate case
+        dumb[1] = dumb[0];
+        dumb[2] = dumb[3];
+        Pt::default()
+    } else {
+        let dx = (xstep * (e_cnt as i64 - 1) / 2) as f64;
+        let xf = xstep as f64;
+        dumb[1].x = dumb[0].x + dx * perp.x / l_perp;
+        dumb[1].y = dumb[0].y + dx * perp.y / l_perp;
+        dumb[2].x = dumb[3].x + dx * perp.x / l_perp;
+        dumb[2].y = dumb[3].y + dx * perp.y / l_perp;
+        Pt::new(-(xf * perp.x / l_perp), -(xf * perp.y / l_perp))
+    };
+    for (i, &eidx) in class.iter().enumerate() {
+        if i > 0 {
+            dumb[1] = dumb[1].add(del);
+            dumb[2] = dumb[2].add(del);
+        }
+        // `if (aghead(e0) == head) dumber = dumb else reversed` — a follower
+        // declared in the opposite direction runs back tail-wards
+        let dumber = if edges[eidx].head == head {
+            dumb
+        } else {
+            [dumb[3], dumb[2], dumb[1], dumb[0]]
+        };
+        let mut ps = dumber.to_vec();
+        clip_and_install(g, nodes, edges, eidx, &mut ps, bb)?;
+        // `addEdgeLabels(e0)` — `makePortLabels` needs the port-label
+        // attributes, which no accepted input declares
+    }
+    Ok(())
+}
+
+/// `selfRight` (splines.c:994-1063) for portless self arcs.
+fn self_right(
+    g: &Graph,
+    nodes: &[NodeGeom],
+    edges: &mut [EdgeGeom],
+    class: &[usize],
+    bb: &mut (Pt, Pt),
+) -> io::Result<()> {
+    let leader = class[0];
+    let n = edges[leader].tail;
+    let np = nodes[n].coord;
+    let cnt = class.len();
+    let stepy = (nodesep(g) / 2.0 / cnt as f64).max(2.0);
+    let stepx = nodesep(g);
+    // tp = hp = ND_coord (no ports)
+    let tp = np;
+    let hp = np;
+    let sgn = if tp.y >= hp.y { 1.0 } else { -1.0 };
+    let mut dx = nodes[n].rw;
+    let mut tx = dx.min(3.0 * (np.x + dx - tp.x));
+    let mut hx = dx.min(3.0 * (np.x + dx - hp.x));
+    let mut dy = 0.0f64;
+    for &eidx in class {
+        dx += stepx;
+        tx += stepx;
+        hx += stepx;
+        dy += sgn * stepy;
+        let points = [
+            tp,
+            Pt::new(tp.x + tx / 3.0, tp.y + dy),
+            Pt::new(np.x + dx, tp.y + dy),
+            Pt::new(np.x + dx, (tp.y + hp.y) / 2.0),
+            Pt::new(np.x + dx, hp.y - dy),
+            Pt::new(hp.x + hx / 3.0, hp.y - dy),
+            hp,
+        ];
+        // selfRight's label placement runs *before* clip_and_install
+        {
+            let lp = edges[eidx].label.as_mut();
+            if let Some(lp) = lp {
+                let width = lp.dimen.x;
+                lp.pos = Pt::new(np.x + dx + width / 2.0, np.y);
+                lp.set = true;
+                if width > stepx {
+                    dx += width - stepx;
+                }
+            }
+        }
+        let mut ps = points.to_vec();
+        clip_and_install(g, nodes, edges, eidx, &mut ps, bb)?;
+        // `if (ED_label(e)) updateBB(...)` of `makeSelfArcs`
+        if let Some(lp) = &edges[eidx].label
+            && lp.set
+        {
+            update_bb(bb, lp);
+        }
+    }
+    Ok(())
+}
+
+/// `polylineMidpoint` (splines.c:1229-1258).
+fn polyline_midpoint(spl: &[Bez]) -> Pt {
+    let mut dist = 0.0;
+    for bz in spl {
+        for j in (0..bz.list.len()).step_by(3) {
+            if j + 3 >= bz.list.len() {
+                break;
+            }
+            dist += bz.list[j].dist(bz.list[j + 3]);
+        }
+    }
+    dist /= 2.0;
+    for bz in spl {
+        for j in (0..bz.list.len()).step_by(3) {
+            if j + 3 >= bz.list.len() {
+                break;
+            }
+            let pf = bz.list[j];
+            let qf = bz.list[j + 3];
+            let d = pf.dist(qf);
+            if d >= dist {
+                return Pt::new(
+                    (qf.x * dist + pf.x * (d - dist)) / d,
+                    (qf.y * dist + pf.y * (d - dist)) / d,
+                );
+            }
+            dist -= d;
+        }
+    }
+    unreachable!("polylineMidpoint: no segment")
+}
+
+/// `edgeMidpoint` (splines.c:1270-1300) for `EDGETYPE_LINE`: a degenerate
+/// (zero-length) spline short-circuits to its endpoint before
+/// `polylineMidpoint` would divide by zero.
+fn edge_midpoint(e: &EdgeGeom) -> Pt {
+    let spl = e.spl.as_deref().expect("edgeMidpoint: no splines");
+    // `endPoints` (splines.c:1210-1225)
+    let first = &spl[0];
+    let p = if first.sflag { first.sp } else { first.list[0] };
+    let last = &spl[spl.len() - 1];
+    let q = if last.eflag {
+        last.ep
+    } else {
+        last.list[last.list.len() - 1]
+    };
+    if dist2(p, q) < MILLIPOINT * MILLIPOINT {
+        return p; // APPROXEQPT: degenerate spline
+    }
+    polyline_midpoint(spl)
+}
+
+// ---------------------------------------------------------- xlabel solver
+
+/// `BestPos_t` (xlabels.h).
+#[derive(Clone, Copy)]
+struct BestPos {
+    pos: Pt,
+    n: u32,
+    area: f64,
+}
+
+/// The `xlabel_t` slots of `addXLabels`.
+struct XLabel {
+    sz: Pt,
+    pos: Pt,
+    set: bool,
+}
+
+/// What a placed label writes back to.
+enum XTarget {
+    NodeX(usize),
+    EdgeLabel(usize),
+}
+
+/// One placement object (`object_t`): a node box, a set label box, or the
+/// point anchor of an unset edge label.
+struct XObject {
+    pos: Pt,
+    sz: Pt,
+    lbl: Option<usize>,
+}
+
+/// The neighbor slots (xlabels.h:59-67).
+const XLPXPY: usize = 0;
+const XLCXPY: usize = 1;
+const XLNXPY: usize = 2;
+const XLPXCY: usize = 3;
+#[allow(dead_code)]
+const XLCXCY: usize = 4;
+#[allow(dead_code)]
+const XLNXCY: usize = 5;
+const XLPXNY: usize = 6;
+const XLCXNY: usize = 7;
+const XLNXNY: usize = 8;
+
+/// `objp2rect` (xlabels.c:175-182): the integral rectangle of an object.
+fn objp2rect(pos: Pt, sz: Pt) -> [f64; 4] {
+    [
+        pos.x.round(),
+        pos.y.round(),
+        (pos.x + sz.x).round(),
+        (pos.y + sz.y).round(),
+    ]
+}
+
+/// `objplp2rect` (xlabels.c:185-193): the rectangle of an object's label.
+fn objplp2rect(pos: Pt, sz: Pt) -> [f64; 4] {
+    [
+        pos.x.round(),
+        pos.y.round(),
+        (pos.x + sz.x).round(),
+        (pos.y + sz.y).round(),
+    ]
+}
+
+/// `aabbaabb` (xlabels.c:141-156); `Overlap(r, s)` (rectangle.h) is any
+/// separation.
+fn aabb_aabb(r: [f64; 4], s: [f64; 4]) -> f64 {
+    if r[0] > s[2] || s[0] > r[2] || r[1] > s[3] || s[1] > r[3] {
+        return 0.0;
+    }
+    let iminx = r[0].max(s[0]);
+    let iminy = r[1].max(s[1]);
+    let imaxx = r[2].min(s[2]);
+    let imaxy = r[3].min(s[3]);
+    (imaxx - iminx) * (imaxy - iminy)
+}
+
+/// `getintrsxi` (xlabels.c:213-243): which neighbor slot candidate `cp`
+/// occupies relative to `op`.
+fn getintrsxi(objs: &[XObject], xls: &[XLabel], op: usize, cp: usize) -> Option<usize> {
+    let lset = objs[op].lbl.map(|l| xls[l].set).unwrap_or(false);
+    let clset = objs[cp].lbl.map(|l| xls[l].set).unwrap_or(false);
+    if !lset || !clset {
+        return None;
+    }
+    let (o, c) = (objs[op].pos, objs[cp].pos);
+    if (o.x == 0.0 && o.y == 0.0) || (c.x == 0.0 && c.y == 0.0) {
+        return None;
+    }
+    if c.y < o.y {
+        if c.x < o.x {
+            return Some(XLPXPY);
+        }
+        if c.x > o.x {
+            return Some(XLNXPY);
+        }
+        return Some(XLCXPY);
+    }
+    if c.y > o.y {
+        if c.x < o.x {
+            return Some(XLPXNY);
+        }
+        if c.x > o.x {
+            return Some(XLNXNY);
+        }
+        return Some(XLCXNY);
+    }
+    if c.x < o.x {
+        return Some(XLPXCY);
+    }
+    if c.x > o.x {
+        return Some(XLNXCY);
+    }
+    None
+}
+
+/// `recordointrsx`/`recordlintrsx` (xlabels.c:246-303): record the
+/// intersecting candidate and return the area to accumulate.
+fn record_intrsx(
+    objs: &[XObject],
+    xls: &[XLabel],
+    op: usize,
+    cp: usize,
+    rp: [f64; 4],
+    a: f64,
+    intrsx: &mut [Option<usize>; XLNBR],
+) -> f64 {
+    let slot = getintrsxi(objs, xls, op, cp).unwrap_or(5);
+    match intrsx[slot] {
+        Some(prev) => {
+            let p = &objs[prev];
+            let mut maxa = 0.0f64;
+            let srect = objp2rect(p.pos, p.sz);
+            let sa = aabb_aabb(rp, srect);
+            if sa > a {
+                maxa = sa;
+            }
+            if let Some(pl) = p.lbl {
+                let l = &xls[pl];
+                let srect = objplp2rect(l.pos, l.sz);
+                let sa = aabb_aabb(rp, srect);
+                if sa > a {
+                    maxa = maxa.max(sa);
+                }
+            }
+            if maxa > 0.0 {
+                return maxa;
+            }
+            intrsx[slot] = Some(cp);
+            a
+        }
+        None => {
+            intrsx[slot] = Some(cp);
+            a
+        }
+    }
+}
+
+/// `xlintersections` (xlabels.c:306-356), iterating candidates in
+/// `candidate_order` — the replication of `RTreeSearch`'s scan order (see
+/// [`hilbert_candidate_order`]). The order matters: `recordointrsx`
+/// (xlabels.c:246-273) keeps or replaces each slot's representative by scan
+/// order, `intrsx` persists across the nine probes, and `nbp.area < bp.area`
+/// (xlabels.c:383 and friends) picks a probe from it.
+fn xl_intersections(
+    objs: &[XObject],
+    xls: &[XLabel],
+    objp: usize,
+    candidate_order: &[usize],
+    intrsx: &mut [Option<usize>; XLNBR],
+) -> BestPos {
+    let li = objs[objp]
+        .lbl
+        .expect("xlintersections: object carries a label");
+    let mut bp = BestPos {
+        pos: xls[li].pos,
+        n: 0,
+        area: 0.0,
+    };
+    // `lblenclosing`: size-0 objects strictly inside the candidate label
+    for (i, o) in objs.iter().enumerate() {
+        if i == objp {
+            continue;
+        }
+        if o.sz.x > 0.0 && o.sz.y > 0.0 {
+            continue;
+        }
+        let l = &xls[li];
+        if o.pos.x > l.pos.x
+            && o.pos.x < l.pos.x + l.sz.x
+            && o.pos.y > l.pos.y
+            && o.pos.y < l.pos.y + l.sz.y
+        {
+            bp.n += 1;
+        }
+    }
+    let l = &xls[li];
+    let rect = objplp2rect(l.pos, l.sz);
+    for &ci in candidate_order {
+        if ci == objp {
+            continue;
+        }
+        let cp = &objs[ci];
+        // label-object intersect
+        let srect = objp2rect(cp.pos, cp.sz);
+        let a = aabb_aabb(rect, srect);
+        if a > 0.0 {
+            let ra = record_intrsx(objs, xls, objp, ci, rect, a, intrsx);
+            bp.n += 1;
+            bp.area += ra;
+        }
+        // label-label intersect
+        let Some(cl) = cp.lbl else { continue };
+        if !xls[cl].set {
+            continue;
+        }
+        let l2 = &xls[cl];
+        let srect = objplp2rect(l2.pos, l2.sz);
+        let a = aabb_aabb(rect, srect);
+        if a > 0.0 {
+            let ra = record_intrsx(objs, xls, objp, ci, rect, a, intrsx);
+            bp.n += 1;
+            bp.area += ra;
+        }
+    }
+    bp
+}
+
+/// `xladjust` (xlabels.c:363-494): the nine candidate positions, then the
+/// two sliding sweeps.
+fn xl_adjust(
+    objs: &mut [XObject],
+    xls: &mut [XLabel],
+    objp: usize,
+    candidate_order: &[usize],
+) -> BestPos {
+    let li = objs[objp].lbl.expect("xladjust: object carries a label");
+    let xincr = (2.0 * xls[li].sz.x + objs[objp].sz.x) / XLXDENOM;
+    let yincr = (2.0 * xls[li].sz.y + objs[objp].sz.y) / XLYDENOM;
+    let mut intrsx = [None; XLNBR];
+    let obj_pos = objs[objp].pos;
+    let obj_sz = objs[objp].sz;
+    let (lsz_x, lsz_y) = (xls[li].sz.x, xls[li].sz.y);
+
+    // x left / top
+    xls[li].pos.x = obj_pos.x - lsz_x;
+    xls[li].pos.y = obj_pos.y + obj_sz.y;
+    let mut bp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
+    if bp.n == 0 {
+        return bp;
+    }
+    // x left / mid
+    xls[li].pos.y = obj_pos.y;
+    let mut nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
+    if nbp.n == 0 {
+        return nbp;
+    }
+    if nbp.area < bp.area {
+        bp = nbp;
+    }
+    // x left / bottom
+    xls[li].pos.y = obj_pos.y - lsz_y;
+    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
+    if nbp.n == 0 {
+        return nbp;
+    }
+    if nbp.area < bp.area {
+        bp = nbp;
+    }
+    // x mid / top
+    xls[li].pos.x = obj_pos.x;
+    xls[li].pos.y = obj_pos.y + obj_sz.y;
+    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
+    if nbp.n == 0 {
+        return nbp;
+    }
+    if nbp.area < bp.area {
+        bp = nbp;
+    }
+    // x mid / bottom
+    xls[li].pos.y = obj_pos.y - lsz_y;
+    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
+    if nbp.n == 0 {
+        return nbp;
+    }
+    if nbp.area < bp.area {
+        bp = nbp;
+    }
+    // x right / top
+    xls[li].pos.x = obj_pos.x + obj_sz.x;
+    xls[li].pos.y = obj_pos.y + obj_sz.y;
+    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
+    if nbp.n == 0 {
+        return nbp;
+    }
+    if nbp.area < bp.area {
+        bp = nbp;
+    }
+    // x right / mid
+    xls[li].pos.y = obj_pos.y;
+    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
+    if nbp.n == 0 {
+        return nbp;
+    }
+    if nbp.area < bp.area {
+        bp = nbp;
+    }
+    // x right / bottom
+    xls[li].pos.y = obj_pos.y - lsz_y;
+    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
+    if nbp.n == 0 {
+        return nbp;
+    }
+    if nbp.area < bp.area {
+        bp = nbp;
+    }
+
+    // sliding from top left (xlabels.c:435-461)
+    if intrsx[XLPXNY].is_some()
+        || intrsx[XLCXNY].is_some()
+        || intrsx[XLNXNY].is_some()
+        || intrsx[XLPXCY].is_some()
+        || intrsx[XLPXPY].is_some()
+    {
+        if intrsx[XLCXNY].is_none() && intrsx[XLNXNY].is_none() {
+            // slide along upper edge
+            xls[li].pos.x = obj_pos.x - lsz_x;
+            xls[li].pos.y = obj_pos.y + obj_sz.y;
+            while xls[li].pos.x <= obj_pos.x + obj_sz.x {
+                nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
+                if nbp.n == 0 {
+                    return nbp;
+                }
+                if nbp.area < bp.area {
+                    bp = nbp;
+                }
+                xls[li].pos.x += xincr;
+            }
+        }
+        if intrsx[XLPXCY].is_none() && intrsx[XLPXPY].is_none() {
+            // slide down left edge
+            xls[li].pos.x = obj_pos.x - lsz_x;
+            xls[li].pos.y = obj_pos.y + obj_sz.y;
+            while xls[li].pos.y >= obj_pos.y - lsz_y {
+                nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
+                if nbp.n == 0 {
+                    return nbp;
+                }
+                if nbp.area < bp.area {
+                    bp = nbp;
+                }
+                xls[li].pos.y -= yincr;
+            }
+        }
+    }
+
+    // sliding from bottom right (xlabels.c:463-492)
+    xls[li].pos.x = obj_pos.x + obj_sz.x;
+    xls[li].pos.y = obj_pos.y - lsz_y;
+    if intrsx[XLNXPY].is_some()
+        || intrsx[XLCXPY].is_some()
+        || intrsx[XLPXPY].is_some()
+        || intrsx[XLNXCY].is_some()
+        || intrsx[XLNXNY].is_some()
+    {
+        if intrsx[XLCXPY].is_none() && intrsx[XLPXPY].is_none() {
+            // slide along lower edge
+            xls[li].pos.x = obj_pos.x + obj_sz.x;
+            xls[li].pos.y = obj_pos.y - lsz_y;
+            while xls[li].pos.x >= obj_pos.x - lsz_x {
+                nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
+                if nbp.n == 0 {
+                    return nbp;
+                }
+                if nbp.area < bp.area {
+                    bp = nbp;
+                }
+                xls[li].pos.x -= xincr;
+            }
+        }
+        if intrsx[XLNXCY].is_none() && intrsx[XLNXNY].is_none() {
+            // slide up right edge
+            xls[li].pos.x = obj_pos.x + obj_sz.x;
+            xls[li].pos.y = obj_pos.y - lsz_y;
+            while xls[li].pos.y <= obj_pos.y + obj_sz.y {
+                nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
+                if nbp.n == 0 {
+                    return nbp;
+                }
+                if nbp.area < bp.area {
+                    bp = nbp;
+                }
+                xls[li].pos.y += yincr;
+            }
+        }
+    }
+    bp
+}
+
+/// `placeLabels` (xlabels.c:541-583) with `force` from the `forcelabels`
+/// attribute (postproc.c:564, default true).
+fn place_labels(objs: &mut [XObject], xls: &mut [XLabel], candidate_order: &[usize], force: bool) {
+    for i in 0..objs.len() {
+        if objs[i].lbl.is_none() {
+            continue;
+        }
+        let bp = xl_adjust(objs, xls, i, candidate_order);
+        let li = objs[i].lbl.unwrap();
+        if bp.n == 0 {
+            xls[li].set = true;
+        } else if bp.area == 0.0 || force {
+            xls[li].pos = bp.pos;
+            xls[li].set = true;
+        }
+    }
+}
+
+/// `centerPt` (postproc.c:202-212).
+fn center_pt(xlp: &XLabel) -> Pt {
+    Pt::new(xlp.pos.x + xlp.sz.x / 2.0, xlp.pos.y + xlp.sz.y / 2.0)
+}
+
+/// `NODECARD` (label/index.h:43): the R-tree keeps every object in one leaf
+/// up to this count, so `RTreeSearch`'s scan order stays the reversed insert
+/// order. Past it the leaf splits and the scan order becomes tree-structural
+/// — the renderer refuses instead of guessing.
+const NODECARD: usize = 64;
+
+/// `xlhorder` (xlabels.c:77-80): the Hilbert curve depth for the object
+/// bounding box.
+fn xlhorder(bb: (Pt, Pt)) -> u32 {
+    let m = bb.1.x.max(bb.1.y);
+    // `(unsigned)floor(log2(round(m))) + 1`; `round` is half-away-from-zero
+    let rounded = (m + 0.5).floor();
+    if rounded < 1.0 {
+        return 1; // C's log2(0) is -inf; unreachable for a non-empty object set
+    }
+    (rounded.log2().floor() as u32) + 1
+}
+
+/// `hd_hil_s_from_xy` (xlabels.c:114-134): the Hilbert curve length up to
+/// `(x, y)` on the `2^n × 2^n` square, in C's wrapping `int`/`unsigned`
+/// arithmetic.
+fn hd_hil_s_from_xy(x: i32, y: i32, n: u32) -> u32 {
+    let (mut x, mut y) = (x, y);
+    let mut s: u32 = 0;
+    let mut i = n.wrapping_sub(1);
+    while n > 0 {
+        let xi = (x >> i) & 1;
+        let yi = (y >> i) & 1;
+        s = s
+            .wrapping_mul(4)
+            .wrapping_add(2 * xi as u32)
+            .wrapping_add((xi as u32) ^ (yi as u32));
+
+        x ^= y;
+        y ^= x & (yi.wrapping_sub(1));
+        x ^= y;
+        x ^= (xi.wrapping_neg()) & (yi.wrapping_sub(1));
+        y ^= (xi.wrapping_neg()) & (yi.wrapping_sub(1));
+        if i == 0 {
+            break;
+        }
+        i -= 1;
+    }
+    s
+}
+
+/// `objplpmks` (xlabels.c:196-210): the boundary enclosing every label
+/// position the object's label could occupy.
+fn objplpmks(pos: Pt, sz: Pt, lbl_sz: Pt) -> [f64; 4] {
+    [
+        (pos.x - lbl_sz.x).floor(),
+        (pos.y - lbl_sz.y).floor(),
+        (pos.x + sz.x + lbl_sz.x).ceil(),
+        (pos.y + sz.y + lbl_sz.y).ceil(),
+    ]
+}
+
+/// The candidate scan order of `xlspdxload` + `RTreeSearch`
+/// (xlabels.c:525-530, label/index.c): objects are inserted into the R-tree
+/// walking the Hilbert-keyed bag — key ascending, equal keys in reverse
+/// insertion order (cdt's `Dttree` puts the newer duplicate first) — and
+/// `RTreeSearch` returns the leaf's branches reversed. With `NODECARD`
+/// objects the tree is one leaf, so the scan order is exactly
+/// `(key desc, insertion index asc)`.
+fn hilbert_candidate_order(
+    objs: &[XObject],
+    xls: &[XLabel],
+    bb: (Pt, Pt),
+) -> io::Result<Vec<usize>> {
+    if objs.len() > NODECARD {
+        return Err(io::Error::other(format!(
+            "more than {NODECARD} label-placement objects: the R-tree scan order beyond one leaf is not ported in this build"
+        )));
+    }
+    let order = xlhorder(bb);
+    let mut keyed: Vec<(u32, usize)> = objs
+        .iter()
+        .enumerate()
+        .map(|(i, o)| {
+            let lbl_sz = o.lbl.map(|l| xls[l].sz).unwrap_or_default();
+            let r = objplpmks(o.pos, o.sz, lbl_sz);
+            let x = r[0] + (r[2] - r[0]) / 2.0;
+            let y = r[1] + (r[3] - r[1]) / 2.0;
+            // C truncates the centers with an `(int)` cast
+            (hd_hil_s_from_xy(x as i32, y as i32, order), i)
+        })
+        .collect();
+    keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    Ok(keyed.into_iter().map(|(_, i)| i).collect())
+}
+
+// ------------------------------------------------------------------- ports
+
+/// `chkPort` (utils.c:487-505): split `name[:compass]`.
+fn chk_port(value: &str) -> (&str, Option<&str>) {
+    match value.find(':') {
+        Some(pos) => (&value[..pos], Some(&value[pos + 1..])),
+        None => (value, None),
+    }
+}
+
+/// `map_rec_port` (shapes.c:3716-3730).
+fn map_rec_port<'a>(f: &'a Field, id: &str) -> Option<&'a Field> {
+    if f.id.as_deref() == Some(id) {
+        return Some(f);
+    }
+    for sub in &f.fld {
+        if let Some(hit) = map_rec_port(sub, id) {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+/// `compassPoint` (shapes.c:2717-2746): where the ray from the origin toward
+/// (x, y) leaves the node shape.
+fn compass_point(inside: &mut dyn FnMut(Pt) -> bool, y: f64, x: f64) -> Pt {
+    let mut curve = [Pt::default(), Pt::default(), Pt::new(x, y), Pt::new(x, y)];
+    bezier_clip(&mut curve, true, inside);
+    curve[0]
+}
+
+/// `compassPort` (shapes.c:2674-2875) for rankdir TB. `bp` is the port box
+/// (record fields, HTML cells); `inside` is the shape's inside function for
+/// non-trivial compass points (`poly_port`'s `ictxt`).
+fn compass_port(
+    bp: Option<(Pt, Pt)>,
+    compass: &str,
+    sides: u8,
+    mut inside: Option<&mut dyn FnMut(Pt) -> bool>,
+    maxv: f64,
+) -> Port {
+    let (bll, bur) = bp.unwrap_or((Pt::default(), Pt::default()));
+    let mut p = match bp {
+        Some((ll, ur)) => Pt::new((ll.x + ur.x) / 2.0, (ll.y + ur.y) / 2.0),
+        None => Pt::default(),
+    };
+    let ctr = p;
+    let mut theta_set = false;
+    let defined = bp.is_some();
+    let mut side = 0u8;
+    let mut clip = true;
+    let mut dyna = false;
+    let mut unrecognized = false;
+    let mut constrain = false;
+    if !compass.is_empty() {
+        let mut chars = compass.chars();
+        let c0 = chars.next().unwrap_or('_');
+        let rest: &str = chars.as_str();
+        match c0 {
+            'e' if rest.is_empty() => {
+                p = match inside.as_deref_mut() {
+                    Some(f) => compass_point(f, ctr.y, maxv),
+                    None => Pt::new(bur.x, p.y),
+                };
+                theta_set = true;
+                constrain = true;
+                clip = false;
+                side = sides & RIGHT;
+            }
+            'w' if rest.is_empty() => {
+                p = match inside.as_deref_mut() {
+                    Some(f) => compass_point(f, ctr.y, -maxv),
+                    None => Pt::new(bll.x, p.y),
+                };
+                theta_set = true;
+                constrain = true;
+                clip = false;
+                side = sides & LEFT;
+            }
+            'n' | 's' => {
+                let top = c0 == 'n';
+                p.y = if top { bur.y } else { bll.y };
+                constrain = true;
+                clip = false;
+                match rest {
+                    "" => {
+                        let dy = if top { maxv } else { -maxv };
+                        p = match inside.as_deref_mut() {
+                            Some(f) => compass_point(f, dy, ctr.x),
+                            None => Pt::new(ctr.x, p.y),
+                        };
+                        side = sides & if top { TOP } else { BOTTOM };
+                    }
+                    "e" | "w" => {
+                        let dy = if top { maxv } else { -maxv };
+                        let dx = if rest == "e" { maxv } else { -maxv };
+                        p = match inside {
+                            Some(f) => compass_point(f, dy, dx),
+                            None => Pt::new(if rest == "e" { bur.x } else { bll.x }, p.y),
+                        };
+                        side = sides
+                            & (if top { TOP } else { BOTTOM }
+                                | if rest == "e" { RIGHT } else { LEFT });
+                    }
+                    _ => {
+                        p.y = ctr.y;
+                        constrain = false;
+                        clip = true;
+                        unrecognized = true;
+                    }
+                }
+            }
+            '_' => {
+                dyna = true;
+                side = sides;
+            }
+            'c' => {}
+            _ => unrecognized = true,
+        }
+        let _ = theta_set;
+    }
+    let mut port = Port {
+        p,
+        bp,
+        side,
+        defined: defined && !unrecognized,
+        clip,
+        dyna,
+        name: String::new(),
+    };
+    if unrecognized {
+        // `rv = 1` falls back to the center (shapes.c:2697-2699)
+        port.p = match bp {
+            Some((ll, ur)) => Pt::new((ll.x + ur.x) / 2.0, (ll.y + ur.y) / 2.0),
+            None => Pt::default(),
+        };
+    }
+    let _ = constrain;
+    port
+}
+
+/// `maxv = fmax(b.UR.x, b.UR.y) * 4` of the port box (shapes.c:2721-2723).
+fn maxv_of(ll: Pt, ur: Pt) -> f64 {
+    let _ = ll; // kept for signature parity with the C box argument
+    ur.x.max(ur.y) * 4.0
+}
+
+/// `record_port` (shapes.c:3732-3756).
+fn record_port(field: &Field, portname: &str, compass: Option<&str>) -> Port {
+    if portname.is_empty() {
+        return Port::default();
+    }
+    let compass = compass.unwrap_or("_");
+    let Some(subf) = map_rec_port(field, portname) else {
+        // an unknown port id: `compassPort` on the whole record box
+        return compass_port(
+            Some((field.b_ll, field.b_ur)),
+            compass,
+            field.sides,
+            None,
+            maxv_of(field.b_ll, field.b_ur),
+        );
+    };
+    compass_port(Some((subf.b_ll, subf.b_ur)), compass, subf.sides, None, 1.0)
+}
+
+/// The shape port functions (`poly_port`/`record_port`, shapes.c:2880-2925)
+/// dispatched like `chkPort`'s `portfn` argument.
+fn node_port(n: &NodeGeom, portname: &str, compass: Option<&str>) -> Port {
+    match n.shape.kind {
+        ShapeKind::Record => match n.info.as_ref() {
+            Some(ShapeInfo::Record(f)) => record_port(f, portname, compass),
+            _ => Port::default(),
+        },
+        ShapeKind::Poly | ShapeKind::Point => {
+            if portname.is_empty() {
+                return Port::default();
+            }
+            // `poly_port`: IS_BOX shapes use the trivial box, everything else
+            // aims with the shape's inside function (shapes.c:2906-2917)
+            let compass = compass.unwrap_or(portname);
+            let mut ctx = InsideCtx::default();
+            let mut inside = |p: Pt| node_inside(&mut ctx, n, p);
+            compass_port(
+                None,
+                compass,
+                TOP | BOTTOM | LEFT | RIGHT,
+                Some(&mut inside),
+                4.0 * n.lw.max(n.ht / 2.0),
+            )
+        }
+        ShapeKind::Epsf => Port::default(),
+    }
+}
+
+/// `closestSide` (shapes.c:4259-4318) for rankdir TB.
+fn closest_side(n: &NodeGeom, other: &NodeGeom, oldport: &Port) -> Option<&'static str> {
+    const SIDE_PORT: [&str; 4] = ["s", "e", "n", "w"];
+    let sides = oldport.side;
+    if sides == 0 || sides == (TOP | BOTTOM | LEFT | RIGHT) {
+        return None; // use center
+    }
+    let (bll, bur) = oldport.bp?;
+    let pt = n.coord;
+    let opt = other.coord;
+    let mut rv = None;
+    let mut mind = 0.0f64;
+    for i in 0..4usize {
+        // indexed by the side bit position, exactly like C's BOTTOM_IX walk
+        #[allow(clippy::needless_range_loop)]
+        if sides & (1 << i) == 0 {
+            continue;
+        }
+        let mut p = match i {
+            0 => Pt::new((bll.x + bur.x) / 2.0, bll.y), // BOTTOM
+            1 => Pt::new(bur.x, (bll.y + bur.y) / 2.0), // RIGHT
+            2 => Pt::new((bll.x + bur.x) / 2.0, bur.y), // TOP
+            _ => Pt::new(bll.x, (bll.y + bur.y) / 2.0), // LEFT
+        };
+        p.x += pt.x;
+        p.y += pt.y;
+        let d = dist2(p, opt);
+        if rv.is_none() || d < mind {
+            mind = d;
+            rv = Some(SIDE_PORT[i]);
+        }
+    }
+    rv
+}
+
+/// `resolvePort` (shapes.c:4322-4331).
+fn resolve_port(n: &NodeGeom, other: &NodeGeom, oldport: &Port) -> Port {
+    let Some(compass) = closest_side(n, other, oldport) else {
+        let mut p = oldport.clone();
+        p.dyna = false;
+        return p;
+    };
+    let maxv = oldport
+        .bp
+        .map(|(ll, ur)| maxv_of(ll, ur))
+        .unwrap_or_else(|| 4.0 * n.lw.max(n.ht / 2.0));
+    let mut port = compass_port(oldport.bp, compass, oldport.side, None, maxv);
+    port.defined = true;
+    port.clip = false;
+    port.dyna = false;
+    port
+}
+
+// ------------------------------------------------------------------ layout
+
+/// The `EDGE_TYPE` selection of `setEdgeType`/`edgeType` (utils.c) reduced to
+/// what this port routes: the neato default straight line, or none.
+fn edge_type(g: &Graph) -> io::Result<bool> {
+    let Some(s) = g.attr(&[], AttrCat::Graph, "splines") else {
+        return Ok(true); // the `EDGETYPE_LINE` default of `neato_init_graph`
+    };
+    if s.is_empty() {
+        return Ok(false); // EDGETYPE_NONE: no splines at all
+    }
+    let line =
+        matches!(s.to_ascii_lowercase().as_str(), "line" | "false" | "no") || s.starts_with('0');
+    if line {
+        return Ok(true);
+    }
+    if s.eq_ignore_ascii_case("none") {
+        return Ok(false);
+    }
+    let known = s
+        .to_ascii_lowercase()
+        .starts_with(|c: char| c.is_ascii_digit())
+        || matches!(
+            s.to_ascii_lowercase().as_str(),
+            "true" | "yes" | "spline" | "polyline" | "ortho" | "curved" | "compound"
+        );
+    if !known {
+        // unknown values warn upstream and keep the default
+        return Ok(true);
+    }
+    Err(io::Error::other(
+        "splines values other than \"line\" are not ported in this build",
+    ))
+}
+
+/// `compute_bb` (utils.c:633-702) at `init_nop` time: nodes (no splines or
+/// labels exist yet) plus the bounding boxes of the clusters that declared a
+/// `bb` attribute (utils.c:694-697).
+fn compute_bb(nodes: &[NodeGeom], clusters: &[(Pt, Pt)]) -> (Pt, Pt) {
+    if nodes.is_empty() && clusters.is_empty() {
+        return (Pt::default(), Pt::default());
+    }
+    let mut bb = (Pt::new(IN_MAX, IN_MAX), Pt::new(-IN_MAX, -IN_MAX));
+    for n in nodes {
+        // coord(n) = 72 * ND_pos (utils.c:157-165)
+        let ptf = Pt::new(POINTS_PER_INCH * n.pos.x, POINTS_PER_INCH * n.pos.y);
+        let s2 = Pt::new((n.lw + n.rw) / 2.0, n.ht / 2.0);
+        let b_ll = ptf.sub(s2);
+        let b_ur = ptf.add(s2);
+        bb.0.x = bb.0.x.min(b_ll.x);
+        bb.0.y = bb.0.y.min(b_ll.y);
+        bb.1.x = bb.1.x.max(b_ur.x);
+        bb.1.y = bb.1.y.max(b_ur.y);
+        if let Some(xl) = &n.xlabel
+            && xl.set
+        {
+            add_label_bb(&mut bb, xl.pos, xl.dimen);
+        }
+    }
+    // `for (int i = 1; i <= GD_n_cluster(g); i++) EXPANDBB(&bb, B2BF(...))`
+    for (ll, ur) in clusters {
+        bb.0.x = bb.0.x.min(ll.x);
+        bb.0.y = bb.0.y.min(ll.y);
+        bb.1.x = bb.1.x.max(ur.x);
+        bb.1.y = bb.1.y.max(ur.y);
+    }
+    bb
+}
+
+/// `is_a_cluster` (utils.c:704-710): the name starts with `cluster`
+/// (case-insensitive `strncasecmp`) or the `cluster` attribute is true.
+fn is_a_cluster(name: &str, cluster_attr: Option<&str>) -> bool {
+    name.get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("cluster"))
+        || mapbool(cluster_attr.unwrap_or_default())
+}
+
+/// `chkBB` (neatoinit.c:412-433): a parseable `bb` attribute of the subgraph's
+/// own value; a LL.y above UR.y is normalized (the `-y` form).
+fn chk_bb(sub: &Graph) -> Option<(Pt, Pt)> {
+    let s = sub.attrs.own.get("bb")?;
+    let mut it = s.split(',');
+    let llx = strtod_prefix(it.next()?)?;
+    let lly = strtod_prefix(it.next()?)?;
+    let urx = strtod_prefix(it.next()?)?;
+    let ury = strtod_prefix(it.next()?)?;
+    // C checks `sscanf(...) == 4`: a trailing junk token would still parse in
+    // C (no %c), so any four leading doubles count
+    let (mut ll, mut ur) = (Pt::new(llx, lly), Pt::new(urx, ury));
+    if ll.y > ur.y {
+        std::mem::swap(&mut ll.y, &mut ur.y);
+    }
+    Some((ll, ur))
+}
+
+/// `nop_init_graphs` + `dfs` (neatoinit.c:455-495): every subgraph that
+/// `is_a_cluster` and carries a parseable `bb` registers as a cluster of its
+/// parent; non-cluster subgraphs are transparent (their own subgraphs attach
+/// to the same parent). Only the bbs seen outside an already-registered
+/// cluster fold into the root's bounding box.
+fn collect_cluster_bbs(g: &Graph) -> Vec<(Pt, Pt)> {
+    fn walk(g: &Graph, path: &[usize], out: &mut Vec<(Pt, Pt)>, registered: bool) {
+        for (i, sub) in g.subgraph(path).subgraphs.iter().enumerate() {
+            let mut child = path.to_vec();
+            child.push(i);
+            let bb = if is_a_cluster(&sub.name, sub.attrs.own.get("cluster")) {
+                chk_bb(sub)
+            } else {
+                None
+            };
+            match bb {
+                Some(bb) => {
+                    if !registered {
+                        out.push(bb);
+                    }
+                    // registered: further clusters attach to this cluster
+                    walk(g, &child, out, true);
+                }
+                // `dfs`'s transparent branch: this subgraph's own subgraphs
+                // attach to the same parent
+                None => walk(g, &child, out, registered),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(g, &[], &mut out, false);
+    out
+}
+
+/// The equivalence classes of `splineEdges` (neatosplines.c:754-774): edges
+/// over the same unordered node pair with the same port points share a
+/// leader. The C map is a `Dtoset` keyed by the canonical endpoint pair.
+fn equivalence_classes(edges: &[EdgeGeom]) -> Vec<Vec<usize>> {
+    // (tail, head, port bits) canonicalized the way `equivEdge` does
+    type EquivKey = (usize, u64, u64, usize, u64, u64);
+    let mut classes: Vec<(EquivKey, Vec<usize>)> = Vec::new();
+    let mut walk: Vec<usize> = (0..edges.len()).collect();
+    walk.sort_by_key(|&i| {
+        let e = &edges[i];
+        (e.tail, e.head, e.index)
+    });
+    for &i in &walk {
+        let e = &edges[i];
+        let tp = [e.tail_port.p.x.to_bits(), e.tail_port.p.y.to_bits()];
+        let hp = [e.head_port.p.x.to_bits(), e.head_port.p.y.to_bits()];
+        let key = if e.tail < e.head {
+            (e.tail, tp[0], tp[1], e.head, hp[0], hp[1])
+        } else if e.tail > e.head {
+            (e.head, hp[0], hp[1], e.tail, tp[0], tp[1])
+        } else if tp[0] < hp[0] || (tp[0] == hp[0] && tp[1] <= hp[1]) {
+            (e.tail, tp[0], tp[1], e.tail, hp[0], hp[1])
+        } else {
+            (e.tail, hp[0], hp[1], e.tail, tp[0], tp[1])
+        };
+        match classes.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, members)) => members.push(i),
+            None => classes.push((key, vec![i])),
+        }
+    }
+    classes.into_iter().map(|(_, members)| members).collect()
+}
+
+/// The `splineEdges` → `spline_edges_` walk for `EDGETYPE_LINE`
+/// (neatosplines.c:586-715, 730-787).
+fn spline_edges(
+    g: &Graph,
+    nodes: &[NodeGeom],
+    edges: &mut [EdgeGeom],
+    bb: &mut (Pt, Pt),
+) -> io::Result<()> {
+    let classes = equivalence_classes(edges);
+    // `ED_count`: 1 (+1 per member) for the leader of a class, 0 for
+    // followers (neatosplines.c:113-130)
+    let mut count = vec![0usize; edges.len()];
+    let mut to_virt = vec![None::<usize>; edges.len()];
+    for class in &classes {
+        let leader = class[0];
+        count[leader] = class.len();
+        // the chain order is leader → last follower → … → first follower
+        let mut prev = leader;
+        for &f in class[1..].iter().rev() {
+            to_virt[prev] = Some(f);
+            prev = f;
+        }
+    }
+    let chain_of = |leader: usize| -> Vec<usize> {
+        let mut chain = vec![leader];
+        let mut cur = to_virt[leader];
+        while let Some(next) = cur {
+            chain.push(next);
+            cur = to_virt[next];
+        }
+        chain
+    };
+    // the drawing pass (neatosplines.c:649-703), in (tail, head, seq) order
+    let mut walk: Vec<usize> = (0..edges.len()).collect();
+    walk.sort_by_key(|&i| {
+        let e = &edges[i];
+        (e.tail, e.head, e.index)
+    });
+    for &i in &walk {
+        if count[i] == 0 {
+            continue; // only do representative (neatosplines.c:654)
+        }
+        if edges[i].tail == edges[i].head {
+            let class = chain_of(i);
+            self_right(g, nodes, edges, &class, bb)?;
+        } else {
+            let class = chain_of(i);
+            make_straight_edges(g, nodes, edges, &class, bb)?;
+        }
+    }
+    Ok(())
+}
+
+/// `addXLabels` (postproc.c:404-596): position every unset edge label via the
+/// xlabel solver and grow the bbox. Only node xlabels and edge labels exist
+/// in this port (edge `xlabel`/`headlabel`/`taillabel` are not produced by
+/// any accepted input).
+fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()> {
+    let any_node_xlabel = model.nodes.iter().any(|n| n.xlabel.is_some());
+    let any_edge_label = model.edges.iter().any(|e| e.label.is_some());
+    if !any_node_xlabel && !any_edge_label {
+        return Ok(());
+    }
+    // `HAVE_EDGE` (postproc.c:399)
+    let have_edge = |e: &EdgeGeom| et_present && e.spl.is_some();
+    // the out-edge walk order of `agfstout`/`agnxtout`: (head seq, edge seq)
+    let mut walk: Vec<usize> = (0..model.edges.len()).collect();
+    walk.sort_by_key(|&i| {
+        let e = &model.edges[i];
+        (e.tail, e.head, e.index)
+    });
+    let mut out_edges_of: Vec<Vec<usize>> = vec![Vec::new(); model.nodes.len()];
+    for &i in &walk {
+        out_edges_of[model.edges[i].tail].push(i);
+    }
+
+    // the object array of `addXLabels`, filled in C's order
+    // (postproc.c:444-556): per node — the node box, its own xlabel, then its
+    // out-edges' labels in the walk order, each consuming one object slot
+    let mut objs: Vec<XObject> = Vec::new();
+    let mut xls: Vec<XLabel> = Vec::new();
+    let mut targets: Vec<XTarget> = Vec::new();
+    // the `bb` accumulator of addNodeObj/addLabelObj/adjustBB
+    // (postproc.c:292-361) — the placement parameters' bounding box
+    let mut obj_bb = (Pt::new(f64::MAX, f64::MAX), Pt::new(-f64::MAX, -f64::MAX));
+    let adjust = |bb: &mut (Pt, Pt), pos: Pt, sz: Pt| {
+        bb.0.x = bb.0.x.min(pos.x);
+        bb.0.y = bb.0.y.min(pos.y);
+        bb.1.x = bb.1.x.max(pos.x + sz.x);
+        bb.1.y = bb.1.y.max(pos.y + sz.y);
+    };
+    for n in model.nodes.iter() {
+        // `addNodeObj` (postproc.c:345-361)
+        let sz = Pt::new(inch2ps(n.width), inch2ps(n.height));
+        let pos = Pt::new(n.coord.x - sz.x / 2.0, n.coord.y - sz.y / 2.0);
+        adjust(&mut obj_bb, pos, sz);
+        objs.push(XObject { pos, sz, lbl: None });
+        let obji = objs.len() - 1;
+        if let Some(xl) = &n.xlabel {
+            if xl.set {
+                // `addLabelObj` in its own slot
+                let p = Pt::new(xl.pos.x - xl.dimen.x / 2.0, xl.pos.y - xl.dimen.y / 2.0);
+                adjust(&mut obj_bb, p, xl.dimen);
+                objs.push(XObject {
+                    pos: p,
+                    sz: xl.dimen,
+                    lbl: None,
+                });
+            } else {
+                // `addXLabel` attached to the node's own object
+                let xi = xls.len();
+                xls.push(XLabel {
+                    sz: xl.dimen,
+                    pos: xl.pos,
+                    set: false,
+                });
+                targets.push(XTarget::NodeX(n.id));
+                objs[obji].lbl = Some(xi);
+            }
+        }
+        for &ei in &out_edges_of[n.id] {
+            let Some(l) = &model.edges[ei].label else {
+                continue;
+            };
+            if l.set {
+                let p = Pt::new(l.pos.x - l.dimen.x / 2.0, l.pos.y - l.dimen.y / 2.0);
+                adjust(&mut obj_bb, p, l.dimen);
+                objs.push(XObject {
+                    pos: p,
+                    sz: l.dimen,
+                    lbl: None,
+                });
+            } else if have_edge(&model.edges[ei]) {
+                // `addXLabel` with initObj = 1: a point object at the midpoint
+                let pos = edge_midpoint(&model.edges[ei]);
+                objs.push(XObject {
+                    pos,
+                    sz: Pt::default(),
+                    lbl: None,
+                });
+                let xi = xls.len();
+                xls.push(XLabel {
+                    sz: l.dimen,
+                    pos: l.pos,
+                    set: false,
+                });
+                targets.push(XTarget::EdgeLabel(ei));
+                let oi = objs.len() - 1;
+                objs[oi].lbl = Some(xi);
+            }
+        }
+    }
+    if xls.is_empty() {
+        return Ok(()); // `if (n_lbls == 0) return` (postproc.c:474)
+    }
+    // `xlinitialize`: the R-tree scan order over the finished object array
+    let candidate_order = hilbert_candidate_order(&objs, &xls, obj_bb)?;
+    let force = mapbool(late_nnstring(
+        g.attr(&[], AttrCat::Graph, "forcelabels"),
+        "true",
+    ));
+    place_labels(&mut objs, &mut xls, &candidate_order, force);
+    // the tail loop (postproc.c:569-580): centers go back on the labels
+    for (xi, xlp) in xls.iter().enumerate() {
+        if !xlp.set {
+            continue;
+        }
+        let pos = center_pt(xlp);
+        match targets[xi] {
+            XTarget::EdgeLabel(i) => {
+                let l = model.edges[i].label.as_mut().unwrap();
+                l.set = true;
+                l.pos = pos;
+                let mut bb = (model.bb_ll, model.bb_ur);
+                update_bb(&mut bb, l);
+                model.bb_ll = bb.0;
+                model.bb_ur = bb.1;
+            }
+            XTarget::NodeX(id) => {
+                let l = model.nodes[id].xlabel.as_mut().unwrap();
+                l.set = true;
+                l.pos = pos;
+                let mut bb = (model.bb_ll, model.bb_ur);
+                update_bb(&mut bb, l);
+                model.bb_ll = bb.0;
+                model.bb_ur = bb.1;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `gv_postprocess(g, 0)` (postproc.c:607-644) without translation.
+fn gv_postprocess(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()> {
+    // `place_graph_label`: no cluster carries a label in this port; the root
+    // graph label is NULL in the nop path
+    add_xlabels(model, g, et_present)?;
+    Ok(())
+}
+
+// ------------------------------------------------------------------- build
+
+/// `common_init_node` (utils.c:427-457) plus `gv_nodesize`: one `NodeGeom`.
+fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8) -> io::Result<NodeGeom> {
+    let node = g.node(id);
+    let width = late_double(g.node_attr(id, "width"), DEFAULT_NODEWIDTH, MIN_NODEWIDTH);
+    let height = late_double(
+        g.node_attr(id, "height"),
+        DEFAULT_NODEHEIGHT,
+        MIN_NODEHEIGHT,
+    );
+    let shape_name = late_nnstring(g.node_attr(id, "shape"), DEFAULT_NODESHAPE).to_string();
+    if g.node_attr(id, "shapefile").is_some_and(|s| !s.is_empty()) {
+        return Err(io::Error::other(
+            "shapefile (custom/epsf shapes) is not ported in this build",
+        ));
+    }
+    let shape = bind_shape(&shape_name);
+    let fontsize = late_double(g.node_attr(id, "fontsize"), DEFAULT_FONTSIZE, MIN_FONTSIZE);
+    let fontname = late_nnstring(g.node_attr(id, "fontname"), DEFAULT_FONTNAME).to_string();
+    let fontcolor = late_nnstring(g.node_attr(id, "fontcolor"), DEFAULT_COLOR).to_string();
+    // `N_label` is declared upstream with the `\N` default (input.c:731)
+    let raw = g.node_attr(id, "label").unwrap_or("\\N");
+    let html = node.attrs.is_html("label");
+    let obj = ObjRef::Node {
+        graph: graph_name.to_string(),
+        name: node.name.clone(),
+    };
+    let label = make_label(
+        raw,
+        html,
+        shape.kind == ShapeKind::Record,
+        fontsize,
+        &fontname,
+        &fontcolor,
+        &obj,
+    );
+    let label_html = label.html && shape.kind != ShapeKind::Record;
+    let mut label = label;
+    if label_html {
+        // `write_plain` prints `agxget(n, N_label)` — the raw attribute — for
+        // an html node label, unaffected by make_label's `<TABLE>` text
+        // replacement (htmltable.c:1906-1913 only touches `lp->text`, which
+        // plain reads for edges)
+        label.text = raw.to_string();
+    }
+    let mut n = NodeGeom {
+        id,
+        name: node.name.clone(),
+        pos: Pt::default(),
+        coord: Pt::default(),
+        width,
+        height,
+        outline_width: width,
+        outline_height: height,
+        lw: 0.0,
+        rw: 0.0,
+        ht: 0.0,
+        label,
+        label_html,
+        xlabel: None,
+        shape,
+        info: None,
+        penwidth: DEFAULT_NODEPENWIDTH,
+        style: String::new(),
+        pencolor: String::new(),
+        fillcolor: String::new(),
+    };
+    let attrs = NodeAttrs { g, id };
+    match n.shape.kind {
+        ShapeKind::Poly => poly_init(&mut n, &attrs),
+        ShapeKind::Record => record_init(&mut n, &attrs, rankdir)?,
+        ShapeKind::Point => point_init(&mut n, &attrs),
+        ShapeKind::Epsf => {
+            return Err(io::Error::other("epsf shapes are not ported in this build"));
+        }
+    }
+    // `gv_nodesize(n, GD_flip=false)` (utils.c:1536-1550)
+    let w = inch2ps(n.width);
+    n.lw = w / 2.0;
+    n.rw = w / 2.0;
+    n.ht = inch2ps(n.height);
+    // the node xlabel (utils.c:442-448)
+    if let Some(xl) = g.node_attr(id, "xlabel").filter(|s| !s.is_empty()) {
+        let html = node.attrs.is_html("xlabel");
+        let l = make_label(xl, html, false, fontsize, &fontname, &fontcolor, &obj);
+        n.xlabel = Some(l);
+    }
+    Ok(n)
+}
+
+/// `common_init_edge` (utils.c:505-569): one `EdgeGeom`.
+fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str) -> io::Result<EdgeGeom> {
+    let e = &g.subgraph(&[]).edges[i];
+    let (tail, head) = (e.tail, e.head);
+    let directed = g.kind == GraphKind::Digraph;
+    let tail_raw = g.edge_attr(&[], i, "tailport").unwrap_or_default();
+    let head_raw = g.edge_attr(&[], i, "headport").unwrap_or_default();
+    let (tname, tcompass) = chk_port(tail_raw);
+    let (hname, hcompass) = chk_port(head_raw);
+    let label = match g.edge_attr(&[], i, "label") {
+        Some(raw) if !raw.is_empty() => {
+            // `initFontEdgeAttr` (utils.c:447-453)
+            let fontsize = late_double(
+                g.edge_attr(&[], i, "fontsize"),
+                DEFAULT_FONTSIZE,
+                MIN_FONTSIZE,
+            );
+            let fontname =
+                late_nnstring(g.edge_attr(&[], i, "fontname"), DEFAULT_FONTNAME).to_string();
+            let fontcolor =
+                late_nnstring(g.edge_attr(&[], i, "fontcolor"), DEFAULT_COLOR).to_string();
+            let html = e.attrs.is_html("label");
+            let obj = ObjRef::Edge {
+                graph: graph_name.to_string(),
+                tail: nodes[tail].name.clone(),
+                head: nodes[head].name.clone(),
+                tail_port: tname.to_string(),
+                head_port: hname.to_string(),
+                directed,
+            };
+            Some(make_label(
+                raw, html, false, fontsize, &fontname, &fontcolor, &obj,
+            ))
+        }
+        _ => None,
+    };
+    let mut tail_port = node_port(&nodes[tail], tname, tcompass);
+    tail_port.name = tcompass.unwrap_or(tname).to_string();
+    let mut head_port = node_port(&nodes[head], hname, hcompass);
+    head_port.name = hcompass.unwrap_or(hname).to_string();
+    Ok(EdgeGeom {
+        index: i,
+        tail,
+        head,
+        label,
+        tail_port,
+        head_port,
+        spl: None,
+        penwidth: late_double(g.edge_attr(&[], i, "penwidth"), 1.0, 0.0),
+        arrowsize: late_double(g.edge_attr(&[], i, "arrowsize"), 1.0, 0.0),
+        style: String::new(),
+        color: String::new(),
+    })
+}
+
+/// The `neato_layout` `Nop` branch plus `gv_postprocess`, up to the state
+/// `write_plain` prints.
+fn build(g: &Graph) -> io::Result<Model> {
+    let graph_name = g.name.clone();
+    // the rankdir spelling (input.c:642-656): only its effect on the node
+    // sizing and the record orientation is ported
+    let rankdir = match late_nnstring(g.attr(&[], AttrCat::Graph, "rankdir"), "TB") {
+        "LR" => 1u8,
+        "BT" => 2u8,
+        "RL" => 3u8,
+        _ => 0u8,
+    };
+    // -- neato_init_graph → neato_init_node_edge (common_init_node/edge) --
+    let mut nodes = Vec::new();
+    for (id, _) in g.iter_nodes() {
+        nodes.push(init_node(g, id, &graph_name, rankdir)?);
+    }
+    let mut edges = Vec::new();
+    for i in 0..g.subgraph(&[]).edges.len() {
+        edges.push(init_edge(g, i, &nodes, &graph_name)?);
+    }
+    let mut model = Model {
+        nodes,
+        edges,
+        bb_ll: Pt::default(),
+        bb_ur: Pt::default(),
+    };
+    // P23/neatoinit.c:365-418: `nop_init_edges` + `user_spline` give an edge
+    // whose `pos` attribute is non-empty its spline verbatim for Nop = 2 (and
+    // `neato_translate` then shifts it), while this port routes straight
+    // lines — such a run must not render here
+    if g.layout.nop_level == 2
+        && g.attr_def(&[], AttrCat::Edge, "pos").is_some()
+        && g.subgraph(&[])
+            .edges
+            .iter()
+            .any(|e| !e.attrs.get("pos").unwrap_or_default().is_empty())
+    {
+        return Err(io::Error::other(
+            "nop2 edge-pos spline reuse (neatoinit.c:365-418) is not ported in this build",
+        ));
+    }
+    // `init_nop`'s position scan (neatoinit.c:527-534): the failure form —
+    // the first node without a position (unless its name starts with
+    // `cluster`) killed the layout before any geometry was assigned. The dot
+    // engine never runs the nop pipeline at all, so nothing is cached and
+    // every node reads as unpositioned (the M0 dot-engine boundary).
+    let pos_of = |id: NodeId| -> Option<[f64; 2]> { g.layout.pos.get(id).copied().flatten() };
+    let failed = g
+        .iter_nodes()
+        .any(|(id, n)| pos_of(id).is_none() && !n.name.as_bytes().starts_with(b"cluster"));
+    if failed {
+        return Ok(model);
+    }
+    // `adjustNodes` (adjust.c:999): the default `overlap` value is AM_NONE
+    if let Some(overlap) = g.attr(&[], AttrCat::Graph, "overlap")
+        && !overlap.is_empty()
+        && !mapbool(overlap)
+    {
+        return Err(io::Error::other(
+            "overlap adjustment is not ported in this build",
+        ));
+    }
+    // `_neato_set_aspect`: only `ratio` scales
+    if let Some(ratio) = g.attr(&[], AttrCat::Graph, "ratio")
+        && !ratio.is_empty()
+    {
+        return Err(io::Error::other(
+            "ratio scaling is not ported in this build",
+        ));
+    }
+    if rankdir != 0 {
+        // the LR/BT/RL rotations of the drawing (translate_drawing,
+        // poly_inside's ccwrotatepf) are not ported
+        return Err(io::Error::other(
+            "rankdir rotations are not ported in this build",
+        ));
+    }
+    // `user_pos`'s division: `ND_pos` is the attribute in inches
+    for (id, _) in g.iter_nodes() {
+        if let Some(p) = pos_of(id) {
+            model.nodes[id].pos = Pt::new(p[0] / POINTS_PER_INCH, p[1] / POINTS_PER_INCH);
+        }
+    }
+    // `nop_init_graphs` (neatoinit.c:455-495): the clusters that declared a
+    // `bb` attribute register here and fold into the bounding box
+    let clusters = collect_cluster_bbs(g);
+    // `compute_bb` (utils.c:633)
+    let bb = compute_bb(&model.nodes, &clusters);
+    model.bb_ll = bb.0;
+    model.bb_ur = bb.1;
+    // `neato_translate` (neatosplines.c:992-1020): bbox LL to the origin
+    let translate = !mapbool(late_nnstring(
+        g.attr(&[], AttrCat::Graph, "notranslate"),
+        "false",
+    ));
+    if translate && (model.bb_ll.x != 0.0 || model.bb_ll.y != 0.0) {
+        let ll = model.bb_ll;
+        let offset = Pt::new(ps2inch(ll.x), ps2inch(ll.y));
+        for n in model.nodes.iter_mut() {
+            n.pos.x -= offset.x;
+            n.pos.y -= offset.y;
+        }
+        model.bb_ll = model.bb_ll.sub(ll);
+        model.bb_ur = model.bb_ur.sub(ll);
+    }
+    // `neato_set_aspect` (neatosplines.c:1111-1127)
+    for n in model.nodes.iter_mut() {
+        n.coord = Pt::new(POINTS_PER_INCH * n.pos.x, POINTS_PER_INCH * n.pos.y);
+    }
+    // `spline_edges0(g, false)` — `resolvePorts` first (splineEdges)
+    let et_present = edge_type(g)?;
+    if et_present {
+        let ports: Vec<(Port, Port)> = model
+            .edges
+            .iter()
+            .map(|e| (e.tail_port.clone(), e.head_port.clone()))
+            .collect();
+        for (i, e) in model.edges.iter_mut().enumerate() {
+            if e.tail_port.dyna {
+                let (tn, hn) = (e.tail, e.head);
+                e.tail_port = resolve_port(&model.nodes[tn], &model.nodes[hn], &ports[i].0);
+            }
+            if e.head_port.dyna {
+                let (tn, hn) = (e.tail, e.head);
+                e.head_port = resolve_port(&model.nodes[hn], &model.nodes[tn], &ports[i].1);
+            }
+        }
+        let mut bb = (model.bb_ll, model.bb_ur);
+        spline_edges(g, &model.nodes, &mut model.edges, &mut bb)?;
+        model.bb_ll = bb.0;
+        model.bb_ur = bb.1;
+    }
+    // `gv_postprocess(g, 0)`
+    gv_postprocess(&mut model, g, et_present)?;
+    Ok(model)
+}
+
+// ------------------------------------------------------------- write_plain
+
+/// `write_plain` (output.c:129-213).
+fn write_plain(model: &Model, w: &mut dyn io::Write) -> io::Result<()> {
+    // `graph <zoom> <W> <H>` (output.c:140-144); `job->zoom` is 1
+    put(w, "graph ")?;
+    put(w, &printdouble(1.0))?;
+    put(w, " ")?;
+    put(w, &printdouble(ps2inch(model.bb_ur.x)))?;
+    put(w, " ")?;
+    put(w, &printdouble(ps2inch(model.bb_ur.y)))?;
+    put(w, "\n")?;
+    // nodes in creation order (`IS_CLUST_NODE` never applies under nop)
+    for n in &model.nodes {
+        put(w, "node ")?;
+        put(w, &agstrcanon(&n.name))?;
+        put(w, " ")?;
+        put(w, &printdouble(ps2inch(n.coord.x)))?;
+        put(w, " ")?;
+        put(w, &printdouble(ps2inch(n.coord.y)))?;
+        put(w, " ")?;
+        put(w, &printdouble(n.width))?;
+        put(w, " ")?;
+        put(w, &printdouble(n.height))?;
+        put(w, " ")?;
+        // output.c:153-159: an HTML label prints the raw attribute as `<…>`
+        if n.label_html {
+            put(w, "<")?;
+            put(w, &n.label.text)?;
+            put(w, ">")?;
+        } else {
+            put(w, &agstrcanon(&n.label.text))?;
+        }
+        put(w, " ")?;
+        put(w, &n.style)?;
+        put(w, " ")?;
+        put(w, &n.shape.name)?;
+        put(w, " ")?;
+        put(w, &n.pencolor)?;
+        put(w, " ")?;
+        put(w, &n.fillcolor)?;
+        put(w, "\n")?;
+    }
+    // edges grouped by tail, each tail's out-edges by (head seq, edge seq)
+    let mut walk: Vec<usize> = (0..model.edges.len()).collect();
+    walk.sort_by_key(|&i| {
+        let e = &model.edges[i];
+        (e.tail, e.head, e.index)
+    });
+    for &i in &walk {
+        let e = &model.edges[i];
+        if let Some(spl) = &e.spl {
+            let spline_points: usize = spl.iter().map(|b| b.list.len()).sum();
+            put(w, "edge")?;
+            put(w, " ")?;
+            put(w, &agstrcanon(&model.nodes[e.tail].name))?;
+            put(w, " ")?;
+            put(w, &agstrcanon(&model.nodes[e.head].name))?;
+            put(w, " ")?;
+            put(w, &printint(spline_points))?;
+            for bz in spl {
+                for p in &bz.list {
+                    put(w, " ")?;
+                    put(w, &printdouble(ps2inch(p.x)))?;
+                    put(w, " ")?;
+                    put(w, &printdouble(ps2inch(p.y)))?;
+                }
+            }
+        }
+        if let Some(l) = &e.label {
+            put(w, " ")?;
+            put(w, &agstrcanon(&l.text))?;
+            put(w, " ")?;
+            put(w, &printdouble(ps2inch(l.pos.x)))?;
+            put(w, " ")?;
+            put(w, &printdouble(ps2inch(l.pos.y)))?;
+        }
+        put(w, " ")?;
+        put(w, &e.style)?;
+        put(w, " ")?;
+        put(w, &e.color)?;
+        put(w, "\n")?;
+    }
+    put(w, "stop\n")?;
+    Ok(())
+}
+
+/// Renders the laid-out graph in the plain format
+/// (`gvrender_core_dot.c:465`, `dot_end_graph` → `write_plain`).
+pub fn render_plain(g: &Graph, w: &mut dyn io::Write) -> io::Result<()> {
+    let mut model = build(g)?;
+    // the per-line attribute reads of output.c:164-170 and 207-208
+    for n in model.nodes.iter_mut() {
+        n.style = late_nnstring(g.node_attr(n.id, "style"), "solid").to_string();
+        n.pencolor = late_nnstring(g.node_attr(n.id, "color"), DEFAULT_COLOR).to_string();
+        // output.c:167-169: an empty fillcolor falls back to the pen color,
+        // whose own fallback is DEFAULT_FILL
+        let fill = g.node_attr(n.id, "fillcolor").unwrap_or_default();
+        if fill.is_empty() {
+            n.fillcolor = late_nnstring(g.node_attr(n.id, "color"), DEFAULT_FILL).to_string();
+        } else {
+            n.fillcolor = fill.to_string();
+        }
+    }
+    for e in model.edges.iter_mut() {
+        e.style = late_nnstring(g.edge_attr(&[], e.index, "style"), "solid").to_string();
+        e.color = late_nnstring(g.edge_attr(&[], e.index, "color"), DEFAULT_COLOR).to_string();
+    }
+    write_plain(&model, w)
 }

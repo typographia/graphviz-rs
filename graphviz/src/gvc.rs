@@ -279,6 +279,13 @@ pub enum LayoutFailure {
 /// equivalent the renderers read) and enforce `init_nop`'s position
 /// requirement; the remaining engines are the M0 boundary.
 pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
+    // the nop level rides on the layout for the renderers that read it
+    // (`nop`/`nop1` → 1, `nop2` → 2; gvlayout_neato_layout.c:59-70)
+    g.layout.nop_level = match engine {
+        Engine::Nop1 => 1,
+        Engine::Nop2 => 2,
+        _ => 0,
+    };
     match engine {
         Engine::Nop1 | Engine::Nop2 => nop(g),
         other => Err(LayoutFailure::Unimplemented(other)),

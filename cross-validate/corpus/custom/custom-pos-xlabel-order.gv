@@ -1,0 +1,7 @@
+// corpus/custom: pos + xlabel 摆放求解器的候选扫描顺序(Hilbert/RTree 序敏感;
+// 候选顺序决定 recordointrsx 的 slot 代表与 probe 的 area 比较)
+digraph G {
+a [pos="1.0,0.0", width=3, height=1, fontsize=48, label="xy", shape=ellipse];
+b [pos="2.6,0.9", width=3, height=1, label="xy", shape=plaintext];
+a -> b [label="MMMMMMMM", fontsize=48];
+}
