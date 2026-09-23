@@ -27,6 +27,7 @@ corpus/custom/custom-nested-cluster.gv
 corpus/custom/custom-ports.gv
 corpus/custom/custom-pos-box.gv
 corpus/custom/custom-pos-cluster.gv
+corpus/custom/custom-pos-edge-pos.gv
 corpus/custom/custom-pos-edges.gv
 corpus/custom/custom-pos-ellipse.gv
 corpus/custom/custom-pos-labels.gv

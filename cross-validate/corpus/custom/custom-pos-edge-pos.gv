@@ -1,0 +1,10 @@
+// corpus/custom: 边也带 pos(nop2 的 P10:nop_init_edges/user_spline 原样复用
+// 边 pos 作为样条 —— neatoinit.c:263-347, 365-418;nop1 仍按直线布线)。
+// a->b 是一条真实样条:s/x,y 与 e/x,y 是两端箭头锚点,其后 4 个点 = 3n+1
+// (n=1)。b->a 不带 pos,验证 nop2 下「复用 + 普通直线布线」并存。
+digraph {
+  a [pos="0,0", label="A"]
+  b [pos="200,100", label="B"]
+  a -> b [pos="s,20,20 e,180,90 20,20 90,40 140,60 180,90", label="ab"]
+  b -> a [label="back"]
+}

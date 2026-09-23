@@ -446,7 +446,9 @@ fn sscanf_doubles(s: &str, count: usize) -> Option<Vec<f64>> {
 /// a hexadecimal float, or a decimal float. Returns the value and the
 /// consumed byte length; `None` when no conversion happens (which is what
 /// makes `sscanf`'s conversion count come up short).
-fn c_strtod(s: &str) -> Option<(f64, usize)> {
+/// C `strtod`'s prefix (the `pos` grammars of neatoinit.c read attribute
+/// numbers through it).
+pub(crate) fn c_strtod(s: &str) -> Option<(f64, usize)> {
     let bytes = s.as_bytes();
     let mut i = bytes
         .iter()

@@ -691,7 +691,9 @@ pub struct EdgeRt {
     pub tail_port: shape::Port,
     pub head_port: shape::Port,
     pub label: Option<TextLabel>,
-    pub spl: Option<spline::Bezier>,
+    /// `ED_spl`: one Bézier per `pos` group (C's `splines->list`); empty
+    /// when the edge is not drawn (or not yet routed).
+    pub spl: Vec<spline::Bezier>,
     pub style: NodeStyle,
     pub colors: ObjectColors,
     pub penwidth: f64,
@@ -1120,7 +1122,7 @@ fn setup_edge(
         tail_port: shape::Port::center(),
         head_port: shape::Port::center(),
         label,
-        spl: None,
+        spl: Vec::new(),
         style,
         colors: ObjectColors { fill, stroke },
         penwidth,
@@ -1164,28 +1166,71 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         })
         .collect();
 
-    // P10 seam (post-merge micro-task): with `Nop > 1`, C's `nop_init_edges`
-    // + `user_spline` (neatoinit.c:263-347, 365-391) parse an edge `pos`
-    // attribute into `ED_spl` and reuse it verbatim, and `spline_edges_` skips
-    // re-routing those edges (`useEdges = Nop > 1`).  Wiring it needs the nop
-    // level at this seam, which lands with the model/engine change after
-    // t15 merges (P23); until then both nop engines route straight edges.
-
-    // init_nop: compute_bb (nodes only), then neato_translate when the lower
-    // left is not at the origin, then neato_set_aspect's ND_coord copy.
+    // init_nop: compute_bb, then neato_translate when the lower left is not
+    // at the origin, then neato_set_aspect's ND_coord copy.
     //
     // When `init_nop` reports `node %s in graph %s has no position` it returns
-    // -1 *before* any of that: `dot` still renders, but with every `ND_coord`
-    // at the origin and `GD_bb` left at (0,0)-(0,0) — the degenerate page the
-    // reference emits on this path (probed).  The port reads the same
-    // condition off the model: a non-`cluster` node without a parsed `pos`
-    // is exactly `init_nop`'s failure, and `gvc::layout` reports it without
-    // touching the graph.
+    // -1 *before* any of that — and before `nop_init_edges`, so a failed
+    // layout reuses no edge `pos` —: `dot` still renders, but with every
+    // `ND_coord` at the origin and `GD_bb` left at (0,0)-(0,0) — the
+    // degenerate page the reference emits on this path (probed).  The port
+    // reads the same condition off the model: a non-`cluster` node without a
+    // parsed `pos` is exactly `init_nop`'s failure, and `gvc::layout` reports
+    // it without touching the graph.
     let layout_ok = graph.iter_nodes().all(|(id, node)| {
         graph.layout.pos.get(id).copied().flatten().is_some()
             || node.name.as_bytes().starts_with(b"cluster")
     });
-    let mut bb = compute_bb(graph, &nodes, &pos);
+
+    // P10: `nop_init_edges` (neatoinit.c:365-391) + `user_spline`
+    // (neatoinit.c:263-347) — with `Nop >= 2` and a declared edge `pos`
+    // attribute, an edge whose `pos` parses carries that spline verbatim and
+    // `spline_edges_` skips re-routing it (`useEdges = Nop > 1`).
+    let mut user_spl: Vec<Option<Vec<spline::Bezier>>> = if layout_ok
+        && graph.layout.nop_level >= 2
+        && graph.attr_def(&[], AttrCat::Edge, "pos").is_some()
+    {
+        graph
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(idx, e)| {
+                spline::parse_user_spline(
+                    e.attrs.get("pos").unwrap_or_default(),
+                    edges[idx].sflag,
+                    edges[idx].eflag,
+                )
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    // `user_spline`'s tail (neatoinit.c:334-341): a parsed edge repositions
+    // its own label from the `lp` attribute (`set_label`); the head/tail/xlabel
+    // anchors are refused above, so only the plain label can exist here
+    for ((e, ge), spl) in edges.iter_mut().zip(graph.edges.iter()).zip(user_spl.iter()) {
+        let Some(spls) = spl else { continue };
+        if spls.is_empty() {
+            continue;
+        }
+        let Some(label) = &mut e.label else { continue };
+        if label.set {
+            continue;
+        }
+        // C: `set_label`: `if (lp && sscanf(lp, "%lf,%lf", &x, &y) == 2)`
+        if let Some(lp) = ge.attrs.get("lp")
+            && !lp.is_empty()
+            && let Some((a, b)) = lp.split_once(',')
+            && let Some(x) = text::c_atof(a)
+            && let Some(y) = text::c_atof(b)
+        {
+            label.pos = (x, y);
+            label.set = true;
+        }
+    }
+    // compute_bb (utils.c:633) expands over the spline points and *set* edge
+    // labels of every out-edge, after the nodes
+    let mut bb = compute_bb(graph, &nodes, &pos, &edges);
     if !layout_ok {
         for n in nodes.iter_mut() {
             n.coord = (0.0, 0.0);
@@ -1193,11 +1238,33 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         bb = ((0.0, 0.0), (0.0, 0.0));
     }
     if bb.0 .0 != 0.0 || bb.0 .1 != 0.0 {
-        // neato_translate: ND_pos -= PS2INCH(LL), bb -= LL
+        // neato_translate: ND_pos -= PS2INCH(LL), splines and set labels
+        // -= LL (translateE), bb -= LL
         let off = (bb.0 .0 / 72.0, bb.0 .1 / 72.0);
+        let ll = bb.0;
         for p in pos.iter_mut() {
             p.0 -= off.0;
             p.1 -= off.1;
+        }
+        for (e, spl) in edges.iter_mut().zip(user_spl.iter_mut()) {
+            let Some(spls) = spl else { continue };
+            for b in spls.iter_mut() {
+                for p in b.list.iter_mut() {
+                    p.0 -= ll.0;
+                    p.1 -= ll.1;
+                }
+                if b.sflag != 0 {
+                    b.sp = (b.sp.0 - ll.0, b.sp.1 - ll.1);
+                }
+                if b.eflag != 0 {
+                    b.ep = (b.ep.0 - ll.0, b.ep.1 - ll.1);
+                }
+            }
+            if let Some(label) = &mut e.label
+                && label.set
+            {
+                label.pos = (label.pos.0 - ll.0, label.pos.1 - ll.1);
+            }
         }
         bb.1 .0 -= bb.0 .0;
         bb.1 .1 -= bb.0 .1;
@@ -1206,6 +1273,12 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     }
     for (i, n) in nodes.iter_mut().enumerate() {
         n.coord = (pos[i].0 * 72.0, pos[i].1 * 72.0);
+    }
+    // the reused splines are final: install them before the routing pass
+    for (e, spl) in edges.iter_mut().zip(user_spl) {
+        if let Some(spls) = spl {
+            e.spl = spls;
+        }
     }
 
     // spline_edges0(g, false): every non-self edge is a straight line, self
@@ -1355,9 +1428,15 @@ fn late_bool(graph: &Graph, name: &str, default: bool) -> bool {
     }
 }
 
-/// C: `compute_bb` — the node boxes (labels only enter through xlabels and
-/// positioned edge labels, which do not exist yet).
-fn compute_bb(graph: &Graph, nodes: &[NodeRt], pos: &[(f64, f64)]) -> (Pt, Pt) {
+/// C: `compute_bb` (utils.c:633) — the node boxes, then every out-edge's
+/// spline points and *set* labels (`addLabelBB`).  Routed splines do not exist
+/// yet, so only reused `pos` splines and `lp`-positioned labels land here.
+fn compute_bb(
+    graph: &Graph,
+    nodes: &[NodeRt],
+    pos: &[(f64, f64)],
+    edges: &[EdgeRt],
+) -> (Pt, Pt) {
     let count = graph.iter_nodes().count();
     if count == 0 {
         return ((0.0, 0.0), (0.0, 0.0));
@@ -1372,6 +1451,28 @@ fn compute_bb(graph: &Graph, nodes: &[NodeRt], pos: &[(f64, f64)]) -> (Pt, Pt) {
         bb.0 .1 = bb.0 .1.min(ll.1);
         bb.1 .0 = bb.1 .0.max(ur.0);
         bb.1 .1 = bb.1 .1.max(ur.1);
+    }
+    // `for (e = agfstout(g, n); …)` — the expansion is min/max, so the edge
+    // walk's order cannot change the result
+    for e in edges {
+        for spl in &e.spl {
+            for p in &spl.list {
+                bb.0 .0 = bb.0 .0.min(p.0);
+                bb.0 .1 = bb.0 .1.min(p.1);
+                bb.1 .0 = bb.1 .0.max(p.0);
+                bb.1 .1 = bb.1 .1.max(p.1);
+            }
+        }
+        if let Some(label) = &e.label
+            && label.set
+        {
+            let min = (label.pos.0 - label.dimen.0 / 2.0, label.pos.1 - label.dimen.1 / 2.0);
+            let max = (label.pos.0 + label.dimen.0 / 2.0, label.pos.1 + label.dimen.1 / 2.0);
+            bb.0 .0 = bb.0 .0.min(min.0);
+            bb.0 .1 = bb.0 .1.min(min.1);
+            bb.1 .0 = bb.1 .0.max(max.0);
+            bb.1 .1 = bb.1 .1.max(max.1);
+        }
     }
     bb
 }
@@ -1395,6 +1496,11 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
     let mut class_size: Vec<usize> = Vec::new();
     let canon = |a: NodeId, b: NodeId| if a <= b { (a, b) } else { (b, a) };
     for &i in &dict_order {
+        if !edges[i].spl.is_empty() {
+            // C: `Nop > 1 && ED_spl(e)` — the edge keeps its own spline and
+            // joins no class (`ED_count(e)++` makes it its own)
+            continue;
+        }
         let key = canon(edges[i].tail, edges[i].head);
         let mut found = None;
         for (ci, &leader) in class_leader.iter().enumerate() {
@@ -1418,6 +1524,10 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
     }
 
     for i in 0..n_edges {
+        if !edges[i].spl.is_empty() {
+            // C: `useEdges && ED_spl(e)` — already carries its spline
+            continue;
+        }
         if class_leader[class_of[i]] != i {
             continue; // C: `ED_count(e) == 0` — only the representative draws
         }
@@ -1508,7 +1618,7 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
         // member k takes spline k (the chain order above)
         for (k, &j) in members.iter().enumerate() {
             if let Some(b) = drawn.get(k) {
-                edges[j].spl = Some(b.clone());
+                edges[j].spl = vec![b.clone()];
             }
         }
         if let (Some(_width), Some(pos)) =
@@ -1595,11 +1705,7 @@ fn add_xlabels(
             if label.set {
                 continue;
             }
-            let seed = e
-                .spl
-                .as_ref()
-                .map(spline::edge_midpoint)
-                .unwrap_or((0.0, 0.0));
+            let seed = e.spl.last().map(spline::edge_midpoint).unwrap_or((0.0, 0.0));
             // addXLabel: a zero-size anchor object at the seed point
             objs.push(xlabel::Obj {
                 pos: seed,
@@ -1977,9 +2083,9 @@ fn resolve_color_name(name: &str) -> Paint {
 /// C: `emit_edge_graphics` for one edge.
 fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
     let mut out = Vec::new();
-    let Some(spl) = &e.spl else {
+    if e.spl.is_empty() {
         return out;
-    };
+    }
     let penwidth = e.style.drawn_penwidth(e.penwidth, e.penwidth_set);
     let edge_style = Style::shape(
         e.colors.fill.clone(),
@@ -1987,10 +2093,6 @@ fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
         penwidth,
         e.style.pen(),
     );
-    out.push(Prim::Path {
-        pts: spl.list.clone(),
-        style: edge_style,
-    });
     // arrow_gen resets the line style to the default (solid) per arrow
     let arrow_style = Style::shape(
         e.colors.stroke.clone(),
@@ -1998,24 +2100,31 @@ fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
         penwidth,
         Pen::Solid,
     );
-    if spl.sflag != 0 {
-        let u = unit(spl.sp, spl.list[0], e.arrowsize);
-        let (pts, filled) = spline::arrow_gen_normal(spl.sp, u, penwidth, spl.sflag);
-        out.push(Prim::Polygon {
-            pts: pts.to_vec(),
-            style: arrow_style.clone(),
-            filled,
+    // emit.c:2660-2672 draws — and arms the arrows of — every Bézier in turn
+    for spl in &e.spl {
+        out.push(Prim::Path {
+            pts: spl.list.clone(),
+            style: edge_style.clone(),
         });
-    }
-    if spl.eflag != 0 {
-        let last = spl.list[spl.list.len() - 1];
-        let u = unit(spl.ep, last, e.arrowsize);
-        let (pts, filled) = spline::arrow_gen_normal(spl.ep, u, penwidth, spl.eflag);
-        out.push(Prim::Polygon {
-            pts: pts.to_vec(),
-            style: arrow_style,
-            filled,
-        });
+        if spl.sflag != 0 {
+            let u = unit(spl.sp, spl.list[0], e.arrowsize);
+            let (pts, filled) = spline::arrow_gen_normal(spl.sp, u, penwidth, spl.sflag);
+            out.push(Prim::Polygon {
+                pts: pts.to_vec(),
+                style: arrow_style.clone(),
+                filled,
+            });
+        }
+        if spl.eflag != 0 {
+            let last = spl.list[spl.list.len() - 1];
+            let u = unit(spl.ep, last, e.arrowsize);
+            let (pts, filled) = spline::arrow_gen_normal(spl.ep, u, penwidth, spl.eflag);
+            out.push(Prim::Polygon {
+                pts: pts.to_vec(),
+                style: arrow_style.clone(),
+                filled,
+            });
+        }
     }
     if let Some(label) = &e.label
         && label.set {
@@ -2046,7 +2155,7 @@ fn overlap_label(pos: Pt, dimen: (f64, f64), b: (Pt, Pt)) -> bool {
 /// C: `edge_in_box` (emit.c:2686) — the spline's bb, the (unplaced counts too)
 /// label, or a set xlabel must overlap the page box.
 fn edge_in_box(e: &EdgeRt, b: (Pt, Pt)) -> bool {
-    if let Some(spl) = &e.spl {
+    for spl in &e.spl {
         let bb = spline_bb(spl);
         let ovl = b.1 .0 >= bb.0 .0
             && bb.1 .0 >= b.0 .0
@@ -2254,7 +2363,7 @@ fn emit_edge(
 #[cfg(test)]
 mod spline_bb_tests {
     use super::spline_bb;
-    use crate::rich::spline::{Bezier, Pt};
+    use crate::rich::spline::Bezier;
 
     /// A straight line's `bezier_bb` (emit.c:4076-4110): midpoint of the two
     /// control points, then the segment's end point — for collinear points the

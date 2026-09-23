@@ -210,6 +210,141 @@ pub fn arrow_bb(p: Pt, u: Pt, arrowsize: f64) -> (Pt, Pt) {
     )
 }
 
+/// C `gv_isspace` — the byte set `numFields` and the spline scan skip.
+fn gv_isspace(c: u8) -> bool {
+    matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C)
+}
+
+/// `sscanf(s + at, "%lf,%lf%n")`: two comma-separated doubles, where the
+/// literal comma matches exactly that byte (whitespace may surround the
+/// numbers, `%lf` skips it itself).  Returns the point and the index past it.
+fn scan_xy_at(s: &str, at: usize) -> Option<(Pt, usize)> {
+    let (x, n1) = crate::gvc::c_strtod(&s[at..])?;
+    if s.as_bytes().get(at + n1) != Some(&b',') {
+        return None;
+    }
+    let (y, n2) = crate::gvc::c_strtod(&s[at + n1 + 1..])?;
+    Some(((x, y), at + n1 + 1 + n2))
+}
+
+/// C: `numFields` (neatoinit.c:163-178) — the whitespace/`;`-delimited token
+/// count.  A `;` ends the scan, after counting the (empty) token it
+/// terminates: `c = *pos` there is non-NUL, so the token counts.
+fn num_fields(s: &str) -> usize {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    let mut cnt = 0usize;
+    loop {
+        while i < b.len() && gv_isspace(b[i]) {
+            i += 1;
+        }
+        // C reads `*pos`, so an embedded NUL ends the string too
+        let c = b.get(i).copied().unwrap_or(0);
+        if c == 0 {
+            return cnt;
+        }
+        cnt += 1;
+        while i < b.len() && b[i] != 0 && !gv_isspace(b[i]) && b[i] != b';' {
+            i += 1;
+        }
+        let c = b.get(i).copied().unwrap_or(0);
+        if !gv_isspace(c) {
+            return cnt;
+        }
+    }
+}
+
+/// C: `user_spline` (neatoinit.c:263-347) — an edge `pos` value reused as the
+/// edge's spline, verbatim, when `Nop >= 2`.  The value is one or more
+/// `;`-separated groups of 3n+1 points, each group optionally preceded by
+/// `s,x,y` (tail anchor) and/or `e,x,y` (head anchor); an anchor seen anywhere
+/// arms its side's arrow (`sflag`/`eflag`, the edge's resolved arrow types) on
+/// every group.  `None` when the value is empty or malformed — C warns once
+/// and the edge is routed instead.  Nothing is clipped here: the points are
+/// installed as given and the arrows draw at the anchors.
+pub fn parse_user_spline(pos: &str, sflag: u32, eflag: u32) -> Option<Vec<Bezier>> {
+    if pos.is_empty() {
+        return None;
+    }
+    let mut out: Vec<Bezier> = Vec::new();
+    let mut rest = pos;
+    // C keeps the anchors and their flags across groups
+    let mut s_anchor = false;
+    let mut e_anchor = false;
+    let mut sp = (0.0, 0.0);
+    let mut ep = (0.0, 0.0);
+    loop {
+        // `sscanf(pos, "s,%lf,%lf%n")` — the literal `s,` matches exactly
+        // those bytes, so no whitespace may precede or follow them
+        if rest.as_bytes().first() == Some(&b's')
+            && rest.as_bytes().get(1) == Some(&b',')
+            && let Some((xy, used)) = scan_xy_at(rest, 2)
+        {
+            s_anchor = true;
+            sp = xy;
+            rest = &rest[used..];
+        }
+        // `sscanf(pos, " e,%lf,%lf%n")` — the format's leading space matches
+        // any amount of whitespace, the `e,` again matches exactly
+        let mut i = 0;
+        let b = rest.as_bytes();
+        while i < b.len() && gv_isspace(b[i]) {
+            i += 1;
+        }
+        if b.get(i) == Some(&b'e')
+            && b.get(i + 1) == Some(&b',')
+            && let Some((xy, used)) = scan_xy_at(rest, i + 2)
+        {
+            e_anchor = true;
+            ep = xy;
+            rest = &rest[used..];
+        }
+
+        let npts = num_fields(rest);
+        if npts < 4 || npts % 3 != 1 {
+            // C: `pos attribute for edge (%s,%s) doesn't have 3n+1 points`
+            return None;
+        }
+        let mut list: Vec<Pt> = Vec::with_capacity(npts);
+        let mut at = 0usize;
+        for _ in 0..npts {
+            let Some((xy, used)) = scan_xy_at(rest, at) else {
+                // C: `syntax error in pos attribute for edge (%s,%s)`
+                return None;
+            };
+            list.push(xy);
+            at = used;
+        }
+        let b = rest.as_bytes();
+        while at < b.len() && gv_isspace(b[at]) {
+            at += 1;
+        }
+        let more = !matches!(b.get(at), None | Some(0));
+        if more {
+            rest = &rest[at + 1..];
+        }
+        let mut newspl = Bezier {
+            list,
+            sflag: 0,
+            eflag: 0,
+            sp: (0.0, 0.0),
+            ep: (0.0, 0.0),
+        };
+        if s_anchor {
+            newspl.sflag = sflag;
+            newspl.sp = sp;
+        }
+        if e_anchor {
+            newspl.eflag = eflag;
+            newspl.ep = ep;
+        }
+        out.push(newspl);
+        if !more {
+            return Some(out);
+        }
+    }
+}
+
 /// C: `DIST(p, q)`.
 pub fn dist(p: Pt, q: Pt) -> f64 {
     ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt()
@@ -741,12 +876,11 @@ pub fn arrow_gen_normal(p: Pt, u: Pt, penwidth: f64, flag: u32) -> ([Pt; 3], boo
 
 /// C: `endPoints` — the spline's actual touch points on the nodes.
 pub fn end_points(spl: &Bezier) -> (Pt, Pt) {
+    // C: `endPoints` (splines.c:1259-1273) — each side prefers its anchor
     let last = spl.list[spl.list.len() - 1];
-    if spl.sflag != 0 {
-        (spl.sp, last)
-    } else {
-        (spl.list[0], last)
-    }
+    let p = if spl.sflag != 0 { spl.sp } else { spl.list[0] };
+    let q = if spl.eflag != 0 { spl.ep } else { last };
+    (p, q)
 }
 
 /// C: `polylineMidpoint` — the half-way point along the chord polyline.

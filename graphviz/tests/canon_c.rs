@@ -5,7 +5,7 @@
 //! binary (`cross-validate/ref-root/bin/dot -Tcanon`), with the probe input
 //! quoted in each test. The corpus gate at the bottom is the M0 acceptance
 //! check: `parse_dot(corpus) -> agwrite` must reproduce
-//! `golden/canon/<name>.canon` byte for byte for all 85 corpus files.
+//! `golden/canon/<name>.canon` byte for byte for every corpus.list file.
 
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::cgraph::write::{Mode, agwrite, agwrite_mode};
@@ -50,7 +50,7 @@ fn under_cross_validate(rel: &[&str]) -> Option<std::path::PathBuf> {
     None
 }
 
-/// Every line of `corpus.list` (85 corpus files, relative to `cross-validate/`).
+/// Every line of `corpus.list`, relative to `cross-validate/`.
 fn corpus_list() -> Option<Vec<String>> {
     let list = under_cross_validate(&["corpus.list"])?;
     let text = std::fs::read_to_string(list).ok()?;

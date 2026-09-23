@@ -135,7 +135,7 @@ fn corpus_files() -> Option<Vec<PathBuf>> {
     Some(files)
 }
 
-/// The 24 generated nop goldens: `(corpus file, engine spelling, golden
+/// The 28 generated nop goldens: `(corpus file, engine spelling, golden
 /// bytes)`, read from `golden/canon/<base>.nop1.canon` / `.nop2.canon`. The
 /// corpus file is resolved by basename through `corpus.list`, so a golden
 /// whose input vanished cannot silently pass.
@@ -219,20 +219,20 @@ fn error_lines(stderr: &str) -> String {
 
 // ---------------------------------------------------------------- goldens
 
-/// The acceptance gate: `-Knop1`/`-Knop2 -Tcanon` on the twelve pos-carrying
-/// corpus files reproduces `golden/canon/*.nop{1,2}.canon` byte-exactly.
+/// The acceptance gate: `-Knop1`/`-Knop2 -Tcanon` on the pos-carrying corpus
+/// files reproduces `golden/canon/*.nop{1,2}.canon` byte-exactly.
 #[test]
 fn nop_canon_matches_the_goldens() {
     let Some(goldens) = nop_goldens() else {
         eprintln!("skipping: cross-validate/golden/canon not found");
         return;
     };
-    // 13 pos-carrying files x nop1/nop2: the original 12 plus the
-    // xlabel-order probe added with the fix-round goldens
+    // 14 pos-carrying files x nop1/nop2: the original 12, the xlabel-order
+    // probe added with the fix-round goldens, and t14b's edge-pos pin
     assert_eq!(
         goldens.len(),
-        26,
-        "expected the 13 pos-carrying files x nop1/nop2 goldens"
+        28,
+        "expected the 14 pos-carrying files x nop1/nop2 goldens"
     );
     for (corpus, spelling, golden) in goldens {
         let bytes = std::fs::read(&corpus).expect("read corpus file");

@@ -1031,3 +1031,64 @@ fn size_scaling_is_a_boundary_but_a_fitting_size_renders() {
         );
     }
 }
+
+// ---------------------------------------------------------- P10: edge `pos`
+
+/// P10 (`nop_init_edges` + `user_spline`, neatoinit.c:263-347, 365-418): with
+/// `Nop >= 2` an edge `pos` that parses as a 3n+1-point spline is reused
+/// verbatim — no shape or arrow clipping, arrows drawn at the `s,`/`e,`
+/// anchors — while `Nop = 1` routes the same edge as a straight line.  A
+/// malformed `pos` is C's warning-plus-fallback: the edge routes.  The corpus
+/// pin is `custom/custom-pos-edge-pos.gv`; this pin adds the mixed
+/// (reuse + route) case and the plain n:1 ratio against the oracle.
+#[test]
+fn nop2_reuses_edge_pos_splines_and_nop1_routes() {
+    let Some(dot) = oracle() else { return };
+    let body = "a [pos=\"0,0\"]; b [pos=\"200,100\"]; \
+                a -> b [pos=\"s,20,20 e,180,90 20,20 90,40 140,60 180,90\"]";
+    let with_plain_edge =
+        format!("digraph{{{body} b -> a [label=\"back\"]}}");
+    for (spelling, has_user_spline) in [("-Knop1", false), ("-Knop2", true)] {
+        let ours = run_dot(&[spelling, "-Tsvg"], with_plain_edge.as_bytes());
+        assert_eq!(code(&ours), 0, "{spelling}");
+        let theirs = run_ref(&dot, &[spelling, "-Tsvg"], with_plain_edge.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{spelling}: mixed reuse/route must match the oracle"
+        );
+        // the reused spline's first segment is the user's own points (no
+        // clipping), so the `d=` payload distinguishes reuse from routing
+        let ours_doc = String::from_utf8_lossy(&ours.stdout);
+        let d: Vec<&str> = ours_doc
+            .lines()
+            .filter(|l| l.contains("<path"))
+            .flat_map(|l| l.split("d=\"").skip(1))
+            .map(|p| p.split('"').next().expect("closing quote"))
+            .collect();
+        assert_eq!(d.len(), 2, "{spelling}: two edges, two paths");
+        if has_user_spline {
+            assert!(
+                d.iter().any(|p| p.starts_with("M47,-38C117,-58")),
+                "nop2 starts at the translated anchor (20,20): {d:?}"
+            );
+        } else {
+            assert!(
+                d.iter().all(|p| !p.starts_with("M47,-38C117,-58")),
+                "nop1 routes both edges: {d:?}"
+            );
+        }
+    }
+    // a malformed pos falls back to routing on both engines (C warns once)
+    for spelling in ["-Knop1", "-Knop2"] {
+        let source = format!("digraph{{{body}; a -> b [pos=\"1,2 3,4\"]}}");
+        let ours = run_dot(&[spelling, "-Tsvg"], source.as_bytes());
+        let theirs = run_ref(&dot, &[spelling, "-Tsvg"], source.as_bytes());
+        assert_eq!(code(&ours), 0);
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{spelling}: malformed pos routes"
+        );
+    }
+}
