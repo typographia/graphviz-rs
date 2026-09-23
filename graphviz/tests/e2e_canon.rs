@@ -253,16 +253,16 @@ fn unknown_format_stops_at_its_argument_position() {
 
 #[test]
 fn formats_without_an_m0_renderer_fail_loudly() {
-    // Task 12's pin, updated for Task 14: `svg` now renders for real (see
-    // `tests/svg_c.rs`), so the still-stubbed format `plain` (Task 15) is the
+    // Task 12's pin, updated through Task 15's merge: `svg` (Task 14) and
+    // `plain` (Task 15) now render for real, so the still-stubbed `ps` is the
     // one that must report the M0 boundary instead of silently producing
     // nothing.
-    let out = run_dot(&["-Tplain"], b"digraph{a->b}");
+    let out = run_dot(&["-Tps"], b"digraph{a->b}");
     assert_eq!(code(&out), 1);
-    assert_eq!(out.stdout, b"", "plain lands with Task 15");
+    assert_eq!(out.stdout, b"", "ps has no renderer in M0");
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "Error: output format \"plain\" is not implemented in this build (M0 renders canon, dot and gv)\n"
+        "Error: output format \"ps\" is not implemented in this build (M0 renders canon, dot and gv)\n"
     );
 }
 

@@ -16,7 +16,10 @@
 //!   the `placeLabels` map algorithm (xlabels.c).
 //! * *Emit order* (`emit_view`, emit.c:3506-3561, default branch): each node
 //!   in creation order, then for each of its out-edges the head node and the
-//!   edge; `ND_state` keeps every node to one group.  Object `id`s are
+//!   edge; `ND_state` keeps every node to one group.  The out-edges come from
+//!   `agfstout`/`agnxtout`, which walk `g->e_seq` — a Dttree on
+//!   `agedgeseqcmpf` (cgraph/edge.c:381-396) — so a tail's out-edges iterate
+//!   in ascending (head AGSEQ, edge AGSEQ), regardless of file order.  Object `id`s are
 //!   `graph/node/edge` + `AGSEQ` (`getObjId`, emit.c:222-261), i.e. the
 //!   creation index of each kind starting at 1.
 //! * *Clusters are absent* in the nop path: `dfs` (neatoinit.c:444-464) only
@@ -116,7 +119,20 @@ fn code(out: &std::process::Output) -> i32 {
     out.status.code().expect("exit code")
 }
 
-/// The 24 generated SVG goldens: `(corpus file, engine spelling, golden
+/// Every rendered `<text>` payload in prim order (groups flattened).
+fn collect_texts(prims: &[graphviz::rich::Prim]) -> Vec<&str> {
+    let mut out = Vec::new();
+    for p in prims {
+        match p {
+            graphviz::rich::Prim::Text { text, .. } => out.push(text.as_str()),
+            graphviz::rich::Prim::Group { children, .. } => out.extend(collect_texts(children)),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The generated SVG goldens: `(corpus file, engine spelling, golden
 /// bytes)`, read from `golden/svg/<base>.gv.svg` (`-Knop1`) and
 /// `<base>.gv.nop2.svg` (`-Knop2`).  The corpus file is resolved by basename
 /// through `corpus.list`, so a golden whose input vanished cannot silently
@@ -229,24 +245,12 @@ fn svg_corpus_matches_reference_byte_for_byte() {
     let Some(dot) = oracle() else { return };
 
     let mut failures = Vec::new();
-    let mut known_divergent = Vec::new();
     for (corpus, spelling, expected) in &goldens {
-        let input = std::fs::read_to_string(corpus).expect("corpus file readable");
-        let ours = run_dot(&[spelling, "-Tsvg"], input.as_bytes());
+        // raw bytes: the CLI feeds the file's bytes through the Latin-1 model
+        let input = std::fs::read(corpus).expect("corpus file readable");
+        let ours = run_dot(&[spelling, "-Tsvg"], &input);
         assert_eq!(code(&ours), 0, "{spelling} -Tsvg {}", corpus.display());
         if ours.stdout != *expected {
-            // KNOWN DIVERGENCE (fix round 1): the label placer's R-tree
-            // candidate return order is not fully reproduced, and the
-            // order-sensitive `custom-pos-xlabel-order` probe places the edge
-            // label on the opposite side of its anchor.  Everything else in
-            // the document is byte-identical.  See the task report.
-            if corpus
-                .file_name()
-                .is_some_and(|n| n.to_string_lossy().starts_with("custom-pos-xlabel-order"))
-            {
-                known_divergent.push(format!("{spelling} {}", corpus.display()));
-                continue;
-            }
             failures.push(format!(
                 "{} {}: {}",
                 spelling,
@@ -256,14 +260,8 @@ fn svg_corpus_matches_reference_byte_for_byte() {
             continue;
         }
         // and the reference still agrees with the golden it was generated from
-        let theirs = run_ref(&dot, &[spelling, "-Tsvg"], input.as_bytes());
+        let theirs = run_ref(&dot, &[spelling, "-Tsvg"], &input);
         assert_eq!(theirs.stdout, *expected, "oracle drift on {}", corpus.display());
-    }
-    if !known_divergent.is_empty() {
-        eprintln!(
-            "known divergence (R-tree candidate order, see report): {}",
-            known_divergent.join(", ")
-        );
     }
     assert!(
         failures.is_empty(),
@@ -304,8 +302,7 @@ fn svg_nop_corpus_matches_reference() {
     let mut checked = 0;
     let mut failures = Vec::new();
     let mut boundary = 0;
-    let mut degenerate_divergences = 0;
-    for (spelling, expected_suffix) in [("-Knop1", ".gv.svg"), ("-Knop2", ".gv.nop2.svg")] {
+    for spelling in ["-Knop1", "-Knop2"] {
         for corpus in &files {
             // the corpus is bytes (Latin1.gv is not UTF-8); the CLI projects
             // them one char per byte
@@ -341,16 +338,20 @@ fn svg_nop_corpus_matches_reference() {
                 continue;
             }
             assert_eq!(ours_err, theirs_err, "{} {}", spelling, corpus.display());
-            if ours.stdout != theirs.stdout {
-                // KNOWN GAP: the degenerate page's emit order follows
-                // `agfstnode`'s cdt dict (hash) order
-                degenerate_divergences += 1;
-            }
+            // a rendered failure page must be byte-exact too; a divergence
+            // here is a failure, never a counted skip
+            assert_eq!(
+                ours.stdout,
+                theirs.stdout,
+                "{spelling} {}: degenerate page diverges{}",
+                corpus.display(),
+                first_diff_line(&theirs.stdout, &ours.stdout)
+            );
             checked += 1;
         }
     }
     eprintln!(
-        "svg corpus scan: {checked} comparisons, {boundary} P24 boundary stops,          {degenerate_divergences} degenerate-page emit-order divergences"
+        "svg corpus scan: {checked} comparisons (all byte-exact), {boundary} P24 boundary stops"
     );
     assert!(
         failures.is_empty(),
@@ -359,16 +360,6 @@ fn svg_nop_corpus_matches_reference() {
         checked,
         failures.join("\n")
     );
-}
-
-/// Resolves the golden for `(corpus, engine)` when one was generated.
-fn golden_for(corpus: &Path, spelling: &str, suffix: &str) -> Option<Vec<u8>> {
-    let base = corpus.file_name()?.to_str()?;
-    let name = match spelling {
-        "-Knop2" => format!("{base}.nop2{suffix}"),
-        _ => format!("{base}{suffix}"),
-    };
-    std::fs::read(under_cross_validate(&["golden", "svg", &name])?).ok()
 }
 
 /// The nop failure path renders the degenerate page byte-exactly: every
@@ -430,6 +421,127 @@ fn minimal_svg_document_is_pinned() {
             first_diff_line(expected, &bytes)
         );
     }
+}
+
+/// Fix round 2: `agfstout`/`agnxtout` walk `g->e_seq`, a Dttree on
+/// `agedgeseqcmpf` (cgraph/edge.c:381-396) — per tail, out-edges in ascending
+/// (head AGSEQ, edge AGSEQ), *not* the order the file listed them.  The nodes
+/// here are declared before the edges, so head AGSEQ = declaration order and
+/// `a -> c` (declared first) must draw `b` before `c`.
+#[test]
+fn emit_walk_follows_the_edge_seq_dict() {
+    let source = "digraph{a [pos=\"0,0\"]; b [pos=\"120,0\"]; c [pos=\"0,120\"]; d [pos=\"120,120\"]; a -> c; a -> b}";
+    let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
+    graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
+    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    let names: Vec<&str> = rich
+        .prims
+        .iter()
+        .filter_map(|p| match p {
+            graphviz::rich::Prim::Comment(n) => Some(n.as_str()),
+            _ => None,
+        })
+        .collect();
+    // node a, then its out-edges' heads in AGSEQ order (b before c, though
+    // `a -> c` was declared first), each followed by its edge comment
+    assert_eq!(
+        names,
+        ["a", "b", "a->b", "c", "a->c", "d"],
+        "out-edges must draw heads in AGSEQ order"
+    );
+
+    // and the whole document agrees with the oracle when it is available
+    if let Some(dot) = oracle() {
+        let input = source.as_bytes();
+        let ours = run_dot(&["-Knop1", "-Tsvg"], input);
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], input);
+        assert_eq!(ours.stdout, theirs.stdout);
+    }
+}
+
+/// Fix round 2: an empty text span still advances the label pen but renders
+/// nothing (`gvrender_textspan`, gvrender.c:419: `span->str[0]` must be
+/// non-NUL) — the record label here begins with two empty lines, so exactly
+/// one `<text>` ("Decl") is emitted.
+#[test]
+fn empty_label_spans_are_not_emitted() {
+    let source = "digraph{n [shape=record, pos=\"0,0\", label=\"\\n\\nDecl\"]}";
+    let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
+    graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
+    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    let texts: Vec<&str> = collect_texts(&rich.prims);
+    assert_eq!(texts, ["Decl"], "empty spans must not render");
+
+    // the same rule on the plain (non-record) path
+    let source = "digraph{n [pos=\"0,0\", label=\"\\n\\nx\"]}";
+    let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
+    graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
+    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    assert_eq!(collect_texts(&rich.prims), ["x"]);
+}
+
+/// Fix round 2: records read the *real* rankdir even under the nop engines
+/// (`record_init`'s `flip = !GD_realflip`, shapes.c:3672; input.c:636-646
+/// stores it), so `|`-separated fields stack horizontally at the default
+/// rankdir and vertically under `rankdir=LR`.
+#[test]
+fn record_orientation_follows_the_real_rankdir() {
+    let dim = |source: &str| -> (f64, f64) {
+        let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
+        graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
+        let rich = graphviz::rich::from_graph_post_nop(&graph);
+        // the root record outline: the first polygon inside the first
+        // node group (the prim list starts with the background polygon)
+        fn first_node_polygon(prims: &[graphviz::rich::Prim]) -> Option<(f64, f64)> {
+            for prim in prims {
+                match prim {
+                    graphviz::rich::Prim::Group { children, .. } => {
+                        if let Some(d) = first_node_polygon(children) {
+                            return Some(d);
+                        }
+                    }
+                    graphviz::rich::Prim::Polygon { pts, .. } => {
+                        let xs: Vec<f64> = pts.iter().map(|p| p.0).collect();
+                        let ys: Vec<f64> = pts.iter().map(|p| p.1).collect();
+                        return Some((
+                            xs.iter().cloned().fold(f64::MIN, f64::max)
+                                - xs.iter().cloned().fold(f64::MAX, f64::min),
+                            ys.iter().cloned().fold(f64::MIN, f64::max)
+                                - ys.iter().cloned().fold(f64::MAX, f64::min),
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            None
+        }
+        first_node_polygon(&rich.prims).expect("no outline polygon")
+    };
+    // "a|b|c": horizontal at the default rankdir, vertical under rankdir=LR
+    let (w, h) = dim("digraph{n [shape=record, pos=\"0,0\", label=\"aaa|bbb|ccc\"]}");
+    assert!(w > h, "default rankdir stacks `|` fields horizontally ({w}x{h})");
+    let (w, h) = dim(
+        "digraph{rankdir=LR; n [shape=record, pos=\"0,0\", label=\"aaa|bbb|ccc\"]}",
+    );
+    assert!(h > w, "rankdir=LR stacks `|` fields vertically ({w}x{h})");
+}
+
+/// P24: landscape orientation (`rotate`=90 / `orientation` beginning with
+/// 'l'/'L' / a true `landscape`; input.c:692-696) rotates every rendered
+/// coordinate and swaps the page dims — unported, so the build must stop
+/// loudly and write no bytes.
+#[test]
+fn landscape_orientation_fails_loudly() {
+    let source = "digraph{orientation=landscape; a [pos=\"0,0\"] b [pos=\"120,60\"] a -> b}";
+    let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
+    graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
+    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    let mut bytes = Vec::new();
+    let err = rich
+        .to_svg_compat(&mut bytes)
+        .expect_err("landscape must stop at the M0 boundary");
+    assert!(bytes.is_empty(), "boundary failures write nothing");
+    assert!(err.to_string().contains("landscape orientation"), "{err}");
 }
 
 /// The xlabel placer's candidate order and area arithmetic (F1/F2/F3/F4 fix

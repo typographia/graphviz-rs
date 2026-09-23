@@ -651,7 +651,14 @@ pub fn init_record(
     label: &TextLabel,
     text: &str,
 ) -> (f64, f64, Field) {
-    let lr_top = true; // rankdir TB ⇒ `flip = !GD_realflip(g)` is true
+    let lr_top = !matches!(
+        // C: `flip = !GD_realflip(agraphof(n))` (shapes.c:3672).  The *real*
+        // rankdir is stored even by neato/nop (input.c:636-646), so a graph
+        // with rankdir=LR/RL lays its top-level record fields out vertically
+        // while everything else keeps the effective TB orientation.
+        graph.attr(&[], AttrCat::Graph, "rankdir"),
+        Some("LR") | Some("RL")
+    );
     let mut root = Field::default();
     if !parse_reclbl(graph, id, label, text, lr_top, true, &mut root) {
         // C: `agerrorf("bad label format %s\n")` then retry `\N`

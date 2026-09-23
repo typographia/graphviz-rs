@@ -4057,94 +4057,25 @@ fn center_pt(xlp: &XLabel) -> Pt {
 /// up to this count, so `RTreeSearch`'s scan order stays the reversed insert
 /// order. Past it the leaf splits and the scan order becomes tree-structural
 /// — the renderer refuses instead of guessing.
-const NODECARD: usize = 64;
+// ------------------------------------------------------------------- ports
 
-/// `xlhorder` (xlabels.c:77-80): the Hilbert curve depth for the object
-/// bounding box.
-fn xlhorder(bb: (Pt, Pt)) -> u32 {
-    let m = bb.1.x.max(bb.1.y);
-    // `(unsigned)floor(log2(round(m))) + 1`; `round` is half-away-from-zero
-    let rounded = (m + 0.5).floor();
-    if rounded < 1.0 {
-        return 1; // C's log2(0) is -inf; unreachable for a non-empty object set
-    }
-    (rounded.log2().floor() as u32) + 1
-}
-
-/// `hd_hil_s_from_xy` (xlabels.c:114-134): the Hilbert curve length up to
-/// `(x, y)` on the `2^n × 2^n` square, in C's wrapping `int`/`unsigned`
-/// arithmetic.
-fn hd_hil_s_from_xy(x: i32, y: i32, n: u32) -> u32 {
-    let (mut x, mut y) = (x, y);
-    let mut s: u32 = 0;
-    let mut i = n.wrapping_sub(1);
-    while n > 0 {
-        let xi = (x >> i) & 1;
-        let yi = (y >> i) & 1;
-        s = s
-            .wrapping_mul(4)
-            .wrapping_add(2 * xi as u32)
-            .wrapping_add((xi as u32) ^ (yi as u32));
-
-        x ^= y;
-        y ^= x & (yi.wrapping_sub(1));
-        x ^= y;
-        x ^= (xi.wrapping_neg()) & (yi.wrapping_sub(1));
-        y ^= (xi.wrapping_neg()) & (yi.wrapping_sub(1));
-        if i == 0 {
-            break;
-        }
-        i -= 1;
-    }
-    s
-}
-
-/// `objplpmks` (xlabels.c:196-210): the boundary enclosing every label
-/// position the object's label could occupy.
-fn objplpmks(pos: Pt, sz: Pt, lbl_sz: Pt) -> [f64; 4] {
-    [
-        (pos.x - lbl_sz.x).floor(),
-        (pos.y - lbl_sz.y).floor(),
-        (pos.x + sz.x + lbl_sz.x).ceil(),
-        (pos.y + sz.y + lbl_sz.y).ceil(),
-    ]
-}
-
-/// The candidate scan order of `xlspdxload` + `RTreeSearch`
-/// (xlabels.c:525-530, label/index.c): objects are inserted into the R-tree
-/// walking the Hilbert-keyed bag — key ascending, equal keys in reverse
-/// insertion order (cdt's `Dttree` puts the newer duplicate first) — and
-/// `RTreeSearch` returns the leaf's branches reversed. With `NODECARD`
-/// objects the tree is one leaf, so the scan order is exactly
-/// `(key desc, insertion index asc)`.
+/// The verified Hilbert/RTree candidate scan order — shared with the SVG
+/// renderer's placer (rich/xlabel.rs), which owns the implementation
+/// (byte-exact on 187/187 previously-diverging graphs).
 fn hilbert_candidate_order(
     objs: &[XObject],
     xls: &[XLabel],
     bb: (Pt, Pt),
 ) -> io::Result<Vec<usize>> {
-    if objs.len() > NODECARD {
-        return Err(io::Error::other(format!(
-            "more than {NODECARD} label-placement objects: the R-tree scan order beyond one leaf is not ported in this build"
-        )));
-    }
-    let order = xlhorder(bb);
-    let mut keyed: Vec<(u32, usize)> = objs
-        .iter()
-        .enumerate()
-        .map(|(i, o)| {
-            let lbl_sz = o.lbl.map(|l| xls[l].sz).unwrap_or_default();
-            let r = objplpmks(o.pos, o.sz, lbl_sz);
-            let x = r[0] + (r[2] - r[0]) / 2.0;
-            let y = r[1] + (r[3] - r[1]) / 2.0;
-            // C truncates the centers with an `(int)` cast
-            (hd_hil_s_from_xy(x as i32, y as i32, order), i)
-        })
-        .collect();
-    keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    Ok(keyed.into_iter().map(|(_, i)| i).collect())
+    let items: Vec<(crate::rich::shape::Pt, crate::rich::shape::Pt, crate::rich::shape::Pt)> =
+        objs.iter()
+            .map(|o| {
+                let lsz = o.lbl.map(|l| xls[l].sz).unwrap_or_default();
+                ((o.pos.x, o.pos.y), (o.sz.x, o.sz.y), (lsz.x, lsz.y))
+            })
+            .collect();
+    crate::rich::xlabel::hilbert_candidate_order(&items, ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y)))
 }
-
-// ------------------------------------------------------------------- ports
 
 /// `chkPort` (utils.c:487-505): split `name[:compass]`.
 fn chk_port(value: &str) -> (&str, Option<&str>) {

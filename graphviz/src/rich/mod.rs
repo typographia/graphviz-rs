@@ -1218,7 +1218,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         run_splines(graph, &mut nodes, &mut edges, &mut bb);
 
         // gv_postprocess/addXLabels: place unplaced edge labels, growing the box
-        add_xlabels(&nodes, &mut edges, &mut bb);
+        add_xlabels(&nodes, &mut edges, &mut bb, &mut boundary);
     }
 
     // P24: the root graph label (do_graph_label → place_root_label, and the
@@ -1233,6 +1233,28 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
             "the root graph label is not implemented in this build (M0 nop SVG boundary)"
                 .to_string(),
         );
+    }
+
+    // P24: landscape orientation (`rotate`=90, `orientation` beginning with
+    // 'l'/'L', or a true `landscape`; input.c:692-696) sets `job->rotation`,
+    // which rotates every rendered coordinate (gvrender_ptf) and swaps the
+    // page dimensions.  Not ported.
+    if boundary.is_none() {
+        let landscape = match graph.attr(&[], AttrCat::Graph, "rotate") {
+            Some(r) => r.trim().parse::<i32>() == Ok(90),
+            None => match graph.attr(&[], AttrCat::Graph, "orientation") {
+                Some(o) => o.starts_with('l') || o.starts_with('L'),
+                None => graph
+                    .attr(&[], AttrCat::Graph, "landscape")
+                    .is_some_and(shape::mapbool),
+            },
+        };
+        if landscape {
+            boundary = Some(
+                "landscape orientation (rotate/orientation/landscape) is not implemented in this build (M0 nop SVG boundary)"
+                    .to_string(),
+            );
+        }
     }
 
     // emit_graph: pagination, then the breadth-first emit walk
@@ -1455,12 +1477,23 @@ fn port_of(n: &NodeRt, portname: &str) -> shape::Port {
 /// built in C's interleaved order — per node its box, then that node's
 /// out-edges' unplaced-label anchors (postproc.c:477-546) — which is the
 /// order `placeLabels` places the labels in.
-fn add_xlabels(nodes: &[NodeRt], edges: &mut [EdgeRt], bb: &mut (Pt, Pt)) {
+fn add_xlabels(
+    nodes: &[NodeRt],
+    edges: &mut [EdgeRt],
+    bb: &mut (Pt, Pt),
+    boundary: &mut Option<String>,
+) {
     if !edges.iter().any(|e| e.label.is_some()) {
         return;
     }
     let mut objs: Vec<xlabel::Obj> = Vec::new();
     let mut lbls: Vec<xlabel::XLabel> = Vec::new();
+    // C: `bb.LL = (pointf){DBL_MAX, …}` — the placer's own bounding box over
+    // the objects (unplaced anchors, size 0, do not adjust it)
+    let mut placer_bb = (
+        (f64::MAX, f64::MAX),
+        (f64::MIN, f64::MIN),
+    );
     // per edge: the lbls slot its unplaced label landed in (obj order)
     let mut label_slot: Vec<Option<usize>> = vec![None; edges.len()];
     for (ni, n) in nodes.iter().enumerate() {
@@ -1501,9 +1534,35 @@ fn add_xlabels(nodes: &[NodeRt], edges: &mut [EdgeRt], bb: &mut (Pt, Pt)) {
             label_slot[ei] = Some(lbls.len() - 1);
         }
     }
-    // C: `label_params_t params = {.bb = bb, …}` → `xlinitialize`'s order
-    let order = xlabel::xlhorder(*bb);
-    xlabel::place_labels(&mut objs, &mut lbls, true, order);
+    // C: `label_params_t params = {.bb = bb, …}` — the accumulated object box
+    // feeds `xlinitialize`'s Hilbert depth, and the verified scan order chain
+    // (shared with render/plain.rs) turns it into the candidate order
+    for o in &objs {
+        placer_bb.0 .0 = placer_bb.0 .0.min(o.pos.0);
+        placer_bb.0 .1 = placer_bb.0 .1.min(o.pos.1);
+        placer_bb.1 .0 = placer_bb.1 .0.max(o.pos.0 + o.sz.0);
+        placer_bb.1 .1 = placer_bb.1 .1.max(o.pos.1 + o.sz.1);
+    }
+    let items: Vec<(Pt, Pt, Pt)> = objs
+        .iter()
+        .map(|o| {
+            let lsz = match o.lbl {
+                Some(l) => lbls[l].sz,
+                None => (0.0, 0.0),
+            };
+            (o.pos, o.sz, lsz)
+        })
+        .collect();
+    let candidate_order = match xlabel::hilbert_candidate_order(&items, placer_bb) {
+        Ok(order) => order,
+        Err(e) => {
+            if boundary.is_none() {
+                *boundary = Some(e.to_string());
+            }
+            return;
+        }
+    };
+    xlabel::place_labels(&mut objs, &mut lbls, &candidate_order, true);
     for (ei, e) in edges.iter_mut().enumerate() {
         let Some(Some(slot)) = label_slot.get(ei).copied() else {
             continue;
@@ -1716,14 +1775,18 @@ fn emit_plain_label(out: &mut Vec<Prim>, label: &TextLabel) {
             'r' => label.pos.0 + label.space.0 / 2.0,
             _ => label.pos.0,
         };
-        out.push(Prim::Text {
-            pos: (p_x, p_y + span.yoffset_centerline),
-            just: span.just,
-            text: span.text.clone(),
-            font: span.font.clone(),
-            fontsize: span.font.size,
-            color: pencolor.clone(),
-        });
+        // C: `gvrender_textspan` renders nothing for an empty span
+        // (gvrender.c:419), but the pen still advances below
+        if !span.text.is_empty() {
+            out.push(Prim::Text {
+                pos: (p_x, p_y + span.yoffset_centerline),
+                just: span.just,
+                text: span.text.clone(),
+                font: span.font.clone(),
+                fontsize: span.font.size,
+                color: pencolor.clone(),
+            });
+        }
         p_y -= span.size.1;
     }
 }
@@ -1790,14 +1853,18 @@ fn emit_html_txt(out: &mut Vec<Prim>, t: &html::Txt, label: &TextLabel) {
             } else {
                 1.0
             };
-            out.push(Prim::Text {
-                pos: (p_x, p_y + yoffset),
-                just: 'l',
-                text: item.text.clone(),
-                fontsize: font.size,
-                font,
-                color: resolve_color_name(&color),
-            });
+            // C: `gvrender_textspan` renders nothing for an empty span
+            // (gvrender.c:419), but the pen still advances below
+            if !item.text.is_empty() {
+                out.push(Prim::Text {
+                    pos: (p_x, p_y + yoffset),
+                    just: 'l',
+                    text: item.text.clone(),
+                    fontsize: font.size,
+                    font,
+                    color: resolve_color_name(&color),
+                });
+            }
             p_x += item.size.0;
         }
     }
@@ -1958,6 +2025,16 @@ fn emit(graph: &Graph, nodes: &[NodeRt], edges: &[EdgeRt], clip: (Pt, Pt)) -> Ve
     let scheme = colorscheme_of(graph);
     let mut out: Vec<Prim> = Vec::new();
     emit_background(&mut out, graph, clip, &scheme);
+    // C: `agfstout`/`agnxtout` walk `g->e_seq`, a Dttree on `agedgeseqcmpf`
+    // (cgraph/edge.c:381-396): per tail, out-edges in ascending
+    // (head AGSEQ, edge AGSEQ) — not the order the file listed them
+    let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    for (ei, ge) in graph.edges.iter().enumerate() {
+        out_edges[ge.tail].push(ei);
+    }
+    for list in out_edges.iter_mut() {
+        list.sort_by_key(|&ei| (graph.edges[ei].head, ei));
+    }
     let mut drawn = vec![false; nodes.len()];
     // C's ids are `AGSEQ`: the creation order of each object kind, 1-based
     // (`getObjId`)
@@ -1966,10 +2043,8 @@ fn emit(graph: &Graph, nodes: &[NodeRt], edges: &[EdgeRt], clip: (Pt, Pt)) -> Ve
             drawn[id] = true;
             emit_node(&mut out, graph, nodes, id, id + 1);
         }
-        for (ei, ge) in graph.edges.iter().enumerate() {
-            if ge.tail != id {
-                continue;
-            }
+        for &ei in &out_edges[id] {
+            let ge = &graph.edges[ei];
             let head = ge.head;
             if !drawn[head] {
                 drawn[head] = true;

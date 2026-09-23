@@ -97,18 +97,58 @@ fn hd_hil_s_from_xy(p: (i32, i32), n: u32) -> u32 {
 
 /// C: `xlhorder` — the Hilbert order deep enough for the labeling area.
 pub fn xlhorder(obj_bb: (Pt, Pt)) -> u32 {
+    // `(unsigned)floor(log2(round(fmax(maxx, maxy)))) + 1`; C's `round` is
+    // half away from zero, Rust's `f64::round` matches
     let m = obj_bb.1 .0.max(obj_bb.1 .1);
-    (m.round().log2().floor() as i64 + 1) as u32
+    let rounded = (m + 0.5).floor();
+    if rounded < 1.0 {
+        return 1;
+    }
+    (rounded.log2().floor() as u32) + 1
 }
 
 /// The Hilbert key of an object: the center of its grown rectangle, truncated
 /// to `int` exactly like C's `(int)` casts (`xlhdxload`).
-fn hilbert_key(pos: Pt, sz: Pt, lsz: Pt, order: u32) -> u32 {
-    let rect = objplpmks(pos, sz, lsz);
-    let x = rect.b[0] + (rect.b[2] - rect.b[0]) / 2.0;
-    let y = rect.b[1] + (rect.b[3] - rect.b[1]) / 2.0;
-    let (xi, yi) = (x as i32, y as i32);
-    hd_hil_s_from_xy((xi, yi), order)
+/// The verified candidate scan order of `xlspdxload` + `RTreeSearch`
+/// (xlabels.c:525-530, label/index.c) — shared with the plain renderer's
+/// placer (render/plain.rs, verified byte-exact on 187/187 diverging graphs):
+///
+/// * objects are inserted into the R-tree walking the Hilbert-keyed bag — key
+///   ascending, equal keys in reverse insertion order (cdt's `Dttree` puts the
+///   newer duplicate first);
+/// * `RTreeSearch` returns the single leaf's branches reversed;
+/// * `AddBranch` splits only at `NODECARD` (64) objects, so up to 64 objects
+///   stay one leaf and the scan order is exactly `(key desc, index asc)`.
+///
+/// `items` carries `(obj pos, obj sz, label sz)` per object; past 64 objects
+/// the leaf would split and the scan order becomes tree-structural, which the
+/// port refuses (P24) instead of guessing.
+pub fn hilbert_candidate_order(
+    items: &[(Pt, Pt, Pt)],
+    bb: ((f64, f64), (f64, f64)),
+) -> std::io::Result<Vec<usize>> {
+    const NODECARD: usize = 64;
+    if items.len() > NODECARD {
+        return Err(std::io::Error::other(format!(
+            "more than {NODECARD} label-placement objects: the R-tree scan order beyond one leaf is not ported in this build"
+        )));
+    }
+    let order = xlhorder(((bb.0 .0, bb.0 .1), (bb.1 .0, bb.1 .1)));
+    let mut keyed: Vec<(u32, usize)> = items
+        .iter()
+        .map(|(pos, sz, lsz)| {
+            let r = objplpmks(*pos, *sz, *lsz);
+            let x = r.b[0] + (r.b[2] - r.b[0]) / 2.0;
+            let y = r.b[1] + (r.b[3] - r.b[1]) / 2.0;
+            // C truncates the centers with an `(int)` cast
+            (hd_hil_s_from_xy((x as i32, y as i32), order), 0usize)
+        })
+        .collect();
+    for (i, entry) in keyed.iter_mut().enumerate() {
+        entry.1 = i;
+    }
+    keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    Ok(keyed.into_iter().map(|(_, i)| i).collect())
 }
 
 /// Coverage hook for C's `aabbaabb` (xlabels.c:140-155): the intersection area
@@ -179,7 +219,7 @@ struct BestPos {
 fn xlintersections(
     objs: &[Obj],
     lbls: &mut [XLabel],
-    keys: &[u32],
+    candidate_order: &[usize],
     objp: usize,
     intrsx: &mut [Option<usize>; XLNBR],
 ) -> BestPos {
@@ -202,7 +242,8 @@ fn xlintersections(
         }
     }
     let rect = objplp2rect(&lbls[lp_idx]);
-    // candidate scan (C: RTreeSearch over the grown rects)
+    // candidate scan (C: RTreeSearch over the grown rects), in the verified
+    // scan order
     let mut candidates: Vec<usize> = Vec::new();
     for (i, o) in objs.iter().enumerate() {
         let lsz = match o.lbl {
@@ -214,10 +255,7 @@ fn xlintersections(
             candidates.push(i);
         }
     }
-    // C returns the candidates in R-tree order; with ≤ NODECARD (64) objects
-    // that is a single leaf in insertion order, and `xlspdxload` inserts in
-    // ascending Hilbert-key order
-    candidates.sort_by_key(|&i| keys[i]);
+    candidates.sort_by_key(|&i| candidate_order.iter().position(|&c| c == i).expect("candidate"));
     for cp in candidates {
         if cp == objp {
             continue;
@@ -363,7 +401,7 @@ fn record_lintrsx(
 
 /// C: `xladjust` — try the candidate positions in C's preference order and
 /// slide along the box edges when all of them intersect.
-fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> BestPos {
+fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: usize) -> BestPos {
     let lp_idx = objs[objp].lbl.expect("object anchors a label");
     let (szx, szy) = lbls[lp_idx].sz;
     let (opos, osz) = (objs[objp].pos, objs[objp].sz);
@@ -373,13 +411,13 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> Bes
 
     // x left, top
     lbls[lp_idx].pos = (opos.0 - szx, opos.1 + osz.1);
-    let mut bp = xlintersections(objs, lbls, keys, objp, &mut intrsx);
+    let mut bp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
     if bp.n == 0 {
         return bp;
     }
     // mid
     lbls[lp_idx].pos = (opos.0 - szx, opos.1);
-    let nbp = xlintersections(objs, lbls, keys, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -388,7 +426,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> Bes
     }
     // bottom
     lbls[lp_idx].pos = (opos.0 - szx, opos.1 - szy);
-    let nbp = xlintersections(objs, lbls, keys, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -398,7 +436,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> Bes
 
     // x mid
     lbls[lp_idx].pos = (opos.0, opos.1 + osz.1);
-    let nbp = xlintersections(objs, lbls, keys, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -407,7 +445,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> Bes
     }
     // bottom
     lbls[lp_idx].pos = (opos.0, opos.1 - szy);
-    let nbp = xlintersections(objs, lbls, keys, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -417,7 +455,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> Bes
 
     // x right
     lbls[lp_idx].pos = (opos.0 + osz.0, opos.1 + osz.1);
-    let nbp = xlintersections(objs, lbls, keys, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -426,7 +464,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> Bes
     }
     // mid
     lbls[lp_idx].pos = (opos.0 + osz.0, opos.1);
-    let nbp = xlintersections(objs, lbls, keys, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -435,7 +473,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> Bes
     }
     // bottom
     lbls[lp_idx].pos = (opos.0 + osz.0, opos.1 - szy);
-    let nbp = xlintersections(objs, lbls, keys, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -457,7 +495,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> Bes
             let mut x = opos.0 - szx;
             while x <= opos.0 + osz.0 {
                 lbls[lp_idx].pos = (x, opos.1 + osz.1);
-                let nbp = xlintersections(objs, lbls, keys, objp, &mut intrsx);
+                let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
                 if nbp.n == 0 {
                     return nbp;
                 }
@@ -473,7 +511,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> Bes
             let mut y = opos.1 + osz.1;
             while y >= opos.1 - szy {
                 lbls[lp_idx].pos = (opos.0 - szx, y);
-                let nbp = xlintersections(objs, lbls, keys, objp, &mut intrsx);
+                let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
                 if nbp.n == 0 {
                     return nbp;
                 }
@@ -502,7 +540,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> Bes
             let mut x = opos.0 + osz.0;
             while x >= opos.0 - szx {
                 lbls[lp_idx].pos = (x, opos.1 - szy);
-                let nbp = xlintersections(objs, lbls, keys, objp, &mut intrsx);
+                let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
                 if nbp.n == 0 {
                     return nbp;
                 }
@@ -518,7 +556,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> Bes
             let mut y = opos.1 - szy;
             while y <= opos.1 + osz.1 {
                 lbls[lp_idx].pos = (opos.0 + osz.0, y);
-                let nbp = xlintersections(objs, lbls, keys, objp, &mut intrsx);
+                let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
                 if nbp.n == 0 {
                     return nbp;
                 }
@@ -534,24 +572,18 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], keys: &[u32], objp: usize) -> Bes
 
 /// C: `placeLabels` — place every anchored label so that its rectangle avoids
 /// the objects and the other labels when possible.
-pub fn place_labels(objs: &mut [Obj], lbls: &mut [XLabel], force: bool, order: u32) -> i32 {
-    // xlhdxload: one key per object, from its grown rectangle's center
-    let keys: Vec<u32> = objs
-        .iter()
-        .map(|o| {
-            let lsz = match o.lbl {
-                Some(l) => lbls[l].sz,
-                None => (0.0, 0.0),
-            };
-            hilbert_key(o.pos, o.sz, lsz, order)
-        })
-        .collect();
+pub fn place_labels(
+    objs: &mut [Obj],
+    lbls: &mut [XLabel],
+    candidate_order: &[usize],
+    force: bool,
+) -> i32 {
     let mut r = 0;
     for i in 0..objs.len() {
         let Some(lp_idx) = objs[i].lbl else {
             continue;
         };
-        let bp = xladjust(objs, lbls, &keys, i);
+        let bp = xladjust(objs, lbls, candidate_order, i);
         if bp.n == 0 {
             lbls[lp_idx].set = true;
         } else if bp.area == 0.0 {

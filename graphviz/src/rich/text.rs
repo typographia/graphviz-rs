@@ -219,8 +219,11 @@ pub fn make_plain_label(
         let s = subst_obj_node(graph, id, text);
         html_entity_utf8(&s)
     } else {
-        text.to_string()
+        html_entity_utf8(text)
     };
+    // the converted bytes are the label text: held as one char per byte so
+    // every downstream projection (measure, write) is the identity
+    let text = text.iter().map(|&b| b as char).collect::<String>();
     out.text = text.clone();
     make_simple_label(font, &text, &mut out);
     out
@@ -278,83 +281,144 @@ fn subst_obj_node(graph: &Graph, id: NodeId, s: &str) -> String {
     out
 }
 
-/// C: `htmlEntityUTF8` restricted to the entity grammar: a named or numeric
-/// reference is replaced by its UTF-8 code point, an unknown `&` is left
-/// alone.  (C walks `entities.h`; the M0 corpus carries no named entity, and
-/// the numeric forms below are the standard ones C's table also maps.)
-fn html_entity_utf8(s: &str) -> String {
-    if !s.contains('&') {
-        return s.to_string();
-    }
-    let bytes = s.as_bytes();
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] != b'&' {
-            // copy the whole UTF-8 sequence
-            let start = i;
-            i += 1;
-            while i < bytes.len() && (bytes[i] & 0xc0) == 0x80 {
-                i += 1;
-            }
-            out.push_str(&s[start..i]);
-            continue;
-        }
-        // entity candidate
-        let mut j = i + 1;
-        if j < bytes.len() && bytes[j] == b'#' {
-            j += 1;
-            if j < bytes.len() && (bytes[j] == b'x' || bytes[j] == b'X') {
-                j += 1;
-                while j < bytes.len() && bytes[j].is_ascii_hexdigit() {
-                    j += 1;
-                }
-            } else {
-                while j < bytes.len() && bytes[j].is_ascii_digit() {
-                    j += 1;
-                }
-            }
-        } else {
-            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
-                j += 1;
-            }
-        }
-        if j < bytes.len() && bytes[j] == b';' && j > i + 1 {
-            let name = &s[i + 1..j];
-            let code = if let Some(hex) = name
-                .strip_prefix('x')
-                .or_else(|| name.strip_prefix('X'))
-            {
-                u32::from_str_radix(hex, 16).ok()
-            } else if name.chars().all(|c| c.is_ascii_digit()) {
-                name.parse::<u32>().ok()
-            } else {
-                named_entity(name)
+/// C: `htmlEntity` (utils.c:1103-1160) over the byte slice starting *after*
+/// the `&`: numeric `#NNN;` / `#xHH;` references (with C's exact digit-count
+/// caps and the `;` requirement) and named references through the entities
+/// table (M0 carries the predefined XML set; C's generated table is larger).
+/// Returns `(value, bytes consumed past the &)` or `None` (s unchanged).
+fn html_entity(s: &[u8]) -> Option<(u32, usize)> {
+    if s.first() == Some(&b'#') {
+        let hex = s.get(1) == Some(&b'x') || s.get(1) == Some(&b'X');
+        let mut n: i32 = 0;
+        let mut i = if hex { 2 } else { 1 };
+        let mut terminated = false;
+        while i < 8 {
+            let byte = match s.get(i) {
+                Some(&b) => b,
+                None => break,
             };
-            if let Some(cp) = code.and_then(char::from_u32) {
-                out.push(cp);
-                i = j + 1;
-                continue;
+            if byte == b';' {
+                terminated = true;
+                break;
             }
+            if hex {
+                let digit = match byte {
+                    b'A'..=b'F' => byte - b'A' + 10,
+                    b'a'..=b'f' => byte - b'a' + 10,
+                    b'0'..=b'9' => byte - b'0',
+                    _ => break,
+                };
+                n = n * 16 + digit as i32;
+            } else if byte.is_ascii_digit() {
+                n = n * 10 + (byte - b'0') as i32;
+            } else {
+                break;
+            }
+            i += 1;
         }
-        out.push('&');
+        if terminated {
+            return Some((n as u32, i + 1));
+        }
+        return None;
+    }
+    // named form: alphanumerics up to the `;`
+    let mut i = 0;
+    while i < s.len() && s[i].is_ascii_alphanumeric() {
         i += 1;
     }
-    out
+    if i < s.len() && s[i] == b';' && i > 0 {
+        let name = std::str::from_utf8(&s[..i]).ok()?;
+        let cp = match name {
+            "amp" => Some(38),
+            "lt" => Some(60),
+            "gt" => Some(62),
+            "quot" => Some(34),
+            "apos" => Some(39),
+            "nbsp" => Some(160),
+            _ => None,
+        }?;
+        return Some((cp, i + 1));
+    }
+    None
 }
 
-/// The XML/HTML named entities `lib/common/entities.h` defines; M0 keeps the
-/// five predefined XML ones (the table in C is generated and much larger).
-fn named_entity(name: &str) -> Option<u32> {
-    match name {
-        "amp" => Some(38),
-        "lt" => Some(60),
-        "gt" => Some(62),
-        "quot" => Some(34),
-        "apos" => Some(39),
-        "nbsp" => Some(160),
-        _ => None,
+/// C: `htmlEntityUTF8` (utils.c:1183-1253) over the model's projected bytes:
+/// UTF-8 sequences pass through, broken ones fall back to Latin-1
+/// (`cvtAndAppend`, with C's once-per-graph warning that M0 drops), and
+/// `&`-entities decode to their values.  This is what makes C's label widths
+/// count the *converted* bytes.
+pub fn html_entity_utf8(s: &str) -> Vec<u8> {
+    let s = project_latin1(s);
+    let mut xb: Vec<u8> = Vec::with_capacity(s.len());
+    let mut i = 0usize;
+    while i < s.len() {
+        let c = s[i];
+        let uc: usize = if c < 0xC0 {
+            0 // 0x01–0x7F, plus naked trail bytes 0x80–0xBF as themselves
+        } else if c < 0xE0 {
+            1
+        } else if c < 0xF0 {
+            2
+        } else if c < 0xF8 {
+            3
+        } else {
+            // C warns (codes > 4 bytes) and treats the byte as Latin-1
+            usize::MAX
+        };
+
+        if uc == 0 && c == b'&' {
+            if let Some((v, used)) = html_entity(&s[i + 1..]) {
+                // cvtAndAppend: encode v as UTF-8 (1–3 bytes; values fit in 3)
+                if v <= 0x7F {
+                    xb.push(v as u8);
+                } else if v < 0x07FF {
+                    xb.push(((v >> 6) | 0xC0) as u8);
+                    xb.push(((v & 0x3F) | 0x80) as u8);
+                } else {
+                    xb.push(((v >> 12) | 0xE0) as u8);
+                    xb.push((((v >> 6) & 0x3F) | 0x80) as u8);
+                    xb.push(((v & 0x3F) | 0x80) as u8);
+                }
+                i += 1 + used;
+                continue;
+            }
+            // no entity: the '&' is written as itself below
+            xb.push(b'&');
+            i += 1;
+            continue;
+        }
+
+        // copy the whole UTF-8 character (lead + continuations, C pushes both);
+        // a broken sequence falls back to Latin-1 for the lead byte
+        if uc > 0 {
+            let mut ok = uc != usize::MAX;
+            let mut seq: Vec<u8> = vec![c];
+            for k in 1..=uc.min(3) {
+                match s.get(i + k) {
+                    Some(&b) if (b & 0xC0) == 0x80 => {
+                        seq.push(b);
+                    }
+                    _ => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok {
+                xb.extend_from_slice(&seq);
+                i += 1 + uc;
+                continue;
+            }
+            // cvtAndAppend: Latin-1 byte → 2-byte UTF-8
+            xb.extend_from_slice(&[0xC0 | (c >> 6), 0x80 | (c & 0x3F)]);
+            i += 1;
+            continue;
+        }
+
+        xb.push(c);
+        i += 1;
     }
+    xb
 }
 
 /// C: `make_simple_label` + `storeline` — split the text into justified spans
@@ -457,8 +521,9 @@ pub fn make_node_label(graph: &Graph, id: NodeId, font: &FontInfo, raw: &str) ->
         out.text = raw.to_string();
         return out;
     }
-    let text = subst_obj_node(graph, id, raw);
-    let text = html_entity_utf8(&text);
+    let converted = html_entity_utf8(&subst_obj_node(graph, id, raw));
+    // converted bytes held as one char per byte (see project_latin1)
+    let text = converted.iter().map(|&b| b as char).collect::<String>();
     out.text = text.clone();
     make_simple_label(font, &text, &mut out);
     out
@@ -503,8 +568,8 @@ pub fn make_edge_label(
         if headport.is_empty() { "" } else { ":" },
         headport
     );
-    let text = subst_edge(raw, &tail_name, &head_name, &e_str);
-    let text = html_entity_utf8(&text);
+    let converted = html_entity_utf8(&subst_edge(raw, &tail_name, &head_name, &e_str));
+    let text = converted.iter().map(|&b| b as char).collect::<String>();
     out.text = text.clone();
     make_simple_label(font, &text, &mut out);
     out
