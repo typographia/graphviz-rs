@@ -358,3 +358,25 @@ fn size_scaling_is_a_boundary_but_a_fitting_size_renders() {
         );
     }
 }
+
+/// The entity fold in the plain path matches the reference: numeric and named
+/// references decode through `htmlEntityUTF8` (probed: `A&#;B&copy;C` sizes
+/// and prints as `A&B©C`), and a valueless reference leaves a bare `&`.
+#[test]
+fn entity_labels_match_the_reference_in_plain() {
+    let Some(dot) = oracle() else { return };
+    for source in [
+        "digraph{a [pos=\"0,0\" label=\"A&#;B&copy;C\"] b [pos=\"200,0\"] a -> b}",
+        "digraph{a [pos=\"0,0\" label=\"p&thetasym;q&theta;r&mdash;&nbsp;&not;\"] b [pos=\"200,0\"] a -> b}",
+        "digraph{a [pos=\"0,0\" label=\"q&#38;w&#x263A;\"] b [pos=\"200,0\"] a -> b}",
+    ] {
+        let ours = run_dot(&["-Knop1", "-Tplain"], source.as_bytes());
+        let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{source}");
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{source}"
+        );
+    }
+}

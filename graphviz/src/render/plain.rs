@@ -52,9 +52,9 @@
 //! (neatoinit.c:365-418) would reuse those splines where this port routes
 //! straight lines. Cluster registration is ported for the bounding box (a
 //! declared cluster `bb` folds into `compute_bb`, neatoinit.c:455-495);
-//! cluster label placement has no plain-visible effect. C's named-entity
-//! table and port labels (`headlabel`/`taillabel` with `labelangle`/
-//! `labeldistance`) are not ported; neither affects any accepted byte.
+//! cluster label placement has no plain-visible effect. Port labels
+//! (`headlabel`/`taillabel` with `labelangle`/`labeldistance`) are not
+//! ported; neither affects any accepted byte.
 //!
 //! # Byte projection (P13)
 //!
@@ -537,10 +537,10 @@ fn make_simple_label(lbl: &mut Label) {
     lbl.space = lbl.dimen;
 }
 
-/// `htmlEntityUTF8` (utils.c:1183-1251) over the projected model. Entities
-/// resolve numerically (`&#NNN;`/`&#xHH;`); C's named-entity table is not
-/// ported, so a named reference stays literal exactly like an unknown name
-/// does upstream. Invalid UTF-8 bytes are treated as Latin-1, byte for byte.
+/// `htmlEntityUTF8` (utils.c:1183-1251) over the projected model. Numeric
+/// references follow C's digit caps, named references resolve through the
+/// shared entities table, and a reference that ends without a value leaves a
+/// bare `&`. Invalid UTF-8 bytes are treated as Latin-1, byte for byte.
 fn html_entity_utf8(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
@@ -558,7 +558,13 @@ fn html_entity_utf8(text: &str) -> String {
             if c == '&'
                 && let Some((value, used)) = html_entity(&chars[i + 1..])
             {
-                push_code_point(&mut out, value);
+                // `if (v)` (utils.c:1244): a valueless reference is consumed
+                // and substituted with nothing, so the `&` stands alone
+                if value == 0 {
+                    out.push('&');
+                } else {
+                    push_code_point(&mut out, value);
+                }
                 i += 1 + used;
                 continue;
             }
@@ -621,37 +627,64 @@ fn push_code_point(out: &mut String, v: u32) {
 /// front of `s`, returning its value and the consumed length. Named entities
 /// are not ported (see the module docs).
 fn html_entity(s: &[char]) -> Option<(u32, usize)> {
-    if s.first() != Some(&'#') {
-        return None;
-    }
-    let mut n: u32 = 0;
-    let mut i = 1usize;
-    if matches!(s.get(1), Some('x') | Some('X')) {
-        i = 2;
-        while let Some(&b) = s.get(i) {
-            let digit = match b {
-                '0'..='9' => b as u32 - '0' as u32,
-                'a'..='f' => b as u32 - 'a' as u32 + 10,
-                'A'..='F' => b as u32 - 'A' as u32 + 10,
-                _ => break,
+    if s.first() == Some(&'#') {
+        let hex = matches!(s.get(1), Some('x') | Some('X'));
+        let mut n: u32 = 0;
+        let mut i = if hex { 2 } else { 1 };
+        let mut terminated = false;
+        while i < 8 {
+            let b = match s.get(i) {
+                Some(&b) => b,
+                None => break,
             };
-            n = n.wrapping_mul(16).wrapping_add(digit);
-            i += 1;
-        }
-    } else {
-        while let Some(&b) = s.get(i) {
-            if !b.is_ascii_digit() {
+            if b == ';' {
+                terminated = true;
                 break;
             }
-            n = n.wrapping_mul(10).wrapping_add(b as u32 - '0' as u32);
+            let digit = if hex {
+                match b {
+                    '0'..='9' => b as u32 - '0' as u32,
+                    'a'..='f' => b as u32 - 'a' as u32 + 10,
+                    'A'..='F' => b as u32 - 'A' as u32 + 10,
+                    _ => break,
+                }
+            } else {
+                match b {
+                    '0'..='9' => b as u32 - '0' as u32,
+                    _ => break,
+                }
+            };
+            n = n.wrapping_mul(if hex { 16 } else { 10 }).wrapping_add(digit);
             i += 1;
         }
+        // C consumes the reference whenever the scan stopped on the `;`,
+        // even when it carries no value (`&#;`, `&#x;`, `&#0;` all read 0)
+        return if terminated {
+            Some((n, i + 1))
+        } else {
+            None
+        };
     }
-    if s.get(i) == Some(&';') && i > 1 {
-        Some((n, i + 1))
-    } else {
-        None
+    // named form: up to ENTITY_NAME_LENGTH_MAX (8) bytes are scanned for the
+    // `;`, so a name of at most 7 bytes can match the entities table
+    let mut i = 0usize;
+    while i < 8 {
+        let b = match s.get(i) {
+            Some(&b) => b,
+            None => break,
+        };
+        if b == ';' {
+            if i > 0 {
+                let bytes: Vec<u8> = s[..i].iter().map(|c| *c as u8).collect();
+                if let Some(v) = crate::rich::text::entity_value(&bytes) {
+                    return Some((v, i + 1));
+                }
+            }
+            return None;
+        }
+        i += 1;
     }
+    None
 }
 
 /// The object a label is made for — the pieces `strdup_and_subst_obj0`
@@ -1288,7 +1321,11 @@ impl<'a> HtmlParser<'a> {
             if c == '&'
                 && let Some((v, used)) = html_entity(&self.chars[*pos + 1..])
             {
-                push_code_point(out, v);
+                if v == 0 {
+                    out.push('&');
+                } else {
+                    push_code_point(out, v);
+                }
                 *pos += 1 + used;
                 continue;
             }
