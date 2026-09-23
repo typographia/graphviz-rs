@@ -756,3 +756,39 @@ fn entity_labels_match_the_reference_document() {
         );
     }
 }
+
+/// `rotate` reads through `atoi` (input.c:692: `atoi(p) == 90`), so
+/// `"90abc"`, `" 90 "`, `"+90"` and `"90.9"` all select landscape and
+/// `"-90"`/`"8999"`/`"abc"` do not (probed on the oracle: the emitted
+/// `rotate(…)` angle and the swapped page follow the value).  M0 refuses the
+/// landscape rendering loudly, so the pin is the boundary report.
+#[test]
+fn rotate_parses_with_atoi_semantics() {
+    for (value, landscape) in [
+        ("\"90abc\"", true),
+        ("\" 90 \"", true),
+        ("\"+90\"", true),
+        ("\"90.9\"", true),
+        ("\"-90\"", false),
+        ("\"8999\"", false),
+        ("\"abc\"", false),
+        ("\"\"", false),
+    ] {
+        let source = format!(
+            "digraph{{rotate={value}; a [pos=\"0,0\"]; b [pos=\"120,0\"]; a -> b}}"
+        );
+        let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+        let refused = String::from_utf8_lossy(&ours.stderr).contains("landscape orientation");
+        assert_eq!(
+            refused, landscape,
+            "rotate={value}: boundary={refused}, want landscape={landscape} (stderr {:?})",
+            String::from_utf8_lossy(&ours.stderr)
+        );
+        assert_eq!(code(&ours), if landscape { 1 } else { 0 });
+        if let Some(dot) = oracle() {
+            let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+            let ref_landscape = String::from_utf8_lossy(&theirs.stdout).contains("rotate(-90)");
+            assert_eq!(ref_landscape, landscape, "rotate={value}: oracle disagrees");
+        }
+    }
+}

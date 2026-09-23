@@ -190,6 +190,39 @@ fn c_strtol_prefix(s: &str) -> Option<i64> {
     s[..i].parse::<i64>().ok()
 }
 
+/// C `atoi` (=`(int)strtol(s, NULL, 10)`): leading C whitespace, an optional
+/// sign, then base-10 digits; no digits reads as 0 and an overflowing value
+/// saturates at `LONG_MAX`/`LONG_MIN` before the `int` truncation
+/// (`input.c:692` reads `rotate` through it).
+pub fn c_atoi(s: &str) -> i32 {
+    let b = s.as_bytes();
+    let start = b
+        .iter()
+        .position(|c| !matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C))
+        .unwrap_or(b.len());
+    let (negative, digits_at) = match b.get(start) {
+        Some(b'-') => (true, start + 1),
+        Some(b'+') => (false, start + 1),
+        _ => (false, start),
+    };
+    let count = b[digits_at..]
+        .iter()
+        .take_while(|c| c.is_ascii_digit())
+        .count();
+    if count == 0 {
+        return 0;
+    }
+    let digits = std::str::from_utf8(&b[digits_at..digits_at + count]).expect("ascii digits");
+    // a magnitude that overflows `long` saturates like `strtol`, so `-2^63`
+    // and anything below it both truncate to 0 and above it to -1
+    let value: i64 = if negative {
+        digits.parse::<i64>().map(|v| -v).unwrap_or(i64::MIN)
+    } else {
+        digits.parse().unwrap_or(i64::MAX)
+    };
+    value as i32
+}
+
 /// C `atof`'s decimal prefix — the form [`c_strtod_prefix`] accepts, exposed
 /// for the shape module's `sscanf("%lf,%lf")` calls.
 pub fn c_atof(s: &str) -> Option<f64> {

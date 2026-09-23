@@ -1241,7 +1241,8 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // page dimensions.  Not ported.
     if boundary.is_none() {
         let landscape = match graph.attr(&[], AttrCat::Graph, "rotate") {
-            Some(r) => r.trim().parse::<i32>() == Ok(90),
+            // input.c:692: `atoi(p) == 90` — "90abc" is 90, "abc" is 0
+            Some(r) => text::c_atoi(r) == 90,
             None => match graph.attr(&[], AttrCat::Graph, "orientation") {
                 Some(o) => o.starts_with('l') || o.starts_with('L'),
                 None => graph
