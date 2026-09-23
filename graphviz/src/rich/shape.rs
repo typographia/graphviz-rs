@@ -665,7 +665,9 @@ pub fn init_record(
         root = Field::default();
         parse_reclbl(graph, id, label, "\\N", lr_top, true, &mut root);
     }
-    let _ = size_reclbl(graph, id, &mut root);
+    // C discards the returned dimen (`record_init`, shapes.c) — the sizes
+    // land in the field tree's `size` slots
+    size_reclbl(graph, id, &mut root);
     let width_in = late_double_node(graph, id, "width", DEFAULT_NODE_WIDTH, MIN_NODE_WIDTH);
     let height_in = late_double_node(graph, id, "height", DEFAULT_NODE_HEIGHT, MIN_NODE_HEIGHT);
     let fixed = mapbool(late_string_node(graph, id, "fixed", "false"));

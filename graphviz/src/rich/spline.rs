@@ -317,8 +317,7 @@ pub fn clip_and_install(
         end -= 3;
     }
     // arrow_clip: `swapEnds` and `splineMerge` are both false for neato
-    let (mut sflag, mut eflag) = (sflag0, eflag0);
-    let _ = (&mut sflag, &mut eflag);
+    let (sflag, eflag) = (sflag0, eflag0);
     if sflag != 0 {
         start = arrow_start_clip(&mut ps, start, end, &mut newspl, sflag, tail_penwidth, tail_arrowsize);
     }

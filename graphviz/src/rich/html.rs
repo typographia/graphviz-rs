@@ -413,7 +413,6 @@ impl<'a> Lexer<'a> {
         if let Some(t) = self.back.take() {
             return t;
         }
-        let _ = &self.back;
         if self.i >= self.s.len() {
             return Some(Tok::Eof);
         }

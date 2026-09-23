@@ -272,18 +272,16 @@ fn svg_corpus_matches_reference_byte_for_byte() {
     );
 }
 
-/// The 85-file corpus scan. Two regimes:
+/// The corpus scan (every `corpus.list` file, both nop engines). Two regimes:
 ///
 /// * *layout succeeded* (the pos-carrying files): the SVG must match the
-///   reference byte for byte — this is the acceptance surface.
-/// * *layout failed* (`node %s in graph %s has no position`): C still renders
-///   the degenerate page, but walks it in `agfstnode`'s dict order (cdt hash
-///   order), draws the root graph label and clips nodes with `node_in_box` —
-///   none of which the port reproduces. For those the scan pins exit code and
-///   the layout-failure stderr text, and reports stdout divergences as the
-///   documented emit-order gap. A P24 boundary failure (exit 1 with the
-///   M0-boundary report and no bytes) is the expected loud outcome when the
-///   graph uses an unported feature (e.g. a root graph label).
+///   reference byte for byte — this is the acceptance surface, asserted.
+/// * *layout failed* (`node %s in graph %s has no position`): ours must exit 1
+///   with the same layout-failure stderr prefix, and then either stop at a P24
+///   boundary (exit 1, the M0-boundary report, no bytes — the loud outcome for
+///   an unported feature such as a root graph label) or render the degenerate
+///   page, which is itself asserted byte for byte. Stdout divergences on
+///   either regime are hard failures, never reported-and-ignored.
 #[test]
 fn svg_nop_corpus_matches_reference() {
     let Some(dot) = oracle() else { return };

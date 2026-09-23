@@ -1437,7 +1437,6 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
                 edges[j].spl = Some(b.clone());
             }
         }
-        let _ = label_pos;
         if let (Some(_width), Some(pos)) =
             (edges[i].label.as_ref().map(|l| l.dimen.0), label_pos)
         {
