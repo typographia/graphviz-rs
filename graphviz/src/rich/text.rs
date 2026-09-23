@@ -673,7 +673,7 @@ pub fn html_entity_utf8(s: &str) -> Vec<u8> {
                 // the `&` itself lands in the output; a valued one replaces it
                 if v == 0 {
                     xb.push(b'&');
-                } else if v <= 0x7F {
+                } else if v < 0x7F {
                     // cvtAndAppend: encode v as UTF-8 (1–3 bytes)
                     xb.push(v as u8);
                 } else if v < 0x07FF {

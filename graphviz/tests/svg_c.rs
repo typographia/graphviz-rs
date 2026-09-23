@@ -1120,3 +1120,152 @@ fn xlabel_scan_walks_the_out_edge_dict() {
     let c_edge = doc.find("a&#45;&gt;c").expect("a->c group");
     assert_eq!(ours_order, b_edge < c_edge, "label order follows the dict walk");
 }
+
+/// C-1: `nop_init_edges` runs *before* `compute_bb` (neatoinit.c:535 → 552),
+/// whose out-edge loop grows `GD_bb` over every `ED_spl` point
+/// (utils.c:652-658) — so a reused spline that leaves the node hull grows the
+/// page, and when it extends below/left it also moves the translate.
+/// Both directions probed against the oracle (page 162×326pt; the downward
+/// variant places the nodes at `cy="-300"` with `translate(4 322)`).
+#[test]
+fn user_spline_extent_grows_the_page() {
+    let Some(dot) = oracle() else { return };
+    for (points, cy) in [
+        ("0,300 30,300 60,300 100,300", "-18"),
+        ("0,-300 30,-300 60,-300 100,-300", "-300"),
+    ] {
+        let source = format!(
+            "digraph {{ a [pos=\"0,0\"]; b [pos=\"100,0\"]; \
+             a -> b [pos=\"s,0,0 e,100,0 {points}\"] }}"
+        );
+        let ours = run_dot(&["-Knop2", "-Tsvg"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{points}");
+        let doc = String::from_utf8_lossy(&ours.stdout);
+        assert!(
+            doc.contains("height=\"326pt\""),
+            "{points}: the spline must grow the page, got {doc:?}"
+        );
+        let ours_cy = doc
+            .lines()
+            .find(|l| l.contains("<ellipse"))
+            .and_then(|l| l.split("cy=\"").nth(1))
+            .and_then(|v| v.split('"').next())
+            .expect("an ellipse")
+            .to_string();
+        assert_eq!(ours_cy, cy, "{points}: node placement after translate");
+        let theirs = run_ref(&dot, &["-Knop2", "-Tsvg"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{points}"
+        );
+    }
+}
+
+/// I-2: slots are concatenated with no separator (arrows.c:195-214), so a
+/// blank or junk tail is the *next* slot's name and fails to match — and the
+/// unknown-shape return keeps every slot accumulated so far.  `"normal "`,
+/// `"normal junk"` and `"normal dot"` therefore draw one normal arrow exactly
+/// like C (probed, warning included), while `"dot normal"` keeps its DOT slot
+/// and reaches the unportable-shape refusal instead of silently drawing
+/// nothing.
+#[test]
+fn arrow_names_keep_accumulated_slots_on_junk_tails() {
+    for (value, want) in [
+        ("normal ", Ok(())),
+        ("normal junk", Ok(())),
+        ("normal dot", Ok(())),
+        ("dot normal", Err("arrowhead=\"dot normal\"")),
+        ("none normal", Err("arrowhead=\"none normal\"")),
+    ] {
+        let source = format!(
+            "digraph{{a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -> b [arrowhead=\"{value}\"]}}"
+        );
+        let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+        match want {
+            Ok(()) => {
+                assert_eq!(code(&ours), 0, "arrowhead={value:?}");
+                if let Some(dot) = oracle() {
+                    let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+                    assert_eq!(
+                        String::from_utf8_lossy(&ours.stdout),
+                        String::from_utf8_lossy(&theirs.stdout),
+                        "arrowhead={value:?}"
+                    );
+                }
+            }
+            Err(name) => {
+                assert_eq!(code(&ours), 1, "arrowhead={value:?}");
+                assert!(ours.stdout.is_empty(), "boundary failures write nothing");
+                assert!(
+                    String::from_utf8_lossy(&ours.stderr).contains(name),
+                    "arrowhead={value:?}: expected the boundary naming {name}"
+                );
+            }
+        }
+    }
+}
+
+/// I-1: C's UTF-8 boundary is `v < 0x7F` (utils.c:1239), so `&#127;`/`&#x7f;`
+/// emit the (overlong) two-byte sequence `0xC1 0xBF` — one byte more than an
+/// ASCII char, which is why C's estimator sizes the label wider (probed: the
+/// 276pt page carries C's own "no value for width of non-ASCII character 193"
+/// warning, and the bytes are exactly `41 C1 BF 42 C1 BF 43`).
+#[test]
+fn entity_127_emits_c_s_two_byte_form() {
+    let source = "digraph{a [pos=\"0,0\" label=\"A&#127;B&#x7f;C\"] b [pos=\"200,0\"]}";
+    let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+    assert_eq!(code(&ours), 0);
+    let raw = ours.stdout.as_slice();
+    assert!(
+        raw.windows(5).any(|w| w == b"276pt"),
+        "the 2-byte forms must widen the label to a 276pt page: {}",
+        String::from_utf8_lossy(raw)
+    );
+    // the raw bytes are not valid UTF-8, so search them directly
+    let at = raw
+        .windows(3)
+        .position(|w| w == [b'A', 0xC1, 0xBF])
+        .expect("the overlong 0xC1 0xBF encoding");
+    assert_eq!(raw[at + 3], b'B');
+    assert_eq!(&raw[at + 4..at + 6], &[0xC1, 0xBF]);
+    assert_eq!(raw[at + 6], b'C');
+    if let Some(dot) = oracle() {
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout)
+        );
+    }
+}
+
+/// I-5: `makeSelfArcs` calls `updateBB(g, ED_label(e))` after routing each
+/// self arc (neatosplines.c:226-244, utils.c:624), so a labeled self-loop
+/// grows the page regardless of `forcelabels` — and each member of a
+/// multi-self-arc chain positions and pushes with its *own* label.
+#[test]
+fn labeled_self_loop_grows_the_page() {
+    let Some(dot) = oracle() else { return };
+    for source in [
+        "digraph{a[pos=\"0,0\"]; a->a [label=\"cccc\"]}",
+        "digraph{forcelabels=false; a[pos=\"0,0\"]; a->a [label=\"cccc\"]; b [pos=\"100,0\"]}",
+        "digraph{a[pos=\"0,0\"]; a->a [label=\"cccc\"]; a->a [label=\"ddddd\"]; a->a}",
+    ] {
+        for spelling in ["-Knop1", "-Knop2"] {
+            let ours = run_dot(&[spelling, "-Tsvg"], source.as_bytes());
+            assert_eq!(code(&ours), 0, "{spelling} {source}");
+            let theirs = run_ref(&dot, &[spelling, "-Tsvg"], source.as_bytes());
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "{spelling} {source}"
+            );
+        }
+    }
+    // the labeled self-loop is what widens the page (105pt, probed)
+    let doc = String::from_utf8_lossy(
+        &run_dot(&["-Knop1", "-Tsvg"], b"digraph{a[pos=\"0,0\"]; a->a [label=\"cccc\"]}").stdout,
+    )
+    .to_string();
+    assert!(doc.contains("width=\"105pt\""), "{doc:?}");
+}

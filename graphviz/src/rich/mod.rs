@@ -1186,7 +1186,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // (neatoinit.c:263-347) — with `Nop >= 2` and a declared edge `pos`
     // attribute, an edge whose `pos` parses carries that spline verbatim and
     // `spline_edges_` skips re-routing it (`useEdges = Nop > 1`).
-    let mut user_spl: Vec<Option<Vec<spline::Bezier>>> = if layout_ok
+    let user_spl: Vec<Option<Vec<spline::Bezier>>> = if layout_ok
         && graph.layout.nop_level >= 2
         && graph.attr_def(&[], AttrCat::Edge, "pos").is_some()
     {
@@ -1228,6 +1228,18 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
             label.set = true;
         }
     }
+    // `init_nop` order (neatoinit.c:535 → 552): the reused splines are
+    // installed *before* `compute_bb`, whose out-edge loop (utils.c:652-658)
+    // grows the box over every `ED_spl` point — a spline outside the node
+    // hull therefore grows the page exactly like C, and `neato_translate`
+    // then shifts it with the rest of the geometry (translateE).  Nothing
+    // else has written `spl` yet, so every non-empty entry is a user spline.
+    for (e, spl) in edges.iter_mut().zip(user_spl) {
+        if let Some(spls) = spl {
+            e.spl = spls;
+        }
+    }
+
     // compute_bb (utils.c:633) expands over the spline points and *set* edge
     // labels of every out-edge, after the nodes
     let mut bb = compute_bb(graph, &nodes, &pos, &edges);
@@ -1239,16 +1251,16 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     }
     if bb.0 .0 != 0.0 || bb.0 .1 != 0.0 {
         // neato_translate: ND_pos -= PS2INCH(LL), splines and set labels
-        // -= LL (translateE), bb -= LL
+        // -= LL (translateE), bb -= LL.  Only user splines exist here —
+        // the routing pass runs below.
         let off = (bb.0 .0 / 72.0, bb.0 .1 / 72.0);
         let ll = bb.0;
         for p in pos.iter_mut() {
             p.0 -= off.0;
             p.1 -= off.1;
         }
-        for (e, spl) in edges.iter_mut().zip(user_spl.iter_mut()) {
-            let Some(spls) = spl else { continue };
-            for b in spls.iter_mut() {
+        for e in edges.iter_mut() {
+            for b in e.spl.iter_mut() {
                 for p in b.list.iter_mut() {
                     p.0 -= ll.0;
                     p.1 -= ll.1;
@@ -1273,12 +1285,6 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     }
     for (i, n) in nodes.iter_mut().enumerate() {
         n.coord = (pos[i].0 * 72.0, pos[i].1 * 72.0);
-    }
-    // the reused splines are final: install them before the routing pass
-    for (e, spl) in edges.iter_mut().zip(user_spl) {
-        if let Some(spls) = spl {
-            e.spl = spls;
-        }
     }
 
     // spline_edges0(g, false): every non-self edge is a straight line, self
@@ -1550,13 +1556,16 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
         followers.reverse();
         let members: Vec<usize> = std::iter::once(i).chain(followers).collect();
         let drawn: Vec<spline::Bezier>;
-        let mut label_pos = None;
+        // `makeSelfArcs` routes the whole class chain and positions each
+        // member's own label (neatosplines.c:226-244)
+        let mut label_positions: Vec<Option<Pt>> = Vec::new();
         if tail == head {
-            // makeSelfArcs → selfRight (no ports)
-            let width = edges[i]
-                .label
-                .as_ref()
-                .map(|l| l.dimen.0);
+            // makeSelfArcs → selfRight (no ports); each member carries its
+            // own label, and a wide label pushes the arcs after it
+            let label_widths: Vec<Option<f64>> = members
+                .iter()
+                .map(|&j| edges[j].label.as_ref().map(|l| l.dimen.0))
+                .collect();
             let (list, lpos) = spline::self_right(
                 tail_coord,
                 nodes[tail].rw,
@@ -1569,11 +1578,11 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
                 sep,
                 edges[i].penwidth,
                 edges[i].arrowsize,
-                width,
+                &label_widths,
                 bb,
             );
             drawn = list;
-            label_pos = lpos;
+            label_positions = lpos;
         } else {
             let specs: Vec<(
                 Pt,
@@ -1621,12 +1630,20 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
                 edges[j].spl = vec![b.clone()];
             }
         }
-        if let (Some(_width), Some(pos)) =
-            (edges[i].label.as_ref().map(|l| l.dimen.0), label_pos)
-        {
-            if let Some(l) = edges[i].label.as_mut() {
+        // C: `makeSelfArcs` positions every member's label and calls
+        // `updateBB(g, ED_label(e))` for each (neatosplines.c:226-244,
+        // utils.c:624) — the placed labels grow the box, independently of
+        // `forcelabels`
+        for (k, &j) in members.iter().enumerate() {
+            let Some(pos) = label_positions.get(k).copied().flatten() else {
+                continue;
+            };
+            if let Some(l) = edges[j].label.as_mut() {
                 l.pos = pos;
                 l.set = true;
+            }
+            if let Some(l) = edges[j].label.as_ref() {
+                grow_bb(bb, l.pos, l.dimen);
             }
         }
     }

@@ -155,9 +155,13 @@ fn arrow_match_shape(name: &str) -> (&str, u32) {
     (rest, f)
 }
 
-/// C: `arrow_match_name` (arrows.c:195-214) — up to four 8-bit arrow slots; an
-/// unknown shape warns in C (`Arrow type "%s" unknown - ignoring`) and
-/// resolves to *no arrow at all*, and a trailing `none` slot drops out.
+/// C: `arrow_match_name` (arrows.c:195-214) — up to four 8-bit arrow slots
+/// concatenated with *no* separator (a blank or junk tail is simply the next
+/// slot's name and fails to match).  An unknown shape warns in C
+/// (`Arrow type "%s" unknown - ignoring`) and returns leaving `*flag` holding
+/// every slot accumulated so far — so `"normal junk"` is one normal arrow
+/// while `"dot normal"` keeps its DOT slot for the caller's guard.  A
+/// trailing `none` slot drops out.
 pub fn arrow_match_name(name: &str) -> u32 {
     let mut flag: u32 = 0;
     let mut rest = name;
@@ -166,7 +170,8 @@ pub fn arrow_match_name(name: &str) -> u32 {
         let (r, mut f) = arrow_match_shape(rest);
         rest = r;
         if f == ARR_TYPE_NONE {
-            return 0;
+            // C: warn + `return` — the accumulated slots survive
+            return flag;
         }
         if f == ARR_TYPE_GAP && i == 3 {
             f = ARR_TYPE_NONE;
@@ -1006,9 +1011,10 @@ pub fn self_right(
     stepx: f64,
     penwidth: f64,
     arrowsize: f64,
-    label_width: Option<f64>,
+    // each member's own label width, in chain order (`ED_label(e)->dimen.x`)
+    label_widths: &[Option<f64>],
     bb: &mut (Pt, Pt),
-) -> (Vec<Bezier>, Option<Pt>) {
+) -> (Vec<Bezier>, Vec<Option<Pt>>) {
     let np = coord;
     let mut tp = tail_port.p;
     tp.0 += np.0;
@@ -1023,8 +1029,8 @@ pub fn self_right(
     let mut tx = dx.min(3.0 * (np.0 + dx - tp.0));
     let mut hx = dx.min(3.0 * (np.0 + dx - hp.0));
     let mut out = Vec::new();
-    let mut label_pos = None;
-    for _i in 0..cnt {
+    let mut label_positions: Vec<Option<Pt>> = Vec::new();
+    for i in 0..cnt {
         dx += stepx;
         tx += stepx;
         hx += stepx;
@@ -1038,12 +1044,16 @@ pub fn self_right(
             (hp.0 + hx / 3.0, hp.1 - dy),
             hp,
         ];
-        if let Some(width) = label_width {
+        // C: each member's own label sits at its arc's right edge, and a
+        // label wider than `stepx` pushes the arcs after it
+        let mut label_pos = None;
+        if let Some(width) = label_widths.get(i).copied().flatten() {
             label_pos = Some((np.0 + dx + width / 2.0, np.1));
             if width > stepx {
                 dx += width - stepx;
             }
         }
+        label_positions.push(label_pos);
         out.push(clip_and_install(
             &points,
             shape,
@@ -1061,7 +1071,7 @@ pub fn self_right(
             bb,
         ));
     }
-    (out, label_pos)
+    (out, label_positions)
 }
 
 #[cfg(test)]
