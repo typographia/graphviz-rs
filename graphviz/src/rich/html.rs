@@ -258,14 +258,14 @@ fn parse_label(p: &mut Parser, lx: &mut Lexer<'_>, ctx: Ctx) -> Option<Label> {
                 p.fontstack.push(cur);
                 pending_font += 1;
             }
-            Tok::Table => {
+            Tok::Table(data) => {
                 for item in &p.items {
                     if non_space(&item.text) {
                         return None;
                     }
                 }
                 p.items.clear();
-                let tbl = parse_table(p, lx)?;
+                let tbl = parse_table(p, lx, data)?;
                 for _ in 0..pending_font {
                     p.fontstack.pop();
                 }
@@ -306,8 +306,9 @@ fn parse_label(p: &mut Parser, lx: &mut Lexer<'_>, ctx: Ctx) -> Option<Label> {
 
 /// C: the `table`/`rows`/`row`/`cells`/`cell` productions, folded into one
 /// pass with `processTbl`'s row/column bookkeeping inline.
-fn parse_table(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Tbl> {
+fn parse_table(p: &mut Parser, lx: &mut Lexer<'_>, data: Data) -> Option<Tbl> {
     let mut tbl = Tbl {
+        data,
         cellborder: -1,
         ..Tbl::default()
     };
@@ -380,7 +381,7 @@ enum Tok {
     Font(FontSpec),
     EndFont,
     StyleBit(u32),
-    Table,
+    Table(Data),
     EndTable,
     Row,
     /// `<TD …>` with its layout attributes and span counts.
@@ -450,7 +451,7 @@ impl<'a> Lexer<'a> {
         };
         let attrs = self.scan_attrs();
         Some(match name.as_str() {
-            "table" => Tok::Table,
+            "table" => Tok::Table(data_from_attrs(&attrs)),
             "tr" | "th" => Tok::Row,
             "td" => {
                 let (colspan, rowspan) = cell_span_attrs(&attrs);

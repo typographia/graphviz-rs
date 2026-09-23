@@ -84,13 +84,49 @@ fn oracle() -> Option<PathBuf> {
 }
 
 fn corpus_files() -> Option<Vec<PathBuf>> {
-    let list = under_cross_validate(&["corpus.list"])?;
-    let body = std::fs::read_to_string(list).ok()?;
-    let files: Vec<PathBuf> = body
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .filter_map(|rel| under_cross_validate(&[rel]))
-        .collect();
+    // corpus.list plus a walk of corpus/ itself: goldens regenerated for new
+    // corpus files (e.g. the xlabel-order probe) must resolve even while this
+    // branch's corpus.list lags the main checkout. The main checkout's assets
+    // are preferred — they are the newest.
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let roots = [
+        manifest.join("../../../..").join("cross-validate"),
+        manifest.join("..").join("cross-validate"),
+    ];
+    let mut by_name: Vec<(String, PathBuf)> = Vec::new();
+    if let Some(list) = roots.iter().map(|r| r.join("corpus.list")).find(|p| p.exists()) {
+        if let Ok(body) = std::fs::read_to_string(list) {
+            for rel in body.lines().filter(|l| !l.trim().is_empty()) {
+                if let Some(path) = roots.iter().map(|r| r.join(rel)).find(|p| p.exists()) {
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                        if !by_name.iter().any(|(n, _)| n == name) {
+                            by_name.push((name.to_string(), path));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for root in &roots {
+        let Some(entries) = std::fs::read_dir(root.join("corpus")).ok() else {
+            continue;
+        };
+        let mut stack: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
+        while let Some(path) = stack.pop() {
+            if path.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(&path) {
+                    stack.extend(entries.flatten().map(|e| e.path()));
+                }
+                continue;
+            }
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                if !by_name.iter().any(|(n, _)| n == name) {
+                    by_name.push((name.to_string(), path));
+                }
+            }
+        }
+    }
+    let files: Vec<PathBuf> = by_name.into_iter().map(|(_, p)| p).collect();
     // an empty corpus would pass every scan below without checking anything
     assert!(
         !files.is_empty(),
@@ -191,10 +227,12 @@ fn nop_canon_matches_the_goldens() {
         eprintln!("skipping: cross-validate/golden/canon not found");
         return;
     };
+    // 13 pos-carrying files x nop1/nop2: the original 12 plus the
+    // xlabel-order probe added with the fix-round goldens
     assert_eq!(
         goldens.len(),
-        24,
-        "expected the 12 pos-carrying files x nop1/nop2 goldens"
+        26,
+        "expected the 13 pos-carrying files x nop1/nop2 goldens"
     );
     for (corpus, spelling, golden) in goldens {
         let bytes = std::fs::read(&corpus).expect("read corpus file");

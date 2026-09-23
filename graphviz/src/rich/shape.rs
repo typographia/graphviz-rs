@@ -45,44 +45,121 @@ const fn poly(
     }
 }
 
-/// C: `Shapes[]`' polygon entries `poly_init` implements, `streq`-keyed
-/// (case sensitive, like `bind_shape`).  Anything else — including the
-/// custom-vertex shapes — binds the `box` template (`Shapes[0]`).
-pub fn bind_shape(name: &str) -> Option<(&'static str, PolyTemplate)> {
-    let matched: &'static str = match name {
+/// How `bind_shape` classified a `shape` attribute value.
+pub enum ShapeBind {
+    /// a polygon shape this port renders
+    Matched(&'static str, PolyTemplate),
+    /// a name C does not know either: binds `Shapes[0]` (box) with C's own
+    /// `using box for unknown shape %s` warning (shapes.c:3961)
+    Unknown,
+    /// a name C knows whose rendering this port does not carry (custom vertex
+    /// generators, `point`, `epsf`, `star`, …): P24 fails loudly
+    Unported(&'static str),
+}
+
+/// C's `Shapes[]` entries this port does not render, each with the spelling
+/// the loud boundary names.
+const UNPORTED_SHAPES: &[&str] = &[
+    "point",
+    "note",
+    "tab",
+    "folder",
+    "box3d",
+    "component",
+    "cylinder",
+    "underline",
+    "Mdiamond",
+    "Msquare",
+    "Mcircle",
+    "promoter",
+    "cds",
+    "terminator",
+    "utr",
+    "insulator",
+    "ribosite",
+    "rnastab",
+    "proteasesite",
+    "proteinstab",
+    "primersite",
+    "restrictionsite",
+    "fivepoverhang",
+    "threepoverhang",
+    "noverhang",
+    "assembly",
+    "signature",
+    "rpromoter",
+    "larrow",
+    "rarrow",
+    "lpromoter",
+    "epsf",
+    "star",
+    "custom",
+];
+
+/// C: `bind_shape` (shapes.c:3970) — `streq` table lookup (case sensitive),
+/// `user_shape`'s `Shapes[0]` fallback for anything unknown.
+/// `record`/`Mrecord` return `None` (the caller's separate path).
+pub fn bind_shape(name: &str) -> Option<ShapeBind> {
+    if name == "record" || name == "Mrecord" {
+        return None;
+    }
+    if let Some(why) = UNPORTED_SHAPES.iter().find(|n| **n == name) {
+        return Some(ShapeBind::Unported(why));
+    }
+    let matched: &str = match name {
+        "box" | "rect" | "rectangle" => "box",
+        "polygon" => "polygon",
+        "ellipse" | "oval" => "ellipse",
+        "circle" => "circle",
+        "egg" => "egg",
+        "triangle" => "triangle",
+        "square" => "square",
         "none" => "none",
         "plaintext" => "plaintext",
         "plain" => "plain",
-        _ => "",
+        "diamond" => "diamond",
+        "trapezium" => "trapezium",
+        "parallelogram" => "parallelogram",
+        "house" => "house",
+        "pentagon" => "pentagon",
+        "hexagon" => "hexagon",
+        "septagon" => "septagon",
+        "octagon" => "octagon",
+        "invtriangle" => "invtriangle",
+        "invtrapezium" => "invtrapezium",
+        "invhouse" => "invhouse",
+        "doubleoctagon" => "doubleoctagon",
+        "tripleoctagon" => "tripleoctagon",
+        "doublecircle" => "doublecircle",
+        // C: `user_shape` — Shapes[0] with a warning
+        _ => return Some(ShapeBind::Unknown),
     };
-    let _ = matched;
-    Some(match name {
-        "box" => ("box", poly(false, 1, 4, 0.0, 0.0, 0.0)),
-        "polygon" => ("polygon", poly(false, 1, 0, 0.0, 0.0, 0.0)),
-        "ellipse" | "oval" => ("ellipse", poly(false, 1, 1, 0.0, 0.0, 0.0)),
-        "circle" => ("circle", poly(true, 1, 1, 0.0, 0.0, 0.0)),
-        "egg" => ("egg", poly(false, 1, 1, 0.0, -0.3, 0.0)),
-        "triangle" => ("triangle", poly(false, 1, 3, 0.0, 0.0, 0.0)),
-        "square" => ("square", poly(true, 1, 4, 0.0, 0.0, 0.0)),
-        "none" | "plaintext" | "plain" => (if name == "none" { "none" } else if name == "plain" { "plain" } else { "plaintext" }, poly(false, 0, 4, 0.0, 0.0, 0.0)),
-        "diamond" => ("diamond", poly(false, 1, 4, 45.0, 0.0, 0.0)),
-        "trapezium" => ("trapezium", poly(false, 1, 4, 0.0, -0.4, 0.0)),
-        "parallelogram" => ("parallelogram", poly(false, 1, 4, 0.0, 0.0, 0.6)),
-        "house" => ("house", poly(false, 1, 5, 0.0, -0.64, 0.0)),
-        "pentagon" => ("pentagon", poly(false, 1, 5, 0.0, 0.0, 0.0)),
-        "hexagon" => ("hexagon", poly(false, 1, 6, 0.0, 0.0, 0.0)),
-        "septagon" => ("septagon", poly(false, 1, 7, 0.0, 0.0, 0.0)),
-        "octagon" => ("octagon", poly(false, 1, 8, 0.0, 0.0, 0.0)),
-        "invtriangle" => ("invtriangle", poly(false, 1, 3, 180.0, 0.0, 0.0)),
-        "invtrapezium" => ("invtrapezium", poly(false, 1, 4, 180.0, -0.4, 0.0)),
-        "invhouse" => ("invhouse", poly(false, 1, 5, 180.0, -0.64, 0.0)),
-        "doubleoctagon" => ("doubleoctagon", poly(false, 2, 8, 0.0, 0.0, 0.0)),
-        "tripleoctagon" => ("tripleoctagon", poly(false, 3, 8, 0.0, 0.0, 0.0)),
-        "doublecircle" => ("doublecircle", poly(true, 2, 1, 0.0, 0.0, 0.0)),
-        "record" | "Mrecord" => return None,
-        // unported custom-vertex shapes fall through to the box default
-        _ => ("box", poly(false, 1, 4, 0.0, 0.0, 0.0)),
-    })
+    let template = match matched {
+        "box" => poly(false, 1, 4, 0.0, 0.0, 0.0),
+        "polygon" => poly(false, 1, 0, 0.0, 0.0, 0.0),
+        "ellipse" => poly(false, 1, 1, 0.0, 0.0, 0.0),
+        "circle" => poly(true, 1, 1, 0.0, 0.0, 0.0),
+        "egg" => poly(false, 1, 1, 0.0, -0.3, 0.0),
+        "triangle" => poly(false, 1, 3, 0.0, 0.0, 0.0),
+        "square" => poly(true, 1, 4, 0.0, 0.0, 0.0),
+        "none" | "plaintext" | "plain" => poly(false, 0, 4, 0.0, 0.0, 0.0),
+        "diamond" => poly(false, 1, 4, 45.0, 0.0, 0.0),
+        "trapezium" => poly(false, 1, 4, 0.0, -0.4, 0.0),
+        "parallelogram" => poly(false, 1, 4, 0.0, 0.0, 0.6),
+        "house" => poly(false, 1, 5, 0.0, -0.64, 0.0),
+        "pentagon" => poly(false, 1, 5, 0.0, 0.0, 0.0),
+        "hexagon" => poly(false, 1, 6, 0.0, 0.0, 0.0),
+        "septagon" => poly(false, 1, 7, 0.0, 0.0, 0.0),
+        "octagon" => poly(false, 1, 8, 0.0, 0.0, 0.0),
+        "invtriangle" => poly(false, 1, 3, 180.0, 0.0, 0.0),
+        "invtrapezium" => poly(false, 1, 4, 180.0, -0.4, 0.0),
+        "invhouse" => poly(false, 1, 5, 180.0, -0.64, 0.0),
+        "doubleoctagon" => poly(false, 2, 8, 0.0, 0.0, 0.0),
+        "tripleoctagon" => poly(false, 3, 8, 0.0, 0.0, 0.0),
+        "doublecircle" => poly(true, 2, 1, 0.0, 0.0, 0.0),
+        _ => poly(false, 1, 4, 0.0, 0.0, 0.0),
+    };
+    Some(ShapeBind::Matched(matched, template))
 }
 
 /// The ported shapes.
@@ -123,6 +200,11 @@ impl Shape {
             Shape::Record { .. } => None,
         }
     }
+}
+
+/// C: `Shapes[0]` — the `box` template unknown shape names bind.
+pub fn bind_box_template() -> PolyTemplate {
+    poly(false, 1, 4, 0.0, 0.0, 0.0)
 }
 
 /// C: `polygon_t` as `poly_init` fills it in.
