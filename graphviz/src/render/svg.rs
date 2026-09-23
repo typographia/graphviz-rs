@@ -1,15 +1,16 @@
-//! SVG output (`gvrender_core_svg.c` + `lib/common/render.c`'s emit order) —
-//! pre-stubbed so Task 14 can fill this in.
+//! SVG output (`gvrender_core_svg.c`) — the compat projection of the nop
+//! path's [`crate::rich::RichResult`].
+//!
+//! The two-layer flow lands here: `render_svg` builds the display list with
+//! [`crate::rich::from_graph_post_nop`] and then writes its bytes.  It never
+//! serializes from the `&Graph` directly.
 
 use std::io;
 
 use crate::cgraph::model::Graph;
 
-/// Renders the laid-out graph as SVG. M0 stub: the renderer lands with
-/// Task 14, so the dispatch reports the boundary instead of producing bytes
-/// (the same honest failure the unimplemented layout engines give).
-pub fn render_svg(_g: &Graph, _w: &mut dyn io::Write) -> io::Result<()> {
-    Err(io::Error::other(
-        "output format \"svg\" is not implemented in this build (M0 renders canon, dot and gv)",
-    ))
+/// Renders the laid-out graph as SVG, byte-identical to the reference build.
+pub fn render_svg(g: &Graph, w: &mut dyn io::Write) -> io::Result<()> {
+    let rich = crate::rich::from_graph_post_nop(g);
+    rich.to_svg_compat(w)
 }

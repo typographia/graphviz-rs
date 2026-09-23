@@ -1,0 +1,569 @@
+//! Plain (non-HTML-like) text labels — port of `lib/common/labels.c`
+//! (`make_label`, `make_simple_label`, `storeline`), the object escape
+//! substitution of `strdup_and_subst_obj0`, and the HTML-entity fold of
+//! `htmlEntityUTF8`.
+//!
+//! A label is a list of *spans* (`textspan_t`): one per `\n`/`\l`/`\r`
+//! terminated line, each carrying the line's justification character (the
+//! terminator), the resolved font and the estimated size from
+//! [`crate::common::textspan::textspan_size`] — the LUT estimator the
+//! reference build itself uses, since it has no textlayout plugin either.
+
+use crate::common::textspan::{textspan_size_from_bytes, Font, LINESPACING};
+use crate::cgraph::model::{AttrCat, Graph, NodeId};
+
+/// C: `textlabel_t` reduced to what rendering reads.
+#[derive(Clone, Debug)]
+pub struct TextLabel {
+    /// The processed text (`rv->text`), kept for completeness (C recomputes
+    /// nothing from it after the spans are built).
+    pub text: String,
+    pub fontsize: f64,
+    pub fontname: String,
+    pub fontcolor: String,
+    /// `rv->html`: the value came from an HTML-like string and was parsed
+    /// into [`super::html::HtmlLabel`] instead of spans.
+    pub html: bool,
+    /// `dimen`: (width, height) in points.
+    pub dimen: (f64, f64),
+    /// `space`: the label's justified space, set by the shape that owns it.
+    pub space: (f64, f64),
+    /// `pos`: the label's anchor point (its center for plain labels).
+    pub pos: (f64, f64),
+    /// `valign`: 'c', 't' or 'b' (`poly_init`).
+    pub valign: char,
+    /// `set`: position established.
+    pub set: bool,
+    /// `u.txt.span`: the lines, in order.
+    pub spans: Vec<Span>,
+    /// `u.html`: the parsed HTML-like label, when `html` is set.
+    pub html_label: Option<super::html::Label>,
+}
+
+/// The P13 byte projection of a model string (`cgraph::write`'s `put`): one
+/// byte per char.
+pub fn project_latin1(s: &str) -> Vec<u8> {
+    if s.is_ascii() {
+        return s.as_bytes().to_vec();
+    }
+    s.chars()
+        .map(|c| {
+            debug_assert!(
+                c as u32 <= 0xFF,
+                "model holds a char above U+00FF: non-Latin-1 projection"
+            );
+            c as u8
+        })
+        .collect()
+}
+
+/// C: `textspan_t` as the renderer reads it.
+#[derive(Clone, Debug)]
+pub struct Span {
+    pub text: String,
+    /// 'n' (center), 'l' (left) or 'r' (right) — the line terminator.
+    pub just: char,
+    pub font: Font,
+    /// estimated size in points (width, `fontsize * LINESPACING`)
+    pub size: (f64, f64),
+    pub yoffset_layout: f64,
+    pub yoffset_centerline: f64,
+}
+
+impl Default for TextLabel {
+    fn default() -> Self {
+        TextLabel {
+            text: String::new(),
+            fontsize: 14.0,
+            fontname: String::new(),
+            fontcolor: String::new(),
+            html: false,
+            dimen: (0.0, 0.0),
+            space: (0.0, 0.0),
+            pos: (0.0, 0.0),
+            valign: 'c',
+            set: false,
+            spans: Vec::new(),
+            html_label: None,
+        }
+    }
+}
+
+/// C: `late_double(n, N_x, dflt, min)` (`lib/common/utils.c`) — `strtod` of
+/// the attribute value with a default and a floor; an undeclared attribute or
+/// a value without a numeric prefix takes the default.
+pub fn late_double_node(graph: &Graph, id: NodeId, name: &str, dflt: f64, min: f64) -> f64 {
+    match graph.node_attr(id, name) {
+        Some(raw) if !raw.is_empty() => match c_strtod_prefix(raw) {
+            Some(v) => v.max(min),
+            None => dflt,
+        },
+        _ => dflt,
+    }
+}
+
+/// C: `late_int(n, N_x, dflt, min)` — `strtol`, `> INT_MAX` → default.
+pub fn late_int_node(graph: &Graph, id: NodeId, name: &str, dflt: i64, min: i64) -> i64 {
+    match graph.node_attr(id, name) {
+        Some(raw) if !raw.is_empty() => match c_strtol_prefix(raw) {
+            Some(v) if v <= i32::MAX as i64 => v.max(min),
+            _ => dflt,
+        },
+        _ => dflt,
+    }
+}
+
+/// C: `late_string(n, N_x, dflt)` — the attribute's value verbatim (which is
+/// `""` when the attribute is declared but unset), the default when the
+/// attribute was never declared (`attr == NULL`).
+pub fn late_string_node<'a>(graph: &'a Graph, id: NodeId, name: &str, dflt: &'a str) -> &'a str {
+    match graph.node_attr(id, name) {
+        Some(raw) => raw,
+        None => dflt,
+    }
+}
+
+/// C: `late_nnstring(n, N_x, dflt)` — [`late_string_node`] with `""` mapped to
+/// the default.
+pub fn late_nnstring_node(graph: &Graph, id: NodeId, name: &str, dflt: &str) -> String {
+    match graph.node_attr(id, name) {
+        Some(raw) if !raw.is_empty() => (*raw).to_string(),
+        _ => dflt.to_string(),
+    }
+}
+
+/// C `strtod`'s decimal prefix (`optional sign, digits[.digits][e[±]digits]`),
+/// returning the value only when a conversion happened (`p != endp`).  The
+/// attribute numbers the render path reads are plain decimals; hex floats and
+/// inf/nan are not part of this grammar's inputs and parse as "no conversion",
+/// exactly like a `strtod` that stopped at the first character... which is the
+/// one case where this scanner is stricter than glibc.
+fn c_strtod_prefix(s: &str) -> Option<f64> {
+    let b = s.as_bytes();
+    let mut i = 0;
+    if matches!(b.first(), Some(b'+') | Some(b'-')) {
+        i += 1;
+    }
+    let mut digits = 0;
+    while matches!(b.get(i), Some(c) if c.is_ascii_digit()) {
+        i += 1;
+        digits += 1;
+    }
+    if matches!(b.get(i), Some(b'.')) {
+        i += 1;
+        while matches!(b.get(i), Some(c) if c.is_ascii_digit()) {
+            i += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return None;
+    }
+    let mut end = i;
+    if matches!(b.get(i), Some(b'e') | Some(b'E')) {
+        let mut j = i + 1;
+        if matches!(b.get(j), Some(b'+') | Some(b'-')) {
+            j += 1;
+        }
+        let exp = b[j..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if exp > 0 {
+            end = j + exp;
+        }
+    }
+    s[..end].parse::<f64>().ok()
+}
+
+/// C `strtol(s, &endp, 10)`'s prefix with the sign.
+fn c_strtol_prefix(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    let mut i = 0;
+    if matches!(b.first(), Some(b'+') | Some(b'-')) {
+        i += 1;
+    }
+    let start = i;
+    while matches!(b.get(i), Some(c) if c.is_ascii_digit()) {
+        i += 1;
+    }
+    if i == start {
+        return None;
+    }
+    s[..i].parse::<i64>().ok()
+}
+
+/// C `atof`'s decimal prefix — the form [`c_strtod_prefix`] accepts, exposed
+/// for the shape module's `sscanf("%lf,%lf")` calls.
+pub fn c_atof(s: &str) -> Option<f64> {
+    c_strtod_prefix(s.trim_start())
+}
+
+/// C: `make_label(n, text, html=false, is_record=false, fi…)` for the plain
+/// (non-HTML-like) path, used by both `common_init_node` and the record
+/// field labels.
+pub fn make_plain_label(
+    graph: &Graph,
+    id: NodeId,
+    font: &FontInfo,
+    text: &str,
+    substitute: bool,
+) -> TextLabel {
+    let mut out = TextLabel {
+        fontsize: font.size,
+        fontname: font.name.clone(),
+        fontcolor: font.color.clone(),
+        ..TextLabel::default()
+    };
+    if text.is_empty() {
+        return out;
+    }
+    let text = if substitute {
+        let s = subst_obj_node(graph, id, text);
+        html_entity_utf8(&s)
+    } else {
+        text.to_string()
+    };
+    out.text = text.clone();
+    make_simple_label(font, &text, &mut out);
+    out
+}
+
+/// The node's label attributes as `common_init_node` gathers them
+/// (`fi.fontsize`/`fontname`/`fontcolor`).
+pub struct FontInfo {
+    pub size: f64,
+    pub name: String,
+    pub color: String,
+}
+
+/// C: `common_init_node`'s font attributes: `late_double(N_fontsize, 14, 1)`,
+/// `late_nnstring(N_fontname, "Times-Roman")`, `late_nnstring(N_fontcolor,
+/// "black")`.
+pub fn node_font(graph: &Graph, id: NodeId) -> FontInfo {
+    FontInfo {
+        size: late_double_node(graph, id, "fontsize", 14.0, 1.0),
+        name: late_nnstring_node(graph, id, "fontname", "Times-Roman"),
+        color: late_nnstring_node(graph, id, "fontcolor", "black"),
+    }
+}
+
+/// C: `strdup_and_subst_obj0(str, obj, escBackslash=0)` for a node — the
+/// graph-object escapes `\G \N \L \E \T \H`, with `\\` collapsed to `\` and
+/// unknown escapes left as-is.
+fn subst_obj_node(graph: &Graph, id: NodeId, s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some(next) => {
+                chars.next();
+                match next {
+                    'G' | 'L' => {}
+                    'N' => out.push_str(&graph.node(id).name),
+                    'E' => {}
+                    'T' => out.push_str(&graph.node(id).name),
+                    'H' => out.push_str(&graph.node(id).name),
+                    '\\' => out.push('\\'),
+                    other => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// C: `htmlEntityUTF8` restricted to the entity grammar: a named or numeric
+/// reference is replaced by its UTF-8 code point, an unknown `&` is left
+/// alone.  (C walks `entities.h`; the M0 corpus carries no named entity, and
+/// the numeric forms below are the standard ones C's table also maps.)
+fn html_entity_utf8(s: &str) -> String {
+    if !s.contains('&') {
+        return s.to_string();
+    }
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'&' {
+            // copy the whole UTF-8 sequence
+            let start = i;
+            i += 1;
+            while i < bytes.len() && (bytes[i] & 0xc0) == 0x80 {
+                i += 1;
+            }
+            out.push_str(&s[start..i]);
+            continue;
+        }
+        // entity candidate
+        let mut j = i + 1;
+        if j < bytes.len() && bytes[j] == b'#' {
+            j += 1;
+            if j < bytes.len() && (bytes[j] == b'x' || bytes[j] == b'X') {
+                j += 1;
+                while j < bytes.len() && bytes[j].is_ascii_hexdigit() {
+                    j += 1;
+                }
+            } else {
+                while j < bytes.len() && bytes[j].is_ascii_digit() {
+                    j += 1;
+                }
+            }
+        } else {
+            while j < bytes.len() && bytes[j].is_ascii_alphabetic() {
+                j += 1;
+            }
+        }
+        if j < bytes.len() && bytes[j] == b';' && j > i + 1 {
+            let name = &s[i + 1..j];
+            let code = if let Some(hex) = name
+                .strip_prefix('x')
+                .or_else(|| name.strip_prefix('X'))
+            {
+                u32::from_str_radix(hex, 16).ok()
+            } else if name.chars().all(|c| c.is_ascii_digit()) {
+                name.parse::<u32>().ok()
+            } else {
+                named_entity(name)
+            };
+            if let Some(cp) = code.and_then(char::from_u32) {
+                out.push(cp);
+                i = j + 1;
+                continue;
+            }
+        }
+        out.push('&');
+        i += 1;
+    }
+    out
+}
+
+/// The XML/HTML named entities `lib/common/entities.h` defines; M0 keeps the
+/// five predefined XML ones (the table in C is generated and much larger).
+fn named_entity(name: &str) -> Option<u32> {
+    match name {
+        "amp" => Some(38),
+        "lt" => Some(60),
+        "gt" => Some(62),
+        "quot" => Some(34),
+        "apos" => Some(39),
+        "nbsp" => Some(160),
+        _ => None,
+    }
+}
+
+/// C: `make_simple_label` + `storeline` — split the text into justified spans
+/// and measure each one.
+fn make_simple_label(font: &FontInfo, text: &str, out: &mut TextLabel) {
+    out.dimen = (0.0, 0.0);
+    if text.is_empty() {
+        return;
+    }
+    let bytes = text.as_bytes();
+    let mut line: Vec<u8> = Vec::new();
+    let mut i = 0usize;
+    let store = |line: &Vec<u8>, just: char, out: &mut TextLabel| {
+        let text = String::from_utf8_lossy(line).to_string();
+        let mut span = Span {
+            text: text.clone(),
+            just,
+            font: Font {
+                name: font.name.clone(),
+                size: font.size,
+                flags: 0,
+            },
+            size: (0.0, 0.0),
+            yoffset_layout: 0.0,
+            yoffset_centerline: 0.0,
+        };
+        if !text.is_empty() {
+            // the model holds the input one-char-per-byte (the CLI's Latin-1
+            // projection), so C's `strlen` view of the label is the projected
+            // byte sequence
+            let bytes = project_latin1(&text);
+            let measured = textspan_size_from_bytes(&bytes, &span.font);
+            span.size = measured.size;
+            span.yoffset_layout = measured.yoffset_layout;
+            span.yoffset_centerline = measured.yoffset_centerline;
+        } else {
+            // C: `size.x = 0; span->size.y = size.y = (int)(fontsize*1.2)`
+            span.size = (0.0, (font.size * LINESPACING) as i64 as f64);
+        }
+        out.dimen.0 = out.dimen.0.max(span.size.0);
+        out.dimen.1 += span.size.1;
+        out.spans.push(span);
+    };
+    while i < bytes.len() {
+        let c = bytes[i];
+        if c == b'\\' {
+            match bytes.get(i + 1) {
+                Some(&t) if t == b'n' || t == b'l' || t == b'r' => {
+                    store(&line, t as char, out);
+                    line.clear();
+                    i += 2;
+                    continue;
+                }
+                Some(&t) => {
+                    line.push(t);
+                    i += 2;
+                    continue;
+                }
+                None => {
+                    // C: `if (*p) p++;` — a trailing backslash copies nothing
+                    i += 1;
+                    continue;
+                }
+            }
+        }
+        if c == b'\n' {
+            store(&line, 'n', out);
+            line.clear();
+            i += 1;
+            continue;
+        }
+        line.push(c);
+        i += 1;
+    }
+    if !line.is_empty() {
+        store(&line, 'n', out);
+    }
+    out.space = out.dimen;
+}
+
+/// C: `common_init_node`'s `make_label(n, str, aghtmlstr(str),
+/// shapeOf(n)==SH_RECORD, fi…)` for the non-HTML case, plus
+/// `strdup_and_subst_obj0` and `htmlEntityUTF8`.
+///
+/// `is_record` only matters when the value *is* HTML-like (a record keeps the
+/// HTML bit on its field labels); the plain path ignores it, as C does.
+pub fn make_node_label(graph: &Graph, id: NodeId, font: &FontInfo, raw: &str) -> TextLabel {
+    let mut out = TextLabel {
+        fontsize: font.size,
+        fontname: font.name.clone(),
+        fontcolor: font.color.clone(),
+        ..TextLabel::default()
+    };
+    if raw.is_empty() {
+        return out;
+    }
+    // C: `is_html &= !streq(str, "")`
+    if graph.node(id).attrs.is_html("label") {
+        out.html = true;
+        out.text = raw.to_string();
+        return out;
+    }
+    let text = subst_obj_node(graph, id, raw);
+    let text = html_entity_utf8(&text);
+    out.text = text.clone();
+    make_simple_label(font, &text, &mut out);
+    out
+}
+
+/// C: `common_init_edge`'s label (`make_label(e, str, …)` with the edge font
+/// attributes).  Edge labels never take the record flag; `\E` expands to
+/// `tail[:tailport]->head[:headport]`.
+pub fn make_edge_label(
+    graph: &Graph,
+    e: &crate::cgraph::model::Edge,
+    font: &FontInfo,
+    raw: &str,
+) -> TextLabel {
+    let mut out = TextLabel {
+        fontsize: font.size,
+        fontname: font.name.clone(),
+        fontcolor: font.color.clone(),
+        ..TextLabel::default()
+    };
+    if raw.is_empty() {
+        return out;
+    }
+    if e.attrs.is_html("label") {
+        out.html = true;
+        out.text = raw.to_string();
+        return out;
+    }
+    let tail_name = graph.node(e.tail).name.clone();
+    let head_name = graph.node(e.head).name.clone();
+    let tailport = e.attrs.get("tailport").unwrap_or("");
+    let headport = e.attrs.get("headport").unwrap_or("");
+    let directed = matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph);
+    let arrow = if directed { "->" } else { "--" };
+    let e_str = format!(
+        "{}{}{}{}{}{}{}",
+        tail_name,
+        if tailport.is_empty() { "" } else { ":" },
+        tailport,
+        arrow,
+        head_name,
+        if headport.is_empty() { "" } else { ":" },
+        headport
+    );
+    let text = subst_edge(raw, &tail_name, &head_name, &e_str);
+    let text = html_entity_utf8(&text);
+    out.text = text.clone();
+    make_simple_label(font, &text, &mut out);
+    out
+}
+
+/// `strdup_and_subst_obj0`'s AGEDGE case.
+fn subst_edge(s: &str, tail: &str, head: &str, e_str: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some(next) => {
+                chars.next();
+                match next {
+                    'G' | 'L' => {}
+                    'E' => out.push_str(e_str),
+                    'T' => out.push_str(tail),
+                    'H' => out.push_str(head),
+                    'N' => {}
+                    '\\' => out.push('\\'),
+                    other => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// The graph-label font (`do_graph_label` reads the same three attributes off
+/// the graph).  M0's nop corpus declares no graph label, but the graph-level
+/// defaults are read through [`AttrCat::Graph`].
+pub fn graph_font(graph: &Graph) -> FontInfo {
+    let size = graph
+        .attr(&[], AttrCat::Graph, "fontsize")
+        .filter(|v| !v.is_empty())
+        .and_then(|v| v.parse::<f64>().ok())
+        .map(|v| v.max(1.0))
+        .unwrap_or(14.0);
+    let name = graph
+        .attr(&[], AttrCat::Graph, "fontname")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "Times-Roman".to_string());
+    let color = graph
+        .attr(&[], AttrCat::Graph, "fontcolor")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "black".to_string());
+    FontInfo {
+        size,
+        name,
+        color,
+    }
+}

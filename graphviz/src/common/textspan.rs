@@ -127,13 +127,25 @@ fn estimate_character_width_canonical(variant_metrics: &[i16; 128], character: u
 ///
 /// 与 C 相同按字节累加,并在首个 NUL 字节处截断(C 字符串语义)。
 pub fn estimate_text_width_1pt(fontname: &str, text: &str, bold: bool, italic: bool) -> f64 {
+    estimate_text_width_1pt_from_bytes(fontname, text.as_bytes(), bold, italic)
+}
+
+/// [`estimate_text_width_1pt`] 对字节数组的版本：CLI 把输入按 Latin-1 投影进
+/// 模型(每个字节一个 char,见 `cli` 的 P13 说明),渲染层据此把模型串还原成
+/// C 看到的字节序列后再测量。
+pub fn estimate_text_width_1pt_from_bytes(
+    fontname: &str,
+    text: &[u8],
+    bold: bool,
+    italic: bool,
+) -> f64 {
     // C: `assert(font_name)` + `font_in_list_permissive` 内的
     // `assert(value && strlen(value))` —— 空字体名是 C 调试构建下的未定义域。
     debug_assert!(!fontname.is_empty(), "font name must not be empty");
     let family_metrics = get_metrics_for_font_family(fontname);
     let variant_metrics = get_metrics_for_font_variant(family_metrics, bold, italic);
     let mut text_width_canonical: u32 = 0;
-    for &byte in text.as_bytes() {
+    for &byte in text {
         if byte == 0 {
             break; // C: `for (c = text; *c != '\0'; c++)`
         }
@@ -146,6 +158,25 @@ pub fn estimate_text_width_1pt(fontname: &str, text: &str, bold: bool, italic: b
 }
 
 // ------------------------------------------------------------ textspan_size
+
+/// [`textspan_size`] 的字节版本:见
+/// [`estimate_text_width_1pt_from_bytes`]。
+pub fn textspan_size_from_bytes(text: &[u8], font: &Font) -> TextSpan {
+    let bold = (font.flags & HTML_BF) != 0;
+    let italic = (font.flags & HTML_IF) != 0;
+    let fontsize = font.size;
+
+    let size = (0.0, fontsize * LINESPACING);
+    let yoffset_layout = fontsize; /* 估算:上沿到逻辑矩形顶部 ≈ 1× 字号 */
+    let yoffset_centerline = 0.1 * fontsize;
+    let mut span = TextSpan {
+        size,
+        yoffset_layout,
+        yoffset_centerline,
+    };
+    span.size.0 = fontsize * estimate_text_width_1pt_from_bytes(&font.name, text, bold, italic);
+    span
+}
 
 /// C: `estimate_textspan_size` + `textspan_size` 的估算路径(端口内
 /// `gvtextlayout` 恒 false)。估算 span 尺寸,单位 pt。

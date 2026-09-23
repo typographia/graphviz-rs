@@ -737,19 +737,18 @@ fn ndim_follows_the_dim_attribute() {
 /// landed fails **loudly** — the layout still runs first (so nop errors
 /// surface), then the render reports the boundary like the unimplemented
 /// engines do. Rendering nothing with exit 0 was the pre-review stub.
+/// Task 14 update: `svg` now renders (tests/svg_c.rs), so the loud-failure
+/// pin here covers the still-stubbed formats only.
 #[test]
 fn stub_formats_fail_loudly() {
     let Some(dot) = oracle() else { return };
-    // pos-carrying: the layout succeeds, the render reports the boundary
+    // pos-carrying: the layout succeeds and `svg` renders for real now
     let mine = run_dot(&["-Knop1", "-Tsvg"], b"digraph{a [pos=\"1,2\"]}");
-    assert_eq!(code(&mine), 1);
-    assert!(mine.stdout.is_empty());
-    assert_eq!(
-        String::from_utf8_lossy(&mine.stderr),
-        "Error: output format \"svg\" is not implemented in this build (M0 renders canon, dot and gv)\n"
-    );
-    // the same for a `plain` run, and for the rest of the device list (`-Tps`
-    // names its own spelling)
+    assert_eq!(code(&mine), 0);
+    assert!(mine.stdout.starts_with(b"<?xml version=\"1.0\""));
+    assert!(mine.stderr.is_empty());
+    // a still-stubbed format (`plain` lands with Task 15) reports the
+    // boundary, and the rest of the device list names its own spelling (`-Tps`)
     let mine = run_dot(&["-Knop1", "-Tplain"], b"digraph{a [pos=\"1,2\"]}");
     assert_eq!(
         String::from_utf8_lossy(&mine.stderr),
@@ -760,34 +759,32 @@ fn stub_formats_fail_loudly() {
         String::from_utf8_lossy(&mine.stderr),
         "Error: output format \"ps\" is not implemented in this build (M0 renders canon, dot and gv)\n"
     );
-    // pos-less: the layout failure surfaces *before* the stub report (C's
-    // stderr stops after the pair; ours adds the boundary line where C would
-    // have written svg bytes)
-    let mine = run_dot(&["-Knop1", "-Tsvg"], b"digraph{a}");
-    let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], b"digraph{a}");
+    // pos-less: the layout failure surfaces first and the svg render then
+    // writes the degenerate page — byte-identical to C now that svg renders
+    // (pinned in depth by tests/svg_c.rs)
+    let input = b"digraph{a}";
+    let mine = run_dot(&["-Knop1", "-Tsvg"], input);
+    let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], input);
     assert_eq!(code(&mine), 1);
     assert_eq!(
         error_lines(&String::from_utf8_lossy(&theirs.stderr)),
         "Error: node a in graph %1 has no position\nas required by the -n flag\n"
     );
-    assert_eq!(
-        String::from_utf8_lossy(&mine.stderr),
-        "Error: node a in graph %1 has no position\nas required by the -n flag\n\
-         Error: output format \"svg\" is not implemented in this build (M0 renders canon, dot and gv)\n"
-    );
-    // the `-o` file is still created and the slot consumed, but stays empty
-    // until Tasks 14/15 fill the renderers (documented stub deviation)
+    assert_eq!(mine.stderr, theirs.stderr, "same layout failure text");
+    assert_eq!(mine.stdout, theirs.stdout, "same degenerate svg page");
+    // the `-o` file is still created and the slot consumed; a stubbed format
+    // leaves it empty until Task 15 fills the renderer in
     let file = std::env::temp_dir().join("graphviz-rs-stub-o-test.txt");
     let _ = std::fs::remove_file(&file);
     let path = file.to_str().expect("temp path");
     let mine = run_dot(
-        &["-Knop1", "-Tsvg", "-o", path],
+        &["-Knop1", "-Tplain", "-o", path],
         b"digraph{a [pos=\"1,2\"]}",
     );
     assert_eq!(code(&mine), 1);
     assert!(file.exists(), "-o file created even for the stub");
     let written = std::fs::read(&file).expect("read -o file");
-    assert!(written.is_empty(), "no bytes until Task 14 renders svg");
+    assert!(written.is_empty(), "no bytes until Task 15 renders plain");
     let _ = std::fs::remove_file(&file);
 }
 

@@ -1,0 +1,1290 @@
+//! Node shapes — port of `lib/common/shapes.c` for the nop corpus: the
+//! polygon template table, `poly_init` (label-driven sizing),
+//! `poly_inside`/`record_inside` (Bézier clipping), the record field layout
+//! (`parse_reclbl`, `size_reclbl`, `resize_reclbl`, `pos_reclbl`) and the port
+//! lookups (`poly_port`, `record_port`, `compassPort`).
+//!
+//! `rankdir` is assumed `TB` (the corpus value): the record layout's `flip`
+//! and the `cwrotatepf` of a port depend on it, as does `poly_inside`'s
+//! leading rotation.  `point`/`epsf`/`star`/`custom` and the shapes needing a
+//! custom vertex generator (`cylinder`, `note`, …) keep C's fallback of
+//! binding `Shapes[0]`, the `box` template.
+
+use super::text::{late_double_node, late_int_node, late_string_node, TextLabel};
+
+/// A graph-space point.
+pub type Pt = (f64, f64);
+use crate::cgraph::model::{AttrCat, Graph, NodeId};
+
+/// C: `polygon_t`'s layout-relevant fields.
+#[derive(Clone, Copy, Debug)]
+pub struct PolyTemplate {
+    pub regular: bool,
+    pub peripheries: usize,
+    pub sides: usize,
+    pub orientation: f64,
+    pub distortion: f64,
+    pub skew: f64,
+}
+
+const fn poly(
+    regular: bool,
+    peripheries: usize,
+    sides: usize,
+    orientation: f64,
+    distortion: f64,
+    skew: f64,
+) -> PolyTemplate {
+    PolyTemplate {
+        regular,
+        peripheries,
+        sides,
+        orientation,
+        distortion,
+        skew,
+    }
+}
+
+/// C: `Shapes[]`' polygon entries `poly_init` implements, `streq`-keyed
+/// (case sensitive, like `bind_shape`).  Anything else — including the
+/// custom-vertex shapes — binds the `box` template (`Shapes[0]`).
+pub fn bind_shape(name: &str) -> Option<(&'static str, PolyTemplate)> {
+    let matched: &'static str = match name {
+        "none" => "none",
+        "plaintext" => "plaintext",
+        "plain" => "plain",
+        _ => "",
+    };
+    let _ = matched;
+    Some(match name {
+        "box" => ("box", poly(false, 1, 4, 0.0, 0.0, 0.0)),
+        "polygon" => ("polygon", poly(false, 1, 0, 0.0, 0.0, 0.0)),
+        "ellipse" | "oval" => ("ellipse", poly(false, 1, 1, 0.0, 0.0, 0.0)),
+        "circle" => ("circle", poly(true, 1, 1, 0.0, 0.0, 0.0)),
+        "egg" => ("egg", poly(false, 1, 1, 0.0, -0.3, 0.0)),
+        "triangle" => ("triangle", poly(false, 1, 3, 0.0, 0.0, 0.0)),
+        "square" => ("square", poly(true, 1, 4, 0.0, 0.0, 0.0)),
+        "none" | "plaintext" | "plain" => (if name == "none" { "none" } else if name == "plain" { "plain" } else { "plaintext" }, poly(false, 0, 4, 0.0, 0.0, 0.0)),
+        "diamond" => ("diamond", poly(false, 1, 4, 45.0, 0.0, 0.0)),
+        "trapezium" => ("trapezium", poly(false, 1, 4, 0.0, -0.4, 0.0)),
+        "parallelogram" => ("parallelogram", poly(false, 1, 4, 0.0, 0.0, 0.6)),
+        "house" => ("house", poly(false, 1, 5, 0.0, -0.64, 0.0)),
+        "pentagon" => ("pentagon", poly(false, 1, 5, 0.0, 0.0, 0.0)),
+        "hexagon" => ("hexagon", poly(false, 1, 6, 0.0, 0.0, 0.0)),
+        "septagon" => ("septagon", poly(false, 1, 7, 0.0, 0.0, 0.0)),
+        "octagon" => ("octagon", poly(false, 1, 8, 0.0, 0.0, 0.0)),
+        "invtriangle" => ("invtriangle", poly(false, 1, 3, 180.0, 0.0, 0.0)),
+        "invtrapezium" => ("invtrapezium", poly(false, 1, 4, 180.0, -0.4, 0.0)),
+        "invhouse" => ("invhouse", poly(false, 1, 5, 180.0, -0.64, 0.0)),
+        "doubleoctagon" => ("doubleoctagon", poly(false, 2, 8, 0.0, 0.0, 0.0)),
+        "tripleoctagon" => ("tripleoctagon", poly(false, 3, 8, 0.0, 0.0, 0.0)),
+        "doublecircle" => ("doublecircle", poly(true, 2, 1, 0.0, 0.0, 0.0)),
+        "record" | "Mrecord" => return None,
+        // unported custom-vertex shapes fall through to the box default
+        _ => ("box", poly(false, 1, 4, 0.0, 0.0, 0.0)),
+    })
+}
+
+/// The ported shapes.
+pub enum Shape {
+    Poly {
+        name: &'static str,
+        template: PolyTemplate,
+        info: PolyInfo,
+    },
+    Record {
+        name: &'static str,
+        root: Field,
+    },
+}
+
+/// C: `shape_kind` (`shapeOf`) reduced to what the port distinguishes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShapeKind {
+    Poly,
+    Record,
+}
+
+impl Shape {
+    pub fn kind(&self) -> ShapeKind {
+        match self {
+            Shape::Poly { .. } => ShapeKind::Poly,
+            Shape::Record { .. } => ShapeKind::Record,
+        }
+    }
+    pub fn name(&self) -> &'static str {
+        match self {
+            Shape::Poly { name, .. } | Shape::Record { name, .. } => name,
+        }
+    }
+    pub fn poly(&self) -> Option<&PolyInfo> {
+        match self {
+            Shape::Poly { info, .. } => Some(info),
+            Shape::Record { .. } => None,
+        }
+    }
+}
+
+/// C: `polygon_t` as `poly_init` fills it in.
+#[derive(Clone, Debug)]
+pub struct PolyInfo {
+    pub regular: bool,
+    pub peripheries: usize,
+    pub sides: usize,
+    pub orientation: f64,
+    pub skew: f64,
+    pub distortion: f64,
+    /// `poly->vertices`: `outp * sides` points, periphery-major.
+    pub vertices: Vec<(f64, f64)>,
+    pub fixedshape: bool,
+    /// C stores these back into `ND_width`/`ND_height` (inches).
+    pub final_width: f64,
+    pub final_height: f64,
+    /// `outline_bb`, for `poly_inside`'s box test.
+    pub outline: (f64, f64),
+}
+
+// ------------------------------------------------------------------ constants
+
+/// C: `POINTS_PER_INCH` (const.h), `GAP` (shapes.c), `SQRT2`.
+pub const POINTS_PER_INCH: f64 = 72.0;
+pub const GAP: f64 = 4.0;
+pub const SQRT2: f64 = std::f64::consts::SQRT_2;
+/// C: `DEFAULT_NODEWIDTH`/`DEFAULT_NODEHEIGHT`/`MIN_NODEWIDTH`/`MIN_NODEHEIGHT`
+/// and `DEFAULT_NODEPENWIDTH` (const.h).
+pub const DEFAULT_NODE_WIDTH: f64 = 0.75;
+pub const DEFAULT_NODE_HEIGHT: f64 = 0.5;
+pub const MIN_NODE_WIDTH: f64 = 0.01;
+pub const MIN_NODE_HEIGHT: f64 = 0.01;
+pub const DEFAULT_NODE_PENWIDTH: f64 = 1.0;
+/// C: `types.h` `BOTTOM|RIGHT|TOP|LEFT`.
+pub const SIDE_BOTTOM: u8 = 1;
+pub const SIDE_RIGHT: u8 = 2;
+pub const SIDE_TOP: u8 = 4;
+pub const SIDE_LEFT: u8 = 8;
+pub const SIDE_ALL: u8 = SIDE_BOTTOM | SIDE_RIGHT | SIDE_TOP | SIDE_LEFT;
+
+/// C: `PAD(d)` = `{XPAD(d); YPAD(d);}` (macros.h:29) — four `GAP`s across,
+/// two vertically.
+fn pad(d: &mut (f64, f64)) {
+    d.0 += 4.0 * GAP; // XPAD
+    d.1 += 2.0 * GAP; // YPAD
+}
+
+/// C: `gv_nodesize(n, false)` — points from the attribute inches.
+pub fn gv_nodesize(width: f64, height: f64) -> (f64, f64, f64) {
+    let w = width * POINTS_PER_INCH;
+    (w / 2.0, w / 2.0, height * POINTS_PER_INCH)
+}
+
+/// C: `mapbool` — the recognized false spellings, then `atoi != 0`, then true
+/// for any other non-empty text.
+pub fn mapbool(s: &str) -> bool {
+    match s {
+        "" | "false" | "no" | "off" => return false,
+        _ => {}
+    }
+    let t = s.trim_start();
+    let mut end = 0;
+    if matches!(t.as_bytes().first(), Some(b'+') | Some(b'-')) {
+        end += 1;
+    }
+    let digits_start = end;
+    while matches!(t.as_bytes().get(end), Some(c) if c.is_ascii_digit()) {
+        end += 1;
+    }
+    if end == digits_start {
+        return true;
+    }
+    t[..end].parse::<i64>().map(|v| v != 0).unwrap_or(true)
+}
+
+/// C `sscanf(p, "%lf,%lf", &x, &y)`.
+fn sscanf_lf_lf(s: &str) -> Option<(f64, f64)> {
+    let (a, b) = s.split_once(',')?;
+    let x = super::text::c_atof(a)?;
+    let y = super::text::c_atof(b)?;
+    Some((x, y))
+}
+
+// ------------------------------------------------------------------- poly_init
+
+/// C: `poly_init` — label-driven sizing, the shape's growth rule, the
+/// `width`/`height`/`regular`/`fixed` attributes and the periphery vertices.
+/// Returns the polygon plus the label `space` it computed
+/// (`ND_label(n)->space`).
+pub fn poly_init(
+    graph: &Graph,
+    id: NodeId,
+    template: &PolyTemplate,
+    label: &TextLabel,
+    width_in: f64,
+    height_in: f64,
+) -> (PolyInfo, (f64, f64)) {
+    let regular = template.regular || mapbool(graph.node_attr(id, "regular").unwrap_or(""));
+    let mut peripheries = template.peripheries;
+    let mut sides = template.sides;
+    let mut orientation = template.orientation;
+    let mut skew = template.skew;
+    let mut distortion = template.distortion;
+
+    // all calculations in floating point POINTS
+    let mut width;
+    let mut height;
+    if regular {
+        let sz = user_size(graph, id);
+        if sz > 0.0 {
+            width = sz;
+            height = sz;
+        } else {
+            width = width_in.min(height_in) * POINTS_PER_INCH;
+            height = width;
+        }
+    } else {
+        width = width_in * POINTS_PER_INCH;
+        height = height_in * POINTS_PER_INCH;
+    }
+
+    peripheries = late_int_node(graph, id, "peripheries", peripheries as i64, 0) as usize;
+    orientation += late_double_node(graph, id, "orientation", 0.0, -360.0);
+    if sides == 0 {
+        // not for builtins
+        skew = late_double_node(graph, id, "skew", 0.0, -100.0);
+        sides = late_int_node(graph, id, "sides", 4, 0) as usize;
+        distortion = late_double_node(graph, id, "distortion", 0.0, -100.0);
+    }
+
+    // get label dimensions
+    let mut dimen = label.dimen;
+
+    // minimal whitespace around label
+    if dimen.0 > 0.0 || dimen.1 > 0.0 {
+        match graph.node_attr(id, "margin") {
+            Some(m) if !m.is_empty() => match sscanf_lf_lf(m) {
+                Some((mx, my)) => {
+                    let (mx, my) = (mx.max(0.0), my.max(0.0));
+                    dimen.0 += 2.0 * mx * POINTS_PER_INCH;
+                    dimen.1 += 2.0 * my * POINTS_PER_INCH;
+                }
+                None => pad(&mut dimen),
+            },
+            _ => pad(&mut dimen),
+        }
+    }
+    let spacex = dimen.0 - label.dimen.0;
+
+    // quantization (graph attribute `quantum`, 0 by default)
+    if let Some(q) = graph.attr(&[], AttrCat::Graph, "quantum")
+        && !q.is_empty() {
+            let temp = super::text::c_atof(q).unwrap_or(0.0) * POINTS_PER_INCH;
+            if temp > 0.0 {
+                dimen.0 = (dimen.0 / temp).ceil() * temp;
+                dimen.1 = (dimen.1 / temp).ceil() * temp;
+            }
+        }
+
+    // initialize node bb to labelsize (user shapes/images are not ported, so
+    // `imagesize` stays 0 as C's no-image path leaves it)
+    let mut bb = (dimen.0.max(0.0), dimen.1.max(0.0));
+
+    if sides <= 2 && (distortion != 0.0 || skew != 0.0) {
+        // convert request to a polygon with a large number of sides
+        sides = 120;
+    }
+
+    // extra sizing depends on if label is centered vertically
+    let valign = match graph.node_attr(id, "labelloc") {
+        Some(p) if p.starts_with('t') || p.starts_with('b') => p.as_bytes()[0] as char,
+        _ => 'c',
+    };
+
+    let is_box = sides == 4
+        && ((orientation % 90.0).abs() < 0.5)
+        && distortion == 0.0
+        && skew == 0.0;
+    if is_box {
+        // for regular boxes the fit should be exact
+    } else {
+        // compute a smallest ellipse containing bb centered on the origin
+        let temp = bb.1 * SQRT2;
+        if height > temp && valign == 'c' {
+            bb.0 *= (1.0 / (1.0 - (bb.1 / height) * (bb.1 / height))).sqrt();
+        } else {
+            bb.0 *= SQRT2;
+            bb.1 = temp;
+        }
+        if sides > 2 {
+            let temp = (std::f64::consts::PI / sides as f64).cos();
+            bb.0 /= temp;
+            bb.1 /= temp;
+        }
+    }
+    let min_bb = bb;
+
+    // increase node size to width/height if needed
+    let fxd = late_string_node(graph, id, "fixed", "false");
+    // C: `*fxd == 's' && streq(fxd, "shape")`
+    let fixedshape = fxd == "shape";
+    if fixedshape {
+        bb = (width, height);
+    } else if mapbool(fxd) {
+        bb = (width, height);
+    } else {
+        width = width.max(bb.0);
+        bb.0 = width;
+        height = height.max(bb.1);
+        bb.1 = height;
+    }
+
+    if regular {
+        width = bb.0.max(bb.1);
+        height = width;
+        bb.0 = width;
+        bb.1 = height;
+    }
+
+    // space available for label (the justification borders)
+    let space_x;
+    if !mapbool(late_string_node(graph, id, "nojustify", "false")) {
+        if is_box {
+            space_x = dimen.0.max(bb.0) - spacex;
+        } else if dimen.1 < bb.1 {
+            let temp = bb.0 * (1.0 - (dimen.1 / bb.1) * (dimen.1 / bb.1)).sqrt();
+            space_x = dimen.0.max(temp) - spacex;
+        } else {
+            space_x = dimen.0 - spacex;
+        }
+    } else {
+        space_x = dimen.0 - spacex;
+    }
+    
+    let space_y = if !fixedshape {
+        let temp = bb.1 - min_bb.1;
+        dimen.1 + temp
+    } else {
+        label.space.1
+    };
+
+    let penwidth = late_double_node(graph, id, "penwidth", DEFAULT_NODE_PENWIDTH, 0.0);
+    let mut outp = peripheries.max(1);
+    if peripheries >= 1 && penwidth > 0.0 {
+        outp += 1;
+    }
+
+    let mut vertices: Vec<(f64, f64)> = Vec::new();
+    #[allow(unused_assignments)]
+    let mut outline_bb = bb;
+    if sides < 3 {
+        // ellipses
+        sides = 2;
+        let p = (bb.0 / 2.0, bb.1 / 2.0);
+        vertices.push((-p.0, -p.1));
+        vertices.push(p);
+        if peripheries > 1 {
+            let mut pp = p;
+            for _ in 1..peripheries {
+                pp.0 += GAP;
+                pp.1 += GAP;
+                vertices.push((-pp.0, -pp.1));
+                vertices.push(pp);
+            }
+            bb.0 = 2.0 * pp.0;
+            bb.1 = 2.0 * pp.1;
+        }
+        outline_bb = bb;
+        if outp > peripheries {
+            let mut pp = vertices[1];
+            pp.0 += penwidth / 2.0;
+            pp.1 += penwidth / 2.0;
+            vertices.push((-pp.0, -pp.1));
+            vertices.push(pp);
+            outline_bb.0 = 2.0 * pp.0;
+            outline_bb.1 = 2.0 * pp.1;
+        }
+    } else {
+        let mut sinx;
+        let mut cosx;
+        let mut xmax = 0.0f64;
+        let mut ymax = 0.0f64;
+        vertices = vec![(0.0, 0.0); outp * sides];
+        {
+            let sectorangle = 2.0 * std::f64::consts::PI / sides as f64;
+            let sidelength = (sectorangle / 2.0).sin();
+            let skewdist = (distortion.abs() + skew.abs()).hypot(1.0);
+            let gdistortion = distortion * SQRT2 / (sectorangle / 2.0).cos();
+            let gskew = skew / 2.0;
+            let angle = (sectorangle - std::f64::consts::PI) / 2.0;
+            sinx = angle.sin();
+            cosx = angle.cos();
+            let mut r = (0.5 * cosx, 0.5 * sinx);
+            let mut angle = angle + (std::f64::consts::PI - sectorangle) / 2.0;
+            for i in 0..sides {
+                // next regular vertex
+                angle += sectorangle;
+                sinx = angle.sin();
+                cosx = angle.cos();
+                r.0 += sidelength * cosx;
+                r.1 += sidelength * sinx;
+
+                // distort and skew
+                let mut p = (r.0 * (skewdist + r.1 * gdistortion) + r.1 * gskew, r.1);
+
+                // orient P.x,P.y
+                let alpha = orientation * std::f64::consts::PI / 180.0 + p.1.atan2(p.0);
+                sinx = alpha.sin();
+                cosx = alpha.cos();
+                let h = (p.0 * p.0 + p.1 * p.1).sqrt();
+                p.0 = h * cosx;
+                p.1 = h * sinx;
+
+                // scale for label
+                p.0 *= bb.0;
+                p.1 *= bb.1;
+
+                xmax = p.0.abs().max(xmax);
+                ymax = p.1.abs().max(ymax);
+                vertices[i] = p;
+                if is_box {
+                    // enforce exact symmetry of box
+                    vertices[1] = (-p.0, p.1);
+                    vertices[2] = (-p.0, -p.1);
+                    vertices[3] = (p.0, -p.1);
+                    break;
+                }
+            }
+        }
+
+        // apply minimum dimensions
+        xmax *= 2.0;
+        ymax *= 2.0;
+        bb.0 = width.max(xmax);
+        bb.1 = height.max(ymax);
+        outline_bb = bb;
+
+        let scalex = bb.0 / xmax;
+        let scaley = bb.1 / ymax;
+        for i in 0..sides {
+            let p = vertices[i];
+            vertices[i] = (p.0 * scalex, p.1 * scaley);
+        }
+
+        if outp > 1 {
+            // periphery offsets along the angle bisectors, GAP apart
+            let mut r = vertices[0];
+            let mut q = r;
+            for j in 1..sides {
+                q = vertices[(sides - j) % sides];
+                if q != r {
+                    break;
+                }
+            }
+            let mut beta = (r.1 - q.1).atan2(r.0 - q.0);
+            let mut cosx = 0.0f64;
+            let mut sinx = 0.0f64;
+            for i in 0..sides {
+                let mut q = vertices[i];
+                let qprev = vertices[(i + sides - 1) % sides];
+                if q != qprev {
+                    let mut j = 1;
+                    loop {
+                        r = vertices[(i + j) % sides];
+                        if r != q || j >= sides {
+                            break;
+                        }
+                        j += 1;
+                    }
+                    let alpha = beta;
+                    beta = (r.1 - q.1).atan2(r.0 - q.0);
+                    let gamma = (alpha + std::f64::consts::PI - beta) / 2.0;
+                    let temp = GAP / gamma.sin();
+                    sinx = (alpha - gamma).sin() * temp;
+                    cosx = (alpha - gamma).cos() * temp;
+                }
+                for j in 1..peripheries {
+                    q.0 += cosx;
+                    q.1 += sinx;
+                    vertices[i + j * sides] = q;
+                }
+                if outp > peripheries {
+                    q.0 += cosx * penwidth / 2.0 / GAP;
+                    q.1 += sinx * penwidth / 2.0 / GAP;
+                    vertices[i + peripheries * sides] = q;
+                }
+            }
+            for i in 0..sides {
+                let p = vertices[i + (peripheries - 1) * sides];
+                bb.0 = (2.0 * p.0.abs()).max(bb.0);
+                bb.1 = (2.0 * p.1.abs()).max(bb.1);
+                let q = vertices[i + (outp - 1) * sides];
+                outline_bb.0 = (2.0 * q.0.abs()).max(outline_bb.0);
+                outline_bb.1 = (2.0 * q.1.abs()).max(outline_bb.1);
+            }
+        }
+    }
+
+    let info = PolyInfo {
+        regular,
+        peripheries,
+        sides,
+        orientation,
+        skew,
+        distortion,
+        vertices,
+        fixedshape,
+        final_width: bb.0 / POINTS_PER_INCH,
+        final_height: bb.1 / POINTS_PER_INCH,
+        outline: (outline_bb.0, outline_bb.1),
+    };
+    (info, (space_x, space_y))
+}
+
+/// C: `userSize(n)` — the larger of the `width`/`height` attributes in points.
+fn user_size(graph: &Graph, id: NodeId) -> f64 {
+    let w = late_double_node(graph, id, "width", 0.0, MIN_NODE_WIDTH);
+    let h = late_double_node(graph, id, "height", 0.0, MIN_NODE_HEIGHT);
+    w.max(h) * POINTS_PER_INCH
+}
+
+// -------------------------------------------------------------- record shape
+
+/// C: `field_t`.
+#[derive(Default)]
+pub struct Field {
+    pub id: Option<String>,
+    pub lp: Option<Box<TextLabel>>,
+    pub size: (f64, f64),
+    /// `b`: `(LL, UR)` relative to the node center.
+    pub b: ((f64, f64), (f64, f64)),
+    pub n_flds: usize,
+    pub fld: Vec<Field>,
+    pub lr: bool,
+    pub sides: u8,
+}
+
+/// C: `record_init` — parse, size, resize, position.  Returns the node's
+/// `(width_in, height_in)` plus the parsed root field.
+pub fn init_record(
+    graph: &Graph,
+    id: NodeId,
+    label: &TextLabel,
+    text: &str,
+) -> (f64, f64, Field) {
+    let lr_top = true; // rankdir TB ⇒ `flip = !GD_realflip(g)` is true
+    let mut root = Field::default();
+    if !parse_reclbl(graph, id, label, text, lr_top, true, &mut root) {
+        // C: `agerrorf("bad label format %s\n")` then retry `\N`
+        root = Field::default();
+        parse_reclbl(graph, id, label, "\\N", lr_top, true, &mut root);
+    }
+    let _ = size_reclbl(graph, id, &mut root);
+    let width_in = late_double_node(graph, id, "width", DEFAULT_NODE_WIDTH, MIN_NODE_WIDTH);
+    let height_in = late_double_node(graph, id, "height", DEFAULT_NODE_HEIGHT, MIN_NODE_HEIGHT);
+    let fixed = mapbool(late_string_node(graph, id, "fixed", "false"));
+    let mut sz = (
+        width_in * POINTS_PER_INCH,
+        height_in * POINTS_PER_INCH,
+    );
+    if !fixed {
+        sz.0 = root.size.0.max(sz.0);
+        sz.1 = root.size.1.max(sz.1);
+    }
+    let nojustify = mapbool(late_string_node(graph, id, "nojustify", "false"));
+    resize_reclbl(&mut root, sz, nojustify);
+    pos_reclbl(&mut root, (-sz.0 / 2.0, sz.1 / 2.0), SIDE_ALL);
+    (
+        root.size.0 / POINTS_PER_INCH,
+        (root.size.1 + 1.0) / POINTS_PER_INCH, // C's "+1" kluge
+        root,
+    )
+}
+
+/// C: `parse_reclbl` — the record grammar.  One recursive call per `{…}` group
+/// (a group lays its fields out in the direction opposite to its parent's).
+fn parse_reclbl(
+    graph: &Graph,
+    id: NodeId,
+    label: &TextLabel,
+    s: &str,
+    lr: bool,
+    _flag: bool,
+    rv: &mut Field,
+) -> bool {
+    let html = label.html;
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let mut text: Vec<u8> = Vec::new();
+    let mut portb: Vec<u8> = Vec::new();
+    let mut tmpport: Option<String> = None;
+    const INTEXT: u8 = 1;
+    const INPORT: u8 = 2;
+    const HASTEXT: u8 = 4;
+    const HASTABLE: u8 = 8;
+    const HASPORT: u8 = 16;
+    let mut mode: u8 = 0;
+    let mut fi = 0usize;
+    let mut ishardspace = false;
+    rv.lr = lr;
+
+    // a leaf is finished: attach the port and text
+    macro_rules! close_leaf {
+        ($last:expr) => {{
+            if mode & INPORT != 0 {
+                return false;
+            }
+            if mode & HASTABLE == 0 {
+                rv.fld.push(Field::default());
+                fi += 1;
+            }
+            if let Some(p) = tmpport.take() {
+                rv.fld[fi - 1].id = Some(p);
+            }
+            if mode & (HASTEXT | HASTABLE) == 0 {
+                mode |= HASTEXT;
+                text.push(b' ');
+            }
+            if mode & HASTEXT != 0 {
+                let mut end = text.len();
+                if end > 1 && text[end - 1] == b' ' {
+                    end -= 1;
+                }
+                let t = String::from_utf8_lossy(&text[..end]).to_string();
+                let font = super::text::node_font(graph, id);
+                let lp = super::text::make_plain_label(graph, id, &font, &t, false);
+                rv.fld[fi - 1].lp = Some(Box::new(lp));
+                rv.fld[fi - 1].lr = true;
+                text.clear();
+            }
+            if $last {
+                rv.n_flds = fi;
+                return true;
+            }
+        }};
+    }
+
+    loop {
+        let c = match bytes.get(i) {
+            Some(&c) => c,
+            None => {
+                close_leaf!(true);
+                return true;
+            }
+        };
+        if c < b' ' {
+            // C ignores control characters
+            i += 1;
+            continue;
+        }
+        match c {
+            b'<' => {
+                if mode & (HASTABLE | HASPORT) != 0 {
+                    return false;
+                }
+                if html {
+                    // dotext
+                    text.push(b'<');
+                    i += 1;
+                    continue;
+                }
+                mode |= HASPORT | INPORT;
+                portb.clear();
+                i += 1;
+            }
+            b'>' => {
+                if html {
+                    text.push(b'>');
+                    i += 1;
+                    continue;
+                }
+                if mode & INPORT == 0 {
+                    return false;
+                }
+                let mut end = portb.len();
+                if end > 1 && portb[end - 1] == b' ' {
+                    end -= 1;
+                }
+                tmpport = Some(String::from_utf8_lossy(&portb[..end]).to_string());
+                mode &= !INPORT;
+                i += 1;
+            }
+            b'{' => {
+                i += 1;
+                if mode != 0 || i >= bytes.len() {
+                    return false;
+                }
+                mode = HASTABLE;
+                rv.fld.push(Field::default());
+                let ok = parse_reclbl(graph, id, label, &s[i..], !lr, false, rv.fld.last_mut().expect("field"));
+                if !ok {
+                    return false;
+                }
+                i += rest_consumed(&s[i..]);
+                fi += 1;
+            }
+            b'}' | b'|' => {
+                close_leaf!(false);
+                if c == b'}' {
+                    rv.n_flds = fi;
+                    return true;
+                }
+                mode = 0;
+                i += 1;
+            }
+            b'\\' => {
+                if let Some(&next) = bytes.get(i + 1) {
+                    const ISCTRL: &[u8] = b"{}|\\";
+                    if ISCTRL.contains(&next) {
+                        // nothing: the escaped delimiter is copied by dotext
+                    } else if next == b' ' && !html {
+                        ishardspace = true;
+                    } else {
+                        text.push(b'\\');
+                        mode |= INTEXT | HASTEXT;
+                    }
+                    i += 1;
+                }
+                // fall through to dotext with the current character
+                if mode & HASTABLE != 0 && bytes.get(i) != Some(&b' ') {
+                    return false;
+                }
+                if mode & (INTEXT | INPORT) == 0 && bytes.get(i) != Some(&b' ') {
+                    mode |= INTEXT | HASTEXT;
+                }
+                if mode & INTEXT != 0 {
+                    text.push(bytes[i]);
+                } else if mode & INPORT != 0 {
+                    portb.push(bytes[i]);
+                }
+                i += 1;
+            }
+            _ => {
+                if mode & HASTABLE != 0 && c != b' ' {
+                    return false;
+                }
+                if mode & (INTEXT | INPORT) == 0 && c != b' ' {
+                    mode |= INTEXT | HASTEXT;
+                }
+                if mode & INTEXT != 0 {
+                    let prev_space = text.last() == Some(&b' ');
+                    if !(c == b' ' && !ishardspace && prev_space && !html) {
+                        text.push(c);
+                    }
+                } else if mode & INPORT != 0 {
+                    let prev_space = portb.last() == Some(&b' ') || portb.is_empty();
+                    if !(c == b' ' && !ishardspace && prev_space) {
+                        portb.push(c);
+                    }
+                }
+                i += 1;
+                // continuation bytes of a multi-byte character join the text
+                while i < bytes.len() && (bytes[i] & 0xc0) == 0x80 {
+                    text.push(bytes[i]);
+                    i += 1;
+                }
+            }
+        }
+    }
+}
+
+/// How many bytes of `s` a recursive field parse consumes: up to and including
+/// the matching `}`, else the whole string.
+fn rest_consumed(s: &str) -> usize {
+    let bytes = s.as_bytes();
+    let mut depth = 1i32;
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 2,
+            b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                i += 1;
+                if depth == 0 {
+                    return i;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    bytes.len()
+}
+
+/// C: `size_reclbl`.
+fn size_reclbl(graph: &Graph, id: NodeId, f: &mut Field) -> (f64, f64) {
+    if let Some(lp) = f.lp.as_mut() {
+        let mut dimen = lp.dimen;
+        if dimen.0 > 0.0 || dimen.1 > 0.0 {
+            if let Some(m) = graph.node_attr(id, "margin") {
+                if !m.is_empty() {
+                    if let Some((mx, my)) = sscanf_lf_lf(m) {
+                        dimen.0 += 2.0 * mx * POINTS_PER_INCH;
+                        dimen.1 += 2.0 * my * POINTS_PER_INCH;
+                    } else {
+                        pad(&mut dimen);
+                    }
+                } else {
+                    pad(&mut dimen);
+                }
+            } else {
+                pad(&mut dimen);
+            }
+        }
+        f.size = dimen;
+        dimen
+    } else {
+        let mut d = (0.0f64, 0.0f64);
+        for i in 0..f.n_flds {
+            let d0 = size_reclbl(graph, id, &mut f.fld[i]);
+            if f.lr {
+                d.0 += d0.0;
+                d.1 = d.1.max(d0.1);
+            } else {
+                d.1 += d0.1;
+                d.0 = d.0.max(d0.0);
+            }
+        }
+        f.size = d;
+        d
+    }
+}
+
+/// C: `resize_reclbl` — distribute the extra space; the per-field increment is
+/// `int`-truncated exactly like C (`amt = (int)((i+1)*inc) - (int)(i*inc)`),
+/// which is why a record can stay narrower than the node that contains it.
+fn resize_reclbl(f: &mut Field, sz: (f64, f64), nojustify: bool) {
+    let d = (sz.0 - f.size.0, sz.1 - f.size.1);
+    f.size = sz;
+    if let Some(lp) = f.lp.as_mut()
+        && !nojustify {
+            lp.space.0 += d.0;
+            lp.space.1 += d.1;
+        }
+    if f.n_flds > 0 {
+        let inc = if f.lr {
+            d.0 / f.n_flds as f64
+        } else {
+            d.1 / f.n_flds as f64
+        };
+        for i in 0..f.n_flds {
+            let amt = (((i + 1) as f64 * inc) as i64 - (i as f64 * inc) as i64) as f64;
+            let child_size = f.fld[i].size;
+            let newsz = if f.lr {
+                (child_size.0 + amt, sz.1)
+            } else {
+                (sz.0, child_size.1 + amt)
+            };
+            resize_reclbl(&mut f.fld[i], newsz, nojustify);
+        }
+    }
+}
+
+/// C: `pos_reclbl`.
+fn pos_reclbl(f: &mut Field, mut ul: (f64, f64), sides: u8) {
+    f.sides = sides;
+    f.b = ((ul.0, ul.1 - f.size.1), (ul.0 + f.size.0, ul.1));
+    let last = f.n_flds as i64 - 1;
+    for i in 0..f.n_flds {
+        let ii = i as i64;
+        let mask: u8 = if sides != 0 {
+            if f.lr {
+                if ii == 0 {
+                    if ii == last {
+                        SIDE_ALL
+                    } else {
+                        SIDE_TOP | SIDE_BOTTOM | SIDE_LEFT
+                    }
+                } else if ii == last {
+                    SIDE_TOP | SIDE_BOTTOM | SIDE_RIGHT
+                } else {
+                    SIDE_TOP | SIDE_BOTTOM
+                }
+            } else if ii == 0 {
+                if ii == last {
+                    SIDE_ALL
+                } else {
+                    SIDE_TOP | SIDE_RIGHT | SIDE_LEFT
+                }
+            } else if ii == last {
+                SIDE_LEFT | SIDE_BOTTOM | SIDE_RIGHT
+            } else {
+                SIDE_LEFT | SIDE_RIGHT
+            }
+        } else {
+            0
+        };
+        pos_reclbl(&mut f.fld[i], ul, sides & mask);
+        if f.lr {
+            ul.0 += f.fld[i].size.0;
+        } else {
+            ul.1 -= f.fld[i].size.1;
+        }
+    }
+}
+
+/// C: `polyBB` — the bounding box of the outermost periphery.
+pub fn poly_bb(info: &PolyInfo) -> ((f64, f64), (f64, f64)) {
+    let sides = info.sides;
+    let peris = info.peripheries.max(1);
+    let base = (peris - 1) * sides;
+    let mut ll = vertices_at(info, base);
+    let mut ur = ll;
+    for i in 1..sides {
+        let v = vertices_at(info, base + i);
+        ll.0 = ll.0.min(v.0);
+        ll.1 = ll.1.min(v.1);
+        ur.0 = ur.0.max(v.0);
+        ur.1 = ur.1.max(v.1);
+    }
+    (ll, ur)
+}
+
+fn vertices_at(info: &PolyInfo, i: usize) -> (f64, f64) {
+    info.vertices.get(i).copied().unwrap_or((0.0, 0.0))
+}
+
+/// C: `record_inside` — the port box when given, else the root field's box,
+/// grown by half the penwidth (`BETWEEN` is inclusive).
+pub fn record_inside(
+    root: &Field,
+    bp: Option<((f64, f64), (f64, f64))>,
+    penwidth: f64,
+    p: (f64, f64),
+) -> bool {
+    let (mut ll, mut ur) = bp.unwrap_or(root.b);
+    let ext = penwidth / 2.0;
+    ll.0 -= ext;
+    ll.1 -= ext;
+    ur.0 += ext;
+    ur.1 += ext;
+    ll.0 <= p.0 && p.0 <= ur.0 && ll.1 <= p.1 && p.1 <= ur.1
+}
+
+/// C: `poly_inside` — inside test for the shape's outline (rankdir TB).
+pub fn poly_inside(
+    info: &PolyInfo,
+    node_dims: &NodeDims,
+    bp: Option<&((f64, f64), (f64, f64))>,
+    p: (f64, f64),
+) -> bool {
+    // C rotates by rankdir first; TB is the identity
+    if let Some(bbox) = bp {
+        return p.0 >= bbox.0 .0 && p.0 <= bbox.1 .0 && p.1 >= bbox.0 .1 && p.1 <= bbox.1 .1;
+    }
+    let sides = info.sides;
+    let n_width = node_dims.width * POINTS_PER_INCH;
+    let n_height = node_dims.height * POINTS_PER_INCH;
+    let n_outline_width = node_dims.outline_width * POINTS_PER_INCH;
+    let n_outline_height = node_dims.outline_height * POINTS_PER_INCH;
+    let xsize = node_dims.lw + node_dims.rw;
+    let ysize = node_dims.ht;
+    let scalex = if xsize != 0.0 { n_width / xsize } else { 0.0 };
+    let scaley = if ysize != 0.0 { n_height / ysize } else { 0.0 };
+    let box_urx = n_outline_width / 2.0;
+    let box_ury = n_outline_height / 2.0;
+    let penwidth = node_dims.penwidth;
+    let outp = if info.peripheries >= 1 && penwidth > 0.0 {
+        (info.peripheries + 1 - 1) * sides
+    } else if info.peripheries < 1 {
+        0
+    } else {
+        (info.peripheries - 1) * sides
+    };
+
+    let p = (p.0 * scalex, p.1 * scaley);
+    if p.0.abs() > box_urx || p.1.abs() > box_ury {
+        return false;
+    }
+    if sides <= 2 {
+        return ((p.0 / box_urx).hypot(p.1 / box_ury)) < 1.0;
+    }
+    // point-in-polygon over the outermost periphery
+    let o = (0.0, 0.0);
+    for i in 0..sides {
+        let q = vertices_at(info, i + outp);
+        let r = vertices_at(info, (i + 1) % sides + outp);
+        if same_side(p, o, q, r) && same_side(p, q, r, o) && same_side(p, r, o, q) {
+            return true;
+        }
+    }
+    false
+}
+
+/// C: `same_side` — both points on the same side of the line L0,L1.
+fn same_side(p0: (f64, f64), p1: (f64, f64), l0: (f64, f64), l1: (f64, f64)) -> bool {
+    let a = -(l1.1 - l0.1);
+    let b = l1.0 - l0.0;
+    let c = a * l0.0 + b * l0.1;
+    let s0 = a * p0.0 + b * p0.1 - c >= 0.0;
+    let s1 = a * p1.0 + b * p1.1 - c >= 0.0;
+    s0 == s1
+}
+
+/// The node measurements `poly_inside` reads off the node record.
+pub struct NodeDims {
+    pub width: f64,
+    pub height: f64,
+    pub outline_width: f64,
+    pub outline_height: f64,
+    pub lw: f64,
+    pub rw: f64,
+    pub ht: f64,
+    pub penwidth: f64,
+}
+
+// ----------------------------------------------------------------------- ports
+
+/// C: `port` reduced to what layout and rendering read.
+#[derive(Clone)]
+pub struct Port {
+    /// `p`: relative to the node center.
+    pub p: (f64, f64),
+    /// `bp`: the port's box (record/HTML fields), node relative.
+    pub bp: Option<((f64, f64), (f64, f64))>,
+    pub side: u8,
+    pub clip: bool,
+    pub defined: bool,
+    /// `dyna`: the compass was `_`, so `resolvePort` picks the side closest to
+    /// the other endpoint at spline time.
+    pub dyna: bool,
+}
+
+impl Port {
+    /// C: `static port Center = {.theta = -1, .clip = true}`.
+    pub fn center() -> Port {
+        Port {
+            p: (0.0, 0.0),
+            bp: None,
+            side: 0,
+            clip: true,
+            defined: false,
+            dyna: false,
+        }
+    }
+}
+
+/// C: `compassPort` (the `ictxt == NULL` rectangular case).  Returns the port
+/// and whether the compass spelling was unrecognized (C then warns and uses
+/// the center).
+pub fn compass_port(
+    bp: Option<((f64, f64), (f64, f64))>,
+    node_box: ((f64, f64), (f64, f64)),
+    compass: &str,
+    sides: u8,
+) -> (Port, bool) {
+    let (b, mut p, mut defined) = match bp {
+        Some(b) => (b, ((b.0 .0 + b.1 .0) / 2.0, (b.0 .1 + b.1 .1) / 2.0), true),
+        None => (node_box, (0.0, 0.0), false),
+    };
+    let ctr = p;
+    let mut side = 0u8;
+    let mut clip = true;
+    let mut unrecognized = false;
+    let mut dyna = false;
+
+    let cs = compass.as_bytes();
+    if !cs.is_empty() {
+        let mut k = 0usize;
+        match cs[k] {
+            b'e' => {
+                k += 1;
+                if k < cs.len() {
+                    unrecognized = true;
+                } else {
+                    p.0 = b.1 .0;
+                    defined = true;
+                    clip = false;
+                    side = sides & SIDE_RIGHT;
+                }
+            }
+            b's' => {
+                k += 1;
+                p.1 = b.0 .1;
+                clip = false;
+                match cs.get(k) {
+                    None => {
+                        p.0 = ctr.0;
+                        defined = true;
+                        side = sides & SIDE_BOTTOM;
+                    }
+                    Some(b'e') => {
+                        p.0 = b.1 .0;
+                        defined = true;
+                        side = sides & (SIDE_BOTTOM | SIDE_RIGHT);
+                    }
+                    Some(b'w') => {
+                        p.0 = b.0 .0;
+                        defined = true;
+                        side = sides & (SIDE_BOTTOM | SIDE_LEFT);
+                    }
+                    _ => {
+                        p.1 = ctr.1;
+                        clip = true;
+                        unrecognized = true;
+                    }
+                }
+            }
+            b'w' => {
+                k += 1;
+                if k < cs.len() {
+                    unrecognized = true;
+                } else {
+                    p.0 = b.0 .0;
+                    defined = true;
+                    clip = false;
+                    side = sides & SIDE_LEFT;
+                }
+            }
+            b'n' => {
+                k += 1;
+                p.1 = b.1 .1;
+                clip = false;
+                match cs.get(k) {
+                    None => {
+                        p.0 = ctr.0;
+                        defined = true;
+                        side = sides & SIDE_TOP;
+                    }
+                    Some(b'e') => {
+                        p.0 = b.1 .0;
+                        defined = true;
+                        side = sides & (SIDE_TOP | SIDE_RIGHT);
+                    }
+                    Some(b'w') => {
+                        p.0 = b.0 .0;
+                        defined = true;
+                        side = sides & (SIDE_TOP | SIDE_LEFT);
+                    }
+                    _ => {
+                        p.1 = ctr.1;
+                        clip = true;
+                        unrecognized = true;
+                    }
+                }
+            }
+            b'_' => {
+                dyna = true;
+                side = sides;
+            }
+            b'c' => {}
+            _ => unrecognized = true,
+        }
+    }
+    let mut port = Port {
+        p,
+        bp,
+        side,
+        clip,
+        defined,
+        dyna,
+    };
+    if unrecognized {
+        // C: `rv = 1` keeps p at the center with clip restored
+        port.p = ctr;
+        port.clip = true;
+    }
+    (port, unrecognized)
+}
+
+/// C: `record_port`.
+pub fn record_port(root: &Field, portname: &str, compass: Option<&str>) -> Port {
+    if portname.is_empty() {
+        return Port::center();
+    }
+    let compass = compass.unwrap_or("_");
+    let sides = SIDE_ALL;
+    match map_rec_port(root, portname) {
+        Some(subf) => {
+            let (port, _bad) = compass_port(Some(subf.b), ((0.0, 0.0), (0.0, 0.0)), compass, subf.sides);
+            port
+        }
+        None => {
+            let (port, _bad) = compass_port(Some(root.b), ((0.0, 0.0), (0.0, 0.0)), compass, sides);
+            port
+        }
+    }
+}
+
+/// C: `poly_port` for the polygonal shapes (no HTML label ports here).
+pub fn poly_port(node_box: ((f64, f64), (f64, f64)), portname: &str) -> Port {
+    if portname.is_empty() {
+        return Port::center();
+    }
+    let sides = SIDE_ALL;
+    let (port, _bad) = compass_port(None, node_box, portname, sides);
+    port
+}
+
+/// C: `closestSide` (rankdir TB) — the exposed side of the port box whose
+/// midpoint is closest to the other endpoint.  `None` means "use the center".
+pub fn closest_side(
+    n_coord: Pt,
+    other_coord: Pt,
+    bp: Option<((f64, f64), (f64, f64))>,
+    node_box: ((f64, f64), (f64, f64)),
+    sides: u8,
+) -> Option<&'static str> {
+    if sides == 0 || sides == SIDE_ALL {
+        return None;
+    }
+    let b = bp.unwrap_or(node_box);
+    let mut best: Option<(f64, &'static str)> = None;
+    for i in 0..4u8 {
+        if sides & (1 << i) == 0 {
+            continue;
+        }
+        let (mut px, mut py) = match i {
+            0 => ((b.0 .0 + b.1 .0) / 2.0, b.0 .1), // BOTTOM_IX
+            1 => (b.1 .0, (b.0 .1 + b.1 .1) / 2.0), // RIGHT_IX
+            2 => ((b.0 .0 + b.1 .0) / 2.0, b.1 .1), // TOP_IX
+            _ => (b.0 .0, (b.0 .1 + b.1 .1) / 2.0), // LEFT_IX
+        };
+        px += n_coord.0;
+        py += n_coord.1;
+        let d = (px - other_coord.0).powi(2) + (py - other_coord.1).powi(2);
+        if best.is_none() || d < best.expect("set").0 {
+            best = Some((d, match i {
+                0 => "s",
+                1 => "e",
+                2 => "n",
+                _ => "w",
+            }));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+/// C: `resolvePort` — re-run the compass lookup with `closestSide`'s answer.
+pub fn resolve_port(
+    port: &Port,
+    n_coord: Pt,
+    other_coord: Pt,
+    node_box: ((f64, f64), (f64, f64)),
+) -> Port {
+    let compass = closest_side(n_coord, other_coord, port.bp, node_box, port.side);
+    match compass {
+        None => port.clone(),
+        Some(c) => {
+            let (p, _bad) = compass_port(port.bp, node_box, c, port.side);
+            p
+        }
+    }
+}
+
+/// C: `map_rec_port` — the field carrying the given port id.
+pub fn map_rec_port<'a>(f: &'a Field, portname: &str) -> Option<&'a Field> {
+    if portname.is_empty() {
+        return None;
+    }
+    for i in 0..f.n_flds {
+        let sub = &f.fld[i];
+        if sub.id.as_deref() == Some(portname) {
+            return Some(sub);
+        }
+        if let Some(found) = map_rec_port(sub, portname) {
+            return Some(found);
+        }
+    }
+    None
+}
