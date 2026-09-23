@@ -984,3 +984,50 @@ fn failed_layout_zeroes_every_parsed_position() {
         }
     }
 }
+
+/// `size` scales the drawing through `init_job_viewport`'s viewport zoom
+/// (emit.c:3376-3386) — an unported transform, so a size that would actually
+/// scale is the P24 boundary, while a size the drawing already fits renders
+/// byte-exactly (probed: `size="1,1"` on a 262×144 page emits
+/// `scale(0.274809 0.274809)`, `size="100,100"` emits `scale(1 1)`).
+#[test]
+fn size_scaling_is_a_boundary_but_a_fitting_size_renders() {
+    let body = "a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -> b";
+    for (size, scales) in [("\"1,1\"", true), ("\"100,100\"", false), ("\"8.05,8.05!\"", true)] {
+        let source = format!("digraph{{size={size}; {body}}}");
+        let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+        if scales {
+            assert_eq!(code(&ours), 1, "size={size}");
+            assert!(
+                String::from_utf8_lossy(&ours.stderr)
+                    .contains("the size attribute's viewport scaling"),
+                "size={size}: expected the boundary"
+            );
+            assert!(ours.stdout.is_empty(), "boundary failures write nothing");
+        } else {
+            assert_eq!(code(&ours), 0, "size={size}");
+            if let Some(dot) = oracle() {
+                let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stdout),
+                    String::from_utf8_lossy(&theirs.stdout),
+                    "size={size}"
+                );
+            }
+        }
+    }
+    // and the failed-layout page scales too: a 4pt size on the degenerate 8×8
+    // page is C's `scale(0.5 0.5)` (probed), so the port must refuse there as
+    // well rather than emit the unscaled page
+    let tiny = b"digraph{size=\"0.05,0.05\"; a; b [pos=\"100,0\"]}";
+    let ours = run_dot(&["-Knop1", "-Tsvg"], tiny);
+    assert!(String::from_utf8_lossy(&ours.stderr).contains("viewport scaling"));
+    assert_eq!(code(&ours), 1);
+    if let Some(dot) = oracle() {
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], tiny);
+        assert!(
+            String::from_utf8_lossy(&theirs.stdout).contains("scale(0.5 0.5)"),
+            "the oracle scales the degenerate page"
+        );
+    }
+}

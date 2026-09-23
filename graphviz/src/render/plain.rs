@@ -4966,6 +4966,21 @@ fn build(g: &Graph) -> io::Result<Model> {
     }
     // `gv_postprocess(g, 0)`
     gv_postprocess(&mut model, g, et_present)?;
+    // P24/`init_job_viewport` (emit.c:3376-3386): a `size`-driven zoom would
+    // reach the `graph <zoom>` line (output.c:141) — the dot core's renderer
+    // pads nothing, so the page box is the bb itself.  Unreachable on the
+    // failed-layout path above: there `GD_bb` is 0×0, so `size` becomes the
+    // box size and no scale applies (probed: C still prints `graph 1 0 0`).
+    if crate::render::size_zoom(
+        g.attr(&[], AttrCat::Graph, "size"),
+        (model.bb_ur.x - model.bb_ll.x, model.bb_ur.y - model.bb_ll.y),
+    )
+    .is_some()
+    {
+        return Err(io::Error::other(
+            "size-driven viewport scaling is not ported in this build",
+        ));
+    }
     Ok(model)
 }
 

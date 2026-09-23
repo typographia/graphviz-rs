@@ -1250,6 +1250,26 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         );
     }
 
+    // P24: `init_job_viewport`'s size fitting (emit.c:3376-3386) scales every
+    // rendered coordinate and the page box by `job->zoom`; M0 emits the
+    // unscaled drawing.  `sz` is the *job* bb (the final bb, post-xlabels,
+    // plus the svg core's 4-point pad on each side) — `paginate` computes the
+    // same box.  This runs on the failed-layout path too: there `GD_bb` is
+    // 0×0, so the pad alone makes an 8×8 page that a small enough `size`
+    // scales (probed: `size="0.05,0.05"` emits `scale(0.5 0.5)`).
+    if boundary.is_none() {
+        let drawing = (
+            bb.1 .0 - bb.0 .0 + 2.0 * DEFAULT_PAD,
+            bb.1 .1 - bb.0 .1 + 2.0 * DEFAULT_PAD,
+        );
+        if crate::render::size_zoom(graph.attr(&[], AttrCat::Graph, "size"), drawing).is_some() {
+            boundary = Some(
+                "the size attribute's viewport scaling is not implemented in this build (M0 nop SVG boundary)"
+                    .to_string(),
+            );
+        }
+    }
+
     // P24: landscape orientation (`rotate`=90, `orientation` beginning with
     // 'l'/'L', or a true `landscape`; input.c:692-696) sets `job->rotation`,
     // which rotates every rendered coordinate (gvrender_ptf) and swaps the
