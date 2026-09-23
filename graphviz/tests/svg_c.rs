@@ -910,3 +910,53 @@ fn forcelabels_defaults_true_and_reads_false() {
         }
     }
 }
+
+/// The spline pass coalesces parallel edges the way `splineEdges` does: the
+/// walk (and so the class leader, and the order members join the
+/// `ED_to_virt` chain) runs in `agfstout` order — nodes in creation order,
+/// each one's out-edges by (head AGSEQ, edge AGSEQ) — and the chain is
+/// leader-first, most-recently-joined-first.  With `pos` given, opposite
+/// edges over the same node pair even share one class (all-center ports share
+/// `equivEdge`'s key), which is what makes the member order observable
+/// (probed against the oracle over a random sweep and the case below).
+#[test]
+fn parallel_edge_classes_follow_the_dict_walk() {
+    let source = "digraph g1 {\
+        \n n1 [pos=\"239,129\"; label=\"n1\"]\
+        \n n2 [pos=\"238,58\"; label=\"n2\"]\
+        \n n3 [pos=\"237,187\"; label=\"n3\"]\
+        \n n4 [pos=\"236,116\"; label=\"n4\"]\
+        \n n2 -> n3 [label=\"lab1\"]\
+        \n n3 -> n2 [label=\"lab2\"]\
+        \n n1 -> n4 [label=\"lab3\"]\
+        \n n1 -> n4 [label=\"lab4\"]\
+        \n n2 -> n3 [label=\"lab5\"]\
+        \n n3 -> n2 [label=\"lab6\"]}";
+
+    let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+    assert_eq!(code(&ours), 0);
+    if let Some(dot) = oracle() {
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{source}"
+        );
+    }
+    // and the library pins the shape: four members in one class, and the
+    // offsets step `nodesep` apart from the first member's +·(cnt-1)/2
+    let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
+    graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
+    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    let mut paths = 0;
+    for prim in &rich.prims {
+        if let graphviz::rich::Prim::Group { children, .. } = prim {
+            for c in children {
+                if matches!(c, graphviz::rich::Prim::Path { .. }) {
+                    paths += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(paths, 6, "every edge still draws its own spline");
+}

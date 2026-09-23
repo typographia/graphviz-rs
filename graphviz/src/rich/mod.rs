@@ -1363,11 +1363,18 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
     // node pair share a leader — the first edge of the class in `agfstout`
     // order — and the leader draws all of them
     let n_edges = edges.len();
+    // C's `splineEdges` class walk runs in `agfstout` order — nodes in
+    // creation order, each one's out-edges by (head AGSEQ, edge AGSEQ) — which
+    // fixes which edge becomes the class leader and the order the members
+    // chain up in (`ED_to_virt(leader) = e` pushes each new member on the
+    // head, so the chain is leader, last-joined … first-joined)
+    let mut dict_order: Vec<usize> = (0..n_edges).collect();
+    dict_order.sort_by_key(|&ei| (edges[ei].tail, edges[ei].head, ei));
     let mut class_of = vec![usize::MAX; n_edges];
     let mut class_leader: Vec<usize> = Vec::new();
     let mut class_size: Vec<usize> = Vec::new();
     let canon = |a: NodeId, b: NodeId| if a <= b { (a, b) } else { (b, a) };
-    for i in 0..n_edges {
+    for &i in &dict_order {
         let key = canon(edges[i].tail, edges[i].head);
         let mut found = None;
         for (ci, &leader) in class_leader.iter().enumerate() {
@@ -1394,16 +1401,21 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
         if class_leader[class_of[i]] != i {
             continue; // C: `ED_count(e) == 0` — only the representative draws
         }
-        let cnt = class_size[i];
+        // C: `ED_count(leader)` — the class's member count (indexed by class,
+        // not by edge: with parallel edges there are fewer classes)
+        let cnt = class_size[class_of[i]];
         let tail = edges[i].tail;
         let head = edges[i].head;
         let tail_coord = nodes[tail].coord;
         let head_coord = nodes[head].coord;
         let tail_shape = end_shape(&nodes[tail]);
-        // C's chain is the leader followed by the most recently coalesced
-        // member first (`ED_to_virt(leader) = e` pushes on the head)
-        let mut followers: Vec<usize> = (i + 1..n_edges)
-            .filter(|&j| class_of[j] == class_of[i])
+        // C's chain is the leader followed by the most recently *joined*
+        // member first (`ED_to_virt(leader) = e` pushes each new member on
+        // the head), joined in the `agfstout` walk order above
+        let mut followers: Vec<usize> = dict_order
+            .iter()
+            .copied()
+            .filter(|&j| j != i && class_of[j] == class_of[i])
             .collect();
         followers.reverse();
         let members: Vec<usize> = std::iter::once(i).chain(followers).collect();
