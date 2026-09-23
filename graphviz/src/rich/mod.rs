@@ -1287,9 +1287,23 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         n.coord = (pos[i].0 * 72.0, pos[i].1 * 72.0);
     }
 
+    // P24: a `pos` of `inf`/`nan` parses fine (C's `%lf` reads them), and the
+    // resulting extent drives C's page arithmetic into undefined behavior —
+    // probed: `-Tsvg` prints `(int)`-cast garbage (`-2147483648pt`), `-Tplain`
+    // prints `inf`, and this port's own geometry passes would not terminate.
+    // Refuse instead of emitting garbage.
+    let extent_finite =
+        bb.0 .0.is_finite() && bb.0 .1.is_finite() && bb.1 .0.is_finite() && bb.1 .1.is_finite();
+    if boundary.is_none() && layout_ok && !extent_finite {
+        boundary = Some(
+            "the drawing extent is not finite (inf/nan in a pos attribute): C's page arithmetic is undefined there (M0 nop SVG boundary)"
+                .to_string(),
+        );
+    }
+
     // spline_edges0(g, false): every non-self edge is a straight line, self
     // loops go through selfRight; equivalence classes coalesce parallels
-    if layout_ok {
+    if layout_ok && extent_finite {
         // splineEdges' resolvePorts: dyna ports (`_`) pick the side of their
         // box closest to the other endpoint
         for e in edges.iter_mut() {
@@ -1500,18 +1514,48 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
     let mut class_of = vec![usize::MAX; n_edges];
     let mut class_leader: Vec<usize> = Vec::new();
     let mut class_size: Vec<usize> = Vec::new();
-    let canon = |a: NodeId, b: NodeId| if a <= b { (a, b) } else { (b, a) };
+    // C: `equivEdge` (neatosplines.c:170-202) keys a class on the
+    // canonicalized (n1, p1, n2, p2) — the node pair *and* the resolved port
+    // points, compared exactly by `cmpitems` (neatosplines.c:121-152).  The
+    // ports follow their node in the canonical order, and a self arc orders
+    // its port pair lexicographically by (x, y).  So parallel edges over the
+    // same pair with different `tailport`/`headport` are different classes.
+    let class_key = |e: &EdgeRt| -> (NodeId, NodeId, Pt, Pt) {
+        if e.tail < e.head {
+            (e.tail, e.head, e.tail_port.p, e.head_port.p)
+        } else if e.tail > e.head {
+            (e.head, e.tail, e.head_port.p, e.tail_port.p)
+        } else {
+            let (tp, hp) = (e.tail_port.p, e.head_port.p);
+            let (p1, p2) = if tp.0 < hp.0 {
+                (tp, hp)
+            } else if tp.0 > hp.0 {
+                (hp, tp)
+            } else if tp.1 < hp.1 {
+                (tp, hp)
+            } else if tp.1 > hp.1 {
+                (hp, tp)
+            } else {
+                (tp, tp)
+            };
+            (e.tail, e.tail, p1, p2)
+        }
+    };
+    let same_key = |a: &EdgeRt, b: &EdgeRt| -> bool {
+        let (n1a, n2a, p1a, p2a) = class_key(a);
+        let (n1b, n2b, p1b, p2b) = class_key(b);
+        let pts = |x: Pt, y: Pt| x.0.total_cmp(&y.0) == std::cmp::Ordering::Equal && x.1.total_cmp(&y.1) == std::cmp::Ordering::Equal;
+        n1a == n1b && n2a == n2b && pts(p1a, p1b) && pts(p2a, p2b)
+    };
     for &i in &dict_order {
         if !edges[i].spl.is_empty() {
             // C: `Nop > 1 && ED_spl(e)` — the edge keeps its own spline and
             // joins no class (`ED_count(e)++` makes it its own)
             continue;
         }
-        let key = canon(edges[i].tail, edges[i].head);
         let mut found = None;
         for (ci, &leader) in class_leader.iter().enumerate() {
-            let l = &edges[leader];
-            if canon(l.tail, l.head) == key {
+            if same_key(&edges[leader], &edges[i]) {
                 found = Some(ci);
                 break;
             }
@@ -1664,10 +1708,15 @@ fn port_of(n: &NodeRt, portname: &str) -> shape::Port {
         Shape::Record { root, .. } => {
             shape::record_port(root, portname, None)
         }
-        Shape::Poly { .. } => {
+        Shape::Poly { name, info, .. } => {
             let half = (n.lw, n.ht / 2.0);
             let node_box = ((-half.0, -half.1), (half.0, half.1));
-            shape::poly_port(node_box, portname)
+            // C: `IS_BOX(n)` — only `box`/`rectangle` (the same polygon) take
+            // the exact box corner; every other polygon aims with the shape's
+            // own inside test (shapes.c:2901-2917)
+            let is_box = *name == "box";
+            let inside = |p: Pt| shape::poly_inside(info, &n.dims, None, p);
+            shape::poly_port(node_box, portname, if is_box { None } else { Some(&inside) })
         }
     }
 }

@@ -537,154 +537,24 @@ fn make_simple_label(lbl: &mut Label) {
     lbl.space = lbl.dimen;
 }
 
-/// `htmlEntityUTF8` (utils.c:1183-1251) over the projected model. Numeric
-/// references follow C's digit caps, named references resolve through the
-/// shared entities table, and a reference that ends without a value leaves a
-/// bare `&`. Invalid UTF-8 bytes are treated as Latin-1, byte for byte.
+/// `htmlEntityUTF8` (utils.c:1183-1251), shared with the SVG path's
+/// transcription in [`crate::rich::text`] — one implementation of the
+/// grammar, the entity table and the UTF-8 fold, so the two renderers cannot
+/// drift (the model holds one char per byte, and the shared version returns
+/// the bytes).
+///
+/// Known C nondeterminism (I-4): when the *first* `&`-reference in a label
+/// decodes to a non-ASCII value, C's own `-Tplain` label bytes are garbage
+/// read back from a freed buffer — 8 runs of
+/// `label="x&copy;y&times;z"` produce 8 distinct outputs while the *width*
+/// stays stable — so those bytes cannot be matched by any implementation.
+/// This port emits the decoded UTF-8, deterministically; only the width and
+/// everything after the label are comparable there.
 fn html_entity_utf8(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0usize;
-    while i < chars.len() {
-        let c = chars[i];
-        let v = c as u32;
-        if v >= 0xF8 {
-            // > 4-byte codes are treated as Latin-1 (utils.c:1207-1215)
-            push_latin1(&mut out, v);
-            i += 1;
-            continue;
-        }
-        if v < 0x80 {
-            if c == '&'
-                && let Some((value, used)) = html_entity(&chars[i + 1..])
-            {
-                // `if (v)` (utils.c:1244): a valueless reference is consumed
-                // and substituted with nothing, so the `&` stands alone
-                if value == 0 {
-                    out.push('&');
-                } else {
-                    push_code_point(&mut out, value);
-                }
-                i += 1 + used;
-                continue;
-            }
-            out.push(c);
-            i += 1;
-            continue;
-        }
-        // a multi-byte sequence: 1-3 continuation chars must follow
-        let uc = if v < 0xE0 {
-            1
-        } else if v < 0xF0 {
-            2
-        } else {
-            3
-        };
-        let mut j = i + 1;
-        let mut ok = true;
-        for _ in 0..uc {
-            match chars.get(j) {
-                Some(&b) if (b as u32 & 0xC0) == 0x80 => j += 1,
-                _ => {
-                    ok = false;
-                    break;
-                }
-            }
-        }
-        if ok {
-            out.extend(&chars[i..j]);
-            i = j;
-        } else {
-            push_latin1(&mut out, v);
-            i += 1;
-        }
-    }
-    out
-}
-
-/// `cvtAndAppend`'s byte step: one Latin-1 byte becomes its two-char UTF-8
-/// encoding in the model.
-fn push_latin1(out: &mut String, v: u32) {
-    out.push(char::from_u32(0xC0 | (v >> 6)).unwrap_or('\u{fffd}'));
-    out.push(char::from_u32(0x80 | (v & 0x3F)).unwrap_or('\u{fffd}'));
-}
-
-/// A resolved numeric code point written back as UTF-8 (utils.c:1221-1240).
-fn push_code_point(out: &mut String, v: u32) {
-    if v < 0x80 {
-        out.push(char::from_u32(v).unwrap_or('\u{fffd}'));
-    } else if v < 0x7FF {
-        out.push(char::from_u32(0xC0 | (v >> 6)).unwrap_or('\u{fffd}'));
-        out.push(char::from_u32(0x80 | (v & 0x3F)).unwrap_or('\u{fffd}'));
-    } else {
-        out.push(char::from_u32(0xE0 | (v >> 12)).unwrap_or('\u{fffd}'));
-        out.push(char::from_u32(0x80 | ((v >> 6) & 0x3F)).unwrap_or('\u{fffd}'));
-        out.push(char::from_u32(0x80 | (v & 0x3F)).unwrap_or('\u{fffd}'));
-    }
-}
-
-/// `htmlEntity` (utils.c:1088-1147): a numeric character reference at the
-/// front of `s`, returning its value and the consumed length. Named entities
-/// are not ported (see the module docs).
-fn html_entity(s: &[char]) -> Option<(u32, usize)> {
-    if s.first() == Some(&'#') {
-        let hex = matches!(s.get(1), Some('x') | Some('X'));
-        let mut n: u32 = 0;
-        let mut i = if hex { 2 } else { 1 };
-        let mut terminated = false;
-        while i < 8 {
-            let b = match s.get(i) {
-                Some(&b) => b,
-                None => break,
-            };
-            if b == ';' {
-                terminated = true;
-                break;
-            }
-            let digit = if hex {
-                match b {
-                    '0'..='9' => b as u32 - '0' as u32,
-                    'a'..='f' => b as u32 - 'a' as u32 + 10,
-                    'A'..='F' => b as u32 - 'A' as u32 + 10,
-                    _ => break,
-                }
-            } else {
-                match b {
-                    '0'..='9' => b as u32 - '0' as u32,
-                    _ => break,
-                }
-            };
-            n = n.wrapping_mul(if hex { 16 } else { 10 }).wrapping_add(digit);
-            i += 1;
-        }
-        // C consumes the reference whenever the scan stopped on the `;`,
-        // even when it carries no value (`&#;`, `&#x;`, `&#0;` all read 0)
-        return if terminated {
-            Some((n, i + 1))
-        } else {
-            None
-        };
-    }
-    // named form: up to ENTITY_NAME_LENGTH_MAX (8) bytes are scanned for the
-    // `;`, so a name of at most 7 bytes can match the entities table
-    let mut i = 0usize;
-    while i < 8 {
-        let b = match s.get(i) {
-            Some(&b) => b,
-            None => break,
-        };
-        if b == ';' {
-            if i > 0 {
-                let bytes: Vec<u8> = s[..i].iter().map(|c| *c as u8).collect();
-                if let Some(v) = crate::rich::text::entity_value(&bytes) {
-                    return Some((v, i + 1));
-                }
-            }
-            return None;
-        }
-        i += 1;
-    }
-    None
+    crate::rich::text::html_entity_utf8(text)
+        .iter()
+        .map(|&b| b as char)
+        .collect()
 }
 
 /// The object a label is made for — the pieces `strdup_and_subst_obj0`
@@ -1319,12 +1189,13 @@ impl<'a> HtmlParser<'a> {
                 break;
             }
             if c == '&'
-                && let Some((v, used)) = html_entity(&self.chars[*pos + 1..])
+                && let Some((v, used)) =
+                    crate::rich::text::html_entity_chars(&self.chars[*pos + 1..])
             {
                 if v == 0 {
                     out.push('&');
                 } else {
-                    push_code_point(out, v);
+                    crate::rich::text::push_code_point_utf8(out, v);
                 }
                 *pos += 1 + used;
                 continue;
@@ -4959,6 +4830,19 @@ fn build(g: &Graph) -> io::Result<Model> {
     let bb = compute_bb(&model.nodes, &clusters);
     model.bb_ll = bb.0;
     model.bb_ur = bb.1;
+    // P24: a `pos` of `inf`/`nan` parses fine, and C's own output there is
+    // degenerate (`-Tplain` prints `inf`/`-nan`, `-Tsvg` `(int)`-cast garbage);
+    // this port's geometry passes would not even terminate.  Refuse before
+    // any of that runs.
+    if !(model.bb_ll.x.is_finite()
+        && model.bb_ll.y.is_finite()
+        && model.bb_ur.x.is_finite()
+        && model.bb_ur.y.is_finite())
+    {
+        return Err(io::Error::other(
+            "the drawing extent is not finite (inf/nan in a pos attribute): C's page arithmetic is undefined there",
+        ));
+    }
     // `neato_translate` (neatosplines.c:992-1020): bbox LL to the origin
     let translate = !mapbool(late_nnstring(
         g.attr(&[], AttrCat::Graph, "notranslate"),

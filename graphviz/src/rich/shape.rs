@@ -1163,16 +1163,35 @@ pub fn compass_port(
     node_box: ((f64, f64), (f64, f64)),
     compass: &str,
     sides: u8,
+    ictxt: Option<&dyn Fn(Pt) -> bool>,
 ) -> (Port, bool) {
     let (b, mut p, mut defined) = match bp {
         Some(b) => (b, ((b.0 .0 + b.1 .0) / 2.0, (b.0 .1 + b.1 .1) / 2.0), true),
         None => (node_box, (0.0, 0.0), false),
     };
     let ctr = p;
+    // C: `maxv = fmax(b.UR.x, b.UR.y) * 4` — the ray target for the
+    // inside-function form of the compass point (shapes.c:2721-2722)
+    let maxv = b.1 .0.max(b.1 .1) * 4.0;
     let mut side = 0u8;
     let mut clip = true;
     let mut unrecognized = false;
     let mut dyna = false;
+
+    // C: `compassPoint` (shapes.c:2650-2672) — the straight ray from the
+    // center toward `ray`, bisected against the shape's inside test.
+    // `ictxt == None` (IS_BOX shapes, shapes.c:2901-2908) keeps the exact box
+    // coordinate `fallback`.
+    let compass_point = |ictxt: Option<&dyn Fn(Pt) -> bool>, ray: Pt, fallback: Pt| -> Pt {
+        match ictxt {
+            Some(inside) => {
+                let mut curve = [(0.0, 0.0), (0.0, 0.0), ray, ray];
+                crate::rich::spline::bezier_clip(inside, &mut curve, true);
+                curve[0]
+            }
+            None => fallback,
+        }
+    };
 
     let cs = compass.as_bytes();
     if !cs.is_empty() {
@@ -1183,7 +1202,7 @@ pub fn compass_port(
                 if k < cs.len() {
                     unrecognized = true;
                 } else {
-                    p.0 = b.1 .0;
+                    p = compass_point(ictxt, (maxv, ctr.1), (b.1 .0, p.1));
                     defined = true;
                     clip = false;
                     side = sides & SIDE_RIGHT;
@@ -1195,17 +1214,17 @@ pub fn compass_port(
                 clip = false;
                 match cs.get(k) {
                     None => {
-                        p.0 = ctr.0;
+                        p = compass_point(ictxt, (ctr.0, -maxv), (ctr.0, p.1));
                         defined = true;
                         side = sides & SIDE_BOTTOM;
                     }
                     Some(b'e') => {
-                        p.0 = b.1 .0;
+                        p = compass_point(ictxt, (maxv, -maxv), (b.1 .0, p.1));
                         defined = true;
                         side = sides & (SIDE_BOTTOM | SIDE_RIGHT);
                     }
                     Some(b'w') => {
-                        p.0 = b.0 .0;
+                        p = compass_point(ictxt, (-maxv, -maxv), (b.0 .0, p.1));
                         defined = true;
                         side = sides & (SIDE_BOTTOM | SIDE_LEFT);
                     }
@@ -1221,7 +1240,7 @@ pub fn compass_port(
                 if k < cs.len() {
                     unrecognized = true;
                 } else {
-                    p.0 = b.0 .0;
+                    p = compass_point(ictxt, (-maxv, ctr.1), (b.0 .0, p.1));
                     defined = true;
                     clip = false;
                     side = sides & SIDE_LEFT;
@@ -1233,17 +1252,17 @@ pub fn compass_port(
                 clip = false;
                 match cs.get(k) {
                     None => {
-                        p.0 = ctr.0;
+                        p = compass_point(ictxt, (ctr.0, maxv), (ctr.0, p.1));
                         defined = true;
                         side = sides & SIDE_TOP;
                     }
                     Some(b'e') => {
-                        p.0 = b.1 .0;
+                        p = compass_point(ictxt, (maxv, maxv), (b.1 .0, p.1));
                         defined = true;
                         side = sides & (SIDE_TOP | SIDE_RIGHT);
                     }
                     Some(b'w') => {
-                        p.0 = b.0 .0;
+                        p = compass_point(ictxt, (-maxv, maxv), (b.0 .0, p.1));
                         defined = true;
                         side = sides & (SIDE_TOP | SIDE_LEFT);
                     }
@@ -1287,23 +1306,42 @@ pub fn record_port(root: &Field, portname: &str, compass: Option<&str>) -> Port 
     let sides = SIDE_ALL;
     match map_rec_port(root, portname) {
         Some(subf) => {
-            let (port, _bad) = compass_port(Some(subf.b), ((0.0, 0.0), (0.0, 0.0)), compass, subf.sides);
+            let (port, _bad) = compass_port(
+                Some(subf.b),
+                ((0.0, 0.0), (0.0, 0.0)),
+                compass,
+                subf.sides,
+                None,
+            );
             port
         }
         None => {
-            let (port, _bad) = compass_port(Some(root.b), ((0.0, 0.0), (0.0, 0.0)), compass, sides);
+            let (port, _bad) = compass_port(
+                Some(root.b),
+                ((0.0, 0.0), (0.0, 0.0)),
+                compass,
+                sides,
+                None,
+            );
             port
         }
     }
 }
 
 /// C: `poly_port` for the polygonal shapes (no HTML label ports here).
-pub fn poly_port(node_box: ((f64, f64), (f64, f64)), portname: &str) -> Port {
+/// `ictxt` is the shape's inside test — `IS_BOX` shapes pass `None` and get
+/// the exact box corner, everything else aims with the ray clip
+/// (shapes.c:2901-2917).
+pub fn poly_port(
+    node_box: ((f64, f64), (f64, f64)),
+    portname: &str,
+    ictxt: Option<&dyn Fn(Pt) -> bool>,
+) -> Port {
     if portname.is_empty() {
         return Port::center();
     }
     let sides = SIDE_ALL;
-    let (port, _bad) = compass_port(None, node_box, portname, sides);
+    let (port, _bad) = compass_port(None, node_box, portname, sides, ictxt);
     port
 }
 
@@ -1357,7 +1395,9 @@ pub fn resolve_port(
     match compass {
         None => port.clone(),
         Some(c) => {
-            let (p, _bad) = compass_port(port.bp, node_box, c, port.side);
+            // C: `resolvePort` calls compassPort with ictxt = NULL
+            // (shapes.c:4329)
+            let (p, _bad) = compass_port(port.bp, node_box, c, port.side, None);
             p
         }
     }

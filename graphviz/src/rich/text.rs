@@ -579,7 +579,28 @@ pub const ENTITIES: &[(&str, u32)] = &[
 /// The `Option` only says whether the reference *ended* (C consumed it,
 /// advancing past the `;`); a `0` value means C substituted nothing —
 /// `html_entity_utf8` writes the bare `&` either way and skips `used` bytes.
-fn html_entity(s: &[u8]) -> Option<(u32, usize)> {
+/// The model holds one char per byte, so a char slice is a byte slice here.
+pub(crate) fn html_entity_chars(s: &[char]) -> Option<(u32, usize)> {
+    html_entity(&s.iter().map(|c| *c as u8).collect::<Vec<u8>>())
+}
+
+/// A resolved code point written back as UTF-8 bytes-as-chars
+/// (utils.c:1221-1240 — note the strict `v < 0x7F` single-byte bound, so
+/// `&#127;` takes the two-byte form).
+pub(crate) fn push_code_point_utf8(out: &mut String, v: u32) {
+    if v < 0x7F {
+        out.push(v as u8 as char);
+    } else if v < 0x07FF {
+        out.push((0xC0 | (v >> 6)) as u8 as char);
+        out.push((0x80 | (v & 0x3F)) as u8 as char);
+    } else {
+        out.push((0xE0 | (v >> 12)) as u8 as char);
+        out.push((0x80 | ((v >> 6) & 0x3F)) as u8 as char);
+        out.push((0x80 | (v & 0x3F)) as u8 as char);
+    }
+}
+
+pub(crate) fn html_entity(s: &[u8]) -> Option<(u32, usize)> {
     if s.first() == Some(&b'#') {
         let hex = s.get(1) == Some(&b'x') || s.get(1) == Some(&b'X');
         let mut n: i32 = 0;

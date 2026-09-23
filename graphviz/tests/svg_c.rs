@@ -654,8 +654,15 @@ fn rounded_style_fails_loudly() {
 }
 
 /// P13: a character above U+00FF in the model is a bug — the projection is
-/// Latin-1, one byte per char (`cgraph::write`'s `put`).
+/// Latin-1, one byte per char (`cgraph::write`'s `put`).  The guard is a
+/// `debug_assert!`, so the assertion only exists in debug builds; release
+/// builds skip the test instead of silently passing a `should_panic` that
+/// cannot fire.
 #[test]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "the Latin-1 guard is a debug_assert, compiled out in release"
+)]
 #[should_panic(expected = "non-Latin-1 projection")]
 fn model_strings_project_to_latin1_bytes() {
     let _ = graphviz::rich::text::project_latin1("\u{2022}");
@@ -1268,4 +1275,34 @@ fn labeled_self_loop_grows_the_page() {
     )
     .to_string();
     assert!(doc.contains("width=\"105pt\""), "{doc:?}");
+}
+
+/// I-3: `equivEdge` keys a class on the canonicalized (n1, p1, n2, p2)
+/// (neatosplines.c:170-202, `cmpitems` at :121-152) — the resolved port
+/// points, not just the node pair — so parallel edges with different
+/// `tailport`/`headport` are independent clipped lines, and a compass point
+/// resolves through `compassPoint`'s ray clip against the shape's inside
+/// test (shapes.c:2650-2672; `IS_BOX` shapes take the exact box corner,
+/// shapes.c:2901-2917).  Probed against the oracle in all four variants.
+#[test]
+fn parallel_edges_with_ports_are_separate_classes() {
+    let Some(dot) = oracle() else { return };
+    for source in [
+        "digraph { a [pos=\"0,0\"]; b [pos=\"200,0\"]; a -> b [tailport=n]; a -> b }",
+        "digraph { a [pos=\"0,0\", shape=box]; b [pos=\"200,0\"]; a -> b [tailport=n]; a -> b }",
+        "digraph { a [pos=\"0,0\"]; b [pos=\"200,0\"]; a -> b [tailport=ne, headport=w]; a -> b [tailport=s] }",
+        "digraph { a [pos=\"0,0\"]; b [pos=\"200,0\"]; a -> b [tailport=w]; b -> a [headport=w]; a -> a [tailport=n, headport=s] }",
+        "digraph { a [pos=\"0,0\", shape=diamond]; b [pos=\"200,0\"]; a -> b [tailport=n]; a -> b }",
+    ] {
+        for spelling in ["-Knop1", "-Knop2"] {
+            let ours = run_dot(&[spelling, "-Tsvg"], source.as_bytes());
+            assert_eq!(code(&ours), 0, "{spelling} {source}");
+            let theirs = run_ref(&dot, &[spelling, "-Tsvg"], source.as_bytes());
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "{spelling} {source}"
+            );
+        }
+    }
 }

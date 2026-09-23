@@ -449,7 +449,7 @@ fn inside_test(shape: &EndShape<'_>, bp: Option<&(Pt, Pt)>, p: Pt) -> bool {
 }
 
 /// C: `bezier_clip(inside, sp, left_inside)` — binary search for the boundary.
-fn bezier_clip(
+pub(crate) fn bezier_clip(
     inside: &dyn Fn(Pt) -> bool,
     sp: &mut [Pt; 4],
     left_inside: bool,
