@@ -748,12 +748,13 @@ fn stub_formats_fail_loudly() {
         String::from_utf8_lossy(&mine.stderr),
         "Error: output format \"svg\" is not implemented in this build (M0 renders canon, dot and gv)\n"
     );
-    // the same for a `plain` run, and for the rest of the device list (`-Tps`
-    // names its own spelling)
-    let mine = run_dot(&["-Knop1", "-Tplain"], b"digraph{a [pos=\"1,2\"]}");
+    // the rest of the device list names its own spelling (`-Tps`); `plain`
+    // itself renders byte-exactly since Task 15, so its still-stubbed sibling
+    // `plain-ext` stands in for it here
+    let mine = run_dot(&["-Knop1", "-Tplain-ext"], b"digraph{a [pos=\"1,2\"]}");
     assert_eq!(
         String::from_utf8_lossy(&mine.stderr),
-        "Error: output format \"plain\" is not implemented in this build (M0 renders canon, dot and gv)\n"
+        "Error: output format \"plain-ext\" is not implemented in this build (M0 renders canon, dot and gv)\n"
     );
     let mine = run_dot(&["-Knop1", "-Tps"], b"digraph{a [pos=\"1,2\"]}");
     assert_eq!(
