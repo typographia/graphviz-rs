@@ -1092,3 +1092,41 @@ mod tests {
     }
 
 }
+
+#[cfg(test)]
+mod user_spline_tests {
+    use super::*;
+
+    /// M-1: `%lf` reads `inf`/`nan` through `strtod`, so a spline with
+    /// infinite control points *parses* (C's own rendering of it is its own
+    /// UB regime — the port refuses the run on the non-finite extent instead
+    /// of emitting it).  The grammar itself accepts it here.
+    #[test]
+    fn user_spline_parses_infinite_points() {
+        let spl = parse_user_spline("inf,-inf 2,2 3,3 4,4", 0, 1).expect("parses");
+        assert_eq!(spl.len(), 1);
+        assert_eq!(spl[0].list[0], (f64::INFINITY, f64::NEG_INFINITY));
+        // an arrow flag only rides on an explicit ` e,` anchor
+        assert_eq!(spl[0].eflag, 0);
+        assert!(parse_user_spline("nan,0 1,1 2,2 3,3", 0, 1)
+            .expect("nan parses")
+            [0]
+            .list[0]
+            .0
+            .is_nan());
+    }
+
+    /// C: `strtod`'s prefix — inf/nan and hex floats are part of `%lf`.
+    #[test]
+    fn c_strtod_prefixes() {
+        assert_eq!(crate::gvc::c_strtod("inf"), Some((f64::INFINITY, 3)));
+        // 2 whitespace + sign + 3 letters
+        assert_eq!(crate::gvc::c_strtod("  -INFx"), Some((f64::NEG_INFINITY, 6)));
+        // NaN != NaN, so compare the consumed length and the value separately
+        let (v, used) = crate::gvc::c_strtod("nan(3)").expect("nan parses");
+        assert_eq!(used, 6);
+        assert!(v.is_nan());
+        // "0x" + "10" + "p1" — the exponent counts toward the consumed length
+        assert_eq!(crate::gvc::c_strtod("0x10p1"), Some((32.0, 6)));
+    }
+}

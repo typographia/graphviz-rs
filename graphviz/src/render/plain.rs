@@ -4769,7 +4769,12 @@ fn build(g: &Graph) -> io::Result<Model> {
     // P23/neatoinit.c:365-418: `nop_init_edges` + `user_spline` give an edge
     // whose `pos` attribute is non-empty its spline verbatim for Nop = 2 (and
     // `neato_translate` then shifts it), while this port routes straight
-    // lines — such a run must not render here
+    // lines — such a run must not render here.
+    //
+    // Sanctioned over-refusal (P23, until M1): the trigger is any non-empty
+    // `pos`, including values `user_spline` would reject (`pos="junk"`),
+    // where C warns and routes — the SVG path ports that fallback, this one
+    // refuses instead of guessing at the numbers.
     if g.layout.nop_level == 2
         && g.attr_def(&[], AttrCat::Edge, "pos").is_some()
         && g.subgraph(&[])
@@ -4808,6 +4813,17 @@ fn build(g: &Graph) -> io::Result<Model> {
     {
         return Err(io::Error::other(
             "ratio scaling is not ported in this build",
+        ));
+    }
+    // P24/`simpleScale` (adjust.c:870-894): `scale` rescales the node
+    // positions inside `adjustNodes`, reached only under nop1 (and only with
+    // two or more nodes); the `graph` line's numbers would change
+    if g.layout.nop_level == 1
+        && g.iter_nodes().count() >= 2
+        && super::super::rich::simple_scale_applies(g)
+    {
+        return Err(io::Error::other(
+            "the scale attribute's position scaling is not ported in this build",
         ));
     }
     if rankdir != 0 {

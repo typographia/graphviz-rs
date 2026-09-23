@@ -1343,6 +1343,33 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         );
     }
 
+    // P24: `viewport` (init_job_viewport, emit.c:3394-3416) overrides the
+    // page transform and focus; M0 renders the default view.  Any declared
+    // viewport that converts a leading number changes C's page (probed:
+    // `viewport="100,100"` → a 100×100 page with a shifted focus).
+    if boundary.is_none()
+        && graph
+            .attr(&[], AttrCat::Graph, "viewport")
+            .is_some_and(|v| !v.is_empty())
+        && crate::gvc::c_strtod(graph.attr(&[], AttrCat::Graph, "viewport").expect("declared"))
+            .is_some()
+    {
+        boundary = Some(
+            "the viewport attribute's page transform is not implemented in this build (M0 nop SVG boundary)"
+                .to_string(),
+        );
+    }
+
+    // P24: `scale` (simpleScale, adjust.c:870-894) rescales every node
+    // position inside `adjustNodes`, which only nop1 reaches (init_nop's
+    // `adjust && Nop == 1`), with at least two nodes.
+    if boundary.is_none() && graph.layout.nop_level == 1 && simple_scale_applies(graph) {
+        boundary = Some(
+            "the scale attribute's position scaling is not implemented in this build (M0 nop SVG boundary)"
+                .to_string(),
+        );
+    }
+
     // P24: `init_job_viewport`'s size fitting (emit.c:3376-3386) scales every
     // rendered coordinate and the page box by `job->zoom`; M0 emits the
     // unscaled drawing.  `sz` is the *job* bb (the final bb, post-xlabels,
@@ -1420,6 +1447,37 @@ fn nodesep(graph: &Graph) -> f64 {
         _ => DEFAULT_NODESEP,
     };
     inches * 72.0
+}
+
+/// C: `simpleScale` (adjust.c:870-894) — does the `scale` attribute rescale
+/// the node positions?  Reads through `agget` (so a declared-but-unset
+/// attribute counts as absent) with `sscanf("%lf,%lf")`, rejects near-zero
+/// components and the identity, exactly like C.
+pub fn simple_scale_applies(graph: &Graph) -> bool {
+    let Some(p) = graph.attr(&[], AttrCat::Graph, "scale") else {
+        return false;
+    };
+    let iszero = |v: f64| v.abs() < 0.000000001;
+    let Some((x, n1)) = crate::gvc::c_strtod(p) else {
+        return false;
+    };
+    let mut count = 1;
+    let mut y = x;
+    if p.as_bytes().get(n1) == Some(&b',')
+        && let Some((y2, _)) = crate::gvc::c_strtod(&p[n1 + 1..])
+    {
+        count = 2;
+        y = y2;
+    }
+    if iszero(x) {
+        return false;
+    }
+    if count == 1 {
+        y = x;
+    } else if iszero(y) {
+        return false;
+    }
+    !(y == 1.0 && x == 1.0)
 }
 
 /// C: `late_bool(obj, attr, default)` (utils.c:98-103) over a graph attribute:
@@ -2239,11 +2297,12 @@ fn edge_in_box(e: &EdgeRt, b: (Pt, Pt)) -> bool {
     false
 }
 
-/// C: `init_splines_bb`/`bezier_bb` (emit.c:4076-4124) — the spline's bounding
-/// box: per three-point segment the *midpoint* of the two control points and
-/// the segment's end point (not the raw control points), plus the arrow boxes
-/// (`arrow_bb(sp|ep, end, 1)`).  The port carries one Bézier per edge where C
-/// carries a `spl->list`, so `init_splines_bb`'s loop reduces to one pass.
+/// C: `bezier_bb` (emit.c:4076-4110) for one Bézier — per three-point segment
+/// the *midpoint* of the two control points and the segment's end point (not
+/// the raw control points), plus `arrow_bb(sp|ep, end, 1)` per C's
+/// `init_splines_bb` (emit.c:4101-4124).  The caller (`edge_in_box`) applies
+/// this to every Bézier of the edge's `spl` list, which is the loop
+/// `init_splines_bb` performs over `spl->list[i]`.
 fn spline_bb(spl: &spline::Bezier) -> (Pt, Pt) {
     let Some(&first) = spl.list.first() else {
         return ((0.0, 0.0), (0.0, 0.0));

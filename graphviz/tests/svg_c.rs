@@ -1306,3 +1306,51 @@ fn parallel_edges_with_ports_are_separate_classes() {
         }
     }
 }
+
+/// M-5: `scale` (simpleScale, adjust.c:870-894) rescales the node positions
+/// inside `adjustNodes`, which only nop1 reaches — so a scaling `scale` is
+/// the boundary under nop1 while nop2 renders byte-exactly (probed: page
+/// 122pt vs 182pt); `viewport` (emit.c:3394-3416) overrides the page
+/// transform for both engines (probed: a 100×100 page with a shifted focus).
+#[test]
+fn scale_and_viewport_fitting_is_a_boundary() {
+    let body = "a [pos=\"0,0\"]; b [pos=\"120,0\"]; a -> b";
+    // scale under nop1 refuses, under nop2 renders like the oracle
+    let scaled = format!("digraph{{scale=\"0.5\"; {body}}}");
+    let ours = run_dot(&["-Knop1", "-Tsvg"], scaled.as_bytes());
+    assert_eq!(code(&ours), 1, "scale under nop1");
+    assert!(
+        String::from_utf8_lossy(&ours.stderr).contains("scale attribute's position scaling")
+    );
+    assert!(ours.stdout.is_empty());
+    let ours = run_dot(&["-Knop2", "-Tsvg"], scaled.as_bytes());
+    assert_eq!(code(&ours), 0, "scale under nop2 is inert");
+    if let Some(dot) = oracle() {
+        let theirs = run_ref(&dot, &["-Knop2", "-Tsvg"], scaled.as_bytes());
+        assert_eq!(String::from_utf8_lossy(&ours.stdout), String::from_utf8_lossy(&theirs.stdout));
+    }
+    // viewport refuses for both engines
+    for spelling in ["-Knop1", "-Knop2"] {
+        let source = format!("digraph{{viewport=\"100,100\"; {body}}}");
+        let ours = run_dot(&[spelling, "-Tsvg"], source.as_bytes());
+        assert_eq!(code(&ours), 1, "viewport {spelling}");
+        assert!(
+            String::from_utf8_lossy(&ours.stderr).contains("viewport attribute's page transform")
+        );
+        assert!(ours.stdout.is_empty());
+    }
+    // identity and junk scales render like the reference
+    for value in ["\"1,1\"", "\"0\"", "\"junk\"", "\"\""] {
+        let source = format!("digraph{{scale={value}; {body}}}");
+        let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "scale={value}");
+        if let Some(dot) = oracle() {
+            let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "scale={value}"
+            );
+        }
+    }
+}
