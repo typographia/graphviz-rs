@@ -30,15 +30,26 @@
 /// and keeps the decimal bignum loops bounded.
 const MAX_PREC: usize = 1074;
 
+/// The C `printf` spelling of the non-finite values, shared by all three
+/// conversion styles: `inf`/`-inf`/`nan`/`-nan` (glibc prints `nan`'s sign
+/// bit, and none of them grows a decimal point or exponent). `None` when `v`
+/// is finite.
+fn nonfinite(v: f64) -> Option<String> {
+    if v.is_nan() {
+        return Some(if v.is_sign_negative() { "-nan" } else { "nan" }.to_owned());
+    }
+    if v.is_infinite() {
+        return Some(if v.is_sign_negative() { "-inf" } else { "inf" }.to_owned());
+    }
+    None
+}
+
 /// Format `v` the way glibc `printf("%.*f", prec, v)` does: round-half-even
 /// applied to the exact binary value, `inf`/`-inf`/`nan`/`-nan` C forms, and
 /// the sign kept even for results that round to zero.
 pub fn fmt_f(v: f64, prec: usize) -> String {
-    if v.is_nan() {
-        return if v.is_sign_negative() { "-nan" } else { "nan" }.to_owned();
-    }
-    if v.is_infinite() {
-        return if v.is_sign_negative() { "-inf" } else { "inf" }.to_owned();
+    if let Some(text) = nonfinite(v) {
+        return text;
     }
     fmt_finite(v, prec.min(MAX_PREC))
 }
@@ -80,11 +91,8 @@ pub fn fmt_d(v: i64) -> String {
 /// passes a power of ten bumps the exponent (`printf("%.1e", 9.99)` ==
 /// `1.0e+01`).
 pub fn fmt_e(v: f64, prec: usize) -> String {
-    if v.is_nan() {
-        return if v.is_sign_negative() { "-nan" } else { "nan" }.to_owned();
-    }
-    if v.is_infinite() {
-        return if v.is_sign_negative() { "-inf" } else { "inf" }.to_owned();
+    if let Some(text) = nonfinite(v) {
+        return text;
     }
     let neg = v.is_sign_negative();
     let prec = prec.min(MAX_SIG);
@@ -113,11 +121,8 @@ pub fn fmt_e(v: f64, prec: usize) -> String {
 /// are removed, but at least one digit always stays.  `inf`/`nan` carry no
 /// exponent in this style.
 pub fn fmt_g(v: f64, prec: usize) -> String {
-    if v.is_nan() {
-        return if v.is_sign_negative() { "-nan" } else { "nan" }.to_owned();
-    }
-    if v.is_infinite() {
-        return if v.is_sign_negative() { "-inf" } else { "inf" }.to_owned();
+    if let Some(text) = nonfinite(v) {
+        return text;
     }
     let neg = v.is_sign_negative();
     let p = prec.clamp(1, MAX_SIG) as i32;

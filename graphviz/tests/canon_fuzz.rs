@@ -37,7 +37,7 @@ fn under_cross_validate(rel: &[&str]) -> Option<std::path::PathBuf> {
 fn oracle() -> Option<std::path::PathBuf> {
     let p = under_cross_validate(&["ref-root", "bin", "dot"]);
     if p.is_none() {
-        println!(
+        eprintln!(
             "skipping differential fuzz: cross-validate/ref-root/bin/dot not found (see cross-validate/build-ref.sh)"
         );
     }
@@ -242,7 +242,9 @@ fn generated_graphs_match_dot_tcanon_byte_for_byte() {
         }
         checked += 1;
     }
-    println!(
+    // eprintln: cargo's capture swallows stdout in a passing run, and this
+    // line is the run's evidence
+    eprintln!(
         "differential fuzz: {checked}/{} cases byte-exact ({} rejected by the reference)",
         CASES, skipped
     );

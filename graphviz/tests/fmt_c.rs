@@ -379,3 +379,78 @@ fn fmt_d_matches_c_integer_printing() {
         "-9223372036854775808"
     );
 }
+
+/// The `MAX_PREC`/`MAX_SIG` clamps (fmt.rs 1074): past the boundary a
+/// double's exact expansion owns no further nonzero digit, so requesting more
+/// precision can only append zeros — the clamp trades those zeros for a bound
+/// on the digit loops. Anchored three ways: the output is constant in `prec`
+/// from the boundary on, and at the boundary itself the output still equals
+/// glibc's (the port never drops a digit C prints).
+#[test]
+fn precision_clamps_pin_at_1074_and_stay_constant_beyond() {
+    // the extreme subnormal has the longest exact expansion of any double
+    let v = 5e-324;
+
+    // constant from the boundary on (both clamps)
+    assert_eq!(fmt_f(v, 1074), fmt_f(v, 1075));
+    assert_eq!(fmt_f(v, 1074), fmt_f(v, 100_000));
+    assert_eq!(fmt_e(v, 1074), fmt_e(v, 1075));
+    assert_eq!(fmt_e(v, 1074), fmt_e(v, 100_000));
+    assert_eq!(fmt_g(v, 1074), fmt_g(v, 1075));
+    assert_eq!(fmt_g(v, 1074), fmt_g(v, 100_000));
+
+    // ...and glibc agrees digit for digit AT the boundary (prec 1074 = the
+    // whole exact expansion; nothing is truncated)
+    let values = [v, -v, f64::MAX, 1e-300];
+    check_against_oracle('f', &values, 1074, fmt_f);
+    check_against_oracle('e', &values, 1074, fmt_e);
+    check_against_oracle('g', &values, 1074, fmt_g);
+}
+
+/// The deep differential fuzz as a committed `#[ignore]` test (186,000
+/// comparisons; run with `cargo test -- --ignored`). Same oracle as the
+/// matrix above, over a much wider deterministic sample: 31,000 finite bit
+/// patterns (uniform over the whole f64 range) crossed with six
+/// (conversion, precision) pairs — `f` at 0/6/60 (60 forcing the decimal
+/// bignum path on every mantissa), `e` at 2, `g` at 1 and 17. Chunked into
+/// 2,000-value harness invocations to stay well under `ARG_MAX`.
+#[test]
+#[ignore = "186k-comparison deep sweep; a few seconds, run before releases"]
+fn fmt_deep_fuzz_matches_glibc() {
+    let mut rng = Lcg(0x2026_0927_5eed_f00d);
+    let mut values: Vec<f64> = Vec::with_capacity(31_000);
+    let mut taken = 0;
+    while taken < 31_000 {
+        let v = rng.next_f64();
+        if v.is_finite() {
+            values.push(v);
+            taken += 1;
+        }
+    }
+    const COMBOS: [(char, usize); 6] =
+        [('f', 0), ('f', 6), ('f', 60), ('e', 2), ('g', 1), ('g', 17)];
+    // unlike the matrix above, an explicit deep run must not pass by
+    // silently skipping: demand the oracle
+    if oracle().is_none() {
+        panic!("deep fuzz needs a C compiler to build fmt_harness");
+    }
+    for (mode, prec) in COMBOS {
+        for chunk in values.chunks(2_000) {
+            check_against_oracle(
+                mode,
+                chunk,
+                prec,
+                match mode {
+                    'f' => fmt_f,
+                    'e' => fmt_e,
+                    _ => fmt_g,
+                },
+            );
+        }
+        eprintln!(
+            "deep fuzz: {} prec {prec} clean over {} values",
+            mode,
+            values.len()
+        );
+    }
+}

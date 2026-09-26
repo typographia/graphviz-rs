@@ -657,7 +657,12 @@ pub fn init_record(graph: &Graph, id: NodeId, label: &TextLabel, text: &str) -> 
     );
     let mut root = Field::default();
     if !parse_reclbl(graph, id, label, text, lr_top, true, &mut root) {
-        // C: `agerrorf("bad label format %s\n")` then retry `\N`
+        // C: `agerrorf("bad label format %s\n")` then retry `\N`. Documented
+        // gap (P24): the port reproduces the fallback geometry exactly (probed
+        // byte-identical stdout) but not the error itself — C's run exits 1
+        // with the full page still on stdout, and modelling that
+        // render-then-fail state is beyond M0 (see plain.rs's record_init for
+        // the same note).
         root = Field::default();
         parse_reclbl(graph, id, label, "\\N", lr_top, true, &mut root);
     }

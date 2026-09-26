@@ -2513,7 +2513,14 @@ fn record_init(n: &mut NodeGeom, attrs: &NodeAttrs, rankdir: u8) -> io::Result<(
     let info = match parse(&n.label.text) {
         Some(info) => info,
         None => {
-            // shapes.c:3688-3693: an unparseable label re-parses as `\N`
+            // shapes.c:3688-3693: an unparseable label re-parses as `\N`.
+            // Documented gap (P24): C *also* reports `Error: bad label format
+            // <label>` through agerrorf at this point, which leaves the run's
+            // exit status 1 while the layout still proceeds and the page still
+            // renders in full (probed: identical stdout to the port's, plus
+            // the error line and rc 1). Reproducing that needs an error state
+            // that outlives the renderer and flips the CLI's exit code without
+            // touching its bytes — M0 documents the silence instead.
             match parse("\\N") {
                 Some(info) => info,
                 None => {

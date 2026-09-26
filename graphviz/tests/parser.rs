@@ -706,12 +706,12 @@ fn every_corpus_file_parses() {
     };
     let mut checked = 0;
     for path in paths {
-        // The CLI projects raw bytes to Latin-1 chars (P13); parse_dot sees the
-        // projected text, so lossy decoding here only affects characters the
-        // lexer would treat as opaque ID bytes anyway.
-        let src = std::fs::read_to_string(&path).unwrap_or_else(|_| {
-            String::from_utf8_lossy(&std::fs::read(&path).expect("read corpus file")).into_owned()
-        });
+        // P13 everywhere: the CLI projects raw bytes to one Latin-1 char per
+        // byte before parsing, and that projection is what parse_dot sees —
+        // the same decode every other corpus-reading suite applies (a lossy
+        // UTF-8 decode would turn Latin1.gv's 0xE1..0xFE bytes into U+FFFD).
+        let bytes = std::fs::read(&path).expect("read corpus file");
+        let src: String = bytes.iter().map(|&b| b as char).collect();
         match parse_dot_opt(&src) {
             Ok(Some(_)) => checked += 1,
             Ok(None) => panic!("{}: no graph parsed", path.display()),
@@ -907,4 +907,34 @@ fn refused_edges_report_refused() {
     assert_eq!(g.add_edge(&[], a, b, Some("k")), EdgeSlot::New(0));
     assert_eq!(g.add_edge(&[], a, b, Some("k2")), EdgeSlot::Refused);
     assert_eq!(g.edges.len(), 1);
+}
+
+/// `ParseError::col` — the 1-based character column of the offending token's
+/// first byte, which C does not report (its messages carry the line only) but
+/// the port's `Display` prints. Counted in characters on the projected input,
+/// exactly like `Lexer::token_column`.
+#[test]
+fn parse_error_columns_point_at_the_offending_token() {
+    let e = err("digraph { a -> }");
+    assert_eq!(e.line, 1);
+    // `}` is the 16th character on the line
+    assert_eq!(e.col, 16);
+
+    // a multi-line input: the column is relative to the error's own line
+    // (`  a -> }`: the `}` is its 8th character)
+    let e = err("digraph {\n  a\n  a -> }\n}");
+    assert_eq!(e.line, 3);
+    assert_eq!(e.col, 8);
+
+    // the scanner's own errors carry the position where they were detected —
+    // end of input for an unterminated string (column 25 = one past the last
+    // character), not the string's opening quote
+    let e = err("digraph { a [label=\"open");
+    assert_eq!(e.line, 1);
+    assert_eq!(e.col, 25);
+    assert!(e.msg.contains("scanning a quoted string"), "{}", e.msg);
+
+    // Display renders the column for diagnostics
+    let text = e.to_string();
+    assert!(text.contains("(line 1, column 25)"), "{text}");
 }
