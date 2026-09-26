@@ -11,7 +11,7 @@
 //! error, as in C.
 
 use super::shape::Pt;
-use crate::common::textspan::{textspan_size_from_bytes, Font};
+use crate::common::textspan::{Font, textspan_size_from_bytes};
 
 /// C: `UNSET_ALIGN`.
 pub const UNSET_ALIGN: u8 = 0;
@@ -402,7 +402,6 @@ struct Lexer<'a> {
     back: Option<Option<Tok>>,
 }
 
-
 impl<'a> Lexer<'a> {
     fn new(s: &'a str) -> Self {
         Lexer {
@@ -445,11 +444,7 @@ impl<'a> Lexer<'a> {
             self.i += 1;
         }
         let raw = String::from_utf8_lossy(&self.s[start..self.i]).to_ascii_lowercase();
-        let name = if end_tag {
-            format!("/{raw}")
-        } else {
-            raw
-        };
+        let name = if end_tag { format!("/{raw}") } else { raw };
         let attrs = self.scan_attrs();
         Some(match name.as_str() {
             "table" => Tok::Table(data_from_attrs(&attrs)),
@@ -634,7 +629,10 @@ fn decode_entities(s: &str) -> String {
 }
 
 fn attr_of<'a>(attrs: &'a [(String, String)], key: &str) -> Option<&'a str> {
-    attrs.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    attrs
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
 }
 
 /// C: the `<BR>` ALIGN attribute.
@@ -818,11 +816,11 @@ pub fn size_html_txt(txt: &mut Txt, env: &Env) {
         ysize += lsize;
         last_mxysize = mxysize;
     }
-    txt.b.1 .0 = xsize;
+    txt.b.1.0 = xsize;
     if txt.spans.len() == 1 {
-        txt.b.1 .1 = last_mxysize;
+        txt.b.1.1 = last_mxysize;
     } else {
-        txt.b.1 .1 = ysize;
+        txt.b.1.1 = ysize;
     }
 }
 
@@ -853,7 +851,13 @@ fn measure_item(item: &mut Item, env: &Env) -> (f64, f64, f64, f64, f64) {
     item.size = (sz.size.0, sz.size.1);
     item.yoffset_layout = sz.yoffset_layout;
     item.yoffset_centerline = sz.yoffset_centerline;
-    (sz.size.0, tf.size, sz.size.1, sz.yoffset_centerline, sz.yoffset_layout)
+    (
+        sz.size.0,
+        tf.size,
+        sz.size.1,
+        sz.yoffset_centerline,
+        sz.yoffset_layout,
+    )
 }
 
 /// C: `size_html_tbl` (+ `processTbl`'s cell sizing).
@@ -896,17 +900,20 @@ pub fn size_html_tbl(tbl: &mut Tbl, env: &Env) {
     }
     set_cell_widths(tbl);
     set_cell_heights(tbl);
-    let mut wd = (tbl.column_count as f64 + 1.0) * tbl.data.space as f64
-        + 2.0 * tbl.data.border as f64;
-    let mut ht = (tbl.row_count as f64 + 1.0) * tbl.data.space as f64
-        + 2.0 * tbl.data.border as f64;
+    let mut wd =
+        (tbl.column_count as f64 + 1.0) * tbl.data.space as f64 + 2.0 * tbl.data.border as f64;
+    let mut ht =
+        (tbl.row_count as f64 + 1.0) * tbl.data.space as f64 + 2.0 * tbl.data.border as f64;
     for i in 0..tbl.column_count {
         wd += tbl.widths[i];
     }
     for i in 0..tbl.row_count {
         ht += tbl.heights[i];
     }
-    tbl.data.b.1 = (wd.max(tbl.data.width as f64), ht.max(tbl.data.height as f64));
+    tbl.data.b.1 = (
+        wd.max(tbl.data.width as f64),
+        ht.max(tbl.data.height as f64),
+    );
 }
 
 /// C: `set_cell_widths`.
@@ -916,7 +923,7 @@ fn set_cell_widths(tbl: &mut Tbl) {
         if cell.colspan > 1 {
             continue;
         }
-        let w = tbl.widths[cell.col as usize].max(cell.data.b.1 .0);
+        let w = tbl.widths[cell.col as usize].max(cell.data.b.1.0);
         tbl.widths[cell.col as usize] = w;
     }
     for cell in &tbl.cells {
@@ -928,8 +935,8 @@ fn set_cell_widths(tbl: &mut Tbl) {
             span_width += tbl.widths[cell.col as usize + j];
         }
         let spacing = (cell.colspan - 1) as f64 * tbl.data.space as f64;
-        if span_width + spacing < cell.data.b.1 .0 {
-            let widen_by = (cell.data.b.1 .0 - spacing - span_width) / cell.colspan as f64;
+        if span_width + spacing < cell.data.b.1.0 {
+            let widen_by = (cell.data.b.1.0 - spacing - span_width) / cell.colspan as f64;
             for j in 0..cell.colspan as usize {
                 tbl.widths[cell.col as usize + j] += widen_by;
             }
@@ -942,7 +949,7 @@ fn set_cell_widths(tbl: &mut Tbl) {
             min_width += tbl.widths[col + j];
         }
         let spacing = (colspan - 1) as f64 * tbl.data.space as f64;
-        tbl.cells[i].data.b.1 .0 = tbl.cells[i].data.b.1 .0.max(min_width + spacing);
+        tbl.cells[i].data.b.1.0 = tbl.cells[i].data.b.1.0.max(min_width + spacing);
     }
 }
 
@@ -953,7 +960,7 @@ fn set_cell_heights(tbl: &mut Tbl) {
         if cell.rowspan > 1 {
             continue;
         }
-        let h = tbl.heights[cell.row as usize].max(cell.data.b.1 .1);
+        let h = tbl.heights[cell.row as usize].max(cell.data.b.1.1);
         tbl.heights[cell.row as usize] = h;
     }
     for cell in &tbl.cells {
@@ -965,8 +972,8 @@ fn set_cell_heights(tbl: &mut Tbl) {
             span_height += tbl.heights[cell.row as usize + j];
         }
         let spacing = (cell.rowspan - 1) as f64 * tbl.data.space as f64;
-        if span_height + spacing < cell.data.b.1 .1 {
-            let by = (cell.data.b.1 .1 - spacing - span_height) / cell.rowspan as f64;
+        if span_height + spacing < cell.data.b.1.1 {
+            let by = (cell.data.b.1.1 - spacing - span_height) / cell.rowspan as f64;
             for j in 0..cell.rowspan as usize {
                 tbl.heights[cell.row as usize + j] += by;
             }
@@ -979,7 +986,7 @@ fn set_cell_heights(tbl: &mut Tbl) {
             min_height += tbl.heights[row + j];
         }
         let spacing = (rowspan - 1) as f64 * tbl.data.space as f64;
-        tbl.cells[i].data.b.1 .1 = tbl.cells[i].data.b.1 .1.max(min_height + spacing);
+        tbl.cells[i].data.b.1.1 = tbl.cells[i].data.b.1.1.max(min_height + spacing);
     }
 }
 
@@ -996,12 +1003,12 @@ fn pos_html_txt(txt: &mut Txt, dflt: u8) {
 
 /// C: `pos_html_tbl`.
 pub fn pos_html_tbl(tbl: &mut Tbl, pos: (Pt, Pt), sides: u8) {
-    let oldx = tbl.data.b.1 .0;
-    let mut delx = (pos.1 .0 - pos.0 .0 - oldx).max(0.0);
-    let oldy = tbl.data.b.1 .1;
-    let mut dely = (pos.1 .1 - pos.0 .1 - oldy).max(0.0);
+    let oldx = tbl.data.b.1.0;
+    let mut delx = (pos.1.0 - pos.0.0 - oldx).max(0.0);
+    let oldy = tbl.data.b.1.1;
+    let mut dely = (pos.1.1 - pos.0.1 - oldy).max(0.0);
 
-    let mut x = pos.0 .0 + tbl.data.border as f64 + tbl.data.space as f64;
+    let mut x = pos.0.0 + tbl.data.border as f64 + tbl.data.space as f64;
     let mut extra = delx / tbl.column_count as f64;
     let mut plus = round_i(delx - extra * tbl.column_count as f64);
     for i in 0..=tbl.column_count {
@@ -1009,7 +1016,7 @@ pub fn pos_html_tbl(tbl: &mut Tbl, pos: (Pt, Pt), sides: u8) {
         tbl.widths[i] = x;
         x += delx + tbl.data.space as f64;
     }
-    let mut y = pos.1 .1 - tbl.data.border as f64 - tbl.data.space as f64;
+    let mut y = pos.1.1 - tbl.data.border as f64 - tbl.data.space as f64;
     extra = dely / tbl.row_count as f64;
     plus = round_i(dely - extra * tbl.row_count as f64);
     for i in 0..=tbl.row_count {
@@ -1076,37 +1083,37 @@ fn pos_html_cell(cell: &mut Cell, pos: (Pt, Pt), sides: u8) {
     cell.data.sides = sides;
     let mut cbox = (
         (
-            pos.0 .0 + cell.data.border as f64 + cell.data.pad as f64,
-            pos.0 .1 + cell.data.border as f64 + cell.data.pad as f64,
+            pos.0.0 + cell.data.border as f64 + cell.data.pad as f64,
+            pos.0.1 + cell.data.border as f64 + cell.data.pad as f64,
         ),
         (
-            pos.1 .0 - cell.data.border as f64 - cell.data.pad as f64,
-            pos.1 .1 - cell.data.border as f64 - cell.data.pad as f64,
+            pos.1.0 - cell.data.border as f64 - cell.data.pad as f64,
+            pos.1.1 - cell.data.border as f64 - cell.data.pad as f64,
         ),
     );
     match &mut cell.child {
         Label::Tbl(t) => pos_html_tbl(t, cbox, sides),
         Label::Txt(t) => {
             let oldsz = t.b.1;
-            let delx = cbox.1 .0 - cbox.0 .0 - oldsz.0;
+            let delx = cbox.1.0 - cbox.0.0 - oldsz.0;
             if delx > 0.0 && (cell.data.flags & HALIGN_MASK) != HALIGN_TEXT {
                 match cell.data.flags & HALIGN_MASK {
-                    HALIGN_LEFT => cbox.1 .0 -= delx,
-                    HALIGN_RIGHT => cbox.0 .0 += delx,
+                    HALIGN_LEFT => cbox.1.0 -= delx,
+                    HALIGN_RIGHT => cbox.0.0 += delx,
                     _ => {
-                        cbox.0 .0 += delx / 2.0;
-                        cbox.1 .0 -= delx / 2.0;
+                        cbox.0.0 += delx / 2.0;
+                        cbox.1.0 -= delx / 2.0;
                     }
                 }
             }
-            let dely = cbox.1 .1 - cbox.0 .1 - oldsz.1;
+            let dely = cbox.1.1 - cbox.0.1 - oldsz.1;
             if dely > 0.0 {
                 match cell.data.flags & VALIGN_MASK {
-                    VALIGN_BOTTOM => cbox.1 .1 -= dely,
-                    VALIGN_TOP => cbox.0 .1 += dely,
+                    VALIGN_BOTTOM => cbox.1.1 -= dely,
+                    VALIGN_TOP => cbox.0.1 += dely,
                     _ => {
-                        cbox.0 .1 += dely / 2.0;
-                        cbox.1 .1 -= dely / 2.0;
+                        cbox.0.1 += dely / 2.0;
+                        cbox.1.1 -= dely / 2.0;
                     }
                 }
             }
@@ -1123,28 +1130,25 @@ fn pos_html_cell(cell: &mut Cell, pos: (Pt, Pt), sides: u8) {
 
 /// C: `make_html_label`'s text tail — center the box and report the dimen.
 pub fn finish_txt_box(txt: &mut Txt) -> (f64, f64) {
-    let wd2 = txt.b.1 .0 / 2.0;
-    let ht2 = txt.b.1 .1 / 2.0;
+    let wd2 = txt.b.1.0 / 2.0;
+    let ht2 = txt.b.1.1 / 2.0;
     txt.b = ((-wd2, -ht2), (wd2, ht2));
-    (txt.b.1 .0 - txt.b.0 .0, txt.b.1 .1 - txt.b.0 .1)
+    (txt.b.1.0 - txt.b.0.0, txt.b.1.1 - txt.b.0.1)
 }
 
 /// C: `make_html_label`'s table tail — center, then `pos_html_tbl`.
 pub fn finish_tbl_box(tbl: &mut Tbl) -> (f64, f64) {
-    let wd2 = tbl.data.b.1 .0 / 2.0;
-    let ht2 = tbl.data.b.1 .1 / 2.0;
+    let wd2 = tbl.data.b.1.0 / 2.0;
+    let ht2 = tbl.data.b.1.1 / 2.0;
     let b = ((-wd2, -ht2), (wd2, ht2));
     pos_html_tbl(tbl, b, super::shape::SIDE_ALL);
-    (b.1 .0 - b.0 .0, b.1 .1 - b.0 .1)
+    (b.1.0 - b.0.0, b.1.1 - b.0.1)
 }
 
 /// C: `portToTbl`/`portToCell` (htmltable.c:877-912) — does this table or any
 /// of its cells carry a `PORT` id that matches `id` case-insensitively?
 pub fn has_port_id(tbl: &Tbl, id: &str) -> bool {
-    let eq = |port: &Option<String>| {
-        port.as_deref()
-            .is_some_and(|p| p.eq_ignore_ascii_case(id))
-    };
+    let eq = |port: &Option<String>| port.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(id));
     if eq(&tbl.data.port) {
         return true;
     }
@@ -1178,7 +1182,7 @@ pub fn html_port(tbl: &Tbl, portname: &str) -> Option<(Pt, Pt)> {
 
 fn offset_box(b: (Pt, Pt), by: (Pt, Pt)) -> (Pt, Pt) {
     (
-        (b.0 .0 + by.0 .0, b.0 .1 + by.0 .1),
-        (b.1 .0 + by.1 .0, b.1 .1 + by.1 .1),
+        (b.0.0 + by.0.0, b.0.1 + by.0.1),
+        (b.1.0 + by.1.0, b.1.1 + by.1.1),
     )
 }

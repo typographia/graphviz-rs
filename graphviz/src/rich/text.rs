@@ -9,8 +9,8 @@
 //! [`crate::common::textspan::textspan_size`] — the LUT estimator the
 //! reference build itself uses, since it has no textlayout plugin either.
 
-use crate::common::textspan::{textspan_size_from_bytes, Font, LINESPACING};
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
+use crate::common::textspan::{Font, LINESPACING, textspan_size_from_bytes};
 
 /// C: `textlabel_t` reduced to what rendering reads.
 #[derive(Clone, Debug)]
@@ -658,7 +658,9 @@ pub(crate) fn html_entity(s: &[u8]) -> Option<(u32, usize)> {
             None => break,
         };
         if byte == b';' {
-            if i > 0 && let Some(cp) = entity_value(&s[..i]) {
+            if i > 0
+                && let Some(cp) = entity_value(&s[..i])
+            {
                 return Some((cp, i + 1));
             }
             return None;
@@ -973,9 +975,5 @@ pub fn graph_font(graph: &Graph) -> FontInfo {
         .filter(|v| !v.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| "black".to_string());
-    FontInfo {
-        size,
-        name,
-        color,
-    }
+    FontInfo { size, name, color }
 }

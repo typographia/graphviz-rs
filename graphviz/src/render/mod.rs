@@ -240,8 +240,7 @@ mod tests {
     #[test]
     fn viewport_override_mirrors_the_reference_readings() {
         let (view, zoom, focus) =
-            viewport_override(Some("262"), (262.0, 144.0), (131.0, 72.0), None)
-                .expect("converts");
+            viewport_override(Some("262"), (262.0, 144.0), (131.0, 72.0), None).expect("converts");
         assert_eq!(view, (262.0, 144.0), "the drawing keeps its page");
         assert_eq!(zoom, 1.0);
         assert_eq!(focus, (131.0, 72.0));
@@ -256,9 +255,7 @@ mod tests {
         assert_eq!(view, (1.0, 1.0));
         assert_eq!(zoom, 0.5);
         // the quoted-name form resolves the focus through the node table
-        let lookup = |name: &str| -> Option<(f64, f64)> {
-            (name == "a").then_some((27.0, 18.0))
-        };
+        let lookup = |name: &str| -> Option<(f64, f64)> { (name == "a").then_some((27.0, 18.0)) };
         let (_, _, focus) = viewport_override(
             Some("1,1,0.5,'a'"),
             (262.0, 144.0),
@@ -278,8 +275,17 @@ mod tests {
         .expect("converts");
         assert_eq!(focus, (131.0, 72.0));
         // junk and emptiness change nothing
-        assert_eq!(viewport_override(Some("junk"), (262.0, 144.0), (131.0, 72.0), None), None);
-        assert_eq!(viewport_override(Some(""), (262.0, 144.0), (131.0, 72.0), None), None);
-        assert_eq!(viewport_override(None, (262.0, 144.0), (131.0, 72.0), None), None);
+        assert_eq!(
+            viewport_override(Some("junk"), (262.0, 144.0), (131.0, 72.0), None),
+            None
+        );
+        assert_eq!(
+            viewport_override(Some(""), (262.0, 144.0), (131.0, 72.0), None),
+            None
+        );
+        assert_eq!(
+            viewport_override(None, (262.0, 144.0), (131.0, 72.0), None),
+            None
+        );
     }
 }

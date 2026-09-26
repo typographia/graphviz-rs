@@ -99,7 +99,7 @@ fn hd_hil_s_from_xy(p: (i32, i32), n: u32) -> u32 {
 pub fn xlhorder(obj_bb: (Pt, Pt)) -> u32 {
     // `(unsigned)floor(log2(round(fmax(maxx, maxy)))) + 1`; C's `round` is
     // half away from zero, Rust's `f64::round` matches
-    let m = obj_bb.1 .0.max(obj_bb.1 .1);
+    let m = obj_bb.1.0.max(obj_bb.1.1);
     let rounded = (m + 0.5).floor();
     if rounded < 1.0 {
         return 1;
@@ -133,7 +133,7 @@ pub fn hilbert_candidate_order(
             "more than {NODECARD} label-placement objects: the R-tree scan order beyond one leaf is not ported in this build"
         )));
     }
-    let order = xlhorder(((bb.0 .0, bb.0 .1), (bb.1 .0, bb.1 .1)));
+    let order = xlhorder(((bb.0.0, bb.0.1), (bb.1.0, bb.1.1)));
     let mut keyed: Vec<(u32, usize)> = items
         .iter()
         .map(|(pos, sz, lsz)| {
@@ -255,7 +255,12 @@ fn xlintersections(
             candidates.push(i);
         }
     }
-    candidates.sort_by_key(|&i| candidate_order.iter().position(|&c| c == i).expect("candidate"));
+    candidates.sort_by_key(|&i| {
+        candidate_order
+            .iter()
+            .position(|&c| c == i)
+            .expect("candidate")
+    });
     for cp in candidates {
         if cp == objp {
             continue;

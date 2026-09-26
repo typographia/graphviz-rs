@@ -3634,12 +3634,11 @@ fn self_top(
         73 => dx = sgn * (nodes[n].lw - (np.x - tp.x) + step),
         83 => dx = sgn * (nodes[n].lw - (np.x - tp.x)),
         84 => {
-            dx = sgn * ((nodes[n].lw - (np.x - tp.x) + (nodes[n].rw - (hp.x - np.x))) / 2.0
-                + step)
+            dx = sgn * ((nodes[n].lw - (np.x - tp.x) + (nodes[n].rw - (hp.x - np.x))) / 2.0 + step)
         }
         74 | 75 | 85 => {
-            dx = sgn * ((nodes[n].lw - (np.x - tp.x) + (nodes[n].rw - (hp.x - np.x))) / 2.0
-                + 2.0 * step)
+            dx = sgn
+                * ((nodes[n].lw - (np.x - tp.x) + (nodes[n].rw - (hp.x - np.x))) / 2.0 + 2.0 * step)
         }
         _ => {}
     }
@@ -4265,13 +4264,17 @@ fn hilbert_candidate_order(
     xls: &[XLabel],
     bb: (Pt, Pt),
 ) -> io::Result<Vec<usize>> {
-    let items: Vec<(crate::rich::shape::Pt, crate::rich::shape::Pt, crate::rich::shape::Pt)> =
-        objs.iter()
-            .map(|o| {
-                let lsz = o.lbl.map(|l| xls[l].sz).unwrap_or_default();
-                ((o.pos.x, o.pos.y), (o.sz.x, o.sz.y), (lsz.x, lsz.y))
-            })
-            .collect();
+    let items: Vec<(
+        crate::rich::shape::Pt,
+        crate::rich::shape::Pt,
+        crate::rich::shape::Pt,
+    )> = objs
+        .iter()
+        .map(|o| {
+            let lsz = o.lbl.map(|l| xls[l].sz).unwrap_or_default();
+            ((o.pos.x, o.pos.y), (o.sz.x, o.sz.y), (lsz.x, lsz.y))
+        })
+        .collect();
     crate::rich::xlabel::hilbert_candidate_order(&items, ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y)))
 }
 

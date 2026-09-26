@@ -22,6 +22,9 @@ pub struct HsvRgbaColor {
     pub a: u8,
 }
 
+// One entry per line, mirroring the C table's layout: `rustfmt` would rewrap
+// 680 struct literals into seven lines each, burying the transcription.
+#[rustfmt::skip]
 pub static COLOR_LIB: &[HsvRgbaColor] = &[
     HsvRgbaColor { name: "aliceblue", h: 147, s: 15, v: 255, r: 240, g: 248, b: 255, a: 255 },
     HsvRgbaColor { name: "antiquewhite", h: 24, s: 35, v: 250, r: 250, g: 235, b: 215, a: 255 },

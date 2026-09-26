@@ -101,9 +101,18 @@ pub enum Prim {
     Comment(String),
     /// `svg_ellipse`: `p0`/`p1` are the two values C prints (center and
     /// corner), so `rx`/`ry` come from the same subtraction.
-    Ellipse { p0: Pt, p1: Pt, style: Style, filled: bool },
+    Ellipse {
+        p0: Pt,
+        p1: Pt,
+        style: Style,
+        filled: bool,
+    },
     /// `svg_polygon`.
-    Polygon { pts: Vec<Pt>, style: Style, filled: bool },
+    Polygon {
+        pts: Vec<Pt>,
+        style: Style,
+        filled: bool,
+    },
     /// `svg_polyline`.
     Polyline { pts: Vec<Pt>, style: Style },
     /// `svg_bezier`: 3n+1 control points.
@@ -178,9 +187,7 @@ impl RichResult {
     /// The byte assembly, exposed for the tests.
     fn write_svg(&self, out: &mut Vec<u8>) {
         // svg_begin_job
-        out.extend_from_slice(
-            b"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n",
-        );
+        out.extend_from_slice(b"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n");
         if let Some(sheet) = &self.stylesheet {
             out.extend_from_slice(b"<?xml-stylesheet href=\"");
             out.extend_from_slice(&model_bytes(sheet));
@@ -208,10 +215,10 @@ impl RichResult {
         out.extend_from_slice(self.page.height.to_string().as_bytes());
         out.extend_from_slice(b"pt\"\n viewBox=\"");
         for (i, v) in [
-            self.page.page_bb.0 .0,
-            self.page.page_bb.0 .1,
-            self.page.page_bb.1 .0,
-            self.page.page_bb.1 .1,
+            self.page.page_bb.0.0,
+            self.page.page_bb.0.1,
+            self.page.page_bb.1.0,
+            self.page.page_bb.1.1,
         ]
         .iter()
         .enumerate()
@@ -349,10 +356,12 @@ fn grstyle(out: &mut Vec<u8>, style: &Style, filled: bool) {
     if filled {
         print_paint(out, &style.fill);
         if let Paint::Rgba(c) = &style.fill
-            && c[3] > 0 && c[3] < 255 {
-                out.extend_from_slice(b"\" fill-opacity=\"");
-                out.extend_from_slice(fmt_f(c[3] as f64 / 255.0, 6).as_bytes());
-            }
+            && c[3] > 0
+            && c[3] < 255
+        {
+            out.extend_from_slice(b"\" fill-opacity=\"");
+            out.extend_from_slice(fmt_f(c[3] as f64 / 255.0, 6).as_bytes());
+        }
     } else {
         out.extend_from_slice(b"none");
     }
@@ -369,10 +378,12 @@ fn grstyle(out: &mut Vec<u8>, style: &Style, filled: bool) {
         _ => {}
     }
     if let Paint::Rgba(c) = &style.stroke
-        && c[3] > 0 && c[3] < 255 {
-            out.extend_from_slice(b"\" stroke-opacity=\"");
-            out.extend_from_slice(fmt_f(c[3] as f64 / 255.0, 6).as_bytes());
-        }
+        && c[3] > 0
+        && c[3] < 255
+    {
+        out.extend_from_slice(b"\" stroke-opacity=\"");
+        out.extend_from_slice(fmt_f(c[3] as f64 / 255.0, 6).as_bytes());
+    }
     out.push(b'"');
 }
 
@@ -435,7 +446,12 @@ fn bzptarray(out: &mut Vec<u8>, pts: &[Pt]) {
 fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
     match prim {
         Prim::Comment(s) => write_comment(out, s),
-        Prim::Ellipse { p0, p1, style, filled } => {
+        Prim::Ellipse {
+            p0,
+            p1,
+            style,
+            filled,
+        } => {
             out.extend_from_slice(b"<ellipse");
             grstyle(out, style, *filled);
             out.extend_from_slice(b" cx=\"");
@@ -581,7 +597,6 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
         }
     }
 }
-
 
 // ------------------------------------------------------- the nop geometry run
 
@@ -834,9 +849,9 @@ fn setup_node(
                 if let html::Label::Tbl(t) = label.html_label.as_ref().expect("parsed") {
                     let decorated = t.data.border != 0
                         || t.data.bgcolor.is_some()
-                        || t.cells.iter().any(|c| {
-                            c.data.border != 0 || c.data.bgcolor.is_some()
-                        });
+                        || t.cells
+                            .iter()
+                            .any(|c| c.data.border != 0 || c.data.bgcolor.is_some());
                     if decorated && boundary.is_none() {
                         *boundary = Some(
                             "HTML-like table borders/backgrounds are not implemented in this build (M0 nop SVG boundary)"
@@ -877,7 +892,11 @@ fn setup_node(
     // bind_shape + the shape's initfn
     let shape = match shape::bind_shape(&shape_name) {
         None => {
-            let name: &'static str = if shape_name == "record" { "record" } else { "Mrecord" };
+            let name: &'static str = if shape_name == "record" {
+                "record"
+            } else {
+                "Mrecord"
+            };
             let (w, h, root) = shape::init_record(graph, id, &label, &label.text);
             width = w;
             height = h;
@@ -934,10 +953,17 @@ fn setup_node(
     // `ND_outline_width`/`ND_outline_height`: the outline box poly_init grew by
     // half the penwidth, which `poly_inside`'s box test uses
     let (outline_width, outline_height) = match &shape {
-        Shape::Poly { info, .. } => (info.outline.0 / shape::POINTS_PER_INCH, info.outline.1 / shape::POINTS_PER_INCH),
-        Shape::Record { root, .. } => (root.size.0 / shape::POINTS_PER_INCH, root.size.1 / shape::POINTS_PER_INCH),
+        Shape::Poly { info, .. } => (
+            info.outline.0 / shape::POINTS_PER_INCH,
+            info.outline.1 / shape::POINTS_PER_INCH,
+        ),
+        Shape::Record { root, .. } => (
+            root.size.0 / shape::POINTS_PER_INCH,
+            root.size.1 / shape::POINTS_PER_INCH,
+        ),
     };
-    let penwidth_attr = text::late_double_node(graph, id, "penwidth", shape::DEFAULT_NODE_PENWIDTH, 0.0);
+    let penwidth_attr =
+        text::late_double_node(graph, id, "penwidth", shape::DEFAULT_NODE_PENWIDTH, 0.0);
 
     let style_words = parse_style(graph.node_attr(id, "style").unwrap_or(""));
     let mut style = NodeStyle::from_words(&style_words);
@@ -946,7 +972,10 @@ fn setup_node(
     }
     // P24: styles whose rendering this port does not carry
     for word in style_words.iter().filter(|w| {
-        matches!(w.as_str(), "rounded" | "diagonals" | "tapered" | "striped" | "wedged")
+        matches!(
+            w.as_str(),
+            "rounded" | "diagonals" | "tapered" | "striped" | "wedged"
+        )
     }) {
         if boundary.is_none() {
             *boundary = Some(format!(
@@ -957,7 +986,8 @@ fn setup_node(
     if let Some(xl) = graph.node_attr(id, "xlabel") {
         if !xl.is_empty() && boundary.is_none() {
             *boundary = Some(
-                "xlabel placement is not implemented in this build (M0 nop SVG boundary)".to_string(),
+                "xlabel placement is not implemented in this build (M0 nop SVG boundary)"
+                    .to_string(),
             );
         }
     }
@@ -1009,9 +1039,7 @@ fn setup_edge(
 ) -> EdgeRt {
     // C: `initFontEdgeAttr` — the edge's own font attributes, else the
     // graph-level edge defaults, else the built-in defaults
-    let attr = |name: &str| -> Option<&str> {
-        e.attrs.get(name).filter(|v| !v.is_empty())
-    };
+    let attr = |name: &str| -> Option<&str> { e.attrs.get(name).filter(|v| !v.is_empty()) };
     let font = text::FontInfo {
         size: attr("fontsize")
             .and_then(text::c_atof)
@@ -1056,7 +1084,13 @@ fn setup_edge(
                 lp.dimen = dimen;
                 Some(lp)
             }
-            None => Some(text::make_plain_label(graph, e.tail, &font, &graph.node(e.tail).name, true)),
+            None => Some(text::make_plain_label(
+                graph,
+                e.tail,
+                &font,
+                &graph.node(e.tail).name,
+                true,
+            )),
         }
     } else {
         Some(text::make_edge_label(graph, e, &font, &label_raw))
@@ -1072,7 +1106,10 @@ fn setup_edge(
     let style = NodeStyle::from_words(&style_words);
     // P24: styles whose rendering this port does not carry
     for word in style_words.iter().filter(|w| {
-        matches!(w.as_str(), "rounded" | "diagonals" | "tapered" | "striped" | "wedged")
+        matches!(
+            w.as_str(),
+            "rounded" | "diagonals" | "tapered" | "striped" | "wedged"
+        )
     }) {
         if boundary.is_none() {
             *boundary = Some(format!(
@@ -1080,7 +1117,9 @@ fn setup_edge(
             ));
         }
     }
-    let penwidth = attr("penwidth").and_then(text::c_atof).unwrap_or(PENWIDTH_NORMAL);
+    let penwidth = attr("penwidth")
+        .and_then(text::c_atof)
+        .unwrap_or(PENWIDTH_NORMAL);
     let penwidth_set = attr("penwidth").is_some();
     let (sflag, eflag) = spline::arrow_flags(
         matches!(graph.kind, GraphKind::Digraph),
@@ -1218,7 +1257,11 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // `user_spline`'s tail (neatoinit.c:334-341): a parsed edge repositions
     // its own label from the `lp` attribute (`set_label`); the head/tail/xlabel
     // anchors are refused above, so only the plain label can exist here
-    for ((e, ge), spl) in edges.iter_mut().zip(graph.edges.iter()).zip(user_spl.iter()) {
+    for ((e, ge), spl) in edges
+        .iter_mut()
+        .zip(graph.edges.iter())
+        .zip(user_spl.iter())
+    {
         let Some(spls) = spl else { continue };
         if spls.is_empty() {
             continue;
@@ -1259,11 +1302,11 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         }
         bb = ((0.0, 0.0), (0.0, 0.0));
     }
-    if bb.0 .0 != 0.0 || bb.0 .1 != 0.0 {
+    if bb.0.0 != 0.0 || bb.0.1 != 0.0 {
         // neato_translate: ND_pos -= PS2INCH(LL), splines and set labels
         // -= LL (translateE), bb -= LL.  Only user splines exist here —
         // the routing pass runs below.
-        let off = (bb.0 .0 / 72.0, bb.0 .1 / 72.0);
+        let off = (bb.0.0 / 72.0, bb.0.1 / 72.0);
         let ll = bb.0;
         for p in pos.iter_mut() {
             p.0 -= off.0;
@@ -1288,10 +1331,10 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
                 label.pos = (label.pos.0 - ll.0, label.pos.1 - ll.1);
             }
         }
-        bb.1 .0 -= bb.0 .0;
-        bb.1 .1 -= bb.0 .1;
-        bb.0 .0 = 0.0;
-        bb.0 .1 = 0.0;
+        bb.1.0 -= bb.0.0;
+        bb.1.1 -= bb.0.1;
+        bb.0.0 = 0.0;
+        bb.0.1 = 0.0;
     }
     for (i, n) in nodes.iter_mut().enumerate() {
         n.coord = (pos[i].0 * 72.0, pos[i].1 * 72.0);
@@ -1303,7 +1346,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // prints `inf`, and this port's own geometry passes would not terminate.
     // Refuse instead of emitting garbage.
     let extent_finite =
-        bb.0 .0.is_finite() && bb.0 .1.is_finite() && bb.1 .0.is_finite() && bb.1 .1.is_finite();
+        bb.0.0.is_finite() && bb.0.1.is_finite() && bb.1.0.is_finite() && bb.1.1.is_finite();
     if boundary.is_none() && layout_ok && !extent_finite {
         boundary = Some(
             "the drawing extent is not finite (inf/nan in a pos attribute): C's page arithmetic is undefined there (M0 nop SVG boundary)"
@@ -1319,12 +1362,28 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         for e in edges.iter_mut() {
             let (tail, head) = (e.tail, e.head);
             if e.tail_port.dyna {
-                let node_box = ((-nodes[tail].lw, -nodes[tail].ht / 2.0), (nodes[tail].rw, nodes[tail].ht / 2.0));
-                e.tail_port = shape::resolve_port(&e.tail_port, nodes[tail].coord, nodes[head].coord, node_box);
+                let node_box = (
+                    (-nodes[tail].lw, -nodes[tail].ht / 2.0),
+                    (nodes[tail].rw, nodes[tail].ht / 2.0),
+                );
+                e.tail_port = shape::resolve_port(
+                    &e.tail_port,
+                    nodes[tail].coord,
+                    nodes[head].coord,
+                    node_box,
+                );
             }
             if e.head_port.dyna {
-                let node_box = ((-nodes[head].lw, -nodes[head].ht / 2.0), (nodes[head].rw, nodes[head].ht / 2.0));
-                e.head_port = shape::resolve_port(&e.head_port, nodes[head].coord, nodes[tail].coord, node_box);
+                let node_box = (
+                    (-nodes[head].lw, -nodes[head].ht / 2.0),
+                    (nodes[head].rw, nodes[head].ht / 2.0),
+                );
+                e.head_port = shape::resolve_port(
+                    &e.head_port,
+                    nodes[head].coord,
+                    nodes[tail].coord,
+                    node_box,
+                );
             }
         }
         run_splines(graph, &mut nodes, &mut edges, &mut bb);
@@ -1363,10 +1422,10 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         // the page box is the bb plus the svg core's 4-point pad per side —
         // the same box `paginate` builds
         let view_default = (
-            bb.1 .0 - bb.0 .0 + 2.0 * DEFAULT_PAD,
-            bb.1 .1 - bb.0 .1 + 2.0 * DEFAULT_PAD,
+            bb.1.0 - bb.0.0 + 2.0 * DEFAULT_PAD,
+            bb.1.1 - bb.0.1 + 2.0 * DEFAULT_PAD,
         );
-        let focus_default = ((bb.0 .0 + bb.1 .0) / 2.0, (bb.0 .1 + bb.1 .1) / 2.0);
+        let focus_default = ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0);
         let node_lookup = |name: &str| -> Option<(f64, f64)> {
             graph
                 .iter_nodes()
@@ -1426,8 +1485,8 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // scales (probed: `size="0.05,0.05"` emits `scale(0.5 0.5)`).
     if boundary.is_none() {
         let drawing = (
-            bb.1 .0 - bb.0 .0 + 2.0 * DEFAULT_PAD,
-            bb.1 .1 - bb.0 .1 + 2.0 * DEFAULT_PAD,
+            bb.1.0 - bb.0.0 + 2.0 * DEFAULT_PAD,
+            bb.1.1 - bb.0.1 + 2.0 * DEFAULT_PAD,
         );
         if crate::render::size_zoom(graph.attr(&[], AttrCat::Graph, "size"), drawing).is_some() {
             boundary = Some(
@@ -1490,7 +1549,9 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
 /// The `nodesep` the spline pass uses (`graph_init`'s `POINTS(nodesep)`).
 fn nodesep(graph: &Graph) -> f64 {
     let inches = match graph.attr(&[], AttrCat::Graph, "nodesep") {
-        Some(raw) if !raw.is_empty() => text::c_atof(raw).map(|v| v.max(0.02)).unwrap_or(DEFAULT_NODESEP),
+        Some(raw) if !raw.is_empty() => text::c_atof(raw)
+            .map(|v| v.max(0.02))
+            .unwrap_or(DEFAULT_NODESEP),
         _ => DEFAULT_NODESEP,
     };
     inches * 72.0
@@ -1556,12 +1617,7 @@ fn late_bool(graph: &Graph, name: &str, default: bool) -> bool {
 /// C: `compute_bb` (utils.c:633) — the node boxes, then every out-edge's
 /// spline points and *set* labels (`addLabelBB`).  Routed splines do not exist
 /// yet, so only reused `pos` splines and `lp`-positioned labels land here.
-fn compute_bb(
-    graph: &Graph,
-    nodes: &[NodeRt],
-    pos: &[(f64, f64)],
-    edges: &[EdgeRt],
-) -> (Pt, Pt) {
+fn compute_bb(graph: &Graph, nodes: &[NodeRt], pos: &[(f64, f64)], edges: &[EdgeRt]) -> (Pt, Pt) {
     let count = graph.iter_nodes().count();
     if count == 0 {
         return ((0.0, 0.0), (0.0, 0.0));
@@ -1572,31 +1628,37 @@ fn compute_bb(
         let s2 = ((n.lw + n.rw) / 2.0, n.ht / 2.0);
         let ll = (p.0 - s2.0, p.1 - s2.1);
         let ur = (p.0 + s2.0, p.1 + s2.1);
-        bb.0 .0 = bb.0 .0.min(ll.0);
-        bb.0 .1 = bb.0 .1.min(ll.1);
-        bb.1 .0 = bb.1 .0.max(ur.0);
-        bb.1 .1 = bb.1 .1.max(ur.1);
+        bb.0.0 = bb.0.0.min(ll.0);
+        bb.0.1 = bb.0.1.min(ll.1);
+        bb.1.0 = bb.1.0.max(ur.0);
+        bb.1.1 = bb.1.1.max(ur.1);
     }
     // `for (e = agfstout(g, n); …)` — the expansion is min/max, so the edge
     // walk's order cannot change the result
     for e in edges {
         for spl in &e.spl {
             for p in &spl.list {
-                bb.0 .0 = bb.0 .0.min(p.0);
-                bb.0 .1 = bb.0 .1.min(p.1);
-                bb.1 .0 = bb.1 .0.max(p.0);
-                bb.1 .1 = bb.1 .1.max(p.1);
+                bb.0.0 = bb.0.0.min(p.0);
+                bb.0.1 = bb.0.1.min(p.1);
+                bb.1.0 = bb.1.0.max(p.0);
+                bb.1.1 = bb.1.1.max(p.1);
             }
         }
         if let Some(label) = &e.label
             && label.set
         {
-            let min = (label.pos.0 - label.dimen.0 / 2.0, label.pos.1 - label.dimen.1 / 2.0);
-            let max = (label.pos.0 + label.dimen.0 / 2.0, label.pos.1 + label.dimen.1 / 2.0);
-            bb.0 .0 = bb.0 .0.min(min.0);
-            bb.0 .1 = bb.0 .1.min(min.1);
-            bb.1 .0 = bb.1 .0.max(max.0);
-            bb.1 .1 = bb.1 .1.max(max.1);
+            let min = (
+                label.pos.0 - label.dimen.0 / 2.0,
+                label.pos.1 - label.dimen.1 / 2.0,
+            );
+            let max = (
+                label.pos.0 + label.dimen.0 / 2.0,
+                label.pos.1 + label.dimen.1 / 2.0,
+            );
+            bb.0.0 = bb.0.0.min(min.0);
+            bb.0.1 = bb.0.1.min(min.1);
+            bb.1.0 = bb.1.0.max(max.0);
+            bb.1.1 = bb.1.1.max(max.1);
         }
     }
     bb
@@ -1649,7 +1711,10 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
     let same_key = |a: &EdgeRt, b: &EdgeRt| -> bool {
         let (n1a, n2a, p1a, p2a) = class_key(a);
         let (n1b, n2b, p1b, p2b) = class_key(b);
-        let pts = |x: Pt, y: Pt| x.0.total_cmp(&y.0) == std::cmp::Ordering::Equal && x.1.total_cmp(&y.1) == std::cmp::Ordering::Equal;
+        let pts = |x: Pt, y: Pt| {
+            x.0.total_cmp(&y.0) == std::cmp::Ordering::Equal
+                && x.1.total_cmp(&y.1) == std::cmp::Ordering::Equal
+        };
         n1a == n1b && n2a == n2b && pts(p1a, p1b) && pts(p2a, p2b)
     };
     for &i in &dict_order {
@@ -1831,10 +1896,14 @@ fn port_of(n: &NodeRt, port_attr: &str) -> shape::Port {
             // the portname as the spelling (shapes.c:2917).
             let is_box = *name == "box";
             let inside = |p: Pt| shape::poly_inside(info, &n.dims, None, p);
-            shape::poly_port(node_box, portname, if is_box { None } else { Some(&inside) }).0
+            shape::poly_port(
+                node_box,
+                portname,
+                if is_box { None } else { Some(&inside) },
+            )
+            .0
         }
     }
-
 }
 /// C: `addXLabels` (postproc.c:405-596) — place the unplaced edge labels with
 /// the map placer and grow the bounding box (`updateBB`).  The object array is
@@ -1855,10 +1924,7 @@ fn add_xlabels(
     let mut lbls: Vec<xlabel::XLabel> = Vec::new();
     // C: `bb.LL = (pointf){DBL_MAX, …}` — the placer's own bounding box over
     // the objects (unplaced anchors, size 0, do not adjust it)
-    let mut placer_bb = (
-        (f64::MAX, f64::MAX),
-        (f64::MIN, f64::MIN),
-    );
+    let mut placer_bb = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
     // per edge: the lbls slot its unplaced label landed in (obj order)
     let mut label_slot: Vec<Option<usize>> = vec![None; edges.len()];
     // C walks `agfstout`/`agnxtout` = per tail, ascending (head AGSEQ, edge
@@ -1886,7 +1952,11 @@ fn add_xlabels(
             if label.set {
                 continue;
             }
-            let seed = e.spl.last().map(spline::edge_midpoint).unwrap_or((0.0, 0.0));
+            let seed = e
+                .spl
+                .last()
+                .map(spline::edge_midpoint)
+                .unwrap_or((0.0, 0.0));
             // addXLabel: a zero-size anchor object at the seed point
             objs.push(xlabel::Obj {
                 pos: seed,
@@ -1905,10 +1975,10 @@ fn add_xlabels(
     // feeds `xlinitialize`'s Hilbert depth, and the verified scan order chain
     // (shared with render/plain.rs) turns it into the candidate order
     for o in &objs {
-        placer_bb.0 .0 = placer_bb.0 .0.min(o.pos.0);
-        placer_bb.0 .1 = placer_bb.0 .1.min(o.pos.1);
-        placer_bb.1 .0 = placer_bb.1 .0.max(o.pos.0 + o.sz.0);
-        placer_bb.1 .1 = placer_bb.1 .1.max(o.pos.1 + o.sz.1);
+        placer_bb.0.0 = placer_bb.0.0.min(o.pos.0);
+        placer_bb.0.1 = placer_bb.0.1.min(o.pos.1);
+        placer_bb.1.0 = placer_bb.1.0.max(o.pos.0 + o.sz.0);
+        placer_bb.1.1 = placer_bb.1.1.max(o.pos.1 + o.sz.1);
     }
     let items: Vec<(Pt, Pt, Pt)> = objs
         .iter()
@@ -1956,26 +2026,29 @@ fn add_xlabels(
 fn grow_bb(bb: &mut (Pt, Pt), pos: Pt, dimen: (f64, f64)) {
     let min = (pos.0 - dimen.0 / 2.0, pos.1 - dimen.1 / 2.0);
     let max = (pos.0 + dimen.0 / 2.0, pos.1 + dimen.1 / 2.0);
-    bb.0 .0 = bb.0 .0.min(min.0);
-    bb.0 .1 = bb.0 .1.min(min.1);
-    bb.1 .0 = bb.1 .0.max(max.0);
-    bb.1 .1 = bb.1 .1.max(max.1);
+    bb.0.0 = bb.0.0.min(min.0);
+    bb.0.1 = bb.0.1.min(min.1);
+    bb.1.0 = bb.1.0.max(max.0);
+    bb.1.1 = bb.1.1.max(max.1);
 }
 
 /// C: `init_job_viewport` + `init_job_pagination` + `setup_page`.
 fn paginate(bb: &(Pt, Pt)) -> PageInfo {
     let pad = DEFAULT_PAD;
-    let job_bb = ((bb.0 .0 - pad, bb.0 .1 - pad), (bb.1 .0 + pad, bb.1 .1 + pad));
-    let sz = (job_bb.1 .0 - job_bb.0 .0, job_bb.1 .1 - job_bb.0 .1);
+    let job_bb = ((bb.0.0 - pad, bb.0.1 - pad), (bb.1.0 + pad, bb.1.1 + pad));
+    let sz = (job_bb.1.0 - job_bb.0.0, job_bb.1.1 - job_bb.0.1);
     let width = round_up(sz.0);
     let height = round_up(sz.1);
     let page_bb = ((0i64, 0i64), (width, height));
-    let focus = ((bb.0 .0 + bb.1 .0) / 2.0, (bb.0 .1 + bb.1 .1) / 2.0);
+    let focus = ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0);
     // C: `job->pageSize = imageSize / zoom` — the *unrounded* size; only
     // `width`/`height`/`pageBoundingBox` go through ROUND
     let page_size = sz;
-    let clip = (sub_pt(focus, div_pt(page_size, 2.0)), add_pt(focus, div_pt(page_size, 2.0)));
-    let translation = (-clip.0 .0, -clip.1 .1);
+    let clip = (
+        sub_pt(focus, div_pt(page_size, 2.0)),
+        add_pt(focus, div_pt(page_size, 2.0)),
+    );
+    let translation = (-clip.0.0, -clip.1.1);
     PageInfo {
         width,
         height,
@@ -2096,8 +2169,8 @@ fn emit_fields(out: &mut Vec<Prim>, f: &Field, coord: Pt, n: &NodeRt) {
     if let Some(lp) = &f.lp {
         let mut label = (**lp).clone();
         label.pos = (
-            (f.b.0 .0 + f.b.1 .0) / 2.0 + coord.0,
-            (f.b.0 .1 + f.b.1 .1) / 2.0 + coord.1,
+            (f.b.0.0 + f.b.1.0) / 2.0 + coord.0,
+            (f.b.0.1 + f.b.1.1) / 2.0 + coord.1,
         );
         emit_plain_label(out, &label);
     }
@@ -2107,18 +2180,23 @@ fn emit_fields(out: &mut Vec<Prim>, f: &Field, coord: Pt, n: &NodeRt) {
         if i > 0 {
             let af: [Pt; 2] = if f.lr {
                 [
-                    (f.fld[i].b.0 .0 + coord.0, f.fld[i].b.0 .1 + coord.1),
-                    (f.fld[i].b.0 .0 + coord.0, f.fld[i].b.1 .1 + coord.1),
+                    (f.fld[i].b.0.0 + coord.0, f.fld[i].b.0.1 + coord.1),
+                    (f.fld[i].b.0.0 + coord.0, f.fld[i].b.1.1 + coord.1),
                 ]
             } else {
                 [
-                    (f.fld[i].b.0 .0 + coord.0, f.fld[i].b.1 .1 + coord.1),
-                    (f.fld[i].b.1 .0 + coord.0, f.fld[i].b.1 .1 + coord.1),
+                    (f.fld[i].b.0.0 + coord.0, f.fld[i].b.1.1 + coord.1),
+                    (f.fld[i].b.1.0 + coord.0, f.fld[i].b.1.1 + coord.1),
                 ]
             };
             out.push(Prim::Polyline {
                 pts: af.to_vec(),
-                style: Style::shape(Paint::Str(DEFAULT_FILL), n.colors.stroke.clone(), penwidth, pen),
+                style: Style::shape(
+                    Paint::Str(DEFAULT_FILL),
+                    n.colors.stroke.clone(),
+                    penwidth,
+                    pen,
+                ),
             });
         }
         emit_fields(out, &f.fld[i], coord, n);
@@ -2181,15 +2259,15 @@ fn emit_html_txt(out: &mut Vec<Prim>, t: &html::Txt, label: &TextLabel) {
     if t.spans.is_empty() {
         return;
     }
-    let halfwidth_x = (t.b.1 .0 - t.b.0 .0) / 2.0;
+    let halfwidth_x = (t.b.1.0 - t.b.0.0) / 2.0;
     let p = (
-        label.pos.0 + (t.b.1 .0 + t.b.0 .0) / 2.0,
-        label.pos.1 + (t.b.1 .1 + t.b.0 .1) / 2.0,
+        label.pos.0 + (t.b.1.0 + t.b.0.0) / 2.0,
+        label.pos.1 + (t.b.1.1 + t.b.0.1) / 2.0,
     );
     let center_x = p.0;
     let left_x = center_x - halfwidth_x;
     let right_x = center_x + halfwidth_x;
-    let mut p_y = p.1 + (t.b.1 .1 - t.b.0 .1) / 2.0;
+    let mut p_y = p.1 + (t.b.1.1 - t.b.0.1) / 2.0;
     let env_font = Font {
         name: label.fontname.clone(),
         size: label.fontsize,
@@ -2308,9 +2386,10 @@ fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
         }
     }
     if let Some(label) = &e.label
-        && label.set {
-            emit_plain_label(&mut out, label);
-        }
+        && label.set
+    {
+        emit_plain_label(&mut out, label);
+    }
     out
 }
 
@@ -2330,7 +2409,7 @@ fn overlap_label(pos: Pt, dimen: (f64, f64), b: (Pt, Pt)) -> bool {
     let s = (dimen.0 / 2.0, dimen.1 / 2.0);
     let ll = (pos.0 - s.0, pos.1 - s.1);
     let ur = (pos.0 + s.0, pos.1 + s.1);
-    b.1 .0 >= ll.0 && ur.0 >= b.0 .0 && b.1 .1 >= ll.1 && ur.1 >= b.0 .1
+    b.1.0 >= ll.0 && ur.0 >= b.0.0 && b.1.1 >= ll.1 && ur.1 >= b.0.1
 }
 
 /// C: `edge_in_box` (emit.c:2686) — the spline's bb, the (unplaced counts too)
@@ -2338,10 +2417,7 @@ fn overlap_label(pos: Pt, dimen: (f64, f64), b: (Pt, Pt)) -> bool {
 fn edge_in_box(e: &EdgeRt, b: (Pt, Pt)) -> bool {
     for spl in &e.spl {
         let bb = spline_bb(spl);
-        let ovl = b.1 .0 >= bb.0 .0
-            && bb.1 .0 >= b.0 .0
-            && b.1 .1 >= bb.0 .1
-            && bb.1 .1 >= b.0 .1;
+        let ovl = b.1.0 >= bb.0.0 && bb.1.0 >= b.0.0 && b.1.1 >= bb.0.1 && bb.1.1 >= b.0.1;
         if ovl {
             return true;
         }
@@ -2368,10 +2444,10 @@ fn spline_bb(spl: &spline::Bezier) -> (Pt, Pt) {
     let mut bb = (first, first);
     // expandbp(&bb, p) (geomprocs.h:45)
     let expand = |bb: &mut (Pt, Pt), p: Pt| {
-        bb.0 .0 = bb.0 .0.min(p.0);
-        bb.0 .1 = bb.0 .1.min(p.1);
-        bb.1 .0 = bb.1 .0.max(p.0);
-        bb.1 .1 = bb.1 .1.max(p.1);
+        bb.0.0 = bb.0.0.min(p.0);
+        bb.0.1 = bb.0.1.min(p.1);
+        bb.1.0 = bb.1.0.max(p.0);
+        bb.1.1 = bb.1.1.max(p.1);
     };
     let mut i = 1;
     while i < spl.list.len() {
@@ -2400,7 +2476,12 @@ fn spline_bb(spl: &spline::Bezier) -> (Pt, Pt) {
 }
 
 /// C: `emit_background` — the page rectangle.
-fn emit_background(out: &mut Vec<Prim>, graph: &Graph, clip: (Pt, Pt), scheme: &color::ColorScheme) {
+fn emit_background(
+    out: &mut Vec<Prim>,
+    graph: &Graph,
+    clip: (Pt, Pt),
+    scheme: &color::ColorScheme,
+) {
     let bgcolor = graph
         .attr(&[], AttrCat::Graph, "bgcolor")
         .unwrap_or("")
@@ -2454,7 +2535,7 @@ fn emit(graph: &Graph, nodes: &[NodeRt], edges: &[EdgeRt], clip: (Pt, Pt)) -> Ve
             (n.coord.0 - n.lw, n.coord.1 - n.ht / 2.0),
             (n.coord.0 + n.rw, n.coord.1 + n.ht / 2.0),
         );
-        clip.1 .0 >= ll.0 && ur.0 >= clip.0 .0 && clip.1 .1 >= ll.1 && ur.1 >= clip.0 .1
+        clip.1.0 >= ll.0 && ur.0 >= clip.0.0 && clip.1.1 >= ll.1 && ur.1 >= clip.0.1
     };
     // C's ids are `AGSEQ`: the creation order of each object kind, 1-based
     // (`getObjId`)
@@ -2524,7 +2605,11 @@ fn edge_title(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
 /// C: `emit_edge`'s comment — `agnameof(agtail) -> agnameof(aghead)`, without
 /// ports (ports only appear in the `<title>`, through `\E`).
 fn edge_comment(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
-    let arrow = if matches!(graph.kind, GraphKind::Digraph) { "->" } else { "--" };
+    let arrow = if matches!(graph.kind, GraphKind::Digraph) {
+        "->"
+    } else {
+        "--"
+    };
     format!(
         "{}{}{}",
         graph.node(e.tail).name,
@@ -2609,7 +2694,7 @@ mod spline_bb_tests {
         };
         let bb = spline_bb(&spl);
         let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
-        assert!(close(bb.0 .0, 0.0) && close(bb.0 .1, -5.0), "{bb:?}");
-        assert!(close(bb.1 .0, 45.0) && close(bb.1 .1, 15.0), "{bb:?}");
+        assert!(close(bb.0.0, 0.0) && close(bb.0.1, -5.0), "{bb:?}");
+        assert!(close(bb.1.0, 45.0) && close(bb.1.1, 15.0), "{bb:?}");
     }
 }

@@ -54,29 +54,34 @@ pub fn arrow_flags(
     tail_attr: Option<&str>,
 ) -> (u32, u32) {
     let mut sflag = ARR_TYPE_NONE;
-    let mut eflag = if directed { ARR_TYPE_NORM } else { ARR_TYPE_NONE };
+    let mut eflag = if directed {
+        ARR_TYPE_NORM
+    } else {
+        ARR_TYPE_NONE
+    };
     if let Some(dir) = dir_attr
-        && !dir.is_empty() {
-            match dir {
-                "forward" => {
-                    sflag = ARR_TYPE_NONE;
-                    eflag = ARR_TYPE_NORM;
-                }
-                "back" => {
-                    sflag = ARR_TYPE_NORM;
-                    eflag = ARR_TYPE_NONE;
-                }
-                "both" => {
-                    sflag = ARR_TYPE_NORM;
-                    eflag = ARR_TYPE_NORM;
-                }
-                "none" => {
-                    sflag = ARR_TYPE_NONE;
-                    eflag = ARR_TYPE_NONE;
-                }
-                _ => {}
+        && !dir.is_empty()
+    {
+        match dir {
+            "forward" => {
+                sflag = ARR_TYPE_NONE;
+                eflag = ARR_TYPE_NORM;
             }
+            "back" => {
+                sflag = ARR_TYPE_NORM;
+                eflag = ARR_TYPE_NONE;
+            }
+            "both" => {
+                sflag = ARR_TYPE_NORM;
+                eflag = ARR_TYPE_NORM;
+            }
+            "none" => {
+                sflag = ARR_TYPE_NONE;
+                eflag = ARR_TYPE_NONE;
+            }
+            _ => {}
         }
+    }
     if eflag == ARR_TYPE_NORM
         && let Some(head) = head_attr
         && !head.is_empty()
@@ -119,7 +124,11 @@ const ARROW_NAMES: &[(&str, u32)] = &[
 
 /// C: `arrow_match_name_frag` (arrows.c:160-172) — the first table entry that
 /// prefixes `name`, returning the rest.
-fn arrow_match_name_frag<'a>(name: &'a str, names: &[(&str, u32)], flag: &mut u32) -> Option<&'a str> {
+fn arrow_match_name_frag<'a>(
+    name: &'a str,
+    names: &[(&str, u32)],
+    flag: &mut u32,
+) -> Option<&'a str> {
     for (n, t) in names {
         if let Some(rest) = name.strip_prefix(*n) {
             *flag |= *t;
@@ -402,21 +411,21 @@ fn check_control_points(cp: &[Pt; 4]) -> bool {
 pub fn update_bb_bz(bb: &mut (Pt, Pt), cp: &[Pt; 4]) {
     let outside = cp
         .iter()
-        .any(|p| p.0 > bb.1 .0 || p.0 < bb.0 .0 || p.1 > bb.1 .1 || p.1 < bb.0 .1);
+        .any(|p| p.0 > bb.1.0 || p.0 < bb.0.0 || p.1 > bb.1.1 || p.1 < bb.0.1);
     if !outside {
         return;
     }
     if check_control_points(cp) {
         for p in cp {
-            if p.0 > bb.1 .0 {
-                bb.1 .0 = p.0;
-            } else if p.0 < bb.0 .0 {
-                bb.0 .0 = p.0;
+            if p.0 > bb.1.0 {
+                bb.1.0 = p.0;
+            } else if p.0 < bb.0.0 {
+                bb.0.0 = p.0;
             }
-            if p.1 > bb.1 .1 {
-                bb.1 .1 = p.1;
-            } else if p.1 < bb.0 .1 {
-                bb.0 .1 = p.1;
+            if p.1 > bb.1.1 {
+                bb.1.1 = p.1;
+            } else if p.1 < bb.0.1 {
+                bb.0.1 = p.1;
             }
         }
     } else {
@@ -449,11 +458,7 @@ fn inside_test(shape: &EndShape<'_>, bp: Option<&(Pt, Pt)>, p: Pt) -> bool {
 }
 
 /// C: `bezier_clip(inside, sp, left_inside)` — binary search for the boundary.
-pub(crate) fn bezier_clip(
-    inside: &dyn Fn(Pt) -> bool,
-    sp: &mut [Pt; 4],
-    left_inside: bool,
-) {
+pub(crate) fn bezier_clip(inside: &dyn Fn(Pt) -> bool, sp: &mut [Pt; 4], left_inside: bool) {
     let mut seg;
     let mut best = *sp;
     let mut low = 0.0f64;
@@ -494,12 +499,7 @@ pub(crate) fn bezier_clip(
 }
 
 /// C: `shape_clip0` — clip the (node-relative) curve to the shape.
-fn shape_clip0(
-    inside: &dyn Fn(Pt) -> bool,
-    coord: Pt,
-    curve: &mut [Pt; 4],
-    left_inside: bool,
-) {
+fn shape_clip0(inside: &dyn Fn(Pt) -> bool, coord: Pt, curve: &mut [Pt; 4], left_inside: bool) {
     let mut c = *curve;
     for p in &mut c {
         *p = (p.0 - coord.0, p.1 - coord.1);
@@ -562,7 +562,10 @@ pub fn clip_and_install(
         let test = |p: Pt| inside_test(tail_shape, bp, p);
         start = 0;
         while start < pn.saturating_sub(4) {
-            let p2 = (ps[start + 3].0 - tail_coord.0, ps[start + 3].1 - tail_coord.1);
+            let p2 = (
+                ps[start + 3].0 - tail_coord.0,
+                ps[start + 3].1 - tail_coord.1,
+            );
             if !test(p2) {
                 break;
             }
@@ -606,10 +609,26 @@ pub fn clip_and_install(
     // arrow_clip: `swapEnds` and `splineMerge` are both false for neato
     let (sflag, eflag) = (sflag0, eflag0);
     if sflag != 0 {
-        start = arrow_start_clip(&mut ps, start, end, &mut newspl, sflag, tail_penwidth, tail_arrowsize);
+        start = arrow_start_clip(
+            &mut ps,
+            start,
+            end,
+            &mut newspl,
+            sflag,
+            tail_penwidth,
+            tail_arrowsize,
+        );
     }
     if eflag != 0 {
-        end = arrow_end_clip(&mut ps, start, end, &mut newspl, eflag, head_penwidth, head_arrowsize);
+        end = arrow_end_clip(
+            &mut ps,
+            start,
+            end,
+            &mut newspl,
+            eflag,
+            head_penwidth,
+            head_arrowsize,
+        );
     }
     // install: the list carries every point from `start` through `end + 3`,
     // and the box grows per three-point segment
@@ -738,13 +757,29 @@ pub fn arrow_type_normal0(p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, [Pt; 5
     let mut q = (p.0 + u.0, p.1 + u.1);
     let origin = (0.0, 0.0);
     let v_inv = (-v.0, -v.1);
-    let normal_left = if flag & ARR_MOD_RIGHT != 0 { origin } else { v_inv };
+    let normal_left = if flag & ARR_MOD_RIGHT != 0 {
+        origin
+    } else {
+        v_inv
+    };
     let normal_right = if flag & ARR_MOD_LEFT != 0 { origin } else { v };
-    let base_left = if flag & ARR_MOD_INV != 0 { normal_right } else { normal_left };
-    let base_right = if flag & ARR_MOD_INV != 0 { normal_left } else { normal_right };
+    let base_left = if flag & ARR_MOD_INV != 0 {
+        normal_right
+    } else {
+        normal_left
+    };
+    let base_right = if flag & ARR_MOD_INV != 0 {
+        normal_left
+    } else {
+        normal_right
+    };
     let normal_tip = (-u.0, -u.1);
     let inv_tip = u;
-    let big_p = if flag & ARR_MOD_INV != 0 { inv_tip } else { normal_tip };
+    let big_p = if flag & ARR_MOD_INV != 0 {
+        inv_tip
+    } else {
+        normal_tip
+    };
 
     let mut delta_base = (0.0, 0.0);
     let mut delta_tip = (0.0, 0.0);
@@ -752,7 +787,11 @@ pub fn arrow_type_normal0(p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, [Pt; 5
         let hyp = (big_p.0 * big_p.0 + big_p.1 * big_p.1).sqrt();
         let cos_phi = big_p.0 / hyp;
         let sin_phi = big_p.1 / hyp;
-        let phi = if big_p.1 > 0.0 { cos_phi.acos() } else { -cos_phi.acos() };
+        let phi = if big_p.1 > 0.0 {
+            cos_phi.acos()
+        } else {
+            -cos_phi.acos()
+        };
         if flag & ARR_MOD_LEFT != 0 {
             let shape = miter_shape(base_left, big_p, base_right, penwidth);
             let p1 = shape.1;
@@ -760,7 +799,11 @@ pub fn arrow_type_normal0(p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, [Pt; 5
             let dy = p1.1 - big_p.1;
             let h = (dx * dx + dy * dy).sqrt();
             let cos_alpha = dx / h;
-            let alpha = if dy > 0.0 { cos_alpha.acos() } else { -cos_alpha.acos() };
+            let alpha = if dy > 0.0 {
+                cos_alpha.acos()
+            } else {
+                -cos_alpha.acos()
+            };
             let gamma = alpha - phi;
             let l = h * gamma.cos();
             delta_tip = (l * cos_phi, l * sin_phi);
@@ -771,7 +814,11 @@ pub fn arrow_type_normal0(p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, [Pt; 5
             let dy = p2.1 - big_p.1;
             let h = (dx * dx + dy * dy).sqrt();
             let cos_alpha = dx / h;
-            let alpha = if dy > 0.0 { cos_alpha.acos() } else { -cos_alpha.acos() };
+            let alpha = if dy > 0.0 {
+                cos_alpha.acos()
+            } else {
+                -cos_alpha.acos()
+            };
             let gamma = alpha - phi;
             let l = h * gamma.cos();
             delta_tip = (l * cos_phi, l * sin_phi);
@@ -823,7 +870,11 @@ fn miter_shape(base_left: Pt, p: Pt, base_right: Pt, penwidth: f64) -> (Pt, Pt, 
     let hypota = (dxa * dxa + dya * dya).sqrt();
     let cos_alpha = dxa / hypota;
     let sin_alpha = dya / hypota;
-    let alpha = if dya > 0.0 { cos_alpha.acos() } else { -cos_alpha.acos() };
+    let alpha = if dya > 0.0 {
+        cos_alpha.acos()
+    } else {
+        -cos_alpha.acos()
+    };
 
     let p1 = (
         p.0 - penwidth / 2.0 * sin_alpha,
@@ -834,7 +885,11 @@ fn miter_shape(base_left: Pt, p: Pt, base_right: Pt, penwidth: f64) -> (Pt, Pt, 
     let dyb = base_right.1 - p.1;
     let hypotb = (dxb * dxb + dyb * dyb).sqrt();
     let cos_beta = dxb / hypotb;
-    let beta = if dyb > 0.0 { cos_beta.acos() } else { -cos_beta.acos() };
+    let beta = if dyb > 0.0 {
+        cos_beta.acos()
+    } else {
+        -cos_beta.acos()
+    };
 
     let beta_rev = beta - std::f64::consts::PI;
     let mut theta = beta_rev - alpha;
@@ -937,9 +992,18 @@ pub fn make_straight_edges(
     _leader_head_port: &super::shape::Port,
     nodesep: f64,
     penwidth: f64,
-    #[allow(unused_variables)]
-    arrowsize: f64,
-    specs: &[(Pt, Pt, &super::shape::Port, &super::shape::Port, EndShape<'_>, EndShape<'_>, u32, u32, f64)],
+    #[allow(unused_variables)] arrowsize: f64,
+    specs: &[(
+        Pt,
+        Pt,
+        &super::shape::Port,
+        &super::shape::Port,
+        EndShape<'_>,
+        EndShape<'_>,
+        u32,
+        u32,
+        f64,
+    )],
     bb: &mut (Pt, Pt),
 ) -> Vec<Bezier> {
     let e_cnt = specs.len();
@@ -1078,8 +1142,8 @@ fn self_left(
         }
         label_positions.push(label_pos);
         out.push(clip_and_install(
-            &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth,
-            penwidth, arrowsize, arrowsize, bb,
+            &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
+            arrowsize, arrowsize, bb,
         ));
     }
     (out, label_positions)
@@ -1124,9 +1188,7 @@ fn self_top(
         73 => dx = sgn * (lw - (np.0 - tp.0) + step),
         83 => dx = sgn * (lw - (np.0 - tp.0)),
         84 => dx = sgn * ((lw - (np.0 - tp.0) + (rw - (hp.0 - np.0))) / 2.0 + step),
-        74 | 75 | 85 => {
-            dx = sgn * ((lw - (np.0 - tp.0) + (rw - (hp.0 - np.0))) / 2.0 + 2.0 * step)
-        }
+        74 | 75 | 85 => dx = sgn * ((lw - (np.0 - tp.0) + (rw - (hp.0 - np.0))) / 2.0 + 2.0 * step),
         _ => {}
     }
     let mut ty = f64::min(dy, 3.0 * (np.1 + dy - tp.1));
@@ -1156,8 +1218,8 @@ fn self_top(
         }
         label_positions.push(label_pos);
         out.push(clip_and_install(
-            &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth,
-            penwidth, arrowsize, arrowsize, bb,
+            &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
+            arrowsize, arrowsize, bb,
         ));
     }
     (out, label_positions)
@@ -1218,8 +1280,8 @@ fn self_bottom(
         }
         label_positions.push(label_pos);
         out.push(clip_and_install(
-            &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth,
-            penwidth, arrowsize, arrowsize, bb,
+            &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
+            arrowsize, arrowsize, bb,
         ));
     }
     (out, label_positions)
@@ -1260,31 +1322,90 @@ pub fn make_self_edge(
                 || (tail_port.side & (SIDE_TOP | SIDE_BOTTOM)) == 0))
     {
         self_right(
-            p.coord, p.rw, p.shape, tail_port, head_port, p.sflag, p.eflag, p.cnt, p.stepx,
-            p.penwidth, p.arrowsize, p.label_sizes, bb,
+            p.coord,
+            p.rw,
+            p.shape,
+            tail_port,
+            head_port,
+            p.sflag,
+            p.eflag,
+            p.cnt,
+            p.stepx,
+            p.penwidth,
+            p.arrowsize,
+            p.label_sizes,
+            bb,
         )
     } else if (tail_port.side & SIDE_LEFT) != 0 || (head_port.side & SIDE_LEFT) != 0 {
         if (tail_port.side & SIDE_RIGHT) != 0 || (head_port.side & SIDE_RIGHT) != 0 {
             self_top(
-                p.coord, p.lw, p.rw, p.ht, p.shape, tail_port, head_port, p.sflag, p.eflag,
-                p.cnt, p.stepx, p.penwidth, p.arrowsize, p.label_sizes, bb,
+                p.coord,
+                p.lw,
+                p.rw,
+                p.ht,
+                p.shape,
+                tail_port,
+                head_port,
+                p.sflag,
+                p.eflag,
+                p.cnt,
+                p.stepx,
+                p.penwidth,
+                p.arrowsize,
+                p.label_sizes,
+                bb,
             )
         } else {
             self_left(
-                p.coord, p.lw, p.shape, tail_port, head_port, p.sflag, p.eflag, p.cnt, p.stepx,
-                p.penwidth, p.arrowsize, p.label_sizes, bb,
+                p.coord,
+                p.lw,
+                p.shape,
+                tail_port,
+                head_port,
+                p.sflag,
+                p.eflag,
+                p.cnt,
+                p.stepx,
+                p.penwidth,
+                p.arrowsize,
+                p.label_sizes,
+                bb,
             )
         }
     } else if (tail_port.side & SIDE_TOP) != 0 {
         self_top(
-            p.coord, p.lw, p.rw, p.ht, p.shape, tail_port, head_port, p.sflag, p.eflag, p.cnt,
-            p.stepx, p.penwidth, p.arrowsize, p.label_sizes, bb,
+            p.coord,
+            p.lw,
+            p.rw,
+            p.ht,
+            p.shape,
+            tail_port,
+            head_port,
+            p.sflag,
+            p.eflag,
+            p.cnt,
+            p.stepx,
+            p.penwidth,
+            p.arrowsize,
+            p.label_sizes,
+            bb,
         )
     } else {
         // C: `assert(0)` — the remaining case has the tail port on BOTTOM
         self_bottom(
-            p.coord, p.ht, p.shape, tail_port, head_port, p.sflag, p.eflag, p.cnt, p.stepx,
-            p.penwidth, p.arrowsize, p.label_sizes, bb,
+            p.coord,
+            p.ht,
+            p.shape,
+            tail_port,
+            head_port,
+            p.sflag,
+            p.eflag,
+            p.cnt,
+            p.stepx,
+            p.penwidth,
+            p.arrowsize,
+            p.label_sizes,
+            bb,
         )
     }
 }
@@ -1299,8 +1420,7 @@ pub fn self_right(
     head_port: &super::shape::Port,
     sflag: u32,
     eflag: u32,
-    #[allow(unused_variables)]
-    cnt: usize,
+    #[allow(unused_variables)] cnt: usize,
     stepx: f64,
     penwidth: f64,
     arrowsize: f64,
@@ -1356,20 +1476,8 @@ pub fn self_right(
         }
         label_positions.push(label_pos);
         out.push(clip_and_install(
-            &points,
-            shape,
-            shape,
-            np,
-            np,
-            tail_port,
-            head_port,
-            sflag,
-            eflag,
-            penwidth,
-            penwidth,
-            arrowsize,
-            arrowsize,
-            bb,
+            &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
+            arrowsize, arrowsize, bb,
         ));
     }
     (out, label_positions)
@@ -1388,10 +1496,9 @@ mod tests {
         let p = (0.0, 0.0);
         let bb = arrow_bb(p, (0.0, 0.0), 1.0);
         // u = ((0+ε)·10/(0+ε), (0+ε)·10/(0+ε)) = (10.000001, 10.000001)
-        assert!(bb.0 .0 < 0.0 && bb.1 .0 > 10.0, "{bb:?}");
-        assert!(bb.0 .1 < 0.0 && bb.1 .1 > 10.0, "{bb:?}");
+        assert!(bb.0.0 < 0.0 && bb.1.0 > 10.0, "{bb:?}");
+        assert!(bb.0.1 < 0.0 && bb.1.1 > 10.0, "{bb:?}");
     }
-
 }
 
 #[cfg(test)]
@@ -1409,12 +1516,11 @@ mod user_spline_tests {
         assert_eq!(spl[0].list[0], (f64::INFINITY, f64::NEG_INFINITY));
         // an arrow flag only rides on an explicit ` e,` anchor
         assert_eq!(spl[0].eflag, 0);
-        assert!(parse_user_spline("nan,0 1,1 2,2 3,3", 0, 1)
-            .expect("nan parses")
-            [0]
-            .list[0]
-            .0
-            .is_nan());
+        assert!(
+            parse_user_spline("nan,0 1,1 2,2 3,3", 0, 1).expect("nan parses")[0].list[0]
+                .0
+                .is_nan()
+        );
     }
 
     /// C: `strtod`'s prefix — inf/nan and hex floats are part of `%lf`.
@@ -1422,7 +1528,10 @@ mod user_spline_tests {
     fn c_strtod_prefixes() {
         assert_eq!(crate::gvc::c_strtod("inf"), Some((f64::INFINITY, 3)));
         // 2 whitespace + sign + 3 letters
-        assert_eq!(crate::gvc::c_strtod("  -INFx"), Some((f64::NEG_INFINITY, 6)));
+        assert_eq!(
+            crate::gvc::c_strtod("  -INFx"),
+            Some((f64::NEG_INFINITY, 6))
+        );
         // NaN != NaN, so compare the consumed length and the value separately
         let (v, used) = crate::gvc::c_strtod("nan(3)").expect("nan parses");
         assert_eq!(used, 6);

@@ -152,11 +152,7 @@ fn scan_hex(p: &str, width: usize) -> Option<(u32, usize)> {
             None => break,
         }
     }
-    if i == 0 {
-        None
-    } else {
-        Some((val, i))
-    }
+    if i == 0 { None } else { Some((val, i)) }
 }
 
 /// C: `colorxlate(str, color, RGBA_BYTE)` — the numeric forms first, then the
@@ -184,53 +180,60 @@ pub fn colorxlate(scheme: &ColorScheme, name: &str) -> (GvColor, bool) {
         if count >= 3 {
             let byte = |v: u32| (v & 0xff) as u8;
             return (
-                GvColor::Rgba([byte(fields[0]), byte(fields[1]), byte(fields[2]), byte(fields[3])]),
+                GvColor::Rgba([
+                    byte(fields[0]),
+                    byte(fields[1]),
+                    byte(fields[2]),
+                    byte(fields[3]),
+                ]),
                 true,
             );
         }
         // C's 3-digit form: `strlen(p) == 4 && sscanf(p, "#%1x%1x%1x", …)`
         if p.len() == 4
-            && let Some(rest) = p.strip_prefix('#') {
-                let mut vals = [0u32; 3];
-                let mut idx = 0;
-                let mut ok = true;
-                for field in &mut vals {
-                    match scan_hex(&rest[idx..], 1) {
-                        Some((v, used)) => {
-                            *field = v;
-                            idx += used;
-                        }
-                        None => {
-                            ok = false;
-                            break;
-                        }
+            && let Some(rest) = p.strip_prefix('#')
+        {
+            let mut vals = [0u32; 3];
+            let mut idx = 0;
+            let mut ok = true;
+            for field in &mut vals {
+                match scan_hex(&rest[idx..], 1) {
+                    Some((v, used)) => {
+                        *field = v;
+                        idx += used;
+                    }
+                    None => {
+                        ok = false;
+                        break;
                     }
                 }
-                if ok {
-                    let e = |v: u32| (v | (v << 4)) as u8;
-                    return (GvColor::Rgba([e(vals[0]), e(vals[1]), e(vals[2]), 255]), true);
-                }
             }
+            if ok {
+                let e = |v: u32| (v | (v << 4)) as u8;
+                return (
+                    GvColor::Rgba([e(vals[0]), e(vals[1]), e(vals[2]), 255]),
+                    true,
+                );
+            }
+        }
     }
 
     // C: hsv form `.6 .5 .3 [1]` — commas (or blanks) separate the fields
     if (p.starts_with('.') || p.starts_with(|c: char| c.is_ascii_digit()))
-        && let Some(values) = scan_hsv(p) {
-            let [h, s, v, a] = values;
-            let clip = |x: f64| x.max(0.0).min(1.0);
-            let (h, s, v, a) = (clip(h), clip(s), clip(v), clip(a));
-            let (r, g, b) = hsv2rgb(h, s, v);
-            // C: `(unsigned char)(R * 255)` — the inputs are clipped to [0,1]
-            // first, so the product is in range and the cast is exact
-            let byte = |x: f64| -> u8 {
-                debug_assert!((0.0..=255.0).contains(&(x * 255.0)));
-                (x * 255.0) as u8
-            };
-            return (
-                GvColor::Rgba([byte(r), byte(g), byte(b), byte(a)]),
-                true,
-            );
-        }
+        && let Some(values) = scan_hsv(p)
+    {
+        let [h, s, v, a] = values;
+        let clip = |x: f64| x.max(0.0).min(1.0);
+        let (h, s, v, a) = (clip(h), clip(s), clip(v), clip(a));
+        let (r, g, b) = hsv2rgb(h, s, v);
+        // C: `(unsigned char)(R * 255)` — the inputs are clipped to [0,1]
+        // first, so the product is in range and the cast is exact
+        let byte = |x: f64| -> u8 {
+            debug_assert!((0.0..=255.0).contains(&(x * 255.0)));
+            (x * 255.0) as u8
+        };
+        return (GvColor::Rgba([byte(r), byte(g), byte(b), byte(a)]), true);
+    }
 
     // named color
     let canon = resolve_color(scheme, p);
@@ -349,44 +352,152 @@ pub fn resolve(scheme: &ColorScheme, name: &str) -> GvColor {
 /// C: `svg_knowncolors` (`gvrender_core_svg.c:732-773`), LANG_C sorted — the
 /// SVG device's `knowncolors`.
 pub static KNOWN_COLORS: &[&str] = &[
-    "aliceblue", "antiquewhite", "aqua", "aquamarine", "azure",
-    "beige", "bisque", "black", "blanchedalmond", "blue",
-    "blueviolet", "brown", "burlywood",
-    "cadetblue", "chartreuse", "chocolate", "coral",
-    "cornflowerblue", "cornsilk", "crimson", "cyan",
-    "darkblue", "darkcyan", "darkgoldenrod", "darkgray",
-    "darkgreen", "darkgrey", "darkkhaki", "darkmagenta",
-    "darkolivegreen", "darkorange", "darkorchid", "darkred",
-    "darksalmon", "darkseagreen", "darkslateblue", "darkslategray",
-    "darkslategrey", "darkturquoise", "darkviolet", "deeppink",
-    "deepskyblue", "dimgray", "dimgrey", "dodgerblue",
-    "firebrick", "floralwhite", "forestgreen", "fuchsia",
-    "gainsboro", "ghostwhite", "gold", "goldenrod", "gray",
-    "green", "greenyellow", "grey",
-    "honeydew", "hotpink", "indianred",
-    "indigo", "ivory", "khaki",
-    "lavender", "lavenderblush", "lawngreen", "lemonchiffon",
-    "lightblue", "lightcoral", "lightcyan", "lightgoldenrodyellow",
-    "lightgray", "lightgreen", "lightgrey", "lightpink",
-    "lightsalmon", "lightseagreen", "lightskyblue",
-    "lightslategray", "lightslategrey", "lightsteelblue",
-    "lightyellow", "lime", "limegreen", "linen",
-    "magenta", "maroon", "mediumaquamarine", "mediumblue",
-    "mediumorchid", "mediumpurple", "mediumseagreen",
-    "mediumslateblue", "mediumspringgreen", "mediumturquoise",
-    "mediumvioletred", "midnightblue", "mintcream",
-    "mistyrose", "moccasin",
-    "navajowhite", "navy", "oldlace",
-    "olive", "olivedrab", "orange", "orangered", "orchid",
-    "palegoldenrod", "palegreen", "paleturquoise",
-    "palevioletred", "papayawhip", "peachpuff", "peru", "pink",
-    "plum", "powderblue", "purple",
-    "red", "rosybrown", "royalblue",
-    "saddlebrown", "salmon", "sandybrown", "seagreen", "seashell",
-    "sienna", "silver", "skyblue", "slateblue", "slategray",
-    "slategrey", "snow", "springgreen", "steelblue",
-    "tan", "teal", "thistle", "tomato", "transparent", "turquoise",
+    "aliceblue",
+    "antiquewhite",
+    "aqua",
+    "aquamarine",
+    "azure",
+    "beige",
+    "bisque",
+    "black",
+    "blanchedalmond",
+    "blue",
+    "blueviolet",
+    "brown",
+    "burlywood",
+    "cadetblue",
+    "chartreuse",
+    "chocolate",
+    "coral",
+    "cornflowerblue",
+    "cornsilk",
+    "crimson",
+    "cyan",
+    "darkblue",
+    "darkcyan",
+    "darkgoldenrod",
+    "darkgray",
+    "darkgreen",
+    "darkgrey",
+    "darkkhaki",
+    "darkmagenta",
+    "darkolivegreen",
+    "darkorange",
+    "darkorchid",
+    "darkred",
+    "darksalmon",
+    "darkseagreen",
+    "darkslateblue",
+    "darkslategray",
+    "darkslategrey",
+    "darkturquoise",
+    "darkviolet",
+    "deeppink",
+    "deepskyblue",
+    "dimgray",
+    "dimgrey",
+    "dodgerblue",
+    "firebrick",
+    "floralwhite",
+    "forestgreen",
+    "fuchsia",
+    "gainsboro",
+    "ghostwhite",
+    "gold",
+    "goldenrod",
+    "gray",
+    "green",
+    "greenyellow",
+    "grey",
+    "honeydew",
+    "hotpink",
+    "indianred",
+    "indigo",
+    "ivory",
+    "khaki",
+    "lavender",
+    "lavenderblush",
+    "lawngreen",
+    "lemonchiffon",
+    "lightblue",
+    "lightcoral",
+    "lightcyan",
+    "lightgoldenrodyellow",
+    "lightgray",
+    "lightgreen",
+    "lightgrey",
+    "lightpink",
+    "lightsalmon",
+    "lightseagreen",
+    "lightskyblue",
+    "lightslategray",
+    "lightslategrey",
+    "lightsteelblue",
+    "lightyellow",
+    "lime",
+    "limegreen",
+    "linen",
+    "magenta",
+    "maroon",
+    "mediumaquamarine",
+    "mediumblue",
+    "mediumorchid",
+    "mediumpurple",
+    "mediumseagreen",
+    "mediumslateblue",
+    "mediumspringgreen",
+    "mediumturquoise",
+    "mediumvioletred",
+    "midnightblue",
+    "mintcream",
+    "mistyrose",
+    "moccasin",
+    "navajowhite",
+    "navy",
+    "oldlace",
+    "olive",
+    "olivedrab",
+    "orange",
+    "orangered",
+    "orchid",
+    "palegoldenrod",
+    "palegreen",
+    "paleturquoise",
+    "palevioletred",
+    "papayawhip",
+    "peachpuff",
+    "peru",
+    "pink",
+    "plum",
+    "powderblue",
+    "purple",
+    "red",
+    "rosybrown",
+    "royalblue",
+    "saddlebrown",
+    "salmon",
+    "sandybrown",
+    "seagreen",
+    "seashell",
+    "sienna",
+    "silver",
+    "skyblue",
+    "slateblue",
+    "slategray",
+    "slategrey",
+    "snow",
+    "springgreen",
+    "steelblue",
+    "tan",
+    "teal",
+    "thistle",
+    "tomato",
+    "transparent",
+    "turquoise",
     "violet",
-    "wheat", "white", "whitesmoke",
-    "yellow", "yellowgreen",
+    "wheat",
+    "white",
+    "whitesmoke",
+    "yellow",
+    "yellowgreen",
 ];

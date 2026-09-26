@@ -74,7 +74,12 @@ fn error_lines(stderr: &str) -> String {
 /// Our `Warning: ` lines must each be matched by C's, with the same
 /// multiplicity and in the same relative order — the port never invents a
 /// diagnostic (C's extra warnings are the documented gap, not ours).
-fn assert_warnings_are_ours_subset(ours_err: &str, theirs_err: &str, context: &str, spelling: &str) {
+fn assert_warnings_are_ours_subset(
+    ours_err: &str,
+    theirs_err: &str,
+    context: &str,
+    spelling: &str,
+) {
     let ours: Vec<&str> = ours_err
         .lines()
         .filter(|l| l.starts_with("Warning: "))
@@ -172,7 +177,11 @@ fn svg_goldens() -> Option<Vec<(PathBuf, &'static str, Vec<u8>)>> {
     .into_iter()
     .filter(|p| p.exists())
     .collect();
-    if let Some(list) = corpus_roots.iter().map(|r| r.join("corpus.list")).find(|p| p.exists()) {
+    if let Some(list) = corpus_roots
+        .iter()
+        .map(|r| r.join("corpus.list"))
+        .find(|p| p.exists())
+    {
         if let Ok(body) = std::fs::read_to_string(list) {
             corpus.extend(body.lines().filter(|l| !l.trim().is_empty()).map(|rel| {
                 corpus_roots
@@ -281,7 +290,12 @@ fn svg_corpus_matches_reference_byte_for_byte() {
         }
         // and the reference still agrees with the golden it was generated from
         let theirs = run_ref(&dot, &[spelling, "-Tsvg"], &input);
-        assert_eq!(theirs.stdout, *expected, "oracle drift on {}", corpus.display());
+        assert_eq!(
+            theirs.stdout,
+            *expected,
+            "oracle drift on {}",
+            corpus.display()
+        );
     }
     assert!(
         failures.is_empty(),
@@ -369,7 +383,8 @@ fn svg_nop_corpus_matches_reference() {
                 continue;
             }
             assert_eq!(
-                ours_filtered, theirs_err,
+                ours_filtered,
+                theirs_err,
                 "{} {}",
                 spelling,
                 corpus.display()
@@ -434,8 +449,14 @@ fn rich_result_layer_is_the_render_input() {
 
     // the background polygon is the clip box; the first group is the first node
     let mut prims = rich.prims.iter();
-    matches!(prims.next().expect("background"), graphviz::rich::Prim::Polygon { .. });
-    matches!(prims.next().expect("node comment"), graphviz::rich::Prim::Comment(_));
+    matches!(
+        prims.next().expect("background"),
+        graphviz::rich::Prim::Polygon { .. }
+    );
+    matches!(
+        prims.next().expect("node comment"),
+        graphviz::rich::Prim::Comment(_)
+    );
 }
 
 /// A pinned full render: the whole 1332-byte document for the minimal
@@ -555,10 +576,11 @@ fn record_orientation_follows_the_real_rankdir() {
     };
     // "a|b|c": horizontal at the default rankdir, vertical under rankdir=LR
     let (w, h) = dim("digraph{n [shape=record, pos=\"0,0\", label=\"aaa|bbb|ccc\"]}");
-    assert!(w > h, "default rankdir stacks `|` fields horizontally ({w}x{h})");
-    let (w, h) = dim(
-        "digraph{rankdir=LR; n [shape=record, pos=\"0,0\", label=\"aaa|bbb|ccc\"]}",
+    assert!(
+        w > h,
+        "default rankdir stacks `|` fields horizontally ({w}x{h})"
     );
+    let (w, h) = dim("digraph{rankdir=LR; n [shape=record, pos=\"0,0\", label=\"aaa|bbb|ccc\"]}");
     assert!(h > w, "rankdir=LR stacks `|` fields vertically ({w}x{h})");
 }
 
@@ -614,7 +636,10 @@ fn aabbaabb_disjoint_in_both_axes_scores_zero() {
     assert_eq!(graphviz::rich::xlabel::aabbaabb_area(here, touching), 0.0);
     // a real overlap: the intersection area
     let overlapping = [5.0, 5.0, 15.0, 15.0];
-    assert_eq!(graphviz::rich::xlabel::aabbaabb_area(here, overlapping), 25.0);
+    assert_eq!(
+        graphviz::rich::xlabel::aabbaabb_area(here, overlapping),
+        25.0
+    );
 }
 
 /// F6: `gvputs_xml` escapes the second and further *consecutive* spaces of
@@ -663,14 +688,21 @@ fn nop_failure_with_labeled_edge_emits_the_empty_edge_group() {
     assert_eq!(code(&ours), 1);
     assert_eq!(ours.stderr, theirs.stderr);
     assert_eq!(ours.stdout, theirs.stdout);
-    assert!(ours.stdout.windows(b"<g id=\"edge1\" class=\"edge\">".len()).any(|w| w == b"<g id=\"edge1\" class=\"edge\">"));
+    assert!(
+        ours.stdout
+            .windows(b"<g id=\"edge1\" class=\"edge\">".len())
+            .any(|w| w == b"<g id=\"edge1\" class=\"edge\">")
+    );
 }
 
 /// F8/P24: shapes C knows but this port does not render fail loudly instead of
 /// producing plausible wrong bytes (star has a custom vertex generator).
 #[test]
 fn unported_shape_fails_loudly() {
-    let out = run_dot(&["-Knop1", "-Tsvg"], b"digraph{a [pos=\"0,0\", shape=star]}");
+    let out = run_dot(
+        &["-Knop1", "-Tsvg"],
+        b"digraph{a [pos=\"0,0\", shape=star]}",
+    );
     assert_eq!(code(&out), 1);
     assert_eq!(out.stdout, b"");
     assert_eq!(
@@ -682,7 +714,10 @@ fn unported_shape_fails_loudly() {
 /// F8/P24: styles this port does not render (rounded corners) fail loudly.
 #[test]
 fn rounded_style_fails_loudly() {
-    let out = run_dot(&["-Knop1", "-Tsvg"], b"digraph{a [pos=\"0,0\", style=rounded]}");
+    let out = run_dot(
+        &["-Knop1", "-Tsvg"],
+        b"digraph{a [pos=\"0,0\", style=rounded]}",
+    );
     assert_eq!(code(&out), 1);
     assert_eq!(out.stdout, b"");
     assert_eq!(
@@ -746,7 +781,15 @@ fn entity_table_is_the_full_transcription() {
             pair[1]
         );
     }
-    for (name, value) in [("copy", 169), ("nbsp", 160), ("times", 215), ("mdash", 8212), ("thetasym", 977), ("theta", 952), ("amp", 38)] {
+    for (name, value) in [
+        ("copy", 169),
+        ("nbsp", 160),
+        ("times", 215),
+        ("mdash", 8212),
+        ("thetasym", 977),
+        ("theta", 952),
+        ("amp", 38),
+    ] {
         assert_eq!(
             graphviz::rich::text::ENTITIES
                 .iter()
@@ -776,7 +819,10 @@ fn html_entity_grammar_matches_the_reference() {
     assert_eq!(s(&conv("A&#12345678;B")), "A&#12345678;B");
     // the full table decodes beyond the XML set; an 8-byte name does not
     // (C's scan stops at ENTITY_NAME_LENGTH_MAX-1 bytes before the `;`)
-    assert_eq!(s(&conv("x&copy;y&times;z&mdash;w&not;")), "x\u{a9}y\u{d7}z\u{2014}w\u{ac}");
+    assert_eq!(
+        s(&conv("x&copy;y&times;z&mdash;w&not;")),
+        "x\u{a9}y\u{d7}z\u{2014}w\u{ac}"
+    );
     assert_eq!(s(&conv("p&thetasym;q&theta;r")), "p&thetasym;q\u{3b8}r");
     // and the decoded bytes are the character's UTF-8 sequence
     assert_eq!(conv("&mdash;"), [0xE2, 0x80, 0x94]);
@@ -819,13 +865,13 @@ fn rotate_parses_with_atoi_semantics() {
         ("\"abc\"", false),
         ("\"\"", false),
     ] {
-        let source = format!(
-            "digraph{{rotate={value}; a [pos=\"0,0\"]; b [pos=\"120,0\"]; a -> b}}"
-        );
+        let source =
+            format!("digraph{{rotate={value}; a [pos=\"0,0\"]; b [pos=\"120,0\"]; a -> b}}");
         let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
         let refused = String::from_utf8_lossy(&ours.stderr).contains("landscape orientation");
         assert_eq!(
-            refused, landscape,
+            refused,
+            landscape,
             "rotate={value}: boundary={refused}, want landscape={landscape} (stderr {:?})",
             String::from_utf8_lossy(&ours.stderr)
         );
@@ -939,7 +985,11 @@ fn forcelabels_defaults_true_and_reads_false() {
             .count()
     };
     assert_eq!(count(&ours.stdout), 0, "forcelabels=false drops the labels");
-    assert_eq!(count(&ours_forced.stdout), 3, "the default forces all three");
+    assert_eq!(
+        count(&ours_forced.stdout),
+        3,
+        "the default forces all three"
+    );
     assert_ne!(ours.stdout, ours_forced.stdout, "the pages must differ");
 
     if let Some(dot) = oracle() {
@@ -1038,7 +1088,11 @@ fn failed_layout_zeroes_every_parsed_position() {
 #[test]
 fn size_scaling_is_a_boundary_but_a_fitting_size_renders() {
     let body = "a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -> b";
-    for (size, scales) in [("\"1,1\"", true), ("\"100,100\"", false), ("\"8.05,8.05!\"", true)] {
+    for (size, scales) in [
+        ("\"1,1\"", true),
+        ("\"100,100\"", false),
+        ("\"8.05,8.05!\"", true),
+    ] {
         let source = format!("digraph{{size={size}; {body}}}");
         let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
         if scales {
@@ -1091,8 +1145,7 @@ fn nop2_reuses_edge_pos_splines_and_nop1_routes() {
     let Some(dot) = oracle() else { return };
     let body = "a [pos=\"0,0\"]; b [pos=\"200,100\"]; \
                 a -> b [pos=\"s,20,20 e,180,90 20,20 90,40 140,60 180,90\"]";
-    let with_plain_edge =
-        format!("digraph{{{body} b -> a [label=\"back\"]}}");
+    let with_plain_edge = format!("digraph{{{body} b -> a [label=\"back\"]}}");
     for (spelling, has_user_spline) in [("-Knop1", false), ("-Knop2", true)] {
         let ours = run_dot(&[spelling, "-Tsvg"], with_plain_edge.as_bytes());
         assert_eq!(code(&ours), 0, "{spelling}");
@@ -1163,7 +1216,11 @@ fn xlabel_scan_walks_the_out_edge_dict() {
     // and the emit draws each edge group in the same dict order
     let b_edge = doc.find("a&#45;&gt;b").expect("a->b group");
     let c_edge = doc.find("a&#45;&gt;c").expect("a->c group");
-    assert_eq!(ours_order, b_edge < c_edge, "label order follows the dict walk");
+    assert_eq!(
+        ours_order,
+        b_edge < c_edge,
+        "label order follows the dict walk"
+    );
 }
 
 /// C-1: `nop_init_edges` runs *before* `compute_bb` (neatoinit.c:535 → 552),
@@ -1309,7 +1366,11 @@ fn labeled_self_loop_grows_the_page() {
     }
     // the labeled self-loop is what widens the page (105pt, probed)
     let doc = String::from_utf8_lossy(
-        &run_dot(&["-Knop1", "-Tsvg"], b"digraph{a[pos=\"0,0\"]; a->a [label=\"cccc\"]}").stdout,
+        &run_dot(
+            &["-Knop1", "-Tsvg"],
+            b"digraph{a[pos=\"0,0\"]; a->a [label=\"cccc\"]}",
+        )
+        .stdout,
     )
     .to_string();
     assert!(doc.contains("width=\"105pt\""), "{doc:?}");
@@ -1357,15 +1418,16 @@ fn scale_and_viewport_fitting_is_a_boundary() {
     let scaled = format!("digraph{{scale=\"0.5\"; {body}}}");
     let ours = run_dot(&["-Knop1", "-Tsvg"], scaled.as_bytes());
     assert_eq!(code(&ours), 1, "scale under nop1");
-    assert!(
-        String::from_utf8_lossy(&ours.stderr).contains("scale attribute's position scaling")
-    );
+    assert!(String::from_utf8_lossy(&ours.stderr).contains("scale attribute's position scaling"));
     assert!(ours.stdout.is_empty());
     let ours = run_dot(&["-Knop2", "-Tsvg"], scaled.as_bytes());
     assert_eq!(code(&ours), 0, "scale under nop2 is inert");
     if let Some(dot) = oracle() {
         let theirs = run_ref(&dot, &["-Knop2", "-Tsvg"], scaled.as_bytes());
-        assert_eq!(String::from_utf8_lossy(&ours.stdout), String::from_utf8_lossy(&theirs.stdout));
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout)
+        );
     }
     // viewport refuses for both engines
     for spelling in ["-Knop1", "-Knop2"] {
@@ -1467,10 +1529,22 @@ fn self_arc_routers_follow_the_port_sides() {
     let Some(dot) = oracle() else { return };
     // probed pages for the left-mirror and over-the-top routers
     let cases = [
-        ("digraph{a [pos=\"0,0\"]; a -> a [tailport=n, headport=w]}", 80),
-        ("digraph{a [pos=\"0,0\"]; a -> a [tailport=w, headport=n]}", 80),
-        ("digraph{a [pos=\"0,0\"]; a -> a [tailport=e, headport=w]}", 85),
-        ("digraph{a [pos=\"0,0\"]; a -> a [tailport=n, headport=s]}", 80),
+        (
+            "digraph{a [pos=\"0,0\"]; a -> a [tailport=n, headport=w]}",
+            80,
+        ),
+        (
+            "digraph{a [pos=\"0,0\"]; a -> a [tailport=w, headport=n]}",
+            80,
+        ),
+        (
+            "digraph{a [pos=\"0,0\"]; a -> a [tailport=e, headport=w]}",
+            85,
+        ),
+        (
+            "digraph{a [pos=\"0,0\"]; a -> a [tailport=n, headport=s]}",
+            80,
+        ),
     ];
     for (source, page) in &cases {
         for spelling in ["-Knop1", "-Knop2"] {
@@ -1482,7 +1556,11 @@ fn self_arc_routers_follow_the_port_sides() {
                 "{source}: expected page {page}pt, got {doc:?}"
             );
             let theirs = run_ref(&dot, &[spelling, "-Tsvg"], source.as_bytes());
-            assert_eq!(doc, String::from_utf8_lossy(&theirs.stdout), "{spelling} {source}");
+            assert_eq!(
+                doc,
+                String::from_utf8_lossy(&theirs.stdout),
+                "{spelling} {source}"
+            );
         }
     }
 }
@@ -1510,8 +1588,7 @@ fn scale_is_inert_below_two_nodes() {
 /// drawing).
 #[test]
 fn unchanged_viewport_renders_normally() {
-    let source =
-        "digraph{viewport=\"262\"; a [pos=\"0,0\"]; b [pos=\"200,0\"]; a -> b [tailport=n]; a -> b}";
+    let source = "digraph{viewport=\"262\"; a [pos=\"0,0\"]; b [pos=\"200,0\"]; a -> b [tailport=n]; a -> b}";
     let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
     assert_eq!(code(&ours), 0, "{source}");
     if let Some(dot) = oracle() {
@@ -1891,9 +1968,7 @@ fn node_label_escapes_match_the_reference() {
     for (label, deterministic) in cases {
         assert_escape_case(
             &dot,
-            &format!(
-                "digraph{{a [pos=\"0,0\", label=\"{label}\"]; b [pos=\"100,0\"]}}"
-            ),
+            &format!("digraph{{a [pos=\"0,0\", label=\"{label}\"]; b [pos=\"100,0\"]}}"),
             deterministic,
         );
     }
@@ -1933,9 +2008,7 @@ fn edge_label_escapes_match_the_reference() {
     for (label, deterministic) in cases {
         assert_escape_case(
             &dot,
-            &format!(
-                "digraph{{a [pos=\"0,0\"]; b [pos=\"100,0\"]; a -> b [label=\"{label}\"]}}"
-            ),
+            &format!("digraph{{a [pos=\"0,0\"]; b [pos=\"100,0\"]; a -> b [label=\"{label}\"]}}"),
             deterministic,
         );
     }
@@ -1982,7 +2055,9 @@ fn record_bad_compass_warns_and_matches() {
     // (source, C's exact stderr)
     let cases = [
         (
-            format!("digraph{{a [pos=\"0,0\", {record}]; b [pos=\"100,0\", {record}]; a -> b [tailport=\"f:zz\", headport=\"g:q\"]}}"),
+            format!(
+                "digraph{{a [pos=\"0,0\", {record}]; b [pos=\"100,0\", {record}]; a -> b [tailport=\"f:zz\", headport=\"g:q\"]}}"
+            ),
             "Warning: node a, port f, unrecognized compass point 'zz' - ignored\n\
              Warning: node b, port g, unrecognized compass point 'q' - ignored\n",
         ),
@@ -1992,7 +2067,9 @@ fn record_bad_compass_warns_and_matches() {
         ),
         (
             // a recognized compass on a recognized field stays silent
-            format!("digraph{{a [pos=\"0,0\", {record}]; b [pos=\"100,0\", {record}]; a -> b [tailport=\"f:n\", headport=\"g:s\"]}}"),
+            format!(
+                "digraph{{a [pos=\"0,0\", {record}]; b [pos=\"100,0\", {record}]; a -> b [tailport=\"f:n\", headport=\"g:s\"]}}"
+            ),
             "",
         ),
     ];

@@ -10,7 +10,9 @@
 //! custom vertex generator (`cylinder`, `note`, …) keep C's fallback of
 //! binding `Shapes[0]`, the `box` template.
 
-use super::text::{late_double_node, late_int_node, late_nnstring_node, late_string_node, TextLabel};
+use super::text::{
+    TextLabel, late_double_node, late_int_node, late_nnstring_node, late_string_node,
+};
 
 /// A graph-space point.
 pub type Pt = (f64, f64);
@@ -357,13 +359,14 @@ pub fn poly_init(
 
     // quantization (graph attribute `quantum`, 0 by default)
     if let Some(q) = graph.attr(&[], AttrCat::Graph, "quantum")
-        && !q.is_empty() {
-            let temp = super::text::c_atof(q).unwrap_or(0.0) * POINTS_PER_INCH;
-            if temp > 0.0 {
-                dimen.0 = (dimen.0 / temp).ceil() * temp;
-                dimen.1 = (dimen.1 / temp).ceil() * temp;
-            }
+        && !q.is_empty()
+    {
+        let temp = super::text::c_atof(q).unwrap_or(0.0) * POINTS_PER_INCH;
+        if temp > 0.0 {
+            dimen.0 = (dimen.0 / temp).ceil() * temp;
+            dimen.1 = (dimen.1 / temp).ceil() * temp;
         }
+    }
 
     // initialize node bb to labelsize (user shapes/images are not ported, so
     // `imagesize` stays 0 as C's no-image path leaves it)
@@ -380,10 +383,8 @@ pub fn poly_init(
         _ => 'c',
     };
 
-    let is_box = sides == 4
-        && ((orientation % 90.0).abs() < 0.5)
-        && distortion == 0.0
-        && skew == 0.0;
+    let is_box =
+        sides == 4 && ((orientation % 90.0).abs() < 0.5) && distortion == 0.0 && skew == 0.0;
     if is_box {
         // for regular boxes the fit should be exact
     } else {
@@ -439,7 +440,7 @@ pub fn poly_init(
     } else {
         space_x = dimen.0 - spacex;
     }
-    
+
     let space_y = if !fixedshape {
         let temp = bb.1 - min_bb.1;
         dimen.1 + temp
@@ -645,12 +646,7 @@ pub struct Field {
 
 /// C: `record_init` — parse, size, resize, position.  Returns the node's
 /// `(width_in, height_in)` plus the parsed root field.
-pub fn init_record(
-    graph: &Graph,
-    id: NodeId,
-    label: &TextLabel,
-    text: &str,
-) -> (f64, f64, Field) {
+pub fn init_record(graph: &Graph, id: NodeId, label: &TextLabel, text: &str) -> (f64, f64, Field) {
     let lr_top = !matches!(
         // C: `flip = !GD_realflip(agraphof(n))` (shapes.c:3672).  The *real*
         // rankdir is stored even by neato/nop (input.c:636-646), so a graph
@@ -671,10 +667,7 @@ pub fn init_record(
     let width_in = late_double_node(graph, id, "width", DEFAULT_NODE_WIDTH, MIN_NODE_WIDTH);
     let height_in = late_double_node(graph, id, "height", DEFAULT_NODE_HEIGHT, MIN_NODE_HEIGHT);
     let fixed = mapbool(late_string_node(graph, id, "fixed", "false"));
-    let mut sz = (
-        width_in * POINTS_PER_INCH,
-        height_in * POINTS_PER_INCH,
-    );
+    let mut sz = (width_in * POINTS_PER_INCH, height_in * POINTS_PER_INCH);
     if !fixed {
         sz.0 = root.size.0.max(sz.0);
         sz.1 = root.size.1.max(sz.1);
@@ -809,7 +802,15 @@ fn parse_reclbl(
                 }
                 mode = HASTABLE;
                 rv.fld.push(Field::default());
-                let ok = parse_reclbl(graph, id, label, &s[i..], !lr, false, rv.fld.last_mut().expect("field"));
+                let ok = parse_reclbl(
+                    graph,
+                    id,
+                    label,
+                    &s[i..],
+                    !lr,
+                    false,
+                    rv.fld.last_mut().expect("field"),
+                );
                 if !ok {
                     return false;
                 }
@@ -957,10 +958,11 @@ fn resize_reclbl(f: &mut Field, sz: (f64, f64), nojustify: bool) {
     let d = (sz.0 - f.size.0, sz.1 - f.size.1);
     f.size = sz;
     if let Some(lp) = f.lp.as_mut()
-        && !nojustify {
-            lp.space.0 += d.0;
-            lp.space.1 += d.1;
-        }
+        && !nojustify
+    {
+        lp.space.0 += d.0;
+        lp.space.1 += d.1;
+    }
     if f.n_flds > 0 {
         let inc = if f.lr {
             d.0 / f.n_flds as f64
@@ -1070,7 +1072,7 @@ pub fn poly_inside(
 ) -> bool {
     // C rotates by rankdir first; TB is the identity
     if let Some(bbox) = bp {
-        return p.0 >= bbox.0 .0 && p.0 <= bbox.1 .0 && p.1 >= bbox.0 .1 && p.1 <= bbox.1 .1;
+        return p.0 >= bbox.0.0 && p.0 <= bbox.1.0 && p.1 >= bbox.0.1 && p.1 <= bbox.1.1;
     }
     let sides = info.sides;
     let n_width = node_dims.width * POINTS_PER_INCH;
@@ -1175,13 +1177,13 @@ pub fn compass_port(
     ictxt: Option<&dyn Fn(Pt) -> bool>,
 ) -> (Port, bool) {
     let (b, mut p, mut defined) = match bp {
-        Some(b) => (b, ((b.0 .0 + b.1 .0) / 2.0, (b.0 .1 + b.1 .1) / 2.0), true),
+        Some(b) => (b, ((b.0.0 + b.1.0) / 2.0, (b.0.1 + b.1.1) / 2.0), true),
         None => (node_box, (0.0, 0.0), false),
     };
     let ctr = p;
     // C: `maxv = fmax(b.UR.x, b.UR.y) * 4` — the ray target for the
     // inside-function form of the compass point (shapes.c:2721-2722)
-    let maxv = b.1 .0.max(b.1 .1) * 4.0;
+    let maxv = b.1.0.max(b.1.1) * 4.0;
     let mut side = 0u8;
     let mut clip = true;
     let mut unrecognized = false;
@@ -1211,7 +1213,7 @@ pub fn compass_port(
                 if k < cs.len() {
                     unrecognized = true;
                 } else {
-                    p = compass_point(ictxt, (maxv, ctr.1), (b.1 .0, p.1));
+                    p = compass_point(ictxt, (maxv, ctr.1), (b.1.0, p.1));
                     defined = true;
                     clip = false;
                     side = sides & SIDE_RIGHT;
@@ -1219,7 +1221,7 @@ pub fn compass_port(
             }
             b's' => {
                 k += 1;
-                p.1 = b.0 .1;
+                p.1 = b.0.1;
                 clip = false;
                 match cs.get(k) {
                     None => {
@@ -1228,12 +1230,12 @@ pub fn compass_port(
                         side = sides & SIDE_BOTTOM;
                     }
                     Some(b'e') => {
-                        p = compass_point(ictxt, (maxv, -maxv), (b.1 .0, p.1));
+                        p = compass_point(ictxt, (maxv, -maxv), (b.1.0, p.1));
                         defined = true;
                         side = sides & (SIDE_BOTTOM | SIDE_RIGHT);
                     }
                     Some(b'w') => {
-                        p = compass_point(ictxt, (-maxv, -maxv), (b.0 .0, p.1));
+                        p = compass_point(ictxt, (-maxv, -maxv), (b.0.0, p.1));
                         defined = true;
                         side = sides & (SIDE_BOTTOM | SIDE_LEFT);
                     }
@@ -1249,7 +1251,7 @@ pub fn compass_port(
                 if k < cs.len() {
                     unrecognized = true;
                 } else {
-                    p = compass_point(ictxt, (-maxv, ctr.1), (b.0 .0, p.1));
+                    p = compass_point(ictxt, (-maxv, ctr.1), (b.0.0, p.1));
                     defined = true;
                     clip = false;
                     side = sides & SIDE_LEFT;
@@ -1257,7 +1259,7 @@ pub fn compass_port(
             }
             b'n' => {
                 k += 1;
-                p.1 = b.1 .1;
+                p.1 = b.1.1;
                 clip = false;
                 match cs.get(k) {
                     None => {
@@ -1266,12 +1268,12 @@ pub fn compass_port(
                         side = sides & SIDE_TOP;
                     }
                     Some(b'e') => {
-                        p = compass_point(ictxt, (maxv, maxv), (b.1 .0, p.1));
+                        p = compass_point(ictxt, (maxv, maxv), (b.1.0, p.1));
                         defined = true;
                         side = sides & (SIDE_TOP | SIDE_RIGHT);
                     }
                     Some(b'w') => {
-                        p = compass_point(ictxt, (-maxv, maxv), (b.0 .0, p.1));
+                        p = compass_point(ictxt, (-maxv, maxv), (b.0.0, p.1));
                         defined = true;
                         side = sides & (SIDE_TOP | SIDE_LEFT);
                     }
@@ -1324,7 +1326,13 @@ pub fn record_port(root: &Field, portname: &str, compass: Option<&str>) -> (Port
             subf.sides,
             None,
         ),
-        None => compass_port(Some(root.b), ((0.0, 0.0), (0.0, 0.0)), portname, sides, None),
+        None => compass_port(
+            Some(root.b),
+            ((0.0, 0.0), (0.0, 0.0)),
+            portname,
+            sides,
+            None,
+        ),
     }
 }
 
@@ -1382,9 +1390,7 @@ fn warn_unrecognized(node_name: &str, portname: &str) {
 /// 2893-2896) — a *recognized* port (record field, HTML cell) whose compass
 /// part `compassPort` rejects: the port still lands on the box center.
 fn warn_compass_point(node_name: &str, portname: &str, compass: &str) {
-    let mut text = String::with_capacity(
-        node_name.len() + portname.len() + compass.len() + 40,
-    );
+    let mut text = String::with_capacity(node_name.len() + portname.len() + compass.len() + 40);
     text.push_str("node ");
     text.push_str(node_name);
     text.push_str(", port ");
@@ -1473,13 +1479,12 @@ fn port_ids_of(graph: &Graph, id: NodeId) -> PortIds {
     // `poly_port`'s first branch needs an HTML-like label
     let raw_label = graph.node_attr(id, "label").unwrap_or("");
     if graph.node(id).attrs.is_html("label") && !raw_label.is_empty() {
-        return PortIds::HtmlTable(
-            crate::rich::html::parse(raw_label)
-                .and_then(|label| match label {
-                    crate::rich::html::Label::Tbl(tbl) => Some(*tbl),
-                    crate::rich::html::Label::Txt(_) => None,
-                }),
-        );
+        return PortIds::HtmlTable(crate::rich::html::parse(raw_label).and_then(
+            |label| match label {
+                crate::rich::html::Label::Tbl(tbl) => Some(*tbl),
+                crate::rich::html::Label::Txt(_) => None,
+            },
+        ));
     }
     PortIds::Compass
 }
@@ -1524,7 +1529,11 @@ pub fn warn_unrecognized_ports(graph: &Graph) {
                 }
                 let compass = compass.unwrap_or("_");
                 let node_name = &graph.node(other).name;
-                match ids[other].as_ref().expect("cached").check(portname, compass) {
+                match ids[other]
+                    .as_ref()
+                    .expect("cached")
+                    .check(portname, compass)
+                {
                     Verdict::Silent => {}
                     Verdict::Unrecognized => warn_unrecognized(node_name, portname),
                     Verdict::CompassPoint => warn_compass_point(node_name, portname, compass),
@@ -1550,7 +1559,6 @@ fn record_field_tree(graph: &Graph, id: NodeId) -> Field {
     }
     root
 }
-
 
 /// C: `poly_port` for the polygonal shapes (no HTML label ports here).
 /// `ictxt` is the shape's inside test — `IS_BOX` shapes pass `None` and get
@@ -1587,21 +1595,24 @@ pub fn closest_side(
             continue;
         }
         let (mut px, mut py) = match i {
-            0 => ((b.0 .0 + b.1 .0) / 2.0, b.0 .1), // BOTTOM_IX
-            1 => (b.1 .0, (b.0 .1 + b.1 .1) / 2.0), // RIGHT_IX
-            2 => ((b.0 .0 + b.1 .0) / 2.0, b.1 .1), // TOP_IX
-            _ => (b.0 .0, (b.0 .1 + b.1 .1) / 2.0), // LEFT_IX
+            0 => ((b.0.0 + b.1.0) / 2.0, b.0.1), // BOTTOM_IX
+            1 => (b.1.0, (b.0.1 + b.1.1) / 2.0), // RIGHT_IX
+            2 => ((b.0.0 + b.1.0) / 2.0, b.1.1), // TOP_IX
+            _ => (b.0.0, (b.0.1 + b.1.1) / 2.0), // LEFT_IX
         };
         px += n_coord.0;
         py += n_coord.1;
         let d = (px - other_coord.0).powi(2) + (py - other_coord.1).powi(2);
         if best.is_none() || d < best.expect("set").0 {
-            best = Some((d, match i {
-                0 => "s",
-                1 => "e",
-                2 => "n",
-                _ => "w",
-            }));
+            best = Some((
+                d,
+                match i {
+                    0 => "s",
+                    1 => "e",
+                    2 => "n",
+                    _ => "w",
+                },
+            ));
         }
     }
     best.map(|(_, c)| c)

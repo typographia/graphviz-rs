@@ -3,9 +3,9 @@
 //! Engines and subsystems are ported module by module across the M0 tasks;
 //! modules listed below are pre-stubbed so later tasks can fill them in.
 
-pub mod cli;
 pub mod cdt;
 pub mod cgraph;
+pub mod cli;
 pub mod common;
 pub mod gvc;
 pub mod render;

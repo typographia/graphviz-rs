@@ -94,7 +94,11 @@ fn corpus_files() -> Option<Vec<PathBuf>> {
         manifest.join("..").join("cross-validate"),
     ];
     let mut by_name: Vec<(String, PathBuf)> = Vec::new();
-    if let Some(list) = roots.iter().map(|r| r.join("corpus.list")).find(|p| p.exists()) {
+    if let Some(list) = roots
+        .iter()
+        .map(|r| r.join("corpus.list"))
+        .find(|p| p.exists())
+    {
         if let Ok(body) = std::fs::read_to_string(list) {
             for rel in body.lines().filter(|l| !l.trim().is_empty()) {
                 if let Some(path) = roots.iter().map(|r| r.join(rel)).find(|p| p.exists()) {
