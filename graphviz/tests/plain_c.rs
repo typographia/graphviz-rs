@@ -404,3 +404,170 @@ fn self_arc_ports_and_viewport_zoom_match_the_reference() {
         );
     }
 }
+
+// ---------------------------------------------------------------- fix round 4
+
+/// Fix round 4 (F-1 + the round-3 item, plain surface): `record_port`'s
+/// unknown-field branch passes the **portname** to `compassPort`
+/// (shapes.c:3751-3753) — a non-field spelling on a record node aims at the
+/// whole record box's compass point instead of silently becoming a dyna
+/// center port — and the `rv = 1` warning (`unrecognized`, shapes.c:362-365)
+/// is reachable in the plain renderer too.  Every case here diverged at
+/// `fb33aa2` (the plain renderer emitted no warning at all).
+#[test]
+fn record_compass_ports_match_the_reference_in_plain() {
+    let Some(dot) = oracle() else { return };
+    let record = r#"shape=record, label="{<f>p|<g>q}""#;
+    let cases = [
+        ("n", "n", true),
+        ("ne", "sw", true),
+        ("s", "_", true),
+        ("_", "ne", true),
+        ("zz", "zz", true),
+        ("zz", "f", true),
+        ("_x", "n", true),
+    ];
+    for (tail, head, check_stderr) in cases {
+        let source = format!(
+            "digraph{{a [pos=\"0,0\", {record}]; b [pos=\"200,0\", {record}]; a -> b [tailport={tail}, headport={head}, label=\"x\"]}}"
+        );
+        let ours = run_dot(&["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{source}");
+        let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{source}"
+        );
+        if check_stderr {
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stderr),
+                String::from_utf8_lossy(&theirs.stderr),
+                "stderr: {source}"
+            );
+        }
+    }
+    for (tail, head) in [("n", "n"), ("ne", "ne"), ("_", "s"), ("zz", "zz")] {
+        let source = format!(
+            "digraph{{a [pos=\"0,0\", {record}]; a -> a [tailport={tail}, headport={head}]}}"
+        );
+        let ours = run_dot(&["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{source}");
+        let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{source}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stderr),
+            String::from_utf8_lossy(&theirs.stderr),
+            "stderr: {source}"
+        );
+    }
+}
+
+/// The reviewer's F-1 repro, with its probed numbers pinned: records on both
+/// ends, `tailport=n, headport=n` — C's page is 3.5278×0.92917 and the edge
+/// is anchored at the record top (y 0.69583); the port had page
+/// 3.5278×0.70278 with the edge at the center (y 0.35139).
+#[test]
+fn record_north_ports_anchor_at_the_record_top() {
+    let Some(dot) = oracle() else { return };
+    let source = "digraph{a [pos=\"0,0\", shape=record, label=\"{<f>p|<g>q}\"]; b [pos=\"200,0\", shape=record, label=\"{<f>p|<g>q}\"]; a -> b [tailport=n, headport=n, label=\"x\"]}";
+    let ours = run_dot(&["-Knop1", "-Tplain"], source.as_bytes());
+    assert_eq!(code(&ours), 0);
+    let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], source.as_bytes());
+    assert_eq!(
+        String::from_utf8_lossy(&ours.stdout),
+        String::from_utf8_lossy(&theirs.stdout),
+        "{source}"
+    );
+    let doc = String::from_utf8_lossy(&ours.stdout);
+    assert!(doc.starts_with("graph 1 3.5278 0.92917\n"), "{doc}");
+    assert!(
+        doc.contains("edge a b 4 0.375 0.69583 0.375 0.69583"),
+        "{doc}"
+    );
+}
+
+/// Fix round 4 (F-2, plain surface): the colon split follows `chkPort`
+/// (utils.c:487-505) — poly aims with the *pre*-colon name (shapes.c:2917),
+/// record splits field id / compass, and an edge label's `\E` carries no port
+/// names at all (the label is made before `chkPort` fills the ports,
+/// utils.c:519 vs 556/564).  Every case here diverged at `fb33aa2`.
+#[test]
+fn chk_port_colon_split_matches_the_reference_in_plain() {
+    let Some(dot) = oracle() else { return };
+    let record = r#"shape=record, label="{<f>p|<g>q}""#;
+    let poly_cases = [
+        ("n:e", "n:e"),
+        (":e", ":e"),
+        ("nx:e", "nx:e"),
+        ("n:", "n:"),
+        (":", ":"),
+        ("n:e:x", "n:e:x"),
+        ("ne:", "ne:"),
+    ];
+    for (tail, head) in poly_cases {
+        let source = format!(
+            "digraph{{a [pos=\"0,0\"]; b [pos=\"100,0\"]; a -> b [tailport=\"{tail}\", headport=\"{head}\", label=\"\\E\"]}}"
+        );
+        let ours = run_dot(&["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{source}");
+        let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{source}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stderr),
+            String::from_utf8_lossy(&theirs.stderr),
+            "stderr: {source}"
+        );
+    }
+    let record_cases = [("f:n", "g:s"), ("zz:n", "zz:n"), ("zz:", "zz:")];
+    for (tail, head) in record_cases {
+        let source = format!(
+            "digraph{{a [pos=\"0,0\", {record}]; b [pos=\"100,0\", {record}]; a -> b [tailport=\"{tail}\", headport=\"{head}\"]}}"
+        );
+        let ours = run_dot(&["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{source}");
+        let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{source}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stderr),
+            String::from_utf8_lossy(&theirs.stderr),
+            "stderr: {source}"
+        );
+    }
+}
+
+/// Fix round 4 (F-3, plain surface): `selfRight`'s `case 32: case 65:` flip
+/// (splines.c:1005-1010) — exact box corners share a y, so these two ordered
+/// pairs reverse the arc's direction.  Diverged at `fb33aa2`.
+#[test]
+fn self_right_pair_y_equality_flips_sgn_in_plain() {
+    let Some(dot) = oracle() else { return };
+    for source in [
+        "digraph{a [pos=\"0,0\", shape=box, width=1, height=0.5]; a -> a [tailport=ne, headport=n]}",
+        "digraph{a [pos=\"0,0\", shape=box, width=1, height=0.5]; a -> a [tailport=s, headport=se]}",
+        "digraph{a [pos=\"0,0\", shape=rectangle]; a -> a [tailport=ne, headport=n]}",
+    ] {
+        for engine in ["-Knop1", "-Knop2"] {
+            let ours = run_dot(&[engine, "-Tplain"], source.as_bytes());
+            assert_eq!(code(&ours), 0, "{engine} {source}");
+            let theirs = run_ref(&dot, &[engine, "-Tplain"], source.as_bytes());
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "{engine} {source}"
+            );
+        }
+    }
+}

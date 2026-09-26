@@ -1315,7 +1315,15 @@ pub fn self_right(
     let mut hp = head_port.p;
     hp.0 += np.0;
     hp.1 += np.1;
-    let sgn = if tp.1 >= hp.1 { 1.0 } else { -1.0 };
+    let mut sgn = if tp.1 >= hp.1 { 1.0 } else { -1.0 };
+    // C's `case 32: case 65:` adjustment (splines.c:1005-1010): the
+    // top-right/bottom-right corner pairs — exact box corners share the other
+    // port's y (`tailport=ne, headport=n`; `tailport=s, headport=se`) — and
+    // the arc then runs the other way.
+    let point_pair = convert_sides_to_points(tail_port.side, head_port.side);
+    if (point_pair == 32 || point_pair == 65) && tp.1 == hp.1 {
+        sgn = -sgn;
+    }
     let stepy = f64::max(stepx / 2.0 / cnt as f64, 2.0);
     let mut dx = rw;
     let mut dy = 0.0f64;

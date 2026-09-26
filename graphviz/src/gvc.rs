@@ -221,6 +221,11 @@ impl Job {
     /// [`LayoutFailure::Unimplemented`]).
     pub fn layout(&self, g: &mut Graph) -> Result<(), LayoutFailure> {
         if self.engine == Engine::Dot {
+            // `dot_init_node_edge` still runs C's per-edge port
+            // initialization (`common_init_edge` → `chkPort`), whose
+            // `unrecognized()` warnings reach stderr before anything this
+            // build writes (probed: `-Tcanon` under the dot engine).
+            crate::rich::shape::warn_unrecognized_ports(g);
             return Ok(());
         }
         layout(g, self.engine)
@@ -359,6 +364,12 @@ fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
     g.layout.pos = pos.clone();
 
     add_z(g, ndim, &z_points);
+
+    // `neato_init_node_edge`'s second loop (neatoinit.c:142-145):
+    // `neato_init_edge` → `common_init_edge` → `chkPort`/`portfn`, whose
+    // `unrecognized()` warnings reach stderr here — after every node's
+    // `user_pos` diagnostic and before `init_nop`'s position check (probed).
+    crate::rich::shape::warn_unrecognized_ports(g);
 
     // `init_nop`'s scan (neatoinit.c:526-534): the first node without a
     // position — unless its *name* starts with `cluster` (case sensitive,

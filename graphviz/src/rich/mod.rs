@@ -776,7 +776,7 @@ fn node_pencolor(graph: &Graph, id: NodeId, scheme: &color::ColorScheme) -> Pain
 
 /// Writes one of C's `agwarningf` diagnostics to stderr, byte-projected like
 /// `cgraph::write`'s `put` (the model text is Latin-1).
-fn warn_stderr(text: &str) {
+pub(crate) fn warn_stderr(text: &str) {
     use std::io::Write as _;
     let mut buf = Vec::with_capacity(text.len() + 9);
     buf.extend_from_slice(b"Warning: ");
@@ -1152,8 +1152,8 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     for (i, e) in graph.edges.iter().enumerate() {
         let tailport = e.attrs.get("tailport").unwrap_or("");
         let headport = e.attrs.get("headport").unwrap_or("");
-        edges[i].tail_port = port_of(&nodes[e.tail], &graph.node(e.tail).name, tailport);
-        edges[i].head_port = port_of(&nodes[e.head], &graph.node(e.head).name, headport);
+        edges[i].tail_port = port_of(&nodes[e.tail], tailport);
+        edges[i].head_port = port_of(&nodes[e.head], headport);
     }
 
     // `user_pos` cached the attribute values in points; C stores ND_pos in
@@ -1800,35 +1800,28 @@ fn end_shape<'a>(n: &'a NodeRt) -> spline::EndShape<'a> {
     }
 }
 
-/// The port a spline attaches at (`poly_port`/`record_port`).
-fn port_of(n: &NodeRt, node_name: &str, portname: &str) -> shape::Port {
-    // C: `unrecognized()` (shapes.c:362-365) warns for a compass spelling the
-    // shape does not know; the port's other warnings stay a documented gap.
+/// The port a spline attaches at (`common_init_edge`'s
+/// `ED_tail_port(e) = chkPort(ND_shape(...)->fns->portfn, …)`,
+/// utils.c:556/564).  C's `unrecognized()` diagnostics for these lookups are
+/// emitted by [`shape::warn_unrecognized_ports`] during initialization — the
+/// renderer runs after the layout, where C would print them too late.
+fn port_of(n: &NodeRt, port_attr: &str) -> shape::Port {
+    // C: `chkPort` (utils.c:487-505) splits the attribute at the first colon;
+    // the shape's port function aims with the pre-colon name.
+    let (portname, compass, _) = shape::chk_port(port_attr);
     match &n.shape {
-        Shape::Record { root, .. } => {
-            let (port, unrecognized) = shape::record_port(root, portname, None);
-            if unrecognized {
-                eprintln!("Warning: node {node_name}, port {portname} unrecognized");
-            }
-            port
-        }
+        Shape::Record { root, .. } => shape::record_port(root, portname, compass).0,
         Shape::Poly { name, info, .. } => {
             let half = (n.lw, n.ht / 2.0);
             let node_box = ((-half.0, -half.1), (half.0, half.1));
             // C: `IS_BOX(n)` — only `box`/`rectangle` (the same polygon) take
             // the exact box corner; every other polygon aims with the shape's
-            // own inside test (shapes.c:2901-2917)
+            // own inside test (shapes.c:2901-2917).  The non-HTML branch never
+            // reads `chkPort`'s compass part: it re-runs `compassPort` with
+            // the portname as the spelling (shapes.c:2917).
             let is_box = *name == "box";
             let inside = |p: Pt| shape::poly_inside(info, &n.dims, None, p);
-            let (port, unrecognized) = shape::poly_port(
-                node_box,
-                portname,
-                if is_box { None } else { Some(&inside) },
-            );
-            if unrecognized {
-                eprintln!("Warning: node {node_name}, port {portname} unrecognized");
-            }
-            port
+            shape::poly_port(node_box, portname, if is_box { None } else { Some(&inside) }).0
         }
     }
 
@@ -2496,21 +2489,25 @@ fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, s
     });
 }
 
-/// C: `strdup_and_subst_obj0`'s `\E` — `tail[:tailport]->head[:headport]`.
+/// C: `svg_begin_edge`'s `<title>` — `strdup_and_subst_obj("\\E", e)` at emit
+/// time (gvrender_core_svg.c:385), so the port names it prints are
+/// `chkPort`'s `port.name` fields: the post-colon part of the attribute, or
+/// the whole attribute when there is no colon, and only when non-empty
+/// (`has_tp`, labels.c:316-320).
 fn edge_title(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
     let directed = matches!(graph.kind, GraphKind::Digraph);
     let arrow = if directed { "->" } else { "--" };
-    let tp = e.attrs.get("tailport").unwrap_or("");
-    let hp = e.attrs.get("headport").unwrap_or("");
+    let (_, _, tname) = shape::chk_port(e.attrs.get("tailport").unwrap_or(""));
+    let (_, _, hname) = shape::chk_port(e.attrs.get("headport").unwrap_or(""));
     format!(
         "{}{}{}{}{}{}{}",
         graph.node(e.tail).name,
-        if tp.is_empty() { "" } else { ":" },
-        tp,
+        if tname.is_empty() { "" } else { ":" },
+        tname,
         arrow,
         graph.node(e.head).name,
-        if hp.is_empty() { "" } else { ":" },
-        hp
+        if hname.is_empty() { "" } else { ":" },
+        hname
     )
 }
 

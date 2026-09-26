@@ -71,6 +71,26 @@ fn error_lines(stderr: &str) -> String {
     out
 }
 
+/// Our `Warning: ` lines must each be matched by C's, with the same
+/// multiplicity and in the same relative order — the port never invents a
+/// diagnostic (C's extra warnings are the documented gap, not ours).
+fn assert_warnings_are_ours_subset(ours_err: &str, theirs_err: &str, context: &str, spelling: &str) {
+    let ours: Vec<&str> = ours_err
+        .lines()
+        .filter(|l| l.starts_with("Warning: "))
+        .collect();
+    if ours.is_empty() {
+        return;
+    }
+    let mut theirs = theirs_err.lines().filter(|l| l.starts_with("Warning: "));
+    for want in &ours {
+        assert!(
+            theirs.any(|have| have == *want),
+            "{spelling} {context}: our warning {want:?} is absent from C's stderr in order"
+        );
+    }
+}
+
 /// Path of the reference `dot` (built by `cross-validate/build-ref.sh`).
 fn oracle() -> Option<PathBuf> {
     let path = under_cross_validate(&["ref-root", "bin", "dot"]);
@@ -320,13 +340,26 @@ fn svg_nop_corpus_matches_reference() {
             // stderr prefix, and either stop at a P24 boundary or render the
             // degenerate page
             assert_eq!(code(&ours), 1, "{} {}", spelling, corpus.display());
-            // C's stderr carries warning lines (font-metric estimates) the M0
-            // port does not emit; compare the error lines only
+            // Both sides' stderr go through `error_lines`: C's carry font-
+            // metric warnings the M0 port does not emit, and — since the port
+            // warnings moved to the init pass — both sides may now carry C's
+            // `unrecognized()` port warnings, which the dedicated pins assert
+            // verbatim.  What is asserted here on top of the filtered text:
+            // every warning *we* print, C prints too (same lines, same
+            // multiplicity, same relative order).
             let ours_err = String::from_utf8_lossy(&ours.stderr);
-            let theirs_err = error_lines(&String::from_utf8_lossy(&theirs.stderr));
+            let theirs_raw = String::from_utf8_lossy(&theirs.stderr);
+            let ours_filtered = error_lines(&ours_err);
+            let theirs_err = error_lines(&theirs_raw);
+            assert_warnings_are_ours_subset(
+                &ours_err,
+                &theirs_raw,
+                &corpus.display().to_string(),
+                spelling,
+            );
             let first_ref = theirs_err.lines().next().unwrap_or("");
             assert!(
-                ours_err.starts_with(first_ref),
+                ours_filtered.starts_with(first_ref),
                 "{spelling} {}: layout failure text differs",
                 corpus.display()
             );
@@ -335,7 +368,12 @@ fn svg_nop_corpus_matches_reference() {
                 assert!(ours.stdout.is_empty(), "boundary failures write nothing");
                 continue;
             }
-            assert_eq!(ours_err, theirs_err, "{} {}", spelling, corpus.display());
+            assert_eq!(
+                ours_filtered, theirs_err,
+                "{} {}",
+                spelling,
+                corpus.display()
+            );
             // a rendered failure page must be byte-exact too; a divergence
             // here is a failure, never a counted skip
             assert_eq!(
@@ -1517,8 +1555,9 @@ fn self_arc_one_dyna_port_routes_right() {
 
 /// Fix round 3: C's `unrecognized()` (shapes.c:362-365) warns on stderr for a
 /// compass spelling the shape does not know; stdout is unaffected and the
-/// document still matches byte for byte.  The warning line itself is part of
-/// the M0 diagnostics gap and is not asserted.
+/// document still matches byte for byte.  (Since fix round 4 the warning line
+/// itself is emitted from the init pass and asserted verbatim by
+/// `port_warning_lines_use_chkport_name`.)
 #[test]
 fn unrecognized_compass_renders_and_matches() {
     let Some(dot) = oracle() else { return };
@@ -1552,5 +1591,241 @@ fn plain_box_compass_ports_are_exact() {
             String::from_utf8_lossy(&theirs.stdout),
             "{source}"
         );
+    }
+}
+
+// ---------------------------------------------------------------- fix round 4
+
+/// Runs `source` through both engines in `-Tsvg` and asserts our document is
+/// byte-exact with the oracle's; when `check_stderr` is set the stderr must
+/// match too (C's port warnings are once per `chkPort` call, so the counts are
+/// part of the behavior).
+fn assert_port_case(dot: &Path, source: &str, check_stderr: bool) {
+    for engine in ["-Knop1", "-Knop2"] {
+        let ours = run_dot(&[engine, "-Tsvg"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{engine} {source}");
+        let theirs = run_ref(dot, &[engine, "-Tsvg"], source.as_bytes());
+        assert_eq!(code(&theirs), 0, "{engine} {source}");
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{engine} {source}"
+        );
+        if check_stderr {
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stderr),
+                String::from_utf8_lossy(&theirs.stderr),
+                "stderr: {engine} {source}"
+            );
+        }
+    }
+}
+
+const RECORD_LABEL: &str = r#"shape=record, label="{<f>p|<g>q}""#;
+
+/// Fix round 4 (F-1 + the round-3 item): `record_port`'s unknown-field branch
+/// passes the **portname** to `compassPort` (shapes.c:3751-3753), so a
+/// non-field spelling on a record node aims at the whole record box's compass
+/// point (a dyna `_` becomes `resolvePort`'s closest-side center) instead of
+/// silently becoming a dyna center port; and the `rv = 1` path C warns about
+/// (`unrecognized`, shapes.c:362-365) is reachable from the record arm.
+/// Every spelling here diverged at `fb33aa2`.
+#[test]
+fn record_compass_ports_match_the_reference() {
+    let Some(dot) = oracle() else { return };
+    // (tailport, headport, stderr carries only the scoped `unrecognized` line)
+    let non_self = [
+        ("n", "n", true),
+        ("ne", "sw", true),
+        ("s", "_", true),
+        ("_", "ne", true),
+        ("zz", "zz", true),
+        ("zz", "f", true),
+        ("_x", "n", true),
+    ];
+    for (tail, head, stderr) in non_self {
+        assert_port_case(
+            &dot,
+            &format!(
+                "digraph{{a [pos=\"0,0\", {RECORD_LABEL}]; b [pos=\"200,0\", {RECORD_LABEL}]; a -> b [tailport={tail}, headport={head}, label=\"x\"]}}"
+            ),
+            stderr,
+        );
+    }
+    let self_arcs = [
+        ("n", "n", true),
+        ("ne", "ne", true),
+        ("_", "s", true),
+        ("zz", "zz", true),
+        ("zz", "f", true),
+        ("_x", "_x", true),
+    ];
+    for (tail, head, stderr) in self_arcs {
+        assert_port_case(
+            &dot,
+            &format!(
+                "digraph{{a [pos=\"0,0\", {RECORD_LABEL}]; a -> a [tailport={tail}, headport={head}]}}"
+            ),
+            stderr,
+        );
+    }
+}
+
+/// Fix round 4 (F-2): C's `chkPort` (utils.c:487-505) splits the attribute at
+/// the **first** colon — poly aims with the *pre*-colon name (the post-colon
+/// part is ignored by `poly_port`'s non-HTML branch, shapes.c:2917), record
+/// uses the pre-colon name as the field id and the post-colon part as its
+/// compass, and the svg `<title>` (emit-time `\E`, gvrender_core_svg.c:385)
+/// carries only the post-colon part.  Extra/empty parts follow `strchr`:
+/// `n:e:x` aims north (the poly path never reads the compass part) and its
+/// title carries `e:x`; `n:` aims north; `ne:` aims like `ne`; a leading `:`
+/// empties the portname, so poly returns the center.  Every spelling here
+/// diverged at `fb33aa2`.
+#[test]
+fn chk_port_colon_split_matches_the_reference() {
+    let Some(dot) = oracle() else { return };
+    let poly_cases = [
+        ("n:e", "n:e", true),
+        (":e", ":e", true),
+        ("nx:e", "nx:e", true),
+        ("n:", "n:", true),
+        (":", ":", true),
+        ("n:e:x", "n:e:x", true),
+        ("ne:", "ne:", true),
+    ];
+    for (tail, head, stderr) in poly_cases {
+        assert_port_case(
+            &dot,
+            &format!(
+                "digraph{{a [pos=\"0,0\"]; b [pos=\"100,0\"]; a -> b [tailport=\"{tail}\", headport=\"{head}\"]}}"
+            ),
+            stderr,
+        );
+    }
+    // a found field with an unknown compass makes C emit its *other* warning
+    // ("unrecognized compass point ... ignored", shapes.c:3750-3753) — the
+    // diagnostics gap documented in this round, so only the document is
+    // asserted — and `zz:` shows the defined-but-unrecognized whole-box port.
+    let record_cases = [
+        ("f:n", "g:s", true),
+        ("zz:n", "zz:n", true),
+        ("f:", "f:", true),
+        ("zz:", "zz:", true),
+    ];
+    for (tail, head, stderr) in record_cases {
+        assert_port_case(
+            &dot,
+            &format!(
+                "digraph{{a [pos=\"0,0\", {RECORD_LABEL}]; b [pos=\"100,0\", {RECORD_LABEL}]; a -> b [tailport=\"{tail}\", headport=\"{head}\"]}}"
+            ),
+            stderr,
+        );
+    }
+}
+
+/// Fix round 4 (F-2/F-5): the two places a port name surfaces in bytes.
+/// The svg `<title>` is emit-time `\E` (`strdup_and_subst_obj` with the
+/// post-colon names, `has_tp` only when non-empty), while an edge **label**'s
+/// `\E` is expanded when `common_init_edge` makes the label — *before* the
+/// ports are read (utils.c:519 vs 556/564) — so `ED_tail_port(e).name` is
+/// still NULL there and the label never carries the ports.  (Probed:
+/// `tailport="n:e" headport="s:w" label="\E"` → title `a:e->b:w`, label
+/// `a->b`.)  Diverged at `fb33aa2` (title `a:n:e->b:s:w`, label too).
+#[test]
+fn edge_title_and_label_e_follow_chkport() {
+    let Some(dot) = oracle() else { return };
+    let source = "digraph{a [pos=\"0,0\"]; b [pos=\"100,0\"]; a -> b [tailport=\"n:e\", headport=\"s:w\", label=\"\\E\"]}";
+    assert_port_case(&dot, source, true);
+    // and the exact bytes the two substitutions produce
+    let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+    let doc = String::from_utf8_lossy(&ours.stdout);
+    assert!(doc.contains("<title>a:e&#45;&gt;b:w</title>"), "{doc}");
+    assert!(
+        doc.contains("font-size=\"14.00\">a&#45;&gt;b</text>"),
+        "{doc}"
+    );
+}
+
+/// Fix round 4 (F-1/F-2/F-5): the warning line's value is `chkPort`'s
+/// **pre-colon** portname (utils.c:489-505), the line fires per port (tail
+/// and head separately, in edge order), and it fires from the poly path and —
+/// once F-1 is fixed — the record path alike:
+/// `Warning: node <name>, port <value> unrecognized` (shapes.c:362-365).
+#[test]
+fn port_warning_lines_use_chkport_name() {
+    let Some(dot) = oracle() else { return };
+    // (source, C's exact stderr)
+    let cases = [
+        (
+            "digraph{a [pos=\"0,0\"]; b [pos=\"100,0\"]; a -> b [tailport=nx, headport=junkx]}",
+            "Warning: node a, port nx unrecognized\nWarning: node b, port junkx unrecognized\n",
+        ),
+        (
+            "digraph{a [pos=\"0,0\"]; b [pos=\"100,0\"]; a -> b [tailport=\"nx:e\", headport=\"junkx:e\"]}",
+            "Warning: node a, port nx unrecognized\nWarning: node b, port junkx unrecognized\n",
+        ),
+        (
+            "digraph{a [pos=\"0,0\", shape=record, label=\"{<f>p|<g>q}\"]; a -> a [tailport=zz, headport=zz]}",
+            "Warning: node a, port zz unrecognized\nWarning: node a, port zz unrecognized\n",
+        ),
+        (
+            "digraph{a [pos=\"0,0\", shape=record, label=\"{<f>p|<g>q}\"]; a -> a [tailport=\"zz:n\", headport=\"zz:n\"]}",
+            "Warning: node a, port zz unrecognized\nWarning: node a, port zz unrecognized\n",
+        ),
+        // a recognized compass on a portless graph warns nothing (the value
+        // is quoted: an unquoted `n:e` is a lexer syntax error in C and here)
+        (
+            "digraph{a [pos=\"0,0\"]; b [pos=\"100,0\"]; a -> b [tailport=\"n:e\"]}",
+            "",
+        ),
+    ];
+    for (source, expected) in cases {
+        let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{source}");
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&theirs.stderr),
+            expected,
+            "oracle stderr: {source}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stderr),
+            expected,
+            "our stderr: {source}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{source}"
+        );
+    }
+}
+
+/// Fix round 4 (F-3): `selfRight`'s `case 32: case 65:` flip (splines.c:1005)
+/// — on exact box corners (`tailport=ne, headport=n` and `tailport=s,
+/// headport=se` share a y) C reverses the arc's vertical direction.  Probed:
+/// C's nop1 page is 1.25×0.59988 with the arc leaving upward, the port had
+/// 0.59375 with the arc leaving downward.  Both ordered pairs diverged at
+/// `fb33aa2` in both renderers.
+#[test]
+fn self_right_pair_y_equality_flips_sgn() {
+    let Some(dot) = oracle() else { return };
+    for source in [
+        "digraph{a [pos=\"0,0\", shape=box, width=1, height=0.5]; a -> a [tailport=ne, headport=n]}",
+        "digraph{a [pos=\"0,0\", shape=box, width=1, height=0.5]; a -> a [tailport=s, headport=se]}",
+        "digraph{a [pos=\"0,0\", shape=rectangle]; a -> a [tailport=ne, headport=n]}",
+    ] {
+        for engine in ["-Knop1", "-Knop2"] {
+            for format in ["-Tsvg", "-Tplain"] {
+                let ours = run_dot(&[engine, format], source.as_bytes());
+                assert_eq!(code(&ours), 0, "{engine} {format} {source}");
+                let theirs = run_ref(&dot, &[engine, format], source.as_bytes());
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stdout),
+                    String::from_utf8_lossy(&theirs.stdout),
+                    "{engine} {format} {source}"
+                );
+            }
+        }
     }
 }

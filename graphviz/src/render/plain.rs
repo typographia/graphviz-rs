@@ -554,6 +554,18 @@ fn make_simple_label(lbl: &mut Label) {
 /// implementation; a decoded text that forces quoting (space, `&`, `<`,
 /// `"`, a non-ASCII byte, …) is byte-stable and byte-exact here.  This port
 /// emits the decoded UTF-8, deterministically.
+///
+/// Related expat gap (F-4): a *well-formed* reference to an XML-invalid
+/// character (`&#xD800;`, `&#xFFFF;`, `&#0;` — the values expat rejects)
+/// inside an **HTML-like** label makes C's expat fail with
+/// `Error: reference to invalid character number in line N` /
+/// `... <HTML>…` / `in label of node X`, drops the label and exits 1, while
+/// this port decodes the code point and renders with exit 0.  (A plain
+/// label never reaches expat: C itself decodes there — rc 0, with its own
+/// `no value for width of non-ASCII character` warning, probed.)  Modelling
+/// expat's reference validation is beyond M0, the same family as the `&#;`
+/// gap; documented rather than guarded because the port's output is a
+/// complete rendering, never a truncated one.
 fn html_entity_utf8(text: &str) -> String {
     crate::rich::text::html_entity_utf8(text)
         .iter()
@@ -3454,7 +3466,15 @@ fn self_right(
     let cnt = class.len();
     let stepy = (nodesep(g) / 2.0 / cnt as f64).max(2.0);
     let stepx = nodesep(g);
-    let sgn = if tp.y >= hp.y { 1.0 } else { -1.0 };
+    let mut sgn = if tp.y >= hp.y { 1.0 } else { -1.0 };
+    // C's `case 32: case 65:` adjustment (splines.c:1005-1010): the
+    // top-right/bottom-right corner pairs — exact box corners share the other
+    // port's y (`tailport=ne, headport=n`; `tailport=s, headport=se`) — and
+    // the arc then runs the other way.
+    let pair = convert_sides_to_points(edges[leader].tail_port.side, edges[leader].head_port.side);
+    if (pair == 32 || pair == 65) && tp.y == hp.y {
+        sgn = -sgn;
+    }
     let mut dx = nodes[n].rw;
     let mut tx = dx.min(3.0 * (np.x + dx - tp.x));
     let mut hx = dx.min(3.0 * (np.x + dx - hp.x));
@@ -4254,13 +4274,8 @@ fn hilbert_candidate_order(
     crate::rich::xlabel::hilbert_candidate_order(&items, ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y)))
 }
 
-/// `chkPort` (utils.c:487-505): split `name[:compass]`.
-fn chk_port(value: &str) -> (&str, Option<&str>) {
-    match value.find(':') {
-        Some(pos) => (&value[..pos], Some(&value[pos + 1..])),
-        None => (value, None),
-    }
-}
+// `chkPort` (utils.c:487-505) is shared with the rich renderer:
+// `rich::shape::chk_port`.
 
 /// `map_rec_port` (shapes.c:3716-3730).
 fn map_rec_port<'a>(f: &'a Field, id: &str) -> Option<&'a Field> {
@@ -4285,7 +4300,9 @@ fn compass_point(inside: &mut dyn FnMut(Pt) -> bool, y: f64, x: f64) -> Pt {
 
 /// `compassPort` (shapes.c:2674-2875) for rankdir TB. `bp` is the port box
 /// (record fields, HTML cells); `inside` is the shape's inside function for
-/// non-trivial compass points (`poly_port`'s `ictxt`).
+/// non-trivial compass points (`poly_port`'s `ictxt`).  Returns the port and
+/// whether the spelling was unrecognized (C's `rv = 1`, which is what makes
+/// `poly_port`/`record_port` call `unrecognized()`).
 fn compass_port(
     bp: Option<(Pt, Pt)>,
     node_box: (Pt, Pt),
@@ -4293,7 +4310,7 @@ fn compass_port(
     sides: u8,
     mut inside: Option<&mut dyn FnMut(Pt) -> bool>,
     maxv: f64,
-) -> Port {
+) -> (Port, bool) {
     // C fills `b` from the port box when there is one, else from the node's
     // own measurements (shapes.c:2685-2696)
     let (bll, bur) = bp.unwrap_or(node_box);
@@ -4304,9 +4321,9 @@ fn compass_port(
     let ctr = p;
     let mut theta_set = false;
     // C: `defined` starts at `bp != NULL` and is set true by every
-    // *recognized* compass spelling (`_`/`c`/unrecognized keep it)
-    let defined = bp.is_some();
-    let mut recognized = false;
+    // *recognized* compass spelling; `_`/`c` and an unrecognized spelling
+    // leave it alone (shapes.c:2694/2749/2791/2832/2853/2856)
+    let mut defined = bp.is_some();
     let mut side = 0u8;
     let mut clip = true;
     let mut dyna = false;
@@ -4318,8 +4335,8 @@ fn compass_port(
         let rest: &str = chars.as_str();
         match c0 {
             'e' if rest.is_empty() => {
-                recognized = true;
-                p = match inside.as_deref_mut() {
+                defined = true;
+                p = match &mut inside {
                     Some(f) => compass_point(f, ctr.y, maxv),
                     None => Pt::new(bur.x, p.y),
                 };
@@ -4329,8 +4346,8 @@ fn compass_port(
                 side = sides & RIGHT;
             }
             'w' if rest.is_empty() => {
-                recognized = true;
-                p = match inside.as_deref_mut() {
+                defined = true;
+                p = match &mut inside {
                     Some(f) => compass_point(f, ctr.y, -maxv),
                     None => Pt::new(bll.x, p.y),
                 };
@@ -4340,32 +4357,43 @@ fn compass_port(
                 side = sides & LEFT;
             }
             'n' | 's' => {
-                recognized = true;
                 let top = c0 == 'n';
                 p.y = if top { bur.y } else { bll.y };
                 constrain = true;
                 clip = false;
-                match rest {
-                    "" => {
+                // C switches on the *first* byte after `n`/`s`
+                // (shapes.c:2747-2812): `e`/`w` pick the corner and ignore
+                // whatever follows (`nex` aims north-east silently), any
+                // other byte is the `rv = 1` default.
+                let rest0 = rest.as_bytes().first().copied();
+                match rest0 {
+                    None | Some(b'e') | Some(b'w') => {
+                        defined = true;
                         let dy = if top { maxv } else { -maxv };
-                        p = match inside.as_deref_mut() {
-                            Some(f) => compass_point(f, dy, ctr.x),
-                            None => Pt::new(ctr.x, p.y),
-                        };
-                        side = sides & if top { TOP } else { BOTTOM };
-                    }
-                    "e" | "w" => {
-                        let dy = if top { maxv } else { -maxv };
-                        let dx = if rest == "e" { maxv } else { -maxv };
-                        p = match inside {
-                            Some(f) => compass_point(f, dy, dx),
-                            None => Pt::new(if rest == "e" { bur.x } else { bll.x }, p.y),
+                        p = match &mut inside {
+                            Some(f) => {
+                                let dx = match rest0 {
+                                    Some(b'e') => maxv,
+                                    Some(b'w') => -maxv,
+                                    _ => ctr.x,
+                                };
+                                compass_point(f, dy, dx)
+                            }
+                            None => match rest0 {
+                                None => Pt::new(ctr.x, p.y),
+                                Some(b'e') => Pt::new(bur.x, p.y),
+                                _ => Pt::new(bll.x, p.y),
+                            },
                         };
                         side = sides
                             & (if top { TOP } else { BOTTOM }
-                                | if rest == "e" { RIGHT } else { LEFT });
+                                | match rest0 {
+                                    Some(b'e') => RIGHT,
+                                    Some(b'w') => LEFT,
+                                    _ => 0,
+                                });
                     }
-                    _ => {
+                    Some(_) => {
                         p.y = ctr.y;
                         constrain = false;
                         clip = true;
@@ -4386,7 +4414,7 @@ fn compass_port(
         p,
         bp,
         side,
-        defined: (defined || recognized) && !unrecognized,
+        defined,
         clip,
         dyna,
         name: String::new(),
@@ -4399,7 +4427,7 @@ fn compass_port(
         };
     }
     let _ = constrain;
-    port
+    (port, unrecognized)
 }
 
 /// `maxv = fmax(b.UR.x, b.UR.y) * 4` of the port box (shapes.c:2721-2723).
@@ -4408,59 +4436,61 @@ fn maxv_of(ll: Pt, ur: Pt) -> f64 {
     ur.x.max(ur.y) * 4.0
 }
 
-/// `record_port` (shapes.c:3732-3756).
-fn record_port(field: &Field, portname: &str, compass: Option<&str>) -> Port {
+/// `record_port` (shapes.c:3732-3756).  The unknown-field branch re-runs
+/// `compassPort` on the whole record box with the **portname** as the compass
+/// spelling (shapes.c:3751-3753) — so a bare compass lands on the record
+/// box's own compass point, and `rv = 1` there is what fires C's
+/// `unrecognized()` (shapes.c:362-365).
+fn record_port(field: &Field, portname: &str, compass: Option<&str>) -> (Port, bool) {
     if portname.is_empty() {
-        return Port::default();
+        return (Port::default(), false);
     }
-    let compass = compass.unwrap_or("_");
-    let Some(subf) = map_rec_port(field, portname) else {
-        // an unknown port id: `compassPort` on the whole record box
-        return compass_port(
+    match map_rec_port(field, portname) {
+        None => compass_port(
             Some((field.b_ll, field.b_ur)),
             (Pt::default(), Pt::default()),
-            compass,
+            portname,
             field.sides,
             None,
             maxv_of(field.b_ll, field.b_ur),
-        );
-    };
-    compass_port(
-        Some((subf.b_ll, subf.b_ur)),
-        (Pt::default(), Pt::default()),
-        compass,
-        subf.sides,
-        None,
-        1.0,
-    )
+        ),
+        Some(subf) => compass_port(
+            Some((subf.b_ll, subf.b_ur)),
+            (Pt::default(), Pt::default()),
+            compass.unwrap_or("_"),
+            subf.sides,
+            None,
+            1.0,
+        ),
+    }
 }
 
 /// The shape port functions (`poly_port`/`record_port`, shapes.c:2880-2925)
-/// dispatched like `chkPort`'s `portfn` argument.
-fn node_port(n: &NodeGeom, portname: &str, compass: Option<&str>) -> Port {
+/// dispatched like `chkPort`'s `portfn` argument, on `chkPort`'s split
+/// attribute (utils.c:487-505).  The bool is C's `rv = 1`, i.e. the caller
+/// emits `unrecognized()` (shapes.c:362-365).
+fn node_port(n: &NodeGeom, portname: &str, compass: Option<&str>) -> (Port, bool) {
     match n.shape.kind {
         ShapeKind::Record => match n.info.as_ref() {
             Some(ShapeInfo::Record(f)) => record_port(f, portname, compass),
-            _ => Port::default(),
+            _ => (Port::default(), false),
         },
         ShapeKind::Poly | ShapeKind::Point => {
             if portname.is_empty() {
-                return Port::default();
+                return (Port::default(), false);
             }
-            // `poly_port`: IS_BOX shapes (`box`/`rect`/`rectangle` —
-            // shapes.c:205-207, 2901-2908) use the exact box corner
-            // (ictxtp = NULL); everything else aims with the shape's inside
-            // function
-            let compass = compass.unwrap_or(portname);
-            // `poly_port`'s IS_BOX branch (shapes.c:2901-2908): `box` and its
-            // aliases take the exact box corner (ictxtp = NULL); every other
-            // polygon aims with the shape's inside function
+            // `poly_port`'s non-HTML branch never reads `chkPort`'s compass
+            // part: it re-runs `compassPort` with the portname as the
+            // spelling (shapes.c:2909-2917).  IS_BOX shapes
+            // (`box`/`rect`/`rectangle` — shapes.c:205-207, 2901-2908) use
+            // the exact box corner (ictxtp = NULL); everything else aims with
+            // the shape's inside function.
             let node_box = (Pt::new(-n.lw, -n.ht / 2.0), Pt::new(n.lw, n.ht / 2.0));
             if matches!(n.shape.name.as_str(), "box" | "rect" | "rectangle") {
                 return compass_port(
                     None,
                     node_box,
-                    compass,
+                    portname,
                     TOP | BOTTOM | LEFT | RIGHT,
                     None,
                     0.0,
@@ -4471,13 +4501,13 @@ fn node_port(n: &NodeGeom, portname: &str, compass: Option<&str>) -> Port {
             compass_port(
                 None,
                 node_box,
-                compass,
+                portname,
                 TOP | BOTTOM | LEFT | RIGHT,
                 Some(&mut inside),
                 4.0 * n.lw.max(n.ht / 2.0),
             )
         }
-        ShapeKind::Epsf => Port::default(),
+        ShapeKind::Epsf => (Port::default(), false),
     }
 }
 
@@ -4525,7 +4555,7 @@ fn resolve_port(n: &NodeGeom, other: &NodeGeom, oldport: &Port) -> Port {
         // NULL)`, `clip = true`, `dyna = false` (shapes.c:4326-4331).
         // Cloning the dyna port would keep its full `sides` mask and poison
         // the self-arc router dispatch.
-        return compass_port(
+        let (port, _) = compass_port(
             oldport.bp,
             (Pt::new(-n.lw, -n.ht / 2.0), Pt::new(n.lw, n.ht / 2.0)),
             "",
@@ -4533,12 +4563,15 @@ fn resolve_port(n: &NodeGeom, other: &NodeGeom, oldport: &Port) -> Port {
             None,
             0.0,
         );
+        return port;
     };
     let maxv = oldport
         .bp
         .map(|(ll, ur)| maxv_of(ll, ur))
         .unwrap_or_else(|| 4.0 * n.lw.max(n.ht / 2.0));
-    let mut port = compass_port(
+    // C: `resolvePort` calls `compassPort` with ictxt = NULL (shapes.c:4329)
+    // and discards its `rv` — no `unrecognized()` here.
+    let (mut port, _) = compass_port(
         oldport.bp,
         (Pt::new(-n.lw, -n.ht / 2.0), Pt::new(n.lw, n.ht / 2.0)),
         compass,
@@ -5012,8 +5045,8 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str) -> io::R
     let directed = g.kind == GraphKind::Digraph;
     let tail_raw = g.edge_attr(&[], i, "tailport").unwrap_or_default();
     let head_raw = g.edge_attr(&[], i, "headport").unwrap_or_default();
-    let (tname, tcompass) = chk_port(tail_raw);
-    let (hname, hcompass) = chk_port(head_raw);
+    let (tname, tcompass, _) = crate::rich::shape::chk_port(tail_raw);
+    let (hname, hcompass, _) = crate::rich::shape::chk_port(head_raw);
     let label = match g.edge_attr(&[], i, "label") {
         Some(raw) if !raw.is_empty() => {
             // `initFontEdgeAttr` (utils.c:447-453)
@@ -5031,8 +5064,12 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str) -> io::R
                 graph: graph_name.to_string(),
                 tail: nodes[tail].name.clone(),
                 head: nodes[head].name.clone(),
-                tail_port: tname.to_string(),
-                head_port: hname.to_string(),
+                // C's `\E` reads the port `name` fields, and `common_init_edge`
+                // makes the label *before* `chkPort` fills them (utils.c:519
+                // vs 556/564) — the names are still NULL here, so an edge
+                // label's `\E` never carries the ports (probed).
+                tail_port: String::new(),
+                head_port: String::new(),
                 directed,
             };
             Some(make_label(
@@ -5041,9 +5078,13 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str) -> io::R
         }
         _ => None,
     };
-    let mut tail_port = node_port(&nodes[tail], tname, tcompass);
+    // `ED_tail_port(e) = chkPort(ND_shape(agtail(e))->fns->portfn, …)`
+    // (utils.c:556/564).  C's `rv = 1` diagnostics are emitted by
+    // `rich::shape::warn_unrecognized_ports` during initialization — this
+    // renderer runs after the layout, where C would print them too late.
+    let (mut tail_port, _) = node_port(&nodes[tail], tname, tcompass);
     tail_port.name = tcompass.unwrap_or(tname).to_string();
-    let mut head_port = node_port(&nodes[head], hname, hcompass);
+    let (mut head_port, _) = node_port(&nodes[head], hname, hcompass);
     head_port.name = hcompass.unwrap_or(hname).to_string();
     Ok(EdgeGeom {
         index: i,

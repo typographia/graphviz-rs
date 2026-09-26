@@ -10,7 +10,7 @@
 //! custom vertex generator (`cylinder`, `note`, …) keep C's fallback of
 //! binding `Shapes[0]`, the `box` template.
 
-use super::text::{late_double_node, late_int_node, late_string_node, TextLabel};
+use super::text::{late_double_node, late_int_node, late_nnstring_node, late_string_node, TextLabel};
 
 /// A graph-space point.
 pub type Pt = (f64, f64);
@@ -1297,23 +1297,188 @@ pub fn compass_port(
     (port, unrecognized)
 }
 
-/// C: `record_port`.
+/// C: `record_port` (shapes.c:3732-3756).  A portname that is not a field id
+/// is *not* a dyna port: C re-runs `compassPort` on the whole record box with
+/// the **portname** as the compass spelling (shapes.c:3751-3753), so a bare
+/// compass (`n`, `ne`, junk, …) lands on the record box's own compass point —
+/// and `rv = 1` there is what fires `unrecognized()` (shapes.c:362-365).
 pub fn record_port(root: &Field, portname: &str, compass: Option<&str>) -> (Port, bool) {
     if portname.is_empty() {
         return (Port::center(), false);
     }
-    let compass = compass.unwrap_or("_");
     let sides = SIDE_ALL;
     match map_rec_port(root, portname) {
         Some(subf) => compass_port(
             Some(subf.b),
             ((0.0, 0.0), (0.0, 0.0)),
-            compass,
+            compass.unwrap_or("_"),
             subf.sides,
             None,
         ),
-        None => compass_port(Some(root.b), ((0.0, 0.0), (0.0, 0.0)), compass, sides, None),
+        None => compass_port(Some(root.b), ((0.0, 0.0), (0.0, 0.0)), portname, sides, None),
     }
+}
+
+/// C: `chkPort` (utils.c:487-505) — split the raw `tailport`/`headport`
+/// attribute at the **first** colon.  Returns `(portname, compass, name)`:
+/// `portname` is what the shape's port function aims with (and what
+/// `unrecognized()` prints); `compass` is the post-colon part (`None` when
+/// there is no colon); `name` is the port's `name` field — the post-colon
+/// part when a colon was present, else the whole attribute — which is what
+/// the svg edge `<title>`'s `\E` substitution prints (`has_tp` only when it
+/// is non-empty, labels.c:316-320).
+pub fn chk_port(value: &str) -> (&str, Option<&str>, &str) {
+    match value.find(':') {
+        Some(pos) => {
+            let rest = &value[pos + 1..];
+            (&value[..pos], Some(rest), rest)
+        }
+        None => (value, None, value),
+    }
+}
+
+/// C: `compassPort`'s `rv` (shapes.c:2697-2869) for a compass *spelling* —
+/// the port functions report `rv = 1` exactly when this is true, which is
+/// what fires `unrecognized()` (shapes.c:362-365).  The switch runs on the
+/// first byte only: a trailing byte after `e`/`w` errors, after `n`/`s` any
+/// byte other than `e`/`w` errors, and `_`/`c` never look at what follows
+/// (probed: `nex` aims north-east silently, `nfoo`/`nn` warn and fall back to
+/// the center, `cn` and `_x` are silently accepted).
+pub fn compass_unrecognized(compass: &str) -> bool {
+    let cs = compass.as_bytes();
+    match cs.first() {
+        None => false, // empty compass: the switch is skipped
+        Some(b'e') | Some(b'w') => cs.len() != 1,
+        Some(b'n') | Some(b's') => match cs.get(1) {
+            None | Some(b'e') | Some(b'w') => false,
+            Some(_) => true,
+        },
+        Some(b'_') | Some(b'c') => false,
+        Some(_) => true,
+    }
+}
+
+/// C: `unrecognized()` (shapes.c:362-365) — the per-endpoint stderr line.
+fn warn_unrecognized(node_name: &str, portname: &str) {
+    let mut text = String::with_capacity(node_name.len() + portname.len() + 16);
+    text.push_str("node ");
+    text.push_str(node_name);
+    text.push_str(", port ");
+    text.push_str(portname);
+    text.push_str(" unrecognized");
+    super::warn_stderr(&text);
+}
+
+/// What a node's `portfn` recognizes, cached per node: `poly_port`'s
+/// `html_port` branch (shapes.c:2889-2891 — an HTML-like *table* label whose
+/// `PORT` id names the port), `poly_port`'s compass-spelling branch, or
+/// `record_port`'s field tree (shapes.c:3743-3755).
+enum PortIds {
+    /// an HTML-like table label: a `PORT` id on the table or any cell
+    HtmlTable(Option<crate::rich::html::Tbl>),
+    /// every other non-record shape: the portname is the compass spelling
+    Compass,
+    /// a record: the portname must be one of the parsed field ids
+    Record(Option<Field>),
+}
+
+impl PortIds {
+    /// C: `rv == 0` for this portname — the `unrecognized()` line is silent.
+    fn recognizes(&self, portname: &str) -> bool {
+        match self {
+            PortIds::Compass => !compass_unrecognized(portname),
+            PortIds::Record(Some(tree)) => {
+                map_rec_port(tree, portname).is_some() || !compass_unrecognized(portname)
+            }
+            PortIds::Record(None) => !compass_unrecognized(portname),
+            PortIds::HtmlTable(Some(tbl)) => {
+                crate::rich::html::has_port_id(tbl, portname) || !compass_unrecognized(portname)
+            }
+            // an HTML-like label that is not a table (or does not parse):
+            // `html_port` returns NULL and `poly_port` falls to the compass
+            // branch (shapes.c:2889-2917)
+            PortIds::HtmlTable(None) => !compass_unrecognized(portname),
+        }
+    }
+}
+
+fn port_ids_of(graph: &Graph, id: NodeId) -> PortIds {
+    let shape_name = late_nnstring_node(graph, id, "shape", "ellipse");
+    if bind_shape(&shape_name).is_none() {
+        return PortIds::Record(Some(record_field_tree(graph, id)));
+    }
+    // `poly_port`'s first branch needs an HTML-like label
+    let raw_label = graph.node_attr(id, "label").unwrap_or("");
+    if graph.node(id).attrs.is_html("label") && !raw_label.is_empty() {
+        return PortIds::HtmlTable(
+            crate::rich::html::parse(raw_label)
+                .and_then(|label| match label {
+                    crate::rich::html::Label::Tbl(tbl) => Some(*tbl),
+                    crate::rich::html::Label::Txt(_) => None,
+                }),
+        );
+    }
+    PortIds::Compass
+}
+
+/// The port warnings of `common_init_edge` (utils.c:551-567): per edge, the
+/// tail's `chkPort` runs before the head's, and each unrecognized spelling
+/// prints `Warning: node <name>, port <portname> unrecognized`.  C runs this
+/// during graph initialization — `neato_init_node_edge`'s per-tail out-edge
+/// walk (neatoinit.c:142-145), *after* every node's `user_pos` and *before*
+/// `init_nop`'s position check — so the warnings interleave with the layout
+/// diagnostics in that exact order; the renderers, which run after the
+/// layout, would print them too late.  Called from the layout driver.
+pub fn warn_unrecognized_ports(graph: &Graph) {
+    // `agfstout`/`agnxtout`: per tail, ascending (head AGSEQ, edge AGSEQ)
+    let node_len = graph.iter_nodes().count();
+    let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); node_len];
+    for (i, e) in graph.edges.iter().enumerate() {
+        out_edges[e.tail].push(i);
+    }
+    for list in out_edges.iter_mut() {
+        list.sort_by_key(|&i| (graph.edges[i].head, i));
+    }
+
+    // each endpoint's recognition, built on first use
+    let mut ids: Vec<Option<PortIds>> = (0..node_len).map(|_| None).collect();
+    for (id, _) in graph.iter_nodes() {
+        for &i in &out_edges[id] {
+            let e = &graph.edges[i];
+            for (attr, other) in [("tailport", e.tail), ("headport", e.head)] {
+                let raw = e.attrs.get(attr).unwrap_or("");
+                let (portname, _, _) = chk_port(raw);
+                if portname.is_empty() {
+                    continue;
+                }
+                if ids[other].is_none() {
+                    ids[other] = Some(port_ids_of(graph, other));
+                }
+                // the warning names the *endpoint* the port attaches to
+                let recognized = ids[other].as_ref().expect("cached").recognizes(portname);
+                if !recognized {
+                    warn_unrecognized(&graph.node(other).name, portname);
+                }
+            }
+        }
+    }
+}
+
+/// C: `record_init`'s parse without the sizing — the field-id tree
+/// `map_rec_port` searches (shapes.c:3658-3679).
+fn record_field_tree(graph: &Graph, id: NodeId) -> Field {
+    let raw_label = graph.node_attr(id, "label").unwrap_or("");
+    let is_html = graph.node(id).attrs.is_html("label") && !raw_label.is_empty();
+    let label = crate::rich::text::TextLabel {
+        html: is_html,
+        ..crate::rich::text::TextLabel::default()
+    };
+    let mut root = Field::default();
+    if !parse_reclbl(graph, id, &label, raw_label, true, true, &mut root) {
+        root = Field::default();
+        parse_reclbl(graph, id, &label, "\\N", true, true, &mut root);
+    }
+    root
 }
 
 

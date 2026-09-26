@@ -58,6 +58,8 @@ pub struct Data {
     pub width: u16,
     pub height: u16,
     pub style: Style,
+    /// `PORT`: the id `html_port`/`portToTbl` match case-insensitively.
+    pub port: Option<String>,
     /// `box`: `(LL, UR)`.
     pub b: (Pt, Pt),
 }
@@ -678,6 +680,7 @@ fn data_from_attrs(attrs: &[(String, String)]) -> Data {
             "height" => d.height = v.trim().parse().unwrap_or(0),
             "bgcolor" => d.bgcolor = Some(v.to_string()),
             "color" => d.pencolor = Some(v.to_string()),
+            "port" => d.port = Some(v.to_string()),
             "style" => {
                 for part in v.split(',') {
                     match part.trim().to_ascii_lowercase().as_str() {
@@ -1133,6 +1136,28 @@ pub fn finish_tbl_box(tbl: &mut Tbl) -> (f64, f64) {
     let b = ((-wd2, -ht2), (wd2, ht2));
     pos_html_tbl(tbl, b, super::shape::SIDE_ALL);
     (b.1 .0 - b.0 .0, b.1 .1 - b.0 .1)
+}
+
+/// C: `portToTbl`/`portToCell` (htmltable.c:877-912) — does this table or any
+/// of its cells carry a `PORT` id that matches `id` case-insensitively?
+pub fn has_port_id(tbl: &Tbl, id: &str) -> bool {
+    let eq = |port: &Option<String>| {
+        port.as_deref()
+            .is_some_and(|p| p.eq_ignore_ascii_case(id))
+    };
+    if eq(&tbl.data.port) {
+        return true;
+    }
+    tbl.cells.iter().any(|cell| {
+        // `portToCell`: the cell's own `PORT` first, then a nested table's
+        if eq(&cell.data.port) {
+            return true;
+        }
+        match &cell.child {
+            Label::Tbl(t) => has_port_id(t, id),
+            Label::Txt(_) => false,
+        }
+    })
 }
 
 /// C: `html_port` — the cell whose `PORT` attribute names `portname`, as a

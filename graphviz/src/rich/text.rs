@@ -865,7 +865,8 @@ pub fn make_node_label(graph: &Graph, id: NodeId, font: &FontInfo, raw: &str) ->
 
 /// C: `common_init_edge`'s label (`make_label(e, str, …)` with the edge font
 /// attributes).  Edge labels never take the record flag; `\E` expands to
-/// `tail[:tailport]->head[:headport]`.
+/// `tail->head` — the port names are still unread when the label is made
+/// (see below).
 pub fn make_edge_label(
     graph: &Graph,
     e: &crate::cgraph::model::Edge,
@@ -888,20 +889,16 @@ pub fn make_edge_label(
     }
     let tail_name = graph.node(e.tail).name.clone();
     let head_name = graph.node(e.head).name.clone();
-    let tailport = e.attrs.get("tailport").unwrap_or("");
-    let headport = e.attrs.get("headport").unwrap_or("");
+    // C's `\E` reads `ED_tail_port(e).name`/`ED_head_port(e).name`, and
+    // `common_init_edge` makes the label *before* `chkPort` fills those ports
+    // (utils.c:519 vs 556/564) — the name pointers are still NULL there, so
+    // `has_tp`/`has_hp` are false and an edge label's `\E` never carries the
+    // ports (probed: `tailport="n:e" headport="s:w" label="\E"` prints
+    // `a->b`, while the svg `<title>` — expanded at emit time — carries
+    // `a:e->b:w`).
     let directed = matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph);
     let arrow = if directed { "->" } else { "--" };
-    let e_str = format!(
-        "{}{}{}{}{}{}{}",
-        tail_name,
-        if tailport.is_empty() { "" } else { ":" },
-        tailport,
-        arrow,
-        head_name,
-        if headport.is_empty() { "" } else { ":" },
-        headport
-    );
+    let e_str = format!("{}{}{}", tail_name, arrow, head_name);
     let converted = html_entity_utf8(&subst_edge(raw, &tail_name, &head_name, &e_str));
     let text = converted.iter().map(|&b| b as char).collect::<String>();
     out.text = text.clone();
