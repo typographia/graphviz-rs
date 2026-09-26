@@ -208,3 +208,33 @@ single-entry `gvlayout` plugin API:
 
 Amendments to this file are made by the controller between batches, with the
 ruling ID of the deciding conversation.
+
+## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
+
+Ordered entry work, from the M0 ledger / final review:
+
+1. **kit Step 1 (redesign variant)**: C-header dependency map, gap inventory
+   (`migration/inventory.tsv`), `manifest.tsv` mechanical queue; stress-test
+   this rulebook against them; formalize the §6 engine trait as the
+   cross-engine contract **before** dotgen porting. Bakeoff is invalid for a
+   redesign — an adversarial design-doc review + pilot instead.
+2. **cross_validate floor hardening** (ledger N-F1): canon/dot floors →
+   `corpus.len()`; flip `golden/dot` from reference-only to a real byte gate.
+3. **xlabel solver dedup**: `rich/xlabel.rs` vs `render/plain.rs` → one
+   algorithm (§4). Any order-semantics fix lands once, here (P22).
+4. **`plain` nop2 edge-pos context**: parameterize the render path (or carry
+   splines in `Layout`) so the loud refusal becomes C's actual reuse behavior.
+5. **Label subsystem** (one M1 work package): `\L` record-field substitution
+   (labels.c:302-305), record-vs-HTML label precedence, HTML cell-port
+   geometry, `Error: bad label format` exit-code fidelity (DEV-006).
+6. **Diagnostics completion**: charset/`latin1ToUTF8` notices and the
+   once-per-process renderer warnings; then upgrade DEV-005's stderr
+   subset-matching to full equality.
+7. **Hygiene burn-down** at the branch point: 25 clippy warnings (allow with
+   reasons where C-mirroring is deliberate); `Pt` alias dedup + doc
+   (`rich/spline.rs:16`, `rich/xlabel.rs:16`); lexer `#line` near-lexeme
+   diagnostics + `ParseError::col`; subgraph-level `layout=` setattr warning.
+8. **Perf/fuzz watchlist**: deep-nesting quadratic model walk (before M1
+   ranking); panic-capable invariant sites on the fuzzing checklist
+   (`model.rs:366,377`, `parser.rs:641`, `plain.rs:3814`).
+9. Subgraph `layout=` warning (T12 residual, model-layer setattr).
