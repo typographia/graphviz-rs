@@ -1375,21 +1375,23 @@ pub fn compass_unrecognized(compass: &str) -> bool {
     }
 }
 
-/// C: `unrecognized()` (shapes.c:362-365) — the per-endpoint stderr line.
-fn warn_unrecognized(node_name: &str, portname: &str) {
+/// C: `unrecognized()` (shapes.c:362-365) — the per-endpoint stderr line,
+/// without the `Warning: ` prefix or trailing newline the printer adds.
+fn unrecognized_text(node_name: &str, portname: &str) -> String {
     let mut text = String::with_capacity(node_name.len() + portname.len() + 16);
     text.push_str("node ");
     text.push_str(node_name);
     text.push_str(", port ");
     text.push_str(portname);
     text.push_str(" unrecognized");
-    super::warn_stderr(&text);
+    text
 }
 
 /// C: `record_port`/`poly_port`'s other warning (shapes.c:3747-3750 and
 /// 2893-2896) — a *recognized* port (record field, HTML cell) whose compass
-/// part `compassPort` rejects: the port still lands on the box center.
-fn warn_compass_point(node_name: &str, portname: &str, compass: &str) {
+/// part `compassPort` rejects: the port still lands on the box center. The
+/// message text only, like [`unrecognized_text`].
+fn compass_point_text(node_name: &str, portname: &str, compass: &str) -> String {
     let mut text = String::with_capacity(node_name.len() + portname.len() + compass.len() + 40);
     text.push_str("node ");
     text.push_str(node_name);
@@ -1398,7 +1400,7 @@ fn warn_compass_point(node_name: &str, portname: &str, compass: &str) {
     text.push_str(", unrecognized compass point '");
     text.push_str(compass);
     text.push_str("' - ignored");
-    super::warn_stderr(&text);
+    text
 }
 
 /// What a node's `portfn` does with a `chkPort` split, cached per node:
@@ -1490,7 +1492,7 @@ fn port_ids_of(graph: &Graph, id: NodeId) -> PortIds {
 }
 
 /// The port warnings of `common_init_edge` (utils.c:551-567): per edge, the
-/// tail's `chkPort` runs before the head's, and each rejected spelling prints
+/// tail's `chkPort` runs before the head's, and each rejected spelling draws
 /// one of C's two diagnostics —
 /// `unrecognized()` (shapes.c:362-365): `node <n>, port <p> unrecognized`,
 /// or, when the portname *was* recognized (record field, HTML cell) but its
@@ -1501,8 +1503,21 @@ fn port_ids_of(graph: &Graph, id: NodeId) -> PortIds {
 /// `user_pos` and *before* `init_nop`'s position check — so the warnings
 /// interleave with the layout diagnostics in that exact order; the renderers,
 /// which run after the layout, would print them too late.  Called from the
-/// layout driver.
+/// layout driver, which either prints them right away (a run whose layout
+/// succeeds — nothing precedes them) or hands them to the CLI with the nop
+/// failure, whose `user_pos` errors must come first (see
+/// `gvc::LayoutFailure::Nop`).
 pub fn warn_unrecognized_ports(graph: &Graph) {
+    for text in collect_unrecognized_ports(graph) {
+        super::warn_stderr(&text);
+    }
+}
+
+/// [`warn_unrecognized_ports`] without the printing: the messages in order,
+/// without the `Warning: ` prefix or trailing newline (the CLI re-prefixed
+/// them through its P13 stderr writer when a nop failure defers them).
+pub(crate) fn collect_unrecognized_ports(graph: &Graph) -> Vec<String> {
+    let mut out = Vec::new();
     // `agfstout`/`agnxtout`: per tail, ascending (head AGSEQ, edge AGSEQ)
     let node_len = graph.iter_nodes().count();
     let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); node_len];
@@ -1535,12 +1550,17 @@ pub fn warn_unrecognized_ports(graph: &Graph) {
                     .check(portname, compass)
                 {
                     Verdict::Silent => {}
-                    Verdict::Unrecognized => warn_unrecognized(node_name, portname),
-                    Verdict::CompassPoint => warn_compass_point(node_name, portname, compass),
+                    Verdict::Unrecognized => {
+                        out.push(unrecognized_text(node_name, portname));
+                    }
+                    Verdict::CompassPoint => {
+                        out.push(compass_point_text(node_name, portname, compass));
+                    }
                 }
             }
         }
     }
+    out
 }
 
 /// C: `record_init`'s parse without the sizing — the field-id tree

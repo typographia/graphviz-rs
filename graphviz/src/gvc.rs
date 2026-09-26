@@ -269,9 +269,13 @@ pub enum LayoutFailure {
     /// renders, and the run exits 1 through `agerrors`). At most one `no_pos`
     /// follows: the first node without a position, with the graph name for
     /// `node %s in graph %s has no position` + `as required by the -n flag`
-    /// (neatoinit.c:529, 1357).
+    /// (neatoinit.c:529, 1357). `port_warnings` holds the edge
+    /// initialization's `chkPort` diagnostics (neatoinit.c:142-145, texts
+    /// without the `Warning: ` prefix) — C prints them *between* the two:
+    /// `user_pos` runs first, the edge walk second, `init_nop`'s scan last.
     Nop {
         bad_pos: Vec<(String, String)>,
+        port_warnings: Vec<String>,
         no_pos: Option<(String, String)>,
     },
     /// A real layout engine: unported in M0 (documented boundary; upstream
@@ -369,7 +373,11 @@ fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
     // `neato_init_edge` → `common_init_edge` → `chkPort`/`portfn`, whose
     // `unrecognized()` warnings reach stderr here — after every node's
     // `user_pos` diagnostic and before `init_nop`'s position check (probed).
-    crate::rich::shape::warn_unrecognized_ports(g);
+    // Collected rather than printed so a *failing* layout can report them in
+    // C's order (user_pos errors first, port warnings second, the no-position
+    // error last); a successful layout prints them right here, which is the
+    // same position on stderr because nothing else prints before the render.
+    let port_warnings = crate::rich::shape::collect_unrecognized_ports(g);
 
     // `init_nop`'s scan (neatoinit.c:526-534): the first node without a
     // position — unless its *name* starts with `cluster` (case sensitive,
@@ -388,7 +396,14 @@ fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
         // ones whose `pos` parsed. The cache stands for `ND_coord` downstream
         // (rich + plain both read it), so drop the parsed values here.
         g.layout.pos = vec![None; node_len];
-        return Err(LayoutFailure::Nop { bad_pos, no_pos });
+        return Err(LayoutFailure::Nop {
+            bad_pos,
+            port_warnings,
+            no_pos,
+        });
+    }
+    for text in &port_warnings {
+        crate::rich::warn_stderr(text);
     }
     Ok(())
 }

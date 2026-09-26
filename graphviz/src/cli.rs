@@ -749,14 +749,22 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
     };
     match job.layout(g) {
         Ok(()) => {}
-        Err(LayoutFailure::Nop { bad_pos, no_pos }) => {
-            // user_pos's per-node diagnostics, then init_nop's pair — one
-            // message across two lines (`agerr(AGPREV, …)` appends without a
-            // new `Error: ` prefix)
+        Err(LayoutFailure::Nop {
+            bad_pos,
+            port_warnings,
+            no_pos,
+        }) => {
+            // user_pos's per-node diagnostics, then the edge walk's port
+            // warnings (both `neato_init_node_edge` loops, neatoinit.c:76-145),
+            // then init_nop's pair — one message across two lines
+            // (`agerr(AGPREV, …)` appends without a new `Error: ` prefix)
             for (node, pos) in &bad_pos {
                 eprint_raw(&format!(
                     "Error: node {node}, position {pos}, expected two doubles\n"
                 ));
+            }
+            for text in port_warnings {
+                eprint_raw(&format!("Warning: {text}\n"));
             }
             if let Some((node, graph)) = &no_pos {
                 eprint_raw(&format!(

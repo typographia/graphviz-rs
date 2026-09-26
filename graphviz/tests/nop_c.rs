@@ -52,7 +52,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use graphviz::cgraph::parser::parse_dot;
+use graphviz::cgraph::parser::{parse_dot, parse_dot_named_with_warnings};
 use graphviz::cgraph::write::agwrite;
 use graphviz::gvc::{Engine, LayoutFailure, layout};
 
@@ -647,7 +647,9 @@ fn nop_failure_diagnostics_in_c_order() {
     let mut g = parse_dot("digraph{a [pos=\"x\"] b [pos=\"y\"] c d [pos=\"5,6\"] cluster_e}")
         .expect("parse");
     match layout(&mut g, Engine::Nop1) {
-        Err(LayoutFailure::Nop { bad_pos, no_pos }) => {
+        Err(LayoutFailure::Nop {
+            bad_pos, no_pos, ..
+        }) => {
             assert_eq!(
                 bad_pos,
                 vec![("a".into(), "x".into()), ("b".into(), "y".into())]
@@ -661,7 +663,9 @@ fn nop_failure_diagnostics_in_c_order() {
     // node is the one reported
     let mut g = parse_dot("digraph{cluster_a [pos=\"x\"] b [pos=\"5,6\"] c}").expect("parse");
     match layout(&mut g, Engine::Nop1) {
-        Err(LayoutFailure::Nop { bad_pos, no_pos }) => {
+        Err(LayoutFailure::Nop {
+            bad_pos, no_pos, ..
+        }) => {
             assert_eq!(bad_pos, vec![("cluster_a".into(), "x".into())]);
             assert_eq!(no_pos, Some(("c".into(), "%1".into())));
         }
@@ -681,7 +685,9 @@ fn nop_failure_diagnostics_in_c_order() {
     // a malformed pos on a cluster-named node is the *only* diagnostic
     let mut g = parse_dot("digraph{cluster_a [pos=\"x\"] b [pos=\"1,2\"]}").expect("parse");
     match layout(&mut g, Engine::Nop1) {
-        Err(LayoutFailure::Nop { bad_pos, no_pos }) => {
+        Err(LayoutFailure::Nop {
+            bad_pos, no_pos, ..
+        }) => {
             assert_eq!(bad_pos, vec![("cluster_a".into(), "x".into())]);
             assert_eq!(no_pos, None);
         }
@@ -878,4 +884,133 @@ fn nop_canon_skips_the_dot_rank_prefix() {
     assert!(!text.contains("\t\ta1 -> a3;"), "{text}");
     // and the graph still carries the seeded label default
     assert!(text.contains("node [label=\"\\N\"]"), "{text}");
+}
+
+// ------------------------------------------------- setattr warning + ordering
+
+/// T14b N-1 (stderr order): C prints each `user_pos` "expected two doubles"
+/// error *before* the edge-initialization port warnings, and the port
+/// warnings *before* `init_nop`'s no-position error — `neato_init_node_edge`'s
+/// two loops (neatoinit.c:76-140 `user_pos`, 142-145 `common_init_edge` →
+/// `chkPort`) both run ahead of `init_nop`'s scan (neatoinit.c:526-534).
+/// Probed byte for byte, stderr included.
+#[test]
+fn nop_failure_orders_position_errors_port_warnings_and_no_pos() {
+    let Some(dot) = oracle() else { return };
+    let src = b"digraph {\n  a [pos=\"1,xy\"]\n  b [pos=\"5,6\"]\n  a -> b [tailport=\"zz\"]\n  b -> a [headport=\"q\"]\n}";
+    let mine = run_dot(&["-Knop1", "-Tcanon"], src);
+    let theirs = run_ref(&dot, &["-Knop1", "-Tcanon"], src);
+    assert_eq!(code(&mine), 1);
+    assert_eq!(code(&theirs), 1);
+    assert_eq!(mine.stdout, theirs.stdout);
+    // full stderr, warnings included and in C's order
+    assert_eq!(
+        String::from_utf8_lossy(&mine.stderr),
+        String::from_utf8_lossy(&theirs.stderr),
+        "stderr diverges:\nours:   {}\ntheirs: {}",
+        String::from_utf8_lossy(&mine.stderr),
+        String::from_utf8_lossy(&theirs.stderr),
+    );
+}
+
+/// The `layout` attribute set on a *subgraph* draws C's `setattr` warning —
+/// `layout attribute is invalid except on the root graph` (attr.c:265-267) —
+/// exactly once per assignment that *updates a local definition* on a
+/// non-root graph. The first assignment in the first subgraph warns because
+/// `bindattrs`' empty-default declaration pinned one locally already
+/// (`setattr`'s tail `agxset_`, attr.c:507-521); later subgraphs bind against
+/// the root-level declaration `bindattrs` created, so their first assignment
+/// is a new *local* definition and stays silent. A root `layout=` (before the
+/// subgraph, or injected by `-Glayout`) makes even that first assignment a
+/// new local definition — no warning at all. Probed byte for byte.
+#[test]
+fn layout_attribute_on_a_subgraph_warns_like_the_reference() {
+    let Some(dot) = oracle() else { return };
+    for src in [
+        &b"digraph{subgraph sg{layout=neato}}"[..],
+        b"digraph{subgraph sg{layout=neato layout=circo}}",
+        b"digraph{subgraph sg{layout=neato layout=circo layout=fdp}}",
+        b"digraph{subgraph sg1{layout=a}subgraph sg2{layout=b}}",
+        b"digraph{subgraph sg1{subgraph inner{layout=b}layout=a}}",
+        b"digraph{{layout=neato}}",
+        b"digraph{subgraph cluster_c{subgraph sg{layout=neato}}}",
+        b"digraph{subgraph sg{graph [layout=neato][layout=circo]}}",
+        // the root assigning first (or `-Glayout=`) pins the attribute: silent
+        b"digraph{layout=nop1 subgraph sg{layout=neato layout=circo}}",
+        // node- and edge-kind attributes never warn
+        b"digraph{subgraph sg{node [layout=neato]}}",
+        b"digraph{a -> b [layout=x]}",
+    ] {
+        let mine = run_dot(&["-Tcanon"], src);
+        let theirs = run_ref(&dot, &["-Tcanon"], src);
+        let src = String::from_utf8_lossy(src);
+        assert_eq!(code(&mine), code(&theirs), "{src}");
+        assert_eq!(mine.stdout, theirs.stdout, "{src}");
+        assert_eq!(
+            String::from_utf8_lossy(&mine.stderr),
+            String::from_utf8_lossy(&theirs.stderr),
+            "{src}\nours:   {}\ntheirs: {}",
+            String::from_utf8_lossy(&mine.stderr),
+            String::from_utf8_lossy(&theirs.stderr),
+        );
+    }
+}
+
+/// `-Glayout=` interacts with the subgraph warning through the M0-pinned
+/// `-G` injection *timing*: C seeds `-Glayout` into the root's dict before
+/// the parse (the proto-graph dict), so the subgraph's first `layout=` is a
+/// new local definition and only its second assignment warns. The port
+/// injects after the parse (the plan's pinned落点, Task 11 — the M0 decision
+/// that keeps every other `-G` probe byte-exact), so during the parse
+/// `layout` is still undeclared: `bindattrs`' empty-default declaration runs
+/// first and *both* assignments warn. Stdout and the exit code stay
+/// byte-exact; the one extra stderr line is the documented face of that
+/// timing deviation.
+#[test]
+fn global_layout_injection_keeps_the_subgraph_warning_silent() {
+    let Some(dot) = oracle() else { return };
+    let src = b"digraph{subgraph sg{layout=neato layout=circo}}";
+    let mine = run_dot(&["-Glayout=nop1", "-Tcanon"], src);
+    let theirs = run_ref(&dot, &["-Glayout=nop1", "-Tcanon"], src);
+    assert_eq!(code(&mine), code(&theirs));
+    assert_eq!(mine.stdout, theirs.stdout);
+    // the port: both assignments update a local definition
+    assert_eq!(
+        String::from_utf8_lossy(&mine.stderr),
+        "Warning: layout attribute is invalid except on the root graph\n\
+         Warning: layout attribute is invalid except on the root graph\n"
+    );
+    // C: only the second one does (the -G seed was visible to the parse)
+    assert_eq!(
+        String::from_utf8_lossy(&theirs.stderr),
+        "Warning: layout attribute is invalid except on the root graph\n"
+    );
+}
+
+/// The model-layer warning travels in the parse-warnings channel (as C's
+/// `agwarningf` does through stderr), so it is pinable without the oracle.
+#[test]
+fn subgraph_layout_warning_is_a_parse_warning() {
+    let mut warnings = Vec::new();
+    parse_dot_named_with_warnings(
+        "digraph{subgraph sg{layout=neato} a [x=1]}",
+        None,
+        &mut warnings,
+    )
+    .expect("parse");
+    assert_eq!(
+        warnings,
+        vec!["layout attribute is invalid except on the root graph\n".to_owned()]
+    );
+
+    // the root's own assignment never warns; node/edge kinds never warn
+    for src in [
+        "digraph{layout=nop1}",
+        "digraph{subgraph sg{node [layout=neato]}}",
+        "digraph{a -> b [layout=x]}",
+    ] {
+        let mut warnings = Vec::new();
+        parse_dot_named_with_warnings(src, None, &mut warnings).expect("parse");
+        assert!(warnings.is_empty(), "{src}: {warnings:?}");
+    }
 }

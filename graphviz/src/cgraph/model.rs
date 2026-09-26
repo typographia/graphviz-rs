@@ -614,7 +614,10 @@ impl Graph {
         self.set_attr_html(path, cat, name, val, false);
     }
 
-    /// [`Self::set_attr`] for an HTML-like value.
+    /// [`Self::set_attr`] for an HTML-like value. Returns whether C's
+    /// `setattr` took its *update old local definition* branch (attr.c:263)
+    /// — the branch whose `g != root && streq(name, "layout")` arm draws the
+    /// subgraph warning the parser reproduces.
     pub fn set_attr_html(
         &mut self,
         path: &[usize],
@@ -622,8 +625,8 @@ impl Graph {
         name: &str,
         val: &str,
         html: bool,
-    ) {
-        self.set_attr_inner(path, cat, name, val, html, true);
+    ) -> bool {
+        self.set_attr_inner(path, cat, name, val, html, true)
     }
 
     /// `agattr_text(g, kind, name, "")` as grammar.y's `bindattrs` issues it
@@ -640,6 +643,9 @@ impl Graph {
     /// The body of C `setattr` (attr.c:257-309), with its `agxset_` tail
     /// (attr.c:306 + 497-524). `mark_print` mirrors grammar.y's
     /// `if (S->g == G) sym->print = true`, which only `attrstmt` reaches.
+    /// Returns whether the *update old local definition* branch ran — the
+    /// branch whose `g != root && streq(name, "layout")` arm prints
+    /// `layout attribute is invalid except on the root graph` (attr.c:265-267).
     fn set_attr_inner(
         &mut self,
         path: &[usize],
@@ -648,9 +654,11 @@ impl Graph {
         val: &str,
         html: bool,
         mark_print: bool,
-    ) {
+    ) -> bool {
         let at_root = path.is_empty();
+        let mut update_local = false;
         if self.subgraph(path).attrs.table(cat).def(name).is_some() {
+            update_local = true;
             // update old local definition: unviewsubgraphsattr() pins each
             // direct subgraph without its own definition to its current own
             // value (with that value's html bit), so the new default does not
@@ -732,6 +740,7 @@ impl Graph {
         if mark_print && at_root {
             self.attrs.table_mut(cat).mark_print(name, true);
         }
+        update_local
     }
 
     /// `getattr`: the declared default of `cat`-kind `name` for the graph at

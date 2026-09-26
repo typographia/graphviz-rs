@@ -847,9 +847,18 @@ impl<'a> Parser<'a> {
     /// attributes the graph's own value too. `set_attr_html` keeps the
     /// HTML-like bit on every slot it touches and sets `print` when this is
     /// the root, as `attrstmt` does.
+    ///
+    /// `setattr`'s update-local branch also carries the one `layout` special
+    /// case (attr.c:265-267): a non-root graph *re*declaring `layout` warns —
+    /// `agwarningf` prints it here, at parse time, ahead of everything the
+    /// layout phase reports.
     fn set_default(&mut self, cat: AttrCat, name: &str, value: &str, html: bool) {
         let path = self.path();
-        self.g().set_attr_html(&path, cat, name, value, html);
+        let update_local = self.g().set_attr_html(&path, cat, name, value, html);
+        if update_local && matches!(cat, AttrCat::Graph) && name == "layout" && !path.is_empty() {
+            // the trailing newline is in C's format string
+            self.warn("layout attribute is invalid except on the root graph\n");
+        }
     }
 
     fn appendattr(&mut self, name: String, value: String, html: bool) {
