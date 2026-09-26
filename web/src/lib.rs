@@ -45,7 +45,12 @@ fn parse_format(format: &str) -> Option<(graphviz::gvc::Engine, graphviz::gvc::F
 /// (The brief sketched the error side as `JsString`; with `wasm-bindgen`
 /// alone that type lives in `js-sys`, and the zero-new-deps constraint keeps
 /// it out — `JsValue` from a Rust `String` is the same rejected JS string on
-/// the other side of the boundary.)
+/// the other side of the boundary. Note the error text is the Latin-1-decoded
+/// message, so a JS consumer re-encodes it as UTF-8 — byte `E9` becomes
+/// `C3 A9` — and lone JS surrogates are replaced with U+FFFD by the JS→wasm
+/// string transfer before this code sees them; inherent to the JS-string
+/// boundary, unlike the success path which re-encodes to the CLI's exact
+/// bytes.)
 #[wasm_bindgen]
 pub fn convert(text: &str, format: &str) -> Result<String, JsValue> {
     native_convert(text, format).map_err(|e| JsValue::from_str(&e))

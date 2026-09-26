@@ -1,0 +1,210 @@
+# Translation Rulebook — C (Graphviz 16.1.0) → Rust
+
+> **The meta-rule: if two agents could answer a question differently, the
+> answer goes in this file.** This document is read by every implementer,
+> reviewer, and fixer before they touch code. It is read-only inside any loop —
+> amendments are queued for the controller and applied between batches.
+>
+> Distilled from the M0 SDD ledger (rulings P1–P25, 16 tasks + T14b, final
+> review SHIP @ `m0-foundation` 7f7521b). Where this file and a task brief
+> disagree, **the oracle wins** — see §0.4; then this file; then the brief.
+
+Read this whole document before writing any code.
+
+## 0. Scope and posture
+
+0.1 **This is a behavioral port, not a structure-preserving transcription**
+(kit class: *redesign*). Idiomatic Rust module boundaries are chosen by us;
+the C source (`~/src.svg/graphviz-16.1.0`, tag e41c710710be080ad37af1b51c6e2f8beffa9ee5)
+is the **behavioral oracle**. Strategy B: rewrite at algorithm level, but
+enumeration order, tie-break semantics, error text, and escaping must match C
+exactly.
+
+0.2 **Compat bar: nominal byte equality.** Output bytes equal C's; coordinates
+allow ε (default 0.25 pt; M0 shipped ε = 0 across the whole corpus). Structure,
+attribute order, quoting, and float *text forms* are byte-exact — never
+"semantically equal".
+
+0.3 **SVG is the only required output path** (target: web/wasm). pdf/ps/etc.
+fail loudly (§3). CJK is not this project's concern.
+
+0.4 **The oracle wins over every document.** M0 overturned its own briefs four
+times on oracle/source evidence: keywords are case-**insensitive** (flex
+`--case-insensitive`, Makefile.am:34 — the ledger's original P14 said the
+opposite and was wrong), `-Tcanon` runs a *mutating* rank prefix (`node_induce`,
+dot.c:63-72), `-n` does **not** select the nop engine, and plain output is
+`write_plain` (output.c:129) fed by the xlabel solver. When a probe or C source
+contradicts a brief, the brief loses; record the correction in the task report.
+
+0.5 **Never silently wrong (Ruling P24).** A known-unported C feature must fail
+**loudly**: exit 1, zero stdout bytes, a message naming the feature and the C
+anchor (e.g. `the root graph label is not implemented …`). A genuinely unknown
+name takes C's warning + fallback shape. A guard must never fire on the
+accepted corpus. Silent divergence is the one unforgivable defect class.
+
+## 1. Ecosystem adoption — what we use and what we ban
+
+| Area | Decision | Why |
+|---|---|---|
+| Runtime dependencies | **ZERO** in the lib crate; `wasm-bindgen` only in `web/` | C has none; supply-chain and wasm size. Any new dep needs a rulebook amendment |
+| `unsafe` | **BANNED** (M0 shipped zero) | Nothing in Graphviz needs it |
+| Async / threads | **BANNED** — single-threaded, C's execution model | Fidelity; wasm target |
+| Hash containers | `std::collections::HashMap`/`HashSet` **BANNED** on any path that influences enumeration or output order. All keyed lookup goes through `cdt::Dict` (a structural port of dthash/dtview: HSLOT 256, rehash, move-to-front lookup) | C's dict order is observable in output; Rust hash iteration order is not |
+| Float → text | **Only** `render::fmt::{fmt_f, fmt_e, fmt_g}` (glibc `%.*f`/`%.*e`/`%.*g` transcriptions, bignum-backed). Rust's `Display`/`LowerExp` on `f64` is banned in output paths | Rust and glibc disagree on rounding/exponent forms; the bar is C's bytes |
+| Bytes ↔ text | **P13 projection**: input boundary reads raw bytes → one `char` per byte (Latin-1); output boundary projects `char` → byte, `> 0xFF` is a bug (`debug_assert!`). Never `read_to_string`/`fs::read` on graph input | C is byte-oriented; ISO-8859 corpus must round-trip byte-exactly while staying valid `&str` |
+| Error model | C's exit codes (0 ok, 1 error, 2 missing file, 3 multiple) and stderr text **verbatim**; internally `io::Result`/`Result` with C-text errors | The CLI is a drop-in |
+| C globals (`Nop`, `verbose`, …) | Fields on `Job` / `Layout` / parsed options — no `static mut` | Ruling P15: documented field additions to the model are fine |
+
+## 2. Constructs with no equivalent — one canonical mapping each
+
+| C construct | Canonical Rust translation | Notes / evidence |
+|---|---|---|
+| `agfstnode`/`agnxtnode` enumeration | **AGSEQ creation order** (Ruling P16). Canon node order = creation order, *not* Dict bucket order | Oracle-proven; Dict/MTF kept for semantic alignment only |
+| Out-edge walk `agfstout`/`agnxtout` | Edges grouped by tail in node order, within a tail sorted by **(head AGSEQ, edge AGSEQ)** | edge.c:381-396; `a->c;a->b;a->a` prints `a->a; a->b; a->c` |
+| Attribute enumeration | Sorted by attribute name, built-in `label` mixed in alphabetically | agwrite |
+| C pointer identity (shared subgraphs, mirrored edges) | Model nodes/edges shared via `Rc`-like structure in `cgraph/model.rs`; ancestor-chain fan-out on `set_edge_attr` (`all_graph_paths`) | T7; write side suppresses ancestor-mirror repeats |
+| C out-params / `Agrec_t` side records | Rust side-tables on `Graph` (`g.layout: Layout { pos, ndim, nop_level }`) | P15/P23 |
+| `atoi`/`strtol`/`strtod`/`sscanf` | C-semantics transcriptions in `gvc.rs` (LONG saturation + 32-bit truncation for `-n`; hex floats `0x1.8p3` consumed at C's exact length) | Oracle probes: `-n2147483648` rejected; `0xA.8p1,2` rc 0 |
+| C UB / OOB | Loud Rust failure or documented internal-invariant panic — **never** a silent substitute | Panic sites are on internally constructed data only; M1 fuzz checklist tracks them (`model.rs:366,377`, `parser.rs:641`, `plain.rs:3814`) |
+| `isalpha()` & friends | Explicit ASCII byte sets; never Rust's `is_alphabetic` (locale/Unicode diverge) | lexer |
+| Keyword case | **Case-insensitive** (`Graph` == `graph`) | flex `--case-insensitive`; P14 as originally ledgered was **wrong** |
+| Flex/bison error behavior | Per-class oracle probes; `@@@` garbage → exit 0 silent (bison error productions); unclosed brace → `Error: <stdin>: syntax error in line 1` rc 1; 3332-deep nesting → C's `memory exhausted` text | T9 error table; do *not* apply "invalid input must error" intuition |
+| Built-in defaults | `digraph {}` canon prints `node [label="\N"];` — seeded from gvc's proto graph (gvc.c:25) | P11 (corrected: the empty graph *does* print the line) |
+| `print` bit | Declarations via node/edge statements set values with print **off**; `attrstmt` sets print **on**; an attr prints iff its value differs from the default under the (content, html) pair — comparison is **symmetric** (write.c:494) | T10 |
+| `-Tcanon` | parse → **dot_rank prefix mutation** (`collapse_sets`/`node_induce` on clusters) → write. Not a pure parse→write | P19; dot.c:63-72, rank.c:186-368 |
+| nop layout | `nop_init_edges` (neatoinit.c:535→552) installs edge splines from `pos` **before** `compute_bb`; nop≥2 reuses user splines verbatim, nop1 routes | P10 |
+| xlabel placement | The C solver's *order*, not just its result: objs interleaved per node (node, its xlabel, its out-edge labels by e_seq; postproc.c:444-556); candidate scan = Hilbert-key asc, equal keys in reverse-insert, RTree leaf scan reversed; >64 objects (NODECARD) → loud refusal. Implemented **once**, shared | P22; rich/xlabel.rs ↔ plain.rs must stay one algorithm — M1 dedups the two M0 copies |
+| Ports | `chkPort` first-colon split (poly aims by pre-colon); `resolvePort` re-runs `compassPort` with NULL compass when closest side is NULL (shapes.c:4326-4331); `compassPoint` IS_BOX exact corners; record unknown field passes `portname` (shapes.c:3751-3753); self-edge router family `selfRight/selfLeft/selfTop/selfBottom` incl. the pair-32/65 `tp.y==hp.y` flip (splines.c:1005-1010) | ~40 review-chain fixes in T14/T14b came from these exact sites — re-porting any port code without these anchors will regress them |
+
+**The BUG rule:** reproduce C defects bug-for-bug when they are deterministic
+and observable (e.g. `-Tcanon`'s rank-prefix mutation). When a C behavior is
+*nondeterministic* (plain-format edge labels read a freed refstr — C prints
+garbage bytes of stable width), byte-matching is impossible by construction:
+document the deviation, match the *shape* (quoting/width), and say so in the
+README known-gaps list.
+
+**The UNKNOWN rule:** when neither this table nor the C source decides a case,
+probe the oracle binary first (`cross-validate/ref-root/bin/dot`), then read
+the C source, then ask. Never invent plausible behavior. Mark residual
+uncertainty `TODO(port):` with the open question and keep moving.
+
+## 3. The sanctioned escape hatch
+
+There is no `unsafe`. The pressure valve for unportable-or-unported behavior is
+**the loud boundary** (§0.5): `LayoutFailure::Unimplemented(feature)` naming the
+feature + C anchor, exit 1, zero stdout. Deferred work uses greppable markers:
+
+- `TODO(port):` — open question / deferred decision (the queue for later milestones)
+- `PERF(port):` — correct but slow; one line on the fast version (e.g. the
+  quadratic deep-nesting model walk, documented at the two `#[ignore]`d tests)
+- `BUG(port):` — C defect reproduced deliberately, with repro
+- Every documented user-visible deviation also gets a bullet in README's
+  "Known gaps (M0 boundary)" list — that list is the public deviation log.
+- Review-report corrections are annotated in place: `[Corrected in fix round N]`.
+  A report line that was never true is a ledger incident (false-probe class).
+
+## 4. Naming and output paths
+
+- C concept names are preserved in Rust so port↔source diffing stays
+  mechanical: `ND_coord`→`ND_coord`-documented fields, `ED_spl`, `agwrite`,
+  `agfstout`, `compute_bb`, `chkPort`, … Every nontrivial helper's doc comment
+  cites its C file:line anchor (`init_nop (neatoinit.c:526-534)`).
+- Module map: `cgraph/` (cdt, model, lexer, parser, write) · `render/` (fmt,
+  svg, plain — engine-blind) · `rich/` (SVG page model: mod, text, spline,
+  shape, html, xlabel) · `gvc.rs` (Engine/Format/Job selection + nop layout) ·
+  `cli.rs` (argv, exit codes, stdio).
+- **Renderers are engine-blind** (P23): they consume `g.layout` state only,
+  never engine identity. `Job::layout` is the single pluggable seam.
+- Cross-renderer algorithms (xlabel solver, entity tables, port geometry) exist
+  **once**. M0 shipped two xlabel copies as an emergency; M1 dedups — do not
+  add a third anywhere.
+- Tests live in `graphviz/tests/*_c.rs`, one suite per C surface
+  (`canon_c`, `nop_c`, `svg_c`, `plain_c`, `fmt_c`, `lexer_c`, `cdt_c`,
+  `textspan_c`, `cross_validate`). Floats in assertions go through
+  `render::fmt`, never Rust default formatting.
+
+## 5. The gap inventory
+
+The corpus + oracle goldens are the executable inventory:
+
+- `cross-validate/corpus/` + `corpus.list` — **committed** (87 files: 61
+  upstream + 26 custom; order-sensitive pins for every fixed bug).
+- `cross-validate/golden/` — **gitignored, oracle-regenerated**; never commit,
+  never hand-edit (`generate_corpus.sh`).
+- `cross-validate/ref-root/` — the C reference build (`build-ref.sh`, built
+  from `~/src.svg/graphviz-16.1.0`, P6 worktree). **Read-only.** `dot -V` must
+  be `16.1.0 (20260904.0139)`.
+- `cross-validate/cross_validate.rs` — live gate: 87 files × 5 modes, ε = 0,
+  whitelist **frozen empty**. Golden-missing contract: a wholly absent
+  directory skips with a printed hint (fresh-clone must stay green); present
+  directories enforce per-group counts against absolute floors.
+- New behavior fixes must add a corpus pin whose golden demonstrably fails on
+  the pre-fix binary (the "pin fails on BASE" rule).
+
+## 6. The engine contract (Ruling P25 — binding from M1)
+
+All layout engines sit behind **one unified pluggable trait**, mirroring C's
+single-entry `gvlayout` plugin API:
+
+- `Engine` enum does selection/validation only (`-K`, `layout=` two-way
+  override, `NO_SUPPORT` text shapes).
+- The trait (shape to be formalized at M1 Step 1, e.g.
+  `fn layout(&self, g: &mut Graph) -> Result<(), LayoutFailure>`) is a
+  **cross-engine contract**: 8 engines (dot/neato/fdp/sfdp/twopi/circo/osage/
+  patchwork) + nop plug into it; nop is the reference implementation.
+- Renderers stay engine-blind (P23). Engine-specific data reaches them only as
+  `Layout` state fields.
+- Interface may evolve; every evolution is ledgered with its reason.
+
+## 7. Process rules (learned the hard way — M0 incident record)
+
+1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
+   the integration branch in its own worktree; the controller fast-forward
+   merges after review. Run `git status` on the main checkout **before every
+   merge**; worktree convenience symlinks and goldens-regen scripts can write
+   into the main checkout through shared paths (M0 incidents #1–#4).
+2. **`.gitignore` must cover ignored dirs in ANY file form** — a trailing-slash
+   pattern does not match a symlink. `cross-validate/golden` and
+   `cross-validate/ref-root` are listed slash-less for exactly this reason.
+   Worktree convenience links must never be committed — reviewers check.
+3. **Dispatch hygiene**: the task brief file must exist before dispatch (two M0
+   tasks ran brief-less); every in-flight agent's ID goes in the ledger the
+   moment it is spawned (one agent was lost to context compaction without it).
+4. **Fix rounds**: R ≤ 3 resume the original implementer; R ≥ 4 goes fresh with
+   a more capable model; R = 5 is the hard cap — remaining findings are
+   adjudicated (fix / park with C anchor / document), never absorbed silently.
+5. **Gate discipline**: acceptance gates are byte-exact counts (canon 87/87,
+   nop 28/28, plain 14/14, svg 28/28 at M0 close) plus the live
+   cross_validate sweep. A killed failure must become a *failing* test, never a
+   "known divergence" whitelist entry. Tests only ever get stronger; a removed
+   assertion must come back stronger (final review audited the whole branch
+   history for this).
+6. **Oracle-required deep tests** (`#[ignore]`) must **panic when the oracle is
+   absent** — a skip that can pass silently is a fake gate.
+7. Report claims are audited: any "probed/verified" line the reviewer cannot
+   reproduce is an incident, and the correction is annotated in place.
+
+## 8. Deterministic-output rules
+
+- `-V` banner omits the build date (`dot - graphviz version 16.1.0`); C appends
+  `(20260904.0139)` — deliberate deviation (Ruling P7, determinism first). The
+  SVG header pins the reference-build stamp via `BUILD_DATE` (maintained by
+  hand when the reference build is regenerated).
+- No `HashMap` iteration, no time, no cwd, no environment in output paths.
+- Enumeration order questions are settled by §2's table, never by Rust's
+  iteration defaults.
+
+## 9. Deviation log
+
+| ID | Date | Deviation | Sanctioned by |
+|---|---|---|---|
+| DEV-001 | 2026-09-22 | `-V` banner omits C's build-date suffix | P7 (controller) |
+| DEV-002 | 2026-09-24 | `-Tps -o f` (and any unported format with `-o`) creates an empty output file before refusing — matches C's open-early timing (gvc.rs:239-242) | T12, oracle-faithful |
+| DEV-003 | 2026-09-25 | wasm `convert` error path carries the failure reason only (chkPort warnings dropped) and returns a JS string: a JS consumer re-encodes the Latin-1-decoded text as UTF-8 (`E9` → `C3 A9`); lone JS surrogates arrive as U+FFFD. Inherent to the JS-string boundary | T16 + final review (doc nits) |
+| DEV-004 | 2026-09-25 | `-Tplain` edge-label text after a non-ASCII first quoted char: C prints freed-buffer garbage (nondeterministic); the port prints the decoded text. Shape-matched, not byte-matched | T14b I-4, controller |
+| DEV-005 | 2026-09-25 | Renderer-warning stderr on success paths asserts an *ordered subset* of C's stderr until the M1 diagnostics pass (charset/entity/label-count warnings unported) | T11 #9, reviewer |
+| DEV-006 | 2026-09-26 | `Error: bad label format` (unparseable record label): C exits 1 after rendering the full page; the port renders the identical page with exit 0 — documented at the record-parse fallback in both renderers | T14b N-2, parked M1 |
+| DEV-007 | 2026-09-26 | First-token unterminated quote: C **silently accepts** (exit 0, zero bytes); the port fails loudly with the scanning error. The port is on the safe side of the divergence | Final review Minor-1 (README wording corrected) |
+
+Amendments to this file are made by the controller between batches, with the
+ruling ID of the deciding conversation.

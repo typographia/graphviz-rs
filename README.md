@@ -116,7 +116,10 @@ needs its own justification and the list may only shrink (spec §7).
 ## Known gaps (M0 boundary)
 
 Unported features fail loudly (the CLI reports the boundary and writes
-nothing); the silent-wrong class is the exception and is listed here.
+nothing to stdout); the silent-wrong class is the exception and is listed
+here. One timing nuance: because C opens the `-o` output file before
+rendering, an unported format with `-o f` leaves an **empty `f`** behind
+(exit 1, error on stderr) — the port matches this (gvc.rs, format dispatch).
 
 * Real layout engines (`neato`, `fdp`, `sfdp`, `twopi`, `circo`, `osage`,
   `patchwork`, and the `dot` layout itself) are M1/M2 work: `-Tdot` renders the
@@ -131,10 +134,12 @@ nothing); the silent-wrong class is the exception and is listed here.
 * Invalid UTF-8 inside quoted strings: C echoes the raw bytes, the port's
   model cannot hold them (P13 boundary); `<open`-style lexer errors match C's
   error text but abort at the lexer rather than the parser.
-* An unterminated quoted string as the *first token* names a different
-  near-text in C's syntax error (`near '"'` vs the port's
-  `near '"digraph"'` — C quotes the offending delimiter, the port the whole
-  lexeme); every other placement of the same error matches. Pre-existing.
+* An unterminated quoted string as the *whole input* (or as the first token
+  with nothing else following) is **silently accepted by C** — exit 0, zero
+  bytes of stdout and stderr — while the port fails loudly with
+  `syntax error in line N scanning a quoted string`. The port is deliberately
+  on the safe side of this divergence; every other placement of an
+  unterminated quote matches C's error bytes.
 * The wasm `convert`'s error text carries the failure reason only; the
   `chkPort` warnings the CLI prints alongside a nop failure are not part of
   it (the CLI remains the diagnostics-exact surface).
