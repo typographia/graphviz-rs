@@ -595,8 +595,14 @@ pub(crate) fn push_code_point_xml(out: &mut String, v: u32) {
     } else if v <= 0x7FF {
         out.push((0xC0 | (v >> 6)) as u8 as char);
         out.push((0x80 | (v & 0x3F)) as u8 as char);
-    } else {
+    } else if v <= 0xFFFF {
         out.push((0xE0 | (v >> 12)) as u8 as char);
+        out.push((0x80 | ((v >> 6) & 0x3F)) as u8 as char);
+        out.push((0x80 | (v & 0x3F)) as u8 as char);
+    } else {
+        // expat emits 4-byte UTF-8 for astral references
+        out.push((0xF0 | (v >> 18)) as u8 as char);
+        out.push((0x80 | ((v >> 12) & 0x3F)) as u8 as char);
         out.push((0x80 | ((v >> 6) & 0x3F)) as u8 as char);
         out.push((0x80 | (v & 0x3F)) as u8 as char);
     }

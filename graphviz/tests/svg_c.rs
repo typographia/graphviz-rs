@@ -1421,8 +1421,9 @@ fn nan_pos_terminates_and_matches_the_reference() {
 
 /// N-1: `makeSelfEdge` (splines.c:1162-1200) picks the self-arc router from
 /// the leader's port sides, so `tailport=n, headport=w` mirrors the arc to the
-/// *left* (probed: a 98×50pt page, C 80pt for the right-routing case is not
-/// what C draws) and `tailport=e, headport=w` takes `selfTop` over the node.
+/// *left* (probed: an 80×50pt page — the right-routing shape the pre-fix
+/// port drew is not what C emits) and `tailport=e, headport=w` takes
+/// `selfTop` over the node.
 #[test]
 fn self_arc_routers_follow_the_port_sides() {
     let Some(dot) = oracle() else { return };
@@ -1480,6 +1481,76 @@ fn unchanged_viewport_renders_normally() {
         assert_eq!(
             String::from_utf8_lossy(&ours.stdout),
             String::from_utf8_lossy(&theirs.stdout)
+        );
+    }
+}
+
+/// Fix round 3 (N-9): a self arc with exactly one dyna (`_`) port and one
+/// defined compass port takes `selfRight` — C's `resolvePort` re-runs
+/// `compassPort` with a NULL compass when `closestSide` returns NULL
+/// (shapes.c:4326-4331), which resets the dyna port's side mask to 0, so the
+/// dispatch never sees a phantom LEFT bit (probed: C's page equals its
+/// `(n, c)` page; the pre-fix port routed `selfTop` here).
+#[test]
+fn self_arc_one_dyna_port_routes_right() {
+    let Some(dot) = oracle() else { return };
+    for source in [
+        "digraph{a [pos=\"0,0\"]; a -> a [tailport=n, headport=_]}",
+        "digraph{a [pos=\"0,0\"]; a -> a [tailport=_, headport=n]}",
+        "digraph{a [pos=\"0,0\"]; a -> a [tailport=ne, headport=_]}",
+        "digraph{a [pos=\"0,0\"]; a -> a [tailport=_, headport=sw]}",
+    ] {
+        for spelling in ["-Knop1", "-Knop2"] {
+            for format in ["-Tsvg", "-Tplain"] {
+                let ours = run_dot(&[spelling, format], source.as_bytes());
+                assert_eq!(code(&ours), 0, "{spelling} {format} {source}");
+                let theirs = run_ref(&dot, &[spelling, format], source.as_bytes());
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stdout),
+                    String::from_utf8_lossy(&theirs.stdout),
+                    "{spelling} {format} {source}"
+                );
+            }
+        }
+    }
+}
+
+/// Fix round 3: C's `unrecognized()` (shapes.c:362-365) warns on stderr for a
+/// compass spelling the shape does not know; stdout is unaffected and the
+/// document still matches byte for byte.  The warning line itself is part of
+/// the M0 diagnostics gap and is not asserted.
+#[test]
+fn unrecognized_compass_renders_and_matches() {
+    let Some(dot) = oracle() else { return };
+    let source = "digraph{a [pos=\"0,0\"]; b [pos=\"200,0\"]; a -> b [tailport=nx]}";
+    let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+    assert_eq!(code(&ours), 0);
+    let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+    assert_eq!(
+        String::from_utf8_lossy(&ours.stdout),
+        String::from_utf8_lossy(&theirs.stdout)
+    );
+}
+
+/// Fix round 3 (plain IS_BOX): `poly_port` passes `ictxtp = NULL` for
+/// `box`/`rect`/`rectangle` compass ports (shapes.c:2901-2908), so the box
+/// corner is exact under `-Tplain` too (probed: `tailport=n` on a box node
+/// starts the spline at the node's top edge, 0.5in, not the ray-clipped
+/// 0.50445in).
+#[test]
+fn plain_box_compass_ports_are_exact() {
+    let Some(dot) = oracle() else { return };
+    for source in [
+        "digraph{a [pos=\"0,0\", shape=box]; b [pos=\"200,0\"]; a -> b [tailport=n]}",
+        "digraph{a [pos=\"0,0\", shape=rectangle]; b [pos=\"200,0\"]; a -> b [tailport=w]}",
+    ] {
+        let ours = run_dot(&["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{source}");
+        let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{source}"
         );
     }
 }

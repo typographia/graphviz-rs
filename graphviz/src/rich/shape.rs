@@ -1298,35 +1298,24 @@ pub fn compass_port(
 }
 
 /// C: `record_port`.
-pub fn record_port(root: &Field, portname: &str, compass: Option<&str>) -> Port {
+pub fn record_port(root: &Field, portname: &str, compass: Option<&str>) -> (Port, bool) {
     if portname.is_empty() {
-        return Port::center();
+        return (Port::center(), false);
     }
     let compass = compass.unwrap_or("_");
     let sides = SIDE_ALL;
     match map_rec_port(root, portname) {
-        Some(subf) => {
-            let (port, _bad) = compass_port(
-                Some(subf.b),
-                ((0.0, 0.0), (0.0, 0.0)),
-                compass,
-                subf.sides,
-                None,
-            );
-            port
-        }
-        None => {
-            let (port, _bad) = compass_port(
-                Some(root.b),
-                ((0.0, 0.0), (0.0, 0.0)),
-                compass,
-                sides,
-                None,
-            );
-            port
-        }
+        Some(subf) => compass_port(
+            Some(subf.b),
+            ((0.0, 0.0), (0.0, 0.0)),
+            compass,
+            subf.sides,
+            None,
+        ),
+        None => compass_port(Some(root.b), ((0.0, 0.0), (0.0, 0.0)), compass, sides, None),
     }
 }
+
 
 /// C: `poly_port` for the polygonal shapes (no HTML label ports here).
 /// `ictxt` is the shape's inside test — `IS_BOX` shapes pass `None` and get
@@ -1336,13 +1325,12 @@ pub fn poly_port(
     node_box: ((f64, f64), (f64, f64)),
     portname: &str,
     ictxt: Option<&dyn Fn(Pt) -> bool>,
-) -> Port {
+) -> (Port, bool) {
     if portname.is_empty() {
-        return Port::center();
+        return (Port::center(), false);
     }
     let sides = SIDE_ALL;
-    let (port, _bad) = compass_port(None, node_box, portname, sides, ictxt);
-    port
+    compass_port(None, node_box, portname, sides, ictxt)
 }
 
 /// C: `closestSide` (rankdir TB) — the exposed side of the port box whose
@@ -1393,7 +1381,16 @@ pub fn resolve_port(
 ) -> Port {
     let compass = closest_side(n_coord, other_coord, port.bp, node_box, port.side);
     match compass {
-        None => port.clone(),
+        // C: `resolvePort` always re-runs `compassPort`, and with
+        // `compass == NULL` the switch is skipped entirely — the resolved
+        // port is the center with `side = 0`, `defined = (bp != NULL)`,
+        // `clip = true`, `dyna = false` (shapes.c:4326-4331).  Cloning the
+        // dyna port would keep its `SIDE_ALL` mask and poison the self-arc
+        // router dispatch.
+        None => {
+            let (p, _bad) = compass_port(port.bp, node_box, "", port.side, None);
+            p
+        }
         Some(c) => {
             // C: `resolvePort` calls compassPort with ictxt = NULL
             // (shapes.c:4329)

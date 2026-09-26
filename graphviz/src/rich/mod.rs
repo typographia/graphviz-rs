@@ -1152,8 +1152,8 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     for (i, e) in graph.edges.iter().enumerate() {
         let tailport = e.attrs.get("tailport").unwrap_or("");
         let headport = e.attrs.get("headport").unwrap_or("");
-        edges[i].tail_port = port_of(&nodes[e.tail], tailport);
-        edges[i].head_port = port_of(&nodes[e.head], headport);
+        edges[i].tail_port = port_of(&nodes[e.tail], &graph.node(e.tail).name, tailport);
+        edges[i].head_port = port_of(&nodes[e.head], &graph.node(e.head).name, headport);
     }
 
     // `user_pos` cached the attribute values in points; C stores ND_pos in
@@ -1370,6 +1370,12 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
             focus_default,
             Some(&node_lookup),
         ) {
+            // Sanctioned over-refusal (P24, recorded): `unchanged` is exact
+            // f64 equality, so a near-default view on a drawing whose padded
+            // size is not a round number (C 44.3204…, user 44.32) is refused
+            // although C's own bytes would not change; accepting such a case
+            // would require bit-identical default arithmetic, so we refuse
+            // loudly instead of risking a silent transform difference.
             let unchanged = view == view_default && zoom == 1.0 && focus == focus_default;
             if !unchanged {
                 boundary = Some(
@@ -1384,6 +1390,12 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // position inside `adjustNodes`, which only nop1 reaches (init_nop's
     // `adjust && Nop == 1`), and only with at least two nodes
     // (removeOverlapWith's early return, adjust.c:903).
+    // Sanctioned over-refusal (P24, recorded): C's `simpleScale` multiplies
+    // every position and returns "adjusted" even when nothing observably
+    // moves (e.g. all `pos="0,0"`), so C renders while we refuse.  Deriving
+    // "nothing moves" would mean re-evaluating every position's product
+    // against ISZERO thresholds for no gate-covered case; the loud refusal is
+    // the conservative side.
     if boundary.is_none()
         && graph.layout.nop_level == 1
         && graph.iter_nodes().count() >= 2
@@ -1789,10 +1801,16 @@ fn end_shape<'a>(n: &'a NodeRt) -> spline::EndShape<'a> {
 }
 
 /// The port a spline attaches at (`poly_port`/`record_port`).
-fn port_of(n: &NodeRt, portname: &str) -> shape::Port {
+fn port_of(n: &NodeRt, node_name: &str, portname: &str) -> shape::Port {
+    // C: `unrecognized()` (shapes.c:362-365) warns for a compass spelling the
+    // shape does not know; the port's other warnings stay a documented gap.
     match &n.shape {
         Shape::Record { root, .. } => {
-            shape::record_port(root, portname, None)
+            let (port, unrecognized) = shape::record_port(root, portname, None);
+            if unrecognized {
+                eprintln!("Warning: node {node_name}, port {portname} unrecognized");
+            }
+            port
         }
         Shape::Poly { name, info, .. } => {
             let half = (n.lw, n.ht / 2.0);
@@ -1802,11 +1820,19 @@ fn port_of(n: &NodeRt, portname: &str) -> shape::Port {
             // own inside test (shapes.c:2901-2917)
             let is_box = *name == "box";
             let inside = |p: Pt| shape::poly_inside(info, &n.dims, None, p);
-            shape::poly_port(node_box, portname, if is_box { None } else { Some(&inside) })
+            let (port, unrecognized) = shape::poly_port(
+                node_box,
+                portname,
+                if is_box { None } else { Some(&inside) },
+            );
+            if unrecognized {
+                eprintln!("Warning: node {node_name}, port {portname} unrecognized");
+            }
+            port
         }
     }
-}
 
+}
 /// C: `addXLabels` (postproc.c:405-596) — place the unplaced edge labels with
 /// the map placer and grow the bounding box (`updateBB`).  The object array is
 /// built in C's interleaved order — per node its box, then that node's

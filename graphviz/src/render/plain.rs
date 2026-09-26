@@ -4288,12 +4288,15 @@ fn compass_point(inside: &mut dyn FnMut(Pt) -> bool, y: f64, x: f64) -> Pt {
 /// non-trivial compass points (`poly_port`'s `ictxt`).
 fn compass_port(
     bp: Option<(Pt, Pt)>,
+    node_box: (Pt, Pt),
     compass: &str,
     sides: u8,
     mut inside: Option<&mut dyn FnMut(Pt) -> bool>,
     maxv: f64,
 ) -> Port {
-    let (bll, bur) = bp.unwrap_or((Pt::default(), Pt::default()));
+    // C fills `b` from the port box when there is one, else from the node's
+    // own measurements (shapes.c:2685-2696)
+    let (bll, bur) = bp.unwrap_or(node_box);
     let mut p = match bp {
         Some((ll, ur)) => Pt::new((ll.x + ur.x) / 2.0, (ll.y + ur.y) / 2.0),
         None => Pt::default(),
@@ -4415,13 +4418,21 @@ fn record_port(field: &Field, portname: &str, compass: Option<&str>) -> Port {
         // an unknown port id: `compassPort` on the whole record box
         return compass_port(
             Some((field.b_ll, field.b_ur)),
+            (Pt::default(), Pt::default()),
             compass,
             field.sides,
             None,
             maxv_of(field.b_ll, field.b_ur),
         );
     };
-    compass_port(Some((subf.b_ll, subf.b_ur)), compass, subf.sides, None, 1.0)
+    compass_port(
+        Some((subf.b_ll, subf.b_ur)),
+        (Pt::default(), Pt::default()),
+        compass,
+        subf.sides,
+        None,
+        1.0,
+    )
 }
 
 /// The shape port functions (`poly_port`/`record_port`, shapes.c:2880-2925)
@@ -4436,13 +4447,30 @@ fn node_port(n: &NodeGeom, portname: &str, compass: Option<&str>) -> Port {
             if portname.is_empty() {
                 return Port::default();
             }
-            // `poly_port`: IS_BOX shapes use the trivial box, everything else
-            // aims with the shape's inside function (shapes.c:2906-2917)
+            // `poly_port`: IS_BOX shapes (`box`/`rect`/`rectangle` —
+            // shapes.c:205-207, 2901-2908) use the exact box corner
+            // (ictxtp = NULL); everything else aims with the shape's inside
+            // function
             let compass = compass.unwrap_or(portname);
+            // `poly_port`'s IS_BOX branch (shapes.c:2901-2908): `box` and its
+            // aliases take the exact box corner (ictxtp = NULL); every other
+            // polygon aims with the shape's inside function
+            let node_box = (Pt::new(-n.lw, -n.ht / 2.0), Pt::new(n.lw, n.ht / 2.0));
+            if matches!(n.shape.name.as_str(), "box" | "rect" | "rectangle") {
+                return compass_port(
+                    None,
+                    node_box,
+                    compass,
+                    TOP | BOTTOM | LEFT | RIGHT,
+                    None,
+                    0.0,
+                );
+            }
             let mut ctx = InsideCtx::default();
             let mut inside = |p: Pt| node_inside(&mut ctx, n, p);
             compass_port(
                 None,
+                node_box,
                 compass,
                 TOP | BOTTOM | LEFT | RIGHT,
                 Some(&mut inside),
@@ -4491,15 +4519,33 @@ fn closest_side(n: &NodeGeom, other: &NodeGeom, oldport: &Port) -> Option<&'stat
 /// `resolvePort` (shapes.c:4322-4331).
 fn resolve_port(n: &NodeGeom, other: &NodeGeom, oldport: &Port) -> Port {
     let Some(compass) = closest_side(n, other, oldport) else {
-        let mut p = oldport.clone();
-        p.dyna = false;
-        return p;
+        // C: `resolvePort` re-runs `compassPort` even when `closestSide`
+        // returned NULL — with a NULL compass the switch is skipped, so the
+        // resolved port is the center with `side = 0`, `defined = (bp !=
+        // NULL)`, `clip = true`, `dyna = false` (shapes.c:4326-4331).
+        // Cloning the dyna port would keep its full `sides` mask and poison
+        // the self-arc router dispatch.
+        return compass_port(
+            oldport.bp,
+            (Pt::new(-n.lw, -n.ht / 2.0), Pt::new(n.lw, n.ht / 2.0)),
+            "",
+            oldport.side,
+            None,
+            0.0,
+        );
     };
     let maxv = oldport
         .bp
         .map(|(ll, ur)| maxv_of(ll, ur))
         .unwrap_or_else(|| 4.0 * n.lw.max(n.ht / 2.0));
-    let mut port = compass_port(oldport.bp, compass, oldport.side, None, maxv);
+    let mut port = compass_port(
+        oldport.bp,
+        (Pt::new(-n.lw, -n.ht / 2.0), Pt::new(n.lw, n.ht / 2.0)),
+        compass,
+        oldport.side,
+        None,
+        maxv,
+    );
     port.defined = true;
     port.clip = false;
     port.dyna = false;
