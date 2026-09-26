@@ -1160,11 +1160,12 @@ fn probe_order(
 /// reference binary (`Graph {a}` parses, canon prints `graph {`). The
 /// scanned text keeps its case; only the keyword *type* is what matters.
 fn is_keyword(s: &str) -> bool {
-    matches!(
-        s.to_ascii_lowercase().as_str(),
-        "graph" | "digraph" | "node" | "edge" | "strict" | "subgraph"
-    )
+    KEYWORDS.iter().any(|kw| s.eq_ignore_ascii_case(kw))
 }
+
+/// The keyword literals, in scan.l order; [`is_keyword`] and `kw_eq` match
+/// them ASCII-case-insensitively.
+const KEYWORDS: [&str; 6] = ["graph", "digraph", "node", "edge", "strict", "subgraph"];
 
 /// [`is_keyword`] for one spelling, at the direct token guards.
 fn kw_eq(text: &str, kw: &str) -> bool {

@@ -38,7 +38,10 @@ fn parse_format(format: &str) -> Option<(graphviz::gvc::Engine, graphviz::gvc::F
 /// the layout failure's two-line form for a missing position, the M0 boundary
 /// message for a nop2 edge-pos reuse under `-Tplain`) instead of C's
 /// partial-output-plus-exit-1: the JS caller gets either the bytes or the
-/// reason, never a silent half page.
+/// reason, never a silent half page. Within that form the `chkPort`
+/// `Warning: node …, port … unrecognized` lines the CLI prints on this path
+/// are dropped — they are warnings, not the failure reason, and the JS error
+/// carries the reason; the CLI remains the diagnostics-exact surface.
 /// (The brief sketched the error side as `JsString`; with `wasm-bindgen`
 /// alone that type lives in `js-sys`, and the zero-new-deps constraint keeps
 /// it out — `JsValue` from a Rust `String` is the same rejected JS string on
@@ -119,6 +122,8 @@ fn layout_error_text(e: &graphviz::gvc::LayoutFailure) -> String {
                     "Error: node {node}, position {pos}, expected two doubles\n"
                 ));
             }
+            // `port_warnings` (the CLI's `Warning: node …, port …` lines) are
+            // deliberately not part of the error text — see the convert docs
             if let Some((node, graph)) = no_pos {
                 text.push_str(&format!(
                     "Error: node {node} in graph {graph} has no position\n\

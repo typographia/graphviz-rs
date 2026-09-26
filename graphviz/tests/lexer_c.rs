@@ -176,8 +176,8 @@ fn rs_dump(input: &str) -> Result<Option<String>, graphviz::cgraph::lexer::LexEr
             Tok::Id(text) if KEYWORDS.iter().any(|kw| text.eq_ignore_ascii_case(kw)) => {
                 (format!("KW:{}", text.to_ascii_lowercase()), None)
             }
-            Tok::Id(text) | Tok::Num(_, text) => (format!("ATOM:"), Some(text)),
-            Tok::Str(text) | Tok::Html(text) => (format!("QATOM:"), Some(text)),
+            Tok::Id(text) | Tok::Num(_, text) => ("ATOM:".to_owned(), Some(text)),
+            Tok::Str(text) | Tok::Html(text) => ("QATOM:".to_owned(), Some(text)),
             Tok::EdgeOp(EdgeOp::Minus) => ("T45".to_owned(), None),
             Tok::EdgeOp(_) => ("EDGEOP".to_owned(), None),
             Tok::LBrace => ("T123".to_owned(), None),

@@ -75,11 +75,18 @@ fn utf8_identifiers() {
     assert_eq!(lex("aé1"), vec![Id("aé1".into()), Tok::Eof]);
 }
 
-/// scan.l's keyword rules are literal strings: case-sensitive, and matched only
-/// when the {NAME} rule does not win by longest match. Keywords come back as
-/// `Id` carrying their exact text (the parser tells them apart by text).
+/// The keyword rules match their literals **case-insensitively** — the
+/// reference build generates scan.c with flex `--case-insensitive`
+/// (`lib/cgraph/Makefile.am:34`, corroborated by write.c:196-202's
+/// `strcasecmp` TOKENLIST check), so `Graph` lexes as the `graph` keyword
+/// exactly as `graph` does (oracle-probed: `Graph {a}` parses to `graph {`).
+/// The token is `Id` carrying the *scanned* text — case preserved, which is
+/// what the writer would echo for the one place a keyword lexeme could
+/// surface — and the parser matches it case-insensitively. A keyword
+/// extended by ID characters (`graph1`, `NODES`) is longer than the keyword
+/// rule, so `{NAME}` wins and it stays an ordinary identifier.
 #[test]
-fn keywords_are_case_sensitive_atoms() {
+fn keywords_match_case_insensitively_and_come_back_as_id_carrying_their_case() {
     assert_eq!(
         lex("node edge graph digraph strict subgraph"),
         vec![

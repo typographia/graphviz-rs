@@ -1,6 +1,11 @@
 # cross-validate/whitelist.toml — the ε-diff whitelist (spec §7).
 #
-# Schema:
+# M0 contract: this file is frozen at ZERO entries. The corpus matches the C
+# reference byte-for-byte and the SVG ε-comparator runs at ε = 0, so
+# `graphviz/tests/cross_validate.rs` asserts the list is empty — an entry
+# added without lifting that assert fails the suite loudly.
+#
+# In M1 the assert gives way to the consumption mechanism: `[[skip]]` blocks
 #
 #   [[skip]]
 #   path   = "corpus/<file>.gv"   # corpus.list-relative entry this skips
@@ -8,10 +13,6 @@
 #                                 # upstream mechanism and the gate that
 #                                 # will remove the entry again
 #
-# The runner in `graphviz/tests/cross_validate.rs` applies `[[skip]]` entries
-# per corpus file (all modes), and asserts that every entry names a real
-# corpus.list path — the list is frozen and may only shrink (spec §7).
-#
-# M0 acceptance (spec §6) requires this file to hold ZERO entries: the whole
-# corpus matches the C reference byte-for-byte, and the SVG ε-comparator runs
-# at ε = 0. Any entry added later needs its own justification.
+# applied per corpus file (all modes), every entry required to name a real
+# corpus.list path. The list is frozen and may only shrink (spec §7); any
+# entry needs its own justification.

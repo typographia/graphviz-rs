@@ -154,6 +154,11 @@ fn context(s: &str, at: usize) -> String {
 /// slots and must satisfy `|a - b| <= eps`; every other byte is a structure
 /// token and must match exactly. Errors name the first divergence with a
 /// window of both sides, so a failure is readable without a rerun.
+///
+/// Known latitude (theoretical, left as-is per review M-2): a numeric slot
+/// overflowing to infinity parses on both sides, `inf − inf` is `NaN`, and
+/// `NaN > eps` is false — so two overflowingly large slots compare equal at
+/// any ε. SVG coordinates never reach that range, and svg_c pins SVG bytes.
 fn diff_svg_eps(a: &str, b: &str, eps: f64) -> Result<(), String> {
     let (ab, bb) = (a.as_bytes(), b.as_bytes());
     let (mut i, mut j) = (0usize, 0usize);
@@ -271,9 +276,46 @@ fn golden_name(mode: &str, base: &str) -> String {
     }
 }
 
+/// How many goldens of `mode` exist in `dir` — the file count for the mode's
+/// naming pattern. Deriving the gate from the golden inventory keeps it
+/// correct as the pos-carrying corpus grows (a hand-written count would need
+/// a bump per new file); the floors below keep a partially regenerated
+/// directory from silently shrinking a live gate.
+fn golden_inventory(mode: &str, dir: &Path) -> usize {
+    let Some(entries) = std::fs::read_dir(dir).ok() else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                return false;
+            };
+            match mode {
+                // canon and dot share the canon directory; the nop variants
+                // are their own modes' goldens
+                "canon" | "dot" => {
+                    name.ends_with(".canon")
+                        && !name.ends_with(".nop1.canon")
+                        && !name.ends_with(".nop2.canon")
+                }
+                "svg-nop1" => name.ends_with(".svg") && !name.ends_with(".nop2.svg"),
+                "svg-nop2" => name.ends_with(".nop2.svg"),
+                "plain" => name.ends_with(".plain"),
+                other => unreachable!("unknown mode {other}"),
+            }
+        })
+        .count()
+}
+
 /// The M0 acceptance sweep: corpus.list × every mode whose golden group
 /// exists, compared byte-for-byte (canon/dot/plain) or with
-/// [`diff_svg_eps`] at ε = 0 (svg-nop1/svg-nop2).
+/// [`diff_svg_eps`] at ε = 0 (svg-nop1/svg-nop2). A mode whose golden
+/// directory is absent (the C reference was never built / goldens never
+/// regenerated) skips whole — with a printed hint — and is exempt from the
+/// count gate, so a fresh clone's `cargo test` is green out of the box; a
+/// *present* directory still pins the full inventory.
 #[test]
 fn corpus_matches_the_reference_in_every_m0_mode() {
     let corpus = corpus_files().expect("corpus.list with resolvable files");
@@ -288,16 +330,26 @@ fn corpus_matches_the_reference_in_every_m0_mode() {
     );
 
     let mut compared = [0usize; MODES.len()];
+    let mut expected = [0usize; MODES.len()];
+    let mut skipped_group = [false; MODES.len()];
     let mut failures: Vec<String> = Vec::new();
+    // canon+dot share one directory, as do svg-nop1/svg-nop2: print the hint
+    // once per directory, not once per mode
+    let mut notified: Vec<&str> = Vec::new();
 
     for (mi, (mode, args, golden_dir)) in MODES.iter().enumerate() {
         let Some(dir) = under_cross_validate(&["golden", golden_dir]) else {
-            eprintln!(
-                "SKIP cross-validate: golden/{golden_dir} missing (build the C reference \
-                 with cross-validate/build-ref.sh, regenerate goldens with generate_corpus.sh)"
-            );
+            if !notified.contains(golden_dir) {
+                notified.push(golden_dir);
+                eprintln!(
+                    "SKIP cross-validate: golden/{golden_dir} missing (build the C reference \
+                     with cross-validate/build-ref.sh, regenerate goldens with generate_corpus.sh)"
+                );
+            }
+            skipped_group[mi] = true;
             continue;
         };
+        expected[mi] = golden_inventory(mode, &dir);
         for file in &corpus {
             let base = file
                 .file_name()
@@ -344,22 +396,42 @@ fn corpus_matches_the_reference_in_every_m0_mode() {
         }
     }
 
-    // the gates: what M0 accepted. svg-nop1/svg-nop2 (the 14 pos-carrying
-    // files each), plain (14), canon and dot (the whole list).
-    let list_len = corpus.len();
-    let expected = [list_len, list_len, 14, 14, 14];
+    // the gates: what M0 accepted, per *live* golden group — every golden on
+    // disk must have been compared, so a corpus-file resolution failure
+    // cannot shrink a gate silently
     for (mi, (mode, _, _)) in MODES.iter().enumerate() {
+        if skipped_group[mi] {
+            continue;
+        }
         assert_eq!(
             compared[mi], expected[mi],
             "{mode}: compared {} corpus files, expected {} \
-             (goldens missing? regenerate with generate_corpus.sh)",
+             (a golden has no corpus file? corpus.list and goldens must be \
+             regenerated together with generate_corpus.sh)",
             compared[mi], expected[mi]
+        );
+    }
+    // absolute floors for the live groups: a partially regenerated golden
+    // directory must not be able to shrink what M0 accepted
+    let live = |mi: usize| !skipped_group[mi];
+    assert!(
+        !(live(0) && compared[0] < 85) && !(live(1) && compared[1] < 85),
+        "canon/dot: only {} corpus files compared, below the 85-file floor \
+         (goldens missing? regenerate with generate_corpus.sh)",
+        compared[0].min(compared[1])
+    );
+    for (mi, floor) in [(2usize, 14usize), (3, 14), (4, 14)] {
+        assert!(
+            !live(mi) || compared[mi] >= floor,
+            "{}: only {} corpus files compared, below the {floor}-file floor",
+            MODES[mi].0,
+            compared[mi]
         );
     }
     assert!(failures.is_empty(), "failures: {:#?}", failures);
     eprintln!(
         "cross-validate: {} corpus files x 5 modes, {} comparisons, ε = 0, whitelist empty",
-        list_len,
+        corpus.len(),
         compared.iter().sum::<usize>()
     );
 }

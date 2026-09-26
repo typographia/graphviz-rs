@@ -131,6 +131,13 @@ nothing); the silent-wrong class is the exception and is listed here.
 * Invalid UTF-8 inside quoted strings: C echoes the raw bytes, the port's
   model cannot hold them (P13 boundary); `<open`-style lexer errors match C's
   error text but abort at the lexer rather than the parser.
+* An unterminated quoted string as the *first token* names a different
+  near-text in C's syntax error (`near '"'` vs the port's
+  `near '"digraph"'` — C quotes the offending delimiter, the port the whole
+  lexeme); every other placement of the same error matches. Pre-existing.
+* The wasm `convert`'s error text carries the failure reason only; the
+  `chkPort` warnings the CLI prints alongside a nop failure are not part of
+  it (the CLI remains the diagnostics-exact surface).
 * `-Knop2 -Tplain` on an edge-`pos` graph refuses loudly (nop2's spline reuse
   is not modeled for plain; the renderers stay engine-blind by design).
 * A `-Glayout=` injection lands after the parse (M0's pinned `-G` timing), so a
