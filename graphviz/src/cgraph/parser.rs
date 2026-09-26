@@ -395,7 +395,7 @@ impl<'a> Parser<'a> {
         match self.cur {
             // `graph : /* empty */`: C returns NULL and dot exits 0 silently.
             Tok::Eof => Ok((None, self.src.len())),
-            Tok::Id(ref s) if s == "strict" || s == "graph" || s == "digraph" => {
+            Tok::Id(ref s) if kw_eq(s, "strict") || kw_eq(s, "graph") || kw_eq(s, "digraph") => {
                 self.hdr()?;
                 let close = self.body()?;
                 self.advance()?;
@@ -437,11 +437,11 @@ impl<'a> Parser<'a> {
             false
         };
         let kind = match self.cur {
-            Tok::Id(ref s) if s == "graph" => {
+            Tok::Id(ref s) if kw_eq(s, "graph") => {
                 self.advance()?;
                 GraphKind::Graph
             }
-            Tok::Id(ref s) if s == "digraph" => {
+            Tok::Id(ref s) if kw_eq(s, "digraph") => {
                 self.advance()?;
                 GraphKind::Digraph
             }
@@ -504,8 +504,10 @@ impl<'a> Parser<'a> {
     /// `stmt : attrstmt optsemi | compound optsemi`.
     fn stmt(&mut self) -> Result<(), ParseError> {
         match self.cur {
-            Tok::Id(ref s) if s == "graph" || s == "node" || s == "edge" => self.attrstmt()?,
-            Tok::Id(ref s) if s == "subgraph" => self.compound(None)?,
+            Tok::Id(ref s) if kw_eq(s, "graph") || kw_eq(s, "node") || kw_eq(s, "edge") => {
+                self.attrstmt()?
+            }
+            Tok::Id(ref s) if kw_eq(s, "subgraph") => self.compound(None)?,
             Tok::LBrace => self.compound(None)?,
             Tok::Id(ref s) if !is_keyword(s) => {
                 let name = self.atom()?;
@@ -564,7 +566,7 @@ impl<'a> Parser<'a> {
             Some(item) => item,
             None => match self.cur {
                 Tok::LBrace => return self.subgraph(),
-                Tok::Id(ref s) if s == "subgraph" => return self.subgraph(),
+                Tok::Id(ref s) if kw_eq(s, "subgraph") => return self.subgraph(),
                 _ => self.node()?,
             },
         };
@@ -696,7 +698,7 @@ impl<'a> Parser<'a> {
     // -- atoms ---------------------------------------------------------------
 
     fn is_kw(&self, kw: &str) -> bool {
-        matches!(&self.cur, Tok::Id(s) if s == kw)
+        matches!(&self.cur, Tok::Id(s) if kw_eq(s, kw))
     }
 
     /// Can the lookahead start an `atom`? Keywords lex as their own tokens
@@ -1150,10 +1152,21 @@ fn probe_order(
 }
 
 /// scan.l matches these literals before `{NAME}`, so their texts can never be
-/// an `atom` (a quoted `"node"` is a `T_qatom` and is fine).
+/// an `atom` (a quoted `"node"` is a `T_qatom` and is fine). The match is
+/// case-insensitive: the reference build generates scan.c with flex
+/// `--case-insensitive` (lib/cgraph/Makefile.am:34, and write.c:196-202's
+/// `strcasecmp` TOKENLIST check "must agree with scan.l"), so `Graph` and
+/// `GRAPH` are the `T_graph` keyword exactly as `graph` is — probed on the
+/// reference binary (`Graph {a}` parses, canon prints `graph {`). The
+/// scanned text keeps its case; only the keyword *type* is what matters.
 fn is_keyword(s: &str) -> bool {
     matches!(
-        s,
+        s.to_ascii_lowercase().as_str(),
         "graph" | "digraph" | "node" | "edge" | "strict" | "subgraph"
     )
+}
+
+/// [`is_keyword`] for one spelling, at the direct token guards.
+fn kw_eq(text: &str, kw: &str) -> bool {
+    text.eq_ignore_ascii_case(kw)
 }

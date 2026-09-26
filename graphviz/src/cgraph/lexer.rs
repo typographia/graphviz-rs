@@ -12,7 +12,7 @@
 //! | `"//".*`                                   | line comment                           |
 //! | `^"#".*` / `"#".*`                         | `pp_directive` / discarded             |
 //! | `[ \t\r]`, BOM                             | skipped                                |
-//! | `"node"` … `"subgraph"`                    | keyword, returned as `Tok::Id`         |
+//! | `"node"` … `"subgraph"`                    | keyword, returned as `Tok::Id` (case-insensitive) |
 //! | `"->"` / `"--"`                            | `Tok::EdgeOp` (graph-type dependent)   |
 //! | `{NAME}`                                   | `Tok::Id`                              |
 //! | `{NUMBER}` + `chkNum`                      | `Tok::Num` (+ warning)                 |
@@ -23,9 +23,12 @@
 //! Behaviour that is *not* what one might guess, verified against the upstream
 //! rules:
 //!
-//! * Keywords are **case-sensitive** literals (`Graph` is an ordinary `Id`),
-//!   and they are returned as `Tok::Id` carrying their exact text — the parser
-//!   tells them apart by matching that text.
+//! * Keywords are **case-insensitive**: the reference build generates scan.c
+//!   with flex `--case-insensitive` (`lib/cgraph/Makefile.am:34`), and
+//!   write.c:196-202's `strcasecmp` TOKENLIST check ("must agree with
+//!   scan.l") says the same. Probed: `Graph {a}` parses and canon prints
+//!   `graph {`. The token still carries its exact scanned text — the parser
+//!   matches it case-insensitively ([`is_keyword`'s twin in `parser.rs`]).
 //! * `NUMBER` has no exponent form: `1e-3` lexes as `1`, `e`, `-3`, and
 //!   `123abc` / `12.34.56` are split by `chkNum` (with a warning).
 //! * Quoted strings are **not** joined across adjacency: `"a" "b"` is two
@@ -57,9 +60,10 @@ pub enum EdgeOp {
 /// A DOT token.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Tok {
-    /// `{NAME}`, or a keyword. Keywords (case-sensitive: `node`, `edge`,
-    /// `graph`, `digraph`, `strict`, `subgraph`) come back with their exact
-    /// lower-case text; the parser matches on that text.
+    /// `{NAME}`, or a keyword. Keywords (`node`, `edge`, `graph`,
+    /// `digraph`, `strict`, `subgraph`) come back with their exact scanned
+    /// text — any case: the reference build scans them case-insensitively —
+    /// and the parser matches that text case-insensitively.
     Id(String),
     /// `{NUMBER}`: the parsed value plus the raw source text. DOT keeps numbers
     /// as strings, so the raw text is what the graph model and the canonical
@@ -116,6 +120,16 @@ impl std::error::Error for LexError {}
 /// Input here is UTF-8, and every byte of a multi-byte character is `>= 0x80`,
 /// so byte-wise scanning yields exactly the token boundaries upstream gets.
 const BOM: &[u8] = &[0xef, 0xbb, 0xbf];
+
+/// The same BOM as the CLI path spells it. P13 projects the input bytes one
+/// char per byte, so the file's `EF BB BF` reaches this scanner as the three
+/// chars U+00EF U+00BB U+00BF — whose UTF-8 encoding is `C3 AF C2 BB C2 BF`.
+/// Both spellings are recognized; skipping must also advance by the right
+/// length (probed: the reference discards a BOM before a non-ID byte —
+/// scan.l lists the BOM rule before `{NAME}`, so it wins the 3-byte tie —
+/// and lexes it into the `{NAME}` token when an ID char follows, which the
+/// `continues_id` check below mirrors).
+const BOM_PROJECTED: &[u8] = &[0xc3, 0xaf, 0xc2, 0xbb, 0xc2, 0xbf];
 
 /// flex's buffer size, which `aagerror` quotes in its unterminated-string and
 /// unterminated-comment messages (`scan.l`: `YY_BUF_SIZE`).
@@ -318,17 +332,35 @@ impl<'a> Lexer<'a> {
                     }
                     self.pos = end;
                 }
-                // "\xEF\xBB\xBF", unless {NAME} wins by longest match
-                0xef if self.src[self.pos..].starts_with(BOM) => {
-                    let continues_id = self.peek(3).is_some_and(is_id_char);
+                // "\xEF\xBB\xBF", unless {NAME} wins by longest match (see
+                // `BOM_PROJECTED` for the two byte spellings the check takes)
+                b'\xef' | b'\xc3' if self.bom_len_at(self.pos).is_some() => {
+                    let len = self.bom_len_at(self.pos).expect("guarded above");
+                    let continues_id = self
+                        .src
+                        .get(self.pos + len)
+                        .copied()
+                        .is_some_and(is_id_char);
                     if !continues_id {
-                        self.pos += 3;
+                        self.pos += len;
                     } else {
                         return Ok(());
                     }
                 }
                 _ => return Ok(()),
             }
+        }
+    }
+
+    /// The length of a BOM at byte offset `pos`, in either spelling (see
+    /// [`BOM_PROJECTED`]), or `None`.
+    fn bom_len_at(&self, pos: usize) -> Option<usize> {
+        if self.src[pos..].starts_with(BOM) {
+            Some(BOM.len())
+        } else if self.src[pos..].starts_with(BOM_PROJECTED) {
+            Some(BOM_PROJECTED.len())
+        } else {
+            None
         }
     }
 
@@ -549,7 +581,15 @@ impl<'a> Lexer<'a> {
         // (\.|{LETTER})?  -- flex takes it: it makes the match longer
         match self.src.get(self.pos) {
             Some(&b'.') => self.pos += 1,
-            Some(&b) if is_letter(b) => self.pos += 1,
+            Some(&b) if is_letter(b) => {
+                self.pos += 1;
+                // C's rule takes one raw *byte*; under the P13 projection
+                // that byte is one *character*, whose encoding here is two
+                // letter bytes — finish the character
+                while !self.char_boundary(self.pos) {
+                    self.pos += 1;
+                }
+            }
             _ => {}
         }
 
@@ -566,7 +606,19 @@ impl<'a> Lexer<'a> {
                 self.line,
                 self.file.as_deref().unwrap_or("input")
             ));
-            end -= 1; // C: yyless(aagget_leng(yyscanner) - 1) -- one *byte*
+            // C: `yyless(aagget_leng(yyscanner) - 1)` puts back one *byte* of
+            // the raw input. Under the P13 projection one raw input byte is
+            // one *character* of this scanner's input — whose UTF-8 encoding
+            // is two bytes whenever the raw byte was >= 0x80 — so the cut
+            // backs up a whole character. Cutting a raw byte here would
+            // leave half of an encoding behind, and the replacement
+            // character that `text` would then decode it into is exactly
+            // what the CLI's stderr projection refuses.
+            let mut cut = end - 1;
+            while cut > start && !self.char_boundary(cut) {
+                cut -= 1;
+            }
+            end = cut;
             self.pos = end;
         }
 
@@ -575,9 +627,21 @@ impl<'a> Lexer<'a> {
         Tok::Num(value, raw)
     }
 
-    /// The `{NAME}` rule; where the literal keyword rules win the longest
-    /// match, their action runs (only `graph`/`digraph` have one: they fix the
-    /// graph type). Either way the token is `Tok::Id` with the scanned text.
+    /// `str::is_char_boundary` over this scanner's byte view of the input:
+    /// a position is a boundary unless the byte there continues a multi-byte
+    /// encoding.
+    fn char_boundary(&self, pos: usize) -> bool {
+        match self.src.get(pos) {
+            None => true,
+            Some(b) => !(*b & 0xC0 == 0x80),
+        }
+    }
+
+    /// The `{NAME}` rule; where a keyword rule wins the longest match, its
+    /// action runs (only `graph`/`digraph` have one: they fix the graph
+    /// type). Either way the token is `Tok::Id` with the scanned text — its
+    /// case included, exactly as C's `yytext` carries it (`Graph` is a
+    /// `T_graph`, and the writer prints its own literal).
     fn token_name(&mut self) -> Tok {
         let start = self.pos;
         self.pos += 1;
@@ -587,7 +651,8 @@ impl<'a> Lexer<'a> {
         let text = self.text(start, self.pos);
         // scan.l: `if (!yyextra->graphType) yyextra->graphType = T_graph/T_digraph;`
         // -- the first of the two keywords fixes the graph type.
-        match (text.as_str(), self.graph_type) {
+        let lower = text.to_ascii_lowercase();
+        match (lower.as_str(), self.graph_type) {
             ("graph", None) => self.graph_type = Some(GraphType::Graph),
             ("digraph", None) => self.graph_type = Some(GraphType::Digraph),
             _ => {}
