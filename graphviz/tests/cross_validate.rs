@@ -1,0 +1,442 @@
+//! The M0 acceptance runner: every `cross-validate/corpus.list` file, every
+//! M0 mode, against the C reference build's generated goldens.
+//!
+//! Where the per-gate suites pin one renderer each (`canon_c.rs`, `svg_c.rs`,
+//! `plain_c.rs`, …), this suite is the unified corpus-list-driven sweep the
+//! plan's Task 16 asks for: one run over all five mode/golden pairs
+//!
+//! | mode      | CLI              | golden                    |
+//! |-----------|------------------|---------------------------|
+//! | canon     | `-Tcanon`        | `golden/canon/<f>.canon`  |
+//! | dot       | `-Tdot`          | `golden/canon/<f>.canon`  |
+//! | svg-nop1  | `-Knop1 -Tsvg`   | `golden/svg/<f>.svg`      |
+//! | svg-nop2  | `-Knop2 -Tsvg`   | `golden/svg/<f>.nop2.svg` |
+//! | plain     | `-Knop1 -Tplain` | `golden/plain/<f>.plain`  |
+//!
+//! The `dot` mode compares the port's `-Tdot` bytes against the reference's
+//! *`-Tcanon`* golden deliberately: C's own `-Tdot` output (golden/dot/) is
+//! post-layout — `bb`, `pos`, `width` on every node, spline `pos` on every
+//! edge — and M0 ships no dot layout, so the port renders the pre-layout
+//! canonical form there (Task 10's documented `Mode::Dot` no-op; probed: the
+//! port's `-Tdot` equals the reference's `-Tcanon` byte for byte across the
+//! corpus). `golden/dot/` becomes the dot mode's truth in M1, when the real
+//! dotgen layout lands.
+//!
+//! canon/dot/plain are byte comparisons (the writer and plain gates own exact
+//! bytes); SVG goes through [`diff_svg_eps`] at **ε = 0** — the M0 ε
+//! baseline: structure tokens must be strictly equal, numeric slots
+//! (`width="82.5"`, path data, transform matrices) must agree exactly, so at
+//! ε = 0 the comparator accepts precisely the byte-equal outputs plus
+//! numeric-formatting equivalences (`82` vs `82.0`), and any real divergence
+//! is a failure, never a whitelist entry (`cross-validate/whitelist.toml` is
+//! frozen at zero entries for M0).
+//!
+//! A missing golden directory (the C reference was never built / goldens not
+//! regenerated) skips the whole affected group with a printed notice, per the
+//! plan's global constraint; the number of comparisons per mode is asserted,
+//! so a resolution failure cannot silently shrink the gate.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+// ---------------------------------------------------------------------------
+// paths and assets
+// ---------------------------------------------------------------------------
+
+/// Resolves a path under `cross-validate/`, which lives in the repository
+/// root. In a `.superpowers/wt/<task>` worktree the checkout root is three
+/// levels up from the crate; the main checkout's assets (the shared symlinks'
+/// target) are the newest and are preferred when both exist.
+fn under_cross_validate(rel: &[&str]) -> Option<PathBuf> {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let roots = [manifest.join("../../../.."), manifest.join("..")];
+    roots
+        .iter()
+        .map(|root| {
+            let mut p = root.join("cross-validate");
+            for part in rel {
+                p.push(part);
+            }
+            p
+        })
+        .find(|p| p.exists())
+}
+
+/// The corpus as `corpus.list` names it, resolved to existing files. The
+/// runner is list-driven (the per-gate suites additionally walk `corpus/` for
+/// freshly regenerated assets): what the list holds is what M0 accepted.
+fn corpus_files() -> Option<Vec<PathBuf>> {
+    let list = under_cross_validate(&["corpus.list"])?;
+    let body = std::fs::read_to_string(list).ok()?;
+    Some(
+        body.lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|rel| {
+                let parts: Vec<&str> = rel.split('/').filter(|p| !p.is_empty()).collect();
+                under_cross_validate(&parts)
+                    .unwrap_or_else(|| panic!("corpus.list entry {rel:?} resolves to no file"))
+            })
+            .collect(),
+    )
+}
+
+fn run_dot(args: &[&str], path: &Path) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(args)
+        .arg(path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .expect("run our dot")
+}
+
+// ---------------------------------------------------------------------------
+// the ε comparator
+// ---------------------------------------------------------------------------
+
+/// A numeric slot under the cursor, if one starts there: C `strtod`'s decimal
+/// grammar (`[-+]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][-+]?[0-9]+)?`), the shapes
+/// SVG attributes carry (`width="82.5"`, `points="-4,4 -4,-60.5"`,
+/// `translate(4 60.5)`, `scale(1 1)`).
+fn number_at(s: &str, at: usize) -> Option<(f64, usize)> {
+    let b = s.as_bytes();
+    let mut i = at;
+    if i < b.len() && (b[i] == b'-' || b[i] == b'+') {
+        i += 1;
+    }
+    let digits_from = i;
+    while i < b.len() && b[i].is_ascii_digit() {
+        i += 1;
+    }
+    if i < b.len() && b[i] == b'.' {
+        i += 1;
+        while i < b.len() && b[i].is_ascii_digit() {
+            i += 1;
+        }
+    }
+    if i == digits_from {
+        return None; // no digit: not a number
+    }
+    let mut end = i;
+    if matches!(b.get(end), Some(b'e') | Some(b'E')) {
+        let mut j = end + 1;
+        if matches!(b.get(j), Some(b'+') | Some(b'-')) {
+            j += 1;
+        }
+        let exp_digits = b[j..].iter().take_while(|d| d.is_ascii_digit()).count();
+        if exp_digits > 0 {
+            end = j + exp_digits;
+        }
+    }
+    let text = s.get(at..end)?;
+    text.parse::<f64>().ok().map(|v| (v, end - at))
+}
+
+/// A readable window of `s` around byte `at`, for a divergence report.
+fn context(s: &str, at: usize) -> String {
+    // up to 40 chars before `at`, then a bounded window after it
+    let start = s
+        .char_indices()
+        .filter(|(i, _)| *i <= at)
+        .map(|(i, _)| i)
+        .nth_back(40)
+        .unwrap_or(0);
+    let window: String = s[start..].chars().take(80).collect();
+    let dots = if start == 0 { "" } else { "…" };
+    format!("byte {at}: {dots}{window}")
+}
+
+/// Compares two SVG (or any textual) outputs under the ε baseline.
+///
+/// The text splits into structure tokens and numeric slots as the walk
+/// proceeds: wherever both sides start a number, the numbers become numeric
+/// slots and must satisfy `|a - b| <= eps`; every other byte is a structure
+/// token and must match exactly. Errors name the first divergence with a
+/// window of both sides, so a failure is readable without a rerun.
+fn diff_svg_eps(a: &str, b: &str, eps: f64) -> Result<(), String> {
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < ab.len() || j < bb.len() {
+        let na = number_at(a, i);
+        let nb = number_at(b, j);
+        if let (Some((va, la)), Some((vb, lb))) = (na, nb) {
+            let delta = (va - vb).abs();
+            if delta > eps {
+                return Err(format!(
+                    "numeric slot differs by {delta} (> eps {eps}): {va} vs {vb}\n  a: {}\n  b: {}",
+                    context(a, i),
+                    context(b, j)
+                ));
+            }
+            i += la;
+            j += lb;
+            continue;
+        }
+        let ca = ab.get(i).copied();
+        let cb = bb.get(j).copied();
+        if ca != cb {
+            return Err(format!(
+                "structure token differs: {:?} vs {:?}\n  a: {}\n  b: {}",
+                ca.map(char::from),
+                cb.map(char::from),
+                context(a, i),
+                context(b, j)
+            ));
+        }
+        i += 1;
+        j += 1;
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// the whitelist
+// ---------------------------------------------------------------------------
+
+/// Whitelist entries as `whitelist.toml` stores them.
+struct Skip {
+    path: String,
+    #[allow(dead_code)]
+    reason: String,
+}
+
+/// The `[[skip]]` blocks of the tiny TOML subset the whitelist uses (flat
+/// `key = "value"` lines under a `[[skip]]` header). No `toml` dependency per
+/// the zero-new-deps constraint.
+fn parse_whitelist(text: &str) -> Result<Vec<Skip>, String> {
+    let mut out = Vec::new();
+    let mut current: Option<Skip> = None;
+    for (n, raw) in text.lines().enumerate() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if line == "[[skip]]" {
+            if let Some(skip) = current.take() {
+                out.push(skip);
+            }
+            current = Some(Skip {
+                path: String::new(),
+                reason: String::new(),
+            });
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            return Err(format!("whitelist.toml:{}: not `key = \"value\"`", n + 1));
+        };
+        let key = key.trim();
+        let value = value.trim().trim_matches('"');
+        match current.as_mut() {
+            Some(skip) if key == "path" => skip.path = value.to_owned(),
+            Some(skip) if key == "reason" => skip.reason = value.to_owned(),
+            _ => return Err(format!("whitelist.toml:{}: key outside [[skip]]", n + 1)),
+        }
+    }
+    if let Some(skip) = current.take() {
+        out.push(skip);
+    }
+    Ok(out)
+}
+
+fn whitelist() -> Vec<Skip> {
+    let path = under_cross_validate(&["whitelist.toml"])
+        .expect("cross-validate/whitelist.toml is committed");
+    let text = std::fs::read_to_string(&path).expect("read whitelist.toml");
+    parse_whitelist(&text).expect("whitelist.toml parses")
+}
+
+// ---------------------------------------------------------------------------
+// the runner
+// ---------------------------------------------------------------------------
+
+/// One mode's CLI arguments and the golden directory its bytes live in.
+const MODES: &[(&str, &[&str], &str)] = &[
+    ("canon", &["-Tcanon"], "canon"),
+    // the port's -Tdot is the pre-layout canonical form (see the module docs)
+    ("dot", &["-Tdot"], "canon"),
+    ("svg-nop1", &["-Knop1", "-Tsvg"], "svg"),
+    ("svg-nop2", &["-Knop2", "-Tsvg"], "svg"),
+    ("plain", &["-Knop1", "-Tplain"], "plain"),
+];
+
+/// The golden file name for `mode` over a corpus base name.
+fn golden_name(mode: &str, base: &str) -> String {
+    match mode {
+        "canon" | "dot" => format!("{base}.canon"),
+        "svg-nop1" => format!("{base}.svg"),
+        "svg-nop2" => format!("{base}.nop2.svg"),
+        "plain" => format!("{base}.plain"),
+        other => unreachable!("unknown mode {other}"),
+    }
+}
+
+/// The M0 acceptance sweep: corpus.list × every mode whose golden group
+/// exists, compared byte-for-byte (canon/dot/plain) or with
+/// [`diff_svg_eps`] at ε = 0 (svg-nop1/svg-nop2).
+#[test]
+fn corpus_matches_the_reference_in_every_m0_mode() {
+    let corpus = corpus_files().expect("corpus.list with resolvable files");
+    let whitelist = whitelist();
+    // M0 acceptance: the frozen list holds no entries. (When M1 adds the
+    // first justified one, this assert gives way to the check that every
+    // entry names a live corpus path, and the loop below consumes it.)
+    assert!(
+        whitelist.is_empty(),
+        "M0 requires an empty whitelist, got {:?}",
+        whitelist.iter().map(|s| &s.path).collect::<Vec<_>>()
+    );
+
+    let mut compared = [0usize; MODES.len()];
+    let mut failures: Vec<String> = Vec::new();
+
+    for (mi, (mode, args, golden_dir)) in MODES.iter().enumerate() {
+        let Some(dir) = under_cross_validate(&["golden", golden_dir]) else {
+            eprintln!(
+                "SKIP cross-validate: golden/{golden_dir} missing (build the C reference \
+                 with cross-validate/build-ref.sh, regenerate goldens with generate_corpus.sh)"
+            );
+            continue;
+        };
+        for file in &corpus {
+            let base = file
+                .file_name()
+                .and_then(|n| n.to_str())
+                .expect("utf8 name");
+            let golden = dir.join(golden_name(mode, base));
+            // nop-mode goldens exist only for the pos-carrying corpus files;
+            // a missing golden inside an existing group is that file's skip,
+            // not an error
+            let Ok(expected) = std::fs::read(&golden) else {
+                continue;
+            };
+            let mine = run_dot(args, file);
+            // goldens only exist for successful C runs (`generate_corpus.sh`
+            // drops failed entries), so the port must exit 0 here too
+            assert_eq!(
+                mine.status.code(),
+                Some(0),
+                "{mode} {} exit status (stderr: {})",
+                file.display(),
+                String::from_utf8_lossy(&mine.stderr)
+            );
+            let actual = mine.stdout.clone();
+            if mode.starts_with("svg") {
+                let a = String::from_utf8_lossy(&actual);
+                let b = String::from_utf8_lossy(&expected);
+                if let Err(detail) = diff_svg_eps(&a, &b, 0.0) {
+                    failures.push(format!("{mode} {}: {detail}", file.display()));
+                }
+            } else if actual != expected {
+                let at = actual
+                    .iter()
+                    .zip(expected.iter())
+                    .position(|(x, y)| x != y)
+                    .unwrap_or(actual.len().min(expected.len()));
+                failures.push(format!(
+                    "{mode} {}: byte diff at {at} (ours {} bytes, golden {} bytes)",
+                    file.display(),
+                    actual.len(),
+                    expected.len()
+                ));
+            }
+            compared[mi] += 1;
+        }
+    }
+
+    // the gates: what M0 accepted. svg-nop1/svg-nop2 (the 14 pos-carrying
+    // files each), plain (14), canon and dot (the whole list).
+    let list_len = corpus.len();
+    let expected = [list_len, list_len, 14, 14, 14];
+    for (mi, (mode, _, _)) in MODES.iter().enumerate() {
+        assert_eq!(
+            compared[mi], expected[mi],
+            "{mode}: compared {} corpus files, expected {} \
+             (goldens missing? regenerate with generate_corpus.sh)",
+            compared[mi], expected[mi]
+        );
+    }
+    assert!(failures.is_empty(), "failures: {:#?}", failures);
+    eprintln!(
+        "cross-validate: {} corpus files x 5 modes, {} comparisons, ε = 0, whitelist empty",
+        list_len,
+        compared.iter().sum::<usize>()
+    );
+}
+
+// ---------------------------------------------------------------------------
+// comparator unit pins (these always run)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn diff_svg_eps_accepts_equal_and_numeric_equivalent_text() {
+    // identical bytes
+    assert_eq!(
+        diff_svg_eps("<a b=\"1\">x</a>", "<a b=\"1\">x</a>", 0.0),
+        Ok(())
+    );
+    // numeric spelling differences the ε contract allows even at ε = 0
+    assert_eq!(diff_svg_eps("82", "82.0", 0.0), Ok(()));
+    assert_eq!(diff_svg_eps("1e3", "1000", 0.0), Ok(()));
+    assert_eq!(
+        diff_svg_eps("-4,4 -4,-60.5", "-4.0,4.0 -4.0,-60.50", 0.0),
+        Ok(())
+    );
+    // tolerance actually applies
+    assert_eq!(diff_svg_eps("1.0001", "1.0002", 1e-4), Ok(()));
+    // signs, exponents and decimals inside path data
+    assert_eq!(
+        diff_svg_eps("M12.5,-3.5 L2e1 4", "M12.50,-3.500 L20.0 4.0", 0.0),
+        Ok(())
+    );
+}
+
+#[test]
+fn diff_svg_eps_rejects_structural_and_numeric_divergence() {
+    // a real structural difference (letters, so no numeric slot is involved)
+    let e = diff_svg_eps("<g id=\"nodeA\">", "<g id=\"nodeB\">", 0.0).unwrap_err();
+    assert!(e.contains("structure token"), "{e}");
+    // digits even inside a name are numeric slots: same rejection, numeric
+    // category
+    let e = diff_svg_eps("<g id=\"node1\">", "<g id=\"node2\">", 0.0).unwrap_err();
+    assert!(e.contains("numeric slot"), "{e}");
+    // a numeric difference outside ε
+    let e = diff_svg_eps("width=\"82pt\"", "width=\"83pt\"", 0.0).unwrap_err();
+    assert!(e.contains("numeric slot"), "{e}");
+    // ...and outside any reasonable tolerance
+    assert!(diff_svg_eps("0.5", "0.7", 1e-3).is_err());
+    // digit reordering is not numeric equivalence
+    assert!(diff_svg_eps("132", "123", 0.0).is_err());
+    // truncated vs present text diverges
+    assert!(diff_svg_eps("<g>", "", 0.0).is_err());
+    assert!(diff_svg_eps("", "<g>", 0.0).is_err());
+    // a name that merely shares a prefix with the other side
+    assert!(diff_svg_eps("polygon", "polygo", 0.0).is_err());
+}
+
+#[test]
+fn whitelist_parses_its_toml_subset() {
+    let entries = parse_whitelist(
+        "# comment\n\
+         \n\
+         [[skip]]\n\
+         path = \"corpus/a.gv\"\n\
+         reason = \"upstream tie-break\"\n\
+         \n\
+         [[skip]]\n\
+         path   = \"corpus/b.gv\"\n\
+         reason = \"M1 reshrinks this\"\n",
+    )
+    .expect("parses");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].path, "corpus/a.gv");
+    assert_eq!(entries[0].reason, "upstream tie-break");
+    assert_eq!(entries[1].path, "corpus/b.gv");
+    // the committed file itself: header only, no entries (M0's freeze)
+    let committed = whitelist();
+    assert!(
+        committed.is_empty(),
+        "M0 requires an empty whitelist, got {:?}",
+        committed.iter().map(|s| &s.path).collect::<Vec<_>>()
+    );
+}

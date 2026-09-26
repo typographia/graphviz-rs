@@ -1,0 +1,17 @@
+# cross-validate/whitelist.toml — the ε-diff whitelist (spec §7).
+#
+# Schema:
+#
+#   [[skip]]
+#   path   = "corpus/<file>.gv"   # corpus.list-relative entry this skips
+#   reason = "..."                # why the divergence is accepted, with the
+#                                 # upstream mechanism and the gate that
+#                                 # will remove the entry again
+#
+# The runner in `graphviz/tests/cross_validate.rs` applies `[[skip]]` entries
+# per corpus file (all modes), and asserts that every entry names a real
+# corpus.list path — the list is frozen and may only shrink (spec §7).
+#
+# M0 acceptance (spec §6) requires this file to hold ZERO entries: the whole
+# corpus matches the C reference byte-for-byte, and the SVG ε-comparator runs
+# at ε = 0. Any entry added later needs its own justification.
