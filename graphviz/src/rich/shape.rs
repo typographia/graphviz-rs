@@ -1375,29 +1375,25 @@ fn warn_unrecognized(node_name: &str, portname: &str) {
 /// `record_port`'s field tree (shapes.c:3743-3755).
 enum PortIds {
     /// an HTML-like table label: a `PORT` id on the table or any cell
+    /// (`None`: not a table, or not parseable — `html_port` returns NULL and
+    /// `poly_port` falls to the compass branch, shapes.c:2889-2917)
     HtmlTable(Option<crate::rich::html::Tbl>),
     /// every other non-record shape: the portname is the compass spelling
     Compass,
     /// a record: the portname must be one of the parsed field ids
-    Record(Option<Field>),
+    Record(Field),
 }
 
 impl PortIds {
     /// C: `rv == 0` for this portname — the `unrecognized()` line is silent.
     fn recognizes(&self, portname: &str) -> bool {
+        let compass_ok = !compass_unrecognized(portname);
         match self {
-            PortIds::Compass => !compass_unrecognized(portname),
-            PortIds::Record(Some(tree)) => {
-                map_rec_port(tree, portname).is_some() || !compass_unrecognized(portname)
-            }
-            PortIds::Record(None) => !compass_unrecognized(portname),
+            PortIds::Compass | PortIds::HtmlTable(None) => compass_ok,
+            PortIds::Record(tree) => map_rec_port(tree, portname).is_some() || compass_ok,
             PortIds::HtmlTable(Some(tbl)) => {
-                crate::rich::html::has_port_id(tbl, portname) || !compass_unrecognized(portname)
+                crate::rich::html::has_port_id(tbl, portname) || compass_ok
             }
-            // an HTML-like label that is not a table (or does not parse):
-            // `html_port` returns NULL and `poly_port` falls to the compass
-            // branch (shapes.c:2889-2917)
-            PortIds::HtmlTable(None) => !compass_unrecognized(portname),
         }
     }
 }
@@ -1405,7 +1401,7 @@ impl PortIds {
 fn port_ids_of(graph: &Graph, id: NodeId) -> PortIds {
     let shape_name = late_nnstring_node(graph, id, "shape", "ellipse");
     if bind_shape(&shape_name).is_none() {
-        return PortIds::Record(Some(record_field_tree(graph, id)));
+        return PortIds::Record(record_field_tree(graph, id));
     }
     // `poly_port`'s first branch needs an HTML-like label
     let raw_label = graph.node_attr(id, "label").unwrap_or("");
