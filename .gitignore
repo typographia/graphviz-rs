@@ -9,3 +9,6 @@ cross-validate/golden/
 .superpowers/
 # ref-root also as symlink/file (worktree convenience links must never be committed)
 cross-validate/ref-root
+
+# wasm-pack output (never committed build artifact)
+web/pkg

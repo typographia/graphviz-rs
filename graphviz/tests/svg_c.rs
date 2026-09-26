@@ -728,14 +728,11 @@ fn rounded_style_fails_loudly() {
 
 /// P13: a character above U+00FF in the model is a bug — the projection is
 /// Latin-1, one byte per char (`cgraph::write`'s `put`).  The guard is a
-/// `debug_assert!`, so the assertion only exists in debug builds; release
-/// builds skip the test instead of silently passing a `should_panic` that
-/// cannot fire.
+/// `debug_assert!`, so the invariant — and this test — only exist in debug
+/// builds; a `cfg_attr(ignore)` would still make `cargo test --release --
+/// --ignored` run the test and fail on a `should_panic` that cannot fire.
+#[cfg(debug_assertions)]
 #[test]
-#[cfg_attr(
-    not(debug_assertions),
-    ignore = "the Latin-1 guard is a debug_assert, compiled out in release"
-)]
 #[should_panic(expected = "non-Latin-1 projection")]
 fn model_strings_project_to_latin1_bytes() {
     let _ = graphviz::rich::text::project_latin1("\u{2022}");
