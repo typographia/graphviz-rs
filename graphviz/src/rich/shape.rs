@@ -740,7 +740,12 @@ fn parse_reclbl(
                 }
                 let t = String::from_utf8_lossy(&text[..end]).to_string();
                 let font = super::text::node_font(graph, id);
-                let lp = super::text::make_plain_label(graph, id, &font, &t, false);
+                // C: shapes.c:3444 — the *field* label goes through
+                // `make_label(n, text, lbl->html, false, …)`, i.e. the node
+                // object escapes and the entity fold apply here (the root
+                // record label skipped them all), which is what makes
+                // `label="x\Ty"` on a record render `xTy`.
+                let lp = super::text::make_plain_label(graph, id, &font, &t, true);
                 rv.fld[fi - 1].lp = Some(Box::new(lp));
                 rv.fld[fi - 1].lr = true;
                 text.clear();
@@ -822,7 +827,11 @@ fn parse_reclbl(
             }
             b'\\' => {
                 if let Some(&next) = bytes.get(i + 1) {
-                    const ISCTRL: &[u8] = b"{}|\\";
+                    // C: `ISCTRL` (shapes.c:3329-3331) is exactly `{ } | < >`;
+                    // a doubled backslash is *not* a control escape — both
+                    // backslashes land in the field text, so the field label's
+                    // own escape pass collapses them to one.
+                    const ISCTRL: &[u8] = b"{}|<>";
                     if ISCTRL.contains(&next) {
                         // nothing: the escaped delimiter is copied by dotext
                     } else if next == b' ' && !html {
@@ -1369,10 +1378,28 @@ fn warn_unrecognized(node_name: &str, portname: &str) {
     super::warn_stderr(&text);
 }
 
-/// What a node's `portfn` recognizes, cached per node: `poly_port`'s
-/// `html_port` branch (shapes.c:2889-2891 — an HTML-like *table* label whose
-/// `PORT` id names the port), `poly_port`'s compass-spelling branch, or
-/// `record_port`'s field tree (shapes.c:3743-3755).
+/// C: `record_port`/`poly_port`'s other warning (shapes.c:3747-3750 and
+/// 2893-2896) — a *recognized* port (record field, HTML cell) whose compass
+/// part `compassPort` rejects: the port still lands on the box center.
+fn warn_compass_point(node_name: &str, portname: &str, compass: &str) {
+    let mut text = String::with_capacity(
+        node_name.len() + portname.len() + compass.len() + 40,
+    );
+    text.push_str("node ");
+    text.push_str(node_name);
+    text.push_str(", port ");
+    text.push_str(portname);
+    text.push_str(", unrecognized compass point '");
+    text.push_str(compass);
+    text.push_str("' - ignored");
+    super::warn_stderr(&text);
+}
+
+/// What a node's `portfn` does with a `chkPort` split, cached per node:
+/// `poly_port`'s `html_port` branch (shapes.c:2889-2891 — an HTML-like
+/// *table* label whose `PORT` id names the port), `poly_port`'s
+/// compass-spelling branch, or `record_port`'s field tree
+/// (shapes.c:3743-3755).
 enum PortIds {
     /// an HTML-like table label: a `PORT` id on the table or any cell
     /// (`None`: not a table, or not parseable — `html_port` returns NULL and
@@ -1384,15 +1411,55 @@ enum PortIds {
     Record(Field),
 }
 
+/// The per-port outcome of the shape's `portfn` + `compassPort`'s `rv`.
+enum Verdict {
+    Silent,
+    /// `unrecognized()` (shapes.c:362-365)
+    Unrecognized,
+    /// the found-port compass warning (shapes.c:2893-2896 / 3747-3750)
+    CompassPoint,
+}
+
 impl PortIds {
-    /// C: `rv == 0` for this portname — the `unrecognized()` line is silent.
-    fn recognizes(&self, portname: &str) -> bool {
-        let compass_ok = !compass_unrecognized(portname);
+    /// C: the `portfn`'s outcome for `chkPort`'s `(portname, compass)`.
+    /// `compass` arrives as `chkPort`'s post-colon part; C defaults a missing
+    /// one to `"_"` before `compassPort` sees it (shapes.c:2886-2887, 3739).
+    fn check(&self, portname: &str, compass: &str) -> Verdict {
+        let compass_bad = compass_unrecognized(compass);
+        let spelling_bad = compass_unrecognized(portname);
         match self {
-            PortIds::Compass | PortIds::HtmlTable(None) => compass_ok,
-            PortIds::Record(tree) => map_rec_port(tree, portname).is_some() || compass_ok,
+            PortIds::Compass | PortIds::HtmlTable(None) => {
+                if spelling_bad {
+                    Verdict::Unrecognized
+                } else {
+                    Verdict::Silent
+                }
+            }
+            PortIds::Record(tree) => {
+                if map_rec_port(tree, portname).is_some() {
+                    if compass_bad {
+                        Verdict::CompassPoint
+                    } else {
+                        Verdict::Silent
+                    }
+                } else if spelling_bad {
+                    Verdict::Unrecognized
+                } else {
+                    Verdict::Silent
+                }
+            }
             PortIds::HtmlTable(Some(tbl)) => {
-                crate::rich::html::has_port_id(tbl, portname) || compass_ok
+                if crate::rich::html::has_port_id(tbl, portname) {
+                    if compass_bad {
+                        Verdict::CompassPoint
+                    } else {
+                        Verdict::Silent
+                    }
+                } else if spelling_bad {
+                    Verdict::Unrecognized
+                } else {
+                    Verdict::Silent
+                }
             }
         }
     }
@@ -1418,13 +1485,18 @@ fn port_ids_of(graph: &Graph, id: NodeId) -> PortIds {
 }
 
 /// The port warnings of `common_init_edge` (utils.c:551-567): per edge, the
-/// tail's `chkPort` runs before the head's, and each unrecognized spelling
-/// prints `Warning: node <name>, port <portname> unrecognized`.  C runs this
-/// during graph initialization — `neato_init_node_edge`'s per-tail out-edge
-/// walk (neatoinit.c:142-145), *after* every node's `user_pos` and *before*
-/// `init_nop`'s position check — so the warnings interleave with the layout
-/// diagnostics in that exact order; the renderers, which run after the
-/// layout, would print them too late.  Called from the layout driver.
+/// tail's `chkPort` runs before the head's, and each rejected spelling prints
+/// one of C's two diagnostics —
+/// `unrecognized()` (shapes.c:362-365): `node <n>, port <p> unrecognized`,
+/// or, when the portname *was* recognized (record field, HTML cell) but its
+/// compass part was not (shapes.c:2893-2896 / 3747-3750),
+/// `node <n>, port <p>, unrecognized compass point '<c>' - ignored`.
+/// C runs this during graph initialization — `neato_init_node_edge`'s
+/// per-tail out-edge walk (neatoinit.c:142-145), *after* every node's
+/// `user_pos` and *before* `init_nop`'s position check — so the warnings
+/// interleave with the layout diagnostics in that exact order; the renderers,
+/// which run after the layout, would print them too late.  Called from the
+/// layout driver.
 pub fn warn_unrecognized_ports(graph: &Graph) {
     // `agfstout`/`agnxtout`: per tail, ascending (head AGSEQ, edge AGSEQ)
     let node_len = graph.iter_nodes().count();
@@ -1443,17 +1515,19 @@ pub fn warn_unrecognized_ports(graph: &Graph) {
             let e = &graph.edges[i];
             for (attr, other) in [("tailport", e.tail), ("headport", e.head)] {
                 let raw = e.attrs.get(attr).unwrap_or("");
-                let (portname, _, _) = chk_port(raw);
+                let (portname, compass, _) = chk_port(raw);
                 if portname.is_empty() {
                     continue;
                 }
                 if ids[other].is_none() {
                     ids[other] = Some(port_ids_of(graph, other));
                 }
-                // the warning names the *endpoint* the port attaches to
-                let recognized = ids[other].as_ref().expect("cached").recognizes(portname);
-                if !recognized {
-                    warn_unrecognized(&graph.node(other).name, portname);
+                let compass = compass.unwrap_or("_");
+                let node_name = &graph.node(other).name;
+                match ids[other].as_ref().expect("cached").check(portname, compass) {
+                    Verdict::Silent => {}
+                    Verdict::Unrecognized => warn_unrecognized(node_name, portname),
+                    Verdict::CompassPoint => warn_compass_point(node_name, portname, compass),
                 }
             }
         }

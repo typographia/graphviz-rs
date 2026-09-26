@@ -282,8 +282,13 @@ pub fn node_font(graph: &Graph, id: NodeId) -> FontInfo {
 }
 
 /// C: `strdup_and_subst_obj0(str, obj, escBackslash=0)` for a node — the
-/// graph-object escapes `\G \N \L \E \T \H`, with `\\` collapsed to `\` and
-/// unknown escapes left as-is.
+/// graph-object escapes `\G \N \L \E \T \H` (labels.c:296-321: `t_str`,
+/// `h_str` and `l_str` keep their literal two-character defaults for a node,
+/// so `\T`/`\H`/`\L` stay `\T`/`\H`/`\L` here and `make_simple_label`'s
+/// default arm then drops the backslash — net `T`, `H`, `L`), `\\` emits two
+/// backslashes (escBackslash=0 falls to `default: agxbprint("\\%c", c)`),
+/// and an unknown `\x` re-emits `\x`.  `make_simple_label` runs after this
+/// and collapses both.
 fn subst_obj_node(graph: &Graph, id: NodeId, s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
@@ -296,12 +301,13 @@ fn subst_obj_node(graph: &Graph, id: NodeId, s: &str) -> String {
             Some(next) => {
                 chars.next();
                 match next {
-                    'G' | 'L' => {}
+                    'G' => out.push_str(&graph.name),
+                    'L' => out.push_str("\\L"),
                     'N' => out.push_str(&graph.node(id).name),
                     'E' => {}
-                    'T' => out.push_str(&graph.node(id).name),
-                    'H' => out.push_str(&graph.node(id).name),
-                    '\\' => out.push('\\'),
+                    'T' => out.push_str("\\T"),
+                    'H' => out.push_str("\\H"),
+                    '\\' => out.push_str("\\\\"),
                     other => {
                         out.push('\\');
                         out.push(other);
@@ -899,15 +905,24 @@ pub fn make_edge_label(
     let directed = matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph);
     let arrow = if directed { "->" } else { "--" };
     let e_str = format!("{}{}{}", tail_name, arrow, head_name);
-    let converted = html_entity_utf8(&subst_edge(raw, &tail_name, &head_name, &e_str));
+    let converted = html_entity_utf8(&subst_edge(
+        raw,
+        &graph.name,
+        &tail_name,
+        &head_name,
+        &e_str,
+    ));
     let text = converted.iter().map(|&b| b as char).collect::<String>();
     out.text = text.clone();
     make_simple_label(font, &text, &mut out);
     out
 }
 
-/// `strdup_and_subst_obj0`'s AGEDGE case.
-fn subst_edge(s: &str, tail: &str, head: &str, e_str: &str) -> String {
+/// `strdup_and_subst_obj0`'s AGEDGE case (labels.c:309-324): `t_str`/`h_str`
+/// become the endpoint names, `g_str` the root graph name, and `n_str`/`l_str`
+/// keep their literal defaults (`ED_label(e)` is still NULL while the label is
+/// made, so `\L` stays `\L` and collapses to `L` in `make_simple_label`).
+fn subst_edge(s: &str, graph_name: &str, tail: &str, head: &str, e_str: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -919,12 +934,13 @@ fn subst_edge(s: &str, tail: &str, head: &str, e_str: &str) -> String {
             Some(next) => {
                 chars.next();
                 match next {
-                    'G' | 'L' => {}
+                    'G' => out.push_str(graph_name),
+                    'L' => out.push_str("\\L"),
                     'E' => out.push_str(e_str),
                     'T' => out.push_str(tail),
                     'H' => out.push_str(head),
-                    'N' => {}
-                    '\\' => out.push('\\'),
+                    'N' => out.push_str("\\N"),
+                    '\\' => out.push_str("\\\\"),
                     other => {
                         out.push('\\');
                         out.push(other);

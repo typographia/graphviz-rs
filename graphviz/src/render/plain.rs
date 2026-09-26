@@ -484,9 +484,6 @@ fn make_simple_label(lbl: &mut Label) {
     }
     let chars: Vec<char> = lbl.text.chars().collect();
     let mut line: Vec<char> = Vec::new();
-    // `hstsp` is the index of the char written as part of a hard space;
-    // once set, `ishardspace` never clears again — C quirk, kept
-    let mut ishardspace = false;
     let mut i = 0usize;
     let store = |line: &[char], lbl: &mut Label| {
         let text: String = line.iter().collect();
@@ -508,8 +505,11 @@ fn make_simple_label(lbl: &mut Label) {
                     store(&line, lbl);
                     line.clear();
                 }
-                Some(' ') => ishardspace = true,
-                Some(_) => line.push('\\'),
+                // labels.c:85-86: `default: agxbputc(&line, *p)` — the
+                // character *after* the backslash is kept, the backslash is
+                // dropped (`\\` collapses to one, `\b` to `b`, `\ ` to a
+                // plain space; there is no space collapsing here).
+                Some(&t) => line.push(t),
                 None => {}
             }
             if i + 1 < chars.len() {
@@ -525,10 +525,7 @@ fn make_simple_label(lbl: &mut Label) {
             i += 1;
             continue;
         }
-        let prev_space = line.last() == Some(&' ');
-        if !(c == ' ' && !ishardspace && prev_space) {
-            line.push(c);
-        }
+        line.push(c);
         i += 1;
     }
     if !line.is_empty() {
@@ -658,7 +655,11 @@ fn substitute(esc: char, obj: &ObjRef) -> Option<String> {
             ObjRef::Edge { .. } => "\\N".to_string(),
         },
         'L' => "\\L".to_string(),
-        '\\' => "\\".to_string(),
+        // escBackslash=0 falls through to `agxbprint("\\%c", c)`, so `\\`
+        // re-emits *two* backslashes here; `make_simple_label` collapses them
+        // to one afterwards, and `-Tplain` prints the pre-collapse `label->text`
+        // (write_plain: `canon(ED_label(e)->text)`).
+        '\\' => "\\\\".to_string(),
         other => format!("\\{other}"),
     })
 }

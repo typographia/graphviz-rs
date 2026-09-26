@@ -1829,3 +1829,210 @@ fn self_right_pair_y_equality_flips_sgn() {
         }
     }
 }
+
+// ---------------------------------------------------------------- fix round 5
+
+/// Runs `source` through both engines in `-Tsvg` and `-Tplain` and asserts
+/// our bytes match the oracle's on the given formats (`plain` is skipped for
+/// the labels whose decoded text is "clean": C's `canon` then returns the
+/// freed buffer and its `-Tplain` bytes change from run to run — the I-4/N-7
+/// gap documented in `render/plain.rs`).
+fn assert_escape_case(dot: &Path, source: &str, plain_deterministic: bool) {
+    for engine in ["-Knop1", "-Knop2"] {
+        let ours = run_dot(&[engine, "-Tsvg"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{engine} svg {source}");
+        let theirs = run_ref(dot, &[engine, "-Tsvg"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{engine} svg {source}"
+        );
+        let ours = run_dot(&[engine, "-Tplain"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{engine} plain {source}");
+        let theirs = run_ref(dot, &[engine, "-Tplain"], source.as_bytes());
+        if plain_deterministic {
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "{engine} plain {source}"
+            );
+        }
+    }
+}
+
+/// Fix round 5: the node-label object escapes.  For a node,
+/// `strdup_and_subst_obj0`'s `t_str`/`h_str`/`l_str` keep their literal
+/// two-character defaults (labels.c:296-321) — only `AGEDGE` assigns real
+/// values — so `\T`/`\H`/`\L` collapse to the bare letter through
+/// `make_simple_label`'s default arm (labels.c:85-88), `\G` is the graph's
+/// own name (`%1` for the anonymous root), `\E` is empty (`isEdge` false),
+/// `\\` collapses to one backslash, and an unknown `\x` to `x`.  Every case
+/// diverged at `7863b9e` (the port substituted the node name for
+/// `\T`/`\H`/`\L`, dropped `\G`, and lost `\\` entirely).
+#[test]
+fn node_label_escapes_match_the_reference() {
+    let Some(dot) = oracle() else { return };
+    // (label, plain output deterministic? — false exactly when the decoded
+    // text is bare word characters, where C's `canon` hands back the freed
+    // buffer)
+    let cases = [
+        ("x\\Ty", true),
+        ("x\\Hy", true),
+        ("x\\Lz", false),
+        ("x\\Gy", true),
+        ("a\\Nb", false),
+        ("a\\Eb", false),
+        ("a\\\\b", true),
+        ("a\\bb", true),
+        ("aaaa\\bbbbbbb", true),
+        ("aaaaaa  bbbbbb", true),
+        ("aaaaaa\\ bbbbbb", true),
+    ];
+    for (label, deterministic) in cases {
+        assert_escape_case(
+            &dot,
+            &format!(
+                "digraph{{a [pos=\"0,0\", label=\"{label}\"]; b [pos=\"100,0\"]}}"
+            ),
+            deterministic,
+        );
+    }
+    // and the exact collapsed texts the svg device must print
+    let ours = run_dot(
+        &["-Knop1", "-Tsvg"],
+        b"digraph{a [pos=\"0,0\", label=\"x\\Ty\\Hy\\Lz\"]}",
+    );
+    let doc = String::from_utf8_lossy(&ours.stdout);
+    assert!(doc.contains(">xTyHyLz</text>"), "{doc}");
+    let ours = run_dot(
+        &["-Knop1", "-Tsvg"],
+        b"digraph{a [pos=\"0,0\", label=\"a\\\\b\"]}",
+    );
+    let doc = String::from_utf8_lossy(&ours.stdout);
+    assert!(doc.contains(">a\\b</text>"), "{doc}");
+}
+
+/// Fix round 5: the edge-label object escapes — where C substitutes
+/// *differently* than for nodes: `\T`/`\H` become the endpoint names,
+/// `\N`/`\L` keep their literal defaults and collapse to `N`/`L` (labels.c
+/// only assigns `n_str`/`l_str` for AGRAPH/AGNODE/AGEDGE as shown; `ED_label`
+/// is still NULL when the edge label is made), `\G` is the root graph name,
+/// and `\\` collapses to one backslash.  `x\Ty`'s decoded text `xay` is a
+/// bare word, so its `-Tplain` bytes are C's freed-buffer garbage.
+#[test]
+fn edge_label_escapes_match_the_reference() {
+    let Some(dot) = oracle() else { return };
+    let cases = [
+        ("x\\Ny", true),
+        ("x\\Ly", true),
+        ("x\\Gy", true),
+        ("a\\\\b", true),
+        ("a\\b c", true),
+        ("x\\Ty", false),
+    ];
+    for (label, deterministic) in cases {
+        assert_escape_case(
+            &dot,
+            &format!(
+                "digraph{{a [pos=\"0,0\"]; b [pos=\"100,0\"]; a -> b [label=\"{label}\"]}}"
+            ),
+            deterministic,
+        );
+    }
+}
+
+/// Fix round 5: substitution applies to record **field** labels
+/// (shapes.c:3444, `make_label(n, text, lbl->html, false, …)`) while the root
+/// record label stays raw (labels.c:143-149) — so `x\Ty` on a record renders
+/// `xTy`, `a\\b|c` is one field whose text collapses to `a\b`, and `\|` still
+/// escapes the field separator.  The port had this inverted (root
+/// substituted, fields not) and its record `ISCTRL` wrongly treated `\\` as a
+/// control escape.  All cases diverged at `7863b9e`.
+#[test]
+fn record_label_escapes_match_the_reference() {
+    let Some(dot) = oracle() else { return };
+    let cases = [
+        "x\\Ty",
+        "{<f>x\\Ny|z\\H}",
+        "a\\|b",
+        "{a|{b\\|c|d}|e}",
+        "a\\\\b|c",
+        "{<f>p\\G|<g>q\\E}",
+        "aaaa\\bbbbbbb|x",
+    ];
+    for label in cases {
+        assert_escape_case(
+            &dot,
+            &format!("digraph{{a [pos=\"0,0\", shape=record, label=\"{label}\"]}}"),
+            true,
+        );
+    }
+}
+
+/// Fix round 5: `record_port`'s found-field branch warns with C's second
+/// diagnostic (shapes.c:3747-3750) when the compass part is rejected —
+/// `node <n>, port <p>, unrecognized compass point '<c>' - ignored` — while
+/// the port itself still lands on the field box center (stdout byte-exact).
+/// The same warning fires for a recognized HTML-table cell port
+/// (shapes.c:2893-2896).  Both diverged at `7863b9e` (silence).
+#[test]
+fn record_bad_compass_warns_and_matches() {
+    let Some(dot) = oracle() else { return };
+    let record = r#"shape=record, label="{<f>p|<g>q}""#;
+    // (source, C's exact stderr)
+    let cases = [
+        (
+            format!("digraph{{a [pos=\"0,0\", {record}]; b [pos=\"100,0\", {record}]; a -> b [tailport=\"f:zz\", headport=\"g:q\"]}}"),
+            "Warning: node a, port f, unrecognized compass point 'zz' - ignored\n\
+             Warning: node b, port g, unrecognized compass point 'q' - ignored\n",
+        ),
+        (
+            format!("digraph{{a [pos=\"0,0\", {record}]; a -> a [tailport=\"f:zz\", headport=f]}}"),
+            "Warning: node a, port f, unrecognized compass point 'zz' - ignored\n",
+        ),
+        (
+            // a recognized compass on a recognized field stays silent
+            format!("digraph{{a [pos=\"0,0\", {record}]; b [pos=\"100,0\", {record}]; a -> b [tailport=\"f:n\", headport=\"g:s\"]}}"),
+            "",
+        ),
+    ];
+    for (source, expected) in cases {
+        let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{source}");
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&theirs.stderr),
+            expected,
+            "oracle stderr: {source}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stderr),
+            expected,
+            "our stderr: {source}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{source}"
+        );
+    }
+    // the HTML-cell variant: `table:r2:zz` — the cell is found, the compass
+    // part is not, and C emits the same diagnostic.  Only the warning is
+    // pinned here: the *geometry* of an html cell port (C anchors the spline
+    // at the cell box, htmltable.c:918-934) is a pre-existing gap in this
+    // port, so the documents differ after the first spline point.
+    let source = "digraph{table [pos=\"0,0\", label=<<TABLE BORDER=\"0\" CELLBORDER=\"0\"><TR><TD PORT=\"r2\">2</TD></TR></TABLE>>]; b [pos=\"100,0\"]; table -> b [tailport=\"r2:zz\"]}";
+    let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+    assert_eq!(code(&ours), 0, "{source}");
+    let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+    assert_eq!(
+        String::from_utf8_lossy(&ours.stderr),
+        "Warning: node table, port r2, unrecognized compass point 'zz' - ignored\n",
+        "{source}"
+    );
+    assert!(
+        String::from_utf8_lossy(&theirs.stderr)
+            .contains("Warning: node table, port r2, unrecognized compass point 'zz' - ignored"),
+        "{source}"
+    );
+}

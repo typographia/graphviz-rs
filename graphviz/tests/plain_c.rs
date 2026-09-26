@@ -571,3 +571,84 @@ fn self_right_pair_y_equality_flips_sgn_in_plain() {
         }
     }
 }
+
+// ---------------------------------------------------------------- fix round 5
+
+/// Fix round 5 (plain surface): the label escape pipeline.  Node labels
+/// collapse `\T`/`\H`/`\L` to the bare letter (labels.c:296-321 keeps the
+/// literal defaults for a node), `\\` collapses to one backslash and its
+/// **label text** keeps both (`write_plain` canonifies the pre-collapse
+/// `label->text`, so `-Tplain` prints `"a\\b"`); edge labels substitute the
+/// endpoint names for `\T`/`\H` but keep `\N`/`\L` literal.  Every case here
+/// diverged at `7863b9e`.
+#[test]
+fn label_escapes_match_the_reference_in_plain() {
+    let Some(dot) = oracle() else { return };
+    // (source, oracle stdout bytes — C's own output for these is
+    // deterministic because every decoded text forces quoting via its
+    // backslash or `%`)
+    let cases = [
+        (
+            "digraph{a [pos=\"0,0\", label=\"x\\Ty\"]; b [pos=\"100,0\"]}",
+            "node a 0.375 0.25 0.75 0.5 \"x\\Ty\" solid ellipse black lightgrey",
+        ),
+        (
+            "digraph{a [pos=\"0,0\", label=\"a\\\\b\"]; b [pos=\"100,0\"]}",
+            "node a 0.375 0.25 0.75 0.5 \"a\\\\b\" solid ellipse black lightgrey",
+        ),
+        (
+            "digraph{a [pos=\"0,0\", label=\"x\\Gy\"]; b [pos=\"100,0\"]}",
+            "node a 0.4662 0.25 0.9324 0.5 \"x%1y\" solid ellipse black lightgrey",
+        ),
+        (
+            "digraph{a [pos=\"0,0\"]; b [pos=\"100,0\"]; a -> b [label=\"x\\Ny\"]}",
+            "edge a b 4 0.75452 0.25 0.89997 0.25 1.0688 0.25 1.2263 0.25 \"x\\Ny\" 1.1578 0.36667 solid black",
+        ),
+        (
+            "digraph{a [pos=\"0,0\", shape=record, label=\"x\\Ty\"]}",
+            "node a 0.375 0.25694 0.75 0.51389 \"x\\Ty\" solid record black lightgrey",
+        ),
+    ];
+    for (source, expected_line) in cases {
+        let ours = run_dot(&["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(code(&ours), 0, "{source}");
+        let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(code(&theirs), 0, "{source}");
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{source}"
+        );
+        let doc = String::from_utf8_lossy(&ours.stdout);
+        assert!(
+            doc.lines().any(|l| l == expected_line),
+            "missing line {expected_line:?} in\n{doc}"
+        );
+    }
+}
+
+/// Fix round 5 (plain surface): the found-field compass warning
+/// (shapes.c:3747-3750) reaches `-Tplain` stderr from the same init-time
+/// pass, and the degenerate document stays byte-exact.
+#[test]
+fn record_bad_compass_warns_in_plain() {
+    let Some(dot) = oracle() else { return };
+    let record = r#"shape=record, label="{<f>p|<g>q}""#;
+    let source = format!(
+        "digraph{{a [pos=\"0,0\", {record}]; b [pos=\"100,0\", {record}]; a -> b [tailport=\"f:zz\", headport=\"g:q\"]}}"
+    );
+    let ours = run_dot(&["-Knop1", "-Tplain"], source.as_bytes());
+    assert_eq!(code(&ours), 0, "{source}");
+    let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], source.as_bytes());
+    assert_eq!(
+        String::from_utf8_lossy(&ours.stderr),
+        "Warning: node a, port f, unrecognized compass point 'zz' - ignored\n\
+         Warning: node b, port g, unrecognized compass point 'q' - ignored\n",
+        "{source}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&theirs.stderr),
+        String::from_utf8_lossy(&ours.stderr)
+    );
+    assert_eq!(ours.stdout, theirs.stdout, "{source}");
+}

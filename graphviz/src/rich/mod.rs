@@ -796,6 +796,11 @@ fn setup_node(
     let font = text::node_font(graph, id);
     let raw_label = graph.node_attr(id, "label").unwrap_or("").to_string();
     let is_html = graph.node(id).attrs.is_html("label") && !raw_label.is_empty();
+    // `shapeOf(n)` is read before the label in C too (common_init_node:
+    // bind_shape at utils.c:433, make_label at 441 with `shapeOf(n) ==
+    // SH_RECORD`); `record`/`Mrecord` are exactly bind_shape's None case
+    let shape_name = text::late_nnstring_node(graph, id, "shape", "ellipse");
+    let is_record = shape_name == "record" || shape_name == "Mrecord";
     let mut label = text::TextLabel {
         fontsize: font.size,
         fontname: font.name.clone(),
@@ -844,6 +849,12 @@ fn setup_node(
                 label = text::make_plain_label(graph, id, &font, &graph.node(id).name, true);
             }
         }
+    } else if is_record {
+        // C: make_label's `is_record` branch (labels.c:143-149) — the record
+        // text stays raw: no substitution, no entity fold, no line split.
+        // `parse_reclbl`'s per-field `make_label` (shapes.c:3444) does all of
+        // that per field instead.
+        label.text = raw_label;
     } else {
         label = text::make_plain_label(graph, id, &font, &raw_label, true);
     }
@@ -864,7 +875,6 @@ fn setup_node(
     );
 
     // bind_shape + the shape's initfn
-    let shape_name = text::late_nnstring_node(graph, id, "shape", "ellipse");
     let shape = match shape::bind_shape(&shape_name) {
         None => {
             let name: &'static str = if shape_name == "record" { "record" } else { "Mrecord" };
