@@ -1,0 +1,149 @@
+# graphviz-rs
+
+A pure-Rust port of [Graphviz](https://gitlab.com/graphviz/graphviz) **16.1.0**
+with a byte-compatibility contract: where M0 renders, the bytes match a
+pinned C reference build exactly. The C source is the behavioral oracle; any
+unported feature fails loudly rather than rendering something silently
+different.
+
+```console
+$ cargo run -p graphviz-rs --bin dot -- -Kgraph -Tsvg graph.gv
+$ cargo run -p graphviz-rs --bin dot -- -V
+dot - graphviz version 16.1.0
+```
+
+Status: **M0 (foundation) complete** — the `dot` CLI, the cgraph model and DOT
+parser, `-Tcanon`/`-Tdot`, the neato family's `nop`/`nop1`/`nop2` engines with
+the SVG and plain renderers, and the cross-validation machinery. M1 (the real
+`dot` layout engine) starts from here.
+
+## Build & test
+
+```bash
+cargo test -p graphviz-rs            # the whole suite (debug)
+cargo test -p graphviz-rs --release  # the whole suite (release)
+cargo test -p graphviz-rs-web        # the wasm binding's native path
+cargo build -p graphviz-rs-web --target wasm32-unknown-unknown   # wasm leg
+```
+
+Suites that compare against the C reference (`cross-validate/ref-root/bin/dot`)
+or its generated goldens skip with a printed notice when those are absent;
+everything pinned by literals always runs. Two heavier sweeps are `#[ignore]`d
+and run before releases:
+
+```bash
+cargo test -p graphviz-rs -- --ignored
+```
+
+| suite | what it pins |
+|---|---|
+| `cdt_c`, `cgraph_model` | dict order, model semantics vs C harnesses |
+| `lexer`, `parser` | scan.l / grammar.y behavior, error shapes |
+| `lexer_c` | **differential**: the token stream vs the reference scanner |
+| `canon_c`, `e2e_canon`, `canon_fuzz` | `-Tcanon`/`-Tdot` bytes vs the oracle |
+| `nop_c` | `-Knop1`/`-Knop2` selection, layout failures, canon bytes |
+| `svg_c`, `plain_c` | SVG/plain renderers, byte-exact vs goldens |
+| `fmt_c`, `textspan_c` | glibc `printf` forms, text metrics (C harnesses) |
+| `cli` | flags, exit codes, diagnostics |
+| `cross_validate` | the unified corpus runner (below) |
+
+Zero runtime dependencies beyond the workspace; the C oracle harnesses under
+`cross-validate/c_harness/` are compiled on the fly by the tests when a C
+compiler is available.
+
+## Cross-validation (the oracle)
+
+`cross-validate/` builds and drives a pinned C reference — 16.1.0 at commit
+`e41c710`, configured without pango so text metrics use the estimator the port
+transcribes. `cross-validate/SETUP.md` records the exact configuration.
+
+```bash
+bash cross-validate/build-ref.sh        # C reference -> cross-validate/ref-root/
+bash cross-validate/generate_corpus.sh  # corpus + goldens -> cross-validate/golden/
+bash cross-validate/ci.sh               # the whole CI chain, cached
+```
+
+`ci.sh` chains the cached reference build, golden regeneration, the full test
+suite (debug + release + web), and the wasm builds with their artifact sizes
+logged (the M3 milestone sets the size budget; no threshold is enforced yet).
+
+### The ε baseline
+
+`graphviz/tests/cross_validate.rs` sweeps every `corpus.list` file through all
+five M0 modes — canon, dot, svg-nop1, svg-nop2, plain — against the generated
+goldens. canon/dot/plain compare bytes; SVG goes through
+`diff_svg_eps(a, b, eps)`, which splits the text into structure tokens and
+numeric slots (attribute numbers, path data, transforms): structure tokens must
+be strictly equal, numeric slots must satisfy `|a − b| ≤ eps`.
+
+**M0 runs at ε = 0** — the corpus matches byte-for-byte, and the comparator's
+only latitude is numeric spelling (`82` vs `82.0`). The whitelist
+(`cross-validate/whitelist.toml`) is frozen at zero entries; a future entry
+needs its own justification and the list may only shrink (spec §7).
+
+## Byte-compatibility contract
+
+* Output is produced through a glibc-compatible `printf` transcription
+  (`render::fmt`), property-tested against a C harness.
+* Input is read as bytes and projected one character per byte (ruling P13);
+  output projects the characters back, so byte streams round-trip. Text
+  metrics count characters of that projection, matching C's byte-oriented
+  estimator.
+* The `-V` banner intentionally omits the reference build's date stamp; the
+  SVG header comment pins the reference's `16.1.0 (20260904.0139)` so the
+  pages stay byte-identical.
+
+## M0 acceptance (spec §6)
+
+- [x] Workspace + `dot` CLI (`graphviz/`, `web/`, `dot` binary, flag/exit-code
+      compatibility)
+- [x] `graphviz/` skeleton behind one pluggable-engine seam (renderers stay
+      engine-blind; M1's engines plug into the same `Job::layout` interface)
+- [x] cgraph model + DOT lexer/parser (enumeration order, dict semantics,
+      `chkNum`, `%`-keys, error shapes)
+- [x] `-Tcanon` / `-Tdot` byte-exact (87/87 corpus)
+- [x] `fmt.rs` + property test (glibc `%.*f`/`%.*e`/`%.*g`, clamps anchored)
+- [x] `textspan_lut` transcription (bit-equal vs the C harness)
+- [x] C reference build pinned and reproducible (`build-ref.sh`, SETUP.md)
+- [x] Corpus + goldens (87 files: 61 upstream + 26 custom; regenerate with
+      `generate_corpus.sh`)
+- [x] ε-diff runner + frozen-empty whitelist (this milestone)
+- [x] SVG renderer byte-exact on the nop path (28/28 goldens)
+- [x] `nop1`/`nop2` engines byte-exact (canon 28/28, plain 14/14, SVG 28/28)
+- [x] Acceptance: nop & canon ε=0 over the whole corpus; fmt property tests
+      green — both profiles, `cargo test -- --ignored` included
+
+## Known gaps (M0 boundary)
+
+Unported features fail loudly (the CLI reports the boundary and writes
+nothing); the silent-wrong class is the exception and is listed here.
+
+* Real layout engines (`neato`, `fdp`, `sfdp`, `twopi`, `circo`, `osage`,
+  `patchwork`, and the `dot` layout itself) are M1/M2 work: `-Tdot` renders the
+  pre-layout canonical form (C's post-layout `bb`/`pos`/`width` attributes are
+  not produced; `golden/dot/` holds them for M1).
+* Diagnostics C prints but the port does not: the once-per-process renderer
+  warnings (entity width fallback, unknown arrow type, "0 out of N labels
+  positioned"), the charset/`latin1ToUTF8` notices, and
+  `Error: bad label format` for a record label that fails to parse — C then
+  renders the full page with exit 1; the port renders the identical page with
+  exit 0 (both renderers document this at the record-parse fallback).
+* Invalid UTF-8 inside quoted strings: C echoes the raw bytes, the port's
+  model cannot hold them (P13 boundary); `<open`-style lexer errors match C's
+  error text but abort at the lexer rather than the parser.
+* `-Knop2 -Tplain` on an edge-`pos` graph refuses loudly (nop2's spline reuse
+  is not modeled for plain; the renderers stay engine-blind by design).
+* A `-Glayout=` injection lands after the parse (M0's pinned `-G` timing), so a
+  subgraph's first `layout=` warning count differs by one stderr line; stdout
+  is unaffected.
+* HTML cell-port geometry has a sub-point residual (M1, with the label
+  subsystem); named-entity handling outside HTML-like labels, `\L` in record
+  field labels, and record-vs-HTML label precedence land with the same M1
+  label work.
+* `tailclip=false`/`headclip=false`, `normalize`, `pad`/`margin` are
+  unmodeled; none are corpus-visible.
+
+## License
+
+EPL-2.0, like upstream Graphviz. This project reads upstream's source for a
+behavioral port and is therefore a derivative work.
