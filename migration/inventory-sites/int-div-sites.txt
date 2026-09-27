@@ -1,0 +1,24 @@
+dotgen/class2.c:44:    int width = GD_nodesep(g) / 2;
+dotgen/class2.c:78:	label_rank = (ND_rank(from) + ND_rank(to)) / 2;
+dotgen/dotsplines.c:146:  for (size_t i = 0; i < sz / 2; ++i) { // reverse list of points
+dotgen/dotsplines.c:158:  for (size_t i = 0; i < sz / 2; ++i) {
+dotgen/dotsplines.c:1223:  midx = (ND_coord(tn).x - ND_rw(tn) + ND_coord(hn).x + ND_lw(hn)) / 2;
+dotgen/dotsplines.c:1224:  midy = (ND_coord(auxt).x + ND_coord(auxh).x) / 2;
+dotgen/dotsplines.c:1358:    lb.UR.y = ND_coord(ln).y + ND_ht(ln) / 2;
+dotgen/dotsplines.c:1892:  const double dx = sp->Multisep * (cnt - 1) / 2;
+dotgen/dotsplines.c:1988:        double x = (bp1->LL.x + bp1->UR.x) / 2;
+dotgen/dotsplines.c:1994:        double x = (bp1->LL.x + bp1->UR.x) / 2;
+dotgen/flat.c:126:	pos = (bounds[HLB] + bounds[HRB] + 1) / 2;
+dotgen/flat.c:128:	pos = (bounds[SLB] + bounds[SRB] + 1) / 2;
+dotgen/flat.c:166:    h2 = ND_ht(vn) / 2;
+dotgen/flat.c:167:    ND_lw(vn) = ND_rw(vn) = dimen.x / 2;
+dotgen/mincross.c:1264:      int half_num_nodes_1 = num_nodes_1 / 2;
+dotgen/mincross.c:1642:      ND_mval(n) = (list[0] + list[1]) / 2;
+dotgen/mincross.c:1650:        size_t rm = j / 2;
+dotgen/mincross.c:1655:          ND_mval(n) = (list[lm] + list[rm]) / 2;
+dotgen/position.c:254:		double sw = 0; // self width
+dotgen/position.c:276:		m0 = ED_minlen(e) * GD_nodesep(g) / 2;
+dotgen/position.c:604:    const double bottom = (delta + 1) / 2;
+dotgen/position.c:742:	    double ht2 = ND_ht(n) / 2;
+dotgen/rank.c:180:	GD_ranksep(g) = (GD_ranksep(g) + 1) / 2;
+pack/pack.c:38:  const double required = ceil(x / s);

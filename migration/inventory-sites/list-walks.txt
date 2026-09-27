@@ -1,0 +1,67 @@
+dotgen/acyclic.c:44:    for (i = 0; (e = ND_out(n).list[i]); i++) {
+dotgen/acyclic.c:64:	for (n = GD_nlist(g); n; n = ND_next(n))
+dotgen/acyclic.c:66:	for (n = GD_nlist(g); n; n = ND_next(n))
+dotgen/conc.c:90:		for (k = 0; (f = ND_out(left).list[k]); k++)
+dotgen/conc.c:103:		for (k = 0; (f = ND_in(left).list[k]); k++)
+dotgen/conc.c:180:		for (e = ND_in(n).list[0]; e && ED_to_orig(e);
+dotgen/dotinit.c:202:    for (u = GD_nlist(g); u; u = ND_next(u)) cnt++;
+dotgen/dotsplines.c:203:  for (node_t *n = GD_nlist(g); n; n = ND_next(n)) {
+dotgen/dotsplines.c:301:      for (int k = 0; (e = ND_out(n).list[k]); k++) {
+dotgen/dotsplines.c:308:        for (int k = 0; (e = ND_flat_out(n).list[k]); k++) {
+dotgen/dotsplines.c:321:        for (int k = 0; (e = ND_other(n).list[k]); k++) {
+dotgen/dotsplines.c:343:    for (n = GD_nlist(g); n; n = ND_next(n)) {
+dotgen/dotsplines.c:430:  for (n = GD_nlist(g); n; n = ND_next(n)) {
+dotgen/dotsplines.c:495:  for (e = ND_out(n).list[0]; ED_edge_type(e) != NORMAL; e = ED_to_orig(e))
+dotgen/dotsplines.c:1225:  for (n = GD_nlist(auxg); n; n = ND_next(n)) {
+dotgen/dotsplines.c:2092:  for (i = 0; (f = ND_out(agtail(e)).list[i]); i++) {
+dotgen/dotsplines.c:2108:  for (i = 0; (f = ND_in(aghead(e)).list[i]); i++) {
+dotgen/fastgr.c:30:	    for (i = 0; (e = uL.list[i]); i++)
+dotgen/fastgr.c:34:	    for (i = 0; (e = vL.list[i]); i++)
+dotgen/fastgr.c:50:    for (v = GD_nlist(g); v; v = ND_next(v))
+dotgen/fastgr.c:75:    for (int i = 0; (f = ND_out(agtail(e)).list[i]); i++) {
+dotgen/fastgr.c:82:    for (int i = 0; (f = ND_in(aghead(e)).list[i]); i++) {
+dotgen/flat.c:86:	    for (i = 0; (f = ND_out(v).list[i]); i++) {
+dotgen/flat.c:266:    for (n = GD_nlist(g); n; n = ND_next(n)) {
+dotgen/flat.c:268:	    for (size_t j = 0; (e = ND_flat_out(n).list[j]); j++) {
+dotgen/flat.c:282:	    for (size_t j = 0; (e = ND_flat_in(n).list[j]); j++) {
+dotgen/flat.c:295:    for (n = GD_nlist(g); n; n = ND_next(n)) {
+dotgen/flat.c:298:	    for (i = 0; (e = ND_flat_out(n).list[i]); i++) {
+dotgen/mincross.c:450:    for (i = ne = 0; (e = ND_out(n).list[i]); i++)
+dotgen/mincross.c:454:    for (i = ne = 0; (e = ND_in(n).list[i]); i++)
+dotgen/mincross.c:856:        for (j = 0; (e = ND_flat_out(v).list[j]); j++)
+dotgen/mincross.c:1041:    for (j = 0; (rev = ND_flat_out(aghead(e)).list[j]); j++)
+dotgen/mincross.c:1070:    for (i = 0; (e = ND_flat_out(v).list[i]); i++) {
+dotgen/mincross.c:1170:    for (v = GD_nlist(g); v; v = ND_next(v))
+dotgen/mincross.c:1205:  for (n = GD_nlist(g); n; n = ND_next(n))
+dotgen/mincross.c:1211:    for (n = GD_nlist(g); n; n = ND_next(n)) {
+dotgen/mincross.c:1212:      for (i = 0; (e = ND_out(n).list[i]); i++)
+dotgen/mincross.c:1214:      for (i = 0; (e = ND_in(n).list[i]); i++)
+dotgen/mincross.c:1227:    for (ns = GD_nlist(g); ND_next(ns); ns = ND_next(ns)) {
+dotgen/mincross.c:1233:  for (n = ns; n; n = walkbackwards ? ND_prev(n) : ND_next(n)) {
+dotgen/mincross.c:1317:    for (i = 0; (e = ND_flat_out(v).list[i]); i++) {
+dotgen/mincross.c:1384:          for (size_t j = 0; (e = ND_flat_out(v).list[j]); j++) {
+dotgen/mincross.c:1486:  for (i = 0; (e = l.list[i]); i++) {
+dotgen/mincross.c:1488:      for (j = i + 1; (f = l.list[j]); j++) {
+dotgen/mincross.c:1495:      for (j = i + 1; (f = l.list[j]); j++) {
+dotgen/mincross.c:1518:      for (i = 0; (e = ND_out(rtop[top]).list[i]); i++) {
+dotgen/mincross.c:1523:    for (i = 0; (e = ND_out(rtop[top]).list[i]); i++) {
+dotgen/mincross.c:1625:      for (j0 = 0; (e = ND_out(n).list[j0]); j0++) {
+dotgen/mincross.c:1630:      for (j0 = 0; (e = ND_in(n).list[j0]); j0++) {
+dotgen/position.c:96:        	for (j = 0; (e = ND_save_out(tp).list[j]); j++) {
+dotgen/position.c:105:        	for (j = 0; (e = ND_save_in(tp).list[j]); j++) {
+dotgen/position.c:172:    for (i = 0; (e = ND_out(u).list[i]); i++) {
+dotgen/position.c:207:    for (n = GD_nlist(g); n; n = ND_next(n)) {
+dotgen/position.c:210:	for (i = 0; ND_out(n).list[i]; i++);
+dotgen/position.c:211:	for (j = 0; ND_in(n).list[j]; j++);
+dotgen/position.c:255:		for (size_t k = 0; (e = ND_other(u).list[k]); k++) {
+dotgen/position.c:333:    for (n = GD_nlist(g); n; n = ND_next(n)) {
+dotgen/position.c:335:	    for (i = 0; (e = ND_save_out(n).list[i]); i++) {
+dotgen/position.c:375:    for (e = ND_save_out(v).list[0]; ED_to_orig(e); e = ED_to_orig(e));
+dotgen/position.c:540:    for (n = GD_nlist(g); n; n = ND_next(n)) {
+dotgen/position.c:541:	for (i = 0; (e = ND_out(n).list[i]); i++) {
+dotgen/position.c:747:		for (int j = 0; (e = ND_other(n).list[j]); j++) {
+dotgen/position.c:820:    for (node_t *n = GD_nlist(g); n; n = ND_next(n))
+dotgen/position.c:965:	    for (n = GD_nlist(g); n; n = ND_next(n)) {
+dotgen/position.c:1022:    for (n = GD_nlist(g); n; n = ND_next(n)) {
+dotgen/position.c:1024:	    for (i = 0; (e = ND_other(n).list[i]); i++) {
+dotgen/rank.c:310:    for (n = GD_nlist(clust); n; n = ND_next(n)) {

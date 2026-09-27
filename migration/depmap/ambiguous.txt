@@ -1,0 +1,6 @@
+# basenames matching >1 in-repo file (sorted-first was picked)
+acyclic.c	cgraph/acyclic.c	dotgen/acyclic.c
+block.h	circogen/block.h	vpsc/block.h
+fPQ.h	neatogen/fPQ.h	ortho/fPQ.h
+node.c	cgraph/node.c	label/node.c
+utils.c	cgraph/utils.c	common/utils.c

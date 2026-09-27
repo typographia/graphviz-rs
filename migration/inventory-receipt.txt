@@ -1,0 +1,14 @@
+# Inventory completeness receipt — kit Step 2 close (2026-09-27).
+# Every site line in migration/inventory-sites/ has a row in exactly one
+# inventory file; dedupe key (file, symbol, source_construct) is per-file
+# (categories are disjoint by construction; the one semantic overlap,
+# inventory.tsv's int-div family rows vs inventory.intdiv.tsv per-site rows,
+# is annotated as a FAMILY POINTER in inventory.tsv).
+# Reproduce: bash migration/inventory-receipt-check.sh
+file	rows	source
+inventory.tsv	27	controller-authored (20 first rows + 7 design-review rows)
+inventory.guards.tsv	93	1:1 with inventory-sites/guard-returns.txt
+inventory.intdiv.tsv	24	1:1 with inventory-sites/int-div-sites.txt (1 sweep false positive kept, marked)
+inventory.walks.tsv	67	1:1 with inventory-sites/list-walks.txt
+inventory.macros.tsv	103	1 macro row per distinct macro in macro-count.tsv; covers all 395 macro-sites.tsv sites by construction
+TOTAL	314

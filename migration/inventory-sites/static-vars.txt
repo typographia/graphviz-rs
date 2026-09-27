@@ -1,0 +1,10 @@
+dotgen/decomp.c:28:static node_t *Last_node;
+dotgen/decomp.c:29:static size_t Cmark;
+dotgen/mincross.c:159:static int MinQuit;
+dotgen/mincross.c:160:static const double Convergence = .995;
+dotgen/mincross.c:162:static graph_t *Root;
+dotgen/mincross.c:164:static edge_t **TE_list;
+dotgen/mincross.c:165:static int *TI_list;
+dotgen/mincross.c:166:static bool ReMincross;
+dotgen/rank.c:732:static node_t* Last_node;
+dotgen/rank.c:1069:static Agcbdisc_t mydisc = { {my_init_graph,0,0}, {my_init_node,0,0}, {my_init_edge,0,0} };

@@ -1,0 +1,16 @@
+# Migration cost log — one row per kit gate / verification round (DEV-008 staffing model).
+# Convention: wall_clock_min and tokens are filled with measured values when the harness
+# reports them; "-" = not measured (never guessed). subagents counts Agent-tool dispatches.
+# Tokens are subagent-side only; controller-side tokens are not attributed per gate.
+step	timestamp	wall_clock_min	tokens	subagents	model
+step1-depmap-trial-build	2026-09-27	-	-	0	controller (session)
+step1-skeptic-round1	2026-09-27	-	-	2	opus (both)
+step1-skeptic-round2	2026-09-27	-	-	2	opus (both)
+step1-design-review	2026-09-27	28.0	237 (harness units)	1	fable
+step1-inventory-first20	2026-09-27	-	-	0	controller (session)
+step1-shard-intdiv	2026-09-27	10.5	271 (harness units)	1	sonnet
+step1-shard-walks	2026-09-27	12.9	123 (harness units)	1	sonnet
+step1-skeptic-round2-B	2026-09-27	24.1	383 (harness units)	1	opus
+step1-shard-guards	2026-09-27	18.1	118 (harness units)	1	sonnet
+step1-skeptic-round3-A	2026-09-27	14.0	323 (harness units)	1	opus
+step1-shard-macros	2026-09-27	17.5	134 (harness units)	1	sonnet

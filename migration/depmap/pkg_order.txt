@@ -1,0 +1,24 @@
+# package-level migration order: one batch per line, dependencies first
+util
+sfio
+ast
+cdt
+cgraph
+cgraph++
+pathplan
+rbtree
+vpsc
+xdot
+common	fdpgen	gvc	label	neatogen	ortho	pack	sfdpgen	sparse
+circogen
+dotgen
+edgepaint
+expr
+glcomp
+gvc++
+gvpr
+mingle
+osage
+patchwork
+topfish
+twopigen

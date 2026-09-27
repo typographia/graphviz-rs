@@ -205,6 +205,7 @@ single-entry `gvlayout` plugin API:
 | DEV-005 | 2026-09-25 | Renderer-warning stderr on success paths asserts an *ordered subset* of C's stderr until the M1 diagnostics pass (charset/entity/label-count warnings unported) | T11 #9, reviewer |
 | DEV-006 | 2026-09-26 | `Error: bad label format` (unparseable record label): C exits 1 after rendering the full page; the port renders the identical page with exit 0 — documented at the record-parse fallback in both renderers | T14b N-2, parked M1 |
 | DEV-007 | 2026-09-26 | First-token unterminated quote: C **silently accepts** (exit 0, zero bytes); the port fails loudly with the scanning error. The port is on the safe side of the divergence | Final review Minor-1 (README wording corrected) |
+| DEV-008 | 2026-09-27 | M1 loop staffing is role-based, not session-inherited (the kit flags inheritance as a deviation): reviewers = opus, implementers = sonnet, critical/final reviews = fable; the controller authors RULEBOOK/design docs/inventory rows itself. Sampling seeds and reviewer samples are regenerated fresh each verification round (round 1 ≠ round 2 files) | Kit Step 1 consolidation, controller at feasibility gate (P18) |
 
 Amendments to this file are made by the controller between batches, with the
 ruling ID of the deciding conversation.
