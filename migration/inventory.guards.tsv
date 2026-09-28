@@ -3,6 +3,14 @@
 # ENGINE_LOCAL/EMIT_SURFACE prefixed where the guarded object makes the home obvious (design §3.1/§3.2).
 # target_translation per RULEBOOK: §1 error model (Result with C error text verbatim), §2 invariant row (no silent substitute), §0.5 (guard must never fire on accepted corpus).
 # Status: confirmed | unknown TODO(port):<open question>. No ALLOCATION_GUARD rows exist in this shard: C aborts OOM via gv_calloc/gv_alloc, so no site NULL-checks an allocation.
+# AUDIT-A RULING (2026-09-28): the install_in_rank/build_ranks Err(LayoutFailure)
+# rows below (the mincross.c:1150-1210 family) are INTERNAL-INVARIANT translations —
+# the trigger is unreachable from valid input (allocate_ranks mincross.c:1141-1145
+# makes an >= 1; audit A fired it only via gdb injection). C's observable on that
+# path is NOT silent: agerrorf text on stderr (mincross.c:1157-1158), dot_layout
+# skips dotneato_postprocess (dotinit.c:510-518), partial output still emitted,
+# exit 1 via agreseterrors (cmd/dot/dot.c:74->81). The stdout divergence is on an
+# unobservable path; these rows are NOT oracle-probed gates (design §6.4 v3).
 file	symbol	source_construct	classification	target_translation	evidence	status
 dotgen/cluster.c	expand_cluster	return 0; success terminal of int status function	SENTINEL_VALUE	Ok(()) of Result<(), LayoutFailure>; the nonzero branch (:287-289) forwards build_ranks rc — one Result, not a status int (RULEBOOK §1 error model)	cluster.c:295 — nothing fails; 0 = clusters expanded; received by mincross_clust (mincross.c:541) which maps nonzero to int64 -1	confirmed
 dotgen/cluster.c	install_cluster	return 0; success terminal after installing all cluster rankleaders	SENTINEL_VALUE	Ok(()); error branch (:387-390) forwards install_in_rank rc unchanged	cluster.c:396 — 0 = every rankleader of clust installed; received by build_ranks (mincross.c:1249-1253) which propagates rc	confirmed

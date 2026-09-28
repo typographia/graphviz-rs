@@ -14,3 +14,6 @@ step1-skeptic-round2-B	2026-09-27	24.1	383 (harness units)	1	opus
 step1-shard-guards	2026-09-27	18.1	118 (harness units)	1	sonnet
 step1-skeptic-round3-A	2026-09-27	14.0	323 (harness units)	1	opus
 step1-shard-macros	2026-09-27	17.5	134 (harness units)	1	sonnet
+step1-audit-B	2026-09-28	1444.6 (incl. queue)	231 (harness units)	1	opus
+step1-blindsides-rows	2026-09-28	-	-	0	controller (session)
+step1-audit-A	2026-09-28	1442.1 (incl. queue)	393 (harness units)	1	opus

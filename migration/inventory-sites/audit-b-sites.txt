@@ -1,0 +1,72 @@
+# Audit-B blind-spot sites (joint audit B, 2026-09-28) — port-surface sites
+# the five sweep.sh pattern classes cannot see. Materialized from audit-B's
+# report + controller re-enumeration by grep (grep output is authoritative
+# where counts differ). CLASS tags below. Rows live in
+# migration/inventory.blindsides.tsv; 1:1 classes: DRAIN (12), STATICS (5),
+# TRUNC (1), PACKRC (1); family rows cover the uses of DEFMAC (2 macros /
+# 18 sites), SIDEREC (1 family), VERBOSE (1 family / 20 statements).
+# DEFMAC pack grid floor-division (CVAL floors toward -inf; Rust '/' truncates):
+pack/pack.c:44	DEFMAC	CVAL definition (floor-div macro)
+pack/pack.c:47	DEFMAC	CELL definition (x and y via CVAL)
+pack/pack.c:184	DEFMAC	CELL use
+pack/pack.c:201	DEFMAC	CELL use
+pack/pack.c:203	DEFMAC	CELL use
+pack/pack.c:210	DEFMAC	CELL use
+pack/pack.c:218	DEFMAC	CELL use
+pack/pack.c:242	DEFMAC	CELL use
+pack/pack.c:244	DEFMAC	CELL use
+pack/pack.c:319	DEFMAC	CELL use
+pack/pack.c:321	DEFMAC	CELL use
+pack/pack.c:344	DEFMAC	CELL use
+pack/pack.c:346	DEFMAC	CELL use
+pack/pack.c:353	DEFMAC	CELL use
+pack/pack.c:359	DEFMAC	CELL use
+pack/pack.c:384	DEFMAC	CELL use
+pack/pack.c:386	DEFMAC	CELL use
+pack/pack.c:393	DEFMAC	CELL use
+# SIDEREC ccomps union-find side record (aggetrec accessors, 32 uses):
+pack/ccomps.c:248	SIDEREC	ccgnodeinfo accessor family dnodeOf/dnodeSet/ptrOf/nodeOf/clustOf/clMark (through :255)
+# VERBOSE stderr/format family (RULEBOOK §1 fmt + §8 time rule):
+dotgen/rank.c:535	VERBOSE	if (Verbose)
+dotgen/mincross.c:726	VERBOSE	if (Verbose)
+dotgen/mincross.c:822	VERBOSE	if (Verbose)
+dotgen/mincross.c:867	VERBOSE	if (Verbose) + %.2f elapsed_sec (one statement through :869)
+dotgen/mincross.c:1014	VERBOSE	if (Verbose)
+pack/ccomps.c:480	VERBOSE	if (Verbose)
+pack/ccomps.c:486	VERBOSE	if (Verbose)
+pack/pack.c:89	VERBOSE	if (Verbose > 2)
+pack/pack.c:257	VERBOSE	if (Verbose > 2)
+pack/pack.c:406	VERBOSE	if (Verbose > 2)
+pack/pack.c:449	VERBOSE	if (Verbose >= 2)
+pack/pack.c:472	VERBOSE	if (Verbose >= 2)
+pack/pack.c:635	VERBOSE	if (Verbose)
+pack/pack.c:722	VERBOSE	if (Verbose)
+pack/pack.c:753	VERBOSE	if (Verbose > 1)
+pack/pack.c:815	VERBOSE	if (Verbose > 2) + %.5g x4 at :816
+pack/pack.c:826	VERBOSE	if (Verbose)
+pack/pack.c:883	VERBOSE	if (Verbose > 1)
+pack/pack.c:1242	VERBOSE	if (Verbose)
+pack/pack.c:1289	VERBOSE	if (Verbose)
+# DRAIN order-observable walks the for+token sweep pattern cannot express:
+dotgen/conc.c:89	DRAIN	while ND_out(right).list[0] destructive drain
+dotgen/conc.c:95	DRAIN	while ND_in(right).list[0] destructive drain
+dotgen/conc.c:102	DRAIN	while ND_in(right).list[0] destructive drain
+dotgen/conc.c:108	DRAIN	while ND_out(right).list[0] destructive drain
+dotgen/conc.c:180	DRAIN	for ND_in(n).list[0] walk with ED_to_orig condition
+dotgen/cluster.c:261	DRAIN	while ND_out(v).list[0] teardown drain
+dotgen/cluster.c:266	DRAIN	while ND_in(v).list[0] teardown drain
+dotgen/rank.c:412	DRAIN	while ND_out(n).list[0] reverse_edge drain (minset/maxset aux-graph construction order)
+dotgen/rank.c:419	DRAIN	while ND_in(n).list[0] reverse_edge drain
+dotgen/mincross.c:1741	DRAIN	for GD_rank(g)[r].v[i] NULL-sentinel walk (assert walk)
+dotgen/position.c:375	DRAIN	for ND_save_out(v).list[0] walk via ED_to_orig
+dotgen/dotsplines.c:495	DRAIN	for ND_out(n).list[0] walk with ED_edge_type condition
+# STATICS the ^static TYPE name; pattern missed:
+dotgen/mincross.c:163	STATICS	static int GlobalMinRank, GlobalMaxRank; (multi-declarator; inventory.tsv row 14 amended)
+dotgen/mincross.c:1706	STATICS	static const int table[NTYPES][NTYPES] (imposed ordering matrix; const)
+dotgen/rank.c:788	STATICS	function-scope static int id in weak() — feeds _weak_%d node names (:799)
+dotgen/rank.c:227	STATICS	static char *name[] rank-token names (IMMUTABLE maptoken table, through :229 with class[])
+dotgen/dotsplines.c:125	STATICS	static splineInfo sinfo (function-pointer struct init)
+# TRUNC int truncation widened into double (3.0 not 3.5):
+dotgen/dotsplines.c:274	TRUNC	Splinesep = GD_nodesep(g) / 4 int/int then widened
+# PACKRC pack rc becomes dot's exit-status path:
+pack/pack.c:1097	PACKRC	packGraphs: putGraphs NULL -> return 1; shiftGraphs rc -> return ret (:1100)

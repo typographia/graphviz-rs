@@ -22,3 +22,8 @@ if [ -f inventory.macros.tsv ]; then
 else
   echo 'inventory.macros   (pending)'
 fi
+if [ -f inventory.blindsides.tsv ]; then
+  printf 'inventory.blindsides %s (audit-b sites: %s, 1:1 classes DRAIN/STATICS/TRUNC/PACKRC)\n' \
+    "$(count_data inventory.blindsides.tsv)" \
+    "$(grep -cE '^[a-z]' inventory-sites/audit-b-sites.txt)"
+fi

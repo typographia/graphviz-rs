@@ -11,4 +11,5 @@ inventory.guards.tsv	93	1:1 with inventory-sites/guard-returns.txt
 inventory.intdiv.tsv	24	1:1 with inventory-sites/int-div-sites.txt (1 sweep false positive kept, marked)
 inventory.walks.tsv	67	1:1 with inventory-sites/list-walks.txt
 inventory.macros.tsv	103	1 macro row per distinct macro in macro-count.tsv; covers all 395 macro-sites.tsv sites by construction
-TOTAL	314
+inventory.blindsides.tsv	17	audit-B findings (2026-09-28): 1:1 classes DRAIN(6 rows/12 sites)/STATICS(5)/TRUNC(1)/PACKRC(1); family rows cover DEFMAC (2 macros/18 sites), SIDEREC, VERBOSE (1 family/20 statements) — sites in inventory-sites/audit-b-sites.txt
+TOTAL	331

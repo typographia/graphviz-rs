@@ -36,9 +36,11 @@ M1 delivers, in order:
 In scope because C dot itself implements them (review M2 corrected the
 boundary list): `newrank` (rank.c:529 — dot2_rank path, T3),
 `clusterrank` (CL_type, input.c:698-701 — collapse_sets honors it, T3),
-`phase` (dotinit.c:297 `attach_phase_attrs` writes rank/order node attrs —
-canon-observable, T2), `aspect` (aspect.c:14-24 — a warn-and-ignore stub;
-port it, stderr parity rides T2's dotinit).
+`phase` (dotinit.c:279 `attach_phase_attrs`, attr read :297, calls
+:308/:317/:328 — writes rank/order node attrs, canon-observable, T2),
+`aspect` (setAspect, aspect.c:26-35 — a warn-and-ignore stub printing
+"the aspect attribute has been disabled due to implementation flaws -
+attribute ignored."; port it, stderr parity rides T2's dotinit).
 
 Out of scope: neato/fdp/sfdp (M2), twopi/circo/osage/patchwork (M3), the
 `splines=ortho` orthogonal router (`ortho/` — P24 loud boundary naming
@@ -90,14 +92,38 @@ Decisions and their anchors:
   Job-side (emit reads it). Adding a third ctx member later = ledgered
   ruling; the ctx parameter itself is the first RULEBOOK §6 interface
   evolution beyond the two C vtable methods (ledger at T1).
-- **Failure shape**: C's vtable returns `void` and gvLayoutJobs ignores
-  engine errors (gvlayout.c:83-91) — dot failures flow through the **agerr
-  channel** (review I4). So `LayoutFailure` carries the agerr payload:
+- **Failure shape — the three-class agerr model** (audit A's oracle probes
+  replaced the v2 single-`LayoutFailure` sketch): C's vtable returns `void`
+  and gvLayoutJobs ignores engine errors (gvlayout.c:84 `gvle->layout(g);`,
+  returns 0) — failures flow through the **agerr channel**, and C's dot has
+  THREE observable failure classes:
+  1. **CONTINUE** — `agerrorf` prints to stderr, the layout finishes, output
+     is written, exit 1 comes from the recorded-error counter
+     (`agreseterrors()` at cmd/dot/dot.c:74 → `graphviz_exit(MAX(rc,r))`
+     :81). Probe-proven for `ordering=bogus`: full layout output + `Error:`
+     line + exit 1. Sites: mincross.c:501/:524 (ordering), rank.c:780,
+     position.c:66 (returns INT_MAX clamp — layout continues).
+     *Port*: record in the `LayoutCtx` diagnostics sink (the agerr
+     analogue), finish the layout, emit normally, exit from the recorded
+     count — NOT `Err(LayoutFailure)`, which would suppress C's output.
+  2. **ABORT** — `agerrorf` + immediate `graphviz_exit(EXIT_FAILURE)`
+     (mincross.c:1723-1727 virtual_weight): zero stdout, exit 1. *Port*:
+     `Err(LayoutFailure)` mapping is correct here.
+  3. **INVARIANT-PANIC** — `agerrorf` + `assert(0)` with asserts LIVE in the
+     reference build (compound.c:64-67): C dies by SIGABRT. *Port*: a
+     documented internal-invariant panic (mirrors C's abort; not an
+     exit-1 layout failure).
+  Plus the **unreachable-guard family** (install_in_rank etc., guards rows
+  57-63): unreachable from valid input (allocate_ranks mincross.c:1141-1145
+  makes `an >= 1`; audit A needed gdb injection to fire). Ruling: keep
+  `Err(LayoutFailure)`/panic as internal-invariant translation, annotated
+  with C's actual unreachable-path observable (agerr text on stderr, skip
+  `dotneato_postprocess`, still emit partial output, exit 1) — the stdout
+  divergence is on an unobservable path; these are NOT oracle-probed gates.
   `Unimplemented(Engine)` (gvc.rs:283) grows a feature-string variant for
-  the P24 loud boundaries — `Unimplemented(&'static str)` naming the feature
-  + its C anchor (e.g. `splines=ortho`, dotsplines.c:32) — and the
-  enumerated dot failures (§6.4) map agerrorf text → `LayoutFailure` so
-  stderr/exit parity is testable. Exact variant set fixed at T1.
+  the P24 loud boundaries — `Unimplemented(&'static str)` naming the
+  feature + C anchor. Exact variant set fixed at T1; the recorded-error →
+  exit-code wiring is T8's diagnostics completion.
 - **Engine state is not in the trait signature**: engines own their working
   tables (§3.1) locally to `layout()`. Two methods, matching the C vtable
   exactly (review N2: gvlayout.c:84 + gvlayout.c:113-115/gvevent.c:470 are
@@ -284,16 +310,25 @@ the same multiple-cut-points rule applies there.
    hazard is closed first).
 3. `-Kdot` default: `dot -Tcanon/-Tdot/-Tsvg` on the corpus = byte-exact
    (gate 1–2 from the CLI, not just the library).
-4. **Failure matrix** (review I4 replaced the draft's fabricated class — C
-   dot accepts cycles; acyclic.c reverses them): the reachable dotgen
-   failures, each probed against the live oracle for stderr text + exit
-   code, each mapped agerr→`LayoutFailure`:
-   - rank.c:780 — `ranking: failure to create strong constraint edge…`
-   - mincross.c:501/524 — `ordering '%s' not recognized` (corpus-exercised:
-     jcctree.gv:4, trapeziumlr.gv:18, awilliams.gv:2, grammar.gv:3, pgram.gv:28)
-   - mincross.c:1726 — `overflow when calculating virtual weight`
-   - position.c:66 — `Edge length %f larger than maximum %d…`
-   - compound.c:65 — `segment […] does not intersect box…`
+4. **Failure matrix** (v3 per audit A's oracle probes — C dot accepts
+   cycles; acyclic.c reverses them; and 3 of v2's five sites are
+   CONTINUE-class, not aborts). Three classes, each oracle-probed for
+   stderr text + stdout shape + exit code:
+   - **CONTINUE** (record + finish + emit + exit 1):
+     mincross.c:501/:524 — `ordering '%s' not recognized`
+     (corpus-exercised: jcctree.gv:4, trapeziumlr.gv:18, awilliams.gv:2,
+     grammar.gv:3, pgram.gv:28; `ordering=bogus` probe: full output + Error
+     line + exit 1); rank.c:780 — `ranking: failure to create strong
+     constraint edge…`; position.c:66 — `Edge length %f larger than maximum
+     %d…` (INT_MAX clamp, layout continues).
+   - **ABORT** (zero stdout, exit 1): mincross.c:1726 — `overflow when
+     calculating virtual weight` (agerrorf + graphviz_exit).
+   - **INVARIANT-PANIC** (SIGABRT in C, asserts live in the ref build):
+     compound.c:65 — `segment […] does not intersect box…` + assert(0).
+   The unreachable-guard family (install_in_rank, guards rows 57-63) is
+   NOT in this matrix — it cannot be fired from valid input (audit A:
+   gdb injection required); pinned as internal-invariant translation with
+   the annotated unreachable-path observable (§2).
 5. M0 gates stay green: canon 87/87, nop 28/28, plain 14/14, svg 28/28,
    cross_validate ε=0, 354-test suite + deep sweeps, zero deps, no HashMap
    in output paths, P13 symmetric. T1.5's relocation re-runs all of them
