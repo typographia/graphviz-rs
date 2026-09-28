@@ -79,22 +79,20 @@
 //! ldbxtried, proc3d, custom-nested-cluster) the induced edges are exactly
 //! what makes the golden print them *inside* the cluster.
 //!
-//! [`Structure`] ports that structure-mutating prefix of the ranking phase —
-//! `collapse_sets`/`collapse_cluster`/`node_induce` (rank.c:186-284,
-//! 335-368) plus `mark_clusters`' rankset eviction (cluster.c:299-336) — as
-//! a *virtual* computation over `&Graph` (the model is never mutated): each
-//! graph carries the root-edge set it contains at write time and its
-//! member-node set after the evictions. Everything later in the dot engine
-//! (class1's virtual edges, mincross, splines) works on dot's auxiliary
-//! `GD_nlist`/`ND_out` lists and never touches cgraph objects, so it cannot
-//! influence canon output (verified over the corpus: a pure parse→write
-//! differs from `dot -Tcanon` on exactly the files whose diffs the induction
-//! reproduces).
-//!
 //! `Mode::Dot` exists for `-Tdot`: in M0 both modes emit the same bytes,
 //! because `-Tdot` differs only by layout-injected attribute *values*
 //! (`bb`, `pos`, `width`, …) that `attach_attrs` adds in the render core —
 //! a render-side concern deferred to M1, not a writer mode.
+//!
+//! # M1 T2 — the ranking-phase prefix moved engine-side
+//!
+//! The `Prefix::DotRank` machinery (`Structure`'s `dot1_rank`/
+//! `collapse_sets`/`collapse_cluster`/`collapse_rankset`/`node_induce`/
+//! `mark_clusters` block, formerly write.rs:205-569) lives in
+//! [`crate::layout::dot::collapse`] now, mutating the model physically
+//! during `DotEngine::layout` (design §3.3).  The writer is engine-blind
+//! and reads the mutated graph as-is; `agwrite` runs no mutation of its
+//! own.  `Mode` stays: `-Tcanon`/`-Tdot` still share the canon source.
 
 use std::io;
 
@@ -114,14 +112,6 @@ const TOKENLIST: [&str; 6] = ["node", "edge", "strict", "graph", "digraph", "sub
 const TAILPORT_ID: &str = "tailport";
 const HEADPORT_ID: &str = "headport";
 
-/// dotgen rank-set kinds (`lib/common/const.h:31-41`): `NORMAL` is 0 and the
-/// rank sets are 1..=5; `LEAFSET`/`CLUSTER` never reach a rank type here.
-const SAMERANK: u8 = 1;
-const MINRANK: u8 = 2;
-const SOURCERANK: u8 = 3;
-const MAXRANK: u8 = 4;
-const SINKRANK: u8 = 5;
-
 /// Output mode of [`agwrite_mode`]. See the module docs: in M0 both modes
 /// share the canon source.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,41 +120,13 @@ pub enum Mode {
     Dot,
 }
 
-/// Which structural prefix preceded the write. `agwrite` itself is engine
-/// independent — what differs is the graph *state* the writer sees: under the
-/// dot engine (`-Tcanon`, `-Tdot` under `-Kdot`) the ranking phase's
-/// `collapse_sets`/`node_induce` mutations ([`Structure`]) ran first, while
-/// every other engine (`-Knop1`, `-Knop2`, …) writes the graph exactly as it
-/// was parsed (probed: `dot -Knop1 -Tcanon clust1.gv` keeps `a1 -> a3` at the
-/// root where `-Tcanon` induces it into `cluster_c0`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Prefix {
-    /// The dot engine's ranking phase ran (the default engine).
-    DotRank,
-    /// No structural mutation preceded the write (the nop engines, or any
-    /// non-dot engine).
-    None,
-}
-
 /// `agwrite` (write.c:669): write `g` in canonical form.
 pub fn agwrite(g: &Graph, w: &mut dyn io::Write) -> io::Result<()> {
     agwrite_mode(g, w, Mode::Canon)
 }
 
 /// [`agwrite`] with an explicit output mode.
-pub fn agwrite_mode(g: &Graph, w: &mut dyn io::Write, mode: Mode) -> io::Result<()> {
-    agwrite_prefix(g, w, mode, Prefix::DotRank)
-}
-
-/// [`agwrite_mode`] for a write that follows a different engine: `prefix`
-/// says whether the dot ranking phase's virtual mutations are part of the
-/// state being written.
-pub fn agwrite_prefix(
-    g: &Graph,
-    w: &mut dyn io::Write,
-    _mode: Mode,
-    prefix: Prefix,
-) -> io::Result<()> {
+pub fn agwrite_mode(g: &Graph, w: &mut dyn io::Write, _mode: Mode) -> io::Result<()> {
     // agwrite (write.c:672-677): the graph attribute `linelength` overrides
     // the fold limit; 0 disables folding. C reads it with strtoul, so the
     // longest numeric prefix counts.
@@ -185,7 +147,7 @@ pub fn agwrite_prefix(
     let mut wr = Writer {
         root: g,
         out: w,
-        tree: Structure::build(g, prefix),
+        tree: Structure::build(g),
         level: 0,
         max_outputline,
         // before_write (write.c:707) runs set_attrwf(g, true, false): every
@@ -206,36 +168,20 @@ pub fn agwrite_prefix(
 // the virtual structure the writer sees: dot's ranking-phase mutations
 // ---------------------------------------------------------------------------
 
-/// What `rank_set_class` (rank.c:224) classifies a subgraph as.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Class {
-    Cluster,
-    Rankset(u8),
-    Plain,
-}
-
-/// One graph of the tree, as the writer sees it after the ranking phase's
-/// structure mutations.
+/// One graph of the tree, as the writer sees it.  Since M1 T2 the ranking
+/// phase's structure mutations have been applied to the model engine-side
+/// ([`crate::layout::dot::collapse`]), so this table is a plain read model:
+/// the member sets and edge lists are the model's own.
 struct GInfo {
     path: Vec<usize>,
     parent: Option<usize>,
     children: Vec<usize>,
     /// `subgdfs` preorder number (write.c:696-705)
     preorder: u64,
-    /// clusters registered here (`GD_clust(g)[1..=n_cluster]`), in
-    /// registration order — `make_new_cluster` (rank.c:239)
-    clusters: Vec<usize>,
-    /// `GD_parent(subg) != NULL`: the cluster already collapsed (rank.c:336)
-    collapsed: bool,
     /// `agsubrep(g, n) != NULL`, indexed by node id
     member: Vec<bool>,
-    /// root-edge indices present in this graph (its own installation plus
-    /// the `node_induce`-induced ones)
+    /// root-edge indices present in this graph
     edges: Vec<usize>,
-    /// rank-set marks made by this graph's *direct* rank-set children
-    /// (`collapse_sets(rg=g, g)`); only these evict `g`'s registered
-    /// clusters in `mark_clusters`
-    local_ranktype: Vec<u8>,
 }
 
 impl GInfo {
@@ -246,22 +192,14 @@ impl GInfo {
     }
 }
 
-/// The graph tree plus the root-edge lookups that the mutations and the
-/// writer share.
-struct Structure<'a> {
-    root: &'a Graph,
+/// The graph tree the writer walks.
+struct Structure {
     /// depth-first preorder: index 0 is the root, children follow ancestors
     graphs: Vec<GInfo>,
-    /// root out-edges per tail node, in `(head AGSEQ, edge AGSEQ)` order —
-    /// `agfstout(root, n)`'s walk order (`agedgeseqcmpf`, edge.c:388)
-    root_out: Vec<Vec<usize>>,
-    /// `ND_ranktype(n)` over all nodes: rank-set kinds only, since the
-    /// `CLUSTER` marking of `cluster_leader` never evicts (see mark_clusters)
-    ranktype: Vec<u8>,
 }
 
-impl<'a> Structure<'a> {
-    fn build(root: &'a Graph, prefix: Prefix) -> Structure<'a> {
+impl Structure {
+    fn build(root: &Graph) -> Structure {
         let node_len = root.iter_nodes().count();
 
         let mut identity: Vec<(NodeId, NodeId, String, usize)> = root
@@ -286,11 +224,8 @@ impl<'a> Structure<'a> {
                 parent,
                 children: Vec::new(),
                 preorder: 0,
-                clusters: Vec::new(),
-                collapsed: false,
                 member: vec![false; node_len],
                 edges: Vec::new(),
-                local_ranktype: vec![0; node_len],
             });
             for (i, sub) in g.subgraphs.iter().enumerate() {
                 path.push(i);
@@ -325,29 +260,8 @@ impl<'a> Structure<'a> {
             info.edges = edges;
         }
 
-        // root out-edge lists in (head AGSEQ, edge AGSEQ) order
-        let mut root_out: Vec<Vec<usize>> = vec![Vec::new(); node_len];
-        for (i, e) in root.edges.iter().enumerate() {
-            root_out[e.tail].push(i);
-        }
-        for list in root_out.iter_mut() {
-            list.sort_by_key(|i| (root.edges[*i].head, *i));
-        }
-
-        let mut st = Structure {
-            root,
-            graphs,
-            root_out,
-            ranktype: vec![0; node_len],
-        };
+        let mut st = Structure { graphs };
         st.subgdfs(0, 1);
-        // Without the dot ranking phase nothing registers clusters, collapses
-        // rank sets or induces edges: every graph keeps exactly the members
-        // and edges it was parsed with, which is the state the writer sees
-        // under `-Knop…`.
-        if prefix == Prefix::DotRank {
-            st.dot1_rank(0);
-        }
         st
     }
 
@@ -362,179 +276,6 @@ impl<'a> Structure<'a> {
         }
         ix0 + 1
     }
-
-    /// `dot1_rank` (rank.c:509) reduced to its structural mutations: the
-    /// collapse walk, then `mark_clusters`' rankset eviction.
-    fn dot1_rank(&mut self, g: usize) {
-        self.collapse_sets(g, g);
-        self.mark_clusters(g);
-    }
-
-    /// `collapse_sets` (rank.c:352-368).
-    fn collapse_sets(&mut self, rg: usize, g: usize) {
-        for i in 0..self.graphs[g].children.len() {
-            let child = self.graphs[g].children[i];
-            match self.rank_set_class(child) {
-                Class::Cluster => self.collapse_cluster(rg, child),
-                Class::Rankset(kind) => self.collapse_rankset(rg, child, kind),
-                Class::Plain => self.collapse_sets(rg, child),
-            }
-        }
-    }
-
-    /// `rank_set_class` (rank.c:224-237) with `is_a_cluster`
-    /// (utils.c:695-699): a name starting with "cluster" (ASCII
-    /// case-insensitive) or a true `cluster` attribute makes a cluster;
-    /// otherwise the `rank` attribute names the rank set.
-    fn rank_set_class(&self, g: usize) -> Class {
-        let path = self.graphs[g].path.clone();
-        let graph = self.root.subgraph(&path);
-        let is_cluster_named = graph_name(graph).is_some_and(|name| {
-            name.len() >= 7 && name.as_bytes()[..7].eq_ignore_ascii_case(b"cluster")
-        });
-        if is_cluster_named {
-            return Class::Cluster;
-        }
-        // is_a_cluster: mapbool(agget(g, "cluster"))
-        if self
-            .root
-            .attr(&path, AttrCat::Graph, "cluster")
-            .is_some_and(mapbool)
-        {
-            return Class::Cluster;
-        }
-        let rank = self
-            .root
-            .attr(&path, AttrCat::Graph, "rank")
-            .unwrap_or_default();
-        match rank {
-            "same" => Class::Rankset(SAMERANK),
-            "min" => Class::Rankset(MINRANK),
-            "source" => Class::Rankset(SOURCERANK),
-            "max" => Class::Rankset(MAXRANK),
-            "sink" => Class::Rankset(SINKRANK),
-            _ => Class::Plain,
-        }
-    }
-
-    /// `collapse_cluster` (rank.c:335-355). A cluster collapses once; an
-    /// empty one neither registers (`make_new_cluster`) nor recurses, so its
-    /// own subgraphs are never collapsed either.
-    fn collapse_cluster(&mut self, rg: usize, subg: usize) {
-        if self.graphs[subg].collapsed {
-            return;
-        }
-        self.graphs[subg].collapsed = true;
-        self.node_induce(rg, subg);
-        if !self.graphs[subg].member.iter().any(|m| *m) {
-            return; // agfstnode(subg) == NULL
-        }
-        self.graphs[rg].clusters.push(subg); // make_new_cluster
-        self.dot1_rank(subg); // CL_type == LOCAL, the default (input.c:699)
-        // cluster_leader(subg): union-find bookkeeping only
-    }
-
-    /// `collapse_rankset` (rank.c:186-223): mark the members' rank type.
-    /// The minset/maxset bookkeeping has no structural effect.
-    fn collapse_rankset(&mut self, rg: usize, subg: usize, kind: u8) {
-        let path = self.graphs[subg].path.clone();
-        let members: Vec<NodeId> = self
-            .root
-            .subgraph(&path)
-            .nodes
-            .iter()
-            .map(|(_, id)| *id)
-            .collect();
-        for id in members {
-            self.ranktype[id] = kind;
-            self.graphs[rg].local_ranktype[id] = kind;
-        }
-    }
-
-    /// `node_induce` (rank.c:251-284).
-    fn node_induce(&mut self, par: usize, g: usize) {
-        // loop 1: a node lives in at most one cluster per level — evict
-        // members carrying a rank-set rank type, or already belonging to a
-        // cluster registered in `par`. `agdelete` cascades to the cluster's
-        // descendants (apply.c rec_apply).
-        let evict: Vec<NodeId> = self.graphs[g]
-            .member_ids()
-            .into_iter()
-            .filter(|id| {
-                self.ranktype[*id] != 0
-                    || self.graphs[par]
-                        .clusters
-                        .iter()
-                        .any(|c| self.graphs[*c].member[*id])
-            })
-            .collect();
-        for id in evict {
-            self.delete_node(g, id);
-        }
-
-        // loop 2: every root out-edge of a member whose head is still a
-        // member is installed into the cluster (`agsubedge(g, e, 1)`, which
-        // walks `installedge` up to the first graph that has the edge).
-        for tail in self.graphs[g].member_ids() {
-            for e in self.root_out[tail].clone() {
-                let head = self.root.edges[e].head;
-                if self.graphs[g].member[head] {
-                    self.install_edge_up(g, e);
-                }
-            }
-        }
-    }
-
-    /// `installedge` (edge.c:160-175) for an existing root edge: walk from
-    /// `g` up the real ancestor chain, stopping at the first graph that
-    /// already contains it.
-    fn install_edge_up(&mut self, g: usize, edge: usize) {
-        let mut cur = g;
-        loop {
-            if self.graphs[cur].edges.contains(&edge) {
-                return;
-            }
-            self.graphs[cur].edges.push(edge);
-            match self.graphs[cur].parent {
-                Some(p) => cur = p,
-                None => return,
-            }
-        }
-    }
-
-    /// `mark_clusters` (cluster.c:299-336), reduced to its structural
-    /// effect: a member of an already-collapsed cluster carrying a *rank-set*
-    /// rank type is evicted from it (cluster.c:317-321; the `agwarningf` of
-    /// cluster.c:318-320 is stderr-only). Empirically (oracle probes, KW91)
-    /// only rank sets that are siblings of the collapsed cluster at the same
-    /// walk level evict — rank sets nested inside a *descendant* cluster
-    /// never do — so the eviction reads this graph's own marks
-    /// (`local_ranktype`), not the global node marks.
-    fn mark_clusters(&mut self, g: usize) {
-        for c in self.graphs[g].clusters.clone() {
-            let evict: Vec<NodeId> = self.graphs[c]
-                .member_ids()
-                .into_iter()
-                .filter(|id| (SAMERANK..=SINKRANK).contains(&self.graphs[g].local_ranktype[*id]))
-                .collect();
-            for id in evict {
-                self.delete_node(c, id);
-            }
-        }
-    }
-
-    /// `agdelete(g, n)` (node.c `agdelnode` + apply.c `rec_apply`): drop `n`
-    /// from `g` and from every descendant of `g` where it is installed.
-    /// cgraph hangs an edge's dict links on the (tail|head) subnodes, so the
-    /// deletion also makes `g`'s edges incident to `n` unreachable.
-    fn delete_node(&mut self, g: usize, id: NodeId) {
-        let prefix = self.graphs[g].path.clone();
-        for info in self.graphs.iter_mut() {
-            if info.path.starts_with(&prefix) {
-                info.member[id] = false;
-            }
-        }
-    }
 }
 
 /// `agnameof(g)` of the model: `None` for compiler-local (`%`-prefixed)
@@ -545,27 +286,6 @@ fn graph_name(g: &Graph) -> Option<&str> {
     } else {
         Some(&g.name)
     }
-}
-
-/// `mapbool` (utils.c:325-340 via mapbool): `false`/`no` → false,
-/// `true`/`yes` → true, `atoi(p) != 0` **only when the first char is a
-/// digit**, else the default (false). So `"-1"` and `" 1"` are not true.
-fn mapbool(s: &str) -> bool {
-    if s.is_empty() {
-        return false;
-    }
-    if s.eq_ignore_ascii_case("false") || s.eq_ignore_ascii_case("no") {
-        return false;
-    }
-    if s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("yes") {
-        return true;
-    }
-    if s.as_bytes()[0].is_ascii_digit() {
-        let digits = &s[..s.bytes().take_while(u8::is_ascii_digit).count()];
-        // an all-digit prefix too long for i64 is nonzero in C's atoi
-        return digits.parse::<i64>().map(|v| v != 0).unwrap_or(true);
-    }
-    false
 }
 
 /// `is_id_char` (write.c:69): alphanumeric, '.', '-', or non-ASCII.
@@ -599,7 +319,7 @@ enum Obj {
 struct Writer<'a> {
     root: &'a Graph,
     out: &'a mut dyn io::Write,
-    tree: Structure<'a>,
+    tree: Structure,
     /// write_info_t::level (write.c:53)
     level: usize,
     max_outputline: usize,

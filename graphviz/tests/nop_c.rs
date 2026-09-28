@@ -695,12 +695,13 @@ fn nop_failure_diagnostics_in_c_order() {
     }
 }
 
-/// The non-M0 engines report the boundary through `layout` as well.
+/// The non-M0 engines report the boundary through `layout` as well.  (The
+/// dot engine left this list at M1 T2: its contract is the real phase-1
+/// sequencer now, pinned by `dot_layout_mutates_the_model_on_the_model`.)
 #[test]
 fn layout_reports_unimplemented_engines() {
     let mut g = parse_dot("digraph{a}").expect("parse");
     for engine in [
-        Engine::Dot,
         Engine::Neato,
         Engine::Fdp,
         Engine::Sfdp,
@@ -865,21 +866,16 @@ fn every_reference_device_maps_to_a_format() {
     }
 }
 
-/// The canon writer runs *without* the dot-engine prefix under nop: the
-/// ranking-phase cluster induction (`a1 -> a3` moving into `cluster_c0`)
-/// never happens, which is what the goldens on cluster files reflect.
+/// The canon writer applies no ranking-phase mutation of its own since M1
+/// T2: without a dot layout the graph writes exactly as parsed (the nop
+/// engines' view — what the cluster-file goldens reflect), and with one the
+/// induction is already on the model.
 #[test]
 fn nop_canon_skips_the_dot_rank_prefix() {
     let src = b"digraph G {\nsubgraph cluster_c0 {a0 -> a1 -> a2 -> a3;}\nx -> a0;\na1 -> a3;\n}";
     let g = parse_dot(std::str::from_utf8(src).expect("utf8")).expect("parse");
     let mut out = Vec::new();
-    graphviz::cgraph::write::agwrite_prefix(
-        &g,
-        &mut out,
-        graphviz::cgraph::write::Mode::Canon,
-        graphviz::cgraph::write::Prefix::None,
-    )
-    .expect("write");
+    graphviz::cgraph::write::agwrite(&g, &mut out).expect("write");
     let text = String::from_utf8(out).expect("utf8");
     // the edges stay at the root: no induction moved them into the cluster
     // (root statements are `\t`-indented, cluster members `\t\t`)
@@ -887,6 +883,25 @@ fn nop_canon_skips_the_dot_rank_prefix() {
     assert!(!text.contains("\t\ta1 -> a3;"), "{text}");
     // and the graph still carries the seeded label default
     assert!(text.contains("node [label=\"\\N\"]"), "{text}");
+}
+
+/// M1 T2: the dot engine's layout runs the ranking-phase structure mutation
+/// on the model itself (design §3.3) — `a1 -> a3` is induced into
+/// `cluster_c0` (`node_induce`), the same bytes the writer's virtual prefix
+/// used to produce.  This is the free-fn contract change (`gvc::layout` no
+/// longer reports the dot engine as unimplemented).
+#[test]
+fn dot_layout_mutates_the_model_on_the_model() {
+    let src = b"digraph G {\nsubgraph cluster_c0 {a0 -> a1 -> a2 -> a3;}\nx -> a0;\na1 -> a3;\n}";
+    let mut g = parse_dot(std::str::from_utf8(src).expect("utf8")).expect("parse");
+    layout(&mut g, Engine::Dot).expect("dot layout");
+    let mut out = Vec::new();
+    graphviz::cgraph::write::agwrite(&g, &mut out).expect("write");
+    let text = String::from_utf8(out).expect("utf8");
+    // the induced edge now lives in the cluster (one extra tab); a
+    // root-level print would be `\n\ta1` with exactly one tab
+    assert!(text.contains("\t\ta1 -> a3;"), "{text}");
+    assert!(!text.contains("\n\ta1 -> a3;"), "{text}");
 }
 
 // ------------------------------------------------- setattr warning + ordering

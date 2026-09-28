@@ -4,20 +4,28 @@
 //! The exact-string expectations below were pinned against the reference
 //! binary (`cross-validate/ref-root/bin/dot -Tcanon`), with the probe input
 //! quoted in each test. The corpus gate at the bottom is the M0 acceptance
-//! check: `parse_dot(corpus) -> agwrite` must reproduce
+//! check: `parse_dot(corpus) -> layout(Dot) -> agwrite` must reproduce
 //! `golden/canon/<name>.canon` byte for byte for every corpus.list file.
 
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::cgraph::write::{Mode, agwrite, agwrite_mode};
+use graphviz::gvc::{Engine, layout};
 
 // ---------------------------------------------------------------------------
 // helpers
 // ---------------------------------------------------------------------------
 
-/// Parses `input` (Latin-1 projected, i.e. one char per input byte) and
-/// returns the canonical bytes the writer emits.
+/// Parses `input` (Latin-1 projected, i.e. one char per input byte), runs the
+/// dot engine, and returns the canonical bytes the writer emits. `-Tcanon` is
+/// not a pure parse→write: dot's layout mutates the model (the ranking phase's
+/// cluster structure work) before the writer reads it (dot.c:63-72,
+/// rank.c:186-368; RULEBOOK section 2), so the helper reproduces the full
+/// `dot -Tcanon` pipeline. Gate-discipline rewire (RULEBOOK section 7,
+/// item 5): until T2 the write side carried the `Prefix::DotRank` prefix
+/// instead.
 fn canon(input: &str) -> Vec<u8> {
-    let g = parse_dot(input).expect("input should parse");
+    let mut g = parse_dot(input).expect("input should parse");
+    layout(&mut g, Engine::Dot).expect("dot layout should succeed");
     let mut out = Vec::new();
     agwrite(&g, &mut out).expect("write should succeed");
     out
@@ -768,13 +776,19 @@ fn corpus_canon_matches_the_reference_goldens_byte_for_byte() {
         let bytes = std::fs::read(&src_path).expect("read corpus file");
         // the CLI's Latin-1 projection of raw bytes (P13)
         let src: String = bytes.iter().map(|&b| b as char).collect();
-        let g = match parse_dot(&src) {
+        let mut g = match parse_dot(&src) {
             Ok(g) => g,
             Err(e) => {
                 failures.push(format!("{entry}: parse failed: {e}"));
                 continue;
             }
         };
+        // the goldens are `dot -Tcanon` output: the layout's model mutation is
+        // part of the pipeline being compared (see `canon` above)
+        if let Err(e) = layout(&mut g, Engine::Dot) {
+            failures.push(format!("{entry}: layout failed: {e:?}"));
+            continue;
+        }
         let mut out = Vec::new();
         if let Err(e) = agwrite(&g, &mut out) {
             failures.push(format!("{entry}: write failed: {e}"));

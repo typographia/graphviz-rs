@@ -11,14 +11,17 @@
 //!   model and `common`, never `rich` or `gvc`. Since T1.5 the nop
 //!   implementation body lives here too ([`nop`], relocated from `gvc.rs`
 //!   per RULEBOOK §6 ledger item 5, once the shape/port stack and the
-//!   float-parse family it consumed moved into `common`); `gvc.rs` keeps the
-//!   plugin objects and calls it across the module boundary.
+//!   float-parse family it consumed moved into `common`), and since T2 the
+//!   dot engine lives in [`dot`] — one module per `lib/dotgen` C file.
+//!   `gvc.rs` keeps the plugin objects and calls the engines across the
+//!   module boundary.
 //!
 //! Interface evolutions are ledgered with their reason (RULEBOOK §6): this
 //! module's `ctx` parameter is the first evolution beyond C's two vtable
 //! methods, and a [`LayoutCtx`] member beyond design §2's two requires a
 //! ledgered ruling.
 
+pub mod dot;
 pub mod nop;
 
 use crate::cgraph::model::Graph;

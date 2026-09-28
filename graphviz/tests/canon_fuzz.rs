@@ -17,6 +17,7 @@ use std::process::{Command, Stdio};
 
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::cgraph::write::agwrite;
+use graphviz::gvc::{Engine, layout};
 
 /// Resolves a path under `cross-validate/` (repository root; in a worktree
 /// the checkout root is three levels up from the crate).
@@ -192,7 +193,11 @@ fn gen_graph(rng: &mut Rng) -> String {
 }
 
 fn run_mine(src: &str) -> Vec<u8> {
-    let g = parse_dot(src).expect("generated input must parse");
+    let mut g = parse_dot(src).expect("generated input must parse");
+    // `dot -Tcanon` pipelines parse → layout → write: the ranking phase's
+    // cluster mutation happens under the engine (dot.c:63-72), so the fuzz
+    // side runs it too. Gate-discipline rewire (RULEBOOK section 7, item 5).
+    layout(&mut g, Engine::Dot).expect("dot layout should succeed");
     let mut out = Vec::new();
     agwrite(&g, &mut out).expect("write");
     out

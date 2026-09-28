@@ -120,7 +120,53 @@ pub(crate) fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
     for text in &port_warnings {
         warn_stderr(text);
     }
+    nop_init_edges(g);
     Ok(())
+}
+
+/// `nop_init_edges` (neatoinit.c:365-392) + `user_spline`
+/// (neatoinit.c:263-347): with `Nop >= 2` and a declared edge `pos`
+/// attribute, an edge whose `pos` parses carries that spline verbatim and
+/// `spline_edges_` skips re-routing it (`useEdges = Nop > 1`).  M1 T2 (design
+/// §3.2's `splines` row): the splines land in
+/// [`crate::cgraph::model::Layout::splines`] — the emit surface the
+/// engine-blind renderers read — instead of a render-side channel; the
+/// grammar lives once in [`crate::common::spline`].  Runs where C runs it,
+/// after `init_nop`'s position check and before `compute_bb` (neatoinit.c:541,
+/// 549), so a failed layout captures nothing.  C's malformed-`pos`
+/// `agwarningf`s are once-per-process renderer diagnostics — unported here as
+/// before (RULEBOOK DEV-005's stderr subset); a malformed value parses to
+/// `None` and the edge is routed, byte-identically.  The values stay the
+/// attribute's own numbers (the `pos_attr` precedent): the render pass
+/// translates its copies with the geometry.
+fn nop_init_edges(g: &mut Graph) {
+    if g.edges.is_empty() {
+        return; // `agnedges(g) == 0` — AllEdges, nothing to capture
+    }
+    if g.layout.nop_level < 2 || g.attr_def(&[], AttrCat::Edge, "pos").is_none() {
+        return; // `!E_pos || Nop < 2` — NoEdges
+    }
+    let directed = matches!(g.kind, crate::cgraph::model::GraphKind::Digraph);
+    g.layout.splines = (0..g.edges.len())
+        .map(|i| {
+            let e = &g.edges[i];
+            // arrow_flags(e, &stype, &etype) — user_spline's first act
+            // (neatoinit.c:274); the flags ride every parsed group
+            let (sflag, eflag) = crate::common::spline::arrow_flags(
+                directed,
+                e.attrs.get("dir").filter(|v| !v.is_empty()),
+                e.attrs.get("arrowhead").filter(|v| !v.is_empty()),
+                e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
+            );
+            crate::common::spline::parse_user_spline(e.attrs.get("pos").unwrap_or_default(), sflag, eflag)
+                .map(|list| crate::cgraph::model::Spline {
+                    list,
+                    // C: `new_spline` zero-fills `spl->bb`; nothing on this
+                    // path computes it (splines.c sets it when routing)
+                    bb: ((0.0, 0.0), (0.0, 0.0)),
+                })
+        })
+        .collect();
 }
 
 /// `neato_init_graph` (neatoinit.c:1174-1184): `Ndim` is the `dim` graph

@@ -11,6 +11,7 @@
 //! `rich` in the module DAG.
 
 pub mod shape;
+pub mod spline;
 pub mod strconv;
 pub mod textspan;
 pub mod textspan_lut;

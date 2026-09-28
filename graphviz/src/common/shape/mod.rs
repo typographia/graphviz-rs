@@ -248,11 +248,11 @@ pub const POINTS_PER_INCH: f64 = 72.0;
 pub const GAP: f64 = 4.0;
 pub const SQRT2: f64 = std::f64::consts::SQRT_2;
 /// C: `DEFAULT_NODEWIDTH`/`DEFAULT_NODEHEIGHT`/`MIN_NODEWIDTH`/`MIN_NODEHEIGHT`
-/// and `DEFAULT_NODEPENWIDTH` (const.h).
+/// and `DEFAULT_NODEPENWIDTH` (const.h:71-76).
 pub const DEFAULT_NODE_WIDTH: f64 = 0.75;
 pub const DEFAULT_NODE_HEIGHT: f64 = 0.5;
 pub const MIN_NODE_WIDTH: f64 = 0.01;
-pub const MIN_NODE_HEIGHT: f64 = 0.01;
+pub const MIN_NODE_HEIGHT: f64 = 0.02;
 pub const DEFAULT_NODE_PENWIDTH: f64 = 1.0;
 /// C: `types.h` `BOTTOM|RIGHT|TOP|LEFT`.
 pub const SIDE_BOTTOM: u8 = 1;

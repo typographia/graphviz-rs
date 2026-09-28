@@ -212,6 +212,50 @@ single-entry `gvlayout` plugin API:
      into common; `render::fmt` is a leaf (zero `crate::` imports), so
      no cycle. Design §5's own clause: "a ruling, not a workaround".
 
+  **T2 ledger (2026-09-29, controller-adopted at the fix gate):**
+  9. *`common/spline.rs` is a new common module* — `arrow_flags` + the
+     arrow-name grammar (arrows.c:160-225) and `user_spline`
+     (neatoinit.c:263) moved out of `rich/spline.rs` (re-exported there)
+     so the engines can build `Layout::splines` without an upward
+     layout→rich edge (same cut as T1.5's c_strtod → common move; design §4 module
+     map gains the row). nop2's user-spline capture now lands in
+     `Layout::splines` and rich consumes it — the design §3.2 splines
+     row's "nop2 today feeds rich's EdgeRt" state is closed.
+  10. *DotState schema: `graphs` is a flat preorder arena* (root = 0,
+     P16 creation order, each entry holding its model path), not the
+     design §3.1 sketch's single `graph: GraphInfo` — C's GD_ record is
+     per graph and cluster.c addresses GD_rank(subg)/GD_rankleader/
+     GD_expanded on subgraphs, so a per-graph index is forced. T3/T4/T5
+     scaffold against this shape.
+  11. *Canon gate pipeline rewired* (§7.5-discipline, report-declared):
+     `canon_c.rs`'s helper + corpus gate and `canon_fuzz.rs`'s run_mine
+     now run the dot engine between parse and write — matching C's
+     `dot -Tcanon` (dot.c:63-72, gvLayoutJobs before render). Mandatory
+     once the §3.3 mode matrix moved the mutation engine-side and
+     `Prefix::DotRank` was deleted: the write-time application was M0's
+     stand-in for the engine's rank phase.
+  12. *`make_node_label` arm order mirrors M0 rich, not C* — the port
+     checks HTML before record; C's `make_label` (labels.c:110-150)
+     checks record first and keeps `html=true` on record text. A
+     record-shaped node with an HTML-like label is html-parsed/sized
+     here where C keeps the raw text. Byte-gate safety (M0-pinned rich
+     behavior); RULEBOOK §10.5 owns the flip at T7a.
+  13. *Two `mapBool` transcriptions coexist* — `dotinit::mapbool` is the
+     exact utils.c:325-344 transcription (unknown non-numeric → default
+     false); `common::shape::mapbool` (M0, M0-pinned callers) returns
+     true for unknown non-empty text. graph_init's center/landscape read
+     via the exact one; shape::mapbool's fallthrough is a **T5 flag** for
+     its own callers (review A5, unfixed by design — touching it would
+     move M0 bytes).
+  14. *Controller gate-fix authority exercised in-wave* — 6 mechanical
+     compile errors (2 missing imports, 1 `&mut` param, 1 unstable
+     `str::as_str`, 2 doc-path) + the dead `Structure<'a>.root` field
+     (orphaned by the Prefix deletion) were fixed by the controller at
+     the gate, not bounced to a fix round: zero design content, and the
+     no-compile loop contract makes first-compile friction expected.
+     `Mode`'s writer param is underscore-silenced, NOT deleted — it is
+     the designed T7a seam (write.rs module docs).
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from

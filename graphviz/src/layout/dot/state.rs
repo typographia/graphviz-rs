@@ -1,0 +1,1006 @@
+//! The dot engine's private working tables — the port's `ND_`/`ED_`/`GD_`
+//! records (`Agnodeinfo_t` types.h:410-481, `Agedgeinfo_t` types.h:543-576,
+//! `Agraphinfo_t` types.h:278-349), held engine-internally (design §3.1:
+//! engine state never enters the model or the emit surface).
+//!
+//! # Keying (RULEBOOK §1 / P16)
+//!
+//! No hash containers: every arena is a `Vec` keyed by a stable creation
+//! index.
+//!
+//! * `node: Vec<NodeInfo>` — `[0..n_real_nodes)` are the model's nodes in
+//!   creation order (index == `NodeId`, exactly like `Layout::pos`); the
+//!   *virtual* nodes (`virtual_node`, fastgr.c:251-267) append beyond that,
+//!   with DotState-local indices (controller pre-ruling T2-R2: they never
+//!   enter the cgraph model).  C's `ND_next`/`ND_prev` intrusive list becomes
+//!   `Option<VNodeId>` links over the same arena, so a `GD_nlist` walk sees
+//!   C's order exactly.
+//! * `edge: Vec<EdgeInfo>` — `[0..n_real_edges)` are the root graph's edges
+//!   in creation order (index == the model's edge index); the fast graph's
+//!   own edges (`new_virtual_edge` fastgr.c:155-200, `make_aux_edge`
+//!   position.c:183-199) append beyond.  C has one `edge_t*` pool too —
+//!   `ND_out` holds only fresh pair-edges while `ND_flat_*`/`ND_other` hold
+//!   real edges — so one arena mirrors it.
+//! * `graphs: Vec<GraphInfo>` — the graph tree in depth-first **preorder**
+//!   (root first, children in creation order), `graphs[0]` the root.  C's
+//!   `GD_` record is per graph, and cluster.c addresses `GD_rank(subg)`,
+//!   `GD_rankleader(subg)`, `GD_expanded(subg)` … on subgraphs, so the
+//!   per-graph record needs an index (`GraphIx`) of its own; preorder number
+//!   is the creation sequence (P16).  Each entry carries its model `path`
+//!   for attribute reads.
+//!
+//! # What is *not* here (T2 scope)
+//!
+//! Fields the six T2 phase files do not touch are left out deliberately, each
+//! for its owner task to add when it lands: `ND_coord`/`ND_pos` (T5
+//! position), `ND_showboxes`/`ED_spl` (T6 splines), `GD_bb`/`GD_label`/
+//! `GD_ln`/`GD_rn`/`GD_minset`/`GD_maxset`/`GD_parent`/`GD_level` (T3–T7),
+//! `rank_t::flat` (types.h:212, the adjmatrix — T3/T5).  The `Label` record is
+//! the shared [`TextLabel`]; HTML-like labels carry their parsed geometry
+//! here, sized by the same `common::shape::html` calls the render path uses.
+//!
+//! TODO(T6): `delete_flat_edge` (fastgr.c:222-229 — zap `ED_to_virt` of the
+//! original, then the `ND_flat_out`/`ND_flat_in` slots) is not ported either;
+//! the 16.1.0 callers are mincross.c:858/:1078/:1388, and the T6 splines wave
+//! is the first port consumer.
+
+use crate::cgraph::model::{AttrCat, Graph};
+use crate::common::shape::text::TextLabel;
+use crate::common::shape::Port;
+use crate::layout::{DiagLevel, LayoutCtx};
+
+// -- the const.h vocabulary dotgen walks around -------------------------------
+
+/// const.h:24 — an original input node (`ND_node_type`).
+pub const NORMAL: u8 = 0;
+/// const.h:25 — virtual nodes in long edge chains.
+pub const VIRTUAL: u8 = 1;
+/// const.h:26 — encode edges in the node position phase.
+pub const SLACKNODE: u8 = 2;
+/// const.h:29 — for ranking clusters (`ED_edge_type`).
+pub const CLUSTER_EDGE: u8 = 5;
+/// const.h:38 — concentrated multi-edges (`ED_edge_type`).
+pub const IGNORED: u8 = 6;
+/// const.h:31 — the collapsed-node classifications (`ND_ranktype`): `NOCMD`.
+pub const NOCMD: u8 = 0;
+/// const.h:32
+pub const SAMERANK: u8 = 1;
+/// const.h:33
+pub const MINRANK: u8 = 2;
+/// const.h:34 — strict version of MINRANK.
+pub const SOURCERANK: u8 = 3;
+/// const.h:35
+pub const MAXRANK: u8 = 4;
+/// const.h:36 — strict version of MAXRANK.
+pub const SINKRANK: u8 = 5;
+/// const.h:38 — set of clustered nodes (`ND_ranktype`).
+pub const CLUSTER: u8 = 7;
+/// const.h:43-45 — type of cluster rank assignment (`CL_type`); `LOCAL` is
+/// the default (input.c:698-701 `maptoken(p, {"local","global","none"},
+/// {LOCAL,GLOBAL,NOCLUST,LOCAL})`).  The T2 envelope ignores the value (see
+/// `super::collapse`'s module docs); T3's `collapse_sets` honors it.
+pub const LOCAL: u8 = 100;
+pub const GLOBAL: u8 = 101;
+pub const NOCLUST: u8 = 102;
+/// const.h:141 — cost of backward-pointing cluster edges.
+pub const CL_BACK: i32 = 10;
+/// const.h:144 (non-Windows) — cost of a cluster skeleton edge crossing
+/// (`ED_xpenalty` unit).
+pub const CL_CROSS: i32 = 1000;
+/// const.h:234-240 — `GD_flags` edge-type bits; `EDGETYPE_SPLINE` is
+/// `setEdgeType`'s dot default (dotinit.c:299).
+pub const EDGETYPE_NONE: u16 = 0 << 1;
+pub const EDGETYPE_LINE: u16 = 1 << 1;
+pub const EDGETYPE_CURVED: u16 = 2 << 1;
+pub const EDGETYPE_PLINE: u16 = 3 << 1;
+pub const EDGETYPE_ORTHO: u16 = 4 << 1;
+pub const EDGETYPE_SPLINE: u16 = 5 << 1;
+pub const EDGETYPE_COMPOUND: u16 = 6 << 1;
+/// const.h:243 — `GD_flags` bit set by `dot_rank`'s `newrank` branch (T3).
+pub const NEW_RANK: u16 = 1 << 4;
+
+/// The root graph of the [`DotState::graphs`] arena (`dot_root`, dotinit.c:520-523,
+/// reduced: C resolves `GD_dotroot(agroot(p))`, which the pack components of
+/// doDot would point at a component graph — T7; without packing the dot root
+/// is the model root).
+pub const DOT_ROOT: GraphIx = 0;
+
+pub type VNodeId = usize;
+pub type EdgeIx = usize;
+pub type GraphIx = usize;
+
+/// C `textlabel_t` as the shared [`TextLabel`] carries it.  One label record
+/// per object (`ED_label(e) == ED_label(f)` in C is a *pointer* comparison,
+/// and `make_label` allocates fresh records per object (labels.c:110), so it
+/// is true exactly when both are `NULL` — the port's `label_ptr_eq`).
+pub type Label = TextLabel;
+
+/// C: the label-pointer identity of `ED_label(e) == ED_label(f)` — both
+/// `NULL`, since `make_label` (labels.c:112 `gv_alloc`) never shares records
+/// and nothing on the dot path re-assigns one edge's label onto another.
+pub fn label_ptr_eq(a: &Option<Label>, b: &Option<Label>) -> bool {
+    a.is_none() && b.is_none()
+}
+
+/// C `pointf`.
+pub type Pt = (f64, f64);
+
+/// C `port` (types.h:60-83) reduced to the fields the phase modules read:
+/// `ports_eq` (position.c:1004-1013) compares `defined` and `p`, and
+/// `new_virtual_edge` copies the record.  The port *resolution*
+/// (`chkPort` → the shape's `portfn`) stays with the render-side shape stack
+/// until T6's spline router consumes it engine-side; until then both fields
+/// hold the `Center` default on real edges.
+pub type EdgePort = Port;
+
+/// C `rank_t` (types.h:200-213) minus `flat` (types.h:212, the adjmatrix —
+/// T3/T5 add it with its allocator).
+#[derive(Clone, Default)]
+pub struct RankInfo {
+    /// rank_t.n (types.h:202) — number of nodes in this rank.
+    pub n: i32,
+    /// rank_t.v (types.h:204) — ordered list of nodes in the rank.
+    pub v: Vec<VNodeId>,
+    /// rank_t.an (types.h:206) — globally allocated number of nodes.
+    pub an: i32,
+    /// rank_t.av (types.h:208) — allocated list (`GD_rank(g)[i].av`).
+    pub av: Vec<VNodeId>,
+    /// rank_t.ht1/ht2 (types.h:209-210) — height below/above centerline.
+    pub ht1: f64,
+    pub ht2: f64,
+    /// rank_t.pht1/pht2 (types.h:211-212) — primitive nodes only.
+    pub pht1: f64,
+    pub pht2: f64,
+    /// rank_t.candidate (types.h:213) — for `transpose` (T4).
+    pub candidate: bool,
+    /// rank_t.valid (types.h:214) — ordering internally consistent.
+    pub valid: bool,
+    /// rank_t.cache_nc (types.h:215) — cached number of crossings.
+    pub cache_nc: i64,
+}
+
+/// C `layout_t` (types.h:218-232), the `GD_drawing` facts `graph_init`
+/// parses (input.c:600-711).  Design §2: these hang off the graph in C too —
+/// `DotState::graph` fields, never ctx.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Drawing {
+    /// layout_t.quantum — `late_double(g, "quantum", 0.0, 0.0)`
+    /// (input.c:630).
+    pub quantum: f64,
+    /// layout_t.dpi (types.h:221) — `dpi` falling back to `resolution`
+    /// (input.c:706-711).
+    pub dpi: f64,
+    /// layout_t.size (types.h:225) in points, from `getdoubles2ptf(g, "size",
+    /// …)` (input.c:686); `.1` is `layout_t.filled`, the trailing `!`.
+    pub size: Pt,
+    pub filled: bool,
+    /// layout_t.page (types.h:224) in points (input.c:687).
+    pub page: Pt,
+    /// layout_t.margin (types.h:223) — never written by `graph_init`; read
+    /// zeroed at position.c:1113 (T5).  Carried for the schema.
+    pub margin: Pt,
+    /// layout_t.ratio / ratio_kind (types.h:221/229, `setRatio`
+    /// input.c:584-608).
+    pub ratio: f64,
+    pub ratio_kind: Ratio,
+    /// layout_t.centered / landscape (types.h:227-228) — `mapbool("center")`
+    /// (input.c:689) and the `rotate`/`orientation`/`landscape` chain
+    /// (input.c:690-696).  Consumed from T5 on.
+    pub centered: bool,
+    pub landscape: bool,
+}
+
+/// C `ratio_t` (types.h:216).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Ratio {
+    #[default]
+    None = 0,
+    Fill,
+    Compress,
+    Auto,
+    Expand,
+    /// `R_VALUE` — `ratio` holds the number.
+    Value,
+}
+
+/// The per-graph `GD_` record (C `Agraphinfo_t`, types.h:278-349), reduced to
+/// what the six T2 phase files (and their immediate T3/T4 consumers) touch.
+/// Every field names its C anchor; the not-carried rest is listed in the
+/// module docs.
+#[derive(Clone, Default)]
+pub struct GraphInfo {
+    /// The model path of this graph (`root.subgraph(&path)` addresses it).
+    pub path: Vec<usize>,
+    /// The arena parent (`None` for the root) — the structural parent, i.e.
+    /// the graph this one is a direct subgraph of, which is what
+    /// `installedge`'s upward walk (edge.c:160-175) follows.
+    pub parent: Option<GraphIx>,
+    /// Creation-order children (preorder arena; P16).
+    pub children: Vec<GraphIx>,
+    /// `GD_minrank` (types.h:332 int) / `GD_maxrank` (types.h:330) —
+    /// zero-initialized like C's `agbindrec` records.
+    pub minrank: i32,
+    pub maxrank: i32,
+    /// `GD_rank(g)` (types.h:314 `rank_t *`), **indexed by rank value**.
+    /// C allocates the array with a `-1` slot (dotinit.c:170-171 frees
+    /// `GD_rank(g)-1` when `GD_minrank(g) == -1`); the port's Vec starts at
+    /// 0 and T3's `allocate_ranks` owns the offset arithmetic.
+    pub rank: Vec<RankInfo>,
+    /// `GD_nlist(g)` (types.h:312) — the fast node list head.
+    pub nlist: Option<VNodeId>,
+    /// `GD_comp(g)` (types.h:341 `nlist_t`) — the connected-component heads
+    /// (`decompose`, decomp.c:53-59).  The Vec is the `size`-honored prefix
+    /// of C's list; see [`comp_head`](Self::comp_head) for the slot C keeps
+    /// *beyond* `size`.
+    pub comp: Vec<VNodeId>,
+    /// `GD_comp(g).list[0]` as class2 seeds it (class2.c:288-292): C swaps
+    /// in a fresh one-slot list holding `GD_nlist(g)` but leaves
+    /// `GD_comp(g).size` at 0, so the size-driven comp loops (acyclic.c:62,
+    /// rank.c:87/:460) see ZERO components there — only `expand_cluster`'s
+    /// `GD_comp(subg).size = 1` (cluster.c:283) promotes the seed.  `None`
+    /// while the seed is unset.
+    pub comp_head: Option<VNodeId>,
+    /// `GD_n_cluster(g)` (types.h:308 int).
+    pub n_cluster: usize,
+    /// `GD_clust(g)[1..=n_cluster]` (types.h:309-311 — one-indexed in C):
+    /// entry `i` here is C's `clust[i+1]`, in registration order
+    /// (`make_new_cluster`, rank.c:239).
+    pub clusters: Vec<GraphIx>,
+    /// `GD_rankleader(g)` (types.h:314-315) — per-rank virtual leader of a
+    /// cluster, indexed by rank value.
+    pub rankleader: Vec<Option<VNodeId>>,
+    /// `GD_leader(g)` (types.h:346) — the cluster's UF representative, set by
+    /// `cluster_leader` (rank.c, T3).
+    pub leader: Option<VNodeId>,
+    /// `GD_expanded(g)` (types.h:347).
+    pub expanded: bool,
+    /// `GD_installed(g)` (types.h:348 char).
+    pub installed: u8,
+    /// `GD_has_flat_edges(g)` (types.h:344).
+    pub has_flat_edges: bool,
+    /// `GD_has_labels(g)` (types.h:286) — the const.h:167-172 bitmask; the
+    /// `common_init_node`/`common_init_edge` sites set it on `agraphof(n)`,
+    /// i.e. the root.
+    pub has_labels: u8,
+    /// `GD_label_pos(g)` (types.h:345 char) — `LABEL_AT_*` (const.h:175-178);
+    /// copied per cluster at dotinit.c:395 (the pack branch, T7).
+    pub label_pos: u8,
+    /// `GD_flags(g)` (types.h:284 unsigned short) — the `EDGETYPE_*` bits
+    /// (`setEdgeType`, utils.c:1423-1438) and `NEW_RANK` (const.h:243).
+    pub flags: u16,
+    /// `GD_nodesep(g)` (types.h:316 int, points) — `POINTS(late_double(g,
+    /// "nodesep", DEFAULT_NODESEP, MIN_NODESEP))` (input.c:653-655,
+    /// const.h:85-86: 0.25in default, 0.02in minimum).
+    pub nodesep: i32,
+    /// `GD_ranksep(g)` (types.h:317 int) with `GD_exact_ranksep(g)`
+    /// (types.h:351) — input.c:657-668 (`"equally"` sets exact).
+    pub ranksep: i32,
+    pub exact_ranksep: bool,
+    /// `GD_showboxes(g)` (types.h:346) — `late_int(g, "showboxes", 0, 0)`
+    /// clamped to `UCHAR_MAX` (input.c:670-678).
+    pub showboxes: u8,
+    /// `GD_rankdir2(g)`'s low bits (types.h:377-378) — the effective rankdir
+    /// (input.c:635-651: `LR`/`BT`/`RL`, else `TB`); `GD_flip` is
+    /// `rankdir & 1`, i.e. `RANKDIR_LR` only.  The "real rankdir" high bits
+    /// of `rankdir2` matter only to neato (`-n` record shapes) and are not
+    /// carried.
+    pub rankdir: u8,
+    /// `GD_drawing(g)` (types.h:280 `layout_t *`).
+    pub drawing: Drawing,
+}
+
+impl GraphInfo {
+    /// `GD_flip(g)` (types.h:378): `GD_rankdir(g) & 1`.
+    pub fn flip(&self) -> bool {
+        self.rankdir & 1 != 0
+    }
+}
+
+/// The per-node record (C `Agnodeinfo_t` types.h:410-481, `ND_` accessor
+/// lines 485-535), reduced to the fields the six T2 files touch.  A virtual
+/// node is the same record (`virtual_node` fills a subset).
+#[derive(Clone, Default)]
+pub struct NodeInfo {
+    /// `ND_rank(n)` (types.h:523 int).
+    pub rank: i32,
+    /// `ND_order(n)` (types.h:513 int).
+    pub order: i32,
+    /// `ND_mark(n)` (types.h:507 size_t) — `decompose`'s generation mark.
+    pub mark: usize,
+    /// `ND_onstack(n)` (types.h:512) — `acyclic`'s dfs stack bit.
+    pub onstack: bool,
+    /// `ND_node_type(n)` (types.h:511 char) — `NORMAL`/`VIRTUAL`/`SLACKNODE`.
+    pub node_type: u8,
+    /// `ND_ranktype(n)` (types.h:524 char) — the collapsed-node class.
+    pub ranktype: u8,
+    /// `ND_weight_class(n)` (types.h:535 char) — C's `char`; the port widens
+    /// to i32 (values stay ≤ 3 on every path, class2.c:166-172).
+    pub weight_class: i32,
+    /// `ND_clust(n)` (types.h:489) — the node's cluster.
+    pub clust: Option<GraphIx>,
+    /// `ND_UF_parent(n)` (types.h:485) — union-find parent (`None` = C's
+    /// NULL, meaning "own root").
+    pub uf_parent: Option<VNodeId>,
+    /// `ND_UF_size(n)` (types.h:487 int).
+    pub uf_size: i32,
+    /// `ND_next(n)` (types.h:510) / `ND_prev(n)` (types.h:521) — the fast
+    /// node list links.
+    pub next: Option<VNodeId>,
+    pub prev: Option<VNodeId>,
+    /// `ND_lw(n)` (types.h:506) / `ND_rw(n)` (types.h:525) / `ND_ht(n)`
+    /// (types.h:500) — points.
+    pub lw: f64,
+    pub rw: f64,
+    pub ht: f64,
+    /// `ND_label(n)` (types.h:502).
+    pub label: Option<Label>,
+    /// `ND_out(n)` (types.h:515) / `ND_in(n)` (types.h:501) — the fast edge
+    /// lists (`alloc_elist(4/…)`, dotinit.c:50-54: capacity hints only).
+    pub out: Vec<EdgeIx>,
+    pub inn: Vec<EdgeIx>,
+    /// `ND_flat_out(n)` (types.h:493) / `ND_flat_in(n)` (types.h:492).
+    pub flat_out: Vec<EdgeIx>,
+    pub flat_in: Vec<EdgeIx>,
+    /// `ND_other(n)` (types.h:514).
+    pub other: Vec<EdgeIx>,
+}
+
+/// The per-edge record (C `Agedgeinfo_t` types.h:543-576, `ED_` accessor
+/// lines 579-603).  Entries `[0..n_real_edges)` mirror the root model edges;
+/// fast edges append.
+#[derive(Clone)]
+pub struct EdgeInfo {
+    /// `agtail(e)`/`aghead(e)` — node-arena indices.
+    pub tail: VNodeId,
+    pub head: VNodeId,
+    /// `ED_weight(e)` (types.h:574 int).
+    pub weight: i32,
+    /// `ED_xpenalty(e)` (types.h:573 short) — C's short; the port widens to
+    /// i32 (values are CL_CROSS-scaled sums, far below 32 bits on every
+    /// corpus path).
+    pub xpenalty: i32,
+    /// `ED_count(e)` (types.h:580 short) — same widening note.
+    pub count: i32,
+    /// `ED_minlen(e)` (types.h:592 int).
+    pub minlen: i32,
+    /// `ED_showboxes(e)` (types.h:594 unsigned char).
+    pub showboxes: u8,
+    /// `ED_label(e)` (types.h:589).
+    pub label: Option<Label>,
+    /// `ED_label_ontop(e)` (types.h:591).
+    pub label_ontop: bool,
+    /// `ED_edge_type(e)` (types.h:582 char) — `VIRTUAL` on fast edges
+    /// (`new_virtual_edge`, fastgr.c:163), else the class1/class2 marks.
+    pub edge_type: u8,
+    /// `ED_conc_opp_flag(e)` (types.h:579).
+    pub conc_opp_flag: bool,
+    /// `ED_to_virt(e)` (types.h:571) — the edge's first virtual
+    /// representative.
+    pub to_virt: Option<EdgeIx>,
+    /// `ED_to_orig(e)` (types.h:598) — a fast edge's original edge.
+    pub to_orig: Option<EdgeIx>,
+    /// `ED_tail_port(e)` (types.h:597) / `ED_head_port(e)` (types.h:588).
+    /// `chkPort`'s resolution (utils.c:556-564) needs the shape's portfn,
+    /// which stays render-side until T6; the fields carry the `Center`
+    /// default so `ports_eq`/`new_virtual_edge` see C's unset shape.
+    pub tail_port: EdgePort,
+    pub head_port: EdgePort,
+}
+
+/// C zero-fills the record (`agbindrec`); the ports become `Center` — C's
+/// `static port Center = {.theta = -1, .clip = true}` is what the zeroed
+/// `port` most closely reads as here (`ED_tail_port(e).clip` defaulting to
+/// true).
+impl Default for EdgeInfo {
+    fn default() -> EdgeInfo {
+        EdgeInfo {
+            tail: 0,
+            head: 0,
+            weight: 0,
+            xpenalty: 0,
+            count: 0,
+            minlen: 0,
+            showboxes: 0,
+            label: None,
+            label_ontop: false,
+            edge_type: 0,
+            conc_opp_flag: false,
+            to_virt: None,
+            to_orig: None,
+            tail_port: Port::center(),
+            head_port: Port::center(),
+        }
+    }
+}
+
+/// The dot engine's working tables (design §3.1).  Built by the
+/// `dot_init_*` family in [`super::dotinit`] (which the sequencer owns),
+/// held for the duration of the `layout()` call, dropped with it.
+#[derive(Default)]
+pub struct DotState {
+    /// `[0..n_real_nodes)` = `NodeId` creation order; virtual nodes append.
+    pub node: Vec<NodeInfo>,
+    /// `[0..n_real_edges)` = root edge index; fast edges append.
+    pub edge: Vec<EdgeInfo>,
+    /// The graph tree, preorder (root = `DOT_ROOT`).
+    pub graphs: Vec<GraphInfo>,
+    pub n_real_nodes: usize,
+    pub n_real_edges: usize,
+    /// C `static size_t Cmark` (decomp.c:29) — `decompose`'s mark
+    /// generation, per state instead of a process global.
+    pub comp_mark: usize,
+    /// C `static node_t *Last_node` (decomp.c:28) — the component builder's
+    /// list cursor.
+    pub last_node: Option<VNodeId>,
+}
+
+impl DotState {
+    /// The empty tables; [`super::dotinit::dot_init_subg`] fills `graphs`,
+    /// [`super::dotinit::dot_init_node_edge`] the node/edge arenas.
+    pub fn new() -> DotState {
+        DotState::default()
+    }
+
+    pub fn graph(&self, g: GraphIx) -> &GraphInfo {
+        &self.graphs[g]
+    }
+
+    pub fn graph_mut(&mut self, g: GraphIx) -> &mut GraphInfo {
+        &mut self.graphs[g]
+    }
+
+    /// `dot_root(p)` (dotinit.c:520-523).
+    pub fn dot_root(&self) -> GraphIx {
+        DOT_ROOT
+    }
+}
+
+// ---------------------------------------------------------------------------
+// graph_init's drawing slice (input.c:600-711)
+// ---------------------------------------------------------------------------
+
+/// C `late_int(g, attr, dflt, min)` (utils.c:40-53) over a *graph* attribute:
+/// `agfindgraphattr` NULL (never declared at the root) → default; empty value
+/// → default; `strtol`, `> INT_MAX` → default, `< min` → min.
+pub fn late_int_graph(g: &Graph, name: &str, dflt: i64, min: i64) -> i64 {
+    if g.attr_def(&[], AttrCat::Graph, name).is_none() {
+        return dflt;
+    }
+    let raw = match g.attr(&[], AttrCat::Graph, name) {
+        Some(raw) if !raw.is_empty() => raw,
+        _ => return dflt,
+    };
+    match crate::common::strconv::c_strtol(raw) {
+        Some(v) if v <= i32::MAX as i64 => v.max(min),
+        _ => dflt,
+    }
+}
+
+/// C `late_double(g, attr, dflt, min)` (utils.c:56-70) over a graph
+/// attribute.
+fn late_double_graph(g: &Graph, name: &str, dflt: f64, min: f64) -> f64 {
+    if g.attr_def(&[], AttrCat::Graph, name).is_none() {
+        return dflt;
+    }
+    let raw = match g.attr(&[], AttrCat::Graph, name) {
+        Some(raw) if !raw.is_empty() => raw,
+        _ => return dflt,
+    };
+    match crate::common::strconv::c_strtod(raw) {
+        Some((v, _)) if v < min => min,
+        Some((v, _)) => v,
+        None => dflt,
+    }
+}
+
+/// C `getdoubles2ptf` (input.c:476-502): a graph attribute in inches → a
+/// pointf in points (`POINTS(x) = ROUND(x * POINTS_PER_INCH)`, geom.h:62 —
+/// the rounded int lands in the double fields); one number fills both axes;
+/// a trailing `!` returns `filled`.  `sscanf("%lf,%lf%c")` first, then —
+/// whenever the first form did not produce two positive values —
+/// `sscanf("%lf%c")` from the start.
+fn getdoubles2ptf(g: &Graph, name: &str) -> (Pt, bool) {
+    let Some(p) = g.attr(&[], AttrCat::Graph, name) else {
+        return ((0.0, 0.0), false);
+    };
+    let points = |x: f64| c_round(x * crate::common::shape::POINTS_PER_INCH) as f64;
+    // first form: "%lf,%lf%c"
+    if let Some((x, n1)) = crate::common::strconv::c_strtod(p)
+        && let Some(rest) = p[n1..].strip_prefix(',')
+        && let Some((y, n2)) = crate::common::strconv::c_strtod(rest)
+    {
+        // the format's trailing %c matched iff a byte follows the number;
+        // C initializes `c = '\0'`, so an unmatched %c is not `!`
+        let c = rest[n2..].bytes().next();
+        if x > 0.0 && y > 0.0 {
+            return ((points(x), points(y)), c == Some(b'!'));
+        }
+        // i > 1 with a non-positive value: C falls through to the retry
+    }
+    // retry: "%lf%c" from the start (a non-`,` byte becomes c)
+    if let Some((x, n1)) = crate::common::strconv::c_strtod(p)
+        && x > 0.0
+    {
+        let c = p[n1..].bytes().next();
+        return ((points(x), points(x)), c == Some(b'!'));
+    }
+    ((0.0, 0.0), false)
+}
+
+/// `setRatio` (input.c:584-608): the `ratio` attribute's kind.
+fn set_ratio(g: &Graph, drawing: &mut Drawing) {
+    let Some(p) = g.attr(&[], AttrCat::Graph, "ratio") else {
+        return;
+    };
+    match p {
+        "auto" => drawing.ratio_kind = Ratio::Auto,
+        "compress" => drawing.ratio_kind = Ratio::Compress,
+        "expand" => drawing.ratio_kind = Ratio::Expand,
+        "fill" => drawing.ratio_kind = Ratio::Fill,
+        _ => {
+            if let Some((ratio, _)) = crate::common::strconv::c_strtod(p)
+                && ratio > 0.0
+            {
+                // C: `atof(p) > 0.0`
+                drawing.ratio_kind = Ratio::Value;
+                drawing.ratio = ratio;
+            }
+        }
+    }
+}
+
+/// `graph_init`'s `GD_drawing`/`GD_` slice (input.c:600-711) — the facts the
+/// dot phases read off the root graph record.  C runs this inside
+/// `gvLayoutJobs` before the engine plugin call; the port folds it into
+/// `dot_init_subg`'s record allocation.  The `charset`/`fontpath`/imagepath
+/// halves and the per-attribute sym caches (`N_*`/`E_*`) are the Job's/model's
+/// already; `CL_type`/`Concentrate` ride ctx/state where consumed (T3).
+///
+/// Deferred: `do_graph_label` (input.c:711) — the graph label that sets
+/// `GD_has_labels = GRAPH_LABEL`, `GD_label` and `GD_label_pos`
+/// (input.c:840/:843/:866-880) — is T7a's (labels).
+pub fn graph_init(g: &Graph, st: &mut DotState) {
+    let points = |x: f64| c_round(x * crate::common::shape::POINTS_PER_INCH);
+    // -- pure reads first (the model borrows end before the writes) --------
+    let quantum = late_double_graph(g, "quantum", 0.0, 0.0);
+    let dpi = {
+        let resolution = late_double_graph(g, "resolution", 0.0, 0.0);
+        late_double_graph(g, "dpi", resolution, 0.0)
+    };
+    // rankdir (input.c:635-651): LR/BT/RL, else TB.  use_rankdir's doubled
+    // encoding (`(rankdir << 2) | rankdir`) matters only to the neato family;
+    // dot's effective rankdir is the low bits.
+    let rankdir = match g.attr(&[], AttrCat::Graph, "rankdir") {
+        Some("LR") => 1u8,
+        Some("BT") => 2,
+        Some("RL") => 3,
+        _ => 0,
+    };
+    let nodesep = points(late_double_graph(g, "nodesep", 0.25, 0.02));
+    // ranksep (input.c:657-668): `sscanf(p, "%lf", &xf) == 0` → default;
+    // a *declared but empty* value makes sscanf return EOF (≠ 0), which in C
+    // leaves `xf` indeterminate (uninitialized stack read — outside the ε=0
+    // domain, like the Verbose traces); the port uses the default there too.
+    let ranksep_xf = match g.attr(&[], AttrCat::Graph, "ranksep") {
+        Some(p) if !p.is_empty() => {
+            let mut xf = match crate::common::strconv::c_strtod(p) {
+                Some((v, _)) => v,
+                None => 0.5,
+            };
+            if xf < 0.02 {
+                xf = 0.02;
+            }
+            xf
+        }
+        _ => 0.5,
+    };
+    let exact_ranksep = g
+        .attr(&[], AttrCat::Graph, "ranksep")
+        .is_some_and(|p| p.contains("equally"));
+    let showboxes = late_int_graph(g, "showboxes", 0, 0).clamp(0, u8::MAX as i64) as u8;
+    let mut drawing = Drawing {
+        quantum,
+        dpi,
+        ..Drawing::default()
+    };
+    set_ratio(g, &mut drawing);
+    let (size, filled) = getdoubles2ptf(g, "size");
+    drawing.size = size;
+    drawing.filled = filled;
+    let (page, _) = getdoubles2ptf(g, "page");
+    drawing.page = page;
+    // C's `center`/`landscape` reads go through mapbool (utils.c:341-344,
+    // `mapBool(p, false)`); the exact transcription lives in
+    // [`crate::layout::dot::dotinit::mapbool`] — NOT
+    // [`crate::common::shape::mapbool`], whose unknown-value fallthrough is
+    // `true` (a T5-flag for that transcription's own M0 callers; the two
+    // transcriptions differ deliberately).
+    drawing.centered = super::dotinit::mapbool(g.attr(&[], AttrCat::Graph, "center").unwrap_or(""));
+    // rotate/orientation/landscape (input.c:690-696)
+    drawing.landscape = match g.attr(&[], AttrCat::Graph, "rotate") {
+        Some(p) => crate::common::shape::text::c_atoi(p) == 90,
+        None => match g.attr(&[], AttrCat::Graph, "orientation") {
+            Some(p) => matches!(p.as_bytes().first(), Some(b'l') | Some(b'L')),
+            None => super::dotinit::mapbool(
+                g.attr(&[], AttrCat::Graph, "landscape").unwrap_or(""),
+            ),
+        },
+    };
+
+    // -- writes -------------------------------------------------------------
+    let root = st.graph_mut(DOT_ROOT);
+    root.rankdir = rankdir;
+    root.nodesep = nodesep;
+    root.ranksep = points(ranksep_xf);
+    root.exact_ranksep = exact_ranksep;
+    root.showboxes = showboxes;
+    root.drawing = drawing;
+}
+
+// ---------------------------------------------------------------------------
+// the fast-graph primitives (fastgr.c + utils.c + rank.c callers' needs)
+// ---------------------------------------------------------------------------
+
+/// `UF_find` (utils.c:105-114): union-find root with C's path halving.
+pub fn uf_find(st: &mut DotState, n: VNodeId) -> VNodeId {
+    let mut n = n;
+    loop {
+        match st.node[n].uf_parent {
+            Some(p) if p != n => {
+                // ND_UF_parent(n) = ND_UF_parent(ND_UF_parent(n))
+                if let Some(gp) = st.node[p].uf_parent {
+                    st.node[n].uf_parent = Some(gp);
+                }
+                n = st.node[n].uf_parent.unwrap_or(n);
+            }
+            _ => return n,
+        }
+    }
+}
+
+/// `UF_union` (utils.c:116-141) — unused at T2 (its callers are
+/// `expand_ranksets`/`cluster_leader`, rank.c, T3); carried for the T3
+/// scaffolding signatures.  Returns the new root.
+#[allow(dead_code)]
+pub fn uf_union(st: &mut DotState, u: VNodeId, v: VNodeId) -> VNodeId {
+    if u == v {
+        return u;
+    }
+    let mut u = u;
+    let mut v = v;
+    if st.node[u].uf_parent.is_none() {
+        st.node[u].uf_parent = Some(u);
+        st.node[u].uf_size = 1;
+    } else {
+        u = uf_find(st, u);
+    }
+    if st.node[v].uf_parent.is_none() {
+        st.node[v].uf_parent = Some(v);
+        st.node[v].uf_size = 1;
+    } else {
+        v = uf_find(st, v);
+    }
+    if u == v {
+        return u;
+    }
+    // C's tie-break reads ND_id (utils.c:132) — but the dot engine NEVER
+    // assigns ND_id: its only writers live in the other engines' files
+    // (fdpgen/fdpinit.c:101, neatogen/stuff.c:243/253/260, adjust.c:551,
+    // sgd.c:42), and agbindrec zero-fills the record.  `ND_id(u) > ND_id(v)`
+    // is therefore `0 > 0` — false — so C always takes the else branch and
+    // the FIRST argument `u` becomes the root.
+    st.node[v].uf_parent = Some(u);
+    st.node[u].uf_size += st.node[v].uf_size;
+    u
+}
+
+/// `UF_singleton` (utils.c:143-148).
+pub fn uf_singleton(st: &mut DotState, u: VNodeId) {
+    st.node[u].uf_size = 1;
+    st.node[u].uf_parent = None;
+    st.node[u].ranktype = NORMAL;
+}
+
+/// `UF_setname` (utils.c:150-155): `u` joins `v`'s set.  C asserts
+/// `u == UF_find(u)`.
+pub fn uf_setname(st: &mut DotState, u: VNodeId, v: VNodeId) {
+    debug_assert_eq!(uf_find(st, u), u, "UF_setname: u must be its own root");
+    st.node[u].uf_parent = Some(v);
+    st.node[v].uf_size += st.node[u].uf_size;
+}
+
+/// `fast_edge` (fastgr.c:79-99): append `e` to `ND_out(tail)`/`ND_in(head)`.
+fn fast_edge(st: &mut DotState, e: EdgeIx) {
+    let (tail, head) = (st.edge[e].tail, st.edge[e].head);
+    st.node[tail].out.push(e);
+    st.node[head].inn.push(e);
+}
+
+/// `zapinlist` (fastgr.c:103-114): remove `e`, filling the hole with the
+/// last member (order after removal matches C's swap).
+fn zapinlist(list: &mut Vec<EdgeIx>, e: EdgeIx) {
+    if let Some(i) = list.iter().position(|&x| x == e) {
+        let last = list.len() - 1;
+        list[i] = list[last];
+        list.pop();
+    }
+}
+
+/// `delete_fast_edge` (fastgr.c:117-121).
+pub fn delete_fast_edge(st: &mut DotState, e: EdgeIx) {
+    let (tail, head) = (st.edge[e].tail, st.edge[e].head);
+    zapinlist(&mut st.node[tail].out, e);
+    zapinlist(&mut st.node[head].inn, e);
+}
+
+/// `find_fast_edge` (fastgr.c:56-59 via `ffe` :32-54): scan the shorter
+/// list first, exactly like C.
+pub fn find_fast_edge(st: &DotState, u: VNodeId, v: VNodeId) -> Option<EdgeIx> {
+    ffe(st, &st.node[u].out, &st.node[v].inn, u, v)
+}
+
+/// `find_flat_edge` (fastgr.c:66-68).
+pub fn find_flat_edge(st: &DotState, u: VNodeId, v: VNodeId) -> Option<EdgeIx> {
+    ffe(st, &st.node[u].flat_out, &st.node[v].flat_in, u, v)
+}
+
+/// `ffe` (fastgr.c:32-54).
+fn ffe(
+    st: &DotState,
+    u_list: &[EdgeIx],
+    v_list: &[EdgeIx],
+    u: VNodeId,
+    v: VNodeId,
+) -> Option<EdgeIx> {
+    if u_list.is_empty() || v_list.is_empty() {
+        return None;
+    }
+    if u_list.len() < v_list.len() {
+        for &e in u_list {
+            if st.edge[e].head == v {
+                return Some(e);
+            }
+        }
+    } else {
+        for &e in v_list {
+            if st.edge[e].tail == u {
+                return Some(e);
+            }
+        }
+    }
+    None
+}
+
+/// `safe_list_append` (fastgr.c:71-77).
+fn safe_list_append(list: &mut Vec<EdgeIx>, e: EdgeIx) {
+    if !list.contains(&e) {
+        list.push(e);
+    }
+}
+
+/// `other_edge` (fastgr.c:124-127).
+pub fn other_edge(st: &mut DotState, e: EdgeIx) {
+    let tail = st.edge[e].tail;
+    st.node[tail].other.push(e);
+}
+
+/// `safe_other_edge` (fastgr.c:130-133).
+pub fn safe_other_edge(st: &mut DotState, e: EdgeIx) {
+    let tail = st.edge[e].tail;
+    safe_list_append(&mut st.node[tail].other, e);
+}
+
+/// `virtual_node` (fastgr.c:251-267): a new arena node, `ND_node_type =
+/// VIRTUAL`, `lw = rw = ht = 1`, `UF_size = 1`, prepended to `GD_nlist(g)`.
+pub fn virtual_node(st: &mut DotState, g: GraphIx) -> VNodeId {
+    let v = st.node.len();
+    st.node.push(NodeInfo {
+        node_type: VIRTUAL,
+        lw: 1.0,
+        rw: 1.0,
+        ht: 1.0,
+        uf_size: 1,
+        ..NodeInfo::default()
+    });
+    fast_node(st, g, v);
+    v
+}
+
+/// `fast_node` (fastgr.c:202-216): prepend to `GD_nlist(g)`.
+pub fn fast_node(st: &mut DotState, g: GraphIx, n: VNodeId) {
+    let old = st.graph(g).nlist;
+    st.node[n].next = old;
+    if let Some(old) = old {
+        st.node[old].prev = Some(n);
+    }
+    let gi = st.graph_mut(g);
+    gi.nlist = Some(n);
+    st.node[n].prev = None;
+}
+
+/// `delete_fast_node` (fastgr.c:219-228): unlink from `GD_nlist(g)`.
+pub fn delete_fast_node(st: &mut DotState, g: GraphIx, n: VNodeId) {
+    if let Some(next) = st.node[n].next {
+        st.node[next].prev = st.node[n].prev;
+    }
+    match st.node[n].prev {
+        Some(prev) => st.node[prev].next = st.node[n].next,
+        None => st.graph_mut(g).nlist = st.node[n].next,
+    }
+}
+
+/// `flat_edge` (fastgr.c:270-275).
+pub fn flat_edge(st: &mut DotState, g: GraphIx, e: EdgeIx) {
+    let (tail, head) = (st.edge[e].tail, st.edge[e].head);
+    st.node[tail].flat_out.push(e);
+    st.node[head].flat_in.push(e);
+    let root = st.dot_root();
+    st.graph_mut(root).has_flat_edges = true;
+    st.graph_mut(g).has_flat_edges = true;
+}
+
+/// `new_virtual_edge` (fastgr.c:155-200): a fresh arena edge `u → v`, copying
+/// `orig`'s counts/penalties/weight/minlen and the matching endpoint ports,
+/// and wiring `ED_to_virt(orig)`/`ED_to_orig(e)` when `orig` is given.
+fn new_virtual_edge(st: &mut DotState, u: VNodeId, v: VNodeId, orig: Option<EdgeIx>) -> EdgeIx {
+    let e = st.edge.len();
+    let (count, xpenalty, weight, minlen, tail_port, head_port, to_orig, set_to_virt) =
+        match orig {
+            Some(o) => {
+                let (otail, ohead) = (st.edge[o].tail, st.edge[o].head);
+                let tail_port = if u == otail {
+                    st.edge[o].tail_port.clone()
+                } else if u == ohead {
+                    st.edge[o].head_port.clone()
+                } else {
+                    Port::center()
+                };
+                let head_port = if v == ohead {
+                    st.edge[o].head_port.clone()
+                } else if v == otail {
+                    st.edge[o].tail_port.clone()
+                } else {
+                    Port::center()
+                };
+                (
+                    st.edge[o].count,
+                    st.edge[o].xpenalty,
+                    st.edge[o].weight,
+                    st.edge[o].minlen,
+                    tail_port,
+                    head_port,
+                    Some(o),
+                    st.edge[o].to_virt.is_none(),
+                )
+            }
+            None => (1, 1, 1, 1, Port::center(), Port::center(), None, false),
+        };
+    st.edge.push(EdgeInfo {
+        tail: u,
+        head: v,
+        edge_type: VIRTUAL,
+        count,
+        xpenalty,
+        weight,
+        minlen,
+        tail_port,
+        head_port,
+        to_orig,
+        ..EdgeInfo::default()
+    });
+    if let Some(o) = orig {
+        if set_to_virt {
+            st.edge[o].to_virt = Some(e);
+        }
+    }
+    e
+}
+
+/// `virtual_edge` (fastgr.c:203-205).
+pub fn virtual_edge(st: &mut DotState, u: VNodeId, v: VNodeId, orig: Option<EdgeIx>) -> EdgeIx {
+    let e = new_virtual_edge(st, u, v, orig);
+    fast_edge(st, e);
+    e
+}
+
+/// `basic_merge` (fastgr.c:236-249): fold `e`'s numbers into `rep` and its
+/// `ED_to_virt` chain.
+fn basic_merge(st: &mut DotState, e: EdgeIx, rep: EdgeIx) {
+    if st.edge[rep].minlen < st.edge[e].minlen {
+        st.edge[rep].minlen = st.edge[e].minlen;
+    }
+    let mut rep = Some(rep);
+    while let Some(r) = rep {
+        st.edge[r].count += st.edge[e].count;
+        st.edge[r].xpenalty += st.edge[e].xpenalty;
+        st.edge[r].weight += st.edge[e].weight;
+        rep = st.edge[r].to_virt;
+    }
+}
+
+/// `merge_oneway` (fastgr.c:252-267).  C's glitch branch
+/// (`rep == ED_to_virt(e) || e == ED_to_virt(rep)`) prints
+/// `merge_oneway glitch` through `agwarningf` and returns without merging —
+/// a corrupted-state diagnostic the callers' asserts preclude (DEV-009 class
+/// 1 on an unreachable path); the port records it and returns, keeping the
+/// same skip.
+pub fn merge_oneway(ctx: &mut LayoutCtx, st: &mut DotState, e: EdgeIx, rep: EdgeIx) {
+    let e_to_virt = st.edge[e].to_virt;
+    let rep_to_virt = st.edge[rep].to_virt;
+    if rep_to_virt == Some(e) || e_to_virt == Some(rep) {
+        ctx.diagnostics
+            .record(DiagLevel::Warn, "merge_oneway glitch\n");
+        return;
+    }
+    debug_assert!(st.edge[e].to_virt.is_none(), "ED_to_virt(e) == NULL");
+    st.edge[e].to_virt = Some(rep);
+    basic_merge(st, e, rep);
+}
+
+/// C `ROUND(f)` (arith.h:48).
+fn c_round(f: f64) -> i32 {
+    if f >= 0.0 {
+        (f + 0.5) as i32
+    } else {
+        (f - 0.5) as i32
+    }
+}
+
+/// `largeMinlen` (position.c:63-72) — the position phase's CONTINUE-class
+/// diagnostic (design §6.4: `Edge length %f larger than maximum %d allowed.`
+/// + `Check for overwide node(s).`), recorded here so the layout continues
+/// with the clamped length.  T5 owns the wired caller.
+fn large_minlen(ctx: &mut LayoutCtx, l: f64) -> f64 {
+    ctx.diagnostics.record(
+        DiagLevel::Err,
+        format!(
+            "Edge length {:.6} larger than maximum {} allowed.\nCheck for overwide node(s).\n",
+            l,
+            i32::MAX
+        ),
+    );
+    i32::MAX as f64
+}
+
+/// `make_aux_edge` (position.c:183-199) — home module position.rs at T5;
+/// hosted here because `interclust1` (class1.c:55-61) creates auxiliary
+/// edges in the rank phase.  `ED_minlen(e) = ROUND(len)` after the
+/// `largeMinlen` clamp.
+pub fn make_aux_edge(
+    ctx: &mut LayoutCtx,
+    st: &mut DotState,
+    u: VNodeId,
+    v: VNodeId,
+    len: f64,
+    wt: i32,
+) -> EdgeIx {
+    let e = st.edge.len();
+    let len = if len > i32::MAX as f64 {
+        large_minlen(ctx, len)
+    } else {
+        len
+    };
+    st.edge.push(EdgeInfo {
+        tail: u,
+        head: v,
+        minlen: c_round(len),
+        weight: wt,
+        ..EdgeInfo::default()
+    });
+    fast_edge(st, e);
+    e
+}
+
+/// `ports_eq` (position.c:1004-1013).
+pub fn ports_eq(st: &DotState, e: EdgeIx, f: EdgeIx) -> bool {
+    let (e_head, f_head) = (&st.edge[e].head_port, &st.edge[f].head_port);
+    let (e_tail, f_tail) = (&st.edge[e].tail_port, &st.edge[f].tail_port);
+    e_head.defined == f_head.defined
+        && ((e_head.p == f_head.p) || !e_head.defined)
+        && ((e_tail.p == f_tail.p) || !e_tail.defined)
+}
+
+/// `agnnodes` (utils.c): the model node count.
+pub fn agnnodes(g: &Graph) -> usize {
+    g.iter_nodes().count()
+}

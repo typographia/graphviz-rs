@@ -239,7 +239,13 @@ graphviz/src/layout/mod.rs        trait LayoutEngine, LayoutCtx
                                   (dispatch table ruled to gvc.rs at T1 —
                                   the §5 DAG governs over this sketch)
 graphviz/src/layout/nop.rs        the M0 nop logic, relocated behind the trait
-graphviz/src/layout/dot/mod.rs    dot.h/dotprocs.h: DotState, entry fn
+graphviz/src/common/spline.rs     T2: arrow_flags grammar + user_spline parse
+                                  (moved from rich so engines build splines
+                                  without an upward edge — T2 ledger item 9)
+graphviz/src/layout/dot/mod.rs    dot.h/dotprocs.h: entry fn; state.rs holds
+                                  DotState (graphs = flat preorder arena,
+                                  T2 ledger item 10); collapse.rs hosts the
+                                  §3.3 mutation until T3's rank.rs supersedes
 graphviz/src/layout/dot/{acyclic,aspect,class1,class2,cluster,compound,conc,
                          decomp,dotinit,dotsplines,fastgr,flat,mincross,
                          position,rank,sameport}.rs   # 1:1 with lib/dotgen/*.c
@@ -358,7 +364,9 @@ the same multiple-cut-points rule applies there.
 - **T2** DotState tables + dotinit/class1/class2/acyclic/decomp/cluster +
   the §3.3 mutation as its own module + `Prefix::DotRank` deletion +
   `phase` attach (dotinit.c:297) + aspect stub (aspect.c:14-24) + nop2
-  through the Layout splines field.
+  through the Layout splines field. *(LANDED 2026-09-29: + NodeGeom
+  projection wiring, ruled to T2 at the T1.5 review; ledger items 9-14;
+  the §6.6 phase oracle-pin moves to T3 with ND_rank — T2-R4.)*
 - **T3** rank.c **wholly** (network simplex + Tight tree + cut values +
   collapse_sets/CL_type + node_induce; rank.c:252,353,514,528-562) — the
   numeric core; T2 and T3 do not share file ownership.

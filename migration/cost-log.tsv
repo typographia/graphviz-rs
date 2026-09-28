@@ -25,3 +25,6 @@ step4-t15-impl-attempt1	2026-09-28	204.0 (incl. retries; died SSL)	0 (died befor
 step4-t15-recovery	2026-09-28	-	-	2	opus reviewers self-derive the lost report
 step4-t15-reviews	2026-09-28	-	686 (harness units)	2	opus x2 (270 + 416)
 step4-t15-gate	2026-09-28	-	-	0	controller (toggle per DEV-011; debug+release+cvs CI all green)
+step4-t2-wave	2026-09-29	536	858139	3	sonnet impl + opus x2 (aggregate; per-agent split unavailable in journal; 443 tool uses; fixer row follows)
+step4-t2-fix	2026-09-29	23.3	116259	1	sonnet fixer, 14/14 applied + 3 anchor corrections on findings
+step4-t2-gate	2026-09-29	-	-	0	controller (DEV-011 toggle; build+355 tests+canon 87/87+full CI green; 6 compile fixes + dead-field removal at gate, ledger item 14)

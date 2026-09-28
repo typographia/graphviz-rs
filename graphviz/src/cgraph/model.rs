@@ -365,9 +365,10 @@ pub struct Layout {
     /// routed spline per edge, `None` while `ED_spl(e) == NULL` (output.c:352
     /// skips such edges). Indexed by the edge's position in the root
     /// [`Graph::edges`] (creation order — P16). Producer: engines — dot's
-    /// spline routing (T6) and nop2's user-spline reuse (T2). T1 creates the
-    /// field only: the renderers still read `rich`'s `EdgeRt` until T2/T6
-    /// flip them, so nothing reads or writes it yet.
+    /// spline routing (T6) and nop2's user-spline reuse, landed at T2
+    /// (`layout::nop`'s `nop_init_edges`; the attribute's own numbers, the
+    /// `pos_attr` precedent — the render pass translates its copies). T6
+    /// adds the routed-spline producer.
     pub splines: Vec<Option<Spline>>,
     /// `ED_label(e)->pos` (types.h:548) — the edge label's placed center,
     /// printed as the edge `lp` attribute whenever the label exists
@@ -417,9 +418,11 @@ pub struct Layout {
     /// `i` is cluster `i+1`). Each entry carries `GD_bb(clust)` plus
     /// `GD_label(clust)`'s pos/dimen, which `rec_attach_bb` prints as the
     /// cluster's `bb`/`lp`/`lwidth`/`lheight` (output.c:229-252, recursion
-    /// at 249-250). Producer: dot's cluster code. TODO(port): the model
-    /// subgraph → cluster-index mapping is established by T2's cluster
-    /// registration (`GD_n_cluster` order — P16 creation sequence).
+    /// at 249-250). Producer: dot's cluster code. TODO(port): the geometry
+    /// fill is T7a's; since T2 the cluster *registration* lives engine-side
+    /// (`layout::dot::state::GraphInfo::clusters`, `GD_n_cluster` order —
+    /// P16 creation sequence), which fixes the index mapping this table
+    /// needs.
     pub clusters: Vec<ClusterGeom>,
     /// `GD_label(root)->pos` (types.h:282, accessor types.h:374) — the root
     /// graph label's placed center, the root's `lp` attribute
@@ -475,9 +478,10 @@ pub struct Spline {
 }
 
 /// C `bezier` (types.h:89-95): the control points plus the arrow ends.
-/// TODO(port): `rich::spline::Bezier` is this same record today; when T2/T6
-/// flip the renderers to read [`Layout::splines`], the two collapse into one
-/// (the once-rule, RULEBOOK §4).
+/// TODO(port): `rich::spline::Bezier` is this same record today (T2's nop2
+/// consumption converts field-for-field); when T6 flips the remaining
+/// renderer plumbing the two collapse into one (the once-rule, RULEBOOK
+/// §4).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bezier {
     /// `bezier.list` — the control points (4 per curve chunk).
@@ -510,12 +514,13 @@ pub struct ClusterGeom {
 /// One node's shape geometry — the emit-readable projection of the
 /// `Agnodeinfo_t` shape fields (types.h:417-420) that emit reuses
 /// ([`Layout::node_geom`] holds the table).
-// TODO(port): RULED at the T1.5 review — T2 owns the wiring: dot's shape
-// init (class2 → `bind_shape`/`poly_init`, now in `common::shape`) writes
-// this projection, and `rich`'s `NodeDims` (rich/mod.rs:1002) collapses
-// into it then (dedup, don't duplicate — design §3.2). The stack landed in
-// `common` at T1.5; the projection wiring is new plumbing, not a move, so
-// it rides T2, the first engine producer.
+// LANDED at T2 (the T1.5-review ruling): dot's shape init
+// (`dot_init_node` → `common::shape`'s `bind_shape`/`poly_init`) writes
+// this projection as the first engine producer — see
+// `layout::dot::dotinit::dot_init_node` for the producer anchor and the
+// emit-time `ND_bb` formula. `rich`'s `NodeDims` (rich/mod.rs:1002) still
+// carries its own copy of the same numbers until the renderers consume
+// this table (T7a/T6; dedup, don't duplicate — design §3.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NodeGeom {
     /// `ND_bb(n)` (types.h:417) — the node's box (including the shape's

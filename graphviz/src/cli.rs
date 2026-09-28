@@ -738,12 +738,12 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
         None => Engine::parse(opts.engine.as_deref().unwrap_or("dot")).expect("validated -K"),
     };
 
-    // The dot engine is the one engine M0 already ships a canon pipeline for:
-    // its ranking phase's structural mutations are the writer's
-    // `Prefix::DotRank` (see `cgraph::write`), and its geometry lands with the
-    // real layout work in M1's T2 — until then the `DotEngine` plugin runs
-    // only the canon seam (port warnings + Ok). Every engine now dispatches
-    // through `Engine::plugin()`; the unported seven Err from their plugins.
+    // The dot engine's ranking-phase structure mutation is engine-side since
+    // M1's T2 (`layout::dot::collapse`, run by the `DotEngine` plugin's real
+    // phase-1 sequencer), so the model `layout` mutates is the model the
+    // writer reads — there is no writer-side prefix anymore.  Every engine
+    // dispatches through `Engine::plugin()`; the unported seven Err from
+    // their plugins.
     let job = gvc::Job {
         engine,
         format: gvc::Format::parse(&opts.format).expect("validated -T"),

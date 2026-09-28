@@ -1228,25 +1228,37 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // (neatoinit.c:263-347) — with `Nop >= 2` and a declared edge `pos`
     // attribute, an edge whose `pos` parses carries that spline verbatim and
     // `spline_edges_` skips re-routing it (`useEdges = Nop > 1`).
-    let user_spl: Vec<Option<Vec<spline::Bezier>>> = if layout_ok
-        && graph.layout.nop_level >= 2
-        && graph.attr_def(&[], AttrCat::Edge, "pos").is_some()
-    {
-        graph
-            .edges
-            .iter()
-            .enumerate()
-            .map(|(idx, e)| {
-                spline::parse_user_spline(
-                    e.attrs.get("pos").unwrap_or_default(),
-                    edges[idx].sflag,
-                    edges[idx].eflag,
-                )
+    //
+    // M1 T2 (design §3.2's `splines` row): the capture itself moved
+    // engine-side — `layout::nop` parsed the edge `pos` values into
+    // `Layout::splines` right after `init_nop`'s position check (C's
+    // `nop_init_edges` order: before `compute_bb`), so the engine owns the
+    // parse and this render pass only consumes it, edge for edge.  The
+    // old-side gate (`layout_ok && nop_level >= 2 && E_pos declared`) ran
+    // there; an edge with no captured spline reads `None` and is routed as
+    // before, which is exactly the previous `else` branch.  The
+    // `user_spline` tail below (the `lp`-driven label reposition) and the
+    // translate still mutate the render-side copies, so both see the same
+    // data as when this module owned the capture.
+    let user_spl: Vec<Option<Vec<spline::Bezier>>> = graph
+        .layout
+        .splines
+        .iter()
+        .map(|s| {
+            s.as_ref().map(|spl| {
+                spl.list
+                    .iter()
+                    .map(|b| spline::Bezier {
+                        list: b.list.clone(),
+                        sflag: b.sflag,
+                        eflag: b.eflag,
+                        sp: b.sp,
+                        ep: b.ep,
+                    })
+                    .collect()
             })
-            .collect()
-    } else {
-        Vec::new()
-    };
+        })
+        .collect();
     // `user_spline`'s tail (neatoinit.c:334-341): a parsed edge repositions
     // its own label from the `lp` attribute (`set_label`); the head/tail/xlabel
     // anchors are refused above, so only the plain label can exist here
