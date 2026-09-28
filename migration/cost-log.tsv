@@ -17,3 +17,4 @@ step1-shard-macros	2026-09-27	17.5	134 (harness units)	1	sonnet
 step1-audit-B	2026-09-28	1444.6 (incl. queue)	231 (harness units)	1	opus
 step1-blindsides-rows	2026-09-28	-	-	0	controller (session)
 step1-audit-A	2026-09-28	1442.1 (incl. queue)	393 (harness units)	1	opus
+step1-settings-gate	2026-09-28	-	-	0	controller (session, user-delegated install)
