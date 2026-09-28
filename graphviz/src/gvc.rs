@@ -4,13 +4,13 @@
 //! Sources and what they pin:
 //!
 //! * **Engine selection** — `lib/common/input.c` validates `-K` at its own
-//!   argument position (`gvlayout_select`, `lib/gvc/gvlayout.c:35-48`), with
+//!   argument position (`gvlayout_select`, `lib/gvc/gvlayout.c:31-46`), with
 //!   `There is no layout engine support for "…"` and the installed plugin
 //!   list (probed verbatim: `circo dot fdp neato nop nop1 nop2 osage
 //!   patchwork sfdp twopi`). Without `-K` the engine is the command name, so
 //!   the `dot` binary defaults to `dot`. At layout time the **`layout` graph
 //!   attribute** overrides the selection (`gvLayoutJobs`,
-//!   `lib/gvc/gvlayout.c:76-85`, `agget(g, "layout")`), and an unknown value
+//!   `lib/gvc/gvlayout.c:66-74`, `agget(g, "layout")`), and an unknown value
 //!   there fails with `Layout type: "…" not recognized. Use one of: …` plus
 //!   emit.c:4211's `Layout was not done.  Missing layout plugins? ` — the
 //!   NO_SUPPORT path returns before `graph_init`, so nothing renders at all.
@@ -19,7 +19,7 @@
 //!   functions read; the dot engine ignores it. Probed: `dot -n -Tcanon` on a
 //!   pos-less graph exits 0 (the dot layout runs), `dot -Knop -Tcanon` on the
 //!   same graph exits 1. The `nop`/`nop1`/`nop2` *engines* set `Nop` for
-//!   their own run and restore it (`gvlayout_neato_layout.c:59-70`), which is
+//!   their own run and restore it (`gvlayout_neato_layout.c:48-58`), which is
 //!   why `-Knop1 -n2` still behaves as nop1.
 //! * **The nop layout** — `plugin/neato_layout/gvlayout_neato_layout.c`
 //!   maps `nop` and `nop1` to `Nop = 1` and `nop2` to `Nop = 2`, all three
@@ -45,12 +45,24 @@
 //! The same holds for `layout` on `Engine::Dot`: M0's dot-engine canon path
 //! never calls it, because the dot layout's only canon-visible effect is the
 //! ranking-phase structure the writer models in `cgraph::write`.
+//!
+//! Since M1's T1 the engines sit behind the [`LayoutEngine`] trait
+//! (`crate::layout`, RULEBOOK §6 / Ruling P25): `Engine::plugin` is the name
+//! → impl map, `Job::layout` dispatches through it, and the plugin objects
+//! (`DotEngine`, `NopEngine`, `UnportedEngine`) are this module's half of the
+//! table. The failure type moved to `crate::layout` with the contract and is
+//! re-exported here, so the historical `gvc::LayoutFailure` paths keep
+//! resolving.
 
+use std::cell::RefCell;
 use std::io;
 
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::cgraph::write::{self, Mode, Prefix};
+use crate::layout::{Diagnostics, LayoutCtx, LayoutEngine};
 use crate::render::fmt::fmt_f;
+
+pub use crate::layout::LayoutFailure;
 
 /// The layout engines `gvlayout_select` resolves. `nop` and `nop1` are the
 /// same engine (`gvlayout_neato_layout.c` installs `LAYOUT_NOP1` under both
@@ -100,6 +112,26 @@ impl Engine {
             Engine::Patchwork => "patchwork",
             Engine::Nop1 => "nop1",
             Engine::Nop2 => "nop2",
+        }
+    }
+
+    /// The layout plugin object this spelling resolves to — the P25 "name to
+    /// impl" map, the port's `gvlayout_select` table (gvlayout.c:31-46).
+    /// Selection only: the [`LayoutEngine`] trait never sees CLI names, and
+    /// the `layout=` attribute's re-selection (`gvLayoutJobs`'s
+    /// `agget(g, "layout")`, gvlayout.c:66-74) stays in cli, T12-frozen.
+    fn plugin(self) -> &'static dyn LayoutEngine {
+        match self {
+            Engine::Dot => &DOT_PLUGIN,
+            Engine::Nop1 => &NOP1_PLUGIN,
+            Engine::Nop2 => &NOP2_PLUGIN,
+            Engine::Neato => &NEATO_PLUGIN,
+            Engine::Fdp => &FDP_PLUGIN,
+            Engine::Sfdp => &SFDP_PLUGIN,
+            Engine::Twopi => &TWOPI_PLUGIN,
+            Engine::Circo => &CIRCO_PLUGIN,
+            Engine::Osage => &OSAGE_PLUGIN,
+            Engine::Patchwork => &PATCHWORK_PLUGIN,
         }
     }
 }
@@ -196,10 +228,18 @@ impl Format {
 /// One render job — the `-K`/`-T` pair as C's `GVJ_t` carries it (minus the
 /// device state M0 does not model): which engine lays out and which format
 /// renders.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Job {
     pub engine: Engine,
     pub format: Format,
+    /// The diagnostics sink a layout call fills — interface evolution
+    /// (RULEBOOK §6): the records an engine writes into the per-call
+    /// [`LayoutCtx`] survive the call here instead of dying with it; T8's
+    /// DEV-009 consumption reads them here. Empty until a layout runs.
+    /// Behind a [`RefCell`] because [`Job::layout`] takes `&self` — C's
+    /// two-method vtable shape (P25) freezes the signatures, so interior
+    /// mutability carries the data out. (`Copy` went with it.)
+    pub diagnostics: RefCell<Diagnostics>,
 }
 
 impl Job {
@@ -214,21 +254,40 @@ impl Job {
         }
     }
 
-    /// `gvLayoutJobs`: lays out the graph with this job's engine. The dot
-    /// engine skips the layout step — M0 ships no dot layout, and its
-    /// canon-visible effect is this job's [`Prefix::DotRank`] (see the module
-    /// docs) — every other engine runs (or, unported, reports
-    /// [`LayoutFailure::Unimplemented`]).
+    /// `gvLayoutJobs` (gvlayout.c:53-92), reduced to the port's shape:
+    /// resolve this job's engine to its plugin object (the `layout=`
+    /// attribute's re-selection at gvlayout.c:66-74 is cli's, T12-frozen)
+    /// and call its `layout` through the [`LayoutEngine`] trait — the single
+    /// pluggable seam (P25). C then stores `gvle->cleanup` for
+    /// `gvFreeLayout`/gvevent (gvlayout.c:88, 113-115, gvevent.c:470); Rust
+    /// ownership makes that cleanup a no-op, so the dispatch does not call
+    /// it. The [`LayoutCtx`] is per call, like C's per-graph `graph_init`
+    /// globals; its diagnostics sink survives the call on
+    /// [`Job::diagnostics`] and gets its exit-code/stderr wiring with T8's
+    /// diagnostics completion. The dot engine runs its M0 canon seam
+    /// (`DotEngine` below); every other unported engine reports
+    /// [`LayoutFailure::Unimplemented`] through its plugin.
     pub fn layout(&self, g: &mut Graph) -> Result<(), LayoutFailure> {
-        if self.engine == Engine::Dot {
-            // `dot_init_node_edge` still runs C's per-edge port
-            // initialization (`common_init_edge` → `chkPort`), whose
-            // `unrecognized()` warnings reach stderr before anything this
-            // build writes (probed: `-Tcanon` under the dot engine).
-            crate::rich::shape::warn_unrecognized_ports(g);
-            return Ok(());
+        // M0-identity: the pre-trait `Job::layout` routed every non-dot
+        // engine through [`layout`], whose first statement pre-set
+        // `nop_level` (`Nop1` => 1, `Nop2` => 2, anything else => 0) before
+        // any dispatch — including before the unported engines' `Err`. The
+        // dot arm returned before that write, so dot stays write-free here;
+        // `NopEngine`'s own identical set below stays redundant-but-same.
+        if self.engine != Engine::Dot {
+            g.layout.nop_level = match self.engine {
+                Engine::Nop1 => 1,
+                Engine::Nop2 => 2,
+                _ => 0,
+            };
         }
-        layout(g, self.engine)
+        let mut ctx = LayoutCtx::default();
+        let result = self.engine.plugin().layout(g, &mut ctx);
+        // interface evolution (RULEBOOK section 6): the diagnostics sink
+        // survives the layout call on Job; T8's DEV-009 consumption reads it
+        // here.
+        *self.diagnostics.borrow_mut() = std::mem::take(&mut ctx.diagnostics);
+        result
     }
 
     /// `gvRenderJobs`: renders the (already laid-out) graph into `w`. The
@@ -257,48 +316,100 @@ impl Job {
     }
 }
 
-/// Why [`layout`] failed. Every variant carries the pieces of C's message so
-/// the CLI can reproduce the exact wording, order and exit codes.
-#[derive(Clone, Debug, PartialEq)]
-pub enum LayoutFailure {
-    /// The nop path's failure (`neato_layout` → `init_nop`). `bad_pos` holds
-    /// one `(node, pos)` pair per unparseable non-empty `pos` value, in node
-    /// creation order (`user_pos`, neatoinit.c:135-137) — these print even
-    /// when every node is otherwise exempt from the position check (probed: a
-    /// `cluster`-prefixed node with a malformed `pos` errors here, still
-    /// renders, and the run exits 1 through `agerrors`). At most one `no_pos`
-    /// follows: the first node without a position, with the graph name for
-    /// `node %s in graph %s has no position` + `as required by the -n flag`
-    /// (neatoinit.c:529, 1357). `port_warnings` holds the edge
-    /// initialization's `chkPort` diagnostics (neatoinit.c:142-145, texts
-    /// without the `Warning: ` prefix) — C prints them *between* the two:
-    /// `user_pos` runs first, the edge walk second, `init_nop`'s scan last.
-    Nop {
-        bad_pos: Vec<(String, String)>,
-        port_warnings: Vec<String>,
-        no_pos: Option<(String, String)>,
-    },
-    /// A real layout engine: unported in M0 (documented boundary; upstream
-    /// runs a real layout here — probed `-Kneato -Tcanon` succeeds).
-    Unimplemented(Engine),
+// ------------------------------------------------------------ engine plugins
+
+/// The dot plugin object. Until T2 ports dotgen, this plugin's `layout` is
+/// M0's canon seam: it runs only the canon-visible slice of
+/// `dot_init_node_edge` and leaves the emit surface (`cgraph::model::Layout`)
+/// to the writer's [`Prefix::DotRank`] structure mutation, exactly as in M0.
+/// A dot *failure* never comes back from here — C's dot accepts the whole
+/// corpus envelope — so the result is always `Ok`.
+struct DotEngine;
+
+/// The nop plugin. `.0` is the `Nop` level the plugin installs for its own
+/// run and restores afterwards (`gvlayout_neato_layout.c:48-58`:
+/// `nop`/`nop1` → 1, `nop2` → 2) — the renderers read it off
+/// `cgraph::model::Layout::nop_level`.
+struct NopEngine(u8);
+
+/// The M0/M1 boundary as a plugin: a real upstream layout this build has not
+/// ported. Its `layout` is the loud refusal — upstream *succeeds* here
+/// (probed `-Kneato -Tcanon` on a pos-less graph), so the port refuses to
+/// fake that output and reports [`LayoutFailure::Unimplemented`].
+struct UnportedEngine(Engine);
+
+static DOT_PLUGIN: DotEngine = DotEngine;
+static NOP1_PLUGIN: NopEngine = NopEngine(1);
+static NOP2_PLUGIN: NopEngine = NopEngine(2);
+static NEATO_PLUGIN: UnportedEngine = UnportedEngine(Engine::Neato);
+static FDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Fdp);
+static SFDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Sfdp);
+static TWOPI_PLUGIN: UnportedEngine = UnportedEngine(Engine::Twopi);
+static CIRCO_PLUGIN: UnportedEngine = UnportedEngine(Engine::Circo);
+static OSAGE_PLUGIN: UnportedEngine = UnportedEngine(Engine::Osage);
+static PATCHWORK_PLUGIN: UnportedEngine = UnportedEngine(Engine::Patchwork);
+
+impl LayoutEngine for DotEngine {
+    fn layout(&self, g: &mut Graph, _ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        // `dot_init_node_edge` still runs C's per-edge port initialization
+        // (`common_init_edge` → `chkPort`), whose `unrecognized()` warnings
+        // reach stderr before anything this build writes (probed: `-Tcanon`
+        // under the dot engine). The real dotgen layout is T2; the neato
+        // family's `Nop` global (args.c:49-59) does not concern it, and
+        // `Layout::nop_level`'s default 0 already says so.
+        crate::rich::shape::warn_unrecognized_ports(g);
+        Ok(())
+    }
+
+    fn cleanup(&self, _g: &mut Graph) {}
 }
 
-/// Lays out `g` in place, engine by engine. The nop engines parse every
-/// node's `pos` into [`crate::cgraph::model::Layout::pos`] (the `ND_pos`
-/// equivalent the renderers read) and enforce `init_nop`'s position
-/// requirement; the remaining engines are the M0 boundary.
+impl LayoutEngine for NopEngine {
+    fn layout(&self, g: &mut Graph, _ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        // the nop level rides on the layout for the renderers that read it
+        // (gvlayout_neato_layout.c:48-58)
+        g.layout.nop_level = self.0;
+        nop(g)
+    }
+
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+
+impl LayoutEngine for UnportedEngine {
+    fn layout(&self, _g: &mut Graph, _ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        Err(LayoutFailure::Unimplemented(self.0.name()))
+    }
+
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+
+/// Lays out `g` in place, engine by engine — the pre-`Job` entry the nop and
+/// SVG tests use. The nop engines parse every node's `pos` into
+/// [`crate::cgraph::model::Layout::pos_attr`] (the raw `ND_pos` cache the
+/// renderers read) and enforce `init_nop`'s position requirement; the
+/// remaining engines are the M0 boundary — *including dot*, whose real
+/// layout is T2 (the canon seam that lets dot run today lives only in
+/// [`Job::layout`], which never reports the dot engine as unimplemented).
+///
+/// TODO(port): this entry has no `Job`, so the `LayoutCtx` diagnostics a
+/// plugin records here are dropped; T2 routes dot through [`Job::layout`],
+/// whose [`Job::diagnostics`] sink survives the call.
 pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
     // the nop level rides on the layout for the renderers that read it
-    // (`nop`/`nop1` → 1, `nop2` → 2; gvlayout_neato_layout.c:59-70)
+    // (`nop`/`nop1` → 1, `nop2` → 2; gvlayout_neato_layout.c:48-58) — set
+    // before the boundary report, exactly as before the trait existed
     g.layout.nop_level = match engine {
         Engine::Nop1 => 1,
         Engine::Nop2 => 2,
         _ => 0,
     };
-    match engine {
-        Engine::Nop1 | Engine::Nop2 => nop(g),
-        other => Err(LayoutFailure::Unimplemented(other)),
-    }
+    let mut ctx = LayoutCtx::default();
+    let plugin: &dyn LayoutEngine = match engine {
+        Engine::Nop1 => &NOP1_PLUGIN,
+        Engine::Nop2 => &NOP2_PLUGIN,
+        other => return Err(LayoutFailure::Unimplemented(other.name())),
+    };
+    plugin.layout(g, &mut ctx)
 }
 
 /// `neato_layout`'s `Nop` branch (neatoinit.c:1349-1361), reduced to its
@@ -365,7 +476,7 @@ fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
         }
         index += 1;
     }
-    g.layout.pos = pos.clone();
+    g.layout.pos_attr = pos.clone();
 
     add_z(g, ndim, &z_points);
 
@@ -395,7 +506,7 @@ fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
         // `ND_coord`, so every node renders at the origin — including the
         // ones whose `pos` parsed. The cache stands for `ND_coord` downstream
         // (rich + plain both read it), so drop the parsed values here.
-        g.layout.pos = vec![None; node_len];
+        g.layout.pos_attr = vec![None; node_len];
         return Err(LayoutFailure::Nop {
             bad_pos,
             port_warnings,

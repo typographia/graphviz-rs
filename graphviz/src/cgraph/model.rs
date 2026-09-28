@@ -307,29 +307,241 @@ pub struct Graph {
 /// `lib/neatogen`), so they live here as a side table instead of inside
 /// [`Node`].
 ///
-/// [`Layout::pos`] holds the `pos` attribute's **own numbers** (points, the
-/// values the attribute spells): C's `user_pos` divides them by
-/// `PSinputscale` (= 72 in the nop path, neatoinit.c:1354) before storing
+/// [`Layout::pos_attr`] holds the `pos` attribute's **own numbers** (points,
+/// the values the attribute spells): C's `user_pos` divides them by
+/// `PSinputscale` (= 72 in the nop path, neatoinit.c:1352) before storing
 /// `ND_pos` in inches, and `init_nop`/`spline_edges` multiply by
 /// `POINTS_PER_INCH` on the way to `ND_coord` — the raw attribute value is
 /// both engines' starting point and the M0 cache stores it verbatim.
+///
+/// [`Layout::pos`] is the placed `ND_coord` surface that raw read gives way
+/// to at T2/T6 (P15 split, see the field's docs).
+///
+/// Below `pos`, the rest of the struct is the **emit surface** (design §3.2,
+/// the P23 boundary): the documented fields the engine-blind renderers read.
+/// Every field names its C anchor and its producer engine; a field whose
+/// producer has not landed yet stays at its default until that task fills
+/// it, so nothing reads a half-written surface.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
-    /// `ND_pos(n)[0..2]` after `gvc::layout`, indexed by [`NodeId`] exactly
-    /// like [`Graph::node_table`]; `None` while the node has no position
-    /// (`hasPos(n)` is false: `ND_pinned(n) == 0`).
-    pub pos: Vec<Option<[f64; 2]>>,
+    /// The `pos` attribute's **own numbers** — the raw cache the nop path
+    /// fills, indexed by [`NodeId`] exactly like [`Graph::node_table`];
+    /// `None` while the node has no position (`hasPos(n)` is false:
+    /// `ND_pinned(n) == 0`).
+    ///
+    /// C's `user_pos` divides the attribute's numbers by `PSinputscale`
+    /// (= 72 in the nop path, neatoinit.c:1352) before storing `ND_pos` in
+    /// inches, and `init_nop`/`spline_edges` multiply by `POINTS_PER_INCH`
+    /// on the way to `ND_coord` — this cache stores the attribute verbatim;
+    /// see [`Layout::pos`] for the placed surface that replaces this read
+    /// at T2/T6.
+    pub pos_attr: Vec<Option<[f64; 2]>>,
+    /// `ND_coord(n)` — the *placed* coordinate in points, the emit-surface
+    /// row `pos | ND_coord | all engines` of design §3.2. Producer: all
+    /// placed engines; `None` until placed, and nop never writes it (a nop
+    /// run places nothing — its render geometry keeps flowing through
+    /// `rich` until T2). Consumers flip at T2/T6; until then the
+    /// engine-blind renderers still read [`Layout::pos_attr`]'s raw cache.
+    ///
+    /// P15 (ruled at T1): `pos_attr` = raw pos-attribute cache (nop path);
+    /// `pos` = placed `ND_coord` (points). Split per review M3 — renderers
+    /// are engine-blind (P23) and cannot branch on the writing engine; the
+    /// nop /72-*72 inches detour (rich/mod.rs:1208-1216, replicating C's
+    /// `user_pos` `PSinputscale` = 72, neatoinit.c:1352) must never touch
+    /// placed coordinates (1-ulp drift = byte-gate failure).
+    pub pos: Vec<Option<Pt>>,
     /// `Ndim` after `neato_init_graph` (neatoinit.c:1175-1184): the `dim`
     /// graph attribute, else `dimen`, else 2, clamped to `MAXDIM` (10,
     /// const.h:160). The third `pos` component and the `z` attribute feed
-    /// `ND_pos(n)[2]`; only the first two land in [`Layout::pos`].
+    /// `ND_pos(n)[2]`; only the first two land in [`Layout::pos_attr`].
     pub ndim: usize,
-    /// The nop level of the run that filled `pos`: the neato family's global
-    /// `Nop` (gvlayout_neato_layout.c:59-70 — `nop`/`nop1` → 1, `nop2` → 2,
-    /// any other engine → 0 = not a nop run). It selects rendering-path
-    /// behavior: `nop_init_edges` reuses an edge's `pos` attribute as its
-    /// spline only for level 2 (neatoinit.c:365-418).
+    /// The nop level of the run that filled `pos_attr`: the neato family's
+    /// global `Nop` (gvlayout_neato_layout.c:48-58 — `nop`/`nop1` → 1,
+    /// `nop2` → 2, any other engine → 0 = not a nop run). It selects
+    /// rendering-path behavior: `nop_init_edges` reuses an edge's `pos`
+    /// attribute as its spline only for level 2 (neatoinit.c:365-418).
     pub nop_level: u8,
+    /// `ED_spl(e)` (types.h:545; the `splines` record types.h:98-102): the
+    /// routed spline per edge, `None` while `ED_spl(e) == NULL` (output.c:352
+    /// skips such edges). Indexed by the edge's position in the root
+    /// [`Graph::edges`] (creation order — P16). Producer: engines — dot's
+    /// spline routing (T6) and nop2's user-spline reuse (T2). T1 creates the
+    /// field only: the renderers still read `rich`'s `EdgeRt` until T2/T6
+    /// flip them, so nothing reads or writes it yet.
+    pub splines: Vec<Option<Spline>>,
+    /// `ED_label(e)->pos` (types.h:548) — the edge label's placed center,
+    /// printed as the edge `lp` attribute whenever the label exists
+    /// (output.c:377-381; unlike the xlabels, C does not gate this read on
+    /// `set`). `Some` = the edge has a plain `label`. Indexed by the edge's
+    /// position in the root [`Graph::edges`] (creation order — P16).
+    /// Producer: engines via the xlabel solver (design §3.2).
+    pub edge_label_pos: Vec<Option<Pt>>,
+    /// `ED_head_label(e)->pos` (types.h:549) — the `head_lp` attribute
+    /// (declared under the `GD_has_labels` `HEAD_LABEL` gate at
+    /// output.c:281, printed at output.c:387-391). Indexed by the edge's
+    /// position in the root [`Graph::edges`] (creation order — P16).
+    /// Producer: engines.
+    pub head_label_pos: Vec<Option<Pt>>,
+    /// `ED_tail_label(e)->pos` (types.h:550) — the `tail_lp` attribute
+    /// (`TAIL_LABEL` gate at output.c:283, printed at output.c:392-396).
+    /// Indexed by the edge's position in the root [`Graph::edges`]
+    /// (creation order — P16). Producer: engines.
+    pub tail_label_pos: Vec<Option<Pt>>,
+    /// `ND_xlabel(n)->pos` (types.h:424) — the node `xlp` attribute
+    /// (output.c:309-313), `Some` only when `ND_xlabel(n)->set` holds.
+    /// Indexed by [`NodeId`]. Producer: ENGINE-SIDE, for BOTH nop and dot —
+    /// C solves xlabels inside the engine: nop's success path calls
+    /// `gv_postprocess` on `init_nop` success (neatoinit.c:1360), which runs
+    /// `addXLabels` (postproc.c:616) setting `ND_xlabel` pos/set; dot goes
+    /// through `dotneato_postprocess` (dotinit.c:517). Emit only reads.
+    /// Staged in the port: until the T1.5 xlabel-solver dedup flips the
+    /// producers engine-side, M0's renderer-side P22 solver serves nop
+    /// (which is why the nop svg/plain gates are green).
+    pub node_xlabel_pos: Vec<Option<Pt>>,
+    /// `ED_xlabel(e)->pos` (types.h:551) — the edge `xlp` attribute
+    /// (output.c:382-386), `Some` only when `set`. Indexed by the edge's
+    /// position in the root [`Graph::edges`] (creation order — P16).
+    /// Producer: engine-side, the same ruling as
+    /// [`Layout::node_xlabel_pos`] — engine-side for both nop
+    /// (`gv_postprocess`, neatoinit.c:1360) and dot (`dotneato_postprocess`,
+    /// dotinit.c:517); the port's renderer-side P22 solver serves nop until
+    /// T1.5 flips the producers.
+    pub edge_xlabel_pos: Vec<Option<Pt>>,
+    /// `GD_bb(root)` (types.h:283, accessor types.h:354) — the root graph's
+    /// bounding box, printed as the `bb` attribute by `rec_attach_bb`
+    /// (output.c:235-238). Producer: the dot position phase; the nop
+    /// pipeline keeps feeding `rich` until T2.
+    pub bb: Boxf,
+    /// The clusters' emit record: entry `i` mirrors `GD_clust(root)[i+1]`
+    /// (types.h:311 — clusters are one-indexed in C, so this 0-based entry
+    /// `i` is cluster `i+1`). Each entry carries `GD_bb(clust)` plus
+    /// `GD_label(clust)`'s pos/dimen, which `rec_attach_bb` prints as the
+    /// cluster's `bb`/`lp`/`lwidth`/`lheight` (output.c:229-252, recursion
+    /// at 249-250). Producer: dot's cluster code. TODO(port): the model
+    /// subgraph → cluster-index mapping is established by T2's cluster
+    /// registration (`GD_n_cluster` order — P16 creation sequence).
+    pub clusters: Vec<ClusterGeom>,
+    /// `GD_label(root)->pos` (types.h:282, accessor types.h:374) — the root
+    /// graph label's placed center, the root's `lp` attribute
+    /// (output.c:239-242, gated on non-empty label text). Producer: dot's
+    /// label code.
+    pub root_label_pos: Option<Pt>,
+    /// `GD_label(root)->dimen` (types.h:110) — printed as the root's
+    /// `lwidth` = `PS2INCH(x)` and `lheight` = `PS2INCH(y)`
+    /// (output.c:243-247). Producer: dot's label code.
+    pub root_label_dimen: Option<Pt>,
+    /// `GD_label_pos` (types.h:345, accessor types.h:400) — where a graph
+    /// label sits: `LABEL_AT_BOTTOM` = 0 / `AT_TOP` = 1 / `AT_LEFT` = 2 /
+    /// `AT_RIGHT` = 4 (const.h:175-178), copied to each cluster from its
+    /// closing subgraph at dotinit.c:395. Producer: dotinit (T2). Consumer:
+    /// cluster label placement (T7a).
+    pub cluster_label_side: u8,
+    /// `GD_has_labels(root)` (types.h:286, accessor types.h:368) — the
+    /// label-existence bitmask (const.h:167-172, see [`has_labels`]) that
+    /// gates the attach pass's `xlp`/`lp`/`head_lp`/`tail_lp`/`lp`+`lwidth`+
+    /// `lheight` declarations (output.c:273-289). Producer: dotinit (T2).
+    pub has_labels: u8,
+    /// The node record's shape geometry — the emit-readable projection of
+    /// `ND_bb`/`ND_ht`/`ND_lw`/`ND_rw` (types.h:417-420; output.c prints
+    /// `height` = `PS2INCH(ND_ht)` at output.c:305 and `width` =
+    /// `PS2INCH(ND_lw + ND_rw)` at output.c:307). Indexed by [`NodeId`];
+    /// `None` until filled. Producer: the T1.5-relocated shape stack
+    /// (`bind_shape`/`poly_init`) — a projection, not a duplicate: `rich`'s
+    /// `NodeDims` holds the same numbers today and the producers move with
+    /// the stack (design §3.2, "dedup, don't duplicate").
+    pub node_geom: Vec<Option<NodeGeom>>,
+}
+
+/// C `pointf` reduced to what the emit surface carries: a plain coordinate
+/// pair, in points (C's geometry is points; the `PS2INCH` conversions happen
+/// only where emit *prints* inches). Mirrors the `Pt` aliases the render
+/// layer already defines (rich/spline.rs:16, rich/shape.rs:18) — one more
+/// instance of the RULEBOOK §10.7 dedup item, not a new kind of duplicate.
+pub type Pt = (f64, f64);
+
+/// C `boxf` (geom.h): the lower-left and upper-right corners of a box.
+pub type Boxf = (Pt, Pt);
+
+/// C `splines` (types.h:98-102): one edge's routed spline — the `bezier`
+/// list plus the spline's own bounding box.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Spline {
+    /// `splines->list` — one `bezier` per `pos` group.
+    pub list: Vec<Bezier>,
+    /// `splines->bb`.
+    pub bb: Boxf,
+}
+
+/// C `bezier` (types.h:89-95): the control points plus the arrow ends.
+/// TODO(port): `rich::spline::Bezier` is this same record today; when T2/T6
+/// flip the renderers to read [`Layout::splines`], the two collapse into one
+/// (the once-rule, RULEBOOK §4).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Bezier {
+    /// `bezier.list` — the control points (4 per curve chunk).
+    pub list: Vec<Pt>,
+    /// `bezier.sflag` — the tail arrow type (`ARR_TYPE_*`).
+    pub sflag: u32,
+    /// `bezier.eflag` — the head arrow type (`ARR_TYPE_*`).
+    pub eflag: u32,
+    /// `bezier.sp` — the tail arrow's tip.
+    pub sp: Pt,
+    /// `bezier.ep` — the head arrow's tip.
+    pub ep: Pt,
+}
+
+/// One cluster's emit record (the `[`Layout::clusters`] entry): `GD_bb`
+/// plus `GD_label`'s placed pos and dimen, exactly what `rec_attach_bb`
+/// prints per cluster (output.c:229-252).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClusterGeom {
+    /// `GD_bb(clust)` (types.h:283) — printed as the cluster's `bb`.
+    pub bb: Boxf,
+    /// `GD_label(clust)->pos` (types.h:114) — the cluster's `lp`
+    /// (output.c:240-242, gated on non-empty label text).
+    pub label_pos: Option<Pt>,
+    /// `GD_label(clust)->dimen` (types.h:110) — the cluster's `lwidth` =
+    /// `PS2INCH(x)` and `lheight` = `PS2INCH(y)` (output.c:243-247).
+    pub label_dimen: Option<Pt>,
+}
+
+/// One node's shape geometry — the emit-readable projection of the
+/// `Agnodeinfo_t` shape fields (types.h:417-420) that emit reuses
+/// ([`Layout::node_geom`] holds the table).
+// TODO(port): the producer is the T1.5-relocated shape stack; `rich`'s
+// `NodeDims` (rich/shape.rs:1132) carries the same measurements today, so
+// the projection collapses into one record when the stack lands in `common`
+// (dedup, don't duplicate — design §3.2).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct NodeGeom {
+    /// `ND_bb(n)` (types.h:417) — the node's box (including the shape's
+    /// padding), node coordinates.
+    pub bb: Boxf,
+    /// `ND_ht(n)` (types.h:418) — the node's height, in points.
+    pub ht: f64,
+    /// `ND_lw(n)` (types.h:419) — the distance from the center to the left
+    /// side, in points.
+    pub lw: f64,
+    /// `ND_rw(n)` (types.h:420) — the distance from the center to the right
+    /// side, in points.
+    pub rw: f64,
+}
+
+/// The bits of [`Layout::has_labels`] — C's `GD_has_labels` value
+/// (const.h:167-172).
+pub mod has_labels {
+    /// `EDGE_LABEL` — some edge carries a plain `label`.
+    pub const EDGE_LABEL: u8 = 1 << 0;
+    /// `HEAD_LABEL` — some edge carries a `headlabel`.
+    pub const HEAD_LABEL: u8 = 1 << 1;
+    /// `TAIL_LABEL` — some edge carries a `taillabel`.
+    pub const TAIL_LABEL: u8 = 1 << 2;
+    /// `GRAPH_LABEL` — the root (or a cluster) carries a `label`.
+    pub const GRAPH_LABEL: u8 = 1 << 3;
+    /// `NODE_XLABEL` — some node carries an `xlabel`.
+    pub const NODE_XLABEL: u8 = 1 << 4;
+    /// `EDGE_XLABEL` — some edge carries an `xlabel`.
+    pub const EDGE_XLABEL: u8 = 1 << 5;
 }
 
 impl Graph {

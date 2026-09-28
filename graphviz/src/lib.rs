@@ -8,6 +8,7 @@ pub mod cgraph;
 pub mod cli;
 pub mod common;
 pub mod gvc;
+pub mod layout;
 pub mod render;
 pub mod rich;
 

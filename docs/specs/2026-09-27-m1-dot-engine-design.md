@@ -153,8 +153,9 @@ pub struct DotState {
 }
 ```
 
-This is the same pattern M0 established (`Layout::pos` is a `Vec<Option<...>>`
-indexed by `NodeId`, model.rs:317-321) extended to engine-private data.
+This is the same pattern M0 established (the NodeId-indexed
+`Vec<Option<...>>` fields — since the T1 pos-split ruling, `pos_attr` /
+`pos`, model.rs ~:310-355) extended to engine-private data.
 Keying is the model's stable index (creation sequence — P16); no `HashMap`
 (RULEBOOK §1).
 
@@ -166,11 +167,11 @@ this is the corrected one:
 
 | Layout field | C anchor | Producer |
 |---|---|---|
-| `pos` | `ND_coord` | all engines |
+| `pos` (placed) + `pos_attr` (raw attribute cache) | `ND_coord` | all placed engines write `pos`; nop writes only `pos_attr` — **T1 ruling, see review-M3 paragraph below** |
 | `splines: Vec<Option<Spline>>` | `ED_spl` (types.h:545) | engines. **Does not exist yet** — nop2 today feeds rich's `EdgeRt` (rich/mod.rs:1290), not a Layout field; T1 creates the field and nop keeps working through it |
 | `edge_label_pos` | `ED_label->pos` (output.c:200-205 reads it) | engines via xlabel solver |
 | `head_label_pos`, `tail_label_pos` | `ED_head_label`/`ED_tail_label` (types.h:587,596) | engines |
-| `xlabel_pos` | `ND_xlabel`/`ED_xlabel` (types.h:551; output.c:274-284, `GD_has_labels`-gated) | **ruling required**: either engine-side (C runs xlabels inside dot_layout at dotinit.c:517) or emit-side (C anchor common/postproc.c). Default: engine-side, matching C's call site — decided at T1 with an oracle probe |
+| `xlabel_pos` | `ND_xlabel`/`ED_xlabel` (types.h:551; output.c:274-284, `GD_has_labels`-gated) | **ruled at T1, engine-side** — probe-confirmed for BOTH dot (dotinit.c:517) and nop (gv_postprocess on init_nop success, neatoinit.c:1360 → addXLabels postproc.c:616). **Landed as two fields** (`node_xlabel_pos`/`edge_xlabel_pos`) — C has two records, two `GD_has_labels` gates, two print sites (output.c:309-313, 382-386) |
 | `bb` (root; rides the cluster table) | `GD_bb` (output.c:220-250 `rec_attach_bb`) | dot position phase |
 | `cluster_bb`, cluster `lp/lw/lh` | `GD_bb(clust)`, `GD_label(clust)` (output.c:220-250) | dot cluster code |
 | `root_label_pos` (+`lheight`/`lwidth` dimen) | `GD_label(root)` pos/dimen (output.c:239-243) | dot label code |
@@ -178,13 +179,15 @@ this is the corrected one:
 | `has_labels: u8` bitmask | `GD_has_labels` (types.h:368; gates output.c:274-284) | dotinit |
 | `node_bb`, `ht/lw/rw` (shape geometry emit reuses) | `ND_bb`, `ND_ht`… | shape init — **T1.5-relocated stack** computes it; Layout gets the emit-readable projection; dedup, don't duplicate |
 
-**Per-engine `pos` semantics must be documented (P15), review M3**: M0's
-`Layout.pos` stores raw `pos` attribute values (model.rs:310-321; rich
-divides by 72 at render, rich/mod.rs:1210-1216), while C's `ND_coord` is the
-engine's placed coordinate. When dot fills the same field the units fork.
-T1 resolution: either split (`pos_attr` for nop vs `pos: ND_coord` for
-placed engines) or document per-engine units on one field — implementer
-proposes, controller rules, P15 entry lands with T1.
+**Per-engine `pos` semantics — RULED at T1 (P15 entry landed, RULEBOOK §6)**,
+review M3: M0's field stored raw `pos` attribute values (rich divides by 72
+at render — the user_pos/PSinputscale inches detour, neatoinit.c:1352 —
+which is *nop-path arithmetic*, 1-ulp-lossy on the round-trip), while C's
+`ND_coord` is the engine's placed coordinate and never routes through it.
+**Split**: `pos_attr` keeps the raw attribute cache (today's contents,
+renamed); `pos` is the placed `ND_coord` in points, `None` until placed.
+Renderers are engine-blind (P23) and cannot branch on the writing engine —
+a single engine-conditional field is what the ruling rejects.
 
 Every new field documents its C anchor and its producer engine. If two
 engines would disagree about a field's producer semantics, that's a design
@@ -232,7 +235,9 @@ graphviz/src/common/shape.rs (or common/shape/)   T1.5: relocated stack —
                              sizing, chk_port/compass/resolve_port/poly_port,
                              poly/record inside fns, bezier_clip, c_strtod
                              (moved here so rich loses its gvc edge)
-graphviz/src/layout/mod.rs        trait LayoutEngine, LayoutCtx, dispatch table
+graphviz/src/layout/mod.rs        trait LayoutEngine, LayoutCtx
+                                  (dispatch table ruled to gvc.rs at T1 —
+                                  the §5 DAG governs over this sketch)
 graphviz/src/layout/nop.rs        the M0 nop logic, relocated behind the trait
 graphviz/src/layout/dot/mod.rs    dot.h/dotprocs.h: DotState, entry fn
 graphviz/src/layout/dot/{acyclic,aspect,class1,class2,cluster,compound,conc,
@@ -347,6 +352,8 @@ the same multiple-cut-points rule applies there.
   `rich` → `common`; c_strtod → common; xlabel solver dedup
   (RULEBOOK §10.3 — the two place_labels copies, rich/xlabel.rs:580 +
   render/plain.rs:4238 — must land before T6 feeds them real layouts);
+  the nop body's physical move to `layout/nop.rs` (deferred from T1 —
+  needs the relocated stack + c_strtod; RULEBOOK §6 ledger item 5);
   all M0 gates re-run green.
 - **T2** DotState tables + dotinit/class1/class2/acyclic/decomp/cluster +
   the §3.3 mutation as its own module + `Prefix::DotRank` deletion +

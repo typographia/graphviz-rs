@@ -20,7 +20,7 @@
 //!   (`init_nop`), except nodes whose *name* starts with `cluster`
 //!   (neatoinit.c:528). An unparseable non-empty `pos` first draws
 //!   `node %s, position %s, expected two doubles` (one per offending node,
-//!   `user_pos`, neatoinit.c:135-137), then the first node without a position
+//!   `user_pos`, neatoinit.c:140), then the first node without a position
 //!   draws `node %s in graph %s has no position` +
 //!   `as required by the -n flag` (`agerr(AGPREV, …)` — one message, two
 //!   lines, neatoinit.c:529 + 1357).
@@ -32,7 +32,7 @@
 //!   `cgraph::write`'s module docs) — never runs, which is why the 24 nop
 //!   goldens equal their `-Tcanon` counterparts.
 //! * *The `layout` graph attribute* overrides the engine at layout time
-//!   (`gvLayoutJobs`, gvc.c/gvlayout.c:76-85, `agget(g, "layout")`), with
+//!   (`gvLayoutJobs`, gvc.c/gvlayout.c:66-74, `agget(g, "layout")`), with
 //!   C's own failure form for an unknown value:
 //!   `Layout type: "…" not recognized. Use one of: …` +
 //!   `Layout was not done.  Missing layout plugins? ` (two errors, no output
@@ -542,8 +542,8 @@ fn nop2_fills_the_coordinate_cache_from_pos() {
     let mut g = parse_dot("digraph { a [pos=\"10,20\"]\n b [pos=\"150.5,-80\"] }").expect("parse");
     layout(&mut g, Engine::Nop2).expect("nop2 layout");
     let ids: Vec<_> = g.iter_nodes().map(|(id, _)| id).collect();
-    assert_eq!(g.layout.pos[ids[0]], Some([10.0, 20.0]));
-    assert_eq!(g.layout.pos[ids[1]], Some([150.5, -80.0]));
+    assert_eq!(g.layout.pos_attr[ids[0]], Some([10.0, 20.0]));
+    assert_eq!(g.layout.pos_attr[ids[1]], Some([150.5, -80.0]));
 }
 
 /// `Nop1` fills the same cache (`hasPos` is what both engines check).
@@ -552,7 +552,7 @@ fn nop1_fills_the_coordinate_cache_too() {
     let mut g = parse_dot("digraph { n [pos=\"1,2\"] }").expect("parse");
     layout(&mut g, Engine::Nop1).expect("nop1 layout");
     let id = g.iter_nodes().map(|(id, _)| id).next().expect("node");
-    assert_eq!(g.layout.pos[id], Some([1.0, 2.0]));
+    assert_eq!(g.layout.pos_attr[id], Some([1.0, 2.0]));
 }
 
 /// A node default seeds every node's `pos` slot, exactly like `agxget`.
@@ -561,8 +561,8 @@ fn node_default_pos_counts() {
     let mut g = parse_dot("digraph { node [pos=\"3,4\"] a b }").expect("parse");
     layout(&mut g, Engine::Nop1).expect("nop1 layout");
     let ids: Vec<_> = g.iter_nodes().map(|(id, _)| id).collect();
-    assert_eq!(g.layout.pos[ids[0]], Some([3.0, 4.0]));
-    assert_eq!(g.layout.pos[ids[1]], Some([3.0, 4.0]));
+    assert_eq!(g.layout.pos_attr[ids[0]], Some([3.0, 4.0]));
+    assert_eq!(g.layout.pos_attr[ids[1]], Some([3.0, 4.0]));
 }
 
 /// The `!` suffix and the extra `z` component parse (user_pos's sscanf forms);
@@ -577,7 +577,7 @@ fn pos_parsing_follows_sscanf() {
             .map(|(_, n)| n.name.clone())
             .next()
             .expect("node");
-        g.layout.pos[0]
+        g.layout.pos_attr[0]
     };
     assert_eq!(ok("digraph{a [pos=\"1,2!\"]}"), Some([1.0, 2.0]));
     assert_eq!(ok("digraph{a [pos=\"1,2,3\"]}"), Some([1.0, 2.0]));
@@ -632,7 +632,7 @@ fn hex_float_pos_parses() {
         // and the cache holds the decoded values
         let mut g = parse_dot(&src).expect("parse");
         layout(&mut g, Engine::Nop1).expect("layout");
-        assert_eq!(g.layout.pos[0], Some([x, y]), "{pos}");
+        assert_eq!(g.layout.pos_attr[0], Some([x, y]), "{pos}");
     }
 }
 
@@ -709,9 +709,12 @@ fn layout_reports_unimplemented_engines() {
         Engine::Osage,
         Engine::Patchwork,
     ] {
+        // T1 moved the failure type to `crate::layout` with the contract;
+        // `Unimplemented` now carries the engine's canonical spelling, which
+        // is exactly the text the CLI's boundary message prints
         assert_eq!(
             layout(&mut g, engine),
-            Err(LayoutFailure::Unimplemented(engine))
+            Err(LayoutFailure::Unimplemented(engine.name()))
         );
     }
 }

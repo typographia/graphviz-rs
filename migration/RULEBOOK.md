@@ -148,13 +148,57 @@ single-entry `gvlayout` plugin API:
 
 - `Engine` enum does selection/validation only (`-K`, `layout=` two-way
   override, `NO_SUPPORT` text shapes).
-- The trait (shape to be formalized at M1 Step 1, e.g.
-  `fn layout(&self, g: &mut Graph) -> Result<(), LayoutFailure>`) is a
-  **cross-engine contract**: 8 engines (dot/neato/fdp/sfdp/twopi/circo/osage/
-  patchwork) + nop plug into it; nop is the reference implementation.
+- The trait, **formalized at T1** (2026-09-28, `graphviz/src/layout/mod.rs`),
+  mirrors `gvlayout_engine_s` (gvplugin_layout.h:24-27) exactly:
+  `fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure>`
+  + `fn cleanup(&self, g: &mut Graph)`. It is a **cross-engine contract**:
+  8 engines (dot/neato/fdp/sfdp/twopi/circo/osage/patchwork) + nop plug in
+  via `Engine::plugin()` (the name→impl map, gvc.rs); nop is the reference
+  implementation; `Job::layout` is pure trait dispatch.
+- `LayoutCtx` carries exactly the two process facts dotgen consumes
+  (design §2): the verbose/diagnostics sink (`diagnostics: Diagnostics` —
+  the agerr analogue — plus `verbose: i32`, C's `Verbose` unsigned char
+  widened) and `concentrate: bool`. A member beyond these two is a
+  ledgered ruling.
 - Renderers stay engine-blind (P23). Engine-specific data reaches them only as
   `Layout` state fields.
 - Interface may evolve; every evolution is ledgered with its reason.
+  **T1 evolution ledger (2026-09-28, controller-adopted at the fix gate):**
+  1. *The `ctx` parameter* — C's vtable takes only `graph_t*`; the port
+     has neither process globals nor GD_drawing, so ctx is the sanctioned
+     carrier (design §2).
+  2. *`LayoutFailure` moved gvc.rs → `crate::layout`*; `Unimplemented`'s
+     payload `Engine` → `&'static str` (the engine spelling; printed bytes
+     unchanged), plus `UnimplementedFeature{feature,anchor}` (P24 loud
+     boundaries) and `Aborted{message,anchor}` (DEV-009 class 2; message
+     is C's literal **including its trailing newline** — printers add
+     nothing). Forced: ABORT Errs rise inside engine modules, so the type
+     must sit below the engines (design §5 DAG). One strength-preserving
+     test adaptation (tests/nop_c.rs, same 8-engine exact-equality loop).
+  3. *Dispatch-table home* — `Engine::plugin()` + the plugin objects live
+     in gvc.rs, not layout/mod.rs as design §4 sketched; the §5 DAG
+     (engines don't import gvc/rich) governs over the module sketch.
+  4. *Diagnostics transport* — `Job::diagnostics: RefCell<Diagnostics>`;
+     `Job::layout` moves the ctx sink onto the Job after the plugin call
+     (interior mutability because `&self` signatures are frozen; Job lost
+     `Copy`). T8's DEV-009 consumption reads it there. The free fn
+     `gvc::layout` drops its sink until T2 routes dot through Job.
+  5. *Nop body relocation deferred to T1.5* — the trait impl (`NopEngine`)
+     is live at T1; the physical move to `layout/nop.rs` needs the
+     T1.5-relocated shape stack + c_strtod family (design §5 DAG).
+  6. *§3.2's single `xlabel_pos` row landed as two fields*
+     (`node_xlabel_pos`/`edge_xlabel_pos`) — C has two records
+     (ND_xlabel types.h:424, ED_xlabel types.h:551), two `GD_has_labels`
+     gates, two print sites (output.c:309-313, 382-386). Producer ruled
+     ENGINE-SIDE for both dot and nop (dotinit.c:517; gv_postprocess
+     neatoinit.c:1360 → addXLabels postproc.c:616, probe-verified).
+  7. *P15 annotation — pos units split* (design §3.2 review M3, ruled at
+     T1): `pos_attr` = the raw `pos`-attribute cache in points (nop path;
+     rich's /72-then-×72 PSinputscale detour, neatoinit.c:1352, is
+     nop-path arithmetic that must never touch placed coordinates —
+     1-ulp drift = byte-gate failure); `pos` = the placed `ND_coord` in
+     points, `None` until placed, producer "all placed engines".
+     Renderers are engine-blind (P23) and cannot branch on the writer.
 
 ## 7. Process rules (learned the hard way — M0 incident record)
 

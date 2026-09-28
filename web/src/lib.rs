@@ -87,12 +87,19 @@ pub fn native_convert(text: &str, format: &str) -> Result<String, String> {
             break;
         };
         let mut g = graph;
-        let job = Job { engine, format };
+        let job = Job {
+            engine,
+            format,
+            diagnostics: Default::default(),
+        };
         if let Err(e) = job.layout(&mut g) {
             match e {
                 // the nop failure still renders in C (partial output, exit 1);
                 // the wasm contract reports it instead
-                LayoutFailure::Nop { .. } | LayoutFailure::Unimplemented(_) => {
+                LayoutFailure::Nop { .. }
+                | LayoutFailure::Unimplemented(_)
+                | LayoutFailure::UnimplementedFeature { .. }
+                | LayoutFailure::Aborted { .. } => {
                     return Err(layout_error_text(&e));
                 }
             }
@@ -141,6 +148,16 @@ fn layout_error_text(e: &graphviz::gvc::LayoutFailure) -> String {
             "Error: layout engine \"{engine}\" is not implemented in this build \
              (M0 implements dot, nop and nop2)\n"
         ),
+        // same P24 message the CLI prints (RULEBOOK §0.5)
+        graphviz::gvc::LayoutFailure::UnimplementedFeature { feature, anchor } => {
+            format!("Error: {feature} is not implemented in this build ({anchor})\n")
+        }
+        // same ABORT-class message the CLI prints (DEV-009); the literal
+        // carries its own trailing newline (agerror.c:86-125 prints the
+        // buffer verbatim; mincross.c:1726), so none is appended here
+        graphviz::gvc::LayoutFailure::Aborted { message, anchor: _ } => {
+            format!("Error: {message}")
+        }
     }
 }
 

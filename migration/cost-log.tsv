@@ -18,3 +18,6 @@ step1-audit-B	2026-09-28	1444.6 (incl. queue)	231 (harness units)	1	opus
 step1-blindsides-rows	2026-09-28	-	-	0	controller (session)
 step1-audit-A	2026-09-28	1442.1 (incl. queue)	393 (harness units)	1	opus
 step1-settings-gate	2026-09-28	-	-	0	controller (session, user-delegated install)
+step4-t1-wave	2026-09-28	63.4	389685 (harness units)	3	sonnet impl + 2x opus review
+step4-t1-fix	2026-09-28	18.2	159 (harness units)	1	sonnet
+step4-t1-gate	2026-09-28	-	-	0	controller (toggle per DEV-011; debug+release+cvs CI all green)

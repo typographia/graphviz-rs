@@ -1209,7 +1209,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // inches (PSinputscale = 72) and multiplies back on the way to ND_coord
     const P_SIN: f64 = 72.0;
     let mut pos: Vec<(f64, f64)> = (0..nodes.len())
-        .map(|i| match graph.layout.pos.get(i).copied().flatten() {
+        .map(|i| match graph.layout.pos_attr.get(i).copied().flatten() {
             Some([x, y]) => (x / P_SIN, y / P_SIN),
             None => (0.0, 0.0),
         })
@@ -1227,7 +1227,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // parsed `pos` is exactly `init_nop`'s failure, and `gvc::layout` reports
     // it without touching the graph.
     let layout_ok = graph.iter_nodes().all(|(id, node)| {
-        graph.layout.pos.get(id).copied().flatten().is_some()
+        graph.layout.pos_attr.get(id).copied().flatten().is_some()
             || node.name.as_bytes().starts_with(b"cluster")
     });
 

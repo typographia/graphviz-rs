@@ -718,7 +718,7 @@ impl OutTarget {
 fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool {
     let mut reported = false;
     // `gvLayoutJobs` first re-selects the engine from the `layout` graph
-    // attribute (gvlayout.c:76-85, `agget(g, "layout")` — set and non-NULL
+    // attribute (gvlayout.c:66-74, `agget(g, "layout")` — set and non-NULL
     // even when empty), which `-Glayout=…` injects like any other default.
     let engine = match g.attr(&[], AttrCat::Graph, "layout") {
         Some(name) => match Engine::parse(name) {
@@ -741,11 +741,13 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
     // The dot engine is the one engine M0 already ships a canon pipeline for:
     // its ranking phase's structural mutations are the writer's
     // `Prefix::DotRank` (see `cgraph::write`), and its geometry lands with the
-    // real layout work in M1 — `Job::layout` skips it. Every other engine
-    // goes through `gvc::layout`.
+    // real layout work in M1's T2 — until then the `DotEngine` plugin runs
+    // only the canon seam (port warnings + Ok). Every engine now dispatches
+    // through `Engine::plugin()`; the unported seven Err from their plugins.
     let job = gvc::Job {
         engine,
         format: gvc::Format::parse(&opts.format).expect("validated -T"),
+        diagnostics: Default::default(),
     };
     match job.layout(g) {
         Ok(()) => {}
@@ -785,6 +787,26 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
             eprintln!(
                 "Error: layout engine \"{engine}\" is not implemented in this build (M0 implements dot, nop and nop2)"
             );
+            return true;
+        }
+        Err(LayoutFailure::UnimplementedFeature { feature, anchor }) => {
+            // P24 loud boundary (RULEBOOK §0.5): a known-unported feature was
+            // reached inside a ported engine — exit 1, zero stdout bytes, and
+            // the message names the feature and its C anchor. Nothing has
+            // been written yet, so the `-o` slot is not consumed, exactly
+            // like the engine boundary above. T8's diagnostics completion
+            // (DEV-005) owns the final stderr-equality pass over this text.
+            eprintln!("Error: {feature} is not implemented in this build ({anchor})");
+            return true;
+        }
+        Err(LayoutFailure::Aborted { message, anchor: _ }) => {
+            // ABORT-class (DEV-009): C's `agerrorf` + immediate
+            // `graphviz_exit(EXIT_FAILURE)` — zero stdout, exit 1. C's stderr
+            // carries only the message; `anchor` names the site for the
+            // port's own greppability and prints nothing. The literal
+            // carries its own trailing newline (agerror.c:86-125 prints the
+            // buffer verbatim; mincross.c:1726), so no `\n` is appended.
+            eprint!("Error: {message}");
             return true;
         }
     }

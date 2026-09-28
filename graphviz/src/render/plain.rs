@@ -17,7 +17,8 @@
 //!    size to fit the label.
 //! 2. **Positions** (`user_pos`, neatoinit.c:75): the `pos` attribute's own
 //!    numbers divided by `PSinputscale` (72) — cached by
-//!    [`crate::gvc::layout`] in [`crate::cgraph::model::Layout::pos`].
+//!    [`crate::gvc::layout`] in
+//!    [`crate::cgraph::model::Layout::pos_attr`].
 //! 3. **`init_nop(g, 1)`** (neatoinit.c:509): `adjustNodes` is a no-op for
 //!    the default `overlap` value (`adjustMode[0]` is `AM_NONE`,
 //!    adjust.c:776); `compute_bb` (utils.c:633) over the node boxes;
@@ -5165,7 +5166,7 @@ fn build(g: &Graph) -> io::Result<Model> {
     // `cluster`) killed the layout before any geometry was assigned. The dot
     // engine never runs the nop pipeline at all, so nothing is cached and
     // every node reads as unpositioned (the M0 dot-engine boundary).
-    let pos_of = |id: NodeId| -> Option<[f64; 2]> { g.layout.pos.get(id).copied().flatten() };
+    let pos_of = |id: NodeId| -> Option<[f64; 2]> { g.layout.pos_attr.get(id).copied().flatten() };
     let failed = g
         .iter_nodes()
         .any(|(id, n)| pos_of(id).is_none() && !n.name.as_bytes().starts_with(b"cluster"));
