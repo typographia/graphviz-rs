@@ -24,6 +24,8 @@
 pub mod dot;
 pub mod nop;
 
+use std::borrow::Cow;
+
 use crate::cgraph::model::Graph;
 
 /// Mirrors gvlayout_engine_s (gvplugin_layout.h:24-27). One impl per engine.
@@ -233,17 +235,25 @@ pub enum LayoutFailure {
     /// through `agerrorf` and calls `graphviz_exit(EXIT_FAILURE)` on the
     /// next line — zero stdout bytes, exit 1. The layout does not finish,
     /// so this is `Err(LayoutFailure)`, never a [`LayoutCtx::diagnostics`]
-    /// record. First site: mincross.c:1725-1727 (T4's mincross).
+    /// record. First site: ns.c:1061 (T3's `x_cutval`).
+    ///
+    /// C renders `agerrorf`'s format arguments at abort time, so a site
+    /// whose C literal has format arguments — `install_in_rank, line %d: …`
+    /// (mincross.c:1157-1190), whose first `%d` is the compile-time
+    /// `__LINE__` — carries its payload as [`Cow::Owned`]: the rendered
+    /// bytes, `agnameof` spellings included, exactly as C's stderr reads. A
+    /// site whose literal takes no arguments stays [`Cow::Borrowed`].
     Aborted {
-        /// C's message, verbatim and static (the one ABORT site has no
-        /// format arguments) — C's literal *including* its trailing
-        /// newline: `agerrorf` prints the formatted buffer verbatim
-        /// (agerror.c:86-125 — the `errf(buf)` yield and the `Error: `
-        /// prefix add nothing else), so `overflow when calculating virtual
-        /// weight of edge\n` (mincross.c:1726) is exactly one newline on
-        /// C's stderr. Printers therefore add nothing: emit
-        /// `Error: {message}` with no appended `\n`.
-        message: &'static str,
+        /// C's message *including* its trailing newline: `agerrorf` prints
+        /// the formatted buffer verbatim (agerror.c:86-125 — the
+        /// `errf(buf)` yield and the `Error: ` prefix add nothing else), so
+        /// `overflow when calculating virtual weight of edge\n`
+        /// (mincross.c:1726) is exactly one newline on C's stderr.
+        /// Printers therefore add nothing: emit `Error: {message}` with no
+        /// appended `\n`. Argument-free literals ride [`Cow::Borrowed`];
+        /// sites C renders from format arguments ride [`Cow::Owned`] (see
+        /// the variant docs).
+        message: Cow<'static, str>,
         /// The C anchor, `file:line` form (e.g. `mincross.c:1726`).
         anchor: &'static str,
     },

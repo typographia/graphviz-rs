@@ -31,3 +31,6 @@ step4-t2-gate	2026-09-29	-	-	0	controller (DEV-011 toggle; build+355 tests+canon
 step4-t3-wave	2026-09-29	119	831477	3	sonnet impl + opus x2 (aggregate; 317 tool uses; fixer row follows)
 step4-t3-fix	2026-09-29	9.4	64891	1	sonnet fixer, 7/7 applied
 step4-t3-gate	2026-09-29	0.9	3160	1	controller gate GREEN: 355/355 + 11/11 ignored (7/7 rank pins first activation), canon 87/87 exit 0; warnings triaged vs C bodies; newrank pin phase-less revert
+step4-t4t5-scaffold	2026-09-29	117	1038239	6	workflow: 2 lanes x (sonnet impl + 2 opus disjoint-lens reviews); mincross.rs 2463 + position.rs 1577 + state.rs additive; 19 findings confirmed at adjudication; fixer row follows
+step4-t4t5-fix	2026-09-29	34.4	0	1	sonnet fixer 18/18 applied (2 brief overrides on oracle evidence: mval f64 per types.h:466 double, flat.c anchors); 130 tool uses; controller gate-fix: 7 mechanical compile errors, has_set_vlists lint verdict false-alarm (C goto-done paths), 3 verified-unused underscores
+step4-t4t5-gate	2026-09-29	0.9	2400	1	gate GREEN: build 0 warn, 355/355 + 12/12 ignored, canon 87/87 CI exit 0; settings toggle DENIED by session guard (deny list non-blocking, referees ran as-is)

@@ -8,6 +8,8 @@
 // The phase entry points are complete but UNWIRED at T2 (module docs): the
 // dead-code analysis cannot see the T3/T4 callers, so the module opts out.
 #![allow(dead_code)]
+use std::borrow::Cow;
+
 use crate::cgraph::model::Graph;
 use crate::layout::dot::cluster;
 use crate::layout::dot::state::{
@@ -47,7 +49,8 @@ fn virtual_weight(_ctx: &mut LayoutCtx, st: &mut DotState, e: EdgeIx) -> Result<
     let weight = st.edge[e].weight;
     if i32::MAX / t < weight {
         return Err(crate::layout::LayoutFailure::Aborted {
-            message: "overflow when calculating virtual weight of edge\n",
+            // no format arguments in C's literal (mincross.c:1726) — Borrowed
+            message: Cow::Borrowed("overflow when calculating virtual weight of edge\n"),
             anchor: "mincross.c:1726",
         });
     }

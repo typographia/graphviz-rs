@@ -13,7 +13,11 @@
 //! | [`cluster`] | cluster.c | **yes (T3), `mark_clusters`** | `class1` (class1.c:68) |
 //! | [`decomp`] | decomp.c | **yes (T3)** | `dot1_rank` (rank.c:515/:519) |
 //! | [`dotinit`] | dotinit.c | **yes (T2)** | `DotEngine::layout` (gvc.rs) |
+//! | [`mincross`] | mincross.c | no | `dot_mincross` (dotinit.c:312, T4
+//!   integration) |
 //! | [`ns`] | lib/common/ns.c | **yes (T3)** | `rank1`/`dot2_rank` (rank.c:462/:1107) |
+//! | [`position`] | position.c | no | `dot_position` (dotinit.c:322, T5
+//!   integration, after T4's) |
 //! | [`rank`] | rank.c | **yes (T3)** | `dotLayout` (dotinit.c:306) |
 //!
 //! T6's `dotsplines`/`conc`/`flat`/`fastgr`/`sameport` and T7's
@@ -29,6 +33,8 @@ pub mod class2;
 pub mod cluster;
 pub mod decomp;
 pub mod dotinit;
+pub mod mincross;
 pub mod ns;
+pub mod position;
 pub mod rank;
 pub mod state;

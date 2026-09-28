@@ -36,20 +36,22 @@
 //! # What is *not* here (T2 scope)
 //!
 //! Fields the phase files do not touch are left out deliberately, each for
-//! its owner task to add when it lands: `ND_coord`/`ND_pos` (T5 position),
-//! `ND_showboxes`/`ED_spl` (T6 splines), `GD_bb`/`GD_label`/`GD_ln`/`GD_rn`
-//! (T5–T7).  The T3 rank wave added the network-simplex and dot2 fields
+//! its owner task to add when it lands: `ND_showboxes`/`ED_spl` (T6
+//! splines), `GD_bb`/`GD_label`/`GD_ln`/`GD_rn` (T5–T7).  The T3 rank wave
+//! added the network-simplex and dot2 fields
 //! (`ND_tree_in/out`/`ND_par`/`ND_low`/`ND_lim`/`ND_priority`, `ND_set`/
 //! `ND_rep`/`ND_hops`, `ED_cutvalue`/`ED_tree_index`, `GD_parent`/`GD_level`/
 //! `GD_minrep`/`GD_maxrep`/`GD_minset`/`GD_maxset`/`GD_set_type`/`CL_type`,
-//! `rank_t::flat`).  The `Label` record is the shared [`TextLabel`]; HTML-like
-//! labels carry their parsed geometry here, sized by the same
+//! `rank_t::flat`), and the T5 wave landed `ND_coord`/`ND_pos` (T5-R1) and
+//! `ND_mval` (T5-R16).  The `Label` record is the shared [`TextLabel`];
+//! HTML-like labels carry their parsed geometry here, sized by the same
 //! `common::shape::html` calls the render path uses.
 //!
 //! TODO(T6): `delete_flat_edge` (fastgr.c:222-229 — zap `ED_to_virt` of the
-//! original, then the `ND_flat_out`/`ND_flat_in` slots) is not ported either;
-//! the 16.1.0 callers are mincross.c:858/:1078/:1388, and the T6 splines wave
-//! is the first port consumer.
+//! original, then the `ND_flat_out`/`ND_flat_in` slots) already HAS its
+//! canonical transcription: mincross.rs's `delete_flat_edge` + `zapinlist`
+//! (landed for mincross.c:858/:1078/:1388).  The T6 splines wave should
+//! consume that one, not re-port it.
 
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::shape::text::TextLabel;
@@ -472,6 +474,27 @@ pub struct NodeInfo {
     pub flat_in: Vec<EdgeIx>,
     /// `ND_other(n)` (types.h:514).
     pub other: Vec<EdgeIx>,
+    /// `ND_coord(n)` (types.h:490 macro, `Agnodeinfo_t.coord` types.h:414
+    /// `pointf`) — the placed x/y in points.  Zero-initialized like C's
+    /// `agbindrec` record; the position phase writes it (`set_xcoords`,
+    /// position.c:571-584, the y adjustments :596-822, and `set_aspect`'s
+    /// rescale :904-972).  T5-R1 landing — the module docs' "its owner task
+    /// to add when it lands".
+    pub coord: Pt,
+    /// `ND_pos(n)` (types.h:520 macro, `Agnodeinfo_t.pos` types.h:435
+    /// `double *`) — C's pack-branch scratch pair in inches
+    /// (dotinit.c:367-369 allocates it, :380-383 consumes and frees it —
+    /// T7's pack closure); `None` is C's NULL.  No dotgen reader before
+    /// that branch; carried for schema parity per T5-R1.
+    pub pos: Option<Pt>,
+    /// `ND_mval(n)` (types.h:508 macro, `Agnodeinfo_t.mval` types.h:466
+    /// `double`) — mincross's median scratch and position's "keep it
+    /// somewhere safe" save slot (`ND_mval(u) = ND_rw(u)`, position.c:244);
+    /// its post-phase readers are dotsplines' `resetRW` swap
+    /// (dotsplines.c:186-192, :313-320) and its label-position read (:2190)
+    /// — T6 — which is why it lives in [`DotState`] and not a phase-local
+    /// table (T5-R16).  Zero-initialized like C's `agbindrec` record.
+    pub mval: f64,
 }
 
 /// The per-edge record (C `Agedgeinfo_t` types.h:543-576, `ED_` accessor

@@ -127,8 +127,8 @@ fn rank1(ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, gi: GraphIx) -> Resu
 
 /// `scale_clamp` (util/gv_math.h:79-92): scale a non-negative integer,
 /// clamping to [0, INT_MAX] with C's double arithmetic.
-fn scale_clamp(original: i32, scale: f64) -> i32 {
-    debug_assert!(original >= 0, "gv_math.h:81 assert(original >= 0)");
+pub(crate) fn scale_clamp(original: i32, scale: f64) -> i32 {
+    debug_assert!(original >= 0, "gv_math.h:80 assert(original >= 0)");
     if scale < 0.0 {
         return 0;
     }

@@ -298,6 +298,52 @@ single-entry `gvlayout` plugin API:
       again: 11 mechanical compile errors + the verified-unused
       underscores.
 
+  **T4∥T5 scaffold ledger (2026-09-29, controller-adopted at adjudication):**
+  21. *Scaffold-wave shape*: mincross.rs (2463 lines) + position.rs
+      (1577 lines) ported in parallel lanes against the T3-frozen
+      DotState; wiring is the serial integration task (dotinit.c:312
+      dot_mincross / :322 dot_position, the cluster.rs
+      allocate_ranks/build_ranks stub flip, mod.rs declarations at the
+      gate per the T2 class2.rs precedent).  Lane contracts: no shared
+      file edits (the one exception, state.rs, was T5-R1's pre-named
+      additive coord/pos landing, reviewers verified additivity).
+  22. *Mcc replaces mincross.c's file statics* (mincross.c:159-166): an
+      explicit context constructed in dot_mincross and threaded; and the
+      GD_rank(subg)[r].v aliasing (cluster.c:242) is modeled as Mcc.vwin
+      `(graph, rank) → (storage, base)` windows installed at
+      mincross_clust entry — every rank-array access in mincross goes
+      through v_get/v_set.  Do not index `rank[r].v` directly in
+      mincross.rs.
+  23. *T4-R2 executed, verdicts*: mincross.c:346 = CONTINUE(Warn);
+      :501/:524 = CONTINUE(Err) — C falls out of a void function, no rc
+      propagates; :1157/:1177/:1183/:1188 = ABORT.  *T4-R4*: `Aborted.
+      message` is `Cow<'static, str>` — C renders agerrorf format
+      arguments at abort time, so sites with format args carry
+      Cow::Owned rendered text (install_in_rank inlines C's __LINE__
+      constants) and literal sites stay Cow::Borrowed; the variant doc's
+      first-site is ns.c:1061, not mincross.c:1726.
+  24. *T4-R3 (ports debt, §10 item 10)*: port-aware crossing evaluation
+      is not ported — ND_has_port (utils.c:555/:563) and port.order
+      (types.h:58) have no writer in this build, so Mcc::has_port /
+      port_order stand-ins are coherent zeros; they MUST become loud
+      UnimplementedFeature boundaries the moment a writer lands
+      (consumers: rcross mincross.c:1532-1538, VAL :1611).
+  25. *T5-R3: ND_mval is a real additive NodeInfo field* (types.h:466/
+      :508) — dotsplines' resetRW swap (dotsplines.c:186-192, :313-320,
+      T6) reads it after the phase, so phase-local tables lose state;
+      Mcc::mval and PosTables::mval are thin accessors over it.  The
+      parallel-wave stand-in collision (both lanes built zero-filled
+      tables) is the recorded argument for controller-owned schema
+      rulings over per-lane stand-ins.
+  26. *C-UB translation policy, extended*: unguarded C writes into sized
+      buffers (allocate_ranks' cn[] mincross.c:1131/:1139) and rank-slot
+      reads (position.c v[0] sites) are LOUD index panics in the port —
+      never silent skips or zero-substitutes.  DEBUG-only mincross
+      functions (check_order/check_vlists/node_in_root_vlist and
+      install_in_rank's nlist walk) are documented-not-ported; realFillRanks'
+      filler arm and flat_edges are UnimplementedFeature boundaries
+      (mincross.c:988-999; position.c:139 guarded by has_flat_edge).
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
@@ -388,3 +434,25 @@ Ordered entry work, from the M0 ledger / final review:
    ranking); panic-capable invariant sites on the fuzzing checklist
    (`model.rs:366,377`, `parser.rs:641`, `plain.rs:3814`).
 9. Subgraph `layout=` warning (T12 residual, model-layer setattr).
+10. **Port-aware crossing evaluation** (T4 debt, ledger item 24): when a
+    writer for ND_has_port (utils.c:555/:563) or port.order
+    (types.h:58, shapes.c:2865/:2871) lands, Mcc::has_port / port_order
+    must flip from coherent-zero stand-ins to loud UnimplementedFeature
+    boundaries.
+11. **Label-cycle oracle pin at T4 integration**: fix_label_order's
+    find_source order rests on the creation-order precedent (mincross.rs
+    order analysis); pin a `rank=same` + edge-label cycle input against
+    the oracle once mincross wires.
+12. **flat-free rec_save_vlists coverage at T5 integration**: flat.c:294
+    saves rank vlists unconditionally; resolve whether the port's
+    snapshot machinery covers the save (and rec_reset_vlists' restore)
+    on the flat-free path — position.rs module docs carry the anchors
+    (flat.c:294, mincross.c:923-929).
+13. **Dangling flat-matrix test (T6, found at the T4/T5 fix)**: C's
+    cleanup2 frees rank[r].flat WITHOUT clearing the field (mincross.c:865,
+    free_matrix doesn't NULL it), and flat.c:279 then tests
+    `GD_rank(g)[0].flat` — C reads a dangling non-NULL and takes the
+    rank-0 label-scan branch whenever rank 0 ever had a flat matrix.  The
+    port's `Option` is None after the free, so the T6 port of flat.c:279
+    must model the non-NULL-after-free deliberately (BUG(port) class) or
+    it diverges on exactly those inputs.

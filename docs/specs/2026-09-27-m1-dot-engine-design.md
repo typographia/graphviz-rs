@@ -374,10 +374,15 @@ the same multiple-cut-points rule applies there.
   supersedes the §4 map's collapse.rs row; ns.c hosts at layout/dot/
   despite lib/common per T3-R1; DEV-009 ABORT live at ns.c:1060-1068;
   7/7 rank_c.rs oracle pins GREEN first activation; canon 87/87.)*
-- **T4** mincross.c — ordering; consumes T3's ND_rank/GD_rank.
+- **T4** mincross.c — ordering; consumes T3's ND_rank/GD_rank. *(SCAFFOLDED
+  2026-09-29: mincross.rs 2580 lines wholly, unwired — Mcc replaces the C
+  file statics, vwin windows model the cluster rank aliasing; wiring =
+  dotinit.c:312 + the cluster.rs stub flip, next.)*
 - **T5** position.c (its depmap closure; convenience.c does not exist in
   16.1.0 — the closure is whatever the depmap says) — consumes T4's
-  ND_order.
+  ND_order. *(SCAFFOLDED 2026-09-29: position.rs 1642 lines unwired +
+  the T5-R1/T5-R3 additive state.rs fields coord/pos/mval; wiring =
+  dotinit.c:322, after T4's.)*
 - **T6** dotsplines.c + conc.c/flat.c/fastgr.c/sameport.c — spline routing;
   feeds the (T1.5-relocated) clip/inside stack and the emit surface.
   T1.5-review note: consume `common::shape`'s bezier/bezier_clip — NOT

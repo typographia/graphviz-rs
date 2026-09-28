@@ -62,6 +62,8 @@
 //! compiled into the reference build at all (no `-DDEBUG`); verified by
 //! grep that `check_cycles`' only call site is the `#ifdef DEBUG` one.
 
+use std::borrow::Cow;
+
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::layout::dot::state::{DotState, EdgeIx, GraphIx, VNodeId, NORMAL};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
@@ -1431,7 +1433,9 @@ fn x_cutval(_ctx: &mut LayoutCtx, st: &mut DotState, f: EdgeIx) -> Result<(), La
             Some(s) => sum = s,
             None => {
                 return Err(LayoutFailure::Aborted {
-                    message: "overflow when computing edge weight sum\n",
+                    // no format arguments in C's literal (ns.c:1061) —
+                    // Borrowed
+                    message: Cow::Borrowed("overflow when computing edge weight sum\n"),
                     anchor: "ns.c:1061",
                 });
             }
@@ -1443,7 +1447,9 @@ fn x_cutval(_ctx: &mut LayoutCtx, st: &mut DotState, f: EdgeIx) -> Result<(), La
             Some(s) => sum = s,
             None => {
                 return Err(LayoutFailure::Aborted {
-                    message: "overflow when computing edge weight sum\n",
+                    // no format arguments in C's literal (ns.c:1066) —
+                    // Borrowed
+                    message: Cow::Borrowed("overflow when computing edge weight sum\n"),
                     anchor: "ns.c:1066",
                 });
             }
