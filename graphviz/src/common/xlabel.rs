@@ -12,6 +12,11 @@
 //! C's sign behaviour verbatim — its area product is positive both for real
 //! overlaps and for rectangles disjoint in *both* axes, which is what drives
 //! the placement choice.
+//!
+//! M1 T1.5 (RULEBOOK §10.3): this is now the ONE copy of the solver — the
+//! `render/plain.rs` duplicate was verified behaviorally identical and
+//! deleted, and the module moved from `rich/` to `common/` so the engines
+//! (the xlabel producer per RULEBOOK §6 item 6) can reach it after T2.
 
 pub type Pt = (f64, f64);
 

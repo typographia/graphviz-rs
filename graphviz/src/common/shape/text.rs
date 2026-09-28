@@ -8,6 +8,10 @@
 //! terminator), the resolved font and the estimated size from
 //! [`crate::common::textspan::textspan_size`] — the LUT estimator the
 //! reference build itself uses, since it has no textlayout plugin either.
+//!
+//! M1 T1.5 relocation: moved verbatim from `rich/text.rs` with the shape
+//! stack it measures for (`common::shape`, design §4) — the engines size
+//! labels during layout, so this sits below `rich` in the module DAG.
 
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
 use crate::common::textspan::{Font, LINESPACING, textspan_size_from_bytes};

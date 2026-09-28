@@ -9,8 +9,12 @@
 //! map-only attributes (`HREF`, `TITLE`, …) are recognized but carry no
 //! geometric effect in M0.  Non-blank text before/after a `TABLE` is a syntax
 //! error, as in C.
+//!
+//! M1 T1.5 relocation: moved verbatim from `rich/html.rs` with the shape
+//! stack that sizes and ports it (`common::shape`, design §4 — html-table
+//! sizing is part of the relocated stack).
 
-use super::shape::Pt;
+use super::Pt;
 use crate::common::textspan::{Font, textspan_size_from_bytes};
 
 /// C: `UNSET_ALIGN`.
@@ -614,7 +618,7 @@ fn decode_entities(s: &str) -> String {
             if bytes.get(j) == Some(&b';') {
                 let len = j - ds;
                 if (2..=8).contains(&len)
-                    && let Some(v) = crate::rich::text::entity_value(&bytes[ds..j])
+                    && let Some(v) = super::text::entity_value(&bytes[ds..j])
                 {
                     push_utf8(&mut out, v);
                     i = j + 1;
@@ -847,7 +851,7 @@ fn measure_item(item: &mut Item, env: &Env) -> (f64, f64, f64, f64, f64) {
     }
     // the model holds one char per byte, so C's byte loop walks the projected
     // bytes (a decoded entity's UTF-8 bytes are that many chars here)
-    let sz = textspan_size_from_bytes(&crate::rich::text::project_latin1(&item.text), &tf);
+    let sz = textspan_size_from_bytes(&super::text::project_latin1(&item.text), &tf);
     item.size = (sz.size.0, sz.size.1);
     item.yoffset_layout = sz.yoffset_layout;
     item.yoffset_centerline = sz.yoffset_centerline;
@@ -1038,16 +1042,16 @@ pub fn pos_html_tbl(tbl: &mut Tbl, pos: (Pt, Pt), sides: u8) {
             let mut mask = 0u8;
             if sides != 0 {
                 if col == 0 {
-                    mask |= super::shape::SIDE_LEFT;
+                    mask |= super::SIDE_LEFT;
                 }
                 if row == 0 {
-                    mask |= super::shape::SIDE_TOP;
+                    mask |= super::SIDE_TOP;
                 }
                 if col + colspan == tbl.column_count {
-                    mask |= super::shape::SIDE_RIGHT;
+                    mask |= super::SIDE_RIGHT;
                 }
                 if row + rowspan == tbl.row_count {
-                    mask |= super::shape::SIDE_BOTTOM;
+                    mask |= super::SIDE_BOTTOM;
                 }
             }
             (
@@ -1141,7 +1145,7 @@ pub fn finish_tbl_box(tbl: &mut Tbl) -> (f64, f64) {
     let wd2 = tbl.data.b.1.0 / 2.0;
     let ht2 = tbl.data.b.1.1 / 2.0;
     let b = ((-wd2, -ht2), (wd2, ht2));
-    pos_html_tbl(tbl, b, super::shape::SIDE_ALL);
+    pos_html_tbl(tbl, b, super::SIDE_ALL);
     (b.1.0 - b.0.0, b.1.1 - b.0.1)
 }
 

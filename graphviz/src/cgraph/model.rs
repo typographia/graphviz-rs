@@ -448,7 +448,9 @@ pub struct Layout {
     /// `None` until filled. Producer: the T1.5-relocated shape stack
     /// (`bind_shape`/`poly_init`) — a projection, not a duplicate: `rich`'s
     /// `NodeDims` holds the same numbers today and the producers move with
-    /// the stack (design §3.2, "dedup, don't duplicate").
+    /// the stack (design §3.2, "dedup, don't duplicate"). Projection
+    /// wiring lands with T2, the first engine producer (ruled at the
+    /// T1.5 review).
     pub node_geom: Vec<Option<NodeGeom>>,
 }
 
@@ -508,10 +510,12 @@ pub struct ClusterGeom {
 /// One node's shape geometry — the emit-readable projection of the
 /// `Agnodeinfo_t` shape fields (types.h:417-420) that emit reuses
 /// ([`Layout::node_geom`] holds the table).
-// TODO(port): the producer is the T1.5-relocated shape stack; `rich`'s
-// `NodeDims` (rich/shape.rs:1132) carries the same measurements today, so
-// the projection collapses into one record when the stack lands in `common`
-// (dedup, don't duplicate — design §3.2).
+// TODO(port): RULED at the T1.5 review — T2 owns the wiring: dot's shape
+// init (class2 → `bind_shape`/`poly_init`, now in `common::shape`) writes
+// this projection, and `rich`'s `NodeDims` (rich/mod.rs:1002) collapses
+// into it then (dedup, don't duplicate — design §3.2). The stack landed in
+// `common` at T1.5; the projection wiring is new plumbing, not a move, so
+// it rides T2, the first engine producer.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct NodeGeom {
     /// `ND_bb(n)` (types.h:417) — the node's box (including the shape's

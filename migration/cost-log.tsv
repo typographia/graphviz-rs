@@ -21,3 +21,7 @@ step1-settings-gate	2026-09-28	-	-	0	controller (session, user-delegated install
 step4-t1-wave	2026-09-28	63.4	389685 (harness units)	3	sonnet impl + 2x opus review
 step4-t1-fix	2026-09-28	18.2	159 (harness units)	1	sonnet
 step4-t1-gate	2026-09-28	-	-	0	controller (toggle per DEV-011; debug+release+cvs CI all green)
+step4-t15-impl-attempt1	2026-09-28	204.0 (incl. retries; died SSL)	0 (died before report)	1	sonnet (work survived on disk, compile+suite green)
+step4-t15-recovery	2026-09-28	-	-	2	opus reviewers self-derive the lost report
+step4-t15-reviews	2026-09-28	-	686 (harness units)	2	opus x2 (270 + 416)
+step4-t15-gate	2026-09-28	-	-	0	controller (toggle per DEV-011; debug+release+cvs CI all green)

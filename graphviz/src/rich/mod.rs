@@ -7,10 +7,12 @@
 //! `lib/common/emit.c` (the emit order).  The port keeps the same stages:
 //!
 //! 1. *node/edge setup* — `common_init_node`/`common_init_edge`, the shape
-//!    `initfn`s, port lookups and label parsing ([`text`], [`shape`], [`html`]);
+//!    `initfn`s, port lookups and label parsing (`common::shape`'s `text`,
+//!    `shape` and `html` modules, relocated there at T1.5);
 //! 2. *geometry* — the `user_pos` coordinates `crate::gvc::layout` cached,
 //!    `compute_bb`, `neato_translate`, `neato_set_aspect`, the
-//!    `EDGETYPE_LINE` spline pass and `addXLabels` ([`spline`], [`xlabel`]);
+//!    `EDGETYPE_LINE` spline pass and `addXLabels` ([`spline`],
+//!    `common::xlabel`);
 //! 3. *emit* — `emit_graph`'s breadth-first node/edge walk feeding
 //!    `poly_gencode`/`record_gencode`/`emit_edge_graphics`, recorded as
 //!    [`Prim`]s for [`RichResult::to_svg_compat`] to write.
@@ -23,19 +25,21 @@
 
 pub mod color;
 pub mod color_names;
-pub mod html;
-pub mod shape;
 pub mod spline;
-pub mod text;
-pub mod xlabel;
+
+// M1 T1.5 (design §4): the shape/port/label-measure stack, the HTML-like
+// table module and the xlabel solver live in `common` now — rich consumes
+// them from there for emit.  The `shape`/`text`/`html`/`xlabel`/`Pt` names
+// below keep this module's call sites path-identical to the pre-move code.
+use crate::common::shape::{self, Pt, html, text};
+use crate::common::warn_stderr;
+use crate::common::xlabel;
 
 use std::io;
 
 use crate::cgraph::model::{AttrCat, Graph, GraphKind, NodeId};
 use crate::common::textspan::Font;
 use crate::render::fmt::{fmt_f, fmt_g};
-
-use shape::Pt;
 
 /// C: `DEFAULT_COLOR`/`DEFAULT_FILL` (const.h).
 pub const DEFAULT_COLOR: &str = "black";
@@ -787,17 +791,6 @@ fn node_pencolor(graph: &Graph, id: NodeId, scheme: &color::ColorScheme) -> Pain
     } else {
         to_paint(color::resolve(scheme, &name))
     }
-}
-
-/// Writes one of C's `agwarningf` diagnostics to stderr, byte-projected like
-/// `cgraph::write`'s `put` (the model text is Latin-1).
-pub(crate) fn warn_stderr(text: &str) {
-    use std::io::Write as _;
-    let mut buf = Vec::with_capacity(text.len() + 9);
-    buf.extend_from_slice(b"Warning: ");
-    buf.extend_from_slice(&text::project_latin1(text));
-    buf.push(b'\n');
-    let _ = std::io::stderr().write_all(&buf);
 }
 
 /// C: `common_init_node` + the shape `initfn` + `gv_nodesize`.
@@ -1566,13 +1559,13 @@ pub fn simple_scale_applies(graph: &Graph) -> bool {
         return false;
     };
     let iszero = |v: f64| v.abs() < 0.000000001;
-    let Some((x, n1)) = crate::gvc::c_strtod(p) else {
+    let Some((x, n1)) = crate::common::strconv::c_strtod(p) else {
         return false;
     };
     let mut count = 1;
     let mut y = x;
     if p.as_bytes().get(n1) == Some(&b',')
-        && let Some((y2, _)) = crate::gvc::c_strtod(&p[n1 + 1..])
+        && let Some((y2, _)) = crate::common::strconv::c_strtod(&p[n1 + 1..])
     {
         count = 2;
         y = y2;

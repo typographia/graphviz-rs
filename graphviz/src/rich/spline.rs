@@ -10,8 +10,15 @@
 //! is drawn at the node boundary.  Only the `normal` arrow type is ported (the
 //! corpus' default head); the other types need `arrow_match_name`'s attribute
 //! grammar and are an M0 boundary.
+//!
+//! M1 T1.5 (design §4): the shape types this module clips against, the port
+//! warnings' `chkPort` and the `bezier`/`bezier_clip` primitives moved to
+//! `common::shape` with the rest of the shape stack — this module consumes
+//! them from there (same single implementation the engines call), and the
+//! `pos` scan parses floats through `common::strconv` instead of `gvc`.
 
-use super::shape::{NodeDims, PolyInfo};
+use crate::common::shape::bezier::{bezier, bezier_clip};
+use crate::common::shape::{NodeDims, PolyInfo};
 
 pub type Pt = (f64, f64);
 
@@ -233,11 +240,11 @@ fn gv_isspace(c: u8) -> bool {
 /// literal comma matches exactly that byte (whitespace may surround the
 /// numbers, `%lf` skips it itself).  Returns the point and the index past it.
 fn scan_xy_at(s: &str, at: usize) -> Option<(Pt, usize)> {
-    let (x, n1) = crate::gvc::c_strtod(&s[at..])?;
+    let (x, n1) = crate::common::strconv::c_strtod(&s[at..])?;
     if s.as_bytes().get(at + n1) != Some(&b',') {
         return None;
     }
-    let (y, n2) = crate::gvc::c_strtod(&s[at + n1 + 1..])?;
+    let (y, n2) = crate::common::strconv::c_strtod(&s[at + n1 + 1..])?;
     Some(((x, y), at + n1 + 1 + n2))
 }
 
@@ -369,29 +376,6 @@ fn approx_eqpt(p: Pt, q: Pt, eps: f64) -> bool {
     dist(p, q) <= eps
 }
 
-/// C: `Bezier` (utils.c, Glassner) — evaluate and split at `t`.
-pub fn bezier(v: &[Pt; 4], t: f64) -> ([Pt; 4], [Pt; 4]) {
-    let mut vtemp = [[(0.0, 0.0); 4]; 4];
-    for j in 0..4 {
-        vtemp[0][j] = v[j];
-    }
-    for i in 1..4 {
-        for j in 0..4 - i {
-            vtemp[i][j] = (
-                (1.0 - t) * vtemp[i - 1][j].0 + t * vtemp[i - 1][j + 1].0,
-                (1.0 - t) * vtemp[i - 1][j].1 + t * vtemp[i - 1][j + 1].1,
-            );
-        }
-    }
-    let mut left = [(0.0, 0.0); 4];
-    let mut right = [(0.0, 0.0); 4];
-    for j in 0..4 {
-        left[j] = vtemp[j][0];
-        right[j] = vtemp[3 - j][j];
-    }
-    (left, right)
-}
-
 /// C: `check_control_points` + `ptToLine2` (`HW = 2`).
 fn check_control_points(cp: &[Pt; 4]) -> bool {
     const HW: f64 = 2.0;
@@ -439,7 +423,7 @@ pub fn update_bb_bz(bb: &mut (Pt, Pt), cp: &[Pt; 4]) {
 pub enum EndShape<'a> {
     Poly(&'a PolyInfo, &'a NodeDims),
     /// the record's root field plus the node's `penwidth` attribute
-    Record(&'a super::shape::Field, f64),
+    Record(&'a crate::common::shape::Field, f64),
     None,
 }
 
@@ -451,51 +435,12 @@ fn has_shape(shape: &EndShape<'_>) -> bool {
 
 fn inside_test(shape: &EndShape<'_>, bp: Option<&(Pt, Pt)>, p: Pt) -> bool {
     match shape {
-        EndShape::Poly(info, nd) => super::shape::poly_inside(info, nd, bp, p),
-        EndShape::Record(root, pw) => super::shape::record_inside(root, bp.copied(), *pw, p),
+        EndShape::Poly(info, nd) => crate::common::shape::poly_inside(info, nd, bp, p),
+        EndShape::Record(root, pw) => {
+            crate::common::shape::record_inside(root, bp.copied(), *pw, p)
+        }
         EndShape::None => false,
     }
-}
-
-/// C: `bezier_clip(inside, sp, left_inside)` — binary search for the boundary.
-pub(crate) fn bezier_clip(inside: &dyn Fn(Pt) -> bool, sp: &mut [Pt; 4], left_inside: bool) {
-    let mut seg;
-    let mut best = *sp;
-    let mut low = 0.0f64;
-    let mut high = 1.0f64;
-    let mut found = false;
-    let mut pt = if left_inside { sp[0] } else { sp[3] };
-    loop {
-        let opt = pt;
-        let t = (high + low) / 2.0;
-        let (left, right) = bezier(sp, t);
-        if left_inside {
-            // C: `Right[j] = Vtemp[degree - j][j]`, so the evaluated point is
-            // Right[0] and the kept half is [t, 1]
-            pt = right[0];
-            seg = right;
-        } else {
-            pt = left[3];
-            seg = left;
-        }
-        if inside(pt) {
-            if left_inside {
-                low = t;
-            } else {
-                high = t;
-            }
-            best = seg;
-            found = true;
-        } else if left_inside {
-            high = t;
-        } else {
-            low = t;
-        }
-        if !((opt.0 - pt.0).abs() > 0.5 || (opt.1 - pt.1).abs() > 0.5) {
-            break;
-        }
-    }
-    *sp = if found { best } else { seg };
 }
 
 /// C: `shape_clip0` — clip the (node-relative) curve to the shape.
@@ -530,8 +475,8 @@ pub fn clip_and_install(
     head_shape: &EndShape<'_>,
     tail_coord: Pt,
     head_coord: Pt,
-    tail_port: &super::shape::Port,
-    head_port: &super::shape::Port,
+    tail_port: &crate::common::shape::Port,
+    head_port: &crate::common::shape::Port,
     sflag0: u32,
     eflag0: u32,
     tail_penwidth: f64,
@@ -988,16 +933,16 @@ pub fn edge_midpoint(spl: &Bezier) -> Pt {
 pub fn make_straight_edges(
     tail_coord: Pt,
     head_coord: Pt,
-    _leader_tail_port: &super::shape::Port,
-    _leader_head_port: &super::shape::Port,
+    _leader_tail_port: &crate::common::shape::Port,
+    _leader_head_port: &crate::common::shape::Port,
     nodesep: f64,
     penwidth: f64,
     #[allow(unused_variables)] arrowsize: f64,
     specs: &[(
         Pt,
         Pt,
-        &super::shape::Port,
-        &super::shape::Port,
+        &crate::common::shape::Port,
+        &crate::common::shape::Port,
         EndShape<'_>,
         EndShape<'_>,
         u32,
@@ -1093,8 +1038,8 @@ fn self_left(
     coord: Pt,
     lw: f64,
     shape: &EndShape<'_>,
-    tail_port: &super::shape::Port,
-    head_port: &super::shape::Port,
+    tail_port: &crate::common::shape::Port,
+    head_port: &crate::common::shape::Port,
     sflag: u32,
     eflag: u32,
     cnt: usize,
@@ -1157,8 +1102,8 @@ fn self_top(
     rw: f64,
     ht: f64,
     shape: &EndShape<'_>,
-    tail_port: &super::shape::Port,
-    head_port: &super::shape::Port,
+    tail_port: &crate::common::shape::Port,
+    head_port: &crate::common::shape::Port,
     sflag: u32,
     eflag: u32,
     cnt: usize,
@@ -1231,8 +1176,8 @@ fn self_bottom(
     coord: Pt,
     ht: f64,
     shape: &EndShape<'_>,
-    tail_port: &super::shape::Port,
-    head_port: &super::shape::Port,
+    tail_port: &crate::common::shape::Port,
+    head_port: &crate::common::shape::Port,
     sflag: u32,
     eflag: u32,
     cnt: usize,
@@ -1310,11 +1255,11 @@ pub struct SelfArcParams<'a> {
 /// leader's port sides.
 pub fn make_self_edge(
     p: &SelfArcParams<'_>,
-    tail_port: &super::shape::Port,
-    head_port: &super::shape::Port,
+    tail_port: &crate::common::shape::Port,
+    head_port: &crate::common::shape::Port,
     bb: &mut (Pt, Pt),
 ) -> (Vec<Bezier>, Vec<Option<Pt>>) {
-    use super::shape::{SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT, SIDE_TOP};
+    use crate::common::shape::{SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT, SIDE_TOP};
     if (!tail_port.defined && !head_port.defined)
         || ((tail_port.side & SIDE_LEFT) == 0
             && (head_port.side & SIDE_LEFT) == 0
@@ -1416,8 +1361,8 @@ pub fn self_right(
     coord: Pt,
     rw: f64,
     shape: &EndShape<'_>,
-    tail_port: &super::shape::Port,
-    head_port: &super::shape::Port,
+    tail_port: &crate::common::shape::Port,
+    head_port: &crate::common::shape::Port,
     sflag: u32,
     eflag: u32,
     #[allow(unused_variables)] cnt: usize,
@@ -1526,17 +1471,20 @@ mod user_spline_tests {
     /// C: `strtod`'s prefix — inf/nan and hex floats are part of `%lf`.
     #[test]
     fn c_strtod_prefixes() {
-        assert_eq!(crate::gvc::c_strtod("inf"), Some((f64::INFINITY, 3)));
+        assert_eq!(
+            crate::common::strconv::c_strtod("inf"),
+            Some((f64::INFINITY, 3))
+        );
         // 2 whitespace + sign + 3 letters
         assert_eq!(
-            crate::gvc::c_strtod("  -INFx"),
+            crate::common::strconv::c_strtod("  -INFx"),
             Some((f64::NEG_INFINITY, 6))
         );
         // NaN != NaN, so compare the consumed length and the value separately
-        let (v, used) = crate::gvc::c_strtod("nan(3)").expect("nan parses");
+        let (v, used) = crate::common::strconv::c_strtod("nan(3)").expect("nan parses");
         assert_eq!(used, 6);
         assert!(v.is_nan());
         // "0x" + "10" + "p1" — the exponent counts toward the consumed length
-        assert_eq!(crate::gvc::c_strtod("0x10p1"), Some((32.0, 6)));
+        assert_eq!(crate::common::strconv::c_strtod("0x10p1"), Some((32.0, 6)));
     }
 }

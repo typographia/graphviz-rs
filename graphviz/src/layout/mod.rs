@@ -8,23 +8,18 @@
 //! * **Renderers stay engine-blind** (P23). Engines communicate results only
 //!   through `cgraph::model::Layout`'s documented emit-surface fields.
 //! * **Engines depend downward only** (design §5): the engine impls use the
-//!   model and `common`, never `rich` or `gvc`. The M0 nop *implementation
-//!   body* still lives in `gvc.rs` for one task more — its port-warning and
-//!   float-parse helpers sit above this layer until T1.5 relocates them into
-//!   `common` (see the TODO below); its trait impl already lives behind
-//!   [`LayoutEngine`].
+//!   model and `common`, never `rich` or `gvc`. Since T1.5 the nop
+//!   implementation body lives here too ([`nop`], relocated from `gvc.rs`
+//!   per RULEBOOK §6 ledger item 5, once the shape/port stack and the
+//!   float-parse family it consumed moved into `common`); `gvc.rs` keeps the
+//!   plugin objects and calls it across the module boundary.
 //!
 //! Interface evolutions are ledgered with their reason (RULEBOOK §6): this
 //! module's `ctx` parameter is the first evolution beyond C's two vtable
 //! methods, and a [`LayoutCtx`] member beyond design §2's two requires a
 //! ledgered ruling.
 
-// TODO(port): move the nop implementation body here as `layout/nop.rs`
-// (design §4) at T1.5, when the shape/port stack and the float-parse helpers
-// it uses move down into `common`. Doing it at T1 would need
-// `layout → rich`/`layout → gvc` imports — edges the design's module DAG
-// forbids — because `nop` collects `chkPort` warnings through `rich::shape`
-// and parses `pos`/`z` with `gvc`'s `c_strtod` family today.
+pub mod nop;
 
 use crate::cgraph::model::Graph;
 
@@ -93,7 +88,7 @@ pub enum DiagLevel {
 // stream, fold `reset()` into the per-graph exit like cmd/dot/dot.c:74,81,
 // and then upgrade DEV-005's stderr subset-match to full equality. Until
 // then nothing prints from here, which is why the M0 nop path keeps its own
-// diagnostic delivery (LayoutFailure::Nop + `rich::warn_stderr`).
+// diagnostic delivery (LayoutFailure::Nop + `common::warn_stderr`).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Diagnostics {
     records: Vec<Diag>,

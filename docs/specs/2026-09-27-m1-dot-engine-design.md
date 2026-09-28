@@ -368,6 +368,9 @@ the same multiple-cut-points rule applies there.
   ND_order.
 - **T6** dotsplines.c + conc.c/flat.c/fastgr.c/sameport.c — spline routing;
   feeds the (T1.5-relocated) clip/inside stack and the emit surface.
+  T1.5-review note: consume `common::shape`'s bezier/bezier_clip — NOT
+  plain.rs's pre-existing local variants (:186/:2818/:2848, M0-era struct-Pt
+  implementations that stay for the plain renderer until the T6 flip).
 - **T7** compound.c + support/pack.rs.
 - **T7a** the dot render core: attach_attrs (output.c:151-284) + root/
   cluster label attach + `\L` label handling (RULEBOOK §10.5, labels.c:302-

@@ -73,7 +73,7 @@ accepted corpus. Silent divergence is the one unforgivable defect class.
 | `print` bit | Declarations via node/edge statements set values with print **off**; `attrstmt` sets print **on**; an attr prints iff its value differs from the default under the (content, html) pair — comparison is **symmetric** (write.c:494) | T10 |
 | `-Tcanon` | parse → **dot_rank prefix mutation** (`collapse_sets`/`node_induce` on clusters) → write. Not a pure parse→write | P19; dot.c:63-72, rank.c:186-368 |
 | nop layout | `nop_init_edges` (neatoinit.c:535→552) installs edge splines from `pos` **before** `compute_bb`; nop≥2 reuses user splines verbatim, nop1 routes | P10 |
-| xlabel placement | The C solver's *order*, not just its result: objs interleaved per node (node, its xlabel, its out-edge labels by e_seq; postproc.c:444-556); candidate scan = Hilbert-key asc, equal keys in reverse-insert, RTree leaf scan reversed; >64 objects (NODECARD) → loud refusal. Implemented **once**, shared | P22; rich/xlabel.rs ↔ plain.rs must stay one algorithm — M1 dedups the two M0 copies |
+| xlabel placement | The C solver's *order*, not just its result: objs interleaved per node (node, its xlabel, its out-edge labels by e_seq; postproc.c:444-556); candidate scan = Hilbert-key asc, equal keys in reverse-insert, RTree leaf scan reversed; >64 objects (NODECARD) → loud refusal. Implemented **once**, shared | P22; the M0 copies (rich/xlabel.rs ↔ plain.rs) were deduped into `common/xlabel.rs` at M1 T1.5 (behavior-identity proved in the T1.5 review) |
 | Ports | `chkPort` first-colon split (poly aims by pre-colon); `resolvePort` re-runs `compassPort` with NULL compass when closest side is NULL (shapes.c:4326-4331); `compassPoint` IS_BOX exact corners; record unknown field passes `portname` (shapes.c:3751-3753); self-edge router family `selfRight/selfLeft/selfTop/selfBottom` incl. the pair-32/65 `tp.y==hp.y` flip (splines.c:1005-1010) | ~40 review-chain fixes in T14/T14b came from these exact sites — re-porting any port code without these anchors will regress them |
 
 **The BUG rule:** reproduce C defects bug-for-bug when they are deterministic
@@ -109,15 +109,19 @@ feature + C anchor, exit 1, zero stdout. Deferred work uses greppable markers:
   mechanical: `ND_coord`→`ND_coord`-documented fields, `ED_spl`, `agwrite`,
   `agfstout`, `compute_bb`, `chkPort`, … Every nontrivial helper's doc comment
   cites its C file:line anchor (`init_nop (neatoinit.c:526-534)`).
-- Module map: `cgraph/` (cdt, model, lexer, parser, write) · `render/` (fmt,
-  svg, plain — engine-blind) · `rich/` (SVG page model: mod, text, spline,
-  shape, html, xlabel) · `gvc.rs` (Engine/Format/Job selection + nop layout) ·
+- Module map (amended at T1/T1.5): `cgraph/` (cdt, model, lexer, parser,
+  write) · `common/` (engine-reachable shared code: textspan, shape/ = the
+  shape/port/label-measure stack incl. text+html+bezier, strconv = the
+  c_strtod family, xlabel = the one solver, warn_stderr) · `render/` (fmt,
+  svg, plain — engine-blind) · `rich/` (SVG page model: mod, color,
+  color_names, spline) · `layout/` (mod = trait + ctx; nop.rs = the nop
+  engine) · `gvc.rs` (Engine/Format/Job selection + the plugin objects) ·
   `cli.rs` (argv, exit codes, stdio).
 - **Renderers are engine-blind** (P23): they consume `g.layout` state only,
   never engine identity. `Job::layout` is the single pluggable seam.
 - Cross-renderer algorithms (xlabel solver, entity tables, port geometry) exist
-  **once**. M0 shipped two xlabel copies as an emergency; M1 dedups — do not
-  add a third anywhere.
+  **once**. M0 shipped two xlabel copies as an emergency; the T1.5 dedup
+  collapsed them into `common/xlabel.rs` — do not add a second anywhere.
 - Tests live in `graphviz/tests/*_c.rs`, one suite per C surface
   (`canon_c`, `nop_c`, `svg_c`, `plain_c`, `fmt_c`, `lexer_c`, `cdt_c`,
   `textspan_c`, `cross_validate`). Floats in assertions go through
@@ -200,6 +204,14 @@ single-entry `gvlayout` plugin API:
      points, `None` until placed, producer "all placed engines".
      Renderers are engine-blind (P23) and cannot branch on the writer.
 
+  **T1.5 ledger (2026-09-28):**
+  8. *`layout → render::fmt` edge* — `layout/nop.rs`'s addZ formats with
+     `render::fmt::fmt_f` (C's `%lf`). Sanctioned exception to the
+     engines-depend-downward rule: RULEBOOK §1 names `render::fmt` the
+     only float→text channel and the once-rule forbids duplicating it
+     into common; `render::fmt` is a leaf (zero `crate::` imports), so
+     no cycle. Design §5's own clause: "a ruling, not a workaround".
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
@@ -268,8 +280,11 @@ Ordered entry work, from the M0 ledger / final review:
    redesign — an adversarial design-doc review + pilot instead.
 2. **cross_validate floor hardening** (ledger N-F1): canon/dot floors →
    `corpus.len()`; flip `golden/dot` from reference-only to a real byte gate.
-3. **xlabel solver dedup**: `rich/xlabel.rs` vs `render/plain.rs` → one
-   algorithm (§4). Any order-semantics fix lands once, here (P22).
+3. **xlabel solver dedup** — DONE at M1 T1.5: one algorithm in
+   `common/xlabel.rs` (the C-faithful rich variant kept — RTreeSearch
+   grown-rect pre-filter, xlabels.c:525-530; behavior-identity with
+   plain's deleted copy proved in the T1.5 review). Any order-semantics
+   fix lands once, there (P22).
 4. **`plain` nop2 edge-pos context**: parameterize the render path (or carry
    splines in `Layout`) so the loud refusal becomes C's actual reuse behavior.
 5. **Label subsystem** (one M1 work package): `\L` record-field substitution
@@ -280,7 +295,8 @@ Ordered entry work, from the M0 ledger / final review:
    subset-matching to full equality.
 7. **Hygiene burn-down** at the branch point: 25 clippy warnings (allow with
    reasons where C-mirroring is deliberate); `Pt` alias dedup + doc
-   (`rich/spline.rs:16`, `rich/xlabel.rs:16`); lexer `#line` near-lexeme
+   (`rich/spline.rs:16`, `common/xlabel.rs`, plus the T1 instance at
+   `cgraph/model.rs`); lexer `#line` near-lexeme
    diagnostics + `ParseError::col`; subgraph-level `layout=` setattr warning.
 8. **Perf/fuzz watchlist**: deep-nesting quadratic model walk (before M1
    ranking); panic-capable invariant sites on the fuzzing checklist

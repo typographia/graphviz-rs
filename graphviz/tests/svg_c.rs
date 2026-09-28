@@ -627,17 +627,17 @@ fn aabbaabb_disjoint_in_both_axes_scores_zero() {
     let here = [0.0, 0.0, 10.0, 10.0];
     // disjoint in both axes: the pre-fix port returned (−990)² > 0 here
     let far = [1000.0, 1000.0, 1010.0, 1010.0];
-    assert_eq!(graphviz::rich::xlabel::aabbaabb_area(here, far), 0.0);
+    assert_eq!(graphviz::common::xlabel::aabbaabb_area(here, far), 0.0);
     // disjoint in one axis only: also 0 (C's product would be negative)
     let aside = [20.0, 0.0, 30.0, 10.0];
-    assert_eq!(graphviz::rich::xlabel::aabbaabb_area(here, aside), 0.0);
+    assert_eq!(graphviz::common::xlabel::aabbaabb_area(here, aside), 0.0);
     // touching edges: `Overlap` counts it, and the area is 0
     let touching = [10.0, 10.0, 20.0, 20.0];
-    assert_eq!(graphviz::rich::xlabel::aabbaabb_area(here, touching), 0.0);
+    assert_eq!(graphviz::common::xlabel::aabbaabb_area(here, touching), 0.0);
     // a real overlap: the intersection area
     let overlapping = [5.0, 5.0, 15.0, 15.0];
     assert_eq!(
-        graphviz::rich::xlabel::aabbaabb_area(here, overlapping),
+        graphviz::common::xlabel::aabbaabb_area(here, overlapping),
         25.0
     );
 }
@@ -735,7 +735,7 @@ fn rounded_style_fails_loudly() {
 #[test]
 #[should_panic(expected = "non-Latin-1 projection")]
 fn model_strings_project_to_latin1_bytes() {
-    let _ = graphviz::rich::text::project_latin1("\u{2022}");
+    let _ = graphviz::common::shape::text::project_latin1("\u{2022}");
 }
 
 /// P13 in action: the CLI's Latin-1 model makes multi-byte UTF-8 labels round
@@ -768,7 +768,7 @@ fn utf8_label_survives_the_round_trip() {
 /// for C's `bsearch`, 252 entries, spot-checked values.
 #[test]
 fn entity_table_is_the_full_transcription() {
-    let table = graphviz::rich::text::ENTITIES;
+    let table = graphviz::common::shape::text::ENTITIES;
     assert_eq!(table.len(), 252, "entities.h carries 252 entries");
     for pair in table.windows(2) {
         assert!(
@@ -788,7 +788,7 @@ fn entity_table_is_the_full_transcription() {
         ("amp", 38),
     ] {
         assert_eq!(
-            graphviz::rich::text::ENTITIES
+            graphviz::common::shape::text::ENTITIES
                 .iter()
                 .find(|(n, _)| *n == name)
                 .map(|(_, v)| *v),
@@ -805,7 +805,7 @@ fn entity_table_is_the_full_transcription() {
 /// (probed: `dot -Knop1 -Tsvg` on `label="A&#;B&#x;C&#0;D&amp;E&lt;"`).
 #[test]
 fn html_entity_grammar_matches_the_reference() {
-    let conv = graphviz::rich::text::html_entity_utf8;
+    let conv = graphviz::common::shape::text::html_entity_utf8;
     let s = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap();
     // valueless references eat the reference and leave the `&`
     assert_eq!(s(&conv("A&#;B")), "A&B");

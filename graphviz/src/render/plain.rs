@@ -114,11 +114,6 @@ const ARROW_WIDTH: f64 = 0.35;
 const MILLIPOINT: f64 = 0.001;
 /// emit.c:739 — `check_control_points`' maximum distance from the line.
 const HW: f64 = 2.0;
-/// xlabels.h — the candidate grid denominators.
-const XLXDENOM: f64 = 8.0;
-const XLYDENOM: f64 = 2.0;
-/// xlabels.h — the nine neighbor slots of `xlintersections`.
-const XLNBR: usize = 9;
 /// `graph_init`'s `GD_nodesep = POINTS(nodesep)` (input.c:658-659) with the
 /// `DEFAULT_NODESEP`/`MIN_NODESEP` of const.h:85-86.
 const DEFAULT_NODESEP: f64 = 0.25;
@@ -536,7 +531,7 @@ fn make_simple_label(lbl: &mut Label) {
 }
 
 /// `htmlEntityUTF8` (utils.c:1183-1251), shared with the SVG path's
-/// transcription in [`crate::rich::text`] — one implementation of the
+/// transcription in [`crate::common::shape::text`] — one implementation of the
 /// grammar, the entity table and the UTF-8 fold, so the two renderers cannot
 /// drift (the model holds one char per byte, and the shared version returns
 /// the bytes).
@@ -565,7 +560,7 @@ fn make_simple_label(lbl: &mut Label) {
 /// gap; documented rather than guarded because the port's output is a
 /// complete rendering, never a truncated one.
 fn html_entity_utf8(text: &str) -> String {
-    crate::rich::text::html_entity_utf8(text)
+    crate::common::shape::text::html_entity_utf8(text)
         .iter()
         .map(|&b| b as char)
         .collect()
@@ -1211,13 +1206,13 @@ impl<'a> HtmlParser<'a> {
             }
             if c == '&'
                 && let Some((v, used)) =
-                    crate::rich::text::html_entity_chars(&self.chars[*pos + 1..])
+                    crate::common::shape::text::html_entity_chars(&self.chars[*pos + 1..])
             {
                 if v == 0 {
                     out.push('&');
                 } else {
                     // expat emits well-formed UTF-8 for `&#NNN;`
-                    crate::rich::text::push_code_point_xml(out, v);
+                    crate::common::shape::text::push_code_point_xml(out, v);
                 }
                 *pos += 1 + used;
                 continue;
@@ -3837,14 +3832,6 @@ fn edge_midpoint(e: &EdgeGeom) -> Pt {
 
 // ---------------------------------------------------------- xlabel solver
 
-/// `BestPos_t` (xlabels.h).
-#[derive(Clone, Copy)]
-struct BestPos {
-    pos: Pt,
-    n: u32,
-    area: f64,
-}
-
 /// The `xlabel_t` slots of `addXLabels`.
 struct XLabel {
     sz: Pt,
@@ -3866,392 +3853,6 @@ struct XObject {
     lbl: Option<usize>,
 }
 
-/// The neighbor slots (xlabels.h:59-67).
-const XLPXPY: usize = 0;
-const XLCXPY: usize = 1;
-const XLNXPY: usize = 2;
-const XLPXCY: usize = 3;
-#[allow(dead_code)]
-const XLCXCY: usize = 4;
-#[allow(dead_code)]
-const XLNXCY: usize = 5;
-const XLPXNY: usize = 6;
-const XLCXNY: usize = 7;
-const XLNXNY: usize = 8;
-
-/// `objp2rect` (xlabels.c:175-182): the integral rectangle of an object.
-fn objp2rect(pos: Pt, sz: Pt) -> [f64; 4] {
-    [
-        pos.x.round(),
-        pos.y.round(),
-        (pos.x + sz.x).round(),
-        (pos.y + sz.y).round(),
-    ]
-}
-
-/// `objplp2rect` (xlabels.c:185-193): the rectangle of an object's label.
-fn objplp2rect(pos: Pt, sz: Pt) -> [f64; 4] {
-    [
-        pos.x.round(),
-        pos.y.round(),
-        (pos.x + sz.x).round(),
-        (pos.y + sz.y).round(),
-    ]
-}
-
-/// `aabbaabb` (xlabels.c:141-156); `Overlap(r, s)` (rectangle.h) is any
-/// separation.
-fn aabb_aabb(r: [f64; 4], s: [f64; 4]) -> f64 {
-    if r[0] > s[2] || s[0] > r[2] || r[1] > s[3] || s[1] > r[3] {
-        return 0.0;
-    }
-    let iminx = r[0].max(s[0]);
-    let iminy = r[1].max(s[1]);
-    let imaxx = r[2].min(s[2]);
-    let imaxy = r[3].min(s[3]);
-    (imaxx - iminx) * (imaxy - iminy)
-}
-
-/// `getintrsxi` (xlabels.c:213-243): which neighbor slot candidate `cp`
-/// occupies relative to `op`.
-fn getintrsxi(objs: &[XObject], xls: &[XLabel], op: usize, cp: usize) -> Option<usize> {
-    let lset = objs[op].lbl.map(|l| xls[l].set).unwrap_or(false);
-    let clset = objs[cp].lbl.map(|l| xls[l].set).unwrap_or(false);
-    if !lset || !clset {
-        return None;
-    }
-    let (o, c) = (objs[op].pos, objs[cp].pos);
-    if (o.x == 0.0 && o.y == 0.0) || (c.x == 0.0 && c.y == 0.0) {
-        return None;
-    }
-    if c.y < o.y {
-        if c.x < o.x {
-            return Some(XLPXPY);
-        }
-        if c.x > o.x {
-            return Some(XLNXPY);
-        }
-        return Some(XLCXPY);
-    }
-    if c.y > o.y {
-        if c.x < o.x {
-            return Some(XLPXNY);
-        }
-        if c.x > o.x {
-            return Some(XLNXNY);
-        }
-        return Some(XLCXNY);
-    }
-    if c.x < o.x {
-        return Some(XLPXCY);
-    }
-    if c.x > o.x {
-        return Some(XLNXCY);
-    }
-    None
-}
-
-/// `recordointrsx`/`recordlintrsx` (xlabels.c:246-303): record the
-/// intersecting candidate and return the area to accumulate.
-fn record_intrsx(
-    objs: &[XObject],
-    xls: &[XLabel],
-    op: usize,
-    cp: usize,
-    rp: [f64; 4],
-    a: f64,
-    intrsx: &mut [Option<usize>; XLNBR],
-) -> f64 {
-    let slot = getintrsxi(objs, xls, op, cp).unwrap_or(5);
-    match intrsx[slot] {
-        Some(prev) => {
-            let p = &objs[prev];
-            let mut maxa = 0.0f64;
-            let srect = objp2rect(p.pos, p.sz);
-            let sa = aabb_aabb(rp, srect);
-            if sa > a {
-                maxa = sa;
-            }
-            if let Some(pl) = p.lbl {
-                let l = &xls[pl];
-                let srect = objplp2rect(l.pos, l.sz);
-                let sa = aabb_aabb(rp, srect);
-                if sa > a {
-                    maxa = maxa.max(sa);
-                }
-            }
-            if maxa > 0.0 {
-                return maxa;
-            }
-            intrsx[slot] = Some(cp);
-            a
-        }
-        None => {
-            intrsx[slot] = Some(cp);
-            a
-        }
-    }
-}
-
-/// `xlintersections` (xlabels.c:306-356), iterating candidates in
-/// `candidate_order` — the replication of `RTreeSearch`'s scan order (see
-/// [`hilbert_candidate_order`]). The order matters: `recordointrsx`
-/// (xlabels.c:246-273) keeps or replaces each slot's representative by scan
-/// order, `intrsx` persists across the nine probes, and `nbp.area < bp.area`
-/// (xlabels.c:383 and friends) picks a probe from it.
-fn xl_intersections(
-    objs: &[XObject],
-    xls: &[XLabel],
-    objp: usize,
-    candidate_order: &[usize],
-    intrsx: &mut [Option<usize>; XLNBR],
-) -> BestPos {
-    let li = objs[objp]
-        .lbl
-        .expect("xlintersections: object carries a label");
-    let mut bp = BestPos {
-        pos: xls[li].pos,
-        n: 0,
-        area: 0.0,
-    };
-    // `lblenclosing`: size-0 objects strictly inside the candidate label
-    for (i, o) in objs.iter().enumerate() {
-        if i == objp {
-            continue;
-        }
-        if o.sz.x > 0.0 && o.sz.y > 0.0 {
-            continue;
-        }
-        let l = &xls[li];
-        if o.pos.x > l.pos.x
-            && o.pos.x < l.pos.x + l.sz.x
-            && o.pos.y > l.pos.y
-            && o.pos.y < l.pos.y + l.sz.y
-        {
-            bp.n += 1;
-        }
-    }
-    let l = &xls[li];
-    let rect = objplp2rect(l.pos, l.sz);
-    for &ci in candidate_order {
-        if ci == objp {
-            continue;
-        }
-        let cp = &objs[ci];
-        // label-object intersect
-        let srect = objp2rect(cp.pos, cp.sz);
-        let a = aabb_aabb(rect, srect);
-        if a > 0.0 {
-            let ra = record_intrsx(objs, xls, objp, ci, rect, a, intrsx);
-            bp.n += 1;
-            bp.area += ra;
-        }
-        // label-label intersect
-        let Some(cl) = cp.lbl else { continue };
-        if !xls[cl].set {
-            continue;
-        }
-        let l2 = &xls[cl];
-        let srect = objplp2rect(l2.pos, l2.sz);
-        let a = aabb_aabb(rect, srect);
-        if a > 0.0 {
-            let ra = record_intrsx(objs, xls, objp, ci, rect, a, intrsx);
-            bp.n += 1;
-            bp.area += ra;
-        }
-    }
-    bp
-}
-
-/// `xladjust` (xlabels.c:363-494): the nine candidate positions, then the
-/// two sliding sweeps.
-fn xl_adjust(
-    objs: &mut [XObject],
-    xls: &mut [XLabel],
-    objp: usize,
-    candidate_order: &[usize],
-) -> BestPos {
-    let li = objs[objp].lbl.expect("xladjust: object carries a label");
-    let xincr = (2.0 * xls[li].sz.x + objs[objp].sz.x) / XLXDENOM;
-    let yincr = (2.0 * xls[li].sz.y + objs[objp].sz.y) / XLYDENOM;
-    let mut intrsx = [None; XLNBR];
-    let obj_pos = objs[objp].pos;
-    let obj_sz = objs[objp].sz;
-    let (lsz_x, lsz_y) = (xls[li].sz.x, xls[li].sz.y);
-
-    // x left / top
-    xls[li].pos.x = obj_pos.x - lsz_x;
-    xls[li].pos.y = obj_pos.y + obj_sz.y;
-    let mut bp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
-    if bp.n == 0 {
-        return bp;
-    }
-    // x left / mid
-    xls[li].pos.y = obj_pos.y;
-    let mut nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
-    if nbp.n == 0 {
-        return nbp;
-    }
-    if nbp.area < bp.area {
-        bp = nbp;
-    }
-    // x left / bottom
-    xls[li].pos.y = obj_pos.y - lsz_y;
-    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
-    if nbp.n == 0 {
-        return nbp;
-    }
-    if nbp.area < bp.area {
-        bp = nbp;
-    }
-    // x mid / top
-    xls[li].pos.x = obj_pos.x;
-    xls[li].pos.y = obj_pos.y + obj_sz.y;
-    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
-    if nbp.n == 0 {
-        return nbp;
-    }
-    if nbp.area < bp.area {
-        bp = nbp;
-    }
-    // x mid / bottom
-    xls[li].pos.y = obj_pos.y - lsz_y;
-    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
-    if nbp.n == 0 {
-        return nbp;
-    }
-    if nbp.area < bp.area {
-        bp = nbp;
-    }
-    // x right / top
-    xls[li].pos.x = obj_pos.x + obj_sz.x;
-    xls[li].pos.y = obj_pos.y + obj_sz.y;
-    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
-    if nbp.n == 0 {
-        return nbp;
-    }
-    if nbp.area < bp.area {
-        bp = nbp;
-    }
-    // x right / mid
-    xls[li].pos.y = obj_pos.y;
-    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
-    if nbp.n == 0 {
-        return nbp;
-    }
-    if nbp.area < bp.area {
-        bp = nbp;
-    }
-    // x right / bottom
-    xls[li].pos.y = obj_pos.y - lsz_y;
-    nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
-    if nbp.n == 0 {
-        return nbp;
-    }
-    if nbp.area < bp.area {
-        bp = nbp;
-    }
-
-    // sliding from top left (xlabels.c:435-461)
-    if intrsx[XLPXNY].is_some()
-        || intrsx[XLCXNY].is_some()
-        || intrsx[XLNXNY].is_some()
-        || intrsx[XLPXCY].is_some()
-        || intrsx[XLPXPY].is_some()
-    {
-        if intrsx[XLCXNY].is_none() && intrsx[XLNXNY].is_none() {
-            // slide along upper edge
-            xls[li].pos.x = obj_pos.x - lsz_x;
-            xls[li].pos.y = obj_pos.y + obj_sz.y;
-            while xls[li].pos.x <= obj_pos.x + obj_sz.x {
-                nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
-                if nbp.n == 0 {
-                    return nbp;
-                }
-                if nbp.area < bp.area {
-                    bp = nbp;
-                }
-                xls[li].pos.x += xincr;
-            }
-        }
-        if intrsx[XLPXCY].is_none() && intrsx[XLPXPY].is_none() {
-            // slide down left edge
-            xls[li].pos.x = obj_pos.x - lsz_x;
-            xls[li].pos.y = obj_pos.y + obj_sz.y;
-            while xls[li].pos.y >= obj_pos.y - lsz_y {
-                nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
-                if nbp.n == 0 {
-                    return nbp;
-                }
-                if nbp.area < bp.area {
-                    bp = nbp;
-                }
-                xls[li].pos.y -= yincr;
-            }
-        }
-    }
-
-    // sliding from bottom right (xlabels.c:463-492)
-    xls[li].pos.x = obj_pos.x + obj_sz.x;
-    xls[li].pos.y = obj_pos.y - lsz_y;
-    if intrsx[XLNXPY].is_some()
-        || intrsx[XLCXPY].is_some()
-        || intrsx[XLPXPY].is_some()
-        || intrsx[XLNXCY].is_some()
-        || intrsx[XLNXNY].is_some()
-    {
-        if intrsx[XLCXPY].is_none() && intrsx[XLPXPY].is_none() {
-            // slide along lower edge
-            xls[li].pos.x = obj_pos.x + obj_sz.x;
-            xls[li].pos.y = obj_pos.y - lsz_y;
-            while xls[li].pos.x >= obj_pos.x - lsz_x {
-                nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
-                if nbp.n == 0 {
-                    return nbp;
-                }
-                if nbp.area < bp.area {
-                    bp = nbp;
-                }
-                xls[li].pos.x -= xincr;
-            }
-        }
-        if intrsx[XLNXCY].is_none() && intrsx[XLNXNY].is_none() {
-            // slide up right edge
-            xls[li].pos.x = obj_pos.x + obj_sz.x;
-            xls[li].pos.y = obj_pos.y - lsz_y;
-            while xls[li].pos.y <= obj_pos.y + obj_sz.y {
-                nbp = xl_intersections(objs, xls, objp, candidate_order, &mut intrsx);
-                if nbp.n == 0 {
-                    return nbp;
-                }
-                if nbp.area < bp.area {
-                    bp = nbp;
-                }
-                xls[li].pos.y += yincr;
-            }
-        }
-    }
-    bp
-}
-
-/// `placeLabels` (xlabels.c:541-583) with `force` from the `forcelabels`
-/// attribute (postproc.c:564, default true).
-fn place_labels(objs: &mut [XObject], xls: &mut [XLabel], candidate_order: &[usize], force: bool) {
-    for i in 0..objs.len() {
-        if objs[i].lbl.is_none() {
-            continue;
-        }
-        let bp = xl_adjust(objs, xls, i, candidate_order);
-        let li = objs[i].lbl.unwrap();
-        if bp.n == 0 {
-            xls[li].set = true;
-        } else if bp.area == 0.0 || force {
-            xls[li].pos = bp.pos;
-            xls[li].set = true;
-        }
-    }
-}
-
 /// `centerPt` (postproc.c:202-212).
 fn center_pt(xlp: &XLabel) -> Pt {
     Pt::new(xlp.pos.x + xlp.sz.x / 2.0, xlp.pos.y + xlp.sz.y / 2.0)
@@ -4264,18 +3865,18 @@ fn center_pt(xlp: &XLabel) -> Pt {
 /// order. Past it the leaf splits and the scan order becomes tree-structural
 /// — the renderer refuses instead of guessing.
 ///
-/// The verified Hilbert/RTree candidate scan order — shared with the SVG
-/// renderer's placer (rich/xlabel.rs), which owns the implementation
-/// (byte-exact on 187/187 previously-diverging graphs).
+/// The verified Hilbert/RTree candidate scan order — the one implementation
+/// lives in `common::xlabel` (relocated from rich/xlabel.rs at T1.5, where it
+/// was verified byte-exact on 187/187 previously-diverging graphs).
 fn hilbert_candidate_order(
     objs: &[XObject],
     xls: &[XLabel],
     bb: (Pt, Pt),
 ) -> io::Result<Vec<usize>> {
     let items: Vec<(
-        crate::rich::shape::Pt,
-        crate::rich::shape::Pt,
-        crate::rich::shape::Pt,
+        crate::common::shape::Pt,
+        crate::common::shape::Pt,
+        crate::common::shape::Pt,
     )> = objs
         .iter()
         .map(|o| {
@@ -4283,11 +3884,11 @@ fn hilbert_candidate_order(
             ((o.pos.x, o.pos.y), (o.sz.x, o.sz.y), (lsz.x, lsz.y))
         })
         .collect();
-    crate::rich::xlabel::hilbert_candidate_order(&items, ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y)))
+    crate::common::xlabel::hilbert_candidate_order(&items, ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y)))
 }
 
-// `chkPort` (utils.c:487-505) is shared with the rich renderer:
-// `rich::shape::chk_port`.
+// `chkPort` (utils.c:487-505) is shared with the rich renderer through the
+// relocated stack: `common::shape::chk_port`.
 
 /// `map_rec_port` (shapes.c:3716-3730).
 fn map_rec_port<'a>(f: &'a Field, id: &str) -> Option<&'a Field> {
@@ -4920,7 +4521,37 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
         g.attr(&[], AttrCat::Graph, "forcelabels"),
         "true",
     ));
-    place_labels(&mut objs, &mut xls, &candidate_order, force);
+    // RULEBOOK §10.3: the solver is the one shared copy (`common::xlabel`,
+    // the module rich/xlabel.rs owned since the M0 verification); this
+    // renderer's `XObject`/`XLabel` records convert losslessly at the
+    // boundary and take the placed `pos`/`set` back.  `place_labels` mutates
+    // only those two label fields — the objects are read-only to it.
+    let mut solver_objs: Vec<crate::common::xlabel::Obj> = objs
+        .iter()
+        .map(|o| crate::common::xlabel::Obj {
+            pos: (o.pos.x, o.pos.y),
+            sz: (o.sz.x, o.sz.y),
+            lbl: o.lbl,
+        })
+        .collect();
+    let mut solver_lbls: Vec<crate::common::xlabel::XLabel> = xls
+        .iter()
+        .map(|l| crate::common::xlabel::XLabel {
+            pos: (l.pos.x, l.pos.y),
+            sz: (l.sz.x, l.sz.y),
+            set: l.set,
+        })
+        .collect();
+    crate::common::xlabel::place_labels(
+        &mut solver_objs,
+        &mut solver_lbls,
+        &candidate_order,
+        force,
+    );
+    for (dst, src) in xls.iter_mut().zip(solver_lbls.iter()) {
+        dst.pos = Pt::new(src.pos.0, src.pos.1);
+        dst.set = src.set;
+    }
     // the tail loop (postproc.c:569-580): centers go back on the labels
     for (xi, xlp) in xls.iter().enumerate() {
         if !xlp.set {
@@ -5057,8 +4688,8 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str) -> io::R
     let directed = g.kind == GraphKind::Digraph;
     let tail_raw = g.edge_attr(&[], i, "tailport").unwrap_or_default();
     let head_raw = g.edge_attr(&[], i, "headport").unwrap_or_default();
-    let (tname, tcompass, _) = crate::rich::shape::chk_port(tail_raw);
-    let (hname, hcompass, _) = crate::rich::shape::chk_port(head_raw);
+    let (tname, tcompass, _) = crate::common::shape::chk_port(tail_raw);
+    let (hname, hcompass, _) = crate::common::shape::chk_port(head_raw);
     let label = match g.edge_attr(&[], i, "label") {
         Some(raw) if !raw.is_empty() => {
             // `initFontEdgeAttr` (utils.c:447-453)
@@ -5092,7 +4723,7 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str) -> io::R
     };
     // `ED_tail_port(e) = chkPort(ND_shape(agtail(e))->fns->portfn, …)`
     // (utils.c:556/564).  C's `rv = 1` diagnostics are emitted by
-    // `rich::shape::warn_unrecognized_ports` during initialization — this
+    // `common::shape::warn_unrecognized_ports` during initialization — this
     // renderer runs after the layout, where C would print them too late.
     let (mut tail_port, _) = node_port(&nodes[tail], tname, tcompass);
     tail_port.name = tcompass.unwrap_or(tname).to_string();

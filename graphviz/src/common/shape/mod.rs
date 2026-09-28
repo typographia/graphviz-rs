@@ -9,8 +9,21 @@
 //! leading rotation.  `point`/`epsf`/`star`/`custom` and the shapes needing a
 //! custom vertex generator (`cylinder`, `note`, …) keep C's fallback of
 //! binding `Shapes[0]`, the `box` template.
+//!
+//! M1 T1.5 relocation (design §4): this stack moved verbatim from
+//! `rich::{shape,text,html}` so the engines can call it during layout
+//! (`common_init_node` → `bind_shape`/`make_label`/`poly_init`, utils.c:427 +
+//! shapes.c) without depending on the emit layer; `rich` consumes it from
+//! here for emit (the once-rule, RULEBOOK §4 — one implementation, no
+//! duplicate sizing).  `text` (label measure + entities) and `html`
+//! (HTML-like table parsing/sizing) moved with it because `bind_shape`'s
+//! sizing and `parse_reclbl`'s field labels are built directly on them.
 
-use super::text::{
+pub mod bezier;
+pub mod html;
+pub mod text;
+
+use self::text::{
     TextLabel, late_double_node, late_int_node, late_nnstring_node, late_string_node,
 };
 
@@ -286,8 +299,8 @@ pub fn mapbool(s: &str) -> bool {
 /// C `sscanf(p, "%lf,%lf", &x, &y)`.
 fn sscanf_lf_lf(s: &str) -> Option<(f64, f64)> {
     let (a, b) = s.split_once(',')?;
-    let x = super::text::c_atof(a)?;
-    let y = super::text::c_atof(b)?;
+    let x = self::text::c_atof(a)?;
+    let y = self::text::c_atof(b)?;
     Some((x, y))
 }
 
@@ -361,7 +374,7 @@ pub fn poly_init(
     if let Some(q) = graph.attr(&[], AttrCat::Graph, "quantum")
         && !q.is_empty()
     {
-        let temp = super::text::c_atof(q).unwrap_or(0.0) * POINTS_PER_INCH;
+        let temp = self::text::c_atof(q).unwrap_or(0.0) * POINTS_PER_INCH;
         if temp > 0.0 {
             dimen.0 = (dimen.0 / temp).ceil() * temp;
             dimen.1 = (dimen.1 / temp).ceil() * temp;
@@ -737,13 +750,13 @@ fn parse_reclbl(
                     end -= 1;
                 }
                 let t = String::from_utf8_lossy(&text[..end]).to_string();
-                let font = super::text::node_font(graph, id);
+                let font = self::text::node_font(graph, id);
                 // C: shapes.c:3444 — the *field* label goes through
                 // `make_label(n, text, lbl->html, false, …)`, i.e. the node
                 // object escapes and the entity fold apply here (the root
                 // record label skipped them all), which is what makes
                 // `label="x\Ty"` on a record render `xTy`.
-                let lp = super::text::make_plain_label(graph, id, &font, &t, true);
+                let lp = self::text::make_plain_label(graph, id, &font, &t, true);
                 rv.fld[fi - 1].lp = Some(Box::new(lp));
                 rv.fld[fi - 1].lr = true;
                 text.clear();
@@ -1202,7 +1215,7 @@ pub fn compass_port(
         match ictxt {
             Some(inside) => {
                 let mut curve = [(0.0, 0.0), (0.0, 0.0), ray, ray];
-                crate::rich::spline::bezier_clip(inside, &mut curve, true);
+                self::bezier::bezier_clip(inside, &mut curve, true);
                 curve[0]
             }
             None => fallback,
@@ -1417,7 +1430,7 @@ enum PortIds {
     /// an HTML-like table label: a `PORT` id on the table or any cell
     /// (`None`: not a table, or not parseable — `html_port` returns NULL and
     /// `poly_port` falls to the compass branch, shapes.c:2889-2917)
-    HtmlTable(Option<crate::rich::html::Tbl>),
+    HtmlTable(Option<self::html::Tbl>),
     /// every other non-record shape: the portname is the compass spelling
     Compass,
     /// a record: the portname must be one of the parsed field ids
@@ -1462,7 +1475,7 @@ impl PortIds {
                 }
             }
             PortIds::HtmlTable(Some(tbl)) => {
-                if crate::rich::html::has_port_id(tbl, portname) {
+                if self::html::has_port_id(tbl, portname) {
                     if compass_bad {
                         Verdict::CompassPoint
                     } else {
@@ -1486,12 +1499,10 @@ fn port_ids_of(graph: &Graph, id: NodeId) -> PortIds {
     // `poly_port`'s first branch needs an HTML-like label
     let raw_label = graph.node_attr(id, "label").unwrap_or("");
     if graph.node(id).attrs.is_html("label") && !raw_label.is_empty() {
-        return PortIds::HtmlTable(crate::rich::html::parse(raw_label).and_then(
-            |label| match label {
-                crate::rich::html::Label::Tbl(tbl) => Some(*tbl),
-                crate::rich::html::Label::Txt(_) => None,
-            },
-        ));
+        return PortIds::HtmlTable(self::html::parse(raw_label).and_then(|label| match label {
+            self::html::Label::Tbl(tbl) => Some(*tbl),
+            self::html::Label::Txt(_) => None,
+        }));
     }
     PortIds::Compass
 }
@@ -1514,7 +1525,7 @@ fn port_ids_of(graph: &Graph, id: NodeId) -> PortIds {
 /// `gvc::LayoutFailure::Nop`).
 pub fn warn_unrecognized_ports(graph: &Graph) {
     for text in collect_unrecognized_ports(graph) {
-        super::warn_stderr(&text);
+        crate::common::warn_stderr(&text);
     }
 }
 
@@ -1573,9 +1584,9 @@ pub(crate) fn collect_unrecognized_ports(graph: &Graph) -> Vec<String> {
 fn record_field_tree(graph: &Graph, id: NodeId) -> Field {
     let raw_label = graph.node_attr(id, "label").unwrap_or("");
     let is_html = graph.node(id).attrs.is_html("label") && !raw_label.is_empty();
-    let label = crate::rich::text::TextLabel {
+    let label = self::text::TextLabel {
         html: is_html,
-        ..crate::rich::text::TextLabel::default()
+        ..self::text::TextLabel::default()
     };
     let mut root = Field::default();
     if !parse_reclbl(graph, id, &label, raw_label, true, true, &mut root) {
