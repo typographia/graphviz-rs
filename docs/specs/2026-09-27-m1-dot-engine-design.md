@@ -369,7 +369,11 @@ the same multiple-cut-points rule applies there.
   the §6.6 phase oracle-pin moves to T3 with ND_rank — T2-R4.)*
 - **T3** rank.c **wholly** (network simplex + Tight tree + cut values +
   collapse_sets/CL_type + node_induce; rank.c:252,353,514,528-562) — the
-  numeric core; T2 and T3 do not share file ownership.
+  numeric core; T2 and T3 do not share file ownership. *(LANDED
+  2026-09-29: rank.rs + ns.rs wholly; collapse.rs DELETED per T3-R2 —
+  supersedes the §4 map's collapse.rs row; ns.c hosts at layout/dot/
+  despite lib/common per T3-R1; DEV-009 ABORT live at ns.c:1060-1068;
+  7/7 rank_c.rs oracle pins GREEN first activation; canon 87/87.)*
 - **T4** mincross.c — ordering; consumes T3's ND_rank/GD_rank.
 - **T5** position.c (its depmap closure; convenience.c does not exist in
   16.1.0 — the closure is whatever the depmap says) — consumes T4's

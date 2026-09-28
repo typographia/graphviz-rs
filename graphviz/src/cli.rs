@@ -739,9 +739,10 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
     };
 
     // The dot engine's ranking-phase structure mutation is engine-side since
-    // M1's T2 (`layout::dot::collapse`, run by the `DotEngine` plugin's real
-    // phase-1 sequencer), so the model `layout` mutates is the model the
-    // writer reads — there is no writer-side prefix anymore.  Every engine
+    // M1's T2 (run by the `DotEngine` plugin's real phase-1 sequencer; T3
+    // re-homed the slice into `layout::dot::rank`), so the model `layout`
+    // mutates is the model the writer reads — there is no writer-side prefix
+    // anymore.  Every engine
     // dispatches through `Engine::plugin()`; the unported seven Err from
     // their plugins.
     let job = gvc::Job {

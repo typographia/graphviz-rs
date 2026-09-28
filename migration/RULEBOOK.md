@@ -256,6 +256,48 @@ single-entry `gvlayout` plugin API:
      `Mode`'s writer param is underscore-silenced, NOT deleted — it is
      the designed T7a seam (write.rs module docs).
 
+  **T3 ledger (2026-09-29, controller-adopted at the fix gate):**
+  15. *T3-R2 executed: `collapse.rs` is DELETED* — `rank.rs` absorbs the
+      §3.3 mutation wholly (`collapse_sets` + `CL_type`, rank.c:361-434);
+      do not resurrect the module or its doc pointers (the T3 review
+      caught two stale `super::collapse` references).  T3-R1 stands: ns.c
+      → `layout/dot/ns.rs` despite its lib/common placement in C — it
+      operates purely on dotgen node_t/edge_t and nothing else will.
+  16. *DFS pop-before-process idiom* — ns.c's explicit-frame loops pop the
+      todo frame BEFORE processing on the add_tree_edge failure path
+      (ns.c:224/:258, LIST_DROP_BACK); processing first, popping after
+      loops forever (the T3 review's one blocker).  Any future port of a
+      C `LIST(tst_t)`-style walk must keep this order.
+  17. *C's three-name Slack discipline* — `int Slack = INT_MAX` (minimum
+      accumulator), `const int slack = SLACK(e)` (per-edge), and the
+      SLACK macro are distinct in ns.c; the port names the accumulator
+      `best_slack` and never shadows the `slack()` fn.
+  18. *Order/tie pins for T3* — `edge_ptr_cmp` sorts by edge arena index
+      (C sorts by edge ADDRESS; its only consumer, cleanup1's dedup-free
+      walk, is order-insensitive — proof in rank.rs module docs);
+      TB_balance's LIST_SORT ties are reachable and depend on glibc's
+      stable mergesort (documented dependency, glibc ≥ 2.39 verified);
+      `leave_edge` takes the first minimum; `init_rank` is FIFO with
+      duplicates allowed.
+  19. *DEV-009 boundaries now live* — x_cutval's `sadd_overflow` sites are
+      ABORT (`Err(LayoutFailure::Aborted)`, message = C literal with
+      trailing newline, ns.c:1060-1068); rank.c:780's CONTINUE sinks a
+      record (printing is T8's); the GV_INFO sites (rank.c:561, ns.c:961/
+      :997/:1020) are the T2-R1 documented-unported trace channel — never
+      emitted.
+  20. *rank_c.rs oracle pins: first activation GREEN 7/7* — the phase=1
+      attach (dotinit.c:279-293) is what makes canon carry `rank=` bytes;
+      `newrank_canon_matches_oracle` is deliberately phase-less and
+      vacuous about ranks (byte-stability guard for the attribute's canon
+      emission) — the rank-bearing twin is `newrank_phase1_…`.  Warning
+      triage rule re-exercised: every underscore was verified against the
+      C body first (tight_subtree_search receives the subtree record, not
+      the array; STsetUnion touches only subtree_t; x_cutval's ctx is the
+      ABORT class needing no sink) — a warning may be a port bug, never
+      silenced blind.  Controller gate-fix authority (item 14) exercised
+      again: 11 mechanical compile errors + the verified-unused
+      underscores.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from

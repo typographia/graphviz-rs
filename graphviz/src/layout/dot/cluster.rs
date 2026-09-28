@@ -2,13 +2,15 @@
 //! rank merging, the inter-cluster edge re-classification, and the
 //! `ND_clust` marking.
 //!
-//! UNWIRED at T2: `mark_clusters` is called by `class1`/`class2` (T3/T4
-//! callers); `build_skeleton` by `class2`; `expand_cluster` by `mincross`
-//! (T4); `install_cluster` by `mincross`'s `merge2` (T4); `mark_lowclusters`
-//! by `class2`'s callers (T4).  `merge_ranks`' rank-array *aliasing* — C
-//! points `GD_rank(subg)[r].v` into the root's allocated array
-//! (cluster.c:242) — is copied at T2 (see the function's note; T4 owns the
-//! window model when mincross starts reordering ranks).
+//! `mark_clusters` is WIRED at T3 (its caller `class1` runs from
+//! `dot1_rank`/`dot_rank` now; `GD_leader` is set by rank.c's
+//! `cluster_leader`, rank.c:303).  Still unwired: `build_skeleton` by
+//! `class2` (T4's `expand_cluster` caller); `expand_cluster` by `mincross`
+//! (T4); `install_cluster` by `mincross`'s `merge2` (T4);
+//! `mark_lowclusters` by `class2`'s callers (T4).  `merge_ranks`' rank-array
+//! *aliasing* — C points `GD_rank(subg)[r].v` into the root's allocated
+//! array (cluster.c:242) — is copied at T2 (see the function's note; T4 owns
+//! the window model when mincross starts reordering ranks).
 //!
 //! The `allocate_ranks`/`build_ranks` calls (`expand_cluster`) and the
 //! `install_in_rank`/`enqueue_neighbors` calls (`install_cluster`) belong to
@@ -392,8 +394,11 @@ fn remove_rankleaders(st: &mut DotState, g: GraphIx) {
 pub fn expand_cluster(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, subg: GraphIx) -> Result<(), crate::layout::LayoutFailure> {
     // build internal structure of the cluster
     class2::class2(ctx, g, st, subg)?;
-    let nlist = st.graph(subg).nlist;
-    st.graph_mut(subg).comp = vec![nlist.expect("GD_nlist(subg)")];
+    // `GD_comp(subg).size = 1; GD_comp(subg).list[0] = GD_nlist(subg);`
+    // (cluster.c:283-284) — promote the class2 seed to a real component.
+    let head = st.graph(subg).nlist;
+    st.graph_mut(subg).comp = vec![Some(head.expect("GD_nlist(subg)"))];
+    st.graph_mut(subg).comp_head = None;
     allocate_ranks(st, subg); // mincross.c, TODO(T4)
     build_ranks(ctx, g, st, subg)?; // mincross.c, TODO(T4)
     merge_ranks(st, subg);
@@ -466,7 +471,7 @@ pub fn mark_clusters(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: 
             st.node[n].ranktype = CLUSTER;
 
             // here we mark the vnodes of edges in the cluster
-            let out = per_tail_edges(g, &cpath, n);
+            let out = per_tail_edges(st, g, c, n);
             for orig in out {
                 let mut e = st.edge[orig].to_virt;
                 while let Some(v) = e {
@@ -483,7 +488,8 @@ pub fn mark_clusters(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: 
 }
 
 /// `agdelete(clust, n)` (node.c `agdelnode` + apply.c `rec_apply`) — the
-/// physical model deletion (see `super::collapse`'s module docs).
+/// physical model deletion (see `super::rank`, home of `node_induce` /
+/// `delete_node` since T3).
 fn agdelete(g: &mut Graph, st: &DotState, clust: GraphIx, id: VNodeId) {
     let prefix = st.graph(clust).path.clone();
     let name = g.node(id).name.clone();
@@ -531,7 +537,7 @@ pub fn build_skeleton(_ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi
         let rank = st.node[v].rank.max(0) as usize;
         let rl = st.graph(subg).rankleader[rank].expect("rankleader");
         st.node[rl].uf_size += 1; // ND_UF_size(rl)++
-        let out = per_tail_edges(g, &cpath, v);
+        let out = per_tail_edges(st, g, subg, v);
         for e in out {
             let mut r2 = st.node[g.edges[e].tail].rank;
             while r2 < st.node[g.edges[e].head].rank {
@@ -600,7 +606,7 @@ pub fn mark_lowclusters(g: &mut Graph, st: &mut DotState, root: GraphIx) {
     };
     for n in nodes {
         st.node[n].clust = None;
-        let out = per_tail_edges(g, &rpath, n);
+        let out = per_tail_edges(st, g, root, n);
         for orig in out {
             let mut e = st.edge[orig].to_virt;
             while let Some(v) = e {
@@ -632,7 +638,7 @@ fn mark_lowcluster_basic(g: &mut Graph, st: &mut DotState, gi: GraphIx) {    for
         if st.node[n].clust.is_none() {
             st.node[n].clust = Some(gi);
         }
-        let out = per_tail_edges(g, &path, n);
+        let out = per_tail_edges(st, g, gi, n);
         for orig in out {
             let mut e = st.edge[orig].to_virt;
             while let Some(v) = e {
@@ -650,26 +656,9 @@ fn mark_lowcluster_basic(g: &mut Graph, st: &mut DotState, gi: GraphIx) {    for
 
 /// The `agfstout(g, n)` slice for a model node: the root-edge indices of the
 /// graph at `path` whose tail is `n`, in `(head AGSEQ, edge AGSEQ)` order.
-fn per_tail_edges(g: &Graph, path: &[usize], n: VNodeId) -> Vec<EdgeIx> {
-    let sub = g.subgraph(path);
-    let identity: Vec<(VNodeId, VNodeId, &str, EdgeIx)> = g
-        .edges
-        .iter()
-        .enumerate()
-        .map(|(i, e)| (e.tail, e.head, e.key.as_str(), i))
-        .collect();
-    let mut list: Vec<EdgeIx> = sub
-        .edges
-        .iter()
-        .filter(|e| e.tail == n)
-        .filter_map(|e| {
-            identity
-                .iter()
-                .find(|(t, h, k, _)| *t == e.tail && *h == e.head && *k == e.key)
-                .map(|(_, _, _, i)| *i)
-        })
-        .collect();
-    list.sort_by_key(|&i| (g.edges[i].head, i));
-    list
+/// (The shared `state::graph_out_edges` is this walk; the local alias keeps
+/// the call sites' shape.)
+fn per_tail_edges(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
+    state::graph_out_edges(st, g, gi, n)
 }
 

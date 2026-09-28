@@ -28,3 +28,6 @@ step4-t15-gate	2026-09-28	-	-	0	controller (toggle per DEV-011; debug+release+cv
 step4-t2-wave	2026-09-29	536	858139	3	sonnet impl + opus x2 (aggregate; per-agent split unavailable in journal; 443 tool uses; fixer row follows)
 step4-t2-fix	2026-09-29	23.3	116259	1	sonnet fixer, 14/14 applied + 3 anchor corrections on findings
 step4-t2-gate	2026-09-29	-	-	0	controller (DEV-011 toggle; build+355 tests+canon 87/87+full CI green; 6 compile fixes + dead-field removal at gate, ledger item 14)
+step4-t3-wave	2026-09-29	119	831477	3	sonnet impl + opus x2 (aggregate; 317 tool uses; fixer row follows)
+step4-t3-fix	2026-09-29	9.4	64891	1	sonnet fixer, 7/7 applied
+step4-t3-gate	2026-09-29	0.9	3160	1	controller gate GREEN: 355/355 + 11/11 ignored (7/7 rank pins first activation), canon 87/87 exit 0; warnings triaged vs C bodies; newrank pin phase-less revert

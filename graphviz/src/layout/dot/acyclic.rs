@@ -1,14 +1,9 @@
 //! `acyclic.c` (70 lines) — break cycles in a directed graph by depth-first
 //! search over the fast graph.
 //!
-//! UNWIRED at T2: the only caller is `dot1_rank` (rank.c:514) — T3's file
-//! (controller wiring truth: class1/decompose/acyclic are called FROM
-//! rank.c).  The port is complete; TODO(T3): wire `acyclic` at dot1_rank
-//! once `GD_comp` is filled by `decompose`.
+//! WIRED at T3: the caller is `dot1_rank` (rank.c:514), reached through
+//! `dot_rank` at dotinit.c:306 (see `super::rank`'s module docs).
 
-// The phase entry points are complete but UNWIRED at T2 (module docs): the
-// dead-code analysis cannot see the T3/T4 callers, so the module opts out.
-#![allow(dead_code)]
 use crate::layout::dot::state::{
     delete_fast_edge, find_fast_edge, merge_oneway, virtual_edge, DotState, EdgeIx, GraphIx,
     VNodeId,
@@ -17,7 +12,9 @@ use crate::layout::LayoutCtx;
 
 /// `reverse_edge` (acyclic.c:22-31): delete the fast edge and re-create it
 /// backwards — merging into an existing reverse edge when one is there.
-fn reverse_edge(ctx: &mut LayoutCtx, st: &mut DotState, e: EdgeIx) {
+/// Shared with rank.c's `minmax_edges`/`minmax_edges2` callers
+/// (acyclic.c's own `reverse_edge` is what those sites call).
+pub(crate) fn reverse_edge(ctx: &mut LayoutCtx, st: &mut DotState, e: EdgeIx) {
     let (head, tail) = (st.edge[e].head, st.edge[e].tail);
     delete_fast_edge(st, e);
     if let Some(f) = find_fast_edge(st, head, tail) {
@@ -62,7 +59,10 @@ fn dfs(ctx: &mut LayoutCtx, st: &mut DotState, n: VNodeId) {
 /// every node in `GD_nlist` order.
 pub fn acyclic(ctx: &mut LayoutCtx, st: &mut DotState, g: GraphIx) {
     for c in 0..st.graph(g).comp.len() {
-        let head = st.graph(g).comp[c];
+        let head = st.graph(g).comp[c].expect(
+            "GD_comp(g).list[c] — a NULL head would make C skip the component loops silently \
+             (acyclic.c:62); None is unreachable here",
+        );
         st.graph_mut(g).nlist = Some(head);
         // walk GD_nlist via ND_next, clearing ND_mark
         let mut n = Some(head);

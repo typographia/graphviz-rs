@@ -1,13 +1,12 @@
 //! `class1.c` (101 lines) — classify edges for the rank assignment phase,
 //! creating the fast graph's temporary edges.
 //!
-//! UNWIRED at T2: the only caller is `dot1_rank` (rank.c:513) — T3's file
-//! (controller wiring truth: class1 is called FROM rank.c).
-//! TODO(T3): wire `class1` at dot1_rank (right after `collapse_sets`).
+//! WIRED at T3: the caller is `dot1_rank` (rank.c:513), reached through
+//! `dot_rank` at dotinit.c:306 (see `super::rank`'s module docs).  `class1`
+//! runs per ranked graph — the root, or a cluster via `collapse_cluster`'s
+//! recursive `dot1_rank(subg)` — so it takes the graph index and walks that
+//! graph's members and edge images (`agfstnode(g)`/`agfstout(g, n)`).
 
-// The phase entry points are complete but UNWIRED at T2 (module docs): the
-// dead-code analysis cannot see the T3/T4 callers, so the module opts out.
-#![allow(dead_code)]
 use crate::cgraph::model::Graph;
 use crate::layout::dot::cluster;
 use crate::layout::dot::dotinit::nonconstraint_edge;
@@ -57,13 +56,19 @@ fn interclust1(
     st.edge[rh].to_orig = Some(e);
 }
 
-/// `class1` (class1.c:63-100): mark the clusters, then classify every
-/// root edge in `agfstnode`/`agfstout` order.
-pub fn class1(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState) {
-    let root = state::DOT_ROOT;
-    cluster::mark_clusters(ctx, g, st, root);
-    let edges = model_edges_in_walk_order(g);
-    for i in edges {
+/// `class1` (class1.c:63-100): mark the clusters, then classify every edge
+/// of `gi` in `agfstnode`/`agfstout` order.
+pub fn class1(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: GraphIx) {
+    cluster::mark_clusters(ctx, g, st, gi);
+    // The `agfstnode(g)`/`agfstout(g, n)` walk: per member tail in creation
+    // order, that graph's installed out-edge images in `(head AGSEQ, edge
+    // AGSEQ)` order, mapped to the root arena indices.
+    let tails = state::members_of(st, g, gi);
+    let edges: Vec<(VNodeId, EdgeIx)> = tails
+        .iter()
+        .flat_map(|&t| state::graph_out_edges(st, g, gi, t).into_iter().map(move |e| (t, e)))
+        .collect();
+    for (tail, i) in edges {
         // skip edges already processed
         if st.edge[i].to_virt.is_some() {
             continue;
@@ -72,8 +77,8 @@ pub fn class1(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState) {
         if nonconstraint_edge(g, i) {
             continue;
         }
-        let t = uf_find(st, g.edges[i].tail);
-        let h = uf_find(st, g.edges[i].head);
+        let t = uf_find(st, st.edge[i].tail);
+        let h = uf_find(st, st.edge[i].head);
 
         // skip self, flat, and intra-cluster edges
         if t == h {
@@ -82,8 +87,7 @@ pub fn class1(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState) {
 
         // inter-cluster edges require special treatment
         if st.node[t].clust.is_some() || st.node[h].clust.is_some() {
-            let (tail, head) = (g.edges[i].tail, g.edges[i].head);
-            interclust1(ctx, st, root, tail, head, i);
+            interclust1(ctx, st, gi, tail, st.edge[i].head, i);
             continue;
         }
 
@@ -93,17 +97,4 @@ pub fn class1(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState) {
             virtual_edge(st, t, h, Some(i));
         }
     }
-}
-
-/// The `agfstnode`/`agfstout` walk order over the root's edges: per tail in
-/// creation order, out-edges by `(head AGSEQ, edge AGSEQ)` (edge.c:381-396).
-pub fn model_edges_in_walk_order(g: &Graph) -> Vec<EdgeIx> {
-    let n = g.iter_nodes().count();
-    let mut out = Vec::new();
-    for tail in 0..n {
-        let mut list: Vec<EdgeIx> = (0..g.edges.len()).filter(|&i| g.edges[i].tail == tail).collect();
-        list.sort_by_key(|&i| (g.edges[i].head, i));
-        out.extend(list);
-    }
-    out
 }

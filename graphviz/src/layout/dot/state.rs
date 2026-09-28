@@ -3,6 +3,10 @@
 //! `Agraphinfo_t` types.h:278-349), held engine-internally (design §3.1:
 //! engine state never enters the model or the emit surface).
 //!
+//! Anchor convention: `ND_`/`ED_`/`GD_` citations point at the
+//! macro-accessor `#define` line in types.h; a `struct` field line is cited
+//! only where no accessor macro exists.
+//!
 //! # Keying (RULEBOOK §1 / P16)
 //!
 //! No hash containers: every arena is a `Vec` keyed by a stable creation
@@ -31,13 +35,16 @@
 //!
 //! # What is *not* here (T2 scope)
 //!
-//! Fields the six T2 phase files do not touch are left out deliberately, each
-//! for its owner task to add when it lands: `ND_coord`/`ND_pos` (T5
-//! position), `ND_showboxes`/`ED_spl` (T6 splines), `GD_bb`/`GD_label`/
-//! `GD_ln`/`GD_rn`/`GD_minset`/`GD_maxset`/`GD_parent`/`GD_level` (T3–T7),
-//! `rank_t::flat` (types.h:212, the adjmatrix — T3/T5).  The `Label` record is
-//! the shared [`TextLabel`]; HTML-like labels carry their parsed geometry
-//! here, sized by the same `common::shape::html` calls the render path uses.
+//! Fields the phase files do not touch are left out deliberately, each for
+//! its owner task to add when it lands: `ND_coord`/`ND_pos` (T5 position),
+//! `ND_showboxes`/`ED_spl` (T6 splines), `GD_bb`/`GD_label`/`GD_ln`/`GD_rn`
+//! (T5–T7).  The T3 rank wave added the network-simplex and dot2 fields
+//! (`ND_tree_in/out`/`ND_par`/`ND_low`/`ND_lim`/`ND_priority`, `ND_set`/
+//! `ND_rep`/`ND_hops`, `ED_cutvalue`/`ED_tree_index`, `GD_parent`/`GD_level`/
+//! `GD_minrep`/`GD_maxrep`/`GD_minset`/`GD_maxset`/`GD_set_type`/`CL_type`,
+//! `rank_t::flat`).  The `Label` record is the shared [`TextLabel`]; HTML-like
+//! labels carry their parsed geometry here, sized by the same
+//! `common::shape::html` calls the render path uses.
 //!
 //! TODO(T6): `delete_flat_edge` (fastgr.c:222-229 — zap `ED_to_virt` of the
 //! original, then the `ND_flat_out`/`ND_flat_in` slots) is not ported either;
@@ -73,12 +80,15 @@ pub const SOURCERANK: u8 = 3;
 pub const MAXRANK: u8 = 4;
 /// const.h:36 — strict version of MAXRANK.
 pub const SINKRANK: u8 = 5;
+/// const.h:37 — set of collapsed leaf nodes (`ND_ranktype`).
+pub const LEAFSET: u8 = 6;
 /// const.h:38 — set of clustered nodes (`ND_ranktype`).
 pub const CLUSTER: u8 = 7;
 /// const.h:43-45 — type of cluster rank assignment (`CL_type`); `LOCAL` is
 /// the default (input.c:698-701 `maptoken(p, {"local","global","none"},
-/// {LOCAL,GLOBAL,NOCLUST,LOCAL})`).  The T2 envelope ignores the value (see
-/// `super::collapse`'s module docs); T3's `collapse_sets` honors it.
+/// {LOCAL,GLOBAL,NOCLUST,LOCAL})`).  The T2 envelope ignored the value; as
+/// of T3 `rank::collapse_sets` honors it (see the `LOCAL`/`GLOBAL`/
+/// `NOCLUST` consts below).
 pub const LOCAL: u8 = 100;
 pub const GLOBAL: u8 = 101;
 pub const NOCLUST: u8 = 102;
@@ -133,8 +143,60 @@ pub type Pt = (f64, f64);
 /// hold the `Center` default on real edges.
 pub type EdgePort = Port;
 
-/// C `rank_t` (types.h:200-213) minus `flat` (types.h:212, the adjmatrix —
-/// T3/T5 add it with its allocator).
+/// C `adjmatrix_t` as mincross.c:38-42 defines it (`struct adjmatrix_t` —
+/// despite types.h:198's forward declaration the record has no common
+/// definition; it lives in its only consumer).  Bit-packed like C: cell
+/// `(row, col)` is bit `col % 8` of byte `(row * ncols + col) / 8`.
+#[derive(Clone, Default)]
+pub struct AdjMatrix {
+    /// adjmatrix_t.nrows — how many rows have been allocated?
+    pub nrows: usize,
+    /// adjmatrix_t.ncols — how many columns have been allocated?
+    pub ncols: usize,
+    /// adjmatrix_t.data — bit-packed backing memory.
+    pub data: Vec<u8>,
+}
+
+impl AdjMatrix {
+    /// `matrix_get` (mincross.c:50-68): out-of-range cells read as unset.
+    pub fn get(&self, row: usize, col: usize) -> bool {
+        if row >= self.nrows || col >= self.ncols {
+            return false;
+        }
+        let index = row * self.ncols + col;
+        (self.data[index / 8] >> (index % 8)) & 1 != 0
+    }
+
+    /// `matrix_set` (mincross.c:75-101+): growing past the allocation
+    /// re-packs into a larger buffer.  TODO(T4): port `matrix_free`/
+    /// `new_matrix` with mincross's callers.
+    pub fn set(&mut self, row: usize, col: usize) {
+        if row >= self.nrows || col >= self.ncols {
+            let nrows = self.nrows.max(row + 1);
+            let ncols = self.ncols.max(col + 1);
+            let bits = nrows * ncols;
+            let mut data = vec![0u8; bits / 8 + usize::from(bits % 8 != 0)];
+            for r in 0..self.nrows {
+                for c in 0..self.ncols {
+                    if !self.get(r, c) {
+                        continue;
+                    }
+                    let index = r * ncols + c;
+                    data[index / 8] |= 1 << (index % 8);
+                }
+            }
+            self.nrows = nrows;
+            self.ncols = ncols;
+            self.data = data;
+        }
+        let index = row * self.ncols + col;
+        self.data[index / 8] |= 1 << (index % 8);
+    }
+}
+
+/// C `rank_t` (types.h:200-213) including `flat` (types.h:212, the
+/// adjmatrix — [`AdjMatrix`], the mincross.c record the brief's schema freeze
+/// carries).
 #[derive(Clone, Default)]
 pub struct RankInfo {
     /// rank_t.n (types.h:202) — number of nodes in this rank.
@@ -157,6 +219,10 @@ pub struct RankInfo {
     pub valid: bool,
     /// rank_t.cache_nc (types.h:215) — cached number of crossings.
     pub cache_nc: i64,
+    /// rank_t.flat (types.h:212) — the flat-edge adjacency matrix
+    /// ([`AdjMatrix`], mincross.c:38; allocated by mincross's `new_matrix`,
+    /// TODO(T4)).
+    pub flat: Option<AdjMatrix>,
 }
 
 /// C `layout_t` (types.h:218-232), the `GD_drawing` facts `graph_init`
@@ -229,10 +295,12 @@ pub struct GraphInfo {
     /// `GD_nlist(g)` (types.h:312) — the fast node list head.
     pub nlist: Option<VNodeId>,
     /// `GD_comp(g)` (types.h:341 `nlist_t`) — the connected-component heads
-    /// (`decompose`, decomp.c:53-59).  The Vec is the `size`-honored prefix
-    /// of C's list; see [`comp_head`](Self::comp_head) for the slot C keeps
+    /// (`decompose`, decomp.c:53-59).  C's slots are `node_t *` and CAN be
+    /// NULL (cleanup1's slack-node excision writes one, rank.c:100), so the
+    /// entries are optional.  The Vec is the `size`-honored prefix of C's
+    /// list; see [`comp_head`](Self::comp_head) for the slot C keeps
     /// *beyond* `size`.
-    pub comp: Vec<VNodeId>,
+    pub comp: Vec<Option<VNodeId>>,
     /// `GD_comp(g).list[0]` as class2 seeds it (class2.c:288-292): C swaps
     /// in a fresh one-slot list holding `GD_nlist(g)` but leaves
     /// `GD_comp(g).size` at 0, so the size-driven comp loops (acyclic.c:62,
@@ -240,6 +308,35 @@ pub struct GraphInfo {
     /// `GD_comp(subg).size = 1` (cluster.c:283) promotes the seed.  `None`
     /// while the seed is unset.
     pub comp_head: Option<VNodeId>,
+    /// `GD_parent(g)` (types.h:351 macro, field :315) — the containing *cluster* in C's
+    /// collapse sense, NOT the structural subgraph parent (that is `parent`
+    /// above).  Set by `collapse_cluster` (rank.c:336-339) and dot2's
+    /// `set_parent` (rank.c:557-562); the root stays `None`.
+    pub dot_parent: Option<GraphIx>,
+    /// `GD_level(g)` (types.h:352 macro, field :316) — cluster nesting depth, set by dot2's
+    /// `compile_samerank` (rank.c:645-651).
+    pub level: i32,
+    /// `GD_minrep(g)` / `GD_maxrep(g)` (types.h:386-387 macros, fields
+    /// :317-318) — dot2's rank-set leaders (`compile_samerank`,
+    /// rank.c:675-685).
+    pub minrep: Option<VNodeId>,
+    pub maxrep: Option<VNodeId>,
+    /// `GD_minset(g)` / `GD_maxset(g)` (types.h:385/:383 macros, fields
+    /// :323-324) — the min/max rank-set representatives
+    /// (`collapse_rankset` rank.c:200-211, `minmax_edges` rank.c:396-425).
+    pub minset: Option<VNodeId>,
+    pub maxset: Option<VNodeId>,
+    /// `GD_set_type(g)` (types.h:399 macro, field :344 char) — the `rank` classification
+    /// `rank_set_class` records (rank.c:235) and `find_clusters` reads
+    /// (rank.c:376).
+    pub set_type: u8,
+    /// C's process global `CL_type` (globals.h:61) — the `clusterrank`
+    /// classification `graph_init` parses (input.c:699, `maptoken` over
+    /// `{local, global, none}` → `{LOCAL, GLOBAL, NOCLUST}` with the
+    /// undeclared/unknown default LOCAL).  C hangs it off the process; the
+    /// port carries it on the root's record ([`DOT_ROOT`]), set in
+    /// [`graph_init`], and reads it via `st.graph(DOT_ROOT).cl_type`.
+    pub cl_type: u8,
     /// `GD_n_cluster(g)` (types.h:308 int).
     pub n_cluster: usize,
     /// `GD_clust(g)[1..=n_cluster]` (types.h:309-311 — one-indexed in C):
@@ -318,6 +415,15 @@ pub struct NodeInfo {
     pub weight_class: i32,
     /// `ND_clust(n)` (types.h:489) — the node's cluster.
     pub clust: Option<GraphIx>,
+    /// `ND_set(n)` (types.h:486) — dot2's rank-set union-find parent
+    /// (`find`/`union_one`, rank.c:604-634).  `None` = C's NULL.
+    pub set: Option<VNodeId>,
+    /// `ND_rep(n)` (types.h:496) — dot2's Xg representative node
+    /// (`compile_nodes`, rank.c:751-765).
+    pub rep: Option<VNodeId>,
+    /// `ND_hops(n)` (types.h:499) — dot2 overloads it as `ND_comp`
+    /// (rank.c:555, the connected-component index).
+    pub hops: i32,
     /// `ND_UF_parent(n)` (types.h:485) — union-find parent (`None` = C's
     /// NULL, meaning "own root").
     pub uf_parent: Option<VNodeId>,
@@ -338,6 +444,29 @@ pub struct NodeInfo {
     /// lists (`alloc_elist(4/…)`, dotinit.c:50-54: capacity hints only).
     pub out: Vec<EdgeIx>,
     pub inn: Vec<EdgeIx>,
+    /// `ND_tree_in(n)` / `ND_tree_out(n)` (types.h:533-534) — the network
+    /// simplex's tree-edge lists (ns.c; `init_graph` allocates, `rank`'s
+    /// cleanups free).  C's NULL-terminated elist slots become the Vec's
+    /// length.
+    pub tree_in: Vec<EdgeIx>,
+    pub tree_out: Vec<EdgeIx>,
+    /// C's `ND_subtree(n)` slot (ns.c:306-308) — the feasible_tree subtree
+    /// arena index.  C *overloads* `ND_par` with the cast `subtree_t*` for
+    /// the duration of `feasible_tree`; the port keeps a dedicated field
+    /// (see `super::ns`'s module docs for the observability argument).
+    /// `None` = C's NULL.
+    pub subtree: Option<usize>,
+    /// `ND_par(n)` (types.h:518) — the network-simplex parent tree edge.
+    /// (C's `ND_subtree` macro, ns.c:306-308, *overloads* this field with a
+    /// `subtree_t*` during `feasible_tree`; the port keeps that state in
+    /// rank.rs's local subtree arena instead — representation only, nothing
+    /// reads `ND_par` between the overload and `init_cutvalues`' rewrite.)
+    pub par: Option<EdgeIx>,
+    /// `ND_low(n)` / `ND_lim(n)` (types.h:504-505) — the DFS range bounds.
+    pub low: i32,
+    pub lim: i32,
+    /// `ND_priority(n)` (types.h:522) — `init_rank`'s in-degree counter.
+    pub priority: i32,
     /// `ND_flat_out(n)` (types.h:493) / `ND_flat_in(n)` (types.h:492).
     pub flat_out: Vec<EdgeIx>,
     pub flat_in: Vec<EdgeIx>,
@@ -363,6 +492,11 @@ pub struct EdgeInfo {
     pub count: i32,
     /// `ED_minlen(e)` (types.h:592 int).
     pub minlen: i32,
+    /// `ED_cutvalue(e)` (types.h:575 int) — the network simplex cut value.
+    pub cutvalue: i32,
+    /// `ED_tree_index(e)` (types.h:593 int) — the tree-edge slot in
+    /// `Tree_edge`, `-1` while a non-tree edge (ns.c:45 `TREE_EDGE`).
+    pub tree_index: i32,
     /// `ED_showboxes(e)` (types.h:594 unsigned char).
     pub showboxes: u8,
     /// `ED_label(e)` (types.h:589).
@@ -400,6 +534,8 @@ impl Default for EdgeInfo {
             xpenalty: 0,
             count: 0,
             minlen: 0,
+            cutvalue: 0,
+            tree_index: -1,
             showboxes: 0,
             label: None,
             label_ontop: false,
@@ -430,8 +566,14 @@ pub struct DotState {
     /// generation, per state instead of a process global.
     pub comp_mark: usize,
     /// C `static node_t *Last_node` (decomp.c:28) — the component builder's
-    /// list cursor.
+    /// list cursor.  dot2's `makeXnode` (rank.c:733-749) keeps a *separate*
+    /// C static of the same name; the two never interleave (`dot2_rank`'s
+    /// Xg arena is a distinct [`DotState`]), so the one field carries both.
     pub last_node: Option<VNodeId>,
+    /// C `static int id` inside `weak` (rank.c:788) — the `_weak_%d` node
+    /// counter of dot2's constraint graph.  A process static in C; per state
+    /// here (one dot layout per state, and `weak` runs only on Xg's arena).
+    pub weak_id: i32,
 }
 
 impl DotState {
@@ -549,12 +691,26 @@ fn set_ratio(g: &Graph, drawing: &mut Drawing) {
     }
 }
 
+/// C `maptoken` (utils.c:315-323) over graph_init's `clusterrank` table
+/// (input.c:604-605, :699): `streq`-exact names, with `p == NULL`
+/// (undeclared) and unknown values both taking the table's trailing LOCAL.
+fn maptoken_clusterrank(p: Option<&str>) -> u8 {
+    match p {
+        Some("local") => LOCAL,
+        Some("global") => GLOBAL,
+        Some("none") => NOCLUST,
+        _ => LOCAL,
+    }
+}
+
 /// `graph_init`'s `GD_drawing`/`GD_` slice (input.c:600-711) — the facts the
 /// dot phases read off the root graph record.  C runs this inside
 /// `gvLayoutJobs` before the engine plugin call; the port folds it into
 /// `dot_init_subg`'s record allocation.  The `charset`/`fontpath`/imagepath
 /// halves and the per-attribute sym caches (`N_*`/`E_*`) are the Job's/model's
-/// already; `CL_type`/`Concentrate` ride ctx/state where consumed (T3).
+/// already; `CL_type` is parsed here onto the root record (input.c:699, see
+/// [`maptoken_clusterrank`]); `Concentrate` rides
+/// [`crate::layout::LayoutCtx::concentrate`].
 ///
 /// Deferred: `do_graph_label` (input.c:711) — the graph label that sets
 /// `GD_has_labels = GRAPH_LABEL`, `GD_label` and `GD_label_pos`
@@ -629,6 +785,10 @@ pub fn graph_init(g: &Graph, st: &mut DotState) {
 
     // -- writes -------------------------------------------------------------
     let root = st.graph_mut(DOT_ROOT);
+    // CL_type (input.c:604-605, 699): `maptoken(agget(g, "clusterrank"),
+    // {"local","global","none"}, {LOCAL,GLOBAL,NOCLUST,LOCAL})` — an
+    // undeclared or unknown value takes the table's trailing LOCAL.
+    root.cl_type = maptoken_clusterrank(g.attr(&[], AttrCat::Graph, "clusterrank"));
     root.rankdir = rankdir;
     root.nodesep = nodesep;
     root.ranksep = points(ranksep_xf);
@@ -658,10 +818,8 @@ pub fn uf_find(st: &mut DotState, n: VNodeId) -> VNodeId {
     }
 }
 
-/// `UF_union` (utils.c:116-141) — unused at T2 (its callers are
-/// `expand_ranksets`/`cluster_leader`, rank.c, T3); carried for the T3
-/// scaffolding signatures.  Returns the new root.
-#[allow(dead_code)]
+/// `UF_union` (utils.c:116-141): wire `u`'s and `v`'s sets together and
+/// return the new root.  Returns the new root.
 pub fn uf_union(st: &mut DotState, u: VNodeId, v: VNodeId) -> VNodeId {
     if u == v {
         return u;
@@ -1003,4 +1161,59 @@ pub fn ports_eq(st: &DotState, e: EdgeIx, f: EdgeIx) -> bool {
 /// `agnnodes` (utils.c): the model node count.
 pub fn agnnodes(g: &Graph) -> usize {
     g.iter_nodes().count()
+}
+
+// ---------------------------------------------------------------------------
+// the shared model walks (agfstnode/agfstout slices used by rank.c and its
+// phase callers)
+// ---------------------------------------------------------------------------
+
+/// `agfstnode(g)`/`agnxtnode(g, n)` over the graph at `gi`: its live
+/// members in creation order.  The membership probe is the model dict's
+/// `contains_key` — the non-reordering lookup, so the walk never disturbs
+/// the dict order the writer reads.
+pub fn members_of(st: &DotState, g: &Graph, gi: GraphIx) -> Vec<VNodeId> {
+    let path = st.graph(gi).path.clone();
+    let sub = g.subgraph(&path);
+    (0..st.n_real_nodes)
+        .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
+        .collect()
+}
+
+/// `agfstout(root, n)` over the ROOT graph's own edge list: root arena
+/// indices per tail, in `(head AGSEQ, edge AGSEQ)` order (edge.c:381-396's
+/// `agedgeseqcmpf`; the arena index is the edge AGSEQ).
+pub fn root_out_edges(g: &Graph, n: VNodeId) -> Vec<EdgeIx> {
+    let mut list: Vec<EdgeIx> = (0..g.edges.len()).filter(|&i| g.edges[i].tail == n).collect();
+    list.sort_by_key(|&i| (g.edges[i].head, i));
+    list
+}
+
+/// `agfstout(g, n)` for the graph at `gi`: the root arena indices of `gi`'s
+/// installed out-edge images for tail `n`, in `(head AGSEQ, edge AGSEQ)`
+/// order.  An image maps to its root edge by the identity triple
+/// (tail, head, key) — the one logical edge shared by every installing
+/// graph (`installedge`, model.rs).
+pub fn graph_out_edges(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
+    let path = st.graph(gi).path.clone();
+    let sub = g.subgraph(&path);
+    let identity: Vec<(VNodeId, VNodeId, &str, EdgeIx)> = g
+        .edges
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.tail, e.head, e.key.as_str(), i))
+        .collect();
+    let mut list: Vec<EdgeIx> = sub
+        .edges
+        .iter()
+        .filter(|e| e.tail == n)
+        .filter_map(|e| {
+            identity
+                .iter()
+                .find(|(t, h, k, _)| *t == e.tail && *h == e.head && *k == e.key)
+                .map(|(_, _, _, i)| *i)
+        })
+        .collect();
+    list.sort_by_key(|&i| (g.edges[i].head, i));
+    list
 }

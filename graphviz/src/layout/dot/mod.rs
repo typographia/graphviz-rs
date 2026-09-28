@@ -1,30 +1,34 @@
 //! The dot engine — `lib/dotgen`, one Rust module per C file (design §4's
 //! 1:1 rule, which keeps oracle diffing mechanical).  [`dotinit`] is the
 //! wired entry ([`dotinit::dot_layout_entry`], called by
-//! `crate::gvc::DotEngine`); the phase modules below are complete, compiled,
-//! and unwired at T2, each with its caller anchor:
+//! `crate::gvc::DotEngine`); since T3 the rank phase is real
+//! ([`rank::dot_rank`] at dotinit.c:306, with [`ns`] behind it):
 //!
-//! | module | C file | wired at T2 | first wired caller |
+//! | module | C file | wired | first wired caller |
 //! |---|---|---|---|
-//! | [`acyclic`] | acyclic.c | no | `dot1_rank` (rank.c:514, T3) |
-//! | [`aspect`] | aspect.c | **yes** | `dotLayout` (dotinit.c:300) |
-//! | [`class1`] | class1.c | no | `dot1_rank` (rank.c:513, T3) |
+//! | [`acyclic`] | acyclic.c | **yes (T3)** | `dot1_rank` (rank.c:514) |
+//! | [`aspect`] | aspect.c | **yes (T2)** | `dotLayout` (dotinit.c:300) |
+//! | [`class1`] | class1.c | **yes (T3)** | `dot1_rank` (rank.c:513) |
 //! | [`class2`] | class2.c | no | `expand_cluster` (cluster.c:282, T4) |
-//! | [`cluster`] | cluster.c | mark only, via [`collapse`] | `class1`/`class2`/mincross (T3/T4) |
-//! | [`collapse`] | rank.c's mutation slice | **yes** | `dotLayout` (dotinit.c:306) |
-//! | [`decomp`] | decomp.c | no | `dot1_rank` (rank.c:515, T3) |
-//! | [`dotinit`] | dotinit.c | **yes** | `DotEngine::layout` (gvc.rs) |
+//! | [`cluster`] | cluster.c | **yes (T3), `mark_clusters`** | `class1` (class1.c:68) |
+//! | [`decomp`] | decomp.c | **yes (T3)** | `dot1_rank` (rank.c:515/:519) |
+//! | [`dotinit`] | dotinit.c | **yes (T2)** | `DotEngine::layout` (gvc.rs) |
+//! | [`ns`] | lib/common/ns.c | **yes (T3)** | `rank1`/`dot2_rank` (rank.c:462/:1107) |
+//! | [`rank`] | rank.c | **yes (T3)** | `dotLayout` (dotinit.c:306) |
 //!
 //! T6's `dotsplines`/`conc`/`flat`/`fastgr`/`sameport` and T7's
 //! `compound` do not exist yet; the fast-graph primitives they share live on
-//! [`state`] (C's one `edge_t`/`node_t` pool).
+//! [`state`] (C's one `edge_t`/`node_t` pool).  (T2's `collapse.rs` — the
+//! reduced §3.3 mutation — was deleted at T3 per controller pre-ruling
+//! T3-R2: [`rank`] absorbs it, keeping the mutation single-application.)
 
 pub mod acyclic;
 pub mod aspect;
 pub mod class1;
 pub mod class2;
 pub mod cluster;
-pub mod collapse;
 pub mod decomp;
 pub mod dotinit;
+pub mod ns;
+pub mod rank;
 pub mod state;

@@ -88,9 +88,10 @@
 //!
 //! The `Prefix::DotRank` machinery (`Structure`'s `dot1_rank`/
 //! `collapse_sets`/`collapse_cluster`/`collapse_rankset`/`node_induce`/
-//! `mark_clusters` block, formerly write.rs:205-569) lives in
-//! [`crate::layout::dot::collapse`] now, mutating the model physically
-//! during `DotEngine::layout` (design §3.3).  The writer is engine-blind
+//! `mark_clusters` block, formerly write.rs:205-569) lives engine-side now
+//! (`crate::layout::dot::rank` since T3; `layout::dot::collapse` hosted the
+//! T2 slice and was deleted when rank.rs superseded it), mutating the model
+//! physically during `DotEngine::layout` (design §3.3).  The writer is engine-blind
 //! and reads the mutated graph as-is; `agwrite` runs no mutation of its
 //! own.  `Mode` stays: `-Tcanon`/`-Tdot` still share the canon source.
 
@@ -170,7 +171,7 @@ pub fn agwrite_mode(g: &Graph, w: &mut dyn io::Write, _mode: Mode) -> io::Result
 
 /// One graph of the tree, as the writer sees it.  Since M1 T2 the ranking
 /// phase's structure mutations have been applied to the model engine-side
-/// ([`crate::layout::dot::collapse`]), so this table is a plain read model:
+/// (`crate::layout::dot::rank` since T3), so this table is a plain read model:
 /// the member sets and edge lists are the model's own.
 struct GInfo {
     path: Vec<usize>,

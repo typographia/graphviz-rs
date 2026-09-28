@@ -286,7 +286,7 @@ impl Job {
     /// canonical-writer formats share the canon source; every other device
     /// reports the M0 boundary through its (stub) renderer until Tasks 14/15
     /// fill it in.  Since T2 the dot-engine structure mutation is
-    /// engine-side ([`crate::layout::dot::collapse`]) — the model is already
+    /// engine-side (`layout::dot::rank` since T3) — the model is already
     /// mutated when the writer runs, so there is no writer-side prefix.
     ///
     /// Note for the CLI: for a stub format the caller still opens the `-o`
@@ -312,16 +312,20 @@ impl Job {
 
 // ------------------------------------------------------------ engine plugins
 
-/// The dot plugin object.  Since T2 its `layout` runs the real phase-1
-/// structure work: `dot_init_subg` → `dot_init_node_edge` (shape init, the
-/// `chkPort` warnings, the [`NodeGeom`] projection) → the ranking phase's
-/// canon-visible mutation (`collapse_sets` + `mark_clusters`, physically on
-/// the model — `crate::layout::dot::collapse`) → the `phase`/aspect
-/// machinery (`crate::layout::dot::dotinit`).  The remaining phases are
-/// T3–T7's; their canon-invisibility is the M0 gate.  A dot *failure* never
+/// The dot plugin object.  Since T3 its `layout` runs the real rank phase:
+/// `dot_init_subg` → `dot_init_node_edge` (shape init, the `chkPort`
+/// warnings, the [`NodeGeom`] projection) → `dot_rank`
+/// (`crate::layout::dot::rank` — the §3.3 mutation with `CL_type` honored,
+/// `class1`, the network simplex of `crate::layout::dot::ns`, and the
+/// full `mark_clusters`) → the `phase`/aspect machinery
+/// (`crate::layout::dot::dotinit`).  The remaining phases are T4–T7's; their
+/// canon-invisibility is the M0 gate.  A dot *failure* never
 /// comes back from the wired path — C's dot accepts the whole corpus
-/// envelope — so the result is `Ok` unless a P24 boundary fires (the
-/// `pack`/`packmode` branch, dotinit.c:449-500).
+/// envelope — so the result is `Ok` unless one of the two Err classes that
+/// exist on the wired path fires: a P24 boundary (the `pack`/`packmode`
+/// branch, dotinit.c:449-500) or the DEV-009 ABORT (`x_cutval`'s
+/// `sadd_overflow`, ns.c:1060-1068).  Both are unreachable on the corpus
+/// envelope.
 ///
 /// [`NodeGeom`]: crate::cgraph::model::NodeGeom
 struct DotEngine;

@@ -3,13 +3,10 @@
 //! component heads are appended to `GD_comp` in the order the walk finds
 //! them.
 //!
-//! UNWIRED at T2: the callers are `dot1_rank` (rank.c:515, with `pass = 0`)
-//! and `mincross`'s `decompose(g, 1)` — T3/T4 files.  TODO(T3): wire
-//! `decompose(g, 0)` at dot1_rank (after `minmax_edges`).
+//! WIRED at T3: the callers are `dot1_rank` (rank.c:515/:519, with
+//! `pass = 0`), reached through `dot_rank` at dotinit.c:306; `mincross`'s
+//! `decompose(g, 1)` (T4) is the next one.
 
-// The phase entry points are complete but UNWIRED at T2 (module docs): the
-// dead-code analysis cannot see the T3/T4 callers, so the module opts out.
-#![allow(dead_code)]
 use crate::cgraph::model::Graph;
 use crate::layout::dot::state::{uf_find, DotState, EdgeIx, GraphIx, VNodeId};
 use crate::layout::LayoutCtx;
@@ -48,10 +45,13 @@ fn add_to_component(st: &mut DotState, g: GraphIx, n: VNodeId) {
     st.node[n].next = None;
 }
 
-/// `end_component` (decomp.c:53-59): append `GD_nlist` to `GD_comp`.
+/// `end_component` (decomp.c:53-59): append `GD_nlist` to `GD_comp`.  C
+/// stores the head pointer verbatim — a NULL head would make C skip the
+/// component loops silently (acyclic.c:62), not crash.  The expect is the
+/// unreachable-guard translation.
 fn end_component(st: &mut DotState, g: GraphIx) {
     let head = st.graph(g).nlist;
-    st.graph_mut(g).comp.push(head.expect("component head"));
+    st.graph_mut(g).comp.push(Some(head.expect("component head")));
 }
 
 /// `push` (decomp.c:63-66): mark `Cmark + 1` ("on the stack") and push.

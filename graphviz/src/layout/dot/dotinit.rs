@@ -1,37 +1,37 @@
 //! `dotinit.c` — the dot engine's init and phase sequencer, 1:1 with the C
 //! file's functions.
 //!
-//! # What runs at T2 (the wiring truth)
+//! # What runs (the wiring truth, updated at T3)
 //!
-//! `dotLayout` (dotinit.c:296-341) at T2 runs: `setEdgeType` + `setAspect` +
-//! `dot_init_subg` + `dot_init_node_edge`, then `dot_rank`'s **canon-visible
-//! slice** — `collapse_sets` + `mark_clusters`' rankset eviction
-//! ([`super::collapse`]) — and the `phase` early returns with
-//! [`attach_phase_attrs`].  C's `dot1_rank` (rank.c:509-522) continues with
-//! `class1`/`minmax_edges`/`decompose`/`acyclic`/`rank1`/`expand_ranksets`/
-//! `cleanup1`, then `dot_mincross`/`dot_position`/`dot_splines` — all
-//! fast-graph or geometry work whose effects never reach the model the
-//! canonical writer reads; M0's corpus-wide proof (parse→write differs from
-//! `dot -Tcanon` exactly on the induction files, which the collapse slice
-//! reproduces) is what bounds the slice.  Those phases are T3–T7's; their
-//! entry points exist in full, compiled, and are unwired
-//! (`#[allow(dead_code)]` with their caller anchors).
+//! `dotLayout` (dotinit.c:296-341) runs: `setEdgeType` + `setAspect` +
+//! `dot_init_subg` + `dot_init_node_edge`, then the **real** `dot_rank`
+//! (dotinit.c:306 — `super::rank::dot_rank`, the whole rank.c incl. the
+//! network simplex of `super::ns` and the full `mark_clusters`), then the
+//! `phase` early returns with `attach_phase_attrs`.  The remaining phases —
+//! `dot_mincross` (T4), `dot_position` (T5), `dot_sameports`/`dot_splines`
+//! (T6) — are fast-graph/geometry work whose effects never reach the model
+//! the canonical writer reads; M0's corpus-wide proof (parse→write differs
+//! from `dot -Tcanon` exactly on the induction files) is what bounds the
+//! wired slice.  Their entry points exist in full, compiled, and are
+//! unwired (`#[allow(dead_code)]` with their caller anchors).
 //!
-//! # Diagnostics (controller pre-rulings T2-R1 / DEV-005)
+//! # Diagnostics (controller pre-rulings T2-R1 / T3-R1 / DEV-005)
 //!
 //! * C's `GV_INFO` phase traces (dotinit.c:305, 311, 320;
 //!   `util/debug.h:14-25`) are `Verbose`-gated **and timestamped** (wall
-//!   clock) — nondeterministic in C itself, outside the ε=0 domain.  The port
-//!   does not emit them; this doc is the record of that unported trace
-//!   channel.  (rank.c:561's `Maxrank = …, minrank = …` stderr line is T3's.)
+//!   clock) — nondeterministic in C itself, outside the ε=0 domain.  The
+//!   port does not emit them; this doc is the record of that unported trace
+//!   channel.  rank.c:561's `Maxrank = …, minrank = …` `fprintf` (no
+//!   timestamp) is the same ruling class — controller pre-ruling T3-R1 —
+//!   recorded in `super::rank`'s module docs, not emitted.
 //! * The `Unknown "splines" value` warning (`edgeType`, utils.c:1420) and the
-//!   aspect warning ([`super::aspect`]) are recorded in the [`LayoutCtx`]
+//!   aspect warning (`super::aspect`) are recorded in the `LayoutCtx`
 //!   diagnostics sink — the `agerr` channel — whose printing is T8's
 //!   diagnostics completion; until then the port's stderr stays the DEV-005
 //!   ordered *subset* of C's, byte-identical to M0's.
 //! * The unknown-shape warning (`user_shape`, shapes.c:3961) and the
 //!   unported-shape P24 boundary stay render-side (rich), so the canon path's
-//!   stderr is unchanged; [`common_init_node`] carries only the geometry
+//!   stderr is unchanged; `common_init_node` carries only the geometry
 //!   half.
 //!
 //! # The cleanup family (dotinit.c:102-194) — Rust drop/no-op analogs
@@ -41,27 +41,23 @@
 //! `free_virtual_edge_list` free the fast graph (`delete_fast_edge` + the
 //! pair records), `dot_cleanup_node` frees the elists/labels/shape,
 //! `dot_cleanup_graph` frees `GD_drawing`/`GD_clust`/`GD_rank`/`GD_comp`/
-//! `GD_rankleader`, walking subgraphs first.  [`crate::layout::dot::state`]'s
-//! arenas are plain owned `Vec`s dropped with the [`DotState`] — the same
-//! releases, ordered by drop.  [`crate::gvc::DotEngine::cleanup`] documents
+//! `GD_rankleader`, walking subgraphs first.  `crate::layout::dot::state`'s
+//! arenas are plain owned `Vec`s dropped with the `DotState` — the same
+//! releases, ordered by drop.  `crate::gvc::DotEngine::cleanup` documents
 //! the vtable fidelity.
 //!
-//! # Not ported at T2
+//! # Not ported
 //!
 //! * `fastn` (dotinit.c:198-204) and `dumpRanks` (:208-228) are `#ifdef
 //!   DEBUG` bodies — not compiled into the reference build at all; there is
 //!   nothing behavioral to port.
-//! * `remove_from_rank` (:234-250) and `removeFill` (:258-274) serve only
-//!   `dotLayout`'s `NEW_RANK` branch (:331-332) — `dot2_rank`'s fill-node
-//!   cleanup, T3's file.  They are ported below against the T2 schema, with
-//!   the wiring note that their only caller arrives with T3.
 //! * `initSubg`/`attachPos`/`resetCoord`/`copyCluster`/`copyClusterInfo`
 //!   (:343-431) serve `doDot`'s pack branch only — T7 (the branch is the P24
-//!   loud boundary in [`do_dot`]).
+//!   loud boundary in `do_dot`).
 
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
 use crate::common::shape::{self, text};
-use crate::layout::dot::collapse;
+use crate::layout::dot::rank;
 use crate::layout::dot::state::{
     self, DotState, EdgeInfo, EdgeIx, GraphIx, NodeInfo, VNodeId, CL_CROSS, DOT_ROOT,
     EDGETYPE_COMPOUND, EDGETYPE_CURVED, EDGETYPE_LINE, EDGETYPE_NONE, EDGETYPE_ORTHO,
@@ -482,11 +478,10 @@ pub(crate) fn nonconstraint_edge(g: &Graph, i: EdgeIx) -> bool {
 /// defaults (`agnodeattr(g, name, "")` — `agattr_text`, which never sets the
 /// writer's `print` bit; the port's `declare_attr` is that exact shape) and
 /// write every node's value as `ITOS` (util/itos.h — the decimal spelling,
-/// which is byte-identical to `i32` formatting).  `ND_rank`/`ND_order` are
-/// T3/T4 facts: the values attach from [`DotState`] here, zero until those
-/// phases fill them.  The §6.6 oracle byte-pin for phase runs is added at T3,
-/// when real ranks exist (controller pre-ruling T2-R4 — no expected-failing
-/// test now).
+/// which is byte-identical to `i32` formatting).  `ND_rank` is the T3 fact
+/// (real values since `dot_rank` runs); `ND_order` attaches at T4's
+/// mincross.  The §6.6 oracle byte-pins for phase runs landed with T3
+/// (tests/rank_c.rs), closing the T2-R4 deferral.
 fn attach_phase_attrs(g: &mut Graph, st: &DotState, maxphase: i32) {
     g.declare_attr(&[], AttrCat::Node, "rank");
     g.declare_attr(&[], AttrCat::Node, "order");
@@ -571,8 +566,8 @@ fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     dot_init_node_edge(g, &mut st);
 
     // GV_INFO("Starting phase 1 [dot_rank]") — the unported Verbose trace
-    // (module docs).  dot_rank's canon-visible slice:
-    collapse::dot1_rank(g, &mut st);
+    // (module docs).  The real dot_rank (dotinit.c:306):
+    rank::dot_rank(ctx, g, &mut st)?;
     if maxphase == 1 {
         attach_phase_attrs(g, &st, 1);
         return Ok(());
@@ -586,11 +581,14 @@ fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         attach_phase_attrs(g, &st, 2);
         return Ok(());
     }
-    // GV_INFO("Starting phase 3 [dot_position]") — T5; then
-    // `if (GD_flags(g) & NEW_RANK) removeFill(g)` (T3's dot2_rank sets the
-    // bit), dot_sameports/dot_splines (T6), and `mapbool(agget(g,
-    // "compound"))` → dot_compoundEdges (T7).  Their canon-invisibility is
-    // the M0 gate; the emit surface they fill lands with those tasks.
+    // GV_INFO("Starting phase 3 [dot_position]") — T5; then the NEW_RANK
+    // branch (dotinit.c:331-332, wired here), dot_sameports/dot_splines
+    // (T6), and `mapbool(agget(g, "compound"))` → dot_compoundEdges (T7).
+    // Their canon-invisibility is the M0 gate; the emit surface they fill
+    // lands with those tasks.
+    if (st.graph(DOT_ROOT).flags & crate::layout::dot::state::NEW_RANK) != 0 {
+        remove_fill(g, &mut st);
+    }
     Ok(())
 }
 
@@ -685,9 +683,8 @@ pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
 // ---------------------------------------------------------------------------
 
 /// `remove_from_rank` (dotinit.c:234-250): excise `n` from its rank's `v`
-/// list.  C's trailing `assert(v == n)` guards the found case.  Unwired:
-/// the only caller is `removeFill`, below.
-#[allow(dead_code)]
+/// list.  C's trailing `assert(v == n)` guards the found case.  WIRED at T3
+/// (via `removeFill`, the `NEW_RANK` branch of `dot_layout`).
 fn remove_from_rank(st: &mut DotState, g: GraphIx, n: VNodeId) {
     let rk = st.node[n].rank;
     let rank = &mut st.graph_mut(g).rank[rk as usize];
@@ -703,11 +700,13 @@ fn remove_from_rank(st: &mut DotState, g: GraphIx, n: VNodeId) {
 
 /// `removeFill` (dotinit.c:258-274): remove the fill nodes `dot2_rank`
 /// added (they live in the `_new_rank` subgraph), from the rank array, the
-/// fast node list and the model.  Unwired at T2 — the only caller is
-/// dotLayout's `GD_flags(g) & NEW_RANK` branch (dotinit.c:331-332), which
-/// arrives with T3's `dot2_rank`.  TODO(T3): wire this at the dotLayout
-/// branch when `NEW_RANK` becomes settable.
-#[allow(dead_code)]
+/// fast node list and the model.  WIRED at T3 — dotLayout's
+/// `GD_flags(g) & NEW_RANK` branch (dotinit.c:331-332).  removeFill is the
+/// counterpart of mincross's `realFillRanks`/`fillRanks` (mincross.c:988
+/// `agsubg(dot_root(g), "_new_rank", 1)`; `fillRanks` :1004, called by
+/// `init_mincross` :1025, which `dot_mincross` :333 drives at :356) — a
+/// harmless no-op at T3 only because mincross is not yet wired; the branch
+/// becomes load-bearing at T4.
 fn remove_fill(g: &mut Graph, st: &mut DotState) {
     // agsubg(g, "_new_rank", 0): find, don't create
     let sg = g
