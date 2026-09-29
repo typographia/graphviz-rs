@@ -408,17 +408,39 @@ the same multiple-cut-points rule applies there.
   T1.5-review note: consume `common::shape`'s bezier/bezier_clip — NOT
   plain.rs's pre-existing local variants (:186/:2818/:2848, M0-era struct-Pt
   implementations that stay for the plain renderer until the T6 flip).
+  *(Integration discovery 2026-09-29: dotsplines.c's router dependency —
+  `lib/common/routespl.c` + `lib/pathplan/*` + splines.c's
+  `beginpath`/`endpath` half — is NOT a manifest row (the manifest covers
+  only dotgen/pack units) and is NOT covered by rich's M0 stack, which is
+  the nop EDGETYPE_LINE straight router. This spawns T6b.)*
+- **T6b** the spline router: routespl.c (1042) + pathplan (~2000: route/
+  shortest/triang/visibility/cvt/solvers) + the unported splines.c halves
+  → `layout/support/{routespl,pathplan}`, bridged into dotsplines.rs's
+  loud scaffolds; then wire dot_splines (dotinit.c:334) and persist
+  ED_spl/GD_bb. Rich's straight-edge/clip stack promotes to `common` under
+  the once-rule as part of the same flip. Gate: -Tsvg/-Tplain spline
+  geometry vs the live ref (the first mode that can see ED_spl).
 - **T7** compound.c + support/pack.rs.
 - **T7a** the dot render core: attach_attrs (output.c:151-284) + root/
   cluster label attach + `\L` label handling (RULEBOOK §10.5, labels.c:302-
   305, closes DEV-006) — owns gate 1 (review C2).
 - **T8** inventory follow-through + P24 boundary audit + DEV-005 stderr
   equality (RULEBOOK §10.6) + docs.
+- **T9** performance (user-added 2026-09-29): construct a complex-dot
+  corpus (`cross-validate/corpus-perf/` + generator extension), e2e
+  C-vs-Rust timing through the real CLIs
+  (`cross-validate/ref-root/bin/dot` vs `graphviz/src/bin/dot.rs`), a
+  committed baseline table, profiling infrastructure (perf + flamegraphs,
+  pprof format), then an optimization loop on the Rust side. Gate: every
+  optimization keeps the byte-exactness gates green (corpus 87/87 ε=0 +
+  fuzz) — perf never trades correctness.
 - Waves: T1 → T1.5 → T2 → T3 → T4 ∥ T5 (parallel **as scaffolding against
   the T3-frozen DotState schema + signatures only**; integration is serial
   T3→T4→T5 — rank_t is mutated by both rank.c and mincross.c and read by
-  position.c, so file ownership cannot fork) → T6 ∥ T7 → T7a → T8.
-  Controller-defined micro-tasks as review rounds demand.
+  position.c, so file ownership cannot fork) → T6 ∥ T7 → T6b → T7a → T8 → T9
+  (T9's harness authoring may start once T7a lands; the optimization loop
+  needs the full emit surface). Controller-defined micro-tasks as review
+  rounds demand.
 
 ## 8. Risks
 

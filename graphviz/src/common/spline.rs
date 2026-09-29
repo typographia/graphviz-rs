@@ -1,7 +1,9 @@
 //! The spline primitives the nop engine and the renderers share: C's
-//! `lib/common/arrows.c` arrow-name grammar (`arrow_flags` and its tables)
-//! and `lib/neatogen/neatoinit.c`'s edge-`pos` grammar (`user_spline` plus
-//! its `numFields`/`sscanf` helpers).
+//! `lib/common/arrows.c` arrow-name grammar (`arrow_flags` and its tables),
+//! `lib/neatogen/neatoinit.c`'s edge-`pos` grammar (`user_spline` plus
+//! its `numFields`/`sscanf` helpers) and — since M1 T7 — arrows.c's
+//! arrow-**length** half (`arrow_length` and its `Arrowtypes` table plus the
+//! three generators the lengths need).
 //!
 //! M1 T2 (design §3.2's `splines` row): the nop2 user-spline capture moved
 //! engine-side (`crate::layout::nop` fills `cgraph::model::Layout::splines`),
@@ -10,8 +12,24 @@
 //! duplicating them into `layout/`.  `rich` consumes the same functions for
 //! emit; the arrow *drawing* half (clips, `arrow_type_normal`) stays in
 //! `rich::spline`, which imports from here.
+//!
+//! # The T7 arrow-length section (arrows.c:253-337, 449-966, 1182-1361)
+//!
+//! `lib/dotgen/compound.c` reaches arrows.c through `arrowEndClip`/
+//! `arrowStartClip` (compound.c:331/:346/:391/:411), and `lib/dotgen/
+//! dotsplines.c` reaches the same two through `arrow_clip` (splines.c:94-96)
+//! — so the *length* machinery is engine-reachable shared geometry and lands
+//! here, below the engines (the T2 ledger item 9 cut, again).  Transcribed
+//! verbatim, glibc `hypot`/`acos`/`cos`/`tan`/`sin` calls included (the
+//! RULEBOOK numeric rule: C `double` arithmetic verbatim).  `rich::spline`'s
+//! M0 emit-side copies of `miter_shape`/`arrow_type_normal0`/`arrow_length`
+//! stay until the T6 flip: they are the M0-pinned render path (rich's
+//! `arrow_length` is the single-normal-arrow reduction, and its `miter_shape`
+//! uses `sqrt(dx²+dy²)` where C says `hypot` — a reviewed M0 divergence that
+//! the corpus gates green); the dedup target for both is this module, and the
+//! byte gates re-run at that flip (the T1.5 relocation pattern).
 
-use crate::cgraph::model::Bezier;
+use crate::cgraph::model::{Bezier, Pt};
 
 /// C `gv_isspace` — the byte set `numFields` and the spline scan skip.
 pub(crate) fn gv_isspace(c: u8) -> bool {
@@ -320,4 +338,646 @@ pub fn parse_user_spline(pos: &str, sflag: u32, eflag: u32) -> Option<Vec<Bezier
             return Some(out);
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// the arrow-length half (arrows.c:253-337, 449-966, 1182-1361) — T7, the
+// module-docs "T7 arrow-length section" anchor record
+// ---------------------------------------------------------------------------
+
+/// arrows.c:29.
+pub(crate) const ARROW_LENGTH: f64 = 10.0;
+/// arrows.c:31 — the four 8-bit arrow slots in one flag word.
+pub(crate) const NUMB_OF_ARROW_HEADS: usize = 4;
+/// arrows.c:34.
+pub(crate) const BITS_PER_ARROW: u32 = 8;
+/// arrows.c:36.
+pub(crate) const BITS_PER_ARROW_TYPE: u32 = 4;
+
+/// C `triangle` (arrows.c:445-447) — the line-join shape's three points.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Triangle {
+    pub points: [Pt; 3],
+}
+
+/// C `miter_shape` (arrows.c:449-514) — the SVG line-join triangle at the
+/// arrow tip: bevel fallback past the miter limit (arrows.c:484, the SVG
+/// stroke-miterlimit 4).  glibc `hypot`/`acos`/`sin`/`tan` verbatim; the
+/// `theta` assert is live in the reference build (arrows.c:480,
+/// INVARIANT-PANIC, DEV-009).
+pub(crate) fn miter_shape(base_left: Pt, p: Pt, base_right: Pt, penwidth: f64) -> Triangle {
+    if (base_left.0 == p.0 && base_left.1 == p.1) || (base_right.0 == p.0 && base_right.1 == p.1) {
+        // the stroke shape is really a point so we just return this point
+        // without extending it with penwidth in any direction, which seems to
+        // be the way SVG renderers render this.
+        return Triangle { points: [p, p, p] };
+    }
+    let a = [base_left, p];
+    let dxa = a[1].0 - a[0].0;
+    let dya = a[1].1 - a[0].1;
+    let hypota = f64::hypot(dxa, dya);
+    let cos_alpha = dxa / hypota;
+    let sin_alpha = dya / hypota;
+    let alpha = if dya > 0.0 {
+        cos_alpha.acos()
+    } else {
+        -cos_alpha.acos()
+    };
+
+    let p1 = (p.0 - penwidth / 2.0 * sin_alpha, p.1 + penwidth / 2.0 * cos_alpha);
+
+    let b = [p, base_right];
+    let dxb = b[1].0 - b[0].0;
+    let dyb = b[1].1 - b[0].1;
+    let hypotb = f64::hypot(dxb, dyb);
+    let cos_beta = dxb / hypotb;
+    let beta = if dyb > 0.0 {
+        cos_beta.acos()
+    } else {
+        -cos_beta.acos()
+    };
+
+    // angle between the A segment and the B segment in the reverse direction
+    let beta_rev = beta - std::f64::consts::PI;
+    let theta = beta_rev - alpha
+        + if beta_rev - alpha <= -std::f64::consts::PI {
+            2.0 * std::f64::consts::PI
+        } else {
+            0.0
+        };
+    debug_assert!(
+        (0.0..=std::f64::consts::PI).contains(&theta),
+        "theta out of range"
+    );
+
+    // check if the miter limit is exceeded according to
+    // https://www.w3.org/TR/SVG2/painting.html#StrokeMiterlimitProperty
+    let stroke_miterlimit = 4.0;
+    let normalized_miter_length = 1.0 / (theta / 2.0).sin();
+
+    let sin_beta = dyb / hypotb;
+    let sin_beta_minus_pi = -sin_beta;
+    let cos_beta_minus_pi = -cos_beta;
+    let p2 = (
+        p.0 + penwidth / 2.0 * sin_beta_minus_pi,
+        p.1 - penwidth / 2.0 * cos_beta_minus_pi,
+    );
+
+    if normalized_miter_length > stroke_miterlimit {
+        // fall back to bevel — the bevel is the triangle formed from the
+        // three points P, P1 and P2, so a good enough approximation of the
+        // miter point in this case is the crossing of P-P3 with P1-P2, which
+        // is the same as the midpoint between P1 and P2.
+        let pbevel = ((p1.0 + p2.0) / 2.0, (p1.1 + p2.1) / 2.0);
+        return Triangle { points: [pbevel, p1, p2] };
+    }
+
+    // length between P1 and P3 (and between P2 and P3)
+    let l = penwidth / 2.0 / (theta / 2.0).tan();
+    let p3 = (p1.0 + l * cos_alpha, p1.1 + l * sin_alpha);
+    Triangle { points: [p3, p1, p2] }
+}
+
+/// C `arrow_type_normal0` (arrows.c:516-611) — the 5-point outline of one
+/// normal arrow head, plus the returned visual start point `q`.
+pub(crate) fn arrow_type_normal0(p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, [Pt; 5]) {
+    let mut arrowwidth = 0.35;
+    if penwidth > 4.0 {
+        arrowwidth *= penwidth / 4.0;
+    }
+
+    let v = (-u.1 * arrowwidth, u.0 * arrowwidth);
+    let mut q = (p.0 + u.0, p.1 + u.1);
+
+    let mut delta_base = (0.0, 0.0);
+
+    let origin = (0.0, 0.0);
+    let v_inv = (-v.0, -v.1);
+    let normal_left = if flag & ARR_MOD_RIGHT != 0 {
+        origin
+    } else {
+        v_inv
+    };
+    let normal_right = if flag & ARR_MOD_LEFT != 0 { origin } else { v };
+    let base_left = if flag & ARR_MOD_INV != 0 {
+        normal_right
+    } else {
+        normal_left
+    };
+    let base_right = if flag & ARR_MOD_INV != 0 {
+        normal_left
+    } else {
+        normal_right
+    };
+    let normal_tip = (-u.0, -u.1);
+    let inv_tip = u;
+    let big_p = if flag & ARR_MOD_INV != 0 { inv_tip } else { normal_tip };
+
+    let mut delta_tip = (0.0, 0.0);
+
+    if u.0 != 0.0 || u.1 != 0.0 {
+        // phi = angle of arrow
+        let cos_phi = big_p.0 / f64::hypot(big_p.0, big_p.1);
+        let sin_phi = big_p.1 / f64::hypot(big_p.0, big_p.1);
+        let phi = if big_p.1 > 0.0 {
+            cos_phi.acos()
+        } else {
+            -cos_phi.acos()
+        };
+
+        if flag & ARR_MOD_LEFT != 0 {
+            let line_join_shape = miter_shape(base_left, big_p, base_right, penwidth);
+            let p1 = line_join_shape.points[1];
+            // alpha = angle of P -> P1
+            let dx_p_p1 = p1.0 - big_p.0;
+            let dy_p_p1 = p1.1 - big_p.1;
+            let hypot_p_p1 = f64::hypot(dx_p_p1, dy_p_p1);
+            let cos_alpha = dx_p_p1 / hypot_p_p1;
+            let alpha = if dy_p_p1 > 0.0 {
+                cos_alpha.acos()
+            } else {
+                -cos_alpha.acos()
+            };
+            let gamma = alpha - phi;
+            let delta_tip_length = hypot_p_p1 * gamma.cos();
+            delta_tip = (delta_tip_length * cos_phi, delta_tip_length * sin_phi);
+        } else if flag & ARR_MOD_RIGHT != 0 {
+            let line_join_shape = miter_shape(base_left, big_p, base_right, penwidth);
+            let p2 = line_join_shape.points[2];
+            // alpha = angle of P -> P2
+            let dx_p_p2 = p2.0 - big_p.0;
+            let dy_p_p2 = p2.1 - big_p.1;
+            let hypot_p_p2 = f64::hypot(dx_p_p2, dy_p_p2);
+            let cos_alpha = dx_p_p2 / hypot_p_p2;
+            let alpha = if dy_p_p2 > 0.0 {
+                cos_alpha.acos()
+            } else {
+                -cos_alpha.acos()
+            };
+            let gamma = alpha - phi;
+            let delta_tip_length = hypot_p_p2 * gamma.cos();
+            delta_tip = (delta_tip_length * cos_phi, delta_tip_length * sin_phi);
+        } else {
+            let line_join_shape = miter_shape(base_left, big_p, base_right, penwidth);
+            let p3 = line_join_shape.points[0];
+            delta_tip = (p3.0 - big_p.0, p3.1 - big_p.1);
+        }
+        delta_base = (penwidth / 2.0 * cos_phi, penwidth / 2.0 * sin_phi);
+    }
+
+    let mut a = [(0.0, 0.0); 5];
+    let mut p = p;
+    if flag & ARR_MOD_INV != 0 {
+        p = (p.0 + delta_base.0, p.1 + delta_base.1);
+        q = (q.0 + delta_base.0, q.1 + delta_base.1);
+        a[0] = p;
+        a[4] = p;
+        a[1] = (p.0 - v.0, p.1 - v.1);
+        a[2] = q;
+        a[3] = (p.0 + v.0, p.1 + v.1);
+        q.0 += delta_tip.0;
+        q.1 += delta_tip.1;
+    } else {
+        p = (p.0 - delta_tip.0, p.1 - delta_tip.1);
+        q = (q.0 - delta_tip.0, q.1 - delta_tip.1);
+        a[0] = q;
+        a[4] = q;
+        a[1] = (q.0 - v.0, q.1 - v.1);
+        a[2] = p;
+        a[3] = (q.0 + v.0, q.1 + v.1);
+        q.0 -= delta_base.0;
+        q.1 -= delta_base.1;
+    }
+
+    (q, a)
+}
+
+/// C `arrow_type_crow0` (arrows.c:632-772) — the 9-point outline of one crow
+/// (or its inverted `vee` form), plus the returned visual start point `q`.
+pub(crate) fn arrow_type_crow0(
+    p: Pt,
+    u: Pt,
+    arrowsize: f64,
+    penwidth: f64,
+    flag: u32,
+) -> (Pt, [Pt; 9]) {
+    let mut arrowwidth = 0.45;
+    if penwidth > 4.0 * arrowsize && (flag & ARR_MOD_INV) != 0 {
+        arrowwidth *= penwidth / (4.0 * arrowsize);
+    }
+
+    let mut shaftwidth = 0.0;
+    if penwidth > 1.0 && (flag & ARR_MOD_INV) != 0 {
+        // the `arrowsize` divisor cancels the arrowsize term already in `u`
+        shaftwidth = 0.05 * (penwidth - 1.0) / arrowsize;
+    }
+
+    let v = (-u.1 * arrowwidth, u.0 * arrowwidth);
+    let w = (-u.1 * shaftwidth, u.0 * shaftwidth);
+    let mut q = (p.0 + u.0, p.1 + u.1);
+    let m = (p.0 + u.0 * 0.5, p.1 + u.1 * 0.5);
+
+    let mut delta_base = (0.0, 0.0);
+
+    let origin = (0.0, 0.0);
+    let v_inv = (-v.0, -v.1);
+    let normal_left = if flag & ARR_MOD_RIGHT != 0 { origin } else { v };
+    let normal_right = if flag & ARR_MOD_LEFT != 0 { origin } else { v_inv };
+    let base_left = if flag & ARR_MOD_INV != 0 {
+        normal_right
+    } else {
+        normal_left
+    };
+    let base_right = if flag & ARR_MOD_INV != 0 {
+        normal_left
+    } else {
+        normal_right
+    };
+    let normal_tip = u;
+    let inv_tip = (-u.0, -u.1);
+    let big_p = if flag & ARR_MOD_INV != 0 { inv_tip } else { normal_tip };
+
+    let mut delta_tip = (0.0, 0.0);
+
+    if u.0 != 0.0 || u.1 != 0.0 {
+        // phi = angle of arrow
+        let cos_phi = big_p.0 / f64::hypot(big_p.0, big_p.1);
+        let sin_phi = big_p.1 / f64::hypot(big_p.0, big_p.1);
+        let phi = if big_p.1 > 0.0 {
+            cos_phi.acos()
+        } else {
+            -cos_phi.acos()
+        };
+
+        if (flag & ARR_MOD_LEFT != 0 && flag & ARR_MOD_INV != 0)
+            || (flag & ARR_MOD_RIGHT != 0 && flag & ARR_MOD_INV == 0)
+        {
+            let line_join_shape = miter_shape(base_left, big_p, base_right, penwidth);
+            let p2 = line_join_shape.points[2];
+            // alpha = angle of P -> P2
+            let dx_p_p2 = p2.0 - big_p.0;
+            let dy_p_p2 = p2.1 - big_p.1;
+            let hypot_p_p2 = f64::hypot(dx_p_p2, dy_p_p2);
+            let cos_alpha = dx_p_p2 / hypot_p_p2;
+            let alpha = if dy_p_p2 > 0.0 {
+                cos_alpha.acos()
+            } else {
+                -cos_alpha.acos()
+            };
+            let gamma = alpha - phi;
+            let delta_tip_length = hypot_p_p2 * gamma.cos();
+            delta_tip = (delta_tip_length * cos_phi, delta_tip_length * sin_phi);
+        } else if (flag & ARR_MOD_LEFT != 0 && flag & ARR_MOD_INV == 0)
+            || (flag & ARR_MOD_RIGHT != 0 && flag & ARR_MOD_INV != 0)
+        {
+            let line_join_shape = miter_shape(base_left, big_p, base_right, penwidth);
+            let p1 = line_join_shape.points[1];
+            // alpha = angle of P -> P1
+            let dx_p_p1 = p1.0 - big_p.0;
+            let dy_p_p1 = p1.1 - big_p.1;
+            let hypot_p_p1 = f64::hypot(dx_p_p1, dy_p_p1);
+            let cos_alpha = dx_p_p1 / hypot_p_p1;
+            let alpha = if dy_p_p1 > 0.0 {
+                cos_alpha.acos()
+            } else {
+                -cos_alpha.acos()
+            };
+            let gamma = alpha - phi;
+            let delta_tip_length = hypot_p_p1 * gamma.cos();
+            delta_tip = (delta_tip_length * cos_phi, delta_tip_length * sin_phi);
+        } else {
+            let line_join_shape = miter_shape(base_left, big_p, base_right, penwidth);
+            let p3 = line_join_shape.points[0];
+            delta_tip = (p3.0 - big_p.0, p3.1 - big_p.1);
+        }
+        if flag & ARR_MOD_INV != 0 {
+            // vee
+            delta_base = (penwidth / 2.0 * cos_phi, penwidth / 2.0 * sin_phi);
+        } else {
+            // the left and right "toes" of the crow extend in the direction
+            // of the arrow by the same amount. Their shape is not affected by
+            // the 'l' or 'r' modifiers. Here we use the right "toe" to
+            // calculate the extension. This is ok even if it's not actually
+            // rendered when the 'l' modifier is used.
+            let toe_base_left = (m.0 - q.0 + w.0, m.1 - q.1 + w.1);
+            let toe_base_right = origin;
+            let toe_p = (v.0 - u.0, v.1 - u.1);
+            let toe_line_join_shape = miter_shape(toe_base_left, toe_p, toe_base_right, penwidth);
+            let p1 = toe_line_join_shape.points[1];
+            // alpha = angle of toe_P -> P1
+            let dx_p_p1 = p1.0 - toe_p.0;
+            let dy_p_p1 = p1.1 - toe_p.1;
+            let hypot_p_p1 = f64::hypot(dx_p_p1, dy_p_p1);
+            let cos_alpha = dx_p_p1 / hypot_p_p1;
+            let alpha = if dy_p_p1 > 0.0 {
+                cos_alpha.acos()
+            } else {
+                -cos_alpha.acos()
+            };
+            let gamma = alpha - phi;
+            let delta_tip_length = -hypot_p_p1 * gamma.cos();
+            delta_base = (delta_tip_length * cos_phi, delta_tip_length * sin_phi);
+        }
+    }
+
+    let mut a = [(0.0, 0.0); 9];
+    let mut p = p;
+    if flag & ARR_MOD_INV != 0 {
+        // vee
+        p = (p.0 - delta_tip.0, p.1 - delta_tip.1);
+        q = (q.0 - delta_tip.0, q.1 - delta_tip.1);
+        a[0] = p;
+        a[8] = p;
+        a[1] = (q.0 - v.0, q.1 - v.1);
+        a[2] = (m.0 - w.0, m.1 - w.1);
+        a[3] = (q.0 - w.0, q.1 - w.1);
+        a[4] = q;
+        a[5] = (q.0 + w.0, q.1 + w.1);
+        a[6] = (m.0 + w.0, m.1 + w.1);
+        a[7] = (q.0 + v.0, q.1 + v.1);
+        q.0 -= delta_base.0;
+        q.1 -= delta_base.1;
+    } else {
+        // crow
+        p = (p.0 + delta_base.0, p.1 + delta_base.1);
+        q = (q.0 + delta_base.0, q.1 + delta_base.1);
+        a[0] = q;
+        a[8] = q;
+        a[1] = (p.0 - v.0, p.1 - v.1);
+        a[2] = (m.0 - w.0, m.1 - w.1);
+        a[3] = (p.0 + delta_base.0, p.1 + delta_base.1);
+        a[4] = (p.0 + delta_base.0, p.1 + delta_base.1);
+        a[5] = (p.0 + delta_base.0, p.1 + delta_base.1);
+        a[6] = (m.0 + w.0, m.1 + w.1);
+        a[7] = (p.0 + v.0, p.1 + v.1);
+        q.0 += delta_tip.0;
+        q.1 += delta_tip.1;
+    }
+    (q, a)
+}
+
+/// C `arrow_type_diamond0` (arrows.c:926-966) — the 5-point outline of one
+/// diamond arrow head, plus the returned visual start point `q`.
+pub(crate) fn arrow_type_diamond0(p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, [Pt; 5]) {
+    let v = (-u.1 / 3.0, u.0 / 3.0);
+    let mut r = (p.0 + u.0 / 2.0, p.1 + u.1 / 2.0);
+    let mut q = (p.0 + u.0, p.1 + u.1);
+
+    let origin = (0.0, 0.0);
+    let unmod_left = (-0.5 * u.0 - v.0, -0.5 * u.1 - v.1);
+    let unmod_right = (-0.5 * u.0 + v.0, -0.5 * u.1 + v.1);
+    let base_left = if flag & ARR_MOD_RIGHT != 0 {
+        origin
+    } else {
+        unmod_left
+    };
+    let base_right = if flag & ARR_MOD_LEFT != 0 {
+        origin
+    } else {
+        unmod_right
+    };
+    let tip = (-u.0, -u.1);
+    let big_p = tip;
+
+    let line_join_shape = miter_shape(base_left, big_p, base_right, penwidth);
+    let p3 = line_join_shape.points[0];
+
+    let delta = (p3.0 - big_p.0, p3.1 - big_p.1);
+
+    // move the arrow backwards to not visually overlap the node
+    let p = (p.0 - delta.0, p.1 - delta.1);
+    r = (r.0 - delta.0, r.1 - delta.1);
+    q = (q.0 - delta.0, q.1 - delta.1);
+
+    let mut a = [(0.0, 0.0); 5];
+    a[0] = q;
+    a[4] = q;
+    a[1] = (r.0 + v.0, r.1 + v.1);
+    a[2] = p;
+    a[3] = (r.0 - v.0, r.1 - v.1);
+
+    // return the visual starting point of the arrow outline
+    q = (q.0 - delta.0, q.1 - delta.1);
+
+    (q, a)
+}
+
+/// arrows.c:1182-1188.
+fn arrow_length_generic(lenfact: f64, arrowsize: f64, _penwidth: f64, _flag: u32) -> f64 {
+    lenfact * arrowsize * ARROW_LENGTH
+}
+
+/// arrows.c:1190-1227.  The asserts (full length, nominal base width) are
+/// live in the reference build (INVARIANT-PANIC, DEV-009).
+fn arrow_length_normal(lenfact: f64, arrowsize: f64, penwidth: f64, flag: u32) -> f64 {
+    // set arrow end point at origin; generate an arrowhead vector along the
+    // x-axis
+    let p = (0.0, 0.0);
+    let u = (lenfact * arrowsize * ARROW_LENGTH, 0.0);
+
+    // arrow start point
+    let (q, a) = arrow_type_normal0(p, u, penwidth, flag);
+
+    let base1 = a[1];
+    let base2 = a[3];
+    let tip = a[2];
+    let full_length = q.0;
+    debug_assert!(full_length > 0.0, "non-positive full length");
+    let nominal_length = (base1.0 - tip.0).abs();
+    let nominal_base_width = base2.1 - base1.1;
+    debug_assert!(nominal_base_width > 0.0, "non-positive nominal base width");
+    // the full base width is proportionally scaled with the length
+    let full_base_width = nominal_base_width * full_length / nominal_length;
+    debug_assert!(full_base_width > 0.0, "non-positive full base width");
+
+    // we want a small overlap between the edge path (stem) and the arrow to
+    // avoid gaps between them in case the arrow has a corner towards the edge
+    // path
+    let overlap_at_base = penwidth / 2.0;
+    // overlap the tip to a point where its width is equal to the penwidth.
+    let length_where_width_is_penwidth = full_length * penwidth / full_base_width;
+    let overlap_at_tip = length_where_width_is_penwidth;
+
+    let overlap = if flag & ARR_MOD_INV != 0 {
+        overlap_at_tip
+    } else {
+        overlap_at_base
+    };
+
+    // arrow length is the x value of the start point since the arrow points
+    // along the positive x axis and ends at origin
+    full_length - overlap
+}
+
+/// arrows.c:1229-1254 — the `tee` begins and ends with a polyline which does
+/// not extend visually beyond its starting point, so penwidth only matters
+/// where the polygon part extends the polyline at the start or end points
+/// (the second `if` tests the *start* extension, exactly like C — arrows.c:
+/// 1249, BUG(port) not reproduced as a fix).
+fn arrow_length_tee(lenfact: f64, arrowsize: f64, penwidth: f64, _flag: u32) -> f64 {
+    let nominal_length = lenfact * arrowsize * ARROW_LENGTH;
+    let mut length = nominal_length;
+
+    // see the 'arrow_type_tee' function for the magical constants used below
+    let polygon_extend_over_polyline_at_start = penwidth / 2.0 - (1.0 - 0.6) * nominal_length;
+    if polygon_extend_over_polyline_at_start > 0.0 {
+        length += polygon_extend_over_polyline_at_start;
+    }
+
+    let polygon_extend_over_polyline_at_end = penwidth / 2.0 - 0.2 * nominal_length;
+    if polygon_extend_over_polyline_at_start > 0.0 {
+        length += polygon_extend_over_polyline_at_end;
+    }
+
+    length
+}
+
+/// arrows.c:1256-1265.
+fn arrow_length_box(lenfact: f64, arrowsize: f64, penwidth: f64, _flag: u32) -> f64 {
+    // The `box` arrow shape begins with a polyline which doesn't extend
+    // visually beyond its starting point, so we only have to take penwidth
+    // into account at the end point.
+    lenfact * arrowsize * ARROW_LENGTH + penwidth / 2.0
+}
+
+/// arrows.c:1267-1306.  Asserts live in the reference build (DEV-009).
+fn arrow_length_diamond(lenfact: f64, arrowsize: f64, penwidth: f64, flag: u32) -> f64 {
+    // set arrow end point at origin; generate an arrowhead vector along the
+    // x-axis
+    let p = (0.0, 0.0);
+    let u = (lenfact * arrowsize * ARROW_LENGTH, 0.0);
+
+    // arrow start point
+    let (q, a) = arrow_type_diamond0(p, u, penwidth, flag);
+
+    // calculate overlap using a triangle with its base at the left and right
+    // corners of the diamond and its tip at the end point
+    let base1 = a[3];
+    let base2 = a[1];
+    let tip = a[2];
+    let full_length = q.0 / 2.0;
+    debug_assert!(full_length > 0.0, "non-positive full length");
+    let nominal_length = (base1.0 - tip.0).abs();
+    let nominal_base_width = base2.1 - base1.1;
+    debug_assert!(nominal_base_width > 0.0, "non-positive nominal base width");
+    // the full base width is proportionally scaled with the length
+    let full_base_width = nominal_base_width * full_length / nominal_length;
+    debug_assert!(full_base_width > 0.0, "non-positive full base width");
+
+    // we want a small overlap between the edge path (stem) and the arrow to
+    // avoid gaps between them in case the arrow has a corner towards the edge
+    // path
+    //
+    // overlap the tip to a point where its width is equal to the penwidth
+    let length_where_width_is_penwidth = full_length * penwidth / full_base_width;
+    let overlap_at_tip = length_where_width_is_penwidth;
+
+    let overlap = overlap_at_tip;
+
+    // arrow length is the x value of the start point since the arrow points
+    // along the positive x axis and ends at origin
+    2.0 * full_length - overlap
+}
+
+/// arrows.c:1308-1313.
+fn arrow_length_dot(lenfact: f64, arrowsize: f64, penwidth: f64, _flag: u32) -> f64 {
+    lenfact * arrowsize * ARROW_LENGTH + penwidth
+}
+
+/// arrows.c:1315-1320.
+fn arrow_length_curve(lenfact: f64, arrowsize: f64, penwidth: f64, _flag: u32) -> f64 {
+    lenfact * arrowsize * ARROW_LENGTH + penwidth / 2.0
+}
+
+/// arrows.c:1322-1361.  Asserts live in the reference build (DEV-009).
+fn arrow_length_crow(lenfact: f64, arrowsize: f64, penwidth: f64, flag: u32) -> f64 {
+    // set arrow end point at origin; generate an arrowhead vector along the
+    // x-axis
+    let p = (0.0, 0.0);
+    let u = (lenfact * arrowsize * ARROW_LENGTH, 0.0);
+
+    // arrow start point
+    let (q, a) = arrow_type_crow0(p, u, arrowsize, penwidth, flag);
+
+    let base1 = a[1];
+    let base2 = a[7];
+    let tip = a[0];
+    let shaft1 = a[3];
+    let full_length = q.0;
+    debug_assert!(full_length > 0.0, "non-positive full length");
+    let full_length_without_shaft = full_length - (base1.0 - shaft1.0);
+    debug_assert!(
+        full_length_without_shaft > 0.0,
+        "non-positive full length without shaft"
+    );
+    let nominal_length = (base1.0 - tip.0).abs();
+    let nominal_base_width = base2.1 - base1.1;
+    debug_assert!(nominal_base_width > 0.0, "non-positive nominal base width");
+    // the full base width is proportionally scaled with the length
+    let full_base_width = nominal_base_width * full_length_without_shaft / nominal_length;
+    debug_assert!(full_base_width > 0.0, "non-positive full base width");
+
+    // we want a small overlap between the edge path (stem) and the arrow to
+    // avoid gaps between them in case the arrow has a corner towards the edge
+    // path
+    let overlap_at_base = penwidth / 2.0;
+    // overlap the tip to a point where its width is equal to the penwidth.
+    let length_where_width_is_penwidth =
+        full_length_without_shaft * penwidth / full_base_width;
+    let overlap_at_tip = length_where_width_is_penwidth;
+
+    let overlap = if flag & ARR_MOD_INV != 0 {
+        overlap_at_base
+    } else {
+        overlap_at_tip
+    };
+    // arrow length is the x value of the start point since the arrow points
+    // along the positive x axis and ends at origin
+    full_length - overlap
+}
+
+/// The `Arrowtypes` `len` slot's C signature: `double (*)(double lenfact,
+/// double arrowsize, double penwidth, uint32_t flag)`.
+type ArrowLenFn = fn(f64, f64, f64, u32) -> f64;
+
+/// The `Arrowtypes` `len` slots (arrows.c:146-160), as the `(type, lenfact,
+/// len)` triples the walk below dispatches on; the `gen` slots are the
+/// renderer's (`rich::spline`) and have no engine-side consumer.
+const ARROWTYPES: &[(u32, f64, ArrowLenFn)] = &[
+    (ARR_TYPE_NORM, 1.0, arrow_length_normal),
+    (ARR_TYPE_CROW, 1.0, arrow_length_crow),
+    (ARR_TYPE_TEE, 0.5, arrow_length_tee),
+    (ARR_TYPE_BOX, 1.0, arrow_length_box),
+    (ARR_TYPE_DIAMOND, 1.2, arrow_length_diamond),
+    (ARR_TYPE_DOT, 0.8, arrow_length_dot),
+    (ARR_TYPE_CURVE, 1.0, arrow_length_curve),
+    (ARR_TYPE_GAP, 0.5, arrow_length_generic),
+];
+
+/// C `arrow_length(e, flag)` (arrows.c:253-283) — the per-slot table walk;
+/// the caller resolves the edge's `penwidth` (`late_double(e, E_penwidth,
+/// 1.0, 0.0)`) and `arrowsize` (`late_double(e, E_arrowsz, 1.0, 0.0)`),
+/// which the C signature reads off the edge itself.  Zero `arrowsize`
+/// disables arrows.
+pub(crate) fn arrow_length(penwidth: f64, arrowsize: f64, flag: u32) -> f64 {
+    let mut length = 0.0;
+
+    if arrowsize == 0.0 {
+        return 0.0;
+    }
+
+    for i in 0..NUMB_OF_ARROW_HEADS {
+        // we don't simply index with flag because arrowtypes are not
+        // necessarily sorted
+        let f = (flag >> (i as u32 * BITS_PER_ARROW)) & ((1 << BITS_PER_ARROW_TYPE) - 1);
+        for arrowtype in ARROWTYPES {
+            if f == arrowtype.0 {
+                let arrow_flag =
+                    (flag >> (i as u32 * BITS_PER_ARROW)) & ((1 << BITS_PER_ARROW) - 1);
+                length += (arrowtype.2)(arrowtype.1, arrowsize, penwidth, arrow_flag);
+                break;
+            }
+        }
+    }
+    length
 }

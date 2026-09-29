@@ -455,6 +455,26 @@ pub struct GraphInfo {
     pub rankdir: u8,
     /// `GD_drawing(g)` (types.h:280 `layout_t *`).
     pub drawing: Drawing,
+    /// `GD_bb(g)` (types.h:283 `boxf`, accessor macro types.h:354) — the
+    /// graph's bounding box in points, `(0, 0)`-initialized like C's
+    /// `agbindrec` record.  T7 additive landing (the state.rs schema rule):
+    /// `super::compound` reads it per cluster (compound.c:308/:368
+    /// `GD_bb(lh)`/`GD_bb(lt)`) and `super::support::pack`'s graph half reads
+    /// and writes it (pack.c:801-824/:1000-1007/:1116-1124).  Producers:
+    /// `compute_bb` (utils.c:633) and dotsplines' recompute — T6/T7a; until
+    /// one lands the field stays zero, exactly like C's record before its
+    /// first write.  (position.rs keeps its phase-local `GraphFacts::bb`
+    /// working copy — the T5 frozen-schema choice — until this field has its
+    /// producer.)
+    pub bb: crate::cgraph::model::Boxf,
+    /// `GD_label(g)` (types.h:282 `textlabel_t *`, accessor macro types.h:374)
+    /// — the graph/cluster label record, `None` = C's NULL.  T7 additive
+    /// landing next to `bb`: `super::support::pack`'s `shiftGraph` moves its
+    /// pos when set (pack.c:1009-1010).  No writer before T7a (the port's
+    /// `rank::make_new_cluster` defers `do_graph_label` — rank.rs's comment,
+    /// and position.rs's `GraphFacts::label` is the phase's local working
+    /// copy), so every reader sees C's NULL shape until then.
+    pub label: Option<Label>,
 }
 
 impl GraphInfo {
@@ -1212,8 +1232,9 @@ pub fn merge_oneway(ctx: &mut LayoutCtx, st: &mut DotState, e: EdgeIx, rep: Edge
     basic_merge(st, e, rep);
 }
 
-/// C `ROUND(f)` (arith.h:48).
-fn c_round(f: f64) -> i32 {
+/// C `ROUND(f)` (arith.h:48).  `pub(crate)` since T7: `super::support::pack`'s
+/// `fillLine` (pack.c:123-126) rounds with the same macro.
+pub(crate) fn c_round(f: f64) -> i32 {
     if f >= 0.0 {
         (f + 0.5) as i32
     } else {

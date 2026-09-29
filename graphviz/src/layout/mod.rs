@@ -23,6 +23,7 @@
 
 pub mod dot;
 pub mod nop;
+pub mod support;
 
 use std::borrow::Cow;
 
