@@ -1,0 +1,609 @@
+-- allium: 3
+-- port-resolution.allium
+--
+-- Scope: the dot engine's edge-port resolution. How the `tailport` /
+--   `headport` attribute strings become the internal edge endpoint
+--   specification (struct port, lib/common/types.h:48-64), and who consumes
+--   the resolved port.
+-- Source of truth: Graphviz 16.1.0 C sources under
+--   /home/nzinfo/src.svg/graphviz-16.1.0 (lib/common/shapes.c,
+--   lib/common/utils.c, lib/common/splines.c, lib/common/htmltable.c,
+--   lib/dotgen/mincross.c). Each rule cites the file:line it was distilled
+--   from. Behaviour is C behaviour, quirks included.
+-- Excludes: port *label* placement (port-labels.allium), spline routing
+--   algorithms themselves, arrowheads.
+--
+-- ## brief-claims audit (wave brief items touching this cluster)
+--
+-- (i) CONTRADICTION (location). chkPort does not live in shapes.c and not at
+--     :2865/:2871. chkPort is defined at lib/common/utils.c:488-506; its two
+--     call sites are utils.c:556 (tail) and utils.c:564 (head), both inside
+--     common_init_edge (utils.c:509). shapes.c:2864-2871 is the tail end of
+--     compassPort (shapes.c:2698) - the mincross `order` computation - not a
+--     chkPort caller. The remainder of the claim holds: a non-empty
+--     tailport/headport is resolved via the tail/head node shape's portfn
+--     (shape_functions tables, shapes.c:243-290).
+-- (ii) CONFIRMED with refinement. Compass points on non-box shapes are placed
+--     by ray-casting the centre->direction ray against the shape's own inside
+--     test (compassPoint, shapes.c:2650-2672; bezier_clip with the shape
+--     insidefn at shapes.c:2667). Box-shaped polygons (box/rect/rectangle,
+--     IS_BOX shapes.c:205-207) take the trivial bbox-edge placement
+--     (poly_port shapes.c:2902-2903). The polygon `sides` attribute shapes
+--     the geometry that the ray-cast hits: a user sides value < 3 is an
+--     ellipse (poly_init shapes.c:2167-2168; ellipse test in poly_inside
+--     shapes.c:2502-2505); it is never rejected for port purposes.
+-- (iii) CONTRADICTION (naming). Record field ports match the user-assigned
+--     `<port-id>` written in the record label itself (parse_reclbl
+--     shapes.c:3396-3415, id stored at shapes.c:3433; matched by exact
+--     case-sensitive streq in map_rec_port shapes.c:3716-3730). There is no
+--     `f<n>` grammar and no auto-generated field ids in 16.1.0 - `f0` is a
+--     documentation convention only. The optional `:<compass>` suffix is
+--     real: chkPort splits at the FIRST colon (utils.c:493-500).
+-- (iv) CONTRADICTION (silence). An invalid compass token does fall back to a
+--     centre-like port, but the fallback is not silent: the C emits a
+--     warning through the agerr machinery (agwarningf == agerr(AGWARN,...),
+--     lib/cgraph/cgraph.h:929-931, agerrlevel_t :944). Warning sites:
+--     shapes.c:2894-2896 (html-labelled node), shapes.c:362-365 via
+--     unrecognized() for non-html polygons (called at shapes.c:2910), and
+--     shapes.c:3747-3752 for record shapes. There is no AGERR-level error,
+--     no diagnostic exit code, and layout continues with the fallback port.
+
+------------------------------------------------------------
+-- Value Types
+------------------------------------------------------------
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum Side { top | bottom | left | right }
+enum PortEnd { tail_end | head_end }
+enum ShapeKind { polygon | point | record | epsf | custom }
+enum Rankdir { tb | bt | lr | rl }
+enum PortTarget {
+    node_centre
+    node_boundary
+    field_box
+}
+
+------------------------------------------------------------
+-- Entities and Variants
+------------------------------------------------------------
+
+entity Graph {
+    rankdir: Rankdir
+
+    edges: Edge with graph = this
+}
+
+entity Node {
+    name: String
+    shape: ShapeKind
+    polygon_template: String          -- e.g. "box", "ellipse", "circle"
+    is_box: Boolean                   -- IS_BOX, shapes.c:205-207
+    uses_html_label: Boolean
+    has_port: Boolean                 -- ND_has_port, types.h:440, :495
+
+    incident_edges: Edge with tail = this
+}
+
+entity RecordField {
+    node: Node
+    id: String                        -- user-assigned <port-id>, shapes.c:3433
+
+    fields_of: Node with node = this
+}
+
+entity HtmlCell {
+    node: Node
+    port_id: String                   -- cell PORT attr, htmllex.c:129-132
+
+    cells_of: Node with node = this
+}
+
+entity Edge {
+    tail: Node
+    head: Node
+    graph: Graph
+    tail_port_string: String          -- raw tailport attribute
+    head_port_string: String          -- raw headport attribute
+    tail_clip_string: String          -- raw tailclip attribute
+    head_clip_string: String          -- raw headclip attribute
+
+    ports: EdgePort with edge = this
+}
+
+entity EdgePort {
+    edge: Edge
+    end: PortEnd
+    p_x: Decimal                      -- port.p, offset from node centre
+    p_y: Decimal
+    theta: Decimal                    -- radians; 0 = east
+    constrained: Boolean
+    clip: Boolean
+    dyna: Boolean                     -- "_" compass pending resolution
+    defined: Boolean
+    order: Integer                    -- mincross tiebreak, 0..255
+    side: Set<Side>                   -- node sides the port lies on
+    name: String                      -- chkPort's recorded name: the substring
+                                      -- AFTER the first colon when the
+                                      -- attribute has one, else the whole
+                                      -- string (utils.c:493-503)
+    target: PortTarget
+    target_field_id: String?
+
+    ports_of: Edge with edge = this
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    mc_scale: Integer = 256           -- MC_SCALE, lib/common/const.h:99
+    centre_order: Integer = 128       -- MC_SCALE / 2, shapes.c:2865
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule BothEndsAlwaysResolved {
+    when: ResolvePortString(author, edge, end, port_string)
+
+    -- chkPort runs for BOTH ends unconditionally; an undefined libcgraph
+    -- attribute is read as the empty string (utils.c:551-556, 559-564).
+
+    ensures:
+        EdgePort.created(
+            edge: edge,
+            end: end,
+            p_x: 0,
+            p_y: 0,
+            theta: 0,
+            constrained: false,
+            clip: true,
+            dyna: false,
+            defined: false,
+            order: 0,
+            side: {},
+            name: "",
+            target: node_centre,
+            target_field_id: null
+        )
+}
+
+rule EmptyPortStringYieldsCentre {
+    when: ResolvePortString(author, edge, end, port_string)
+
+    requires: port_string = ""
+
+    let pt = EdgePort{edge: edge, end: end}
+    requires: exists pt
+
+    -- poly_port shapes.c:2886-2887 and record_port shapes.c:3739-3740:
+    -- empty portname returns Center = {theta = -1, clip = true} with every
+    -- other field zero/false (shapes.c:38). chkPort still assigns
+    -- name = port_string = "" (utils.c:502-503). ND_has_port is NOT set
+    -- (utils.c:554-555, 562-563).
+
+    ensures: pt.theta = -1
+    ensures: pt.clip = true
+    ensures: pt.defined = false
+    ensures: pt.dyna = false
+    ensures: pt.constrained = false
+    ensures: pt.p_x = 0
+    ensures: pt.p_y = 0
+    ensures: pt.order = 0
+    ensures: pt.side.count = 0
+    ensures: pt.target = node_centre
+    ensures: pt.name = ""
+
+    @guidance
+        -- The edge endpoint is the node centre; the spline is clipped to
+        -- the node shape as if no port existed.
+}
+
+rule NonEmptyPortStringMarksNode {
+    when: ResolvePortString(author, edge, end, port_string)
+
+    requires: port_string != ""
+
+    -- utils.c:554-555 (tail) and utils.c:562-563 (head): ND_has_port is set
+    -- on the sole fact that the attribute string is non-empty, before any
+    -- validation. It is never reset.
+
+    ensures:
+        if end = tail_end:
+            edge.tail.has_port = true
+        else:
+            edge.head.has_port = true
+}
+
+rule PortStringSplitAtFirstColon {
+    when: ResolvePortString(author, edge, end, port_string)
+
+    requires: port_string != ""
+    requires: first_colon_index(port_string) >= 0
+
+    let pt = EdgePort{edge: edge, end: end}
+    requires: exists pt
+    let port_name = port_name_part(port_string)
+    let compass_token = compass_part(port_string)
+
+    -- chkPort utils.c:493-500: split at the first ':'; portfn receives
+    -- (port_name, compass_token); afterwards name = compass_token (the
+    -- substring AFTER the colon), so for "f0:n" the port name recorded is
+    -- "n", not "f0". utils.c:502-503: without a colon, name = whole string.
+    -- utils.c:547-550: a LEADING colon is tolerated (deprecated) but
+    -- port_name becomes "" and every portfn then returns Center, so
+    -- ":abc" resolves to the centre with name "abc".
+
+    ensures: pt.name = compass_token
+    ensures: ApplyCompass(pt, port_name, compass_token)
+}
+
+rule BarePortNameIsWholeCompass {
+    when: ResolvePortString(author, edge, end, port_string)
+
+    requires: port_string != ""
+    requires: first_colon_index(port_string) < 0
+
+    let pt = EdgePort{edge: edge, end: end}
+    requires: exists pt
+
+    -- chkPort utils.c:501-503: no colon means portfn gets
+    -- (portname, NULL). The NULL compass becomes "_" only where a port
+    -- function hands compassPort an explicit compass argument: record_port
+    -- (shapes.c:3742-3743) and poly_port's html-table branch
+    -- (shapes.c:2886-2887). The non-html poly branch passes the portname
+    -- ITSELF as the compass spelling (shapes.c:2910) - see
+    -- PolygonPortNameIsCompass. The portname is also recorded in name.
+
+    ensures: pt.name = port_string
+    ensures: ApplyCompass(pt, port_string, portfn_compass_of(pt))
+        -- portfn_compass_of is "_" for record and html-table targets, the
+        -- portname for every other polygonal node.
+}
+
+rule FieldPortOnRecordShape {
+    when: ApplyCompass(pt, port_name, compass_token)
+
+    let end_node = if pt.end = tail_end: pt.edge.tail else: pt.edge.head
+    requires: end_node.shape = record
+    requires: exists RecordField{id: port_name, node: end_node}
+
+    let field = RecordField{id: port_name, node: end_node}
+
+    -- record_port shapes.c:3745-3750: map_rec_port finds the field by
+    -- exact, case-sensitive streq on the user-assigned id
+    -- (shapes.c:3716-3730); compassPort is then called with the field's
+    -- bbox and the field's own exposed sides (subf->sides).
+
+    ensures: pt.target = field_box
+    ensures: pt.target_field_id = port_name
+    ensures: pt.defined = true
+    ensures: ApplyCompassOnBox(pt, compass_token, field)
+}
+
+rule FieldPortOnHtmlLabel {
+    when: ApplyCompass(pt, port_name, compass_token)
+
+    let end_node = if pt.end = tail_end: pt.edge.tail else: pt.edge.head
+    requires: end_node.uses_html_label
+    requires: exists HtmlCell{port_id: port_name, node: end_node}
+
+    let cell = HtmlCell{port_id: port_name, node: end_node}
+
+    -- poly_port shapes.c:2892-2897: for an html-labelled node, html_port
+    -- (htmltable.c:918-929) looks the portname up in the label's cells.
+    -- Matching is CASE-INSENSITIVE strcasecmp on the cell PORT attribute
+    -- (htmltable.c:877-911), unlike record ids which are case-sensitive.
+    -- The cell's box and computed sides drive compassPort.
+
+    ensures: pt.target = field_box
+    ensures: pt.target_field_id = port_name
+    ensures: pt.defined = true
+    ensures: ApplyCompassOnBox(pt, compass_token, cell)
+}
+
+rule UnmatchedNameOnLabelledShapeUsesWholeShape {
+    when: ApplyCompass(pt, port_name, compass_token)
+
+    let end_node = if pt.end = tail_end: pt.edge.tail else: pt.edge.head
+    requires: not exists RecordField{id: port_name, node: end_node}
+    requires: not exists HtmlCell{port_id: port_name, node: end_node}
+    requires: end_node.shape = record or end_node.uses_html_label
+
+    let pt2 = EdgePort{edge: pt.edge, end: pt.end}
+    requires: exists pt2
+
+    -- record_port shapes.c:3751-3753: a portname that names no field is
+    -- retried as a COMPASS on the whole record bbox (field f = the root
+    -- field, sides = all four, shapes.c:3741). poly_port
+    -- shapes.c:2898-2911 does the same for html nodes whose html_port
+    -- lookup failed: the portname is offered to compassPort with bp=NULL.
+    -- In both retries the COMPASS ARGUMENT is the portname itself
+    -- (shapes.c:3752, :2910): any ":compass" suffix on the attribute is
+    -- dropped. Consequence: tailport="n" on a record without a field "n"
+    -- anchors at the record's north edge.
+
+    ensures: pt2.target = node_boundary
+    ensures: ApplyCompassOnBox(pt2, port_name, end_node)
+}
+
+rule PolygonPortNameIsCompass {
+    when: ApplyCompass(pt, port_name, compass_token)
+
+    let end_node = if pt.end = tail_end: pt.edge.tail else: pt.edge.head
+    requires: end_node.shape = polygon or end_node.shape = point
+        or end_node.shape = epsf or end_node.shape = custom
+    requires: not end_node.uses_html_label
+
+    let pt3 = EdgePort{edge: pt.edge, end: pt.end}
+    requires: exists pt3
+
+    -- poly_port shapes.c:2898-2911: for non-html polygon-like nodes the
+    -- portname itself is passed to compassPort as the compass argument
+    -- against the node's own box (bp=NULL) - with or without a colon on
+    -- the attribute, any ":compass" suffix is not consulted here. IS_BOX
+    -- shapes (box, rect, rectangle) use the trivial bbox placement; all
+    -- others ray-cast via the shape's inside function (compassPoint
+    -- shapes.c:2650-2672, wired to poly_inside/point_inside/star_inside
+    -- per shapes.c:243-290).
+
+    ensures: ApplyCompassOnBox(pt3, port_name, end_node)
+}
+
+rule BoundaryCompassPlacement {
+    when: ApplyCompassOnBox(pt, compass_token, owner)
+
+    requires: compass_token in {"e", "w", "n", "s", "ne", "nw", "se", "sw"}
+
+    -- compassPort shapes.c:2733-2843: the token's first character selects
+    -- the face; two-character tokens must be a valid pair and single
+    -- 'e'/'w' must have no trailing characters (shapes.c:2736-2737,
+    -- 2791-2792). 'e'/'w' additionally require no trailing char while
+    -- 'n'/'s' accept 'e'/'w' as second char (shapes.c:2809-2836).
+    -- Valid boundary compasses set: p on the face (bbox edge for box
+    -- shapes, boundary point of the ray-cast otherwise), theta per face,
+    -- constrained = true, clip = false, defined = true, side = token face
+    -- masked by the target's exposed sides.
+
+    ensures: pt.defined = true
+    ensures: pt.constrained = true
+    ensures: pt.clip = false
+    ensures: pt.dyna = false
+    ensures: pt.side.count = exposed_sides_of(owner).count_of(compass_face(compass_token))
+        -- the face masked by the target's exposed sides: it CAN be empty
+        -- when the target (a record field, an html cell) does not expose
+        -- the token's face; the port still lands on the face position with
+        -- defined = true and an empty side mask.
+    ensures: boundary_point(pt, compass_token, owner)
+    ensures: compass_angle(pt, compass_token)
+}
+
+rule DynamicCompassPending {
+    when: ApplyCompassOnBox(pt, compass_token, owner)
+
+    requires: compass_token = "_"
+
+    -- compassPort shapes.c:2845-2848: "_" sets dyna and takes the whole
+    -- exposed-sides mask as the port's side; nothing else changes at init
+    -- time (theta stays 0, clip stays true, defined keeps its
+    -- bp-dependent value from shapes.c:2714/:2728).
+
+    ensures: pt.dyna = true
+    ensures: pt.side.count >= 1
+}
+
+rule NoOpCompassKeepsCentre {
+    when: ApplyCompassOnBox(pt, compass_token, owner)
+
+    requires: compass_token = "" or compass_token = "c"
+
+    -- compassPort shapes.c:2849-2850: 'c' matches the outer switch and
+    -- breaks without setting anything; an empty compass never enters the
+    -- switch at all (shapes.c:2733). Both leave the port at the target
+    -- centre: theta 0, constrained false, clip true, side empty, defined
+    -- true exactly when a field box was involved (shapes.c:2714) and false
+    -- otherwise (shapes.c:2728).
+
+    ensures: pt.constrained = false
+    ensures: pt.clip = true
+    ensures: pt.side.count = 0
+    ensures: pt.dyna = false
+    ensures: pt.theta = 0
+    ensures: if whole_node_target(pt): pt.order = config.centre_order
+        -- shapes.c:2863-2871: order is MC_SCALE/2 only when the resolved
+        -- p is (0,0), i.e. the compass target is the node's own box; a
+        -- field box's centre is off-origin and yields the angle-derived
+        -- order instead.
+    ensures: centre_point(pt, owner)
+}
+
+rule InvalidCompassFallsBackWithWarning {
+    when: ApplyCompassOnBox(pt, compass_token, owner)
+
+    requires: not (compass_token in {"", "c", "_", "e", "w", "n", "s",
+                                     "ne", "nw", "se", "sw"})
+
+    -- compassPort shapes.c:2851-2853 (unknown first char) and the inner
+    -- defaults at shapes.c:2782-2787 / 2837-2842 (bad second char on
+    -- n/s): rv = 1 and the partially-set fields are reverted to the
+    -- centre form. The caller then WARNS - it is not silent:
+    --   html cell / record field: agwarningf "unrecognized compass point
+    --     '%s' - ignored" shapes.c:2894-2896 and 3747-3749
+    --   non-html polygon / record fallback: unrecognized() ->
+    --     agwarningf "node %s, port %s unrecognized" shapes.c:362-365
+    -- agwarningf is agerr(AGWARN, ...) (cgraph.h:929-931, :944): recorded
+    -- in the agerr log, printed to stderr, no error exit.
+
+    ensures: pt.constrained = false
+    ensures: pt.clip = true
+    ensures: pt.side.count = 0
+    ensures: pt.dyna = false
+    ensures: pt.theta = 0
+    ensures: if whole_node_target(pt): pt.order = config.centre_order
+        -- shapes.c:2863-2871: order is MC_SCALE/2 only when the resolved
+        -- p is (0,0), i.e. the compass target is the node's own box; a
+        -- field box's centre is off-origin and yields the angle-derived
+        -- order instead.
+    ensures: centre_point(pt, owner)
+    ensures: CompassRejected(pt, compass_token)
+}
+
+rule DynamicCompassResolution {
+    when: RouteEdgeEnd(router, edge, end)
+    requires: edge.ports.count >= 1
+
+    let pt = EdgePort{edge: edge, end: end}
+    requires: exists pt
+    requires: pt.dyna
+
+    -- beginpath/endpath re-resolve dyna ports before anchoring
+    -- (splines.c:384-385 tail, splines.c:581-582 head; also resolvePorts
+    -- shapes.c:4334-4342). closestSide (shapes.c:4259-4320) picks the
+    -- exposed side whose midpoint is closest to the other endpoint's
+    -- centre, from side_port = {"s","e","n","w"} (shapes.c:4221). If the
+    -- port's side mask is empty or all four sides, closestSide returns
+    -- NULL (shapes.c:4268-4269) and the
+    -- port degenerates to the centre:
+    -- on plain polygon nodes the "_" mask is all four sides
+    -- (shapes.c:2845-2848 with sides = BOTTOM|RIGHT|TOP|LEFT from
+    -- shapes.c:2891), so tailport="_" on a box or ellipse is a plain
+    -- centre port. "_" resolves dynamically only for record-field and
+    -- html-cell ports, whose masks are the 1-2 real exposed sides.
+
+    ensures: not pt.dyna
+    ensures: closest_side_point(pt)
+}
+
+rule ClipDisabledByAttribute {
+    when: RouteEdgeEnd(router, edge, end)
+
+    let clip_string = if end = tail_end: edge.tail_clip_string
+                      else: edge.head_clip_string
+    requires: clip_string != ""
+    requires: not map_bool(clip_string)
+
+    -- noClip utils.c:474-486: "" means false (no override); a non-empty
+    -- value that mapbool reads as false disables clipping. Applied at
+    -- utils.c:557-558 (tail) and 565-566 (head).
+
+    let pt = EdgePort{edge: edge, end: end}
+    requires: exists pt
+    ensures: pt.clip = false
+}
+
+rule RankdirAdjustment {
+    when: RouteEdgeEnd(router, edge, end)
+
+    -- compassPort computes everything in the node's unrotated (TB) frame
+    -- and converts at the end (shapes.c:2856-2863): the anchor point is
+    -- cw-rotated by 90*rankdir (shapes.c:2856), side is inverted per
+    -- rankdir via invflip_side (shapes.c:2857-2860, implementation
+    -- shapes.c:2548-2606), theta via invflip_angle (shapes.c:2863,
+    -- implementation shapes.c:2608-2635). beginpath/endpath then anchor
+    -- the spline at node centre + port.p (splines.c:390, :587).
+
+    let pt = EdgePort{edge: edge, end: end}
+    requires: exists pt
+    requires: pt.defined
+    ensures: rotated_to_rankdir(pt, edge.graph.rankdir)
+}
+
+rule MincrossConsumesPorts {
+    when: MincrossIteration(mincross, graph)
+
+    -- ND_has_port nodes add a port-aware crossing term: rcross
+    -- (mincross.c:1532 and :1537) adds local_cross(ND_out/ND_in, dir) for
+    -- nodes with ND_has_port; local_cross (mincross.c:1481-1500) counts a
+    -- crossing whenever edge order and port.p.x disagree in sign. Median
+    -- barycenters value a neighbour as VAL = MC_SCALE * ND_order +
+    -- port.order (mincross.c:1611), so the 0..255 compass order
+    -- (shapes.c:2864-2871; MC_SCALE const.h:99; centre 128 at
+    -- shapes.c:2865) positions edges around the node. sameport.c:147-160
+    -- builds an equivalent synthetic port (order from p.x proportionally
+    -- across the node width) when several flat edges share an endpoint.
+
+    ensures: port_ordered_mincross(graph)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant PortOrderInRange {
+    for p in EdgePorts:
+        p.order >= 0 and p.order < config.mc_scale
+}
+
+invariant HasPortImpliesResolvedFromPortString {
+    -- C direction only: ND_has_port is set whenever any incident edge has a
+    -- non-empty port string (utils.c:554-555, 562-563); the converse is a
+    -- statement about all edges having been initialised, not single state.
+    for n in Nodes:
+        for e in Edges:
+            ((e.tail = n and e.tail_port_string != "")
+                or (e.head = n and e.head_port_string != ""))
+            implies n.has_port
+}
+
+invariant DefinedPortsHaveTarget {
+    for p in EdgePorts:
+        p.defined implies p.target in {node_boundary, field_box}
+}
+
+invariant FieldPortsNameTheirField {
+    for p in EdgePorts:
+        p.target = field_box implies p.target_field_id != null
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor DotAuthor {
+    identified_by: Graph where rankdir in {tb, bt, lr, rl}
+}
+
+actor DotRouter {
+    identified_by: Graph where rankdir in {tb, bt, lr, rl}
+}
+
+actor DotMincross {
+    identified_by: Graph where rankdir in {tb, bt, lr, rl}
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface PortAttribute {
+    facing author: DotAuthor
+
+    provides:
+        ResolvePortString(author, edge, end, port_string)
+}
+
+surface RoutingBoundary {
+    facing router: DotRouter
+
+    provides:
+        RouteEdgeEnd(router, edge, end)
+}
+
+surface CrossingBoundary {
+    facing mincross: DotMincross
+
+    provides:
+        MincrossIteration(mincross, graph)
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "Is the ':abc' leading-colon form resolving to Center (poly_port/record_port see an empty portname first) intended, given the comment at utils.c:547-550 claims it is still accepted?"
+open question "Should an invalid compass on a whole-shape fallback (record without matching field) really yield a defined=true centre port on the record bbox (shapes.c:3751-3753), given ND_has_port was set?"

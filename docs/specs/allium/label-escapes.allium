@@ -1,0 +1,300 @@
+-- allium: 3
+-- label-escapes.allium
+--
+-- Scope: what happens to escape sequences in label and attribute text -
+--   the graph-object escapes (backslash-G, backslash-N, backslash-E,
+--   backslash-T, backslash-H, backslash-L), the line-split escapes
+--   (backslash-n, backslash-l, backslash-r), and backslash-backslash
+--   collapsing - across the three processing stages of 16.1.0.
+-- Source of truth: Graphviz 16.1.0 C sources under
+--   /home/nzinfo/src.svg/graphviz-16.1.0 (lib/common/labels.c,
+--   lib/common/utils.c, lib/common/input.c, lib/common/htmltable.c,
+--   lib/common/shapes.c, lib/common/emit.c, lib/common/const.h). Each rule
+--   cites the file:line it was distilled from. In this file the escapes are
+--   written out in words where prose could otherwise misread them.
+-- Excludes: HTML-like markup parsing itself, font/size estimation, emit
+--   attribute grammar (attach-attrs.allium).
+--
+-- ## brief-claims audit (wave brief items touching this cluster)
+--
+-- (vi) CONFIRMED, with one sharpening. backslash-L is consumed at
+--     label-processing and emit time, never at parse time: cgraph stores the
+--     raw attribute text and the first substitution happens inside make_label
+--     via strdup_and_subst_obj0 (labels.c:169 calling :282-384), with a
+--     second application at emit time on attribute strings (emit.c:162-196
+--     initMapData; edge variants from emit_begin_edge emit.c:2706 at
+--     :2758-2845; graph id input.c:787-788) and during interactive events
+--     (gvevent.c:43-171). The sharpening: backslash-L is NOT a line-split
+--     escape and has no justification semantics of its own. It is the
+--     "label of this object" graph-object escape (default text backslash-L,
+--     labels.c:286-287; case at labels.c:364-366; per-object-kind source at
+--     labels.c:296-331). The line-split escapes are exactly backslash-n
+--     (centre), backslash-l (left), backslash-r (right), handled later in
+--     make_simple_label (labels.c:78-92). Which kinds accept it: node
+--     labels (utils.c:441), edge label/xlabel/headlabel/taillabel
+--     (utils.c:519-542), graph and cluster labels (input.c:842 in
+--     do_graph_label, input.c:830), record FIELD text (shapes.c:3444, with
+--     the substitution object being the node), and text items inside
+--     HTML-like labels (htmltable.c:994-995, at html sizing time). The
+--     record label as a whole skips escape processing
+--     (make_label is_record path, labels.c:139-144).
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum ObjectKind { graph_object | node_object | edge_object }
+enum LabelBody { plain_text | html_like | record_text }
+enum Justify { centre | left | right }
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity GraphObject {
+    kind: ObjectKind
+    name: String
+    directed: Boolean                   -- for backslash-E arrow form
+
+    labels: Label with object = this
+}
+
+entity Label {
+    object: GraphObject
+    body: LabelBody
+    raw_text: String                    -- text before escape processing
+    text: String                        -- after object-escape substitution
+    own_label_exists: Boolean           -- does the object itself have a
+                                        --   label record to substitute
+    own_label_text: String
+
+    spans: TextSpan with label = this
+}
+
+entity TextSpan {
+    label: Label
+    just: Justify                       -- from the line terminator
+    str: String
+    width: Decimal
+    height: Decimal
+
+    label_spans: Label with spans = this
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    line_spacing: Decimal = 1.20        -- LINESPACING, lib/common/const.h:70
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule ObjectEscapesSubstitutedAtLabelCreation {
+    when: CompileLabel(author, lbl)
+
+    requires: lbl.body = plain_text
+
+    -- make_label labels.c:163-181 (plain path): strdup_and_subst_obj0 with
+    -- escBackslash = 0 (labels.c:169) walks the string once
+    -- (labels.c:337-380). Substitutions (labels.c:296-331, 340-366):
+    --   backslash-G -> graph name (root graph name for an edge,
+    --     containing graph otherwise)
+    --   backslash-N -> node name, EMPTY for non-nodes
+    --   backslash-E -> "tail -> head" / "tail -- head" including a
+    --     ":portname" suffix on each endpoint when that port's recorded
+    --     name is non-empty (labels.c:313-321, 346-356); nothing for
+    --     non-edges
+    --   backslash-T -> tail node name (edges only)
+    --   backslash-H -> head node name (edges only)
+    --   backslash-L -> the object's own label text when a label record
+    --     exists (graph label labels.c:298-301, node label :306-309, edge
+    --     label :322-325); otherwise the literal two-character sequence
+    --     stays (default l_str, labels.c:286-287). An object's OWN label
+    --     never sees its record at this stage - the record is make_label's
+    --     return value (utils.c:440-442, :519-521; input.c:842-848) - so
+    --     backslash-L stays literal there. It substitutes only where an
+    --     earlier record already exists on the same object: record FIELD
+    --     text (ND_label is set at utils.c:440 before record_init runs at
+    --     :457, and the fields compile at shapes.c:3443-3445) and an
+    --     edge's xlabel/headlabel/taillabel (compiled after ED_label at
+    --     utils.c:524/:532/:538; l_str reads ED_label only, so those
+    --     substitute the edge's own label text when one exists and stay
+    --     literal otherwise).
+    -- After substitution the text is entity-decoded/converted to UTF-8
+    -- (labels.c:170-179) and then split by make_simple_label
+    -- (labels.c:180).
+
+    ensures: lbl.text = substitute_object_escapes(lbl, lbl.raw_text)
+    ensures: LabelEscaped(lbl)
+}
+
+rule UnmatchedLabelEscapeDegradesToBareLetter {
+    when: LabelEscaped(lbl)
+
+    requires: lbl.body = plain_text
+    requires: not lbl.own_label_exists
+
+    let first_span = first(lbl.spans)
+
+    -- When the object has no label record, backslash-L survives stage 1 as
+    -- the literal sequence (labels.c:286-287). make_simple_label then sees
+    -- a backslash followed by 'L', which is not n/l/r, so the default
+    -- branch emits ONLY the second character (labels.c:85-89): the rendered
+    -- text is a bare "L". This is observable, so any reimplementation must reproduce it.
+
+    requires: exists first_span
+    ensures: span_contains_bare_letter(first_span)
+}
+
+rule BackslashCollapsingIsStageSpecific {
+    when: CompileLabel(author, lbl)
+
+    requires: lbl.body = plain_text
+
+    -- Three different treatments of a double backslash:
+    --   stage 1 strdup_and_subst_obj0 with escBackslash = 0 LEAVES a
+    --     double backslash intact (labels.c:169, case at :367-375 falls
+    --     through to the default which prints both characters)
+    --   stage 2 make_simple_label replaces a double backslash with a
+    --     single one (labels.c:78-89: the default branch copies the SECOND
+    --     character only, so any stage-1-surviving backslash-x loses its
+    --     backslash)
+    --   emit-time strdup_and_subst_obj (escBackslash = 1) actively
+    --     collapses a double backslash to one (labels.c:367-371, wrapper
+    --     :386-390)
+    -- Unknown escapes other than n/l/r are otherwise passed through
+    -- stage 1 unchanged (labels.c:373-375).
+
+    ensures: collapse_rules_applied(lbl)
+}
+
+rule LineSplitEscapesAreExactlyThree {
+    when: CompileLabel(author, lbl)
+
+    requires: lbl.body = plain_text
+
+    -- make_simple_label labels.c:64-105: only backslash-n, backslash-l,
+    -- backslash-r terminate a line, storing the span with just set from
+    -- the terminator (storeline labels.c:26-54, called at labels.c:83). A
+    -- literal newline character also terminates, as centre (labels.c:91-92).
+    -- An empty line still contributes height = fontsize * 1.20 and zero
+    -- width (labels.c:44-47; LINESPACING const.h:70). Label width is the
+    -- maximum span width; height the sum over spans (labels.c:50-53).
+
+    ensures:
+        for s in lbl.spans:
+            s.width >= 0 and s.height > 0
+    ensures: lbl_spans_split(lbl)
+}
+
+rule EmitSideLinePositioning {
+    when: EmitLabel(writer, lbl)
+
+    requires: lbl.body = plain_text
+
+    -- emit_label labels.c:217-275. First span baseline (labels.c:240-251):
+    --   valign 't': pos.y + space.y/2 - fontsize
+    --   valign 'b': pos.y - space.y/2 + dimen.y - fontsize
+    --   valign 'c' (default): pos.y + dimen.y/2 - fontsize
+    -- Each span's anchor x (labels.c:254-266):
+    --   just 'l': pos.x - space.x/2   (left-justified from left edge)
+    --   just 'r': pos.x + space.x/2   (right-justified from right edge)
+    --   just 'n'/default: pos.x       (centred)
+    -- and the next span's y is the current minus its height
+    -- (labels.c:270). When the label rides an edge (labeledgealigned) the
+    -- y anchor is relative (labels.c:252-253). The spans carry just as
+    -- stored at split time, so backslash-l/backslash-r choose the x rule
+    -- and backslash-n centres.
+
+    ensures:
+        for s in lbl.label_spans:
+            span_anchor_x(s) = anchored_by_justify(s)
+}
+
+rule HtmlLabelTextItemsGetEmitStyleSubstitution {
+    when: CompileLabel(author, lbl)
+
+    requires: lbl.body = html_like
+
+    -- make_label labels.c:145-148 stores the raw HTML text and builds the
+    -- html tree; no object-escape pass runs there. Substitution happens
+    -- later, per text item, during html sizing: size_html_txt calls
+    -- strdup_and_subst_obj (the escBackslash = 1 form, so a double
+    -- backslash collapses) on every text item (htmltable.c:994-995).
+    -- Record labels: the record text as a whole skips escapes (make_label
+    -- is_record path, labels.c:139-144), but each field's text is compiled
+    -- with the full plain pipeline relative to the NODE
+    -- (shapes.c:3443-3445).
+
+    ensures: html_items_substituted(lbl)
+}
+
+rule EmitTimeAttributeSubstitution {
+    when: EmitGraph(writer, graph)
+
+    -- Output attributes go through the same escape machinery at emit time,
+    -- always with backslash collapsing: initMapData for id/url/tooltip/
+    -- target (emit.c:162-196), the edge block inside emit_begin_edge
+    -- (emit.c:2706) covering id, url, labelurl, tailurl, headurl, target,
+    -- labeltarget, tailtarget, headtarget and the four tooltips
+    -- (emit.c:2758-2845), and the graph id at input.c:787-788. For an edge
+    -- object, backslash-L inside these attributes yields the edge's own
+    -- label text (labels.c:322-325).
+
+    ensures: attributes_substituted(graph)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant SpansCarryExactlyOneJustification {
+    for s in TextSpans:
+        s.just in {centre, left, right}
+}
+
+invariant SplitTerminatorsMatchSpanCount {
+    for l in Labels:
+        l.body = plain_text implies l.spans.count >= 1
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor LabelAuthor {
+    identified_by: GraphObject where kind in {graph_object, node_object, edge_object}
+}
+
+actor OutputEmitter {
+    identified_by: GraphObject where kind in {graph_object, node_object, edge_object}
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface LabelBoundary {
+    facing author: LabelAuthor
+
+    provides:
+        CompileLabel(author, lbl)
+}
+
+surface EmitBoundary {
+    facing writer: OutputEmitter
+
+    provides:
+        EmitLabel(writer, lbl)
+        EmitGraph(writer, graph)
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "backslash-L inside a node's own label is recursive in intent (it substitutes the node's own label text, labels.c:306-309) - should an implementation guard against self-referential expansion, and is the single-pass behaviour (no re-scan of the substituted text) the intended contract?"

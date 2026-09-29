@@ -1,0 +1,385 @@
+-- allium: 3
+-- port-labels.allium
+--
+-- Scope: the edge tail/head label records (ED_tail_label / ED_head_label),
+--   their placement by place_portlabel, and the growth of the graph bounding
+--   box they cause. Also fixes the attribute names involved.
+-- Source of truth: Graphviz 16.1.0 C sources under
+--   /home/nzinfo/src.svg/graphviz-16.1.0 (lib/common/utils.c,
+--   lib/common/splines.c, lib/common/labels.c, lib/common/const.h,
+--   lib/dotgen/dotsplines.c, lib/common/output.c). Each rule cites the
+--   file:line it was distilled from.
+-- Excludes: port resolution itself (port-resolution.allium), the plain edge
+--   label's text processing (label-escapes.allium), attribute emission
+--   grammar details (attach-attrs.allium).
+--
+-- ## brief-claims audit (wave brief items touching this cluster)
+--
+-- (v) SPLIT VERDICT. Location CONFIRMED: place_portlabel is
+--     lib/common/splines.c:1314 (signature at splines.c:1314, body through
+--     :1359). "Handles flat vs ranked differently" CONTRADICTION: the
+--     function has no flat/ranked branch. Its real branches are (1) edge
+--     type IGNORED -> no label (splines.c:1319-1320), (2) neither
+--     labelangle nor labeldistance present on the edge -> no label, leaving
+--     the record to external-label handling (splines.c:1321-1325), and (3)
+--     per-spline-endpoint geometry that differs only on whether the spline
+--     end carries an arrow flag (sflag/eflag, splines.c:1329-1350). Flat and
+--     ranked edges go through the same code. What DOES differ between
+--     engines/edge classes is the caller: dot places port labels once in
+--     dot_position after edge_normalize (dotsplines.c:437-465), neato-family
+--     engines call makePortLabels per edge (splines.c:1203-1218 via
+--     neatosplines.c:229/:241 and routespl.c:989/:1038); and within the dot
+--     loop the head label grows the bounding box unconditionally while the
+--     tail label only grows it when place_portlabel returned success
+--     (dotsplines.c:451-454 vs 459-460).
+--
+-- Attribute-name note (task item): the attributes READ at init are
+--   `tailport`/`headport` (types.h:43-44, read at utils.c:551/:559). The
+--   attributes WRITTEN at attach time for port labels are `head_lp` and
+--   `tail_lp` (output.c:281/:283 creation, :387-396 values), plus `lp` for
+--   the plain edge label and `xlp` for external labels
+--   (output.c:276-279, :377-386). `tail_lp`/`head_lp` is the correct
+--   spelling in 16.1.0.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum LabelKind { edge_label | head_label | tail_label }
+enum LabelBody { plain_text | html_like }
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity Graph {
+    flip: Boolean                        -- GD_flip (rankdir LR/RL)
+    has_labels_edge: Boolean             -- GD_has_labels EDGE_LABEL bit
+    has_labels_head: Boolean             -- GD_has_labels HEAD_LABEL bit
+    has_labels_tail: Boolean             -- GD_has_labels TAIL_LABEL bit
+    has_labels_graph: Boolean            -- GD_has_labels GRAPH_LABEL bit
+    bb_min_x: Decimal
+    bb_min_y: Decimal
+    bb_max_x: Decimal
+    bb_max_y: Decimal
+
+    labels: PortLabel with graph = this
+    placed_labels: labels where set = true
+}
+
+entity Edge {
+    graph: Graph
+    tail_label_string: String            -- raw headlabel attribute text
+    head_label_string: String            -- raw taillabel attribute text
+    label_string: String                 -- raw label attribute text
+    labelangle_string: String            -- raw labelangle attribute
+    labeldistance_string: String         -- raw labeldistance attribute
+    edge_type: normal | ignored          -- ED_edge_type
+
+    labels: PortLabel with edge = this
+}
+
+entity PortLabel {
+    graph: Graph
+    edge: Edge?
+    kind: LabelKind
+    body: LabelBody
+    text: String
+    fontsize: Decimal
+    fontname: String
+    fontcolor: String
+    pos_x: Decimal                       -- textlabel_t.pos, types.h:116
+    pos_y: Decimal
+    dimen_x: Decimal                     -- textlabel_t.dimen, types.h:113
+    dimen_y: Decimal
+    space_x: Decimal                     -- textlabel_t.space, types.h:114
+    space_y: Decimal
+    set: Boolean                         -- textlabel_t.set, types.h:123
+
+    edges_with: Edge with labels = this
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    port_label_distance: Decimal = 10    -- PORT_LABEL_DISTANCE, const.h:101
+    port_label_angle: Decimal = -25      -- PORT_LABEL_ANGLE, const.h:102
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule HeadLabelRecordCreatedOnlyWhenTextNonEmpty {
+    when: CommonInitEdge(author, edge)
+
+    requires: edge.head_label_string != ""
+
+    let lbl = PortLabel{edge: edge, kind: head_label}
+    requires: not exists lbl
+
+    -- utils.c:533-538: ED_head_label is allocated by make_label only when
+    -- the headlabel attribute is present AND its value is non-empty; the
+    -- font triple comes from initFontLabelEdgeAttr (utils.c:464-468,
+    -- falling back to the edge label fonts via initFontEdgeAttr
+    -- utils.c:456-462), and the HEAD_LABEL bit is OR-ed into GD_has_labels
+    -- (utils.c:537). make_label fields: types.h:104-125.
+
+    ensures:
+        PortLabel.created(
+            graph: edge.graph,
+            edge: edge,
+            kind: head_label,
+            body: plain_text,
+            text: edge.head_label_string,
+            fontsize: 0,
+            fontname: "",
+            fontcolor: "",
+            pos_x: 0,
+            pos_y: 0,
+            dimen_x: 0,
+            dimen_y: 0,
+            space_x: 0,
+            space_y: 0,
+            set: false
+        )
+    ensures: edge.graph.has_labels_head = true
+    ensures: label_text_compiled(lbl)
+}
+
+rule TailLabelRecordCreatedOnlyWhenTextNonEmpty {
+    when: CommonInitEdge(author, edge)
+
+    requires: edge.tail_label_string != ""
+
+    let lbl = PortLabel{edge: edge, kind: tail_label}
+    requires: not exists lbl
+
+    -- utils.c:539-545: same as the head label, with the TAIL_LABEL bit at
+    -- utils.c:544.
+
+    ensures:
+        PortLabel.created(
+            graph: edge.graph,
+            edge: edge,
+            kind: tail_label,
+            body: plain_text,
+            text: edge.tail_label_string,
+            fontsize: 0,
+            fontname: "",
+            fontcolor: "",
+            pos_x: 0,
+            pos_y: 0,
+            dimen_x: 0,
+            dimen_y: 0,
+            space_x: 0,
+            space_y: 0,
+            set: false
+        )
+    ensures: edge.graph.has_labels_tail = true
+    ensures: label_text_compiled(lbl)
+}
+
+rule PortLabelPlacementGate {
+    when: PositionEdge(layout, edge, head_p)
+
+    let lbl = if head_p: PortLabel{edge: edge, kind: head_label}
+              else: PortLabel{edge: edge, kind: tail_label}
+    requires: exists lbl
+
+    -- place_portlabel splines.c:1314-1328: three early exits. (1) edges of
+    -- type IGNORED get no port label (splines.c:1319-1320). (2) if the
+    -- edge's labelangle AND labeldistance are both absent/empty, the
+    -- label is left to the external-label machinery and place_portlabel
+    -- returns 0 with pos untouched (splines.c:1321-1325). (3) an edge
+    -- with no spline on itself or its originals returns 0 as well
+    -- (getsplinepoints, splines.c:1328 and :1381-1394).
+
+    requires: edge.edge_type != ignored
+    requires: edge.labelangle_string != "" or edge.labeldistance_string != ""
+    requires: edge_has_spline(edge)
+
+    ensures: PortLabelPlacementAttempted(edge, head_p)
+}
+
+rule PortLabelAnchorGeometry {
+    when: PortLabelPlacementAttempted(edge, head_p)
+
+    -- splines.c:1329-1350: the anchor pe is the true end of the spline -
+    -- the arrow point sp/ep when the end has an arrow flag
+    -- (splines.c:1331-1333 head of list with sflag, 1341-1343 tail of list
+    -- with eflag) - and otherwise the bare first/last control point. The
+    -- direction sample pf is the second control point, or the Bezier
+    -- evaluated at t = 0.1 (tail, splines.c:1335-1338) / t = 0.9 (head,
+    -- splines.c:1344-1348) when there is no arrow. The spline list is
+    -- assumed normalised tail-to-head (splines.c:1309-1311; guaranteed for
+    -- dot by edge_normalize, dotsplines.c:437-440).
+
+    ensures: SplineAnchorAndDirectionResolved(edge, head_p)
+}
+
+rule PortLabelPositionFormula {
+    when: SplineAnchorAndDirectionResolved(edge, head_p)
+
+    let lbl = if head_p: PortLabel{edge: edge, kind: head_label}
+              else: PortLabel{edge: edge, kind: tail_label}
+    requires: exists lbl
+
+    -- splines.c:1351-1357: angle = atan2(pf - pe) + RADIANS(labelangle)
+    -- with default -25 degrees (PORT_LABEL_ANGLE, const.h:102; late_double
+    -- fallback at splines.c:1352); dist = 10 * labeldistance with default
+    -- 1.0 (PORT_LABEL_DISTANCE const.h:101, splines.c:1353-1354). Then
+    -- pos = pe + dist * (cos angle, sin angle) and set = true.
+
+    ensures: lbl.pos_x = spline_anchor_x(edge, head_p)
+        + config.port_label_distance * labeldistance_of(edge)
+            * cosine_of(spline_angle_of(edge, head_p))
+    ensures: lbl.pos_y = spline_anchor_y(edge, head_p)
+        + config.port_label_distance * labeldistance_of(edge)
+            * sine_of(spline_angle_of(edge, head_p))
+    ensures: lbl.set = true
+}
+
+rule DotPlacesPortLabelsOnceAfterNormalisation {
+    when: PositionGraph(layout, graph)
+
+    -- dotsplines.c:437-465: edge_normalize runs first because
+    -- place_portlabel relies on tail-to-head splines (dotsplines.c:438).
+    -- The port-label loop then runs iff the headlabel or taillabel
+    -- attribute EXISTS on the graph AND labelangle or labeldistance EXISTS
+    -- (dotsplines.c:447 - attribute existence, not per-edge values). In
+    -- that loop: head labels call place_portlabel and updateBB
+    -- UNCONDITIONALLY (dotsplines.c:451-454 - even when place_portlabel
+    -- returned 0 and pos is still (0,0)); tail labels grow the box only
+    -- when place_portlabel returned 1 (dotsplines.c:459-460). The whole
+    -- pass lives in dot_splines_ (dotsplines.c:228), which sets
+    -- EdgeLabelsDone = 1 at dotsplines.c:478; that flag is consulted by
+    -- postproc.c:424 so labels are not routed a second time - it is not a
+    -- re-entry guard on this loop. Head/tail labels are explicitly not
+    -- part of cluster bboxes (dotsplines.c:446). Self-edge labels grow the
+    -- box inside the same pass (dotsplines.c:412-416).
+
+    ensures: graph.port_labels_positioned(graph)
+}
+
+rule OtherEnginesUseMakePortLabels {
+    when: PositionEdgeOtherEngine(layout, edge)
+
+    -- splines.c:1203-1218: outside dot, makePortLabels runs per edge; it
+    -- bails immediately unless the labelangle/labeldistance symbols exist
+    -- (splines.c:1208), and for each head/tail label that exists and is
+    -- not yet set, places it and calls updateBB on success
+    -- (splines.c:1210-1217). Called from neatosplines.c:229/:241,
+    -- routespl.c:989/:1038, multispline.c:640 (via addEdgeLabels,
+    -- splines.c:1305-1307).
+
+    ensures: graph_port_labels_positioned(edge.graph)
+}
+
+rule LabelGrowsGraphBoundingBox {
+    when: UpdateBoundingBox(layout, graph, lbl)
+
+    requires: lbl.set
+
+    -- updateBB (utils.c:624-627) delegates to addLabelBB (utils.c:569-598):
+    -- the box grows to include [pos - dimen/2, pos + dimen/2] per axis;
+    -- under flip (rankdir LR/RL) the label's x/y dimensions are swapped
+    -- before expansion (utils.c:575-582). See callers in
+    -- DotPlacesPortLabelsOnceAfterNormalisation and
+    -- OtherEnginesUseMakePortLabels.
+
+    ensures: graph.bb_min_x = graph.bb_min_x.min_of(lbl.pos_x - lbl.dimen_x / 2)
+    ensures: graph.bb_max_x = graph.bb_max_x.max_of(lbl.pos_x + lbl.dimen_x / 2)
+    ensures: graph.bb_min_y = graph.bb_min_y.min_of(lbl.pos_y - lbl.dimen_y / 2)
+    ensures: graph.bb_max_y = graph.bb_max_y.max_of(lbl.pos_y + lbl.dimen_y / 2)
+}
+
+rule AttachWritesPortLabelAttributes {
+    when: AttachOutput(writer, graph)
+
+    -- output.c:280-283: the `head_lp` attribute is declared for edges iff
+    -- the HEAD_LABEL bit is set, `tail_lp` iff TAIL_LABEL; `lp` iff
+    -- EDGE_LABEL and `xlp` iff EDGE_XLABEL (output.c:276-279). Values are
+    -- written for every edge with such a record as "%.5g,%.5g" of the
+    -- label pos (output.c:387-396) with yDir applied (output.c:35-37).
+
+    ensures: edge_pos_attribute_written(graph)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant PlacedLabelsHavePosition {
+    for l in PortLabels:
+        l.set implies l.pos_x != 0 or l.pos_y != 0
+}
+
+invariant UnplacedPortLabelsStayUnset {
+    for l in PortLabels:
+        (l.kind = head_label or l.kind = tail_label)
+            and l.edge.edge_type = ignored
+            implies not l.set
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor GraphAuthor {
+    identified_by: Graph where has_labels_head or has_labels_tail
+        or has_labels_edge or has_labels_graph or true
+}
+
+actor LayoutEngine {
+    identified_by: Graph where has_labels_head or has_labels_tail
+        or has_labels_edge or has_labels_graph or true
+}
+
+actor OutputWriter {
+    identified_by: Graph where has_labels_head or has_labels_tail
+        or has_labels_edge or has_labels_graph or true
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface EdgeAttributes {
+    facing author: GraphAuthor
+
+    provides:
+        CommonInitEdge(author, edge)
+}
+
+surface LayoutBoundary {
+    facing layout: LayoutEngine
+
+    provides:
+        PositionEdge(layout, edge, head_p)
+        PositionGraph(layout, graph)
+        PositionEdgeOtherEngine(layout, edge)
+        UpdateBoundingBox(layout, graph, lbl)
+}
+
+surface OutputBoundary {
+    facing writer: OutputWriter
+
+    provides:
+        AttachOutput(writer, graph)
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+deferred LabelEscapes.compile    -- see: label-escapes.allium
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "Is the dot head-label updateBB without checking place_portlabel's return (dotsplines.c:451-454) intended? It can grow the bounding box from a never-positioned label at (0,0)."
+open question "Should the empty-string default for fontsize/fontname/fontcolor in the created record be read as 'taken from initFontLabelEdgeAttr' (utils.c:464-468)? Allium creation needs literals here."

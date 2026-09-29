@@ -1,0 +1,327 @@
+-- allium: 3
+-- attach-attrs.allium
+--
+-- Scope: attach_attrs - the pass that writes layout results back onto the
+--   graph as attributes (`pos`, `lp`, `head_lp`, `tail_lp`, `bb`, ...) so
+--   that attribute-oriented output formats can read them. This is the
+--   byte-relevant contract: attribute names, creation conditions, printf
+--   format strings, value grammars, separator placement and evaluation
+--   order.
+-- Source of truth: Graphviz 16.1.0 C sources under
+--   /home/nzinfo/src.svg/graphviz-16.1.0 (lib/common/output.c,
+--   lib/common/utils.c, lib/common/emit.c, lib/common/geom.h,
+--   plugin/core/gvrender_core_dot.c, plugin/core/gvrender_core_json.c).
+--   Each rule cites the file:line it was distilled from.
+-- Excludes: how the positions were computed (port-resolution.allium,
+--   port-labels.allium), how the attributes are serialised into a specific
+--   output language, draw-time emit paths.
+--
+-- ## brief-claims audit (wave brief items touching this cluster)
+--
+-- (vii) CONFIRMED with three corrections. (1) Location: attach_attrs is
+--     lib/common/output.c:416-419, delegating to attach_attrs_and_arrows
+--     (output.c:254-414). There is no lib/gvc/output.c in 16.1.0, and
+--     :346-368 falls inside the per-node vertices / per-edge spline loop of
+--     lib/common/output.c. (2) "edge pos+splines": there is no separate
+--     `splines` attribute in the attach path - the spline data IS the edge
+--     `pos` value, one `;`-separated group per bezier, each optionally
+--     prefixed with "s,x,y " / "e,x,y " arrow points (output.c:354-376).
+--     (3) "%.5g and no trailing separators": true with two carve-outs -
+--     the space after an "s,"/"e," prefix is unconditional (output.c:359,
+--     :365) and sits mid-group only because a spline always has >= 1
+--     point; record `rects` carry one trailing space PER RECT which is
+--     popped once at the end (output.c:219-223, pop at :316). Node pos
+--     printed as "%.5g,%.5g" (output.c:302), edges likewise "%.5g,%.5g"
+--     per point, every coordinate site uses %.5g. Attribute order on the
+--     element follows the safe_dcl creation order at output.c:269-289
+--     (see AttachAttributesDeclaredInFixedOrder).
+-- Additional task item: there is NO `_bg_` pseudo-node and no comment
+--     emission anywhere in the 16.1.0 attach path (grep over lib/ finds no
+--     `_bg_` at all). The related real feature is the `_background`
+--     attribute, which is a draw-time emit concern (emit.c:74-85 parsing,
+--     emit.c:1476 emit_background), not part of attach_attrs.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum EdgeClass { normal_edge | ignored_edge }
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity Graph {
+    y_invert: Boolean                    -- Y_invert, output.c:88-95
+    odim: Integer                        -- GD_odim (3D output), output.c:258
+    state_at_least_splines: Boolean      -- State >= GVSPLINES gate
+    has_labels_node_xlabel: Boolean      -- NODE_XLABEL bit, output.c:274
+    has_labels_edge: Boolean             -- EDGE_LABEL bit, output.c:276
+    has_labels_edge_xlabel: Boolean      -- EDGE_XLABEL bit, output.c:278
+    has_labels_head: Boolean             -- HEAD_LABEL bit, output.c:280
+    has_labels_tail: Boolean             -- TAIL_LABEL bit, output.c:282
+    has_labels_graph: Boolean            -- GRAPH_LABEL bit, output.c:284
+    has_cluster_edges: Boolean           -- HAS_CLUST_EDGE, output.c:403
+
+    nodes: Node with graph = this
+    edges: Edge with graph = this
+}
+
+entity Node {
+    graph: Graph
+    coord_x: Decimal                     -- ND_coord.x, points
+    coord_y: Decimal
+    height_in: Decimal                   -- ND_ht in inches (PS2INCH)
+    width_in: Decimal                    -- ND_lw + ND_rw in inches
+    record_shape: Boolean                -- ND_shape name is exactly "record"
+    polygonal: Boolean                   -- has polygon vertices
+    xlabel_set: Boolean
+
+    pos_x: Decimal
+    pos_y: Decimal
+    pos_z: Decimal
+}
+
+entity Edge {
+    graph: Graph
+    edge_class: EdgeClass
+    has_splines: Boolean                 -- ED_spl != NULL
+    bezier_count: Integer                -- ED_spl->size
+    label_present: Boolean               -- ED_label
+    xlabel_set: Boolean
+    head_label_present: Boolean
+    tail_label_present: Boolean
+
+    pos_x: Decimal
+    pos_y: Decimal
+    pos_from_this_pass: Boolean         -- this attach run wrote the value
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    points_per_inch: Decimal = 72        -- POINTS_PER_INCH, geom.h:58
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule AttachAttributesDeclaredInFixedOrder {
+    when: AttachOutput(writer, graph)
+
+    -- output.c:269-289, in this exact order, each via safe_dcl
+    -- (create-if-missing with default "", utils.c:1065-1070; an existing
+    -- user attribute is reused and later overwritten):
+    --   node: pos, rects, width, height            (269-272, always)
+    --   edge: pos                                  (273, always)
+    --   node: xlp        iff NODE_XLABEL bit       (274-275)
+    --   edge: lp         iff EDGE_LABEL bit        (276-277)
+    --   edge: xlp        iff EDGE_XLABEL bit       (278-279)
+    --   edge: head_lp    iff HEAD_LABEL bit        (280-281)
+    --   edge: tail_lp    iff TAIL_LABEL bit        (282-283)
+    --   graph: lp, lwidth, lheight iff GRAPH_LABEL (284-288)
+    --   graph: bb                                  (289, always)
+    -- Because attribute iteration follows creation order, this sequence is
+    -- the attribute ORDER observed on emitted node/edge/graph elements.
+
+    ensures: attribute_creation_order_fixed(graph)
+}
+
+rule NodePositionAttribute {
+    when: AttachOutput(writer, graph)
+
+    -- output.c:290-304, per node in agfstnode/agnxtnode order:
+    --   2D (GD_odim < 3): "%.5g,%.5g" of ND_coord.x and yDir(ND_coord.y)
+    --     (output.c:302-303)
+    --   3D (GD_odim >= 3): "%.5g,%.5g,%.5g" adding
+    --     POINTS_PER_INCH * ND_pos[2] (72, geom.h:58), then ",%.5g" for
+    --     every further dimension (output.c:294-299)
+    -- yDir (output.c:35-37) returns Y_off - y when Y_invert, where
+    -- Y_off = bb.UR.y + bb.LL.y (output.c:88-95); otherwise y unchanged.
+    -- gv_fixLocale(1) at entry (output.c:264) pins LC_NUMERIC to "C"
+    -- (emit.c:4177-4191) so the decimal point is '.' regardless of locale,
+    -- restored at output.c:412.
+
+    ensures:
+        for n in graph.nodes:
+            n.pos_x = n.coord_x
+                and n.pos_y = y_directed(graph, n.coord_y)
+}
+
+rule NodeWidthHeightXlpAndShapeData {
+    when: AttachOutput(writer, graph)
+
+    -- output.c:305-317, per node, in this order:
+    --   height: "%.5g" of PS2INCH(ND_ht)                (305-306)
+    --   width: "%.5g" of PS2INCH(ND_lw + ND_rw)         (307-308)
+    --   xlp: "%.5g,%.5g" of the external label pos, only when the label
+    --        exists AND is set                          (309-313)
+    --   then EITHER rects (shape name exactly "record" - Mrecord is NOT
+    --        included, output.c:314) via set_record_rects
+    --        (output.c:215-227): one "%.5g,%.5g,%.5g,%.5g " per LEAF field
+    --        rect offset by ND_coord, trailing space of the last rect
+    --        popped (output.c:316),
+    --   OR vertices when the N_vertices attribute exists and the shape is
+    --        polygonal (output.c:318-346): `sides` points "%.5g %.5g"
+    --        (inches, space-separated, no trailing space); sides < 3 falls
+    --        back to the samplepoints attribute or 8 (output.c:323-331),
+    --        and sides < 3 on the polygon itself renders unit-circle
+    --        points (output.c:339-343).
+
+    ensures:
+        for n in graph.nodes:
+            shape_data_written(n)
+}
+
+rule EdgeLoopGate {
+    when: AttachOutput(writer, graph)
+
+    -- output.c:348-353: the whole per-edge loop only runs when
+    -- State >= GVSPLINES (the graph has been spline-routed); edges of type
+    -- IGNORED are skipped (output.c:350-351) and edges with NULL splines
+    -- are skipped silently - already reported during postprocessing
+    -- (output.c:352-353). Edges are visited per node via
+    -- agfstout/agnxtout, so the emission order is node order, then
+    -- out-edge order.
+
+    ensures:
+        for e in graph.edges:
+            (graph.state_at_least_splines
+                and e.has_splines
+                and e.edge_class != ignored_edge)
+            implies edge_pos_visited(e)
+}
+
+rule EdgePosIsTheSplineData {
+    when: AttachOutput(writer, graph)
+
+    -- output.c:354-376, the exact edge `pos` grammar:
+    --   for each bezier i (0..size-1):
+    --     if i > 0: emit ';'
+    --     if sflag: "s,%.5g,%.5g " of sp (note the unconditional space)
+    --     if eflag: "e,%.5g,%.5g " of ep (same)
+    --     for each point j (0..bez->size-1):
+    --       if j > 0: emit ' '
+    --       "%.5g,%.5g" of (x, yDir(y))
+    --   then the buffer is set as the edge `pos` value (output.c:376).
+    -- y coordinates go through yDir; locale is pinned so %.5g always uses
+    -- '.'. There is no separate `splines` attribute and no trailing
+    -- separator after the final point of a group or the final group.
+
+    ensures:
+        for e in graph.edges:
+            e.has_splines implies spline_pos_grammar(e)
+}
+
+rule EdgeLabelPositionAttributes {
+    when: AttachOutput(writer, graph)
+
+    -- output.c:377-396, per edge with splines, in this order:
+    --   lp:      "%.5g,%.5g" of ED_label pos, iff ED_label exists
+    --            (377-381) - no `set` check
+    --   xlp:     same format, iff ED_xlabel exists AND is set (382-386)
+    --   head_lp: same format, iff ED_head_label exists (387-391) - again
+    --            no `set` check, unlike xlp
+    --   tail_lp: same format, iff ED_tail_label exists (392-396)
+    -- This asymmetry mirrors the creation: head_lp/tail_lp write whatever
+    -- pos the label record holds, even (0,0) when placement was skipped.
+
+    ensures:
+        for e in graph.edges:
+            e.label_present implies edge_lp_written(e)
+}
+
+rule GraphBbAndLabelAttributes {
+    when: AttachOutput(writer, graph)
+
+    -- rec_attach_bb output.c:229-251, after all nodes and edges:
+    --   bb: "%.5g,%.5g,%.5g,%.5g" of (LL.x, yDir(LL.y), UR.x, yDir(UR.y))
+    --       always (235-238)
+    --   lp: "%.5g,%.5g" of the graph label pos, ONLY when the graph label
+    --       exists and its text is non-empty (239-242)
+    --   lwidth: "%.2f" of PS2INCH(label dimen.x)  (243-245)
+    --   lheight: "%.2f" of PS2INCH(label dimen.y) (246-247)
+    --   then the same treatment recurses into every cluster
+    --       (output.c:249-250). lwidth/lheight are the only %.2f sites -
+    --       everything else in the attach path is %.5g.
+
+    ensures: bb_written(graph)
+}
+
+rule AttachCleanupAndResults {
+    when: AttachOutput(writer, graph)
+
+    -- output.c:400-413, in order: rec_attach_bb for the root graph;
+    -- agxbfree; if HAS_CLUST_EDGE(g), undoClusterEdges restores the
+    -- cluster-edge structure the attach pass flattened (output.c:403-404);
+    -- the s_arrows/e_arrows flags collected while writing "s,"/"e,"
+    -- prefixes are reported through the out-params (output.c:357-367,
+    -- 406-411); gv_fixLocale(0) releases the locale (output.c:412); the
+    -- function returns the yOff used for Y_invert (output.c:413), which
+    -- xdot output needs to place its own draw operations.
+
+    ensures: attach_side_effects_complete(graph)
+}
+
+rule AttachCallers {
+    when: OutputSelected(writer, graph, format)
+
+    -- Who runs the pass, from plugin/core/gvrender_core_dot.c:401-421:
+    --   -Tdot  -> attach_attrs (sp/ep = NULL)          (:404)
+    --   -Tcanon -> no attach, only cluster-edge undo   (:405-408)
+    --   -Txdot / xdot12 / xdot14 -> attach_attrs_and_arrows with the
+    --            arrow out-params, yOff fed to xdot_begin_graph (:409-421)
+    -- The JSON plugin calls attach_attrs on the graph as well
+    -- (plugin/core/gvrender_core_json.c:66), as do gvpack
+    -- (cmd/tools/gvpack.cpp:733) and the tcl binding (tclpkg/gv/gv.cpp:631).
+
+    ensures: attach_ran_for_format(graph, format)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant EveryNodeGetsPos {
+    for g in Graphs:
+        for n in g.nodes:
+            n.pos_x = n.coord_x and n.pos_y = y_directed(g, n.coord_y)
+}
+
+invariant IgnoredEdgesCarryNoFreshPos {
+    -- output.c:350-351: IGNORED edges are skipped before any value is
+    -- written, so whatever pos they may carry is not produced by this pass.
+    for g in Graphs:
+        for e in g.edges:
+            e.edge_class = ignored_edge implies not e.pos_from_this_pass
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor OutputFormat {
+    identified_by: Graph where odim >= 0
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface AttachBoundary {
+    facing writer: OutputFormat
+
+    provides:
+        AttachOutput(writer, graph)
+        OutputSelected(writer, graph, format)
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "Should the port keep the head_lp/tail_lp write-without-set-check asymmetry (output.c:387-396) even though it can publish (0,0) for labels whose placement was skipped?"
+open question "attach_attrs overwrites user-supplied width/height/pos attributes because safe_dcl reuses existing attribute records (utils.c:1065-1070) - is silently clobbering user values the intended contract?"
