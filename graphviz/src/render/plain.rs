@@ -4098,7 +4098,7 @@ fn node_port(n: &NodeGeom, portname: &str, compass: Option<&str>) -> (Port, bool
             // (`box`/`rect`/`rectangle` — shapes.c:205-207, 2901-2908) use
             // the exact box corner (ictxtp = NULL); everything else aims with
             // the shape's inside function.
-            let node_box = (Pt::new(-n.lw, -n.ht / 2.0), Pt::new(n.lw, n.ht / 2.0));
+            let node_box = (Pt::new(-n.lw, -n.ht / 2.0), Pt::new(n.lw, n.ht / 2.0)); // ND_lw both sides (shapes.c:2724-2731)
             if matches!(n.shape.name.as_str(), "box" | "rect" | "rectangle") {
                 return compass_port(
                     None,
@@ -4797,6 +4797,17 @@ fn build(g: &Graph) -> io::Result<Model> {
     // `cluster`) killed the layout before any geometry was assigned. The dot
     // engine never runs the nop pipeline at all, so nothing is cached and
     // every node reads as unpositioned (the M0 dot-engine boundary).
+    //
+    // A run that *did* place (dot fills `Layout::pos`; nop never writes it)
+    // would otherwise print the degenerate page silently — every node at
+    // `0 0` on a `graph 1 0 0` line.  P24: refuse loudly instead; feeding
+    // the placed rows into this nop-shaped model is its own work package.
+    if g.layout.pos.iter().any(|p| p.is_some()) {
+        return Err(io::Error::other(
+            "the placed layout's -Tplain page (write_plain over ND_coord/ED_spl, output.c:127-211) \
+             is not ported in this build",
+        ));
+    }
     let pos_of = |id: NodeId| -> Option<[f64; 2]> { g.layout.pos_attr.get(id).copied().flatten() };
     let failed = g
         .iter_nodes()
@@ -5049,3 +5060,246 @@ pub fn render_plain(g: &Graph, w: &mut dyn io::Write) -> io::Result<()> {
     }
     write_plain(&model, w)
 }
+
+
+// ---------------------------------------------------------------------------
+// attach_attrs (output.c:254-418) — the -Tdot render's geometry attach
+// ---------------------------------------------------------------------------
+
+/// C `attach_attrs` (output.c:416-418), the FORMAT_DOT hook
+/// (`dot_begin_graph`, gvrender_core_dot.c:404): declare the geometry
+/// attributes under their `GD_has_labels` gates (`safe_dcl`,
+/// utils.c:1065-1070 — an existing declaration keeps its default), then
+/// `agxset` every node's/edge's/graph's placed values so the canonical
+/// writer prints them (an attached attribute prints because its value
+/// differs from the default, RULEBOOK §2's print rule).
+///
+/// Engine-blind (P23): every value comes off the
+/// [`crate::cgraph::model::Layout`] rows.  The `-y` output-axis inversion
+/// (`Y_invert`, output.c:88-95) is an M0-unmodeled flag, so `yDir` is the
+/// identity here — the same standing deviation as the renderers.
+pub fn attach_attrs(g: &mut Graph) {
+    use crate::cgraph::model::has_labels;
+    let y_dir = |y: f64| y; // Y_invert ? Y_off - y : y
+
+    // safe_dcl's declarations (output.c:267-290)
+    g.declare_attr(&[], AttrCat::Node, "pos");
+    g.declare_attr(&[], AttrCat::Node, "rects");
+    g.declare_attr(&[], AttrCat::Node, "width");
+    g.declare_attr(&[], AttrCat::Node, "height");
+    g.declare_attr(&[], AttrCat::Edge, "pos");
+    let has = g.layout.has_labels;
+    if has & has_labels::NODE_XLABEL != 0 {
+        g.declare_attr(&[], AttrCat::Node, "xlp");
+    }
+    if has & has_labels::EDGE_LABEL != 0 {
+        g.declare_attr(&[], AttrCat::Edge, "lp");
+    }
+    if has & has_labels::EDGE_XLABEL != 0 {
+        g.declare_attr(&[], AttrCat::Edge, "xlp");
+    }
+    if has & has_labels::HEAD_LABEL != 0 {
+        g.declare_attr(&[], AttrCat::Edge, "head_lp");
+    }
+    if has & has_labels::TAIL_LABEL != 0 {
+        g.declare_attr(&[], AttrCat::Edge, "tail_lp");
+    }
+    if has & has_labels::GRAPH_LABEL != 0 {
+        g.declare_attr(&[], AttrCat::Graph, "lp");
+        g.declare_attr(&[], AttrCat::Graph, "lwidth");
+        g.declare_attr(&[], AttrCat::Graph, "lheight");
+    }
+    g.declare_attr(&[], AttrCat::Graph, "bb");
+
+    // -- the nodes (output.c:294-345) ---------------------------------------
+    let n_nodes = g.layout.pos.len();
+    for id in 0..n_nodes {
+        if let Some((x, y)) = g.layout.pos[id] {
+            g.set_node_attr(id, "pos", &format!("{},{}", fmt_g(x, 5), fmt_g(y_dir(y), 5)));
+        }
+        if let Some(geom) = g.layout.node_geom[id] {
+            g.set_node_attr(id, "height", &format!("{}", fmt_g(ps2inch(geom.ht), 5)));
+            g.set_node_attr(id, "width", &format!("{}", fmt_g(ps2inch(geom.lw + geom.rw), 5)));
+        }
+        if let Some(pos) = g.layout.node_xlabel_pos[id] {
+            g.set_node_attr(id, "xlp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+        }
+        // output.c:316 — `strcmp(ND_shape(n)->name, "record") == 0`
+        let shape_name = late_nnstring(g.node_attr(id, "shape"), "ellipse");
+        if shape_name == "record" {
+            if let Some(rects) = g.layout.record_rects[id].clone()
+                && let Some((x, y)) = g.layout.pos[id]
+            {
+                let mut buf = String::new();
+                for b in &rects {
+                    // `%.5g,%.5g,%.5g,%.5g ` per leaf, the trailing space popped
+                    buf.push_str(&format!(
+                        "{},{},{},{} ",
+                        fmt_g(b.0.0 + x, 5),
+                        fmt_g(y_dir(b.0.1 + y), 5),
+                        fmt_g(b.1.0 + x, 5),
+                        fmt_g(y_dir(b.1.1 + y), 5)
+                    ));
+                }
+                buf.pop();
+                g.set_node_attr(id, "rects", &buf);
+            }
+        } else if g.attr_def(&[], AttrCat::Node, "vertices").is_some()
+            && g.layout.polygon[id].is_some()
+        {
+            // output.c:320-345 — isPolygon nodes: the first `sides`
+            // vertices, `%.5g %.5g` in inches, or the sampled ellipse when
+            // the shape has fewer than 3 sides
+            let poly = g.layout.polygon[id].clone().expect("checked");
+            let (x, y) = g.layout.pos[id].unwrap_or((0.0, 0.0));
+            let sides_out = if poly.sides < 3 {
+                // `strtoul(p, NULL, 0)` (output.c:330) — base 0, so `010`
+                // reads 8 and `0x10` reads 16; below 3 clamps back to 8
+                let s = match g.node_attr(id, "samplepoints") {
+                    Some(p) if !p.is_empty() => crate::common::strconv::c_strtoul_base0(&p),
+                    _ => None,
+                }
+                .unwrap_or(8);
+                if s < 3 { 8 } else { s as usize }
+            } else {
+                poly.sides
+            };
+            let mut buf = String::new();
+            for i in 0..sides_out {
+                if i > 0 {
+                    buf.push(' ');
+                }
+                if poly.sides >= 3 {
+                    let v = poly.vertices.get(i).copied().unwrap_or((0.0, 0.0));
+                    buf.push_str(&format!(
+                        "{} {}",
+                        fmt_g(ps2inch(v.0), 5),
+                        fmt_g(ps2inch(y_dir(v.1)), 5)
+                    ));
+                } else {
+                    let ang = i as f64 / sides_out as f64 * std::f64::consts::PI * 2.0;
+                    buf.push_str(&format!(
+                        "{} {}",
+                        fmt_g(poly.width / 2.0 * ang.cos(), 5),
+                        fmt_g(poly.height / 2.0 * ang.sin(), 5)
+                    ));
+                }
+            }
+            let _ = (x, y);
+            g.set_node_attr(id, "vertices", &buf);
+        }
+    }
+
+    // -- the edges (output.c:346-396) ---------------------------------------
+    let n_edges = g.layout.splines.len();
+    for e in 0..n_edges {
+        // output.c:349-354 — `ED_edge_type(e) == IGNORED` skips; with
+        // concentrate off no root edge is IGNORED (the concentrated images
+        // live on conc.c's own records), and ED_spl == NULL prints nothing
+        if let Some(spl) = &g.layout.splines[e] {
+            let mut buf = String::new();
+            for (i, bz) in spl.list.iter().enumerate() {
+                if i > 0 {
+                    buf.push(';');
+                }
+                if bz.sflag != 0 {
+                    buf.push_str(&format!(
+                        "s,{},{} ",
+                        fmt_g(bz.sp.0, 5),
+                        fmt_g(y_dir(bz.sp.1), 5)
+                    ));
+                }
+                if bz.eflag != 0 {
+                    buf.push_str(&format!(
+                        "e,{},{} ",
+                        fmt_g(bz.ep.0, 5),
+                        fmt_g(y_dir(bz.ep.1), 5)
+                    ));
+                }
+                for (j, p) in bz.list.iter().enumerate() {
+                    if j > 0 {
+                        buf.push(' ');
+                    }
+                    buf.push_str(&format!("{},{}", fmt_g(p.0, 5), fmt_g(y_dir(p.1), 5)));
+                }
+            }
+            g.set_edge_attr(&[], e, "pos", &buf);
+        }
+        if let Some(pos) = g.layout.edge_label_pos[e] {
+            g.set_edge_attr(&[], e, "lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+        }
+        if let Some(pos) = g.layout.edge_xlabel_pos[e] {
+            g.set_edge_attr(&[], e, "xlp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+        }
+        if let Some(pos) = g.layout.head_label_pos[e] {
+            g.set_edge_attr(&[], e, "head_lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+        }
+        if let Some(pos) = g.layout.tail_label_pos[e] {
+            g.set_edge_attr(&[], e, "tail_lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+        }
+    }
+
+    // -- the graphs (rec_attach_bb, output.c:229-252) -----------------------
+    attach_bb(g, &[]);
+}
+
+/// `rec_attach_bb` (output.c:229-252): `bb` everywhere, the label's
+/// `lp`/`lwidth`/`lheight` when the label text is non-empty, then the
+/// clusters in `GD_clust` order.
+fn attach_bb(g: &mut Graph, path: &[usize]) {
+    use crate::render::fmt::fmt_f;
+    let is_root = path.is_empty();
+    let idx = if is_root {
+        None
+    } else {
+        Some(
+            g.layout
+                .cluster_paths
+                .iter()
+                .position(|p| p.as_slice() == path)
+                .unwrap_or_else(|| panic!("rec_attach_bb: cluster path {path:?} missing from the layout rows")),
+        )
+    };
+    let bb = match idx {
+        None => g.layout.bb,
+        Some(i) => g.layout.clusters[i].bb,
+    };
+    g.xset_attr(
+        path,
+        AttrCat::Graph,
+        "bb",
+        &format!(
+            "{},{},{},{}",
+            fmt_g(bb.0.0, 5),
+            fmt_g(bb.0.1, 5),
+            fmt_g(bb.1.0, 5),
+            fmt_g(bb.1.1, 5)
+        ),
+    );
+    let label = match idx {
+        None => g.layout.root_label_pos.zip(g.layout.root_label_dimen),
+        Some(i) => g.layout.clusters[i].label_pos.zip(g.layout.clusters[i].label_dimen),
+    };
+    if let Some((lp, dimen)) = label {
+        g.xset_attr(
+            path,
+            AttrCat::Graph,
+            "lp",
+            &format!("{},{}", fmt_g(lp.0, 5), fmt_g(lp.1, 5)),
+        );
+        g.xset_attr(path, AttrCat::Graph, "lwidth", &format!("{}", fmt_f(ps2inch(dimen.0), 2)));
+        g.xset_attr(path, AttrCat::Graph, "lheight", &format!("{}", fmt_f(ps2inch(dimen.1), 2)));
+    }
+    let children: Vec<Vec<usize>> = g
+        .layout
+        .cluster_paths
+        .iter()
+        .filter(|p| p.starts_with(path) && p.len() == path.len() + 1)
+        .cloned()
+        .collect();
+    for child in children {
+        attach_bb(g, &child);
+    }
+}
+
+

@@ -166,6 +166,39 @@ fn node_inside_fn(
                 shape::record_inside(&root, None, penwidth, p)
             })))
         }
+        // point_fns.insidefn = point_inside (shapes.c:255); the sizing is
+        // point_init's (shapes.c:3103)
+        Some(shape::ShapeBind::GeometryOnly("point", _t, _d)) => {
+            let info = shape::point_init(g, id);
+            Ok(Some(Box::new(move |p| {
+                shape::point_inside(&info, penwidth, 0, p)
+            })))
+        }
+        // star_fns.insidefn = star_inside (shapes.c:279)
+        Some(shape::ShapeBind::GeometryOnly("star", t, d)) => {
+            let (info, _space) = shape::poly_init_desc(g, id, &t, d, &label, width, height);
+            Ok(Some(Box::new(move |p| {
+                shape::star_inside(&info, penwidth, 0, p)
+            })))
+        }
+        // cylinder_fns.insidefn = poly_inside (shapes.c:287)
+        Some(shape::ShapeBind::GeometryOnly(_name, t, d)) => {
+            let (info, _space) = shape::poly_init_desc(g, id, &t, d, &label, width, height);
+            let dims = shape::NodeDims {
+                width: info.final_width,
+                height: info.final_height,
+                outline_width: info.outline.0 / shape::POINTS_PER_INCH,
+                outline_height: info.outline.1 / shape::POINTS_PER_INCH,
+                lw: st.node[u].lw,
+                rw: st.node[u].rw,
+                ht: st.node[u].ht,
+                penwidth,
+                flipped: false,
+            };
+            Ok(Some(Box::new(move |p| {
+                shape::poly_inside(&info, &dims, None, p)
+            })))
+        }
         Some(shape::ShapeBind::Matched(_, template)) => {
             let (info, _space) = shape::poly_init(g, id, &template, &label, width, height);
             let dims = shape::NodeDims {

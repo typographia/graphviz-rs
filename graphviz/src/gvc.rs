@@ -293,10 +293,15 @@ impl Job {
     /// file and consumes the first-graph output slot (gvdevice.c:318-330
     /// semantics are kept), but nothing is written — so the file exists
     /// **empty** where C's render would have filled it. Documented deviation.
-    pub fn render(&self, g: &Graph, w: &mut dyn io::Write) -> io::Result<()> {
+    pub fn render(&self, g: &mut Graph, w: &mut dyn io::Write) -> io::Result<()> {
         let mode = match self.format {
             Format::Canon => write::Mode::Canon,
-            Format::Dot | Format::Gv => write::Mode::Dot,
+            // FORMAT_DOT's `dot_begin_graph` hook (gvrender_core_dot.c:404):
+            // the placed geometry attaches as attributes before the write
+            Format::Dot | Format::Gv => {
+                crate::render::plain::attach_attrs(g);
+                write::Mode::Dot
+            }
             Format::Svg => return crate::render::svg::render_svg(g, w),
             Format::Plain => return crate::render::plain::render_plain(g, w),
             Format::Other(_) => {

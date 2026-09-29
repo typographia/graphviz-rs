@@ -196,7 +196,17 @@ impl PosTables {
         PosTables {
             save_out: vec![Vec::new(); st.node.len()],
             save_in: vec![Vec::new(); st.node.len()],
-            facts: vec![GraphFacts::default(); st.graphs.len()],
+            // `GD_label`/`GD_border` are live since T7a's `do_graph_label`
+            // landed in the rank phase (rank.c:246) and at graph_init
+            // (input.c:711): the phase's working copy seeds from the records
+            // instead of reading zeros.
+            facts: (0..st.graphs.len())
+                .map(|gi| GraphFacts {
+                    border: st.graph(gi).border,
+                    label: st.graph(gi).label.clone(),
+                    ..GraphFacts::default()
+                })
+                .collect(),
         }
     }
 

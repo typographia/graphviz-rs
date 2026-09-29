@@ -242,6 +242,7 @@ pub fn make_plain_label(
     font: &FontInfo,
     text: &str,
     substitute: bool,
+    l_str: Option<&str>,
 ) -> TextLabel {
     let mut out = TextLabel {
         fontsize: font.size,
@@ -253,7 +254,7 @@ pub fn make_plain_label(
         return out;
     }
     let text = if substitute {
-        let s = subst_obj_node(graph, id, text);
+        let s = subst_obj_node(graph, id, text, l_str);
         html_entity_utf8(&s)
     } else {
         html_entity_utf8(text)
@@ -268,6 +269,7 @@ pub fn make_plain_label(
 
 /// The node's label attributes as `common_init_node` gathers them
 /// (`fi.fontsize`/`fontname`/`fontcolor`).
+#[derive(Clone)]
 pub struct FontInfo {
     pub size: f64,
     pub name: String,
@@ -293,7 +295,14 @@ pub fn node_font(graph: &Graph, id: NodeId) -> FontInfo {
 /// backslashes (escBackslash=0 falls to `default: agxbprint("\\%c", c)`),
 /// and an unknown `\x` re-emits `\x`.  `make_simple_label` runs after this
 /// and collapses both.
-fn subst_obj_node(graph: &Graph, id: NodeId, s: &str) -> String {
+///
+/// `l_str` is C's `tl = ND_label(obj); if (tl) l_str = tl->text`
+/// (labels.c:306-309): `None` while the object's own label is being made
+/// (the record does not exist yet, so `\L` survives and collapses to `L` in
+/// [`make_simple_label`]); `Some` for the surfaces compiled *after*
+/// `ND_label` is assigned — a record's field labels (utils.c:441 before
+/// record_init at :457) and the node xlabel (utils.c:443-447).
+fn subst_obj_node(graph: &Graph, id: NodeId, s: &str, l_str: Option<&str>) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -306,7 +315,10 @@ fn subst_obj_node(graph: &Graph, id: NodeId, s: &str) -> String {
                 chars.next();
                 match next {
                     'G' => out.push_str(&graph.name),
-                    'L' => out.push_str("\\L"),
+                    'L' => match l_str {
+                        Some(t) => out.push_str(t),
+                        None => out.push_str("\\L"),
+                    },
                     'N' => out.push_str(&graph.node(id).name),
                     'E' => {}
                     'T' => out.push_str("\\T"),
@@ -867,7 +879,7 @@ pub fn make_node_label(graph: &Graph, id: NodeId, font: &FontInfo, raw: &str) ->
         out.text = raw.to_string();
         return out;
     }
-    let converted = html_entity_utf8(&subst_obj_node(graph, id, raw));
+    let converted = html_entity_utf8(&subst_obj_node(graph, id, raw, None));
     // converted bytes held as one char per byte (see project_latin1)
     let text = converted.iter().map(|&b| b as char).collect::<String>();
     out.text = text.clone();
@@ -879,11 +891,17 @@ pub fn make_node_label(graph: &Graph, id: NodeId, font: &FontInfo, raw: &str) ->
 /// attributes).  Edge labels never take the record flag; `\E` expands to
 /// `tail->head` — the port names are still unread when the label is made
 /// (see below).
+///
+/// `main` is `ED_label(e)`'s text for the surfaces compiled after the main
+/// label is assigned (xlabel/headlabel/taillabel, utils.c:524/:532/:538 —
+/// labels.c:322-325 reads `l_str` from `ED_label`); `None` for the main
+/// label itself, where `\L` survives and collapses to `L`.
 pub fn make_edge_label(
     graph: &Graph,
     e: &crate::cgraph::model::Edge,
     font: &FontInfo,
     raw: &str,
+    main: Option<&str>,
 ) -> TextLabel {
     let mut out = TextLabel {
         fontsize: font.size,
@@ -917,6 +935,7 @@ pub fn make_edge_label(
         &tail_name,
         &head_name,
         &e_str,
+        main,
     ));
     let text = converted.iter().map(|&b| b as char).collect::<String>();
     out.text = text.clone();
@@ -925,10 +944,19 @@ pub fn make_edge_label(
 }
 
 /// `strdup_and_subst_obj0`'s AGEDGE case (labels.c:309-324): `t_str`/`h_str`
-/// become the endpoint names, `g_str` the root graph name, and `n_str`/`l_str`
-/// keep their literal defaults (`ED_label(e)` is still NULL while the label is
-/// made, so `\L` stays `\L` and collapses to `L` in `make_simple_label`).
-fn subst_edge(s: &str, graph_name: &str, tail: &str, head: &str, e_str: &str) -> String {
+/// become the endpoint names, `g_str` the root graph name, and `n_str` keeps
+/// its literal default.  `l_str` follows `tl = ED_label(e)` (:322-325):
+/// `None` while the main label is made (`ED_label` is still NULL, so `\L`
+/// stays `\L` and collapses to `L` in `make_simple_label`), `Some` for the
+/// sublabels compiled afterwards.
+fn subst_edge(
+    s: &str,
+    graph_name: &str,
+    tail: &str,
+    head: &str,
+    e_str: &str,
+    l_str: Option<&str>,
+) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -941,7 +969,10 @@ fn subst_edge(s: &str, graph_name: &str, tail: &str, head: &str, e_str: &str) ->
                 chars.next();
                 match next {
                     'G' => out.push_str(graph_name),
-                    'L' => out.push_str("\\L"),
+                    'L' => match l_str {
+                        Some(t) => out.push_str(t),
+                        None => out.push_str("\\L"),
+                    },
                     'E' => out.push_str(e_str),
                     'T' => out.push_str(tail),
                     'H' => out.push_str(head),
@@ -961,23 +992,147 @@ fn subst_edge(s: &str, graph_name: &str, tail: &str, head: &str, e_str: &str) ->
 
 /// The graph-label font (`do_graph_label` reads the same three attributes off
 /// the graph).  M0's nop corpus declares no graph label, but the graph-level
-/// defaults are read through [`AttrCat::Graph`].
+/// defaults are read through [`AttrCat::Graph`].  The root-graph form.
 pub fn graph_font(graph: &Graph) -> FontInfo {
-    let size = graph
-        .attr(&[], AttrCat::Graph, "fontsize")
-        .filter(|v| !v.is_empty())
-        .and_then(|v| v.parse::<f64>().ok())
-        .map(|v| v.max(1.0))
-        .unwrap_or(14.0);
-    let name = graph
-        .attr(&[], AttrCat::Graph, "fontname")
-        .filter(|v| !v.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| "Times-Roman".to_string());
-    let color = graph
-        .attr(&[], AttrCat::Graph, "fontcolor")
-        .filter(|v| !v.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| "black".to_string());
+    graph_font_at(graph, &[])
+}
+
+/// [`graph_font`] at a subgraph's path — C reads `sg`'s own attributes
+/// (`late_double(sg, agfindgraphattr(sg, …), …)`, input.c:852-857): a
+/// cluster's `fontsize`/`fontname`/`fontcolor` win over the root's, whose
+/// value is what the viewpath default carries (attr.c:264-292
+/// `unviewsubgraphsattr` pins the ancestor's value into each subgraph's own
+/// dict when the ancestor is re-set).
+pub fn graph_font_at(graph: &Graph, path: &[usize]) -> FontInfo {
+    let size = late_double_graph_at(graph, path, "fontsize", 14.0, 1.0);
+    let name = match graph.attr(path, AttrCat::Graph, "fontname") {
+        Some(raw) if !raw.is_empty() => raw.to_string(),
+        _ => "Times-Roman".to_string(),
+    };
+    let color = match graph.attr(path, AttrCat::Graph, "fontcolor") {
+        Some(raw) if !raw.is_empty() => raw.to_string(),
+        _ => "black".to_string(),
+    };
     FontInfo { size, name, color }
+}
+
+/// C: `late_double(g, attr, dflt, min)` (utils.c:56-70) over a graph
+/// attribute — the state.rs twin is private there; this is the same shape.
+fn late_double_graph_at(graph: &Graph, path: &[usize], name: &str, dflt: f64, min: f64) -> f64 {
+    if graph.attr_def(path, AttrCat::Graph, name).is_none() {
+        return dflt;
+    }
+    match graph.attr(path, AttrCat::Graph, name) {
+        Some(raw) if !raw.is_empty() => match c_atof(raw) {
+            Some(v) if v < min => min,
+            Some(v) => v,
+            None => dflt,
+        },
+        _ => dflt,
+    }
+}
+
+/// `make_label(sg, str, aghtmlstr(str), false, fi…)` for a graph/cluster —
+/// labels.c:110-183's AGRAPH case: the escape substitution sees the graph's
+/// own name in `\G` (`\N`/`\L`/`\E`/`\T`/`\H` keep their literal defaults —
+/// `GD_label(sg)` is still NULL mid-make), then the UTF-8 entity fold and
+/// `make_simple_label`.  An HTML-like graph label parses and sizes (the same
+/// calls the render path makes).
+pub fn make_graph_label(graph: &Graph, font: &FontInfo, raw: &str) -> TextLabel {
+    make_graph_label_at(graph, &[], raw, font)
+}
+
+/// [`make_graph_label`] at a subgraph's path — `aghtmlstr(str)` is the bit of
+/// the value `sg` itself holds (the lexer interns `<…>` with
+/// `agstrdup_html`, scan.l:233; aghtmlstr reads the refstr flag,
+/// refstr.c:440-448), and `\G` substitutes `agnameof(sg)` (labels.c:296).
+pub fn make_graph_label_at(graph: &Graph, path: &[usize], raw: &str, font: &FontInfo) -> TextLabel {
+    let mut out = TextLabel {
+        fontsize: font.size,
+        fontname: font.name.clone(),
+        fontcolor: font.color.clone(),
+        ..TextLabel::default()
+    };
+    if raw.is_empty() {
+        return out;
+    }
+    let sg = graph.subgraph(path);
+    // the value's own html bit: the graph's own table first, then the
+    // inherited default's bit (attr.c:178/:217 copy the flag with the value)
+    let is_html = sg.attrs.own.is_html("label")
+        || graph.attr_def(path, AttrCat::Graph, "label").is_some_and(|d| d.html);
+    if is_html {
+        out.html = true;
+        match super::html::parse(raw) {
+            Some(mut parsed) => {
+                let env = super::html::Env {
+                    size: font.size,
+                    name: font.name.clone(),
+                    color: font.color.clone(),
+                    // the graph's own label: GD_label is not yet assigned at
+                    // make_label time, so `\L` keeps its literal
+                    subst: super::html::SubstCtx::graph(&sg.name),
+                };
+                let dimen = match &mut parsed {
+                    super::html::Label::Txt(t) => {
+                        super::html::size_html_txt(t, &env);
+                        super::html::finish_txt_box(t)
+                    }
+                    super::html::Label::Tbl(t) => {
+                        super::html::size_html_tbl(t, &env);
+                        super::html::finish_tbl_box(t)
+                    }
+                };
+                out.html_label = Some(parsed);
+                out.dimen = dimen;
+                out.text = raw.to_string();
+            }
+            None => {
+                // make_html_label's failure: C reports `in label of graph …`
+                // through agerr(AGPREV) and keeps the empty record
+            }
+        }
+        return out;
+    }
+    let substituted = subst_obj_graph_name(&sg.name, raw);
+    let converted = html_entity_utf8(&substituted);
+    let text = converted.iter().map(|&b| b as char).collect::<String>();
+    out.text = text.clone();
+    make_simple_label(font, &text, &mut out);
+    out
+}
+
+/// `strdup_and_subst_obj0`'s AGRAPH case (labels.c:295-301): `g_str` is the
+/// graph's own name; `n_str`/`e_str`/`t_str`/`h_str` keep their literals, and
+/// `l_str` too (`GD_label(obj)` is NULL while the record is being made).
+/// [`subst_obj_graph`] over an explicit graph name (a cluster label's `\G`
+/// sees the cluster's own name, labels.c:296).
+fn subst_obj_graph_name(graph_name: &str, s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some(next) => {
+                chars.next();
+                match next {
+                    'G' => out.push_str(graph_name),
+                    'L' | 'N' | 'E' | 'T' | 'H' => {
+                        out.push('\\');
+                        out.push(next);
+                    }
+                    '\\' => out.push_str("\\\\"),
+                    other => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }

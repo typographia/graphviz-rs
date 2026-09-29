@@ -129,6 +129,13 @@ fn arrow_match_shape(name: &str) -> (&str, u32) {
 /// while `"dot normal"` keeps its DOT slot for the caller's guard.  A
 /// trailing `none` slot drops out.
 pub fn arrow_match_name(name: &str) -> u32 {
+    arrow_match_name_warned(name).0
+}
+
+/// [`arrow_match_name`] with C's `agwarningf` surfacing
+/// (arrows.c:206: `Arrow type "%s" unknown - ignoring\n`) — the accumulated
+/// slots survive, exactly like C's early return.
+pub fn arrow_match_name_warned(name: &str) -> (u32, Option<String>) {
     let mut flag: u32 = 0;
     let mut rest = name;
     let mut i = 0usize;
@@ -137,7 +144,10 @@ pub fn arrow_match_name(name: &str) -> u32 {
         rest = r;
         if f == ARR_TYPE_NONE {
             // C: warn + `return` — the accumulated slots survive
-            return flag;
+            return (
+                flag,
+                Some(format!("Arrow type \"{rest}\" unknown - ignoring\n")),
+            );
         }
         if f == ARR_TYPE_GAP && i == 3 {
             f = ARR_TYPE_NONE;
@@ -150,7 +160,7 @@ pub fn arrow_match_name(name: &str) -> u32 {
             i += 1;
         }
     }
-    flag
+    (flag, None)
 }
 
 /// C: `arrow_flags` (arrows.c:225-250) — the `dir` attribute, the graph's
@@ -163,6 +173,17 @@ pub fn arrow_flags(
     head_attr: Option<&str>,
     tail_attr: Option<&str>,
 ) -> (u32, u32) {
+    arrow_flags_warned(directed, dir_attr, head_attr, tail_attr).0
+}
+
+/// [`arrow_flags`] with the name grammar's `agwarningf` surfaced
+/// (arrows.c:206).
+pub fn arrow_flags_warned(
+    directed: bool,
+    dir_attr: Option<&str>,
+    head_attr: Option<&str>,
+    tail_attr: Option<&str>,
+) -> ((u32, u32), Option<String>) {
     let mut sflag = ARR_TYPE_NONE;
     let mut eflag = if directed {
         ARR_TYPE_NORM
@@ -192,19 +213,26 @@ pub fn arrow_flags(
             _ => {}
         }
     }
+    let mut warn: Option<String> = None;
     if eflag == ARR_TYPE_NORM
         && let Some(head) = head_attr
         && !head.is_empty()
     {
-        eflag = arrow_match_name(head);
+        let (f, w) = arrow_match_name_warned(head);
+        eflag = f;
+        warn = w;
     }
     if sflag == ARR_TYPE_NORM
         && let Some(tail) = tail_attr
         && !tail.is_empty()
     {
-        sflag = arrow_match_name(tail);
+        let (f, w) = arrow_match_name_warned(tail);
+        sflag = f;
+        if warn.is_none() {
+            warn = w;
+        }
     }
-    (sflag, eflag)
+    ((sflag, eflag), warn)
 }
 
 /// `sscanf(s + at, "%lf,%lf%n")`: two comma-separated doubles, where the
@@ -348,11 +376,11 @@ pub fn parse_user_spline(pos: &str, sflag: u32, eflag: u32) -> Option<Vec<Bezier
 /// arrows.c:29.
 pub(crate) const ARROW_LENGTH: f64 = 10.0;
 /// arrows.c:31 — the four 8-bit arrow slots in one flag word.
-pub(crate) const NUMB_OF_ARROW_HEADS: usize = 4;
+pub const NUMB_OF_ARROW_HEADS: usize = 4;
 /// arrows.c:34.
-pub(crate) const BITS_PER_ARROW: u32 = 8;
+pub const BITS_PER_ARROW: u32 = 8;
 /// arrows.c:36.
-pub(crate) const BITS_PER_ARROW_TYPE: u32 = 4;
+pub const BITS_PER_ARROW_TYPE: u32 = 4;
 
 /// C `triangle` (arrows.c:445-447) — the line-join shape's three points.
 #[derive(Clone, Copy, Debug)]

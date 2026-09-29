@@ -105,7 +105,7 @@ pub fn native_convert(text: &str, format: &str) -> Result<String, String> {
             }
         }
         let mut out = Vec::new();
-        job.render(&g, &mut out)
+        job.render(&mut g, &mut out)
             .map_err(|e| format!("Error: {e}\n"))?;
         rendered
             .get_or_insert_with(Vec::new)
@@ -179,9 +179,18 @@ mod tests {
     }
 
     #[test]
-    fn dot_and_gv_render_the_canonical_form() {
+    fn dot_and_gv_render_the_attached_form() {
+        // T7a: -Tdot runs the layout and attaches the geometry (bb, pos,
+        // height/width) before writing — C's FORMAT_DOT hook — so the bytes
+        // are the attached form, not the canonical one.  gv shares the dot
+        // core byte-for-byte (gvrender_core_dot.c:470-472).
         let dot = native_convert("digraph{a->b}", "dot").expect("convert");
-        assert_eq!(dot, native_convert("digraph{a->b}", "canon").unwrap());
+        assert!(
+            dot.contains("graph [bb="),
+            "-Tdot carries the placed bb: {dot}"
+        );
+        assert!(dot.contains("pos="), "-Tdot carries pos: {dot}");
+        assert_ne!(dot, native_convert("digraph{a->b}", "canon").unwrap());
         assert_eq!(native_convert("digraph{a->b}", "gv").unwrap(), dot);
     }
 

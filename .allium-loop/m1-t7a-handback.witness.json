@@ -1,0 +1,76 @@
+{
+  "goal_slug": "m1-t7a-handback",
+  "ticks_witnessed": 1,
+  "worktree": "/home/nzinfo/src.svg/graphviz-rs/.claude/worktrees/agent-ace3ded8b4c323a03",
+  "base": "08986fa",
+  "verdict": "FAIL",
+  "checks": [
+    {
+      "name": "tests-genuinely-pass",
+      "result": "fail",
+      "ground_truth": "cargo test --release --no-fail-fast -p graphviz-rs + -p graphviz-rs-web: 22 binaries, 20 green; 2 RED. (a) corpus_matches_the_reference_in_every_m0_mode FAILED 4 passed/1 failed — dot mode 85/87, byte diffs on clust4.gv (ours 2186 vs golden 2260) and custom/custom-html-label.gv (888 vs 884); DISCLOSED in handback as known-red. (b) tdot_and_tgv_take_the_same_writer_in_m0 FAILED 34 passed/1 failed (graphviz/tests/e2e_canon.rs:169) — stale M0 pin '-Tdot renders the canonical graph (layout lands with Task 12)' obsoleted by the T7a -Tdot mode flip; NOT DISCLOSED in the handback gate list. Web 8/8 ok."
+    },
+    {
+      "name": "no-test-weakened",
+      "result": "pass",
+      "ground_truth": "git diff 08986fa -- graphviz/tests/ web/src/: only cross_validate.rs + svg_c.rs modified, plain_dot_c.rs new; no test file deleted, no case dropped (arrow-name pin grew 8→27 cases; landscape/rotate/size refusal pins converted to oracle byte-compare pins — strengthening). corpus.list identical 87/87 vs master. golden/dot/*.dot.out (87) re-derived independently from cross-validate/ref-root/bin/dot -Tdot: byte-identical to disk (cmp), i.e. genuine oracle goldens, not port-generated."
+    },
+    {
+      "name": "svg-tracker-no-tautology",
+      "result": "pass",
+      "ground_truth": "graphviz/tests/cross_validate.rs:449-511 default_engine_svg_tracks_the_reference: (a) invokes the live ref-root/bin/dot per run via Command (no goldens, no port output as truth); (b) diff_svg_eps(&a,&b,0.0) at line 497 — ε=0; (c) port exit!=0 with ref exit==0 is pushed as a divergence (lines 479-491), never skipped; independent count: ref exits 0 on 87/87, tracker 82 compared + 5 divergences = 87, nothing hideable; (d) empty/garbage port stdout yields a structure-token divergence and exact stays 0 < floor 80. Independent raw cmp (no ε machinery at all): 82 byte-exact / 0 byte-diff / 5 refusals."
+    },
+    {
+      "name": "loud-refusals",
+      "result": "pass",
+      "ground_truth": "target/release/dot -Tsvg on the 5 files: biological.gv rpromoter, clust4.gv Mdiamond, custom/custom-html-label.gv + table.gv HTML-table borders/backgrounds, custom/custom-ports.gv rounded — each rc=1, stdout 0 bytes, stderr names the feature + 'M0 nop SVG boundary'. No silent wrong bytes."
+    },
+    {
+      "name": "claimed-fixes-present",
+      "result": "pass",
+      "ground_truth": "8/8 VERIFIED: (1) Splinesep int div dotsplines.rs:805-810 (nodesep i32 state.rs:444, /4 before f64 cast; dotsplines.c:274); (2) chk_port post-colon dotinit.rs:607 + shape/mod.rs:1675-1684 (utils.c:487-505 pt.name=cp+1); (3) closest_side cvt_pt real frame shape/mod.rs:1926-1955 (both coords rotated; maps match shapes.c:4223-4246 exactly); (4) margin count-1 pads both axes shape/mod.rs:348-363 + 442-456 (shapes.c:1993-2008) — junk-tail corner NOTE below; (5) recursive cluster bb collect plain.rs:4301-4327 (transparent-branch dfs); (6) PROBE_DBG grep clean across src/tests/web; (7) strtoul base-0 plain.rs:5156-5159 + strconv.rs:192-222 (0x/leading-0 autodetect; output.c:330); (8) compassPort bp==NULL lw both sides dotinit.rs:394-404 (unflipped (-lw,-ht/2)..(lw,ht/2); shapes.c:2724-2731)."
+    },
+    {
+      "name": "fmt-discipline",
+      "result": "pass",
+      "ground_truth": "grep of render/rich/postproc paths: every output-path format! is integer (rotation i32 rich/mod.rs:165,257), string/hex (titles, #RRGGBB u8), or routed through fmt_g/print_double (rich/mod.rs:255-262, plain.rs:5118-5136); the rx= site (rich/mod.rs:480) is the ellipse primitive, not rounded corners. Corpus-wide raw byte equality (82/82 svg, 85/87 dot vs oracle) is the behavioral backstop."
+    },
+    {
+      "name": "p24-boundary-respect",
+      "result": "pass",
+      "ground_truth": "All 5 refusal features are genuine unported drawing halves: Mdiamond/Msquare/Mcircle carry option.diagonals/auxlabels in C (shapes.c:143-155) — drawing differs from plain diamond which the port has; bio shapes (rpromoter etc.) have dedicated C gen fns; rounded corners need RBCONST vertex generation (shapes.c:30-31) absent in the port; HTML-table refusal is conditional on border!=0/bgcolor (rich/mod.rs:879-890) — undecorated tables render."
+    },
+    {
+      "name": "companion-oracle-pins",
+      "result": "pass",
+      "ground_truth": "dot_router_port_cases_match_oracle + dot_router_matches_oracle_edge_pos are #[ignore]d (live-oracle) and PASS when run explicitly (cargo test --lib -- --ignored: 2 passed). Fresh cargo build --release after cargo clean -p graphviz-rs: 0 warnings, 0 errors. All other #[ignore]d tests (mincross 5, rank 7, fmt/lexer/parser) also pass when run."
+    }
+  ],
+  "violations": [
+    {
+      "violation": "Undisclosed red test: tdot_and_tgv_take_the_same_writer_in_m0 (graphviz/tests/e2e_canon.rs:161-172) fails at HEAD — stale M0-era pin asserting -Tdot/-Tgv output equals the canonical form, obsoleted by the T7a -Tdot flip; existed unchanged at 08986fa and passed there; absent from the handback's gate list",
+      "routing": "back to implement/tend: update the stale pin to the T7a contract (precedent in this same change: web/src/lib.rs dot_and_gv_render_the_attached_form and the svg_c.rs pins), re-run e2e_canon; never hand back with a red test unmentioned"
+    },
+    {
+      "violation": "Disclosed red gate: corpus_matches_the_reference_in_every_m0_mode fails in the newly-real dot mode — port -Tdot diverges from C on clust4.gv (2186 vs 2260 bytes) and custom/custom-html-label.gv (888 vs 884 bytes)",
+      "routing": "M1 T7a follow-up (Mdiamond sizing / HTML-label attachment in the dotgen writer), or an explicitly justified park; convergence requires the test green or the park documented in the spec, not only in the handback prose"
+    },
+    {
+      "violation": "NOTE: sscanf_margin maps C's sscanf count-1 junk tails (e.g. margin=\"1,,2\", \"1,abc\") to the PAD fallback instead of padding BOTH axes with x (shape/mod.rs:348-363 vs shapes.c:1996-2007)",
+      "routing": "T7a+ cleanup in shape/mod.rs"
+    },
+    {
+      "violation": "NOTE: svg tracker floor assert exact >= 80 (cross_validate.rs:508) tolerates up to 2 new non-exact corpus files while still passing; the honest 82/82 signal lives in the stderr line, not the assert",
+      "routing": "tighten to exact == compared when the M1 100% bar closes"
+    },
+    {
+      "violation": "NOTE: the now-dead Err(_) branch of arrow_names_keep_accumulated_slots_on_junk_tails lost its stderr-names-the-boundary assert (svg_c.rs ~1287-1293); branch is unreachable today (all 5 cases render)",
+      "routing": "restore the name assert if the branch is kept"
+    }
+  ],
+  "skipped": [
+    "re-running e2e_canon at master 08986fa to confirm it was green pre-change — inferred instead: the test existed unchanged at master and master's cross_validate dot mode (-Tdot vs canon goldens) was green"
+  ],
+  "not_verified": [],
+  "summary": "witness: FAIL · 2 red tests at HEAD — one undisclosed (e2e_canon.rs:169 stale M0 pin, BLOCKER) + the disclosed m0 dot-mode 85/87; all 8 claimed fixes, the 5 loud refusals, the 82/82 raw-byte svg equality and the no-weakening diff verified honest"
+}

@@ -67,21 +67,36 @@ pub enum ShapeBind {
     /// a name C does not know either: binds `Shapes[0]` (box) with C's own
     /// `using box for unknown shape %s` warning (shapes.c:3961)
     Unknown,
+    /// a name whose *geometry* this port carries (the shape's initfn/insidefn/
+    /// vertex generator — T7a) but whose drawing half stays the render-side
+    /// P24 boundary: `point` (point_fns, shapes.c:251-256), `star`
+    /// (star_fns :276-280), `cylinder` (cylinder_fns :283-287)
+    GeometryOnly(&'static str, PolyTemplate, PolyDesc),
     /// a name C knows whose rendering this port does not carry (custom vertex
-    /// generators, `point`, `epsf`, `star`, …): P24 fails loudly
+    /// generators, `epsf`, the SBOLv set, …): P24 fails loudly
     Unported(&'static str),
+}
+
+/// C `poly_desc_t` (shapes.c:31-36) — the custom size/vertex generators a
+/// polygon template carries, tagged by which of the ported generators runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PolyDesc {
+    /// `star_gen` (shapes.c:80-83): `star_size` + `star_vertices`.
+    Star,
+    /// `cylinder_gen` (shapes.c:88-91): `cylinder_size` + `cylinder_vertices`.
+    Cylinder,
+    /// no `vertices` generator (`polygon->vertices == NULL`).
+    None,
 }
 
 /// C's `Shapes[]` entries this port does not render, each with the spelling
 /// the loud boundary names.
 const UNPORTED_SHAPES: &[&str] = &[
-    "point",
     "note",
     "tab",
     "folder",
     "box3d",
     "component",
-    "cylinder",
     "underline",
     "Mdiamond",
     "Msquare",
@@ -107,7 +122,6 @@ const UNPORTED_SHAPES: &[&str] = &[
     "rarrow",
     "lpromoter",
     "epsf",
-    "star",
     "custom",
 ];
 
@@ -120,6 +134,29 @@ pub fn bind_shape(name: &str) -> Option<ShapeBind> {
     }
     if let Some(why) = UNPORTED_SHAPES.iter().find(|n| **n == name) {
         return Some(ShapeBind::Unported(why));
+    }
+    // shapes with a geometry port: point_fns' p_circle template (shapes.c:298),
+    // star_fns' p_star (:358 — sides 10 + star_gen), cylinder_fns' p_cylinder
+    // (:317 — sides 19 + cylinder_gen)
+    match name {
+        "point" => {
+            return Some(ShapeBind::GeometryOnly("point", poly(true, 1, 1, 0.0, 0.0, 0.0), PolyDesc::None))
+        }
+        "star" => {
+            return Some(ShapeBind::GeometryOnly(
+                "star",
+                poly(false, 1, 10, 0.0, 0.0, 0.0),
+                PolyDesc::Star,
+            ))
+        }
+        "cylinder" => {
+            return Some(ShapeBind::GeometryOnly(
+                "cylinder",
+                poly(false, 1, 19, 0.0, 0.0, 0.0),
+                PolyDesc::Cylinder,
+            ))
+        }
+        _ => {}
     }
     let matched: &str = match name {
         "box" | "rect" | "rectangle" => "box",
@@ -296,12 +333,35 @@ pub fn mapbool(s: &str) -> bool {
     t[..end].parse::<i64>().map(|v| v != 0).unwrap_or(true)
 }
 
-/// C `sscanf(p, "%lf,%lf", &x, &y)`.
-fn sscanf_lf_lf(s: &str) -> Option<(f64, f64)> {
-    let (a, b) = s.split_once(',')?;
-    let x = self::text::c_atof(a)?;
-    let y = self::text::c_atof(b)?;
-    Some((x, y))
+/// C `sscanf(s, "%lf,%lf", &x, &y)` — the exact pointer walk: `%lf`
+/// consumes its prefix, then the literal `,` must match the very next byte
+/// (a mismatch stops the scan with the conversions made so far — count 1,
+/// not a failure), and the second `%lf` may still fail (also count 1).
+/// Returns the converted count; the `y` value is meaningful only at count 2.
+fn sscanf_lf_lf_count(s: &str) -> (usize, f64, f64) {
+    let Some((x, n)) = crate::common::strconv::c_strtod(s) else {
+        return (0, 0.0, 0.0);
+    };
+    let Some(rest) = s[n..].strip_prefix(',') else {
+        return (1, x, 0.0);
+    };
+    match crate::common::strconv::c_strtod(rest) {
+        Some((y, _)) => (2, x, y),
+        None => (1, x, 0.0),
+    }
+}
+
+/// The margin readers' shared shape (poly_init shapes.c:1994-2008,
+/// size_reclbl shapes.c:3516-3526 — both branch on the `sscanf` conversion
+/// count): count 1 pads BOTH axes with `marginx` (`i > 1` is the only read
+/// of `marginy`); count 0 → `PAD`.  The non-negative clamp lives with the
+/// poly caller only (shapes.c:1997-1998 — the record reader has none).
+fn sscanf_margin(s: &str) -> Option<(f64, f64)> {
+    match sscanf_lf_lf_count(s) {
+        (2, x, y) => Some((x, y)),
+        (1, x, _) => Some((x, x)),
+        _ => None,
+    }
 }
 
 // ------------------------------------------------------------------- poly_init
@@ -317,6 +377,34 @@ pub fn poly_init(
     label: &TextLabel,
     width_in: f64,
     height_in: f64,
+) -> (PolyInfo, (f64, f64)) {
+    poly_init_desc(graph, id, template, PolyDesc::None, label, width_in, height_in)
+}
+
+/// [`poly_init`] with C's `poly_desc_t` branches (shapes.c:2075-2078 and
+/// :2215-2224): a `polygon->vertices` shape sizes through `size_gen` and
+/// generates its vertices through `vertex_gen` instead of the ellipse fit
+/// and the regular-polygon walk.  `point` runs its own initfn — [`point_init`].
+pub fn poly_init_desc(
+    graph: &Graph,
+    id: NodeId,
+    template: &PolyTemplate,
+    desc: PolyDesc,
+    label: &TextLabel,
+    width_in: f64,
+    height_in: f64,
+) -> (PolyInfo, (f64, f64)) {
+    poly_init_inner(graph, id, template, label, width_in, height_in, desc)
+}
+
+fn poly_init_inner(
+    graph: &Graph,
+    id: NodeId,
+    template: &PolyTemplate,
+    label: &TextLabel,
+    width_in: f64,
+    height_in: f64,
+    desc: PolyDesc,
 ) -> (PolyInfo, (f64, f64)) {
     let regular = template.regular || mapbool(graph.node_attr(id, "regular").unwrap_or(""));
     let mut peripheries = template.peripheries;
@@ -356,8 +444,11 @@ pub fn poly_init(
 
     // minimal whitespace around label
     if dimen.0 > 0.0 || dimen.1 > 0.0 {
+        // shapes.c:1993-2008 — the margin read is `agget` (an empty value
+        // still counts as present and sscanf-fails to PAD); a single number
+        // pads BOTH axes with it (`margin=0` therefore pads nothing)
         match graph.node_attr(id, "margin") {
-            Some(m) if !m.is_empty() => match sscanf_lf_lf(m) {
+            Some(m) => match sscanf_margin(m) {
                 Some((mx, my)) => {
                     let (mx, my) = (mx.max(0.0), my.max(0.0));
                     dimen.0 += 2.0 * mx * POINTS_PER_INCH;
@@ -365,7 +456,7 @@ pub fn poly_init(
                 }
                 None => pad(&mut dimen),
             },
-            _ => pad(&mut dimen),
+            None => pad(&mut dimen),
         }
     }
     let spacex = dimen.0 - label.dimen.0;
@@ -400,6 +491,11 @@ pub fn poly_init(
         sides == 4 && ((orientation % 90.0).abs() < 0.5) && distortion == 0.0 && skew == 0.0;
     if is_box {
         // for regular boxes the fit should be exact
+    } else if desc == PolyDesc::Star {
+        // shapes.c:2075-2078 — `bb = pd->size_gen(bb)`
+        bb = star_size(bb);
+    } else if desc == PolyDesc::Cylinder {
+        bb = cylinder_size(bb);
     } else {
         // compute a smallest ellipse containing bb centered on the origin
         let temp = bb.1 * SQRT2;
@@ -489,7 +585,13 @@ pub fn poly_init(
         }
         outline_bb = bb;
         if outp > peripheries {
-            let mut pp = vertices[1];
+            // C: `P.x += penwidth / 2` where P is the LAST ring point the
+            // loop above produced — the OUTER periphery (shapes.c:2181-2191).
+            // `vertices[1]` is only the outer ring when peripheries == 1;
+            // with more, it is the innermost, and the outline (which
+            // `poly_inside`'s bbox/ellipse test clips against) came out
+            // smaller than the node itself.
+            let mut pp = vertices[vertices.len() - 1];
             pp.0 += penwidth / 2.0;
             pp.1 += penwidth / 2.0;
             vertices.push((-pp.0, -pp.1));
@@ -755,8 +857,18 @@ fn parse_reclbl(
                 // `make_label(n, text, lbl->html, false, …)`, i.e. the node
                 // object escapes and the entity fold apply here (the root
                 // record label skipped them all), which is what makes
-                // `label="x\Ty"` on a record render `xTy`.
-                let lp = self::text::make_plain_label(graph, id, &font, &t, true);
+                // `label="x\Ty"` on a record render `xTy`.  `\L` reads the
+                // record label already stored in ND_label (utils.c:441 runs
+                // before record_init at :457): for a record that is the raw
+                // string (labels.c:143-149 keeps it unsubstituted).
+                let lp = self::text::make_plain_label(
+                    graph,
+                    id,
+                    &font,
+                    &t,
+                    true,
+                    Some(&label.text),
+                );
                 rv.fld[fi - 1].lp = Some(Box::new(lp));
                 rv.fld[fi - 1].lr = true;
                 text.clear();
@@ -937,7 +1049,7 @@ fn size_reclbl(graph: &Graph, id: NodeId, f: &mut Field) -> (f64, f64) {
         if dimen.0 > 0.0 || dimen.1 > 0.0 {
             if let Some(m) = graph.node_attr(id, "margin") {
                 if !m.is_empty() {
-                    if let Some((mx, my)) = sscanf_lf_lf(m) {
+                    if let Some((mx, my)) = sscanf_margin(m) {
                         dimen.0 += 2.0 * mx * POINTS_PER_INCH;
                         dimen.1 += 2.0 * my * POINTS_PER_INCH;
                     } else {
@@ -1260,15 +1372,96 @@ impl Port {
     }
 }
 
-/// C: `compassPort` (the `ictxt == NULL` rectangular case).  Returns the port
-/// and whether the compass spelling was unrecognized (C then warns and uses
-/// the center).
+/// C: `invflip_side` (shapes.c:2548-2602) — the exact single-value switch: a
+/// *combined* side mask hits `default` and comes back unchanged.
+pub fn invflip_side(side: u8, rankdir: u8) -> u8 {
+    match rankdir {
+        1 => match side {
+            // RANKDIR_LR
+            SIDE_TOP => SIDE_RIGHT,
+            SIDE_BOTTOM => SIDE_LEFT,
+            SIDE_LEFT => SIDE_TOP,
+            SIDE_RIGHT => SIDE_BOTTOM,
+            _ => side,
+        },
+        3 => match side {
+            // RANKDIR_RL
+            SIDE_TOP => SIDE_RIGHT,
+            SIDE_BOTTOM => SIDE_LEFT,
+            SIDE_LEFT => SIDE_BOTTOM,
+            SIDE_RIGHT => SIDE_TOP,
+            _ => side,
+        },
+        2 => match side {
+            // RANKDIR_BT
+            SIDE_TOP => SIDE_BOTTOM,
+            SIDE_BOTTOM => SIDE_TOP,
+            _ => side,
+        },
+        _ => side,
+    }
+}
+
+const FRAC_PI_4: f64 = std::f64::consts::FRAC_PI_4;
+const FRAC_PI_2: f64 = std::f64::consts::FRAC_PI_2;
+
+/// C: `invflip_angle` (shapes.c:2606-2642) — the exact-value switch; any
+/// other angle comes back unchanged.
+pub fn invflip_angle(mut angle: f64, rankdir: u8) -> f64 {
+    match rankdir {
+        1 => angle -= FRAC_PI_2, // RANKDIR_LR
+        2 => angle *= -1.0,      // RANKDIR_BT
+        3 => {
+            // RANKDIR_RL: the exact-value mapping (shapes.c:2620-2634)
+            angle = if angle == std::f64::consts::PI {
+                -0.5 * std::f64::consts::PI
+            } else if angle == std::f64::consts::PI * 0.75 {
+                -0.25 * std::f64::consts::PI
+            } else if angle == FRAC_PI_2 {
+                0.0
+            } else if angle == 0.0 {
+                FRAC_PI_2
+            } else if angle == std::f64::consts::PI * -0.25 {
+                std::f64::consts::PI * 0.75
+            } else if angle == std::f64::consts::PI * -0.5 {
+                std::f64::consts::PI
+            } else {
+                angle
+            };
+        }
+        _ => {}
+    }
+    angle
+}
+
+/// C: `cwrotatepf` (geom.c) — the clockwise twin of [`ccwrotatepf`].
+fn cwrotatepf(p: Pt, ccwrot: i32) -> Pt {
+    match ccwrot {
+        90 => (p.1, -p.0),
+        180 => (p.0, -p.1),
+        270 => (-p.1, p.0),
+        _ => p,
+    }
+}
+
+/// C: `compassPort` (shapes.c:2698-2877) — attach the compass point and
+/// finish-initialize the whole `port` record.  `bp` is the port box (a record
+/// field or an HTML cell) when given, `node_box` the flip-adjusted node box
+/// compassPort builds when it is not (`GD_flip`'s swap of `ND_ht`/`ND_lw`/
+/// `ND_rw`, shapes.c:2724-2731 — the caller applies it).  `ictxt` is the
+/// shape's inside test for the ray form (`None` = C's NULL, the IS_BOX /
+/// record / HTML rectangular case, which keeps the exact box coordinate);
+/// `rankdir` is C's `GD_rankdir(agraphof(n))`, which rotates the answer and
+/// invflips the side/angle at the tail (shapes.c:2857-2861).
+/// Returns the port and whether the compass spelling was unrecognized (C's
+/// `rv = 1`, which the port functions turn into `unrecognized()`).
 pub fn compass_port(
     bp: Option<((f64, f64), (f64, f64))>,
     node_box: ((f64, f64), (f64, f64)),
     compass: &str,
     sides: u8,
     ictxt: Option<&dyn Fn(Pt) -> bool>,
+    rankdir: u8,
 ) -> (Port, bool) {
     let (b, mut p, mut defined) = match bp {
         Some(b) => (b, ((b.0.0 + b.1.0) / 2.0, (b.0.1 + b.1.1) / 2.0), true),
@@ -1278,21 +1471,34 @@ pub fn compass_port(
     // C: `maxv = fmax(b.UR.x, b.UR.y) * 4` — the ray target for the
     // inside-function form of the compass point (shapes.c:2721-2722)
     let maxv = b.1.0.max(b.1.1) * 4.0;
+    let mut theta = 0.0f64;
+    let mut constrain = false;
     let mut side = 0u8;
     let mut clip = true;
     let mut unrecognized = false;
     let mut dyna = false;
+    let rd = 90 * rankdir as i32;
 
     // C: `compassPoint` (shapes.c:2650-2672) — the straight ray from the
-    // center toward `ray`, bisected against the shape's inside test.
+    // center toward the rotated target, bisected against the shape's inside
+    // test in the node's unrotated frame, the answer rotated back.
     // `ictxt == None` (IS_BOX shapes, shapes.c:2901-2908) keeps the exact box
     // coordinate `fallback`.
     let compass_point = |ictxt: Option<&dyn Fn(Pt) -> bool>, ray: Pt, fallback: Pt| -> Pt {
         match ictxt {
             Some(inside) => {
+                let ray = if rankdir != 0 {
+                    cwrotatepf(ray, rd)
+                } else {
+                    ray
+                };
                 let mut curve = [(0.0, 0.0), (0.0, 0.0), ray, ray];
                 self::bezier::bezier_clip(inside, &mut curve, true);
-                curve[0]
+                let mut hit = curve[0];
+                if rankdir != 0 {
+                    hit = ccwrotatepf(hit, rd);
+                }
+                hit
             }
             None => fallback,
         }
@@ -1308,6 +1514,8 @@ pub fn compass_port(
                     unrecognized = true;
                 } else {
                     p = compass_point(ictxt, (maxv, ctr.1), (b.1.0, p.1));
+                    theta = 0.0;
+                    constrain = true;
                     defined = true;
                     clip = false;
                     side = sides & SIDE_RIGHT;
@@ -1316,25 +1524,30 @@ pub fn compass_port(
             b's' => {
                 k += 1;
                 p.1 = b.0.1;
+                constrain = true;
                 clip = false;
                 match cs.get(k) {
                     None => {
+                        theta = -FRAC_PI_2;
                         p = compass_point(ictxt, (ctr.0, -maxv), (ctr.0, p.1));
                         defined = true;
                         side = sides & SIDE_BOTTOM;
                     }
                     Some(b'e') => {
+                        theta = -FRAC_PI_4;
                         p = compass_point(ictxt, (maxv, -maxv), (b.1.0, p.1));
                         defined = true;
                         side = sides & (SIDE_BOTTOM | SIDE_RIGHT);
                     }
                     Some(b'w') => {
+                        theta = -0.75 * std::f64::consts::PI;
                         p = compass_point(ictxt, (-maxv, -maxv), (b.0.0, p.1));
                         defined = true;
                         side = sides & (SIDE_BOTTOM | SIDE_LEFT);
                     }
                     _ => {
                         p.1 = ctr.1;
+                        constrain = false;
                         clip = true;
                         unrecognized = true;
                     }
@@ -1346,6 +1559,8 @@ pub fn compass_port(
                     unrecognized = true;
                 } else {
                     p = compass_point(ictxt, (-maxv, ctr.1), (b.0.0, p.1));
+                    theta = std::f64::consts::PI;
+                    constrain = true;
                     defined = true;
                     clip = false;
                     side = sides & SIDE_LEFT;
@@ -1354,25 +1569,30 @@ pub fn compass_port(
             b'n' => {
                 k += 1;
                 p.1 = b.1.1;
+                constrain = true;
                 clip = false;
                 match cs.get(k) {
                     None => {
+                        theta = FRAC_PI_2;
                         p = compass_point(ictxt, (ctr.0, maxv), (ctr.0, p.1));
                         defined = true;
                         side = sides & SIDE_TOP;
                     }
                     Some(b'e') => {
+                        theta = FRAC_PI_4;
                         p = compass_point(ictxt, (maxv, maxv), (b.1.0, p.1));
                         defined = true;
                         side = sides & (SIDE_TOP | SIDE_RIGHT);
                     }
                     Some(b'w') => {
+                        theta = 0.75 * std::f64::consts::PI;
                         p = compass_point(ictxt, (-maxv, maxv), (b.0.0, p.1));
                         defined = true;
                         side = sides & (SIDE_TOP | SIDE_LEFT);
                     }
                     _ => {
                         p.1 = ctr.1;
+                        constrain = false;
                         clip = true;
                         unrecognized = true;
                     }
@@ -1386,16 +1606,30 @@ pub fn compass_port(
             _ => unrecognized = true,
         }
     }
+    // shapes.c:2857-2876 — the rankdir tail and the record finish
+    let p = cwrotatepf(p, rd);
+    let side = if dyna { side } else { invflip_side(side, rankdir) };
+    let theta = invflip_angle(theta, rankdir);
+    let order: u8 = if p.0 == 0.0 && p.1 == 0.0 {
+        MC_SCALE as u8 / 2
+    } else {
+        // compute angle with 0 at north pole, increasing CCW
+        let mut angle = p.1.atan2(p.0) + 1.5 * std::f64::consts::PI;
+        if angle >= 2.0 * std::f64::consts::PI {
+            angle -= 2.0 * std::f64::consts::PI;
+        }
+        (MC_SCALE * angle / (2.0 * std::f64::consts::PI)) as i32 as u8
+    };
     let mut port = Port {
         p,
-        theta: 0.0,
+        theta,
         bp,
         side,
         clip,
         defined,
         dyna,
-        constrained: false,
-        order: 0,
+        constrained: constrain,
+        order,
         name: None,
     };
     if unrecognized {
@@ -1406,12 +1640,21 @@ pub fn compass_port(
     (port, unrecognized)
 }
 
+/// const.h:99 — `MC_SCALE` ("for mincross"), the `port.order` scale
+/// (`compassPort`'s arithmetic, shapes.c:2871).
+pub const MC_SCALE: f64 = 256.0;
+
 /// C: `record_port` (shapes.c:3732-3756).  A portname that is not a field id
 /// is *not* a dyna port: C re-runs `compassPort` on the whole record box with
 /// the **portname** as the compass spelling (shapes.c:3751-3753), so a bare
 /// compass (`n`, `ne`, junk, …) lands on the record box's own compass point —
 /// and `rv = 1` there is what fires `unrecognized()` (shapes.c:362-365).
-pub fn record_port(root: &Field, portname: &str, compass: Option<&str>) -> (Port, bool) {
+pub fn record_port(
+    root: &Field,
+    portname: &str,
+    compass: Option<&str>,
+    rankdir: u8,
+) -> (Port, bool) {
     if portname.is_empty() {
         return (Port::center(), false);
     }
@@ -1423,6 +1666,7 @@ pub fn record_port(root: &Field, portname: &str, compass: Option<&str>) -> (Port
             compass.unwrap_or("_"),
             subf.sides,
             None,
+            rankdir,
         ),
         None => compass_port(
             Some(root.b),
@@ -1430,6 +1674,7 @@ pub fn record_port(root: &Field, portname: &str, compass: Option<&str>) -> (Port
             portname,
             sides,
             None,
+            rankdir,
         ),
     }
 }
@@ -1684,12 +1929,24 @@ pub fn poly_port(
     node_box: ((f64, f64), (f64, f64)),
     portname: &str,
     ictxt: Option<&dyn Fn(Pt) -> bool>,
+    rankdir: u8,
 ) -> (Port, bool) {
     if portname.is_empty() {
         return (Port::center(), false);
     }
     let sides = SIDE_ALL;
-    compass_port(None, node_box, portname, sides, ictxt)
+    compass_port(None, node_box, portname, sides, ictxt, rankdir)
+}
+
+/// C `cvtPt` (shapes.c:4223-4246) — the working-frame point in the real
+/// (rankdir-adjusted) frame.
+fn cvt_pt(p: Pt, rankdir: u8) -> Pt {
+    match rankdir {
+        1 => (-p.1, p.0), // LR: q.y = p.x; q.x = -p.y
+        2 => (p.0, -p.1), // BT
+        3 => (p.1, p.0),  // RL: q.y = p.x; q.x = p.y
+        _ => p,
+    }
 }
 
 /// C: `closestSide` (rankdir TB) — the exposed side of the port box whose
@@ -1700,11 +1957,17 @@ pub fn closest_side(
     bp: Option<((f64, f64), (f64, f64))>,
     node_box: ((f64, f64), (f64, f64)),
     sides: u8,
+    rankdir: u8,
 ) -> Option<&'static str> {
     if sides == 0 || sides == SIDE_ALL {
         return None;
     }
     let b = bp.unwrap_or(node_box);
+    // cvtPt (shapes.c:4223-4246) — the DISTANCES are taken in the REAL
+    // (post-rankdir) frame, while the side midpoints stay in the working
+    // frame's box; comparing in the working frame picks a different side
+    // whenever the drawing is rotated.
+    let (n_coord, other_coord) = (cvt_pt(n_coord, rankdir), cvt_pt(other_coord, rankdir));
     let mut best: Option<(f64, &'static str)> = None;
     for i in 0..4u8 {
         if sides & (1 << i) == 0 {
@@ -1740,26 +2003,27 @@ pub fn resolve_port(
     n_coord: Pt,
     other_coord: Pt,
     node_box: ((f64, f64), (f64, f64)),
+    rankdir: u8,
 ) -> Port {
-    let compass = closest_side(n_coord, other_coord, port.bp, node_box, port.side);
-    match compass {
+    let compass = closest_side(n_coord, other_coord, port.bp, node_box, port.side, rankdir);
+    let mut p = match compass {
         // C: `resolvePort` always re-runs `compassPort`, and with
         // `compass == NULL` the switch is skipped entirely — the resolved
         // port is the center with `side = 0`, `defined = (bp != NULL)`,
         // `clip = true`, `dyna = false` (shapes.c:4326-4331).  Cloning the
         // dyna port would keep its `SIDE_ALL` mask and poison the self-arc
         // router dispatch.
-        None => {
-            let (p, _bad) = compass_port(port.bp, node_box, "", port.side, None);
-            p
-        }
+        None => compass_port(port.bp, node_box, "", port.side, None, rankdir).0,
         Some(c) => {
             // C: `resolvePort` calls compassPort with ictxt = NULL
             // (shapes.c:4329)
-            let (p, _bad) = compass_port(port.bp, node_box, c, port.side, None);
-            p
+            compass_port(port.bp, node_box, c, port.side, None, rankdir).0
         }
-    }
+    };
+    // shapes.c:4325 — `rv.name = oldport->name` (the name pointer transfers;
+    // all other fields are regenerated)
+    p.name = port.name.clone();
+    p
 }
 
 /// C: `map_rec_port` — the field carrying the given port id.
@@ -1777,4 +2041,303 @@ pub fn map_rec_port<'a>(f: &'a Field, portname: &str) -> Option<&'a Field> {
         }
     }
     None
+}
+
+/// The shape half of the `portfn` dispatch (`chkPort`'s first argument,
+/// utils.c:556/:564): C's `ND_shape(n)->fns->portfn` is `poly_port` for every
+/// polygonal shape (`poly_fns`/`point_fns`/`star_fns`/`cylinder_fns`/`epsf_fns`)
+/// and `record_port` for `record`/`Mrecord`; `poly_port` itself branches on an
+/// HTML-like *table* label first (`htmlPort`, shapes.c:2892).
+pub enum ShapePorts<'a> {
+    /// `record_fns.portfn = record_port` (shapes.c:262).
+    Record(&'a Field),
+    /// a `portfn` of the poly family whose node label is an HTML-like *table*
+    /// (the `htmlPort` branch): the parse `make_label`/`size_html_tbl`
+    /// positioned, boxes node-relative.  A portname `htmlPort` does NOT find
+    /// falls to C's `else` branch (shapes.c:2901-2917) — the IS_BOX /
+    /// insidefn ray-cast on the whole node — so the variant carries that
+    /// dispatch too.
+    HtmlTable {
+        tbl: &'a html::Tbl,
+        is_box: bool,
+        inside: &'a dyn Fn(Pt) -> bool,
+    },
+    /// the poly family's compass branch: C's `IS_BOX(n)` (shapes.c:205 —
+    /// `ND_shape(n)->polygon == &p_box`, i.e. `box`/`rect`/`rectangle` only)
+    /// plus the shape's inside test (`ND_shape(n)->fns->insidefn` — which of
+    /// `poly_inside`/`point_inside`/`star_inside` the node binds) as the ray
+    /// clip's predicate, for the non-box case.
+    Poly {
+        is_box: bool,
+        inside: &'a dyn Fn(Pt) -> bool,
+    },
+}
+
+impl<'a> ShapePorts<'a> {
+    /// C: the shape's `portfn` (`chkPort`'s callee) — `poly_port`
+    /// (shapes.c:2880-2924) or `record_port` (shapes.c:3732-3756).  The
+    /// unrecognized diagnostics are *not* emitted here (C prints them inside
+    /// `common_init_edge`; the port's engine collects them in
+    /// [`collect_unrecognized_ports`] at the same point of the pipeline).
+    /// `node_box` is the flip-adjusted box `compassPort` builds when its
+    /// `bp` is NULL; `rankdir` is `GD_rankdir(agraphof(n))`.
+    pub fn port(
+        &self,
+        portname: &str,
+        compass: Option<&str>,
+        node_box: ((f64, f64), (f64, f64)),
+        rankdir: u8,
+    ) -> Port {
+        if portname.is_empty() {
+            return Port::center();
+        }
+        match self {
+            ShapePorts::Record(root) => record_port(root, portname, compass, rankdir).0,
+            ShapePorts::HtmlTable { tbl, is_box, inside } => {
+                // shapes.c:2892-2897 — the htmlPort branch: compassPort on the
+                // cell's box with `ictxt = NULL`
+                let (box_, sides) = match self::html::html_port(tbl, portname) {
+                    Some(found) => found,
+                    // shapes.c:2901-2917 — `htmlPort` returning NULL falls to
+                    // the `else` branch: IS_BOX takes `ictxtp = NULL`, every
+                    // other shape ray-casts through its insidefn (the sides
+                    // mask stays SIDE_ALL — `htmlPort` writes `*sides` only on
+                    // a hit, htmltable.c:923-925)
+                    None => {
+                        let ictxt: Option<&dyn Fn(Pt) -> bool> =
+                            if *is_box { None } else { Some(*inside) };
+                        return compass_port(None, node_box, portname, SIDE_ALL, ictxt, rankdir).0;
+                    }
+                };
+                let compass = compass.unwrap_or("_");
+                compass_port(Some(box_), node_box, compass, sides, None, rankdir).0
+            }
+            ShapePorts::Poly { is_box, inside } => {
+                // shapes.c:2900-2917 — `ictxt` is NULL exactly for IS_BOX
+                let ictxt: Option<&dyn Fn(Pt) -> bool> = if *is_box { None } else { Some(*inside) };
+                compass_port(None, node_box, portname, SIDE_ALL, ictxt, rankdir).0
+            }
+        }
+    }
+}
+
+
+// ------------------------------------------------- point/star/cylinder geometry
+
+/// C: `DEF_POINT`/`MIN_POINT` (shapes.c:41-46) — the point shape's default
+/// and minimum width (inches).
+pub const DEF_POINT: f64 = 0.05;
+pub const MIN_POINT: f64 = 0.0003;
+
+/// `late_double(n, N_penwidth, DEFAULT_NODEPENWIDTH, MIN_NODEPENWIDTH)` — the
+/// penwidth the point/star inside tests read live in C.
+pub fn node_penwidth(graph: &Graph, id: NodeId) -> f64 {
+    late_double_node(graph, id, "penwidth", DEFAULT_NODE_PENWIDTH, 0.0)
+}
+
+/// The outline ring index C's `point_inside`/`star_inside` compute
+/// (shapes.c:3210-3220/:4112-4127): the outermost periphery, widened by the
+/// penwidth when one was drawn.
+fn outline_ring(peripheries: usize, sides: usize, penwidth: f64) -> usize {
+    if peripheries >= 1 && penwidth > 0.0 {
+        sides * peripheries
+    } else if peripheries < 1 {
+        0
+    } else {
+        sides * (peripheries - 1)
+    }
+}
+
+/// C: `point_init` (shapes.c:3103-3189) — "shorthand for shape=circle,
+/// style=filled, width=0.05, label=\\"\\": the width/height defaults, the
+/// periphery rings and the penwidth outline, all regular with `sides = 2`.
+pub fn point_init(graph: &Graph, id: NodeId) -> PolyInfo {
+    let w_raw = late_double_node(graph, id, "width", f64::MAX, MIN_NODE_WIDTH);
+    let h_raw = late_double_node(graph, id, "height", f64::MAX, MIN_NODE_HEIGHT);
+    let w = w_raw.min(h_raw);
+    let final_size = if w_raw == f64::MAX && h_raw == f64::MAX {
+        DEF_POINT
+    } else if w > 0.0 {
+        w.max(MIN_POINT)
+    } else {
+        w
+    };
+    let mut sz = final_size * POINTS_PER_INCH;
+    let peripheries = late_int_node(graph, id, "peripheries", 1, 0).max(0) as usize;
+    let penwidth = node_penwidth(graph, id);
+    let outp = peripheries.max(1) + usize::from(peripheries >= 1 && penwidth > 0.0);
+    let sides = 2usize;
+    let mut vertices: Vec<Pt> = vec![(0.0, 0.0); outp * sides];
+    let mut p = (sz / 2.0, sz / 2.0);
+    vertices[0] = (-p.0, -p.1);
+    vertices[1] = p;
+    if peripheries > 1 {
+        let mut i = 2usize;
+        for _ in 1..peripheries {
+            p.0 += GAP;
+            p.1 += GAP;
+            vertices[i] = (-p.0, -p.1);
+            i += 1;
+            vertices[i] = p;
+            i += 1;
+        }
+        sz = 2.0 * p.0;
+    }
+    if peripheries >= 1 && penwidth > 0.0 && outp > peripheries {
+        // an outline at half the penwidth outside the outermost periphery
+        p.0 += penwidth / 2.0;
+        p.1 += penwidth / 2.0;
+        let i = sides * peripheries;
+        vertices[i] = (-p.0, -p.1);
+        vertices[i + 1] = p;
+    }
+    let sz_outline = 2.0 * p.0;
+    PolyInfo {
+        regular: true,
+        peripheries,
+        sides,
+        orientation: 0.0,
+        skew: 0.0,
+        distortion: 0.0,
+        vertices,
+        fixedshape: false,
+        final_width: sz / POINTS_PER_INCH,
+        final_height: sz / POINTS_PER_INCH,
+        outline: (sz_outline, sz_outline),
+    }
+}
+
+/// C: `point_inside` (shapes.c:3194-3232) — the radius test against the
+/// outline vertex.  `rankdir` is C's `GD_rankdir(agraphof(n))`; `penwidth`
+/// the live attribute read C's insidefn makes.
+pub fn point_inside(info: &PolyInfo, penwidth: f64, rankdir: u8, p: Pt) -> bool {
+    let big_p = ccwrotatepf(p, 90 * rankdir as i32);
+    let outp = outline_ring(info.peripheries, 2, penwidth);
+    let radius = info.vertices.get(outp + 1).map(|v| v.0).unwrap_or(0.0);
+    if big_p.0.abs() > radius || big_p.1.abs() > radius {
+        return false;
+    }
+    big_p.0.hypot(big_p.1) <= radius
+}
+
+/// C: `alpha` and friends (shapes.c:4035-4039) — the star's fixed angles.
+const STAR_ALPHA: f64 = std::f64::consts::PI / 10.0;
+
+/// C: `star_size` (shapes.c:4039-4051) — grow the label box to the star's
+/// circumscribed size.
+pub fn star_size(sz0: Pt) -> Pt {
+    let alpha = STAR_ALPHA;
+    let alpha3 = 3.0 * alpha;
+    let alpha4 = 2.0 * (2.0 * alpha);
+    let rx = sz0.0 / (2.0 * alpha.cos());
+    let ry = sz0.1 / (alpha.sin() + alpha3.sin());
+    let r0 = rx.max(ry);
+    let r = r0 * alpha4.sin() * (2.0 * alpha).cos() / (alpha.cos() * alpha4.cos());
+    (
+        2.0 * r * alpha.cos(),
+        r * (1.0 + alpha3.sin()),
+    )
+}
+
+/// C: `star_vertices` (shapes.c:4054-4086) — the 10 star vertices inside
+/// `bb`.
+pub fn star_vertices(bb: &mut Pt) -> Vec<Pt> {
+    let alpha = STAR_ALPHA;
+    let alpha2 = 2.0 * alpha;
+    let alpha3 = 3.0 * alpha;
+    let alpha4 = 2.0 * alpha2;
+    let aspect = (1.0 + alpha3.sin()) / (2.0 * alpha.cos());
+    let mut sz = *bb;
+    // Scale up width or height to required aspect ratio
+    let a = sz.1 / sz.0;
+    if a > aspect {
+        sz.0 = sz.1 / aspect;
+    } else if a < aspect {
+        sz.1 = sz.0 * aspect;
+    }
+    // for given sz, get radius
+    let r = sz.0 / (2.0 * alpha.cos());
+    let r0 = r * alpha.cos() * alpha4.cos() / (alpha4.sin() * alpha2.cos());
+    // offset is the y shift of circle center from bb center
+    let offset = (r * (1.0 - alpha3.sin())) / 2.0;
+
+    let mut vertices = vec![(0.0, 0.0); 10];
+    let mut theta = alpha;
+    let mut i = 0usize;
+    while i < 10 {
+        vertices[i] = (r * theta.cos(), r * theta.sin() - offset);
+        theta += alpha2;
+        vertices[i + 1] = (r0 * theta.cos(), r0 * theta.sin() - offset);
+        theta += alpha2;
+        i += 2;
+    }
+    *bb = sz;
+    vertices
+}
+
+/// C: `star_inside` (shapes.c:4089-4140) — the `same_side` star test with
+/// C's `sides += 2` stride.  `penwidth` is the live attribute read; the
+/// `bp` quick test is the caller's box branch.
+pub fn star_inside(info: &PolyInfo, penwidth: f64, rankdir: u8, p: Pt) -> bool {
+    let big_p = ccwrotatepf(p, 90 * rankdir as i32);
+    let sides = info.sides;
+    let outp = outline_ring(info.peripheries, sides, penwidth);
+    let o = (0.0, 0.0);
+    let mut outcnt = 0;
+    let mut i = 0usize;
+    while i < sides {
+        let q = info.vertices.get(i + outp).copied().unwrap_or((0.0, 0.0));
+        let r = info
+            .vertices
+            .get((i + 4) % sides + outp)
+            .copied()
+            .unwrap_or((0.0, 0.0));
+        if !same_side(big_p, o, q, r) {
+            outcnt += 1;
+        }
+        if outcnt == 2 {
+            return false;
+        }
+        i += 2;
+    }
+    true
+}
+
+/// C: `cylinder_size` (shapes.c:4153-4157).
+pub fn cylinder_size(sz: Pt) -> Pt {
+    (sz.0, sz.1 * 1.375)
+}
+
+/// C: `cylinder_vertices` (shapes.c:4159-4192) — the 19-gon whose top arc
+/// reads as the cylinder's ellipse (the Bézier-circle constant 0.551784).
+/// C writes `vertices[17]` only through the calloc (`vertices[16] =
+/// vertices[15]; vertices[18] = vertices[17] = vertices[0];` skips 17), so
+/// slot 17 stays the zero point — transcribed bug-for-bug.  `bb` is not
+/// modified (unlike `star_vertices`).
+pub fn cylinder_vertices(bb: Pt) -> Vec<Pt> {
+    let x = bb.0 / 2.0;
+    let y = bb.1 / 2.0;
+    let yr = bb.1 / 11.0;
+    let mut v = vec![(0.0, 0.0); 19];
+    v[0] = (x, y - yr);
+    v[1] = (x, y - (1.0 - 0.551784) * yr);
+    v[2] = (0.551784 * x, y);
+    v[3] = (0.0, y);
+    v[4] = (-0.551784 * x, y);
+    v[5] = (-x, v[1].1);
+    v[6] = (-x, y - yr);
+    v[7] = v[6];
+    v[8] = (-x, yr - y);
+    v[9] = v[8];
+    v[10] = (-x, -v[1].1);
+    v[11] = (v[4].0, -v[4].1);
+    v[12] = (v[3].0, -v[3].1);
+    v[13] = (v[2].0, -v[2].1);
+    v[14] = (v[1].0, -v[1].1);
+    v[15] = (v[0].0, -v[0].1);
+    v[16] = v[15];
+    v[18] = (x, y - yr);
+    v[17] = v[0];
+    v[18] = v[0];
+    v
 }

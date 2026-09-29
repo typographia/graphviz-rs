@@ -127,6 +127,9 @@ fn dot_init_node(g: &mut Graph, st: &mut DotState, id: NodeId) {
     node.lw = lw;
     node.rw = rw;
     node.ht = ht;
+    // ND_width/ND_height live on the node record (see the field docs)
+    node.width_in = width;
+    node.height_in = height;
     node.uf_size = 1; // ND_UF_size(n) = 1
     // alloc_elist(4/4/2/2/2, …): capacity hints over empty lists.  The
     // flat_out slot's non-NULL *pointer* is a real state bit flat.c tests
@@ -238,13 +241,29 @@ fn common_init_node(
     // utils.c:433, `shapeOf(n) == SH_RECORD` at 438)
     let shape_name = text::late_nnstring_node(g, id, "shape", "ellipse");
     let mut label = make_node_label(g, id, &font, &raw_label, &shape_name);
-    // `N_xlabel && (str = agxget(n, N_xlabel)) && str[0]`:
-    // GD_has_labels(agraphof(n)) |= NODE_XLABEL — the record itself is T7a's
-    // attach input
+    // `N_xlabel && (str = agxget(n, N_xlabel)) && str[0]` (utils.c:443-447):
+    // the record `make_label` made, plus GD_has_labels(agraphof(n)) |=
+    // NODE_XLABEL
     if g.attr_def(&[], AttrCat::Node, "xlabel").is_some()
         && !g.node_attr(id, "xlabel").unwrap_or("").is_empty()
     {
         st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::NODE_XLABEL;
+        let raw_x = g.node_attr(id, "xlabel").unwrap_or("").to_string();
+        // `make_label(n, str, aghtmlstr(str), false, fi…)` (labels.c:110):
+        // the plain arm runs `strdup_and_subst_obj0` + the entity fold +
+        // `make_simple_label`.  An HTML-like xlabel value takes C's
+        // make_html_label arm — unported here (no corpus reach; the record
+        // would carry the raw text and no dimen), noted at the module docs.
+        // `\L` reads the just-made main label (utils.c:441 assigns ND_label
+        // before :443-447 reads the xlabel).
+        st.node[id].xlabel = Some(text::make_plain_label(
+            g,
+            id,
+            &font,
+            &raw_x,
+            true,
+            Some(&label.text),
+        ));
     }
     let width = text::late_double_node(g, id, "width", shape::DEFAULT_NODE_WIDTH, shape::MIN_NODE_WIDTH);
     let height = text::late_double_node(g, id, "height", shape::DEFAULT_NODE_HEIGHT, shape::MIN_NODE_HEIGHT);
@@ -258,6 +277,18 @@ fn common_init_node(
             // pboxfn reads its field boxes.
             let (w, h, root_field) = shape::init_record(g, id, &label, &label.text);
             (w, h, Some(root_field))
+        }
+        // point_fns.initfn = point_init (shapes.c:252) — its own record
+        Some(shape::ShapeBind::GeometryOnly("point", _t, _d)) => {
+            let info = shape::point_init(g, id);
+            (info.final_width, info.final_height, None)
+        }
+        // star_fns/cylinder_fns run poly_init with the poly_desc_t generators
+        Some(shape::ShapeBind::GeometryOnly(_name, template, desc)) => {
+            let (info, space) =
+                shape::poly_init_desc(g, id, &template, desc, &label, width, height);
+            label.space = space;
+            (info.final_width, info.final_height, None)
         }
         Some(shape::ShapeBind::Matched(_bound, template)) => {
             let (w, h, space) = poly_size(g, id, &template, &label, width, height);
@@ -329,6 +360,9 @@ fn make_node_label(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
+                    // the node's own label: ND_label is not yet assigned at
+                    // make_label time, so `\L` keeps its literal
+                    subst: shape::html::SubstCtx::node(&g.name, &g.node(id).name),
                 };
                 let dimen = match &mut parsed {
                     shape::html::Label::Txt(t) => {
@@ -345,7 +379,7 @@ fn make_node_label(
                 label.dimen = dimen;
             }
             None => {
-                return text::make_plain_label(g, id, font, &g.node(id).name, true);
+                return text::make_plain_label(g, id, font, &g.node(id).name, true, None);
             }
         }
     } else if is_record {
@@ -353,64 +387,265 @@ fn make_node_label(
         // stays raw — `parse_reclbl`'s per-field `make_label` does the work
         label.text = raw.to_string();
     } else {
-        label = text::make_plain_label(g, id, font, raw, true);
+        label = text::make_plain_label(g, id, font, raw, true, None);
     }
     label
 }
 
-/// C `common_init_edge` (utils.c:460-541), label half: the `label`
-/// (`EDGE_LABEL` bit + `labelfloat`), the `xlabel` (`EDGE_XLABEL` bit) and
-/// the `headlabel`/`taillabel` bits.  The head/tail/xlabel *records* are
-/// T7a's attach inputs (nothing reads them before the emit pass); the plain
-/// label record exists now — `class2`'s `label_vnode` sizes from its
-/// `dimen`.  The port half `chkPort` (utils.c:545-568) stays render-side
-/// until T6 (see [`state::EdgeInfo`]).
+/// `chkPort` (utils.c:487-505) resolved against the endpoint's shape — the
+/// value half of `common_init_edge`'s port attach (utils.c:556/:564): the
+/// shape's `portfn` on the `chk_port` split, with the caller's flip-adjusted
+/// node box and the node's own rankdir.  The `unrecognized`/compass warnings
+/// C prints here are the engine's [`shape::collect_unrecognized_ports`] walk
+/// (same attribute state — the messages are identical and their place in the
+/// stderr stream is fixed before any layout diagnostic).
+fn chk_port_value(g: &Graph, st: &DotState, id: NodeId, raw: &str) -> shape::Port {
+    let (portname, compass, _name) = shape::chk_port(raw);
+    let rankdir = st.graph(DOT_ROOT).rankdir;
+    let flip = st.graph(DOT_ROOT).flip();
+    // compassPort's `bp == NULL` box (shapes.c:2724-2731): C uses ND_lw on
+    // BOTH sides — unflipped `b.UR.x = ND_lw(n); b.LL.x = -b.UR.x;`, flipped
+    // the same on y — NOT ND_rw, even though the node spans -lw..+rw.  The
+    // live ND_lw/rw/ht, swapped when the drawing is flipped.
+    let (lw, rw, ht) = (st.node[id].lw, st.node[id].rw, st.node[id].ht);
+    let _ = rw;
+    let node_box = if flip {
+        ((-ht / 2.0, -lw), (ht / 2.0, lw))
+    } else {
+        ((-lw, -ht / 2.0), (lw, ht / 2.0))
+    };
+    let shape_name = text::late_nnstring_node(g, id, "shape", "ellipse");
+    if shape::bind_shape(&shape_name).is_none() {
+        // record_fns.portfn = record_port — the field parse dot_init_node
+        // stored (ND_shape_info(n))
+        let root = st.node[id].shape_field.clone().unwrap_or_default();
+        return shape::record_port(&root, portname, compass, rankdir).0;
+    }
+    // poly_port's htmlPort branch (shapes.c:2892): an HTML-like *table* label
+    let raw_label = g.node_attr(id, "label").unwrap_or("");
+    let is_html = g.node(id).attrs.is_html("label") && !raw_label.is_empty();
+    // the poly family's compass branch (shapes.c:2900-2917): IS_BOX(n) takes
+    // the exact box corner, everything else aims with the shape's insidefn —
+    // re-derived from the same attributes dot_init_node sized the shape with
+    // (the sameport::node_inside_fn precedent).  Built before the html branch:
+    // a portname htmlPort does not find falls to it (shapes.c:2901-2917).
+    let is_box = matches!(shape_name.as_str(), "box" | "rect" | "rectangle");
+    let label = st.node[id].label.clone().unwrap_or_default();
+    let penwidth =
+        text::late_double_node(g, id, "penwidth", shape::DEFAULT_NODE_PENWIDTH, 0.0);
+    let width = text::late_double_node(g, id, "width", shape::DEFAULT_NODE_WIDTH, shape::MIN_NODE_WIDTH);
+    let height =
+        text::late_double_node(g, id, "height", shape::DEFAULT_NODE_HEIGHT, shape::MIN_NODE_HEIGHT);
+    let bind = shape::bind_shape(&shape_name);
+    if matches!(bind, Some(shape::ShapeBind::GeometryOnly("point", _, _))) {
+        // point_fns.insidefn = point_inside (shapes.c:255)
+        let info = shape::point_init(g, id);
+        let pw = shape::node_penwidth(g, id);
+        let inside = move |p: shape::Pt| shape::point_inside(&info, pw, rankdir, p);
+        let ports = shape::ShapePorts::Poly { is_box, inside: &inside };
+        return ports.port(portname, compass, node_box, rankdir);
+    }
+    let (info, desc): (shape::PolyInfo, shape::PolyDesc) = match bind {
+        Some(shape::ShapeBind::GeometryOnly("star", t, d)) => {
+            let (info, _s) = shape::poly_init_desc(g, id, &t, d, &label, width, height);
+            (info, d)
+        }
+        Some(shape::ShapeBind::GeometryOnly("cylinder", t, d)) => {
+            let (info, _s) = shape::poly_init_desc(g, id, &t, d, &label, width, height);
+            (info, d)
+        }
+        Some(shape::ShapeBind::GeometryOnly("point", _, _)) => unreachable!("handled above"),
+        Some(shape::ShapeBind::Matched(_b, t)) => {
+            let (info, _s) = shape::poly_init(g, id, &t, &label, width, height);
+            (info, shape::PolyDesc::None)
+        }
+        // user_shape binds Shapes[0]; the render-side boundary owns the rest
+        _ => {
+            let (info, _s) =
+                shape::poly_init(g, id, &shape::bind_box_template(), &label, width, height);
+            (info, shape::PolyDesc::None)
+        }
+    };
+    let dims = shape::NodeDims {
+        width: info.final_width,
+        height: info.final_height,
+        outline_width: info.outline.0 / shape::POINTS_PER_INCH,
+        outline_height: info.outline.1 / shape::POINTS_PER_INCH,
+        lw,
+        rw,
+        ht,
+        penwidth,
+        flipped: flip,
+    };
+    // star_fns.insidefn = star_inside (shapes.c:279); cylinder_fns use
+    // poly_inside (shapes.c:287).  One boxed predicate keeps the two arms in
+    // one type.
+    let inside: Box<dyn Fn(shape::Pt) -> bool> = match desc {
+        shape::PolyDesc::Star => {
+            let pw = shape::node_penwidth(g, id);
+            Box::new(move |p: shape::Pt| shape::star_inside(&info, pw, rankdir, p))
+        }
+        _ => {
+            let dims_ref = &dims;
+            Box::new(move |p: shape::Pt| {
+                shape::poly_inside_rankdir(&info, dims_ref, None, p, rankdir)
+            })
+        }
+    };
+    let inside = &*inside;
+    if is_html {
+        if let Some(shape::html::Label::Tbl(tbl)) =
+            st.node[id].label.as_ref().and_then(|l| l.html_label.as_ref())
+        {
+            let tbl = tbl.clone();
+            let ports = shape::ShapePorts::HtmlTable { tbl: &tbl, is_box, inside };
+            return ports.port(portname, compass, node_box, rankdir);
+        }
+    }
+    let ports = shape::ShapePorts::Poly {
+        is_box,
+        inside,
+    };
+    ports.port(portname, compass, node_box, rankdir)
+}
+
+/// `noClip` (utils.c:476-486): a declared, non-empty `tailclip`/`headclip`
+/// value that does not mapbool to true.
+fn no_clip(g: &Graph, i: EdgeIx, name: &str) -> bool {
+    if g.attr_def(&[], AttrCat::Edge, name).is_some() {
+        let raw = g.edges[i].attrs.get(name).unwrap_or("");
+        if !raw.is_empty() {
+            return !mapbool(raw);
+        }
+    }
+    false
+}
+
+/// C `common_init_edge` (utils.c:460-568), label half: the `label` record
+/// (`EDGE_LABEL` bit + `labelfloat`), the `xlabel` record (`EDGE_XLABEL`),
+/// and the `headlabel`/`taillabel` records (`HEAD_LABEL`/`TAIL_LABEL`) — each
+/// through `make_label` with the `initFontEdgeAttr`/`initFontLabelEdgeAttr`
+/// font chain (utils.c:456-472: `fi` from `fontsize`/`fontname`/`fontcolor`,
+/// `lfi` from `labelfontsize`/`labelfontname`/`labelfontcolor` falling back
+/// to `fi`), then the ports (`chkPort`, the value half above).  The plain
+/// label record feeds `class2`'s `label_vnode`; the exterior records are the
+/// postproc/emit inputs.
 fn common_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx) -> Option<state::Label> {
     let e = &g.edges[i];
+    // `struct fontinfo fi/lfi` (utils.c:466-467): `fontname` NULL = unset
+    let mut fi: Option<text::FontInfo> = None;
+    let mut lfi: Option<text::FontInfo> = None;
+    let init_font_edge_attr = || text::FontInfo {
+        size: edge_late_double(g, i, "fontsize", 14.0, 1.0),
+        name: edge_late_nnstring(g, i, "fontname", "Times-Roman"),
+        color: edge_late_nnstring(g, i, "fontcolor", "black"),
+    };
+    let init_font_label_edge_attr = |fi: &Option<text::FontInfo>| {
+        let base = match fi {
+            Some(f) => f.clone(),
+            None => init_font_edge_attr(),
+        };
+        text::FontInfo {
+            size: edge_late_double(g, i, "labelfontsize", base.size, 1.0),
+            name: match g.edges[i].attrs.get("labelfontname") {
+                Some(raw) if !raw.is_empty() => raw.to_string(),
+                _ => base.name,
+            },
+            color: match g.edges[i].attrs.get("labelfontcolor") {
+                Some(raw) if !raw.is_empty() => raw.to_string(),
+                _ => base.color,
+            },
+        }
+    };
     // `E_label && (str = agxget(e, E_label)) && str[0]`
     let raw = e.attrs.get("label").unwrap_or("");
     let declared = g.attr_def(&[], AttrCat::Edge, "label").is_some();
     let mut label = None;
     if declared && !raw.is_empty() {
-        // initFontEdgeAttr (utils.c:421-426)
-        let font = text::FontInfo {
-            size: edge_late_double(g, i, "fontsize", 14.0, 1.0),
-            name: edge_late_nnstring(g, i, "fontname", "Times-Roman"),
-            color: edge_late_nnstring(g, i, "fontcolor", "black"),
-        };
-        let l = text::make_edge_label(g, e, &font, raw);
+        // initFontEdgeAttr (utils.c:518)
+        let font = init_font_edge_attr();
+        let l = text::make_edge_label(g, e, &font, raw, None);
         st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::EDGE_LABEL;
         // ED_label_ontop(e) = mapbool(late_string(e, E_label_float, "false"))
         st.edge[i].label_ontop = mapbool_attr(g, i, "labelfloat", "false");
         label = Some(l);
+        fi = Some(font);
     }
     if g.attr_def(&[], AttrCat::Edge, "xlabel").is_some()
         && !e.attrs.get("xlabel").unwrap_or("").is_empty()
     {
+        // initFontEdgeAttr (utils.c:527) + the record (utils.c:524-530)
+        let font = fi.get_or_insert_with(init_font_edge_attr);
         st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::EDGE_XLABEL;
+        let raw_x = e.attrs.get("xlabel").unwrap_or("");
+        // utils.c:524-530 — compiled after ED_label is assigned, so `\L`
+        // reads the main label's text when the edge carries one
+        // (labels.c:322-325)
+        st.edge[i].xlabel = Some(text::make_edge_label(
+            g,
+            e,
+            font,
+            raw_x,
+            label.as_ref().map(|l| l.text.as_str()),
+        ));
     }
-    for (attr, bit) in [
-        ("headlabel", crate::cgraph::model::has_labels::HEAD_LABEL),
-        ("taillabel", crate::cgraph::model::has_labels::TAIL_LABEL),
-    ] {
-        if g.attr_def(&[], AttrCat::Edge, attr).is_some()
-            && !e.attrs.get(attr).unwrap_or("").is_empty()
-        {
-            st.graph_mut(DOT_ROOT).has_labels |= bit;
+    if g.attr_def(&[], AttrCat::Edge, "headlabel").is_some()
+        && !e.attrs.get("headlabel").unwrap_or("").is_empty()
+    {
+        // initFontLabelEdgeAttr (utils.c:534) + the record (utils.c:532-537)
+        lfi = Some(init_font_label_edge_attr(&fi));
+        st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::HEAD_LABEL;
+        let raw_h = e.attrs.get("headlabel").unwrap_or("");
+        st.edge[i].head_label = Some(text::make_edge_label(
+            g,
+            e,
+            lfi.as_ref().unwrap(),
+            raw_h,
+            label.as_ref().map(|l| l.text.as_str()),
+        ));
+    }
+    if g.attr_def(&[], AttrCat::Edge, "taillabel").is_some()
+        && !e.attrs.get("taillabel").unwrap_or("").is_empty()
+    {
+        // initFontLabelEdgeAttr (utils.c:541) + the record (utils.c:538-543)
+        let lfi = lfi.get_or_insert_with(|| init_font_label_edge_attr(&fi));
+        st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::TAIL_LABEL;
+        let raw_t = e.attrs.get("taillabel").unwrap_or("");
+        st.edge[i].tail_label = Some(text::make_edge_label(
+            g,
+            e,
+            lfi,
+            raw_t,
+            label.as_ref().map(|l| l.text.as_str()),
+        ));
+    }
+    // utils.c:545-568 — the ports.  `str = agget(e, TAIL_ID); if (!str)
+    // str = ""; if (str && str[0]) ND_has_port(agtail(e)) = true;
+    // ED_tail_port(e) = chkPort(ND_shape(agtail(e))->fns->portfn,
+    // agtail(e), str); if (noClip(e, E_tailclip)) ED_tail_port(e).clip =
+    // false;` — and the head side the same with HEAD_ID/aghead.  chkPort's
+    // `pt.name` is the post-colon part of the attribute (or the whole
+    // attribute when there is no colon), whatever the portfn returned.
+    for (attr, is_tail) in [("tailport", true), ("headport", false)] {
+        let str: &str = g.edges[i].attrs.get(attr).unwrap_or("");
+        let endpoint = if is_tail { e.tail } else { e.head };
+        if !str.is_empty() {
+            st.node[endpoint].has_port = true;
         }
-    }
-    // utils.c:547-555 (tail) / :558-564 — `str = agget(e, TAIL_ID);
-    // if (str && str[0]) ND_has_port(agtail(e)) = true;` (HEAD_ID/aghead for
-    // the head side).  C then resolves `chkPort(portfn, …)` — that *value*
-    // half stays render-side (T7a; see [`state::EdgeInfo`]'s port fields),
-    // so the fast path carries the zero-record ports.  mincross's
-    // port-aware crossing evaluation reads the bit live and the values as
-    // C's zero fill — the mincross module docs carry the debt.
-    if e.attrs.get("tailport").is_some_and(|v| !v.is_empty()) {
-        st.node[e.tail].has_port = true;
-    }
-    if e.attrs.get("headport").is_some_and(|v| !v.is_empty()) {
-        st.node[e.head].has_port = true;
+        let mut port = chk_port_value(g, st, endpoint, str);
+        // chkPort (utils.c:493-503): with a colon, `pt.name = cp+1` — the
+        // substring AFTER the first colon (so "f0:n" records name "n");
+        // without one, `pt.name = s` — the whole string.  shape::chk_port's
+        // third element is exactly that.
+        port.name = Some(shape::chk_port(str).2.to_string());
+        if no_clip(g, i, if is_tail { "tailclip" } else { "headclip" }) {
+            port.clip = false;
+        }
+        if is_tail {
+            st.edge[i].tail_port = port;
+        } else {
+            st.edge[i].head_port = port;
+        }
     }
     label
 }
@@ -741,11 +976,11 @@ fn pack_mode_undef(g: &Graph) -> bool {
 /// `getPackInfo(g, l_node, CL_OFFSET, &pinfo)` (dotinit.c:443) before the
 /// branch — its only consumer is the refused branch's `pinfo`, so the port
 /// reads the two values the branch test needs.
-fn do_dot(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+fn do_dot(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<DotState, LayoutFailure> {
     let pack = get_pack(g, -1, CL_OFFSET);
     let mode_undef = pack_mode_undef(g);
     if mode_undef && pack < 0 {
-        dot_layout(g, ctx).map(|_| ())
+        dot_layout(g, ctx)
     } else {
         Err(LayoutFailure::UnimplementedFeature {
             feature: "pack/packmode with dot layout",
@@ -755,16 +990,229 @@ fn do_dot(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
 }
 
 /// `dot_layout` (dotinit.c:510-518): with nodes, `doDot`; then
-/// `dotneato_postprocess(g)` — label placement, the translate/rotate pass
-/// and the xlabel solve (postproc.c), whose results live in the emit surface
-/// the renderers read.  TODO(T7a): that postprocess pass is the label-attach
-/// task; nothing in it is canon-visible (M0's gate), so the T2 slice ends
-/// here.  C returns silently when `doDot` failed — the engine reports the
-/// failure through the [`LayoutFailure`] channel instead (DEV-009).
+/// `dotneato_postprocess(g)` ([`super::postproc`] — label placement, the
+/// translate/rotate pass and the exterior-label solve), then the emit-row
+/// fill ([`attach_layout_rows`]).  C's `dotneato_postprocess` runs even when
+/// the graph has no nodes (the `agnnodes(g) == 0` guard only skips `doDot`),
+/// so the port builds the record arena unconditionally.
 pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let mut st = DotState::new();
     if state::agnnodes(g) > 0 {
-        do_dot(g, ctx)?;
+        st = do_dot(g, ctx)?;
+    } else {
+        // C's `gvLayoutJobs` ran `graph_init` before the engine call
+        // regardless of the node count (input.c:600-711); the port folds it
+        // into `dot_init_subg`, so the nodeless run still gets the record
+        // arena and the drawing facts (`do_graph_label` included).
+        dot_init_subg(g, &mut st);
     }
+    // dotinit.c:517 — dotneato_postprocess(g)
+    super::postproc::dotneato_postprocess(ctx, g, &mut st)?;
+    attach_layout_rows(g, &st)?;
+    Ok(())
+}
+
+/// The emit-row fill (design §3.2): the placed geometry moves onto
+/// `cgraph::model::Layout` at the point C's `dot_layout` hands the graph to
+/// the renderer.  Renderers stay engine-blind (P23): they read these rows
+/// only.  The `Result` carries the P24 boundary for the unported-shape
+/// `vertices` attach (see the polygon arm below).
+fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), LayoutFailure> {
+    use crate::cgraph::model::{Bezier, Spline};
+    let n_nodes = st.n_real_nodes;
+    let n_edges = st.n_real_edges;
+    // the emit tables size here, like the nop path's pos_attr fill
+    // (layout/nop.rs:113) — the rows are the renderers' engine-blind input
+    g.layout.pos = vec![None; n_nodes];
+    g.layout.node_xlabel_pos = vec![None; n_nodes];
+    g.layout.splines = vec![None; n_edges];
+    g.layout.edge_label_pos = vec![None; n_edges];
+    g.layout.head_label_pos = vec![None; n_edges];
+    g.layout.tail_label_pos = vec![None; n_edges];
+    g.layout.edge_xlabel_pos = vec![None; n_edges];
+    g.layout.bb = st.graph(DOT_ROOT).bb;
+    g.layout.has_labels = st.graph(DOT_ROOT).has_labels;
+    // the `vertices`/`rects` attach inputs (module docs): the record's leaf
+    // boxes the parse stored, and — only when the user *declared* `vertices`
+    // (output.c:320 reads `N_vertices`, the declared sym) — the polygon
+    g.layout.record_rects = vec![None; n_nodes];
+    let vertices_declared = g.attr_def(&[], AttrCat::Node, "vertices").is_some();
+    g.layout.polygon = vec![None; n_nodes];
+    for id in 0..n_nodes {
+        g.layout.pos[id] = Some(st.node[id].coord);
+        // ND_xlabel(n)->pos, only when set (output.c:309-313)
+        g.layout.node_xlabel_pos[id] =
+            st.node[id].xlabel.as_ref().filter(|l| l.set).map(|l| l.pos);
+        // ND_bb's projection refresh: translate_drawing's `gv_nodesize(v,
+        // false)` reset the node sizes post-place (postproc.c:167), so the
+        // emit-time ND_bb (emit.c:4140-4143) is the final pair
+        let (lw, rw, ht) = (st.node[id].lw, st.node[id].rw, st.node[id].ht);
+        g.layout.node_geom[id] = Some(crate::cgraph::model::NodeGeom {
+            bb: ((st.node[id].coord.0 - lw, st.node[id].coord.1 - ht / 2.0),
+                 (st.node[id].coord.0 + rw, st.node[id].coord.1 + ht / 2.0)),
+            ht,
+            lw,
+            rw,
+        });
+        // the record leaf boxes (output.c:213-224), node-relative
+        if let Some(root) = &st.node[id].shape_field {
+            let mut leaves: Vec<crate::cgraph::model::Boxf> = Vec::new();
+            fn collect(f: &shape::Field, out: &mut Vec<crate::cgraph::model::Boxf>) {
+                if f.n_flds == 0 {
+                    out.push(f.b);
+                }
+                for i in 0..f.n_flds {
+                    collect(&f.fld[i], out);
+                }
+            }
+            collect(root, &mut leaves);
+            g.layout.record_rects[id] = Some(leaves);
+        }
+        // the polygon (only under a declared `vertices`)
+        if vertices_declared && st.node[id].shape_field.is_none() {
+            let shape_name = text::late_nnstring_node(g, id, "shape", "ellipse");
+            match shape::bind_shape(&shape_name) {
+                // isPolygon (shapes.c:1928-1930) is `initfn == poly_init`:
+                // the polygon table (shapes.c:243-250), star (:276-280) and
+                // cylinder (:283-287) all run poly_init — their vertices ARE
+                // attached; `point` (point_fns :251-256) and `epsf`
+                // (:264-269) run their own initfn and attach NOTHING here.
+                Some(shape::ShapeBind::Matched(_b, template)) => {
+                    let label = st.node[id].label.clone().unwrap_or_default();
+                    let width = text::late_double_node(g, id, "width", shape::DEFAULT_NODE_WIDTH, shape::MIN_NODE_WIDTH);
+                    let height = text::late_double_node(g, id, "height", shape::DEFAULT_NODE_HEIGHT, shape::MIN_NODE_HEIGHT);
+                    let (info, _space) = shape::poly_init(g, id, &template, &label, width, height);
+                    let (w_in, h_in) = super::postproc::node_width_height(st, id);
+                    g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
+                        vertices: info.vertices.clone(),
+                        sides: info.sides,
+                        width: w_in,
+                        height: h_in,
+                    });
+                }
+                Some(shape::ShapeBind::GeometryOnly("star", template, desc))
+                | Some(shape::ShapeBind::GeometryOnly("cylinder", template, desc)) => {
+                    let label = st.node[id].label.clone().unwrap_or_default();
+                    let width = text::late_double_node(g, id, "width", shape::DEFAULT_NODE_WIDTH, shape::MIN_NODE_WIDTH);
+                    let height = text::late_double_node(g, id, "height", shape::DEFAULT_NODE_HEIGHT, shape::MIN_NODE_HEIGHT);
+                    let (info, _space) =
+                        shape::poly_init_desc(g, id, &template, desc, &label, width, height);
+                    let (w_in, h_in) = super::postproc::node_width_height(st, id);
+                    g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
+                        vertices: info.vertices.clone(),
+                        sides: info.sides,
+                        width: w_in,
+                        height: h_in,
+                    });
+                }
+                // point_fns.initfn = point_init, epsf_fns.initfn = epsf_init
+                // (shapes.c:1928) — never `poly_init`, so `isPolygon` is
+                // false and C attaches no `vertices` row at all.
+                Some(shape::ShapeBind::GeometryOnly("point", _, _)) => {}
+                // bind_shape's GeometryOnly set is closed (point/star/
+                // cylinder, all handled above) — nothing else can reach here.
+                Some(shape::ShapeBind::GeometryOnly(_, _, _)) => {}
+                // `user_shape` binds Shapes[0] = box (shapes.c:3955-3961),
+                // which IS a poly_init shape — its 4 vertices attach.
+                Some(shape::ShapeBind::Unknown) => {
+                    let label = st.node[id].label.clone().unwrap_or_default();
+                    let width = text::late_double_node(g, id, "width", shape::DEFAULT_NODE_WIDTH, shape::MIN_NODE_WIDTH);
+                    let height = text::late_double_node(g, id, "height", shape::DEFAULT_NODE_HEIGHT, shape::MIN_NODE_HEIGHT);
+                    let template = shape::bind_box_template();
+                    let (info, _space) = shape::poly_init(g, id, &template, &label, width, height);
+                    let (w_in, h_in) = super::postproc::node_width_height(st, id);
+                    g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
+                        vertices: info.vertices.clone(),
+                        sides: info.sides,
+                        width: w_in,
+                        height: h_in,
+                    });
+                }
+                // epsf_fns.initfn = epsf_init (shapes.c:264-269, table row
+                // :357): not poly_init, so C attaches no `vertices` row.
+                Some(shape::ShapeBind::Unported("epsf")) => {}
+                // C gives these shapes real poly_init templates with their
+                // own p_* vertex generators; this port carries neither the
+                // geometry nor the drawing half, and box bytes here would be
+                // silent divergence.
+                Some(shape::ShapeBind::Unported(_name)) => {
+                    return Err(LayoutFailure::UnimplementedFeature {
+                        feature: "a named polygon shape's `vertices` attach \
+                                  (the shape's p_* template is unported)",
+                        anchor: "shapes.c:1928 isPolygon",
+                    });
+                }
+                // record/Mrecord: record_init — the `rects` row, never
+                // `vertices` (output.c:314-317)
+                None => {}
+            }
+        }
+    }
+    for e in 0..n_edges {
+        if let Some(spl) = &st.edge[e].spl {
+            g.layout.splines[e] = Some(Spline {
+                list: spl
+                    .list
+                    .iter()
+                    .map(|b| Bezier {
+                        list: b.list.clone(),
+                        sflag: b.sflag,
+                        eflag: b.eflag,
+                        sp: b.sp,
+                        ep: b.ep,
+                    })
+                    .collect(),
+                bb: spl.bb,
+            });
+        }
+        // output.c:377-396 — the lp/head_lp/tail_lp rows print whenever the
+        // record exists (no set gate); the xlp rows carry the set gate.
+        g.layout.edge_label_pos[e] = st.edge[e].label.as_ref().map(|l| l.pos);
+        g.layout.head_label_pos[e] = st.edge[e].head_label.as_ref().map(|l| l.pos);
+        g.layout.tail_label_pos[e] = st.edge[e].tail_label.as_ref().map(|l| l.pos);
+        g.layout.edge_xlabel_pos[e] =
+            st.edge[e].xlabel.as_ref().filter(|l| l.set).map(|l| l.pos);
+    }
+    // rec_attach_bb (output.c:229-252): the root's label rows and every
+    // cluster's bb/lp/lwidth/lheight, in GD_clust order.
+    if let Some(l) = st
+        .graph(DOT_ROOT)
+        .label
+        .as_ref()
+        .filter(|l| !l.text.is_empty())
+    {
+        g.layout.root_label_pos = Some(l.pos);
+        g.layout.root_label_dimen = Some(l.dimen);
+    }
+    // Every cluster in the tree, preorder (C's `GD_clust` chains flattened
+    // depth-first: each cluster's own slot, then its descendants —
+    // `rec_attach_bb` (output.c:249-251) and `emit_clusters` both walk the
+    // whole tree, not just the root's direct children).  T7a-2: the flat
+    // depth-1 walk silently dropped every nested cluster's attach rows.
+    fn collect_clusters(st: &DotState, gi: GraphIx, out: &mut Vec<GraphIx>) {
+        for c in st.graph(gi).clusters.clone() {
+            out.push(c);
+            collect_clusters(st, c, out);
+        }
+    }
+    let mut order: Vec<GraphIx> = Vec::new();
+    collect_clusters(st, DOT_ROOT, &mut order);
+    g.layout.clusters = order
+        .iter()
+        .map(|&c| {
+            let label = st.graph(c).label.as_ref().filter(|l| !l.text.is_empty());
+            crate::cgraph::model::ClusterGeom {
+                bb: st.graph(c).bb,
+                label_pos: label.map(|l| l.pos),
+                label_dimen: label.map(|l| l.dimen),
+            }
+        })
+        .collect();
+    g.layout.cluster_paths = order
+        .iter()
+        .map(|&c| st.graph(c).path.clone())
+        .collect();
+    g.layout.cluster_label_side = st.graph(DOT_ROOT).label_pos;
     Ok(())
 }
 

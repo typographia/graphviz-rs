@@ -258,8 +258,10 @@ fn whitelist() -> Vec<Skip> {
 /// One mode's CLI arguments and the golden directory its bytes live in.
 const MODES: &[(&str, &[&str], &str)] = &[
     ("canon", &["-Tcanon"], "canon"),
-    // the port's -Tdot is the pre-layout canonical form (see the module docs)
-    ("dot", &["-Tdot"], "canon"),
+    // M1 T7a: the port's -Tdot attaches the placed geometry, so the mode's
+    // truth flips to golden/dot (the M1 backlog's reference-only → real
+    // byte gate; the pre-T7a canon substitution is gone)
+    ("dot", &["-Tdot"], "dot"),
     ("svg-nop1", &["-Knop1", "-Tsvg"], "svg"),
     ("svg-nop2", &["-Knop2", "-Tsvg"], "svg"),
     ("plain", &["-Knop1", "-Tplain"], "plain"),
@@ -268,7 +270,8 @@ const MODES: &[(&str, &[&str], &str)] = &[
 /// The golden file name for `mode` over a corpus base name.
 fn golden_name(mode: &str, base: &str) -> String {
     match mode {
-        "canon" | "dot" => format!("{base}.canon"),
+        "canon" => format!("{base}.canon"),
+        "dot" => format!("{base}.dot.out"),
         "svg-nop1" => format!("{base}.svg"),
         "svg-nop2" => format!("{base}.nop2.svg"),
         "plain" => format!("{base}.plain"),
@@ -293,13 +296,12 @@ fn golden_inventory(mode: &str, dir: &Path) -> usize {
                 return false;
             };
             match mode {
-                // canon and dot share the canon directory; the nop variants
-                // are their own modes' goldens
-                "canon" | "dot" => {
+                "canon" => {
                     name.ends_with(".canon")
                         && !name.ends_with(".nop1.canon")
                         && !name.ends_with(".nop2.canon")
                 }
+                "dot" => name.ends_with(".dot.out"),
                 "svg-nop1" => name.ends_with(".svg") && !name.ends_with(".nop2.svg"),
                 "svg-nop2" => name.ends_with(".nop2.svg"),
                 "plain" => name.ends_with(".plain"),
@@ -433,6 +435,81 @@ fn corpus_matches_the_reference_in_every_m0_mode() {
         "cross-validate: {} corpus files x 5 modes, {} comparisons, ε = 0, whitelist empty",
         corpus.len(),
         compared.iter().sum::<usize>()
+    );
+}
+
+/// The M1 acceptance tracker: the DEFAULT engine's `-Tsvg` page against the
+/// reference's, per corpus file, live (no golden group — the reference binary
+/// is the oracle).
+///
+/// [`corpus_matches_the_reference_in_every_m0_mode`]'s svg modes run the nop
+/// engines, so a dot-engine svg divergence never reaches a gate; this sweep is
+/// its live signal.  ε = 0: the bar is byte-exactness, the ε machinery only
+/// normalizes numeric *spellings*.
+#[test]
+fn default_engine_svg_tracks_the_reference() {
+    let corpus = corpus_files().expect("corpus.list with resolvable files");
+    let reference = under_cross_validate(&["ref-root/bin/dot"])
+        .expect("the reference build is required for this tracker (build-ref.sh)");
+    let mut divergences: Vec<String> = Vec::new();
+    let mut exact = 0usize;
+    let mut compared = 0usize;
+    for file in &corpus {
+        let mine = run_dot(&["-Tsvg"], file);
+        let theirs = Command::new(&reference)
+            .arg("-Tsvg")
+            .arg(file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .expect("run the reference dot");
+        // the goldens only record successful C runs; a failed reference run
+        // has no page to match, and the port must agree it failed
+        if theirs.status.code() != Some(0) {
+            assert_ne!(
+                mine.status.code(),
+                Some(0),
+                "-Tsvg {}: the reference failed ({}) but the port rendered {} bytes",
+                file.display(),
+                String::from_utf8_lossy(&theirs.stderr).trim(),
+                mine.stdout.len()
+            );
+            continue;
+        }
+        if mine.status.code() != Some(0) {
+            // a P24 refusal is a divergence like any other for this tracker:
+            // record it and keep sweeping, so the live signal lists the full
+            // gap instead of stopping at the first boundary
+            divergences.push(format!(
+                "{}: exit {} (stderr: {})",
+                file.display(),
+                mine.status.code().unwrap_or(-1),
+                String::from_utf8_lossy(&mine.stderr).trim()
+            ));
+            continue;
+        }
+        compared += 1;
+        let a = String::from_utf8_lossy(&mine.stdout);
+        let b = String::from_utf8_lossy(&theirs.stdout);
+        match diff_svg_eps(&a, &b, 0.0) {
+            Ok(()) => exact += 1,
+            Err(detail) => divergences.push(format!("{}: {detail}", file.display())),
+        }
+    }
+    eprintln!(
+        "svg-dot tracker: {exact}/{compared} corpus files byte-exact vs the reference \
+         ({} diverging)",
+        divergences.len()
+    );
+    for d in &divergences {
+        eprintln!("  svg-dot diff: {d}");
+    }
+    // the live floor: the divergence list may only shrink from here.  The M1
+    // bar is 100% — when the sweep reaches it this becomes `exact == compared`.
+    assert!(
+        exact >= 80,
+        "svg-dot: {exact}/{compared} corpus files byte-exact, below the 80-file floor"
     );
 }
 

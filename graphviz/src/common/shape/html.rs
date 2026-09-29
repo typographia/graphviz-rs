@@ -37,6 +37,9 @@ const PAD_SET: u16 = 1 << 6;
 const SPACE_SET: u16 = 1 << 7;
 const BALIGN_RIGHT: u16 = 1 << 8;
 const BALIGN_LEFT: u16 = 1 << 9;
+/// C: `FIXED_FLAG` (htmltable.h:26) — a WIDTH/HEIGHT was given on the
+/// table/cell (`htmllex.c:273`).
+const FIXED_FLAG: u16 = 1;
 const BALIGN_MASK: u16 = BALIGN_RIGHT | BALIGN_LEFT;
 
 /// C: `htmlstyle_t`.
@@ -321,6 +324,7 @@ fn parse_table(p: &mut Parser, lx: &mut Lexer<'_>, data: Data) -> Option<Tbl> {
     let mut row: Vec<Cell> = Vec::new();
     let mut row_index = 0u16;
     let mut have_row = false;
+    let mut occupied = std::collections::BTreeSet::new();
     loop {
         let tok = lx.next()?;
         match tok {
@@ -331,14 +335,14 @@ fn parse_table(p: &mut Parser, lx: &mut Lexer<'_>, data: Data) -> Option<Tbl> {
             }
             Tok::Row => {
                 if have_row {
-                    finish_row(&mut tbl, std::mem::take(&mut row), row_index);
+                    finish_row(&mut tbl, &mut occupied, std::mem::take(&mut row), row_index);
                     row_index += 1;
                 }
                 have_row = true;
             }
             Tok::Cell(data, colspan, rowspan) => {
                 if !have_row {
-                    finish_row(&mut tbl, std::mem::take(&mut row), row_index);
+                    finish_row(&mut tbl, &mut occupied, std::mem::take(&mut row), row_index);
                     row_index += 1;
                     have_row = true;
                 }
@@ -356,7 +360,7 @@ fn parse_table(p: &mut Parser, lx: &mut Lexer<'_>, data: Data) -> Option<Tbl> {
             }
             Tok::EndTable => {
                 if have_row {
-                    finish_row(&mut tbl, std::mem::take(&mut row), row_index);
+                    finish_row(&mut tbl, &mut occupied, std::mem::take(&mut row), row_index);
                 }
                 return Some(tbl);
             }
@@ -365,16 +369,49 @@ fn parse_table(p: &mut Parser, lx: &mut Lexer<'_>, data: Data) -> Option<Tbl> {
     }
 }
 
-/// C: `setCell` + the `c`/`n_cols`/`n_rows` bookkeeping of `processTbl`.
-fn finish_row(tbl: &mut Tbl, mut row: Vec<Cell>, r: u16) {
+/// C: `findCol` (htmltable.c:1160-1183) — the first column run of
+/// `colspan` cells in `row` with no occupied slot, scanning right from
+/// `col`.  The occupied set is C's `PointSet` of (col, row) pairs.
+fn find_col(ps: &std::collections::BTreeSet<(u16, u16)>, row: u16, mut col: u16, colspan: u16) -> u16 {
+    loop {
+        let lastc = col + colspan - 1;
+        let mut conflict = None;
+        for c in (col..=lastc).rev() {
+            if ps.contains(&(c, row)) {
+                conflict = Some(c);
+                break;
+            }
+        }
+        match conflict {
+            Some(c) => col = c + 1,
+            None => return col,
+        }
+    }
+}
+
+/// C: `processTbl`'s cell walk (htmltable.c:1203-1223) + `setCell`: the rows
+/// are processed in order, each cell taking the first free column run
+/// ([`find_col`]), the spans marking their slots occupied, and
+/// `n_cols`/`n_rows` tracking the extremes.
+fn finish_row(
+    tbl: &mut Tbl,
+    ps: &mut std::collections::BTreeSet<(u16, u16)>,
+    mut row: Vec<Cell>,
+    r: u16,
+) {
     let mut c = 0u16;
     for cell in &mut row {
         cell.row = r;
-        cell.col = c;
-        c += cell.colspan;
+        cell.col = find_col(ps, r, c, cell.colspan);
+        for j in cell.col..cell.col + cell.colspan {
+            for i in r..r + cell.rowspan {
+                ps.insert((j, i));
+            }
+        }
+        c = cell.col + cell.colspan;
         tbl.column_count = tbl.column_count.max(c as usize);
+        tbl.row_count = tbl.row_count.max(r as usize + cell.rowspan as usize);
     }
-    tbl.row_count = tbl.row_count.max(r as usize + 1);
     tbl.cells.append(&mut row);
 }
 
@@ -731,16 +768,141 @@ fn cell_span_attrs(attrs: &[(String, String)]) -> (u16, u16) {
 
 // -------------------------------------------------------------------- sizing
 
-/// The font environment (`htmlenv_t.finfo`).
+/// The font environment (`htmlenv_t.finfo`) plus the object identity C
+/// carries in `htmlenv_t.obj` — `size_html_txt` substitutes every text
+/// item's `str` through `strdup_and_subst_obj` before measuring it
+/// (htmltable.c:993-995), and the mutation persists for the emit side.
 #[derive(Clone)]
 pub struct Env {
     pub size: f64,
     pub name: String,
     pub color: String,
+    pub subst: SubstCtx,
+}
+
+/// `strdup_and_subst_obj0`'s substitution matrix (labels.c:287-325) as the
+/// caller resolves it at html-size time.  Port-state notes: `l_str` follows
+/// the creation order (the object's own label is not yet assigned while it
+/// is made, so its own html table keeps the literal `\L`; sublabels see the
+/// main label's text — for an html main label that is the raw string,
+/// labels.c:142 `rv->text = gv_strdup(str)`), and the edge port names are
+/// still NULL at size time (`chkPort` runs at utils.c:556/:564, after every
+/// label surface is made), so `tp_str`/`hp_str` stay unset here exactly as
+/// in C.
+#[derive(Clone, Default)]
+pub struct SubstCtx {
+    pub g_str: String,
+    pub n_str: String,
+    pub l_str: String,
+    pub is_edge: bool,
+    pub t_str: String,
+    pub h_str: String,
+    pub e_str: String,
+}
+
+impl SubstCtx {
+    /// The AGNODE case (labels.c:302-309): `\G` is the owning graph's name,
+    /// `\N` the node's.
+    pub fn node(graph_name: &str, node_name: &str) -> Self {
+        SubstCtx {
+            g_str: graph_name.to_string(),
+            n_str: node_name.to_string(),
+            l_str: "\\L".to_string(),
+            is_edge: false,
+            t_str: "\\T".to_string(),
+            h_str: "\\H".to_string(),
+            e_str: "\\E".to_string(),
+        }
+    }
+
+    /// The AGRAPH case (labels.c:295-301): `\G` is the graph's own name,
+    /// `\N`/`\E`/`\T`/`\H` keep their literal defaults.
+    pub fn graph(graph_name: &str) -> Self {
+        SubstCtx {
+            g_str: graph_name.to_string(),
+            n_str: "\\N".to_string(),
+            l_str: "\\L".to_string(),
+            is_edge: false,
+            t_str: "\\T".to_string(),
+            h_str: "\\H".to_string(),
+            e_str: "\\E".to_string(),
+        }
+    }
+
+    /// The AGEDGE case (labels.c:310-325): `\T`/`\H` the endpoint names,
+    /// `\E` `tail->head` (the port names are NULL at size time), `--`/`->`
+    /// by directedness.
+    pub fn edge(graph_name: &str, tail: &str, head: &str, directed: bool) -> Self {
+        SubstCtx {
+            g_str: graph_name.to_string(),
+            n_str: "\\N".to_string(),
+            l_str: "\\L".to_string(),
+            is_edge: true,
+            t_str: tail.to_string(),
+            h_str: head.to_string(),
+            e_str: if directed { "->" } else { "--" }.to_string(),
+        }
+    }
+
+    /// Sets `l_str` (the main label's text — `tl->text`, labels.c:300/:307-309
+    /// /:323-325).
+    pub fn with_l(mut self, l: &str) -> Self {
+        self.l_str = l.to_string();
+        self
+    }
+}
+
+/// `strdup_and_subst_obj` (labels.c:387-390 — `escBackslash` true, so `\\`
+/// collapses to `\`; the plain-label scanners run with it false and keep
+/// `\\`).  `\n`/`\l`/`\r` and unknown dyads re-emit as `\c` (the `default:`
+/// arm, labels.c:376-378) — justification splits are processed later.
+pub fn strdup_and_subst_obj(s: &str, ctx: &SubstCtx) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some(next) => {
+                chars.next();
+                match next {
+                    'G' => out.push_str(&ctx.g_str),
+                    'N' => out.push_str(&ctx.n_str),
+                    'L' => out.push_str(&ctx.l_str),
+                    'T' => out.push_str(&ctx.t_str),
+                    'H' => out.push_str(&ctx.h_str),
+                    'E' => {
+                        if ctx.is_edge {
+                            out.push_str(&ctx.t_str);
+                            out.push_str(&ctx.e_str);
+                            out.push_str(&ctx.h_str);
+                        }
+                    }
+                    '\\' => out.push('\\'),
+                    other => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
 }
 
 /// C: `size_html_txt`.
 pub fn size_html_txt(txt: &mut Txt, env: &Env) {
+    // htmltable.c:993-995 — every text item's `str` goes through
+    // `strdup_and_subst_obj` before it is measured, and the substitution
+    // persists in the item for the emit side.
+    for span in &mut txt.spans {
+        for item in &mut span.items {
+            item.text = strdup_and_subst_obj(&item.text, &env.subst);
+        }
+    }
     let mut simple = true;
     let mut prev_fsize = -1.0f64;
     let mut prev_fname: Option<String> = None;
@@ -868,15 +1030,28 @@ fn measure_item(item: &mut Item, env: &Env) -> (f64, f64, f64, f64, f64) {
 pub fn size_html_tbl(tbl: &mut Tbl, env: &Env) {
     for i in 0..tbl.cells.len() {
         let pad = if tbl.cells[i].data.flags & PAD_SET == 0 {
-            DEFAULT_CELLPADDING
+            // shapes.c(htmltable.c):1110-1116 — the CELL's default pad: the
+            // table's own CELLPADDING when the table set one, else
+            // DEFAULT_CELLPADDING
+            if tbl.data.flags & PAD_SET != 0 {
+                tbl.data.pad
+            } else {
+                DEFAULT_CELLPADDING
+            }
         } else {
             tbl.cells[i].data.pad
         };
         let border = if tbl.cells[i].data.flags & BORDER_SET == 0 {
+            // shapes.c(htmltable.c):1117-1123 — the CELL's default border:
+            // the table's CELLBORDER attr, else the table's own border ONLY
+            // when the table set one, else DEFAULT_BORDER (the unset table
+            // border is 0, not 1)
             if tbl.cellborder >= 0 {
                 tbl.cellborder as u8
-            } else {
+            } else if tbl.data.flags & BORDER_SET != 0 {
                 tbl.data.border
+            } else {
+                DEFAULT_BORDER
             }
         } else {
             tbl.cells[i].data.border
@@ -894,7 +1069,27 @@ pub fn size_html_tbl(tbl: &mut Tbl, env: &Env) {
             }
         };
         let margin = 2.0 * (tbl.cells[i].data.pad + tbl.cells[i].data.border) as f64;
-        tbl.cells[i].data.b.1 = (child_sz.0 + margin, child_sz.1 + margin);
+        // shapes.c(htmltable.c):1140-1157 — the FIXED branch (both WIDTH and
+        // HEIGHT on the cell) warns and zeroes the content size; otherwise
+        // the cell is the content size raised to the fixed WIDTH/HEIGHT
+        if tbl.cells[i].data.flags & FIXED_FLAG != 0 {
+            if tbl.cells[i].data.width != 0 && tbl.cells[i].data.height != 0 {
+                if ((tbl.cells[i].data.width as f64) < (child_sz.0 + margin)
+                    || (tbl.cells[i].data.height as f64) < (child_sz.1 + margin))
+                    && !matches!(tbl.cells[i].child, Label::Tbl(_))
+                {
+                    crate::common::warn_stderr("cell size too small for content\n");
+                }
+                tbl.cells[i].data.b.1 = (0.0, 0.0);
+            } else {
+                crate::common::warn_stderr("fixed cell size with unspecified width or height\n");
+            }
+        } else {
+            tbl.cells[i].data.b.1 = (
+                (child_sz.0 + margin).max(tbl.cells[i].data.width as f64),
+                (child_sz.1 + margin).max(tbl.cells[i].data.height as f64),
+            );
+        }
     }
     if tbl.data.flags & SPACE_SET == 0 {
         tbl.data.space = DEFAULT_CELLSPACING;
@@ -914,10 +1109,19 @@ pub fn size_html_tbl(tbl: &mut Tbl, env: &Env) {
     for i in 0..tbl.row_count {
         ht += tbl.heights[i];
     }
-    tbl.data.b.1 = (
-        wd.max(tbl.data.width as f64),
-        ht.max(tbl.data.height as f64),
-    );
+    // shapes.c(htmltable.c):1694-1712 — the table's FIXED branch
+    if tbl.data.flags & FIXED_FLAG != 0 {
+        if tbl.data.width != 0 && tbl.data.height != 0 {
+            if ((tbl.data.width as f64) < wd) || ((tbl.data.height as f64) < ht) {
+                crate::common::warn_stderr("table size too small for content\n");
+            }
+            wd = 0.0;
+            ht = 0.0;
+        } else {
+            crate::common::warn_stderr("fixed table size with unspecified width or height\n");
+        }
+    }
+    tbl.data.b.1 = (wd.max(tbl.data.width as f64), ht.max(tbl.data.height as f64));
 }
 
 /// C: `set_cell_widths`.
@@ -1168,25 +1372,31 @@ pub fn has_port_id(tbl: &Tbl, id: &str) -> bool {
     })
 }
 
-/// C: `html_port` — the cell whose `PORT` attribute names `portname`, as a
-/// node-relative box.
-pub fn html_port(tbl: &Tbl, portname: &str) -> Option<(Pt, Pt)> {
+/// C: `portToCell`/`portToTbl` (htmltable.c:877-912) as one walk over the
+/// positioned parse: the table's own `PORT` first, then each cell's own
+/// `PORT`, then a nested table (case-insensitive `strcasecmp`).
+fn port_to_tbl<'a>(tbl: &'a Tbl, id: &str) -> Option<&'a Data> {
+    let eq = |port: &Option<String>| port.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(id));
+    if eq(&tbl.data.port) {
+        return Some(&tbl.data);
+    }
     for cell in &tbl.cells {
-        match &cell.child {
-            Label::Tbl(t) => {
-                if let Some(b) = html_port(t, portname) {
-                    return Some(offset_box(b, cell.data.b));
-                }
-            }
-            Label::Txt(_) => {}
+        if eq(&cell.data.port) {
+            return Some(&cell.data);
+        }
+        if let Label::Tbl(t) = &cell.child
+            && let Some(d) = port_to_tbl(t, id)
+        {
+            return Some(d);
         }
     }
     None
 }
 
-fn offset_box(b: (Pt, Pt), by: (Pt, Pt)) -> (Pt, Pt) {
-    (
-        (b.0.0 + by.0.0, b.0.1 + by.0.1),
-        (b.1.0 + by.1.0, b.1.1 + by.1.1),
-    )
+/// C: `html_port` (htmltable.c:918-934) — the box and side mask of the cell
+/// whose `PORT` attribute names `portname`.  The parse `pos_html_tbl` ran at
+/// label time, so every `Data::b` is absolute (node-relative).
+pub fn html_port(tbl: &Tbl, portname: &str) -> Option<((Pt, Pt), u8)> {
+    let d = port_to_tbl(tbl, portname)?;
+    Some((d.b, d.sides))
 }

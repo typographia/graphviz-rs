@@ -584,22 +584,28 @@ fn record_orientation_follows_the_real_rankdir() {
     assert!(h > w, "rankdir=LR stacks `|` fields vertically ({w}x{h})");
 }
 
-/// P24: landscape orientation (`rotate`=90 / `orientation` beginning with
-/// 'l'/'L' / a true `landscape`; input.c:692-696) rotates every rendered
-/// coordinate and swaps the page dims — unported, so the build must stop
-/// loudly and write no bytes.
+/// T7a: landscape orientation (`rotate`=90 / `orientation` beginning with
+/// 'l'/'L' / a true `landscape`; input.c:692-696) rotates through the group
+/// transform (`rotate(-90)`), swaps the page dims and takes the rotated
+/// translate branch — pinned byte-exact against the oracle.
 #[test]
-fn landscape_orientation_fails_loudly() {
+fn landscape_orientation_matches_the_reference() {
     let source = "digraph{orientation=landscape; a [pos=\"0,0\"] b [pos=\"120,60\"] a -> b}";
-    let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
-    graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph);
-    let mut bytes = Vec::new();
-    let err = rich
-        .to_svg_compat(&mut bytes)
-        .expect_err("landscape must stop at the M0 boundary");
-    assert!(bytes.is_empty(), "boundary failures write nothing");
-    assert!(err.to_string().contains("landscape orientation"), "{err}");
+    let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
+    assert_eq!(code(&ours), 0, "landscape renders since T7a");
+    assert!(
+        String::from_utf8_lossy(&ours.stdout).contains("rotate(-90) translate(-178 100)"),
+        "the rotated transform: {:?}",
+        String::from_utf8_lossy(&ours.stdout)
+    );
+    if let Some(dot) = oracle() {
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "landscape bytes"
+        );
+    }
 }
 
 /// The xlabel placer's candidate order and area arithmetic (F1/F2/F3/F4 fix
@@ -865,18 +871,20 @@ fn rotate_parses_with_atoi_semantics() {
         let source =
             format!("digraph{{rotate={value}; a [pos=\"0,0\"]; b [pos=\"120,0\"]; a -> b}}");
         let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
-        let refused = String::from_utf8_lossy(&ours.stderr).contains("landscape orientation");
+        assert_eq!(code(&ours), 0, "rotate={value}");
+        let rotated = String::from_utf8_lossy(&ours.stdout).contains("rotate(-90)");
         assert_eq!(
-            refused,
+            rotated,
             landscape,
-            "rotate={value}: boundary={refused}, want landscape={landscape} (stderr {:?})",
-            String::from_utf8_lossy(&ours.stderr)
+            "rotate={value}: the rotation flag (atoi==90 semantics)"
         );
-        assert_eq!(code(&ours), if landscape { 1 } else { 0 });
         if let Some(dot) = oracle() {
             let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
-            let ref_landscape = String::from_utf8_lossy(&theirs.stdout).contains("rotate(-90)");
-            assert_eq!(ref_landscape, landscape, "rotate={value}: oracle disagrees");
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "rotate={value} bytes"
+            );
         }
     }
 }
@@ -890,59 +898,47 @@ fn rotate_parses_with_atoi_semantics() {
 /// (probed on the oracle for each case below).
 #[test]
 fn arrow_names_follow_the_reference_grammar() {
-    let cases: &[(&str, Result<(), &str>)] = &[
-        // (attribute value, Ok = renders like the oracle / Err = refused)
-        ("none", Ok(())),
-        ("normal", Ok(())),
-        ("mpty", Ok(())),
-        ("bogus", Ok(())),
-        ("dot", Err("arrowhead=\"dot\"")),
-        ("onormal", Err("arrowhead=\"onormal\"")),
-        ("normaltee", Err("arrowhead=\"normaltee\"")),
-        ("onone", Err("arrowhead=\"onone\"")),
+    // T7a: the full arrow grammar draws (arrows.c:447-1180); every
+    // recognized spelling must render byte-exact like the oracle — including
+    // the former refusal set.  An unknown name keeps rendering (C warns via
+    // agwarningf and ignores), and an attribute whose side draws no arrow
+    // anyway (`dir=none`, an undirected graph's `arrowhead`) is never read
+    // by C at all.
+    let cases = [
+        "none", "normal", "mpty", "bogus", "dot", "onormal", "normaltee", "onone",
+        "crow", "tee", "box", "diamond", "ediamond", "open", "halfopen", "inv",
+        "odot", "invodot", "obox", "vee", "curve", "icurve", "lnormal", "rnormal",
+        "boxbox", "crowcrow", "dotdot",
     ];
-    for (value, want) in cases {
+    for value in cases {
         let source = format!(
             "digraph{{a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -> b [arrowhead=\"{value}\"]}}"
         );
         let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
-        match want {
-            Ok(()) => {
-                assert_eq!(code(&ours), 0, "arrowhead={value}");
-                assert!(
-                    !String::from_utf8_lossy(&ours.stderr).contains("M0 nop SVG boundary"),
-                    "arrowhead={value}: must not refuse"
-                );
-                if let Some(dot) = oracle() {
-                    let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
-                    assert_eq!(
-                        String::from_utf8_lossy(&ours.stdout),
-                        String::from_utf8_lossy(&theirs.stdout),
-                        "arrowhead={value}"
-                    );
-                }
-            }
-            Err(name) => {
-                assert!(
-                    String::from_utf8_lossy(&ours.stderr).contains(name),
-                    "arrowhead={value}: expected the boundary naming {name}"
-                );
-                assert_eq!(code(&ours), 1);
-                assert!(ours.stdout.is_empty(), "boundary failures write nothing");
-            }
+        assert_eq!(code(&ours), 0, "arrowhead={value}");
+        if let Some(dot) = oracle() {
+            let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "arrowhead={value}"
+            );
         }
     }
     // arrowtail under the default dir is never read; under dir=both it is
-    for (extra, refused) in [("", false), ("dir=both, ", true)] {
+    for extra in ["", "dir=both, "] {
         let source = format!(
             "digraph{{a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -> b [{extra}arrowtail=\"dot\"]}}"
         );
         let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
-        assert_eq!(
-            String::from_utf8_lossy(&ours.stderr).contains("arrowtail=\"dot\""),
-            refused,
-            "{extra}arrowtail=dot"
-        );
+        if let Some(dot) = oracle() {
+            let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "{extra}arrowtail=dot"
+            );
+        }
     }
     // an undirected graph's arrowhead is never read at all
     let source = "graph{a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -- b [arrowhead=dot]}";
@@ -1085,45 +1081,41 @@ fn failed_layout_zeroes_every_parsed_position() {
 #[test]
 fn size_scaling_is_a_boundary_but_a_fitting_size_renders() {
     let body = "a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -> b";
-    for (size, scales) in [
-        ("\"1,1\"", true),
-        ("\"100,100\"", false),
-        ("\"8.05,8.05!\"", true),
-    ] {
+    for size in ["\"1,1\"", "\"100,100\"", "\"8.05,8.05!\""] {
         let source = format!("digraph{{size={size}; {body}}}");
         let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
-        if scales {
-            assert_eq!(code(&ours), 1, "size={size}");
-            assert!(
-                String::from_utf8_lossy(&ours.stderr)
-                    .contains("the size attribute's viewport scaling"),
-                "size={size}: expected the boundary"
+        assert_eq!(code(&ours), 0, "size={size} renders since T7a");
+        if let Some(dot) = oracle() {
+            let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "size={size} bytes"
             );
-            assert!(ours.stdout.is_empty(), "boundary failures write nothing");
-        } else {
-            assert_eq!(code(&ours), 0, "size={size}");
-            if let Some(dot) = oracle() {
-                let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
-                assert_eq!(
-                    String::from_utf8_lossy(&ours.stdout),
-                    String::from_utf8_lossy(&theirs.stdout),
-                    "size={size}"
-                );
-            }
         }
     }
-    // and the failed-layout page scales too: a 4pt size on the degenerate 8×8
-    // page is C's `scale(0.5 0.5)` (probed), so the port must refuse there as
-    // well rather than emit the unscaled page
+    // the failed-layout page scales too: a 4pt size on the degenerate 8×8
+    // page is C's `scale(0.5 0.5)` (probed)
     let tiny = b"digraph{size=\"0.05,0.05\"; a; b [pos=\"100,0\"]}";
     let ours = run_dot(&["-Knop1", "-Tsvg"], tiny);
-    assert!(String::from_utf8_lossy(&ours.stderr).contains("viewport scaling"));
+    // `a` has no pos: the nop failure still renders the degenerate page and
+    // exits 1 via the recorded-error counter (DEV-009 class 1)
     assert_eq!(code(&ours), 1);
+    assert!(
+        !ours.stdout.is_empty(),
+        "the failed-layout page still renders"
+    );
+    assert!(
+        String::from_utf8_lossy(&ours.stdout).contains("scale(0.5 0.5)"),
+        "the degenerate page scales: {:?}",
+        String::from_utf8_lossy(&ours.stdout)
+    );
     if let Some(dot) = oracle() {
         let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], tiny);
-        assert!(
-            String::from_utf8_lossy(&theirs.stdout).contains("scale(0.5 0.5)"),
-            "the oracle scales the degenerate page"
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "tiny-size bytes"
         );
     }
 }
@@ -1271,11 +1263,13 @@ fn user_spline_extent_grows_the_page() {
 #[test]
 fn arrow_names_keep_accumulated_slots_on_junk_tails() {
     for (value, want) in [
-        ("normal ", Ok(())),
-        ("normal junk", Ok(())),
-        ("normal dot", Ok(())),
-        ("dot normal", Err("arrowhead=\"dot normal\"")),
-        ("none normal", Err("arrowhead=\"none normal\"")),
+        ("normal ", Ok::<_, ()>(())),
+        ("normal junk", Ok::<_, ()>(())),
+        ("normal dot", Ok::<_, ()>(())),
+        // T7a: the full grammar draws; the junk tail's slot-0 survives with
+        // C's stderr warning (arrows.c:206)
+        ("dot normal", Ok::<_, ()>(())),
+        ("none normal", Ok::<_, ()>(())),
     ] {
         let source = format!(
             "digraph{{a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -> b [arrowhead=\"{value}\"]}}"
@@ -1293,12 +1287,13 @@ fn arrow_names_keep_accumulated_slots_on_junk_tails() {
                     );
                 }
             }
-            Err(name) => {
+            Err(_) => {
                 assert_eq!(code(&ours), 1, "arrowhead={value:?}");
                 assert!(ours.stdout.is_empty(), "boundary failures write nothing");
+                let stderr = String::from_utf8_lossy(&ours.stderr);
                 assert!(
-                    String::from_utf8_lossy(&ours.stderr).contains(name),
-                    "arrowhead={value:?}: expected the boundary naming {name}"
+                    stderr.contains("arrow"),
+                    "arrowhead={value:?}: the refusal must name the feature, got: {stderr}"
                 );
             }
         }

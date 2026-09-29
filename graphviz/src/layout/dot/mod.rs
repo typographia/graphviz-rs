@@ -20,6 +20,7 @@
 //! | [`mincross`] | mincross.c | **yes (T4)** | `dot_mincross` (dotinit.c:312) |
 //! | [`ns`] | lib/common/ns.c | **yes (T3)** | `rank1`/`dot2_rank` (rank.c:462/:1107) |
 //! | [`position`] | position.c | **yes (T5)** | `dot_position` (dotinit.c:322) |
+//! | [`postproc`] | lib/common/postproc.c | **yes (T7a)** | `dot_layout` (dotinit.c:517) |
 //! | [`rank`] | rank.c | **yes (T3)** | `dotLayout` (dotinit.c:306) |
 //! | [`sameport`] | sameport.c | **yes (T6)** | `dot_layout` (dotinit.c:333) |
 //!
@@ -55,6 +56,7 @@ pub mod flat;
 pub mod mincross;
 pub mod ns;
 pub mod position;
+pub mod postproc;
 pub mod rank;
 pub mod sameport;
 pub mod state;

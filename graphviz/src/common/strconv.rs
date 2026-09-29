@@ -184,3 +184,49 @@ pub(crate) fn c_strtol(s: &str) -> Option<i64> {
     }
     Some(acc)
 }
+
+/// C `strtoul(s, &endp, 0)`: optional C whitespace and sign, then a base-0
+/// integer — `0x`/`0X` hex, a leading `0` octal, else decimal — saturating at
+/// `ULONG_MAX` and negating modulo 2^64 under a `-` (strtoul's wrap).  `None`
+/// is "no conversion happened" (`endp == s`); the caller supplies the default.
+pub(crate) fn c_strtoul_base0(s: &str) -> Option<u64> {
+    let bytes = s.as_bytes();
+    let start = bytes
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C))
+        .unwrap_or(bytes.len());
+    let (negative, digits_at) = match bytes.get(start) {
+        Some(b'-') => (true, start + 1),
+        Some(b'+') => (false, start + 1),
+        _ => (false, start),
+    };
+    let (base, digits_at) = match bytes.get(digits_at) {
+        Some(b'0') => match bytes.get(digits_at + 1) {
+            Some(b'x') | Some(b'X') => (16u32, digits_at + 2),
+            _ => (8u32, digits_at),
+        },
+        _ => (10u32, digits_at),
+    };
+    let digit = |b: u8| -> Option<u64> {
+        match b {
+            b'0'..=b'9' => Some(u64::from(b - b'0')),
+            b'a'..=b'f' => Some(u64::from(b - b'a' + 10)),
+            b'A'..=b'F' => Some(u64::from(b - b'A' + 10)),
+            _ => None,
+        }
+    };
+    let mut acc: u64 = 0;
+    let mut count = 0usize;
+    for b in &bytes[digits_at..] {
+        let Some(d) = digit(*b) else { break };
+        if d >= u64::from(base) {
+            break;
+        }
+        count += 1;
+        acc = acc.saturating_mul(u64::from(base)).saturating_add(d);
+    }
+    if count == 0 {
+        return None;
+    }
+    Some(if negative { acc.wrapping_neg() } else { acc })
+}

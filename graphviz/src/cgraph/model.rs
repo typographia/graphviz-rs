@@ -172,6 +172,11 @@ impl AttrList {
         self.set_with_html(name, val, true);
     }
 
+    fn def_mut(&mut self, name: &str) -> Option<&mut AttrDef> {
+        let i = self.position(name)?;
+        Some(&mut self.defs[i])
+    }
+
     fn set_with_html(&mut self, name: &str, val: &str, html: bool) {
         match self.defs.binary_search_by(|d| d.name.as_str().cmp(name)) {
             Ok(i) => {
@@ -455,6 +460,41 @@ pub struct Layout {
     /// wiring lands with T2, the first engine producer (ruled at the
     /// T1.5 review).
     pub node_geom: Vec<Option<NodeGeom>>,
+    /// `ND_shape_info(n)`'s record-field leaf boxes (T7a row, design §3.2
+    /// evolution): `set_record_rects`'s walk (output.c:213-224) prints each
+    /// leaf field's box (`f->n_flds == 0`) translated by `ND_coord` as the
+    /// node's `rects` attribute — but only for a shape *named* `record`
+    /// (output.c:316, `Mrecord` does not attach rects).  Node-relative
+    /// points, in `parse_reclbl`'s field order; `None` for a non-record
+    /// node.  Producer: the dot engine's record parse (`dot_init_node`).
+    pub record_rects: Vec<Option<Vec<Boxf>>>,
+    /// `poly_gencode`'s vertex table (T7a row): the resolved polygon the
+    /// `vertices` attribute attaches from — `N_vertices && isPolygon(n)`
+    /// (output.c:320; `isPolygon` is `initfn == poly_init`, shapes.c:1928,
+    /// so `point`/`record` nodes never carry it).  `vertices` are
+    /// `poly->vertices` in POINTS, the node's **unrotated** frame (output.c
+    /// prints them raw, no rankdir rotation); `sides` is `poly->sides`;
+    /// `width`/`height` the final `ND_width`/`ND_height` in inches.
+    /// Producer: the dot engine's `poly_init`.
+    pub polygon: Vec<Option<PolyEmit>>,
+    /// The model paths of `GD_clust(root)`'s entries (T7a row) — entry `i`
+    /// addresses the graph [`Layout::clusters`]' entry `i` mirrors, so the
+    /// emit pass can `agxset` each cluster's `bb`/`lp`/`lwidth`/`lheight`
+    /// (rec_attach_bb, output.c:249-250).  Producer: the dot engine.
+    pub cluster_paths: Vec<Vec<usize>>,
+}
+
+/// The `vertices` attach input ([`Layout::polygon`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PolyEmit {
+    /// `poly->vertices` — `outp * sides` points, periphery-major (points).
+    pub vertices: Vec<Pt>,
+    /// `poly->sides`.
+    pub sides: usize,
+    /// `ND_width(n)` — inches.
+    pub width: f64,
+    /// `ND_height(n)` — inches.
+    pub height: f64,
 }
 
 /// C `pointf` reduced to what the emit surface carries: a plain coordinate
@@ -848,6 +888,29 @@ impl Graph {
         html: bool,
     ) -> bool {
         self.set_attr_inner(path, cat, name, val, html, true)
+    }
+
+    /// `agxset(g, sym, val)` for a graph object (attr.c:497-521): the graph's
+    /// data value moves AND the graph's dict entry updates in place — a local
+    /// dict sym is updated or inserted, but unlike `setattr` (attr.c:266-271)
+    /// agxset_ never calls `unviewsubgraphsattr`, so no child dict is pinned.
+    /// The `print` bit is untouched (the attach pass's writes must not turn
+    /// `write_dict`'s empty-unprinted skip into a print).
+    pub fn xset_attr(&mut self, path: &[usize], cat: AttrCat, name: &str, val: &str) {
+        // the object's own value (attr.c:503-505)
+        self.subgraph_mut(path).attrs.own.set_with_html(name, val, false);
+        if matches!(cat, AttrCat::Graph) {
+            // also update dict default (attr.c:507-521) — in place, insert
+            // when missing, never pinning children
+            let dict = &mut self.subgraph_mut(path).attrs.graph;
+            match dict.def_mut(name) {
+                Some(d) => d.defval = val.to_string(),
+                None => dict.set_with_html(name, val, false),
+            }
+        }
+        // node/edge objects carry no dict of their own here (their own
+        // values ARE the data); the attach pass only xsets graph objects
+        let _ = cat;
     }
 
     /// `agattr_text(g, kind, name, "")` as grammar.y's `bindattrs` issues it

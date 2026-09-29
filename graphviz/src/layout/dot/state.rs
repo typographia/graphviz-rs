@@ -475,11 +475,17 @@ pub struct GraphInfo {
     /// `GD_label(g)` (types.h:282 `textlabel_t *`, accessor macro types.h:374)
     /// — the graph/cluster label record, `None` = C's NULL.  T7 additive
     /// landing next to `bb`: `super::support::pack`'s `shiftGraph` moves its
-    /// pos when set (pack.c:1009-1010).  No writer before T7a (the port's
-    /// `rank::make_new_cluster` defers `do_graph_label` — rank.rs's comment,
-    /// and position.rs's `GraphFacts::label` is the phase's local working
-    /// copy), so every reader sees C's NULL shape until then.
+    /// pos when set (pack.c:1009-1010).  T7a: written by `do_graph_label`
+    /// (input.c:826-903) — the root's in [`graph_init`], every cluster's in
+    /// `rank::make_new_cluster` (rank.c:246).
     pub label: Option<Label>,
+    /// `GD_border(g)` (types.h:357 macro, `Agraphinfo_t.border` types.h:313
+    /// `pointf[4]`) — the cluster-label border allowance, indexed
+    /// `BOTTOM_IX`/`RIGHT_IX`/`TOP_IX`/`LEFT_IX` (const.h:111-114).  Written
+    /// by `do_graph_label`'s cluster tail (input.c:882-901); read by
+    /// `place_graph_label`/`place_flip_graph_label` (postproc.c:699-762).
+    /// Zero-initialized like C's `agbindrec` record.
+    pub border: [Pt; 4],
 }
 
 impl GraphInfo {
@@ -536,6 +542,13 @@ pub struct NodeInfo {
     pub ht: f64,
     /// `ND_label(n)` (types.h:502).
     pub label: Option<Label>,
+    /// `ND_xlabel(n)` (types.h:503 macro, `Agnodeinfo_t.xlabel` types.h:424
+    /// `textlabel_t *`) — the exterior node label, `None` = C's NULL.
+    /// Written by `common_init_node` (utils.c:443-447) with the record
+    /// `make_label` made; position established by postproc's `addXLabels`
+    /// (postproc.c:405).  T7a additive landing (the [`Self::label`]
+    /// precedent).
+    pub xlabel: Option<Label>,
     /// `ND_out(n)` (types.h:515) / `ND_in(n)` (types.h:501) — the fast edge
     /// lists (`alloc_elist(4/…)`, dotinit.c:50-54: capacity hints only).
     pub out: Vec<EdgeIx>,
@@ -639,6 +652,18 @@ pub struct NodeInfo {
     /// allocates it — so the router reads the parse the sizing already
     /// produced (T6b additive landing).
     pub shape_field: Option<crate::common::shape::Field>,
+    /// `ND_width(n)` / `ND_height(n)` (types.h:498/:509, inches) — the
+    /// values `common_init_node` read from the attributes and the shape
+    /// `initfn` (`poly_init`'s tail, shapes.c:2367-2377; `record_init`'s
+    /// own) stored back.  C keeps them as live node-record fields for the
+    /// whole run: `gv_nodesize` derives `ND_lw/rw/ht` from them twice
+    /// (dotinit.c:49, postproc.c:163), and postproc's `addNodeObj` and
+    /// output.c's `vertices` row read them directly.  T7a-2: carried so the
+    /// postproc reads are the inches themselves instead of a
+    /// `(lw+rw)/72`-then-`*72` reconstruction, which is not 1-ulp exact
+    /// ((`w*72)/72` ≠ `w` in IEEE754).
+    pub width_in: f64,
+    pub height_in: f64,
 }
 
 /// C `boxf` (geom.h:38-41) — the dot spline router's box arithmetic
@@ -691,6 +716,19 @@ pub struct EdgeInfo {
     pub showboxes: u8,
     /// `ED_label(e)` (types.h:589).
     pub label: Option<Label>,
+    /// `ED_xlabel(e)` (types.h:590 macro, `Agedgeinfo_t.xlabel` types.h:551)
+    /// — the exterior edge label record, `None` = C's NULL.  Written by
+    /// `common_init_edge` (utils.c:524-530); placed by `addXLabels`
+    /// (postproc.c:495-506).  T7a additive landing.
+    pub xlabel: Option<Label>,
+    /// `ED_head_label(e)` (types.h:586 macro, field :553) — the `headlabel`
+    /// record `common_init_edge` makes (utils.c:532-537), `None` = C's NULL.
+    /// Placed by `place_portlabel` (splines.c:1314) under the
+    /// labelangle/labeldistance gate or by `addXLabels` as an exterior label.
+    pub head_label: Option<Label>,
+    /// `ED_tail_label(e)` (types.h:596 macro, field :561) — the `taillabel`
+    /// record (utils.c:538-543).
+    pub tail_label: Option<Label>,
     /// `ED_label_ontop(e)` (types.h:591).
     pub label_ontop: bool,
     /// `ED_edge_type(e)` (types.h:582 char) — `VIRTUAL` on fast edges
@@ -743,6 +781,9 @@ impl Default for EdgeInfo {
             tree_index: -1,
             showboxes: 0,
             label: None,
+            xlabel: None,
+            head_label: None,
+            tail_label: None,
             label_ontop: false,
             edge_type: 0,
             conc_opp_flag: false,
@@ -800,6 +841,13 @@ pub struct DotState {
     /// C `static size_t nboxes` (routespl.c:33) — the same trace's box
     /// counter.
     pub route_nboxes: usize,
+    /// C `static int EdgeLabelsDone` (input.c:709, zeroed at `graph_init`,
+    /// set to 1 at the end of `dot_splines_` — dotsplines.c:469).  The
+    /// `addXLabels` gate reads it (postproc.c:426): with plain edge labels
+    /// already placed by the spline phase, the exterior-label pass skips
+    /// them.  A process static in C — one dot layout per state here, and
+    /// graph_init resets it exactly where C does.
+    pub edge_labels_done: bool,
 }
 
 impl DotState {
@@ -1021,6 +1069,80 @@ pub fn graph_init(g: &Graph, st: &mut DotState) {
     root.exact_ranksep = exact_ranksep;
     root.showboxes = showboxes;
     root.drawing = drawing;
+    st.edge_labels_done = false;
+    // input.c:711 — `do_graph_label(g)`: the root graph's label record
+    // (`GD_has_labels |= GRAPH_LABEL`, `GD_label`, `GD_label_pos`); the
+    // border half is the cluster tail, which the root skips.
+    do_graph_label(g, st, DOT_ROOT);
+}
+
+/// `do_graph_label` (input.c:826-903) — the graph/cluster label record: the
+/// `label` attribute through `make_label`, `GD_has_labels |= GRAPH_LABEL`,
+/// `GD_label_pos` (bottom at the root unless `labelloc=t`; top in a cluster
+/// unless `labelloc=b`; `labeljust` l/r bits) and — clusters only — the
+/// `GD_border` allowance the label's padded dimen occupies (swapped when the
+/// drawing is flipped).
+pub fn do_graph_label(g: &Graph, st: &mut DotState, gi: GraphIx) {
+    let Some(str) = g.attr(&st.graph(gi).path, AttrCat::Graph, "label") else {
+        return;
+    };
+    if str.is_empty() {
+        return;
+    }
+    // `agget` found a non-empty label
+    st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::GRAPH_LABEL;
+    // input.c:852-857 — the font triple reads `sg`'s own attributes, not the
+    // root's (a cluster [fontsize=8] label overrides the root default)
+    let font = crate::common::shape::text::graph_font_at(g, &st.graph(gi).path);
+    let label =
+        crate::common::shape::text::make_graph_label_at(g, &st.graph(gi).path, &str, &font);
+    st.graph_mut(gi).label = Some(label);
+    let labelloc = g
+        .attr(&st.graph(gi).path, AttrCat::Graph, "labelloc")
+        .unwrap_or("");
+    // pos_flag: LABEL_AT_BOTTOM = 0 / AT_TOP = 1 / AT_LEFT = 2 / AT_RIGHT = 4
+    let pos_flag = if gi != DOT_ROOT {
+        if labelloc.starts_with('b') {
+            0u8
+        } else {
+            1
+        }
+    } else if labelloc.starts_with('t') {
+        1
+    } else {
+        0
+    };
+    let mut pos_flag = pos_flag;
+    match g
+        .attr(&st.graph(gi).path, AttrCat::Graph, "labeljust")
+        .unwrap_or("")
+        .as_bytes()
+        .first()
+    {
+        Some(b'l') => pos_flag |= 2,
+        Some(b'r') => pos_flag |= 4,
+        _ => {}
+    }
+    st.graph_mut(gi).label_pos = pos_flag;
+    if gi == DOT_ROOT {
+        return;
+    }
+    // the cluster border allowance (input.c:880-901)
+    let dimen = st.graph(gi).label.as_ref().expect("just set").dimen;
+    let dimen = (
+        dimen.0 + 4.0 * crate::common::shape::GAP, // XPAD
+        dimen.1 + 2.0 * crate::common::shape::GAP, // YPAD
+    );
+    let flip = st.graph(DOT_ROOT).flip();
+    let border = &mut st.graph_mut(gi).border;
+    if !flip {
+        let ix = if pos_flag & 1 != 0 { 2 } else { 0 }; // TOP_IX / BOTTOM_IX
+        border[ix] = dimen;
+    } else {
+        // when rotated, the labels will be restored to TOP or BOTTOM
+        let ix = if pos_flag & 1 != 0 { 1 } else { 3 }; // RIGHT_IX / LEFT_IX
+        border[ix] = (dimen.1, dimen.0);
+    }
 }
 
 // ---------------------------------------------------------------------------

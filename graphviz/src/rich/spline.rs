@@ -30,9 +30,9 @@
 //! family) over the promoted clip.
 
 pub use crate::common::spline::{
-    arrow_flags, arrow_match_name, parse_user_spline, ARR_MOD_INV, ARR_MOD_LEFT, ARR_MOD_OPEN,
-    ARR_MOD_RIGHT, ARR_TYPE_BOX, ARR_TYPE_CROW, ARR_TYPE_CURVE, ARR_TYPE_DIAMOND, ARR_TYPE_DOT,
-    ARR_TYPE_GAP, ARR_TYPE_NORM, ARR_TYPE_NONE, ARR_TYPE_TEE,
+    arrow_flags, arrow_flags_warned, arrow_match_name, parse_user_spline, ARR_MOD_INV,
+    ARR_MOD_LEFT, ARR_MOD_OPEN, ARR_MOD_RIGHT, ARR_TYPE_BOX, ARR_TYPE_CROW, ARR_TYPE_CURVE,
+    ARR_TYPE_DIAMOND, ARR_TYPE_DOT, ARR_TYPE_GAP, ARR_TYPE_NORM, ARR_TYPE_NONE, ARR_TYPE_TEE,
 };
 // T6b promotion: the `clip_and_install` clip half (with `EndShape`, the
 // arrow clips and `MILLIPOINT`) is `common::spline`'s now — the dot router
@@ -40,7 +40,8 @@ pub use crate::common::spline::{
 // §4); the re-export keeps the render callers and the M0 pins resolving.
 // `Bezier` collapses onto the model record (cgraph/model.rs's TODO).
 pub use crate::common::spline::{
-    arrow_end_clip, arrow_start_clip, clip_and_install, EndShape, MILLIPOINT,
+    arrow_end_clip, arrow_start_clip, clip_and_install, EndShape, MILLIPOINT, BITS_PER_ARROW,
+    BITS_PER_ARROW_TYPE, NUMB_OF_ARROW_HEADS,
 };
 pub use crate::cgraph::model::Bezier;
 
@@ -892,4 +893,573 @@ mod user_spline_tests {
         // "0x" + "10" + "p1" — the exponent counts toward the consumed length
         assert_eq!(crate::common::strconv::c_strtod("0x10p1"), Some((32.0, 6)));
     }
+}
+
+
+// ---------------------------------------------------------------------------
+// arrows.c's drawing half (arrows.c:447-1144) — the full arrow-type grammar
+// ---------------------------------------------------------------------------
+
+/// C: `triangle` (arrows.c:466-468) — the three points of the tip's line
+/// join.
+type Triangle = (Pt, Pt, Pt);
+
+/// C: `miter_shape` (arrows.c:470-537) — re-declared here as the shared tip
+/// join; the M0 twin above serves `arrow_type_normal0`'s callers.
+fn miter2(base_left: Pt, p: Pt, base_right: Pt, penwidth: f64) -> Triangle {
+    miter_shape(base_left, p, base_right, penwidth)
+}
+
+/// One draw op of an arrow head (C's interleaved `gvrender_*` calls).
+#[derive(Clone, Debug)]
+pub enum ArrowOp {
+    /// `gvrender_polygon(pts, filled)`.
+    Polygon(Vec<Pt>, bool),
+    /// `gvrender_polyline(pts)`.
+    Polyline(Vec<Pt>),
+    /// `gvrender_ellipse((LL, UR), filled)`.
+    Ellipse((Pt, Pt), bool),
+    /// `gvrender_beziercurve(pts, closed=false)`.
+    Curve(Vec<Pt>),
+}
+
+/// C: `arrow_type_crow0` (arrows.c:659-791) — the 8-point crow / 7-point vee
+/// polygon.
+#[allow(clippy::many_single_char_names)]
+pub fn arrow_type_crow0(
+    mut p: Pt,
+    u: Pt,
+    arrowsize: f64,
+    penwidth: f64,
+    flag: u32,
+    a: &mut [Pt; 9],
+) -> Pt {
+    let mut arrowwidth = 0.45;
+    if penwidth > 4.0 * arrowsize && (flag & ARR_MOD_INV) != 0 {
+        arrowwidth *= penwidth / (4.0 * arrowsize);
+    }
+    let mut shaftwidth = 0.0;
+    if penwidth > 1.0 && (flag & ARR_MOD_INV) != 0 {
+        shaftwidth = 0.05 * (penwidth - 1.0) / arrowsize;
+    }
+    let v = (-u.1 * arrowwidth, u.0 * arrowwidth);
+    let w = (-u.1 * shaftwidth, u.0 * shaftwidth);
+    let mut q = (p.0 + u.0, p.1 + u.1);
+    let m = (p.0 + u.0 * 0.5, p.1 + u.1 * 0.5);
+
+    let origin = (0.0, 0.0);
+    let v_inv = (-v.0, -v.1);
+    let normal_left = if flag & ARR_MOD_RIGHT != 0 { origin } else { v };
+    let normal_right = if flag & ARR_MOD_LEFT != 0 { origin } else { v_inv };
+    let base_left = if flag & ARR_MOD_INV != 0 { normal_right } else { normal_left };
+    let base_right = if flag & ARR_MOD_INV != 0 { normal_left } else { normal_right };
+    let normal_tip = u;
+    let inv_tip = (-u.0, -u.1);
+    let big_p = if flag & ARR_MOD_INV != 0 { inv_tip } else { normal_tip };
+
+    let mut delta_base = (0.0, 0.0);
+    let mut delta_tip = (0.0, 0.0);
+    if u.0 != 0.0 || u.1 != 0.0 {
+        let hyp = big_p.0.hypot(big_p.1);
+        let cos_phi = big_p.0 / hyp;
+        let sin_phi = big_p.1 / hyp;
+        let phi = if big_p.1 > 0.0 { cos_phi.acos() } else { -cos_phi.acos() };
+
+        if (flag & ARR_MOD_LEFT != 0 && flag & ARR_MOD_INV != 0)
+            || (flag & ARR_MOD_RIGHT != 0 && !(flag & ARR_MOD_INV != 0))
+        {
+            let shape = miter2(base_left, big_p, base_right, penwidth);
+            let p2 = shape.2;
+            let dx = p2.0 - big_p.0;
+            let dy = p2.1 - big_p.1;
+            let h = dx.hypot(dy);
+            let cos_alpha = dx / h;
+            let alpha = if dy > 0.0 { cos_alpha.acos() } else { -cos_alpha.acos() };
+            let gamma = alpha - phi;
+            let len = h * gamma.cos();
+            delta_tip = (len * cos_phi, len * sin_phi);
+        } else if (flag & ARR_MOD_LEFT != 0 && !(flag & ARR_MOD_INV != 0))
+            || (flag & ARR_MOD_RIGHT != 0 && flag & ARR_MOD_INV != 0)
+        {
+            let shape = miter2(base_left, big_p, base_right, penwidth);
+            let p1 = shape.1;
+            let dx = p1.0 - big_p.0;
+            let dy = p1.1 - big_p.1;
+            let h = dx.hypot(dy);
+            let cos_alpha = dx / h;
+            let alpha = if dy > 0.0 { cos_alpha.acos() } else { -cos_alpha.acos() };
+            let gamma = alpha - phi;
+            let len = h * gamma.cos();
+            delta_tip = (len * cos_phi, len * sin_phi);
+        } else {
+            let shape = miter2(base_left, big_p, base_right, penwidth);
+            let p3 = shape.0;
+            delta_tip = (p3.0 - big_p.0, p3.1 - big_p.1);
+        }
+        if flag & ARR_MOD_INV != 0 {
+            // vee
+            delta_base = (penwidth / 2.0 * cos_phi, penwidth / 2.0 * sin_phi);
+        } else {
+            // the left and right "toes" of the crow extend in the direction
+            // of the arrow (arrows.c:761-790)
+            let toe_base_left = ((m.0 - q.0) + w.0, (m.1 - q.1) + w.1);
+            let toe_base_right = origin;
+            let toe_p = (v.0 - u.0, v.1 - u.1);
+            let toe_shape = miter2(toe_base_left, toe_p, toe_base_right, penwidth);
+            let p1 = toe_shape.1;
+            let dx = p1.0 - toe_p.0;
+            let dy = p1.1 - toe_p.1;
+            let h = dx.hypot(dy);
+            let cos_alpha = dx / h;
+            let alpha = if dy > 0.0 { cos_alpha.acos() } else { -cos_alpha.acos() };
+            let gamma = alpha - phi;
+            let len = -h * gamma.cos();
+            delta_base = (len * cos_phi, len * sin_phi);
+        }
+    }
+
+    if flag & ARR_MOD_INV != 0 {
+        // vee
+        p.0 -= delta_tip.0;
+        p.1 -= delta_tip.1;
+        q.0 -= delta_tip.0;
+        q.1 -= delta_tip.1;
+        a[0] = p;
+        a[8] = p;
+        a[1] = (q.0 - v.0, q.1 - v.1);
+        a[2] = (m.0 - w.0, m.1 - w.1);
+        a[3] = (q.0 - w.0, q.1 - w.1);
+        a[4] = q;
+        a[5] = (q.0 + w.0, q.1 + w.1);
+        a[6] = (m.0 + w.0, m.1 + w.1);
+        a[7] = (q.0 + v.0, q.1 + v.1);
+        q.0 -= delta_base.0;
+        q.1 -= delta_base.1;
+    } else {
+        // crow
+        p.0 += delta_base.0;
+        p.1 += delta_base.1;
+        q.0 += delta_base.0;
+        q.1 += delta_base.1;
+        a[0] = q;
+        a[8] = q;
+        a[1] = (p.0 - v.0, p.1 - v.1);
+        a[2] = (m.0 - w.0, m.1 - w.1);
+        a[3] = (p.0 + delta_base.0, p.1 + delta_base.1);
+        a[4] = (p.0 + delta_base.0, p.1 + delta_base.1);
+        a[5] = (p.0 + delta_base.0, p.1 + delta_base.1);
+        a[6] = (m.0 + w.0, m.1 + w.1);
+        a[7] = (p.0 + v.0, p.1 + v.1);
+        q.0 += delta_tip.0;
+        q.1 += delta_tip.1;
+    }
+    q
+}
+
+/// C: `arrow_type_gap` (arrows.c:798-815).
+pub fn arrow_type_gap(p: Pt, u: Pt) -> (Pt, Vec<ArrowOp>) {
+    let q = (p.0 + u.0, p.1 + u.1);
+    (q, vec![ArrowOp::Polyline(vec![p, q])])
+}
+
+/// C: `arrow_type_tee` (arrows.c:818-878).
+pub fn arrow_type_tee(mut p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, Vec<ArrowOp>) {
+    let v = (-u.1, u.0);
+    let mut q = (p.0 + u.0, p.1 + u.1);
+    let mut m = (p.0 + u.0 * 0.2, p.1 + u.1 * 0.2);
+    let mut n = (p.0 + u.0 * 0.6, p.1 + u.1 * 0.6);
+
+    let length = u.0.hypot(u.1);
+    let polygon_extend_over_polyline = penwidth / 2.0 - 0.2 * length;
+    if length > 0.0 && polygon_extend_over_polyline > 0.0 {
+        let big_p = (-u.0, -u.1);
+        let hyp = big_p.0.hypot(big_p.1);
+        let cos_phi = big_p.0 / hyp;
+        let sin_phi = big_p.1 / hyp;
+        let delta = (polygon_extend_over_polyline * cos_phi, polygon_extend_over_polyline * sin_phi);
+        p.0 -= delta.0;
+        p.1 -= delta.1;
+        m.0 -= delta.0;
+        m.1 -= delta.1;
+        n.0 -= delta.0;
+        n.1 -= delta.1;
+        q.0 -= delta.0;
+        q.1 -= delta.1;
+    }
+
+    let mut a0 = (m.0 + v.0, m.1 + v.1);
+    let mut a1 = (m.0 - v.0, m.1 - v.1);
+    let mut a2 = (n.0 - v.0, n.1 - v.1);
+    let mut a3 = (n.0 + v.0, n.1 + v.1);
+    if flag & ARR_MOD_LEFT != 0 {
+        a0 = m;
+        a3 = n;
+    } else if flag & ARR_MOD_RIGHT != 0 {
+        a1 = m;
+        a2 = n;
+    }
+    let mut ops = vec![ArrowOp::Polygon(vec![a0, a1, a2, a3], true), ArrowOp::Polyline(vec![p, q])];
+    ops.shrink_to_fit();
+    (q, ops)
+}
+
+/// C: `arrow_type_box` (arrows.c:881-940).
+pub fn arrow_type_box(mut p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, Vec<ArrowOp>) {
+    let v = (-u.1 * 0.4, u.0 * 0.4);
+    let mut m = (p.0 + u.0 * 0.8, p.1 + u.1 * 0.8);
+    let mut q = (p.0 + u.0, p.1 + u.1);
+
+    let mut delta = (0.0, 0.0);
+    if u.0 != 0.0 || u.1 != 0.0 {
+        let big_p = (-u.0, -u.1);
+        let hyp = big_p.0.hypot(big_p.1);
+        let cos_phi = big_p.0 / hyp;
+        let sin_phi = big_p.1 / hyp;
+        delta = (penwidth / 2.0 * cos_phi, penwidth / 2.0 * sin_phi);
+    }
+    p.0 -= delta.0;
+    p.1 -= delta.1;
+    m.0 -= delta.0;
+    m.1 -= delta.1;
+    q.0 -= delta.0;
+    q.1 -= delta.1;
+
+    let mut a0 = (p.0 + v.0, p.1 + v.1);
+    let mut a1 = (p.0 - v.0, p.1 - v.1);
+    let mut a2 = (m.0 - v.0, m.1 - v.1);
+    let mut a3 = (m.0 + v.0, m.1 + v.1);
+    if flag & ARR_MOD_LEFT != 0 {
+        a0 = p;
+        a3 = m;
+    } else if flag & ARR_MOD_RIGHT != 0 {
+        a1 = p;
+        a2 = m;
+    }
+    let filled = flag & ARR_MOD_OPEN == 0;
+    (
+        q,
+        vec![
+            ArrowOp::Polygon(vec![a0, a1, a2, a3], filled),
+            ArrowOp::Polyline(vec![m, q]),
+        ],
+    )
+}
+
+/// C: `arrow_type_diamond0` (arrows.c:943-990).
+pub fn arrow_type_diamond0(mut p: Pt, u: Pt, penwidth: f64, flag: u32, a: &mut [Pt; 5]) -> Pt {
+    let v = (-u.1 / 3.0, u.0 / 3.0);
+    let mut r = (p.0 + u.0 / 2.0, p.1 + u.1 / 2.0);
+    let mut q = (p.0 + u.0, p.1 + u.1);
+
+    let origin = (0.0, 0.0);
+    let unmod_left = (-0.5 * u.0 - v.0, -0.5 * u.1 - v.1);
+    let unmod_right = (-0.5 * u.0 + v.0, -0.5 * u.1 + v.1);
+    let base_left = if flag & ARR_MOD_RIGHT != 0 { origin } else { unmod_left };
+    let base_right = if flag & ARR_MOD_LEFT != 0 { origin } else { unmod_right };
+    let tip = (-u.0, -u.1);
+    let shape = miter2(base_left, tip, base_right, penwidth);
+    let p3 = shape.0;
+    let delta = (p3.0 - tip.0, p3.1 - tip.1);
+
+    p.0 -= delta.0;
+    p.1 -= delta.1;
+    r.0 -= delta.0;
+    r.1 -= delta.1;
+    q.0 -= delta.0;
+    q.1 -= delta.1;
+
+    a[0] = q;
+    a[4] = q;
+    a[1] = (r.0 + v.0, r.1 + v.1);
+    a[2] = p;
+    a[3] = (r.0 - v.0, r.1 - v.1);
+    // the visual starting point of the arrow outline
+    q = (q.0 - delta.0, q.1 - delta.1);
+    q
+}
+
+/// C: `arrow_type_diamond` (arrows.c:993-1011).
+pub fn arrow_type_diamond(p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, Vec<ArrowOp>) {
+    let mut a = [(0.0, 0.0); 5];
+    let q = arrow_type_diamond0(p, u, penwidth, flag, &mut a);
+    let filled = flag & ARR_MOD_OPEN == 0;
+    let op = if flag & ARR_MOD_LEFT != 0 {
+        ArrowOp::Polygon(vec![a[2], a[3], a[4]], filled)
+    } else if flag & ARR_MOD_RIGHT != 0 {
+        ArrowOp::Polygon(vec![a[0], a[1], a[2]], filled)
+    } else {
+        ArrowOp::Polygon(vec![a[0], a[1], a[2], a[3]], filled)
+    };
+    (q, vec![op])
+}
+
+/// C: `arrow_type_dot` (arrows.c:1014-1049).
+pub fn arrow_type_dot(mut p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, Vec<ArrowOp>) {
+    let r = u.0.hypot(u.1) / 2.0;
+    let mut delta = (0.0, 0.0);
+    if u.0 != 0.0 || u.1 != 0.0 {
+        let big_p = (-u.0, -u.1);
+        let hyp = big_p.0.hypot(big_p.1);
+        let cos_phi = big_p.0 / hyp;
+        let sin_phi = big_p.1 / hyp;
+        delta = (penwidth / 2.0 * cos_phi, penwidth / 2.0 * sin_phi);
+        p.0 -= delta.0;
+        p.1 -= delta.1;
+    }
+    let af = (
+        (p.0 + u.0 / 2.0 - r, p.1 + u.1 / 2.0 - r),
+        (p.0 + u.0 / 2.0 + r, p.1 + u.1 / 2.0 + r),
+    );
+    let filled = flag & ARR_MOD_OPEN == 0;
+    let mut q = (p.0 + u.0, p.1 + u.1);
+    q.0 -= delta.0;
+    q.1 -= delta.1;
+    (q, vec![ArrowOp::Ellipse(af, filled)])
+}
+
+/// C: `arrow_type_curve` (arrows.c:1054-1118).
+#[allow(clippy::many_single_char_names)]
+pub fn arrow_type_curve(mut p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, Vec<ArrowOp>) {
+    let arrowwidth = if penwidth > 4.0 { 0.5 * penwidth / 4.0 } else { 0.5 };
+    // C captures the polyline start BEFORE the tip shift (arrows.c:1069:
+    // `a[0] = p;` precedes the delta block), so the stroke runs from the
+    // true tip to the shifted base
+    let a0 = p;
+    if !(flag & ARR_MOD_INV != 0) && (u.0 != 0.0 || u.1 != 0.0) {
+        let big_p = (-u.0, -u.1);
+        let hyp = big_p.0.hypot(big_p.1);
+        let cos_phi = big_p.0 / hyp;
+        let sin_phi = big_p.1 / hyp;
+        let delta = (penwidth / 2.0 * cos_phi, penwidth / 2.0 * sin_phi);
+        p.0 -= delta.0;
+        p.1 -= delta.1;
+    }
+    let q = (p.0 + u.0, p.1 + u.1);
+    let v = (-u.1 * arrowwidth, u.0 * arrowwidth);
+    let w = (v.1, -v.0);
+
+    let mut af = [(0.0, 0.0); 4];
+    af[0] = (p.0 + v.0 + w.0, p.1 + v.1 + w.1);
+    af[3] = (p.0 - v.0 + w.0, p.1 - v.1 + w.1);
+    if flag & ARR_MOD_INV != 0 {
+        af[1] = (p.0 + 0.95 * v.0 + w.0 + w.0 * 4.0 / 3.0, af[0].1 + w.1 * 4.0 / 3.0);
+        af[2] = (p.0 - 0.95 * v.0 + w.0 + w.0 * 4.0 / 3.0, af[3].1 + w.1 * 4.0 / 3.0);
+    } else {
+        af[1] = (p.0 + 0.95 * v.0 + w.0 - w.0 * 4.0 / 3.0, af[0].1 - w.1 * 4.0 / 3.0);
+        af[2] = (p.0 - 0.95 * v.0 + w.0 - w.0 * 4.0 / 3.0, af[3].1 - w.1 * 4.0 / 3.0);
+    }
+    let mut af = af;
+    if flag & ARR_MOD_LEFT != 0 {
+        let (left, right) = crate::common::shape::bezier::bezier(&af, 0.5);
+        // Bezier(AF, 0.5, NULL, AF): the right half overwrites AF
+        af = [right[0], right[1], right[2], right[3]];
+        let _ = left;
+    } else if flag & ARR_MOD_RIGHT != 0 {
+        let (left, _) = crate::common::shape::bezier::bezier(&af, 0.5);
+        af = [left[0], left[1], left[2], left[3]];
+    }
+    (
+        q,
+        vec![
+            ArrowOp::Polyline(vec![a0, q]),
+            ArrowOp::Curve(af.to_vec()),
+        ],
+    )
+}
+
+/// C: `arrow_length` (arrows.c:253-280) — the summed length of every head in
+/// `flag`.
+pub fn arrow_length_total(flag: u32, penwidth: f64, arrowsize: f64) -> f64 {
+    if arrowsize == 0.0 {
+        return 0.0;
+    }
+    let mut length = 0.0;
+    for i in 0..NUMB_OF_ARROW_HEADS {
+        let f = (flag >> (i as u32 * BITS_PER_ARROW)) & ((1 << BITS_PER_ARROW_TYPE) - 1);
+        length += arrow_length_one(f, penwidth, arrowsize);
+    }
+    length
+}
+
+/// `arrow_length`'s per-head summand (the Arrowtypes[] `len` entry).
+pub fn arrow_length_one(f: u32, penwidth: f64, arrowsize: f64) -> f64 {
+    match f {
+        ARR_TYPE_NORM => arrow_length_normal(1.0, arrowsize, penwidth),
+        ARR_TYPE_CROW => arrow_length_crow(1.0, arrowsize, penwidth),
+        ARR_TYPE_TEE => arrow_length_tee(0.5, arrowsize, penwidth),
+        ARR_TYPE_BOX => arrowsize * ARROW_LENGTH + penwidth / 2.0,
+        ARR_TYPE_DIAMOND => arrow_length_diamond(1.2, arrowsize, penwidth),
+        ARR_TYPE_DOT => 0.8 * arrowsize * ARROW_LENGTH + penwidth,
+        ARR_TYPE_CURVE => arrowsize * ARROW_LENGTH + penwidth / 2.0,
+        ARR_TYPE_GAP => 0.5 * arrowsize * ARROW_LENGTH,
+        _ => 0.0,
+    }
+}
+
+/// C: `arrow_length_tee` (arrows.c) — the nominal length plus the polygon
+/// overlap at both ends (C re-tests `at_start` for the end term — bug-for-bug).
+pub fn arrow_length_tee(lenfact: f64, arrowsize: f64, penwidth: f64) -> f64 {
+    let nominal_length = lenfact * arrowsize * ARROW_LENGTH;
+    let mut length = nominal_length;
+    let at_start = penwidth / 2.0 - (1.0 - 0.6) * nominal_length;
+    if at_start > 0.0 {
+        length += at_start;
+    }
+    let at_end = penwidth / 2.0 - 0.2 * nominal_length;
+    if at_start > 0.0 {
+        length += at_end;
+    }
+    length
+}
+
+/// C: `arrow_length_normal` (arrows.c) — the generated outline's overlap
+/// correction.
+pub fn arrow_length_normal(lenfact: f64, arrowsize: f64, penwidth: f64) -> f64 {
+    arrow_length_normal_flagged(lenfact, arrowsize, penwidth, ARR_TYPE_NORM)
+}
+
+/// [`arrow_length_normal`] with the head's own modifier bits (`flag & 0xFF`).
+pub fn arrow_length_normal_flagged(lenfact: f64, arrowsize: f64, penwidth: f64, flag: u32) -> f64 {
+    let p = (0.0, 0.0);
+    let u = (lenfact * arrowsize * ARROW_LENGTH, 0.0);
+    let (q, a) = arrow_type_normal0(p, u, penwidth, flag);
+    let base1 = a[1];
+    let base2 = a[3];
+    let tip = a[2];
+    let full_length: f64 = q.0;
+    let nominal_length = (base1.0 - tip.0).abs();
+    let nominal_base_width = base2.1 - base1.1;
+    let full_base_width = nominal_base_width * full_length / nominal_length;
+    let overlap_at_base = penwidth / 2.0;
+    let length_where_width_is_penwidth = full_length * penwidth / full_base_width;
+    let overlap_at_tip = length_where_width_is_penwidth;
+    let overlap = if flag & ARR_MOD_INV != 0 { overlap_at_tip } else { overlap_at_base };
+    full_length - overlap
+}
+
+/// C: `arrow_length_crow` (arrows.c).
+pub fn arrow_length_crow(lenfact: f64, arrowsize: f64, penwidth: f64) -> f64 {
+    arrow_length_crow_flagged(lenfact, arrowsize, penwidth, ARR_TYPE_CROW)
+}
+
+/// [`arrow_length_crow`] with the head's own modifier bits.
+pub fn arrow_length_crow_flagged(lenfact: f64, arrowsize: f64, penwidth: f64, flag: u32) -> f64 {
+    let mut a = [(0.0, 0.0); 9];
+    let p = (0.0, 0.0);
+    let u = (lenfact * arrowsize * ARROW_LENGTH, 0.0);
+    let q = arrow_type_crow0(p, u, arrowsize, penwidth, flag, &mut a);
+    let base1 = a[1];
+    let base2 = a[7];
+    let tip = a[0];
+    let shaft1 = a[3];
+    let full_length: f64 = q.0;
+    let full_length_without_shaft = full_length - (base1.0 - shaft1.0);
+    let nominal_length = (base1.0 - tip.0).abs();
+    let nominal_base_width = base2.1 - base1.1;
+    let full_base_width = nominal_base_width * full_length_without_shaft / nominal_length;
+    let overlap_at_base = penwidth / 2.0;
+    let length_where_width_is_penwidth = full_length_without_shaft * penwidth / full_base_width;
+    let overlap_at_tip = length_where_width_is_penwidth;
+    let overlap = if flag & ARR_MOD_INV != 0 { overlap_at_base } else { overlap_at_tip };
+    full_length - overlap
+}
+
+/// C: `arrow_length_diamond` (arrows.c).
+pub fn arrow_length_diamond(lenfact: f64, arrowsize: f64, penwidth: f64) -> f64 {
+    let mut a = [(0.0, 0.0); 5];
+    let p = (0.0, 0.0);
+    let u = (lenfact * arrowsize * ARROW_LENGTH, 0.0);
+    let q = arrow_type_diamond0(p, u, penwidth, ARR_TYPE_DIAMOND, &mut a);
+    let base1 = a[3];
+    let base2 = a[1];
+    let tip = a[2];
+    let full_length = q.0 / 2.0;
+    let nominal_length = (base1.0 - tip.0).abs();
+    let nominal_base_width = base2.1 - base1.1;
+    let full_base_width = nominal_base_width * full_length / nominal_length;
+    let length_where_width_is_penwidth = full_length * penwidth / full_base_width;
+    let overlap_at_tip = length_where_width_is_penwidth;
+    2.0 * full_length - overlap_at_tip
+}
+
+/// C: `arrow_gen_type` (arrows.c:1121-1134) — one head's geometry, scaled by
+/// the type's `lenfact · arrowsize`.
+pub fn arrow_gen_type(p: Pt, u: Pt, arrowsize: f64, penwidth: f64, flag: u32) -> (Pt, Vec<ArrowOp>) {
+    let f = flag & ((1 << BITS_PER_ARROW_TYPE) - 1);
+    let lenfact = match f {
+        ARR_TYPE_NORM => 1.0,
+        ARR_TYPE_CROW => 1.0,
+        ARR_TYPE_TEE => 0.5,
+        ARR_TYPE_BOX => 1.0,
+        ARR_TYPE_DIAMOND => 1.2,
+        ARR_TYPE_DOT => 0.8,
+        ARR_TYPE_CURVE => 1.0,
+        ARR_TYPE_GAP => 0.5,
+        _ => return (p, Vec::new()),
+    };
+    let u = (u.0 * lenfact * arrowsize, u.1 * lenfact * arrowsize);
+    match f {
+        ARR_TYPE_NORM => {
+            let (q, a) = arrow_type_normal0(p, u, penwidth, flag);
+            let filled = flag & ARR_MOD_OPEN == 0;
+            let pts = if flag & ARR_MOD_LEFT != 0 {
+                vec![a[0], a[1], a[2]]
+            } else if flag & ARR_MOD_RIGHT != 0 {
+                vec![a[2], a[3], a[4]]
+            } else {
+                vec![a[1], a[2], a[3]]
+            };
+            (q, vec![ArrowOp::Polygon(pts, filled)])
+        }
+        ARR_TYPE_CROW => {
+            let mut a = [(0.0, 0.0); 9];
+            let q = arrow_type_crow0(p, u, arrowsize, penwidth, flag, &mut a);
+            let pts = if flag & ARR_MOD_LEFT != 0 {
+                a[0..5].to_vec()
+            } else if flag & ARR_MOD_RIGHT != 0 {
+                a[4..9].to_vec()
+            } else {
+                a[0..8].to_vec()
+            };
+            (q, vec![ArrowOp::Polygon(pts, true)])
+        }
+        ARR_TYPE_TEE => arrow_type_tee(p, u, penwidth, flag),
+        ARR_TYPE_BOX => arrow_type_box(p, u, penwidth, flag),
+        ARR_TYPE_DIAMOND => arrow_type_diamond(p, u, penwidth, flag),
+        ARR_TYPE_DOT => arrow_type_dot(p, u, penwidth, flag),
+        ARR_TYPE_CURVE => arrow_type_curve(p, u, penwidth, flag),
+        ARR_TYPE_GAP => arrow_type_gap(p, u),
+        _ => (p, Vec::new()),
+    }
+}
+
+/// C: `arrow_gen` (arrows.c:1145-1180) — the whole head stack, drawing ops
+/// only (the caller supplies the arrow style: C resets to
+/// `defaultlinestyle` and sets the penwidth first).
+pub fn arrow_gen(
+    mut p: Pt,
+    mut u: Pt,
+    arrowsize: f64,
+    penwidth: f64,
+    flag: u32,
+) -> Vec<ArrowOp> {
+    let mut ops = Vec::new();
+    // generate arrowhead vector
+    u = (u.0 - p.0, u.1 - p.1);
+    let eps = ARROW_EPSILON;
+    let s = ARROW_LENGTH / (u.0.hypot(u.1) + eps);
+    u.0 += if u.0 >= 0.0 { eps } else { -eps };
+    u.1 += if u.1 >= 0.0 { eps } else { -eps };
+    u.0 *= s;
+    u.1 *= s;
+    for i in 0..NUMB_OF_ARROW_HEADS {
+        let f = (flag >> (i as u32 * BITS_PER_ARROW)) & ((1 << BITS_PER_ARROW) - 1);
+        if f == ARR_TYPE_NONE {
+            break;
+        }
+        let (np, o) = arrow_gen_type(p, u, arrowsize, penwidth, f);
+        ops.extend(o);
+        p = np;
+    }
+    ops
 }

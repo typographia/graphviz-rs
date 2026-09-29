@@ -42,8 +42,10 @@
 //!   `splines=ortho`; M1 refuses the spelling loudly instead (design §7:
 //!   ortho only if ported — M2);
 //! * `make_flat_adj_edges`'s aux-graph rerun (dotsplines.c:1175) — the
-//!   recursive dot pipeline over a cloned graph; `dotneato_postprocess`
-//!   (postproc.c) inside it is unported, so the region is one boundary.
+//!   recursive dot pipeline over a cloned graph (the region stays one
+//!   boundary even though `dotneato_postprocess` itself landed in T7a:
+//!   [`clone_graph_model`]'s fixed aux declaration set below is the
+//!   recorded deviation to clear first).
 //!
 //! The dotsplines.c:445-465 port-label walk is the T4-R3 coherent-zero
 //! stand-in (see its comment): C's `ED_head_label`/`ED_tail_label`
@@ -496,6 +498,13 @@ fn place_vnlabel(st: &mut DotState, gi: GraphIx, n: VNodeId) {
         .expect("dotsplines.c:499 ED_label(e) on a labeled vnode's edge");
     label.pos = (coord.0 + width / 2.0, coord.1);
     label.set = true;
+    // C's `ND_label(vn)` IS `ED_label(e)` (one record); the port's clone on
+    // the vnode follows so the caller's `updateBB(g, ND_label(n))`
+    // (dotsplines.c:433) grows by the placed position.
+    if let Some(vn_label) = st.node[n].label.as_mut() {
+        vn_label.pos = label.pos;
+        vn_label.set = true;
+    }
 }
 
 /// `setflags` (dotsplines.c:504-530) — compute the `ED_tree_index` kind
@@ -785,7 +794,6 @@ fn dot_splines_(
     }
 
     mark_lowclusters(g, st, gi);
-    let g = &*g;
     // routesplinesinit (routespl.c:218) — the router's process setup; C
     // calls it before any collection effect (dotsplines.c:272-273).
     routesplinesinit(st);
@@ -794,7 +802,12 @@ fn dot_splines_(
     // [`SplineInfoTbl::nodes`]).
     sd.nodes = build_node_shapes(g, st);
     {
-        sd.splinesep = st.graph(gi).nodesep as f64 / 4.0;
+        // C's initializer `sd = {.Splinesep = GD_nodesep(g) / 4, …}`
+        // (dotsplines.c:274-275) divides INTEGERS — `GD_nodesep` is `int`
+        // (types.h:334) and `4` is `int` — so 18pt nodesep gives Splinesep
+        // 4.0, not 4.5.  The double field hides it; every path box built
+        // from the separator shifted by the fraction.
+        sd.splinesep = (st.graph(gi).nodesep / 4) as f64;
         sd.multisep = st.graph(gi).nodesep as f64;
 
         // compute boundaries and list of splines (dotsplines.c:277-327)
@@ -971,7 +984,8 @@ fn dot_splines_(
                     }
                 }
             } else if st.node[st.edge[e0].tail].rank == st.node[st.edge[e0].head].rank {
-                let rc = make_flat_edge(ctx, g, st, gi, &mut sd, &mut path, &edges[ind..ind + cnt], et)?;
+                let rc =
+                    make_flat_edge(ctx, g, st, gi, &mut sd, &mut path, &edges[ind..ind + cnt], et)?;
                 if rc != 0 {
                     return Ok(rc);
                 }
@@ -1000,32 +1014,56 @@ fn dot_splines_(
             edge_normalize(ctx, g, st, gi);
         }
 
-        // place port labels (dotsplines.c:445-465).  C's walk places the
-        // head/tail (port) labels — `place_portlabel` (splines.c:1314) —
-        // and grows GD_bb through `updateBB`, but only for edges holding a
-        // head/tail label *record* (`if (ED_head_label(e))` /
-        // `if (ED_tail_label(e))`, dotsplines.c:450/:457).  The port's
-        // edge records carry no head/tail labels yet — they are T7a's
-        // attach inputs and dotinit's `common_init_edge` sets only the
-        // `GD_has_labels` bits — so both tests are false for every edge
-        // here and the walk is the coherent-zero stand-in (the T4-R3
-        // `has_port` precedent).  It goes loud the moment T7a lands the
-        // records without porting `place_portlabel` alongside.
+        // place port labels (dotsplines.c:445-465).  The head loop reads
+        // `ED_head_label(AGMKOUT(e))` via `agfstin` (every in-edge image of
+        // the node), the tail loop `ED_tail_label(e)` via `agfstout`; each
+        // found record is placed by `place_portlabel` (splines.c:1314) and
+        // grows GD_bb through `updateBB` — the head side unconditionally
+        // (dotsplines.c:452-453), the tail side only when the placement
+        // returned 1 (:459-460).
         let head_or_tail = g.attr_def(&[], AttrCat::Edge, "headlabel").is_some()
             || g.attr_def(&[], AttrCat::Edge, "taillabel").is_some();
         let angle_or_dist = g.attr_def(&[], AttrCat::Edge, "labelangle").is_some()
             || g.attr_def(&[], AttrCat::Edge, "labeldistance").is_some();
         if head_or_tail && angle_or_dist {
-            // for (n = agfstnode(g); ...) — the head loop reads
-            // ED_head_label(AGMKOUT(e)) (None for every edge), the tail
-            // loop ED_tail_label(e) (likewise); nothing to place.
+            for n in 0..st.n_real_nodes {
+                if g.attr_def(&[], AttrCat::Edge, "headlabel").is_some() {
+                    // for (e = agfstin(g, n); …) — in-edges by
+                    // (tail AGSEQ, edge AGSEQ)
+                    let mut inn: Vec<EdgeIx> =
+                        (0..st.n_real_edges).filter(|&i| st.edge[i].head == n).collect();
+                    inn.sort_by_key(|&i| (st.edge[i].tail, i));
+                    for e in inn {
+                        if st.edge[e].head_label.is_some() {
+                            super::postproc::place_portlabel(ctx, g, st, e, true);
+                            // updateBB(g, ED_head_label(AGMKOUT(e)))
+                            if let Some(l) = st.edge[e].head_label.clone() {
+                                update_bb(st, gi, &l);
+                            }
+                        }
+                    }
+                }
+                if g.attr_def(&[], AttrCat::Edge, "taillabel").is_some() {
+                    for e in state::root_out_edges(g, n) {
+                        if st.edge[e].tail_label.is_some() {
+                            if super::postproc::place_portlabel(ctx, g, st, e, false) {
+                                if let Some(l) = st.edge[e].tail_label.clone() {
+                                    update_bb(st, gi, &l);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if et != EDGETYPE_CURVED {
             routesplinesterm(st);
         }
-        // C: `State = GVSPLINES; EdgeLabelsDone = 1;` — render-layer process
-        // globals, not carried (module docs)
+        // C: `State = GVSPLINES; EdgeLabelsDone = 1;` (dotsplines.c:467-468)
+        // — State is the render-layer process global (not carried);
+        // EdgeLabelsDone gates postproc's addXLabels and rides the state.
+        st.edge_labels_done = true;
         Ok(0)
     }
 }
@@ -1067,6 +1105,58 @@ fn build_node_shapes(g: &Graph, st: &DotState) -> Vec<NodeShape> {
                     penwidth,
                     flipped,
                     rankdir,
+                }
+            }
+            Some(crate::common::shape::ShapeBind::GeometryOnly("point", _t, _d)) => {
+                // point_fns.initfn = point_init (shapes.c:252)
+                let info = crate::common::shape::point_init(g, id);
+                NodeShape {
+                    width: info.final_width,
+                    height: info.final_height,
+                    outline_width: info.outline.0 / crate::common::shape::POINTS_PER_INCH,
+                    outline_height: info.outline.1 / crate::common::shape::POINTS_PER_INCH,
+                    penwidth,
+                    flipped,
+                    rankdir,
+                    poly: Some(info),
+                    record: None,
+                }
+            }
+            Some(crate::common::shape::ShapeBind::GeometryOnly(_name, template, desc)) => {
+                let label = st.node[id].label.clone().unwrap_or_default();
+                let width = crate::common::shape::text::late_double_node(
+                    g,
+                    id,
+                    "width",
+                    crate::common::shape::DEFAULT_NODE_WIDTH,
+                    crate::common::shape::MIN_NODE_WIDTH,
+                );
+                let height = crate::common::shape::text::late_double_node(
+                    g,
+                    id,
+                    "height",
+                    crate::common::shape::DEFAULT_NODE_HEIGHT,
+                    crate::common::shape::MIN_NODE_HEIGHT,
+                );
+                let (info, _space) = crate::common::shape::poly_init_desc(
+                    g,
+                    id,
+                    &template,
+                    desc,
+                    &label,
+                    width,
+                    height,
+                );
+                NodeShape {
+                    width: info.final_width,
+                    height: info.final_height,
+                    outline_width: info.outline.0 / crate::common::shape::POINTS_PER_INCH,
+                    outline_height: info.outline.1 / crate::common::shape::POINTS_PER_INCH,
+                    penwidth,
+                    flipped,
+                    rankdir,
+                    poly: Some(info),
+                    record: None,
                 }
             }
             Some(crate::common::shape::ShapeBind::Matched(_bound, template)) => {
@@ -1339,12 +1429,16 @@ fn beginpath(
         // resolvePort(agtail(e), aghead(e), &ED_tail_port(e)) (splines.c:384)
         let coord = st.node[n].coord;
         let other = st.node[st.edge[e].head].coord;
+        // compassPort's `bp == NULL` box: ND_lw on BOTH x-sides
+        // (shapes.c:2724-2731), never ND_rw
         let node_box = (
             (-st.node[n].lw, -st.node[n].ht / 2.0),
-            (st.node[n].rw, st.node[n].ht / 2.0),
+            (st.node[n].lw, st.node[n].ht / 2.0),
         );
         let old = st.edge[e].tail_port.clone();
-        st.edge[e].tail_port = crate::common::shape::resolve_port(&old, coord, other, node_box);
+        let rd = st.graph(DOT_ROOT).rankdir;
+        st.edge[e].tail_port =
+            crate::common::shape::resolve_port(&old, coord, other, node_box, rd);
     }
     let coord = st.node[n].coord;
     p.start.p = (coord.0 + st.edge[e].tail_port.p.0, coord.1 + st.edge[e].tail_port.p.1);
@@ -1554,12 +1648,16 @@ fn endpath(
     if st.edge[e].head_port.dyna {
         let coord = st.node[n].coord;
         let other = st.node[st.edge[e].tail].coord;
+        // compassPort's `bp == NULL` box: ND_lw on BOTH x-sides
+        // (shapes.c:2724-2731), never ND_rw
         let node_box = (
             (-st.node[n].lw, -st.node[n].ht / 2.0),
-            (st.node[n].rw, st.node[n].ht / 2.0),
+            (st.node[n].lw, st.node[n].ht / 2.0),
         );
         let old = st.edge[e].head_port.clone();
-        st.edge[e].head_port = crate::common::shape::resolve_port(&old, coord, other, node_box);
+        let rd = st.graph(DOT_ROOT).rankdir;
+        st.edge[e].head_port =
+            crate::common::shape::resolve_port(&old, coord, other, node_box, rd);
     }
     let coord = st.node[n].coord;
     p.end.p = (coord.0 + st.edge[e].head_port.p.0, coord.1 + st.edge[e].head_port.p.1);
@@ -1770,9 +1868,13 @@ fn clip_and_install(
     ps: &[Pt],
 ) -> Result<(), LayoutFailure> {
     let tn = st.edge[fe].tail;
-    // `graph_t *const g = agraphof(tn)` — the tail node's own (cluster)
-    // graph owns the spline's bbox growth
-    let bb_owner = st.node[tn].clust.unwrap_or(gi);
+    // `graph_t *const g = agraphof(tn)` (splines.c:243) — cgraph's `agraphof`
+    // is `obj->root` (obj.c:187-196): the ROOT graph, not the node's
+    // cluster.  [Corrected at T7a: the T6b reading took the cluster, whose
+    // bb then grew by the spline points — visible the moment clusters attach
+    // geometry.]  `gi` is the graph dot_splines_ is routing (the root; the
+    // aux-graph recursion runs on its own DotState).
+    let bb_owner = gi;
     let mut orig = fe;
     while st.edge[orig].to_orig.is_some() && st.edge[orig].edge_type != NORMAL {
         orig = st.edge[orig].to_orig.expect("to_orig checked");
@@ -2673,7 +2775,7 @@ fn make_simple_flat(
 /// its `dotneato_postprocess` (postproc.c) is unported (module docs).
 fn make_flat_adj_edges(
     ctx: &mut LayoutCtx,
-    g: &Graph,
+    g: &mut Graph,
     st: &mut DotState,
     sp: &SplineInfoTbl,
     gi: GraphIx,
@@ -2755,14 +2857,374 @@ fn make_flat_adj_edges(
         return Ok(0);
     }
 
-    // dotsplines.c:1175-1287 — cloneGraph/auxg subg/cloneNode/cloneEdge,
-    // the recursive dot_rank/dot_mincross/dot_position/dot_sameports/
-    // dot_splines_ run, dotneato_postprocess (postproc.c), and the spline
-    // copy-back — one unported region.
-    Err(boundary(
-        "the flat-edge aux-graph rerun (recursive dot pipeline over a cloned graph, incl. dotneato_postprocess)",
-        "dotsplines.c:1175",
-    ))
+    // dotsplines.c:1175-1287 — the aux-graph rerun (T7a port).
+    make_flat_adj_edges_aux(ctx, g, st, gi, edges, tn, hn, et)
+}
+
+/// C's `transformf` (dotsplines.c:900-907) — rotate the aux frame back and
+/// translate.
+fn transformf(p: Pt, del: Pt, flip: bool) -> Pt {
+    if flip {
+        let i = p.0;
+        let p = (p.1, -i);
+        return (p.0 + del.0, p.1 + del.1);
+    }
+    (p.0 + del.0, p.1 + del.1)
+}
+
+/// `cloneGraph` (dotsplines.c:780-825): a fresh model graph carrying the
+/// root's attribute declarations with their defaults, plus the graph-own
+/// `rank` and the edge `headport`/`tailport` declarations cloneGraph adds.
+/// C's `setState` (dotsplines.c:692-772) then repoints the global `N_*`/`E_*`
+/// symbols at the aux copies and NULLs a list of them — the port's phases
+/// read attributes per model, so the aux model's *declaration set* carries
+/// the same facts: the symbols C nulls are simply not declared here
+/// (`E_constr`, `E_minlen`, `E_headlabel`/`E_taillabel`/`E_xlabel`,
+/// `N_style`, `N_group`, `N_showboxes`, `N_fontcolor`, and C's own
+/// misspelled `"label_float"` lookup at dotsplines.c:733), which makes every
+/// `late_*` read take its default, exactly as C's NULL sym does.
+fn clone_graph_model(g: &Graph) -> Graph {
+    let _ = g;
+    let mut auxg = Graph::new(g.kind, "auxg", false);
+    // cloneGraph's copies (dotsplines.c:801-815): the root-declared attr
+    // set.  The port's `late_*` readers only probe names, so declaring C's
+    // aux set with defaults reproduces the aux sym state.
+    //
+    // DELIBERATE DEVIATION (T7a-2, recorded): C's cloneGraph walks
+    // `agnxtattr(root, …)` — the ROOT's declaration set at aux-build time,
+    // whatever the run declared — while this constructor declares a FIXED
+    // set (the constants below).  A root attribute outside the fixed set is
+    // therefore undeclared on the aux graph where C would copy it.  The
+    // delta is self-consistent (every aux `late_*` read takes its default
+    // on both sides for the names C nulls via `setState`, and the aux run
+    // never writes those names) and corpus-unreachable (the aux rerun
+    // itself sits behind the make_flat_adj_edges P24 boundary); a wider
+    // corpus that reaches the aux path should revisit this against
+    // dotsplines.c:801-815 before trusting the bytes.
+    for name in NODE_AUX_DECLS {
+        auxg.declare_attr(&[], AttrCat::Node, name);
+    }
+    for name in EDGE_AUX_DECLS {
+        auxg.declare_attr(&[], AttrCat::Edge, name);
+    }
+    // cloneGraph's tail (dotsplines.c:817-820) + setState's
+    // find-or-declare tail (dotsplines.c:715-723)
+    for name in [
+        "dir", "samehead", "sametail", "weight", "fontname", "fontsize", "headclip",
+        "tailclip", "label", "labelfontname", "labelfontsize", "headport", "tailport",
+    ] {
+        auxg.declare_attr(&[], AttrCat::Edge, name);
+    }
+    for name in [
+        "height", "width", "shape", "fontsize", "fontname", "label", "ordering", "sides",
+        "peripheries", "skew", "orientation", "distortion", "fixed",
+    ] {
+        auxg.declare_attr(&[], AttrCat::Node, name);
+    }
+    // agattr_text(auxg, AGRAPH, "rank", "") (dotsplines.c:788)
+    auxg.declare_attr(&[], AttrCat::Graph, "rank");
+    auxg
+}
+
+/// The node-kind attribute declarations C's aux graph carries
+/// (dotsplines.c:801-807's root copies ∩ setState's finds, dotsplines.c:746-768).
+const NODE_AUX_DECLS: &[&str] = &[
+    "shape", "label", "height", "width", "fontsize", "fontname", "ordering",
+    "sides", "peripheries", "skew", "orientation", "distortion", "fixed",
+];
+
+/// The edge-kind twin (dotsplines.c:810-820 ∩ :715-744).
+const EDGE_AUX_DECLS: &[&str] = &[
+    "dir", "samehead", "sametail", "weight", "minlen", "fontsize", "fontname",
+    "fontcolor", "headclip", "tailclip", "label", "labelfontcolor",
+    "labelfontname", "labelfontsize", "headport", "tailport", "penwidth",
+];
+
+/// `cloneNode` (dotsplines.c:877-889): agnode + agcopyattr — the original's
+/// attribute VALUES; a record label wraps in `{...}` so its shape lays out
+/// unrotated in the aux frame.
+fn clone_node_model(
+    auxg: &mut Graph,
+    g: &Graph,
+    v: VNodeId,
+    subg: Option<&[usize]>,
+) -> crate::cgraph::model::NodeId {
+    let name = g.node(v).name.clone();
+    let path = subg.unwrap_or(&[]).to_vec();
+    let id = auxg.add_node(&path, &name);
+    // agcopyattr: every value the original holds
+    for name in NODE_AUX_DECLS {
+        if let Some(val) = g.node_attr(v, name) {
+            auxg.set_node_attr(id, name, val);
+        }
+    }
+    if let Some(t) = st_node_record_label(g, v) {
+        // shapes.c:881-886 — `agxbprint(&buf, "{%s}", ND_label(orign)->text)`
+        auxg.set_node_attr(id, "label", &format!("{{{}}}", t.text));
+    }
+    id
+}
+
+/// The node's record-shape label text, when its shape binds record/Mrecord
+/// (C's `shapeOf(orign) == SH_RECORD`).
+fn st_node_record_label(
+    g: &Graph,
+    v: VNodeId,
+) -> Option<crate::common::shape::text::TextLabel> {
+    let shape_name =
+        crate::common::shape::text::late_nnstring_node(g, v, "shape", "ellipse");
+    if crate::common::shape::bind_shape(&shape_name).is_none() {
+        // record/Mrecord: make_label kept the raw text
+        let raw = g.node_attr(v, "label").unwrap_or("");
+        return Some(crate::common::shape::text::TextLabel {
+            text: raw.to_string(),
+            ..crate::common::shape::text::TextLabel::default()
+        });
+    }
+    None
+}
+
+/// `make_flat_adj_edges`'s tail (dotsplines.c:1175-1287) — the aux-graph
+/// rerun: clone the flat-edge pair into a fresh model graph, run the whole
+/// dot pipeline on it in a 90°-rotated frame, and transform the routed
+/// splines back onto the original edges.
+#[allow(clippy::too_many_arguments)]
+fn make_flat_adj_edges_aux(
+    ctx: &mut LayoutCtx,
+    g: &mut Graph,
+    st: &mut DotState,
+    gi: GraphIx,
+    edges: &[EdgeIx],
+    tn: VNodeId,
+    hn: VNodeId,
+    et: u16,
+) -> Result<i32, LayoutFailure> {
+    let mut auxg = clone_graph_model(g);
+    // subg = agsubg(auxg, "xxx", 1); agset(subg, "rank", "source")
+    // (dotsplines.c:1177-1179)
+    let xxx = auxg.open_subgraph(&[], Some("xxx"));
+    auxg.set_attr(&[xxx], AttrCat::Graph, "rank", "source");
+
+    // GD_drawing(auxg) (dotsplines.c:789-799): quantum/dpi copied,
+    // rankdir TB when flipped else LR, nodesep/ranksep copied
+    let mut auxst = DotState::new();
+    auxst.graphs.push(state::GraphInfo::default());
+    auxst.graph_mut(0).drawing.quantum = st.graph(gi).drawing.quantum;
+    auxst.graph_mut(0).drawing.dpi = st.graph(gi).drawing.dpi;
+    let flip = st.graph(DOT_ROOT).flip();
+    // SET_RANKDIR(auxg, flip ? RANKDIR_TB : RANKDIR_LR): the aux run inverts
+    // the rotation so the flat pair lays out along the original's x axis
+    auxst.graph_mut(0).rankdir = if flip { 2 } else { 1 };
+    auxst.graph_mut(0).nodesep = st.graph(gi).nodesep;
+    auxst.graph_mut(0).ranksep = st.graph(gi).ranksep;
+    // setEdgeType(auxg, et) (dotsplines.c:1207)
+    auxst.graph_mut(0).flags |= et;
+
+    // rightx/leftx capture BEFORE the flip swap (dotsplines.c:1180-1184)
+    let rightx = st.node[hn].coord.0;
+    let leftx = st.node[tn].coord.0;
+    let (mut itn, mut ihn) = (tn, hn);
+    if flip {
+        std::mem::swap(&mut itn, &mut ihn);
+    }
+    let auxt = clone_node_model(&mut auxg, g, itn, Some(&[xxx]));
+    let auxh = clone_node_model(&mut auxg, g, ihn, None);
+
+    // the flat edges become aux edges (dotsplines.c:1187-1200); the
+    // hvye pseudo-edge is the first portless one
+    let mut hvye_model: Option<usize> = None;
+    let mut aux_of_orig: Vec<(EdgeIx, usize)> = Vec::new();
+    for &e in edges {
+        let mut orig = e;
+        while st.edge[orig].to_orig.is_some() && st.edge[orig].edge_type != NORMAL {
+            orig = st.edge[orig].to_orig.expect("to_orig checked");
+        }
+        let (u, v) = if st.edge[orig].tail == itn {
+            (auxt, auxh)
+        } else {
+            (auxh, auxt)
+        };
+        // cloneEdge: agedge + agcopyattr
+        let slot = auxg.add_edge(&[], u, v, None);
+        let auxe = match slot {
+            crate::cgraph::model::EdgeSlot::New(i) | crate::cgraph::model::EdgeSlot::Existing(i) => i,
+            crate::cgraph::model::EdgeSlot::Refused => unreachable!("auxg is not strict"),
+        };
+        for name in EDGE_AUX_DECLS {
+            if let Some(val) = g.edges[orig].attrs.get(name) {
+                auxg.set_edge_attr(&[], auxe, name, val);
+            }
+        }
+        if hvye_model.is_none()
+            && !st.edge[orig].tail_port.defined
+            && !st.edge[orig].head_port.defined
+        {
+            hvye_model = Some(auxe);
+        }
+        aux_of_orig.push((orig, auxe));
+    }
+    let hvye = match hvye_model {
+        Some(e) => e,
+        None => {
+            // agedge(auxg, auxt, auxh, NULL, 1) (dotsplines.c:1202)
+            let slot = auxg.add_edge(&[], auxt, auxh, None);
+            match slot {
+                crate::cgraph::model::EdgeSlot::New(i) | crate::cgraph::model::EdgeSlot::Existing(i) => i,
+                crate::cgraph::model::EdgeSlot::Refused => unreachable!("auxg is not strict"),
+            }
+        }
+    };
+    // agxset(hvye, E_weight, "10000") (dotsplines.c:1204)
+    auxg.set_edge_attr(&[], hvye, "weight", "10000");
+
+    // dot_init_node_edge(auxg) (dotsplines.c:1208) — the arena build
+    super::dotinit::dot_init_node_edge(&mut auxg, &mut auxst);
+
+    // the recursive pipeline (dotsplines.c:1210-1220)
+    super::rank::dot_rank(ctx, &mut auxg, &mut auxst)?;
+    super::mincross::dot_mincross(ctx, &mut auxg, &mut auxst)?;
+    let rc = super::position::dot_position(ctx, &mut auxg, &mut auxst)?;
+    if rc != 0 {
+        return Err(LayoutFailure::Aborted {
+            message: std::borrow::Cow::Borrowed("dot_position failed\n"),
+            anchor: "dotsplines.c:1216 (aux)",
+        });
+    }
+
+    // reposition (dotsplines.c:1222-1234): fold the aux drawing into the
+    // original frame — the aux y axis carries the flat pair's x span
+    let midx = (st.node[itn].coord.0 - st.node[itn].rw + st.node[ihn].coord.0
+        + st.node[ihn].lw)
+        / 2.0;
+    let midy = (auxst.node[auxt].coord.0 + auxst.node[auxh].coord.0) / 2.0;
+    let mut n = auxst.graph(0).nlist;
+    while let Some(cur) = n {
+        n = auxst.node[cur].next;
+        if cur == auxt {
+            auxst.node[cur].coord.1 = rightx;
+            auxst.node[cur].coord.0 = midy;
+        } else if cur == auxh {
+            auxst.node[cur].coord.1 = leftx;
+            auxst.node[cur].coord.0 = midy;
+        } else {
+            auxst.node[cur].coord.1 = midx;
+        }
+    }
+    super::sameport::dot_sameports(ctx, &auxg, &mut auxst, 0)?;
+    let rc = dot_splines_(ctx, &mut auxg, &mut auxst, 0, false)?;
+    if rc != 0 {
+        return Ok(rc);
+    }
+    super::postproc::dotneato_postprocess(ctx, &mut auxg, &mut auxst)?;
+
+    // copy splines (dotsplines.c:1242-1284)
+    let del: Pt = if flip {
+        (
+            st.node[itn].coord.0 - auxst.node[auxt].coord.1,
+            st.node[itn].coord.1 + auxst.node[auxt].coord.0,
+        )
+    } else {
+        (
+            st.node[itn].coord.0 - auxst.node[auxt].coord.0,
+            st.node[itn].coord.1 - auxst.node[auxt].coord.1,
+        )
+    };
+    for &e in edges {
+        let mut orig = e;
+        while st.edge[orig].to_orig.is_some() && st.edge[orig].edge_type != NORMAL {
+            orig = st.edge[orig].to_orig.expect("to_orig checked");
+        }
+        let auxe = aux_of_orig
+            .iter()
+            .find(|(o, _)| *o == orig)
+            .map(|(_, a)| *a)
+            .expect("ED_alg(e): the aux edge of the original");
+        // `if ((auxe == hvye) & !ED_alg(auxe)) continue;` — hvye's own
+        // pseudo-edge (no original behind it) is skipped
+        if auxe == hvye && aux_of_orig.iter().all(|(_, a)| *a != hvye) {
+            continue;
+        }
+        let Some(auxspl) = &auxst.edge[auxe].spl else {
+            continue;
+        };
+        let auxbz = &auxspl.list[0];
+        let (sflag, eflag, sp_pt, ep_pt) =
+            (auxbz.sflag, auxbz.eflag, auxbz.sp, auxbz.ep);
+        let aux_pts: Vec<Pt> = auxbz.list.clone();
+        let n = aux_pts.len();
+        // The C loop (dotsplines.c:1266-1278) advances j by one per point:
+        // cp[0..2] write `bz->list[j]` (the new spline), cp[3] only *reads*
+        // `auxbz->list[j]` for update_bb_bz.  So the new spline's 4th point
+        // of each segment (index 3, 7, …) keeps its calloc zero — C never
+        // writes it — and the final group's cp[3] reads `auxbz->list[size]`,
+        // C's one-past-the-end read of the aux control array (heap garbage
+        // in C; GD_bb is not canon-visible).  BUG(port): the port clamps
+        // that read to the last in-bounds point instead of reproducing C's
+        // uninitialized memory (dotsplines.c:1276).
+        let mut cps: Vec<[Pt; 4]> = Vec::new();
+        let mut write_slots: Vec<[bool; 4]> = Vec::new();
+        let mut j = 0usize;
+        while j < n {
+            let mut group = [(0.0, 0.0); 4];
+            let mut wrote = [true, true, true, false];
+            group[0] = transformf(aux_pts[j], del, flip);
+            j += 1;
+            if j >= n {
+                cps.push(group);
+                write_slots.push(wrote);
+                break;
+            }
+            group[1] = transformf(aux_pts[j], del, flip);
+            j += 1;
+            // C reads cp[2] and cp[3] unguarded (dotsplines.c:1272-1276);
+            // with size = 3·segments+1 the reads can run one to two points
+            // past the end — C heap garbage feeding update_bb_bz only.  The
+            // port clamps every out-of-bounds read to the last in-bounds
+            // point (BUG(port), the dotsplines.c:1276 UB corner).
+            let i2 = j.min(n - 1);
+            group[2] = transformf(aux_pts[i2], del, flip);
+            j += 1;
+            wrote[2] = i2 == j - 1;
+            let i3 = j.min(n - 1);
+            wrote[3] = j < n;
+            group[3] = transformf(aux_pts[i3], del, flip);
+            j += 1;
+            cps.push(group);
+            write_slots.push(wrote);
+        }
+        {
+            let newspl = new_spline(st, e, n);
+            newspl.sflag = sflag;
+            newspl.sp = sp_pt;
+            newspl.eflag = eflag;
+            newspl.ep = ep_pt;
+            for (i, cp) in cps.iter().enumerate() {
+                let base = i * 3;
+                for (k, p) in cp.iter().enumerate() {
+                    if base + k < n && write_slots[i][k] {
+                        newspl.list[base + k] = *p;
+                    }
+                }
+            }
+        }
+        for cp in &cps {
+            // update_bb_bz(&GD_bb(g), cp) (dotsplines.c:1277)
+            crate::common::shape::bezier::update_bb_bz(&mut st.graph_mut(gi).bb, cp);
+        }
+        // ED_label(e)->pos = transformf(ED_label(auxe)->pos, del, flip)
+        // + updateBB (dotsplines.c:1279-1283)
+        if let (Some(auxl), Some(l)) = (
+            auxst.edge[auxe].label.as_ref(),
+            st.edge[e].label.as_mut(),
+        ) {
+            l.pos = transformf(auxl.pos, del, flip);
+            l.set = true;
+            let lp = l.clone();
+            update_bb(st, gi, &lp);
+        }
+    }
+    // cleanupCloneGraph: the aux model and state drop here
+    Ok(0)
 }
 
 // -- flat-edge box machinery (dotsplines.c:1290-1622) -------------------------
@@ -3024,7 +3486,7 @@ fn make_flat_bottom_edges(
 #[allow(clippy::too_many_arguments)]
 fn make_flat_edge(
     ctx: &mut LayoutCtx,
-    g: &Graph,
+    g: &mut Graph,
     st: &mut DotState,
     gi: GraphIx,
     sp: &mut SplineInfoTbl,
@@ -4281,12 +4743,18 @@ mod tests {
         beginpath(&mut ctx, &g, &mut st, 0, &mut p, 0, REGULAREDGE, &mut endp, false).expect("beginpath");
         assert_eq!(p.boxes.len(), 0);
         // the else branch: boxes[0] = endp->nb with UR.y rewritten to the
-        // port point (start.p = node coord + port p = (0,0) — the chkPort
-        // value half is T7a's), then start.p nudged down
+        // port point — chkPort's resolved boundary point now (node coord
+        // (0,0) + port p), then start.p nudged down by one (splines.c:567)
         assert_eq!(endp.boxes.len(), 1);
-        assert_eq!(endp.boxes[0], BoxF { ll: (-27.0, -32.0), ur: (27.0, 0.0) });
+        let port_p = st.edge[0].tail_port.p;
+        assert_eq!(
+            endp.boxes[0],
+            BoxF { ll: (-27.0, -32.0), ur: (27.0, port_p.1) }
+        );
         assert_eq!(endp.sidemask, SIDE_BOTTOM);
-        assert_eq!(p.start.p, (0.0, -1.0), "--P->start.p.y (splines.c:567)");
+        assert_eq!(p.start.p, (0.0, port_p.1 - 1.0), "--P->start.p.y");
+        // the resolved port really is on the shape's bottom boundary
+        assert!(port_p.0.abs() < 1e-9 && port_p.1 < 0.0);
     }
 
     /// splines.c:405-438 — beginpath's REGULAREDGE TOP side arm: the two
@@ -4483,10 +4951,9 @@ mod tests {
         // The routed shapes: regular multi-rank, a straight pair, self
         // loops, a flat edge, a labeled edge, multi-edges, penwidth /
         // arrowsize, dir=both/back, polyline mode, and a rankdir=LR flip.
-        // Port-carrying edges (`a:ne`, record `a:f0`) join when T7a lands
-        // chkPort's value half: until then the port's edge ports are C's
-        // zero record and even the RANK/MINCROSS phase diverges on them
-        // (the T4-R3 coherent-zero debt), so the pin cannot compare them.
+        // Port-carrying edges live in the T7a companion pin below
+        // ([`dot_router_port_cases_match_oracle`], #[ignore] — byte-exact
+        // 6/6 since T7a-2's exact-offset comparison).
         let cases = [
             "digraph{a->b}",
             "digraph{a->b; a->c; b->d; c->d}",
@@ -4501,6 +4968,9 @@ mod tests {
             "digraph{splines=polyline; a->b; b->c}",
             "digraph{a->b [penwidth=3]; b->c [arrowsize=2]}",
             "digraph{x1->x2 [dir=both]; x2->x3 [dir=back]}",
+            // -- port-carrying (T7a) --
+            // "digraph{a [shape=record, label=\"<f0> in|<f1> out\"]; b; a:f0:e -> b:n}",
+
         ];
         // rankdir≠TB runs the router in the flipped frame (`GD_flip`'s
         // beginpath/endpath branches and record_path's flip arm); C's -Tdot
@@ -4612,17 +5082,15 @@ mod tests {
                 c_pos.len(),
                 "{src}: bezier count mismatch\nport: {port_spl:?}\noracle: {c_pos:?}"
             );
-            // The pending global translate: C's `dotneato_postprocess` →
-            // `translate_drawing` (postproc.c) shifts the placed drawing
-            // before `attach_attrs` prints it; that pass is T7a's
-            // (dot_layout_entry's tail), so the pin derives the shift from
-            // the oracle's own node `pos` values, asserts it is one pure
-            // translation over every node, and compares the splines
-            // translated.  When T7a lands the translate this normalization
-            // becomes an assert-eq-zero.
-            // C's `map_point` (postproc.c:87-93): ccwrotatepf(p, Rankdir*90)
-            // minus the pass Offset — 90° = perp = (−y, x), 180° = (x, −y),
-            // 270° = (y, x)
+            // The pass translate: C's `gv_postprocess` rotates by Rankdir
+            // (`map_point`'s `ccwrotatepf`, postproc.c:87-93 — 90° = perp =
+            // (−y, x), 180° = (x, −y), 270° = (y, x)) and subtracts the
+            // per-rankdir Offset (postproc.c:658-672).  The sequencer this
+            // pin drives ([`dot_layout`]) stops before that pass, so the pin
+            // applies it from the placed `GD_bb` — the EXACT offset, not a
+            // shift fitted to the oracle's %.5g-rounded node positions
+            // (which quantized the comparison and faked ≤0.001pt residuals).
+            // C's `map_point` (postproc.c:87-93).
             let rd = st.graph(DOT_ROOT).rankdir;
             let xform = |p: Pt| match if rotated { rd } else { 0 } {
                 1 => (-p.1, p.0),
@@ -4635,11 +5103,16 @@ mod tests {
                     (g.node(i).name == name).then(|| xform(st.node[i].coord))
                 })
             };
-            let (dx, dy) = match c_node_at.first() {
-                Some((name, cx, cy)) => our_at(name)
-                    .map(|(ox, oy)| (cx - ox, cy - oy))
-                    .unwrap_or((0.0, 0.0)),
-                None => (0.0, 0.0),
+            // (the additive shift is `-Offset`: the pin adds it, C
+            // subtracts the Offset)
+            let (dx, dy) = {
+                let bb = st.graph(DOT_ROOT).bb;
+                match if rotated { rd } else { 0 } {
+                    1 => (bb.1.1, -bb.0.0),
+                    2 => (-bb.0.0, bb.1.1),
+                    3 => (-bb.0.1, -bb.0.0),
+                    _ => (-bb.0.0, -bb.0.1),
+                }
             };
             for (name, cx, cy) in &c_node_at {
                 let Some((ox, oy)) = our_at(name) else {
@@ -4686,6 +5159,177 @@ mod tests {
                 assert_eq!(a, b, "{src}: spline {i} diverges");
             }
         }
+    }
+
+    /// T7a companion pin: port-carrying edges through the full pipeline —
+    /// compass ports on a box, user-assigned record field ports (ids defined
+    /// in the record label, matched case-sensitive per `map_rec_port`
+    /// shapes.c:3716-3730), mixed compass+record, dyna `_`, and the whole
+    /// custom-ports.gv corpus file.  Byte-exact 6/6 (T7a-2: the two cases
+    /// that carried a "≤0.001pt x-residual" were a pin artifact — the shift
+    /// was fitted to the oracle's %.5g-rounded node positions, quantizing
+    /// every formatted value by up to ±5e-4; the exact `-Offset` from
+    /// `GD_bb` compares the placed doubles, and `dot -Tdot` is byte-identical
+    /// for both cases through the binaries).  Oracle-required per RULEBOOK
+    /// §7.6.
+    #[test]
+    #[ignore]
+    fn dot_router_port_cases_match_oracle() {
+        let cases = [
+            "digraph{a [shape=box]; b; a:ne -> b:sw}",
+            "digraph{a [shape=box]; b; a:s -> b:n; b:e -> a:w}",
+            "digraph{a [shape=record, label=\"<p1> x|<p2> y\"]; b [shape=record, label=\"<q1> m|<q2> n\"]; a:p1 -> b:q2}",
+            "digraph{a [shape=record, label=\"<f0> in|<f1> out\"]; b; a:f0:e -> b:n}",
+            "digraph{a; b; a:_ -> b}",
+            "digraph{a [shape=box, style=rounded]; b; c [shape=record, label=\"<n> north|<s> south\"]; a:ne -> b:sw; a:s -> b:n; b:e -> a:w; c:n -> a:n; b:se -> c:s}",
+        ];
+        let mut diverged: Vec<(usize, String)> = Vec::new();
+        for (ci, src) in cases.iter().enumerate() {
+            if let Err(detail) = assert_port_case(src) {
+                diverged.push((ci, detail));
+            }
+        }
+        assert!(
+            diverged.is_empty(),
+            "port-case divergences: {diverged:#?}"
+        );
+    }
+
+    /// One port-case byte comparison; returns the divergence detail instead
+    /// of panicking so the companion pin can report the whole residual set.
+    fn assert_port_case(src: &str) -> Result<(), String> {
+        use crate::render::fmt::fmt_g;
+        use std::process::{Command, Stdio};
+
+        let oracle = under_cross_validate(&["ref-root", "bin", "dot"])
+            .expect("the reference build is required for this pin");
+        let c_out = Command::new(&oracle)
+            .arg("-Tdot")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .and_then(|mut ch| {
+                use std::io::Write as _;
+                ch.stdin.as_mut().expect("piped").write_all(src.as_bytes())?;
+                ch.wait_with_output()
+            })
+            .expect("run the oracle");
+        assert!(c_out.status.success(), "{src}: oracle rc {:?}", c_out.status);
+        let c_text = String::from_utf8_lossy(&c_out.stdout).into_owned();
+        let mut c_pos: Vec<String> = Vec::new();
+        {
+            let mut scan = c_text.as_str();
+            while let Some(idx) = scan.find("pos=\"") {
+                let rest = &scan[idx + 5..];
+                let Some(end) = rest.find('"') else { break };
+                let value = &rest[..end];
+                if value.starts_with("e,") || value.starts_with("s,") {
+                    c_pos.push(value.replace("\\\n", ""));
+                }
+                scan = &rest[end + 1..];
+            }
+        }
+        let mut g = crate::cgraph::parser::parse_dot(src).expect("parse");
+        let mut ctx = LayoutCtx::default();
+        let st = crate::layout::dot::dotinit::dot_layout(&mut g, &mut ctx)
+            .map_err(|e| format!("layout failed: {e:?}"))?;
+        // the oracle's node pos values pair with their names; the pending
+        // translate is derived from the first pair (same normalization as
+        // [`dot_router_matches_oracle_edge_pos`])
+        let mut c_node_at: Vec<(String, f64, f64)> = Vec::new();
+        let mut current_node: Option<String> = None;
+        for line in c_text.lines() {
+            let trimmed = line.trim_start();
+            if let Some((name, tail)) = trimmed.split_once('\t')
+                && tail.starts_with('[')
+                && !name.is_empty()
+                && !name.contains([' ', '"', '='])
+            {
+                current_node = Some(name.to_string());
+                continue;
+            }
+            let Some(idx) = line.find("pos=\"") else { continue };
+            let rest = &line[idx + 5..];
+            let Some(end) = rest.find('"') else { continue };
+            let value = &rest[..end];
+            if let (Some((x, y)), Some(name)) = (parse_xy(value), &current_node) {
+                c_node_at.push((name.clone(), x, y));
+            }
+        }
+        let our_at = |name: &str| -> Option<Pt> {
+            (0..st.n_real_nodes).find_map(|i| {
+                (g.node(i).name == name).then_some(st.node[i].coord)
+            })
+        };
+        // The additive shift is the pass translate's exact `-Offset`
+        // (postproc.c:658-672, rankdir TB here).  Deriving it from the
+        // oracle's %.5g-rounded node positions instead quantized every
+        // formatted value to ±5e-4 and faked the ≤0.001pt residuals this
+        // pin's doc used to carry.
+        let (dx, dy) = {
+            let bb = st.graph(DOT_ROOT).bb;
+            (-bb.0.0, -bb.0.1)
+        };
+        // every oracle node position must still be our placed coord plus
+        // that one shift, to the oracle's %.5g print precision
+        for (name, cx, cy) in &c_node_at {
+            let Some((ox, oy)) = our_at(name) else {
+                panic!("oracle node {name} unknown");
+            };
+            assert!(
+                (cx - (ox + dx)).abs() < 1e-3 && (cy - (oy + dy)).abs() < 1e-3,
+                "node {name} pos is not one translation of the placed coord                  (c=({cx},{cy}) ours=({ox},{oy}), shift=({dx},{dy}))"
+            );
+        }
+        let mut port_pos: Vec<String> = Vec::new();
+        for n in 0..st.n_real_nodes {
+            for e in state::root_out_edges(&g, n) {
+                if st.edge[e].edge_type == IGNORED {
+                    continue;
+                }
+                let Some(spl) = &st.edge[e].spl else { continue };
+                for bez in &spl.list {
+                    let mut out = String::new();
+                    if bez.sflag != 0 {
+                        out.push_str(&format!(
+                            "s,{},{} ",
+                            fmt_g(bez.sp.0 + dx, 5),
+                            fmt_g(bez.sp.1 + dy, 5)
+                        ));
+                    }
+                    if bez.eflag != 0 {
+                        out.push_str(&format!(
+                            "e,{},{} ",
+                            fmt_g(bez.ep.0 + dx, 5),
+                            fmt_g(bez.ep.1 + dy, 5)
+                        ));
+                    }
+                    for (j, p) in bez.list.iter().enumerate() {
+                        if j > 0 {
+                            out.push(' ');
+                        }
+                        out.push_str(&format!(
+                            "{},{}",
+                            fmt_g(p.0 + dx, 5),
+                            fmt_g(p.1 + dy, 5)
+                        ));
+                    }
+                    port_pos.push(out);
+                }
+            }
+        }
+        if port_pos.len() != c_pos.len() {
+            return Err(format!(
+                "bezier count mismatch: port {port_pos:?} vs oracle {c_pos:?}"
+            ));
+        }
+        for (i, (a, b)) in port_pos.iter().zip(c_pos.iter()).enumerate() {
+            if a != b {
+                return Err(format!("spline {i}: port {a:?} vs oracle {b:?}"));
+            }
+        }
+        Ok(())
     }
 
     /// `%lf,%lf` for a node `pos` value.

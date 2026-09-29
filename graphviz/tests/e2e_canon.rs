@@ -158,20 +158,26 @@ fn empty_input_is_silent_success() {
 }
 
 #[test]
-fn tdot_and_tgv_take_the_same_writer_in_m0() {
-    // gvrender_core_dot.c:470-472: FORMAT_DOT and FORMAT_CANON both end in
-    // `agwrite`. C runs layout first for `-Tdot`, so its bytes carry `pos` et
-    // al.; M0 has no layout, and `Mode::Dot` is a documented no-op — so the
-    // port's `-Tdot`/`-Tgv` output equals its `-Tcanon` output for now.
-    for format in ["-Tdot", "-Tgv"] {
-        let out = run_dot(&[format], b"digraph{a->b}");
-        assert_eq!(code(&out), 0, "{format}");
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout),
-            "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b;\n}\n",
-            "{format}: M0 renders the canonical graph (layout lands with Task 12)"
-        );
-    }
+fn tdot_and_tgv_write_the_laid_out_graph() {
+    // gvrender_core_dot.c:473-476: FORMAT_DOT and FORMAT_CANON both end in
+    // `agwrite`, but only `-Tdot` runs the dot engine first, so its bytes
+    // carry `pos`/`bb`/the spline.  `gv:dot` is an alias device with the
+    // same FORMAT_DOT id (`gvrender_core_dot.c`:773), so `-Tgv` is
+    // byte-identical to `-Tdot` (probed against the 16.1.0 oracle).  The
+    // layout-free writer contract is pinned separately by
+    // [`canon_of_a_digraph_is_the_parsed_graph`]; corpus-wide `-Tdot`
+    // byte-exactness is gated by `corpus_matches_the_reference_in_every_m0_mode`.
+    let laid_out = "digraph {\n\tgraph [bb=\"0,0,54,108\"];\n\tnode [label=\"\\N\"];\n\ta\t[height=0.5,\n\t\tpos=\"27,90\",\n\t\twidth=0.75];\n\tb\t[height=0.5,\n\t\tpos=\"27,18\",\n\t\twidth=0.75];\n\ta -> b\t[pos=\"e,27,36.104 27,71.697 27,64.407 27,55.726 27,47.536\"];\n}\n";
+    let tdot = run_dot(&["-Tdot"], b"digraph{a->b}");
+    assert_eq!(code(&tdot), 0);
+    assert_eq!(
+        String::from_utf8_lossy(&tdot.stdout),
+        laid_out,
+        "-Tdot renders the laid-out graph (T7a contract)"
+    );
+    let tgv = run_dot(&["-Tgv"], b"digraph{a->b}");
+    assert_eq!(code(&tgv), 0, "-Tgv");
+    assert_eq!(tgv.stdout, tdot.stdout, "-Tgv is a byte alias of -Tdot");
 }
 
 #[test]

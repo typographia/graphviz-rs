@@ -150,6 +150,19 @@ pub struct PageInfo {
     pub translation: Pt,
     /// `job->clip` — the background rectangle.
     pub clip: (Pt, Pt),
+    /// `job->zoom` — the `size` attribute's fit factor (init_job_viewport,
+    /// emit.c:3376-3386); 1 when no scale applies.  The page is `view` =
+    /// zoom × the graph-units page box; the geometry stays in graph units
+    /// and the group transform carries the scale (probed: `size="1,1"` on a
+    /// 62×116pt drawing prints a 38×72pt page and `scale(0.62069 0.62069)`,
+    /// with the translate unchanged).
+    pub zoom: f64,
+    /// `job->rotation` — 90 under `rotate=90`/`orientation=l`/`landscape`
+    /// (the svg core prints `rotate(-job->rotation)`, swaps the page axes,
+    /// and the translate takes the rotated branch `-clip.UR`; probed: a
+    /// 62×116pt drawing prints a 116×62pt page and
+    /// `rotate(-90) translate(-58 112)`).
+    pub rotation: i32,
 }
 
 /// The renderer-ready projection of one laid-out graph.
@@ -238,8 +251,10 @@ impl RichResult {
         );
         // svg_begin_page
         out.extend_from_slice(b"<g id=\"graph0\" class=\"graph\" transform=\"scale(");
-        out.extend_from_slice(format!("{} {}", fmt_g(1.0, 6), fmt_g(1.0, 6)).as_bytes());
-        out.extend_from_slice(b") rotate(0) translate(");
+        out.extend_from_slice(
+            format!("{} {}", fmt_g(self.page.zoom, 6), fmt_g(self.page.zoom, 6)).as_bytes(),
+        );
+        out.extend_from_slice(format!(") rotate({}) translate(", -self.page.rotation).as_bytes());
         out.extend_from_slice(print_double(self.page.translation.0).as_bytes());
         out.push(b' ');
         out.extend_from_slice(print_double(-self.page.translation.1).as_bytes());
@@ -653,8 +668,11 @@ impl NodeStyle {
     /// only on ellipses in C, applied by the caller through the template).
     fn from_words(words: &[String]) -> NodeStyle {
         let mut st = NodeStyle::default();
-        for w in words {
-            match w.as_str() {
+        let mut i = 0;
+        while i < words.len() {
+            let w = words[i].as_str();
+            i += 1;
+            match w {
                 "filled" => st.filled = true,
                 "rounded" => st.rounded = true,
                 "diagonals" => st.diagonals = true,
@@ -668,7 +686,15 @@ impl NodeStyle {
                 "dashed" => st.dashed = true,
                 "dotted" => st.dotted = true,
                 "bold" => st.style_penwidth = Some(PENWIDTH_BOLD),
-                "setlinewidth" => st.style_penwidth = Some(PENWIDTH_BOLD),
+                // gvrender_set_style (gvrender.c:501-505): `p` walks past the
+                // word's NUL into the NEXT array element, and that word's
+                // text is the `atof` operand — parse_style splits
+                // "setlinewidth(8)" into ["setlinewidth", "8"]
+                // (emit.c:4026-4042), so the width is the following word.
+                "setlinewidth" => {
+                    st.style_penwidth =
+                        Some(words.get(i).and_then(|n| text::c_atof(n)).unwrap_or(0.0));
+                }
                 _ => {}
             }
         }
@@ -710,9 +736,21 @@ pub struct EdgeRt {
     pub tail_port: shape::Port,
     pub head_port: shape::Port,
     pub label: Option<TextLabel>,
+    /// `ED_head_label(e)` (T7a emit row): the `headlabel` record, drawn by
+    /// `emit_edge_label` after the plain label (emit.c:3018).
+    pub head_label: Option<TextLabel>,
+    /// `ED_tail_label(e)` — the `taillabel` record (emit.c:3022).
+    pub tail_label: Option<TextLabel>,
     /// `ED_spl`: one Bézier per `pos` group (C's `splines->list`); empty
     /// when the edge is not drawn (or not yet routed).
     pub spl: Vec<spline::Bezier>,
+    /// the raw `color` attribute (C's `late_string(e, E_color, "")`): the
+    /// `:`-list grammar drives emit.c's parallel-Bézier draw (emit.c:2452)
+    pub color_raw: String,
+    /// the `:`-split words of [`Self::color_raw`], each resolved through the
+    /// run's color scheme (C resolves each word through
+    /// `gvrender_set_pencolor` inside the parallel loop)
+    pub color_paints: Vec<Paint>,
     pub style: NodeStyle,
     pub colors: ObjectColors,
     pub penwidth: f64,
@@ -824,6 +862,9 @@ fn setup_node(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
+                    // the node's own label: ND_label is not yet assigned at
+                    // make_label time, so `\L` keeps its literal
+                    subst: html::SubstCtx::node(&graph.name, &graph.node(id).name),
                 };
                 let dimen = match &mut parsed {
                     html::Label::Txt(t) => {
@@ -854,7 +895,7 @@ fn setup_node(
                 }
             }
             None => {
-                label = text::make_plain_label(graph, id, &font, &graph.node(id).name, true);
+                label = text::make_plain_label(graph, id, &font, &graph.node(id).name, true, None);
             }
         }
     } else if is_record {
@@ -864,7 +905,7 @@ fn setup_node(
         // that per field instead.
         label.text = raw_label;
     } else {
-        label = text::make_plain_label(graph, id, &font, &raw_label, true);
+        label = text::make_plain_label(graph, id, &font, &raw_label, true, None);
     }
 
     let mut width = text::late_double_node(
@@ -924,7 +965,30 @@ fn setup_node(
                 info,
             }
         }
-        Some(shape::ShapeBind::Unported(why)) => {
+        // point_fns' initfn (shapes.c:252): its own record, whose polygon
+        // (sides = 2) flows through the same poly draw below — point_gencode
+        // draws peripheries ellipses from those vertices (shapes.c:3306-3318)
+        Some(shape::ShapeBind::GeometryOnly("point", ..)) => {
+            let info = shape::point_init(graph, id);
+            width = info.final_width;
+            height = info.final_height;
+            Shape::Poly {
+                name: "point",
+                template: shape::PolyTemplate {
+                    regular: true,
+                    peripheries: 1,
+                    sides: 1,
+                    orientation: 0.0,
+                    distortion: 0.0,
+                    skew: 0.0,
+                },
+                info,
+            }
+        }
+        // the GeometryOnly shapes' geometry is ported but their drawing half
+        // is not (T7a): the boundary names the same spelling C binds
+        Some(shape::ShapeBind::GeometryOnly(why, ..))
+        | Some(shape::ShapeBind::Unported(why)) => {
             if boundary.is_none() {
                 *boundary = Some(format!(
                     "node shape \"{why}\" (shape=\"{shape_name}\") is not implemented in this build (M0 nop SVG boundary)"
@@ -984,7 +1048,17 @@ fn setup_node(
             );
         }
     }
-    let fill = if style.filled {
+    let fill = if shape.name() == "point" {
+        // point_gencode (shapes.c:3284) — `findFillDflt(n, "black")`
+        let fillcolor = text::late_nnstring_node(graph, id, "fillcolor", "");
+        let name = if !fillcolor.is_empty() {
+            fillcolor
+        } else {
+            let c = text::late_nnstring_node(graph, id, "color", "");
+            if c.is_empty() { "black".to_string() } else { c }
+        };
+        to_paint(color::resolve(scheme, &name))
+    } else if style.filled {
         find_fill(graph, id, scheme).0
     } else {
         Paint::Str(DEFAULT_FILL)
@@ -1062,6 +1136,16 @@ fn setup_edge(
                     size: font.size,
                     name: font.name.clone(),
                     color: font.color.clone(),
+                    // the edge's own label: ED_label is not yet assigned at
+                    // make_label time, so `\L` keeps its literal; the port
+                    // names are still NULL there too (chkPort runs later,
+                    // utils.c:556/:564), so `\E` is bare `tail->head`
+                    subst: html::SubstCtx::edge(
+                        &graph.name,
+                        &graph.node(e.tail).name,
+                        &graph.node(e.head).name,
+                        matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
+                    ),
                 };
                 let dimen = match &mut parsed {
                     html::Label::Txt(t) => {
@@ -1084,10 +1168,11 @@ fn setup_edge(
                 &font,
                 &graph.node(e.tail).name,
                 true,
+                None,
             )),
         }
     } else {
-        Some(text::make_edge_label(graph, e, &font, &label_raw))
+        Some(text::make_edge_label(graph, e, &font, &label_raw, None))
     };
     if label.as_ref().is_some_and(|l| l.html) && boundary.is_none() {
         *boundary = Some(
@@ -1115,40 +1200,26 @@ fn setup_edge(
         .and_then(text::c_atof)
         .unwrap_or(PENWIDTH_NORMAL);
     let penwidth_set = attr("penwidth").is_some();
-    let (sflag, eflag) = spline::arrow_flags(
+    // C warns from arrow_match_name at the first unknown spelling
+    // (arrows.c:206); the emit-time warning lands on stderr before any
+    // layout diagnostics ordering concern (the render runs last)
+    let ((sflag, eflag), arrow_warn) = spline::arrow_flags_warned(
         matches!(graph.kind, GraphKind::Digraph),
         attr("dir"),
         attr("arrowhead"),
         attr("arrowtail"),
     );
-    // P24: the arrowhead/arrowtail name grammar resolves to an arrow *shape*
-    // (arrows.c:195-214); this port draws only the plain normal arrow, so a
-    // name resolving to another shape is the boundary. A name that resolves to
-    // no arrow at all (`none`, an unknown name — C warns and ignores) draws
-    // the edge without that arrow, and an attribute whose side draws no arrow
-    // anyway (`dir=none`, an undirected graph's `arrowhead`) is never read
-    // by C at all: in all three cases the edge renders normally.
-    for (name, value, flag) in [
-        ("arrowhead", attr("arrowhead"), eflag),
-        ("arrowtail", attr("arrowtail"), sflag),
-    ] {
-        if flag != 0 && flag != spline::ARR_TYPE_NORM && boundary.is_none() {
-            *boundary = Some(format!(
-                "edge {name}=\"{}\" is not implemented in this build (M0 nop SVG boundary)",
-                value.unwrap_or_default()
-            ));
-        }
+    if let Some(w) = arrow_warn.as_deref() {
+        // warn_stderr adds the line's \n (C's agwarningf text carries it)
+        crate::common::warn_stderr(w.trim_end_matches('\n'));
     }
-    // P24: exterior labels beyond the plain edge label
-    for name in ["headlabel", "taillabel", "xlabel"] {
-        if let Some(v) = attr(name) {
-            if boundary.is_none() {
-                *boundary = Some(format!(
-                    "edge {name}=\"{v}\" is not implemented in this build (M0 nop SVG boundary)"
-                ));
-            }
-        }
-    }
+    // T7a: the full arrow-type grammar draws (arrows.c:447-1180 — the
+    // arrow_gen family in [`crate::rich::spline`]); the arrow_flags parse
+    // already handled the name grammar.  An unknown name warns in C and
+    // draws no arrow (arrow_match_name's return), which the parse models.
+    // The exterior-label records (headlabel/taillabel) are the *pipeline's*
+    // business: the dot path fills them from the emit rows
+    // ([`from_graph_post_dot`]); the nop path keeps the M0 refusal below.
     let color_name = e.attrs.get("color").unwrap_or("").to_string();
     let stroke = if color_name.is_empty() {
         to_paint(color::resolve(scheme, DEFAULT_COLOR))
@@ -1159,13 +1230,27 @@ fn setup_edge(
         Some(n) => to_paint(color::resolve(scheme, n)),
         None => stroke.clone(),
     };
+    // emit.c:2381-2388 counts the `:` separators; each word resolves on its
+    // own inside the parallel draw
+    let color_paints: Vec<Paint> = if color_name.is_empty() {
+        Vec::new()
+    } else {
+        color_name
+            .split(':')
+            .map(|w| to_paint(color::resolve(scheme, w)))
+            .collect()
+    };
     EdgeRt {
         tail: e.tail,
         head: e.head,
         tail_port: shape::Port::center(),
         head_port: shape::Port::center(),
         label,
+        head_label: None,
+        tail_label: None,
         spl: Vec::new(),
+        color_raw: color_name.clone(),
+        color_paints,
         style,
         colors: ObjectColors { fill, stroke },
         penwidth,
@@ -1260,6 +1345,20 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
             })
         })
         .collect();
+    // P24: the exterior labels the dot pipeline draws ([`from_graph_post_dot`]
+    // from the emit rows) stay unported on the nop path — no nop golden
+    // reaches them today, and the refusal keeps the pipeline honest.
+    for e in graph.edges.iter() {
+        for name in ["headlabel", "taillabel"] {
+            if let Some(v) = e.attrs.get(name).filter(|v| !v.is_empty())
+                && boundary.is_none()
+            {
+                boundary = Some(format!(
+                    "edge {name}=\"{v}\" is not implemented in this build (M0 nop SVG boundary)"
+                ));
+            }
+        }
+    }
     // `user_spline`'s tail (neatoinit.c:334-341): a parsed edge repositions
     // its own label from the `lp` attribute (`set_label`); the head/tail/xlabel
     // anchors are refused above, so only the plain label can exist here
@@ -1368,27 +1467,33 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         for e in edges.iter_mut() {
             let (tail, head) = (e.tail, e.head);
             if e.tail_port.dyna {
+                // compassPort's `bp == NULL` box: ND_lw on BOTH x-sides
+                // (shapes.c:2724-2731), never ND_rw
                 let node_box = (
                     (-nodes[tail].lw, -nodes[tail].ht / 2.0),
-                    (nodes[tail].rw, nodes[tail].ht / 2.0),
+                    (nodes[tail].lw, nodes[tail].ht / 2.0),
                 );
                 e.tail_port = shape::resolve_port(
                     &e.tail_port,
                     nodes[tail].coord,
                     nodes[head].coord,
                     node_box,
+                    0,
                 );
             }
             if e.head_port.dyna {
+                // compassPort's `bp == NULL` box: ND_lw on BOTH x-sides
+                // (shapes.c:2724-2731), never ND_rw
                 let node_box = (
                     (-nodes[head].lw, -nodes[head].ht / 2.0),
-                    (nodes[head].rw, nodes[head].ht / 2.0),
+                    (nodes[head].lw, nodes[head].ht / 2.0),
                 );
                 e.head_port = shape::resolve_port(
                     &e.head_port,
                     nodes[head].coord,
                     nodes[tail].coord,
                     node_box,
+                    0,
                 );
             }
         }
@@ -1482,51 +1587,25 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         );
     }
 
-    // P24: `init_job_viewport`'s size fitting (emit.c:3376-3386) scales every
-    // rendered coordinate and the page box by `job->zoom`; M0 emits the
-    // unscaled drawing.  `sz` is the *job* bb (the final bb, post-xlabels,
-    // plus the svg core's 4-point pad on each side) — `paginate` computes the
-    // same box.  This runs on the failed-layout path too: there `GD_bb` is
-    // 0×0, so the pad alone makes an 8×8 page that a small enough `size`
-    // scales (probed: `size="0.05,0.05"` emits `scale(0.5 0.5)`).
-    if boundary.is_none() {
-        let drawing = (
-            bb.1.0 - bb.0.0 + 2.0 * DEFAULT_PAD,
-            bb.1.1 - bb.0.1 + 2.0 * DEFAULT_PAD,
-        );
-        if crate::render::size_zoom(graph.attr(&[], AttrCat::Graph, "size"), drawing).is_some() {
-            boundary = Some(
-                "the size attribute's viewport scaling is not implemented in this build (M0 nop SVG boundary)"
-                    .to_string(),
-            );
-        }
-    }
+    // `job->rotation` — landscape orientation (`rotate`=90, `orientation`
+    // beginning with 'l'/'L', or a true `landscape`; input.c:692-696).  The
+    // svg core rotates through the group transform and swaps the page axes;
+    // the prims stay in graph units.
+    let landscape = match graph.attr(&[], AttrCat::Graph, "rotate") {
+        // input.c:692: `atoi(p) == 90` — "90abc" is 90, "abc" is 0
+        Some(r) => text::c_atoi(r) == 90,
+        None => match graph.attr(&[], AttrCat::Graph, "orientation") {
+            Some(o) => o.starts_with('l') || o.starts_with('L'),
+            None => graph
+                .attr(&[], AttrCat::Graph, "landscape")
+                .is_some_and(shape::mapbool),
+        },
+    };
 
-    // P24: landscape orientation (`rotate`=90, `orientation` beginning with
-    // 'l'/'L', or a true `landscape`; input.c:692-696) sets `job->rotation`,
-    // which rotates every rendered coordinate (gvrender_ptf) and swaps the
-    // page dimensions.  Not ported.
-    if boundary.is_none() {
-        let landscape = match graph.attr(&[], AttrCat::Graph, "rotate") {
-            // input.c:692: `atoi(p) == 90` — "90abc" is 90, "abc" is 0
-            Some(r) => text::c_atoi(r) == 90,
-            None => match graph.attr(&[], AttrCat::Graph, "orientation") {
-                Some(o) => o.starts_with('l') || o.starts_with('L'),
-                None => graph
-                    .attr(&[], AttrCat::Graph, "landscape")
-                    .is_some_and(shape::mapbool),
-            },
-        };
-        if landscape {
-            boundary = Some(
-                "landscape orientation (rotate/orientation/landscape) is not implemented in this build (M0 nop SVG boundary)"
-                    .to_string(),
-            );
-        }
-    }
-
-    // emit_graph: pagination, then the breadth-first emit walk
-    let page = paginate(&bb);
+    // emit_graph: pagination (with the size fit), then the breadth-first
+    // emit walk
+    let zoom = size_zoom_of(graph, &bb);
+    let page = paginate_view(&bb, zoom, if landscape { 90 } else { 0 });
     let prims = emit(graph, &nodes, &edges, page.clip);
 
     RichResult {
@@ -1549,6 +1628,366 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
             .map(str::to_string),
         boundary,
         prims,
+    }
+}
+
+/// The whole dot-engine render pipeline — the placed-geometry twin of
+/// [`from_graph_post_nop`].  Engine-blind (P23): every coordinate comes off
+/// the [`crate::cgraph::model::Layout`] rows the engine filled at the handoff
+/// ([`crate::layout::dot::dotinit::attach_layout_rows`]) — placed `ND_coord`
+/// (post-translate), routed `ED_spl`, the label records' positions, `GD_bb`
+/// and the clusters' emit records.  Nothing here routes or places; the shape
+/// and label *drawing* (the polygon/record/HTML emitters) is the shared
+/// [`emit`] stack.
+pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
+    let scheme = colorscheme_of(graph);
+    let mut warned: Vec<String> = Vec::new();
+    let mut boundary: Option<String> = None;
+    let mut nodes: Vec<NodeRt> = (0..graph.iter_nodes().count())
+        .map(|id| setup_node(graph, id, &scheme, &mut warned, &mut boundary))
+        .collect();
+    let mut edges: Vec<EdgeRt> = graph
+        .edges
+        .iter()
+        .map(|e| setup_edge(graph, e, &scheme, &mut boundary))
+        .collect();
+
+    // ND_coord: the placed row (points, already translated by
+    // dotneato_postprocess).  A node the engine did not place reads the
+    // origin — C's zeroed record.
+    for (id, n) in nodes.iter_mut().enumerate() {
+        n.coord = graph.layout.pos.get(id).copied().flatten().unwrap_or((0.0, 0.0));
+    }
+
+    // ED_spl per edge, and the label positions.
+    for (ei, e) in edges.iter_mut().enumerate() {
+        if let Some(spl) = graph.layout.splines.get(ei).and_then(|s| s.as_ref()) {
+            e.spl = spl
+                .list
+                .iter()
+                .map(|b| spline::Bezier {
+                    list: b.list.clone(),
+                    sflag: b.sflag,
+                    eflag: b.eflag,
+                    sp: b.sp,
+                    ep: b.ep,
+                })
+                .collect();
+        }
+        // output.c:377-381 — the edge label's lp whenever the record exists
+        if let Some(pos) = graph.layout.edge_label_pos.get(ei).copied().flatten()
+            && let Some(l) = e.label.as_mut()
+        {
+            l.pos = pos;
+            l.set = true;
+        }
+    }
+
+    // The head/tail (port) label records, built with the engine's
+    // initFontLabelEdgeAttr font chain (utils.c:464-472: `lfi` falls back to
+    // `fi`, which falls back to the edge defaults), positioned from the
+    // emit rows.
+    for (ei, ge) in graph.edges.iter().enumerate() {
+        let raw_head = ge.attrs.get("headlabel").unwrap_or("");
+        let raw_tail = ge.attrs.get("taillabel").unwrap_or("");
+        if raw_head.is_empty() && raw_tail.is_empty() {
+            continue;
+        }
+        let attr = |name: &str| ge.attrs.get(name).filter(|v| !v.is_empty());
+        let fi = text::FontInfo {
+            size: attr("fontsize").and_then(text::c_atof).map(|v| v.max(1.0)).unwrap_or(14.0),
+            name: attr("fontname")
+                .map(str::to_string)
+                .unwrap_or_else(|| "Times-Roman".to_string()),
+            color: attr("fontcolor")
+                .map(str::to_string)
+                .unwrap_or_else(|| DEFAULT_COLOR.to_string()),
+        };
+        let lfi = text::FontInfo {
+            size: attr("labelfontsize").and_then(text::c_atof).map(|v| v.max(1.0)).unwrap_or(fi.size),
+            name: attr("labelfontname")
+                .map(str::to_string)
+                .unwrap_or_else(|| fi.name.clone()),
+            color: attr("labelfontcolor")
+                .map(str::to_string)
+                .unwrap_or_else(|| fi.color.clone()),
+        };
+        if !raw_head.is_empty() {
+            // make_label's edge arm (labels.c:110-183) — the shared
+            // transcription in common::shape::text; compiled after ED_label
+            // exists, so `\L` reads the main label's text (labels.c:322-325)
+            let mut l = text::make_edge_label(
+                graph,
+                ge,
+                &lfi,
+                raw_head,
+                edges[ei].label.as_ref().map(|l| l.text.as_str()),
+            );
+            if let Some(pos) = graph.layout.head_label_pos.get(ei).copied().flatten() {
+                l.pos = pos;
+                l.set = true;
+            }
+            edges[ei].head_label = Some(l);
+        }
+        if !raw_tail.is_empty() {
+            let mut l = text::make_edge_label(
+                graph,
+                ge,
+                &lfi,
+                raw_tail,
+                edges[ei].label.as_ref().map(|l| l.text.as_str()),
+            );
+            if let Some(pos) = graph.layout.tail_label_pos.get(ei).copied().flatten() {
+                l.pos = pos;
+                l.set = true;
+            }
+            edges[ei].tail_label = Some(l);
+        }
+    }
+
+    // The placed bounding box drives the page; the emit clip is the page box
+    // (`paginate`), as in the nop pipeline.
+    let bb = graph.layout.bb;
+
+    // emit_graph's prefix: the cluster groups, then the root graph label
+    // (emit.c:3653-3655 draws GD_label right after the background; emit_view
+    // puts the clusters before the nodes, emit.c:3513-3515).
+    let mut prefix: Vec<Prim> = Vec::new();
+    if let Some(pos) = graph.layout.root_label_pos
+        && let Some(dimen) = graph.layout.root_label_dimen
+    {
+        let font = text::graph_font(graph);
+        if let Some(raw) = graph.attr(&[], AttrCat::Graph, "label").filter(|l| !l.is_empty()) {
+            let mut label = text::make_graph_label(graph, &font, raw);
+            label.pos = pos;
+            label.dimen = dimen;
+            label.set = true;
+            emit_plain_label(&mut prefix, &label);
+        }
+    }
+    let mut seq = 0usize;
+    emit_clusters_prims(graph, &scheme, &[], &mut seq, &mut prefix, &mut boundary);
+
+    // The shared render tail: the P24 viewport/size/landscape checks (the
+    // same Sanctioned refusals the nop pipeline records), pagination and the
+    // breadth-first emit walk.
+    if boundary.is_none() {
+        let view_default = (
+            bb.1.0 - bb.0.0 + 2.0 * DEFAULT_PAD,
+            bb.1.1 - bb.0.1 + 2.0 * DEFAULT_PAD,
+        );
+        let focus_default = ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0);
+        let node_lookup = |name: &str| -> Option<(f64, f64)> {
+            graph
+                .iter_nodes()
+                .find(|(_, n)| n.name == name)
+                .and_then(|(id, _)| nodes.get(id))
+                .map(|n| (n.coord.0, n.coord.1))
+        };
+        if let Some((view, zoom, focus)) = crate::render::viewport_override(
+            graph.attr(&[], AttrCat::Graph, "viewport"),
+            view_default,
+            focus_default,
+            Some(&node_lookup),
+        ) {
+            let unchanged = view == view_default && zoom == 1.0 && focus == focus_default;
+            if !unchanged {
+                boundary = Some(
+                    "the viewport attribute's page transform is not implemented in this build (M0 nop SVG boundary)"
+                        .to_string(),
+                );
+            }
+        }
+    }
+    // `job->rotation` — landscape orientation (`rotate`=90, `orientation`
+    // beginning with 'l'/'L', or a true `landscape`; input.c:692-696)
+    let landscape = match graph.attr(&[], AttrCat::Graph, "rotate") {
+        Some(r) => text::c_atoi(r) == 90,
+        None => match graph.attr(&[], AttrCat::Graph, "orientation") {
+            Some(o) => o.starts_with('l') || o.starts_with('L'),
+            None => graph
+                .attr(&[], AttrCat::Graph, "landscape")
+                .is_some_and(shape::mapbool),
+        },
+    };
+
+    let zoom = size_zoom_of(graph, &bb);
+    let page = paginate_view(&bb, zoom, if landscape { 90 } else { 0 });
+    let prims = emit_prefixed(graph, &nodes, &edges, page.clip, prefix);
+
+    RichResult {
+        page,
+        comment: graph
+            .attr(&[], AttrCat::Graph, "comment")
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        title: {
+            let name = &graph.name;
+            if !name.is_empty() && !name.starts_with('%') {
+                Some(name.clone())
+            } else {
+                None
+            }
+        },
+        stylesheet: graph
+            .attr(&[], AttrCat::Graph, "stylesheet")
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
+        boundary,
+        prims,
+    }
+}
+
+/// `emit_clusters` (emit.c:3777-3947) — the cluster groups, recursively, in
+/// `GD_clust` order: `svg_begin_cluster`'s group, the box (per
+/// `checkClusterStyle`'s words and the peripheries/fill decision), the
+/// cluster label, then the nested clusters (emit.c:3940-3941, clusters
+/// before nodes and edges).
+fn emit_clusters_prims(
+    graph: &Graph,
+    scheme: &color::ColorScheme,
+    parent: &[usize],
+    seq: &mut usize,
+    out: &mut Vec<Prim>,
+    boundary: &mut Option<String>,
+) {
+    for (i, path) in graph.layout.cluster_paths.iter().enumerate() {
+        if !path.starts_with(parent) || path.len() != parent.len() + 1 {
+            continue;
+        }
+        // the emitted cluster id is `AGSEQ`-like: a 1-based creation counter
+        // across the whole walk (`svg_print_id_class`'s obj->id, formed by
+        // getObjId at emit_begin_cluster — C counts per emit run)
+        *seq += 1;
+        let my_seq = *seq;
+        let geom = &graph.layout.clusters[i];
+        let sg = graph.subgraph(path);
+        let mut children: Vec<Prim> = Vec::new();
+        // the style words (checkClusterStyle, emit.c:3735-3776): filled stays
+        // in the renderer list, radial/striped/rounded are removed
+        let style_words = parse_style(sg.attrs.own.get("style").unwrap_or(""));
+        let mut filled = false;
+        let mut rounded = false;
+        let mut pen_words: Vec<String> = Vec::new();
+        for w in &style_words {
+            match w.as_str() {
+                "filled" => {
+                    filled = true;
+                    pen_words.push(w.clone());
+                }
+                "radial" => {
+                    filled = true;
+                    if boundary.is_none() {
+                        *boundary = Some(
+                            "the radial cluster fill is not implemented in this build (M0 nop SVG boundary)"
+                                .to_string(),
+                        );
+                    }
+                }
+                "striped" => {
+                    if boundary.is_none() {
+                        *boundary = Some(
+                            "the striped cluster fill is not implemented in this build (M0 nop SVG boundary)"
+                                .to_string(),
+                        );
+                    }
+                }
+                "rounded" => {
+                    rounded = true;
+                    if boundary.is_none() {
+                        *boundary = Some(
+                            "the rounded cluster corner style is not implemented in this build (M0 nop SVG boundary)"
+                                .to_string(),
+                        );
+                    }
+                }
+                _ => pen_words.push(w.clone()),
+            }
+        }
+        let node_style = NodeStyle::from_words(&pen_words);
+        // the colors (emit.c:3834-3853): color sets both, pencolor overrides
+        // the pen, fillcolor overrides the fill, bgcolor fills when nothing
+        // else did
+        let attr = |name: &str| sg.attrs.own.get(name).filter(|v| !v.is_empty());
+        let color = attr("color");
+        let pencolor = attr("pencolor").or(color).unwrap_or(DEFAULT_COLOR);
+        let mut fillcolor = attr("fillcolor").or(color).map(str::to_string);
+        if fillcolor.is_none() {
+            if let Some(bg) = attr("bgcolor") {
+                fillcolor = Some(bg.to_string());
+                filled = true;
+            }
+        }
+        let stroke = to_paint(color::resolve(scheme, pencolor));
+        let fill = match &fillcolor {
+            Some(n) => to_paint(color::resolve(scheme, n)),
+            None => to_paint(color::resolve(scheme, DEFAULT_FILL)),
+        };
+        let penwidth_attr = attr("penwidth").and_then(text::c_atof);
+        // emit.c:3854-3858 — `G_penwidth` feeds `gvrender_set_penwidth`
+        // AFTER `gvrender_set_style`, so the attribute wins over the words
+        // (`bold` = PENWIDTH_BOLD, gvcjob.h:41)
+        let penwidth = node_style.drawn_penwidth(
+            penwidth_attr.unwrap_or(1.0),
+            penwidth_attr.is_some(),
+        );
+        let peripheries = match attr("peripheries") {
+            Some(p) => text::c_atoi(p),
+            _ => 1,
+        };
+        let style = Style::shape(fill.clone(), stroke.clone(), penwidth, node_style.pen());
+        if rounded {
+            if boundary.is_none() {
+                *boundary = Some(
+                    "the rounded cluster corner style is not implemented in this build (M0 nop SVG boundary)"
+                        .to_string(),
+                );
+            }
+        } else if peripheries != 0 {
+            // gvrender_box (gvrender.c): LL, UL, UR, LR
+            let ll = geom.bb.0;
+            let ur = geom.bb.1;
+            children.push(Prim::Polygon {
+                pts: vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)],
+                style,
+                filled,
+            });
+        } else if filled {
+            // emit.c:3912-3915 — no periphery, fill only, transparent pen
+            let ll = geom.bb.0;
+            let ur = geom.bb.1;
+            let mut fill_style = Style::shape(fill, Paint::Str("none"), penwidth, node_style.pen());
+            fill_style.pen = Pen::Solid;
+            children.push(Prim::Polygon {
+                pts: vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)],
+                style: fill_style,
+                filled: true,
+            });
+        }
+        // the cluster label (emit.c:3920-3921)
+        if let (Some(pos), Some(dimen)) = (geom.label_pos, geom.label_dimen)
+            && let Some(raw) = sg.attrs.own.get("label").filter(|l| !l.is_empty())
+        {
+            // emit.c:3925-3930 re-reads the label through `emit_label`'s
+            // record, whose font triple is `sg`'s own (input.c:852-857) —
+            // the root-only read would drop a cluster [fontsize=8]
+            let font = text::graph_font_at(graph, path);
+            let mut label = text::make_graph_label_at(graph, path, raw, &font);
+            label.pos = pos;
+            label.dimen = dimen;
+            label.set = true;
+            emit_plain_label(&mut children, &label);
+        }
+        out.push(Prim::Group {
+            id: format!("clust{}", my_seq),
+            class: "cluster",
+            title: Some(sg.name.clone()),
+            children,
+        });
+        // `emit_end_cluster(job)` runs BEFORE the sub-clusters (emit.c:3940-
+        // 3943 "lay down clusters before sub_clusters"), so a nested cluster
+        // is a SIBLING group in the output, not a child of this one.
+        emit_clusters_prims(graph, scheme, path, seq, out, boundary);
     }
 }
 
@@ -1592,6 +2031,16 @@ pub fn simple_scale_applies(graph: &Graph) -> bool {
         return false;
     }
     !(y == 1.0 && x == 1.0)
+}
+
+/// `init_job_viewport`'s zoom (emit.c:3376-3386) for a drawing whose job box
+/// is `bb` plus the pad — the shared tail of both render pipelines.
+fn size_zoom_of(graph: &Graph, bb: &(Pt, Pt)) -> f64 {
+    let drawing = (
+        bb.1.0 - bb.0.0 + 2.0 * DEFAULT_PAD,
+        bb.1.1 - bb.0.1 + 2.0 * DEFAULT_PAD,
+    );
+    crate::render::size_zoom(graph.attr(&[], AttrCat::Graph, "size"), drawing).unwrap_or(1.0)
 }
 
 /// C: `late_bool(obj, attr, default)` (utils.c:98-103) over a graph attribute:
@@ -1886,12 +2335,13 @@ fn end_shape<'a>(n: &'a NodeRt) -> spline::EndShape<'a> {
 /// utils.c:556/564).  C's `unrecognized()` diagnostics for these lookups are
 /// emitted by [`shape::warn_unrecognized_ports`] during initialization — the
 /// renderer runs after the layout, where C would print them too late.
+/// `rankdir` is 0 (the M0 TB-only pipeline, module docs).
 fn port_of(n: &NodeRt, port_attr: &str) -> shape::Port {
     // C: `chkPort` (utils.c:487-505) splits the attribute at the first colon;
     // the shape's port function aims with the pre-colon name.
     let (portname, compass, _) = shape::chk_port(port_attr);
     match &n.shape {
-        Shape::Record { root, .. } => shape::record_port(root, portname, compass).0,
+        Shape::Record { root, .. } => shape::record_port(root, portname, compass, 0).0,
         Shape::Poly { name, info, .. } => {
             let half = (n.lw, n.ht / 2.0);
             let node_box = ((-half.0, -half.1), (half.0, half.1));
@@ -1906,6 +2356,7 @@ fn port_of(n: &NodeRt, port_attr: &str) -> shape::Port {
                 node_box,
                 portname,
                 if is_box { None } else { Some(&inside) },
+                0,
             )
             .0
         }
@@ -2039,12 +2490,31 @@ fn grow_bb(bb: &mut (Pt, Pt), pos: Pt, dimen: (f64, f64)) {
 }
 
 /// C: `init_job_viewport` + `init_job_pagination` + `setup_page`.
+#[allow(dead_code)] // the zoom-1 entry; both wired pipelines use paginate_zoom
 fn paginate(bb: &(Pt, Pt)) -> PageInfo {
+    paginate_view(bb, 1.0, 0)
+}
+
+/// [`paginate`] under a `size`-driven zoom: the page box is `view` (zoom ×
+/// the graph-units box, rounded per axis), the clip/translation stay in
+/// graph units (init_job_viewport + init_page, emit.c:3349-3607 — the
+/// translate's `canvasBox` term cancels the pad under scaling, probed).
+#[allow(dead_code)] // the no-rotation entry; the wired pipelines pass rotation
+fn paginate_zoom(bb: &(Pt, Pt), zoom: f64) -> PageInfo {
+    paginate_view(bb, zoom, 0)
+}
+
+/// [`paginate`] with the landscape swap: `init_page`'s rotated branch
+/// (emit.c:3566-3577) takes the translate from `-clip.UR`, and the device
+/// page swaps the axes.
+fn paginate_view(bb: &(Pt, Pt), zoom: f64, rotation: i32) -> PageInfo {
     let pad = DEFAULT_PAD;
     let job_bb = ((bb.0.0 - pad, bb.0.1 - pad), (bb.1.0 + pad, bb.1.1 + pad));
     let sz = (job_bb.1.0 - job_bb.0.0, job_bb.1.1 - job_bb.0.1);
-    let width = round_up(sz.0);
-    let height = round_up(sz.1);
+    let (mut width, mut height) = (round_up(sz.0 * zoom), round_up(sz.1 * zoom));
+    if rotation != 0 {
+        std::mem::swap(&mut width, &mut height);
+    }
     let page_bb = ((0i64, 0i64), (width, height));
     let focus = ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0);
     // C: `job->pageSize = imageSize / zoom` — the *unrounded* size; only
@@ -2054,13 +2524,22 @@ fn paginate(bb: &(Pt, Pt)) -> PageInfo {
         sub_pt(focus, div_pt(page_size, 2.0)),
         add_pt(focus, div_pt(page_size, 2.0)),
     );
-    let translation = (-clip.0.0, -clip.1.1);
+    // init_page's translate (emit.c:3568-3577): the unrotated branch reads
+    // `-clip.LL`, the rotated branch `-clip.UR`; the `canvasBox` term is the
+    // svg core's zero canvas margin.
+    let translation = if rotation != 0 {
+        (-clip.1.0, -clip.1.1)
+    } else {
+        (-clip.0.0, -clip.1.1)
+    };
     PageInfo {
         width,
         height,
         page_bb,
         translation,
         clip,
+        zoom,
+        rotation,
     }
 }
 
@@ -2100,8 +2579,14 @@ fn emit_node_prims(n: &NodeRt) -> Vec<Prim> {
     let penwidth = n.style.drawn_penwidth(n.penwidth, n.penwidth_set);
     let pen = n.style.pen();
     let mut stroke = n.colors.stroke.clone();
-    let mut filled = n.style.filled;
-    let fill = if filled {
+    // point_gencode (shapes.c:3284-3299): `filled = true` unconditionally,
+    // the fill from `findFillDflt(n, "black")` (the builder stashed it in
+    // the fill slot)
+    let is_point = n.shape.name() == "point";
+    let mut filled = if is_point { true } else { n.style.filled };
+    let fill = if is_point {
+        n.colors.fill.clone()
+    } else if filled {
         n.colors.fill.clone()
     } else {
         Paint::Str(DEFAULT_FILL)
@@ -2112,9 +2597,11 @@ fn emit_node_prims(n: &NodeRt) -> Vec<Prim> {
         _ => 0,
     };
     // if no boundary but filled, set boundary color to transparent
+    // (poly_gencode) — a point takes the FILL color instead
+    // (point_gencode, shapes.c:3301-3305)
     if peripheries == 0 && filled {
         peripheries = 1;
-        stroke = Paint::Str("transparent");
+        stroke = if is_point { fill.clone() } else { Paint::Str("transparent") };
     }
 
     match &n.shape {
@@ -2166,7 +2653,10 @@ fn emit_node_prims(n: &NodeRt) -> Vec<Prim> {
             return out;
         }
     }
-    emit_plain_label(&mut out, &label);
+    // point_gencode draws no label (shapes.c:3235-3324 has no emit_label)
+    if !is_point {
+        emit_plain_label(&mut out, &label);
+    }
     out
 }
 
@@ -2346,12 +2836,135 @@ fn resolve_color_name(name: &str) -> Paint {
 }
 
 /// C: `emit_edge_graphics` for one edge.
+/// C `computeoffset_p` (emit.c:1836-1846) — the offset vector at a path end.
+fn computeoffset_p(p: Pt, q: Pt, d: f64) -> Pt {
+    const EPSILON: f64 = 0.0001; // emit.c:55
+    let x = p.0 - q.0;
+    let y = p.1 - q.1;
+    let d = d / (x * x + y * y + EPSILON).sqrt();
+    (y * d, -x * d)
+}
+
+/// C `computeoffset_qr` (emit.c:1849-1868) — the offset at the inner cps.
+fn computeoffset_qr(p: Pt, q: Pt, r: Pt, s2: Pt, d: f64) -> Pt {
+    const EPSILON: f64 = 0.0001; // emit.c:55
+    let mut x = q.0 - r.0;
+    let mut y = q.1 - r.1;
+    let mut len = x.hypot(y);
+    if len < EPSILON {
+        x = p.0 - s2.0;
+        y = p.1 - s2.1;
+        len = (x * x + y * y + EPSILON).sqrt();
+    }
+    let d = d / len;
+    (y * d, -x * d)
+}
+
+/// emit.c:2452-2527 — the `color="a:b"` parallel-Bézier draw: one offset
+/// Bézier per color, SEP = 2 apart, the walk starting at `-numc2 * off` and
+/// stepping by `off` per color.
+fn emit_parallel_color_edges(out: &mut Vec<Prim>, e: &EdgeRt, penwidth: f64) {
+    const SEP: f64 = 2.0; // emit.c:2364
+    // C's numc counts the ':' SEPARATORS (emit.c:2381-2385), one fewer than
+    // the colors themselves
+    let numc = e.color_paints.len() - 1;
+    let numc2 = (2.0 + numc as f64) / 2.0;
+    let colors = &e.color_paints;
+    let headcolor = &colors[0];
+    let tailcolor = colors.get(1).unwrap_or(&colors[0]);
+    for spl in &e.spl {
+        let n = spl.list.len();
+        let mut offlist: Vec<Pt> = vec![(0.0, 0.0); n];
+        let mut tmplist: Vec<Pt> = vec![(0.0, 0.0); n];
+        let mut pf3 = spl.list[0];
+        let mut pf2 = (0.0, 0.0);
+        let mut j = 0usize;
+        while j + 1 < n {
+            let pf0 = pf3;
+            let pf1 = spl.list[j + 1];
+            if j == 0 {
+                offlist[j] = computeoffset_p(pf0, pf1, SEP);
+            } else {
+                offlist[j] = computeoffset_p(pf2, pf1, SEP);
+            }
+            pf2 = spl.list[j + 2];
+            pf3 = spl.list[j + 3];
+            offlist[j + 1] = computeoffset_qr(pf0, pf1, pf2, pf3, SEP);
+            offlist[j + 2] = offlist[j + 1];
+            tmplist[j] = (pf0.0 - numc2 * offlist[j].0, pf0.1 - numc2 * offlist[j].1);
+            tmplist[j + 1] = (
+                pf1.0 - numc2 * offlist[j + 1].0,
+                pf1.1 - numc2 * offlist[j + 1].1,
+            );
+            tmplist[j + 2] = (
+                pf2.0 - numc2 * offlist[j + 2].0,
+                pf2.1 - numc2 * offlist[j + 2].1,
+            );
+            j += 3;
+        }
+        // last segment, no next pf1
+        offlist[j] = computeoffset_p(pf2, pf3, SEP);
+        tmplist[j] = (pf3.0 - numc2 * offlist[j].0, pf3.1 - numc2 * offlist[j].1);
+
+        for paint in colors {
+            let style = Style::shape(paint.clone(), paint.clone(), penwidth, e.style.pen());
+            // C adds the offset BEFORE each draw (emit.c:2497-2503), so the
+            // first color sits at -(numc2-1)*off and the last at
+            // (numc-numc2)*off
+            for k in 0..n {
+                tmplist[k].0 += offlist[k].0;
+                tmplist[k].1 += offlist[k].1;
+            }
+            out.push(Prim::Path {
+                pts: tmplist.clone(),
+                style,
+            });
+        }
+        // the arrows (emit.c:2507-2527): the tail takes colors[1], the head
+        // colors[0] — in C's own head/tail naming
+        let arrow_style_for = |paint: &Paint| {
+            Style::shape(paint.clone(), paint.clone(), penwidth, Pen::Solid)
+        };
+        if spl.sflag != 0 {
+            let style = arrow_style_for(tailcolor);
+            arrow_prims(out, spl.sp, spl.list[0], e.arrowsize, penwidth, spl.sflag, &style);
+        }
+        if spl.eflag != 0 {
+            let style = arrow_style_for(headcolor);
+            let last = spl.list[spl.list.len() - 1];
+            arrow_prims(out, spl.ep, last, e.arrowsize, penwidth, spl.eflag, &style);
+        }
+    }
+}
+
 fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
     let mut out = Vec::new();
     if e.spl.is_empty() {
         return out;
     }
     let penwidth = e.style.drawn_penwidth(e.penwidth, e.penwidth_set);
+    // emit.c:2452 — "if more than one color - then generate parallel
+    // Béziers, one per color"; the arrows take colors[0] for the head and
+    // colors[1] (or colors[0]) for the tail (emit.c:2507-2521)
+    if e.color_paints.len() > 1 {
+        emit_parallel_color_edges(&mut out, e, penwidth);
+        if let Some(label) = &e.label
+            && label.set
+        {
+            emit_plain_label(&mut out, label);
+        }
+        if let Some(label) = &e.head_label
+            && label.set
+        {
+            emit_plain_label(&mut out, label);
+        }
+        if let Some(label) = &e.tail_label
+            && label.set
+        {
+            emit_plain_label(&mut out, label);
+        }
+        return out;
+    }
     let edge_style = Style::shape(
         e.colors.fill.clone(),
         e.colors.stroke.clone(),
@@ -2372,23 +2985,29 @@ fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
             style: edge_style.clone(),
         });
         if spl.sflag != 0 {
-            let u = unit(spl.sp, spl.list[0], e.arrowsize);
-            let (pts, filled) = spline::arrow_gen_normal(spl.sp, u, penwidth, spl.sflag);
-            out.push(Prim::Polygon {
-                pts: pts.to_vec(),
-                style: arrow_style.clone(),
-                filled,
-            });
+            // arrow_gen takes the base POINT and subtracts the tip itself
+            // (arrows.c:1164-1166); the arrowsize scaling happens per type
+            arrow_prims(
+                &mut out,
+                spl.sp,
+                spl.list[0],
+                e.arrowsize,
+                penwidth,
+                spl.sflag,
+                &arrow_style,
+            );
         }
         if spl.eflag != 0 {
             let last = spl.list[spl.list.len() - 1];
-            let u = unit(spl.ep, last, e.arrowsize);
-            let (pts, filled) = spline::arrow_gen_normal(spl.ep, u, penwidth, spl.eflag);
-            out.push(Prim::Polygon {
-                pts: pts.to_vec(),
-                style: arrow_style.clone(),
-                filled,
-            });
+            arrow_prims(
+                &mut out,
+                spl.ep,
+                last,
+                e.arrowsize,
+                penwidth,
+                spl.eflag,
+                &arrow_style,
+            );
         }
     }
     if let Some(label) = &e.label
@@ -2396,11 +3015,67 @@ fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
     {
         emit_plain_label(&mut out, label);
     }
+    // emit_edge_label(ED_xlabel) draws nothing here (an xlabel record the
+    // port does not carry reaches this function unset); then the head and
+    // tail labels in emit.c:3018-3025's order
+    if let Some(label) = &e.head_label
+        && label.set
+    {
+        emit_plain_label(&mut out, label);
+    }
+    if let Some(label) = &e.tail_label
+        && label.set
+    {
+        emit_plain_label(&mut out, label);
+    }
     out
+}
+
+/// C: `arrow_gen` (arrows.c:1145-1180) mapped onto the [`Prim`] list — every
+/// draw op takes the reset default style (`arrow_style`: solid, the stroke
+/// color, the edge penwidth).
+fn arrow_prims(
+    out: &mut Vec<Prim>,
+    p: Pt,
+    u: Pt,
+    arrowsize: f64,
+    penwidth: f64,
+    flag: u32,
+    arrow_style: &Style,
+) {
+    for op in spline::arrow_gen(p, u, arrowsize, penwidth, flag) {
+        match op {
+            spline::ArrowOp::Polygon(pts, filled) => out.push(Prim::Polygon {
+                pts,
+                style: arrow_style.clone(),
+                filled,
+            }),
+            spline::ArrowOp::Polyline(pts) => out.push(Prim::Polyline {
+                pts,
+                style: arrow_style.clone(),
+            }),
+            spline::ArrowOp::Ellipse((ll, ur), filled) => {
+                // gvrender_ellipse's two box points; the Prim carries
+                // (center, the second point) — svg_ellipse prints
+                // cx=(a+b)/2, rx=(b-a)/2
+                out.push(Prim::Ellipse {
+                    p0: ((ll.0 + ur.0) / 2.0, (ll.1 + ur.1) / 2.0),
+                    p1: ur,
+                    style: arrow_style.clone(),
+                    filled,
+                })
+            }
+            spline::ArrowOp::Curve(pts) => out.push(Prim::Path {
+                pts,
+                style: arrow_style.clone(),
+            }),
+        }
+    }
 }
 
 /// `arrow_gen`'s direction vector: `u = u − p`, nudged by `EPSILON`
 /// (arrows.c:26) and scaled to `ARROW_LENGTH · arrowsize`.
+#[allow(dead_code)] // the T7a arrow rewrite took the callers; kept for the M0 pins
 fn unit(p: Pt, u: Pt, arrowsize: f64) -> Pt {
     let mut du = (u.0 - p.0, u.1 - p.1);
     let eps = spline::ARROW_EPSILON;
@@ -2517,9 +3192,23 @@ fn emit_background(
 /// C: `emit_view`'s default walk: each node, then for each out-edge the head
 /// node and the edge (`ND_state` suppresses re-emission).
 fn emit(graph: &Graph, nodes: &[NodeRt], edges: &[EdgeRt], clip: (Pt, Pt)) -> Vec<Prim> {
+    emit_prefixed(graph, nodes, edges, clip, Vec::new())
+}
+
+/// [`emit`] with the prims that precede the node/edge walk — `emit_page`'s
+/// order (emit.c:3652-3664): background, then the root graph label, then
+/// `emit_view`'s clusters, then the nodes/edges.
+fn emit_prefixed(
+    graph: &Graph,
+    nodes: &[NodeRt],
+    edges: &[EdgeRt],
+    clip: (Pt, Pt),
+    prefix: Vec<Prim>,
+) -> Vec<Prim> {
     let scheme = colorscheme_of(graph);
     let mut out: Vec<Prim> = Vec::new();
     emit_background(&mut out, graph, clip, &scheme);
+    out.extend(prefix);
     // C: `agfstout`/`agnxtout` walk `g->e_seq`, a Dttree on `agedgeseqcmpf`
     // (cgraph/edge.c:381-396): per tail, out-edges in ascending
     // (head AGSEQ, edge AGSEQ) — not the order the file listed them
@@ -2564,7 +3253,15 @@ fn emit(graph: &Graph, nodes: &[NodeRt], edges: &[EdgeRt], clip: (Pt, Pt)) -> Ve
             }
             let title = edge_title(graph, ge);
             let comment = edge_comment(graph, ge);
-            emit_edge(&mut out, edges, ei, ei + 1, title, comment);
+            // getObjId (emit.c:219-223): an explicit non-empty `id`
+            // attribute IS the object id; otherwise `edge<AGSEQ>`
+            let obj_id = ge
+                .attrs
+                .get("id")
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("edge{}", ei + 1));
+            emit_edge(&mut out, edges, ei, obj_id, ei + 1, title, comment);
         }
     }
     out
@@ -2578,8 +3275,17 @@ fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, s
         return;
     }
     let children = emit_node_prims(n);
+    // getObjId (emit.c:219-223): an explicit non-empty `id` attribute IS the
+    // object id; otherwise `node<AGSEQ>`
+    let obj_id = graph
+        .node(id)
+        .attrs
+        .get("id")
+        .filter(|v| !v.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("node{}", seq));
     out.push(Prim::Group {
-        id: format!("node{}", seq),
+        id: obj_id,
         class: "node",
         title: Some(graph.node(id).name.clone()),
         children,
@@ -2625,11 +3331,13 @@ fn edge_comment(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
 }
 
 /// C: `emit_edge` — the `tail->head` comment, then the group.
+#[allow(clippy::too_many_arguments)]
 fn emit_edge(
     out: &mut Vec<Prim>,
     edges: &[EdgeRt],
     index: usize,
-    seq: usize,
+    obj_id: String,
+    _seq: usize,
     title: String,
     comment: String,
 ) {
@@ -2642,7 +3350,7 @@ fn emit_edge(
     // nop-failure page), with only the title inside
     let children = emit_edge_prims(e);
     out.push(Prim::Group {
-        id: format!("edge{}", seq),
+        id: obj_id,
         class: "edge",
         title: Some(title.clone()),
         children,

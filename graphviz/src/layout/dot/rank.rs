@@ -526,10 +526,9 @@ fn make_new_cluster(g: &Graph, st: &mut DotState, rg: GraphIx, subg: GraphIx) ->
     st.graph_mut(rg).clusters.push(subg);
     let cno = st.graph(rg).clusters.len() as i32;
     st.graph_mut(rg).n_cluster = cno as usize;
-    // deferred: make_new_cluster's `do_graph_label(subg)` (rank.c:246;
-    // input.c:711) — T7a owns the label side, exactly like graph_init's
-    // graph-label deferral (state.rs's module docs).
-    let _ = g;
+    // rank.c:246 — `do_graph_label(subg)`: the cluster's label record,
+    // label_pos and border allowance (wired at T7a)
+    state::do_graph_label(g, st, subg);
     cno
 }
 
