@@ -1,0 +1,741 @@
+-- allium: 3
+-- html-parse.allium
+--
+-- Scope: the HTML-like-label LEXER + PARSER + ERROR-SEMANTICS region of
+--   Graphviz 16.1.0: how a label string is sliced into tokens and fed
+--   through expat (htmllex.c), the table/text grammar that consumes the
+--   tokens (htmlparse.y / generated htmlparse.c), which failures are
+--   ERROR-class (agerrorf, exit >= 1) vs WARNING-class (agwarningf,
+--   exit 0) with their exact stderr texts, how the return code flows
+--   through parseHTML -> clearHTMLlexer -> make_html_label -> make_label
+--   to per-object continuations and the process exit code, and the
+--   numeric/enum/color-list attribute grammars.
+-- Source of truth: Graphviz 16.1.0 C sources under
+--   /home/nzinfo/src.svg/graphviz-16.1.0 (lib/common/htmllex.c,
+--   lib/common/htmlparse.y, lib/common/htmlparse.c, lib/common/htmltable.c,
+--   lib/common/labels.c, lib/common/utils.c, lib/common/emit.c,
+--   lib/common/input.c, lib/common/shapes.c, lib/cgraph/agerror.c,
+--   lib/cgraph/cgraph.h, lib/cgraph/scan.l, lib/gvc/gvcontext.c,
+--   cmd/dot/dot.c, lib/common/entities.h). Every rule cites the file:line
+--   it was distilled from. Diagnostics marked ORACLE were probed against
+--   the reference binary (16.1.0) and are byte-exact including trailing
+--   spaces/newlines.
+-- Excludes: the draw/emit half of html labels (html-draw.allium), sizing
+--   and positioning of parsed tables (size_html_*/pos_html_*, drawn but
+--   not classified there), port resolution against PORT attributes
+--   (port-labels.allium / port-resolution.allium), the plain-label escape
+--   grammar (label-escapes.allium), and the DOT-language lexer's string
+--   collection beyond the delimiter/nesting/16384 boundary facts this
+--   file records (scan.l).
+--
+-- ARCHITECTURE NOTE (load-bearing for the port): the 16.1.0 "tokenizer"
+-- is NOT a hand-written state machine. htmllex.c wraps the label in an
+-- artificial <HTML>...</HTML> pair, slices it into XML units with
+-- findNext (htmllex.c:833-860), and defers ALL well-formedness decisions
+-- - tag matching, attribute quoting, entity validity, character
+--   validity - to expat (XML_Parse, htmllex.c:1082-1102). The fatal
+--   diagnostics for malformed input are therefore expat's own
+--   XML_ErrorString texts (e.g. "not well-formed (invalid token)",
+--   "mismatched tag", "undefined entity"), prefixed "Error: " by cgraph.
+--   A byte-exact port must reproduce those strings; see open questions.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum DiagnosticClass { error | warning }
+-- error = agerrorf (cgraph AGERR, cgraph.h:948); warning = agwarningf
+-- (AGWARN). agerror.c:167-181.
+
+enum ParseOutcome { parsed | parsed_with_warnings | failed | no_expat }
+-- The int *warn out-param of parseHTML (htmlparse.y:495-529): 0 = parsed,
+-- 1 = parsed_with_warnings, 3 = failed, 2 = no_expat. The 3-vs-1 split is
+-- made by clearHTMLlexer: rv = ctx->error ? 3 : ctx->warn
+-- (htmllex.c:777-789).
+
+enum TokenKind {
+    table | end_table
+    row | end_row
+    cell | end_cell
+    font | end_font
+    bold | n_bold
+    italic | n_italic
+    underline | n_underline
+    overline | n_overline
+    strike | n_strike
+    sup | n_sup
+    sub | n_sub
+    br | BR
+    hr | HR
+    vr | VR
+    img | IMG
+    html | end_html
+    string
+    error
+}
+-- Token names as in htmlparse.y:184-193. Uppercase kinds (BR/HR/VR/IMG)
+-- are the self-closed forms produced by the coalescing rule
+-- SelfClosingCoalesces (htmllex.c:692-711).
+
+enum CellBody { text | table | image | empty }
+
+enum Align { unset | left | centre | right | text }
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity LabelSource {
+    kind: node | edge | graph
+    name: String                 -- agnameof; unnamed graphs carry a
+                                 --   synthesized "%N" name (ORACLE:
+                                 --   "in label of graph %1")
+    directed: Boolean
+    html_flag: Boolean           -- aghtmlstr(refstr), set by the DOT
+                                 --   lexer for <...> atoms (scan.l:143,
+                                 --   refstr.c:386, :440-449)
+}
+
+entity HtmlLabelInput {
+    source: LabelSource
+    raw: String                  -- label text as collected by the DOT
+                                 --   lexer: the characters BETWEEN the
+                                 --   outer < and > delimiters, with
+                                 --   inner < and > per nest counting
+                                 --   (scan.l:143-145)
+    charset: utf8 | latin1 | big5
+}
+
+entity LexScan {
+    input: HtmlLabelInput
+    error_seen: Boolean          -- ctx->error, htmlparse.y:68
+    warn_seen: Boolean           -- ctx->warn, htmlparse.y:67
+    outcome: ParseOutcome
+    tokens: Token with scan = this
+    diagnostics: Diagnostic with scan = this
+}
+
+entity Diagnostic {
+    scan: LexScan
+    class: DiagnosticClass
+    text: String                 -- exact stderr text after the "Error: "
+                                 --   / "Warning: " prefix (agerror.c:111
+                                 --   -113), byte-exact per ORACLE
+}
+
+entity Token {
+    scan: LexScan
+    kind: TokenKind
+    text: String                 -- raw slice of input (strview into the
+                                 --   label); artificial <HTML>/</HTML>
+                                 --   tokens carry those literal strings
+    align: Align                 -- <BR> justification payload only
+}
+
+entity ParsedLabel {
+    scan: LexScan
+    body: CellBody               -- top level: text or table only
+    spans: Decimal               -- htmltxt_t.nspans; >= 1 for top-level
+                                 --   text, 0 for an empty <TD></TD>
+                                 --   (htmlparse.y:391-413)
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    -- doInt bounds, htmllex.c:179-402. min/max pairs as (min,max).
+    border_range: Decimal = 255             -- BORDER 0..UCHAR_MAX, :210
+    cellpadding_range: Decimal = 255        -- CELLPADDING 0..UCHAR_MAX, :220
+    cellspacing_min: Decimal = -128         -- CELLSPACING SCHAR_MIN, :230
+    cellspacing_max: Decimal = 127          -- CELLSPACING SCHAR_MAX, :230
+    cellborder_max: Decimal = 127           -- CELLBORDER 0..INT8_MAX, :242
+    gradientangle_range: Decimal = 360      -- GRADIENTANGLE 0..360, :201
+    dimension_range: Decimal = 65535        -- HEIGHT/WIDTH 0..USHRT_MAX, :338/:347
+    span_range: Decimal = 65535             -- ROWSPAN/COLSPAN 0..UINT16_MAX, :358/:373
+    pointsize_range: Decimal = 255          -- POINT-SIZE 0..UCHAR_MAX, :398
+    entity_name_max: Decimal = 8            -- ENTITY_NAME_LENGTH_MAX, entities.h:274
+    entity_name_min: Decimal = 2            -- scanEntity lower bound, utils.c:1093
+    entity_table_size: Decimal = 252        -- NR_OF_ENTITIES, entities.h:275
+    htmlstring_buffer: Decimal = 16384      -- YY_BUF_SIZE, scan.l:173
+    default_border: Decimal = 1             -- htmltable.c defaults
+    default_cellpadding: Decimal = 2
+    default_cellspacing: Decimal = 2
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule LabelStringDelimitation {
+    when: LabelCollected(author, src, raw)
+
+    -- scan.l:143-145: the DOT lexer opens an html string at any bare `<`,
+    -- tracks html_nest over EVERY `<` and `>` - including those inside
+    -- what htmllex would treat as comments or quoted attribute values -
+    -- and closes when the nest returns to 0; that closing `>` is not part
+    -- of the string. There is no quoting or escaping at this level.
+    -- Consequences (ORACLE): TITLE="a>b" truncates the label and the
+    -- remainder becomes DOT-level syntax error "f.dot: syntax error in
+    -- line 1 near '>'". A string whose nest never closes, or longer than
+    -- YY_BUF_SIZE (16384), is a DOT-level fatal:
+    --   "f.dot: syntax error in line 1 scanning a HTML string (missing
+    --    '>'? bad nesting? longer than 16384?)\nString starting:<%.80s\n"
+    -- (aagerror hstring branch, scan.l:172-179). Newlines inside the
+    -- label are kept and advance the DOT line counter (scan.l:146).
+
+    requires: src.html_flag = true
+
+    ensures: HtmlLabelInputCollected(src, raw)
+}
+
+rule EmptyLabelIsNotHtml {
+    when: LabelSourceInitialized(author, src)
+
+    -- labels.c:119: `is_html &= !streq(str, "")`. The flex rules make
+    -- `label=<>` collect the EMPTY string (ORACLE: no diagnostics, an
+    -- empty ellipse, exit 0).
+
+    requires: src.html_flag = true
+    requires: raw = ""
+
+    ensures: src.html_flag = false
+}
+
+rule ArtificialRootWrapping {
+    when: HtmlLabelInputCollected(src, raw)
+
+    -- htmllex.c:1049-1105: mode 0 feeds the literal "<HTML>", mode 1
+    -- feeds one findNext() XML unit per call, and when the input is
+    -- exhausted mode 2 feeds "</HTML>" and the next call returns EOF.
+    -- Because of this, an explicit <HTML> element inside a label cannot
+    -- be legal (ORACLE: `<HTML><TABLE>...` -> "Error: syntax error in
+    -- line 1 \n... <HTML><HTML> ...\nin label of node a\n", exit 1).
+
+    ensures: scan.started()
+    ensures: LabelLexed(scan)
+}
+
+rule ExpatCarriesGraphCharset {
+    when: LabelLexed(scan)
+
+    -- htmllex.c:757: XML_ParserCreate(charsetToStr(GD_charset(env->g)));
+    -- charsetToStr input.c:807-826 maps utf8 -> "UTF-8", latin1 ->
+    -- "ISO-8859-1", big5 -> "BIG-5", anything else -> agerrorf
+    -- "Unsupported charset value %d\n" and UTF-8. The parser's encoding
+    -- decides which raw byte sequences are legal character data.
+
+    ensures: scan.charset_applied = scan.input.charset
+}
+
+rule ElementTokensAreCaseInsensitive {
+    when: LabelLexed(scan)
+
+    -- htmllex.c:611-660 (startElement) and :666-715 (endElement) dispatch
+    -- with strcasecmp, so element names match in any case. Attribute
+    -- names match case-insensitively via icmp/strcasecmp
+    -- (htmllex.c:76-79, doAttrs :538-553). ORACLE: `<TaBlE><tR><Td>` and
+    -- `<table><tr><td>` parse cleanly. The canonical element name is
+    -- always uppercase in diagnostics: a bad attribute on `<td foo="1">`
+    -- warns "Illegal attribute foo in <TD> - ignored". Unknown elements
+    -- echo the SOURCE case: `<garbage/>` -> "Unknown HTML element
+    -- <garbage> on line 1". Attribute VALUES (e.g. PORT) are stored
+    -- verbatim, case preserved.
+
+    ensures: scan.tokens.matched_case_insensitively()
+}
+
+rule ElementToTokenMap {
+    when: LabelLexed(scan)
+
+    -- htmllex.c:608-715. Start tags: TABLE -> T_table (mkTbl, inCell=0),
+    -- TR or TH -> T_row (inCell=0; TH is a full row synonym), TD ->
+    -- T_cell (mkCell, inCell=1), FONT -> T_font (mkFont), B/I/U/O/S/
+    -- SUP/SUB -> their font tokens (mkFont with atts=NULL - attributes
+    -- on these seven are silently ignored, ORACLE: no warning for
+    -- `<B FOO="1">`), BR -> T_br (mkBR), HR -> T_hr, VR -> T_vr,
+    -- IMG -> T_img (mkImg), HTML -> T_html, anything else -> lexerror.
+    -- End tags mirror with T_end_* / T_n_* names.
+
+    ensures: scan.tokens.typed_per_map()
+}
+
+rule SelfClosingCoalesces {
+    when: LabelLexed(scan)
+
+    -- htmllex.c:692-711: endElement for BR/HR/VR/IMG compares ctx->tok
+    -- against the start token; expat emits start+end synchronously for a
+    -- self-closed tag, and a matching explicit `</HR>` pair also arrives
+    -- with tok == T_hr (ORACLE: `<HR></HR>` between rows is legal,
+    -- identical to `<HR/>`). Either form yields the single uppercase
+    -- token T_HR/T_BR/T_VR/T_IMG. A start tag NOT immediately followed
+    -- by its end (e.g. `<HR >` then `<TR>`) leaves the bare lowercase
+    -- token, which the grammar rejects (ORACLE: "Error: syntax error in
+    -- line 1 \n... <HR ><TR> ...").
+
+    ensures: scan.tokens.coalesced()
+}
+
+rule TextOnlyInCellContext {
+    when: LabelLexed(scan)
+
+    -- htmllex.c:724-741: characterData emits a T_string token only when
+    -- ctx->inCell is set. inCell starts 1 (initHTMLlexer, htmllex.c:756 -
+    -- this is what makes top-level opt_space text visible to the `table`
+    -- production), TD start sets 1, TD end sets 0, TABLE start sets 0,
+    -- TABLE end sets 1 (htmllex.c:668). Characters below ' ' (0x20) are
+    -- dropped - newlines and tabs never reach the string; spaces survive
+    -- (ORACLE: a leading " " before <TABLE> is accepted as opt_space,
+    -- a leading "x" is fatal, a leading "\n" is dropped and accepted).
+    -- cnt > 0 produces T_string; all-whitespace-after-strip produces no
+    -- token at all.
+
+    ensures: scan.strings_gated_by_incell()
+}
+
+rule UnknownElementIsFatal {
+    when: LabelLexed(scan)
+
+    -- htmllex.c:68-73 lexerror: ctx->tok = T_error, ctx->error = 1,
+    -- agerrorf("Unknown HTML element <%s> on line %lu \n", name, line).
+    -- Unlike htmlerror (:55-62) lexerror has NO already-in-error guard,
+    -- so a SELF-CLOSED unknown element fires twice - expat calls
+    -- startElement then endElement within one XML_Parse and both hit
+    -- their else branch (ORACLE: `<GARBAGE/>` prints the Error line
+    -- twice; `<GARBAGE>` prints once). The parser aborts on T_error
+    -- before scanning further tokens (htmlparse.y:208).
+
+    ensures: Diagnostic(scan, error, "Unknown HTML element <" + name +
+                       "> on line " + line + " \n")
+    ensures: scan.outcome = failed
+}
+
+rule XmlWellFormednessIsFatal {
+    when: LabelLexed(scan)
+
+    -- htmllex.c:1093-1102: XML_STATUS_ERROR -> (if not already in error)
+    -- agerrorf("%s in line %lu \n", XML_ErrorString(...), line) plus the
+    -- two-token context line error_context (htmllex.c:47-50,
+    -- agerr(AGPREV, "... %.*s%.*s ...\n") - prevtok and currtok
+    -- concatenated with NO separator). ORACLE texts (expat's catalog):
+    --   mismatched nesting      "mismatched tag in line 1 \n"
+    --   bad tag syntax          "not well-formed (invalid token) in line 1 \n"
+    --   unknown entity          "undefined entity in line 1 \n"
+    --   bad character reference "reference to invalid character number in line 1 \n"
+    -- The grammar's own htmlerror (bison "syntax error") is SUPPRESSED
+    -- whenever ctx->error is already set (htmllex.c:57-59), which is why
+    -- lexer-level fatals never also print "syntax error". Trailing space
+    -- before each "\n" is literal.
+
+    ensures: Diagnostic(scan, error, XML_ErrorString + " in line " + line +
+                       " \n")
+    ensures: scan.outcome = failed
+}
+
+rule EntityTranslationInText {
+    when: LabelLexed(scan)
+
+    -- findNext (htmllex.c:848-857): inside character data, an `&` whose
+    -- next char is NOT '#' is rewritten by scanEntity (utils.c:1082-1101):
+    -- a name of 2..ENTITY_NAME_LENGTH_MAX (8) bytes followed by `;` and
+    -- found in the 252-entry HTML-4 table (entities.h) becomes `&#NNN;`;
+    -- anything else is passed through untouched for expat to judge.
+    -- Numeric (&#NNN; / &#xHHH;) references are never touched by
+    -- scanEntity. ORACLE: `&amp;` `&#65;` `&#x41;` fine; `&foobar;` ->
+    -- "Error: undefined entity in line 1 " (exit 1); `&ampb` and a bare
+    -- `&` -> "Error: not well-formed (invalid token) in line 1 ".
+    -- The translation happens BEFORE expat, so U+00A0 from &nbsp; is real
+    -- non-space text: `<&nbsp;<TABLE>` trips the non-space guard.
+
+    ensures: scan.text_entities_translated()
+}
+
+rule EntitiesInAttributesAreXmlOnly {
+    when: LabelLexed(scan)
+
+    -- scanEntity only runs on character data; attribute values are
+    -- normalized by expat alone, which knows only the five XML
+    -- predefined entities. ORACLE: TITLE="a&amp;b" and TITLE="&#65;" are
+    -- fine; TITLE="a&nbsp;b" -> "Error: undefined entity in line 1 "
+    -- (exit 1).
+
+    ensures: scan.attr_entities_xml_five_only()
+}
+
+rule CommentScanning {
+    when: LabelLexed(scan)
+
+    -- findNext htmllex.c:837-839 + eatComment :807-827: `<!--` switches
+    -- to depth-counting over `<`/`>` (NOT over `-->`); the comment unit
+    -- ends at the `>` that returns depth to 0. If that `>` exists but is
+    -- not immediately preceded by `--`, agwarningf("Unclosed comment\n")
+    -- and ctx->warn = 1 (WARNING class; ORACLE: `<<!-- x >>` prints
+    -- "Warning: Unclosed comment" then continues to an expat fatal).
+    -- If the label ends first, findNext's `*t != '>'` branch fires
+    -- agwarningf("Label closed before end of HTML element\n") + warn = 1
+    -- (htmllex.c:843-846). Comment contents are invisible to the grammar
+    -- (no token) but REMEMBER the DOT lexer already counted their angle
+    -- brackets (rule LabelStringDelimitation).
+
+    ensures: Diagnostic(scan, warning, "Unclosed comment\n")
+}
+
+rule GrammarPositions {
+    when: LabelLexed(scan)
+
+    -- htmlparse.y: start = html : T_html fonttext T_end_html | T_html
+    -- fonttable T_end_html (:206-207). table : opt_space T_table rows
+    -- T_end_table opt_space (:286-305); rows : row | rows row | rows HR
+    -- row (:319-322); row : T_row cells T_end_row (:324); cells : cell |
+    -- cells cell | cells VR cell (:327-330); cell : T_cell fonttable |
+    -- T_cell fonttext | T_cell image | T_cell (empty) with T_end_cell
+    -- (:332-336). HR is legal ONLY between completed rows, VR ONLY
+    -- between cells of a row; leading HR, trailing HR, leading VR,
+    -- trailing VR, HR between cells and BR between rows are all bison
+    -- "syntax error" fatals (ORACLE: each probed, exit 1, context lines
+    -- "... <TABLE><HR/> ...", "... <HR/></TABLE> ...",
+    -- "... <TR><VR/> ...", "... </TR><VR/> ...", "... </TR><BR/> ...").
+    -- A table with no rows is fatal (ORACLE: "<TABLE></TABLE>" ->
+    -- "syntax error", context "... <TABLE></TABLE> ..."). A top-level
+    -- `<TD>` outside any table is fatal.
+
+    requires: scan.outcome != failed
+
+    ensures: ParsedLabel(scan, body)
+}
+
+rule NonSpaceAroundTableIsFatal {
+    when: LabelLexed(scan)
+
+    -- htmlparse.y:286-305: on T_table and again on T_end_table the
+    -- accumulated parser.str is checked with nonSpace (:156-163 - only
+    -- ' ' is space; anything >= ' ' counts, including &nbsp;-derived
+    -- U+00A0). Failure calls htmlerror(scanner, "Syntax error: non-space
+    -- string used before <TABLE>") / "...used after </TABLE>") then
+    -- cleanup + YYABORT. ORACLE:
+    --   "Error: Syntax error: non-space string used before <TABLE> in line 1 \n"
+    --   "... x<TABLE> ...\n"
+    --   "in label of node a\n"
+    -- (exit 1). The same check fires for text-then-nested-table inside a
+    -- cell. Note the trailing context can include the ARTIFICIAL
+    -- </HTML> token, e.g. "... y</HTML> ..." for text after </TABLE>.
+
+    ensures: Diagnostic(scan, error, "Syntax error: non-space string used " +
+                       "before <TABLE> in line " + line + " \n")
+    ensures: scan.outcome = failed
+}
+
+rule FonttableWrappers {
+    when: ParsedLabel(scan, body)
+
+    -- htmlparse.y:307-313: fonttable : table | font table n_font |
+    -- italic table n_italic | underline table n_underline | overline
+    -- table n_overline | bold table n_bold. ONLY <FONT> <I> <U> <O> <B>
+    -- may wrap a table; <S> (strike), <SUB>, <SUP> may not (ORACLE:
+    -- `<S><TABLE>` and `<SUB><TABLE>` are fatal; the other five parse).
+    -- A font wrapper REQUIRES content: `<FONT></FONT>` alone or inside
+    -- text is a syntax error (ORACLE: exit 1). The table inherits the
+    -- top of the font stack at T_table ($2->font, htmlparse.y:294);
+    -- pushFont (:468-487) merges unset color/size/name downward and ORs
+    -- flags, so nested fonts compose.
+
+    ensures: body.legal_wrapper_set()
+}
+
+rule ImgOnlyAsWholeCellBody {
+    when: ParsedLabel(scan, body)
+
+    -- htmlparse.y:332-340: cell : T_cell image T_end_cell is one
+    -- production; image : T_img T_end_img | T_IMG. An <IMG/> mixed into
+    -- text (fonttext) has no production - ORACLE:
+    -- `<TD>a<IMG SRC="x"/></TD>` -> "Error: syntax error in line 1 \n...
+    -- a<IMG SRC=\"x\"/> ...". Only SRC and SCALE attributes exist
+    -- (img_items htmllex.c:504-507). A missing/unreadable SRC surfaces
+    -- at SIZING time: a Warning from the shape layer plus agerrorf
+    -- "No or improper image file=\"%s\"\n" (htmltable.c:1088-1094) -
+    -- ERROR class, exit 1, even though the label parsed.
+
+    ensures: body.img_placement_constrained()
+}
+
+rule AttributesCaseInsensitiveWithCanonicalNames {
+    when: LabelLexed(scan)
+
+    -- doAttrs macro (htmllex.c:538-553): binary search over per-element
+    -- tables (tbl_items :436-459, cell_items :461-484 - superset with
+    -- ROWSPAN/COLSPAN/BALIGN, font_items :492-496 [COLOR/FACE/
+    -- POINT-SIZE], img_items :504-507, br_items :514-516 [ALIGN]).
+    -- Unknown attribute -> agwarningf("Illegal attribute %s in %s -
+    -- ignored\n", name, element) and ctx->warn = 1; WARNING class, label
+    -- still built (ORACLE: "Warning: Illegal attribute FOO in <TABLE> -
+    -- ignored" plus the WARNING-class continuation "in label of node a",
+    -- exit 0). HR/VR never see their attributes at all - anything on
+    -- <HR CLASS="x"/> is silently ignored, no warning (ORACLE).
+    -- Attribute values are expat-normalized before the handlers run.
+
+    ensures: scan.attrs_matched_case_insensitively()
+    ensures: AttrsProcessed(scan)
+}
+
+rule NumericAttributeRanges {
+    when: AttrsProcessed(scan)
+
+    -- doInt (htmllex.c:179-196): strtol base-10; ONLY three failure
+    -- modes - no digits consumed ("Improper %s value %s - ignored"),
+    -- above max ("%s value %s > %d - too large - ignored"), below min
+    -- ("%s value %s < %d - too small - ignored"). ALL THREE lack a
+    -- trailing newline, so the next diagnostic (e.g. the make_label
+    -- continuation) is appended to the same line - ORACLE: "Warning:
+    -- BORDER value 999 > 255 - too large - ignoredin label of node a".
+    -- strtol semantics are observable: leading whitespace is skipped
+    -- (BORDER=" -3" -> "value  -3 < 0", echoing the raw value), a sign
+    -- is accepted ("+5" -> 5), and TRAILING garbage is ignored
+    -- (CELLSPACING="5x" -> 5, no diagnostic). Bounds per config block.
+    -- ROWSPAN/COLSPAN additionally reject 0 after doInt:
+    -- "ROWSPAN value cannot be 0 - ignored\n" / COLSPAN (htmllex.c:360-363,
+    -- :375-378). ROWS/COLUMNS accept only a value whose FIRST character
+    -- is '*' (htmllex.c:248-268 - "*x" passes silently); otherwise
+    -- "Unknown value %s for ROWS - ignored\n" (or COLUMNS) and warn.
+    -- All of these are WARNING class; the label parses.
+
+    ensures: scan.numeric_values_bounded()
+}
+
+rule EnumAttributeWarns {
+    when: AttrsProcessed(scan)
+
+    -- VALUE validations, all WARNING class and all ending " - ignored\n"
+    -- except where noted: FIXEDSIZE TRUE/FALSE (htmllex.c:270-279);
+    -- VALIGN BOTTOM/TOP/MIDDLE (:281-292); table ALIGN LEFT/RIGHT/CENTER
+    -- (:294-305); TD ALIGN LEFT/RIGHT/TEXT/CENTER with its own message
+    -- "Illegal value %s for ALIGN in TD - ignored\n" (:307-320); BALIGN
+    -- LEFT/RIGHT/CENTER "...BALIGN in TD..." (:322-333); <BR> ALIGN
+    -- RIGHT/LEFT/CENTER -> 'r'/'l'/'n', message "Illegal value %s for
+    -- ALIGN - ignored\n" (:414-427). STYLE splits on " ," and accepts
+    -- ROUNDED/RADIAL/SOLID/INVISIBLE/INVIS/DOTTED/DASHED
+    -- case-insensitively (:134-161), unknown token -> "Illegal value
+    -- %.*s for STYLE - ignored\n". SIDES lowercases per character and
+    -- accumulates l/t/r/b; an unknown char warns "Unrecognized character
+    -- '%c' (%d) in sides attribute\n" but sets NO warn flag (return 0,
+    -- :96-122 - ORACLE: sides warning appears WITHOUT the "in label of
+    -- node" continuation). Quirk: SIDES="LTRB" (all four) is NOT stored
+    -- - flags == BORDER_MASK is skipped (:119-120), behaving as unset.
+
+    ensures: scan.enum_values_validated()
+}
+
+rule ColorListIsColonSeparated {
+    when: AttrsProcessed(scan)
+
+    -- BGCOLOR/COLOR are stored as opaque strings at parse time
+    -- (htmllex.c:81-89); the list grammar is enforced at DRAW time by
+    -- setFill -> findStopColor (htmltable.c:348-370, emit.c:4337-4372)
+    -- -> parseSegs (emit.c:470-516): segments are split on ':' and each
+    -- may carry a ';fraction' suffix (getSegLen emit.c:429-447). A ';'
+    -- not followed by a float is agerrorf("Illegal value in \"%s\" color
+    -- attribute; float expected after ';'\n") - ERROR class, exit 1 -
+    -- and the label still draws with a plain fill of the raw string
+    -- (ORACLE: BGCOLOR="red;blue" prints that Error, then "Warning:
+    -- red;blue is not a known color.", exit 1). "red:blue" is a legal
+    -- 2-color gradient; "red;0.3:blue" a legal weighted one. More than
+    -- 2 segments -> WARNING "More than 2 colors specified for a gradient
+    -- - ignoring remaining\n" (emit.c:4350). ',' is NOT a color
+    -- separator here (it is HSV-component syntax inside one color).
+
+    ensures: Diagnostic(scan, error, "Illegal value in \"" + colorlist +
+                       "\" color attribute; float expected after ';'\n")
+}
+
+rule ErrorVersusWarningClasses {
+    when: LabelLexed(scan)
+
+    -- clearHTMLlexer htmllex.c:777-789: rv = ctx->error ? 3 : ctx->warn.
+    -- ctx->error is set by: lexerror (unknown element), the XML_STATUS
+    -- _ERROR branch, and the two htmlerror calls with custom messages
+    -- (non-space guards, htmlparse.y:288/:299 - htmlerror itself emits
+    -- agerrorf("%s in line %lu \n", msg, line) plus the context line,
+    -- htmllex.c:55-62). EVERYTHING ELSE that prints is agwarningf and
+    -- only sets ctx->warn (directly in doAttrs/rowsfn/columnsfn/stylefn
+    -- /fixedsizefn/valignfn/halignfn/cell_halignfn/balignfn/eatComment/
+    -- findNext, or via a handler returning 1). SIDES unknown-char and
+    -- the ROWSPAN=0-style handlers that print but return 0 vs 1 are
+    -- distinguished per rule above. There is no recovery: any ERROR
+    -- class diagnostic forces outcome = failed and the label is never
+    -- used (htmlparse.y:208 error -> cleanup -> YYABORT).
+
+    ensures: scan.outcome = failed when scan.error_seen
+    ensures: scan.outcome = parsed_with_warnings when
+             scan.warn_seen and not scan.error_seen
+    ensures: scan.outcome = parsed when
+             not scan.warn_seen and not scan.error_seen
+}
+
+rule FatalKeepsRawText {
+    when: MakeHtmlLabelReached(pipeline, lbl, scan)
+
+    -- htmltable.c:1886-1891: if parseHTML returned NULL with rv == 3,
+    -- make_html_label sets lp->html = false and returns, leaving
+    -- lp->text = the RAW html string. ORACLE-OBSERVABLE CONSEQUENCE: the
+    -- label draws NOTHING and sizes as empty - lp->u.txt was never
+    -- built (nspans = 0 from the zeroed textlabel), and emit_label
+    -- returns early when u.txt.nspans < 1 (labels.c:231-233), so the
+    -- object renders at its default size with no text (probe: fatal
+    -- node label -> plain default ellipse, no <text> element, exit 1).
+    -- make_label (labels.c:145-161) appends the object continuation via
+    -- agerr(AGPREV, ...): "in label of node %s\n" / "in label of graph
+    -- %s\n" / "in label of edge %s %s %s\n" (tail, "->" or "--", head).
+    -- AGPREV reuses the previous level, so the continuation is printed
+    -- WITHOUT a fresh "Error:"/"Warning:" prefix (ORACLE: "Warning:
+    -- Illegal attribute FOO ... - ignored\nin label of node a\n" - one
+    -- line each; the doInt no-newline messages instead GLUE onto the
+    -- continuation, e.g. "...- ignoredin label of node a").
+
+    requires: scan.outcome = failed
+
+    ensures: lbl.html = false
+    ensures: lbl.text = lbl.input.raw
+    ensures: lbl.draws_nothing()
+    ensures: LabeledContinuationEmitted(lbl.source)
+}
+
+rule WarningOutcomeStillSizes {
+    when: MakeHtmlLabelReached(pipeline, lbl, scan)
+
+    -- htmltable.c:1919-1937: with a parsed label, rv |= size_html_tbl /
+    -- size_html_txt; sizing problems ("cell size too small for content"
+    -- htmltable.c:1144, "table size too small for content" :1683 -
+    -- WARNING class) leave rv = 1 so the WARNING-class continuation is
+    -- still emitted, but the label draws normally (ORACLE: FIXEDSIZE
+    -- cell too small -> "Warning: cell size too small for content\nin
+    -- label of node a", exit 0, label drawn). A table root also picks up
+    -- pencolor from the object here (htmltable.c:1912-1914).
+
+    requires: scan.outcome = parsed_with_warnings
+
+    ensures: lbl.html = true
+    ensures: LabeledContinuationEmitted(lbl.source)
+}
+
+rule RevertToNameOnlyWithoutExpat {
+    when: MakeHtmlLabelReached(pipeline, lbl, scan)
+
+    -- htmltable.c:1892-1918: the lp->text = nameOf(obj) revert branch
+    -- runs only when the label is NULL with rv != 3, i.e. rv == 2 =
+    -- built without libexpat (htmlparse.y:512-514). nameOf
+    -- (htmltable.c:1702-1720) yields the OBJECT NAME, not the label:
+    -- graph/node name, or for an edge tail-name ++ head-name ++ "->"/"--"
+    -- (note the arrow is APPENDED AFTER both names - "ab->" for a->b).
+    -- Unreachable in the reference build; kept for bug-for-bug parity.
+
+    requires: scan.outcome = no_expat
+
+    ensures: lbl.text = nameOf(lbl.source)
+}
+
+rule ProcessExitCodeModel {
+    when: LabeledContinuationEmitted(src)
+
+    -- cgraph: agerrorf/agwarningf record agmaxerr = max(AGWARN=0, AGERR=1)
+    -- (agerror.c:140-141, cgraph.h:948); agreseterrors returns and clears
+    -- it (agerror.c:185-189). dot exits with MAX over graphs of that
+    -- value (cmd/dot/dot.c:60-82, gvcontext.c:96). ORACLE summary
+    -- (DEV-009 three-class model), all WITH output still written:
+    --   warning-only label defect: exit 0, "Warning: ..." texts
+    --   error-class label defect:   exit 1, "Error: ..." texts
+    --   sizing/img defects:         exit 1 when an agerrorf fired
+    --                              (e.g. bad IMG src), else 0
+
+    ensures: exit_code = 0 when not any_error_seen
+    ensures: exit_code >= 1 when any_error_seen
+}
+
+rule RecordFieldHtmlPropagation {
+    when: LabelSourceInitialized(author, src)
+
+    -- shapes.c:3444: a shape=record node's label is first split by the
+    -- record grammar; EACH FIELD's text is then handed to make_label
+    -- with the NODE label's html flag (`lbl->html`). So an html-flagged
+    -- record label has its fields parsed as html (ORACLE: `shape=record,
+    -- label=<<TABLE>...<GARBAGE/>...>` DOES print "Unknown HTML element"
+    -- and "in label of node a"; `<{a|b}>` renders fields as html text,
+    -- left-anchored). Empty html label `<>` is dropped first per rule
+    -- EmptyLabelIsNotHtml.
+
+    requires: src.kind = node
+
+    ensures: src.field_labels_inherit_html_flag()
+}
+
+rule LineNumbersAreExpatRelative {
+    when: Diagnostic(scan, class, text)
+
+    -- htmllineno = XML_GetCurrentLineNumber (htmllex.c:903-915) counted
+    -- over the artificial stream: label line 1 is the label's first
+    -- line, and newlines inside the label (kept by the DOT lexer,
+    -- scan.l:146) advance it (ORACLE: `<GARBAGE/>` on the label's second
+    -- source line reports "on line 2"). The context line always shows
+    -- raw input slices, not line numbers.
+
+    ensures: text.line = scan.expat_line()
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor GraphAuthor {
+    identified_by: LabelSource where kind in {node, edge, graph}
+}
+
+actor ParsePipeline {
+    identified_by: LexScan
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface LabelBoundary {
+    facing author: GraphAuthor
+
+    provides:
+        LabelCollected(author, src, raw)
+        LabelSourceInitialized(author, src)
+}
+
+surface ParseBoundary {
+    facing pipeline: ParsePipeline
+
+    provides:
+        MakeHtmlLabelReached(pipeline, lbl, scan)
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+deferred HtmlDraw.emit              -- see: html-draw.allium; consumes the
+                                    --   ParsedLabel tree this file
+                                    --   produces
+deferred LabelEscapes.compile       -- see: label-escapes.allium
+deferred PortLabels.resolution      -- see: port-labels.allium; PORT
+                                    --   values are stored verbatim here
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "The fatal diagnostics for malformed input are expat's XML_ErrorString texts ('not well-formed (invalid token)', 'mismatched tag', 'undefined entity', 'reference to invalid character number'), routed through agerrorf by htmllex.c:1093-1102. Byte-exactness therefore requires the port to embed an expat-compatible error catalog AND expat's exact accept/reject decisions (e.g. `< TABLE >` rejected, `<?php ...?>` silently accepted, CDATA allowed, DOCTYPE rejected after the artificial <HTML>). Is embedding that catalog in scope for T8, or should the controller rule a bounded subset?"
+
+open question "lexerror (htmllex.c:68-73) lacks the ctx->error guard htmlerror has, so a self-closed unknown element prints its Error line TWICE (ORACLE-confirmed). Bug-for-bug C-as-built says reproduce the double print - confirm it is not to be 'fixed' in the port."
+
+open question "doInt (htmllex.c:179-196) accepts trailing garbage ('5x' -> 5) and leading whitespace via strtol, and ROWS/COLUMNS check only the first character ('*x' accepted) - all silent. Reproduce exactly, or normalize?"
+
+open question "SIDES='LTRB' (all four sides) is deliberately NOT stored (flags == BORDER_MASK skip, htmllex.c:119-120) so it behaves like unset. Intended semantics or accident to preserve?"
+
+open question "The no-expat revert branch (htmltable.c:1892-1918) is unreachable in the reference build; its nameOf edge form is 'tail-head' with the arrow APPENDED ('ab->'). Preserve bug-for-bug even though unverifiable against the oracle?"
+
+open question "HR/VR start tags never process their attribute lists (htmllex.c:649-652 ignores atts), so <HR CLASS='x'/> is silently accepted. Confirm silence is intended rather than a warn."
+
+open question "characterData strips bytes < 0x20 AFTER expat normalization, so \r\n and \t vanish from text but survive in attribute values (expat only normalizes newlines there). No oracle probe distinguished attr-value whitespace handling; pin with a targeted probe before drawing text from TITLE/tooltip."
