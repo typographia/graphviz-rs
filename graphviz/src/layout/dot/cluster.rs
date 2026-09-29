@@ -4,18 +4,18 @@
 //!
 //! `mark_clusters` is WIRED at T3 (its caller `class1` runs from
 //! `dot1_rank`/`dot_rank` now; `GD_leader` is set by rank.c's
-//! `cluster_leader`, rank.c:303).  Still unwired: `build_skeleton` by
-//! `class2` (T4's `expand_cluster` caller); `expand_cluster` by `mincross`
-//! (T4); `install_cluster` by `mincross`'s `merge2` (T4);
-//! `mark_lowclusters` by `class2`'s callers (T4).  `merge_ranks`' rank-array
-//! *aliasing* — C points `GD_rank(subg)[r].v` into the root's allocated
-//! array (cluster.c:242) — is copied at T2 (see the function's note; T4 owns
-//! the window model when mincross starts reordering ranks).
+//! `cluster_leader`, rank.c:303).  `expand_cluster` (mincross.c:541's
+//! `mincross_clust`) and `install_cluster` (mincross's `build_ranks_bfs`,
+//! mincross.c:1249) are WIRED at T4 integration — both take mincross's
+//! `Mcc` handle and dispatch to mincross.rs's `allocate_ranks`/
+//! `build_ranks`/`install_in_rank`/`enqueue_neighbors`.  `merge_ranks`'s
+//! rank-array *aliasing* — C points `GD_rank(subg)[r].v` into the root's
+//! allocated array (cluster.c:242) — is copied at T2 (see the function's
+//! note; mincross's window model (`Mcc.vwin`) is the reordered-ranks
+//! counterpart).
 //!
-//! The `allocate_ranks`/`build_ranks` calls (`expand_cluster`) and the
-//! `install_in_rank`/`enqueue_neighbors` calls (`install_cluster`) belong to
-//! mincross.c (design section 7: T4); they are scaffolded below with their C
-//! anchors, unreachable until those tasks wire their callers.
+//! Still unwired: `build_skeleton` by `class2` (T4's `expand_cluster`
+//! caller), `mark_lowclusters` by `class2`'s callers.
 
 // The phase entry points are complete but UNWIRED at T2 (module docs): the
 // dead-code analysis cannot see the T3/T4 callers, so the module opts out.
@@ -125,8 +125,16 @@ fn map_path(ctx: &mut LayoutCtx, st: &mut DotState, from: VNodeId, to: VNodeId, 
             st.edge[e].edge_type = etype;
             u = v;
             st.edge[ve].count -= 1;
-            ve = st.node[st.edge[ve].head].out.first().copied().expect("chain next");
+            // C's final `ve = ND_out(aghead(ve)).list[0];` runs on the last
+            // iteration too, where the head may be the chain's end node with
+            // an empty out list — alloc_elist calloc-zeroes the slot
+            // (types.h:267), so C reads NULL and the loop then exits with
+            // `ve` dead.  The port therefore advances only while the loop
+            // can continue, where the chain guarantees a continuation edge.
             r += 1;
+            if r < st.node[to].rank {
+                ve = st.node[st.edge[ve].head].out.first().copied().expect("chain next");
+            }
         }
     } else {
         if st.node[to].rank - st.node[from].rank == 1 {
@@ -388,10 +396,16 @@ fn remove_rankleaders(st: &mut DotState, g: GraphIx) {
 }
 
 /// `expand_cluster` (cluster.c:280-296): the cluster's internal structure
-/// (`class2` + the rank phase pieces), then the external one.  Unwired —
-/// the caller is `mincross` (T4).  `allocate_ranks`/`build_ranks` are
-/// mincross.c:TODO(T4) scaffolds.
-pub fn expand_cluster(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, subg: GraphIx) -> Result<(), crate::layout::LayoutFailure> {
+/// (`class2` + the rank phase pieces), then the external one.  Wired at T4
+/// integration — the caller is [`super::mincross::mincross_clust`]
+/// (mincross.c:541), which threads its `Mcc` handle here.
+pub fn expand_cluster(
+    mcc: &mut super::mincross::Mcc,
+    ctx: &mut LayoutCtx,
+    g: &mut Graph,
+    st: &mut DotState,
+    subg: GraphIx,
+) -> Result<(), crate::layout::LayoutFailure> {
     // build internal structure of the cluster
     class2::class2(ctx, g, st, subg)?;
     // `GD_comp(subg).size = 1; GD_comp(subg).list[0] = GD_nlist(subg);`
@@ -399,25 +413,14 @@ pub fn expand_cluster(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, sub
     let head = st.graph(subg).nlist;
     st.graph_mut(subg).comp = vec![Some(head.expect("GD_nlist(subg)"))];
     st.graph_mut(subg).comp_head = None;
-    allocate_ranks(st, subg); // mincross.c, TODO(T4)
-    build_ranks(ctx, g, st, subg)?; // mincross.c, TODO(T4)
+    super::mincross::allocate_ranks(mcc, g, st, subg);
+    super::mincross::build_ranks(mcc, g, st, subg, 0)?;
     merge_ranks(st, subg);
 
     // build external structure of the cluster
     interclexp(ctx, g, st, subg)?;
     remove_rankleaders(st, subg);
     Ok(())
-}
-
-/// `allocate_ranks` (mincross.c:1123, TODO(T4)) — scaffold: the caller
-/// (`expand_cluster`) arrives with T4's mincross.
-fn allocate_ranks(_st: &mut DotState, _subg: GraphIx) {
-    unimplemented!("mincross.c allocate_ranks — T4 ports mincross.rs; reached only from expand_cluster (T4)")
-}
-
-/// `build_ranks` (mincross.c:1200, TODO(T4)) — scaffold, as above.
-fn build_ranks(_ctx: &mut LayoutCtx, _g: &mut Graph, _st: &mut DotState, _subg: GraphIx) -> Result<(), crate::layout::LayoutFailure> {
-    unimplemented!("mincross.c build_ranks — T4 ports mincross.rs; reached only from expand_cluster (T4)")
 }
 
 /// `mark_clusters` (cluster.c:299-341), the full 1:1 port: clear the
@@ -560,37 +563,36 @@ pub fn build_skeleton(_ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi
     }
 }
 
-/// `install_cluster` (cluster.c:380-397) — unwired; the caller is mincross's
-/// `merge2`/`enqueue_neighbors` machinery (T4).  `install_in_rank` and
-/// `enqueue_neighbors` are mincross.c:TODO(T4) scaffolds.
-pub fn install_cluster(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, n: VNodeId, pass: i32, q: &mut Vec<VNodeId>) -> Result<(), crate::layout::LayoutFailure> {
+/// `install_cluster` (cluster.c:380-397) — wired at T4 integration; the
+/// caller is mincross's `build_ranks_bfs` (mincross.c:1249), threading its
+/// `Mcc` and the graph being installed into.  `install_in_rank` and
+/// `enqueue_neighbors` are mincross.rs's.
+pub fn install_cluster(
+    mcc: &mut super::mincross::Mcc,
+    g: &mut Graph,
+    st: &mut DotState,
+    gi: GraphIx,
+    n: VNodeId,
+    pass: i32,
+    q: &mut Vec<VNodeId>,
+) -> Result<(), crate::layout::LayoutFailure> {
     let clust = st.node[n].clust.expect("ND_clust(n)");
     if st.graph(clust).installed != (pass + 1) as u8 {
         let mut r = st.graph(clust).minrank;
         while r <= st.graph(clust).maxrank {
             let rl = st.graph(clust).rankleader[r as usize].expect("rankleader");
-            install_in_rank(ctx, g, st, rl)?; // mincross.c:TODO(T4)
+            super::mincross::install_in_rank(mcc, g, st, gi, rl)?;
             r += 1;
         }
         let mut r = st.graph(clust).minrank;
         while r <= st.graph(clust).maxrank {
             let rl = st.graph(clust).rankleader[r as usize].expect("rankleader");
-            enqueue_neighbors(ctx, st, q, rl, pass); // mincross.c:TODO(T4)
+            super::mincross::enqueue_neighbors(st, q, rl, pass);
             r += 1;
         }
         st.graph_mut(clust).installed = (pass + 1) as u8;
     }
     Ok(())
-}
-
-/// `install_in_rank` (mincross.c:1151, TODO(T4)) — scaffold.
-fn install_in_rank(_ctx: &mut LayoutCtx, _g: &mut Graph, _st: &mut DotState, _n: VNodeId) -> Result<(), crate::layout::LayoutFailure> {
-    unimplemented!("mincross.c install_in_rank — T4; reached only from install_cluster (T4)")
-}
-
-/// `enqueue_neighbors` (mincross.c:1276, TODO(T4)) — scaffold.
-fn enqueue_neighbors(_ctx: &mut LayoutCtx, _st: &mut DotState, _q: &mut Vec<VNodeId>, _n: VNodeId, _pass: i32) {
-    unimplemented!("mincross.c enqueue_neighbors — T4; reached only from install_cluster (T4)")
 }
 
 /// `mark_lowclusters` (cluster.c:400-420): zap the previous cluster

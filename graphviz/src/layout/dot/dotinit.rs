@@ -572,20 +572,26 @@ fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         attach_phase_attrs(g, &st, 1);
         return Ok(());
     }
-    // GV_INFO("Starting phase 2 [dot_mincross]"); dot_mincross (T4) — rc != 0
-    // propagates.  maxphase == 2 → attach(2) and return.
-    if maxphase == 2 || maxphase == 3 {
-        // maxphase == 3's attach is also `attach_phase_attrs(g, 2)`
-        // (dotinit.c:327-329, "positions will be attached on output");
-        // dot_position (T5) would run first.
+    // GV_INFO("Starting phase 2 [dot_mincross]") — dot_mincross
+    // (dotinit.c:311-315): `const int rc = dot_mincross(g); if (rc != 0)
+    // return rc;` — the port propagates the abort channel via `?`.
+    super::mincross::dot_mincross(ctx, g, &mut st)?;
+    if maxphase == 2 {
         attach_phase_attrs(g, &st, 2);
         return Ok(());
     }
-    // GV_INFO("Starting phase 3 [dot_position]") — T5; then the NEW_RANK
-    // branch (dotinit.c:331-332, wired here), dot_sameports/dot_splines
-    // (T6), and `mapbool(agget(g, "compound"))` → dot_compoundEdges (T7).
-    // Their canon-invisibility is the M0 gate; the emit surface they fill
-    // lands with those tasks.
+    // GV_INFO("Starting phase 3 [dot_position]") — dot_position
+    // (dotinit.c:322) is T5; maxphase == 3's `attach_phase_attrs(g, 2)`
+    // (dotinit.c:327-329, "positions will be attached on output") keeps its
+    // interim placement here until T5 lands.
+    if maxphase == 3 {
+        attach_phase_attrs(g, &st, 2);
+        return Ok(());
+    }
+    // Then the NEW_RANK branch (dotinit.c:331-332, wired here),
+    // dot_sameports/dot_splines (T6), and `mapbool(agget(g, "compound"))` →
+    // dot_compoundEdges (T7).  Their canon-invisibility is the M0 gate; the
+    // emit surface they fill lands with those tasks.
     if (st.graph(DOT_ROOT).flags & crate::layout::dot::state::NEW_RANK) != 0 {
         remove_fill(g, &mut st);
     }

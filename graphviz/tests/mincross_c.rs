@@ -1,0 +1,164 @@
+//! The T4 mincross-phase oracle pins: inputs whose first activation is
+//! `dot_mincross` (dotinit.c:312) — cluster expansion (`interclexp`/
+//! `map_path`), the class2 backward-shadow walk that mincross's second
+//! `class2` pass reshapes, and edge-label virtual nodes in the crossing
+//! order — byte-compared against the reference binary.
+//!
+//! RULEBOOK §7.6: an oracle-required test must **panic when the oracle is
+//! absent** — a skip that can pass silently is a fake gate.  These run with
+//! the deep sweep: `cargo test -- --ignored`.
+//!
+//! Every pin re-runs the oracle live, so a drift is caught on both sides.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// Resolves a path under `cross-validate/`, which lives in the repository
+/// root (three levels up from the crate; worktrees symlink it).
+fn under_cross_validate(rel: &[&str]) -> Option<PathBuf> {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for root in [manifest.join(".."), manifest.join("../../../..")] {
+        let mut p = root.join("cross-validate");
+        for part in rel {
+            p.push(part);
+        }
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// The reference `dot`.  Panics when absent (RULEBOOK §7.6).
+fn oracle() -> PathBuf {
+    under_cross_validate(&["ref-root", "bin", "dot"])
+        .expect("the reference dot is required for the T4 mincross pins (cross-validate/ref-root/bin/dot absent)")
+}
+
+/// Runs `dot` (either binary) with `-Tcanon`, feeding `src` on stdin;
+/// returns stdout.
+fn run_canon(bin: &Path, src: &str) -> Vec<u8> {
+    let mut child = Command::new(bin)
+        .arg("-Tcanon")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn dot");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin piped")
+        .write_all(src.as_bytes())
+        .expect("write stdin");
+    let out = child.wait_with_output().expect("wait dot");
+    assert!(
+        out.status.success(),
+        "{:?} failed: {}",
+        bin,
+        String::from_utf8_lossy(&out.stderr)
+    );
+    out.stdout
+}
+
+/// The pin: our `-Tcanon` bytes equal the oracle's for `src`.
+fn pin(src: &str) {
+    let expected = run_canon(&oracle(), src);
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .arg("-Tcanon")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn our dot");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin piped")
+        .write_all(src.as_bytes())
+        .expect("write stdin");
+    let out = child.wait_with_output().expect("wait our dot");
+    let got = out.stdout;
+    assert!(
+        out.status.success(),
+        "our dot failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&got),
+        String::from_utf8_lossy(&expected),
+        "canon bytes diverge from the oracle for {src:?}"
+    );
+}
+
+/// `rank=same` sets plus a cycle of labeled edges — the RULEBOOK §10 item 11
+/// pin.  Labels on rank-spanning edges create label virtual nodes
+/// (`label_vnode`, class2.c:20-36) that the crossing order must place; the
+/// cycle forces a backward edge through the same ranks.  The full
+/// `fix_label_order` bite (`checkLabelOrder`, mincross.c:298, called from
+/// flat.c:332) lands with T6's flat.c wiring — this pin covers the
+/// label-vnode ordering mincross itself performs.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn label_cycle_rank_same_canon_matches_oracle() {
+    pin("digraph{{rank=same; b; d} {rank=same; c; e} b -> c [label=\"1\"]; d -> e [label=\"2\"]; c -> b [label=\"3\"];}\n");
+}
+
+/// Labeled cycle with one `rank=same` member — a second label-placement
+/// shape (labels at rank 1 of a 3-rank ladder).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn labeled_cycle_with_rank_same_member_canon_matches_oracle() {
+    pin("digraph{a -> b [label=\"x\"]; b -> c [label=\"y\"]; c -> a [label=\"z\"]; {rank=same; a; c}}\n");
+}
+
+/// Parallel labeled edges between two `rank=same` sets, closed by an
+/// unlabeled reverse pair — labels for *flat* edges stay T6; these span
+/// ranks, so mincross orders the label vnodes.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn parallel_labeled_edges_rank_sets_canon_matches_oracle() {
+    pin("digraph{{rank=same; a; d} {rank=same; b; e} a -> b [label=\"L\"]; d -> e [label=\"R\"]; b -> a; e -> d;}\n");
+}
+
+/// Regression pin for the T4-integration class2 fix (RULEBOOK §6 ledger
+/// item 27): the backward-edge shadow walk (class2.c:279-281) must proceed
+/// only when `aghead(opp) == agtail(e)`.  A transcribed `==`/`!=`
+/// inversion early-chained every third-node out-edge of a backward edge's
+/// head; this minimized fuzz case (two rank-equal nodes, `e -> b` reachable
+/// from the head of backward `c -> e`) panicked in `make_chain`'s
+/// post-condition before the fix.  Full fuzz input: canon_fuzz.rs seed
+/// `0x5EED600D + i`.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn class2_shadow_backward_edge_regression() {
+    pin(concat!(
+        "strict digraph {\n",
+        "{ subgraph \"s 1\" { { e []; e -> b; d c; d -> c; c -> e; } { e -> d; b d; graph [minlen=1, label=\"\\N\"]; rank=same; } e -> d; } b -> d; d -> b; }\n",
+        "}\n",
+    ));
+}
+
+/// Cluster expansion (`expand_cluster` → `interclexp` → `map_path`,
+/// cluster.c:74-139): a 2-cycle between two clusters.  `map_path`'s chain
+/// walk reads `ND_out(aghead(ve)).list[0]` on the final iteration after the
+/// chain is consumed — C's calloc-zeroed slot (types.h:267) makes that a
+/// benign dead read; the port advances only under the loop condition
+/// (cluster.rs, T4 integration).  The earlier `ED_count > 1` shared-chain
+/// branch runs when both cross edges share ranks, exercised here by the
+/// two `x -> …` roots plus the mirrored cycle.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn interclust_cycle_canon_matches_oracle() {
+    pin(concat!(
+        "digraph G {\n",
+        "\tsubgraph cluster_c0 {a0 -> a1 -> a2 -> a3;}\n",
+        "\tsubgraph cluster_c1 {b0 -> b1 -> b2 -> b3;}\n",
+        "\tx -> a0;\n",
+        "\tx -> b0;\n",
+        "\ta1 -> b3;\n",
+        "\tb3 -> a1;\n",
+        "}\n",
+    ));
+}

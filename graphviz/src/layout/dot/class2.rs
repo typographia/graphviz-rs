@@ -355,7 +355,10 @@ pub fn class2(
                 let (tail, head) = (st.edge[i].tail, st.edge[i].head);
                 let mut opp: Option<EdgeIx> = None;
                 for &o in walk.out_of(head) {
-                    let skip = g.edges[o].head == tail
+                    // C (class2.c:279-281): proceed only on the true reverse
+                    // shadow — aghead(opp) == agtail(e) — and not on a
+                    // self-loop or an IGNORED edge; everything else skips.
+                    let skip = g.edges[o].head != tail
                         || g.edges[o].head == head
                         || st.edge[o].edge_type == IGNORED;
                     if skip {

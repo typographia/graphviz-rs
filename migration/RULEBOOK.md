@@ -343,6 +343,26 @@ single-entry `gvlayout` plugin API:
       install_in_rank's nlist walk) are documented-not-ported; realFillRanks'
       filler arm and flat_edges are UnimplementedFeature boundaries
       (mincross.c:988-999; position.c:139 guarded by has_flat_edge).
+  27. *class2 backward-shadow transcription inversion (T4 integration,
+      found by canon_fuzz)*: the port skipped C's `aghead(opp) !=
+      agtail(e)` first clause backwards — class2.c:279-281 proceeds ONLY
+      when `aghead(opp) == agtail(e)` (the true reverse shadow), not for
+      every third-node out-edge of the backward edge's head.  The bug
+      early-chained arbitrary out-edges (silent wrong chains) and panicked
+      `make_chain`'s post-assert (class2.c:95) when ranks were equal.
+      Fixed in class2.rs with the C condition restored; regression pins in
+      tests/mincross_c.rs (`class2_shadow_backward_edge_regression`), full
+      fuzz input = canon_fuzz seed 0x5EED600D + i.  Lesson: differential
+      fuzz is a reviewer of record — class2.rs predated the 2-reviewer
+      scaffold waves, and the fuzz caught what no scaffold review lens
+      covered.
+  28. *map_path's dead chain-next read (T4 integration)*: C's final loop
+      iteration reads `ND_out(aghead(ve)).list[0]` after the chain is
+      consumed (cluster.c:113-125) — benign NULL via alloc_elist's
+      calloc (types.h:267), `ve` dead afterwards.  The port advances only
+      under the loop-continue condition; the parallel C loop in map_path's
+      `count <= 1` arm (cluster.c:129) USES the read in its condition, so
+      its ported expect() is C-faithful (C would segfault too).
 
 ## 7. Process rules (learned the hard way — M0 incident record)
 
@@ -439,10 +459,12 @@ Ordered entry work, from the M0 ledger / final review:
     (types.h:58, shapes.c:2865/:2871) lands, Mcc::has_port / port_order
     must flip from coherent-zero stand-ins to loud UnimplementedFeature
     boundaries.
-11. **Label-cycle oracle pin at T4 integration**: fix_label_order's
-    find_source order rests on the creation-order precedent (mincross.rs
-    order analysis); pin a `rank=same` + edge-label cycle input against
-    the oracle once mincross wires.
+11. **~~Label-cycle oracle pin at T4 integration~~ DONE (T4
+    integration)**: `tests/mincross_c.rs` pins three `rank=same` +
+    edge-label cycle shapes plus the interclexp/map_path cluster 2-cycle.
+    The full `fix_label_order` bite (`checkLabelOrder`, mincross.c:298)
+    stays T6-owned — flat.c:332 is its only caller and flat.c:183 sets the
+    ND_alg markers it scans.
 12. **flat-free rec_save_vlists coverage at T5 integration**: flat.c:294
     saves rank vlists unconditionally; resolve whether the port's
     snapshot machinery covers the save (and rec_reset_vlists' restore)

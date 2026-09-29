@@ -376,8 +376,13 @@ the same multiple-cut-points rule applies there.
   7/7 rank_c.rs oracle pins GREEN first activation; canon 87/87.)*
 - **T4** mincross.c — ordering; consumes T3's ND_rank/GD_rank. *(SCAFFOLDED
   2026-09-29: mincross.rs 2580 lines wholly, unwired — Mcc replaces the C
-  file statics, vwin windows model the cluster rank aliasing; wiring =
-  dotinit.c:312 + the cluster.rs stub flip, next.)*
+  file statics, vwin windows model the cluster rank aliasing.  INTEGRATED
+  2026-09-29: wired at dotinit.c:312, cluster.rs stubs flipped to mincross's
+  allocate_ranks/build_ranks/install_in_rank/enqueue_neighbors with Mcc
+  threaded through expand_cluster/install_cluster; canon 87×5 ε=0 through
+  the physical pipeline, 5 new mincross_c.rs oracle pins GREEN, fuzz
+  differential caught + fixed the class2 shadow inversion (§6 ledger 27);
+  maxphase==3 keeps its interim attach(2) until T5 lands.)*
 - **T5** position.c (its depmap closure; convenience.c does not exist in
   16.1.0 — the closure is whatever the depmap says) — consumes T4's
   ND_order. *(SCAFFOLDED 2026-09-29: position.rs 1642 lines unwired +

@@ -548,8 +548,9 @@ fn is_backedge(st: &DotState, lg: &LabelGraph, e: usize) -> bool {
 /// M0 canon-fuzz differential is the standing proof class for
 /// dict-iteration equivalence.  Residual risk lands only at T6/T7
 /// observability (this scratch graph is dead until flat.c:332 calls
-/// [`check_label_order`]); the T4 integration must add a label-cycle oracle
-/// pin (rank=same + edge labels forming a cycle).
+/// [`check_label_order`]); the T4 integration added the label-cycle oracle
+/// pins (`tests/mincross_c.rs`, RULEBOOK §10 item 11) — the full
+/// `fix_label_order` bite is exercised from T6's flat.c wiring.
 fn find_source(lg: &LabelGraph) -> Option<usize> {
     for n in 0..lg.nodes.len() {
         if lg.sg[n] && lg.agdegree(n, true, false) == 0 {
@@ -969,9 +970,8 @@ fn mincross_clust(
     st: &mut DotState,
     gi: GraphIx,
 ) -> Result<i64, LayoutFailure> {
-    // C: `if (expand_cluster(g) != 0) return -1;` — cluster.rs's stub flip
-    // (T4 integration) threads `mcc` through to allocate_ranks/build_ranks.
-    cluster::expand_cluster(ctx, g, st, gi)?;
+    // C: `if (expand_cluster(g) != 0) return -1;` (mincross.c:541)
+    cluster::expand_cluster(mcc, ctx, g, st, gi)?;
     // cluster.c:242's aliasing, installed for the T4 window model (module
     // docs): each rank's window is the root array at the first element's
     // order — merge_ranks spliced the block there, and root index ==
@@ -1184,7 +1184,7 @@ fn mincross(
         if pass <= 1 {
             maxthispass = 4.min(mcc.max_iter);
             if gi == DOT_ROOT {
-                build_ranks(mcc, ctx, g, st, gi, pass)?;
+                build_ranks(mcc, g, st, gi, pass)?;
             }
             if pass == 0 {
                 flat_breakcycles(mcc, ctx, g, st, gi);
@@ -2452,7 +2452,6 @@ pub fn install_in_rank(
 /// `build_ranks` stub is the same C function for the cluster path.
 pub fn build_ranks(
     mcc: &mut Mcc,
-    ctx: &mut LayoutCtx,
     g: &mut Graph,
     st: &mut DotState,
     gi: GraphIx,
@@ -2490,11 +2489,11 @@ pub fn build_ranks(
     let mut q: Vec<VNodeId> = Vec::new();
     if walkbackwards {
         for &n in nlist.iter().rev() {
-            build_ranks_bfs(mcc, ctx, g, st, gi, pass, n, &mut q)?;
+            build_ranks_bfs(mcc, g, st, gi, pass, n, &mut q)?;
         }
     } else {
         for &n in nlist.iter() {
-            build_ranks_bfs(mcc, ctx, g, st, gi, pass, n, &mut q)?;
+            build_ranks_bfs(mcc, g, st, gi, pass, n, &mut q)?;
         }
     }
     debug_assert!(q.is_empty(), "mincross.c:1258 assert(LIST_IS_EMPTY(&q))");
@@ -2527,7 +2526,6 @@ pub fn build_ranks(
 /// edge-less nodes.
 fn build_ranks_bfs(
     mcc: &mut Mcc,
-    ctx: &mut LayoutCtx,
     g: &mut Graph,
     st: &mut DotState,
     gi: GraphIx,
@@ -2554,8 +2552,7 @@ fn build_ranks_bfs(
                 install_in_rank(mcc, g, st, gi, n0)?;
                 enqueue_neighbors(st, q, n0, pass);
             } else {
-                // cluster.rs's stub flip (T4 integration) threads `mcc`
-                cluster::install_cluster(ctx, g, st, n0, pass, q)?;
+                cluster::install_cluster(mcc, g, st, gi, n0, pass, q)?;
             }
         }
         q.clear(); // LIST_POP_FRONT removes; the drain leaves the queue empty
