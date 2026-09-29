@@ -717,19 +717,218 @@ fn unported_shape_fails_loudly() {
     );
 }
 
-/// F8/P24: styles this port does not render (rounded corners) fail loudly.
+/// F8/T7a-3: `style=rounded` renders — the Bézier-rounded perimeter of
+/// `round_corners` (shapes.c:709) — byte-exact against the reference, for a
+/// polygon shape, an `Mrecord` (whose draw forces the flag, shapes.c:3920)
+/// and the `Mcircle` chords (`Mcircle_hack`, shapes.c:547-564).
 #[test]
-fn rounded_style_fails_loudly() {
+fn rounded_style_matches_the_reference() {
+    let Some(dot) = oracle() else { return };
+    for src in [
+        &b"digraph{a [pos=\"0,0\", style=rounded, label=\"RR\"]}"[..],
+        b"digraph{a [pos=\"0,0\", shape=Mrecord, label=\"{a|b}\"]}",
+        b"digraph{a [pos=\"0,0\", shape=Mcircle, label=\"C\"]}",
+        b"digraph{a [pos=\"0,0\", style=\"rounded,filled\", fillcolor=gold]}",
+    ] {
+        let ours = run_dot(&["-Knop1", "-Tsvg"], src);
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], src);
+        assert_eq!(code(&ours), 0);
+        assert_eq!(
+            ours.stdout, theirs.stdout,
+            "rounded style diverges for {}",
+            String::from_utf8_lossy(src)
+        );
+    }
+}
+
+/// T7a-3: the `option.shape` polygon family draws byte-exact — the SBOLv set
+/// (round_corners' switch, shapes.c:908-1889), the five custom outlines
+/// (:740-906), the `underline` branch (:3044-3048) and the Mdiamond/Msquare
+/// diagonals (`diagonals_draw`, :624-635) — across the style combinations
+/// that reach the draw.
+#[test]
+fn option_shape_polygons_match_the_reference() {
+    let Some(dot) = oracle() else { return };
+    let shapes = [
+        "promoter", "cds", "terminator", "utr", "insulator", "ribosite", "rnastab",
+        "proteasesite", "proteinstab", "primersite", "restrictionsite", "fivepoverhang",
+        "threepoverhang", "noverhang", "assembly", "signature", "rpromoter", "larrow",
+        "rarrow", "lpromoter", "Mdiamond", "Msquare", "Mcircle", "note", "tab", "folder",
+        "box3d", "component", "underline",
+    ];
+    let styles = ["", "style=filled", "style=rounded", "style=\"rounded,filled\""];
+    let mut checked = 0;
+    for shape in shapes {
+        for style in styles {
+            let src = format!(
+                "digraph{{a [shape={shape} {style} label=\"Lb\"] b [shape=box]; a -> b }}\n"
+            );
+            let ours = run_dot(&["-Tsvg"], src.as_bytes());
+            let theirs = run_ref(&dot, &["-Tsvg"], src.as_bytes());
+            assert_eq!(code(&ours), 0, "{shape} [{style}]");
+            assert_eq!(
+                ours.stdout,
+                theirs.stdout,
+                "{shape} [{style}]: {}",
+                first_diff_line(&theirs.stdout, &ours.stdout)
+            );
+            checked += 1;
+        }
+    }
+    eprintln!("option-shape pin: {checked} shape x style pages byte-exact");
+}
+
+/// T7a-3: each edge label record carries its own html flag
+/// (`make_label(e, str, aghtmlstr(str), …)`, utils.c:519/:525/:533/:539), so
+/// an html `headlabel`/`taillabel` sizes and draws as html even when the
+/// edge's `label` is plain.
+#[test]
+fn html_head_and_tail_labels_match_the_reference() {
+    // note: an edge `xlabel` is a separate record the port computes but does
+    // not draw yet (emit_edge_label(ED_xlabel)) — not part of this pin.
+    let Some(dot) = oracle() else { return };
+    for src in [
+        "digraph{ a->b [headlabel=<<B>h</B>> taillabel=<<I>t</I>> label=\"x\"] }",
+        "digraph{ a->b [headlabel=<<TABLE><TR><TD>h</TD></TR></TABLE>>] }",
+    ] {
+        for mode in ["-Tsvg", "-Tdot"] {
+            let ours = run_dot(&[mode], src.as_bytes());
+            let theirs = run_ref(&dot, &[mode], src.as_bytes());
+            assert_eq!(code(&ours), 0, "{mode} {src}");
+            assert_eq!(
+                ours.stdout, theirs.stdout,
+                "{mode} {src}: {}",
+                first_diff_line(&theirs.stdout, &ours.stdout)
+            );
+        }
+    }
+}
+
+/// T7a-3: the color scheme is per *object* (`setColorScheme(agget(obj,
+/// "colorscheme"))`, emit.c:1781/:3068/:3800) and resolves through the Brewer
+/// tables (`color_lib`, colxlate.c:328) — a graph-level scheme is not
+/// inherited by nodes, and `fontcolor` resolves through it too.
+#[test]
+fn colorscheme_is_per_object() {
+    let Some(dot) = oracle() else { return };
+    for src in [
+        // the node's own scheme resolves `color=1` in /rdbu5
+        "digraph{ node [style=filled color=1]; a [colorscheme=rdbu5]; b }",
+        // the graph-level scheme does not reach the node
+        "digraph{ colorscheme=rdbu5; node [style=filled color=1]; a }",
+        // the cluster's own scheme reaches its box and label color
+        "digraph{ subgraph cluster_0 { colorscheme=rdbu5; color=3; fontcolor=3; label=\"c\"; a } }",
+        // and the node scheme resolves the label's fontcolor
+        "digraph{ node [colorscheme=rdbu5 color=1 style=filled fontcolor=3]; a [label=\"x\"] }",
+    ] {
+        let ours = run_dot(&["-Tsvg"], src.as_bytes());
+        let theirs = run_ref(&dot, &["-Tsvg"], src.as_bytes());
+        assert_eq!(code(&ours), 0, "{src}");
+        assert_eq!(
+            ours.stdout, theirs.stdout,
+            "{src}: {}",
+            first_diff_line(&theirs.stdout, &ours.stdout)
+        );
+    }
+}
+
+/// T7a-3: the decorated html-label draw half (emit_html_label,
+/// htmltable.c:747-792) — table and cell fills, borders (whole and
+/// `SIDES=`-partial), the ROWS/COLUMNS/`<VR>` rule lines, pencolor
+/// inheritance and the nested-table z-order.
+#[test]
+fn decorated_html_tables_match_the_reference() {
+    let Some(dot) = oracle() else { return };
+    let labels = [
+        "<<TABLE><TR><TD>x</TD><TD>y</TD></TR></TABLE>>",
+        "<<TABLE BORDER=\"3\"><TR><TD>x</TD></TR></TABLE>>",
+        "<<TABLE BORDER=\"3\" STYLE=\"ROUNDED\"><TR><TD>x</TD></TR></TABLE>>",
+        "<<TABLE CELLBORDER=\"4\"><TR><TD>x</TD><TD>y</TD></TR></TABLE>>",
+        "<<TABLE CELLBORDER=\"0\" BORDER=\"6\"><TR><TD BGCOLOR=\"red\">x</TD></TR></TABLE>>",
+        "<<TABLE BGCOLOR=\"grey\" BORDER=\"4\"><TR><TD>x</TD></TR></TABLE>>",
+        "<<TABLE COLOR=\"red\"><TR><TD>x</TD></TR></TABLE>>",
+        "<<TABLE><TR><TD COLOR=\"red\">x</TD><TD>y</TD></TR></TABLE>>",
+        "<<TABLE><TR><TD><TABLE BGCOLOR=\"pink\"><TR><TD>in</TD></TR></TABLE></TD></TR></TABLE>>",
+        "<<TABLE ROWS=\"*\"><TR><TD>x</TD><TD>y</TD></TR></TABLE>>",
+        "<<TABLE COLUMNS=\"*\"><TR><TD>x</TD><TD>y</TD></TR></TABLE>>",
+        "<<TABLE><TR><TD>x</TD><VR/><TD>y</TD></TR></TABLE>>",
+        "<<TABLE><TR><TD>x</TD></TR><HR/><TR><TD>y</TD></TR></TABLE>>",
+        // the ruled boundary is collected from the whole row list before the
+        // cells are marked (htmltable.c:1201-1226): an early rowspan-2 cell
+        // picks up a rule declared two rows down
+        "<<TABLE><TR><TD ROWSPAN=\"2\">x</TD><TD>y</TD></TR><TR><TD>z</TD></TR><HR/><TR><TD>w</TD></TR><TR><TD>v</TD></TR></TABLE>>",
+        "<<TABLE SIDES=\"LBR\"><TR><TD>x</TD></TR></TABLE>>",
+        "<<TABLE><TR><TD>x</TD></TR><TR><TD ROWSPAN=\"2\">y</TD></TR></TABLE>>",
+        "<<TABLE STYLE=\"INVIS\"><TR><TD>x</TD></TR></TABLE>>",
+    ];
+    let mut checked = 0;
+    for label in labels {
+        let src = format!("digraph{{a [shape=plaintext label={label}]}}\n");
+        let ours = run_dot(&["-Tsvg"], src.as_bytes());
+        let theirs = run_ref(&dot, &["-Tsvg"], src.as_bytes());
+        assert_eq!(code(&ours), 0, "{label}");
+        assert_eq!(
+            ours.stdout,
+            theirs.stdout,
+            "{label}: {}",
+            first_diff_line(&theirs.stdout, &ours.stdout)
+        );
+        checked += 1;
+    }
+    eprintln!("html-draw pin: {checked} table pages byte-exact");
+}
+
+/// F8/P24: the styles this port still does not render fail loudly.
+#[test]
+fn unported_style_fails_loudly() {
+    for word in ["striped", "wedged", "tapered"] {
+        let src = format!("digraph{{a [pos=\"0,0\", style={word}]}}");
+        let out = run_dot(&["-Knop1", "-Tsvg"], src.as_bytes());
+        assert_eq!(code(&out), 1);
+        assert_eq!(out.stdout, b"");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr),
+            format!(
+                "Error: node style \"{word}\" is not implemented in this build (M0 nop SVG boundary)\n"
+            )
+        );
+    }
+}
+
+/// The gradient refusal covers the edge labels too: C paints a
+/// `<linearGradient>` for a colon color list bgcolor wherever it appears
+/// (setFill, htmltable.c:348-368); the port refuses loudly on both the nop
+/// path (main label, `setup_edge`) and the dot pipeline (exterior labels,
+/// `from_graph_post_dot`) instead of silently flat-filling the first color.
+#[test]
+fn edge_html_gradient_fails_loudly() {
+    let table = "<<TABLE BGCOLOR=\"red:blue\"><TR><TD>x</TD></TR></TABLE>>";
+    let refusal = "Error: an HTML-like label gradient background is not implemented \
+                   in this build (M0 nop SVG boundary)\n";
+    // nop path: the main edge label
     let out = run_dot(
         &["-Knop1", "-Tsvg"],
-        b"digraph{a [pos=\"0,0\", style=rounded]}",
+        format!("digraph{{a [pos=\"0,0\"]; b [pos=\"0,0\"]; a -> b [label={table}]}}").as_bytes(),
     );
     assert_eq!(code(&out), 1);
     assert_eq!(out.stdout, b"");
-    assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
-        "Error: node style \"rounded\" is not implemented in this build (M0 nop SVG boundary)\n"
+    assert_eq!(String::from_utf8_lossy(&out.stderr), refusal);
+    // dot pipeline: an exterior label (head side)
+    let out = run_dot(
+        &["-Kdot", "-Tsvg"],
+        format!("digraph{{a -> b [headlabel={table}]}}").as_bytes(),
     );
+    assert_eq!(code(&out), 1);
+    assert_eq!(out.stdout, b"");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), refusal);
+    // dot pipeline: the tail side refuses with the same message
+    let out = run_dot(
+        &["-Kdot", "-Tsvg"],
+        format!("digraph{{a -> b [taillabel={table}]}}").as_bytes(),
+    );
+    assert_eq!(code(&out), 1);
+    assert_eq!(out.stdout, b"");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), refusal);
 }
 
 /// P13: a character above U+00FF in the model is a bug — the projection is

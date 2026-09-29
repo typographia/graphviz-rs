@@ -903,6 +903,21 @@ pub fn make_edge_label(
     raw: &str,
     main: Option<&str>,
 ) -> TextLabel {
+    make_edge_label_named(graph, e, font, raw, main, "label")
+}
+
+/// [`make_edge_label`] for one of the edge's other label records
+/// (`xlabel`/`headlabel`/`taillabel`): C hands each its own html flag
+/// (`make_label(e, str, aghtmlstr(str), …)`, utils.c:519/:525/:533/:539), so
+/// an html `headlabel` on an edge whose `label` is plain still sizes as html.
+pub fn make_edge_label_named(
+    graph: &Graph,
+    e: &crate::cgraph::model::Edge,
+    font: &FontInfo,
+    raw: &str,
+    main: Option<&str>,
+    attr: &str,
+) -> TextLabel {
     let mut out = TextLabel {
         fontsize: font.size,
         fontname: font.name.clone(),
@@ -912,9 +927,71 @@ pub fn make_edge_label(
     if raw.is_empty() {
         return out;
     }
-    if e.attrs.is_html("label") {
+    if e.attrs.is_html(attr) {
         out.html = true;
         out.text = raw.to_string();
+        // C: make_label's html branch (labels.c:139-149) runs make_html_label
+        // (htmltable.c:1888-1937) — parse, size against the label's font, and
+        // record the dimen; a parse failure reverts to `tail->head` as a
+        // plain label.  Without this the label node class2 builds for the
+        // edge (class2.c:24-41) has no height and the ranks collapse.
+        let env = super::html::Env {
+            size: font.size,
+            name: font.name.clone(),
+            color: font.color.clone(),
+            subst: super::html::SubstCtx::edge(
+                &graph.name,
+                &graph.node(e.tail).name,
+                &graph.node(e.head).name,
+                matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
+            ),
+        };
+        match super::html::parse(raw) {
+            Some(mut parsed) => {
+                let dimen = match &mut parsed {
+                    super::html::Label::Txt(t) => {
+                        super::html::size_html_txt(t, &env);
+                        super::html::finish_txt_box(t)
+                    }
+                    super::html::Label::Tbl(t) => {
+                        super::html::size_html_tbl(t, &env);
+                        super::html::finish_tbl_box(
+                            t,
+                            super::html::get_pen_color(
+                                e.attrs.get("pencolor"),
+                                e.attrs.get("color"),
+                            ),
+                        )
+                    }
+                };
+                out.html_label = Some(parsed);
+                out.dimen = dimen;
+                // htmltable.c:1940-1943 — a table label's text becomes the
+                // literal `<TABLE>` (image-map titles, and any later `\L`)
+                if matches!(out.html_label, Some(super::html::Label::Tbl(_))) {
+                    out.text = "<TABLE>".to_string();
+                }
+            }
+            None => {
+                // htmltable.c:1901-1918 — the parse failed: the label reverts
+                // to the object's name (`nameOf`, htmltable.c:1714-1727) with
+                // no escape substitution
+                out.html = false;
+                let arrow = if matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph) {
+                    "->"
+                } else {
+                    "--"
+                };
+                let text = format!(
+                    "{}{}{}",
+                    graph.node(e.tail).name,
+                    arrow,
+                    graph.node(e.head).name
+                );
+                out.text = text.clone();
+                make_simple_label(font, &text, &mut out);
+            }
+        }
         return out;
     }
     let tail_name = graph.node(e.tail).name.clone();
@@ -1080,7 +1157,14 @@ pub fn make_graph_label_at(graph: &Graph, path: &[usize], raw: &str, font: &Font
                     }
                     super::html::Label::Tbl(t) => {
                         super::html::size_html_tbl(t, &env);
-                        super::html::finish_tbl_box(t)
+                        // `agget(sg, "pencolor")`/`"color"` (getPenColor)
+                        super::html::finish_tbl_box(
+                            t,
+                            super::html::get_pen_color(
+                                sg.attr(&[], AttrCat::Graph, "pencolor"),
+                                sg.attr(&[], AttrCat::Graph, "color"),
+                            ),
+                        )
                     }
                 };
                 out.html_label = Some(parsed);

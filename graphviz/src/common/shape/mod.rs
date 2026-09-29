@@ -31,6 +31,69 @@ use self::text::{
 pub type Pt = (f64, f64);
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
 
+/// C: `const.h:192-218` — the values `graphviz_polygon_style_t.shape` takes
+/// (`option.shape`), each naming one arm of `round_corners`' switch.
+pub const SHAPE_DOGEAR: u8 = 1;
+pub const SHAPE_TAB: u8 = 2;
+pub const SHAPE_FOLDER: u8 = 3;
+pub const SHAPE_BOX3D: u8 = 4;
+pub const SHAPE_COMPONENT: u8 = 5;
+pub const SHAPE_PROMOTER: u8 = 6;
+pub const SHAPE_CDS: u8 = 7;
+pub const SHAPE_TERMINATOR: u8 = 8;
+pub const SHAPE_UTR: u8 = 9;
+pub const SHAPE_PRIMERSITE: u8 = 10;
+pub const SHAPE_RESTRICTIONSITE: u8 = 11;
+pub const SHAPE_FIVEPOVERHANG: u8 = 12;
+pub const SHAPE_THREEPOVERHANG: u8 = 13;
+pub const SHAPE_NOVERHANG: u8 = 14;
+pub const SHAPE_ASSEMBLY: u8 = 15;
+pub const SHAPE_SIGNATURE: u8 = 16;
+pub const SHAPE_INSULATOR: u8 = 17;
+pub const SHAPE_RIBOSITE: u8 = 18;
+pub const SHAPE_RNASTAB: u8 = 19;
+pub const SHAPE_PROTEASESITE: u8 = 20;
+pub const SHAPE_PROTEINSTAB: u8 = 21;
+pub const SHAPE_RPROMOTER: u8 = 22;
+pub const SHAPE_RARROW: u8 = 23;
+pub const SHAPE_LARROW: u8 = 24;
+pub const SHAPE_LPROMOTER: u8 = 25;
+pub const SHAPE_CYLINDER: u8 = 26;
+
+/// C: `graphviz_polygon_style_t` (types.h:125-141) — the bit the *template*
+/// carries in `polygon_t.option`.  `checkStyle` ORs it with the node's
+/// `style` words at draw time (`style_or`, shapes.c:448-466), so a shape's
+/// option bits participate in the draw exactly like `style=` words do.
+/// `filled`/`radial`/`striped`/`wedged`/`invisible`/`dotted`/`dashed` are
+/// never set by a builtin template (`point`'s `filled` reach the draw through
+/// `point_gencode`, not through this struct), so only the bits a template can
+/// carry are kept here; `fixedshape` is `poly_init`'s own write and lives in
+/// [`PolyInfo`].
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct PolyOption {
+    pub rounded: bool,
+    pub diagonals: bool,
+    /// set by the `Mdiamond`/`Mcircle` templates and read by nothing in
+    /// 16.1.0 (only writes at shapes.c:147/:155/:453) — carried for fidelity
+    pub auxlabels: bool,
+    pub underline: bool,
+    /// C's 7-bit field; `0` = plain polygon, else a [`SHAPE_*`] arm of
+    /// `round_corners`
+    pub shape: u8,
+}
+
+impl PolyOption {
+    /// the zero option (`graphviz_polygon_style_t`'s implicit init), so the
+    /// template table can stay `const fn`
+    pub const PLAIN: Self = Self {
+        rounded: false,
+        diagonals: false,
+        auxlabels: false,
+        underline: false,
+        shape: 0,
+    };
+}
+
 /// C: `polygon_t`'s layout-relevant fields.
 #[derive(Clone, Copy, Debug)]
 pub struct PolyTemplate {
@@ -40,6 +103,7 @@ pub struct PolyTemplate {
     pub orientation: f64,
     pub distortion: f64,
     pub skew: f64,
+    pub option: PolyOption,
 }
 
 const fn poly(
@@ -57,6 +121,28 @@ const fn poly(
         orientation,
         distortion,
         skew,
+        option: PolyOption::PLAIN,
+    }
+}
+
+/// [`poly`] with C's `option` designator (shapes.c:115-208's `.option = {…}`).
+const fn poly_o(
+    regular: bool,
+    peripheries: usize,
+    sides: usize,
+    orientation: f64,
+    distortion: f64,
+    skew: f64,
+    option: PolyOption,
+) -> PolyTemplate {
+    PolyTemplate {
+        regular,
+        peripheries,
+        sides,
+        orientation,
+        distortion,
+        skew,
+        option,
     }
 }
 
@@ -90,40 +176,10 @@ pub enum PolyDesc {
 }
 
 /// C's `Shapes[]` entries this port does not render, each with the spelling
-/// the loud boundary names.
-const UNPORTED_SHAPES: &[&str] = &[
-    "note",
-    "tab",
-    "folder",
-    "box3d",
-    "component",
-    "underline",
-    "Mdiamond",
-    "Msquare",
-    "Mcircle",
-    "promoter",
-    "cds",
-    "terminator",
-    "utr",
-    "insulator",
-    "ribosite",
-    "rnastab",
-    "proteasesite",
-    "proteinstab",
-    "primersite",
-    "restrictionsite",
-    "fivepoverhang",
-    "threepoverhang",
-    "noverhang",
-    "assembly",
-    "signature",
-    "rpromoter",
-    "larrow",
-    "rarrow",
-    "lpromoter",
-    "epsf",
-    "custom",
-];
+/// the loud boundary names.  `cylinder` and `star` bind a custom vertex
+/// generator whose `poly_init` wiring (`poly_desc_t::vertex_gen`,
+/// shapes.c:2215-2224) is not ported, and `epsf`/`custom` need image support.
+const UNPORTED_SHAPES: &[&str] = &["star", "cylinder", "epsf", "custom"];
 
 /// C: `bind_shape` (shapes.c:3970) — `streq` table lookup (case sensitive),
 /// `user_shape`'s `Shapes[0]` fallback for anything unknown.
@@ -152,7 +208,18 @@ pub fn bind_shape(name: &str) -> Option<ShapeBind> {
         "cylinder" => {
             return Some(ShapeBind::GeometryOnly(
                 "cylinder",
-                poly(false, 1, 19, 0.0, 0.0, 0.0),
+                poly_o(
+                    false,
+                    1,
+                    19,
+                    0.0,
+                    0.0,
+                    0.0,
+                    PolyOption {
+                        shape: SHAPE_CYLINDER,
+                        ..PolyOption::PLAIN
+                    },
+                ),
                 PolyDesc::Cylinder,
             ))
         }
@@ -183,6 +250,36 @@ pub fn bind_shape(name: &str) -> Option<ShapeBind> {
         "doubleoctagon" => "doubleoctagon",
         "tripleoctagon" => "tripleoctagon",
         "doublecircle" => "doublecircle",
+        // biological circuit shapes, as specified by SBOLv (shapes.c:158-208)
+        "promoter" => "promoter",
+        "cds" => "cds",
+        "terminator" => "terminator",
+        "utr" => "utr",
+        "insulator" => "insulator",
+        "ribosite" => "ribosite",
+        "rnastab" => "rnastab",
+        "proteasesite" => "proteasesite",
+        "proteinstab" => "proteinstab",
+        "primersite" => "primersite",
+        "restrictionsite" => "restrictionsite",
+        "fivepoverhang" => "fivepoverhang",
+        "threepoverhang" => "threepoverhang",
+        "noverhang" => "noverhang",
+        "assembly" => "assembly",
+        "signature" => "signature",
+        "rpromoter" => "rpromoter",
+        "larrow" => "larrow",
+        "rarrow" => "rarrow",
+        "lpromoter" => "lpromoter",
+        "note" => "note",
+        "tab" => "tab",
+        "folder" => "folder",
+        "box3d" => "box3d",
+        "component" => "component",
+        "underline" => "underline",
+        "Mdiamond" => "Mdiamond",
+        "Msquare" => "Msquare",
+        "Mcircle" => "Mcircle",
         // C: `user_shape` — Shapes[0] with a warning
         _ => return Some(ShapeBind::Unknown),
     };
@@ -209,9 +306,158 @@ pub fn bind_shape(name: &str) -> Option<ShapeBind> {
         "doubleoctagon" => poly(false, 2, 8, 0.0, 0.0, 0.0),
         "tripleoctagon" => poly(false, 3, 8, 0.0, 0.0, 0.0),
         "doublecircle" => poly(true, 2, 1, 0.0, 0.0, 0.0),
+        "Mdiamond" => poly_o(
+            false,
+            1,
+            4,
+            45.0,
+            0.0,
+            0.0,
+            PolyOption {
+                diagonals: true,
+                auxlabels: true,
+                ..PolyOption::PLAIN
+            },
+        ),
+        "Msquare" => poly_o(
+            true,
+            1,
+            4,
+            0.0,
+            0.0,
+            0.0,
+            PolyOption {
+                diagonals: true,
+                ..PolyOption::PLAIN
+            },
+        ),
+        "Mcircle" => poly_o(
+            true,
+            1,
+            1,
+            0.0,
+            0.0,
+            0.0,
+            PolyOption {
+                diagonals: true,
+                auxlabels: true,
+                ..PolyOption::PLAIN
+            },
+        ),
+        "note" => poly_o(
+            false,
+            1,
+            4,
+            0.0,
+            0.0,
+            0.0,
+            PolyOption {
+                shape: SHAPE_DOGEAR,
+                ..PolyOption::PLAIN
+            },
+        ),
+        "tab" => poly_o(
+            false,
+            1,
+            4,
+            0.0,
+            0.0,
+            0.0,
+            PolyOption {
+                shape: SHAPE_TAB,
+                ..PolyOption::PLAIN
+            },
+        ),
+        "folder" => poly_o(
+            false,
+            1,
+            4,
+            0.0,
+            0.0,
+            0.0,
+            PolyOption {
+                shape: SHAPE_FOLDER,
+                ..PolyOption::PLAIN
+            },
+        ),
+        "box3d" => poly_o(
+            false,
+            1,
+            4,
+            0.0,
+            0.0,
+            0.0,
+            PolyOption {
+                shape: SHAPE_BOX3D,
+                ..PolyOption::PLAIN
+            },
+        ),
+        "component" => poly_o(
+            false,
+            1,
+            4,
+            0.0,
+            0.0,
+            0.0,
+            PolyOption {
+                shape: SHAPE_COMPONENT,
+                ..PolyOption::PLAIN
+            },
+        ),
+        "underline" => poly_o(
+            false,
+            1,
+            4,
+            0.0,
+            0.0,
+            0.0,
+            PolyOption {
+                underline: true,
+                ..PolyOption::PLAIN
+            },
+        ),
+        // the SBOLv templates are all `sides = 4`, `option.shape = …`
+        // (shapes.c:158-208)
+        "promoter" => sbolv(SHAPE_PROMOTER),
+        "cds" => sbolv(SHAPE_CDS),
+        "terminator" => sbolv(SHAPE_TERMINATOR),
+        "utr" => sbolv(SHAPE_UTR),
+        "insulator" => sbolv(SHAPE_INSULATOR),
+        "ribosite" => sbolv(SHAPE_RIBOSITE),
+        "rnastab" => sbolv(SHAPE_RNASTAB),
+        "proteasesite" => sbolv(SHAPE_PROTEASESITE),
+        "proteinstab" => sbolv(SHAPE_PROTEINSTAB),
+        "primersite" => sbolv(SHAPE_PRIMERSITE),
+        "restrictionsite" => sbolv(SHAPE_RESTRICTIONSITE),
+        "fivepoverhang" => sbolv(SHAPE_FIVEPOVERHANG),
+        "threepoverhang" => sbolv(SHAPE_THREEPOVERHANG),
+        "noverhang" => sbolv(SHAPE_NOVERHANG),
+        "assembly" => sbolv(SHAPE_ASSEMBLY),
+        "signature" => sbolv(SHAPE_SIGNATURE),
+        "rpromoter" => sbolv(SHAPE_RPROMOTER),
+        "larrow" => sbolv(SHAPE_LARROW),
+        "rarrow" => sbolv(SHAPE_RARROW),
+        "lpromoter" => sbolv(SHAPE_LPROMOTER),
         _ => poly(false, 1, 4, 0.0, 0.0, 0.0),
     };
     Some(ShapeBind::Matched(matched, template))
+}
+
+/// C's SBOLv polygon template shape (`p_promoter` &c., shapes.c:158-208):
+/// every one is `{.peripheries = 1, .sides = 4, .option = {.shape = …}}`.
+const fn sbolv(shape: u8) -> PolyTemplate {
+    poly_o(
+        false,
+        1,
+        4,
+        0.0,
+        0.0,
+        0.0,
+        PolyOption {
+            shape,
+            ..PolyOption::PLAIN
+        },
+    )
 }
 
 /// The ported shapes.

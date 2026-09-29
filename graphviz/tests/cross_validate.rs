@@ -505,11 +505,13 @@ fn default_engine_svg_tracks_the_reference() {
     for d in &divergences {
         eprintln!("  svg-dot diff: {d}");
     }
-    // the live floor: the divergence list may only shrink from here.  The M1
-    // bar is 100% — when the sweep reaches it this becomes `exact == compared`.
-    assert!(
-        exact >= 80,
-        "svg-dot: {exact}/{compared} corpus files byte-exact, below the 80-file floor"
+    // M1 bar reached: every corpus file the port renders is byte-exact — a
+    // divergence may not exist, only a P24 refusal (recorded above), and at
+    // 87/87 there are none of those either.
+    assert_eq!(
+        exact, compared,
+        "svg-dot: {exact}/{compared} corpus files byte-exact; divergences: {:#?}",
+        divergences
     );
 }
 

@@ -371,7 +371,14 @@ fn make_node_label(
                     }
                     shape::html::Label::Tbl(t) => {
                         shape::html::size_html_tbl(t, &env);
-                        shape::html::finish_tbl_box(t)
+                        // `agget(n, "pencolor")`/`"color"` (getPenColor)
+                        shape::html::finish_tbl_box(
+                            t,
+                            shape::html::get_pen_color(
+                                g.node_attr(id, "pencolor"),
+                                g.node_attr(id, "color"),
+                            ),
+                        )
                     }
                 };
                 label.html = true;
@@ -581,12 +588,13 @@ fn common_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx) -> Option<state::La
         // utils.c:524-530 — compiled after ED_label is assigned, so `\L`
         // reads the main label's text when the edge carries one
         // (labels.c:322-325)
-        st.edge[i].xlabel = Some(text::make_edge_label(
+        st.edge[i].xlabel = Some(text::make_edge_label_named(
             g,
             e,
             font,
             raw_x,
             label.as_ref().map(|l| l.text.as_str()),
+            "xlabel",
         ));
     }
     if g.attr_def(&[], AttrCat::Edge, "headlabel").is_some()
@@ -596,12 +604,13 @@ fn common_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx) -> Option<state::La
         lfi = Some(init_font_label_edge_attr(&fi));
         st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::HEAD_LABEL;
         let raw_h = e.attrs.get("headlabel").unwrap_or("");
-        st.edge[i].head_label = Some(text::make_edge_label(
+        st.edge[i].head_label = Some(text::make_edge_label_named(
             g,
             e,
             lfi.as_ref().unwrap(),
             raw_h,
             label.as_ref().map(|l| l.text.as_str()),
+            "headlabel",
         ));
     }
     if g.attr_def(&[], AttrCat::Edge, "taillabel").is_some()
@@ -611,12 +620,13 @@ fn common_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx) -> Option<state::La
         let lfi = lfi.get_or_insert_with(|| init_font_label_edge_attr(&fi));
         st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::TAIL_LABEL;
         let raw_t = e.attrs.get("taillabel").unwrap_or("");
-        st.edge[i].tail_label = Some(text::make_edge_label(
+        st.edge[i].tail_label = Some(text::make_edge_label_named(
             g,
             e,
             lfi,
             raw_t,
             label.as_ref().map(|l| l.text.as_str()),
+            "taillabel",
         ));
     }
     // utils.c:545-568 — the ports.  `str = agget(e, TAIL_ID); if (!str)

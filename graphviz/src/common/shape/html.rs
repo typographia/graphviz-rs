@@ -37,6 +37,11 @@ const PAD_SET: u16 = 1 << 6;
 const SPACE_SET: u16 = 1 << 7;
 const BALIGN_RIGHT: u16 = 1 << 8;
 const BALIGN_LEFT: u16 = 1 << 9;
+pub const BORDER_LEFT: u16 = 1 << 10;
+pub const BORDER_TOP: u16 = 1 << 11;
+pub const BORDER_RIGHT: u16 = 1 << 12;
+pub const BORDER_BOTTOM: u16 = 1 << 13;
+pub const BORDER_MASK: u16 = BORDER_LEFT | BORDER_TOP | BORDER_RIGHT | BORDER_BOTTOM;
 /// C: `FIXED_FLAG` (htmltable.h:26) — a WIDTH/HEIGHT was given on the
 /// table/cell (`htmllex.c:273`).
 const FIXED_FLAG: u16 = 1;
@@ -127,6 +132,10 @@ pub struct Tbl {
     pub widths: Vec<f64>,
     pub heights: Vec<f64>,
     pub cellborder: i8,
+    /// the table's `ROWS="*"` (htmllex.c:259-268): every row is ruled
+    pub hrule: bool,
+    /// the table's `COLUMNS="*"` (htmllex.c:248-257): every cell is vruled
+    pub vrule: bool,
 }
 
 /// C: `htmlcell_t`.
@@ -267,14 +276,14 @@ fn parse_label(p: &mut Parser, lx: &mut Lexer<'_>, ctx: Ctx) -> Option<Label> {
                 p.fontstack.push(cur);
                 pending_font += 1;
             }
-            Tok::Table(data) => {
+            Tok::Table(data, cellborder, hrule, vrule) => {
                 for item in &p.items {
                     if non_space(&item.text) {
                         return None;
                     }
                 }
                 p.items.clear();
-                let tbl = parse_table(p, lx, data)?;
+                let tbl = parse_table(p, lx, data, cellborder, hrule, vrule)?;
                 for _ in 0..pending_font {
                     p.fontstack.pop();
                 }
@@ -308,23 +317,35 @@ fn parse_label(p: &mut Parser, lx: &mut Lexer<'_>, ctx: Ctx) -> Option<Label> {
                 return Some(label);
             }
             // a table can only start where a table is allowed
-            Tok::Row | Tok::Cell(_, _, _) | Tok::Img(_) => return None,
+            Tok::Row | Tok::Hr | Tok::Vr | Tok::Cell(_, _, _) | Tok::Img(_) => return None,
         }
     }
 }
 
 /// C: the `table`/`rows`/`row`/`cells`/`cell` productions, folded into one
 /// pass with `processTbl`'s row/column bookkeeping inline.
-fn parse_table(p: &mut Parser, lx: &mut Lexer<'_>, data: Data) -> Option<Tbl> {
+fn parse_table(
+    p: &mut Parser,
+    lx: &mut Lexer<'_>,
+    data: Data,
+    cellborder: Option<i8>,
+    hrule: bool,
+    vrule: bool,
+) -> Option<Tbl> {
     let mut tbl = Tbl {
         data,
-        cellborder: -1,
+        cellborder: cellborder.unwrap_or(-1),
+        hrule,
+        vrule,
         ..Tbl::default()
     };
     let mut row: Vec<Cell> = Vec::new();
     let mut row_index = 0u16;
     let mut have_row = false;
     let mut occupied = std::collections::BTreeSet::new();
+    // C: `bitarray_t is` in `processTbl` (htmltable.c:1201-1226) — the row
+    // indices a ruled boundary sits below
+    let mut ruled_rows = std::collections::BTreeSet::new();
     loop {
         let tok = lx.next()?;
         match tok {
@@ -335,18 +356,46 @@ fn parse_table(p: &mut Parser, lx: &mut Lexer<'_>, data: Data) -> Option<Tbl> {
             }
             Tok::Row => {
                 if have_row {
-                    finish_row(&mut tbl, &mut occupied, std::mem::take(&mut row), row_index);
+                    finish_row(
+                        &mut tbl,
+                        &mut occupied,
+                        std::mem::take(&mut row),
+                        row_index,
+                    );
                     row_index += 1;
+                }
+                // addRow (htmlparse.c:1933-1936): `ROWS="*"` rules every row
+                if tbl.hrule {
+                    ruled_rows.insert(row_index + 1);
                 }
                 have_row = true;
             }
+            Tok::Hr => {
+                // `rows HR row` (htmlparse.y:321): `$1` is the last row seen,
+                // and `processTbl` records its boundary as `r + 1`
+                ruled_rows.insert(row_index + 1);
+            }
+            Tok::Vr => {
+                // `cells VR cell` (htmlparse.y:329): `$1` is the last cell
+                if let Some(last) = row.last_mut() {
+                    last.vruled = true;
+                }
+            }
             Tok::Cell(data, colspan, rowspan) => {
                 if !have_row {
-                    finish_row(&mut tbl, &mut occupied, std::mem::take(&mut row), row_index);
+                    finish_row(
+                        &mut tbl,
+                        &mut occupied,
+                        std::mem::take(&mut row),
+                        row_index,
+                    );
                     row_index += 1;
                     have_row = true;
                 }
                 let child = parse_label(p, lx, Ctx::Cell)?;
+                // setCell (htmlparse.c:1944-1946): `COLUMNS="*"` vrules every
+                // cell and clears any hrule it might have picked up
+                let (hruled, vruled) = (false, tbl.vrule);
                 row.push(Cell {
                     data,
                     colspan,
@@ -354,13 +403,28 @@ fn parse_table(p: &mut Parser, lx: &mut Lexer<'_>, data: Data) -> Option<Tbl> {
                     col: 0,
                     row: 0,
                     child,
-                    hruled: false,
-                    vruled: false,
+                    hruled,
+                    vruled,
                 });
             }
             Tok::EndTable => {
                 if have_row {
-                    finish_row(&mut tbl, &mut occupied, std::mem::take(&mut row), row_index);
+                    finish_row(
+                        &mut tbl,
+                        &mut occupied,
+                        std::mem::take(&mut row),
+                        row_index,
+                    );
+                }
+                // htmltable.c:1201-1226 — `processTbl` populates the ruled
+                // bitarray from the whole row list before its cell loop, so a
+                // cell in an early row whose bottom lands on a later ruled
+                // boundary still carries the rule; the port's rows finish as
+                // they are parsed, so the flag lands in a second pass
+                for cell in &mut tbl.cells {
+                    if ruled_rows.contains(&(cell.row + cell.rowspan)) {
+                        cell.hruled = true;
+                    }
                 }
                 return Some(tbl);
             }
@@ -424,9 +488,13 @@ enum Tok {
     Font(FontSpec),
     EndFont,
     StyleBit(u32),
-    Table(Data),
+    Table(Data, Option<i8>, bool, bool),
     EndTable,
     Row,
+    /// `<HR>` between rows: the row before it is ruled (htmlparse.y:321).
+    Hr,
+    /// `<VR>` between cells: the cell before it is vruled (htmlparse.y:329).
+    Vr,
     /// `<TD …>` with its layout attributes and span counts.
     Cell(Data, u16, u16),
     EndTd,
@@ -488,7 +556,26 @@ impl<'a> Lexer<'a> {
         let name = if end_tag { format!("/{raw}") } else { raw };
         let attrs = self.scan_attrs();
         Some(match name.as_str() {
-            "table" => Tok::Table(data_from_attrs(&attrs)),
+            "table" => {
+                let (data, cellborder) = (data_from_attrs(&attrs), table_cellborder(&attrs));
+                // rowsfn/columnsfn (htmllex.c:248-268): only the `*` value
+                // sets the flag, anything else warns and is ignored
+                let star = |key: &str, name: &str| {
+                    attr_of(&attrs, key).map_or(false, |v| {
+                        if v.starts_with('*') {
+                            true
+                        } else {
+                            crate::common::warn_stderr(&format!(
+                                "Unknown value {v} for {name} - ignored\n"
+                            ));
+                            false
+                        }
+                    })
+                };
+                let hrule = star("rows", "ROWS");
+                let vrule = star("columns", "COLUMNS");
+                Tok::Table(data, cellborder, hrule, vrule)
+            }
             "tr" | "th" => Tok::Row,
             "td" => {
                 let (colspan, rowspan) = cell_span_attrs(&attrs);
@@ -502,6 +589,8 @@ impl<'a> Lexer<'a> {
             "s" | "strike" => Tok::StyleBit(crate::common::textspan::HTML_S),
             "sub" => Tok::StyleBit(crate::common::textspan::HTML_SUB),
             "sup" => Tok::StyleBit(crate::common::textspan::HTML_SUP),
+            "hr" => Tok::Hr,
+            "vr" => Tok::Vr,
             "br" => Tok::Br(br_align(&attrs)),
             "img" => Tok::Img(attr_of(&attrs, "src").unwrap_or_default().to_string()),
             "/table" => Tok::EndTable,
@@ -510,7 +599,7 @@ impl<'a> Lexer<'a> {
             "/font" | "/b" | "/i" | "/u" | "/o" | "/s" | "/strike" | "/sub" | "/sup" => {
                 Tok::EndFont
             }
-            "html" | "/html" | "hr" | "vr" | "/br" | "/hr" | "/vr" | "/img" | "/tr" | "/th" => {
+            "html" | "/html" | "/br" | "/hr" | "/vr" | "/img" | "/tr" | "/th" => {
                 self.next()?
             }
             _ => None?,
@@ -698,6 +787,28 @@ fn font_from_attrs(attrs: &[(String, String)]) -> FontSpec {
     }
 }
 
+/// C: `cellborderfn` (htmllex.c:237-247) — the `CELLBORDER` attribute, a
+/// table-only key (htmllex.c:440; the cell table has no such row).  `doInt`
+/// clamps the accepted range to `0..=INT8_MAX` and a rejection leaves the
+/// `-1` sentinel (`mkTbl`, htmllex.c:601) untouched.
+fn table_cellborder(attrs: &[(String, String)]) -> Option<i8> {
+    attrs
+        .iter()
+        .find(|(k, _)| k == "cellborder")
+        .and_then(|(_, v)| {
+            let t = v.trim_start();
+            let digits: String = t
+                .trim_start_matches('+')
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if digits.is_empty() {
+                return None;
+            }
+            digits.parse::<i64>().ok().filter(|n| *n <= i8::MAX as i64).map(|n| n as i8)
+        })
+}
+
 /// C: the `TABLE`/`TD` attributes that affect layout.
 fn data_from_attrs(attrs: &[(String, String)]) -> Data {
     let mut d = Data::default();
@@ -720,6 +831,28 @@ fn data_from_attrs(attrs: &[(String, String)]) -> Data {
             "bgcolor" => d.bgcolor = Some(v.to_string()),
             "color" => d.pencolor = Some(v.to_string()),
             "port" => d.port = Some(v.to_string()),
+            "sides" => {
+                // sidesfn (htmllex.c:96-120): each letter ORs its side in,
+                // and a mask covering all four sides is dropped
+                let mut flags = 0u16;
+                for c in v.chars() {
+                    match c.to_ascii_lowercase() {
+                        'l' => flags |= BORDER_LEFT,
+                        't' => flags |= BORDER_TOP,
+                        'r' => flags |= BORDER_RIGHT,
+                        'b' => flags |= BORDER_BOTTOM,
+                        _ => {
+                            crate::common::warn_stderr(&format!(
+                                "Unrecognized character '{}' ({}) in sides attribute\n",
+                                c, c as u32
+                            ));
+                        }
+                    }
+                }
+                if flags != BORDER_MASK {
+                    d.flags |= flags;
+                }
+            }
             "style" => {
                 for part in v.split(',') {
                     match part.trim().to_ascii_lowercase().as_str() {
@@ -1210,7 +1343,19 @@ fn pos_html_txt(txt: &mut Txt, dflt: u8) {
 }
 
 /// C: `pos_html_tbl`.
-pub fn pos_html_tbl(tbl: &mut Tbl, pos: (Pt, Pt), sides: u8) {
+pub fn pos_html_tbl(
+    tbl: &mut Tbl,
+    pos: (Pt, Pt),
+    sides: u8,
+    parent_pen: Option<&str>,
+) {
+    // htmltable.c:1558-1559 — a nested table takes its enclosing cell's
+    // pencolor when it has none of its own
+    if let Some(parent) = parent_pen {
+        if tbl.data.pencolor.is_none() {
+            tbl.data.pencolor = Some(parent.to_string());
+        }
+    }
     let oldx = tbl.data.b.1.0;
     let mut delx = (pos.1.0 - pos.0.0 - oldx).max(0.0);
     let oldy = tbl.data.b.1.1;
@@ -1273,8 +1418,9 @@ pub fn pos_html_tbl(tbl: &mut Tbl, pos: (Pt, Pt), sides: u8) {
             )
         })
         .collect();
+    let pen = tbl.data.pencolor.clone();
     for (i, (cbox, mask)) in boxes.into_iter().enumerate() {
-        pos_html_cell(&mut tbl.cells[i], cbox, mask);
+        pos_html_cell(&mut tbl.cells[i], cbox, mask, pen.as_deref());
     }
     tbl.data.sides = sides;
     tbl.data.b = pos;
@@ -1286,7 +1432,14 @@ fn round_i(v: f64) -> i64 {
 }
 
 /// C: `pos_html_cell`.
-fn pos_html_cell(cell: &mut Cell, pos: (Pt, Pt), sides: u8) {
+fn pos_html_cell(cell: &mut Cell, pos: (Pt, Pt), sides: u8, parent_pen: Option<&str>) {
+    // htmltable.c:1408-1409 — the cell inherits the enclosing table's
+    // pencolor when unset
+    if let Some(parent) = parent_pen {
+        if cell.data.pencolor.is_none() {
+            cell.data.pencolor = Some(parent.to_string());
+        }
+    }
     cell.data.b = pos;
     cell.data.sides = sides;
     let mut cbox = (
@@ -1300,7 +1453,10 @@ fn pos_html_cell(cell: &mut Cell, pos: (Pt, Pt), sides: u8) {
         ),
     );
     match &mut cell.child {
-        Label::Tbl(t) => pos_html_tbl(t, cbox, sides),
+        Label::Tbl(t) => {
+            let pen = cell.data.pencolor.clone();
+            pos_html_tbl(t, cbox, sides, pen.as_deref());
+        }
         Label::Txt(t) => {
             let oldsz = t.b.1;
             let delx = cbox.1.0 - cbox.0.0 - oldsz.0;
@@ -1336,6 +1492,20 @@ fn pos_html_cell(cell: &mut Cell, pos: (Pt, Pt), sides: u8) {
     }
 }
 
+/// C: `getPenColor` (htmltable.c:1845-1855) — the owning object's `pencolor`
+/// attribute, else its `color`, else none.  C's `agget` yields `""` for a
+/// declared-but-unset attribute and `NULL` for an undeclared one, and both
+/// fail the `str[0]` test, so the caller passes its two reads straight in.
+pub fn get_pen_color<'a>(pencolor: Option<&'a str>, color: Option<&'a str>) -> Option<&'a str> {
+    if pencolor.is_some_and(|s| !s.is_empty()) {
+        pencolor
+    } else if color.is_some_and(|s| !s.is_empty()) {
+        color
+    } else {
+        None
+    }
+}
+
 /// C: `make_html_label`'s text tail — center the box and report the dimen.
 pub fn finish_txt_box(txt: &mut Txt) -> (f64, f64) {
     let wd2 = txt.b.1.0 / 2.0;
@@ -1344,12 +1514,16 @@ pub fn finish_txt_box(txt: &mut Txt) -> (f64, f64) {
     (txt.b.1.0 - txt.b.0.0, txt.b.1.1 - txt.b.0.1)
 }
 
-/// C: `make_html_label`'s table tail — center, then `pos_html_tbl`.
-pub fn finish_tbl_box(tbl: &mut Tbl) -> (f64, f64) {
+/// C: `make_html_label`'s table tail — seed the root table's pen color from
+/// the owning object (htmltable.c:1912-1914), center, then `pos_html_tbl`.
+pub fn finish_tbl_box(tbl: &mut Tbl, pen: Option<&str>) -> (f64, f64) {
+    if tbl.data.pencolor.is_none() {
+        tbl.data.pencolor = pen.map(str::to_string);
+    }
     let wd2 = tbl.data.b.1.0 / 2.0;
     let ht2 = tbl.data.b.1.1 / 2.0;
     let b = ((-wd2, -ht2), (wd2, ht2));
-    pos_html_tbl(tbl, b, super::SIDE_ALL);
+    pos_html_tbl(tbl, b, super::SIDE_ALL, None);
     (b.1.0 - b.0.0, b.1.1 - b.0.1)
 }
 

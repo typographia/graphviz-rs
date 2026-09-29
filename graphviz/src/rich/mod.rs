@@ -120,7 +120,13 @@ pub enum Prim {
     /// `svg_polyline`.
     Polyline { pts: Vec<Pt>, style: Style },
     /// `svg_bezier`: 3n+1 control points.
-    Path { pts: Vec<Pt>, style: Style },
+    Path {
+        pts: Vec<Pt>,
+        style: Style,
+        /// `svg_bezier`'s `filled` — `rounded_draw`/`cylinder_draw` pass the
+        /// shape's fill on (shapes.c:660/:4217); edge splines always pass 0.
+        filled: bool,
+    },
     /// `svg_textspan`; `pos` already includes `yoffset_centerline`.
     Text {
         pos: Pt,
@@ -461,6 +467,40 @@ fn bzptarray(out: &mut Vec<u8>, pts: &[Pt]) {
     }
 }
 
+/// C: `svg_textspan`'s decoration and baseline flags (gvrender_core_svg.c).
+/// `HTML_UL`/`HTML_OL`/`HTML_S` join into one `text-decoration` value.
+fn write_text_decoration(out: &mut Vec<u8>, flags: u32) {
+    use crate::common::textspan::{HTML_S, HTML_SUB, HTML_SUP, HTML_OL, HTML_UL};
+    if flags & (HTML_UL | HTML_S | HTML_OL) != 0 {
+        out.extend_from_slice(b" text-decoration=\"");
+        let mut comma = false;
+        if flags & HTML_UL != 0 {
+            out.extend_from_slice(b"underline");
+            comma = true;
+        }
+        if flags & HTML_OL != 0 {
+            if comma {
+                out.push(b',');
+            }
+            out.extend_from_slice(b"overline");
+            comma = true;
+        }
+        if flags & HTML_S != 0 {
+            if comma {
+                out.push(b',');
+            }
+            out.extend_from_slice(b"line-through");
+        }
+        out.push(b'"');
+    }
+    if flags & HTML_SUP != 0 {
+        out.extend_from_slice(b" baseline-shift=\"super\"");
+    }
+    if flags & HTML_SUB != 0 {
+        out.extend_from_slice(b" baseline-shift=\"sub\"");
+    }
+}
+
 /// Writes one primitive (recursively for groups).
 fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
     match prim {
@@ -512,9 +552,13 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
             }
             out.extend_from_slice(b"\"/>\n");
         }
-        Prim::Path { pts, style } => {
+        Prim::Path {
+            pts,
+            style,
+            filled,
+        } => {
             out.extend_from_slice(b"<path");
-            grstyle(out, style, false);
+            grstyle(out, style, *filled);
             out.extend_from_slice(b" d=\"");
             bzptarray(out, pts);
             out.extend_from_slice(b"\"/>\n");
@@ -572,6 +616,7 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
                     if flags & crate::common::textspan::HTML_IF != 0 && p_a.style.is_none() {
                         out.extend_from_slice(b" font-style=\"italic\"");
                     }
+                    write_text_decoration(out, flags);
                 }
                 None => {
                     out.extend_from_slice(b" font-family=\"");
@@ -583,6 +628,7 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
                     if font.flags & crate::common::textspan::HTML_IF != 0 {
                         out.extend_from_slice(b" font-style=\"italic\"");
                     }
+                    write_text_decoration(out, font.flags);
                 }
             }
             out.extend_from_slice(b" font-size=\"");
@@ -644,6 +690,10 @@ pub struct NodeRt {
     pub penwidth_set: bool,
     pub style: NodeStyle,
     pub colors: ObjectColors,
+    /// the object's own `ColorScheme` (`setColorScheme(agget(n,
+    /// "colorscheme"))`, emit.c:1781) — in effect for every color the node's
+    /// emit resolves, its label's font color included
+    pub scheme: color::ColorScheme,
 }
 
 /// The node style bits `checkStyle` extracts plus the words the renderer sees.
@@ -753,6 +803,8 @@ pub struct EdgeRt {
     pub color_paints: Vec<Paint>,
     pub style: NodeStyle,
     pub colors: ObjectColors,
+    /// the edge's own `ColorScheme` (emit.c:3068)
+    pub scheme: color::ColorScheme,
     pub penwidth: f64,
     pub penwidth_set: bool,
     pub arrowsize: f64,
@@ -789,10 +841,24 @@ fn parse_style(style: &str) -> Vec<String> {
     out
 }
 
-/// The `ColorScheme` in effect (`setColorScheme(agget(g, "colorscheme"))`).
+/// The `ColorScheme` in effect for a graph object
+/// (`setColorScheme(agget(g, "colorscheme"))`, emit.c:3617).
 fn colorscheme_of(graph: &Graph) -> color::ColorScheme {
     let mut scheme = color::ColorScheme::default();
     scheme.set(graph.attr(&[], AttrCat::Graph, "colorscheme"));
+    scheme
+}
+
+/// `agget(obj, "colorscheme")` for a node or edge (`emit_begin_node`
+/// emit.c:1781, `emit_begin_edge` :3068): the object's own value, else the
+/// attribute's declared default, else nothing.  A graph-level `colorscheme`
+/// is *not* inherited here — each object carries its own attribute.
+fn object_colorscheme(own: Option<&str>, dflt: Option<&str>) -> color::ColorScheme {
+    let mut scheme = color::ColorScheme::default();
+    scheme.set(match own {
+        Some(v) => Some(v),
+        None => dflt,
+    });
     scheme
 }
 
@@ -835,10 +901,16 @@ fn node_pencolor(graph: &Graph, id: NodeId, scheme: &color::ColorScheme) -> Pain
 fn setup_node(
     graph: &Graph,
     id: NodeId,
-    scheme: &color::ColorScheme,
     warned: &mut Vec<String>,
     boundary: &mut Option<String>,
 ) -> NodeRt {
+    // emit_begin_node (emit.c:1781) sets the scheme from the node's own
+    // `colorscheme` before any color is resolved
+    let scheme = object_colorscheme(
+        graph.node_attr(id, "colorscheme"),
+        graph.attr(&[], AttrCat::Node, "colorscheme"),
+    );
+    let scheme = &scheme;
     let font = text::node_font(graph, id);
     let raw_label = graph.node_attr(id, "label").unwrap_or("").to_string();
     let is_html = graph.node(id).attrs.is_html("label") && !raw_label.is_empty();
@@ -873,25 +945,29 @@ fn setup_node(
                     }
                     html::Label::Tbl(t) => {
                         html::size_html_tbl(t, &env);
-                        html::finish_tbl_box(t)
+                        // `agget(n, "pencolor")`/`"color"` (getPenColor)
+                        html::finish_tbl_box(
+                            t,
+                            html::get_pen_color(
+                                graph.node_attr(id, "pencolor"),
+                                graph.node_attr(id, "color"),
+                            ),
+                        )
                     }
                 };
                 label.html = true;
                 label.html_label = Some(parsed);
                 label.dimen = dimen;
-                // P24: table borders/backgrounds are not rendered
-                if let html::Label::Tbl(t) = label.html_label.as_ref().expect("parsed") {
-                    let decorated = t.data.border != 0
-                        || t.data.bgcolor.is_some()
-                        || t.cells
-                            .iter()
-                            .any(|c| c.data.border != 0 || c.data.bgcolor.is_some());
-                    if decorated && boundary.is_none() {
-                        *boundary = Some(
-                            "HTML-like table borders/backgrounds are not implemented in this build (M0 nop SVG boundary)"
-                                .to_string(),
-                        );
-                    }
+                // P24: a colon color list is a gradient fill (setFill,
+                // htmltable.c:348-368), which this port does not draw
+                if let html::Label::Tbl(t) = label.html_label.as_ref().expect("parsed")
+                    && html_tree_uses_gradient(t)
+                    && boundary.is_none()
+                {
+                    *boundary = Some(
+                        "an HTML-like label gradient background is not implemented in this build (M0 nop SVG boundary)"
+                            .to_string(),
+                    );
                 }
             }
             None => {
@@ -981,6 +1057,7 @@ fn setup_node(
                     orientation: 0.0,
                     distortion: 0.0,
                     skew: 0.0,
+                    option: shape::PolyOption::default(),
                 },
                 info,
             }
@@ -1027,13 +1104,13 @@ fn setup_node(
     if shape.name() == "Mrecord" {
         style.rounded = true;
     }
-    // P24: styles whose rendering this port does not carry
-    for word in style_words.iter().filter(|w| {
-        matches!(
-            w.as_str(),
-            "rounded" | "diagonals" | "tapered" | "striped" | "wedged"
-        )
-    }) {
+    // P24: node styles whose rendering this port does not carry.  `rounded`
+    // and `diagonals` are drawn (round_corners, shapes.c:709); `striped`/
+    // `wedged` need emit.c's stripe/wedge painters and `tapered` the taper.
+    for word in style_words
+        .iter()
+        .filter(|w| matches!(w.as_str(), "tapered" | "striped" | "wedged"))
+    {
         if boundary.is_none() {
             *boundary = Some(format!(
                 "node style \"{word}\" is not implemented in this build (M0 nop SVG boundary)"
@@ -1095,6 +1172,7 @@ fn setup_node(
             fill,
             stroke: node_pencolor(graph, id, scheme),
         },
+        scheme: scheme.clone(),
     }
 }
 
@@ -1102,9 +1180,15 @@ fn setup_node(
 fn setup_edge(
     graph: &Graph,
     e: &crate::cgraph::model::Edge,
-    scheme: &color::ColorScheme,
     boundary: &mut Option<String>,
 ) -> EdgeRt {
+    // emit_begin_edge (emit.c:3068) sets the scheme from the edge's own
+    // `colorscheme`
+    let scheme = object_colorscheme(
+        e.attrs.get("colorscheme"),
+        graph.attr(&[], AttrCat::Edge, "colorscheme"),
+    );
+    let scheme = &scheme;
     // C: `initFontEdgeAttr` — the edge's own font attributes, else the
     // graph-level edge defaults, else the built-in defaults
     let attr = |name: &str| -> Option<&str> { e.attrs.get(name).filter(|v| !v.is_empty()) };
@@ -1154,12 +1238,31 @@ fn setup_edge(
                     }
                     html::Label::Tbl(t) => {
                         html::size_html_tbl(t, &env);
-                        html::finish_tbl_box(t)
+                        // `agget(e, "pencolor")`/`"color"` (getPenColor)
+                        html::finish_tbl_box(
+                            t,
+                            html::get_pen_color(
+                                e.attrs.get("pencolor"),
+                                e.attrs.get("color"),
+                            ),
+                        )
                     }
                 };
                 lp.html = true;
                 lp.html_label = Some(parsed);
                 lp.dimen = dimen;
+                // P24: a colon color list is a gradient fill (setFill,
+                // htmltable.c:348-368), which this port does not draw — the
+                // same predicate the node label applies in setup_node
+                if let html::Label::Tbl(t) = lp.html_label.as_ref().expect("parsed")
+                    && html_tree_uses_gradient(t)
+                    && boundary.is_none()
+                {
+                    *boundary = Some(
+                        "an HTML-like label gradient background is not implemented in this build (M0 nop SVG boundary)"
+                            .to_string(),
+                    );
+                }
                 Some(lp)
             }
             None => Some(text::make_plain_label(
@@ -1174,12 +1277,6 @@ fn setup_edge(
     } else {
         Some(text::make_edge_label(graph, e, &font, &label_raw, None))
     };
-    if label.as_ref().is_some_and(|l| l.html) && boundary.is_none() {
-        *boundary = Some(
-            "HTML-like edge labels are not implemented in this build (M0 nop SVG boundary)"
-                .to_string(),
-        );
-    }
 
     let style_words = parse_style(e.attrs.get("style").unwrap_or(""));
     let style = NodeStyle::from_words(&style_words);
@@ -1241,6 +1338,7 @@ fn setup_edge(
             .collect()
     };
     EdgeRt {
+        scheme: scheme.clone(),
         tail: e.tail,
         head: e.head,
         tail_port: shape::Port::center(),
@@ -1264,16 +1362,15 @@ fn setup_edge(
 /// The whole nop render-side pipeline (`init_nop`'s geometry plus the emit
 /// preparation).  `pos` is the cached `pos` attribute values (points).
 pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
-    let scheme = colorscheme_of(graph);
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
     let mut nodes: Vec<NodeRt> = (0..graph.iter_nodes().count())
-        .map(|id| setup_node(graph, id, &scheme, &mut warned, &mut boundary))
+        .map(|id| setup_node(graph, id, &mut warned, &mut boundary))
         .collect();
     let mut edges: Vec<EdgeRt> = graph
         .edges
         .iter()
-        .map(|e| setup_edge(graph, e, &scheme, &mut boundary))
+        .map(|e| setup_edge(graph, e, &mut boundary))
         .collect();
 
     // ports (common_init_edge's tail): the shape's portfn on the endpoint
@@ -1640,16 +1737,15 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
 /// and label *drawing* (the polygon/record/HTML emitters) is the shared
 /// [`emit`] stack.
 pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
-    let scheme = colorscheme_of(graph);
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
     let mut nodes: Vec<NodeRt> = (0..graph.iter_nodes().count())
-        .map(|id| setup_node(graph, id, &scheme, &mut warned, &mut boundary))
+        .map(|id| setup_node(graph, id, &mut warned, &mut boundary))
         .collect();
     let mut edges: Vec<EdgeRt> = graph
         .edges
         .iter()
-        .map(|e| setup_edge(graph, e, &scheme, &mut boundary))
+        .map(|e| setup_edge(graph, e, &mut boundary))
         .collect();
 
     // ND_coord: the placed row (points, already translated by
@@ -1716,30 +1812,53 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
             // make_label's edge arm (labels.c:110-183) — the shared
             // transcription in common::shape::text; compiled after ED_label
             // exists, so `\L` reads the main label's text (labels.c:322-325)
-            let mut l = text::make_edge_label(
+            let mut l = text::make_edge_label_named(
                 graph,
                 ge,
                 &lfi,
                 raw_head,
                 edges[ei].label.as_ref().map(|l| l.text.as_str()),
+                "headlabel",
             );
             if let Some(pos) = graph.layout.head_label_pos.get(ei).copied().flatten() {
                 l.pos = pos;
                 l.set = true;
             }
+            // P24: the gradient refusal covers the exterior labels — C would
+            // paint a linearGradient here too (setFill, htmltable.c:348-368)
+            if boundary.is_none()
+                && let Some(html::Label::Tbl(t)) = l.html_label.as_ref()
+                && html_tree_uses_gradient(t)
+            {
+                boundary = Some(
+                    "an HTML-like label gradient background is not implemented in this build (M0 nop SVG boundary)"
+                        .to_string(),
+                );
+            }
             edges[ei].head_label = Some(l);
         }
         if !raw_tail.is_empty() {
-            let mut l = text::make_edge_label(
+            let mut l = text::make_edge_label_named(
                 graph,
                 ge,
                 &lfi,
                 raw_tail,
                 edges[ei].label.as_ref().map(|l| l.text.as_str()),
+                "taillabel",
             );
             if let Some(pos) = graph.layout.tail_label_pos.get(ei).copied().flatten() {
                 l.pos = pos;
                 l.set = true;
+            }
+            // P24: same gradient refusal for the tail-side exterior label
+            if boundary.is_none()
+                && let Some(html::Label::Tbl(t)) = l.html_label.as_ref()
+                && html_tree_uses_gradient(t)
+            {
+                boundary = Some(
+                    "an HTML-like label gradient background is not implemented in this build (M0 nop SVG boundary)"
+                        .to_string(),
+                );
             }
             edges[ei].tail_label = Some(l);
         }
@@ -1762,11 +1881,12 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
             label.pos = pos;
             label.dimen = dimen;
             label.set = true;
-            emit_plain_label(&mut prefix, &label);
+            let scheme = colorscheme_of(graph);
+            emit_plain_label(&mut prefix, &label, &scheme);
         }
     }
     let mut seq = 0usize;
-    emit_clusters_prims(graph, &scheme, &[], &mut seq, &mut prefix, &mut boundary);
+    emit_clusters_prims(graph, &[], &mut seq, &mut prefix, &mut boundary);
 
     // The shared render tail: the P24 viewport/size/landscape checks (the
     // same Sanctioned refusals the nop pipeline records), pagination and the
@@ -1845,7 +1965,6 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
 /// before nodes and edges).
 fn emit_clusters_prims(
     graph: &Graph,
-    scheme: &color::ColorScheme,
     parent: &[usize],
     seq: &mut usize,
     out: &mut Vec<Prim>,
@@ -1862,6 +1981,13 @@ fn emit_clusters_prims(
         let my_seq = *seq;
         let geom = &graph.layout.clusters[i];
         let sg = graph.subgraph(path);
+        // emit_begin_cluster (emit.c:3800) sets the scheme from the
+        // subgraph's own `colorscheme` before its box and label resolve
+        let scheme = object_colorscheme(
+            sg.attrs.own.get("colorscheme"),
+            graph.attr(&[], AttrCat::Graph, "colorscheme"),
+        );
+        let scheme = &scheme;
         let mut children: Vec<Prim> = Vec::new();
         // the style words (checkClusterStyle, emit.c:3735-3776): filled stays
         // in the renderer list, radial/striped/rounded are removed
@@ -1976,7 +2102,7 @@ fn emit_clusters_prims(
             label.pos = pos;
             label.dimen = dimen;
             label.set = true;
-            emit_plain_label(&mut children, &label);
+            emit_plain_label(&mut children, &label, scheme);
         }
         out.push(Prim::Group {
             id: format!("clust{}", my_seq),
@@ -1987,7 +2113,7 @@ fn emit_clusters_prims(
         // `emit_end_cluster(job)` runs BEFORE the sub-clusters (emit.c:3940-
         // 3943 "lay down clusters before sub_clusters"), so a nested cluster
         // is a SIBLING group in the output, not a child of this one.
-        emit_clusters_prims(graph, scheme, path, seq, out, boundary);
+        emit_clusters_prims(graph, path, seq, out, boundary);
     }
 }
 
@@ -2560,6 +2686,1068 @@ fn div_pt(a: Pt, k: f64) -> Pt {
 
 // ---------------------------------------------------------------- emit pass
 
+/// C: `round_corners`' style argument — `checkStyle`'s bits `style_or`'d with
+/// the shape template's `option` (shapes.c:448-466, :3052).  Only the bits the
+/// draw reads are carried: the fill/pen bits reach [`Style`] through the
+/// caller instead.
+#[derive(Clone, Copy, Default)]
+struct PolyStyle {
+    rounded: bool,
+    diagonals: bool,
+    underline: bool,
+    /// C's 7-bit `shape` field — one of the `SHAPE_*` arms of
+    /// [`round_corners`], `0` = none.
+    shape: u8,
+}
+
+/// C: `SPECIAL_CORNERS` (shapes.c:213-215) — true if the draw must route
+/// through [`round_corners`].
+fn special_corners(st: PolyStyle) -> bool {
+    st.rounded || st.diagonals || st.shape != 0
+}
+
+/// C: `RBCONST`/`RBCURVE` (shapes.c:30-31) — the corner-trim distance and the
+/// Bézier handle fraction.
+const RBCONST: f64 = 12.0;
+const RBCURVE: f64 = 0.5;
+
+/// C: `interpolate_pointf` (geomprocs.h:112-116).
+fn interpolate_pointf(t: f64, p: Pt, q: Pt) -> Pt {
+    (p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1))
+}
+
+/// C: `mid_x(AF)` (shapes.c:655-660) — the AF[0]/AF[1] midpoint's x.
+fn mid_x(af: &[Pt]) -> f64 {
+    (af[0].0 + af[1].0) / 2.0
+}
+/// C: `mid_y(&AF[1])` (shapes.c:662-668) — the *second and third* vertices'
+/// midpoint's y: the `&AF[1]` pointer slides the pair one element along the
+/// vertex ring, so the SBOLv glyphs sit on the box's horizontal midline.
+fn mid_y(af: &[Pt]) -> f64 {
+    (af[1].1 + af[2].1) / 2.0
+}
+
+/// C: `Mcircle_hack` (shapes.c:547-564) — the two horizontal chords Mcircle
+/// draws across its ellipse (the x from x² + y² = 1, y at ±0.75 * ht/2).
+/// C's spelling is kept for the port↔source diff.
+#[allow(non_snake_case)]
+fn Mcircle_hack(out: &mut Vec<Prim>, n: &NodeRt, style: Style) {
+    let y = 0.7500;
+    let x = 0.6614; // x^2 + y^2 = 1.0
+    let py = y * n.ht / 2.0;
+    let px = n.rw * x; // assume node is symmetric
+    let mut a0 = (px + n.coord.0, py + n.coord.1);
+    let mut a1 = (a0.0 - 2.0 * px, a0.1);
+    out.push(Prim::Polyline {
+        pts: vec![a0, a1],
+        style: style.clone(),
+    });
+    a0.1 -= 2.0 * py;
+    a1.1 = a0.1;
+    out.push(Prim::Polyline { pts: vec![a0, a1], style });
+}
+
+/// C: `alloc_interpolation_points` (shapes.c:566-618) — the corner-trimmed
+/// copies of the `sides` vertices.  `rounded` adds the two extra Bézier
+/// handles per segment, so the returned vector's stride is 4 when rounded and
+/// 3 otherwise (`diagonals_draw` indexes both strides).
+fn alloc_interpolation_points(af: &[Pt], st: PolyStyle, rounded: bool) -> Vec<Pt> {
+    let sides = af.len();
+    let mut b: Vec<Pt> = Vec::with_capacity(4 * sides + 4);
+    // rbconst is distance offset from a corner of the polygon.  It should be
+    // the same for every corner, and also never bigger than one-third the
+    // length of a side.
+    let mut rbconst = RBCONST;
+    for seg in 0..sides {
+        let p0 = af[seg];
+        let p1 = af[(seg + 1) % sides];
+        rbconst = rbconst.min((p1.0 - p0.0).hypot(p1.1 - p0.1) / 3.0);
+    }
+    for seg in 0..sides {
+        let p0 = af[seg];
+        let p1 = af[(seg + 1) % sides];
+        let d = (p1.0 - p0.0).hypot(p1.1 - p0.1);
+        let mut t = rbconst / d;
+        if st.shape == shape::SHAPE_BOX3D || st.shape == shape::SHAPE_COMPONENT {
+            t /= 3.0;
+        } else if st.shape == shape::SHAPE_DOGEAR {
+            t /= 2.0;
+        }
+        if !rounded {
+            b.push(p0);
+        } else {
+            b.push(interpolate_pointf(RBCURVE * t, p0, p1));
+        }
+        b.push(interpolate_pointf(t, p0, p1));
+        b.push(interpolate_pointf(1.0 - t, p0, p1));
+        if rounded {
+            b.push(interpolate_pointf(1.0 - RBCURVE * t, p0, p1));
+        }
+    }
+    b.push(b[0]);
+    b.push(b[1]);
+    b.push(b[2]);
+    b
+}
+
+/// C: `diagonals_draw` (shapes.c:620-638) — the polygon plus one diagonal
+/// across each corner.
+fn diagonals_draw(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, filled: bool) {
+    let b = alloc_interpolation_points(af, st, false);
+    out.push(Prim::Polygon {
+        pts: af.to_vec(),
+        style: style.clone(),
+        filled,
+    });
+    for seg in 0..af.len() {
+        out.push(Prim::Polyline {
+            pts: vec![b[3 * seg + 2], b[3 * seg + 4]],
+            style: style.clone(),
+        });
+    }
+}
+
+/// C: `rounded_draw` (shapes.c:641-661) — the perimeter as one Bézier curve
+/// with a handle at every corner.
+fn rounded_draw(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, filled: bool) {
+    let b = alloc_interpolation_points(af, st, true);
+    let sides = af.len();
+    let mut pts: Vec<Pt> = Vec::with_capacity(6 * sides + 2);
+    for seg in 0..sides {
+        pts.push(b[4 * seg]);
+        pts.push(b[4 * seg + 1]);
+        pts.push(b[4 * seg + 1]);
+        pts.push(b[4 * seg + 2]);
+        pts.push(b[4 * seg + 2]);
+        pts.push(b[4 * seg + 3]);
+    }
+    let (first, second) = (pts[0], pts[1]);
+    pts.push(first);
+    pts.push(second);
+    out.push(Prim::Path {
+        pts: pts[1..].to_vec(),
+        style: style.clone(),
+        filled,
+    });
+}
+
+/// C: `cylinder_draw` (shapes.c:4199-4219) — the top ellipse arc plus the
+/// mirrored body curve.
+fn cylinder_draw(out: &mut Vec<Prim>, af: &[Pt], style: &Style, filled: bool) {
+    let y0 = af[0].1;
+    let y02 = y0 + y0;
+    let mut vertices: Vec<Pt> = Vec::with_capacity(7);
+    vertices.push(af[0]);
+    for p in &af[1..6] {
+        vertices.push((p.0, y02 - p.1));
+    }
+    vertices.push(af[6]);
+    out.push(Prim::Path {
+        pts: af.to_vec(),
+        style: style.clone(),
+        filled,
+    });
+    out.push(Prim::Path {
+        pts: vertices,
+        style: style.clone(),
+        filled: false,
+    });
+}
+
+/// C: `mkPts` (htmltable.c:229-244) — the box corners, inset by half the
+/// border when the border is thicker than one.
+fn mk_pts(b: ((f64, f64), (f64, f64)), border: u8) -> [Pt; 4] {
+    let (mut ll, mut ur) = b;
+    if border > 1 {
+        let delta = f64::from(border) / 2.0;
+        ll.0 += delta;
+        ll.1 += delta;
+        ur.0 -= delta;
+        ur.1 -= delta;
+    }
+    [ll, (ur.0, ll.1), ur, (ll.0, ur.1)]
+}
+
+/// C: `round_corners` (shapes.c:709-1807) — the special-corners draw: the
+/// diagonals, the Bézier-rounded perimeter, or one of the `option.shape`
+/// figures.  `style` is the object state the primitives draw with (fill,
+/// pen color, penwidth, pen); `af` is the polygon's vertex ring.
+fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: Style, st: PolyStyle, filled: bool) {
+    let sides = af.len();
+    let style = &style;
+    // C's dispatch priority (shapes.c:722-732): diagonals, then a shape
+    // mode, then rounded — a `style=rounded` on a shape-mode template keeps
+    // the shape's own outline.
+    if st.diagonals {
+        diagonals_draw(out, af, style, st, filled);
+        return;
+    }
+    if st.shape == 0 {
+        if st.rounded {
+            rounded_draw(out, af, style, st, filled);
+        } else {
+            // C's UNREACHABLE(): every caller guarantees a flag
+            unreachable!("round_corners on a plain polygon");
+        }
+        return;
+    }
+    if st.shape == shape::SHAPE_CYLINDER {
+        cylinder_draw(out, af, style, filled);
+        return;
+    }
+    let b = alloc_interpolation_points(af, st, false);
+    let mut c: Vec<Pt>;
+    match st.shape {
+        shape::SHAPE_DOGEAR => {
+            // Add the cutoff edge.
+            let mut d: Vec<Pt> = vec![(0.0, 0.0); sides + 1];
+            for (seg, slot) in d.iter_mut().enumerate().take(sides).skip(1) {
+                *slot = af[seg];
+            }
+            d[0] = b[3 * (sides - 1) + 4];
+            d[sides] = b[3 * (sides - 1) + 2];
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // Draw the inner edge.
+            let sseg = sides - 1;
+            let c0 = b[3 * sseg + 2];
+            let c1 = b[3 * sseg + 4];
+            let c2 = (
+                c1.0 + (c0.0 - b[3 * sseg + 3].0),
+                c1.1 + (c0.1 - b[3 * sseg + 3].1),
+            );
+            out.push(Prim::Polyline {
+                pts: vec![c1, c2],
+                style: style.clone(),
+            });
+            out.push(Prim::Polyline {
+                pts: vec![c0, c2],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_TAB => {
+            // Add the tab edges.
+            let mut d = vec![(0.0, 0.0); sides + 2];
+            d[0] = af[0];
+            d[1] = b[2];
+            d[2] = (
+                b[2].0 + (b[3].0 - b[4].0) / 3.0,
+                b[2].1 + (b[3].1 - b[4].1) / 3.0,
+            );
+            d[3] = (
+                b[3].0 + (b[3].0 - b[4].0) / 3.0,
+                b[3].1 + (b[3].1 - b[4].1) / 3.0,
+            );
+            for seg in 4..sides + 2 {
+                d[seg] = af[seg - 2];
+            }
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // Draw the inner edge.
+            out.push(Prim::Polyline {
+                pts: vec![b[3], b[2]],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_FOLDER => {
+            // Add the folder edges.
+            let mut d = vec![(0.0, 0.0); sides + 3];
+            d[0] = af[0];
+            d[1] = (
+                af[0].0 - (af[0].0 - b[1].0) / 4.0,
+                af[0].1 + (b[3].1 - b[4].1) / 3.0,
+            );
+            d[2] = (af[0].0 - 2.0 * (af[0].0 - b[1].0), d[1].1);
+            d[3] = (af[0].0 - 2.25 * (af[0].0 - b[1].0), b[3].1);
+            d[4] = b[3];
+            for seg in 4..sides + 3 {
+                d[seg] = af[seg - 3];
+            }
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+        }
+        shape::SHAPE_BOX3D => {
+            debug_assert_eq!(sides, 4);
+            // Adjust for the cutoff edges.
+            let mut d = vec![(0.0, 0.0); sides + 2];
+            d[0] = af[0];
+            d[1] = b[2];
+            d[2] = b[4];
+            d[3] = af[2];
+            d[4] = b[8];
+            d[5] = b[10];
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // Draw the inner vertices.
+            c = vec![
+                (
+                    b[1].0 + (b[11].0 - b[0].0),
+                    b[1].1 + (b[11].1 - b[0].1),
+                ),
+                b[4],
+            ];
+            out.push(Prim::Polyline {
+                pts: c.clone(),
+                style: style.clone(),
+            });
+            c[1] = b[8];
+            out.push(Prim::Polyline {
+                pts: c.clone(),
+                style: style.clone(),
+            });
+            c[1] = b[0];
+            out.push(Prim::Polyline {
+                pts: c,
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_COMPONENT => {
+            debug_assert_eq!(sides, 4);
+            let mut d = vec![(0.0, 0.0); sides + 8];
+            d[0] = af[0];
+            d[1] = af[1];
+            d[2] = (b[3].0 + (b[4].0 - b[3].0), b[3].1 + (b[4].1 - b[3].1));
+            d[3] = (d[2].0 + (b[3].0 - b[2].0), d[2].1 + (b[3].1 - b[2].1));
+            d[4] = (d[3].0 + (b[4].0 - b[3].0), d[3].1 + (b[4].1 - b[3].1));
+            d[5] = (d[4].0 + (d[2].0 - d[3].0), d[4].1 + (d[2].1 - d[3].1));
+            d[9] = (b[6].0 + (b[5].0 - b[6].0), b[6].1 + (b[5].1 - b[6].1));
+            d[8] = (d[9].0 + (b[6].0 - b[7].0), d[9].1 + (b[6].1 - b[7].1));
+            d[7] = (d[8].0 + (b[5].0 - b[6].0), d[8].1 + (b[5].1 - b[6].1));
+            d[6] = (d[7].0 + (d[9].0 - d[8].0), d[7].1 + (d[9].1 - d[8].1));
+            d[10] = af[2];
+            d[11] = af[3];
+            out.push(Prim::Polygon {
+                pts: d.clone(),
+                style: style.clone(),
+                filled,
+            });
+            // Draw the internal vertices.
+            c = vec![
+                d[2],
+                (d[2].0 - (d[3].0 - d[2].0), d[2].1 - (d[3].1 - d[2].1)),
+                (0.0, 0.0),
+                d[5],
+            ];
+            c[2] = (c[1].0 + (d[4].0 - d[3].0), c[1].1 + (d[4].1 - d[3].1));
+            out.push(Prim::Polyline {
+                pts: c.clone(),
+                style: style.clone(),
+            });
+            c = vec![
+                d[6],
+                (d[6].0 - (d[7].0 - d[6].0), d[6].1 - (d[7].1 - d[6].1)),
+                (0.0, 0.0),
+                d[9],
+            ];
+            c[2] = (c[1].0 + (d[8].0 - d[7].0), c[1].1 + (d[8].1 - d[7].1));
+            out.push(Prim::Polyline {
+                pts: c,
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_PROMOTER => {
+            // the arrow's thickness is (B[2].x-B[3].x)/2 or (B[3].y-B[4].y)/2;
+            // the thickness is substituted with (AF[0].x - AF[1].x)/8 to make
+            // it scalable in the y with label length
+            let mut d = vec![(0.0, 0.0); sides + 5];
+            d[0] = (
+                mid_x(af) + (af[0].0 - af[1].0) / 8.0,
+                mid_y(af) + (b[3].1 - b[4].1) * 3.0 / 2.0,
+            );
+            d[1] = (mid_x(af) - (af[0].0 - af[1].0) / 4.0, d[0].1);
+            d[2] = (d[1].0, mid_y(af));
+            d[3] = (d[2].0 + (b[2].0 - b[3].0) / 2.0, mid_y(af));
+            d[4] = (d[3].0, mid_y(af) + (b[3].1 - b[4].1));
+            d[5] = (d[0].0, d[4].1);
+            d[6] = (d[0].0, d[4].1 - (b[3].1 - b[4].1) / 4.0);
+            d[7] = (
+                d[6].0 + (b[2].0 - b[3].0),
+                d[6].1 + (b[3].1 - b[4].1) / 2.0,
+            );
+            d[8] = (d[0].0, d[0].1 + (b[3].1 - b[4].1) / 4.0);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // dsDNA line
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (af[1].0, mid_y(af)),
+                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_CDS => {
+            let mut d = vec![(0.0, 0.0); sides + 1];
+            d[0] = (b[1].0, b[1].1 - (b[3].1 - b[4].1) / 2.0);
+            d[1] = (b[3].0, b[3].1 - (b[3].1 - b[4].1) / 2.0);
+            d[2] = (af[2].0, af[2].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (b[1].0, af[2].1 + (b[3].1 - b[4].1) / 2.0);
+            d[4] = (af[0].0, af[0].1 - (af[0].1 - af[3].1) / 2.0);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+        }
+        shape::SHAPE_TERMINATOR => {
+            let mut d = vec![(0.0, 0.0); sides + 4];
+            d[0] = (mid_x(af) + (b[2].0 - b[3].0) / 4.0, mid_y(af));
+            d[1] = (d[0].0, d[0].1 + (b[3].1 - b[4].1) / 2.0);
+            d[2] = (d[1].0 + (b[2].0 - b[3].0) / 2.0, d[1].1);
+            d[3] = (d[2].0, d[2].1 + (b[3].1 - b[4].1) / 2.0);
+            d[4] = (mid_x(af) - (b[2].0 - b[3].0) * 3.0 / 4.0, d[3].1);
+            d[5] = (d[4].0, d[2].1);
+            d[6] = (mid_x(af) - (b[2].0 - b[3].0) / 4.0, d[1].1);
+            d[7] = (d[6].0, d[0].1);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // dsDNA line
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (af[1].0, mid_y(af)),
+                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_UTR => {
+            let mut d = vec![(0.0, 0.0); sides + 2];
+            d[0] = (mid_x(af) + (b[2].0 - b[3].0) * 3.0 / 4.0, mid_y(af));
+            d[1] = (d[0].0, d[0].1 + (b[3].1 - b[4].1) / 4.0);
+            d[2] = (mid_x(af) + (b[2].0 - b[3].0) / 4.0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (mid_x(af) - (b[2].0 - b[3].0) / 4.0, d[2].1);
+            d[4] = (mid_x(af) - (b[2].0 - b[3].0) * 3.0 / 4.0, d[1].1);
+            d[5] = (d[4].0, d[0].1);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // dsDNA line
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (af[1].0, mid_y(af)),
+                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_PRIMERSITE => {
+            let mut d = vec![(0.0, 0.0); sides + 1];
+            d[0] = (
+                mid_x(af) + (b[2].0 - b[3].0),
+                mid_y(af) + (b[3].1 - b[4].1) / 4.0,
+            );
+            d[1] = (d[0].0 - (b[2].0 - b[3].0), d[0].1 + (b[3].1 - b[4].1));
+            d[2] = (d[1].0, d[0].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (mid_x(af) - (af[0].0 - af[1].0) / 4.0, d[2].1);
+            d[4] = (d[3].0, d[0].1);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // dsDNA line
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (af[1].0, mid_y(af)),
+                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_RESTRICTIONSITE => {
+            let mut d = vec![(0.0, 0.0); sides + 4];
+            d[0] = (
+                mid_x(af) + (af[0].0 - af[1].0) / 8.0 + (b[2].0 - b[3].0) / 2.0,
+                mid_y(af) + (b[3].1 - b[4].1) / 4.0,
+            );
+            d[1] = (mid_x(af) - (af[0].0 - af[1].0) / 8.0, d[0].1);
+            d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (d[2].0 - (b[2].0 - b[3].0) / 2.0, d[2].1);
+            d[4] = (d[3].0, mid_y(af) - (b[3].1 - b[4].1) / 4.0);
+            d[5] = (d[0].0 - (b[2].0 - b[3].0) / 2.0, d[4].1);
+            d[6] = (d[5].0, d[5].1 - (b[3].1 - b[4].1) / 2.0);
+            d[7] = (d[0].0, d[6].1);
+            out.push(Prim::Polygon {
+                pts: d.clone(),
+                style: style.clone(),
+                filled,
+            });
+            // dsDNA line left half
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (af[1].0, mid_y(af)),
+                    (d[4].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+            // dsDNA line right half
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (d[7].0, mid_y(af)),
+                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_FIVEPOVERHANG => {
+            let mut d = vec![(0.0, 0.0); sides];
+            d[0] = (af[1].0, mid_y(af) + (b[3].1 - b[4].1) / 8.0);
+            d[1] = (d[0].0 + 2.0 * (b[2].0 - b[3].0), d[0].1);
+            d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (d[0].0, d[2].1);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // second, lower shape
+            let mut d = vec![(0.0, 0.0); sides];
+            d[0] = (
+                af[1].0 + (b[2].0 - b[3].0),
+                mid_y(af) - (b[3].1 - b[4].1) * 5.0 / 8.0,
+            );
+            d[1] = (d[0].0 + (b[2].0 - b[3].0), d[0].1);
+            d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (d[0].0, d[2].1);
+            let d1x = d[1].0;
+            out.push(Prim::Polygon {
+                pts: d.clone(),
+                style: style.clone(),
+                filled,
+            });
+            // dsDNA line right half
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (d1x, mid_y(af)),
+                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_THREEPOVERHANG => {
+            // C reads `d3x` from the SECOND rectangle's D[3].x
+            // (shapes.c:1257); this transcription saves it from the first.
+            // Provably equal: for the 4-side base box both
+            // (B[2].x - B[3].x) and (B[3].y - B[4].y) are -rbconst by
+            // alloc_interpolation_points' construction (shapes.c:577-588),
+            // so both spellings give AF[0].x - 2*rbconst.  The height-unit
+            // x offsets themselves are the frozen quirk (shapes.c:1239 vs
+            // the siblings' width unit :1252) — kept bug-for-bug.
+            let mut d = vec![(0.0, 0.0); sides];
+            d[0] = (af[0].0, mid_y(af) + (b[3].1 - b[4].1) / 8.0);
+            d[1] = (d[0].0, d[0].1 + (b[3].1 - b[4].1) / 2.0);
+            d[2] = (d[1].0 - 2.0 * (b[3].1 - b[4].1), d[1].1);
+            d[3] = (d[2].0, d[0].1);
+            let d3x = d[3].0;
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // second, lower shape
+            let mut d = vec![(0.0, 0.0); sides];
+            d[0] = (
+                af[0].0 - (b[2].0 - b[3].0),
+                mid_y(af) - (b[3].1 - b[4].1) * 5.0 / 8.0,
+            );
+            d[1] = (d[0].0, d[0].1 + (b[3].1 - b[4].1) / 2.0);
+            d[2] = (d[1].0 - (b[3].1 - b[4].1), d[1].1);
+            d[3] = (d[2].0, d[0].1);
+            out.push(Prim::Polygon {
+                pts: d.clone(),
+                style: style.clone(),
+                filled,
+            });
+            // dsDNA line left half
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (af[1].0, mid_y(af)),
+                    (d3x, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_NOVERHANG => {
+            // upper left rectangle
+            let mut d = vec![(0.0, 0.0); sides];
+            d[0] = (
+                mid_x(af) - (b[2].0 - b[3].0) * 9.0 / 8.0,
+                mid_y(af) + (b[3].1 - b[4].1) / 8.0,
+            );
+            d[1] = (d[0].0 + (b[2].0 - b[3].0), d[0].1);
+            d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (d[0].0, d[2].1);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // lower, left rectangle
+            let mut d = vec![(0.0, 0.0); sides];
+            d[0] = (
+                mid_x(af) - (b[2].0 - b[3].0) * 9.0 / 8.0,
+                mid_y(af) - (b[3].1 - b[4].1) * 5.0 / 8.0,
+            );
+            d[1] = (d[0].0 + (b[2].0 - b[3].0), d[0].1);
+            d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (d[0].0, d[2].1);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // lower, right rectangle
+            let mut d = vec![(0.0, 0.0); sides];
+            d[0] = (
+                mid_x(af) + (b[2].0 - b[3].0) / 8.0,
+                mid_y(af) - (b[3].1 - b[4].1) * 5.0 / 8.0,
+            );
+            d[1] = (d[0].0 + (b[2].0 - b[3].0), d[0].1);
+            d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (d[0].0, d[2].1);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // upper, right rectangle
+            let mut d = vec![(0.0, 0.0); sides];
+            d[0] = (
+                mid_x(af) + (b[2].0 - b[3].0) / 8.0,
+                mid_y(af) + (b[3].1 - b[4].1) / 8.0,
+            );
+            d[1] = (d[0].0 + (b[2].0 - b[3].0), d[0].1);
+            d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (d[0].0, d[2].1);
+            let d1x = d[1].0;
+            out.push(Prim::Polygon {
+                pts: d.clone(),
+                style: style.clone(),
+                filled,
+            });
+            // dsDNA line right half
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (d1x, mid_y(af)),
+                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+            // dsDNA line left half
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (
+                        mid_x(af) - (b[2].0 - b[3].0) * 9.0 / 8.0,
+                        mid_y(af),
+                    ),
+                    (af[1].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_ASSEMBLY => {
+            let mut d = vec![(0.0, 0.0); sides];
+            d[0] = (
+                mid_x(af) - (b[2].0 - b[3].0),
+                mid_y(af) + (b[3].1 - b[4].1) / 8.0,
+            );
+            d[1] = (d[0].0 + 2.0 * (b[2].0 - b[3].0), d[0].1);
+            d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (d[0].0, d[2].1);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // second, lower shape
+            let mut d = vec![(0.0, 0.0); sides];
+            d[0] = (
+                mid_x(af) - (b[2].0 - b[3].0),
+                mid_y(af) - (b[3].1 - b[4].1) * 5.0 / 8.0,
+            );
+            d[1] = (d[0].0 + 2.0 * (b[2].0 - b[3].0), d[0].1);
+            d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (d[0].0, d[2].1);
+            let d1x = d[1].0;
+            out.push(Prim::Polygon {
+                pts: d.clone(),
+                style: style.clone(),
+                filled,
+            });
+            // dsDNA line right half
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (d1x, mid_y(af)),
+                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+            // dsDNA line left half
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (af[1].0, mid_y(af)),
+                    (d[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_SIGNATURE => {
+            let mut d = vec![(0.0, 0.0); sides];
+            d[0] = (af[0].0, b[1].1 - (b[3].1 - b[4].1) / 2.0);
+            d[1] = (b[3].0, b[3].1 - (b[3].1 - b[4].1) / 2.0);
+            d[2] = (af[2].0, af[2].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (af[0].0, af[2].1 + (b[3].1 - b[4].1) / 2.0);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // "\" of the X
+            let c0 = (
+                af[1].0 + (b[2].0 - b[3].0) / 4.0,
+                mid_y(af) + (b[3].1 - b[4].1) / 8.0,
+            );
+            out.push(Prim::Polyline {
+                pts: vec![
+                    c0,
+                    (
+                        c0.0 + (b[2].0 - b[3].0) / 4.0,
+                        c0.1 - (b[3].1 - b[4].1) / 4.0,
+                    ),
+                ],
+                style: style.clone(),
+            });
+            // "/" of the X
+            let c0 = (
+                af[1].0 + (b[2].0 - b[3].0) / 4.0,
+                mid_y(af) - (b[3].1 - b[4].1) / 8.0,
+            );
+            out.push(Prim::Polyline {
+                pts: vec![
+                    c0,
+                    (
+                        c0.0 + (b[2].0 - b[3].0) / 4.0,
+                        c0.1 + (b[3].1 - b[4].1) / 4.0,
+                    ),
+                ],
+                style: style.clone(),
+            });
+            // bottom line
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (
+                        af[1].0 + (b[2].0 - b[3].0) / 4.0,
+                        af[2].1 + (b[3].1 - b[4].1) * 3.0 / 4.0,
+                    ),
+                    (
+                        af[0].0 - (b[2].0 - b[3].0) / 4.0,
+                        af[2].1 + (b[3].1 - b[4].1) * 3.0 / 4.0,
+                    ),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_INSULATOR => {
+            let mut d = vec![(0.0, 0.0); sides];
+            d[0] = (
+                mid_x(af) + (b[2].0 - b[3].0) / 2.0,
+                mid_y(af) + (b[2].0 - b[3].0) / 2.0,
+            );
+            d[1] = (d[0].0, mid_y(af) - (b[2].0 - b[3].0) / 2.0);
+            d[2] = (mid_x(af) - (b[2].0 - b[3].0) / 2.0, d[1].1);
+            d[3] = (d[2].0, d[0].1);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            // outer square line
+            let c = vec![
+                (
+                    mid_x(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    mid_y(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                ),
+                (
+                    mid_x(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    mid_y(af) - (b[2].0 - b[3].0) * 3.0 / 4.0,
+                ),
+                (
+                    mid_x(af) - (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    mid_y(af) - (b[2].0 - b[3].0) * 3.0 / 4.0,
+                ),
+                (
+                    mid_x(af) - (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    mid_y(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                ),
+                (
+                    mid_x(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    mid_y(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                ),
+            ];
+            out.push(Prim::Polyline {
+                pts: c,
+                style: style.clone(),
+            });
+            // dsDNA line right half
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (
+                        mid_x(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                        mid_y(af),
+                    ),
+                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+            // dsDNA line left half
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (af[1].0, mid_y(af)),
+                    (
+                        mid_x(af) - (b[2].0 - b[3].0) * 3.0 / 4.0,
+                        af[2].1 + (af[0].1 - af[3].1) / 2.0,
+                    ),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_RIBOSITE | shape::SHAPE_PROTEASESITE => {
+            let mut d = vec![(0.0, 0.0); sides + 12];
+            d[0] = (
+                mid_x(af) + (b[2].0 - b[3].0) / 4.0,
+                mid_y(af) + (b[3].1 - b[4].1) / 2.0,
+            );
+            d[1] = (d[0].0, d[0].1 + (b[3].1 - b[4].1) / 8.0);
+            d[2] = (d[0].0 - (b[2].0 - b[3].0) / 8.0, d[1].1 + (b[3].1 - b[4].1) / 8.0);
+            d[3] = (d[0].0, d[2].1 + (b[3].1 - b[4].1) / 8.0);
+            d[4] = (d[0].0, d[3].1 + (b[3].1 - b[4].1) / 8.0);
+            d[5] = (d[2].0, d[4].1);
+            d[6] = (mid_x(af), d[3].1);
+            d[7] = (d[6].0 - (b[2].0 - b[3].0) / 8.0, d[5].1);
+            d[8] = (d[7].0 - (b[2].0 - b[3].0) / 8.0, d[7].1);
+            d[9] = (d[8].0, d[3].1);
+            d[10] = (d[8].0 + (b[2].0 - b[3].0) / 8.0, d[2].1);
+            d[11] = (d[8].0, d[1].1);
+            d[12] = (d[8].0, d[0].1);
+            d[13] = (d[10].0, d[12].1);
+            d[14] = (d[6].0, d[1].1);
+            d[15] = (d[2].0, d[0].1);
+            let d14 = d[14];
+            out.push(Prim::Polygon {
+                pts: d.clone(),
+                style: style.clone(),
+                filled,
+            });
+            if st.shape == shape::SHAPE_RIBOSITE {
+                // 2-part dash line: the bottom dash, then the top dash
+                out.push(Prim::Polyline {
+                    pts: vec![
+                        (d[14].0, mid_y(af)),
+                        (d[14].0, mid_y(af) + (b[3].1 - b[4].1) / 8.0),
+                    ],
+                    style: style.clone(),
+                });
+                out.push(Prim::Polyline {
+                    pts: vec![
+                        (d14.0, mid_y(af) + (b[3].1 - b[4].1) / 4.0),
+                        (
+                            d14.0,
+                            mid_y(af) + (b[3].1 - b[4].1) / 4.0 + (b[3].1 - b[4].1) / 8.0,
+                        ),
+                    ],
+                    style: style.clone(),
+                });
+            } else {
+                // line below the x
+                out.push(Prim::Polyline {
+                    pts: vec![d[14], (d[14].0, mid_y(af))],
+                    style: style.clone(),
+                });
+            }
+            // dsDNA line
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (af[1].0, mid_y(af)),
+                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_RNASTAB | shape::SHAPE_PROTEINSTAB => {
+            let mut d = vec![(0.0, 0.0); sides + 4];
+            d[0] = (
+                mid_x(af) + (b[2].0 - b[3].0) / 8.0,
+                mid_y(af) + (b[3].1 - b[4].1) / 2.0,
+            );
+            d[1] = (
+                d[0].0 + (b[2].0 - b[3].0) / 8.0,
+                d[0].1 + (b[3].1 - b[4].1) / 8.0,
+            );
+            d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 4.0);
+            d[3] = (d[0].0, d[2].1 + (b[3].1 - b[4].1) / 8.0);
+            d[4] = (d[3].0 - (b[2].0 - b[3].0) / 4.0, d[3].1);
+            d[5] = (d[4].0 - (b[2].0 - b[3].0) / 8.0, d[2].1);
+            d[6] = (d[5].0, d[1].1);
+            d[7] = (d[4].0, d[0].1);
+            let d0y = d[0].1;
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+            if st.shape == shape::SHAPE_RNASTAB {
+                // 2-part dash line: the bottom dash, then the top dash
+                out.push(Prim::Polyline {
+                    pts: vec![
+                        (mid_x(af), mid_y(af)),
+                        (mid_x(af), mid_y(af) + (b[3].1 - b[4].1) / 8.0),
+                    ],
+                    style: style.clone(),
+                });
+                out.push(Prim::Polyline {
+                    pts: vec![
+                        (mid_x(af), mid_y(af) + (b[3].1 - b[4].1) / 4.0),
+                        (
+                            mid_x(af),
+                            mid_y(af) + (b[3].1 - b[4].1) / 4.0 + (b[3].1 - b[4].1) / 8.0,
+                        ),
+                    ],
+                    style: style.clone(),
+                });
+            } else {
+                // line below the x
+                out.push(Prim::Polyline {
+                    pts: vec![(mid_x(af), d0y), (mid_x(af), mid_y(af))],
+                    style: style.clone(),
+                });
+            }
+            // dsDNA line
+            out.push(Prim::Polyline {
+                pts: vec![
+                    (af[1].0, mid_y(af)),
+                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
+                ],
+                style: style.clone(),
+            });
+        }
+        shape::SHAPE_RPROMOTER => {
+            let mut d = vec![(0.0, 0.0); sides + 5];
+            d[0] = (
+                b[1].0 - (b[2].0 - b[3].0) / 2.0,
+                b[1].1 - (b[3].1 - b[4].1) / 2.0,
+            );
+            d[1] = (b[3].0, b[3].1 - (b[3].1 - b[4].1) / 2.0);
+            d[2] = af[2];
+            d[3] = (b[2].0 + (b[2].0 - b[3].0) / 2.0, af[2].1);
+            d[4] = (
+                b[2].0 + (b[2].0 - b[3].0) / 2.0,
+                af[2].1 + (b[3].1 - b[4].1) / 2.0,
+            );
+            d[5] = (
+                b[1].0 - (b[2].0 - b[3].0) / 2.0,
+                af[2].1 + (b[3].1 - b[4].1) / 2.0,
+            );
+            d[6] = (b[1].0 - (b[2].0 - b[3].0) / 2.0, af[3].1);
+            d[7] = (af[0].0, af[0].1 - (af[0].1 - af[3].1) / 2.0);
+            d[8] = (b[1].0 - (b[2].0 - b[3].0) / 2.0, af[0].1);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+        }
+        shape::SHAPE_RARROW => {
+            let mut d = vec![(0.0, 0.0); sides + 3];
+            d[0] = (
+                b[1].0 - (b[2].0 - b[3].0) / 2.0,
+                b[1].1 - (b[3].1 - b[4].1) / 2.0,
+            );
+            d[1] = (b[3].0, b[3].1 - (b[3].1 - b[4].1) / 2.0);
+            d[2] = (af[2].0, af[2].1 + (b[3].1 - b[4].1) / 2.0);
+            d[3] = (
+                b[1].0 - (b[2].0 - b[3].0) / 2.0,
+                af[2].1 + (b[3].1 - b[4].1) / 2.0,
+            );
+            d[4] = (b[1].0 - (b[2].0 - b[3].0) / 2.0, af[3].1);
+            d[5] = (af[0].0, af[0].1 - (af[0].1 - af[3].1) / 2.0);
+            d[6] = (b[1].0 - (b[2].0 - b[3].0) / 2.0, af[0].1);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+        }
+        shape::SHAPE_LARROW => {
+            let mut d = vec![(0.0, 0.0); sides + 3];
+            d[0] = (af[0].0, af[0].1 - (b[3].1 - b[4].1) / 2.0);
+            d[1] = (
+                b[2].0 + (b[2].0 - b[3].0) / 2.0,
+                af[0].1 - (b[3].1 - b[4].1) / 2.0,
+            );
+            d[2] = (b[2].0 + (b[2].0 - b[3].0) / 2.0, b[2].1);
+            d[3] = (af[1].0, af[1].1 - (af[1].1 - af[2].1) / 2.0);
+            d[4] = (b[2].0 + (b[2].0 - b[3].0) / 2.0, af[2].1);
+            d[5] = (
+                b[2].0 + (b[2].0 - b[3].0) / 2.0,
+                af[2].1 + (b[3].1 - b[4].1) / 2.0,
+            );
+            d[6] = (af[0].0, af[3].1 + (b[3].1 - b[4].1) / 2.0);
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+        }
+        shape::SHAPE_LPROMOTER => {
+            let mut d = vec![(0.0, 0.0); sides + 5];
+            d[0] = (af[0].0, af[0].1 - (b[3].1 - b[4].1) / 2.0);
+            d[1] = (
+                b[2].0 + (b[2].0 - b[3].0) / 2.0,
+                af[0].1 - (b[3].1 - b[4].1) / 2.0,
+            );
+            d[2] = (b[2].0 + (b[2].0 - b[3].0) / 2.0, b[2].1);
+            d[3] = (af[1].0, af[1].1 - (af[1].1 - af[2].1) / 2.0);
+            d[4] = (b[2].0 + (b[2].0 - b[3].0) / 2.0, af[2].1);
+            d[5] = (
+                b[2].0 + (b[2].0 - b[3].0) / 2.0,
+                af[2].1 + (b[3].1 - b[4].1) / 2.0,
+            );
+            d[6] = (
+                b[1].0 - (b[2].0 - b[3].0) / 2.0,
+                af[3].1 + (b[3].1 - b[4].1) / 2.0,
+            );
+            d[7] = (b[1].0 - (b[2].0 - b[3].0) / 2.0, af[3].1);
+            d[8] = af[3];
+            out.push(Prim::Polygon {
+                pts: d,
+                style: style.clone(),
+                filled,
+            });
+        }
+        _ => unreachable!("round_corners on a plain polygon"),
+    }
+}
+
 /// The node's `xsize`/`ysize` factors (`poly_gencode`): C divides the same
 /// values, so the vertices land exactly on the emitted coordinates.
 fn node_scale(n: &NodeRt) -> (f64, f64) {
@@ -2568,7 +3756,11 @@ fn node_scale(n: &NodeRt) -> (f64, f64) {
     (xsize, ysize)
 }
 
-/// C: `poly_gencode`.
+/// C: `poly_gencode`.  Two C branches are deliberately absent: the four
+/// `ND_gui_state` color overrides (shapes.c:2956-2979) are unreachable in
+/// batch output, and `style.striped`/`style.wedged` (shapes.c:3037-3043,
+/// emit.c:549-638) are loud P24 refusals in `setup_node`, so no striped or
+/// wedged node ever reaches this walk.
 fn emit_node_prims(n: &NodeRt) -> Vec<Prim> {
     let mut out: Vec<Prim> = Vec::new();
     let mut label = n.label.clone();
@@ -2604,6 +3796,24 @@ fn emit_node_prims(n: &NodeRt) -> Vec<Prim> {
         stroke = if is_point { fill.clone() } else { Paint::Str("transparent") };
     }
 
+    // C: `const graphviz_polygon_style_t style = stylenode(job, n);` —
+    // `checkStyle`'s bits `style_or`'d with the shape template's `option`
+    // (shapes.c:448-466, :478).  Only `option` can set `shape`/`underline`,
+    // and nothing sets a template `filled`, so the fill bit is the node's.
+    let poly_style = match &n.shape {
+        Shape::Poly { template, .. } => PolyStyle {
+            rounded: n.style.rounded || template.option.rounded,
+            diagonals: n.style.diagonals || template.option.diagonals,
+            underline: template.option.underline,
+            shape: template.option.shape,
+        },
+        Shape::Record { .. } => PolyStyle {
+            rounded: n.style.rounded,
+            ..PolyStyle::default()
+        },
+    };
+    let shape_style = || Style::shape(fill.clone(), stroke.clone(), penwidth, pen);
+
     match &n.shape {
         Shape::Poly { info, .. } => {
             let sides = info.sides;
@@ -2625,13 +3835,35 @@ fn emit_node_prims(n: &NodeRt) -> Vec<Prim> {
                     out.push(Prim::Ellipse {
                         p0,
                         p1,
-                        style: Style::shape(fill.clone(), stroke.clone(), penwidth, pen),
+                        style: shape_style(),
                         filled,
                     });
+                    if poly_style.diagonals {
+                        Mcircle_hack(&mut out, n, shape_style());
+                    }
+                } else if poly_style.underline {
+                    // shapes.c:3040-3045 — the outline's pen goes transparent
+                    // for the polygon, then back for the underline itself
+                    out.push(Prim::Polygon {
+                        pts: pts.clone(),
+                        style: Style::shape(
+                            fill.clone(),
+                            Paint::Str("transparent"),
+                            penwidth,
+                            pen,
+                        ),
+                        filled,
+                    });
+                    out.push(Prim::Polyline {
+                        pts: pts[2..4].to_vec(),
+                        style: shape_style(),
+                    });
+                } else if special_corners(poly_style) {
+                    round_corners(&mut out, &pts, shape_style(), poly_style, filled);
                 } else {
                     out.push(Prim::Polygon {
                         pts,
-                        style: Style::shape(fill.clone(), stroke.clone(), penwidth, pen),
+                        style: shape_style(),
                         filled,
                     });
                 }
@@ -2643,19 +3875,26 @@ fn emit_node_prims(n: &NodeRt) -> Vec<Prim> {
             let (rll, rur) = root.b;
             let ll = (rll.0 + n.coord.0, rll.1 + n.coord.1);
             let ur = (rur.0 + n.coord.0, rur.1 + n.coord.1);
-            let style = Style::shape(fill.clone(), stroke.clone(), penwidth, pen);
-            out.push(Prim::Polygon {
-                pts: vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)],
-                style,
-                filled,
-            });
+            let style = shape_style();
+            // record_gencode (shapes.c:3914-3925): the rounded/Mrecord draw
+            // goes through round_corners on the box's four corners
+            if special_corners(poly_style) {
+                let af = [ll, (ur.0, ll.1), ur, (ll.0, ur.1)];
+                round_corners(&mut out, &af, style, poly_style, filled);
+            } else {
+                out.push(Prim::Polygon {
+                    pts: vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)],
+                    style,
+                    filled,
+                });
+            }
             emit_fields(&mut out, root, n.coord, n);
             return out;
         }
     }
     // point_gencode draws no label (shapes.c:3235-3324 has no emit_label)
     if !is_point {
-        emit_plain_label(&mut out, &label);
+        emit_plain_label(&mut out, &label, &n.scheme);
     }
     out
 }
@@ -2668,7 +3907,7 @@ fn emit_fields(out: &mut Vec<Prim>, f: &Field, coord: Pt, n: &NodeRt) {
             (f.b.0.0 + f.b.1.0) / 2.0 + coord.0,
             (f.b.0.1 + f.b.1.1) / 2.0 + coord.1,
         );
-        emit_plain_label(out, &label);
+        emit_plain_label(out, &label, &n.scheme);
     }
     let penwidth = n.style.drawn_penwidth(n.penwidth, n.penwidth_set);
     let pen = n.style.pen();
@@ -2700,17 +3939,17 @@ fn emit_fields(out: &mut Vec<Prim>, f: &Field, coord: Pt, n: &NodeRt) {
 }
 
 /// C: `emit_label` for a plain (span) label: one `svg_textspan` per span.
-fn emit_plain_label(out: &mut Vec<Prim>, label: &TextLabel) {
+fn emit_plain_label(out: &mut Vec<Prim>, label: &TextLabel, scheme: &color::ColorScheme) {
     if label.html {
         if let Some(parsed) = &label.html_label {
-            emit_html_label(out, parsed, label);
+            emit_html_label(out, parsed, label, scheme);
         }
         return;
     }
     if label.spans.is_empty() {
         return;
     }
-    let pencolor = resolve_color_name(&label.fontcolor);
+    let pencolor = resolve_color_name(&label.fontcolor, scheme);
     let mut p_y = match label.valign {
         't' => label.pos.1 + label.space.1 / 2.0 - label.fontsize,
         'b' => label.pos.1 - label.space.1 / 2.0 + label.dimen.1 - label.fontsize,
@@ -2738,27 +3977,411 @@ fn emit_plain_label(out: &mut Vec<Prim>, label: &TextLabel) {
     }
 }
 
-/// C: `emit_html_label` and its text/table emitters.
-fn emit_html_label(out: &mut Vec<Prim>, parsed: &html::Label, label: &TextLabel) {
+/// C: `findStopColor` (emit.c) read as a yes/no — does this color value
+/// parse as a colon list with a non-empty first color?  Those backgrounds
+/// become a `linearGradient` in C, which this port does not draw; the P24
+/// boundary in `setup_node` names it.
+fn is_color_list(v: &str) -> bool {
+    let mut parts = v.split(':');
+    let first = parts.next().unwrap_or("");
+    !first.trim().is_empty() && parts.next().is_some()
+}
+
+/// The P24 predicate over a whole html tree: any element whose BGCOLOR is a
+/// gradient list (setFill, htmltable.c:348-368).
+fn html_tree_uses_gradient(t: &html::Tbl) -> bool {
+    if t.data.bgcolor.as_deref().is_some_and(is_color_list) {
+        return true;
+    }
+    t.cells.iter().any(|c| {
+        if c.data.bgcolor.as_deref().is_some_and(is_color_list) {
+            return true;
+        }
+        matches!(&c.child, html::Label::Tbl(sub) if html_tree_uses_gradient(sub))
+    })
+}
+
+/// C: `heightOfLbl` (htmltable.c:726-745) — the html tree's box height.
+fn height_of_lbl(parsed: &html::Label) -> f64 {
     match parsed {
-        html::Label::Txt(t) => emit_html_txt(out, t, label),
+        html::Label::Tbl(t) => t.data.b.1.1 - t.data.b.0.1,
+        html::Label::Txt(t) => t.b.1.1 - t.b.0.1,
+    }
+}
+
+/// The renderer object state the html draw mutates.  `emit_html_label`
+/// resets it to `gvc->defaultlinestyle` (solid, penwidth 1) plus the table's
+/// pen color before drawing a table (htmltable.c:779-784), and `doBorder`
+/// rewrites it per element; fills and rules inherit whatever is current.
+struct HtmlPen {
+    penwidth: f64,
+    pen: Pen,
+}
+
+/// C: `emit_html_label` and its text/table emitters.
+fn emit_html_label(
+    out: &mut Vec<Prim>,
+    parsed: &html::Label,
+    label: &TextLabel,
+    scheme: &color::ColorScheme,
+) {
+    // htmltable.c:752-762 — `env.pos` is the label pos adjusted for a
+    // top/bottom valign against the label's SPACE; both arms end in `-1`
+    let mut pos = label.pos;
+    match label.valign {
+        't' => pos.1 = label.pos.1 + (label.space.1 - height_of_lbl(parsed)) / 2.0 - 1.0,
+        'b' => pos.1 = label.pos.1 - (label.space.1 - height_of_lbl(parsed)) / 2.0 - 1.0,
+        _ => {}
+    }
+    match parsed {
+        html::Label::Txt(t) => emit_html_txt(out, t, label, pos, scheme),
         html::Label::Tbl(t) => {
-            for cell in &t.cells {
-                emit_html_cell(out, cell, label);
-            }
+            // htmltable.c:779-784 — the node's own line style cannot bleed
+            // into the table
+            let mut pm = HtmlPen {
+                penwidth: PENWIDTH_NORMAL,
+                pen: Pen::Solid,
+            };
+            emit_html_tbl(out, t, pos, label, &mut pm, scheme);
         }
     }
 }
 
-/// C: `emit_html_txt` + `emit_htextspans`.
-fn emit_html_txt(out: &mut Vec<Prim>, t: &html::Txt, label: &TextLabel) {
+/// C: `gvrender_box` (gvrender.c:565-577) — the four corners in LL, UL, UR,
+/// LR order.
+fn render_box(pts: ((f64, f64), (f64, f64))) -> Vec<Pt> {
+    let (ll, ur) = pts;
+    vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)]
+}
+
+/// C: `doBorder` (htmltable.c:253-343) — the table/cell boundary.  `pm`
+/// carries the object pen state the primitive draws with and that later
+/// siblings inherit.
+fn do_border(
+    out: &mut Vec<Prim>,
+    dp: &html::Data,
+    b: ((f64, f64), (f64, f64)),
+    pm: &mut HtmlPen,
+    scheme: &color::ColorScheme,
+) {
+    let color = dp.pencolor.clone().unwrap_or_else(|| DEFAULT_COLOR.to_string());
+    // htmltable.c:261-269 — dashed/dotted keep their style word, everything
+    // else falls back to `defaultlinestyle` (solid)
+    pm.pen = if dp.style.dashed {
+        Pen::Dashed
+    } else if dp.style.dotted {
+        Pen::Dotted
+    } else {
+        Pen::Solid
+    };
+    pm.penwidth = f64::from(dp.border);
+    let style = Style {
+        fill: Paint::Str(DEFAULT_FILL),
+        stroke: resolve_color_name(&color, scheme),
+        penwidth: pm.penwidth,
+        pen: pm.pen,
+    };
+    if dp.style.rounded {
+        round_corners(
+            out,
+            &mk_pts(b, dp.border),
+            style,
+            PolyStyle {
+                rounded: true,
+                ..PolyStyle::default()
+            },
+            false,
+        );
+        return;
+    }
+    let sides = dp.flags & html::BORDER_MASK;
+    if sides != 0 {
+        // htmltable.c:275-332 — the partial-border masks.  `mkPts` lays the
+        // four corners out as LL, LR, UR, UL, and each mask walks them CCW;
+        // the two opposite-pair cases emit two separate polylines.
+        let af = mk_pts(b, dp.border);
+        // a pattern's `|` is alternation, not bitwise or, so the compound
+        // masks get their own constants
+        const BR: u16 = html::BORDER_BOTTOM | html::BORDER_RIGHT;
+        const RT: u16 = html::BORDER_RIGHT | html::BORDER_TOP;
+        const TL: u16 = html::BORDER_TOP | html::BORDER_LEFT;
+        const LB: u16 = html::BORDER_LEFT | html::BORDER_BOTTOM;
+        const BRT: u16 = BR | html::BORDER_TOP;
+        const RTL: u16 = RT | html::BORDER_LEFT;
+        const TLB: u16 = TL | html::BORDER_BOTTOM;
+        const LBR: u16 = LB | html::BORDER_RIGHT;
+        const TB: u16 = html::BORDER_TOP | html::BORDER_BOTTOM;
+        const LR: u16 = html::BORDER_LEFT | html::BORDER_RIGHT;
+        let mut lines: Vec<Vec<Pt>> = Vec::new();
+        match sides {
+            html::BORDER_BOTTOM => lines.push(vec![af[0], af[1]]),
+            html::BORDER_RIGHT => lines.push(vec![af[1], af[2]]),
+            html::BORDER_TOP => lines.push(vec![af[2], af[3]]),
+            html::BORDER_LEFT => lines.push(vec![af[3], af[0]]),
+            BR => lines.push(vec![af[0], af[1], af[2]]),
+            RT => lines.push(vec![af[1], af[2], af[3]]),
+            TL => lines.push(vec![af[2], af[3], af[0]]),
+            LB => lines.push(vec![af[3], af[0], af[1]]),
+            BRT => lines.push(vec![af[0], af[1], af[2], af[3]]),
+            RTL => lines.push(vec![af[1], af[2], af[3], af[0]]),
+            TLB => lines.push(vec![af[2], af[3], af[0], af[1]]),
+            LBR => lines.push(vec![af[3], af[0], af[1], af[2]]),
+            // the two opposite-pair cases: two separate polylines
+            TB => {
+                lines.push(vec![af[0], af[1]]);
+                lines.push(vec![af[2], af[3]]);
+            }
+            LR => {
+                lines.push(vec![af[3], af[0]]);
+                lines.push(vec![af[1], af[2]]);
+            }
+            // any other mask draws nothing (htmltable.c:330-331)
+            _ => {}
+        }
+        for pts in lines {
+            out.push(Prim::Polyline {
+                pts,
+                style: style.clone(),
+            });
+        }
+        return;
+    }
+    // htmltable.c:333-342 — the whole border, inset by half the line width
+    let mut b = b;
+    if dp.border > 1 {
+        let delta = f64::from(dp.border) / 2.0;
+        b.0.0 += delta;
+        b.0.1 += delta;
+        b.1.0 -= delta;
+        b.1.1 -= delta;
+    }
+    out.push(Prim::Polygon {
+        pts: render_box(b),
+        style,
+        filled: false,
+    });
+}
+
+/// C: `setFill` (htmltable.c:348-368) minus the gradient arms — the flat
+/// fill color and the transparent pen.  Gradient lists never reach here (the
+/// setup P24 refuses them first).
+fn html_fill(bg: &str, scheme: &color::ColorScheme) -> Paint {
+    resolve_color_name(bg, scheme)
+}
+
+/// C: `emit_html_rules` (htmltable.c:451-515) — the lines drawn between
+/// adjacent cells of a ruled table, extended to the table border.
+fn emit_html_rules(
+    out: &mut Vec<Prim>,
+    cp: &html::Cell,
+    parent: &html::Tbl,
+    pos: Pt,
+    color: &str,
+    nextc: Option<&html::Cell>,
+    scheme: &color::ColorScheme,
+) {
+    let paint = html_fill(color, scheme);
+    // htmltable.c:458-462 sets both the fill and the pen to the table's pen
+    // color, at the 1.0 penwidth the rule pass forced
+    let rule_style = Style {
+        fill: paint.clone(),
+        stroke: paint,
+        penwidth: 1.0,
+        pen: Pen::Solid,
+    };
+    let pts = (
+        (cp.data.b.0.0 + pos.0, cp.data.b.0.1 + pos.1),
+        (cp.data.b.1.0 + pos.0, cp.data.b.1.1 + pos.1),
+    );
+    let space = f64::from(parent.data.space);
+    let base0 = f64::from(parent.data.border) + space / 2.0;
+    // the vertical rule: a zero-width filled box
+    if cp.vruled && (cp.col as usize + cp.colspan as usize) < parent.column_count {
+        let (base, rule_y) = if cp.row == 0 {
+            (base0, pts.0.1 - space / 2.0)
+        } else if (cp.row as usize + cp.rowspan as usize) == parent.row_count {
+            (base0, pts.0.1 - space / 2.0 - base0)
+        } else {
+            (0.0, pts.0.1 - space / 2.0)
+        };
+        let rule_length = base + pts.1.1 - pts.0.1 + space;
+        out.push(Prim::Polygon {
+            pts: render_box((
+                (pts.1.0 + space / 2.0, rule_y),
+                (pts.1.0 + space / 2.0, rule_y + rule_length),
+            )),
+            style: rule_style.clone(),
+            filled: true,
+        });
+    }
+    // the horizontal rule: a zero-height filled box
+    if cp.hruled && (cp.row as usize + cp.rowspan as usize) < parent.row_count {
+        let mut base;
+        let rule_x;
+        if cp.col == 0 {
+            base = base0;
+            rule_x = pts.0.0 - base - space / 2.0;
+            if (cp.col as usize + cp.colspan as usize) == parent.column_count {
+                base *= 2.0;
+            } else if nextc.is_some_and(|n| n.row != cp.row) {
+                base += parent.data.b.1.0 + pos.0 - (pts.1.0 + space / 2.0);
+            }
+        } else if (cp.col as usize + cp.colspan as usize) == parent.column_count {
+            base = base0;
+            rule_x = pts.0.0 - space / 2.0;
+        } else {
+            base = 0.0;
+            rule_x = pts.0.0 - space / 2.0;
+            if nextc.is_some_and(|n| n.row != cp.row) {
+                base += parent.data.b.1.0 + pos.0 - (pts.1.0 + space / 2.0);
+            }
+        }
+        let rule_length = base + pts.1.0 - pts.0.0 + space;
+        out.push(Prim::Polygon {
+            pts: render_box((
+                (rule_x, pts.0.1 - space / 2.0),
+                (rule_x + rule_length, pts.0.1 - space / 2.0),
+            )),
+            style: rule_style,
+            filled: true,
+        });
+    }
+}
+
+/// C: `emit_html_tbl` (htmltable.c:517-593) — fill, rules, border, then the
+/// cells, in that z-order.
+fn emit_html_tbl(
+    out: &mut Vec<Prim>,
+    tbl: &html::Tbl,
+    pos: Pt,
+    label: &TextLabel,
+    pm: &mut HtmlPen,
+    scheme: &color::ColorScheme,
+) {
+    let pts = (
+        (tbl.data.b.0.0 + pos.0, tbl.data.b.0.1 + pos.1),
+        (tbl.data.b.1.0 + pos.0, tbl.data.b.1.1 + pos.1),
+    );
+    if tbl.data.style.invisible {
+        return;
+    }
+    // fill first (htmltable.c:545-557)
+    if let Some(bg) = &tbl.data.bgcolor {
+        let fill = html_fill(bg, scheme);
+        let style = Style {
+            fill,
+            stroke: Paint::Str("transparent"),
+            penwidth: pm.penwidth,
+            pen: pm.pen,
+        };
+        if tbl.data.style.rounded {
+            // htmltable.c:551-553 — the rounded fill insets its corners by
+            // half the border while the square one does not
+            round_corners(
+                out,
+                &mk_pts(pts, tbl.data.border),
+                style,
+                PolyStyle {
+                    rounded: true,
+                    ..PolyStyle::default()
+                },
+                true,
+            );
+        } else {
+            out.push(Prim::Polygon {
+                pts: render_box(pts),
+                style,
+                filled: true,
+            });
+        }
+    }
+    // the rules and border draw before the cell contents so text is painted
+    // above table-level shapes in source-order formats (htmltable.c:559-564)
+    pm.penwidth = 1.0;
+    let rule_color = tbl.data.pencolor.clone().unwrap_or_else(|| DEFAULT_COLOR.to_string());
+    for i in 0..tbl.cells.len() {
+        let cp = &tbl.cells[i];
+        if cp.hruled || cp.vruled {
+            emit_html_rules(out, cp, tbl, pos, &rule_color, tbl.cells.get(i + 1), scheme);
+        }
+    }
+    if tbl.data.border != 0 {
+        do_border(out, &tbl.data, pts, pm, scheme);
+    }
+    for cell in &tbl.cells {
+        emit_html_cell(out, cell, pos, label, pm, scheme);
+    }
+}
+
+/// C: `emit_html_cell` (htmltable.c:626-677) — the cell's fill and border,
+/// then its child.
+fn emit_html_cell(
+    out: &mut Vec<Prim>,
+    cell: &html::Cell,
+    pos: Pt,
+    label: &TextLabel,
+    pm: &mut HtmlPen,
+    scheme: &color::ColorScheme,
+) {
+    let pts = (
+        (cell.data.b.0.0 + pos.0, cell.data.b.0.1 + pos.1),
+        (cell.data.b.1.0 + pos.0, cell.data.b.1.1 + pos.1),
+    );
+    if cell.data.style.invisible {
+        return;
+    }
+    if let Some(bg) = &cell.data.bgcolor {
+        let fill = html_fill(bg, scheme);
+        let style = Style {
+            fill,
+            stroke: Paint::Str("transparent"),
+            penwidth: pm.penwidth,
+            pen: pm.pen,
+        };
+        if cell.data.style.rounded {
+            round_corners(
+                out,
+                &mk_pts(pts, cell.data.border),
+                style,
+                PolyStyle {
+                    rounded: true,
+                    ..PolyStyle::default()
+                },
+                true,
+            );
+        } else {
+            out.push(Prim::Polygon {
+                pts: render_box(pts),
+                style,
+                filled: true,
+            });
+        }
+    }
+    if cell.data.border != 0 {
+        do_border(out, &cell.data, pts, pm, scheme);
+    }
+    match &cell.child {
+        html::Label::Tbl(t) => emit_html_tbl(out, t, pos, label, pm, scheme),
+        html::Label::Txt(t) => emit_html_txt(out, t, label, pos, scheme),
+    }
+}
+
+/// C: `emit_html_txt` + `emit_htextspans`; `pos` is `env.pos` (the label pos
+/// after emit_html_label's valign adjustment).
+fn emit_html_txt(
+    out: &mut Vec<Prim>,
+    t: &html::Txt,
+    label: &TextLabel,
+    pos: Pt,
+    scheme: &color::ColorScheme,
+) {
     if t.spans.is_empty() {
         return;
     }
     let halfwidth_x = (t.b.1.0 - t.b.0.0) / 2.0;
     let p = (
-        label.pos.0 + (t.b.1.0 + t.b.0.0) / 2.0,
-        label.pos.1 + (t.b.1.1 + t.b.0.1) / 2.0,
+        pos.0 + (t.b.1.0 + t.b.0.0) / 2.0,
+        pos.1 + (t.b.1.1 + t.b.0.1) / 2.0,
     );
     let center_x = p.0;
     let left_x = center_x - halfwidth_x;
@@ -2809,7 +4432,7 @@ fn emit_html_txt(out: &mut Vec<Prim>, t: &html::Txt, label: &TextLabel) {
                     text: item.text.clone(),
                     fontsize: font.size,
                     font,
-                    color: resolve_color_name(&color),
+                    color: resolve_color_name(&color, scheme),
                 });
             }
             p_x += item.size.0;
@@ -2817,22 +4440,11 @@ fn emit_html_txt(out: &mut Vec<Prim>, t: &html::Txt, label: &TextLabel) {
     }
 }
 
-/// C: `emit_html_cell`/`emit_html_tbl` for the text runs (the corpus' tables
-/// carry neither border nor background, so no boxes are emitted).
-fn emit_html_cell(out: &mut Vec<Prim>, cell: &html::Cell, label: &TextLabel) {
-    match &cell.child {
-        html::Label::Txt(t) => emit_html_txt(out, t, label),
-        html::Label::Tbl(t) => {
-            for c in &t.cells {
-                emit_html_cell(out, c, label);
-            }
-        }
-    }
-}
-
-/// The text pen color (`gvrender_set_pencolor(job, lp->fontcolor)`).
-fn resolve_color_name(name: &str) -> Paint {
-    to_paint(color::resolve(&color::ColorScheme::default(), name))
+/// The text pen color (`gvrender_set_pencolor(job, lp->fontcolor)`): the
+/// name resolves through the *object's* color scheme, which is in effect
+/// from `emit_begin_node`/`emit_begin_edge` until the object closes.
+fn resolve_color_name(name: &str, scheme: &color::ColorScheme) -> Paint {
+    to_paint(color::resolve(scheme, name))
 }
 
 /// C: `emit_edge_graphics` for one edge.
@@ -2918,6 +4530,7 @@ fn emit_parallel_color_edges(out: &mut Vec<Prim>, e: &EdgeRt, penwidth: f64) {
             out.push(Prim::Path {
                 pts: tmplist.clone(),
                 style,
+                filled: false,
             });
         }
         // the arrows (emit.c:2507-2527): the tail takes colors[1], the head
@@ -2951,17 +4564,17 @@ fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
         if let Some(label) = &e.label
             && label.set
         {
-            emit_plain_label(&mut out, label);
+            emit_plain_label(&mut out, label, &e.scheme);
         }
         if let Some(label) = &e.head_label
             && label.set
         {
-            emit_plain_label(&mut out, label);
+            emit_plain_label(&mut out, label, &e.scheme);
         }
         if let Some(label) = &e.tail_label
             && label.set
         {
-            emit_plain_label(&mut out, label);
+            emit_plain_label(&mut out, label, &e.scheme);
         }
         return out;
     }
@@ -2983,6 +4596,7 @@ fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
         out.push(Prim::Path {
             pts: spl.list.clone(),
             style: edge_style.clone(),
+            filled: false,
         });
         if spl.sflag != 0 {
             // arrow_gen takes the base POINT and subtracts the tip itself
@@ -3013,7 +4627,7 @@ fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
     if let Some(label) = &e.label
         && label.set
     {
-        emit_plain_label(&mut out, label);
+        emit_plain_label(&mut out, label, &e.scheme);
     }
     // emit_edge_label(ED_xlabel) draws nothing here (an xlabel record the
     // port does not carry reaches this function unset); then the head and
@@ -3021,12 +4635,12 @@ fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
     if let Some(label) = &e.head_label
         && label.set
     {
-        emit_plain_label(&mut out, label);
+        emit_plain_label(&mut out, label, &e.scheme);
     }
     if let Some(label) = &e.tail_label
         && label.set
     {
-        emit_plain_label(&mut out, label);
+        emit_plain_label(&mut out, label, &e.scheme);
     }
     out
 }
@@ -3068,6 +4682,7 @@ fn arrow_prims(
             spline::ArrowOp::Curve(pts) => out.push(Prim::Path {
                 pts,
                 style: arrow_style.clone(),
+                filled: false,
             }),
         }
     }
