@@ -1155,11 +1155,18 @@ pub struct NodeDims {
 
 // ----------------------------------------------------------------------- ports
 
-/// C: `port` reduced to what layout and rendering read.
+/// C: `port` reduced to what layout and rendering read.  The four fields the
+/// dot phases write but nothing read before T6 (`theta` types.h:64,
+/// `constrained` :70, `order` :73 — sameport.c:151 writes it, mincross's
+/// `VAL` :1611 reads it — and `name` :78) are carried since T6 so the
+/// records round-trip; the T4 coherent-zero stand-ins (`mincross.rs`'s
+/// `port_order`/`Mcc::has_port`) flip loud at the sameport integration.
 #[derive(Clone)]
 pub struct Port {
     /// `p`: relative to the node center.
     pub p: (f64, f64),
+    /// `theta` (types.h:64): slope in radians.
+    pub theta: f64,
     /// `bp`: the port's box (record/HTML fields), node relative.
     pub bp: Option<((f64, f64), (f64, f64))>,
     pub side: u8,
@@ -1168,6 +1175,12 @@ pub struct Port {
     /// `dyna`: the compass was `_`, so `resolvePort` picks the side closest to
     /// the other endpoint at spline time.
     pub dyna: bool,
+    /// `constrained` (types.h:70): theta takes part in ranking.
+    pub constrained: bool,
+    /// `order` (types.h:73 `unsigned char`): the mincross traversal order.
+    pub order: u8,
+    /// `name` (types.h:78): the port name when explicitly given.
+    pub name: Option<String>,
 }
 
 impl Port {
@@ -1175,11 +1188,15 @@ impl Port {
     pub fn center() -> Port {
         Port {
             p: (0.0, 0.0),
+            theta: -1.0,
             bp: None,
             side: 0,
             clip: true,
             defined: false,
             dyna: false,
+            constrained: false,
+            order: 0,
+            name: None,
         }
     }
 }
@@ -1312,11 +1329,15 @@ pub fn compass_port(
     }
     let mut port = Port {
         p,
+        theta: 0.0,
         bp,
         side,
         clip,
         defined,
         dyna,
+        constrained: false,
+        order: 0,
+        name: None,
     };
     if unrecognized {
         // C: `rv = 1` keeps p at the center with clip restored

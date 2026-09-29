@@ -130,8 +130,11 @@ fn dot_init_node(g: &mut Graph, st: &mut DotState, id: NodeId) {
     node.uf_size = 1; // ND_UF_size(n) = 1
     // alloc_elist(4/4/2/2/2, …): capacity hints over empty lists.  The
     // flat_out slot's non-NULL *pointer* is a real state bit flat.c tests
-    // (`state::NodeInfo::flat_out_list`).
+    // (`state::NodeInfo::flat_out_list`), and ND_other's is
+    // [`state::NodeInfo::other_list`] (resetRW and the collector gate on
+    // it, dotsplines.c:189/:312/:318).
     node.flat_out_list = true;
+    node.other_list = true; // alloc_elist(2, ND_other(n)) (dotinit.c:53)
     let geom = crate::cgraph::model::NodeGeom {
         // ND_bb's projection: C writes the field at emit time from the
         // placed coordinate (emit.c:4140-4143: `LL = coord - (lw, ht/2)`,
@@ -269,6 +272,11 @@ fn common_init_node(
             (w, h)
         }
     };
+    // utils.c:449-451 — `const int showboxes = imin(late_int(n, N_showboxes,
+    // 0, 0), UCHAR_MAX); ND_showboxes(n) = (unsigned char)showboxes;` —
+    // nothing in dotgen reads it before the spline router.
+    st.node[id].showboxes =
+        late_int_node(g, id, "showboxes", 0, 0).clamp(0, u8::MAX as i64) as u8;
     (Some(label), fw, fh)
 }
 
@@ -386,7 +394,36 @@ fn common_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx) -> Option<state::La
             st.graph_mut(DOT_ROOT).has_labels |= bit;
         }
     }
+    // utils.c:547-555 (tail) / :558-564 — `str = agget(e, TAIL_ID);
+    // if (str && str[0]) ND_has_port(agtail(e)) = true;` (HEAD_ID/aghead for
+    // the head side).  C then resolves `chkPort(portfn, …)` — that *value*
+    // half stays render-side (T7a; see [`state::EdgeInfo`]'s port fields),
+    // so the fast path carries the zero-record ports.  mincross's
+    // port-aware crossing evaluation reads the bit live and the values as
+    // C's zero fill — the mincross module docs carry the debt.
+    if e.attrs.get("tailport").is_some_and(|v| !v.is_empty()) {
+        st.node[e.tail].has_port = true;
+    }
+    if e.attrs.get("headport").is_some_and(|v| !v.is_empty()) {
+        st.node[e.head].has_port = true;
+    }
     label
+}
+
+/// `late_int(n, attr, dflt, min)` (utils.c:40-53) over a node image: the
+/// node-side twin of [`late_int_edge`].
+fn late_int_node(g: &Graph, id: NodeId, name: &str, dflt: i64, min: i64) -> i64 {
+    if g.attr_def(&[], AttrCat::Node, name).is_none() {
+        return dflt;
+    }
+    let raw = match g.node_attr(id, name) {
+        Some(raw) if !raw.is_empty() => raw,
+        _ => return dflt,
+    };
+    match crate::common::strconv::c_strtol(raw) {
+        Some(v) if v <= i32::MAX as i64 => v.max(min),
+        _ => dflt,
+    }
 }
 
 /// `late_int(e, attr, dflt, min)` (utils.c:40-53) over an edge image: the
@@ -585,27 +622,36 @@ fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     }
     // GV_INFO("Starting phase 3 [dot_position]") — dot_position
     // (dotinit.c:320-326): `const int r = dot_position(g); if (r != 0)
-    // return r;`.  A nonzero rc is dot_concentrate's alone
-    // (position.c:133), and the port refuses concentrate loudly above it,
-    // so 0 is the only reachable value.
+    // return r;`.  A nonzero rc is dot_concentrate's alone (position.c:133,
+    // wired at the T6 integration): C's agerrorf/-1 pair fails the job
+    // before any output (doDot's `if (rc != 0) return rc`, dotinit.c:449-
+    // 452), so the port reports it through the Aborted channel (conc.rs)
+    // and rc stays 0 on the Ok path.
     let rc = super::position::dot_position(ctx, g, &mut st)?;
-    debug_assert_eq!(
-        rc, 0,
-        "dot_position rc != 0 is dot_concentrate-only (position.c:133)"
-    );
+    if rc != 0 {
+        return Err(LayoutFailure::Aborted {
+            message: std::borrow::Cow::Borrowed("dot_position failed\n"),
+            anchor: "dotinit.c:323",
+        });
+    }
     if maxphase == 3 {
         // dotinit.c:327-329 — `attach_phase_attrs(g, 2)` ("positions will
         // be attached on output") now that position has run.
         attach_phase_attrs(g, &st, 2);
         return Ok(());
     }
-    // Then the NEW_RANK branch (dotinit.c:331-332, wired here),
-    // dot_sameports/dot_splines (T6), and `mapbool(agget(g, "compound"))` →
-    // dot_compoundEdges (T7).  Their canon-invisibility is the M0 gate; the
-    // emit surface they fill lands with those tasks.
+    // Then the NEW_RANK branch (dotinit.c:331-332) and dot_sameports
+    // (dotinit.c:333, wired at the T6 integration) — sameport's port writes
+    // are consumed by dot_splines, so they stay canon-invisible until the
+    // router lands (exactly as in C between :333 and :334).
     if (st.graph(DOT_ROOT).flags & crate::layout::dot::state::NEW_RANK) != 0 {
         remove_fill(g, &mut st);
     }
+    super::sameport::dot_sameports(ctx, g, &mut st, DOT_ROOT)?;
+    // dotinit.c:334-339 — `dot_splines(g)` and the
+    // `mapbool(agget(g, "compound"))` → dot_compoundEdges gate stay
+    // unwired: the spline router stack (routespl.c/pathplan) is the
+    // recorded T6b boundary, and dot_compoundEdges is T7's module.
     Ok(())
 }
 

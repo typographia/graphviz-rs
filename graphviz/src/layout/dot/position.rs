@@ -434,11 +434,13 @@ pub fn dot_position(
     set_ycoords(g, st, &mut t, gi);
     if ctx.concentrate {
         // position.c:132-137 — `const int rc = dot_concentrate(g);
-        // if (rc != 0) return rc;` — conc.c is T6 (design §7).
-        unimplemented!(
-            "dot_concentrate (conc.c) — T6; reached from dot_position \
-             (position.c:133) when concentrate is set"
-        );
+        // if (rc != 0) return rc;` (conc.rs, wired at the T6 integration;
+        // rc != 0 never arrives — its failure paths ride the Aborted
+        // channel — but the test is C's shape).
+        let rc = super::conc::dot_concentrate(ctx, g, st, gi)?;
+        if rc != 0 {
+            return Ok(rc);
+        }
     }
     expand_leaves(st, gi);
     // position.c:139-140 — `if (flat_edges(g)) set_ycoords(g);` (flat.rs,
@@ -465,6 +467,16 @@ pub fn dot_position(
     // must come after set_aspect — GD_ln/GD_rn feed dot_compute_bb's bbox
     // width until here (position.c:150-152).
     remove_aux_edges(st, &mut t, gi);
+    // C's GD_bb lives on the graph record and outlives the phase: set_aspect
+    // opens with rec_bb(g, g) (position.c:909), filling root + clusters
+    // (position.c:878-884) — and `ratio`'s scale_bb may rescale those boxes
+    // in place.  Persist the phase-local twin ([`PosTables::facts`]) into
+    // the schema field ([`state::GraphInfo::bb`]); subgraphs C never visits
+    // keep the zero box on both sides.  The spline phase's updateBB and the
+    // emit surface read it from here.
+    for gi in 0..st.graphs.len() {
+        st.graph_mut(gi).bb = (t.facts[gi].bb.ll, t.facts[gi].bb.ur);
+    }
     Ok(0)
 }
 
@@ -1534,7 +1546,10 @@ fn expand_leaves(st: &mut DotState, gi: GraphIx) {
             // BUG(port): position.c:1025 reads `ND_rank(aghead(e))` on BOTH
             // sides of the subtraction — `d` is identically 0, so the
             // ports_eq/fast_edge body below is dead code in C 16.1.0.
-            // Reproduced bug-for-bug (RULEBOOK §2, deterministic).
+            // Reproduced bug-for-bug (RULEBOOK §2, deterministic).  The
+            // allow is that deliberation, not an oversight (clippy::eq_op
+            // is deny-by-default; RULEBOOK §10.7's allow-with-reason class).
+            #[allow(clippy::eq_op)]
             let d = st.node[st.edge[e].head].rank - st.node[st.edge[e].head].rank;
             if d == 0 {
                 i += 1;

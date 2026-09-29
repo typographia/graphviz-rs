@@ -36,22 +36,24 @@
 //! # What is *not* here (T2 scope)
 //!
 //! Fields the phase files do not touch are left out deliberately, each for
-//! its owner task to add when it lands: `ND_showboxes`/`ED_spl` (T6
-//! splines), `GD_bb`/`GD_label`/`GD_ln`/`GD_rn` (T5–T7).  The T3 rank wave
+//! its owner task to add when it lands: `GD_bb`/`GD_label`/`GD_ln`/`GD_rn`
+//! (T5–T7; T6 added `GraphInfo::bb` — see that field).  The T3 rank wave
 //! added the network-simplex and dot2 fields
 //! (`ND_tree_in/out`/`ND_par`/`ND_low`/`ND_lim`/`ND_priority`, `ND_set`/
 //! `ND_rep`/`ND_hops`, `ED_cutvalue`/`ED_tree_index`, `GD_parent`/`GD_level`/
 //! `GD_minrep`/`GD_maxrep`/`GD_minset`/`GD_maxset`/`GD_set_type`/`CL_type`,
-//! `rank_t::flat`), and the T5 wave landed `ND_coord`/`ND_pos` (T5-R1) and
-//! `ND_mval` (T5-R16).  The `Label` record is the shared [`TextLabel`];
+//! `rank_t::flat`), the T5 wave landed `ND_coord`/`ND_pos` (T5-R1) and
+//! `ND_mval` (T5-R16), and the T6 wave landed the spline-router fields
+//! (`ND_showboxes`/`ND_has_port`/`ND_other`'s pointer bit, `ED_spl`,
+//! `GraphInfo::bb`).  The `Label` record is the shared [`TextLabel`];
 //! HTML-like labels carry their parsed geometry here, sized by the same
 //! `common::shape::html` calls the render path uses.
 //!
 //! TODO(T6): `delete_flat_edge` (fastgr.c:222-229 — zap `ED_to_virt` of the
 //! original, then the `ND_flat_out`/`ND_flat_in` slots) already HAS its
 //! canonical transcription: mincross.rs's `delete_flat_edge` + `zapinlist`
-//! (landed for mincross.c:858/:1078/:1388).  The T6 splines wave should
-//! consume that one, not re-port it.
+//! (landed for mincross.c:858/:1078/:1388).  The T6 splines wave consumes
+//! that one, not a re-port.
 
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::shape::text::TextLabel;
@@ -461,11 +463,14 @@ pub struct GraphInfo {
     /// `super::compound` reads it per cluster (compound.c:308/:368
     /// `GD_bb(lh)`/`GD_bb(lt)`) and `super::support::pack`'s graph half reads
     /// and writes it (pack.c:801-824/:1000-1007/:1116-1124).  Producers:
-    /// `compute_bb` (utils.c:633) and dotsplines' recompute — T6/T7a; until
-    /// one lands the field stays zero, exactly like C's record before its
-    /// first write.  (position.rs keeps its phase-local `GraphFacts::bb`
-    /// working copy — the T5 frozen-schema choice — until this field has its
-    /// producer.)
+    /// `compute_bb` (utils.c:633) / `dot_compute_bb`+`set_aspect`
+    /// (position.c:150, whose port keeps the box in position.rs's
+    /// phase-local `GraphFacts`/`PosTables::facts` — persisting it here is
+    /// integration-owned, position.rs being T5-frozen) and the spline
+    /// phase's `updateBB`/`update_bb_bz` expansions.  Until a producer lands
+    /// the field stays zero, exactly like C's record before its first write
+    /// — which is what `cl_vninside`'s `BETWEEN` tests (dotsplines.c:
+    /// 2122-2124) see in C before the box is filled.
     pub bb: crate::cgraph::model::Boxf,
     /// `GD_label(g)` (types.h:282 `textlabel_t *`, accessor macro types.h:374)
     /// — the graph/cluster label record, `None` = C's NULL.  T7 additive
@@ -597,6 +602,57 @@ pub struct NodeInfo {
     /// (flat.c:183) points it at the labeled edge the vnode was created for;
     /// `checkLabelOrder` (mincross.c:298) gates on it.  `None` = C's NULL.
     pub alg: Option<EdgeIx>,
+    /// `ND_showboxes(n)` (types.h:530 macro, `Agnodeinfo_t.showboxes`
+    /// types.h:468 `unsigned char`) — `common_init_node`'s
+    /// `late_int(n, N_showboxes, 0, 0)` (utils.c:449-451).  Nothing in dotgen
+    /// reads it; the readers are routespl.c's begin/endpath box arithmetic
+    /// (unported).  Written by [`super::dotinit`]'s `common_init_node`
+    /// (wired at the T6 integration), like the eager `other_list` init in
+    /// `dot_init_node`.
+    pub showboxes: u8,
+    /// `ND_has_port(n)` (types.h:495 `boolean`) — written by
+    /// `common_init_edge`'s tailport/headport parsing (utils.c:555/:563,
+    /// wired at the T6 integration) and re-set by sameport.c:188;
+    /// mincross's port-aware crossing evaluation reads it live (rcross,
+    /// mincross.c:1532-1538 — the mincross module docs carry the chkPort
+    /// value-half debt).
+    pub has_port: bool,
+    /// `ND_other(n).list != NULL` — the elist *pointer's* lifecycle, which
+    /// the `other: Vec<EdgeIx>` above cannot express (the
+    /// [`Self::flat_out_list`] precedent, RULEBOOK §10 item 14).  Real nodes
+    /// get the buffer eagerly (dot_init_node, dotinit.c:53
+    /// `alloc_elist(2, ND_other(n))` — wired at the T6 integration); virtual
+    /// nodes get it on their first
+    /// `other_edge`/`safe_other_edge` append (fastgr.c:118/:130
+    /// `elist_append` recallocs NULL = malloc — set in [`other_edge`]/
+    /// [`safe_other_edge`] here).  zapinlist never frees the buffer, and
+    /// dotsplines gates on the pointer three times: resetRW
+    /// (dotsplines.c:189), the collector (:312), and the in-loop rw/mval
+    /// swap (:318).
+    pub other_list: bool,
+}
+
+/// C `boxf` (geom.h:38-41) — the dot spline router's box arithmetic
+/// (`makeregularend`, `maximal_bbox`, `rank_box`, `adjustregularpath`,
+/// `splines.bb`).  position.rs keeps a private twin for its phase-local
+/// `GD_` facts table; this is the schema carrier (the dedup is
+/// integration-owned, position.rs being T5-frozen).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BoxF {
+    /// boxf.LL.
+    pub ll: Pt,
+    /// boxf.UR.
+    pub ur: Pt,
+}
+
+/// C `splines` (types.h:98-102) — `ED_spl(e)`'s record: the Bézier list plus
+/// the box the installed splines grew into (`update_bb_bz`, emit.c:754).
+#[derive(Clone, Default)]
+pub struct Splines {
+    /// splines.list (types.h:99) — `size` is the Vec length.
+    pub list: Vec<crate::cgraph::model::Bezier>,
+    /// splines.bb (types.h:101).
+    pub bb: (Pt, Pt),
 }
 
 /// The per-edge record (C `Agedgeinfo_t` types.h:543-576, `ED_` accessor
@@ -650,6 +706,14 @@ pub struct EdgeInfo {
     /// default so `ports_eq`/`new_virtual_edge` see C's unset shape.
     pub tail_port: EdgePort,
     pub head_port: EdgePort,
+    /// `ED_spl(e)` (types.h:595 macro, `Agedgeinfo_t.spl` types.h:567
+    /// `splines *`) — the installed spline.  `None` is C's NULL: the router
+    /// (`clip_and_install`, splines.c:230) is the only writer and is T7a's
+    /// integration seam, so readers on the unwired path (`top_bound`/
+    /// `bot_bound`'s `ED_spl(f) == NULL` guards, dotsplines.c:2095/:2111;
+    /// `getsplinepoints`; `edge_normalize`'s `ED_spl(e)` test) see exactly
+    /// C's pre-routing state.
+    pub spl: Option<Splines>,
 }
 
 /// C zero-fills the record (`agbindrec`); the ports become `Center` — C's
@@ -678,6 +742,7 @@ impl Default for EdgeInfo {
             to_orig: None,
             tail_port: Port::center(),
             head_port: Port::center(),
+            spl: None,
         }
     }
 }
@@ -707,6 +772,12 @@ pub struct DotState {
     /// counter of dot2's constraint graph.  A process static in C; per state
     /// here (one dot layout per state, and `weak` runs only on Xg's arena).
     pub weak_id: i32,
+    /// C `static atomic_flag warned` inside `make_flat_adj_edges`
+    /// (dotsplines.c:1141) — the one-shot record-shape warning gate.  A
+    /// process static in C; per state here (one dot layout per state, and
+    /// the aux-graph recursion that would re-enter is the unported
+    /// dotsplines.c:1175 region).
+    pub flat_record_warned: bool,
 }
 
 impl DotState {
@@ -1069,16 +1140,66 @@ fn safe_list_append(list: &mut Vec<EdgeIx>, e: EdgeIx) {
     }
 }
 
-/// `other_edge` (fastgr.c:124-127).
+/// `other_edge` (fastgr.c:124-127) — `elist_append` over `ND_other(agtail)`
+/// allocates the buffer when it was NULL (virtual nodes), so the pointer
+/// bit goes with it (the [`NodeInfo::flat_out_list`] precedent).
 pub fn other_edge(st: &mut DotState, e: EdgeIx) {
     let tail = st.edge[e].tail;
+    st.node[tail].other_list = true;
     st.node[tail].other.push(e);
 }
 
-/// `safe_other_edge` (fastgr.c:130-133).
+/// `safe_other_edge` (fastgr.c:130-133) — same buffer lifecycle through
+/// `safe_list_append`'s `elist_append`.
 pub fn safe_other_edge(st: &mut DotState, e: EdgeIx) {
     let tail = st.edge[e].tail;
+    st.node[tail].other_list = true;
     safe_list_append(&mut st.node[tail].other, e);
+}
+
+/// `AGSEQ(e)` (types.h:591 macro on `Agedge_t.base.tag.seq`) for a fast
+/// edge.  C assigns AGSEQ at model creation — the port's arena index for
+/// the `[0..n_real_edges)` real edges — and `new_virtual_edge` copies
+/// `AGSEQ(orig)` onto every virtual edge (fastgr.c:171, and again onto the
+/// stack `fwdedge` copies of dotsplines.c:54), so a fast edge's sequence is
+/// its original root's: walk `ED_to_orig` to the real edge.  The edgecmp
+/// tiebreak (dotsplines.c:592/:634) is the reader.
+pub fn agseq(st: &DotState, e: EdgeIx) -> u32 {
+    let mut e = e;
+    while e >= st.n_real_edges {
+        match st.edge[e].to_orig {
+            Some(o) => e = o,
+            None => return u32::MAX, // no original: C's uninitialized AGSEQ
+        }
+    }
+    e as u32
+}
+
+/// `agfstin(root, n)` over the ROOT graph: the installed in-edge images for
+/// head `n`, ordered by **(tail AGSEQ, edge AGSEQ)** — the mirror of
+/// [`graph_out_edges`] under `in_seq`'s `agedgeseqcmpf` (edge.c:381-396).
+pub fn graph_in_edges(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
+    let path = st.graph(gi).path.clone();
+    let sub = g.subgraph(&path);
+    let identity: Vec<(VNodeId, VNodeId, &str, EdgeIx)> = g
+        .edges
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.tail, e.head, e.key.as_str(), i))
+        .collect();
+    let mut list: Vec<EdgeIx> = sub
+        .edges
+        .iter()
+        .filter(|e| e.head == n)
+        .filter_map(|e| {
+            identity
+                .iter()
+                .find(|(t, h, k, _)| *t == e.tail && *h == e.head && *k == e.key)
+                .map(|(_, _, _, i)| *i)
+        })
+        .collect();
+    list.sort_by_key(|&i| (g.edges[i].tail, i));
+    list
 }
 
 /// `virtual_node` (fastgr.c:251-267): a new arena node, `ND_node_type =

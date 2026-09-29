@@ -90,12 +90,13 @@
 //! * `ND_mval` (types.h:508, field :466) — now the real
 //!   [`DotState::NodeInfo::mval`] field (the T5-R16 promotion); [`Mcc::mval`]
 //!   is the thin accessor over it.
-//! * `ND_has_port` (types.h:495, field :440) — written by `common_init_edge`
-//!   (utils.c:555/:563), outside T4; [`Mcc::has_port`] stands in at C's
-//!   zero value (`false`) until that init lands.
-//! * `port.order` (types.h:58 `unsigned char`, "for mincross") — written by
-//!   the shape port functions (shapes.c:2865/:2871, T6's render-side stack);
-//!   [`port_order`] stands in at the zero default.
+//! * `ND_has_port` (types.h:495, field :440) — now the real
+//!   [`DotState::NodeInfo::has_port`] field: `common_init_edge`'s
+//!   tailport/headport parsing writes it (utils.c:555/:563, wired at the T6
+//!   integration), sameport.c:188 re-sets it post-mincross.
+//! * `port.order` (types.h:58 `unsigned char`, "for mincross") — now the
+//!   real `Port.order` field; chkPort's value half stays render-side (the
+//!   boundary debt below), so the fast path reads C's zero fill.
 //! * `ND_alg` (types.h:484) — set by flat.c:183 (T6); [`check_label_order`]
 //!   takes the gate as a caller-supplied predicate.
 //! * `realFillRanks`'s rank-filler node creation (mincross.c:988-999) needs
@@ -103,21 +104,23 @@
 //!   represent: that one arm is the loud
 //!   [`LayoutFailure::UnimplementedFeature`] boundary at [`real_fill_ranks`].
 //!
-//! # P24 boundary debt — port-aware crossing evaluation
+//! # Boundary debt — port-aware crossing evaluation's value half
 //!
-//! Grep-verified for this build: **no writer exists** for either half of
-//! port-aware crossing evaluation.  `ND_has_port` is written only by
-//! `common_init_edge`'s port parsing (utils.c:555/:563) — the port's only
-//! `chkPort` transcription serves the nop path's warning channel
-//! (`common::shape::collect_unrecognized_ports`) and the render-side spline
-//! attachment, neither of which writes the dotgen fast graph — and
-//! `port.order` is written only by the shape port resolution
-//! (shapes.c:2865/:2871).  Both stand-ins are therefore coherent at C's
-//! zero-fill, and nothing in today's pipeline can observe a divergence.
-//! When the writer lands, [`Mcc::has_port`] and [`port_order`] must become
-//! loud `UnimplementedFeature` boundaries (RULEBOOK §0.5) naming the
-//! consumers: `rcross`'s has_port arms (mincross.c:1532-1538) and
-//! `VAL(node, port)` (mincross.c:1611).
+//! The *bit* half is live since the T6 integration: `rcross`'s has_port
+//! arms (mincross.c:1532-1538) fire on the real `ND_has_port`, and
+//! `VAL(node, port)` (mincross.c:1611) reads the real `port.order` — both
+//! through [`local_cross`] and [`port_order`].  What still stands in is
+//! chkPort's *value* half: for a non-empty tailport/headport, C resolves a
+//! defined port (boundary point + order, shapes.c:2865/:2871) where the
+//! fast path carries the zero record, so port-aware crossing evaluation
+//! consumes C's zero fill where C consumes resolved values.  Unobservable
+//! today, on evidence: canon prints neither positions nor orderings (the
+//! fuzz pool's `tailport=ne` seeds stay byte-identical), and the corpus has
+//! zero tailport/headport files (scan-verified).  Numerically the zero
+//! ports make `local_cross` return 0 — C's arms-not-taken value — so the
+//! live arms cannot flip a ranking on zero data.  chkPort's value half is
+//! T7a's attach work; it must land before any position-bearing surface
+//! (-Tplain/-Tsvg) consumes a port-carrying graph.
 
 // The phase entry points are complete but UNWIRED at T4 (module docs): the
 // dead-code analysis cannot see the integration callers, so the module opts
@@ -159,9 +162,9 @@ struct Win {
     base: i32,
 }
 
-/// C's mincross.c:159-166 file statics (see the module docs), plus the one
-/// remaining frozen-schema stand-in table (`has_port`; the `mval` table was
-/// promoted to the real `DotState::NodeInfo` field at T5-R16).
+/// C's mincross.c:159-166 file statics (see the module docs) — the file
+/// statics plus the rank windows; the `mval`/`has_port` stand-in tables
+/// were promoted to real `DotState::NodeInfo` fields (T5-R16, T6).
 pub struct Mcc {
     /// `static int MinQuit` (mincross.c:159) — mincross_options sets it.
     min_quit: i32,
@@ -183,8 +186,6 @@ pub struct Mcc {
     re_mincross: bool,
     /// The rank windows (module docs); indexed `[g][r]`.
     vwin: Vec<Vec<Win>>,
-    /// `ND_has_port` stand-in (module docs), `false` like C's zero record.
-    has_port: Vec<bool>,
 }
 
 impl Default for Mcc {
@@ -199,7 +200,6 @@ impl Default for Mcc {
             ti_list: Vec::new(),
             re_mincross: false,
             vwin: Vec::new(),
-            has_port: Vec::new(),
         }
     }
 }
@@ -234,14 +234,6 @@ impl Mcc {
         &mut st.node[v].mval
     }
 
-    /// `ND_has_port(v)` stand-in (module docs).
-    fn has_port(&mut self, v: VNodeId) -> &mut bool {
-        if v >= self.has_port.len() {
-            self.has_port.resize(v + 1, false);
-        }
-        &mut self.has_port[v]
-    }
-
     /// Identity windows for the post-mincross readers — `flat_edges` runs
     /// `rec_save_vlists`/`checkLabelOrder`/`rec_reset_vlists` from the
     /// position phase (flat.c:294/:332-333), after the [`Mcc`] that
@@ -263,13 +255,19 @@ impl Mcc {
     }
 }
 
-/// `(port).order` (types.h:58 `unsigned char`, "for mincross") — the frozen
-/// `EdgePort` ([`crate::common::shape::Port`]) carries no `order` field; the
-/// writer is the shape port resolution (shapes.c:2865/:2871), render-side
-/// until T6.  C's record zero-fills, so 0 is byte-exact until that writer
-/// lands (report schema_gap, and the module docs' P24 boundary debt).
-fn port_order(_e: EdgeIx, _head: bool) -> i32 {
-    0
+/// `(port).order` (types.h:58 `unsigned char`, "for mincross") — the real
+/// `Port.order` field.  C's writer is chkPort's value half (the shape port
+/// resolution, shapes.c:2865/:2871), which stays render-side (T7a): the
+/// fast path's ports are the zero-record default, except sameport.c:170-173's
+/// writes — which run after mincross (dotinit.c:333 vs :312) and so never
+/// feed these reads.
+fn port_order(st: &DotState, e: EdgeIx, head: bool) -> i32 {
+    let p = if head {
+        &st.edge[e].head_port
+    } else {
+        &st.edge[e].tail_port
+    };
+    i32::from(p.order)
 }
 
 /// `new_matrix` (mincross.c:406-414): a zeroed bit-packed matrix.  These
@@ -2129,13 +2127,13 @@ fn rcross(mcc: &mut Mcc, st: &DotState, r: i32) -> i64 {
     }
     for top in 0..n {
         let v = mcc.v_get(st, mcc.root, r, top);
-        if *mcc.has_port(v) {
+        if st.node[v].has_port {
             cross += local_cross(st, &st.node[v].out, 1) as i64;
         }
     }
     for bot in 0..st.graph(mcc.root).rank[r + 1].n {
         let v = mcc.v_get(st, mcc.root, r + 1, bot);
-        if *mcc.has_port(v) {
+        if st.node[v].has_port {
             cross += local_cross(st, &st.node[v].inn, -1) as i64;
         }
     }
@@ -2227,7 +2225,7 @@ fn val(st: &DotState, e: EdgeIx, head: bool) -> i32 {
     } else {
         st.edge[e].tail
     };
-    MC_SCALE * st.node[node].order + port_order(e, head)
+    MC_SCALE * st.node[node].order + port_order(st, e, head)
 }
 
 /// `medians` (mincross.c:1613-1669): calculate an mval for each node of rank
