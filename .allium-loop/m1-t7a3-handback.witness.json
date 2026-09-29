@@ -1,0 +1,66 @@
+{
+  "wave": "m1-t7a-3",
+  "date": "2026-09-30",
+  "verdict": "PASS",
+  "worktree": "/home/nzinfo/src.svg/graphviz-rs/.claude/worktrees/agent-t7a3 (branch worktree-t7a3, base b0af378, 8-file uncommitted diff)",
+  "oracle": "cross-validate/ref-root/bin/dot (symlink to shared ref-root), dot - graphviz version 16.1.0 (20260904.0139)",
+  "claims_verified": {
+    "A": {
+      "result": "pass",
+      "evidence": "SKIP_WASM=1 bash cross-validate/ci.sh re-run by witness: exit 0. Tracker re-run with --nocapture: 'svg-dot tracker: 87/87 corpus files byte-exact vs the reference (0 diverging)'; floor in graphviz/tests/cross_validate.rs is now assert_eq!(exact, compared) (was exact >= 80). m0-mode sweep re-run: '87 corpus files x 5 modes, 216 comparisons, eps = 0, whitelist empty'; golden/dot holds 87 .dot.out files and the sweep asserts compared == golden-inventory per live group. Note: 'first time since the -Tdot flip' is historical framing — witness verified the current-state pass, not the history."
+    },
+    "B": {
+      "result": "pass",
+      "evidence": "canon: debug + release 'corpus gate: 87/87 byte-exact' (canon_c 32 passed both). plain_c 14/14 debug+release. e2e_canon 35/35 debug+release. plain_dot_c 1/1 debug+release. svg_c 56/56 debug, 55 release — the missing release test is model_strings_project_to_latin1_bytes, #[cfg(debug_assertions)], present verbatim at base b0af378:740 (pre-existing P13, not a wave addition). web 8/8. Forced rebuild (touch of the 6 modified src files): cargo build --workspace and --release both exit 0 with 0 'warning' lines. Oracle router pins: cargo test dot_router -- --ignored --nocapture → 2 passed; source inspection counts 6 port cases (dotsplines.rs:5178-5185) and 13 edge-pos cases (dotsplines.rs:4957-4975, +4 rankdir-rotated)."
+    },
+    "C": {
+      "result": "pass",
+      "evidence": "Witness re-ran the FULL sweep (not spot-check): all 87 corpus.list files x {-Tsvg,-Tcanon,-Tdot} with target/release/dot vs the oracle: 261 pass / 0 fail; 261 rendered, 0 refusals — so the formerly-refusing inputs (corpus files exercising html-table draw, M-shapes, rounded, SBOLv: clust4.gv, biological.gv, custom/custom-ports.gv, custom/custom-html-label.gv and peers) now render normally and byte-exact. Every comparison was cmp(1) byte-equality of stdout with matching exit codes."
+    },
+    "D1": {
+      "result": "pass",
+      "evidence": "git diff of both test files read in full: cross_validate.rs floor exact>=80 → assert_eq!(exact, compared) = strengthening. svg_c.rs: rounded_style_fails_loudly pin replaced by rounded_style_matches_the_reference (4 oracle-byte-exact pages) + new unported_style_fails_loudly covering striped/wedged/tapered with exact-stderr pins; 4 additional oracle pins added (option_shape 116 pages, html head/tail labels, colorscheme per-object, decorated html tables 17 pages). No removed/weakened assertion without an oracle-byte-exact replacement. git diff b0af378 -- cross-validate/corpus.list is empty. git ls-files shows no golden file committed."
+    },
+    "D2": {
+      "result": "pass",
+      "evidence": "The headline svg tracker (default_engine_svg_tracks_the_reference) does not read goldens at all — it runs the LIVE ref binary per file at test time (stronger than golden-based: nothing to hand-edit). The m0-sweep goldens: generate_corpus.sh deletes and regenerates the whole golden tree from the live ref on every ci.sh run, and the witness independently regenerated ALL 244 on-disk golden files with the documented ref commands — 244/244 sha256-identical. Catch-property demonstrated: a golden COPY in /tmp was corrupted mid-file (byte 1161, d=\"M\"→d=\"L\" in custom-pos-ellipse.gv.svg) and the worktree golden symlink pointed at the copy; svg_c's svg_corpus_matches_reference_byte_for_byte FAILED loudly naming the file. Real golden tree hash-verified untouched (before/after sha256 of all 245 files identical), worktree symlink restored, git status clean."
+    },
+    "D3": {
+      "result": "pass",
+      "evidence": "All nine inputs checked against target/release/dot: html-label gradient (colon color list BGCOLOR=\"red:blue\", table and cell forms) → exit 1, stdout empty, 'Error: an HTML-like label gradient background is not implemented...'; shape=star / cylinder / epsf / custom → exit 1, stdout empty, each naming the shape; style=striped / wedged / tapered → exit 1, stdout empty, each naming the style; rounded cluster → exit 1, stdout empty, 'the rounded cluster corner style is not implemented...'. (Oracle renders all of these — they are loud P24 gaps, correctly outside the corpus.) See notes for two input-syntax caveats."
+    },
+    "D4": {
+      "result": "pass",
+      "evidence": "(a) CELLBORDER: byte-equal vs oracle with well-formed QUOTED attrs (BORDER=\"1\" CELLBORDER=\"0\" and CELLBORDER=\"0\" BORDER=\"6\" + BGCOLOR) — the claim's literal input used unquoted attrs, which C's html parser itself rejects ('not well-formed'); the fix is real. (b) HR second pass: '<<TABLE><TR><TD ROWSPAN=2>x</TD><TD>y</TD></TR><TR><TD>z</TD></TR><HR/><TR><TD>w</TD></TR><TR><TD>v</TD></TR></TABLE>>' byte-equal (exit 0 both). (c) shape=plain sizing divergence CONFIRMED as reported-unfixed: port 62x44pt vs oracle 15x25pt, both exit 0, port silent. (d) edge xlabel not drawn CONFIRMED: digraph{a->b[xlabel=xl]} — port 2 <text> vs oracle 3 <text>. (e) digraph{a[shape=Msquare]} byte-equal; clust4.gv byte-equal in -Tsvg, -Tcanon and -Tdot. (f) per-object colorscheme graph byte-equal."
+    },
+    "D5": {
+      "result": "pass",
+      "evidence": "git diff --stat vs b0af378 lists exactly the 8 declared files (html.rs, shape/mod.rs, text.rs, dotinit.rs, color_names.rs, rich/mod.rs, tests/cross_validate.rs, tests/svg_c.rs). No corpus, golden, RULEBOOK or migration edits. Untracked files are loop bookkeeping only (.allium-loop timings)."
+    }
+  },
+  "blockers": [],
+  "notes": [
+    "Input-syntax caveat 1 (D3): the claimed gradient-refusal input only trips the port's P24 with the colon color-list form (BGCOLOR=\"red:blue\"), which is what rich/mod.rs is_color_list gates on. Semicolon forms ('red;blue', '<red;blue>') are rejected by the ORACLE itself (C errors: 'Illegal value ... float expected after ;' / html 'not well-formed') but the PORT renders them leniently with exit 0 — a port-more-permissive-than-C divergence on inputs C rejects. Corpus-invisible (sweep shows 0 refusals, 261/261 byte-exact); suspected pre-existing parser leniency, not a wave regression; candidate for a future loud-refusal hardening.",
+    "Input-syntax caveat 2 (D4a): the claimed CELLBORDER probe input used unquoted attribute values, which graphviz 16.1.0's HTML-like label parser rejects outright; the port accepts them. With well-formed quoted values the port and oracle are byte-equal, so the CELLBORDER fix itself is verified.",
+    "Refusal stderr wording still says '(M0 nop SVG boundary)' in M1-era messages — loud and feature-naming, cosmetic only.",
+    "Test-path resolution nuance: cross_validate.rs's under_cross_validate tries the MAIN repo's cross-validate before the worktree's, so the m0 sweep and corpus.list read /home/nzinfo/src.svg/graphviz-rs/cross-validate (identical corpus.list, byte-identical ref binary, and all 244 goldens verified live-ref-derived), while svg_c.rs resolves worktree-first. Harmless today; worth knowing when interpreting future worktree-only golden experiments.",
+    "The claimed option-shape pin prints '116 shape x style pages byte-exact' (29 shapes x 4 styles) and the html-draw pin '17 table pages byte-exact' — both confirmed non-vacuous via --nocapture.",
+    "Two reported-unfixed divergences were confirmed rather than refuted (D4c shape=plain sizing, D4d edge xlabel) — consistent with honest gap reporting, both corpus-invisible.",
+    "Check skipped: none. All checks had evidence.",
+    "Scratch artifacts left in /tmp only (witness_*.log, witness_golden_scratch); no repo state modified beyond the witness record."
+  ],
+  "gates_rerun": [
+    "SKIP_WASM=1 bash cross-validate/ci.sh  # exit 0",
+    "cargo test -p graphviz-rs --test cross_validate default_engine_svg_tracks -- --nocapture  # 87/87, 0 diverging",
+    "cargo test -p graphviz-rs --test cross_validate corpus_matches_the_reference_in_every_m0_mode -- --nocapture  # 87 files x 5 modes, 216 comparisons",
+    "cargo test -p graphviz-rs --test canon_c -- --nocapture  # corpus gate: 87/87 (debug)",
+    "cargo test -p graphviz-rs --release --test canon_c -- --nocapture  # corpus gate: 87/87 (release)",
+    "cargo test -p graphviz-rs dot_router -- --ignored --nocapture  # 2 oracle pins pass (6 port cases + 13 edge-pos + 4 rotated)",
+    "cargo build --workspace  # forced rebuild, exit 0, 0 warnings",
+    "cargo build --workspace --release  # forced rebuild, exit 0, 0 warnings",
+    "full CLI sweep: 87 corpus files x {-Tsvg,-Tcanon,-Tdot} target/release/dot vs ref-root/bin/dot  # 261/261 byte-exact, 0 refusals",
+    "golden tautology check: all 244 goldens regenerated from live ref, sha256 compared  # 244/244 identical; corrupted-copy run of svg_c svg_corpus_matches_reference_byte_for_byte FAILED loudly (expected); real tree hash-verified untouched",
+    "loud-refusal probes: 9 inputs via target/release/dot -Tsvg  # all exit 1, stdout empty, feature named",
+    "D.4 spot checks a-f via CLI cmp vs oracle  # a,b,e,f byte-equal; c,d divergences confirmed as reported"
+  ]
+}

@@ -45,13 +45,18 @@
 --     a cell/table with no BGCOLOR attribute has bgcolor = NULL and emits
 --     no fill (htmltable.c:545, :646). There is no code path copying a
 --     bgcolor between html elements.
--- P24 decorated-vs-plain predicate (port rich/mod.rs:882-895) is INCOMPLETE
---     against C behavior - see rule DecoratedTableProducesPrimitives and
---     the audit note there. Two classes of table the port classifies plain
---     do produce primitives in C: tables whose decoration lives in a NESTED
---     table (the port checks only the root table and its DIRECT cells), and
---     rule-only tables (ROWS="*"/COLUMNS="*"/<VR>) which draw lines with
---     border = 0 and no bgcolor at all.
+-- P24 decorated-vs-plain predicate DELETED in T7a-3: the draw half this
+--     file describes is transcribed (emit_html_label and everything under
+--     it, rich/mod.rs), so the old "decorated table" nop boundary and its
+--     predicate no longer exist. The only P24 refusal left over an html
+--     tree is a GRADIENT BGCOLOR - see rule DecoratedTableProducesPrimitives.
+--     Still NOT drawn by the port (C features the rules here describe; the
+--     port neither draws nor refuses them, so a label carrying one diverges
+--     silently): the anchor wrappers of rule AnchorWrapsHtmlPrimitives
+--     (HREF/TARGET/TITLE, htmltable.c:381-443) and the image overlay of
+--     rule ImagePlacement (emit_html_img htmltable.c:599-624; the port's
+--     parser has no <IMG> element, so an <IMG> label falls into the
+--     parse-failure path instead).
 -- label-escapes.allium anchors re-verified 2026-09-30 against the oracle:
 --     labels.c:139-148 (make_label is_record/is_html), :169
 --     (strdup_and_subst_obj0), :286-287 (default l_str), :364-375
@@ -503,10 +508,14 @@ rule DecoratedTableProducesPrimitives {
     --     (htmltable.c:1664-1666, DEFAULT_BORDER htmltable.c:56)
     --   - root table or ANY element in the tree has bgcolor
     --     (htmltable.c:545, :646)
-    --   - any cell in the tree has hruled or vruled (htmltable.c:568),
-    --     which happens with ROWS="*" (htmlparse.c:1933-1936 +
-    --     htmltable.c:1224-1225), COLUMNS="*" (htmlparse.c:1944-1946) or
-    --     <VR> (htmlparse.y:329)
+    --   - any cell in the tree has hruled or vruled (htmltable.c:568) AND
+    --     that rule survives emit_html_rules' table-edge guard - a rule is
+    --     only drawn when col + colspan < column_count (vertical,
+    --     htmltable.c:470) / row + rowspan < row_count (horizontal,
+    --     htmltable.c:488), so a lone COLUMNS="*" cell in a one-column
+    --     table draws no line. The flags arise from ROWS="*"
+    --     (htmlparse.c:1933-1936 + htmltable.c:1224-1225), COLUMNS="*"
+    --     (htmlparse.c:1944-1946) or <VR> (htmlparse.y:329)
     --   - the root table or any cell has border != 0 (htmltable.c:572,
     --     :659) - cell borders resolve from the enclosing table's
     --     CELLBORDER when given, else the table's BORDER when set, else 1
@@ -514,12 +523,19 @@ rule DecoratedTableProducesPrimitives {
     --     htmllex.c:601)
     -- and the test must descend through NESTED TABLES: a cell whose child
     -- is a table contributes that table's decoration too
-    -- (htmltable.c:662-663). Audit note: the port's current predicate
-    -- (rich/mod.rs:884-888) tests the root table and its direct cells
-    -- only, so a nested decorated table and a rule-only table are
-    -- misclassified as plain and would emit no boundary. Any port that
-    -- keeps the M0 nop boundary must widen the predicate to the whole
-    -- tree plus the rule flags.
+    -- (htmltable.c:662-663).
+    -- AS BUILT (T7a-3) the port keeps no decorated-vs-plain predicate and
+    -- no nop boundary: the whole draw half is transcribed and every table
+    -- in reach emits exactly these primitives (rich/mod.rs emit_html_label
+    -- and the functions under it). The ONLY P24 refusal over an html tree
+    -- is a gradient background: a colon color list in the root table's or
+    -- any cell's / nested table's BGCOLOR (setFill htmltable.c:348-368
+    -- would make it a linearGradient/radialGradient), refused before any
+    -- drawing (html_tree_uses_gradient rich/mod.rs:3951, refused in the
+    -- label setup at rich/mod.rs:963-971). Inheritance in the as-built
+    -- tree stays pencolor-only and downward
+    -- (PenColorInheritanceAtBuildTime); bgcolor never inherits in either
+    -- direction (TableFillComesFromBgcolorOnly).
 
     ensures: decorated(lbl) = tree_has_border_or_bgcolor_or_rules(lbl)
 }

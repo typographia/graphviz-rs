@@ -254,6 +254,13 @@ rule PeripheryDrawLoop {
     -- which poly_init stores WITHOUT the outline row (shapes.c:2363).
     -- The label is emitted after all peripheries (emit_label
     -- shapes.c:3086), then the anchor closes (:3087-3093).
+    -- AS BUILT (T7a-3): of these five branches the port transcribes
+    -- ellipse (+Mcircle_hack), underline, SPECIAL_CORNERS and the plain
+    -- polygon, in this order; the striped branch is UNREACHABLE because
+    -- `style=striped` (like `wedged` and `tapered`) is a loud P24 refusal
+    -- in the label setup (rich/mod.rs:1107-1119), pinned by
+    -- unported_style_fails_loudly - C's stripedBox painter
+    -- (emit.c:595-638) is not transcribed.
 
     ensures:
         for j in node.polygons_drawn:
@@ -297,6 +304,8 @@ rule StripedBranch {
     -- stripes run HORIZONTALLY. The polygon itself is then stroked
     -- unfilled (shapes.c:3043). Only reachable when checkStyle accepted
     -- `striped`, i.e. the geometry is a box (shapes.c:506-512).
+    -- AS BUILT: not reached - the port refuses `style=striped` before any
+    -- drawing (see PeripheryDrawLoop).
 
     ensures: stripes_drawn(node)
 }
