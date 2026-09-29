@@ -396,6 +396,54 @@ single-entry `gvlayout` plugin API:
       Unreachable (dot pins sources at rank 0 ⇒ minrank == 0) and C-side
       UB; the port is silently MORE robust, a deliberate deviation from
       the DEV-009 loud-translation rule for UB-only corners.
+  30. *handback gate lists must be complete — witness caught an undisclosed
+      red test (T7a handback)*: the T7a implementer's gate list omitted
+      `e2e_canon`, whose stale M0 pin `tdot_and_tgv_take_the_same_writer_in_m0`
+      failed at HEAD (obsoleted by the -Tdot flip) — the controller's own
+      pre-verification had also not run that binary.  Allium:witness rerun
+      caught it; the pin was rewritten to the T7a contract (-Tgv is a byte
+      alias of -Tdot, gvrender_core_dot.c:773, oracle-probed).  Lesson: a
+      handback's claimed-gate list is a model claim, not coverage evidence;
+      the witness reruns the FULL suite inventory, and "green" means every
+      binary passed, not every claimed binary passed.
+  31. *allium pre-check layer, two cycles of payoff (T7a, T7a-3)*: the
+      standing pre-check (distill C→spec at brief time, corrections
+      mid-flight, weed/tend at review, witness at handback) paid twice.
+      Distill caught 4/7 (T7a) then 4/4 (T7a-3) brief anchor/semantic
+      errors BEFORE handback (chkPort site, \L escape class, html color
+      inheritance, htmltable.c vs emit.c anchors, diagonals_port
+      nonexistence, alloc_interpolation_points lines); the implementer
+      confirmed one spec note (SBOLv mid_y pointer slide) saved an oracle
+      round mid-flight.  Weed's spec-first reading found 2 real code bugs
+      in T7a-2 (\L stage-1 substitution, html item substitution) and 6
+      divergences in T7a-3 (1 fixed inline: the wave's own gradient P24
+      predicate refused node labels but silently flat-filled edge labels
+      where C paints a linearGradient).  Witness honesty rounds verified:
+      full-CLI-sweep reruns, goldens live-ref sha256 + corrupted-copy
+      catch, loud-refusal exit/stdout/stderr shape, no-test-weakening
+      diffs, corpus identity.  Lesson: specs distilled from C before the
+      implementer finishes are a third independent reader; brief errors
+      are the norm, not the exception.
+  32. *transcribe C's pointer/order semantics, not surface arithmetic
+      (T7a batch)*: three cases where the C spelling encodes evaluation
+      order or pointer identity that the port must model explicitly —
+      (a) `sscanf("%lf,%lf")`'s literal comma must match the byte right
+      after the first `%lf`'s consumption (count 1 pads BOTH axes with
+      marginx; "1x,2" → count 1, byte-equal verified on 8 probes);
+      (b) `\L` stage-1 substitution reads `ND_label`/`ED_label` only if
+      the record exists at the surface's creation time (own labels never
+      see theirs; record fields, node xlabels and edge sublabels do —
+      labels.c:306-325 creation-order matrix);
+      (c) THREEPOVERHANG's `d3x` reads the second rectangle's D[3].x in C
+      (shapes.c:1257) but is provably equal to the first's under
+      alloc_interpolation_points' construction — the port keeps its
+      spelling and documents the equivalence at the site.  Lesson: when
+      two spellings provably coincide, keep the port's and pin the proof
+      in a comment; when they don't, transcribe C's order verbatim.
+      Adjacent probe discipline (T7a-3): a malformed probe input made
+      port and oracle error byte-identically — verify the probe is
+      well-formed (and that BOTH binaries agree it is) before recording
+      a divergence.
 
 ## 7. Process rules (learned the hard way — M0 incident record)
 
