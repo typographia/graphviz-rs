@@ -1,0 +1,631 @@
+-- allium: 3
+-- shape-draw.allium
+--
+-- Scope: the node-shape DRAWING half of lib/common/shapes.c - poly_gencode
+--   and its branches (ellipse/polygon, peripheries, striped/wedged/
+--   underline), the round_corners family (rounded Bezier corners, corner
+--   diagonals, the DOGEAR/TAB/FOLDER/BOX3D/COMPONENT custom-outline shapes
+--   and the whole SBOLv biological family), Mcircle_hack, cylinder_draw,
+--   the style-flag plumbing that feeds them (checkStyle/style_or/
+--   stylenode), the shape dispatch tables (bind_shape, poly_fns and the
+--   Shapes[] app table), and point_gencode. Also records which of these
+--   the port ALREADY transcribed so the implementer does not redo them.
+-- Source of truth: Graphviz 16.1.0 C sources under
+--   /home/nzinfo/src.svg/graphviz-16.1.0 (lib/common/shapes.c,
+--   lib/common/emit.c, lib/common/const.h, lib/common/types.h). Each rule
+--   cites the file:line it was distilled from.
+-- Excludes: shape SIZING (poly_init shapes.c:1933-2415 vertex/bb math and
+--   its per-shape size generators - already ported), ports (poly_port
+--   shapes.c:2880-2915 - already ported), inside tests (poly_inside,
+--   point_inside, star_inside - already ported), record/Mrecord labels
+--   (record_gencode), epsf, spline clipping, and HTML-like table labels
+--   (html-draw.allium).
+--
+-- ## brief-claims audit (wave brief items touching this cluster)
+--
+-- "shapes.c:624-646 diagonals_draw + alloc_interpolation_points" PARTIAL:
+--     alloc_interpolation_points is shapes.c:566-617 and diagonals_draw is
+--     shapes.c:624-635 (the range quoted covers only diagonals_draw's
+--     head). rounded_draw sits between them at shapes.c:643-663, and the
+--     round_corners dispatcher at shapes.c:709-732 with the per-shape
+--     cases running to shapes.c:1890.
+-- "diagonals_port" DOES NOT EXIST in 16.1.0. There is no port
+--     special-casing for Mdiamond/Msquare/Mcircle: every polygon shape
+--     (all three included) uses poly_port (shapes.c:2880; bound for all
+--     poly-template shapes via poly_fns shapes.c:243-250 and the Shapes[]
+--     table :328-:330).
+-- "shapes.c:143-155 bind_shape dispatch + poly_fns/shape app tables"
+--     LOCATION CORRECTION: shapes.c:143-155 is the p_Mdiamond/p_Msquare/
+--     p_Mcircle polygon TEMPLATES. The dispatch machinery is elsewhere:
+--     poly_fns and the other shape_fns at shapes.c:243-290, the Shapes[]
+--     table at :292-360, and bind_shape at shapes.c:3970-3990.
+-- "shapes.c:30-31 RBCONST" CONFIRMED: RBCONST 12, RBCURVE .5
+--     (shapes.c:30-31).
+-- "point_gencode shapes.c:3235-3324" CONFIRMED exactly; ALREADY-PORTED -
+--     see rule PointShapeDraw for the port anchors.
+-- "option->shape / poly_init's options[]" RESTATEMENT: there is no
+--     options[] array. The per-shape flags live in each static polygon
+--     TEMPLATE's `option` field (shapes.c:96-203, e.g. p_promoter
+--     shapes.c:163-164 with .option = {.shape = PROMOTER}); checkStyle
+--     ORs the template's option into the node's effective style at DRAW
+--     time (shapes.c:524-525). The runtime polygon_t that poly_init
+--     allocates carries only `option.fixedshape` (set at shapes.c:2112);
+--     everything else the draw code reads comes from the template via
+--     checkStyle.
+-- "auxlabels" SURPRISE: declared (types.h:132), set on the Mdiamond and
+--     Mcircle templates (shapes.c:147, :155) and OR-ed by style_or
+--     (shapes.c:453) - and read by NOTHING in 16.1.0. It is vestigial.
+--     Msquare's template does not even have it (shapes.c:148-151). No
+--     code draws auxiliary labels for any of the three shapes.
+-- "default color/bgcolor inheritance" for the html half lives in
+--     html-draw.allium (PenColorInheritanceAtBuildTime there); the node
+--     half is fillcolor -> color -> DEFAULT_FILL (findFillDflt
+--     shapes.c:400-414) and pen color -> color -> DEFAULT_COLOR
+--     (penColor shapes.c:388-398).
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum ShapeKind { poly | point | record | epsf | star | cylinder }
+enum CornerMode { none | rounded | diagonals | shape_mode }
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity Node {
+    shape: ShapeDesc with bound_nodes = this
+    -- style flags (filled/rounded/diagonals/striped/wedged/underline/
+    --   opt_shape) are merged at draw time from the style attribute and
+    --   the template option; see PolyDrawColorContext
+    coord_x: Decimal
+    coord_y: Decimal
+    lw: Decimal
+    rw: Decimal
+    ht: Decimal
+    width_in: Decimal                    -- ND_width, inches
+    height_in: Decimal
+    penwidth: Decimal
+    gui_state: Decimal                   -- ND_gui_state; 0 in batch output
+
+    polygons_drawn: DrawCall with node = this
+}
+
+entity ShapeDesc {
+    name: String
+    kind: ShapeKind
+    template: PolygonTemplate?           -- shape_desc.polygon; NULL for
+                                         --   record/Mrecord/epsf
+    bound_nodes: Node with shape = this
+}
+
+entity PolygonTemplate {
+    regular: Boolean
+    peripheries: Decimal
+    sides: Decimal
+    orientation: Decimal
+    distortion: Decimal
+    skew: Decimal
+    opt_rounded: Boolean                 -- template option flags below
+    opt_diagonals: Boolean
+    opt_auxlabels: Boolean               -- never read; shapes.c:147/:155
+    opt_underline: Boolean
+    opt_shape: Decimal                   -- DOGEAR=1..CYLINDER=26,
+                                         --   const.h:190-218
+    uses_size_generator: Boolean         -- star_gen / cylinder_gen
+}
+
+entity DrawCall {
+    node: Node
+    order: Decimal                       -- emission index, z-order in SVG
+    primitive: polygon | polyline | bezier | ellipse | box | usershape
+    filled: Boolean
+    periphery_index: Decimal?
+    corner_mode: CornerMode              -- which round_corners branch ran
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    rbconst: Decimal = 12                -- RBCONST, shapes.c:30
+    rbcurve: Decimal = 0.5               -- RBCURVE, shapes.c:31
+    gap: Decimal = 4                     -- GAP, const.h:251
+    default_fill: String = "lightgrey"   -- DEFAULT_FILL, const.h:69
+    default_color: String = "black"      -- DEFAULT_COLOR, const.h:48
+    default_node_penwidth: Decimal = 1.0   -- const.h:77
+    min_node_penwidth: Decimal = 0.0     -- const.h:78
+    thin_line: Decimal = 0.5             -- THIN_LINE, emit.c:538
+    def_point_in: Decimal = 0.05         -- DEF_POINT, shapes.c:42
+    min_point_in: Decimal = 0.0003       -- MIN_POINT, shapes.c:47
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule ShapeDispatchByBindShape {
+    when: CommonInitNode(author, node)
+
+    -- bind_shape shapes.c:3970-3990, called from common_init_node
+    -- (utils.c:436) with the node's `shape` attribute (default
+    -- DEFAULT_NODESHAPE). A non-empty `shapefile` on the node forces the
+    -- name to "custom" unless the shape is epsf (:3975-3978); otherwise
+    -- the Shapes[] table is scanned for an exact streq match
+    -- (:3979-3986); no match (including the "custom" name itself) falls
+    -- to user_shape (:3987-3988). The table entry supplies BOTH the
+    -- function family (fns) and the static polygon template (polygon):
+    --   poly_fns      shapes.c:243-250 - every ordinary polygon shape,
+    --                 including Mdiamond/Msquare/Mcircle (:328-:330),
+    --                 underline (:327), note/tab/folder/box3d/component
+    --                 (:312-:316), the 19 SBOLv shapes (:333-:353), and
+    --                 cylinder via cylinder_fns (:283-290, :317) which
+    --                 differs from poly_fns only by cylinder_vertices'
+    --                 desc
+    --   point_fns     shapes.c:251-258 - shape "point" (:298), poly_free/
+    --                 poly_port shared, point_init/point_inside/
+    --                 point_gencode its own
+    --   star_fns      shapes.c:275-282 - shape "star" (:358), poly draw
+    --                 with star_inside
+    --   record_fns / epsf_fns :259-274 - out of scope here
+    -- The template's option flags do NOT live on the runtime polygon:
+    -- checkStyle reads them straight off the template at draw time
+    -- (shapes.c:524-525).
+
+    ensures: ShapeBound(node)
+}
+
+rule NodeEmitGate {
+    when: EmitNode(writer, node)
+
+    -- emit_node emit.c:1797-1833: the node is skipped entirely unless it
+    -- has a shape, is in the layer, intersects the page clip box, and was
+    -- not already drawn this view (:1806-1811). A `style` attribute
+    -- containing "invis" skips the node before any gencode runs
+    -- (:1818-1825) - this, not poly_gencode, is where node invisibility
+    -- is enforced (poly_gencode never tests style.invisible). Emission
+    -- order: comment, emit_begin_node (emit.c:1643-1783: object state
+    -- push, URL map polygon from the outermost periphery vertices),
+    -- then ND_shape->codefn (:1828), then the external xlabel
+    -- (emit.c:1829-1830), then emit_end_node.
+
+    requires: not node.invisible_by_style
+
+    ensures: NodeGencodeDispatched(node)
+}
+
+rule PolyDrawColorContext {
+    when: NodeGencodeDispatched(node)
+
+    requires: node.shape.kind = poly
+
+    -- stylenode shapes.c:531-545 called at poly_gencode:2953: the parsed
+    -- style list (minus rounded/diagonals/radial/striped/wedged, which
+    -- checkStyle strips from the renderer list, shapes.c:483-519) goes to
+    -- gvrender_set_style, then `penwidth` sets the pen width
+    -- (:539-542). checkStyle shapes.c:465-529 builds the effective flag
+    -- set: filled, rounded, diagonals, invis, radial (which implies
+    -- filled), striped (only when the geometry is a 4-side undistorted
+    -- box, isBox shapes.c:422-430), wedged (only when sides <= 2,
+    -- isEllipse shapes.c:432-439) - then ORs the template's option flags
+    -- on top via style_or (:442-463).
+    -- Fill resolution poly_gencode:2981-2998: style.filled -> findFill =
+    -- fillcolor attribute, else color attribute, else DEFAULT_FILL
+    -- lightgrey (findFillDflt shapes.c:400-414, DEFAULT_FILL const.h:69);
+    -- a colon color list becomes GRADIENT/RGRADIENT with gradientangle,
+    -- else FILL. striped/wedged without filled still reserve fill = 1 for
+    -- their own painters (:3000-3003); otherwise filled = 0 (:3004-3006).
+    -- Pen: color attribute, else DEFAULT_COLOR black (penColor
+    -- shapes.c:388-398, called at :3007).
+    -- The four GUI_STATE_* branches (:2956-2979) override both colors;
+    -- ND_gui_state is 0 in batch output, so they are unreachable for
+    -- -Tsvg and a port may omit them with that justification.
+
+    ensures: node_draw_colors_resolved(node)
+}
+
+rule PeripheryDrawLoop {
+    when: NodeGencodeDispatched(node)
+
+    requires: node.shape.kind = poly
+
+    -- poly_gencode shapes.c:2941-2944, :3010-3056. First: a filled node
+    -- with peripheries = 0 gets peripheries := 1 and its stroke color set
+    -- to "transparent" (:3013-3016) - fill without outline. Then for each
+    -- periphery j = 0..peripheries-1 (:3020-3056): the vertices at
+    -- indices j*sides..(j+1)*sides-1 are scaled by
+    --   xsize = (ND_lw + ND_rw) / (ND_width * POINTS_PER_INCH)
+    --   ysize = ND_ht / (ND_height * POINTS_PER_INCH)
+    -- (division, :2950-2951) and translated by ND_coord (:3021-3025).
+    -- The periphery is drawn by the FIRST matching branch of:
+    --   sides <= 2            -> ellipse branch (rule EllipseBranch)
+    --   style.striped         -> striped branch (rule StripedBranch)
+    --   style.underline       -> underline branch (rule UnderlineBranch)
+    --   SPECIAL_CORNERS       -> round_corners (rule SpecialCornersDispatch;
+    --     (rounded || diagonals || shape != 0), shapes.c:214-216)
+    --   otherwise             -> gvrender_polygon(AF, sides, filled)
+    --                            (:3051-3052)
+    -- After the first periphery, filled is forced to 0 (:3054-3055):
+    -- inner peripheries of a doublecircle etc. stroke only. The extra
+    -- penwidth-outline vertex pair poly_init appends (shapes.c:2161-2165,
+    -- :2340-2343) is NEVER drawn - the loop runs to poly->peripheries,
+    -- which poly_init stores WITHOUT the outline row (shapes.c:2363).
+    -- The label is emitted after all peripheries (emit_label
+    -- shapes.c:3086), then the anchor closes (:3087-3093).
+
+    ensures:
+        for j in node.polygons_drawn:
+            j.filled = (j.periphery_index = 0 and node.style_filled)
+}
+
+rule EllipseBranch {
+    when: PeripheryDrawLoop(node)
+
+    requires: node.shape.template.sides <= 2
+
+    -- poly_gencode shapes.c:3026-3036. The two stored vertices are the
+    -- bounding-box corners LL and UR (poly_init shapes.c:2167-2184;
+    -- successive peripheries grow by GAP = 4 points, const.h:251);
+    -- gvrender_ellipse derives centre = midpoint and the radii from the
+    -- half-diagonal. Exception: when style.wedged and j = 0 and the fill
+    -- color is a colon list (multicolor shapes.c:2917-2919), the fill is
+    -- first painted by wedgedEllipse (emit.c:549-584: elliptic wedges per
+    -- color segment, penwidth forced down to THIN_LINE 0.5 for the wedge
+    -- boundaries and restored, emit.c:560-581), filled is set to 0, and
+    -- the ellipse itself is drawn UNFILLED (:3027-3033). Mcircle is the
+    -- one ellipse that reaches here with style.diagonals (template
+    -- shapes.c:152-155): after the ellipse, Mcircle_hack draws the two
+    -- horizontal chords (:3034-3036) - the chords at y = +0.75*ht/2 and
+    -- -0.75*ht/2 spanning x = -0.6614*rw..+0.6614*rw around ND_coord
+    -- (Mcircle_hack shapes.c:547-564, constants from x^2 + y^2 = 1).
+
+    ensures: ellipse_drawn(node)
+}
+
+rule StripedBranch {
+    when: PeripheryDrawLoop(node)
+
+    requires: node.style.striped
+    requires: node.periphery_index = 0
+
+    -- poly_gencode shapes.c:3037-3043: stripedBox (emit.c:595-638) fills
+    -- the box with one rectangle per colon color segment, penwidth forced
+    -- to THIN_LINE and restored (emit.c:620-635); rotate = 1 here reorders
+    -- the corners (pts = AF[2],AF[3],AF[0],AF[1], emit.c:605-609) so the
+    -- stripes run HORIZONTALLY. The polygon itself is then stroked
+    -- unfilled (shapes.c:3043). Only reachable when checkStyle accepted
+    -- `striped`, i.e. the geometry is a box (shapes.c:506-512).
+
+    ensures: stripes_drawn(node)
+}
+
+rule UnderlineBranch {
+    when: PeripheryDrawLoop(node)
+
+    requires: node.shape.name = "underline"
+
+    -- poly_gencode shapes.c:3044-3048: the pen goes transparent, the 4-
+    -- gon is drawn (filled as resolved), the pen is restored, and the
+    -- segment AF[2]..AF[3] is stroked - with poly_init's box vertex order
+    -- (shapes.c:2265-2269) those are the two BOTTOM corners, giving the
+    -- underline. Only the "underline" template sets opt_underline
+    -- (shapes.c:125-126); `style=underline` alone on another shape is
+    -- NOT accepted by checkStyle (no such branch, shapes.c:477-521), so
+    -- the flag can only come from the template.
+
+    ensures: underline_drawn(node)
+}
+
+rule SpecialCornersDispatch {
+    when: PeripheryDrawLoop(node) or TableRoundedCorners(tbl)
+
+    -- round_corners shapes.c:709-732, also reached from the html table
+    -- half for ROUNDED tables/cells (htmltable.c:273, :551-553, :652-653,
+    -- with sides = 4). Priority, checked in this order:
+    --   1. style.diagonals -> diagonals_draw, return (:722-724)
+    --   2. style.shape != 0 -> the shape cases (:725-726), with CYLINDER
+    --      short-circuiting to cylinder_draw before the shared
+    --      interpolation setup (:734-737)
+    --   3. style.rounded -> rounded_draw, return (:727-729)
+    -- So a shape that carries both diagonals and a shape mode (none of
+    -- the builtin templates do) would draw diagonals; ROUNDED in the
+    -- style attribute of an Mdiamond node merges into the same flag set
+    -- (style_or shapes.c:442-463) but diagonals still wins.
+    -- The assert at :714 forbids the zero style; every caller guarantees
+    -- at least one flag.
+
+    ensures: corner_mode(node) = resolved_by_priority(node)
+    ensures:
+        for d in node.polygons_drawn where d.primitive != usershape:
+            d.corner_mode = resolved_by_priority(node)
+}
+
+rule InterpolationPointsSharedMath {
+    when: SpecialCornersDispatch(node)
+
+    -- alloc_interpolation_points shapes.c:566-617, shared by diagonals,
+    -- rounded and every shape case. rbconst starts at RBCONST = 12 and is
+    -- then clamped to d/3 for EVERY segment of the polygon - the minimum
+    -- over all sides wins, so one short side shrinks every corner
+    -- (:577-588). Per segment (p0 -> p1, wrapping), t = rbconst/d,
+    -- divided by 3 for BOX3D and COMPONENT and by 2 for DOGEAR
+    -- (:599-602). Non-rounded mode stores three points per segment:
+    --   B[3s]   = p0
+    --   B[3s+1] = interpolate(t, p0, p1)
+    --   B[3s+2] = interpolate(1-t, p0, p1)
+    -- (:603-608); rounded mode stores four, wrapping the first and last
+    -- by RBCURVE*t (:606, :609-610). The array is padded with B[0], B[1],
+    -- B[2] copies at the end (:612-614) - the shape cases index past the
+    -- last segment through that padding (e.g. DOGEAR's B[3*(sides-1)+4]).
+
+    ensures: interpolation_points_computed(node)
+}
+
+rule DiagonalsDraw {
+    when: SpecialCornersDispatch(node)
+
+    requires: node.style.diagonals
+
+    -- diagonals_draw shapes.c:624-635: the polygon is filled (or not)
+    -- as-is FIRST (:628), then each corner gets a 2-point polyline from
+    -- B[3s+2] (before corner s+1 on segment s) to B[3s+4] (after that
+    -- corner on segment s+1) (:630-633). Applies to Mdiamond and Msquare
+    -- via their templates (shapes.c:143-151) and to any node with
+    -- `style=diagonals`. With peripheries > 1 the whole routine runs per
+    -- periphery (poly_gencode:3020-3050), so an outer unfilled periphery
+    -- gets its own diagonals. auxlabels on the Mdiamond/Mcircle templates
+    -- changes NOTHING - no code reads it (audit note above).
+
+    ensures: diagonals_polylines_emitted(node)
+}
+
+rule RoundedDraw {
+    when: SpecialCornersDispatch(node)
+
+    requires: node.style.rounded
+    requires: not node.style.diagonals
+    requires: node.style.opt_shape = 0
+
+    -- rounded_draw shapes.c:643-663: the 4-point-per-segment array is
+    -- unfolded into a Bezier chain, two curve segments per corner:
+    --   pts = [B0, B1, B1, B2, B2, B3] per segment (:650-657)
+    -- then pts[0] and pts[1] are appended for closure (:658-659) and one
+    -- gvrender_beziercurve call emits the whole outline
+    -- (gvrender_beziercurve(pts+1, 6*sides+1, filled), :660). The fill
+    -- flag passes through, so a ROUNDED style=filled box is one filled
+    -- path. RBCURVE = 0.5 places the on-curve points at the corner
+    -- chamfer midpoints.
+
+    ensures: rounded_bezier_emitted(node)
+}
+
+rule CylinderDraw {
+    when: SpecialCornersDispatch(node)
+
+    requires: node.style.opt_shape = 26    -- CYLINDER, const.h:218
+
+    -- cylinder_draw shapes.c:4199-4213, reached before the interpolation
+    -- setup (:734-737). The cylinder template's 19 vertices
+    -- (p_cylinder shapes.c:127-130; generator cylinder_vertices
+    -- shapes.c:4159-4197, already ported) arrive scaled in AF;
+    -- cylinder_draw emits ONE 19-point Bezier chain through AF (filled),
+    -- then mirrors AF[1..5] across AF[0].y and emits a second, unfilled
+    -- 7-point Bezier chain for the top ellipse (:4201-4212). The z-order
+    -- is: filled body first, unfilled cap second.
+
+    ensures: cylinder_chains_emitted(node)
+}
+
+rule CustomOutlineShapes {
+    when: SpecialCornersDispatch(node)
+
+    requires: node.style.opt_shape in {1, 2, 3, 4, 5}
+    -- DOGEAR "note", TAB "tab", FOLDER "folder", BOX3D "box3d",
+    -- COMPONENT "component"
+
+    -- All five first build the shared B array (non-rounded, with the
+    -- shape's t divisor from InterpolationPointsSharedMath), then replace
+    -- the outline with a hand-built point list D and fill it, then stroke
+    -- interior lines:
+    --   DOGEAR    shapes.c:740-758: polygon D of sides+1 points = AF[1..]
+    --             with the corner replaced by the chamfer cut (D[0] =
+    --             B[3*(sides-1)+4] via padding, D[sides] = B[3*(sides-1)+2]);
+    --             inner edge = polyline B[3s+2] -> B[3s+4] -> its mirror
+    --             through B[3s+3]
+    --   TAB       shapes.c:760-792: polygon of sides+2 points extending
+    --             AF[0] by a tab (D[2], D[3] offset by (B[3]-B[4])/3);
+    --             inner edge = polyline B[3] -> B[2]
+    --   FOLDER    shapes.c:793-822: polygon of sides+3 points with the
+    --             folder flap (D[1] at quarter width, D[2] at double
+    --             width, D[3] at 2.25 width, D[4] = B[3]); no interior
+    --             stroke
+    --   BOX3D     shapes.c:823-845 (asserts sides = 4): polygon of 6
+    --             points from B[2], B[4], AF[2], B[8], B[10]; interior
+    --             polylines from C[0] = B[1] + (B[11] - B[0]) to B[4],
+    --             B[8], B[0]
+    --   COMPONENT shapes.c:846-906 (asserts sides = 4): 12-point polygon
+    --             with two notched pins built from B[2..7]; interior
+    --             polylines mirror each pin (4 points each, :889-903)
+    -- The vertex formulas are normative at those line ranges; a port must
+    -- transcribe them verbatim, including the B-index arithmetic that
+    -- walks into the padded tail.
+
+    ensures: custom_outline_emitted(node)
+}
+
+rule SbolvFamilyDraw {
+    when: SpecialCornersDispatch(node)
+
+    requires: node.style.opt_shape in {6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+                                       16, 17, 18, 19, 20, 21, 22, 23, 24, 25}
+
+    -- The biological-circuit shapes (templates shapes.c:163-203, table
+    -- :333-:353) all use the 4-side base polygon purely as a sizing box:
+    -- the drawn outline is a hand-built point list D over the box
+    -- midlines mid_x(AF) = (AF[0].x + AF[1].x)/2 and
+    -- mid_y(&AF[1]) = (AF[1].y + AF[2].y)/2 (helpers shapes.c:687-698),
+    -- with the width unit w = B[2].x - B[3].x and height unit h =
+    -- B[3].y - B[4].y taken from the chamfered base polygon. Shared
+    -- conventions across the family:
+    --   - the outline polygon is emitted FIRST with the fill flag, then
+    --     interior polylines (strokes) - z-order = fill below stroke
+    --   - the dsDNA baseline, where present, is the polyline from
+    --     (AF[1].x, mid_y) to (AF[0].x, AF[2].y + (AF[0].y - AF[3].y)/2)
+    --     (e.g. shapes.c:949-954, :1026-1031, :1067-1072)
+    --   - shapes labelled "does not scale" place their glyph from the
+    --     fixed chamfer units; "scales in the x direction" shapes
+    --     substitute (AF[0].x - AF[1].x)/8 for one width unit so the
+    --     glyph tracks the label width (e.g. PROMOTER shapes.c:925-930,
+    --     PRIMERSITE :1090-1092)
+    -- Per-shape case ranges (all inside round_corners):
+    --   PROMOTER        shapes.c:908-957   polygon of 9 points + baseline
+    --   CDS             shapes.c:959-989   5-point arrow polygon, no line
+    --   TERMINATOR      shapes.c:991-1034  8-point T + baseline
+    --   UTR             shapes.c:1036-1075 6-point half-octagon + line
+    --   PRIMERSITE      shapes.c:1076-1114 5-point half arrow + line
+    --   RESTRICTIONSITE shapes.c:1115-1166 8-point zigzag + two half lines
+    --   FIVEPOVERHANG   shapes.c:1167-1216 two 4-point rectangles + right line
+    --   THREEPOVERHANG  shapes.c:1217-1266 two 4-point rectangles + left line
+    --   NOVERHANG       shapes.c:1267-1351 four 4-point rectangles + two lines
+    --   ASSEMBLY        shapes.c:1352-1407 two 4-point rectangles + two lines
+    --   SIGNATURE       shapes.c:1408-1454 4-point polygon + X + bottom line
+    --   INSULATOR       shapes.c:1455-1504 4-point square + 5-point outer
+    --                                      square polyline + two half lines
+    --   RIBOSITE        shapes.c:1505-1575 16-point X + two dashes + line
+    --   RNASTAB         shapes.c:1576-1632 8-point octagon + two dashes + line
+    --   PROTEASESITE    shapes.c:1633-1693 16-point X + solid stem + line
+    --   PROTEINSTAB     shapes.c:1694-1739 8-point octagon + solid stem + line
+    --   RPROMOTER       shapes.c:1741-1779 9-point polygon, no baseline
+    --   RARROW          shapes.c:1781-1815 7-point polygon, no baseline
+    --   LARROW          shapes.c:1817-1849 7-point polygon, no baseline
+    --   LPROMOTER       shapes.c:1851-1889 9-point polygon, no baseline
+    -- As with the custom outlines, the per-vertex formulas are normative
+    -- at the cited ranges and must be transcribed verbatim; in particular
+    -- several read AF[1..3] directly rather than mid_x/mid_y, and
+    -- THREEPOVERHANG's second rectangle uses the HEIGHT unit for x
+    -- offsets (shapes.c:1239, :1252), not the width unit.
+
+    ensures: sbolv_outline_and_interior_emitted(node)
+}
+
+rule PointShapeDraw {
+    when: NodeGencodeDispatched(node)
+
+    requires: node.shape.kind = point
+
+    -- ALREADY-PORTED (T7a-2). Do not redo. C anchors: point_init
+    -- shapes.c:3103-3192 (width/height collapse to DEF_POINT 0.05 when
+    -- neither set, MIN_POINT floor, sides = 2, periphery pairs grown by
+    -- GAP, plus one penwidth/2 outline pair when penwidth > 0),
+    -- point_inside shapes.c:3194-3233, point_gencode shapes.c:3235-3319:
+    -- renderer style is forced to {"invis"} or {"filled"}
+    -- (point_style shapes.c:51, applied :3256-3259), penwidth set when
+    -- the attribute exists (:3260-3261), fill = findFillDflt(n, "black")
+    -- (:3284-3285 - black default, NOT lightgrey), pen = penColor
+    -- (:3286), filled = true unconditionally (:3288), and a peripheries
+    -- = 0 point takes peripheries := 1 with STROKE = FILL color
+    -- (:3291-3295) - the opposite of poly_gencode's transparent stroke.
+    -- One ellipse per periphery, no label, no striped/underline/
+    -- round_corners branches (:3297-3310).
+    -- Port anchors: graphviz/src/common/shape/mod.rs:2154 (point_init),
+    -- :2213 (point_inside); the draw transcription is inline in
+    -- graphviz/src/rich/mod.rs:2571-2661 (emit_node_prims is_point
+    -- branches, including the fill-as-stroke rule at :2600-2605 and the
+    -- no-label rule at :2656-2659).
+
+    ensures: point_draw_already_ported(node)
+}
+
+rule UserShapeOverlay {
+    when: NodeGencodeDispatched(node)
+
+    requires: node.shape.kind = poly
+
+    -- poly_gencode shapes.c:3058-3080, after the periphery loop: a shape
+    -- with usershape set (custom with `shapefile`, epsf) or a node with a
+    -- non-empty `image` attribute emits gvrender_usershape through the
+    -- INNERMOST periphery vertices with imagescale/imagepos (:3069-3078)
+    -- and clears filled (the image did the filling). pfilled
+    -- (:3010, consumed at :3013) is true for every builtin shape.
+
+    ensures: usershape_overlay_emitted(node)
+}
+
+rule ShapeLabelDrawnAboveShape {
+    when: NodeGencodeDispatched(node)
+
+    -- poly_gencode shapes.c:3086 and point omission at :3235-3319 (no
+    -- emit_label there): the node label is emitted AFTER all shape
+    -- primitives, so in SVG source order the label paints above the
+    -- shape. The label position was pinned to ND_coord at :2948. An html
+    -- table label enters the html draw half here (html-draw.allium,
+    -- HtmlLabelDispatchedAtEmitTime).
+
+    ensures: label_above_shape(node)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant OnlyFirstPeripheryFilled {
+    for d in DrawCalls:
+        d.periphery_index != null and d.periphery_index > 0 implies not d.filled
+}
+
+invariant RoundCornersNeedsAFlag {
+    for n in Nodes:
+        SpecialCornersDispatch(n) implies
+            n.style.rounded or n.style.diagonals or n.style.opt_shape != 0
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor GraphAuthor {
+    identified_by: Node
+}
+
+actor OutputEmitter {
+    identified_by: Node
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface NodeBoundary {
+    facing author: GraphAuthor
+
+    provides:
+        CommonInitNode(author, node)
+}
+
+surface EmitBoundary {
+    facing writer: OutputEmitter
+
+    provides:
+        EmitNode(writer, node)
+        TableRoundedCorners(tbl)
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+deferred HtmlDraw.rounded_tables   -- see: html-draw.allium; the
+                                   --   TableRoundedCorners trigger comes
+                                   --   from htmltable.c's round_corners
+                                   --   calls
+deferred PortResolution.poly_port  -- see: port-resolution.allium
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "THREEPOVERHANG's x offsets use the height unit (B[3].y - B[4].y) where every sibling shape uses the width unit (shapes.c:1239, :1252) - intended geometry or a transcription bug frozen into the oracle? A byte-exact port must reproduce it either way."
+open question "The GUI_STATE_ACTIVE/SELECTED/DELETED/VISITED color overrides (poly_gencode shapes.c:2956-2979, point_gencode :3263-3282) are unreachable in batch output; should the port transcribe them for completeness or document-and-skip them?"
+open question "point_style carries an embedded-NUL trick ('invis\\0', 'filled\\0', shapes.c:51) so the style emitter never sees arguments - the port should model these as bare keyword strings; is any renderer-side behavior besides keyword matching observable?"

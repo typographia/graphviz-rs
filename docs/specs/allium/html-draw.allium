@@ -1,0 +1,593 @@
+-- allium: 3
+-- html-draw.allium
+--
+-- Scope: the DRAW (emit) half of HTML-like labels - everything a sized
+--   htmltable_t turns into at emit time: emit_html_label and everything
+--   under it (table fills, table/cell borders, the ROWS/COLUMNS/<VR> rule
+--   lines, cell recursion into nested tables / images / text), the exact
+--   z-order of those primitives, and how the colors and line styles are
+--   resolved (build-time pencolor inheritance, draw-time defaults).
+-- Source of truth: Graphviz 16.1.0 C sources under
+--   /home/nzinfo/src.svg/graphviz-16.1.0 (lib/common/htmltable.c,
+--   lib/common/htmllex.c, lib/common/htmlparse.c, lib/common/labels.c,
+--   lib/common/emit.c, lib/common/shapes.c, lib/common/const.h). Each rule
+--   cites the file:line it was distilled from.
+-- Excludes: HTML-like parsing and sizing/positioning themselves
+--   (htmllex.c/htmlparse.c, size_html_*/pos_html_* - the port already
+--   transcribes these in graphviz/src/common/shape/html.rs), the escape and
+--   line-split rules inside text items (label-escapes.allium), plain
+--   (non-HTML) label emission (labels.c:236-275), and the anchor/URL
+--   attribute grammar (attach-attrs.allium).
+--
+-- ## brief-claims audit (wave brief items touching this cluster)
+--
+-- "emit.c's emit_html_label" LOCATION CORRECTION: emit_html_label lives in
+--     lib/common/htmltable.c:747-792, not emit.c. emit.c contributes the
+--     object wrappers around it (emit_node emit.c:1797-1833, emit_begin_node
+--     :1643-1783) and the fill helpers wedgedEllipse/stripedBox
+--     (emit.c:549-638). The dispatch INTO the html draw half is
+--     emit_label (lib/common/labels.c:217-230): a label with html = true is
+--     handed to emit_html_label before the plain-label code is reached.
+-- "hr/vr" CONFIRMED as two distinct mechanisms, neither named hr/vr in C:
+--     (1) the <VR/> element between cells of one row marks that cell
+--     vruled (htmlparse.y:329, generated htmlparse.c:1601-1602); (2) the
+--     table attributes ROWS="*" and COLUMNS="*" set tbl->hrule/vrule
+--     (htmllex.c:259-268, :248-257), which at setCell/addRow time mark
+--     every row "ruled" (htmlparse.c:1933-1936) and every cell vruled
+--     (htmlparse.c:1944-1946), and at processTbl time propagate the row
+--     marks onto each cell as hruled (htmltable.c:1202-1226).
+-- "default color/bgcolor inheritance cell->table" SPLIT VERDICT.
+--     PENCOLOR inherits downward only (parent -> child cell / nested
+--     table): htmltable.c:1408-1409 and :1558-1559, seeded at the root
+--     table from the owning object's `pencolor` then `color` attribute
+--     (getPenColor htmltable.c:1845-1855, applied at make_html_label
+--     htmltable.c:1912-1914). BGCOLOR NEVER INHERITS in either direction:
+--     a cell/table with no BGCOLOR attribute has bgcolor = NULL and emits
+--     no fill (htmltable.c:545, :646). There is no code path copying a
+--     bgcolor between html elements.
+-- P24 decorated-vs-plain predicate (port rich/mod.rs:882-895) is INCOMPLETE
+--     against C behavior - see rule DecoratedTableProducesPrimitives and
+--     the audit note there. Two classes of table the port classifies plain
+--     do produce primitives in C: tables whose decoration lives in a NESTED
+--     table (the port checks only the root table and its DIRECT cells), and
+--     rule-only tables (ROWS="*"/COLUMNS="*"/<VR>) which draw lines with
+--     border = 0 and no bgcolor at all.
+-- label-escapes.allium anchors re-verified 2026-09-30 against the oracle:
+--     labels.c:139-148 (make_label is_record/is_html), :169
+--     (strdup_and_subst_obj0), :286-287 (default l_str), :364-375
+--     (case 'L' / case '\\' fallthrough), htmltable.c:994-995
+--     (size_html_txt strdup_and_subst_obj), shapes.c:3443-3445 (record
+--     field make_label), emit.c:162-196 (initMapData), const.h:70
+--     (LINESPACING 1.20). All accurate.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum HtmlLabelKind { table | text | image }
+enum FillKind { none | flat | gradient | radial_gradient }
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity LabelObject {
+    kind: node | edge | graph | cluster
+    pencolor_attr: String?             -- `pencolor` attribute
+    color_attr: String?                -- `color` attribute
+    imagescale_attr: String?
+
+    labels: HtmlLabel with object = this
+}
+
+entity HtmlLabel {
+    object: LabelObject
+    body: HtmlLabelKind
+    pos_x: Decimal                     -- textlabel_t.pos, types.h:116
+    pos_y: Decimal
+    space_y: Decimal                   -- textlabel_t.space
+    fontsize: Decimal
+    fontname: String
+    fontcolor: String
+    valign: top | centre | bottom      -- textlabel_t.valign 't'/'c'/'b'
+
+    root_table: HtmlTable with root_label = this
+    root_text: HtmlText with label = this
+}
+
+entity HtmlTable {
+    root_label: HtmlLabel?
+    parent_cell: HtmlCell?             -- enclosing cell when nested
+    bgcolor: String?                   -- BGCOLOR attribute only
+    pencolor: String?                  -- COLOR/PENCOLOR, inherited
+    border: Decimal                    -- BORDER, default 1
+    space: Decimal                     -- CELLSPACING, default 2
+    gradientangle: Decimal
+    rounded: Boolean                   -- STYLE="...ROUNDED..."
+    invisible: Boolean                 -- STYLE="...INVISIBLE|INVIS..."
+    dashed: Boolean
+    dotted: Boolean
+    href: String?
+    target: String?
+    title: String?
+    box_ll_x: Decimal                   -- label-relative placement
+    box_ll_y: Decimal
+    box_ur_x: Decimal
+    box_ur_y: Decimal
+    fill: FillKind                      -- resolved by setFill at draw time
+    cells: HtmlCell with parent_table = this    -- row-major, processTbl order
+    row_count: Decimal
+    column_count: Decimal
+    cellborder_given: Boolean          -- CELLBORDER present on this table
+    cellborder_value: Decimal
+}
+
+entity HtmlCell {
+    parent_table: HtmlTable
+    bgcolor: String?
+    pencolor: String?
+    border: Decimal                    -- resolved at size_html_cell
+    pad: Decimal
+    rounded: Boolean
+    invisible: Boolean
+    dashed: Boolean
+    dotted: Boolean
+    href: String?
+    target: String?
+    title: String?
+    box_ll_x: Decimal
+    box_ll_y: Decimal
+    box_ur_x: Decimal
+    box_ur_y: Decimal
+    fill: FillKind                      -- resolved by setFill at draw time
+    col: Decimal
+    row: Decimal
+    colspan: Decimal
+    rowspan: Decimal
+    vruled: Boolean                    -- COLUMNS="*" or <VR> before cell
+    hruled: Boolean                    -- ruled row boundary below the cell
+    child_table: HtmlTable with parent_cell = this
+    child_text: HtmlText with cell = this
+    child_image: HtmlImage with cell = this
+}
+
+entity HtmlText {
+    label: HtmlLabel?
+    cell: HtmlCell?
+    box_ll_x: Decimal
+    box_ll_y: Decimal
+    box_ur_x: Decimal
+    box_ur_y: Decimal
+    simple: Boolean                    -- single-line text (no markup split)
+    spans: HtmlSpan with text = this
+}
+
+entity HtmlSpan {
+    text: HtmlText
+    just: centre | left | right
+    width: Decimal                     -- htextspan_t.size
+    line_height: Decimal               -- htextspan_t.lfsize
+    items: HtmlSpanItem with span = this
+}
+
+entity HtmlSpanItem {
+    span: HtmlSpan
+    str: String
+    width: Decimal
+    font_size: Decimal?
+    font_name: String?
+    font_color: String?
+    yoffset_layout: Decimal
+    yoffset_centerline: Decimal
+}
+
+entity HtmlImage {
+    cell: HtmlCell
+    box_ll_x: Decimal
+    box_ll_y: Decimal
+    box_ur_x: Decimal
+    box_ur_y: Decimal
+    src: String
+    scale: String?
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    default_border: Decimal = 1            -- DEFAULT_BORDER, htmltable.c:56
+    default_cellpadding: Decimal = 2       -- DEFAULT_CELLPADDING, :57
+    default_cellspacing: Decimal = 2       -- DEFAULT_CELLSPACING, :58
+    default_color: String = "black"        -- DEFAULT_COLOR, const.h:48
+    cellborder_unset: Decimal = -1         -- mkTbl sentinel, htmllex.c:601
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+rule HtmlLabelDispatchedAtEmitTime {
+    when: EmitLabel(writer, lbl)
+
+    -- emit_label labels.c:217-230: a label with html = true goes straight
+    -- to emit_html_label and returns; emit_state is saved/restored around
+    -- it (labels.c:223-229). Plain labels with zero spans draw nothing
+    -- (labels.c:232-234).
+
+    requires: lbl.body_html = true
+
+    ensures: HtmlLabelEmitted(lbl)
+}
+
+rule LabelOriginAndGraphicsContext {
+    when: HtmlLabelEmitted(lbl)
+
+    -- emit_html_label htmltable.c:747-792. allocObj (htmltable.c:684-713)
+    -- pushes an object state inheriting type, emit_state, the object
+    -- itself, and url/tooltip/target/explicit_tooltip, so html primitives
+    -- carry the owning object's anchor context. The draw origin is
+    -- tp->pos, adjusted for vertical alignment against the label's SPACE
+    -- (not dimen) using heightOfLbl = the html tree's box height
+    -- (htmltable.c:726-745):
+    --   valign 't': p.y = pos.y + (space.y - height)/2 - 1
+    --   valign 'b': p.y = pos.y - (space.y - height)/2 - 1
+    --   'c' (default): pos.y unchanged
+    -- NOTE the -1: present in both arms, htmltable.c:757 and :760.
+    -- Font context comes from the label triple (htmltable.c:767-769);
+    -- imgscale is the owning node's `imagescale` attribute, "false" when
+    -- empty (htmltable.c:770-774).
+
+    ensures: lbl.origin_y = adjusted_by_valign(lbl)
+    ensures: HtmlDrawContextPushed(lbl)
+}
+
+rule TableStyleResetBeforeDraw {
+    when: HtmlLabelEmitted(lbl)
+
+    requires: lbl.body = table
+
+    -- emit_html_label htmltable.c:775-785: before drawing a table the
+    -- renderer's line style is reset to gvc->defaultlinestyle
+    -- ({"solid", "setlinewidth 1"}, emit.c:105, assigned at emit.c:3285)
+    -- so a node's own style (e.g. dashed) cannot bleed into the table, and
+    -- then pencolor = table pencolor, or DEFAULT_COLOR "black" when the
+    -- table (after inheritance) has none (htmltable.c:781-784).
+
+    ensures: TableLineStyleReset(lbl)
+}
+
+rule TableDrawSequence {
+    when: HtmlLabelEmitted(lbl)
+
+    requires: lbl.body = table
+
+    -- emit_html_tbl htmltable.c:517-593. Exact order:
+    --   1. push table font context when the table has one (:529-530)
+    --   2. translate box by env pos (:532-535)
+    --   3. begin anchor when href/target/title present and
+    --      EMIT_CLUSTERS_LAST is clear (:537-540); EMIT_CLUSTERS_LAST is
+    --      set by exactly one renderer, the server-side image map
+    --      (gvrender_core_map.c:237), so SVG always wraps
+    --   4. when the table is not INVISIBLE:
+    --      a. BGCOLOR fill (:545-557) - rounded table: round_corners on
+    --         the border-inset corners; otherwise gvrender_box(pts, filled)
+    --         with the box UNINSET
+    --      b. penwidth := 1.0 (:566), then rule lines for every cell with
+    --         hruled or vruled, in cells order, each passing the NEXT cell
+    --         in the array (:565-570)
+    --      c. table border when border != 0 (:572-573)
+    --      d. every cell, in cells order (:575-579)
+    --   5. end anchor (:583-584); under EMIT_CLUSTERS_LAST the anchor is
+    --      instead begun and ended after everything (map-rect only,
+    --      :586-589)
+    --   6. pop font context (:591-592)
+    -- The C comment at :559-564 records the z-order intent: rules and
+    -- border are painted BEFORE cell contents so text is above all
+    -- table-level shapes in source-order formats such as SVG.
+
+    ensures: table_draw_order_respected(lbl)
+}
+
+rule TableFillComesFromBgcolorOnly {
+    when: TableDrawSequence(lbl)
+
+    -- htmltable.c:545: the fill is emitted iff tbl->data.bgcolor is
+    -- non-NULL. No default fill exists at table level and BGCOLOR is never
+    -- inherited from the owning graph object or parent table. setFill
+    -- (htmltable.c:348-368) resolves the color: a colon list
+    -- "c1:c2[:frac]" (findStopColor emit.c:4337) sets fill c1 and gradient
+    -- end c2 (DEFAULT_COLOR when absent) with GRADIENT, or RGRADIENT when
+    -- the element style has RADIAL; a single color sets FILL. In all cases
+    -- the PEN becomes "transparent" (htmltable.c:366) - fill primitives
+    -- never stroke.
+
+    ensures: table_fill_emitted(lbl) = (lbl.root_table.bgcolor != none)
+    ensures: fill_kind(lbl.root_table) = resolved_by_setFill(lbl.root_table)
+}
+
+rule TableBorderStroke {
+    when: TableDrawSequence(lbl)
+
+    requires: lbl.root_table.border != 0
+
+    -- doBorder htmltable.c:253-343, drawn for the table at :572-573.
+    --   pen color = element pencolor, else DEFAULT_COLOR "black"
+    --   (:257-260) - the draw-time fallback is black, NOT the parent's
+    --   pencolor and NOT the graph color; inheritance already happened at
+    --   build time (rule PenColorInheritanceAtBuildTime)
+    --   line style: DASHED -> "dashed", else DOTTED -> "dotted",
+    --   else gvc->defaultlinestyle (:261-269)
+    --   penwidth := border (:270)
+    --   ROUNDED: round_corners on the four corners inset by border/2
+    --   (mkPts), filled = 0 - stroke only (:272-274)
+    --   else if the `sides` attribute left a partial border mask:
+    --   per-side polylines (rule PartialSideBorders)
+    --   else: gvrender_box with the box inset by border/2 when
+    --   border > 1, filled = 0 (:333-342)
+
+    ensures: border_stroke_emitted(lbl)
+}
+
+rule PartialSideBorders {
+    when: TableBorderStroke(lbl)
+
+    requires: lbl.root_table.sides_mask_partial
+
+    -- The `sides` attribute (htmllex.c:96-122) ORs BORDER_LEFT/TOP/RIGHT/
+    -- BOTTOM bits into data.flags, and only when the mask is not all four
+    -- sides. doBorder htmltable.c:275-332: mkPts(AF+1, b, border) lays out
+    -- LL, SE, UR, NW at AF[1..4] (inset by border/2 when border > 1,
+    -- htmltable.c:229-246), then one polyline per mask value: single side
+    -- = 2 points at AF+1/AF+2/AF+3 (LEFT rebased to AF[0]=AF[4]);
+    -- adjacent pairs = 3 points walking CCW; triples = 4 points; the two
+    -- opposite-pair cases (TOP|BOTTOM at :321-324, LEFT|RIGHT at :325-329)
+    -- emit TWO separate 2-point polylines. Any mask value not enumerated
+    -- draws nothing (default: break, :330-331). Rounded tables never take
+    -- this branch: style.rounded is tested first (:272).
+
+    ensures: side_polylines_emitted(lbl.root_table, mask)
+}
+
+rule CellDrawSequence {
+    when: TableDrawSequence(lbl)
+
+    -- emit_html_cell htmltable.c:626-677, per cell, in cells order:
+    --   1. translate box by env pos (:635-638)
+    --   2. begin anchor when href/target/title present (:640-643)
+    --   3. when the cell is not INVISIBLE:
+    --      a. BGCOLOR fill (:646-657) - same setFill resolution and same
+    --         rounded/box split as the table fill; note the rounded fill
+    --         uses mkPts with the CELL's border inset
+    --      b. cell border when border != 0 (:659-660, via doBorder)
+    --      c. the child: nested table -> emit_html_tbl (:662-663), image
+    --         -> emit_html_img (:664-665), otherwise text
+    --         -> emit_html_txt (:666-667)
+    --   4. end anchor (:670-671); EMIT_CLUSTERS_LAST variant as for tables
+    --      (:673-676)
+    -- A cell draws NO rule lines itself - rules are a table-level pass.
+    -- A nested table's full sequence (fill, rules, border, ITS cells) is
+    -- emitted inside step 3c, i.e. above the enclosing cell's border.
+
+    ensures: cell_draw_order_respected(cell)
+}
+
+rule RuleLinesBetweenCells {
+    when: TableDrawSequence(lbl)
+
+    -- emit_html_rules htmltable.c:451-515, called per cell with
+    -- (hruled || vruled) and the NEXT cell pointer (:565-570). Color: the
+    -- TABLE's pencolor, DEFAULT_COLOR when NULL (:458-461) - a cell's own
+    -- pencolor is ignored for its rules; both fill and pen are set to it.
+    -- All geometry is relative to the cell box translated by env pos
+    -- (:463-467).
+    -- Vertical rule (vruled && col + colspan < parent column_count,
+    -- :470-486): x = cell.UR.x + parent.space/2; for row 0 the line starts
+    -- at cell.LL.y - space/2 with length base + cellheight + space; for
+    -- the bottom row (row + rowspan = row_count) it starts one `base`
+    -- lower (LL.y - space/2 - base); otherwise base = 0 and it starts at
+    -- LL.y - space/2. base = parent.border + parent.space/2 (:473, :477).
+    -- Horizontal rule (hruled && row + rowspan < parent row_count,
+    -- :488-514): y = cell.LL.y - space/2; for col 0, x = LL.x - base -
+    -- space/2 with base = parent.border + parent.space/2, DOUBLED when the
+    -- cell is also the last column (:493-494), and extended to the table's
+    -- right edge when the next cell starts a different row
+    -- (:496-498); for the last column x = LL.x - space/2 with the same
+    -- base (:499-502); middle cells use base = 0 with the same
+    -- incomplete-row extension (:503-509). Length = base + cellwidth +
+    -- space (:512).
+    -- The line itself is doSide (htmltable.c:214-222): a FILLED box of
+    -- zero width (vertical) or zero height (horizontal).
+
+    ensures: rules_geometry(lbl) = formula_above
+}
+
+rule RulesAreOnePointWide {
+    when: TableDrawSequence(lbl)
+
+    -- htmltable.c:562-566: penwidth is forced to 1.0 before the rule pass
+    -- and stays 1.0 for the rules even when the table border is wider.
+    -- doBorder then re-sets penwidth to the element border for the border
+    -- stroke, and cells inherit 1.0 only through their own doBorder.
+
+    ensures: rule_penwidth = 1.0
+}
+
+rule HtmlTextPlacement {
+    when: CellDrawSequence(cell) or HtmlLabelEmitted(lbl)
+
+    -- emit_html_txt htmltable.c:197-212: nothing when nspans < 1; the
+    -- text block is centred in its box: p = env.pos + box centre,
+    -- halfwidth = box width / 2. emit_htextspans htmltable.c:118-195:
+    -- the first baseline starts at the TOP of the text block,
+    -- p_.y = p.y + box height/2 (:134); per span, x is set from the span
+    -- justification against the box halfwidth (:139-150: 'l' -> left
+    -- edge, 'r' -> right edge minus span width, 'n' -> centred minus
+    -- width/2) and the baseline moves down by the span's line height
+    -- (:151). Per item within the span, font size/name/color fall back
+    -- item by item to the label font context (:155-170), the pen color is
+    -- set per item (:172), and one textspan is emitted at (p.x, p_.y)
+    -- with the item width advancing p.x (:187-189). yoffset_centerline is
+    -- the item's own value for `simple` text and hard-coded 1 otherwise
+    -- (:177-180).
+
+    ensures: text_baseline_geometry(lbl) = formula_above
+}
+
+rule ImagePlacement {
+    when: CellDrawSequence(cell)
+
+    -- emit_html_img htmltable.c:599-624: the image box is translated by
+    -- env pos and handed to gvrender_usershape with the image's own
+    -- `scale` attribute, else the owning node's `imagescale` (defaulting
+    -- to "false", rule LabelOriginAndGraphicsContext), positioned "mc"
+    -- (:617-623). Scaling/positioning interpretation lives in the
+    -- renderer, not here.
+
+    ensures: usershape_emitted(cell.child_image)
+}
+
+rule AnchorWrapsHtmlPrimitives {
+    when: HtmlLabelEmitted(lbl)
+
+    -- initAnchor htmltable.c:381-417 / endAnchor :432-443, driven per
+    -- table and per cell by href || target || title. A missing id becomes
+    -- "<object id>_<n>" with a per-graph counter (:395-402). The anchor
+    -- (map rect + begin_anchor) is only emitted when the map data
+    -- CHANGED relative to the parent object and the object has a url or
+    -- explicit tooltip (:403-415); end_anchor closes it. Under
+    -- EMIT_CLUSTERS_LAST (image-map renderer only, gvrender_core_map.c:237)
+    -- the begin/end pair happens after drawing instead of around it.
+
+    ensures: anchors_nested_correctly(lbl)
+}
+
+rule PenColorInheritanceAtBuildTime {
+    when: MakeHtmlLabel(author, obj, lbl)
+
+    -- Build time, not emit time. Root table: if it has no pencolor, it
+    -- takes the owning object's `pencolor` attribute, else its `color`
+    -- attribute, else stays NULL (getPenColor htmltable.c:1845-1855,
+    -- applied at htmltable.c:1912-1914). Positioning then propagates
+    -- downward: a cell inherits the parent table's/cell's pencolor when
+    -- unset (pos_html_cell htmltable.c:1408-1409) and a nested table
+    -- inherits from its enclosing cell (:1558-1559). bgcolors are never
+    -- copied (see rule TableFillComesFromBgcolorOnly). At draw time a NULL
+    -- pencolor still means DEFAULT_COLOR "black" for borders and rules
+    -- (htmltable.c:257, :458-459), never the graph's color.
+
+    ensures: pencolor_resolved(lbl) = inherited_from_object_then_parent(lbl)
+}
+
+rule InvisibleElementsDrawNothing {
+    when: TableDrawSequence(lbl) or CellDrawSequence(cell)
+
+    -- STYLE="INVISIBLE"/"INVIS" (htmllex.c:147-149) on a table
+    -- (htmltable.c:542) or cell (:645) suppresses ALL of that element's
+    -- drawing including its fill, border, rules and - for a table - every
+    -- cell's content, but the anchor bookkeeping still runs (the test is
+    -- after initAnchor, before any drawing).
+
+    ensures: invisible_elements_emit_no_primitives(lbl)
+}
+
+rule DecoratedTableProducesPrimitives {
+    when: MakeHtmlLabel(author, obj, lbl)
+
+    requires: lbl.body = table
+
+    -- The C conditions under which a table label emits ANY primitive
+    -- beyond text spans. A table is decorated iff any of:
+    --   - root table border != 0 (htmltable.c:572) - always true unless
+    --     BORDER=0 or CELLBORDER=0, since the default border is 1
+    --     (htmltable.c:1664-1666, DEFAULT_BORDER htmltable.c:56)
+    --   - root table or ANY element in the tree has bgcolor
+    --     (htmltable.c:545, :646)
+    --   - any cell in the tree has hruled or vruled (htmltable.c:568),
+    --     which happens with ROWS="*" (htmlparse.c:1933-1936 +
+    --     htmltable.c:1224-1225), COLUMNS="*" (htmlparse.c:1944-1946) or
+    --     <VR> (htmlparse.y:329)
+    --   - the root table or any cell has border != 0 (htmltable.c:572,
+    --     :659) - cell borders resolve from the enclosing table's
+    --     CELLBORDER when given, else the table's BORDER when set, else 1
+    --     (size_html_cell htmltable.c:1117-1124, sentinel -1 at
+    --     htmllex.c:601)
+    -- and the test must descend through NESTED TABLES: a cell whose child
+    -- is a table contributes that table's decoration too
+    -- (htmltable.c:662-663). Audit note: the port's current predicate
+    -- (rich/mod.rs:884-888) tests the root table and its direct cells
+    -- only, so a nested decorated table and a rule-only table are
+    -- misclassified as plain and would emit no boundary. Any port that
+    -- keeps the M0 nop boundary must widen the predicate to the whole
+    -- tree plus the rule flags.
+
+    ensures: decorated(lbl) = tree_has_border_or_bgcolor_or_rules(lbl)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant CellContentsAboveTableShapes {
+    for t in HtmlTables:
+        table_draw_order_respected(t)
+}
+
+invariant FillPrimitivesNeverStroke {
+    for t in HtmlTables:
+        t.bgcolor != none implies fill_pen_color(t) = "transparent"
+}
+
+invariant AnchorsBalanced {
+    for l in HtmlLabels:
+        anchor_begins(l) = anchor_ends(l)
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor GraphAuthor {
+    identified_by: LabelObject where kind in {node, edge, graph, cluster}
+}
+
+actor OutputEmitter {
+    identified_by: HtmlLabel
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface LabelBoundary {
+    facing author: GraphAuthor
+
+    provides:
+        MakeHtmlLabel(author, obj, lbl)
+}
+
+surface EmitBoundary {
+    facing writer: OutputEmitter
+
+    provides:
+        EmitLabel(writer, lbl)
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+deferred LabelEscapes.compile          -- see: label-escapes.allium
+deferred AttachAttrs.write             -- see: attach-attrs.allium
+deferred ShapeDraw.round_corners       -- see: shape-draw.allium; the same
+                                       --   round_corners (shapes.c:709) is
+                                       --   reused for ROUNDED html tables
+                                       --   and cells (htmltable.c:273,
+                                       --   :551-553, :652-653)
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "emit_html_rules passes the NEXT cell pointer to extend horizontal rules across incomplete rows (htmltable.c:496-498, :507-509). Is the extension formula (parent box UR.x + pos.x - (cell.UR.x + space/2)) intended to reach the table border, and should a port reproduce it exactly or recompute from the table box?"
+open question "The rounded-table fill insets its corners by border/2 via mkPts (htmltable.c:551-553) while the plain box fill uses the untranslated box (htmltable.c:554) - is the asymmetry intended? A border > 2 visually shrinks a ROUNDED table's fill relative to a square one."
