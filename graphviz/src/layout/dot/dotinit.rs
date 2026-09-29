@@ -128,7 +128,10 @@ fn dot_init_node(g: &mut Graph, st: &mut DotState, id: NodeId) {
     node.rw = rw;
     node.ht = ht;
     node.uf_size = 1; // ND_UF_size(n) = 1
-    // alloc_elist(4/4/2/2/2, …): capacity hints over empty lists
+    // alloc_elist(4/4/2/2/2, …): capacity hints over empty lists.  The
+    // flat_out slot's non-NULL *pointer* is a real state bit flat.c tests
+    // (`state::NodeInfo::flat_out_list`).
+    node.flat_out_list = true;
     let geom = crate::cgraph::model::NodeGeom {
         // ND_bb's projection: C writes the field at emit time from the
         // placed coordinate (emit.c:4140-4143: `LL = coord - (lw, ht/2)`,
@@ -581,10 +584,18 @@ fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         return Ok(());
     }
     // GV_INFO("Starting phase 3 [dot_position]") — dot_position
-    // (dotinit.c:322) is T5; maxphase == 3's `attach_phase_attrs(g, 2)`
-    // (dotinit.c:327-329, "positions will be attached on output") keeps its
-    // interim placement here until T5 lands.
+    // (dotinit.c:320-326): `const int r = dot_position(g); if (r != 0)
+    // return r;`.  A nonzero rc is dot_concentrate's alone
+    // (position.c:133), and the port refuses concentrate loudly above it,
+    // so 0 is the only reachable value.
+    let rc = super::position::dot_position(ctx, g, &mut st)?;
+    debug_assert_eq!(
+        rc, 0,
+        "dot_position rc != 0 is dot_concentrate-only (position.c:133)"
+    );
     if maxphase == 3 {
+        // dotinit.c:327-329 — `attach_phase_attrs(g, 2)` ("positions will
+        // be attached on output") now that position has run.
         attach_phase_attrs(g, &st, 2);
         return Ok(());
     }
@@ -693,7 +704,7 @@ pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
 /// (via `removeFill`, the `NEW_RANK` branch of `dot_layout`).
 fn remove_from_rank(st: &mut DotState, g: GraphIx, n: VNodeId) {
     let rk = st.node[n].rank;
-    let rank = &mut st.graph_mut(g).rank[rk as usize];
+    let rank = &mut st.graph_mut(g).rank[rk];
     if let Some(pos) = rank.v.iter().position(|&v| v == n) {
         rank.v.remove(pos);
         rank.n -= 1;

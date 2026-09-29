@@ -383,11 +383,26 @@ the same multiple-cut-points rule applies there.
   the physical pipeline, 5 new mincross_c.rs oracle pins GREEN, fuzz
   differential caught + fixed the class2 shadow inversion (§6 ledger 27);
   maxphase==3 keeps its interim attach(2) until T5 lands.)*
+  *(T5 follow-up: the interim attach(2) moved to its dotinit.c:327-329
+  position at the T5 integration.)*
 - **T5** position.c (its depmap closure; convenience.c does not exist in
   16.1.0 — the closure is whatever the depmap says) — consumes T4's
-  ND_order. *(SCAFFOLDED 2026-09-29: position.rs 1642 lines unwired +
-  the T5-R1/T5-R3 additive state.rs fields coord/pos/mval; wiring =
-  dotinit.c:322, after T4's.)*
+  ND_order. *(INTEGRATED 2026-09-29: wired at dotinit.c:322 with the
+  maxphase==3 attach moved after it per dotinit.c:327-329; the gate pulled
+  T6's flat.c forward into `layout/dot/flat.rs` — 14 corpus files hit the
+  flat_edges boundary, ported per the realFillRanks precedent (§6 ledger
+  29) — plus selfRightSpace (splines.c:1137) from position.c:257; the
+  dangling flat-matrix test and the flat_out elist pointer lifecycle are
+  modeled as dedicated state bits (§10 items 13/14). GATE: the 900-seed
+  canon fuzz reached `abomination` (flat.c:186) on 4 seeds the corpus
+  never hits with the reference accepting them, so the "loud P24
+  refusal" ruling was reversed and the feature ported: `state::RankVec`
+  (rows + base behind `Index<i32>`) models C's `GD_rank(g)` pointer —
+  abomination is a row prepend + `GD_minrank--`, minrank goes to −1 with
+  all indexing verbatim, cluster Vecs/windows need no translation (§6
+  ledger 29). flat.rs now carries no P24 boundary. Evidence: 347/346
+  tests green, corpus 87/87 ε=0 vs live ref both profiles, 12/12 oracle
+  pins, CI exit 0, fuzz 596/596 byte-exact (304 ref-rejected parses).)*
 - **T6** dotsplines.c + conc.c/flat.c/fastgr.c/sameport.c — spline routing;
   feeds the (T1.5-relocated) clip/inside stack and the emit surface.
   T1.5-review note: consume `common::shape`'s bezier/bezier_clip — NOT

@@ -133,14 +133,12 @@ use crate::layout::dot::decomp;
 use crate::layout::dot::dotinit::mapbool;
 use crate::layout::dot::state::{
     self, find_flat_edge, flat_edge, graph_out_edges, members_of, merge_oneway, AdjMatrix,
-    DotState, EdgeIx, GraphIx, VNodeId, CLUSTER, DOT_ROOT, NEW_RANK, NORMAL, VIRTUAL,
+    DotState, EdgeIx, GraphIx, VNodeId, CLUSTER, DOT_ROOT, FLATORDER, NEW_RANK, NORMAL, VIRTUAL,
 };
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 
 /// const.h:27 — `ED_edge_type` of a reversed flat edge (`flat_rev`).
 const REVERSED: u8 = 3;
-/// const.h:28 — `ED_edge_type` of the `ordered` attribute's flat edges.
-const FLATORDER: u8 = 4;
 /// const.h:99 — the `VAL(node, port)` scale (mincross.c:1611).
 const MC_SCALE: i32 = 256;
 /// mincross.c:160 — `static const double Convergence = .995;`
@@ -207,21 +205,25 @@ impl Default for Mcc {
 }
 
 impl Mcc {
-    /// `GD_rank(g)[r].v[i]` through the window table.
+    /// `GD_rank(g)[r].v[i]` through the window table.  The window table is
+    /// indexed by *row* (`r` minus the graph's rank base) — identical to
+    /// rank-indexing while `base == 0` (all of mincross), and the fresh-row
+    /// rebase (`abomination`, flat.c:186) only precedes the identity-window
+    /// readers in flat.rs.
     fn v_get(&self, st: &DotState, g: GraphIx, r: i32, i: i32) -> VNodeId {
-        let w = self.vwin[g][r as usize];
-        st.graphs[w.storage].rank[r as usize].v[(w.base + i) as usize]
+        let w = self.vwin[g][(r - st.graph(g).rank.base()) as usize];
+        st.graphs[w.storage].rank[r].v[(w.base + i) as usize]
     }
 
     /// `GD_rank(g)[r].v[i] = v` through the window table.
     fn v_set(&mut self, st: &mut DotState, g: GraphIx, r: i32, i: i32, v: VNodeId) {
-        let w = self.vwin[g][r as usize];
-        st.graphs[w.storage].rank[r as usize].v[(w.base + i) as usize] = v;
+        let w = self.vwin[g][(r - st.graph(g).rank.base()) as usize];
+        st.graphs[w.storage].rank[r].v[(w.base + i) as usize] = v;
     }
 
     /// The window record itself (slice sorts, rec_reset_vlists).
-    fn win(&self, g: GraphIx, r: i32) -> Win {
-        self.vwin[g][r as usize]
+    fn win(&self, st: &DotState, g: GraphIx, r: i32) -> Win {
+        self.vwin[g][(r - st.graph(g).rank.base()) as usize]
     }
 
     /// `ND_mval(v)` (types.h:508 macro, field :466) — since the T5-R16
@@ -238,6 +240,26 @@ impl Mcc {
             self.has_port.resize(v + 1, false);
         }
         &mut self.has_port[v]
+    }
+
+    /// Identity windows for the post-mincross readers — `flat_edges` runs
+    /// `rec_save_vlists`/`checkLabelOrder`/`rec_reset_vlists` from the
+    /// position phase (flat.c:294/:332-333), after the [`Mcc`] that
+    /// installed the mincross windows is gone.  C has no windowing at all —
+    /// those calls read the raw `GD_rank(g)[r].v` arrays — and identity
+    /// windows (`storage = g`, `base = 0`) reproduce exactly that on the
+    /// port's model: the root's rank Vecs *are* the storage, and the
+    /// clusters' hold the materialized window copies [`rec_reset_vlists`]
+    /// wrote at cleanup2 (module docs), so a raw read is C's aliased view.
+    pub fn with_identity_windows(st: &DotState) -> Mcc {
+        let mut mcc = Mcc::default();
+        mcc.vwin = st
+            .graphs
+            .iter()
+            .enumerate()
+            .map(|(gi, gd)| vec![Win { storage: gi, base: 0 }; gd.rank.n_rows()])
+            .collect();
+        mcc
     }
 }
 
@@ -696,7 +718,7 @@ pub fn check_label_order(
 ) {
     let mut lg: Option<LabelGraph> = None;
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        let rk_n = st.graph(gi).rank[r as usize].n;
+        let rk_n = st.graph(gi).rank[r].n;
         for j in 0..rk_n {
             let u = mcc.v_get(st, gi, r, j);
             if alg(st, u) {
@@ -814,9 +836,9 @@ fn init_mccomp(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx, c: usize) {
     st.graph_mut(gi).nlist = Some(head.expect("GD_comp(g).list[c]"));
     if c > 0 {
         for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-            let advance = st.graph(gi).rank[r as usize].n;
-            mcc.vwin[gi][r as usize].base += advance; // GD_rank(g)[r].v += n
-            st.graph_mut(gi).rank[r as usize].n = 0;
+            let advance = st.graph(gi).rank[r].n;
+            mcc.vwin[gi][(r - st.graph(gi).rank.base()) as usize].base += advance; // GD_rank(g)[r].v += n
+            st.graph_mut(gi).rank[r].n = 0;
         }
     }
 }
@@ -999,7 +1021,7 @@ fn mincross_clust(
 /// order, which merge_ranks set to the block's `ipos`.
 fn install_windows(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        let ri = r as usize;
+        let ri = r;
         let n = st.graph(gi).rank[ri].n;
         let first = st.graph(gi).rank[ri].v.first().copied().unwrap_or(NULLV);
         let base = if n > 0 && first != NULLV {
@@ -1007,7 +1029,7 @@ fn install_windows(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
         } else {
             0
         };
-        mcc.vwin[gi][ri] = Win {
+        mcc.vwin[gi][(ri - st.graph(gi).rank.base()) as usize] = Win {
             storage: DOT_ROOT,
             base,
         };
@@ -1034,9 +1056,7 @@ fn left2right(mcc: &Mcc, _g: &Graph, st: &DotState, gi: GraphIx, v: VNodeId, w: 
     } else if st.node[v].clust != st.node[w].clust {
         return true;
     }
-    let m = st.graph(gi).rank[st.node[v].rank.max(0) as usize]
-        .flat
-        .as_ref();
+    let m = st.graph(gi).rank[st.node[v].rank].flat.as_ref();
     let Some(m) = m else {
         return false;
     };
@@ -1099,8 +1119,8 @@ fn exchange(mcc: &mut Mcc, st: &mut DotState, v: VNodeId, w: VNodeId) {
 /// `transpose_step` (mincross.c:636-675): one bubble pass over rank `r`.
 fn transpose_step(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, reverse: bool) -> i64 {
     let mut rv: i64 = 0;
-    st.graph_mut(gi).rank[r as usize].candidate = false;
-    let n = st.graph(gi).rank[r as usize].n;
+    st.graph_mut(gi).rank[r].candidate = false;
+    let n = st.graph(gi).rank[r].n;
     for i in 0..n.max(0) - 1 {
         let i = i as i32;
         let v = mcc.v_get(st, gi, r, i);
@@ -1118,23 +1138,23 @@ fn transpose_step(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i
             c0 += in_cross(st, v, w) as i64;
             c1 += in_cross(st, w, v) as i64;
         }
-        if st.graph(gi).rank[(r + 1) as usize].n > 0 {
+        if st.graph(gi).rank[r + 1].n > 0 {
             c0 += out_cross(st, v, w) as i64;
             c1 += out_cross(st, w, v) as i64;
         }
         if c1 < c0 || (c0 > 0 && reverse && c1 == c0) {
             exchange(mcc, st, v, w);
             rv += c0 - c1;
-            st.graph_mut(mcc.root).rank[r as usize].valid = false;
-            st.graph_mut(gi).rank[r as usize].candidate = true;
+            st.graph_mut(mcc.root).rank[r].valid = false;
+            st.graph_mut(gi).rank[r].candidate = true;
 
             if r > st.graph(gi).minrank {
-                st.graph_mut(mcc.root).rank[(r - 1) as usize].valid = false;
-                st.graph_mut(gi).rank[(r - 1) as usize].candidate = true;
+                st.graph_mut(mcc.root).rank[r - 1].valid = false;
+                st.graph_mut(gi).rank[r - 1].candidate = true;
             }
             if r < st.graph(gi).maxrank {
-                st.graph_mut(mcc.root).rank[(r + 1) as usize].valid = false;
-                st.graph_mut(gi).rank[(r + 1) as usize].candidate = true;
+                st.graph_mut(mcc.root).rank[r + 1].valid = false;
+                st.graph_mut(gi).rank[r + 1].candidate = true;
             }
         }
     }
@@ -1145,13 +1165,13 @@ fn transpose_step(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i
 /// nothing (`while (delta >= 1)`).
 fn transpose(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, reverse: bool) {
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        st.graph_mut(gi).rank[r as usize].candidate = true;
+        st.graph_mut(gi).rank[r].candidate = true;
     }
     let mut delta: i64;
     loop {
         delta = 0;
         for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-            if st.graph(gi).rank[r as usize].candidate {
+            if st.graph(gi).rank[r].candidate {
                 delta += transpose_step(mcc, g, st, gi, r, reverse);
             }
         }
@@ -1246,7 +1266,7 @@ fn mincross(
 /// by that order (nodeposcmpf).
 fn restore_best(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        let n = st.graph(gi).rank[r as usize].n;
+        let n = st.graph(gi).rank[r].n;
         for i in 0..n {
             let v = mcc.v_get(st, gi, r, i);
             // ND_order(n) = saveorder(n) — C's int = (double) conversion.
@@ -1257,20 +1277,20 @@ fn restore_best(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
         }
     }
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        st.graph_mut(mcc.root).rank[r as usize].valid = false;
+        st.graph_mut(mcc.root).rank[r].valid = false;
         // qsort(GD_rank(g)[r].v, n, nodeposcmpf) — sorts the window, i.e.
         // the root's array slice in C.  Keys are the nodes' ND_order values,
         // unique within the rank, so the sort's stability is unobservable.
-        let w = mcc.win(gi, r);
-        let n = st.graph(gi).rank[r as usize].n as usize;
-        let mut tmp: Vec<(i32, VNodeId)> = st.graphs[w.storage].rank[r as usize].v
+        let w = mcc.win(st, gi, r);
+        let n = st.graph(gi).rank[r].n as usize;
+        let mut tmp: Vec<(i32, VNodeId)> = st.graphs[w.storage].rank[r].v
             [w.base as usize..w.base as usize + n]
             .iter()
             .map(|&v| (st.node[v].order, v))
             .collect();
         tmp.sort_by(|a, b| nodeposcmpf(st, &a.1, &b.1));
         for (i, &(_, v)) in tmp.iter().enumerate() {
-            st.graphs[w.storage].rank[r as usize].v[w.base as usize + i] = v;
+            st.graphs[w.storage].rank[r].v[w.base as usize + i] = v;
         }
     }
 }
@@ -1278,7 +1298,7 @@ fn restore_best(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
 /// `save_best` (mincross.c:773-782): saveorder(n) = ND_order(n).
 fn save_best(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        let n = st.graph(gi).rank[r as usize].n;
+        let n = st.graph(gi).rank[r].n;
         for i in 0..n {
             let v = mcc.v_get(st, gi, r, i);
             st.node[v].coord.0 = st.node[v].order as f64;
@@ -1316,10 +1336,10 @@ fn merge2(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
     merge_components(mcc, st, gi);
 
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        let ri = r as usize;
+        let ri = r;
         let an = st.graph(gi).rank[ri].an;
         st.graph_mut(gi).rank[ri].n = an;
-        mcc.vwin[gi][ri].base = 0; // GD_rank(g)[r].v = GD_rank(g)[r].av
+        mcc.vwin[gi][(ri - st.graph(gi).rank.base()) as usize].base = 0; // GD_rank(g)[r].v = GD_rank(g)[r].av
         for i in 0..an {
             let v = st.graph(gi).rank[ri].v[i as usize];
             if v == NULLV {
@@ -1355,7 +1375,7 @@ fn cleanup2(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, nc: i64, h
 
     // remove node temporary edges for ordering nodes
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        let ri = r as usize;
+        let ri = r;
         let n = st.graph(gi).rank[ri].n;
         for i in 0..n {
             let v = mcc.v_get(st, gi, r, i);
@@ -1393,7 +1413,7 @@ fn neighbor(mcc: &Mcc, st: &DotState, v: VNodeId, dir: i32) -> Option<VNodeId> {
     // violate (VNodeId is always valid).
     let r = st.node[v].rank;
     let order = st.node[v].order;
-    let w = mcc.vwin[mcc.root][r as usize];
+    let w = mcc.vwin[mcc.root][(r - st.graph(mcc.root).rank.base()) as usize];
     let idx = w.base + if dir < 0 {
         if order > 0 {
             order - 1
@@ -1408,7 +1428,7 @@ fn neighbor(mcc: &Mcc, st: &DotState, v: VNodeId, dir: i32) -> Option<VNodeId> {
     if idx < 0 {
         return None;
     }
-    let slot = st.graphs[w.storage].rank[r as usize].v.get(idx as usize).copied();
+    let slot = st.graphs[w.storage].rank[r].v.get(idx as usize).copied();
     match slot {
         Some(rv) if rv != NULLV => {
             debug_assert!(
@@ -1513,11 +1533,22 @@ pub fn rec_reset_vlists(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx
             let u_order = st.node[u].order;
             let w_order = st.node[w].order;
             // GD_rank(g)[r].v = GD_rank(dot_root(g))[r].v + ND_order(u)
-            mcc.vwin[gi][r as usize] = Win {
+            mcc.vwin[gi][(r - st.graph(gi).rank.base()) as usize] = Win {
                 storage: DOT_ROOT,
                 base: u_order,
             };
-            st.graph_mut(gi).rank[r as usize].n = w_order - u_order + 1;
+            st.graph_mut(gi).rank[r].n = w_order - u_order + 1;
+            // Materialize the window copy: C's GD_rank(g)[r].v is a live
+            // pointer into the root's array (cluster.c:242 aliasing), so
+            // every reader after cleanup2 — position.c's contain_nodes/
+            // separate_subclust and T6's flat/conc/splines — sees the
+            // reordered window.  The port's Vec cannot alias the root
+            // arena, and cleanup2 runs after mincross's last reorder, so
+            // copying the slice here is exact for the rest of dot_layout.
+            let win = st.graph(DOT_ROOT).rank[r].v
+                [u_order as usize..=(w_order as usize)]
+                .to_vec();
+            st.graph_mut(gi).rank[r].v = win;
         }
     }
 }
@@ -1750,7 +1781,7 @@ fn flat_search(
 /// searches (see [`flat_search`]'s doc).
 fn flat_breakcycles(mcc: &mut Mcc, ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, gi: GraphIx) {
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        let ri = r as usize;
+        let ri = r;
         let n = st.graph(gi).rank[ri].n;
         let mut m: Option<AdjMatrix> = None; // GD_rank(g)[r].flat
         for i in 0..n {
@@ -1770,6 +1801,11 @@ fn flat_breakcycles(mcc: &mut Mcc, ctx: &mut LayoutCtx, g: &Graph, st: &mut DotS
                 }
             }
             st.graph_mut(gi).rank[ri].flat = Some(m);
+            // C frees this matrix by value in cleanup2, leaving the field
+            // dangling-non-NULL; the port frees to None and records the
+            // allocation here (state.rs's `flat_allocated`, flat.c:279's
+            // abomination gate reads it).
+            st.graph_mut(gi).rank[ri].flat_allocated = true;
         }
     }
 }
@@ -1825,7 +1861,7 @@ fn flat_reorder(mcc: &mut Mcc, ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState
         return;
     }
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        let ri = r as usize;
+        let ri = r;
         if st.graph(gi).rank[ri].n == 0 {
             continue;
         }
@@ -1922,7 +1958,7 @@ fn flat_reorder(mcc: &mut Mcc, ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState
 /// arithmetic on the window.
 fn reorder(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, reverse: bool, hasfixed: bool) {
     let mut changed = 0usize;
-    let n = st.graph(gi).rank[r as usize].n;
+    let n = st.graph(gi).rank[r].n;
     let mut ep = n; // ep = vlist + GD_rank(g)[r].n
 
     let mut nelt = n - 1;
@@ -1988,9 +2024,9 @@ fn reorder(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, rev
     }
 
     if changed > 0 {
-        st.graph_mut(mcc.root).rank[r as usize].valid = false;
+        st.graph_mut(mcc.root).rank[r].valid = false;
         if r > 0 {
-            st.graph_mut(mcc.root).rank[(r - 1) as usize].valid = false;
+            st.graph_mut(mcc.root).rank[r - 1].valid = false;
         }
     }
 }
@@ -2067,9 +2103,9 @@ fn local_cross(st: &DotState, l: &[EdgeIx], dir: i32) -> i32 {
 fn rcross(mcc: &mut Mcc, st: &DotState, r: i32) -> i64 {
     let mut cross: i64 = 0;
     let mut max: i32 = 0;
-    let n = st.graph(mcc.root).rank[r as usize].n;
+    let n = st.graph(mcc.root).rank[r].n;
 
-    let mut count = vec![0i32; (st.graph(mcc.root).rank[(r + 1) as usize].n + 1) as usize];
+    let mut count = vec![0i32; (st.graph(mcc.root).rank[r + 1].n + 1) as usize];
 
     for top in 0..n {
         let v = mcc.v_get(st, mcc.root, r, top);
@@ -2097,7 +2133,7 @@ fn rcross(mcc: &mut Mcc, st: &DotState, r: i32) -> i64 {
             cross += local_cross(st, &st.node[v].out, 1) as i64;
         }
     }
-    for bot in 0..st.graph(mcc.root).rank[(r + 1) as usize].n {
+    for bot in 0..st.graph(mcc.root).rank[r + 1].n {
         let v = mcc.v_get(st, mcc.root, r + 1, bot);
         if *mcc.has_port(v) {
             cross += local_cross(st, &st.node[v].inn, -1) as i64;
@@ -2114,13 +2150,13 @@ fn ncross(mcc: &mut Mcc, st: &mut DotState) -> i64 {
     let minrank = st.graph(g).minrank;
     let maxrank = st.graph(g).maxrank;
     for r in minrank..maxrank {
-        if st.graph(g).rank[r as usize].valid {
-            count += st.graph(g).rank[r as usize].cache_nc;
+        if st.graph(g).rank[r].valid {
+            count += st.graph(g).rank[r].cache_nc;
         } else {
             let nc = rcross(mcc, st, r);
-            st.graph_mut(g).rank[r as usize].cache_nc = nc;
+            st.graph_mut(g).rank[r].cache_nc = nc;
             count += nc;
-            st.graph_mut(g).rank[r as usize].valid = true;
+            st.graph_mut(g).rank[r].valid = true;
         }
     }
     count
@@ -2201,7 +2237,7 @@ fn val(st: &DotState, e: EdgeIx, head: bool) -> i32 {
 fn medians(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx, r0: i32, r1: i32) -> bool {
     let mut hasfixed = false;
 
-    let n = st.graph(gi).rank[r0 as usize].n;
+    let n = st.graph(gi).rank[r0].n;
     for i in 0..n {
         let n0 = mcc.v_get(st, gi, r0, i);
         let mut j = 0usize;
@@ -2257,7 +2293,7 @@ fn medians(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx, r0: i32, r1: i32) -> b
             }
         }
     }
-    for i in 0..st.graph(gi).rank[r0 as usize].n {
+    for i in 0..st.graph(gi).rank[r0].n {
         let n0 = mcc.v_get(st, gi, r0, i);
         if st.node[n0].out.is_empty() && st.node[n0].inn.is_empty() {
             hasfixed |= flat_mval(st, n0);
@@ -2319,7 +2355,8 @@ pub fn allocate_ranks(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx) 
         }
     }
 
-    st.graph_mut(gi).rank = vec![state::RankInfo::default(); (maxrank + 2).max(0) as usize];
+    st.graph_mut(gi).rank =
+        state::RankVec::from_rows(vec![state::RankInfo::default(); (maxrank + 2).max(0) as usize]);
     // the window table is sparse over the graph arena — grow to index `gi`
     if mcc.vwin.len() <= gi {
         mcc.vwin.resize(gi + 1, Vec::new());
@@ -2332,11 +2369,11 @@ pub fn allocate_ranks(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx) 
         (maxrank + 2).max(0) as usize
     ];
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        let ri = r as usize;
-        let an = cn[ri] + 1;
+        let ri = r;
+        let an = cn[ri as usize] + 1;
         st.graph_mut(gi).rank[ri].an = an; // .an = .n = cn[r] + 1
         st.graph_mut(gi).rank[ri].n = an;
-        st.graph_mut(gi).rank[ri].v = vec![NULLV; cn[ri] as usize + 1];
+        st.graph_mut(gi).rank[ri].v = vec![NULLV; cn[ri as usize] as usize + 1];
         st.graph_mut(gi).rank[ri].av = st.graph(gi).rank[ri].v.clone(); // av = v
     }
 }
@@ -2384,7 +2421,7 @@ pub fn install_in_rank(
     n: VNodeId,
 ) -> Result<(), LayoutFailure> {
     let r = st.node[n].rank;
-    let ri = r as usize;
+    let ri = r;
     let i = st.graph(gi).rank[ri].n;
 
     if st.graph(gi).rank[ri].an <= 0 {
@@ -2430,7 +2467,7 @@ pub fn install_in_rank(
     }
     // `GD_rank(g)[r].v + ND_order(n) > GD_rank(g)[r].av +
     // GD_rank(Root)[r].an` — pointer arithmetic: base + order > Root.an
-    if mcc.win(gi, r).base + st.node[n].order > st.graph(mcc.root).rank[ri].an {
+    if mcc.win(st, gi, r).base + st.node[n].order > st.graph(mcc.root).rank[ri].an {
         let nname = agnameof_node(g, st, n);
         let order = st.node[n].order;
         let root_an = st.graph(mcc.root).rank[ri].an;
@@ -2469,7 +2506,7 @@ pub fn build_ranks(
     // documented-not-ported.
 
     for i in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        st.graph_mut(gi).rank[i as usize].n = 0;
+        st.graph_mut(gi).rank[i].n = 0;
     }
 
     // if this is a cluster, we need to walk GD_nlist backward to preserve
@@ -2498,12 +2535,12 @@ pub fn build_ranks(
     }
     debug_assert!(q.is_empty(), "mincross.c:1258 assert(LIST_IS_EMPTY(&q))");
     for i in st.graph(gi).minrank..=st.graph(gi).maxrank {
-        st.graph_mut(mcc.root).rank[i as usize].valid = false;
+        st.graph_mut(mcc.root).rank[i].valid = false;
         // GD_flip(cluster) is always false in C: dot_init_subg
         // (dotinit.c:29-46) allocates the record zero-filled and propagates
         // no flip, so the exchange arm is dead — kept for fidelity.
-        if st.graph(gi).flip() && st.graph(gi).rank[i as usize].n > 0 {
-            let num_nodes_1 = st.graph(gi).rank[i as usize].n - 1;
+        if st.graph(gi).flip() && st.graph(gi).rank[i].n > 0 {
+            let num_nodes_1 = st.graph(gi).rank[i].n - 1;
             let half_num_nodes_1 = num_nodes_1 / 2;
             for j in 0..=half_num_nodes_1 {
                 let vj = mcc.v_get(st, gi, i, j);

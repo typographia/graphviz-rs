@@ -66,6 +66,8 @@ pub const NORMAL: u8 = 0;
 pub const VIRTUAL: u8 = 1;
 /// const.h:26 — encode edges in the node position phase.
 pub const SLACKNODE: u8 = 2;
+/// const.h:28 — `ED_edge_type` of a reversed flat edge (`flat_rev`).
+pub const FLATORDER: u8 = 4;
 /// const.h:29 — for ranking clusters (`ED_edge_type`).
 pub const CLUSTER_EDGE: u8 = 5;
 /// const.h:38 — concentrated multi-edges (`ED_edge_type`).
@@ -225,6 +227,73 @@ pub struct RankInfo {
     /// ([`AdjMatrix`], mincross.c:38; allocated by mincross's `new_matrix`,
     /// TODO(T4)).
     pub flat: Option<AdjMatrix>,
+    /// C's dangling-non-NULL lifecycle for the field above: cleanup2 frees
+    /// the matrix *by value* (mincross.c:865, `free_matrix` — mincross.c:
+    /// 416-421 — does not NULL the caller's slot), so flat.c:279's
+    /// `GD_rank(g)[0].flat` test reads "a flat matrix was allocated here at
+    /// `flat_breakcycles`" forever after.  The port frees `flat` to `None`;
+    /// this bit preserves the dangling pointer's truth (§10 item 13).
+    pub flat_allocated: bool,
+}
+
+/// `GD_rank(g)` (types.h:314 `rank_t *`), the rank-row container, addressed
+/// by **rank value**: `rows` is the allocation and `base` is the rank value
+/// naming `rows[0]`.  C expresses the same shape with a raw pointer —
+/// `abomination` (flat.c:186-204) reallocates one slot larger and reassigns
+/// `GD_rank(g) = rptr + 1`, so `GD_rank(g)[-1]` addresses a fresh empty
+/// rank while every existing row keeps its index — and the port's
+/// `Index<i32>` performs the identical translation, so each `GD_rank(g)[r]`
+/// in the C text ports to `st.graph(gi).rank[r]` verbatim, −1 included.
+#[derive(Clone, Default)]
+pub struct RankVec {
+    rows: Vec<RankInfo>,
+    base: i32,
+}
+
+impl RankVec {
+    /// Wrap freshly allocated rows — `allocate_ranks` (mincross.c:1141)
+    /// calloc'd the array with `GD_rank(g)` at `rptr`, i.e. base 0.
+    pub fn from_rows(rows: Vec<RankInfo>) -> Self {
+        RankVec { rows, base: 0 }
+    }
+
+    /// Allocation length (the window table in mincross.rs is sized from it;
+    /// not a rank bound — iterate `minrank..=maxrank` for live rows).
+    pub fn n_rows(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The rank value addressing `rows[0]` (C: the `GD_rank(g)` pointer).
+    pub fn base(&self) -> i32 {
+        self.base
+    }
+
+    /// `abomination`'s fresh row (flat.c:196-201): calloc'd slot — n=an=0,
+    /// empty v/av lists, `flat` NULL (so the port's `flat_allocated` is
+    /// false) — with `ht1=ht2=pht1=pht2=1`; shifts no existing row.  The
+    /// caller decrements `GD_minrank` (flat.c:203).
+    pub fn prepend_fresh_row(&mut self) {
+        let mut row = RankInfo::default();
+        row.ht1 = 1.0;
+        row.ht2 = 1.0;
+        row.pht1 = 1.0;
+        row.pht2 = 1.0;
+        self.rows.insert(0, row);
+        self.base -= 1;
+    }
+}
+
+impl std::ops::Index<i32> for RankVec {
+    type Output = RankInfo;
+    fn index(&self, r: i32) -> &RankInfo {
+        &self.rows[(r - self.base) as usize]
+    }
+}
+
+impl std::ops::IndexMut<i32> for RankVec {
+    fn index_mut(&mut self, r: i32) -> &mut RankInfo {
+        &mut self.rows[(r - self.base) as usize]
+    }
 }
 
 /// C `layout_t` (types.h:218-232), the `GD_drawing` facts `graph_init`
@@ -289,11 +358,11 @@ pub struct GraphInfo {
     /// zero-initialized like C's `agbindrec` records.
     pub minrank: i32,
     pub maxrank: i32,
-    /// `GD_rank(g)` (types.h:314 `rank_t *`), **indexed by rank value**.
-    /// C allocates the array with a `-1` slot (dotinit.c:170-171 frees
-    /// `GD_rank(g)-1` when `GD_minrank(g) == -1`); the port's Vec starts at
-    /// 0 and T3's `allocate_ranks` owns the offset arithmetic.
-    pub rank: Vec<RankInfo>,
+    /// `GD_rank(g)` (types.h:314 `rank_t *`), addressed by rank value —
+    /// [`RankVec`] carries the base that C keeps in the raw pointer
+    /// (`abomination`'s one-slot-down rebase, flat.c:186; dotinit.c:170-171
+    /// frees `GD_rank(g)-1` when `GD_minrank(g) == -1` on the same shape).
+    pub rank: RankVec,
     /// `GD_nlist(g)` (types.h:312) — the fast node list head.
     pub nlist: Option<VNodeId>,
     /// `GD_comp(g)` (types.h:341 `nlist_t`) — the connected-component heads
@@ -474,6 +543,15 @@ pub struct NodeInfo {
     pub flat_in: Vec<EdgeIx>,
     /// `ND_other(n)` (types.h:514).
     pub other: Vec<EdgeIx>,
+    /// `ND_flat_out(n).list != NULL` — the elist *pointer's* lifecycle,
+    /// which the Vec above cannot express.  Real nodes get it eagerly
+    /// (dot_init_node, dotinit.c:53 `alloc_elist(2, ND_flat_out(n))`);
+    /// virtual nodes get it on the first `flat_edge` append (fastgr.c:217
+    /// `elist_append` recallocs NULL = malloc).  Never cleared: zapinlist
+    /// (fastgr.c:96-106) shrinks the size but keeps the buffer, so C's
+    /// flat.c `if (ND_flat_out(n).list)` gates are this bit, not an
+    /// emptiness test (§10 item 14).
+    pub flat_out_list: bool,
     /// `ND_coord(n)` (types.h:490 macro, `Agnodeinfo_t.coord` types.h:414
     /// `pointf`) — the placed x/y in points.  Zero-initialized like C's
     /// `agbindrec` record; the position phase writes it (`set_xcoords`,
@@ -495,6 +573,10 @@ pub struct NodeInfo {
     /// — T6 — which is why it lives in [`DotState`] and not a phase-local
     /// table (T5-R16).  Zero-initialized like C's `agbindrec` record.
     pub mval: f64,
+    /// `ND_alg(n)` (types.h:484) — the labeled-flat-edge marker: `flat_node`
+    /// (flat.c:183) points it at the labeled edge the vnode was created for;
+    /// `checkLabelOrder` (mincross.c:298) gates on it.  `None` = C's NULL.
+    pub alg: Option<EdgeIx>,
 }
 
 /// The per-edge record (C `Agedgeinfo_t` types.h:543-576, `ED_` accessor
@@ -534,6 +616,12 @@ pub struct EdgeInfo {
     /// `ED_to_virt(e)` (types.h:571) — the edge's first virtual
     /// representative.
     pub to_virt: Option<EdgeIx>,
+    /// `ED_adjacent(e)` (types.h:584) — a flat edge whose endpoints are
+    /// adjacent (only unlabeled virtuals between them); set by
+    /// `checkFlatAdjacent` (flat.c:211-240) at position time.
+    pub adjacent: bool,
+    /// `ED_dist(e)` (types.h:602) — flat-edge label width (flat.c:301/:321).
+    pub dist: f64,
     /// `ED_to_orig(e)` (types.h:598) — a fast edge's original edge.
     pub to_orig: Option<EdgeIx>,
     /// `ED_tail_port(e)` (types.h:597) / `ED_head_port(e)` (types.h:588).
@@ -565,6 +653,8 @@ impl Default for EdgeInfo {
             edge_type: 0,
             conc_opp_flag: false,
             to_virt: None,
+            adjacent: false,
+            dist: 0.0,
             to_orig: None,
             tail_port: Port::center(),
             head_port: Port::center(),
@@ -1013,6 +1103,10 @@ pub fn delete_fast_node(st: &mut DotState, g: GraphIx, n: VNodeId) {
 /// `flat_edge` (fastgr.c:270-275).
 pub fn flat_edge(st: &mut DotState, g: GraphIx, e: EdgeIx) {
     let (tail, head) = (st.edge[e].tail, st.edge[e].head);
+    // fastgr.c:217 — elist_append over the eagerly-allocated (real node) or
+    // NULL (virtual node) list: the append makes the pointer non-NULL for
+    // virtual nodes too.
+    st.node[tail].flat_out_list = true;
     st.node[tail].flat_out.push(e);
     st.node[head].flat_in.push(e);
     let root = st.dot_root();

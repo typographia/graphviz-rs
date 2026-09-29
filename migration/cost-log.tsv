@@ -36,3 +36,6 @@ step4-t4t5-fix	2026-09-29	34.4	0	1	sonnet fixer 18/18 applied (2 brief overrides
 step4-t4t5-gate	2026-09-29	0.9	2400	1	gate GREEN: build 0 warn, 355/355 + 12/12 ignored, canon 87/87 CI exit 0; settings toggle DENIED by session guard (deny list non-blocking, referees ran as-is)
 step4-t4-integrate	2026-09-29	-	-	0	controller (session)
 step4-t4-gate	2026-09-29	-	-	0	controller (session)
+step4-t5-integrate	2026-09-29	-	-	0	controller (session): T5 wired (dotinit.c:322 + maxphase==3 attach move); gate pulled T6 flat.c forward (flat.rs, 336 C lines) + selfRightSpace; ledger 29; §10 items 13/14 state-bit models
+step4-t5-gate	2026-09-29	-	-	0	controller (session): suite all-green debug+release (CI exit 0), 12/12 oracle pins, corpus canon 87/87 ε=0 vs live ref (debug+release); canon carries pos= (full pipeline); -Tdot/-Tjson diffs are the unported emit surface (T7+), not gated
+step4-t5-gate-abomination	2026-09-29	-	-	0	controller (session): 900-seed fuzz reached abomination (flat.c:186) on 0x5EED600D+239/240/823/824 (ref accepts all 4) — loud-P24 ruling reversed, feature ported; state::RankVec (rows+base, Index<i32>) replaces Vec<RankInfo>, ~154 index sites verbatim, vwin slots row-indexed; gate re-run all green (347/346 tests, corpus 87/87 ε=0 debug+release, 12/12 pins, CI 0); fuzz 596/596 byte-exact vs live ref

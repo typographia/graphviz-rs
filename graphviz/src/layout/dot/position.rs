@@ -21,15 +21,15 @@
 //!
 //! # Rank-array indexing
 //!
-//! Every `GD_rank(g)[r]` is [`state::GraphInfo::rank`] indexed **by rank value**
-//! (`r as usize`), the port convention T3 established (dotinit.rs:690,
-//! cluster.rs:335) — C's array is base+offset with the slots below
-//! `GD_minrank` never visited; the port's Vec starts at rank 0 and those
-//! slots are simply unused.  C's calloc'd slots beyond `rank[r].n` read
-//! NULL: where C *tests* such a slot (`rank[i].v[j+1]`, `v[0] == NULL`) the
-//! port uses `.get()`/`.first()` conditioned on `n`; where C dereferences
-//! one unguarded the port indexes directly — a panic is the loud INVARIANT
-//! translation, never a silent substitute (DEV-009).
+//! Every `GD_rank(g)[r]` is [`state::GraphInfo::rank`] indexed **by rank
+//! value** — [`state::RankVec`] carries C's array-and-pointer shape with
+//! the base explicit, so `r` ports verbatim, `−1` included after
+//! `abomination` (flat.c:186) rebases the array one slot down.  C's
+//! calloc'd slots beyond `rank[r].n` read NULL: where C *tests* such a slot
+//! (`rank[i].v[j+1]`, `v[0] == NULL`) the port uses `.get()`/`.first()`
+//! conditioned on `n`; where C dereferences one unguarded the port indexes
+//! directly — a panic is the loud INVARIANT translation, never a silent
+//! substitute (DEV-009).
 //!
 //! # What lives elsewhere (the 1:1 ledger)
 //!
@@ -46,38 +46,27 @@
 //!
 //! # P24 loud scaffold boundaries
 //!
-//! Three position.c callees belong to T6.  `dot_concentrate` (conc.c,
-//! position.c:133) and `selfRightSpace` (splines.c:1137-1157, the RULEBOOK
-//! §2 self-edge router family) are loud `unimplemented!` scaffolds (the
-//! [`super::cluster`] `enqueue_neighbors` precedent).  `flat_edges`
-//! (flat.c:258-336) is the third: since T5-R3 its boundary is a P24
-//! `UnimplementedFeature` that fires only when the graph actually holds a
-//! flat edge — the no-op condition derived from flat.c:266-277's two scans
-//! ([`has_flat_edge`]) — so a flat-free graph proceeds exactly where C's
-//! `flat_edges(g)` call would do nothing, and a flat-edge graph waits for
-//! T6 rather than silently skipping the call.
+//! One position.c callee belongs to T6: `dot_concentrate` (conc.c,
+//! position.c:133), a loud `unimplemented!` scaffold (the
+//! [`super::cluster`] `enqueue_neighbors` precedent).  The other two T5-R3
+//! scaffolds landed at the T5 integration: `flat_edges` as [`super::flat`]
+//! (fully ported, abomination included — flat.rs module docs) and
+//! `selfRightSpace` (splines.c:1137-1157) as [`self_right_space`], pulled
+//! forward because self-loop graphs reach it live.
 //!
-//! TODO(T5 integration): C's `flat_edges` calls `rec_save_vlists(g)`
-//! UNCONDITIONALLY (flat.c:294) — including on the flat-free path this
-//! module now walks through — and the `reset` arm closes with
-//! `checkLabelOrder(g); rec_reset_vlists(g)` (flat.c:331-334).  Resolve at
-//! integration whether the port's rank-snapshot machinery covers this save
-//! (and its `rec_reset_vlists` restore) on the flat-free path: the save is
-//! `rec_save_vlists` (mincross.c:923-929, already ported at
-//! `super::mincross::rec_save_vlists` behind an [`Mcc`][super::mincross::Mcc]
-//! thread), whose per-graph body is `save_vlist` (mincross.c:914-921) —
-//! `if (GD_rankleader(g)) for (r = GD_minrank(g); r <= GD_maxrank(g); r++)
-//! GD_rankleader(g)[r] = GD_rank(g)[r].v[0];`, i.e. a Mcc-free loop over
-//! `st.graph(gi).rank[r].v[0]` → `rankleader[r]` if a standalone port is
-//! ever needed.  Do NOT port it now.
+//! RESOLVED at the T5 integration: flat.c's unconditional
+//! `rec_save_vlists(g)` (flat.c:294) and the reset arm's
+//! `checkLabelOrder(g); rec_reset_vlists(g)` (flat.c:331-334) run through
+//! `super::mincross` behind an identity-window
+//! [`Mcc`][super::mincross::Mcc] (`Mcc::with_identity_windows`), which
+//! reproduces C's raw-array reads after the mincross-window thread is
+//! gone.
 //!
 //! # Schema gaps (T5 scaffolding, controller-reported)
 //!
-//! * `ND_alg(u)` (types.h:484) and `ED_dist(e)` (types.h:602) — read at
-//!   position.c:270/:307, written only by flat.c:183/:301/:321 (T6).  The
-//!   local accessors [`nd_alg`]/[`ed_dist`] return C's zero-filled values,
-//!   provably correct while the flat.c boundary stands; they re-home to
-//!   `DotState` fields when T6 lands flat.c.
+//! * `ND_alg(u)` (types.h:484) and `ED_dist(e)` (types.h:602) — real
+//!   `DotState` fields since the T5 integration (flat.rs writes them at
+//!   flat.c:183/:301/:321); position.c:270/:307 read the fields directly.
 //! * `GD_ln`/`GD_rn`/`GD_ht1`/`GD_ht2`/`GD_border`/`GD_bb`/`GD_label`
 //!   (types.h:336/:337/:290/:291/:284/:283/:282) — the per-graph slice this
 //!   phase owns but the frozen schema does not carry yet ([`state`] module
@@ -239,39 +228,49 @@ impl PosTables {
 /// node(s).\n` record, then the INT_MAX clamp, layout continuing (design
 /// §6.4).  `make_aux_edge` applies it before `ED_minlen = ROUND(len)`.
 ///
-/// `ND_alg` (types.h:484) at position.c:270 — see [`nd_alg`].
+/// `ND_alg` (types.h:484) at position.c:270 — the real
+/// [`state::NodeInfo::alg`] field since the T5 integration (flat.rs writes
+/// it).
 ///
 /// `ND_mval` (types.h:508, field :466) at position.c:244 — the real
 /// [`state::NodeInfo::mval`] field since T5-R16 (module docs); this phase
 /// only writes it.
-
-/// `ND_alg(u)` (types.h:484) — the flat-edge-label virtual node's edge.
-/// Its only writer on this path is flat.c:183, inside `flat_edges` — the
-/// T6 loud boundary in [`dot_position`] — so the value is provably `None`
-/// until T6 lands.  Re-homes to `DotState::NodeInfo` then (flat.c also
-/// feeds mincross.c:305 and dotsplines.c:205/:293).
-fn nd_alg(_st: &DotState, _u: VNodeId) -> Option<EdgeIx> {
-    None
-}
-
-/// `ED_dist(e)` (types.h:602) — the flat-edge label distance, written only
-/// at flat.c:301/:321 (the same T6 boundary); C's `agbindrec` zero-fills
-/// the field until then, which is what position.c:307's `ROUND(ED_dist(e))`
-/// reads.
-fn ed_dist(_st: &DotState, _e: EdgeIx) -> f64 {
-    0.0
-}
-
-/// `selfRightSpace` (splines.c:1137-1157) — the self-edge router family's
-/// right-side space (`SELF_EDGE_SIZE` const.h:98 + label width).  T6 owns
-/// the family (RULEBOOK §2 pins the router and its anchors); the scaffold
-/// refuses loudly.  Reached from [`make_lr_constraints`] whenever
-/// `ND_other` holds a self-edge (a self-loop in the input).
-fn self_right_space(_st: &DotState, _e: EdgeIx) -> f64 {
-    unimplemented!(
-        "selfRightSpace (splines.c:1137) — T6 (self-edge router family); \
-         reached from make_LR_constraints (position.c:257)"
-    )
+//
+// (floating field notes — C anchor record, not an item doc)
+//
+/// `selfRightSpace` (common/splines.c:1137-1157) — the right-side space one
+/// self-edge reserves: `SELF_EDGE_SIZE` (const.h:98) plus the label width,
+/// unless the ports put the edge on the left or pin both ends to the same
+/// top/bottom side.  Pulled forward from T6 at the T5 integration:
+/// position.c:257 needs it live for any graph holding a self-loop (the
+/// RULEBOOK §2 router family it belongs to — makeSelfEdge — stays T6).
+fn self_right_space(st: &DotState, e: EdgeIx) -> f64 {
+    const SELF_EDGE_SIZE: f64 = 18.0; // const.h:98
+    const SIDE_BOTTOM: u8 = 1 << 0; // const.h:117
+    const SIDE_TOP: u8 = 1 << 2; // const.h:119
+    const SIDE_LEFT: u8 = 1 << 3; // const.h:120
+    let tp = &st.edge[e].tail_port;
+    let hp = &st.edge[e].head_port;
+    if (!tp.defined && !hp.defined)
+        || ((tp.side & SIDE_LEFT) == 0
+            && (hp.side & SIDE_LEFT) == 0
+            && (tp.side != hp.side || (tp.side & (SIDE_TOP | SIDE_BOTTOM)) == 0))
+    {
+        let mut sw = SELF_EDGE_SIZE;
+        if let Some(l) = &st.edge[e].label {
+            // GD_flip(agraphof(aghead(e))) — the head lives on the root
+            // graph at position time.
+            let label_width = if st.graph(DOT_ROOT).flip() {
+                l.dimen.1
+            } else {
+                l.dimen.0
+            };
+            sw += label_width;
+        }
+        sw
+    } else {
+        0.0
+    }
 }
 
 /// C `ROUND(f)` (arith.h:48).  [`state`] carries a private instance (used
@@ -356,7 +355,7 @@ fn connect_graph(ctx: &mut LayoutCtx, st: &mut DotState, t: &mut PosTables, gi: 
     let minrank = st.graph(gi).minrank;
     let maxrank = st.graph(gi).maxrank;
     for r in minrank..=maxrank {
-        let ru = r as usize;
+        let ru = r;
         let rp = st.graph(gi).rank[ru].clone();
         let mut found = false;
         let mut tp: Option<VNodeId> = None;
@@ -392,17 +391,20 @@ fn connect_graph(ctx: &mut LayoutCtx, st: &mut DotState, t: &mut PosTables, gi: 
         }
         let tp = st.graph(gi).rank[ru].v[0]; // C resets `tp = rp->v[0]`
         // `hp = (rp+1)->v[0]` below maxrank, `(rp-1)->v[0]` at maxrank.
-        // C's rank array carries a zeroed -1 slot (dotinit.c:170-171), so
-        // the r == minrank == maxrank == 0 corner reads NULL there and dies
-        // at the assert; the port's Vec has no -1 slot, hence the explicit
-        // None.  The v[0] reads themselves are the unguarded-slot invariant
-        // (module docs).
+        // C's allocation is base-0 (allocate_ranks, mincross.c:1141 — no
+        // −1 slot exists before abomination's rebase, whose fresh row this
+        // arm reads correctly once GD_minrank went to −1), so the
+        // r == minrank == maxrank == 0 corner reads heap memory one slot
+        // before the array and dies at the assert — C UB feeding a live
+        // assert.  The port's None arm is the INVARIANT translation: the
+        // assert fires instead of guessing at garbage.  The v[0] reads
+        // themselves are the unguarded-slot invariant (module docs).
         let hp = if r < maxrank {
             st.graph(gi).rank[ru + 1].v.first().copied()
         } else if r > 0 {
             st.graph(gi).rank[ru - 1].v.first().copied()
         } else {
-            None // C's GD_rank(g)[-1] slot — zeroed, so v[0] is NULL
+            None // C reads GD_rank(g)[-1] — pre-allocation UB, then assert(hp)
         };
         // position.c:118 `assert(hp)` — live in the reference build
         // (INVARIANT-PANIC, DEV-009).
@@ -413,23 +415,6 @@ fn connect_graph(ctx: &mut LayoutCtx, st: &mut DotState, t: &mut PosTables, gi: 
         make_aux_edge(ctx, st, sn, hp, 0.0, 0);
         st.node[sn].rank = st.node[tp].rank.min(st.node[hp].rank);
     }
-}
-
-/// Whether the fast graph holds any flat edge — the condition under which
-/// C's `flat_edges` has work.  Derived from flat.c:266-277's two scans:
-/// the first visits every `ND_flat_out(n)` list, the second every
-/// `ND_other(n)` entry whose endpoints share a rank (`checkFlatAdjacent`
-/// is the only thing either scan feeds before the label pass).  The port's
-/// [`dot_position`] boundary fires exactly when either scan would have
-/// entries; the label machinery behind them (`ED_adjacent`, `flat_node`,
-/// `checkLabelOrder`) is T6.
-fn has_flat_edge(st: &DotState, gi: GraphIx) -> bool {
-    nlist_order(st, gi).iter().any(|&n| {
-        !st.node[n].flat_out.is_empty()
-            || st.node[n].other.iter().any(|&e| {
-                st.node[st.edge[e].head].rank == st.node[st.edge[e].tail].rank
-            })
-    })
 }
 
 /// `dot_position` (position.c:127-154) — the phase entry (`dotinit.c:322`,
@@ -456,16 +441,10 @@ pub fn dot_position(
         );
     }
     expand_leaves(st, gi);
-    // position.c:139-140 — `if (flat_edges(g)) set_ycoords(g);`.  flat.c's
-    // label machinery is T6; the boundary is loud rather than a silent skip
-    // (module docs).  A flat-free graph proceeds: C's flat_edges then does
-    // nothing beyond its unconditional rec_save_vlists (the module-docs
-    // TODO(T5 integration)).
-    if has_flat_edge(st, gi) {
-        return Err(LayoutFailure::UnimplementedFeature {
-            feature: "flat_edges (flat.c:258-336)",
-            anchor: "position.c:139",
-        });
+    // position.c:139-140 — `if (flat_edges(g)) set_ycoords(g);` (flat.rs,
+    // wired at the T5 integration; fully ported, abomination included).
+    if super::flat::flat_edges(st, g, gi)? {
+        set_ycoords(g, st, &mut t, gi);
     }
     create_aux_edges(ctx, g, st, &mut t, gi);
     // position.c:142-147 — `if (rank(g, 2, nsiter2(g)))` (LR balance == 2),
@@ -531,6 +510,14 @@ fn canreach(st: &DotState, u: VNodeId, v: VNodeId) -> bool {
 /// the save slots and re-allocate empty ones (C's `alloc_elist` capacity
 /// hints are Vec no-ops).  C counts the old sizes only for those hints.
 fn allocate_aux_edges(st: &mut DotState, t: &mut PosTables, gi: GraphIx) {
+    // flat_edges' label vnodes (flat.c:156 — the abomination path at
+    // flat.c:186 included) grew the arena after [`PosTables::new`]; C's
+    // ND_save_* fields exist zeroed on every node record, so grow the
+    // tables to cover them before the swap.
+    if t.save_out.len() < st.node.len() {
+        t.save_out.resize(st.node.len(), Vec::new());
+        t.save_in.resize(st.node.len(), Vec::new());
+    }
     for n in nlist_order(st, gi) {
         t.save_out[n] = std::mem::take(&mut st.node[n].out);
         t.save_in[n] = std::mem::take(&mut st.node[n].inn);
@@ -562,7 +549,7 @@ fn make_lr_constraints(
     let minrank = st.graph(gi).minrank;
     let maxrank = st.graph(gi).maxrank;
     for i in minrank..=maxrank {
-        let rank_i = st.graph(gi).rank[i as usize].clone();
+        let rank_i = st.graph(gi).rank[i].clone();
         // `double last = ND_rank(rank[i].v[0]) = 0;` — the unguarded v[0]
         // write is the empty-rank invariant (module docs).
         st.node[rank_i.v[0]].rank = 0;
@@ -603,7 +590,7 @@ fn make_lr_constraints(
 
             // constraints from labels of flat edges on previous rank
             // (position.c:269-287)
-            if let Some(e) = nd_alg(st, u) {
+            if let Some(e) = st.node[u].alg {
                 // `ND_save_out(u).list[0]`/`[1]` — unguarded slots; only
                 // flat.c's label vnodes (two saved out-edges) reach here.
                 let e0 = t.save_out_of(u)[0];
@@ -659,7 +646,7 @@ fn make_lr_constraints(
                     // contains the largest label width.  `MAX(m0, width +
                     // GD_nodesep(g) + ROUND(ED_dist(e)))` compares in double
                     // and truncates back into the int.
-                    let cand = width + nodesep_g as f64 + c_round(ed_dist(st, e)) as f64;
+                    let cand = width + nodesep_g as f64 + c_round(st.edge[e].dist) as f64;
                     m0 = if m0 as f64 > cand { m0 } else { cand as i32 };
                     st.edge[e0].minlen = st.edge[e0].minlen.max(m0);
                     st.edge[e0].weight = st.edge[e0].weight.max(st.edge[e].weight);
@@ -769,7 +756,7 @@ fn keepout_othernodes(
     let minrank = st.graph(gi).minrank;
     let maxrank = st.graph(gi).maxrank;
     for r in minrank..=maxrank {
-        let rg = st.graph(gi).rank[r as usize].clone();
+        let rg = st.graph(gi).rank[r].clone();
         if rg.n == 0 {
             continue;
         }
@@ -786,7 +773,7 @@ fn keepout_othernodes(
         // can't use "is_a_vnode_of" because elists are swapped (C's comment)
         let mut i = st.node[v].order - 1;
         while i >= 0 {
-            let u = st.graph(root).rank[r as usize].v[i as usize];
+            let u = st.graph(root).rank[r].v[i as usize];
             if st.node[u].node_type == NORMAL || vnode_not_related_to(g, st, t, gi, u) {
                 let ln = t.facts[gi].ln.expect("GD_ln set by make_lrvn (position.c:1081)");
                 make_aux_edge(ctx, st, u, ln, margin as f64 + st.node[u].rw, 0);
@@ -795,9 +782,9 @@ fn keepout_othernodes(
             i -= 1;
         }
         let mut i = st.node[v].order + rg.n;
-        let root_n = st.graph(root).rank[r as usize].n;
+        let root_n = st.graph(root).rank[r].n;
         while i < root_n {
-            let u = st.graph(root).rank[r as usize].v[i as usize];
+            let u = st.graph(root).rank[r].v[i as usize];
             if st.node[u].node_type == NORMAL || vnode_not_related_to(g, st, t, gi, u) {
                 let rn = t.facts[gi].rn.expect("GD_rn set by make_lrvn (position.c:1082)");
                 make_aux_edge(ctx, st, rn, u, margin as f64 + st.node[u].lw, 0);
@@ -880,8 +867,8 @@ fn separate_subclust(
             // ND_order(v[0]) of both clusters at GD_minrank(high) — the
             // unguarded slot read is the empty-rank invariant (module docs).
             let hr = st.graph(high).minrank;
-            let lo0 = st.graph(low).rank[hr as usize].v[0];
-            let hi0 = st.graph(high).rank[hr as usize].v[0];
+            let lo0 = st.graph(low).rank[hr].v[0];
+            let hi0 = st.graph(high).rank[hr].v[0];
             let (left, right) = if st.node[lo0].order < st.node[hi0].order {
                 (low, high)
             } else {
@@ -984,8 +971,8 @@ fn set_xcoords(st: &mut DotState, gi: GraphIx) {
     let minrank = st.graph(gi).minrank;
     let maxrank = st.graph(gi).maxrank;
     for i in minrank..=maxrank {
-        let n = st.graph(gi).rank[i as usize].n.max(0) as usize;
-        for &v in st.graph(gi).rank[i as usize].v.clone().iter().take(n) {
+        let n = st.graph(gi).rank[i].n.max(0) as usize;
+        for &v in st.graph(gi).rank[i].v.clone().iter().take(n) {
             let x = st.node[v].rank;
             st.node[v].coord.0 = x as f64;
             st.node[v].rank = i;
@@ -1003,22 +990,22 @@ fn adjust_simple(st: &mut DotState, t: &mut PosTables, gi: GraphIx, delta: f64, 
     // `rank_t *rank = GD_rank(root)` — indexed by rank value (module docs).
     let bottom = (delta + 1.0) / 2.0;
     let delbottom =
-        t.facts[gi].ht1 + bottom - (st.graph(root).rank[maxr as usize].ht1 - margin_total as f64);
+        t.facts[gi].ht1 + bottom - (st.graph(root).rank[maxr].ht1 - margin_total as f64);
     let deltop;
     if delbottom > 0.0 {
         let mut r = maxr;
         while r >= minr {
-            if st.graph(root).rank[r as usize].n > 0 {
-                let v0 = st.graph(root).rank[r as usize].v[0];
+            if st.graph(root).rank[r].n > 0 {
+                let v0 = st.graph(root).rank[r].v[0];
                 st.node[v0].coord.1 += delbottom;
             }
             r -= 1;
         }
         deltop = t.facts[gi].ht2 + (delta - bottom) + delbottom
-            - (st.graph(root).rank[minr as usize].ht2 - margin_total as f64);
+            - (st.graph(root).rank[minr].ht2 - margin_total as f64);
     } else {
         deltop = t.facts[gi].ht2 + (delta - bottom)
-            - (st.graph(root).rank[minr as usize].ht2 - margin_total as f64);
+            - (st.graph(root).rank[minr].ht2 - margin_total as f64);
     }
     if deltop > 0.0 {
         // `for (r = minr-1; r >= GD_minrank(root); r--)` — the root's
@@ -1026,8 +1013,8 @@ fn adjust_simple(st: &mut DotState, t: &mut PosTables, gi: GraphIx, delta: f64, 
         // 0 rank; C's own guard keeps it inside the allocated array.
         let mut r = minr - 1;
         while r >= 0 {
-            if st.graph(root).rank[r as usize].n > 0 {
-                let v0 = st.graph(root).rank[r as usize].v[0];
+            if st.graph(root).rank[r].n > 0 {
+                let v0 = st.graph(root).rank[r].v[0];
                 st.node[v0].coord.1 += deltop;
             }
             r -= 1;
@@ -1068,8 +1055,8 @@ fn adjust_ranks(g: &Graph, st: &mut DotState, t: &mut PosTables, gi: GraphIx, ma
         let minr = st.graph(gi).minrank;
         // ND_coord(rank[minr].v[0]).y - ND_coord(rank[maxr].v[0]).y — the
         // unguarded slot reads are the empty-rank invariant (module docs).
-        let y_min = st.node[st.graph(root).rank[minr as usize].v[0]].coord.1;
-        let y_max = st.node[st.graph(root).rank[maxr as usize].v[0]].coord.1;
+        let y_min = st.node[st.graph(root).rank[minr].v[0]].coord.1;
+        let y_max = st.node[st.graph(root).rank[maxr].v[0]].coord.1;
         let rht = y_min - y_max;
         let delta = lht - (rht + ht1 + ht2);
         if delta > 0.0 {
@@ -1079,8 +1066,8 @@ fn adjust_ranks(g: &Graph, st: &mut DotState, t: &mut PosTables, gi: GraphIx, ma
 
     // update the global ranks
     if gi != DOT_ROOT {
-        let ri_min = st.graph(gi).minrank as usize;
-        let ri_max = st.graph(gi).maxrank as usize;
+        let ri_min = st.graph(gi).minrank;
+        let ri_max = st.graph(gi).maxrank;
         st.graph_mut(root).rank[ri_min].ht2 =
             st.graph(root).rank[ri_min].ht2.max(t.facts[gi].ht2);
         st.graph_mut(root).rank[ri_max].ht1 =
@@ -1130,8 +1117,8 @@ fn clust_ht(g: &Graph, st: &mut DotState, t: &mut PosTables, gi: GraphIx) -> boo
 
     // update the global ranks
     if gi != DOT_ROOT {
-        let ri_min = st.graph(gi).minrank as usize;
-        let ri_max = st.graph(gi).maxrank as usize;
+        let ri_min = st.graph(gi).minrank;
+        let ri_max = st.graph(gi).maxrank;
         let (h2, h1) = (ht2, ht1);
         let rank = &mut st.graph_mut(root).rank;
         rank[ri_min].ht2 = rank[ri_min].ht2.max(h2);
@@ -1153,10 +1140,10 @@ fn set_ycoords(g: &Graph, st: &mut DotState, t: &mut PosTables, gi: GraphIx) {
 
     // scan ranks for tallest nodes (position.c:737-769)
     for r in minrank..=maxrank {
-        let n = st.graph(gi).rank[r as usize].n.max(0) as usize;
+        let n = st.graph(gi).rank[r].n.max(0) as usize;
         for &node in st
             .graph(gi)
-            .rank[r as usize]
+            .rank[r]
             .v
             .clone()
             .iter()
@@ -1176,7 +1163,7 @@ fn set_ycoords(g: &Graph, st: &mut DotState, t: &mut PosTables, gi: GraphIx) {
 
             // update global rank ht
             {
-                let rank = &mut st.graph_mut(gi).rank[r as usize];
+                let rank = &mut st.graph_mut(gi).rank[r];
                 // C's chained `rank[r].pht2 = rank[r].ht2 = ht2;`
                 // (position.c:756/:758) assigns ht2 first, then pht2 — two
                 // statements here (Rust has no chained assignment).
@@ -1216,7 +1203,7 @@ fn set_ycoords(g: &Graph, st: &mut DotState, t: &mut PosTables, gi: GraphIx) {
     let mut maxht = 0.0f64;
     let mut r = maxrank;
     {
-        let top = st.graph(gi).rank[r as usize].clone();
+        let top = st.graph(gi).rank[r].clone();
         st.node[top.v[0]].coord.1 = top.ht1;
     }
     loop {
@@ -1224,7 +1211,7 @@ fn set_ycoords(g: &Graph, st: &mut DotState, t: &mut PosTables, gi: GraphIx) {
         if r < minrank {
             break;
         }
-        let ri = r as usize;
+        let ri = r;
         let ranksep = st.graph(gi).ranksep as f64;
         let d0 = st.graph(gi).rank[ri + 1].pht2 + st.graph(gi).rank[ri].pht1 + ranksep; // prim node sep
         let d1 = st.graph(gi).rank[ri + 1].ht2 + st.graph(gi).rank[ri].ht1 + CL_OFFSET as f64; // cluster sep
@@ -1248,13 +1235,13 @@ fn set_ycoords(g: &Graph, st: &mut DotState, t: &mut PosTables, gi: GraphIx) {
             // recompute maxht
             maxht = 0.0;
             let mut r = maxrank;
-            let mut d0 = st.node[st.graph(gi).rank[r as usize].v[0]].coord.1;
+            let mut d0 = st.node[st.graph(gi).rank[r].v[0]].coord.1;
             loop {
                 r -= 1;
                 if r < minrank {
                     break;
                 }
-                let d1 = st.node[st.graph(gi).rank[r as usize].v[0]].coord.1;
+                let d1 = st.node[st.graph(gi).rank[r].v[0]].coord.1;
                 let delta = d1 - d0;
                 maxht = maxht.max(delta);
                 d0 = d1;
@@ -1266,10 +1253,10 @@ fn set_ycoords(g: &Graph, st: &mut DotState, t: &mut PosTables, gi: GraphIx) {
     if st.graph(gi).exact_ranksep {
         let mut r = maxrank - 1;
         while r >= minrank {
-            if st.graph(gi).rank[r as usize].n > 0 {
+            if st.graph(gi).rank[r].n > 0 {
                 // this may reflect the same problem :-() (C's comment)
-                let v0 = st.graph(gi).rank[r as usize].v[0];
-                let y1 = st.node[st.graph(gi).rank[(r + 1) as usize].v[0]].coord.1;
+                let v0 = st.graph(gi).rank[r].v[0];
+                let y1 = st.node[st.graph(gi).rank[r + 1].v[0]].coord.1;
                 st.node[v0].coord.1 = y1 + maxht;
             }
             r -= 1;
@@ -1278,7 +1265,7 @@ fn set_ycoords(g: &Graph, st: &mut DotState, t: &mut PosTables, gi: GraphIx) {
 
     // copy ycoord assignment from leftmost nodes to others (position.c:820-821)
     for n in nlist_order(st, gi) {
-        let y = st.node[st.graph(root).rank[st.node[n].rank as usize].v[0]].coord.1;
+        let y = st.node[st.graph(root).rank[st.node[n].rank].v[0]].coord.1;
         st.node[n].coord.1 = y;
     }
 }
@@ -1296,7 +1283,7 @@ fn dot_compute_bb(st: &mut DotState, t: &mut PosTables, gi: GraphIx, root: Graph
         ll.0 = i32::MAX as f64;
         ur.0 = -(i32::MAX as f64);
         for r in minrank..=maxrank {
-            let rg = st.graph(gi).rank[r as usize].clone();
+            let rg = st.graph(gi).rank[r].clone();
             let rnkn = rg.n;
             if rnkn == 0 {
                 continue;
@@ -1341,8 +1328,8 @@ fn dot_compute_bb(st: &mut DotState, t: &mut PosTables, gi: GraphIx, root: Graph
     }
     // ND_coord(rank(root)[maxrank].v[0]).y etc. — the unguarded slot reads
     // are the empty-rank invariant (module docs).
-    ll.1 = st.node[st.graph(root).rank[maxrank as usize].v[0]].coord.1 - t.facts[gi].ht1;
-    ur.1 = st.node[st.graph(root).rank[minrank as usize].v[0]].coord.1 + t.facts[gi].ht2;
+    ll.1 = st.node[st.graph(root).rank[maxrank].v[0]].coord.1 - t.facts[gi].ht1;
+    ur.1 = st.node[st.graph(root).rank[minrank].v[0]].coord.1 + t.facts[gi].ht2;
     t.facts[gi].bb = BoxF { ll, ur };
 }
 
@@ -1499,8 +1486,8 @@ fn make_leafslots(st: &mut DotState, gi: GraphIx) {
     for r in minrank..=maxrank {
         let mut j: i32 = 0;
         {
-            let n = st.graph(gi).rank[r as usize].n.max(0) as usize;
-            let vs = st.graph(gi).rank[r as usize].v.clone();
+            let n = st.graph(gi).rank[r].n.max(0) as usize;
+            let vs = st.graph(gi).rank[r].v.clone();
             for &v in vs.iter().take(n) {
                 st.node[v].order = j;
                 if st.node[v].ranktype == LEAFSET {
@@ -1510,7 +1497,7 @@ fn make_leafslots(st: &mut DotState, gi: GraphIx) {
                 }
             }
         }
-        let n = st.graph(gi).rank[r as usize].n;
+        let n = st.graph(gi).rank[r].n;
         if j <= n {
             continue;
         }
@@ -1521,7 +1508,7 @@ fn make_leafslots(st: &mut DotState, gi: GraphIx) {
         // sentinel slot itself is the port's `.get()` → None (module docs,
         // "Rank-array indexing").
         let mut new_v = vec![usize::MAX; j as usize];
-        let vs = st.graph(gi).rank[r as usize].v.clone();
+        let vs = st.graph(gi).rank[r].v.clone();
         for &v in vs.iter().take(n.max(0) as usize).rev() {
             new_v[st.node[v].order as usize] = v;
         }
@@ -1529,7 +1516,7 @@ fn make_leafslots(st: &mut DotState, gi: GraphIx) {
             new_v.iter().all(|&x| x != usize::MAX),
             "position.c:992-996 calloc'd rank slot left unwritten"
         );
-        let rank = &mut st.graph_mut(gi).rank[r as usize];
+        let rank = &mut st.graph_mut(gi).rank[r];
         rank.n = j;
         rank.v = new_v;
     }
@@ -1606,7 +1593,7 @@ fn contain_nodes(ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, t: &mut PosT
     let minrank = st.graph(gi).minrank;
     let maxrank = st.graph(gi).maxrank;
     for r in minrank..=maxrank {
-        let rg = st.graph(gi).rank[r as usize].clone();
+        let rg = st.graph(gi).rank[r].clone();
         if rg.n == 0 {
             continue;
         }

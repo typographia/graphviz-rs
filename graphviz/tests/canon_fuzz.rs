@@ -224,7 +224,13 @@ fn run_oracle(dot: &std::path::Path, src: &str) -> Option<Vec<u8>> {
 #[test]
 fn generated_graphs_match_dot_tcanon_byte_for_byte() {
     let Some(dot) = oracle() else { return };
-    const CASES: u64 = 120;
+    // 900 (raised from 120 at the T5 gate): the extension reached the
+    // abomination boundary — labeled non-adjacent flat edge on rank 0,
+    // flat.c:186 — on seeds 0x5EED600D+239/+240/+823/+824, which the
+    // corpus alone never hits.  Kept: the generator is a reviewer of
+    // record.  Typical split: ~596 accepted by the reference, ~304
+    // rejected parse shapes.
+    const CASES: u64 = 900;
     let mut checked = 0u64;
     let mut skipped = 0u64;
     for i in 0..CASES {

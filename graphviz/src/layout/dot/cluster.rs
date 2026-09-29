@@ -43,30 +43,30 @@ fn map_interclust_node(st: &mut DotState, n: VNodeId) -> VNodeId {
 /// `make_slots` (cluster.c:33-57): make `d` slots at position `pos` (where 1
 /// already exists), shifting the tail of the rank array and fixing the
 /// displaced nodes' `ND_order`.
-fn make_slots(st: &mut DotState, root: GraphIx, r: usize, pos: i32, d: i32) {
+fn make_slots(st: &mut DotState, root: GraphIx, r: i32, pos: i32, d: i32) {
     let rank_n = st.graph(root).rank[r].n;
     if d <= 0 {
-        for i in (pos - d + 1) as usize..rank_n as usize {
-            let v = st.graph(root).rank[r].v[i];
-            let order = (i as i32 + d - 1) as usize;
-            st.node[v].order = order as i32;
-            st.graph_mut(root).rank[r].v[order] = v;
+        for i in (pos - d + 1)..rank_n {
+            let v = st.graph(root).rank[r].v[i as usize];
+            let order = i + d - 1;
+            st.node[v].order = order;
+            st.graph_mut(root).rank[r].v[order as usize] = v;
         }
-        let start = (rank_n as i32 + d - 1).max(0) as usize;
-        for i in start..rank_n as usize {
-            st.graph_mut(root).rank[r].v[i] = usize::MAX; // C writes NULL
+        let start = (rank_n + d - 1).max(0);
+        for i in start..rank_n {
+            st.graph_mut(root).rank[r].v[i as usize] = usize::MAX; // C writes NULL
         }
     } else {
-        let mut i = rank_n as i32 - 1;
+        let mut i = rank_n - 1;
         while i > pos {
             let v = st.graph(root).rank[r].v[i as usize];
-            let order = (i + d - 1) as usize;
-            st.node[v].order = order as i32;
-            st.graph_mut(root).rank[r].v[order] = v;
+            let order = i + d - 1;
+            st.node[v].order = order;
+            st.graph_mut(root).rank[r].v[order as usize] = v;
             i -= 1;
         }
-        for i in (pos + 1) as usize..(pos + d) as usize {
-            st.graph_mut(root).rank[r].v[i] = usize::MAX; // C writes NULL
+        for i in (pos + 1)..(pos + d) {
+            st.graph_mut(root).rank[r].v[i as usize] = usize::MAX; // C writes NULL
         }
     }
     st.graph_mut(root).rank[r].n += d - 1;
@@ -74,15 +74,15 @@ fn make_slots(st: &mut DotState, root: GraphIx, r: usize, pos: i32, d: i32) {
 
 /// `clone_vn` (cluster.c:60-71).
 fn clone_vn(st: &mut DotState, g: GraphIx, vn: VNodeId) -> VNodeId {
-    let r = st.node[vn].rank.max(0) as usize;
+    let r = st.node[vn].rank;
     make_slots(st, g, r, st.node[vn].order, 2);
     let rv = virtual_node(st, g);
     st.node[rv].lw = st.node[vn].lw;
     st.node[rv].rw = st.node[vn].rw;
     st.node[rv].rank = st.node[vn].rank;
     st.node[rv].order = st.node[vn].order + 1;
-    let order = st.node[rv].order.max(0) as usize;
-    st.graph_mut(g).rank[r].v[order] = rv;
+    let order = st.node[rv].order;
+    st.graph_mut(g).rank[r].v[order as usize] = rv;
     rv
 }
 
@@ -333,20 +333,20 @@ fn merge_ranks(st: &mut DotState, subg: GraphIx) {
 
     let root = st.dot_root();
     if st.graph(subg).minrank > 0 {
-        let r = (st.graph(subg).minrank - 1) as usize;
+        let r = st.graph(subg).minrank - 1;
         st.graph_mut(root).rank[r].valid = false;
     }
     let mut r = st.graph(subg).minrank;
     while r <= st.graph(subg).maxrank {
-        let ri = r as usize;
+        let ri = r;
         let d = st.graph(subg).rank[ri].n;
-        let ipos = st.graph(subg).rankleader[ri]
+        let ipos = st.graph(subg).rankleader[ri as usize]
             .map(|rl| st.node[rl].order)
             .expect("GD_rankleader[subg][r]");
         let mut pos = ipos;
         make_slots(st, root, ri, pos, d);
-        for i in 0..d as usize {
-            let v = st.graph(subg).rank[ri].v[i];
+        for i in 0..d {
+            let v = st.graph(subg).rank[ri].v[i as usize];
             st.graph_mut(root).rank[ri].v[pos.max(0) as usize] = v;
             st.node[v].order = pos;
             pos += 1;
@@ -370,7 +370,7 @@ fn merge_ranks(st: &mut DotState, subg: GraphIx) {
         r += 1;
     }
     if r < st.graph(root).maxrank {
-        st.graph_mut(root).rank[r as usize].valid = false;
+        st.graph_mut(root).rank[r].valid = false;
     }
     st.graph_mut(subg).expanded = true;
 }

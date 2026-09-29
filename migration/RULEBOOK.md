@@ -363,6 +363,39 @@ single-entry `gvlayout` plugin API:
       under the loop-continue condition; the parallel C loop in map_path's
       `count <= 1` arm (cluster.c:129) USES the read in its condition, so
       its ported expect() is C-faithful (C would segfault too).
+  29. *flat.c + selfRightSpace pulled forward into T5 (T5 integration)*:
+      the T5 gate surfaced 14 corpus files at the flat_edges P24 boundary;
+      per the realFillRanks precedent the feature is PORTED, not the
+      corpus widened — flat.c (336 lines) landed as `layout/dot/flat.rs`
+      and position.c:257's `selfRightSpace` (common/splines.c:1137-1157)
+      came with it (self-loop graphs reach it live once flat_edges
+      proceeds).  **`abomination` (flat.c:186-204) is PORTED (T5 gate,
+      fuzz-forced)**: the initial "unreachable in corpus" ruling held for
+      the 87 files but NOT for the fuzz generator's space — the 900-seed
+      sweep hit it on 0x5EED600D+239/+240/+823/+824 with the reference
+      accepting all four.  The port models C's rebase exactly:
+      `state::RankVec` carries `rows` + `base` behind `Index<i32>` (every
+      `GD_rank(g)[r]` ports verbatim, `−1` included; the `as usize` site
+      casts dissolved into it), `abomination` prepends the calloc'd row
+      (ht1=ht2=pht1=pht2=1) and decrements base + `GD_minrank`; minrank
+      itself goes negative with values otherwise untouched, so cluster
+      rank Vecs and all materialized mincross windows stay aligned with
+      zero translation.  flat.rs carries NO P24 boundary any more.  The
+      `checkLabelOrder` Mcc gap resolved via `Mcc::with_identity_windows`
+      — C has no windowing at flat time; identity windows (storage=g,
+      base=0) reproduce the raw array reads exactly (window-table slots
+      are row-indexed: `r − rank.base()`), cluster rank Vecs already
+      holding their materialized copies.  `ND_label(vn) = ED_label(e)` is
+      cloned (the owned Label carries no identity); revisit at T6 if
+      dotsplines grows a label-pointer comparison.  Opus review (T5 gate,
+      APPROVE) adds one RISK-grade record: `flat_node`'s ypos else-arm /
+      `flat_limits` at r−1 < minrank read a row C never allocated
+      (allocate_ranks, mincross.c:1141-1145, covers minrank..=maxrank
+      only) — flat.c:154 dereferences the NULL and segfaults; the port's
+      RankVec default row takes the empty-rank arm and lays out fine.
+      Unreachable (dot pins sources at rank 0 ⇒ minrank == 0) and C-side
+      UB; the port is silently MORE robust, a deliberate deviation from
+      the DEV-009 loud-translation rule for UB-only corners.
 
 ## 7. Process rules (learned the hard way — M0 incident record)
 
@@ -465,16 +498,34 @@ Ordered entry work, from the M0 ledger / final review:
     The full `fix_label_order` bite (`checkLabelOrder`, mincross.c:298)
     stays T6-owned — flat.c:332 is its only caller and flat.c:183 sets the
     ND_alg markers it scans.
-12. **flat-free rec_save_vlists coverage at T5 integration**: flat.c:294
-    saves rank vlists unconditionally; resolve whether the port's
-    snapshot machinery covers the save (and rec_reset_vlists' restore)
-    on the flat-free path — position.rs module docs carry the anchors
-    (flat.c:294, mincross.c:923-929).
-13. **Dangling flat-matrix test (T6, found at the T4/T5 fix)**: C's
+12. **~~flat-free rec_save_vlists coverage~~ RESOLVED (T5
+    integration)**: flat-free, C's `flat_edges` reduces to the
+    unconditional `rec_save_vlists(g)` (flat.c:294) — rankleader[r] =
+    rank[r].v[0] — and `reset` stays false, so rec_reset_vlists never
+    runs.  Every rankleader reader downstream of that save lives in T6
+    files (conc.c:lead/rebuild, flat.c's labeled-flat reset path) that
+    arrive together with flat.c; nothing in position.c or the T5-visible
+    suffix of dotLayout reads it.  The port's has_flat_edge skip is
+    therefore observationally exact flat-free; T6's flat.c port MUST
+    include the unconditional rec_save_vlists + the reset-path
+    rec_reset_vlists (ledger note, not a separate task).
+13. **~~Dangling flat-matrix test~~ RESOLVED (T5 integration)**: C's
     cleanup2 frees rank[r].flat WITHOUT clearing the field (mincross.c:865,
-    free_matrix doesn't NULL it), and flat.c:279 then tests
-    `GD_rank(g)[0].flat` — C reads a dangling non-NULL and takes the
-    rank-0 label-scan branch whenever rank 0 ever had a flat matrix.  The
-    port's `Option` is None after the free, so the T6 port of flat.c:279
-    must model the non-NULL-after-free deliberately (BUG(port) class) or
-    it diverges on exactly those inputs.
+    free_matrix takes the matrix by value and doesn't NULL it), and
+    flat.c:279 then tests `GD_rank(g)[0].flat` — C reads a dangling
+    non-NULL and takes the rank-0 label-scan branch whenever rank 0 ever
+    had a flat matrix.  The port's `Option` frees to None, so
+    `RankInfo::flat_allocated` (set where `flat_breakcycles` stores the
+    matrix, never cleared) carries the dangling pointer's truth; flat.rs's
+    gate reads the bit.
+14. **flat_out elist pointer lifecycle (found at the T5
+    integration)**: C's flat.c `if (ND_flat_out(n).list)` gates are
+    *pointer-allocation* tests, not emptiness tests: dot_init_node
+    (dotinit.c:53) eagerly `alloc_elist(2, ND_flat_out(n))`s every REAL
+    node, virtual nodes get the list on their first `flat_edge` append
+    (fastgr.c:217 elist_append recallocs NULL = malloc), and zapinlist
+    (fastgr.c:96-106) shrinks the size while keeping the buffer.  The
+    port models the bit as `NodeInfo::flat_out_list` (set in dot_init_node
+    and flat_edge, never cleared); flat.rs pass 3 gates the label+other
+    scan on it.  T6's dotsplines gates (dotsplines.c:189/:307/:312) must
+    re-check this class when they land.
