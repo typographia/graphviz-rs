@@ -21,15 +21,28 @@
 //! `user_spline` `pos` parser moved to [`crate::common::spline`] — the nop
 //! engine's `Layout::splines` capture needs them below the engines; they are
 //! re-exported here so the render callers and tests keep resolving.
-
-use crate::common::shape::bezier::{bezier, bezier_clip};
-use crate::common::shape::{NodeDims, PolyInfo};
+//!
+//! M1 T6b: `clip_and_install` (with `EndShape`, the arrow clips and
+//! `MILLIPOINT`) completed the move — the dot router and this module share
+//! the one implementation in `common::spline`, and `Bezier` collapsed onto
+//! `cgraph::model::Bezier` (the model.rs TODO).  This module keeps the
+//! render-side routing wrappers (`make_straight_edges`, the self-arc
+//! family) over the promoted clip.
 
 pub use crate::common::spline::{
     arrow_flags, arrow_match_name, parse_user_spline, ARR_MOD_INV, ARR_MOD_LEFT, ARR_MOD_OPEN,
     ARR_MOD_RIGHT, ARR_TYPE_BOX, ARR_TYPE_CROW, ARR_TYPE_CURVE, ARR_TYPE_DIAMOND, ARR_TYPE_DOT,
     ARR_TYPE_GAP, ARR_TYPE_NORM, ARR_TYPE_NONE, ARR_TYPE_TEE,
 };
+// T6b promotion: the `clip_and_install` clip half (with `EndShape`, the
+// arrow clips and `MILLIPOINT`) is `common::spline`'s now — the dot router
+// and this module share the one implementation (the once-rule, RULEBOOK
+// §4); the re-export keeps the render callers and the M0 pins resolving.
+// `Bezier` collapses onto the model record (cgraph/model.rs's TODO).
+pub use crate::common::spline::{
+    arrow_end_clip, arrow_start_clip, clip_and_install, EndShape, MILLIPOINT,
+};
+pub use crate::cgraph::model::Bezier;
 
 pub type Pt = (f64, f64);
 
@@ -39,8 +52,6 @@ pub const ARROW_LENGTH: f64 = 10.0;
 /// C: `EPSILON` (arrows.c:26) — keeps the arrow geometry stable as the length
 /// of the direction vector approaches 0.
 pub const ARROW_EPSILON: f64 = 0.0001;
-/// C: `MILLIPOINT` (geom.h) — the `APPROXEQPT` tolerance.
-pub const MILLIPOINT: f64 = 0.001;
 /// C: `nodesep`'s default (`GD_nodesep`, `late_double(g, G_nodesep, NODESSEP,
 /// MIN_NODESEP)` with `NODESSEP = 14` in const.h).
 pub const NODESSEP: f64 = 14.0;
@@ -83,321 +94,6 @@ pub fn dist(p: Pt, q: Pt) -> f64 {
 /// C: `APPROXEQPT(p, q, eps)`.
 fn approx_eqpt(p: Pt, q: Pt, eps: f64) -> bool {
     dist(p, q) <= eps
-}
-
-/// C: `check_control_points` + `ptToLine2` (`HW = 2`).
-fn check_control_points(cp: &[Pt; 4]) -> bool {
-    const HW: f64 = 2.0;
-    let pt_to_line2 = |p: Pt, q: Pt, pt: Pt| -> f64 {
-        let x = q.0 - p.0;
-        let y = q.1 - p.1;
-        let a = x * (p.1 - pt.1) - y * (p.0 - pt.0);
-        a * a / (x * x + y * y + f64::MIN_POSITIVE)
-    };
-    let dis1 = pt_to_line2(cp[0], cp[3], cp[1]);
-    let dis2 = pt_to_line2(cp[0], cp[3], cp[2]);
-    dis1 < HW * HW && dis2 < HW * HW
-}
-
-/// C: `update_bb_bz` — expand the box for a Bézier segment, subdividing until
-/// the control points are near the chord.
-pub fn update_bb_bz(bb: &mut (Pt, Pt), cp: &[Pt; 4]) {
-    let outside = cp
-        .iter()
-        .any(|p| p.0 > bb.1.0 || p.0 < bb.0.0 || p.1 > bb.1.1 || p.1 < bb.0.1);
-    if !outside {
-        return;
-    }
-    if check_control_points(cp) {
-        for p in cp {
-            if p.0 > bb.1.0 {
-                bb.1.0 = p.0;
-            } else if p.0 < bb.0.0 {
-                bb.0.0 = p.0;
-            }
-            if p.1 > bb.1.1 {
-                bb.1.1 = p.1;
-            } else if p.1 < bb.0.1 {
-                bb.0.1 = p.1;
-            }
-        }
-    } else {
-        let (left, right) = bezier(cp, 0.5);
-        update_bb_bz(bb, &left);
-        update_bb_bz(bb, &right);
-    }
-}
-
-/// The shape a spline end is clipped against (`ND_shape` + `insidefn`).
-pub enum EndShape<'a> {
-    Poly(&'a PolyInfo, &'a NodeDims),
-    /// the record's root field plus the node's `penwidth` attribute
-    Record(&'a crate::common::shape::Field, f64),
-    None,
-}
-
-/// The inside test for a spline end (`ND_shape`'s `insidefn` with the port
-/// box, if any).
-fn has_shape(shape: &EndShape<'_>) -> bool {
-    !matches!(shape, EndShape::None)
-}
-
-fn inside_test(shape: &EndShape<'_>, bp: Option<&(Pt, Pt)>, p: Pt) -> bool {
-    match shape {
-        EndShape::Poly(info, nd) => crate::common::shape::poly_inside(info, nd, bp, p),
-        EndShape::Record(root, pw) => {
-            crate::common::shape::record_inside(root, bp.copied(), *pw, p)
-        }
-        EndShape::None => false,
-    }
-}
-
-/// C: `shape_clip0` — clip the (node-relative) curve to the shape.
-fn shape_clip0(inside: &dyn Fn(Pt) -> bool, coord: Pt, curve: &mut [Pt; 4], left_inside: bool) {
-    let mut c = *curve;
-    for p in &mut c {
-        *p = (p.0 - coord.0, p.1 - coord.1);
-    }
-    bezier_clip(inside, &mut c, left_inside);
-    for p in &mut c {
-        *p = (p.0 + coord.0, p.1 + coord.1);
-    }
-    *curve = c;
-}
-
-/// One bezier of a spline: the clipped points plus the arrow flags/points.
-#[derive(Clone, Debug)]
-pub struct Bezier {
-    pub list: Vec<Pt>,
-    pub sflag: u32,
-    pub eflag: u32,
-    pub sp: Pt,
-    pub ep: Pt,
-}
-
-/// C: `clip_and_install` — clip both ends to the node shapes, clip the arrows,
-/// update the graph bounding box, and return the resulting bezier.
-#[allow(clippy::too_many_arguments)]
-pub fn clip_and_install(
-    ps: &[Pt],
-    tail_shape: &EndShape<'_>,
-    head_shape: &EndShape<'_>,
-    tail_coord: Pt,
-    head_coord: Pt,
-    tail_port: &crate::common::shape::Port,
-    head_port: &crate::common::shape::Port,
-    sflag0: u32,
-    eflag0: u32,
-    tail_penwidth: f64,
-    head_penwidth: f64,
-    tail_arrowsize: f64,
-    head_arrowsize: f64,
-    bb: &mut (Pt, Pt),
-) -> Bezier {
-    let pn = ps.len();
-    let mut ps = ps.to_vec();
-    let mut newspl = Bezier {
-        list: Vec::new(),
-        sflag: 0,
-        eflag: 0,
-        sp: (0.0, 0.0),
-        ep: (0.0, 0.0),
-    };
-
-    let clip_tail = tail_port.clip;
-    let clip_head = head_port.clip;
-    let tbox = tail_port.bp;
-    let hbox = head_port.bp;
-    let mut start;
-    let mut end;
-    // spline may be interior to node
-    if clip_tail && has_shape(tail_shape) {
-        let bp = tbox.as_ref();
-        let test = |p: Pt| inside_test(tail_shape, bp, p);
-        start = 0;
-        while start < pn.saturating_sub(4) {
-            let p2 = (
-                ps[start + 3].0 - tail_coord.0,
-                ps[start + 3].1 - tail_coord.1,
-            );
-            if !test(p2) {
-                break;
-            }
-            start += 3;
-        }
-        let mut seg = [ps[start], ps[start + 1], ps[start + 2], ps[start + 3]];
-        shape_clip0(&test, tail_coord, &mut seg, true);
-        ps[start..start + 4].copy_from_slice(&seg);
-    } else {
-        start = 0;
-    }
-    if clip_head && has_shape(head_shape) {
-        let bp = hbox.as_ref();
-        let test = |p: Pt| inside_test(head_shape, bp, p);
-        end = pn.saturating_sub(4);
-        while end > 0 {
-            let p2 = (ps[end].0 - head_coord.0, ps[end].1 - head_coord.1);
-            if !test(p2) {
-                break;
-            }
-            end -= 3;
-        }
-        let mut seg = [ps[end], ps[end + 1], ps[end + 2], ps[end + 3]];
-        shape_clip0(&test, head_coord, &mut seg, false);
-        ps[end..end + 4].copy_from_slice(&seg);
-    } else {
-        end = pn.saturating_sub(4);
-    }
-    while start < pn.saturating_sub(4) {
-        if !approx_eqpt(ps[start], ps[start + 3], MILLIPOINT) {
-            break;
-        }
-        start += 3;
-    }
-    while end > 0 {
-        if !approx_eqpt(ps[end], ps[end + 3], MILLIPOINT) {
-            break;
-        }
-        end -= 3;
-    }
-    // arrow_clip: `swapEnds` and `splineMerge` are both false for neato
-    let (sflag, eflag) = (sflag0, eflag0);
-    if sflag != 0 {
-        start = arrow_start_clip(
-            &mut ps,
-            start,
-            end,
-            &mut newspl,
-            sflag,
-            tail_penwidth,
-            tail_arrowsize,
-        );
-    }
-    if eflag != 0 {
-        end = arrow_end_clip(
-            &mut ps,
-            start,
-            end,
-            &mut newspl,
-            eflag,
-            head_penwidth,
-            head_arrowsize,
-        );
-    }
-    // install: the list carries every point from `start` through `end + 3`,
-    // and the box grows per three-point segment
-    let mut i = start;
-    while i < end + 4 {
-        newspl.list.push(ps[i]);
-        let j = i + 1;
-        if j >= end + 4 {
-            break;
-        }
-        newspl.list.push(ps[j]);
-        newspl.list.push(ps[j + 1]);
-        let cp = [ps[i], ps[j], ps[j + 1], ps[j + 2]];
-        update_bb_bz(bb, &cp);
-        i = j + 2;
-    }
-    newspl
-}
-
-/// C: `arrowStartClip`.
-#[allow(clippy::too_many_arguments)]
-fn arrow_start_clip(
-    ps: &mut [Pt],
-    startp: usize,
-    endp: usize,
-    spl: &mut Bezier,
-    sflag: u32,
-    penwidth: f64,
-    arrowsize: f64,
-) -> usize {
-    let slen = arrow_length(penwidth, arrowsize, sflag);
-    spl.sflag = sflag;
-    spl.sp = ps[startp];
-    let mut startp = startp;
-    if endp > startp && dist(ps[startp], ps[startp + 3]) < slen {
-        startp += 3;
-    }
-    let mut sp = [ps[startp + 3], ps[startp + 2], ps[startp + 1], spl.sp];
-    if slen > 0.0 {
-        let inside = |p: Pt| dist(p, spl.sp) <= slen;
-        bezier_clip(&inside, &mut sp, false);
-    }
-    ps[startp] = sp[3];
-    ps[startp + 1] = sp[2];
-    ps[startp + 2] = sp[1];
-    ps[startp + 3] = sp[0];
-    startp
-}
-
-/// C: `arrowEndClip`.
-fn arrow_end_clip(
-    ps: &mut [Pt],
-    startp: usize,
-    endp: usize,
-    spl: &mut Bezier,
-    eflag: u32,
-    penwidth: f64,
-    arrowsize: f64,
-) -> usize {
-    let elen = arrow_length(penwidth, arrowsize, eflag);
-    spl.eflag = eflag;
-    spl.ep = ps[endp + 3];
-    let mut endp = endp;
-    if endp > startp && dist(ps[endp], ps[endp + 3]) < elen {
-        endp -= 3;
-    }
-    // C reverses the window: sp[0] is the boundary point
-    let mut sp = [spl.ep, ps[endp + 2], ps[endp + 1], ps[endp]];
-    if elen > 0.0 {
-        let inside = |p: Pt| dist(p, spl.ep) <= elen;
-        bezier_clip(&inside, &mut sp, true);
-    }
-    ps[endp] = sp[3];
-    ps[endp + 1] = sp[2];
-    ps[endp + 2] = sp[1];
-    ps[endp + 3] = sp[0];
-    endp
-}
-
-/// C: `arrow_length(e, flag)` for the normal arrow: build the arrow at the
-/// origin along the x axis and measure it.
-fn arrow_length(penwidth: f64, arrowsize: f64, flag: u32) -> f64 {
-    // C: `arrowsize = late_double(e, E_arrowsz, 1.0, 0.0)`; 0 disables arrows
-    if arrowsize == 0.0 {
-        return 0.0;
-    }
-    if flag & (ARR_TYPE_NORM | ARR_MOD_OPEN | ARR_MOD_INV | ARR_MOD_LEFT | ARR_MOD_RIGHT)
-        == ARR_TYPE_NORM
-        || (flag & 0x0f) == ARR_TYPE_NORM
-    {
-        let lenfact = 1.0;
-        let p = (0.0, 0.0);
-        let u = (lenfact * arrowsize * ARROW_LENGTH, 0.0);
-        let (q, a) = arrow_type_normal0(p, u, penwidth, flag);
-        let base1 = a[1];
-        let base2 = a[3];
-        let tip = a[2];
-        let full_length = q.0;
-        let nominal_length = (base1.0 - tip.0).abs();
-        let nominal_base_width = base2.1 - base1.1;
-        if !(nominal_length > 0.0) || !(nominal_base_width > 0.0) {
-            return full_length;
-        }
-        let full_base_width = nominal_base_width * full_length / nominal_length;
-        let overlap_at_base = penwidth / 2.0;
-        let length_where_width_is_penwidth = full_length * penwidth / full_base_width;
-        let overlap_at_tip = length_where_width_is_penwidth;
-        let overlap = if flag & ARR_MOD_INV != 0 {
-            overlap_at_tip
-        } else {
-            overlap_at_base
-        };
-        return full_length - overlap;
-    }
-    0.0
 }
 
 /// C: `arrow_type_normal0` — the 5-point polygon of one normal arrow head,

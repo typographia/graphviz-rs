@@ -1008,6 +1008,7 @@ fn setup_node(
             rw,
             ht,
             penwidth: penwidth_attr,
+            flipped: false,
         },
         shape,
         label,
@@ -1874,9 +1875,9 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
 /// The clip context for a spline end.
 fn end_shape<'a>(n: &'a NodeRt) -> spline::EndShape<'a> {
     match &n.shape {
-        Shape::Poly { info, .. } => spline::EndShape::Poly(info, &n.dims),
+        Shape::Poly { info, .. } => spline::EndShape::Poly(info, &n.dims, 0),
         // record_inside grows the box by half the *attribute* penwidth
-        Shape::Record { root, .. } => spline::EndShape::Record(root, n.penwidth),
+        Shape::Record { root, .. } => spline::EndShape::Record(root, n.penwidth, 0),
     }
 }
 

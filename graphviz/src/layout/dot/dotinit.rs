@@ -249,18 +249,20 @@ fn common_init_node(
     let width = text::late_double_node(g, id, "width", shape::DEFAULT_NODE_WIDTH, shape::MIN_NODE_WIDTH);
     let height = text::late_double_node(g, id, "height", shape::DEFAULT_NODE_HEIGHT, shape::MIN_NODE_HEIGHT);
     // ND_shape(n)->fns->initfn(n): the shape sizing
-    let (fw, fh) = match shape::bind_shape(&shape_name) {
+    let (fw, fh, shape_field) = match shape::bind_shape(&shape_name) {
         None => {
             // record/Mrecord: `record_init` (shapes.c) — the port sizes the
             // field tree and returns the final width/height (the +1 height
-            // kluge included)
-            let (w, h, _root_field) = shape::init_record(g, id, &label, &label.text);
-            (w, h)
+            // kluge included).  T6b: the parsed tree is C's
+            // `ND_shape_info(n)` (types.h:411) — the router's `record_path`
+            // pboxfn reads its field boxes.
+            let (w, h, root_field) = shape::init_record(g, id, &label, &label.text);
+            (w, h, Some(root_field))
         }
         Some(shape::ShapeBind::Matched(_bound, template)) => {
             let (w, h, space) = poly_size(g, id, &template, &label, width, height);
             label.space = space;
-            (w, h)
+            (w, h, None)
         }
         // `user_shape`'s `Shapes[0]` box fallback (shapes.c:3961) — the
         // geometry half only; the render side owns the unknown-shape warning
@@ -269,7 +271,7 @@ fn common_init_node(
             let template = shape::bind_box_template();
             let (w, h, space) = poly_size(g, id, &template, &label, width, height);
             label.space = space;
-            (w, h)
+            (w, h, None)
         }
     };
     // utils.c:449-451 — `const int showboxes = imin(late_int(n, N_showboxes,
@@ -277,6 +279,9 @@ fn common_init_node(
     // nothing in dotgen reads it before the spline router.
     st.node[id].showboxes =
         late_int_node(g, id, "showboxes", 0, 0).clamp(0, u8::MAX as i64) as u8;
+    // ND_shape_info(n) — the record parse the router's record_path reads
+    // (T6b additive landing; see [`state::NodeInfo::shape_field`])
+    st.node[id].shape_field = shape_field;
     (Some(label), fw, fh)
 }
 
@@ -596,7 +601,12 @@ fn edge_type(ctx: &mut LayoutCtx, s: &str, default: u16) -> u16 {
 /// first here.  The three calls touch disjoint state (the `splines` attr
 /// read, `GD_flags`, the aspect warning), so the observable order is
 /// unchanged.
-fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+/// The sequencer hands the caller its [`DotState`]: the routed splines are
+/// engine-internal (design §3.1) and the emit attach (T7a) has not landed,
+/// so the oracle pin ([`super::dotsplines`]'s tests) reads them here.
+/// `pub(crate)` so the engine's in-crate test modules can drive the whole
+/// pipeline; the production callers drop the state.
+pub(crate) fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<DotState, LayoutFailure> {
     let mut st = DotState::new();
     // maxphase = late_int(g, agfindgraphattr(g, "phase"), -1, 1)
     let maxphase = state::late_int_graph(g, "phase", -1, 1);
@@ -610,7 +620,7 @@ fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     rank::dot_rank(ctx, g, &mut st)?;
     if maxphase == 1 {
         attach_phase_attrs(g, &st, 1);
-        return Ok(());
+        return Ok(st);
     }
     // GV_INFO("Starting phase 2 [dot_mincross]") — dot_mincross
     // (dotinit.c:311-315): `const int rc = dot_mincross(g); if (rc != 0)
@@ -618,7 +628,7 @@ fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     super::mincross::dot_mincross(ctx, g, &mut st)?;
     if maxphase == 2 {
         attach_phase_attrs(g, &st, 2);
-        return Ok(());
+        return Ok(st);
     }
     // GV_INFO("Starting phase 3 [dot_position]") — dot_position
     // (dotinit.c:320-326): `const int r = dot_position(g); if (r != 0)
@@ -638,7 +648,7 @@ fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         // dotinit.c:327-329 — `attach_phase_attrs(g, 2)` ("positions will
         // be attached on output") now that position has run.
         attach_phase_attrs(g, &st, 2);
-        return Ok(());
+        return Ok(st);
     }
     // Then the NEW_RANK branch (dotinit.c:331-332) and dot_sameports
     // (dotinit.c:333, wired at the T6 integration) — sameport's port writes
@@ -648,11 +658,28 @@ fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         remove_fill(g, &mut st);
     }
     super::sameport::dot_sameports(ctx, g, &mut st, DOT_ROOT)?;
-    // dotinit.c:334-339 — `dot_splines(g)` and the
-    // `mapbool(agget(g, "compound"))` → dot_compoundEdges gate stay
-    // unwired: the spline router stack (routespl.c/pathplan) is the
-    // recorded T6b boundary, and dot_compoundEdges is T7's module.
-    Ok(())
+    // dotinit.c:334 — dot_splines (wired at the T6b integration).
+    let rc = super::dotsplines::dot_splines(ctx, g, &mut st, DOT_ROOT)?;
+    // dotinit.c:335-337 — `if (r != 0) return r;`.  C's nonzero rc exits
+    // are orthoEdges (dotsplines.c:255-262) and make_flat_edge's
+    // flat-adjacent rerun (:418-423, feeding make_flat_adj_edges'
+    // dot_mincross/dot_position/dot_splines_ aborts); both paths are loud
+    // P24 boundaries in the port before any rc can turn nonzero, so the
+    // int channel is carried but never hot.
+    debug_assert_eq!(
+        rc, 0,
+        "dotsplines.c:335 — nonzero dot_splines rc (ortho/aux-graph abort paths)"
+    );
+    // dotinit.c:338-339 — `if (mapbool(agget(g, "compound")))
+    // dot_compoundEdges(g);` — wired at the T6b integration: the corpus
+    // gate demanded it (custom-nested-cluster.gv carries compound=true,
+    // and the T5 ruling stands — port the feature, never narrow the
+    // corpus).  dot_compound_edges reroutes cluster-boundary-crossing
+    // edges in place on ED_spl; the T7a emit attach reads them onward.
+    if mapbool(g.attr(&[], AttrCat::Graph, "compound").unwrap_or("")) {
+        super::compound::dot_compound_edges(ctx, g, &mut st)?;
+    }
+    Ok(st)
 }
 
 // ---------------------------------------------------------------------------
@@ -718,7 +745,7 @@ fn do_dot(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let pack = get_pack(g, -1, CL_OFFSET);
     let mode_undef = pack_mode_undef(g);
     if mode_undef && pack < 0 {
-        dot_layout(g, ctx)
+        dot_layout(g, ctx).map(|_| ())
     } else {
         Err(LayoutFailure::UnimplementedFeature {
             feature: "pack/packmode with dot layout",

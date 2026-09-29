@@ -644,7 +644,7 @@ fn user_size(graph: &Graph, id: NodeId) -> f64 {
 // -------------------------------------------------------------- record shape
 
 /// C: `field_t`.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Field {
     pub id: Option<String>,
     pub lp: Option<Box<TextLabel>>,
@@ -1065,13 +1065,27 @@ fn vertices_at(info: &PolyInfo, i: usize) -> (f64, f64) {
 }
 
 /// C: `record_inside` — the port box when given, else the root field's box,
-/// grown by half the penwidth (`BETWEEN` is inclusive).
+/// grown by half the penwidth (`BETWEEN` is inclusive).  TB rankdir.
 pub fn record_inside(
     root: &Field,
     bp: Option<((f64, f64), (f64, f64))>,
     penwidth: f64,
     p: (f64, f64),
 ) -> bool {
+    record_inside_rankdir(root, bp, penwidth, p, 0)
+}
+
+/// C: `record_inside` (shapes.c:3762-3787) with the rankdir half: the point
+/// is rotated into the node's unrotated frame first
+/// (`p = ccwrotatepf(p, 90 * GD_rankdir(agraphof(n)))`, shapes.c:3771).
+pub fn record_inside_rankdir(
+    root: &Field,
+    bp: Option<((f64, f64), (f64, f64))>,
+    penwidth: f64,
+    p: (f64, f64),
+    rankdir: u8,
+) -> bool {
+    let p = ccwrotatepf(p, 90 * rankdir as i32);
     let (mut ll, mut ur) = bp.unwrap_or(root.b);
     let ext = penwidth / 2.0;
     ll.0 -= ext;
@@ -1088,7 +1102,26 @@ pub fn poly_inside(
     bp: Option<&((f64, f64), (f64, f64))>,
     p: (f64, f64),
 ) -> bool {
-    // C rotates by rankdir first; TB is the identity
+    poly_inside_rankdir(info, node_dims, bp, p, 0)
+}
+
+/// C: `poly_inside` (shapes.c:2401-2534) with the rankdir half the M0
+/// reduction dropped: `P = ccwrotatepf(p, 90 * GD_rankdir(agraphof(n)))`
+/// (shapes.c:2416) and the `GD_flip` size branch (:2449-2453 — with the
+/// flipped `ND_lw/rw/ht` the same unrotated width/height come out, so the
+/// two branches agree semantically and the port keeps one).  `rankdir` is
+/// C's `GD_rankdir2` low bits (0 TB / 1 LR / 2 BT / 3 RL); the M0 TB-only
+/// callers pass 0, whose rotation is the identity — byte-identical to the
+/// previous body.
+pub fn poly_inside_rankdir(
+    info: &PolyInfo,
+    node_dims: &NodeDims,
+    bp: Option<&((f64, f64), (f64, f64))>,
+    p: (f64, f64),
+    rankdir: u8,
+) -> bool {
+    // shapes.c:2416 — the point is rotated into the node's unrotated frame
+    let p = ccwrotatepf(p, 90 * rankdir as i32);
     if let Some(bbox) = bp {
         return p.0 >= bbox.0.0 && p.0 <= bbox.1.0 && p.1 >= bbox.0.1 && p.1 <= bbox.1.1;
     }
@@ -1097,8 +1130,13 @@ pub fn poly_inside(
     let n_height = node_dims.height * POINTS_PER_INCH;
     let n_outline_width = node_dims.outline_width * POINTS_PER_INCH;
     let n_outline_height = node_dims.outline_height * POINTS_PER_INCH;
-    let xsize = node_dims.lw + node_dims.rw;
-    let ysize = node_dims.ht;
+    // shapes.c:2446-2454 — the flip branch reads the *flipped* ND_lw/rw/ht,
+    // which unswaps back to the unrotated (width, height) pair
+    let (xsize, ysize) = if node_dims.flipped {
+        (node_dims.ht, node_dims.lw + node_dims.rw)
+    } else {
+        (node_dims.lw + node_dims.rw, node_dims.ht)
+    };
     let scalex = if xsize != 0.0 { n_width / xsize } else { 0.0 };
     let scaley = if ysize != 0.0 { n_height / ysize } else { 0.0 };
     let box_urx = n_outline_width / 2.0;
@@ -1131,6 +1169,21 @@ pub fn poly_inside(
     false
 }
 
+/// C `ccwrotatepf` (geom.c:148-164) — the 0/90/180/270 counterclockwise
+/// rotation of a point (`90 * GD_rankdir` at the inside tests).
+pub fn ccwrotatepf(p: (f64, f64), ccwrot: i32) -> (f64, f64) {
+    debug_assert!(
+        ccwrot == 0 || ccwrot == 90 || ccwrot == 180 || ccwrot == 270,
+        "geom.c:150 assert(ccwrot in (0, 90, 180, 270))"
+    );
+    match ccwrot {
+        90 => (-p.1, p.0), // perp(p) (geomprocs.h:140-145)
+        180 => (p.0, -p.1),
+        270 => (p.1, p.0), // exch_xyf(p)
+        _ => p,
+    }
+}
+
 /// C: `same_side` — both points on the same side of the line L0,L1.
 fn same_side(p0: (f64, f64), p1: (f64, f64), l0: (f64, f64), l1: (f64, f64)) -> bool {
     let a = -(l1.1 - l0.1);
@@ -1142,6 +1195,7 @@ fn same_side(p0: (f64, f64), p1: (f64, f64), l0: (f64, f64), l1: (f64, f64)) -> 
 }
 
 /// The node measurements `poly_inside` reads off the node record.
+#[derive(Clone, Copy, Debug)]
 pub struct NodeDims {
     pub width: f64,
     pub height: f64,
@@ -1151,6 +1205,11 @@ pub struct NodeDims {
     pub rw: f64,
     pub ht: f64,
     pub penwidth: f64,
+    /// `GD_flip(agraphof(n))` at the measurement point — `gv_nodesize` ran
+    /// flipped, so `ND_lw+rw`/`ND_ht` are the swapped pair and
+    /// `poly_inside`'s size branch reads them unswapped (shapes.c:2449-2453).
+    /// T6b: false keeps the M0 TB construction byte-identical.
+    pub flipped: bool,
 }
 
 // ----------------------------------------------------------------------- ports

@@ -177,6 +177,7 @@ fn node_inside_fn(
                 rw: st.node[u].rw,
                 ht: st.node[u].ht,
                 penwidth,
+                flipped: false,
             };
             Ok(Some(Box::new(move |p| shape::poly_inside(&info, &dims, None, p))))
         }
@@ -193,6 +194,7 @@ fn node_inside_fn(
                 rw: st.node[u].rw,
                 ht: st.node[u].ht,
                 penwidth,
+                flipped: false,
             };
             Ok(Some(Box::new(move |p| shape::poly_inside(&info, &dims, None, p))))
         }

@@ -630,6 +630,15 @@ pub struct NodeInfo {
     /// (dotsplines.c:189), the collector (:312), and the in-loop rw/mval
     /// swap (:318).
     pub other_list: bool,
+    /// `ND_shape_info(n)` (types.h:411 `void *`, the `polygon_t`/`field_t`
+    /// the shape `initfn` allocates) — the record shape's parsed `field_t`
+    /// tree, the reader `record_path` (shapes.c:3793-3823, beginpath/
+    /// endpath's pboxfn) walks for the port's field box.  `None` = C's NULL
+    /// (`ND_shape(n) == NULL` on virtual nodes, or a non-record shape).
+    /// Written by `dot_init_node`'s `record_init` call — the same place C
+    /// allocates it — so the router reads the parse the sizing already
+    /// produced (T6b additive landing).
+    pub shape_field: Option<crate::common::shape::Field>,
 }
 
 /// C `boxf` (geom.h:38-41) — the dot spline router's box arithmetic
@@ -708,11 +717,12 @@ pub struct EdgeInfo {
     pub head_port: EdgePort,
     /// `ED_spl(e)` (types.h:595 macro, `Agedgeinfo_t.spl` types.h:567
     /// `splines *`) — the installed spline.  `None` is C's NULL: the router
-    /// (`clip_and_install`, splines.c:230) is the only writer and is T7a's
-    /// integration seam, so readers on the unwired path (`top_bound`/
-    /// `bot_bound`'s `ED_spl(f) == NULL` guards, dotsplines.c:2095/:2111;
-    /// `getsplinepoints`; `edge_normalize`'s `ED_spl(e)` test) see exactly
-    /// C's pre-routing state.
+    /// (`clip_and_install`, splines.c:230) is the only writer (T6b), so
+    /// readers before it runs (`top_bound`/`bot_bound`'s `ED_spl(f) ==
+    /// NULL` guards, dotsplines.c:2095/:2111; `getsplinepoints`;
+    /// `edge_normalize`'s `ED_spl(e)` test) see exactly C's pre-routing
+    /// state.  The emit-surface attach (`cgraph::model::Layout::splines`)
+    /// remains T7a's.
     pub spl: Option<Splines>,
 }
 
@@ -778,6 +788,18 @@ pub struct DotState {
     /// the aux-graph recursion that would re-enter is the unported
     /// dotsplines.c:1175 region).
     pub flat_record_warned: bool,
+    /// C `static int routeinit` (routespl.c:35) — the `routesplinesinit`/
+    /// `routesplinesterm` nesting counter (`++routeinit > 1` /
+    /// `--routeinit > 0`, routespl.c:220/:233): the aux-graph recursion
+    /// re-enters dot_splines and must not reset the counters mid-run.  A
+    /// process static in C; per state here (T5-R16).
+    pub routeinit: i32,
+    /// C `static int nedges` (routespl.c:32) — the routesplinesterm GV_DEBUG
+    /// counter (the T2-R1 unported trace channel; carried for the schema).
+    pub route_nedges: i32,
+    /// C `static size_t nboxes` (routespl.c:33) — the same trace's box
+    /// counter.
+    pub route_nboxes: usize,
 }
 
 impl DotState {

@@ -3,9 +3,11 @@
 //! `lhead`/`ltail` router.  C's entry, `dot_compoundEdges` (compound.c:434),
 //! runs at dotinit.c:339 — *after* `dot_splines`, gated on
 //! `mapbool(agget(g, "compound"))` — so this module consumes the routed
-//! splines and the cluster boxes the earlier phases produced, and is a
-//! **callable library module** at T7: no wiring anywhere (the live caller is
-//! dotsplines.c's neighbour dotinit.c, the T6 wave's sequencer).
+//! splines and the cluster boxes the earlier phases produced.  Landed as a
+//! callable library module at T7; **wired at the T6b integration** — the
+//! corpus carries `compound=true` (custom-nested-cluster.gv), so the T5
+//! ruling (port the feature, never narrow the corpus) pulled the caller
+//! forward from T7a.
 //!
 //! # 1:1 function ledger (C line anchors)
 //!
@@ -25,12 +27,12 @@
 //! Closure externals, per item: `mkClustMap`/`findCluster` (utils.c:1571-1608)
 //! ported here as [`mk_clust_map`]/[`ClustMap`] (small, in closure — the
 //! Dtoset is membership-only here, see the struct docs); `arrowEndClip`/
-//! `arrowStartClip` (arrows.c:285-337) ported below as [`arrow_end_clip`]/
-//! [`arrow_start_clip`], consuming `common::spline`'s T7 `arrow_length`
-//! (arrows.c:253-283 + the `Arrowtypes` length table) and `common::shape`'s
-//! `bezier_clip`; `Bezier` (utils.c, Glassner) consumed from
-//! `common::shape::bezier` (the once-rule — the T1.5-relocated copy).
-//! Nothing from dotsplines.c internals is touched.
+//! `arrowStartClip` (arrows.c:285-337) consumed from `common::spline` —
+//! the T6b promotion that also serves the dot router's `arrow_clip`, with
+//! the T7 `arrow_length` (arrows.c:253-283 + the `Arrowtypes` length table)
+//! and `common::shape`'s `bezier_clip` behind them; `Bezier` (utils.c,
+//! Glassner) consumed from `common::shape::bezier` (the once-rule — the
+//! T1.5-relocated copy).  Nothing from dotsplines.c internals is touched.
 //!
 //! # Schema facts this module reads
 //!
@@ -77,9 +79,11 @@
 // analysis cannot see the dotinit.c:339 caller, so the module opts out.
 #![allow(dead_code)]
 
-use crate::cgraph::model::{Bezier, Boxf, Graph, Layout as ModelLayout};
-use crate::common::shape::bezier::{bezier as bezier_split, bezier_clip};
-use crate::common::spline::arrow_length;
+use crate::cgraph::model::{Bezier, Boxf, Graph};
+use crate::common::shape::bezier::bezier as bezier_split;
+use crate::common::spline::{
+    arrow_end_clip, arrow_start_clip, BezierEnds,
+};
 use crate::layout::dot::state::{self, DotState, EdgeIx, GraphIx, Pt, VNodeId, DOT_ROOT};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 use crate::render::fmt::fmt_g;
@@ -100,14 +104,6 @@ fn fcmp(a: f64, b: f64) -> i32 {
     } else {
         0
     }
-}
-
-/// C `DIST` (geom.h:56) — `sqrt(DIST2)`, *not* `hypot` (the arrow-clip
-/// distance test; DIST2 is the plain sum of squares, geom.h:55).
-fn dist(p: Pt, q: Pt) -> f64 {
-    let dx = p.0 - q.0;
-    let dy = p.1 - q.1;
-    (dx * dx + dy * dy).sqrt()
 }
 
 /// C `mid_pointf` (geomprocs.h:104-110).
@@ -359,16 +355,12 @@ pub(crate) fn late_double_edge(g: &Graph, e: EdgeIx, name: &str, dflt: f64, min:
 
 /// The new-`bezier` accumulator `makeCompoundEdge` builds across its head
 /// and tail arms (compound.c:293-296's `bezier nbez = {0}` plus the
-/// `eflag`/`sflag` copies).  C's zero-initialized `sp`/`ep` are read by
+/// `eflag`/`sflag` copies) — [`BezierEnds`], the promoted arrow-clip
+/// record (`common::spline`, the T6b once-rule cut that also serves the
+/// dot router's `arrow_clip`).  C's zero-initialized `sp`/`ep` are read by
 /// later arms even when never set (compound.c:383), so both stay plain
 /// points.
-#[derive(Clone, Copy)]
-struct NBez {
-    sflag: u32,
-    eflag: u32,
-    sp: Pt,
-    ep: Pt,
-}
+type NBez = BezierEnds;
 
 /// The edge's resolved arrow lengths' two attribute reads
 /// (`late_double(E_penwidth, 1.0, 0.0)` / `late_double(E_arrowsz, 1.0, 0.0)`,
@@ -378,69 +370,6 @@ fn arrow_measures(g: &Graph, e: EdgeIx) -> (f64, f64) {
         late_double_edge(g, e, "penwidth", 1.0, 0.0),
         late_double_edge(g, e, "arrowsize", 1.0, 0.0),
     )
-}
-
-/// `arrowEndClip` (arrows.c:285-312) — trim the spline's head end to the
-/// arrow length, writing the trimmed window back into `ps` and `nbez`'s
-/// `eflag`/`ep`.
-#[allow(clippy::too_many_arguments)]
-fn arrow_end_clip(
-    penwidth: f64,
-    arrowsize: f64,
-    ps: &mut [Pt],
-    startp: usize,
-    endp: usize,
-    spl: &mut NBez,
-    eflag: u32,
-) -> usize {
-    let elen = arrow_length(penwidth, arrowsize, eflag);
-    spl.eflag = eflag;
-    spl.ep = ps[endp + 3];
-    let mut endp = endp;
-    if endp > startp && dist(ps[endp], ps[endp + 3]) < elen {
-        endp -= 3;
-    }
-    // C reverses the window so sp[0] (the boundary point) is the head end
-    let mut sp = [spl.ep, ps[endp + 2], ps[endp + 1], ps[endp]];
-    if elen > 0.0 {
-        let ep = spl.ep;
-        bezier_clip(&|p| dist(p, ep) <= elen, &mut sp, true);
-    }
-    ps[endp] = sp[3];
-    ps[endp + 1] = sp[2];
-    ps[endp + 2] = sp[1];
-    ps[endp + 3] = sp[0];
-    endp
-}
-
-/// `arrowStartClip` (arrows.c:313-337) — the tail-end twin.
-#[allow(clippy::too_many_arguments)]
-fn arrow_start_clip(
-    penwidth: f64,
-    arrowsize: f64,
-    ps: &mut [Pt],
-    startp: usize,
-    endp: usize,
-    spl: &mut NBez,
-    sflag: u32,
-) -> usize {
-    let slen = arrow_length(penwidth, arrowsize, sflag);
-    spl.sflag = sflag;
-    spl.sp = ps[startp];
-    let mut startp = startp;
-    if endp > startp && dist(ps[startp], ps[startp + 3]) < slen {
-        startp += 3;
-    }
-    let mut sp = [ps[startp + 3], ps[startp + 2], ps[startp + 1], spl.sp];
-    if slen > 0.0 {
-        let sp0 = spl.sp;
-        bezier_clip(&|p| dist(p, sp0) <= slen, &mut sp, false);
-    }
-    ps[startp] = sp[3];
-    ps[startp + 1] = sp[2];
-    ps[startp + 2] = sp[1];
-    ps[startp + 3] = sp[0];
-    startp
 }
 
 /// The cluster-name → cluster map `dot_compoundEdges` walks with (C's
@@ -541,9 +470,8 @@ fn node_name(g: &Graph, v: VNodeId) -> &str {
 fn make_compound_edge(
     ctx: &mut LayoutCtx,
     g: &Graph,
-    st: &DotState,
+    st: &mut DotState,
     clust_map: &ClustMap,
-    layout: &mut ModelLayout,
     e: EdgeIx,
 ) {
     // index of first and last control point
@@ -557,12 +485,12 @@ fn make_compound_edge(
         return;
     }
     // compound.c:278 — `if (!ED_spl(e)) return;`
-    if layout.splines[e].is_none() {
+    if st.edge[e].spl.is_none() {
         return;
     }
 
     // at present, we only handle single spline case
-    if layout.splines[e].as_ref().expect("ED_spl(e) checked").list.len() > 1 {
+    if st.edge[e].spl.as_ref().expect("ED_spl(e) checked").list.len() > 1 {
         ctx.diagnostics.record(
             DiagLevel::Warn,
             format!(
@@ -575,13 +503,13 @@ fn make_compound_edge(
     }
 
     // `const size_t size = bez->size` and the original bezier's flags/ends
-    let size = layout.splines[e].as_ref().expect("ED_spl(e) checked").list[0].list.len();
+    let size = st.edge[e].spl.as_ref().expect("ED_spl(e) checked").list[0].list.len();
     let (bez_sflag, bez_eflag, bez_sp, bez_ep) = {
-        let bez = &layout.splines[e].as_ref().expect("ED_spl(e) checked").list[0];
+        let bez = &st.edge[e].spl.as_ref().expect("ED_spl(e) checked").list[0];
         (bez.sflag, bez.eflag, bez.sp, bez.ep)
     };
     // the original points, worked on locally (module docs)
-    let mut pts = std::mem::take(&mut layout.splines[e].as_mut().expect("ED_spl(e) checked").list[0].list);
+    let mut pts = std::mem::take(&mut st.edge[e].spl.as_mut().expect("ED_spl(e) checked").list[0].list);
 
     let head = st.edge[e].head;
     let tail = st.edge[e].tail;
@@ -773,7 +701,7 @@ fn make_compound_edge(
     // docs: `spl->size` and the stale `spl->bb` stay).
     let nbez_size = endi - starti + 1;
     let new_list: Vec<Pt> = pts[starti..starti + nbez_size].to_vec();
-    let spl = layout.splines[e].as_mut().expect("ED_spl(e) checked");
+    let spl = st.edge[e].spl.as_mut().expect("ED_spl(e) checked");
     spl.list[0] = Bezier {
         list: new_list,
         sflag: nbez.sflag,
@@ -788,18 +716,21 @@ fn make_compound_edge(
 /// (`agfstnode`/`agnxtnode` = creation order, P16;
 /// `agfstout`/`agnxtout` = (head AGSEQ, edge AGSEQ), edge.c:381-396) and
 /// clip each spline.  dotinit.c:339 (`dotLayout`'s tail, gated on
-/// `mapbool(agget(g, "compound"))`) is the live caller — T6's sequencer;
-/// unwired at T7 by contract.
+/// `mapbool(agget(g, "compound"))`) is the live caller — wired at the T6b
+/// integration (the corpus gate demanded it: `custom-nested-cluster.gv`
+/// carries `compound=true`, and the T5 ruling stands — port the feature,
+/// never narrow the corpus).  `ED_spl` reads/writes go through
+/// [`DotState::EdgeInfo::spl`] — C's own data flow, where compound.c edits
+/// the engine-internal record and the emit attach (T7a) copies it onward.
 pub fn dot_compound_edges(
     ctx: &mut LayoutCtx,
     g: &Graph,
     st: &mut DotState,
-    layout: &mut ModelLayout,
 ) -> Result<(), LayoutFailure> {
     let clust_map = mk_clust_map(ctx, g, st);
     for n in 0..st.n_real_nodes {
         for e in state::root_out_edges(g, n) {
-            make_compound_edge(ctx, g, st, &clust_map, layout, e);
+            make_compound_edge(ctx, g, st, &clust_map, e);
         }
     }
     Ok(())
@@ -959,6 +890,7 @@ mod tests {
     /// is ~11.51, not the hull length.
     #[test]
     fn arrow_length_slots() {
+        use crate::common::spline::arrow_length;
         use crate::common::spline::{ARR_MOD_INV, ARR_TYPE_NORM, BITS_PER_ARROW};
         assert_eq!(arrow_length(1.0, 1.0, ARR_TYPE_NORM), 11.513544292886934);
         assert_eq!(arrow_length(2.0, 1.0, ARR_TYPE_NORM), 13.027_088_585_773_87);
