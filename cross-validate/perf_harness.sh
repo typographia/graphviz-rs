@@ -141,7 +141,11 @@ fi
   printf '| kernel | %s |\n' "$KERNEL"
   printf '| taskset cores | %s |\n' "$CORES"
   printf '| date | %s |\n' "$STAMP"
-  printf '| timing note | single-file spread up to ~40%% under powersave was observed; the ~10%% acceptance applies to TOTALS only. `perf record/stat` unavailable unprivileged (kernel.perf_event_paranoid=4) — Phase C concern. |\n\n'
+  # live value, not a hardcoded claim: paranoid>=2 blocks perf record/stat
+  # (user-granted sudo applied paranoid=1 on 2026-09-30; the sysctl is
+  # runtime-only — re-apply after reboot, Phase C step 0)
+  PARANOID=$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null || echo '?')
+  printf '| timing note | single-file spread up to ~40%% under powersave was observed; the ~10%% acceptance applies to TOTALS only. kernel.perf_event_paranoid=%s (>=2 blocks `perf record/stat`; re-apply `sudo sysctl -w kernel.perf_event_paranoid=1` after reboot). |\n\n' "$PARANOID"
   printf '| file | ours_perf_ms (min) | ours_rel_ms (min) | ref_ms (min) | ratio_perf (gate) | ratio_rel |\n|---|---|---|---|---|---|\n'
   for r in "${ROWS[@]}"; do
     printf '| %s |\n' "$(printf '%s' "$r" | tr '\t' '|')"
