@@ -1,0 +1,29 @@
+# corpus-perf baseline — cross-validate/perf_harness.sh (append-only; one dated section per run)
+
+# ==== RUN 2026-09-30T10:15:43Z  taskset -c 2,3  rounds=5 (MIN of interleaved) ====
+file	ours_perf_ms	ours_rel_ms	ref_ms	ratio_perf	ratio_rel
+perf-clusters-l	1602.994	3564.105	1216.615	1.32	2.93
+perf-clusters-m	376.865	797.653	282.117	1.34	2.83
+perf-crossings-l	916.352	1416.997	913.936	1.00	1.55
+perf-crossings-m	572.157	908.492	570.795	1.00	1.59
+perf-htmltables-m	463.568	683.425	310.847	1.49	2.20
+perf-layered-l	1127.004	1986.291	873.127	1.29	2.27
+perf-layered-m	804.257	1568.123	661.376	1.22	2.37
+perf-layered-s	392.327	781.240	314.672	1.25	2.48
+perf-mixed-m	605.821	939.537	614.679	0.99	1.53
+perf-wideflat-m	3773.861	5921.891	313.368	12.04	18.90
+TOTAL	10635.206	18567.754	6071.532	1.75	3.06
+
+# ==== RUN 2026-09-30T10:20:36Z  taskset -c 2,3  rounds=5 (MIN of interleaved) ====
+file	ours_perf_ms	ours_rel_ms	ref_ms	ratio_perf	ratio_rel
+perf-clusters-l	1645.952	3528.673	1137.618	1.45	3.10
+perf-clusters-m	373.931	795.947	278.036	1.34	2.86
+perf-crossings-l	930.235	1431.290	920.758	1.01	1.55
+perf-crossings-m	588.243	931.541	589.384	1.00	1.58
+perf-htmltables-m	482.422	732.172	317.482	1.52	2.31
+perf-layered-l	1150.874	2052.136	916.000	1.26	2.24
+perf-layered-m	827.276	1613.215	655.223	1.26	2.46
+perf-layered-s	410.514	778.631	323.485	1.27	2.41
+perf-mixed-m	582.402	904.948	578.120	1.01	1.57
+perf-wideflat-m	3720.587	5870.566	303.554	12.26	19.34
+TOTAL	10712.436	18639.119	6019.660	1.78	3.10
