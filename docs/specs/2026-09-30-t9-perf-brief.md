@@ -10,10 +10,12 @@ governor `powersave` (noise source — mitigate, don't fix), Linux
 7.0.0-31-generic. `perf` and `taskset` present; `hyperfine`/flamegraph/pprof
 absent (Phase C may `cargo install inferno` — do not block Phase A on it).
 CAVEAT (pre-check verified): `kernel.perf_event_paranoid=4` blocks
-unprivileged `perf record`/`perf stat` — perf is NOT usable as-is; Phase C
-must either authorize `sudo sysctl -w kernel.perf_event_paranoid=1` (user
-question, pending) or sample another way (gdb is present). Do not list perf
-as plainly available in the machine header.
+unprivileged `perf record`/`perf stat` — RESOLVED 2026-09-30: the user
+authorized passwordless sudo for this purpose; paranoid=1 applied and
+verified (perf stat collected cycles on a real ref run). The sysctl is
+RUNTIME-ONLY: re-apply after any reboot (`sudo sysctl -w
+kernel.perf_event_paranoid=1`), which Phase C's dispatch prompt must
+include as its step 0.
 
 ## Pre-check amendments (distill, 2026-09-30 — binding)
 
@@ -22,7 +24,8 @@ as plainly available in the machine header.
    final counts empirically. Observed single-file spread under powersave
    reached ~40% (first run consistently slowest) — the ~10% acceptance is
    TOTALS-level only.
-2. **Build profile ruling (controller)**: root `[profile.release]` is the
+2. **Build profile ruling (controller, USER-APPROVED 2026-09-30 "先执行性能
+   取向")**: root `[profile.release]` is the
    WASM size profile (`opt-level="z"`, commented 沿 d2-rs). Measuring the
    ≤2× gate against a size-tuned build would strawman ourselves. ADD
    `[profile.perf]` (inherits release, `opt-level = 3`; `[profile.release]`
