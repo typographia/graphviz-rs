@@ -209,10 +209,11 @@ pub fn dot_init_node_edge(g: &mut Graph, st: &mut DotState, diag: &mut Diagnosti
         })
         .collect();
     st.n_real_edges = e_n;
+    // `agfstout`'s per-tail walk through the shared index (F3): one
+    // bucket per tail instead of an all-edges filter per node — the same
+    // indices in the same `(head AGSEQ, edge AGSEQ)` order.
     for tail in 0..n {
-        let mut out: Vec<EdgeIx> = (0..e_n).filter(|&i| g.edges[i].tail == tail).collect();
-        out.sort_by_key(|&i| (g.edges[i].head, i));
-        for i in out {
+        for i in state::root_out_edges(st, g, tail) {
             dot_init_edge(g, st, i, diag);
         }
     }
@@ -1345,4 +1346,7 @@ fn remove_fill(g: &mut Graph, st: &mut DotState) {
     if let Some(i) = path.first() {
         g.subgraphs.remove(*i);
     }
+    // the enumeration index: the subgraph removal reshuffles every
+    // GraphInfo::path, so the whole frame is dropped (DotState::touch_model_all)
+    st.touch_model_all();
 }

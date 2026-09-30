@@ -370,17 +370,6 @@ fn translate_drawing(
         return;
     }
     let n_real = st.n_real_nodes;
-    // the per-node out-edge lists (agfstout's walk), precomputed so the
-    // translate's borrows stay split
-    let out_edges: Vec<Vec<EdgeIx>> = (0..n_real)
-        .map(|id| {
-            let mut l: Vec<EdgeIx> = (0..st.edge.len())
-                .filter(|&i| st.edge[i].tail == id && i < st.n_real_edges)
-                .collect();
-            l.sort_by_key(|&i| (st.edge[i].head, i));
-            l
-        })
-        .collect();
     for id in 0..n_real {
         if rankdir != 0 {
             // gv_nodesize(v, false) — the UNflipped pair (postproc.c:167).
@@ -403,7 +392,12 @@ fn translate_drawing(
         // tail (dotsplines.c:467) through emit; the postprocess of a wired
         // dot run always follows the spline phase, so the edge map always
         // runs (the splines="" early return leaves no ED_spl to move).
-        for &e in &out_edges[id] {
+        //
+        // The per-tail walk is the shared index (`agfstout`, F3): the real
+        // arena edges `[0..n_real_edges)` mirror the model root edges, so
+        // the model-root out-list IS the `st.edge` filter this used to
+        // rebuild per node — same indices, same `(head, index)` order.
+        for e in state::root_out_edges(st, g, id) {
             map_edge(ctx, g, st, e, rankdir, offset);
         }
     }
@@ -603,7 +597,7 @@ fn add_x_labels(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState) -> Result
                 n_nlbls += 1;
             }
         }
-        for e in state::root_out_edges(g, id) {
+        for e in state::root_out_edges(st, g, id) {
             if let Some(l) = &st.edge[e].xlabel {
                 if l.set {
                     n_set_lbls += 1;
@@ -681,7 +675,7 @@ fn add_x_labels(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState) -> Result
                 slot_owner.push((4, id));
             }
         }
-        for e in state::root_out_edges(g, id) {
+        for e in state::root_out_edges(st, g, id) {
             if let Some(l) = st.edge[e].label.clone() {
                 if l.set {
                     objs.push(Obj { pos: (0.0, 0.0), sz: (0.0, 0.0), lbl: None });

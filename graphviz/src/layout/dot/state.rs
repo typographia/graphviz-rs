@@ -59,6 +59,7 @@ use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::shape::text::TextLabel;
 use crate::common::shape::Port;
 use crate::layout::{DiagLevel, LayoutCtx};
+use std::cell::RefCell;
 
 // -- the const.h vocabulary dotgen walks around -------------------------------
 
@@ -848,6 +849,17 @@ pub struct DotState {
     /// them.  A process static in C — one dot layout per state here, and
     /// graph_init resets it exactly where C does.
     pub edge_labels_done: bool,
+    /// The model-mutation bookkeeping the [`EdgeIndex`] frame reads:
+    /// `model_epoch` is the wholesale bump (paths shifted), `model_gens` the
+    /// per-`GraphIx` generation of each graph's own node dict/edge list.
+    model_epoch: u64,
+    model_gens: Vec<u64>,
+    /// T9-C F1: the lazily built model enumeration index (the section docs
+    /// at the shared walks carry the invariant list).  A `RefCell` because
+    /// the walks take `&DotState` — the [`crate::gvc::Job::diagnostics`]
+    /// precedent (RULEBOOK §6 T1 ledger item 4) — and every walk clones its
+    /// answer out, so no borrow ever escapes a call.
+    edge_index: RefCell<EdgeIndex>,
 }
 
 impl DotState {
@@ -855,6 +867,33 @@ impl DotState {
     /// [`super::dotinit::dot_init_node_edge`] the node/edge arenas.
     pub fn new() -> DotState {
         DotState::default()
+    }
+
+    /// A graph's own node dict or edge list changed: `gi`'s sub-index (and,
+    /// when `gi` is the root, the pair table) is rebuilt on the next query.
+    /// EVERY such mutation must call this first, or the index serves stale
+    /// lists.  The complete site set (T9-C audit, all main-model):
+    /// - `rank.rs::delete_node` (node_induce's eviction — `nodes.remove` +
+    ///   `edges.retain` over `gi` and each descendant),
+    /// - `cluster.rs::agdelete` (mark_clusters' eviction — same shape),
+    /// - `rank.rs::install_edge_up` (node_induce's `agsubedge` walk —
+    ///   `edges.push` at each ancestor that lacked the edge).
+    /// dot2's Xg and dotsplines' auxg are separate `Graph`s (see the pairing
+    /// note at the shared walks); Xg's one index-shaped walk is
+    /// `rank.rs::add_fast_edges`, a local bucket.
+    pub fn touch_model(&mut self, gi: GraphIx) {
+        if self.model_gens.len() <= gi {
+            self.model_gens.resize(gi + 1, 0);
+        }
+        self.model_gens[gi] += 1;
+    }
+
+    /// The model changed wholesale — `dotinit.rs::remove_fill`'s
+    /// `nodes.remove` + `edges.retain` + `subgraphs.remove`: the subgraph
+    /// removal reshuffles every `GraphInfo::path`, so the whole frame is
+    /// dropped rather than per graph dirtied.
+    pub fn touch_model_all(&mut self) {
+        self.model_epoch += 1;
     }
 
     pub fn graph(&self, g: GraphIx) -> &GraphInfo {
@@ -1331,33 +1370,6 @@ pub fn agseq(st: &DotState, e: EdgeIx) -> u32 {
     e as u32
 }
 
-/// `agfstin(root, n)` over the ROOT graph: the installed in-edge images for
-/// head `n`, ordered by **(tail AGSEQ, edge AGSEQ)** — the mirror of
-/// [`graph_out_edges`] under `in_seq`'s `agedgeseqcmpf` (edge.c:381-396).
-pub fn graph_in_edges(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
-    let path = st.graph(gi).path.clone();
-    let sub = g.subgraph(&path);
-    let identity: Vec<(VNodeId, VNodeId, &str, EdgeIx)> = g
-        .edges
-        .iter()
-        .enumerate()
-        .map(|(i, e)| (e.tail, e.head, e.key.as_str(), i))
-        .collect();
-    let mut list: Vec<EdgeIx> = sub
-        .edges
-        .iter()
-        .filter(|e| e.head == n)
-        .filter_map(|e| {
-            identity
-                .iter()
-                .find(|(t, h, k, _)| *t == e.tail && *h == e.head && *k == e.key)
-                .map(|(_, _, _, i)| *i)
-        })
-        .collect();
-    list.sort_by_key(|&i| (g.edges[i].tail, i));
-    list
-}
-
 /// `virtual_node` (fastgr.c:251-267): a new arena node, `ND_node_type =
 /// VIRTUAL`, `lw = rw = ht = 1`, `UF_size = 1`, prepended to `GD_nlist(g)`.
 pub fn virtual_node(st: &mut DotState, g: GraphIx) -> VNodeId {
@@ -1581,27 +1593,263 @@ pub fn agnnodes(g: &Graph) -> usize {
 // ---------------------------------------------------------------------------
 // the shared model walks (agfstnode/agfstout slices used by rank.c and its
 // phase callers)
+//
+// T9-C F1: the walks below read a lazily built per-graph index instead of
+// re-filtering the whole root edge list per call.  Byte-exactness rests on
+// two invariants, both checked against the pre-T9 filters they replace:
+//
+// 1. ORDER — every list is the same `(head AGSEQ, edge AGSEQ)` /
+//    `(tail AGSEQ, edge AGSEQ)` sort the filters produced (`agedgeseqcmpf`,
+//    edge.c:381-396; the arena index IS the AGSEQ).  The index is built by
+//    one total sort over the same key, so the lists are identical.
+// 2. FRESHNESS — the index frame carries the model-mutation bookkeeping
+//    ([`DotState::model_epoch`]/[`DotState::model_gens`]): every mutation
+//    of a model node dict or edge list dirties the graph it touched
+//    ([`DotState::touch_model`], the complete site list is on that method)
+//    or, when the whole model reshapes, the frame
+//    ([`DotState::touch_model_all`]), and the next query rebuilds from the
+//    model.
+//
+// RULEBOOK §1 record: the index is a LOOKUP-ONLY side table.  Nothing ever
+// iterates it (no consumer sees anything but one keyed list), and the lists
+// it hands out are ordered by the sort key above, so no enumeration order
+// depends on the index's own layout — it is a `Vec` keyed by arena index
+// (`GraphIx`), not a hash container.
+//
+// Pairing note: an index frame belongs to the (`DotState`, `Graph`) pair the
+// helpers were called with.  The dot engine drives one model per state — the
+// main model here, dot2's Xg (`rank.rs`) and dotsplines' auxg with their own
+// fresh states — and the only Xg walk routed through a state's index is
+// `add_fast_edges`' (see there); auxg never asks.
 // ---------------------------------------------------------------------------
 
-/// `agfstnode(g)`/`agnxtnode(g, n)` over the graph at `gi`: its live
-/// members in creation order.  The membership probe is the model dict's
-/// `contains_key` — the non-reordering lookup, so the walk never disturbs
-/// the dict order the writer reads.
-pub fn members_of(st: &DotState, g: &Graph, gi: GraphIx) -> Vec<VNodeId> {
+/// Compressed per-key lists: key `k`'s entries are
+/// `flat[starts[k]..starts[k + 1]]` (a counting-sort grouping, so a key's
+/// entries keep the order they had in the sorted slice).
+#[derive(Default)]
+struct EdgeLists {
+    starts: Vec<u32>,
+    flat: Vec<u32>,
+}
+
+impl EdgeLists {
+    /// The list for key `k`; empty when `k` is past the built range (C's
+    /// `ND_out(n)` of a node with no out-edges — including a virtual node,
+    /// which the model has no edges for).
+    fn list(&self, k: usize) -> &[u32] {
+        if k + 1 >= self.starts.len() {
+            return &[];
+        }
+        let (lo, hi) = (self.starts[k] as usize, self.starts[k + 1] as usize);
+        &self.flat[lo..hi]
+    }
+}
+
+/// One graph's slice of the index: `agfstout`/`agnxtout` and `agfstin`/
+/// `agnxtin` per endpoint plus `agfstnode`/`agnxtnode`'s members.
+struct SubIndex {
+    /// Out-edges per tail, each list in `(head AGSEQ, edge AGSEQ)` order.
+    out: EdgeLists,
+    /// In-edges per head, each list in `(tail AGSEQ, edge AGSEQ)` order.
+    inn: EdgeLists,
+    /// The graph's members in creation order (`AGSEQ`).
+    members: Vec<u32>,
+}
+
+/// Root edges grouped by endpoint pair, ascending by root index inside a
+/// group — the `(tail, head, key)` → root-index resolution the pre-T9
+/// `graph_out_edges` performed with a linear `find` over the whole root list.
+/// Lookup-only: never iterated (RULEBOOK §1 record above).
+struct PairIndex {
+    /// `(tail, head, root index)`, sorted lexicographically.
+    entries: Vec<(u32, u32, u32)>,
+}
+
+impl PairIndex {
+    /// The first root edge with the triple, i.e. exactly the pre-T9
+    /// `identity.iter().find(...)` — entries ascend by root index inside the
+    /// `(tail, head)` group, and a triple absent from the root (`None`)
+    /// drops the image, as the `filter_map` did.
+    fn find(&self, g: &Graph, tail: usize, head: usize, key: &str) -> Option<u32> {
+        let pair = (tail as u32, head as u32);
+        let lo = self.entries.partition_point(|&(t, h, _)| (t, h) < pair);
+        let hi = self.entries.partition_point(|&(t, h, _)| (t, h) <= pair);
+        self.entries[lo..hi]
+            .iter()
+            .find(|&&(_, _, i)| g.edges[i as usize].key == key)
+            .map(|&(_, _, i)| i)
+    }
+}
+
+/// The lazily built enumeration index over the model graph the shared walks
+/// address (see the section docs for the invariants and the pairing note).
+#[derive(Default)]
+struct EdgeIndex {
+    /// The wholesale-model epoch ([`DotState::touch_model_all`]) this frame
+    /// is valid for.
+    epoch: u64,
+    /// Per-`GraphIx` sub-indices, filled on first query — an arena-indexed
+    /// `Vec`, not a hash container — with the [`DotState::model_gens`]
+    /// generation each was built at.
+    gens: Vec<u64>,
+    subs: Vec<Option<SubIndex>>,
+    /// The root-edge pair table with the root generation it was built at —
+    /// the root's images resolve by position, so only a subgraph (non-root)
+    /// query ever needs it.
+    pairs: Option<(u64, PairIndex)>,
+}
+
+impl EdgeIndex {
+    /// Drop the frame when the model moved wholesale since it was built.
+    fn refresh(&mut self, st: &DotState) {
+        if self.epoch != st.model_epoch {
+            self.epoch = st.model_epoch;
+            self.gens.clear();
+            self.subs.clear();
+            self.pairs = None;
+        }
+    }
+
+    /// `gi`'s sub-index, built on first query and whenever `gi`'s own
+    /// generation moved (the rank phase's cluster evictions and
+    /// `agsubedge` installs touch single graphs; the frame keeps every
+    /// other graph's slice — the root's out-lists survive a cluster's
+    /// `node_induce` untouched, which is the walk that loops per member).
+    fn sub(&mut self, st: &DotState, g: &Graph, gi: GraphIx) -> &SubIndex {
+        let generation = st.model_gens.get(gi).copied().unwrap_or(0);
+        if self.subs.len() <= gi {
+            self.subs.resize_with(gi + 1, || None);
+            self.gens.resize(gi + 1, u64::MAX);
+        }
+        if self.subs[gi].is_none() || self.gens[gi] != generation {
+            let root_gen = st.model_gens.first().copied().unwrap_or(0);
+            let pairs = match self.pairs {
+                Some((at, ref pairs)) if at == root_gen => pairs,
+                _ => {
+                    self.pairs = Some((root_gen, build_pair_index(g)));
+                    match self.pairs.as_ref() {
+                        Some((_, pairs)) => pairs,
+                        None => unreachable!("just stored"),
+                    }
+                }
+            };
+            let sub = build_sub_index(st, g, gi, pairs);
+            self.subs[gi] = Some(sub);
+            self.gens[gi] = generation;
+        }
+        self.subs[gi].as_ref().expect("just built")
+    }
+}
+
+/// [`PairIndex`] over all root edges (`build_pair_index` is lazy: the root
+/// graph's own walks never resolve by identity, so a root-only run — most of
+/// the corpus — never pays for it).
+fn build_pair_index(g: &Graph) -> PairIndex {
+    let mut entries: Vec<(u32, u32, u32)> = g
+        .edges
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.tail as u32, e.head as u32, i as u32))
+        .collect();
+    entries.sort_unstable();
+    PairIndex { entries }
+}
+
+/// `(group key, root index)` rows, already ordered the way the lists must
+/// read inside a group.
+type GroupRows = Vec<(u32, u32, u32, u32)>;
+
+/// Group `rows` by their first field into [`EdgeLists`] holding the third
+/// (the root index).  A counting sort keeps the rows' order inside a group.
+fn group_by_tail(rows: GroupRows) -> EdgeLists {
+    let mut maxk = 0u32;
+    for row in &rows {
+        maxk = maxk.max(row.0);
+    }
+    let mut starts = vec![0u32; maxk as usize + 2];
+    for row in &rows {
+        starts[row.0 as usize + 1] += 1;
+    }
+    for k in 1..starts.len() {
+        starts[k] += starts[k - 1];
+    }
+    let mut flat = vec![0u32; rows.len()];
+    let mut cursor = starts.clone();
+    for row in &rows {
+        flat[cursor[row.0 as usize] as usize] = row.2;
+        cursor[row.0 as usize] += 1;
+    }
+    EdgeLists { starts, flat }
+}
+
+/// Build `gi`'s sub-index: members from the graph's own node dict (the same
+/// membership the per-root-node `contains_key` probe tested — node names are
+/// unique in the root table, so dict entry ↔ member is a bijection, and the
+/// `n_real_nodes` bound is the filter that probe carried), edge lists from
+/// the graph's own images resolved to root indices.
+fn build_sub_index(st: &DotState, g: &Graph, gi: GraphIx, pairs: &PairIndex) -> SubIndex {
     let path = st.graph(gi).path.clone();
     let sub = g.subgraph(&path);
-    (0..st.n_real_nodes)
-        .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
+    let mut members: Vec<u32> = sub
+        .nodes
+        .iter()
+        .map(|(_, &id)| id as u32)
+        .filter(|&id| (id as usize) < st.n_real_nodes)
+        .collect();
+    members.sort_unstable();
+
+    // out rows keyed (tail, root head, root index, image position), in rows
+    // keyed (head, root tail, root index, image position) — one total sort
+    // per direction, which is the pre-T9 filter's "collect in image order,
+    // stable-sort by (root head, root index)" (the trailing image position
+    // carries that stability; root indices are unique per graph, so it only
+    // decides a duplicate image's order, which the port never creates).
+    let mut out: GroupRows = Vec::with_capacity(sub.edges.len());
+    let mut inn: GroupRows = Vec::with_capacity(sub.edges.len());
+    for (j, e) in sub.edges.iter().enumerate() {
+        let j = j as u32;
+        // the root graph's images ARE the root edges
+        let root = if path.is_empty() {
+            Some(j)
+        } else {
+            pairs.find(g, e.tail, e.head, &e.key)
+        };
+        let Some(i) = root else { continue };
+        let (root_tail, root_head) = {
+            let re = &g.edges[i as usize];
+            (re.tail as u32, re.head as u32)
+        };
+        out.push((e.tail as u32, root_head, i, j));
+        inn.push((e.head as u32, root_tail, i, j));
+    }
+    out.sort_unstable();
+    inn.sort_unstable();
+    SubIndex {
+        out: group_by_tail(out),
+        inn: group_by_tail(inn),
+        members,
+    }
+}
+
+/// `agfstnode(g)`/`agnxtnode(g, n)` over the graph at `gi`: its live
+/// members in creation order.  Reads the index ([`SubIndex::members`]);
+/// the membership semantics are the model dict's — see
+/// [`build_sub_index`].
+pub fn members_of(st: &DotState, g: &Graph, gi: GraphIx) -> Vec<VNodeId> {
+    let mut idx = st.edge_index.borrow_mut();
+    idx.refresh(st);
+    idx.sub(st, g, gi)
+        .members
+        .iter()
+        .map(|&id| id as VNodeId)
         .collect()
 }
 
 /// `agfstout(root, n)` over the ROOT graph's own edge list: root arena
 /// indices per tail, in `(head AGSEQ, edge AGSEQ)` order (edge.c:381-396's
 /// `agedgeseqcmpf`; the arena index is the edge AGSEQ).
-pub fn root_out_edges(g: &Graph, n: VNodeId) -> Vec<EdgeIx> {
-    let mut list: Vec<EdgeIx> = (0..g.edges.len()).filter(|&i| g.edges[i].tail == n).collect();
-    list.sort_by_key(|&i| (g.edges[i].head, i));
-    list
+pub fn root_out_edges(st: &DotState, g: &Graph, n: VNodeId) -> Vec<EdgeIx> {
+    graph_out_edges(st, g, DOT_ROOT, n)
 }
 
 /// `agfstout(g, n)` for the graph at `gi`: the root arena indices of `gi`'s
@@ -1610,25 +1858,183 @@ pub fn root_out_edges(g: &Graph, n: VNodeId) -> Vec<EdgeIx> {
 /// (tail, head, key) — the one logical edge shared by every installing
 /// graph (`installedge`, model.rs).
 pub fn graph_out_edges(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
-    let path = st.graph(gi).path.clone();
-    let sub = g.subgraph(&path);
-    let identity: Vec<(VNodeId, VNodeId, &str, EdgeIx)> = g
-        .edges
+    let mut idx = st.edge_index.borrow_mut();
+    idx.refresh(st);
+    idx.sub(st, g, gi)
+        .out
+        .list(n)
         .iter()
-        .enumerate()
-        .map(|(i, e)| (e.tail, e.head, e.key.as_str(), i))
-        .collect();
-    let mut list: Vec<EdgeIx> = sub
-        .edges
+        .map(|&e| e as EdgeIx)
+        .collect()
+}
+
+/// `agfstin(g, n)` over the ROOT graph: the installed in-edge images for
+/// head `n`, ordered by **(tail AGSEQ, edge AGSEQ)** — the mirror of
+/// [`graph_out_edges`] under `in_seq`'s `agedgeseqcmpf` (edge.c:381-396).
+pub fn graph_in_edges(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
+    let mut idx = st.edge_index.borrow_mut();
+    idx.refresh(st);
+    idx.sub(st, g, gi)
+        .inn
+        .list(n)
         .iter()
-        .filter(|e| e.tail == n)
-        .filter_map(|e| {
-            identity
+        .map(|&e| e as EdgeIx)
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// unit pins — the enumeration index against the filters it replaced
+// ---------------------------------------------------------------------------
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cgraph::parser::parse_dot;
+
+    /// The pre-T9 transcriptions, verbatim (`members_of`'s per-root-node
+    /// probe and the two all-edge filters with their stable sorts) — the
+    /// index must return exactly these lists, order included.
+    mod naive {
+        use super::*;
+
+        pub fn members(st: &DotState, g: &Graph, gi: GraphIx) -> Vec<VNodeId> {
+            let sub = g.subgraph(&st.graph(gi).path);
+            (0..st.n_real_nodes)
+                .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
+                .collect()
+        }
+
+        fn identity(g: &Graph) -> Vec<(VNodeId, VNodeId, &str, EdgeIx)> {
+            g.edges
                 .iter()
-                .find(|(t, h, k, _)| *t == e.tail && *h == e.head && *k == e.key)
-                .map(|(_, _, _, i)| *i)
-        })
-        .collect();
-    list.sort_by_key(|&i| (g.edges[i].head, i));
-    list
+                .enumerate()
+                .map(|(i, e)| (e.tail, e.head, e.key.as_str(), i))
+                .collect()
+        }
+
+        pub fn out(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
+            let sub = g.subgraph(&st.graph(gi).path);
+            let identity = identity(g);
+            let mut list: Vec<EdgeIx> = sub
+                .edges
+                .iter()
+                .filter(|e| e.tail == n)
+                .filter_map(|e| {
+                    identity
+                        .iter()
+                        .find(|(t, h, k, _)| *t == e.tail && *h == e.head && *k == e.key)
+                        .map(|(_, _, _, i)| *i)
+                })
+                .collect();
+            list.sort_by_key(|&i| (g.edges[i].head, i));
+            list
+        }
+
+        pub fn inn(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
+            let sub = g.subgraph(&st.graph(gi).path);
+            let identity = identity(g);
+            let mut list: Vec<EdgeIx> = sub
+                .edges
+                .iter()
+                .filter(|e| e.head == n)
+                .filter_map(|e| {
+                    identity
+                        .iter()
+                        .find(|(t, h, k, _)| *t == e.tail && *h == e.head && *k == e.key)
+                        .map(|(_, _, _, i)| *i)
+                })
+                .collect();
+            list.sort_by_key(|&i| (g.edges[i].tail, i));
+            list
+        }
+    }
+
+    /// Every graph × every node: the index equals the filters.  Run before
+    /// and after each mutation below — a `touch_model` the mutation sites
+    /// forget would show up here as a stale (shorter/longer/reordered) list.
+    #[test]
+    fn enumeration_index_matches_the_filters_and_tracks_mutations() {
+        let src = "\
+digraph G {
+  a -> b; a -> b; a -> c [key=\"k1\"]; b -> a; a -> a;
+  subgraph cluster_C {
+    c -> a; a -> c;
+    subgraph {
+      rank=same; a; b;
+    }
+    d -> e; e -> d; d -> d; c -> d;
+  }
+  c -> d; e -> c;
+}";
+        let mut g = parse_dot(src).expect("parse");
+        let mut st = DotState::new();
+        crate::layout::dot::dotinit::dot_init_subg(&g, &mut st);
+        crate::layout::dot::dotinit::dot_init_node_edge(&mut g, &mut st, &mut Default::default());
+        assert!(st.graphs.len() >= 3, "root + cluster + anonymous subgraph");
+
+        fn check(st: &DotState, g: &Graph) {
+            for gi in 0..st.graphs.len() {
+                assert_eq!(
+                    members_of(st, g, gi),
+                    naive::members(st, g, gi),
+                    "members of graph {gi}"
+                );
+                for n in 0..st.n_real_nodes {
+                    assert_eq!(
+                        graph_out_edges(st, g, gi, n),
+                        naive::out(st, g, gi, n),
+                        "out-edges of graph {gi} tail {n}"
+                    );
+                    assert_eq!(
+                        graph_in_edges(st, g, gi, n),
+                        naive::inn(st, g, gi, n),
+                        "in-edges of graph {gi} head {n}"
+                    );
+                }
+            }
+        }
+        check(&st, &g);
+
+        // the rank eviction shape (`delete_node`/`agdelete`): drop a node
+        // image and its incident edges from the cluster, dirty that graph,
+        // and every query must reflect it
+        let cl = (0..st.graphs.len())
+            .find(|&gi| g.subgraph(&st.graph(gi).path).name == "cluster_C")
+            .expect("cluster_C");
+        let (d, _) = g
+            .iter_nodes()
+            .find(|(_, n)| n.name == "d")
+            .expect("node d");
+        let path = st.graph(cl).path.clone();
+        let name = g.node(d).name.clone();
+        g.subgraph_mut(&path).nodes.remove(&name);
+        g.subgraph_mut(&path)
+            .edges
+            .retain(|e| e.tail != d && e.head != d);
+        st.touch_model(cl);
+        check(&st, &g);
+        assert!(
+            !members_of(&st, &g, cl).contains(&d),
+            "the evicted node left the cluster's members"
+        );
+
+        // the `agsubedge` shape (`install_edge_up`): push a root edge image
+        // into a graph that lacked it — the index must serve the new image
+        let img = g.edges[g.edges.len() - 1].clone();
+        let target = (0..st.graphs.len())
+            .find(|&gi| {
+                !g.subgraph(&st.graph(gi).path)
+                    .edges
+                    .iter()
+                    .any(|e| e.tail == img.tail && e.head == img.head && e.key == img.key)
+            })
+            .expect("a graph lacking the last root edge");
+        let tpath = st.graph(target).path.clone();
+        g.subgraph_mut(&tpath).edges.push(img);
+        st.touch_model(target);
+        check(&st, &g);
+
+        // the wholesale shape (`remove_fill`): paths shift, the frame drops
+        st.touch_model_all();
+        check(&st, &g);
+    }
 }

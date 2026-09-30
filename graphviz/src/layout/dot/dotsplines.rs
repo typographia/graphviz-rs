@@ -1029,11 +1029,8 @@ fn dot_splines_(
             for n in 0..st.n_real_nodes {
                 if g.attr_def(&[], AttrCat::Edge, "headlabel").is_some() {
                     // for (e = agfstin(g, n); …) — in-edges by
-                    // (tail AGSEQ, edge AGSEQ)
-                    let mut inn: Vec<EdgeIx> =
-                        (0..st.n_real_edges).filter(|&i| st.edge[i].head == n).collect();
-                    inn.sort_by_key(|&i| (st.edge[i].tail, i));
-                    for e in inn {
+                    // (tail AGSEQ, edge AGSEQ), through the shared index
+                    for e in state::graph_in_edges(st, g, DOT_ROOT, n) {
                         if st.edge[e].head_label.is_some() {
                             super::postproc::place_portlabel(ctx, g, st, e, true);
                             // updateBB(g, ED_head_label(AGMKOUT(e)))
@@ -1044,7 +1041,7 @@ fn dot_splines_(
                     }
                 }
                 if g.attr_def(&[], AttrCat::Edge, "taillabel").is_some() {
-                    for e in state::root_out_edges(g, n) {
+                    for e in state::root_out_edges(st, g, n) {
                         if st.edge[e].tail_label.is_some() {
                             if super::postproc::place_portlabel(ctx, g, st, e, false) {
                                 if let Some(l) = st.edge[e].tail_label.clone() {
@@ -5025,7 +5022,7 @@ mod tests {
             // structured, formatted after the translate probe below
             let mut port_spl: Vec<(u32, u32, Pt, Pt, Vec<Pt>)> = Vec::new();
             for n in 0..st.n_real_nodes {
-                for e in state::root_out_edges(&g, n) {
+                for e in state::root_out_edges(&st, &g, n) {
                     if st.edge[e].edge_type == IGNORED {
                         continue;
                     }
@@ -5251,7 +5248,7 @@ mod tests {
         }
         let mut port_pos: Vec<String> = Vec::new();
         for n in 0..st.n_real_nodes {
-            for e in state::root_out_edges(&g, n) {
+            for e in state::root_out_edges(&st, &g, n) {
                 if st.edge[e].edge_type == IGNORED {
                     continue;
                 }

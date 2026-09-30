@@ -502,12 +502,13 @@ pub fn mark_clusters(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: 
 /// `agdelete(clust, n)` (node.c `agdelnode` + apply.c `rec_apply`) — the
 /// physical model deletion (see `super::rank`, home of `node_induce` /
 /// `delete_node` since T3).
-fn agdelete(g: &mut Graph, st: &DotState, clust: GraphIx, id: VNodeId) {
+fn agdelete(g: &mut Graph, st: &mut DotState, clust: GraphIx, id: VNodeId) {
     let prefix = st.graph(clust).path.clone();
     let name = g.node(id).name.clone();
     for i in 0..st.graphs.len() {
         let p = st.graphs[i].path.clone();
         if p.starts_with(&prefix) {
+            st.touch_model(i); // the enumeration index (see DotState::touch_model)
             let sub = g.subgraph_mut(&p);
             sub.nodes.remove(&name);
             sub.edges.retain(|e| e.tail != id && e.head != id);

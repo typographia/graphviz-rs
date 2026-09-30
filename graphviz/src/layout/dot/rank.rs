@@ -571,7 +571,7 @@ fn node_induce(g: &mut Graph, st: &mut DotState, par: GraphIx, gi: GraphIx) {
     // (`agsubedge(g, e, 1)`).
     let members = members_of(st, g, gi);
     for t in members {
-        for e in root_out_edges(g, t) {
+        for e in root_out_edges(st, g, t) {
             let h = g.edges[e].head;
             if is_member(st, g, gi, h) {
                 install_edge_up(g, st, gi, e);
@@ -660,9 +660,10 @@ fn cluster_leader(st: &mut DotState, g: &Graph, clust: GraphIx) {
 /// from `gi` and from every descendant where it is installed.  cgraph
 /// hangs an edge's dict links on the (tail|head) subnodes, so the deletion
 /// also removes `gi`'s edge images incident to `n`.
-fn delete_node(g: &mut Graph, st: &DotState, gi: GraphIx, id: VNodeId) {
+fn delete_node(g: &mut Graph, st: &mut DotState, gi: GraphIx, id: VNodeId) {
     let name = g.node(id).name.clone();
-    for p in subtree_paths(st, gi) {
+    for (d, p) in subtree_paths(st, gi) {
+        st.touch_model(d); // the enumeration index (see DotState::touch_model)
         let sub = g.subgraph_mut(&p);
         sub.nodes.remove(&name);
         sub.edges.retain(|e| e.tail != id && e.head != id);
@@ -672,7 +673,7 @@ fn delete_node(g: &mut Graph, st: &DotState, gi: GraphIx, id: VNodeId) {
 /// `installedge` (edge.c:160-175) for an existing root edge: walk from
 /// `gi` up the real ancestor chain, stopping at the first graph that
 /// already contains the edge (`agsubedge(g, e, 1)`).
-fn install_edge_up(g: &mut Graph, st: &DotState, gi: GraphIx, edge: EdgeIx) {
+fn install_edge_up(g: &mut Graph, st: &mut DotState, gi: GraphIx, edge: EdgeIx) {
     let image = g.edges[edge].clone();
     let (tail, head, key) = (image.tail, image.head, image.key.clone());
     let mut cur = gi;
@@ -681,6 +682,7 @@ fn install_edge_up(g: &mut Graph, st: &DotState, gi: GraphIx, edge: EdgeIx) {
         if holds_edge(g, &path, &tail, &head, &key) {
             return;
         }
+        st.touch_model(cur); // the enumeration index
         g.subgraph_mut(&path).edges.push(image.clone());
         match st.graph(cur).parent {
             Some(p) => cur = p,
@@ -702,14 +704,15 @@ fn is_member(st: &DotState, g: &Graph, gi: GraphIx, id: VNodeId) -> bool {
     g.subgraph(&path).nodes.contains_key(&g.node(id).name)
 }
 
-/// `gi`'s path and every descendant path (preorder) — `rec_apply`'s walk.
-fn subtree_paths(st: &DotState, gi: GraphIx) -> Vec<Vec<usize>> {
+/// `gi`'s arena index + path, and every descendant's (preorder) —
+/// `rec_apply`'s walk.
+fn subtree_paths(st: &DotState, gi: GraphIx) -> Vec<(GraphIx, Vec<usize>)> {
     let prefix = st.graph(gi).path.clone();
     let mut out = Vec::new();
     for i in 0..st.graphs.len() {
         let p = &st.graphs[i].path;
         if p.starts_with(&prefix) {
-            out.push(p.clone());
+            out.push((i, p.clone()));
         }
     }
     out
@@ -1115,7 +1118,7 @@ fn compile_edges(
         // local — subsequent edges of the same node see the swapped roles
         // (bug-for-bug, see the module docs).
         let mut xt = st.node[n].rep.expect("ND_rep(n) (rank.c:819)");
-        for e in root_out_edges(g, n) {
+        for e in root_out_edges(st, g, n) {
             if nonconstraint_edge(g, e) {
                 continue;
             }
@@ -1202,28 +1205,11 @@ fn compile_clusters(
 }
 
 /// `agfstin(g, n)` for the graph at `gi` — non-emptiness only is consumed.
+/// The T3 wave carried its own transcription of the walk; it is the shared
+/// [`state::graph_in_edges`] verbatim (same body, same order), so it reads
+/// the one index.
 fn graph_in_edges(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
-    let path = st.graph(gi).path.clone();
-    let sub = g.subgraph(&path);
-    let identity: Vec<(VNodeId, VNodeId, &str, EdgeIx)> = g
-        .edges
-        .iter()
-        .enumerate()
-        .map(|(i, e)| (e.tail, e.head, e.key.as_str(), i))
-        .collect();
-    let mut list: Vec<EdgeIx> = sub
-        .edges
-        .iter()
-        .filter(|e| e.head == n)
-        .filter_map(|e| {
-            identity
-                .iter()
-                .find(|(t, h, k, _)| *t == e.tail && *h == e.head && *k == e.key)
-                .map(|(_, _, _, i)| *i)
-        })
-        .collect();
-    list.sort_by_key(|&i| (g.edges[i].tail, i));
-    list
+    state::graph_in_edges(st, g, gi, n)
 }
 
 /// `reverse_edge2` (rank.c:878-887).
@@ -1342,13 +1328,22 @@ fn connect_components(g: &mut Graph, xst: &mut DotState) -> i32 {
 }
 
 /// `add_fast_edges` (rank.c:1051-1061): `elist_append` every model edge
-/// into the fast lists, per tail in `agfstnode`/`agfstout` order.
+/// into the fast lists, per tail in `agfstnode`/`agfstout` order.  The
+/// per-tail lists come from one total sort over `root_out_edges`' key
+/// (Xg's own model — a local bucket here because Xg's state index would go
+/// stale across `xdelete_edge`, and the shared index is keyed to the main
+/// model's state; see the pairing note at [`state`]'s shared walks).
 fn add_fast_edges(g: &Graph, xst: &mut DotState) {
+    let mut order: Vec<EdgeIx> = (0..g.edges.len()).collect();
+    order.sort_unstable_by_key(|&i| (g.edges[i].tail, g.edges[i].head, i));
+    let mut cursor = 0usize;
     for n in 0..xst.node.len() {
-        for i in root_out_edges(g, n) {
+        while cursor < order.len() && g.edges[order[cursor]].tail == n {
+            let i = order[cursor];
             let h = g.edges[i].head;
             xst.node[n].out.push(i);
             xst.node[h].inn.push(i);
+            cursor += 1;
         }
     }
 }
