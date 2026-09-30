@@ -254,7 +254,7 @@ pub fn make_plain_label(
         return out;
     }
     let text = if substitute {
-        let s = subst_obj_node(graph, id, text, l_str);
+        let s = subst_obj_node(graph, id, text, l_str, false);
         convert_charset(graph, &s)
     } else {
         convert_charset(graph, text)
@@ -343,7 +343,13 @@ pub fn node_font(graph: &Graph, id: NodeId) -> FontInfo {
 /// [`make_simple_label`]); `Some` for the surfaces compiled *after*
 /// `ND_label` is assigned — a record's field labels (utils.c:441 before
 /// record_init at :457) and the node xlabel (utils.c:443-447).
-pub fn subst_obj_node(graph: &Graph, id: NodeId, s: &str, l_str: Option<&str>) -> String {
+pub fn subst_obj_node(
+    graph: &Graph,
+    id: NodeId,
+    s: &str,
+    l_str: Option<&str>,
+    esc_backslash: bool,
+) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -364,7 +370,13 @@ pub fn subst_obj_node(graph: &Graph, id: NodeId, s: &str, l_str: Option<&str>) -
                     'E' => {}
                     'T' => out.push_str("\\T"),
                     'H' => out.push_str("\\H"),
-                    '\\' => out.push_str("\\\\"),
+                    '\\' => {
+                        if esc_backslash {
+                            out.push('\\');
+                        } else {
+                            out.push_str("\\\\");
+                        }
+                    }
                     other => {
                         out.push('\\');
                         out.push(other);
@@ -380,7 +392,12 @@ pub fn subst_obj_node(graph: &Graph, id: NodeId, s: &str, l_str: Option<&str>) -
 /// `strdup_and_subst_obj0`'s AGRAPH case at *emit* time (labels.c:295-301
 /// with the label record present): like [`subst_obj_graph_name`] but `\L`
 /// carries the made label's text (`GD_label(obj)->text`, labels.c:298-301).
-pub fn subst_obj_graph(graph_name: &str, l_str: Option<&str>, s: &str) -> String {
+pub fn subst_obj_graph(
+    graph_name: &str,
+    l_str: Option<&str>,
+    s: &str,
+    esc_backslash: bool,
+) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -401,7 +418,13 @@ pub fn subst_obj_graph(graph_name: &str, l_str: Option<&str>, s: &str) -> String
                         out.push('\\');
                         out.push(next);
                     }
-                    '\\' => out.push_str("\\\\"),
+                    '\\' => {
+                        if esc_backslash {
+                            out.push('\\');
+                        } else {
+                            out.push_str("\\\\");
+                        }
+                    }
                     other => {
                         out.push('\\');
                         out.push(other);
@@ -425,6 +448,7 @@ pub fn subst_obj_edge(
     e: &crate::cgraph::model::Edge,
     s: &str,
     l_str: Option<&str>,
+    esc_backslash: bool,
 ) -> String {
     let (_, _, tp) = crate::common::shape::chk_port(e.attrs.get("tailport").unwrap_or(""));
     let (_, _, hp) = crate::common::shape::chk_port(e.attrs.get("headport").unwrap_or(""));
@@ -470,7 +494,13 @@ pub fn subst_obj_edge(
                         out.push('\\');
                         out.push(next);
                     }
-                    '\\' => out.push_str("\\\\"),
+                    '\\' => {
+                        if esc_backslash {
+                            out.push('\\');
+                        } else {
+                            out.push_str("\\\\");
+                        }
+                    }
                     other => {
                         out.push('\\');
                         out.push(other);

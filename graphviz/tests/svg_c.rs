@@ -2396,6 +2396,31 @@ fn svg_anchors_match_the_reference() {
         // make_html_label replaced with `<TABLE>` (htmltable.c:1940-1943) is
         // what the tooltip falls back to
         "digraph G {label=<<TABLE HREF=\"gu\"><TR><TD>gl</TD></TR></TABLE>>; a;}",
+        // allocObj (htmltable.c:682-714) copies url/tooltip/target/
+        // explicit_tooltip into the html draw's own obj — a nested anchored
+        // element INHERITS the anchored ancestor's effective url (here the
+        // inner table's anchor carries href="outer")
+        "digraph { a [label=<<TABLE HREF=\"outer\"><TR><TD><TABLE TITLE=\"inner\"><TR><TD>x</TD></TR></TABLE></TD></TR></TABLE>>]; }",
+        // ...and its explicit_tooltip: the inner table (TARGET only) fires
+        // on the inherited flag and inherits the outer's tooltip, NOT the
+        // object label (the fresh obj's NULL label makes initMapData's
+        // `else if (obj->label)` unreachable inside the draw)
+        "digraph { a [label=<<TABLE TITLE=\"ot\"><TR><TD><TABLE TARGET=\"t\"><TR><TD>x</TD></TR></TABLE></TD></TR></TABLE>>]; }",
+        // three-level chain: url/target inherit down, tooltips inherit
+        // (falling back at the ROOT to the object-level tooltip value, the
+        // literal `<TABLE>`), and a table with no doAnchor attribute never
+        // anchors
+        "digraph { a [label=<<TABLE HREF=\"u\"><TR><TD><TABLE TARGET=\"t\"><TR><TD><TABLE TARGET=\"t2\"><TR><TD>x</TD></TR></TABLE></TD></TR></TABLE></TD></TR></TABLE>>]; }",
+        // the object's tooltip attribute anchors the node itself and enters
+        // the html draw through allocObj's copy (initObjMapData resolves
+        // tooltip-attr-else-label before it)
+        "digraph { a [tooltip=\"nt\", label=<<TABLE TITLE=\"ot\"><TR><TD><TABLE TARGET=\"t\"><TR><TD>x</TD></TR></TABLE></TD></TR></TABLE>>]; }",
+        // getObjId + initMapData run the explicit `id` attribute through
+        // strdup_and_subst_obj (escBackslash=1, labels.c:394): `\\` collapses
+        // to `\`, `\N` becomes the node name — in BOTH the node group id and
+        // the `<g id="a_...">` anchor wrapper
+        "digraph { a [id=\"x\\N\", URL=\"http://u\"]; }",
+        "digraph { a -> b [id=\"y\\\\N\", URL=\"u\"]; }",
     ] {
         let ours = run_dot(&["-Tsvg"], src.as_bytes());
         assert_eq!(code(&ours), 0, "{src}");

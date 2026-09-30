@@ -2191,10 +2191,12 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
             label.set = true;
             let scheme = colorscheme_of(graph);
             // emit_graph's initObjMapData (emit.c:3578) + the group id the
-            // page writes (`getObjId` on the root: `graph<AGSEQ>`; the
-            // explicit graph `id` attribute is the getObjId short-circuit —
-            // the group above does not honor it yet, so neither does this)
-            let subst = |v: &str| text::subst_obj_graph(&graph.name, Some(&label.text), v);
+            // page writes (`getObjId` on the root: the explicit `id`
+            // attribute IS the object id (emit.c:219-223, substituted at
+            // emit.c:176), else `graph<AGSEQ>` — the page-level `<g
+            // id="graph0">` group above does not honor it yet, so neither
+            // does this; the anchor base does)
+            let subst = |v: &str| text::subst_obj_graph(&graph.name, Some(&label.text), v, true);
             let gurl = graph
                 .attr(&[], AttrCat::Graph, "href")
                 .filter(|v| !v.is_empty())
@@ -2204,11 +2206,23 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
                 .attr(&[], AttrCat::Graph, "target")
                 .filter(|v| !v.is_empty())
                 .map(|v| subst(v));
+            let gtooltip_attr = graph
+                .attr(&[], AttrCat::Graph, "tooltip")
+                .filter(|v| !v.is_empty());
+            let gtooltip = gtooltip_attr
+                .map(|v| subst(v))
+                .or_else(|| Some(label.text.clone()));
+            let gobj_id = graph
+                .attr(&[], AttrCat::Graph, "id")
+                .filter(|v| !v.is_empty())
+                .map(|v| subst(v))
+                .unwrap_or_else(|| "graph0".to_string());
             let ctx = HtmlAnchorCtx {
-                obj_id: "graph0",
-                obj_label: Some(&label.text),
-                obj_url: gurl.as_deref(),
-                obj_target: gtarget.as_deref(),
+                obj_id: &gobj_id,
+                obj_url: gurl,
+                obj_target: gtarget,
+                obj_tooltip: gtooltip,
+                explicit_tooltip: gtooltip_attr.is_some(),
                 subst: &subst,
             };
             emit_plain_label(&mut prefix, &label, &scheme, Some(&ctx));
@@ -2462,8 +2476,10 @@ fn emit_clusters_prims(
             label.dimen = dimen;
             label.set = true;
             // emit_cluster's initObjMapData (emit.c:3767): the cluster's own
-            // map state, group id `clust<AGSEQ>`
-            let subst = |v: &str| text::subst_obj_graph(&sg.name, Some(&label.text), v);
+            // map state; getObjId (emit.c:219-223) takes the cluster's
+            // explicit `id` attribute (substituted, emit.c:176) over
+            // `clust<AGSEQ>`
+            let subst = |v: &str| text::subst_obj_graph(&sg.name, Some(&label.text), v, true);
             let curl = sg
                 .attrs
                 .own
@@ -2477,12 +2493,23 @@ fn emit_clusters_prims(
                 .get("target")
                 .filter(|v| !v.is_empty())
                 .map(|v| subst(v));
-            let cluster_id = format!("clust{}", my_seq);
+            let ctooltip_attr = sg.attrs.own.get("tooltip").filter(|v| !v.is_empty());
+            let ctooltip = ctooltip_attr
+                .map(|v| subst(v))
+                .or_else(|| Some(label.text.clone()));
+            let cluster_id = sg
+                .attrs
+                .own
+                .get("id")
+                .filter(|v| !v.is_empty())
+                .map(|v| subst(v))
+                .unwrap_or_else(|| format!("clust{}", my_seq));
             let ctx = HtmlAnchorCtx {
                 obj_id: &cluster_id,
-                obj_label: Some(&label.text),
-                obj_url: curl.as_deref(),
-                obj_target: ctarget.as_deref(),
+                obj_url: curl,
+                obj_target: ctarget,
+                obj_tooltip: ctooltip,
+                explicit_tooltip: ctooltip_attr.is_some(),
                 subst: &subst,
             };
             emit_plain_label(&mut children, &label, scheme, Some(&ctx));
@@ -4415,16 +4442,31 @@ struct HtmlAnchorCtx<'a> {
     /// substituted id (`getObjId`: the explicit `id` attribute, else
     /// `node<AGSEQ>` / `edge<AGSEQ>` / `graph<AGSEQ>` / `clust<AGSEQ>`)
     obj_id: &'a str,
-    /// `job->obj->label` — the owning object's MAIN label text, raw
-    /// (initObjMapData emit.c:320-323 / emit_begin_edge emit.c:2761-2762);
-    /// the tooltip default inside an html anchor
-    obj_label: Option<&'a str>,
-    /// `job->obj->url` — the owning object's effective URL (emit.c:2773-2779
-    /// for edges: `edgehref`/`edgeURL`, else `href`/`URL`; initObjMapData
-    /// emit.c:329-331 for nodes/graphs: `href`, then `URL`)
-    obj_url: Option<&'a str>,
-    /// `job->obj->target` — the owning object's effective target
-    obj_target: Option<&'a str>,
+    /// `job->obj->url` — the INHERITED effective URL.  `allocObj`
+    /// (htmltable.c:682-714) pushes the html draw's own obj_state copying
+    /// url/tooltip/target/explicit_tooltip from the object's obj; each
+    /// `initMapData` (emit.c:163-197) then replaces them only from the
+    /// element's own non-empty attributes, and `endAnchor` restores them —
+    /// so an element without its own HREF draws under the nearest anchored
+    /// ancestor's value.  The initial value is the object-level one
+    /// (emit_begin_edge emit.c:2773-2779 for edges: `edgehref`/`edgeURL`,
+    /// else `href`/`URL`; initObjMapData emit.c:329-331 for nodes/graphs:
+    /// `href`, then `URL`).
+    obj_url: Option<String>,
+    /// `job->obj->target` — inherited, same chaining as [`Self::obj_url`]
+    obj_target: Option<String>,
+    /// `job->obj->tooltip` — inherited.  The tooltip chain is NOT the
+    /// `else if (obj->label)` branch (emit.c:184): allocObj does NOT copy
+    /// `label`, so the fresh obj's NULL label makes that branch unreachable
+    /// inside the draw — a tooltip-less element keeps its ancestor's
+    /// effective tooltip.  The object's main label enters only through the
+    /// INITIAL value (initObjMapData's own initMapData call resolves
+    /// tooltip-attr-else-label before allocObj runs).
+    obj_tooltip: Option<String>,
+    /// `job->obj->explicit_tooltip` — set by any element with a non-empty
+    /// TITLE, kept otherwise (emit.c:19), restored by endAnchor; an
+    /// inherited true still opens descendant anchors
+    explicit_tooltip: bool,
     /// `strdup_and_subst_obj(value, owning object)` (labels.c:49-155) — the
     /// substitution an element's own `HREF`/`TITLE`/`TARGET`/`ID` value
     /// receives inside `initMapData`
@@ -4468,7 +4510,7 @@ fn edge_map_state(
     let ne = |k: &str| attrs.get(k).filter(|v| !v.is_empty());
     let chain = |a: &str, b: &str| ne(a).or_else(|| ne(b));
     let l_str = e.label.as_ref().map(|l| l.text.as_str());
-    let subst = |v: &str| text::subst_obj_edge(graph, ge, v, l_str);
+    let subst = |v: &str| text::subst_obj_edge(graph, ge, v, l_str, true);
     let dflt_url = chain("href", "URL").map(|v| subst(v));
     let dflt_target = ne("target").map(|v| subst(v));
     let part_tooltip = |attr: &str, fallback: Option<String>| -> (Option<String>, bool) {
@@ -4538,6 +4580,13 @@ fn next_anchor_id() -> usize {
         c.set(v + 1);
         v
     })
+}
+
+
+/// An attribute value counts as present only when non-empty (`url[0]`,
+/// `tooltip[0]`, `target[0]` — emit.c:179, :187, :193).
+fn own_nonempty(v: &Option<String>) -> Option<&str> {
+    v.as_deref().filter(|s| !s.is_empty())
 }
 
 /// The renderer object state the html draw mutates.  `emit_html_label`
@@ -4915,40 +4964,57 @@ fn emit_html_tbl(
     // process-global counter; an explicit empty ID counts as absent
     // (`!id || !*id`).  initMapData (emit.c:163-197) replaces obj->url/
     // tooltip/target only from the element's own non-empty attributes — an
-    // empty or absent one leaves the owning object's value in place — and
-    // `begin_anchor` fires on the effective url or an explicit tooltip
-    // (htmltable.c:413-416).
-    let anchor = ctx.and_then(|ctx| {
+    // empty or absent one leaves the INHERITED value in place (see
+    // HtmlAnchorCtx) — and `explicit_tooltip` is sticky: once any anchored
+    // ancestor set it, it stays true until endAnchor.  `begin_anchor` fires
+    // on the effective url or the (own or inherited) explicit tooltip
+    // (htmltable.c:413-416); the values it passes are the effective ones.
+    let state: Option<(Option<String>, Option<String>, Option<String>, bool)> = ctx.map(|ctx| {
         if !do_anchor {
-            return None;
+            // no initAnchor: the obj state is untouched for the subtree
+            return (
+                ctx.obj_url.clone(),
+                ctx.obj_tooltip.clone(),
+                ctx.obj_target.clone(),
+                ctx.explicit_tooltip,
+            );
         }
-        let id = match tbl.data.id.as_deref().filter(|i| !i.is_empty()) {
+        let url = own_nonempty(&tbl.data.href)
+            .map(|h| (ctx.subst)(h))
+            .or_else(|| ctx.obj_url.clone());
+        let tooltip = own_nonempty(&tbl.data.title)
+            .map(|t| (ctx.subst)(t))
+            .or_else(|| ctx.obj_tooltip.clone());
+        let target = own_nonempty(&tbl.data.target)
+            .map(|t| (ctx.subst)(t))
+            .or_else(|| ctx.obj_target.clone());
+        let explicit = ctx.explicit_tooltip || own_nonempty(&tbl.data.title).is_some();
+        (url, tooltip, target, explicit)
+    });
+    let id = ctx.filter(|_| do_anchor).map(|ctx| {
+        match tbl.data.id.as_deref().filter(|i| !i.is_empty()) {
             Some(i) => (ctx.subst)(i),
             None => format!("{}_{}", ctx.obj_id, next_anchor_id()),
-        };
-        let url = tbl
-            .data
-            .href
-            .clone()
-            .filter(|h| !h.is_empty())
-            .map(|h| (ctx.subst)(&h))
-            .or_else(|| ctx.obj_url.map(str::to_string));
-        let tooltip = tbl
-            .data
-            .title
-            .clone()
-            .filter(|t| !t.is_empty())
-            .map(|t| (ctx.subst)(&t))
-            .or_else(|| ctx.obj_label.map(str::to_string));
-        let target = tbl
-            .data
-            .target
-            .clone()
-            .filter(|t| !t.is_empty())
-            .map(|t| (ctx.subst)(&t))
-            .or_else(|| ctx.obj_target.map(str::to_string));
-        let fires = url.is_some() || tbl.data.title.as_deref().is_some_and(|t| !t.is_empty());
-        Some((id, url, tooltip, target, fires))
+        }
+    });
+    let anchor = match (&state, &id) {
+        (Some((url, tooltip, target, explicit)), Some(id))
+            if url.is_some() || *explicit =>
+        {
+            Some((id.clone(), url.clone(), tooltip.clone(), target.clone()))
+        }
+        _ => None,
+    };
+    // the cells draw inside the initAnchor..endAnchor window
+    // (htmltable.c:549-580), so they see the element's effective map state;
+    // endAnchor's restore is the caller's unchanged ctx
+    let child_ctx = state.zip(ctx).map(|(st, ctx)| HtmlAnchorCtx {
+        obj_id: ctx.obj_id,
+        obj_url: st.0,
+        obj_tooltip: st.1,
+        obj_target: st.2,
+        explicit_tooltip: st.3,
+        subst: ctx.subst,
     });
     // a FRESH sink: C's anchor wraps only the table's own prims — the node
     // shape drawn before emit_label stays outside it
@@ -4961,7 +5027,7 @@ fn emit_html_tbl(
     if tbl.data.style.invisible {
         // htmltable.c:549 draws nothing, but the anchor initAnchor already
         // opened still closes — an EMPTY anchor element in the output
-        if let Some((id, url, tooltip, target, true)) = anchor {
+        if let Some((id, url, tooltip, target)) = anchor {
             out.push(Prim::Anchor {
                 id: Some(id),
                 href: url,
@@ -5016,13 +5082,13 @@ fn emit_html_tbl(
         do_border(tbl_out, &tbl.data, pts, pm, scheme);
     }
     for cell in &tbl.cells {
-        emit_html_cell(tbl_out, cell, pos, label, pm, scheme, ctx);
+        emit_html_cell(tbl_out, cell, pos, label, pm, scheme, child_ctx.as_ref());
     }
     // When the anchor fired it wraps only the table's own prims; when
     // initAnchor ran without firing (no effective url, no explicit tooltip)
     // endAnchor restores the map state and the prims draw unwrapped —
     // appended after the table fill/border, never replacing them.
-    if let Some((id, url, tooltip, target, true)) = anchor {
+    if let Some((id, url, tooltip, target)) = anchor {
         out.push(Prim::Anchor {
             id: Some(id),
             href: url,
@@ -5053,40 +5119,51 @@ fn emit_html_cell(
         || cell.data.title.is_some();
     // initAnchor (htmltable.c:381-417) runs at its call position — before the
     // invisible check and the draw.  See emit_html_tbl for the id and
-    // initMapData semantics: the tooltip falls back to the owning object's
-    // main label (`obj->label` — for an html node label the literal
-    // `<TABLE>` text), url/target fall back to the owning object's values.
-    let anchor = ctx.and_then(|ctx| {
+    // initMapData semantics: own non-empty attributes replace the INHERITED
+    // values, `explicit_tooltip` is sticky until endAnchor, and the fire
+    // gate is the effective url or the (own or inherited) explicit tooltip.
+    let state: Option<(Option<String>, Option<String>, Option<String>, bool)> = ctx.map(|ctx| {
         if !do_anchor {
-            return None;
+            return (
+                ctx.obj_url.clone(),
+                ctx.obj_tooltip.clone(),
+                ctx.obj_target.clone(),
+                ctx.explicit_tooltip,
+            );
         }
-        let id = match cell.data.id.as_deref().filter(|i| !i.is_empty()) {
+        let url = own_nonempty(&cell.data.href)
+            .map(|h| (ctx.subst)(h))
+            .or_else(|| ctx.obj_url.clone());
+        let tooltip = own_nonempty(&cell.data.title)
+            .map(|t| (ctx.subst)(t))
+            .or_else(|| ctx.obj_tooltip.clone());
+        let target = own_nonempty(&cell.data.target)
+            .map(|t| (ctx.subst)(t))
+            .or_else(|| ctx.obj_target.clone());
+        let explicit = ctx.explicit_tooltip || own_nonempty(&cell.data.title).is_some();
+        (url, tooltip, target, explicit)
+    });
+    let id = ctx.filter(|_| do_anchor).map(|ctx| {
+        match cell.data.id.as_deref().filter(|i| !i.is_empty()) {
             Some(i) => (ctx.subst)(i),
             None => format!("{}_{}", ctx.obj_id, next_anchor_id()),
-        };
-        let url = cell
-            .data
-            .href
-            .clone()
-            .filter(|h| !h.is_empty())
-            .map(|h| (ctx.subst)(&h))
-            .or_else(|| ctx.obj_url.map(str::to_string));
-        let tooltip = cell
-            .data
-            .title
-            .clone()
-            .filter(|t| !t.is_empty())
-            .map(|t| (ctx.subst)(&t))
-            .or_else(|| ctx.obj_label.map(str::to_string));
-        let target = cell
-            .data
-            .target
-            .clone()
-            .filter(|t| !t.is_empty())
-            .map(|t| (ctx.subst)(&t))
-            .or_else(|| ctx.obj_target.map(str::to_string));
-        let fires = url.is_some() || cell.data.title.as_deref().is_some_and(|t| !t.is_empty());
-        Some((id, url, tooltip, target, fires))
+        }
+    });
+    let anchor = match (&state, &id) {
+        (Some((url, tooltip, target, explicit)), Some(id))
+            if url.is_some() || *explicit =>
+        {
+            Some((id.clone(), url.clone(), tooltip.clone(), target.clone()))
+        }
+        _ => None,
+    };
+    let child_ctx = state.zip(ctx).map(|(st, ctx)| HtmlAnchorCtx {
+        obj_id: ctx.obj_id,
+        obj_url: st.0,
+        obj_tooltip: st.1,
+        obj_target: st.2,
+        explicit_tooltip: st.3,
+        subst: ctx.subst,
     });
     let mut cell_prims = Vec::new();
     let cell_out: &mut Vec<Prim> = &mut cell_prims;
@@ -5097,7 +5174,7 @@ fn emit_html_cell(
     if cell.data.style.invisible {
         // htmltable.c:647 draws nothing; the anchor initAnchor opened still
         // closes — an EMPTY anchor element in the output
-        if let Some((id, url, tooltip, target, true)) = anchor {
+        if let Some((id, url, tooltip, target)) = anchor {
             out.push(Prim::Anchor {
                 id: Some(id),
                 href: url,
@@ -5139,7 +5216,9 @@ fn emit_html_cell(
         do_border(cell_out, &cell.data, pts, pm, scheme);
     }
     match &cell.child {
-        html::Label::Tbl(t) => emit_html_tbl(cell_out, t, pos, label, pm, scheme, ctx),
+        html::Label::Tbl(t) => {
+            emit_html_tbl(cell_out, t, pos, label, pm, scheme, child_ctx.as_ref())
+        }
         html::Label::Txt(t) => emit_html_txt(cell_out, t, label, pos, scheme),
         html::Label::Img(src) => emit_html_img_assert(src, pos),
     }
@@ -5147,7 +5226,7 @@ fn emit_html_cell(
     // ran without firing, endAnchor restores the map state and the prims draw
     // unwrapped — appended after the cell fill/border (and any table-level
     // shapes already in `out`), never replacing them.
-    if let Some((id, url, tooltip, target, true)) = anchor {
+    if let Some((id, url, tooltip, target)) = anchor {
         out.push(Prim::Anchor {
             id: Some(id),
             href: url,
@@ -5759,15 +5838,7 @@ fn emit_prefixed(
             }
             let title = edge_title(graph, ge);
             let comment = edge_comment(graph, ge);
-            // getObjId (emit.c:219-223): an explicit non-empty `id`
-            // attribute IS the object id; otherwise `edge<AGSEQ>`
-            let obj_id = ge
-                .attrs
-                .get("id")
-                .filter(|v| !v.is_empty())
-                .map(str::to_string)
-                .unwrap_or_else(|| format!("edge{}", ei + 1));
-            emit_edge(&mut out, graph, edges, ei, obj_id, ei + 1, title, comment);
+            emit_edge(&mut out, graph, edges, ei, ei + 1, title, comment);
         }
     }
     out
@@ -5781,21 +5852,21 @@ fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, s
         return;
     }
     // getObjId (emit.c:219-223): an explicit non-empty `id` attribute IS the
-    // object id; otherwise `node<AGSEQ>`
-    let obj_id = graph
-        .node(id)
-        .attrs
+    // object id; otherwise `node<AGSEQ>`.  initObjMapData then runs the id
+    // through `strdup_and_subst_obj` (emit.c:176) — the group id, the anchor
+    // base and `<a>` wrapper all carry the substituted text
+    let attrs = &graph.node(id).attrs;
+    let subst = |v: &str| text::subst_obj_node(graph, id, v, Some(&n.label.text), true);
+    let obj_id = attrs
         .get("id")
         .filter(|v| !v.is_empty())
-        .map(str::to_string)
+        .map(|v| subst(v))
         .unwrap_or_else(|| format!("node{}", seq));
     // initObjMapData + emit_begin_node's anchor gate (emit.c:327-340,
     // :356-361): url from `href` (then `URL`), tooltip from `tooltip` else
     // the label text, target from `target` — the anchor fires on the url or
     // an EXPLICIT tooltip.  The substitutions see the node as `gobj`
     // (labels.c:295-301): `\L` carries the label text.
-    let attrs = &graph.node(id).attrs;
-    let subst = |v: &str| text::subst_obj_node(graph, id, v, Some(&n.label.text));
     let mut url = attrs
         .get("href")
         .filter(|v| !v.is_empty())
@@ -5813,12 +5884,14 @@ fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, s
         url = None;
     }
     // the object-level map state the html anchor machinery inherits from
-    // (emit.c:1665's initObjMapData): `obj->label` keeps the RAW label text
+    // (emit.c:1665's initObjMapData, then allocObj's copy — htmltable.c:711-
+    // 714): the tooltip here is already the resolved attr-else-label value
     let ctx = HtmlAnchorCtx {
         obj_id: &obj_id,
-        obj_label: Some(&n.label.text),
-        obj_url: url.as_deref(),
-        obj_target: target.as_deref(),
+        obj_url: url.clone(),
+        obj_target: target.clone(),
+        obj_tooltip: tooltip.clone(),
+        explicit_tooltip: tooltip_attr.is_some(),
         subst: &subst,
     };
     let mut children = emit_node_prims(n, &ctx);
@@ -5884,7 +5957,6 @@ fn emit_edge(
     graph: &Graph,
     edges: &[EdgeRt],
     index: usize,
-    obj_id: String,
     _seq: usize,
     title: String,
     comment: String,
@@ -5897,13 +5969,25 @@ fn emit_edge(
     }
     // the object-level map state (emit_begin_edge, emit.c:2765-2846) and the
     // html anchor context every label's html table inherits from
-    let subst = |v: &str| text::subst_obj_edge(graph, ge, v, e.label.as_ref().map(|l| l.text.as_str()));
+    let subst = |v: &str| text::subst_obj_edge(graph, ge, v, e.label.as_ref().map(|l| l.text.as_str()), true);
+    // getObjId (emit.c:219-223) + initMapData's `strdup_and_subst_obj`
+    // (emit.c:176): the explicit `id` attribute IS the object id, else
+    // `edge<AGSEQ>`; the substitution applies to the whole getObjId result
+    let obj_id = ge
+        .attrs
+        .get("id")
+        .filter(|v| !v.is_empty())
+        .map(|v| subst(v))
+        .unwrap_or_else(|| format!("edge{}", index + 1));
     let st = edge_map_state(graph, e, ge);
+    // the whole-edge map state is what allocObj hands the html draws of the
+    // four labels (emit_edge_label emit.c:2916-2922 mutates nothing)
     let ctx = HtmlAnchorCtx {
         obj_id: &obj_id,
-        obj_label: e.label.as_ref().map(|l| l.text.as_str()),
-        obj_url: st.obj_url.as_deref(),
-        obj_target: st.obj_target.as_deref(),
+        obj_url: st.obj_url.clone(),
+        obj_target: st.obj_target.clone(),
+        obj_tooltip: st.obj_tooltip.clone(),
+        explicit_tooltip: st.explicit_tooltip,
         subst: &subst,
     };
     // C: emit_begin_edge emits the group even when ED_spl is NULL (the

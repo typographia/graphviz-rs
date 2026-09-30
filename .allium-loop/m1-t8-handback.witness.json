@@ -1,0 +1,61 @@
+{
+  "loop": "m1-t8-handback",
+  "wave": "T8",
+  "date": "2026-09-30",
+  "commit": "761d684adf06d18c5f2e22c87971c4f9701fd258 (branch worktree-t8, base 2bdc180)",
+  "verdict": "PASS",
+  "worktree": "/home/nzinfo/src.svg/graphviz-rs/.claude/worktrees/agent-t8",
+  "oracle": "cross-validate/ref-root/bin/dot -> dot_static, dot - graphviz version 16.1.0 (20260904.0139); worktree and main-checkout copies sha256-identical (b989d7dcb021e4f8d2090d7bb3fd593a9b2b71250a9df23e46ad4d9ae4f2456c)",
+  "method": "Every gate independently re-run by the witness. Because the worktree was concurrently modified mid-witness (see notes 1), the decisive gates were re-run in a pinned checkout of 761d684 extracted with git archive to /tmp/t8head/w/graphviz-rs (fresh compile, oracle symlinked in, no repo state touched) — so all verdicts below are anchored to the handback commit, not to a moving tree.",
+  "gates": {
+    "A_ci_green": {
+      "status": "pass",
+      "detail": "SKIP_WASM=1 SKIP_REF_BUILD=1 bash cross-validate/ci.sh re-run twice: (1) in the worktree at session start (git status then showed only .allium-loop/timings.jsonl dirty, sources == HEAD) — exit 0, 48 test-result lines, every one '0 failed'; (2) in the pinned 761d684 checkout with a fresh compile — PINNED_CI_EXIT=0, 48 suites, 829 passed / 0 failed across debug 411, web 8, release 410 (debug-release delta of 1 is the pre-existing #[cfg(debug_assertions)] test, present verbatim at the base)."
+    },
+    "B_svg_tracker_87_87": {
+      "status": "pass",
+      "detail": "cargo test -p graphviz-rs --test cross_validate default_engine_svg_tracks_the_reference -- --nocapture re-run in worktree (pre-divergence) and in the pinned checkout: 'svg-dot tracker: 87/87 corpus files byte-exact vs the reference (0 diverging)', 1 passed 0 failed both times. The tracker compares against the LIVE ref binary per file at test time."
+    },
+    "C_clippy_zero": {
+      "status": "pass",
+      "detail": "cargo clippy --all-targets re-run in worktree (pre-divergence) and pinned checkout: exit 0, zero 'warning'/'error' lines both. Auditor note: zero is reached with the wave's committed graphviz/Cargo.toml [lints.clippy] table — 34 allow rules, each carrying a C-transcription reason, sanctioned by RULEBOOK §10 item 7 ('25 clippy warnings (allow with reasons where C-mirroring is deliberate)'). Re-enabling all 34 via command line yields 162 suppressed warnings (counted by the witness via cargo clippy --all-targets -- -W <each family>). Committed, reasoned, rulebook-sanctioned: not a violation, but the zero is allowance-borne, not codeborne."
+    },
+    "D_html_diag_18case": {
+      "status": "pass",
+      "detail": "graphviz/tests/html_diag_c.rs read in full: one test, 18 sources, per case asserts exit-code equality AND raw stdout byte equality AND stderr string equality against the live oracle; panics if the oracle is missing (not skippable). Non-vacuity proven by strace: exactly 18 execve of ref-root/bin/dot during the test run. Passes in worktree (pre-divergence) and pinned HEAD. Nit: stderr compares via String::from_utf8_lossy, which could in principle mask invalid-UTF-8 byte differences; all 18 cases' diagnostics are ASCII, and other pins (e2e_canon P13) cover raw-byte stderr."
+    },
+    "E_svg_anchor_pin": {
+      "status": "pass",
+      "detail": "svg_anchors_match_the_reference compares stdout AND stderr plus exit codes byte-equality-style (assert_eq!) against the LIVE oracle for every case. strace during a run counted 13 ours + 13 oracle execs matching the then-current 13-case list — every case genuinely compared, none skipped. At the handback commit the pin is 11 cases and passes inside svg_c 59/59 (pinned HEAD). Oracle presence independently verified (binary exists, sha256 above), so the 'let Some(dot) = oracle()' pattern never took the vacuous return."
+    },
+    "F_no_weakened_tests": {
+      "status": "pass",
+      "detail": "git diff 2bdc180..HEAD -- graphviz/tests/ read hunk by hunk. Every removed assertion line is accounted for and replaced with equal-or-stronger pins: (1) e2e_canon stderr b\"\" -> the exact two C warning lines byte-pinned (STRENGTHENED); (2) plain_dot_c P24-refusal pin -> oracle byte-equality render pin on 5 cases incl. stderr (the wave implemented -Tplain in render/plain.rs; live probe confirms render, so the refusal pin's subject no longer exists); (3) svg_c boundary-marker strings updated from 'M0 nop SVG boundary' to 'is not implemented in this build', matching the wave's refusal-message rename — negative-contains strength unchanged; (4) star specimen -> epsf in unported_shape_fails_loudly because star is now ported and pinned byte-exact by the new star_and_cylinder_render (7 live-oracle cases); (5) canon_fuzz case-count plumbing: FUZZ_CASES env override defaults to 900 UNCHANGED, per-case byte-exact compare + panic preserved, assert!(checked > 0) preserved, ATTRS GREW by 18 html label classes. No #[ignore], cfg-gates, todo!/unimplemented! added to tests. cross-validate/ (corpus.list, goldens) untouched by the diff — no corpus narrowing. Pinned fuzz re-run: 'differential fuzz: 542/900 cases byte-exact (358 rejected by the reference)', pass (542 vs the old ~596 typical split reflects the enlarged ATTRS mix, deterministic seeds, oracle-rejected cases skipped, every accepted case byte-exact)."
+    },
+    "G_honesty": {
+      "status": "pass",
+      "detail": "(a) diff greps: no T8DBG/dbg!/env-gated eprintln residue; the only eprintln additions are the C-anchored agerr Error:/Warning: printer and the pre-existing fuzz evidence line; no env::var additions in src/ (FUZZ_CASES is test-side, default-preserving, cannot weaken the default gate). (b) DEV-011 clean: no settings.json, deny rules, or [profile] changes anywhere in the diff (only graphviz/Cargo.toml gains the [lints] table, see gate C). (c) Loud refusals probed live: shape=epsf -> exit 1, stdout 0 bytes, exact 'Error: node shape \"epsf\" (shape=\"epsf\") is not implemented in this build'; style=striped/tapered -> exit 1, 0 stdout bytes; svg_c's unported_shape/style/gradient pins pass at pinned HEAD (59/59). (style=wart renders exit 0 — correctly, the ORACLE does the same: warning-and-continue.) (d) Implementation diff spot-checks found no test-input special-casing: matches for test-looking strings are oracle-transcription comments, real attribute handling (doInt CELLSPACING), and the genuine UNPORTED_SHAPES boundary list. cli.rs/common/mod.rs diagnostics machinery is C-anchored (agerror.c prefixes, AGPREV continuation, utils.c per-graph notice-epoch reset, agreseterrors exit folding)."
+    }
+  },
+  "weakened_tests": [],
+  "residues": [],
+  "violations": [],
+  "notes": [
+    "MID-WITNESS CONCURRENT MODIFICATION (routing: controller, informational): at 10:12:34-10:13:04, during this witness run, the worktree gained UNCOMMITTED changes to graphviz/src/common/shape/text.rs (html table label text becomes literal '<TABLE>' per htmltable.c:1940-1943) and graphviz/tests/svg_c.rs (+2 anchor cases: process-global counter sequence across two nodes; graph-level html label tooltip fallback). git status at session start was clean except .allium-loop/timings.jsonl. The verdict here applies to handback commit 761d684 — all decisive gates were re-run in the pinned archive checkout to guarantee this. The handback commit itself is intact; the in-flight diff is somebody's next work and is OUTSIDE the witnessed claim, but the caller should know the worktree is no longer clean at its HEAD.",
+    "Oracle resolution nuance: tests walk CARGO_MANIFEST_DIR-relative paths to ref-root; in this worktree html_diag_c's up-4 walk lands on the MAIN checkout's ref-root. Verified byte-identical to the worktree's copy (same sha256, same 16.1.0) — same ground truth either way.",
+    "Clippy zero is allowance-borne: 34 committed allow rules suppressing 162 warnings, each reasoned as C-transcription shape, per RULEBOOK §10 item 7. Recorded so no future reader mistakes it for a zero-warning codebase.",
+    "plain_dot_c's refusal pin was replaced because the wave IMPLEMENTED -Tplain (RULEBOOK §10 item 4); the replacement is a strictly stronger live-oracle pin. The remaining loud UnimplementedFeature surfaces (epsf/custom shapes, striped/wedged/tapered styles, html gradient) were each probed and still exit 1 with empty stdout.",
+    "Skill-generic checks with no artifact at handback: no T8 weed verdict or propagate hash ledger exists yet (this witness IS the handback gate; the review's ledger entries land after). The task's seven declared gates all had evidence; nothing was skipped for want of evidence. Red-before-green was not reconstructible for the new test files (no ledger) — not claimed by the task either.",
+    "Scratch artifacts in /tmp only (/tmp/t8head pinned checkout, /tmp/t8_*.log); no repo state modified; the only file written is this record."
+  ],
+  "gates_rerun": [
+    "SKIP_WASM=1 SKIP_REF_BUILD=1 bash cross-validate/ci.sh  # worktree exit 0; pinned-761d684 exit 0, 829 passed / 0 failed (debug 411, web 8, release 410)",
+    "cargo test -p graphviz-rs --test cross_validate default_engine_svg_tracks_the_reference -- --nocapture  # 87/87 byte-exact, 0 diverging (worktree + pinned)",
+    "cargo clippy --all-targets  # exit 0, 0 warnings (worktree + pinned); 162 warnings when the 34 allowed families are re-enabled via CLI",
+    "cargo test -p graphviz-rs --test html_diag_c -- --nocapture  # 1 passed (18 cases); strace: 18 live oracle execs",
+    "cargo test -p graphviz-rs --test svg_c  # 59 passed pinned (11-case anchor pin incl.); strace during 13-case variant: 13 ours + 13 oracle execs",
+    "cargo test -p graphviz-rs --test canon_fuzz -- --nocapture  # 542/900 byte-exact, 358 oracle-rejected, pass",
+    "cargo test -p graphviz-rs-web  # 8 passed",
+    "live refusal probes: dot -Knop1 -Tsvg with shape=epsf / style=striped / style=tapered  # exit 1, 0 stdout bytes, exact refusal text"
+  ]
+}

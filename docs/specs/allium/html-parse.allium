@@ -220,11 +220,20 @@ rule ArtificialRootWrapping {
 rule ExpatCarriesGraphCharset {
     when: LabelLexed(scan)
 
-    -- htmllex.c:757: XML_ParserCreate(charsetToStr(GD_charset(env->g)));
-    -- charsetToStr input.c:807-826 maps utf8 -> "UTF-8", latin1 ->
-    -- "ISO-8859-1", big5 -> "BIG-5", anything else -> agerrorf
-    -- "Unsupported charset value %d\n" and UTF-8. The parser's encoding
-    -- decides which raw byte sequences are legal character data.
+    -- The graph's charset attribute is normalized ONCE, at graph init
+    -- (findCharset input.c:552-573, called from graph_init input.c:624):
+    -- the latin-1/l1/ISO-8859-1 spellings (incl. ISO_8859-1/ISO8859-1/
+    -- ISO-IR-100) select CHAR_LATIN1, big-5/big5 CHAR_BIG5, utf-8/utf8
+    -- CHAR_UTF8, and ANY OTHER spelling warns
+    --   agwarningf("Unsupported charset \"%s\" - assuming utf-8\n", p)
+    -- (WARNING class, exit 0) and behaves as UTF-8. htmllex.c:757 then
+    -- calls XML_ParserCreate(charsetToStr(GD_charset(env->g)));
+    -- charsetToStr (input.c:805-826) maps the already-normalized internal
+    -- value to "UTF-8" / "ISO-8859-1" / "BIG-5", so its agerrorf
+    -- "Unsupported charset value %d\n" default is unreachable. The
+    -- parser's encoding decides which raw byte sequences are legal
+    -- character data: expat validates UTF-8 sequences, accepts any byte
+    -- under ISO-8859-1, and validates BIG-5 sequences under BIG-5.
 
     ensures: scan.charset_applied = scan.input.charset
 }
