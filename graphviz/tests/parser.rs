@@ -938,3 +938,57 @@ fn parse_error_columns_point_at_the_offending_token() {
     let text = e.to_string();
     assert!(text.contains("(line 1, column 25)"), "{text}");
 }
+
+/// The `#line` saturation path (T9 F2's preserved best-effort behavior): a
+/// directive renumbers the lexer's lines without moving the physical line
+/// starts, so the recorded token offset is *not* what the old
+/// (line, column) recovery produced and the parser keeps that recovery
+/// verbatim -- `near '...'` quotes whatever bytes the renumbered line points
+/// at, while the column stays the token's own physical one. When the
+/// renumbered line happens to be the physical one the recovery lands on the
+/// recorded offset anyway, so a consistent renumbering takes the direct
+/// path and stays byte-exact. (Every value here is also covered by the
+/// old/new differential run that landed F2; the pin keeps it that way.)
+#[test]
+fn line_directive_renumbering_keeps_the_best_effort_lexeme() {
+    // the literal `@` sentinel keeps quoting `@` when the mapping is sound
+    // (the EOF lexeme reads the byte at the recorded token start)
+    let e = err("digraph{a@b}");
+    assert_eq!(e.line, 1);
+    assert_eq!(e.col, 10);
+    assert_eq!(e.msg, "syntax error in line 1 near '@'");
+
+    // a renumbering that saturates past the input recovers nothing (the
+    // scanner error's own position never goes through the recovery)
+    let e = err("#line 6 \"a.gv\"\ndigraph{@}\n");
+    assert_eq!(e.line, 6);
+    assert_eq!(e.col, 9);
+    assert_eq!(e.msg, "syntax error in line 6");
+
+    // renumbered line 3 EXISTS: the recovery reads there -- physical line
+    // 6's `]` (column 5, still the token's own physical column) is reported
+    // on renumbered line 3, and the recovered span lands inside the
+    // directive's own text (`#lin|e|`), so the quote is `near 'e'`
+    let e = err("digraph {\n  a\n#line 1 \"r.gv\"\n  b\n  c\n  d ]\n}\n");
+    assert_eq!(e.line, 3);
+    assert_eq!(e.col, 5);
+    assert_eq!(e.msg, "syntax error in line 3 near 'e'");
+
+    // a consistent renumbering (`#line 2` on physical line 1) recovers the
+    // real token: the two paths agree here
+    let e = err("#line 2 \"s.gv\"\ndigraph{a !}");
+    assert_eq!(e.line, 2);
+    assert_eq!(e.col, 11);
+    assert_eq!(e.msg, "syntax error in line 2 near '!'");
+
+    // past-the-input renumberings saturate to an empty lexeme, exactly as
+    // before (C's own message carries no `near` for these either)
+    let e = err("#line 3 \"f.gv\"\ndigraph { a -> }\n");
+    assert_eq!(e.line, 3);
+    assert_eq!(e.col, 16);
+    assert_eq!(e.msg, "syntax error in line 3");
+    let e = err("digraph {\n#line 400 \"y.gv\"\n a -> }\n");
+    assert_eq!(e.line, 400);
+    assert_eq!(e.col, 7);
+    assert_eq!(e.msg, "syntax error in line 400");
+}

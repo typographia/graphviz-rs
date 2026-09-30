@@ -201,10 +201,20 @@ pub struct Lexer<'a> {
     warnings: Vec<String>,
     /// C `yyextra->InputFile`, set only by a `#line` directive.
     file: Option<String>,
-    /// 1-based line/column of the most recently returned token's first
-    /// character (for the parser's error positions).
+    /// 1-based line of the most recently returned token's first character
+    /// (for the parser's error positions) — C `yyextra->line_num`, which a
+    /// `#line` directive renumbers. The column is no longer stored beside it:
+    /// it is the token's byte offset (`tok_start`) counted in characters
+    /// from its line start (`tok_line_start`) on demand
+    /// ([`Lexer::token_column`]), because re-walking the line per token was
+    /// the one O(line-length) pass per token (T9 F2).
     tok_line: usize,
-    tok_col: usize,
+    /// Byte offset where the most recently returned token starts (its
+    /// `yytext` start in C), recorded at scan time.
+    tok_start: usize,
+    /// Byte offset of the line the most recently returned token starts on
+    /// (the physical line start, i.e. what [`Lexer::column_at`] counts from).
+    tok_line_start: usize,
 }
 
 impl<'a> Lexer<'a> {
@@ -223,7 +233,8 @@ impl<'a> Lexer<'a> {
             warnings: Vec::new(),
             file: None,
             tok_line: 1,
-            tok_col: 1,
+            tok_start: 0,
+            tok_line_start: 0,
         }
     }
 
@@ -267,9 +278,27 @@ impl<'a> Lexer<'a> {
     }
 
     /// 1-based character column of the most recently returned token's first
-    /// character.
+    /// character, counted from the line the token starts on (never the
+    /// scanner's current line, which may already have moved past it).
     pub fn token_column(&self) -> usize {
-        self.tok_col
+        self.column_from(self.tok_line_start, self.tok_start)
+    }
+
+    /// Byte offset where the most recently returned token starts (`yytext`'s
+    /// start in C), recorded by [`Lexer::scan`] at scan time. Before the first
+    /// token this is 0, and after the end-of-input `Eof` it stays on the last
+    /// real token — `Lexer::scan` records a position only when a token is
+    /// produced, which is exactly the stale-position behavior C's empty
+    /// `yytext` at end of input rests on.
+    pub fn token_start(&self) -> usize {
+        self.tok_start
+    }
+
+    /// Byte offset of the line [`Lexer::token_start`] sits on: the physical
+    /// line start at scan time, independent of any `#line` renumbering (which
+    /// moves [`Lexer::token_line`] but never this).
+    pub fn token_line_start(&self) -> usize {
+        self.tok_line_start
     }
 
     /// Takes the `chkNum` "badly delimited number" warnings collected so far
@@ -302,8 +331,14 @@ impl<'a> Lexer<'a> {
         if self.src.get(self.pos).is_none() {
             return Ok(Tok::Eof);
         }
+        // The token's position, recorded O(1) at scan time the way flex
+        // maintains `yylloc`: the byte offset (consumed by the parser
+        // directly) plus the line start the character column is counted from
+        // on demand (`token_column`, error paths only). Computing the column
+        // here made every token O(line length) — quadratic on long lines.
         self.tok_line = self.line;
-        self.tok_col = self.column_at(self.pos);
+        self.tok_line_start = self.line_start;
+        self.tok_start = self.pos;
         self.token()
     }
 
@@ -814,7 +849,16 @@ impl<'a> Lexer<'a> {
 
     /// 1-based character column of a byte offset within its line.
     fn column_at(&self, pos: usize) -> usize {
-        let from = self.line_start.min(pos);
+        self.column_from(self.line_start, pos)
+    }
+
+    /// [`Lexer::column_at`] counted from an explicit line start (the
+    /// scanner's current one for `column_at`, a token's own recorded one for
+    /// [`Lexer::token_column`]). `src` is a `&str` and both offsets are
+    /// character boundaries, so the lossy decode is the identity and the
+    /// count is exact.
+    fn column_from(&self, line_start: usize, pos: usize) -> usize {
+        let from = line_start.min(pos);
         String::from_utf8_lossy(&self.src[from..pos])
             .chars()
             .count()

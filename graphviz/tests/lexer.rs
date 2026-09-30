@@ -557,6 +557,58 @@ fn bom_handling_matches_flex_longest_match() {
 
 // ---------------------------------------------------------------- positions
 
+/// The byte offsets behind [`Lexer::token_column`]: the parser consumes the
+/// token's start offset directly (T9 F2 — recovering it from the
+/// (line, column) pair cost one O(line-length) walk per token), so the pair
+/// it relies on is pinned here, including the column's own line and the
+/// stale-position rule at end of input (`Lexer::scan` records a position
+/// only when a token is produced, which is what keeps C's empty `yytext`).
+#[test]
+fn token_byte_offsets_are_recorded() {
+    let mut lx = Lexer::new("ab\ncd");
+    lx.next_tok().unwrap();
+    assert_eq!(lx.token_start(), 0);
+    assert_eq!(lx.token_line_start(), 0);
+    assert_eq!((lx.token_line(), lx.token_column()), (1, 1));
+    lx.next_tok().unwrap();
+    assert_eq!(lx.token_start(), 3);
+    assert_eq!(lx.token_line_start(), 3);
+    assert_eq!((lx.token_line(), lx.token_column()), (2, 1));
+
+    // the column is counted from the token's own line, not the scanner's
+    // current one
+    let mut lx = Lexer::new("  x\ncol");
+    lx.next_tok().unwrap();
+    assert_eq!(lx.token_start(), 2);
+    assert_eq!(lx.token_line_start(), 0);
+    assert_eq!(lx.token_column(), 3);
+
+    // end of input keeps the last token's offsets (no token was produced)
+    let mut lx = Lexer::new("a\nb");
+    while lx.next_tok().unwrap() != Tok::Eof {}
+    assert_eq!(lx.token_start(), 2);
+    assert_eq!(lx.token_line_start(), 2);
+    assert_eq!(lx.token_column(), 1);
+
+    // ... and before the first token both offsets sit at the start
+    let lx = Lexer::new("");
+    assert_eq!(lx.token_start(), 0);
+    assert_eq!(lx.token_column(), 1);
+
+    // a multi-byte character counts as one column but two bytes: the `é`
+    // token starts at byte 8, character 9
+    let mut lx = Lexer::new("digraph{é}");
+    assert_eq!(lx.next_tok().unwrap(), Id("digraph".into()));
+    assert_eq!(lx.next_tok().unwrap(), LBrace);
+    assert_eq!(lx.next_tok().unwrap(), Id("é".into()));
+    assert_eq!(lx.token_start(), 8);
+    assert_eq!(lx.token_line_start(), 0);
+    assert_eq!(lx.token_column(), 9);
+    assert_eq!(lx.next_tok().unwrap(), RBrace);
+    assert_eq!(lx.token_start(), 10);
+    assert_eq!(lx.token_column(), 10);
+}
+
 #[test]
 fn token_positions_are_reported() {
     let mut lx = Lexer::new("ab\ncd");

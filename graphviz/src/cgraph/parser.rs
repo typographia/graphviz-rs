@@ -245,9 +245,6 @@ struct Parser<'a> {
     cur: Tok,
     /// Byte offset where the lookahead starts (`yytext`).
     cur_start: usize,
-    /// The lookahead's own column, for `ParseError::col` (the line comes from
-    /// the lexer, which is the one C reports).
-    cur_col: usize,
     /// `ctx->G`: `None` until `startgraph` opens the main graph.
     root: Option<Graph>,
     /// `ctx->S`: the stack of open bodies, root body first.
@@ -274,7 +271,6 @@ impl<'a> Parser<'a> {
             lex: Lexer::new(input),
             cur: Tok::Eof,
             cur_start: 0,
-            cur_col: 1,
             root: None,
             stack: Vec::new(),
             counter: 0,
@@ -295,12 +291,43 @@ impl<'a> Parser<'a> {
         match self.lex.next_tok() {
             Ok(tok) => {
                 self.cur = tok;
-                self.cur_col = self.lex.token_column();
-                self.cur_start = self.offset(self.lex.token_line(), self.cur_col);
+                self.cur_start = self.lookahead_start();
                 Ok(())
             }
             Err(e) => Err(self.lex_error(e)),
         }
+    }
+
+    /// Byte offset where the lookahead starts. The lexer records it at scan
+    /// time (T9 F2: recovering it from the (line, column) pair cost one
+    /// O(line-length) walk per token — quadratic on long lines), and the two
+    /// agree whenever the lexer's line numbering is still the physical one:
+    /// `offset` then starts from the token's own recorded line start and
+    /// walks exactly the characters the column was counted over, landing on
+    /// the recorded offset.
+    ///
+    /// A `#line` directive can renumber the lexer's lines arbitrarily (C
+    /// `ppDirective`) without moving the physical line starts, and only then
+    /// do the two disagree — so the old recovery runs verbatim there, keeping
+    /// the same best-effort offset (and with it the same `near '…'` quote,
+    /// error column and resume point the old code produced).
+    fn lookahead_start(&self) -> usize {
+        let line = self.lex.token_line();
+        if self.line_starts.get(line.saturating_sub(1)) == Some(&self.lex.token_line_start()) {
+            self.lex.token_start()
+        } else {
+            let col = self.lex.token_column();
+            self.offset(line, col)
+        }
+    }
+
+    /// The lookahead's own column (C does not report one; this feeds
+    /// `ParseError::col`). Counted from the token's recorded line start, the
+    /// same count `Lexer::token_column` has always made — read at error time
+    /// instead of per token, because every error is raised on the current
+    /// lookahead and the lexer has not moved past it.
+    fn cur_col(&self) -> usize {
+        self.lex.token_column()
     }
 
     /// The lookahead's `yytext`: the exact source text of the token, which
@@ -325,7 +352,8 @@ impl<'a> Parser<'a> {
     /// Byte offset of a lexer (line, column) pair. A `#line` directive can
     /// renumber the lexer's lines arbitrarily (C `ppDirective`), in which case
     /// the mapping saturates and the recovered lexeme is best effort — the
-    /// same information C's message would carry.
+    /// same information C's message would carry. Only reachable through
+    /// [`Parser::lookahead_start`]'s fallback and [`Parser::lexeme`] now.
     fn offset(&self, line: usize, col: usize) -> usize {
         let base = self
             .line_starts
@@ -358,7 +386,7 @@ impl<'a> Parser<'a> {
         };
         ParseError {
             line: self.lex.line(),
-            col: self.cur_col,
+            col: self.cur_col(),
             msg,
             kind: ErrorKind::Syntax,
         }
@@ -1125,7 +1153,7 @@ impl<'a> Parser<'a> {
         };
         ParseError {
             line: self.lex.line(),
-            col: self.cur_col,
+            col: self.cur_col(),
             msg,
             kind: ErrorKind::Syntax,
         }
