@@ -1346,7 +1346,13 @@ pub fn make_graph_label_at(
                 };
                 out.html_label = Some(parsed);
                 out.dimen = dimen;
-                out.text = raw.to_string();
+                // htmltable.c:1940-1943 — a table label's text becomes the
+                // literal `<TABLE>` (image-map titles, and any later `\L`)
+                if matches!(out.html_label, Some(super::html::Label::Tbl(_))) {
+                    out.text = "<TABLE>".to_string();
+                } else {
+                    out.text = raw.to_string();
+                }
                 if diag.raised() {
                     diag.prev(&format!("in label of graph {}\n", sg.name));
                 }

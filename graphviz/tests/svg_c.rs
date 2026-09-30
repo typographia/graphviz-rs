@@ -2389,6 +2389,13 @@ fn svg_anchors_match_the_reference() {
         "digraph { a -> b [headlabel=<<TABLE HREF=\"y\"><TR><TD ID=\"c1\">hi</TD></TR></TABLE>>, headURL=\"http://h\"]; }",
         // an invisible table with an HREF still opens+closes its anchor
         "digraph { a [label=<<TABLE STYLE=\"invis\" HREF=\"y\"><TR><TD>hi</TD></TR></TABLE>>]; }",
+        // the process-global counter never resets between objects:
+        // node1_0 then node2_1
+        "digraph { a [label=<<TABLE HREF=\"u1\"><TR><TD>x</TD></TR></TABLE>>]; b [label=<<TABLE HREF=\"u2\"><TR><TD>y</TD></TR></TABLE>>]; }",
+        // a GRAPH's html table label anchors as graph0_0, and the label text
+        // make_html_label replaced with `<TABLE>` (htmltable.c:1940-1943) is
+        // what the tooltip falls back to
+        "digraph G {label=<<TABLE HREF=\"gu\"><TR><TD>gl</TD></TR></TABLE>>; a;}",
     ] {
         let ours = run_dot(&["-Tsvg"], src.as_bytes());
         assert_eq!(code(&ours), 0, "{src}");
