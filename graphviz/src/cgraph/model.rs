@@ -307,6 +307,35 @@ pub struct Graph {
     pub layout: Layout,
 }
 
+/// The allowed charsets (C `CHAR_*`, const.h:186-189) — the classification
+/// `findCharset` (input.c:552-573) stores in `GD_charset(g)`
+/// (types.h:288, accessor types.h:367).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Charset {
+    /// `CHAR_UTF8` (const.h:187) — the zero-initialized default.
+    /// TODO(port): BIG-5 character validation, htmllex.c:757 — the reference
+    /// build's expat validates BIG-5 text; the port treats [`Charset::Big5`]
+    /// like UTF-8 (see `common::shape::html::charset_to_str`).
+    #[default]
+    Utf8 = 0,
+    /// `CHAR_LATIN1` (const.h:188).
+    Latin1 = 1,
+    /// `CHAR_BIG5` (const.h:189).
+    Big5 = 2,
+}
+
+impl Charset {
+    /// C `charsetToStr` (input.c:806-826) — the canonical spelling, which is
+    /// also the expat parser encoding string (htmllex.c:757).
+    pub fn to_str(self) -> &'static str {
+        match self {
+            Charset::Utf8 => "UTF-8",
+            Charset::Latin1 => "ISO-8859-1",
+            Charset::Big5 => "BIG-5",
+        }
+    }
+}
+
 /// The layout engine's node coordinates — C keeps them on the node's
 /// `Agnodeinfo_t` record outside cgraph proper (`ND_pos`, `ND_pinned`,
 /// `lib/neatogen`), so they live here as a side table instead of inside
@@ -482,6 +511,16 @@ pub struct Layout {
     /// emit pass can `agxset` each cluster's `bb`/`lp`/`lwidth`/`lheight`
     /// (rec_attach_bb, output.c:249-250).  Producer: the dot engine.
     pub cluster_paths: Vec<Vec<usize>>,
+    /// `GD_charset(g)` (types.h:288) — `findCharset(g)`'s classification
+    /// (input.c:552-573), which C resolves once per job inside `graph_init`
+    /// (input.c:624, run from `gvLayoutJobs` gvlayout.c:81 for every engine)
+    /// and reads everywhere downstream (labels.c:131, htmllex.c:757).  The
+    /// unsupported-charset warning therefore prints exactly once per graph,
+    /// before any label exists — including graphs with no html label at all.
+    /// Producer: `gvc::Job::layout` (and the Job-less `gvc::layout` twin);
+    /// consumers go through `common::shape::html::charset_to_str` /
+    /// `charset_is_latin1`, which only read this cache.
+    pub charset: Charset,
 }
 
 /// The `vertices` attach input ([`Layout::polygon`]).

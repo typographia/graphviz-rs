@@ -260,6 +260,13 @@ impl Job {
     /// sequencer since T2 (`DotEngine` below); every other unported engine
     /// reports [`LayoutFailure::Unimplemented`] through its plugin.
     pub fn layout(&self, g: &mut Graph) -> Result<(), LayoutFailure> {
+        // `gvLayoutJobs`'s `graph_init(g, …)` call (gvlayout.c:81) runs for
+        // every engine before the plugin call; its charset slice is
+        // `GD_charset(g) = findCharset(g)` (input.c:624, :552-573) — the
+        // graph's classification, warned about here once per graph and only
+        // here, before any label exists.  Every downstream read consumes
+        // `g.layout.charset` (`shape::html::charset_to_str` and friends).
+        g.layout.charset = crate::common::shape::html::find_charset(g);
         // M0-identity: the pre-trait `Job::layout` routed every non-dot
         // engine through [`layout`], whose first statement pre-set
         // `nop_level` (`Nop1` => 1, `Nop2` => 2, anything else => 0) before
@@ -420,6 +427,10 @@ impl LayoutEngine for UnportedEngine {
 /// T2 dot flip included; a test needing the dot diagnostics should use
 /// `Job`).
 pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
+    // the Job-less twin of [`Job::layout`]'s `graph_init` slice: the charset
+    // classification once per layout, before any label (input.c:624; see the
+    // caller's comment there)
+    g.layout.charset = crate::common::shape::html::find_charset(g);
     // the nop level rides on the layout for the renderers that read it
     // (`nop`/`nop1` → 1, `nop2` → 2; gvlayout_neato_layout.c:48-58) — set
     // before the boundary report, exactly as before the trait existed.  The

@@ -62,6 +62,53 @@ fn html_diagnostics_match_the_reference() {
         "digraph{a [label=<<TABLE BGCOLOR=\"red;blue\"><TR><TD>x</TD></TR></TABLE>>]}",
         // A7: the once-per-process font metrics notice
         "digraph{a [fontname=\"DefinitelyNotAFont\" label=\"hi\"]}",
+        // T8 weed F3: SIDES with an unknown character — the warning does not
+        // raise the warn flag (no `in label of` continuation) and the parsed
+        // sides still land (the left-only border polyline)
+        "digraph { a [label=<<TABLE><TR><TD SIDES=\"lx\" BORDER=\"2\">x</TD></TR></TABLE>>]; }",
+        // T8 weed F4: unknown attributes on <FONT>/<BR> warn through
+        // doAttrs's fallthrough (with the standard continuation) —
+        // htmllex.c:540-555/:583-586
+        "digraph{a [label=<<TABLE><TR><TD><FONT FOO=\"1\">x</FONT></TD></TR></TABLE>>]}",
+        "digraph{a [label=<<TABLE><TR><TD><BR FOO=\"1\"/>x</TD></TR></TABLE>>]}",
+        // the same fallthrough on <TABLE>/<TD>, echoing the attribute's raw
+        // spelling (expat preserves case; the item tables are strcasecmp)
+        "digraph{a [label=<<TABLE FOO=\"1\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a [label=<<TABLE><TR><TD FOO=\"1\" BaR=\"2\">x</TD></TR></TABLE>>]}",
+        // T8 weed F5: the expat element stack matches byte-exactly —
+        // `<table>` is not closed by `</TABLE>` (the token dispatch stays
+        // case-insensitive; only the stack is exact)
+        "digraph{a [label=<<table><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a [label=<<TABLE><TR><TD>x</table>>]}",
+        // an explicit `</HTML>` closes the artificial root, so the synthetic
+        // end-of-input `</HTML>` feeds expat an empty stack — not
+        // well-formed, with `</HTML></HTML>` as the token context
+        "digraph{a [label=<<TABLE><TR><TD>x</TD></TR></TABLE></HTML>>]}",
+        // T8 weed F6: the unknown-element diagnostics anchor to the expat
+        // event — startElement at the `<` (line 1), the synthesized
+        // endElement of `<GARBAGE/>` after the tag (line 2)
+        "digraph{a [label=<<GARBAGE\n/>x>]}",
+        "digraph{a [label=<<GARBAGE\n\n>x>]}",
+        // the T_error token aborts the parse — the label fails (no text
+        // drawn), the port must not re-enter the lexer past the dead unit
+        "digraph{a [label=<<GARBAGE/>yy zz>]}",
+        "digraph{a [label=<<TABLE><TR><TD><B><GARBAGE/>x</B></TD></TR></TABLE>>]}",
+        // T8 weed F9: the unsupported charset warns once per graph at graph
+        // init — for an html label and for a plain one alike
+        "digraph{a [label=<<TABLE><TR><TD>x</TD></TR></TABLE>>]; charset=koi8}",
+        "digraph{a [label=\"plain\"]; charset=koi8}",
+        // an absent or EMPTY value is the utf-8 default, silently
+        // (late_nnstring, utils.c:96-101)
+        "digraph{a [label=\"plain\"]; charset=\"\"}",
+        // T8 weed F8: the sizing warnings carry `rv = 1` into make_html_label,
+        // so the `in label of` continuation follows them — table form, the
+        // unspecified-dimensions form, the cell form (whose fixed box is the
+        // WIDTH/HEIGHT), and a nested table body (whose cell warns too: the
+        // image exemption does not apply)
+        "digraph{a [label=<<TABLE FIXEDSIZE=\"TRUE\" WIDTH=\"10\" HEIGHT=\"10\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a [label=<<TABLE FIXEDSIZE=\"TRUE\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a [label=<<TABLE><TR><TD FIXEDSIZE=\"TRUE\" WIDTH=\"5\" HEIGHT=\"5\">xxxx</TD></TR></TABLE>>]}",
+        "digraph{a [label=<<TABLE><TR><TD FIXEDSIZE=\"TRUE\" WIDTH=\"20\" HEIGHT=\"20\"><TABLE><TR><TD>xx</TD></TR></TABLE></TD></TR></TABLE>>]}",
     ] {
         let ours = run(std::path::Path::new(env!("CARGO_BIN_EXE_dot")), src);
         let theirs = run(&dot, src);
