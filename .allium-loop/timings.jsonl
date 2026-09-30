@@ -6,3 +6,5 @@
 {"ts":"2026-09-30T02:09:08.405Z","agent":"allium:witness","duration_ms":5540}
 {"ts":"2026-09-30T02:39:22.661Z","agent":"Agent","duration_ms":2939}
 {"ts":"2026-09-30T03:38:22.451Z","agent":"allium:distill","duration_ms":8030}
+{"ts":"2026-09-30T09:55:21.622Z","agent":"general-purpose","duration_ms":3445}
+{"ts":"2026-09-30T10:55:22.877Z","agent":"general-purpose","duration_ms":2850}
