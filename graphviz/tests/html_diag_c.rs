@@ -6,9 +6,18 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 fn oracle() -> Option<PathBuf> {
-    let p = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../../cross-validate/ref-root/bin/dot");
-    if p.is_file() { Some(p) } else { None }
+    // Two candidate roots, mirroring svg_c's under_cross_validate: the main
+    // checkout is one level up from the crate, the worktree four levels up,
+    // and the worktree's own cross-validate may not carry the generated
+    // reference assets — the main checkout's do.
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for root in [manifest.join(".."), manifest.join("../../../..")] {
+        let p = root.join("cross-validate/ref-root/bin/dot");
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
 }
 
 fn run(dot: &std::path::Path, src: &str) -> std::process::Output {
