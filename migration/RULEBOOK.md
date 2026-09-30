@@ -444,6 +444,55 @@ single-entry `gvlayout` plugin API:
       port and oracle error byte-identically — verify the probe is
       well-formed (and that BOTH binaries agree it is) before recording
       a divergence.
+  33. *T8 ledger (2026-09-30, controller-adopted at the fix gate):* wave =
+      html-table draw internals + lexer/diagnostics parity — the first
+      post-acceptance round (M1 -Tsvg bar MET at T7a-3). Weed's 13 findings
+      triaged: F1+F10 controller-inline (emit side), F3-F9 implementer
+      branch c12dc77 (parse side, isolated worktree), F2/F12 resolved by a
+      dedicated distill pass (html-draw.allium now carries the 8-rule
+      "Anchor / map-state inheritance" section), F11/F13 documented debt.
+      The wave's discovery is F1's root cause: allocObj (htmltable.c:684-
+      713) pushes a FRESH obj copying url/tooltip/target/explicit_tooltip
+      but NOT label, so initMapData's `else if (obj->label)` tooltip
+      fallback (emit.c:184) is unreachable inside an html draw — a
+      tooltip-less element inherits the nearest anchored ancestor's
+      effective url/tooltip/target; endAnchor's RESET (htmltable.c:419-
+      443) is the restore. Six oracle probes falsified two simpler models
+      before the allocObj reading made every observation consistent. F10
+      exposed emit-time escBackslash=1 (labels.c:386-390) where the port
+      had transcribed the label-creation spelling. Implementer surprises
+      beyond its report, each oracle-probed red→green: case-sensitive
+      expat element stack (raw spellings; `</table>` ≠ `<TABLE>` →
+      mismatched tag; explicit `</HTML>` + the artificial close →
+      not-well-formed with `... </HTML></HTML> ...` context), lexer Err =
+      T_error abort (nothing re-enters the lexer past a dead unit),
+      MAX(sz,WIDTH/HEIGHT) after fixed zeroing with the HTML_IMAGE-only
+      exemption (htmltable.c:1169). Rulings: OQ1 moot (rebase), OQ2 = YES
+      mirror the mutation-and-restore (implemented + pinned), OQ3 = BIG-5
+      validation is documented debt. Witness PASS 7/7 at 761d684 (pinned
+      git-archive checkout — the witness itself caught a mid-run
+      concurrent modification and re-anchored every decisive gate).
+      Gates at merge ea09dc3, controller-personal: build clean; svg_c
+      59/59 (18-case anchor pin); html_diag_c 37 live-oracle cases;
+      tracker 87/87 byte-exact; fuzz 542/900 baseline unshifted (identical
+      at base, handback, and merge); clippy 0; ci.sh exit 0 (48 suites);
+      plus byte-identical spot-probes beyond the pins (explicit `</HTML>`;
+      raw `FoO` attribute echo + `</table>` mismatch context). Debts
+      recorded: BIG-5 validation; IMG usershape diagnostics cluster
+      (strerror text, quiet-pass bypass, missing exit fold); nop-pipeline
+      sizing-warning order; preprocessTooltip/htmlEntityUTF8 on tooltip
+      attrs; graph page-level `<g id>` group not honoring the graph id
+      attr (the anchor base does); cluster attrs.own default fallthrough;
+      decorate/emit_attachment re-verify; expat residuals (DOCTYPE, PIs/
+      CDATA, `]]>`); lexer #line diagnostics; -q/agseterr/-v channels;
+      unreachable-path parity (OQ5). Lessons: (a) probe-model
+      contradictions usually mean C has a second mechanism the first
+      reading missed — keep probing until ONE model explains every
+      observation; (b) cited line numbers drift — the distill caught four
+      stale citations (emit.c:19 → :181/:2817, labels.c:393-395 → :386-
+      390, initObjMapData :199-216 → :319-340, emit_edge_label :2885-2931
+      → :2881-2928) because every spec claim was re-verified against the
+      oracle source before writing.
 
 ## 7. Process rules (learned the hard way — M0 incident record)
 

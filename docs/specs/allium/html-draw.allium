@@ -52,11 +52,13 @@
 --     tree is a GRADIENT BGCOLOR - see rule DecoratedTableProducesPrimitives.
 --     Still NOT drawn by the port (C features the rules here describe; the
 --     port neither draws nor refuses them, so a label carrying one diverges
---     silently): the anchor wrappers of rule AnchorWrapsHtmlPrimitives
---     (HREF/TARGET/TITLE, htmltable.c:381-443) and the image overlay of
---     rule ImagePlacement (emit_html_img htmltable.c:599-624; the port's
---     parser has no <IMG> element, so an <IMG> label falls into the
---     parse-failure path instead).
+--     silently): the image overlay of rule ImagePlacement (emit_html_img
+--     htmltable.c:599-624; the port's parser has no <IMG> element, so an
+--     <IMG> label falls into the parse-failure path instead). The anchor
+--     wrappers ARE now drawn: the port transcribed the whole anchor/
+--     map-state family (HtmlAnchorCtx, emit_html_tbl/emit_html_cell/
+--     emit_node/emit_edge in graphviz/src/rich/mod.rs), specified in the
+--     "Anchor / map-state inheritance" section below.
 -- label-escapes.allium anchors re-verified 2026-09-30 against the oracle:
 --     labels.c:139-148 (make_label is_record/is_html), :169
 --     (strdup_and_subst_obj0), :286-287 (default l_str), :364-375
@@ -270,9 +272,11 @@ rule TableDrawSequence {
     -- emit_html_tbl htmltable.c:517-593. Exact order:
     --   1. push table font context when the table has one (:529-530)
     --   2. translate box by env pos (:532-535)
-    --   3. begin anchor when href/target/title present and
-    --      EMIT_CLUSTERS_LAST is clear (:537-540); EMIT_CLUSTERS_LAST is
-    --      set by exactly one renderer, the server-side image map
+    --   3. initAnchor when href/target/title present and
+    --      EMIT_CLUSTERS_LAST is clear (:537-540); it opens the anchor
+    --      only when the effective map state has a url or explicit
+    --      tooltip (rule AnchorWrapsHtmlPrimitives). EMIT_CLUSTERS_LAST
+    --      is set by exactly one renderer, the server-side image map
     --      (gvrender_core_map.c:237), so SVG always wraps
     --   4. when the table is not INVISIBLE:
     --      a. BGCOLOR fill (:545-557) - rounded table: round_corners on
@@ -359,7 +363,8 @@ rule CellDrawSequence {
 
     -- emit_html_cell htmltable.c:626-677, per cell, in cells order:
     --   1. translate box by env pos (:635-638)
-    --   2. begin anchor when href/target/title present (:640-643)
+    --   2. initAnchor when href/target/title present (:640-643), opening
+    --      the anchor per rule AnchorWrapsHtmlPrimitives
     --   3. when the cell is not INVISIBLE:
     --      a. BGCOLOR fill (:646-657) - same setFill resolution and same
     --         rounded/box split as the table fill; note the rounded fill
@@ -455,14 +460,32 @@ rule ImagePlacement {
 rule AnchorWrapsHtmlPrimitives {
     when: HtmlLabelEmitted(lbl)
 
-    -- initAnchor htmltable.c:381-417 / endAnchor :432-443, driven per
-    -- table and per cell by href || target || title. A missing id becomes
-    -- "<object id>_<n>" with a per-graph counter (:395-402). The anchor
-    -- (map rect + begin_anchor) is only emitted when the map data
-    -- CHANGED relative to the parent object and the object has a url or
-    -- explicit tooltip (:403-415); end_anchor closes it. Under
-    -- EMIT_CLUSTERS_LAST (image-map renderer only, gvrender_core_map.c:237)
-    -- the begin/end pair happens after drawing instead of around it.
+    -- initAnchor htmltable.c:380-417 / endAnchor :419-443, driven per
+    -- table and per cell by doAnchor = href || target || title
+    -- (:526, :632) - an ID alone never reaches initAnchor. A missing
+    -- element id becomes "<object id>_<n>" (:394-402), where n comes from
+    -- `static int anchorId` (:386): a FUNCTION-LOCAL static, i.e. ONE
+    -- process-global counter, never reset - within a single dot run node 2
+    -- CONTINUES the sequence node 1 began (a_0, a_1, ... across objects
+    -- and graphs); only a separate dot invocation restarts at 0.
+    -- The anchor (map rect + begin_anchor) fires iff the EFFECTIVE map
+    -- state has a url or an explicit tooltip (:408-414) - job->obj's
+    -- url/explicit_tooltip AFTER initMapData, i.e. the element's own
+    -- non-empty attributes or, absent those, the nearest anchored
+    -- ancestor's inherited values (rule MapStateReplacedOnlyFromOwnAttrs).
+    -- The `changed` flag initAnchor also computes (:403-405) is NOT that
+    -- condition: under SVG's render flags it is ALWAYS true, because
+    -- initMapData sets assigned = true unconditionally under
+    -- GVRENDER_DOES_MAPS (emit.c:171-177; SVG's flag set
+    -- gvrender_core_svg.c:809). changed only decides whether endAnchor
+    -- runs at all, so under SVG the restore always happens and the sole
+    -- remaining firing gate is the url / explicit-tooltip disjunction.
+    -- end_anchor closes the anchor under that same test (:436-437) and
+    -- then the five saved fields are restored (:438-442, rule
+    -- EndAnchorRestoresSavedMapState). Under EMIT_CLUSTERS_LAST
+    -- (image-map renderer only, gvrender_core_map.c:237) the begin/end
+    -- pair happens after drawing instead of around it (:586-589,
+    -- :673-676).
 
     ensures: anchors_nested_correctly(lbl)
 }
@@ -538,6 +561,165 @@ rule DecoratedTableProducesPrimitives {
     -- direction (TableFillComesFromBgcolorOnly).
 
     ensures: decorated(lbl) = tree_has_border_or_bgcolor_or_rules(lbl)
+}
+
+------------------------------------------------------------
+-- Anchor / map-state inheritance
+------------------------------------------------------------
+
+rule HtmlDrawPushesFreshObjState {
+    when: HtmlLabelEmitted(lbl)
+
+    -- emit_html_label opens the html draw with allocObj (htmltable.c:752;
+    -- allocObj :684-713): a FRESH obj_state_t is pushed copying type,
+    -- emit_state and the object itself, plus url, tooltip, target and
+    -- explicit_tooltip from the parent obj (:709-712) - but NOT label,
+    -- which stays NULL on the fresh obj. Two consequences:
+    --   - initMapData's tooltip fallback `else if (obj->label)`
+    --     (emit.c:184-187) is UNREACHABLE inside an html draw: initAnchor
+    --     passes lbl = NULL (htmltable.c:404) and the fresh obj's label
+    --     is NULL. A tooltip-less element therefore INHERITS the nearest
+    --     anchored ancestor's effective tooltip/url/target instead of
+    --     falling back to any label.
+    --   - the object-level attr-else-label tooltip resolution happened
+    --     exactly once, when the owning object's obj state was built:
+    --     initObjMapData (emit.c:319-340) for nodes, graphs and clusters
+    --     (emit_begin_node emit.c:1665, graph :3578, cluster :3767) and
+    --     emit_begin_edge's map block (emit.c:2754-2844) for edges.
+    --     allocObj then snapshots that already-resolved state.
+
+    ensures: HtmlDrawContextPushed(lbl)
+}
+
+rule MapStateReplacedOnlyFromOwnAttrs {
+    when: AnchorWrapsHtmlPrimitives(lbl)
+
+    -- initMapData (emit.c:163-194) under SVG's render flags
+    -- (gvrender_core_svg.c:809: DOES_LABELS|MAPS|TARGETS|TOOLTIPS):
+    --   - obj->id is ALWAYS replaced with strdup_and_subst_obj(id)
+    --     (emit.c:172) - the id never inherits;
+    --   - url (:173-175), tooltip (:179-183) and target (:189-192) are
+    --     replaced ONLY from the element's own NON-EMPTY attributes; an
+    --     absent or empty attribute leaves the INHERITED value untouched;
+    --   - explicit_tooltip becomes true only when the element has its own
+    --     TITLE (emit.c:181) and is otherwise left as inherited. It is
+    --     sticky: once true it stays true until endAnchor restores it
+    --     (htmltable.c:442), so an inherited explicit tooltip keeps
+    --     opening descendant anchors.
+    -- Values written into job->obj are what the element's whole subtree
+    -- sees until endAnchor.
+
+    ensures: element_map_state(lbl) = own_attr_else_inherited(lbl)
+}
+
+rule AnchorWindowRunsAtCallPosition {
+    when: TableDrawSequence(lbl) or CellDrawSequence(cell)
+
+    -- initAnchor runs at its call position, BEFORE the invisible check:
+    -- table htmltable.c:537-538 before :542, cell :640-641 before :645.
+    -- So for EVERY element passing doAnchor (href || target || title),
+    -- regardless of whether the anchor fires: the five current fields are
+    -- saved (:389-393), the internal id is minted when absent (consuming
+    -- the process-global counter, rule AnchorWrapsHtmlPrimitives) and the
+    -- effective map state is fixed up front - the subtree sees it either
+    -- way. An element FAILING doAnchor runs no initAnchor at all and its
+    -- subtree inherits the enclosing state UNCHANGED (:539-540,
+    -- :642-643). Invisible elements draw nothing but still run the window
+    -- and can still fire an empty anchor (InvisibleElementsDrawNothing).
+
+    ensures: anchor_window_scopes_subtree(lbl)
+}
+
+rule EndAnchorRestoresSavedMapState {
+    when: AnchorWrapsHtmlPrimitives(lbl)
+
+    -- endAnchor (htmltable.c:432-443) ends the anchor under the same
+    -- url/explicit-tooltip test that opened it (:436-437), then restores
+    -- all five saved fields - url, tooltip, target and id via the RESET
+    -- macro (:419-420, applied :438-441) and explicit_tooltip (:442) -
+    -- after the element's subtree has drawn. Port equivalent: the parent's
+    -- unchanged HtmlAnchorCtx IS the restore; the mutated copy passed down
+    -- to the subtree is the whole window (rich/mod.rs emit_html_tbl /
+    -- emit_html_cell child_ctx).
+
+    ensures: map_state_restored_after_subtree(lbl)
+}
+
+rule AnchorIdResolution {
+    when: AnchorWrapsHtmlPrimitives(lbl)
+
+    -- initAnchor's id (htmltable.c:394-402): the element's own non-empty
+    -- ID attribute, else "<env->objid>_<anchorId++>" (process-global
+    -- counter, rule AnchorWrapsHtmlPrimitives). env->objid is seeded once
+    -- per html label from job->obj->id (emit_html_label htmltable.c:771)
+    -- and only computed lazily via getObjId when that is NULL
+    -- (:396-398, cached with env->objid_set and freed at :789-790).
+    -- getObjId (emit.c:208-250) is: an optional layer/page prefix
+    -- (:196-205, applied :217), then the object's explicit `id`
+    -- attribute when non-empty (:219-223), else the root graph's id as a
+    -- prefix (:225-227) and graph/clust/node/edge + AGSEQ (:229-247).
+    -- initMapData then substitutes whichever id string it receives
+    -- (emit.c:172), so the value reaching the `<g>` wrapper is
+    -- post-substitution either way.
+
+    ensures: anchor_id(lbl) = own_id_else_objid_counter(lbl)
+}
+
+rule AnchorEmissionSvgShape {
+    when: AnchorWrapsHtmlPrimitives(lbl)
+
+    -- The emitted anchor (svg_begin_anchor gvrender_core_svg.c:401-432,
+    -- closed by svg_end_anchor :434-438): a `<g>` wrapper whose id is
+    -- HARDCODED "a_" + obj->id (:405-410) - the raw id is never emitted
+    -- unprefixed - then `<a>` carrying xlink:href (xml-escaped with plain
+    -- flags, only when non-empty, :414-419), xlink:title (xml-escaped
+    -- with the raw + dash + nbsp flags, :420-425) and target (plain
+    -- gvputs_xml, :426-430). The map rectangle is emitted immediately
+    -- before begin_anchor (htmltable.c:410). An omitted or empty
+    -- attribute simply drops its output.
+
+    ensures: anchor_wrappers_svg_shaped(lbl)
+}
+
+rule EdgePartLabelsInheritWholeEdgeMapState {
+    when: HtmlLabelEmitted(lbl)
+
+    requires: lbl.object.kind = edge
+
+    -- emit_edge_label (emit.c:2881-2928) drives the main, x, head and
+    -- tail edge labels WITHOUT initMapData and WITHOUT pushing an obj
+    -- state - it only swaps emit_state (:2911-2912) and takes
+    -- url/tooltip/target straight from the whole-edge slots its caller
+    -- passes (obj->labelurl / labeltooltip / labeltarget,
+    -- obj->headurl / headtooltip / headtarget, ... emit.c:3010-3025).
+    -- So html inside an edge PART label inherits the WHOLE-EDGE obj
+    -- state: the state emit_begin_edge's map block built from the edge's
+    -- attributes (emit.c:2754-2844 - whole-edge url = edgehref/edgeURL
+    -- else href/URL :2761-2767; tooltip = tooltip/edgetooltip else the
+    -- edge's main label :2811-2819), with the attr-else-label tooltip
+    -- resolution already applied. The port models this as emit_edge
+    -- building ONE HtmlAnchorCtx from that whole-edge state and handing
+    -- it to every label's html draw (rich/mod.rs emit_edge).
+
+    ensures: edge_part_html_inherits_whole_edge_state(lbl)
+}
+
+rule AnchorSubstitutionCollapsesBackslashAtEmit {
+    when: MapStateReplacedOnlyFromOwnAttrs(lbl)
+
+    -- Every value initMapData stores (id emit.c:172, url :174, tooltip
+    -- :180, target :190) goes through strdup_and_subst_obj =
+    -- strdup_and_subst_obj0(str, obj, escBackslash = 1)
+    -- (labels.c:386-390): object escapes substitute (\N, \G, \E, \T, \H,
+    -- \L) AND `\\` collapses to `\` at EMIT time (labels.c:367-375).
+    -- Label CREATION time instead calls strdup_and_subst_obj0 with
+    -- escBackslash = 0 (labels.c:169), keeping `\\` intact for
+    -- make_simple_label (:180) to collapse later. The port threads the
+    -- same esc_backslash flag through subst_obj_node / subst_obj_graph /
+    -- subst_obj_edge (graphviz/src/common/shape/text.rs). See also
+    -- label-escapes.allium for the escape rules inside text items.
+
+    ensures: anchor_values_post_substitution(lbl)
 }
 
 ------------------------------------------------------------

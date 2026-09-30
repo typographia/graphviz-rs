@@ -4464,7 +4464,8 @@ struct HtmlAnchorCtx<'a> {
     /// tooltip-attr-else-label before allocObj runs).
     obj_tooltip: Option<String>,
     /// `job->obj->explicit_tooltip` — set by any element with a non-empty
-    /// TITLE, kept otherwise (emit.c:19), restored by endAnchor; an
+    /// TITLE (emit.c:181; the edge-attribute twin at emit.c:2817), kept
+    /// otherwise (sticky), restored by endAnchor (htmltable.c:442); an
     /// inherited true still opens descendant anchors
     explicit_tooltip: bool,
     /// `strdup_and_subst_obj(value, owning object)` (labels.c:49-155) — the
