@@ -13,7 +13,7 @@
 //! stack it measures for (`common::shape`, design §4) — the engines size
 //! labels during layout, so this sits below `rich` in the module DAG.
 
-use crate::cgraph::model::{AttrCat, Graph, NodeId};
+use crate::cgraph::model::{AttrCat, Graph, GraphKind, NodeId};
 use crate::common::textspan::{Font, LINESPACING, textspan_size_from_bytes};
 
 /// C: `textlabel_t` reduced to what rendering reads.
@@ -255,15 +255,56 @@ pub fn make_plain_label(
     }
     let text = if substitute {
         let s = subst_obj_node(graph, id, text, l_str);
-        html_entity_utf8(&s)
+        convert_charset(graph, &s)
     } else {
-        html_entity_utf8(text)
+        convert_charset(graph, text)
     };
     // the converted bytes are the label text: held as one char per byte so
     // every downstream projection (measure, write) is the identity
     let text = text.iter().map(|&b| b as char).collect::<String>();
     out.text = text.clone();
     make_simple_label(font, &text, &mut out);
+    out
+}
+
+/// `make_label`'s charset switch (labels.c:173-179): `CHAR_LATIN1` runs
+/// `latin1ToUTF8`, every other charset runs `htmlEntityUTF8`.  The charset
+/// comes from the graph's attribute through `findCharset` (input.c:552-573).
+fn convert_charset(graph: &Graph, s: &str) -> Vec<u8> {
+    if super::html::charset_is_latin1(graph) {
+        {
+            let mut bytes = Vec::with_capacity(s.len());
+            for ch in s.chars() {
+                let v = ch as u32;
+                debug_assert!(v <= 0xFF, "non-Latin-1 projection");
+                bytes.push(v as u8);
+            }
+            latin1_to_utf8(&bytes)
+        }
+    } else {
+        // `agnameof(g)` on an unnamed root synthesizes `%<id>` (id.c:158-163);
+        // every root of a run observes 1, ORACLE-probed
+        let name = if graph.name.is_empty() {
+            "%1"
+        } else {
+            graph.name.as_str()
+        };
+        html_entity_utf8_g(s, name)
+    }
+}
+
+/// C `latin1ToUTF8` (utils.c:1260-1288): each byte ≥ 0x80 becomes its
+/// two-byte UTF-8 encoding, entities untranslated.
+pub(crate) fn latin1_to_utf8(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    for &b in bytes {
+        if b < 0x80 {
+            out.push(b);
+        } else {
+            out.push(0xC0 | (b >> 6));
+            out.push(0x80 | (b & 0x3F));
+        }
+    }
     out
 }
 
@@ -302,7 +343,7 @@ pub fn node_font(graph: &Graph, id: NodeId) -> FontInfo {
 /// [`make_simple_label`]); `Some` for the surfaces compiled *after*
 /// `ND_label` is assigned — a record's field labels (utils.c:441 before
 /// record_init at :457) and the node xlabel (utils.c:443-447).
-fn subst_obj_node(graph: &Graph, id: NodeId, s: &str, l_str: Option<&str>) -> String {
+pub fn subst_obj_node(graph: &Graph, id: NodeId, s: &str, l_str: Option<&str>) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -323,6 +364,112 @@ fn subst_obj_node(graph: &Graph, id: NodeId, s: &str, l_str: Option<&str>) -> St
                     'E' => {}
                     'T' => out.push_str("\\T"),
                     'H' => out.push_str("\\H"),
+                    '\\' => out.push_str("\\\\"),
+                    other => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// `strdup_and_subst_obj0`'s AGRAPH case at *emit* time (labels.c:295-301
+/// with the label record present): like [`subst_obj_graph_name`] but `\L`
+/// carries the made label's text (`GD_label(obj)->text`, labels.c:298-301).
+pub fn subst_obj_graph(graph_name: &str, l_str: Option<&str>, s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some(next) => {
+                chars.next();
+                match next {
+                    'G' => out.push_str(graph_name),
+                    'L' => match l_str {
+                        Some(t) => out.push_str(t),
+                        None => out.push_str("\\L"),
+                    },
+                    'N' | 'E' | 'T' | 'H' => {
+                        out.push('\\');
+                        out.push(next);
+                    }
+                    '\\' => out.push_str("\\\\"),
+                    other => {
+                        out.push('\\');
+                        out.push(other);
+                    }
+                }
+            }
+            None => out.push('\\'),
+        }
+    }
+    out
+}
+
+/// `strdup_and_subst_obj0`'s AGEDGE case (labels.c:302-322): `\G` is the root
+/// graph's name, `\T`/`\H` the endpoint names, `\E` the rendered
+/// `tail[:tp]->head[:hp]` (port names only when chkPort parsed one,
+/// labels.c:306-318), the arrow chosen by the root's directedness
+/// (labels.c:319-322), `\L` the edge's main label text, and `\N` keeps its
+/// literal (`n_str` is left `"\\N"` for edges).
+pub fn subst_obj_edge(
+    graph: &Graph,
+    e: &crate::cgraph::model::Edge,
+    s: &str,
+    l_str: Option<&str>,
+) -> String {
+    let (_, _, tp) = crate::common::shape::chk_port(e.attrs.get("tailport").unwrap_or(""));
+    let (_, _, hp) = crate::common::shape::chk_port(e.attrs.get("headport").unwrap_or(""));
+    let t_str = &graph.node(e.tail).name;
+    let h_str = &graph.node(e.head).name;
+    let arrow = if matches!(graph.kind, GraphKind::Digraph) {
+        "->"
+    } else {
+        "--"
+    };
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.peek().copied() {
+            Some(next) => {
+                chars.next();
+                match next {
+                    'G' => out.push_str(&graph.name),
+                    'E' => {
+                        out.push_str(t_str);
+                        if !tp.is_empty() {
+                            out.push(':');
+                            out.push_str(&tp);
+                        }
+                        out.push_str(arrow);
+                        out.push_str(h_str);
+                        if !hp.is_empty() {
+                            out.push(':');
+                            out.push_str(&hp);
+                        }
+                    }
+                    'T' => out.push_str(t_str),
+                    'H' => out.push_str(h_str),
+                    'L' => match l_str {
+                        Some(t) => out.push_str(t),
+                        None => out.push_str("\\L"),
+                    },
+                    'N' => {
+                        out.push('\\');
+                        out.push(next);
+                    }
                     '\\' => out.push_str("\\\\"),
                     other => {
                         out.push('\\');
@@ -701,6 +848,19 @@ pub(crate) fn entity_value(name: &[u8]) -> Option<u32> {
 /// `&`-entities decode to their values.  This is what makes C's label widths
 /// count the *converted* bytes.
 pub fn html_entity_utf8(s: &str) -> Vec<u8> {
+    html_entity_utf8_g(s, "")
+}
+
+/// [`html_entity_utf8`] with the graph name the two once-per-graph notices
+/// name (`agnameof(g)`, utils.c:1218/:1249; an unnamed root prints C's
+/// synthesized `%1`).
+pub fn html_entity_utf8_g(s: &str, graph_name: &str) -> Vec<u8> {
+    let warned_key = format!("utf8-notice:{graph_name}");
+    let warn = |text: String| {
+        if crate::common::graph_once(&warned_key) {
+            crate::common::warn_stderr(&text);
+        }
+    };
     let s = project_latin1(s);
     let mut xb: Vec<u8> = Vec::with_capacity(s.len());
     let mut i = 0usize;
@@ -716,6 +876,10 @@ pub fn html_entity_utf8(s: &str) -> Vec<u8> {
             3
         } else {
             // C warns (codes > 4 bytes) and treats the byte as Latin-1
+            // (utils.c:1216-1221)
+            warn(format!(
+                "UTF8 codes > 4 bytes are not currently supported (graph {graph_name}) - treated as Latin-1. Perhaps \"-Gcharset=latin1\" is needed?\n"
+            ));
             usize::MAX
         };
 
@@ -767,7 +931,17 @@ pub fn html_entity_utf8(s: &str) -> Vec<u8> {
                 i += 1 + uc;
                 continue;
             }
-            // cvtAndAppend: Latin-1 byte → 2-byte UTF-8
+            // cvtAndAppend: Latin-1 byte → 2-byte UTF-8, with C's invalid-
+            // sequence notice (utils.c:1247-1251) — C prints `uc + 1` for a
+            // 2..4-byte sequence; the >4-byte lead already warned and
+            // converted in its own branch (uc is the usize::MAX sentinel
+            // here), so no second notice fires for it
+            if uc != usize::MAX {
+                warn(format!(
+                    "Invalid {}-byte UTF8 found in input of graph {graph_name} - treated as Latin-1. Perhaps \"-Gcharset=latin1\" is needed?\n",
+                    uc + 1
+                ));
+            }
             xb.extend_from_slice(&[0xC0 | (c >> 6), 0x80 | (c & 0x3F)]);
             i += 1;
             continue;
@@ -857,35 +1031,6 @@ fn make_simple_label(font: &FontInfo, text: &str, out: &mut TextLabel) {
     out.space = out.dimen;
 }
 
-/// C: `common_init_node`'s `make_label(n, str, aghtmlstr(str),
-/// shapeOf(n)==SH_RECORD, fi…)` for the non-HTML case, plus
-/// `strdup_and_subst_obj0` and `htmlEntityUTF8`.
-///
-/// `is_record` only matters when the value *is* HTML-like (a record keeps the
-/// HTML bit on its field labels); the plain path ignores it, as C does.
-pub fn make_node_label(graph: &Graph, id: NodeId, font: &FontInfo, raw: &str) -> TextLabel {
-    let mut out = TextLabel {
-        fontsize: font.size,
-        fontname: font.name.clone(),
-        fontcolor: font.color.clone(),
-        ..TextLabel::default()
-    };
-    if raw.is_empty() {
-        return out;
-    }
-    // C: `is_html &= !streq(str, "")`
-    if graph.node(id).attrs.is_html("label") {
-        out.html = true;
-        out.text = raw.to_string();
-        return out;
-    }
-    let converted = html_entity_utf8(&subst_obj_node(graph, id, raw, None));
-    // converted bytes held as one char per byte (see project_latin1)
-    let text = converted.iter().map(|&b| b as char).collect::<String>();
-    out.text = text.clone();
-    make_simple_label(font, &text, &mut out);
-    out
-}
 
 /// C: `common_init_edge`'s label (`make_label(e, str, …)` with the edge font
 /// attributes).  Edge labels never take the record flag; `\E` expands to
@@ -902,8 +1047,9 @@ pub fn make_edge_label(
     font: &FontInfo,
     raw: &str,
     main: Option<&str>,
+    diag: &mut super::html::HtmlDiag,
 ) -> TextLabel {
-    make_edge_label_named(graph, e, font, raw, main, "label")
+    make_edge_label_named(graph, e, font, raw, main, "label", diag)
 }
 
 /// [`make_edge_label`] for one of the edge's other label records
@@ -917,6 +1063,7 @@ pub fn make_edge_label_named(
     raw: &str,
     main: Option<&str>,
     attr: &str,
+    diag: &mut super::html::HtmlDiag,
 ) -> TextLabel {
     let mut out = TextLabel {
         fontsize: font.size,
@@ -946,7 +1093,7 @@ pub fn make_edge_label_named(
                 matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
             ),
         };
-        match super::html::parse(raw) {
+        match super::html::parse(raw, super::html::charset_to_str(graph), diag) {
             Some(mut parsed) => {
                 let dimen = match &mut parsed {
                     super::html::Label::Txt(t) => {
@@ -963,6 +1110,7 @@ pub fn make_edge_label_named(
                             ),
                         )
                     }
+                    super::html::Label::Img(_) => (0.0, 0.0),
                 };
                 out.html_label = Some(parsed);
                 out.dimen = dimen;
@@ -971,25 +1119,40 @@ pub fn make_edge_label_named(
                 if matches!(out.html_label, Some(super::html::Label::Tbl(_))) {
                     out.text = "<TABLE>".to_string();
                 }
+                // make_label appends the continuation when make_html_label
+                // returned non-zero — warnings included (labels.c:157-159)
+                if diag.raised() {
+                    diag.prev(&format!(
+                        "in label of edge {} {} {}\n",
+                        graph.node(e.tail).name,
+                        if matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph) {
+                            "->"
+                        } else {
+                            "--"
+                        },
+                        graph.node(e.head).name
+                    ));
+                }
             }
             None => {
-                // htmltable.c:1901-1918 — the parse failed: the label reverts
-                // to the object's name (`nameOf`, htmltable.c:1714-1727) with
-                // no escape substitution
+                // the rv==3 fatal arm (htmltable.c:1886-1890): the label
+                // keeps its raw text with html off and no spans — nothing is
+                // drawn.  (The tail->head name revert that used to live here
+                // is C's rv==2 no-expat branch, htmltable.c:1892-1918, whose
+                // nameOf even spells the edge `tail head "->"` — unreachable
+                // in the reference build.)
                 out.html = false;
-                let arrow = if matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph) {
-                    "->"
-                } else {
-                    "--"
-                };
-                let text = format!(
-                    "{}{}{}",
+                out.text = raw.to_string();
+                diag.prev(&format!(
+                    "in label of edge {} {} {}\n",
                     graph.node(e.tail).name,
-                    arrow,
+                    if matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph) {
+                        "->"
+                    } else {
+                        "--"
+                    },
                     graph.node(e.head).name
-                );
-                out.text = text.clone();
-                make_simple_label(font, &text, &mut out);
+                ));
             }
         }
         return out;
@@ -1115,15 +1278,26 @@ fn late_double_graph_at(graph: &Graph, path: &[usize], name: &str, dflt: f64, mi
 /// `GD_label(sg)` is still NULL mid-make), then the UTF-8 entity fold and
 /// `make_simple_label`.  An HTML-like graph label parses and sizes (the same
 /// calls the render path makes).
-pub fn make_graph_label(graph: &Graph, font: &FontInfo, raw: &str) -> TextLabel {
-    make_graph_label_at(graph, &[], raw, font)
+pub fn make_graph_label(
+    graph: &Graph,
+    font: &FontInfo,
+    raw: &str,
+    diag: &mut super::html::HtmlDiag,
+) -> TextLabel {
+    make_graph_label_at(graph, &[], raw, font, diag)
 }
 
 /// [`make_graph_label`] at a subgraph's path — `aghtmlstr(str)` is the bit of
 /// the value `sg` itself holds (the lexer interns `<…>` with
 /// `agstrdup_html`, scan.l:233; aghtmlstr reads the refstr flag,
 /// refstr.c:440-448), and `\G` substitutes `agnameof(sg)` (labels.c:296).
-pub fn make_graph_label_at(graph: &Graph, path: &[usize], raw: &str, font: &FontInfo) -> TextLabel {
+pub fn make_graph_label_at(
+    graph: &Graph,
+    path: &[usize],
+    raw: &str,
+    font: &FontInfo,
+    diag: &mut super::html::HtmlDiag,
+) -> TextLabel {
     let mut out = TextLabel {
         fontsize: font.size,
         fontname: font.name.clone(),
@@ -1140,7 +1314,7 @@ pub fn make_graph_label_at(graph: &Graph, path: &[usize], raw: &str, font: &Font
         || graph.attr_def(path, AttrCat::Graph, "label").is_some_and(|d| d.html);
     if is_html {
         out.html = true;
-        match super::html::parse(raw) {
+        match super::html::parse(raw, super::html::charset_to_str(graph), diag) {
             Some(mut parsed) => {
                 let env = super::html::Env {
                     size: font.size,
@@ -1166,14 +1340,23 @@ pub fn make_graph_label_at(graph: &Graph, path: &[usize], raw: &str, font: &Font
                             ),
                         )
                     }
+                    // an <IMG> body sizes through the usershape cache;
+                    // [`size_image_cell`] owns the diagnostics
+                    super::html::Label::Img(src) => super::html::size_image_cell(src, &env),
                 };
                 out.html_label = Some(parsed);
                 out.dimen = dimen;
                 out.text = raw.to_string();
+                if diag.raised() {
+                    diag.prev(&format!("in label of graph {}\n", sg.name));
+                }
             }
             None => {
-                // make_html_label's failure: C reports `in label of graph …`
-                // through agerr(AGPREV) and keeps the empty record
+                // the rv==3 fatal arm (htmltable.c:1886-1890): raw text, html
+                // off, zero spans — nothing drawn
+                out.html = false;
+                out.text = raw.to_string();
+                diag.prev(&format!("in label of graph {}\n", sg.name));
             }
         }
         return out;

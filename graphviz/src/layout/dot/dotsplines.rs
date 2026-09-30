@@ -1997,51 +1997,18 @@ fn st_rank_probe(v: VNodeId) -> StProbe {
 /// (each consulted only when its side would draw an arrow), and
 /// `ED_conc_opp_flag`'s opposing-edge pickup.
 fn arrow_flags_of(g: &Graph, st: &DotState, e: EdgeIx) -> (u32, u32) {
-    // Arrowdirs' first half mirrors `common::spline::arrow_flags`, but the
-    // ED_conc_opp_flag recursion needs the arena (reviewer NOTE: dedup debt,
-    // T8 hygiene), so the table is transcribed here.
-    use crate::common::spline::{arrow_match_name, ARR_TYPE_NORM, ARR_TYPE_NONE};
-    let mut sflag = ARR_TYPE_NONE;
-    let mut eflag = if g.kind == crate::cgraph::model::GraphKind::Digraph {
-        ARR_TYPE_NORM
-    } else {
-        ARR_TYPE_NONE
-    };
-    let dir_attr: Option<&str> = g.edges[e].attrs.get("dir").filter(|v| !v.is_empty());
-    if let Some(dir) = dir_attr {
-        // Arrowdirs (arrows.c:113-118): forward/back/both/none
-        match dir {
-            "forward" => {
-                sflag = ARR_TYPE_NONE;
-                eflag = ARR_TYPE_NORM;
-            }
-            "back" => {
-                sflag = ARR_TYPE_NORM;
-                eflag = ARR_TYPE_NONE;
-            }
-            "both" => {
-                sflag = ARR_TYPE_NORM;
-                eflag = ARR_TYPE_NORM;
-            }
-            "none" => {
-                sflag = ARR_TYPE_NONE;
-                eflag = ARR_TYPE_NONE;
-            }
-            _ => {}
-        }
-    }
-    if eflag == ARR_TYPE_NORM {
-        let attr = g.edges[e].attrs.get("arrowhead").filter(|v| !v.is_empty());
-        if let Some(attr) = attr {
-            eflag = arrow_match_name(attr);
-        }
-    }
-    if sflag == ARR_TYPE_NORM {
-        let attr = g.edges[e].attrs.get("arrowtail").filter(|v| !v.is_empty());
-        if let Some(attr) = attr {
-            sflag = arrow_match_name(attr);
-        }
-    }
+    // The dir/arrowhead/arrowtail table is [`crate::common::spline::
+    // arrow_flags_warned`] — the one copy of `Arrowdirs`' first half
+    // (arrows.c:113-250); the port's edge arena is not the shape it takes,
+    // so this wraps it and adds only the ED_conc_opp_flag recursion, which
+    // is the part that needs the arena (T8 dedup of the T6b debt).
+    let (mut sflag, mut eflag) = crate::common::spline::arrow_flags_warned(
+        g.kind == crate::cgraph::model::GraphKind::Digraph,
+        g.edges[e].attrs.get("dir").filter(|v| !v.is_empty()),
+        g.edges[e].attrs.get("arrowhead").filter(|v| !v.is_empty()),
+        g.edges[e].attrs.get("arrowtail").filter(|v| !v.is_empty()),
+    )
+    .0;
     // ED_conc_opp_flag: pick up the opposing edge's arrows
     if st.edge[e].conc_opp_flag {
         let (ht, hd) = (st.edge[e].head, st.edge[e].tail);
@@ -3078,7 +3045,7 @@ fn make_flat_adj_edges_aux(
     auxg.set_edge_attr(&[], hvye, "weight", "10000");
 
     // dot_init_node_edge(auxg) (dotsplines.c:1208) — the arena build
-    super::dotinit::dot_init_node_edge(&mut auxg, &mut auxst);
+    super::dotinit::dot_init_node_edge(&mut auxg, &mut auxst, &mut Default::default());
 
     // the recursive pipeline (dotsplines.c:1210-1220)
     super::rank::dot_rank(ctx, &mut auxg, &mut auxst)?;
@@ -4722,7 +4689,7 @@ mod tests {
         let mut ctx = LayoutCtx::default();
         let mut st = DotState::new();
         crate::layout::dot::dotinit::dot_init_subg(&g, &mut st);
-        crate::layout::dot::dotinit::dot_init_node_edge(&mut g, &mut st);
+        crate::layout::dot::dotinit::dot_init_node_edge(&mut g, &mut st, &mut Default::default());
         let mut p = Path {
             boxes: vec![BoxF { ll: (1.0, 1.0), ur: (2.0, 2.0) }; 5],
             ..Path::default()
@@ -4770,7 +4737,7 @@ mod tests {
         let mut ctx = LayoutCtx::default();
         let mut st = DotState::new();
         crate::layout::dot::dotinit::dot_init_subg(&g, &mut st);
-        crate::layout::dot::dotinit::dot_init_node_edge(&mut g, &mut st);
+        crate::layout::dot::dotinit::dot_init_node_edge(&mut g, &mut st, &mut Default::default());
         // the node geometry C's arm reads (a default ellipse at the origin)
         st.node[0].coord = (100.0, 100.0);
         st.node[0].lw = 27.0;
@@ -4816,7 +4783,7 @@ mod tests {
         let mut ctx = LayoutCtx::default();
         let mut st = DotState::new();
         crate::layout::dot::dotinit::dot_init_subg(&g, &mut st);
-        crate::layout::dot::dotinit::dot_init_node_edge(&mut g, &mut st);
+        crate::layout::dot::dotinit::dot_init_node_edge(&mut g, &mut st, &mut Default::default());
         // a flat edge whose tail sits RIGHT of its head (order 1 > 0): C
         // swaps the two clip nodes (splines.c:250-252)
         st.node[0].rank = 0;

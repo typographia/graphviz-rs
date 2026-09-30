@@ -751,7 +751,29 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
         diagnostics: Default::default(),
     };
     match job.layout(g) {
-        Ok(()) => {}
+        Ok(()) => {
+            // T8's DEV-009 consumption (RULEBOOK §6 evolution 4): the
+            // records an engine raised print here, in raise order, with
+            // C's prefixes — `agerr` prints immediately and adds nothing
+            // (agerror.c:86-125); count-only records carry no text.  The
+            // level folds into the exit like `r = agreseterrors()`
+            // (cmd/dot/dot.c:74).
+            let mut sink = job.diagnostics.borrow_mut();
+            use crate::layout::DiagLevel;
+            for d in sink.iter() {
+                if d.text.is_empty() {
+                    continue;
+                }
+                match d.level {
+                    DiagLevel::Err => eprint_raw(&format!("Error: {}", d.text)),
+                    DiagLevel::Warn => eprint_raw(&format!("Warning: {}", d.text)),
+                }
+            }
+            if sink.reset() == Some(DiagLevel::Err) {
+                reported = true;
+            }
+            drop(sink);
+        }
         Err(LayoutFailure::Nop {
             bad_pos,
             port_warnings,
@@ -838,7 +860,26 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
     // the `-o` file above was already created and the slot consumed — where
     // C's render would have written bytes, the file stays empty until Tasks
     // 14/15 fill the renderers in.
-    if let Err(e) = job.render(g, sink) {
+    let rendered = job.render(g, sink);
+    // the render side's own records (the html fatal arm's level rides the
+    // same sink through `Job::render`)
+    {
+        let mut sink = job.diagnostics.borrow_mut();
+        use crate::layout::DiagLevel;
+        for d in sink.iter() {
+            if d.text.is_empty() {
+                continue;
+            }
+            match d.level {
+                DiagLevel::Err => eprint_raw(&format!("Error: {}", d.text)),
+                DiagLevel::Warn => eprint_raw(&format!("Warning: {}", d.text)),
+            }
+        }
+        if sink.reset() == Some(DiagLevel::Err) {
+            reported = true;
+        }
+    }
+    if let Err(e) = rendered {
         eprintln!("Error: {e}");
         reported = true;
     }
@@ -986,12 +1027,21 @@ pub fn run(argv: Vec<String>) -> i32 {
             // 0; a trailing `@` behaves the same way).
             let Some(mut graph) = stream.graph else { break };
             rest = &rest[stream.resume..];
+            // C's per-graph notice flags (utils.c:1190-1194) reset on the
+            // graph object; the port resets them per parsed graph
+            crate::common::begin_graph_epoch();
 
             apply_global_defs(&mut graph, &opts);
             // `gvLayoutJobs` + `gvRenderJobs`, then `agreseterrors()` (dot.c):
             // the per-graph errors fold into `rc` and the level resets, so a
             // later graph's success does not wash out an earlier failure.
             if layout_and_render(&mut graph, &opts, &mut out) {
+                max_err = max_err.max(AGERR);
+            }
+            // the render-side ERROR-class sites (the color-list check at the
+            // html fill) print immediately and count here — C's `agmaxerr`
+            // read through `agreseterrors` (cmd/dot/dot.c:74)
+            if crate::common::take_max_error() {
                 max_err = max_err.max(AGERR);
             }
             rc = rc.max(max_err);

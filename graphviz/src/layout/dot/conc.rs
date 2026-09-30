@@ -318,6 +318,7 @@ fn rebuild_vlists(
         // the port materializes the aliased slice (module docs).
         let start = lead_order.max(0) as usize;
         let alias: Vec<VNodeId> = st.graph(DOT_ROOT).rank[r].v[start..].to_vec();
+        st.graph_mut(gi).rank[r].av = alias.clone();
         st.graph_mut(gi).rank[r].v = alias;
         let mut maxi: i32 = -1;
         let n = st.graph(gi).rank[r].n.max(0) as usize;

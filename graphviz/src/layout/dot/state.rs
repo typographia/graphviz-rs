@@ -1073,7 +1073,7 @@ pub fn graph_init(g: &Graph, st: &mut DotState) {
     // input.c:711 — `do_graph_label(g)`: the root graph's label record
     // (`GD_has_labels |= GRAPH_LABEL`, `GD_label`, `GD_label_pos`); the
     // border half is the cluster tail, which the root skips.
-    do_graph_label(g, st, DOT_ROOT);
+    do_graph_label(g, st, DOT_ROOT, &mut Default::default());
 }
 
 /// `do_graph_label` (input.c:826-903) — the graph/cluster label record: the
@@ -1082,7 +1082,7 @@ pub fn graph_init(g: &Graph, st: &mut DotState) {
 /// unless `labelloc=b`; `labeljust` l/r bits) and — clusters only — the
 /// `GD_border` allowance the label's padded dimen occupies (swapped when the
 /// drawing is flipped).
-pub fn do_graph_label(g: &Graph, st: &mut DotState, gi: GraphIx) {
+pub fn do_graph_label(g: &Graph, st: &mut DotState, gi: GraphIx, diag: &mut crate::layout::Diagnostics) {
     let Some(str) = g.attr(&st.graph(gi).path, AttrCat::Graph, "label") else {
         return;
     };
@@ -1094,8 +1094,17 @@ pub fn do_graph_label(g: &Graph, st: &mut DotState, gi: GraphIx) {
     // input.c:852-857 — the font triple reads `sg`'s own attributes, not the
     // root's (a cluster [fontsize=8] label overrides the root default)
     let font = crate::common::shape::text::graph_font_at(g, &st.graph(gi).path);
-    let label =
-        crate::common::shape::text::make_graph_label_at(g, &st.graph(gi).path, &str, &font);
+    let mut html_diag = crate::common::shape::html::HtmlDiag::new(true);
+    let label = crate::common::shape::text::make_graph_label_at(
+        g,
+        &st.graph(gi).path,
+        &str,
+        &font,
+        &mut html_diag,
+    );
+    if html_diag.error {
+        diag.record_count_only(crate::layout::DiagLevel::Err);
+    }
     st.graph_mut(gi).label = Some(label);
     let labelloc = g
         .attr(&st.graph(gi).path, AttrCat::Graph, "labelloc")

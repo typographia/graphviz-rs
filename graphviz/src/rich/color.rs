@@ -345,7 +345,11 @@ pub fn resolve(scheme: &ColorScheme, name: &str) -> GvColor {
     if let Some(i) = known_color_index(first) {
         return GvColor::String(KNOWN_COLORS[i]);
     }
-    let (color, _ok) = colorxlate(scheme, first);
+    let (color, ok) = colorxlate(scheme, first);
+    // the set-color diagnostic (gvrender.c:190-210), once per name
+    if !ok && crate::common::once(&format!("color {first}")) {
+        crate::common::warn_stderr(&format!("{first} is not a known color.\n"));
+    }
     color
 }
 

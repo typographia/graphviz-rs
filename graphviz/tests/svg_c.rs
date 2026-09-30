@@ -377,7 +377,7 @@ fn svg_nop_corpus_matches_reference() {
                 "{spelling} {}: layout failure text differs",
                 corpus.display()
             );
-            if ours_err.contains("M0 nop SVG boundary") {
+            if ours_err.contains("is not implemented in this build") {
                 boundary += 1;
                 assert!(ours.stdout.is_empty(), "boundary failures write nothing");
                 continue;
@@ -705,16 +705,57 @@ fn nop_failure_with_labeled_edge_emits_the_empty_edge_group() {
 /// producing plausible wrong bytes (star has a custom vertex generator).
 #[test]
 fn unported_shape_fails_loudly() {
+    // T8 moved `star` (and `cylinder`) onto the ported vertex-generator
+    // path, so the loud boundary's specimen is `epsf` now (usershape
+    // embedding, shapes.c:3058-3078)
     let out = run_dot(
         &["-Knop1", "-Tsvg"],
-        b"digraph{a [pos=\"0,0\", shape=star]}",
+        b"digraph{a [pos=\"0,0\", shape=epsf]}",
     );
     assert_eq!(code(&out), 1);
     assert_eq!(out.stdout, b"");
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "Error: node shape \"star\" (shape=\"star\") is not implemented in this build (M0 nop SVG boundary)\n"
+        "Error: node shape \"epsf\" (shape=\"epsf\") is not implemented in this build\n"
     );
+}
+
+/// T8: `star`/`cylinder` render — the `poly_desc_t::vertex_gen` wiring
+/// (shapes.c:2215-2224) feeds `poly_init`'s vertex table and the regular
+/// polygon walk / CYLINDER `round_corners` arm draws it — byte-exact under
+/// both engines.
+#[test]
+fn star_and_cylinder_render() {
+    let Some(dot) = oracle() else { return };
+    // the nop leg needs a pos (init_nop's requirement)
+    for (src, argv) in [
+        ("digraph{a [shape=star label=\"x\"]}", vec!["-Tsvg"]),
+        ("digraph{a [shape=cylinder label=\"x\"]}", vec!["-Tsvg"]),
+        ("digraph{a [shape=star]}", vec!["-Tsvg"]),
+        (
+            "digraph{a [shape=cylinder style=filled fillcolor=yellow]}",
+            vec!["-Tsvg"],
+        ),
+        ("digraph{a [shape=cylinder] b->a [tailport=s]}", vec!["-Tsvg"]),
+        (
+            "digraph{a [pos=\"0,0!\", shape=star label=\"x\"]}",
+            vec!["-Knop1", "-Tsvg"],
+        ),
+        (
+            "digraph{a [pos=\"0,0!\", shape=cylinder label=\"x\"]}",
+            vec!["-Knop1", "-Tsvg"],
+        ),
+    ] {
+        let ours = run_dot(&argv, src.as_bytes());
+        assert_eq!(code(&ours), 0, "{src} {argv:?}");
+        let theirs = run_ref(&dot, &argv, src.as_bytes());
+        assert_eq!(code(&theirs), 0, "{src} {argv:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{src} {argv:?}"
+        );
+    }
 }
 
 /// F8/T7a-3: `style=rounded` renders — the Bézier-rounded perimeter of
@@ -889,7 +930,7 @@ fn unported_style_fails_loudly() {
         assert_eq!(
             String::from_utf8_lossy(&out.stderr),
             format!(
-                "Error: node style \"{word}\" is not implemented in this build (M0 nop SVG boundary)\n"
+                "Error: node style \"{word}\" is not implemented in this build\n"
             )
         );
     }
@@ -904,7 +945,7 @@ fn unported_style_fails_loudly() {
 fn edge_html_gradient_fails_loudly() {
     let table = "<<TABLE BGCOLOR=\"red:blue\"><TR><TD>x</TD></TR></TABLE>>";
     let refusal = "Error: an HTML-like label gradient background is not implemented \
-                   in this build (M0 nop SVG boundary)\n";
+                   in this build\n";
     // nop path: the main edge label
     let out = run_dot(
         &["-Knop1", "-Tsvg"],
@@ -1143,7 +1184,9 @@ fn arrow_names_follow_the_reference_grammar() {
     let source = "graph{a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -- b [arrowhead=dot]}";
     let ours = run_dot(&["-Knop1", "-Tsvg"], source.as_bytes());
     assert_eq!(code(&ours), 0, "{source}");
-    assert!(!String::from_utf8_lossy(&ours.stderr).contains("M0 nop SVG boundary"));
+    assert!(
+        !String::from_utf8_lossy(&ours.stderr).contains("is not implemented in this build")
+    );
     if let Some(dot) = oracle() {
         let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], source.as_bytes());
         assert_eq!(
@@ -2303,4 +2346,63 @@ fn record_bad_compass_warns_and_matches() {
             .contains("Warning: node table, port r2, unrecognized compass point 'zz' - ignored"),
         "{source}"
     );
+}
+
+/// T8 (C4): the map-data anchors — node/graph URL+tooltip (initObjMapData,
+/// emit.c:320-361) and the html table/cell anchors (initAnchor, htmltable.c
+/// :381-443) — byte-exact against the reference.  The second half pins the
+/// object-state family the html anchor machinery inherits from: the
+/// edge-headlabel table's own anchor id (`edge<AGSEQ>_<n>` from the
+/// process-global counter), the tooltip's fallback to the OWNING object's
+/// main label (initMapData's `obj->label` — absent for a label-less edge, so
+/// no `xlink:title`), the cell/table href/target/title-only doAnchor
+/// predicates (an ID alone never anchors), the table border surviving a
+/// non-firing cell initAnchor (htmltable.c:660's endAnchor appends), the
+/// whole-edge anchor wrapping only the spline (emit_end_edge closes it
+/// before the labels, emit.c:2937-2953), the part anchors
+/// (`<id>-headlabel`, emit_edge_label emit.c:2885-2931), and the empty
+/// anchor an INVISIBLE table still emits (initAnchor runs before the
+/// invisible check, htmltable.c:543-549).
+#[test]
+fn svg_anchors_match_the_reference() {
+    let Some(dot) = oracle() else { return };
+    for src in [
+        "digraph{a [href=\"u\"]}",
+        "digraph{a [href=\"u\" target=\"tg\"]}",
+        "digraph{a [tooltip=\"tt\"]}",
+        "digraph{a [label=<<TABLE HREF=\"u\"><TR><TD>x</TD><TD>y</TD></TR></TABLE>>]}",
+        "digraph G {href=\"gu\"; a [label=<<TABLE HREF=\"u\"><TR><TD ID=\"c1\" HREF=\"cu\">x</TD></TR></TABLE>>]}",
+        // the headlabel table anchors with the edge's id and NO tooltip (the
+        // edge has no main label); the node-level anchor wraps shape+label
+        "digraph { a [URL=\"http://x\"]; a -> b [headlabel=<<TABLE HREF=\"y\"><TR><TD ID=\"c1\">hi</TD></TR></TABLE>>] }",
+        // the cell's TITLE anchors on the inherited node URL (initMapData
+        // only replaces obj->url from a non-empty own href)
+        "digraph { a [URL=\"http://x\", label=<<TABLE><TR><TD TITLE=\"t\">hi</TD></TR></TABLE>>]; }",
+        // the whole-edge anchor wraps only the spline; the label draws after
+        // end_anchor
+        "digraph { a -> b [URL=\"http://e\", label=\"x\"]; }",
+        // a cell with only an ID never anchors — and never strips the table
+        // border drawn before it
+        "digraph { a [label=<<TABLE BORDER=\"1\"><TR><TD ID=\"c1\">hi</TD></TR></TABLE>>]; }",
+        // headURL wraps the head label in `<id>-headlabel`; the table's own
+        // anchor nests inside it
+        "digraph { a -> b [headlabel=<<TABLE HREF=\"y\"><TR><TD ID=\"c1\">hi</TD></TR></TABLE>>, headURL=\"http://h\"]; }",
+        // an invisible table with an HREF still opens+closes its anchor
+        "digraph { a [label=<<TABLE STYLE=\"invis\" HREF=\"y\"><TR><TD>hi</TD></TR></TABLE>>]; }",
+    ] {
+        let ours = run_dot(&["-Tsvg"], src.as_bytes());
+        assert_eq!(code(&ours), 0, "{src}");
+        let theirs = run_ref(&dot, &["-Tsvg"], src.as_bytes());
+        assert_eq!(code(&theirs), 0, "{src}");
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "{src}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stderr),
+            String::from_utf8_lossy(&theirs.stderr),
+            "{src}"
+        );
+    }
 }

@@ -21,11 +21,85 @@ pub mod xlabel;
 /// `cgraph::write`'s `put` (the model text is Latin-1).  Moved verbatim from
 /// `rich::mod` at T1.5: its callers (`common::shape`'s port warnings, the nop
 /// engine, `rich`'s unknown-shape notice) are no longer all above `rich`.
+///
+/// T8 (DEV-005): the text is printed **verbatim** — `agerr`'s printer adds
+/// only the `Warning: ` prefix (agerror.c:86-125), no newline; the caller's
+/// text carries C's exact trailing bytes, so a `doInt`-style message whose
+/// format has no `\n` glues onto the next message exactly as C's does.
 pub(crate) fn warn_stderr(text: &str) {
+    prefixed_stderr(b"Warning: ", text);
+}
+
+/// C `agerrorf` (agerror.c:86-125): `Error: ` + the text, printed
+/// immediately, nothing appended.
+pub(crate) fn err_stderr(text: &str) {
+    prefixed_stderr(b"Error: ", text);
+}
+
+/// C `agerr(AGPREV, …)` (agerror.c:111-113): the continuation text with no
+/// prefix at all — the bytes continue the previous message's line.
+pub(crate) fn prev_stderr(text: &str) {
+    raw_stderr(text);
+}
+
+fn prefixed_stderr(prefix: &[u8], text: &str) {
     use std::io::Write as _;
-    let mut buf = Vec::with_capacity(text.len() + 9);
-    buf.extend_from_slice(b"Warning: ");
+    let mut buf = Vec::with_capacity(prefix.len() + text.len());
+    buf.extend_from_slice(prefix);
     buf.extend_from_slice(&shape::text::project_latin1(text));
-    buf.push(b'\n');
     let _ = std::io::stderr().write_all(&buf);
+}
+
+fn raw_stderr(text: &str) {
+    use std::io::Write as _;
+    let _ = std::io::stderr().write_all(&shape::text::project_latin1(text));
+}
+
+/// The render-side slice of C's `agmaxerr` (agerror.c:140-141): the emit
+/// path prints its ERROR-class diagnostics immediately (like C's `agerr`)
+/// and has no `Diagnostics` sink in reach, so the level rides this flag to
+/// the CLI's per-graph exit fold (`agreseterrors`, cmd/dot/dot.c:74).
+pub fn bump_max_error() {
+    RENDER_ERROR.with(|e| e.set(true));
+}
+
+/// `agreseterrors` for [`bump_max_error`]: read and clear.
+pub fn take_max_error() -> bool {
+    RENDER_ERROR.with(|e| e.replace(false))
+}
+
+thread_local! {
+    static RENDER_ERROR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// C `emit_once` (emit.c:3731-3744): true on the first call per key, false
+/// after — the once-per-process guard behind the renderer warnings (the
+/// unknown-color notice, `parseSegs`' two messages).  C keys a `Dtoset`; a
+/// sorted set reproduces the membership test, and this is not an output path.
+/// The per-graph slice of the once-machinery: C's htmlEntityUTF8 notices
+/// clear their flag when the graph object changes (utils.c:1190-1194,
+/// `lastg != g`), so each new graph observes them once.  The CLI calls
+/// [`begin_graph_epoch`] per parsed graph; the wasm binding parses one graph
+/// per call, which is the same cadence.
+pub(crate) fn begin_graph_epoch() {
+    GRAPH_ONCE.with(|seen| seen.borrow_mut().clear());
+}
+
+/// [`once`] keyed per graph epoch (see [`begin_graph_epoch`]).
+pub(crate) fn graph_once(key: &str) -> bool {
+    GRAPH_ONCE.with(|seen| seen.borrow_mut().insert(key.to_string()))
+}
+
+thread_local! {
+    static GRAPH_ONCE: std::cell::RefCell<std::collections::BTreeSet<String>> =
+        std::cell::RefCell::new(std::collections::BTreeSet::new());
+}
+
+pub(crate) fn once(key: &str) -> bool {
+    use std::cell::RefCell;
+    thread_local! {
+        static SEEN: RefCell<std::collections::BTreeSet<String>> =
+            RefCell::new(std::collections::BTreeSet::new());
+    }
+    SEEN.with(|seen| seen.borrow_mut().insert(key.to_string()))
 }

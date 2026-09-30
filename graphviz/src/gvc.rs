@@ -302,7 +302,18 @@ impl Job {
                 crate::render::plain::attach_attrs(g);
                 write::Mode::Dot
             }
-            Format::Svg => return crate::render::svg::render_svg(g, w),
+            Format::Svg => {
+                // the render side's recorded-error bit (the html fatal arm's
+                // CONTINUE class) joins the layout records here so the CLI's
+                // single drain sees one channel (DEV-009)
+                let seen = crate::render::svg::render_svg(g, w)?;
+                if seen {
+                    self.diagnostics
+                        .borrow_mut()
+                        .record_count_only(crate::layout::DiagLevel::Err);
+                }
+                return Ok(());
+            }
             Format::Plain => return crate::render::plain::render_plain(g, w),
             Format::Other(_) => {
                 return Err(io::Error::other(format!(

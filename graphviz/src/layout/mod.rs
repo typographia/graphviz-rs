@@ -125,6 +125,17 @@ impl Diagnostics {
         });
     }
 
+    /// The html label sites print at raise time (like C's `agerr`) and only
+    /// need the level counted for the exit code, so their records carry no
+    /// text — the drain prints nothing for them while [`Self::max_level`]
+    /// and [`Self::reset`] still fold the level in.
+    pub fn record_count_only(&mut self, level: DiagLevel) {
+        self.records.push(Diag {
+            level,
+            text: String::new(),
+        });
+    }
+
     /// `agerr(AGPREV, …)`: append `text` to the *last* record instead of
     /// pushing one — C's continuation level skips the `Error: `/`Warning: `
     /// prefix (agerror.c:111-113) and keeps the previous record's level

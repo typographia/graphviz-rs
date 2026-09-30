@@ -1540,7 +1540,8 @@ fn make_leafslots(st: &mut DotState, gi: GraphIx) {
         );
         let rank = &mut st.graph_mut(gi).rank[r];
         rank.n = j;
-        rank.v = new_v;
+        rank.v = new_v.clone();
+        rank.av = new_v; // flat.c:25 — av and v are one buffer in C
     }
 }
 

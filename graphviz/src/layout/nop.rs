@@ -118,7 +118,10 @@ pub(crate) fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
         });
     }
     for text in &port_warnings {
-        warn_stderr(text);
+        // C's port-warning formats end in `\n` (shapes.c:364, 2894-2896);
+        // `warn_stderr` prints its text verbatim (DEV-005), so the newline
+        // rides here.
+        warn_stderr(&format!("{text}\n"));
     }
     nop_init_edges(g);
     Ok(())

@@ -63,7 +63,7 @@ use crate::layout::dot::state::{
     EDGETYPE_COMPOUND, EDGETYPE_CURVED, EDGETYPE_LINE, EDGETYPE_NONE, EDGETYPE_ORTHO,
     EDGETYPE_PLINE, EDGETYPE_SPLINE,
 };
-use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
+use crate::layout::{DiagLevel, Diagnostics, LayoutCtx, LayoutFailure};
 
 /// const.h:142 — the pack margin default (`getPack(g, -1, CL_OFFSET)`).
 const CL_OFFSET: i32 = 8;
@@ -107,8 +107,8 @@ pub fn dot_init_subg(g: &Graph, st: &mut DotState) {
 /// `gv_nodesize` + the elist allocations + `ND_UF_size(n) = 1`, then the
 /// emit-readable projection (design §3.2's `node_bb`/`ht`/`lw`/`rw` row, the
 /// first engine producer — ruled at the T1.5 review).
-fn dot_init_node(g: &mut Graph, st: &mut DotState, id: NodeId) {
-    let (label, width, height) = common_init_node(g, st, id);
+fn dot_init_node(g: &mut Graph, st: &mut DotState, id: NodeId, diag: &mut Diagnostics) {
+    let (label, width, height) = common_init_node(g, st, id, diag);
     // gv_nodesize(n, GD_flip(agraphof(n))) (dotinit.c:49; utils.c:1536-1547).
     // C-exact: the flag is live at this point — the position and spline phases
     // read the sizes BEFORE `translate_drawing` resets them with
@@ -154,8 +154,8 @@ fn dot_init_node(g: &mut Graph, st: &mut DotState, id: NodeId) {
 
 /// `dot_init_edge` (dotinit.c:58-86): `common_init_edge`'s label half, then
 /// the dotgen edge numbers.
-fn dot_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx) {
-    let label = common_init_edge(g, st, i);
+fn dot_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx, diag: &mut Diagnostics) {
+    let label = common_init_edge(g, st, i, diag);
     let e = &mut st.edge[i];
     e.label = label;
     // ED_weight(e) = late_int(e, E_weight, 1, 0)
@@ -184,7 +184,7 @@ fn dot_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx) {
 /// `dot_init_node_edge` (dotinit.c:88-100): the node loop, then the
 /// `agfstout` edge loop (per tail in creation order, out-edges by
 /// `(head AGSEQ, edge AGSEQ)`).
-pub fn dot_init_node_edge(g: &mut Graph, st: &mut DotState) {
+pub fn dot_init_node_edge(g: &mut Graph, st: &mut DotState, diag: &mut Diagnostics) {
     let n = g.iter_nodes().count();
     st.node = vec![NodeInfo::default(); n];
     st.n_real_nodes = n;
@@ -192,7 +192,7 @@ pub fn dot_init_node_edge(g: &mut Graph, st: &mut DotState) {
     // `node_bb`/`ht`/`lw`/`rw` row)
     g.layout.node_geom = vec![None; n];
     for id in 0..n {
-        dot_init_node(g, st, id);
+        dot_init_node(g, st, id, diag);
     }
     // `common_init_edge`'s tail: `chkPort`'s warnings reach stderr inside the
     // edge walk below.  Nothing else in either loop prints, so collecting and
@@ -213,7 +213,7 @@ pub fn dot_init_node_edge(g: &mut Graph, st: &mut DotState) {
         let mut out: Vec<EdgeIx> = (0..e_n).filter(|&i| g.edges[i].tail == tail).collect();
         out.sort_by_key(|&i| (g.edges[i].head, i));
         for i in out {
-            dot_init_edge(g, st, i);
+            dot_init_edge(g, st, i, diag);
         }
     }
 }
@@ -234,13 +234,20 @@ fn common_init_node(
     g: &Graph,
     st: &mut DotState,
     id: NodeId,
+    diag: &mut Diagnostics,
 ) -> (Option<state::Label>, f64, f64) {
     let font = text::node_font(g, id);
     let raw_label = g.node_attr(id, "label").unwrap_or("").to_string();
     // `shapeOf(n)` is read before the label in C too (bind_shape at
     // utils.c:433, `shapeOf(n) == SH_RECORD` at 438)
     let shape_name = text::late_nnstring_node(g, id, "shape", "ellipse");
-    let mut label = make_node_label(g, id, &font, &raw_label, &shape_name);
+    let mut html_diag = shape::html::HtmlDiag::new(true);
+    let mut label = make_node_label(g, id, &font, &raw_label, &shape_name, &mut html_diag);
+    // C's `agmaxerr` counts the html label's agerrorf sites for the exit
+    // code (DEV-009); the bytes printed at raise time
+    if html_diag.error {
+        diag.record_count_only(DiagLevel::Err);
+    }
     // `N_xlabel && (str = agxget(n, N_xlabel)) && str[0]` (utils.c:443-447):
     // the record `make_label` made, plus GD_has_labels(agraphof(n)) |=
     // NODE_XLABEL
@@ -335,15 +342,22 @@ fn poly_size(
 /// HTML-like value parses and sizes (the same `common::shape::html` calls
 /// the render path makes — the algorithms are shared, this glue is the
 /// engine's), and the plain path runs `strdup_and_subst_obj0` +
-/// `htmlEntityUTF8` + `make_simple_label` ([`text::make_plain_label`]).  A
-/// failed HTML parse falls back to the node name — DEV-006's documented
-/// fallback (C errors there; T7a owns the exit-code fidelity).
+/// `htmlEntityUTF8` + `make_simple_label` ([`text::make_plain_label`]).
+///
+/// A failed HTML parse is C's rv==3 fatal arm (htmltable.c:1886-1890): the
+/// label keeps its RAW text with `html = false` and **no spans** — nothing
+/// is drawn (`emit_label` returns early on `nspans < 1`, labels.c:231-233)
+/// and the node sizes as empty — with C's stderr errors and the
+/// `in label of node …` continuation already printed.  (The node-name
+/// revert this arm used to make is C's rv==2 no-expat path only,
+/// htmltable.c:1892-1918 — unreachable in the reference build.)
 fn make_node_label(
     g: &Graph,
     id: NodeId,
     font: &text::FontInfo,
     raw: &str,
     shape_name: &str,
+    diag: &mut shape::html::HtmlDiag,
 ) -> state::Label {
     let is_html = g.node(id).attrs.is_html("label") && !raw.is_empty();
     let is_record = shape_name == "record" || shape_name == "Mrecord";
@@ -354,7 +368,8 @@ fn make_node_label(
         ..text::TextLabel::default()
     };
     if is_html {
-        match shape::html::parse(raw) {
+        let parse_rv = shape::html::parse(raw, shape::html::charset_to_str(g), diag);
+        match parse_rv {
             Some(mut parsed) => {
                 let env = shape::html::Env {
                     size: font.size,
@@ -380,13 +395,25 @@ fn make_node_label(
                             ),
                         )
                     }
+                    // an image body reaches sizing only through a cell; a
+                    // whole-label image has no C production (htmlparse.y)
+                    shape::html::Label::Img(_) => (0.0, 0.0),
                 };
                 label.html = true;
                 label.html_label = Some(parsed);
                 label.dimen = dimen;
+                // make_label appends the continuation when make_html_label
+                // returned non-zero — warnings included (labels.c:148-154)
+                if diag.raised() {
+                    diag.prev(&format!("in label of node {}\n", g.node(id).name));
+                }
             }
             None => {
-                return text::make_plain_label(g, id, font, &g.node(id).name, true, None);
+                // the rv==3 fatal arm: raw text, html off, zero spans —
+                // nothing drawn, the node sizes as empty
+                label.html = false;
+                label.text = raw.to_string();
+                diag.prev(&format!("in label of node {}\n", g.node(id).name));
             }
         }
     } else if is_record {
@@ -395,6 +422,26 @@ fn make_node_label(
         label.text = raw.to_string();
     } else {
         label = text::make_plain_label(g, id, font, raw, true, None);
+    }
+    label
+}
+
+/// [`text::make_edge_label_named`] with the engine-side diagnostic wiring:
+/// the html parse prints at raise time (like C's `agerr`) and an error
+/// counts into the recorded-exit level (DEV-009).
+fn make_edge_label_loud(
+    g: &Graph,
+    e: &crate::cgraph::model::Edge,
+    font: &text::FontInfo,
+    raw: &str,
+    main: Option<&str>,
+    attr: &str,
+    diag: &mut Diagnostics,
+) -> text::TextLabel {
+    let mut html_diag = shape::html::HtmlDiag::new(true);
+    let label = text::make_edge_label_named(g, e, font, raw, main, attr, &mut html_diag);
+    if html_diag.error {
+        diag.record_count_only(DiagLevel::Err);
     }
     label
 }
@@ -537,7 +584,12 @@ fn no_clip(g: &Graph, i: EdgeIx, name: &str) -> bool {
 /// to `fi`), then the ports (`chkPort`, the value half above).  The plain
 /// label record feeds `class2`'s `label_vnode`; the exterior records are the
 /// postproc/emit inputs.
-fn common_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx) -> Option<state::Label> {
+fn common_init_edge(
+    g: &Graph,
+    st: &mut DotState,
+    i: EdgeIx,
+    diag: &mut Diagnostics,
+) -> Option<state::Label> {
     let e = &g.edges[i];
     // `struct fontinfo fi/lfi` (utils.c:466-467): `fontname` NULL = unset
     let mut fi: Option<text::FontInfo> = None;
@@ -571,7 +623,7 @@ fn common_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx) -> Option<state::La
     if declared && !raw.is_empty() {
         // initFontEdgeAttr (utils.c:518)
         let font = init_font_edge_attr();
-        let l = text::make_edge_label(g, e, &font, raw, None);
+        let l = make_edge_label_loud(g, e, &font, raw, None, "label", diag);
         st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::EDGE_LABEL;
         // ED_label_ontop(e) = mapbool(late_string(e, E_label_float, "false"))
         st.edge[i].label_ontop = mapbool_attr(g, i, "labelfloat", "false");
@@ -588,13 +640,14 @@ fn common_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx) -> Option<state::La
         // utils.c:524-530 — compiled after ED_label is assigned, so `\L`
         // reads the main label's text when the edge carries one
         // (labels.c:322-325)
-        st.edge[i].xlabel = Some(text::make_edge_label_named(
+        st.edge[i].xlabel = Some(make_edge_label_loud(
             g,
             e,
             font,
             raw_x,
             label.as_ref().map(|l| l.text.as_str()),
             "xlabel",
+            diag,
         ));
     }
     if g.attr_def(&[], AttrCat::Edge, "headlabel").is_some()
@@ -604,13 +657,14 @@ fn common_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx) -> Option<state::La
         lfi = Some(init_font_label_edge_attr(&fi));
         st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::HEAD_LABEL;
         let raw_h = e.attrs.get("headlabel").unwrap_or("");
-        st.edge[i].head_label = Some(text::make_edge_label_named(
+        st.edge[i].head_label = Some(make_edge_label_loud(
             g,
             e,
             lfi.as_ref().unwrap(),
             raw_h,
             label.as_ref().map(|l| l.text.as_str()),
             "headlabel",
+            diag,
         ));
     }
     if g.attr_def(&[], AttrCat::Edge, "taillabel").is_some()
@@ -620,13 +674,14 @@ fn common_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx) -> Option<state::La
         let lfi = lfi.get_or_insert_with(|| init_font_label_edge_attr(&fi));
         st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::TAIL_LABEL;
         let raw_t = e.attrs.get("taillabel").unwrap_or("");
-        st.edge[i].tail_label = Some(text::make_edge_label_named(
+        st.edge[i].tail_label = Some(make_edge_label_loud(
             g,
             e,
             lfi,
             raw_t,
             label.as_ref().map(|l| l.text.as_str()),
             "taillabel",
+            diag,
         ));
     }
     // utils.c:545-568 — the ports.  `str = agget(e, TAIL_ID); if (!str)
@@ -858,7 +913,7 @@ pub(crate) fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<DotState,
     dot_init_subg(g, &mut st);
     set_edge_type(ctx, g, &mut st, EDGETYPE_SPLINE);
     super::aspect::set_aspect(ctx, g);
-    dot_init_node_edge(g, &mut st);
+    dot_init_node_edge(g, &mut st, &mut ctx.diagnostics);
 
     // GV_INFO("Starting phase 1 [dot_rank]") — the unported Verbose trace
     // (module docs).  The real dot_rank (dotinit.c:306):

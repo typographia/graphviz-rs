@@ -1337,6 +1337,13 @@ fn merge2(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
         let ri = r;
         let an = st.graph(gi).rank[ri].an;
         st.graph_mut(gi).rank[ri].n = an;
+        // GD_rank(g)[r].v = GD_rank(g)[r].av — one buffer in C; the port's
+        // materialized pair re-sync here keeps flat.c:25's assert true
+        // through the clone/split sites (flat.rs make_vn_slot).
+        {
+            let cur = st.graph(gi).rank[ri].v.clone();
+            st.graph_mut(gi).rank[ri].av = cur;
+        }
         mcc.vwin[gi][(ri - st.graph(gi).rank.base()) as usize].base = 0; // GD_rank(g)[r].v = GD_rank(g)[r].av
         for i in 0..an {
             let v = st.graph(gi).rank[ri].v[i as usize];
@@ -1546,6 +1553,7 @@ pub fn rec_reset_vlists(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx
             let win = st.graph(DOT_ROOT).rank[r].v
                 [u_order as usize..=(w_order as usize)]
                 .to_vec();
+            st.graph_mut(gi).rank[r].av = win.clone();
             st.graph_mut(gi).rank[r].v = win;
         }
     }

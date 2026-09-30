@@ -143,6 +143,16 @@ pub enum Prim {
         title: Option<String>,
         children: Vec<Prim>,
     },
+    /// `svg_begin_anchor`/`svg_end_anchor` (gvrender_core_svg.c:401-433):
+    /// the map-data wrapper an object with a URL/tooltip gets.  Each `None`
+    /// attribute omits its spelling; `id` carries the `a_` prefix's payload.
+    Anchor {
+        id: Option<String>,
+        href: Option<String>,
+        tooltip: Option<String>,
+        target: Option<String>,
+        children: Vec<Prim>,
+    },
 }
 
 /// The page geometry the SVG header writes.
@@ -184,6 +194,13 @@ pub struct RichResult {
     /// pipeline.  `to_svg_compat` reports it as an error instead of writing
     /// plausible-but-wrong bytes.
     pub boundary: Option<String>,
+    /// A CONTINUE-class error diagnostic fired during the render-side label
+    /// work (the html fatal arm): the bytes printed, the output still writes,
+    /// and the CLI's exit folds to 1 (DEV-009; cmd/dot/dot.c:74,81).
+    pub error_seen: bool,
+    /// The root graph's map data (initObjMapData on the graph): the anchor
+    /// `to_svg_compat` wraps the page prims in.
+    pub graph_map: Option<(String, Option<String>, Option<String>, Option<String>)>,
     pub prims: Vec<Prim>,
 }
 
@@ -273,7 +290,33 @@ impl RichResult {
         if let Some(comment) = &self.comment {
             write_comment(out, comment);
         }
-        for prim in &self.prims {
+        if let Some((id, href, tooltip, target)) = &self.graph_map {
+            out.extend_from_slice(b"<g id=\"a_");
+            escape_xml(out, id, false, true, true);
+            out.extend_from_slice(b"\"><a");
+            if let Some(href) = href.as_deref().filter(|h| !h.is_empty()) {
+                out.extend_from_slice(b" xlink:href=\"");
+                escape_xml(out, href, false, false, false);
+                out.push(b'"');
+            }
+            if let Some(tooltip) = tooltip.as_deref().filter(|t| !t.is_empty()) {
+                out.extend_from_slice(b" xlink:title=\"");
+                escape_xml(out, tooltip, true, true, true);
+                out.push(b'"');
+            }
+            if let Some(target) = target.as_deref().filter(|t| !t.is_empty()) {
+                out.extend_from_slice(b" target=\"");
+                escape_xml(out, target, false, true, true);
+                out.push(b'"');
+            }
+            out.extend_from_slice(b">\n");
+        }
+        // C's graph-level anchor wraps only the canvas fill (emit_graph's
+        // begin_anchor → gvrender_box → end_anchor precede the objects)
+        for (i, prim) in self.prims.iter().enumerate() {
+            if i == 1 && self.graph_map.is_some() {
+                out.extend_from_slice(b"</a>\n</g>\n");
+            }
             write_prim(out, prim);
         }
         out.extend_from_slice(b"</g>\n</svg>\n");
@@ -660,6 +703,45 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
             }
             out.extend_from_slice(b"</g>\n");
         }
+        Prim::Anchor {
+            id,
+            href,
+            tooltip,
+            target,
+            children,
+        } => {
+            // svg_begin_anchor (gvrender_core_svg.c:401-428)
+            out.push(b'<');
+            out.extend_from_slice(b"g");
+            if let Some(id) = id {
+                out.extend_from_slice(b" id=\"a_");
+                escape_xml(out, id, false, true, true);
+                out.push(b'"');
+            }
+            out.push(b'>');
+            out.extend_from_slice(b"<a");
+            if let Some(href) = href.as_deref().filter(|h| !h.is_empty()) {
+                out.extend_from_slice(b" xlink:href=\"");
+                escape_xml(out, &href, false, false, false);
+                out.push(b'"');
+            }
+            if let Some(tooltip) = tooltip.as_deref().filter(|t| !t.is_empty()) {
+                out.extend_from_slice(b" xlink:title=\"");
+                escape_xml(out, &tooltip, true, true, true);
+                out.push(b'"');
+            }
+            if let Some(target) = target.as_deref().filter(|t| !t.is_empty()) {
+                out.extend_from_slice(b" target=\"");
+                escape_xml(out, &target, false, true, true);
+                out.push(b'"');
+            }
+            out.extend_from_slice(b">\n");
+            for child in children {
+                write_prim(out, child);
+            }
+            // svg_end_anchor
+            out.extend_from_slice(b"</a>\n</g>\n");
+        }
     }
 }
 
@@ -786,6 +868,10 @@ pub struct EdgeRt {
     pub tail_port: shape::Port,
     pub head_port: shape::Port,
     pub label: Option<TextLabel>,
+    /// `ED_xlabel(e)` (T8 emit row): drawn by `emit_edge_label` right after
+    /// the plain label (emit.c:3014-3019), only when the solver placed it
+    /// (`lbl->set`).
+    pub xlabel: Option<TextLabel>,
     /// `ED_head_label(e)` (T7a emit row): the `headlabel` record, drawn by
     /// `emit_edge_label` after the plain label (emit.c:3018).
     pub head_label: Option<TextLabel>,
@@ -871,7 +957,12 @@ fn to_paint(c: color::GvColor) -> Paint {
     }
 }
 
-fn find_fill(graph: &Graph, id: NodeId, scheme: &color::ColorScheme) -> (Paint, String) {
+fn find_fill(
+    graph: &Graph,
+    id: NodeId,
+    scheme: &color::ColorScheme,
+    boundary: &mut Option<String>,
+) -> (Paint, String) {
     let fillcolor = text::late_nnstring_node(graph, id, "fillcolor", "");
     let name = if !fillcolor.is_empty() {
         fillcolor
@@ -883,6 +974,14 @@ fn find_fill(graph: &Graph, id: NodeId, scheme: &color::ColorScheme) -> (Paint, 
             c
         }
     };
+    // setFill (shapes.c:2984-3000/:3889-3905): a real gradient list is
+    // unported here — refuse where C would draw a linearGradient
+    if find_stop_color(&name).is_some() && boundary.is_none() {
+        *boundary = Some(
+            "a gradient fill (a fillcolor color list) is not implemented in this build (setFill, shapes.c:2984 + emit.c:4337)"
+                .to_string(),
+        );
+    }
     let paint = to_paint(color::resolve(scheme, &name));
     (paint, name)
 }
@@ -898,11 +997,18 @@ fn node_pencolor(graph: &Graph, id: NodeId, scheme: &color::ColorScheme) -> Pain
 }
 
 /// C: `common_init_node` + the shape `initfn` + `gv_nodesize`.
+///
+/// `loud` gates the html parse's diagnostics: the port derives html labels
+/// in two passes and C parses once, so the dot pipeline (which parsed
+/// engine-side) re-parses silently here, while the nop pipeline — whose
+/// engine leg sizes no labels — prints here, once.
 fn setup_node(
     graph: &Graph,
     id: NodeId,
     warned: &mut Vec<String>,
     boundary: &mut Option<String>,
+    loud: bool,
+    error_seen: &mut bool,
 ) -> NodeRt {
     // emit_begin_node (emit.c:1781) sets the scheme from the node's own
     // `colorscheme` before any color is resolved
@@ -927,8 +1033,11 @@ fn setup_node(
     };
     if is_html {
         // make_label's HTML path: parse, size against the node's font, record
-        // the dimen; a parse failure reverts to the node's name
-        match html::parse(&raw_label) {
+        // the dimen.  A parse failure is C's rv==3 fatal arm
+        // (htmltable.c:1886-1890): raw text, html off, no spans — nothing
+        // drawn, the node sizes as empty
+        let mut diag = html::HtmlDiag::new(loud);
+        match html::parse(&raw_label, html::charset_to_str(graph), &mut diag) {
             Some(mut parsed) => {
                 let env = html::Env {
                     size: font.size,
@@ -954,10 +1063,16 @@ fn setup_node(
                             ),
                         )
                     }
+                    html::Label::Img(src) => html::size_image_cell(src, &env),
                 };
                 label.html = true;
                 label.html_label = Some(parsed);
                 label.dimen = dimen;
+                // htmltable.c:1940-1943 — a table label's text becomes the
+                // literal `<TABLE>` (image-map titles, and any later `\L`)
+                if matches!(label.html_label, Some(html::Label::Tbl(_))) {
+                    label.text = "<TABLE>".to_string();
+                }
                 // P24: a colon color list is a gradient fill (setFill,
                 // htmltable.c:348-368), which this port does not draw
                 if let html::Label::Tbl(t) = label.html_label.as_ref().expect("parsed")
@@ -965,14 +1080,25 @@ fn setup_node(
                     && boundary.is_none()
                 {
                     *boundary = Some(
-                        "an HTML-like label gradient background is not implemented in this build (M0 nop SVG boundary)"
+                        "an HTML-like label gradient background is not implemented in this build"
                             .to_string(),
                     );
                 }
+                if diag.raised() {
+                    diag.prev(&format!(
+                        "in label of node {}\n",
+                        graph.node(id).name
+                    ));
+                }
             }
             None => {
-                label = text::make_plain_label(graph, id, &font, &graph.node(id).name, true, None);
+                label.html = false;
+                label.text = raw_label.clone();
+                diag.prev(&format!("in label of node {}\n", graph.node(id).name));
             }
+        }
+        if diag.error {
+            *error_seen = true;
         }
     } else if is_record {
         // C: make_label's `is_record` branch (labels.c:143-149) — the record
@@ -1028,7 +1154,9 @@ fn setup_node(
             // (shapes.c:3961)
             if !warned.iter().any(|n| n == &shape_name) {
                 warned.push(shape_name.clone());
-                warn_stderr(&format!("using box for unknown shape {shape_name}"));
+                // C's format carries the trailing `\n` (shapes.c:3961);
+                // `warn_stderr` prints its text verbatim (DEV-005).
+                warn_stderr(&format!("using box for unknown shape {shape_name}\n"));
             }
             let (bound, template) = ("box", shape::bind_box_template());
             let (info, space) = shape::poly_init(graph, id, &template, &label, width, height);
@@ -1058,17 +1186,34 @@ fn setup_node(
                     distortion: 0.0,
                     skew: 0.0,
                     option: shape::PolyOption::default(),
+                    plain: false,
                 },
                 info,
             }
         }
-        // the GeometryOnly shapes' geometry is ported but their drawing half
-        // is not (T7a): the boundary names the same spelling C binds
+        // star/cylinder: the vertex-generator wiring (poly_desc_t::vertex_gen,
+        // shapes.c:2215-2224) landed at T8 — sizing goes through the same
+        // poly_init_desc the engine calls, and the draw rides the regular
+        // polygon walk (cylinder via the CYLINDER round_corners arm)
+        Some(shape::ShapeBind::GeometryOnly(name @ ("star" | "cylinder"), template, desc)) => {
+            let (info, space) =
+                shape::poly_init_desc(graph, id, &template, desc, &label, width, height);
+            label.space = space;
+            width = info.final_width;
+            height = info.final_height;
+            Shape::Poly {
+                name,
+                template,
+                info,
+            }
+        }
+        // the remaining GeometryOnly shape (`point`'s siblings, if any land)
+        // and the unported set: the boundary names the same spelling C binds
         Some(shape::ShapeBind::GeometryOnly(why, ..))
         | Some(shape::ShapeBind::Unported(why)) => {
             if boundary.is_none() {
                 *boundary = Some(format!(
-                    "node shape \"{why}\" (shape=\"{shape_name}\") is not implemented in this build (M0 nop SVG boundary)"
+                    "node shape \"{why}\" (shape=\"{shape_name}\") is not implemented in this build"
                 ));
             }
             let (bound, template) = ("box", shape::bind_box_template());
@@ -1113,14 +1258,14 @@ fn setup_node(
     {
         if boundary.is_none() {
             *boundary = Some(format!(
-                "node style \"{word}\" is not implemented in this build (M0 nop SVG boundary)"
+                "node style \"{word}\" is not implemented in this build"
             ));
         }
     }
     if let Some(xl) = graph.node_attr(id, "xlabel") {
         if !xl.is_empty() && boundary.is_none() {
             *boundary = Some(
-                "xlabel placement is not implemented in this build (M0 nop SVG boundary)"
+                "xlabel placement is not implemented in this build"
                     .to_string(),
             );
         }
@@ -1136,7 +1281,7 @@ fn setup_node(
         };
         to_paint(color::resolve(scheme, &name))
     } else if style.filled {
-        find_fill(graph, id, scheme).0
+        find_fill(graph, id, scheme, boundary).0
     } else {
         Paint::Str(DEFAULT_FILL)
     };
@@ -1176,11 +1321,29 @@ fn setup_node(
     }
 }
 
-/// C: `common_init_edge`.
+/// `make_label`'s AGEDGE continuation (labels.c:156-159): `tail -> head`,
+/// the arrow spelled per the graph kind.
+fn edge_continuation(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
+    format!(
+        "in label of edge {} {} {}\n",
+        graph.node(e.tail).name,
+        if matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph) {
+            "->"
+        } else {
+            "--"
+        },
+        graph.node(e.head).name
+    )
+}
+
+/// C: `common_init_edge`.  `loud` gates the html parse's diagnostics (see
+/// [`setup_node`]).
 fn setup_edge(
     graph: &Graph,
     e: &crate::cgraph::model::Edge,
     boundary: &mut Option<String>,
+    loud: bool,
+    error_seen: &mut bool,
 ) -> EdgeRt {
     // emit_begin_edge (emit.c:3068) sets the scheme from the edge's own
     // `colorscheme`
@@ -1214,7 +1377,8 @@ fn setup_edge(
             fontcolor: font.color.clone(),
             ..TextLabel::default()
         };
-        match html::parse(&label_raw) {
+        let mut diag = html::HtmlDiag::new(loud);
+        match html::parse(&label_raw, html::charset_to_str(graph), &mut diag) {
             Some(mut parsed) => {
                 let env = html::Env {
                     size: font.size,
@@ -1247,6 +1411,7 @@ fn setup_edge(
                             ),
                         )
                     }
+                    html::Label::Img(src) => html::size_image_cell(src, &env),
                 };
                 lp.html = true;
                 lp.html_label = Some(parsed);
@@ -1259,23 +1424,109 @@ fn setup_edge(
                     && boundary.is_none()
                 {
                     *boundary = Some(
-                        "an HTML-like label gradient background is not implemented in this build (M0 nop SVG boundary)"
+                        "an HTML-like label gradient background is not implemented in this build"
                             .to_string(),
                     );
                 }
+                // make_label appends the continuation when make_html_label
+                // returned non-zero — warnings included (labels.c:157-159)
+                if diag.raised() {
+                    diag.prev(&edge_continuation(graph, e));
+                }
                 Some(lp)
             }
-            None => Some(text::make_plain_label(
-                graph,
-                e.tail,
-                &font,
-                &graph.node(e.tail).name,
-                true,
-                None,
-            )),
+            None => {
+                // the rv==3 fatal arm (htmltable.c:1886-1890): raw text, html
+                // off, zero spans — nothing drawn
+                lp.html = false;
+                lp.text = label_raw.clone();
+                diag.prev(&edge_continuation(graph, e));
+                *error_seen = true;
+                Some(lp)
+            }
         }
     } else {
-        Some(text::make_edge_label(graph, e, &font, &label_raw, None))
+        let mut quiet = html::HtmlDiag::new(false);
+        Some(text::make_edge_label(graph, e, &font, &label_raw, None, &mut quiet))
+    };
+    // `ED_xlabel`'s record (utils.c:524-530): the `xlabel` attribute through
+    // the same `initFontEdgeAttr` font triple, with its own html flag — the
+    // solver's placement drives `lbl->set`, so an unplaced record draws
+    // nothing (emit_edge_label's early return, emit.c:2891)
+    let xlabel_raw = e.attrs.get("xlabel").unwrap_or("").to_string();
+    let xlabel = if xlabel_raw.is_empty() {
+        None
+    } else {
+        // the dot pipeline parsed (and printed for) this record engine-side
+        // (dotinit's common_init_edge); the nop pipeline's render-side parse
+        // prints here via `loud`
+        let mut quiet = html::HtmlDiag::new(loud);
+        let lp = if e.attrs.is_html("xlabel") {
+            let mut lp = text::TextLabel {
+                fontsize: font.size,
+                fontname: font.name.clone(),
+                fontcolor: font.color.clone(),
+                ..TextLabel::default()
+            };
+            match html::parse(&xlabel_raw, html::charset_to_str(graph), &mut quiet) {
+                Some(mut parsed) => {
+                    let env = html::Env {
+                        size: font.size,
+                        name: font.name.clone(),
+                        color: font.color.clone(),
+                        // compiled after ED_label exists: `\L` reads the
+                        // main label's text (labels.c:322-325)
+                        subst: html::SubstCtx::edge(
+                            &graph.name,
+                            &graph.node(e.tail).name,
+                            &graph.node(e.head).name,
+                            matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
+                        ),
+                    };
+                    let dimen = match &mut parsed {
+                        html::Label::Txt(t) => {
+                            html::size_html_txt(t, &env);
+                            html::finish_txt_box(t)
+                        }
+                        html::Label::Tbl(t) => {
+                            html::size_html_tbl(t, &env);
+                            html::finish_tbl_box(
+                                t,
+                                html::get_pen_color(
+                                    e.attrs.get("pencolor"),
+                                    e.attrs.get("color"),
+                                ),
+                            )
+                        }
+                        html::Label::Img(src) => html::size_image_cell(src, &env),
+                    };
+                    lp.html = true;
+                    lp.html_label = Some(parsed);
+                    lp.dimen = dimen;
+                    if quiet.raised() {
+                        quiet.prev(&edge_continuation(graph, e));
+                    }
+                    lp
+                }
+                None => {
+                    lp.html = false;
+                    lp.text = xlabel_raw.clone();
+                    quiet.prev(&edge_continuation(graph, e));
+                    lp
+                }
+            }
+        } else {
+            text::make_edge_label_named(
+                graph,
+                e,
+                &font,
+                &xlabel_raw,
+                label.as_ref().map(|l| l.text.as_str()),
+                "xlabel",
+                &mut quiet,
+            )
+        };
+        Some(lp)
     };
 
     let style_words = parse_style(e.attrs.get("style").unwrap_or(""));
@@ -1289,7 +1540,7 @@ fn setup_edge(
     }) {
         if boundary.is_none() {
             *boundary = Some(format!(
-                "edge style \"{word}\" is not implemented in this build (M0 nop SVG boundary)"
+                "edge style \"{word}\" is not implemented in this build"
             ));
         }
     }
@@ -1307,8 +1558,9 @@ fn setup_edge(
         attr("arrowtail"),
     );
     if let Some(w) = arrow_warn.as_deref() {
-        // warn_stderr adds the line's \n (C's agwarningf text carries it)
-        crate::common::warn_stderr(w.trim_end_matches('\n'));
+        // the collected text already carries C's exact bytes (DEV-005:
+        // `warn_stderr` prints verbatim)
+        crate::common::warn_stderr(w);
     }
     // T7a: the full arrow-type grammar draws (arrows.c:447-1180 — the
     // arrow_gen family in [`crate::rich::spline`]); the arrow_flags parse
@@ -1344,6 +1596,7 @@ fn setup_edge(
         tail_port: shape::Port::center(),
         head_port: shape::Port::center(),
         label,
+        xlabel,
         head_label: None,
         tail_label: None,
         spl: Vec::new(),
@@ -1364,13 +1617,17 @@ fn setup_edge(
 pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
+    // the nop pipeline's engine leg sizes no labels, so this render-side
+    // parse is the ONLY one — it prints (the loud half of setup_node/edge)
+    // and any error counts into the recorded exit level
+    let mut error_seen = false;
     let mut nodes: Vec<NodeRt> = (0..graph.iter_nodes().count())
-        .map(|id| setup_node(graph, id, &mut warned, &mut boundary))
+        .map(|id| setup_node(graph, id, &mut warned, &mut boundary, true, &mut error_seen))
         .collect();
     let mut edges: Vec<EdgeRt> = graph
         .edges
         .iter()
-        .map(|e| setup_edge(graph, e, &mut boundary))
+        .map(|e| setup_edge(graph, e, &mut boundary, true, &mut error_seen))
         .collect();
 
     // ports (common_init_edge's tail): the shape's portfn on the endpoint
@@ -1451,7 +1708,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
                 && boundary.is_none()
             {
                 boundary = Some(format!(
-                    "edge {name}=\"{v}\" is not implemented in this build (M0 nop SVG boundary)"
+                    "edge {name}=\"{v}\" is not implemented in this build"
                 ));
             }
         }
@@ -1551,7 +1808,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         bb.0.0.is_finite() && bb.0.1.is_finite() && bb.1.0.is_finite() && bb.1.1.is_finite();
     if boundary.is_none() && layout_ok && !extent_finite {
         boundary = Some(
-            "the drawing extent is not finite (inf/nan in a pos attribute): C's page arithmetic is undefined there (M0 nop SVG boundary)"
+            "the drawing extent is not finite (inf/nan in a pos attribute): C's page arithmetic is undefined there"
                 .to_string(),
         );
     }
@@ -1615,7 +1872,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
             .is_some_and(|l| !l.is_empty())
     {
         boundary = Some(
-            "the root graph label is not implemented in this build (M0 nop SVG boundary)"
+            "the root graph label is not implemented in this build"
                 .to_string(),
         );
     }
@@ -1656,7 +1913,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
             let unchanged = view == view_default && zoom == 1.0 && focus == focus_default;
             if !unchanged {
                 boundary = Some(
-                    "the viewport attribute's page transform is not implemented in this build (M0 nop SVG boundary)"
+                    "the viewport attribute's page transform is not implemented in this build"
                         .to_string(),
                 );
             }
@@ -1679,7 +1936,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         && simple_scale_applies(graph)
     {
         boundary = Some(
-            "the scale attribute's position scaling is not implemented in this build (M0 nop SVG boundary)"
+            "the scale attribute's position scaling is not implemented in this build"
                 .to_string(),
         );
     }
@@ -1703,6 +1960,38 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // emit walk
     let zoom = size_zoom_of(graph, &bb);
     let page = paginate_view(&bb, zoom, if landscape { 90 } else { 0 });
+
+    // initObjMapData on the root graph (emit.c:320-341): the anchor rides
+    // href/URL, tooltip, target — the tooltip defaults to the graph's own
+    // label text, and without a label there is none
+    let graph_map = {
+        let gattrs = |k: &str| {
+            graph
+                .attr(&[], AttrCat::Graph, k)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        let url = gattrs("href").or_else(|| gattrs("URL"));
+        let tooltip_attr = gattrs("tooltip");
+        let tooltip = tooltip_attr.clone().or_else(|| {
+            graph
+                .attr(&[], AttrCat::Graph, "label")
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+        });
+        let target = gattrs("target");
+        if url.is_some() || tooltip_attr.is_some() {
+            Some((
+                "graph0".to_string(),
+                url,
+                tooltip,
+                target,
+            ))
+        } else {
+            None
+        }
+    };
+
     let prims = emit(graph, &nodes, &edges, page.clip);
 
     RichResult {
@@ -1724,6 +2013,8 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
             .filter(|s| !s.is_empty())
             .map(str::to_string),
         boundary,
+        error_seen,
+        graph_map,
         prims,
     }
 }
@@ -1739,13 +2030,17 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
 pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
+    // the dot pipeline parsed (and printed for) every html label engine-side
+    // (dotinit's make_node_label / common_init_edge); this render-side
+    // re-parse stays silent
+    let mut error_seen = false;
     let mut nodes: Vec<NodeRt> = (0..graph.iter_nodes().count())
-        .map(|id| setup_node(graph, id, &mut warned, &mut boundary))
+        .map(|id| setup_node(graph, id, &mut warned, &mut boundary, false, &mut error_seen))
         .collect();
     let mut edges: Vec<EdgeRt> = graph
         .edges
         .iter()
-        .map(|e| setup_edge(graph, e, &mut boundary))
+        .map(|e| setup_edge(graph, e, &mut boundary, false, &mut error_seen))
         .collect();
 
     // ND_coord: the placed row (points, already translated by
@@ -1773,6 +2068,14 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
         // output.c:377-381 — the edge label's lp whenever the record exists
         if let Some(pos) = graph.layout.edge_label_pos.get(ei).copied().flatten()
             && let Some(l) = e.label.as_mut()
+        {
+            l.pos = pos;
+            l.set = true;
+        }
+        // output.c:382-386 — the xlabel's `xlp` whenever the solver placed
+        // it; emit_edge_label draws only a `set` record (emit.c:2891)
+        if let Some(pos) = graph.layout.edge_xlabel_pos.get(ei).copied().flatten()
+            && let Some(l) = e.xlabel.as_mut()
         {
             l.pos = pos;
             l.set = true;
@@ -1812,6 +2115,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
             // make_label's edge arm (labels.c:110-183) — the shared
             // transcription in common::shape::text; compiled after ED_label
             // exists, so `\L` reads the main label's text (labels.c:322-325)
+            let mut quiet = html::HtmlDiag::new(false);
             let mut l = text::make_edge_label_named(
                 graph,
                 ge,
@@ -1819,6 +2123,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
                 raw_head,
                 edges[ei].label.as_ref().map(|l| l.text.as_str()),
                 "headlabel",
+                &mut quiet,
             );
             if let Some(pos) = graph.layout.head_label_pos.get(ei).copied().flatten() {
                 l.pos = pos;
@@ -1831,13 +2136,14 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
                 && html_tree_uses_gradient(t)
             {
                 boundary = Some(
-                    "an HTML-like label gradient background is not implemented in this build (M0 nop SVG boundary)"
+                    "an HTML-like label gradient background is not implemented in this build"
                         .to_string(),
                 );
             }
             edges[ei].head_label = Some(l);
         }
         if !raw_tail.is_empty() {
+            let mut quiet = html::HtmlDiag::new(false);
             let mut l = text::make_edge_label_named(
                 graph,
                 ge,
@@ -1845,6 +2151,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
                 raw_tail,
                 edges[ei].label.as_ref().map(|l| l.text.as_str()),
                 "taillabel",
+                &mut quiet,
             );
             if let Some(pos) = graph.layout.tail_label_pos.get(ei).copied().flatten() {
                 l.pos = pos;
@@ -1856,7 +2163,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
                 && html_tree_uses_gradient(t)
             {
                 boundary = Some(
-                    "an HTML-like label gradient background is not implemented in this build (M0 nop SVG boundary)"
+                    "an HTML-like label gradient background is not implemented in this build"
                         .to_string(),
                 );
             }
@@ -1877,12 +2184,34 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     {
         let font = text::graph_font(graph);
         if let Some(raw) = graph.attr(&[], AttrCat::Graph, "label").filter(|l| !l.is_empty()) {
-            let mut label = text::make_graph_label(graph, &font, raw);
+            let mut quiet = html::HtmlDiag::new(false);
+            let mut label = text::make_graph_label(graph, &font, raw, &mut quiet);
             label.pos = pos;
             label.dimen = dimen;
             label.set = true;
             let scheme = colorscheme_of(graph);
-            emit_plain_label(&mut prefix, &label, &scheme);
+            // emit_graph's initObjMapData (emit.c:3578) + the group id the
+            // page writes (`getObjId` on the root: `graph<AGSEQ>`; the
+            // explicit graph `id` attribute is the getObjId short-circuit —
+            // the group above does not honor it yet, so neither does this)
+            let subst = |v: &str| text::subst_obj_graph(&graph.name, Some(&label.text), v);
+            let gurl = graph
+                .attr(&[], AttrCat::Graph, "href")
+                .filter(|v| !v.is_empty())
+                .or_else(|| graph.attr(&[], AttrCat::Graph, "URL").filter(|v| !v.is_empty()))
+                .map(|v| subst(v));
+            let gtarget = graph
+                .attr(&[], AttrCat::Graph, "target")
+                .filter(|v| !v.is_empty())
+                .map(|v| subst(v));
+            let ctx = HtmlAnchorCtx {
+                obj_id: "graph0",
+                obj_label: Some(&label.text),
+                obj_url: gurl.as_deref(),
+                obj_target: gtarget.as_deref(),
+                subst: &subst,
+            };
+            emit_plain_label(&mut prefix, &label, &scheme, Some(&ctx));
         }
     }
     let mut seq = 0usize;
@@ -1913,7 +2242,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
             let unchanged = view == view_default && zoom == 1.0 && focus == focus_default;
             if !unchanged {
                 boundary = Some(
-                    "the viewport attribute's page transform is not implemented in this build (M0 nop SVG boundary)"
+                    "the viewport attribute's page transform is not implemented in this build"
                         .to_string(),
                 );
             }
@@ -1933,6 +2262,33 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
 
     let zoom = size_zoom_of(graph, &bb);
     let page = paginate_view(&bb, zoom, if landscape { 90 } else { 0 });
+
+    // initObjMapData on the root graph (emit.c:320-341): the anchor rides
+    // href/URL, tooltip, target — the tooltip defaults to the graph's own
+    // label text, and without a label there is none
+    let graph_map = {
+        let gattrs = |k: &str| {
+            graph
+                .attr(&[], AttrCat::Graph, k)
+                .filter(|v| !v.is_empty())
+                .map(str::to_string)
+        };
+        let url = gattrs("href").or_else(|| gattrs("URL"));
+        let tooltip_attr = gattrs("tooltip");
+        let tooltip = tooltip_attr.clone().or_else(|| {
+            graph
+                .attr(&[], AttrCat::Graph, "label")
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+        });
+        let target = gattrs("target");
+        if url.is_some() || tooltip_attr.is_some() {
+            Some(("graph0".to_string(), url, tooltip, target))
+        } else {
+            None
+        }
+    };
+
     let prims = emit_prefixed(graph, &nodes, &edges, page.clip, prefix);
 
     RichResult {
@@ -1954,6 +2310,8 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
             .filter(|s| !s.is_empty())
             .map(str::to_string),
         boundary,
+        error_seen,
+        graph_map,
         prims,
     }
 }
@@ -2005,7 +2363,7 @@ fn emit_clusters_prims(
                     filled = true;
                     if boundary.is_none() {
                         *boundary = Some(
-                            "the radial cluster fill is not implemented in this build (M0 nop SVG boundary)"
+                            "the radial cluster fill is not implemented in this build"
                                 .to_string(),
                         );
                     }
@@ -2013,7 +2371,7 @@ fn emit_clusters_prims(
                 "striped" => {
                     if boundary.is_none() {
                         *boundary = Some(
-                            "the striped cluster fill is not implemented in this build (M0 nop SVG boundary)"
+                            "the striped cluster fill is not implemented in this build"
                                 .to_string(),
                         );
                     }
@@ -2022,7 +2380,7 @@ fn emit_clusters_prims(
                     rounded = true;
                     if boundary.is_none() {
                         *boundary = Some(
-                            "the rounded cluster corner style is not implemented in this build (M0 nop SVG boundary)"
+                            "the rounded cluster corner style is not implemented in this build"
                                 .to_string(),
                         );
                     }
@@ -2065,7 +2423,7 @@ fn emit_clusters_prims(
         if rounded {
             if boundary.is_none() {
                 *boundary = Some(
-                    "the rounded cluster corner style is not implemented in this build (M0 nop SVG boundary)"
+                    "the rounded cluster corner style is not implemented in this build"
                         .to_string(),
                 );
             }
@@ -2098,11 +2456,36 @@ fn emit_clusters_prims(
             // record, whose font triple is `sg`'s own (input.c:852-857) —
             // the root-only read would drop a cluster [fontsize=8]
             let font = text::graph_font_at(graph, path);
-            let mut label = text::make_graph_label_at(graph, path, raw, &font);
+            let mut quiet = html::HtmlDiag::new(false);
+            let mut label = text::make_graph_label_at(graph, path, raw, &font, &mut quiet);
             label.pos = pos;
             label.dimen = dimen;
             label.set = true;
-            emit_plain_label(&mut children, &label, scheme);
+            // emit_cluster's initObjMapData (emit.c:3767): the cluster's own
+            // map state, group id `clust<AGSEQ>`
+            let subst = |v: &str| text::subst_obj_graph(&sg.name, Some(&label.text), v);
+            let curl = sg
+                .attrs
+                .own
+                .get("href")
+                .filter(|v| !v.is_empty())
+                .or_else(|| sg.attrs.own.get("URL").filter(|v| !v.is_empty()))
+                .map(|v| subst(v));
+            let ctarget = sg
+                .attrs
+                .own
+                .get("target")
+                .filter(|v| !v.is_empty())
+                .map(|v| subst(v));
+            let cluster_id = format!("clust{}", my_seq);
+            let ctx = HtmlAnchorCtx {
+                obj_id: &cluster_id,
+                obj_label: Some(&label.text),
+                obj_url: curl.as_deref(),
+                obj_target: ctarget.as_deref(),
+                subst: &subst,
+            };
+            emit_plain_label(&mut children, &label, scheme, Some(&ctx));
         }
         out.push(Prim::Group {
             id: format!("clust{}", my_seq),
@@ -3761,7 +4144,7 @@ fn node_scale(n: &NodeRt) -> (f64, f64) {
 /// batch output, and `style.striped`/`style.wedged` (shapes.c:3037-3043,
 /// emit.c:549-638) are loud P24 refusals in `setup_node`, so no striped or
 /// wedged node ever reaches this walk.
-fn emit_node_prims(n: &NodeRt) -> Vec<Prim> {
+fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
     let mut out: Vec<Prim> = Vec::new();
     let mut label = n.label.clone();
     // ND_label(n)->pos = ND_coord(n)
@@ -3894,7 +4277,7 @@ fn emit_node_prims(n: &NodeRt) -> Vec<Prim> {
     }
     // point_gencode draws no label (shapes.c:3235-3324 has no emit_label)
     if !is_point {
-        emit_plain_label(&mut out, &label, &n.scheme);
+        emit_plain_label(&mut out, &label, &n.scheme, Some(ctx));
     }
     out
 }
@@ -3907,7 +4290,7 @@ fn emit_fields(out: &mut Vec<Prim>, f: &Field, coord: Pt, n: &NodeRt) {
             (f.b.0.0 + f.b.1.0) / 2.0 + coord.0,
             (f.b.0.1 + f.b.1.1) / 2.0 + coord.1,
         );
-        emit_plain_label(out, &label, &n.scheme);
+        emit_plain_label(out, &label, &n.scheme, None);
     }
     let penwidth = n.style.drawn_penwidth(n.penwidth, n.penwidth_set);
     let pen = n.style.pen();
@@ -3939,10 +4322,18 @@ fn emit_fields(out: &mut Vec<Prim>, f: &Field, coord: Pt, n: &NodeRt) {
 }
 
 /// C: `emit_label` for a plain (span) label: one `svg_textspan` per span.
-fn emit_plain_label(out: &mut Vec<Prim>, label: &TextLabel, scheme: &color::ColorScheme) {
+/// `ctx` carries the owning object's map state for the html anchor
+/// machinery; the record-field path passes `None` (a record body is never
+/// html, so no anchor can fire).
+fn emit_plain_label(
+    out: &mut Vec<Prim>,
+    label: &TextLabel,
+    scheme: &color::ColorScheme,
+    ctx: Option<&HtmlAnchorCtx<'_>>,
+) {
     if label.html {
         if let Some(parsed) = &label.html_label {
-            emit_html_label(out, parsed, label, scheme);
+            emit_html_label(out, parsed, label, scheme, ctx);
         }
         return;
     }
@@ -4005,8 +4396,148 @@ fn html_tree_uses_gradient(t: &html::Tbl) -> bool {
 fn height_of_lbl(parsed: &html::Label) -> f64 {
     match parsed {
         html::Label::Tbl(t) => t.data.b.1.1 - t.data.b.0.1,
+        // an image body's box (htmltable.c:733-735); 0×0 for the failed
+        // loads the port's sizing produces
+        html::Label::Img(_) => 0.0,
         html::Label::Txt(t) => t.b.1.1 - t.b.0.1,
     }
+}
+
+/// The object-level map state (`obj_state_t` fields) the html anchor
+/// machinery reads: `initAnchor` → `initMapData` (htmltable.c:381-417,
+/// emit.c:163-197) overrides each slot only when the element carries its own
+/// non-empty attribute, and falls back to what the owning object's emit pass
+/// left in `job->obj`.  All strings are post-substitution exactly as C
+/// stores them (`obj->label` keeps the raw label text — `initMapData`
+/// assigns it without substitution).
+struct HtmlAnchorCtx<'a> {
+    /// `env.objid` (htmltable.c:771) — `job->obj->id`, the owning object's
+    /// substituted id (`getObjId`: the explicit `id` attribute, else
+    /// `node<AGSEQ>` / `edge<AGSEQ>` / `graph<AGSEQ>` / `clust<AGSEQ>`)
+    obj_id: &'a str,
+    /// `job->obj->label` — the owning object's MAIN label text, raw
+    /// (initObjMapData emit.c:320-323 / emit_begin_edge emit.c:2761-2762);
+    /// the tooltip default inside an html anchor
+    obj_label: Option<&'a str>,
+    /// `job->obj->url` — the owning object's effective URL (emit.c:2773-2779
+    /// for edges: `edgehref`/`edgeURL`, else `href`/`URL`; initObjMapData
+    /// emit.c:329-331 for nodes/graphs: `href`, then `URL`)
+    obj_url: Option<&'a str>,
+    /// `job->obj->target` — the owning object's effective target
+    obj_target: Option<&'a str>,
+    /// `strdup_and_subst_obj(value, owning object)` (labels.c:49-155) — the
+    /// substitution an element's own `HREF`/`TITLE`/`TARGET`/`ID` value
+    /// receives inside `initMapData`
+    subst: &'a dyn Fn(&str) -> String,
+}
+
+/// The edge object's map values (emit_begin_edge, emit.c:2765-2846): the
+/// whole-edge slots (`url`/`tooltip`/`target`), the main/xlabel slots
+/// (`label*`), and the exterior slots (`head*`/`tail*`).  Each `<part>url`
+/// chain is `part href`, then `part URL`, else the whole-edge `href`/`URL`
+/// (`dflt_url`); each `<part>tooltip` falls back to that part's label text
+/// (`gv_strdup(obj->headlabel)`, emit.c:2843 — the RAW text, no
+/// re-substitution) except the main/xlabel pair, which falls back to
+/// `obj->label`; the `explicit_*` flags mark tooltip ATTRIBUTES.
+struct EdgeMapState {
+    obj_url: Option<String>,
+    obj_tooltip: Option<String>,
+    obj_target: Option<String>,
+    explicit_tooltip: bool,
+    label_url: Option<String>,
+    label_tooltip: Option<String>,
+    label_target: Option<String>,
+    explicit_label_tooltip: bool,
+    head_url: Option<String>,
+    head_tooltip: Option<String>,
+    head_target: Option<String>,
+    explicit_head_tooltip: bool,
+    tail_url: Option<String>,
+    tail_tooltip: Option<String>,
+    tail_target: Option<String>,
+    explicit_tail_tooltip: bool,
+}
+
+/// C: emit_begin_edge's map block (emit.c:2765-2846).
+fn edge_map_state(
+    graph: &Graph,
+    e: &EdgeRt,
+    ge: &crate::cgraph::model::Edge,
+) -> EdgeMapState {
+    let attrs = &ge.attrs;
+    let ne = |k: &str| attrs.get(k).filter(|v| !v.is_empty());
+    let chain = |a: &str, b: &str| ne(a).or_else(|| ne(b));
+    let l_str = e.label.as_ref().map(|l| l.text.as_str());
+    let subst = |v: &str| text::subst_obj_edge(graph, ge, v, l_str);
+    let dflt_url = chain("href", "URL").map(|v| subst(v));
+    let dflt_target = ne("target").map(|v| subst(v));
+    let part_tooltip = |attr: &str, fallback: Option<String>| -> (Option<String>, bool) {
+        (
+            ne(attr).map(|v| subst(v)).or(fallback),
+            ne(attr).is_some(),
+        )
+    };
+    let (obj_tooltip, explicit_tooltip) =
+        part_tooltip(if ne("tooltip").is_some() { "tooltip" } else { "edgetooltip" }, l_str.map(str::to_string));
+    let (label_tooltip, explicit_label_tooltip) =
+        part_tooltip("labeltooltip", l_str.map(str::to_string));
+    let (head_tooltip, explicit_head_tooltip) = part_tooltip(
+        "headtooltip",
+        e.head_label.as_ref().map(|l| l.text.clone()),
+    );
+    let (tail_tooltip, explicit_tail_tooltip) = part_tooltip(
+        "tailtooltip",
+        e.tail_label.as_ref().map(|l| l.text.clone()),
+    );
+    EdgeMapState {
+        obj_url: chain("edgehref", "edgeURL")
+            .map(|v| subst(v))
+            .or_else(|| dflt_url.clone()),
+        obj_tooltip,
+        obj_target: ne("edgetarget")
+            .map(|v| subst(v))
+            .or_else(|| dflt_target.clone()),
+        explicit_tooltip,
+        label_url: chain("labelhref", "labelURL")
+            .map(|v| subst(v))
+            .or_else(|| dflt_url.clone()),
+        label_tooltip,
+        label_target: ne("labeltarget")
+            .map(|v| subst(v))
+            .or_else(|| dflt_target.clone()),
+        explicit_label_tooltip,
+        head_url: chain("headhref", "headURL")
+            .map(|v| subst(v))
+            .or_else(|| dflt_url.clone()),
+        head_tooltip,
+        head_target: ne("headtarget")
+            .map(|v| subst(v))
+            .or_else(|| dflt_target.clone()),
+        explicit_head_tooltip,
+        tail_url: chain("tailhref", "tailURL")
+            .map(|v| subst(v))
+            .or_else(|| dflt_url.clone()),
+        tail_tooltip,
+        tail_target: ne("tailtarget")
+            .map(|v| subst(v))
+            .or_else(|| dflt_target.clone()),
+        explicit_tail_tooltip,
+    }
+}
+
+/// C: `static int anchorId` (htmltable.c:386) — the internal `<objid>_<n>`
+/// counter is a process global, never reset between objects, pages, or
+/// graphs.  One render per process (`dot`), so a thread-local matches; the
+/// counter only ever moves forward within a render.
+fn next_anchor_id() -> usize {
+    thread_local! {
+        static ANCHOR_ID: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    ANCHOR_ID.with(|c| {
+        let v = c.get();
+        c.set(v + 1);
+        v
+    })
 }
 
 /// The renderer object state the html draw mutates.  `emit_html_label`
@@ -4024,6 +4555,7 @@ fn emit_html_label(
     parsed: &html::Label,
     label: &TextLabel,
     scheme: &color::ColorScheme,
+    ctx: Option<&HtmlAnchorCtx<'_>>,
 ) {
     // htmltable.c:752-762 — `env.pos` is the label pos adjusted for a
     // top/bottom valign against the label's SPACE; both arms end in `-1`
@@ -4035,6 +4567,11 @@ fn emit_html_label(
     }
     match parsed {
         html::Label::Txt(t) => emit_html_txt(out, t, label, pos, scheme),
+        // an image body reaches the emit half only after a FAILED load (a
+        // loadable one is refused at sizing); C's emit_html_img then emits
+        // nothing for the unresolvable usershape — and aborts on the empty
+        // src spellings, which [`emit_html_img_assert`] reproduces
+        html::Label::Img(src) => emit_html_img_assert(src, pos),
         html::Label::Tbl(t) => {
             // htmltable.c:779-784 — the node's own line style cannot bleed
             // into the table
@@ -4042,7 +4579,7 @@ fn emit_html_label(
                 penwidth: PENWIDTH_NORMAL,
                 pen: Pen::Solid,
             };
-            emit_html_tbl(out, t, pos, label, &mut pm, scheme);
+            emit_html_tbl(out, t, pos, label, &mut pm, scheme, ctx);
         }
     }
 }
@@ -4166,7 +4703,115 @@ fn do_border(
 /// fill color and the transparent pen.  Gradient lists never reach here (the
 /// setup P24 refuses them first).
 fn html_fill(bg: &str, scheme: &color::ColorScheme) -> Paint {
+    // `setFill` (htmltable.c:348-370) runs the color list through
+    // `findStopColor` first: a `;`-malformed list prints C's ERROR and the
+    // fill falls back to the raw string; a real gradient list is refused at
+    // the label-setup boundary (the html_tree_uses_gradient predicate), so
+    // the Some arm here is unreachable for html fills
+    let _ = find_stop_color(bg);
     resolve_color_name(bg, scheme)
+}
+
+/// A parsed `color;frac:color;frac` list (C's `colorsegs_t`).
+struct ColorSeg {
+    color: Option<String>,
+    t: f64,
+    has_fraction: bool,
+}
+
+/// C `getSegLen` (emit.c:429-447): the `;fraction` suffix of one segment.
+/// `None` = the malformed spelling parseSegs errors on.
+fn seg_len(seg: &str) -> Option<f64> {
+    match seg.find(';') {
+        None => Some(0.0),
+        Some(i) => match crate::common::strconv::c_strtod(&seg[i + 1..]) {
+            Some((v, used)) if used > 0 && v >= 0.0 => Some(v),
+            _ => None,
+        },
+    }
+}
+
+/// C `parseSegs` (emit.c:470-516) + `findStopColor` (emit.c:4337-4372): the
+/// `:`-list grammar enforced at DRAW time.  `None` = a plain fill of the raw
+/// string (any diagnostics printed); `Some` = a real gradient list — this
+/// build does not draw gradients, so callers refuse.
+fn find_stop_color(colorlist: &str) -> Option<(String, Option<String>, f64)> {
+    // parseSegs' single `static atomic_flag warned` guards BOTH of its
+    // messages (emit.c:474)
+    let mut warned = false;
+    let mut segs: Vec<ColorSeg> = Vec::new();
+    let mut left = 1.0f64;
+    for seg in colorlist.split(':').filter(|s| !s.is_empty()) {
+        let (color, _t) = match seg.find(';') {
+            None => (Some(seg.to_string()), 0.0),
+            Some(i) => (Some(seg[..i].to_string()), {
+                match crate::common::strconv::c_strtod(&seg[i + 1..]) {
+                    Some((v, used)) if used > 0 && v >= 0.0 => v,
+                    _ => {
+                        // parseSegs' once flag guards both messages
+                        // (emit.c:474-481); the ERROR class counts for the
+                        // exit (DEV-009 CONTINUE: output written, exit 1)
+                        if !warned {
+                            warned = true;
+                            crate::common::err_stderr(&format!(
+                                "Illegal value in \"{colorlist}\" color attribute; float expected after ';'\n"
+                            ));
+                            crate::common::bump_max_error();
+                        }
+                        let _ = warned;
+                        return None;
+                    }
+                }
+            }),
+        };
+        let v = seg_len(seg)?;
+        let del = v - left;
+        if del > 1e-5 {
+            if !warned {
+                warned = true;
+                // C's format has no trailing newline: the next message glues
+                crate::common::warn_stderr(&format!(
+                    "Total size > 1 in \"{colorlist}\" color spec "
+                ));
+            }
+            // v = left (clamped) after the warning
+        }
+        let v = if del > 1e-5 { left } else { v };
+        left -= v;
+        segs.push(ColorSeg {
+            color: if color.as_deref().is_some_and(|c| !c.is_empty()) {
+                color
+            } else {
+                None
+            },
+            t: v,
+            has_fraction: v > 0.0,
+        });
+        if left.abs() < 1e-5 {
+            break;
+        }
+    }
+    // findStopColor's verdict: at least two segments with a first color
+    if segs.len() < 2 || segs[0].color.is_none() {
+        return None;
+    }
+    if segs.len() > 2 {
+        crate::common::warn_stderr(
+            "More than 2 colors specified for a gradient - ignoring remaining\n",
+        );
+    }
+    let frac = if segs[0].has_fraction {
+        segs[0].t
+    } else if segs[1].has_fraction {
+        1.0 - segs[1].t
+    } else {
+        0.0
+    };
+    Some((
+        segs[0].color.clone().expect("checked"),
+        segs[1].color.clone(),
+        frac,
+    ))
 }
 
 /// C: `emit_html_rules` (htmltable.c:451-515) — the lines drawn between
@@ -4257,12 +4902,74 @@ fn emit_html_tbl(
     label: &TextLabel,
     pm: &mut HtmlPen,
     scheme: &color::ColorScheme,
+    ctx: Option<&HtmlAnchorCtx<'_>>,
 ) {
+    // the TABLE element's own doAnchor (htmltable.c:538) — href/target/title
+    // only; an ID alone never anchors (and never consumes the counter)
+    let do_anchor =
+        tbl.data.href.is_some() || tbl.data.target.is_some() || tbl.data.title.is_some();
+    // initAnchor (htmltable.c:381-417) runs at its call position — BEFORE the
+    // invisible check and the draw — so its id is consumed (the counter only
+    // moves forward) and the effective map values are fixed up front.  The
+    // id is the element's own non-empty ID, else `<env.objid>_<n>` from the
+    // process-global counter; an explicit empty ID counts as absent
+    // (`!id || !*id`).  initMapData (emit.c:163-197) replaces obj->url/
+    // tooltip/target only from the element's own non-empty attributes — an
+    // empty or absent one leaves the owning object's value in place — and
+    // `begin_anchor` fires on the effective url or an explicit tooltip
+    // (htmltable.c:413-416).
+    let anchor = ctx.and_then(|ctx| {
+        if !do_anchor {
+            return None;
+        }
+        let id = match tbl.data.id.as_deref().filter(|i| !i.is_empty()) {
+            Some(i) => (ctx.subst)(i),
+            None => format!("{}_{}", ctx.obj_id, next_anchor_id()),
+        };
+        let url = tbl
+            .data
+            .href
+            .clone()
+            .filter(|h| !h.is_empty())
+            .map(|h| (ctx.subst)(&h))
+            .or_else(|| ctx.obj_url.map(str::to_string));
+        let tooltip = tbl
+            .data
+            .title
+            .clone()
+            .filter(|t| !t.is_empty())
+            .map(|t| (ctx.subst)(&t))
+            .or_else(|| ctx.obj_label.map(str::to_string));
+        let target = tbl
+            .data
+            .target
+            .clone()
+            .filter(|t| !t.is_empty())
+            .map(|t| (ctx.subst)(&t))
+            .or_else(|| ctx.obj_target.map(str::to_string));
+        let fires = url.is_some() || tbl.data.title.as_deref().is_some_and(|t| !t.is_empty());
+        Some((id, url, tooltip, target, fires))
+    });
+    // a FRESH sink: C's anchor wraps only the table's own prims — the node
+    // shape drawn before emit_label stays outside it
+    let mut tbl_prims = Vec::new();
+    let tbl_out: &mut Vec<Prim> = &mut tbl_prims;
     let pts = (
         (tbl.data.b.0.0 + pos.0, tbl.data.b.0.1 + pos.1),
         (tbl.data.b.1.0 + pos.0, tbl.data.b.1.1 + pos.1),
     );
     if tbl.data.style.invisible {
+        // htmltable.c:549 draws nothing, but the anchor initAnchor already
+        // opened still closes — an EMPTY anchor element in the output
+        if let Some((id, url, tooltip, target, true)) = anchor {
+            out.push(Prim::Anchor {
+                id: Some(id),
+                href: url,
+                tooltip,
+                target,
+                children: Vec::new(),
+            });
+        }
         return;
     }
     // fill first (htmltable.c:545-557)
@@ -4278,7 +4985,7 @@ fn emit_html_tbl(
             // htmltable.c:551-553 — the rounded fill insets its corners by
             // half the border while the square one does not
             round_corners(
-                out,
+                tbl_out,
                 &mk_pts(pts, tbl.data.border),
                 style,
                 PolyStyle {
@@ -4288,7 +4995,7 @@ fn emit_html_tbl(
                 true,
             );
         } else {
-            out.push(Prim::Polygon {
+            tbl_out.push(Prim::Polygon {
                 pts: render_box(pts),
                 style,
                 filled: true,
@@ -4302,14 +5009,29 @@ fn emit_html_tbl(
     for i in 0..tbl.cells.len() {
         let cp = &tbl.cells[i];
         if cp.hruled || cp.vruled {
-            emit_html_rules(out, cp, tbl, pos, &rule_color, tbl.cells.get(i + 1), scheme);
+            emit_html_rules(tbl_out, cp, tbl, pos, &rule_color, tbl.cells.get(i + 1), scheme);
         }
     }
     if tbl.data.border != 0 {
-        do_border(out, &tbl.data, pts, pm, scheme);
+        do_border(tbl_out, &tbl.data, pts, pm, scheme);
     }
     for cell in &tbl.cells {
-        emit_html_cell(out, cell, pos, label, pm, scheme);
+        emit_html_cell(tbl_out, cell, pos, label, pm, scheme, ctx);
+    }
+    // When the anchor fired it wraps only the table's own prims; when
+    // initAnchor ran without firing (no effective url, no explicit tooltip)
+    // endAnchor restores the map state and the prims draw unwrapped —
+    // appended after the table fill/border, never replacing them.
+    if let Some((id, url, tooltip, target, true)) = anchor {
+        out.push(Prim::Anchor {
+            id: Some(id),
+            href: url,
+            tooltip,
+            target,
+            children: tbl_prims,
+        });
+    } else {
+        out.append(&mut tbl_prims);
     }
 }
 
@@ -4322,12 +5044,68 @@ fn emit_html_cell(
     label: &TextLabel,
     pm: &mut HtmlPen,
     scheme: &color::ColorScheme,
+    ctx: Option<&HtmlAnchorCtx<'_>>,
 ) {
+    // the cell's own doAnchor (htmltable.c:633) — href/target/title only; an
+    // ID alone never anchors
+    let do_anchor = cell.data.href.is_some()
+        || cell.data.target.is_some()
+        || cell.data.title.is_some();
+    // initAnchor (htmltable.c:381-417) runs at its call position — before the
+    // invisible check and the draw.  See emit_html_tbl for the id and
+    // initMapData semantics: the tooltip falls back to the owning object's
+    // main label (`obj->label` — for an html node label the literal
+    // `<TABLE>` text), url/target fall back to the owning object's values.
+    let anchor = ctx.and_then(|ctx| {
+        if !do_anchor {
+            return None;
+        }
+        let id = match cell.data.id.as_deref().filter(|i| !i.is_empty()) {
+            Some(i) => (ctx.subst)(i),
+            None => format!("{}_{}", ctx.obj_id, next_anchor_id()),
+        };
+        let url = cell
+            .data
+            .href
+            .clone()
+            .filter(|h| !h.is_empty())
+            .map(|h| (ctx.subst)(&h))
+            .or_else(|| ctx.obj_url.map(str::to_string));
+        let tooltip = cell
+            .data
+            .title
+            .clone()
+            .filter(|t| !t.is_empty())
+            .map(|t| (ctx.subst)(&t))
+            .or_else(|| ctx.obj_label.map(str::to_string));
+        let target = cell
+            .data
+            .target
+            .clone()
+            .filter(|t| !t.is_empty())
+            .map(|t| (ctx.subst)(&t))
+            .or_else(|| ctx.obj_target.map(str::to_string));
+        let fires = url.is_some() || cell.data.title.as_deref().is_some_and(|t| !t.is_empty());
+        Some((id, url, tooltip, target, fires))
+    });
+    let mut cell_prims = Vec::new();
+    let cell_out: &mut Vec<Prim> = &mut cell_prims;
     let pts = (
         (cell.data.b.0.0 + pos.0, cell.data.b.0.1 + pos.1),
         (cell.data.b.1.0 + pos.0, cell.data.b.1.1 + pos.1),
     );
     if cell.data.style.invisible {
+        // htmltable.c:647 draws nothing; the anchor initAnchor opened still
+        // closes — an EMPTY anchor element in the output
+        if let Some((id, url, tooltip, target, true)) = anchor {
+            out.push(Prim::Anchor {
+                id: Some(id),
+                href: url,
+                tooltip,
+                target,
+                children: Vec::new(),
+            });
+        }
         return;
     }
     if let Some(bg) = &cell.data.bgcolor {
@@ -4340,7 +5118,7 @@ fn emit_html_cell(
         };
         if cell.data.style.rounded {
             round_corners(
-                out,
+                cell_out,
                 &mk_pts(pts, cell.data.border),
                 style,
                 PolyStyle {
@@ -4350,7 +5128,7 @@ fn emit_html_cell(
                 true,
             );
         } else {
-            out.push(Prim::Polygon {
+            cell_out.push(Prim::Polygon {
                 pts: render_box(pts),
                 style,
                 filled: true,
@@ -4358,11 +5136,42 @@ fn emit_html_cell(
         }
     }
     if cell.data.border != 0 {
-        do_border(out, &cell.data, pts, pm, scheme);
+        do_border(cell_out, &cell.data, pts, pm, scheme);
     }
     match &cell.child {
-        html::Label::Tbl(t) => emit_html_tbl(out, t, pos, label, pm, scheme),
-        html::Label::Txt(t) => emit_html_txt(out, t, label, pos, scheme),
+        html::Label::Tbl(t) => emit_html_tbl(cell_out, t, pos, label, pm, scheme, ctx),
+        html::Label::Txt(t) => emit_html_txt(cell_out, t, label, pos, scheme),
+        html::Label::Img(src) => emit_html_img_assert(src, pos),
+    }
+    // When the anchor fired it wraps only this cell's prims; when initAnchor
+    // ran without firing, endAnchor restores the map state and the prims draw
+    // unwrapped — appended after the cell fill/border (and any table-level
+    // shapes already in `out`), never replacing them.
+    if let Some((id, url, tooltip, target, true)) = anchor {
+        out.push(Prim::Anchor {
+            id: Some(id),
+            href: url,
+            tooltip,
+            target,
+            children: cell_prims,
+        });
+    } else {
+        out.append(&mut cell_prims);
+    }
+}
+
+/// C `emit_html_img`'s assertions (htmltable.c:620-621): a missing or empty
+/// SRC aborts the reference build (`assert(cp->src)` /
+/// `assert(cp->src[0])`, DEV-009's invariant class); a non-empty src whose
+/// usershape failed to load draws nothing.
+fn emit_html_img_assert(src: &Option<String>, pos: (f64, f64)) {
+    let _ = pos;
+    match src {
+        None => panic!("C invariant: htmltable.c:621 emit_html_img assert(cp->src) — <IMG> without SRC"),
+        Some(s) if s.is_empty() => {
+            panic!("C invariant: htmltable.c:621 emit_html_img assert(cp->src[0]) — <IMG SRC=\"\">")
+        }
+        Some(_) => {}
     }
 }
 
@@ -4550,34 +5359,29 @@ fn emit_parallel_color_edges(out: &mut Vec<Prim>, e: &EdgeRt, penwidth: f64) {
     }
 }
 
-fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
-    let mut out = Vec::new();
+/// The edge's prims in the two groups `emit_end_edge` draws them: the spline
+/// (inside the whole-edge anchor when that fired, emit.c:2877-2878) and the
+/// labels (AFTER `end_anchor`, emit.c:2937-2953).
+fn emit_edge_prims(
+    e: &EdgeRt,
+    ctx: &HtmlAnchorCtx<'_>,
+    st: &EdgeMapState,
+) -> (Vec<Prim>, Vec<Prim>) {
+    let mut labels = Vec::new();
     if e.spl.is_empty() {
-        return out;
+        return (Vec::new(), labels);
     }
     let penwidth = e.style.drawn_penwidth(e.penwidth, e.penwidth_set);
     // emit.c:2452 — "if more than one color - then generate parallel
     // Béziers, one per color"; the arrows take colors[0] for the head and
     // colors[1] (or colors[0]) for the tail (emit.c:2507-2521)
     if e.color_paints.len() > 1 {
+        let mut out = Vec::new();
         emit_parallel_color_edges(&mut out, e, penwidth);
-        if let Some(label) = &e.label
-            && label.set
-        {
-            emit_plain_label(&mut out, label, &e.scheme);
-        }
-        if let Some(label) = &e.head_label
-            && label.set
-        {
-            emit_plain_label(&mut out, label, &e.scheme);
-        }
-        if let Some(label) = &e.tail_label
-            && label.set
-        {
-            emit_plain_label(&mut out, label, &e.scheme);
-        }
-        return out;
+        emit_edge_labels(&mut labels, e, ctx, st);
+        return (out, labels);
     }
+    let mut out = Vec::new();
     let edge_style = Style::shape(
         e.colors.fill.clone(),
         e.colors.stroke.clone(),
@@ -4624,25 +5428,112 @@ fn emit_edge_prims(e: &EdgeRt) -> Vec<Prim> {
             );
         }
     }
+    emit_edge_labels(&mut labels, e, ctx, st);
+    (out, labels)
+}
+
+/// C: `emit_end_edge`'s four `emit_edge_label` calls (emit.c:3004-3026) —
+/// main label, xlabel, head label, tail label, each wrapped in its own part
+/// anchor when that part's url or explicit tooltip fired.
+fn emit_edge_labels(
+    out: &mut Vec<Prim>,
+    e: &EdgeRt,
+    ctx: &HtmlAnchorCtx<'_>,
+    st: &EdgeMapState,
+) {
+    // emit.c:3014-3019 — the xlabel comes between the plain label and the
+    // exterior labels, and shares the main label's map values (both pass
+    // EMIT_ELABEL with `labelurl`/`labeltooltip`/`labeltarget`)
     if let Some(label) = &e.label
         && label.set
     {
-        emit_plain_label(&mut out, label, &e.scheme);
+        emit_edge_part(
+            out,
+            label,
+            &e.scheme,
+            ctx,
+            &format!("{}-label", ctx.obj_id),
+            st.label_url.clone(),
+            st.label_tooltip.clone(),
+            st.label_target.clone(),
+            st.label_url.is_some() || st.explicit_label_tooltip,
+        );
     }
-    // emit_edge_label(ED_xlabel) draws nothing here (an xlabel record the
-    // port does not carry reaches this function unset); then the head and
-    // tail labels in emit.c:3018-3025's order
+    if let Some(label) = &e.xlabel
+        && label.set
+    {
+        emit_edge_part(
+            out,
+            label,
+            &e.scheme,
+            ctx,
+            &format!("{}-label", ctx.obj_id),
+            st.label_url.clone(),
+            st.label_tooltip.clone(),
+            st.label_target.clone(),
+            st.label_url.is_some() || st.explicit_label_tooltip,
+        );
+    }
     if let Some(label) = &e.head_label
         && label.set
     {
-        emit_plain_label(&mut out, label, &e.scheme);
+        emit_edge_part(
+            out,
+            label,
+            &e.scheme,
+            ctx,
+            &format!("{}-headlabel", ctx.obj_id),
+            st.head_url.clone(),
+            st.head_tooltip.clone(),
+            st.head_target.clone(),
+            st.head_url.is_some() || st.explicit_head_tooltip,
+        );
     }
     if let Some(label) = &e.tail_label
         && label.set
     {
-        emit_plain_label(&mut out, label, &e.scheme);
+        emit_edge_part(
+            out,
+            label,
+            &e.scheme,
+            ctx,
+            &format!("{}-taillabel", ctx.obj_id),
+            st.tail_url.clone(),
+            st.tail_tooltip.clone(),
+            st.tail_target.clone(),
+            st.tail_url.is_some() || st.explicit_tail_tooltip,
+        );
     }
-    out
+}
+
+/// C: `emit_edge_label` (emit.c:2885-2931) — the `set` check sits with the
+/// caller; `emit_label` runs inside the part anchor when `(url || explicit)`
+/// opened one (the port wraps the label prims in an [`Prim::Anchor`]
+/// instead).
+#[allow(clippy::too_many_arguments)]
+fn emit_edge_part(
+    out: &mut Vec<Prim>,
+    label: &TextLabel,
+    scheme: &color::ColorScheme,
+    ctx: &HtmlAnchorCtx<'_>,
+    part_id: &str,
+    url: Option<String>,
+    tooltip: Option<String>,
+    target: Option<String>,
+    fire: bool,
+) {
+    let mut prims = Vec::new();
+    emit_plain_label(&mut prims, label, scheme, Some(ctx));
+    if fire {
+        prims = vec![Prim::Anchor {
+            id: Some(part_id.to_string()),
+            href: url,
+            tooltip,
+            target,
+            children: prims,
+        }];
+    }
+    out.append(&mut prims);
 }
 
 /// C: `arrow_gen` (arrows.c:1145-1180) mapped onto the [`Prim`] list — every
@@ -4876,7 +5767,7 @@ fn emit_prefixed(
                 .filter(|v| !v.is_empty())
                 .map(str::to_string)
                 .unwrap_or_else(|| format!("edge{}", ei + 1));
-            emit_edge(&mut out, edges, ei, obj_id, ei + 1, title, comment);
+            emit_edge(&mut out, graph, edges, ei, obj_id, ei + 1, title, comment);
         }
     }
     out
@@ -4889,7 +5780,6 @@ fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, s
     if n.style.invisible {
         return;
     }
-    let children = emit_node_prims(n);
     // getObjId (emit.c:219-223): an explicit non-empty `id` attribute IS the
     // object id; otherwise `node<AGSEQ>`
     let obj_id = graph
@@ -4899,6 +5789,48 @@ fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, s
         .filter(|v| !v.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| format!("node{}", seq));
+    // initObjMapData + emit_begin_node's anchor gate (emit.c:327-340,
+    // :356-361): url from `href` (then `URL`), tooltip from `tooltip` else
+    // the label text, target from `target` — the anchor fires on the url or
+    // an EXPLICIT tooltip.  The substitutions see the node as `gobj`
+    // (labels.c:295-301): `\L` carries the label text.
+    let attrs = &graph.node(id).attrs;
+    let subst = |v: &str| text::subst_obj_node(graph, id, v, Some(&n.label.text));
+    let mut url = attrs
+        .get("href")
+        .filter(|v| !v.is_empty())
+        .or_else(|| attrs.get("URL").filter(|v| !v.is_empty()))
+        .map(|v| subst(v));
+    let tooltip_attr = attrs.get("tooltip").filter(|v| !v.is_empty());
+    let tooltip = tooltip_attr
+        .map(|v| subst(v))
+        .or_else(|| Some(n.label.text.clone()));
+    let target = attrs
+        .get("target")
+        .filter(|v| !v.is_empty())
+        .map(|v| subst(v));
+    if url.as_deref().is_some_and(|u| u.is_empty()) {
+        url = None;
+    }
+    // the object-level map state the html anchor machinery inherits from
+    // (emit.c:1665's initObjMapData): `obj->label` keeps the RAW label text
+    let ctx = HtmlAnchorCtx {
+        obj_id: &obj_id,
+        obj_label: Some(&n.label.text),
+        obj_url: url.as_deref(),
+        obj_target: target.as_deref(),
+        subst: &subst,
+    };
+    let mut children = emit_node_prims(n, &ctx);
+    if url.is_some() || tooltip_attr.is_some() {
+        children = vec![Prim::Anchor {
+            id: Some(obj_id.clone()),
+            href: url,
+            tooltip,
+            target,
+            children,
+        }];
+    }
     out.push(Prim::Group {
         id: obj_id,
         class: "node",
@@ -4949,6 +5881,7 @@ fn edge_comment(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
 #[allow(clippy::too_many_arguments)]
 fn emit_edge(
     out: &mut Vec<Prim>,
+    graph: &Graph,
     edges: &[EdgeRt],
     index: usize,
     obj_id: String,
@@ -4957,13 +5890,38 @@ fn emit_edge(
     comment: String,
 ) {
     let e = &edges[index];
+    let ge = &graph.edges[index];
     out.push(Prim::Comment(comment));
     if e.style.invisible {
         return;
     }
+    // the object-level map state (emit_begin_edge, emit.c:2765-2846) and the
+    // html anchor context every label's html table inherits from
+    let subst = |v: &str| text::subst_obj_edge(graph, ge, v, e.label.as_ref().map(|l| l.text.as_str()));
+    let st = edge_map_state(graph, e, ge);
+    let ctx = HtmlAnchorCtx {
+        obj_id: &obj_id,
+        obj_label: e.label.as_ref().map(|l| l.text.as_str()),
+        obj_url: st.obj_url.as_deref(),
+        obj_target: st.obj_target.as_deref(),
+        subst: &subst,
+    };
     // C: emit_begin_edge emits the group even when ED_spl is NULL (the
-    // nop-failure page), with only the title inside
-    let children = emit_edge_prims(e);
+    // nop-failure page), with only the title inside.  The whole-edge anchor
+    // (emit.c:2876-2878) wraps ONLY the spline drawing — `emit_end_edge`
+    // closes it before the four labels (emit.c:2937-2953).
+    let (spline_prims, label_prims) = emit_edge_prims(e, &ctx, &st);
+    let mut children = spline_prims;
+    if st.obj_url.is_some() || st.explicit_tooltip {
+        children = vec![Prim::Anchor {
+            id: Some(obj_id.clone()),
+            href: st.obj_url.clone(),
+            tooltip: st.obj_tooltip.clone(),
+            target: st.obj_target.clone(),
+            children,
+        }];
+    }
+    children.extend(label_prims);
     out.push(Prim::Group {
         id: obj_id,
         class: "edge",

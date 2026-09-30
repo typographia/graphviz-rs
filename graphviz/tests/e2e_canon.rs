@@ -134,15 +134,21 @@ fn canon_reads_stdin_as_raw_bytes_latin1_projected() {
     // P13: the input is bytes, never UTF-8, and the writer emits each
     // Latin-1-projected character back as one byte (`write.rs`: `c as u8`).
     // Probed: `printf 'digraph{a\xffb}' | dot -Tcanon` writes the node name
-    // with the raw 0xff byte. (C additionally prints two render-path warnings
-    // for the non-ASCII label — text metrics land with Task 13.)
+    // with the raw 0xff byte.  T8 (DEV-005): the two render-path warnings C
+    // prints for the non-ASCII label — htmlEntityUTF8's >4-byte notice
+    // (utils.c:1218, the graph name is the unnamed root's synthesized `%1`)
+    // and the text-metrics width fallback — are ported byte-exactly, so the
+    // pin carries their bytes.
     let out = run_dot(&["-Tcanon"], b"digraph{a\xffb}");
     assert_eq!(code(&out), 0);
     assert_eq!(
         out.stdout,
         b"digraph {\n\tnode [label=\"\\N\"];\n\ta\xffb;\n}\n"
     );
-    assert_eq!(out.stderr, b"");
+    assert_eq!(
+        out.stderr,
+        b"Warning: UTF8 codes > 4 bytes are not currently supported (graph %1) - treated as Latin-1. Perhaps \"-Gcharset=latin1\" is needed?\nWarning: Warning: no value for width of non-ASCII character 195. Falling back to width of space character\n"
+    );
 }
 
 #[test]

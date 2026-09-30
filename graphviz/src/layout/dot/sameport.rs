@@ -402,7 +402,7 @@ mod tests {
         let mut g = parse_dot(src).expect("parse");
         let mut st = DotState::new();
         dotinit::dot_init_subg(&g, &mut st);
-        dotinit::dot_init_node_edge(&mut g, &mut st);
+        dotinit::dot_init_node_edge(&mut g, &mut st, &mut Default::default());
         // place b at the origin, a left, c below (b is node 1; a 0, c 2)
         st.node[1].coord = (0.0, 0.0);
         st.node[0].coord = (-100.0, 0.0);

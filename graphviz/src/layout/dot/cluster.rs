@@ -44,6 +44,9 @@ fn map_interclust_node(st: &mut DotState, n: VNodeId) -> VNodeId {
 /// already exists), shifting the tail of the rank array and fixing the
 /// displaced nodes' `ND_order`.
 fn make_slots(st: &mut DotState, root: GraphIx, r: i32, pos: i32, d: i32) {
+    // C mutates `GD_rank(root)[r].v` in place — the same buffer `av` points
+    // at, which is what keeps flat.c:25's `av == v` assert true through a
+    // clone; the port keeps two Vecs, so every write mirrors into `av`.
     let rank_n = st.graph(root).rank[r].n;
     if d <= 0 {
         for i in (pos - d + 1)..rank_n {
@@ -51,10 +54,12 @@ fn make_slots(st: &mut DotState, root: GraphIx, r: i32, pos: i32, d: i32) {
             let order = i + d - 1;
             st.node[v].order = order;
             st.graph_mut(root).rank[r].v[order as usize] = v;
+            st.graph_mut(root).rank[r].av[order as usize] = v;
         }
         let start = (rank_n + d - 1).max(0);
         for i in start..rank_n {
             st.graph_mut(root).rank[r].v[i as usize] = usize::MAX; // C writes NULL
+            st.graph_mut(root).rank[r].av[i as usize] = usize::MAX;
         }
     } else {
         let mut i = rank_n - 1;
@@ -63,10 +68,12 @@ fn make_slots(st: &mut DotState, root: GraphIx, r: i32, pos: i32, d: i32) {
             let order = i + d - 1;
             st.node[v].order = order;
             st.graph_mut(root).rank[r].v[order as usize] = v;
+            st.graph_mut(root).rank[r].av[order as usize] = v;
             i -= 1;
         }
         for i in (pos + 1)..(pos + d) {
             st.graph_mut(root).rank[r].v[i as usize] = usize::MAX; // C writes NULL
+            st.graph_mut(root).rank[r].av[i as usize] = usize::MAX;
         }
     }
     st.graph_mut(root).rank[r].n += d - 1;
@@ -348,6 +355,7 @@ fn merge_ranks(st: &mut DotState, subg: GraphIx) {
         for i in 0..d {
             let v = st.graph(subg).rank[ri].v[i as usize];
             st.graph_mut(root).rank[ri].v[pos.max(0) as usize] = v;
+            st.graph_mut(root).rank[ri].av[pos.max(0) as usize] = v;
             st.node[v].order = pos;
             pos += 1;
             // `v->root = agroot(root)` (cluster.c:237-238): the port's
@@ -364,7 +372,8 @@ fn merge_ranks(st: &mut DotState, subg: GraphIx) {
         {
             let start = ipos.max(0) as usize;
             let window: Vec<VNodeId> = st.graph(root).rank[ri].v[start..start + d as usize].to_vec();
-            st.graph_mut(subg).rank[ri].v = window;
+            st.graph_mut(subg).rank[ri].v = window.clone();
+            st.graph_mut(subg).rank[ri].av = window;
         }
         st.graph_mut(root).rank[ri].valid = false;
         r += 1;

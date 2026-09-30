@@ -522,13 +522,19 @@ fn collapse_rankset(g: &Graph, st: &mut DotState, rg: GraphIx, subg: GraphIx, ki
 
 /// `make_new_cluster` (rank.c:239-249): register `subg` as `rg`'s next
 /// cluster and return its one-based index (`cno`).
-fn make_new_cluster(g: &Graph, st: &mut DotState, rg: GraphIx, subg: GraphIx) -> i32 {
+fn make_new_cluster(
+    g: &Graph,
+    st: &mut DotState,
+    rg: GraphIx,
+    subg: GraphIx,
+    diag: &mut crate::layout::Diagnostics,
+) -> i32 {
     st.graph_mut(rg).clusters.push(subg);
     let cno = st.graph(rg).clusters.len() as i32;
     st.graph_mut(rg).n_cluster = cno as usize;
     // rank.c:246 — `do_graph_label(subg)`: the cluster's label record,
     // label_pos and border allowance (wired at T7a)
-    state::do_graph_label(g, st, subg);
+    state::do_graph_label(g, st, subg, diag);
     cno
 }
 
@@ -585,7 +591,7 @@ fn collapse_cluster(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, rg: G
     if members_of(st, g, subg).is_empty() {
         return Ok(()); // agfstnode(subg) == NULL
     }
-    make_new_cluster(g, st, rg, subg);
+    make_new_cluster(g, st, rg, subg, &mut ctx.diagnostics);
     if st.graph(DOT_ROOT).cl_type == LOCAL {
         dot1_rank(ctx, g, st, subg)?;
         cluster_leader(st, g, subg);
@@ -714,9 +720,15 @@ fn subtree_paths(st: &DotState, gi: GraphIx) -> Vec<Vec<usize>> {
 // ---------------------------------------------------------------------------
 
 /// `set_parent` (rank.c:557-562).
-fn set_parent(g: &mut Graph, st: &mut DotState, gsub: GraphIx, p: GraphIx) {
+fn set_parent(
+    ctx: &mut LayoutCtx,
+    g: &mut Graph,
+    st: &mut DotState,
+    gsub: GraphIx,
+    p: GraphIx,
+) {
     st.graph_mut(gsub).dot_parent = Some(p);
-    make_new_cluster(g, st, p, gsub);
+    make_new_cluster(g, st, p, gsub, &mut ctx.diagnostics);
     node_induce(g, st, p, gsub);
 }
 
@@ -818,7 +830,7 @@ fn compile_samerank(
             Some(pc) => {
                 let lvl = st.graph(pc).level + 1;
                 st.graph_mut(ug).level = lvl;
-                set_parent(g, st, ug, pc);
+                set_parent(ctx, g, st, ug, pc);
             }
             None => {
                 st.graph_mut(ug).level = 0;

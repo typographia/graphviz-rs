@@ -82,6 +82,34 @@ impl Rng {
 const ATTRS: &[(&str, &[&str])] = &[
     ("color", &["red", "blue", "\"\"", "\"light grey\""]),
     ("label", &["\"\\N\"", "\"\"", "\"a b\"", "<<i>x</i>>"]),
+    // T8 (A8): the html label classes the parse-error transcription landed —
+    // tables (ruled/attr'd), the wrapper productions, entities, and the fatal
+    // grammar positions (leading/trailing <HR>, rowless, empty <FONT>,
+    // trailing text).  The oracle-rejected shapes exercise the same
+    // error-class path the port now transcribes.
+    (
+        "label",
+        &[
+            "<<TABLE><TR><TD>x</TD></TR></TABLE>>",
+            "<<TABLE BORDER=\"0\" CELLBORDER=\"1\" CELLSPACING=\"0\"><TR><TD>a</TD><TD BGCOLOR=\"lightblue\">b&amp;c</TD></TR><HR/><TR><TD PORT=\"r2\">2</TD></TR></TABLE>>",
+            "<<TABLE><TR><TD>a</TD><VR/><TD>b</TD></TR><HR/><TR><TD>c</TD></TR></TABLE>>",
+            "<<TABLE><HR><TR><TD>x</TD></TR></TABLE>>",
+            "<<TABLE><TR><TD>x</TD></TR><HR></TABLE>>",
+            "<<TABLE>x</TABLE>>",
+            "<<TABLE></TABLE>>",
+            "<<B>b</B> <I>i</I> <U>u</U>>",
+            "<<S>s</S>>",
+            "<<FONT POINT-SIZE=\"24\" COLOR=\"red\"><TABLE><TR><TD>d</TD></TR></TABLE></FONT>>",
+            "<<FONT></FONT>>",
+            "<<TABLE><TR><TD>&#65;&amp;&lt;x&gt;</TD></TR></TABLE>>",
+            "<<TABLE><TR><TD>&foo;</TD></TR></TABLE>>",
+            "<<TABLE><TR><TD>x</TD></TR></TABLE> t>",
+            "<<TABLE ROWS=\"*\" COLUMNS=\"*\"><TR><TD>x</TD></TR></TABLE>>",
+            "<<TABLE CELLBORDER=\"9\"><TR><TD>x</TD></TR></TABLE>>",
+            "<<TABLE><TR><TD><BR ALIGN=\"LEFT\"/>x</TD></TR></TABLE>>",
+            "<<TABLE><TR><TD/><TD></TD></TR></TABLE>>",
+        ],
+    ),
     ("shape", &["box", "ellipse"]),
     ("style", &["bold", "\"\""]),
     ("minlen", &["1", "2"]),
@@ -229,11 +257,16 @@ fn generated_graphs_match_dot_tcanon_byte_for_byte() {
     // flat.c:186 — on seeds 0x5EED600D+239/+240/+823/+824, which the
     // corpus alone never hits.  Kept: the generator is a reviewer of
     // record.  Typical split: ~596 accepted by the reference, ~304
-    // rejected parse shapes.
-    const CASES: u64 = 900;
+    // rejected parse shapes.  FUZZ_CASES raises it for a one-off deep pass
+    // (T8 A8: several thousand comparisons across the new html classes).
+    let cases = std::env::var("FUZZ_CASES")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(900);
+    let case_count: u64 = cases;
     let mut checked = 0u64;
     let mut skipped = 0u64;
-    for i in 0..CASES {
+    for i in 0..case_count {
         let mut rng = Rng::new(0x5EED_600D + i);
         let src = gen_graph(&mut rng);
         let Some(expected) = run_oracle(&dot, &src) else {
@@ -256,8 +289,8 @@ fn generated_graphs_match_dot_tcanon_byte_for_byte() {
     // eprintln: cargo's capture swallows stdout in a passing run, and this
     // line is the run's evidence
     eprintln!(
-        "differential fuzz: {checked}/{} cases byte-exact ({} rejected by the reference)",
-        CASES, skipped
+        "differential fuzz: {checked}/{case_count} cases byte-exact ({} rejected by the reference)",
+        skipped
     );
     assert!(checked > 0, "no case survived the reference parser");
 }

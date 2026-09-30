@@ -76,7 +76,13 @@ fn make_vn_slot(st: &mut DotState, gi: GraphIx, r: i32, pos: i32) -> VNodeId {
         (rk.v[pos as usize + 1..].to_vec(), rk.v.clone())
     };
     for v in shifted {
-        st.node[v].order += 1;
+        // C's shift loop writes v[i] = v[i-1] for i = n..pos, so the NULL
+        // sentinel AT v[n] is overwritten, never dereferenced; Vec::insert
+        // slides it to the end instead, and the order walk must skip it
+        // (cluster.rs's make_slots plants usize::MAX sentinels in v).
+        if v != usize::MAX {
+            st.node[v].order += 1;
+        }
     }
     st.node[vn].order = pos;
     st.node[vn].rank = r;

@@ -4792,21 +4792,60 @@ fn build(g: &Graph) -> io::Result<Model> {
             "nop2 edge-pos spline reuse (neatoinit.c:365-418) is not ported in this build",
         ));
     }
-    // `init_nop`'s position scan (neatoinit.c:527-534): the failure form —
-    // the first node without a position (unless its name starts with
-    // `cluster`) killed the layout before any geometry was assigned. The dot
-    // engine never runs the nop pipeline at all, so nothing is cached and
-    // every node reads as unpositioned (the M0 dot-engine boundary).
-    //
-    // A run that *did* place (dot fills `Layout::pos`; nop never writes it)
-    // would otherwise print the degenerate page silently — every node at
-    // `0 0` on a `graph 1 0 0` line.  P24: refuse loudly instead; feeding
-    // the placed rows into this nop-shaped model is its own work package.
+    // T8 (Part E): a run that *did* place (dot fills `Layout::pos`; nop
+    // never writes it) feeds the PLACED rows — ND_coord/ED_spl and the label
+    // positions the emit rows carry — into the model here, replacing the P24
+    // refusal this arm used to raise (the placed -Tplain page,
+    // output.c:127-211).  The label/shape/style half of the model is
+    // engine-independent (it re-derives make_label from the attributes, the
+    // same calls the engine made), so only the geometry overrides below.
     if g.layout.pos.iter().any(|p| p.is_some()) {
-        return Err(io::Error::other(
-            "the placed layout's -Tplain page (write_plain over ND_coord/ED_spl, output.c:127-211) \
-             is not ported in this build",
-        ));
+        for (i, n) in model.nodes.iter_mut().enumerate() {
+            let (x, y) = g
+                .layout
+                .pos
+                .get(i)
+                .copied()
+                .flatten()
+                .unwrap_or((0.0, 0.0));
+            n.coord = Pt { x, y };
+            if let Some(geom) = g.layout.node_geom.get(i).copied().flatten() {
+                // the model keeps ND_width/height in inches
+                n.width = (geom.lw + geom.rw) / 72.0;
+                n.height = geom.ht / 72.0;
+            }
+        }
+        // the placed label/emit rows (postproc filled them engine-side)
+        for (i, e) in model.edges.iter_mut().enumerate() {
+            if let Some(spl) = g.layout.splines.get(i).and_then(|s| s.as_ref()) {
+                e.spl = Some(
+                    spl.list
+                        .iter()
+                        .map(|b| Bez {
+                            list: b.list.iter().map(|p| Pt { x: p.0, y: p.1 }).collect(),
+                            sflag: b.sflag != 0,
+                            eflag: b.eflag != 0,
+                            sp: Pt { x: b.sp.0, y: b.sp.1 },
+                            ep: Pt { x: b.ep.0, y: b.ep.1 },
+                        })
+                        .collect(),
+                );
+            }
+            if let Some((x, y)) = g.layout.edge_label_pos.get(i).copied().flatten()
+                && let Some(l) = e.label.as_mut()
+            {
+                l.pos = Pt { x, y };
+            }
+        }
+        model.bb_ur = Pt {
+            x: g.layout.bb.1 .0,
+            y: g.layout.bb.1 .1,
+        };
+        model.bb_ll = Pt {
+            x: g.layout.bb.0 .0,
+            y: g.layout.bb.0 .1,
+        };
+        return Ok(model);
     }
     let pos_of = |id: NodeId| -> Option<[f64; 2]> { g.layout.pos_attr.get(id).copied().flatten() };
     let failed = g

@@ -20,3 +20,54 @@ name = "graphviz"
 [[bin]]
 name = "dot"
 path = "src/bin/dot.rs"
+
+# Part D1 of the T8 hygiene pass (RULEBOOK §7.5's allow-with-reason): the
+# clippy families this transcription carries by design.  The port transcribes
+# C's control flow bug-for-bug (RULEBOOK §0.1/§2), so C's *spelling* survives
+# where a Rust idiom would rewrite it; each allow names that reason.  Lints
+# outside this table are expected to stay at zero.
+[lints.clippy]
+# C guards nest (`if (a) { if (b) … }`) and case arms share bodies; the port
+# keeps the C shape so source-level diffing stays mechanical (RULEBOOK §4).
+collapsible_if = "allow"
+match_same_arms = "allow"
+manual_strip = "allow"
+manual_memcpy = "allow"
+manual_range_contains = "allow"
+manual_clamp = "allow"
+manual_find = "allow"
+manual_while_let_some = "allow"
+while_let_loop = "allow"
+needless_range_loop = "allow"
+needless_borrow = "allow"
+needless_return = "allow"
+needless_late_init = "allow"
+needless_lifetimes = "allow"
+redundant_guards = "allow"
+redundant_locals = "allow"
+redundant_closure = "allow"
+let_and_return = "allow"
+neg_multiply = "allow"
+# C's `for (i = 0; i < n; i++)` array walks and long parameter lists survive
+# verbatim; `type_complexity` fires on the C struct-shaped locals.
+too_many_arguments = "allow"
+type_complexity = "allow"
+# `f64 as f64`-style casts mirror C's explicit conversions at the same sites.
+unnecessary_cast = "allow"
+# C's `!(a < b)` spellings and `-1 *` products come from the source.
+neg_cmp_op_on_partial_ord = "allow"
+# threaded diagnostic plumbing; C carries the same shape in its globals.
+result_unit_err = "allow"
+only_used_in_recursion = "allow"
+field_reassign_with_default = "allow"
+unnecessary_unwrap = "allow"
+useless_format = "allow"
+ptr_arg = "allow"
+missing_const_for_thread_local = "allow"
+manual_is_multiple_of = "allow"
+# C's `if (x) return a; else return a;` arms and its explicit loop counters
+# (position/case variables walked as indices) transcribe as written.
+if_same_then_else = "allow"
+explicit_counter_loop = "allow"
+empty_line_after_doc_comments = "allow"
+doc_lazy_continuation = "allow"

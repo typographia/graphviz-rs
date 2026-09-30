@@ -72,6 +72,15 @@ pub struct Data {
     pub style: Style,
     /// `PORT`: the id `html_port`/`portToTbl` match case-insensitively.
     pub port: Option<String>,
+    /// `GRADIENTANGLE` (htmllex.c:196-204) — parsed for the draw half's
+    /// gradient work; `WIDTH`/`HEIGHT`-class bounds apply.
+    pub gradientangle: u16,
+    /// The map-only attributes (`href`/`target`/`title`/`id`): stored
+    /// verbatim, consumed by the anchor emit half.
+    pub href: Option<String>,
+    pub target: Option<String>,
+    pub title: Option<String>,
+    pub id: Option<String>,
     /// `box`: `(LL, UR)`.
     pub b: (Pt, Pt),
 }
@@ -81,6 +90,12 @@ pub struct Data {
 pub enum Label {
     Tbl(Box<Tbl>),
     Txt(Box<Txt>),
+    /// `HTML_IMAGE` — the cell-body `<IMG SRC=…>` (htmlparse.y:334).  `None`
+    /// is no SRC attribute (C's NULL — the sizing error spells it `(null)`
+    /// and the emit half's `assert(cp->src)` aborts); C sizes the image
+    /// through the usershape cache (htmltable.c:592-624), which
+    /// [`size_image_cell`] transcribes.
+    Img(Option<String>),
 }
 
 /// C: `htmltxt_t`.
@@ -190,6 +205,42 @@ impl Parser {
         }
         self.fontstack.push(f);
     }
+    /// The `<B>`-family push: `mkFont(ctx, 0, FLAG)` with inherited fields
+    /// (htmllex.c:624-644) — the flag ORs onto the current entry.
+    fn push_font_tok(&mut self, tok: Tok) {
+        let mut f = self.cur_font();
+        if let Tok::Font(spec) = tok {
+            self.push_font(spec);
+            return;
+        }
+        if let Tok::Style(tag) = tok {
+            f.flags |= match tag {
+                StyleTag::Bold => crate::common::textspan::HTML_BF,
+                StyleTag::Italic => crate::common::textspan::HTML_IF,
+                StyleTag::Underline => crate::common::textspan::HTML_UL,
+                StyleTag::Overline => crate::common::textspan::HTML_OL,
+                StyleTag::Strike => crate::common::textspan::HTML_S,
+                StyleTag::Sup => crate::common::textspan::HTML_SUP,
+                StyleTag::Sub => crate::common::textspan::HTML_SUB,
+            };
+        }
+        self.fontstack.push(f);
+    }
+    /// How many text items/lines exist — the `text`-needs-at-least-one-item
+    /// check around a wrapper.
+    fn item_count(&self) -> usize {
+        self.items.len() + self.spans.len()
+    }
+    /// The text the parser accumulated since the last item boundary — C's
+    /// `agxbuse(scanner->parser.str)` at the two `opt_space` actions.  The
+    /// port keeps the pending run in `items` (each item is one text run).
+    fn take_items_text(&mut self) -> String {
+        let mut out = String::new();
+        for item in std::mem::take(&mut self.items) {
+            out.push_str(&item.text);
+        }
+        out
+    }
     /// C: `appendFItemList`.
     fn append_item(&mut self, text: String) {
         self.items.push(Item {
@@ -221,109 +272,383 @@ impl Parser {
         });
     }
     /// C: `mkText`.
-    fn finish_text(&mut self) -> Label {
+    fn finish_text_txt(&mut self) -> Txt {
         if !self.items.is_empty() {
             self.append_line(UNSET_ALIGN);
         }
-        Label::Txt(Box::new(Txt {
+        Txt {
             spans: std::mem::take(&mut self.spans),
             simple: true,
             b: ((0.0, 0.0), (0.0, 0.0)),
-        }))
+        }
     }
 }
 
-/// C: `nonSpace`.
+/// C: `nonSpace` (htmlparse.y:156-163) — only a literal space is skippable;
+/// tab, newline and every non-ASCII byte count as content.
 fn non_space(s: &str) -> bool {
     s.bytes().any(|c| c != b' ')
 }
 
-/// C: `parseHTML` — parse the label body.  `None` on a syntax error (C then
-/// falls back to the object's name as a plain label).
-pub fn parse(text: &str) -> Option<Label> {
-    let mut p = Parser::default();
-    let mut lx = Lexer::new(text);
-    parse_label(&mut p, &mut lx, Ctx::Top)
+/// C's `parseHTML` contract (htmlparse.c:2019-2021 comment): the parsed
+/// label, plus `*warn` = 0 success / 1 warning / 3 error.  The port splits
+/// the value in two: `Option<Label>` and this flag record.
+///
+/// Every diagnostic prints at raise time, byte for byte — C's `agerr`
+/// printer writes `Warning: `/`Error: ` + the formatted text immediately and
+/// appends nothing (agerror.c:86-125), so messages whose format has no `\n`
+/// glue onto the next message exactly as C's do.
+pub struct HtmlDiag {
+    /// C's `ctx->warn` (htmllex.c:752): raised by every `agwarningf` site.
+    pub warn: bool,
+    /// C's `ctx->error` (htmllex.c:753): raised by the first fatal site;
+    /// `htmlerror`'s guard (htmllex.c:57-59) then silences later ones — the
+    /// port fails fast at the first fatal site, which prints the same single
+    /// message and leaves the same flags.
+    pub error: bool,
+    /// `false` mutes the printer for a *second* parse of the same label: the
+    /// port sizes/derives html labels in two passes (geometry in the engine,
+    /// drawing in the renderer) where C parses once, so the second pass must
+    /// not repeat the bytes.
+    pub loud: bool,
 }
 
-/// Where a flow of text is being parsed: the whole label, or a cell body
-/// (which terminates at `</TD>`).
-#[derive(Clone, Copy, PartialEq)]
-enum Ctx {
-    Top,
-    Cell,
-}
+impl HtmlDiag {
+    /// A fresh accumulator; `loud` decides whether diagnostics print.
+    pub fn new(loud: bool) -> Self {
+        HtmlDiag {
+            warn: false,
+            error: false,
+            loud,
+        }
+    }
 
-/// The `html`/`fonttext`/`fonttable` productions.  `Ctx::Top` is the
-/// whole-label entry point, `Ctx::Cell` a cell body.
-fn parse_label(p: &mut Parser, lx: &mut Lexer<'_>, ctx: Ctx) -> Option<Label> {
-    let mut pending_font = 0usize;
-    loop {
-        match lx.next()? {
-            Tok::Text(s) => p.append_item(s),
-            Tok::Br(just) => p.append_line(just),
-            Tok::Font(f) => {
-                p.push_font(f);
-                pending_font += 1;
-            }
-            Tok::EndFont => {
-                p.fontstack.pop();
-                pending_font = pending_font.saturating_sub(1);
-            }
-            Tok::StyleBit(bit) => {
-                let mut cur = p.cur_font();
-                cur.flags |= bit;
-                p.fontstack.push(cur);
-                pending_font += 1;
-            }
-            Tok::Table(data, cellborder, hrule, vrule) => {
-                for item in &p.items {
-                    if non_space(&item.text) {
-                        return None;
-                    }
-                }
-                p.items.clear();
-                let tbl = parse_table(p, lx, data, cellborder, hrule, vrule)?;
-                for _ in 0..pending_font {
-                    p.fontstack.pop();
-                }
-                let label = Label::Tbl(Box::new(tbl));
-                if ctx == Ctx::Top {
-                    // any trailing text must be blank (C: `opt_space`)
-                    return match lx.next()? {
-                        Tok::Text(s) if !non_space(&s) => Some(label),
-                        Tok::Eof => Some(label),
-                        _ => None,
-                    };
-                }
-                // a cell's table is followed by its `</TD>`
-                return match lx.next()? {
-                    Tok::EndTd => Some(label),
-                    _ => None,
-                };
-            }
-            Tok::EndTd | Tok::EndTable => {
-                let label = p.finish_text();
-                for _ in 0..pending_font {
-                    p.fontstack.pop();
-                }
-                return Some(label);
-            }
-            Tok::Eof => {
-                let label = p.finish_text();
-                for _ in 0..pending_font {
-                    p.fontstack.pop();
-                }
-                return Some(label);
-            }
-            // a table can only start where a table is allowed
-            Tok::Row | Tok::Hr | Tok::Vr | Tok::Cell(_, _, _) | Tok::Img(_) => return None,
+    /// C `agwarningf`.
+    fn warn(&mut self, text: &str) {
+        self.warn = true;
+        if self.loud {
+            crate::common::warn_stderr(text);
+        }
+    }
+
+    /// C `agerrorf` — the fatal sites (the first one wins).
+    fn error(&mut self, text: &str) {
+        if self.error {
+            return;
+        }
+        self.error = true;
+        if self.loud {
+            crate::common::err_stderr(text);
+        }
+    }
+
+    /// The unguarded print for `lexerror`'s doubled output.
+    fn raw_error(&mut self, text: &str) {
+        if self.loud {
+            crate::common::err_stderr(text);
+        }
+    }
+
+    /// C `agerr(AGPREV, …)` — the `in label of …` continuations.
+    pub fn prev(&mut self, text: &str) {
+        if self.loud {
+            crate::common::prev_stderr(text);
+        }
+    }
+
+    /// Whether any diagnostic fired — C's `rv != 0`, which is what makes
+    /// `make_label` append the object continuation (labels.c:148-159).
+    pub fn raised(&self) -> bool {
+        self.error || self.warn
+    }
+
+    /// `parseHTML`'s `*warn` value: 3 when an error fired, else 1 on any
+    /// warning, else 0.
+    pub fn rv(&self) -> i32 {
+        if self.error {
+            3
+        } else if self.warn {
+            1
+        } else {
+            0
         }
     }
 }
 
-/// C: the `table`/`rows`/`row`/`cells`/`cell` productions, folded into one
-/// pass with `processTbl`'s row/column bookkeeping inline.
+/// C `findCharset` (input.c:552-573) + `charsetToStr` (input.c:806-826):
+/// the expat encoding string for the graph's `charset` attribute.  The
+/// unsupported spellings warn at input time in C (graph init); the port
+/// reaches the same text at its first label parse, which is the only
+/// observable difference (stderr bytes, not order across pipes).
+/// `GD_charset(g) == CHAR_LATIN1` — the findCharset spellings (input.c:556-
+/// 565) that select `latin1ToUTF8` over `htmlEntityUTF8` (labels.c:173-179).
+pub fn charset_is_latin1(graph: &crate::cgraph::model::Graph) -> bool {
+    use crate::cgraph::model::AttrCat;
+    let p = graph
+        .attr(&[], AttrCat::Graph, "charset")
+        .unwrap_or("utf-8");
+    p.eq_ignore_ascii_case("latin-1")
+        || p.eq_ignore_ascii_case("latin1")
+        || p.eq_ignore_ascii_case("l1")
+        || p.eq_ignore_ascii_case("ISO-8859-1")
+        || p.eq_ignore_ascii_case("ISO_8859-1")
+        || p.eq_ignore_ascii_case("ISO8859-1")
+        || p.eq_ignore_ascii_case("ISO-IR-100")
+}
+
+pub fn charset_to_str(graph: &crate::cgraph::model::Graph) -> &'static str {
+    use crate::cgraph::model::AttrCat;
+    let p = graph
+        .attr(&[], AttrCat::Graph, "charset")
+        .unwrap_or("utf-8");
+    if p.eq_ignore_ascii_case("latin-1")
+        || p.eq_ignore_ascii_case("latin1")
+        || p.eq_ignore_ascii_case("l1")
+        || p.eq_ignore_ascii_case("ISO-8859-1")
+        || p.eq_ignore_ascii_case("ISO_8859-1")
+        || p.eq_ignore_ascii_case("ISO8859-1")
+        || p.eq_ignore_ascii_case("ISO-IR-100")
+    {
+        "ISO-8859-1"
+    } else if p.eq_ignore_ascii_case("big-5") || p.eq_ignore_ascii_case("big5") {
+        // expat's BIG-5 validator is not modeled: the port applies the UTF-8
+        // check (TODO(port): BIG-5 character validation, htmllex.c:757)
+        "BIG-5"
+    } else if p.eq_ignore_ascii_case("utf-8") || p.eq_ignore_ascii_case("utf8") {
+        "UTF-8"
+    } else {
+        crate::common::warn_stderr(&format!(
+            "Unsupported charset \"{p}\" - assuming utf-8\n"
+        ));
+        "UTF-8"
+    }
+}
+
+/// C: `parseHTML` — parse the label body.  `None` on a fatal parse error:
+/// C's rv==3 branch then keeps the label's **raw text** with `html = false`
+/// and no spans (htmltable.c:1886-1890), the errors having been printed
+/// here.  (Only a non-fatal parse-of-record failure reverts to the object's
+/// name — htmltable.c:1901-1918 — which is the `rv != 3` arm of
+/// [`finish_html_label`].)
+pub fn parse(text: &str, charset: &'static str, diag: &mut HtmlDiag) -> Option<Label> {
+    let mut p = Parser::default();
+    let mut lx = Lexer::new(text, charset, diag);
+    let out = parse_html(&mut p, &mut lx);
+    if out.is_none() && !lx.errored() {
+        // the grammar's only error production (htmlparse.y:208): C's
+        // htmlerror prints when the failure was not a lexer/XML error
+        lx.grammar_error("syntax error");
+    }
+    out
+}
+
+/// The grammar (htmlparse.y:205-350), transcribed production by production.
+/// The reference build's generated tables are the acceptance oracle — one
+/// bison-visible quirk is load-bearing: `HR := T_hr T_end_hr` and
+/// `VR := T_vr T_end_vr` need their close as the **very next token**, so the
+/// open `<HR>`/`<VR>` spellings are syntax errors everywhere except when
+/// closed immediately (`<HR/>` reduces to the single `T_HR` token and is the
+/// only spelling the between-positions accept in practice; probed).
+///
+/// Every failure is fatal (`html := error { cleanup; YYABORT; }`,
+/// htmlparse.y:208): C prints exactly one diagnostic — whichever fires
+/// first, in token order — and the label fails, so the port's fail-fast
+/// `?`-propagation prints the same bytes.
+///
+/// The grammar (htmlparse.y:205-350), transcribed production by production.
+/// The reference build's generated tables are the acceptance oracle — two
+/// bison-visible behaviors are load-bearing and ORACLE-probed:
+///
+/// * the two `opt_space` actions run at *reduce* time, so the nonSpace
+///   check's error context carries the token that triggered the reduction
+///   (`x<TABLE>`, ` x</TD>`);
+/// * `HR := T_hr T_end_hr` / `VR := T_vr T_end_vr` need their close as the
+///   very next token, so the open `<HR>`/`<VR>` spellings are syntax errors
+///   everywhere; only the coalesced `<HR/>` form is accepted in practice.
+///
+/// Every grammar failure is fatal (`html := error { cleanup; YYABORT; }`,
+/// htmlparse.y:208): C prints exactly one diagnostic — whichever fires
+/// first, in token order — so the port's fail-fast `?`-propagation prints
+/// the same bytes.
+
+/// `html : T_html fonttext T_end_html | T_html fonttable T_end_html`.
+fn parse_html(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
+    // the lexer's mode-0 unit produced `T_html`; the grammar consumes it
+    if !matches!(lx.next(), Ok(Tok::Html)) {
+        return None; // unreachable: the artificial unit is always first
+    }
+    let label = match lx.peek() {
+        // `fonttable` can only start from `table` or a table-wrapping tag;
+        // anything else is `fonttext` (whose items may still wrap fonts)
+        Ok(Tok::Table(..)) => parse_fonttable(p, lx)?,
+        Ok(Tok::Font(_)) | Ok(Tok::Style(BOLD | ITALIC | UNDERLINE | OVERLINE)) => {
+            // `fonttable := font table n_font | …` vs `textitem := font text …`:
+            // decided by the token *after* the wrapper
+            if matches!(lx.peek_past_wrapper(), Ok(Tok::Table(..))) {
+                parse_fonttable(p, lx)?
+            } else {
+                match parse_text(p, lx)? {
+                    TextEnd::Closed(txt) => Label::Txt(Box::new(txt)),
+                    // top level: `x<TABLE>` shifts the text into `opt_space`
+                    TextEnd::AtTable => parse_fonttable(p, lx)?,
+                    // a wrapper close at the top level before any cell —
+                    // `</B>` cannot arrive here (the expat stack guarantees
+                    // the match), but the grammar must not snap
+                    TextEnd::AtClose => return None,
+                }
+            }
+        }
+        _ => match parse_text(p, lx)? {
+            TextEnd::Closed(txt) => Label::Txt(Box::new(txt)),
+            TextEnd::AtTable => parse_fonttable(p, lx)?,
+            TextEnd::AtClose => return None,
+        },
+    };
+    // `T_end_html` then the lexer's EOF — bison's `$accept : html EOF`
+    match lx.next() {
+        Ok(Tok::EndHtml) => {}
+        _ => return None,
+    }
+    match lx.next() {
+        Ok(Tok::Eof) => {}
+        _ => return None,
+    }
+    Some(label)
+}
+
+/// How a text run ended (`cell := T_cell fonttext …` vs the `opt_space`
+/// reduce before a nested table).
+enum TextEnd {
+    /// the fonttext itself ended (`</TD>`, `</HTML>`, EOF): the accumulated
+    /// spans snap into the returned `Txt` (C's single `mkText` per fonttext)
+    Closed(Txt),
+    /// a wrapper's close (`</FONT>`/`</B>`-family) — the items stay in the
+    /// parser (C's list keeps accumulating across the wrapper), the caller
+    /// consumes the close token
+    AtClose,
+    /// a `<TABLE>` token is next: the items accumulated so far are the
+    /// pending `opt_space` string of the `table : opt_space T_table` arm
+    AtTable,
+}
+
+/// `fonttable : table | font table n_font | italic table n_italic |
+/// underline table n_underline | overline table n_overline | bold table
+/// n_bold` (htmlparse.y:307-313) — only these five tags wrap a table.
+fn parse_fonttable(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
+    match lx.peek() {
+        Ok(Tok::Table(..)) => {
+            let (data, cellborder, hrule, vrule) = enter_table(p, lx)?;
+            Some(Label::Tbl(Box::new(parse_table(
+                p, lx, data, cellborder, hrule, vrule,
+            )?)))
+        }
+        Ok(Tok::Font(_)) | Ok(Tok::Style(BOLD | ITALIC | UNDERLINE | OVERLINE)) => {
+            let tok = lx.next().ok()?;
+            p.push_font_tok(tok);
+            let inner = match lx.peek() {
+                Ok(Tok::Table(..)) => {
+                    let (data, cellborder, hrule, vrule) = enter_table(p, lx)?;
+                    Label::Tbl(Box::new(parse_table(
+                        p,
+                        lx,
+                        data,
+                        cellborder,
+                        hrule,
+                        vrule,
+                    )?))
+                }
+                // `font table` — a text run here is a syntax error at the
+                // token that is not a table
+                _ => return None,
+            };
+            p.fontstack.pop();
+            // `n_font`/`n_bold`/…: the close must come next; the expat stack
+            // guarantees it is the matching one
+            match lx.next() {
+                Ok(Tok::EndFont) => Some(inner),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// `opt_space T_table` plus the `T_table` action (htmlparse.y:286-291): the
+/// string shifted into `opt_space` must be space-only, and the reduction's
+/// context line names the `<TABLE>` token (currtok has it).
+fn enter_table(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<(Data, Option<i8>, bool, bool)> {
+    let (data, cellborder, hrule, vrule) = match lx.next() {
+        Ok(Tok::Table(data, cellborder, hrule, vrule)) => (data, cellborder, hrule, vrule),
+        _ => return None,
+    };
+    let pending = p.take_items_text();
+    if non_space(&pending) {
+        lx.grammar_error("Syntax error: non-space string used before <TABLE>");
+        return None;
+    }
+    Some((data, cellborder, hrule, vrule))
+}
+
+/// `fonttext : text` — text items until the cell/label closes.  `text` needs
+/// at least one item (`text : text textitem | textitem`), which only bites
+/// inside a wrapper (`<FONT></FONT>` is a syntax error).
+fn parse_text(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<TextEnd> {
+    // `text : textitem+` — an immediate close is not a text item
+    match lx.peek() {
+        Ok(Tok::Text(_) | Tok::Br(_) | Tok::Font(_) | Tok::Style(_)) => {}
+        _ => return None,
+    }
+    loop {
+        match lx.peek() {
+            Ok(Tok::Text(s)) => {
+                let _ = lx.next();
+                p.append_item(s);
+            }
+            Ok(Tok::Br(just)) => {
+                let _ = lx.next();
+                p.append_line(just);
+            }
+            Ok(Tok::Font(_) | Tok::Style(_)) => {
+                // `font text n_font`-family: push, recurse, pop.  The inner
+                // text's items stay in the parser (C's fitemList/fspanList
+                // accumulate across the wrapper; `mkText` snaps once, at the
+                // end of the whole fonttext)
+                let tok = lx.next().ok()?;
+                let before = p.item_count();
+                p.push_font_tok(tok);
+                match parse_text(p, lx)? {
+                    TextEnd::AtClose => {}
+                    // a table inside a wrapper's text: the opt_space reduce
+                    TextEnd::AtTable => return Some(TextEnd::AtTable),
+                    closed => return Some(closed),
+                }
+                p.fontstack.pop();
+                if p.item_count() == before {
+                    return None; // the inner `text` was empty
+                }
+                // `n_font`-family: the close is next (the expat stack
+                // guarantees it matches)
+                match lx.next() {
+                    Ok(Tok::EndFont) => {}
+                    _ => return None,
+                }
+            }
+            // a wrapper's close stops this text run without snapping
+            Ok(Tok::EndFont) => return Some(TextEnd::AtClose),
+            Ok(Tok::EndCell) | Ok(Tok::EndHtml) | Ok(Tok::Eof) => {
+                return Some(TextEnd::Closed(p.finish_text_txt()));
+            }
+            Ok(Tok::Table(..)) => {
+                return Some(TextEnd::AtTable);
+            }
+            _ => return None,
+        }
+    }
+}
+
+/// `table : opt_space T_table { … } rows T_end_table opt_space { … }`
+/// (htmlparse.y:283-302) with `rows`/`row`/`cells`/`cell` folded in and
+/// `processTbl`'s row/column bookkeeping inline.
 fn parse_table(
     p: &mut Parser,
     lx: &mut Lexer<'_>,
@@ -346,15 +671,17 @@ fn parse_table(
     // C: `bitarray_t is` in `processTbl` (htmltable.c:1201-1226) — the row
     // indices a ruled boundary sits below
     let mut ruled_rows = std::collections::BTreeSet::new();
+
+    // `rows : row | rows row | rows HR row` — at least one row; an `<HR/>`
+    // only between two
+    let mut after_hr = false;
     loop {
-        let tok = lx.next()?;
-        match tok {
-            Tok::Text(s) => {
-                if non_space(&s) {
-                    return None;
-                }
-            }
-            Tok::Row => {
+        match lx.next() {
+            // text between `<TABLE>` and the first `<TR>` (and between rows)
+            // never reaches the parser: `characterData` only fires when
+            // `inCell` (htmllex.c:724-742), and `<TABLE>` cleared that flag
+            Ok(Tok::Row) => {
+                after_hr = false;
                 if have_row {
                     finish_row(
                         &mut tbl,
@@ -369,33 +696,120 @@ fn parse_table(
                     ruled_rows.insert(row_index + 1);
                 }
                 have_row = true;
+                parse_cells(p, lx, &mut row, tbl.vrule)?;
+                match lx.next() {
+                    Ok(Tok::EndRow) => {}
+                    _ => return None,
+                }
             }
-            Tok::Hr => {
+            Ok(Tok::Hr) => {
+                if !have_row || after_hr {
+                    return None; // leading HR, or two in a row
+                }
                 // `rows HR row` (htmlparse.y:321): `$1` is the last row seen,
                 // and `processTbl` records its boundary as `r + 1`
                 ruled_rows.insert(row_index + 1);
+                after_hr = true;
             }
-            Tok::Vr => {
-                // `cells VR cell` (htmlparse.y:329): `$1` is the last cell
-                if let Some(last) = row.last_mut() {
-                    last.vruled = true;
+            Ok(Tok::HrStart) => {
+                // `HR := T_hr T_end_hr`: the shift itself is only valid in
+                // the between-rows state (leading HR errors AT the token,
+                // currtok = `<HR>`); after the shift the close must be the
+                // very next token, and any other token errors there (its
+                // unit is produced first, so the XML checks fire first) —
+                // ORACLE: `<TR></TR><HR></TABLE>` reports the mismatched tag
+                if !have_row || after_hr {
+                    return None;
+                }
+                match lx.next() {
+                    Ok(Tok::EndHr) => {
+                        ruled_rows.insert(row_index + 1);
+                        after_hr = true;
+                    }
+                    _ => return None,
                 }
             }
-            Tok::Cell(data, colspan, rowspan) => {
-                if !have_row {
+            Ok(Tok::EndTable) => {
+                if after_hr || !have_row {
+                    // trailing HR, or `rows` absent (`<TABLE></TABLE>`)
+                    return None;
+                }
+                if have_row {
                     finish_row(
                         &mut tbl,
                         &mut occupied,
                         std::mem::take(&mut row),
                         row_index,
                     );
-                    row_index += 1;
-                    have_row = true;
                 }
-                let child = parse_label(p, lx, Ctx::Cell)?;
+                break;
+            }
+            _ => return None,
+        }
+    }
+
+    // the trailing `opt_space` action (htmlparse.y:298-301): the text after
+    // `</TABLE>` (inCell is on again there) must be space-only.  The reduce
+    // happens at the token AFTER the string, and the error context carries
+    // that lookahead's unit (ORACLE: `... </TABLE> y` reports ` y</HTML>`)
+    let mut pending = String::new();
+    loop {
+        match lx.peek() {
+            Ok(Tok::Text(s)) => {
+                let _ = lx.next();
+                pending.push_str(&s);
+            }
+            // the reduction's lookahead still runs the lexer: a fatal in
+            // that unit (the XML checks fire on production) aborts the parse
+            // like C's T_error does — it must not be swallowed here
+            Err(_) => return None,
+            _ => break,
+        }
+    }
+    if non_space(&pending) {
+        lx.grammar_error("Syntax error: non-space string used after </TABLE>");
+        return None;
+    }
+
+    // htmltable.c:1201-1226 — `processTbl` populates the ruled bitarray from
+    // the whole row list before its cell loop, so a cell in an early row
+    // whose bottom lands on a later ruled boundary still carries the rule;
+    // the port's rows finish as they are parsed, so the flag lands in a
+    // second pass
+    for cell in &mut tbl.cells {
+        if ruled_rows.contains(&(cell.row + cell.rowspan)) {
+            cell.hruled = true;
+        }
+    }
+    Some(tbl)
+}
+
+/// `cells : cell | cells cell | cells VR cell` within one `row`, plus the
+/// `cell` productions themselves.
+fn parse_cells(
+    p: &mut Parser,
+    lx: &mut Lexer<'_>,
+    row: &mut Vec<Cell>,
+    vrule_all: bool,
+) -> Option<()> {
+    let mut after_vr = false;
+    let mut have_cell = false;
+    loop {
+        match lx.peek() {
+            Ok(Tok::Cell(data, colspan, rowspan)) => {
+                let _ = lx.next();
+                after_vr = false;
+                have_cell = true;
+                // `cell : T_cell fonttable T_end_cell | T_cell fonttext
+                // T_end_cell | T_cell image T_end_cell | T_cell T_end_cell`
+                let child = parse_cell_body(p, lx)?;
+                match lx.next() {
+                    Ok(Tok::EndCell) => {}
+                    _ => return None,
+                }
                 // setCell (htmlparse.c:1944-1946): `COLUMNS="*"` vrules every
                 // cell and clears any hrule it might have picked up
-                let (hruled, vruled) = (false, tbl.vrule);
+                let (hruled, vruled) = (false, vrule_all);
                 row.push(Cell {
                     data,
                     colspan,
@@ -407,30 +821,181 @@ fn parse_table(
                     vruled,
                 });
             }
-            Tok::EndTable => {
-                if have_row {
-                    finish_row(
-                        &mut tbl,
-                        &mut occupied,
-                        std::mem::take(&mut row),
-                        row_index,
-                    );
+            Ok(Tok::Vr) | Ok(Tok::VrStart) => {
+                // `VR := T_vr T_end_vr | T_VR` — the shift is only valid
+                // between cells (leading VR errors AT the token, currtok =
+                // `<VR>`); the open form then demands its close as the very
+                // next token, like the HrStart arm above
+                if !have_cell || after_vr {
+                    return None;
                 }
-                // htmltable.c:1201-1226 — `processTbl` populates the ruled
-                // bitarray from the whole row list before its cell loop, so a
-                // cell in an early row whose bottom lands on a later ruled
-                // boundary still carries the rule; the port's rows finish as
-                // they are parsed, so the flag lands in a second pass
-                for cell in &mut tbl.cells {
-                    if ruled_rows.contains(&(cell.row + cell.rowspan)) {
-                        cell.hruled = true;
+                let vr = match lx.peek() {
+                    Ok(Tok::Vr) => {
+                        let _ = lx.next();
+                        true
                     }
+                    Ok(Tok::VrStart) => {
+                        let _ = lx.next();
+                        matches!(lx.next(), Ok(Tok::EndVr))
+                    }
+                    _ => false,
+                };
+                if !vr {
+                    return None;
                 }
-                return Some(tbl);
+                // `cells VR cell` (htmlparse.y:329): `$1` is the last cell
+                if let Some(last) = row.last_mut() {
+                    last.vruled = true;
+                }
+                after_vr = true;
+            }
+            // `T_end_row` belongs to `row : T_row cells T_end_row` — peek,
+            // so the caller consumes it
+            Ok(Tok::EndRow) => {
+                return if after_vr || !have_cell {
+                    None // trailing VR, or `cells` absent (`<TR></TR>`)
+                } else {
+                    Some(())
+                };
             }
             _ => return None,
         }
     }
+}
+
+/// A cell's body: `fonttable | fonttext | image | empty`, decided by the
+/// first token after `<TD>`.
+fn parse_cell_body(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
+    match lx.peek() {
+        Ok(Tok::Table(..)) => parse_fonttable(p, lx),
+        Ok(Tok::Font(_)) | Ok(Tok::Style(BOLD | ITALIC | UNDERLINE | OVERLINE)) => {
+            if matches!(lx.peek_past_wrapper(), Ok(Tok::Table(..))) {
+                parse_fonttable(p, lx)
+            } else {
+                match parse_text(p, lx)? {
+                    TextEnd::Closed(txt) => Some(Label::Txt(Box::new(txt))),
+                    // `x<TABLE>` inside a cell shifts into the cell's
+                    // `fonttable := table` arm's `opt_space`
+                    TextEnd::AtTable => parse_fonttable(p, lx),
+                    TextEnd::AtClose => None,
+                }
+            }
+        }
+        Ok(Tok::Img(_)) => parse_image(lx),
+        Ok(Tok::Text(_)) | Ok(Tok::Br(_)) => match parse_text(p, lx)? {
+            TextEnd::Closed(txt) => Some(Label::Txt(Box::new(txt))),
+            TextEnd::AtTable => parse_fonttable(p, lx),
+            TextEnd::AtClose => None,
+        },
+        Ok(Tok::EndCell) => {
+            // `cell : T_cell T_end_cell` — the empty text body
+            Some(Label::Txt(Box::new(p.finish_text_txt())))
+        }
+        _ => None,
+    }
+}
+
+/// `image : T_img T_end_img | T_IMG` (htmlparse.y:338-340).
+fn parse_image(lx: &mut Lexer<'_>) -> Option<Label> {
+    match lx.next() {
+        Ok(Tok::Img(src)) => Some(Label::Img(src)), // the coalesced form
+        Ok(Tok::ImgStart(src)) => match lx.next() {
+            Ok(Tok::EndImg) => Some(Label::Img(src)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// C `size_html_img` (htmltable.c:1082-1100) + the usershape lookup's own
+/// diagnostics (gvusershape.c:700/:748): the image's box size — 0×0 with an
+/// ERROR-class agerrorf when the usershape cannot be resolved — plus, for a
+/// file C *would* load, this build's loud refusal (usershape embedding is
+/// not ported; shapes.c:3058-3078 + htmltable.c:599-624).
+pub fn size_image_cell(img: &Option<String>, env: &Env) -> Pt {
+    let _ = env; // C reads GD_drawing(g)->dpi for the usershape dpi
+    let src = img.as_deref().unwrap_or("");
+    if src.is_empty() {
+        // gvusershape_size's early return (gvusershape.c:817-819) feeds
+        // size_html_img's (-1,-1) branch: the agerrorf, then a 0×0 box.
+        // C's emit half then hits `assert(cp->src)` / `assert(cp->src[0])`
+        // (htmltable.c:620-621) — the port reproduces the abort at emit.
+        crate::common::err_stderr(&format!(
+            "No or improper image file=\"{}\"\n",
+            if img.is_none() { "(null)" } else { "" }
+        ));
+        return (0.0, 0.0);
+    }
+    // gvusershape_file_access (gvusershape.c:680-712): resolve and open.
+    // The port has no Gvimagepath/SERVER_NAME machinery (TODO(port):
+    // safefile's path list, utils.c:271-300); the name is taken relative to
+    // the working directory, like C's empty-dir entry.
+    match std::fs::File::open(src) {
+        Err(e) => {
+            crate::common::warn_stderr(&format!(
+                "{} while opening {}\n",
+                std::io::Error::from_raw_os_error(e.raw_os_error().unwrap_or(0)),
+                src
+            ));
+            crate::common::err_stderr(&format!(
+                "No or improper image file=\"{src}\"\n"
+            ));
+            (0.0, 0.0)
+        }
+        Ok(mut f) => {
+            // imagetype (gvusershape.c): the loadable formats C embeds are
+            // the ones this build refuses
+            use std::io::Read as _;
+            let mut magic = [0u8; 8];
+            let n = f.read(&mut magic).unwrap_or(0);
+            if image_format_recognized(&magic[..n]) {
+                unimplemented_feature(
+                    "usershape embedding for <IMG> in an HTML-like label",
+                    "htmltable.c:599-624 + gvusershape.c (shapes.c:3058-3078)",
+                );
+            }
+            // a recognized-file-system file with no known image header: C
+            // fails the shape-library lookup with this warning
+            crate::common::warn_stderr(&format!(
+                "\"{src}\" was not found as a file or as a shape library member\n"
+            ));
+            crate::common::err_stderr(&format!("No or improper image file=\"{src}\"\n"));
+            (0.0, 0.0)
+        }
+    }
+}
+
+/// `imagetype`'s magic table (gvusershape.c:177-233): GIF/PNG/JPEG/BMP/
+/// PS/PDF/DOCX-ish/SVG.  SVG is text; check its spelling loosely.
+fn image_format_recognized(magic: &[u8]) -> bool {
+    if magic.len() < 4 {
+        return false;
+    }
+    let head = &magic[..4];
+    if head == b"GIF8"
+        || head == b"\x89PNG"
+        || head == b"%!PS"
+        || head == b"%PDF"
+        || head == b"BM\0\0"
+    {
+        return true;
+    }
+    // JPEG variants other than JFIF's first spelling
+    if magic[0] == 0xff && magic[1] == 0xd8 && magic[2] == 0xff {
+        return true;
+    }
+    magic.starts_with(b"<?xml") || magic.starts_with(b"<!--")
+}
+
+/// The P24 loud boundary, spelled the way `cli` prints
+/// [`crate::layout::LayoutFailure::UnimplementedFeature`].  The sizing path
+/// has no `Result` channel (C falls through to drawing), so this fails the
+/// process the same way the CLI's refusal does: exit-shaped, zero stdout.
+fn unimplemented_feature(feature: &str, anchor: &str) -> ! {
+    crate::common::err_stderr(&format!(
+        "{feature} is not implemented in this build ({anchor})\n"
+    ));
+    std::process::exit(1);
 }
 
 /// C: `findCol` (htmltable.c:1160-1183) — the first column run of
@@ -481,186 +1046,796 @@ fn finish_row(
 
 // --------------------------------------------------------------------- lexer
 
-/// A lexer token.
+/// A lexer token — C's `htmltokentype` (htmlparse.h:71-100) with the
+/// payload each start tag carries.
+#[derive(Clone)]
 enum Tok {
+    /// `T_html` / `T_end_html` — both the artificial wrapper units
+    /// (htmllex.c:1051-1052) and an *explicit* `<HTML>`/`</HTML>` in the
+    /// label; the grammar has exactly one slot for the close, so an explicit
+    /// one is a syntax error (ORACLE: `<HTML><TABLE>…` → context
+    /// `<HTML><HTML>`).
+    Html,
+    EndHtml,
+    /// `T_string` — character data (only produced while `inCell`).
     Text(String),
+    /// `br : T_br T_end_br | T_BR` — the payload is the ALIGN code.
+    BrStart(u8),
+    BrEnd,
+    /// the coalesced self-closed/paired form (`T_BR`).
     Br(u8),
     Font(FontSpec),
     EndFont,
-    StyleBit(u32),
+    /// `T_bold`-family; the tag decides what may wrap a table.
+    Style(StyleTag),
     Table(Data, Option<i8>, bool, bool),
     EndTable,
     Row,
-    /// `<HR>` between rows: the row before it is ruled (htmlparse.y:321).
-    Hr,
-    /// `<VR>` between cells: the cell before it is vruled (htmlparse.y:329).
-    Vr,
-    /// `<TD …>` with its layout attributes and span counts.
+    EndRow,
     Cell(Data, u16, u16),
-    EndTd,
-    /// the `src` (recognized; user shapes are not rendered in M0)
-    Img(#[allow(dead_code)] String),
+    EndCell,
+    /// `HR : T_hr T_end_hr | T_HR` — the grammar needs the close as the very
+    /// next token, so the open form is distinct (ORACLE-probed).
+    Hr,
+    HrStart,
+    EndHr,
+    Vr,
+    VrStart,
+    EndVr,
+    /// `image : T_img T_end_img | T_IMG` — the payload is `SRC`
+    /// (`None` = the attribute is absent).
+    Img(Option<String>),
+    ImgStart(Option<String>),
+    EndImg,
+    /// the lexer's `EOF` (htmllex.c:1061-1062, mode 2 after `</HTML>`).
     Eof,
 }
 
-/// The tag scanner standing in for expat + `htmllex.c`, with C's one-token
-/// pushback.
+/// Which font-style tag opened (`<B>`/`<I>`/`<U>`/`<O>`/`<S>`/`<SUP>`/
+/// `<SUB>`); `fonttable` (htmlparse.y:307-313) accepts only the first four
+/// plus `<FONT>`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StyleTag {
+    Bold,
+    Italic,
+    Underline,
+    Overline,
+    Strike,
+    Sup,
+    Sub,
+}
+
+const BOLD: StyleTag = StyleTag::Bold;
+const ITALIC: StyleTag = StyleTag::Italic;
+const UNDERLINE: StyleTag = StyleTag::Underline;
+const OVERLINE: StyleTag = StyleTag::Overline;
+
+/// A fatal parse failure — the diagnostic bytes are already on stderr and
+/// `HtmlDiag::error` is set.  C keeps parsing after `T_error`, but its
+/// `ctx->error` guard silences every later print (htmllex.c:57-59) and the
+/// grammar's only error production aborts (htmlparse.y:208), so failing
+/// fast here is observationally identical.
+struct Fail;
+
+type P<T> = Result<T, Fail>;
+
+/// A raw source span — the `prevtok`/`currtok` error context echoes the raw
+/// bytes (htmllex.c:1084-1085).  The two synthetic wrapper units carry their
+/// own text.
+#[derive(Clone)]
+enum Unit {
+    Src(usize, usize),
+    Syn(&'static str),
+}
+
+/// The unit scanner + expat stand-in (`htmllex.c`).  Units are sliced with
+/// `findNext` (:833-860), validated against an XML well-formedness subset
+/// (the element stack, entity and character rules that expat enforces on the
+/// reference build), and dispatched to the token callbacks.
 struct Lexer<'a> {
     s: &'a [u8],
     i: usize,
-    back: Option<Option<Tok>>,
+    /// 0 = feed `<HTML>`, 1 = normal, 2 = feed `</HTML>`, then EOF
+    /// (htmllex.c:1060-1075).
+    mode: u8,
+    /// expat's open-element stack; the artificial root sits at the bottom.
+    open: Vec<String>,
+    /// `ctx->inCell` (htmllex.c:756): character data only becomes a token
+    /// inside `<TD>` (and around the wrapper).
+    in_cell: bool,
+    prevtok: Unit,
+    currtok: Unit,
+    diag: &'a mut HtmlDiag,
+    /// the lookahead queue (`next` pops the front; `peek` fills it)
+    back: std::collections::VecDeque<Tok>,
+    /// `charsetToStr(GD_charset(env->g))` — the expat encoding string.
+    charset: &'static str,
 }
 
 impl<'a> Lexer<'a> {
-    fn new(s: &'a str) -> Self {
+    fn new(s: &'a str, charset: &'static str, diag: &'a mut HtmlDiag) -> Self {
         Lexer {
             s: s.as_bytes(),
             i: 0,
-            back: None,
+            mode: 0,
+            open: vec!["html".to_string()],
+            in_cell: true,
+            prevtok: Unit::Syn(""),
+            currtok: Unit::Syn(""),
+            diag,
+            back: std::collections::VecDeque::new(),
+            charset,
         }
     }
-    fn next(&mut self) -> Option<Tok> {
-        if let Some(t) = self.back.take() {
+
+    // ------------------------------------------------------------- plumbing
+
+    /// The next token.
+    fn next(&mut self) -> P<Tok> {
+        match self.back.pop_front() {
+            Some(t) => Ok(t),
+            None => self.produce(),
+        }
+    }
+
+    /// `peek` fills the lookahead queue so the grammar can decide
+    /// productions without consuming.
+    fn peek(&mut self) -> P<Tok> {
+        if self.back.is_empty() {
+            let t = self.produce()?;
+            self.back.push_back(t);
+        }
+        Ok(self.back.front().cloned().expect("just pushed"))
+    }
+
+    /// The token after a `<FONT>`/`<B>`-family wrapper — the fonttable-vs-
+    /// fonttext decision.  The wrapper token stays queued.
+    fn peek_past_wrapper(&mut self) -> P<Tok> {
+        let first = self.peek()?;
+        if !matches!(first, Tok::Font(_) | Tok::Style(_)) {
+            return Ok(first);
+        }
+        let wrapped = self.back.pop_front().expect("cached by peek");
+        let second = self.peek()?;
+        self.back.push_front(wrapped);
+        Ok(second)
+    }
+
+    /// The expat line number for diagnostics: 1 + the newlines fed so far
+    /// (`XML_GetCurrentLineNumber`, htmllex.c:903-915), counted over the
+    /// artificial stream — label line 1 is the label's first line.
+    fn line(&self) -> usize {
+        1 + self.s[..self.i].iter().filter(|&&c| c == b'\n').count()
+    }
+
+    /// `error_context` (htmllex.c:47-50): `... ` + prevtok + currtok + ` …`.
+    fn context(&self) -> String {
+        let span_bytes = |sp: &Unit| -> Vec<u8> {
+            match sp {
+                Unit::Src(a, b) => self.s[*a..*b].to_vec(),
+                Unit::Syn(t) => t.as_bytes().to_vec(),
+            }
+        };
+        let mut out = span_bytes(&self.prevtok);
+        out.extend(span_bytes(&self.currtok));
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// `htmlerror` (htmllex.c:55-62) with the yacc "syntax error" message or
+    /// one of the two nonSpace messages.
+    fn grammar_error(&mut self, msg: &str) {
+        let text = format!("{} in line {} \n", msg, self.line());
+        self.diag.error(&text);
+        let ctx = format!("... {} ...\n", self.context());
+        self.diag.prev(&ctx);
+    }
+
+    /// The XML_STATUS_ERROR branch (htmllex.c:1093-1102): expat's message,
+    /// line, and the two-token context.
+    fn xml_error(&mut self, msg: &str) {
+        let text = format!("{} in line {} \n", msg, self.line());
+        self.diag.error(&text);
+        let ctx = format!("... {} ...\n", self.context());
+        self.diag.prev(&ctx);
+    }
+
+    /// `lexerror` (htmllex.c:68-73): no already-in-error guard here — every
+    /// callback that reaches it prints, so a self-closed unknown element
+    /// (startElement + endElement) prints twice.
+    fn lex_error(&mut self, name: &str) {
+        self.diag.error = true;
+        let text = format!("Unknown HTML element <{}> on line {} \n", name, self.line());
+        self.diag.raw_error(&text);
+    }
+
+    // ------------------------------------------------------------- scanning
+
+    /// `htmlllex` (htmllex.c:1056-1119): slice one unit, feed it, until a
+    /// token comes out.
+    fn produce(&mut self) -> P<Tok> {
+        loop {
+            let (span, direct): (Unit, Option<Tok>) = match self.mode {
+                0 => {
+                    self.mode = 1;
+                    (Unit::Syn("<HTML>"), Some(Tok::Html))
+                }
+                1 => {
+                    if self.i >= self.s.len() {
+                        self.mode = 2;
+                        // the artificial close must find the root — an inner
+                        // element still open is expat's "mismatched tag"
+                        if self.open.len() > 1 {
+                            self.xml_error("mismatched tag");
+                            return Err(Fail);
+                        }
+                        self.open.pop();
+                        (Unit::Syn("</HTML>"), Some(Tok::EndHtml))
+                    } else {
+                        let start = self.i;
+                        let end = self.find_next();
+                        (Unit::Src(start, end), None)
+                    }
+                }
+                _ => return Ok(Tok::Eof),
+            };
+            // only a source unit advances the scan; the synthetic wrapper
+            // units consume nothing (mode 2's position is already the end)
+            if let Unit::Src(_, e) = span {
+                self.i = e;
+            }
+            self.prevtok = std::mem::replace(&mut self.currtok, span.clone());
+            if let Some(t) = direct {
+                return Ok(t);
+            }
+            if let Some(t) = self.feed(&span)? {
+                return Ok(t);
+            }
+        }
+    }
+
+    /// `findNext` (htmllex.c:833-860): the next unit is `<…>`, a comment, or
+    /// the characters up to the next `<`.  Returns the unit's end.
+    fn find_next(&mut self) -> usize {
+        let mut t = self.i + 1;
+        if self.s[self.i] == b'<' {
+            if self.s[t..].starts_with(b"!--") {
+                t = self.eat_comment(t + 3);
+            } else {
+                while t < self.s.len() && self.s[t] != b'>' {
+                    t += 1;
+                }
+            }
+            if t >= self.s.len() {
+                // no `>` before the end of the label
+                self.diag
+                    .warn("Label closed before end of HTML element\n");
+                self.s.len()
+            } else {
+                t + 1
+            }
+        } else {
+            // text: run to the next `<`, rewriting known named entities
+            while t < self.s.len() && self.s[t] != b'<' {
+                if self.s[t] == b'&' && self.s.get(t + 1) != Some(&b'#') {
+                    // `scanEntity` (utils.c:1082-1101): a known name becomes
+                    // `&#NNN;` and the scan jumps past the `;`; anything else
+                    // is left for expat to judge
+                    t = self.scan_entity(t + 1);
+                } else {
+                    t += 1;
+                }
+            }
+            t
+        }
+    }
+
+    /// `eatComment` (htmllex.c:807-827): depth-count `<`/`>` (NOT `-->`).
+    fn eat_comment(&mut self, mut t: usize) -> usize {
+        let mut depth = 1usize;
+        let s = t;
+        while depth > 0 && t < self.s.len() {
+            let c = self.s[t];
+            t += 1;
+            if c == b'<' {
+                depth += 1;
+            } else if c == b'>' {
+                depth -= 1;
+            }
+        }
+        if t < self.s.len() {
+            // the closing `>` sits at t-1; C demands `--` right before it
+            let ok = t >= 3 && &self.s[t - 3..t - 1] == b"--";
+            if !ok {
+                self.diag.warn("Unclosed comment\n");
+            }
+            let _ = s;
+        }
+        t
+    }
+
+    /// `scanEntity` (utils.c:1082-1101) at the byte after `&`: a name of
+    /// 2..=8 bytes with a `;` in the HTML-4 table rewrites to `&#NNN;` and
+    /// the scan resumes after the `;`.  Returns the new position.
+    fn scan_entity(&self, t: usize) -> usize {
+        let Some(semi) = self.s[t..].iter().position(|&c| c == b';').map(|p| t + p) else {
+            return t;
+        };
+        let size = semi - t;
+        if size > 8 || size < 2 {
             return t;
         }
-        if self.i >= self.s.len() {
-            return Some(Tok::Eof);
+        if let Some(v) = super::text::entity_value(&self.s[t..semi]) {
+            let _ = v;
+            return semi + 1;
         }
-        if self.s[self.i] != b'<' {
-            let start = self.i;
-            while self.i < self.s.len() && self.s[self.i] != b'<' {
-                self.i += 1;
-            }
-            // C's characterData handler drops control characters, keeps the rest
-            let raw = &self.s[start..self.i];
-            let text: Vec<u8> = raw.iter().copied().filter(|&c| c >= b' ').collect();
-            let text = decode_entities(&String::from_utf8_lossy(&text));
-            return Some(Tok::Text(text));
-        }
-        self.i += 1;
-        // an end tag's '/' sits right after '<'; it stays part of the name so
-        // `</TABLE>` and `<TABLE>` stay distinct
-        let end_tag = self.s.get(self.i) == Some(&b'/');
-        if end_tag {
-            self.i += 1;
-        }
-        let start = self.i;
-        while self.i < self.s.len()
-            && !self.s[self.i].is_ascii_whitespace()
-            && self.s[self.i] != b'>'
-            && self.s[self.i] != b'/'
-        {
-            self.i += 1;
-        }
-        let raw = String::from_utf8_lossy(&self.s[start..self.i]).to_ascii_lowercase();
-        let name = if end_tag { format!("/{raw}") } else { raw };
-        let attrs = self.scan_attrs();
-        Some(match name.as_str() {
-            "table" => {
-                let (data, cellborder) = (data_from_attrs(&attrs), table_cellborder(&attrs));
-                // rowsfn/columnsfn (htmllex.c:248-268): only the `*` value
-                // sets the flag, anything else warns and is ignored
-                let star = |key: &str, name: &str| {
-                    attr_of(&attrs, key).map_or(false, |v| {
-                        if v.starts_with('*') {
-                            true
-                        } else {
-                            crate::common::warn_stderr(&format!(
-                                "Unknown value {v} for {name} - ignored\n"
-                            ));
-                            false
-                        }
-                    })
-                };
-                let hrule = star("rows", "ROWS");
-                let vrule = star("columns", "COLUMNS");
-                Tok::Table(data, cellborder, hrule, vrule)
-            }
-            "tr" | "th" => Tok::Row,
-            "td" => {
-                let (colspan, rowspan) = cell_span_attrs(&attrs);
-                Tok::Cell(data_from_attrs(&attrs), colspan, rowspan)
-            }
-            "font" => Tok::Font(font_from_attrs(&attrs)),
-            "b" => Tok::StyleBit(crate::common::textspan::HTML_BF),
-            "i" => Tok::StyleBit(crate::common::textspan::HTML_IF),
-            "u" => Tok::StyleBit(crate::common::textspan::HTML_UL),
-            "o" => Tok::StyleBit(crate::common::textspan::HTML_OL),
-            "s" | "strike" => Tok::StyleBit(crate::common::textspan::HTML_S),
-            "sub" => Tok::StyleBit(crate::common::textspan::HTML_SUB),
-            "sup" => Tok::StyleBit(crate::common::textspan::HTML_SUP),
-            "hr" => Tok::Hr,
-            "vr" => Tok::Vr,
-            "br" => Tok::Br(br_align(&attrs)),
-            "img" => Tok::Img(attr_of(&attrs, "src").unwrap_or_default().to_string()),
-            "/table" => Tok::EndTable,
-            "/td" => Tok::EndTd,
-            // every font modifier tag pops its entry from the font stack
-            "/font" | "/b" | "/i" | "/u" | "/o" | "/s" | "/strike" | "/sub" | "/sup" => {
-                Tok::EndFont
-            }
-            "html" | "/html" | "/br" | "/hr" | "/vr" | "/img" | "/tr" | "/th" => {
-                self.next()?
-            }
-            _ => None?,
-        })
+        t
     }
-    /// Consume up to (and past) the tag's `>`, returning its attributes.
-    fn scan_attrs(&mut self) -> Vec<(String, String)> {
-        let mut attrs = Vec::new();
-        loop {
-            while self.i < self.s.len() && self.s[self.i].is_ascii_whitespace() {
-                self.i += 1;
+
+    // -------------------------------------------------- the expat stand-in
+
+    /// Feed one unit: validate it the way expat does, run the element
+    /// callbacks, and return the token they produced (if any).
+    fn feed(&mut self, span: &Unit) -> P<Option<Tok>> {
+        let (start, end) = match span {
+            Unit::Src(a, b) => (*a, *b),
+            Unit::Syn(_) => {
+                // the artificial wrapper units are well-formed by construction
+                return Ok(None); // their tokens were handed out directly in `produce`
             }
-            match self.s.get(self.i) {
-                None => return attrs,
-                Some(b'>') => {
-                    self.i += 1;
-                    return attrs;
+        };
+        if self.s[start] == b'<' {
+            if self.s[start..].starts_with(b"<!--") {
+                // comment contents are invisible to the grammar
+                return Ok(None);
+            }
+            self.feed_tag(start, end)
+        } else {
+            self.feed_text(start, end)
+        }
+    }
+
+    /// Character data: entity/character validation, the `inCell` gate, and
+    /// the `< 0x20` strip (htmllex.c:724-742).
+    fn feed_text(&mut self, start: usize, end: usize) -> P<Option<Tok>> {
+        let fed = self.text_unit_bytes(start, end);
+        self.validate_char_data(&fed)?;
+        if !self.in_cell {
+            return Ok(None);
+        }
+        // expat normalizes character data to UTF-8: under ISO-8859-1 each
+        // high byte becomes its two-byte encoding (the model's own
+        // representation, so the measure path sees C's bytes)
+        let fed = if self.charset == "ISO-8859-1" {
+            super::text::latin1_to_utf8(&fed)
+        } else {
+            fed
+        };
+        // characterData keeps only bytes >= 0x20 (htmllex.c:732-737)
+        let kept: Vec<u8> = fed.iter().copied().filter(|&c| c >= b' ').collect();
+        if kept.is_empty() {
+            return Ok(None); // cnt == 0: no token at all
+        }
+        let text = decode_entities(&String::from_utf8_lossy(&kept));
+        Ok(Some(Tok::Text(text)))
+    }
+
+    /// The bytes expat sees for a character-data unit: the raw slice with
+    /// known named entities rewritten to `&#NNN;` (`findNext`'s text branch,
+    /// htmllex.c:847-858).
+    fn text_unit_bytes(&self, start: usize, end: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(end - start);
+        let mut t = start;
+        while t < end {
+            let c = self.s[t];
+            if c == b'&' && self.s.get(t + 1) != Some(&b'#') {
+                let after = t + 1;
+                if let Some(semi) = self.s[after..end]
+                    .iter()
+                    .position(|&b| b == b';')
+                    .map(|p| after + p)
+                {
+                    let size = semi - after;
+                    if (2..=8).contains(&size)
+                        && let Some(v) = super::text::entity_value(&self.s[after..semi])
+                    {
+                        out.extend_from_slice(format!("&#{};", v).as_bytes());
+                        t = semi + 1;
+                        continue;
+                    }
                 }
+                out.push(b'&');
+                t += 1;
+            } else {
+                out.push(c);
+                t += 1;
+            }
+        }
+        out
+    }
+
+    /// One `<…>` unit: XML validation, then the start/end callbacks.
+    fn feed_tag(&mut self, start: usize, end: usize) -> P<Option<Tok>> {
+        let b = &self.s[start..end];
+        let mut j = 1usize; // past '<'
+        let end_tag = b.get(j) == Some(&b'/');
+        if end_tag {
+            j += 1;
+        }
+        // XML Name: a letter/underscore/colon start, then name chars
+        let name_start = j;
+        if !b.get(j).is_some_and(|&c| c.is_ascii_alphabetic() || c == b'_' || c == b':') {
+            return Err(self.xml_fail("not well-formed (invalid token)"));
+        }
+        j += 1;
+        while j < b.len()
+            && (b[j].is_ascii_alphanumeric()
+                || matches!(b[j], b'_' | b'.' | b':' | b'-')
+                || b[j] >= 0x80)
+        {
+            j += 1;
+        }
+        let name = String::from_utf8_lossy(&b[name_start..j]).into_owned();
+        // attributes
+        let mut attrs: Vec<(String, String)> = Vec::new();
+        let mut self_closing = false;
+        loop {
+            while j < b.len() && b[j].is_ascii_whitespace() {
+                j += 1;
+            }
+            match b.get(j) {
+                None => return Err(self.xml_fail("not well-formed (invalid token)")),
+                Some(b'>') => break,
                 Some(b'/') => {
-                    self.i += 1;
+                    self_closing = true;
+                    j += 1;
+                    match b.get(j) {
+                        Some(b'>') => break,
+                        _ => return Err(self.xml_fail("not well-formed (invalid token)")),
+                    }
                 }
                 _ => {
-                    let kstart = self.i;
-                    while self.i < self.s.len()
-                        && !self.s[self.i].is_ascii_whitespace()
-                        && self.s[self.i] != b'='
-                        && self.s[self.i] != b'>'
+                    let k0 = j;
+                    if !b[j].is_ascii_alphabetic()
+                        && b[j] != b'_'
+                        && b[j] != b':'
+                        && b[j] < 0x80
                     {
-                        self.i += 1;
+                        return Err(self.xml_fail("not well-formed (invalid token)"));
                     }
-                    let key = String::from_utf8_lossy(&self.s[kstart..self.i]).to_ascii_lowercase();
-                    let mut val = String::new();
-                    if self.s.get(self.i) == Some(&b'=') {
-                        self.i += 1;
-                        match self.s.get(self.i).copied() {
-                            Some(q) if q == b'"' || q == b'\'' => {
-                                self.i += 1;
-                                let vstart = self.i;
-                                while self.i < self.s.len() && self.s[self.i] != q {
-                                    self.i += 1;
+                    while j < b.len()
+                        && (b[j].is_ascii_alphanumeric()
+                            || matches!(b[j], b'_' | b'.' | b':' | b'-')
+                            || b[j] >= 0x80)
+                    {
+                        j += 1;
+                    }
+                    let key = String::from_utf8_lossy(&b[k0..j]).to_ascii_lowercase();
+                    while j < b.len() && b[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    let val = if b.get(j) == Some(&b'=') {
+                        j += 1;
+                        while j < b.len() && b[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        match b.get(j) {
+                            Some(&q @ (b'"' | b'\'')) => {
+                                j += 1;
+                                let v0 = j;
+                                while j < b.len() && b[j] != q {
+                                    j += 1;
                                 }
-                                val = String::from_utf8_lossy(&self.s[vstart..self.i]).to_string();
-                                self.i += 1;
+                                if j >= b.len() {
+                                    return Err(
+                                        self.xml_fail("not well-formed (invalid token)")
+                                    );
+                                }
+                                let raw = b[v0..j].to_vec();
+                                j += 1;
+                                self.validate_attr_value(&raw)?;
+                                // XML attribute-value normalization: newlines
+                                // (and tabs) become spaces in CDATA attrs,
+                                // and expat hands out UTF-8
+                                let normalized: Vec<u8> = raw
+                                    .iter()
+                                    .map(|&c| if c == b'\n' || c == b'\t' { b' ' } else { c })
+                                    .collect();
+                                if self.charset == "ISO-8859-1" {
+                                    super::text::latin1_to_utf8(&normalized)
+                                } else {
+                                    normalized
+                                }
                             }
                             _ => {
-                                let vstart = self.i;
-                                while self.i < self.s.len()
-                                    && !self.s[self.i].is_ascii_whitespace()
-                                    && self.s[self.i] != b'>'
-                                {
-                                    self.i += 1;
-                                }
-                                val = String::from_utf8_lossy(&self.s[vstart..self.i]).to_string();
+                                // unquoted attribute values are illegal XML
+                                return Err(self.xml_fail("not well-formed (invalid token)"));
                             }
                         }
+                    } else {
+                        // XML requires every attribute to have a value
+                        return Err(self.xml_fail("not well-formed (invalid token)"));
+                    };
+                    let val = String::from_utf8_lossy(&val).into_owned();
+                    if attrs.iter().any(|(k, _)| *k == key) {
+                        return Err(self.xml_fail("duplicate attribute"));
                     }
                     attrs.push((key, val));
                 }
             }
         }
+        // element dispatch
+        if end_tag {
+            let top = self.open.pop();
+            if top.as_deref() != Some(name.to_ascii_lowercase().as_str()) {
+                if let Some(t) = top {
+                    self.open.push(t);
+                }
+                return Err(self.xml_fail("mismatched tag"));
+            }
+            self.end_element(&name).map(Some)
+        } else {
+            // expat dispatches both callbacks through the same if/else
+            // chain; an unknown element hits the chain's else twice when
+            // self-closed (startElement then endElement, htmllex.c:659 and
+            // :713) and `lexerror` has no already-in-error guard — the
+            // doubled print is C's (ORACLE: `<GARBAGE/>` prints twice)
+            if !Self::is_known_element_name(&name.to_ascii_lowercase()) {
+                self.lex_error(&name);
+                if self_closing {
+                    self.lex_error(&name);
+                }
+                return Err(Fail);
+            }
+            self.open.push(name.to_ascii_lowercase());
+            let tok = self.start_element(&name, &attrs)?;
+            if self_closing {
+                // BR/HR/VR/IMG coalesce to the uppercase token, the others
+                // produce both halves (htmllex.c:692-711)
+                self.open.pop();
+                let close = self.end_element(&name)?;
+                if let Some(coalesced) = coalesce(&tok, &close) {
+                    return Ok(Some(coalesced));
+                }
+                self.back.push_back(close);
+                return Ok(Some(tok));
+            }
+            Ok(Some(tok))
+        }
     }
+
+    /// `startElement` (htmllex.c:608-660): the dispatch table plus `inCell`.
+    fn start_element(&mut self, name: &str, attrs: &[(String, String)]) -> P<Tok> {
+        let tok = match name.to_ascii_lowercase().as_str() {
+            "table" => {
+                self.in_cell = false;
+                let (data, cellborder, hrule, vrule) = table_attrs(attrs, self.diag);
+                Tok::Table(data, cellborder, hrule, vrule)
+            }
+            "tr" | "th" => {
+                self.in_cell = false;
+                Tok::Row
+            }
+            "td" => {
+                self.in_cell = true;
+                let (data, colspan, rowspan) = cell_attrs(attrs, self.diag);
+                Tok::Cell(data, colspan, rowspan)
+            }
+            "font" => Tok::Font(font_attrs(attrs, self.diag)),
+            // B/I/U/O/S/SUP/SUB take no attributes (mkFont's atts = NULL) —
+            // anything on them is silently ignored (ORACLE-probed)
+            "b" => Tok::Style(StyleTag::Bold),
+            "i" => Tok::Style(StyleTag::Italic),
+            "u" => Tok::Style(StyleTag::Underline),
+            "o" => Tok::Style(StyleTag::Overline),
+            "s" => Tok::Style(StyleTag::Strike),
+            "sup" => Tok::Style(StyleTag::Sup),
+            "sub" => Tok::Style(StyleTag::Sub),
+            "br" => Tok::BrStart(br_attrs(attrs, self.diag)),
+            "hr" => Tok::HrStart, // attributes are never processed (Q6)
+            "vr" => Tok::VrStart,
+            "img" => Tok::ImgStart(img_attrs(attrs, self.diag)),
+            "html" => Tok::Html,
+            _ => {
+                self.lex_error(name);
+                return Err(Fail);
+            }
+        };
+        Ok(tok)
+    }
+
+    /// `endElement` (htmllex.c:666-715).
+    fn end_element(&mut self, name: &str) -> P<Tok> {
+        let tok = match name.to_ascii_lowercase().as_str() {
+            "table" => {
+                self.in_cell = true;
+                Tok::EndTable
+            }
+            "tr" | "th" => Tok::EndRow,
+            "td" => {
+                self.in_cell = false;
+                Tok::EndCell
+            }
+            "font" | "b" | "i" | "u" | "o" | "s" | "sup" | "sub" => Tok::EndFont,
+            "br" => Tok::BrEnd,
+            "hr" => Tok::EndHr,
+            "vr" => Tok::EndVr,
+            "img" => Tok::EndImg,
+            "html" => Tok::EndHtml,
+            _ => {
+                self.lex_error(name);
+                return Err(Fail);
+            }
+        };
+        Ok(tok)
+    }
+
+    /// The element names `startElement`/`endElement` dispatch on
+    /// (htmllex.c:608-715); anything else is `lexerror`'s territory.
+    fn is_known_element_name(lower: &str) -> bool {
+        matches!(
+            lower,
+            "table"
+                | "tr"
+                | "th"
+                | "td"
+                | "font"
+                | "b"
+                | "i"
+                | "u"
+                | "o"
+                | "s"
+                | "sup"
+                | "sub"
+                | "br"
+                | "hr"
+                | "vr"
+                | "img"
+                | "html"
+        )
+    }
+
+    // --------------------------------------------------- expat validations
+
+    fn xml_fail(&mut self, msg: &str) -> Fail {
+        self.xml_error(msg);
+        Fail
+    }
+
+    /// Character data through expat: entity references and character
+    /// validity.
+    fn validate_char_data(&mut self, fed: &[u8]) -> P<()> {
+        let mut i = 0usize;
+        while i < fed.len() {
+            if fed[i] == b'&' {
+                self.validate_entity(fed, i)?;
+                // skip past the reference for character checks
+                while i < fed.len() && fed[i] != b';' && fed[i] != b'&' {
+                    i += 1;
+                }
+            }
+            i += 1;
+        }
+        self.validate_characters(fed);
+        Ok(())
+    }
+
+    /// One `&` at `i`: the five XML predefined names survive; anything else
+    /// well-formed is "undefined entity"; malformed is "not well-formed".
+    fn validate_entity(&mut self, fed: &[u8], i: usize) -> P<()> {
+        let rest = &fed[i + 1..];
+        if rest.first() == Some(&b'#') {
+            let hex = matches!(rest.get(1), Some(b'x') | Some(b'X'));
+            let mut j = if hex { 2 } else { 1 };
+            let d0 = j;
+            while j < rest.len()
+                && (if hex {
+                    rest[j].is_ascii_hexdigit()
+                } else {
+                    rest[j].is_ascii_digit()
+                })
+            {
+                j += 1;
+            }
+            if j == d0 || rest.get(j) != Some(&b';') {
+                return Err(self.xml_fail("not well-formed (invalid token)"));
+            }
+            let text = std::str::from_utf8(&rest[d0..j]).unwrap_or("");
+            let v = if hex {
+                u32::from_str_radix(text, 16).ok()
+            } else {
+                text.parse::<u32>().ok()
+            };
+            // XML 1.0 Char (expat rejects everything else)
+            let ok = matches!(v, Some(c) if is_xml_char(c));
+            return if ok {
+                Ok(())
+            } else {
+                Err(self.xml_fail("reference to invalid character number"))
+            };
+        }
+        let mut j = 0usize;
+        while j < rest.len() && (rest[j].is_ascii_alphanumeric() || rest[j] == b'_' || rest[j] == b'.' || rest[j] == b'-') {
+            j += 1;
+        }
+        if rest.get(j) != Some(&b';') || j == 0 {
+            return Err(self.xml_fail("not well-formed (invalid token)"));
+        }
+        const XML_FIVE: [&str; 5] = ["amp", "lt", "gt", "quot", "apos"];
+        let name = std::str::from_utf8(&rest[..j]).unwrap_or("");
+        if !XML_FIVE.contains(&name) {
+            return Err(self.xml_fail("undefined entity"));
+        }
+        Ok(())
+    }
+
+    /// Character validity under the parser's encoding (htmllex.c:757): any
+    /// byte is legal ISO-8859-1; UTF-8 sequences must be well-formed.
+    fn validate_characters(&mut self, fed: &[u8]) {
+        if !utf8_parser(self.graph_charset()) {
+            return;
+        }
+        if std::str::from_utf8(fed).is_err() {
+            self.xml_error("not well-formed (invalid token)");
+        }
+    }
+
+    /// Attribute values: `<` is illegal, entities are XML-5 only, and
+    /// (UTF-8 parsers) the bytes must be well-formed.
+    fn validate_attr_value(&mut self, raw: &[u8]) -> P<()> {
+        let mut i = 0usize;
+        while i < raw.len() {
+            match raw[i] {
+                b'<' => return Err(self.xml_fail("not well-formed (invalid token)")),
+                b'&' => self.validate_entity(raw, i)?,
+                _ => {}
+            }
+            i += 1;
+        }
+        if utf8_parser(self.graph_charset()) && std::str::from_utf8(raw).is_err() {
+            self.xml_error("not well-formed (invalid token)");
+        }
+        Ok(())
+    }
+
+    /// `charsetToStr(GD_charset(env->g))` (htmllex.c:757): the graph's
+    /// `charset` attribute through `findCharset` (input.c:552-573), resolved
+    /// once by the caller.
+    fn graph_charset(&self) -> &'static str {
+        self.charset
+    }
+
+    /// Whether a fatal diagnostic fired (for the caller's exit-code count).
+    fn errored(&self) -> bool {
+        self.diag.error
+    }
+}
+
+/// BR/HR/VR/IMG self-closing coalescing (htmllex.c:692-711): the end token
+/// collapses into the uppercase form when it immediately follows its start.
+fn coalesce(first: &Tok, second: &Tok) -> Option<Tok> {
+    Some(match (first, second) {
+        (Tok::BrStart(a), Tok::BrEnd) => Tok::Br(*a),
+        (Tok::HrStart, Tok::EndHr) => Tok::Hr,
+        (Tok::VrStart, Tok::EndVr) => Tok::Vr,
+        (Tok::ImgStart(s), Tok::EndImg) => Tok::Img(s.clone()),
+        _ => return None,
+    })
+}
+
+/// XML 1.0 `Char` (expat's character check).
+fn is_xml_char(c: u32) -> bool {
+    matches!(c,
+        0x9 | 0xA | 0xD
+        | 0x20..=0xD7FF
+        | 0xE000..=0xFFFD
+        | 0x10000..=0x10FFFF)
+}
+
+/// Whether the parser's encoding validates UTF-8 sequences ("UTF-8") or
+/// accepts every byte ("ISO-8859-1"; BIG-5 validation unmodeled — see
+/// [`charset_to_str`]).
+fn utf8_parser(charset: &str) -> bool {
+    charset == "UTF-8"
 }
 
 /// The model holds one char per byte (the CLI's Latin-1 projection), so an
@@ -765,138 +1940,340 @@ fn attr_of<'a>(attrs: &'a [(String, String)], key: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
-/// C: the `<BR>` ALIGN attribute.
-fn br_align(attrs: &[(String, String)]) -> u8 {
-    match attr_of(attrs, "align").map(|s| s.to_ascii_uppercase()) {
-        Some(v) if v == "LEFT" => b'l',
-        Some(v) if v == "RIGHT" => b'r',
-        Some(v) if v == "CENTER" => b'n',
-        _ => UNSET_ALIGN,
+/// C `doInt` (htmllex.c:179-196): `strtol` base-10 with exactly three
+/// failure modes — no digits consumed, above max, below min — and **no
+/// trailing newline** in any message (the next diagnostic glues onto the
+/// same line, ORACLE-confirmed).  `Ok(v)` is the accepted value.
+fn do_int(diag: &mut HtmlDiag, v: &str, name: &str, min: i64, max: i64) -> Option<i64> {
+    match crate::common::strconv::c_strtol(v) {
+        None => {
+            diag.warn(&format!("Improper {name} value {v} - ignored"));
+            None
+        }
+        Some(b) if b > max => {
+            diag.warn(&format!("{name} value {v} > {max} - too large - ignored"));
+            None
+        }
+        Some(b) if b < min => {
+            diag.warn(&format!("{name} value {v} < {min} - too small - ignored"));
+            None
+        }
+        Some(b) => Some(b),
     }
 }
 
-/// C: the `<FONT>` attributes.
-fn font_from_attrs(attrs: &[(String, String)]) -> FontSpec {
+/// C: the `<BR>` ALIGN attribute (htmllex.c:414-427) — 'r'/'l'/'n', else
+/// warn.
+fn br_attrs(attrs: &[(String, String)], diag: &mut HtmlDiag) -> u8 {
+    match attr_of(attrs, "align") {
+        Some(v) if v.eq_ignore_ascii_case("RIGHT") => b'r',
+        Some(v) if v.eq_ignore_ascii_case("LEFT") => b'l',
+        Some(v) if v.eq_ignore_ascii_case("CENTER") => b'n',
+        Some(v) => {
+            diag.warn(&format!("Illegal value {v} for ALIGN - ignored\n"));
+            UNSET_ALIGN
+        }
+        None => UNSET_ALIGN,
+    }
+}
+
+/// C: the `<FONT>` attributes (htmllex.c:492-496, :388-402) — COLOR, FACE
+/// and POINT-SIZE through `doInt` (0..=255).
+fn font_attrs(attrs: &[(String, String)], diag: &mut HtmlDiag) -> FontSpec {
     FontSpec {
         name: attr_of(attrs, "face").map(str::to_string),
         color: attr_of(attrs, "color").map(str::to_string),
         size: attr_of(attrs, "point-size")
-            .and_then(|v| v.trim().parse::<f64>().ok())
+            .and_then(|v| do_int(diag, v, "POINT-SIZE", 0, 255))
+            .map(|b| b as f64)
             .unwrap_or(-1.0),
         flags: 0,
     }
 }
 
-/// C: `cellborderfn` (htmllex.c:237-247) — the `CELLBORDER` attribute, a
-/// table-only key (htmllex.c:440; the cell table has no such row).  `doInt`
-/// clamps the accepted range to `0..=INT8_MAX` and a rejection leaves the
-/// `-1` sentinel (`mkTbl`, htmllex.c:601) untouched.
-fn table_cellborder(attrs: &[(String, String)]) -> Option<i8> {
-    attrs
-        .iter()
-        .find(|(k, _)| k == "cellborder")
-        .and_then(|(_, v)| {
-            let t = v.trim_start();
-            let digits: String = t
-                .trim_start_matches('+')
-                .chars()
-                .take_while(|c| c.is_ascii_digit())
-                .collect();
-            if digits.is_empty() {
-                return None;
-            }
-            digits.parse::<i64>().ok().filter(|n| *n <= i8::MAX as i64).map(|n| n as i8)
-        })
-}
-
-/// C: the `TABLE`/`TD` attributes that affect layout.
-fn data_from_attrs(attrs: &[(String, String)]) -> Data {
-    let mut d = Data::default();
+/// C: the `<IMG>` attributes (img_items, htmllex.c:504-507) — only SRC and
+/// SCALE exist; anything else warns.  `None` = the attribute is absent (C's
+/// NULL `img->src`).
+fn img_attrs(attrs: &[(String, String)], diag: &mut HtmlDiag) -> Option<String> {
+    let mut src = None;
     for (k, v) in attrs {
         match k.as_str() {
-            "border" => {
-                d.border = v.trim().parse().unwrap_or(DEFAULT_BORDER);
-                d.flags |= BORDER_SET;
-            }
-            "cellpadding" => {
-                d.pad = v.trim().parse().unwrap_or(DEFAULT_CELLPADDING);
-                d.flags |= PAD_SET;
-            }
-            "cellspacing" => {
-                d.space = v.trim().parse().unwrap_or(DEFAULT_CELLSPACING);
-                d.flags |= SPACE_SET;
-            }
-            "width" => d.width = v.trim().parse().unwrap_or(0),
-            "height" => d.height = v.trim().parse().unwrap_or(0),
-            "bgcolor" => d.bgcolor = Some(v.to_string()),
-            "color" => d.pencolor = Some(v.to_string()),
-            "port" => d.port = Some(v.to_string()),
-            "sides" => {
-                // sidesfn (htmllex.c:96-120): each letter ORs its side in,
-                // and a mask covering all four sides is dropped
-                let mut flags = 0u16;
-                for c in v.chars() {
-                    match c.to_ascii_lowercase() {
-                        'l' => flags |= BORDER_LEFT,
-                        't' => flags |= BORDER_TOP,
-                        'r' => flags |= BORDER_RIGHT,
-                        'b' => flags |= BORDER_BOTTOM,
-                        _ => {
-                            crate::common::warn_stderr(&format!(
-                                "Unrecognized character '{}' ({}) in sides attribute\n",
-                                c, c as u32
-                            ));
-                        }
-                    }
-                }
-                if flags != BORDER_MASK {
-                    d.flags |= flags;
-                }
-            }
-            "style" => {
-                for part in v.split(',') {
-                    match part.trim().to_ascii_lowercase().as_str() {
-                        "rounded" => d.style.rounded = true,
-                        "dashed" => d.style.dashed = true,
-                        "dotted" => d.style.dotted = true,
-                        "invis" | "invisible" => d.style.invisible = true,
-                        "radial" => d.style.radial = true,
-                        _ => {}
-                    }
-                }
-            }
-            "align" => match v.to_ascii_uppercase().as_str() {
-                "LEFT" => d.flags |= HALIGN_LEFT,
-                "RIGHT" => d.flags |= HALIGN_RIGHT,
-                "TEXT" => d.flags |= HALIGN_TEXT,
-                _ => {}
-            },
-            "valign" => match v.to_ascii_uppercase().as_str() {
-                "TOP" => d.flags |= VALIGN_TOP,
-                "BOTTOM" => d.flags |= VALIGN_BOTTOM,
-                _ => {}
-            },
-            "balign" => match v.to_ascii_uppercase().as_str() {
-                "LEFT" => d.flags |= BALIGN_LEFT,
-                "RIGHT" => d.flags |= BALIGN_RIGHT,
-                _ => {}
-            },
-            _ => {}
+            "src" => src = Some(v.clone()),
+            "scale" => {}
+            _ => do_attrs_warn(diag, k, "<IMG>"),
         }
     }
-    d
+    src
 }
 
-/// The span counts of a `<TD>`.
-fn cell_span_attrs(attrs: &[(String, String)]) -> (u16, u16) {
-    (
-        attr_of(attrs, "colspan")
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(1),
-        attr_of(attrs, "rowspan")
-            .and_then(|v| v.trim().parse().ok())
-            .unwrap_or(1),
-    )
+/// `doAttrs`'s fallthrough (htmllex.c:549-551): an unknown attribute name
+/// warns with the element's canonical spelling.
+fn do_attrs_warn(diag: &mut HtmlDiag, name: &str, elem: &str) {
+    diag.warn(&format!("Illegal attribute {name} in {elem} - ignored\n"));
+}
+
+/// C: the `<TABLE>` attribute set (`tbl_items`, htmllex.c:436-459) — the
+/// value handlers folded into one walk, `mkTbl`'s defaults intact.  Returns
+/// the layout data, the CELLBORDER sentinel and the ROWS/COLUMNS flags.
+fn table_attrs(
+    attrs: &[(String, String)],
+    diag: &mut HtmlDiag,
+) -> (Data, Option<i8>, bool, bool) {
+    let mut d = Data::default();
+    let mut cellborder: Option<i8> = None;
+    let mut hrule = false;
+    let mut vrule = false;
+    for (k, v) in attrs {
+        match k.as_str() {
+            "align" => halign(&mut d, v, diag, ""),
+            "bgcolor" => d.bgcolor = Some(v.clone()),
+            "border" => {
+                if let Some(b) = do_int(diag, v, "BORDER", 0, 255) {
+                    d.border = b as u8;
+                    d.flags |= BORDER_SET;
+                }
+            }
+            "cellborder" => {
+                cellborder = do_int(diag, v, "CELLBORDER", 0, 127).map(|b| b as i8);
+            }
+            "cellpadding" => {
+                if let Some(b) = do_int(diag, v, "CELLPADDING", 0, 255) {
+                    d.pad = b as u8;
+                    d.flags |= PAD_SET;
+                }
+            }
+            "cellspacing" => {
+                if let Some(b) = do_int(diag, v, "CELLSPACING", -128, 127) {
+                    d.space = b as u8;
+                    d.flags |= SPACE_SET;
+                }
+            }
+            "color" => d.pencolor = Some(v.clone()),
+            "columns" => {
+                // columnsfn (htmllex.c:248-257): only the first character is
+                // checked — `*x` is accepted silently
+                if v.starts_with('*') {
+                    vrule = true;
+                } else {
+                    diag.warn(&format!("Unknown value {v} for COLUMNS - ignored\n"));
+                }
+            }
+            "fixedsize" => fixedsize(&mut d, v, diag),
+            "gradientangle" => {
+                if let Some(a) = do_int(diag, v, "GRADIENTANGLE", 0, 360) {
+                    d.gradientangle = a as u16;
+                }
+            }
+            "height" => {
+                if let Some(h) = do_int(diag, v, "HEIGHT", 0, 65535) {
+                    d.height = h as u16;
+                }
+            }
+            "href" => d.href = Some(v.clone()),
+            "id" => d.id = Some(v.clone()),
+            "port" => d.port = Some(v.clone()),
+            "rows" => {
+                if v.starts_with('*') {
+                    hrule = true;
+                } else {
+                    diag.warn(&format!("Unknown value {v} for ROWS - ignored\n"));
+                }
+            }
+            "sides" => sides(&mut d, v, diag),
+            "style" => style(&mut d, v, diag),
+            "target" => d.target = Some(v.clone()),
+            "title" | "tooltip" => d.title = Some(v.clone()),
+            "valign" => valign(&mut d, v, diag),
+            "width" => {
+                if let Some(w) = do_int(diag, v, "WIDTH", 0, 65535) {
+                    d.width = w as u16;
+                }
+            }
+            _ => do_attrs_warn(diag, k, "<TABLE>"),
+        }
+    }
+    (d, cellborder, hrule, vrule)
+}
+
+/// C: the `<TD>` attribute set (`cell_items`, htmllex.c:461-484) — the
+/// table set plus ROWSPAN/COLSPAN and BALIGN, minus CELLBORDER/COLUMNS/ROWS.
+fn cell_attrs(attrs: &[(String, String)], diag: &mut HtmlDiag) -> (Data, u16, u16) {
+    let mut d = Data::default();
+    let (mut colspan, mut rowspan) = (1u16, 1u16);
+    for (k, v) in attrs {
+        match k.as_str() {
+            "align" => halign(&mut d, v, diag, " in TD"),
+            "balign" => {
+                // balignfn (htmllex.c:322-333)
+                match v.to_ascii_uppercase().as_str() {
+                    "LEFT" => d.flags |= BALIGN_LEFT,
+                    "RIGHT" => d.flags |= BALIGN_RIGHT,
+                    "CENTER" => {}
+                    _ => diag.warn(&format!("Illegal value {v} for BALIGN in TD - ignored\n")),
+                }
+            }
+            "bgcolor" => d.bgcolor = Some(v.clone()),
+            "border" => {
+                if let Some(b) = do_int(diag, v, "BORDER", 0, 255) {
+                    d.border = b as u8;
+                    d.flags |= BORDER_SET;
+                }
+            }
+            "cellpadding" => {
+                if let Some(b) = do_int(diag, v, "CELLPADDING", 0, 255) {
+                    d.pad = b as u8;
+                    d.flags |= PAD_SET;
+                }
+            }
+            "cellspacing" => {
+                if let Some(b) = do_int(diag, v, "CELLSPACING", -128, 127) {
+                    d.space = b as u8;
+                    d.flags |= SPACE_SET;
+                }
+            }
+            "color" => d.pencolor = Some(v.clone()),
+            "colspan" => {
+                // colspanfn (htmllex.c:366-379)
+                match do_int(diag, v, "COLSPAN", 0, 65535) {
+                    None => {}
+                    Some(0) => diag.warn("COLSPAN value cannot be 0 - ignored\n"),
+                    Some(n) => colspan = n as u16,
+                }
+            }
+            "fixedsize" => fixedsize(&mut d, v, diag),
+            "gradientangle" => {
+                if let Some(a) = do_int(diag, v, "GRADIENTANGLE", 0, 360) {
+                    d.gradientangle = a as u16;
+                }
+            }
+            "height" => {
+                if let Some(h) = do_int(diag, v, "HEIGHT", 0, 65535) {
+                    d.height = h as u16;
+                }
+            }
+            "href" => d.href = Some(v.clone()),
+            "id" => d.id = Some(v.clone()),
+            "port" => d.port = Some(v.clone()),
+            "rowspan" => {
+                // rowspanfn (htmllex.c:351-364)
+                match do_int(diag, v, "ROWSPAN", 0, 65535) {
+                    None => {}
+                    Some(0) => diag.warn("ROWSPAN value cannot be 0 - ignored\n"),
+                    Some(n) => rowspan = n as u16,
+                }
+            }
+            "sides" => sides(&mut d, v, diag),
+            "style" => style(&mut d, v, diag),
+            "target" => d.target = Some(v.clone()),
+            "title" | "tooltip" => d.title = Some(v.clone()),
+            "valign" => valign(&mut d, v, diag),
+            "width" => {
+                if let Some(w) = do_int(diag, v, "WIDTH", 0, 65535) {
+                    d.width = w as u16;
+                }
+            }
+            _ => do_attrs_warn(diag, k, "<TD>"),
+        }
+    }
+    (d, colspan, rowspan)
+}
+
+/// halignfn (table) / cell_halignfn (TD) — the TD spelling of the message
+/// appends "in TD".
+fn halign(d: &mut Data, v: &str, diag: &mut HtmlDiag, suffix: &str) {
+    let hit = match () {
+        _ if v.eq_ignore_ascii_case("LEFT") => {
+            d.flags |= HALIGN_LEFT;
+            true
+        }
+        _ if v.eq_ignore_ascii_case("RIGHT") => {
+            d.flags |= HALIGN_RIGHT;
+            true
+        }
+        _ if v.eq_ignore_ascii_case("TEXT") && suffix == " in TD" => {
+            d.flags |= HALIGN_TEXT;
+            true
+        }
+        _ if v.eq_ignore_ascii_case("CENTER") => true,
+        _ => false,
+    };
+    if !hit {
+        if suffix == " in TD" {
+            diag.warn(&format!("Illegal value {v} for ALIGN in TD - ignored\n"));
+        } else {
+            diag.warn(&format!("Illegal value {v} for ALIGN - ignored\n"));
+        }
+    }
+}
+
+fn valign(d: &mut Data, v: &str, diag: &mut HtmlDiag) {
+    match v.to_ascii_uppercase().as_str() {
+        "BOTTOM" => d.flags |= VALIGN_BOTTOM,
+        "TOP" => d.flags |= VALIGN_TOP,
+        "MIDDLE" => {}
+        _ => diag.warn(&format!("Illegal value {v} for VALIGN - ignored\n")),
+    }
+}
+
+/// fixedsizefn (htmllex.c:270-279): TRUE sets the flag, FALSE is fine.
+fn fixedsize(d: &mut Data, v: &str, diag: &mut HtmlDiag) {
+    if v.eq_ignore_ascii_case("TRUE") {
+        d.flags |= FIXED_FLAG;
+    } else if !v.eq_ignore_ascii_case("FALSE") {
+        diag.warn(&format!("Illegal value {v} for FIXEDSIZE - ignored\n"));
+    }
+}
+
+/// sidesfn (htmllex.c:96-122): each letter ORs its side in, an unknown
+/// character warns (returning 0 — the sides warning does NOT raise the
+/// continuation-qualifying warn flag, ORACLE-probed), and a mask covering
+/// all four sides is dropped (behaving as unset).
+fn sides(d: &mut Data, v: &str, diag: &mut HtmlDiag) {
+    let mut flags = 0u16;
+    let mut noisy = false;
+    for c in v.bytes() {
+        match c.to_ascii_lowercase() {
+            b'l' => flags |= BORDER_LEFT,
+            b't' => flags |= BORDER_TOP,
+            b'r' => flags |= BORDER_RIGHT,
+            b'b' => flags |= BORDER_BOTTOM,
+            _ => {
+                // C prints the byte as a char and as a number; the model is
+                // one char per byte, so the same byte renders both ways
+                diag.warn(&format!(
+                    "Unrecognized character '{}' ({}) in sides attribute\n",
+                    c as char, c
+                ));
+                noisy = true;
+            }
+        }
+    }
+    if noisy {
+        // sidesfn returns 0 even after the warning
+        return;
+    }
+    if flags != BORDER_MASK {
+        d.flags |= flags;
+    }
+    d.sides = flags as u8;
+}
+
+/// stylefn (htmllex.c:134-161): tokens split on space or comma.
+fn style(d: &mut Data, v: &str, diag: &mut HtmlDiag) {
+    for tk in v.split([' ', ',']).filter(|t| !t.is_empty()) {
+        match tk.to_ascii_uppercase().as_str() {
+            "ROUNDED" => d.style.rounded = true,
+            "RADIAL" => d.style.radial = true,
+            "SOLID" => {
+                d.style.dotted = false;
+                d.style.dashed = false;
+            }
+            "INVISIBLE" | "INVIS" => d.style.invisible = true,
+            "DOTTED" => d.style.dotted = true,
+            "DASHED" => d.style.dashed = true,
+            _ => diag.warn(&format!("Illegal value {tk} for STYLE - ignored\n")),
+        }
+    }
 }
 
 // -------------------------------------------------------------------- sizing
@@ -1192,6 +2569,9 @@ pub fn size_html_tbl(tbl: &mut Tbl, env: &Env) {
         tbl.cells[i].data.pad = pad;
         tbl.cells[i].data.border = border;
         let child_sz = match &mut tbl.cells[i].child {
+            // an <IMG> cell body sizes through the usershape cache
+            // (htmltable.c:592-624); [`size_image_cell`] owns the diagnostics
+            Label::Img(src) => size_image_cell(src, env),
             Label::Tbl(t) => {
                 size_html_tbl(t, env);
                 t.data.b.1
@@ -1453,6 +2833,9 @@ fn pos_html_cell(cell: &mut Cell, pos: (Pt, Pt), sides: u8, parent_pen: Option<&
         ),
     );
     match &mut cell.child {
+        // an `<IMG>` body has no child tree to place (C positions the
+        // image box in the emit half, htmltable.c:1828)
+        Label::Img(_) => {}
         Label::Tbl(t) => {
             let pen = cell.data.pencolor.clone();
             pos_html_tbl(t, cbox, sides, pen.as_deref());
@@ -1541,7 +2924,7 @@ pub fn has_port_id(tbl: &Tbl, id: &str) -> bool {
         }
         match &cell.child {
             Label::Tbl(t) => has_port_id(t, id),
-            Label::Txt(_) => false,
+            Label::Txt(_) | Label::Img(_) => false,
         }
     })
 }

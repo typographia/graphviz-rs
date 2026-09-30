@@ -104,6 +104,13 @@ pub struct PolyTemplate {
     pub distortion: f64,
     pub skew: f64,
     pub option: PolyOption,
+    /// C's `IS_PLAIN` is a **pointer** comparison against `&p_plain`
+    /// (shapes.c:208-211), so only the template bound for the spelling
+    /// `plain` takes poly_init's `width = height = 0` branch (:1962-1963)
+    /// and skips the label padding (:1994-2008) — `plaintext`/`none` share
+    /// the numeric fields but not the identity.  The port carries the bit on
+    /// the template for the same effect.
+    pub plain: bool,
 }
 
 const fn poly(
@@ -122,6 +129,7 @@ const fn poly(
         distortion,
         skew,
         option: PolyOption::PLAIN,
+        plain: false,
     }
 }
 
@@ -143,6 +151,7 @@ const fn poly_o(
         distortion,
         skew,
         option,
+        plain: false,
     }
 }
 
@@ -176,10 +185,12 @@ pub enum PolyDesc {
 }
 
 /// C's `Shapes[]` entries this port does not render, each with the spelling
-/// the loud boundary names.  `cylinder` and `star` bind a custom vertex
-/// generator whose `poly_init` wiring (`poly_desc_t::vertex_gen`,
-/// shapes.c:2215-2224) is not ported, and `epsf`/`custom` need image support.
-const UNPORTED_SHAPES: &[&str] = &["star", "cylinder", "epsf", "custom"];
+/// the loud boundary names.  `epsf`/`custom` need image support.  (`star`
+/// and `cylinder` left this list at T8: their `poly_desc_t::vertex_gen`
+/// wiring, shapes.c:2215-2224, landed in [`poly_init_inner`] and their draw
+/// halves ride the regular polygon walk and the CYLINDER `round_corners`
+/// arm.)
+const UNPORTED_SHAPES: &[&str] = &["epsf", "custom"];
 
 /// C: `bind_shape` (shapes.c:3970) — `streq` table lookup (case sensitive),
 /// `user_shape`'s `Shapes[0]` fallback for anything unknown.
@@ -291,7 +302,12 @@ pub fn bind_shape(name: &str) -> Option<ShapeBind> {
         "egg" => poly(false, 1, 1, 0.0, -0.3, 0.0),
         "triangle" => poly(false, 1, 3, 0.0, 0.0, 0.0),
         "square" => poly(true, 1, 4, 0.0, 0.0, 0.0),
-        "none" | "plaintext" | "plain" => poly(false, 0, 4, 0.0, 0.0, 0.0),
+        "none" | "plaintext" => poly(false, 0, 4, 0.0, 0.0, 0.0),
+        // p_plain (shapes.c:106) — the IS_PLAIN template
+        "plain" => PolyTemplate {
+            plain: true,
+            ..poly(false, 0, 4, 0.0, 0.0, 0.0)
+        },
         "diamond" => poly(false, 1, 4, 45.0, 0.0, 0.0),
         "trapezium" => poly(false, 1, 4, 0.0, -0.4, 0.0),
         "parallelogram" => poly(false, 1, 4, 0.0, 0.0, 0.6),
@@ -662,7 +678,11 @@ fn poly_init_inner(
     // all calculations in floating point POINTS
     let mut width;
     let mut height;
-    if regular {
+    let is_plain = template.plain;
+    if is_plain {
+        width = 0.0;
+        height = 0.0;
+    } else if regular {
         let sz = user_size(graph, id);
         if sz > 0.0 {
             width = sz;
@@ -689,10 +709,11 @@ fn poly_init_inner(
     let mut dimen = label.dimen;
 
     // minimal whitespace around label
-    if dimen.0 > 0.0 || dimen.1 > 0.0 {
+    if (dimen.0 > 0.0 || dimen.1 > 0.0) && !is_plain {
         // shapes.c:1993-2008 — the margin read is `agget` (an empty value
         // still counts as present and sscanf-fails to PAD); a single number
-        // pads BOTH axes with it (`margin=0` therefore pads nothing)
+        // pads BOTH axes with it (`margin=0` therefore pads nothing).  The
+        // IS_PLAIN templates skip the padding entirely (:1994).
         match graph.node_attr(id, "margin") {
             Some(m) => match sscanf_margin(m) {
                 Some((mx, my)) => {
@@ -851,6 +872,28 @@ fn poly_init_inner(
         let mut xmax = 0.0f64;
         let mut ymax = 0.0f64;
         vertices = vec![(0.0, 0.0); outp * sides];
+        if matches!(desc, PolyDesc::Star | PolyDesc::Cylinder) {
+            // shapes.c:2215-2224 — the `poly_desc_t::vertex_gen` branch: the
+            // generator fills the first `sides` slots (calloc'd beyond) and
+            // hands back the (possibly aspect-corrected) bb; the minimum-
+            // dimension/rescale/periphery code below is shared with the
+            // regular walk, exactly as in C
+            match desc {
+                PolyDesc::Star => {
+                    let mut b = bb;
+                    let vs = star_vertices(&mut b);
+                    vertices[..vs.len()].copy_from_slice(&vs);
+                    bb = b;
+                }
+                PolyDesc::Cylinder => {
+                    let vs = cylinder_vertices(bb);
+                    vertices[..vs.len()].copy_from_slice(&vs);
+                }
+                PolyDesc::None => unreachable!("branch condition"),
+            }
+            xmax = bb.0 / 2.0;
+            ymax = bb.1 / 2.0;
+        } else {
         {
             let sectorangle = 2.0 * std::f64::consts::PI / sides as f64;
             let sidelength = (sectorangle / 2.0).sin();
@@ -896,6 +939,7 @@ fn poly_init_inner(
                     break;
                 }
             }
+        }
         }
 
         // apply minimum dimensions
@@ -2070,10 +2114,21 @@ fn port_ids_of(graph: &Graph, id: NodeId) -> PortIds {
     // `poly_port`'s first branch needs an HTML-like label
     let raw_label = graph.node_attr(id, "label").unwrap_or("");
     if graph.node(id).attrs.is_html("label") && !raw_label.is_empty() {
-        return PortIds::HtmlTable(self::html::parse(raw_label).and_then(|label| match label {
-            self::html::Label::Tbl(tbl) => Some(*tbl),
-            self::html::Label::Txt(_) => None,
-        }));
+        // C reads the ALREADY-PARSED tree here (`html_port` on ND_shape_info,
+        // shapes.c:4346+); the port re-parses because the tree is not kept in
+        // the model, so this pass must stay silent — the engine's label parse
+        // printed the diagnostics (T8: the loud/silent split).
+        let mut quiet = self::html::HtmlDiag::new(false);
+        return PortIds::HtmlTable(
+            self::html::parse(raw_label, self::html::charset_to_str(graph), &mut quiet)
+                .and_then(|label| match label {
+                    self::html::Label::Tbl(tbl) => Some(*tbl),
+                    self::html::Label::Txt(_) => None,
+                    // a whole-label `<IMG …>` has no C production; the label
+                    // parse would have failed before any port ran
+                    self::html::Label::Img(_) => None,
+                }),
+        );
     }
     PortIds::Compass
 }
@@ -2096,7 +2151,10 @@ fn port_ids_of(graph: &Graph, id: NodeId) -> PortIds {
 /// `gvc::LayoutFailure::Nop`).
 pub fn warn_unrecognized_ports(graph: &Graph) {
     for text in collect_unrecognized_ports(graph) {
-        crate::common::warn_stderr(&text);
+        // C's formats end in `\n` (shapes.c:364, 2894-2896, 3747-3750); the
+        // collector stores the bare text for the nop-failure path, which
+        // re-prefixes through the CLI's writer, so the newline is added here.
+        crate::common::warn_stderr(&format!("{text}\n"));
     }
 }
 

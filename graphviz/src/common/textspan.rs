@@ -85,6 +85,14 @@ fn get_metrics_for_font_family(font_name: &str) -> &'static FontFamilyMetrics {
             return family;
         }
     }
+    // C: the once-per-font-name notice (textspan_lut.c:776-783) — the
+    // message carries its own `Warning: ` inside the format, so C prints the
+    // prefix doubled (ORACLE-confirmed)
+    if crate::common::once(&format!("metrics-{font_name}")) {
+        crate::common::warn_stderr(&format!(
+            "Warning: no hard-coded metrics for '{font_name}'.  Falling back to 'Times' metrics\n"
+        ));
+    }
     get_metrics_for_font_family("Times")
 }
 
@@ -110,6 +118,14 @@ fn get_metrics_for_font_variant(
 fn estimate_character_width_canonical(variant_metrics: &[i16; 128], character: u32) -> u16 {
     // 非 ASCII 字节(含 UTF-8 多字节的每个字节)回退到空格宽度。
     let character = if character >= 128 {
+        // C: the once-per-process notice above the fallback
+        // (textspan_lut.c:808-815; the message carries its own `Warning: `
+        // prefix INSIDE the format, so C prints it doubled)
+        if crate::common::once("width-non-ascii") {
+            crate::common::warn_stderr(&format!(
+                "Warning: no value for width of non-ASCII character {character}. Falling back to width of space character\n"
+            ));
+        }
         u32::from(b' ')
     } else {
         character
@@ -117,6 +133,11 @@ fn estimate_character_width_canonical(variant_metrics: &[i16; 128], character: u
     let width = variant_metrics[usize::try_from(character).expect("character < 128")];
     if width == -1 {
         // 未知 ASCII 字符回退到 0。
+        if crate::common::once("width-ascii") {
+            crate::common::warn_stderr(&format!(
+                "Warning: no value for width of ASCII character {character}. Falling back to 0\n"
+            ));
+        }
         return 0;
     }
     debug_assert!(width >= 0);
