@@ -1982,6 +1982,35 @@ fn record_compass_ports_match_the_reference() {
     }
 }
 
+/// Found during the T9 baseline: a filled record/Mrecord body keeps its
+/// pencolor stroke — `record_gencode` (shapes.c:3860-3925) is its own gencode
+/// and never runs poly_gencode's peripheries==0 "boundary transparent" rule
+/// (shapes.c:3012-3015), so the body draws `stroke="black"` (or the custom
+/// pencolor). Poly shapes with no boundary (plaintext, `peripheries=0`) DO
+/// take the transparent boundary when filled — pinned alongside as the
+/// contrast.
+#[test]
+fn record_filled_keeps_its_pencolor_stroke() {
+    let Some(dot) = oracle() else { return };
+    for src in [
+        // square record, filled: the body polygon carries the black stroke
+        r#"digraph{a[pos="0,0", shape=record,style=filled,fillcolor=palegreen,label="x|y"]}"#,
+        // Mrecord forces the rounded body (shapes.c:3913) — same stroke rule
+        r#"digraph{a[pos="0,0", shape=Mrecord,style=filled,fillcolor=palegreen,label="<p1> x|<p2> y"]}"#,
+        // explicit rounded on a plain record
+        r#"digraph{a[pos="0,0", shape=record,style="rounded,filled",fillcolor=lightblue,label="x|y"]}"#,
+        // a custom pencolor survives the fill
+        r#"digraph{a[pos="0,0", shape=record,style=filled,pencolor=blue,fillcolor=lightgreen,label="x"]}"#,
+        // unfilled records never touch the rule
+        r#"digraph{a[pos="0,0", shape=record,label="x|y"]}"#,
+        // the poly contrast: no boundary + filled → the boundary IS transparent
+        r#"digraph{a[pos="0,0", shape=plaintext,style=filled,fillcolor=lightblue,label="x"]}"#,
+        r#"digraph{a[pos="0,0", shape=box,peripheries=0,style=filled,fillcolor=lightblue,label="x"]}"#,
+    ] {
+        assert_port_case(&dot, src, true);
+    }
+}
+
 /// Fix round 4 (F-2): C's `chkPort` (utils.c:487-505) splits the attribute at
 /// the **first** colon — poly aims with the *pre*-colon name (the post-colon
 /// part is ignored by `poly_port`'s non-HTML branch, shapes.c:2917), record

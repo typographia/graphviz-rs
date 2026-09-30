@@ -4196,7 +4196,12 @@ fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
 
     let mut peripheries = match &n.shape {
         Shape::Poly { info, .. } => info.peripheries,
-        _ => 0,
+        // record_gencode (shapes.c:3860-3925) is its own gencode: it never
+        // runs poly_gencode's peripheries==0 rule (shapes.c:3012-3015), so a
+        // filled record keeps its pencolor stroke. The record body always
+        // has a boundary, so 1 keeps that rule inert on this path (nothing
+        // else in the record arm reads peripheries).
+        Shape::Record { .. } => 1,
     };
     // if no boundary but filled, set boundary color to transparent
     // (poly_gencode) — a point takes the FILL color instead
