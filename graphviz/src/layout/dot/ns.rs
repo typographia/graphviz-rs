@@ -242,13 +242,17 @@ fn init_rank(ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, ns: &mut Network
         ctr += 1;
         // The in/out lists are not mutated by this loop; the snapshots are
         // C's iteration order verbatim.
-        let inn = st.node[v].inn.clone();
-        for e in inn {
+        // T9-C F5: index reads — the body writes ND_rank/ND_priority, but
+        // never touches the in/out lists, so C's in-place walk is preserved.
+        let inn_len = st.node[v].inn.len();
+        for i in 0..inn_len {
+            let e = st.node[v].inn[i];
             let t = st.edge[e].tail;
             st.node[v].rank = st.node[v].rank.max(st.node[t].rank + st.edge[e].minlen);
         }
-        let out = st.node[v].out.clone();
-        for e in out {
+        let out_len = st.node[v].out.len();
+        for i in 0..out_len {
+            let e = st.node[v].out[i];
             let h = st.edge[e].head;
             st.node[h].priority -= 1;
             if st.node[h].priority <= 0 {
@@ -335,9 +339,10 @@ fn dfs_enter_outedge(st: &DotState, v: VNodeId, low: i32, lim: i32) -> Option<Ed
         // so pushes inside the body survive as work for later iterations.
         let v = todo.pop().unwrap();
 
-        // `for (int i = 0; (e = ND_out(v).list[i]); i++)`
-        let out = st.node[v].out.clone();
-        for e in out {
+        // `for (int i = 0; (e = ND_out(v).list[i]); i++)` — T9-C F5: C walks
+        // the list in place (ns.c:222); the port iterates by reference (the
+        // frame's pushes go to the local `todo`, never into `st`).
+        for &e in &st.node[v].out {
             if !tree_edge(st, e) {
                 let h = st.edge[e].head;
                 if !seq(low, st.node[h].lim, lim) {
@@ -355,8 +360,7 @@ fn dfs_enter_outedge(st: &DotState, v: VNodeId, low: i32, lim: i32) -> Option<Ed
             }
         }
         // `for (int i = 0; (e = ND_tree_in(v).list[i]) && Slack > 0; i++)`
-        let tin = st.node[v].tree_in.clone();
-        for e in tin {
+        for &e in &st.node[v].tree_in {
             if best_slack <= 0 {
                 break;
             }
@@ -379,8 +383,7 @@ fn dfs_enter_inedge(st: &DotState, v: VNodeId, low: i32, lim: i32) -> Option<Edg
         // `v = LIST_POP_BACK(&todo)` — popped before processing, as above.
         let v = todo.pop().unwrap();
 
-        let inn = st.node[v].inn.clone();
-        for e in inn {
+        for &e in &st.node[v].inn {
             if !tree_edge(st, e) {
                 let t = st.edge[e].tail;
                 if !seq(low, st.node[t].lim, lim) {
@@ -397,8 +400,7 @@ fn dfs_enter_inedge(st: &DotState, v: VNodeId, low: i32, lim: i32) -> Option<Edg
                 }
             }
         }
-        let tout = st.node[v].tree_out.clone();
-        for e in tout {
+        for &e in &st.node[v].tree_out {
             if best_slack <= 0 {
                 break;
             }
@@ -506,13 +508,14 @@ fn tight_subtree_search(
         let mut updated = false;
 
         // `for (; (e = ND_in(top->v).list[top->in_i]); top->in_i++)`
+        // T9-C F5: iterate the live list (no per-frame snapshot).
         let branch = {
             let top = todo.last().unwrap();
-            let inn = st.node[top.v].inn.clone();
+            let inn_len = st.node[top.v].inn.len();
             let mut i = top.in_i;
             let mut b = None;
-            while i < inn.len() {
-                let e = inn[i];
+            while i < inn_len {
+                let e = st.node[top.v].inn[i];
                 if tree_edge(st, e) {
                     i += 1;
                     continue;
@@ -549,11 +552,11 @@ fn tight_subtree_search(
         // the ND_out half (ns.c:369-391), mirrored
         let branch = {
             let top = todo.last().unwrap();
-            let out = st.node[top.v].out.clone();
+            let out_len = st.node[top.v].out.len();
             let mut i = top.out_i;
             let mut b = None;
-            while i < out.len() {
-                let e = out[i];
+            while i < out_len {
+                let e = st.node[top.v].out[i];
                 if tree_edge(st, e) {
                     i += 1;
                     continue;
@@ -713,11 +716,11 @@ fn inter_tree_edge_search(st: &mut DotState, subtrees: &mut [Subtree], v: VNodeI
         // `for (; (e = ND_out(s->v).list[s->out_i]) != NULL; ++s->out_i)`
         let branch = {
             let s = todo.last().unwrap();
-            let out = st.node[s.v].out.clone();
+            let out_len = st.node[s.v].out.len();
             let mut i = s.out_i;
             let mut b = None;
-            while i < out.len() {
-                let e = out[i];
+            while i < out_len {
+                let e = st.node[s.v].out[i];
                 if tree_edge(st, e) {
                     let h = st.edge[e].head;
                     if Some(h) == s.from {
@@ -755,11 +758,11 @@ fn inter_tree_edge_search(st: &mut DotState, subtrees: &mut [Subtree], v: VNodeI
         // the following code must mirror the above, but for in-edges
         let branch = {
             let s = todo.last().unwrap();
-            let inn = st.node[s.v].inn.clone();
+            let inn_len = st.node[s.v].inn.len();
             let mut i = s.in_i;
             let mut b = None;
-            while i < inn.len() {
-                let e = inn[i];
+            while i < inn_len {
+                let e = st.node[s.v].inn[i];
                 if tree_edge(st, e) {
                     let t = st.edge[e].tail;
                     if Some(t) == s.from {
@@ -866,15 +869,19 @@ fn st_extract_min(
 /// bounded by the tree size, C burns the same stack.
 fn tree_adjust(st: &mut DotState, v: VNodeId, from: Option<VNodeId>, delta: i32) {
     st.node[v].rank += delta;
-    let tin = st.node[v].tree_in.clone();
-    for e in tin {
+    // T9-C F5: per-element index reads — the recursive callee needs &mut,
+    // but only writes ND_rank, so the tree lists it walks are stable.
+    let tin_len = st.node[v].tree_in.len();
+    for i in 0..tin_len {
+        let e = st.node[v].tree_in[i];
         let w = st.edge[e].tail;
         if Some(w) != from {
             tree_adjust(st, w, Some(v), delta);
         }
     }
-    let tout = st.node[v].tree_out.clone();
-    for e in tout {
+    let tout_len = st.node[v].tree_out.len();
+    for i in 0..tout_len {
+        let e = st.node[v].tree_out[i];
         let w = st.edge[e].head;
         if Some(w) != from {
             tree_adjust(st, w, Some(v), delta);
@@ -1009,15 +1016,19 @@ fn treeupdate(st: &mut DotState, mut v: VNodeId, w: VNodeId, cutvalue: i32, dir:
 /// `rerank` (ns.c:691-702): shift `v`'s whole subtree.  Recursive like C.
 fn rerank(st: &mut DotState, v: VNodeId, delta: i32) {
     st.node[v].rank -= delta;
-    let tout = st.node[v].tree_out.clone();
-    for e in tout {
+    // T9-C F5: per-element index reads — the recursive callee needs &mut st
+    // (it writes ND_rank only, so the tree lists stay stable, as in C).
+    let tout_len = st.node[v].tree_out.len();
+    for i in 0..tout_len {
+        let e = st.node[v].tree_out[i];
         if Some(e) != st.node[v].par {
             let h = st.edge[e].head;
             rerank(st, h, delta);
         }
     }
-    let tin = st.node[v].tree_in.clone();
-    for e in tin {
+    let tin_len = st.node[v].tree_in.len();
+    for i in 0..tin_len {
+        let e = st.node[v].tree_in[i];
         if Some(e) != st.node[v].par {
             let t = st.edge[e].tail;
             rerank(st, t, delta);
@@ -1119,8 +1130,7 @@ fn free_tree_list(st: &mut DotState, ns: &mut NetworkSimplex, g: GraphIx) {
 
 /// `LR_balance` (ns.c:778-796).
 fn lr_balance(st: &mut DotState, ns: &mut NetworkSimplex) {
-    let tree = ns.tree_edge.clone();
-    for e in tree {
+    for &e in &ns.tree_edge {
         if st.edge[e].cutvalue == 0 {
             let Some(f) = enter_edge(st, e) else {
                 continue;
@@ -1236,13 +1246,17 @@ fn tb_balance(g: &Graph, st: &mut DotState, ns: &mut NetworkSimplex) {
         let mut outweight = 0;
         let mut low = 0;
         let mut high = maxrank;
-        let inn = st.node[n].inn.clone();
-        for e in inn {
+        // T9-C F5: index reads (the body writes ND_rank and clears the
+        // tree lists — never these in/out lists).
+        let inn_len = st.node[n].inn.len();
+        for i in 0..inn_len {
+            let e = st.node[n].inn[i];
             inweight += st.edge[e].weight;
             low = low.max(st.node[st.edge[e].tail].rank + st.edge[e].minlen);
         }
-        let out = st.node[n].out.clone();
-        for e in out {
+        let out_len = st.node[n].out.len();
+        for i in 0..out_len {
+            let e = st.node[n].out[i];
             outweight += st.edge[e].weight;
             high = high.min(st.node[st.edge[e].head].rank - st.edge[e].minlen);
         }
@@ -1291,22 +1305,25 @@ fn init_graph(st: &mut DotState, ns: &mut NetworkSimplex, g: GraphIx) -> bool {
     let mut n = st.graph(g).nlist;
     while let Some(v) = n {
         st.node[v].priority = 0;
-        let inn = st.node[v].inn.clone();
-        for e in &inn {
+        // T9-C F5: index reads — the body resets cut values and REPLACES the
+        // tree Vecs (never the in/out lists being read).
+        let inn_len = st.node[v].inn.len();
+        for i in 0..inn_len {
+            let e = st.node[v].inn[i];
             st.node[v].priority += 1;
-            st.edge[*e].cutvalue = 0;
-            st.edge[*e].tree_index = -1;
-            if st.node[st.edge[*e].head].rank - st.node[st.edge[*e].tail].rank
-                < st.edge[*e].minlen
+            st.edge[e].cutvalue = 0;
+            st.edge[e].tree_index = -1;
+            if st.node[st.edge[e].head].rank - st.node[st.edge[e].tail].rank
+                < st.edge[e].minlen
             {
                 feasible = false;
             }
         }
         // `ND_tree_in(n).list = gv_calloc(i + 1, …); ND_tree_in(n).size = 0;`
         // — fresh tree lists per call; the +1 NULL slot is the Vec's slack.
-        st.node[v].tree_in = Vec::with_capacity(inn.len() + 1);
-        let out = st.node[v].out.clone();
-        st.node[v].tree_out = Vec::with_capacity(out.len() + 1);
+        let out_len = st.node[v].out.len();
+        st.node[v].tree_in = Vec::with_capacity(inn_len + 1);
+        st.node[v].tree_out = Vec::with_capacity(out_len + 1);
         n = st.node[v].next;
     }
     feasible
@@ -1427,8 +1444,7 @@ fn x_cutval(_ctx: &mut LayoutCtx, st: &mut DotState, f: EdgeIx) -> Result<(), La
     };
 
     let mut sum = 0i32;
-    let out = st.node[v].out.clone();
-    for e in out {
+    for &e in &st.node[v].out {
         match sum.checked_add(x_val(st, e, v, dir)) {
             Some(s) => sum = s,
             None => {
@@ -1441,8 +1457,7 @@ fn x_cutval(_ctx: &mut LayoutCtx, st: &mut DotState, f: EdgeIx) -> Result<(), La
             }
         }
     }
-    let inn = st.node[v].inn.clone();
-    for e in inn {
+    for &e in &st.node[v].inn {
         match sum.checked_add(x_val(st, e, v, dir)) {
             Some(s) => sum = s,
             None => {
@@ -1517,11 +1532,11 @@ fn dfs_cutval(
         // `for (; (e = ND_tree_out(top->v).list[top->out_i]); ++top->out_i)`
         let branch = {
             let top = todo.last().unwrap();
-            let tout = st.node[top.v].tree_out.clone();
+            let list = &st.node[top.v].tree_out;
             let mut i = top.out_i;
             let mut b = None;
-            while i < tout.len() {
-                let e = tout[i];
+            while i < list.len() {
+                let e = list[i];
                 if Some(e) != top.par {
                     b = Some((e, i));
                     break;
@@ -1544,11 +1559,11 @@ fn dfs_cutval(
         // the ND_tree_in half (ns.c:1140-1147), mirrored
         let branch = {
             let top = todo.last().unwrap();
-            let tin = st.node[top.v].tree_in.clone();
+            let list = &st.node[top.v].tree_in;
             let mut i = top.in_i;
             let mut b = None;
-            while i < tin.len() {
-                let e = tin[i];
+            while i < list.len() {
+                let e = list[i];
                 if Some(e) != top.par {
                     b = Some((e, i));
                     break;
@@ -1607,11 +1622,11 @@ fn dfs_range_init(st: &mut DotState, v: VNodeId) -> i32 {
         // advances past every examined edge, including on push.
         let branch = {
             let s = todo.last().unwrap();
-            let tout = st.node[s.v].tree_out.clone();
+            let list = &st.node[s.v].tree_out;
             let mut i = s.tree_out_i;
             let mut b = None;
-            while i < tout.len() {
-                let e = tout[i];
+            while i < list.len() {
+                let e = list[i];
                 i += 1;
                 if Some(e) != s.par {
                     b = Some((e, i));
@@ -1636,11 +1651,11 @@ fn dfs_range_init(st: &mut DotState, v: VNodeId) -> i32 {
         // the ND_tree_in ladder (ns.c:1207-1219), mirrored
         let branch = {
             let s = todo.last().unwrap();
-            let tin = st.node[s.v].tree_in.clone();
+            let list = &st.node[s.v].tree_in;
             let mut i = s.tree_in_i;
             let mut b = None;
-            while i < tin.len() {
-                let e = tin[i];
+            while i < list.len() {
+                let e = list[i];
                 i += 1;
                 if Some(e) != s.par {
                     b = Some((e, i));
@@ -1693,11 +1708,11 @@ fn dfs_range(st: &mut DotState, v: VNodeId, par: Option<EdgeIx>, low: i32) -> i3
 
         let branch = {
             let s = todo.last().unwrap();
-            let tout = st.node[s.v].tree_out.clone();
+            let list = &st.node[s.v].tree_out;
             let mut i = s.tree_out_i;
             let mut b = None;
-            while i < tout.len() {
-                let e = tout[i];
+            while i < list.len() {
+                let e = list[i];
                 i += 1;
                 if Some(e) != s.par {
                     b = Some((e, i));
@@ -1725,11 +1740,11 @@ fn dfs_range(st: &mut DotState, v: VNodeId, par: Option<EdgeIx>, low: i32) -> i3
 
         let branch = {
             let s = todo.last().unwrap();
-            let tin = st.node[s.v].tree_in.clone();
+            let list = &st.node[s.v].tree_in;
             let mut i = s.tree_in_i;
             let mut b = None;
-            while i < tin.len() {
-                let e = tin[i];
+            while i < list.len() {
+                let e = list[i];
                 i += 1;
                 if Some(e) != s.par {
                     b = Some((e, i));
