@@ -511,7 +511,7 @@ fn agdelete(g: &mut Graph, st: &mut DotState, clust: GraphIx, id: VNodeId) {
             st.touch_model(i); // the enumeration index (see DotState::touch_model)
             let sub = g.subgraph_mut(&p);
             sub.nodes.remove(&name);
-            sub.edges.retain(|e| e.tail != id && e.head != id);
+            sub.retain_edges(|e| e.tail != id && e.head != id); // T9-C F4
         }
     }
 }

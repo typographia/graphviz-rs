@@ -2029,7 +2029,7 @@ digraph G {
             })
             .expect("a graph lacking the last root edge");
         let tpath = st.graph(target).path.clone();
-        g.subgraph_mut(&tpath).edges.push(img);
+        g.subgraph_mut(&tpath).push_edge(img);
         st.touch_model(target);
         check(&st, &g);
 

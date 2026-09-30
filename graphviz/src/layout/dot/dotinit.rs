@@ -1339,7 +1339,7 @@ fn remove_fill(g: &mut Graph, st: &mut DotState) {
         for p in g.all_graph_paths() {
             let sub = g.subgraph_mut(&p);
             sub.nodes.remove(&name);
-            sub.edges.retain(|e| e.tail != n && e.head != n);
+            sub.retain_edges(|e| e.tail != n && e.head != n); // T9-C F4
         }
     }
     // agdelsubg(g, sg)

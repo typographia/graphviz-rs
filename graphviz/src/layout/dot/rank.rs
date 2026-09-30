@@ -666,7 +666,9 @@ fn delete_node(g: &mut Graph, st: &mut DotState, gi: GraphIx, id: VNodeId) {
         st.touch_model(d); // the enumeration index (see DotState::touch_model)
         let sub = g.subgraph_mut(&p);
         sub.nodes.remove(&name);
-        sub.edges.retain(|e| e.tail != id && e.head != id);
+        // T9-C F4: retain through the model so the edge probe index drops
+        // with the positions it served (Graph::retain_edges).
+        sub.retain_edges(|e| e.tail != id && e.head != id);
     }
 }
 
@@ -683,7 +685,7 @@ fn install_edge_up(g: &mut Graph, st: &mut DotState, gi: GraphIx, edge: EdgeIx) 
             return;
         }
         st.touch_model(cur); // the enumeration index
-        g.subgraph_mut(&path).edges.push(image.clone());
+        g.subgraph_mut(&path).push_edge(image.clone()); // T9-C F4: keep the probe index current
         match st.graph(cur).parent {
             Some(p) => cur = p,
             None => return,
@@ -989,7 +991,7 @@ fn xedge(g: &mut Graph, xst: &mut DotState, t: VNodeId, h: VNodeId) -> Option<Ed
 /// drop exactly the one slot).
 fn xdelete_edge(g: &mut Graph, xst: &mut DotState, e: EdgeIx) {
     let (t, h, key) = (g.edges[e].tail, g.edges[e].head, g.edges[e].key.clone());
-    g.edges.retain(|x| !(x.tail == t && x.head == h && x.key == key));
+    g.retain_edges(|x| !(x.tail == t && x.head == h && x.key == key));
     xst.edge.retain(|x| !(x.tail == t && x.head == h));
 }
 

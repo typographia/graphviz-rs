@@ -423,23 +423,34 @@ struct Walk {
 impl Walk {
     fn build(g: &Graph, path: &[usize]) -> Walk {
         let node_len = g.iter_nodes().count();
-        let identity: Vec<(VNodeId, VNodeId, &str, usize)> = g
+        // T9-C F4: the root-edge identity table as a sorted pair index (the
+        // C1 `PairIndex` shape, state.rs) — the `identity.iter().find` this
+        // replaces scanned the whole root list per sub edge, O(E_sub ×
+        // E_root), 6.4% of wideflat-m.  Entries ascend by root position
+        // inside a `(tail, head)` band, so the band walk finds the same
+        // first match the linear scan did; `(tail, head, key)` is unique in
+        // the root list (model.rs's add_edge never installs a duplicate).
+        let mut identity: Vec<(u32, u32, u32)> = g
             .edges
             .iter()
             .enumerate()
-            .map(|(i, e)| (e.tail, e.head, e.key.as_str(), i))
+            .map(|(i, e)| (e.tail as u32, e.head as u32, i as u32))
             .collect();
+        identity.sort_unstable();
         let sub = g.subgraph(path);
         let nodes: Vec<VNodeId> = (0..node_len)
             .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
             .collect();
         let mut out = vec![Vec::new(); node_len];
         for e in &sub.edges {
-            if let Some(&(_, _, _, i)) = identity
+            let pair = (e.tail as u32, e.head as u32);
+            let lo = identity.partition_point(|&(t, h, _)| (t, h) < pair);
+            let hi = identity.partition_point(|&(t, h, _)| (t, h) <= pair);
+            if let Some(&(_, _, i)) = identity[lo..hi]
                 .iter()
-                .find(|(t, h, k, _)| *t == e.tail && *h == e.head && *k == e.key)
+                .find(|&&(_, _, i)| g.edges[i as usize].key == e.key)
             {
-                out[e.tail].push(i);
+                out[e.tail].push(i as usize);
             }
         }
         for list in out.iter_mut() {

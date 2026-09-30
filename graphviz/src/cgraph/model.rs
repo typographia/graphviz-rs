@@ -50,6 +50,7 @@
 //! has to touch every graph on the path to the root.
 
 use crate::cdt::Dict;
+use std::cell::RefCell;
 
 /// cgraph's `LOCALNAMEPREFIX` (`lib/cgraph/cghdr.h:46`): names starting with
 /// this character are compiler-local; the canonical writer treats them as
@@ -231,6 +232,42 @@ pub enum AttrCat {
     Edge,
 }
 
+/// T9-C F4: the per-graph edge probe index — cgraph's per-graph edge dict.
+/// C keeps every edge in its graph's `e_dict`, so `agedge`'s probe
+/// (`agfindedge_by_key`, edge.c:126-140) and `installedge`'s
+/// already-present test (edge.c:160-175) are O(1) dict hits; the port's
+/// `edges` Vec is the enumeration structure (creation order — P16), and this
+/// table is the matching probe structure.
+///
+/// **Lookup-only (RULEBOOK §1 record):** nothing ever enumerates
+/// [`EdgeProbe::by_pair`] — it is a `cdt::Dict` keyed by the encoded
+/// `(tail, head)` pair whose value is that pair's positions in `edges`,
+/// **ascending**.  Ascending is what makes every probe return exactly what
+/// the pre-F4 linear scan returned (the first `edges` position that
+/// matches): an exact-key probe walks the pair's positions and takes the
+/// first whose `Edge::key` matches; the wildcard probe (`key == None`, the
+/// `AGTYPE == 0` shape) takes the pair's first position.  Positions ascend
+/// because the table is only ever (a) rebuilt by walking `edges` in order
+/// or (b) appended to by [`Graph::push_edge`]; [`Graph::retain_edges`]
+/// invalidates it, and the next probe rebuilds.
+#[derive(Default)]
+struct EdgeProbe {
+    /// `(tail, head)` → positions in `edges`, ascending.
+    by_pair: Dict<Vec<u32>>,
+    /// False straight after [`Graph::retain_edges`] (positions shifted);
+    /// the next probe rebuilds `by_pair` from `edges`.
+    valid: bool,
+}
+
+/// The [`EdgeProbe`] key: `tail` and `head` as decimal text separated by
+/// U+0001.  Unambiguous — both fields are digits, so each separator ends a
+/// complete field — and the edge *key* is deliberately not part of it: a
+/// pair's parallels share one group and the probe disambiguates by
+/// comparing `Edge::key` on the group's positions.
+fn edge_pair_key(tail: NodeId, head: NodeId) -> String {
+    format!("{tail}\u{1}{head}")
+}
+
 /// The four attribute tables a graph carries (brief: "graph/node/edge/default
 /// 四张"): the declared defaults for graph-, node- and edge-kind attributes —
 /// cgraph's `Agdatadict_t` — plus the graph's *own* attribute values (`own`),
@@ -297,6 +334,11 @@ pub struct Graph {
     /// subgraphs in creation order (`g_seq` is AGSEQ-ordered)
     pub subgraphs: Vec<Graph>,
     pub attrs: AttrLists,
+    /// T9-C F4: the edge probe index over `edges` (see [`EdgeProbe`]).
+    /// Interior-mutable because the probes take `&self` and the rebuild is
+    /// part of the probe (`Job::diagnostics` precedent, RULEBOOK §6 T1
+    /// ledger item 4); single-threaded like the rest of the model.
+    edge_probe: RefCell<EdgeProbe>,
     /// root only: every node of the graph, in creation order (`AGSEQ` order)
     node_table: Vec<Node>,
     /// root only: shared counter for anonymous edge keys and subgraph names
@@ -643,6 +685,7 @@ impl Graph {
             edges: Vec::new(),
             subgraphs: Vec::new(),
             attrs: AttrLists::default(),
+            edge_probe: RefCell::new(EdgeProbe::default()),
             node_table: Vec::new(),
             anon_seq: 0,
             layout: Layout::default(),
@@ -718,6 +761,7 @@ impl Graph {
             edges: Vec::new(),
             subgraphs: Vec::new(),
             attrs,
+            edge_probe: RefCell::new(EdgeProbe::default()),
             node_table: Vec::new(),
             anon_seq: 0,
             layout: Layout::default(),
@@ -817,9 +861,65 @@ impl Graph {
     }
 
     fn edge_position(&self, tail: NodeId, head: NodeId, key: Option<&str>) -> Option<usize> {
-        self.edges
-            .iter()
-            .position(|e| e.tail == tail && e.head == head && key.is_none_or(|k| e.key == k))
+        // T9-C F4: the dict probe (`agfindedge_by_key`, edge.c:126-140).
+        // Same answer as the linear scan this replaces — the first `edges`
+        // position matching the pair (and the key, unless this is the
+        // wildcard probe) — because a pair's positions ascend in the index
+        // (see [`EdgeProbe`]).
+        let k = edge_pair_key(tail, head);
+        let mut probe = self.edge_probe.borrow_mut();
+        if !probe.valid {
+            probe.by_pair = Dict::new();
+            for (i, e) in self.edges.iter().enumerate() {
+                let pk = edge_pair_key(e.tail, e.head);
+                match probe.by_pair.get_mtf(&pk) {
+                    Some(g) => g.push(i as u32),
+                    None => {
+                        probe.by_pair.insert(&pk, vec![i as u32]);
+                    }
+                }
+            }
+            probe.valid = true;
+        }
+        let group = probe.by_pair.get(&k)?;
+        match key {
+            Some(key) => group
+                .iter()
+                .find(|&&p| self.edges[p as usize].key == key)
+                .map(|&p| p as usize),
+            None => group.first().map(|&p| p as usize),
+        }
+    }
+
+    /// Append to `edges`, keeping the probe index current when it is valid
+    /// (`installedge`'s dtinsert).  Every `edges` append MUST go through
+    /// here; a direct push would leave a stale index serving positions.
+    pub fn push_edge(&mut self, edge: Edge) {
+        self.edges.push(edge);
+        let pos = self.edges.len() - 1;
+        let (tail, head) = (self.edges[pos].tail, self.edges[pos].head);
+        let mut probe = self.edge_probe.borrow_mut();
+        if !probe.valid {
+            return; // the next probe rebuilds from `edges` and sees this one
+        }
+        let k = edge_pair_key(tail, head);
+        match probe.by_pair.get_mtf(&k) {
+            Some(g) => g.push(pos as u32),
+            None => {
+                probe.by_pair.insert(&k, vec![pos as u32]);
+            }
+        }
+    }
+
+    /// Drop from `edges` every edge `f` declines (`agdelnode`'s image
+    /// removal, `agsubedge`'s counterpart).  Positions shift, so the probe
+    /// index is invalidated; the next probe rebuilds it.  Every `edges`
+    /// removal MUST go through here.
+    pub fn retain_edges(&mut self, mut f: impl FnMut(&Edge) -> bool) {
+        self.edges.retain(|e| f(e));
+        let mut probe = self.edge_probe.borrow_mut();
+        probe.valid = false;
+        probe.by_pair = Dict::new();
     }
 
     /// `agedge(g, tail, head, key, 1)`: find the edge, install the image of
@@ -850,11 +950,11 @@ impl Graph {
             // cflag: an edge the root already has is installed here
             if let Some(i) = self.find_edge(&[], tail, head, key) {
                 let edge = self.edges[i].clone();
-                return EdgeSlot::Existing(self.install_edge_up(path, &edge));
+                return EdgeSlot::Existing(self.install_edge_up(path, edge));
             }
             if undirected && let Some(i) = self.find_edge(&[], head, tail, key) {
                 let edge = self.edges[i].clone();
-                return EdgeSlot::Existing(self.install_edge_up(path, &edge));
+                return EdgeSlot::Existing(self.install_edge_up(path, edge));
             }
         }
 
@@ -878,26 +978,35 @@ impl Graph {
         for (n, v, html) in self.default_attrs_html(path, AttrCat::Edge) {
             edge.attrs.set_with_html(n, v, html);
         }
-        EdgeSlot::New(self.install_edge_up(path, &edge))
+        EdgeSlot::New(self.install_edge_up(path, edge))
     }
 
     /// `installedge()`: insert `edge` at every level from the creating graph
     /// up to the root, stopping at the first level that already holds it.
-    /// Returns the index of the edge in the deepest level.
-    fn install_edge_up(&mut self, path: &[usize], edge: &Edge) -> usize {
+    /// Takes ownership: the creating level's image is the caller's fresh
+    /// record moved in (C installs the same `Agedgepair_t` at every level;
+    /// each level's `edges` Vec owns its image, so the ancestors still get a
+    /// clone).  Returns the index of the edge in the deepest level.
+    fn install_edge_up(&mut self, path: &[usize], edge: Edge) -> usize {
         let depth = path.len();
-        for d in (0..=depth).rev() {
+        let (tail, head, key) = (edge.tail, edge.head, edge.key.clone());
+        // the creating level (deepest) probes first and takes the record
+        let g = self.subgraph_mut(path);
+        if let Some(i) = g.edge_position(tail, head, Some(&key)) {
+            return i;
+        }
+        g.push_edge(edge);
+        let installed = self.subgraph(path).edges.len() - 1;
+        for d in (0..depth).rev() {
+            let image = self.subgraph(path).edges[installed].clone();
             let g = self.subgraph_mut(&path[..d]);
-            if let Some(i) = g.edge_position(edge.tail, edge.head, Some(&edge.key)) {
-                if d == depth {
-                    return i;
-                }
+            if g.edge_position(tail, head, Some(&key)).is_some() {
                 break;
             }
-            g.edges.push(edge.clone());
+            g.push_edge(image);
         }
         self.subgraph(path)
-            .edge_position(edge.tail, edge.head, Some(&edge.key))
+            .edge_position(tail, head, Some(&key))
             .expect("edge was just installed at the target graph")
     }
 
@@ -1182,17 +1291,35 @@ impl Graph {
             let e = &self.subgraph(path).edges[idx];
             (e.tail, e.head, e.key.clone())
         };
-        for sub in self.all_graph_paths() {
-            let g = self.subgraph_mut(&sub);
-            if let Some(i) = g.edge_position(tail, head, Some(&key)) {
-                if html {
-                    g.edges[i].attrs.set_html(name, val);
-                } else {
-                    g.edges[i].attrs.set(name, val);
-                }
+        // T9-C F4: `rec_apply`'s preorder walk in place — `all_graph_paths`
+        // allocated every path Vec per attribute statement (the walk order
+        // and the written set are the same; the writes are independent
+        // per-image stores, so no order is observable).
+        self.set_edge_attr_rec(tail, head, &key, name, val, html);
+        true
+    }
+
+    /// [`Self::set_edge_attr_html`]'s identity walk: this graph, then every
+    /// descendant in creation order (`rec_apply`'s preorder).
+    fn set_edge_attr_rec(
+        &mut self,
+        tail: NodeId,
+        head: NodeId,
+        key: &str,
+        name: &str,
+        val: &str,
+        html: bool,
+    ) {
+        if let Some(i) = self.edge_position(tail, head, Some(key)) {
+            if html {
+                self.edges[i].attrs.set_html(name, val);
+            } else {
+                self.edges[i].attrs.set(name, val);
             }
         }
-        true
+        for i in 0..self.subgraphs.len() {
+            self.subgraphs[i].set_edge_attr_rec(tail, head, key, name, val, html);
+        }
     }
 
     // -- internals -----------------------------------------------------------

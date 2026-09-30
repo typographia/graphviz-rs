@@ -488,3 +488,113 @@ fn graph_attrs_of_subgraph_are_snapshotted_from_parent() {
     g2.set_attr(&[], AttrCat::Graph, "rankdir", "LR");
     assert_eq!(g2.attr(&[s], AttrCat::Graph, "rankdir"), Some(""));
 }
+
+// ---------------------------------------------------------------------------
+// T9-C F4: the edge probe index (Graph::find_edge / push_edge / retain_edges)
+// ---------------------------------------------------------------------------
+
+/// The pre-F4 linear scan `edge_position` replaced — the reference answer
+/// every probe must reproduce, whatever the index's state.
+fn scan_edge(g: &Graph, path: &[usize], tail: NodeId, head: NodeId, key: Option<&str>) -> Option<usize> {
+    g.subgraph(path)
+        .edges
+        .iter()
+        .position(|e| e.tail == tail && e.head == head && key.is_none_or(|k| e.key == k))
+}
+
+#[test]
+fn edge_probe_matches_the_linear_scan_across_pushes_and_retains() {
+    // parallels + named keys + reverse orientations, probed through pushes,
+    // subgraph installs, a retain (positions shift) and a post-retain push
+    // (the index is invalid until the next probe).
+    let mut g = digraph("", false);
+    let mk = |g: &mut Graph, name: &str| g.add_node(&[], name);
+    let (a, b, c) = (mk(&mut g, "a"), mk(&mut g, "b"), mk(&mut g, "c"));
+
+    let mut slots = Vec::new();
+    let stmts: [(NodeId, NodeId, Option<&str>); 9] = [
+        (a, b, None),
+        (a, b, None),            // parallel, distinct anon key
+        (b, a, None),
+        (a, b, Some("k")),       // named edge over the same pair
+        (a, b, Some("k2")),
+        (b, c, None),
+        (c, a, Some("back")),
+        (a, c, None),
+        (c, a, None),            // parallel to a named edge, anon key
+    ];
+    for (t, h, k) in stmts {
+        slots.push(g.add_edge(&[], t, h, k));
+    }
+    let s = g.open_subgraph(&[], Some("s"));
+    // the first root statement's edge installed into a subgraph (subedge)
+    assert!(matches!(g.add_edge(&[s], a, b, Some("k")), EdgeSlot::Existing(_)));
+
+    let paths: [&[usize]; 2] = [&[], &[s]];
+    for path in paths {
+        for (t, h, k) in stmts {
+            for probe in [k, Some("zz"), None] {
+                assert_eq!(
+                    g.find_edge(path, t, h, probe),
+                    scan_edge(&g, path, t, h, probe),
+                    "probe {t}->{h} key {probe:?} at path {path:?}"
+                );
+            }
+            // the reversed-pair probes add_edge issues (undirected shapes)
+            assert_eq!(
+                g.find_edge(path, h, t, k),
+                scan_edge(&g, path, h, t, k),
+                "reverse probe {h}->{t} key {k:?}"
+            );
+        }
+    }
+    assert!(slots.iter().all(|s| matches!(s, EdgeSlot::New(_))));
+
+    // retain: every edge over (a, b) drops, positions shift, and the index
+    // must answer identically afterwards — including a push that lands
+    // while the index is still invalid
+    g.retain_edges(|e| !(e.tail == a && e.head == b));
+    let fresh = g.add_edge(&[], b, c, None);
+    assert!(matches!(fresh, EdgeSlot::New(_)));
+    let keys = [(a, b, None), (a, b, Some("k")), (b, a, None), (b, c, None),
+        (b, c, Some("zz")), (c, a, Some("back")), (c, a, None), (a, c, None)];
+    for (t, h, k) in keys {
+        assert_eq!(
+            g.find_edge(&[], t, h, k),
+            scan_edge(&g, &[], t, h, k),
+            "post-retain probe {t}->{h} key {k:?}"
+        );
+    }
+    // the subgraph's images shifted with it
+    assert_eq!(
+        g.find_edge(&[s], c, a, Some("back")),
+        scan_edge(&g, &[s], c, a, Some("back"))
+    );
+}
+
+#[test]
+fn edge_refusal_and_existing_slots_survive_the_index() {
+    // strict graphs probe the wildcard both ways and refuse the second
+    // edge over a pair (ok_to_make_edge) — the refusal ORDER (local,
+    // reversed, root, then the strict guard) decides which slot a
+    // statement binds to, so the index must serve it verbatim.
+    let mut g = Graph::new(GraphKind::Digraph, "", true);
+    let (a, b) = (g.add_node(&[], "a"), g.add_node(&[], "b"));
+    let first = g.add_edge(&[], a, b, None);
+    let again = g.add_edge(&[], a, b, None);
+    let (EdgeSlot::New(i), EdgeSlot::Existing(j)) = (first, again) else {
+        panic!("strict dedup broke: {first:?} {again:?}");
+    };
+    assert_eq!(i, j);
+    assert!(matches!(g.add_edge(&[], a, b, Some("named")), EdgeSlot::Refused));
+
+    // an undirected graph adopts the reverse statement's edge
+    let mut u = Graph::new(GraphKind::Graph, "", false);
+    let (a, b) = (u.add_node(&[], "a"), u.add_node(&[], "b"));
+    let fwd = u.add_edge(&[], a, b, Some("k"));
+    let rev = u.add_edge(&[], b, a, Some("k"));
+    let (EdgeSlot::New(i), EdgeSlot::Existing(j)) = (fwd, rev) else {
+        panic!("undirected merge broke: {fwd:?} {rev:?}");
+    };
+    assert_eq!(i, j);
+}
