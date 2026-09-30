@@ -8,6 +8,12 @@ cross-validate/ref-root/
 # trailing slash — the worktree convenience symlink must not match `git add -A`
 cross-validate/golden
 cross-validate/golden/
+
+# corpus-perf goldens (T9, regenerate via cross-validate/generate_corpus_perf.sh
+# --golden-only); dual form for the same worktree-symlink reason.  Deliberately
+# NARROW: the corpus-perf/*.gv sources and BASELINE.* stay tracked.
+cross-validate/corpus-perf/golden
+cross-validate/corpus-perf/golden/
 .superpowers/
 # ref-root also as symlink/file (worktree convenience links must never be committed)
 cross-validate/ref-root

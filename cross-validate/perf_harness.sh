@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# T9 timing harness — ours vs the C reference over corpus-perf.
+#
+# Protocol (perf-brief 2026-09-30, Phase A):
+#   * release-quality builds of ours: `cargo build --profile perf` (the GATE
+#     binary; the root [profile.release] is the wasm size profile,
+#     opt-level="z" — measuring the gate against it would strawman ourselves)
+#     plus `cargo build --release` for a second column that quantifies the
+#     size-profile lever for Phase C.
+#   * both binaries pinned to the SAME fixed core set via `taskset -c`
+#     (default 2,3 — override with TASKSET_CORES="a,b"); recorded in output.
+#   * per file: 1 warmup per binary, then 5 timed rounds INTERLEAVED
+#     ours-perf / ours-rel / ref — interleaving cancels thermal/frequency
+#     drift (governor is powersave: single-file spread ~40% run-to-run was
+#     observed; min-of-5 is the mitigation).  MIN is the statistic, MEDIAN
+#     reported alongside.
+#   * invocation shape (identical for all three binaries):
+#         dot -Tsvg -o /dev/null <file.gv>
+#   * precondition: perf-corpus byte-exactness must be green first
+#     (generate_corpus_perf.sh --check) — timing a drifted binary is noise.
+#
+# Output: per-file ours_perf_ms / ours_rel_ms / ref_ms / ratios + TOTAL row
+# appended to corpus-perf/BASELINE.tsv (append-only: a dated section per run,
+# history is part of the deliverable) and a human section in BASELINE.md.
+# The ≤2× wave gate = SUM of per-file MINs, ours-perf column vs ref.
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+PERF="$HERE/corpus-perf"
+TSV="$PERF/BASELINE.tsv"
+MD="$PERF/BASELINE.md"
+CORES="${TASKSET_CORES:-2,3}"
+ROUNDS="${ROUNDS:-5}"
+
+command -v taskset > /dev/null || { echo "ERROR: taskset not found" >&2; exit 1; }
+command -v cargo   > /dev/null || { echo "ERROR: cargo not found" >&2; exit 1; }
+[ -d "$PERF" ] && compgen -G "$PERF/*.gv" > /dev/null || {
+  echo "ERROR: no corpus-perf sources (run cross-validate/generate_corpus_perf.sh)" >&2; exit 1; }
+
+echo "=== perf harness: building ours (profile perf + release) — cached when fresh"
+cargo build --profile perf -p graphviz-rs --quiet 2>&1 | grep -v Compiling || true
+cargo build --release      -p graphviz-rs --quiet 2>&1 | grep -v Compiling || true
+OURS_PERF="$HERE/../target/perf/dot"
+OURS_REL="$HERE/../target/release/dot"
+REF="$HERE/ref-root/bin/dot"
+for b in "$OURS_PERF" "$OURS_REL" "$REF"; do
+  [ -x "$b" ] || { echo "ERROR: binary missing: $b" >&2; exit 1; }
+done
+
+echo "=== perf harness: correctness precondition (--check)"
+bash "$HERE/generate_corpus_perf.sh" --check
+
+FILES=()
+for f in "$PERF"/*.gv; do FILES+=("$f"); done
+
+# one timed run -> milliseconds (float, 3 decimals); stdout discarded
+time_ms() { # $1=binary $2=file
+  local t0 t1
+  t0=$(date +%s.%N)
+  taskset -c "$CORES" "$1" -Tsvg -o /dev/null "$2" > /dev/null 2>&1
+  t1=$(date +%s.%N)
+  awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.3f", (b-a)*1000}'
+}
+
+min_of() { # args: numbers
+  local m="$1"; shift
+  local x
+  for x in "$@"; do [ "$(awk -v a="$x" -v b="$m" 'BEGIN{print (a<b)?1:0}')" = "1" ] && m="$x"; done
+  printf '%s' "$m"
+}
+
+median_of() { # args: numbers (odd count)
+  printf '%s\n' "$@" | sort -g | awk '{a[NR]=$1} END{print a[int((NR+1)/2)]}'
+}
+
+STAMP="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+CPU_MODEL="$(lscpu | awk -F': *' '/Model name/{print $2; exit}')"
+CPU_N="$(nproc)"
+GOV="$(cat /sys/devices/system/cpu/cpu${CORES%%,*}/cpufreq/scaling_governor 2>/dev/null || echo unknown)"
+KERNEL="$(uname -r)"
+
+echo "=== perf harness: timing (cores=$CORES, rounds=$ROUNDS, min of interleaved)"
+HDR="file	ours_perf_ms	ours_rel_ms	ref_ms	ratio_perf	ratio_rel"
+SUM_PERF=0; SUM_REL=0; SUM_REF=0
+ROWS=()
+for f in "${FILES[@]}"; do
+  base="$(basename "$f" .gv)"
+  # warmup — one per binary, not timed
+  taskset -c "$CORES" "$OURS_PERF" -Tsvg -o /dev/null "$f" > /dev/null 2>&1
+  taskset -c "$CORES" "$OURS_REL"  -Tsvg -o /dev/null "$f" > /dev/null 2>&1
+  taskset -c "$CORES" "$REF"       -Tsvg -o /dev/null "$f" > /dev/null 2>&1
+  P=(); R=(); F=()
+  for ((i = 1; i <= ROUNDS; i++)); do
+    P+=("$(time_ms "$OURS_PERF" "$f")")
+    R+=("$(time_ms "$OURS_REL" "$f")")
+    F+=("$(time_ms "$REF" "$f")")
+  done
+  pmin="$(min_of "${P[@]}")"; pmed="$(median_of "${P[@]}")"
+  rmin="$(min_of "${R[@]}")"; rmed="$(median_of "${R[@]}")"
+  fmin="$(min_of "${F[@]}")"; fmed="$(median_of "${F[@]}")"
+  ratio="$(awk -v a="$pmin" -v b="$fmin" 'BEGIN{printf "%.2f", a/b}')"
+  ratior="$(awk -v a="$rmin" -v b="$fmin" 'BEGIN{printf "%.2f", a/b}')"
+  SUM_PERF="$(awk -v s="$SUM_PERF" -v x="$pmin" 'BEGIN{printf "%.3f", s+x}')"
+  SUM_REL="$(awk -v s="$SUM_REL" -v x="$rmin" 'BEGIN{printf "%.3f", s+x}')"
+  SUM_REF="$(awk -v s="$SUM_REF" -v x="$fmin" 'BEGIN{printf "%.3f", s+x}')"
+  ROWS+=("$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$base" "$pmin" "$rmin" "$fmin" "$ratio" "$ratior")")
+  printf '  %-22s ours_perf %8s ms (med %8s)  ours_rel %8s ms  ref %8s ms (med %8s)  ratio_perf %5s\n' \
+    "$base" "$pmin" "$pmed" "$rmin" "$fmin" "$fmed" "$ratio"
+done
+TOT_RATIO="$(awk -v a="$SUM_PERF" -v b="$SUM_REF" 'BEGIN{printf "%.2f", a/b}')"
+TOT_RATIO_R="$(awk -v a="$SUM_REL" -v b="$SUM_REF" 'BEGIN{printf "%.2f", a/b}')"
+TOT_ROW="$(printf 'TOTAL\t%s\t%s\t%s\t%s\t%s' "$SUM_PERF" "$SUM_REL" "$SUM_REF" "$TOT_RATIO" "$TOT_RATIO_R")"
+printf '  %-22s ours_perf %8s ms             ours_rel %8s ms  ref %8s ms          ratio_perf %5s  <- GATE (<=2.00)\n' \
+  "TOTAL" "$SUM_PERF" "$SUM_REL" "$SUM_REF" "$TOT_RATIO"
+
+# ---------------------------------------------------- BASELINE.tsv (append-only)
+if [ ! -f "$TSV" ]; then
+  printf '# corpus-perf baseline — cross-validate/perf_harness.sh (append-only; one dated section per run)\n' > "$TSV"
+fi
+{
+  printf '\n# ==== RUN %s  taskset -c %s  rounds=%s (MIN of interleaved) ====\n' "$STAMP" "$CORES" "$ROUNDS"
+  printf '%s\n' "$HDR"
+  for r in "${ROWS[@]}"; do printf '%s\n' "$r"; done
+  printf '%s\n' "$TOT_ROW"
+} >> "$TSV"
+
+# ---------------------------------------------------- BASELINE.md (append-only)
+if [ ! -f "$MD" ]; then
+  {
+    printf '# corpus-perf BASELINE (T9) — history, newest section last\n\n'
+    printf 'Gate column: **ratio_perf** (`--profile perf` build vs the C reference); '
+    printf '`ratio_rel` is the wasm size profile (`--release`, opt-level="z") shown for the Phase C profile lever.\n\n'
+  } > "$MD"
+fi
+{
+  printf '\n---\n\n## Run %s\n\n' "$STAMP"
+  printf '| item | value |\n|---|---|\n'
+  printf '| CPU | %s |\n' "$CPU_MODEL"
+  printf '| cores | %s |\n' "$CPU_N"
+  printf '| governor | %s (noise source — min-of-%s interleaved is the mitigation) |\n' "$GOV" "$ROUNDS"
+  printf '| kernel | %s |\n' "$KERNEL"
+  printf '| taskset cores | %s |\n' "$CORES"
+  printf '| date | %s |\n' "$STAMP"
+  printf '| timing note | single-file spread up to ~40%% under powersave was observed; the ~10%% acceptance applies to TOTALS only. `perf record/stat` unavailable unprivileged (kernel.perf_event_paranoid=4) — Phase C concern. |\n\n'
+  printf '| file | ours_perf_ms (min) | ours_rel_ms (min) | ref_ms (min) | ratio_perf (gate) | ratio_rel |\n|---|---|---|---|---|---|\n'
+  for r in "${ROWS[@]}"; do
+    printf '| %s |\n' "$(printf '%s' "$r" | tr '\t' '|')"
+  done
+  printf '| **TOTAL** | **%s** | **%s** | **%s** | **%s** | **%s** |\n' \
+    "$SUM_PERF" "$SUM_REL" "$SUM_REF" "$TOT_RATIO" "$TOT_RATIO_R"
+} >> "$MD"
+
+echo "=== perf harness: wrote $TSV and $MD (appended run $STAMP)"
