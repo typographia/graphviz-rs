@@ -314,8 +314,14 @@ pub struct HtmlDiag {
 }
 
 impl HtmlDiag {
-    /// A fresh accumulator; `loud` decides whether diagnostics print.
+    /// A fresh accumulator; `loud` decides whether diagnostics print.  A
+    /// quiet accumulator also enters the quiet-pass count ([`QUIET_PASSES`])
+    /// for its whole lifetime, so the sizing walk's prints — which carry no
+    /// `HtmlDiag` in reach — stay silent in it.
     pub fn new(loud: bool) -> Self {
+        if !loud {
+            QUIET_PASSES.with(|q| q.set(q.get() + 1));
+        }
         HtmlDiag {
             warn: false,
             error: false,
@@ -349,6 +355,17 @@ impl HtmlDiag {
         }
     }
 
+    /// The unflagging print — C's bare `agwarningf` whose handler returns 0,
+    /// so `doAttrs`' `(ctx)->warn |= CALL_ACTION(...)` (htmllex.c:547) ORs in
+    /// nothing: `sidesfn` (htmllex.c:115).  The channel prints, the warn
+    /// flag does not rise (ORACLE: `SIDES="lx"` prints the warning alone, no
+    /// `in label of` continuation).
+    fn raw_warn(&mut self, text: &str) {
+        if self.loud {
+            crate::common::warn_stderr(text);
+        }
+    }
+
     /// C `agerr(AGPREV, …)` — the `in label of …` continuations.
     pub fn prev(&mut self, text: &str) {
         if self.loud {
@@ -357,9 +374,11 @@ impl HtmlDiag {
     }
 
     /// Whether any diagnostic fired — C's `rv != 0`, which is what makes
-    /// `make_label` append the object continuation (labels.c:148-159).
+    /// `make_label` append the object continuation (labels.c:148-159).  This
+    /// is C's single read of `make_html_label`'s return value, so it
+    /// consumes the sizing walk's [`SIZING_RAISED`] bit on the way out.
     pub fn raised(&self) -> bool {
-        self.error || self.warn
+        self.error || self.warn || SIZING_RAISED.with(|r| r.replace(false))
     }
 
     /// `parseHTML`'s `*warn` value: 3 when an error fired, else 1 on any
@@ -375,32 +394,67 @@ impl HtmlDiag {
     }
 }
 
-/// C `findCharset` (input.c:552-573) + `charsetToStr` (input.c:806-826):
-/// the expat encoding string for the graph's `charset` attribute.  The
-/// unsupported spellings warn at input time in C (graph init); the port
-/// reaches the same text at its first label parse, which is the only
-/// observable difference (stderr bytes, not order across pipes).
-/// `GD_charset(g) == CHAR_LATIN1` — the findCharset spellings (input.c:556-
-/// 565) that select `latin1ToUTF8` over `htmlEntityUTF8` (labels.c:173-179).
-pub fn charset_is_latin1(graph: &crate::cgraph::model::Graph) -> bool {
-    use crate::cgraph::model::AttrCat;
-    let p = graph
-        .attr(&[], AttrCat::Graph, "charset")
-        .unwrap_or("utf-8");
-    p.eq_ignore_ascii_case("latin-1")
-        || p.eq_ignore_ascii_case("latin1")
-        || p.eq_ignore_ascii_case("l1")
-        || p.eq_ignore_ascii_case("ISO-8859-1")
-        || p.eq_ignore_ascii_case("ISO_8859-1")
-        || p.eq_ignore_ascii_case("ISO8859-1")
-        || p.eq_ignore_ascii_case("ISO-IR-100")
+impl Drop for HtmlDiag {
+    fn drop(&mut self) {
+        if !self.loud {
+            QUIET_PASSES.with(|q| q.set(q.get() - 1));
+        }
+    }
 }
 
-pub fn charset_to_str(graph: &crate::cgraph::model::Graph) -> &'static str {
-    use crate::cgraph::model::AttrCat;
-    let p = graph
-        .attr(&[], AttrCat::Graph, "charset")
-        .unwrap_or("utf-8");
+// How many quiet (`HtmlDiag::new(false)`) parse scopes are in flight.
+// C parses each html label exactly once and its `agwarningf`s go straight to
+// stderr; the port derives html labels in two passes (the engine's
+// parse-of-record plus the render side's silent re-parse, see `rich`'s
+// module doc), so the diagnostics that reach no `HtmlDiag` — the sizing
+// walk's prints, which C emits from `size_html_tbl`/`size_html_cell`
+// (htmltable.c:1171/:1177/:1712/:1718) — must not repeat in a quiet pass.
+thread_local! {
+    static QUIET_PASSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+// C's sizing `rv` bit, raised by [`sizing_warn`]: `size_html_cell` and
+// `size_html_tbl` return 1 past each sizing problem (htmltable.c:1169-1180,
+// :1710-1721), `make_html_label` ORs the walk's return into its own rv
+// (htmltable.c:1915), and `make_label` reads that once to append the
+// `in label of …` continuation (labels.c:148).  [`HtmlDiag::raised`] is that
+// single read.
+thread_local! {
+    static SIZING_RAISED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The html sizing walk's `agwarningf` (htmltable.c:1171 `cell size too small
+/// for content`, :1177 `fixed cell size with unspecified width or height`,
+/// :1712 `table size too small for content`, :1718 `fixed table size with
+/// unspecified width or height`): print through the ambient channel unless a
+/// quiet re-parse is in flight ([`QUIET_PASSES`] — the parse-of-record
+/// already printed these bytes), and raise C's `rv` bit for `make_label`'s
+/// continuation gate ([`SIZING_RAISED`], read by [`HtmlDiag::raised`]).
+fn sizing_warn(text: &str) {
+    SIZING_RAISED.with(|r| r.set(true));
+    if QUIET_PASSES.with(|q| q.get()) == 0 {
+        crate::common::warn_stderr(text);
+    }
+}
+
+/// C `findCharset` (input.c:552-573): the graph's `charset` attribute —
+/// `late_nnstring(g, agfindgraphattr(g, "charset"), "utf-8")`, so an absent
+/// **or empty** value is the UTF-8 default, silently — classified, with the
+/// unsupported spellings warning here (input.c:568).  C runs this once per
+/// graph at `graph_init` (input.c:624, from `gvLayoutJobs` for every
+/// engine), i.e. before any label exists and whether or not the graph has an
+/// html label; the port resolves it in `gvc::Job::layout` into
+/// [`crate::cgraph::model::Layout::charset`], and every downstream read
+/// ([`charset_to_str`]/[`charset_is_latin1`]) consumes that cache, so the
+/// warning prints exactly once, in C's position.
+pub fn find_charset(graph: &crate::cgraph::model::Graph) -> crate::cgraph::model::Charset {
+    use crate::cgraph::model::{AttrCat, Charset};
+    // late_nnstring (utils.c:96-101): NULL (never declared) and the empty
+    // string both fall back to "utf-8" without a warning
+    let p = match graph.attr(&[], AttrCat::Graph, "charset") {
+        None => return Charset::Utf8,
+        Some(p) if p.is_empty() => return Charset::Utf8,
+        Some(p) => p,
+    };
     if p.eq_ignore_ascii_case("latin-1")
         || p.eq_ignore_ascii_case("latin1")
         || p.eq_ignore_ascii_case("l1")
@@ -409,19 +463,31 @@ pub fn charset_to_str(graph: &crate::cgraph::model::Graph) -> &'static str {
         || p.eq_ignore_ascii_case("ISO8859-1")
         || p.eq_ignore_ascii_case("ISO-IR-100")
     {
-        "ISO-8859-1"
+        Charset::Latin1
     } else if p.eq_ignore_ascii_case("big-5") || p.eq_ignore_ascii_case("big5") {
-        // expat's BIG-5 validator is not modeled: the port applies the UTF-8
-        // check (TODO(port): BIG-5 character validation, htmllex.c:757)
-        "BIG-5"
+        Charset::Big5
     } else if p.eq_ignore_ascii_case("utf-8") || p.eq_ignore_ascii_case("utf8") {
-        "UTF-8"
+        Charset::Utf8
     } else {
-        crate::common::warn_stderr(&format!(
-            "Unsupported charset \"{p}\" - assuming utf-8\n"
-        ));
-        "UTF-8"
+        crate::common::warn_stderr(&format!("Unsupported charset \"{p}\" - assuming utf-8\n"));
+        Charset::Utf8
     }
+}
+
+/// C `GD_charset(g) == CHAR_LATIN1` — whether the cached classification
+/// ([`crate::cgraph::model::Layout::charset`], resolved by [`find_charset`])
+/// selects `latin1ToUTF8` over `htmlEntityUTF8` (labels.c:173-179).
+pub fn charset_is_latin1(graph: &crate::cgraph::model::Graph) -> bool {
+    graph.layout.charset == crate::cgraph::model::Charset::Latin1
+}
+
+/// C `charsetToStr(GD_charset(g))` (input.c:806-826) — the expat encoding
+/// string for the cached classification.  No warning here: C's
+/// unsupported-charset notice fired once at `findCharset` time
+/// (input.c:568), which the port runs in `gvc::Job::layout`; this read sees
+/// the normalized value.
+pub fn charset_to_str(graph: &crate::cgraph::model::Graph) -> &'static str {
+    graph.layout.charset.to_str()
 }
 
 /// C: `parseHTML` — parse the label body.  `None` on a fatal parse error:
@@ -478,16 +544,21 @@ fn parse_html(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
         return None; // unreachable: the artificial unit is always first
     }
     let label = match lx.peek() {
+        // a lexer Err is C's `T_error` (htmllex.c:1042 — `htmllex` returns it
+        // and the grammar's only error production aborts): nothing may enter
+        // the lexer again, or the failed unit would be skipped and the parse
+        // would recover (ORACLE: `<GARBAGE/>x` sizes an empty node)
+        Err(_) => return None,
         // `fonttable` can only start from `table` or a table-wrapping tag;
         // anything else is `fonttext` (whose items may still wrap fonts)
         Ok(Tok::Table(..)) => parse_fonttable(p, lx)?,
         Ok(Tok::Font(_)) | Ok(Tok::Style(BOLD | ITALIC | UNDERLINE | OVERLINE)) => {
             // `fonttable := font table n_font | …` vs `textitem := font text …`:
             // decided by the token *after* the wrapper
-            if matches!(lx.peek_past_wrapper(), Ok(Tok::Table(..))) {
-                parse_fonttable(p, lx)?
-            } else {
-                match parse_text(p, lx)? {
+            match lx.peek_past_wrapper() {
+                Err(_) => return None, // T_error, as above
+                Ok(Tok::Table(..)) => parse_fonttable(p, lx)?,
+                Ok(_) => match parse_text(p, lx)? {
                     TextEnd::Closed(txt) => Label::Txt(Box::new(txt)),
                     // top level: `x<TABLE>` shifts the text into `opt_space`
                     TextEnd::AtTable => parse_fonttable(p, lx)?,
@@ -495,10 +566,10 @@ fn parse_html(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
                     // `</B>` cannot arrive here (the expat stack guarantees
                     // the match), but the grammar must not snap
                     TextEnd::AtClose => return None,
-                }
+                },
             }
         }
-        _ => match parse_text(p, lx)? {
+        Ok(_) => match parse_text(p, lx)? {
             TextEnd::Closed(txt) => Label::Txt(Box::new(txt)),
             TextEnd::AtTable => parse_fonttable(p, lx)?,
             TextEnd::AtClose => return None,
@@ -869,16 +940,18 @@ fn parse_cell_body(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
     match lx.peek() {
         Ok(Tok::Table(..)) => parse_fonttable(p, lx),
         Ok(Tok::Font(_)) | Ok(Tok::Style(BOLD | ITALIC | UNDERLINE | OVERLINE)) => {
-            if matches!(lx.peek_past_wrapper(), Ok(Tok::Table(..))) {
-                parse_fonttable(p, lx)
-            } else {
-                match parse_text(p, lx)? {
+            match lx.peek_past_wrapper() {
+                // a lexer Err is C's `T_error` — the parse aborts before any
+                // token past the failed unit (see parse_html's arm)
+                Err(_) => None,
+                Ok(Tok::Table(..)) => parse_fonttable(p, lx),
+                Ok(_) => match parse_text(p, lx)? {
                     TextEnd::Closed(txt) => Some(Label::Txt(Box::new(txt))),
                     // `x<TABLE>` inside a cell shifts into the cell's
                     // `fonttable := table` arm's `opt_space`
                     TextEnd::AtTable => parse_fonttable(p, lx),
                     TextEnd::AtClose => None,
-                }
+                },
             }
         }
         Ok(Tok::Img(_)) => parse_image(lx),
@@ -1138,7 +1211,11 @@ struct Lexer<'a> {
     /// 0 = feed `<HTML>`, 1 = normal, 2 = feed `</HTML>`, then EOF
     /// (htmllex.c:1060-1075).
     mode: u8,
-    /// expat's open-element stack; the artificial root sits at the bottom.
+    /// expat's open-element stack, of **raw** spellings — expat's element
+    /// matching is case-sensitive (`<TABLE>` is not closed by `</table>`)
+    /// while the token dispatch below stays `strcasecmp` (htmllex.c:608+).
+    /// The bottom entry is the artificial root, spelled the way C feeds it
+    /// (`begin_html = "<HTML>"`, htmllex.c:1051).
     open: Vec<String>,
     /// `ctx->inCell` (htmllex.c:756): character data only becomes a token
     /// inside `<TD>` (and around the wrapper).
@@ -1158,7 +1235,7 @@ impl<'a> Lexer<'a> {
             s: s.as_bytes(),
             i: 0,
             mode: 0,
-            open: vec!["html".to_string()],
+            open: vec!["HTML".to_string()],
             in_cell: true,
             prevtok: Unit::Syn(""),
             currtok: Unit::Syn(""),
@@ -1201,11 +1278,17 @@ impl<'a> Lexer<'a> {
         Ok(second)
     }
 
-    /// The expat line number for diagnostics: 1 + the newlines fed so far
+    /// The expat line number at an absolute scan position
     /// (`XML_GetCurrentLineNumber`, htmllex.c:903-915), counted over the
     /// artificial stream — label line 1 is the label's first line.
+    fn line_at(&self, pos: usize) -> usize {
+        1 + self.s[..pos].iter().filter(|&&c| c == b'\n').count()
+    }
+
+    /// The line at the current scan position: the end of the last-fed unit,
+    /// where expat's event pointer sits for an end-element callback.
     fn line(&self) -> usize {
-        1 + self.s[..self.i].iter().filter(|&&c| c == b'\n').count()
+        self.line_at(self.i)
     }
 
     /// `error_context` (htmllex.c:47-50): `... ` + prevtok + currtok + ` …`.
@@ -1239,12 +1322,17 @@ impl<'a> Lexer<'a> {
         self.diag.prev(&ctx);
     }
 
-    /// `lexerror` (htmllex.c:68-73): no already-in-error guard here — every
-    /// callback that reaches it prints, so a self-closed unknown element
-    /// (startElement + endElement) prints twice.
-    fn lex_error(&mut self, name: &str) {
+    /// `lexerror` (htmllex.c:68-73) at an explicit expat event position: no
+    /// already-in-error guard here — every callback that reaches it prints,
+    /// so a self-closed unknown element (startElement + endElement) prints
+    /// twice.  The two callbacks see different positions
+    /// (`XML_GetCurrentLineNumber`): the start tag's event is its opening
+    /// `<`, while the endElement expat synthesizes for `<foo/>` fires with
+    /// the position after the tag (ORACLE: `<GARBAGE⏎/>` reports line 1 then
+    /// line 2).
+    fn lex_error_at(&mut self, name: &str, line: usize) {
         self.diag.error = true;
-        let text = format!("Unknown HTML element <{}> on line {} \n", name, self.line());
+        let text = format!("Unknown HTML element <{}> on line {} \n", name, line);
         self.diag.raw_error(&text);
     }
 
@@ -1262,13 +1350,6 @@ impl<'a> Lexer<'a> {
                 1 => {
                     if self.i >= self.s.len() {
                         self.mode = 2;
-                        // the artificial close must find the root — an inner
-                        // element still open is expat's "mismatched tag"
-                        if self.open.len() > 1 {
-                            self.xml_error("mismatched tag");
-                            return Err(Fail);
-                        }
-                        self.open.pop();
                         (Unit::Syn("</HTML>"), Some(Tok::EndHtml))
                     } else {
                         let start = self.i;
@@ -1283,7 +1364,30 @@ impl<'a> Lexer<'a> {
             if let Unit::Src(_, e) = span {
                 self.i = e;
             }
+            // C moves the token context before the feed (htmllex.c:1081-1085),
+            // so the artificial close's diagnostics carry `</HTML>` as
+            // currtok (ORACLE: `…</TABLE></HTML>` reports `... </HTML></HTML>
+            // ...`)
             self.prevtok = std::mem::replace(&mut self.currtok, span.clone());
+            if self.mode == 2 {
+                // the artificial close went through expat like any unit
+                // (htmllex.c:1063-1075): an inner element still open is its
+                // "mismatched tag", and a root already closed by an explicit
+                // `</HTML>` leaves `</HTML>` with nothing to match —
+                // "not well-formed (invalid token)"
+                match self.open.len() {
+                    0 => {
+                        self.xml_error("not well-formed (invalid token)");
+                        return Err(Fail);
+                    }
+                    1 => {}
+                    _ => {
+                        self.xml_error("mismatched tag");
+                        return Err(Fail);
+                    }
+                }
+                self.open.pop();
+            }
             if let Some(t) = direct {
                 return Ok(t);
             }
@@ -1509,7 +1613,11 @@ impl<'a> Lexer<'a> {
                     {
                         j += 1;
                     }
-                    let key = String::from_utf8_lossy(&b[k0..j]).to_ascii_lowercase();
+                    // expat preserves the attribute's spelling; the items
+                    // tables are matched case-insensitively at dispatch
+                    // (`icmp`'s strcasecmp, htmllex.c:80-84) and the
+                    // unknown-attribute warning echoes the raw bytes
+                    let key = String::from_utf8_lossy(&b[k0..j]).into_owned();
                     while j < b.len() && b[j].is_ascii_whitespace() {
                         j += 1;
                     }
@@ -1556,6 +1664,8 @@ impl<'a> Lexer<'a> {
                         return Err(self.xml_fail("not well-formed (invalid token)"));
                     };
                     let val = String::from_utf8_lossy(&val).into_owned();
+                    // XML attribute uniqueness is per exact spelling (names
+                    // are case-sensitive); expat rejects the duplicate
                     if attrs.iter().any(|(k, _)| *k == key) {
                         return Err(self.xml_fail("duplicate attribute"));
                     }
@@ -1565,8 +1675,11 @@ impl<'a> Lexer<'a> {
         }
         // element dispatch
         if end_tag {
+            // expat's stack match is byte-exact: `</table>` does not close
+            // `<TABLE>` (F5) — the case-insensitive matching is the token
+            // dispatch inside `end_element` alone (htmllex.c:666+)
             let top = self.open.pop();
-            if top.as_deref() != Some(name.to_ascii_lowercase().as_str()) {
+            if top.as_deref() != Some(name.as_str()) {
                 if let Some(t) = top {
                     self.open.push(t);
                 }
@@ -1578,15 +1691,19 @@ impl<'a> Lexer<'a> {
             // chain; an unknown element hits the chain's else twice when
             // self-closed (startElement then endElement, htmllex.c:659 and
             // :713) and `lexerror` has no already-in-error guard — the
-            // doubled print is C's (ORACLE: `<GARBAGE/>` prints twice)
+            // doubled print is C's (ORACLE: `<GARBAGE/>` prints twice).
+            // The two callbacks sit at different expat positions (see
+            // [`Lexer::lex_error_at`]).
             if !Self::is_known_element_name(&name.to_ascii_lowercase()) {
-                self.lex_error(&name);
+                let start_line = self.line_at(start);
+                let end_line = self.line();
+                self.lex_error_at(&name, start_line);
                 if self_closing {
-                    self.lex_error(&name);
+                    self.lex_error_at(&name, end_line);
                 }
                 return Err(Fail);
             }
-            self.open.push(name.to_ascii_lowercase());
+            self.open.push(name.clone());
             let tok = self.start_element(&name, &attrs)?;
             if self_closing {
                 // BR/HR/VR/IMG coalesce to the uppercase token, the others
@@ -1635,8 +1752,11 @@ impl<'a> Lexer<'a> {
             "vr" => Tok::VrStart,
             "img" => Tok::ImgStart(img_attrs(attrs, self.diag)),
             "html" => Tok::Html,
+            // unreachable: feed_tag pre-filters the name against
+            // [`Lexer::is_known_element_name`] (C reaches this arm only
+            // through the same dispatch the filter transcribes)
             _ => {
-                self.lex_error(name);
+                self.lex_error_at(name, self.line());
                 return Err(Fail);
             }
         };
@@ -1661,8 +1781,10 @@ impl<'a> Lexer<'a> {
             "vr" => Tok::EndVr,
             "img" => Tok::EndImg,
             "html" => Tok::EndHtml,
+            // unreachable: an end tag whose spelling matches the stack is
+            // always a known element (see feed_tag's end_tag branch)
             _ => {
-                self.lex_error(name);
+                self.lex_error_at(name, self.line());
                 return Err(Fail);
             }
         };
@@ -1933,12 +2055,7 @@ fn decode_entities(s: &str) -> String {
     out
 }
 
-fn attr_of<'a>(attrs: &'a [(String, String)], key: &str) -> Option<&'a str> {
-    attrs
-        .iter()
-        .find(|(k, _)| k == key)
-        .map(|(_, v)| v.as_str())
-}
+
 
 /// C `doInt` (htmllex.c:179-196): `strtol` base-10 with exactly three
 /// failure modes — no digits consumed, above max, below min — and **no
@@ -1962,33 +2079,54 @@ fn do_int(diag: &mut HtmlDiag, v: &str, name: &str, min: i64, max: i64) -> Optio
     }
 }
 
-/// C: the `<BR>` ALIGN attribute (htmllex.c:414-427) — 'r'/'l'/'n', else
-/// warn.
+/// C `mkBR` (htmllex.c:583-586): `ctx->htmllval->i = UNSET_ALIGN`, then
+/// `doAttrs(br_items, "<BR>")` — ALIGN ('r'/'l'/'n', else warn, :414-427)
+/// plus `doAttrs`'s unknown-attribute fallthrough.
 fn br_attrs(attrs: &[(String, String)], diag: &mut HtmlDiag) -> u8 {
-    match attr_of(attrs, "align") {
-        Some(v) if v.eq_ignore_ascii_case("RIGHT") => b'r',
-        Some(v) if v.eq_ignore_ascii_case("LEFT") => b'l',
-        Some(v) if v.eq_ignore_ascii_case("CENTER") => b'n',
-        Some(v) => {
-            diag.warn(&format!("Illegal value {v} for ALIGN - ignored\n"));
-            UNSET_ALIGN
+    let mut align = UNSET_ALIGN;
+    for (k, v) in attrs {
+        match k.to_ascii_lowercase().as_str() {
+            "align" => {
+                if v.eq_ignore_ascii_case("RIGHT") {
+                    align = b'r';
+                } else if v.eq_ignore_ascii_case("LEFT") {
+                    align = b'l';
+                } else if v.eq_ignore_ascii_case("CENTER") {
+                    align = b'n';
+                } else {
+                    diag.warn(&format!("Illegal value {v} for ALIGN - ignored\n"));
+                }
+            }
+            _ => do_attrs_warn(diag, k, "<BR>"),
         }
-        None => UNSET_ALIGN,
     }
+    align
 }
 
-/// C: the `<FONT>` attributes (htmllex.c:492-496, :388-402) — COLOR, FACE
-/// and POINT-SIZE through `doInt` (0..=255).
+/// C `mkFont` (htmllex.c:540-555): the `textfont_t` default (`tf.size =
+/// -1.0`), then `doAttrs(font_items, "<FONT>")` — COLOR, FACE and
+/// POINT-SIZE through `doInt` (0..=255) plus `doAttrs`'s unknown-attribute
+/// fallthrough.
 fn font_attrs(attrs: &[(String, String)], diag: &mut HtmlDiag) -> FontSpec {
-    FontSpec {
-        name: attr_of(attrs, "face").map(str::to_string),
-        color: attr_of(attrs, "color").map(str::to_string),
-        size: attr_of(attrs, "point-size")
-            .and_then(|v| do_int(diag, v, "POINT-SIZE", 0, 255))
-            .map(|b| b as f64)
-            .unwrap_or(-1.0),
+    let mut f = FontSpec {
+        name: None,
+        color: None,
+        size: -1.0,
         flags: 0,
+    };
+    for (k, v) in attrs {
+        match k.to_ascii_lowercase().as_str() {
+            "color" => f.color = Some(v.clone()),
+            "face" => f.name = Some(v.clone()),
+            "point-size" => {
+                if let Some(b) = do_int(diag, v, "POINT-SIZE", 0, 255) {
+                    f.size = b as f64;
+                }
+            }
+            _ => do_attrs_warn(diag, k, "<FONT>"),
+        }
     }
+    f
 }
 
 /// C: the `<IMG>` attributes (img_items, htmllex.c:504-507) — only SRC and
@@ -1997,7 +2135,7 @@ fn font_attrs(attrs: &[(String, String)], diag: &mut HtmlDiag) -> FontSpec {
 fn img_attrs(attrs: &[(String, String)], diag: &mut HtmlDiag) -> Option<String> {
     let mut src = None;
     for (k, v) in attrs {
-        match k.as_str() {
+        match k.to_ascii_lowercase().as_str() {
             "src" => src = Some(v.clone()),
             "scale" => {}
             _ => do_attrs_warn(diag, k, "<IMG>"),
@@ -2024,7 +2162,7 @@ fn table_attrs(
     let mut hrule = false;
     let mut vrule = false;
     for (k, v) in attrs {
-        match k.as_str() {
+        match k.to_ascii_lowercase().as_str() {
             "align" => halign(&mut d, v, diag, ""),
             "bgcolor" => d.bgcolor = Some(v.clone()),
             "border" => {
@@ -2101,7 +2239,7 @@ fn cell_attrs(attrs: &[(String, String)], diag: &mut HtmlDiag) -> (Data, u16, u1
     let mut d = Data::default();
     let (mut colspan, mut rowspan) = (1u16, 1u16);
     for (k, v) in attrs {
-        match k.as_str() {
+        match k.to_ascii_lowercase().as_str() {
             "align" => halign(&mut d, v, diag, " in TD"),
             "balign" => {
                 // balignfn (htmllex.c:322-333)
@@ -2225,12 +2363,13 @@ fn fixedsize(d: &mut Data, v: &str, diag: &mut HtmlDiag) {
 }
 
 /// sidesfn (htmllex.c:96-122): each letter ORs its side in, an unknown
-/// character warns (returning 0 — the sides warning does NOT raise the
-/// continuation-qualifying warn flag, ORACLE-probed), and a mask covering
-/// all four sides is dropped (behaving as unset).
+/// character warns **without raising the warn flag** (`sidesfn` returns 0
+/// and `doAttrs` ORs that into `ctx->warn`, htmllex.c:547 — ORACLE: no
+/// `in label of` continuation), and the flags store is unconditional: even
+/// a warned parse keeps its sides unless they cover all four
+/// (htmllex.c:118-119).
 fn sides(d: &mut Data, v: &str, diag: &mut HtmlDiag) {
     let mut flags = 0u16;
-    let mut noisy = false;
     for c in v.bytes() {
         match c.to_ascii_lowercase() {
             b'l' => flags |= BORDER_LEFT,
@@ -2240,17 +2379,12 @@ fn sides(d: &mut Data, v: &str, diag: &mut HtmlDiag) {
             _ => {
                 // C prints the byte as a char and as a number; the model is
                 // one char per byte, so the same byte renders both ways
-                diag.warn(&format!(
+                diag.raw_warn(&format!(
                     "Unrecognized character '{}' ({}) in sides attribute\n",
                     c as char, c
                 ));
-                noisy = true;
             }
         }
-    }
-    if noisy {
-        // sidesfn returns 0 even after the warning
-        return;
     }
     if flags != BORDER_MASK {
         d.flags |= flags;
@@ -2582,27 +2716,31 @@ pub fn size_html_tbl(tbl: &mut Tbl, env: &Env) {
             }
         };
         let margin = 2.0 * (tbl.cells[i].data.pad + tbl.cells[i].data.border) as f64;
-        // shapes.c(htmltable.c):1140-1157 — the FIXED branch (both WIDTH and
-        // HEIGHT on the cell) warns and zeroes the content size; otherwise
-        // the cell is the content size raised to the fixed WIDTH/HEIGHT
+        // shapes.c(htmltable.c):1140-1157 — the content size first, then the
+        // FIXED branch (both WIDTH and HEIGHT on the cell) zeroes it and the
+        // box is exactly the fixed WIDTH/HEIGHT (htmltable.c:1181-1182)
+        let mut sz = (child_sz.0 + margin, child_sz.1 + margin);
         if tbl.cells[i].data.flags & FIXED_FLAG != 0 {
             if tbl.cells[i].data.width != 0 && tbl.cells[i].data.height != 0 {
-                if ((tbl.cells[i].data.width as f64) < (child_sz.0 + margin)
-                    || (tbl.cells[i].data.height as f64) < (child_sz.1 + margin))
-                    && !matches!(tbl.cells[i].child, Label::Tbl(_))
+                // htmltable.c:1168-1173 — too small for the content warns
+                // (`rv = 1`, through [`sizing_warn`]) unless the body is an
+                // image (`cp->child.kind != HTML_IMAGE`, htmltable.c:1169)
+                if (tbl.cells[i].data.width as f64) < sz.0
+                    || (tbl.cells[i].data.height as f64) < sz.1
                 {
-                    crate::common::warn_stderr("cell size too small for content\n");
+                    if !matches!(tbl.cells[i].child, Label::Img(_)) {
+                        sizing_warn("cell size too small for content\n");
+                    }
                 }
-                tbl.cells[i].data.b.1 = (0.0, 0.0);
+                sz = (0.0, 0.0);
             } else {
-                crate::common::warn_stderr("fixed cell size with unspecified width or height\n");
+                sizing_warn("fixed cell size with unspecified width or height\n");
             }
-        } else {
-            tbl.cells[i].data.b.1 = (
-                (child_sz.0 + margin).max(tbl.cells[i].data.width as f64),
-                (child_sz.1 + margin).max(tbl.cells[i].data.height as f64),
-            );
         }
+        tbl.cells[i].data.b.1 = (
+            sz.0.max(tbl.cells[i].data.width as f64),
+            sz.1.max(tbl.cells[i].data.height as f64),
+        );
     }
     if tbl.data.flags & SPACE_SET == 0 {
         tbl.data.space = DEFAULT_CELLSPACING;
@@ -2622,16 +2760,17 @@ pub fn size_html_tbl(tbl: &mut Tbl, env: &Env) {
     for i in 0..tbl.row_count {
         ht += tbl.heights[i];
     }
-    // shapes.c(htmltable.c):1694-1712 — the table's FIXED branch
+    // shapes.c(htmltable.c):1694-1712 — the table's FIXED branch; the warns
+    // are `rv = 1` sites ([`sizing_warn`])
     if tbl.data.flags & FIXED_FLAG != 0 {
         if tbl.data.width != 0 && tbl.data.height != 0 {
             if ((tbl.data.width as f64) < wd) || ((tbl.data.height as f64) < ht) {
-                crate::common::warn_stderr("table size too small for content\n");
+                sizing_warn("table size too small for content\n");
             }
             wd = 0.0;
             ht = 0.0;
         } else {
-            crate::common::warn_stderr("fixed table size with unspecified width or height\n");
+            sizing_warn("fixed table size with unspecified width or height\n");
         }
     }
     tbl.data.b.1 = (wd.max(tbl.data.width as f64), ht.max(tbl.data.height as f64));

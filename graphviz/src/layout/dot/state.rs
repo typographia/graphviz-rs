@@ -980,10 +980,13 @@ fn maptoken_clusterrank(p: Option<&str>) -> u8 {
 /// `graph_init`'s `GD_drawing`/`GD_` slice (input.c:600-711) — the facts the
 /// dot phases read off the root graph record.  C runs this inside
 /// `gvLayoutJobs` before the engine plugin call; the port folds it into
-/// `dot_init_subg`'s record allocation.  The `charset`/`fontpath`/imagepath
-/// halves and the per-attribute sym caches (`N_*`/`E_*`) are the Job's/model's
-/// already; `CL_type` is parsed here onto the root record (input.c:699, see
-/// [`maptoken_clusterrank`]); `Concentrate` rides
+/// `dot_init_subg`'s record allocation.  The fontpath/imagepath halves and
+/// the per-attribute sym caches (`N_*`/`E_*`) are the Job's/model's already;
+/// the charset slice (`GD_charset = findCharset`, input.c:624) runs in
+/// `gvc::Job::layout` — it precedes the plugin call there, i.e. before any
+/// label parse, for every engine (T8: once per graph, unlike the per-label
+/// warning this used to print); `CL_type` is parsed here onto the root
+/// record (input.c:699, see [`maptoken_clusterrank`]); `Concentrate` rides
 /// [`crate::layout::LayoutCtx::concentrate`].
 ///
 /// Deferred: `do_graph_label` (input.c:711) — the graph label that sets
