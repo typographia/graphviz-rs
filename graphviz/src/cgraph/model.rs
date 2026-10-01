@@ -264,8 +264,35 @@ struct EdgeProbe {
 /// complete field — and the edge *key* is deliberately not part of it: a
 /// pair's parallels share one group and the probe disambiguates by
 /// comparing `Edge::key` on the group's positions.
-fn edge_pair_key(tail: NodeId, head: NodeId) -> String {
-    format!("{tail}\u{1}{head}")
+///
+/// Written into a stack buffer (a probe key is at most 2 × 20 digits +
+/// separators, and `NodeId` fits `u64` by construction — the table is
+/// append-only over the parse), so a probe allocates nothing; only a NEW
+/// pair's `Dict` insert boxes the key.
+fn edge_pair_key_into(buf: &mut [u8; 44], tail: NodeId, head: NodeId) -> &str {
+    let mut at = 0;
+    for value in [tail, head] {
+        let mut tmp = [0u8; 20]; // usize::MAX is 20 digits
+        let mut len = 0;
+        let mut n = value;
+        loop {
+            tmp[len] = b'0' + (n % 10) as u8;
+            len += 1;
+            n /= 10;
+            if n == 0 {
+                break;
+            }
+        }
+        for i in (0..len).rev() {
+            buf[at] = tmp[i];
+            at += 1;
+        }
+        buf[at] = 1; // the U+0001 field separator
+        at += 1;
+    }
+    at -= 1; // the last field carries no separator
+    debug_assert!(buf[..at].iter().all(|&b| b.is_ascii_digit() || b == 1));
+    std::str::from_utf8(&buf[..at]).expect("probe key is ASCII")
 }
 
 /// The four attribute tables a graph carries (brief: "graph/node/edge/default
@@ -866,12 +893,14 @@ impl Graph {
         // position matching the pair (and the key, unless this is the
         // wildcard probe) — because a pair's positions ascend in the index
         // (see [`EdgeProbe`]).
-        let k = edge_pair_key(tail, head);
+        let mut kbuf = [0u8; 44];
+        let k = edge_pair_key_into(&mut kbuf, tail, head);
         let mut probe = self.edge_probe.borrow_mut();
         if !probe.valid {
             probe.by_pair = Dict::new();
+            let mut pkbuf = [0u8; 44];
             for (i, e) in self.edges.iter().enumerate() {
-                let pk = edge_pair_key(e.tail, e.head);
+                let pk = edge_pair_key_into(&mut pkbuf, e.tail, e.head);
                 match probe.by_pair.get_mtf(&pk) {
                     Some(g) => g.push(i as u32),
                     None => {
@@ -902,7 +931,8 @@ impl Graph {
         if !probe.valid {
             return; // the next probe rebuilds from `edges` and sees this one
         }
-        let k = edge_pair_key(tail, head);
+        let mut kbuf = [0u8; 44];
+        let k = edge_pair_key_into(&mut kbuf, tail, head);
         match probe.by_pair.get_mtf(&k) {
             Some(g) => g.push(pos as u32),
             None => {
