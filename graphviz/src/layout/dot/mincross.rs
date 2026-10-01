@@ -2051,11 +2051,22 @@ fn reorder(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, rev
                 let p1 = *Mcc::mval(st, lp_node);
                 let p2 = *Mcc::mval(st, rp_node);
                 if p1 > p2 || (p1 >= p2 && reverse) {
-                    // exchange writes the array at ND_order positions, which
-                    // are these window positions while the pass runs (the
-                    // mincross.c:645 invariant transpose_step asserts)
-                    debug_assert_eq!(st.node[lp_node].order, lp, "ND_order == window slot");
-                    debug_assert_eq!(st.node[rp_node].order, rp, "ND_order == window slot");
+                    // exchange writes the array at ND_order positions.  ND_order
+                    // is the ROOT-array slot (merge_ranks stamps `pos` starting
+                    // at ipos, cluster.c:242 aliases the cluster window there),
+                    // so it equals window base + slot: base = 0 for the root
+                    // graph, ipos for a cluster (the mincross.c:645 invariant
+                    // transpose_step asserts, in root coordinates).
+                    debug_assert_eq!(
+                        st.node[lp_node].order,
+                        w.base + lp,
+                        "ND_order == window base + slot"
+                    );
+                    debug_assert_eq!(
+                        st.node[rp_node].order,
+                        w.base + rp,
+                        "ND_order == window base + slot"
+                    );
                     exchange(mcc, st, lp_node, rp_node);
                     mcc.row.swap(lp as usize, rp as usize);
                     changed += 1;
