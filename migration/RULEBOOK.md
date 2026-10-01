@@ -547,6 +547,19 @@ single-entry `gvlayout` plugin API:
       114k (30.7×) on wideflat-m, allocator family ~10-12% of runtime
       share; crossings-l/m is now out_cross+in_cross ~90% (47.7+42.2%)
       — the only remaining big band if more margin is ever wanted.
+      **CORRECTED 2026-10-02 (alloc audit,
+      docs/specs/2026-10-02-alloc-audit.md): both tier figures above
+      were artifacts — the 30.7× compared malloc-vs-malloc while C is
+      calloc-heavy (gv_calloc); apples-to-apples alloc calls are 4.7×
+      on wideflat-m (corpus 1.9-5.7×), and the family share is a
+      two-file problem (wideflat 13.7%, htmltables 15.5%, corpus median
+      ~2.9%, crossings ~0.7%). "C pools graph records via lib/cgraph/
+      mem.c" is FALSE for 16.1.0 (no such file; lib/util/arena.c exists
+      but the dot path never touches it — C's 783k calls are raw
+      gv_calloc/gv_strdup). User question "考虑引入内存池?" answered by
+      the audit: NO pool (per-graph records are already 1-2 allocs); a
+      bounded 7-item alloc-churn wave (~1.5-2.0% corpus, all safe-Rust
+      zero-dep) is the honest lever, pending user ratification.**
       Allium: no spec covers the perf-touched modules (flat/pathplan/
       mincross/ns/model are layout internals; specs are render-side)
       and behavior is byte-identical across all gates — weed/tend N/A
