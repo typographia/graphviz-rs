@@ -493,6 +493,64 @@ single-entry `gvlayout` plugin API:
       390, initObjMapData :199-216 → :319-340, emit_edge_label :2885-2931
       → :2881-2928) because every spec claim was re-verified against the
       oracle source before writing.
+  34. *T9 ledger (2026-10-01, controller-adopted at wave close):* the
+      performance wave, Phases A→D, ruling 6 stop rule (every
+      corpus-perf file ratio_perf < 1.0 reproducibly) **MET at close** —
+      two consecutive official min-of-5 runs, all ten files 0.55-0.94,
+      TOTAL 0.77/0.78 (was 1.75 at baseline). Phase A: corpus-perf (10
+      seeded classes) + min-of-5 interleaved harness + [profile.perf]
+      gate build + record+filled stroke fix. Phase B: opus read-only
+      architecture audit (docs/specs/2026-09-30-t9-phase-b-audit.md, F1-
+      F8 + 4 falsified hypotheses) BEFORE any flamegraph. Phase C: C1 =
+      cgraph O(deg) edge enumeration (lazy per-graph index + CSR +
+      pair bands; 4 mutation touch-sites) 1.75→1.10; C2 = lexer O(1)
+      token byte offsets (#line-saturation fallback verbatim) →1.03;
+      C3 = model EdgeProbe (cdt::Dict, NodeId-decimal-digit injective
+      key; attr_def caching REFUSED — cold path) + ns.rs 28 clone sites
+      by-ref + mincross transpose left-carry/reorder hoisted window/
+      restore_best shared scratch + class2.rs Walk::build pair-table
+      →0.79-0.80. Phase D: D1 = flat_edges live-elist walks (the
+      checkFlatAdjacent rank-row clone was an O(row-width) memmove per
+      flat edge; flat.c:269-276/:298/:313) −5.2%; D2 = solve3
+      direct-mapped 2^14 memo keyed on full coefficient bit patterns
+      (pure function; hit returns bit-identical results by
+      construction; wideflat repeat rate 92%) −15%; wideflat-m
+      1.00→0.78-0.79. Wave discoveries worth keeping: (a) **toolchain
+      fact** — rustc 1.98.1 lowers `f64::cbrt` to compiler_builtins'
+      pure-Rust libm port, NOT glibc (hypot/sin/cos/atan2 DO hit glibc);
+      per-call cost ~3× glibc __cbrt at identical call counts
+      (1,600,704 == 1,600,704, uprobe-counted); (b) **ULP-drift
+      corollary** — that port disagrees with glibc cbrt in the last ULP
+      on 57% of exercised inputs (37.3M calls, 4.78M unique inputs
+      bit-compared; exercised domain: finite positive normals
+      6.9e-18..5.5e11) and the corpus is byte-exact because the drift
+      washes out in spline arithmetic — ANY future proposal to swap
+      cbrt/atan2/cos implementations must first re-run the bit-compare
+      gate; the M0-era module-doc claim "f64 methods lower to the same
+      system libm" was FALSE for cbrt and is corrected in D2 (§7.7
+      incident: a recorded claim stood unverified since M0); (c) the
+      M0-era pathplan module doc said exactly that false claim — lesson:
+      toolchain-behavior claims need a symbol-level probe at record
+      time, not assumption. Debug-leg catch (C3→4297f32): the new
+      reorder pin fired only under debug_assertions because it omitted
+      the window base — C aliases cluster rank arrays into the root
+      array at ipos (cluster.c:242 `GD_rank(subg)[r].v = GD_rank(root)
+      [r].v + ipos`), so ND_order == window base + slot, not slot; a
+      pin asserting pointer-alias invariants must be derived from C's
+      aliasing arithmetic, and worktree legs that run release-only will
+      not compile debug_asserts — the debug leg is mandatory at wave
+      gates. Refusals: glibc-__cbrt pure-Rust transcription REFUSED
+      (bit-exactness unprovable against the path that produces today's
+      bytes); algorithmic Cardano reassociation REFUSED (byte risk,
+      zero proof gain post-D2). Next perf tier (NOT started, needs user
+      ruling): allocation-volume pass — ours 3.50M malloc calls vs ref
+      114k (30.7×) on wideflat-m, allocator family ~10-12% of runtime
+      share; crossings-l/m is now out_cross+in_cross ~90% (47.7+42.2%)
+      — the only remaining big band if more margin is ever wanted.
+      Allium: no spec covers the perf-touched modules (flat/pathplan/
+      mincross/ns/model are layout internals; specs are render-side)
+      and behavior is byte-identical across all gates — weed/tend N/A
+      this wave, recorded here per the standing pre-check process.
 
 ## 7. Process rules (learned the hard way — M0 incident record)
 
