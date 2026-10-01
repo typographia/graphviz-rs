@@ -186,6 +186,14 @@ pub struct Mcc {
     re_mincross: bool,
     /// The rank windows (module docs); indexed `[g][r]`.
     vwin: Vec<Vec<Win>>,
+    /// T9-C F6 scratch buffers, reused across calls (each consumer fills
+    /// before it reads, so nothing leaks between them): `count` is rcross's
+    /// `Count` (C gv_calloc/frees one per call, mincross.c:1512/:1538),
+    /// `row` is the hoisted `GD_rank(g)[r].v` window copy of medians and
+    /// reorder, `best` is restore_best's sort rows.
+    count: Vec<i32>,
+    row: Vec<VNodeId>,
+    best: Vec<(i32, VNodeId)>,
 }
 
 impl Default for Mcc {
@@ -200,6 +208,9 @@ impl Default for Mcc {
             ti_list: Vec::new(),
             re_mincross: false,
             vwin: Vec::new(),
+            count: Vec::new(),
+            row: Vec::new(),
+            best: Vec::new(),
         }
     }
 }
@@ -1115,33 +1126,37 @@ fn exchange(mcc: &mut Mcc, st: &mut DotState, v: VNodeId, w: VNodeId) {
 }
 
 /// `transpose_step` (mincross.c:636-675): one bubble pass over rank `r`.
+/// C walks the rank array with pointers; the port reads one slot per step
+/// (`right`) and carries `left` across the iteration — after an exchange
+/// slot `i + 1` holds the previous `left`, exactly as the array would.
 fn transpose_step(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, reverse: bool) -> i64 {
     let mut rv: i64 = 0;
     st.graph_mut(gi).rank[r].candidate = false;
     let n = st.graph(gi).rank[r].n;
+    let mut left = if n > 0 { mcc.v_get(st, gi, r, 0) } else { NULLV };
     for i in 0..n.max(0) - 1 {
         let i = i as i32;
-        let v = mcc.v_get(st, gi, r, i);
-        let w = mcc.v_get(st, gi, r, i + 1);
+        let right = mcc.v_get(st, gi, r, i + 1);
         debug_assert!(
-            st.node[v].order < st.node[w].order,
+            st.node[left].order < st.node[right].order,
             "mincross.c:645 assert(ND_order(v) < ND_order(w))"
         );
-        if left2right(mcc, g, st, gi, v, w) {
+        if left2right(mcc, g, st, gi, left, right) {
+            left = right;
             continue;
         }
         let mut c0: i64 = 0;
         let mut c1: i64 = 0;
         if r > 0 {
-            c0 += in_cross(st, v, w) as i64;
-            c1 += in_cross(st, w, v) as i64;
+            c0 += in_cross(st, left, right) as i64;
+            c1 += in_cross(st, right, left) as i64;
         }
         if st.graph(gi).rank[r + 1].n > 0 {
-            c0 += out_cross(st, v, w) as i64;
-            c1 += out_cross(st, w, v) as i64;
+            c0 += out_cross(st, left, right) as i64;
+            c1 += out_cross(st, right, left) as i64;
         }
         if c1 < c0 || (c0 > 0 && reverse && c1 == c0) {
-            exchange(mcc, st, v, w);
+            exchange(mcc, st, left, right);
             rv += c0 - c1;
             st.graph_mut(mcc.root).rank[r].valid = false;
             st.graph_mut(gi).rank[r].candidate = true;
@@ -1154,6 +1169,11 @@ fn transpose_step(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i
                 st.graph_mut(mcc.root).rank[r + 1].valid = false;
                 st.graph_mut(gi).rank[r + 1].candidate = true;
             }
+            // the exchange put `left` in slot i + 1: C's next v[i+1] read
+            // sees it, so the carried node stays
+        } else {
+            // no exchange: slot i + 1 still holds `right`
+            left = right;
         }
     }
     rv
@@ -1277,17 +1297,21 @@ fn restore_best(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
         st.graph_mut(mcc.root).rank[r].valid = false;
         // qsort(GD_rank(g)[r].v, n, nodeposcmpf) — sorts the window, i.e.
-        // the root's array slice in C.  Keys are the nodes' ND_order values,
-        // unique within the rank, so the sort's stability is unobservable.
+        // the root's array slice in C.  Keys are the nodes' ND_order values
+        // (cached in the row — no orders change inside the sort), unique
+        // within the rank, so the sort's stability is unobservable and the
+        // integer compare is nodeposcmpf verbatim.  T9-C F6: the rows live
+        // in the shared Mcc scratch, not a fresh Vec per rank per call.
         let w = mcc.win(st, gi, r);
         let n = st.graph(gi).rank[r].n as usize;
-        let mut tmp: Vec<(i32, VNodeId)> = st.graphs[w.storage].rank[r].v
-            [w.base as usize..w.base as usize + n]
-            .iter()
-            .map(|&v| (st.node[v].order, v))
-            .collect();
-        tmp.sort_by(|a, b| nodeposcmpf(st, &a.1, &b.1));
-        for (i, &(_, v)) in tmp.iter().enumerate() {
+        mcc.best.clear();
+        mcc.best.extend(
+            st.graphs[w.storage].rank[r].v[w.base as usize..w.base as usize + n]
+                .iter()
+                .map(|&v| (st.node[v].order, v)),
+        );
+        mcc.best.sort_unstable_by_key(|&(key, _)| key);
+        for (i, &(_, v)) in mcc.best.iter().enumerate() {
             st.graphs[w.storage].rank[r].v[w.base as usize + i] = v;
         }
     }
@@ -1967,6 +1991,16 @@ fn reorder(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, rev
     let n = st.graph(gi).rank[r].n;
     let mut ep = n; // ep = vlist + GD_rank(g)[r].n
 
+    // T9-C F6: C walks the rank array with pointers; the port works on one
+    // hoisted copy of the window and mirrors each exchange into it (the
+    // real array is updated by `exchange` itself, at ND_order positions
+    // that are these window positions).
+    let w = mcc.win(st, gi, r);
+    mcc.row.clear();
+    mcc.row.extend_from_slice(
+        &st.graphs[w.storage].rank[r].v[w.base as usize..(w.base + n.max(0)) as usize],
+    );
+
     let mut nelt = n - 1;
     while nelt >= 0 {
         let mut lp = 0i32;
@@ -1976,7 +2010,7 @@ fn reorder(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, rev
                 if lp >= ep {
                     break;
                 }
-                let lp_node = mcc.v_get(st, gi, r, lp);
+                let lp_node = mcc.row[lp as usize];
                 if *Mcc::mval(st, lp_node) >= 0.0 {
                     break;
                 }
@@ -1990,12 +2024,12 @@ fn reorder(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, rev
             let mut muststay = false;
             let mut rp = lp + 1;
             while rp < ep {
-                let rp_node = mcc.v_get(st, gi, r, rp);
+                let rp_node = mcc.row[rp as usize];
                 if sawclust && st.node[rp_node].clust.is_some() {
                     rp += 1;
                     continue; /* ### */
                 }
-                let lp_node = mcc.v_get(st, gi, r, lp);
+                let lp_node = mcc.row[lp as usize];
                 if left2right(mcc, g, st, gi, lp_node, rp_node) {
                     muststay = true;
                     break;
@@ -2012,12 +2046,18 @@ fn reorder(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, rev
                 break;
             }
             if !muststay {
-                let lp_node = mcc.v_get(st, gi, r, lp);
-                let rp_node = mcc.v_get(st, gi, r, rp);
+                let lp_node = mcc.row[lp as usize];
+                let rp_node = mcc.row[rp as usize];
                 let p1 = *Mcc::mval(st, lp_node);
                 let p2 = *Mcc::mval(st, rp_node);
                 if p1 > p2 || (p1 >= p2 && reverse) {
+                    // exchange writes the array at ND_order positions, which
+                    // are these window positions while the pass runs (the
+                    // mincross.c:645 invariant transpose_step asserts)
+                    debug_assert_eq!(st.node[lp_node].order, lp, "ND_order == window slot");
+                    debug_assert_eq!(st.node[rp_node].order, rp, "ND_order == window slot");
                     exchange(mcc, st, lp_node, rp_node);
+                    mcc.row.swap(lp as usize, rp as usize);
                     changed += 1;
                 }
             }
@@ -2106,15 +2146,29 @@ fn local_cross(st: &DotState, l: &[EdgeIx], dir: i32) -> i32 {
 /// Only ever called with `g == Root` (ncross, mincross.c:1553), so the
 /// window degenerates to the storage array; Count is indexed by ND_order,
 /// which the init_mccomp base advance keeps component-relative.
+/// T9-C F6: `Count` is the shared [`Mcc::count`] scratch (C calloc/frees a
+/// fresh one per call) and the rank rows are read through one hoisted
+/// window slice per loop instead of a `v_get` per node.
 fn rcross(mcc: &mut Mcc, st: &DotState, r: i32) -> i64 {
     let mut cross: i64 = 0;
     let mut max: i32 = 0;
-    let n = st.graph(mcc.root).rank[r].n;
+    let root = mcc.root;
+    let n = st.graph(root).rank[r].n;
+    let m = st.graph(root).rank[r + 1].n;
+    let w = mcc.win(st, root, r);
+    let w1 = mcc.win(st, root, r + 1);
 
-    let mut count = vec![0i32; (st.graph(mcc.root).rank[r + 1].n + 1) as usize];
+    let count = &mut mcc.count;
+    count.clear();
+    count.resize(m as usize + 1, 0);
 
-    for top in 0..n {
-        let v = mcc.v_get(st, mcc.root, r, top);
+    let row: &[VNodeId] = &st.graphs[w.storage].rank[r].v
+        [w.base as usize..(w.base + n.max(0)) as usize];
+    let row1: &[VNodeId] = &st.graphs[w1.storage].rank[r + 1].v
+        [w1.base as usize..(w1.base + m.max(0)) as usize];
+
+    for top in 0..n as usize {
+        let v = row[top];
         if max > 0 {
             for &e in &st.node[v].out {
                 let head_order = st.node[st.edge[e].head].order;
@@ -2133,14 +2187,14 @@ fn rcross(mcc: &mut Mcc, st: &DotState, r: i32) -> i64 {
             count[inv as usize] += st.edge[e].xpenalty;
         }
     }
-    for top in 0..n {
-        let v = mcc.v_get(st, mcc.root, r, top);
+    for top in 0..n as usize {
+        let v = row[top];
         if st.node[v].has_port {
             cross += local_cross(st, &st.node[v].out, 1) as i64;
         }
     }
-    for bot in 0..st.graph(mcc.root).rank[r + 1].n {
-        let v = mcc.v_get(st, mcc.root, r + 1, bot);
+    for bot in 0..m as usize {
+        let v = row1[bot];
         if st.node[v].has_port {
             cross += local_cross(st, &st.node[v].inn, -1) as i64;
         }
@@ -2174,11 +2228,10 @@ fn ordercmpf(i0: &i32, i1: &i32) -> std::cmp::Ordering {
     i0.cmp(i1)
 }
 
-/// `nodeposcmpf` (mincross.c:1671-1681) — the qsort comparator of
-/// `restore_best` (mincross.c:768-769), on ND_order.
-fn nodeposcmpf(st: &DotState, n0: &VNodeId, n1: &VNodeId) -> std::cmp::Ordering {
-    st.node[*n0].order.cmp(&st.node[*n1].order)
-}
+// `nodeposcmpf` (mincross.c:1671-1681, restore_best's qsort comparator on
+// ND_order) has no separate port body: restore_best sorts the (order, node)
+// rows by the cached order integer, which is that comparator verbatim — see
+// the sort site.
 
 /// `edgeidcmpf` (mincross.c:1683-1693) — the qsort comparator of
 /// `do_ordering_node` (mincross.c:466), on AGSEQ.  Fast edges inherit the
@@ -2244,8 +2297,15 @@ fn medians(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx, r0: i32, r1: i32) -> b
     let mut hasfixed = false;
 
     let n = st.graph(gi).rank[r0].n;
+    // T9-C F6: one hoisted copy of the rank's window replaces a `v_get` per
+    // node (the row is read-only for the rest of the call).
+    let w = mcc.win(st, gi, r0);
+    mcc.row.clear();
+    mcc.row.extend_from_slice(
+        &st.graphs[w.storage].rank[r0].v[w.base as usize..(w.base + n.max(0)) as usize],
+    );
     for i in 0..n {
-        let n0 = mcc.v_get(st, gi, r0, i);
+        let n0 = mcc.row[i as usize];
         let mut j = 0usize;
         if r1 > r0 {
             // C bounds TI_list by `agnedges(dot_root) + 1`
@@ -2300,7 +2360,7 @@ fn medians(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx, r0: i32, r1: i32) -> b
         }
     }
     for i in 0..st.graph(gi).rank[r0].n {
-        let n0 = mcc.v_get(st, gi, r0, i);
+        let n0 = mcc.row[i as usize];
         if st.node[n0].out.is_empty() && st.node[n0].inn.is_empty() {
             hasfixed |= flat_mval(st, n0);
         }
