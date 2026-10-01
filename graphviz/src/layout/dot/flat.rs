@@ -276,9 +276,11 @@ fn check_flat_adjacent(st: &mut DotState, e: EdgeIx) {
         (st.node[hn].order, st.node[tn].order)
     };
     // rank = &GD_rank(dot_root(tn))[ND_rank(tn)] — the position graph is
-    // the root, and the scan mutates nothing it reads, so the cloned slice
-    // is the walked state.
-    let rank = st.graph(DOT_ROOT).rank[st.node[tn].rank].v.clone();
+    // the root.  C reads `rank->v[i]` live and this scan mutates nothing
+    // it reads, so the row is walked through a borrow; nothing between
+    // here and the last `rank[i]` read mutates `st`.
+    let rank_row = st.node[tn].rank;
+    let rank = &st.graph(DOT_ROOT).rank[rank_row].v;
     let mut i = lo + 1;
     while i < hi {
         let n = rank[i as usize];
@@ -315,13 +317,23 @@ pub fn flat_edges(st: &mut DotState, g: &Graph, gi: GraphIx) -> Result<bool, Lay
         // ND_next read at the loop increment; fast_node PREPENDS new
         // vnodes, so the walk never reaches them — same as C.
         n = st.node[cur].next;
-        for e in st.node[cur].flat_out.clone() {
+        // C indexes the LIVE lists (`ND_flat_out(n).list[j]` /
+        // `ND_other(n).list[j]`, flat.c:269-276); neither grows during the
+        // walk (checkFlatAdjacent only sets ED_adjacent bits), so the
+        // index walk over the live Vec is C's loop without the elist copy.
+        let mut j = 0;
+        while j < st.node[cur].flat_out.len() {
+            let e = st.node[cur].flat_out[j];
             check_flat_adjacent(st, e);
+            j += 1;
         }
-        for e in st.node[cur].other.clone() {
+        let mut j = 0;
+        while j < st.node[cur].other.len() {
+            let e = st.node[cur].other[j];
             if st.node[st.edge[e].head].rank == st.node[st.edge[e].tail].rank {
                 check_flat_adjacent(st, e);
             }
+            j += 1;
         }
     }
 
@@ -377,7 +389,13 @@ pub fn flat_edges(st: &mut DotState, g: &Graph, gi: GraphIx) -> Result<bool, Lay
         if !st.node[cur].flat_out_list {
             continue;
         }
-        for e in st.node[cur].flat_out.clone() {
+        // C walks the LIVE lists by index (flat.c:298/:313); flat_node's
+        // edges attach to the fresh vnode's lists (fastgr.c fast_edge),
+        // never to `cur`'s flat_out/other, so the live index walk is C's
+        // loop without the elist copies.
+        let mut j = 0;
+        while j < st.node[cur].flat_out.len() {
+            let e = st.node[cur].flat_out[j];
             if st.edge[e].label.is_some() {
                 if st.edge[e].adjacent {
                     let dimen = st.edge[e].label.as_ref().expect("label checked").dimen;
@@ -387,9 +405,13 @@ pub fn flat_edges(st: &mut DotState, g: &Graph, gi: GraphIx) -> Result<bool, Lay
                     flat_node(st, gi, e)?;
                 }
             }
+            j += 1;
         }
         // look for other flat edges with labels (flat.c:309-328)
-        for e in st.node[cur].other.clone() {
+        let mut j = 0;
+        while j < st.node[cur].other.len() {
+            let e = st.node[cur].other[j];
+            j += 1;
             let t = st.edge[e].tail;
             let h = st.edge[e].head;
             if st.node[t].rank != st.node[h].rank {
