@@ -106,3 +106,32 @@ is the honest lever: ~1.5-2.0% corpus, ~8-12% on the two hottest
 files, pushing wideflat 0.78→~0.71 and htmltables 0.76→~0.68. Ruling 6
 is already met; this wave is beyond the stop rule → user ratification
 required.
+
+## Outcome (2026-10-02 wave close — controller correction + measured yield)
+
+The wave ran as T10 (user-ratified; 6 of 7 items landed, RULEBOOK
+ledger #35). Two corrections to this document, per §7.7:
+
+1. **Item 5's "−100k+ wideflat" was misattributed.** The 110k
+   `graph_out_edges` calls mostly enumerate EMPTY out-lists (zero
+   allocations); the implementer measured the real conversion win at
+   −9,324 blocks = −0.4% wideflat and dropped the item
+   (no-pay-no-complexity).
+2. **The wall-time projection above did not materialize.** Measured on
+   master @ a62f79b (two official min-of-5 runs, 2026-10-02): blocks
+   −34% summed (wideflat-m 3,696,012→2,211,848 = −40%; crossings-l
+   −47%; htmltables-m −23%) bought **≈0% wall time** (TOTAL ratio_perf
+   0.79/0.78 vs 0.77/0.78 at T9 close — within noise). Below the
+   glibc-tcache floor, block-count reduction is not a wall-time proxy:
+   the 60-75%-family-cycle-removal assumption behind the 8-12%
+   projection over-attributed cycles to the allocation calls
+   themselves. Any future alloc-shaped wave needs a peak-live/bytes
+   goal (EdgeInfo 134.4 MB in 3 blocks is the remaining big lever) or
+   a proven allocator bottleneck.
+
+Pool verdict post-T10 (kept open per ruling 7): remaining blocks are
+92-93% <256 B short-lived strings/vecs; a scoped arena over the render
+phase's small-String churn would realistically buy ~1-2% corpus
+(~3-6% wideflat/htmltables). Recommendation unchanged: no general pool;
+the scoped arena is the highest-density target if the last cycles are
+ever wanted.

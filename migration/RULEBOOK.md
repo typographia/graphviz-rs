@@ -564,6 +564,65 @@ single-entry `gvlayout` plugin API:
       mincross/ns/model are layout internals; specs are render-side)
       and behavior is byte-identical across all gates — weed/tend N/A
       this wave, recorded here per the standing pre-check process.
+  35. *T10 ledger (2026-10-02, controller-adopted at wave close):* the
+      alloc-churn wave (user-ratified "立项，7 项全做" + ruling 7:
+      pool option stays alive; small fragmented strings → safe stack
+      buffers). Landed 6/7 items (t10-churn, ff-merged at a62f79b):
+      (1) fmt_f/print_double → `fmt_f_into`/`print_double_into`
+      writing the page buffer directly, `[u8;64]` stack digit scratch
+      (`write_u128_msd`), `assemble_into` byte twin of the old String
+      assemble; (2) html `Lexer::peek` borrows the lookahead — grammar
+      classifies via a Copy `Head` discriminant (Wrapper = exactly the
+      five table-wrapping tags, StyleText = Strike/Sup/Sub which wrap
+      text but never a table; `next()` pops the very token peek
+      cached, so payload extraction from `next` is infallible), −134k
+      htmltables; (3) token_name graphType fixup `eq_ignore_ascii_case`
+      (exact ASCII-fold equivalence; the audit's Cow/&str token-text
+      half DROPPED on numbers — the port retains nearly every text
+      token into the model, non-retained slice is keywords only);
+      (4) agcontains_node borrowed-&str Dict probe, −107k wideflat;
+      (6) `RouteScratch{ops,opl,tnas}` hosted on DotState (route.c
+      file statics under P15: per state, not `static mut`; tnas reuse
+      is a full rewrite — clear+resize-from-zero; pinned by a debug
+      NaN poison of carried-over bytes + finite-result assert, and the
+      debug corpus byte gates make any stale read fail loudly);
+      (7) escape_xml walks `char_indices` with per-char P13 projection
+      (debug ≤0xFF boundary kept), the `&`-entity lookahead reads the
+      &str tail from the byte offset — sound because xml_isentity's
+      accept-set is ASCII-only, so UTF-8 and projected bytes give
+      identical verdicts at the same char position; emit_edge moves
+      the title. Item 5 (graph_out_edges scratch) DROPPED on measured
+      numbers — the audit's "−100k+ wideflat" was misattributed (the
+      110k calls mostly enumerate EMPTY out-lists; real win −9,324 =
+      −0.4%, below the no-pay-no-complexity bar; correction recorded
+      in the audit doc §Outcome, §7.7 discipline). Net alloc delta
+      (counting allocator, perf build): wideflat-m 3,696,012 →
+      2,211,848 (−40%), crossings-l 670k → 358,251 (−47%), htmltables
+      -m 2.95M → 2,262,320 (−23%); ~−34% blocks summed. **Measured
+      elasticity data point (the wave's honest yield): wall time
+      FLAT** — official min-of-5 on master a62f79b: 2026-10-02T03:49Z
+      all ten 0.58-0.93 TOTAL 0.79, rerun TOTAL 0.78 (T9 close was
+      0.77/0.78 — within noise). The audit's wideflat/htmltables
+      8-12% projection did NOT materialize: below the glibc-tcache
+      floor, block-count reduction is not a wall-time proxy (−40%
+      blocks ≈ 0% wall). Future alloc-shaped waves need a peak-live/
+      bytes goal or a proven allocator bottleneck — the only
+      remaining big bytes lever is EdgeInfo (134.4 MB in 3 blocks,
+      struct diet, deferred). Pool verdict post-T10 (kept alive per
+      ruling 7): remaining blocks are 92-93% <256 B short-lived
+      strings/vecs; a realistic scoped-arena pass over the render
+      phase's small-String churn buys ~1-2% corpus (~3-6% wideflat/
+      htmltables) — recommendation stands: NO general pool; scoped
+      arena only if the last cycles are ever wanted. Ruling 7
+      disposition: stack buffers landed where values are transient
+      ([u8;64] digits); retained-&str sites exempted with
+      justification (token text is retained into the model). Gates
+      (controller re-run on master): clippy 0; debug suites green;
+      oracle pins `-- --ignored` exit 0; release exit 0; FULL ci.sh
+      incl wasm leg exit 0 (wasm 787,646 B, −1,350 B vs T9); the two
+      official runs above; byte-exact svg+canon --check 10/10 in every
+      run. Allium: N/A — no spec covers render-emit internals; behavior
+      byte-identical across all gates.
 
 ## 7. Process rules (learned the hard way — M0 incident record)
 
