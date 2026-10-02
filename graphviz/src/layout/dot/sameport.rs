@@ -401,13 +401,13 @@ mod tests {
         let src = "digraph{a -> b [samehead=x]; c -> b [samehead=x];}";
         let mut g = parse_dot(src).expect("parse");
         let mut st = DotState::new();
-        dotinit::dot_init_subg(&g, &mut st);
+        let mut ctx = LayoutCtx::default();
+        dotinit::dot_init_subg(&g, &mut st, &mut ctx);
         dotinit::dot_init_node_edge(&mut g, &mut st, &mut Default::default());
         // place b at the origin, a left, c below (b is node 1; a 0, c 2)
         st.node[1].coord = (0.0, 0.0);
         st.node[0].coord = (-100.0, 0.0);
         st.node[2].coord = (0.0, -100.0);
-        let mut ctx = LayoutCtx::default();
         dot_sameports(&mut ctx, &g, &mut st, DOT_ROOT).expect("sameports");
 
         // the average direction is the diagonal; the boundary point of the

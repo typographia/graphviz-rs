@@ -1033,13 +1033,16 @@ fn maptoken_clusterrank(p: Option<&str>) -> u8 {
 /// `gvc::Job::layout` — it precedes the plugin call there, i.e. before any
 /// label parse, for every engine (T8: once per graph, unlike the per-label
 /// warning this used to print); `CL_type` is parsed here onto the root
-/// record (input.c:699, see [`maptoken_clusterrank`]); `Concentrate` rides
-/// [`crate::layout::LayoutCtx::concentrate`].
+/// record (input.c:699, see [`maptoken_clusterrank`]); `Concentrate` is
+/// written to [`crate::layout::LayoutCtx::concentrate`] at C's exact spot in
+/// this function (input.c:700-701 — `p = agget(g, "concentrate");
+/// Concentrate = mapbool(p);`, between the `clusterrank` and `State`
+/// writes), through the exact [`super::dotinit::mapbool`] transcription.
 ///
 /// Deferred: `do_graph_label` (input.c:711) — the graph label that sets
 /// `GD_has_labels = GRAPH_LABEL`, `GD_label` and `GD_label_pos`
 /// (input.c:840/:843/:866-880) — is T7a's (labels).
-pub fn graph_init(g: &Graph, st: &mut DotState) {
+pub fn graph_init(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx) {
     let points = |x: f64| c_round(x * crate::common::shape::POINTS_PER_INCH);
     // -- pure reads first (the model borrows end before the writes) --------
     let quantum = late_double_graph(g, "quantum", 0.0, 0.0);
@@ -1113,6 +1116,11 @@ pub fn graph_init(g: &Graph, st: &mut DotState) {
     // {"local","global","none"}, {LOCAL,GLOBAL,NOCLUST,LOCAL})` — an
     // undeclared or unknown value takes the table's trailing LOCAL.
     root.cl_type = maptoken_clusterrank(g.attr(&[], AttrCat::Graph, "clusterrank"));
+    // Concentrate (input.c:700-701): `p = agget(g, "concentrate");
+    // Concentrate = mapbool(p);` — the process global the dot phases read
+    // (class2.c:214/:269-271, position.c:132, postproc.c:104), here on ctx.
+    ctx.concentrate =
+        super::dotinit::mapbool(g.attr(&[], AttrCat::Graph, "concentrate").unwrap_or(""));
     root.rankdir = rankdir;
     root.nodesep = nodesep;
     root.ranksep = points(ranksep_xf);
@@ -1975,7 +1983,8 @@ digraph G {
 }";
         let mut g = parse_dot(src).expect("parse");
         let mut st = DotState::new();
-        crate::layout::dot::dotinit::dot_init_subg(&g, &mut st);
+        let mut ctx = crate::layout::LayoutCtx::default();
+        crate::layout::dot::dotinit::dot_init_subg(&g, &mut st, &mut ctx);
         crate::layout::dot::dotinit::dot_init_node_edge(&mut g, &mut st, &mut Default::default());
         assert!(st.graphs.len() >= 3, "root + cluster + anonymous subgraph");
 

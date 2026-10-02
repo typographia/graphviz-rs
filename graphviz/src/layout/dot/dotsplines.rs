@@ -4685,7 +4685,7 @@ mod tests {
         let mut g = crate::cgraph::parser::parse_dot("digraph{a->b [tailport=s]}").expect("parse");
         let mut ctx = LayoutCtx::default();
         let mut st = DotState::new();
-        crate::layout::dot::dotinit::dot_init_subg(&g, &mut st);
+        crate::layout::dot::dotinit::dot_init_subg(&g, &mut st, &mut ctx);
         crate::layout::dot::dotinit::dot_init_node_edge(&mut g, &mut st, &mut Default::default());
         let mut p = Path {
             boxes: vec![BoxF { ll: (1.0, 1.0), ur: (2.0, 2.0) }; 5],
@@ -4733,7 +4733,7 @@ mod tests {
         let mut g = crate::cgraph::parser::parse_dot("digraph{a -> b}").expect("parse");
         let mut ctx = LayoutCtx::default();
         let mut st = DotState::new();
-        crate::layout::dot::dotinit::dot_init_subg(&g, &mut st);
+        crate::layout::dot::dotinit::dot_init_subg(&g, &mut st, &mut ctx);
         crate::layout::dot::dotinit::dot_init_node_edge(&mut g, &mut st, &mut Default::default());
         // the node geometry C's arm reads (a default ellipse at the origin)
         st.node[0].coord = (100.0, 100.0);
@@ -4779,7 +4779,7 @@ mod tests {
         let mut g = crate::cgraph::parser::parse_dot("digraph{a->b}").expect("parse");
         let mut ctx = LayoutCtx::default();
         let mut st = DotState::new();
-        crate::layout::dot::dotinit::dot_init_subg(&g, &mut st);
+        crate::layout::dot::dotinit::dot_init_subg(&g, &mut st, &mut ctx);
         crate::layout::dot::dotinit::dot_init_node_edge(&mut g, &mut st, &mut Default::default());
         // a flat edge whose tail sits RIGHT of its head (order 1 > 0): C
         // swaps the two clip nodes (splines.c:250-252)

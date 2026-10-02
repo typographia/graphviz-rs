@@ -77,8 +77,9 @@ const CL_OFFSET: i32 = 8;
 /// write (dotinit.c:35-36) is the constant [`state::DOT_ROOT`] (pack
 /// components would repoint it — T7).  With the root record in place this
 /// also runs `graph_init`'s `GD_drawing` slice (input.c:600-711) — C runs it
-/// inside `gvLayoutJobs`, before the engine plugin call.
-pub fn dot_init_subg(g: &Graph, st: &mut DotState) {
+/// inside `gvLayoutJobs`, before the engine plugin call.  `ctx` receives
+/// graph_init's process-global write (`Concentrate`, input.c:700-701).
+pub fn dot_init_subg(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx) {
     fn visit(
         g: &Graph,
         path: &mut Vec<usize>,
@@ -100,7 +101,7 @@ pub fn dot_init_subg(g: &Graph, st: &mut DotState) {
         me
     }
     visit(g, &mut Vec::new(), st, None);
-    state::graph_init(g, st);
+    state::graph_init(g, st, ctx);
 }
 
 /// `dot_init_node` (dotinit.c:44-56): `common_init_node` +
@@ -911,7 +912,7 @@ pub(crate) fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<DotState,
     let mut st = DotState::new();
     // maxphase = late_int(g, agfindgraphattr(g, "phase"), -1, 1)
     let maxphase = state::late_int_graph(g, "phase", -1, 1);
-    dot_init_subg(g, &mut st);
+    dot_init_subg(g, &mut st, ctx);
     set_edge_type(ctx, g, &mut st, EDGETYPE_SPLINE);
     super::aspect::set_aspect(ctx, g);
     dot_init_node_edge(g, &mut st, &mut ctx.diagnostics);
@@ -1070,7 +1071,7 @@ pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
         // regardless of the node count (input.c:600-711); the port folds it
         // into `dot_init_subg`, so the nodeless run still gets the record
         // arena and the drawing facts (`do_graph_label` included).
-        dot_init_subg(g, &mut st);
+        dot_init_subg(g, &mut st, ctx);
     }
     // dotinit.c:517 — dotneato_postprocess(g)
     super::postproc::dotneato_postprocess(ctx, g, &mut st)?;
