@@ -147,6 +147,18 @@ const MC_SCALE: i32 = 256;
 /// mincross.c:160 — `static const double Convergence = .995;`
 const CONVERGENCE: f64 = 0.995;
 
+/// F-1's enablement threshold: the mean out-degree over a graph's rank rows
+/// at which the transpose-step tables pay.  A step's evaluation does
+/// deg(v)·deg(w) products per pair while its rebuild is one O(row + edges)
+/// pass, so the break-even is a density question, and the corpus separates
+/// cleanly: the audit's crossings files measure 15-17 (a dense two-rank
+/// boundary), every other perf class ≤ 2 (layered chains, cluster leaves,
+/// flat/record graphs).  8 sits mid-band; the whole decision costs one
+/// `bool` read per step — deliberately NOT a per-rank check, which the
+/// audit's variants priced as a regression cause (rebuild-churn +
+/// density-check overhead on the narrow-row shapes).
+const XT_MIN_MEAN_DEG: i64 = 8;
+
 /// C's NULL `node_t *` in a rank array — cluster.rs's `make_slots` already
 /// writes this sentinel for C's NULL (cluster.rs:57), so the convention is
 /// module-wide.
@@ -194,6 +206,10 @@ pub struct Mcc {
     count: Vec<i32>,
     row: Vec<VNodeId>,
     best: Vec<(i32, VNodeId)>,
+    /// F-1: the transpose-step adjacency tables plus their enablement bit
+    /// (the T11 audit's measured variant — tables + buffer reuse + a static
+    /// gate; see [`Mcc::xt_gate`] and the F-1 block above [`in_cross`]).
+    xt: Xt,
 }
 
 impl Default for Mcc {
@@ -211,6 +227,7 @@ impl Default for Mcc {
             count: Vec::new(),
             row: Vec::new(),
             best: Vec::new(),
+            xt: Xt::default(),
         }
     }
 }
@@ -235,6 +252,28 @@ impl Mcc {
     /// The window record itself (slice sorts, rec_reset_vlists).
     fn win(&self, st: &DotState, g: GraphIx, r: i32) -> Win {
         self.vwin[g][(r - st.graph(g).rank.base()) as usize]
+    }
+
+    /// F-1's enablement rule: mean out-degree ≥ [`XT_MIN_MEAN_DEG`] over the
+    /// graph's rank rows (the rows `transpose` walks).  Called once per
+    /// [`transpose`] — O(row + edges) above the whole bubble phase, O(1)
+    /// per step below it — and the answer is pinned on
+    /// [`Mcc::xt`].`on` for the duration.
+    fn xt_gate(&self, st: &DotState, gi: GraphIx) -> bool {
+        let gd = st.graph(gi);
+        let mut n: i64 = 0;
+        let mut e: i64 = 0;
+        for r in gd.minrank..=gd.maxrank {
+            let w = self.win(st, gi, r);
+            let rn = st.graph(gi).rank[r].n.max(0);
+            let row =
+                &st.graphs[w.storage].rank[r].v[w.base as usize..(w.base + rn) as usize];
+            n += row.len() as i64;
+            for &u in row {
+                e += st.node[u].out.len() as i64;
+            }
+        }
+        n > 0 && e / n >= XT_MIN_MEAN_DEG
     }
 
     /// `ND_mval(v)` (types.h:508 macro, field :466) — since the T5-R16
@@ -1076,6 +1115,127 @@ fn left2right(mcc: &Mcc, _g: &Graph, st: &DotState, gi: GraphIx, v: VNodeId, w: 
     m.get(st.node[v].low.max(0) as usize, st.node[w].low.max(0) as usize)
 }
 
+// --------------------------------------------------------------------- F-1
+// The transpose-step adjacency tables (T11 exhaustion audit, finding F-1).
+//
+// `transpose_step`'s crossing evaluation is the port's hottest loop
+// (out_cross + in_cross ≈ 89% of the crossings files), and each inner
+// iteration walks `edge arena → EdgeInfo.tail/head → NodeInfo.order` — three
+// dependent touches over 1072 B / 936 B records.  The tables freeze the three
+// fields each read actually uses into one 16-byte record per edge, rebuilt
+// once per `transpose_step` ([`Xt::build`]) and consulted by
+// [`in_cross_xt`]/[`out_cross_xt`]; the direct-`DotState` twins stay for the
+// gated-off shape.  The tables are pure lookup — never iterated for output —
+// and engine-local: no RULEBOOK amendment (audit F-1, "RULEBOOK amendment:
+// not needed").
+
+/// One adjacency record of the F-1 tables: exactly the three fields
+/// `in_cross`/`out_cross` read per edge (mincross.c:596-598/:614-616), packed
+/// side by side so one inner-loop iteration is one sequential 16-byte record
+/// load instead of the dependent-load chain.
+#[derive(Clone, Copy)]
+struct Triple {
+    /// `ND_order(agtail(*e))` (in) / `ND_order(aghead(*e))` (out).
+    order: i32,
+    /// `ED_xpenalty(*e)` (types.h:573 short).
+    xpen: i32,
+    /// `ED_tail_port(*e).p.x` (in) / `ED_head_port(*e).p.x` (out).
+    port: f64,
+}
+
+/// The F-1 scratch: one snapshot of a rank row's in/out adjacency, hosted on
+/// [`Mcc`] beside the `count`/`row`/`best` T9-C F6 precedent.  The Vecs are
+/// reused across steps (each [`Xt::build`] clears and rewrites them before
+/// any read — the RouteScratch full-rewrite discipline, RULEBOOK ledger #35
+/// item 6), so a step allocates nothing in steady state.
+#[derive(Default)]
+struct Xt {
+    /// The enablement decision for the graph currently being transposed,
+    /// computed once per [`transpose`] call by [`Mcc::xt_gate`] (the audit's
+    /// enablement policy: one `bool` read per step, no per-rank check).
+    on: bool,
+    /// Slot `i`'s in-triples are `inn[off_in[i]..off_in[i + 1]]`, in row
+    /// order (the list order `in_cross` walks).
+    off_in: Vec<u32>,
+    /// Slot `i`'s out-triples, same shape ([`Self::out_range`]).
+    off_out: Vec<u32>,
+    inn: Vec<Triple>,
+    out: Vec<Triple>,
+}
+
+impl Xt {
+    /// Rebuild the tables for rank `r`'s row (`n` nodes at window `w`): slot
+    /// `i` holds row node `i`'s triples, in the node's own in/out list order.
+    ///
+    /// The snapshot is valid for the whole step: `exchange`
+    /// (mincross.c:624-634) — the step's only `ND_order` writer — rewrites
+    /// the two rank-`r` nodes it swaps, while every tabled edge endpoint
+    /// lies OUTSIDE rank `r` (C's `in_cross`/`out_cross` read
+    /// `ND_order(agtail/aghead(e))` of the adjacent-rank endpoints only;
+    /// debug-pinned at build).  The row copy itself is not needed after the
+    /// build: `transpose_step` carries `(node, slot)` for `left`, and its
+    /// `right` read at slot `i + 1` is untouched by the step's earlier
+    /// exchanges (they reach slots ≤ `i` — C's own live-array read).
+    fn build(&mut self, st: &DotState, w: Win, r: i32, n: i32) {
+        self.off_in.clear();
+        self.off_in.push(0);
+        self.off_out.clear();
+        self.off_out.push(0);
+        self.inn.clear();
+        self.out.clear();
+        let row =
+            &st.graphs[w.storage].rank[r].v[w.base as usize..(w.base + n) as usize];
+        for (i, &u) in row.iter().enumerate() {
+            // The reorder pin (ND_order == window base + slot) at build time;
+            // exchanges inside the step preserve it for every slot they have
+            // not reached, which is all the snapshot needs.
+            debug_assert_eq!(
+                st.node[u].order,
+                w.base + i as i32,
+                "F-1 snapshot: ND_order == window base + slot"
+            );
+            for &e in &st.node[u].inn {
+                let t = st.edge[e].tail;
+                debug_assert_ne!(
+                    st.node[t].rank,
+                    r,
+                    "F-1: tabled in-edge endpoint outside rank r (exchange-safety, mincross.c:624-634)"
+                );
+                self.inn.push(Triple {
+                    order: st.node[t].order,
+                    xpen: st.edge[e].xpenalty,
+                    port: st.edge[e].tail_port.p.0,
+                });
+            }
+            self.off_in.push(self.inn.len() as u32);
+            for &e in &st.node[u].out {
+                let h = st.edge[e].head;
+                debug_assert_ne!(
+                    st.node[h].rank,
+                    r,
+                    "F-1: tabled out-edge endpoint outside rank r (exchange-safety, mincross.c:624-634)"
+                );
+                self.out.push(Triple {
+                    order: st.node[h].order,
+                    xpen: st.edge[e].xpenalty,
+                    port: st.edge[e].head_port.p.0,
+                });
+            }
+            self.off_out.push(self.out.len() as u32);
+        }
+    }
+
+    #[inline]
+    fn in_range(&self, s: usize) -> &[Triple] {
+        &self.inn[self.off_in[s] as usize..self.off_in[s + 1] as usize]
+    }
+
+    #[inline]
+    fn out_range(&self, s: usize) -> &[Triple] {
+        &self.out[self.off_out[s] as usize..self.off_out[s + 1] as usize]
+    }
+}
+
 /// `in_cross` (mincross.c:588-605).  C's `cross` is int64_t while the
 /// per-pair term is an int product.
 fn in_cross(st: &DotState, v: VNodeId, w: VNodeId) -> i64 {
@@ -1115,6 +1275,43 @@ fn out_cross(st: &DotState, v: VNodeId, w: VNodeId) -> i32 {
     cross
 }
 
+/// `in_cross` over the F-1 tables: the mincross.c:588-605 loop with each
+/// `ND_order(agtail(e))` / `ED_xpenalty(e)` / `ED_tail_port(e).p.x` read
+/// served by the snapshot triple.  Iteration order (w's in-list outer, v's
+/// inner), the int product into the int64 accumulator, and the tie-break
+/// compare are the original's verbatim.
+fn in_cross_xt(xt: &Xt, vs: usize, ws: usize) -> i64 {
+    let mut cross: i64 = 0;
+    for e2 in xt.in_range(ws) {
+        let cnt = e2.xpen;
+        let inv = e2.order;
+        for e1 in xt.in_range(vs) {
+            let t = e1.order - inv;
+            if t > 0 || (t == 0 && e1.port > e2.port) {
+                cross += (e1.xpen * cnt) as i64;
+            }
+        }
+    }
+    cross
+}
+
+/// `out_cross` over the F-1 tables (mincross.c:607-622); the accumulator
+/// stays a plain `int` like the original.
+fn out_cross_xt(xt: &Xt, vs: usize, ws: usize) -> i32 {
+    let mut cross: i32 = 0;
+    for e2 in xt.out_range(ws) {
+        let cnt = e2.xpen;
+        let inv = e2.order;
+        for e1 in xt.out_range(vs) {
+            let t = e1.order - inv;
+            if t > 0 || (t == 0 && e1.port > e2.port) {
+                cross += e1.xpen * cnt;
+            }
+        }
+    }
+    cross
+}
+
 /// `exchange` (mincross.c:624-634): swap two nodes' positions — the ND_order
 /// fields and the ROOT's rank-array slots (the window write is what makes
 /// C's aliasing work; see the module docs).
@@ -1136,27 +1333,51 @@ fn transpose_step(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i
     let mut rv: i64 = 0;
     st.graph_mut(gi).rank[r].candidate = false;
     let n = st.graph(gi).rank[r].n;
+    // F-1: the step's tables, taken out of `mcc` for the loop (the exchange
+    // below needs `&mut Mcc`) and put back at return — the buffers survive
+    // across steps and `Xt::build` fully rewrites them before any read.
+    let mut xt = std::mem::take(&mut mcc.xt);
+    if xt.on && n > 1 {
+        let w = mcc.win(st, gi, r);
+        xt.build(st, w, r, n);
+    }
     let mut left = if n > 0 { mcc.v_get(st, gi, r, 0) } else { NULLV };
+    // `left`'s slot in the F-1 snapshot; the two move together (`right` is
+    // always slot i + 1 — untouched by the step's earlier exchanges, which
+    // reach slots ≤ i, so the live read is still the snapshot's node).
+    let mut lslot = 0usize;
     for i in 0..n.max(0) - 1 {
         let i = i as i32;
         let right = mcc.v_get(st, gi, r, i + 1);
+        let rslot = i as usize + 1;
         debug_assert!(
             st.node[left].order < st.node[right].order,
             "mincross.c:645 assert(ND_order(v) < ND_order(w))"
         );
         if left2right(mcc, g, st, gi, left, right) {
             left = right;
+            lslot = rslot;
             continue;
         }
         let mut c0: i64 = 0;
         let mut c1: i64 = 0;
         if r > 0 {
-            c0 += in_cross(st, left, right) as i64;
-            c1 += in_cross(st, right, left) as i64;
+            if xt.on {
+                c0 += in_cross_xt(&xt, lslot, rslot);
+                c1 += in_cross_xt(&xt, rslot, lslot);
+            } else {
+                c0 += in_cross(st, left, right) as i64;
+                c1 += in_cross(st, right, left) as i64;
+            }
         }
         if st.graph(gi).rank[r + 1].n > 0 {
-            c0 += out_cross(st, left, right) as i64;
-            c1 += out_cross(st, right, left) as i64;
+            if xt.on {
+                c0 += out_cross_xt(&xt, lslot, rslot) as i64;
+                c1 += out_cross_xt(&xt, rslot, lslot) as i64;
+            } else {
+                c0 += out_cross(st, left, right) as i64;
+                c1 += out_cross(st, right, left) as i64;
+            }
         }
         if c1 < c0 || (c0 > 0 && reverse && c1 == c0) {
             exchange(mcc, st, left, right);
@@ -1173,18 +1394,23 @@ fn transpose_step(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i
                 st.graph_mut(gi).rank[r + 1].candidate = true;
             }
             // the exchange put `left` in slot i + 1: C's next v[i+1] read
-            // sees it, so the carried node stays
+            // sees it, so the carried node stays (its snapshot slot too)
         } else {
             // no exchange: slot i + 1 still holds `right`
             left = right;
+            lslot = rslot;
         }
     }
+    mcc.xt = xt;
     rv
 }
 
 /// `transpose` (mincross.c:677-691): bubble until a whole round changes
 /// nothing (`while (delta >= 1)`).
 fn transpose(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, reverse: bool) {
+    // F-1: one enablement decision per transpose call, O(1) per step.
+    let on = mcc.xt_gate(st, gi);
+    mcc.xt.on = on;
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
         st.graph_mut(gi).rank[r].candidate = true;
     }
