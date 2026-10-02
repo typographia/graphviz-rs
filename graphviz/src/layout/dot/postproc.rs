@@ -388,21 +388,23 @@ fn translate_drawing(
         if let Some(l) = st.node[id].xlabel.as_mut() {
             l.pos = map_point(l.pos, rankdir, offset);
         }
-        // `if (State == GVSPLINES)` — State is GVSPLINES from dot_splines_'s
-        // tail (dotsplines.c:467) through emit; the postprocess of a wired
-        // dot run always follows the spline phase, so the edge map always
-        // runs (the splines="" early return leaves no ED_spl to move).
+        // `if (State == GVSPLINES)` (postproc.c:167) — State rides the
+        // graph's `Layout` (dotsplines.c:477's tail write; the `splines=""`
+        // early return at dotsplines.c:239-240 leaves it GVBEGIN, so this
+        // loop — and with it postproc.c:104's `lost %s %s edge` — is
+        // unreachable for that input, exactly as in C).
         //
         // The per-tail walk is the shared index (`agfstout`, F3): the real
         // arena edges `[0..n_real_edges)` mirror the model root edges, so
         // the model-root out-list IS the `st.edge` filter this used to
         // rebuild per node — same indices, same `(head, index)` order.
-        for e in state::root_out_edges(st, g, id) {
-            map_edge(ctx, g, st, e, rankdir, offset);
+        if g.layout.state_gvsplines {
+            for e in state::root_out_edges(st, g, id) {
+                map_edge(ctx, g, st, e, rankdir, offset);
+            }
         }
     }
     translate_bb(st, DOT_ROOT, rankdir as i32, offset);
-    let _ = g;
 }
 
 // ---------------------------------------------------------------------------

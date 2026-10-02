@@ -130,3 +130,21 @@ fn concentrate_shifts_positions() {
         "digraph {\n  concentrate=true\n  a -> b; a -> b; a -> b [label=\"L\"]\n  b -> c; c -> a\n  {rank=same; b; c}\n}\n",
     );
 }
+
+// ---------------------------------------------------------------------------
+// A2 — `splines=""` returns before `State = GVSPLINES` (dotsplines.c:239-240,
+// :477), so postproc's `lost %s %s edge` (postproc.c:104) is unreachable
+// ---------------------------------------------------------------------------
+
+/// `splines=""` (EDGETYPE_NONE) renders rc 0 with the edges carrying no
+/// splines — no `Error: lost a b edge`, no exit 1.  Before the fix the
+/// port's translate_drawing ran the edge map unconditionally (no State
+/// gate), so every unrouted edge raised `lost … edge` per edge.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn splines_empty_renders_without_lost_edge() {
+    pin_fmt("-Tsvg", "digraph{ splines=\"\"; a->b [label=\"x\"]; b->c }");
+    pin_fmt("-Tplain", "digraph{ splines=\"\"; a->b [label=\"x\"]; b->c }");
+    pin_fmt("-Tcanon", "graph{ splines=\"\"; a--b; b--c }");
+}
+

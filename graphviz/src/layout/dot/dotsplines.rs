@@ -136,9 +136,10 @@
 //!   `boxes` carries ≥ 2 rank boxes).
 //! * `#ifdef DEBUG showpath` (:2301-2316) is not compiled into the
 //!   reference build — nothing to port.
-//! * `State = GVSPLINES; EdgeLabelsDone = 1;` (:477-478) are process
-//!   globals of the render layer (render.h), read by the emit pass — not
-//!   carried; T7a owns their consumer side.
+//! * `State = GVSPLINES` (:477) rides the graph's `Layout`
+//!   (`Layout::state_gvsplines` — the T8 `Layout::charset` precedent, set at
+//!   this phase's tail and read by postproc's `translate_drawing`);
+//!   `EdgeLabelsDone = 1` (:478) is the DotState's `edge_labels_done`.
 
 // The phase entry is complete and wired in this branch (module docs): the
 // dead-code analysis still cannot see the dotinit.c:334 caller through the
@@ -1057,9 +1058,14 @@ fn dot_splines_(
         if et != EDGETYPE_CURVED {
             routesplinesterm(st);
         }
-        // C: `State = GVSPLINES; EdgeLabelsDone = 1;` (dotsplines.c:467-468)
-        // — State is the render-layer process global (not carried);
-        // EdgeLabelsDone gates postproc's addXLabels and rides the state.
+        // C: `State = GVSPLINES; EdgeLabelsDone = 1;` (dotsplines.c:477-478)
+        // — State rides the graph's `Layout` (see
+        // [`crate::cgraph::model::Layout::state_gvsplines`]; the
+        // `EDGETYPE_NONE` early return at :239-240 leaves it GVBEGIN, which
+        // is what keeps postproc.c:104's `lost %s %s edge` unreachable for
+        // `splines=""`); EdgeLabelsDone gates postproc's addXLabels and
+        // rides the DotState.
+        g.layout.state_gvsplines = true;
         st.edge_labels_done = true;
         Ok(0)
     }

@@ -590,6 +590,20 @@ pub struct Layout {
     /// consumers go through `common::shape::html::charset_to_str` /
     /// `charset_is_latin1`, which only read this cache.
     pub charset: Charset,
+    /// C's render-layer process global `State == GVSPLINES` (globals.h:66
+    /// `EXTERN int State; /* last finished phase */`, const.h:163-164
+    /// `GVBEGIN 0`/`GVSPLINES 1`): set at `dot_splines_`'s tail
+    /// (dotsplines.c:477) and read by `translate_drawing`'s per-node edge
+    /// loop (postproc.c:167 `if (State == GVSPLINES)`).  `splines=""` makes
+    /// `dot_splines_` return BEFORE the write (dotsplines.c:239-240), so
+    /// `map_edge` never runs and postproc.c:104's `lost %s %s edge` is
+    /// unreachable for that input.  Producer: the dot engine's
+    /// `dot_splines_`; `false` is C's `State = GVBEGIN` — graph_init writes
+    /// it per top-level graph (input.c:702) and the port's per-graph
+    /// `Layout::default()` is that reset (each parsed graph lays out with a
+    /// fresh `Layout`, and the dotsplines aux graph is created after the
+    /// outer routing began, i.e. while C's global is still GVBEGIN).
+    pub state_gvsplines: bool,
 }
 
 /// The `vertices` attach input ([`Layout::polygon`]).
