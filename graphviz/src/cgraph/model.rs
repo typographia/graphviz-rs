@@ -360,6 +360,12 @@ pub struct Graph {
     pub edges: Vec<Edge>,
     /// subgraphs in creation order (`g_seq` is AGSEQ-ordered)
     pub subgraphs: Vec<Graph>,
+    /// `AGSEQ(g)` (cgraph.h:223 `AGTAG(obj).seq`) — the object's creation
+    /// sequence among AGRAPH-kind objects of its main graph: 0 for the root
+    /// (`agopen1` assigns it only when `agparent(g)` exists, graph.c:78-86)
+    /// and 1, 2, … per created subgraph in creation order.  Emit spells it
+    /// `graph0` / `clust<seq>` (getObjId, emit.c:229-247).
+    pub seq: u64,
     pub attrs: AttrLists,
     /// T9-C F4: the edge probe index over `edges` (see [`EdgeProbe`]).
     /// Interior-mutable because the probes take `&self` and the rebuild is
@@ -371,6 +377,14 @@ pub struct Graph {
     /// root only: shared counter for anonymous edge keys and subgraph names
     /// (id.c's odd-id counter)
     anon_seq: u64,
+    /// root only: the main graph's `Agraph_t` creation-sequence counter —
+    /// `clos->seq[AGRAPH]` (cgraph.h:411, `agnextseq` graph.c:156-158; the
+    /// closure is per main graph).  `agopen1` draws from it for every
+    /// created subgraph (graph.c:82-83) and never for the root (its `par`
+    /// is NULL there), so the root's own `seq` stays 0 and the first
+    /// subgraph is 1.  Emitted as `clust<seq>` when a cluster has no `id`
+    /// attribute (getObjId, emit.c:229-247).
+    graph_seq: u64,
     /// root only: the layout layer's per-node positions, filled by
     /// [`crate::gvc::layout`] (see [`Layout`]).
     pub layout: Layout,
@@ -725,10 +739,12 @@ impl Graph {
             nodes: Dict::new(),
             edges: Vec::new(),
             subgraphs: Vec::new(),
+            seq: 0,
             attrs: AttrLists::default(),
             edge_probe: RefCell::new(EdgeProbe::default()),
             node_table: Vec::new(),
             anon_seq: 0,
+            graph_seq: 0,
             layout: Layout::default(),
         }
     }
@@ -793,6 +809,11 @@ impl Graph {
         let inherited = self.subgraph(parent);
         let kind = inherited.kind;
         let strict = inherited.strict;
+        // `agnextseq(par, AGRAPH)` (graph.c:82-83): the draw happens at the
+        // subgraph's creation only — re-opening a same-named subgraph of the
+        // same parent returns above without one.
+        self.graph_seq += 1;
+        let seq = self.graph_seq;
         let parent_graph = self.subgraph_mut(parent);
         parent_graph.subgraphs.push(Graph {
             kind,
@@ -801,10 +822,12 @@ impl Graph {
             nodes: Dict::new(),
             edges: Vec::new(),
             subgraphs: Vec::new(),
+            seq,
             attrs,
             edge_probe: RefCell::new(EdgeProbe::default()),
             node_table: Vec::new(),
             anon_seq: 0,
+            graph_seq: 0,
             layout: Layout::default(),
         });
         parent_graph.subgraphs.len() - 1

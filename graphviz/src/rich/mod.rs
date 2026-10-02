@@ -2251,8 +2251,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
             emit_plain_label(&mut prefix, &label, &scheme, Some(&ctx));
         }
     }
-    let mut seq = 0usize;
-    emit_clusters_prims(graph, &[], &mut seq, &mut prefix, &mut boundary);
+    emit_clusters_prims(graph, &[], &mut prefix, &mut boundary);
 
     // The shared render tail: the P24 viewport/size/landscape checks (the
     // same Sanctioned refusals the nop pipeline records), pagination and the
@@ -2361,7 +2360,6 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
 fn emit_clusters_prims(
     graph: &Graph,
     parent: &[usize],
-    seq: &mut usize,
     out: &mut Vec<Prim>,
     boundary: &mut Option<String>,
 ) {
@@ -2369,11 +2367,13 @@ fn emit_clusters_prims(
         if !path.starts_with(parent) || path.len() != parent.len() + 1 {
             continue;
         }
-        // the emitted cluster id is `AGSEQ`-like: a 1-based creation counter
-        // across the whole walk (`svg_print_id_class`'s obj->id, formed by
-        // getObjId at emit_begin_cluster — C counts per emit run)
-        *seq += 1;
-        let my_seq = *seq;
+        // the emitted cluster id is `clust<AGSEQ>` (getObjId, emit.c:229-247)
+        // — the subgraph's *creation* sequence per main graph, stamped by the
+        // model at `agopen1` (graph.c:82-83).  A non-cluster subgraph created
+        // before a cluster shifts the number, so a per-emit-walk counter does
+        // not spell it (weed A A5: `graph { {rank=same; d} subgraph
+        // cluster_7 { b } }` is clust2, not clust1).
+        let my_seq = graph.subgraph(path).seq;
         let geom = &graph.layout.clusters[i];
         let sg = graph.subgraph(path);
         // emit_begin_cluster (emit.c:3800) sets the scheme from the
@@ -2546,7 +2546,7 @@ fn emit_clusters_prims(
         // `emit_end_cluster(job)` runs BEFORE the sub-clusters (emit.c:3940-
         // 3943 "lay down clusters before sub_clusters"), so a nested cluster
         // is a SIBLING group in the output, not a child of this one.
-        emit_clusters_prims(graph, path, seq, out, boundary);
+        emit_clusters_prims(graph, path, out, boundary);
     }
 }
 

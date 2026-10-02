@@ -148,3 +148,130 @@ fn splines_empty_renders_without_lost_edge() {
     pin_fmt("-Tcanon", "graph{ splines=\"\"; a--b; b--c }");
 }
 
+// ---------------------------------------------------------------------------
+// A5 — the emitted cluster id is `clust<AGSEQ>`: the subgraph's *creation*
+// sequence per main graph (getObjId, emit.c:229-247), not a per-emit-walk
+// counter
+// ---------------------------------------------------------------------------
+
+/// The weed-A discriminating input: a non-cluster subgraph created before a
+/// cluster shifts C's AGSEQ but not the port's old per-walk counter — ref
+/// emits `clust2` here, the base port `clust1`.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn cluster_emit_id_is_creation_agseq() {
+    pin_fmt(
+        "-Tsvg",
+        "graph {\n  {rank=same; d}\n  subgraph cluster_7 { b }\n}\n",
+    );
+    pin_fmt(
+        "-Tplain",
+        "graph {\n  {rank=same; d}\n  subgraph cluster_7 { b }\n}\n",
+    );
+}
+
+/// The same class over the weed-A fuzz seeds (the anonymous `{ … }` and
+/// `subgraph cluster_N { … }` creations interleave): each pin's cluster ids
+/// shifted on the base port.  fail-1001 and fail-5071 also carry a portlabel
+/// / flat-label divergence that later wave items own, so they pin the
+/// cluster-id surface only until those land (their whole bytes are pinned
+/// with the items that fix them).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn cluster_emit_id_fuzz_seeds() {
+    pin_fmt(
+        "-Tsvg",
+        concat!(
+            "graph {\n",
+            "  rankdir=RL\n",
+            "  c -- c [taillabel=\"t\"];\n",
+            "  a -- a [constraint=false,style=dotted];\n",
+            "  d -- b;\n",
+            "  {rank=same; d}\n",
+            "  subgraph cluster_7 { b }\n",
+            "}\n",
+        ),
+    );
+    pin_cluster_ids(concat!(
+        "digraph {\n",
+        "  rankdir=LR\n",
+        "  c -> a [constraint=false];\n",
+        "  c -> c [constraint=false,taillabel=\"t\"];\n",
+        "  a -> c [color=blue];\n",
+        "  b -> a [constraint=false,color=red,headlabel=\"h\"];\n",
+        "  b -> a [color=blue,taillabel=\"t\"];\n",
+        "  b -> b [label=\"x\"];\n",
+        "  c -> b;\n",
+        "  {rank=same; c; b}\n",
+        "  subgraph cluster_8 { a }\n",
+        "}\n",
+    ));
+    pin_fmt(
+        "-Tsvg",
+        concat!(
+            "digraph {\n",
+            "  b -> b [constraint=false,style=bold];\n",
+            "  b -> b [taillabel=\"t\"];\n",
+            "  a -> a [label=\"tail\"];\n",
+            "  b -> b [label=\"x\",taillabel=\"t\"];\n",
+            "  b -> a [constraint=false];\n",
+            "  b -> b [constraint=false,headlabel=\"h\",taillabel=\"t\"];\n",
+            "  b -> a [headlabel=\"h\"];\n",
+            "  b -> b [color=green];\n",
+            "  a -> a [label=\"mid\",headlabel=\"h\"];\n",
+            "  b -> a [label=\"x\"];\n",
+            "  a -> a [label=\"mid\"];\n",
+            "  b -> a [color=blue,style=bold,taillabel=\"t\"];\n",
+            "  { a }\n",
+            "  subgraph cluster_7 { b; a }\n",
+            "}\n",
+        ),
+    );
+    pin_fmt(
+        "-Tsvg",
+        concat!(
+            "strict graph {\n",
+            "  ranksep=0.95\n",
+            "  a -- d;\n",
+            "  f -- e;\n",
+            "  e -- d [taillabel=\"t\"];\n",
+            "  c -- g [color=blue,style=dashed];\n",
+            "  { e; b }\n",
+            "  subgraph cluster_5 { f; b }\n",
+            "}\n",
+        ),
+    );
+    pin_cluster_ids(concat!(
+        "graph {\n",
+        "  b -- c [label=\"tail\"];\n",
+        "  a -- b [color=blue,style=bold];\n",
+        "  a -- c;\n",
+        "  d -- e;\n",
+        "  e -- e [label=\"x\"];\n",
+        "  b -- b;\n",
+        "  a -- a [label=\"mid\",constraint=false];\n",
+        "  {rank=sink; a; b; d}\n",
+        "  subgraph cluster_8 { c }\n",
+        "}\n",
+    ));
+}
+
+/// The `id="clust<N>"` occurrences of the reference's and the port's SVG, in
+/// order — the A5 surface for the seeds a later wave item still owns bytes
+/// of.
+fn pin_cluster_ids(src: &str) {
+    fn ids(out: &[u8]) -> Vec<String> {
+        let text = String::from_utf8_lossy(out);
+        text.split("id=\"clust")
+            .skip(1)
+            .map(|rest| rest.chars().take_while(|c| c.is_ascii_digit()).collect())
+            .collect()
+    }
+    let expected = ids(&run(&oracle(), &["-Tsvg"], src).stdout);
+    let got = ids(
+        &run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Tsvg"], src).stdout,
+    );
+    assert_eq!(got, expected, "cluster ids diverge from the oracle for {src:?}");
+}
+
+
