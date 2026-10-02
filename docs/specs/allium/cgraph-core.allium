@@ -897,3 +897,20 @@ open question "agerror.c out() passes the ORIGINAL level (:147) to the prefix ch
 --   is withdrawn. Pins: /tmp/weed/in/pct1..pct8.dot probes + fuzz seeds
 --   1094/1001/1024/1041 from the weed-A run. Identity and merge semantics
 --   were verified equal; only the printed name differs."
+
+------------------------------------------------------------
+-- Controller ratification at the TA fix wave (2026-10-03)
+------------------------------------------------------------
+
+-- ruling "Aliasing-ruling FALSIFICATION RATIFIED: the implementer note above
+--   is verified by the controller against the oracle (an edge \"%1\" ->
+--   \"%2\" with label=\\E carries SVG title and label text %5->%5 in the
+--   reference — both names read the LAST fallback computed through the
+--   single static agnameof buffer, labels.c:295-322 holding pointers across
+--   later computations). The 2026-10-02 ruling's 'fresh strings are
+--   strictly safer, UB-only deviation' disposition is WITHDRAWN for the
+--   emit-substitution surfaces: the shared-buffer clobber is
+--   deterministic, byte-observable, and now part of the contract — the
+--   port models it (common/shape/text.rs clobber_alias). The static-buffer
+--   'single retention' note survives only as history; no README known-gaps
+--   entry is needed (nothing deviates — the port reproduces the clobber)."
