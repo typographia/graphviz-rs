@@ -44,6 +44,8 @@ struct Run {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     code: Option<i32>,
+    /// True when the process was killed by a signal (no exit code).
+    signaled: bool,
 }
 
 fn run(bin: &Path, args: &[&str], src: &str) -> Run {
@@ -65,6 +67,7 @@ fn run(bin: &Path, args: &[&str], src: &str) -> Run {
         stdout: out.stdout,
         stderr: out.stderr,
         code: out.status.code(),
+        signaled: out.status.code().is_none(),
     }
 }
 
@@ -230,6 +233,49 @@ fn flat_edge_label_position_normal_rank() {
     pin_fmt(
         "-Tsvg",
         "graph {\n  nodesep=0.37\n  ranksep=1.10\n  a [label=\"a\\nb\"];\n  d -- c;\n  b -- a [label=\"x\"];\n  a -- b;\n  b -- c [label=\"x\",constraint=false];\n  b -- b [color=green];\n  a -- b [label=\"tail\"];\n  a -- c [label=\"x\",headlabel=\"h\"];\n}\n",
+    );
+}
+
+// ---------------------------------------------------------------------------
+// A6 — the reachable C-UB vspace read (dotsplines.c:1559-1562): r == 1 with
+// a root EDGE_LABEL reads GD_rank(g)[-1].v[0], one slot below the rank
+// array.  C segfaults deterministically there (no byte oracle exists), so
+// this pin asserts the PORT'S OWN defined failure (RULEBOOK §7.5: a killed
+// failure becomes a failing test), not reference bytes.
+// ---------------------------------------------------------------------------
+
+/// The weed-A m9 shape.  The reference build segfaults on it (rc 139, zero
+/// stdout, empty stderr — asserted here as the documented absence of a byte
+/// oracle); the port's deliberate abort names the C anchor, exits 101 with
+/// zero stdout — the same crash class, never a silently invented value.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn vspace_rank_underflow_is_a_loud_defined_abort() {
+    const SRC: &str = "digraph {\n  e -> b [constraint=false,style=dashed,headlabel=\"h\"];\n  e -> d [constraint=false];\n  a -> g [label=\"x\",constraint=false];\n  {rank=source; f; c; a}\n}\n";
+    // C has no output surface at this input: the deterministic segfault is
+    // the fact the port's deviation is defined against.
+    let r = run(&oracle(), &["-Tplain"], SRC);
+    assert!(
+        r.signaled && r.stdout.is_empty() && r.stderr.is_empty(),
+        "the reference is expected to segfault silently on the m9 shape \
+         (signaled={}, stdout={} bytes, stderr={:?})",
+        r.signaled,
+        r.stdout.len(),
+        String::from_utf8_lossy(&r.stderr),
+    );
+    // the port's own defined behavior: the loud abort naming the C UB anchor
+    let p = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Tplain"], SRC);
+    assert_eq!(
+        p.code,
+        Some(101),
+        "the port must abort at the named site (stderr: {:?})",
+        String::from_utf8_lossy(&p.stderr),
+    );
+    assert!(p.stdout.is_empty(), "an abort writes no stdout");
+    let err = String::from_utf8_lossy(&p.stderr);
+    assert!(
+        err.contains("dotsplines.c:1559-1562"),
+        "the abort must name the C UB anchor (stderr: {err:?})"
     );
 }
 

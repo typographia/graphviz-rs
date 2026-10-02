@@ -120,8 +120,11 @@
 //!   the port uses `.first()`/the live count.
 //! * `prevr = GD_rank(g) + (r - 2)` with `r == 1` and `EDGE_LABEL`
 //!   (dotsplines.c:1559-1560) indexes one slot BELOW the allocation — C UB
-//!   feeding `prevr->v[0]`; the port's [`RankVec`] panics on the −1 index
-//!   (ledger item 26's loud translation).
+//!   feeding `prevr->v[0]`; the reference SEGFAULTS there (probed: rc 139,
+//!   zero stdout, empty stderr — no byte oracle).  The port aborts loudly at
+//!   the site with the anchor in the message (the weed-A A6 ruling: the
+//!   intentional form of ledger item 26's loud translation, pinned by
+//!   tests/ta_fix_c.rs `vspace_rank_underflow_is_a_loud_defined_abort`).
 //! * `assert(ED_label(fe))` (:295, :416-ish via place_vnlabel's deref),
 //!   `assert(boxn == 3)` (:1474, :1598), `makeregularend`'s
 //!   `assert(side == BOTTOM || side == TOP)` (:1960),
@@ -3526,9 +3529,21 @@ fn make_flat_edge(
         } else {
             r - 1
         };
-        // prevr->v[0] is the unguarded-slot invariant; the r == 1 &&
-        // EDGE_LABEL case indexes one slot below the allocation in C (C UB,
-        // module docs)
+        // prevr->v[0] is the unguarded-slot invariant, EXCEPT the
+        // r == 1 && root-EDGE_LABEL case: `prevr = r - 2 = -1` is one slot
+        // BELOW the rank array C allocated (allocate_ranks covers
+        // minrank..=maxrank, mincross.c:1141-1145, and dot pins sources at
+        // rank 0).  C dereferences the wild pointer there and SEGFAULTS
+        // deterministically — probed on the weed-A m9 shape: reference rc
+        // 139, zero stdout, empty stderr, no byte oracle exists.  The port
+        // aborts loudly at the site instead of reading out of bounds
+        // (RULEBOOK ledger #26/#29 class: a loud defined failure, never a
+        // silently invented value).
+        if prevr < st.graph(gi).minrank {
+            panic!(
+                "dotsplines.c:1559-1562 vspace reads GD_rank(g)[{prevr}].v[0] (r == {r} with a root EDGE_LABEL): C segfaults here, the port aborts"
+            );
+        }
         let prev0 = st.graph(gi).rank[prevr].v[0];
         st.node[prev0].coord.1
             - st.graph(gi).rank[prevr].ht1
