@@ -310,3 +310,59 @@ Gate column: **ratio_perf** (`--profile perf` build vs the C reference); `ratio_
 | perf-mixed-m|323.567|469.639|557.075|0.58|0.84 |
 | perf-wideflat-m|234.970|351.930|300.864|0.78|1.17 |
 | **TOTAL** | **4473.479** | **7822.409** | **5701.505** | **0.78** | **1.37** |
+
+---
+
+## Run 2026-10-02T18:48:20Z
+
+| item | value |
+|---|---|
+| CPU | AMD Ryzen AI 9 H 365 w/ Radeon 880M |
+| cores | 20 |
+| governor | powersave (noise source — min-of-5 interleaved is the mitigation) |
+| kernel | 7.0.0-34-generic |
+| taskset cores | 2,3 |
+| date | 2026-10-02T18:48:20Z |
+| timing note | single-file spread up to ~40% under powersave was observed; the ~10% acceptance applies to TOTALS only. kernel.perf_event_paranoid=4 (>=2 blocks `perf record/stat`; re-apply `sudo sysctl -w kernel.perf_event_paranoid=1` after reboot). |
+
+| file | ours_perf_ms (min) | ours_rel_ms (min) | ref_ms (min) | ratio_perf (gate) | ratio_rel |
+|---|---|---|---|---|---|
+| perf-clusters-l|903.037|1819.524|1044.198|0.86|1.74 |
+| perf-clusters-m|215.936|421.884|258.025|0.84|1.64 |
+| perf-crossings-l|636.138|623.683|887.584|0.72|0.70 |
+| perf-crossings-m|405.643|409.401|561.925|0.72|0.73 |
+| perf-htmltables-m|227.656|336.363|305.193|0.75|1.10 |
+| perf-layered-l|522.661|929.669|788.043|0.66|1.18 |
+| perf-layered-m|429.541|811.872|578.074|0.74|1.40 |
+| perf-layered-s|216.473|423.669|288.955|0.75|1.47 |
+| perf-mixed-m|317.323|457.828|553.501|0.57|0.83 |
+| perf-wideflat-m|224.171|350.224|293.080|0.76|1.19 |
+| **TOTAL** | **4098.579** | **6584.117** | **5558.578** | **0.74** | **1.18** |
+
+---
+
+## Run 2026-10-02T18:50:37Z
+
+| item | value |
+|---|---|
+| CPU | AMD Ryzen AI 9 H 365 w/ Radeon 880M |
+| cores | 20 |
+| governor | powersave (noise source — min-of-5 interleaved is the mitigation) |
+| kernel | 7.0.0-34-generic |
+| taskset cores | 2,3 |
+| date | 2026-10-02T18:50:37Z |
+| timing note | single-file spread up to ~40% under powersave was observed; the ~10% acceptance applies to TOTALS only. kernel.perf_event_paranoid=4 (>=2 blocks `perf record/stat`; re-apply `sudo sysctl -w kernel.perf_event_paranoid=1` after reboot). |
+
+| file | ours_perf_ms (min) | ours_rel_ms (min) | ref_ms (min) | ratio_perf (gate) | ratio_rel |
+|---|---|---|---|---|---|
+| perf-clusters-l|897.621|1808.308|1031.099|0.87|1.75 |
+| perf-clusters-m|218.429|419.830|256.945|0.85|1.63 |
+| perf-crossings-l|635.215|622.070|888.665|0.71|0.70 |
+| perf-crossings-m|404.085|407.233|559.830|0.72|0.73 |
+| perf-htmltables-m|226.550|334.756|300.212|0.75|1.12 |
+| perf-layered-l|521.371|926.630|790.209|0.66|1.17 |
+| perf-layered-m|431.141|806.516|577.364|0.75|1.40 |
+| perf-layered-s|214.216|421.571|289.585|0.74|1.46 |
+| perf-mixed-m|310.590|460.850|547.848|0.57|0.84 |
+| perf-wideflat-m|223.982|344.198|291.082|0.77|1.18 |
+| **TOTAL** | **4083.200** | **6551.962** | **5532.839** | **0.74** | **1.18** |

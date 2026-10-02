@@ -624,6 +624,45 @@ single-entry `gvlayout` plugin API:
       run. Allium: N/A — no spec covers render-emit internals; behavior
       byte-identical across all gates.
 
+  36. *T11a ledger (2026-10-03, controller-adopted at wave close):* the
+      T11 exhaustion audit's sole bar-clearing item (F-1 crossings SoA)
+      landed on master @ 3b2a995 (t11a-soa, rebased over the weed-A
+      docs batch 6b9e202, ff-merged). Per-transpose_step compact
+      adjacency triples `(order: i32, xpen: i32, port: f64)` hosted on
+      Mcc beside the T9 count/row/best scratch (`Xt`), buffers taken
+      out per step and put back (exchange needs `&mut Mcc`),
+      full-rewrite-before-read reuse (ledger #35 item-6 discipline),
+      zero steady-state allocs. **Enablement deviation ACCEPTED by the
+      controller**: the audit's min-rank gate was replaced by a
+      per-graph mean-out-degree ≥ 8 gate (`XT_MIN_MEAN_DEG`, decided at
+      the two row-fill points build_ranks-end + merge2-end) — the
+      audit's own per-rank variants priced +3.6…+9.0% on
+      clusters/layered/mixed, and the per-graph rule switches the path
+      off entirely for those shapes (corpus: crossings 15-17 mean
+      out-degree, every other class ≤ 2; threshold 8 mid-band).
+      Gated-off shapes execute C's verbatim loop in a separate twin
+      function (no in-loop branch — codegen isolation, the gated-off
+      classes keep their original machine code). Falsifier knob
+      (threshold 0) forced the SoA path on for the full fuzz (1800) +
+      174-corpus sweep with the debug aliasing pins live (ND_order ==
+      window base + slot at build; every tabled endpoint outside rank
+      r — flat edges live in ND_other, so this holds by construction).
+      Tables are pure lookup, never iterated for output; no RULEBOOK
+      amendment (engine-local). Official runs 2026-10-02T18:48/18:50Z
+      (machine quiet, load 0.16): **10/10 files < 1.0 (0.57-0.87),
+      TOTAL 0.74/0.74** (T10 close was 0.79/0.78); crossings-l
+      0.71-0.72 (was 0.93), crossings-m 0.72 (was 0.91) — the audit's
+      ~0.72 projection hit exactly. Gates re-run personally on master:
+      clippy 0; debug suite + 20 oracle pins; canon_fuzz 1800;
+      174-sweep 0 diffs; perf --check 10/10; FULL ci.sh incl wasm leg
+      exit 0 (wasm 790,915 B, +3,269 B vs T10). Allium: N/A — no spec
+      covers mincross internals (same disposition as T9/T10). Process
+      repair riding this close: the TA distill-time `ruling "…"`
+      blocks were never valid allium syntax (check had only run before
+      the appends) — converted to comments, all 11 specs validate 0
+      errors, and post-append validation is now mandatory before any
+      spec commit.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from

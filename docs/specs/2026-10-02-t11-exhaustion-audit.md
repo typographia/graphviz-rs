@@ -271,3 +271,21 @@ arena) prices below the bar for wall time. Verdict: five of six dimensions
 exhausted; architecture/cache carry exactly one bounded, low-risk,
 bar-clearing item — land it as a small T11a wave and M2 is honestly
 self-authorized under ruling 8.
+
+## Outcome (2026-10-03, post-landing)
+
+F-1 landed on master @ 3b2a995 (t11a-soa, ff-merged). Enablement
+deviation ACCEPTED by the controller: the audit's min-rank gate became a
+per-graph mean-out-degree ≥ 8 gate refreshed at the two row-fill points
+— this audit's own per-rank density variants priced +3.6…+9.0% on
+clusters/layered/mixed, and the per-graph rule switches the path off
+entirely for those shapes (corpus separation: crossings 15-17, all
+other classes ≤ 2). The "online heuristic" open engineering question is
+CLOSED-UNNEEDED: the static rule measured at or beyond the heuristic's
+projected ceiling. Official runs 2026-10-02T18:48/18:50Z (quiet
+machine): 10/10 files < 1.0 (0.57-0.87), TOTAL 0.74/0.74 (T10 close:
+0.79/0.78); crossings-l 0.71-0.72, crossings-m 0.72 — the "~0.72"
+projection above hit exactly. Full record: RULEBOOK ledger #36.
+With F-1 landed, all six dimensions' verdicts stand as written and the
+architecture/cache findings are discharged; M2 authorization now waits
+only on the TA fix wave (ruling 10) and the TA witness verdict.
