@@ -27,12 +27,17 @@
 //!   reorders the chains the enumeration walks.
 //! * **Anonymous objects carry `LOCAL_NAME_PREFIX`-prefixed unique names** —
 //!   cgraph's `LOCALNAMEPREFIX` (`cghdr.h`) marks compiler-generated local
-//!   names, and its writer treats such names as absent. Here an anonymous edge
-//!   key / subgraph name is `%<n>` with `n` from a root-wide counter, which
-//!   mirrors the root-wide odd-id counter of `id.c`: every anonymous edge is
-//!   its own object (so parallel `a->b` edges never merge, and an edge created
-//!   in a subgraph installs into the root as a *new* object), while a named
-//!   edge's key is shared exactly like the id its name maps to.
+//!   names, and its writer treats such names as absent. The parser names
+//!   every anonymous object itself through the shared odd-stride identity
+//!   counter (`Parser::fresh_identity`, `counter * 2 + 1` fed by EVERY
+//!   anonymous creation — graphs, edge keys, and `%`-spelled node names
+//!   via the per-kind internal map: `id.c`'s imap counter, TA fix A3), so
+//!   dot never draws from this module's sequential [`Graph::anon_seq`]
+//!   fallback — that exists for direct-API callers only. Every anonymous
+//!   edge is its own object (so parallel `a->b` edges never merge, and an
+//!   edge created in a subgraph installs into the root as a *new* object),
+//!   while a named edge's key is shared exactly like the id its name maps
+//!   to.
 //! * **Attribute defaults are snapshotted into objects** (`agmakeattrs`):
 //!   an object's `attrs` hold its own values, seeded with the defaults in
 //!   effect where it was created and refreshed by later *new* declarations
@@ -374,8 +379,11 @@ pub struct Graph {
     edge_probe: RefCell<EdgeProbe>,
     /// root only: every node of the graph, in creation order (`AGSEQ` order)
     node_table: Vec<Node>,
-    /// root only: shared counter for anonymous edge keys and subgraph names
-    /// (id.c's odd-id counter)
+    /// root only: direct-API fallback counter for anonymous edge keys and
+    /// subgraph names.  The parse path names every anonymous object itself
+    /// (parser.rs `fresh_identity`, id.c's odd-stride imap counter — TA fix
+    /// A3), so dot never draws from this; sequential numbering is fine for
+    /// the programmatic callers that do.
     anon_seq: u64,
     /// root only: the main graph's `Agraph_t` creation-sequence counter —
     /// `clos->seq[AGRAPH]` (cgraph.h:411, `agnextseq` graph.c:156-158; the
@@ -1402,8 +1410,9 @@ impl Graph {
 
     // -- internals -----------------------------------------------------------
 
-    /// id.c's anonymous counter, shared by anonymous edge keys and subgraph
-    /// names: `%1`, `%2`, ...
+    /// Direct-API fallback only (dot never reaches this — the parser names
+    /// every anonymous object through `fresh_identity`, id.c's odd-stride
+    /// imap counter): `%1`, `%2`, ...
     fn fresh_anon_name(&mut self) -> String {
         self.anon_seq += 1;
         format!("{LOCAL_NAME_PREFIX}{}", self.anon_seq)
