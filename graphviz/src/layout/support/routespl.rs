@@ -306,7 +306,7 @@ fn routesplines_(
         if pp_end.constrained {
             evs[1] = (-pp_end.theta.cos(), -pp_end.theta.sin());
         }
-        match pathplan::proutespline(&edges, &pl, evs) {
+        match pathplan::proutespline(&edges, &pl, evs, &mut st.route_scratch) {
             Ok(spl) => spl,
             Err(()) => {
                 ctx.diagnostics
@@ -637,7 +637,10 @@ pub fn simple_spline_route(ctx: &mut LayoutCtx, tp: Pt, hp: Pt, poly: &[Pt], pol
                 b: poly[(i + 1) % poly.len()],
             })
             .collect();
-        match pathplan::proutespline(&edges, &pl, [(0.0, 0.0); 2]) {
+        // no DotState in reach (the flat-label detour's own scratch; this
+        // path is cold next to dot's per-edge spline routing)
+        let mut scratch = pathplan::RouteScratch::default();
+        match pathplan::proutespline(&edges, &pl, [(0.0, 0.0); 2], &mut scratch) {
             Ok(spl) => spl,
             Err(()) => return Vec::new(),
         }

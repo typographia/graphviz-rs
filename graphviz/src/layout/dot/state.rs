@@ -842,6 +842,14 @@ pub struct DotState {
     /// C `static size_t nboxes` (routespl.c:33) — the same trace's box
     /// counter.
     pub route_nboxes: usize,
+    /// `Proutespline`'s working buffers (route.c's file statics `ops`/
+    /// `opn`/`opl` plus `reallyroutespline`'s `tnas` array): grown once and
+    /// reused for every edge of the layout, exactly C's static-hosting
+    /// discipline, per state instead of `static mut` (P15).  Both buffers
+    /// are fully rewritten before any read within a call, so reuse is
+    /// output-identical — pinned by the debug NaN fill in
+    /// [`crate::layout::support::pathplan::proutespline`].
+    pub route_scratch: crate::layout::support::pathplan::RouteScratch,
     /// C `static int EdgeLabelsDone` (input.c:709, zeroed at `graph_init`,
     /// set to 1 at the end of `dot_splines_` — dotsplines.c:469).  The
     /// `addXLabels` gate reads it (postproc.c:426): with plain edge labels

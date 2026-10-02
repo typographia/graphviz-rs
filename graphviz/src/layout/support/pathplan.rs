@@ -721,15 +721,22 @@ fn distsq(a: Pt, b: Pt) -> f64 {
 }
 
 /// The grown output buffer C keeps in the file statics `ops`/`opn`/`opl`
-/// (route.c:35-36): `growops` keeps the prefix, `splinefits` appends at
-/// `opl`, and the caller copies out before the next call.
+/// (route.c:35-36) plus `reallyroutespline`'s per-call `tnas` array.  C
+/// hoards both in file statics and reuses them for every edge of a run;
+/// the port hosts them per layout state ([`crate::layout::dot::DotState`]
+/// carries one) so the capacity survives across edges with no `static
+/// mut` (P15).  Both buffers are fully rewritten before any read within a
+/// call — `splinefits` appends at `opl` after writing each slot,
+/// `reallyroutespline` recomputes every `tnas` entry — so reuse is
+/// output-identical; the debug fill in [`proutespline`] pins that.
 #[derive(Default)]
-struct RouteOps {
+pub struct RouteScratch {
     ops: Vec<Pt>,
     opl: usize,
+    tnas: Vec<Tna>,
 }
 
-impl RouteOps {
+impl RouteScratch {
     /// `growops` (route.c:421-429) — grow to `newopn` keeping the prefix.
     fn growops(&mut self, newopn: usize) -> i32 {
         if newopn <= self.ops.len() {
@@ -747,51 +754,82 @@ pub fn proutespline(
     barriers: &[PEdge],
     input_route: &[Pt],
     mut endpoint_slopes: [Pt; 2],
+    scratch: &mut RouteScratch,
 ) -> Result<Vec<Pt>, ()> {
     debug_assert!(input_route.len() <= i32::MAX as usize, "route.c:77");
 
     // generate the splines
     endpoint_slopes[0] = normv(endpoint_slopes[0]);
     endpoint_slopes[1] = normv(endpoint_slopes[1]);
-    let mut ops = RouteOps::default();
-    if ops.growops(4) < 0 {
+    // DEBUG pin on the reuse contract: every slot the algorithm reads is
+    // written first *this call*, so poisoning the carried-over bytes with
+    // NaN must not reach the result (a NaN here means a stale read — the
+    // debug gates fail loudly on the splines it would produce).
+    #[cfg(debug_assertions)]
+    {
+        for p in scratch.ops.iter_mut() {
+            *p = (f64::NAN, f64::NAN);
+        }
+        for t in scratch.tnas.iter_mut() {
+            *t = Tna { t: f64::NAN, a: [(f64::NAN, f64::NAN); 2] };
+        }
+    }
+    scratch.opl = 0;
+    if scratch.growops(4) < 0 {
         return Err(());
     }
-    ops.ops[0] = input_route[0];
-    ops.opl += 1;
+    scratch.ops[0] = input_route[0];
+    scratch.opl += 1;
     if reallyroutespline(
         barriers,
         input_route,
         endpoint_slopes[0],
         endpoint_slopes[1],
-        &mut ops,
+        scratch,
     ) == -1
     {
         return Err(());
     }
-    Ok(ops.ops[..ops.opl].to_vec())
+    let result = scratch.ops[..scratch.opl].to_vec();
+    // the pin: no stale scratch byte may survive into the route
+    debug_assert!(
+        result.iter().all(|p| p.0.is_finite() && p.1.is_finite()),
+        "route scratch read before write (t10 pin)"
+    );
+    Ok(result)
 }
 
 /// `reallyroutespline` (route.c:97-157).
-fn reallyroutespline(edges: &[PEdge], inps: &[Pt], ev0: Pt, ev1: Pt, ops: &mut RouteOps) -> i32 {
+fn reallyroutespline(
+    edges: &[PEdge],
+    inps: &[Pt],
+    ev0: Pt,
+    ev1: Pt,
+    scratch: &mut RouteScratch,
+) -> i32 {
     debug_assert!(!inps.is_empty(), "route.c:103 assert(inpn > 0)");
     let inpn = inps.len();
-    let mut tnas = vec![Tna::default(); inpn];
-    tnas[0].t = 0.0;
+    // C reallocs this array per call (route.c:110); the port reuses the
+    // scratch's capacity and rewrites every entry below.
+    // (direct field accesses: `splinefits` re-borrows the whole scratch
+    // below, so no long-lived `&mut scratch.tnas` binding may be held)
+    scratch.tnas.clear();
+    scratch.tnas.resize(inpn, Tna::default());
+    scratch.tnas[0].t = 0.0;
     for i in 1..inpn {
-        tnas[i].t = tnas[i - 1].t + dist_p(inps[i], inps[i - 1]);
+        scratch.tnas[i].t = scratch.tnas[i - 1].t + dist_p(inps[i], inps[i - 1]);
     }
     for i in 1..inpn {
-        tnas[i].t /= tnas[inpn - 1].t;
+        scratch.tnas[i].t /= scratch.tnas[inpn - 1].t;
     }
     for i in 0..inpn {
-        tnas[i].a[0] = scale(ev0, b1(tnas[i].t));
-        tnas[i].a[1] = scale(ev1, b2(tnas[i].t));
+        scratch.tnas[i].a[0] = scale(ev0, b1(scratch.tnas[i].t));
+        scratch.tnas[i].a[1] = scale(ev1, b2(scratch.tnas[i].t));
     }
-    let Some((p1, v1, p2, v2)) = mkspline(inps, &tnas, ev0, ev1) else {
+    let Some((p1, v1, p2, v2)) = mkspline(inps, &scratch.tnas, ev0, ev1) else {
         return -1;
     };
-    let fit = splinefits(edges, p1, v1, p2, v2, inps, ops);
+    let fit = splinefits(edges, p1, v1, p2, v2, inps, scratch);
     if fit > 0 {
         return 0;
     }
@@ -803,7 +841,7 @@ fn reallyroutespline(edges: &[PEdge], inps: &[Pt], ev0: Pt, ev1: Pt, ops: &mut R
     let mut maxi: i32 = -1;
     let mut maxd = -1.0f64;
     for i in 1..inpn - 1 {
-        let t = tnas[i].t;
+        let t = scratch.tnas[i].t;
         let p = (
             b0(t) * p1.0 + b1(t) * cp1.0 + b2(t) * cp2.0 + b3(t) * p2.0,
             b0(t) * p1.1 + b1(t) * cp1.1 + b2(t) * cp2.1 + b3(t) * p2.1,
@@ -818,10 +856,10 @@ fn reallyroutespline(edges: &[PEdge], inps: &[Pt], ev0: Pt, ev1: Pt, ops: &mut R
     let splitv1 = normv(sub(inps[spliti], inps[spliti - 1]));
     let splitv2 = normv(sub(inps[spliti + 1], inps[spliti]));
     let splitv = normv(add(splitv1, splitv2));
-    if reallyroutespline(edges, &inps[..spliti + 1], ev0, splitv, ops) < 0 {
+    if reallyroutespline(edges, &inps[..spliti + 1], ev0, splitv, scratch) < 0 {
         return -1;
     }
-    if reallyroutespline(edges, &inps[spliti..], splitv, ev1, ops) < 0 {
+    if reallyroutespline(edges, &inps[spliti..], splitv, ev1, scratch) < 0 {
         return -1;
     }
     0
@@ -889,7 +927,7 @@ fn splinefits(
     pb: Pt,
     vb: Pt,
     inps: &[Pt],
-    ops: &mut RouteOps,
+    ops: &mut RouteScratch,
 ) -> i32 {
     let forceflag = i32::from(inps.len() == 2);
 
@@ -1884,7 +1922,13 @@ mod tests {
             b: (-100.0, 100.0),
         }];
         let route = [(0.0, 0.0), (10.0, 0.0)];
-        let spl = proutespline(&barriers, &route, [(1.0, 0.0), (1.0, 0.0)]).expect("fits");
+        let spl = proutespline(
+            &barriers,
+            &route,
+            [(1.0, 0.0), (1.0, 0.0)],
+            &mut RouteScratch::default(),
+        )
+        .expect("fits");
         assert_eq!(spl.len(), 4);
         assert_eq!(spl[0], (0.0, 0.0));
         assert_eq!(spl[3], (10.0, 0.0));
