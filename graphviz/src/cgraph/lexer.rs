@@ -685,12 +685,16 @@ impl<'a> Lexer<'a> {
         }
         let text = self.text(start, self.pos);
         // scan.l: `if (!yyextra->graphType) yyextra->graphType = T_graph/T_digraph;`
-        // -- the first of the two keywords fixes the graph type.
-        let lower = text.to_ascii_lowercase();
-        match (lower.as_str(), self.graph_type) {
-            ("graph", None) => self.graph_type = Some(GraphType::Graph),
-            ("digraph", None) => self.graph_type = Some(GraphType::Digraph),
-            _ => {}
+        // -- the first of the two keywords fixes the graph type.  Compared
+        // case-insensitively in place (flex's `--case-insensitive` is ASCII
+        // letter folding, exactly `eq_ignore_ascii_case`): a lowercased copy
+        // of every identifier was one heap block per `{NAME}` token.
+        if self.graph_type.is_none() {
+            if text.eq_ignore_ascii_case("graph") {
+                self.graph_type = Some(GraphType::Graph);
+            } else if text.eq_ignore_ascii_case("digraph") {
+                self.graph_type = Some(GraphType::Digraph);
+            }
         }
         Tok::Id(text)
     }
