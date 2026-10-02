@@ -5989,20 +5989,10 @@ fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, s
 /// the whole attribute when there is no colon, and only when non-empty
 /// (`has_tp`, labels.c:316-320).
 fn edge_title(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
-    let directed = matches!(graph.kind, GraphKind::Digraph);
-    let arrow = if directed { "->" } else { "--" };
-    let (_, _, tname) = shape::chk_port(e.attrs.get("tailport").unwrap_or(""));
-    let (_, _, hname) = shape::chk_port(e.attrs.get("headport").unwrap_or(""));
-    format!(
-        "{}{}{}{}{}{}{}",
-        graph.node(e.tail).name,
-        if tname.is_empty() { "" } else { ":" },
-        tname,
-        arrow,
-        graph.node(e.head).name,
-        if hname.is_empty() { "" } else { ":" },
-        hname
-    )
+    // the `\\E` expansion, through the same substitution `svg_begin_edge`
+    // runs — whose `agnameof` prelude reads the shared fallback buffer (the
+    // `clobber_alias` rule in [`crate::common::shape::text`])
+    text::subst_obj_edge(graph, e, "\\E", None, true)
 }
 
 /// C: `emit_edge`'s comment — `agnameof(agtail) -> agnameof(aghead)`, without

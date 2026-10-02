@@ -480,7 +480,7 @@ rule ProtoLabelSeed {
     -- copied into every main graph's node dict at agopen
     -- (attr.c:118-125, agcopydict :89-100) with `print` UNSET - the
     -- writer prints it because the value is non-empty. It lands before
-    -- any statement of the graph. Port: parser.rs:494-500 replicates the
+    -- any statement of the graph. Port: parser.rs:541-547 replicates the
     -- seed in startgraph. (RULEBOOK P11: the empty graph DOES print it.)
 
     ensures: graph.node_defaults_contain("label", "\\N")

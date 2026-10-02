@@ -328,6 +328,25 @@ pub fn node_font(graph: &Graph, id: NodeId) -> FontInfo {
     }
 }
 
+/// C's `agnameof` anonymous fallback writes into ONE static 32-byte buffer
+/// (id.c:159-165), so the `strdup_and_subst_obj0` prelude — which computes
+/// several object names into the `g_str`/`t_str`/`h_str`/`n_str` POINTERS
+/// before any of them is copied — leaves every fallback-derived slot reading
+/// the LAST fallback name computed (a name from the string pool is a stable
+/// pointer; the buffer is not).  At emit time the internal map is cleared, so
+/// "fallback-derived" is exactly a `%`-prefixed name.  `values` is C's
+/// computation order, last first in the search below; the winner replaces
+/// every `%`-prefixed entry (probes: an edge `"%1" -> "%2"` titles
+/// `%5->%5`; on `a -> "%1"`, `\T` spells the tail's stable `a` while `\G`
+/// reads the buffer's final `%3`).
+pub(crate) fn clobber_alias(values: [&str; 3]) -> Option<&str> {
+    values
+        .iter()
+        .rev()
+        .copied()
+        .find(|v| v.starts_with('%'))
+}
+
 /// C: `strdup_and_subst_obj0(str, obj, escBackslash=0)` for a node — the
 /// graph-object escapes `\G \N \L \E \T \H` (labels.c:296-321: `t_str`,
 /// `h_str` and `l_str` keep their literal two-character defaults for a node,
@@ -350,6 +369,19 @@ pub fn subst_obj_node(
     l_str: Option<&str>,
     esc_backslash: bool,
 ) -> String {
+    // labels.c:305-309 — the prelude computes `g_str = agnameof(agraphof(obj))`
+    // and then `n_str = agnameof(obj)`, both pointers: a fallback node name is
+    // what both slots read, a fallback graph name survives only when the node
+    // is stably named
+    let alias = clobber_alias([&graph.name, graph.node(id).name.as_str(), ""]);
+    fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
+        match alias {
+            Some(w) if v.starts_with('%') => w,
+            _ => v,
+        }
+    }
+    let g_str = pick(alias, &graph.name);
+    let n_str = pick(alias, &graph.node(id).name);
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
@@ -361,12 +393,12 @@ pub fn subst_obj_node(
             Some(next) => {
                 chars.next();
                 match next {
-                    'G' => out.push_str(&graph.name),
+                    'G' => out.push_str(g_str),
                     'L' => match l_str {
                         Some(t) => out.push_str(t),
                         None => out.push_str("\\L"),
                     },
-                    'N' => out.push_str(&graph.node(id).name),
+                    'N' => out.push_str(n_str),
                     'E' => {}
                     'T' => out.push_str("\\T"),
                     'H' => out.push_str("\\H"),
@@ -452,8 +484,24 @@ pub fn subst_obj_edge(
 ) -> String {
     let (_, _, tp) = crate::common::shape::chk_port(e.attrs.get("tailport").unwrap_or(""));
     let (_, _, hp) = crate::common::shape::chk_port(e.attrs.get("headport").unwrap_or(""));
-    let t_str = &graph.node(e.tail).name;
-    let h_str = &graph.node(e.head).name;
+    // labels.c:311-318 — the prelude computes the root graph's name, then the
+    // tail's, then the head's, all as pointers, so the last fallback name is
+    // what every fallback slot reads: C titles `"%1" -> "%2"` as `%5->%5`,
+    // not `%3->%5`
+    let alias = clobber_alias([
+        graph.name.as_str(),
+        graph.node(e.tail).name.as_str(),
+        graph.node(e.head).name.as_str(),
+    ]);
+    fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
+        match alias {
+            Some(w) if v.starts_with('%') => w,
+            _ => v,
+        }
+    }
+    let g_str = pick(alias, &graph.name);
+    let t_str = pick(alias, &graph.node(e.tail).name);
+    let h_str = pick(alias, &graph.node(e.head).name);
     let arrow = if matches!(graph.kind, GraphKind::Digraph) {
         "->"
     } else {
@@ -470,7 +518,7 @@ pub fn subst_obj_edge(
             Some(next) => {
                 chars.next();
                 match next {
-                    'G' => out.push_str(&graph.name),
+                    'G' => out.push_str(g_str),
                     'E' => {
                         out.push_str(t_str);
                         if !tp.is_empty() {
@@ -1189,6 +1237,20 @@ pub fn make_edge_label_named(
     }
     let tail_name = graph.node(e.tail).name.clone();
     let head_name = graph.node(e.head).name.clone();
+    // labels.c:311-318 — the prelude computes the root graph's name, the
+    // tail's and the head's into pointers before any is copied, so a
+    // fallback-derived slot reads the last fallback name computed (see
+    // [`clobber_alias`])
+    let alias = clobber_alias([&graph.name, &tail_name, &head_name]);
+    fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
+        match alias {
+            Some(w) if v.starts_with('%') => w,
+            _ => v,
+        }
+    }
+    let g_name = pick(alias, &graph.name).to_string();
+    let tail_name = pick(alias, &tail_name).to_string();
+    let head_name = pick(alias, &head_name).to_string();
     // C's `\E` reads `ED_tail_port(e).name`/`ED_head_port(e).name`, and
     // `common_init_edge` makes the label *before* `chkPort` fills those ports
     // (utils.c:519 vs 556/564) — the name pointers are still NULL there, so
@@ -1201,7 +1263,7 @@ pub fn make_edge_label_named(
     let e_str = format!("{}{}{}", tail_name, arrow, head_name);
     let converted = html_entity_utf8(&subst_edge(
         raw,
-        &graph.name,
+        &g_name,
         &tail_name,
         &head_name,
         &e_str,

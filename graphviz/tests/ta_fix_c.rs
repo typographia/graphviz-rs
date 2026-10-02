@@ -149,6 +149,55 @@ fn splines_empty_renders_without_lost_edge() {
 }
 
 // ---------------------------------------------------------------------------
+// A3 — `%`-spelled names print C's internal-map ids: one shared odd counter
+// (id.c:53-55, `counter*2+1`, fed by EVERY anonymous object creation) routed
+// through the per-kind internal map (id.c:104-131, imap.c), cleared at end of
+// parse so `agnameof` falls back to `%<id>` (id.c:155-167)
+// ---------------------------------------------------------------------------
+
+/// The weed-A probe set, `-Tcanon` byte-vs-ref: `"%1"` prints `"%3"` (the
+/// unnamed root draws id 1 first), `"%1" -> "%2"` prints `"%3" -> "%5"`,
+/// equal spellings merge, a literal `%` edge key stays unnamed, `%`-spelled
+/// subgraph and graph names never print but still draw.  The base port's
+/// sequential counter spelled every one of these differently.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn percent_spelled_names_print_internal_map_ids() {
+    pin_fmt("-Tcanon", "digraph{ \"%1\" }");
+    pin_fmt("-Tcanon", "digraph{ \"%1\" -> \"%2\"; \"%1\" }");
+    pin_fmt("-Tcanon", "digraph{ \"%1\" \"%1\" }");
+    pin_fmt("-Tcanon", "digraph{ \"%1\" \"%2\" \"%1\" }");
+    pin_fmt("-Tcanon", "digraph{ a->b[key=\"%7\"] a->b[key=\"%7\"] }");
+    pin_fmt("-Tcanon", "digraph{ \"%1\" -> \"%\" }");
+    pin_fmt("-Tcanon", "graph \"%g1\" { a }");
+    pin_fmt("-Tcanon", "digraph{ subgraph \"%s1\" { a } subgraph \"%s1\" { b } }");
+}
+
+/// The id is observable beyond canon: the SVG `<title>` of an edge is
+/// `strdup_and_subst_obj("\\E")`, whose prelude holds the three names in
+/// pointers over agnameof's ONE static fallback buffer — so a `%`-spelled
+/// tail slot reads the head's id (`%5->%5`, not `%3->%5`), while emit.c's
+/// own `agxbput` comment copies before the next call and spells `%3->%5`.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn percent_names_and_the_shared_fallback_buffer() {
+    // the comment/title split of an edge between two %-spelled nodes
+    pin_fmt("-Tsvg", "digraph{ \"%1\" -> \"%2\" }");
+    // \E / \T / \H / \G in labels: every fallback slot reads the last
+    // fallback name computed
+    pin_fmt("-Tplain", "digraph{ \"%1\" -> \"%2\" [label=\"\\E\"] }");
+    pin_fmt(
+        "-Tplain",
+        "digraph \"%g\" { \"%1\" -> \"%2\" [label=\"\\G|\\T|\\H\"] }",
+    );
+    pin_fmt("-Tplain", "digraph{ \"%1\" -> \"%2\" [xlabel=\"\\T\"] }");
+    pin_fmt("-Tsvg", "digraph{ \"%1\" [xlabel=\"\\G\\N\"] \"%2\"; }");
+    // stable names are not aliased
+    pin_fmt("-Tsvg", "digraph { a -> \"%1\" [xlabel=\"\\T|\\G\"] }");
+    pin_fmt("-Tsvg", "digraph \"%x\" { a [xlabel=\"\\G\"] }");
+}
+
+// ---------------------------------------------------------------------------
 // A5 — the emitted cluster id is `clust<AGSEQ>`: the subgraph's *creation*
 // sequence per main graph (getObjId, emit.c:229-247), not a per-emit-walk
 // counter

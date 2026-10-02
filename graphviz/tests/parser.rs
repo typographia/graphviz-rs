@@ -315,11 +315,13 @@ fn subgraph_cluster_nesting_and_reopening_merge() {
 
 #[test]
 fn anonymous_subgraphs_are_kept_as_objects() {
-    // `digraph {{a}}` -> an anonymous subgraph object named `%1`
+    // `digraph {{a}}` -> an anonymous subgraph object: the unnamed root
+    // reserves id 1 and the subgraph draws the next odd id (id.c's shared
+    // counter), so its printed name is `%3`
     let g = parse("digraph {{a}}");
     assert_eq!(g.subgraphs.len(), 1);
     assert!(g.subgraphs[0].is_anonymous());
-    assert_eq!(g.subgraphs[0].name, "%2");
+    assert_eq!(g.subgraphs[0].name, "%3");
 }
 
 #[test]
@@ -447,18 +449,18 @@ fn edge_key_on_the_edge_kind_declares_nothing() {
 
 #[test]
 fn anonymous_edges_get_unique_percent_identities() {
-    // `digraph {a->b a->b}` -> two edges with distinct anonymous keys; the
-    // counter is the one id.c shares with anonymous subgraphs
-    // (the unnamed root reserves %1 first -- agopen maps a NULL name the same
-    // way -- so the objects start at %2; C's odd ids 2k+1 map to `%k` here)
+    // `digraph {a->b a->b}` -> two edges with distinct anonymous keys drawn
+    // from id.c's ONE odd counter (id.c:53-55, shared with anonymous
+    // subgraphs and %-spelled names): the unnamed root reserves id 1, then
+    // the edges draw 3 and 5
     let g = parse("digraph {a->b a->b}");
-    assert_eq!(edge_keys(&g), ["%2", "%3"]);
+    assert_eq!(edge_keys(&g), ["%3", "%5"]);
     assert!(!g.edges[0].is_named());
 
-    // `digraph {{a} c->d}` -> the subgraph takes %2, the edge %3
+    // `digraph {{a} c->d}` -> the subgraph takes %3, the edge %5
     let g = parse("digraph {{a} c->d}");
-    assert_eq!(g.subgraphs[0].name, "%2");
-    assert_eq!(g.edges[0].key, "%3");
+    assert_eq!(g.subgraphs[0].name, "%3");
+    assert_eq!(g.edges[0].key, "%5");
 }
 
 #[test]
@@ -466,15 +468,15 @@ fn a_literal_percent_key_never_collides_with_an_anonymous_edge() {
     // probed: `digraph {a->b[key="%1"] a->b}` -> TWO edges (a fresh anonymous
     // id is reserved for the literal), while `a->b a->b [key="%1"]` also keeps
     // two, and repeating the literal merges
-    // (the unnamed root reserves %1, so the literal maps to %2 and the
-    // anonymous edge to %3 -- C's odd ids 1, 3, 5 in the same order)
+    // (the unnamed root reserves id 1, so the literal draws id 3 and the
+    // anonymous edge id 5 — C's shared odd counter in the same order)
     let g = parse("digraph {a->b [key=\"%1\"] a->b}");
     assert_eq!(g.edges.len(), 2);
-    assert_eq!(edge_keys(&g), ["%2", "%3"]);
+    assert_eq!(edge_keys(&g), ["%3", "%5"]);
 
     let g = parse("digraph {a->b a->b [key=\"%1\"]}");
     assert_eq!(g.edges.len(), 2);
-    assert_eq!(edge_keys(&g), ["%2", "%3"]);
+    assert_eq!(edge_keys(&g), ["%3", "%5"]);
 
     let g = parse("digraph {a->b [key=\"%1\"] a->b [key=\"%1\"]}");
     assert_eq!(g.edges.len(), 1, "the same literal maps to the same id");
@@ -494,7 +496,7 @@ fn strict_graph_refusals_consume_no_identity() {
     // an anonymous statement in a strict graph adopts the existing edge
     let g = parse("strict digraph {a->b a->b}");
     assert_eq!(g.edges.len(), 1);
-    assert_eq!(edge_keys(&g), ["%2"]);
+    assert_eq!(edge_keys(&g), ["%3"]);
 }
 
 #[test]

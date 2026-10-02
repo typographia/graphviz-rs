@@ -4614,9 +4614,22 @@ fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8) -> io::Result
     // `N_label` is declared upstream with the `\N` default (input.c:731)
     let raw = g.node_attr(id, "label").unwrap_or("\\N");
     let html = node.attrs.is_html("label");
+    // the node prelude computes the graph's name then the node's
+    // (labels.c:305-309) — same shared-buffer rule
+    let alias = crate::common::shape::text::clobber_alias([
+        graph_name,
+        node.name.as_str(),
+        "",
+    ]);
+    fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
+        match alias {
+            Some(w) if v.starts_with('%') => w,
+            _ => v,
+        }
+    }
     let obj = ObjRef::Node {
-        graph: graph_name.to_string(),
-        name: node.name.clone(),
+        graph: pick(alias, graph_name).to_string(),
+        name: pick(alias, &node.name).to_string(),
     };
     let label = make_label(
         raw,
@@ -4703,10 +4716,27 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str) -> io::R
             let fontcolor =
                 late_nnstring(g.edge_attr(&[], i, "fontcolor"), DEFAULT_COLOR).to_string();
             let html = e.attrs.is_html("label");
+            // labels.c:311-318 — the substitution prelude holds the root
+            // graph's, the tail's and the head's `agnameof` results in
+            // pointers, and the anonymous fallback writes them all into ONE
+            // static buffer, so every fallback slot reads the LAST fallback
+            // name computed (see
+            // [`crate::common::shape::text::clobber_alias`])
+            let alias = crate::common::shape::text::clobber_alias([
+                graph_name,
+                nodes[tail].name.as_str(),
+                nodes[head].name.as_str(),
+            ]);
+            fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
+                match alias {
+                    Some(w) if v.starts_with('%') => w,
+                    _ => v,
+                }
+            }
             let obj = ObjRef::Edge {
-                graph: graph_name.to_string(),
-                tail: nodes[tail].name.clone(),
-                head: nodes[head].name.clone(),
+                graph: pick(alias, graph_name).to_string(),
+                tail: pick(alias, &nodes[tail].name).to_string(),
+                head: pick(alias, &nodes[head].name).to_string(),
                 // C's `\E` reads the port `name` fields, and `common_init_edge`
                 // makes the label *before* `chkPort` fills them (utils.c:519
                 // vs 556/564) — the names are still NULL here, so an edge

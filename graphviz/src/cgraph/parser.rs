@@ -35,7 +35,11 @@
 //!   with a compiler-generated anonymous edge.
 //! * **A `%`-prefixed key never reaches the output**: `endgraph` runs
 //!   `aginternalmapclearlocalnames` before the writer starts, so such an edge
-//!   prints unnamed (`digraph{a->b[key="%1"]}` → `a -> b;`).
+//!   prints unnamed (`digraph{a->b[key="%1"]}` → `a -> b;`).  A
+//!   `%`-prefixed *node* name is the one observable case: it prints the
+//!   drawn id (`digraph{"%1"}` → `"%3";` — the shared counter's second draw,
+//!   after the anonymous graph itself), which is why every draw above rides
+//!   id.c's odd stride.
 
 use std::fmt;
 
@@ -249,12 +253,25 @@ struct Parser<'a> {
     root: Option<Graph>,
     /// `ctx->S`: the stack of open bodies, root body first.
     stack: Vec<Frame>,
-    /// id.c's anonymous-id counter, shared by anonymous edges and subgraphs.
+    /// id.c's anonymous-id counter (`state_t::counter`, id.c:43-66): one per
+    /// main graph, shared by EVERY anonymous object creation — graph, node,
+    /// edge and subgraph alike — each draw taking `counter * 2 + 1`.
     counter: u64,
-    /// imap.c's internal map for AGEDGE: literal `%`-prefixed key → identity.
-    internal: Vec<(String, String)>,
+    /// imap.c's internal maps (`clos->lookup_by_name[objtype]`, one dict per
+    /// object kind, AGINEDGE folded into AGEDGE at imap.c:91-93): literal
+    /// `%`-prefixed name → the drawn identity.
+    internal: Vec<(IdKind, String, String)>,
     /// Warnings drained from the lexer plus the parser's own (`nomacros`).
     warnings: &'a mut Vec<String>,
+}
+
+/// Which of `clos->lookup_by_name`'s dicts a `%`-spelled name lives in
+/// (`Agobjkind_t`'s AGRAPH/AGNODE/AGEDGE; imap.c folds AGINEDGE into AGEDGE).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IdKind {
+    Graph,
+    Node,
+    Edge,
 }
 
 impl<'a> Parser<'a> {
@@ -407,13 +424,38 @@ impl<'a> Parser<'a> {
         self.stack.last().expect("no open body").path.clone()
     }
 
-    /// id.c: `*id = st->counter * 2 + 1; ++st->counter`. The value only has to
-    /// be unique per object kind — the model keys identity on the string, and
-    /// `%` marks it anonymous for the writer, which is what C's odd ids amount
-    /// to after `aginternalmapclearlocalnames`.
+    /// id.c:53-55 — `*id = st->counter * 2 + 1; ++st->counter`.  The id IS
+    /// observable: after `aginternalmapclearlocalnames` (grammar.y:583) a
+    /// `%`-spelled *node* prints this number through agnameof's fallback
+    /// (`%<id>`, id.c:155-167), so the odd stride and the shared draw order
+    /// are byte contract, not an implementation choice (weed A A3).  The
+    /// model keys identity on the string, and `%` marks it anonymous for the
+    /// writer — which is what C's odd ids amount to for the kinds whose
+    /// names never print.
     fn fresh_identity(&mut self) -> String {
+        let id = self.counter * 2 + 1;
         self.counter += 1;
-        format!("{LOCAL_NAME_PREFIX}{}", self.counter)
+        format!("{LOCAL_NAME_PREFIX}{id}")
+    }
+
+    /// `agmapnametoid` (id.c:104-131) for a name: one that does not start
+    /// with `%` takes the disc map (the interned string's address) and never
+    /// enters the internal map, so it comes back unchanged; a `%`-spelled
+    /// name is looked up in its kind's dict and — on a miss, which is the
+    /// only time the port consults this — draws the next shared odd id and
+    /// inserts it (imap.c:120-133).  The identity token is the id's spelling,
+    /// which is what survives `aginternalmapclearlocalnames` as the printed
+    /// name.
+    fn internal_name(&mut self, kind: IdKind, raw: &str) -> String {
+        if !raw.starts_with(LOCAL_NAME_PREFIX) {
+            return raw.to_string();
+        }
+        if let Some((_, _, id)) = self.internal.iter().find(|(k, n, _)| *k == kind && n == raw) {
+            return id.clone();
+        }
+        let id = self.fresh_identity();
+        self.internal.push((kind, raw.to_string(), id.clone()));
+        id
     }
 
     // -- graph : hdr body | error | empty ------------------------------------
@@ -487,9 +529,13 @@ impl<'a> Parser<'a> {
     /// `startgraph`: `agopen` for the main graph and the root body push.
     fn startgraph(&mut self, name: Option<String>, kind: GraphKind, strict: bool) {
         // agopen maps the (possibly absent) name: an absent one reserves an
-        // anonymous id, which the writer treats as "no name" (write.c
-        // `is_anonymous`).
-        let name = name.unwrap_or_else(|| self.fresh_identity());
+        // anonymous id (inserted nowhere — id.c:125-129's `rv && str` guard),
+        // a `%`-spelled one goes through the AGRAPH internal map; either way
+        // the writer treats it as "no name" (write.c `is_anonymous`).
+        let name = match name {
+            Some(nm) => self.internal_name(IdKind::Graph, &nm),
+            None => self.fresh_identity(),
+        };
         let mut g = Graph::new(kind, &name, strict);
         // gvContext() declares a *proto-graph* node default `label = "\N"`
         // (gvc.c: `agattr_text(NULL, AGNODE, "label", NODENAME_ESC)`), and
@@ -658,8 +704,12 @@ impl<'a> Parser<'a> {
             }
         }
         // appendnode(): agnode(S->g, name, 1) — the node is created when the
-        // production reduces, i.e. in source order of first appearance.
+        // production reduces, i.e. in source order of first appearance.  The
+        // name is `agmapnametoid`'s output: a `%`-spelled one becomes the
+        // drawn odd id (which is what agnameof prints after the
+        // end-of-parse clear).
         let id = {
+            let name = self.internal_name(IdKind::Node, &name);
             let path = self.path();
             self.g().add_node(&path, &name)
         };
@@ -707,9 +757,15 @@ impl<'a> Parser<'a> {
     fn opensubg(&mut self, name: Option<String>) -> Result<(), ParseError> {
         let parent = self.path();
         // An anonymous subgraph reserves its own id (agmapnametoid with a NULL
-        // name); a named one reuses the object an earlier `subgraph name`
-        // opened, which the model does by name.
-        let name = name.unwrap_or_else(|| self.fresh_identity());
+        // name); a `%`-spelled name goes through the AGRAPH internal map (a
+        // second `subgraph "%n"` under any parent resolves to the same id,
+        // hence to the same object under the same parent); a named one reuses
+        // the object an earlier `subgraph name` opened, which the model does
+        // by name.
+        let name = match name {
+            Some(nm) => self.internal_name(IdKind::Graph, &nm),
+            None => self.fresh_identity(),
+        };
         let idx = self.g().open_subgraph(&parent, Some(&name));
         let mut path = parent;
         path.push(idx);
@@ -1120,7 +1176,9 @@ impl<'a> Parser<'a> {
             if !lit.starts_with(LOCAL_NAME_PREFIX) {
                 return Some(lit.to_string());
             }
-            if let Some((_, id)) = self.internal.iter().find(|(n, _)| n == lit) {
+            if let Some((_, _, id)) =
+                self.internal.iter().find(|(k, n, _)| *k == IdKind::Edge && n == lit)
+            {
                 return Some(id.clone());
             }
         } else if self.g().strict {
@@ -1138,7 +1196,7 @@ impl<'a> Parser<'a> {
         if let Some(lit) = key
             && lit.starts_with(LOCAL_NAME_PREFIX)
         {
-            self.internal.push((lit.to_string(), id.clone()));
+            self.internal.push((IdKind::Edge, lit.to_string(), id.clone()));
         }
         Some(id)
     }

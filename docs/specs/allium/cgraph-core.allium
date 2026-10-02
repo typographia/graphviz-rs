@@ -511,7 +511,8 @@ rule ProtoSeedIsCopiedIntoEveryNewMainGraph {
     -- propagate. This is how the built-in `node [label="\N"]` default
     -- (seeded by gvc's proto graph) appears in every graph; the port
     -- performs the same seed once per parse before any statement
-    -- (parser.rs:494-500).
+    -- (parser.rs:541-547). [anchor refreshed by the TA fix wave — A3's
+    -- internal-map work shifted startgraph; weed A class C drift]
     ensures:
         defaults_copied_from_proto(graph)
             and proto_changes_never_propagate(graph)
@@ -897,6 +898,24 @@ open question "agerror.c out() passes the ORIGINAL level (:147) to the prefix ch
 --   is withdrawn. Pins: /tmp/weed/in/pct1..pct8.dot probes + fuzz seeds
 --   1094/1001/1024/1041 from the weed-A run. Identity and merge semantics
 --   were verified equal; only the printed name differs."
+-- [TA fix wave, 2026-10-03 — implementer note on the 2026-10-02 aliasing
+-- ruling above ("agnameof '%<id>' single static 32-byte buffer … no
+-- dot-path caller retains two"): FALSIFIED by A3 itself. The
+-- strdup_and_subst_obj0 prelude (labels.c:295-322) holds several
+-- agnameof results in POINTERS across the computation of the later ones
+-- (edge: g_str, t_str, h_str; node: g_str, n_str), and every
+-- fallback-derived slot — exactly a `%`-prefixed name at emit time —
+-- reads the LAST fallback name computed. Probed: an edge
+-- `"%1" -> "%2"` carries the SVG <title> `%5->%5` (emit.c's own
+-- `agxbput` comment spells `%3->%5` — it copies before the next call);
+-- on `a -> "%1"`, `\T` reads the stable `a` while `\G` reads `%3`.
+-- Deterministic, so reproduced bug-for-bug: the port applies the
+-- shared-buffer rule at all four substitution surfaces
+-- (common/shape/text.rs subst_obj_node/subst_obj_edge/make_edge_label_named
+-- and render/plain.rs's init_node/init_edge) and routes rich's edge
+-- <title> through subst_obj_edge. The fresh-strings note above is
+-- therefore historical; the buffer rule is the contract. Controller
+-- ratification: the ruling block below.]
 
 ------------------------------------------------------------
 -- Controller ratification at the TA fix wave (2026-10-03)

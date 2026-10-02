@@ -110,6 +110,17 @@ rule ObjectEscapesSubstitutedAtLabelCreation {
     --     non-edges
     --   backslash-T -> tail node name (edges only)
     --   backslash-H -> head node name (edges only)
+    --
+    --   NAME-VALUE ALIASING (TA fix wave 2026-10-03, probed): the prelude
+    --   holds the names in POINTERS (edge: g_str, t_str, h_str at
+    --   labels.c:311-318; node: g_str then n_str at :305-309) and agnameof's
+    --   anonymous fallback writes into ONE static buffer (id.c:159-165), so
+    --   every fallback-derived name slot — exactly a `%`-prefixed name at
+    --   emit time, the internal map having been cleared — reads the LAST
+    --   fallback name computed. `"%1" -> "%2"` prints `\E` as
+    --   `%5->%5`; on `a -> "%1"`, `\T` reads the stable `a` while `\G`
+    --   reads `%3`. The port models the rule once
+    --   (common/shape/text.rs clobber_alias) at every substitution surface.
     --   backslash-L -> the object's own label text when a label record
     --     exists (graph label labels.c:298-301, node label :306-309, edge
     --     label :322-325); otherwise the literal two-character sequence
