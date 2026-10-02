@@ -274,4 +274,39 @@ fn pin_cluster_ids(src: &str) {
     assert_eq!(got, expected, "cluster ids diverge from the oracle for {src:?}");
 }
 
+// ---------------------------------------------------------------------------
+// A7 — node `xlabel` on the SVG emit path (the stale M0 refusal is gone; the
+// >64-objects NODECARD refusal of common/xlabel.rs is C's real shape and
+// stays)
+// ---------------------------------------------------------------------------
+
+/// A node `xlabel` renders at the solver's position inside the node group
+/// (emit.c:1829-1830, `ND_xlabel(n) && ND_xlabel(n)->set`).  Before the fix
+/// the port refused every non-empty node xlabel on the render path (rc 1,
+/// zero stdout) although the engine's `xlp` row was already byte-exact.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn node_xlabel_renders_on_svg() {
+    pin_fmt("-Tsvg", "digraph{ a [xlabel=\"x\"]; a -> b }");
+    // the weed-A probe pair: a directed and an undirected graph (the latter
+    // through the dot engine)
+    pin_fmt("-Tsvg", "digraph{ a [xlabel=\"x\"]; b [xlabel=\"y\"]; a -> b; b -> c; c -> a }");
+    pin_fmt("-Tsvg", "graph{ a [xlabel=\"x\"] b [xlabel=\"y\"]; a -- b }");
+    // the solver's crowded case and the record-shape group (the xlabel draw
+    // sits outside the shape gencode, so a record draws it too)
+    pin_fmt(
+        "-Tsvg",
+        "digraph{ a [xlabel=\"x\"]; b [xlabel=\"x\"]; c [xlabel=\"x\"]; a->b; b->c; c->a; a->c }",
+    );
+    pin_fmt(
+        "-Tsvg",
+        "digraph{ a [shape=record,label=\"r1|x1|r2\",xlabel=\"x\"]; a->b }",
+    );
+    // an xlabel the solver could not place stays undrawn
+    pin_fmt("-Tsvg", "digraph{ a [xlabel=\"x\",forcelabels=false]; a -> b }");
+    // an invisible node returns before emit_begin_node — no xlabel either
+    pin_fmt("-Tsvg", "digraph{ a [style=invis,xlabel=\"x\"]; a->b }");
+}
+
+
 

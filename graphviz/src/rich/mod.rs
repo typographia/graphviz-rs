@@ -799,6 +799,12 @@ pub struct NodeRt {
     /// "colorscheme"))`, emit.c:1781) — in effect for every color the node's
     /// emit resolves, its label's font color included
     pub scheme: color::ColorScheme,
+    /// `ND_xlabel(n)` (types.h:424, the record utils.c:443-447 makes): the
+    /// external `xlabel`, drawn by `emit_node` after the shape's gencode —
+    /// only when the solver set it (emit.c:1829-1830).  The position comes
+    /// from [`crate::cgraph::model::Layout::node_xlabel_pos`] on the dot
+    /// path; the nop pipeline has no producer for it (see the module docs).
+    pub xlabel: Option<TextLabel>,
 }
 
 /// The node style bits `checkStyle` extracts plus the words the renderer sees.
@@ -1133,6 +1139,27 @@ fn setup_node(
         label = text::make_plain_label(graph, id, &font, &raw_label, true, None);
     }
 
+    // `ND_xlabel`'s record (utils.c:443-447): the `xlabel` attribute through
+    // the same font triple, `make_label(..., is_record = false, ...)`.  The
+    // solver's placement drives `lbl->set`, so an unplaced record draws
+    // nothing (emit.c:1829 `ND_xlabel(n) && ND_xlabel(n)->set`).  The build
+    // mirrors the engine's (`dot_init_node`, utils.c:443-447) — plain arm
+    // only, `\L` reading the just-made main label; an HTML-like value keeps
+    // the engine's documented raw-text shape (dotinit's module docs).
+    let xlabel_raw = graph.node_attr(id, "xlabel").unwrap_or("");
+    let xlabel = if xlabel_raw.is_empty() {
+        None
+    } else {
+        Some(text::make_plain_label(
+            graph,
+            id,
+            &font,
+            xlabel_raw,
+            true,
+            Some(&label.text),
+        ))
+    };
+
     let mut width = text::late_double_node(
         graph,
         id,
@@ -1285,14 +1312,6 @@ fn setup_node(
             ));
         }
     }
-    if let Some(xl) = graph.node_attr(id, "xlabel") {
-        if !xl.is_empty() && boundary.is_none() {
-            *boundary = Some(
-                "xlabel placement is not implemented in this build"
-                    .to_string(),
-            );
-        }
-    }
     let fill = if shape.name() == "point" {
         // point_gencode (shapes.c:3284) — `findFillDflt(n, "black")`
         let fillcolor = text::late_nnstring_node(graph, id, "fillcolor", "");
@@ -1341,6 +1360,7 @@ fn setup_node(
             stroke: node_pencolor(graph, id, scheme),
         },
         scheme: scheme.clone(),
+        xlabel,
     }
 }
 
@@ -2071,6 +2091,14 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     // origin — C's zeroed record.
     for (id, n) in nodes.iter_mut().enumerate() {
         n.coord = graph.layout.pos.get(id).copied().flatten().unwrap_or((0.0, 0.0));
+        // output.c:309-313 — the node `xlp` row, set only when the solver
+        // placed it; emit_node draws a set ND_xlabel (emit.c:1829-1830)
+        if let Some(pos) = graph.layout.node_xlabel_pos.get(id).copied().flatten()
+            && let Some(xl) = n.xlabel.as_mut()
+        {
+            xl.pos = pos;
+            xl.set = true;
+        }
     }
 
     // ED_spl per edge, and the label positions.
@@ -4327,6 +4355,9 @@ fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
                 });
             }
             emit_fields(&mut out, root, n.coord, n);
+            // record_gencode draws no main label; emit_node's external-label
+            // draw still follows (emit.c:1826-1831 — it is outside codefn)
+            emit_node_xlabel(&mut out, n, ctx);
             return out;
         }
     }
@@ -4334,7 +4365,18 @@ fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
     if !is_point {
         emit_plain_label(&mut out, &label, &n.scheme, Some(ctx));
     }
+    emit_node_xlabel(&mut out, n, ctx);
     out
+}
+
+/// `emit_node`'s external-label draw (emit.c:1829-1830) — `ND_xlabel(n)`
+/// after the shape's gencode, only when the solver set the record.
+fn emit_node_xlabel(out: &mut Vec<Prim>, n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) {
+    if let Some(xl) = &n.xlabel
+        && xl.set
+    {
+        emit_plain_label(out, xl, &n.scheme, Some(ctx));
+    }
 }
 
 /// C: `gen_fields` — the record field separators and labels.
