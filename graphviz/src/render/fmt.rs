@@ -48,10 +48,33 @@ fn nonfinite(v: f64) -> Option<String> {
 /// applied to the exact binary value, `inf`/`-inf`/`nan`/`-nan` C forms, and
 /// the sign kept even for results that round to zero.
 pub fn fmt_f(v: f64, prec: usize) -> String {
-    if let Some(text) = nonfinite(v) {
-        return text;
+    let mut out = Vec::new();
+    fmt_f_into(&mut out, v, prec);
+    String::from_utf8(out).expect("digits and C text forms are ascii")
+}
+
+/// [`fmt_f`] writing straight into `out` — the same digits, no intermediate
+/// `String`. Every SVG coordinate reaches its page buffer through here
+/// (rich's `print_double_into`), so the exact-float arithmetic is the only
+/// work the hot path does; the digit scratch lives on the stack.
+pub fn fmt_f_into(out: &mut Vec<u8>, v: f64, prec: usize) {
+    if v.is_nan() {
+        out.extend_from_slice(if v.is_sign_negative() {
+            b"-nan" as &[u8]
+        } else {
+            b"nan"
+        });
+        return;
     }
-    fmt_finite(v, prec.min(MAX_PREC))
+    if v.is_infinite() {
+        out.extend_from_slice(if v.is_sign_negative() {
+            b"-inf" as &[u8]
+        } else {
+            b"inf"
+        });
+        return;
+    }
+    fmt_finite_into(out, v, prec.min(MAX_PREC));
 }
 
 /// Upper bound on the significant digits the exact decimal expansion of any
@@ -266,14 +289,19 @@ fn push_fraction(out: &mut String, frac: &str) {
     }
 }
 
-/// Rounding/assembly for a finite `v`.
-fn fmt_finite(v: f64, prec: usize) -> String {
+/// Rounding/assembly for a finite `v`, appending to `out`. The u128 fast
+/// path (every coordinate the dot engine produces: `prec <= 20` and the
+/// scaled product inside the u128) runs with zero heap traffic — the digits
+/// are decimal-expanded into a fixed stack scratch and assembled in place.
+/// Anything the fast path declines falls to [`fmt_finite_bignum`] unchanged.
+fn fmt_finite_into(out: &mut Vec<u8>, v: f64, prec: usize) {
     debug_assert!(v.is_finite(), "hot path must only see finite values");
     let neg = v.is_sign_negative();
     let (m, e) = decompose(v);
     if m == 0 {
         // +-0: C keeps the sign (`printf("%.1f", -0.0)` == "-0.0").
-        return assemble(neg, "0", prec);
+        assemble_into(out, neg, b"0", prec);
+        return;
     }
 
     // |v| * 10^prec == m * 5^prec * 2^(e + prec)
@@ -293,7 +321,10 @@ fn fmt_finite(v: f64, prec: usize) -> String {
             let shift = t as u32;
             // `s << shift` fits the u128 iff bitlen(s) + shift <= 128.
             if shift <= s.leading_zeros() {
-                return assemble(neg, &(s << shift).to_string(), prec);
+                let mut digits = [0u8; 64]; // u128: at most 39 decimal digits
+                let start = write_u128_msd(&mut digits, s << shift);
+                assemble_into(out, neg, &digits[start..], prec);
+                return;
             }
         } else {
             let d = (-t) as u32;
@@ -314,16 +345,35 @@ fn fmt_finite(v: f64, prec: usize) -> String {
                 // 2^d >= 2^129 > 2 * s: the scaled value is below 1/2.
                 0
             };
-            return assemble(neg, &q.to_string(), prec);
+            let mut digits = [0u8; 64];
+            let start = write_u128_msd(&mut digits, q);
+            assemble_into(out, neg, &digits[start..], prec);
+            return;
         }
     }
-    fmt_finite_bignum(m, e, t, prec, neg)
+    fmt_finite_bignum(out, m, e, t, prec, neg);
+}
+
+/// `q`'s decimal digits, most-significant first, into `buf`; returns the
+/// index of the leading digit (`u128` never exceeds 39 digits, and 64 slots
+/// bound the scratch). Stack-only counterpart of `u128::to_string`.
+fn write_u128_msd(buf: &mut [u8; 64], mut q: u128) -> usize {
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (q % 10) as u8;
+        q /= 10;
+        if q == 0 {
+            break;
+        }
+    }
+    i
 }
 
 /// Decimal bignum fallback for everything the u128 fast path does not take:
 /// `prec > 20` (its rounding block), magnitudes whose scaled integer
 /// overflows the u128 (1e300 and friends), and scaled values below 2^-128.
-fn fmt_finite_bignum(m: u64, e: i32, t: i32, prec: usize, neg: bool) -> String {
+fn fmt_finite_bignum(out: &mut Vec<u8>, m: u64, e: i32, t: i32, prec: usize, neg: bool) {
     let mut dig = digits_from(m);
     if t >= 0 {
         // Exact integer m * 5^prec * 2^t == |v| * 10^prec: no rounding, but
@@ -334,7 +384,8 @@ fn fmt_finite_bignum(m: u64, e: i32, t: i32, prec: usize, neg: bool) -> String {
         for _ in 0..t {
             mul_small(&mut dig, 2);
         }
-        return assemble(neg, &digits_to_string(&dig), prec);
+        assemble_into(out, neg, digits_to_string(&dig).as_bytes(), prec);
+        return;
     }
 
     // Tiny: let M = m * 5^-e (exact integer).  Then M / 10^d == |v| * 10^prec
@@ -365,7 +416,7 @@ fn fmt_finite_bignum(m: u64, e: i32, t: i32, prec: usize, neg: bool) -> String {
     if round_up {
         q = inc_decimal(&q);
     }
-    assemble(neg, &q, prec)
+    assemble_into(out, neg, q.as_bytes(), prec);
 }
 
 /// `m * 5^prec`, or `None` when it leaves the u128 range (decimal bignum
@@ -431,28 +482,29 @@ fn inc_decimal(q: &str) -> String {
 
 /// Place the decimal point `prec` places from the right of the scaled
 /// integer's digits (zero-padding on the left when needed) and add the sign.
-fn assemble(neg: bool, digits: &str, prec: usize) -> String {
-    let mut out = String::with_capacity(digits.len() + prec + 2);
+/// Byte-level twin of the original `assemble` (`String` form): the digit
+/// bytes are ASCII by construction, so the projection to `String` was a
+/// per-coordinate heap round trip with no information content.
+fn assemble_into(out: &mut Vec<u8>, neg: bool, digits: &[u8], prec: usize) {
     if neg {
-        out.push('-');
+        out.push(b'-');
     }
     if prec == 0 {
-        out.push_str(digits);
-        return out;
+        out.extend_from_slice(digits);
+        return;
     }
     let len = digits.len();
     if len > prec {
-        out.push_str(&digits[..len - prec]);
-        out.push('.');
-        out.push_str(&digits[len - prec..]);
+        out.extend_from_slice(&digits[..len - prec]);
+        out.push(b'.');
+        out.extend_from_slice(&digits[len - prec..]);
     } else {
-        out.push_str("0.");
+        out.extend_from_slice(b"0.");
         for _ in 0..prec - len {
-            out.push('0');
+            out.push(b'0');
         }
-        out.push_str(digits);
+        out.extend_from_slice(digits);
     }
-    out
 }
 
 #[cfg(test)]

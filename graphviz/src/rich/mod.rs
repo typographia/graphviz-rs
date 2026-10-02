@@ -39,7 +39,7 @@ use std::io;
 
 use crate::cgraph::model::{AttrCat, Graph, GraphKind, NodeId};
 use crate::common::textspan::Font;
-use crate::render::fmt::{fmt_f, fmt_g};
+use crate::render::fmt::{fmt_f_into, fmt_g};
 
 /// C: `DEFAULT_COLOR`/`DEFAULT_FILL` (const.h).
 pub const DEFAULT_COLOR: &str = "black";
@@ -278,9 +278,9 @@ impl RichResult {
             format!("{} {}", fmt_g(self.page.zoom, 6), fmt_g(self.page.zoom, 6)).as_bytes(),
         );
         out.extend_from_slice(format!(") rotate({}) translate(", -self.page.rotation).as_bytes());
-        out.extend_from_slice(print_double(self.page.translation.0).as_bytes());
+        print_double_into(out, self.page.translation.0);
         out.push(b' ');
-        out.extend_from_slice(print_double(-self.page.translation.1).as_bytes());
+        print_double_into(out, -self.page.translation.1);
         out.extend_from_slice(b")\">\n");
         if let Some(title) = &self.title {
             out.extend_from_slice(b"<title>");
@@ -333,19 +333,28 @@ const BUILD_DATE: &str = "20260904.0139";
 // ------------------------------------------------------------- byte writers
 
 /// C: `gvprintdouble` — `0` inside ±0.005, else `%.02f` with trailing zeros
-/// trimmed (`gv_trim_zeros`).
-fn print_double(v: f64) -> String {
+/// trimmed (`gv_trim_zeros`).  Writes straight into the page buffer: every
+/// SVG coordinate and pen width reaches its output through here, so the
+/// trim runs in place on the bytes [`fmt_f_into`] appended and no
+/// per-coordinate `String` is built.  Byte-identical to a `String`-returning
+/// form (same prefix arithmetic on the same digits).
+fn print_double_into(out: &mut Vec<u8>, v: f64) {
     if v > -0.005 && v < 0.005 {
-        return "0".to_string();
+        out.push(b'0');
+        return;
     }
-    let s = fmt_f(v, 2);
-    if s.ends_with("00") {
-        s[..s.len() - 3].to_string()
-    } else if s.ends_with('0') {
-        s[..s.len() - 1].to_string()
+    let start = out.len();
+    fmt_f_into(out, v, 2);
+    let len = out.len() - start;
+    let written = &out[start..];
+    let kept = if written.ends_with(b"00") {
+        len - 3
+    } else if written.ends_with(b"0") {
+        len - 1
     } else {
-        s
-    }
+        len
+    };
+    out.truncate(start + kept);
 }
 
 /// C: `svg_comment`.
@@ -428,7 +437,7 @@ fn grstyle(out: &mut Vec<u8>, style: &Style, filled: bool) {
             && c[3] < 255
         {
             out.extend_from_slice(b"\" fill-opacity=\"");
-            out.extend_from_slice(fmt_f(c[3] as f64 / 255.0, 6).as_bytes());
+            fmt_f_into(out, c[3] as f64 / 255.0, 6);
         }
     } else {
         out.extend_from_slice(b"none");
@@ -438,7 +447,7 @@ fn grstyle(out: &mut Vec<u8>, style: &Style, filled: bool) {
     // C: `!(fabs(obj->penwidth - PENWIDTH_NORMAL) < 0.005)`
     if !((style.penwidth - PENWIDTH_NORMAL).abs() < 0.005) {
         out.extend_from_slice(b"\" stroke-width=\"");
-        out.extend_from_slice(print_double(style.penwidth).as_bytes());
+        print_double_into(out, style.penwidth);
     }
     match style.pen {
         Pen::Dashed => out.extend_from_slice(b"\" stroke-dasharray=\"5,2"),
@@ -450,7 +459,7 @@ fn grstyle(out: &mut Vec<u8>, style: &Style, filled: bool) {
         && c[3] < 255
     {
         out.extend_from_slice(b"\" stroke-opacity=\"");
-        out.extend_from_slice(fmt_f(c[3] as f64 / 255.0, 6).as_bytes());
+        fmt_f_into(out, c[3] as f64 / 255.0, 6);
     }
     out.push(b'"');
 }
@@ -491,7 +500,7 @@ fn text_fill(out: &mut Vec<u8>, color: &Paint) {
             out.push(b'"');
             if c[3] < 255 {
                 out.extend_from_slice(b" fill-opacity=\"");
-                out.extend_from_slice(fmt_f(c[3] as f64 / 255.0, 6).as_bytes());
+                fmt_f_into(out, c[3] as f64 / 255.0, 6);
                 out.push(b'"');
             }
         }
@@ -503,9 +512,9 @@ fn bzptarray(out: &mut Vec<u8>, pts: &[Pt]) {
     let mut c = b'M';
     for (i, p) in pts.iter().enumerate() {
         out.push(c);
-        out.extend_from_slice(print_double(p.0).as_bytes());
+        print_double_into(out, p.0);
         out.push(b',');
-        out.extend_from_slice(print_double(-p.1).as_bytes());
+        print_double_into(out, -p.1);
         c = if i == 0 { b'C' } else { b' ' };
     }
 }
@@ -557,13 +566,13 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
             out.extend_from_slice(b"<ellipse");
             grstyle(out, style, *filled);
             out.extend_from_slice(b" cx=\"");
-            out.extend_from_slice(print_double(p0.0).as_bytes());
+            print_double_into(out, p0.0);
             out.extend_from_slice(b"\" cy=\"");
-            out.extend_from_slice(print_double(-p0.1).as_bytes());
+            print_double_into(out, -p0.1);
             out.extend_from_slice(b"\" rx=\"");
-            out.extend_from_slice(print_double(p1.0 - p0.0).as_bytes());
+            print_double_into(out, p1.0 - p0.0);
             out.extend_from_slice(b"\" ry=\"");
-            out.extend_from_slice(print_double(p1.1 - p0.1).as_bytes());
+            print_double_into(out, p1.1 - p0.1);
             out.extend_from_slice(b"\"/>\n");
         }
         Prim::Polygon { pts, style, filled } => {
@@ -571,14 +580,14 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
             grstyle(out, style, *filled);
             out.extend_from_slice(b" points=\"");
             for p in pts {
-                out.extend_from_slice(print_double(p.0).as_bytes());
+                print_double_into(out, p.0);
                 out.push(b',');
-                out.extend_from_slice(print_double(-p.1).as_bytes());
+                print_double_into(out, -p.1);
                 out.push(b' ');
             }
-            out.extend_from_slice(print_double(pts[0].0).as_bytes());
+            print_double_into(out, pts[0].0);
             out.push(b',');
-            out.extend_from_slice(print_double(-pts[0].1).as_bytes());
+            print_double_into(out, -pts[0].1);
             out.extend_from_slice(b"\"/>\n");
         }
         Prim::Polyline { pts, style } => {
@@ -586,9 +595,9 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
             grstyle(out, style, false);
             out.extend_from_slice(b" points=\"");
             for (i, p) in pts.iter().enumerate() {
-                out.extend_from_slice(print_double(p.0).as_bytes());
+                print_double_into(out, p.0);
                 out.push(b',');
-                out.extend_from_slice(print_double(-p.1).as_bytes());
+                print_double_into(out, -p.1);
                 if i + 1 != pts.len() {
                     out.push(b' ');
                 }
@@ -621,9 +630,9 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
                 _ => out.extend_from_slice(b" text-anchor=\"middle\""),
             }
             out.extend_from_slice(b" x=\"");
-            out.extend_from_slice(print_double(pos.0).as_bytes());
+            print_double_into(out, pos.0);
             out.extend_from_slice(b"\" y=\"");
-            out.extend_from_slice(print_double(-pos.1).as_bytes());
+            print_double_into(out, -pos.1);
             out.extend_from_slice(b"\"");
             let alias = crate::common::textspan::translate_postscript_fontname(&font.name);
             match alias {
@@ -675,7 +684,7 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
                 }
             }
             out.extend_from_slice(b" font-size=\"");
-            out.extend_from_slice(fmt_f(*fontsize, 2).as_bytes());
+            fmt_f_into(out, *fontsize, 2);
             out.extend_from_slice(b"\"");
             text_fill(out, color);
             out.push(b'>');
