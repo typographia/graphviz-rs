@@ -543,22 +543,21 @@ fn parse_html(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
     if !matches!(lx.next(), Ok(Tok::Html)) {
         return None; // unreachable: the artificial unit is always first
     }
-    let label = match lx.peek() {
+    let label = match Head::of(lx.peek().ok()?) {
         // a lexer Err is C's `T_error` (htmllex.c:1042 — `htmllex` returns it
         // and the grammar's only error production aborts): nothing may enter
         // the lexer again, or the failed unit would be skipped and the parse
-        // would recover (ORACLE: `<GARBAGE/>x` sizes an empty node)
-        Err(_) => return None,
+        // would recover (ORACLE: `<GARBAGE/>x` sizes an empty node).  The
+        // `?` on the peek bails exactly this None.
         // `fonttable` can only start from `table` or a table-wrapping tag;
         // anything else is `fonttext` (whose items may still wrap fonts)
-        Ok(Tok::Table(..)) => parse_fonttable(p, lx)?,
-        Ok(Tok::Font(_)) | Ok(Tok::Style(BOLD | ITALIC | UNDERLINE | OVERLINE)) => {
+        Head::Table => parse_fonttable(p, lx)?,
+        Head::Wrapper => {
             // `fonttable := font table n_font | …` vs `textitem := font text …`:
             // decided by the token *after* the wrapper
-            match lx.peek_past_wrapper() {
-                Err(_) => return None, // T_error, as above
-                Ok(Tok::Table(..)) => parse_fonttable(p, lx)?,
-                Ok(_) => match parse_text(p, lx)? {
+            match lx.peek_past_wrapper().ok()? {
+                Head::Table => parse_fonttable(p, lx)?,
+                _ => match parse_text(p, lx)? {
                     TextEnd::Closed(txt) => Label::Txt(Box::new(txt)),
                     // top level: `x<TABLE>` shifts the text into `opt_space`
                     TextEnd::AtTable => parse_fonttable(p, lx)?,
@@ -569,7 +568,7 @@ fn parse_html(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
                 },
             }
         }
-        Ok(_) => match parse_text(p, lx)? {
+        _ => match parse_text(p, lx)? {
             TextEnd::Closed(txt) => Label::Txt(Box::new(txt)),
             TextEnd::AtTable => parse_fonttable(p, lx)?,
             TextEnd::AtClose => return None,
@@ -606,18 +605,18 @@ enum TextEnd {
 /// underline table n_underline | overline table n_overline | bold table
 /// n_bold` (htmlparse.y:307-313) — only these five tags wrap a table.
 fn parse_fonttable(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
-    match lx.peek() {
-        Ok(Tok::Table(..)) => {
+    match Head::of(lx.peek().ok()?) {
+        Head::Table => {
             let (data, cellborder, hrule, vrule) = enter_table(p, lx)?;
             Some(Label::Tbl(Box::new(parse_table(
                 p, lx, data, cellborder, hrule, vrule,
             )?)))
         }
-        Ok(Tok::Font(_)) | Ok(Tok::Style(BOLD | ITALIC | UNDERLINE | OVERLINE)) => {
+        Head::Wrapper => {
             let tok = lx.next().ok()?;
             p.push_font_tok(tok);
-            let inner = match lx.peek() {
-                Ok(Tok::Table(..)) => {
+            let inner = match Head::of(lx.peek().ok()?) {
+                Head::Table => {
                     let (data, cellborder, hrule, vrule) = enter_table(p, lx)?;
                     Label::Tbl(Box::new(parse_table(
                         p,
@@ -665,21 +664,21 @@ fn enter_table(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<(Data, Option<i8>, 
 /// inside a wrapper (`<FONT></FONT>` is a syntax error).
 fn parse_text(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<TextEnd> {
     // `text : textitem+` — an immediate close is not a text item
-    match lx.peek() {
-        Ok(Tok::Text(_) | Tok::Br(_) | Tok::Font(_) | Tok::Style(_)) => {}
+    match Head::of(lx.peek().ok()?) {
+        Head::Text | Head::Br | Head::Wrapper | Head::StyleText => {}
         _ => return None,
     }
     loop {
-        match lx.peek() {
-            Ok(Tok::Text(s)) => {
-                let _ = lx.next();
+        match Head::of(lx.peek().ok()?) {
+            Head::Text => {
+                let Tok::Text(s) = lx.next().ok()? else { return None };
                 p.append_item(s);
             }
-            Ok(Tok::Br(just)) => {
-                let _ = lx.next();
+            Head::Br => {
+                let Tok::Br(just) = lx.next().ok()? else { return None };
                 p.append_line(just);
             }
-            Ok(Tok::Font(_) | Tok::Style(_)) => {
+            Head::Wrapper | Head::StyleText => {
                 // `font text n_font`-family: push, recurse, pop.  The inner
                 // text's items stay in the parser (C's fitemList/fspanList
                 // accumulate across the wrapper; `mkText` snaps once, at the
@@ -705,11 +704,11 @@ fn parse_text(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<TextEnd> {
                 }
             }
             // a wrapper's close stops this text run without snapping
-            Ok(Tok::EndFont) => return Some(TextEnd::AtClose),
-            Ok(Tok::EndCell) | Ok(Tok::EndHtml) | Ok(Tok::Eof) => {
+            Head::EndFont => return Some(TextEnd::AtClose),
+            Head::Stop => {
                 return Some(TextEnd::Closed(p.finish_text_txt()));
             }
-            Ok(Tok::Table(..)) => {
+            Head::Table => {
                 return Some(TextEnd::AtTable);
             }
             _ => return None,
@@ -825,15 +824,16 @@ fn parse_table(
     // that lookahead's unit (ORACLE: `... </TABLE> y` reports ` y</HTML>`)
     let mut pending = String::new();
     loop {
-        match lx.peek() {
-            Ok(Tok::Text(s)) => {
-                let _ = lx.next();
+        match Head::of(lx.peek().ok()?) {
+            Head::Text => {
+                let Tok::Text(s) = lx.next().ok()? else { return None };
                 pending.push_str(&s);
             }
-            // the reduction's lookahead still runs the lexer: a fatal in
-            // that unit (the XML checks fire on production) aborts the parse
-            // like C's T_error does — it must not be swallowed here
-            Err(_) => return None,
+            // a non-text lookahead ends the string (the `_` below); the
+            // reduction's lookahead still runs the lexer: a fatal in that
+            // unit (the XML checks fire on production) aborts the parse
+            // like C's T_error does — it must not be swallowed here (the
+            // `?` on the peek bails exactly this None)
             _ => break,
         }
     }
@@ -866,9 +866,11 @@ fn parse_cells(
     let mut after_vr = false;
     let mut have_cell = false;
     loop {
-        match lx.peek() {
-            Ok(Tok::Cell(data, colspan, rowspan)) => {
-                let _ = lx.next();
+        match Head::of(lx.peek().ok()?) {
+            Head::Cell => {
+                let Tok::Cell(data, colspan, rowspan) = lx.next().ok()? else {
+                    return None
+                };
                 after_vr = false;
                 have_cell = true;
                 // `cell : T_cell fonttable T_end_cell | T_cell fonttext
@@ -892,7 +894,7 @@ fn parse_cells(
                     vruled,
                 });
             }
-            Ok(Tok::Vr) | Ok(Tok::VrStart) => {
+            Head::Vr | Head::VrStart => {
                 // `VR := T_vr T_end_vr | T_VR` — the shift is only valid
                 // between cells (leading VR errors AT the token, currtok =
                 // `<VR>`); the open form then demands its close as the very
@@ -900,13 +902,13 @@ fn parse_cells(
                 if !have_cell || after_vr {
                     return None;
                 }
-                let vr = match lx.peek() {
-                    Ok(Tok::Vr) => {
-                        let _ = lx.next();
+                let vr = match Head::of(lx.peek().ok()?) {
+                    Head::Vr => {
+                        lx.next().ok()?;
                         true
                     }
-                    Ok(Tok::VrStart) => {
-                        let _ = lx.next();
+                    Head::VrStart => {
+                        lx.next().ok()?;
                         matches!(lx.next(), Ok(Tok::EndVr))
                     }
                     _ => false,
@@ -922,7 +924,7 @@ fn parse_cells(
             }
             // `T_end_row` belongs to `row : T_row cells T_end_row` — peek,
             // so the caller consumes it
-            Ok(Tok::EndRow) => {
+            Head::EndRow => {
                 return if after_vr || !have_cell {
                     None // trailing VR, or `cells` absent (`<TR></TR>`)
                 } else {
@@ -937,15 +939,15 @@ fn parse_cells(
 /// A cell's body: `fonttable | fonttext | image | empty`, decided by the
 /// first token after `<TD>`.
 fn parse_cell_body(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
-    match lx.peek() {
-        Ok(Tok::Table(..)) => parse_fonttable(p, lx),
-        Ok(Tok::Font(_)) | Ok(Tok::Style(BOLD | ITALIC | UNDERLINE | OVERLINE)) => {
-            match lx.peek_past_wrapper() {
+    match Head::of(lx.peek().ok()?) {
+        Head::Table => parse_fonttable(p, lx),
+        Head::Wrapper => {
+            match lx.peek_past_wrapper().ok()? {
                 // a lexer Err is C's `T_error` — the parse aborts before any
-                // token past the failed unit (see parse_html's arm)
-                Err(_) => None,
-                Ok(Tok::Table(..)) => parse_fonttable(p, lx),
-                Ok(_) => match parse_text(p, lx)? {
+                // token past the failed unit (see parse_html's arm; the `?`
+                // above bails exactly this None)
+                Head::Table => parse_fonttable(p, lx),
+                _ => match parse_text(p, lx)? {
                     TextEnd::Closed(txt) => Some(Label::Txt(Box::new(txt))),
                     // `x<TABLE>` inside a cell shifts into the cell's
                     // `fonttable := table` arm's `opt_space`
@@ -954,13 +956,13 @@ fn parse_cell_body(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
                 },
             }
         }
-        Ok(Tok::Img(_)) => parse_image(lx),
-        Ok(Tok::Text(_)) | Ok(Tok::Br(_)) => match parse_text(p, lx)? {
+        Head::Img => parse_image(lx),
+        Head::Text | Head::Br => match parse_text(p, lx)? {
             TextEnd::Closed(txt) => Some(Label::Txt(Box::new(txt))),
             TextEnd::AtTable => parse_fonttable(p, lx),
             TextEnd::AtClose => None,
         },
-        Ok(Tok::EndCell) => {
+        Head::Stop => {
             // `cell : T_cell T_end_cell` — the empty text body
             Some(Label::Txt(Box::new(p.finish_text_txt())))
         }
@@ -1182,6 +1184,9 @@ const BOLD: StyleTag = StyleTag::Bold;
 const ITALIC: StyleTag = StyleTag::Italic;
 const UNDERLINE: StyleTag = StyleTag::Underline;
 const OVERLINE: StyleTag = StyleTag::Overline;
+const STRIKE: StyleTag = StyleTag::Strike;
+const SUP: StyleTag = StyleTag::Sup;
+const SUB: StyleTag = StyleTag::Sub;
 
 /// A fatal parse failure — the diagnostic bytes are already on stderr and
 /// `HtmlDiag::error` is set.  C keeps parsing after `T_error`, but its
@@ -1199,6 +1204,52 @@ type P<T> = Result<T, Fail>;
 enum Unit {
     Src(usize, usize),
     Syn(&'static str),
+}
+
+/// The grammar's look at the lookahead token, payloads dropped — a `Copy`
+/// discriminant so a production can be chosen and *then* consume through
+/// `next` (a borrowed `&Tok` would pin the lexer's queue across the arm).
+/// `Wrapper` is exactly the five table-wrapping tags (`fonttable`'s set:
+/// `T_font` and the BOLD/ITALIC/UNDERLINE/OVERLINE styles; Strike/Sup/Sub
+/// never wrap a table); `Stop` is the three run-ending tokens `parse_text`
+/// treats alike (`</TD>`, `</HTML>`, EOF).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Head {
+    Table,
+    Wrapper,
+    /// the three styles that wrap *text* but never a table (`textitem`'s
+    /// style set vs `fonttable`'s five)
+    StyleText,
+    Img,
+    Text,
+    Br,
+    Cell,
+    Vr,
+    VrStart,
+    EndRow,
+    EndFont,
+    Stop,
+    Other,
+}
+
+impl Head {
+    fn of(t: &Tok) -> Head {
+        match t {
+            Tok::Table(..) => Head::Table,
+            Tok::Font(_) | Tok::Style(BOLD | ITALIC | UNDERLINE | OVERLINE) => Head::Wrapper,
+            Tok::Style(STRIKE | SUP | SUB) => Head::StyleText,
+            Tok::Img(_) => Head::Img,
+            Tok::Text(_) => Head::Text,
+            Tok::Br(_) => Head::Br,
+            Tok::Cell(..) => Head::Cell,
+            Tok::Vr => Head::Vr,
+            Tok::VrStart => Head::VrStart,
+            Tok::EndRow => Head::EndRow,
+            Tok::EndFont => Head::EndFont,
+            Tok::EndCell | Tok::EndHtml | Tok::Eof => Head::Stop,
+            _ => Head::Other,
+        }
+    }
 }
 
 /// The unit scanner + expat stand-in (`htmllex.c`).  Units are sliced with
@@ -1256,24 +1307,30 @@ impl<'a> Lexer<'a> {
     }
 
     /// `peek` fills the lookahead queue so the grammar can decide
-    /// productions without consuming.
-    fn peek(&mut self) -> P<Tok> {
+    /// productions without consuming.  Borrows the queued token: cloning a
+    /// `Tok` per lookahead copied every `Text` span / `Table` / `Cell` body
+    /// twice on the grammar's decide-then-consume cycle (the token is popped
+    /// by the very next `next`), so every caller classifies the lookahead
+    /// through [`Head`] and takes payloads from `next` instead.
+    fn peek(&mut self) -> P<&Tok> {
         if self.back.is_empty() {
             let t = self.produce()?;
             self.back.push_back(t);
         }
-        Ok(self.back.front().cloned().expect("just pushed"))
+        Ok(self.back.front().expect("just pushed"))
     }
 
     /// The token after a `<FONT>`/`<B>`-family wrapper — the fonttable-vs-
-    /// fonttext decision.  The wrapper token stays queued.
-    fn peek_past_wrapper(&mut self) -> P<Tok> {
-        let first = self.peek()?;
-        if !matches!(first, Tok::Font(_) | Tok::Style(_)) {
+    /// fonttext decision.  The wrapper token stays queued.  `Head`, not
+    /// `&Tok`: the callers hand `lx` to the chosen production inside the
+    /// match arms, which a live `&Tok` (borrowing the queue) would forbid.
+    fn peek_past_wrapper(&mut self) -> P<Head> {
+        let first = Head::of(self.peek()?);
+        if first != Head::Wrapper {
             return Ok(first);
         }
         let wrapped = self.back.pop_front().expect("cached by peek");
-        let second = self.peek()?;
+        let second = Head::of(self.peek()?);
         self.back.push_front(wrapped);
         Ok(second)
     }
