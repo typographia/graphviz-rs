@@ -2281,7 +2281,26 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
             emit_plain_label(&mut prefix, &label, &scheme, Some(&ctx));
         }
     }
-    emit_clusters_prims(graph, &[], &mut prefix, &mut boundary);
+    // the cluster tree over the flat `GD_clust` preorder: entry i's children
+    // are the entries whose nearest registered cluster ancestor is i; the
+    // rest are root-level (children[0])
+    let paths = &graph.layout.cluster_paths;
+    let mut cluster_children: Vec<Vec<usize>> = vec![Vec::new(); paths.len() + 1];
+    for (i, p) in paths.iter().enumerate() {
+        // the DFS preorder puts every ancestor before its descendants, so a
+        // single pass suffices; the LONGEST such prefix is the nearest
+        // registered ancestor
+        let mut pa = 0usize;
+        let mut best = 0usize;
+        for (j, q) in paths.iter().enumerate().take(i) {
+            if p.len() > q.len() && p.starts_with(q) && q.len() > best {
+                best = q.len();
+                pa = j + 1;
+            }
+        }
+        cluster_children[pa].push(i);
+    }
+    emit_clusters_prims(graph, &cluster_children, &cluster_children[0], &mut prefix, &mut boundary);
 
     // The shared render tail: the P24 viewport/size/landscape checks (the
     // same Sanctioned refusals the nop pipeline records), pagination and the
@@ -2386,17 +2405,27 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
 /// `GD_clust` order: `svg_begin_cluster`'s group, the box (per
 /// `checkClusterStyle`'s words and the peripheries/fill decision), the
 /// cluster label, then the nested clusters (emit.c:3940-3941, clusters
-/// before nodes and edges).
+/// before nodes and edges).  `slots` names the table entries this call
+/// emits — the root call receives the root-level clusters, a cluster's
+/// recursion its `GD_clust(subg)` children.
+///
+/// The cluster tree is NOT the model-path prefix tree: a cluster nested
+/// inside a NON-cluster subgraph registers in the ROOT's `GD_clust`
+/// (`collapse_sets` recurses with `rg` unchanged through the non-cluster
+/// levels, rank.c:351-366, so `make_new_cluster(root, subg)` runs there),
+/// which is why `cluster_paths` — the `GD_clust`-tree preorder the attach
+/// builds — carries it at all.  C's emit iterates `GD_clust(g)` per graph
+/// and never consults the model path, so the children here are the nearest
+/// registered cluster ancestor's slots.
 fn emit_clusters_prims(
     graph: &Graph,
-    parent: &[usize],
+    cluster_children: &[Vec<usize>],
+    slots: &[usize],
     out: &mut Vec<Prim>,
     boundary: &mut Option<String>,
 ) {
-    for (i, path) in graph.layout.cluster_paths.iter().enumerate() {
-        if !path.starts_with(parent) || path.len() != parent.len() + 1 {
-            continue;
-        }
+    for &i in slots {
+        let path = &graph.layout.cluster_paths[i];
         // the emitted cluster id is `clust<AGSEQ>` (getObjId, emit.c:229-247)
         // — the subgraph's *creation* sequence per main graph, stamped by the
         // model at `agopen1` (graph.c:82-83).  A non-cluster subgraph created
@@ -2576,7 +2605,7 @@ fn emit_clusters_prims(
         // `emit_end_cluster(job)` runs BEFORE the sub-clusters (emit.c:3940-
         // 3943 "lay down clusters before sub_clusters"), so a nested cluster
         // is a SIBLING group in the output, not a child of this one.
-        emit_clusters_prims(graph, path, out, boundary);
+        emit_clusters_prims(graph, cluster_children, &cluster_children[i + 1], out, boundary);
     }
 }
 

@@ -361,6 +361,43 @@ fn unplaced_edge_label_prints_but_does_not_draw() {
 }
 
 // ---------------------------------------------------------------------------
+// A5 companion — the emit walk is the CLUSTER tree, not the model-path
+// prefix tree: a cluster nested inside a NON-cluster subgraph registers in
+// the root's GD_clust (collapse_sets recurses with rg unchanged, rank.c:
+// 351-366) and emit_clusters emits it at that level (emit.c:3940-3943)
+// ---------------------------------------------------------------------------
+
+/// The weed-A-adjacent repro: cluster_c1 sits inside the non-cluster `clus`
+/// and must be emitted among the root's clusters (ref renders three clust
+/// groups; the base port rendered two, dropping cluster_c1's group
+/// entirely).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn cluster_under_noncluster_subgraph_is_emitted() {
+    pin_fmt(
+        "-Tsvg",
+        "graph {\n  subgraph clus {\n    subgraph inner1 { a }\n    subgraph cluster_c1 { b; subgraph deep { c } }\n  }\n  subgraph cluster_c2 { d }\n  { e; f }\n  subgraph cluster_c3 { g }\n}\n",
+    );
+    // mixed depths, labels and styles, directed and undirected
+    pin_fmt(
+        "-Tsvg",
+        "digraph {\n  subgraph outer {\n    subgraph cluster_a { label=\"CA\"; style=filled; fillcolor=lightgrey; a1 -> a2 }\n    subgraph mid { subgraph cluster_b { label=\"CB\"; b1 } }\n  }\n  subgraph cluster_c { label=\"CC\"; c1; subgraph inner { subgraph cluster_d { label=\"CD\"; d1 } } }\n  x -> y\n}\n",
+    );
+    pin_fmt(
+        "-Tplain",
+        "digraph {\n  subgraph outer {\n    subgraph cluster_a { label=\"CA\"; style=filled; fillcolor=lightgrey; a1 -> a2 }\n    subgraph mid { subgraph cluster_b { label=\"CB\"; b1 } }\n  }\n  subgraph cluster_c { label=\"CC\"; c1; subgraph inner { subgraph cluster_d { label=\"CD\"; d1 } } }\n  x -> y\n}\n",
+    );
+    pin_fmt(
+        "-Tsvg",
+        "digraph {\n  subgraph cluster_top { subgraph cluster_inner { subgraph cluster_leaf { l1 } } }\n  z\n}\n",
+    );
+    pin_fmt(
+        "-Tsvg",
+        "graph { subgraph clus { subgraph cluster_x { a } } subgraph cluster_y { b } }\n",
+    );
+}
+
+// ---------------------------------------------------------------------------
 // A5 — the emitted cluster id is `clust<AGSEQ>`: the subgraph's *creation*
 // sequence per main graph (getObjId, emit.c:229-247), not a per-emit-walk
 // counter
