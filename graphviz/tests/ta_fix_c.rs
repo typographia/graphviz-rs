@@ -198,6 +198,42 @@ fn percent_names_and_the_shared_fallback_buffer() {
 }
 
 // ---------------------------------------------------------------------------
+// A4 — flat-edge label vnode geometry: the flat_rev / flat_node label-record
+// alias (mincross.c:1055 `ED_label(rev) = ED_label(e)`, flat.c:170
+// `ND_label(vn) = ED_label(e)`) routes every later position write to the
+// real edge's record
+// ---------------------------------------------------------------------------
+
+/// The rank-0 abomination shape: the labeled non-adjacent flat edge's vnode
+/// row (−1) participates in the second set_ycoords, and the label record the
+/// routing writes is the REAL edge's through the pointer alias.  The base
+/// port cloned the record, so the vnode position never reached the edge:
+/// graph height 1.2333in instead of 1.1167in and the label at the stale
+/// row coordinates.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn flat_edge_label_vnode_geometry() {
+    pin("strict digraph {\n  d -> b [label=\"tail\",constraint=false];\n  e -> d;\n  {rank=max; b; d; e}\n}\n");
+    pin("strict digraph {\n  d -> b [label=\"tail\",constraint=false,color=green];\n  e -> d [color=blue,style=bold];\n  {rank=max; b; d; e}\n}\n");
+}
+
+/// The label POSITION at a normal rank (the second weed-A repro): the
+/// reversal virtual carries the label through `flat_rev`, and
+/// makeSimpleFlatLabels writes `ED_label(rev)` — the shared record.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn flat_edge_label_position_normal_rank() {
+    pin_fmt(
+        "-Tplain",
+        "graph {\n  nodesep=0.37\n  ranksep=1.10\n  a [label=\"a\\nb\"];\n  d -- c;\n  b -- a [label=\"x\"];\n  a -- b;\n  b -- c [label=\"x\",constraint=false];\n  b -- b [color=green];\n  a -- b [label=\"tail\"];\n  a -- c [label=\"x\",headlabel=\"h\"];\n}\n",
+    );
+    pin_fmt(
+        "-Tsvg",
+        "graph {\n  nodesep=0.37\n  ranksep=1.10\n  a [label=\"a\\nb\"];\n  d -- c;\n  b -- a [label=\"x\"];\n  a -- b;\n  b -- c [label=\"x\",constraint=false];\n  b -- b [color=green];\n  a -- b [label=\"tail\"];\n  a -- c [label=\"x\",headlabel=\"h\"];\n}\n",
+    );
+}
+
+// ---------------------------------------------------------------------------
 // A5 — the emitted cluster id is `clust<AGSEQ>`: the subgraph's *creation*
 // sequence per main graph (getObjId, emit.c:229-247), not a per-emit-walk
 // counter

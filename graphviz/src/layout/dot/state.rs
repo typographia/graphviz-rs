@@ -616,6 +616,11 @@ pub struct NodeInfo {
     /// (flat.c:183) points it at the labeled edge the vnode was created for;
     /// `checkLabelOrder` (mincross.c:298) gates on it.  `None` = C's NULL.
     pub alg: Option<EdgeIx>,
+    /// The edge whose label RECORD this node's `label` shares — C's
+    /// `ND_label(vn) = ED_label(e)` pointer copy (flat.c:170, and class2's
+    /// `label_vnode` for regular edge vnodes): a write through `ND_label(vn)`
+    /// lands on that edge's record.  `None` = the record is the node's own.
+    pub label_alias: Option<EdgeIx>,
     /// `ND_showboxes(n)` (types.h:530 macro, `Agnodeinfo_t.showboxes`
     /// types.h:468 `unsigned char`) — `common_init_node`'s
     /// `late_int(n, N_showboxes, 0, 0)` (utils.c:449-451).  Nothing in dotgen
@@ -717,6 +722,12 @@ pub struct EdgeInfo {
     pub showboxes: u8,
     /// `ED_label(e)` (types.h:589).
     pub label: Option<Label>,
+    /// The edge whose label RECORD this edge's `label` shares — C's
+    /// `ED_label(rev) = ED_label(e)` pointer copy (mincross.c:1055,
+    /// `flat_rev`'s reversal arm): a write through either `ED_label` is
+    /// visible in both.  `None` = the record is this edge's own.  Reads and
+    /// writes of an aliased label go through [`DotState::label_owner`].
+    pub label_alias: Option<EdgeIx>,
     /// `ED_xlabel(e)` (types.h:590 macro, `Agedgeinfo_t.xlabel` types.h:551)
     /// — the exterior edge label record, `None` = C's NULL.  Written by
     /// `common_init_edge` (utils.c:524-530); placed by `addXLabels`
@@ -782,6 +793,7 @@ impl Default for EdgeInfo {
             tree_index: -1,
             showboxes: 0,
             label: None,
+            label_alias: None,
             xlabel: None,
             head_label: None,
             tail_label: None,
@@ -915,6 +927,26 @@ impl DotState {
     /// `dot_root(p)` (dotinit.c:520-523).
     pub fn dot_root(&self) -> GraphIx {
         DOT_ROOT
+    }
+
+    /// The edge whose label record C's pointer aliasing shares with `e`'s.
+    /// C copies the RECORD POINTER (`ED_label(rev) = ED_label(e)`,
+    /// mincross.c:1055), so a write through either spelling is one write;
+    /// the port keeps per-edge values and follows this chain to the owner
+    /// at every aliased read/write (see [`EdgeInfo::label_alias`]).
+    pub fn label_owner(&self, e: EdgeIx) -> EdgeIx {
+        let mut cur = e;
+        while let Some(a) = self.edge[cur].label_alias {
+            cur = a;
+        }
+        cur
+    }
+
+    /// [`DotState::label_owner`] for a node-side alias (`ND_label(vn) =
+    /// ED_label(e)`, flat.c:170) — `None` when the node's label record is
+    /// its own.
+    pub fn node_label_owner(&self, n: VNodeId) -> Option<EdgeIx> {
+        self.node[n].label_alias
     }
 }
 

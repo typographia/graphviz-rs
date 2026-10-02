@@ -239,8 +239,10 @@ fn flat_node(st: &mut DotState, gi: GraphIx, e: EdgeIx) -> Result<(), LayoutFail
     let h2 = st.node[vn].ht / 2.0;
     st.node[vn].lw = dimen.0 / 2.0;
     st.node[vn].rw = dimen.0 / 2.0;
-    // ND_label(vn) = ED_label(e) — C aliases; the port clones (module docs).
+    // ND_label(vn) = ED_label(e) (flat.c:170) — one record: the clone
+    // carries the values, `label_alias` routes the writes (module docs)
     st.node[vn].label = st.edge[e].label.clone();
+    st.node[vn].label_alias = Some(st.label_owner(e));
     st.node[vn].coord.1 = ypos + h2;
     let tail = st.edge[e].tail;
     let head = st.edge[e].head;

@@ -2044,7 +2044,10 @@ fn flat_rev(
             } else {
                 st.edge[rev].edge_type = REVERSED;
             }
+            // `ED_label(rev) = ED_label(e);` (mincross.c:1055) — one record:
+            // the clone carries the values, `label_alias` routes the writes
             st.edge[rev].label = st.edge[e].label.clone();
+            st.edge[rev].label_alias = Some(st.label_owner(e));
             flat_edge(st, gi, rev);
         }
     }

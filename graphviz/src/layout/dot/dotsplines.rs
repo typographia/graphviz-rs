@@ -845,7 +845,9 @@ fn dot_splines_(
                         "dotsplines.c:295 assert(ED_label(fe))"
                     );
                     let coord = st.node[n].coord;
-                    let label = st.edge[fe]
+                    // ED_label(fe) is the flat_rev alias's shared record
+                    let owner = st.label_owner(fe);
+                    let label = st.edge[owner]
                         .label
                         .as_mut()
                         .expect("dotsplines.c:295 assert(ED_label(fe))");
@@ -1001,8 +1003,12 @@ fn dot_splines_(
             n = st.node[cur].next;
             if st.node[cur].node_type == VIRTUAL && st.node[cur].label.is_some() {
                 place_vnlabel(st, gi, cur);
-                // updateBB(g, ND_label(n))
-                let l = st.node[cur].label.clone();
+                // updateBB(g, ND_label(n)) — ND_label is the edge's record
+                // through the pointer alias, so the box read is the owner's
+                let l = match st.node_label_owner(cur) {
+                    Some(owner) => st.edge[owner].label.clone(),
+                    None => st.node[cur].label.clone(),
+                };
                 if let Some(l) = l {
                     update_bb(st, gi, &l);
                 }
@@ -2549,7 +2555,10 @@ fn make_simple_flat_labels(
     points[3] = hp;
     clip_and_install(ctx, g, st, sp, gi, e0, st.edge[e0].head, &points[..4])?;
     {
-        let label = st.edge[e0]
+        // `ED_label(e0)` — the flat_rev alias's shared record when e0 is a
+        // reversal virtual ([`DotState::label_owner`])
+        let owner = st.label_owner(e0);
+        let label = st.edge[owner]
             .label
             .as_mut()
             .expect("makeSimpleFlatLabels: labeled edges only");
@@ -2609,7 +2618,8 @@ fn make_simple_flat_labels(
             return Ok(());
         }
         {
-            let label = st.edge[e]
+            let owner = st.label_owner(e);
+            let label = st.edge[owner]
                 .label
                 .as_mut()
                 .expect("makeSimpleFlatLabels: labeled edges only");
@@ -3292,7 +3302,10 @@ fn make_flat_labeled_edge(
     let ln = st.edge[f].tail;
     let coord_ln = st.node[ln].coord;
     {
-        let label = st.edge[e]
+        // `ED_label(e)` — the flat_rev alias's shared record when `e` is a
+        // reversal virtual ([`DotState::label_owner`])
+        let owner = st.label_owner(e);
+        let label = st.edge[owner]
             .label
             .as_mut()
             .expect("make_flat_labeled_edge: labeled edge");
@@ -3310,7 +3323,7 @@ fn make_flat_labeled_edge(
             st.node[hn].coord.0 + st.edge[e].head_port.p.0,
             st.node[hn].coord.1 + st.edge[e].head_port.p.1,
         );
-        let label = st.edge[e]
+        let label = st.edge[st.label_owner(e)]
             .label
             .as_ref()
             .expect("make_flat_labeled_edge: labeled edge");
