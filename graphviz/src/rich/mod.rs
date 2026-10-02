@@ -230,7 +230,7 @@ impl RichResult {
         out.extend_from_slice(b"<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"no\"?>\n");
         if let Some(sheet) = &self.stylesheet {
             out.extend_from_slice(b"<?xml-stylesheet href=\"");
-            out.extend_from_slice(&model_bytes(sheet));
+            push_model_bytes(out, sheet);
             out.extend_from_slice(b"\" type=\"text/css\"?>\n");
         }
         out.extend_from_slice(
@@ -364,23 +364,38 @@ fn write_comment(out: &mut Vec<u8>, s: &str) {
     out.extend_from_slice(b" -->\n");
 }
 
-/// The P13 byte projection (`cgraph::write`'s `put`): the model holds one
-/// char per input byte, so every model string is written back one byte per
-/// char.
-fn model_bytes(s: &str) -> Vec<u8> {
-    text::project_latin1(s)
+/// The P13 byte projection (`cgraph::write`'s `put`) appended straight to
+/// `out`: the model holds one char per input byte, so every model string is
+/// written back one byte per char — no intermediate `Vec`.
+fn push_model_bytes(out: &mut Vec<u8>, s: &str) {
+    out.extend(s.chars().map(|c| {
+        debug_assert!(
+            c as u32 <= 0xFF,
+            "model holds a char above U+00FF: non-Latin-1 projection"
+        );
+        c as u8
+    }));
 }
 
-/// C: `gv_xml_escape` with the given flags.
+/// C: `gv_xml_escape` with the given flags.  Walks the model chars and
+/// projects P13 one char at a time; the retired form materialized the whole
+/// projected byte string just to scan it — one heap block per attribute and
+/// text span.  The entity lookahead reads the `&str` tail from the `'&'`'s
+/// byte offset: an entity's bytes are all ASCII (one UTF-8 byte each, same
+/// offsets), and a non-ASCII model char terminates the scan identically
+/// under either encoding, so the verdicts match the projected-byte form
+/// exactly.
 fn escape_xml(out: &mut Vec<u8>, s: &str, raw: bool, dash: bool, nbsp: bool) {
-    let bytes = model_bytes(s);
     let mut previous = 0u8;
-    let mut i = 0usize;
-    while i < bytes.len() {
-        let c = bytes[i];
+    for (i, ch) in s.char_indices() {
+        debug_assert!(
+            ch as u32 <= 0xFF,
+            "model holds a char above U+00FF: non-Latin-1 projection"
+        );
+        let c = ch as u8;
         match c {
             b'&' => {
-                if raw || !xml_isentity(&bytes[i..]) {
+                if raw || !xml_isentity(&s.as_bytes()[i..]) {
                     out.extend_from_slice(b"&amp;");
                 } else {
                     out.push(b'&');
@@ -397,7 +412,6 @@ fn escape_xml(out: &mut Vec<u8>, s: &str, raw: bool, dash: bool, nbsp: bool) {
             _ => out.push(c),
         }
         previous = c;
-        i += 1;
     }
 }
 
@@ -672,7 +686,7 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
                 }
                 None => {
                     out.extend_from_slice(b" font-family=\"");
-                    out.extend_from_slice(&model_bytes(&font.name));
+                    push_model_bytes(out, &font.name);
                     out.push(b'"');
                     if font.flags & crate::common::textspan::HTML_BF != 0 {
                         out.extend_from_slice(b" font-weight=\"bold\"");
@@ -6024,7 +6038,7 @@ fn emit_edge(
     out.push(Prim::Group {
         id: obj_id,
         class: "edge",
-        title: Some(title.clone()),
+        title: Some(title),
         children,
     });
 }
