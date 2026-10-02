@@ -663,6 +663,55 @@ single-entry `gvlayout` plugin API:
       errors, and post-append validation is now mandatory before any
       spec commit.
 
+  37. *TA fix-wave ledger (2026-10-03, controller-adopted at wave close):*
+      ruling 10 (全修) executed. All seven weed-A divergences (A1-A7) plus
+      the adjacent portlabel cluster plus three follow-up findings landed
+      on ta-fix (11 commits, rebased over the controller's cgraph-core
+      ratification 2418612 with one expected cgraph-core.allium conflict
+      resolved, ff-merged @ **ae76acb**; docs-only anon-name correction
+      0ecb801 on top). Item summary rides the cost-log; the substantive
+      records: **A3's clobber-alias discovery** (strdup_and_subst_obj0
+      holds agnameof pointers over the ONE static buffer → every
+      fallback-derived slot reads the LAST fallback; `"%1"->"%2"` SVG
+      title = `%5->%5`) ratified by the controller @ 2418612 — the
+      2026-10-02 fresh-strings ruling is WITHDRAWN, the clobber is the
+      contract, the port models it (clobber_alias). **A6 + (b)
+      crash-for-crash class**: the two C-UB sites (dotsplines.c:1559-1562
+      vspace; flat.c:110 flat_limits at rank −1) are now intentional
+      named aborts (rc 101, C anchor on stderr) with pins asserting the
+      reference's silent rc 139 as the missing byte oracle — witness
+      re-probed all three seeds live. **(a)** emit_clusters walks the
+      CLUSTER tree, not the model-path tree (collapse_sets recurses with
+      rg UNCHANGED through non-cluster subgraph levels, rank.c:351-366;
+      emit iterates GD_clust, emit.c:3940-3943) — cluster under
+      non-cluster subgraph now emitted. **LEDGER #29 CORRECTION**: the
+      item-29 description "the port's default row lays out fine" /
+      empty-rank-arm robustness NEVER held for the fail-1038/fail-5092
+      shapes — the port panicked on a RankVec index underflow there (ref
+      rc 139); the flat_limits intentional abort supersedes, and the
+      superseded silent-robustness ruling in dot-rank-order.allium is
+      annotated in place. Residuals documented in-repo: (c) nop-pipeline
+      node-xlabel producer gap (README known-gaps + rich field doc);
+      (d) html-like node xlabel raw-text shape (dotinit module docs).
+      Gates re-run personally on master: clippy 0; debug suites green;
+      oracle pins 36/36 (witness's authoritative count: 34 ignored fns +
+      2 doc-tests; the wave claim's "27" was stale bookkeeping — 18
+      pre-wave + 16 ta_fix_c; coverage EXCEEDED the claim); canon_fuzz
+      1800; 174-sweep 0 diffs; perf --check 10/10; FULL ci.sh exit 0
+      (wasm 793,769 B). Official runs 2026-10-02T23:44:42Z / 23:46:50Z
+      (load 1.42): **10/10 files < 1.0 (0.56-0.82), TOTAL 0.71/0.71** —
+      best official to date; no fix-wave regression (crossings-l
+      0.68-0.69, crossings-m 0.69-0.70). **TA witness PASS 8/8 @
+      0ecb801** (docs/specs/2026-10-03-ta-witness.md; pinned git-archive
+      snapshot; crash-pin honesty re-verified live against the
+      reference; 11/11 C anchors exact; no weakened tests — the parser.rs
+      A3 value corrections are strengthenings). Allium: spec rulings
+      appended through the wave all validate 0 errors ×11 (post-append
+      validation per #36 honored). **M2 GATE NOW MET** (rulings 8 + 9 +
+      10): T11a landed, fix wave landed, witness verdict delivered — M2
+      self-authorization stands; ta-fix worktree removed, branch
+      deleted at this close.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
