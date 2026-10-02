@@ -280,6 +280,40 @@ fn vspace_rank_underflow_is_a_loud_defined_abort() {
 }
 
 // ---------------------------------------------------------------------------
+// portlabel cluster — the exterior head/tail labels under flip and the
+// label-record draw gate
+// ---------------------------------------------------------------------------
+
+/// `addNodeObj` swaps ND_width/ND_height itself under Flip (postproc.c:351-
+/// 361); reading the post-`translate_drawing` row there double-swaps the
+/// node obstacle boxes, so the exterior solver chose a box one height off
+/// (the weed report's fail-5015 x 57.19 vs 50.19, fail-1047, fail-1131,
+/// fail-1014, all rankdir=LR/RL).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn portlabel_exterior_placement_under_flip() {
+    pin_fmt("-Tsvg", "graph {\n  rankdir=LR\n  nodesep=1.14\n  ranksep=1.05\n  a [style=dashed];\n  c [shape=plaintext,label=\"long label\",style=dashed];\n  d [shape=plaintext,label=\"\"];\n  c -- c [label=\"mid\"];\n  c -- c [label=\"tail\"];\n  a -- d [color=red,headlabel=\"h\"];\n  b -- a;\n  {rank=min; d; b; f}\n}\n");
+    pin_fmt("-Tsvg", "digraph {\n  rankdir=RL\n  nodesep=0.21\n  d -> a [color=blue];\n  a -> d;\n  e -> b [label=\"mid\"];\n  c -> e [style=dashed];\n  c -> e;\n  d -> a [taillabel=\"t\"];\n  b -> c [constraint=false,headlabel=\"h\"];\n}\n");
+    pin_fmt("-Tsvg", "digraph {\n  rankdir=RL\n  a [shape=box,style=bold];\n  b -> c [label=\"mid\"];\n  a -> c [constraint=false,taillabel=\"t\"];\n  {rank=max; c}\n}\n");
+    // the plain -Tdot attributes ride the same rows
+    pin_fmt("-Tdot", "digraph {\n  rankdir=RL\n  a [shape=box,style=bold];\n  b -> c [label=\"mid\"];\n  a -> c [constraint=false,taillabel=\"t\"];\n  {rank=max; c}\n}\n");
+    pin_fmt("-Tsvg", "digraph {\n  rankdir=RL\n  a -> b;\n  b -> c;\n  c -> a;\n  d -> e;\n  e -> e [label=\"x\"];\n  b -> b;\n  a -> a [label=\"mid\",constraint=false];\n  {rank=sink; a; b; d}\n  subgraph cluster_8 { c }\n}\n");
+}
+
+/// `-Tdot` prints `lp`/`head_lp`/`tail_lp` of any existing record
+/// (output.c:377-396, no set gate) while the SVG's `emit_edge_label` draws
+/// only a `set` record (emit.c:2889).  A record can exist unplaced — a
+/// regular-edge label whose vnode the cluster expansion consumed — and the
+/// port then drew a text at the stale (0,0).  The set bit rides its own row.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn unplaced_edge_label_prints_but_does_not_draw() {
+    pin_fmt("-Tsvg", "graph { b -- c [label=\"tail\"]; {rank=sink; b} subgraph cluster_8 { c } }");
+    pin_fmt("-Tdot", "graph { b -- c [label=\"tail\"]; {rank=sink; b} subgraph cluster_8 { c } }");
+    pin_fmt("-Tplain", "graph { b -- c [label=\"tail\"]; {rank=sink; b} subgraph cluster_8 { c } }");
+}
+
+// ---------------------------------------------------------------------------
 // A5 — the emitted cluster id is `clust<AGSEQ>`: the subgraph's *creation*
 // sequence per main graph (getObjId, emit.c:229-247), not a per-emit-walk
 // counter

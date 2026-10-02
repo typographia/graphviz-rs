@@ -904,7 +904,13 @@ fn add_label_obj(lp: &state::Label, objp: &mut Obj, mut bb: (Pt, Pt), flip: bool
 /// `addNodeObj`'s size pair (postproc.c:351-371): `INCH2PS(ND_width/height)`
 /// — the shape's final sizes, swapped when the drawing is flipped.
 fn node_dims(st: &DotState, id: usize, flip: bool) -> (f64, f64) {
-    let (w, h) = node_width_height(st, id);
+    // `ND_width(np)`/`ND_height(np)` — the shape-final inches, which the
+    // engine never swaps (`gv_nodesize`'s flip swap touches ND_lw/rw/ht
+    // only); `addNodeObj` swaps them itself under Flip (postproc.c:351-361:
+    // `sz.x = INCH2PS(ND_height)`, `sz.y = INCH2PS(ND_width)`).  NOT
+    // [`node_width_height`] — that pair is the post-`translate_drawing` row
+    // the attribute printer reads, already swapped once.
+    let (w, h) = (st.node[id].width_in, st.node[id].height_in);
     if flip {
         (h, w)
     } else {

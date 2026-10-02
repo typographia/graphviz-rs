@@ -1096,6 +1096,9 @@ fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), LayoutFailure>
     g.layout.edge_label_pos = vec![None; n_edges];
     g.layout.head_label_pos = vec![None; n_edges];
     g.layout.tail_label_pos = vec![None; n_edges];
+    g.layout.edge_label_set = vec![false; n_edges];
+    g.layout.head_label_set = vec![false; n_edges];
+    g.layout.tail_label_set = vec![false; n_edges];
     g.layout.edge_xlabel_pos = vec![None; n_edges];
     g.layout.bb = st.graph(DOT_ROOT).bb;
     g.layout.has_labels = st.graph(DOT_ROOT).has_labels;
@@ -1237,6 +1240,9 @@ fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), LayoutFailure>
         g.layout.edge_label_pos[e] = st.edge[e].label.as_ref().map(|l| l.pos);
         g.layout.head_label_pos[e] = st.edge[e].head_label.as_ref().map(|l| l.pos);
         g.layout.tail_label_pos[e] = st.edge[e].tail_label.as_ref().map(|l| l.pos);
+        g.layout.edge_label_set[e] = st.edge[e].label.as_ref().is_some_and(|l| l.set);
+        g.layout.head_label_set[e] = st.edge[e].head_label.as_ref().is_some_and(|l| l.set);
+        g.layout.tail_label_set[e] = st.edge[e].tail_label.as_ref().is_some_and(|l| l.set);
         g.layout.edge_xlabel_pos[e] =
             st.edge[e].xlabel.as_ref().filter(|l| l.set).map(|l| l.pos);
     }

@@ -2116,12 +2116,14 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
                 })
                 .collect();
         }
-        // output.c:377-381 — the edge label's lp whenever the record exists
+        // output.c:377-381 — the edge label's lp whenever the record exists;
+        // emit_edge_label draws only a `set` record (emit.c:2889), so the
+        // set bit rides its own row
         if let Some(pos) = graph.layout.edge_label_pos.get(ei).copied().flatten()
             && let Some(l) = e.label.as_mut()
         {
             l.pos = pos;
-            l.set = true;
+            l.set = graph.layout.edge_label_set.get(ei).copied().unwrap_or(false);
         }
         // output.c:382-386 — the xlabel's `xlp` whenever the solver placed
         // it; emit_edge_label draws only a `set` record (emit.c:2891)
@@ -2178,7 +2180,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
             );
             if let Some(pos) = graph.layout.head_label_pos.get(ei).copied().flatten() {
                 l.pos = pos;
-                l.set = true;
+                l.set = graph.layout.head_label_set.get(ei).copied().unwrap_or(false);
             }
             // P24: the gradient refusal covers the exterior labels — C would
             // paint a linearGradient here too (setFill, htmltable.c:348-368)
@@ -2206,7 +2208,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
             );
             if let Some(pos) = graph.layout.tail_label_pos.get(ei).copied().flatten() {
                 l.pos = pos;
-                l.set = true;
+                l.set = graph.layout.tail_label_set.get(ei).copied().unwrap_or(false);
             }
             // P24: same gradient refusal for the tail-side exterior label
             if boundary.is_none()

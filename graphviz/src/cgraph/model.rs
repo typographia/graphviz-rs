@@ -494,6 +494,17 @@ pub struct Layout {
     /// position in the root [`Graph::edges`] (creation order — P16).
     /// Producer: engines via the xlabel solver (design §3.2).
     pub edge_label_pos: Vec<Option<Pt>>,
+    /// The same record's `set` bit, the DRAW gate: `emit_edge_label` renders
+    /// a label only when `lbl != NULL && lbl->set` (emit.c:2889), while the
+    /// attribute printers above read `pos` of any existing record.  A record
+    /// can exist unplaced (e.g. a regular-edge label whose vnode the cluster
+    /// expansion consumed: `-Tdot` prints `lp="0,0"` and the SVG draws
+    /// nothing).  Producer: the dot engine, with the pos row.
+    pub edge_label_set: Vec<bool>,
+    /// [`Layout::edge_label_set`] for `ED_head_label(e)`.
+    pub head_label_set: Vec<bool>,
+    /// [`Layout::edge_label_set`] for `ED_tail_label(e)`.
+    pub tail_label_set: Vec<bool>,
     /// `ED_head_label(e)->pos` (types.h:549) — the `head_lp` attribute
     /// (declared under the `GD_has_labels` `HEAD_LABEL` gate at
     /// output.c:281, printed at output.c:387-391). Indexed by the edge's
