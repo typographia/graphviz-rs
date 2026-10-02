@@ -156,7 +156,9 @@ const CONVERGENCE: f64 = 0.995;
 /// flat/record graphs).  8 sits mid-band; the whole decision costs one
 /// `bool` read per step — deliberately NOT a per-rank check, which the
 /// audit's variants priced as a regression cause (rebuild-churn +
-/// density-check overhead on the narrow-row shapes).
+/// density-check overhead on the narrow-row shapes).  Falsifier knob:
+/// setting this to 0 forces the tables on for every graph, which is how the
+/// forced-on leg sweeps the fuzz seeds and the corpus.
 const XT_MIN_MEAN_DEG: i64 = 8;
 
 /// C's NULL `node_t *` in a rank array — cluster.rs's `make_slots` already
@@ -206,9 +208,10 @@ pub struct Mcc {
     count: Vec<i32>,
     row: Vec<VNodeId>,
     best: Vec<(i32, VNodeId)>,
-    /// F-1: the transpose-step adjacency tables plus their enablement bit
-    /// (the T11 audit's measured variant — tables + buffer reuse + a static
-    /// gate; see [`Mcc::xt_gate`] and the F-1 block above [`in_cross`]).
+    /// F-1: the transpose-step adjacency tables plus their per-graph
+    /// enablement decisions (the T11 audit's measured variant — tables +
+    /// buffer reuse + a static gate; see [`Mcc::xt_gate`] and the F-1 block
+    /// above [`in_cross`]).
     xt: Xt,
 }
 
@@ -255,10 +258,19 @@ impl Mcc {
     }
 
     /// F-1's enablement rule: mean out-degree ≥ [`XT_MIN_MEAN_DEG`] over the
-    /// graph's rank rows (the rows `transpose` walks).  Called once per
-    /// [`transpose`] — O(row + edges) above the whole bubble phase, O(1)
-    /// per step below it — and the answer is pinned on
-    /// [`Mcc::xt`].`on` for the duration.
+    /// graph's rank rows (the rows `transpose` walks).
+    ///
+    /// The scan is O(row + edges) and touches the whole node arena, so it
+    /// must not run per step; [`Mcc::xt_refresh`] pins its answer per graph
+    /// at the two points the rows are (re)filled — the end of `build_ranks`
+    /// and the end of `merge2` — and every [`transpose`] of that graph
+    /// between two refills reads the stored `bool`.  That is exact: a
+    /// graph's row membership and its rows' out-degree sum change only when
+    /// the rows are refilled (`build_ranks`, `merge2`, `expand_cluster`'s
+    /// own `build_ranks`); reordering (`flat_reorder`, `restore_best`) and
+    /// rank-array re-pointing (`merge_ranks`) move neither, and reversing
+    /// an edge inside `build_ranks`/`flat_breakcycles` moves an out-edge
+    /// between nodes of the SAME rows, leaving both sums untouched.
     fn xt_gate(&self, st: &DotState, gi: GraphIx) -> bool {
         let gd = st.graph(gi);
         let mut n: i64 = 0;
@@ -274,6 +286,12 @@ impl Mcc {
             }
         }
         n > 0 && e / n >= XT_MIN_MEAN_DEG
+    }
+
+    /// Recompute and store `gi`'s decision ([`Mcc::xt_gate`]).
+    fn xt_refresh(&mut self, st: &DotState, gi: GraphIx) {
+        let on = self.xt_gate(st, gi);
+        self.xt.store(gi, on);
     }
 
     /// `ND_mval(v)` (types.h:508 macro, field :466) — since the T5-R16
@@ -1123,11 +1141,13 @@ fn left2right(mcc: &Mcc, _g: &Graph, st: &DotState, gi: GraphIx, v: VNodeId, w: 
 // iteration walks `edge arena → EdgeInfo.tail/head → NodeInfo.order` — three
 // dependent touches over 1072 B / 936 B records.  The tables freeze the three
 // fields each read actually uses into one 16-byte record per edge, rebuilt
-// once per `transpose_step` ([`Xt::build`]) and consulted by
-// [`in_cross_xt`]/[`out_cross_xt`]; the direct-`DotState` twins stay for the
-// gated-off shape.  The tables are pure lookup — never iterated for output —
-// and engine-local: no RULEBOOK amendment (audit F-1, "RULEBOOK amendment:
-// not needed").
+// once per step ([`Xt::build`], called from [`transpose_step_xt`]) and
+// consulted by [`in_cross_xt`]/[`out_cross_xt`]; the gated-off shapes keep
+// C's verbatim [`transpose_step`] body, dispatched once per rank in
+// [`transpose`] on the per-graph decision ([`Mcc::xt_gate`]/[`Mcc::xt_refresh`],
+// threshold [`XT_MIN_MEAN_DEG`]).  The tables are pure lookup — never
+// iterated for output — and engine-local: no RULEBOOK amendment (audit F-1,
+// "RULEBOOK amendment: not needed").
 
 /// One adjacency record of the F-1 tables: exactly the three fields
 /// `in_cross`/`out_cross` read per edge (mincross.c:596-598/:614-616), packed
@@ -1150,10 +1170,11 @@ struct Triple {
 /// item 6), so a step allocates nothing in steady state.
 #[derive(Default)]
 struct Xt {
-    /// The enablement decision for the graph currently being transposed,
-    /// computed once per [`transpose`] call by [`Mcc::xt_gate`] (the audit's
+    /// Per-graph enablement decisions, indexed by `GraphIx` (the audit's
     /// enablement policy: one `bool` read per step, no per-rank check).
-    on: bool,
+    /// Written only by [`Mcc::xt_refresh`] at the two row-fill points;
+    /// `false` while a graph has no decision yet.
+    on: Vec<bool>,
     /// Slot `i`'s in-triples are `inn[off_in[i]..off_in[i + 1]]`, in row
     /// order (the list order `in_cross` walks).
     off_in: Vec<u32>,
@@ -1164,6 +1185,19 @@ struct Xt {
 }
 
 impl Xt {
+    /// The stored decision for `gi` (absent = off).
+    #[inline]
+    fn on(&self, gi: GraphIx) -> bool {
+        self.on.get(gi).copied().unwrap_or(false)
+    }
+
+    fn store(&mut self, gi: GraphIx, on: bool) {
+        if self.on.len() <= gi {
+            self.on.resize(gi + 1, false);
+        }
+        self.on[gi] = on;
+    }
+
     /// Rebuild the tables for rank `r`'s row (`n` nodes at window `w`): slot
     /// `i` holds row node `i`'s triples, in the node's own in/out list order.
     ///
@@ -1173,7 +1207,7 @@ impl Xt {
     /// lies OUTSIDE rank `r` (C's `in_cross`/`out_cross` read
     /// `ND_order(agtail/aghead(e))` of the adjacent-rank endpoints only;
     /// debug-pinned at build).  The row copy itself is not needed after the
-    /// build: `transpose_step` carries `(node, slot)` for `left`, and its
+    /// build: `transpose_step_xt` carries `(node, slot)` for `left`, and its
     /// `right` read at slot `i + 1` is untouched by the step's earlier
     /// exchanges (they reach slots ≤ `i` — C's own live-array read).
     fn build(&mut self, st: &DotState, w: Win, r: i32, n: i32) {
@@ -1329,22 +1363,84 @@ fn exchange(mcc: &mut Mcc, st: &mut DotState, v: VNodeId, w: VNodeId) {
 /// C walks the rank array with pointers; the port reads one slot per step
 /// (`right`) and carries `left` across the iteration — after an exchange
 /// slot `i + 1` holds the previous `left`, exactly as the array would.
+///
+/// This is the F-1-gated-off body: C's loop verbatim, reading `DotState`
+/// directly.  It is kept as its own function — not an in-loop branch of the
+/// table twin below — so the shapes the density gate skips execute exactly
+/// the pre-F-1 code (byte-faithful by construction, and the gated-off
+/// corpus classes keep their original codegen).  [`transpose`] dispatches.
 fn transpose_step(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, reverse: bool) -> i64 {
     let mut rv: i64 = 0;
     st.graph_mut(gi).rank[r].candidate = false;
     let n = st.graph(gi).rank[r].n;
-    // F-1: the step's tables, taken out of `mcc` for the loop (the exchange
-    // below needs `&mut Mcc`) and put back at return — the buffers survive
-    // across steps and `Xt::build` fully rewrites them before any read.
+    let mut left = if n > 0 { mcc.v_get(st, gi, r, 0) } else { NULLV };
+    for i in 0..n.max(0) - 1 {
+        let i = i as i32;
+        let right = mcc.v_get(st, gi, r, i + 1);
+        debug_assert!(
+            st.node[left].order < st.node[right].order,
+            "mincross.c:645 assert(ND_order(v) < ND_order(w))"
+        );
+        if left2right(mcc, g, st, gi, left, right) {
+            left = right;
+            continue;
+        }
+        let mut c0: i64 = 0;
+        let mut c1: i64 = 0;
+        if r > 0 {
+            c0 += in_cross(st, left, right) as i64;
+            c1 += in_cross(st, right, left) as i64;
+        }
+        if st.graph(gi).rank[r + 1].n > 0 {
+            c0 += out_cross(st, left, right) as i64;
+            c1 += out_cross(st, right, left) as i64;
+        }
+        if c1 < c0 || (c0 > 0 && reverse && c1 == c0) {
+            exchange(mcc, st, left, right);
+            rv += c0 - c1;
+            st.graph_mut(mcc.root).rank[r].valid = false;
+            st.graph_mut(gi).rank[r].candidate = true;
+
+            if r > st.graph(gi).minrank {
+                st.graph_mut(mcc.root).rank[r - 1].valid = false;
+                st.graph_mut(gi).rank[r - 1].candidate = true;
+            }
+            if r < st.graph(gi).maxrank {
+                st.graph_mut(mcc.root).rank[r + 1].valid = false;
+                st.graph_mut(gi).rank[r + 1].candidate = true;
+            }
+            // the exchange put `left` in slot i + 1: C's next v[i+1] read
+            // sees it, so the carried node stays
+        } else {
+            // no exchange: slot i + 1 still holds `right`
+            left = right;
+        }
+    }
+    rv
+}
+
+/// [`transpose_step`] over the F-1 tables: the identical bubble pass with
+/// each crossing evaluation served by the step's snapshot triples
+/// ([`Xt::build`]).  Validity: the tables freeze `ND_order` values that
+/// `exchange` cannot change within the step (mincross.c:624-634 rewrites
+/// only the two rank-`r` nodes; every tabled edge endpoint is outside rank
+/// `r`, debug-pinned at build), so the two twins decide every pair alike.
+fn transpose_step_xt(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, reverse: bool) -> i64 {
+    let mut rv: i64 = 0;
+    st.graph_mut(gi).rank[r].candidate = false;
+    let n = st.graph(gi).rank[r].n;
+    // The step's tables, taken out of `mcc` for the loop (the exchange below
+    // needs `&mut Mcc`) and put back at return — the buffers survive across
+    // steps and `Xt::build` fully rewrites them before any read.
     let mut xt = std::mem::take(&mut mcc.xt);
-    if xt.on && n > 1 {
+    if n > 1 {
         let w = mcc.win(st, gi, r);
         xt.build(st, w, r, n);
     }
     let mut left = if n > 0 { mcc.v_get(st, gi, r, 0) } else { NULLV };
-    // `left`'s slot in the F-1 snapshot; the two move together (`right` is
-    // always slot i + 1 — untouched by the step's earlier exchanges, which
-    // reach slots ≤ i, so the live read is still the snapshot's node).
+    // `left`'s slot in the snapshot; the two move together (`right` is always
+    // slot i + 1 — untouched by the step's earlier exchanges, which reach
+    // slots ≤ i, so the live read is still the snapshot's node).
     let mut lslot = 0usize;
     for i in 0..n.max(0) - 1 {
         let i = i as i32;
@@ -1362,22 +1458,12 @@ fn transpose_step(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i
         let mut c0: i64 = 0;
         let mut c1: i64 = 0;
         if r > 0 {
-            if xt.on {
-                c0 += in_cross_xt(&xt, lslot, rslot);
-                c1 += in_cross_xt(&xt, rslot, lslot);
-            } else {
-                c0 += in_cross(st, left, right) as i64;
-                c1 += in_cross(st, right, left) as i64;
-            }
+            c0 += in_cross_xt(&xt, lslot, rslot);
+            c1 += in_cross_xt(&xt, rslot, lslot);
         }
         if st.graph(gi).rank[r + 1].n > 0 {
-            if xt.on {
-                c0 += out_cross_xt(&xt, lslot, rslot) as i64;
-                c1 += out_cross_xt(&xt, rslot, lslot) as i64;
-            } else {
-                c0 += out_cross(st, left, right) as i64;
-                c1 += out_cross(st, right, left) as i64;
-            }
+            c0 += out_cross_xt(&xt, lslot, rslot) as i64;
+            c1 += out_cross_xt(&xt, rslot, lslot) as i64;
         }
         if c1 < c0 || (c0 > 0 && reverse && c1 == c0) {
             exchange(mcc, st, left, right);
@@ -1408,9 +1494,6 @@ fn transpose_step(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i
 /// `transpose` (mincross.c:677-691): bubble until a whole round changes
 /// nothing (`while (delta >= 1)`).
 fn transpose(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, reverse: bool) {
-    // F-1: one enablement decision per transpose call, O(1) per step.
-    let on = mcc.xt_gate(st, gi);
-    mcc.xt.on = on;
     for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
         st.graph_mut(gi).rank[r].candidate = true;
     }
@@ -1419,7 +1502,13 @@ fn transpose(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, reverse: 
         delta = 0;
         for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
             if st.graph(gi).rank[r].candidate {
-                delta += transpose_step(mcc, g, st, gi, r, reverse);
+                // F-1 dispatch: one decision per graph per phase, pinned by
+                // [`Mcc::xt_refresh`] at the row-fill points.
+                delta += if mcc.xt.on(gi) {
+                    transpose_step_xt(mcc, g, st, gi, r, reverse)
+                } else {
+                    transpose_step(mcc, g, st, gi, r, reverse)
+                };
             }
         }
         if delta < 1 {
@@ -1610,6 +1699,10 @@ fn merge2(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
             st.node[v].order = i;
         }
     }
+    // F-1: merge2 just refilled the root's rows with the merged components —
+    // the remincross pass's transposes (and any later ones) read the decision
+    // pinned here (see [`Mcc::xt_gate`]'s validity note).
+    mcc.xt_refresh(st, gi);
 }
 
 /// `cleanup2` (mincross.c:833-870): free the scratch lists, fix the
@@ -2840,6 +2933,12 @@ pub fn build_ranks(
         }
     }
     debug_assert!(q.is_empty(), "mincross.c:1258 assert(LIST_IS_EMPTY(&q))");
+    // F-1: the rows for `gi` were just (re)filled — pin the tables'
+    // enablement decision here so every transpose until the next refill
+    // reads a stored `bool` (see [`Mcc::xt_gate`]'s validity note).  This
+    // covers build_ranks's own trailing transpose below, the mincross_step
+    // transposes of passes 0/1, and expand_cluster's cluster rows.
+    mcc.xt_refresh(st, gi);
     for i in st.graph(gi).minrank..=st.graph(gi).maxrank {
         st.graph_mut(mcc.root).rank[i].valid = false;
         // GD_flip(cluster) is always false in C: dot_init_subg
