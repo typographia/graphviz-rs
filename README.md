@@ -154,6 +154,12 @@ rendering, an unported format with `-o f` leaves an **empty `f`** behind
   label work.
 * `tailclip=false`/`headclip=false`, `normalize`, `pad`/`margin` are
   unmodeled; none are corpus-visible.
+* Node `xlabel` placement is engine-side for the dot engine (the SVG renders
+  the solver's `xlp` row).  The nop pipeline has no producer for it, so there
+  an HTML-page box does not grow by a placed node xlabel and `-Tdot` prints
+  no `xlp` — the same gap the nop path already had for `-Tplain`; rc matches
+  C either way.  An HTML-like node `xlabel` value keeps the engine's
+  documented raw-text shape on every path (dotinit's module docs).
 
 ## License
 
