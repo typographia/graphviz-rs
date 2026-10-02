@@ -1175,6 +1175,17 @@ open question "reorder exchanges pairs with EQUAL medians on reverse passes (min
 --   comparable output surface, so a port-side diagnostic would be new
 --   behavior with no oracle to match — the silent empty-row layout is the
 --   sanctioned reading, and the spec documents it."
+
+--   [SUPERSEDED 2026-10-03, TA fix wave — controller ruling on the weed-A
+--   out-of-scope report: the inputs DO reach the port (weed-A fuzz seeds
+--   fail-1038/fail-5092), where the port PANICKED on a RankVec index
+--   underflow rather than laying out with an empty row — the ledger #29
+--   "default row lays out fine" description never held for them (the
+--   controller's ledger update records the correction).  Same class as the
+--   A6 vspace ruling: crash-for-crash, never silently-invented output —
+--   flat_limits now aborts with an explicit named check at the site
+--   (flat.c:110, ref rc 139 with empty stderr, no byte oracle), pinned by
+--   tests/ta_fix_c.rs flat_limits_rank_underflow_is_a_loud_defined_abort.]
 -- ruling "TB_balance tie order = glibc stable mergesort (ns.c:843):
 --   ACCEPT the pinned-platform dependency permanently (ledger #18,
 --   glibc >= 2.39). Do not extend the sort key — that rewrites ns.rs

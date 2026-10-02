@@ -279,6 +279,53 @@ fn vspace_rank_underflow_is_a_loud_defined_abort() {
     );
 }
 
+/// The flat.c:110/:154 family (ledger item 29) — the weed-A fuzz seeds that
+/// reach `flat_limits` with a rank-0 flat edge whose abomination never
+/// fired: `GD_rank(g)[-1].v` is one slot below the array allocate_ranks
+/// built, C segfaults there (rc 139, zero stdout, empty stderr — no byte
+/// oracle), and the port's deliberate abort names the C site.  The ledger's
+/// "default row lays out fine" description never held for these inputs: the
+/// port's RankVec index underflow was an accidental panic until this became
+/// the intentional abort (the controller's crash-for-crash ruling, the A6
+/// shape).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn flat_limits_rank_underflow_is_a_loud_defined_abort() {
+    const SEEDS: [&str; 2] = [
+        // weed-A fail-1038
+        "strict digraph {\n  rankdir=BT\n  b [label=\"L\"];\n  d -> c;\n  b -> b [color=red];\n  c -> b [headlabel=\"h\"];\n  d -> c [label=\"x\",constraint=false,color=red];\n  c -> e [color=red,style=dotted];\n  e -> e;\n  c -> d [constraint=false,style=dashed];\n  d -> c;\n  b -> b;\n  {rank=same; c; e}\n}\n",
+        // weed-A fail-5092
+        "digraph {\n  rankdir=TB\n  ranksep=0.72\n  c -> b;\n  b -> b;\n  c -> a [label=\"tail\",headlabel=\"h\"];\n  b -> b [style=dashed,taillabel=\"t\"];\n  b -> c [label=\"x\"];\n  a -> c [style=bold];\n  {rank=min; a; b; c}\n}\n",
+    ];
+    for src in SEEDS {
+        // C has no output surface at this input: the deterministic segfault
+        // is the fact the port's deviation is defined against.
+        let r = run(&oracle(), &["-Tplain"], src);
+        assert!(
+            r.signaled && r.stdout.is_empty() && r.stderr.is_empty(),
+            "the reference is expected to segfault silently on the flat_limits shape \
+             (signaled={}, stdout={} bytes, stderr={:?})",
+            r.signaled,
+            r.stdout.len(),
+            String::from_utf8_lossy(&r.stderr),
+        );
+        // the port's own defined behavior: the loud abort naming the C UB site
+        let p = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Tplain"], src);
+        assert_eq!(
+            p.code,
+            Some(101),
+            "the port must abort at the named site (stderr: {:?})",
+            String::from_utf8_lossy(&p.stderr),
+        );
+        assert!(p.stdout.is_empty(), "an abort writes no stdout");
+        let err = String::from_utf8_lossy(&p.stderr);
+        assert!(
+            err.contains("flat.c:110"),
+            "the abort must name the C UB anchor (stderr: {err:?})"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------
 // portlabel cluster — the exterior head/tail labels under flip and the
 // label-record draw gate
@@ -337,10 +384,8 @@ fn cluster_emit_id_is_creation_agseq() {
 
 /// The same class over the weed-A fuzz seeds (the anonymous `{ … }` and
 /// `subgraph cluster_N { … }` creations interleave): each pin's cluster ids
-/// shifted on the base port.  fail-1001 and fail-5071 also carry a portlabel
-/// / flat-label divergence that later wave items own, so they pin the
-/// cluster-id surface only until those land (their whole bytes are pinned
-/// with the items that fix them).
+/// shifted on the base port.  Whole bytes — the portlabel / flat-label
+/// divergences these seeds also carried have landed.
 #[test]
 #[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn cluster_emit_id_fuzz_seeds() {
@@ -357,20 +402,23 @@ fn cluster_emit_id_fuzz_seeds() {
             "}\n",
         ),
     );
-    pin_cluster_ids(concat!(
-        "digraph {\n",
-        "  rankdir=LR\n",
-        "  c -> a [constraint=false];\n",
-        "  c -> c [constraint=false,taillabel=\"t\"];\n",
-        "  a -> c [color=blue];\n",
-        "  b -> a [constraint=false,color=red,headlabel=\"h\"];\n",
-        "  b -> a [color=blue,taillabel=\"t\"];\n",
-        "  b -> b [label=\"x\"];\n",
-        "  c -> b;\n",
-        "  {rank=same; c; b}\n",
-        "  subgraph cluster_8 { a }\n",
-        "}\n",
-    ));
+    pin_fmt(
+        "-Tsvg",
+        concat!(
+            "digraph {\n",
+            "  rankdir=LR\n",
+            "  c -> a [constraint=false];\n",
+            "  c -> c [constraint=false,taillabel=\"t\"];\n",
+            "  a -> c [color=blue];\n",
+            "  b -> a [constraint=false,color=red,headlabel=\"h\"];\n",
+            "  b -> a [color=blue,taillabel=\"t\"];\n",
+            "  b -> b [label=\"x\"];\n",
+            "  c -> b;\n",
+            "  {rank=same; c; b}\n",
+            "  subgraph cluster_8 { a }\n",
+            "}\n",
+        ),
+    );
     pin_fmt(
         "-Tsvg",
         concat!(
@@ -406,37 +454,22 @@ fn cluster_emit_id_fuzz_seeds() {
             "}\n",
         ),
     );
-    pin_cluster_ids(concat!(
-        "graph {\n",
-        "  b -- c [label=\"tail\"];\n",
-        "  a -- b [color=blue,style=bold];\n",
-        "  a -- c;\n",
-        "  d -- e;\n",
-        "  e -- e [label=\"x\"];\n",
-        "  b -- b;\n",
-        "  a -- a [label=\"mid\",constraint=false];\n",
-        "  {rank=sink; a; b; d}\n",
-        "  subgraph cluster_8 { c }\n",
-        "}\n",
-    ));
-}
-
-/// The `id="clust<N>"` occurrences of the reference's and the port's SVG, in
-/// order — the A5 surface for the seeds a later wave item still owns bytes
-/// of.
-fn pin_cluster_ids(src: &str) {
-    fn ids(out: &[u8]) -> Vec<String> {
-        let text = String::from_utf8_lossy(out);
-        text.split("id=\"clust")
-            .skip(1)
-            .map(|rest| rest.chars().take_while(|c| c.is_ascii_digit()).collect())
-            .collect()
-    }
-    let expected = ids(&run(&oracle(), &["-Tsvg"], src).stdout);
-    let got = ids(
-        &run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Tsvg"], src).stdout,
+    pin_fmt(
+        "-Tsvg",
+        concat!(
+            "graph {\n",
+            "  b -- c [label=\"tail\"];\n",
+            "  a -- b [color=blue,style=bold];\n",
+            "  a -- c;\n",
+            "  d -- e;\n",
+            "  e -- e [label=\"x\"];\n",
+            "  b -- b;\n",
+            "  a -- a [label=\"mid\",constraint=false];\n",
+            "  {rank=sink; a; b; d}\n",
+            "  subgraph cluster_8 { c }\n",
+            "}\n",
+        ),
     );
-    assert_eq!(got, expected, "cluster ids diverge from the oracle for {src:?}");
 }
 
 // ---------------------------------------------------------------------------

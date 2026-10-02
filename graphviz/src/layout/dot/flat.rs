@@ -162,8 +162,26 @@ fn setbounds(st: &DotState, v: VNodeId, bounds: &mut [i32; 4], lpos: i32, rpos: 
 
 /// `flat_limits` (flat.c:104-130): bisect the rank below the flat edge for
 /// the label vnode's slot.
+///
+/// The `r = ND_rank(tail) - 1` read is C UB for a rank-0 flat edge whose
+/// abomination never fired (flat.c:110 `rank = GD_rank(g)[r].v` at r == −1,
+/// the same flat.c:154 family ledger item 29 records): the array
+/// allocate_ranks built (mincross.c:1141-1145) covers minrank..=maxrank and
+/// dot pins sources at rank 0, so C dereferences one slot BELOW it and
+/// segfaults deterministically — probed on the weed-A fail-1038/fail-5092
+/// shapes: reference rc 139, zero stdout, empty stderr, no byte oracle.
+/// (Ledger item 29's "the port's default row lays out fine" description
+/// does NOT hold: the port's [`RankVec`] index underflowed — an accidental
+/// panic — until this became the intentional abort below.)  Crash-for-crash
+/// class, the A6 ruling's shape: the port's loud defined failure names the
+/// C site instead of reading out of bounds.
 fn flat_limits(st: &DotState, gi: GraphIx, e: EdgeIx) -> i32 {
     let r = st.node[st.edge[e].tail].rank - 1;
+    if r < st.graph(gi).minrank {
+        panic!(
+            "flat.c:110 flat_limits reads GD_rank(g)[{r}].v (rank-0 flat edge, abomination never fired): C segfaults here, the port aborts"
+        );
+    }
     let rank = st.graph(gi).rank[r].v.clone();
     let mut lnode = 0;
     let mut rnode = st.graph(gi).rank[r].n - 1;
