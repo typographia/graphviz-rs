@@ -478,7 +478,7 @@ rule SplinesAttributeSelectsRouter {
     -- routes splines=ortho as ordinary splines (the #ifdef ORTHO block
     -- at dotsplines.c:250-269 is compiled out).
     -- Port: the same map; ortho is a loud P24 refusal
-    -- (dotsplines.rs:791-793) - a sanctioned deviation, C's real
+    -- (dotsplines.rs:792-797) - a sanctioned deviation, C's real
     -- behaviour is ordinary spline routing.
 
     ensures: graph.router = edge_router_kind_of(graph)
@@ -1234,33 +1234,83 @@ open question "dot_splines_' LeftBound/RightBound scan subtracts MINW inside the
 -- confirm C behavior as the contract.
 ------------------------------------------------------------
 
-ruling "outputorder + layers/layer/layerselect (emit.c:1081-1164,
-  1585-1634; SVG advertises GVDEVICE_DOES_LAYERS): REAL GAP, verified —
-  C implements the family and the port has no counterpart, so inputs
-  using those attributes silently produce non-C bytes. Worst divergence
-  class found this wave. Ledgered as TA fix-wave candidate (scoped
-  implementation: chkOrder + layer grouping + page/layer nesting + the
-  svg layer flag); until it lands, the spec's documentation of the gap
-  IS the parity statement for this family."
-ruling "edge_in_box xlabel term (emit.c:2700-2702 vs rich/mod.rs:5712):
-  REAL OMISSION, verified — C checks `lp = ED_xlabel(e); lp && lp->set &&
-  overlap_label(lp, b)`; the port implements only spl-bb + label and its
-  own doc comment claims the xlabel term. An edge whose placed xlabel
-  overlaps a page box that its splines and label do not is dropped by
-  the port but emitted by C. Fix-wave candidate (small); batched into
-  the TA weed-cleanup wave, not hot-fixed mid-audit."
-ruling "Cluster id fallback spelling: the contract is C's
-  `clust<AGSEQ>` (emit.c:229-247). Weed must construct discriminating
-  inputs between C's global creation sequence and the port's
-  per-emit-walk counter (rich/mod.rs:2372-2376); expected finding is
-  NONE — subgraphs enumerate in creation order per parent (cgraph-core
-  spec) and the emit visit is pre-order of the same tree, so the
-  counters provably coincide. If a discriminating input exists, the
-  port switches to AGSEQ numbering."
-ruling "splines=ortho: the port's loud refusal (dotsplines.rs:791-793,
-  sanctioned) OWNS C's whole ortho family including the draw-time
-  rounded-corner block (emit.c:2553-2662) — one P24 boundary. If ortho
-  is ever implemented, both halves land in the same wave."
-ruling "MINW per-rank bound accumulation (dotsplines.c:279-286):
-  accidental-but-observable C behavior, reproduced bug-for-bug. Spec
-  rule as written is the contract — no 'cleanup' is ever in scope."
+-- ruling "outputorder + layers/layer/layerselect (emit.c:1081-1164,
+--   1585-1634; SVG advertises GVDEVICE_DOES_LAYERS): REAL GAP, verified —
+--   C implements the family and the port has no counterpart, so inputs
+--   using those attributes silently produce non-C bytes. Worst divergence
+--   class found this wave. Ledgered as TA fix-wave candidate (scoped
+--   implementation: chkOrder + layer grouping + page/layer nesting + the
+--   svg layer flag); until it lands, the spec's documentation of the gap
+--   IS the parity statement for this family."
+-- ruling "edge_in_box xlabel term (emit.c:2700-2702 vs rich/mod.rs:5712):
+--   REAL OMISSION, verified — C checks `lp = ED_xlabel(e); lp && lp->set &&
+--   overlap_label(lp, b)`; the port implements only spl-bb + label and its
+--   own doc comment claims the xlabel term. An edge whose placed xlabel
+--   overlaps a page box that its splines and label do not is dropped by
+--   the port but emitted by C. Fix-wave candidate (small); batched into
+--   the TA weed-cleanup wave, not hot-fixed mid-audit."
+-- ruling "Cluster id fallback spelling: the contract is C's
+--   `clust<AGSEQ>` (emit.c:229-247). Weed must construct discriminating
+--   inputs between C's global creation sequence and the port's
+--   per-emit-walk counter (rich/mod.rs:2372-2376); expected finding is
+--   NONE — subgraphs enumerate in creation order per parent (cgraph-core
+--   spec) and the emit visit is pre-order of the same tree, so the
+--   counters provably coincide. If a discriminating input exists, the
+--   port switches to AGSEQ numbering."
+-- ruling "splines=ortho: the port's loud refusal (dotsplines.rs:791-793,
+--   sanctioned) OWNS C's whole ortho family including the draw-time
+--   rounded-corner block (emit.c:2553-2662) — one P24 boundary. If ortho
+--   is ever implemented, both halves land in the same wave."
+-- ruling "MINW per-rank bound accumulation (dotsplines.c:279-286):
+--   accidental-but-observable C behavior, reproduced bug-for-bug. Spec
+--   rule as written is the contract — no 'cleanup' is ever in scope."
+
+------------------------------------------------------------
+-- Controller rulings at weed A (2026-10-02, TA wave) — findings A1/A2/A4/
+-- A5/A6/A7 verified against the oracle by the controller; dispositions
+------------------------------------------------------------
+
+-- ruling "A1 concentrate NEVER WIRED (layout/mod.rs:196 field + dead readers
+--   in class2.rs/position.rs/postproc.rs/conc.rs; ref merges splines and
+--   shifts positions): REAL code bug, silently-wrong class. Fix wave: wire
+--   C's graph_init mapbool(agget(\"concentrate\")) (input.c:700-701) at
+--   dotinit and let the existing readers run; pins conc1..conc4.dot +
+--   pos-concentrate.dot (-Tplain oracle)."
+-- ruling "A2 splines=\"\" fires spurious 'lost a b edge', rc 1 (postproc.rs
+--   has no State gate; C returns from dot_splines_ before State=GVSPLINES
+--   at dotsplines.c:239-240/:477 so postproc.c:104 is unreachable): REAL
+--   code bug, loud-wrong class. Fix wave: carry C's State bit into the
+--   port's postproc check; pins spl-none.dot/spl-none2.dot (ref rc 0,
+--   silent)."
+-- ruling "A4 flat-edge label vnode geometry (m7.dot height 1.1167in ref vs
+--   1.2333in port = exactly +ED_label dimen.y/2; fail-1144.dot label pos
+--   off): REAL code bug, largest fuzz footprint (~1 in 6 constraint=false
+--   + label graphs). Fix wave REQUIRES the D1 pre-step: debug-trace
+--   GD_rank(g)[-1].{ht1,ht2,pht1,pht2} across the second set_ycoords on
+--   m7.dot to name the flat.rs vs position.rs site before editing."
+-- ruling "A5 cluster emit id: the ruled discriminating input EXISTS
+--   (graph { {rank=same; d} subgraph cluster_7 { b } } → ref clust2, port
+--   clust1; rich/mod.rs per-walk counter vs C's AGSEQ). The distill-time
+--   ruling pre-committed this direction: the port switches to clust +
+--   AGSEQ. Fix wave."
+-- ruling "A6 dotsplines.c:1559-1562 vspace read (rank[-1] when r==1 && root
+--   EDGE_LABEL) is reachable C UB: ref SEGFAULTS deterministically (rc 139,
+--   empty stderr) — there is NO byte oracle at this input, so
+--   ledger-#29-style silent robustness would invent output C never
+--   produces. KEEP the port's loud defined failure, but make it
+--   INTENTIONAL: an explicit check at the site naming the C UB anchor
+--   (rc 101-class abort, not an accidental index panic). Pin the input
+--   (RULEBOOK §7.5) asserting the port's own defined behavior; ledger the
+--   deviation. This is the A6 counterpart of the rank-0 flat.c:154 ruling
+--   — crash-for-crash-class, never silently-invented output."
+-- ruling "A7 node xlabel stale M0 refusal (rich/mod.rs:1288-1293 refuses any
+--   non-empty node xlabel although the engine-side solver is byte-exact and
+--   Layout::node_xlabel_pos exists; ref renders, port rc 1): REAL code bug,
+--   stale boundary. Fix wave: consume node_xlabel_pos on the emit path and
+--   delete the refusal. The >64-objects NODECARD refusal stays — that one
+--   is C's real shape (postproc.c xlabel.c)."
+-- ruling "Anchor drift noted at weed A: the ortho refusal anchor in the
+--   splines=ortho rule and distill-time ruling reads :791-793 — the
+--   comment block is dotsplines.rs:792-796 with the Err at :797 (fixed in
+--   the rule above; the distill-time ruling text is historical and not
+--   rewritten)."

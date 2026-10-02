@@ -639,8 +639,10 @@ rule TransposePass {
     -- transpose_step (:636-675) walks each candidate rank LEFT TO RIGHT,
     -- comparing adjacent v, w: left2right constraints skip the pair (:646);
     -- the crossing sums are in_cross(v,w)+out_cross(v,w) vs the reversed
-    -- pair (only counting the rank below when r > minrank and the rank above
-    -- when non-empty, :650-657); the pair EXCHANGES when c1 < c0, or when
+    -- pair (the rank-below term in in_cross is gated `if (r > 0)` —
+    -- mincross.c:650, NOT `r > minrank`; `r > GD_minrank(g)` at :664 gates
+    -- only the cache invalidation below — and the rank-above term when
+    -- non-empty, :650-657); the pair EXCHANGES when c1 < c0, or when
     -- c0 > 0 and reverse and c1 == c0 (:658) - i.e. reverse sweeps also
     -- exchange equal-crossing pairs that currently cross.  exchange()
     -- (:624-634) writes BOTH ND_order values and the ROOT rank array slots
@@ -1157,29 +1159,40 @@ open question "reorder exchanges pairs with EQUAL medians on reverse passes (min
 -- "cleanup" of these would CREATE divergence. They stand as specified.
 ------------------------------------------------------------
 
-ruling "node_induce last-cluster exclusion (rank.c:265): CONFIRMED a real C
-  off-by-one. Cluster indices are 1-based (rank.c:388 iterates
-  `c = 1; c <= GD_n_cluster(g)`), so `i < GD_n_cluster(par)` skips index
-  n_cluster — the last registered cluster. Verified against C by the
-  controller; the port's bug-for-bug match is CORRECT and stays. Spec rule
-  as written is the contract."
-ruling "class1.c:59-60 asymmetric cl_back_weight (tail-side multiplied,
-  head-side plain): C behavior is deterministic and observable; ported
-  exactly. Treated as intended by fiat — no port-side 'fix' is ever
-  in scope. Spec rule as written is the contract."
-ruling "rank-0 flat-edge pre-abomination row access (flat.c:154/:110):
-  KEEP the documented UB-only deviation (ledger #29). NO DEV-009
-  promotion: C's behavior on those inputs is a segfault with no
-  comparable output surface, so a port-side diagnostic would be new
-  behavior with no oracle to match — the silent empty-row layout is the
-  sanctioned reading, and the spec documents it."
-ruling "TB_balance tie order = glibc stable mergesort (ns.c:843):
-  ACCEPT the pinned-platform dependency permanently (ledger #18,
-  glibc >= 2.39). Do not extend the sort key — that rewrites ns.rs
-  tie behavior for zero proof gain and real byte risk. Revisit only if
-  a byte gate ever fails on a tie-sensitive input."
-ruling "mincross equal-key swap churn (mincross.c:1436 reorder,
-  mincross.c:658 transpose): INTENDED C behavior — the churn is
-  observable bytes, deterministic, and the port matches. Confirmed
-  not-debugging by the fact that C has shipped it; spec rules as
-  written are the contract."
+-- ruling "node_induce last-cluster exclusion (rank.c:265): CONFIRMED a real C
+--   off-by-one. Cluster indices are 1-based (rank.c:388 iterates
+--   `c = 1; c <= GD_n_cluster(g)`), so `i < GD_n_cluster(par)` skips index
+--   n_cluster — the last registered cluster. Verified against C by the
+--   controller; the port's bug-for-bug match is CORRECT and stays. Spec rule
+--   as written is the contract."
+-- ruling "class1.c:59-60 asymmetric cl_back_weight (tail-side multiplied,
+--   head-side plain): C behavior is deterministic and observable; ported
+--   exactly. Treated as intended by fiat — no port-side 'fix' is ever
+--   in scope. Spec rule as written is the contract."
+-- ruling "rank-0 flat-edge pre-abomination row access (flat.c:154/:110):
+--   KEEP the documented UB-only deviation (ledger #29). NO DEV-009
+--   promotion: C's behavior on those inputs is a segfault with no
+--   comparable output surface, so a port-side diagnostic would be new
+--   behavior with no oracle to match — the silent empty-row layout is the
+--   sanctioned reading, and the spec documents it."
+-- ruling "TB_balance tie order = glibc stable mergesort (ns.c:843):
+--   ACCEPT the pinned-platform dependency permanently (ledger #18,
+--   glibc >= 2.39). Do not extend the sort key — that rewrites ns.rs
+--   tie behavior for zero proof gain and real byte risk. Revisit only if
+--   a byte gate ever fails on a tie-sensitive input."
+-- ruling "mincross equal-key swap churn (mincross.c:1436 reorder,
+--   mincross.c:658 transpose): INTENDED C behavior — the churn is
+--   observable bytes, deterministic, and the port matches. Confirmed
+--   not-debugging by the fact that C has shipped it; spec rules as
+--   written are the contract."
+
+------------------------------------------------------------
+-- Controller rulings at weed A (2026-10-02, TA wave)
+------------------------------------------------------------
+
+-- ruling "TransposePass rank-below gate: the original rule text said
+--   `r > minrank`; C's in_cross gate is `if (r > 0)` (mincross.c:650) and
+--   `r > GD_minrank(g)` (:664) gates only the cache invalidation. SPEC TEXT
+--   corrected in place above. The port (mincross.rs:1153 uses `r > 0`,
+--   :1167 minrank for invalidation) was already C-exact — no code change.
+--   Observable only where minrank != 0 (post-abomination minrank = -1)."

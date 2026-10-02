@@ -765,7 +765,7 @@ rule MemoryExhaustedBoundary {
     -- startgraph opened survives (ORACLE: 32 bytes of canon for the empty
     -- graph). grammar.y:590-592's own SubgraphDepth guard
     -- ("subgraphs nested more than %d deep", fired at YYMAXDEPTH/2 =
-    -- 5000) is UNREACHABLE through `{`-nesting. Port: parser.rs:51, :686-696
+    -- 5000) is UNREACHABLE through `{`-nesting. Port: parser.rs:51, :690-696
     -- reproduces the boundary and consumes the `{` before reporting so the
     -- near-text matches.
 
@@ -956,28 +956,28 @@ open question "The attrstmt `fixed` guard (grammar.y:380) is reachable only thro
 -- item with an oracle pin. Contract is C in every case except DEV-007.
 ------------------------------------------------------------
 
-ruling "Quoted-string lookahead near-text: contract is C's ONE-CHARACTER
-  yytext (scan.l:137) — the port's full-token lexeme (parser.rs:337-350)
-  is a divergence. Fix-wave item (small): the lexer must hand the
-  closing rule's 1-char slice to lookahead error sites. Pin with an
-  oracle case (digraph{a[\"x\" \"y\"]} -> near '\"')."
-ruling "chkNum warning over a multi-byte split: contract is C's RAW-BYTE
-  fidelity (scan.l:135, :288-305 — consume/putback of one byte, warning
-  shows the lone byte). P13 governs MODEL text; diagnostic near-text is
-  C's raw yytext byte slice and must be byte-faithful. Fix-wave item."
-ruling "#line file rename: contract is C's storeFileName (scan.l:236-241)
-  — the directive's name replaces the CLI file in LATER 'Error: <name>:'
-  prefixes. The port's chkNum-only use is a divergence. Fix-wave item."
-ruling "#line numeric overflow: contract is C-on-glibc sscanf('%d')
-  32-bit truncation (#line 4294967297 acts as line 1). The port's
-  ignore-above-i32::MAX (lexer.rs:458) diverges. Fix-wave item: wrap to
-  i32 (two's-complement low 32 bits), matching glibc."
-ruling "DEV-007 (first-token unterminated quote: C exits 0 silently, port
-  reports and exits 1): STAYS a documented RULEBOOK deviation — probe
-  re-confirmed the gap; the port's loud failure is the sanctioned
-  reading and must not be 'fixed' toward C's silent accept."
-ruling "attrstmt fixed guard via -N/-E/-G locked defaults: controller
-  probe (dot -Ncolor=red -Tcanon over 'digraph{node[color=blue] a}') —
-  ref and port agree on output, stderr AND exit code (locked default
-  wins in both). No divergence at this site; weed adds the probe as a
-  standing oracle pin."
+-- ruling "Quoted-string lookahead near-text: contract is C's ONE-CHARACTER
+--   yytext (scan.l:137) — the port's full-token lexeme (parser.rs:337-350)
+--   is a divergence. Fix-wave item (small): the lexer must hand the
+--   closing rule's 1-char slice to lookahead error sites. Pin with an
+--   oracle case (digraph{a[\"x\" \"y\"]} -> near '\"')."
+-- ruling "chkNum warning over a multi-byte split: contract is C's RAW-BYTE
+--   fidelity (scan.l:135, :288-305 — consume/putback of one byte, warning
+--   shows the lone byte). P13 governs MODEL text; diagnostic near-text is
+--   C's raw yytext byte slice and must be byte-faithful. Fix-wave item."
+-- ruling "#line file rename: contract is C's storeFileName (scan.l:236-241)
+--   — the directive's name replaces the CLI file in LATER 'Error: <name>:'
+--   prefixes. The port's chkNum-only use is a divergence. Fix-wave item."
+-- ruling "#line numeric overflow: contract is C-on-glibc sscanf('%d')
+--   32-bit truncation (#line 4294967297 acts as line 1). The port's
+--   ignore-above-i32::MAX (lexer.rs:458) diverges. Fix-wave item: wrap to
+--   i32 (two's-complement low 32 bits), matching glibc."
+-- ruling "DEV-007 (first-token unterminated quote: C exits 0 silently, port
+--   reports and exits 1): STAYS a documented RULEBOOK deviation — probe
+--   re-confirmed the gap; the port's loud failure is the sanctioned
+--   reading and must not be 'fixed' toward C's silent accept."
+-- ruling "attrstmt fixed guard via -N/-E/-G locked defaults: controller
+--   probe (dot -Ncolor=red -Tcanon over 'digraph{node[color=blue] a}') —
+--   ref and port agree on output, stderr AND exit code (locked default
+--   wins in both). No divergence at this site; weed adds the probe as a
+--   standing oracle pin."

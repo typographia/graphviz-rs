@@ -32,9 +32,16 @@
 -- (lib/cgraph/id.c:43-66) hands named objects the address of the interned
 -- string (an even number) and anonymous objects the odd numbers
 -- counter*2+1 from ONE counter shared by every object kind of the main
--- graph. The ids are never printed (they only shape agnameof's "%<id>"
--- fallback and the writer's anonymous test), so id VALUES are not
--- observable — only anonymous-vs-named is.
+-- graph. For anonymous objects the id normally shapes only agnameof's
+-- "%<id>" fallback and the writer's anonymous test — EXCEPT nodes whose
+-- input spelling starts with `%`: those are routed through C's internal
+-- map (id.c:104-131) and, after aginternalmapclearlocalnames at end of
+-- parse (grammar.y:583, imap.c:167-186), agnameof falls back to "%<id>"
+-- and the canon writer PRINTS the number (id.c:155-167). Id values are
+-- therefore observable through %-spelled node names (weed A 2026-10-02:
+-- ref prints "%3" for input "%1"); for every other object kind they are
+-- not. [Corrected by weed A — the original note claimed unobservability
+-- outright.]
 --
 -- VOCABULARY: a NODE or EDGE record exists once per main graph; an IMAGE
 -- is its membership in one (sub)graph (NodeImage / EdgeImage here, C's
@@ -848,24 +855,45 @@ open question "agerror.c out() passes the ORIGINAL level (:147) to the prefix ch
 -- as written are the contract.
 ------------------------------------------------------------
 
-ruling "Anonymous-id counter (port sequential %1,%2,... vs C's odd-stride
-  id.c:61-63): KEEP the port's simpler counter permanently. The agent
-  verified the numbers never reach output (agnameof's '%<id>' fallback and
-  the is_anonymous test consume only the parity/prefix); canon_fuzz's
-  542-case baseline heavily exercises anonymous subgraphs and has never
-  shifted. C's stride is not semantic here."
-ruling "agnameof '%<id>' single static 32-byte buffer (id.c:161-165):
-  UB-only deviation — the port's fresh strings are strictly safer and no
-  dot-path caller retains two. Document it as a spec deviation now; add a
-  README known-gaps entry ONLY if a non-dot public API consumer ever
-  appears (defer to an M2-era ruling)."
-ruling "model.rs:24-27 stale Dict::get_mtf rationale: the recorded
-  justification is WRONG about C's mechanism (n_seq is a comparator-ordered
-  Dttree whose probes cannot reorder; hash containers expose no order) —
-  the agent's reading is verified. Fix the comment in the weed-cleanup
-  batch (doc-only, controller inline); observable behavior matches C and
-  needs no code change."
-ruling "agerror.c AGMAX prefix quirk (prints 'Warning: ' while recorded as
-  an error): OUT OF SCOPE — no dot-path site uses AGMAX. The spec records
-  it as a latent-C quirk note; revisit only if the diagnostics surface
-  ever widens."
+-- ruling "Anonymous-id counter (port sequential %1,%2,... vs C's odd-stride
+--   id.c:61-63): KEEP the port's simpler counter permanently. The agent
+--   verified the numbers never reach output (agnameof's '%<id>' fallback and
+--   the is_anonymous test consume only the parity/prefix); canon_fuzz's
+--   542-case baseline heavily exercises anonymous subgraphs and has never
+--   shifted. C's stride is not semantic here."
+-- ruling "agnameof '%<id>' single static 32-byte buffer (id.c:161-165):
+--   UB-only deviation — the port's fresh strings are strictly safer and no
+--   dot-path caller retains two. Document it as a spec deviation now; add a
+--   README known-gaps entry ONLY if a non-dot public API consumer ever
+--   appears (defer to an M2-era ruling)."
+-- ruling "model.rs:24-27 stale Dict::get_mtf rationale: the recorded
+--   justification is WRONG about C's mechanism (n_seq is a comparator-ordered
+--   Dttree whose probes cannot reorder; hash containers expose no order) —
+--   the agent's reading is verified. Fix the comment in the weed-cleanup
+--   batch (doc-only, controller inline); observable behavior matches C and
+--   needs no code change."
+-- ruling "agerror.c AGMAX prefix quirk (prints 'Warning: ' while recorded as
+--   an error): OUT OF SCOPE — no dot-path site uses AGMAX. The spec records
+--   it as a latent-C quirk note; revisit only if the diagnostics surface
+--   ever widens."
+
+------------------------------------------------------------
+-- Controller rulings at weed A (2026-10-02, TA wave) — supersede the
+-- counter ruling above in the %-spelled-node case
+------------------------------------------------------------
+
+-- ruling "Anonymous-id counter OBSERVABILITY (weed A finding A3/B2): the
+--   2026-10-02 distill-time ruling ('the numbers never reach output; KEEP
+--   the simpler counter permanently') is FALSIFIED for nodes whose input
+--   spelling starts with `%` — ref prints the id value (\"%1\" in, \"%3\"
+--   out; \"%1\"->\"%2\" gives \"%3\"->\"%5\"). The port must reproduce the
+--   printed numbers byte-exactly: %-spelled node names go through the
+--   internal-map analog, draw from the SAME shared counter as anonymous
+--   edge keys and subgraph names (C's counter is fed by every anonymous
+--   object creation), and agnameof-style naming falls back to '%<id>'
+--   after the end-of-parse clear (aginternalmapclearlocalnames analog).
+--   Byte contract ⇒ the port adopts C's odd-stride numbering for the
+--   shared counter; the 'sequential %1,%2,... keeps byte parity' premise
+--   is withdrawn. Pins: /tmp/weed/in/pct1..pct8.dot probes + fuzz seeds
+--   1094/1001/1024/1041 from the weed-A run. Identity and merge semantics
+--   were verified equal; only the printed name differs."
