@@ -1,0 +1,1185 @@
+-- allium: 3
+-- dot-rank-order.allium
+--
+-- Scope: dot's ORDER phases - everything that decides WHERE a node sits in
+--   the rank structure and in what left-to-right order, before coordinates
+--   are computed. Clustered as: acyclic (cycle breaking), rank assignment
+--   (dot1_rank / dot2_rank + the min/max/same rank-set machinery), network
+--   simplex (the ranking optimizer), crossing minimization (mincross),
+--   cluster rank merging (merge_ranks window aliasing), class2 (virtual/real
+--   edge splitting and chain/label node creation), class1 (constraint edges),
+--   flat-edge classification (flat.c), and component decomposition.
+--   Determinism rules (enumeration orders, tie-breaks) are first-class: the
+--   port is a byte-exact port, so C's tie-breaking IS the contract.
+-- Source of truth: Graphviz 16.1.0 C sources at
+--   /home/nzinfo/src.svg/graphviz-16.1.0 - lib/dotgen/{acyclic,class1,
+--   class2,rank,decomp,cluster,mincross,flat}.c and lib/common/ns.c (ns.c
+--   lives under lib/common in C; the port keeps it as layout/dot/ns.rs per
+--   T3-R1). Each rule cites the file:line it was distilled from.
+--   Port counterparts: graphviz/src/layout/dot/{acyclic,class1,class2,rank,
+--   decomp,cluster,ns,mincross,flat}.rs.
+-- Excludes: position.c coordinate solving, conc.c (concentrator routing),
+--   dotsplines routing, aspect.c ratio expansion, compound.c cluster boxes,
+--   the fastgraph primitives themselves (delete_fast_edge, merge_oneway,
+--   virtual_edge - specified only at their call sites), and the -Tcanon
+--   rank-prefix mutation driver (covered by RULEBOOK P19 / rank.rs docs).
+--
+-- ## brief-claims audit
+--
+-- (1) "minmax.c" DOES NOT EXIST in 16.1.0. The min/max helpers are
+--     set_minmax (rank.c:381-390), minmax_edges (rank.c:395-425) and
+--     minmax_edges2 (rank.c:427-450), all inside rank.c; there is no
+--     separate module on either side (the port absorbs them into rank.rs).
+-- (2) "ns.c under lib/dotgen" is wrong: lib/common/ns.c (1414 lines). The
+--     port's layout/dot/ns.rs placement is the T3-R1 sanctioned exception.
+-- (3) All other named C files confirmed at lib/dotgen/ with the stated
+--     responsibilities; all named port modules confirmed at
+--     graphviz/src/layout/dot/ (module map in layout/dot/mod.rs).
+-- (4) Cluster window aliasing CONFIRMED with the exact anchor: cluster.c:242
+--     `GD_rank(subg)[r].v = GD_rank(root)[r].v + ipos` - after merge_ranks a
+--     cluster's rank rows are SLOTS in the root graph's rank array, so every
+--     ND_order in the phase is a root-array slot, never a per-cluster index.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum NodeType { normal_node | virtual_node | slacknode }
+
+enum RankType {
+    unconstrained | same_rank | min_rank | source_rank
+    | max_rank | sink_rank | leafset | cluster_member
+}
+
+enum EdgeType {
+    normal_edge | virtual_edge | ignored_edge | reversed_edge
+    | flatorder_edge | cluster_edge | flattened_edge
+}
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity Digraph {
+    is_root: Boolean                       -- dot_root(g) == g
+    minrank: Integer                       -- GD_minrank
+    maxrank: Integer                       -- GD_maxrank
+    n_cluster: Integer                     -- GD_n_cluster
+    flip: Boolean                          -- GD_flip (rankdir=LR)
+    nodesep: Integer                       -- GD_nodesep, points
+    ranksep: Integer                       -- GD_ranksep, points (types.h:335 int)
+    has_edge_labels: Boolean               -- EDGE_LABEL bit of GD_has_labels
+    newrank: Boolean                       -- newrank=true selects dot2_rank
+    clusterrank_local: Boolean             -- CL_type == LOCAL (input.c:604-605,
+                                           --   default local)
+    concentrate: Boolean                   -- Concentrate global
+    expanded: Boolean                      -- GD_expanded (clusters post-merge)
+    component_count: Integer               -- GD_comp(g).size
+
+    nodes: OrderNode with graph = this
+    edges: OrderEdge with graph = this
+    rows: RankRow with graph = this
+}
+
+entity OrderNode {
+    graph: Digraph
+    node_type: NodeType                    -- ND_node_type
+    rank_type: RankType                    -- ND_ranktype
+    rank: Integer                          -- ND_rank
+    order: Integer                         -- ND_order - a slot in the ROOT
+                                           --   graph's rank array (see
+                                           --   OrderValuesAreRootArraySlots)
+    mark: Boolean                          -- ND_mark
+    onstack: Boolean                       -- ND_onstack
+    weight_class: Integer                  -- ND_weight_class
+    mval: Decimal                          -- ND_mval (double in C, types.h:466)
+    coord_x: Decimal                       -- ND_coord.x, doubles as saveorder
+                                           --   during mincross (mincross.c:113)
+    has_label: Boolean                     -- ND_label != NULL (virtuals only)
+    is_uf_leader: Boolean                  -- n == UF_find(n)
+    low: Integer                           -- ND_low (flatindex / dfs range)
+
+    rank_row: RankRow with node = this
+}
+
+entity OrderEdge {
+    graph: Digraph
+    tail: OrderNode
+    head: OrderNode
+    minlen: Integer                        -- ED_minlen
+    weight: Integer                        -- ED_weight
+    xpenalty: Integer                      -- ED_xpenalty
+    multiplicity: Integer                  -- ED_count
+    edge_type: EdgeType                    -- ED_edge_type
+    cutvalue: Integer                      -- ED_cutvalue
+    tree_index: Integer                    -- ED_tree_index, -1 = non-tree
+    label_present: Boolean                 -- ED_label != NULL
+    label_on_top: Boolean                  -- ED_label_ontop
+    adjacent: Boolean                      -- ED_adjacent (flat edges)
+    dist: Decimal                          -- ED_dist (adjacent flat label sep)
+    to_virt: Boolean                       -- ED_to_virt != NULL
+    to_orig: Boolean                       -- ED_to_orig != NULL
+    head_port_x: Decimal                   -- ED_head_port.p.x
+    tail_port_x: Decimal                   -- ED_tail_port.p.x
+
+    rank_row: RankRow with edge = this
+}
+
+entity RankRow {
+    graph: Digraph                         -- the graph the row logically belongs to
+    rank: Integer
+    count: Integer                         -- .n - live entries
+    capacity: Integer                      -- .an - allocated entries
+    valid: Boolean                         -- crossing-cache validity flag
+    cache_crossings: Integer               -- .cache_nc
+    flat_matrix_present: Boolean           -- .flat != NULL (flat edge constraints)
+    window_base: Integer                   -- offset of this row's window inside
+                                           --   the ROOT graph's rank array
+                                           --   (0 for the root's own rows;
+                                           --   cluster.c:242 for clusters)
+
+    node: OrderNode with rank_row = this
+    edge: OrderEdge with rank_row = this
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    mc_scale: Integer = 256                -- MC_SCALE, const.h:99
+    cl_back_weight: Integer = 10           -- CL_BACK, const.h:141
+    cl_cross_weight: Integer = 1000        -- CL_CROSS non-Windows, const.h:144
+    minquit_default: Integer = 8           -- MinQuit, mincross.c:159/:1754
+    maxiter_default: Integer = 24          -- MaxIter, mincross.c:1755
+    convergence: Decimal = 0.995           -- Convergence, mincross.c:160
+    simplex_search_size: Integer = 30      -- SEARCHSIZE, ns.c:55
+    backward_penalty: Integer = 1000       -- BACKWARD_PENALTY, rank.c:545
+    strong_cluster_weight: Integer = 1000  -- STRONG_CLUSTER_WEIGHT, rank.c:546
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+-- Cluster A: acyclic (acyclic.c)
+------------------------------------------------------------
+
+rule AcyclicDepthFirstSearch {
+    when: AcyclicPhase(engine, graph)
+
+    -- acyclic.c:58-69: run once per connected component (GD_comp list).
+    -- Within a component the nlist mark of every node is cleared first
+    -- (acyclic.c:63-65), then dfs runs from EVERY node in nlist order
+    -- (acyclic.c:66-67) - the mark makes already-visited starts no-ops
+    -- (acyclic.c:40-41).  dfs itself (acyclic.c:34-55): mark + onstack the
+    -- node, then walk ND_out in list order; a head that is on the current
+    -- stack is a back edge to reverse, and the walk REVISITS the same slot
+    -- index (acyclic.c:48 `i--`) because reverse_edge removes the edge from
+    -- the very list being walked (zapinlist moves the last member into the
+    -- hole).  A head merely marked (finished) is skipped as a new recursion
+    -- target.  onstack is cleared on exit (acyclic.c:54).
+
+    ensures:
+        for n in graph.nodes:
+            not n.onstack
+}
+
+rule CycleEdgeReversalRecorded {
+    when: AcyclicPhase(engine, graph)
+
+    -- acyclic.c:22-31 (reverse_edge): delete the fast edge, then either
+    -- merge it into an EXISTING fast edge running the other way
+    -- (find_fast_edge(head, tail) -> merge_oneway, which chains the original
+    -- through ED_to_virt) or create a fresh virtual edge head->tail with
+    -- ED_to_orig pointing back at the original (acyclic.c:30).  The
+    -- reversal is therefore always RECORDED: the original edge object
+    -- survives and can be restored by walking the to_orig/to_virt chain.
+
+    ensures:
+        for e in graph.edges:
+            e.edge_type = reversed_edge implies e.to_orig or e.to_virt
+}
+
+------------------------------------------------------------
+-- Cluster B: rank assignment (rank.c)
+------------------------------------------------------------
+
+rule EdgeLabelRanksReserve {
+    when: RankPhase(engine, graph)
+
+    -- rank.c:170-182 (edgelabel_ranks), the first stage of BOTH dot1_rank
+    -- (rank.c:512) and dot2_rank (rank.c:1088): when the graph carries edge
+    -- labels, every edge's ED_minlen is doubled (rank.c:179) and GD_ranksep
+    -- is halved with C INTEGER arithmetic (rank.c:180 `(ranksep + 1) / 2`,
+    -- rounding up; ranksep is an int, types.h:335).  This reserves one extra
+    -- rank per labeled edge for the label's virtual node.
+
+    requires: graph.has_edge_labels
+
+    ensures:
+        for e in graph.edges:
+            e.minlen = 2 * e.minlen
+        and graph.ranksep = (graph.ranksep + 1) / 2
+}
+
+rule RankSetsCollapseToLeaders {
+    when: RankPhase(engine, graph)
+
+    -- rank.c:352-369 (collapse_sets) scans subgraphs in agfstsubg order,
+    -- recursing ONLY into subgraphs with no rank class (rank.c:366).  The
+    -- class comes from rank_set_class (rank.c:224-237): a subgraph that
+    -- is_a_cluster is CLUSTER; otherwise the `rank` attribute maps by
+    -- name - "same", "min", "source", "max", "sink" (rank.c:227-229) -
+    -- and the value is stored in GD_set_type (rank.c:235).
+    -- collapse_rankset (rank.c:185-222): the FIRST node of the subgraph
+    -- becomes the leader; every other node is UF_union'd into it and gets
+    -- the leader's ND_ranktype (rank.c:192-196).  min/source sets are
+    -- unioned into GD_minset, max/sink sets into GD_maxset, first one
+    -- winning the slot (rank.c:197-212); source/sink additionally stamp
+    -- their kind onto the merged set's leader (rank.c:213-220).  With
+    -- clusterrank != local, a CLUSTER-class subgraph collapses as a plain
+    -- rank set instead (rank.c:361-364).
+
+    ensures: rank_set_leaders_elected(graph)
+}
+
+rule ClusterCollapsePipeline {
+    when: RankPhase(engine, graph)
+
+    -- rank.c:333-349 (collapse_cluster): a subgraph already claimed by a
+    -- parent (GD_parent set) is skipped (rank.c:336-338); otherwise the
+    -- parent is recorded, node_induce runs (rank.c:340), an empty induced
+    -- subgraph aborts the collapse (rank.c:341-342), the cluster is
+    -- registered in the parent's GD_clust table and gets a graph label
+    -- (rank.c:343 make_new_cluster, rank.c:239-249), and then either
+    -- dot1_rank(subg) + cluster_leader(subg) for clusterrank=local
+    -- (rank.c:344-346) or dot_scan_ranks(subg) for global (rank.c:348).
+    -- node_induce (rank.c:251-279): a node already carrying a ranktype is
+    -- DELETED from the cluster (rank.c:261-263), and a node contained in
+    -- any OTHER cluster of the parent is deleted too - note the membership
+    -- scan runs `i = 1; i < GD_n_cluster(par)` (rank.c:265), excluding the
+    -- last registered cluster (see open question); surviving nodes get
+    -- ND_clust cleared (rank.c:270), then root-graph out-edges whose head
+    -- is inside the cluster are pulled in as subedges (rank.c:273-278).
+
+    ensures: clusters_collapsed(graph)
+}
+
+rule ClusterLeaderIsFirstMinRankNode {
+    when: RankPhase(engine, graph)
+
+    -- Two leader elections, same observable: dot_scan_ranks (rank.c:281-300)
+    -- sweeps nodes in creation order, tracking minrank/maxrank and electing
+    -- the first node that achieves the minimum rank (later nodes replace the
+    -- leader only on a STRICTLY smaller rank, rank.c:295-297).  setMinMax
+    -- (rank.c:927-952, new-rank path) computes the same leader the same way
+    -- because the first node always strictly improves minrank from INT_MAX.
+    -- cluster_leader (rank.c:302-324, local path): the leader is the first
+    -- NORMAL node of the cluster's nlist at rank 0 (rank.c:310-315) - this
+    -- works because the cluster was just ranked locally with minrank 0 -
+    -- and then every member is UF_union'd under it with ranktype CLUSTER
+    -- (rank.c:319-323).
+
+    ensures: cluster_leader_elected(graph)
+}
+
+rule Dot1RankStageOrder {
+    when: RankPhase(engine, graph)
+
+    -- rank.c:509-526 (dot1_rank), the classic pipeline.  The stage ORDER is
+    -- semantic - later stages see earlier stages' fast edges:
+    --   1. edgelabel_ranks        (rank.c:512)
+    --   2. collapse_sets          (rank.c:514)
+    --   3. class1                 (rank.c:515) - inter-cluster constraint edges
+    --   4. minmax_edges           (rank.c:516) - reverse incompatible edges
+    --   5. decompose(g, 0)        (rank.c:517)
+    --   6. acyclic                (rank.c:518)
+    --   7. minmax_edges2          (rank.c:519) - pin isolated nodes; when it
+    --      created any aux edge, decompose runs AGAIN (rank.c:519-520)
+    --   8. rank1                  (rank.c:522) - network simplex per component,
+    --      balance = TB, maxiter from `nslimit1` scaled by node count
+    --      (rank.c:453-464)
+    --   9. expand_ranksets        (rank.c:524)
+    --  10. cleanup1               (rank.c:525) - free the phase's temporary
+    --      edges and slack nodes (rank.c:80-164)
+
+    ensures: stage_order_preserved(graph)
+}
+
+rule MinMaxSetsEnforcedByReversal {
+    when: RankPhase(engine, graph)
+
+    -- rank.c:395-425 (minmax_edges): with a minset or maxset present, the
+    -- sets' representatives are re-found through union-find (rank.c:405-408),
+    -- then EVERY out-edge of the maxset representative is reversed in a loop
+    -- (rank.c:410-416) and EVERY in-edge of the minset representative is
+    -- reversed (rank.c:417-423) - so a max/sink set can have no outgoing and
+    -- a min/source set no incoming constraint edges.  slen records whether
+    -- the set kinds were source/sink (rank.c:411, :418).  rank.c:427-450
+    -- (minmax_edges2): afterwards every UF-leader node with no out-edges
+    -- (other than the maxset rep itself) gets a zero-weight virtual edge to
+    -- the maxset with minlen = slen.y, and every leader with no in-edges a
+    -- zero-weight edge from the minset with minlen = slen.x (rank.c:434-447);
+    -- the function reports whether any was created, which forces the second
+    -- decompose.
+
+    ensures: minmax_pins_installed(graph)
+}
+
+rule RankSetsExpandAndBoundsSet {
+    when: RankPhase(engine, graph)
+
+    -- rank.c:472-507 (expand_ranksets): each node's rank gains its UF
+    -- leader's rank (rank.c:484-485 - the leader's rank is the local rank
+    -- offset for clusters, 0 for plain sets), the graph's minrank/maxrank
+    -- are the extremes over all nodes (initialized INT_MAX/-1, rank.c:477-478;
+    -- an empty graph pins both to 0, rank.c:505), and every node that still
+    -- carries a ranktype other than LEAFSET is released to a singleton
+    -- (rank.c:492-493).  On the root graph with clusterrank=local, each
+    -- cluster's bounds are shifted by its leader's rank recursively
+    -- (set_minmax, rank.c:381-390 - cluster bounds are LOCAL until this
+    -- shift); with clusterrank=global, find_clusters collapses clusters
+    -- AFTER ranking instead (rank.c:500-502, :371-379).
+
+    ensures:
+        for n in graph.nodes:
+            n.rank >= graph.minrank and n.rank <= graph.maxrank
+}
+
+rule NewRankConstraintGraph {
+    when: RankPhase(engine, graph)
+
+    -- rank.c:528-537 (dot_rank) dispatches to dot2_rank when mapbool(newrank)
+    -- (rank.c:529-532), setting the NEW_RANK flag.  dot2_rank (rank.c:1077-1113)
+    -- builds the separate constraint graph Xg: compile_samerank (rank.c:636-706)
+    -- walks subgraphs depth-first registering clusters (ND_clust first-wins,
+    -- rank.c:661-668) and unioning rank sets, tracking each cluster's minrep /
+    -- maxrep and degenerating a cluster whose minrep == maxrep to a single
+    -- set (rank.c:698-705); compile_nodes (rank.c:751-765) creates one X-node
+    -- per UF representative, named after it; compile_edges (rank.c:810-847)
+    -- creates one strong constraint edge per original edge (merged by
+    -- merge() = max(minlen), weight sum, rank.c:767-771), SKIPPING
+    -- nonconstraint edges (rank.c:821-822) and same-rep pairs, REVERSED
+    -- (tail/head swapped) when the tail is its cluster's maxrep or the head
+    -- is its cluster's minrep (rank.c:830-838), and routed through a weak
+    -- constraint (shared _weak_ node, weight * BACKWARD_PENALTY) when either
+    -- endpoint cluster is `compact` (rank.c:840-843, :784-808); unrecognized
+    -- rank= values warn (rank.c:693-695).  compile_clusters (rank.c:849-876)
+    -- adds TOPNODE/BOTNODE pinning for compact clusters.  Then break_cycles
+    -- (rank.c:889-921 - same DFS reversal pattern as acyclic, but reversing
+    -- via merge+delete on the constraint graph), connect_components
+    -- (rank.c:1016-1049 - component numbering plus a synthetic ROOT node
+    -- chaining components when ncc > 1), add_fast_edges, and rank2 with
+    -- balance = 1 (TB) and maxiter from `nslimit1` (rank.c:1090-1107;
+    -- `searchsize` overrides the simplex search size, rank.c:1103-1106).
+    -- readout_levels (rank.c:960-1014) copies Xg ranks back, shifts each
+    -- component by its own minimum rank when ncc > 1 (rank.c:987-992 - a
+    -- NON-uniform shift, after which the root's bounds are recomputed via
+    -- setMinMax with doRoot), otherwise shifts everything down when the
+    -- global minimum is positive (rank.c:993-999), and re-derives each
+    -- cluster's bounds/leader bottom-up.
+
+    requires: graph.newrank
+
+    ensures:
+        for n in graph.nodes:
+            n.rank >= 0 and constraint_feasible(graph)
+}
+
+------------------------------------------------------------
+-- Cluster C: network simplex (lib/common/ns.c)
+------------------------------------------------------------
+
+rule SimplexCostModel {
+    when: SimplexRun(engine, graph)
+
+    -- ns.c:42-44 and the rank() contract comment (ns.c:939-950): minimize
+    -- sum over edges of ED_weight * (rank(head) - rank(tail)) subject to
+    -- rank(head) - rank(tail) >= ED_minlen for every edge.  LENGTH(e) is the
+    -- rank difference, SLACK(e) = LENGTH - minlen (ns.c:42-43); a feasible
+    -- state has SLACK >= 0 everywhere.  The optimizer works on the fast
+    -- graph's node list and in/out edge lists (ns.c:943-947).
+
+    ensures:
+        for e in graph.edges:
+            e.head.rank - e.tail.rank >= e.minlen
+}
+
+rule InitialRankLongestPath {
+    when: SimplexRun(engine, graph)
+
+    -- ns.c:145-177 (init_rank), run only when the incoming ranks are NOT
+    -- feasible (ns.c:968-970): a FIFO queue seeded with every node whose
+    -- in-priority is 0 (ns.c:154-157, priority = in-degree counted over
+    -- ND_in, ns.c:904-913); each dequeue sets rank(v) = max over in-edges of
+    -- (rank(tail) + minlen) starting from 0 (ns.c:161-164) and decrements
+    -- the priority of each out-head, enqueueing at <= 0 (ns.c:165-168).
+    -- Duplicates may be enqueued and re-processed - C allows it (T3 ledger
+    -- item 18) and the final max is order-insensitive.  If any node ends
+    -- with priority remaining the graph was cyclic: "trouble in init_rank"
+    -- plus a per-node dump (ns.c:170-175).
+
+    ensures: rank_assignment_feasible(graph)
+}
+
+rule FeasibleTreeConstruction {
+    when: SimplexRun(engine, graph)
+
+    -- ns.c:622-672 (feasible_tree): tight subtrees are grown from every
+    -- unclaimed node in nlist order by following only SLACK == 0 edges
+    -- (tight_subtree_search, ns.c:331-404 - in-edges first, then out-edges,
+    -- per node).  Subtrees merge smallest-first via a binary heap keyed on
+    -- subtree size (STbuildheap/STextractmin, ns.c:534-574), connected
+    -- through the tightest inter-tree edge found by the search from the
+    -- subtree's representative (inter_tree_edge_search, ns.c:454-525: best =
+    -- strictly-smaller SLACK, first-found ties); merging SHIFTS the smaller
+    -- off-heap tree by +-SLACK(e) so the joining edge becomes tight
+    -- (tree_adjust/merge_trees, ns.c:576-615 - the off-heap tree moves by
+    -- +SLACK when it is t0, -SLACK when t1, ns.c:601-610).
+    -- Exit invariants: the tree spans all nodes with exactly N-1 tree edges
+    -- (assert at ns.c:669), every tree edge has SLACK == 0, and ranks remain
+    -- feasible.  init_cutvalues (ns.c:299-303) then runs dfs_range_init
+    -- (ns.c:1176-1237 - assigns ND_par/ND_low/ND_lim over the tree) and
+    -- dfs_cutval (ns.c:1110-1159 - cut value per tree edge).
+
+    ensures: feasible_tree_spans(graph)
+}
+
+rule CutValueIsNetCrossingWeight {
+    when: SimplexRun(engine, graph)
+
+    -- ns.c:1043-1108: the cut value of a tree edge e is the sum, over all
+    -- edges crossing the cut the tree edge defines, of +-ED_weight: an edge
+    -- not "contained" in the searched side contributes +weight (x_val
+    -- f=1 branch, ns.c:1081-1084), an edge inside the subtree contributes
+    -- -(its cut value if a tree edge, else weight) (ns.c:1085-1091), and the
+    -- sign flips with the direction the edge points relative to the searched
+    -- node (ns.c:1092-1107).  On tree exchange (update, ns.c:707-746): the
+    -- entering edge inherits cutvalue(f) = -cutvalue(e) (ns.c:741), the
+    -- leaving edge is zeroed (ns.c:742), the tail-side subtree is re-ranked
+    -- by delta = SLACK(f) (ns.c:710-727 - choosing the side with a single
+    -- tree incident edge first, else the side with the lower lim), and both
+    -- treeupdate walks must meet at the same LCA else "update: mismatched
+    -- lca in treeupdates" (ns.c:730-734).  Cut-sum overflow is an immediate
+    -- "overflow when computing edge weight sum" ABORT (ns.c:1058-1068).
+
+    ensures: cutvalues_consistent(graph)
+}
+
+rule LeavingAndEnteringEdgeRules {
+    when: SimplexRun(engine, graph)
+
+    -- Leaving (ns.c:179-213): scan tree edges CYCLICALLY starting at the
+    -- persistent search index S_i (which continues where the previous
+    -- iteration stopped and wraps once per call, ns.c:184-211); a candidate
+    -- has cutvalue < 0, and the running best is replaced only on a STRICTLY
+    -- more negative cut value - ties keep the FIRST candidate in tree-list
+    -- order (deterministic, T3 ledger item 18).  The scan returns early once
+    -- Search_size candidates were seen (default 30, ns.c:55, or the graph's
+    -- `searchsize` attribute, ns.c:1034-1037/:972-975).  Entering
+    -- (ns.c:282-297 with dfs_enter_outedge :215-246 / dfs_enter_inedge
+    -- :248-280): from the lower-lim end of the leaving edge, walk tree paths
+    -- outward while pruning once a positive-slack candidate is in hand, and
+    -- return the non-tree edge crossing the leaving edge's [low, lim] range
+    -- with MINIMUM slack - `slack < Slack || Enter == NULL` keeps the FIRST
+    -- minimum in walk order (ns.c:230-233/:264-267).
+
+    ensures: pivot_selection_deterministic(graph)
+}
+
+rule SimplexTerminationAndBalance {
+    when: SimplexRun(engine, graph)
+
+    -- ns.c:951-1027 (rank2): the pivot loop runs until leave_edge finds
+    -- nothing (optimal for the searched tree) or the iteration count reaches
+    -- maxiter (INT_MAX unless `nslimit1` scaled it, ns.c:984-987/:1004-1005)
+    -- - at the cap the state is feasible but possibly NOT optimal.  Afterwards
+    -- balance selects: 1 = TB_balance (what rank()/rank1()/dot2_rank use),
+    -- 2 = LR_balance, else plain scan_and_normalize + teardown
+    -- (ns.c:1007-1019).  scan_and_normalize (ns.c:748-761) shifts so the
+    -- minimum NORMAL node rank is 0 and returns the max.  TB_balance
+    -- (ns.c:814-888): TBbalance=min/max forces boundary nodes to rank 0 /
+    -- Maxrank (ns.c:825-837); every NORMAL node whose in-weight equals its
+    -- out-weight moves to the LEAST POPULATED rank in its feasible window
+    -- [low, high] (ns.c:849-881, window from neighbor ranks +- minlen, low
+    -- clamped at 0); the node list is processed in rank order (increasing,
+    -- or decreasing for TBbalance=max, ns.c:843 - sort ties lean on glibc's
+    -- stable mergesort, a documented dependency, T3 ledger item 18) with a
+    -- live nrank[] histogram.  LR_balance (ns.c:778-796): zero-cut tree
+    -- edges whose entering edge has SLACK > 1 shift a side by delta/2
+    -- (integer division), then the tree lists are freed.
+
+    ensures: balanced_within_iteration_bounds(graph)
+}
+
+------------------------------------------------------------
+-- Cluster D: crossing minimization (mincross.c)
+------------------------------------------------------------
+
+rule MincrossOptionsAndLimits {
+    when: MincrossPhase(engine, graph)
+
+    -- mincross.c:1749-1762 (mincross_options), called first from
+    -- init_mincross: MinQuit = 8 and MaxIter = 24 by default; a positive
+    -- `mclimit` attribute scales both with scale_clamp and never below 1
+    -- (gv_math.h:79-90).  Convergence is the file constant .995
+    -- (mincross.c:160).  These bounds - not "run until stable" - decide
+    -- when the phase stops.
+
+    ensures: iteration_bounds_from_config(graph)
+}
+
+rule InitMincrossStageOrder {
+    when: MincrossPhase(engine, graph)
+
+    -- mincross.c:1011-1032 (init_mincross): Root = g (mincross.c:1018 - the
+    -- global rank structure belongs to the root, mincross.c:14-16); TE_list/
+    -- TI_list sized agnedges(root) + 1 (mincross.c:1019-1022); options;
+    -- fillRanks when NEW_RANK (mincross.c:1024-1025 - realFillRanks
+    -- :967-1002 inserts a small placeholder node on every rank a cluster
+    -- would otherwise not occupy, mincross.c:985-999); class2 (mincross.c:1026);
+    -- decompose(g, 1) (mincross.c:1027); allocate_ranks (mincross.c:1028);
+    -- ordered_edges (mincross.c:1029); GlobalMinRank/GlobalMaxRank snapshot
+    -- (mincross.c:1030-1031).
+
+    ensures: init_stage_order_preserved(graph)
+}
+
+rule DotMincrossPipeline {
+    when: MincrossPhase(engine, graph)
+
+    -- mincross.c:333-404 (dot_mincross): empty clusters are removed up front
+    -- with the warning "removing empty cluster" (mincross.c:342-354).  Then:
+    -- (1) per connected component, init_mccomp + mincross(g, 0), summing
+    -- crossings (mincross.c:360-368) - init_mccomp (mincross.c:423-433)
+    -- slides each rank window past the previous component's nodes, so
+    -- components partition the ROOT rank arrays; (2) merge2 (mincross.c:370)
+    -- re-links components into one nlist and installs the full rank arrays
+    -- (mincross.c:808-831: n = an, v = av, ND_order = i, with the
+    -- "merge2: graph %s, rank %d has only %d < %d nodes" diagnostic when a
+    -- hole appears); (3) per cluster in GD_clust order, mincross_clust
+    -- (mincross.c:373-384 - recursively: expand_cluster, ordered_edges,
+    -- flat_breakcycles, flat_reorder, mincross(g, 2), then sub-clusters,
+    -- then save_vlist, mincross.c:538-562); (4) when clusters exist and
+    -- `remincross` is absent or true (mincross.c:387 - the attribute
+    -- DEFAULTS ON), mark_lowclusters (cluster.c:400-447) re-marks virtual
+    -- nodes with their DEEPEST cluster, ReMincross = true, and one global
+    -- mincross(g, 2) runs whose crossing count REPLACES the accumulated one
+    -- (mincross.c:388-400).  cleanup2 runs on every exit path
+    -- (mincross.c:401-402).
+
+    ensures: pipeline_stage_order_preserved(graph)
+}
+
+rule MincrossPassStructure {
+    when: MincrossPhase(engine, graph)
+
+    -- mincross.c:693-754 (mincross): passes 0..2 (endpass = 2, :694).
+    -- Passes 0 and 1 budget MIN(4, MaxIter) transposition iterations each
+    -- (:705); pass 0 additionally rebuilds the initial ordering with
+    -- build_ranks(g, pass) (:707-709, root graphs only) and runs
+    -- flat_breakcycles (:710-711); both run flat_reorder (:712).  Pass 2
+    -- budgets MaxIter and restores the best ordering first when the current
+    -- is worse (:718-722).  Iteration stops early on MinQuit consecutive
+    -- non-improvements or cur_cross == 0 (:731-734); a pass whose improvement
+    -- beats the Convergence factor resets the quit counter (:736-740); the
+    -- pass loop itself stops at zero crossings (:743-744).  The BEST ordering
+    -- seen is snapshotted via ND_coord.x (saveorder alias) and re-installed
+    -- by re-sorting each rank row on the saved order (save_best/restore_best,
+    -- :756-782).  When the best crossing count is positive, one final
+    -- transpose(g, false) runs and the count is recomputed (:748-751).
+
+    ensures: pass_termination_rule_applied(graph)
+}
+
+rule MedianValueRule {
+    when: MincrossPhase(engine, graph)
+
+    -- mincross.c:1613-1669 (medians): the median target of node n is
+    -- computed over the neighbor ranks' edge endpoints as VAL =
+    -- mc_scale * ND_order(endpoint) + port.order (:1611, mc_scale = 256,
+    -- const.h:99; xpenalty > 0 edges only, :1626/:1631 - toward rank r+1 on
+    -- a down pass, r-1 on an up pass).  Zero edges -> mval = -1 (the node is
+    -- FIXED for the reorder pass); one -> that value; two -> C integer
+    -- average (:1642); more -> sorted list (qsort, ordercmpf :1561-1571),
+    -- odd count takes the middle, even count takes the WEIGHTED median
+    -- lspan/rspan interpolation in double arithmetic (:1645-1660).  Nodes
+    -- with no non-flat edges at all get flat_mval (:1582-1609/:1663-1667):
+    -- mval = (largest-ordered flat in-neighbor's mval) + 1, or (smallest
+    -- flat out-neighbor's mval) - 1, leaving -1 (fixed) when the neighbor
+    -- has no usable mval; any fixed node makes the rank "hasfixed" for the
+    -- reorder pass.
+
+    ensures: median_targets_assigned(graph)
+}
+
+rule ReorderPass {
+    when: MincrossPhase(engine, graph)
+
+    -- mincross.c:1403-1452 (reorder): repeated sweeps over one rank row.
+    -- Nodes with mval < 0 are skipped as left anchors; the right partner is
+    -- the next node with mval >= 0 unless a left2right constraint demands it
+    -- stay (muststay, :1422-1425) - once a cluster node was passed, later
+    -- cluster nodes are not compared (:1420-1421, :1428-1429).  The pair
+    -- swaps when p1 > p2, or when p1 >= p2 AND this is a reverse sweep
+    -- (:1436) - equal medians swap only on reverse passes.  Unless the rank
+    -- hasfixed or the sweep is reverse, the scan window shrinks from the
+    -- right each outer repetition (:1443-1444).  Any change invalidates the
+    -- rank's crossing cache and the rank below (:1447-1451).
+
+    ensures: reorder_swaps_follow_median_rule(graph)
+}
+
+rule TransposePass {
+    when: MincrossPhase(engine, graph)
+
+    -- mincross.c:677-691 (transpose): all ranks start as candidates and the
+    -- sweep repeats while the LAST sweep improved anything
+    -- (`while (delta >= 1)`, :690 - a net zero-improvement sweep stops).
+    -- transpose_step (:636-675) walks each candidate rank LEFT TO RIGHT,
+    -- comparing adjacent v, w: left2right constraints skip the pair (:646);
+    -- the crossing sums are in_cross(v,w)+out_cross(v,w) vs the reversed
+    -- pair (only counting the rank below when r > minrank and the rank above
+    -- when non-empty, :650-657); the pair EXCHANGES when c1 < c0, or when
+    -- c0 > 0 and reverse and c1 == c0 (:658) - i.e. reverse sweeps also
+    -- exchange equal-crossing pairs that currently cross.  exchange()
+    -- (:624-634) writes BOTH ND_order values and the ROOT rank array slots
+    -- (`GD_rank(Root)[r].v[...]`, :631-633) and invalidates the rank's cache
+    -- plus both neighbor ranks' (:661-671).  mincross_step finishes every
+    -- pass with transpose(g, !reverse) (:1478).
+
+    ensures: transpose_tie_rule_applied(graph)
+}
+
+rule CrossingCountRule {
+    when: MincrossPhase(engine, graph)
+
+    -- mincross.c:1544-1559 (ncross) sums per-rank counts for r in
+    -- [minrank, maxrank); a rank whose cache is valid contributes
+    -- cache_nc, otherwise rcross (:1505-1542) computes it and caches.
+    -- rcross counts, for each top node in order and each of its out-edges,
+    -- the accumulated xpenalty products of all lower-ordered heads
+    -- (:1515-1529) - i.e. each crossing contributes ED_xpenalty *
+    -- ED_xpenalty - and adds the port-based local_cross terms when any node
+    -- has ports (:1530-1539; the port stand-ins are coherent zeros per the
+    -- T4 debt ruling, RULEBOOK ledger item 24).  The pairwise counters
+    -- in_cross/out_cross (:588-622) use the same weight product and,
+    -- when two endpoints share an order, compare head/tail PORT x
+    -- coordinates as the tie-break (:600/:617).
+
+    ensures: crossing_totals_reproducible(graph)
+}
+
+rule LeftToRightConstraints {
+    when: MincrossPhase(engine, graph)
+
+    -- mincross.c:564-586 (left2right) forbids swapping a pair.  Before
+    -- remincross: nodes of two DIFFERENT clusters must not exchange unless
+    -- one of them is a cluster skeleton virtual (ranktype CLUSTER and
+    -- node_type VIRTUAL, :567-574).  After (ReMincross = true): different
+    -- clusters always stay ordered (:576-577).  Otherwise the rank's flat
+    -- constraint matrix decides (:579-585): flatindex(v) = ND_low(v)
+    -- (:114, assigned to the initial order in flat_breakcycles :1103), and
+    -- under rankdir=LR the operand order swaps before the lookup (:582-584).
+
+    ensures: left2right_pairs_immovable(graph)
+}
+
+rule FlatCycleBreakingAndReorder {
+    when: MincrossPhase(engine, graph)
+
+    -- flat_breakcycles (mincross.c:1093-1118): per rank, ND_low is seeded
+    -- with the slot index (:1103), a rank with any flat out-edge gets an
+    -- n-by-n constraint matrix (:1104-1108), and a DFS over flat edges
+    -- (flat_search :1060-1091) records the INTENDED left-to-right relation
+    -- in the matrix (:1076-1077/:1084-1085) while physically reversing
+    -- back-edges (delete + flat_rev :1078-1082; flat_rev :1034-1058 either
+    -- merges into an existing reverse or creates one typed FLATORDER for
+    -- flatorder edges else REVERSED, sharing the label).  Edges with weight
+    -- 0 are ignored (:1073-1074), and with clusters present only edges
+    -- internal to the graph are considered (:1068, :1071-1072).
+    -- flat_reorder (:1328-1401): each rank is rebuilt in REVERSE
+    -- topological order of its constraining flat edges (postorder
+    -- :1311-1326), scanning the row back-to-front normally and front-to-back
+    -- under GD_flip (:1345-1349), preserving the row's base order offset
+    -- (:1339/:1376-1378); afterwards any surviving nonconstraint flat edge
+    -- that points the wrong way is deleted and re-created LR via flat_rev
+    -- (:1381-1394).  A rank left empty is skipped (:1337-1338) and the cache
+    -- is invalidated per rank (:1398).
+
+    ensures: flat_edges_acyclic_and_lr(graph)
+}
+
+rule InitialOrderAndRanks {
+    when: MincrossPhase(engine, graph)
+
+    -- allocate_ranks (mincross.c:1123-1148): count real nodes per rank plus
+    -- one intermediate slot per multi-rank edge (:1130-1141, cn is 0-based
+    -- over [0, maxrank]); each rank row gets an = n = cn[r] + 1 slots
+    -- (:1143-1146, the +1 is slack C fills with the NULL sentinel).
+    -- build_ranks (mincross.c:1200-1274): the initial ordering BFS-installs
+    -- nodes from every node without in-edges on pass 0 (out-edges on pass 1)
+    -- (:1234-1236), FIFO via enqueue_neighbors (:1276-1296 - out-neighbors
+    -- on pass 0, in-neighbors otherwise); cluster leaders install their
+    -- whole cluster through install_cluster (cluster.c:380-397).  Cluster
+    -- graphs walk their nlist BACKWARD to preserve input order
+    -- (:1223-1232).  install_in_rank (mincross.c:1151-1194) appends at the
+    -- current right end (ND_order = old n, n++) - series-parallel graphs
+    -- come out crossing-free - and its guard failures ("install_in_rank,
+    -- line %d: ...") abort the build.  Under GD_flip each populated rank is
+    -- reversed in place by exchanging end pairs (:1261-1267); finally, root
+    -- graphs with crossings get one transpose(g, false) (:1270-1271).
+
+    ensures: initial_ordering_rule_applied(graph)
+}
+
+rule ComponentMergeAndVlists {
+    when: MincrossPhase(engine, graph)
+
+    -- merge_components (mincross.c:785-805) concatenates the components'
+    -- node lists in component order and restores the global rank bounds.
+    -- merge2 (mincross.c:816-830) reinstalls complete rank arrays with
+    -- ND_order = slot.  Cluster bookkeeping rides rankleader arrays:
+    -- save_vlist (mincross.c:914-921) snapshots rankleader[r] = row's first
+    -- node (recursively, rec_save_vlists :923-929 - unconditional after
+    -- flat_edges' pass, flat.c:294); rec_reset_vlists (mincross.c:931-954)
+    -- re-derives each cluster's window after reordering by finding the
+    -- FURTHEST left/right member node on the rank (furthestnode :903-912,
+    -- which counts normal members and virtuals of the cluster's own edges,
+    -- :884-901) and re-basing the cluster's row window on the root array at
+    -- the left node's order with count = order(w) - order(u) + 1 (:951-952).
+
+    ensures: cluster_windows_track_root_slots(graph)
+}
+
+rule FlatLabelOrderConsistency {
+    when: MincrossPhase(engine, graph)
+
+    -- checkLabelOrder (mincross.c:298-327, called from flat.c:332 whenever
+    -- flat_edges created a label node): per rank, collect the label virtuals
+    -- (ND_alg set, flat.c:183) with lo/hi = the orders of the two flat-edge
+    -- endpoints they sit between (:310-317); a rank with more than one runs
+    -- fixLabelOrder (:243-288): label pairs are ordered by their endpoint
+    -- windows (edge v->n when hi(v) <= lo(n), n->v when hi(n) <= lo(v),
+    -- :250-259), and any component of that graph containing a cycle is
+    -- re-ordered by topsort over the component, rewriting ND_order and the
+    -- rank row (:267-286).  This exists because dot_position would otherwise
+    -- face an infeasible between-endpoints constraint (:290-297).
+
+    ensures: flat_label_order_consistent(graph)
+}
+
+rule VirtualEdgeWeightTable {
+    when: ClassifyPhase2(engine, graph)
+
+    -- mincross.c:1696-1731 (virtual_weight + endpoint_class): chain edges
+    -- get ED_weight multiplied by a class-pair constant - ordinary pair 1,
+    -- singleton/virtual mixes 2, virtual/virtual 4 (:1701-1709, table at
+    -- :1706-1709).  A node is VIRTUALNODE when virtual, SINGLETON while its
+    -- ND_weight_class <= 1, else ORDINARY (:1711-1717); weight_class is
+    -- bumped in class2 for every edge endpoint while it is still <= 2
+    -- (class2.c:166-172, so it saturates at 3 and only degree-1 nodes stay
+    -- singletons).  Overflow of weight * constant is the
+    -- "overflow when calculating virtual weight of edge" ABORT
+    -- (:1725-1728, DEV-009 class 2).
+
+    ensures: chain_weights_from_table(graph)
+}
+
+------------------------------------------------------------
+-- Cluster E: cluster expansion and rank merging (cluster.c)
+------------------------------------------------------------
+
+rule ClusterExpansionStageOrder {
+    when: ClusterExpanded(engine, cluster)
+
+    -- cluster.c:280-296 (expand_cluster): class2(cluster) (:282); the
+    -- component seed is forced to a single component holding the cluster's
+    -- nlist (:283-284); allocate_ranks (:285); build_ranks(subg, 0) - a
+    -- non-zero return propagates as the failure (:286-289); merge_ranks
+    -- (:290); then the external side: interclexp (:293) and
+    -- remove_rankleaders (:294, cluster.c:250-277 frees the skeleton
+    -- chains and rankleader slots).
+
+    ensures: expansion_stage_order_preserved(cluster)
+}
+
+rule MergeRanksWindowAliasing {
+    when: ClusterExpanded(engine, cluster)
+
+    -- cluster.c:217-248 (merge_ranks) - THE cluster window rule.  For each
+    -- rank r in [cluster.minrank, cluster.maxrank]: d = the cluster row's
+    -- node count; ipos = pos = ND_order of the cluster's rankleader at r
+    -- (:231); make_slots opens d slots at pos in the ROOT row (:232,
+    -- cluster.c:32-57 shifting existing nodes right and keeping their
+    -- ND_order values consistent); the cluster's nodes are copied into
+    -- root_row[pos..], each node's ND_order updated to its new slot and
+    -- virtual nodes re-rooted to the true root (:233-241); THEN
+    -- cluster.c:242 `GD_rank(subg)[r].v = GD_rank(root)[r].v + ipos` - the
+    -- cluster's row BECOMES a window into the root array at base ipos (the
+    -- port models this as Mcc/PosTables windows, RULEBOOK ledger item 22).
+    -- The root row's cache is invalidated (:243, and the row below the
+    -- window at entry :227-228, and the row above at exit :245-246), and
+    -- GD_expanded is set (:247).
+
+    ensures:
+        cluster.expanded and cluster_orders_are_root_slots(cluster)
+}
+
+rule SkeletonAndInterclusterChains {
+    when: ClusterExpanded(engine, cluster)
+
+    -- build_skeleton (cluster.c:343-378): before expansion each cluster has
+    -- one virtual leader node per rank (minrank..maxrank, :351-361) chained
+    -- by virtual edges whose ED_xpenalty is multiplied by cl_cross_weight
+    -- (:357-359) - skeleton crossings cost cl_cross_weight = 1000 times a
+    -- normal crossing; each member node bumps its leader's UF size
+    -- (:364-366) and every edge crossing ranks bumps the skeleton edges'
+    -- ED_count per intermediate rank (:367-372).
+    -- interclexp (cluster.c:158-215) re-classifies each inter-cluster edge
+    -- after expansion, per node in creation order over agfstedge
+    -- (:163-168), skipping edges still inside the cluster (:169-170):
+    -- mergeable multi-edges share the previous chain (:175-186); flat edges
+    -- attach via find_flat_edge / flat_edge / merge_oneway (:189-200);
+    -- forward and backward edges go through make_interclust_chain
+    -- (:204-212), which maps endpoints to cluster leaders via
+    -- map_interclust_node (cluster.c:19-29 - unexpanded clusters route
+    -- through their rankleader) and types the new chain VIRTUAL when both
+    -- endpoints mapped to themselves, else CLUSTER_EDGE (:147-150).
+    -- map_path (cluster.c:73-139) reuses the class-1 virtual chain: count >
+    -- 1 clones the shared virtual nodes slot-by-slot (clone_vn :59-71,
+    -- duplicating a vnode at ND_order+1 after make_slots), a 1-rank gap
+    -- merges into a matching fast edge or creates one (:108-121), and a
+    -- longer existing chain is trimmed or extended to the endpoints
+    -- (:122-137).
+
+    ensures: intercluster_chains_installed(cluster)
+}
+
+rule ClusterMarking {
+    when: ClassifyPhase1(engine, graph)
+
+    -- mark_clusters (cluster.c:299-341): first every CLUSTER-ranktype node
+    -- is released to a singleton and ND_clust cleared (:307-311); then for
+    -- each registered cluster in GD_clust order, each member is checked -
+    -- a node already in a rankset is deleted from the cluster with the
+    -- warning "%s was already in a rankset, deleted from cluster %s"
+    -- (:317-322) - and surviving members get ND_clust = cluster,
+    -- ranktype CLUSTER, and UF name bound to the leader (:324-326); the
+    -- virtual chains of the cluster's own edges are marked with the
+    -- cluster too (:329-338).  mark_lowclusters (cluster.c:400-447) is the
+    -- remincross variant: previous markings are zapped (:406-416) and the
+    -- recursion assigns each node/virtual the DEEPEST cluster containing it
+    -- (:422-447).
+
+    ensures: cluster_membership_marked(graph)
+}
+
+------------------------------------------------------------
+-- Cluster F: class2 - edge classification for ordering (class2.c)
+------------------------------------------------------------
+
+rule Class2StageOrder {
+    when: ClassifyPhase2(engine, graph)
+
+    -- class2.c:155-293 (class2), run once per graph/cluster on the RANKED
+    -- graph: nlist reset (:161); mark_clusters (:163); build_skeleton per
+    -- cluster (:164-165); weight_class initialization - every edge endpoint
+    -- increments while its class is still <= 2 (:166-172, saturating at 3);
+    -- fast_node registration for top-level leaders only (:174-177,
+    -- ND_clust == NULL and UF leader); then the per-edge dispatch below in
+    -- agfstnode/agfstout order (:174-285).  Non-root graphs leave a
+    -- one-slot component list seeded with the nlist head for
+    -- expand_cluster to promote (:287-292).
+
+    ensures: classification_stage_order_preserved(graph)
+}
+
+rule Class2EdgeDispatch {
+    when: ClassifyPhase2(engine, graph)
+
+    -- class2.c:179-285, per out-edge in walk order:
+    --  * already processed (ED_to_virt set) - keep as `prev` (:182-185);
+    --  * cluster edges (either endpoint ranktype CLUSTER, :126-128): when
+    --    mergeable with prev (:190, predicate at :150-153 - same tail,
+    --    head, ED_label POINTER, and ports_eq), merge into prev's chain or
+    --    flat edge (:190-199); otherwise interclrep (:201, :98-124 - map to
+    --    leaders via leader_of :55-66, order the pair, merge an existing
+    --    fast edge chain or make_chain, then stamp the whole chain
+    --    CLUSTER_EDGE :119-121; intra-cluster pairs are ignored :123);
+    --  * ordinary multi-edges: same-endpoint flat pairs merge_oneway into
+    --    prev (:206-211); unlabEled port-equal multi-rank pairs merge into
+    --    prev's chain, or become IGNORED under concentrate (:212-221);
+    --    pairs with different labels fall through to separate chains
+    --    (:222);
+    --  * self edges go to ND_other via other_edge (:226-230);
+    --  * endpoints collapsed under a leader are skipped (FIX placeholder,
+    --    :232-239);
+    --  * flat edges (equal ranks) append to the flat lists (:243-247);
+    --  * forward edges make_chain(:250-254); backward edges first look for
+    --    a shadowing forward edge (see BackwardEdgeShadowRule) and only
+    --    otherwise chain reversed (:256-284).
+
+    ensures: every_edge_classified(graph)
+}
+
+rule BackwardEdgeShadowRule {
+    when: ClassifyPhase2(engine, graph)
+
+    -- class2.c:256-284: a backward edge e scans the out-edges of its head
+    -- (:259) and considers opp a shadow when aghead(opp) == agtail(e)
+    -- (:260 - the TRUE reverse edge; neither a self-loop nor an IGNORED
+    -- edge qualifies :260-261).  The shadow's chain is created first if it
+    -- has none (:265-266); then when both edges are unlabeled and
+    -- port-equal (:267-268) e is either IGNORED with the conc_opp flag set
+    -- (concentrate, :269-271) or merged into the shadow's chain via
+    -- other_edge + merge_chain (:273-274), and the scan stops (:276).  Any
+    -- shadow hit skips e's own chain (:279-281); otherwise e chains
+    -- REVERSED: make_chain(aghead(e), agtail(e), e) (:282).  (The port
+    -- regressions class2.c:279-281's condition once read backwards -
+    -- RULEBOOK ledger item 27; the C order is normative here.)
+
+    ensures: backward_edges_shadow_or_reverse(graph)
+}
+
+rule ChainNodeCreation {
+    when: ClassifyPhase2(engine, graph)
+
+    -- make_chain (class2.c:69-96): one virtual node per intermediate rank
+    -- from rank(from)+1 to rank(to)-1, chained by virtual edges each
+    -- carrying ED_to_orig = orig and weighted by virtual_weight (:91-92).
+    -- When the original edge has a label, the chain node at rank
+    -- (rank(from) + rank(to)) / 2 (:78) is the LABEL vnode (label_vnode
+    -- :22-39: ND_label aliases ED_label(orig), lw = nodesep, and unless
+    -- ED_label_ontop the height/width come from the label dimen - swapped
+    -- under GD_flip :30-37); all other chain nodes are plain vnodes whose
+    -- lw AND rw each gain nodesep/2 (plain_vnode :49-53 + incr_width
+    -- :41-47).  merge_chain (class2.c:130-148) adds a parallel edge to an
+    -- existing chain: multiplicity += (only when update_count - interclust
+    -- multi-edges are not counted, :138-140), xpenalty +=, weight +=,
+    -- walking ND_out list[0] down to the last rank (:143-147) and widening
+    -- each intermediate vnode (:145).
+
+    ensures: chains_have_label_vnode_at_midpoint(graph)
+}
+
+------------------------------------------------------------
+-- Cluster G: class1 constraint edges and decomposition
+------------------------------------------------------------
+
+rule Class1ConstraintEdges {
+    when: ClassifyPhase1(engine, graph)
+
+    -- class1.c:63-100 (class1): mark_clusters first (:68), then per edge in
+    -- creation order: skip edges already holding a virtual representative
+    -- (:73-74); skip nonconstraint edges - the `constr` attribute present
+    -- and mapbool false, where the EMPTY string counts as a constraint
+    -- (nonconstraint_edge, class1.c:22-30); skip edges whose UF leaders
+    -- coincide (self, flat, intra-cluster, :80-85).  Inter-cluster edges
+    -- (either UF leader inside a cluster, :89-92) get the slacknode trick
+    -- (interclust1, class1.c:32-62): one SLACKNODE virtual node with two
+    -- auxiliary edges to the tails'/heads' leaders, lengths split so the
+    -- longer side gets offset = minlen + tail_rank_offset - head_rank_offset
+    -- (:38-53), the tail-side edge weighted cl_back_weight * ED_weight and
+    -- the head-side ED_weight (:59-60), both recording ED_to_orig = e
+    -- (:61).  All other edges either merge_oneway into an existing fast
+    -- edge or create a virtual edge (:94-97).
+
+    ensures: constraint_edges_built(graph)
+}
+
+rule ConnectedComponentsOfFastGraph {
+    when: Decompose(engine, graph)
+
+    -- decomp.c:108-130 (decompose): components are found over the FAST
+    -- graph, starting from each node in creation order that is a UF leader
+    -- (pass 0) or the cluster rankleader of one (pass > 0, :117-122);
+    -- search_component (:85-106) is an iterative DFS whose stack is pushed
+    -- in REVERSE edge-list order so the pop order matches the recursive
+    -- version (:77-84, :96), visiting flat_in, flat_out, in, out lists in
+    -- that order (:92) and stepping to the opposite endpoint (:98-99) only
+    -- when it is a UF leader (:100).  add_to_component (:38-50) threads the
+    -- component as a ND_next-linked list appended to GD_comp in discovery
+    -- order; the Cmark counter protocol (:29, :63-66, :114-115) marks
+    -- visited (Cmark) vs on-stack (Cmark + 1) across calls.
+
+    ensures: components_discovered_in_node_order(graph)
+}
+
+------------------------------------------------------------
+-- Cluster H: flat-edge classification (flat.c)
+------------------------------------------------------------
+
+rule FlatAdjacencyRule {
+    when: FlatEdgesPhase(engine, graph)
+
+    -- checkFlatAdjacent (flat.c:211-240): a flat edge is ADJACENT when
+    -- every node strictly between its endpoints' orders in the ROOT rank
+    -- row is an unlabeled virtual (:228-233 - one labeled virtual or any
+    -- NORMAL node breaks adjacency); the verdict is stamped on the edge
+    -- AND on every edge of its ED_to_virt chain (:234-239).  The scan runs
+    -- over ND_flat_out of every node and over ND_other entries whose
+    -- endpoints share a rank (flat.c:266-277).  A self-loop (lo == hi)
+    -- fails the i == hi test and is never marked adjacent - unobservable
+    -- in pass 3, which skips loops explicitly (flat.c:314).
+
+    ensures: adjacency_stamped_on_whole_chain(graph)
+}
+
+rule FlatLabelNodePlacement {
+    when: FlatEdgesPhase(engine, graph)
+
+    -- flat_node (flat.c:138-184): a labeled NON-adjacent flat edge gets a
+    -- label vnode one rank BELOW its rank (r - 1), placed by flat_limits
+    -- (:104-130): an inward bisection over that row whose setbounds
+    -- (:58-102) tightens hard bounds from forward-chain virtuals (:83-100,
+    -- HLB = ord + 1 when the chain only points left of the pair, HRB =
+    -- ord - 1 for right) and soft/hard bounds from other flat-label
+    -- virtuals (:63-82), choosing the midpoint of the hard bounds when
+    -- feasible else of the soft bounds (:125-129).  The label node takes
+    -- half the (flip-swapped) label dimen as ht and lw = rw = dimen.x / 2
+    -- (:161-167), its y from the row above's coordinates (:153-159 - LL.y
+    -- of the label box, with the same-rank fallback plus ranksep), and two
+    -- FLATORDER edges wired to the original endpoints with port x offsets
+    -- (-lw and +rw respectively, :170-177); the row's ht1/ht2 grow to fit
+    -- it (:179-182) and ND_alg marks it for checkLabelOrder (:183).
+    -- make_vn_slot (:20-39) inserts it into the row, shifting later
+    -- orders.
+
+    ensures: flat_label_nodes_between_endpoints(graph)
+}
+
+rule FlatEdgePhaseEffects {
+    when: FlatEdgesPhase(engine, graph)
+
+    -- flat_edges (flat.c:259-336) runs three passes and returns `reset`:
+    -- pass 1 stamps adjacency (above).  Pass 2 (flat.c:279-292): when rank
+    -- 0 ever had a flat matrix or the graph has clusters, a labeled
+    -- NON-adjacent flat edge with BOTH endpoints on rank 0 forces
+    -- abomination (:186-204) - the rank array is re-based one slot LOWER
+    -- (GD_rank(g) = rptr + 1 with a fresh calloc'd row at -1 carrying
+    -- ht1 = ht2 = pht1 = pht2 = 1) and minrank decrements, so a label node
+    -- can live at rank -1 (fires at most once; the scan breaks on found).
+    -- rec_save_vlists is unconditional (:294).  Pass 3 (:295-330): labeled
+    -- flat edges either record ED_dist = flip ? dimen.y : dimen.x when
+    -- adjacent (:300-302) or create the label vnode and set reset = true
+    -- (:303-306); ND_other entries follow the same pattern skipping
+    -- non-flat edges and self loops (:313-314), INHERITING adjacency from
+    -- their chain representative (:315-317) and taking ED_dist as the MAX
+    -- with the representative's when adjacent (:319-322).  reset forces
+    -- checkLabelOrder + rec_reset_vlists (:331-334) and the position
+    -- caller re-runs ycoords (position.c:139-140).
+
+    ensures:
+        for e in graph.edges:
+            (e.adjacent and e.label_present) implies e.dist = label_width(graph, e)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant FastGraphAcyclicAfterRank {
+    -- acyclic.c:58-69 runs last among the reversal passes of dot1_rank
+    -- (after minmax_edges, rank.c:516-518), so the fast graph entering the
+    -- simplex is a DAG.
+    for g in Digraphs:
+        fast_graph_acyclic_after_rank(g)
+}
+
+invariant OrderValuesAreRootArraySlots {
+    -- mincross.c:14-16 (the rank structure is global), cluster.c:242
+    -- (merge_ranks aliasing), mincross.c:631-633 (exchange writes Root),
+    -- flat.c:227 (checkFlatAdjacent reads the root row).  Every ND_order
+    -- in every ORDER phase indexes the ROOT graph's rank array; a
+    -- cluster's own rows are windows (window_base + slot) onto it, never
+    -- independent storage.
+    for g in Digraphs:
+        for n in g.nodes:
+            order_addresses_root_array(g, n)
+}
+
+invariant DeterministicTieBreaking {
+    -- The phase is byte-reproducible because every selection prefers the
+    -- FIRST candidate in C's walk order: node iteration is creation order
+    -- and out-edges sort by (head AGSEQ, edge AGSEQ) (RULEBOOK section 2);
+    -- leave_edge keeps the first most-negative cut value (ns.c:186-191);
+    -- enter_edge keeps the first minimum slack (ns.c:230-233/:264-267);
+    -- TB_balance's equal-rank processing order leans on glibc's stable
+    -- mergesort (ns.c:843, ledger item 18); transpose and reorder scan
+    -- ranks left to right (mincross.c:642, :1409); build_ranks is FIFO
+    -- (mincross.c:1240-1255) and walks clusters backward
+    -- (mincross.c:1223-1232).
+    for g in Digraphs:
+        ordering_derived_only_from_c_enumeration_order(g)
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor DotEngine {
+    identified_by: Digraph where is_root
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface OrderPipeline {
+    facing engine: DotEngine
+
+    provides:
+        RankPhase(engine, graph)
+        ClassifyPhase1(engine, graph)
+        ClassifyPhase2(engine, graph)
+        Decompose(engine, graph)
+        AcyclicPhase(engine, graph)
+        SimplexRun(engine, graph)
+        MincrossPhase(engine, graph)
+        ClusterExpanded(engine, cluster)
+        FlatEdgesPhase(engine, graph)
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "node_induce's other-cluster membership scan runs `i = 1; i < GD_n_cluster(par)` (rank.c:265), excluding the parent's LAST registered cluster - a node sitting in that cluster is not detected and survives induction. This reads like an off-by-one, but it is deterministic and observable, so the bug-for-bug rule ports it; confirm the exclusion is meant to stay."
+open question "class1.c:59-60 weights the slacknode's tail-side aux edge cl_back_weight * ED_weight but the head-side plain ED_weight - the asymmetry steers inter-cluster edges; confirm this is intended rather than a forgotten multiplier."
+open question "flat_node reads GD_rank(g)[r-1].v[0] (flat.c:154) and flat_limits reads the row at r-1 (flat.c:110) - for a rank-0 flat edge before abomination, C would dereference a row allocate_ranks never allocated (mincross.c:1141-1145) and segfault; the port lays out with an empty row instead (flat.rs:223-231, ledger item 29 RISK record). Keep the silent robustness as a documented UB-only deviation, or promote it to a DEV-009 loud boundary?"
+open question "ns.c:843 TB_balance sorts equal-rank nodes with LIST_SORT, whose tie order is glibc's stable mergesort - the port pins glibc >= 2.39 as a documented dependency (ledger item 18). Is a pinned-platform dependency acceptable permanently, or should the sort key be extended to make ties unobservable?"
+open question "reorder exchanges pairs with EQUAL medians on reverse passes (mincross.c:1436 `p1 >= p2 && reverse`), so median ties churn between forward and reverse sweeps; and transpose exchanges equal-crossing pairs that currently cross under reverse (mincross.c:658). Both are observable as pass-to-pass movement with no crossing improvement - confirm they are intended, not leftover debugging."
+
+------------------------------------------------------------
+-- Controller rulings at review (2026-10-02, TA wave) — resolves all five
+-- open questions above. Port law is byte-exactness (RULEBOOK §0): any
+-- "cleanup" of these would CREATE divergence. They stand as specified.
+------------------------------------------------------------
+
+ruling "node_induce last-cluster exclusion (rank.c:265): CONFIRMED a real C
+  off-by-one. Cluster indices are 1-based (rank.c:388 iterates
+  `c = 1; c <= GD_n_cluster(g)`), so `i < GD_n_cluster(par)` skips index
+  n_cluster — the last registered cluster. Verified against C by the
+  controller; the port's bug-for-bug match is CORRECT and stays. Spec rule
+  as written is the contract."
+ruling "class1.c:59-60 asymmetric cl_back_weight (tail-side multiplied,
+  head-side plain): C behavior is deterministic and observable; ported
+  exactly. Treated as intended by fiat — no port-side 'fix' is ever
+  in scope. Spec rule as written is the contract."
+ruling "rank-0 flat-edge pre-abomination row access (flat.c:154/:110):
+  KEEP the documented UB-only deviation (ledger #29). NO DEV-009
+  promotion: C's behavior on those inputs is a segfault with no
+  comparable output surface, so a port-side diagnostic would be new
+  behavior with no oracle to match — the silent empty-row layout is the
+  sanctioned reading, and the spec documents it."
+ruling "TB_balance tie order = glibc stable mergesort (ns.c:843):
+  ACCEPT the pinned-platform dependency permanently (ledger #18,
+  glibc >= 2.39). Do not extend the sort key — that rewrites ns.rs
+  tie behavior for zero proof gain and real byte risk. Revisit only if
+  a byte gate ever fails on a tie-sensitive input."
+ruling "mincross equal-key swap churn (mincross.c:1436 reorder,
+  mincross.c:658 transpose): INTENDED C behavior — the churn is
+  observable bytes, deterministic, and the port matches. Confirmed
+  not-debugging by the fact that C has shipped it; spec rules as
+  written are the contract."

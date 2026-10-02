@@ -1,0 +1,871 @@
+-- allium: 3
+-- cgraph-core.allium
+--
+-- Scope: cgraph CORE SEMANTICS — the object model every dot-path consumer
+--   sits on: graph kinds and what strictness dedups; node/edge identity and
+--   creation (the tail/head/key triple, probe order, multi-edge keys,
+--   upward-closed installation); the subgraph hierarchy (per-parent name
+--   lookup, creation order, containing-path semantics); the attribute
+--   protocol (declaration branches, default snapshots vs live views,
+--   retro-fit of new names, child pinning, undeclared-name behavior);
+--   agnameof/agstrcanon naming and canonical-form rules (what gets an
+--   anonymous name); the dict-discipline orders that are observable in
+--   output; the write-selection rules (what prints once, what prints
+--   never); and the agerr two-class report surface (prefixes, threshold,
+--   the recorded-error maximum that drives the CLI exit code).
+-- Source of truth: Graphviz 16.1.0 C sources under
+--   /home/nzinfo/src.svg/graphviz-16.1.0 (lib/cgraph/graph.c, node.c,
+--   edge.c, subg.c, attr.c, obj.c, id.c, imap.c, agerror.c, write.c,
+--   apply.c, utils.c, refstr.c, cgraph.h, cghdr.h; lib/cdt/dtopen.c,
+--   dttree.c, dthash.c, dtview.c, dtstrhash.c, dtdisc.c). Every rule cites
+--   the file:line it was distilled from.
+-- Port counterparts: graphviz/src/cgraph/model.rs (the object model),
+--   graphviz/src/cgraph/write.rs (canonical form), graphviz/src/cdt.rs
+--   (Dict), graphviz/src/layout/mod.rs Diagnostics (the agerr analogue).
+-- Excludes: the DOT-language lexer/parser that drives this model
+--   (cgraph/parser.rs, scan.l/grammar.y), the render-side attach pass that
+--   writes layout results back as attributes (attach-attrs.allium), label
+--   measurement and escape expansion (label-escapes.allium), and the
+--   layout engines.
+--
+-- ORACLE NOTE (used twice below): C's default ID allocator
+-- (lib/cgraph/id.c:43-66) hands named objects the address of the interned
+-- string (an even number) and anonymous objects the odd numbers
+-- counter*2+1 from ONE counter shared by every object kind of the main
+-- graph. The ids are never printed (they only shape agnameof's "%<id>"
+-- fallback and the writer's anonymous test), so id VALUES are not
+-- observable — only anonymous-vs-named is.
+--
+-- VOCABULARY: a NODE or EDGE record exists once per main graph; an IMAGE
+-- is its membership in one (sub)graph (NodeImage / EdgeImage here, C's
+-- Agsubnode_t / per-dict Agedge_t links). "Main graph" = C's agroot.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum GraphKind { directed | undirected }
+-- Agdesc_t.directed (cgraph.h:282); the Agdirected/Agundirected presets
+-- (graph.c:278-281). The dot input spellings are `digraph` and `graph`.
+
+enum AttrKind { graph | node | edge }
+-- The `kind` argument of agattr/agget (AGRAPH/AGNODE/AGEDGE,
+-- cgraph.h:695-762); the two edge kinds AGINEDGE/AGOUTEDGE share one
+-- dict (attr.c:67-69).
+
+enum DiagnosticLevel { warning | error }
+-- AGWARN / AGERR (cgraph.h:948 `typedef enum { AGWARN, AGERR, AGMAX,
+-- AGPREV }`); agwarningf -> warning, agerrorf -> error (agerror.c:167-181).
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity Graph {
+    kind: GraphKind                       -- fixed at open, never mutated
+    strict: Boolean                       -- Agdesc_t.strict, cgraph.h:283
+    name: String?                         -- absent = anonymous
+    parent: Graph?                        -- absent on the main graph
+    is_main: Boolean                      -- Agdesc_t.maingraph
+    anon_member: Boolean                  -- anonymous: name absent or starts
+                                          -- with '%' (is_anonymous,
+                                          -- write.c:373-388)
+
+    children: Graph with parent = this    -- subgraphs, creation order
+    nodes: Node with owner = this         -- every node of the main graph
+    edges: Edge with owner = this
+    members: NodeImage with graph = this  -- node membership images
+    edge_images: EdgeImage with graph = this
+}
+
+entity Node {
+    owner: Graph                          -- the main graph owning the record
+    name: String
+}
+
+entity Edge {
+    owner: Graph
+    tail: Node
+    head: Node
+    key: String?                          -- absent = anonymous edge
+
+    images: EdgeImage with edge = this
+}
+
+-- Membership of a node in one (sub)graph — C's Agsubnode_t.
+entity NodeImage {
+    graph: Graph
+    node: Node
+}
+
+-- Membership of an edge in one (sub)graph — one Agedgepair_t is shared by
+-- every image (cgraph.h:272-274), so all images read one value set.
+entity EdgeImage {
+    graph: Graph
+    edge: Edge
+}
+
+-- One declared attribute — C's Agsym_t (attr.c:78-87).
+entity AttributeDecl {
+    kind: AttrKind
+    name: String
+    default_value: String                 -- Agsym_t.defval
+    html: Boolean                         -- the refstr is_html bit
+    print: Boolean                        -- sym->print: survives the writer's
+                                          -- empty-and-unprinted skip
+    declared_at: Graph                    -- the graph whose dict holds it
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    local_name_prefix: String = "%"       -- LOCALNAMEPREFIX, cghdr.h:46
+    max_outputline: Integer = 128         -- write.c:44
+    min_outputline: Integer = 60          -- write.c:45
+}
+
+------------------------------------------------------------
+-- Actor / surface
+------------------------------------------------------------
+
+actor GraphProgram {
+    -- The API client driving the model: the dot parser builds the graph
+    -- through exactly these operations, the layout engines read it, and
+    -- the canonical writer consumes it. One actor instance per main graph.
+    identified_by: Graph where is_main
+}
+
+surface CgraphCore {
+    facing program: GraphProgram
+
+    provides:
+        OpenGraph(program, graph, kind, strict, name)
+        OpenSubgraph(parent, subg, name)
+        CreateNode(graph, node, name)
+        RequestEdge(graph, tail, head, key, edge)
+        DeleteNode(graph, node)
+        DeclareAttribute(graph, kind, name, value)
+        ReadAttribute(obj, name)
+        WriteAttribute(edge, name, value)
+        ReadName(obj)
+        AnonymousObjectCreated(obj)
+        TraverseGraph(graph)
+        WriteCanonical(graph, channel)
+        RaiseDiagnostic(level, message)
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+-- ## A. Graph kinds -------------------------------------------------------
+
+rule GraphKindIsInheritedAndImmutable {
+    when: OpenSubgraph(parent, subg, name)
+
+    -- subg.c:30-46 localsubg: the descriptor is COPIED from the parent and
+    -- only maingraph is cleared; kind and strict therefore match the main
+    -- graph everywhere in the hierarchy. agopen (graph.c:44-63) fixes them
+    -- at creation; there is no mutation API.
+    ensures:
+        subg.kind = parent.kind
+            and subg.strict = parent.strict
+            and subg.is_main = false
+            and subg.parent = parent
+}
+
+rule StrictnessDeduplicatesEdgesOnly {
+    when: OpenGraph(program, graph, kind, strict, name)
+
+    -- edge.c:223-235 ok_to_make_edge: `strict` gates EDGE creation only.
+    -- Nodes are unique by name in EVERY graph, strict or not: agnode
+    -- (node.c:143-171) returns the existing record whenever the name maps
+    -- to a live id, so two nodes with the same name can never exist in one
+    -- main graph. Non-strict graphs keep every parallel edge.
+    ensures:
+        graph.strict implies
+            (no_parallel_edges(graph) and node_names_unique(graph))
+}
+
+rule SimpleGraphBitUnreachableFromDotInput {
+    when: OpenGraph(program, graph, kind, strict, name)
+
+    -- Agdesc_t.no_loop (cgraph.h:284) is false in all four public presets
+    -- (graph.c:278-281); the only no_loop=true descriptor is the internal
+    -- ProtoGraph (attr.c:45-46 ProtoDesc, also no_write, never written).
+    -- Self-loops are therefore legal even in strict digraphs, and
+    -- agissimple (strict && no_loop, graph.c:199-202) can never hold for a
+    -- graph the dot path opens.
+    ensures:
+        self_loops_permitted(graph) and not simple_graph(graph)
+}
+
+-- ## B. Node identity -----------------------------------------------------
+
+rule NodeRecordIsSharedPerNamePerMainGraph {
+    when: CreateNode(graph, node, name)
+
+    -- node.c:74-90 newnode + node.c:143-171 agnode: one Agnode_t per name
+    -- per MAIN graph, created once and shared by every subgraph that
+    -- installs it (the port models this as one NodeId in the root's
+    -- append-only table, model.rs:14-22). An attribute write through any
+    -- image is visible through all of them. The new record's attribute
+    -- slots are seeded with the defaults effective at the CREATING graph
+    -- (initnode node.c:117-122 -> agmakeattrs attr.c:165-187).
+    ensures:
+        node.name = name
+            and node.owner = main_graph(graph)
+            and node_record_shared(node)
+            and seeded_with_effective_defaults(node, graph)
+}
+
+rule NodeMembershipIsUpwardClosed {
+    when: CreateNode(graph, node, name)
+
+    -- node.c:109-115 installnodetoroot: creation installs the node at the
+    -- creating graph AND every ancestor up to the root; agsubnode
+    -- (node.c:254-272) refuses to install into g unless the parent chain
+    -- already holds the node. A node can never be a member of a subgraph
+    -- while missing from its parent — this is why a root-level probe
+    -- answers "does any ancestor have it".
+    ensures: membership_upward_closed(graph, node)
+}
+
+rule SubgraphNodeProbeInstallsDownTheChain {
+    when: CreateNode(graph, node, name)
+
+    -- node.c:151-158: agnode probes the local graph first; on a miss with
+    -- createflag it probes the ROOT, and agsubnode (node.c:254-272) walks
+    -- from the nearest holder down, installing at each level AFTER its
+    -- parent has it. Membership comes from the nearest ancestor holding
+    -- the node.
+    ensures: nearest_ancestor_membership_installed_down(graph, node)
+}
+
+rule NodeDeletionTakesImagesAndEdgesWithIt {
+    when: DeleteNode(graph, node)
+
+    -- node.c:192-215 agdelnode: deleting from the ROOT frees the record,
+    -- its attribute slots and id, and EVERY incident edge first
+    -- (:199-202); agapply then removes the node's image from every
+    -- subgraph (postorder, apply.c:47-60; image removal strips the
+    -- incident edge images first, node.c:175-190). Deleting from a
+    -- SUBGRAPH removes only that graph's membership.
+    ensures:
+        if node.owner.is_main:
+            gone_from_every_graph(node) and incident_edges_gone(node)
+        else:
+            still_in_main(node) and not exists NodeImage{graph: graph, node: node}
+}
+
+-- ## C. Edge identity -----------------------------------------------------
+
+rule EdgeIdentityIsTailHeadKey {
+    when: RequestEdge(graph, tail, head, key, edge)
+    requires: edge_resolved(edge)
+
+    -- edge.c:119-137 agfindedge_by_key + cgraph.h:272-274 Agedgepair_s:
+    -- within one graph, (tail, head, id) identifies an edge exactly; the
+    -- in/out twins of one pair share the tag (AGEQEDGE) and the stored
+    -- direction is fixed at creation. Root + id make identity
+    -- main-graph-wide; membership is per graph.
+    ensures:
+        edge.tail = tail and edge.head = head and edge.key = key
+            and edge.owner = main_graph(graph)
+            -- main_graph(g) is C's agroot(g): obj.c:170-185 walks the
+            -- node/graph back-pointer every object carries.
+}
+
+rule EdgeProbeOrderLocalThenReversedThenRoot {
+    when: RequestEdge(graph, tail, head, key, edge)
+
+    -- edge.c:255-297 agedge: the probe block runs at all only when
+    -- `have_id || (key absent && (!cflag || strict))` (:262) — the dot
+    -- parser always passes cflag, so anonymous statements probe only in
+    -- strict graphs while named keys always probe. Order: local (t,h);
+    -- local (h,t) when undirected (:274-275); then the ROOT (t,h) — and
+    -- (h,t) undirected — under cflag (:278-286), installing the found
+    -- image via subedge (:188-192). Direction-sensitivity follows the
+    -- graph kind.
+    ensures: probe_order_respected(graph, tail, head, key, edge)
+}
+
+rule AnonymousEdgesNeverMergeInNonStrictGraphs {
+    when: RequestEdge(graph, tail, head, key, edge)
+    requires: key = null and not graph.strict
+
+    -- edge.c:262: with no name and cflag set in a non-strict graph the
+    -- whole probe block is skipped, ok_to_make_edge passes, and a fresh id
+    -- is reserved (:289-296): every anonymous statement creates a NEW edge
+    -- object. `a -> b; a -> b;` in a plain digraph is two parallel edges;
+    -- so is `a -- b; b -- a;` in a plain graph (each statement fixes its
+    -- own stored direction). A NAMED key shares identity like any id
+    -- (id.c:43-66): two statements with the same key over the same pair
+    -- find the same edge.
+    ensures: freshly_created(edge) and edge.key != null
+}
+
+rule StrictRefusalIsDirectionExact {
+    when: RequestEdge(graph, tail, head, key, edge)
+    requires: graph.strict
+
+    -- edge.c:223-235 ok_to_make_edge: the refusal probe is a WILDCARD
+    -- (objtype 0 — any id) over exactly (t,h) in the target graph, so a
+    -- second edge over the pair is refused whatever key it names; the
+    -- reverse orientation (h,t) is NOT probed here (agedge's earlier probe
+    -- already covered it for undirected graphs). Refusal yields NULL and
+    -- no attribute of the statement is applied (grammar.y newedge).
+    ensures:
+        parallel_pair_exists(graph, tail, head) implies edge_declined(edge)
+}
+
+rule EdgeInstallationIsUpwardClosedWithEarlyStop {
+    when: RequestEdge(graph, tail, head, key, edge)
+    requires: edge_resolved(edge)
+
+    -- edge.c:166-186 installedge: the edge is inserted into the creating
+    -- graph's seq+id dicts and every ancestor's up to the root, STOPPING
+    -- at the first ancestor that already holds it — no duplicate images,
+    -- no re-insertion at shared levels. Edge membership, like node
+    -- membership, is upward-closed.
+    ensures:
+        edge_membership_upward_closed(graph, edge)
+            and installation_stopped_at_first_holder(graph, edge)
+}
+
+rule EdgeAttributeWriteGoesThroughEveryImage {
+    when: WriteAttribute(edge, name, value)
+
+    -- C keeps ONE Agedgepair_t no matter how many graphs install the edge
+    -- (edge.c:194-220 newedge allocates one pair; subedge/agsubedge
+    -- install the same record, edge.c:188-192/:350-370), so agxset on any
+    -- image updates what every containing graph reads. The port keeps one
+    -- value map per edge and syncs by an identity walk over every graph
+    -- path (model.rs:1298-1330) — the observable contract is that the
+    -- same set of images reads the new value.
+    ensures:
+        for img in edge.images:
+            image_reads(img, name, value)
+}
+
+-- ## D. Subgraph hierarchy ------------------------------------------------
+
+rule SubgraphNameLookupIsPerParent {
+    when: OpenSubgraph(parent, subg, name)
+
+    -- subg.c:52-70 agsubg: the name is mapped to an id via the MAIN
+    -- graph's shared name map (clos is shared by every subgraph,
+    -- graph.c:30-39; imap.c:84-124), then the PARENT's id dict of direct
+    -- children is probed (subg.c:24-28). Same name + same parent = the
+    -- same object; the same name under a DIFFERENT parent is a distinct
+    -- object carrying the same id. Creation reserves the name even when
+    -- the object is new (:63-67).
+    ensures:
+        subg.parent = parent
+            and same_name_same_parent_reopens(parent, name)
+            and same_name_other_parent_distinct(parent, name)
+}
+
+rule SubgraphsEnumerateInCreationOrder {
+    when: OpenSubgraph(parent, subg, name)
+
+    -- graph.c:244-271: g_seq orders children by AGSEQ (agraphseqcmpf) and
+    -- AGSEQ is the per-main-graph creation counter (graph.c:156-159
+    -- agnextseq), so agfstsubg/agnxtsubg (subg.c:72-83) yield children in
+    -- creation order — the order the canonical writer walks (write.c:434)
+    -- and the order attribute retro-fit and image removal visit them in
+    -- (apply.c:47-60).
+    ensures: children_in_creation_order(parent)
+}
+
+rule SubgraphDefaultsAreSnapshotAndLiveView {
+    when: OpenSubgraph(parent, subg, name)
+
+    -- Two mechanisms, both load-bearing (attr.c):
+    --  - OWN VALUES are a snapshot: agraphattr_init (attr.c:379-388)
+    --    calls agmakeattrs with context = PARENT, seeding the new
+    --    subgraph's own slots with the parent-effective defaults, each
+    --    keeping its html bit (:176-182).
+    --  - DEFAULTS are a live view: agmakedatadict dtviews the parent's
+    --    three dicts (:111-117), so a declaration made at an ANCESTOR
+    --    after the subgraph exists is visible through the view, while the
+    --    subgraph's own values keep the creation snapshot.
+    ensures:
+        own_values_snapshotted_from_parent(subg, parent)
+            and defaults_view_ancestors(subg)
+}
+
+-- ## E. Attribute protocol ------------------------------------------------
+
+rule DeclarationHasThreeBranches {
+    when: DeclareAttribute(graph, kind, name, value)
+
+    let local = AttributeDecl{kind: kind, name: name, declared_at: graph}
+
+    -- attr.c:257-309 setattr, in order:
+    --  (a) name declared in THIS graph's local dict -> update that
+    --      definition's default in place (:266-274);
+    --  (b) name visible through the viewpath from an ancestor -> new
+    --      LOCAL definition shadowing it, same id (:276-280);
+    --  (c) name unknown anywhere on the path -> NEW GLOBAL definition in
+    --      the ROOT's dict with id = current root-dict size (:281-303).
+    ensures:
+        (exists local implies updates_local(graph, kind, name))
+            and (not exists local and visible_from(graph, kind, name)
+                implies shadows_local(graph, kind, name))
+            and (not exists local and not visible_from(graph, kind, name)
+                implies created_at_root(graph, kind, name))
+}
+
+rule NewAttributeNameRetrofitsExistingObjects {
+    when: DeclareAttribute(graph, kind, name, value)
+    requires: created_at_root(graph, kind, name)
+
+    -- attr.c:210-221 addattr + :285-298: a brand-new name pushes its
+    -- default into every EXISTING object of that kind — graphs via a
+    -- preorder agapply over the subgraph tree (:287, apply.c:47-60),
+    -- nodes via the root's node walk (:289-291), edges via the root's
+    -- node-then-out-edge walk (:293-297), which covers every edge image
+    -- because the records are shared. The pushed value keeps the html bit.
+    ensures: every_existing_object_holds_default(graph, kind, name, value)
+}
+
+rule RedeclaringAnExistingDefaultNeverTouchesExistingObjects {
+    when: DeclareAttribute(graph, kind, name, value)
+    requires: not created_at_root(graph, kind, name)
+
+    -- Both non-global branches only change DICT defaults (attr.c:266-280);
+    -- object slots keep whatever they hold. Consequence visible in the
+    -- canonical output: after a root re-declaration, every object whose
+    -- slot still holds the OLD default compares unequal to the new defval
+    -- (write.c:427/:494) and PRINTS that old value — re-declaring a
+    -- default retroactively makes earlier objects carry it explicitly.
+    ensures:
+        object_values_unchanged(graph, kind, name)
+            and old_default_prints_explicitly(graph, kind, name)
+}
+
+rule GraphKindUpdatePinsUnoverriddenChildren {
+    when: DeclareAttribute(graph, kind, name, value)
+    requires: kind = graph and updates_local(graph, kind, name)
+
+    -- attr.c:232-252 unviewsubgraphsattr: updating a graph-kind default
+    -- pins each DIRECT subgraph that has no local definition of the name —
+    -- the child gets a local entry holding its CURRENT effective value —
+    -- so the new default stops propagating to children that never
+    -- overrode it. Only AGRAPH kind does this; node/edge kinds have no
+    -- child dicts to pin.
+    ensures:
+        for child in graph.children:
+            not local_declared(child, name) implies child_pinned(child, name)
+}
+
+rule GraphKindSetAlsoSetsOwnValueAndLocalDict {
+    when: DeclareAttribute(graph, kind, name, value)
+    requires: kind = graph
+
+    -- attr.c:305-306 + agxset_ :497-519: every graph-kind declaration ends
+    -- with an agxset_ on the declaring graph object itself — the own value
+    -- moves AND the local dict entry is updated or inserted (an insert
+    -- here is what makes a later assignment at a subgraph hit the
+    -- update-local branch, and with it child pinning). agxset_ NEVER calls
+    -- unviewsubgraphsattr, so this write alone pins no children.
+    ensures:
+        own_value_follows(graph, name, value)
+            and local_dict_entry_present(graph, name)
+}
+
+rule UndeclaredNameReadsNullAndSetFails {
+    when: ReadAttribute(obj, name)
+
+    -- attr.c:447-455 agget: an undeclared name yields NULL — the comment
+    -- records this deliberately changed from "" — and never creates
+    -- anything. attr.c:464-472 agset_: setting an undeclared name FAILS
+    -- without declaring it; agsafeset (:559-597) is the
+    -- declare-with-default-then-set wrapper for callers that want
+    -- creation. agxget (:457-462) reads by sym id and asserts the id is in
+    -- range.
+    ensures:
+        (declared_on(obj, name) implies read_matches_effective(obj, name))
+            and (not declared_on(obj, name)
+                implies read_absent_and_set_fails(obj, name))
+}
+
+rule ProtoSeedIsCopiedIntoEveryNewMainGraph {
+    when: OpenGraph(graph, kind, strict, name)
+    requires: graph.is_main
+
+    -- attr.c:102-128 agmakedatadict: a main graph (no parent) does NOT
+    -- view the ProtoGraph — it COPIES all three of the proto's dicts at
+    -- open time, fresh syms keeping id/print/fixed (:117-126; the comment
+    -- explains why a view would be wrong). Later proto changes never
+    -- propagate. This is how the built-in `node [label="\N"]` default
+    -- (seeded by gvc's proto graph) appears in every graph; the port
+    -- performs the same seed once per parse before any statement
+    -- (parser.rs:494-500).
+    ensures:
+        defaults_copied_from_proto(graph)
+            and proto_changes_never_propagate(graph)
+}
+
+-- ## F. Naming and canonical form ----------------------------------------
+
+rule AgnameofClassRules {
+    when: ReadName(obj)
+
+    -- id.c:145-169 agnameof: internal name map first (names starting with
+    -- the local prefix live ONLY there — agmapnametoid id.c:104-131 routes
+    -- them past the disc map); then the disc print (the interned string
+    -- for named objects, NULL for anonymous ids); then the fallback —
+    -- graphs and nodes synthesize "%<id>", EDGES return NULL. A named
+    -- edge's key is its name; an anonymous edge has none. The canonical
+    -- writer treats a name starting with '%' as absent (write.c:340-343;
+    -- is_anonymous write.c:373-388) and prints an anonymous edge with no
+    -- key at all.
+    ensures: name_matches_class_rules(obj, config.local_name_prefix)
+}
+
+rule AnonymousIdsAreSyntheticAndSharedPerMainGraph {
+    when: AnonymousObjectCreated(obj)
+
+    -- id.c:61-63: anonymous objects draw counter*2+1 (odd) from ONE
+    -- counter per main graph shared across node/edge/graph kinds; named
+    -- objects draw the interned string address (even). Only the
+    -- anonymous-vs-named distinction is observable (see ORACLE NOTE): the
+    -- writer never prints an anonymous id, and the port's sequential "%"
+    -- counter (model.rs:1357-1362) is observationally equivalent.
+    ensures:
+        anonymous_id_synthetic(obj) and anonymous_ids_shared_per_main_graph(obj)
+}
+
+rule CanonQuotingGrammar {
+    when: WriteCanonical(graph, channel)
+
+    -- write.c:113-204 _agstrcanon, the exact decision order:
+    --  - empty string prints as "" (:128-129);
+    --  - quotes are NEEDED when: a '"' appears outside a recognized
+    --    escape (:136-138); the text contains a recognized escape
+    --    sequence (\E \G \H \L \N \T \l \n \r \\ \" — write.c:75-108)
+    --    (:139-141); the text starts numeric (digit/'.'/'-') and then
+    --    deviates — a '-' after the first char, a second '.', or a
+    --    non-digit (:142-158); any char outside alnum/'_'/non-ascii
+    --    appears (:161-163);
+    --  - a one-character "." or "-" is quoted (:195);
+    --  - a case-insensitive keyword match — node edge strict graph
+    --    digraph subgraph (:122-125, strcasecmp :200-202) — is quoted;
+    --  - otherwise the string prints BARE, and when quoting is needed the
+    --    surrounding quotes are always emitted.
+    --  Long strings break at max_outputline with a backslash-newline
+    --  continuation only after a non-id char (:174-191); the `linelength`
+    --  attribute overrides it when digit-leading and (0 or >=
+    --  min_outputline) and <= INT_MAX (write.c:672-677, agwrite).
+    ensures:
+        canon_strings_follow_quoting_grammar(channel,
+            config.max_outputline, config.min_outputline)
+}
+
+rule HtmlBitRidesOnTheStoredValue {
+    when: WriteCanonical(graph, channel)
+
+    -- The html flag is a bit on the interned string (refstr.c:32-36;
+    -- equality pairs content WITH the bit, :48-53), set by agstrdup_html
+    -- and kept by every copy of the value — declaration defaults and
+    -- object slots alike (attr.c:83, :176-182, :216-220). agstrcanon
+    -- prints such a value as <...> verbatim, unquoted and unescaped
+    -- (write.c:209-213, :219-225).
+    ensures:
+        html_values_print_as_angle_brackets(graph)
+            and html_bit_travels_with_copies(graph)
+        and for decl in AttributeDecls where decl.html:
+            html_default_prints_as_angle_brackets(graph, decl)
+            -- attr.c:83/:176-182: the default itself carries the bit, so
+            -- write_dict prints it as <...> (write.c:583-584).
+}
+
+rule NamesCanonicalizeWithoutTheHtmlBranch {
+    when: WriteCanonical(graph, channel)
+
+    -- write.c:353 (graph name) and :462 (edge key) canonicalize through
+    -- _agstrcanon directly: a NAME is never tested for the html bit (only
+    -- agstrcanon's dict-VALUE path checks it). Attribute names and values
+    -- in write_dict / write_nondefault_attrs DO take the html check
+    -- (:290-292, :502-504).
+    ensures:
+        names_use_plain_grammar(graph) and attr_values_consult_html(graph)
+}
+
+-- ## G. Dict discipline (cdt as cgraph uses it) ---------------------------
+
+rule EveryCgraphDictIsAnOrderedSet {
+    when: OpenGraph(program, graph, kind, strict, name)
+
+    -- cgraph opens every dict with Dttree — the ordered-set method
+    -- (graph.c:72-78, attr.c:108-110, imap.c:118-121; dttree.c:304-310,
+    -- where Dttree is an alias of Dtoset). Enumeration is therefore
+    -- COMPARATOR order everywhere, and no hash container ever exposes an
+    -- order: the node id-table (node.c:373-560 node_set) and the string
+    -- pool (refstr.c:56+ strdict) are membership-only. Consequence: probe
+    -- traffic (dtsearch) can never perturb any enumeration order, and the
+    -- port must not let Dict lookups influence what any walk yields
+    -- (cdt.rs keeps dthash's move-to-front for semantic alignment only).
+    ensures:
+        dict_orders_are_comparator_only(graph)
+            and lookups_are_order_invisible(graph)
+}
+
+rule EnumerationComparatorsAreFixed {
+    when: TraverseGraph(graph)
+
+    -- The comparators, and the observable orders they pin:
+    --  - nodes: AGSEQ = creation order (node.c:43-56 walk, :283-290
+    --    comparator) — the port's root node-table order (model.rs:812-825);
+    --  - out-edges of one node: (head AGSEQ, edge AGSEQ) — edge.c:388-402
+    --    agedgeseqcmpf compares e->node (the OTHER endpoint) first;
+    --  - in-edges: (tail AGSEQ, edge AGSEQ) by the same comparator;
+    --  - agfstedge/agnxtedge yield all out-edges then all in-edges,
+    --    skipping an edge's in-image after its out-image so each edge
+    --    appears once (edge.c:89-116);
+    --  - subgraphs: creation order (graph.c:244-254);
+    --  - attribute dicts: name order — AgDataDictDisc keys the tree on
+    --    the sym name with the default string comparator (attr.c:34-41),
+    --    so agnxtattr and the writer's dict loops are lexicographic byte
+    --    order.
+    ensures:
+        nodes_in_creation_order(graph)
+            and out_edges_by_head_then_edge(graph)
+            and subgraphs_in_creation_order(graph)
+            and attributes_in_name_order(graph)
+}
+
+rule ViewpathShadowingIsLocalFirst {
+    when: WriteCanonical(graph, channel)
+
+    -- dtview (dtview.c:92-124) chains each subgraph's dicts to its
+    -- parent's same-kind dicts (attr.c:111-117): lookups fall through
+    -- local -> ancestors (agdictsym with the view, attr.c:276; suspended
+    -- for the local-only probe aglocaldictsym :138-144), and inserts land
+    -- locally. The canonical writer's dict loop suspends the view and
+    -- consults the parent only for its empty-and-unprinted skip rule
+    -- (write.c:268-280): a default line is skipped only when the value is
+    -- empty, unprinted, AND (no parent or the parent's entry is also
+    -- empty with print set).
+    ensures:
+        effective_default_is_nearest_declaration(graph)
+        and for decl in AttributeDecls where decl.declared_at = graph:
+            dict_line_skipped(graph, decl) =
+                (decl.default_value = "" and not decl.print
+                    and parent_entry_also_empty_and_printed(graph, decl))
+}
+
+rule WildcardProbesOnlyReachSingletonPairs {
+    when: RequestEdge(graph, tail, head, key, edge)
+
+    -- The id-keyed edge dict orders by (tail id, edge id) — edge.c:373-385
+    -- agedgeidcmpf — NOT by creation order, so a wildcard probe (objtype
+    -- 0, any id) would return the smallest edge ID of the pair rather than
+    -- the first-created. This is unobservable: wildcard probes occur only
+    -- in ok_to_make_edge and in agedge's anonymous+strict probe
+    -- (edge.c:227-231, :264-269), both strict-graph-only, and a strict
+    -- graph holds at most one edge per (t,h) pair — where id order and
+    -- creation order cannot disagree.
+    ensures: graph.strict or wildcard_probe_unambiguous(graph)
+}
+
+rule DegreeCountingTreatsSelfLoopsOnce {
+    when: TraverseGraph(graph)
+
+    -- graph.c:169-177 agnedges counts via OUT only so each self-loop is
+    -- counted once; graph.c:231-242 agdegree(in,out) counts both images
+    -- and therefore double-counts self-loops; agcountuniqedges (:213-229)
+    -- subtracts the loop's in-image explicitly. Enumeration side:
+    -- edge.c:89-116 agnxtedge skips loops as in-edges (comment: "so that
+    -- we only see each edge once").
+    ensures:
+        edge_count_counts_loops_once(graph)
+            and degree_counts_loops_twice(graph)
+        and for e in graph.edges:
+            self_loop_images_counted_consistently(graph, e)
+}
+
+-- ## H. Canonical write selection -----------------------------------------
+
+rule EachNodeAndEdgePrintsOnceAtDeepestFirstOpportunity {
+    when: WriteCanonical(graph, channel)
+
+    -- write.c:696-716 subgdfs numbers graphs in preorder; write.c:625-647
+    -- write_body emits subgraphs FIRST (write_subgs :630/:434-448), then
+    -- per node in creation order the node and its out-edges.
+    -- write_node_test (:555-563) and write_edge_test (:595-599) suppress
+    -- anything already stamped by a deeper-visited (sub)graph: every node
+    -- and edge prints at most once, at the innermost-first opportunity,
+    -- and an edge prints only where both endpoints are members.
+    ensures:
+        each_node_prints_at_most_once(graph, channel)
+            and each_edge_prints_at_most_once(graph, channel)
+            and body_order_subgraphs_first(graph, channel)
+}
+
+rule NodePrintsOnlyAsSingletonOrWhenNonDefault {
+    when: WriteCanonical(graph, channel)
+
+    -- write.c:555-563 write_node_test: a node prints in graph g iff not
+    -- already written above AND (it has no incident edges IN g — write.c:
+    -- 414-417 checks agfstin/agfstout of THIS graph — OR some attribute
+    -- differs from its default, write.c:419-432, where "differs" compares
+    -- the stored value against the CURRENT sym defval; C compares interned
+    -- pointers (:427), the port compares (content, html) pairs
+    -- (write.rs:703-718) — equivalent under interning, RULEBOOK print-bit
+    -- note). The head endpoint of an edge is offered for printing right
+    -- before the edge (:636-643).
+    ensures:
+        for img in graph.members:
+            prints_as_singleton_or_nondefault(graph, img.node, channel)
+}
+
+rule IrrelevantAnonymousSubgraphsAreSpliced {
+    when: WriteCanonical(graph, channel)
+
+    -- write.c:390-412 irrelevant_subgraph + :434-448 write_subgs: an
+    -- ANONYMOUS subgraph (write.c:373-388: odd id, or a name starting
+    -- with the local prefix) whose own graph-kind values all equal the
+    -- parent's own values (slots where both sides hold values are
+    -- strcmp'd, :398-405) and whose local node/edge default dicts are
+    -- empty prints NO header — its body is spliced into the parent's at
+    -- the same position (write_subgs recurses without hdr/trl). A named
+    -- subgraph, one differing value, or one local node/edge declaration
+    -- makes it a real `subgraph { ... }` block.
+    ensures:
+        for child in graph.children:
+            prints_header(child, channel) =
+                not (child.anon_member
+                    and own_values_equal_parent(child)
+                    and no_local_node_or_edge_declarations(child))
+}
+
+rule NamedEdgeKeysPrintAndPortsMoveToSyntax {
+    when: WriteCanonical(graph, channel)
+
+    -- write.c:450-468 write_edge_name: an edge with a name prints
+    -- `[key=<name>]` (canonicalized through the plain grammar); when the
+    -- edge's attributes were already printed by an earlier image, the key
+    -- alone is still emitted (:615-619). The tailport/headport attribute
+    -- VALUES never print in the attribute list (:488-493) — write_port
+    -- (:565-593) renders a non-empty value as `:<port>` after the node
+    -- name, splitting on the first ':' into `:a:b` when both parts exist;
+    -- html values print as <...>.
+    ensures:
+        named_edges_print_key(graph, channel)
+            and port_values_absent_from_attr_lists(graph, channel)
+            and ports_render_as_colon_syntax(graph, channel)
+}
+
+-- ## I. Diagnostics (agerr) -----------------------------------------------
+
+rule TwoDiagnosticClassesWithFixedPrefixes {
+    when: RaiseDiagnostic(level, message)
+    requires: level in {warning, error}
+
+    -- agerror.c:86-128 out(): the default sink prints "Error: " for AGERR
+    -- and "Warning: " for AGWARN, then the formatted message, to stderr —
+    -- no trailing newline is added (messages carry their own). agerrorf /
+    -- agwarningf are the two entry points cgraph itself uses (:167-181);
+    -- AGPREV continuations append without any prefix. The port mirrors
+    -- this as Diagnostics, with the Aborted message being C's literal
+    -- bytes (layout/mod.rs; RULEBOOK DEV-009).
+    ensures: rendered_with_class_prefix(level, message)
+}
+
+rule ReportThresholdDefaultsToReportingEverything {
+    when: RaiseDiagnostic(level, message)
+
+    -- agerror.c:28 (agerrlevel starts at AGWARN), :130-155 agerr_va: any
+    -- level >= the threshold reports immediately; with the default
+    -- threshold both classes report. agseterr(AGMAX) silences immediate
+    -- reporting (:143-149) and buffers non-continuation messages for
+    -- aglasterr (:46-62, :151-154), which hands back the buffered text
+    -- and keeps it for repeat reads. The threshold never changes on the
+    -- dot path.
+    ensures:
+        reported_immediately(level, message)
+            and aglasterr_available_when_suppressed(message)
+}
+
+rule RecordedErrorMaximumDrivesTheExitCode {
+    when: RaiseDiagnostic(level, message)
+
+    -- agerror.c:137-141: agerrno stores the last level and agmaxerr keeps
+    -- the MAXIMUM level ever recorded, whether or not the message was
+    -- reported; agerrors (:183) returns it and agreseterrors (:185-189)
+    -- resets it. This monotone counter is the recorded-error signal the
+    -- CLI folds into its exit status (RULEBOOK DEV-009: CONTINUE-class
+    -- sites finish and emit, then exit 1 via this counter; ABORT-class
+    -- sites exit immediately with zero stdout). The default sink also
+    -- escapes control characters (non-space) as backslash + three octal
+    -- digits (:65-83).
+    ensures:
+        recorded_is_running_maximum(level)
+            and stderr_escapes_control_chars(message)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant ContainmentIsUpwardClosed {
+    for g in Graphs:
+        for img in g.members:
+            membership_upward_closed(g, img.node)
+        and for eimg in g.edge_images:
+            edge_membership_upward_closed(g, eimg.edge)
+            -- installedge/agnxtedge's early stop means the first holder
+            -- owns the propagation; every installed image still sits on a
+            -- fully-connected path to the root (edge.c:166-186,
+            -- node.c:109-115).
+}
+
+invariant OneRecordPerNamePerMainGraph {
+    for g in Graphs where g.is_main:
+        for n in g.nodes:
+            no_other_node_named(g, n)
+                -- node.c:143-171: agnode returns the existing record for
+                -- a known name; strictness plays no part in identity.
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "C's anonymous-id counter strides by 2 (odd ids only, id.c:61-63) while the port uses a sequential %1,%2,... counter shared by anonymous edge keys and subgraph names (model.rs:1357-1362). The numbers never reach output (agnameof's fallback and is_anonymous test only parity/prefix), so this is believed unobservable — confirm the port should keep the simpler counter."
+open question "agnameof's '%<id>' fallback for anonymous graphs/nodes writes into ONE static 32-byte buffer (id.c:161-165), so two retained results clobber each other; the port returns fresh strings. No dot-path caller retains two, but should the deviation be documented in the README known-gaps list if non-dot API consumers ever appear?"
+open question "The port's model.rs:24-27 module doc justifies Dict::get_mtf by claiming C's node-table dtsearch 'reorders the chains the enumeration walks' — but cgraph's n_seq is a comparator-ordered Dttree (graph.c:72, node.c:283-290) whose enumeration probes cannot reorder, and C's hash containers (node_set, refstr) expose no enumeration order at all. The observable behavior (creation-order enumeration, lookups order-invisible) matches; should the doc's rationale be corrected at the next touch of that file?"
+open question "agerror.c out() passes the ORIGINAL level (:147) to the prefix chooser, so an agerr(AGMAX,...) call would print 'Warning: ' while being recorded as an error (:137 converts AGMAX to AGERR for the counter). No dot-path site uses AGMAX; is this quirk in scope if the diagnostics pass ever widens?"
+
+------------------------------------------------------------
+-- Controller rulings at review (2026-10-02, TA wave) — resolves all four
+-- open questions above. Port law is byte-exactness (RULEBOOK §0); rules
+-- as written are the contract.
+------------------------------------------------------------
+
+ruling "Anonymous-id counter (port sequential %1,%2,... vs C's odd-stride
+  id.c:61-63): KEEP the port's simpler counter permanently. The agent
+  verified the numbers never reach output (agnameof's '%<id>' fallback and
+  the is_anonymous test consume only the parity/prefix); canon_fuzz's
+  542-case baseline heavily exercises anonymous subgraphs and has never
+  shifted. C's stride is not semantic here."
+ruling "agnameof '%<id>' single static 32-byte buffer (id.c:161-165):
+  UB-only deviation — the port's fresh strings are strictly safer and no
+  dot-path caller retains two. Document it as a spec deviation now; add a
+  README known-gaps entry ONLY if a non-dot public API consumer ever
+  appears (defer to an M2-era ruling)."
+ruling "model.rs:24-27 stale Dict::get_mtf rationale: the recorded
+  justification is WRONG about C's mechanism (n_seq is a comparator-ordered
+  Dttree whose probes cannot reorder; hash containers expose no order) —
+  the agent's reading is verified. Fix the comment in the weed-cleanup
+  batch (doc-only, controller inline); observable behavior matches C and
+  needs no code change."
+ruling "agerror.c AGMAX prefix quirk (prints 'Warning: ' while recorded as
+  an error): OUT OF SCOPE — no dot-path site uses AGMAX. The spec records
+  it as a latent-C quirk note; revisit only if the diagnostics surface
+  ever widens."

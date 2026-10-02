@@ -181,7 +181,7 @@ rule EmptyPortStringYieldsCentre {
     let pt = EdgePort{edge: edge, end: end}
     requires: exists pt
 
-    -- poly_port shapes.c:2886-2887 and record_port shapes.c:3739-3740:
+    -- poly_port shapes.c:2885-2886 and record_port shapes.c:3739-3740:
     -- empty portname returns Center = {theta = -1, clip = true} with every
     -- other field zero/false (shapes.c:38). chkPort still assigns
     -- name = port_string = "" (utils.c:502-503). ND_has_port is NOT set
@@ -256,7 +256,7 @@ rule BarePortNameIsWholeCompass {
     -- (portname, NULL). The NULL compass becomes "_" only where a port
     -- function hands compassPort an explicit compass argument: record_port
     -- (shapes.c:3742-3743) and poly_port's html-table branch
-    -- (shapes.c:2886-2887). The non-html poly branch passes the portname
+    -- (shapes.c:2885-2886). The non-html poly branch passes the portname
     -- ITSELF as the compass spelling (shapes.c:2910) - see
     -- PolygonPortNameIsCompass. The portname is also recorded in name.
 
@@ -295,7 +295,7 @@ rule FieldPortOnHtmlLabel {
 
     let cell = HtmlCell{port_id: port_name, node: end_node}
 
-    -- poly_port shapes.c:2892-2897: for an html-labelled node, html_port
+    -- poly_port shapes.c:2890-2896: for an html-labelled node, html_port
     -- (htmltable.c:918-929) looks the portname up in the label's cells.
     -- Matching is CASE-INSENSITIVE strcasecmp on the cell PORT attribute
     -- (htmltable.c:877-911), unlike record ids which are case-sensitive.
@@ -504,7 +504,7 @@ rule RankdirAdjustment {
     -- cw-rotated by 90*rankdir (shapes.c:2856), side is inverted per
     -- rankdir via invflip_side (shapes.c:2857-2860, implementation
     -- shapes.c:2548-2606), theta via invflip_angle (shapes.c:2863,
-    -- implementation shapes.c:2608-2635). beginpath/endpath then anchor
+    -- implementation shapes.c:2606-2635). beginpath/endpath then anchor
     -- the spline at node centre + port.p (splines.c:390, :587).
 
     let pt = EdgePort{edge: edge, end: end}

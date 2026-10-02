@@ -1,0 +1,983 @@
+-- allium: 3
+-- dot-language.allium
+--
+-- Scope: the DOT INPUT LANGUAGE of Graphviz 16.1.0 - the lexical layer and
+--   the parser that turns a source text into a cgraph model, i.e. everything
+--   observable between "bytes handed to agread/agconcat" and "the graph
+--   object tree exists (or does not)". Token classes (names, numerals,
+--   quoted strings, HTML strings, comments, the @ EOF sentinel), the
+--   graphType fixup, the `#line` directive, the grammar's statement forms
+--   (node / edge / attr statements, edge chains, subgraphs, default-attr
+--   statements), node:port:compass lexing, strict-graph dedup at parse
+--   time, the edge-identity rules (explicit key, %-prefixed key, anonymous),
+--   the error/recovery model with exact diagnostics, and the multi-graph
+--   stream resume point.
+-- Source of truth: Graphviz 16.1.0 C sources under
+--   /home/nzinfo/src.svg/graphviz-16.1.0 (lib/cgraph/scan.l,
+--   lib/cgraph/grammar.y + generated grammar.c, lib/cgraph/id.c,
+--   lib/cgraph/imap.c, lib/cgraph/edge.c, lib/cgraph/attr.c,
+--   lib/cgraph/agerror.c, lib/cgraph/io.c, lib/cgraph/write.c,
+--   lib/common/input.c, lib/common/const.h, lib/gvc/gvc.c,
+--   lib/gvc/gvcontext.c, cmd/dot/dot.c). Every rule cites the file:line it
+--   was distilled from. Behaviours marked ORACLE were probed against the
+--   reference binary (cross-validate/ref-root/bin/dot, 16.1.0) and are
+--   byte-checked including the exit code. Port counterparts cite
+--   graphviz/src/cgraph/lexer.rs and parser.rs so each rule is falsifiable
+--   against the port.
+-- Excludes: the HTML-like-label grammar INSIDE an html string
+--   (html-parse.allium), the plain-label escape grammar
+--   (label-escapes.allium), port RESOLUTION geometry (port-resolution.allium
+--   / port-labels.allium), attribute semantics the layout and writers read
+--   (attach-attrs.allium), and the canonical writer's quoting/decision rules
+--   beyond the few points where they make parse-time facts observable.
+--
+-- METHOD NOTE: the C "parser support" files named by the brief (aglex.c,
+-- agparse.c, parser.y) do not exist in 16.1.0 - the lexer lives wholly in
+-- scan.l (flex, generated into scan.c, prefix `aag`) and the parser in
+-- grammar.y (bison, generated into grammar.c), with the reader actions
+-- (startgraph/attrstmt/endedge/...) in grammar.y's third section. id.c is
+-- the ID-allocation discipline; imap.c the %-prefixed internal-name map.
+-- This file distills from the .l/.y sources, never from the generated
+-- scan.c/grammar.c except to cite the verbatim generated action.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum GraphKind { undirected | directed }
+-- graphtype in grammar.y:156 (T_graph = 0, T_digraph = 1).
+
+enum ParseOutcome { graph_parsed | no_graph | parse_failed }
+-- graph_parsed = `graph : hdr body`; no_graph = `graph : /* empty */`
+-- (grammar.y:144, empty or comment-only input, silent, exit 0);
+-- parse_failed = `graph : error` (grammar.y:143) or a scanner fatal.
+
+enum DiagnosticClass { error | warning }
+-- error = agerrorf (agerror.c:167-173), warning = agwarningf
+-- (agerror.c:175-181). agerror.c:130-155 records the max level in
+-- agmaxerr, which is the process exit-code input.
+
+enum TokenForm { name | number_text | quoted | html | edge_op | punctuation | plus | end_of_input }
+-- The full token alphabet the parser consumes. The four ATOM payloads
+-- (name = `{NAME}` T_atom, number_text = `{NUMBER}` T_atom carrying the
+-- raw text, quoted = `"..."` T_qatom from the qstring state, html =
+-- `<...>` T_qatom from the hstring state, stored via agstrdup_html,
+-- scan.l:231-234) plus the edge operator (or its bare `-` mismatch,
+-- lexer.rs:49-58), the structural punctuation `{ } [ ] , ; : =`, the `+`
+-- of qatom concatenation, and end of input (real or the `@` sentinel).
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity DotSource {
+    text: String                    -- the input text; the CLI boundary
+                                    --   projects raw bytes one char per
+                                    --   byte (RULEBOOK P13)
+    display_name: String            -- C yyextra->InputFile: the agconcat
+                                    --   filename spelling, replaced by a
+                                    --   `#line N "file"` directive
+                                    --   (scan.l:157-159, :236-241)
+    line_number: Integer            -- yyextra->line_num, 1-based, starts 1
+                                    --   (grammar.y:44, agconcat :637)
+    graph_type_fixed: GraphKind?    -- yyextra->graphType: null until the
+                                    --   FIRST graph/digraph keyword
+                                    --   (scan.l:128-129)
+    html_nest: Integer              -- yyextra->html_nest, 1 at hstring open
+    string_buffer: String           -- yyextra->Sbuf, the qstring/hstring
+                                    --   accumulator
+
+    tokens: Token with source = this
+    parse: ParseRun with source = this
+}
+
+entity Token {
+    source: DotSource
+    form: TokenForm
+    text: String                    -- yytext: for name/number_text the
+                                    --   scanned text; for quoted the
+                                    --   UNquoted collected value; for html
+                                    --   the text between the outer angle
+                                    --   brackets; for a quoted-token error
+                                    --   quote C shows ONE `"` (scan.l:137)
+    html_flag: Boolean              -- agstrdup_html bit, set only for the
+                                    --   html form (scan.l:231-234), CLEARED
+                                    --   by `+` concatenation (grammar.y:495)
+    line: Integer
+}
+
+entity ParseDiagnostic {
+    parse: ParseRun
+    class: DiagnosticClass
+    text: String                    -- aagerror: "[%s: ]<detail> in line
+                                    --   %d[ near '%s']\n" - the %s prefix
+                                    --   is DotSource.display_name
+                                    --   (scan.l:157-163); chkNum warning:
+                                    --   "syntax ambiguity - badly delimited
+                                    --   number '%s' in line %d of %s splits
+                                    --   into two tokens\n" (scan.l:299-300)
+}
+
+entity ParseRun {
+    source: DotSource
+    outcome: ParseOutcome
+    graph_kind: GraphKind?          -- the header's graphtype, set by
+                                    --   startgraph (grammar.y:568-578)
+    strict: Boolean                 -- optstrict, grammar.y:154
+    name: String?                   -- optgraphname; null reserves an
+                                    --   anonymous id (id.c:62-63)
+    diagnostics: ParseDiagnostic with parse = this
+    errors: diagnostics where class = error
+    warnings: diagnostics where class = warning
+    frames: ScopeFrame with run = this
+    produced: GraphProduced? with run = this
+    exit_code: Integer              -- the process exit this run feeds
+                                    --   (see rule WarningClassesAndExitCode)
+}
+
+entity ScopeFrame {
+    run: ParseRun
+    depth: Integer                  -- 0 = the root body; bison fails at
+                                    --   3333 open bodies (rule
+    --                                --   MemoryExhaustedBoundary)
+    nodes: List<String>             -- gstack_t nodelist (grammar.y:98)
+    edges: List<String>             -- gstack_t edgelist
+    attrs: List<String>             -- gstack_t attrlist
+    last_subgraph: Boolean          -- gstack_t.subg, set by closesubg
+                                    --   (grammar.y:597-606)
+}
+
+entity GraphProduced {
+    run: ParseRun
+    kind: GraphKind
+    strict: Boolean
+    named: Boolean                  -- is_anonymous inverse, write.c:373-388
+    node_count: Integer
+    edge_count: Integer
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    yy_buf_size: Integer = 16384            -- YY_BUF_SIZE quoted by the
+                                            --   aagerror scan messages,
+                                            --   scan.l:166/:173/:180
+    bodies_that_parse: Integer = 3332       -- max open bodies the bison
+                                            --   stack accepts (root `{` +
+                                            --   3331 `{`), ORACLE-probed
+    bodies_that_fail: Integer = 3333        -- first failing depth:
+                                            --   "memory exhausted";
+                                            --   YYMAXDEPTH/2 = 5000 is
+                                            --   grammar.y:590's own guard
+                                            --   and is UNREACHABLE
+    line_number_max: Integer = 2147483647   -- C int (%d) semantics of
+                                            --   ppDirective's sscanf,
+                                            --   scan.l:254
+    keyword_count: Integer = 6              -- node edge graph digraph
+                                            --   strict subgraph; write.c
+                                            --   :120-123 TOKENLIST "must
+                                            --   agree with scan.l"
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+
+------------------------------------------------------------
+-- Cluster A - the lexical layer (scan.l)
+------------------------------------------------------------
+
+rule IdentifierByteClasses {
+    when: TokenScanned(pipeline, src, tok)
+
+    -- scan.l:106-110: LETTER = [A-Za-z_\200-\377] (EVERY byte >= 0x80 is
+    -- an ID byte, deliberately locale-independent, scan.l:97-103 comment),
+    -- DIGIT = [0-9], NAME = LETTER (LETTER|DIGIT)*, ID = NAME|NUMBER.
+    -- Consequence (ORACLE): identifiers may carry arbitrary high bytes;
+    -- `1<0xC3><0xA9>` lexes as the number `1` plus the name `é`-bytes.
+    -- Flex longest-match semantics: ties are broken by rule order, and a
+    -- longer match always wins - which is what makes the keyword rules and
+    -- the BOM rule lose to {NAME} when the continuation is an ID char.
+
+    requires: tok.form = name
+
+    ensures: tok.text.matches_name_grammar()
+}
+
+rule NumberFormsAreTextual {
+    when: TokenScanned(pipeline, src, tok)
+
+    -- scan.l:109: NUMBER = [-]?(({DIGIT}+(\.{DIGIT}*)?)|(\.{DIGIT}+))
+    --   (\.|{LETTER})? - an optional sign, digits with an optional
+    --   fractional part OR a bare fractional part, and AT MOST ONE
+    --   trailing `.` or LETTER. There is NO exponent form: `1e-3` is NOT
+    --   a number (rule NumberSplitWarning). A trailing letter (or `.`)
+    --   IS always absorbed into the match when present - a {NAME} cannot
+    --   start at the digit, so the longer NUMBER wins flex's
+    --   longest-match - and chkNum then splits it back off (rule
+    --   NumberSplitWarning).
+    -- DOT has no numeric type: the token carries the RAW TEXT and that
+    -- text is what the model stores and the canon writer prints (ORACLE:
+    -- `5.` prints `5;`, `.5` prints `.5;`, `-5` prints `-5;`,
+    -- `1..2` splits). The port keeps (value: f64, raw: String) but the
+    -- model stores `raw` (lexer.rs:661-662, parser.rs:755).
+
+    requires: tok.form = number_text
+
+    ensures: tok.text.is_raw_source_slice()
+}
+
+rule NumberSplitWarning {
+    when: TokenScanned(pipeline, src, tok)
+
+    -- scan.l:135 + chkNum :288-305: when the matched NUMBER's last
+    -- character is a LETTER, or is a `.` that is not its only dot
+    -- (twoDots :277-281), C prints
+    --   agwarningf("syntax ambiguity - badly delimited number '%s' in
+    --               line %d of %s splits into two tokens\n")
+    -- with the FULL matched text, the current line, and yyextra->InputFile
+    -- (or the literal "input" when unnamed, :294-297) - then
+    -- yyless(leng-1) (:135) puts back ONE character and re-scans, so the
+    -- number token loses its last character.
+    -- ORACLE splits: `1e-3` -> warning '1e', tokens `1`,`e`,`-3` (three
+    -- nodes); `123abc` -> '123a', `123`,`abc`; `1.2.3` -> '1.2.',
+    -- `1.2`,`.3`; `1.x` -> '1.x', `1.`,`x`; `1..2` -> '1..', `1.`,`.2`.
+    -- `-5`, `.5`, `5.` are single tokens with no warning. The warning is
+    -- WARNING class: parse succeeds, exit 0. Port: lexer.rs:594-663
+    -- (warning drain via Lexer::take_warnings, parser.rs:287-299).
+
+    ensures: ParseDiagnostic(src.parse, warning, "syntax ambiguity - " +
+                       "badly delimited number '" + tok.text + "' in line " +
+                       tok.line + " of " + src.display_name +
+                       " splits into two tokens\n")
+    ensures: src.parse.outcome != parse_failed
+}
+
+rule KeywordMatchingIsCaseInsensitive {
+    when: TokenScanned(pipeline, src, tok)
+
+    -- scan.l:126-131 match the six literals node/edge/graph/digraph/
+    -- strict/subgraph; the reference build generates scan.c with flex
+    -- --case-insensitive (lib/cgraph/Makefile.am:34), so ANY case spells a
+    -- keyword and the keyword text can NEVER be an atom - `digraph strict
+    -- {a}` is a syntax error near 'strict', `"node"` quoted IS an atom
+    -- (ORACLE: `"node"=x` declares a graph attribute named "node").
+    -- The scanned text keeps its case; the parser matches it
+    -- case-insensitively (parser.rs:1190-1196, write.c:120-123 TOKENLIST
+    -- must agree with scan.l). ORACLE: `Graph {a}`, `STRICT DIGRAPH {a}`,
+    -- `DIGRAPH{a->b}` all parse and canon-print in lowercase.
+
+    ensures: src.keywords_matched_case_insensitively()
+}
+
+rule GraphTypeFixedByFirstHeaderKeyword {
+    when: TokenScanned(pipeline, src, tok)
+
+    -- scan.l:128-129: the graph/digraph keyword rules fix
+    -- yyextra->graphType only if unset (`if (!yyextra->graphType)`), i.e.
+    -- the FIRST such keyword of the parse wins, whatever its case. This is
+    -- a LEXER state, so it exists before the parser commits to a header.
+    -- Observable effect: only through the edge-operator rule below - the
+    -- parser itself accepts exactly one header, whose keyword is always
+    -- the first (grammar.y:149-156), so the fixup and the header agree.
+    -- Each agconcat (each graph of a stream) starts with a fresh scanner,
+    -- hence a fresh graphType (grammar.y:630-650).
+
+    ensures: src.graph_type_fixed_set_once()
+}
+
+rule EdgeOperatorMatchesGraphKind {
+    when: TokenScanned(pipeline, src, tok)
+
+    -- scan.l:132-133: `->` returns T_edgeop only when graphType ==
+    -- T_digraph, `--` only when graphType == T_graph; both consume TWO
+    -- characters either way, and the mismatch yields the bare `-`
+    -- (yytext keeps both characters), which the parser rejects.
+    -- ORACLE: `digraph{a--b}` -> "syntax error in line 1 near '--'";
+    -- `graph{a->b}` -> "... near '->'"; `graph{a--b}` -> one undirected
+    -- edge; a chain inside a subgraph inherits the graph kind
+    -- (`graph{a--{b--c}}` is legal). Port: lexer.rs:49-58, :556-579.
+
+    requires: tok.form = edge_op or tok.form = punctuation
+
+    ensures: src.edgeop_kind_agrees_with(src.graph_type_fixed)
+}
+
+rule QuotedStringCollection {
+    when: TokenScanned(pipeline, src, tok)
+
+    -- scan.l:136-142, the qstring start condition: `"` opens; inside,
+    --   [\\]["]  -> a literal `"`          (escape, :138)
+    --   [\\][\\] -> BOTH backslashes kept  (addstr("\\\\"), :139 - the
+    --               backslash is NOT a general escape character)
+    --   [\\][\n] -> DROPPED: line continuation, line_num++ (:140)
+    --   [\n]     -> KEPT, line_num++       (:141)
+    --   anything else literal (:142).
+    -- The closing `"` ends the token; the value is everything collected.
+    -- ORACLE: `a="x\"y"` stores x"y (canon re-escapes the quote);
+    -- `a="x\\y"` stores two literal backslashes; a backslash before
+    -- anything else is literal; a raw newline inside the quotes survives
+    -- into the value and canon prints it across two lines.
+    -- Adjacent quoted strings are NOT joined: `"a" "b"` is two tokens
+    -- (grammar.y joins only with an explicit `+`, qatom :229-231, and the
+    -- concat value LOSES the html bit - agstrdup, grammar.y:488-500;
+    -- ORACLE: `a=<x>+"y"` stores plain `xy`). Port: lexer.rs:705-764,
+    -- parser.rs:750-780.
+
+    requires: tok.form = quoted or tok.form = html
+
+    ensures: tok.text = src.string_buffer
+    ensures: tok.html_flag = false when tok.form = quoted
+}
+
+rule HtmlStringNesting {
+    when: TokenScanned(pipeline, src, tok)
+
+    -- scan.l:143-147, the hstring start condition: `<` opens with
+    -- html_nest = 1; EVERY `<` increments html_nest and is KEPT in the
+    -- value; EVERY `>` decrements it; the `>` that returns the nest to 0
+    -- CLOSES the token and is NOT kept; newlines are kept and advance the
+    -- line counter; quotes are ordinary characters; there is no escaping
+    -- at this level. The token value is the text BETWEEN the outer angle
+    -- brackets, stored with the html bit (agstrdup_html, :231-234); the
+    -- canon writer re-adds the brackets (ORACLE: `a=< x >` prints
+    -- `a=< x >`; `a=<>` stores the empty string and still prints `a=<>`).
+    -- Consequence: a plain `<b>text</b>` label is `b` plus trailing
+    -- garbage - real html labels need the spaced form `<<b>text</b>>`.
+    -- This file owns only the DELIMITATION; the string's contents are
+    -- html-parse.allium's. Port: lexer.rs:769-820.
+
+    requires: tok.form = html
+
+    ensures: tok.text.excludes_outer_brackets()
+    ensures: tok.html_flag = true
+    ensures: src.html_nest = 0
+}
+
+rule CommentForms {
+    when: TokenScanned(pipeline, src, tok)
+
+    -- scan.l:117-123: `/*` enters the comment state which eats to the
+    -- first `*/` (:118-120) - NOT nesting (ORACLE: `/* /* */a}` parses
+    -- node `a`), spanning newlines (line_num advances via :116);
+    -- `//` eats to end of line (:121); `#` NOT at the start of a line eats
+    -- to end of line (:123). ORACLE: `digraph{a#b\nc}` parses nodes a and
+    -- c. An unterminated block comment is a scanner fatal (rule
+    -- ScanFatalMessages) - but only if the scanner reaches it: the text
+    -- after a graph's closing `}` is never scanned (rule StreamResume).
+
+    ensures: src.comments_discarded()
+}
+
+rule BomSkippedUnlessIdContinues {
+    when: TokenScanned(pipeline, src, tok)
+
+    -- scan.l:125 discards the 3-byte UTF-8 BOM - but the {NAME} rule
+    -- (:106-108) matches LONGER whenever an ID character follows, because
+    -- every BOM byte is in LETTER's \200-\377 class. ORACLE: a file
+    -- starting EF BB BF `digraph{a}` FAILS with
+    -- "syntax error in line 1 near '<BOM>digraph'" (the BOM joined the
+    -- name token, rc 1); a BOM before a non-ID byte is silently skipped.
+    -- Port: lexer.rs:122-132, :362-384 - under the P13 projection the raw
+    -- bytes arrive re-encoded, so the port recognizes BOTH the raw
+    -- EF BB BF spelling and its projected encoding; the skip/absorb
+    -- decision mirrors the longest-match rule.
+
+    ensures: src.bom_absorbed_by_name_when_id_follows()
+}
+
+rule EofSentinelAtSign {
+    when: TokenScanned(pipeline, src, tok)
+
+    -- scan.l:49 + :105 + :115: a literal `@` is GRAPH_EOF_TOKEN and
+    -- returns EOF to the parser; endgraph's aglexeof unputs the same
+    -- character (:191-194) so the real end of input is indistinguishable
+    -- from it. ORACLE: `@digraph{a}` produces NO graph, no message,
+    -- exit 0 (the `graph : /* empty */` production); `digraph{a}@` parses
+    -- the graph; `digraph{a@b}` is a syntax error whose near-text is the
+    -- NON-EMPTY yytext `@` -> "near '@'", rc 1. Port: lexer.rs:519-523,
+    -- parser.rs:337-350 (lexeme() reconstructs "@" vs empty).
+
+    requires: tok.form = end_of_input
+
+    ensures: src.position_is_end_of_parse()
+}
+
+rule PunctuationFallback {
+    when: TokenScanned(pipeline, src, tok)
+
+    -- scan.l:148: any other single character is returned to the parser
+    -- as itself. The structural set the grammar uses: { } [ ] , ; : =
+    -- plus `+` (the qatom concatenation operator, grammar.y:230) and the
+    -- bare `-` of rule EdgeOperatorMatchesGraphKind. ORACLE: `digraph{a
+    -- -b}` -> "near '-'"; `digraph{a=+"x"}` -> "near '+'" (a PLAIN atom
+    -- cannot start a `+` chain - qatom's recursion requires a quoted left
+    -- operand); `digraph{a:b:c:d}` -> "near ':'" (at most two colons).
+    -- A character with no production provokes "syntax error ... near '<c>'"
+    -- (ORACLE: `%%$` -> near '%', rc 1). Port: lexer.rs:479-553.
+
+    ensures: src.unexpected_character_reported_verbatim()
+}
+
+rule LineDirectives {
+    when: LineDirectiveApplied(src, directive)
+
+    -- scan.l:122 routes a `#` AT THE START OF A LINE to ppDirective
+    -- (:247-271); a `#` anywhere else is an ordinary comment (:123).
+    -- ppDirective: skip the literal prefix "line" if present - CASE
+    -- SENSITIVE (startswith, :253; ORACLE: `#LINE 5` is ignored) - then
+    -- sscanf(s, "%d %1[\"]%n", ...) (:254): optional sign and decimal
+    -- digits with C int semantics. lineno <= 0 is ignored (:257-259;
+    -- ORACLE: `#line 0` no effect). On success line_num = lineno - 1
+    -- (:260; the directive's own newline restores lineno, so the NEXT
+    -- line reports as lineno). If a single `"` follows optional
+    -- whitespace, the text to the matching `"` becomes the new
+    -- InputFile (storeFileName :236-241) - which CHANGES BOTH the chkNum
+    -- warning's "of %s" name AND the "Error: %s: " prefix of later
+    -- diagnostics (aagerror :157-159; ORACLE: `#line 100 "foo"` then a
+    -- chkNum line prints "in line 100 of foo", and a later syntax error
+    -- prints "Error: foo: ..."). An empty or unterminated name is not
+    -- stored (:264-268). A directive with no number is an ignored
+    -- comment. Port: lexer.rs:429-476, :322-324; the port SATURATES
+    -- instead of truncating (see open questions).
+
+    ensures: src.line_number = directive.lineno - 1
+    ensures: src.display_name = directive.filename when directive.quoted
+}
+
+------------------------------------------------------------
+-- Cluster B - grammar and parse actions (grammar.y)
+------------------------------------------------------------
+
+rule GraphHeader {
+    when: StatementProcessed(pipeline, parse)
+
+    -- grammar.y:142-158: graph : hdr body | error | /* empty */;
+    -- hdr : optstrict graphtype optgraphname. `strict` is legal ONLY
+    -- before the graph kind (ORACLE: `digraph strict {a}` -> syntax error
+    -- near 'strict'); the graph name is an optional ATOM in any form
+    -- (ORACLE: `digraph 42 {a}` names the graph "42"; `digraph "my name"`
+    -- canon-prints the quoted name). An absent name reserves an anonymous
+    -- id, which the writer treats as no-name (write.c:340-343, :373-388).
+    -- Empty or comment-only input takes the `/* empty */` production:
+    -- NO graph, NO message, exit 0 (ORACLE: empty file, `//` file, and
+    -- `@`-first input all exit 0 silently). `digraph` with no body is a
+    -- syntax error reported with EMPTY yytext ("syntax error in line 1",
+    -- no near-clause). startgraph (grammar.y:568-578) opens the main
+    -- graph and pushes the root body frame. Port: parser.rs:421-509.
+
+    ensures: parse.graph_kind_recorded_from_header()
+}
+
+rule ProtoLabelSeed {
+    when: GraphProduced(pipeline, parse, graph)
+
+    -- The `node [label="\N"]` line in canon is NOT a parser rule: it is
+    -- seeded on the PROTO graph once per process (gvc.c:28/:39,
+    -- agattr_text(NULL, AGNODE, "label", NODENAME_ESC); const.h:80) and
+    -- copied into every main graph's node dict at agopen
+    -- (attr.c:118-125, agcopydict :89-100) with `print` UNSET - the
+    -- writer prints it because the value is non-empty. It lands before
+    -- any statement of the graph. Port: parser.rs:494-500 replicates the
+    -- seed in startgraph. (RULEBOOK P11: the empty graph DOES print it.)
+
+    ensures: graph.node_defaults_contain("label", "\\N")
+}
+
+rule StatementListsNeedNoSeparator {
+    when: StatementProcessed(pipeline, parse)
+
+    -- grammar.y:158-166, :223: optstmtlist/stmtlist accept statements
+    -- back to back; optsemi (`;`) and optseparator (`;` or `,` inside an
+    -- attr list, :223) are all OPTIONAL. ORACLE: `digraph{a "x" "y"}`
+    -- declares THREE nodes; `a=< x > b` is two statements; `a; b; c;`
+    -- and `a[x=1,y=2;z=3]` are accepted. Nothing but `}` or a new
+    -- statement start may follow a statement: `a->b;->c` is a syntax
+    -- error near '->' (an edge operator cannot start a statement).
+    -- Port: parser.rs:533-554, :927-942.
+
+    ensures: parse.statements.self_delimiting()
+}
+
+rule NodeStatementsCreateOnMention {
+    when: StatementProcessed(pipeline, parse)
+
+    -- grammar.y:179-184 + appendnode :396-409: a bare atom (with
+    -- optional :port[:compass]) CREATES the node in the CURRENT graph at
+    -- the moment the production reduces - in source order of first
+    -- mention; a later mention returns the SAME object (agnode create
+    -- semantics). The port models creation order as the canonical node
+    -- order (RULEBOOK P16). A node shared between a subgraph and its
+    -- parent is ONE object (ORACLE: `subgraph s1{a} a` canon-prints `a`
+    -- once, inside s1; `x; subgraph s1{x}` prints x once, inside s1).
+    -- Ports parsed on a bare node statement are stored on the item and
+    -- then DROPPED by endnode (:416-430 applies only attributes):
+    -- ORACLE `digraph{a:p}` declares plain `a`. endnode also binds the
+    -- pending attr list as NODE defaults and applies it to every node of
+    -- the statement's list. Port: parser.rs:644-672, :948-969.
+
+    ensures: parse.node_identity_is_first_mention()
+}
+
+rule PortAndCompassSuffixes {
+    when: StatementProcessed(pipeline, parse)
+
+    -- grammar.y:181-184: exactly `atom ':' atom` or `atom ':' atom ':'
+    -- atom` - the second colon's atom is the COMPASS; a third colon is a
+    -- syntax error at the ':' (ORACLE: `a:b:c:d` -> near ':'). The two
+    -- texts are joined with ':' by concatPort (:502-513) and ride on the
+    -- NODE ITEM of the statement's list; they reach the model only
+    -- through edges, as the ordinary edge attributes tailport/headport
+    -- (mkport :534-544, declared on demand with an empty default and
+    -- never printed as defaults). Subgraph edge endpoints carry NO port
+    -- (edgerhs passes NULL for subgraph members, :523-531). The port
+    -- TEXT is never validated by the parser - unknown port names surface
+    -- later as shape-layer warnings (ORACLE: `graph{a:p -- b:h}` canon
+    -- prints `a:p -- b:h` and warns "node a, port p unrecognized").
+    -- Port: parser.rs:649-672, :1087-1092. Resolution geometry is
+    -- port-resolution.allium.
+
+    ensures: parse.ports_stored_as_edge_attrs_only()
+}
+
+rule EdgeChainsExpandPairwise {
+    when: EdgeStatementProcessed(pipeline, parse)
+
+    -- grammar.y:168-176, :434-484: rcompound is
+    --   T_edgeop {getedgeitems} simple {getedgeitems} rcompound
+    -- so each hop freezes the left operand (the accumulated nodelist, or
+    -- the just-closed subgraph) onto the edge list, and endedge walks
+    -- ADJACENT PAIRS: for each pair, EVERY node of the left element gets
+    -- an edge to EVERY node of the right one (subgraph endpoints expand
+    -- via agfstnode/agnxtnode, :469-479, :516-532). The statement's attr
+    -- list applies to ALL edges created by the statement.
+    -- ORACLE: `{a b} -> {c d} -> x` yields a->c, a->d, b->c, b->d,
+    -- c->x, d->x in exactly that order; `a->b->c [color=red]` colors
+    -- BOTH edges. Attribute groups attach per STATEMENT, not per hop:
+    -- `a->b [color=red] a->c [color=blue]` is two statements.
+    -- Port: parser.rs:616-641, :973-1035.
+
+    ensures: parse.edges_are_cartesian_per_hop()
+}
+
+rule EdgeIdentityAndKeys {
+    when: EdgeStatementProcessed(pipeline, parse)
+
+    -- agedge (edge.c:255-297) + id.c:104-131 + imap.c, driven from
+    -- endedge/newedge (grammar.y:449-484, :546-563):
+    -- * `key="v"` in the statement's attr list is the edge's NAME, not a
+    --   stored attribute: bindattrs skips `key` for AGEDGE
+    --   (grammar.y:315), endedge extracts it (:461-466, last one wins),
+    --   and an explicit non-% key IS the identity - equal keys merge into
+    --   one edge even in a non-strict graph (ORACLE: two `a->b[key="x"]`
+    --   -> one edge; `[key="y"]` adds a second). The writer surfaces the
+    --   name as `[key=v]` (write.c:437-451).
+    -- * a literal `%`-prefixed key goes through agmapnametoid's internal
+    --   path (id.c:108): lookup in the internal map, and on a miss a
+    --   FRESH anonymous id is reserved - it NEVER merges with a
+    --   compiler-generated anonymous edge (edge.c:262: `name == NULL` is
+    --   what triggers the anonymous probe, and "%1" is not NULL).
+    -- * an edge WITHOUT a key probes with the wildcard key only when the
+    --   graph is strict (edge.c:262) - local graph first, reversed pair
+    --   when undirected, then the root (:273-286) - and adopts the edge
+    --   it finds; non-strict graphs always create.
+    -- * ok_to_make_edge (edge.c:223-235) refuses a SECOND edge over the
+    --   same (tail,head) pair - either direction - in a strict graph;
+    --   a refused statement applies NOTHING (newedge's `if (e)`,
+    --   grammar.y:552).
+    -- * an undirected edge may be STORED in the reverse of its statement
+    --   orientation; newedge swaps the ports to follow the STATEMENT
+    --   (:555-558).
+    -- Port: parser.rs:1040-1144 (edge_identity, probe_order, newedge).
+
+    ensures: parse.edge_identity_follows_key_rules()
+    ensures: parse.strict_refuses_second_pair_edge()
+}
+
+rule StrictGraphDedupAtParseTime {
+    when: EdgeStatementProcessed(pipeline, parse)
+
+    -- Strictness is a graph DESCRIPTOR flag set at agopen
+    -- (grammar.y:573), consulted only by edge creation (rule above) -
+    -- node statements dedup in ANY graph because agnode returns the
+    -- existing object. ORACLE: `strict digraph{x a a a->b b->a a->b}`
+    -- canon-prints nodes x,a and edges `a -> b; b -> a;` - the second
+    -- `a->b` vanishes, the reverse-direction edge survives (directed
+    -- strict compares ordered pairs); `strict graph{a--b a--b}` prints
+    -- ONE undirected edge (undirected strict compares both
+    -- orientations); non-strict `graph{a--b b--a}` keeps two.
+
+    requires: parse.strict = true
+
+    ensures: parse.one_edge_per_unordered_pair_when_undirected()
+}
+
+rule DefaultAttributeStatements {
+    when: AttrStatementProcessed(pipeline, parse)
+
+    -- grammar.y:186-193, :355-392: `node`/`edge`/`graph` followed by an
+    -- attr list sets the DEFAULTS of that kind on the CURRENT graph:
+    -- bindattrs (:307-321) declares each name (agattr_text with NULL is
+    -- a search; the "" fallback creates it with `print` unset and seeds
+    -- every EXISTING object of that kind with the default, attr.c
+    -- :275-303), skipping `key` for the edge kind; then attrstmt
+    -- (:377-390) assigns each value via setattr - the default of the
+    -- current graph, and for graph-kind attributes also the graph's own
+    -- value (attr.c:305-306). `sym->print = true` ONLY when the current
+    -- graph is the root (:388-389) - subgraph defaults print through the
+    -- value-differs-from-default path, not the print bit (RULEBOOK T10).
+    -- The `fixed` guard (:380, `if (!asym->fixed || S->g != G)`) is
+    -- reachable only when a command-line -N/-E/-G default locked the
+    -- attribute (input.c:177-194 global_def sets fixed = 1); with no such
+    -- options the setattr branch always runs. Subgraph-scoped defaults do
+    -- NOT propagate upward (ORACLE: `digraph{subgraph{node[shape=box]}x}`
+    -- prints `node [shape=box]` INSIDE the subgraph, and x is unaffected).
+    -- Subgraph graph-kind defaults shadow per subgraph (unviewsubgraphsattr,
+    -- attr.c:232-252). ORACLE: `digraph{edge[color=red] a->b}` prints
+    -- `edge [color=red];` and the edge (whose value EQUALS the default)
+    -- silently carries it. Port: parser.rs:785-892.
+    -- The macro form `node m = [color=red]` (optmacroname :195-197)
+    -- WARNS "attribute macros not implemented" (nomacros :346-349) and
+    -- sets the defaults anyway (ORACLE). The macro-less spelling
+    -- `node m [color=red]` is a SYNTAX ERROR near '[' - once an atom is
+    -- shifted only `=` may follow (ORACLE).
+
+    ensures: parse.defaults_scoped_to_current_graph()
+}
+
+rule BareAssignmentIsGraphDefault {
+    when: AttrStatementProcessed(pipeline, parse)
+
+    -- grammar.y:187 + :209 + :212-213: an `atom = atom` pair at
+    -- statement level (graphattrdefs) is an attrstmt of the GRAPH kind at
+    -- the CURRENT scope - `a=1` inside a body sets the graph attribute
+    -- `a` on the innermost open graph. Quoted keywords are atoms, so
+    -- `"node"=x` declares a graph attribute literally named "node"
+    -- (ORACLE). Setting `layout` on a NON-root graph additionally warns
+    -- "layout attribute is invalid except on the root graph\n" AT PARSE
+    -- TIME (setattr's special case, attr.c:266-268) - ahead of anything
+    -- the layout phase reports. The warning is WARNING class, exit 0.
+    -- Port: parser.rs:560-573, :885-892.
+
+    ensures: parse.bare_assignment_sets_graph_kind()
+}
+
+rule AttrListGroupsAndSeparators {
+    when: AttrStatementProcessed(pipeline, parse)
+
+    -- grammar.y:199-209: optattr is a REPETITION of `[ optattrdefs ]`
+    -- groups, so `a[x=1][y=2]` appends to ONE attr list (ORACLE: canon
+    -- prints `[x=1,\n\ty=2]` on the node); inside a group, assignments
+    -- are separated by an optional `;` or `,`. The attr list of a
+    -- compound statement is OPTIONAL (`optattr` may be empty); the attr
+    -- list of an attrstmt is REQUIRED (`attrlist`, grammar.y:186 -
+    -- `digraph{graph}` alone is a syntax error). Each group's contents
+    -- bind/apply together at the statement's end, not per group.
+    -- Port: parser.rs:906-942.
+
+    ensures: parse.attr_groups_coalesce_per_statement()
+}
+
+rule SubgraphOpensAndMerges {
+    when: SubgraphProcessed(pipeline, parse)
+
+    -- grammar.y:215-221 + opensubg/closesubg :586-606: `subgraph [atom]
+    -- body` or a bare `{...}` body. opensubg calls agsubg(S->g, name, 1):
+    -- a NAMED subgraph REUSES the object an earlier same-name subgraph
+    -- opened, so contents merge across mentions (ORACLE: two
+    -- `subgraph s{...}` blocks canon-print ONE `subgraph s`); an
+    -- ANONYMOUS subgraph reserves a fresh anonymous id. The subgraph
+    -- becomes a child of the CURRENT graph merely by being opened - even
+    -- when it is only an edge operand (ORACLE: `{a b} -> {c d}` leaves
+    -- both subgraphs as children; canon suppresses childless anonymous
+    -- ones, write.c:390-411 irrelevant_subgraph, which is why `{{a}}`
+    -- canon-prints flattened `a;`). closesubg hands the subgraph to the
+    -- ENCLOSING frame (S->subg) for a pending edge operator; endnode
+    -- clears it (:429), so a subgraph not consumed by an edge op is
+    -- still a member of its parent.
+    -- A named subgraph referenced by NAME ALONE afterwards is an
+    -- ordinary atom: `subgraph s{a} s` declares a NODE named `s`
+    -- (ORACLE: canon prints the subgraph AND a node `s`).
+    -- `subgraph` immediately followed by `[` is a syntax error (the
+    -- header's optional name cannot start with `[`).
+    -- Port: parser.rs:677-724.
+
+    ensures: parse.subgraph_identity_is_name_scoped()
+}
+
+------------------------------------------------------------
+-- Cluster C - errors, outcomes, streams
+------------------------------------------------------------
+
+rule AnySyntaxErrorDiscardsGraphAndStream {
+    when: ParseFinished(pipeline, parse)
+
+    -- grammar.y:143 `graph : error` + graph_error :619-628: ANY syntax
+    -- error (parser or scanner) makes bison recover into the error
+    -- production, which closes the graph (agclose) and ends the parse
+    -- with a NULL result - no partial graph is produced. Because the
+    -- start production is complete, parsing STOPS THERE: the rest of the
+    -- input stream is abandoned (ORACLE: `digraph{x\n%%$\ndigraph{y}`
+    -- renders NOTHING, rc 1, only the one error). The diagnostic is
+    -- aagerror's (scan.l:151-189):
+    --   Error: <display_name>: syntax error in line <line_num>[ near '<yytext>']
+    -- with agerrorf's "Error: " prefix (agerror.c:111-113) and rc 1.
+    -- The `near` text is the scanner's CURRENT yytext, whose shape is
+    -- rule ErrorNearTextShapes. Port: parser.rs:421-437, :379-393.
+
+    requires: parse.outcome = parse_failed
+
+    ensures: parse.produced = null
+    ensures: parse.exit_code >= 1
+}
+
+rule ErrorNearTextShapes {
+    when: ParseFinished(pipeline, parse)
+
+    -- aagerror (scan.l:160-163) appends " near '%s'" only when
+    -- *yytext is non-empty. The yytext shapes at error time:
+    --   empty              at true end of input (`digraph{` -> no near)
+    --   `@`                at the EOF sentinel (ORACLE `digraph{a@b}`)
+    --   one `"`            for a quoted-string token - the CLOSING rule's
+    --                      1-character match (:137), not the string
+    --                      (ORACLE: `digraph{a["x" "y"]}` -> near '"')
+    --   the raw character(s) for punctuation and operators, including
+    --                      the two-character `--`/`->` of a wrong-type
+    --                      edge operator (ORACLE `digraph{a--b}`)
+    --   the scanned text   for names/numbers
+    -- The line number is yyextra->line_num, i.e. the line AFTER the
+    -- offending token when the token consumed a newline.
+
+    ensures: parse.near_text_matches_yytext_shape()
+}
+
+rule MemoryExhaustedBoundary {
+    when: ParseFinished(pipeline, parse)
+
+    -- ORACLE, probed at the exact boundary: the reference binary parses
+    -- 3332 open bodies (root `{` + 3331 `{`) and fails at 3333 with
+    --   Error: <file>: memory exhausted in line 1 near 'a'
+    -- (near-text = the first token inside the innermost body), rc 1 - and
+    -- unlike a syntax error the PARTIAL GRAPH STILL RENDERS: bison's
+    -- memory-exhausted exit bypasses the error production, so the graph
+    -- startgraph opened survives (ORACLE: 32 bytes of canon for the empty
+    -- graph). grammar.y:590-592's own SubgraphDepth guard
+    -- ("subgraphs nested more than %d deep", fired at YYMAXDEPTH/2 =
+    -- 5000) is UNREACHABLE through `{`-nesting. Port: parser.rs:51, :686-696
+    -- reproduces the boundary and consumes the `{` before reporting so the
+    -- near-text matches.
+
+    requires: parse.frames.count = bodies_that_fail
+
+    ensures: parse.outcome = parse_failed
+    ensures: parse.produced != null
+    ensures: ParseDiagnostic(parse, error, "memory exhausted in line " +
+                       parse.line + " near '" + parse.lookahead + "'")
+}
+
+rule ScanFatalMessages {
+    when: ParseFinished(pipeline, parse)
+
+    -- The scanner's three fatals (aagerror's start-condition branches,
+    -- scan.l:164-184), each ERROR class, rc 1, no output; the message
+    -- ends with a literal newline and is preceded by "Error:
+    -- <display_name>: syntax error in line <N> ":
+    --   qstring at EOF: "scanning a quoted string (missing endquote?
+    --        longer than 16384?)" plus, when anything was collected,
+    --        "\nString starting:\"%.80s" - NO closing quote (ORACLE:
+    --        `digraph{a="bbb` prints the second line `String
+    --        starting:"bbb`).
+    --   hstring at EOF: "scanning a HTML string (missing '>'? bad
+    --        nesting? longer than 16384?)" + "String starting:<%.80s"
+    --        (ORACLE: `digraph{a=<bbb`).
+    --   comment at EOF: "scanning a /*...*/ comment (missing '*/?
+    --        longer than 16384?)" (ORACLE: `digraph{a /* }`).
+    -- 16384 is YY_BUF_SIZE. DEVIATION (RULEBOOK DEV-007): an
+    -- unterminated quote as the FIRST token of the input makes C exit 0
+    -- SILENTLY (flex jams before any token exists; ORACLE: `"bbb` alone
+    -- -> rc 0, no stderr); the port reports the scan error loudly - the
+    -- safe side of the divergence. Port: lexer.rs:136-153, :752-759,
+    -- :808-816, :403-425.
+
+    ensures: ParseDiagnostic(parse, error, scan_fatal_text)
+}
+
+rule MultiGraphStreamResume {
+    when: ParseFinished(pipeline, parse)
+
+    -- The default IO discipline delivers one LINE per read (io.c:24,
+    -- fgets), and endgraph's aglexeof (grammar.y:580-584) unputs the EOF
+    -- sentinel at the closing `}` - so the channel resumes at the START
+    -- OF THE NEXT LINE: everything after the root `}` on its own line is
+    -- dropped, silently (ORACLE: `digraph{a}->c` and
+    -- `digraph{a} digraph{b}` on one line each render ONE graph;
+    -- `digraph{a}\ndigraph{b}` renders TWO, each with fresh line
+    -- numbering and a fresh graphType - the second graph's warnings
+    -- report "in line 1"). A line longer than YY_BUF_SIZE splits
+    -- mid-line in C, so its resume point can differ (documented port
+    -- deviation, parser.rs:439-457). Port counterpart: the CLI loops
+    -- over StreamGraph::resume.
+
+    ensures: parse.resume_offset = start_of_line_after_close()
+}
+
+rule WarningClassesAndExitCode {
+    when: GraphProduced(pipeline, parse, graph)
+
+    -- Warnings print immediately and never fail a parse (agwarningf,
+    -- agerror.c:175-181): the chkNum split (rule NumberSplitWarning),
+    -- nomacros' "attribute macros not implemented" (grammar.y:346-349,
+    -- no trailing newline in the format string), and the subgraph
+    -- `layout=` notice (attr.c:266-268). Exit code: dot folds
+    -- agreseterrors() per RENDERED graph (dot.c:72-75) and ADDS the
+    -- process-total agerrors() at gvFreeContext (gvcontext.c:104,
+    -- graphviz_errors + agerrors()) - so an error recorded while parsing
+    -- a graph that then FAILED forces exit 1 even though nothing
+    -- rendered (ORACLE: `%%$` -> rc 1; a graph with a chkNum warning
+    -- only -> rc 0). This is DEV-009's three-class model at the parse
+    -- boundary: parse errors are the recorded-error CONTINUE class with
+    -- the whole graph as the casualty.
+
+    ensures: parse.exit_code = 0 when parse.errors.count = 0
+    ensures: parse.exit_code >= 1 when parse.errors.count > 0
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant KeywordsNeverAtoms {
+    -- The six keyword texts can reach the model only as quoted atoms;
+    -- a bare keyword is always its keyword token (scan.l:126-131 match
+    -- before {NAME}).
+    for src in DotSources:
+        for tok in src.tokens:
+            tok.form = name implies not tok.text.is_keyword_spelling()
+}
+
+invariant NumbersCarryRawText {
+    -- DOT keeps numbers as strings: whatever the lexer scanned is what
+    -- the model stores and the canon writer prints (scan.l:134-135 hand
+    -- yytext to agstrdup untouched).
+    for p in ParseRuns:
+        for g in p.produced:
+            g.numeric_attribute_values_are_source_slices()
+}
+
+invariant CreationOrderIsSourceOrder {
+    -- Nodes, subgraphs and edges are created at production-reduction
+    -- time, in source order of first appearance (grammar.y:396-409,
+    -- :586-606, :546-563); the port's canonical enumeration (RULEBOOK
+    -- P16) rests on this.
+    for p in ParseRuns:
+        p.model_creation_order = p.source_order_of_first_mention()
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor GraphAuthor {
+    identified_by: DotSource
+}
+
+actor ParsePipeline {
+    identified_by: ParseRun
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface DotInputBoundary {
+    facing author: GraphAuthor
+
+    provides:
+        TokenScanned(author, src, tok)
+        LineDirectiveApplied(src, directive)
+}
+
+surface ParseBoundary {
+    facing pipeline: ParsePipeline
+
+    provides:
+        StatementProcessed(pipeline, parse)
+        EdgeStatementProcessed(pipeline, parse)
+        AttrStatementProcessed(pipeline, parse)
+        SubgraphProcessed(pipeline, parse)
+        ParseFinished(pipeline, parse)
+        GraphProduced(pipeline, parse, graph)
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+deferred HtmlParse.grammar        -- see: html-parse.allium; owns the
+                                  --   CONTENTS of an html-string token
+                                  --   after this file's delimitation
+deferred LabelEscapes.compile     -- see: label-escapes.allium; the \N \G
+                                  --   \L escape grammar is attribute
+                                  --   VALUE semantics, not lexing
+deferred PortResolution.resolve   -- see: port-resolution.allium; consumes
+                                  --   the tailport/headport texts this
+                                  --   parser stores
+deferred CanonWrite.print         -- see: not yet distilled (lib/cgraph/
+                                  --   write.c); the writer's
+                                  --   quoting (write.c:108-190), the
+                                  --   print bit (RULEBOOK T10), the
+                                  --   key= line (write.c:437-451) and
+                                  --   irrelevant_subgraph suppression
+                                  --   (write.c:390-411) that make the
+                                  --   parse-time facts here observable
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "Error near-text for a quoted-string lookahead: C prints the ONE-CHARACTER yytext of the qstring closing rule (scan.l:137 -> ORACLE `digraph{a[\"x\" \"y\"]}` reports near '\"') but the port's lexeme() recovers the full token text (parser.rs:337-350 -> near '\"y\"'). Which spelling is the contract - C's single quote character, or the port's more informative full token? Divergence found, not fixed."
+
+open question "chkNum warning text for a number whose split character is a multi-byte ID character: C consumes and puts back ONE raw byte (yyless, scan.l:135, :288-305 -> ORACLE warns with number text '1' + lone byte 0xC3), the port consumes/cuts a whole CHARACTER under P13 (lexer.rs:616-657 -> warns '1é'). Token boundaries agree; only the warning TEXT differs. Is the whole-character spelling the sanctioned P13 reading?"
+
+open question "`#line N \"file\"` renames C's yyextra->InputFile, so LATER diagnostics are prefixed with the directive's name (scan.l:157-159, :236-241 -> ORACLE 'Error: foo: syntax error in line 100'); the port stores the name for chkNum warnings only and keeps the CLI filename in the Error prefix (lexer.rs:316-324, parser.rs:184). Should the port route the directive name into the error prefix?"
+
+open question "`#line` with a number beyond int range: C's sscanf(\"%d\") truncates (ORACLE: #line 4294967297 behaves as #line 1, reporting 'in line 1'); the port IGNORES values > i32::MAX (lexer.rs:458 -> reports the physical line). Reproduce C's int truncation, or keep the saturation/ignore reading?"
+
+open question "DEV-007 (RULEBOOK): a first-token unterminated quote makes C exit 0 with NO message at all (flex jams before producing a token; ORACLE '\"bbb' alone -> rc 0, empty stderr) while the port reports the scan error and exits 1. The port is deliberately on the safe side; confirm the deviation stays documented rather than reproduced."
+
+open question "The attrstmt `fixed` guard (grammar.y:380) is reachable only through command-line -N/-E/-G defaults, which lock attributes on the proto graph before any file is read (input.c:177-194). The port's parser has no fixed flag (parser.rs:885-892 always setattr). Confirm the port's CLI never seeds locked defaults before parse - otherwise `dot -Ncolor=red` + `node [color=blue]` would diverge (C keeps red AND sets print)."
+
+------------------------------------------------------------
+-- Controller rulings at review (2026-10-02, TA wave) — resolves all six
+-- open questions. The five diagnostic-surface divergences are REAL (the
+-- byte gates never see malformed-input stderr); each becomes a fix-wave
+-- item with an oracle pin. Contract is C in every case except DEV-007.
+------------------------------------------------------------
+
+ruling "Quoted-string lookahead near-text: contract is C's ONE-CHARACTER
+  yytext (scan.l:137) — the port's full-token lexeme (parser.rs:337-350)
+  is a divergence. Fix-wave item (small): the lexer must hand the
+  closing rule's 1-char slice to lookahead error sites. Pin with an
+  oracle case (digraph{a[\"x\" \"y\"]} -> near '\"')."
+ruling "chkNum warning over a multi-byte split: contract is C's RAW-BYTE
+  fidelity (scan.l:135, :288-305 — consume/putback of one byte, warning
+  shows the lone byte). P13 governs MODEL text; diagnostic near-text is
+  C's raw yytext byte slice and must be byte-faithful. Fix-wave item."
+ruling "#line file rename: contract is C's storeFileName (scan.l:236-241)
+  — the directive's name replaces the CLI file in LATER 'Error: <name>:'
+  prefixes. The port's chkNum-only use is a divergence. Fix-wave item."
+ruling "#line numeric overflow: contract is C-on-glibc sscanf('%d')
+  32-bit truncation (#line 4294967297 acts as line 1). The port's
+  ignore-above-i32::MAX (lexer.rs:458) diverges. Fix-wave item: wrap to
+  i32 (two's-complement low 32 bits), matching glibc."
+ruling "DEV-007 (first-token unterminated quote: C exits 0 silently, port
+  reports and exits 1): STAYS a documented RULEBOOK deviation — probe
+  re-confirmed the gap; the port's loud failure is the sanctioned
+  reading and must not be 'fixed' toward C's silent accept."
+ruling "attrstmt fixed guard via -N/-E/-G locked defaults: controller
+  probe (dot -Ncolor=red -Tcanon over 'digraph{node[color=blue] a}') —
+  ref and port agree on output, stderr AND exit code (locked default
+  wins in both). No divergence at this site; weed adds the probe as a
+  standing oracle pin."

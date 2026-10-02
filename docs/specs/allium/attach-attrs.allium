@@ -271,7 +271,7 @@ rule AttachCallers {
 
     -- Who runs the pass, from plugin/core/gvrender_core_dot.c:401-421:
     --   -Tdot  -> attach_attrs (sp/ep = NULL)          (:404)
-    --   -Tcanon -> no attach, only cluster-edge undo   (:405-408)
+    --   -Tcanon -> no attach, only cluster-edge undo   (:406-409)
     --   -Txdot / xdot12 / xdot14 -> attach_attrs_and_arrows with the
     --            arrow out-params, yOff fed to xdot_begin_graph (:409-421)
     -- The JSON plugin calls attach_attrs on the graph as well

@@ -50,11 +50,15 @@
 --     it, rich/mod.rs), so the old "decorated table" nop boundary and its
 --     predicate no longer exist. The only P24 refusal left over an html
 --     tree is a GRADIENT BGCOLOR - see rule DecoratedTableProducesPrimitives.
---     Still NOT drawn by the port (C features the rules here describe; the
---     port neither draws nor refuses them, so a label carrying one diverges
---     silently): the image overlay of rule ImagePlacement (emit_html_img
---     htmltable.c:599-624; the port's parser has no <IMG> element, so an
---     <IMG> label falls into the parse-failure path instead). The anchor
+--     AS BUILT since T8 the port draws the image overlay too (Label::Img +
+--     parse_image, shape/html.rs:98/:959-978; sizing via size_image_cell;
+--     draw via emit_html_img_assert rich/mod.rs:4649-4652/:5252/:5275-5280
+--     with C's htmltable.c:621 assert twins) — rule ImagePlacement is met
+--     in full on stdout. Only the FAILURE DIAGNOSTICS diverge: C's
+--     agerrorf ERROR + exit 1 + "in label of node" continuation vs the
+--     port's exit 0 + Rust strerror text + doubled shape warning (ledgered
+--     debt, RULEBOOK #33 "IMG usershape diagnostics cluster"; TA weed-b
+--     re-confirmed 2026-10-02). The anchor
 --     wrappers ARE now drawn: the port transcribed the whole anchor/
 --     map-state family (HtmlAnchorCtx, emit_html_tbl/emit_html_cell/
 --     emit_node/emit_edge in graphviz/src/rich/mod.rs), specified in the
@@ -452,7 +456,9 @@ rule ImagePlacement {
     -- `scale` attribute, else the owning node's `imagescale` (defaulting
     -- to "false", rule LabelOriginAndGraphicsContext), positioned "mc"
     -- (:617-623). Scaling/positioning interpretation lives in the
-    -- renderer, not here.
+    -- renderer, not here.  AS BUILT since T8 the port draws this path
+    -- (emit_html_img_assert, rich/mod.rs:4649-4652/:5252/:5275-5280);
+    -- only the failure diagnostics diverge (RULEBOOK #33 IMG debt).
 
     ensures: usershape_emitted(cell.child_image)
 }
@@ -554,8 +560,10 @@ rule DecoratedTableProducesPrimitives {
     -- is a gradient background: a colon color list in the root table's or
     -- any cell's / nested table's BGCOLOR (setFill htmltable.c:348-368
     -- would make it a linearGradient/radialGradient), refused before any
-    -- drawing (html_tree_uses_gradient rich/mod.rs:3951, refused in the
-    -- label setup at rich/mod.rs:963-971). Inheritance in the as-built
+    -- drawing (html_tree_uses_gradient rich/mod.rs:4438, refused in the
+    -- label setup: node labels rich/mod.rs:1099-1108, edge labels
+    -- :1442-1451, exterior head/tail labels :2155-2163 / :2183-2191 —
+    -- TA weed-b 2026-10-02). Inheritance in the as-built
     -- tree stays pencolor-only and downward
     -- (PenColorInheritanceAtBuildTime); bgcolor never inherits in either
     -- direction (TableFillComesFromBgcolorOnly).

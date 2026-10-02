@@ -1,0 +1,1266 @@
+-- allium: 3
+-- dot-position-routing-emit.allium
+--
+-- Scope: the dot engine's POSITION phase (lib/dotgen/position.c - the y
+--   assignment from rank heights, the auxiliary left/right constraint graph,
+--   cluster containment/separation, the bounding boxes and the ratio/size
+--   rescale), the SPLINE ROUTING phase (lib/dotgen/dotsplines.c - edge
+--   collection, the equivalence sort, the four dispatch cases, the box
+--   machinery), the shared router internals (lib/common/routespl.c and
+--   lib/pathplan - checkpath, the box-outline polygon, Pshortestpath +
+--   Proutespline, box-space reclamation), samehead/sametail port grouping
+--   (lib/dotgen/sameport.c), the EMIT TRAVERSAL (lib/common/emit.c - the
+--   layer/page loop, emit_view's order, emit_clusters' z-order, the node and
+--   edge gates, the edge-label slot order), and the PAGE TRANSFORM
+--   (pagination, setup_page's translation, the device y-flip) plus the
+--   layout-side translate that puts the drawing's lower-left at the origin.
+--   Determinism notes for every ordering C's output depends on.
+-- Source of truth: Graphviz 16.1.0 C sources under
+--   /home/nzinfo/src.svg/graphviz-16.1.0. Each rule cites the file:line it
+--   was distilled from. Behaviour is C behaviour, quirks included; where the
+--   port already transcribes a rule the rule names the port anchor.
+-- Excludes:
+--   - node shape DRAWING at emit (shape-draw.allium) and html-table drawing
+--     with its anchor/map-state inheritance (html-draw.allium) - this file
+--     only pins WHERE those draws sit in the traversal;
+--   - port resolution and the tail/head port-label geometry
+--     (port-resolution.allium, port-labels.allium);
+--   - the attach_attrs write-out of pos/lp/bb (attach-attrs.allium);
+--   - escape substitution and per-line label sizing/positioning
+--     (label-escapes.allium);
+--   - ranking and mincross (position.c consumes their results).
+--
+-- ## brief-claims audit (wave brief items touching this cluster)
+--
+-- "lib/dotgen/routespl.c" LOCATION CORRECTION: routespl.c lives at
+--     lib/common/routespl.c (dotgen has no such file). The port side is
+--     graphviz/src/layout/support/routespl.rs, not layout/dot/.
+-- "Port counterpart rich/mod.rs (emit)" CONFIRMED with a naming note: the
+--     dot emit path is from_graph_post_dot (rich/mod.rs:2053) feeding
+--     emit_prefixed (rich/mod.rs:5815) - from_graph_post_nop is the nop
+--     engine's own path and is out of scope here.
+-- "labels.c label sizing/placement" ALREADY COVERED: the line-split and
+--     dimension accumulation of make_simple_label, the escape substitution
+--     and the emit-side valign/just formulas are label-escapes.allium; the
+--     tail/head port-label placement is port-labels.allium. The only
+--     label rule distilled here is the one neither names:
+--     place_vnlabel (dotsplines.c:491-502) - see
+--     RegularEdgeLabelPlacement.
+-- "aspect/page constraint effects on coordinates" SPLIT VERDICT: the
+--     `aspect` attribute is DEAD in 16.1.0 - setAspect (aspect.c:15-24)
+--     only warns "the aspect attribute has been disabled" (dotinit.c:306).
+--     What actually rescales placed coordinates is position.c's set_aspect
+--     (ratio/size, position.c:904-972) and the emit-side size/zoom
+--     (init_job_viewport emit.c:3356-3427). Both are specified here.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum RatioKind { none | r_value | r_fill | r_expand | r_auto }
+enum EdgeRouterKind { none | line | curved | pline | ortho | spline | compound }
+enum EmitOrder { breadth_first | nodes_first | edges_first }
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity Graph {
+    rankdir: tb | lr | bt | rl
+    flip: Boolean                        -- GD_flip, true for lr/rl
+    nodesep: Decimal                     -- GD_nodesep, points (dot_init scaled)
+    ranksep: Decimal                     -- GD_ranksep, points
+    exact_ranksep: Boolean               -- GD_exact_ranksep
+    has_edge_labels: Boolean             -- GD_has_labels EDGE_LABEL bit
+    router: EdgeRouterKind               -- resolved `splines` value
+    emit_order: EmitOrder                -- resolved outputorder value
+    minrank: Integer
+    maxrank: Integer
+    ratio_kind: RatioKind                -- GD_drawing->ratio_kind
+    ratio: Decimal
+    size_x: Decimal                      -- GD_drawing->size
+    size_y: Decimal
+    page_x: Decimal                      -- GD_drawing->page
+    page_y: Decimal
+    centered: Boolean                    -- GD_drawing->centered
+    bb_ll_x: Decimal
+    bb_ll_y: Decimal
+    bb_ur_x: Decimal
+    bb_ur_y: Decimal
+
+    clusters: Cluster with graph = this
+    nodes: Node with graph = this
+    edges: Edge with graph = this
+}
+
+entity Cluster {
+    graph: Graph
+    index: Integer                       -- 1-based GD_clust slot
+    margin: Integer                      -- late_int G_margin, default CL_OFFSET
+    label_present: Boolean               -- GD_label
+    border_left_x: Decimal               -- GD_border[LEFT_IX]
+    border_left_y: Decimal
+    border_right_x: Decimal              -- GD_border[RIGHT_IX]
+    border_right_y: Decimal
+    border_bottom_y: Decimal             -- GD_border[BOTTOM_IX]
+    border_top_y: Decimal                -- GD_border[TOP_IX]
+    ht1: Decimal                         -- GD_ht1: below-bottom allowance
+    ht2: Decimal                         -- GD_ht2: above-top allowance
+    ln: Node?                            -- GD_ln left bbox vnode
+    rn: Node?                            -- GD_rn right bbox vnode
+    minrank: Integer
+    maxrank: Integer
+
+    nodes: Node with cluster_of = this
+}
+
+entity Node {
+    graph: Graph
+    cluster_of: Cluster?
+    is_virtual: Boolean                  -- ND_node_type VIRTUAL
+    is_slacknode: Boolean                -- ND_node_type SLACKNODE
+    rank: Integer
+    order: Integer
+    lw: Decimal
+    rw: Decimal
+    ht: Decimal
+    coord_x: Decimal
+    coord_y: Decimal
+    mval: Decimal                        -- ND_mval, rw parking
+    has_self_label: Boolean              -- ND_label on a virtual node
+    is_leafset: Boolean                  -- ND_ranktype LEAFSET
+    uf_size: Integer                     -- ND_UF_size
+    drawn_this_view: Boolean             -- ND_state == viewNum
+
+    out_edges: Edge with tail = this
+}
+
+entity Edge {
+    graph: Graph
+    tail: Node
+    head: Node
+    edge_type: normal | virtual | flatorder | ignored
+    to_orig: Edge?                       -- ED_to_orig
+    to_virt: Edge?                       -- ED_to_virt
+    tree_index: Integer                  -- ED_tree_index bit field
+    adjacent: Boolean                    -- ED_adjacent
+    minlen: Integer
+    weight: Integer
+    dist: Decimal                        -- ED_dist, widest flat label
+    tail_port_x: Decimal
+    head_port_x: Decimal
+    label_width: Decimal?                -- ED_label dimen.x when present
+    label_height: Decimal?
+    has_alg_marker: Boolean              -- ND_alg / ED_alg flat label link
+
+    splines_installed: Boolean           -- ED_spl != null
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    cl_offset: Decimal = 8               -- CL_OFFSET, const.h:142
+    minw: Decimal = 16                   -- dotsplines.c:38
+    halfminw: Decimal = 8                -- dotsplines.c:39
+    nsub: Integer = 9                    -- dotsplines.c:36
+    lbl_space: Decimal = 6               -- LBL_SPACE, dotsplines.c:944
+    fudge_box: Decimal = 4               -- dotsplines.c:2173
+    fudge_endpoint: Decimal = 2          -- splines.c:372
+    init_delta: Integer = 10             -- routespl.c:276
+    loop_tries: Integer = 15             -- routespl.c:277
+    parallel_color_sep: Decimal = 2.0    -- SEP, emit.c:2364
+    mc_scale: Integer = 256              -- MC_SCALE, const.h:99
+    default_pad: Decimal = 4             -- DEFAULT_GRAPH_PAD, const.h:96
+    epsilon1: Decimal = 0.001            -- route.c:21
+    epsilon2: Decimal = 0.000001         -- route.c:22
+    spline_fit_start: Decimal = 4        -- splinefits' initial a, route.c:222
+    straight_run_no_labels: Integer = 2  -- dotsplines.c:1783 (2+1)
+    straight_run_labels: Integer = 4     -- dotsplines.c:1783 (4+1)
+}
+
+------------------------------------------------------------
+-- Rules - the position phase (position.c)
+------------------------------------------------------------
+
+rule DotPositionPhaseOrder {
+    when: PositionGraph(layout, graph)
+
+    -- dot_position position.c:127-154, in this order; empty nlist returns
+    -- immediately (:128-129). set_ycoords; Concentrate -> dot_concentrate
+    -- (a non-zero rc aborts the phase, :132-137); expand_leaves; flat_edges
+    -- re-runs set_ycoords when it did work (:139-140); create_aux_edges;
+    -- rank(g, 2, nsiter2(g)) and, if that reports failure, connectGraph +
+    -- a second rank whose 0 return is asserted live (:142-147); set_xcoords;
+    -- set_aspect; remove_aux_edges LAST because set_aspect still reads the
+    -- ln/rn border widths (:150-152). Port: layout/dot/position.rs
+    -- dot_position (position.rs:432).
+
+    ensures: graph.positioned = true
+        -- sequence in this order: y-coords, concentrate, leaves, flat,
+        -- aux edges, simplex x, aspect rescale, teardown
+    ensures: PositionPhaseOrdered(graph)
+}
+
+rule YCoordsAssignByRankHeights {
+    when: PositionPhaseOrdered(graph)
+
+    -- set_ycoords position.c:730-822. Per rank r, the tallest node on the
+    -- rank raises BOTH rank pht1/pht2 and ht1/ht2 to ht(n)/2 (:737-758);
+    -- a self-loop label taller than the node raises the rank height too
+    -- (:746-752, ED_label dimen.y/2 over ND_other). Each node also raises
+    -- its nearest enclosing cluster's ht2/ht1 when it sits on that
+    -- cluster's min/max rank, plus the cluster margin (cl_offset for the
+    -- root-owned margin, :761-767). clust_ht (:682-727) then folds
+    -- sub-cluster heights upward: a sub-cluster touching g's maxrank
+    -- raises ht1 by GD_ht1(subg)+margin, symmetric for ht2 at minrank,
+    -- and a cluster label (not the root's) adds its BOTTOM/TOP border
+    -- heights when the drawing is not flipped (:710-716), updating the
+    -- root rank rows at :721-724. Initial y walks from maxrank down:
+    --   y[r] = y[r+1] + max(pht2[r+1] + pht1[r] + ranksep,      (prims)
+    --                      ht2[r+1] + ht1[r] + cl_offset)        (clusters)
+    -- (:775-790). If any cluster had a label and the drawing is flipped,
+    -- adjustRanks (:630-675) re-divides the extra label space between the
+    -- cluster's top and bottom (adjustSimple :596-623) and maxht is
+    -- recomputed when ranksep is exact (:799-809). An exact ranksep
+    -- re-assigns every rank at maxht spacing (:813-817). Finally every
+    -- node copies the y of its rank's leftmost node (:820-821).
+    -- Port: position.rs set_ycoords (position.rs:1158), clust_ht (:1104),
+    -- adjust_ranks (:1052), adjust_simple (:1008).
+
+    ensures:
+        for r in graph.ranks where r.ranks_min <= r.r <= r.ranks_max:
+            for n in r.nodes:
+                n.coord_y = rank_leftmost_y(graph, r.r)
+}
+
+rule XCoordsAreSimplexRanks {
+    when: PositionPhaseOrdered(graph)
+
+    -- set_xcoords position.c:570-584: the network-simplex "rank" of the
+    -- auxiliary graph IS the x coordinate - ND_coord(v).x = ND_rank(v),
+    -- then ND_rank(v) is restored to the rank index i. No rounding: x is
+    -- the exact double the simplex produced.
+    -- Port: position.rs set_xcoords (position.rs:992).
+
+    ensures:
+        for n in graph.nodes:
+            n.coord_x = simplex_x_of(n)
+}
+
+rule LRConstraintEdges {
+    when: CreateAuxEdges(graph)
+
+    -- make_LR_constraints position.c:219-324. With edge labels on the
+    -- root, odd ranks use separation 5 and even ranks GD_nodesep
+    -- (:231-237; the parity is i & 1 of the rank INDEX, :241). Walking
+    -- each rank left to right: the previous node's rw is parked in
+    -- ND_mval (:244); a node with self edges grows ND_rw by the sum of
+    -- selfRightSpace over its ND_other loops (:245-260, the FIX comment
+    -- concedes all self edges are assumed right-side); consecutive nodes
+    -- u,v get an aux edge of weight 0 and length rw(u)+lw(v)+nodesep and
+    -- the simplex rank accumulates it (:262-267). Flat-edge label nodes
+    -- (ND_alg) add two guarded constraints of length
+    -- minlen*nodesep/2 + rw + lw around the label, each only when the
+    -- endpoints cannot already reach each other (:269-287). Every flat
+    -- out-edge of u positions its endpoints: normalised left/right,
+    -- m0 = minlen*nodesep + rw(t0)+lw(h0); when a fast edge already
+    -- connects the pair the length/weight are raised to the max of the
+    -- equivalents (ED_dist = widest label), otherwise an unlabeled
+    -- non-adjacent flat edge becomes an aux edge (:289-321).
+    -- Port: position.rs make_lr_constraints (position.rs:554).
+
+    ensures: constraint_edges_created(graph)
+}
+
+rule EdgePairSlackNodes {
+    when: CreateAuxEdges(graph)
+
+    -- make_edge_pairs position.c:327-352: for every original edge (via
+    -- ND_save_out of each nlist node) a SLACKNODE s with two aux edges
+    -- s->tail of length max(head_port.x - tail_port.x, 0) + 1 and
+    -- s->head of length max(tail_port.x - head_port.x, 0) + 1, both of
+    -- the edge's weight; ND_rank(s) = min of the two endpoint ranks
+    -- minus their slack. Ports at different x therefore pull the edge
+    -- ends apart.
+    -- Port: position.rs make_edge_pairs (position.rs:692).
+
+    ensures: slacknode_pairs_created(graph)
+}
+
+rule ClusterLeftRightVirtualNodes {
+    when: CreateAuxEdges(graph)
+
+    -- make_lrvn position.c:1052-1070: per cluster, the first call makes
+    -- two root-graph SLACKNODEs ln/rn (idempotent on GD_ln). When the
+    -- cluster has a label and the drawing is NOT flipped, an aux edge
+    -- ln->rn of length max(BOTTOM_IX.x, TOP_IX.x) forces the cluster
+    -- wide enough for the label (:1063-1066).
+    -- Port: position.rs make_lrvn (position.rs:1590).
+
+    ensures:
+        for c in graph.clusters:
+            ClusterContainmentAndKeepout(c) implies (c.ln != null and c.rn != null)
+}
+
+rule ClusterContainmentAndKeepout {
+    when: CreateAuxEdges(graph)
+
+    requires: graph.clusters.count > 0
+
+    -- pos_clusters position.c:491-499 runs the four passes only when the
+    -- graph has clusters, each recursing over sub-clusters:
+    --   contain_clustnodes (:354-368): for a non-root g, contain_nodes
+    --     (:1075-1099) pins every rank's first node to ln with length
+    --     lw(v)+margin+LEFT_IX.x and last node to rn with
+    --     rw(v)+margin+RIGHT_IX.x (margin = late_int G_margin default
+    --     cl_offset); then a cluster-compaction edge ln->rn of length 1
+    --     weight 128, or +128 weight on an existing fast edge (:361-364).
+    --   keepout_othernodes (:392-424): per rank, the nearest foreign
+    --     node left of the cluster (walking left from order-1 until a
+    --     NORMAL node or an unrelated virtual node) gets an aux edge to
+    --     ln of margin+rw(u); symmetric on the right to rn. One node per
+    --     side per rank.
+    --   contain_subclust (:431-447): per sub-cluster, aux edges
+    --     ln(g)->ln(sub) of margin+LEFT_IX.x and rn(sub)->rn(g) of
+    --     margin+RIGHT_IX.x.
+    --   separate_subclust (:454-484): per sibling pair (i<j, low/high
+    --     swapped so low has the smaller minrank), when their ranks
+    --     overlap, the pair whose minrank-vnode orders order them gets
+    --     aux edge rn(left)->ln(right) of exactly margin.
+    -- A missing rank-0 vnode in contain_nodes is a CONTINUE-class error
+    -- record ("contain_nodes clust %s rank %d missing node", :1088-1092)
+    -- and the constraint is skipped.
+    -- Port: position.rs contain_clustnodes (:717), keepout_othernodes
+    -- (:769), contain_subclust (:826), separate_subclust (:867),
+    -- contain_nodes (:1613).
+
+    ensures: cluster_constraints_created(graph)
+}
+
+rule ClusterHeightsRecursion {
+    when: PositionPhaseOrdered(graph)
+
+    -- clust_ht position.c:682-727, called from set_ycoords before the y
+    -- walk: ht1/ht2 start from the per-node values set on ND_clust and
+    -- fold in sub-clusters touching g's extreme ranks (+margin), then a
+    -- cluster label adds GD_border BOTTOM_IX/TOP_IX.y when not flipped
+    -- (:710-716); the root rank rows are raised to match (:721-724).
+    -- Returns whether any cluster had a label - the adjustRanks trigger.
+    -- Port: position.rs clust_ht (position.rs:1104).
+
+    ensures: cluster_heights_folded(graph)
+}
+
+rule BoundingBoxComputation {
+    when: PositionPhaseOrdered(graph)
+
+    -- rec_bb position.c:878-884 computes every cluster's bb bottom-up,
+    -- then the root. dot_compute_bb (:831-876): a cluster's x span is
+    -- exactly ND_rank(ln)..ND_rank(rn) (:869-870); the root's x span is
+    -- the widest span of leftmost/rightmost NORMAL nodes over ranks
+    -- (:838-860, skipping virtual-only ranks), widened by cl_offset
+    -- around every cluster bb on both sides (:861-867). Every graph's y
+    -- span is (root rank coords at the cluster's max/min rank) shifted
+    -- by GD_ht1/GD_ht2 (:872-873) - note the y read is always from the
+    -- ROOT's rank array.
+    -- Port: position.rs dot_compute_bb (position.rs:1299), rec_bb (:1359).
+
+    ensures:
+        for c in graph.clusters:
+            c.bb_ll_x = rank_of(c.ln) and c.bb_ur_x = rank_of(c.rn)
+}
+
+rule AspectRescalesCoordinates {
+    when: PositionPhaseOrdered(graph)
+
+    requires: graph.maxrank > 0
+    requires: graph.ratio_kind != none
+
+    -- set_aspect position.c:904-972, after rec_bb. sz = bb size, axes
+    -- exchanged under flip (:911-914). R_AUTO runs idealsize
+    -- (:1104-1133: no page -> false; fits one page -> false; else a
+    -- whole number of pages R = ceil, size = bb scaled so it fills
+    -- exactly R pages, min 0.5) which sets GD_drawing->size and returns
+    -- "fill"; R_FILL computes xf = size.x/sz.x, yf = size.y/sz.y and
+    -- normalises the SMALLER factor to 1 (:925-935); R_EXPAND scales up
+    -- uniformly only when BOTH factors exceed 1 (:937-947); R_VALUE
+    -- stretches the deficient axis to reach the wanted ratio
+    -- (:949-958). scale_it swaps xf/yf back under flip (:962-964), then
+    -- EVERY node coordinate is round(coord * f) (:965-968) - the only
+    -- rounding in the position phase - and scale_bb multiplies every
+    -- cluster bb (:889-898). An R_FILL/R_EXPAND size with a
+    -- non-positive x leaves everything untouched.
+    -- Port: position.rs set_aspect (position.rs:1416), idealsize (:1384),
+    -- scale_bb (:1369).
+
+    ensures:
+        for n in graph.nodes:
+            n.coord_x = round(n.coord_x * x_factor_of(graph))
+}
+
+rule ExpandLeavesIsDeadCode {
+    when: PositionPhaseOrdered(graph)
+
+    -- expand_leaves position.c:1015-1037: make_leafslots (:975-1002)
+    -- still widens rank arrays for LEAFSET nodes by ND_UF_size, but the
+    -- edge loop computes d = ND_rank(aghead(e)) - ND_rank(aghead(e)) -
+    -- both aghead - so d is identically 0 and every iteration continues:
+    -- ports_eq/zapinlist/fast_edge never run. Reproduced bug-for-bug
+    -- (the port's expand_leaves documents BUG(port)).
+    -- Port: position.rs expand_leaves (position.rs:1551).
+
+    ensures: leaf_edge_rewiring_never_runs(graph)
+}
+
+rule NslimitCapsSimplexIterations {
+    when: PositionPhaseOrdered(graph)
+
+    -- nsiter2 position.c:156-164: the nslimit attribute scales the node
+    -- count - maxiter = scale_clamp(agnnodes(g), atof(s))
+    -- (gv_math.h:79-90: negative scale -> 0; scale > 1 overflow ->
+    -- INT_MAX; else (int)(n*scale)). INT_MAX is the unlimited default.
+    -- Port: position.rs nsiter2 (position.rs:496).
+
+    ensures: simplex_iteration_bound(graph)
+}
+
+------------------------------------------------------------
+-- Rules - samehead/sametail port grouping (sameport.c)
+------------------------------------------------------------
+
+rule SameheadSametailSharedPorts {
+    when: PositionCompleted(layout, graph)
+
+    -- dot_sameports runs on the MAIN graph at dotinit.c:333, after
+    -- position and before dot_splines (and again on the flat-edge aux
+    -- graph, dotsplines.c:1235). It returns unless samehead/sametail
+    -- exist. Per node n, each incident non-loop edge with a non-empty
+    -- samehead/sametail value joins a per-string group in first-seen
+    -- order (sameport.c:41-91); groups of one are dropped. sameport
+    -- (:93-189): sum the unit direction vectors from u to the far end
+    -- of every member, normalise; cast a ray from ND_coord(u) along it
+    -- to r = max(lw+rw, ht+ranksep); shape_clip the straight bezier
+    -- back onto the node boundary; the port is
+    --   p = (round(boundary offset x), round(boundary offset y))
+    --   order = (MC_SCALE * (ND_lw(u) + p.x)) / (ND_lw(u) + ND_rw(u))
+    --   defined = true, clip = false, constrained = false, dyna = false,
+    --   theta = 0, side = 0
+    -- assigned to EVERY virtual copy of every member edge (the two
+    -- chained walks, :162-185), and ND_has_port(u) set afterwards
+    -- (:188, too late for mincross to see).
+    -- Port: layout/dot/sameport.rs dot_sameports (sameport.rs:61).
+
+    ensures:
+        for g in same_groups(graph):
+            for e in g.edges:
+                e.tail_port_x = rounded_boundary_x_of(g)
+}
+
+------------------------------------------------------------
+-- Rules - the spline routing phase (dotsplines.c)
+------------------------------------------------------------
+
+rule SplinesAttributeSelectsRouter {
+    when: PositionCompleted(layout, graph)
+
+    -- setEdgeType (utils.c:1423-1437) at dotinit.c:299 with default
+    -- EDGETYPE_SPLINE: an absent `splines` keeps the default; an EMPTY
+    --     string is EDGETYPE_NONE and dot_splines_ returns before routing
+    -- anything (dotsplines.c:239-240, wrapper comment :482-486);
+    -- otherwise edgeType (utils.c:1374-1410) matches case-insensitively:
+    -- "0"/"false"/"line"/"no" -> LINE, "1".."9"/"true"/"spline"/"yes" ->
+    -- SPLINE, "curved" -> CURVED, "compound" -> COMPOUND, "ortho" ->
+    -- ORTHO, "polyline" -> PLINE, "none" -> NONE; anything else warns
+    -- "Unknown \"splines\" value: \"%s\" - ignored" and keeps the
+    -- default. The reference build does NOT define ORTHO, so C as-built
+    -- routes splines=ortho as ordinary splines (the #ifdef ORTHO block
+    -- at dotsplines.c:250-269 is compiled out).
+    -- Port: the same map; ortho is a loud P24 refusal
+    -- (dotsplines.rs:791-793) - a sanctioned deviation, C's real
+    -- behaviour is ordinary spline routing.
+
+    ensures: graph.router = edge_router_kind_of(graph)
+}
+
+rule SplinePhaseCollectionOrder {
+    when: RouteSplines(layout, graph)
+
+    requires: graph.router != none
+
+    -- dot_splines_ dotsplines.c:228-480. Splinesep = nodesep/4,
+    -- Multisep = nodesep (:274-275). The LeftBound/RightBound scan has a
+    -- QUIRK: MINW is subtracted/added INSIDE the rank loop
+    -- (:279-286), so the usable bounds end up 16 points per iterated
+    -- rank beyond the extreme nodes - reproduce as written.
+    -- Per rank, per node: a virtual node that is a flat-edge label
+    -- (ND_alg) copies its coordinate into the edge label and marks it
+    -- set (:293-298); the out-edge collection runs only for a NORMAL
+    -- node or a MERGING virtual node (in/out degree > 1,
+    -- spline_merge :108-111, gate :299-300), adding its out-edges as
+    -- REGULAREDGE/FWDEDGE/MAINGRAPH
+    -- (FLATORDER and IGNORED edges skipped, :301-306), its ND_flat_out
+    -- as FLATEDGE/AUXGRAPH (:307-311), and its ND_other (self) list -
+    -- swapping ND_rw back from ND_mval first (:312-325). setflags
+    -- (:504-530) classifies: hint 0 derives REGULAREDGE (FWDEDGE by rank
+    -- order), FLATEDGE (by ND_order) or SELF*EDGE (ports vs no ports)
+    -- plus FWDEDGE/BWDEDGE. The list is then sorted by edgecmp
+    -- (:542-641), a TOTAL order: edge type descending, |rank
+    -- difference| of main edges, |x difference|, main-edge AGSEQ,
+    -- tail then head ports of the port-bearing representative (a
+    -- BWDEDGE one is re-made forwards), graph type bits, flat-edge
+    -- label POINTER comparison, edge AGSEQ - deterministic with no
+    -- stability dependency. P.boxes is sized n_nodes + 40*NSUB
+    -- (:337-338).
+    -- Port: dotsplines.rs dot_splines_ (dotsplines.rs:765), edgecmp
+    -- (:633), setflags (:512), label_ptr_ne (:555) models the pointer
+    -- identity with its proof.
+
+    ensures: edge_collection_sorted(graph)
+    ensures: EdgeGroupsCollected(graph)
+}
+
+rule EdgeEquivalenceClassDispatch {
+    when: EdgeGroupsCollected(graph)
+
+    -- dotsplines.c:350-427: run groups of consecutive sorted edges
+    -- sharing a main edge and (when any member has a defined port) equal
+    -- tail/head ports - the group scan (:363-386) breaks on portcmp,
+    -- on differing flat labels, and on the MAINGRAPH bit ("Aha! -C is
+    -- on", i.e. concentrate). Flat adjacent edges are grouped all at
+    -- once (:366-367). A BWDEDGE representative is re-made forwards
+    -- (:358-361, :373-376). Then the FIRST matching arm:
+    --   CURVED             -> makeStraightEdges (routespl.c:975;
+    --                         not ported - loud boundary),
+    --   tail == head       -> makeSelfEdge (splines.c:1005-1130, the
+    --                         selfRight/selfLeft/selfTop/selfBottom
+    --                         family; sizey from the neighbouring rank
+    --                         coords, halved; each label updateBBs,
+    --                         :412-416),
+    --   same rank          -> make_flat_edge,
+    --   otherwise          -> make_regular_edge.
+    -- Port: dotsplines.rs dot_splines_ dispatch; the self routers are
+    -- self_right/self_left/self_top/self_bottom (dotsplines.rs:2091-2365).
+
+    ensures: each_group_routed_once(graph)
+    ensures: if is_regular_edge_group(graph): RegularEdgeGroup(graph)
+    ensures: if is_flat_edge_group(graph): FlatEdgeGroup(graph)
+}
+
+rule RegularEdgeBoxChain {
+    when: RegularEdgeGroup(graph)
+
+    -- make_regular_edge dotsplines.c:1707-1917. A multi-rank edge is
+    -- shortened to its first segment when |rank diff| > 1 (the hackflag
+    -- clone with the head port zeroed, :1726-1753). The path is built as
+    -- boxes: beginpath on the tail (splines.c:376-554; the port's
+    -- beginpath is dotsplines.rs:1412), a makeregularend box down to
+    -- rank.ht1 (:1775-1777), then while the head is a non-merging
+    -- virtual node: one full-width rank_box (:2016-2028: LL.y from the
+    -- rank BELOW's ht2, UR.y from this rank's ht1, x from
+    -- LeftBound..RightBound) plus one maximal_bbox per virtual hop. When
+    -- straight_len (:2031-2047) counts >= 2+1 vertically aligned hops
+    -- (4+1 when the graph has edge labels, :1782-1787) the path is
+    -- routed in sections: endpath, completeregularpath, route, then
+    -- (:1788-1842). At the real head: endpath, makeregularend up to
+    -- rank.ht2, completeregularpath (:1843-1852). completeregularpath
+    -- (:1921-1953) aborts to no boxes when a neighbour edge has no
+    -- spline yet (top_bound/bot_bound, :2088-2118), adds tail boxes
+    -- forward, interrank boxes, head boxes backward, and
+    -- adjustregularpath (:1981-2014) widens degenerate rank boxes to
+    -- halfminw (even offsets) or minw (odd) and enforces MINW overlap
+    -- between neighbours. Routing is routesplines for SPLINE and
+    -- routepolylines otherwise; a LINE result longer than 4 points is
+    -- straightened to start,start,end,end (:1860-1868). Multi-edge fan
+    -- (:1885-1914): the middle control points shift left by
+    -- Multisep*(cnt-1)/2 for the first copy and each later copy moves
+    -- right by Multisep.
+    -- Port: dotsplines.rs make_regular_edge (dotsplines.rs:3657),
+    -- completeregularpath (:3936), adjustregularpath (:4012), rank_box
+    -- (:4051), maximal_bbox (:4266), neighbor (:4341), pathscross
+    -- (:4373); RouteScratch hosts route.c's file
+    -- statics (RULEBOOK T10 item 6).
+
+    ensures: box_chain_routed(graph)
+    ensures: RegularBoxChainBuilt(graph)
+}
+
+rule MaximalBoundingBoxAndNeighbors {
+    when: RegularBoxChainBuilt(graph) or FlatEdgeGroup(graph)
+
+    -- maximal_bbox dotsplines.c:2175-2232: x starts at coord - lw -
+    -- FUDGE(4); scanning left from ND_order-1, the first neighbour that
+    -- is NORMAL, a labelled virtual node, or does NOT pathscross stops
+    -- the scan (neighbor, :2234-2256). If cl_bound (:2136-2164) names an
+    -- interfering cluster, the bound is that cluster's bb.UR.x +
+    -- Splinesep; otherwise coord(right)+rw + nodesep/2 for a NORMAL
+    -- neighbour or + Splinesep for virtual; the bound only shrinks. With
+    -- no neighbour the bound clamps to LeftBound. Right side mirrors
+    -- (coord + rw + FUDGE; a labelled virtual node only reserves
+    -- coord.x + 10, and after the right bound its UR.x gives back ND_rw,
+    -- clamped to coord.x, :2202-2227). y is the rank's ht1/ht2 around
+    -- coord (:2229-2230).
+    -- pathscross (:2258-2299) walks at most two hops along the single
+    -- out/in chains of both nodes and reports a crossing when the head
+    -- (resp. tail) order comparison flips relative to the node order.
+    -- Port: dotsplines.rs (the maximal_bbox/neighbor/pathscross
+    -- transcription inside the box chain).
+
+    ensures: bounding_boxes_dont_cross(graph)
+}
+
+rule FlatEdgeRoutingCases {
+    when: FlatEdgeGroup(graph)
+
+    -- make_flat_edge dotsplines.c:1509-1622. The representative is
+    -- normalised left-to-right (BWDEDGE re-made, :1520-1525); ANY
+    -- adjacent member makes the whole group adjacent (:1526-1536).
+    -- Arms, first match:
+    --   adjacent        -> make_flat_adj_edges (see
+    --                      AdjacentFlatEdgesAuxGraph),
+    --   labeled         -> make_flat_labeled_edge (:1321-1423): label
+    --                      pos = the label vnode's coord and set
+    --                      (:1335-1339); LINE draws
+    --                      start,start,lp,lp,lp,end,end with lp lowered
+    --                      half the label height (:1342-1354); otherwise
+    --                      a 3-box middle strip between the two flat
+    --                      end boxes around a label box whose height is
+    --                      max(5, rank-y-delta/6) (:1355-1419),
+    --                      routesplines/routepolylines, clip_and_install.
+    --   LINE            -> makeSimpleFlat (see SimpleFlatSpindle),
+    --   bottom ports    -> make_flat_bottom_edges (:1425-1497) when one
+    --                      side is BOTTOM and the other not TOP: three
+    --                      stepping boxes below the rank per member
+    --                      (stepx = Multisep/(cnt+1), stepy =
+    --                      vspace/(cnt+1), vspace = ranksep at the
+    --                      bottom rank),
+    --   otherwise       -> the top-routing twin with the same steps
+    --                      above the rank (:1554-1620), vspace from the
+    --                      rank two above when the graph has edge labels
+    --                      (:1558-1562).
+    -- Each member's box list is tend boxes forward, 3 middle boxes,
+    -- hend boxes backward; P->nbox resets per member.
+    -- Port: dotsplines.rs make_flat_edge (:3451), make_flat_labeled_edge
+    -- (:3263), make_flat_bottom_edges (:3378).
+
+    ensures: flat_edges_routed(graph)
+    ensures: FlatGroupKindResolved(graph)
+}
+
+rule AdjacentFlatEdgesAuxGraph {
+    when: FlatGroupKindResolved(graph)
+
+    requires: group_is_adjacent(graph)
+
+    -- make_flat_adj_edges dotsplines.c:1129-1288. A record shape at
+    -- either end warns once per process ("flat edge between adjacent
+    -- nodes one of which has a record shape ...") and routes nothing
+    -- (:1144-1152). Without ports: no labels -> makeSimpleFlat; with
+    -- labels -> makeSimpleFlatLabels (:1163-1173). With ports C builds a
+    -- clone graph (rank forced, records re-wrapped in braces for LR,
+    -- :877-889), runs the WHOLE dot pipeline recursively
+    -- (dot_init_node_edge, dot_rank, dot_mincross, dot_position,
+    -- dot_sameports, dot_splines_ with normalize=0,
+    -- dotneato_postprocess, :1204-1240), then copies each spline back
+    -- through transformf (x/y swap + translate under flip, :899-907,
+    -- :1242-1284) growing GD_bb.
+    -- Port: the region is a loud P24 boundary
+    -- (dotsplines.rs make_flat_adj_edges_aux / clone_graph_model
+    -- :2850-2956, module docs "Remaining loud boundaries") - a ported
+    -- clone pipeline is the recorded debt to clear first.
+
+    ensures: ported_or_loudly_refused(graph)
+}
+
+rule SimpleFlatSpindle {
+    when: FlatGroupKindResolved(graph)
+
+    requires: not group_has_ports(graph)
+
+    -- makeSimpleFlat dotsplines.c:1082-1117 (no labels): tp/hp are
+    -- coord + port; stepy = ht(tn)/(cnt-1) (0 for one edge); dy starts
+    -- at tp.y - ht/2 for cnt > 1; SPLINE/LINE emit one cubic with
+    -- middle thirds at dy; PLINE duplicates the two control points
+    -- three times each into a 10-point polyline.
+    -- makeSimpleFlatLabels (:951-1080, n_lbls > 0): edges sort by
+    -- edgelblcmpfn (:914-942: label presence first, then dimen.x
+    -- descending, then dimen.y descending - TIES KEEP qsort ORDER, and
+    -- qsort is glibc mergesort, stable in practice: a documented
+    -- dependency, RULEBOOK T3 ruling 18). The first (widest) edge is a
+    -- straight tp->tp->hp->hp with the label at
+    -- (ctrx, tp.y + (dimen.y + LBL_SPACE)/2). Later labeled edges
+    -- alternate down (miny -= LBL_SPACE + dimen.y) and up
+    -- (maxy += dimen.y + LBL_SPACE) building an 8-gon whose inner
+    -- verticals are uminx/umaxx (label thirds) or lminx/lmaxx
+    -- ((2*left+right)/3, (left+2*right)/3 for the unlabeled run), then
+    -- simpleSplineRoute (routespl.c:174-212) routes tp->hp through it.
+    -- Labels sit at ctrx and ctry; an empty route silently drops the
+    -- whole group (:1026-1030, :1070-1073).
+    -- Port: dotsplines.rs make_simple_flat (:2659),
+    -- make_simple_flat_labels (:2505), simple_spline_route bridging to
+    -- support::routespl (:2402).
+
+    ensures: flat_spindle_shape(graph)
+}
+
+rule RegularEdgeLabelPlacement {
+    when: RouteSplines(layout, graph)
+
+    -- Two label-position rules the existing specs do not name:
+    -- (1) place_vnlabel dotsplines.c:491-502, run over GD_nlist after
+    --     routing (:430-435) and BEFORE routing for LINE (:341-348):
+    --     a virtual node with ND_label and at least one in-edge takes
+    --     the ORIGINAL edge's label dimen, width = dimen.y under flip
+    --     else dimen.x, and sets
+    --       label.pos.x = ND_coord(n).x + width/2
+    --       label.pos.y = ND_coord(n).y, set = true
+    --     - the label hangs half its rank-axis width to the right of
+    --     the virtual node. Every such label updateBBs the graph
+    --     (:433).
+    -- (2) setEdgeLabelPos (:199-218) is only reached under ORTHO
+    --     (compiled out of the reference build) - the ND_alg arm there
+    --     duplicates the flat-label copy already done at :293-298.
+    -- Port: dotsplines.rs place_vnlabel (:480), update_bb (:2394).
+
+    ensures:
+        for l in regular_edge_labels(graph):
+            l.pos_x = l.vnode.coord_x + l.rank_axis_width / 2
+}
+
+rule ReversedSplineNormalization {
+    when: RouteSplines(layout, graph)
+
+    -- edge_normalize dotsplines.c:173-180 (called at :439-440 with
+    -- normalize=1 from dot_splines): swap_ends_p (:113-123) walks to the
+    -- original edge and reports true when the original head rank is
+    -- below the tail rank (or equal and head order < tail order);
+    -- swap_spline (:154-166) reverses the bezier LIST and each bezier's
+    -- points, swapping sflag/sp with eflag/ep - so every installed
+    -- spline runs tail -> head in list order, which place_portlabel
+    -- relies on (port-labels.allium). resetRW (:187-193) swaps ND_rw
+    -- back from ND_mval for every node with self edges, run at CURVED
+    -- entry (:242) and in the collector (:313-320).
+    -- Port: dotsplines.rs edge_normalize (:454), reset_rw (:469).
+
+    ensures:
+        for e in graph.edges where e.splines_installed:
+            spline_runs_tail_to_head(e)
+}
+
+------------------------------------------------------------
+-- Rules - router internals (routespl.c, pathplan)
+------------------------------------------------------------
+
+rule CheckpathRepairsBoxList {
+    when: RouteOnePath(router, path)
+
+    -- checkpath routespl.c:635-756. Degenerate boxes (a dimension
+    -- < .01) are dropped (:640-649); an inverted box is an agerrorf +
+    -- printpath failure return (:652-664). Adjacent boxes are repaired:
+    -- a gap on one axis swaps the facing coordinates, extra broken axes
+    -- meet at (mid + 0.5) (:665-699, the errs loop); an overlap is
+    -- trimmed from the WIDER box on the axis with the smaller overlap
+    -- (:701-734, overlap() :606-623). Finally the start point is
+    -- clamped into boxes[0] and the end into boxes[boxn-1] - but only
+    -- when outside (:737-754).
+    -- Port: support/routespl.rs checkpath (routespl.rs:458).
+
+    ensures: box_list_contiguous(path)
+    ensures: PathChecked(path)
+}
+
+rule BoxOutlinePolygonConstruction {
+    when: PathChecked(path)
+
+    -- routesplines_ routespl.c:294-455. The real edge (walking
+    -- ED_to_orig to NORMAL) must exist, else "cannot find NORMAL edge"
+    -- (:309-315). When boxes[0].LL.y > boxes[1].LL.y every box y is
+    -- negated (flip, :335-343) and restored after (:432-440). The
+    -- polygon walk assumes the path goes "down only or up-right-down":
+    -- forward pass emits the two LEFT corners per box (prev/next
+    -- comparison of LL.y, :350-382), backward pass the two RIGHT ones
+    -- (:383-424); the all-descending double case emits 4 corners
+    -- (:408-423); any other prev/next pair is the agerrorf
+    -- "illegal values of prev %d and next %d" failure (:375-381,
+    -- :409-414). A self-loop edge is an error ("edge is a loop at %s",
+    -- :426-430). eps = path start/end; constrained ports become unit
+    -- vectors (cos/sin of theta, end negated, :472-480). Pshortestpath
+    -- (pathplan/shortest.c) finds the vertex chain; failure is
+    -- "Pshortestpath failed".
+    -- Port: support/routespl.rs (the polygon walk inside routesplines),
+    -- support/pathplan.rs pshortestpath.
+
+    ensures: constraint_polygon_built(path)
+    ensures: PolygonBuilt(path)
+}
+
+rule ShortestPathThenSplineFit {
+    when: PolygonBuilt(path)
+
+    -- Proutespline (pathplan/route.c:70-157) with the polyline case
+    -- bypassing it (make_polyline, pathplan/util.c:107+, point-doubles
+    -- the shortest path). The spline fit:
+    --   endpoint slopes normalised (normv, :409-419; |v|^2 <= 1e-6
+    --   stays unnormalised);
+    --   reallyroutespline (:97-157): chord-length parameters t, the
+    --   least-squares end-tangent scales (mkspline :159-198; |det| <
+    --   1e-6 or a non-positive scale falls back to chord/3), candidate
+    --   spline p1, p1+v1/3, p2-v2/3, p2;
+    --   splinefits (:212-281): a starts at 4, halves above .01 else
+    --   drops to 0; a first-pass chord shorter than the input path
+    --   minus EPSILON1 is rejected (:241-243); inside-ness is tested
+    --   against every barrier segment by cubic/line intersection roots
+    --   (splineisinside :283-312, solve3-based splineintersectsline
+    --   :314-392, roots within [EPSILON2, 1-EPSILON2] and not within
+    --   EPSILON1 of a segment endpoint count as crossings); the first
+    --   fitting spline appends 3 points; a = 0 with a 2-point input
+    --   force-quotes the straight line (:256-270); total failure
+    --   returns 0 fits;
+    --   otherwise split at the input vertex farthest from the candidate
+    --   curve, splitting direction = normalised sum of the two adjacent
+    --   segment directions, and recurse on both halves (:130-156).
+    -- Barriers are the polygon's own edges (routespl.c:467-471).
+    -- Determinism: RouteScratch (ops/opl/tnas) is per DotState, cleared
+    -- per call - RULEBOOK T10 item 6.
+    -- Port: support/pathplan.rs proutespline (:753), reallyroutespline
+    -- (:803), mkspline (:870), splinefits (:923); the solve3 memo is
+    -- T9 D2 (bit-identical by construction).
+
+    ensures: spline_inside_all_barriers(path)
+}
+
+rule BoxSpaceReclamation {
+    when: PathChecked(path)
+
+    -- After routing, every box's x extent is shrunk to the spline:
+    -- limitBoxes (routespl.c:238-274) samples each bezier at
+    -- delta*boxn divisions, expanding LL.x/UR.x only where the sample's
+    -- y (FUDGE .0001) falls inside the box's y span. Boxes start at
+    -- +/-DBL_MAX (:442-447); any box the loop never touches doubles
+    -- delta and retries, up to LOOP_TRIES 15 (:548-570). An entirely
+    -- horizontal or vertical spline short-circuits to the constant x
+    -- (:508-546). Still unbounded: warn "Unable to reclaim box space in
+    -- spline routing for edge \"%s\" -> \"%s\" ..." and bound with the
+    -- shortest-path polyline instead (:571-581). The SHRUNK boxes are
+    -- what later maximal_bbox calls read - the freed space feeds other
+    -- edges.
+    -- Port: support/routespl.rs limit_boxes (:393) and the retry loop.
+
+    ensures: boxes_shrunk_to_spline(path)
+}
+
+------------------------------------------------------------
+-- Rules - the emit traversal (emit.c)
+------------------------------------------------------------
+
+rule EmitGraphLayerPageLoop {
+    when: EmitGraph(writer, graph)
+
+    -- emit_graph emit.c:3672-3723. job->scale = zoom*dpi/72; devscale =
+    -- dpi/72 with devscale.y NEGATED when the renderer's y goes down or
+    -- Y_invert (-y) is set (:3683-3686). The graph `comment` attribute
+    -- is a renderer comment first (:3698-3699). Then: push the root
+    -- graph object (emit_begin_graph :3569-3581, initObjMapData on the
+    -- root label), the EMIT_COLORS pass only for renderers that ask
+    -- (fig in 16.1.0 - not SVG), ND_state zeroed, and the loop
+    --   for firstlayer..nextlayer:            (layers, :1125-1164)
+    --     if numPhysicalLayers > 1: begin_layer
+    --     for firstpage..nextpage: emit_page (pages, :1302-1325)
+    --     if numPhysicalLayers > 1: end_layer
+    --   emit_end_graph
+    -- init_layering (:1093-1112) parses `layers` (layersep-split,
+    -- DEFAULT_LAYERSEP) and `layerselect`; more than one physical layer
+    -- on a device without GVDEVICE_DOES_LAYERS warns "layers not
+    -- supported in %s output" and collapses to one - but SVG DOES
+    -- layers (gvrender_core_svg.c:817), so a layered graph emits one
+    -- <g id="layerN" class="layer"> per layer with objects filtered by
+    -- node_in_layer/edge_in_layer/clust_in_layer (:1585-1634: the
+    -- `layer` attribute selects, empty inherits from incident edges,
+    -- unconnected nodes always draw).
+    -- Port: the layer machinery is NOT transcribed (no `layers`/
+    -- `layerselect`/`layer` handling anywhere under graphviz/src) - a
+    -- layered graph silently renders as one unfiltered layer. See
+    -- open questions.
+
+    ensures: layer_page_nesting(graph)
+    ensures: PageLoopOpened(graph)
+}
+
+rule EmitPageStructure {
+    when: PageLoopOpened(graph)
+
+    -- emit_page emit.c:3593-3670. NotFirstPage (:3589-3591) prefixes
+    -- the object id with layerPagePrefix (:197-205: "layerNN_" when
+    -- layerNum > 1, "page%d,%d_" for off-origin pages) + "layer"/the
+    -- saved id. setup_page (:1532-1583, see PageGeometryAndTranslation);
+    -- begin_page; pencolor/fillcolor reset to DEFAULT_COLOR/
+    -- DEFAULT_FILL; when the root graph has url or an explicit tooltip
+    -- and no EMIT_CLUSTERS_LAST: a page-wide map rect of job->clip and
+    -- begin_anchor(obj->id); emit_background (:1476-1530: bgcolor else
+    -- white, transparent kept on truecolor devices, findStopColor
+    -- gradients, then the _background xdot ops); the graph label via
+    -- emit_label on EVERY page (:3656-3657); end_anchor; emit_view;
+    -- end_page. SVG wraps this in <g id=... class="graph"
+    -- transform="scale(sx,sy)"> (gvrender_core_svg.c:310-337).
+    -- Port: rich/mod.rs from_graph_post_dot - background, the root
+    -- label into `prefix`, then the cluster groups (rich/mod.rs:2204-2255
+    -- + emit_prefixed :5829-5831).
+
+    ensures: page_order_background_label_view(graph)
+    ensures: PageOpened(graph)
+}
+
+rule EmitViewZOrder {
+    when: PageOpened(graph)
+
+    -- emit_view emit.c:3506-3567. Default (SVG's case - the EMIT_* flag
+    -- branches are set only by VTX (EMIT_SORTED, emit.c:4249-4253) or
+    -- the outputorder attribute via chkOrder (:1081-1091); no 16.1.0
+    -- renderer sets EMIT_PREORDER or EMIT_CLUSTERS_LAST):
+    --   1. emit_clusters(g) - every cluster box and label BEFORE any
+    --      node or edge (:3513-3515),
+    --   2. the breadth-first walk (:3556-3562): per node in AGSEQ order,
+    --      emit_node(n); then per out-edge (agfstout/agnxtout order =
+    --      (head AGSEQ, edge AGSEQ)): emit_node(aghead(e)) then
+    --      emit_edge(e) - a node first mentioned as a head is drawn
+    --      there, NOT at its own AGSEQ slot.
+    -- outputorder=nodesfirst/edgesfirst reorder to all-nodes-then-
+    -- all-edges / all-edges-then-all-nodes (the begin/end_nodes wrappers
+    -- are NULL for SVG, only the order changes). ND_state == viewNum
+    -- dedupes across the walk and across pages/layers (:1809-1811).
+    -- Port: rich/mod.rs emit_prefixed (:5815) walks ids 0..n with a
+    -- `drawn` set and per-tail out-edges sorted by (head id, edge id) -
+    -- the AGSEQ projection; outputorder is not read (open question), so
+    -- the port's emit_order is breadth_first unconditionally.
+    ensures: if graph.emit_order = nodes_first:
+        nodes_then_edges(graph)
+    ensures: if graph.emit_order = edges_first:
+        edges_then_nodes(graph)
+
+    ensures: emit_order_is_breadth_first(graph)
+    ensures: ViewWalkStarted(graph)
+}
+
+rule EmitClustersRecursionAndBox {
+    when: ViewWalkStarted(graph)
+
+    -- emit_clusters emit.c:3777-3947, per GD_clust index c = 1..n:
+    -- clust_in_layer gate (:3792); EMIT_CLUSTERS_LAST would recurse
+    -- FIRST (:3795-3796 - unreachable for SVG); emit_begin_cluster
+    -- (:3758-3770, initObjMapData: id = the explicit `id` attr
+    -- substituted, else "clust<AGSEQ>"; url href/URL; tooltip attr else
+    -- the label text; target); anchor opens when url or explicit
+    -- tooltip (:3799-3804) around a GD_bb-sized map rect; checkClusterStyle
+    -- (:367-415) pulls filled/radial/striped/rounded out of `style`
+    -- (radial implies filled); gui_state overrides colors (:3814-3833,
+    -- dead in batch output); else color sets fill+pen, pencolor
+    -- overrides pen, fillcolor overrides fill, bgcolor fills only when
+    -- nothing else did (:3834-3849); DEFAULT_COLOR/DEFAULT_FILL
+    -- fallbacks (:3852-3853); a colon fillcolor becomes GRADIENT or
+    -- RGRADIENT via findStopColor + G_gradientangle (:3854-3870);
+    -- G_penwidth (:3872-3875). Then exactly one of:
+    --   rounded -> round_corners on the bb corners, pen transparent
+    --              when peripheries = 0 (:3877-3891),
+    --   striped -> stripedBox + unfilled box (:3892-3906),
+    --   else    -> peripheries != 0: pencolor + box(filled);
+    --              peripheries = 0 and filled: transparent pen + box
+    --              (:3907-3916).
+    -- The cluster label emits after the box (:3920-3921); the anchor
+    -- closes (:3923-3929); EMIT_PREORDER would emit the cluster's own
+    -- nodes/edges here (unreachable); end_cluster; the SUB-clusters
+    -- recurse AFTER the parent's group closes by default (:3940-3941) -
+    -- outer cluster group, then inner cluster groups, then nodes/edges.
+    -- Port: rich/mod.rs emit_clusters_prims (:2361) - the box/label/
+    -- recursion order transcribed; rounded/striped/radial are the
+    -- sanctioned P24 refusals (rich/mod.rs:2399-2426).
+
+    ensures: cluster_groups_before_nodes(graph)
+}
+
+rule EmitNodeTraversalStateGate {
+    when: ViewWalkStarted(graph)
+
+    -- emit_node emit.c:1797-1833 (shape-draw.allium's NodeEmitGate pins
+    -- the internals; this rule pins the TRAVERSAL facts): the gate is
+    -- shape && node_in_layer && node_in_box(ND_bb, job->clip) &&
+    -- ND_state != viewNum; ND_state is set BEFORE anything is emitted
+    -- (:1811), so the head-mention visit suppresses the later own-slot
+    -- visit for the same view. ND_bb is coord +/- lw/rw, ht/2
+    -- (init_bb_node emit.c:4136-4144); a NaN coordinate fails every
+    -- boxf_overlap comparison and the node is skipped. The name comment
+    -- and the `comment` attribute print before the style=invis
+    -- short-circuit, so an invisible node still spends its comment and
+    -- its state slot (:1813-1825).
+    -- Port: rich/mod.rs emit_prefixed node_in_box + emit_node
+    -- (:5836-5866, NaN-probed).
+
+    ensures: node_drawn_at_most_once_per_view(graph)
+}
+
+rule EmitEdgeGateAndLabelOrder {
+    when: ViewWalkStarted(graph)
+
+    -- emit_edge emit.c:3031-3076: gate edge_in_box(e, job->clip) &&
+    -- edge_in_layer (:3039). edge_in_box (:2686-2704) is true when the
+    -- SPLINE bb (init_bb_edge -> init_splines_bb, emit.c:4101-4124) OR
+    -- the edge label OR a SET edge xlabel overlaps the page box. The
+    -- "tail->head" comment and `comment` attribute precede the
+    -- style=invis return (:3041-3066). emit_begin_edge (:2706-2879):
+    -- labelaligned sets labeledgealigned for plain labels (:2719-2720);
+    -- style then penwidth (:2725-2731); the map data (url/tooltip/
+    -- target/id per the edge attribute families, :2754-2844); a
+    -- bspline hot-spot map of w2 = max(penwidth/2, 2) wide polygons
+    -- (:2849-2874); begin_edge, then begin_anchor when url or explicit
+    -- tooltip (:2876-2878). emit_end_edge (:2964-3029): end_anchor,
+    -- then one EXTRA anchor per further bezier of a multi-spline edge
+    -- (:2971-2983); nodeIntersect hot spots at the tail/start and
+    -- head/end points (:2987-3008); then the four label slots IN THIS
+    -- ORDER - label, xlabel, headlabel, taillabel (:3010-3025, each
+    -- gated on set, each with its own url/tooltip/target and
+    -- "<id>-label"/"-headlabel"/"-taillabel" anchor id, :2881-2928),
+    -- the label and xlabel gaining a decorate attachment line
+    -- (emit_attachment :1870-1894) when `decorate` is true.
+    -- Port: rich/mod.rs setup_edge/emit_edge/emit_edge_labels
+    -- (:5546-5668); the xlabel term of edge_in_box is MISSING
+    -- (rich/mod.rs:5712 - see open questions).
+
+    ensures: edge_label_slot_order(graph)
+    ensures: EdgeGroupOpened(graph)
+}
+
+rule EmitEdgeGraphicsPrimitives {
+    when: EdgeGroupOpened(graph)
+
+    requires: edge_has_splines(graph)
+
+    -- emit_edge_graphics emit.c:2350-2684, in this order: arrowsize =
+    -- `arrowsize` (default 1); color = `color`; `tapered` in the style
+    -- list is flagged (:2370-2378). A color with BOTH ';' and ':' is
+    -- multicolor (per-bezier splits, :1975-2053) and returns early on
+    -- success (:2389-2395). Otherwise fillcolor = pencolor = color
+    -- (gui_state overrides dead in batch, fillcolor = `fillcolor` else
+    -- color, :2397-2420), then the FIRST matching arm:
+    --   tapered  -> one filled polygon from taper(), transparent pen,
+    --               then both arrows (:2422-2441),
+    --   ':' in color -> parallel Beziers one per color segment: SEP 2.0
+    --               perpendicular offsets, first the outermost
+    --               (-numc2), each stroke advances +offset, arrows take
+    --               the tail/head segment colors (:2443-2536),
+    --   else     -> per bezier of ED_spl: gvrender_beziercurve(points,
+    --               unfilled) (:2663-2666; the splines=ortho +
+    --               style=rounded/`radius` corner-arc branch
+    --               :2553-2662 exists in the as-built source but only
+    --               fires on ortho-routed polylines), then the sflag
+    --               arrow at sp and the eflag arrow at ep
+    --               (:2668-2675), with the edge style RE-set between
+    --               beziers of a multi-spline edge (:2676-2677).
+    -- Arrows draw INSIDE the edge group, after the curve of that bezier.
+    -- Port: rich/mod.rs emit_edge_prims (:5473) +
+    -- emit_parallel_color_edges (:5395) + arrow_prims (:5608).
+
+    ensures: curve_then_arrows_per_bezier(graph)
+}
+
+------------------------------------------------------------
+-- Rules - page geometry and the coordinate transform
+------------------------------------------------------------
+
+rule PageGeometryAndTranslation {
+    when: PageLoopOpened(graph)
+
+    -- init_gvc (:3221-3288): margin/pad from `margin`/`pad` (inches x72;
+    --     sscanf "%lf,%lf" - one value pads BOTH axes), pageSize from
+    -- `page`, rotation = 90 iff `landscape`, pagedir default "BL".
+    -- init_job_pad (:3290-3307): the SVG renderer's default pad is 4.
+    -- init_job_viewport (:3356-3427): job->bb = GD_bb +/- pad; size
+    -- shrink/grow zoom Z = min(size/sz) only when the drawing is too
+    -- big, or too small under ratio=filled (:3376-3384); default focus =
+    -- bb centre; `viewport` overrides. init_job_pagination
+    -- (:1191-1300): without a user page, pagesArraySize = 1x1 and the
+    -- page is the whole (zoomed) drawing; with one, the array is
+    -- ceil(image/pageSize) per axis (:1214-1228); `centered` splits the
+    -- slack (:1267-1272); pagedir is validated - an illegal pair warns
+    -- "pagedir=%s ignored" and falls back BL (:1256-1264). setup_page
+    -- (:1532-1583) - the CAUTION block: pageBox = elem*pageSize - pad;
+    -- clip = focus + pageSize*(elem - size/2) for non-event devices;
+    -- translation.x = -clip.LL.x + canvasBox.LL.x/zoom and, when the
+    -- device y goes down (SVG) or Y_invert, translation.y =
+    -- -clip.UR.y - canvasBox.LL.y/zoom, mirrored on the rotated branch
+    -- (:1566-1582). pageBoundingBox Rounds canvasBox*dpi/72 and swaps
+    -- axes under rotation (:1289-1299).
+    -- Port: rich/mod.rs paginate/paginate_view (:3053-3103, the
+    -- single-page, no-margin, zero-canvas-margin projection C's SVG
+    -- path reduces to; the canvasBox term cancels the pad under
+    -- scaling - probed).
+
+    ensures: page_transform_fixed(graph)
+}
+
+rule RootGraphTranslateToOrigin {
+    when: LayoutComplete(layout, graph)
+
+    -- gv_postprocess (postproc.c:599-687, dotneato_postprocess =
+    -- gv_postprocess(g, allowTranslation=1) at :691) runs after splines:
+    -- cluster labels place, addXLabels solves exterior labels (growing
+    -- GD_bb), the root label's absence in the bb widens the box
+    -- (:619-656), then translate_drawing (:153) with Offset per rankdir
+    -- (:657-673) moves EVERY coordinate, spline point, label position
+    -- and bb so the drawing's lower-left lands at the ORIGIN -
+    -- the invariant the emit-side page transform assumes. place_root_label
+    -- (:180) drops the root label into the reserved strip afterwards.
+    -- Port: layout/dot/postproc.rs (module docs enumerate the five
+    -- steps with anchors); rich reads the translated ND_coord rows
+    -- (rich/mod.rs:2069-2074).
+
+    ensures: bb_ll_at_origin(graph)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant CoordinatesArePointsYUp {
+    -- every placed coordinate lives in C's internal frame: points, y up,
+    -- rank axis = x for TB, rotated by the postprocess offset per
+    -- rankdir; the device y-flip happens only in the page transform
+    -- (setup_page) or the attach yDir (attach-attrs.allium).
+    for g in Graphs:
+        g.positioned implies (g.bb_ll_x >= 0 and g.bb_ll_y >= 0)
+}
+
+invariant RoutingNeverRunsForNone {
+    for g in Graphs:
+        g.router = none implies
+            (for e in g.edges: not e.splines_installed)
+}
+
+invariant SplinesStayInsideTheirBoxes {
+    for p in RoutedPaths:
+        for b in p.boxes:
+            b.ll_x <= b.ur_x and b.ur_x >= spline_min_x_of(p, b)
+        -- limitBoxes may only SHRINK toward the spline; checkpath may
+        -- only repair gaps/overlaps
+}
+
+invariant EveryDrawnNodeSpendsItsStateOnce {
+    for g in Graphs:
+        for v in g.views:
+            count_of(n in g.nodes where drawn_in(n, v)) =
+                count_of(n in g.nodes where drawn_in(n, v) and marked_before_drawn(n, v))
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor GraphAuthor {
+    identified_by: Graph
+}
+
+actor DotLayoutEngine {
+    identified_by: Graph where rankdir in {tb, bt, lr, rl}
+}
+
+actor OutputEmitter {
+    identified_by: Graph
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface PositionBoundary {
+    facing layout: DotLayoutEngine
+
+    provides:
+        PositionGraph(layout, graph)
+        PositionCompleted(layout, graph)
+        CreateAuxEdges(graph)
+        LayoutComplete(layout, graph)
+}
+
+surface RoutingBoundary {
+    facing router: DotLayoutEngine
+
+    provides:
+        RouteSplines(layout, graph)
+        RouteOnePath(router, path)
+}
+
+surface EmitBoundary {
+    facing writer: OutputEmitter
+
+    provides:
+        EmitGraph(writer, graph)
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+deferred ShapeDraw.node_gencode     -- see: shape-draw.allium; the node
+                                    --   draw half of the emit walk
+deferred HtmlDraw.anchor_inheritance  -- see: html-draw.allium; the anchor
+                                    --   window rules inside node/edge
+                                    --   groups
+deferred PortLabels.place_portlabel -- see: port-labels.allium; the
+                                    --   tail/head label placement this
+                                    --   file's ReversedSplineNormalization
+                                    --   feeds
+deferred AttachAttrs.write          -- see: attach-attrs.allium; the
+                                    --   pos/lp attribute projection of
+                                    --   these coordinates
+deferred LabelEscapes.compile       -- see: label-escapes.allium
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "C's emit honours outputorder=nodesfirst/edgesfirst (chkOrder emit.c:1081-1091, applied to every non-VTX format at emit.c:4249-4253) and `layers`/`layer`/`layerselect` (init_layering emit.c:1093-1112 with per-layer <g> groups since the SVG renderer advertises GVDEVICE_DOES_LAYERS, gvrender_core_svg.c:817). The port reads neither (no occurrences under graphviz/src), so such graphs render silently in default order/one layer. Is multi-layer + outputorder support parked for a later milestone (and should it be a P24 loud refusal until then), or is the silent divergence accepted?"
+
+open question "edge_in_box tests the edge SPLINE bb, the edge label and a SET edge xlabel (emit.c:2686-2704). The port's edge_in_box (rich/mod.rs:5712-5729) omits the xlabel term, so an edge whose external label pokes into the page while its spline does not would be dropped where C draws it. Port bug or deliberate simplification?"
+
+open question "The emitted cluster id when the graph has no explicit `id` attribute: C uses 'clust' + AGSEQ (the cgraph creation sequence, getObjId emit.c:229-247); the port uses a 1-based pre-order emit-walk counter (rich/mod.rs:2372-2376). These agree only while cluster creation order equals the pre-order of the cluster tree (parse order). Multi-cluster graphs built by programmatically re-parenting subgraphs would diverge - which spelling is the contract?"
+
+open question "C's as-built emit has an splines=ortho + style=rounded corner-arc branch in emit_edge_graphics (emit.c:2553-2662, find_ortho_corners) that reads the `radius` attribute and re-rounds polyline corners at DRAW time; the port neither transcribes it nor reaches it (it refuses splines=ortho at routing). Confirm the ortho refusal covers the emit-side block too."
+
+open question "dot_splines_' LeftBound/RightBound scan subtracts MINW inside the per-rank loop (dotsplines.c:279-286), so the bounds are 16 points x rank-count beyond the extreme nodes - an accumulation that looks accidental (the intent reads as a one-time 16-point margin). Reproduced as written for byte parity; flag if a future C change normalises it."
+
+------------------------------------------------------------
+-- Controller rulings at review (2026-10-02, TA wave) — resolves all five
+-- open questions. Findings 1 and 2 are REAL divergences (verified by the
+-- controller against both sides) and become fix-wave candidates; the rest
+-- confirm C behavior as the contract.
+------------------------------------------------------------
+
+ruling "outputorder + layers/layer/layerselect (emit.c:1081-1164,
+  1585-1634; SVG advertises GVDEVICE_DOES_LAYERS): REAL GAP, verified —
+  C implements the family and the port has no counterpart, so inputs
+  using those attributes silently produce non-C bytes. Worst divergence
+  class found this wave. Ledgered as TA fix-wave candidate (scoped
+  implementation: chkOrder + layer grouping + page/layer nesting + the
+  svg layer flag); until it lands, the spec's documentation of the gap
+  IS the parity statement for this family."
+ruling "edge_in_box xlabel term (emit.c:2700-2702 vs rich/mod.rs:5712):
+  REAL OMISSION, verified — C checks `lp = ED_xlabel(e); lp && lp->set &&
+  overlap_label(lp, b)`; the port implements only spl-bb + label and its
+  own doc comment claims the xlabel term. An edge whose placed xlabel
+  overlaps a page box that its splines and label do not is dropped by
+  the port but emitted by C. Fix-wave candidate (small); batched into
+  the TA weed-cleanup wave, not hot-fixed mid-audit."
+ruling "Cluster id fallback spelling: the contract is C's
+  `clust<AGSEQ>` (emit.c:229-247). Weed must construct discriminating
+  inputs between C's global creation sequence and the port's
+  per-emit-walk counter (rich/mod.rs:2372-2376); expected finding is
+  NONE — subgraphs enumerate in creation order per parent (cgraph-core
+  spec) and the emit visit is pre-order of the same tree, so the
+  counters provably coincide. If a discriminating input exists, the
+  port switches to AGSEQ numbering."
+ruling "splines=ortho: the port's loud refusal (dotsplines.rs:791-793,
+  sanctioned) OWNS C's whole ortho family including the draw-time
+  rounded-corner block (emit.c:2553-2662) — one P24 boundary. If ortho
+  is ever implemented, both halves land in the same wave."
+ruling "MINW per-rank bound accumulation (dotsplines.c:279-286):
+  accidental-but-observable C behavior, reproduced bug-for-bug. Spec
+  rule as written is the contract — no 'cleanup' is ever in scope."

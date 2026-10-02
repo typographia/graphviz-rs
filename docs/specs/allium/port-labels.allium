@@ -269,7 +269,7 @@ rule OtherEnginesUseMakePortLabels {
 
     -- splines.c:1203-1218: outside dot, makePortLabels runs per edge; it
     -- bails immediately unless the labelangle/labeldistance symbols exist
-    -- (splines.c:1208), and for each head/tail label that exists and is
+    -- (splines.c:1207), and for each head/tail label that exists and is
     -- not yet set, places it and calls updateBB on success
     -- (splines.c:1210-1217). Called from neatosplines.c:229/:241,
     -- routespl.c:989/:1038, multispline.c:640 (via addEdgeLabels,

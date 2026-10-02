@@ -464,6 +464,11 @@ rule ImgOnlyAsWholeCellBody {
     -- at SIZING time: a Warning from the shape layer plus agerrorf
     -- "No or improper image file=\"%s\"\n" (htmltable.c:1088-1094) -
     -- ERROR class, exit 1, even though the label parsed.
+    -- AS BUILT: the port parses and draws IMG but its failure
+    -- diagnostics diverge here (exit 0, Rust strerror text, doubled
+    -- shape warning, missing AGPREV continuation) — ledgered debt,
+    -- RULEBOOK #33 "IMG usershape diagnostics cluster" (TA weed-b
+    -- 2026-10-02 re-confirmed; pre-T9, not a regression).
 
     ensures: body.img_placement_constrained()
 }
@@ -599,6 +604,11 @@ rule FatalKeepsRawText {
     -- Illegal attribute FOO ... - ignored\nin label of node a\n" - one
     -- line each; the doInt no-newline messages instead GLUE onto the
     -- continuation, e.g. "...- ignoredin label of node a").
+    -- AS BUILT: the port keeps the raw-text/stdout contract; the
+    -- IMG-flavored diagnostic divergences (exit code, strerror text,
+    -- missing continuation) are the RULEBOOK #33 "IMG usershape
+    -- diagnostics cluster" debt, not a rule violation on this rule's
+    -- stdout terms (TA weed-b 2026-10-02).
 
     requires: scan.outcome = failed
 

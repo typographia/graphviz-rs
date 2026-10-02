@@ -258,7 +258,8 @@ rule PeripheryDrawLoop {
     -- ellipse (+Mcircle_hack), underline, SPECIAL_CORNERS and the plain
     -- polygon, in this order; the striped branch is UNREACHABLE because
     -- `style=striped` (like `wedged` and `tapered`) is a loud P24 refusal
-    -- in the label setup (rich/mod.rs:1107-1119), pinned by
+    -- in the label setup (rich/mod.rs:1282-1292, TA weed-b 2026-10-02),
+    -- pinned by
     -- unported_style_fails_loudly - C's stripedBox painter
     -- (emit.c:595-638) is not transcribed.
 
@@ -538,11 +539,11 @@ rule PointShapeDraw {
     -- (:3291-3295) - the opposite of poly_gencode's transparent stroke.
     -- One ellipse per periphery, no label, no striped/underline/
     -- round_corners branches (:3297-3310).
-    -- Port anchors: graphviz/src/common/shape/mod.rs:2154 (point_init),
-    -- :2213 (point_inside); the draw transcription is inline in
-    -- graphviz/src/rich/mod.rs:2571-2661 (emit_node_prims is_point
-    -- branches, including the fill-as-stroke rule at :2600-2605 and the
-    -- no-label rule at :2656-2659).
+    -- Port anchors (TA weed-b 2026-10-02): graphviz/src/common/shape/
+    -- mod.rs:2458 (point_init), :2517 (point_inside); the draw
+    -- transcription is inline in graphviz/src/rich/mod.rs:4197-4338
+    -- (emit_node_prims is_point branches, including the fill-as-stroke
+    -- rule at :4232-4235 and the no-label rule at :4334-4337).
 
     ensures: point_draw_already_ported(node)
 }
