@@ -28,6 +28,7 @@ fn root(bb: ((f64, f64), (f64, f64))) -> PostState {
         rankdir: 0,
         state_gvsplines: false,
         concentrate: false,
+        ..Default::default()
     }
 }
 
@@ -76,7 +77,7 @@ fn no_translation_leaves_the_drawing_alone() {
 fn root_label_grows_bb_and_places() {
     let mut st = root(((0.0, 0.0), (100.0, 40.0)));
     // the label is 30x10 unset
-    st.graphs[0].label = Some(LabelPost { pos: (0.0, 0.0), dimen: (30.0, 10.0), set: false });
+    st.graphs[0].label = Some(LabelPost { text: String::new(), pos: (0.0, 0.0), dimen: (30.0, 10.0), set: false });
     let mut diag = Vec::new();
     dotneato_postprocess(&mut diag, &mut st);
     // PAD: dimen = (30 + 4*4, 10 + 2*4) = (46, 18); label_pos &1 == 0 (bottom
@@ -96,7 +97,7 @@ fn root_label_grows_bb_and_places() {
 #[test]
 fn root_label_widens_narrow_graph() {
     let mut st = root(((0.0, 0.0), (20.0, 40.0)));
-    st.graphs[0].label = Some(LabelPost { pos: (0.0, 0.0), dimen: (60.0, 2.0), set: false });
+    st.graphs[0].label = Some(LabelPost { text: String::new(), pos: (0.0, 0.0), dimen: (60.0, 2.0), set: false });
     let mut diag = Vec::new();
     gv_postprocess(&mut diag, &mut st, false); // no translate: isolate the growth
     // dimen = (60 + 16, 2 + 8) = (76, 10); 76 > 20 → the width diff splits
@@ -117,7 +118,7 @@ fn cluster_label_placement() {
     st.graphs.push(GraphPost {
         children: vec![],
         bb: ((0.0, 0.0), (40.0, 30.0)),
-        label: Some(LabelPost { pos: (0.0, 0.0), dimen: (10.0, 6.0), set: false }),
+        label: Some(LabelPost { text: String::new(), pos: (0.0, 0.0), dimen: (10.0, 6.0), set: false }),
         label_pos: 0,
         border: [(2.0, 4.0), (0.0, 0.0), (6.0, 0.0), (0.0, 0.0)], // BOTTOM 4 tall, TOP 6 tall
     });
@@ -164,6 +165,7 @@ fn b2_translate_maps_each_edge_once_per_tail() {
         rankdir: 1, // LR: ccwrotatepf 90 + offset
         state_gvsplines: true,
         concentrate: false,
+        ..Default::default()
     };
     let mut diag = Vec::new();
     gv_postprocess(&mut diag, &mut st, true);
@@ -192,7 +194,7 @@ fn translate_edges_and_lost_edge_diagnostic() {
             sp: (1.0, 1.0),
             ep: (4.0, 4.0),
         }]),
-        label: Some(LabelPost { pos: (2.0, 2.0), dimen: (1.0, 1.0), set: true }),
+        label: Some(LabelPost { text: String::new(), pos: (2.0, 2.0), dimen: (1.0, 1.0), set: true }),
         ..graphviz::layout::neato::postproc::EdgePost::default()
     });
     // a second edge without a spline and not IGNORED: the diagnostic fires

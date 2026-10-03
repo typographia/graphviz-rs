@@ -24,6 +24,7 @@
 pub mod dot;
 pub mod neato;
 pub mod nop;
+pub(crate) mod patchwork;
 pub mod support;
 
 use std::borrow::Cow;

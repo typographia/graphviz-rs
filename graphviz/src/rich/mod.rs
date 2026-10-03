@@ -2088,9 +2088,19 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
 
     // ND_coord: the placed row (points, already translated by
     // dotneato_postprocess).  A node the engine did not place reads the
-    // origin — C's zeroed record.
+    // origin — C's zeroed record.  The `ND_lw/ND_rw/ND_ht` rows ride
+    // `node_geom` when the engine wrote them: poly_gencode scales the
+    // shape's vertices by `xsize = (ND_lw+ND_rw)/INCH2PS(ND_width)` /
+    // `ysize = ND_ht/INCH2PS(ND_height)` (shapes.c:2950-2951), which is the
+    // identity for dot (its lw/rw/ht are the poly pair) and the treemap cell
+    // for patchwork (allium InitNodeClobberRule).
     for (id, n) in nodes.iter_mut().enumerate() {
         n.coord = graph.layout.pos.get(id).copied().flatten().unwrap_or((0.0, 0.0));
+        if let Some(geom) = graph.layout.node_geom.get(id).copied().flatten() {
+            n.lw = geom.lw;
+            n.rw = geom.rw;
+            n.ht = geom.ht;
+        }
         // output.c:309-313 — the node `xlp` row, set only when the solver
         // placed it; emit_node draws a set ND_xlabel (emit.c:1829-1830)
         if let Some(pos) = graph.layout.node_xlabel_pos.get(id).copied().flatten()
@@ -2101,8 +2111,16 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
         }
     }
 
-    // ED_spl per edge, and the label positions.
+    // ED_spl per edge, and the label positions.  An edge the engine gave no
+    // label record (patchwork's init never runs common_init_edge, so
+    // ED_label/head/tail/xlabel stay NULL) drops its attr-derived record —
+    // `edge_in_box`'s label arm (emit.c:2686) and write_plain's `ED_label`
+    // arm (output.c:180) both read the record, not the attribute.
     for (ei, e) in edges.iter_mut().enumerate() {
+        if graph.layout.edge_label_pos.get(ei).copied().flatten().is_none() {
+            e.label = None;
+            e.xlabel = None;
+        }
         if let Some(spl) = graph.layout.splines.get(ei).and_then(|s| s.as_ref()) {
             e.spl = spl
                 .list

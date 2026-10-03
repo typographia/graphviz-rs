@@ -30,16 +30,20 @@
 //! and every bb/object primitive it needs are already shared here and in
 //! [`crate::common::xlabel`].
 
-use crate::cgraph::model::Bezier;
+use crate::cgraph::model::{Bezier, Graph};
 use crate::common::postproc::{
     self, place_flip_graph_label_pos, place_graph_label_pos, place_root_label_pos, Pt,
 };
+use crate::common::xlabel::{Obj, XLabel};
 use crate::layout::DiagLevel;
 
 /// One label record's postproc-visible fields (C `textlabel_t`'s
 /// `pos`/`dimen`/`set`, types.h:110-118).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LabelPost {
+    /// `lp->text` — the processed label text (the `no position for edge
+    /// with label %s` diagnostics quote it, postproc.c:521/:531/:544/:557).
+    pub text: String,
     pub pos: Pt,
     pub dimen: Pt,
     pub set: bool,
@@ -110,6 +114,26 @@ pub struct PostState {
     /// `lost %s %s edge` diagnostic's gate; recorded through the caller's
     /// sink when an edge has no spline.
     pub concentrate: bool,
+    /// `EDGE_TYPE(g)` = `GD_flags(g) & EDGETYPE_MASK` (types.h) — the
+    /// `HAVE_EDGE` gate's first clause in `addXLabels`
+    /// (postproc.c:403/:435).  W2 (patchwork carries EDGETYPE_LINE from
+    /// `setEdgeType`, patchworkinit.c:109); engines that never set flags
+    /// read EDGETYPE_NONE.
+    pub et: u16,
+    /// `GD_has_labels(root)` (types.h:286) — the `addXLabels` early-out gate
+    /// (postproc.c:425-430) and the attach pass's declaration gates.
+    pub has_labels: u8,
+    /// C's postproc.c file static `EdgeLabelsDone` (globals.h) — dot's label
+    /// phase sets it (input.c:703 `EdgeLabelsDone = 0`, reset per graph); the
+    /// neato family never sets it, so `false` is the C zero-init.  It feeds
+    /// the `addXLabels` gate's `|| EdgeLabelsDone` clause (postproc.c:430).
+    pub edge_labels_done: bool,
+    /// `late_bool(gp, force, true)` (postproc.c:568) — the `forcelabels`
+    /// attribute read.  C reads it inside `addXLabels` right before
+    /// `placeLabels`; the port hoists the (pure) attribute read to state
+    /// build time so this module stays `&Graph`-free like the rest of the W1
+    /// pass.  `true` is C's default when the attribute is absent.
+    pub force: bool,
 }
 
 impl PostState {
@@ -147,8 +171,9 @@ pub fn gv_postprocess(diag: &mut DiagSink, st: &mut PostState, allow_translation
         place_graph_label(st, 0);
     }
 
-    // addXLabels(g) (postproc.c:616) — the driver lands with the first
-    // consumer wave (module docs); the solver and every primitive are shared.
+    // addXLabels(g) (postproc.c:616) — the W2 driver ([`add_xlabels`]);
+    // the solver and every primitive are shared (module docs).
+    add_xlabels(diag, st);
 
     // Add space for graph label if necessary (postproc.c:619-656)
     let mut dimen = (0.0f64, 0.0f64);
@@ -381,4 +406,362 @@ pub fn translate_drawing(diag: &mut DiagSink, st: &mut PostState, rankdir: i32, 
         }
     }
     translate_bb(st, 0, rankdir, offset);
+}
+
+// ---------------------------------------------------------------------------
+// addXLabels (postproc.c:405-587) — the neato-family driver over PostState,
+// landed with its first live consumer (W2 patchwork; the dot flavor's twin
+// is `layout::dot::postproc::add_x_labels`, same C text over DotState)
+// ---------------------------------------------------------------------------
+
+/// `HAVE_EDGE(ep)` (postproc.c:403) — `et != EDGETYPE_NONE && ED_spl != NULL`.
+fn have_edge(st: &PostState, e: usize) -> bool {
+    st.et != crate::common::spline::EDGETYPE_NONE && st.edges[e].spl.is_some()
+}
+
+/// `countClusterLabels` (postproc.c:389-399).
+fn count_cluster_labels(st: &PostState, gi: usize) -> usize {
+    let mut i = 0usize;
+    if gi != 0 && matches!(&st.graphs[gi].label, Some(l) if l.set) {
+        i += 1;
+    }
+    for c in st.graphs[gi].children.clone() {
+        i += count_cluster_labels(st, c);
+    }
+    i
+}
+
+/// `addClusterObj` (postproc.c:373-392) — the clusters' set labels, deepest
+/// first (the recursion runs before the label at each level).
+fn add_cluster_obj(st: &PostState, gi: usize, mut bb: (Pt, Pt), objs: &mut Vec<Obj>) -> (Pt, Pt) {
+    for c in st.graphs[gi].children.clone() {
+        bb = add_cluster_obj(st, c, bb, objs);
+    }
+    if gi != 0 {
+        if let Some(l) = st.graphs[gi].label.as_ref() {
+            if l.set {
+                let mut o = Obj { pos: (0.0, 0.0), sz: (0.0, 0.0), lbl: None };
+                bb = postproc::add_label_obj(l.pos, l.dimen, &mut o, bb, false);
+                objs.push(o);
+            }
+        }
+    }
+    bb
+}
+
+/// `updateBB` (utils.c:624-628) — grow the ROOT graph's box by a placed
+/// label (postproc.c:578-582).
+fn update_bb(st: &mut PostState, pos: Pt, dimen: Pt, flip: bool) {
+    let bb = &mut st.graphs[0].bb;
+    *bb = postproc::add_label_bb(*bb, pos, dimen, flip);
+}
+
+/// `addXLabels` (postproc.c:405-587).  The walk reads only the PostState
+/// rows: per node its `xlabel`, then each out-edge's four label records in
+/// C's `agfstout` order (model edge order — `e_seq` is a Dttree on AGSEQ,
+/// the creation order the model's edge Vec keeps).  Diagnostics ride the
+/// caller's sink (the two `no position for …` agwarningf arms; under
+/// patchwork they are unreachable — the engine creates no edge label
+/// records).
+fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
+    let has = st.has_labels;
+    let et = st.et;
+    let mut n_nlbls = 0usize; // # of unset node xlabels
+    let mut n_elbls = 0usize; // # of unset edge labels or xlabels
+    let mut n_set_lbls = 0usize; // # of set xlabels and edge labels
+    let mut n_clbls = 0usize; // # of set cluster labels
+    // postproc.c:425-430 — the early-out gate (EdgeLabelsDone rides
+    // [`PostState::edge_labels_done`], the C static's per-state twin)
+    if has & crate::cgraph::model::has_labels::NODE_XLABEL == 0
+        && has & crate::cgraph::model::has_labels::EDGE_XLABEL == 0
+        && has & crate::cgraph::model::has_labels::TAIL_LABEL == 0
+        && has & crate::cgraph::model::has_labels::HEAD_LABEL == 0
+        && (has & crate::cgraph::model::has_labels::EDGE_LABEL == 0 || st.edge_labels_done)
+    {
+        return;
+    }
+
+    let n_nodes = st.nodes.len();
+    // The counts walk (postproc.c:428-464): xlabel, head, tail, label.
+    // (`n_set_lbls`'s only C consumer is `n_objs`'s calloc size, postproc.c
+    // :471-475 — mirrored as the objs capacity below.)
+    for id in 0..n_nodes {
+        if let Some(l) = &st.nodes[id].xlabel {
+            if l.set {
+                n_set_lbls += 1;
+            } else {
+                n_nlbls += 1;
+            }
+        }
+        for e in 0..st.edges.len() {
+            if st.edges[e].tail_node != id {
+                continue;
+            }
+            if let Some(l) = &st.edges[e].xlabel {
+                if l.set {
+                    n_set_lbls += 1;
+                } else if have_edge(st, e) {
+                    n_elbls += 1;
+                }
+            }
+            if let Some(l) = &st.edges[e].head_label {
+                if l.set {
+                    n_set_lbls += 1;
+                } else if have_edge(st, e) {
+                    n_elbls += 1;
+                }
+            }
+            if let Some(l) = &st.edges[e].tail_label {
+                if l.set {
+                    n_set_lbls += 1;
+                } else if have_edge(st, e) {
+                    n_elbls += 1;
+                }
+            }
+            if let Some(l) = &st.edges[e].label {
+                if l.set {
+                    n_set_lbls += 1;
+                } else if have_edge(st, e) {
+                    n_elbls += 1;
+                }
+            }
+        }
+    }
+    if has & crate::cgraph::model::has_labels::GRAPH_LABEL != 0 {
+        n_clbls = count_cluster_labels(st, 0);
+    }
+
+    // A label for each unpositioned external label (postproc.c:466-468)
+    let n_lbls = n_nlbls + n_elbls;
+    if n_lbls == 0 {
+        return;
+    }
+
+    let flip = st.flip();
+    // An object for each node, each positioned external label, any cluster
+    // label, and all unset edge labels and xlabels (postproc.c:471-475).
+    let mut objs: Vec<Obj> = Vec::with_capacity(n_nodes + n_set_lbls + n_clbls + n_elbls);
+    let mut lbls: Vec<XLabel> = Vec::new();
+    // C's `bb.LL = (pointf){DBL_MAX, …}` — the placer's own box
+    let mut placer_bb: (Pt, Pt) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    // Which record each lbls slot came from, for the pos write-back:
+    // (kind, index) with kind 0 = edge label, 1 = tail, 2 = head, 3 = edge
+    // xlabel; node xlabels are (4, node id).
+    let mut slot_owner: Vec<(u8, usize)> = Vec::new();
+
+    // The object walk (postproc.c:477-565): per node its object + xlabel,
+    // then each out-edge's label, tail, head, xlabel.
+    for id in 0..n_nodes {
+        // addNodeObj (postproc.c:351-371)
+        let sz = (st.nodes[id].width_in * 72.0, st.nodes[id].height_in * 72.0);
+        let pos = (
+            st.nodes[id].coord.0 - sz.0 / 2.0,
+            st.nodes[id].coord.1 - sz.1 / 2.0,
+        );
+        objs.push(Obj { pos, sz, lbl: None });
+        postproc::adjust_bb(&mut placer_bb, objs.last().expect("pushed"));
+        if let Some(l) = st.nodes[id].xlabel.as_ref() {
+            if l.set {
+                objs.push(Obj { pos: (0.0, 0.0), sz: (0.0, 0.0), lbl: None });
+                let o = objs.last_mut().expect("pushed");
+                placer_bb = postproc::add_label_obj(l.pos, l.dimen, o, placer_bb, flip);
+            } else {
+                // postproc.c:485-489 — the UNSET node xlabel adds NO object
+                // of its own (initObj = 0): it only hangs the label off the
+                // node's object slot.
+                postproc::add_x_label(
+                    l.dimen,
+                    &mut objs,
+                    &mut lbls,
+                    false,
+                    (0.0, 0.0),
+                    flip,
+                );
+                slot_owner.push((4, id));
+            }
+        }
+        let out: Vec<usize> = (0..st.edges.len())
+            .filter(|&e| st.edges[e].tail_node == id)
+            .collect();
+        for e in out {
+            if let Some(l) = st.edges[e].label.clone() {
+                if l.set {
+                    objs.push(Obj { pos: (0.0, 0.0), sz: (0.0, 0.0), lbl: None });
+                    let o = objs.last_mut().expect("pushed");
+                    placer_bb = postproc::add_label_obj(l.pos, l.dimen, o, placer_bb, flip);
+                } else if have_edge(st, e) {
+                    let seed = {
+                        let spl = st.edges[e].spl.as_ref().expect("HAVE_EDGE checked");
+                        postproc::edge_midpoint(et, spl)
+                    };
+                    postproc::add_x_label(l.dimen, &mut objs, &mut lbls, true, seed, flip);
+                    slot_owner.push((0, e));
+                } else {
+                    diag.push((DiagLevel::Warn, format!("no position for edge with label {}\n", l.text)));
+                    continue;
+                }
+            }
+            if let Some(l) = st.edges[e].tail_label.clone() {
+                if l.set {
+                    objs.push(Obj { pos: (0.0, 0.0), sz: (0.0, 0.0), lbl: None });
+                    let o = objs.last_mut().expect("pushed");
+                    placer_bb = postproc::add_label_obj(l.pos, l.dimen, o, placer_bb, flip);
+                } else if have_edge(st, e) {
+                    let seed = {
+                        let spl = st.edges[e].spl.as_ref().expect("HAVE_EDGE checked");
+                        postproc::edge_tailpoint(spl)
+                    };
+                    postproc::add_x_label(l.dimen, &mut objs, &mut lbls, true, seed, flip);
+                    slot_owner.push((1, e));
+                } else {
+                    diag.push((DiagLevel::Warn, format!("no position for edge with tail label {}\n", l.text)));
+                    continue;
+                }
+            }
+            if let Some(l) = st.edges[e].head_label.clone() {
+                if l.set {
+                    objs.push(Obj { pos: (0.0, 0.0), sz: (0.0, 0.0), lbl: None });
+                    let o = objs.last_mut().expect("pushed");
+                    placer_bb = postproc::add_label_obj(l.pos, l.dimen, o, placer_bb, flip);
+                } else if have_edge(st, e) {
+                    let seed = {
+                        let spl = st.edges[e].spl.as_ref().expect("HAVE_EDGE checked");
+                        postproc::edge_headpoint(spl)
+                    };
+                    postproc::add_x_label(l.dimen, &mut objs, &mut lbls, true, seed, flip);
+                    slot_owner.push((2, e));
+                } else {
+                    diag.push((DiagLevel::Warn, format!("no position for edge with head label {}\n", l.text)));
+                    continue;
+                }
+            }
+            if let Some(l) = st.edges[e].xlabel.clone() {
+                if l.set {
+                    objs.push(Obj { pos: (0.0, 0.0), sz: (0.0, 0.0), lbl: None });
+                    let o = objs.last_mut().expect("pushed");
+                    placer_bb = postproc::add_label_obj(l.pos, l.dimen, o, placer_bb, flip);
+                } else if have_edge(st, e) {
+                    let seed = {
+                        let spl = st.edges[e].spl.as_ref().expect("HAVE_EDGE checked");
+                        postproc::edge_midpoint(et, spl)
+                    };
+                    postproc::add_x_label(l.dimen, &mut objs, &mut lbls, true, seed, flip);
+                    slot_owner.push((3, e));
+                } else {
+                    diag.push((DiagLevel::Warn, format!("no position for edge with xlabel {}\n", l.text)));
+                    continue;
+                }
+            }
+        }
+    }
+    if n_clbls != 0 {
+        placer_bb = add_cluster_obj(st, 0, placer_bb, &mut objs);
+    }
+
+    // label_params_t params = {.bb = placer_bb, .force = …} (postproc.c
+    // :568-572) — `force` rides [`PostState::force`] (the hoisted attribute
+    // read; see the field docs).
+    let force = st.force;
+
+    // The verified candidate scan order chain turns the object boxes into
+    // the candidate order (the same chain the dot flavor drives).
+    let items: Vec<(Pt, Pt, Pt)> = objs
+        .iter()
+        .map(|o| {
+            let lsz = match o.lbl {
+                Some(l) => lbls[l].sz,
+                None => (0.0, 0.0),
+            };
+            (o.pos, o.sz, lsz)
+        })
+        .collect();
+    let candidate_order = match crate::common::xlabel::hilbert_candidate_order(&items, placer_bb)
+    {
+        Ok(o) => o,
+        Err(e) => {
+            diag.push((DiagLevel::Err, e.to_string()));
+            return;
+        }
+    };
+    crate::common::xlabel::place_labels(&mut objs, &mut lbls, &candidate_order, force);
+
+    // postproc.c:572-583 — write the placed positions back and grow GD_bb
+    let mut cnt = 0usize;
+    for (slot, (kind, idx)) in slot_owner.iter().enumerate() {
+        let xl = &lbls[slot];
+        if !xl.set {
+            continue;
+        }
+        cnt += 1;
+        let pos = postproc::center_pt(xl);
+        let dimen = xl.sz;
+        let lp = match *kind {
+            0 => st.edges[*idx].label.as_mut(),
+            1 => st.edges[*idx].tail_label.as_mut(),
+            2 => st.edges[*idx].head_label.as_mut(),
+            3 => st.edges[*idx].xlabel.as_mut(),
+            _ => st.nodes[*idx].xlabel.as_mut(),
+        }
+        .expect("the record the slot came from");
+        lp.pos = pos;
+        lp.set = true;
+        // updateBB(gp, lp) (postproc.c:578) — the ROOT graph's box
+        update_bb(st, pos, dimen, flip);
+    }
+    // postproc.c:582-587: the Verbose arm is the documented-unported trace
+    // channel; the non-verbose shortfall is a real agwarningf.
+    if cnt != n_lbls {
+        diag.push((
+            DiagLevel::Warn,
+            format!("{cnt} out of {n_lbls} exterior labels positioned.\n"),
+        ));
+    }
+}
+
+/// `do_graph_label` (input.c:830-905), the graph_init slice that runs per
+/// TOP-LEVEL graph before any engine (input.c:709) — patchwork has no other
+/// caller (its clusters never get labels: mkClusters binds no label, so the
+/// SVG cluster group draws the box only).  Writes `GD_label(root)`, the
+/// `label_pos` bits and the `GRAPH_LABEL` bit of `GD_has_labels(root)`.
+pub fn do_graph_label(g: &Graph, st: &mut PostState, diag: &mut DiagSink) {
+    let Some(str) = g.attr(&[], crate::cgraph::model::AttrCat::Graph, "label") else {
+        return;
+    };
+    if str.is_empty() {
+        return;
+    }
+    st.has_labels |= crate::cgraph::model::has_labels::GRAPH_LABEL;
+    let font = crate::common::shape::text::graph_font_at(g, &[]);
+    let mut html_diag = crate::common::shape::html::HtmlDiag::new(true);
+    let label = crate::common::shape::text::make_graph_label_at(g, &[], &str, &font, &mut html_diag);
+    if html_diag.error {
+        // the html graph-label error counts into the recorded exit (DEV-009)
+        diag.push((DiagLevel::Err, String::new()));
+    }
+    let label_pos = {
+        let labelloc = g
+            .attr(&[], crate::cgraph::model::AttrCat::Graph, "labelloc")
+            .unwrap_or("");
+        // the ROOT arm (input.c:863-871): labelloc 't' → AT_TOP, else
+        // AT_BOTTOM; labeljust adds AT_LEFT/AT_RIGHT (input.c:872-879)
+        let mut pos_flag = if labelloc.starts_with('t') { 1u8 } else { 0u8 };
+        match g
+            .attr(&[], crate::cgraph::model::AttrCat::Graph, "labeljust")
+            .unwrap_or("")
+            .as_bytes()
+            .first()
+        {
+            Some(b'l') => pos_flag |= 2,
+            Some(b'r') => pos_flag |= 4,
+            _ => {}
+        }
+        pos_flag
+    };
+    st.graphs[0].label = Some(LabelPost {
+        text: label.text.clone(),
+        pos: (0.0, 0.0),
+        dimen: label.dimen,
+        set: false,
+    });
+    st.graphs[0].label_pos = label_pos;
 }

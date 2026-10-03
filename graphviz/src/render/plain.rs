@@ -4839,11 +4839,11 @@ fn build(g: &Graph) -> io::Result<Model> {
                 .flatten()
                 .unwrap_or((0.0, 0.0));
             n.coord = Pt { x, y };
-            if let Some(geom) = g.layout.node_geom.get(i).copied().flatten() {
-                // the model keeps ND_width/height in inches
-                n.width = (geom.lw + geom.rw) / 72.0;
-                n.height = geom.ht / 72.0;
-            }
+            // output.c:161-162 prints `ND_width`/`ND_height` — the
+            // attribute+label-fit pair poly_init stored (the model's own
+            // poly walk above), NOT the geometry rows: patchwork's treemap
+            // cell lives only in ND_lw/rw/ht (allium InitNodeClobberRule)
+            // and never reaches this line.
         }
         // the placed label/emit rows (postproc filled them engine-side)
         for (i, e) in model.edges.iter_mut().enumerate() {

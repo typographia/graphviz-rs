@@ -368,6 +368,14 @@ struct DotEngine;
 /// `cgraph::model::Layout::nop_level`.
 struct NopEngine(u8);
 
+/// The patchwork plugin (W2): the squarified treemap
+/// (`crate::layout::patchwork::patchwork_layout` = patchworkinit.c's
+/// `patchwork_layout`).  The registered features are `neatogen_features =
+/// {0}` (gvlayout_neato_layout.c:107-109, the patchwork row :119), so
+/// `graph_init` runs with `use_rankdir = false` — the port's rankdir-free
+/// shape, see `Job::layout`'s audit note.
+struct PatchworkEngine;
+
 /// The M0/M1 boundary as a plugin: a real upstream layout this build has not
 /// ported. Its `layout` is the loud refusal — upstream *succeeds* here
 /// (probed `-Kneato -Tcanon` on a pos-less graph), so the port refuses to
@@ -377,13 +385,13 @@ struct UnportedEngine(Engine);
 static DOT_PLUGIN: DotEngine = DotEngine;
 static NOP1_PLUGIN: NopEngine = NopEngine(1);
 static NOP2_PLUGIN: NopEngine = NopEngine(2);
+static PATCHWORK_PLUGIN: PatchworkEngine = PatchworkEngine;
 static NEATO_PLUGIN: UnportedEngine = UnportedEngine(Engine::Neato);
 static FDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Fdp);
 static SFDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Sfdp);
 static TWOPI_PLUGIN: UnportedEngine = UnportedEngine(Engine::Twopi);
 static CIRCO_PLUGIN: UnportedEngine = UnportedEngine(Engine::Circo);
 static OSAGE_PLUGIN: UnportedEngine = UnportedEngine(Engine::Osage);
-static PATCHWORK_PLUGIN: UnportedEngine = UnportedEngine(Engine::Patchwork);
 
 impl LayoutEngine for DotEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -412,6 +420,22 @@ impl LayoutEngine for NopEngine {
         crate::layout::nop::nop(g)
     }
 
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+
+impl LayoutEngine for PatchworkEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        // patchwork_layout (patchworkinit.c:119-128) — the treemap; edges
+        // are never routed, so `Layout::splines` stays all-None and the
+        // engine-blind emit skips every edge group (C's emit_edge takes the
+        // same `edge_in_box` early-out on a NULL ED_spl)
+        crate::layout::patchwork::patchwork_layout(g, ctx)
+    }
+
+    /// `gvlayout_engine_s.cleanup` — vtable fidelity (P25).  C's
+    /// `patchwork_cleanup` (patchworkinit.c:136-151) frees the rdata array,
+    /// the node list and the cluster list — Rust ownership drops them with
+    /// the engine's tables; no observable surface.
     fn cleanup(&self, _g: &mut Graph) {}
 }
 
