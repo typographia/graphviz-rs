@@ -91,9 +91,13 @@ impl MarkStore {
     /// ONLY `gi`'s members are unmarked; the store is sized to the root
     /// table (C's ND_mark exists per model node).
     pub fn sync(&mut self, g: &Graph, gi: &[usize]) {
+        // size only — C's ND_mark persists on every node; the gi-scoped loop
+        // below is what unmarks (a full clear would wipe foreign marks, e.g.
+        // another pass's, which C's entry-time unmark never touches)
         let n = g.iter_nodes().count();
-        self.marks.clear();
-        self.marks.resize(n, false);
+        if self.marks.len() < n {
+            self.marks.resize(n, false);
+        }
         for (id, _) in g.iter_local_nodes(gi) {
             self.marks[id] = false;
         }

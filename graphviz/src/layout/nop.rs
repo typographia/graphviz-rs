@@ -39,10 +39,11 @@ pub(crate) fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
     // → `user_pos` per node, creation order (neatoinit.c:76-140). A missing
     // `pos` attribute (`posptr == NULL`) or an empty value returns quietly;
     // an unparseable non-empty value errors per node and leaves the node
-    // without a position.  The process `drand48` stream rides an `Lcg48` at
-    // glibc's implicit seed (srand48(1)) — the nop branch never seeds
-    // (checkStart lives on the solver path), so the z-jitter draws come from
-    // the implicit stream.
+    // without a position.  The process `drand48` stream rides an `Lcg48`
+    // UNSEEDED (zero-init X=0 — first draw 11/2^48; probe-pinned at
+    // [`crate::common::rng::Lcg48::unseeded`]) — the nop branch never seeds
+    // (checkStart's srand48(1) default lives on the solver path), so the
+    // z-jitter draws come from the zero-init stream.
     let node_len = g.iter_nodes().count();
     let n_g = node_len;
     let psinputscale = 72.0; // the nop branch's `PSinputscale = 72`
