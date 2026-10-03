@@ -54,14 +54,19 @@ fn probe() -> PathBuf {
     if !src.exists() {
         panic!("the adjust oracle probe is missing: {} (committed; restore from git)", src.display());
     }
-    let gv_c = std::env::var("GV_C_REF").unwrap_or_else(|_| {
+    // the C tree is the standing checkout location (the cdt_order probe's
+    // GV_C convention); GV_C_REF overrides
+    let gv_c = shellexpand::home(
+        &std::env::var("GV_C_REF").unwrap_or_else(|_| "~/src.svg/graphviz-16.1.0".to_string()),
+    );
+    if !Path::new(&gv_c).join("lib/neatogen/adjust.o").exists() {
         panic!(
             "the adjust differential gate needs the graphviz 16.1.0 C tree \
-             (set GV_C_REF, default ~/src.svg/graphviz-16.1.0): its .o \
-             objects ARE the oracle"
-        )
-    });
-    let gv_c = shellexpand::home(&gv_c);
+             with its built objects at {} (its .o objects ARE the oracle; \
+             set GV_C_REF if the checkout lives elsewhere)",
+            gv_c
+        );
+    }
     let ref_lib = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../cross-validate/ref-root/lib");
     if !ref_lib.exists() {
