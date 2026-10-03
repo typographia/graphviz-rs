@@ -712,6 +712,67 @@ single-entry `gvlayout` plugin API:
       self-authorization stands; ta-fix worktree removed, branch
       deleted at this close.
 
+  38. *W1 (shared plumbing) close ledger (2026-10-04, controller-adopted
+      at wave close):* W1 landed as 12 commits (10 wave commits + review
+      fix commit + controller fixups), rebased over the b052abb docs
+      commit, ff-merged @ **4ae2261**; w1-plumbing worktree removed,
+      branch deleted at this close. **Review cycle**: opus hunk review +
+      allium:weed over the wave handback produced rulings **6b**
+      (adjust.c:923-932's eight ortho/portho ABORT arms are sanctioned —
+      cAdjust RUNS in this build (constraint.c is not GTS-gated) — but
+      the AM_IPSEP arm returns `nret` with NO solver (adjust.c:943-945;
+      IPSEPCOLA DEFINED config.h:258): port the arms faithfully, vpsc
+      waits for W5c), **12** (dense vAdjust: C's PQinitialize leaves
+      pq->min AND count uninitialized, heap.c:121-126, but the
+      ref-binary output is byte-stable over 5 runs — deterministic UB,
+      gate on pins not on luck), **12a AMENDMENT** (the stale `min`
+      self-heals — PQbucket lowers it on every insert, heap.c:44-52 —
+      so the port's dense PANIC was NOT the UB: the implementer found
+      the real defect, a `pq[chain_index]` cross-arena splice where
+      heap.c is pointer-uniform; fixed, dense fixture now UNGATED and
+      bit-exact), **13** (removeOverlapWith returns int 0..2 in C; port
+      bool — W5 callers treat it as boolean), plus **ccomps-pack ruling
+      4** (the entry-time unmark walks the DECOMPOSED graph's nodes,
+      ccomps.c:197-198 — a full clear would wipe foreign marks).
+      **Probe-ratified facts** (adjust_probe.c links the ref build's own
+      .o files): scAdjust builds plain boxf doubles (constraint.c
+      :780-798 — the integer POINTS/SCALE machinery belongs to cAdjust's
+      nitem); simpleScale's `i == 1` arm is DEFINED (sscanf("2,",
+      "%lf,%lf") = 1 → scales by (x,x)); unseeded drand48 = zero-init
+      X=0 (first draw 11/2^48; probe: z=0.141897 = 72×nG×draw2) — three
+      init-time drand48 consumer sites added to rng-contract.allium
+      (user_pos jitter3d/jitter_d, drawn BEFORE checkStart's reseed,
+      solver stream unperturbed); RADIANS = deg/180.0*M_PI ≠
+      to_radians() (last-ulp at deg=17). **Fix commit** (13abcc1→rebased
+      a91951a): B1 perf_harness.sh TOTAL assignments re-split (the ≤2.0
+      ceiling had degenerated); B2 translate_drawing maps each edge on
+      its TAIL's turn (postproc.c:168) + new failing-then-passing pin;
+      B3 sc_adjust boxf + six 0.861"/0.862" boundary fixtures (the gate
+      now discriminates the overlap verdict); M1 user_pos z-jitter wired
+      (stuff.c:298-307, one Lcg48 draw per pos-bearing node, creation
+      order, PSinputscale=72 on the nop path); M2 setEdgeLen one-floor;
+      M3 Damping; M4 integer xstep/dx (routespl.c:1006); M5 to_virt
+      walk; M6 aspect restructure (translate-first, post-arm flip swap,
+      scaleBB); S1-S8 (incl. sortSites/qsort tie-order = port-choice
+      notes, hypot). **Controller fixups**: MarkStore::sync is a TRUE
+      gi-scoped unmark (the fix commit's clear()+resize still wiped
+      foreign marks); nop.rs doc corrected to the zero-init stream (a
+      stale "srand48(1)" comment contradicted the probed fact).
+      **Gates re-run personally on master**: clippy 0; FULL ci.sh exit 0
+      (debug + release + web + wasm legs); oracle pins sweep 0 — adjust
+      gate **88 position values bit-identical over 18 fixtures** (dense
+      ungated), rng bit-compare, dot router ×2, canon/rank ×12, fmt
+      fuzz 1800 (76s), deep-nesting probes, ta_fix_c 16/16, 2
+      doc-tests; 174-sweep green (the corpus.list channel legs in the
+      ci.sh debug suite); perf --check 10/10. **Officials**
+      2026-10-03T19:36:28Z (load 0.51): **10/10 files ratio_perf < 1.0
+      (0.57-0.86), TOTAL 0.73** — the first officials run with the
+      repaired TOTAL ≤ 2.0 ceiling check ACTIVE (M2 signature ruling 3);
+      best official to date. W1 CLOSED. Next: W2 (dot patchwork) per the
+      signed order, allium pre-check cycle per wave; W5 entrance items
+      parked in-spec (dense-corpus probe per ruling 12/12a; sep=""/
+      esep="" stability probes per the SepFactorRule note).
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
