@@ -126,7 +126,8 @@ for f in "${FILES[@]}"; do
   printf '  %-22s ours_perf %8s ms (med %8s)  ours_rel %8s ms  ref %8s ms (med %8s)  ratio_perf %5s\n' \
     "$base" "$pmin" "$pmed" "$rmin" "$fmin" "$fmed" "$ratio"
 done
-TOT_RATIO="$(awk -v a="$SUM_PERF" -v b="$SUM_REF" 'BEGIN{printf "%.2f", a/b}')"TOT_RATIO_R="$(awk -v a="$SUM_REL" -v b="$SUM_REF" 'BEGIN{printf "%.2f", a/b}')"
+TOT_RATIO="$(awk -v a="$SUM_PERF" -v b="$SUM_REF" 'BEGIN{printf "%.2f", a/b}')"
+TOT_RATIO_R="$(awk -v a="$SUM_REL" -v b="$SUM_REF" 'BEGIN{printf "%.2f", a/b}')"
 TOT_ROW="$(printf 'TOTAL\t%s\t%s\t%s\t%s\t%s' "$SUM_PERF" "$SUM_REL" "$SUM_REF" "$TOT_RATIO" "$TOT_RATIO_R")"
 printf '  %-22s ours_perf %8s ms             ours_rel %8s ms  ref %8s ms          ratio_perf %5s  <- CEILING (<=2.00, M2 signature ruling 3)\n' \
   "TOTAL" "$SUM_PERF" "$SUM_REL" "$SUM_REF" "$TOT_RATIO"

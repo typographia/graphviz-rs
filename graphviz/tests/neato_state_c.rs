@@ -7,11 +7,19 @@
 //! cross_validate).
 
 use graphviz::cgraph::model::Graph;
+use graphviz::common::rng::Lcg48;
 use graphviz::layout::neato::state::{
     edge_factor, make_graph_data, neato_init_graph, scan_graph_mode,
     set_edge_type, user_pos, NeatoState, UserPos, EDGETYPE_LINE, EDGETYPE_NONE, EDGETYPE_SPLINE,
     MODEL_SHORTPATH, MODEL_SUBSET, MODE_KK, MODE_MAJOR, MODE_SGD, DFLT_TOLERANCE, P_PIN, P_SET,
 };
+
+/// C's nop path: `PSinputscale = POINTS_PER_INCH`, nG = agnnodes, and the
+/// UNSEED drand48 state (X = 0).
+fn user_pos_nop(g: &Graph, id: usize, ndim: usize) -> UserPos {
+    let mut rng = Lcg48::unseeded();
+    user_pos(g, id, ndim, 72.0, g.iter_nodes().count(), &mut rng)
+}
 
 fn graph(src: &str) -> Graph {
     graphviz::cgraph::parser::parse_dot(src).expect("input should parse")
@@ -76,38 +84,39 @@ fn user_pos_parses_and_pins() {
     ids.sort_by(|a, b| a.0.cmp(&b.0));
     let id = |name: &str| ids.iter().find(|(n, _)| n == name).expect("node").1;
 
-    let UserPos::Parsed { pos, z, pin } = user_pos(&g, id("a"), 2) else {
+    let UserPos::Parsed { pos, z, pin } = user_pos_nop(&g, id("a"), 2) else {
         panic!("a: expected Parsed");
     };
     assert_eq!((pos, z, pin), ([1.0, 2.0], 0.0, P_SET));
 
     // the trailing `!` is P_PIN (neatoinit.c:118-119)
-    let UserPos::Parsed { pos, pin, .. } = user_pos(&g, id("b"), 2) else {
+    let UserPos::Parsed { pos, pin, .. } = user_pos_nop(&g, id("b"), 2) else {
         panic!("b: expected Parsed");
     };
     assert_eq!(pos, [3.0, 4.0]);
     assert_eq!(pin, P_PIN);
 
     // the Ndim >= 3 arm: the third value is the addZ feed
-    let UserPos::Parsed { pos, z, pin } = user_pos(&g, id("c"), 3) else {
+    let UserPos::Parsed { pos, z, pin } = user_pos_nop(&g, id("c"), 3) else {
         panic!("c: expected Parsed");
     };
-    assert_eq!((pos, z, pin), ([5.0, 6.0], 7.0, P_SET));
+    // the parsed 3rd double divides by PSinputscale (= 72 on the nop path)
+    assert_eq!((pos, z, pin), ([5.0, 6.0], 7.0 / 72.0, P_SET));
 
     // unparseable: the `expected two doubles` error shape
-    let UserPos::Error { name, raw } = user_pos(&g, id("d"), 2) else {
+    let UserPos::Error { name, raw } = user_pos_nop(&g, id("d"), 2) else {
         panic!("d: expected Error");
     };
     assert_eq!((name.as_str(), raw.as_str()), ("d", "junk"));
 
     // the `pin` attribute upgrade (mapBool, neatoinit.c:119)
-    let UserPos::Parsed { pin, .. } = user_pos(&g, id("e"), 2) else {
+    let UserPos::Parsed { pin, .. } = user_pos_nop(&g, id("e"), 2) else {
         panic!("e: expected Parsed");
     };
     assert_eq!(pin, P_PIN);
 
     // no pos at all: Absent
-    assert!(matches!(user_pos(&g, id("f"), 2), UserPos::Absent));
+    assert!(matches!(user_pos_nop(&g, id("f"), 2), UserPos::Absent));
 }
 
 /// `scan_graph_mode` (stuff.c:203-276): the per-mode Epsilon defaults, the

@@ -25,13 +25,41 @@
 //!   [`crate::common::spline`] stack's (W5 wires the call);
 //! * fdp's cluster-edge warning (fdpgen/layout.c:1050, brief item 6);
 //! * the aspect/translate family (`neato_set_aspect`/`_neato_set_aspect`/
-//!   `scaleEdge`/`translateE`/`translateG`/`neato_translate`,
+//!   `scaleEdge`/`translateE`/`translateG`/`neato_translate`/`scaleBB`,
 //!   neatosplines.c:790-1124) over [`AspectState`].
 //!
 //! C's globals (`Nop`, `Concentrate`, `GD_nodesep`) ride [`RouterState`].
+//!
+//! # W5 seams — NOT delivered yet, none of these may read as done
+//!
+//! * **PLINE/CURVED arms of [`make_straight_edges`]** absent: C's
+//!   `if (et == EDGETYPE_PLINE) { make_polyline(line, &spl);
+//!   clip_and_install(…, spl.ps, spl.pn) }` branch (routespl.c:1037-1042)
+//!   and the `curved` bend (`bend(dumb, get_cycle_centroid(…))`,
+//!   routespl.c:989) — the port always takes the plain 4-point
+//!   clip_and_install;
+//! * **[`spline_edges0`] never calls [`spline_edges1`]** — the driver
+//!   computes `et` and warns, but the hand-off
+//!   (`spline_edges1(g, et)`, neatosplines.c:733) is W5's (the router's
+//!   `route` closure is the seam);
+//! * **[`RouterState`] helpers `has_spline`/`spline_len`/`is_self_arc`/
+//!   `reuse_first_bezier` are hardcoded stubs** — W5's neato state owns
+//!   the ED_spl rows and the self-arc test (ND_coord equality);
+//! * **the GD_flags write-back after the ORTHO warn+PLINE rewrite is
+//!   missing** — C's `GD_flags(g->root) &= ~EDGETYPE_ORTHO; |=
+//!   EDGETYPE_PLINE;` (neatosplines.c:729-731) mutates the graph record;
+//!   the port's [`RouterState::edge_type`] is not written back yet;
+//! * **the obstacle path** (`makeObstacle`/`Plegal_arrangement`/`Pobsopen`/
+//!   `getPath`/`makeSpline`/`makePolyline`, neatosplines.c:243-585) — W5
+//!   (the pathplan primitives live in
+//!   [`crate::layout::support::pathplan`]);
+//! * **the `equivEdge`/`splineEdges` coalescing map** (neatosplines.c:164-200,
+//!   :745-760 — the Dtoset of (n1,p1,n2,p2) keys) — W5;
+//! * **`makeSelfEdge` itself** (common/splines.c's self-arc router) — W5
+//!   wires the shared stack; [`make_self_arcs`] is only the count split.
 
 use crate::cgraph::model::Bezier;
-use crate::common::postproc::{approx_eqpt, mid_pointf, MILLIPOINT};
+use crate::common::postproc::{approx_eqpt, MILLIPOINT};
 use crate::layout::DiagLevel;
 use crate::layout::neato::state::NeatoState;
 
@@ -121,13 +149,17 @@ pub fn make_straight_edges(
     } else {
         let perp = (dumb[0].1 - dumb[3].1, dumb[3].0 - dumb[0].0);
         let l_perp = perp.0.hypot(perp.1);
-        let xstep = st.nodesep;
-        let dx = xstep * (e_cnt as f64 - 1.0) / 2.0;
-        dumb[1].0 += dx * perp.0 / l_perp;
-        dumb[1].1 += dx * perp.1 / l_perp;
-        dumb[2].0 = dumb[3].0 + dx * perp.0 / l_perp;
-        dumb[2].1 = dumb[3].1 + dx * perp.1 / l_perp;
-        del = (-xstep * perp.0 / l_perp, -xstep * perp.1 / l_perp);
+        // routespl.c:1006/:1008 — `int xstep = GD_nodesep(g->root);
+        // int dx = xstep * (int)(e_cnt - 1) / 2;` — INTEGER division
+        // (odd × odd truncates), widened at the use
+        let xstep = st.nodesep as i64;
+        let dx = (xstep * (e_cnt as i64 - 1)) / 2;
+        let dxf = dx as f64;
+        dumb[1].0 += dxf * perp.0 / l_perp;
+        dumb[1].1 += dxf * perp.1 / l_perp;
+        dumb[2].0 = dumb[3].0 + dxf * perp.0 / l_perp;
+        dumb[2].1 = dumb[3].1 + dxf * perp.1 / l_perp;
+        del = (-(xstep as f64) * perp.0 / l_perp, -(xstep as f64) * perp.1 / l_perp);
     }
     for &e_i in edge_list {
         let mut dumber = [dumb[0], dumb[1], dumb[2], dumb[3]];
@@ -226,10 +258,21 @@ impl RouterState {
         false
     }
 
-    /// the `ED_to_virt` equivalence class of a representative (its count).
+    /// the `ED_to_virt` equivalence class of a representative — C's
+    /// `makeStraightEdge` walk (routespl.c:950-953:
+    /// `e0 = e; while (e0 != ED_to_virt(e0) && (e0 = ED_to_virt(e0))) e_cnt++;`
+    /// then the collection loop).
     fn equivalence_class(&self, e: usize) -> Vec<usize> {
-        let cnt = self.edges[e].count.max(1) as usize;
-        (0..cnt).map(|k| e + k).take(self.edges.len() - e).collect()
+        let mut list = vec![e];
+        let mut e0 = e;
+        while let Some(next) = self.edges[e0].to_virt {
+            if next == e0 || list.len() > self.edges.len() {
+                break; // C's `e0 != ED_to_virt(e0)` stop + the loop guard
+            }
+            list.push(next);
+            e0 = next;
+        }
+        list
     }
 }
 
@@ -288,30 +331,209 @@ pub fn warn_cluster_edge(diag: &mut Vec<(DiagLevel, String)>) {
 
 // --------------------------------------------------- the aspect family
 
-/// The aspect/translate pass's view (C's `GD_drawing`/`Nop`/`GD_bb`).
+/// One edge's aspect-pass view (`ED_spl`, the endpoint `ND_pos`, and the
+/// three label positions the arms touch).
 #[derive(Debug, Clone, Default)]
-pub struct AspectState {
-    /// `GD_drawing(g)->size` (`R_FILL`/`R_EXPAND`'s target; None = unset).
-    pub size: Option<Pt>,
-    /// `GD_drawing(g)->ratio` (`R_VALUE`'s target).
-    pub ratio: Option<f64>,
-    /// the ratio_kind (0 none, 1 R_FILL, 2 R_EXPAND, 3 R_VALUE).
-    pub ratio_kind: i32,
-    /// `GD_bb(g)`.
-    pub bb: (Pt, Pt),
-    /// `Nop` (the scaleEdge reader).
-    pub nop: u8,
-    /// `ND_pos` (inches) per node — scaled in place.
-    pub pos: Vec<Pt>,
-    /// per-edge spline rows (scaleEdge/translateE's targets).
-    pub edges: Vec<Option<Vec<Bezier>>>,
-    /// `GD_flip`.
-    pub flip: bool,
+pub struct AspectEdge {
+    pub spl: Option<Vec<Bezier>>,
+    /// the endpoint `ND_pos` (inches) — scaleEdge's `delh`/`delt` read it.
+    pub tail_pos: Pt,
+    pub head_pos: Pt,
+    /// `ED_label(e)->pos` when set.
+    pub label: Option<Pt>,
+    /// `ED_head_label(e)->pos` when set.
+    pub head_label: Option<Pt>,
+    /// `ED_tail_label(e)->pos` when set.
+    pub tail_label: Option<Pt>,
+    /// which endpoint node owns the spline (the scaleEdge walk's tail/head
+    /// anchoring uses the positions above; kept for W5's arena joins).
+    pub tail_node: usize,
+    pub head_node: usize,
 }
 
-/// `scaleEdge` (neatosplines.c:815-862) — scale one edge's spline by the
-/// aspect factors, endpoint-anchored.
-pub fn scale_edge(spl: &mut [Bezier], xf: f64, yf: f64, tail_pos: Pt, head_pos: Pt, label: Option<&mut Pt>) {
+/// One cluster's aspect view (`GD_bb`, `GD_label->pos`, `GD_clust`).
+#[derive(Debug, Clone, Default)]
+pub struct AspectCluster {
+    pub bb: (Pt, Pt),
+    /// `GD_label->pos` when set.
+    pub label_pos: Option<Pt>,
+    /// child cluster indices (preorder).
+    pub children: Vec<usize>,
+}
+
+/// The aspect/translate pass's view (C's `GD_drawing`/`GD_bb`/`GD_clust`/
+/// `ND_pos`/`ND_xlabel`/`ED_spl` records + the `Nop`/`GD_flip` globals).
+#[derive(Debug, Clone, Default)]
+pub struct AspectState {
+    /// C's `g->root != g` guard (_neato_set_aspect's first test).
+    pub is_root: bool,
+    /// `GD_drawing(g)->ratio_kind` (0 none, 1 R_FILL, 2 R_EXPAND, 3 R_VALUE).
+    pub ratio_kind: i32,
+    /// `GD_drawing(g)->ratio` (`R_VALUE`'s target).
+    pub ratio: Option<f64>,
+    /// `GD_drawing(g)->size` (`R_FILL`/`R_EXPAND`'s target).
+    pub size: Option<Pt>,
+    /// `GD_flip(g)`.
+    pub flip: bool,
+    /// `Nop` (scaleEdge's reader).
+    pub nop: u8,
+    /// `GD_bb(g)`.
+    pub bb: (Pt, Pt),
+    /// `GD_label(g)->pos` when set.
+    pub root_label: Option<Pt>,
+    /// the cluster arena (index 0 = the first toplevel cluster).
+    pub clusters: Vec<AspectCluster>,
+    /// `ND_pos` (inches) per node — scaled in place.
+    pub pos: Vec<Pt>,
+    /// `ND_xlabel(n)->pos` when set (translated by `ll` in POINTS,
+    /// neatosplines.c:957-959).
+    pub xlabels: Vec<Option<Pt>>,
+    /// per-edge aspect rows.
+    pub edges: Vec<AspectEdge>,
+    /// the factors the last `_neato_set_aspect` applied (test/W5 visibility;
+    /// C's xf/yf are locals consumed at the three use sites).
+    pub factors: Option<(f64, f64)>,
+}
+
+/// `_neato_set_aspect`'s outcome (C's bool return plus the applied factors
+/// for the pins; C's callers consume only the bool).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AspectOutcome {
+    pub moved: bool,
+    pub factors: Option<(f64, f64)>,
+}
+
+/// `neato_translate` (neatosplines.c:940-973): the drawing's LL to the
+/// origin — `ND_pos` by `PS2INCH(ll)` (inches), xlabels by `ll` (points),
+/// every spline by `ll`, and the graph/cluster boxes + set labels by `ll`.
+pub fn neato_translate(st: &mut AspectState) {
+    let ll = st.bb.0;
+    let offset = (ll.0 / 72.0, ll.1 / 72.0); // PS2INCH
+    for p in st.pos.iter_mut() {
+        p.0 -= offset.0;
+        p.1 -= offset.1;
+    }
+    for xl in st.xlabels.iter_mut().flatten() {
+        xl.0 -= ll.0;
+        xl.1 -= ll.1;
+    }
+    for e in st.edges.iter_mut() {
+        if let Some(spl) = e.spl.as_mut() {
+            translate_e(spl, ll);
+        }
+    }
+    translate_g(st, 0, ll);
+}
+
+/// `translateG` (neatosplines.c:934-951) — the root's and every cluster's
+/// box + set label.
+pub fn translate_g(st: &mut AspectState, gi: usize, offset: Pt) {
+    if gi == 0 {
+        let bb = &mut st.bb;
+        bb.1.0 -= offset.0;
+        bb.1.1 -= offset.1;
+        bb.0.0 -= offset.0;
+        bb.0.1 -= offset.1;
+        if let Some(l) = st.root_label.as_mut() {
+            l.0 -= offset.0;
+            l.1 -= offset.1;
+        }
+        let children = st.clusters.first().map(|c| c.children.clone()).unwrap_or_default();
+        for c in children {
+            translate_cluster(st, c, offset);
+        }
+    } else {
+        translate_cluster(st, gi - 1, offset);
+    }
+}
+
+fn translate_cluster(st: &mut AspectState, ci: usize, offset: Pt) {
+    let Some(cl) = st.clusters.get_mut(ci) else { return };
+    cl.bb.1.0 -= offset.0;
+    cl.bb.1.1 -= offset.1;
+    cl.bb.0.0 -= offset.0;
+    cl.bb.0.1 -= offset.1;
+    if let Some(l) = cl.label_pos.as_mut() {
+        l.0 -= offset.0;
+        l.1 -= offset.1;
+    }
+    let children = cl.children.clone();
+    for c in children {
+        translate_cluster(st, c, offset);
+    }
+}
+
+/// `scaleBB` (neatosplines.c:865-885) — the root's and every cluster's box
+/// + set label scaled.
+pub fn scale_bb(st: &mut AspectState, gi: usize, xf: f64, yf: f64) {
+    if gi == 0 {
+        let bb = &mut st.bb;
+        bb.1.0 *= xf;
+        bb.1.1 *= yf;
+        bb.0.0 *= xf;
+        bb.0.1 *= yf;
+        if let Some(l) = st.root_label.as_mut() {
+            l.0 *= xf;
+            l.1 *= yf;
+        }
+        let children = st.clusters.first().map(|c| c.children.clone()).unwrap_or_default();
+        for c in children {
+            scale_bb_cluster(st, c, xf, yf);
+        }
+    } else {
+        scale_bb_cluster(st, gi - 1, xf, yf);
+    }
+}
+
+fn scale_bb_cluster(st: &mut AspectState, ci: usize, xf: f64, yf: f64) {
+    let Some(cl) = st.clusters.get_mut(ci) else { return };
+    cl.bb.1.0 *= xf;
+    cl.bb.1.1 *= yf;
+    cl.bb.0.0 *= xf;
+    cl.bb.0.1 *= yf;
+    if let Some(l) = cl.label_pos.as_mut() {
+        l.0 *= xf;
+        l.1 *= yf;
+    }
+    let children = cl.children.clone();
+    for c in children {
+        scale_bb_cluster(st, c, xf, yf);
+    }
+}
+
+/// `translateE` (neatosplines.c:895-932) — move one edge's spline by the
+/// offset (points): every control point and both arrow tips.
+pub fn translate_e(spl: &mut [Bezier], offset: Pt) {
+    for bez in spl.iter_mut() {
+        for pt in bez.list.iter_mut() {
+            pt.0 -= offset.0;
+            pt.1 -= offset.1;
+        }
+        if bez.sflag != 0 {
+            bez.sp.0 -= offset.0;
+            bez.sp.1 -= offset.1;
+        }
+        if bez.eflag != 0 {
+            bez.ep.0 -= offset.0;
+            bez.ep.1 -= offset.1;
+        }
+    }
+}
+
+/// `scaleEdge` (neatosplines.c:815-862) — interior points scale, the tail
+/// control point follows the tail, the head control point follows the head;
+/// the ED_label arm scales, the head/tail label arms shift by the endpoint
+/// deltas.
+pub fn scale_edge(
+    spl: &mut [Bezier],
+    xf: f64,
+    yf: f64,
+    tail_pos: Pt,
+    head_pos: Pt,
+    label: Option<&mut Pt>,
+    head_label: Option<&mut Pt>,
+    tail_label: Option<&mut Pt>,
+) {
     let delh = (72.0 * (head_pos.0 * (xf - 1.0)), 72.0 * (head_pos.1 * (yf - 1.0)));
     let delt = (72.0 * (tail_pos.0 * (xf - 1.0)), 72.0 * (tail_pos.1 * (yf - 1.0)));
     let size = spl.len();
@@ -342,46 +564,42 @@ pub fn scale_edge(spl: &mut [Bezier], xf: f64, yf: f64, tail_pos: Pt, head_pos: 
         l.0 *= xf;
         l.1 *= yf;
     }
-}
-
-/// `translateE` (neatosplines.c:895-932) — move one edge's spline by the
-/// offset.
-pub fn translate_e(spl: &mut [Bezier], offset: Pt) {
-    for bez in spl.iter_mut() {
-        for pt in bez.list.iter_mut() {
-            pt.0 -= offset.0;
-            pt.1 -= offset.1;
-        }
-        if bez.sflag != 0 {
-            bez.sp.0 -= offset.0;
-            bez.sp.1 -= offset.1;
-        }
-        if bez.eflag != 0 {
-            bez.ep.0 -= offset.0;
-            bez.ep.1 -= offset.1;
-        }
+    if let Some(l) = head_label {
+        l.0 += delh.0;
+        l.1 += delh.1;
+    }
+    if let Some(l) = tail_label {
+        l.0 += delt.0;
+        l.1 += delt.1;
     }
 }
 
-/// `_neato_set_aspect` (neatosplines.c:1002-1094) — the ratio transforms.
-/// Returns `Some((xf, yf))` when the layout was scaled, None when no
-/// transform applied (C's false).
-pub fn neato_set_aspect_factors(st: &mut AspectState) -> Option<(f64, f64)> {
+/// `_neato_set_aspect` (neatosplines.c:1002-1094) + `neato_set_aspect`'s
+/// bool: the root guard, the translate-to-origin FIRST (the factors divide
+/// the TRANSLATED box), the flip UR exchange, the three ratio arms, the
+/// post-arm `if (GD_flip(g)) SWAP(&xf, &yf)`, then (Nop > 1) scaleEdge per
+/// spline, `ND_pos *=`, and scaleBB.
+pub fn neato_set_aspect_factors(st: &mut AspectState) -> AspectOutcome {
+    if !st.is_root {
+        return AspectOutcome { moved: false, factors: None };
+    }
     if st.ratio_kind == 0 {
-        return None;
+        return AspectOutcome { moved: false, factors: None };
     }
+    let mut translated = false;
     if st.bb.0 .0 != 0.0 || st.bb.0 .1 != 0.0 {
-        // translated = true → neato_translate(g) (W5 wires the caller's
-        // translation; the factors below are unaffected)
+        translated = true;
+        neato_translate(st);
     }
+    // normalize: the flipped drawing's UR exchanges (exch_xyf)
     if st.flip {
-        st.bb.1 = (st.bb.1 .1, st.bb.1 .0); // exch_xyf
+        st.bb.1 = (st.bb.1 .1, st.bb.1 .0);
     }
-    let xf: f64;
-    let yf: f64;
-    if st.ratio_kind == 1 {
-        // R_FILL
-        let size = st.size?;
+    let factors = if st.ratio_kind == 1 {
+        // R_FILL: both X and Y can stretch
+        let Some(size) = st.size else {
+            return AspectOutcome { moved: translated, factors: None };
+        };
         let mut xf = size.0 / st.bb.1 .0;
         let mut yf = size.1 / st.bb.1 .1;
         if xf < 1.0 || yf < 1.0 {
@@ -393,40 +611,61 @@ pub fn neato_set_aspect_factors(st: &mut AspectState) -> Option<(f64, f64)> {
                 yf = 1.0;
             }
         }
-        return Some((xf, yf));
+        Some((xf, yf))
     } else if st.ratio_kind == 2 {
         // R_EXPAND
-        let size = st.size?;
+        let Some(size) = st.size else {
+            return AspectOutcome { moved: translated, factors: None };
+        };
         let xf = size.0 / st.bb.1 .0;
         let yf = size.1 / st.bb.1 .1;
         if xf > 1.0 && yf > 1.0 {
             let scale = xf.min(yf);
-            return Some((scale, scale));
+            Some((scale, scale))
+        } else {
+            return AspectOutcome { moved: translated, factors: None };
         }
-        return None;
     } else if st.ratio_kind == 3 {
         // R_VALUE
-        let desired = st.ratio?;
+        let Some(desired) = st.ratio else {
+            return AspectOutcome { moved: translated, factors: None };
+        };
         let actual = st.bb.1 .1 / st.bb.1 .0;
         if actual < desired {
-            yf = desired / actual;
-            xf = 1.0;
+            Some((1.0, desired / actual))
         } else {
-            xf = actual / desired;
-            yf = 1.0;
+            Some((actual / desired, 1.0))
         }
-        let _ = (xf, yf);
     } else {
-        return None;
-    }
-    // R_VALUE's factor pair (the only path reaching here)
-    let desired = st.ratio.unwrap_or(1.0);
-    let actual = st.bb.1 .1 / st.bb.1 .0;
-    let (xf, yf) = if actual < desired {
-        (1.0, desired / actual)
-    } else {
-        (actual / desired, 1.0)
+        return AspectOutcome { moved: translated, factors: None };
     };
-    let _ = mid_pointf; // (the geom helper stays imported for the bend twin)
-    Some((xf, yf))
+    let Some((raw_x, raw_y)) = factors else {
+        return AspectOutcome { moved: translated, factors: None };
+    };
+    // the post-arm swap (neatosplines.c:1080-1082)
+    let (xf, yf) = if st.flip { (raw_y, raw_x) } else { (raw_x, raw_y) };
+    st.factors = Some((xf, yf));
+    if st.nop > 1 {
+        for e in st.edges.iter_mut() {
+            let AspectEdge { spl, tail_pos, head_pos, label, head_label, tail_label, .. } = e;
+            if let Some(spl) = spl {
+                scale_edge(
+                    spl,
+                    xf,
+                    yf,
+                    *tail_pos,
+                    *head_pos,
+                    label.as_mut(),
+                    head_label.as_mut(),
+                    tail_label.as_mut(),
+                );
+            }
+        }
+    }
+    for p in st.pos.iter_mut() {
+        p.0 *= xf;
+        p.1 *= yf;
+    }
+    scale_bb(st, 0, xf, yf);
+    AspectOutcome { moved: true, factors: Some((xf, yf)) }
 }

@@ -9,8 +9,8 @@
 
 use graphviz::cgraph::model::Bezier;
 use graphviz::layout::neato::postproc::{
-    dotneato_postprocess, gv_postprocess, place_graph_label, GraphPost, LabelPost, NodePost,
-    PostState,
+    dotneato_postprocess, gv_postprocess, place_graph_label, EdgePost, GraphPost, LabelPost,
+    NodePost, PostState,
 };
 use graphviz::layout::DiagLevel;
 
@@ -126,6 +126,52 @@ fn cluster_label_placement() {
     // (2, 4)): y = bb.LL.y + 4/2, x = the box center (postproc.c:744-754)
     let label = st.graphs[1].label.as_ref().expect("set");
     assert_eq!(label.pos, (20.0, 2.0));
+}
+
+/// B2 regression: `translate_drawing` maps each edge EXACTLY ONCE — on its
+/// tail's turn (postproc.c:168 agfstout per node).  map_point is not
+/// idempotent (rotation + offset), so mapping per NODE-in-the-edge-list
+/// transforms a 2-node graph's edge twice.  This pin FAILS on the pre-fix
+/// code (the edge was mapped n_nodes times).
+#[test]
+fn b2_translate_maps_each_edge_once_per_tail() {
+    let mut st = PostState {
+        graphs: vec![GraphPost {
+            children: vec![],
+            bb: ((0.0, 0.0), (30.0, 40.0)),
+            label: None,
+            label_pos: 0,
+            border: [(0.0, 0.0); 4],
+        }],
+        nodes: vec![
+            NodePost { coord: (5.0, 6.0), width_in: 1.0, height_in: 0.5, xlabel: None },
+            NodePost { coord: (25.0, 36.0), width_in: 1.0, height_in: 0.5, xlabel: None },
+        ],
+        edges: vec![EdgePost {
+            spl: Some(vec![Bezier {
+                list: vec![(5.0, 6.0), (11.0, 16.0), (19.0, 26.0), (25.0, 36.0)],
+                sflag: 0,
+                eflag: 0,
+                sp: (5.0, 6.0),
+                ep: (25.0, 36.0),
+            }]),
+            tail_name: "a".to_string(),
+            head_name: "b".to_string(),
+            tail_node: 0,
+            head_node: 1,
+            ..EdgePost::default()
+        }],
+        rankdir: 1, // LR: ccwrotatepf 90 + offset
+        state_gvsplines: true,
+        concentrate: false,
+    };
+    let mut diag = Vec::new();
+    gv_postprocess(&mut diag, &mut st, true);
+    // LR: offset = (-UR.y, LL.x) = (-40, 0); ccwrotatepf 90 = (-y, x).
+    // mapped once: (5,6) -> (-6,5) -> (34,5); (25,36) -> (-36,25) -> (4,25)
+    let pts = &st.edges[0].spl.as_ref().expect("spl")[0].list;
+    assert_eq!(pts[0], (34.0, 5.0), "tail mapped ONCE");
+    assert_eq!(pts[3], (4.0, 25.0), "head mapped ONCE");
 }
 
 /// `translate_drawing`'s edge walk (postproc.c:167-169) runs only under

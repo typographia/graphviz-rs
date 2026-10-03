@@ -163,9 +163,10 @@ pub enum UserPos {
     /// The parse succeeded: `ND_pos[n][0..2]` (the raw attribute values, the
     /// nop path's cache units — C divides by `PSinputscale` when positive,
     /// which is the engine's division, applied at W5's call site), the
-    /// `ND_pos[n][2]` addZ feed, and the `ND_pinned` state (`P_SET`, or
-    /// `P_PIN` on the trailing `!`/`pin` upgrade; read by W5's pccomps
-    /// predicate, dropped by the nop path).
+    /// `ND_pos[n][2]` value AFTER C's z harvest + jitter (see [`user_pos`]),
+    /// and the `ND_pinned` state (`P_SET`, or `P_PIN` on the trailing
+    /// `!`/`pin` upgrade; read by W5's pccomps predicate, dropped by the nop
+    /// path).
     Parsed {
         pos: [f64; 2],
         z: f64,
@@ -182,12 +183,39 @@ pub enum UserPos {
 /// states it already drives in C.  The `%c` of C's `sscanf("%lf,%lf%c")`
 /// captures the byte immediately after the second double (no whitespace
 /// skip), so the trailing `!` test is exactly "the next byte is `!`".
-pub fn user_pos(g: &Graph, id: NodeId, ndim: usize) -> UserPos {
+///
+/// `rng` is the process `drand48` stream: C's z harvest + jitter arms draw
+/// from it here (stuff.c:298-307 `jitter_d`/`jitter3d` —
+/// `ND_pos[np][k] = nG * drand48()` for k = n..Ndim, NOT gated on any
+/// attribute; neatoinit.c:103-116):
+///
+/// * the 3-double arm (`Ndim >= 3`): `jitter_d(np, nG, 3)` runs when
+///   `Ndim > 3` — `Ndim - 3` draws, all beyond `pvec[2]` (which keeps the
+///   parsed value);
+/// * the 2-double arm with a parseable `z` attr: `pvec[2] = z` (or
+///   `z / PSinputscale`) then `jitter_d(np, nG, 3)` — the same draws,
+///   `pvec[2]` preserved;
+/// * the 2-double arm without: `jitter3d(np, nG, 2)` — `Ndim - 2` draws,
+///   `pvec[2]` = the FIRST (`nG * drand48()`), `pvec[3..]` discarded.
+///
+/// `psinputscale` is C's `PSinputscale` (72 on the nop path): the parsed
+/// x/y/z divide by it when positive.  `nG` is `agnnodes(g)`
+/// (neatoinit.c:136-140).  The draws run in creation order — one call per
+/// node — so the stream consumption matches C's.
+pub fn user_pos(
+    g: &Graph,
+    id: NodeId,
+    ndim: usize,
+    psinputscale: f64,
+    n_g: usize,
+    rng: &mut crate::common::rng::Lcg48,
+) -> UserPos {
     let node = g.node(id);
     let raw = node.attrs.get("pos").unwrap_or_default();
     if raw.is_empty() {
         return UserPos::Absent;
     }
+    let divide = |v: f64| if psinputscale > 0.0 { v / psinputscale } else { v };
     // `if (Ndim >= 3 && sscanf(p, "%lf,%lf,%lf%c", …) >= 3)`, else the
     // two-double form; the literal `,` of a scanf format matches exactly
     // that byte, so whitespace may surround the numbers but not the comma
@@ -197,26 +225,47 @@ pub fn user_pos(g: &Graph, id: NodeId, ndim: usize) -> UserPos {
         return UserPos::Error { name: node.name.clone(), raw: raw.to_string() };
     };
     // C's P_SET first (neatoinit.c:87/:100), the `!`/`pin` upgrade after
-    // (:95-96/:118-119).  `N_z`'s z-attr harvest rides the 2-double arm
-    // (neatoinit.c:105-116): the default `Jitter = 0` makes the jitter a
-    // no-op (probed: junk `z` yields `z=0.000000`), so the attribute value
-    // wins.
+    // (:95-96/:118-119).
     let mut pin = P_SET;
     let trailing_bang = trailing_char_after_double(raw, values.len());
     if trailing_bang || mapbool_pin(g, id) {
         pin = P_PIN;
     }
-    let z = if values.len() > 2 {
-        values[2]
+    let mut z = 0.0;
+    if values.len() > 2 {
+        // the 3-double arm: pvec[0..3] divided; jitter_d(np, nG, 3) when
+        // Ndim > 3 — draws beyond pvec[2]
+        z = divide(values[2]);
+        if ndim > 3 {
+            for _ in 3..ndim {
+                rng.next_f64();
+            }
+        }
     } else if ndim > 2 {
-        g.attr_def(&[], AttrCat::Node, "z")
+        // the 2-double arm: the z-attr harvest, else jitter3d
+        let parsed_z = g
+            .attr_def(&[], AttrCat::Node, "z")
             .and_then(|_| g.node(id).attrs.get("z"))
             .and_then(c_strtod)
-            .map(|(v, _)| v)
-            .unwrap_or(0.0)
-    } else {
-        0.0
-    };
+            .map(|(v, _)| v);
+        match parsed_z {
+            Some(zv) => {
+                z = divide(zv); // neatoinit.c:104-108
+                if ndim > 3 {
+                    for _ in 3..ndim {
+                        rng.next_f64();
+                    }
+                }
+            }
+            None => {
+                // jitter3d(np, nG, 2): pvec[k] = nG * drand48() for k = 2..Ndim
+                z = n_g as f64 * rng.next_f64();
+                for _ in 3..ndim {
+                    rng.next_f64();
+                }
+            }
+        }
+    }
     UserPos::Parsed { pos: [values[0], values[1]], z, pin }
 }
 
@@ -274,18 +323,17 @@ pub(crate) fn sscanf_doubles(s: &str, count: usize) -> Option<Vec<f64>> {
 
 /// `addZ` (neatoinit.c:1304-1316): with `Ndim >= 3` and a *declared* `z`
 /// attribute, every node's `z` becomes `POINTS_PER_INCH * ND_pos(n)[2]`,
-/// printed with `%lf` — including nodes the layout left unpositioned (their
-/// `z` reads `0.000000`, probed). With the default `dim` nothing happens.
-/// Relocated verbatim from `layout::nop`.
+/// printed with `%lf` — including nodes the layout left unpositioned. With
+/// the default `dim` nothing happens.  `z_points` holds `ND_pos(n)[2]` (the
+/// post-division / post-jitter inches; see [`user_pos`]).
 pub(crate) fn add_z(g: &mut Graph, ndim: usize, z_points: &[f64]) {
     if ndim < 3 || g.attr_def(&[], AttrCat::Node, "z").is_none() {
         return;
     }
     let ids: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
     for id in ids {
-        // `%lf` is `%f` at its default precision of 6; the 72 * (v / 72)
-        // round-trip mirrors C's arithmetic bit for bit
-        let z = 72.0 * (z_points[id] / 72.0);
+        // `%lf` is `%f` at its default precision of 6
+        let z = crate::common::shape::POINTS_PER_INCH * z_points[id];
         g.node_mut(id).attrs.set("z", &crate::render::fmt::fmt_f(z, 6));
     }
 }
@@ -318,7 +366,12 @@ fn late_double_edge(g: &Graph, e: usize, name: &str, dflt: f64, min: f64) -> f64
 /// C's err code: 0 parsed, 1 no attribute/empty value (quiet default), 2 the
 /// `bad edge len` warning (the text has NO trailing newline — C's
 /// `agwarningf("bad edge len \"%s\"", s)` glues onto the following AGPREV
-/// ` in %s - setting to %.02f\n`).
+/// ` in %s - setting to %.02f\n`).  C's verdict is
+/// `sscanf("%lf") < 1 || *val < 0 || (*val == 0 && !Nop)`: a parsed
+/// `nan`/`inf` PASSES (NaN < 0 and NaN == 0 are both false — ED_dist keeps
+/// the NaN; S8); `Nop` rides the caller (the nop paths never reach
+/// setEdgeLen, so the port carries the `!Nop` reading and W5 threads `Nop`
+/// when it wires the solver).
 pub fn len_attr(g: &Graph, e: usize, lenx_present: bool) -> (f64, i32) {
     if !lenx_present {
         return (0.0, 1);
@@ -328,14 +381,11 @@ pub fn len_attr(g: &Graph, e: usize, lenx_present: bool) -> (f64, i32) {
         return (0.0, 1);
     }
     match c_strtod(s) {
-        Some((v, _)) if v >= 0.0 && !(v == 0.0) => (v, 0),
-        // `*val < 0 || (*val == 0 && !Nop)` — a zero length is bad unless
-        // Nop is set; Nop rides the caller (the nop paths never reach
-        // setEdgeLen, so the port carries the `!Nop` reading here and W5
-        // threads `Nop` when it wires the solver)
-        Some((v, _)) if v < 0.0 => (v, 2),
-        Some((0.0, _)) => (0.0, 2),
-        _ => (0.0, 2),
+        // `v <= 0.0` is NaN-correct: NaN compares false, so a parsed `nan`
+        // falls to the OK arm (S8)
+        Some((v, _)) if v <= 0.0 => (v, 2),
+        Some((v, _)) => (v, 0),
+        None => (0.0, 2),
     }
 }
 
@@ -357,9 +407,13 @@ pub fn scan_graph_mode(
         MODE_KK => {
             st.epsilon = 0.0001 * n_v as f64;
             getdouble(g, "epsilon", &mut st.epsilon);
+            // stuff.c:237-241: `if ((str = agget(G->root, "Damping")))
+            // Damping = atof(str); else Damping = .99` — DECLARED (any
+            // value: empty/garbage → atof = 0.0) takes the atof arm; only
+            // ABSENT gives .99
             st.damping = match g.attr(&[], AttrCat::Graph, "Damping") {
-                Some(s) if !s.is_empty() => c_strtod(s).map(|(v, _)| v).unwrap_or(0.99),
-                _ => 0.99,
+                Some(s) => c_strtod(s).map(|(v, _)| v).unwrap_or(0.0),
+                None => 0.99,
             };
         }
         MODE_SGD => {
@@ -372,31 +426,37 @@ pub fn scan_graph_mode(
         }
     }
 
-    // setEdgeLen per node's out-edges, creation order (stuff.c:243-247 the
-    // KK/SGD id loops, :253-259 the major arm — all three call it; the
-    // port's root-edge indexing makes one pass equivalent)
+    // setEdgeLen per node's out-edges, nodes in creation order
+    // (stuff.c:239-259: `for (np = agfstnode; …) for (e = agfstout; …)
+    // setEdgeLen(…)`) — the per-node walk fixes both the warning ORDER and
+    // total_len's FP summation order (Initial_dist bits)
     let mut total_len = 0.0f64;
     let dfltlen = 1.0;
-    st.edge_dist = Vec::with_capacity(g.edges.len());
-    for idx in 0..g.edges.len() {
-        let (mut len, err) = len_attr(g, idx, lenx_present);
-        if err == 2 {
-            // stuff.c:186-189: `agwarningf("bad edge len \"%s\"", s)` then
-            // `agerr(AGPREV, " in %s - setting to %.02f\n", agnameof(G),
-            // dfltlen)` — the continuation carries no prefix and the pair
-            // forms one line
-            let raw = g.edges[idx].attrs.get("len").unwrap_or("");
-            diag.record(DiagLevel::Warn, format!("bad edge len \"{raw}\""));
-            diag.record_prev(&format!(
-                " in {} - setting to {dfltlen:.02}\n",
-                g.name
-            ));
-            len = dfltlen;
-        } else if err == 1 {
-            len = dfltlen;
+    st.edge_dist = vec![0.0; g.edges.len()];
+    for (nid, _) in g.iter_nodes() {
+        for ei in 0..g.edges.len() {
+            if g.edges[ei].tail != nid {
+                continue;
+            }
+            let (mut len, err) = len_attr(g, ei, lenx_present);
+            if err == 2 {
+                // stuff.c:186-189: `agwarningf("bad edge len \"%s\"", s)`
+                // then `agerr(AGPREV, " in %s - setting to %.02f\n",
+                // agnameof(G), dfltlen)` — the continuation carries no
+                // prefix and the pair forms one line
+                let raw = g.edges[ei].attrs.get("len").unwrap_or("");
+                diag.record(DiagLevel::Warn, format!("bad edge len \"{raw}\""));
+                diag.record_prev(&format!(
+                    " in {} - setting to {dfltlen:.02}\n",
+                    g.name
+                ));
+                len = dfltlen;
+            } else if err == 1 {
+                len = dfltlen;
+            }
+            st.edge_dist[ei] = len;
+            total_len += len;
         }
-        st.edge_dist.push(len);
-        total_len += len;
     }
 
     // `defaultdist` / `Initial_dist` (stuff.c:263-270): the attribute value

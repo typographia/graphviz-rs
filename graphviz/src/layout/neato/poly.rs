@@ -31,8 +31,16 @@ pub enum NodeShape {
     /// SH_POLY with a real polygon (`sides >= 3`); `vertices` are the
     /// periphery points C indexes (`poly->vertices`, points, CCW from the
     /// UR), `regular` is `poly->regular`, `is_box_name`/`is_polygon_name`
-    /// are the `streq(ND_shape(n)->name, …)` reads.
-    Polygon { vertices: Vec<Pt>, regular: bool, is_box_name: bool, is_polygon_name: bool },
+    /// are the `streq(ND_shape(n)->name, …)` reads, `samplepoints` is the
+    /// `samplepoints` attribute genRound reads for any sides<3 shape
+    /// (poly.c:98-100).
+    Polygon {
+        vertices: Vec<Pt>,
+        regular: bool,
+        is_box_name: bool,
+        is_polygon_name: bool,
+        samplepoints: Option<i64>,
+    },
     /// SH_RECORD — `field_t::b` (points).
     Record { b: ((f64, f64), (f64, f64)) },
     /// SH_POINT / SH_POLY with `sides < 3` — the genRound circle
@@ -110,6 +118,8 @@ pub fn make_add_poly(
     ymargin: f64,
 ) -> Result<(), ()> {
     let verts: Vec<Pt>;
+    // `mut` mirrors C's `size_t sides` being reassigned in the Polygon
+    // sides<3 arm (genRound overwrites it); clippy can't see the arm shape
     #[allow(unused_mut)]
     let mut sides;
     if is_cluster {
@@ -119,8 +129,9 @@ pub fn make_add_poly(
         verts = vec![(b.0, b.1), (-b.0, b.1), (-b.0, -b.1), (b.0, -b.1)];
     } else {
         match shape {
-            NodeShape::Polygon { vertices, is_box_name, is_polygon_name, .. } => {
+            NodeShape::Polygon { vertices, is_box_name, is_polygon_name, samplepoints, .. } => {
                 sides = vertices.len();
+                let _ = samplepoints; // read at the genRound call below
                 if *is_box_name {
                     pp.kind = BOX;
                 } else if *is_polygon_name && is_box(vertices) {
@@ -140,19 +151,18 @@ pub fn make_add_poly(
                         }
                     } else {
                         for p in vertices.iter() {
-                            let h = (p.0 * p.0 + p.1 * p.1).sqrt();
+                            let h = p.0.hypot(p.1); // poly.c:167 hypot
                             let vx = p.0 * (1.0 + xmargin / h);
                             let vy = p.1 * (1.0 + ymargin / h);
                             v.push((ps2inch(vx), ps2inch(vy)));
                         }
                     }
                     verts = v;
-                } else if let NodeShape::Polygon { .. } = shape {
-                    let (gv, gs) = gen_round(width_in, height_in, xmargin, ymargin, None);
-                    verts = gv;
-                    sides = gs;
                 } else {
-                    let (gv, gs) = gen_round(width_in, height_in, xmargin, ymargin, None);
+                    // poly.c:98-100 — genRound reads the samplepoints attr
+                    // for any sides<3 shape
+                    let (gv, gs) =
+                        gen_round(width_in, height_in, xmargin, ymargin, *samplepoints);
                     verts = gv;
                     sides = gs;
                 }
@@ -196,6 +206,8 @@ pub fn make_poly(
     ymargin: f64,
 ) -> Result<(), ()> {
     let verts: Vec<Pt>;
+    // `mut` mirrors C's `size_t sides` being reassigned in the Polygon
+    // sides<3 arm (genRound overwrites it); clippy can't see the arm shape
     #[allow(unused_mut)]
     let mut sides;
     if is_cluster {
@@ -205,14 +217,15 @@ pub fn make_poly(
         verts = vec![(b.0, b.1), (-b.0, b.1), (-b.0, -b.1), (b.0, -b.1)];
     } else {
         match shape {
-            NodeShape::Polygon { vertices, is_box_name, is_polygon_name, regular } => {
+            NodeShape::Polygon { vertices, is_box_name, is_polygon_name, regular, samplepoints } => {
                 // C's order: build the vertices (real polygon or genRound),
                 // THEN resolve the kind — `isBox` reads the BUILT verts and
                 // the circle test reads the ORIGINAL sides (poly.c:135-152)
                 if vertices.len() >= 3 {
                     verts = vertices.iter().map(|p| (ps2inch(p.0), ps2inch(p.1))).collect();
                 } else {
-                    let (gv, _gs) = gen_round(width_in, height_in, 0.0, 0.0, None);
+                    let (gv, _gs) =
+                        gen_round(width_in, height_in, 0.0, 0.0, *samplepoints);
                     verts = gv;
                 }
                 sides = verts.len();
@@ -245,6 +258,9 @@ pub fn make_poly(
         }
     }
 
+    // `mut` is the inflatePts target (poly.c:177-183 skips it at margin 1);
+    // clippy's copy-propagation cannot see the C gate
+    #[allow(unused_mut)]
     let mut verts = verts;
     if xmargin != 1.0 || ymargin != 1.0 {
         // inflatePts (poly.c:66-74)

@@ -118,6 +118,15 @@ impl Lcg48 {
         Self { x: (seed << 16) | 0x330e }
     }
 
+    /// The state glibc's `drand48()` starts from when `srand48` was never
+    /// called: the static `rand48_xsubi` is zero-initialized, so X = 0 and
+    /// the first draw is `c / 2^48 = 11 / 2^48 ≈ 3.9e-14` (probe-pinned:
+    /// the reference's nop z-jitter prints `z=0.000000` for the first
+    /// jitter, not `srand48(0)`'s 0.77 first draw).
+    pub fn unseeded() -> Self {
+        Self { x: 0 }
+    }
+
     /// Advance and return the new 48-bit state.
     pub fn next_x(&mut self) -> u64 {
         self.x = (0x5dee_ce66du64.wrapping_mul(self.x).wrapping_add(0xb)) & 0xffff_ffff_ffff;

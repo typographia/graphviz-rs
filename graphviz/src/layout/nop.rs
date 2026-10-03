@@ -17,6 +17,7 @@
 //! the nop path reads them, exactly as C's).
 
 use crate::cgraph::model::Graph;
+use crate::common::rng::Lcg48;
 use crate::common::shape::collect_unrecognized_ports;
 use crate::common::warn_stderr;
 use crate::layout::neato::state::{self, UserPos};
@@ -34,19 +35,27 @@ pub(crate) fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
     let (ndim, _odim, _edge_type) = state::neato_init_graph(g);
     g.layout.ndim = ndim;
 
-    // `neato_init_node_edge` → `user_pos` per node, creation order
-    // (neatoinit.c:76-140). A missing `pos` attribute (`posptr == NULL`) or
-    // an empty value returns quietly; an unparseable non-empty value errors
-    // per node and leaves the node without a position.
+    // `neato_init_node_edge` (neatoinit.c:136-145: `int nG = agnnodes(g)`)
+    // → `user_pos` per node, creation order (neatoinit.c:76-140). A missing
+    // `pos` attribute (`posptr == NULL`) or an empty value returns quietly;
+    // an unparseable non-empty value errors per node and leaves the node
+    // without a position.  The process `drand48` stream rides an `Lcg48` at
+    // glibc's implicit seed (srand48(1)) — the nop branch never seeds
+    // (checkStart lives on the solver path), so the z-jitter draws come from
+    // the implicit stream.
     let node_len = g.iter_nodes().count();
+    let n_g = node_len;
+    let psinputscale = 72.0; // the nop branch's `PSinputscale = 72`
+    let mut rng = Lcg48::unseeded();
     let mut pos: Vec<Option<[f64; 2]>> = vec![None; node_len];
-    // `ND_pos(n)[2]` scaled back to points, for addZ (see `z_points`)
+    // `ND_pos(n)[2]` after C's harvest + jitter (inches) — addZ scales by
+    // POINTS_PER_INCH
     let mut z_points: Vec<f64> = vec![0.0; node_len];
     let mut bad_pos: Vec<(String, String)> = Vec::new();
 
     let mut index = 0;
     while index < node_len {
-        match state::user_pos(g, index, ndim) {
+        match state::user_pos(g, index, ndim, psinputscale, n_g, &mut rng) {
             UserPos::Absent => {}
             UserPos::Parsed { pos: p, z, pin: _ } => {
                 // the `ND_pinned` state is computed and dropped — no nop-path

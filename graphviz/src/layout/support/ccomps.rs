@@ -88,8 +88,8 @@ impl MarkStore {
 
     /// The entry-time unmark loop (ccomps.c:197-198, :137-138) — C walks
     /// `agfstnode(g)`/`agnxtnode(g)`, the DECOMPOSED graph's own nodes, so
-    /// `gi`'s members are unmarked and nothing else; the store is still
-    /// sized to the root table (C's ND_mark exists per model node).
+    /// ONLY `gi`'s members are unmarked; the store is sized to the root
+    /// table (C's ND_mark exists per model node).
     pub fn sync(&mut self, g: &Graph, gi: &[usize]) {
         let n = g.iter_nodes().count();
         self.marks.clear();
@@ -241,7 +241,9 @@ fn scan(
     // PINNED node creates THE pinned component (appended BEFORE its walk,
     // unlike the second pass's append-after, :150 vs :166); every later
     // unmarked pinned node re-seeds a dfs into the SAME subgraph (:153).
-    let nodes: Vec<NodeId> = g.iter_nodes().map(|(id, _)| id).collect();
+    // BOTH scans walk the DECOMPOSED graph's own nodes (agfstnode(g)) —
+    // gi-scoped, not the root table.
+    let nodes: Vec<NodeId> = g.iter_local_nodes(gi).map(|(id, _)| id).collect();
     if let Some(is_pinned) = pin {
         for &n in &nodes {
             if marks.marked(n) || !is_pinned(n) {

@@ -114,7 +114,8 @@ fn router_warnings_are_verbatim() {
 }
 
 /// scaleEdge (neatosplines.c:815-862): interior points scale, the tail
-/// control point follows the tail, the head control point follows the head.
+/// control point follows the tail, the head control point follows the head;
+/// the ED_label arm scales, the head/tail label arms shift.
 #[test]
 fn scale_edge_anchors() {
     use graphviz::cgraph::model::Bezier;
@@ -125,7 +126,19 @@ fn scale_edge_anchors() {
         sp: (0.0, 0.0),
         ep: (30.0, 30.0),
     }];
-    scale_edge(&mut spl, 2.0, 3.0, (1.0, 1.0), (2.0, 2.0), None);
+    let mut label = Some((5.0, 5.0));
+    let mut head_label = Some((1.0, 1.0));
+    let mut tail_label = Some((1.0, 1.0));
+    scale_edge(
+        &mut spl,
+        2.0,
+        3.0,
+        (1.0, 1.0),
+        (2.0, 2.0),
+        label.as_mut(),
+        head_label.as_mut(),
+        tail_label.as_mut(),
+    );
     let l = &spl[0].list;
     // first point: + delt = 72*(1*(2-1)), 72*(1*(3-1))
     assert_eq!(l[0], (72.0, 144.0));
@@ -134,6 +147,10 @@ fn scale_edge_anchors() {
     assert_eq!(l[2], (40.0, 60.0));
     // last: + delh = 72*(2*1), 72*(2*2)
     assert_eq!(l[3], (30.0 + 144.0, 30.0 + 288.0));
+    // the ED_label arm scales; head/tail shift by the endpoint deltas
+    assert_eq!(label, Some((10.0, 15.0)));
+    assert_eq!(head_label, Some((1.0 + 144.0, 1.0 + 288.0)));
+    assert_eq!(tail_label, Some((1.0 + 72.0, 1.0 + 144.0)));
 }
 
 /// translateE (neatosplines.c:895-932).
@@ -151,40 +168,83 @@ fn translate_e_moves_points() {
     assert_eq!(spl[0].list[0], (7.0, 6.0));
 }
 
-/// _neato_set_aspect's factor selection (neatosplines.c:1013-1076).
+/// _neato_set_aspect's factor selection (neatosplines.c:1002-1094): the
+/// root guard, the translate-FIRST box, the arms, and the post-arm flip
+/// swap of the applied factors.
 #[test]
 fn aspect_factors() {
-    // R_VALUE: actual = bb.UR.y / bb.UR.x
-    let st = AspectState {
+    // R_VALUE: actual = bb.UR.y / bb.UR.x (from the TRANSLATED box — LL
+    // already at the origin here)
+    let mut st = AspectState {
+        is_root: true,
         ratio_kind: 3,
         ratio: Some(2.0),
         bb: ((0.0, 0.0), (100.0, 50.0)),
         ..AspectState::default()
     };
-    let (xf, yf) = neato_set_aspect_factors(&mut st.clone()).expect("R_VALUE");
+    let out = neato_set_aspect_factors(&mut st);
+    assert!(out.moved);
     // actual = 50/100 = 0.5; desired = 2; yf = 2/0.5 = 4
-    assert_eq!((xf, yf), (1.0, 4.0));
+    assert_eq!(out.factors, Some((1.0, 4.0)));
+
+    // the translate-FIRST rule: a nonzero LL is translated away before the
+    // factors divide (R_VALUE divides the TRANSLATED UR)
+    let mut st = AspectState {
+        is_root: true,
+        ratio_kind: 3,
+        ratio: Some(2.0),
+        bb: ((10.0, 20.0), (110.0, 70.0)),
+        ..AspectState::default()
+    };
+    let out = neato_set_aspect_factors(&mut st);
+    assert!(out.moved);
+    // translated UR = (100, 50) → the same factors as the origin case
+    assert_eq!(out.factors, Some((1.0, 4.0)));
+    assert_eq!(st.bb.0, (0.0, 0.0), "neato_translate moved LL to the origin");
+
+    // the flip exchange runs BEFORE the arm (the arm reads the exchanged
+    // box: UR (100,50) -> (50,100), actual = 2) and the post-arm SWAP
+    // applies the factors swapped: desired 3 → (1.0, 1.5) raw → (1.5, 1.0)
+    let mut st = AspectState {
+        is_root: true,
+        ratio_kind: 3,
+        ratio: Some(3.0),
+        flip: true,
+        bb: ((0.0, 0.0), (100.0, 50.0)),
+        ..AspectState::default()
+    };
+    let out = neato_set_aspect_factors(&mut st);
+    assert_eq!(out.factors, Some((1.5, 1.0)));
 
     // R_EXPAND with both factors > 1 → the min
     let mut st = AspectState {
+        is_root: true,
         ratio_kind: 2,
         size: Some((200.0, 300.0)),
         bb: ((0.0, 0.0), (100.0, 100.0)),
         ..AspectState::default()
     };
-    let (xf, yf) = neato_set_aspect_factors(&mut st).expect("R_EXPAND");
-    assert_eq!((xf, yf), (2.0, 2.0));
+    let out = neato_set_aspect_factors(&mut st);
+    assert_eq!(out.factors, Some((2.0, 2.0)));
 
-    // R_EXPAND with a factor ≤ 1 → no transform
+    // R_EXPAND with a factor ≤ 1 → no transform (C returns `translated`)
     let mut st = AspectState {
+        is_root: true,
         ratio_kind: 2,
         size: Some((50.0, 300.0)),
         bb: ((0.0, 0.0), (100.0, 100.0)),
         ..AspectState::default()
     };
-    assert!(neato_set_aspect_factors(&mut st).is_none());
+    let out = neato_set_aspect_factors(&mut st);
+    assert!(!out.moved && out.factors.is_none());
 
     // ratio_kind 0 → nothing
-    let mut st = AspectState::default();
-    assert!(neato_set_aspect_factors(&mut st).is_none());
+    let mut st = AspectState { is_root: true, ..AspectState::default() };
+    let out = neato_set_aspect_factors(&mut st);
+    assert!(!out.moved);
+
+    // the root guard: a non-root graph never transforms
+    let mut st = AspectState { is_root: false, ratio_kind: 3, ratio: Some(2.0), ..AspectState::default() };
+    let out = neato_set_aspect_factors(&mut st);
+    assert!(!out.moved);
 }

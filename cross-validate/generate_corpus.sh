@@ -72,16 +72,21 @@ REQUIRED_CUSTOM=(
   custom-pos-pinned.gv       # pos + 钉住(!)/3 维 pos/自环
 )
 
-GOLDEN_ONLY=0
-[ "${1:-}" = "--golden-only" ] && GOLDEN_ONLY=1
 # --engines: also regenerate the M2 per-engine golden groups
 # (golden/<E>/ = -K<E> -Tsvg, golden/<E>-canon/ = -K<E> -Tcanon for the seven
 # engines).  NOT part of the default ci.sh path: an engine group's presence
 # is what makes cross_validate.rs' per-engine modes go live, and until an
 # engine wave lands the port refuses that engine — so each wave generates its
 # own groups at its close (design 2026-10-03-m2-all-engines-design.md §6.2).
+GOLDEN_ONLY=0
 ENGINES=0
-[ "${2:-}" = "--engines" ] && ENGINES=1
+for arg in "$@"; do
+  case "$arg" in
+    --golden-only) GOLDEN_ONLY=1 ;;
+    --engines) ENGINES=1 ;;
+    *) echo "unknown flag: $arg" >&2; exit 1 ;;
+  esac
+done
 
 # ---------------------------------------------------------------- corpus 重建
 if [ "$GOLDEN_ONLY" -eq 0 ]; then

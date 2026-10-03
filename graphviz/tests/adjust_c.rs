@@ -205,11 +205,9 @@ fn run_rust(f: &Fixture) -> Result<Vec<(f64, f64)>, String> {
 fn adjust_positions_bit_compare_against_reference_objects() {
     let exe = probe();
     let mut fixtures = fixtures();
-    // the dense multi-pass voronoi field rides ADJUST_DENSE (see the module
-    // tail's KNOWN-DIVERGENCE note)
-    if std::env::var_os("ADJUST_DENSE").is_some() {
-        fixtures.push(dense_fixture());
-    }
+    // the dense multi-pass voronoi field (the ruling-12 fixture: the PQ
+    // chain-walk fix is gated by its bit-compare like every other row)
+    fixtures.push(dense_fixture());
     assert!(fixtures.len() >= 8, "the fixture family must cover the paths");
     let mut total = 0usize;
     let mut diverged: Vec<String> = Vec::new();
@@ -337,6 +335,31 @@ fn fixtures() -> Vec<Fixture> {
     f.graph_attrs = "overlap=voronoi; sep=2;".to_string();
     f.attr.sep = Some("2");
     v.push(f);
+    // 10a. B3 boundary pair: two nodes 0.862" apart, w=0.75 h=0.5, DEFAULT
+    // additive sep (4pt = 0.0556") — w2a+w2b = 0.8611 < 0.862, so the f64
+    // boxes do NOT overlap: compress/scale/scalexy must move NOTHING (the
+    // integer-truncated boxes overlapped and moved everything — the witness
+    // this gate discriminates on)
+    for spelling in ["compress", "scale", "scalexy"] {
+        let mut f = fixture(
+            "a [width=0.75] b [width=0.75] a--b".to_string(),
+            &[("a", 0.0, 0.0, 0.75, 0.5), ("b", 0.862, 0.0, 0.75, 0.5)],
+        );
+        f.overlap = Some(spelling);
+        f.graph_attrs = format!("overlap={spelling};");
+        v.push(f);
+    }
+    // 10b. the same pair one thousandth closer (0.861"): the boxes DO touch
+    // (0.861 < 0.8611) → the regimes move the nodes (verdict asymmetry)
+    for spelling in ["compress", "scale", "scalexy"] {
+        let mut f = fixture(
+            "a [width=0.75] b [width=0.75] a--b".to_string(),
+            &[("a", 0.0, 0.0, 0.75, 0.5), ("b", 0.861, 0.0, 0.75, 0.5)],
+        );
+        f.overlap = Some(spelling);
+        f.graph_attrs = format!("overlap={spelling};");
+        v.push(f);
+    }
     // 10. the garbage-scale no-op (the PROBED corner, module docs) — the
     // probe's own attribute read is `sscanf %lf,%lf`-shaped like C's
     let mut f = fixture(
@@ -349,13 +372,13 @@ fn fixtures() -> Vec<Fixture> {
     v
 }
 
-/// The dense 6-node overlap field (ADJUST_DENSE-gated): multi-pass vAdjust.
-/// KNOWN DIVERGENCE (2026-10-04, W1): the port's pass-1+ positions drift in
-/// the last ulp from the reference objects' — pass 0 is bit-exact and the
-/// op traces (PQ/bisect/hintersect, /tmp capture during the wave) align
-/// until the first newpos rewrite; the hunt is recorded in the W1 handback
-/// and owned by W5 (which carries the engine-level byte gates).  Never
-/// enabled by default; never a whitelist entry.
+/// The dense 6-node overlap field: multi-pass vAdjust (C runs 9 passes
+/// here).  Root-caused and FIXED during the wave: the PQ chain walks read
+/// `pq[chain_index]` — a DIFFERENT BUCKET's head — where heap.c walks the
+/// halfedge's own PQnext (heap.c:65-96's pointer-uniform `last->PQnext`);
+/// the splice corrupted the bucket chains, which surfaced as the pq_min
+/// overrun and 1-ulp event drift.  With the head/chain distinction the
+/// whole field is bit-exact (ruling 12 amendment, 2026-10-04).
 fn dense_fixture() -> Fixture {
     let mut f = fixture(
         "a [width=1.5] b [width=1.5] c [width=1.5] d [width=1.5] e [width=1.5] f [width=1.5]".to_string(),

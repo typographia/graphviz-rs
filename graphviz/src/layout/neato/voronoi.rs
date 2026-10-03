@@ -478,13 +478,38 @@ impl Vstate {
         a_x > b_x
     }
 
+    /// `last`'s PQnext: bucket heads live in the `pq` array (C's
+    /// `&pq->hash[b]` Halfedge heads, only PQnext meaningful); everything
+    /// past the head is a real halfedge whose PQnext is on the record.
+    /// (heap.c's walk is pointer-uniform; the port's two arenas need the
+    /// distinction — the pre-fix `self.pq[last]` for chain positions read a
+    /// DIFFERENT BUCKET's head as the chain tail, splicing entries across
+    /// buckets.)
+    fn pq_next_of(&self, at_head: bool, last: usize) -> Option<usize> {
+        if at_head {
+            self.pq[last]
+        } else {
+            self.halfedges[last].pqnext
+        }
+    }
+
+    fn pq_set_next(&mut self, at_head: bool, last: usize, next: Option<usize>) {
+        if at_head {
+            self.pq[last] = next;
+        } else {
+            self.halfedges[last].pqnext = next;
+        }
+    }
+
     /// `PQinsert` (heap.c:65-80).
     fn pq_insert(&mut self, he: usize, v: usize, offset: f64) {
         self.halfedges[he].vertex = Some(v);
         self.halfedges[he].ystar = self.coord(v).1 + offset;
         let bucket = self.pq_bucket(he);
         let mut last = bucket;
-        while let Some(next) = self.pq[last] {
+        let mut at_head = true;
+        loop {
+            let Some(next) = self.pq_next_of(at_head, last) else { break };
             let n = &self.halfedges[next];
             let nx = self.coord(n.vertex.expect("PQ entries carry a vertex")).0;
             if !Self::gt(
@@ -496,51 +521,42 @@ impl Vstate {
                 break;
             }
             last = next;
+            at_head = false;
         }
-        self.halfedges[he].pqnext = self.pq[last];
-        self.pq[last] = Some(he);
+        // he->PQnext = last->PQnext; last->PQnext = he;
+        self.halfedges[he].pqnext = self.pq_next_of(at_head, last);
+        self.pq_set_next(at_head, last, Some(he));
         self.pq_count += 1;
     }
 
-    /// `PQdelete` (heap.c:83-96).  C computes the bucket from the entry's
-    /// (unchanged) ystar and walks that chain; the port recomputes the same
-    /// bucket and falls back to a full scan when the entry is not there —
-    /// the unlink is bucket-independent, so the fallback can only save a
-    /// C-side stale-bucket read, never change which entry is removed.
+    /// `PQdelete` (heap.c:83-96): `last = &hash[PQbucket(he)];
+    /// while (last->PQnext != he) last = last->PQnext; last->PQnext =
+    /// he->PQnext;` — the walk reads the head's PQnext first, then real
+    /// halfedges' (see [`Self::pq_next_of`]).
     fn pq_delete(&mut self, he: usize) {
         if self.halfedges[he].vertex.is_none() {
             return;
         }
         let bucket = self.pq_bucket(he);
-        // the recomputed bucket's chain first, then a full scan (the unlink
-        // is bucket-independent, so the fallback can only save a C-side
-        // stale-bucket read, never change which entry is removed)
         let mut last = bucket;
-        let mut found = self.pq[last] == Some(he);
-        while !found {
-            match self.pq[last].map(|h| self.halfedges[h].pqnext) {
-                Some(Some(n)) => {
+        let mut at_head = true;
+        loop {
+            if self.pq_next_of(at_head, last) == Some(he) {
+                break;
+            }
+            match self.pq_next_of(at_head, last) {
+                Some(n) => {
                     last = n;
-                    found = self.pq[last] == Some(he);
+                    at_head = false;
                 }
-                _ => break,
+                None => panic!(
+                    "pq_delete({he}): he is in no chain from bucket \
+                     {bucket} — the sweep's bookkeeping diverged"
+                ),
             }
         }
-        if !found {
-            'outer: for b in 0..self.pq.len() {
-                let mut cur = self.pq[b];
-                while let Some(h) = cur {
-                    if h == he {
-                        last = b;
-                        found = true;
-                        break 'outer;
-                    }
-                    cur = self.halfedges[h].pqnext;
-                }
-            }
-        }
-        assert!(found, "pq_delete({he}): entry is in no bucket");
-        self.pq[last] = self.halfedges[he].pqnext;
+        let next = self.halfedges[he].pqnext;
+        self.pq_set_next(at_head, last, next);
         self.pq_count -= 1;
         self.halfedges[he].vertex = None;
     }

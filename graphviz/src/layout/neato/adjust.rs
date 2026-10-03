@@ -523,9 +523,11 @@ fn scomp(a: Pt, b: Pt) -> std::cmp::Ordering {
 }
 
 /// `sortSites` (adjust.c:180-198) + `geomUpdate`'s ranges (adjust.c:200-216).
-/// Returns the sorted site indices (glibc qsort over (y, x) — a stable sort
-/// reproduces it; the pairs are distinct after rmEquality or exact ties
-/// keep their creation order, glibc's mergesort is stable).
+/// Returns the site indices sorted by `scomp` (y, then x).  TIE ORDER under
+/// equal (y, x) is a PORT CHOICE: C's `qsort` is an introsort (unstable
+/// since glibc 2.37, order unspecified before that), so the port's stable
+/// sort keeps creation order for ties; any observed tie is probe-pinned
+/// before it gates bytes (S4).
 fn sort_sites(infos: &[InfoRow]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..infos.len()).collect();
     order.sort_by(|&a, &b| scomp(infos[a].site.coord, infos[b].site.coord));
@@ -908,14 +910,16 @@ fn sc_pair(p: &ScInfo, q: &ScInfo) -> (f64, f64) {
 }
 
 /// `OVERLAP` (geom.h:48).
-fn overlap_bb(b0: &((i32, i32), (i32, i32)), b1: &((i32, i32), (i32, i32))) -> bool {
+fn overlap_bb(b0: &(Pt, Pt), b1: &(Pt, Pt)) -> bool {
     b0.1.0 >= b1.0.0 && b1.1.0 >= b0.0.0 && b0.1.1 >= b1.0.1 && b1.1.1 >= b0.0.1
 }
 
-/// constraint.c:605-611 — the scAdjust node record.
+/// constraint.c:605-611 — the scAdjust node record (`info`; bb is a plain
+/// boxf — the POINTS/SCALE integer machinery belongs to cAdjust's nitem,
+/// constraint.c:483-494, W5c).
 struct ScInfo {
     pos: Pt,
-    bb: ((i32, i32), (i32, i32)),
+    bb: (Pt, Pt),
     wd2: f64,
     ht2: f64,
 }
@@ -944,7 +948,10 @@ fn sortf(a: Pt, b: Pt) -> std::cmp::Ordering {
         .then(a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
 }
 
-/// `computeScaleXY` (constraint.c:701-738).
+/// `computeScaleXY` (constraint.c:701-738).  The `qsort(aarr+1, …, sortf)`
+/// tie order under equal (x, y) is a PORT CHOICE (stable sort, creation
+/// order) — C's introsort is unstable there (S4); the overlap ratios are
+/// distinct for real layouts, so ties are probe-pinned before gating.
 fn compute_scale_xy(aarr: &mut [Pt]) -> Pt {
     let m = aarr.len();
     aarr[0] = (1.0, f64::INFINITY);
@@ -1009,9 +1016,8 @@ pub fn sc_adjust(nodes: &[AdjustNode], positions: &mut [Pt], margin: Expand, equ
         } else {
             (margin.x * n.width_in / 2.0, margin.y * n.height_in / 2.0)
         };
-        let scale = 10i32; // SCALE, constraint.c:31
-        let pts = |v: f64| (v * 72.0 * scale as f64) as i32; // POINTS(SCALE * v)
-        let bb = ((pts(p.0) - pts(w2), pts(p.1) - pts(h2)), (pts(p.0) + pts(w2), pts(p.1) + pts(h2)));
+        // constraint.c:786-798 — plain boxf doubles around the position
+        let bb = ((p.0 - w2, p.1 - h2), (p.0 + w2, p.1 + h2));
         nlist.push(ScInfo { pos: *p, bb, wd2: w2, ht2: h2 });
     }
 

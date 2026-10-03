@@ -86,6 +86,10 @@ pub struct EdgePost {
     /// `agnameof(agtail(e))` / `agnameof(aghead(e))`.
     pub tail_name: String,
     pub head_name: String,
+    /// `agtail(e)` / `aghead(e)` — the node rows the per-node out-edge walk
+    /// groups by (postproc.c:168's `for (e = agfstout(g, v); …)`).
+    pub tail_node: usize,
+    pub head_node: usize,
     /// `ED_edge_type(e) == IGNORED` (the diagnostic's other gate).
     pub ignored: bool,
 }
@@ -364,9 +368,14 @@ pub fn translate_drawing(diag: &mut DiagSink, st: &mut PostState, rankdir: i32, 
         if let Some(l) = st.nodes[id].xlabel.as_mut() {
             l.pos = postproc::map_point(l.pos, rankdir, offset);
         }
-        // `if (State == GVSPLINES)` (postproc.c:167)
+        // `if (State == GVSPLINES)` (postproc.c:167-169): C maps the edge on
+        // its TAIL's turn (agfstout(g, v)), so each edge is mapped exactly
+        // once — map_point is not idempotent (rotation + offset)
         if st.state_gvsplines {
-            for e in 0..st.edges.len() {
+            let out: Vec<usize> = (0..st.edges.len())
+                .filter(|&e| st.edges[e].tail_node == id)
+                .collect();
+            for e in out {
                 map_edge(diag, st, e, rankdir, offset);
             }
         }
