@@ -477,8 +477,12 @@ rule NodecmpDescendingArea {
     --   header).  layoutTree (patchwork.c:162) sorts via LIST_SORT ->
     --   gv_list_sort_ (list.c:355-365) -> plain glibc qsort over the
     --   child array (after a ring-buffer sync that is the identity for a
-    --   freshly-appended array).  qsort is NOT stable and its permutation
-    --   of EQUAL keys is a glibc-version artifact.  Ties are the COMMON
+    --   freshly-appended array).  qsort's permutation of EQUAL keys is
+    --   a glibc-version artifact — RESOLVED by ruling 1a below: on this
+    --   box glibc's qsort is the msort_with_tmp MERGESORT and is STABLE
+    --   (identity on all-equal keys, probed n = 2..512); the
+    --   transcription in common/glibc_qsort.rs is bit-pinned regardless.
+    --   Ties are the COMMON
     --   case: every node lacking `area` gets exactly 1000.0
     --   (AreaValueRule), so an all-default graph sorts an all-equal array
     --   and THE TIE PERMUTATION DECIDES WHICH NODE TAKES WHICH
@@ -947,3 +951,24 @@ open question "getArea's zero test is a BIT compare (is_exactly_zero, gv_math.h:
 --   can, the ordinary byte gates already cover it (everything is
 --   transcribed).  README known-gaps stays untouched unless the fuzz
 --   space reaches these values.
+
+-- RULING 1a — AMENDMENT (2026-10-04, at wave handback): ruling 1's
+--   ALGORITHM IDENTITY was wrong; its ACTION stands.  The controller
+--   named glibc 2.43's qsort "post-2.37 in-place introsort, NOT
+--   stable" from release-note memory.  EMPIRICALLY REFUTED on this
+--   box: a direct C probe qsorts all-equal keys to the IDENTITY
+--   permutation at n = 2..512 (controller re-run personally), and
+--   upstream stdlib/qsort.c at 2.42+ is msort_with_tmp — a top-down
+--   MERGESORT (left-biased merge cmp(b1,b2) <= 0 → STABLE), heapsort
+--   only on malloc failure; the 2.37 introsort was reverted before
+--   2.40.  The tie-permutation-is-load-bearing conclusion is
+--   UNCHANGED (the permutation still must be reproduced — it just
+--   happens to be the identity on all-equal keys).  The implementer
+--   transcribed the REACHABLE path (direct msort, SWAP_WORDS_64 moves,
+--   the (n−n2) copy-back tail) into common/glibc_qsort.rs with the
+--   indirect/heapsort branches as documented-unreachable const-asserts,
+--   bit-compared against the live libc over 492 probe cases — correct
+--   under either identity, and the gate catches any glibc shift.
+--   Lesson (repeated): the controller's algorithm-history recollections
+--   are probes' subordinates — name the contract by measurement
+--   (cf. the drand48 X0=0 correction, ledger #38).
