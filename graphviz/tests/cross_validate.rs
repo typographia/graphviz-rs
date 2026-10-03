@@ -491,11 +491,23 @@ fn corpus_matches_the_reference_in_every_m0_mode() {
 #[test]
 fn engine_groups_match_the_reference_once_generated() {
     let corpus = corpus_files().expect("corpus.list with resolvable files");
+    // the floors pin each live group's expected inventory: sfdp 1 (the
+    // custom-empty.gv guard), patchwork 88 (W2: the 88-file corpus — the
+    // seed custom-patchwork-area.gv included — laid out successfully by the
+    // reference in every file, golden/patchwork* inventories verified at the
+    // wave gate); the other engines' floors stay at the 87 of their arrival
+    // wave until that wave generates its groups.
     let floors: Vec<(usize, usize)> = ENGINE_MODES
         .iter()
         .enumerate()
         .map(|(mi, (mode, _, _))| {
-            let floor = if mode.contains("sfdp") { 1 } else { 87 };
+            let floor = if mode.contains("sfdp") {
+                1
+            } else if mode.contains("patchwork") {
+                88
+            } else {
+                87
+            };
             (mi, floor)
         })
         .collect();
