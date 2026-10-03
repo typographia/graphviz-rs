@@ -479,3 +479,20 @@ open question "isConnected has no in-tree caller (pack.h:107 is the only referen
 --   component finder for fdp and is explicitly NOT this file's API (W1
 --   brief: 'fdp keeps its own findCComp, its own wave item'); its pinned
 --   check (comp.c:93) shares the PinState vocabulary defined here."
+
+-- CONTROLLER RULINGS on the open questions (2026-10-03, at distill
+-- reconciliation; W1 dispatch is in flight against these):
+-- 1. cccomps/mapClust (ccomps.c:218-499, dotinit.c:465) are OUTSIDE W1:
+--    they serve dot's cluster-aware decomposition, already landed by the
+--    M1 dot surface and covered by dot-rank-order.allium. No wave action;
+--    this spec pins only ccomps/pccomps/isConnected.
+-- 2. pccomps' *pinned UNWRITTEN on the empty-graph early return
+--    (ccomps.c:129-132 precede :170): the PORT's pccomps returns
+--    (components, pinned: bool) with pinned=false on that path — a
+--    documented deviation (C's caller reads an uninitialized stack bool;
+--    no C caller reaches it with 0 nodes, so no observable C behavior
+--    exists to match).
+-- 3. isConnected: DROPPED from W1 — no engine path reaches it (its
+--    documented -1 branch is dead, ccomps.c:504 vs :506-519) and the port
+--    ships only the dot binary. Ledgered non-port; revisit only if a
+--    future tool-binary wave ships ccomps(1).

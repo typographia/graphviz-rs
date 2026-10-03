@@ -587,3 +587,22 @@ open question "overlap=vpsc and overlap=ipsep are LIVE dispatch targets in this 
 --   pinned above (DispatchGateAndArms). The am_ipsep arm's `return nret`
 --   short-circuit (adjust.c:944-945) and the unreachable 'Unhandled adjust
 --   option' default (:951-954) are part of W1's dispatch surface."
+
+-- CONTROLLER RULINGS on the open questions (2026-10-03):
+-- 4. simpleScale's uninitialized-stack-doubles corner (adjust.c:878/:880
+--    when `scale` is defined-but-empty or non-numeric): decision
+--    procedure at implementation time — probe the oracle
+--    (normalize=scale + scale=<garbage>); if the reference output is
+--    byte-STABLE across runs, pin it and match it; if unstable, the
+--    sanctioned reading is unparseable scale = no-op (return 0) with a
+--    README known-gaps entry. The outcome gets recorded in a follow-up
+--    comment here.
+-- 5. The Verbose-mode trace (:858-860, values no live path initializes
+--    in this build): CONFIRMED outside the oracle byte surface — the -v
+--    channels are ledger #33 debt; no W1 work.
+-- 6. overlap=vpsc / overlap=ipsep dispatch (LIVE arms, IPSEPCOLA defined
+--    config.h:258, solvers arrive W5c): W1 ships the dispatch arms as
+--    UnimplementedFeature (DEV-009 ABORT, exit 1) whose message names
+--    the C anchor and "W5c". The corpus-pin rule guarantees the boundary
+--    never fires on the accepted corpus (0 files set overlap=vpsc/ipsep).
+--    W5c replaces the boundary with the real solvers.

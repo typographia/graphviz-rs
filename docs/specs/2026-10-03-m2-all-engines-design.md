@@ -279,7 +279,7 @@ Barnes-Hutt quadtree via lib/sparse/QuadTree.c, maxiter **500**
 drand()` site :330); `stress_model.c` (49 lines, SMOOTHING stress pass).
 RNG: `srand(ctrl->random_seed)` then `drand()` per coordinate
 (spring_electrical.c:283–284, :423–424, :558–559, :719–720) where
-`drand()` = `rand()/(double)RAND_MAX` (lib/sparse/general.c:25–28).
+`drand()` = `rand()/(double)RAND_MAX` (lib/sparse/general.c:25–27 — distill nudge).
 
 **The reference build fails loudly on sfdp's default path** — but in C's
 CONTINUE class: `remove_overlap` is compiled to a stub that fires
@@ -440,7 +440,7 @@ therefore per-graph deterministic and probe-reproducible.
 ### 4.2 Defaults are deterministic
 
 * neato: `checkStart` seeds `seed = 1` unless `start` says otherwise
-  (neatoinit.c:982). Probed: two runs of `-Kneato -Tsvg` are byte-identical
+  (neatoinit.c:983 — distill nudge). Probed: two runs of `-Kneato -Tsvg` are byte-identical
   (A1); same for fdp, twopi, circo, patchwork, osage (A2).
 * fdp: `DFLT_seed = 1`, `DFLT_smode = INIT_RANDOM` (tlayout.c:100–101).
 * sfdp: `ctrl->random_seed = 123` (spring_electrical.c:62).
@@ -452,9 +452,9 @@ function of the arithmetic — same ops, same order, same widths ⇒ same
 count. Defaults: neato major 200 (stress.h:23), KK `100·n`
 (neatoinit.c:1287), SGD 30 (:1285), fdp 600 (tlayout.c:97), sfdp 500
 (spring_electrical.c:59) + multilevel coarsening; `maxiter` attr overrides
-(neato/fdp read it; sfdp does not — UNVERIFIED: sfdp's ctrl->maxiter has no
-attr read in tuneControl, sfdpinit.c:200–224, i.e. the `maxiter` attr does
-NOT affect sfdp; the wave pins a probe).
+(neato at neatoinit.c:1280-1281, fdp at tlayout.c:161-162; sfdp does NOT —
+RESOLVED by the W1 distill: tuneControl sfdpinit.c:200–224 reads no
+maxiter, spring_electrical.c:59's 500 governs every run; no probe needed).
 
 ### 4.4 Nondeterministic-in-C corners (the BUG rule's boundary)
 
@@ -464,7 +464,8 @@ shape and documents the deviation in README's known-gaps:
 
 * neato `start=random` (or any digit-led start) **without** a numeric seed
   ⇒ `seed = (unsigned)time(NULL)` and C writes that seed back into the
-  graph (neatoinit.c:943–947).
+  graph (neatoinit.c:941–948; time+write-back are :946-947 — distill
+  nudge).
 * fdp with `T_smode != INIT_RANDOM` after parsing (`start=regular`; self is
   warned back) ⇒ `local_seed = (long)time(NULL)` (tlayout.c:482–486).
 
@@ -506,7 +507,9 @@ New, owned by W1 (everything downstream depends on these):
    flavor (layout/dot/postproc.rs) keeps its rankdir-flip specifics; the
    shared xlabel/bb arithmetic is extracted so both consume ONE copy
    (once-rule; the extraction is behavior-identity-proved like T1.5's).
-5. **The adjust family, build-scoped**: `normalize` (adjust.c:722–770),
+5. **The adjust family, build-scoped** (adjust.c is lib/neatogen/adjust.c —
+   distill path correction; no such file under lib/common): `normalize`
+   (adjust.c:722–770),
    `simpleScale` (:870–896), `angleSet` (:694–720), `getAdjustMode` /
    `graphAdjustMode` / `removeOverlapAs` / `removeOverlapWith`
    (:776–1002) with the GTS-less table (AM_PRISM row absent ⇒ prism warns

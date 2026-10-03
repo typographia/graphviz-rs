@@ -480,3 +480,18 @@ open question "fdp's `start=self` is warned back during parse - does any start v
 --   rand()-derived drand48 imitation. If a future build flips those
 --   macros, the contract changes shape - this spec pins the
 --   config.h:90/:195 state."
+
+-- CONTROLLER RULINGS on the open questions (2026-10-03):
+-- 7. The neato clock corner WRITES the time-seeded value into `start`
+--    (neatoinit.c:947), leaking the clock into that run's canon/dot
+--    output: CONFIRMED out-of-contract — corpus and fuzz never set the
+--    triggering combinations (design doc §4.4); these runs are covered
+--    by warning-shape probe pins only, NEVER goldens.
+-- 8. Widening of clock corner 2 (start values other than digit-led /
+--    random / regular surviving into tlayout with T_smode !=
+--    INIT_RANDOM): the distill's read says NO; accepted. W7 pins the
+--    probe.
+-- Distill resolutions recorded into the design doc (controller commit
+-- of 2026-10-03): sfdp reads NO maxiter attribute (spring_electrical.c:59's
+-- 500 governs every run); adjust.c lives at lib/neatogen/adjust.c; the
+-- §4.1 line nudges (neatoinit.c:941-948, :983, general.c:25-27).
