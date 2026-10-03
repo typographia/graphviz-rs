@@ -339,8 +339,10 @@ node-default `shape=box`** and `patchwork_init_node` agsets it per node
 (:74–77) — canon-probed `node [label="\N", shape=box]`), `mkClusters`
 (:37–72), `patchworkLayout` (patchwork.c:268–281: `area` node/graph attrs
 via `agfind*` (existing attrs only), `inset` graph attr, `mkTree`
-(nodecmp = sortv order, :137–147 — UNVERIFIED comparator details, wave
-distill), root rectangle `(0,0)-(sqrt(total+0.1), sqrt(total+0.1))`,
+(nodecmp :137–147 — RESOLVED at W2 distill: descending computed area,
+ties → glibc qsort permutation, NOT sortv; "sortv" appears nowhere in
+lib/patchwork; see patchwork.allium NodecmpDescendingArea + ruling 1)),
+root rectangle `(0,0)-(sqrt(total+0.1), sqrt(total+0.1))`,
 `layoutTree` (squarify, tree_map.c:19+), `walkTree` (positions +
 `finishNode` sizes)), `dotneato_postprocess`. Smallest surface of the
 seven; deliberately first.

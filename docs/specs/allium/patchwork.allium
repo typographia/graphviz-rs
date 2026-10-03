@@ -1,0 +1,949 @@
+-- allium: 3
+-- patchwork.allium
+--
+-- Scope: lib/patchwork from Graphviz 16.1.0 - the squarified-treemap layout
+--   engine (patchworkinit.c 161 lines + patchwork.c 282 + tree_map.c 116 +
+--   the two headers, 559 lines total) - distilled as the W2 gate for the
+--   Rust port.  Pinned: the entry pipeline and the graph_init pre-stage
+--   that binds the N_* attribute symbols, the init-time model mutations
+--   (the node-default shape=box CREATION vs the per-node agset, Ndim = 2,
+--   the dead-for-output edge-type store), cluster discovery with its
+--   is_a_cluster predicate and hoisting recursion, the area/inset
+--   attribute reads (find-only, never creating defaults) and their exact
+--   value semantics, the tree build and node-claim protocol, THE
+--   COMPARATOR (descending computed area - the design doc's "sortv order"
+--   marker is WRONG for 16.1.0, resolved here with the C quoted), the root
+--   rectangle and its +0.1 fudge, the exact double-operation sequence of
+--   layoutTree / tree_map / squarify, the walkTree / finishNode writeback
+--   (which fields survive to the renderer, the fontsize auto-fill and its
+--   text round-trip), and the explicit does-not list (no edge routing, no
+--   RNG, no solver, no component split, no overlap pass, no splines).
+-- Source of truth: the C at /home/nzinfo/src.svg/graphviz-16.1.0 -
+--   lib/patchwork/{patchworkinit.c,patchwork.c,tree_map.c,patchwork.h,
+--   tree_map.h} plus every shared helper the engine calls, re-read at the
+--   cited line: lib/common/{utils.c,input.c,geom.h,const.h,types.h,
+--   shapes.c}, lib/gvc/gvlayout.c, lib/util/{gv_math.h,list.h,list.c,
+--   alloc.h}, plugin/neato_layout/gvlayout_neato_layout.c.  Each rule
+--   cites the file:line it was distilled from.
+-- Port counterpart (W2 wave): layout/patchwork/ (new module) wiring the
+--   already-landed common_init_node and postproc (W1) surfaces.
+-- Excludes: dotneato_postprocess / gv_postprocess (the shared post stage,
+--   W1 postproc.rs), the label-metric machinery inside make_label and the
+--   polygon vertex algebra of poly_init (the M1 node-shape surface - only
+--   the CALL SITES and the field-survival order are pinned here), the
+--   canon/svg/dot emitters (M1), patchwork_cleanup / freeTree (memory
+--   only, no port surface), and glibc qsort's internals (a transcription
+--   target - see NodecmpDescendingArea and open question 1).
+--
+-- ## design-doc reconciliation (the load-bearing correction)
+--
+-- The M2 design doc section 3.6 marks the comparator "nodecmp = sortv
+--   order, :137-147 - UNVERIFIED".  THE SORTV READING IS WRONG for this
+--   tree: "sortv" appears NOWHERE in lib/patchwork (grep over the
+--   directory is empty).  nodecmp (patchwork.c:137-147) compares the
+--   COMPUTED, SCALED area doubles in DESCENDING order and returns 0 on
+--   ties; it never touches an attribute.  NodecmpDescendingArea quotes
+--   the C verbatim and pins the consequences; the doc text needs
+--   correcting at reconciliation.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+-- patchwork.c:79/:102 - the two treenode_t payloads (cgraph objkind
+--   values; the port keys the enum off the constructor, not the numbers).
+enum TreeNodeKind {
+    leaf_node                              -- mkTreeNode, kind = AGNODE (:79)
+    | cluster_group                        -- mkTree, kind = AGRAPH (:102)
+}
+
+-- The spellings edgeType (utils.c:1374-1409) can return through
+--   setEdgeType.  For patchwork the result is ORed into GD_flags and
+--   NEVER consumed (the engine routes no edges) - kept because the store
+--   is an init-visible effect.
+enum EdgeTypeBits {
+    edge_none | edge_line | edge_spline | edge_curved
+    | edge_compound | edge_ortho | edge_polyline
+}
+
+------------------------------------------------------------
+-- Value Types
+------------------------------------------------------------
+
+-- tree_map.h:16-19.  Center-plus-total-size, NOT corner form - walkTree
+--   converts to corners only when writing GD_bb (patchwork.c:227-230).
+value Rect {
+    center_x: Decimal
+    center_y: Decimal
+    width: Decimal                         -- total width (size[0])
+    height: Decimal                        -- total height (size[1])
+}
+
+value Boxf {
+    ll_x: Decimal
+    ll_y: Decimal
+    ur_x: Decimal
+    ur_y: Decimal
+}
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity PwGraph {
+    parent: PwGraph?                       -- the level this cluster hangs
+                                           --   under (root = null)
+    ndim: Integer                          -- Ndim = GD_ndim = 2
+                                           --   (patchworkinit.c:110)
+    cluster_count: Integer                 -- GD_n_cluster (patchworkinit.c
+                                           --   :64)
+    clusters: PwGraph with parent = this   -- GD_clust[1..n]; slot 0 is a
+                                           --   NULL placeholder (:44-48)
+    node_area_declared: Boolean            -- agfindnodeattr "area" != null
+                                           --   (patchwork.c:271)
+    graph_area_declared: Boolean           -- agfindgraphattr "area" (:272)
+    inset_declared: Boolean                -- agfindgraphattr "inset" (:273)
+    fontsize_declared: Boolean             -- N_fontsize != null - fixed by
+                                           --   the input BEFORE the engine
+                                           --   runs (input.c:726)
+    edge_type: EdgeTypeBits                -- the setEdgeType store
+                                           --   (patchworkinit.c:109)
+    bb: Boxf?                              -- GD_bb - written by walkTree
+                                           --   for EVERY graph level,
+                                           --   root included
+                                           --   (patchwork.c:223-231)
+
+    nodes: PwNode with graph = this
+}
+
+entity PwNode {
+    graph: PwGraph
+    id: Integer                            -- creation order
+    shape_written: Boolean                 -- agset(n,"shape","box")
+                                           --   (patchworkinit.c:76)
+    claimed: Boolean                       -- SPARENT set - the node landed
+                                           --   in exactly one tree leaf
+                                           --   (patchwork.c:115-121)
+    owner: PwGraph?                        -- the tree level that claimed it
+    cell: Rect?                            -- the treemap rectangle assigned
+                                           --   by tree_map results
+    coord_x: Decimal                       -- ND_coord = cell center, in
+    coord_y: Decimal                       --   POINTS (patchwork.c:235-239)
+    ht: Decimal                            -- ND_ht = cell height in points
+                                           --   (gv_nodesize, utils.c
+                                           --   :1536-1547)
+    lw: Decimal                            -- ND_lw = ND_rw = cell width/2
+    rw: Decimal                            --   in points
+    fontsize_writeback: String?            -- the "%.03f" text finishNode
+                                           --   may write (patchwork.c
+                                           --   :201-207)
+}
+
+entity TreeNode {
+    kind: TreeNodeKind
+    area: Decimal                          -- getArea (scaled) or fullArea
+    child_area: Decimal                    -- insertion-order child sum
+                                           --   (patchwork.c:110/:119)
+    rect: Rect?                            -- assigned from tree_map output
+    n_children: Integer                    -- a real 0 for leaves (gv_alloc
+                                           --   zeroes, alloc.h:11-13/:47)
+    children: TreeNode                     -- sibling order = clusters
+                                           --   (discovery order) then
+                                           --   unclaimed nodes (creation
+                                           --   order), rightsib-linked
+                                           --   (:85 INSERT, :132)
+    payload_node: PwNode?                  -- kind = leaf_node
+    payload_graph: PwGraph?                -- kind = cluster_group
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    ndim: Integer = 2                      -- patchworkinit.c:110
+    dflt_sz: Decimal = 1.0                 -- DFLT_SZ, patchwork.c:36
+    area_scale: Decimal = 1000.0           -- SCALE, patchwork.c:37 ("scale
+                                           --   up so that 1 is a reasonable
+                                           --   default size")
+    inset_default: Decimal = 0             -- fullArea's late_double dflt
+                                           --   (patchwork.c:59)
+    root_fudge: Decimal = 0.1              -- patchwork.c:278
+    overflow_tolerance: Decimal = 0.001    -- tree_map.c:110
+    fontsize_fill_fraction: Decimal = 0.7  -- patchwork.c:204
+    points_per_inch: Integer = 72          -- geom.h:58
+    default_node_width_in: Decimal = 0.75  -- const.h:74 (MIN 0.01, :75)
+    default_node_height_in: Decimal = 0.5  -- const.h:72 (MIN 0.02, :73)
+    default_fontsize: Decimal = 14.0       -- const.h:61 (MIN 1.0, :63)
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+-- Cluster A: entry and init (patchworkinit.c:74-128)
+------------------------------------------------------------
+
+rule EngineEntryPipeline {
+    when: EngineEntry(engine, graph)
+
+    -- patchwork_layout (patchworkinit.c:119-128): patchwork_init_graph
+    --   (:121) ALWAYS runs first (the shape=box default exists even for
+    --   empty graphs), then the empty guard (:123), then patchworkLayout
+    --   (:125) and dotneato_postprocess (:127).  The gvc frame around it:
+    --   gvLayout binds the graph record (gvlayout.c:59), selects the
+    --   engine (:66-78), calls graph_init (:81) BEFORE the engine's
+    --   layout (:84), and only registers cleanup afterwards (:87-88).
+
+    ensures:
+        init_before_layout(graph)
+        and post_stage_is_dotneato_postprocess_only(graph)
+}
+
+rule GraphInitPreStage {
+    when: GraphInit(engine, graph)
+
+    -- graph_init (input.c:600) runs before patchwork_init_graph and binds
+    --   ALL the N_* symbols with agfindnodeattr (input.c:719-744) -
+    --   find-only, so fontsize_declared is FIXED by the input before the
+    --   engine runs (input.c:726); the engine's own shape=box creation
+    --   can never make it true.  graph_init creates the node-default
+    --   `label` with value "\N" when absent (NODENAME_ESC, const.h:80;
+    --   input.c:730-731) - the `label="\N"` half of the canon probe's
+    --   `node [label="\N" shape=box]`.  use_rankdir is false because
+    --   patchwork registers neatogen_features = {0}
+    --   (gvlayout_neato_layout.c:107-109, the patchwork row :119), so
+    --   LAYOUT_USES_RANKDIR is unset and the else branch stores
+    --   rankdir << 2 (input.c:652-655): the LOW bits stay 0 (RANKDIR_TB,
+    --   const.h:181) and GD_flip = rankdir & 1 = 0 (types.h:377-378).
+    --   No flip anywhere in this engine.
+
+    ensures:
+        node_attrs_bound_find_only(graph)
+        and label_default_created_when_absent(graph)
+        and flip_is_false(graph)
+}
+
+rule InitGraphDefaults {
+    when: GraphInit(engine, graph)
+
+    -- patchwork_init_graph (patchworkinit.c:106-113), in order:
+    --   (1) N_shape = agattr_text(g, AGNODE, "shape", "box") (:108) -
+    --   CREATES the node-default attribute shape=box.  This is a
+    --   DECLARATION visible in canon with ZERO nodes
+    --   (`node [label="\N" shape=box]` - label from GraphInitPreStage,
+    --   shape from here; the design doc's probe), distinct from the
+    --   per-node write of PerNodeShapeAgsetAndRecords.  (2)
+    --   setEdgeType(g, EDGETYPE_LINE) (:109; utils.c:1423-1436): splines
+    --   absent -> the line default; defined-but-empty -> edge_none;
+    --   otherwise edgeType's case-insensitive spellings (utils.c
+    --   :1374-1409) with the warning
+    --   "Unknown \"splines\" value: \"%s\" - ignored" (:1407) and the
+    --   default on no match.  ORed into GD_flags (:1435) and never
+    --   consumed - no spline_edges call exists in this engine.  (3)
+    --   Ndim = GD_ndim(g) = 2 (:110) - the algorithm is 2D by fiat.  (4)
+    --   mkClusters (:111).  (5) patchwork_init_node_edge (:112).
+
+    ensures:
+        node_default_shape_box_created(graph)
+        and graph.edge_type = resolve_edge_type(graph)
+        and stored_never_consumed(graph.edge_type)
+        and graph.ndim = config.ndim
+}
+
+rule PerNodeShapeAgsetAndRecords {
+    when: GraphInit(engine, graph)
+
+    -- patchwork_init_node (patchworkinit.c:74-77): agset(n, "shape",
+    --   "box") - a per-node VALUE write against the attribute created in
+    --   InitGraphDefaults, run for every node of the ROOT graph in
+    --   creation order (cgraph keeps all nodes in the root's main list;
+    --   cluster subgraphs hold references), from init_node_edge :98.
+    --   patchwork_init_node_edge (:84-104) also allocates the zeroed
+    --   rdata array (gv_calloc, :91 - SPARENT starts null), binds node
+    --   records (:95), sets ND_alg(n) = alg + i (:96) and builds the
+    --   creation-order node list (:93/:97), and binds an edge record per
+    --   out-edge (:100-102 -> patchwork_init_edge :79-82).  NOTE: the
+    --   edge record is bound with sizeof(Agnodeinfo_t) instead of
+    --   Agedgeinfo_t (:81) - a mis-sized bind that NOTHING in
+    --   lib/patchwork reads past (no edge field is read or written
+    --   anywhere in the engine; cleanup only touches frees,
+    --   utils.c:1513-1523).  No port surface; recorded because a
+    --   byte-parity eye will spot it in the C.
+
+    ensures:
+        for n in graph.nodes:
+            n.shape_written
+}
+
+rule EmptyGraphEarlyReturn {
+    when: EngineEntry(engine, graph)
+
+    -- patchworkinit.c:123: `if ((agnnodes(g) == 0) && (GD_n_cluster(g)
+    --   == 0)) return;` - the return is BEFORE patchworkLayout (:125)
+    --   and before dotneato_postprocess (:127): no tree, no GD_bb, no
+    --   translation; the run's only engine effects are the init defaults.
+    --   A graph with zero nodes but >= 1 cluster does NOT return
+    --   (GD_n_cluster > 0 from ClusterListAttach).  mkTree's
+    --   "Pre-condition: agnnodes(g) != 0" comment (patchwork.c:89) is
+    --   stale - the guard is nodes OR clusters.
+
+    requires: graph.nodes.count = 0
+    requires: graph.cluster_count = 0
+
+    ensures:
+        layout_and_post_skipped(graph)
+}
+
+------------------------------------------------------------
+-- Cluster B: cluster discovery (patchworkinit.c:37-72)
+------------------------------------------------------------
+
+rule ClusterPredicate {
+    when: ClusterScan(engine, graph)
+
+    -- is_a_cluster (utils.c:695-699): `g == g->root ||
+    --   !strncasecmp(agnameof(g), "cluster", 7) || mapbool(agget(g,
+    --   "cluster"))`.  mkClusters only ever tests SUBGRAPHS, so the root
+    --   arm never fires: a subgraph is a cluster iff its name starts with
+    --   "cluster" CASE-INSENSITIVELY or its `cluster` attribute is
+    --   mapbool-true.  mapBool (utils.c:325-339): null/empty -> the
+    --   default (false); "false"/"no" -> false; "true"/"yes" -> true;
+    --   digit-led -> atoi(s) != 0; anything else -> false.  So
+    --   cluster="1" MAKES a plain-named subgraph a cluster, and
+    --   cluster="banana" does not.
+
+    ensures: subgraph_cluster_verdict_per_name_or_attr(graph)
+}
+
+rule ClusterHoistingRecursion {
+    when: ClusterScan(engine, graph)
+
+    -- mkClusters (patchworkinit.c:37-72): ONE scan of
+    --   agfstsubg/agnxtsubg in subgraph creation order (:52).  A cluster
+    --   child is appended to the ENCLOSING list and recursed with
+    --   pclist = NULL (:53-56 - a fresh list; the cluster gets its own
+    --   GD_n_cluster via ClusterListAttach).  A non-cluster child is
+    --   recursed INTO with the SAME list (:58-59) - clusters nested
+    --   inside plain subgraphs are HOISTED into the nearest enclosing
+    --   cluster/root's child list, and a level's list is its direct
+    --   clusters in this depth-first discovery order.  The third
+    --   parameter `parent` is DEAD (never read in the body, :38-72).
+
+    ensures:
+        cluster_lists_in_discovery_order(graph)
+        and nested_clusters_hoisted_to_nearest_cluster_ancestor(graph)
+}
+
+rule ClusterListAttach {
+    when: ClusterScan(engine, graph)
+
+    -- The pclist == NULL tail (patchworkinit.c:62-71): [0] holds a NULL
+    --   placeholder appended at entry (:44-48) and the clusters land at
+    --   [1..count]; assert count fits int (:63); GD_n_cluster(g) = count
+    --   (:64); count > 0 -> the list is detached into GD_clust(g)
+    --   (:65-67), else freed (:68-70).  This tail runs for the ROOT and
+    --   for EVERY CLUSTER (each was recursed with NULL); non-cluster
+    --   subgraphs get no GD_n_cluster/GD_clust writes at all.  Cluster
+    --   records are bound at discovery (:54) so the GD_ fields exist.
+
+    ensures:
+        for c in graph.clusters:
+            c.parent = graph
+}
+
+------------------------------------------------------------
+-- Cluster C: area/inset reads and value semantics (patchwork.c:57-70,
+-- :268-282)
+------------------------------------------------------------
+
+rule AttrReadsFindOnly {
+    when: TreeBuild(engine, graph)
+
+    -- patchworkLayout (patchwork.c:268-282) resolves, and mkTree
+    --   consumes: ap = agfindnodeattr(g, "area") (:271), gp =
+    --   agfindgraphattr(g, "area") (:272), mp = agfindgraphattr(g,
+    --   "inset") (:273) - agfind*, NOT agattr_text: the engine creates NO
+    --   area/inset defaults (contrast InitGraphDefaults' shape
+    --   creation).  An undeclared attribute stays null for the whole run
+    --   and every late_double on it returns its default (utils.c:57-58).
+    --   Attributes are root-declared, so the same symbols serve every
+    --   cluster level.
+
+    ensures:
+        area_and_inset_never_created(graph)
+        and graph.node_area_declared = node_attr_declared(graph, "area")
+        and graph.graph_area_declared = graph_attr_declared(graph, "area")
+        and graph.inset_declared = graph_attr_declared(graph, "inset")
+}
+
+rule AreaValueRule {
+    when: TreeBuild(engine, graph)
+
+    -- getArea (patchwork.c:64-70): `area = late_double(obj, ap,
+    --   DFLT_SZ, 0)` (utils.c:55-69: null attr or obj -> default; EMPTY
+    --   string -> default; strtod PREFIX parse - "3abc" -> 3.0, no
+    --   consumption -> default; below the minimum clamps UP to the
+    --   minimum); then `if (is_exactly_zero(area)) area = DFLT_SZ`
+    --   (gv_math.h:51-70 - a memcmp BIT compare, so "-0" escapes);
+    --   then `area *= SCALE`.  Net shapes: absent / empty / garbage /
+    --   negative -> 1000.0; "0" -> 1000.0; "-0" -> -0.0 (float-special
+    --   corner, open question 3); "2.5" -> 2500.0.  Applied to leaf
+    --   NODES with ap and to CHILDLESS CLUSTERS with gp (patchwork.c
+    --   :129-131).
+
+    ensures: leaf_area_value_semantics(graph)
+}
+
+rule InsetFullAreaRule {
+    when: TreeBuild(engine, graph)
+
+    -- fullArea (patchwork.c:57-62), taken only by levels WITH children
+    --   (:125-128): `m = late_double(subg, mp, 0, 0)` (absent -> 0;
+    --   negative clamps to 0); `wid = 2.0 * m + sqrt(child_area)` in
+    --   exactly that operand order (2.0 * m first, then the sqrt add);
+    --   `return wid * wid`.  The inset is therefore ADDITIVE side length
+    --   per level - the header comment (:53-55) says a multiplicative
+    --   inset was considered and never done.  The inset margin is what
+    --   LayoutTreeShrinkRule strips back off before the children tile.
+
+    ensures: cluster_area_expression_order(graph)
+}
+
+------------------------------------------------------------
+-- Cluster D: tree build (patchwork.c:91-147)
+------------------------------------------------------------
+
+rule TreeBuildOrder {
+    when: TreeBuild(engine, graph)
+
+    -- mkTree (patchwork.c:91-135): the parent's children, IN ORDER, are
+    --   (1) the clusters GD_clust(g)[1..GD_n_cluster(g)] (:106-112,
+    --   discovery order), then (2) the UNCLAIMED nodes of g in agfstnode
+    --   creation order (:114-122): a node whose SPARENT is already set
+    --   is SKIPPED (:115-116) and every inserted node sets
+    --   SPARENT(n) = g AFTER insertion (:121).  child_area is the
+    --   insertion-order `area +=` sum (:110/:119).  Then n_children > 0
+    --   -> area = fullArea (:125-128); n_children == 0 -> area =
+    --   getArea(g, gp) (:129-131) - a CHILDLESS CLUSTER is itself a leaf
+    --   rectangle sized by the graph's `area` attribute.  p->leftchild
+    --   = the sibling chain head (:132).  Pre-condition comment
+    --   (patchwork.c:89) is stale (see EmptyGraphEarlyReturn).
+
+    ensures:
+        children_clusters_then_creation_order_nodes(graph)
+        and child_area_is_insertion_order_sum(graph)
+}
+
+rule NodeClaimProtocol {
+    when: TreeBuild(engine, graph)
+
+    -- Because cluster recursion runs BEFORE the parent's own node loop,
+    --   and earlier clusters precede later ones, each node lands in
+    --   EXACTLY ONE leaf: the earliest cluster in discovery order that
+    --   lists it, else the root level.  A node referenced by several
+    --   subgraphs is claimed once; the other listing levels skip it.
+    --   The same node object is shared across subgraphs (cgraph
+    --   references), which is what makes the SPARENT store work.
+
+    ensures:
+        for n in graph.nodes:
+            n.claimed
+            and count_levels_claiming(graph, n) = 1
+}
+
+rule NodecmpDescendingArea {
+    when: TreeBuild(engine, graph)
+
+    -- THE RESOLVED ANCHOR.  nodecmp (patchwork.c:137-147), VERBATIM:
+    --
+    --   static int nodecmp(const void *x, const void *y) {
+    --     const treenode_t *const *p0 = x;
+    --     const treenode_t *const *p1 = y;
+    --     if ((*p0)->area < (*p1)->area) {
+    --       return 1;
+    --     }
+    --     if ((*p0)->area > (*p1)->area) {
+    --       return -1;
+    --     }
+    --     return 0;
+    --   }
+    --
+    --   Facts: (1) the key is the COMPUTED, SCALED area field - the same
+    --   double that feeds the geometry, so the `area` attribute drives
+    --   the sort only through this value; (2) the order is DESCENDING
+    --   (smaller -> 1 -> sorted later); (3) ties return 0; (4) NO
+    --   attribute is read - not sortv, not priority, nothing (the
+    --   design doc's marker is a refuted guess; see the reconciliation
+    --   header).  layoutTree (patchwork.c:162) sorts via LIST_SORT ->
+    --   gv_list_sort_ (list.c:355-365) -> plain glibc qsort over the
+    --   child array (after a ring-buffer sync that is the identity for a
+    --   freshly-appended array).  qsort is NOT stable and its permutation
+    --   of EQUAL keys is a glibc-version artifact.  Ties are the COMMON
+    --   case: every node lacking `area` gets exactly 1000.0
+    --   (AreaValueRule), so an all-default graph sorts an all-equal array
+    --   and THE TIE PERMUTATION DECIDES WHICH NODE TAKES WHICH
+    --   RECTANGLE.  Byte parity therefore depends on reproducing the
+    --   reference binary's qsort permutation - open question 1.
+
+    ensures:
+        sort_is_descending_by_computed_area(graph)
+        and tie_permutation_is_glibc_qsort(graph)
+}
+
+------------------------------------------------------------
+-- Cluster E: root rectangle and the level arithmetic (patchwork.c
+-- :149-196, tree_map.c)
+------------------------------------------------------------
+
+rule RootRectangleRule {
+    when: LevelLayout(engine, graph)
+
+    -- patchworkLayout (patchwork.c:276-278): root = mkTree(...);
+    --   total = root->area (:277 - for the root, which always has
+    --   children past the guard, this is fullArea(child_area) =
+    --   (sqrt(S)) * (sqrt(S)) with S the insertion-order child sum - a
+    --   sqrt/square round-trip of S, not S itself); then
+    --   `root->r = (rectangle){{0, 0}, {sqrt(total + 0.1),
+    --   sqrt(total + 0.1)}}` (:278): center at the ORIGIN, side =
+    --   sqrt(total + 0.1) computed as TWO separate sqrt calls of the
+    --   identical expression (bit-identical results).  The +0.1 fudge
+    --   (config.root_fudge) feeds TreeMapOverflowRule: the root
+    --   rectangle's area (total + 0.1) exceeds the children's sum
+    --   (total within summation-order ulps) by a margin far above the
+    --   0.001 check, so the root level can never report overflow.
+
+    ensures:
+        root_rect_center_origin(graph)
+        and root_side_is_sqrt_total_plus_fudge(graph)
+}
+
+rule LayoutTreeShrinkRule {
+    when: LevelLayout(engine, node)
+
+    -- layoutTree (patchwork.c:149-196) per level WITH children (the
+    --   :151 guard; leaves return immediately - n_children is a real 0
+    --   for leaves because mkTreeNode's gv_alloc ZEROES the struct,
+    --   alloc.h:11-13 and :47).  Children are gathered into an array by
+    --   walking rightsib (:154-160), LIST_SORT'ed by
+    --   NodecmpDescendingArea (:162), and areas_sorted[i] = sorted child
+    --   i's area (:163-166).  Then EXACTLY (:167-173):
+    --     h = tree->r.size[1];
+    --     w = tree->r.size[0];
+    --     delta = h - w;
+    --     disc = sqrt(delta * delta + 4.0 * tree->child_area);
+    --     m = (h + w - disc) / 2.0;
+    --     crec = {x = {r.x[0], r.x[1]}, size = {w - m, h - m}};
+    --   Mathematically (w - m)(h - m) = child_area exactly (since
+    --   disc^2 - (h-w)^2 = 4 * child_area), so crec is the parent rect
+    --   shrunk symmetrically to EXACTLY the children's area, center
+    --   preserved - the slack that fullArea/inset added is stripped
+    --   here.  Then tree_map(nc, areas_sorted, crec) (:174) and sorted
+    --   child i takes recs[i] (:177-178).
+
+    ensures:
+        crec_shrunk_to_child_area_center_preserved(node)
+}
+
+rule TreeMapOverflowRule {
+    when: LevelLayout(engine, node)
+
+    -- tree_map (tree_map.c:104-116): total = ASCENDING-INDEX sum of the
+    --   SORTED areas (:108 - a DIFFERENT summation order from mkTree's
+    --   child_area; the ulp divergence is absorbed by the tolerance);
+    --   `if (total > fillrec.size[0] * fillrec.size[1] + 0.001)
+    --   return NULL` (:110-111 - product first, then + tolerance, then
+    --   compare); recs = ZEROED calloc(n) (:113); squarify(n, area,
+    --   recs, 0, maxarea=0, minarea=1., totalarea=0, asp=1, fillrec)
+    --   (:114); return recs (:115).  layoutTree dereferences the
+    --   returned array UNCHECKED (patchwork.c:177-178): a null return is
+    --   a C SEGFAULT, not a diagnostic - see open question 2.
+
+    ensures:
+        overflow_check_product_plus_tolerance(node)
+}
+
+rule SquarifyBootstrapRule {
+    when: LevelLayout(engine, node)
+
+    -- squarify (tree_map.c:19-95): w = fmin(fillrec.size[0],
+    --   fillrec.size[1]) at entry (:30) - the strip depth is always the
+    --   SHORTER side; the n == 0 guard returns after it (:32).  The
+    --   nadded == 0 arm (:39-44) bootstraps EVERY new segment: nadded =
+    --   1; maxarea = minarea = area[0]; asp = fmax(area[0] / (w * w),
+    --   w * w / area[0]) (w*w computed twice; division order as
+    --   written); totalarea = area[0]; recurse with the SAME fillrec.
+    --   The flush constants (0., 0., 0., 1., :91) are decorative -
+    --   nadded == 0 always re-bootstraps from the segment's first item.
+
+    ensures: segment_bootstrap_from_first_item(node)
+}
+
+rule SquarifyAcceptRule {
+    when: LevelLayout(engine, node)
+
+    -- The candidate, only meaningful while nadded < n (:47-55):
+    --   newmaxarea = fmax(maxarea, area[nadded]);
+    --   newminarea = fmin(minarea, area[nadded]);
+    --   s = totalarea + area[nadded];
+    --   h = s / w;
+    --   maxw = newmaxarea / h;
+    --   minw = newminarea / h;
+    --   newasp = fmax(h / minw, maxw / h);
+    --   Accept and keep adding when `nadded < n && newasp <= asp`
+    --   (:56-57 - the && short-circuits the stale newasp when the
+    --   segment is full): recurse with ++nadded, newmaxarea, newminarea,
+    --   s, newasp, SAME fillrec.
+
+    ensures: aspect_improvement_accept_test(node)
+}
+
+rule SquarifyFlushRule {
+    when: LevelLayout(engine, node)
+
+    -- Otherwise the segment is fixed (:58-91), operands as written.
+    --   TALL rect (fillrec.size[0] <= fillrec.size[1], :63): hh =
+    --   totalarea / w; xx = fillrec.x[0] - fillrec.size[0] / 2; per item
+    --   i in 0..nadded: recs[i].size[1] = hh; ww = area[i] / hh;
+    --   recs[i].size[0] = ww; recs[i].x[1] = fillrec.x[1] + 0.5 *
+    --   fillrec.size[1] - hh / 2; recs[i].x[0] = xx + ww / 2; xx += ww
+    --   - the strip sits at the TOP, items left to right; then
+    --   fillrec.x[1] -= hh / 2; fillrec.size[1] -= hh (the remaining
+    --   space is BELOW, center-correct).  WIDE rect (:77-90): ww =
+    --   totalarea / w; yy = fillrec.x[1] + fillrec.size[1] / 2; per
+    --   item: recs[i].size[0] = ww; hh = area[i] / ww;
+    --   recs[i].size[1] = hh; recs[i].x[0] = fillrec.x[0] - 0.5 *
+    --   fillrec.size[0] + ww / 2; recs[i].x[1] = yy - hh / 2; yy -= hh
+    --   - the strip sits at the LEFT, items top to bottom; then
+    --   fillrec.x[0] += ww / 2; fillrec.size[0] -= ww (remaining space
+    --   to the RIGHT).  Then squarify(n - nadded, area + nadded, recs +
+    --   nadded, 0, 0., 0., 0., 1., fillrec) (:91) - each flush consumes
+    --   nadded >= 1 items, so termination is guaranteed.  EVERY division
+    --   is as written (area[i]/hh, s/w, totalarea/w) - no reciprocal
+    --   multiplication anywhere; the port keeps the exact operand order
+    --   (RULEBOOK float-width rules).
+
+    ensures:
+        strip_placement_and_fillrec_shrink(node)
+        and divisions_in_written_order(node)
+}
+
+rule ChildRecursionOrderRule {
+    when: LevelLayout(engine, node)
+
+    -- After assigning recs, layoutTree recurses by walking the ORIGINAL
+    --   sibling chain (cp = tree->leftchild ... rightsib, patchwork.c
+    --   :190-195) - NOT the sorted array - into AGRAPH children only
+    --   (:192-193).  So rectangle ASSIGNMENT follows the sorted order
+    --   while cluster RECURSION follows insertion order (clusters first,
+    --   then creation order); the two orders both matter and differ
+    --   whenever the sort permuted.
+
+    ensures:
+        recursion_in_insertion_order_rects_in_sorted_order(node)
+}
+
+------------------------------------------------------------
+-- Cluster F: writeback (patchwork.c:198-248)
+------------------------------------------------------------
+
+rule WalkTreeBoxRule {
+    when: NodeWriteback(engine, node)
+
+    -- walkTree (patchwork.c:211-248), AGRAPH arm: recurse children
+    --   FIRST (:221-222), then x0/y0/wd/ht from the rect and
+    --   r.LL = (x0 - wd/2.0, y0 - ht/2.0); r.UR = r.LL + (wd, ht);
+    --   GD_bb(tree->u.subg) = r (:223-231).  EVERY graph level gets a bb
+    --   from its treemap rectangle - the root included - and childless
+    --   clusters (which are leaves per TreeBuildOrder) get one too.
+    --   Children recursing first is order-irrelevant here: nothing
+    --   below touches the parent's bb.
+
+    ensures:
+        for g in PwGraphs:
+            g.bb != null
+}
+
+rule NodeWritebackRule {
+    when: NodeWriteback(engine, node)
+
+    -- The AGNODE arm (patchwork.c:233-247): center = rect center;
+    --   ND_coord(n) = center (:239) - the treemap unit IS the point
+    --   (sizes are immediately PS2INCH'd); ND_width(n) =
+    --   PS2INCH(rr.size[0]) and ND_height(n) = PS2INCH(rr.size[1])
+    --   (:240-241 - geom.h:63, division by (double)72); gv_nodesize(n,
+    --   GD_flip(...)) (:242 - utils.c:1536-1547, flip false per
+    --   GraphInitPreStage: ND_lw = ND_rw = INCH2PS(width) / 2, ND_ht =
+    --   INCH2PS(height) - the CELL dimensions in points); then
+    --   finishNode (:243).
+
+    ensures:
+        node.coord_x = node.cell.center_x
+        and node.coord_y = node.cell.center_y
+        and node.lw = node.cell.width / 2
+        and node.rw = node.cell.width / 2
+        and node.ht = inch2ps(ps2inch(node.cell.height))
+        and written_before_common_init_node(node)
+}
+
+rule FontsizeAutofillRule {
+    when: NodeWriteback(engine, node)
+
+    -- finishNode (patchwork.c:198-209) runs BEFORE common_init_node
+    --   (:208), and writes only when (1) N_fontsize is BOUND
+    --   (fontsize_declared - input.c:726; the engine never declares
+    --   fontsize, so an input without any node-level fontsize mention
+    --   skips this entirely) AND (2) the node's EFFECTIVE fontsize
+    --   string is EMPTY (agxget = own value else attr default;
+    --   `*str == '\0'`, :202-203): snprintf(buf, 40, "%.03f", ND_ht(n)
+    --   * 0.7) written via agxset (:204-205).  ND_ht at this moment is
+    --   the CELL height in points (NodeWritebackRule ran first); the
+    --   fraction is config.fontsize_fill_fraction.  This is a
+    --   canon-visible per-node attribute write of the SAME run (e.g.
+    --   `n1 [fontsize=11.243 shape=box]`), and because it precedes
+    --   common_init_node, the ROUND-TRIPPED TEXT - not the exact
+    --   double - is what late_double re-parses for the label metrics
+    --   (utils.c:438): the port must emit the %.03f text and re-parse
+    --   it, not reuse the double.
+
+    requires: node.graph.fontsize_declared
+    requires: effective_fontsize_text(node) = ""
+
+    ensures:
+        node.fontsize_writeback = format_three_decimals(node.ht
+            * config.fontsize_fill_fraction)
+}
+
+rule InitNodeClobberRule {
+    when: NodeWriteback(engine, node)
+
+    -- common_init_node (utils.c:427-454) OVERWRITES ND_width/ND_height
+    --   from the ATTRIBUTES (:431-434 - defaults 0.75 / 0.5 inches,
+    --   MIN-clamped), builds ND_label with the effective fontsize
+    --   (:438-442), and runs the shape's initfn (:453), which rewrites
+    --   ND_width/ND_height AGAIN from the attribute+label-fit bb
+    --   (poly_init, shapes.c:1975-1976 read, :2377-2380 write).  Net
+    --   survival map for a patchwork node: ND_coord (treemap, points);
+    --   ND_lw/ND_rw/ND_ht (treemap, points - written by gv_nodesize
+    --   BEFORE the clobber and never rewritten; dot's init order is the
+    --   REVERSE, dotinit.c:45-49, which is why dot's ht is
+    --   attribute-driven and patchwork's is cell-driven); the fontsize
+    --   writeback when fired.  The treemap cell SIZE survives only
+    --   through ND_coord, ht/lw/rw and the cluster boxes; the DRAWN node
+    --   glyph is the ordinary attribute+label-fit box.  The port wires
+    --   the existing M1 common_init_node surface and must preserve this
+    --   ORDER (gv_nodesize before common_init_node).
+
+    ensures:
+        cell_size_survives_via_coord_ht_lw_rw_only(node)
+        and drawn_glyph_is_attribute_fitted(node)
+}
+
+------------------------------------------------------------
+-- Cluster G: what patchwork does NOT do
+------------------------------------------------------------
+
+rule NoEdgesNoSolverNoSplit {
+    when: EngineEntry(engine, graph)
+
+    -- All by absence in the 559 lines: edges are never used "neither for
+    --   a notion of connectivity nor during drawing" (the file's own
+    --   comment, patchworkinit.c:115-118) - no spline_edges call, no
+    --   ED_spl write, no edge attribute reads (the design doc's A4
+    --   probe - no edge groups in SVG - is the emit side of this).  NO
+    --   RNG (grep rand/drand48 over lib/patchwork is empty), no solver
+    --   loop, no ccomps / component split, no adjustNodes / overlap
+    --   pass, no pack call (the treemap IS the packing), no Ndim > 2
+    --   (InitGraphDefaults).  The ONLY post stage is dotneato_postprocess
+    --   (patchworkinit.c:127; port: the W1 postproc.rs).
+
+    ensures:
+        no_rng_no_solver_no_split_no_overlap_pass(graph)
+        and edges_ignored_entirely(graph)
+}
+
+rule DiagnosticsVerboseOnly {
+    when: EngineEntry(engine, graph)
+
+    -- The COMPLETE diagnostic inventory of lib/patchwork: five
+    --   `if (Verbose) fprintf(stderr, ...)` traces (tree_map.c:34-37,
+    --   :60-62; patchwork.c:175-176, :179-183, :244-246) plus the
+    --   DEBUG-gated dumpTree (:40-49).  NO agerr / agerrorf /
+    --   agwarningf anywhere in the engine (grep empty): patchwork has NO
+    --   error paths - malformed attribute values fall back to defaults
+    --   silently (AreaValueRule / InsetFullAreaRule), and the one
+    --   failure mode is the unchecked null of TreeMapOverflowRule.
+    --   Verbose traces are stderr-only and outside the byte gates (the
+    --   adjust spec's ruling-5 class).
+
+    ensures: stderr_traces_only_outside_byte_gates(graph)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant EveryNodePlacedExactlyOnce {
+    -- TreeBuildOrder + NodeClaimProtocol: cluster recursion precedes the
+    --   parent's node loop, so the claim store (SPARENT) places each
+    --   node in exactly one leaf - the earliest cluster in discovery
+    --   order that lists it, else the root level.
+    for g in PwGraphs:
+        for n in g.nodes:
+            n.claimed
+            and n.owner != null
+            and (n.owner = g or n.owner in g.clusters)
+            and count_levels_claiming(g, n) = 1
+}
+
+invariant EveryTreeRectAssigned {
+    -- RootRectangleRule assigns the root's rect (patchwork.c:278);
+    --   layoutTree assigns every child's rect from the tree_map arrays
+    --   (:177-178).  A leaf's rect is sized by division from its own
+    --   area (SquarifyFlushRule), so the drawn leaf area tracks the
+    --   `area` value that sorted it.
+    for t in TreeNodes:
+        t.rect != null
+        and (t.kind = leaf_node implies
+                (t.payload_node != null and t.payload_graph = null))
+        and (t.kind = cluster_group implies
+                (t.payload_graph != null and t.payload_node = null))
+        and (t.n_children = 0 implies rect_area(t.rect) = t.area)
+}
+
+invariant SiblingRectsTileTheCrec {
+    -- tree_map.c:63-91: within a segment the strip items tile without
+    --   overlap and every flush shrinks fillrec to the remainder; across
+    --   segments the rectangles partition crec up to float rounding.
+    for t in TreeNodes:
+        t.n_children > 0 implies rects_partition(t.children, crec_of(t))
+}
+
+invariant CreAreaEqualsChildArea {
+    -- LayoutTreeShrinkRule: (w - m)(h - m) = child_area mathematically
+    --   (patchwork.c:167-173); float rounding is absorbed by
+    --   config.overflow_tolerance at tree_map.c:110.
+    for t in TreeNodes:
+        t.n_children > 0 implies
+            abs(area_of(crec_of(t)) - t.child_area)
+                <= config.overflow_tolerance
+}
+
+invariant DeterministicGivenInput {
+    -- No entropy anywhere in the engine: no RNG, no clock, no
+    --   address-order dependence of its own (the ONLY address-derived
+    --   behavior is glibc qsort's tie permutation - itself a
+    --   deterministic function of array + size, open question 1).  Two
+    --   runs of the same input through the same build are byte-identical
+    --   (the design doc's A2 probe class).
+    for g in PwGraphs:
+        not uses_entropy(g)
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor TreemapEngine {
+    identified_by: PwGraph where nodes.count > 0 or cluster_count > 0
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface PatchworkLayout {
+    facing engine: TreemapEngine
+
+    provides:
+        EngineEntry(engine, graph)
+        GraphInit(engine, graph)
+        ClusterScan(engine, graph)
+        TreeBuild(engine, graph)
+        LevelLayout(engine, node)
+        NodeWriteback(engine, node)
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "layoutTree's child sort (patchwork.c:162) is plain glibc qsort (list.c:355-365), which is NOT stable; nodecmp returns 0 on ties and ties are the COMMON case - every node lacking `area` gets exactly 1000.0 - so for an all-default graph the tie PERMUTATION decides which node takes which rectangle, hence every coordinate. The permutation is a deterministic artifact of the reference binary's qsort algorithm and array size, not of the spec. Recommended ruling: transcribe the reference toolchain's qsort (this box: glibc 2.43 - post-2.37 in-place introsort, insertion-sorted small runs) behind an RNG-gate-style C probe (print the permutation for a battery of n values and duplicate patterns; an #[ignore]d Rust test bit-compares), so W2 starts with the gate green - the ledger #34 cbrt lesson. Alternative: probe-pin only the corpus-observed sizes. Which treatment?"
+open question "tree_map returns NULL on overflow (tree_map.c:110-111) and layoutTree dereferences the array UNCHECKED (patchwork.c:177-178) - a C segfault path, not a diagnostic. Reachability: the root is protected by the +0.1 fudge and deeper crecs satisfy (w-m)(h-m) = child_area within ulps, but with ASTRONOMICALLY large `area` attribute values (~1e15 and up) one ulp exceeds the 0.001 tolerance and the re-summed total can trip the check. Proposed port shape: keep the check and turn the null into a loud abort naming the anchor (DEV-009 class), never a silent fallback; confirm the accepted corpus sets no such area values. Confirm the sanctioned shape."
+open question "getArea's zero test is a BIT compare (is_exactly_zero, gv_math.h:51-70), so area=\"-0\" survives as -0.0 (late_double's clamp only fires on rv < 0), and strtod accepts the \"nan\"/\"inf\" specials - all of which propagate NaN/inf into the coordinates and the emitted output. The transcribed arithmetic reproduces this for free in Rust; the open point is gate treatment: pins assert nothing about these inputs (README known-gaps entry; corpus/fuzz never set them - to be verified), or the oracle pins the nan/inf text shapes. Confirm."
+
+------------------------------------------------------------
+-- Reconciliation notes for the design doc (2026-10-04 W2 distill)
+------------------------------------------------------------
+
+-- note "Design doc section 3.6's 'nodecmp = sortv order (:137-147) -
+--   UNVERIFIED' RESOLVES AS A REFUTATION: no sortv read exists in
+--   lib/patchwork (grep over the directory is empty); the comparator is
+--   descending computed-area with 0 on ties (patchwork.c:137-147).  The
+--   doc text needs correcting at reconciliation; the consequences are
+--   pinned in NodecmpDescendingArea and open question 1."
+-- note "Pipeline anchors confirmed, with these nudges: patchworkLayout
+--   spans patchwork.c:268-282 (the doc's ':268-281' - same site); mkTree
+--   is :91-135 and the root rectangle :278; the doc's 'tree_map.c:19+'
+--   for the squarify arithmetic is squarify tree_map.c:19-95 with the
+--   tree_map entry at :104-116."
+-- note "The doc's 'finishNode sizes' is subtler than it reads:
+--   walkTree's ND_width/ND_height writes (patchwork.c:240-241) are
+--   CLOBBERED by common_init_node (utils.c:431-434) and re-written by
+--   poly_init from the attribute+label fit (shapes.c:2377-2380); what
+--   survives of the cell geometry is ND_coord, ND_lw/ND_rw/ND_ht
+--   (gv_nodesize ran first and is never re-run - the REVERSE of dot's
+--   init order, dotinit.c:45-49) and the cluster GD_bbs.  Pinned in
+--   NodeWritebackRule / FontsizeAutofillRule / InitNodeClobberRule."
+-- note "mkClusters' third parameter `parent` is dead (never read,
+--   patchworkinit.c:38-72) and mkTree's 'Pre-condition: agnnodes(g) != 0'
+--   comment (patchwork.c:89) is stale - the real guard is nodes OR
+--   clusters (patchworkinit.c:123).  Neither has port surface."
+-- note "patchwork_init_edge binds the edge record with
+--   sizeof(Agnodeinfo_t) instead of Agedgeinfo_t (patchworkinit.c:81) -
+--   a mis-sized agbindrec that no engine code reads past (no edge field
+--   is touched anywhere in lib/patchwork; cleanup-only).  No port
+--   surface; recorded because a byte-parity eye will spot it in the C."
+
+------------------------------------------------------------
+-- Controller rulings (2026-10-04, W2 dispatch day — resolves the three
+-- open questions; verified by the controller against the C and the
+-- reference binary before commit)
+------------------------------------------------------------
+
+-- RULING 1 (open question 1, the load-bearing one): TRANSCRIBE + C-PROBE
+--   BIT-COMPARE.  The reference binary dynamically links this box's
+--   glibc (2.43; ldd verified 2026-10-04), so its qsort IS glibc 2.43's
+--   in-place introsort (post-2.37: insertion-sorted small runs, no
+--   mergesort, NOT stable).  "Probe-pin only corpus-observed sizes" is
+--   REJECTED: ties are the MAINLINE (every default node = exactly
+--   1000.0), not a corner — the permutation decides bytes for most
+--   default-graph inputs, so a port-choice sort would be silently wrong
+--   off the pins.  Shape (the rng.rs pattern, ledger #38 precedent):
+--   transcribe glibc 2.43 qsort into a common/ toolchain-contract
+--   module (beside rng.rs — NOT patchwork-private); a
+--   cross-validate/c_harness probe qsorts a pointer-style array (the
+--   SAME 8-byte element size as treenode_t* and nodecmp's exact
+--   semantics) over a battery of n = 1..64 minimum (small n exercises
+--   the insertion-sort path — the common corpus case) and duplicate
+--   patterns (all-equal, some-equal, sorted, reverse, random), printing
+--   the permutation; an #[ignore]d Rust test bit-compares.  Same
+--   exposure as rand(): a glibc upgrade shifts the contract — the gate
+--   catches it, the spec documents it.  Controller-verified anchors:
+--   nodecmp read verbatim at patchwork.c:137-147; DFLT_SZ 1.0 / SCALE
+--   1000.0 at patchwork.c:36-37; getArea :65-70.
+--
+-- RULING 2 (open question 2): the crash-for-crash precedent (ledger #37
+--   A6/flat_limits class).  Keep the overflow check; the NULL becomes a
+--   LOUD intentional named abort rc 101 with the C anchor
+--   (tree_map.c:110-111, deref patchwork.c:177-178) on stderr.  Test
+--   pin (test-only, NOT a corpus addition): a crafted area=1e300-style
+--   input; the reference's silent rc 139 is asserted as the missing
+--   byte oracle, exactly like the A6 pins.  Never a silent fallback.
+--
+-- RULING 3 (open question 3): transcribed arithmetic reproduces the
+--   -0.0 escape and the nan/inf propagation for free — no special pins.
+--   The implementer confirms in the handback whether the canon_fuzz
+--   generator's attribute space can emit nan/inf/-0 into `area`; if it
+--   can, the ordinary byte gates already cover it (everything is
+--   transcribed).  README known-gaps stays untouched unless the fuzz
+--   space reaches these values.
