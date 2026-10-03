@@ -10,6 +10,7 @@
 //! nop engine print C's `agwarningf` texts through it, and both sit below
 //! `rich` in the module DAG.
 
+pub mod postproc;
 pub mod rng;
 pub mod shape;
 pub mod spline;

@@ -37,6 +37,17 @@ pub(crate) fn gv_isspace(c: u8) -> bool {
 }
 
 /// C: `ARR_TYPE_*`/`ARR_MOD_*` (arrows.c:31-50).
+/// const.h:234-240 — the `GD_flags` edge-type bits (`EDGE_TYPE(g)`'s
+/// vocabulary, macros.h:25).  Defined once here (the shared engine-reachable
+/// home); `layout::dot::state` and `layout::neato::state` re-export them.
+pub const EDGETYPE_NONE: u16 = 0 << 1;
+pub const EDGETYPE_LINE: u16 = 1 << 1;
+pub const EDGETYPE_CURVED: u16 = 2 << 1;
+pub const EDGETYPE_PLINE: u16 = 3 << 1;
+pub const EDGETYPE_ORTHO: u16 = 4 << 1;
+pub const EDGETYPE_SPLINE: u16 = 5 << 1;
+pub const EDGETYPE_COMPOUND: u16 = 6 << 1;
+
 pub const ARR_TYPE_NONE: u32 = 0;
 /// C: `ARR_TYPE_NORM` — the one arrow shape this port draws.
 pub const ARR_TYPE_NORM: u32 = 1;

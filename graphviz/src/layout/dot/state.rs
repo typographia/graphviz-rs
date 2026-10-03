@@ -106,13 +106,12 @@ pub const CL_BACK: i32 = 10;
 pub const CL_CROSS: i32 = 1000;
 /// const.h:234-240 — `GD_flags` edge-type bits; `EDGETYPE_SPLINE` is
 /// `setEdgeType`'s dot default (dotinit.c:299).
-pub const EDGETYPE_NONE: u16 = 0 << 1;
-pub const EDGETYPE_LINE: u16 = 1 << 1;
-pub const EDGETYPE_CURVED: u16 = 2 << 1;
-pub const EDGETYPE_PLINE: u16 = 3 << 1;
-pub const EDGETYPE_ORTHO: u16 = 4 << 1;
-pub const EDGETYPE_SPLINE: u16 = 5 << 1;
-pub const EDGETYPE_COMPOUND: u16 = 6 << 1;
+// const.h:234-240 — defined once in `common::spline` (the W1 once-rule
+// extraction; the values and the `state::EDGETYPE_*` paths are unchanged).
+pub use crate::common::spline::{
+    EDGETYPE_COMPOUND, EDGETYPE_CURVED, EDGETYPE_LINE, EDGETYPE_NONE, EDGETYPE_ORTHO,
+    EDGETYPE_PLINE, EDGETYPE_SPLINE,
+};
 /// const.h:243 — `GD_flags` bit set by `dot_rank`'s `newrank` branch (T3).
 pub const NEW_RANK: u16 = 1 << 4;
 

@@ -67,16 +67,14 @@ pub const MODEL_CIRCUIT: i32 = 1;
 pub const MODEL_SUBSET: i32 = 2;
 pub const MODEL_MDS: i32 = 3;
 
-/// const.h:234-240 — the `GD_flags` edge-type bits (the neato family shares
-/// dot's encoding; `setEdgeType(g, EDGETYPE_LINE)` ORs the resolved value in,
-/// utils.c:1423-1437).
-pub const EDGETYPE_NONE: u16 = 0 << 1;
-pub const EDGETYPE_LINE: u16 = 1 << 1;
-pub const EDGETYPE_CURVED: u16 = 2 << 1;
-pub const EDGETYPE_PLINE: u16 = 3 << 1;
-pub const EDGETYPE_ORTHO: u16 = 4 << 1;
-pub const EDGETYPE_SPLINE: u16 = 5 << 1;
-pub const EDGETYPE_COMPOUND: u16 = 6 << 1;
+/// const.h:234-240 — the `GD_flags` edge-type bits; defined once in
+/// `common::spline` (the W1 once-rule extraction), re-exported here for the
+/// neato-family readers (`setEdgeType(g, EDGETYPE_LINE)` ORs the resolved
+/// value in, utils.c:1423-1437).
+pub use crate::common::spline::{
+    EDGETYPE_COMPOUND, EDGETYPE_CURVED, EDGETYPE_LINE, EDGETYPE_NONE, EDGETYPE_ORTHO,
+    EDGETYPE_PLINE, EDGETYPE_SPLINE,
+};
 
 /// `neato_init_graph` (neatoinit.c:592-602) minus `neato_init_node_edge`
 /// (the shape stack, wired per engine): `(Ndim, GD_odim)`.  `setEdgeType`
