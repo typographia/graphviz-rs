@@ -496,3 +496,13 @@ open question "isConnected has no in-tree caller (pack.h:107 is the only referen
 --    documented -1 branch is dead, ccomps.c:504 vs :506-519) and the port
 --    ships only the dot binary. Ledgered non-port; revisit only if a
 --    future tool-binary wave ships ccomps(1).
+-- 4. (2026-10-04, W1 weed finding 9, REQUIRED FIX before merge) MarkStore
+--    scoping + the component scan are GRAPH-SCOPED in C, not root-scoped:
+--    the unmark loops walk agfstnode(g) of the DECOMPOSED graph
+--    (ccomps.c:197-198, pccomps :137-138) and the discovery scan walks the
+--    same graph's nodes. The worktree's MarkStore::sync clears the ENTIRE
+--    root table and the scan collects the root's nodes - divergent when gi
+--    is a proper subgraph (the M2 engines decompose before packing, so
+--    this is not latent for them). Fix: gi-scoped unmark + gi-scoped scan,
+--    a subgraph unit pin, and the ccomps.rs:89-92 doc comment rewritten to
+--    describe the code (it currently misdescribes it).

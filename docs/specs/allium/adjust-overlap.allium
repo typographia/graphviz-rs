@@ -55,7 +55,12 @@ enum AdjustMode {
 
 value AdjustData {
     mode: AdjustMode                       -- adjust.h:34-39 adjust_mode
-    print: String                          -- human label, "" for am_none
+    print: String                          -- human label, "none" for am_none
+                                           --   (row {AM_NONE, "", "none"},
+                                           --   adjust.c:777 - attrib is ""
+                                           --   but print is "none"; the
+                                           --   2026-10-03 W1 weed pass caught
+                                           --   this text carrying the attrib)
     value: Integer                         -- prism iteration budget only
     scaling: Decimal                       -- prism overlap_scaling only
 }
@@ -154,7 +159,8 @@ rule OverlapSpellingMap {
     when: ModeResolution(engine, graph)
 
     -- adjust.c:814-861 (getAdjustMode): empty or absent string -> adjustMode[0]
-    --   = am_none with print "" (:816-819). Otherwise the table is scanned
+    --   = am_none with print "none" (:816-819; the row is {AM_NONE, "",
+    --   "none"}, :777 - attrib "" but print "none"). Otherwise the table is scanned
     --   FROM INDEX 1 (:815 `adjustMode + 1`) with case-INSENSITIVE exact
     --   match (strcasecmp, :822), plus a PREFIX match granted only to the
     --   prism row (`ap->mode == AM_PRISM && strncasecmp(s, "prism", 5)`,
@@ -376,7 +382,13 @@ rule ScAdjustRegimes {
     --   overlaps; equal < 0 (overlap=compress) - uniform scale DOWN to
     --   remove excess space, PRESUMING no overlaps at present.
     --   Per-node boxes are width/2 +- margin from sepFactor, converted to
-    --   inches when additive (:774-801). Short-circuits: the compress regime
+    --   inches when additive (:774-801). BOX DOMAIN (W1 weed, 2026-10-04):
+    --   these are boxf DOUBLE boxes built straight from the inch doubles
+    --   (constraint.c:780-798: w2 = ND_width/2 + margin, bb.LL/UR in
+    --   doubles, tested with geom.h's double OVERLAP) - the integer
+    --   point/ROUND machinery belongs to cAdjust's initItem
+    --   (constraint.c:483-500), a DIFFERENT function; scAdjust never
+    --   truncates. Short-circuits: the compress regime
     --   returns 0 UNCHANGED when compress() yields 0 - "overlaps exist"
     --   (:803-808); the overlap-removal regimes return 0 when mkOverlapSet
     --   finds m == 1, i.e. no overlaps (:812-818). Otherwise the scale
@@ -413,6 +425,11 @@ rule NormalizeRule {
     --   (:747-748), and when nonzero every node rotates about the EDGE'S
     --   TAIL (:750-761). Returns 1 when anything moved, 0 otherwise
     --   (:736-737/:761-763) - the nret component of removeOverlapWith.
+    --   BIT-EXACT EXPRESSION (W1 weed, 2026-10-04): the conversion is
+    --   RADIANS(deg) = (deg)/180.0 * M_PI (arith.h:49) - that multiply
+    --   ORDER is load-bearing; deg * (PI/180.0) (Rust's to_radians) is a
+    --   different IEEE result in the last ulp for some inputs (witness:
+    --   deg=17), and normalize feeds phi to sin/cos over every position.
 
     requires: graph.normalize_attr != null
 
@@ -429,10 +446,20 @@ rule SimpleScaleRule {
     --   0 when two were given (:880), or both values EXACTLY 1.0 (:881).
     --   Otherwise every node's position is multiplied (x *= sc.x, y *=
     --   sc.y, :884-887) and 1 is returned. Negative values mirror; nothing
-    --   clamps them. UNDEFINED-BEHAVIOR CORNER: when the attribute is
-    --   defined but non-numeric or empty, sscanf stores nothing (returns 0
-    --   or EOF) and the ISZERO tests at :878/:880 read UNINITIALIZED stack
-    --   doubles - see the open question.
+    --   clamps them. UNDEFINED-BEHAVIOR CORNER (scope narrowed, W1 weed
+    --   2026-10-04): the corner is ONLY the i <= 0 cases - when the
+    --   attribute is defined but non-numeric or empty, sscanf returns EOF
+    --   (-1, truthy in the `if ((i = sscanf(...)))` test) or 0, stores
+    --   nothing, and the ISZERO test at :878 reads UNINITIALIZED stack
+    --   doubles. One-matched values are DEFINED: "x," makes sscanf return 1
+    --   and `if (i == 1) sc.y = sc.x` (:884) scales by (x,x) - NOT a corner
+    --   (an earlier draft miscounted this as EOF; the linked-objects probe
+    --   shows scale="2," doubling positions). PROBE OUTCOME (ruling 4
+    --   closed 2026-10-04): scale=banana / scale="" / absent are byte-stable
+    --   no-ops across runs (3x real-dot md5 + the C probe), so the
+    --   sanctioned reading is unparseable scale = no-op (return 0); the
+    --   port's None-on-no-match + count-carrying Some reproduces both
+    --   shapes.
 
     requires: graph.scale_attr != null
 
@@ -452,7 +479,14 @@ rule SepFactorRule {
     --   sepfact (:1036-1039). An additive value with sepfact > 1 is clamped
     --   DOWN to min(default, x/sepfact) and with sepfact < 1 UP to
     --   max(default, x/sepfact) (:1022-1030); one number means both axes
-    --   (:1020-1021). esepFactor (:1070-1089) is the mirrored reader: `esep`
+    --   (:1020-1021). UNDEFINED-BEHAVIOR CORNER + DEFINED SHAPE (W1 weed,
+    --   2026-10-04): `if ((i = sscanf(s, "%lf,%lf", &x, &y)))` is truthy on
+    --   EOF, so a defined-but-unparseable or empty sep reads UNINITIALIZED
+    --   x/y AND returns success - blocking the esep/default fallback
+    --   (:1018/:1046-1048). The port's defined shapes: a parse failure
+    --   falls through to esep then the default (differs from C's UB - a
+    --   ruling-4-style probe must precede locking this corner, W5);
+    --   "x," is DEFINED C parity (`if (i == 1) y = x`, :1020). esepFactor (:1070-1089) is the mirrored reader: `esep`
     --   first with sepfact 1.0, then `sep` with sepfact 1/SEPFACT and
     --   default SEPFACT * DFLT_MARGIN, else the same default - it exists so
     --   edge separation stays BELOW node separation (:1065-1069 comment).
@@ -606,3 +640,36 @@ open question "overlap=vpsc and overlap=ipsep are LIVE dispatch targets in this 
 --    the C anchor and "W5c". The corpus-pin rule guarantees the boundary
 --    never fires on the accepted corpus (0 files set overlap=vpsc/ipsep).
 --    W5c replaces the boundary with the real solvers.
+-- 6b (2026-10-04, W1 weed finding 6 + controller source read): the ABORT
+--    extends to the whole cAdjust family - the eight ortho/portho modes
+--    (adjust.c:923-932 `cAdjust(G, am->mode); ret = 0`, the solver RUNS in
+--    this build, constraint.c is not GTS-gated). AM_IPSEP is DIFFERENT: its
+--    arm is `return nret` with NO solver (:943-945) - W1 ports that arm
+--    faithfully (no abort); only the layout-time ipsep handler is W5b.
+-- 12 (2026-10-04, W1 handback, the dense multi-pass vAdjust corner):
+--    CONFIRMED C-side UB - PQinitialize (heap.c:121-126) gv_allocs the pq_t
+--    so `min` AND `count` are never initialized; PQcleanup (heap.c:114-119)
+--    frees the struct at every voronoi() end (voronoi.c:103) and
+--    adjust.c:427/:453 re-enter per pass, so pass >= 2 inherits freed-chunk
+--    stale bytes (glibc tcache writes next/key over offsets 0-15, so `min`
+--    at offset 16 survives as the previous pass's final cursor; `count` is
+--    clobbered garbage). The port's pq_min advancing scan
+--    (voronoi.rs pq_min) is faithful; Rust's bounds check turns C's OOB
+--    walk into a loud panic - never silently wrong. EMPIRICAL: the
+--    linked-objects probe is byte-STABLE across 5 runs on the dense fixture
+--    (deterministic-in-practice UB - the A3 strdup-clobber class, NOT the
+--    clock-corner class; eventual target = bug-for-bug via explicit
+--    pass-history state, never unsafe OOB). W1 disposition: ADJUST_DENSE
+--    gate stays off by default; not whitelisted. W5 ENTRANCE ITEMS: (a)
+--    probe whether any accepted neato-corpus file trips multi-pass dense
+--    vAdjust - if none, README known-gaps entry and the corner stays out
+--    of contract; (b) if one does, extend the probe to print per-pass
+--    (min, count) and reproduce bit-exactly as explicit state; (c) the W1
+--    handback's "last-ulp drift" description is superseded - the shipped
+--    state panics (voronoi.rs pq_min, index len 12 vs 12).
+-- 13 (2026-10-04, W1 weed finding 8, note): removeOverlapWith returns
+--    nret+ret as an int (0..2) in C; the port returns bool. Every current
+--    C caller treats it as boolean (neatoinit.c:547 `if (didAdjust)`;
+--    :1394/:1412/:1432 discard; xlayout.c:341/sfdpinit.c:271/:282 discard),
+--    so this is behavior-neutral - but W5's engine callers must keep
+--    treating the result as boolean, never as a count.
