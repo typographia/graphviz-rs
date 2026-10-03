@@ -260,6 +260,15 @@ impl Job {
     /// sequencer since T2 (`DotEngine` below); every other unported engine
     /// reports [`LayoutFailure::Unimplemented`] through its plugin.
     pub fn layout(&self, g: &mut Graph) -> Result<(), LayoutFailure> {
+        // W1 AUDIT (design §2 UNVERIFIED bullet, closed 2026-10-03): nothing
+        // in `Job::layout` reads `rankdir`.  The port's `graph_init` slice is
+        // the charset classification below — engine-blind, no
+        // LAYOUT_USES_RANKDIR analogue (gvlayout.c:81 passes
+        // `!(features->flags & LAYOUT_USES_RANKDIR)` and only dot's feature
+        // struct sets that bit, gvlayout_dot_layout.c:26-28; rankdir stays a
+        // `DotState::GraphInfo` read inside the dot engine, which is exactly
+        // C's shape: `graph_init` itself never looks at it).
+        //
         // `gvLayoutJobs`'s `graph_init(g, …)` call (gvlayout.c:81) runs for
         // every engine before the plugin call; its charset slice is
         // `GD_charset(g) = findCharset(g)` (input.c:624, :552-573) — the

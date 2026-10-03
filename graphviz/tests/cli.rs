@@ -7,7 +7,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use graphviz::cli::{Options, parse_args};
+use graphviz::cli::{FdpParams, Options, parse_args};
 
 /// Builds an `argv` including `argv[0]`, like upstream's `main` convention.
 fn argv(args: &[&str]) -> Vec<String> {
@@ -597,4 +597,108 @@ fn no_layout_overflow_matches_c_end_to_end() {
     let (_, err, code) = run_dot(&["-n2147483647"]);
     assert_eq!(code, Some(0), "{err}");
     assert!(err.is_empty(), "{err}");
+}
+
+// ----------------------------------------------------------------- W1: -x/-L
+
+#[test]
+fn x_flag_sets_reduce() {
+    // args.c:46-48 (neato pre-pass) and input.c:412-414 (main loop) both just
+    // set `Reduce = true`; the whole argument is consumed either way.
+    assert!(!parsed(&[]).reduce);
+    assert!(parsed(&["-x"]).reduce);
+    // neither C site reads past the flag character, so the whole argument is
+    // consumed (`-xwhatever` sets Reduce and drops the tail, like `-v`)
+    let o = parsed(&["-xwhatever", "f.gv"]);
+    assert!(o.reduce);
+    assert_eq!(o.files, ["f.gv".to_string()]);
+    let o = parsed(&["-x", "f.gv"]);
+    assert!(o.reduce);
+    assert_eq!(o.files, ["f.gv".to_string()]);
+}
+
+#[test]
+fn fdp_L_flags_parse_per_setfdpattr() {
+    // args.c:150-185 field for field; the static defaults are
+    // globals.c:22-35.
+    let d = FdpParams::default();
+    assert!(d.use_grid && d.use_new);
+    assert_eq!(d.num_iters, -1);
+    assert_eq!(d.unscaled, 50);
+    assert_eq!(d.c, 0.0);
+    assert_eq!(d.tfact, 1.0);
+    assert_eq!(d.t0, -1.0);
+    assert_eq!(d.mlimit, f64::INFINITY);
+
+    let o = parsed(&["-Lg", "-LO"]);
+    assert!(!o.fdp.use_grid);
+    assert!(!o.fdp.use_new);
+
+    let o = parsed(&["-Ln20", "-LU30", "-LC2.5", "-LT0.9", "-LT*3", "-Lm10"]);
+    assert_eq!(o.fdp.num_iters, 20);
+    assert_eq!(o.fdp.unscaled, 30);
+    assert_eq!(o.fdp.c, 2.5);
+    assert_eq!(o.fdp.t0, 0.9);
+    assert_eq!(o.fdp.tfact, 3.0);
+    assert_eq!(o.fdp.mlimit, 10.0);
+
+    // strtod/strtol prefix semantics: trailing garbage ignored
+    let o = parsed(&["-Ln20x", "-Lm2.5junk"]);
+    assert_eq!(o.fdp.num_iters, 20);
+    assert_eq!(o.fdp.mlimit, 2.5);
+}
+
+#[test]
+fn fdp_L_unknown_letter_warns_and_continues() {
+    // args.c:183-184, probed: `dot -Lzz=1 -Tcanon` prints the warning with
+    // the whole flag body and proceeds (rc 0)
+    let (out, err, code) = run_dot(&["-Lzz=1", "-Tcanon", "/dev/null"]);
+    assert_eq!(err, "Warning: unknown flag -Lzz=1 - ignored\n");
+    assert_eq!(code, Some(0));
+    assert!(out.is_empty(), "/dev/null is an empty input: no pages");
+
+    // stdin-fed: the warning precedes the rendered page
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-L", "-Tcanon"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"digraph{a->b}").unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Warning: unknown flag -L - ignored\n"
+    );
+    assert_eq!(out.status.code(), Some(0));
+    assert!(!out.stdout.is_empty());
+}
+
+#[test]
+fn fdp_L_bad_value_errors_with_usage() {
+    // setDouble/setInt's `agerrorf` + `dotneato_usage(argv0, 1)`; probed
+    // shapes — the `%s` starts one char before the value (the letter; the
+    // `*` for -LT*abc, whose `T` never appears)
+    let (out, err, code) = run_dot(&["-Lmfoo", "-Tcanon", "/dev/null"]);
+    assert!(out.is_empty());
+    // the Usage line interpolates argv[0] verbatim, so only the head is
+    // pinned here
+    assert!(
+        err.starts_with("Error: bad value in flag -Lmfoo - ignored\nUsage: "),
+        "{err}"
+    );
+    assert_eq!(code, Some(1));
+
+    let (out, err, code) = run_dot(&["-LT*abc", "-Tcanon", "/dev/null"]);
+    assert!(out.is_empty());
+    assert!(
+        err.starts_with("Error: bad value in flag -L*abc - ignored\nUsage: "),
+        "{err}"
+    );
+    assert_eq!(code, Some(1));
+
+    // parse-level twin of the first shape
+    let err = parse_args(&argv(&["-Lmfoo"])).unwrap_err();
+    assert!(err.starts_with("Error: bad value in flag -Lmfoo - ignored\n"));
 }

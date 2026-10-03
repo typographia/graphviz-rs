@@ -19,9 +19,11 @@
 //!   argument (`-v` consumes its whole argument here too, mirroring the
 //!   config pre-pass that removes it from argv);
 //! - the brief fixes the `Options` fields, so flags whose upstream effect has
-//!   no field yet (`-q`, `-y`, `-x`, `-s`, `-l`, `-P`, `-O`, `-c`, `-L…`,
-//!   `--filepath=`) are recognized and consumed — keeping argument positions
-//!   faithful — while their effects land with the tasks that own them.
+//!   no field yet (`-q`, `-y`, `-s`, `-l`, `-P`, `-O`, `-c`, `--filepath=`)
+//!   are recognized and consumed — keeping argument positions faithful —
+//!   while their effects land with the tasks that own them.  W1 adds the two
+//!   engine-owned reads: `-x` → `Options::reduce` (upstream `Reduce`) and the
+//!   `-L…` fdp family → `Options::fdp` (upstream's `fdp_parms`).
 //!
 //! Deviations introduced with the M0 input pipeline (Task 11, probed on the
 //! reference binary):
@@ -60,8 +62,77 @@ const CMD_NAME: &str = "dot";
 /// with `GvExitOnUsage` set, so `dotneato_usage(argv0, 1)` exits 1).
 const EXIT_USAGE: i32 = 1;
 
+/// The fdp tuning flags `-L<name>[=<value>]` (lib/common/args.c:150-185
+/// `setFDPAttr`, :186-220 `fdp_extra_args`) write C's process-global
+/// `fdp_parms` (lib/common/globals.c:22-35 — the static initializer is the
+/// default set; lib/fdpgen/fdp.h:93-104 the struct).  W1 parses and stores
+/// them exactly (including `setDouble`/`setInt`'s error path); W7's fdp wave
+/// consumes them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FdpParams {
+    /// `-Lg` → `useGrid = 0` (grid acceleration off).
+    pub use_grid: bool,
+    /// `-LO` → `useNew = 0`.
+    pub use_new: bool,
+    /// `-Ln<int>`; C's static default `-1`.
+    pub num_iters: i32,
+    /// `-LU<int>`; static default `50`.
+    pub unscaled: i32,
+    /// `-LC<double>`; static default `0.0`.
+    pub c: f64,
+    /// `-LT*<double>` (the `*` scales the temperature); static default
+    /// `1.0`.  Distinct from plain `-LT`, which writes `T0`.
+    pub tfact: f64,
+    /// `-LT<double>` (initial temperature); static default `-1.0`
+    /// ("unset" — tlayout.c:164's `if (D_T0 == -1.0)` read).
+    pub t0: f64,
+    /// `-Lm<double>`; static default `HUGE_VAL`.
+    pub mlimit: f64,
+}
+
+impl Default for FdpParams {
+    fn default() -> Self {
+        // lib/common/globals.c:22-35, field for field.
+        FdpParams {
+            use_grid: true,
+            use_new: true,
+            num_iters: -1,
+            unscaled: 50,
+            c: 0.0,
+            tfact: 1.0,
+            t0: -1.0,
+            mlimit: f64::INFINITY,
+        }
+    }
+}
+
+/// `setDouble` (args.c:123-132): any `strtod`-parsable prefix stores
+/// (trailing garbage ignored, exactly like `strtod`); a leading non-number
+/// is `Err` — the caller renders `bad value in flag -L%s - ignored`.
+fn set_fdp_double(current: &mut f64, value: &str) -> Result<(), ()> {
+    match crate::common::strconv::c_strtod(value) {
+        Some((d, _)) => {
+            *current = d;
+            Ok(())
+        }
+        None => Err(()),
+    }
+}
+
+/// `setInt` (args.c:134-143): `strtol` prefix, `(int)` truncation
+/// (LONG/INT extremes truncate like C's `(int)` cast).
+fn set_fdp_int(current: &mut i32, value: &str) -> Result<(), ()> {
+    match crate::common::strconv::c_strtol(value) {
+        Some(v) => {
+            *current = v as i32;
+            Ok(())
+        }
+        None => Err(()),
+    }
+}
+
 /// Parsed `dot` command line (Task 2 brief; field set is fixed there).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Options {
     /// `-K<engine>`; `None` falls back to the command name upstream
     /// (input.c:427-437), i.e. `dot`.
@@ -83,6 +154,13 @@ pub struct Options {
     pub files: Vec<String>,
     /// `-v[<level>]` (upstream counts levels; the brief fixes a `bool`).
     pub verbose: bool,
+    /// `-x` (upstream `Reduce`, set by BOTH the neato pre-pass
+    /// args.c:46-48 and the main loop input.c:412-414 — same effect):
+    /// scan_graph_mode's singleton/tree elimination (stuff.c:216), consumed
+    /// by W5's neato init.
+    pub reduce: bool,
+    /// The `-L…` fdp tuning flags (upstream writes the `fdp_parms` global).
+    pub fdp: FdpParams,
 }
 
 impl Default for Options {
@@ -97,6 +175,8 @@ impl Default for Options {
             outfile: None,
             files: Vec::new(),
             verbose: false,
+            reduce: false,
+            fdp: FdpParams::default(),
         }
     }
 }
@@ -407,16 +487,82 @@ fn apply_flags(
                 return Ok(None);
             }
             'L' => {
-                // fdp tuning flags are consumed wholesale by upstream's
-                // pre-pass (lib/common/args.c:197-220); the values land with
-                // the fdp layout task.
+                // setFDPAttr (lib/common/args.c:150-185) over the text after
+                // `-L`: the letter is consumed first (`*arg++`), the value
+                // is the rest.  Unknown letters warn and continue; a
+                // non-parsable value errors with the usage and exits 1
+                // (fdp_extra_args args.c:206-210 → dotneato_usage →
+                // graphviz_exit(1) under GvExitOnUsage).
+                //
+                // The bad-value `%s` starts one char before the VALUE
+                // pointer (`arg - 1`): the letter for `-Lmfoo` → "mfoo", the
+                // `*` for `-LT*abc` → "*abc" (args.c:179 passes arg+1, whose
+                // one-char-back is the `*`).
+                let bad = |flag_body: &str| {
+                    usage_error(
+                        argv0,
+                        &format!("Error: bad value in flag -L{flag_body} - ignored\n"),
+                    )
+                };
+                let letter = match rest.chars().next() {
+                    Some(c) => c,
+                    None => {
+                        // `-L` alone: the switch reads the NUL, takes the
+                        // default arm, and `arg - 1` is the empty tail
+                        warnings.push("Warning: unknown flag -L - ignored\n".to_string());
+                        return Ok(None);
+                    }
+                };
+                let value = &rest[letter.len_utf8()..];
+                let fdp = &mut opts.fdp;
+                match letter {
+                    'g' => fdp.use_grid = false,
+                    'O' => fdp.use_new = false,
+                    'm' => {
+                        set_fdp_double(&mut fdp.mlimit, value)
+                            .map_err(|_| bad(&format!("{letter}{value}")))?;
+                    }
+                    'n' => {
+                        set_fdp_int(&mut fdp.num_iters, value)
+                            .map_err(|_| bad(&format!("{letter}{value}")))?;
+                    }
+                    'U' => {
+                        set_fdp_int(&mut fdp.unscaled, value)
+                            .map_err(|_| bad(&format!("{letter}{value}")))?;
+                    }
+                    'C' => {
+                        set_fdp_double(&mut fdp.c, value)
+                            .map_err(|_| bad(&format!("{letter}{value}")))?;
+                    }
+                    'T' => {
+                        if let Some(star) = value.strip_prefix('*') {
+                            set_fdp_double(&mut fdp.tfact, star).map_err(|_| bad(value))?;
+                        } else {
+                            set_fdp_double(&mut fdp.t0, value)
+                                .map_err(|_| bad(&format!("{letter}{value}")))?;
+                        }
+                    }
+                    _ => {
+                        // args.c:183-184 — `agwarningf("unknown flag -L%s -
+                        // ignored\n", arg - 1)`: the whole body after `-L`
+                        warnings.push(format!("Warning: unknown flag -L{rest} - ignored\n"));
+                    }
+                }
                 return Ok(None);
             }
             'y' | 'x' | 'O' | 'c' | 'P' => {
-                // Recognized upstream, no `Options` field yet: `-y` inverts
-                // the output y axis, `-x` reduces the graph, `-O` generates
-                // output file names, `-c` reconfigures plugins, `-P` emits
-                // the plugin graph. All land with later M0 tasks.
+                if c == 'x' {
+                    // upstream `Reduce = true` (input.c:412-414 in the main
+                    // loop, and the neato pre-pass args.c:46-48 — the same
+                    // effect in both; W5's scan_graph_mode consumes it).
+                    // Neither site reads past the flag character, so the
+                    // whole argument is consumed here (`-xwhatever` sets
+                    // Reduce and drops the tail), exactly like C's switch.
+                    opts.reduce = true;
+                    return Ok(None);
+                }
+                // `-y` (Y_invert), `-O`, `-c` and `-P` keep their
+                // recognized-but-stored-nowhere M0 shape.
             }
             _ => return Err(unrecognized_option_error(argv0, Some(c))),
         }
