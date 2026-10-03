@@ -618,7 +618,7 @@ fn x_flag_sets_reduce() {
 }
 
 #[test]
-fn fdp_L_flags_parse_per_setfdpattr() {
+fn fdp_l_flags_parse_per_setfdpattr() {
     // args.c:150-185 field for field; the static defaults are
     // globals.c:22-35.
     let d = FdpParams::default();
@@ -649,7 +649,7 @@ fn fdp_L_flags_parse_per_setfdpattr() {
 }
 
 #[test]
-fn fdp_L_unknown_letter_warns_and_continues() {
+fn fdp_l_unknown_letter_warns_and_continues() {
     // args.c:183-184, probed: `dot -Lzz=1 -Tcanon` prints the warning with
     // the whole flag body and proceeds (rc 0)
     let (out, err, code) = run_dot(&["-Lzz=1", "-Tcanon", "/dev/null"]);
@@ -676,7 +676,7 @@ fn fdp_L_unknown_letter_warns_and_continues() {
 }
 
 #[test]
-fn fdp_L_bad_value_errors_with_usage() {
+fn fdp_l_bad_value_errors_with_usage() {
     // setDouble/setInt's `agerrorf` + `dotneato_usage(argv0, 1)`; probed
     // shapes — the `%s` starts one char before the value (the letter; the
     // `*` for -LT*abc, whose `T` never appears)
