@@ -221,18 +221,32 @@ fn gen_graph(rng: &mut Rng) -> String {
 }
 
 fn run_mine(src: &str) -> Vec<u8> {
+    run_mine_with(Engine::Dot, src)
+}
+
+/// The engine-parameterized twin (design 2026-10-03-m2-all-engines-design.md
+/// §5 item 7): an engine wave's fuzz runs its own [`Engine`] here and passes
+/// `-K<spelling>` to the oracle, comparing `-K<E> -Tcanon` byte-for-byte.
+/// W1 ships the seam with only dot wired.
+fn run_mine_with(engine: Engine, src: &str) -> Vec<u8> {
     let mut g = parse_dot(src).expect("generated input must parse");
     // `dot -Tcanon` pipelines parse → layout → write: the ranking phase's
     // cluster mutation happens under the engine (dot.c:63-72), so the fuzz
     // side runs it too. Gate-discipline rewire (RULEBOOK section 7, item 5).
-    layout(&mut g, Engine::Dot).expect("dot layout should succeed");
+    layout(&mut g, engine).expect("layout should succeed");
     let mut out = Vec::new();
     agwrite(&g, &mut out).expect("write");
     out
 }
 
 fn run_oracle(dot: &std::path::Path, src: &str) -> Option<Vec<u8>> {
+    run_oracle_with(Engine::Dot, dot, src)
+}
+
+/// [`run_oracle`] under another engine (`-K<spelling> -Tcanon`).
+fn run_oracle_with(engine: Engine, dot: &std::path::Path, src: &str) -> Option<Vec<u8>> {
     let mut child = Command::new(dot)
+        .arg(format!("-K{}", engine.name()))
         .arg("-Tcanon")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

@@ -74,6 +74,14 @@ REQUIRED_CUSTOM=(
 
 GOLDEN_ONLY=0
 [ "${1:-}" = "--golden-only" ] && GOLDEN_ONLY=1
+# --engines: also regenerate the M2 per-engine golden groups
+# (golden/<E>/ = -K<E> -Tsvg, golden/<E>-canon/ = -K<E> -Tcanon for the seven
+# engines).  NOT part of the default ci.sh path: an engine group's presence
+# is what makes cross_validate.rs' per-engine modes go live, and until an
+# engine wave lands the port refuses that engine — so each wave generates its
+# own groups at its close (design 2026-10-03-m2-all-engines-design.md §6.2).
+ENGINES=0
+[ "${2:-}" = "--engines" ] && ENGINES=1
 
 # ---------------------------------------------------------------- corpus 重建
 if [ "$GOLDEN_ONLY" -eq 0 ]; then
@@ -174,4 +182,32 @@ echo "golden: canon=$n_canon nop1.canon=$n_nop1canon nop2.canon=$n_nop2canon dot
 if [ "$n_canon" -eq 0 ]; then
   echo "ERROR: 无任何 golden 生成成功,C 参考构建可能损坏" >&2
   exit 1
+fi
+
+# ---------------------------------------------------------------- per-engine golden groups (M2, --engines)
+# golden/<E>/       <f>.svg          -K<E> -Tsvg      (design §6.2 gate 1)
+# golden/<E>-canon/ <f>.canon        -K<E> -Tcanon
+# Only successful C runs land (the `gen` contract), so an engine whose
+# reference run fails a file simply has fewer goldens — the sweep's floors
+# carry the expectation (sfdp: 1/87, the custom-empty.gv guard,
+# sfdpinit.c:232; every other engine 87/87, design Appendix A A6).
+if [ "$ENGINES" -eq 1 ]; then
+  M2_ENGINES="neato fdp sfdp twopi circo patchwork osage"
+  for E in $M2_ENGINES; do
+    mkdir -p "$GOLDEN/$E" "$GOLDEN/$E-canon"
+    find "$GOLDEN/$E" -maxdepth 1 -type f -delete
+    find "$GOLDEN/$E-canon" -maxdepth 1 -type f -delete
+  done
+  n_svg_e=0; n_canon_e=0
+  while IFS= read -r f; do
+    src="$HERE/$f"
+    base="$(basename "$f")"
+    for E in $M2_ENGINES; do
+      if gen "$E" "$base.svg" -K"$E" -Tsvg "$src"; then n_svg_e=$((n_svg_e+1)); fi
+      rm -f "$GOLDEN/$E/$base.svg.err1"
+      if gen "$E-canon" "$base.canon" -K"$E" -Tcanon "$src"; then n_canon_e=$((n_canon_e+1)); fi
+      rm -f "$GOLDEN/$E-canon/$base.canon.err1"
+    done
+  done < "$LIST"
+  echo "golden(engines): svg_total=$n_svg_e canon_total=$n_canon_e over 7 engines (per-dir inventories: $(for E in $M2_ENGINES; do printf '%s=%s/%s ' "$E" "$(ls "$GOLDEN/$E" | wc -l)" "$(ls "$GOLDEN/$E-canon" | wc -l)"; done))"
 fi

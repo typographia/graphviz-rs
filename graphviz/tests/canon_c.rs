@@ -24,8 +24,18 @@ use graphviz::gvc::{Engine, layout};
 /// item 5): until T2 the write side carried the `Prefix::DotRank` prefix
 /// instead.
 fn canon(input: &str) -> Vec<u8> {
+    canon_with(Engine::Dot, input)
+}
+
+/// The engine-parameterized twin (design 2026-10-03-m2-all-engines-design.md
+/// §5 item 7): `-K<E> -Tcanon` is the same parse → layout → write pipeline
+/// under another engine.  W1 ships the seam with only dot wired — an engine
+/// wave's corpus gate calls this with its own [`Engine`] once its goldens
+/// exist.  Dot's bytes are untouched (the no-narrowing rule: the two
+/// spellings below are the same call today).
+fn canon_with(engine: Engine, input: &str) -> Vec<u8> {
     let mut g = parse_dot(input).expect("input should parse");
-    layout(&mut g, Engine::Dot).expect("dot layout should succeed");
+    layout(&mut g, engine).expect("layout should succeed");
     let mut out = Vec::new();
     agwrite(&g, &mut out).expect("write should succeed");
     out
@@ -750,15 +760,29 @@ fn rankset_members_are_evicted_from_later_clusters() {
 
 #[test]
 fn corpus_canon_matches_the_reference_goldens_byte_for_byte() {
+    corpus_gate(Engine::Dot);
+}
+
+/// The engine-parameterized corpus gate (design §5 item 7): `golden/canon/`
+/// for dot (this test, byte-identical since M0), `golden/<E>-canon/` for an
+/// M2 engine wave (absent until that wave generates them).  Kept as one
+/// function so a wave cannot fork the gate logic.
+fn corpus_gate(engine: Engine) {
+    let spelling = engine.name();
+    let golden_dir = if engine == Engine::Dot {
+        "canon".to_string()
+    } else {
+        format!("{spelling}-canon")
+    };
     let Some(list) = corpus_list() else {
         println!("skipping corpus gate: cross-validate/corpus.list not found");
         return;
     };
     let corpus_root = under_cross_validate(&["corpus"]).expect("corpus.list implies corpus/");
     let cross_root = corpus_root.parent().expect("cross-validate/").to_path_buf();
-    let Some(golden_root) = under_cross_validate(&["golden", "canon"]) else {
+    let Some(golden_root) = under_cross_validate(&["golden", &golden_dir]) else {
         println!(
-            "skipping corpus gate: cross-validate/golden/canon not found (regenerate with cross-validate/generate_corpus.sh)"
+            "skipping corpus gate: cross-validate/golden/{golden_dir} not found (regenerate with cross-validate/generate_corpus.sh)"
         );
         return;
     };
@@ -785,7 +809,7 @@ fn corpus_canon_matches_the_reference_goldens_byte_for_byte() {
         };
         // the goldens are `dot -Tcanon` output: the layout's model mutation is
         // part of the pipeline being compared (see `canon` above)
-        if let Err(e) = layout(&mut g, Engine::Dot) {
+        if let Err(e) = layout(&mut g, engine) {
             failures.push(format!("{entry}: layout failed: {e:?}"));
             continue;
         }

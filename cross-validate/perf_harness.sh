@@ -31,6 +31,13 @@ TSV="$PERF/BASELINE.tsv"
 MD="$PERF/BASELINE.md"
 CORES="${TASKSET_CORES:-2,3}"
 ROUNDS="${ROUNDS:-5}"
+# The M2 per-engine measurement mode (design 2026-10-03-m2-all-engines-design.md
+# §6.2 item 5, §10 signature ruling 3): ENGINE=<spelling> times that engine's
+# `dot -K<E> -Tsvg` over the same 10 perf corpus files, appends its own dated
+# BASELINE section, and carries the SAME TOTAL <= 2.0 ceiling check as the dot
+# gate (measurement-only otherwise — no per-file bar exists for M2).  The
+# controller runs officials; implementers build the table mode.
+ENGINE="${ENGINE:-dot}"
 
 command -v taskset > /dev/null || { echo "ERROR: taskset not found" >&2; exit 1; }
 command -v cargo   > /dev/null || { echo "ERROR: cargo not found" >&2; exit 1; }
@@ -47,8 +54,20 @@ for b in "$OURS_PERF" "$OURS_REL" "$REF"; do
   [ -x "$b" ] || { echo "ERROR: binary missing: $b" >&2; exit 1; }
 done
 
-echo "=== perf harness: correctness precondition (--check)"
-bash "$HERE/generate_corpus_perf.sh" --check
+if [ "$ENGINE" = "dot" ]; then
+  echo "=== perf harness: correctness precondition (--check)"
+  bash "$HERE/generate_corpus_perf.sh" --check
+else
+  # the corpus-perf goldens are the DOT engine's bytes; an engine run has no
+  # byte precondition yet (its wave's sweep is the correctness gate) — record
+  # rc agreement between ours and the reference per file instead
+  echo "=== perf harness: ENGINE=$ENGINE rc-agreement precondition"
+  for f in "$PERF"/*.gv; do
+    ours_rc=0; "$HERE/../target/perf/dot" -K"$ENGINE" -Tsvg -o /dev/null "$f" >/dev/null 2>&1 || ours_rc=$?
+    ref_rc=0;  taskset -c "$CORES" "$REF" -K"$ENGINE" -Tsvg -o /dev/null "$f" >/dev/null 2>&1 || ref_rc=$?
+    [ "$ours_rc" = "$ref_rc" ] || { echo "ERROR: rc mismatch on $f (ours $ours_rc vs ref $ref_rc)" >&2; exit 1; }
+  done
+fi
 
 FILES=()
 for f in "$PERF"/*.gv; do FILES+=("$f"); done
@@ -57,7 +76,7 @@ for f in "$PERF"/*.gv; do FILES+=("$f"); done
 time_ms() { # $1=binary $2=file
   local t0 t1
   t0=$(date +%s.%N)
-  taskset -c "$CORES" "$1" -Tsvg -o /dev/null "$2" > /dev/null 2>&1
+  taskset -c "$CORES" "$1" -K"$ENGINE" -Tsvg -o /dev/null "$2" > /dev/null 2>&1
   t1=$(date +%s.%N)
   awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.3f", (b-a)*1000}'
 }
@@ -79,7 +98,7 @@ CPU_N="$(nproc)"
 GOV="$(cat /sys/devices/system/cpu/cpu${CORES%%,*}/cpufreq/scaling_governor 2>/dev/null || echo unknown)"
 KERNEL="$(uname -r)"
 
-echo "=== perf harness: timing (cores=$CORES, rounds=$ROUNDS, min of interleaved)"
+echo "=== perf harness: timing (engine=$ENGINE cores=$CORES rounds=$ROUNDS, min of interleaved)"
 HDR="file	ours_perf_ms	ours_rel_ms	ref_ms	ratio_perf	ratio_rel"
 SUM_PERF=0; SUM_REL=0; SUM_REF=0
 ROWS=()
@@ -107,18 +126,22 @@ for f in "${FILES[@]}"; do
   printf '  %-22s ours_perf %8s ms (med %8s)  ours_rel %8s ms  ref %8s ms (med %8s)  ratio_perf %5s\n' \
     "$base" "$pmin" "$pmed" "$rmin" "$fmin" "$fmed" "$ratio"
 done
-TOT_RATIO="$(awk -v a="$SUM_PERF" -v b="$SUM_REF" 'BEGIN{printf "%.2f", a/b}')"
-TOT_RATIO_R="$(awk -v a="$SUM_REL" -v b="$SUM_REF" 'BEGIN{printf "%.2f", a/b}')"
+TOT_RATIO="$(awk -v a="$SUM_PERF" -v b="$SUM_REF" 'BEGIN{printf "%.2f", a/b}')"TOT_RATIO_R="$(awk -v a="$SUM_REL" -v b="$SUM_REF" 'BEGIN{printf "%.2f", a/b}')"
 TOT_ROW="$(printf 'TOTAL\t%s\t%s\t%s\t%s\t%s' "$SUM_PERF" "$SUM_REL" "$SUM_REF" "$TOT_RATIO" "$TOT_RATIO_R")"
-printf '  %-22s ours_perf %8s ms             ours_rel %8s ms  ref %8s ms          ratio_perf %5s  <- GATE (<=2.00)\n' \
+printf '  %-22s ours_perf %8s ms             ours_rel %8s ms  ref %8s ms          ratio_perf %5s  <- CEILING (<=2.00, M2 signature ruling 3)\n' \
   "TOTAL" "$SUM_PERF" "$SUM_REL" "$SUM_REF" "$TOT_RATIO"
+AWK_OK="$(awk -v r="$TOT_RATIO" 'BEGIN{print (r<=2.0)?1:0}')"
+if [ "$AWK_OK" != "1" ]; then
+  echo "ERROR: ENGINE=$ENGINE TOTAL ratio_perf $TOT_RATIO exceeds the 2.0 ceiling (signature ruling 3)" >&2
+  exit 1
+fi
 
 # ---------------------------------------------------- BASELINE.tsv (append-only)
 if [ ! -f "$TSV" ]; then
   printf '# corpus-perf baseline — cross-validate/perf_harness.sh (append-only; one dated section per run)\n' > "$TSV"
 fi
 {
-  printf '\n# ==== RUN %s  taskset -c %s  rounds=%s (MIN of interleaved) ====\n' "$STAMP" "$CORES" "$ROUNDS"
+  printf '\n# ==== RUN %s  engine=%s  taskset -c %s  rounds=%s (MIN of interleaved) ====\n' "$STAMP" "$ENGINE" "$CORES" "$ROUNDS"
   printf '%s\n' "$HDR"
   for r in "${ROWS[@]}"; do printf '%s\n' "$r"; done
   printf '%s\n' "$TOT_ROW"
@@ -133,13 +156,14 @@ if [ ! -f "$MD" ]; then
   } > "$MD"
 fi
 {
-  printf '\n---\n\n## Run %s\n\n' "$STAMP"
+  printf '\n---\n\n## Run %s (engine=%s)\n\n' "$STAMP" "$ENGINE"
   printf '| item | value |\n|---|---|\n'
   printf '| CPU | %s |\n' "$CPU_MODEL"
   printf '| cores | %s |\n' "$CPU_N"
   printf '| governor | %s (noise source — min-of-%s interleaved is the mitigation) |\n' "$GOV" "$ROUNDS"
   printf '| kernel | %s |\n' "$KERNEL"
   printf '| taskset cores | %s |\n' "$CORES"
+  printf '| engine | %s |\n' "$ENGINE"
   printf '| date | %s |\n' "$STAMP"
   # live value, not a hardcoded claim: paranoid>=2 blocks perf record/stat
   # (user-granted sudo applied paranoid=1 on 2026-09-30; the sysctl is
@@ -154,4 +178,4 @@ fi
     "$SUM_PERF" "$SUM_REL" "$SUM_REF" "$TOT_RATIO" "$TOT_RATIO_R"
 } >> "$MD"
 
-echo "=== perf harness: wrote $TSV and $MD (appended run $STAMP)"
+echo "=== perf harness: wrote $TSV and $MD (appended run $STAMP, engine=$ENGINE)"
