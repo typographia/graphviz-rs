@@ -6,5 +6,9 @@
 //! path as its first (once-rule) consumer; the waves add their halves here
 //! rather than forking copies.
 
+pub mod adjust;
 pub mod postproc;
+pub mod poly;
+pub mod solve;
 pub mod state;
+pub mod voronoi;
