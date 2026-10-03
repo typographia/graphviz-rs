@@ -1,0 +1,482 @@
+-- allium: 3
+-- rng-contract.allium
+--
+-- Scope: THE RNG CONTRACT from the signed M2 design
+--   (docs/specs/2026-10-03-m2-all-engines-design.md section 4), distilled as
+--   invariant + value rules: the three random streams the spring family
+--   draws from (glibc TYPE_3 rand/srand; glibc 48-bit LCG
+--   srand48/drand48; numpy randomkit MT19937 via rk_seed/rk_interval),
+--   every seed site and consumer site from the doc's 4.1 table (each
+--   re-verified against C at the cited line), the default seeds
+--   (1 / 1 / 123 / 0), the reseed-per-solver-entry asymmetry (sfdp reseeds
+--   the rand stream at four sites; neato/fdp never reseed rand), the two
+--   nondeterministic-in-C corners as explicit deviation-shape rules, and
+--   the C-probe bit-compare gate as the verification contract.
+-- Source of truth: the C at /home/nzinfo/src.svg/graphviz-16.1.0 -
+--   lib/neatogen/{neatoinit.c,stuff.c,stress.c,smart_ini_x.c,matrix_ops.c,
+--   embed_graph.c,closest.c,randomkit.c}, lib/fdpgen/{tlayout.c,xlayout.c},
+--   lib/sfdpgen/{spring_electrical.c,post_process.c,sfdpinit.c},
+--   lib/common/utils.c, lib/sparse/general.c, config.h.  Each rule cites
+--   the file:line it was distilled from.
+-- Port counterpart (W1 work item 1): graphviz/src/common/rng.rs - the
+--   three transcriptions, once, zero-dep, no unsafe.  The bit-compare gate
+--   lives under cross-validate/c_harness/ plus an #[ignore]d Rust test.
+-- Excludes: which sites CONSUME how many draws in what order beyond the
+--   listed call sites (that is each engine wave's business), the
+--   convergence-loop arithmetic itself (float-width rules live in the
+--   RULEBOOK), and the engines' solvers.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum RngStream {
+    glibc_rand                -- TYPE_3 additive feedback, rand()/srand()
+    | glibc_drand48           -- 48-bit LCG, srand48()/drand48()
+    | randomkit_mt19937       -- rk_seed/rk_interval, hard seed 0
+}
+
+enum EngineKind {
+    neato | fdp | sfdp
+}
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity LayoutRun {
+    engine: EngineKind
+    sgd_mode: Boolean                      -- neato mode=sgd (MODE_SGD)
+    start_attr: String?                    -- the `start` attribute value
+    time_seeded: Boolean                   -- one of the two clock corners
+                                           --   fired (see Cluster D)
+    rand_seed: Integer                     -- effective glibc rand() seed;
+                                           --   1 = glibc process-start state
+    drand48_seed: Integer                  -- effective srand48 seed
+    mt_seed: Integer                       -- effective rk_seed argument
+    seeded_stream: RngStream               -- the stream the entry seed
+                                           --   addressed (drand48 for
+                                           --   neato/fdp, rand for sfdp,
+                                           --   MT19937 for mode=sgd)
+    start_attr_written_back: Boolean       -- C wrote the chosen seed into
+                                           --   the `start` attribute
+                                           --   (neatoinit.c:947)
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    neato_default_seed: Integer = 1        -- neatoinit.c:983 (checkStart)
+    fdp_default_seed: Integer = 1          -- DFLT_seed, tlayout.c:100
+    sfdp_default_seed: Integer = 123       -- spring_electrical.c:62
+    sgd_default_seed: Integer = 0          -- sgd.c:213 (hard-coded)
+    gate_output_count: Integer = 100000    -- N = 100k draws per stream,
+                                           --   design doc 4.1 gate
+}
+
+------------------------------------------------------------
+-- Contracts
+------------------------------------------------------------
+
+contract BitExactRngSequence {
+    -- The port transcribes each stream ONCE (common/rng.rs) and the
+    --   transcription is judged bit-for-bit, not statistically: the C
+    --   probe's u64/f64 OUTPUT BITS are the oracle (design doc 4.1 gate).
+
+    srand: (seed: Integer)                 -- glibc rand stream seeding
+    rand: () -> Integer                    -- TYPE_3 output, non-negative
+    srand48: (seed: Integer)               -- glibc 48-bit LCG seeding
+    drand48: () -> Decimal                 -- IEEE double in [0, 1)
+    rk_seed: (seed: Integer)               -- randomkit MT19937 seeding
+    rk_interval: (max: Integer) -> Integer -- masked rejection draw
+
+    @invariant BitExactSequence
+        -- For a given seed, the drawn sequence is bit-identical to the
+        -- glibc / randomkit C sequence: same values, same widths, same
+        -- order, for at least config.gate_output_count draws.
+
+    @invariant StreamIsolation
+        -- Seeding or drawing one stream never perturbs another stream's
+        -- state; each stream carries its own state for the whole run.
+
+    @invariant NoHiddenEntropy
+        -- No stream draw reads the clock, the address space, or any other
+        -- entropy source: the ONLY nondeterminism permitted in the port is
+        -- the two documented clock corners (see Cluster D), which seed the
+        -- streams from outside the transcription.
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+-- Cluster A: the three stream transcriptions
+------------------------------------------------------------
+
+rule GlibcRandType3Contract {
+    when: StreamTranscription(engine, run)
+
+    -- Design doc 4.1 + glibc TYPE_3: rand() is the additive-feedback
+    --   generator r[i] = r[i-3] + r[i-31] mod 2^32 with output
+    --   (unsigned)r[i] >> 1; srand(seed) initializes through the 16807 LCG
+    --   warmup plus 310 discarded outputs. glibc implicitly seeds the
+    --   stream with 1 at process start, so a run that never calls srand
+    --   still has a deterministic stream (run.rand_seed = 1).
+
+    ensures: rand_sequence_bit_exact(run)
+}
+
+rule GlibcDrand48Contract {
+    when: StreamTranscription(engine, run)
+
+    -- Design doc 4.1: srand48/drand48 are the 48-bit LCG
+    --   X <- (0x5DEECE66D * X + 0xB) mod 2^48, with drand48 assembling the
+    --   48-bit X into an IEEE double. The fallback shims are COMPILED OUT
+    --   in this build - config.h:90/:195 define HAVE_DRAND48/HAVE_SRAND48,
+    --   so neatogen's `#define srand48 srand` (neatoinit.c:50-52) and
+    --   utils.c's drand48 = rand()/RAND_MAX (utils.c:1548-1557) are both
+    --   dead - the REAL glibc functions are the contract. Two independent
+    --   proof obligations follow: the port must NOT reproduce the shim
+    --   behavior, and the rand/drand48 streams are genuinely separate
+    --   state machines.
+
+    ensures: drand48_sequence_bit_exact(run)
+}
+
+rule RandomkitMt19937Contract {
+    when: StreamTranscription(engine, run)
+
+    -- randomkit.c:77 (rk_seed - masks the seed to 32 bits) and :140
+    --   (rk_interval - masked rejection draw). Needed ONLY by mode=sgd:
+    --   the sole seed site is sgd.c:213 `rk_seed(0, &rstate)` - a
+    --   hard-coded 0, with the source's own "TODO: get seed from graph"
+    --   comment unpursued in 16.1.0 - and the sole consumer is sgd.c:32
+    --   `rk_interval(i, rstate)` picking each iteration's pivot. No
+    --   attribute reaches this stream.
+
+    requires: run.sgd_mode
+
+    ensures: mt19937_sequence_bit_exact(run)
+}
+
+rule StreamIndependence {
+    when: RandomDraw(engine, run)
+
+    -- Design doc 4.1: srand48 never touches rand() state, so an engine
+    --   that seeds one stream leaves the other at its process-start state
+    --   (rand implicitly seeded 1). Each CLI run lays out ONE graph, so
+    --   process-lifetime state is per-run deterministic. sfdp is the
+    --   exception that reseeds the rand stream itself (see
+    --   SfdpReseedAsymmetry); nobody reseeds drand48 mid-run except the
+    --   engine-level seed sites below, and nothing but sgd touches
+    --   MT19937.
+
+    ensures: streams_isolated(run)
+}
+
+------------------------------------------------------------
+-- Cluster B: seed sites and defaults
+------------------------------------------------------------
+
+rule NeatoSeedDefault {
+    when: SolverSeed(engine, run)
+
+    -- neatoinit.c:978-991 (checkStart): seed = 1 unless the start
+    --   attribute says otherwise (:983); setSeed (:941-948) parses the
+    --   attribute; and `srand48(seed)` runs on EVERY path out of
+    --   checkStart (:989) - even when start is not random, the drand48
+    --   stream is (re)seeded from the default 1. Probed (design doc 4.2 /
+    --   A1): two runs of -Kneato -Tsvg are byte-identical; same for fdp,
+    --   twopi, circo, patchwork, osage (A2).
+
+    requires: run.engine = neato
+    requires: not run.time_seeded
+
+    ensures: run.drand48_seed = config.neato_default_seed
+}
+
+rule FdpSeedDefault {
+    when: SolverSeed(engine, run)
+
+    -- tlayout.c:100-101: DFLT_seed = 1, DFLT_smode = INIT_RANDOM.
+    --   tlayout.c:482-487: local_seed = T_seed when the (parsed) smode is
+    --   INIT_RANDOM, else the wall clock (see Cluster D); then
+    --   `srand48(local_seed)` at :487 unconditionally - like neato, fdp
+    --   seeds the drand48 stream at every layout entry.
+
+    requires: run.engine = fdp
+    requires: not run.time_seeded
+
+    ensures: run.drand48_seed = config.fdp_default_seed
+}
+
+rule SfdpSeedDefault {
+    when: SolverSeed(engine, run)
+
+    -- spring_electrical.c:62: ctrl->random_seed = 123 in
+    --   spring_electrical_control_new; tuneControl (sfdpinit.c:200-224)
+    --   reads no attribute that touches it, so no graph attribute can
+    --   move this seed - it is a build constant per run.
+
+    requires: run.engine = sfdp
+
+    ensures: run.rand_seed = config.sfdp_default_seed
+}
+
+rule SgdSeedRule {
+    when: SolverSeed(engine, run)
+
+    -- sgd.c:213: rk_seed(0, &rstate) - the hard 0 (config.sgd_default_seed)
+    --   - reached only under mode=sgd; sgd.c:32 rk_interval(i, rstate)
+    --   consumes the stream. Everything else about the run stays on the
+    --   glibc streams.
+
+    requires: run.sgd_mode
+
+    ensures: run.mt_seed = config.sgd_default_seed
+}
+
+------------------------------------------------------------
+-- Cluster C: consumer sites
+------------------------------------------------------------
+
+rule Drand48ConsumerSites {
+    when: RandomDraw(engine, run)
+
+    -- Every drand48 draw in the spring family (design doc 4.1 table,
+    --   re-verified):
+    --   * stress.c:154-158 (initLayout) - one draw per axis per pos-less
+    --     node under start=random (randompos, stuff.c:309-313: ND_pos =
+    --     nG * drand48(), jitter_d at stuff.c:300-303 for dim > 2);
+    --   * stress.c:897 - smart-ini noise, d_coords += 1e-6 * (drand48() -
+    --     0.5);
+    --   * stuff.c:544 - Damping kdamp, b[i] = (Damping + 2 * (1 - Damping) *
+    --     drand48()) * b[i];
+    --   * tlayout.c:539-540 - fdp cluster interiors with ports: angle =
+    --     PItimes2 * drand48(), radius = 0.9 * drand48(); :554-561 -
+    --     rectangle fills, T_Wd * (2 * drand48() - 1).
+    --   All of them consume the stream checkStart/tlayout seeded; none
+    --   reseeds.
+
+    ensures: drand48_draws_at_listed_sites_only(run)
+}
+
+rule RandConsumerSitesNeverReseeded {
+    when: RandomDraw(engine, run)
+
+    -- Every rand() draw on neato/fdp paths (design doc 4.1 table,
+    --   re-verified) rides the PROCESS-START state (implicit seed 1) -
+    --   neato and fdp never call srand:
+    --   * stress.c:347 - first pivot, node = rand() % n;
+    --   * stress.c:379 - farthest-point tie-break, rand() % (j + 1) == 0;
+    --   * stress.c:534 - random subspace directions, rand() / RAND_MAX;
+    --   * smart_ini_x.c:95 and :148 - eigenvector guesses, rand() % 100;
+    --   * matrix_ops.c:44 and :91 - rand() % 100 guesses; :256 -
+    --     rand() % RANGE;
+    --   * embed_graph.c:58 - first pivot, rand() % n;
+    --   * closest.c:78 - heap priority tie-break, rand() % 2;
+    --   * tlayout.c:195-196 and :296-297 - zero-distance jitter,
+    --     5 - rand() % 10; xlayout.c:128-129 - the same jitter.
+    --   The ORDER of these draws across a run is therefore a byte-relevant
+    --   fact of each engine's control flow, and the port must interleave
+    --   them exactly as C does.
+
+    requires: run.engine = neato or run.engine = fdp
+
+    ensures: rand_stream_untouched_since_process_start(run)
+}
+
+rule SfdpReseedAsymmetry {
+    when: SolverEntry(engine, run)
+
+    -- THE asymmetry (design doc 4.1): sfdp RESEEDS the rand stream at FOUR
+    --   sites - spring_electrical.c:283, :423, :558, :719, each
+    --   `srand(ctrl->random_seed)` guarding a per-coordinate random
+    --   initialization `for (i...) x[i] = drand()` (:284 and siblings,
+    --   drand = rand()/(double)RAND_MAX, lib/sparse/general.c:25-27). Each
+    --   multilevel/solver entry restarts the stream from the SAME constant
+    --   (123), so per component and per level the sequence repeats from a
+    --   fixed offset - which is why the seed sites number four. Further
+    --   drand() consumers: spring_electrical.c:848 (delta * (drand() -
+    --   0.5) edge jitter) and post_process.c:330/:643. neato/fdp reseeding
+    --   rand: NEVER. This per-entry restart is what makes sfdp's bytes
+    --   probe-reproducible despite multilevel iteration counts.
+
+    requires: run.engine = sfdp
+
+    ensures: run.rand_seed = config.sfdp_default_seed
+}
+
+------------------------------------------------------------
+-- Cluster D: the nondeterministic-in-C corners (deviation shapes)
+------------------------------------------------------------
+
+rule NeatoStartRandomUnseededCorner {
+    when: SolverSeed(engine, run)
+
+    -- neatoinit.c:941-948 (setSeed): under INIT_RANDOM, if the start value
+    --   does not begin with a digit or yields no parseable long
+    --   (`!gv_isdigit(*p) || sscanf(p, "%ld", &seed) < 1`, :944), the seed
+    --   becomes (unsigned)time(NULL) (:946) AND is written back into the
+    --   graph - `agset(G, "start", ITOS(seed))` (:947) - so the canon
+    --   output leaks the clock. BYTE PARITY IS IMPOSSIBLE HERE BY
+    --   CONSTRUCTION. Deviation shape (design doc 4.4, RULEBOOK BUG rule):
+    --   the port reproduces the SHAPE - clock-seeded, attribute write-back
+    --   included - marks the deviation in README's known-gaps, and the
+    --   oracle pins assert only the warning-text shape where one is
+    --   printed, never bytes. The corpus and fuzz never set this
+    --   combination.
+
+    requires: run.engine = neato
+    requires: run.start_attr = "random"
+
+    ensures:
+        run.time_seeded
+        and run.start_attr_written_back
+}
+
+rule FdpStartRegularUnseededCorner {
+    when: SolverSeed(engine, run)
+
+    -- tlayout.c:482-486: when T_smode is NOT INIT_RANDOM after parsing
+    --   (start=regular; `self` is warned back to a legal value during
+    --   parse), local_seed = (long)time(NULL) and :487 seeds the drand48
+    --   stream from the clock. Same deviation shape as the neato corner:
+    --   shape-matched, not byte-gated, corpus-pinned-absent.
+
+    requires: run.engine = fdp
+    requires: has_prefix(run.start_attr, "regular")
+
+    ensures: run.time_seeded
+}
+
+------------------------------------------------------------
+-- Cluster E: the verification contract
+------------------------------------------------------------
+
+rule BitCompareGate {
+    when: RngBitCompareGate(engine, run)
+
+    -- Design doc 4.1 gate + W1 work item 1: a C probe program compiled
+    --   against the SAME glibc, committed under cross-validate/c_harness/,
+    --   prints config.gate_output_count outputs per stream from several
+    --   seeds - including the contract's actual seeds 1 (rand implicit and
+    --   neato/fdp srand48), 123 (sfdp srand) and 0 (sgd rk_seed); an
+    --   #[ignore]d Rust test bit-compares u64/f64 BITS against it. NO
+    --   ENGINE WAVE STARTS BEFORE THIS GATE IS GREEN (the ledger #34 cbrt
+    --   lesson applied before the first engine lands). The gate is the
+    --   spec's verification contract: satisfying these rules IS passing
+    --   the gate.
+
+    ensures: rng_probe_bits_equal_rust_bits(run)
+}
+
+rule IterationCountDeterminism {
+    when: RandomDraw(engine, run)
+
+    -- Design doc 4.3: the convergence loops that pace the draws are
+    --   float-comparison-terminated, so the DRAW COUNT is a function of
+    --   the arithmetic alone - same ops, same order, same widths, same
+    --   count. Defaults: neato major 200 (DFLT_ITERATIONS, stress.h:23),
+    --   KK 100 * nodes (neatoinit.c:1287), SGD 30 (:1285), fdp 600
+    --   (DFLT_maxIters, tlayout.c:97), sfdp 500 (spring_electrical.c:59).
+    --   The maxiter attribute overrides neato (neatoinit.c:1280-1281) and
+    --   fdp (tlayout.c:161-162, late_int over "maxiter"); sfdp reads NO
+    --   maxiter attribute (see the reconciliation note - the doc's
+    --   UNVERIFIED marker resolves here).
+
+    ensures: draw_count_determined_by_arithmetic(run)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant DefaultSeedsAreConstants {
+    -- Design doc 4.2: absent the two clock corners, every stream starts
+    --   from a fixed constant, so two runs of the same input through the
+    --   same build are byte-identical (A1/A2 probes).
+    for r in LayoutRuns:
+        not r.time_seeded implies
+            (r.drand48_seed = config.neato_default_seed
+                or r.drand48_seed = config.fdp_default_seed)
+}
+
+invariant SgdStreamNeverAttributed {
+    -- sgd.c:213 is the only rk_seed call in the tree and its argument is
+    --   the literal 0; no attribute read reaches the MT19937 stream.
+    for r in LayoutRuns:
+        r.sgd_mode implies r.mt_seed = config.sgd_default_seed
+}
+
+invariant ClockCornersAreTheOnlyNondeterminism {
+    -- Design doc 4.4: everything else is deterministic; the deviation
+    --   surface is exactly two shapes (neatoinit.c:946, tlayout.c:485),
+    --   both time-seeded, both corpus-absent.
+    for r in LayoutRuns:
+        r.time_seeded implies
+            (r.start_attr = "random" or has_prefix(r.start_attr, "regular"))
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor SpringFamily {
+    identified_by: LayoutRun where engine in { neato, fdp, sfdp }
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface RngSurface {
+    facing engine: SpringFamily
+
+    provides:
+        StreamTranscription(engine, run)
+        SolverSeed(engine, run)
+        SolverEntry(engine, run)
+        RandomDraw(engine, run)
+        RngBitCompareGate(engine, run)
+
+    contracts:
+        fulfils BitExactRngSequence
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "The neato clock corner writes the chosen seed back with `agset(G, \"start\", ITOS(seed))` (neatoinit.c:947), so the nondeterministic value leaks into canon/dot output of the SAME run. The port will reproduce the write-back shape - but the written text is glibc's %ld rendering of time(NULL) cast through unsigned. Confirm the byte gates treat any run with time_seeded = true as out-of-contract (probe pins only, never goldens)."
+open question "fdp's `start=self` is warned back during parse - does any start value OTHER than digit-led / random / regular survive into tlayout with T_smode != INIT_RANDOM (widening the second clock corner's trigger set)? The read of the parse path (tlayout.c smode parsing) suggests no, but the wave should pin it with a probe when W7 lands."
+
+------------------------------------------------------------
+-- Reconciliation notes for the design doc (2026-10-03 W1 distill)
+------------------------------------------------------------
+
+-- note "The doc's 4.3 UNVERIFIED marker ('sfdp's ctrl->maxiter has no attr
+--   read in tuneControl, sfdpinit.c:200-224, i.e. the maxiter attr does
+--   NOT affect sfdp') RESOLVES AS THE DOC HOPED: tuneControl's attribute
+--   reads (sfdpinit.c:200-224) cover K, repulsiveforce, levels, smoothing,
+--   quadtree, rotation and label_scheme - no maxiter - and the only write
+--   to ctrl.maxiter outside spring_electrical_control_new is none; the
+--   500 default (spring_electrical.c:59) governs every run. neato reads
+--   maxiter at neatoinit.c:1280-1281 and fdp at tlayout.c:161-162. The
+--   doc's pin-a-probe obligation is discharged by this reading; the wave
+--   may still add the probe as belt-and-braces."
+-- note "All 4.1 table anchors re-verified at the cited lines, with two
+--   line-number nudges: the neato clock corner spans neatoinit.c:941-948
+--   (the doc's ':943-947'; the time read + write-back are :946-:947), and
+--   checkStart's default-1 seed sits at :983 with the unconditional
+--   srand48 at :989 (doc's ':978-991' and ':982' - same sites). The doc's
+--   'lib/sparse/general.c:25-28' drand() definition lands at :25-27. No
+--   semantic discrepancies found."
+-- note "The doc's 4.1 note 'only three transcriptions are needed' is
+--   accurate as of this build: the HAVE_DRAND48/HAVE_SRAND48 shims
+--   (neatoinit.c:50-52, utils.c:1548-1557) are compiled out
+--   (config.h:90/:195), so nothing in the spring family consumes the
+--   rand()-derived drand48 imitation. If a future build flips those
+--   macros, the contract changes shape - this spec pins the
+--   config.h:90/:195 state."

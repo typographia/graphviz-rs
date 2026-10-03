@@ -1,0 +1,481 @@
+-- allium: 3
+-- ccomps-pack.allium
+--
+-- Scope: lib/pack/ccomps.c (519 lines) as it stands in Graphviz 16.1.0 -
+--   connected-component decomposition over the CGRAPH MODEL (not dot's fast
+--   graph): `ccomps` (plain splitting), `pccomps` (the pinned/packed
+--   variant), `isConnected`, plus the shared visited-marking protocol and
+--   `graphviz_node_induce` (lib/cgraph/node_induce.c), which is the partner
+--   primitive every component consumer calls to pull edges into the edge-less
+--   component subgraphs.  Also pinned: the pin flag the pccomps variant reads
+--   (ND_pinned, const.h:247-249, macros.h:17) and the consumer-side gating at
+--   the call sites W1's engines own (sfdpinit.c:268, twopiinit.c:102,
+--   circularinit.c:126, neatoinit.c:1386).
+-- Source of truth: Graphviz 16.1.0 C sources at
+--   /home/nzinfo/src.svg/graphviz-16.1.0 - lib/pack/ccomps.c,
+--   lib/cgraph/node_induce.c, lib/cgraph/edge.c (agfstedge order),
+--   lib/common/{macros.h,const.h}, lib/neatogen/neatoinit.c (user_pos,
+--   neato_layout), lib/fdpgen/layout.c (pos parsing).  Each rule cites the
+--   file:line it was distilled from.  Port counterpart (W1 work item 2):
+--   graphviz/src/layout/support/ccomps.rs - pack.rs:48-50 documents the gap
+--   today.
+-- Excludes: `cccomps` + `mapClust` + their helpers (deriveClusters,
+--   deriveGraph, unionNodes, projectG, subgInduce, ccomps.c:218-499) - the
+--   cluster-aware decomposition dot uses (dotinit.c:465); the port deferred
+--   that branch at the T7 boundary (dotinit.rs:1040) and the W1 work item
+--   names only ccomps/pccomps/isConnected/nodeInduce.  Also excludes the
+--   putGraphs/putRects packing geometry itself (support/pack.rs, already
+--   ported) and dotgen's decomp.c fast-graph components (specified by
+--   dot-rank-order.allium).  No node INDUCED-EDGE mutation beyond
+--   graphviz_node_induce's own insert is in scope.
+--
+-- ## brief-claims audit (task brief vs C)
+--
+-- (1) The brief's "ND_id/ND_comp writes" and "size-vs-count thresholds" DO
+--     NOT EXIST in ccomps.c 16.1.0.  The visited-marking store is ND_mark,
+--     driven through the markfn indirection (ccomps.c:35-41, :96-102); the
+--     results land in the RETURNED ARRAY of subgraphs plus the *ncc out
+--     parameter (LIST_DETACH, ccomps.c:213-215/:171-173) - no ND_rank or
+--     ND_comp field is written anywhere in the file.  `ND_comp` exists only
+--     as a dotgen-local alias for ND_hops (rank.c:555) used by
+--     connect_components/readout_levels, never by pack.  There are no
+--     size-vs-count thresholds in ccomps.c (component splitting is exact;
+--     thresholds live in pack.c's geometry, out of scope).  Reported to the
+--     controller for reconciliation with the brief text.
+-- (2) The brief's path "lib/common/adjust.c" is lib/neatogen/adjust.c in
+--     this tree (noted in that spec).
+-- (3) `isConnected` has NO in-tree caller - pack.h:107 declares it and
+--     ccomps.c:506 defines it, nothing else references it (grep over lib/).
+--     The port still implements it: it is public pack API (W1 work item 2).
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+enum PinState {
+    unpinned | position_set | position_fixed | position_pinned
+}
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity Graph {
+    node_count: Integer                    -- agnnodes(g)
+    node_count_zero: Boolean               -- agnodes(g) == 0 guard
+
+    nodes: PackNode with graph = this
+    edges: PackEdge with graph = this
+    components: Component with graph = this
+}
+
+entity PackNode {
+    graph: Graph
+    mark: Boolean                          -- ND_mark, the shared visited
+                                           --   store (types.h ND_mark;
+                                           --   markFn ccomps.c:96-102)
+    pinned: PinState                       -- ND_pinned (types.h:519);
+                                           --   const.h:247-249 values
+
+    component: Component                   -- the component holding this node
+                                           --   after a decomposition (total:
+                                           --   every node lands somewhere)
+}
+
+entity PackEdge {
+    graph: Graph
+    tail: PackNode
+    head: PackNode
+}
+
+entity Component {
+    graph: Graph                           -- the graph decomposed (agsubg
+                                           --   father)
+    name: String                           -- prefix + decimal discovery
+                                           --   index (ccomps.c:203-205)
+    discovery_index: Integer               -- position in the returned array
+                                           --   = LIST append order
+    contains_pinned: Boolean               -- true for the pccomps pinned
+                                           --   component
+
+    members: PackNode with component = this
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    default_component_prefix: String = "_cc_"   -- setPrefix fallback,
+                                                --   ccomps.c:104-109
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+-- Cluster A: ccomps (ccomps.c:185-216)
+------------------------------------------------------------
+
+rule EmptyGraphYieldsNoComponents {
+    when: ComponentScan(engine, graph)
+
+    -- ccomps.c:190-193: `if (agnnodes(g) == 0) { *ncc = 0; return NULL; }`.
+    --   The empty-graph exit precedes every other effect - no mark clearing,
+    --   no subgraph creation, no name buffer.  pccomps has the same guard at
+    --   ccomps.c:129-132.
+
+    requires: graph.node_count = 0
+
+    ensures:
+        graph.components.count = 0
+        and decomposition_array_absent(graph)
+}
+
+rule ComponentsDiscoveredInCreationOrder {
+    when: ComponentScan(engine, graph)
+
+    -- ccomps.c:197-210: every node's mark is cleared first (:197-198, the
+    --   unmark loop over agfstnode/agnxtnode), then ONE scan in creation
+    --   order (agfstnode/agnxtnode = the cgraph main-list insertion order,
+    --   P16) walks the graph: the first UNMARKED node of the scan opens a
+    --   component (ccomps.c:200-202), the walk claims its entire connected
+    --   set (mark-on-push makes already-claimed starts no-ops), and the
+    --   finished component is APPENDED to the list (:209).  The returned
+    --   array (LIST_DETACH, :213-215) therefore lists components in DISCOVERY
+    --   order, and discovery order is a function of node creation order
+    --   alone - there is no size ranking, no ordering by degree, no
+    --   threshold of any kind (see brief-claims audit item 1).
+
+    requires: graph.node_count > 0
+
+    ensures:
+        components_ordered_by_discovery(graph)
+        and component_discovery_follows_creation_order(graph)
+}
+
+rule ComponentNamingRule {
+    when: ComponentScan(engine, graph)
+
+    -- ccomps.c:203-205 + :104-109 (setPrefix) + :83-92 (isLegal): the
+    --   caller's prefix is used only when it is non-NULL and every character
+    --   is alphanumeric or '_' (isLegal); the EMPTY string IS legal (the
+    --   isLegal loop accepts it), so an empty prefix yields bare-index names.
+    --   NULL or an illegal prefix falls back to "_cc_" (:104-107).  The name
+    --   is the prefix followed by the component's LIST index formatted in
+    --   decimal (agxbprint "%" PRISIZE_T, :204) - "_cc_0", "_cc_1", ... -
+    --   computed at CREATION time from LIST_SIZE(&ccs), i.e. the discovery
+    --   index.  All three entry points share this helper (ccomps.c:203,
+    --   pccomps :145/:160, cccomps :467, isConnected does not name).
+    --   Consumers pass NULL today (sfdpinit.c:268, twopiinit.c:102,
+    --   circularinit.c:126, dotinit.c:465) so the default prefix is the
+    --   exercised path.
+
+    ensures:
+        for c in graph.components:
+            c.name = component_name(config.default_component_prefix, c.discovery_index)
+}
+
+rule DepthFirstWalkProtocol {
+    when: ComponentScan(engine, graph)
+
+    -- ccomps.c:63-81 (dfs) with :50-61 (push/pop): the component walk is an
+    --   ITERATIVE LIFO walk - push marks the node and appends at the BACK of
+    --   the list (:50-53), pop removes from the BACK (:55-61), so the next
+    --   expansion is always the most recently discovered node.  Each popped
+    --   node increments the count, runs the action (insertFn, :94 - insert
+    --   the node into the component subgraph via agsubnode(state, n, 1)), and
+    --   scans its edges with agfstedge/agnxtedge (:73): the cgraph undirected
+    --   iterator yields ALL OUT-EDGES FIRST (agfstout, edge.c:89-95) then ALL
+    --   IN-EDGES (agfstin), skipping the self-loop duplicates in the in-edge
+    --   half (edge.c:104-110 do-while on rv->node == n).  The opposite
+    --   endpoint (:74-75 - tail when tail != n else head) is pushed unless
+    --   already marked (:76-77); self-loops therefore never re-push.  The
+    --   mark is set at PUSH time, so a node enters the stack once and the
+    --   count returned (:80) equals the component's node count exactly.
+    --   CONSEQUENCE (observable): the component subgraph's node list order is
+    --   the pop order - creation order of the seed, then depth-first from
+    --   the last pushed neighbor - because agsubnode appends.
+
+    ensures:
+        walk_is_lifo_mark_on_push(graph)
+        and component_node_list_order_is_pop_order(graph)
+}
+
+rule ComponentSubgraphsCarryNoEdges {
+    when: ComponentScan(engine, graph)
+
+    -- Header contract, ccomps.c:176-184 (and :111-122 for pccomps): the
+    --   component subgraphs contain NODES ONLY - "the component subgraphs do
+    --   not contain any edges. These must be obtained from the root graph."
+    --   dfs's action inserts nodes (insertFn, :94); nothing inserts edges.
+    --   Every consumer therefore calls graphviz_node_induce on the component
+    --   before laying it out (sfdpinit.c:280, twopiinit.c:129,
+    --   neatoinit.c:1392 - see NodeInduceContract).  The subgraphs are
+    --   created with agsubg(g, name, 1) (:205) - real registered subgraphs of
+    --   the decomposed graph, in creation order.
+
+    ensures:
+        for c in graph.components:
+            component_has_no_edges(c)
+}
+
+------------------------------------------------------------
+-- Cluster B: pccomps (ccomps.c:111-174)
+------------------------------------------------------------
+
+rule PinnedNodesShareOneComponent {
+    when: PinnedComponentScan(engine, graph)
+
+    -- ccomps.c:141-154: a FIRST pass over nodes in creation order visits
+    --   only nodes that are unmarked AND pinned (`marked || !isPinned ->
+    --   continue`, :142-143).  The first such node creates THE pinned
+    --   component subgraph and appends it immediately (:144-151 - note the
+    --   append happens BEFORE the walk here, unlike ccomps.c:209 which
+    --   appends after); every subsequent unmarked pinned node seeds an
+    --   ADDITIONAL dfs into the SAME subgraph (:153).  Pinned nodes in one
+    --   connected region are marked by the first walk, so only genuinely
+    --   disconnected pinned groups re-seed - and all of them still land in
+    --   the one pinned component.  Header contract (:111-118): "All pinned
+    --   nodes are in one component."
+
+    ensures:
+        for n in graph.nodes:
+            is_pinned(n) implies n.component.contains_pinned
+}
+
+rule PinnedComponentIsFirst {
+    when: PinnedComponentScan(engine, graph)
+
+    -- ccomps.c:150 + :171-173: the pinned component is appended before any
+    --   other component exists, so it is ccs[0] - "the first component is
+    --   the one containing the pinned nodes" (:118).  The second pass
+    --   (:157-167) then splits the REMAINING unmarked nodes exactly as
+    --   ccomps does - same naming, same discovery order, appended after the
+    --   pinned component.  When no pinned node exists the first pass creates
+    --   nothing and pccomps degenerates to ccomps.
+
+    ensures:
+        for c in graph.components:
+            c.contains_pinned implies c.discovery_index = 0
+}
+
+rule PccompsReturnContract {
+    when: PinnedComponentScan(engine, graph)
+
+    -- ccomps.c:170 `*pinned = pin;` with pin set only at :151: the flag is
+    --   true iff at least one pinned node was found, written on EVERY
+    --   non-empty return.  The empty-graph early return (:129-132) exits
+    --   BEFORE the write, so *pinned is left UNSET for an empty graph - the
+    --   caller hazard is real (neatoinit.c:1384 declares `bool pin;`
+    --   uninitialized) but unreachable today because the flag is only read
+    --   inside the `n_cc > 1` branch (neatoinit.c:1388-1403).  The header
+    --   comment (:117) says "If pinned is non-null" but the code does not
+    --   guard NULL - passing NULL is a segfault; callers pass an address
+    --   (neatoinit.c:1386).
+
+    requires: graph.node_count > 0
+
+    ensures:
+        pinned_flag_reported(graph)
+}
+
+rule PinnedFlagSource {
+    when: PinnedComponentScan(engine, graph)
+
+    -- isPinned(n) == (ND_pinned(n) == P_PIN) (macros.h:17).  ND_pinned is a
+    --   three-valued + zero field (const.h:247-249): P_SET = 1 "position
+    --   supplied by user", P_FIX = 2 "position fixed during topological
+    --   layout", P_PIN = 3 "position fixed".  For the neato family P_PIN is
+    --   earned ONLY through the pos attribute: a trailing '!' on a parsed
+    --   `pos` value or a true `pin` attribute upgrades P_SET to P_PIN
+    --   (user_pos, neatoinit.c:95-96 for 3D and :118-119 for 2D; any parsed
+    --   pos first sets P_SET, :87/:100).  fdp's bbox pos parsing has the
+    --   same '!' / '?' / bare shape (fdpgen/layout.c:326-331: '!' -> P_PIN,
+    --   '?' -> P_FIX, bare -> P_SET).  A node with no pos at all stays
+    --   unpinned (0).  hasPos/isFixed (macros.h:18-19) are the > 0 / > P_SET
+    --   projections - other passes' vocabulary, not pccomps'.
+
+    ensures:
+        for n in graph.nodes:
+            n.pinned = position_pinned iff pos_attribute_fixed(n)
+}
+
+------------------------------------------------------------
+-- Cluster C: graphviz_node_induce (lib/cgraph/node_induce.c)
+------------------------------------------------------------
+
+rule NodeInduceContract {
+    when: EdgeInduction(engine, component)
+
+    -- node_induce.c:12-38: edgeset defaults to the ROOT graph when NULL
+    --   (:16-18); when the target IS the edge set the call is a no-op
+    --   returning 0 (:22-24 - "the graph already contains all the edges").
+    --   Otherwise, for every node of the target in creation order and each
+    --   of its OUT-edges in the edge set (:27-29), the edge is copied into
+    --   the target (agsubedge, created) exactly when the edge's HEAD is
+    --   already a node of the target (:30-33), counting each copy (:32-34).
+    --   Returns the number of edges added (:37).  Consumers use the count
+    --   only for the cccomps verbose line; ccomps/pccomps consumers discard
+    --   it ((void) casts, sfdpinit.c:280, twopiinit.c:129, neatoinit.c:1392).
+    --   A self-loop induces (head == the node, in the target); an edge whose
+    --   head left the component does not - which is precisely how the
+    --   edge-less component subgraphs acquire their internal edges and
+    --   nothing else.
+
+    ensures:
+        for e in component.graph.edges:
+            (e.tail in component.members and e.head in component.members)
+                implies (e in component_induced_edges(component))
+}
+
+------------------------------------------------------------
+-- Cluster D: isConnected (ccomps.c:501-519)
+------------------------------------------------------------
+
+rule IsConnectedContract {
+    when: ConnectivityProbe(engine, graph)
+
+    -- ccomps.c:506-519: an empty graph is CONNECTED (returns 1, :507-508);
+    --   otherwise every node's mark is cleared (:511-512), ONE walk runs
+    --   from the FIRST node in creation order (:514) with a NULL action (no
+    --   subgraph, :510), and the graph is connected iff the walk count
+    --   reaches agnnodes (:516-518).  The header comment (:504) promises
+    --   "-1 if the graph is error" but NO code path returns -1 in 16.1.0 -
+    --   the error branch is dead; the port reproduces the two-valued
+    --   behavior, not the doc.  SIDE EFFECT: the probe mutates the shared
+    --   ND_mark store - afterwards exactly the first component's nodes are
+    --   marked and the rest are clear (no unmark-on-exit).
+
+    ensures:
+        connectivity_verdict_from_first_walk(graph)
+}
+
+------------------------------------------------------------
+-- Cluster E: the shared marking protocol and consumer gating
+------------------------------------------------------------
+
+rule MarkProtocolSharedStore {
+    when: ComponentScan(engine, graph)
+
+    -- The markfn indirection (ccomps.c:35-41, :43-46, :96-102): mark
+    --   queries (-1), sets (1) and clears (0) map onto ND_mark, the SAME
+    --   node field other passes use; cccomps swaps in a private record mark
+    --   (clMarkFn, :348-355) but ccomps/pccomps/isConnected do not.  All
+    --   three clear every node's mark at entry (ccomps.c:197-198, pccomps
+    --   :137-138, isConnected :511-512), so repeated calls are safe; NONE
+    --   clears on exit.  After a ccomps/pccomps run every node is marked
+    --   (each belongs to some component); after isConnected only the first
+    --   component is.  The port must model this as real observable state
+    --   (one mark store per graph), not a local visited set.
+
+    ensures:
+        for n in graph.nodes:
+            n.mark
+}
+
+rule ConsumerGatingRule {
+    when: ComponentConsumption(engine, graph)
+
+    -- The W1-relevant call sites:
+    --   * sfdp (sfdpinit.c:267-291): ccomps(g, &ncc, 0) at :268; ncc == 1
+    --     lays the whole graph with no decomposition side effects (:269-272);
+    --     ncc > 1 induces + lays each component in discovery order and packs
+    --     them (:273-287); every component subgraph is deleted afterwards
+    --     (:288-290) and the array freed (:291).
+    --   * twopi (twopiinit.c:100-131) and circo (circularinit.c:126-...):
+    --     the same ccomps(..., 0) shape, per-component circle/block layout
+    --     with graphviz_node_induce first (twopiinit.c:129); circo iterates
+    --     the components unconditionally (no ncc == 1 shortcut,
+    --     circularinit.c:126-131).
+    --   * neato (neatoinit.c:1380-1426): pccomps(g, &n_cc, cc_pfx, &pin) at
+    --     :1386 under `Pack >= 0`; n_cc == 1 lays the whole graph
+    --     (:1410-1415); n_cc > 1 induces + lays + splines each component
+    --     (:1390-1398) and packs with pinfo.fixed[0] = true IFF pin
+    --     (:1399-1407 - the PINNED component is the one held fixed during
+    --     packing, all others move); component subgraphs deleted
+    --     (:1420-1425).
+
+    ensures: consumer_layout_components_in_discovery_order(graph)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant ComponentPartition {
+    -- ccomps.c:200-210 / pccomps.c:141-167: mark-on-push visits each node
+    --   exactly once across the whole run, so the components partition the
+    --   node set with no overlap and no remainder.
+    for g in Graphs:
+        for n in g.nodes:
+            n.component in g.components
+            and count_components_containing(g, n) = 1
+}
+
+invariant NoCrossComponentEdge {
+    -- Connectivity is defined by edge traversal (ccomps.c:73-78 walks every
+    --   agfstedge/agnxtedge), so an edge's endpoints can never land in
+    --   different components - the "edges across components" question has a
+    --   empty answer set by construction.
+    for e in PackEdges:
+        e.tail.component = e.head.component
+}
+
+invariant ComponentCountMatchesScans {
+    -- The component count is exactly the number of walk seeds: 1 per
+    --   unmarked scan hit (ccomps.c:200-209), 1 for the pinned pass plus 1
+    --   per remaining-region seed (pccomps.c:141-167).  No upper or lower
+    --   size bound participates.
+    for g in Graphs:
+        g.components.count = count_walk_seeds(g)
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor LayoutEngine {
+    identified_by: Graph where node_count > 0
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface PackDecomposition {
+    facing engine: LayoutEngine
+
+    provides:
+        ComponentScan(engine, graph)
+        PinnedComponentScan(engine, graph)
+        ConnectivityProbe(engine, graph)
+        EdgeInduction(engine, component)
+        ComponentConsumption(engine, graph)
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "ccomps' cluster-aware siblings `cccomps`/`mapClust` (ccomps.c:218-499, consumers at dotinit.c:400/:426/:465) are outside the W1 work item and outside this spec; dot's port deferred that branch at the T7 boundary (dotinit.rs:1040). Which wave or spec owns cluster-aware decomposition - a future ccomps-pack extension or the dot wave that finally ports dotinit.c:453-506?"
+open question "pccomps leaves *pinned UNWRITTEN on the empty-graph early return (ccomps.c:129-132 exits before :170), and does not guard a NULL pinned pointer despite the header comment (:117). The port must pick a shape (Rust forces an initialized bool); initialize-to-false with a documented deviation, or keep a loud boundary?"
+open question "isConnected has no in-tree caller (pack.h:107 is the only reference outside its definition) and its documented -1 error branch is dead code in 16.1.0 (ccomps.c:504 vs :506-519). W1 lists it as a deliverable - implement as dead API for surface parity (two-valued, mark-mutating), or drop it and record the API gap?"
+
+------------------------------------------------------------
+-- Reconciliation notes for the design doc (2026-10-03 W1 distill)
+------------------------------------------------------------
+
+-- note "The W1 brief's phrase 'ND_id/ND_comp writes' and 'size-vs-count
+--   thresholds' does not match C 16.1.0: ccomps.c writes NO per-node
+--   component identifier anywhere (the visited store is ND_mark, and the
+--   decomposition result is the returned subgraph array + *ncc,
+--   ccomps.c:171-173/:213-215), and the file contains no size/count
+--   threshold logic.  `ND_comp` is a dotgen-local alias for ND_hops
+--   (lib/dotgen/rank.c:555) belonging to dotgen's connect_components /
+--   readout_levels - a DIFFERENT decomposition layer, already specified in
+--   dot-rank-order.allium (ConnectedComponentsOfFastGraph).  The spec above
+--   pins the C facts; the brief text needs correcting at reconciliation."
+-- note "fdpgen/comp.c findCComp (fdpgen/comp.c:93/:105/:116) keeps its own
+--   component finder for fdp and is explicitly NOT this file's API (W1
+--   brief: 'fdp keeps its own findCComp, its own wave item'); its pinned
+--   check (comp.c:93) shares the PinState vocabulary defined here."

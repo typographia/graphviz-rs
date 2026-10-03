@@ -1,0 +1,589 @@
+-- allium: 3
+-- adjust-overlap.allium
+--
+-- Scope: the overlap-adjustment family AS COMPILED IN THIS BUILD -
+--   lib/neatogen/adjust.c (1089 lines; the brief's "lib/common/adjust.c" is
+--   this file - there is no adjust.c under lib/common in 16.1.0) plus
+--   scAdjust from lib/neatogen/constraint.c:755-838 and the attribute
+--   helpers it shares.  Pinned: the adjustMode lookup table exactly as this
+--   build's preprocessor state selects it (HAVE_GTS UNDEF config.h:123,
+--   SFDP DEFINED config.h:313, DIGCOLA DEFINED config.h:17, IPSEPCOLA
+--   DEFINED config.h:258 - so the AM_PRISM table row is absent and the
+--   fallback AM_PRISM row is print-null; overlap=false resolves to AM_VOR,
+--   the design doc's A8 probe), the attribute parsers (overlap / sep / esep
+--   / scale / normalize / overlap_scaling / voro_margin), the
+--   removeOverlapWith dispatch, normalize / simpleScale / angleSet,
+--   scAdjust's three regimes, getSizes, and the VORONOI-STACK BEHAVIORAL
+--   CONTRACT (vAdjust / sAdjust observable semantics only - the Fortune
+--   Voronoi transcription is separately verified; the spec pins what the
+--   output satisfies, not how the sweep moves sites).
+-- Source of truth: Graphviz 16.1.0 C sources at
+--   /home/nzinfo/src.svg/graphviz-16.1.0 - lib/neatogen/{adjust.c,adjust.h,
+--   constraint.c}, lib/common/{utils.c mapBool,arith.h RADIANS},
+--   lib/sfdpgen/sfdpinit.c (gating), lib/neatogen/neatoinit.c (gating).
+--   Each rule cites the file:line it was distilled from.
+-- Port counterparts (W1 work item 5): layout/neato/adjust.rs + the Fortune
+--   Voronoi stack modules; cAdjust and vpscAdjust's SOLVERS are W5c (the
+--   DISPATCH to them is specified here and is W1).
+-- Excludes: the cAdjust constraint solver itself (constraint.c:1-753,
+--   W5c), the vpsc/ipsep cola library (lib/vpsc, W5c - but note IPSEPCOLA
+--   is DEFINED in this build, so overlap=vpsc/ipsep are LIVE dispatch
+--   targets, unlike prism), fdpAdjust (compiled out with HAVE_GTS), and
+--   the internal Voronoi algorithm steps (site.c/heap.c/edges.c/... -
+--   contract-only here).
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+-- adjust.h:26-32. The C ENUM ORDER IS LOAD-BEARING: removeOverlapWith gates
+-- its dispatch on `am->mode > AM_SCALE` (adjust.c:915), so the numeric
+-- order below is the contract, not a naming convenience. Numeric values in
+-- order: am_none=0, am_vor=1, am_scale=2, am_nscale=3, am_scalexy=4,
+-- am_ortho=5 ... am_porthoyx=12, am_compress=13, am_vpsc=14, am_ipsep=15,
+-- am_prism=16.
+enum AdjustMode {
+    am_none | am_vor | am_scale | am_nscale | am_scalexy
+    | am_ortho | am_ortho_yx | am_orthoxy | am_orthoyx
+    | am_portho | am_portho_yx | am_porthoxy | am_porthoyx
+    | am_compress | am_vpsc | am_ipsep | am_prism
+}
+
+------------------------------------------------------------
+-- Value Types
+------------------------------------------------------------
+
+value AdjustData {
+    mode: AdjustMode                       -- adjust.h:34-39 adjust_mode
+    print: String                          -- human label, "" for am_none
+    value: Integer                         -- prism iteration budget only
+    scaling: Decimal                       -- prism overlap_scaling only
+}
+
+value Expand {
+    x: Decimal                             -- adjust.h:41-44 expand_t
+    y: Decimal
+    do_add: Boolean                        -- true = x/y are points (inches
+                                           --   after PS2INCH at call sites)
+}
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity LayoutGraph {
+    overlap_attr: String?                  -- agget "overlap" (adjust.c:864)
+    normalize_attr: String?                -- agget "normalize" (:699)
+    scale_attr: String?                    -- agget "scale" (:876)
+    sep_attr: String?                      -- agget "sep" (:1051)
+    esep_attr: String?                     -- agget "esep" (:1053/:1076)
+    overlap_scaling_attr: String?          -- agfindgraphattr "overlap_scaling"
+                                           --   (:810)
+    voro_margin_attr: String?              -- agget "voro_margin" (:109)
+    ndim: Integer                          -- Ndim (globals.h:65); sfdp gates
+                                           --   on == 2 (sfdpinit.c:230)
+    overlap_removed: Boolean               -- removeOverlapWith returned
+                                           --   nonzero (nodes moved)
+    plan: AdjustData?                      -- the resolved adjust_data
+    node_margin: Expand?                   -- sepFactor(g) result
+                                           --   (adjust.c:133), polygon or
+                                           --   box margin for the solvers
+
+    nodes: AdjustNode with graph = this
+}
+
+entity AdjustNode {
+    graph: LayoutGraph
+    pos_x: Decimal                         -- ND_pos[n][0]
+    pos_y: Decimal                         -- ND_pos[n][1]
+    width: Decimal                         -- ND_width, INCHES (adjust.c:521)
+    height: Decimal                        -- ND_height, inches (:522)
+    id: Integer                            -- ND_id (creation order)
+    half_width_padded: Decimal             -- sizes[id*2]   = w/2 + pad.x
+    half_height_padded: Decimal            -- sizes[id*2+1] = h/2 + pad.y
+    is_edgelabel_stand_in: Boolean         -- name starts "|edgelabel|"
+                                           --   (:507-509)
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    dflt_margin: Decimal = 4               -- DFLT_MARGIN, adjust.h:24 (points)
+    sep_fact: Decimal = 0.8                -- SEPFACT, adjust.c:45
+    bbox_incr: Decimal = 0.05              -- incr, adjust.c:47-49
+    voro_margin_default: Decimal = 0.05    -- adjust.c:110
+    overlap_scaling_default: Decimal = -4.0   -- adjust.c:810 late_double dflt
+    prism_default_value: Integer = 1000    -- adjust.c:809 (dead in this build,
+                                           --   see PrismWarnsFallsToVoronoi)
+    iszero_epsilon: Decimal = 0.000000001  -- ISZERO, adjust.c:868
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+-- Cluster A: mode resolution (adjust.c:776-866)
+------------------------------------------------------------
+
+rule AdjustModeTableShape {
+    when: ModeResolution(engine, graph)
+
+    -- adjust.c:776-800, as THIS build compiles it. The static table is
+    --   index-addressed: adjustMode[0] is the overlap=TRUE answer and
+    --   adjustMode[1] the overlap=FALSE answer (:772-775). With HAVE_GTS
+    --   undefined (config.h:123) the `#if defined(HAVE_GTS) &&
+    --   defined(SFDP)` prism row (:778-780) is COMPILED OUT, so the table
+    --   is: [0] {am_none, "", "none"}; [1] {am_vor, "voronoi", "Voronoi"};
+    --   [2] {am_nscale, "scale", "scaling"}; [3] {am_compress, "compress"};
+    --   [4] {am_vpsc, "vpsc"}; [5] {am_ipsep, "ipsep"}; [6] {am_scale,
+    --   "oscale"}; [7] {am_scalexy, "scalexy"}; [8..15] the eight ortho/
+    --   portho rows in adjust.h order; then the `#if !(HAVE_GTS && SFDP)`
+    --   row {am_prism, "prism", print=NULL} (:796-798); then the {0}
+    --   sentinel (:799). CONSEQUENCE (the A8 oracle probe): overlap=false
+    --   reads adjustMode[1].mode = AM_VOR in this build; in a GTS build the
+    --   same index is AM_PRISM. The port must build the table for THIS
+    --   build's preprocessor state, not the GTS shape.
+
+    ensures:
+        table_index_one_is_am_vor(graph)
+        and table_index_zero_is_am_none(graph)
+}
+
+rule OverlapSpellingMap {
+    when: ModeResolution(engine, graph)
+
+    -- adjust.c:814-861 (getAdjustMode): empty or absent string -> adjustMode[0]
+    --   = am_none with print "" (:816-819). Otherwise the table is scanned
+    --   FROM INDEX 1 (:815 `adjustMode + 1`) with case-INSENSITIVE exact
+    --   match (strcasecmp, :822), plus a PREFIX match granted only to the
+    --   prism row (`ap->mode == AM_PRISM && strncasecmp(s, "prism", 5)`,
+    --   :823-825 - prism takes numeric suffixes). The spellings therefore
+    --   map, in this build: "voronoi"->am_vor; "scale"->am_nscale;
+    --   "compress"->am_compress; "vpsc"->am_vpsc; "ipsep"->am_ipsep;
+    --   "oscale"->am_scale; "scalexy"->am_scalexy; "ortho"->am_ortho;
+    --   "ortho_yx"->am_ortho_yx; "orthoxy"->am_orthoxy;
+    --   "orthoyx"->am_orthoyx; "portho"->am_portho; "portho_yx"->
+    --   am_portho_yx; "porthoxy"->am_porthoxy; "porthoyx"->am_porthoyx;
+    --   "prism"+anything->am_vor after the unsupported warning (see
+    --   PrismWarnsFallsToVoronoi). FIRST match wins and stops the scan
+    --   (:835-836 break).
+
+    ensures: spellings_resolve_per_table(graph)
+}
+
+rule PrismWarnsFallsToVoronoi {
+    when: ModeResolution(engine, graph)
+
+    -- adjust.c:826-835 with this build's rows: the only row matching
+    --   "prism..." is the print-NULL row (:797), so a match takes the
+    --   warning branch (:827-830): agwarningf("Overlap value \"%s\"
+    --   unsupported - ignored\n", ap->attrib) - the printed token is always
+    --   literally "prism" - and then `ap = &adjustMode[1]` REBINDS the row
+    --   before mode/print are copied (:831-832), so the caller receives
+    --   am_vor / "Voronoi". Because the rebound row is am_vor, the
+    --   `if (ap->mode == AM_PRISM) setPrismValues(...)` at :833-834 does NOT
+    --   fire: in this build NO path parses the prism suffix or sets
+    --   plan.value/plan.scaling (setPrismValues :803-811 is dead code, and
+    --   callers pass uninitialized adjust_data locals - sfdpinit.c:228). The
+    --   AM_PRISM dispatch case in removeOverlapWith is likewise compiled
+    --   out (:937-942), so prism cannot reach a prism solver by any route.
+
+    requires: graph.overlap_attr != null
+    requires: has_prefix(graph.overlap_attr, "prism")
+
+    ensures:
+        graph.plan.mode = am_vor
+        and prism_unsupported_warning_emitted(graph)
+}
+
+rule BoolFallbackAndWarning {
+    when: ModeResolution(engine, graph)
+
+    -- adjust.c:839-856: when no table row matched, the string goes through
+    --   the boolean machinery: v = mapbool(s) = mapBool(s, false) and
+    --   unmappable = (v != mapBool(s, true)) (:840-841). mapBool
+    --   (utils.c:325-339): NULL/empty -> the given default; case-insensitive
+    --   "false"/"no" -> false; "true"/"yes" -> true; a digit-led string ->
+    --   atoi(s) != 0; anything else -> the given default. So:
+    --   "false"/"no"/digit-0-led -> v=false, no warning, am_vor (table[1]);
+    --   "true"/"yes"/nonzero-number-led -> am_none (table[0]), no warning;
+    --   anything else (e.g. "banana") -> v disagrees with the true-default
+    --   read, warning "Unrecognized overlap value \"%s\" - using false"
+    --   (:842-844) and am_vor. The `if (dp->mode == AM_PRISM)` at :854-855
+    --   cannot fire in this build (neither table slot is am_prism).
+
+    ensures:
+        graph.overlap_attr = "false" implies graph.plan.mode = am_vor
+        graph.overlap_attr = "true" implies graph.plan.mode = am_none
+}
+
+rule OverlapAbsentOrCallerDefault {
+    when: ModeResolution(engine, graph)
+
+    -- adjust.c:863-866 (graphAdjustMode): the attribute is read once; an
+    --   ABSENT attribute falls to the caller's dflt string, which may be
+    --   NULL, and NULL degrades to "" (:865). neato passes 0/NULL
+    --   (neatoinit.c:1366); sfdp passes 0 in this build because its
+    --   "prism0" default is HAVE_GTS-gated (sfdpinit.c:240-244 - the
+    --   #else branch at :243 is the live one). An absent overlap attribute
+    --   therefore resolves to am_none for both engines here. The Verbose
+    --   trace "overlap: %s value %d scaling %.04f" (:858-860) prints
+    --   plan.value/plan.scaling, which no live path initializes in this
+    --   build (see open question).
+
+    ensures: mode_resolution_uses_overlap_or_default(graph)
+}
+
+------------------------------------------------------------
+-- Cluster B: removeOverlapWith dispatch (adjust.c:898-982)
+------------------------------------------------------------
+
+rule SmallGraphBypass {
+    when: OverlapRemoval(engine, graph)
+
+    -- adjust.c:903-904: fewer than two nodes -> return 0 immediately; no
+    --   normalize, no scale, no solver. removeOverlapAs shares the guard
+    --   (:990-991) before parsing.
+
+    requires: graph.nodes.count < 2
+
+    ensures: graph.overlap_removed = false
+}
+
+rule NormalizeAndScaleAlwaysRun {
+    when: OverlapRemoval(engine, graph)
+
+    -- adjust.c:905-910: normalize (normalize= rotation) and simpleScale
+    --   (scale= multiplication) run BEFORE the mode is consulted, and their
+    --   combined nret is returned even when the mode is am_none - overlap
+    --   removal being off does not turn off normalize/scale. am_none then
+    --   returns nret without any solver (:909-910).
+
+    requires: graph.nodes.count >= 2
+
+    ensures: normalize_and_scale_precede_solver(graph)
+}
+
+rule DispatchGateAndArms {
+    when: OverlapRemoval(engine, graph)
+
+    -- adjust.c:915-957: modes with numeric value > am_scale (see the enum
+    --   order note) dispatch per mode - am_nscale -> scAdjust(g, 1)
+    --   (:917-918); am_scalexy -> scAdjust(g, 0) (:920-921); the eight
+    --   ortho/portho modes -> cAdjust(g, mode) with ret hard-set to 0
+    --   (:923-932 - cAdjust's own return is DISCARDED, so the ortho arm
+    --   never reports movement); am_compress -> scAdjust(g, -1)
+    --   (:934-935); am_vpsc -> vpscAdjust(G) (:947-949, LIVE: IPSEPCOLA is
+    --   defined, config.h:258); am_ipsep -> `return nret` with no solver
+    --   (:944-945, overlap handling happened during layout); the am_prism
+    --   case is compiled out (:937-942) and unreachable anyway; the
+    --   default arm warns "Unhandled adjust option %s" unless the mode is
+    --   am_vor or am_scale (:951-954) - and that warning is UNREACHABLE in
+    --   this build because every producible mode has an explicit case.
+    --   Every arm returns nret + ret.
+
+    requires: graph.nodes.count >= 2
+    requires: graph.plan.mode > am_scale
+
+    ensures: dispatch_arm_per_mode(graph)
+}
+
+rule VoronoiOrOldScalePath {
+    when: OverlapRemoval(engine, graph)
+
+    -- adjust.c:960-981: modes <= am_scale that survived am_none take the
+    --   Voronoi-stack path: makeInfo builds the site/polygon arrays (:961;
+    --   a makeInfo failure frees and returns nret, :961-964), chkBoundBox
+    --   establishes the clipping window (:968, margin from the
+    --   voro_margin attribute, default config.voro_margin_default,
+    --   :109-116), then am_scale -> sAdjust (:970-971) and anything else
+    --   (only am_vor remains) -> vAdjust (:972-973). updateGraph writes the
+    --   solver's coordinates back into ND_pos ONLY when the solver returned
+    --   nonzero (:975-976), and the return is ret + nret (:981).
+
+    requires: graph.nodes.count >= 2
+    requires: graph.plan.mode = am_vor or graph.plan.mode = am_scale
+
+    ensures: voronoi_stack_contract_applied(graph)
+}
+
+------------------------------------------------------------
+-- Cluster C: the solver behavioral contracts (Voronoi stack)
+------------------------------------------------------------
+
+rule VAdjustContract {
+    when: OverlapRemoval(engine, graph)
+
+    -- adjust.c:415-460 (vAdjust) - the OBSERVABLE contract, deliberately
+    --   not the algorithm: (1) the overlap counter is the pairwise polygon
+    --   test countOverlap (:273-294, all i<j site pairs via polyOverlap);
+    --   if it is 0 on entry, vAdjust returns 0 and NOTHING changes (:422-423
+    --   - updateGraph is skipped, positions are byte-identical). (2)
+    --   Otherwise nodes with coincident positions are perturbed apart first
+    --   (rmEquality, :227-270 - equal-position runs slide along the line to
+    --   the next distinct site, or separate by polygon widths), and the
+    --   loop's ONLY exit is a passing countOverlap == 0 (:432-434): vAdjust
+    --   returns 1 with ZERO pairwise polygon overlaps and updateGraph
+    --   rewrites EVERY node's position from the solver state (:498-505) -
+    --   not only nodes that overlapped. (3) The first pass moves only
+    --   currently-overlapping nodes (doAll=false, :406-413/:428); from the
+    --   second pass all nodes move (:441-445). (4) A pass that fails to
+    --   shrink the count grows the clipping window by
+    --   config.bbox_incr per dimension (increaseBoundBox, :296-309) and
+    --   retries - there is no iteration cap in C. (5) No pinned-node
+    --   exemption exists: vAdjust moves pinned nodes like any other site.
+    --   (6) Node polygons come from sepFactor - additive margin
+    --   (makeAddPoly) or multiplicative factor (makePoly), :133-142.
+
+    requires: graph.nodes.count >= 2
+    requires: graph.plan.mode = am_vor
+
+    ensures:
+        graph.overlap_removed implies pairwise_overlap_free(graph)
+}
+
+rule SAdjustContract {
+    when: OverlapRemoval(engine, graph)
+
+    -- adjust.c:472-495 (sAdjust, overlap=oscale): the same entry contract -
+    --   zero initial overlaps -> return 0, nothing changes (:477-479).
+    --   Otherwise rmEquality perturbs coincident positions (:480) and the
+    --   loop multiplies EVERY node's coordinates by (1 + config.bbox_incr)
+    --   about the ORIGIN (rePos, :462-470) until the pairwise overlap count
+    --   is 0 (:485-488) - uniform blow-up, no Voronoi step. Returns 1,
+    --   updateGraph rewrites all positions (:490-494 via the shared exit,
+    --   :975-976). No iteration cap in C.
+
+    requires: graph.nodes.count >= 2
+    requires: graph.plan.mode = am_scale
+
+    ensures:
+        graph.overlap_removed implies pairwise_overlap_free(graph)
+}
+
+------------------------------------------------------------
+-- Cluster D: scAdjust (constraint.c:755-838)
+------------------------------------------------------------
+
+rule ScAdjustRegimes {
+    when: OverlapRemoval(engine, graph)
+
+    -- constraint.c:755-838 (scAdjust; DIGCOLA code, config.h:17). The
+    --   `equal` flag selects three regimes (:755-759 header):
+    --   equal > 0 (overlap=scale) - uniform scale to REMOVE overlaps;
+    --   equal = 0 (overlap=scalexy) - separate x and y scaling to remove
+    --   overlaps; equal < 0 (overlap=compress) - uniform scale DOWN to
+    --   remove excess space, PRESUMING no overlaps at present.
+    --   Per-node boxes are width/2 +- margin from sepFactor, converted to
+    --   inches when additive (:774-801). Short-circuits: the compress regime
+    --   returns 0 UNCHANGED when compress() yields 0 - "overlaps exist"
+    --   (:803-808); the overlap-removal regimes return 0 when mkOverlapSet
+    --   finds m == 1, i.e. no overlaps (:812-818). Otherwise the scale
+    --   factors come from computeScale (uniform) or computeScaleXY (per
+    --   axis) (:820-824), every node's position is MULTIPLIED about the
+    --   origin (pos.x * s.x, pos.y * s.y, :829-834), and 1 is returned.
+    --   Verbose traces "compress %g" / "scale by %g,%g" (:809/:826).
+
+    requires: graph.plan.mode = am_nscale or graph.plan.mode = am_scalexy
+           or graph.plan.mode = am_compress
+
+    ensures: scale_regime_applied(graph)
+}
+
+------------------------------------------------------------
+-- Cluster E: attribute parsers and helpers
+------------------------------------------------------------
+
+rule NormalizeRule {
+    when: OverlapRemoval(engine, graph)
+
+    -- adjust.c:722-764 (normalize) + :695-715 (angleSet) + RADIANS
+    --   (arith.h:49). angleSet: an absent or EMPTY normalize attribute is a
+    --   no-op (:701-702); a numeric value is degrees; a NON-numeric value
+    --   maps through mapbool - true (e.g. "true") means angle 0, false
+    --   means no-op (:703-709). The angle wraps to (-180, 180] by repeated
+    --   +-360 (:710-711) and converts to radians (:713). Effect: (1) the
+    --   FIRST node in creation order moves to the origin and every node
+    --   translates by the same offset (:730-735); (2) the first node (in
+    --   creation order) that HAS an out-edge supplies the reference edge -
+    --   if none exists, normalize stops after the translation and reports
+    --   whether it moved anything (:739-744); (3) the rotation angle is
+    --   normalize's angle MINUS the reference edge's current direction
+    --   (:747-748), and when nonzero every node rotates about the EDGE'S
+    --   TAIL (:750-761). Returns 1 when anything moved, 0 otherwise
+    --   (:736-737/:761-763) - the nret component of removeOverlapWith.
+
+    requires: graph.normalize_attr != null
+
+    ensures: normalize_transform_ordered(graph)
+}
+
+rule SimpleScaleRule {
+    when: OverlapRemoval(engine, graph)
+
+    -- adjust.c:870-892 (simpleScale): the scale attribute parses as one or
+    --   two doubles ("x" or "x,y", sscanf "%lf,%lf", :877). A single value
+    --   doubles as y (:879). No-ops: a leading value within
+    --   config.iszero_epsilon of 0 (:878), a second value within epsilon of
+    --   0 when two were given (:880), or both values EXACTLY 1.0 (:881).
+    --   Otherwise every node's position is multiplied (x *= sc.x, y *=
+    --   sc.y, :884-887) and 1 is returned. Negative values mirror; nothing
+    --   clamps them. UNDEFINED-BEHAVIOR CORNER: when the attribute is
+    --   defined but non-numeric or empty, sscanf stores nothing (returns 0
+    --   or EOF) and the ISZERO tests at :878/:880 read UNINITIALIZED stack
+    --   doubles - see the open question.
+
+    requires: graph.scale_attr != null
+
+    ensures: scale_multiplication_ordered(graph)
+}
+
+rule SepFactorRule {
+    when: ModeResolution(engine, graph)
+
+    -- adjust.c:1045-1063 (sepFactor) + :1009-1043 (parseFactor): the `sep`
+    --   attribute is tried first with sepfact 1.0 and default 0; failing
+    --   that, `esep` with sepfact SEPFACT = config.sep_fact and default
+    --   DFLT_MARGIN; failing both, the default {x = y = config.dflt_margin,
+    --   do_add = true} (:1055-1058). parseFactor: optional leading '+' sets
+    --   do_add (the value is an additive margin in points, :1013-1017);
+    --   without '+', the value is a multiplicative factor x -> 1 + x /
+    --   sepfact (:1036-1039). An additive value with sepfact > 1 is clamped
+    --   DOWN to min(default, x/sepfact) and with sepfact < 1 UP to
+    --   max(default, x/sepfact) (:1022-1030); one number means both axes
+    --   (:1020-1021). esepFactor (:1070-1089) is the mirrored reader: `esep`
+    --   first with sepfact 1.0, then `sep` with sepfact 1/SEPFACT and
+    --   default SEPFACT * DFLT_MARGIN, else the same default - it exists so
+    --   edge separation stays BELOW node separation (:1065-1069 comment).
+
+    ensures: expand_margins_parsed(graph)
+}
+
+rule GetSizesRule {
+    when: NodeSizing(engine, graph)
+
+    -- adjust.c:512-537 (getSizes): the sizes array is indexed by ND_id
+    --   times Ndim - sizes[id*2] = width/2 + pad.x and sizes[id*2+1] =
+    --   height/2 + pad.y, INCHES (:520-522); callers pass pad from
+    --   sepFactor (PS2INCH'd) or DFLT_MARGIN (e.g. constraint.c callers,
+    --   fdpAdjust's compiled-out path :594-601). When the caller asks for
+    --   edgelabel stand-ins, nodes whose name starts with the literal
+    --   "|edgelabel|" (:507-509) are collected into a second array IN
+    --   CREATION ORDER with their ND_ids (:525-534) - the label-position
+    --   overlap machinery's vocabulary.
+
+    ensures: sizes_indexed_by_node_id(graph)
+}
+
+------------------------------------------------------------
+-- Cluster F: engine gating (call sites)
+------------------------------------------------------------
+
+rule EngineGating {
+    when: OverlapRemoval(engine, graph)
+
+    -- sfdp (sfdpinit.c:226-291): doAdjust = (Ndim == 2) (:230); the mode is
+    --   resolved once (:243); the prism hand-off `am.mode == AM_PRISM &&
+    --   doAdjust` (:249-258) is DEAD in this build - prism can never be
+    --   resolved - so the sfdp-internal overlap removal is always disabled
+    --   (ctrl.overlap = -1, :259-262) and removeOverlapWith runs after
+    --   layout gated ONLY on doAdjust (:271 single component, :282 per
+    --   component). neato (neatoinit.c:1361-1437): the mode is resolved
+    --   once (:1366) and removeOverlapWith runs on every layout path with
+    --   NO doAdjust gate - per component (:1394) or whole graph (:1412,
+    --   :1432). fdp's xlayout calls removeOverlapAs directly with its
+    --   residual overlap string (xlayout.c:341).
+
+    ensures: gating_per_engine(graph)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant OverlapFreeAfterRemoval {
+    -- The solver contract distilled: a reported-true overlap removal ends
+    -- with zero pairwise polygon overlaps (vAdjust loop exit adjust.c:433,
+    -- sAdjust :486 - the only exits that return 1). Not asserted of modes
+    -- whose ret is discarded (ortho, scale/compress short-circuits).
+    for g in LayoutGraphs:
+        g.overlap_removed implies pairwise_overlap_free(g)
+}
+
+invariant ModeTableIsBuildScoped {
+    -- The brief-claims audit pinned by probe: with HAVE_GTS undef
+    --   (config.h:123) and SFDP defined (config.h:313), adjust.c:776-800
+    --   yields adjustMode[0] = am_none and adjustMode[1] = am_vor; every
+    --   resolution path (empty :816-819, table :821-838, boolean fallback
+    --   :839-856) reads one of those two slots for the true/false answers.
+    for g in LayoutGraphs:
+        g.plan != null implies g.plan.mode != am_prism
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor SpringEngine {
+    identified_by: LayoutGraph where nodes.count >= 2
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface OverlapAdjustment {
+    facing engine: SpringEngine
+
+    provides:
+        ModeResolution(engine, graph)
+        OverlapRemoval(engine, graph)
+        NodeSizing(engine, graph)
+}
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+deferred OverlapSolvers.cAdjust        -- see: W5c wave spec (constraint.c:1-753)
+deferred OverlapSolvers.vpscAdjust     -- see: W5c wave spec (lib/vpsc)
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "simpleScale reads UNINITIALIZED stack doubles when the scale attribute is defined but non-numeric or empty - sscanf stores nothing (returns 0 or EOF) and adjust.c:878/:880 test sc.x/sc.y anyway (glibc leaves the targets untouched on matching failure; a defined-but-empty scale reaches sscanf as EOF). C behavior here is indeterminate; the port must pick a shape - propose: treat an unparseable scale as a no-op (return 0). Confirm the sanctioned reading."
+open question "The Verbose trace of the resolved mode (adjust.c:858-860) prints plan.value and plan.scaling, which NO live path initializes in this build - setPrismValues (:803-811) is dead because the prism row redirects to am_vor before the copy (:827-832), and callers pass bare adjust_data locals (sfdpinit.c:228). stderr-only, so outside byte gates - confirm it stays outside the oracle surface rather than getting a defined zero-init."
+open question "overlap=vpsc and overlap=ipsep are LIVE dispatch targets in this build (IPSEPCOLA defined, config.h:258) - but the vpsc solver is W5c and ipsep is 'handled during layout' inside code W1 does not carry. What is the sanctioned W1 shape when a corpus input sets overlap=vpsc before W5c lands: a named DEV-009-style abort at the dispatch site, or a stub? (The dispatch rule above pins the routing either way.)"
+
+------------------------------------------------------------
+-- Reconciliation notes for the design doc (2026-10-03 W1 distill)
+------------------------------------------------------------
+
+-- note "The design doc (and W1 brief) cite 'lib/common/adjust.c'; in the
+--   16.1.0 tree the file is lib/neatogen/adjust.c. Same file, wrong parent
+--   - all adjust.c anchors above use the real path."
+-- note "The brief's 'sep/esp/G_sm attribute reads': the file reads `sep`,
+--   `esep`, `scale`, `normalize`, `overlap`, `overlap_scaling` and
+--   `voro_margin`. There is no `esp` (presumably a typo for `esep`) and no
+--   `G_sm` anywhere in adjust.c or adjust.h (grep over lib/ finds none) -
+--   brief text needs correcting at reconciliation."
+-- note "Doc item '`vAdjust` + the Fortune Voronoi stack ... REQUIRED by the
+--   corpus' and 'the algorithm is transcription-verified separately':
+--   honored - VAdjustContract/SAdjustContract pin only observable semantics
+--   (entry short-circuit, zero-overlap exit, all-nodes rewrite, bbox growth
+--   on stalled passes, no pinned exemption). The Voronoi sweep internals
+--   (rmEquality's perturbation shapes, newpos centroid arithmetic,
+--   addCorners, the site/heap/edge modules) are deliberately NOT pinned
+--   here."
+-- note "Doc item 'sAdjust (overlap=oscale)' confirmed at adjust.c:472-495
+--   with the table row {AM_SCALE, \"oscale\", \"old scaling\"} (:786); the
+--   dispatcher's mode > AM_SCALE gate means oscale alone takes the
+--   Voronoi-stack entry point (:970-973), not the dispatch switch."
+-- note "IPSEPCOLA is DEFINED in this build (config.h:258) - the W1 brief's
+--   '`cAdjust`/`vpscAdjust` NOT in W1 (W5c)' is about the SOLVERS; the
+--   dispatch targets themselves are live C behavior in this build and are
+--   pinned above (DispatchGateAndArms). The am_ipsep arm's `return nret`
+--   short-circuit (adjust.c:944-945) and the unreachable 'Unhandled adjust
+--   option' default (:951-954) are part of W1's dispatch surface."
