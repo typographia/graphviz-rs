@@ -3,9 +3,13 @@
 //! [`pack`] (lib/pack: graph/rectangle packing, the doDot pack branch's
 //! backend and compound.c's closure neighbour), `pathplan/` → [`pathplan`]
 //! (lib/pathplan: the polygon router Pshortestpath/Proutespline stack,
-//! T6b) and `routespl.c` → [`routespl`] (lib/common/routespl.c: the box-path
-//! router `routesplines`/`routepolylines` over the pathplan pair, T6b).
+//! T6b), `routespl.c` → [`routespl`] (lib/common/routespl.c: the box-path
+//! router `routesplines`/`routepolylines` over the pathplan pair, T6b) and
+//! `ccomps.c` → [`ccomps`] (lib/pack/ccomps.c: the connected-component
+//! decomposition + `graphviz_node_induce`, W1 — the M2 engines'
+//! per-component entry, pack.rs's module-docs gap closed).
 
+pub mod ccomps;
 pub mod pack;
 pub mod pathplan;
 pub mod routespl;

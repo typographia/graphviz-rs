@@ -45,9 +45,10 @@
 //! | `getPack` :1269-1282 | [`get_pack`] | live |
 //! | `getPackInfo` :1284-1297 | [`get_pack_info`] | live |
 //!
-//! pack.h's remaining API — `isConnected`/`ccomps`/`cccomps`/`pccomps`/
-//! `mapClust` — lives in `lib/pack/ccomps.c`, a separate manifest unit
-//! (`graphviz/src/layout/support/pack/ccomps.rs`), not this wave.
+//! pack.h's remaining API — `ccomps`/`pccomps` (+ `graphviz_node_induce`) —
+//! landed at W1 as the sibling module [`crate::layout::support::ccomps`]
+//! (lib/pack/ccomps.c; the controller's 2026-10-03 rulings dropped
+//! `isConnected` and hold `cccomps`/`mapClust` with dot's landed surface).
 //!
 //! # Closure decisions (per item)
 //!
