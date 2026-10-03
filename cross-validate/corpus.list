@@ -24,6 +24,7 @@ corpus/custom/custom-empty.gv
 corpus/custom/custom-html-label.gv
 corpus/custom/custom-multiedge.gv
 corpus/custom/custom-nested-cluster.gv
+corpus/custom/custom-patchwork-area.gv
 corpus/custom/custom-ports.gv
 corpus/custom/custom-pos-box.gv
 corpus/custom/custom-pos-cluster.gv

@@ -1,0 +1,21 @@
+graph {
+	graph [area=2.5, inset=0.3]
+	subgraph {
+		n1 [area=3]
+		n2
+		n2a
+	}
+	subgraph cluster_c {
+		graph [inset=0.6, label="C"]
+		c1 [area=0.5]
+		c2
+		subgraph cluster_d {
+			d1 [area=2]
+		}
+	}
+	n3 [area=0]
+	n4 [area=""]
+	n5 [area=-7]
+	n3 -- n5 [label="e"]
+	n1 -- c2
+}

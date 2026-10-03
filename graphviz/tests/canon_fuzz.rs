@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::cgraph::write::agwrite;
-use graphviz::gvc::{Engine, layout};
+use graphviz::gvc::{Engine, Job};
 
 /// Resolves a path under `cross-validate/` (repository root; in a worktree
 /// the checkout root is three levels up from the crate).
@@ -221,7 +221,16 @@ fn gen_graph(rng: &mut Rng) -> String {
 }
 
 fn run_mine(src: &str) -> Vec<u8> {
-    run_mine_with(Engine::Dot, src)
+    // the W2 wave parameterization (design §6.2 gate 3): FUZZ_ENGINE=<name>
+    // re-targets the harness at another engine — the case SEEDS stay fixed
+    // (0x5EED600D + i), only the layout engine under the canon write moves.
+    // Rides [`Job`] (not the Job-less `gvc::layout`) so the engine's
+    // diagnostics sink survives the call.
+    let engine = match std::env::var("FUZZ_ENGINE").ok().as_deref() {
+        Some(name) => Engine::parse(name).unwrap_or_else(|| panic!("FUZZ_ENGINE: unknown engine {name}")),
+        None => Engine::Dot,
+    };
+    run_mine_with(engine, src)
 }
 
 /// The engine-parameterized twin (design 2026-10-03-m2-all-engines-design.md
@@ -233,14 +242,25 @@ fn run_mine_with(engine: Engine, src: &str) -> Vec<u8> {
     // `dot -Tcanon` pipelines parse → layout → write: the ranking phase's
     // cluster mutation happens under the engine (dot.c:63-72), so the fuzz
     // side runs it too. Gate-discipline rewire (RULEBOOK section 7, item 5).
-    layout(&mut g, engine).expect("layout should succeed");
+    // T2 routed the dispatch through `Job` (the trait seam whose
+    // diagnostics sink survives the call) — the fuzz rides the same seam.
+    let job = Job {
+        engine,
+        format: graphviz::gvc::Format::Canon,
+        diagnostics: std::cell::RefCell::new(Default::default()),
+    };
+    job.layout(&mut g).expect("layout should succeed");
     let mut out = Vec::new();
     agwrite(&g, &mut out).expect("write");
     out
 }
 
 fn run_oracle(dot: &std::path::Path, src: &str) -> Option<Vec<u8>> {
-    run_oracle_with(Engine::Dot, dot, src)
+    let engine = match std::env::var("FUZZ_ENGINE").ok().as_deref() {
+        Some(name) => Engine::parse(name).unwrap_or_else(|| panic!("FUZZ_ENGINE: unknown engine {name}")),
+        None => Engine::Dot,
+    };
+    run_oracle_with(engine, dot, src)
 }
 
 /// [`run_oracle`] under another engine (`-K<spelling> -Tcanon`).

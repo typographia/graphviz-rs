@@ -70,6 +70,7 @@ REQUIRED_CUSTOM=(
   custom-pos-undirected.gv   # pos + 无向图
   custom-pos-cluster.gv      # pos + cluster
   custom-pos-pinned.gv       # pos + 钉住(!)/3 维 pos/自环
+  custom-patchwork-area.gv   # area 节点/图属性 + inset + 非 cluster 子graph (W2)
 )
 
 # --engines: also regenerate the M2 per-engine golden groups
@@ -197,7 +198,10 @@ fi
 # carry the expectation (sfdp: 1/87, the custom-empty.gv guard,
 # sfdpinit.c:232; every other engine 87/87, design Appendix A A6).
 if [ "$ENGINES" -eq 1 ]; then
-  M2_ENGINES="neato fdp sfdp twopi circo patchwork osage"
+  # M2_ENGINES env override: an engine wave generates ONLY its own groups
+  # (a not-yet-ported engine's group would go red against the port's stub
+  # refusal), e.g. `M2_ENGINES=patchwork ./generate_corpus.sh --engines`.
+  M2_ENGINES="${M2_ENGINES:-neato fdp sfdp twopi circo patchwork osage}"
   for E in $M2_ENGINES; do
     mkdir -p "$GOLDEN/$E" "$GOLDEN/$E-canon"
     find "$GOLDEN/$E" -maxdepth 1 -type f -delete

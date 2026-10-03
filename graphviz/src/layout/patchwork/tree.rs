@@ -291,13 +291,14 @@ fn layout_tree_rec(arena: &mut Vec<TreeNode>, ti: usize) -> Result<(), LayoutFai
 
     // patchwork.c:174-178 — tree_map + the UNCHECKED deref.  C segfaults on
     // the NULL here (tree_map.c:110-111 → patchwork.c:177-178); the port
-    // aborts loudly instead (allium ruling 2, the A6 crash-for-crash class).
-    let recs = tree_map(nc, &areas_sorted, crec).ok_or_else(|| LayoutFailure::Aborted {
-        message: std::borrow::Cow::Borrowed(
-            "patchwork treemap overflow: tree_map returned NULL (tree_map.c:110-111) and patchwork.c:177-178 dereferences it unchecked: C segfaults here, the port aborts\n",
-        ),
-        anchor: "patchwork.c:177-178",
-    })?;
+    // aborts loudly instead — the A6 crash-for-crash class (intentional
+    // named abort, rc 101, reference rc 139; allium ruling 2, pinned at
+    // tests/patchwork_c.rs `treemap_overflow_is_a_loud_defined_abort`).
+    let recs = tree_map(nc, &areas_sorted, crec).unwrap_or_else(|| {
+        panic!(
+            "patchwork.c:177-178 dereferences tree_map's NULL (tree_map.c:110-111 overflow, sorted child area sum exceeds the crec): C segfaults here, the port aborts"
+        )
+    });
 
     // patchwork.c:177-178 — sorted child i takes recs[i]
     for (i, &ix) in order.iter().enumerate() {

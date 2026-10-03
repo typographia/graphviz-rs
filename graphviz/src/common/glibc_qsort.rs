@@ -66,11 +66,14 @@ pub fn glibc_qsort<T: Copy>(a: &mut [T], cmp: impl Fn(&T, &T) -> i32) {
         return; // qsort.c:397-398
     }
     // qsort.c:401-404 — the buffer-size arithmetic.  For 8-byte elements the
-    // indirect branch is out of reach; assert the specialization.
-    assert!(
-        ELEMENT_SIZE <= INDIRECT_SORT_SIZE_THRES,
-        "indirect qsort branch (element size > 32) is out of this build's reach"
-    );
+    // indirect branch is out of reach; the specialization is a compile-time
+    // invariant (const block — the dispatch is over constants).
+    const {
+        assert!(
+            ELEMENT_SIZE <= INDIRECT_SORT_SIZE_THRES,
+            "indirect qsort branch (element size > 32) is out of this build's reach"
+        );
+    }
     let _total_size = total_elems * ELEMENT_SIZE; // stack ≤1024 vs malloc — same algorithm
     msort_with_tmp(a, &cmp);
 }

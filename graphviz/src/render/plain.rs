@@ -4847,6 +4847,14 @@ fn build(g: &Graph) -> io::Result<Model> {
         }
         // the placed label/emit rows (postproc filled them engine-side)
         for (i, e) in model.edges.iter_mut().enumerate() {
+            // output.c:180-190 gates the label text+pos on the ED_label
+            // RECORD, and the record exists iff the engine row does (dot's
+            // attach fills it for every labeled edge; patchwork's init never
+            // creates edge labels — write_plain then prints just the trailing
+            // style/color, the probed ` solid black` line)
+            if g.layout.edge_label_pos.get(i).copied().flatten().is_none() {
+                e.label = None;
+            }
             if let Some(spl) = g.layout.splines.get(i).and_then(|s| s.as_ref()) {
                 e.spl = Some(
                     spl.list
@@ -5309,13 +5317,31 @@ pub fn attach_attrs(g: &mut Graph) {
     }
 
     // -- the graphs (rec_attach_bb, output.c:229-252) -----------------------
-    attach_bb(g, &[]);
+    // C recurses over GD_clust(g)[1..n_cluster] — the CLUSTER tree, whose
+    // chains skip non-cluster subgraph levels (a hoisted cluster is its
+    // ancestor cluster's GD_clust member whatever the model path depth;
+    // ledger #37 (a) is the emit-side twin).  The slot tree below is that
+    // GD_clust nesting: each entry's parent is its NEAREST registered
+    // ancestor.
+    let mut cluster_children: Vec<Vec<usize>> = vec![Vec::new(); g.layout.cluster_paths.len() + 1];
+    for (i, p) in g.layout.cluster_paths.iter().enumerate() {
+        let mut pa = 0usize;
+        let mut best = 0usize;
+        for (j, q) in g.layout.cluster_paths.iter().enumerate().take(i) {
+            if p.len() > q.len() && p.starts_with(q) && q.len() > best {
+                best = q.len();
+                pa = j + 1;
+            }
+        }
+        cluster_children[pa].push(i);
+    }
+    attach_bb(g, &[], &cluster_children);
 }
 
 /// `rec_attach_bb` (output.c:229-252): `bb` everywhere, the label's
 /// `lp`/`lwidth`/`lheight` when the label text is non-empty, then the
 /// clusters in `GD_clust` order.
-fn attach_bb(g: &mut Graph, path: &[usize]) {
+fn attach_bb(g: &mut Graph, path: &[usize], cluster_children: &[Vec<usize>]) {
     use crate::render::fmt::fmt_f;
     let is_root = path.is_empty();
     let idx = if is_root {
@@ -5359,15 +5385,13 @@ fn attach_bb(g: &mut Graph, path: &[usize]) {
         g.xset_attr(path, AttrCat::Graph, "lwidth", &format!("{}", fmt_f(ps2inch(dimen.0), 2)));
         g.xset_attr(path, AttrCat::Graph, "lheight", &format!("{}", fmt_f(ps2inch(dimen.1), 2)));
     }
-    let children: Vec<Vec<usize>> = g
-        .layout
-        .cluster_paths
-        .iter()
-        .filter(|p| p.starts_with(path) && p.len() == path.len() + 1)
-        .cloned()
-        .collect();
+    // the GD_clust nesting (see the caller's slot tree), not the raw model
+    // path depth
+    let slot = idx.map(|i| i + 1).unwrap_or(0);
+    let children = cluster_children[slot].clone();
     for child in children {
-        attach_bb(g, &child);
+        let path = g.layout.cluster_paths[child].clone();
+        attach_bb(g, &path, cluster_children);
     }
 }
 
