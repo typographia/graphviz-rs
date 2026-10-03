@@ -972,3 +972,49 @@ open question "getArea's zero test is a BIT compare (is_exactly_zero, gv_math.h:
 --   Lesson (repeated): the controller's algorithm-history recollections
 --   are probes' subordinates — name the contract by measurement
 --   (cf. the drand48 X0=0 correction, ledger #38).
+
+------------------------------------------------------------
+-- Controller spec corrections (2026-10-04, weed pass — four rules
+-- carried distilled text the C contradicts; every anchor personally
+-- re-verified against the oracle tree before commit.  CODE IS RIGHT in
+-- all four; the RULE TEXT is corrected here.)
+------------------------------------------------------------
+
+-- SPEC FIX 1 (InitNodeClobberRule's drawn-glyph sentence + ensures):
+--   "the DRAWN node glyph is the ordinary attribute+label-fit box" is
+--   WRONG.  poly_gencode scales the emitted polygon by
+--   xsize = (ND_lw + ND_rw) / INCH2PS(ND_width) and
+--   ysize = ND_ht / INCH2PS(ND_height) (shapes.c:2950-2951, applied per
+--   vertex at :3023-3024) — for patchwork ND_lw/rw/ht ARE the treemap
+--   cell, so the drawn glyph IS cell-sized (through the ratio, on top
+--   of ND_coord).  The port implements exactly this (rich/mod.rs poly
+--   walk riding lw/rw/ht + the xsize/ysize scale); byte gates pass.
+--   The rule's ensures `drawn_glyph_is_attribute_fitted` reads the
+--   OPPOSITE of C — strike it; the survival map's ND_coord/lw/rw/ht
+--   sentence stands unchanged.
+--
+-- SPEC FIX 2 (InitGraphDefaults / EdgeTypeBits "NEVER consumed"): the
+--   shared post stage READS the bits — addXLabels' `int et =
+--   EDGE_TYPE(gp)` (postproc.c:418; macros.h:25 masks GD_flags & (7<<1))
+--   consumed via HAVE_EDGE (postproc.c:399).  For patchwork it is
+--   behaviorally INERT (ED_spl always NULL ⇒ HAVE_EDGE false
+--   regardless), but "never consumed" is false.  The port's doc cites
+--   postproc.c:427 for the read (it is :418 here) and :403 for HAVE_EDGE
+--   (:399) — comment-only nits for the fix wave.
+--
+-- SPEC FIX 3 (DiagnosticsVerboseOnly's inventory): "NO agwarningf
+--   anywhere in the engine (grep empty)" is WRONG at call-graph scope —
+--   the engine's own init calls setEdgeType (patchworkinit.c:109),
+--   which emits agwarningf("Unknown \"splines\" value: \"%s\" -
+--   ignored\n") (utils.c:1407), NOT Verbose-gated.  The five Verbose
+--   traces + DEBUG dumpTree remain the lib/patchwork-lines inventory.
+--   The port emits the warning (mod.rs setEdgeType diagnostic);
+--   probe-confirmed byte-identical stderr vs the reference.
+--
+-- SPEC FIX 4 (actor TreemapEngine identified_by): `nodes.count > 0 or
+--   cluster_count > 0` excludes exactly the graph EmptyGraphEarlyReturn
+--   governs, yet that rule's trigger binds this actor and the shape=box
+--   init defaults DO run for the empty graph (probe: `graph {}` -Tdot
+--   shows the node default).  Treat the actor's population as
+--   ENGINE-ENTRY graphs (drop the condition when next tended): the
+--   early return is a behavior ON the actor, not a different actor.
