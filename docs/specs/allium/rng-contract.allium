@@ -256,6 +256,22 @@ rule Drand48ConsumerSites {
     --   * tlayout.c:539-540 - fdp cluster interiors with ports: angle =
     --     PItimes2 * drand48(), radius = 0.9 * drand48(); :554-561 -
     --     rectangle fills, T_Wd * (2 * drand48() - 1).
+    --   INIT-TIME SITES (added 2026-10-04, W1 review M1 - the W1 worktree
+    --     had dropped these; they draw BEFORE checkStart's srand48(seed),
+    --     i.e. from glibc's implicit seed-1 stream, so they are
+    --     deterministic and do NOT perturb the solver stream, which
+    --     checkStart reseeds after init - call order verified:
+    --     neatoinit.c:140 user_pos during scan, checkStart entered from
+    --     neato_layout :1089 / stuff.c:327):
+    --     * neatoinit.c:116 (user_pos, the 2-double arm): Ndim > 2 with no
+    --       parseable z -> jitter3d = ND_pos[2] = nG * drand48() (stuff.c
+    --       :305+), one draw per pos-bearing node in creation order; the
+    --       parsed-z arm calls jitter_d(np, nG, 3) (draws k = 3..Ndim,
+    --       live when Ndim > 3);
+    --     * neatoinit.c:900-902 (start=regular circle arm): jitter3d per
+    --       node when Ndim > 2.
+    --     Controller probe (reference binary, dim=3, z=junk): z =
+    --     0.141897... deterministic across runs.
     --   All of them consume the stream checkStart/tlayout seeded; none
     --   reseeds.
 

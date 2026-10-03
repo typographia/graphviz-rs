@@ -667,6 +667,26 @@ open question "overlap=vpsc and overlap=ipsep are LIVE dispatch targets in this 
 --    (min, count) and reproduce bit-exactly as explicit state; (c) the W1
 --    handback's "last-ulp drift" description is superseded - the shipped
 --    state panics (voronoi.rs pq_min, index len 12 vs 12).
+-- 12a (2026-10-04 AMENDMENT, W1 opus review): the mechanism story above is
+--    INCOMPLETE and does not explain the port's panic. `min` is
+--    self-healing: PQbucket (heap.c:44-52) lowers pq->min on EVERY insert,
+--    the inherited stale value is the previous pass's final cursor (>= 0),
+--    and any insert below it re-lowers - so the first non-empty bucket
+--    found is identical whether min starts at 0 or at the inherited
+--    cursor. The dangerous field is `count` (tcache-key clobbered, but
+--    deterministic given the deterministic heap layout - byte-stability
+--    across runs does NOT imply count == 0). But the port's pq_min only
+--    runs when the PORT'S OWN pq_count > 0 with all buckets None - a
+--    port-internal count/bucket inconsistency - so the panic is a
+--    SUSPECTED TRANSCRIPTION BUG in the port's sweep, currently
+--    unlocated (single-pass fixtures bit-exact; the sweep's structure,
+--    right_of/hintersect/ELleftbnd/bucket math verified without finding
+--    it). W5 protocol: bisect the dense fixture by node count to a minimal
+--    failing n, then diff per-pass state against a small C driver linking
+--    the same reference .o objects (vAdjust's loop is ~20 lines and can be
+--    re-driven function-by-function; adjust.o itself cannot be
+--    instrumented without a rebuild). Do not attribute the failure to
+--    "C's own UB" until the count-field mechanism is demonstrated.
 -- 13 (2026-10-04, W1 weed finding 8, note): removeOverlapWith returns
 --    nret+ret as an int (0..2) in C; the port returns bool. Every current
 --    C caller treats it as boolean (neatoinit.c:547 `if (didAdjust)`;
