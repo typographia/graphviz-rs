@@ -2,6 +2,7 @@
 
 Status: **SIGNED 2026-10-03** (controller-reviewed; user signature §10 — no
 engine T-wave dispatches before the signature, per the M1 pattern).
+Grounded in:
 
 * the C reference `~/src.svg/graphviz-16.1.0` (16.1.0, commit
   `e41c710710be080ad37af1b51c6e2f8beffa9ee5`), **read file:line by file:line
