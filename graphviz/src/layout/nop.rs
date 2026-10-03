@@ -8,13 +8,19 @@
 //! channel, for `addZ`'s `%lf`) and never `rich`/`gvc` (design §5 DAG).
 //! `gvc::NopEngine` — the plugin object — stays in `gvc.rs` and calls
 //! [`nop`] across the module boundary.
+//!
+//! W1 (design §5 item 3, the once-rule): the `Ndim` slice, the `user_pos`
+//! parse and `addZ` are the neato family's init-half functions and moved to
+//! [`crate::layout::neato::state`] — nop is their first consumer, and the
+//! existing suites prove the relocation behavior-identical.  The `ND_pinned`
+//! states `user_pos` computes are computed here too and dropped (nothing on
+//! the nop path reads them, exactly as C's).
 
-use crate::cgraph::model::{AttrCat, Graph};
+use crate::cgraph::model::Graph;
 use crate::common::shape::collect_unrecognized_ports;
-use crate::common::strconv::{c_strtod, c_strtol};
 use crate::common::warn_stderr;
+use crate::layout::neato::state::{self, UserPos};
 use crate::layout::LayoutFailure;
-use crate::render::fmt::fmt_f;
 
 /// `neato_layout`'s `Nop` branch (neatoinit.c:1349-1361), reduced to its
 /// model-visible effects: `neato_init_graph`'s `Ndim`, `user_pos`'s per-node
@@ -23,7 +29,9 @@ use crate::render::fmt::fmt_f;
 /// rendering geometry (adjust, edge-spline reuse), which lands with Tasks
 /// 14/15.
 pub(crate) fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
-    let ndim = neato_init_graph_ndim(g);
+    // `neato_init_graph` (neatoinit.c:592-602) — the relocated slice; the
+    // edge-type bits and `GD_odim` are read nowhere on the nop path.
+    let (ndim, _odim, _edge_type) = state::neato_init_graph(g);
     g.layout.ndim = ndim;
 
     // `neato_init_node_edge` → `user_pos` per node, creation order
@@ -38,51 +46,21 @@ pub(crate) fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
 
     let mut index = 0;
     while index < node_len {
-        let node = g.node(index);
-        let raw = node.attrs.get("pos").unwrap_or_default();
-        if raw.is_empty() {
-            index += 1;
-            continue;
-        }
-        // `if (Ndim >= 3 && sscanf(p, "%lf,%lf,%lf%c", …) >= 3)`, else the
-        // two-double form; the literal `,` of a scanf format matches exactly
-        // that byte, so whitespace may surround the numbers but not the comma
-        // (probed: `" 1, 2"` parses, `" 3 , 4 "` does not).
-        let parsed = if ndim >= 3 {
-            sscanf_doubles(raw, 3)
-        } else {
-            None
-        };
-        match parsed.or_else(|| sscanf_doubles(raw, 2)) {
-            Some(values) => {
-                pos[index] = Some([values[0], values[1]]);
-                // `PSinputscale = 72` divides every component into inches;
-                // addZ multiplies the third back for the `z` rewrite, which
-                // round-trips to the attribute's own number.
-                if values.len() > 2 {
-                    z_points[index] = values[2];
-                } else if ndim > 2 {
-                    // `if (N_z && … sscanf(p, "%lf", &z) == 1) pvec[2] = z /
-                    // PSinputscale; else jitter3d(np, nG);` — with the default
-                    // `Jitter = 0` the jitter is a no-op (probed: junk `z`
-                    // yields `z=0.000000`), so the attribute value wins.
-                    if let Some(z) = g
-                        .attr_def(&[], AttrCat::Node, "z")
-                        .and_then(|_| g.node(index).attrs.get("z"))
-                        .and_then(c_strtod)
-                        .map(|(v, _)| v)
-                    {
-                        z_points[index] = z;
-                    }
-                }
+        match state::user_pos(g, index, ndim) {
+            UserPos::Absent => {}
+            UserPos::Parsed { pos: p, z, pin: _ } => {
+                // the `ND_pinned` state is computed and dropped — no nop-path
+                // reader (C's only)
+                pos[index] = Some(p);
+                z_points[index] = z;
             }
-            None => bad_pos.push((node.name.clone(), raw.to_string())),
+            UserPos::Error { name, raw } => bad_pos.push((name, raw)),
         }
         index += 1;
     }
     g.layout.pos_attr = pos.clone();
 
-    add_z(g, ndim, &z_points);
+    state::add_z(g, ndim, &z_points);
 
     // `neato_init_node_edge`'s second loop (neatoinit.c:142-145):
     // `neato_init_edge` → `common_init_edge` → `chkPort`/`portfn`, whose
@@ -146,7 +124,7 @@ fn nop_init_edges(g: &mut Graph) {
     if g.edges.is_empty() {
         return; // `agnedges(g) == 0` — AllEdges, nothing to capture
     }
-    if g.layout.nop_level < 2 || g.attr_def(&[], AttrCat::Edge, "pos").is_none() {
+    if g.layout.nop_level < 2 || g.attr_def(&[], crate::cgraph::model::AttrCat::Edge, "pos").is_none() {
         return; // `!E_pos || Nop < 2` — NoEdges
     }
     let directed = matches!(g.kind, crate::cgraph::model::GraphKind::Digraph);
@@ -170,63 +148,4 @@ fn nop_init_edges(g: &mut Graph) {
                 })
         })
         .collect();
-}
-
-/// `neato_init_graph` (neatoinit.c:1174-1184): `Ndim` is the `dim` graph
-/// attribute, defaulting to the `dimen` attribute's value, defaulting to 2 —
-/// each read through `late_int` (utils.c: strtol, invalid or `> INT_MAX` →
-/// default, `< 2` → 2) — then clamped to `MAXDIM` (const.h:160, 10).
-fn neato_init_graph_ndim(g: &Graph) -> usize {
-    let late_int = |name: &str, default: i64| -> i64 {
-        let raw = match g.attr(&[], AttrCat::Graph, name) {
-            Some(raw) if !raw.is_empty() => raw,
-            _ => return default,
-        };
-        match c_strtol(raw) {
-            // strtol's LONG_MAX saturation is already `> INT_MAX`
-            Some(value) if value <= i32::MAX as i64 => value.max(2),
-            _ => default,
-        }
-    };
-    let outdim = late_int("dimen", 2);
-    let ndim = late_int("dim", outdim);
-    const MAXDIM: i64 = 10;
-    ndim.clamp(0, MAXDIM) as usize
-}
-
-/// `addZ` (neatoinit.c:1304-1316): with `Ndim >= 3` and a *declared* `z`
-/// attribute, every node's `z` becomes `POINTS_PER_INCH * ND_pos(n)[2]`,
-/// printed with `%lf` — including nodes the layout left unpositioned (their
-/// `z` reads `0.000000`, probed). With the default `dim` nothing happens.
-fn add_z(g: &mut Graph, ndim: usize, z_points: &[f64]) {
-    if ndim < 3 || g.attr_def(&[], AttrCat::Node, "z").is_none() {
-        return;
-    }
-    let ids: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
-    for id in ids {
-        // `%lf` is `%f` at its default precision of 6; the 72 * (v / 72)
-        // round-trip mirrors C's arithmetic bit for bit
-        let z = 72.0 * (z_points[id] / 72.0);
-        g.node_mut(id).attrs.set("z", &fmt_f(z, 6));
-    }
-}
-
-// ---------------------------------------------------------------- sscanf
-
-/// C `sscanf`'s `%lf`-`,`-`%lf…` grammar over `s`: each `%lf` skips C
-/// whitespace and takes a `strtod` prefix; each literal `,` in the format
-/// matches exactly that byte; `count` doubles must convert. Returns the
-/// converted values (length `count`) when they do.
-fn sscanf_doubles(s: &str, count: usize) -> Option<Vec<f64>> {
-    let mut values = Vec::with_capacity(count);
-    let mut rest = s;
-    for i in 0..count {
-        if i > 0 {
-            rest = rest.strip_prefix(',')?;
-        }
-        let (value, used) = c_strtod(rest)?;
-        values.push(value);
-        rest = &rest[used..];
-    }
-    Some(values)
 }

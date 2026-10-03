@@ -22,6 +22,7 @@
 //! ledgered ruling.
 
 pub mod dot;
+pub mod neato;
 pub mod nop;
 pub mod support;
 

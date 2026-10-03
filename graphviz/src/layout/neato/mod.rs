@@ -1,0 +1,9 @@
+//! The neato family's shared machinery — `lib/neatogen`'s init half, the
+//! post-layout pass, the adjust/overlap family and the spline router — the
+//! pieces every M2 engine (neato, fdp, sfdp, twopi, circo, patchwork, osage)
+//! consumes and no engine owns (design `2026-10-03-m2-all-engines-design.md`
+//! §5).  W1 lands the state tables + the init half ([`state`]) with the nop
+//! path as its first (once-rule) consumer; the waves add their halves here
+//! rather than forking copies.
+
+pub mod state;

@@ -1,0 +1,598 @@
+//! The neato family's state tables + the init half of `lib/neatogen`
+//! (design §5 item 3; W1).  The nop path is the first consumer under the
+//! once-rule — its `neato_init_graph`'s Ndim slice, `user_pos` parse and
+//! `addZ` moved here from `layout::nop` verbatim (behavior identity proved by
+//! the existing suites: nop_c/canon_c/svg_c/plain_c/cross_validate), and W5's
+//! neato engine builds on the same functions.
+//!
+//! # What lives here (C anchor → item)
+//!
+//! * `neato_init_graph` (neatoinit.c:592-602): `setEdgeType(EDGETYPE_LINE)`
+//!   ([`set_edge_type`]), `dim`/`dimen` → `Ndim`/`GD_odim`
+//!   ([`neato_init_graph`]);
+//! * `user_pos` (neatoinit.c:76-140): the per-node `pos` parse with the
+//!   `ND_pinned` states ([`user_pos`], [`P_SET`]/[`P_FIX`]/[`P_PIN`]);
+//! * `addZ` (neatoinit.c:1303-1315) ([`add_z`]);
+//! * `scan_graph_mode` (stuff.c:203-276): the per-mode `Epsilon`/`Damping`
+//!   slice, `ND_id` in creation order (identity here — design §3.8), and
+//!   `setEdgeLen`'s per-edge `ED_dist` ([`scan_graph_mode`], [`len_attr`]);
+//! * `makeGraphData` (neatoinit.c:747-887): the `vtx_data` adjacency build
+//!   with `checkEdge`'s PointMap dedup ([`make_graph_data`]);
+//! * `neato_init_edge`'s `ED_factor` (neatoinit.c:71-74,
+//!   `late_double(E_weight, 1.0, 1.0)`) ([`edge_factor`]).
+//!
+//! # Not in W1
+//!
+//! * The Reduce branch of `scan_graph_mode` (stuff.c:216-225) — it deletes
+//!   nodes from the root graph (`agdelete`, `degreeKind`/`prune`), which only
+//!   runs under `-x` with a live neato engine; W5 lands it with the engine
+//!   (the flag itself is parsed since W1, `cli::Options::reduce`).
+//! * `checkStart`/`setSeed` (neatoinit.c:941-991) — the solver-entry seed
+//!   sites (rng-contract.allium Cluster B); W5, with the clock corners as
+//!   deviation shapes (probe pins only, controller ruling 7).
+//! * The DIGCOLA `acyclic`/`dfsCycle` pre-pass (neatoinit.c:697-741) — only
+//!   reached under `mode=hier`/`mode=ipsep` (W5b); [`make_graph_data`]
+//!   carries the `edists` rows it would post-process.
+//! * The solver half of neatogen (stress/KK/SGD) — W5.
+
+use crate::cgraph::model::{AttrCat, Graph, NodeId};
+use crate::common::strconv::{c_strtod, c_strtol};
+use crate::layout::{DiagLevel, Diagnostics};
+
+/// const.h:160 — `MAXDIM`.
+pub const MAXDIM: i64 = 10;
+/// stress.h:23 — `DFLT_ITERATIONS` (mode=major's default iteration budget).
+pub const DFLT_ITERATIONS: i32 = 200;
+/// stress.h:25 — `DFLT_TOLERANCE` (mode=major's default `Epsilon`).
+pub const DFLT_TOLERANCE: f64 = 1e-4;
+
+/// const.h:247-249 — `ND_pinned(n)` values.  P_PIN is earned only through
+/// the `pos` attribute (user_pos neatoinit.c:95-96/:118-119: a trailing `!`
+/// or a true `pin` attribute upgrades [`P_SET`] to [`P_PIN`]); fdp's bbox
+/// parse has the same shape with `?` → [`P_FIX`] (fdpgen/layout.c:326-331).
+pub const P_SET: u8 = 1;
+pub const P_FIX: u8 = 2;
+pub const P_PIN: u8 = 3;
+
+/// neato.h:21-25 — `MODE_*` (the `mode` attribute's resolution, W5).
+pub const MODE_KK: i32 = 0;
+pub const MODE_MAJOR: i32 = 1;
+pub const MODE_HIER: i32 = 2;
+pub const MODE_IPSEP: i32 = 3;
+pub const MODE_SGD: i32 = 4;
+
+/// neato.h:16-19 — `MODEL_*` (the `model` attribute's resolution, W5).
+pub const MODEL_SHORTPATH: i32 = 0;
+pub const MODEL_CIRCUIT: i32 = 1;
+pub const MODEL_SUBSET: i32 = 2;
+pub const MODEL_MDS: i32 = 3;
+
+/// const.h:234-240 — the `GD_flags` edge-type bits (the neato family shares
+/// dot's encoding; `setEdgeType(g, EDGETYPE_LINE)` ORs the resolved value in,
+/// utils.c:1423-1437).
+pub const EDGETYPE_NONE: u16 = 0 << 1;
+pub const EDGETYPE_LINE: u16 = 1 << 1;
+pub const EDGETYPE_CURVED: u16 = 2 << 1;
+pub const EDGETYPE_PLINE: u16 = 3 << 1;
+pub const EDGETYPE_ORTHO: u16 = 4 << 1;
+pub const EDGETYPE_SPLINE: u16 = 5 << 1;
+pub const EDGETYPE_COMPOUND: u16 = 6 << 1;
+
+/// `neato_init_graph` (neatoinit.c:592-602) minus `neato_init_node_edge`
+/// (the shape stack, wired per engine): `(Ndim, GD_odim)`.  `setEdgeType`
+/// rides [`set_edge_type`].  The relocated `layout::nop` slice (M1's
+/// `neato_init_graph_ndim`) is the `Ndim` half, byte-identical: `dimen`'s
+/// `late_int(dflt 2, min 2)`, `dim`'s `late_int(dflt dimen, min 2)`, then
+/// `MIN(…, MAXDIM)`; `odim = MIN(outdim, Ndim)` (neatoinit.c:600).
+pub fn neato_init_graph(g: &Graph) -> (usize, usize, u16) {
+    let edge_type = set_edge_type(g, EDGETYPE_LINE);
+    let late_int = |name: &str, default: i64| -> i64 {
+        let raw = match g.attr(&[], AttrCat::Graph, name) {
+            Some(raw) if !raw.is_empty() => raw,
+            _ => return default,
+        };
+        match c_strtol(raw) {
+            // strtol's LONG_MAX saturation is already `> INT_MAX`
+            Some(value) if value <= i32::MAX as i64 => value.max(2),
+            _ => default,
+        }
+    };
+    let outdim = late_int("dimen", 2);
+    let ndim = late_int("dim", outdim).min(MAXDIM) as usize;
+    let odim = outdim.min(ndim as i64) as usize;
+    (ndim, odim, edge_type)
+}
+
+/// `edgeType` (utils.c:1372-1418) + `setEdgeType` (:1423-1437): the
+/// `splines` attribute's resolution against `defaultValue`; an absent
+/// attribute takes the default, an EMPTY one is `EDGETYPE_NONE`, a digit-led
+/// value is boolean (`0` → line, `1`-`9` → spline), the spellings match
+/// ASCII-case-insensitively, anything else warns and takes the default.
+pub fn set_edge_type(g: &Graph, default_value: u16) -> u16 {
+    let Some(s) = g.attr(&[], AttrCat::Graph, "splines") else {
+        return default_value;
+    };
+    let et = if s.is_empty() {
+        EDGETYPE_NONE
+    } else if s.as_bytes()[0] == b'0' {
+        EDGETYPE_LINE
+    } else if s.as_bytes()[0].is_ascii_digit() {
+        EDGETYPE_SPLINE
+    } else if eq_ignore_ascii_case(s, "curved") {
+        EDGETYPE_CURVED
+    } else if eq_ignore_ascii_case(s, "compound") {
+        EDGETYPE_COMPOUND
+    } else if eq_ignore_ascii_case(s, "false") {
+        EDGETYPE_LINE
+    } else if eq_ignore_ascii_case(s, "line") {
+        EDGETYPE_LINE
+    } else if eq_ignore_ascii_case(s, "none") {
+        EDGETYPE_NONE
+    } else if eq_ignore_ascii_case(s, "no") {
+        EDGETYPE_LINE
+    } else if eq_ignore_ascii_case(s, "ortho") {
+        EDGETYPE_ORTHO
+    } else if eq_ignore_ascii_case(s, "polyline") {
+        EDGETYPE_PLINE
+    } else if eq_ignore_ascii_case(s, "spline") {
+        EDGETYPE_SPLINE
+    } else if eq_ignore_ascii_case(s, "true") {
+        EDGETYPE_SPLINE
+    } else if eq_ignore_ascii_case(s, "yes") {
+        EDGETYPE_SPLINE
+    } else {
+        crate::common::warn_stderr(&format!(
+            "Unknown \"splines\" value: \"{s}\" - ignored\n"
+        ));
+        default_value
+    };
+    et
+}
+
+/// C `strcasecmp` == 0 over ASCII.
+fn eq_ignore_ascii_case(s: &str, spelling: &str) -> bool {
+    s.len() == spelling.len()
+        && s.bytes()
+            .zip(spelling.bytes())
+            .all(|(a, b)| a.to_ascii_lowercase() == b)
+}
+
+/// `user_pos`'s outcome (neatoinit.c:76-140).
+pub enum UserPos {
+    /// No `pos` attribute declared, or an empty value — the quiet return
+    /// (`posptr == NULL` / `p[0] == '\0'`).
+    Absent,
+    /// The parse succeeded: `ND_pos[n][0..2]` (the raw attribute values, the
+    /// nop path's cache units — C divides by `PSinputscale` when positive,
+    /// which is the engine's division, applied at W5's call site), the
+    /// `ND_pos[n][2]` addZ feed, and the `ND_pinned` state (`P_SET`, or
+    /// `P_PIN` on the trailing `!`/`pin` upgrade; read by W5's pccomps
+    /// predicate, dropped by the nop path).
+    Parsed {
+        pos: [f64; 2],
+        z: f64,
+        #[allow(dead_code)] // W5's pin store producer; nop drops it today
+        pin: u8,
+    },
+    /// The unparseable-value `agerrorf` (neatoinit.c:135-137):
+    /// `node %s, position %s, expected two doubles\n`.
+    Error { name: String, raw: String },
+}
+
+/// `user_pos` (neatoinit.c:76-140) — the per-node `pos` parse, relocated
+/// verbatim from `layout::nop` (M1's inlined loop) with the `ND_pinned`
+/// states it already drives in C.  The `%c` of C's `sscanf("%lf,%lf%c")`
+/// captures the byte immediately after the second double (no whitespace
+/// skip), so the trailing `!` test is exactly "the next byte is `!`".
+pub fn user_pos(g: &Graph, id: NodeId, ndim: usize) -> UserPos {
+    let node = g.node(id);
+    let raw = node.attrs.get("pos").unwrap_or_default();
+    if raw.is_empty() {
+        return UserPos::Absent;
+    }
+    // `if (Ndim >= 3 && sscanf(p, "%lf,%lf,%lf%c", …) >= 3)`, else the
+    // two-double form; the literal `,` of a scanf format matches exactly
+    // that byte, so whitespace may surround the numbers but not the comma
+    // (probed: `" 1, 2"` parses, `" 3 , 4 "` does not).
+    let parsed = if ndim >= 3 { sscanf_doubles(raw, 3) } else { None };
+    let Some(values) = parsed.or_else(|| sscanf_doubles(raw, 2)) else {
+        return UserPos::Error { name: node.name.clone(), raw: raw.to_string() };
+    };
+    // C's P_SET first (neatoinit.c:87/:100), the `!`/`pin` upgrade after
+    // (:95-96/:118-119).  `N_z`'s z-attr harvest rides the 2-double arm
+    // (neatoinit.c:105-116): the default `Jitter = 0` makes the jitter a
+    // no-op (probed: junk `z` yields `z=0.000000`), so the attribute value
+    // wins.
+    let mut pin = P_SET;
+    let trailing_bang = trailing_char_after_double(raw, values.len());
+    if trailing_bang || mapbool_pin(g, id) {
+        pin = P_PIN;
+    }
+    let z = if values.len() > 2 {
+        values[2]
+    } else if ndim > 2 {
+        g.attr_def(&[], AttrCat::Node, "z")
+            .and_then(|_| g.node(id).attrs.get("z"))
+            .and_then(c_strtod)
+            .map(|(v, _)| v)
+            .unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    UserPos::Parsed { pos: [values[0], values[1]], z, pin }
+}
+
+/// `%c` after the last consumed double: the byte at the parse position —
+/// no whitespace skip (scanf's `%c` is raw).
+fn trailing_char_after_double(s: &str, count: usize) -> bool {
+    // Re-run the scan to the exact stop offset (the grammar is anchored to
+    // the commas, so this is the same walk `sscanf_doubles` did).
+    let mut rest = s;
+    for i in 0..count {
+        if i > 0 {
+            match rest.strip_prefix(',') {
+                Some(r) => rest = r,
+                None => return false,
+            }
+        }
+        let Some((_, used)) = c_strtod(rest) else {
+            return false;
+        };
+        rest = &rest[used..];
+    }
+    rest.as_bytes().first() == Some(&b'!')
+}
+
+/// The `pin` attribute arm of the P_PIN upgrade (`mapbool(agxget(np,
+/// pinptr))`, neatoinit.c:96/:119): a DECLARED node `pin` attribute read
+/// through `mapBool(p, false)` (utils.c:325-344's exact default-false
+/// reader).
+fn mapbool_pin(g: &Graph, id: NodeId) -> bool {
+    if g.attr_def(&[], AttrCat::Node, "pin").is_none() {
+        return false;
+    }
+    let raw = g.node(id).attrs.get("pin").unwrap_or("");
+    crate::layout::dot::dotinit::mapbool(raw)
+}
+
+/// C `sscanf`'s `%lf`-`,`-`%lf…` grammar over `s`: each `%lf` skips C
+/// whitespace and takes a `strtod` prefix; each literal `,` in the format
+/// matches exactly that byte; `count` doubles must convert. Returns the
+/// converted values (length `count`) when they do.  Relocated verbatim from
+/// `layout::nop`.
+pub(crate) fn sscanf_doubles(s: &str, count: usize) -> Option<Vec<f64>> {
+    let mut values = Vec::with_capacity(count);
+    let mut rest = s;
+    for i in 0..count {
+        if i > 0 {
+            rest = rest.strip_prefix(',')?;
+        }
+        let (value, used) = c_strtod(rest)?;
+        values.push(value);
+        rest = &rest[used..];
+    }
+    Some(values)
+}
+
+/// `addZ` (neatoinit.c:1304-1316): with `Ndim >= 3` and a *declared* `z`
+/// attribute, every node's `z` becomes `POINTS_PER_INCH * ND_pos(n)[2]`,
+/// printed with `%lf` — including nodes the layout left unpositioned (their
+/// `z` reads `0.000000`, probed). With the default `dim` nothing happens.
+/// Relocated verbatim from `layout::nop`.
+pub(crate) fn add_z(g: &mut Graph, ndim: usize, z_points: &[f64]) {
+    if ndim < 3 || g.attr_def(&[], AttrCat::Node, "z").is_none() {
+        return;
+    }
+    let ids: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
+    for id in ids {
+        // `%lf` is `%f` at its default precision of 6; the 72 * (v / 72)
+        // round-trip mirrors C's arithmetic bit for bit
+        let z = 72.0 * (z_points[id] / 72.0);
+        g.node_mut(id).attrs.set("z", &crate::render::fmt::fmt_f(z, 6));
+    }
+}
+
+/// `neato_init_edge`'s weight slice (neatoinit.c:71-74): `ED_factor(e) =
+/// late_double(E_weight, 1.0, 1.0)` — utils.c's `late_double` with the
+/// 1.0 floor.
+pub fn edge_factor(g: &Graph, e: usize) -> f64 {
+    late_double_edge(g, e, "weight", 1.0, 1.0)
+}
+
+/// `late_double(e, sym, dflt, min)` (utils.c:56-70): an undeclared attribute
+/// takes the default; an empty value too; a parse below `min` clamps to
+/// `min`; a non-parse keeps the default.
+fn late_double_edge(g: &Graph, e: usize, name: &str, dflt: f64, min: f64) -> f64 {
+    if g.attr_def(&[], AttrCat::Edge, name).is_none() {
+        return dflt;
+    }
+    match g.edges[e].attrs.get(name) {
+        Some(raw) if !raw.is_empty() => match c_strtod(raw) {
+            Some((v, _)) if v < min => min,
+            Some((v, _)) => v,
+            None => dflt,
+        },
+        _ => dflt,
+    }
+}
+
+/// `lenattr` (stuff.c:98-112) — `setEdgeLen`'s per-edge read.  Returns
+/// C's err code: 0 parsed, 1 no attribute/empty value (quiet default), 2 the
+/// `bad edge len` warning (the text has NO trailing newline — C's
+/// `agwarningf("bad edge len \"%s\"", s)` glues onto the following AGPREV
+/// ` in %s - setting to %.02f\n`).
+pub fn len_attr(g: &Graph, e: usize, lenx_present: bool) -> (f64, i32) {
+    if !lenx_present {
+        return (0.0, 1);
+    }
+    let s = g.edges[e].attrs.get("len").unwrap_or("");
+    if s.is_empty() {
+        return (0.0, 1);
+    }
+    match c_strtod(s) {
+        Some((v, _)) if v >= 0.0 && !(v == 0.0) => (v, 0),
+        // `*val < 0 || (*val == 0 && !Nop)` — a zero length is bad unless
+        // Nop is set; Nop rides the caller (the nop paths never reach
+        // setEdgeLen, so the port carries the `!Nop` reading here and W5
+        // threads `Nop` when it wires the solver)
+        Some((v, _)) if v < 0.0 => (v, 2),
+        Some((0.0, _)) => (0.0, 2),
+        _ => (0.0, 2),
+    }
+}
+
+/// `scan_graph_mode` (stuff.c:203-276), the non-Reduce body (the Reduce
+/// branch is W5's — see the module docs): per-mode `Epsilon` (+`Damping`
+/// under MODE_KK), `ND_id` in creation order (identity — design §3.8), and
+/// `setEdgeLen`'s per-edge `ED_dist` + the total.  Returns `(nV, total_len)`.
+/// `mode` is one of the [`MODE_KK`]/[`MODE_MAJOR`]/[`MODE_SGD`] family.
+pub fn scan_graph_mode(
+    g: &mut Graph,
+    st: &mut NeatoState,
+    mode: i32,
+    diag: &mut Diagnostics,
+) -> (usize, f64) {
+    let n_v = g.iter_nodes().count();
+    let lenx_present = g.attr_def(&[], AttrCat::Edge, "len").is_some();
+
+    match mode {
+        MODE_KK => {
+            st.epsilon = 0.0001 * n_v as f64;
+            getdouble(g, "epsilon", &mut st.epsilon);
+            st.damping = match g.attr(&[], AttrCat::Graph, "Damping") {
+                Some(s) if !s.is_empty() => c_strtod(s).map(|(v, _)| v).unwrap_or(0.99),
+                _ => 0.99,
+            };
+        }
+        MODE_SGD => {
+            st.epsilon = 0.01;
+            getdouble(g, "epsilon", &mut st.epsilon);
+        }
+        _ => {
+            st.epsilon = DFLT_TOLERANCE;
+            getdouble(g, "epsilon", &mut st.epsilon);
+        }
+    }
+
+    // setEdgeLen per node's out-edges, creation order (stuff.c:243-247 the
+    // KK/SGD id loops, :253-259 the major arm — all three call it; the
+    // port's root-edge indexing makes one pass equivalent)
+    let mut total_len = 0.0f64;
+    let dfltlen = 1.0;
+    st.edge_dist = Vec::with_capacity(g.edges.len());
+    for idx in 0..g.edges.len() {
+        let (mut len, err) = len_attr(g, idx, lenx_present);
+        if err == 2 {
+            // stuff.c:186-189: `agwarningf("bad edge len \"%s\"", s)` then
+            // `agerr(AGPREV, " in %s - setting to %.02f\n", agnameof(G),
+            // dfltlen)` — the continuation carries no prefix and the pair
+            // forms one line
+            let raw = g.edges[idx].attrs.get("len").unwrap_or("");
+            diag.record(DiagLevel::Warn, format!("bad edge len \"{raw}\""));
+            diag.record_prev(&format!(
+                " in {} - setting to {dfltlen:.02}\n",
+                g.name
+            ));
+            len = dfltlen;
+        } else if err == 1 {
+            len = dfltlen;
+        }
+        st.edge_dist.push(len);
+        total_len += len;
+    }
+
+    // `defaultdist` / `Initial_dist` (stuff.c:263-270): the attribute value
+    // through `fmax(Epsilon, atof(str))` (atof of garbage is 0), else
+    // `total_len / max(nE, 1) * sqrt(nV) + 1`
+    st.initial_dist = match g.attr(&[], AttrCat::Graph, "defaultdist") {
+        Some(s) if !s.is_empty() => {
+            let v = c_strtod(s).map(|(x, _)| x).unwrap_or(0.0);
+            st.epsilon.max(v)
+        }
+        _ => {
+            total_len / (if g.edges.is_empty() { 1.0 } else { g.edges.len() as f64 })
+                * (n_v as f64).sqrt()
+                + 1.0
+        }
+    };
+    (n_v, total_len)
+}
+
+/// `getdouble` (utils.c:41-47): a declared, non-empty, parseable attribute
+/// overwrites `into`.
+fn getdouble(g: &Graph, name: &str, into: &mut f64) {
+    if g.attr_def(&[], AttrCat::Graph, name).is_none() {
+        return;
+    }
+    if let Some(raw) = g.attr(&[], AttrCat::Graph, name) {
+        if !raw.is_empty() {
+            if let Some((v, _)) = c_strtod(raw) {
+                *into = v;
+            }
+        }
+    }
+}
+
+/// sparsegraph.h:26-33 — `vtx_data`, the solver adjacency row.  `edges[0]`
+/// is the self loop; `ewgts` are the preferred edge LENGTHS (haveLen ||
+/// haveDir), `eweights` the additive edge WEIGHTS (haveWt), `edists` the
+/// DIGCOLA direction tags (+1 head / -1 tail / 0 `dir=none…`).
+#[derive(Clone, Debug, Default)]
+pub struct VtxData {
+    pub edges: Vec<i32>,
+    pub ewgts: Option<Vec<f32>>,
+    pub eweights: Option<Vec<f32>>,
+    pub edists: Option<Vec<i8>>,
+}
+
+/// `makeGraphData` (neatoinit.c:747-887): the sparse `vtx_data` graph.
+/// Neighboring loops are skipped, multiedges collapse (weights ADD, lengths
+/// take the MAX), `edges[0] == i` per row, and the returned edge count is
+/// the undirected total (`ne /= 2`).  `mode`/`model` gate the optional rows
+/// exactly as C's `haveLen`/`haveWt`/`haveDir` do.  The DIGCOLA
+/// `acyclic` post-pass (haveDir) is W5b's — see the module docs.
+pub fn make_graph_data(g: &Graph, st: &NeatoState, mode: i32, model: i32) -> (Vec<VtxData>, usize) {
+    let nv = g.iter_nodes().count();
+    // `haveLen`/`haveWt` (neatoinit.c:762-766): declared-attribute tests,
+    // both false under the reweight model (MODEL_SUBSET).  `E_weight` is
+    // graph_init's `agfindedgeattr(g, "weight")` (input.c:754), so the
+    // declaration IS the gate.
+    let have_len: bool;
+    let have_wt: bool;
+    if model != MODEL_SUBSET {
+        have_len = g.attr_def(&[], AttrCat::Edge, "len").is_some();
+        have_wt = g.attr_def(&[], AttrCat::Edge, "weight").is_some();
+    } else {
+        have_len = false;
+        have_wt = false;
+    }
+    let have_dir = mode == MODE_HIER || mode == MODE_IPSEP;
+
+    // C's PointMap is a Dtoset keyed by the (i, j) pair — a lookup-only map
+    // (insertPM's stored value is the only read), so a BTreeMap keyed by the
+    // same pair reproduces every verdict without a hash container
+    // (RULEBOOK §1).
+    let mut pm: std::collections::BTreeMap<(i32, i32), usize> = std::collections::BTreeMap::new();
+
+    let mut graph: Vec<VtxData> = Vec::with_capacity(nv);
+    let mut ne = 0usize;
+    for (i, node_id) in g.iter_nodes().map(|(id, _)| id).enumerate() {
+        let _ = node_id;
+        pm.clear();
+        let mut row = VtxData::default();
+        row.edges = vec![0]; // the self slot, filled after the neighbor scan
+        if have_len || have_dir {
+            row.ewgts = Some(vec![0.0]); // the self slot (undefined in C)
+        }
+        if have_wt {
+            row.eweights = Some(vec![0.0]);
+        }
+        if have_dir {
+            row.edists = Some(vec![0]);
+        }
+        let mut j = 1usize; // index of neighbors (neatoinit.c:785)
+        // agfstedge/agnxtedge: out-edges then in-edges, self-loops skipped
+        let mut walked: Vec<(usize, bool)> = Vec::new(); // (edge idx, is_out)
+        for (ei, e) in g.edges.iter().enumerate() {
+            if e.tail == node_id {
+                walked.push((ei, true));
+            }
+        }
+        for (ei, e) in g.edges.iter().enumerate() {
+            if e.head == node_id && e.tail != node_id {
+                walked.push((ei, false));
+            }
+        }
+        for (ei, is_out) in walked {
+            let e = &g.edges[ei];
+            if e.head == e.tail {
+                continue; // ignore loops (neatoinit.c:798)
+            }
+            // checkEdge (neatoinit.c:665-674): the ordered id pair
+            let (mut a, mut b) = (e.tail as i32, e.head as i32);
+            if a > b {
+                std::mem::swap(&mut a, &mut b);
+            }
+            let idx = match pm.get(&(a, b)) {
+                Some(seen) => *seen,
+                None => {
+                    pm.insert((a, b), j);
+                    j
+                }
+            };
+            let other = if is_out { e.head } else { e.tail };
+            let factor = edge_factor(g, ei);
+            let dist = st.edge_dist.get(ei).copied().unwrap_or(1.0);
+            if idx != j {
+                // seen before: weight ADDS, length takes the MAX
+                if have_wt {
+                    row.eweights.as_mut().expect("haveWt")[idx] += factor as f32;
+                }
+                if have_len {
+                    let w = row.ewgts.as_mut().expect("haveLen");
+                    w[idx] = w[idx].max(dist as f32);
+                }
+            } else {
+                ne += 1;
+                j += 1;
+                row.edges.push(other as i32);
+                if have_wt {
+                    row.eweights.as_mut().expect("haveWt").push(factor as f32);
+                }
+                if have_len {
+                    row.ewgts.as_mut().expect("haveLen").push(dist as f32);
+                } else if have_dir {
+                    row.ewgts.as_mut().expect("haveDir").push(1.0);
+                }
+                if have_dir {
+                    // neatoinit.c:826-833: `dir=none…` → 0, else head +1 /
+                    // tail -1
+                    let d = g.edges[ei].attrs.get("dir").unwrap_or("");
+                    let tag = if d.starts_with("none") {
+                        0i8
+                    } else if node_id == e.head {
+                        1i8
+                    } else {
+                        -1i8
+                    };
+                    row.edists.as_mut().expect("haveDir").push(tag);
+                }
+            }
+        }
+        row.edges[0] = i as i32; // graph[i].edges[0] = i (neatoinit.c:841)
+        graph.push(row);
+    }
+    ne /= 2; // every edge is counted twice (neatoinit.c:859)
+    (graph, ne)
+}
+
+/// The neato family's state tables (design §3.1).  W1 carries the init-half
+/// fields; the solver waves extend them.
+#[derive(Debug, Default)]
+pub struct NeatoState {
+    /// `Ndim` (`neato_init_graph`, neatoinit.c:597-599).
+    pub ndim: usize,
+    /// `GD_odim` (:600).
+    pub odim: usize,
+    /// `PSinputscale` (the `-s` flag / `neato_layout`'s
+    /// `get_inputscale`, neatoinit.c:1363).
+    pub psinputscale: f64,
+    /// `Epsilon` (scan_graph_mode, stuff.c:231/:246/:255 + the `epsilon`
+    /// attribute).
+    pub epsilon: f64,
+    /// `MaxIter` (the `maxiter` attribute over the mode default,
+    /// neatoinit.c:1280-1287 — W5's read).
+    pub maxiter: i32,
+    /// `Reduce` (the `-x` flag; W5's scan_graph_mode branch).
+    pub reduce: bool,
+    /// `Damping` (MODE_KK's stuff.c:237-241).
+    pub damping: f64,
+    /// `Initial_dist` (stuff.c:263-270).
+    pub initial_dist: f64,
+    /// The resolved edge type (`setEdgeType(g, EDGETYPE_LINE)`).
+    pub edge_type: u16,
+    /// `ND_pinned` per node, indexed by `NodeId`.
+    pub pins: Vec<u8>,
+    /// `ED_dist` per root edge (`setEdgeLen`).
+    pub edge_dist: Vec<f64>,
+}
