@@ -75,6 +75,7 @@ fn assert_same(args: &[&str], src: &str) {
 /// built-in default (P11), the shape half from patchwork_init_graph's
 /// `agattr_text(g, AGNODE, "shape", "box")` (patchworkinit.c:108).
 #[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn empty_graph_canon_carries_the_shape_box_default() {
     let src = "graph {}\n";
     assert_same(&["-Kpatchwork", "-Tcanon"], src);
@@ -90,6 +91,7 @@ fn empty_graph_canon_carries_the_shape_box_default() {
 /// is GONE from canon (the model mutation leaks, design §726), and the
 /// per-node write suppresses (same value as the default).
 #[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn user_shape_is_overwritten_by_the_per_node_agset() {
     assert_same(
         &["-Kpatchwork", "-Tcanon"],
@@ -110,6 +112,7 @@ fn user_shape_is_overwritten_by_the_per_node_agset() {
 /// level (fullArea :57-62); non-cluster subgraph nodes lay out at the root
 /// level (mkTree's SPARENT protocol).
 #[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn area_inset_value_semantics_byte_match() {
     let src = concat!(
         "graph {\n",
@@ -136,6 +139,7 @@ fn area_inset_value_semantics_byte_match() {
 /// -Tdot `bb` attribute must carry exactly the reference's bytes of that
 /// round trip.
 #[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn root_rect_is_sqrt_total_plus_fudge() {
     let src = "graph { n }\n";
     assert_same(&["-Kpatchwork", "-Tdot"], src);
@@ -155,6 +159,7 @@ fn root_rect_is_sqrt_total_plus_fudge() {
 /// this box — ruling 1); with distinct areas the largest takes the first
 /// strip slot, so x-coordinates run non-increasing by area.
 #[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn tie_order_is_creation_order_and_areas_sort_descending() {
     // all-equal: the visual order is the creation order
     let mut src = String::from("graph {\n");
@@ -210,6 +215,7 @@ fn pos_x(dot_text: &str, name: &str) -> f64 {
 /// -Tdot while NO `lp` lands (patchwork never creates cluster labels —
 /// do_graph_label runs on the root only, input.c:709).
 #[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn cluster_recursion_hoisting_and_the_labelless_cluster() {
     let src = concat!(
         "graph {\n",
@@ -237,6 +243,7 @@ fn cluster_recursion_hoisting_and_the_labelless_cluster() {
 /// canon-visible per-node attribute of the SAME run whose round-tripped
 /// TEXT (not the double) feeds the label metrics.
 #[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn fontsize_autofill_round_trips_through_text() {
     let src = "graph { node [fontsize=\"\"]; a; b }\n";
     assert_same(&["-Kpatchwork", "-Tcanon"], src);
@@ -251,6 +258,7 @@ fn fontsize_autofill_round_trips_through_text() {
 /// §726 (the root label rides the post pass): label growth +
 /// place_root_label + the `lp`/`lwidth`/`lheight` attach under patchwork.
 #[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn root_label_places_through_the_post_pass() {
     let src = "graph { label=\"G\"; subgraph cluster_a { a; b } c }\n";
     assert_same(&["-Kpatchwork", "-Tcanon"], src);
@@ -262,6 +270,7 @@ fn root_label_places_through_the_post_pass() {
 /// The dispatch flip: `layout=patchwork` (the gvLayoutJobs re-selection,
 /// gvlayout.c:66-74) and `-Kpatchwork` land on the same engine bytes.
 #[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn layout_attr_and_kflag_select_the_same_engine() {
     // -Kpatchwork on a bare graph vs `layout=patchwork` on an otherwise
     // identical graph: C's canon prints the layout attribute itself (a
@@ -295,6 +304,7 @@ fn layout_attr_and_kflag_select_the_same_engine() {
 /// silent).  The port's intentional named abort names the C anchor and
 /// exits 101 with zero stdout bytes.
 #[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn treemap_overflow_is_a_loud_defined_abort() {
     // area=1e12 → scaled 1e15: the (sqrt(S))² round trip lands BELOW the
     // sorted child sum by more than the 0.001 tolerance.  (area=2e12 lands
@@ -400,6 +410,7 @@ fn big_sizes() -> Vec<usize> {
 /// The reference binary links THIS glibc, so its patchwork tie order is
 /// exactly this contract.
 #[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn glibc_qsort_tie_permutation_bit_matches_this_libc() {
     let mut probe = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
     probe.push("qsort_probe");

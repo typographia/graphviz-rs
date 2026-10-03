@@ -2112,13 +2112,17 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     }
 
     // ED_spl per edge, and the label positions.  An edge the engine gave no
-    // label record (patchwork's init never runs common_init_edge, so
-    // ED_label/head/tail/xlabel stay NULL) drops its attr-derived record —
-    // `edge_in_box`'s label arm (emit.c:2686) and write_plain's `ED_label`
-    // arm (output.c:180) both read the record, not the attribute.
+    // ED_label record (patchwork's init never runs common_init_edge, so the
+    // record stays NULL) drops its attr-derived label — `edge_in_box`'s
+    // label arm (emit.c:2686) reads the record, not the attribute.  The
+    // xlabel row is SET-gated (output.c:382-386), so its None ⇔ not placed ⇔
+    // not drawn (emit.c:2891) — dropping the attr-derived record there is
+    // emit-equivalent.
     for (ei, e) in edges.iter_mut().enumerate() {
         if graph.layout.edge_label_pos.get(ei).copied().flatten().is_none() {
             e.label = None;
+        }
+        if graph.layout.edge_xlabel_pos.get(ei).copied().flatten().is_none() {
             e.xlabel = None;
         }
         if let Some(spl) = graph.layout.splines.get(ei).and_then(|s| s.as_ref()) {
