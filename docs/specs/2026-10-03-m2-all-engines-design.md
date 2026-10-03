@@ -1,7 +1,7 @@
 # M2 design — the remaining layout engines (neato, fdp, sfdp, twopi, circo, patchwork, osage)
 
-Status: DRAFT v1 — for controller hunk review, then user signature (the M1
-pattern: no engine T-wave dispatches before the signature). Grounded in:
+Status: **SIGNED 2026-10-03** (controller-reviewed; user signature §10 — no
+engine T-wave dispatches before the signature, per the M1 pattern).
 
 * the C reference `~/src.svg/graphviz-16.1.0` (16.1.0, commit
   `e41c710710be080ad37af1b51c6e2f8beffa9ee5`), **read file:line by file:line
@@ -808,3 +808,24 @@ osage have **zero** RNG sites under either spelling. `random()`,
 `rand_r`, `getrandom`: no hits. The only drand48 definition sites are
 utils.c's fallback (compiled out) and lib/sparse/general.c's `drand()`
 (the rand()/RAND_MAX one-liner).
+
+## 10. Signature (2026-10-03)
+
+The three §9 questions, answered:
+
+1. **Wave order**: §7's order ADOPTED as documented — W1 plumbing → W2
+   patchwork → W3 osage → W4 twopi → W5 neato → W6 circo → W7 fdp →
+   W8 sfdp. (The §7 DEVIATION stands: circo does not depend on neato's
+   solver; neato is sequenced first as the deepest float+RNG surface on
+   which fdp/sfdp build. W5/W6 remain swappable by future ruling.)
+2. **DIGCOLA/IPSEPCOLA + overlap= constraint arms**: PORT — W5b
+   (constrained majorization + lib/vpsc, ≈2.5k lines) and W5c (cAdjust +
+   vpscAdjust) after W8, the full-functionality reading. No loud
+   boundaries for these surfaces.
+3. **Perf**: measurement-only during M2 — per-engine 10-file min-of-5
+   tables at each close, PLUS a loose sanity ceiling: per-engine TOTAL
+   ratio_perf ≤ 2.0 gates the close (the T9-original bar; nothing
+   pathological may land). NO per-file < 1.0 bar for M2 — a dedicated
+   optimization phase (the dot T9/T10/T11 pattern) follows M2's
+   functional completion, with its stop rule set when that phase is
+   chartered.
