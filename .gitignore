@@ -20,3 +20,7 @@ cross-validate/ref-root
 
 # wasm-pack output (never committed build artifact)
 web/pkg
+
+# RNG probe outputs (regenerable; graphviz/tests/rng_c.rs rebuilds the
+# committed probe source on the fly)
+cross-validate/c_harness/rng_probe.txt
