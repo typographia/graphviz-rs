@@ -10,5 +10,6 @@ pub mod adjust;
 pub mod postproc;
 pub mod poly;
 pub mod solve;
+pub mod splines;
 pub mod state;
 pub mod voronoi;
