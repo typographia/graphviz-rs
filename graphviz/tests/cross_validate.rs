@@ -807,3 +807,96 @@ fn whitelist_parses_its_toml_subset() {
         committed.iter().map(|s| &s.path).collect::<Vec<_>>()
     );
 }
+
+// ---------------------------------------------------------------------------
+// the goldens-corpus sync (the loud-skip promise in nop_c.rs/svg_c.rs,
+// enforced): every golden in the SHARED groups must resolve to a corpus
+// input SOMEWHERE — the main checkout or this branch.  A golden whose input
+// exists nowhere is a true orphan (a regeneration that outlived its input,
+// a foreign seed) — this test FAILS and names it.  A golden whose input
+// exists only on another branch is the parallel-wave leftover the
+// consumers skip loudly; it resolves once that wave lands.
+// ---------------------------------------------------------------------------
+
+/// The shared groups this wave consumes or owns: `(dir, suffix)` pairs.
+/// `canon`'s plain `.canon` files are another wave's group and stay out.
+const SYNC_GROUPS: &[(&str, &[&str])] = &[
+    ("canon", &[".nop1.canon", ".nop2.canon"]),
+    ("svg", &[".nop2.svg", ".svg"]),
+    ("osage", &[".svg"]),
+    ("osage-canon", &[".canon"]),
+    ("osage-plain", &[".plain"]),
+];
+
+#[test]
+fn goldens_corpus_sync_no_true_orphans() {
+    // the corpus basenames visible ANYWHERE (both roots, corpus.list plus a
+    // walk of corpus/)
+    let mut bases: Vec<String> = Vec::new();
+    for rel in [["corpus.list"], ["corpus"]] {
+        let Some(path) = under_cross_validate(&rel) else {
+            continue;
+        };
+        let mut stack = vec![path];
+        while let Some(path) = stack.pop() {
+            if path.is_dir() {
+                if let Ok(entries) = std::fs::read_dir(&path) {
+                    stack.extend(entries.flatten().map(|e| e.path()));
+                }
+                continue;
+            }
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                bases.push(name.to_string());
+            }
+        }
+    }
+    if let Some(list) = under_cross_validate(&["corpus.list"]) {
+        if let Ok(body) = std::fs::read_to_string(list) {
+            for rel in body.lines().filter(|l| !l.trim().is_empty()) {
+                if let Some(name) = std::path::Path::new(rel)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                {
+                    bases.push(name.to_string());
+                }
+            }
+        }
+    }
+    assert!(!bases.is_empty(), "the corpus resolved to no files at all");
+
+    let mut orphans: Vec<String> = Vec::new();
+    let mut checked = 0usize;
+    for (dir, suffixes) in SYNC_GROUPS {
+        let Some(gdir) = under_cross_validate(&["golden", dir]) else {
+            continue;
+        };
+        for entry in std::fs::read_dir(&gdir)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                continue;
+            };
+            let Some(base) = suffixes
+                .iter()
+                .find_map(|s| name.strip_suffix(s))
+            else {
+                continue;
+            };
+            checked += 1;
+            if !bases.iter().any(|b| b == base) {
+                orphans.push(format!("{}/{}", gdir.display(), name));
+            }
+        }
+    }
+    assert!(
+        checked > 0,
+        "no goldens found in the shared groups — the golden dir is missing"
+    );
+    assert!(
+        orphans.is_empty(),
+        "true orphan goldens (no corpus input anywhere) — regenerate or delete them: {orphans:#?}"
+    );
+}
