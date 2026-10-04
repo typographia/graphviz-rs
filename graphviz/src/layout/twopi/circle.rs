@@ -56,21 +56,6 @@ pub(crate) struct Radial {
     pub pos: (f64, f64),
 }
 
-impl Radial {
-    fn new() -> Self {
-        Radial {
-            steps_to_leaf: 0,
-            subtree_size: 0,
-            child_count: 0,
-            steps_to_center: 0,
-            sparent: None,
-            span: 0.0,
-            theta: 0.0,
-            pos: (0.0, 0.0),
-        }
-    }
-}
-
 /// One component's view of the graph — C's `sg` argument of
 /// `circleLayout`.  For `ncc == 1` this is the ROOT graph itself
 /// (twopiinit.c:108); for `ncc > 1` the induced component subgraph
@@ -100,7 +85,11 @@ impl Comp {
     pub fn new(nodes_in: &[NodeId], edges: &[(usize, NodeId, NodeId)]) -> Comp {
         let nodes = nodes_in.to_vec();
         let n = nodes.len();
-        let mut index_of: Vec<Option<usize>> = vec![None; n];
+        // the inverse map is over the ROOT's NodeId space (the members'
+        // ids are root-arena indices, not member positions); `max + 1`
+        // bounds it exactly
+        let span = nodes.iter().copied().max().map(|m| m + 1).unwrap_or(0);
+        let mut index_of: Vec<Option<usize>> = vec![None; span];
         for (i, &id) in nodes.iter().enumerate() {
             index_of[id] = Some(i);
         }
@@ -154,6 +143,7 @@ impl Comp {
     /// `agfstedge(g, n)`/`agnxtedge(g, ep, n)` over the component
     /// (edge.c:89-115): the (neighbor position, root edge index) pairs in
     /// order — out-edges, then in-edges, loops as out-edges only.
+    #[allow(dead_code)]
     pub fn undirected_edges(&self, at: usize) -> &[(usize, usize)] {
         &self.adj[at]
     }

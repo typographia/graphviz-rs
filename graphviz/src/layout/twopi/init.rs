@@ -35,7 +35,7 @@ pub(crate) enum ShapeKind {
 
 /// The engine's per-node row — the `Agnodeinfo_t` slice this pipeline
 /// reads, plus the shape view `makeObstacle` and the emit rows need.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct NodeRow {
     /// `ND_pos(n)[0..2]` — the placed coordinate (points).
     pub coord: (f64, f64),
@@ -57,8 +57,11 @@ pub(crate) struct NodeRow {
     /// `ND_label(n)`.
     pub label: Option<text::TextLabel>,
     /// `ND_xlabel(n)` — the record only; the `set` bit rides
-    /// [`Self::xlabel_set`] (addXLabels sets it in the post pass).
+    /// [`Self::xlabel_set`] (addXLabels sets it in the post pass; the
+    /// spline stage never reads it — the model row
+    /// `Layout::node_xlabel_pos` carries the emit surface).
     pub xlabel: Option<text::TextLabel>,
+    #[allow(dead_code)]
     pub xlabel_set: bool,
     /// `ND_shape_info(n)` for SH_POLY/SH_POINT.
     pub poly: Option<PolyInfo>,
@@ -81,7 +84,7 @@ pub(crate) struct NodeRow {
 
 /// The engine's per-edge row — the `Agedgeinfo_t` slice this pipeline
 /// reads.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct EdgeRow {
     /// `ED_label(e)` + its `set` bit (the routers set it, splines.c).
     pub label: Option<text::TextLabel>,
@@ -90,6 +93,7 @@ pub(crate) struct EdgeRow {
     /// "false"))` (utils.c:517).
     pub label_ontop: bool,
     pub xlabel: Option<text::TextLabel>,
+    #[allow(dead_code)]
     pub xlabel_set: bool,
     pub head_label: Option<text::TextLabel>,
     pub head_label_set: bool,
@@ -103,7 +107,7 @@ pub(crate) struct EdgeRow {
 /// The rows `twopi_init_node_edge` fills.  `has_labels` is C's
 /// `GD_has_labels(g->root)` (`u8` bits, const.h:167-172) — merged onto
 /// `g.layout.has_labels` when the engine finishes.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct Tables {
     pub has_labels: u8,
     pub nodes: Vec<NodeRow>,
@@ -347,6 +351,7 @@ fn chk_port_value(g: &Graph, id: NodeId, rows: &Tables, raw: &str) -> Port {
     }
     let rankdir = 0u8;
     let label = rows.nodes[id].label.clone().unwrap_or_default();
+    let _ = &label;
     // the poly family's compass branch (shapes.c:2900-2917): IS_BOX(n)
     // takes the exact box corner, everything else aims with the shape's
     // insidefn — re-derived from the same attributes the node was sized
@@ -356,7 +361,9 @@ fn chk_port_value(g: &Graph, id: NodeId, rows: &Tables, raw: &str) -> Port {
     let is_box = matches!(shape_name.as_str(), "box" | "rect" | "rectangle");
     let bind = shape::bind_shape(&shape_name);
     if matches!(bind, Some(shape::ShapeBind::GeometryOnly("point", _, _))) {
-        let info = rows.nodes[id].poly.clone().unwrap_or_default();
+        let Some(info) = rows.nodes[id].poly.clone() else {
+            return Port::center();
+        };
         let pw = shape::node_penwidth(g, id);
         let inside = move |p: shape::Pt| shape::point_inside(&info, pw, rankdir, p);
         let ports = shape::ShapePorts::Poly {
@@ -365,22 +372,10 @@ fn chk_port_value(g: &Graph, id: NodeId, rows: &Tables, raw: &str) -> Port {
         };
         return ports.port(portname, compass, node_box, rankdir);
     }
-    let info = match bind {
-        Some(shape::ShapeBind::GeometryOnly("star", _, _)) => {
-            rows.nodes[id].poly.clone().unwrap_or_default()
-        }
-        Some(shape::ShapeBind::GeometryOnly("cylinder", _, _)) => {
-            rows.nodes[id].poly.clone().unwrap_or_default()
-        }
-        Some(shape::ShapeBind::GeometryOnly("point", _, _)) => unreachable!("handled above"),
-        Some(shape::ShapeBind::Matched(_b, _t)) | None => {
-            rows.nodes[id].poly.clone().unwrap_or_default()
-        }
-        // user_shape binds Shapes[0]; the render-side boundary owns the rest
-        Some(shape::ShapeBind::Unknown) | Some(shape::ShapeBind::Unported(_)) => {
-            rows.nodes[id].poly.clone().unwrap_or_default()
-        }
+    let Some(info) = rows.nodes[id].poly.clone() else {
+        return Port::center();
     };
+    let _ = bind;
     let dims = shape::NodeDims {
         width: info.final_width,
         height: info.final_height,
@@ -625,7 +620,7 @@ pub(crate) fn twopi_init_node_edge(
     g: &Graph,
     diag: &mut Diagnostics,
 ) -> Result<(Tables, Vec<String>), LayoutFailure> {
-    let n_nodes = g.node_table.len();
+    let n_nodes = g.iter_nodes().count();
     let mut rows = Tables {
         has_labels: 0,
         nodes: (0..n_nodes).map(|_| NodeRow::default()).collect(),
@@ -653,4 +648,48 @@ pub(crate) fn twopi_init_node_edge(
     // the port attach) — collected in the same per-tail walk.
     let port_warnings = shape::collect_unrecognized_ports(g);
     Ok((rows, port_warnings))
+}
+
+
+impl Default for NodeRow {
+    fn default() -> Self {
+        NodeRow {
+            coord: (0.0, 0.0),
+            lw: 0.0,
+            rw: 0.0,
+            ht: 0.0,
+            width_in: 0.0,
+            height_in: 0.0,
+            outline_w_in: 0.0,
+            outline_h_in: 0.0,
+            label: None,
+            xlabel: None,
+            xlabel_set: false,
+            poly: None,
+            record: None,
+            shape_kind: None,
+            showboxes: 0,
+            has_port: false,
+            vertices: None,
+            record_rects: None,
+        }
+    }
+}
+
+impl Default for EdgeRow {
+    fn default() -> Self {
+        EdgeRow {
+            label: None,
+            label_set: false,
+            label_ontop: false,
+            xlabel: None,
+            xlabel_set: false,
+            head_label: None,
+            head_label_set: false,
+            tail_label: None,
+            tail_label_set: false,
+            tail_port: Port::center(),
+            head_port: Port::center(),
+        }
+    }
 }

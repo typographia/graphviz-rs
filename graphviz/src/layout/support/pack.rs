@@ -138,7 +138,8 @@
 
 use crate::cgraph::model::{AttrCat, Boxf, Graph, Layout as ModelLayout, Pt, Spline};
 use crate::common::shape::POINTS_PER_INCH;
-use crate::layout::dot::state::{self, c_round, DotState, EdgeIx, GraphIx};
+use crate::common::postproc::add_label_bb;
+use crate::layout::dot::state::{self, c_round, DotState, EdgeIx, GraphIx, VNodeId};
 
 /// pack.h:57-63 — the `pack_info.flags` bits.
 pub const PK_COL_MAJOR: u32 = 1 << 0;
@@ -1056,19 +1057,117 @@ fn poly_rects(gs: &[Boxf], pinfo: &PackInfo) -> Option<Vec<Pt>> {
     Some(places)
 }
 
-/// `compute_bb` (utils.c:633-693) — NOT ported at T7: the pass folds the
-/// graph-label/xlabel records (`GD_label`, `ND_xlabel`, `ED_label`/
-/// `ED_head_label`/`ED_tail_label`/`ED_xlabel`, with their `set` bits and
-/// dims through `addLabelBB`, utils.c) whose producers are T7a's (the
-/// position phase's local `GraphFacts` table is dropped at its end).  The
-/// P24 loud boundary for all three pack.c call sites (:801 in `polyGraphs`,
-/// :907 in `putGraphs`, :1116 in `packSubgraphs`).
-fn compute_bb(_st: &mut DotState, _g: &Graph, _gi: GraphIx, _layout: &ModelLayout) {
-    unimplemented!(
-        "compute_bb (utils.c:633) — the graph/xlabel label records it folds \
-         (GD_label types.h:282, ND_xlabel types.h:424, ED_xlabel types.h:551) \
-         have no producer until T7a; reached from pack.c:801/:907/:1116"
-    );
+/// `compute_bb` (utils.c:633-702) — the graph bounding box over, in order:
+/// every node's `coord(n)` box (the FUNCTION `72 * ND_pos(n)`, utils.c
+/// :157-164 — NOT the `ND_coord` field, which only `shiftGraphs`' `MOVEPT`
+/// and `neato_set_aspect` ever write; probe-pinned on the reference build
+/// 2026-10-04: at twopi's pack call every `ND_coord` field is still zero
+/// while the computed bbs carry the radial geometry), each node's `set`
+/// xlabel (:659-661), each out-edge's spline points and `set` label records
+/// (:662-684), then the cluster boxes (:684-687) and the graph label
+/// (:688-690).  The empty early return (:641-646) is the zero box.
+///
+/// Callers today: the twopi multi-CC pack — its scratch DotState carries
+/// `pos` in inches with no labels, no splines and no clusters, the
+/// probe-pinned pack-time shape.  The dot pack branch stays the P24
+/// boundary above this layer (dotinit.c:449-500), so dot's rows never
+/// reach here yet; the folds below read the rows such a caller fills, so
+/// the transcription is complete, not stubbed.  `GD_flip` rides C's
+/// `addLabelBB(..., GD_flip(g))` — the flip is false for every current
+/// caller (twopi's `neatogen_features = {0}`); a flipped caller threads
+/// `st.graph(DOT_ROOT).flip()` when one lands.
+fn compute_bb(st: &mut DotState, g: &Graph, gi: GraphIx, layout: &ModelLayout) {
+    let members: Vec<VNodeId> = state::members_of(st, g, gi);
+    let clusters = st.graph(gi).clusters.clone();
+    let n_cluster = st.graph(gi).n_cluster;
+    if members.is_empty() && n_cluster == 0 {
+        // utils.c:641-646 — the empty graph: bb = the zero box
+        st.graph_mut(gi).bb = ((0.0, 0.0), (0.0, 0.0));
+        return;
+    }
+    let mut bb: Boxf = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+    for &n in &members {
+        let ni = n as usize;
+        // utils.c:651-658 — coord(n) (the function) + ND_xsize/ND_ysize
+        let ptf = match st.node[ni].pos {
+            Some(p) => (
+                p.0 * crate::common::shape::POINTS_PER_INCH,
+                p.1 * crate::common::shape::POINTS_PER_INCH,
+            ),
+            // C dereferences the allocated pair unconditionally; the None
+            // arm only exists for rows whose engine never allocated ND_pos
+            // (dot's) — unreachable for the live callers
+            None => st.node[ni].coord,
+        };
+        let s2 = (
+            (st.node[ni].lw + st.node[ni].rw) / 2.0,
+            st.node[ni].ht / 2.0,
+        );
+        expand_bb(
+            &mut bb,
+            ((ptf.0 - s2.0, ptf.1 - s2.1), (ptf.0 + s2.0, ptf.1 + s2.1)),
+        );
+        // utils.c:659-661 — the set xlabel (`ND_xlabel(n)->set`)
+        if st.node[ni].xlabel.is_some()
+            && let Some(Some(pos)) = layout.node_xlabel_pos.get(ni)
+        {
+            if let Some(l) = &st.node[ni].xlabel {
+                bb = add_label_bb(bb, *pos, l.dimen, false);
+            }
+        }
+        // utils.c:662-684 — the out-edge splines and the set label records
+        for e in state::graph_out_edges(st, g, gi, n) {
+            let Some(spl) = &layout.splines[e] else {
+                continue; // utils.c:663-664 — ED_spl == 0
+            };
+            for b in &spl.list {
+                for &p in &b.list {
+                    expand_bp(&mut bb, p);
+                }
+            }
+            // the four `set` records, in C's order: label, head, tail, xlabel
+            if let Some(Some(pos)) = layout.edge_label_pos.get(e) {
+                if let Some(l) = &st.edge[e].label {
+                    bb = add_label_bb(bb, *pos, l.dimen, false);
+                }
+            }
+            if let Some(Some(pos)) = layout.head_label_pos.get(e) {
+                if let Some(l) = &st.edge[e].head_label {
+                    bb = add_label_bb(bb, *pos, l.dimen, false);
+                }
+            }
+            if let Some(Some(pos)) = layout.tail_label_pos.get(e) {
+                if let Some(l) = &st.edge[e].tail_label {
+                    bb = add_label_bb(bb, *pos, l.dimen, false);
+                }
+            }
+            if let Some(Some(pos)) = layout.edge_xlabel_pos.get(e) {
+                if let Some(l) = &st.edge[e].xlabel {
+                    bb = add_label_bb(bb, *pos, l.dimen, false);
+                }
+            }
+        }
+    }
+    // utils.c:684-687 — the cluster boxes
+    for c in &clusters {
+        expand_bb(&mut bb, st.graph(*c).bb);
+    }
+    // utils.c:688-690 — the graph label (`GD_label(g)->set`)
+    if let Some(l) = &st.graph(gi).label {
+        if l.set {
+            bb = add_label_bb(bb, l.pos, l.dimen, false);
+        }
+    }
+    st.graph_mut(gi).bb = bb;
+}
+
+/// `expandbp` (geom.h:75-80 via `EXPANDBB`) on a single point — the
+/// pack-local twin of the box fold above.
+fn expand_bp(bb: &mut Boxf, p: (f64, f64)) {
+    bb.0.0 = bb.0.0.min(p.0);
+    bb.0.1 = bb.0.1.min(p.1);
+    bb.1.0 = bb.1.0.max(p.0);
+    bb.1.1 = bb.1.1.max(p.1);
 }
 
 /// The graph attribute read behind `agget(g, name)` for the graph at `gi`.

@@ -7,6 +7,7 @@
 //! rather than forking copies.
 
 pub mod adjust;
+pub(crate) mod legal;
 pub mod postproc;
 pub mod poly;
 pub mod solve;

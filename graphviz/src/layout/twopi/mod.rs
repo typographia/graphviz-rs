@@ -35,19 +35,18 @@
 
 pub(crate) mod circle;
 mod init;
+mod pack;
+mod splines;
 
 use crate::cgraph::model::{AttrCat, Boxf, Graph, NodeId, Spline};
+use crate::common::shape::text;
 use crate::layout::neato::adjust::{self, AdjustAttrs, AdjustNode};
 use crate::layout::neato::postproc::{self as neato_post, EdgePost, NodePost, PostState};
 use crate::layout::support::ccomps::{self, MarkStore};
 use crate::layout::{LayoutCtx, LayoutFailure};
 
 use circle::{Comp, Radial};
-use init::{EdgeRow, NodeRow, Tables};
-
-/// const.h:142 — the pack margin default (`getPackInfo(g, l_node,
-/// CL_OFFSET, &pinfo)`, twopiinit.c:120).
-const CL_OFFSET: i32 = 8;
+use init::{NodeRow, Tables};
 
 /// `twopi_layout` (twopiinit.c:71-153) — the engine entry behind
 /// [`LayoutEngine`].
@@ -55,7 +54,7 @@ const CL_OFFSET: i32 = 8;
 pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     // twopiinit.c:78-79 — the empty guard BEFORE init: no setEdgeType, no
     // Ndim write, no node/edge init, no post pass.
-    if g.node_table.is_empty() {
+    if g.iter_nodes().next().is_none() {
         return Ok(());
     }
 
@@ -108,7 +107,7 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
     // ---- the component dispatch (twopiinit.c:98-149) ----
     // :98 — `if (agnnodes(g))` — tautological after the :78 guard (kept
     // for the shape).
-    let node_len = g.node_table.len();
+    let node_len = g.iter_nodes().count();
     let mut rad: Vec<Radial> = (0..node_len).map(|_| Radial::default()).collect();
     let mut marks = MarkStore::new();
     let mut diag_sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
@@ -128,9 +127,14 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
     }
     for cc in &comps {
         let members = cc.members.clone();
-        // :129 — `graphviz_node_induce(sg, NULL)` (multi-CC only; for
-        // ncc == 1 there is no subgraph).  Induced edges live in the
-        // component subgraph the ccomps run created.
+        // :129 — `graphviz_node_induce(sg, NULL)` (multi-CC only; the
+        // single-component run never builds the subgraph's edge set).
+        // The ccomps subgraphs hold nodes only — "these must be obtained
+        // from the root graph" (ccomps.c:199).
+        if ncc > 1 {
+            ccomps::node_induce(g, &cc.path.clone(), &cc.members, None);
+        }
+        // the induced edges live in the component subgraph
         let induced: Vec<(usize, NodeId, NodeId)> = if ncc > 1 {
             let sg = cc.path.clone();
             let mut list = Vec::new();
@@ -183,14 +187,13 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
         };
         if mark {
             let Some(cn) = c_id else {
-                return Err(LayoutFailure::Aborted {
-                    message: std::borrow::Cow::Borrowed(
-                        "twopi: agxset(NULL, rootattr, \"1\") — the probed \
-                         single-node component crash (reference exits \
-                         SIGSEGV, rc 139)\n",
-                    ),
-                    anchor: if ncc == 1 { "twopiinit.c:112" } else { "twopiinit.c:134" },
-                });
+                // crash-for-crash (the A6 ruling's shape): C dereferences
+                // NULL inside agxset and segfaults deterministically —
+                // probed `graph { node [root=x]; a; }`: reference rc 139
+                panic!(
+                    "twopiinit.c:{} agxset(c, rootattr, \"1\") on the NULL                      circleLayout return (single-node component, no local                      root; reference exits SIGSEGV, rc 139)",
+                    if ncc == 1 { "112" } else { "134" }
+                );
             };
             let _ = g.set_node_attr(cn, "root", "1");
         }
@@ -214,7 +217,17 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
     }
 
     // ---- spline_edges (twopiinit.c:117 / :143) ----
-    let splines = crate::layout::neato::splines::spline_edges_twopi(g, &mut rows, edge_type)?;
+    let splines = splines::spline_edges(g, &mut rows, &mut rad, edge_type, &mut diag_sink)?;
+
+    // ---- the component-subgraph deletion (twopiinit.c:145-147) ----
+    // `for (i) agdelete(g, ccs[i]);` — the components are the root's LAST
+    // subgraphs in creation order, so the descending removal keeps every
+    // earlier path stable (the remove_fill precedent).
+    let mut cc_ixs: Vec<usize> = comps.iter().map(|c| c.path[0]).collect();
+    cc_ixs.sort_unstable();
+    for i in cc_ixs.into_iter().rev() {
+        g.subgraphs.remove(i);
+    }
 
     // ---- the root GRAPH writeback (twopiinit.c:150-151) ----
     // `if (setRoot) agset(g, "root", agnameof(ctr));` — ctr is STILL NULL
@@ -224,13 +237,14 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
     // the loud named abort, citing both anchors (spec ruling 4).
     if set_root {
         let Some(c) = ctr else {
-            return Err(LayoutFailure::Aborted {
-                message: std::borrow::Cow::Borrowed(
-                    "twopi: agnameof(NULL) — the probed single-node-root crash \
-                     (reference exits SIGSEGV, rc 139)\n",
-                ),
-                anchor: "twopiinit.c:151 + id.c:145",
-            });
+            // crash-for-crash (the A6 ruling's shape): C's
+            // `agnameof(ctr)` dereferences NULL through agraphof
+            // (id.c:145-170) and segfaults deterministically — probed
+            // `graph { root="x"; a; }`: reference rc 139
+            panic!(
+                "twopiinit.c:151 + id.c:145 agnameof(ctr) on the NULL center                  (setRoot with every component single-node and no resolvable \
+                 root; reference exits SIGSEGV, rc 139)"
+            );
         };
         let name = g.node(c).name.clone();
         g.set_attr(&[], AttrCat::Graph, "root", &name);
@@ -255,9 +269,8 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
 /// `findRootNode` (twopiinit.c:61-69): the first member whose
 /// `mapbool(agxget(n, rootattr))` is true, in creation order; `None` =
 /// C's NULL.
-fn find_root_node(g: &Graph, members: &[NodeId], comp: &Comp) -> Option<usize> {
-    for (pos, &n) in members.iter().enumerate() {
-        let _ = comp;
+fn find_root_node(g: &Graph, comp: &Comp) -> Option<usize> {
+    for (pos, &n) in comp.nodes.iter().enumerate() {
         let v = g.node_attr(n, "root").unwrap_or("");
         if crate::common::map_bool(v) {
             return Some(pos);
@@ -313,12 +326,19 @@ fn adjust_component(
             }
         }
     }
+    // AdjustAttrs carries `&'static str` (the landed adjust API's fixture
+    // shape); C's `agget` returns dict-owned pointers that live for the
+    // process — the port's `Box::leak` is the same lifetime discipline
+    // (safe Rust, a bounded handful of small strings per layout).
+    let leak = |v: Option<String>| -> Option<&'static str> {
+        v.map(|s| &*Box::leak(s.into_boxed_str()))
+    };
     let attr = AdjustAttrs {
-        normalize: read("normalize"),
-        scale: read("scale"),
-        sep: read("sep"),
-        esep: read("esep"),
-        voro_margin: read("voro_margin"),
+        normalize: leak(read("normalize")),
+        scale: leak(read("scale")),
+        sep: leak(read("sep")),
+        esep: leak(read("esep")),
+        voro_margin: leak(read("voro_margin")),
         first_out_edge,
     };
     let mut sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
@@ -371,7 +391,8 @@ fn pack_components(
     comps: &[ccomps::Component],
     rad: &mut [Radial],
 ) -> Result<(), LayoutFailure> {
-    crate::layout::twopi::pack::pack_subgraphs_twopi(g, rows, comp_nodes, comps, rad)
+    crate::layout::twopi::pack::pack_subgraphs_twopi(g, rows, comp_nodes, comps, rad)?;
+    Ok(())
 }
 
 /// The engine's spline-stage output — the routed splines and label
@@ -420,7 +441,6 @@ fn build_post_state(
     let edges: Vec<EdgePost> = (0..n_edges)
         .map(|i| {
             let e = &g.edges[i];
-            let r = &rows.edges[i];
             EdgePost {
                 spl: spl.spl[i].as_ref().map(|s| {
                     s.list.iter().map(|b| b.clone()).collect()
@@ -543,12 +563,5 @@ fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &SplineOut) {
                 g.layout.edge_xlabel_pos[i] = Some(p);
             }
         }
-    }
-}
-
-impl Comp {
-    /// Member position of `n`, optional — the `agcontains(sg, ctr)` probe.
-    pub fn idx_opt(&self, n: NodeId) -> Option<usize> {
-        self.index_of[n]
     }
 }

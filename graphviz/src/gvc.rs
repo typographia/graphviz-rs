@@ -382,6 +382,13 @@ struct PatchworkEngine;
 /// gvlayout_neato_layout.c:102-105), so `graph_init` runs with
 /// `use_rankdir = false` — the port's rankdir-free shape.
 struct OsageEngine;
+/// The twopi plugin (W4): the root-centered radial layout
+/// (`crate::layout::twopi::twopi_layout` = twopiinit.c's `twopi_layout`).
+/// The registered features are `neatogen_features = {0}`
+/// (gvlayout_neato_layout.c:117), so `graph_init` runs with
+/// `use_rankdir = false` — `GD_flip = 0` and the rankdir-free shape, see
+/// `Job::layout`'s audit note.
+struct TwopiEngine;
 
 /// The M0/M1 boundary as a plugin: a real upstream layout this build has not
 /// ported. Its `layout` is the loud refusal — upstream *succeeds* here
@@ -397,7 +404,7 @@ static OSAGE_PLUGIN: OsageEngine = OsageEngine;
 static NEATO_PLUGIN: UnportedEngine = UnportedEngine(Engine::Neato);
 static FDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Fdp);
 static SFDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Sfdp);
-static TWOPI_PLUGIN: UnportedEngine = UnportedEngine(Engine::Twopi);
+static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 static CIRCO_PLUGIN: UnportedEngine = UnportedEngine(Engine::Circo);
 
 impl LayoutEngine for DotEngine {
@@ -455,6 +462,18 @@ impl LayoutEngine for OsageEngine {
     /// `osage_cleanup` (osageinit.c:349-358) + `cleanup_graphs` (:339-347)
     /// free the spline/label records and the GD_clust array — Rust ownership
     /// drops them with the engine's tables; the documented no-op analog.
+impl LayoutEngine for TwopiEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        // twopi_layout (twopiinit.c:71-153) — the radial pipeline
+        crate::layout::twopi::twopi_layout(g, ctx)
+    }
+
+    /// `gvlayout_engine_s.cleanup` — vtable fidelity (P25).  C's
+    /// `twopi_cleanup` (twopiinit.c:160-174) frees the edge/node records
+    /// and `GD_neato_nlist` only *after* emit (gvFreeLayout,
+    /// gvlayout.c:113-115); Rust ownership drops the engine's tables with
+    /// the `layout()` call — the documented no-op analog (the patchwork
+    /// twin).
     fn cleanup(&self, _g: &mut Graph) {}
 }
 
@@ -505,6 +524,7 @@ pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
         // this entry's list SHRINKS to the truly unported engines only
         Engine::Patchwork => &PATCHWORK_PLUGIN,
         Engine::Osage => &OSAGE_PLUGIN,
+        Engine::Twopi => &TWOPI_PLUGIN,
         other => return Err(LayoutFailure::Unimplemented(other.name())),
     };
     plugin.layout(g, &mut ctx)
