@@ -121,9 +121,17 @@ fi
 N_CORPUS=$(wc -l < "$LIST")
 
 # ---------------------------------------------------------------- golden 生成
+# 默认(控制器维护)模式:全量替换。--engines(引擎波)模式:对 M0 共享组
+# 只增不删——golden 内容 = C 参考对语料文件的输出,与生成分支无关,可安全
+# 并集;本树语料清单之外的既有条目一律保留(并行波的种子 golden 不被清)。
+# 2026-10-05 事故:引擎波经 --golden-only 从自己 90 文件的清单穿透共享
+# golden 符号链接全量重写 M0 组,删掉了另一波刚落的 3 个种子 canon golden
+# (91→90)。自此引擎波对 M0 组只有增量权;全量替换只属于默认模式。
 for d in canon dot svg plain; do
   mkdir -p "$GOLDEN/$d"
-  find "$GOLDEN/$d" -maxdepth 1 -type f -delete
+  if [ -z "$ENGINES" ]; then
+    find "$GOLDEN/$d" -maxdepth 1 -type f -delete
+  fi
 done
 
 # gen <子目录> <文件名> <dot 参数...>
@@ -140,13 +148,18 @@ gen() {
   return 1
 }
 
-{
-  echo "# golden/_meta.txt — 由 cross-validate/generate_corpus.sh 生成,勿手编"
-  echo "anchor: graphviz 16.1.0 @ e41c710710be080ad37af1b51c6e2f8beffa9ee5"
-  echo "ref-version: $("$REF" -V 2>&1)"
-  echo "corpus: $N_CORPUS"
-  echo
-} > "$META"
+# meta 只在默认(全量)模式下重写;engines 模式增量追加标记行,不清史。
+if [ -z "$ENGINES" ]; then
+  {
+    echo "# golden/_meta.txt — 由 cross-validate/generate_corpus.sh 生成,勿手编"
+    echo "anchor: graphviz 16.1.0 @ e41c710710be080ad37af1b51c6e2f8beffa9ee5"
+    echo "ref-version: $("$REF" -V 2>&1)"
+    echo "corpus: $N_CORPUS"
+    echo
+  } > "$META"
+else
+  echo "engines-mode regen: corpus=$N_CORPUS engines=[$M2_ENGINES] (M0 组增量合并,meta 未重写)" >> "$META"
+fi
 
 n_canon=0; n_dot=0; n_svg=0; n_svg2=0; n_plain=0; n_nop1canon=0; n_nop2canon=0
 n_fail=0
