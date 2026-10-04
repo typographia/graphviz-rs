@@ -319,6 +319,28 @@ fn golden_inventory(mode: &str, dir: &Path) -> usize {
     let Some(entries) = std::fs::read_dir(dir).ok() else {
         return 0;
     };
+    let corpus_names: Vec<String> = std::fs::read_dir(
+        dir.parent()
+            .expect("golden/ under cross-validate")
+            .parent()
+            .expect("cross-validate")
+            .join("corpus"),
+    )
+    .into_iter()
+    .flatten()
+    .chain(std::fs::read_dir(
+        dir.parent()
+            .expect("golden/ under cross-validate")
+            .parent()
+            .expect("cross-validate")
+            .join("corpus")
+            .join("custom"),
+    )
+    .into_iter()
+    .flatten())
+    .filter_map(|e| e.ok())
+    .filter_map(|e| e.file_name().to_str().map(str::to_string))
+    .collect();
     entries
         .flatten()
         .filter(|entry| {
@@ -326,6 +348,17 @@ fn golden_inventory(mode: &str, dir: &Path) -> usize {
             let Some(name) = name.to_str() else {
                 return false;
             };
+            // an orphaned golden (a parallel wave's corpus seed later
+            // reverted) is never compared — keep it out of the expectation
+            let base = name
+                .trim_end_matches(".canon")
+                .trim_end_matches(".dot.out")
+                .trim_end_matches(".nop2.svg")
+                .trim_end_matches(".svg")
+                .trim_end_matches(".plain");
+            if !corpus_names.iter().any(|c| c == base) {
+                return false;
+            }
             match mode {
                 "canon" => {
                     name.ends_with(".canon")
@@ -385,6 +418,49 @@ fn sweep_mode_groups(
     // once per directory, not once per mode
     let mut notified: Vec<&str> = Vec::new();
 
+    // the parallel-wave shared-golden-dir shape: a group may be populated
+    // while THIS binary still refuses its engine (W5's neato groups vs the
+    // W3 worktree).  Probe once per engine spelling; a refusal is a loud
+    // group skip — the group's gate is its own wave's to land.
+    let mut refused_engines: Vec<String> = Vec::new();
+    let mut engine_refused = |mode: &str| -> bool {
+        let Some(engine) = mode
+            .strip_prefix("svg-")
+            .or_else(|| mode.strip_prefix("canon-"))
+            .or_else(|| mode.strip_prefix("plain-"))
+        else {
+            return false;
+        };
+        if ["nop1", "nop2"].contains(&engine) {
+            return false;
+        }
+        if refused_engines.iter().any(|e| e == engine) {
+            return true;
+        }
+        // feed the graph on stdin — the shared corpus dir is under the
+        // parallel waves' concurrent regeneration, so no file dependency
+        use std::io::Write as _;
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_dot"))
+            .args(["-K", engine, "-Tcanon"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn our dot");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(b"graph {}")
+            .expect("write stdin");
+        let out = child.wait_with_output().expect("run our dot");
+        let refused = String::from_utf8_lossy(&out.stderr).contains("is not implemented in this build");
+        if refused {
+            refused_engines.push(engine.to_string());
+        }
+        refused
+    };
+
     for (mi, (mode, args, golden_dir)) in modes.iter().enumerate() {
         let Some(dir) = under_cross_validate(&["golden", golden_dir]) else {
             if !notified.contains(golden_dir) {
@@ -397,6 +473,15 @@ fn sweep_mode_groups(
             skipped_group[mi] = true;
             continue;
         };
+        if engine_refused(mode) {
+            eprintln!(
+                "SKIP cross-validate: {mode} — this binary does not implement the engine yet \
+                 (the group belongs to its own wave); golden/{golden_dir} is the parallel \
+                 wave's shared-dir populate"
+            );
+            skipped_group[mi] = true;
+            continue;
+        }
         expected[mi] = golden_inventory(mode, &dir);
         // the DEV-004 skips are sanctioned gaps: the expectation shrinks by
         // exactly the files this build's skip list names for this mode
@@ -721,4 +806,14 @@ fn whitelist_parses_its_toml_subset() {
         "M0 requires an empty whitelist, got {:?}",
         committed.iter().map(|s| &s.path).collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn dbg_probe_path() {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    eprintln!("manifest = {:?}", manifest);
+    let p = under_cross_validate(&["corpus", "custom-empty.gv"]);
+    eprintln!("probe = {:?}", p);
+    let p2 = std::path::Path::new("/home/nzinfo/worktrees/w3-osage/cross-validate/corpus/custom-empty.gv");
+    eprintln!("absolute exists = {}", p2.exists());
 }

@@ -4815,7 +4815,14 @@ fn build(g: &Graph) -> io::Result<Model> {
     // output.c:127-211).  The label/shape/style half of the model is
     // engine-independent (it re-derives make_label from the attributes, the
     // same calls the engine made), so only the geometry overrides below.
-    if g.layout.pos.iter().any(|p| p.is_some()) {
+    // the PLACED-engine gate: any placed engine (nop_level == 0 — the nop
+    // family's M0 path keeps its own geometry) whose layout ran takes this
+    // branch, INCLUDING the node-less graphs whose bb osage still sized
+    // (the empty level's DFLT_SZ box, osageinit.c:92).  The pos.any()
+    // condition alone would send a placed node-less graph down the nop
+    // path with a 0x0 page.
+    let placed_engine = g.layout.nop_level == 0 && g.layout.pos.len() == g.iter_nodes().count();
+    if placed_engine || g.layout.pos.iter().any(|p| p.is_some()) {
         for (i, n) in model.nodes.iter_mut().enumerate() {
             let (x, y) = g
                 .layout

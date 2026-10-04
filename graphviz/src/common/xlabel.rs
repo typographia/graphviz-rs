@@ -334,7 +334,9 @@ fn xlintersections(
                     keyed.push((pos, i));
                 }
             }
-            keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            // the old single-leaf sort: candidates in candidate_order's own
+            // order (ascending position)
+            keyed.sort_by_key(|&(pos, _)| pos);
             keyed
                 .into_iter()
                 .map(|(_, i)| i)

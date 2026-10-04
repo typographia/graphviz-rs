@@ -223,6 +223,7 @@ pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
         }
     }
 
+
     // the emit rows (the dot engine's `attach_layout_rows` twin)
     attach_rows(g, &st, &post)?;
     Ok(())
