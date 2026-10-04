@@ -1,0 +1,10 @@
+// corpus/custom: twopi root 属性 (W4): 空 root graph attr ⇒ 写回 (twopiinit.c:150-151),
+// root node attr ⇒ 每个连通分量的局部根
+digraph twopi_root {
+	graph [root=""];
+	node [root=false];
+	a -> b;
+	a -> c;
+	b -> d;
+	e -> f;
+}

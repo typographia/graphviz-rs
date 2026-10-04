@@ -1,0 +1,7 @@
+// corpus/custom: twopi weight="0" 断连 (W4): circle.c:331 的 agerrorf + rc 1,
+// 布局继续、全部原点 (twopiinit.c:116-117); 三种 "0" 拼写都命中精确串门
+digraph twopi_weight0 {
+	a -> b [weight="0"];
+	c -> d [weight=0.0];
+	e -> f [weight=00];
+}

@@ -1,0 +1,6 @@
+// corpus/custom: twopi 单节点 root (W4): setRoot 且 ctr 为 NULL ⇒ agnameof(NULL)
+// 崩溃 (twopiinit.c:151 + id.c:145; 参考 rc 139 — W4 ruling 4 的 test-only pin)
+graph twopi_single_node_root {
+	root="x";
+	a;
+}

@@ -364,8 +364,6 @@ pub fn make_self_edge(
     }
 }
 
-/// C: `selfRight` (splines.c:984-1053).
-#[allow(clippy::too_many_arguments)]
 /// C: `selfRight` (splines.c:984-1053) — a self-loop on the node's right
 /// (the no-ports case).  Returns one bezier per parallel edge plus each
 /// member's label position, if any.

@@ -111,11 +111,11 @@ impl Comp {
         let mut adj: Vec<Vec<(usize, usize)>> = Vec::with_capacity(n);
         for i in 0..n {
             let mut row: Vec<(usize, usize)> = Vec::new();
-            out[i].sort_by(|a, b| (a.2, a.1).cmp(&(b.2, b.1)));
+            out[i].sort_by_key(|a| (a.2, a.1));
             for &(_, seq, hi) in &out[i] {
                 row.push((hi, seq));
             }
-            inn[i].sort_by(|a, b| (a.2, a.1).cmp(&(b.2, b.1)));
+            inn[i].sort_by_key(|a| (a.2, a.1));
             for &(_, seq, ti) in &inn[i] {
                 row.push((ti, seq));
             }
@@ -541,7 +541,7 @@ mod tests {
             "graph {{ {} a -- b -- c -- d }}\n",
             attr.map(|v| format!("ranksep=\"{v}\"")).unwrap_or_default()
         );
-        let g = graphviz::cgraph::parse(text.as_bytes()).expect("parse");
+        let g = crate::cgraph::parser::parse_dot(&text).expect("parse");
         get_rankseps(&g, maxrank)
     }
 
@@ -585,18 +585,18 @@ mod tests {
     /// chain meet in the middle; a 3-cycle relaxes to 1 everywhere.
     #[test]
     fn leaf_distances_on_a_chain_and_a_cycle() {
-        let mut g = graphviz::cgraph::parse(b"graph { a -- b -- c -- d; x -- y -- z -- x }\n").unwrap();
+        let mut g = crate::cgraph::parser::parse_dot("graph { a -- b -- c -- d; x -- y -- z -- x }").unwrap();
         let nodes: Vec<NodeId> = (0..7).collect();
         let edges: Vec<(usize, NodeId, NodeId)> =
             g.edges.iter().enumerate().map(|(i, e)| (i, e.tail, e.head)).collect();
         let comp = Comp::new(&nodes, &edges);
-        let mut rad: Vec<Radial> = (0..g.node_table.len()).map(|_| Radial::new()).collect();
+        let mut rad: Vec<Radial> = (0..g.iter_nodes().count()).map(|_| Radial::default()).collect();
         init_layout(&comp, &mut rad);
         // the chain's leaves relax: SLEAF(a)=0 -> b=1 -> c=2 -> d=3;
         // SLEAF(d)=0 -> c stays 2 (strict <) ...
         find_center_node(&comp, &mut rad);
         let names = ["a", "b", "c", "d", "x", "y", "z"];
-        let id = |n: &str| g.lookup_node(&[], n).unwrap();
+        let mut id = |n: &str| g.lookup_node(&[], n).unwrap();
         assert_eq!(rad[id(names[0])].steps_to_leaf, 0);
         assert_eq!(rad[id("b")].steps_to_leaf, 1);
         assert_eq!(rad[id("c")].steps_to_leaf, 2);

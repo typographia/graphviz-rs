@@ -1233,9 +1233,9 @@ fn make_obstacle(g: &Graph, id: usize, row: &NodeRow, margin: &Expand) -> Option
             let mut ps = vec![(0.0, 0.0); sides];
             for j in 0..sides {
                 let polyp = if is_poly {
-                    let Some(v) = verts.get(j) else {
-                        return None;
-                    };
+                    // the poly arm's vertex read — C's `verts[j]` (the
+                    // bounds are the split's own invariant)
+                    let v = verts.get(j)?;
                     if margin.do_add {
                         if sides == 4 {
                             // :341-364 — the box's corner margins

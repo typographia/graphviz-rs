@@ -120,6 +120,15 @@ struct Node {
     branch: Vec<Branch>,
 }
 
+impl Branch {
+    /// C reads `branch[i].child` for occupancy on BOTH levels — the leaf's
+    /// child slot holds the DATA pointer.  The port splits that union into
+    /// `child`/`data`, so occupancy is either.
+    fn occupied(&self) -> bool {
+        self.child.is_some() || self.data.is_some()
+    }
+}
+
 impl Node {
     /// `RTreeNewNode`/`InitNode` (node.c:16-29): level −1 until assigned.
     fn new() -> Node {
@@ -135,7 +144,7 @@ impl Node {
         let mut r = LRect::zeroed();
         let mut flag = true;
         for b in &self.branch {
-            if b.child.is_some() {
+            if b.occupied() {
                 if flag {
                     r = b.rect;
                     flag = false;
@@ -155,7 +164,7 @@ impl Node {
         let mut best_area: u64 = 0;
         let mut best_set = false;
         for i in 0..NODECARD {
-            if self.branch[i].child.is_some() {
+            if self.branch[i].occupied() {
                 let rr = &self.branch[i].rect;
                 let area = rect_area(rr);
                 let rect = combine_rect(r, rr);
@@ -309,7 +318,7 @@ impl RtSplit {
         // one group too full: the rest go to the other (split.q.c:168-178)
         if self.count[0] + self.count[1] < NODECARD + 1 {
             let mut group = 0usize;
-            if self.count[0] >= NODECARD + 1 {
+            if self.count[0] > NODECARD {
                 group = 1;
             }
             for i in 0..=NODECARD {
@@ -342,7 +351,7 @@ impl RtSplit {
 fn add_branch(rtp: &mut RtSplit, n: &mut Box<Node>, b: Branch) -> Option<Box<Node>> {
     if n.count < NODECARD {
         for slot in n.branch.iter_mut() {
-            if slot.child.is_none() {
+            if !slot.occupied() {
                 *slot = b;
                 n.count += 1;
                 break;
@@ -360,12 +369,12 @@ fn add_branch(rtp: &mut RtSplit, n: &mut Box<Node>, b: Branch) -> Option<Box<Nod
         // LoadNodes → AddBranch: the FIRST EMPTY slot, in buffer order —
         // not PickBranch (split.q.c:249-256)
         for br in nb {
-            let slot = n.branch.iter_mut().find(|s| s.child.is_none()).expect("room");
+            let slot = n.branch.iter_mut().find(|s| !s.occupied()).expect("room");
             *slot = br;
             n.count += 1;
         }
         for br in nq {
-            let slot = nn.branch.iter_mut().find(|s| s.child.is_none()).expect("room");
+            let slot = nn.branch.iter_mut().find(|s| !s.occupied()).expect("room");
             *slot = br;
             nn.count += 1;
         }
@@ -486,7 +495,7 @@ fn search_node(n: &Node, rect: &LRect, out: &mut Vec<usize>) {
         // and reversing reproduces RTreeLeafListAdd's linked list
         let mut matches = Vec::new();
         for b in &n.branch {
-            if b.child.is_some() && overlap(rect, &b.rect) {
+            if b.occupied() && overlap(rect, &b.rect) {
                 matches.push(b.data.expect("leaf data"));
             }
         }

@@ -159,13 +159,19 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
         if ncc > 1 {
             ccomps::node_induce(g, &cc.path.clone(), &members, None);
         }
-        // the induced edges live in the component subgraph
+        // the induced edge list, in the subgraph's own AGSEQ order
+        // (graphviz_node_induce's per-member agfstout walk), but keyed by
+        // ROOT arena index — the `weight` gate reads the root edge's
+        // attributes (circle.c:120-128)
+        let member_set: std::collections::HashSet<NodeId> = members.iter().copied().collect();
         let induced: Vec<(usize, NodeId, NodeId)> = if ncc > 1 {
-            let sg = cc.path.clone();
             let mut list = Vec::new();
-            let sub = g.subgraph(&sg);
-            for (i, e) in sub.edges.iter().enumerate() {
-                list.push((i, e.tail, e.head));
+            for &n in &members {
+                for (i, e) in g.edges.iter().enumerate() {
+                    if e.tail == n && member_set.contains(&e.head) {
+                        list.push((i, e.tail, e.head));
+                    }
+                }
             }
             list
         } else {
