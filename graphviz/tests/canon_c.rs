@@ -758,6 +758,19 @@ fn rankset_members_are_evicted_from_later_clusters() {
 // the corpus gate (M0 acceptance)
 // ---------------------------------------------------------------------------
 
+/// The corpus files the REFERENCE cannot produce a `-Tcanon` golden for
+/// (the gen contract keeps rc-0 runs only).  Evidence: probed 2026-10-05 —
+/// `dot -Tcanon custom-twopi-single-node-root.gv` exits SIGSEGV (rc 139)
+/// after the root-not-found warning pair (twopiinit.c:151's
+/// `agnameof(NULL)`, W4 ruling 4), and `dot -Tcanon
+/// custom-twopi-weight0.gv` exits rc 1 (circle.c:331's weight-0 disconnect,
+/// the canon bytes still printed — pinned byte-exact in twopi_c.rs).
+#[allow(dead_code)]
+const REFERENCE_CANON_FAILURES: &[&str] = &[
+    "custom-twopi-single-node-root.gv",
+    "custom-twopi-weight0.gv",
+];
+
 #[test]
 fn corpus_canon_matches_the_reference_goldens_byte_for_byte() {
     corpus_gate(Engine::Dot);
@@ -792,6 +805,16 @@ fn corpus_gate(engine: Engine) {
     for entry in &list {
         let src_path = cross_root.join(entry);
         let file_name = src_path.file_name().expect("corpus file").to_string_lossy();
+        // W4: files whose REFERENCE run produces no canon golden — the gen
+        // contract keeps only rc-0 runs, and the reference segfaults (rc
+        // 139, the twopiinit.c:151 crash, oracle-pinned in twopi_c.rs's
+        // single_node_root_crash_pin) or errors (rc 1, the weight-0
+        // disconnect, oracle-pinned in twopi_c.rs's
+        // weight0_disconnect_canon) on these.  Their oracle lives in the
+        // pins, not in golden/canon/.
+        if engine == Engine::Dot && REFERENCE_CANON_FAILURES.contains(&&*file_name) {
+            continue;
+        }
         let golden_path = golden_root.join(format!("{file_name}.canon"));
         let Ok(golden) = std::fs::read(&golden_path) else {
             failures.push(format!("{entry}: golden {} missing", golden_path.display()));
@@ -840,7 +863,13 @@ fn corpus_gate(engine: Engine) {
         failures.len(),
         failures.join("\n")
     );
-    assert_eq!(checked, list.len(), "every corpus file must be checked");
+    // the two twopi seeds the reference cannot produce a canon golden for
+    // (REFERENCE_CANON_FAILURES above) ride their oracle pins instead
+    assert_eq!(
+        checked,
+        list.len() - REFERENCE_CANON_FAILURES.len(),
+        "every corpus file but the reference's own failures must be checked"
+    );
 }
 
 #[test]

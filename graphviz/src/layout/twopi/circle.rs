@@ -592,20 +592,21 @@ mod tests {
         let comp = Comp::new(&nodes, &edges);
         let mut rad: Vec<Radial> = (0..g.iter_nodes().count()).map(|_| Radial::default()).collect();
         init_layout(&comp, &mut rad);
-        // the chain's leaves relax: SLEAF(a)=0 -> b=1 -> c=2 -> d=3;
-        // SLEAF(d)=0 -> c stays 2 (strict <) ...
+        // the chain's leaves a and d relax toward each other: SLEAF(a)=0,
+        // b=1, c=1 (d's relaxation: 1 < 2), d=0 — the distance to the
+        // NEAREST leaf, not the diameter
         find_center_node(&comp, &mut rad);
-        let names = ["a", "b", "c", "d", "x", "y", "z"];
         let mut id = |n: &str| g.lookup_node(&[], n).unwrap();
-        assert_eq!(rad[id(names[0])].steps_to_leaf, 0);
+        assert_eq!(rad[id("a")].steps_to_leaf, 0);
         assert_eq!(rad[id("b")].steps_to_leaf, 1);
-        assert_eq!(rad[id("c")].steps_to_leaf, 2);
-        assert_eq!(rad[id("d")].steps_to_leaf, 3);
-        // the cycle: every node is a leaf (degree 2 to two DISTINCT
-        // neighbors? no — isLeaf returns false: two different neighbors).
-        // Relaxation from each: all three sit at distance 1.
-        assert_eq!(rad[id("x")].steps_to_leaf, 1);
-        assert_eq!(rad[id("y")].steps_to_leaf, 1);
-        assert_eq!(rad[id("z")].steps_to_leaf, 1);
+        assert_eq!(rad[id("c")].steps_to_leaf, 1);
+        assert_eq!(rad[id("d")].steps_to_leaf, 0);
+        // the cycle: no leaves (every node has two distinct neighbors) →
+        // nothing relaxes; all three keep INF = n*n = 49, and
+        // findCenterNode seeds its center at the first node (the
+        // center == NULL arm)
+        assert_eq!(rad[id("x")].steps_to_leaf, 49);
+        assert_eq!(rad[id("y")].steps_to_leaf, 49);
+        assert_eq!(rad[id("z")].steps_to_leaf, 49);
     }
 }

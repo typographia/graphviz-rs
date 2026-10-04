@@ -43,6 +43,9 @@ corpus/custom/custom-quoted-id.gv
 corpus/custom/custom-record.gv
 corpus/custom/custom-selfloop.gv
 corpus/custom/custom-single-node.gv
+corpus/custom/custom-twopi-root.gv
+corpus/custom/custom-twopi-single-node-root.gv
+corpus/custom/custom-twopi-weight0.gv
 corpus/custom/custom-undirected.gv
 corpus/custom/custom-utf8.gv
 corpus/dfa.gv

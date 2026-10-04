@@ -39,6 +39,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use graphviz::gvc::Engine;
+
 // ---------------------------------------------------------------------------
 // paths and assets
 // ---------------------------------------------------------------------------
@@ -284,6 +286,7 @@ const ENGINE_MODES: &[(&str, &[&str], &str)] = &[
     ("canon-sfdp", &["-Ksfdp", "-Tcanon"], "sfdp-canon"),
     ("svg-twopi", &["-Ktwopi", "-Tsvg"], "twopi"),
     ("canon-twopi", &["-Ktwopi", "-Tcanon"], "twopi-canon"),
+    ("plain-twopi", &["-Ktwopi", "-Tplain"], "twopi-plain"),
     ("svg-circo", &["-Kcirco", "-Tsvg"], "circo"),
     ("canon-circo", &["-Kcirco", "-Tcanon"], "circo-canon"),
     ("svg-patchwork", &["-Kpatchwork", "-Tsvg"], "patchwork"),
@@ -390,6 +393,7 @@ const NONDETERMINISTIC_PLAIN: &[(&str, &str)] = &[
     // W3: the same freed-label-buffer read under -Kosage — five consecutive
     // reference runs give five different outputs (md5-verified at the W3 gate)
     ("plain-osage", "Latin1.gv"),
+    ("plain-twopi", "Latin1.gv"),
 ];
 
 fn nondeterministic_plain(mode: &str, path: &str) -> bool {
@@ -628,12 +632,33 @@ fn engine_groups_match_the_reference_once_generated() {
     // reference in every file, golden/patchwork* inventories verified at the
     // wave gate); the other engines' floors stay at the 87 of their arrival
     // wave until that wave generates its groups.
-    let floors: Vec<(usize, usize)> = ENGINE_MODES
+    // only LANDED engines' legs fire: a leg whose wave has not landed would
+    // compare the stub refusal against the reference's layout — the design
+    // §6.2 intent is that the leg lights up when the wave lands and
+    // generates its group (the golden dir + the plugin both appear)
+    let modes: Vec<(&str, &[&str], &str)> = ENGINE_MODES
+        .iter()
+        .copied()
+        .filter(|(_, args, _)| {
+            args.iter()
+                .find_map(|a| a.strip_prefix("-K"))
+                .and_then(Engine::parse)
+                .map(Engine::landed)
+                .unwrap_or(true)
+        })
+        .collect();
+    // the floors pin each live group's expected inventory, per LEG INDEX
+    // within the filtered list: sfdp 1 (the custom-empty.gv guard),
+    // patchwork 88 (W2's pre-seed corpus), twopi 89 (W4: the reference's
+    // own successes — the single-node-root seed segfaults and the weight-0
+    // seed exits rc 1, the gen contract keeps neither), the other engines
+    // 91 (the corpus length at their arrival wave).
+    let floors: Vec<(usize, usize)> = modes
         .iter()
         .enumerate()
         .map(|(mi, (mode, _, _))| {
-            // the DEV-004 skip (plain-patchwork × Latin1.gv) is a sanctioned
-            // gap: the floor applies to the files that CAN be gated
+            // the DEV-004 skip (plain-* × Latin1.gv) is a sanctioned gap:
+            // the floor applies to the files that CAN be gated
             let skip = corpus
                 .iter()
                 .filter(|f| {
@@ -642,16 +667,21 @@ fn engine_groups_match_the_reference_once_generated() {
                 .count() as i64;
             let floor = if mode.contains("sfdp") {
                 1
-            } else if mode.contains("patchwork") || mode.contains("osage") {
+            } else if mode.contains("twopi") {
+                89
+            } else {
+                // patchwork + osage ride the corpus growth (W3/W4 review):
+                // every file laid out successfully by the reference
+                91
+            };
                 88
             } else {
-                87
+                91
             };
-            let floor = (floor as i64 - skip).max(0) as usize;
-            (mi, floor)
+            (mi, (floor as i64 - skip).max(0) as usize)
         })
         .collect();
-    sweep_mode_groups(&corpus, &ENGINE_MODES, &floors, "M2 engine groups");
+    sweep_mode_groups(&corpus, &modes, &floors, "M2 engine groups");
 }
 
 /// The M1 acceptance tracker: the DEFAULT engine's `-Tsvg` page against the

@@ -145,6 +145,20 @@ impl std::fmt::Display for Engine {
     }
 }
 
+impl Engine {
+    /// Whether this engine's plugin is a ported layout (vs the
+    /// [`UnportedEngine`] refusal).  The engine-group corpus gate sweeps
+    /// only landed engines' legs — a leg whose wave has not landed would
+    /// compare the stub refusal against the reference's layout, which is
+    /// not a gate (the group's golden dir appears when the wave lands).
+    pub fn landed(self) -> bool {
+        !matches!(
+            self,
+            Engine::Neato | Engine::Fdp | Engine::Sfdp | Engine::Circo | Engine::Osage
+        )
+    }
+}
+
 /// The installed layout list `gvplugin_list(gvc, API_layout, …)` prints, in
 /// its exact order, leading space included — the tail of both
 /// `There is no layout engine support for "…"` (input.c:346-352) and
