@@ -1987,6 +1987,124 @@ pub fn chk_port(value: &str) -> (&str, Option<&str>, &str) {
     }
 }
 
+/// C `chkPort(ND_shape(n)->fns->portfn, n, s)`'s value half
+/// (`portfn(n, portname, compass)`, shapes.c:2697ff) shared by every
+/// engine's `common_init_edge`: the record parse for `record` shapes, the
+/// `htmlPort` branch for an HTML-like table label, otherwise the IS_BOX /
+/// insidefn ray-cast on the re-derived polygon.  The caller supplies the
+/// node's live facts (`ND_rankdir2`/`GD_flip`, the `gv_nodesize` pair, the
+/// shape init's products) — the same table dot's `dot_init_node` built and
+/// osage's `common_init_node` builds (the `sameport::node_inside_fn`
+/// precedent: re-derived from the same attributes, never re-measured from
+/// another phase's state).
+///
+/// Returns the `port` WITHOUT `chkPort`'s `pt.name` write (utils.c:493-503
+/// names the port from the attribute text after the caller's own split).
+#[allow(clippy::too_many_arguments)] // C's node-record read set, transcribed
+pub fn resolve_node_port(
+    g: &crate::cgraph::model::Graph,
+    id: crate::cgraph::model::NodeId,
+    raw: &str,
+    rankdir: u8,
+    flip: bool,
+    lw: f64,
+    rw: f64,
+    ht: f64,
+    shape_field: Option<&Field>,
+    label: Option<&TextLabel>,
+) -> Port {
+    let (portname, compass, _name) = chk_port(raw);
+    // compassPort's `bp == NULL` box (shapes.c:2724-2731): C uses ND_lw on
+    // BOTH sides — unflipped `b.UR.x = ND_lw(n); b.LL.x = -b.UR.x;`, flipped
+    // the same on y — NOT ND_rw, even though the node spans -lw..+rw.
+    let _ = rw;
+    let node_box = if flip {
+        ((-ht / 2.0, -lw), (ht / 2.0, lw))
+    } else {
+        ((-lw, -ht / 2.0), (lw, ht / 2.0))
+    };
+    let shape_name = text::late_nnstring_node(g, id, "shape", "ellipse");
+    if bind_shape(&shape_name).is_none() {
+        // record_fns.portfn = record_port — the field parse the node init
+        // stored (ND_shape_info(n))
+        let root = shape_field.cloned().unwrap_or_default();
+        return record_port(&root, portname, compass, rankdir).0;
+    }
+    // poly_port's htmlPort branch (shapes.c:2892): an HTML-like *table* label
+    let raw_label = g.node_attr(id, "label").unwrap_or("");
+    let is_html = g.node(id).attrs.is_html("label") && !raw_label.is_empty();
+    // the poly family's compass branch (shapes.c:2900-2917): IS_BOX(n) takes
+    // the exact box corner, everything else aims with the shape's insidefn —
+    // re-derived from the same attributes the node init sized the shape with.
+    // Built before the html branch: a portname htmlPort does not find falls
+    // to it (shapes.c:2901-2917).
+    let is_box = matches!(shape_name.as_str(), "box" | "rect" | "rectangle");
+    let label = label.cloned().unwrap_or_default();
+    let penwidth = text::late_double_node(g, id, "penwidth", DEFAULT_NODE_PENWIDTH, 0.0);
+    let width = text::late_double_node(g, id, "width", DEFAULT_NODE_WIDTH, MIN_NODE_WIDTH);
+    let height = text::late_double_node(g, id, "height", DEFAULT_NODE_HEIGHT, MIN_NODE_HEIGHT);
+    let bind = bind_shape(&shape_name);
+    if matches!(bind, Some(ShapeBind::GeometryOnly("point", _, _))) {
+        // point_fns.insidefn = point_inside (shapes.c:255)
+        let info = point_init(g, id);
+        let pw = node_penwidth(g, id);
+        let inside = move |p: Pt| point_inside(&info, pw, rankdir, p);
+        let ports = ShapePorts::Poly { is_box, inside: &inside };
+        return ports.port(portname, compass, node_box, rankdir);
+    }
+    let (info, desc): (PolyInfo, PolyDesc) = match bind {
+        Some(ShapeBind::GeometryOnly("star", t, d)) => {
+            let (info, _s) = poly_init_desc(g, id, &t, d, &label, width, height);
+            (info, d)
+        }
+        Some(ShapeBind::GeometryOnly("cylinder", t, d)) => {
+            let (info, _s) = poly_init_desc(g, id, &t, d, &label, width, height);
+            (info, d)
+        }
+        Some(ShapeBind::GeometryOnly("point", _, _)) => unreachable!("handled above"),
+        Some(ShapeBind::Matched(_b, t)) => {
+            let (info, _s) = poly_init(g, id, &t, &label, width, height);
+            (info, PolyDesc::None)
+        }
+        // user_shape binds Shapes[0]; the render-side boundary owns the rest
+        _ => {
+            let (info, _s) = poly_init(g, id, &bind_box_template(), &label, width, height);
+            (info, PolyDesc::None)
+        }
+    };
+    let dims = NodeDims {
+        width: info.final_width,
+        height: info.final_height,
+        outline_width: info.outline.0 / POINTS_PER_INCH,
+        outline_height: info.outline.1 / POINTS_PER_INCH,
+        lw,
+        rw,
+        ht,
+        penwidth,
+        flipped: flip,
+    };
+    // star_fns.insidefn = star_inside (shapes.c:279); cylinder_fns use
+    // poly_inside (shapes.c:287).  One boxed predicate keeps the two arms in
+    // one type.
+    let inside: Box<dyn Fn(Pt) -> bool> = match desc {
+        PolyDesc::Star => {
+            let pw = node_penwidth(g, id);
+            Box::new(move |p: Pt| star_inside(&info, pw, rankdir, p))
+        }
+        _ => {
+            let dims_ref = &dims;
+            Box::new(move |p: Pt| poly_inside_rankdir(&info, dims_ref, None, p, rankdir))
+        }
+    };
+    let inside = &*inside;
+    if is_html && let Some(html::Label::Tbl(tbl)) = label.html_label.as_ref() {
+        let ports = ShapePorts::HtmlTable { tbl, is_box, inside };
+        return ports.port(portname, compass, node_box, rankdir);
+    }
+    let ports = ShapePorts::Poly { is_box, inside };
+    ports.port(portname, compass, node_box, rankdir)
+}
+
 /// C: `compassPort`'s `rv` (shapes.c:2697-2869) for a compass *spelling* —
 /// the port functions report `rv = 1` exactly when this is true, which is
 /// what fires `unrecognized()` (shapes.c:362-365).  The switch runs on the

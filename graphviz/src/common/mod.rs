@@ -80,7 +80,7 @@ fn prefixed_stderr(prefix: &[u8], text: &str) {
     let _ = std::io::stderr().write_all(&buf);
 }
 
-fn raw_stderr(text: &str) {
+pub(crate) fn raw_stderr(text: &str) {
     use std::io::Write as _;
     let _ = std::io::stderr().write_all(&shape::text::project_latin1(text));
 }

@@ -1298,3 +1298,271 @@ pub fn clip_and_install(
         ep: ends.ep,
     }
 }
+
+// ---------------------------------------------------------------------------
+// the self-edge router — lib/common/splines.c's `makeSelfEdge` family
+// (convert_sides_to_points :772-805, selfBottom :807, selfTop :877, selfRight
+// :984, selfLeft :1055, makeSelfEdge :1162-1197), shared by dot and the
+// neato family; the neato-family caller is `makeSelfArcs`
+// (neatosplines.c:202-218).
+// ---------------------------------------------------------------------------
+
+/// `SELF_EDGE_SIZE` (splines.c:26) — the default self-arc clearance.
+pub const SELF_EDGE_SIZE: f64 = 18.0;
+
+/// One self-arc's router view plus its label write-back: everything the C
+/// family reads off `edges[i]`/`agtail(e)` (`ED_tail_port.p` already
+/// translated by `ND_coord`, the side bits, the node's `gv_nodesize` pair,
+/// `GD_flip`) and everything it writes back (`ED_label(e)->pos`/`->set`).
+pub struct SelfArc {
+    /// `add_pointf(ND_coord(n), ED_tail_port(e).p)`.
+    pub tp: Pt,
+    /// `add_pointf(ND_coord(n), ED_head_port(e).p)`.
+    pub hp: Pt,
+    /// `ND_coord(n)`.
+    pub np: Pt,
+    pub lw: f64,
+    pub rw: f64,
+    pub ht: f64,
+    /// `ED_tail_port(e).side`.
+    pub tail_side: u8,
+    /// `ED_head_port(e).side`.
+    pub head_side: u8,
+    /// `GD_flip(agraphof(agtail(e)))`.
+    pub flip: bool,
+    /// `ED_label(e)->dimen` when the record exists (the plain `label`
+    /// attribute — not the head/tail labels).
+    pub label_dimen: Option<Pt>,
+    /// the `ED_label(e)->pos`/`->set` write-back (`None` keeps `set` false).
+    pub label_pos: Option<Pt>,
+}
+
+/// `convert_sides_to_points` (splines.c:772-805) — the cumulative side-value
+/// pair code (`0` when either side is not a single compass side).
+fn convert_sides_to_points(tail_side: u8, head_side: u8) -> i32 {
+    const VERTICES: [u8; 8] = [12, 4, 6, 2, 3, 1, 9, 8];
+    let head_i = VERTICES.iter().position(|&v| v == head_side);
+    let tail_i = VERTICES.iter().position(|&v| v == tail_side);
+    match (tail_i, head_i) {
+        (Some(t), Some(h)) => ((t + 1) * 10 + (h + 1)) as i32,
+        _ => 0,
+    }
+}
+
+/// `makeSelfEdge` (splines.c:1162-1197) — the routing dispatch, biased right
+/// (dot's convention), then the four direction routers.  `clip(i, points)`
+/// is the caller's `clip_and_install(e, aghead(e), points, 7, sinfo)` per
+/// arc, in `edges` order (the label height feedback flows through
+/// [`SelfArc`]'s mutable state, exactly like C's local `dy`/`dx` carries).
+pub fn make_self_edge(arcs: &mut [SelfArc], sizex: f64, sizey: f64, clip: &mut dyn FnMut(usize, [Pt; 7])) {
+    let cnt = arcs.len();
+    let e0_side_t = arcs[0].tail_side;
+    let e0_side_h = arcs[0].head_side;
+    // `(!ED_tail_port(e).defined && !ED_head_port(e).defined)` — the
+    // port-free arc is the shape whose side bits are 0 (the caller passes
+    // ED_tail_port(e).side / ED_head_port(e).side verbatim; a portless arc
+    // has both at 0).
+    let portless = e0_side_t == 0 && e0_side_h == 0;
+    if portless
+        || (e0_side_t & SIDE_LEFT == 0
+            && e0_side_h & SIDE_LEFT == 0
+            && (e0_side_t != e0_side_h || e0_side_t & (SIDE_TOP | SIDE_BOTTOM) == 0))
+    {
+        self_right(arcs, cnt, sizex, sizey, clip);
+    } else if e0_side_t & SIDE_LEFT != 0 || e0_side_h & SIDE_LEFT != 0 {
+        if e0_side_t & SIDE_RIGHT != 0 || e0_side_h & SIDE_RIGHT != 0 {
+            self_top(arcs, cnt, sizex, sizey, clip);
+        } else {
+            self_left(arcs, cnt, sizex, sizey, clip);
+        }
+    } else if e0_side_t & SIDE_TOP != 0 {
+        self_top(arcs, cnt, sizex, sizey, clip);
+    } else if e0_side_t & SIDE_BOTTOM != 0 {
+        self_bottom(arcs, cnt, sizex, sizey, clip);
+    } else {
+        // C's `else assert(0)` — the dispatch above is exhaustive over the
+        // side bits, so this arm is dead by construction
+        unreachable!("makeSelfEdge dispatch (splines.c:1195 assert(0))");
+    }
+}
+
+/// `selfRight` (splines.c:984-1053).
+fn self_right(arcs: &mut [SelfArc], cnt: usize, stepx: f64, sizey: f64, clip: &mut dyn FnMut(usize, [Pt; 7])) {
+    let a0 = &arcs[0];
+    let stepy = (sizey / 2.0 / cnt as f64).max(2.0);
+    let np = a0.np;
+    let (tp, hp) = (a0.tp, a0.hp);
+    let mut sgn = if tp.y >= hp.y { 1.0 } else { -1.0 };
+    let mut dx = a0.rw;
+    let mut dy = 0.0f64;
+    // the point_pair adjustment (splines.c:1005-1010): the top-right/
+    // bottom-right corner pairs — exact box corners share the other port's
+    // y — run the arc the other way
+    let pair = convert_sides_to_points(a0.tail_side, a0.head_side);
+    if (pair == 32 || pair == 65) && tp.y == hp.y {
+        sgn = -sgn;
+    }
+    let mut tx = dx.min(3.0 * (np.0 + dx - tp.0));
+    let mut hx = dx.min(3.0 * (np.0 + dx - hp.0));
+    for (i, arc) in arcs.iter_mut().enumerate() {
+        let (tp, hp) = (arc.tp, arc.hp);
+        dx += stepx;
+        tx += stepx;
+        hx += stepx;
+        dy += sgn * stepy;
+        let points: [Pt; 7] = [
+            tp,
+            (tp.0 + tx / 3.0, tp.1 + dy),
+            (np.0 + dx, tp.1 + dy),
+            (np.0 + dx, (tp.1 + hp.1) / 2.0),
+            (np.0 + dx, hp.1 - dy),
+            (hp.0 + hx / 3.0, hp.1 - dy),
+            hp,
+        ];
+        if let Some(dim) = arc.label_dimen {
+            let width = if arc.flip { dim.1 } else { dim.0 };
+            arc.label_pos = Some((np.0 + dx + width / 2.0, np.1));
+            if width > stepx {
+                dx += width - stepx;
+            }
+        }
+        clip(i, points);
+    }
+}
+
+/// `selfLeft` (splines.c:1055-1128).
+fn self_left(arcs: &mut [SelfArc], cnt: usize, stepx: f64, sizey: f64, clip: &mut dyn FnMut(usize, [Pt; 7])) {
+    let a0 = &arcs[0];
+    let stepy = (sizey / 2.0 / cnt as f64).max(2.0);
+    let np = a0.np;
+    let (tp, hp) = (a0.tp, a0.hp);
+    let mut sgn = if tp.y >= hp.y { 1.0 } else { -1.0 };
+    let mut dx = a0.lw;
+    let mut dy = 0.0f64;
+    let pair = convert_sides_to_points(a0.tail_side, a0.head_side);
+    if (pair == 12 || pair == 67) && tp.y == hp.y {
+        sgn = -sgn;
+    }
+    let mut tx = dx.min(3.0 * (tp.0 + dx - np.0));
+    let mut hx = dx.min(3.0 * (hp.0 + dx - np.0));
+    for (i, arc) in arcs.iter_mut().enumerate() {
+        let (tp, hp) = (arc.tp, arc.hp);
+        dx += stepx;
+        tx += stepx;
+        hx += stepx;
+        dy += sgn * stepy;
+        let points: [Pt; 7] = [
+            tp,
+            (tp.0 - tx / 3.0, tp.1 + dy),
+            (np.0 - dx, tp.1 + dy),
+            (np.0 - dx, (tp.1 + hp.1) / 2.0),
+            (np.0 - dx, hp.1 - dy),
+            (hp.0 - hx / 3.0, hp.1 - dy),
+            hp,
+        ];
+        if let Some(dim) = arc.label_dimen {
+            let width = if arc.flip { dim.1 } else { dim.0 };
+            arc.label_pos = Some((np.0 - dx - width / 2.0, np.1));
+            if width > stepx {
+                dx += width - stepx;
+            }
+        }
+        clip(i, points);
+    }
+}
+
+/// `selfTop` (splines.c:877-975) — C's `stepy` parameter (the caller's
+/// `sizey`) is the per-arc rise; only the horizontal separation computes
+/// from `sizex`.
+fn self_top(arcs: &mut [SelfArc], cnt: usize, sizex: f64, stepy: f64, clip: &mut dyn FnMut(usize, [Pt; 7])) {
+    let a0 = &arcs[0];
+    let stepx = (sizex / 2.0 / cnt as f64).max(2.0);
+    let np = a0.np;
+    let (tp, hp) = (a0.tp, a0.hp);
+    let mut sgn = if tp.0 >= hp.0 { 1.0 } else { -1.0 };
+    let mut dy = a0.ht / 2.0;
+    let mut dx = 0.0f64;
+    let pair = convert_sides_to_points(a0.tail_side, a0.head_side);
+    match pair {
+        15 => dx = sgn * (a0.rw - (hp.0 - np.0) + stepx),
+        38 => dx = sgn * (a0.lw - (np.0 - hp.0) + stepx),
+        41 | 48 => dx = sgn * (a0.rw - (tp.0 - np.0) + stepx),
+        14 | 37 | 47 | 51 | 57 | 58 => {
+            dx = sgn * ((a0.lw - (np.0 - tp.0) + (a0.rw - (hp.0 - np.0))) / 3.0)
+        }
+        73 => dx = sgn * (a0.lw - (np.0 - tp.0) + stepx),
+        83 => dx = sgn * (a0.lw - (np.0 - tp.0)),
+        84 => dx = sgn * ((a0.lw - (np.0 - tp.0) + (a0.rw - (hp.0 - np.0))) / 2.0 + stepx),
+        74 | 75 | 85 => {
+            dx = sgn * ((a0.lw - (np.0 - tp.0) + (a0.rw - (hp.0 - np.0))) / 2.0 + 2.0 * stepx)
+        }
+        _ => {}
+    }
+    let mut ty = dy.min(3.0 * (np.1 + dy - tp.1));
+    let mut hy = dy.min(3.0 * (np.1 + dy - hp.1));
+    for (i, arc) in arcs.iter_mut().enumerate() {
+        let (tp, hp) = (arc.tp, arc.hp);
+        dy += stepy;
+        ty += stepy;
+        hy += stepy;
+        dx += sgn * stepx;
+        let points: [Pt; 7] = [
+            tp,
+            (tp.0 + dx, tp.1 + ty / 3.0),
+            (tp.0 + dx, np.1 + dy),
+            ((tp.0 + hp.0) / 2.0, np.1 + dy),
+            (hp.0 - dx, np.1 + dy),
+            (hp.0 - dx, hp.1 + hy / 3.0),
+            hp,
+        ];
+        if let Some(dim) = arc.label_dimen {
+            let height = if arc.flip { dim.0 } else { dim.1 };
+            arc.label_pos = Some((np.0, np.1 + dy + height / 2.0));
+            if height > stepy {
+                dy += height - stepy;
+            }
+        }
+        clip(i, points);
+    }
+}
+
+/// `selfBottom` (splines.c:807-875) — the [`self_top`] parameter shape.
+fn self_bottom(arcs: &mut [SelfArc], cnt: usize, sizex: f64, stepy: f64, clip: &mut dyn FnMut(usize, [Pt; 7])) {
+    let a0 = &arcs[0];
+    let stepx = (sizex / 2.0 / cnt as f64).max(2.0);
+    let np = a0.np;
+    let (tp, hp) = (a0.tp, a0.hp);
+    let mut sgn = if tp.0 >= hp.0 { 1.0 } else { -1.0 };
+    let mut dy = a0.ht / 2.0;
+    let mut dx = 0.0f64;
+    let pair = convert_sides_to_points(a0.tail_side, a0.head_side);
+    if pair == 67 {
+        sgn = -sgn;
+    }
+    let mut ty = dy.min(3.0 * (tp.1 + dy - np.1));
+    let mut hy = dy.min(3.0 * (hp.1 + dy - np.1));
+    for (i, arc) in arcs.iter_mut().enumerate() {
+        let (tp, hp) = (arc.tp, arc.hp);
+        dy += stepy;
+        ty += stepy;
+        hy += stepy;
+        dx += sgn * stepx;
+        let points: [Pt; 7] = [
+            tp,
+            (tp.0 + dx, tp.1 - ty / 3.0),
+            (tp.0 + dx, np.1 - dy),
+            ((tp.0 + hp.0) / 2.0, np.1 - dy),
+            (hp.0 - dx, np.1 - dy),
+            (hp.0 - dx, hp.1 - hy / 3.0),
+            hp,
+        ];
+        if let Some(dim) = arc.label_dimen {
+            let height = if arc.flip { dim.0 } else { dim.1 };
+            arc.label_pos = Some((np.0, np.1 - dy - height / 2.0));
+            if height > stepy {
+                dy += height - stepy;
+            }
+        }
+        clip(i, points);
+    }
+}
