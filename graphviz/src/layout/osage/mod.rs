@@ -50,7 +50,7 @@ const DFLT_MARGIN: i32 = 4;
 
 /// One level's graph record (`Agraphinfo_t`'s osage-visible fields): the
 /// cluster tree, the box, the label and the pack state.
-struct GraphRow {
+pub(crate) struct GraphRow {
     /// the model path (root = `[]`).
     #[allow(dead_code)] // the arena is preorder; the attach emits paths
     path: Vec<usize>,
@@ -79,7 +79,7 @@ struct GraphRow {
 }
 
 /// One node's record (`Agnodeinfo_t`'s osage-visible fields).
-struct NodeRow {
+pub(crate) struct NodeRow {
     /// `ND_label(n)` — the record `common_init_node` built.
     label: Option<text::TextLabel>,
     /// `ND_xlabel(n)` (utils.c:443-447).
@@ -115,7 +115,7 @@ struct NodeRow {
 }
 
 /// One edge's record (`Agedgeinfo_t`'s osage-visible fields).
-struct EdgeRow {
+pub(crate) struct EdgeRow {
     tail: NodeId,
     head: NodeId,
     /// `ED_label(e)`/`ED_xlabel`/`ED_head_label`/`ED_tail_label` — the four
@@ -1192,8 +1192,7 @@ fn build_post_state(g: &Graph, st: &Osage, state_gvsplines: bool) -> PostState {
         edges: st
             .edge
             .iter()
-            .enumerate()
-            .map(|(i, row)| EdgePost {
+            .map(|row| EdgePost {
                 spl: row.spl.as_ref().map(|s| s.list.clone()),
                 label: row.label.as_ref().map(|l| LabelPost {
                     text: l.text.clone(),
@@ -1255,7 +1254,7 @@ fn build_post_state(g: &Graph, st: &Osage, state_gvsplines: bool) -> PostState {
 /// [`crate::cgraph::model::Layout`] (the dot engine's `attach_layout_rows`
 /// twin).  Renderers stay engine-blind (P23).
 fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), LayoutFailure> {
-    use crate::cgraph::model::{Bezier, ClusterGeom, NodeGeom, PolyEmit, Spline};
+    use crate::cgraph::model::{ClusterGeom, NodeGeom, PolyEmit, Spline};
     let n_nodes = st.node.len();
     let n_edges = st.edge.len();
     g.layout.pos = vec![None; n_nodes];
@@ -1283,7 +1282,7 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
     g.layout.clusters = st.graphs[1..]
         .iter()
         .zip(post.graphs[1..].iter())
-        .map(|(row, posted)| ClusterGeom {
+        .map(|(_row, posted)| ClusterGeom {
             bb: posted.bb,
             label_pos: posted.label.as_ref().map(|l| l.pos),
             label_dimen: posted.label.as_ref().map(|l| l.dimen),

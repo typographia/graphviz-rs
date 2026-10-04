@@ -28,7 +28,7 @@ pub(crate) mod partition;
 use crate::common::glibc_qsort::glibc_qsort;
 use crate::common::rng::Lcg48;
 
-use maze::{update_wts_ref, ChanDict, Channel, Maze, Sgraph};
+use maze::{update_wts_ref, ChanDict, Channel, Maze, Sgraph, M_BOTTOM, M_LEFT, M_RIGHT, M_TOP};
 use partition::Pt;
 
 /// ortho.c:44-47 — `epair_t` (`d` = DIST2, `e` = the edge index).
@@ -257,7 +257,7 @@ fn extract_hchans(mp: &mut Maze) -> ChanDict {
         // move left
         let mut cp = i;
         loop {
-            let np = mp.cell(cp).sides.get(maze::M_LEFT).copied().flatten();
+            let np = mp.cell(cp).sides.get(M_LEFT).copied().flatten();
             let Some(np) = np else { break };
             let Some(nextcp) = mp.sg.nodes[np].cells[0] else { break };
             if mp.is_node(nextcp) {
@@ -269,7 +269,7 @@ fn extract_hchans(mp: &mut Maze) -> ChanDict {
         mp.set_hscan(cp);
         // move right
         loop {
-            let np = mp.cell(cp).sides.get(maze::M_RIGHT).copied().flatten();
+            let np = mp.cell(cp).sides.get(M_RIGHT).copied().flatten();
             let Some(np) = np else { break };
             let Some(nextcp) = mp.sg.nodes[np].cells[1] else { break };
             if mp.is_node(nextcp) {
@@ -296,7 +296,7 @@ fn extract_vchans(mp: &mut Maze) -> ChanDict {
         // move down
         let mut cp = i;
         loop {
-            let np = mp.cell(cp).sides.get(maze::M_BOTTOM).copied().flatten();
+            let np = mp.cell(cp).sides.get(M_BOTTOM).copied().flatten();
             let Some(np) = np else { break };
             let Some(nextcp) = mp.sg.nodes[np].cells[0] else { break };
             if mp.is_node(nextcp) {
@@ -308,7 +308,7 @@ fn extract_vchans(mp: &mut Maze) -> ChanDict {
         mp.set_vscan(cp);
         // move up
         loop {
-            let np = mp.cell(cp).sides.get(maze::M_TOP).copied().flatten();
+            let np = mp.cell(cp).sides.get(M_TOP).copied().flatten();
             let Some(np) = np else { break };
             let Some(nextcp) = mp.sg.nodes[np].cells[1] else { break };
             if mp.is_node(nextcp) {
@@ -1304,23 +1304,4 @@ pub(crate) fn ortho_routes(input: &OrthoInput) -> Option<OrthoRoutes> {
     })
 }
 
-#[cfg(test)]
-mod ortho_dbg {
-    use super::{maze, ortho_routes, OrthoInput};
-    #[test]
-    fn dbg_route() {
-        let coords = vec![(18.0, 18.0), (90.0, 18.0)];
-        let sizes = vec![(54.0, 36.0), (54.0, 36.0)];
-        let input = OrthoInput {
-            coords: &coords,
-            sizes: &sizes,
-            tails: &[0],
-            heads: &[1],
-            tail_pt: &[(45.0, 18.0)],
-            head_pt: &[(63.0, 18.0)],
-        };
-        
-        let r = ortho_routes(&input).expect("routes");
-        eprintln!("routes: {:?}", r.poly);
-    }
-}
+

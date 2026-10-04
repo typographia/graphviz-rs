@@ -135,15 +135,6 @@ impl<T: OsetKey> Oset<T> {
         self.root = order[0];
     }
 
-    /// The leaf's arena slot (the tree node at `tree_ix`'s payload).
-    pub(crate) fn leaf_arena_ix(&self, tree_ix: usize) -> usize {
-        self.nodes[tree_ix]
-            .item
-            .as_ref()
-            .unwrap_or_else(|| panic!("leaf_arena_ix: empty node {} (root {}, len {})", tree_ix, self.root, self.nodes.len()))
-            .arena_ix()
-    }
-
     /// The in-order sequence of arena indices AFTER a [`Oset::flatten`] (the
     /// spine walk).  Callers flatten first.
     pub(crate) fn spine(&self) -> Vec<usize> {
@@ -186,10 +177,10 @@ impl<T: OsetKey> Oset<T> {
             } else if c < 0 {
                 let t = self.nodes[root].left;
                 if t == NIL {
-                    // rlink(r, root); root = NULL
+                    // rlink(r, root); root = NULL — C's `root = NULL` is dead
+                    // past the break (the parking reads l_last/r_last/found)
                     self.nodes[r].left = root;
                     r = root;
-                    root = NIL;
                     break;
                 }
                 let c2 = {
@@ -227,10 +218,10 @@ impl<T: OsetKey> Oset<T> {
             } else {
                 let t = self.nodes[root].right;
                 if t == NIL {
-                    // llink(l, root); root = NULL
+                    // llink(l, root); root = NULL — dead past the break (see
+                    // the left arm)
                     self.nodes[l].right = root;
                     l = root;
-                    root = NIL;
                     break;
                 }
                 let c2 = {
@@ -647,6 +638,9 @@ pub(crate) struct Channel {
 
 /// ortho.c's `chanItem` — one coordinate's channel set.
 pub(crate) struct ChanItem {
+    /// `chanItem.v` — the dict's key; the Oset leaf carries the same value,
+    /// so reads go through the tree (kept for the C record's shape).
+    #[allow(dead_code)]
     pub v: f64,
     pub chans: ChanSet,
 }
@@ -668,7 +662,7 @@ struct ChanLeaf {
 impl OsetKey for ChanLeaf {
     type Key = (f64, f64);
     fn oset_key(&self) -> Self::Key {
-        self.key.clone()
+        self.key
     }
     fn arena_ix(&self) -> usize {
         self.ix
@@ -718,12 +712,6 @@ impl ChanSet {
         self.tree.match_(key, &cmp)
     }
 
-    /// `dtflatten` — the in-order channel sequence (the spine walk's slots
-    /// ARE the channel arena indices).
-    pub(crate) fn flatten(&mut self) -> Vec<usize> {
-        self.tree.flatten();
-        self.tree.spine()
-    }
 }
 
 /// The outer dict (`dtopen(&chanItemDisc, Dtoset)` keyed by the double via
@@ -799,20 +787,8 @@ impl ChanDict {
     /// then the containing channel; returns (item ix, channel arena ix).
     pub(crate) fn search(&mut self, coord: f64, p: (f64, f64)) -> Option<(usize, usize)> {
         let cmp = |a: &f64, b: &f64| dcmpid(a, b);
-        let item_ix = match self.tree.match_(&coord, &cmp) {
-            Some(ix) => ix,
-            None => {
-                
-                return None;
-            }
-        };
-        match self.arena[item_ix].chans.match_(&p) {
-            Some(ci) => Some((item_ix, ci)),
-            None => {
-                
-                None
-            }
-        }
+        let item_ix = self.tree.match_(&coord, &cmp)?;
+        self.arena[item_ix].chans.match_(&p).map(|ci| (item_ix, ci))
     }
 }
 
@@ -863,16 +839,9 @@ impl Maze {
     }
 }
 
-/// maze.c:136-191 — `updateWt`/`updateWts` (`ep` is C's `sedge* ep`).
-pub(crate) fn update_wts(mz: &mut Maze, cp_ix: usize, ep: Option<usize>) {
-    let cp = mz.cell(cp_ix).clone();
-    update_wts_ref(&mut mz.sg, &cp, ep);
-}
-
 /// [`update_wts`] with the cell taken by reference (the route walk's borrow
 /// split: the cell is read while the graph mutates).
 pub(crate) fn update_wts_ref(sg: &mut Sgraph, cp: &Cell, ep: Option<usize>) {
-    const BIG: f64 = 16384.0;
     let chan = |w: f64| (w - 3.0) / 2.0;
     let cp_bb = cp.bb;
     let is_bend = |g: &Sgraph, e: usize| {
@@ -1198,7 +1167,7 @@ fn create_sedges(g: &mut Sgraph, mp: &mut Maze, cp_ix: usize) {
     }
 
     let s = mp.cells[cp_ix].sides.clone();
-    let mut push = |g: &mut Sgraph, mp: &mut Maze, a: usize, b: usize, w: f64| {
+    let push = |g: &mut Sgraph, mp: &mut Maze, a: usize, b: usize, w: f64| {
         let ix = create_sedge(g, a, b, w);
         mp.cells[cp_ix].edges.push(ix);
         mp.cells[cp_ix].nedges += 1;
@@ -1271,144 +1240,8 @@ pub(crate) fn mk_maze(coords: &[Pt], sizes: &[(f64, f64)], rng: &mut Lcg48) -> O
     Some(mp)
 }
 
-#[cfg(test)]
-mod dict_dbg {
-    use super::*;
 
-    #[test]
-    fn dbg_dict() {
-        let mut d = ChanDict::new();
-        d.add_chan(Channel { cp: 1, p: (-45.0, -9.0), seg_list: vec![], g: None }, 0.0);
-        d.add_chan(Channel { cp: 6, p: (45.0, 63.0), seg_list: vec![], g: None }, 0.0);
-        d.add_chan(Channel { cp: 10, p: (117.0, 153.0), seg_list: vec![], g: None }, 0.0);
-        d.add_chan(Channel { cp: 8, p: (-45.0, 153.0), seg_list: vec![], g: None }, -36.0);
-        let r = d.search(0.0, (45.0, 45.0));
-        eprintln!("search(0.0,(45,45)) = {:?}", r);
-        assert!(r.is_some());
-    }
-}
 
-#[cfg(test)]
-mod oset_dbg {
-    use super::*;
 
-    #[derive(Clone)]
-    struct Leaf {
-        key: f64,
-        ix: usize,
-    }
-    impl OsetKey for Leaf {
-        type Key = f64;
-        fn oset_key(&self) -> Self::Key {
-            self.key
-        }
-        fn arena_ix(&self) -> usize {
-            self.ix
-        }
-    }
 
-    #[test]
-    fn dbg_oset_search() {
-        let keys = [-36.0f64, 0.0, 36.0];
-        // the real extract order: v=-36 first, then the three v=0 (the 2nd
-        // and 3rd take the dtmatch-found path), then v=36
-        {
-            let mut t: Oset<Leaf> = Oset::default();
-            let cmp = |a: &f64, b: &f64| dcmpid(a, b);
-            let seq: [(f64, usize); 5] = [(-36.0, 0), (0.0, 1), (0.0, 1), (0.0, 1), (36.0, 3)];
-            for (k, ix) in seq {
-                if t.match_(&k, &cmp).is_none() {
-                    t.insert(Leaf { key: k, ix }, &cmp).err().map(|_| panic!("dup"));
-                }
-            }
-            for (i, &k) in [[-36.0, 0.0, 36.0].iter().next().unwrap(), &0.0, &36.0].iter().enumerate() {
-                let r = t.match_(k, &cmp);
-                eprintln!("real-order match({}) = {:?} at {}", k, r, i);
-            }
-        }
-        let mut t: Oset<Leaf> = Oset::default();
-        let cmp = |a: &f64, b: &f64| dcmpid(a, b);
-        for (i, &k) in keys.iter().enumerate() {
-            t.insert(Leaf { key: k, ix: i }, &cmp).err().map(|_| panic!("dup"));
-        }
-        for (i, &k) in keys.iter().enumerate() {
-            let r = t.match_(&k, &cmp);
-            eprintln!("match({}) = {:?} (want {})", k, r, i);
-            assert_eq!(r, Some(i));
-        }
-        // the interleave that the real run does: flatten, then match
-        t.flatten();
-        for (i, &k) in keys.iter().enumerate() {
-            let r = t.match_(&k, &cmp);
-            eprintln!("post-flatten match({}) = {:?} (want {})", k, r, i);
-            assert_eq!(r, Some(i));
-        }
-    }
-}
 
-#[cfg(test)]
-mod oset_dbg2 {
-    use super::*;
-
-    #[derive(Clone)]
-    struct L2 {
-        key: f64,
-        ix: usize,
-    }
-    impl OsetKey for L2 {
-        type Key = f64;
-        fn oset_key(&self) -> Self::Key {
-            self.key
-        }
-        fn arena_ix(&self) -> usize {
-            self.ix
-        }
-    }
-
-    fn validate(t: &Oset<L2>, keys: &[f64]) -> bool {
-        // walk from root, collect in-order, compare with sorted keys
-        let mut out = Vec::new();
-        let mut stack = vec![];
-        let mut cur = {
-            // mirror the fields via a probe match — read through spine after
-            // flatten instead; here walk raw via the public nodes
-            t.root
-        };
-        while cur != NIL || !stack.is_empty() {
-            while cur != NIL {
-                stack.push(cur);
-                cur = t.nodes[cur].left;
-            }
-            let ix = stack.pop().unwrap();
-            out.push(t.nodes[ix].item.as_ref().map(|l| l.key).unwrap_or(f64::NAN));
-            cur = t.nodes[ix].right;
-        }
-        let mut want: Vec<f64> = keys.to_vec();
-        want.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let ok = out == want;
-        if !ok {
-            eprintln!("INVALID: {:?} want {:?}", out, want);
-        }
-        ok
-    }
-
-    #[test]
-    fn dbg_flatten_repeat() {
-        let mut t: Oset<L2> = Oset::default();
-        let cmp = |a: &f64, b: &f64| dcmpid(a, b);
-        let seq: [(f64, usize); 5] = [(-36.0, 0), (0.0, 1), (0.0, 1), (0.0, 1), (36.0, 3)];
-        for (k, ix) in seq {
-            if t.match_(&k, &cmp).is_none() {
-                let _ = t.insert(L2 { key: k, ix }, &cmp);
-            }
-        }
-        let keys = [-36.0f64, 0.0, 36.0];
-        for round in 0..4 {
-            t.flatten();
-            assert!(validate(&t, &keys), "round {}", round);
-            for k in keys {
-                assert!(t.match_(&k, &cmp).is_some(), "round {} key {}", round, k);
-            }
-        }
-    }
-}

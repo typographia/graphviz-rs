@@ -306,7 +306,7 @@ fn xlintersections(
     // candidate scan (C: RTreeSearch over the grown rects).  A split tree
     // walks in C's list order; the single leaf keeps the verified
     // (key desc, index asc) sort of the overlap set.
-    let mut candidates: Vec<usize> = match scan.search(rect) {
+    let candidates: Vec<usize> = match scan.search(rect) {
         Some(list) => list
             .into_iter()
             .filter(|&i| {
@@ -785,7 +785,7 @@ enum RtChild {
 }
 
 /// node.h — `Node_t` (`count`, `level`, `branch[NODECARD]`).
-struct RtNode {
+pub(crate) struct RtNode {
     count: usize,
     level: i32,
     branch: Vec<RtBranch>,
@@ -1064,7 +1064,8 @@ impl Rtree {
 
         // if one group too full, put remaining rects in the other
         if count[0] + count[1] < NODECARD + 1 {
-            let group = if count[0] >= NODECARD + 1 { 1 } else { 0 };
+            // C: `if (count[0] >= NODECARD + 1)` — `> NODECARD` for usize
+        let group = if count[0] > NODECARD { 1 } else { 0 };
             for i in 0..(NODECARD + 1) {
                 if !taken[i] {
                     classify(&branch_buf, &mut partition, &mut taken, &mut count, &mut cover, &mut area, i, group);

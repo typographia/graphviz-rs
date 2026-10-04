@@ -122,6 +122,9 @@ struct MonChain {
     vnum: i32,
     next: i32,
     prev: i32,
+    /// C's `marked` — written by no path in this build (the field rides the
+    /// struct for the C record's shape).
+    #[allow(dead_code)]
     marked: i32,
 }
 
@@ -586,7 +589,7 @@ fn monotonate_trapezoids(
 ) -> Vec<((f64, f64), (f64, f64))> {
     let mut decomp = Vec::new();
     let mut visited = vec![false; tr.len()];
-    let mut chain = vec![MonChain::default(); tr.len()];
+    let chain = vec![MonChain::default(); tr.len()];
     let mut vert = vec![VertexChain::default(); nsegs + 1];
     let mon = vec![0usize; nsegs];
     let mut ms = MonoState {
@@ -908,7 +911,7 @@ fn locate_endpoint(seidel: &Seidel, seg: &[Segment], v: Pt, vo: Pt, r: usize) ->
 /// trapezoid.c:317-375 — `merge_trapezoids`.  C assigns `tnext` inside the
 /// conjunction: the first conjunct's `is_valid_trap(tnext = d0) && …`
 /// short-circuit leaves `tnext = d1` whenever the walk continues.
-fn merge_trapezoids(seidel: &mut Seidel, seg: &[Segment], segnum: usize, tfirst: usize, tlast: usize, side: i32) {
+fn merge_trapezoids(seidel: &mut Seidel, segnum: usize, tfirst: usize, tlast: usize, side: i32) {
     let mut t = tfirst;
     while is_valid_trap(t) && greater_than_equal_to(seidel.tr[t].lo, seidel.tr[tlast].lo) {
         let d0 = seidel.tr[t].d0;
@@ -1060,7 +1063,7 @@ fn add_segment(seidel: &mut Seidel, seg: &mut [Segment], segnum: usize) -> i32 {
     }
 
     let tfirst;
-    let mut tlast;
+    let tlast;
     let mut tfirstr = 0usize;
     let mut tlastr = 0usize;
     let mut tribot = false;
@@ -1378,8 +1381,8 @@ fn add_segment(seidel: &mut Seidel, seg: &mut [Segment], segnum: usize) -> i32 {
     }
 
     // combine the trapezoids which share common segments
-    merge_trapezoids(seidel, seg, segnum, tfirst, tlast, S_LEFT);
-    merge_trapezoids(seidel, seg, segnum, tfirstr, tlastr, S_RIGHT);
+    merge_trapezoids(seidel, segnum, tfirst, tlast, S_LEFT);
+    merge_trapezoids(seidel, segnum, tfirstr, tlastr, S_RIGHT);
 
     seg[segnum].is_inserted = true;
     0
@@ -1443,7 +1446,7 @@ pub(crate) fn construct_trapezoids(seg: &mut [Segment], permute: &[usize]) -> Ve
     'outer: for h in 1..=logstar {
         let from = math_n(nseg, h - 1) + 1;
         let to = math_n(nseg, h);
-        for i in from..=to {
+        for _i in from..=to {
             if add_segment(&mut seidel, seg, permute[segi] as usize) != 0 {
                 failed = true;
                 break 'outer;
@@ -1455,7 +1458,7 @@ pub(crate) fn construct_trapezoids(seg: &mut [Segment], permute: &[usize]) -> Ve
         }
     }
     if !failed {
-        for i in (math_n(nseg, logstar) + 1)..=nseg {
+        for _i in (math_n(nseg, logstar) + 1)..=nseg {
             if add_segment(&mut seidel, seg, permute[segi] as usize) != 0 {
                 failed = true;
                 break;
@@ -1470,57 +1473,6 @@ pub(crate) fn construct_trapezoids(seg: &mut [Segment], permute: &[usize]) -> Ve
     seidel.tr
 }
 
-#[cfg(test)]
-mod trap_dbg {
-    use super::*;
 
-    #[test]
-    fn dbg_traps() {
-        let cells = vec![((-9.0, 0.0), (45.0, 36.0)), ((63.0, 0.0), (117.0, 36.0))];
-        let bb = ((-45.0, -72.0), (153.0, 72.0));
-        let nsegs = 4 * 3;
-        let mut segs = vec![Segment::default(); nsegs + 1];
-        gen_segments(&cells, bb, &mut segs, false);
-        let mut rng = crate::common::rng::Lcg48::new(173);
-        let mut permute = vec![0usize; nsegs];
-        generate_random_ordering(nsegs, &mut permute, &mut rng);
-        eprintln!("permute: {:?}", permute);
-        for k in 1..=nsegs {
-            eprintln!(
-                "s {} ({},{})({},{}) n={} p={}",
-                k, segs[k].v0.0, segs[k].v0.1, segs[k].v1.0, segs[k].v1.1, segs[k].next, segs[k].prev
-            );
-        }
-        let tr = construct_trapezoids(&mut segs, &permute);
-        eprintln!("ntraps {}", tr.len());
-        let hd = monotonate_trapezoids(nsegs, &segs, &tr, false);
-        eprintln!("hor_decomp {} :", hd.len());
-        for b in &hd {
-            eprintln!("d {} {} {} {}", b.0 .0, b.0 .1, b.1 .0, b.1 .1);
-        }
-        for (k, t) in tr.iter().enumerate() {
-            eprintln!(
-                "t {} {} {} ({},{})({},{}) u {} {} d {} {} sink {} usave {} uside {} v{}",
-                k, t.lseg, t.rseg, t.hi.0, t.hi.1, t.lo.0, t.lo.1,
-                t.u0, t.u1, t.d0, t.d1, t.sink, t.usave, t.uside, t.is_valid as i32
-            );
-        }
-    }
-}
 
-#[cfg(test)]
-mod part_dbg {
-    use super::partition;
-    #[test]
-    fn dbg_partition() {
-        // the debug dumps key on ORTHO_DBG; set it outside (cargo env)
-        let cells = vec![((-9.0, 0.0), (45.0, 36.0)), ((63.0, 0.0), (117.0, 36.0))];
-        let bb = ((-45.0, -72.0), (153.0, 72.0));
-        let mut rng = crate::common::rng::Lcg48::new(173);
-        let rs = partition(&cells, bb, &mut rng).unwrap();
-        eprintln!("final {} :", rs.len());
-        for b in &rs {
-            eprintln!("r {} {} {} {}", b.0 .0, b.0 .1, b.1 .0, b.1 .1);
-        }
-    }
-}
+

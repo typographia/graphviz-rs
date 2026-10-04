@@ -1180,7 +1180,6 @@ fn shape_clip0(inside: &dyn Fn(Pt) -> bool, coord: Pt, curve: &mut [Pt; 4], left
 /// install and the reversed-flat node swap around it — this fn's `tail_*`/
 /// `head_*` arguments are the (possibly swapped) clip sides, and its
 /// `sflag0`/`eflag0` the post-`arrow_clip` resolution.
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)] // C's parameter list, transcribed
 pub fn clip_and_install(
     ps: &[Pt],
@@ -1499,7 +1498,7 @@ fn self_top(arcs: &mut [SelfArc], cnt: usize, sizex: f64, stepy: f64, clip: &mut
     let stepx = (sizex / 2.0 / cnt as f64).max(2.0);
     let np = a0.np;
     let (tp, hp) = (a0.tp, a0.hp);
-    let mut sgn = if tp.0 >= hp.0 { 1.0 } else { -1.0 };
+    let sgn = if tp.0 >= hp.0 { 1.0 } else { -1.0 };
     let mut dy = a0.ht / 2.0;
     let mut dx = 0.0f64;
     let pair = convert_sides_to_points(a0.tail_side, a0.head_side);

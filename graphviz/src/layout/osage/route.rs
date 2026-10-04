@@ -12,10 +12,6 @@ use crate::cgraph::model::{AttrCat, Graph, NodeId, Pt};
 use crate::common::glibc_qsort::glibc_qsort;
 use crate::common::shape::{self, text};
 
-/// const.h:61/:63 — `DEFAULT_FONTSIZE 14.0`, `MIN_FONTSIZE 1.0` (the
-/// render/plain.rs constants' engine-side twins).
-const DEFAULT_FONTSIZE: f64 = 14.0;
-const MIN_FONTSIZE: f64 = 1.0;
 use crate::common::spline::{self, EndShape, EDGETYPE_CURVED, EDGETYPE_NONE, EDGETYPE_ORTHO,
     EDGETYPE_PLINE, EDGETYPE_SPLINE};
 use crate::layout::neato::adjust::esep_factor;
@@ -292,12 +288,10 @@ fn spline_edges_(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutC
             tail_pt: &tail_pt,
             head_pt: &head_pt,
         };
-        match crate::layout::support::ortho::ortho_routes(&input) {
-            Some(routes) => {
-                use_edges = true;
-                ortho = Some(routes);
-            }
-            None => {} // the -1 arm: useEdges stays 0
+        // `None` is the -1 arm: useEdges stays 0
+        if let Some(routes) = crate::layout::support::ortho::ortho_routes(&input) {
+            use_edges = true;
+            ortho = Some(routes);
         }
     }
     let _ = use_edges;
@@ -1399,7 +1393,6 @@ fn find_ints(verts: &mut [Vertex], polys: &[Polygon]) -> i32 {
         std::cmp::Ordering::Less => -1,
         std::cmp::Ordering::Equal => 0,
     });
-    let mut found = 0i32;
     let mut all: Vec<usize> = Vec::new();
     for pi in pvertex {
         let pt1 = pi;
@@ -1433,7 +1426,7 @@ fn find_ints(verts: &mut [Vertex], polys: &[Polygon]) -> i32 {
             templ = pi;
         }
     }
-    found
+    0
 }
 
 /// `findInside` (legal.c:330-352) — `NESTED(a, b)` is the INBOX pair test.

@@ -283,7 +283,7 @@ pub fn spline_edges0(
     st: &mut RouterState,
     set_aspect: bool,
     splines_attr: Option<&str>,
-    diag: &mut Vec<(DiagLevel, String)>,
+    _diag: &mut Vec<(DiagLevel, String)>,
 ) {
     let et = st.edge_type;
     if set_aspect {
