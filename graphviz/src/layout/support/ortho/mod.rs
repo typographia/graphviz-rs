@@ -266,6 +266,10 @@ fn extract_hchans(mp: &mut Maze) -> ChanDict {
             cp = nextcp;
         }
         let p1 = mp.cell(cp).bb.0.0;
+        // `chp->cp = cp` — the anchor is the LEFTMOST cell, saved BEFORE the
+        // right walk: the track interpolation (vtrack) and the addChan key
+        // (`chp->cp->bb.LL.y`) both read it
+        let anchor = cp;
         mp.set_hscan(cp);
         // move right
         loop {
@@ -279,8 +283,8 @@ fn extract_hchans(mp: &mut Maze) -> ChanDict {
             mp.set_hscan(cp);
         }
         let p2 = mp.cell(cp).bb.1 .0;
-        let y = mp.cell(cp).bb.0.1;
-        hchans.add_chan(Channel { cp, p: (p1, p2), seg_list: Vec::new(), g: None }, y);
+        let y = mp.cell(anchor).bb.0.1;
+        hchans.add_chan(Channel { cp: anchor, p: (p1, p2), seg_list: Vec::new(), g: None }, y);
     }
     hchans
 }
@@ -305,6 +309,10 @@ fn extract_vchans(mp: &mut Maze) -> ChanDict {
             cp = nextcp;
         }
         let p1 = mp.cell(cp).bb.0.1;
+        // `chp->cp = cp` — the anchor is the LOWEST cell, saved BEFORE the up
+        // walk: the track interpolation (htrack) and the addChan key
+        // (`chp->cp->bb.LL.x`) both read it
+        let anchor = cp;
         mp.set_vscan(cp);
         // move up
         loop {
@@ -318,8 +326,8 @@ fn extract_vchans(mp: &mut Maze) -> ChanDict {
             mp.set_vscan(cp);
         }
         let p2 = mp.cell(cp).bb.1 .1;
-        let x = mp.cell(cp).bb.0.0;
-        vchans.add_chan(Channel { cp, p: (p1, p2), seg_list: Vec::new(), g: None }, x);
+        let x = mp.cell(anchor).bb.0.0;
+        vchans.add_chan(Channel { cp: anchor, p: (p1, p2), seg_list: Vec::new(), g: None }, x);
     }
     vchans
 }
@@ -1177,6 +1185,11 @@ pub(crate) struct OrthoInput<'a> {
     /// per edge: `ND_coord + ED_*_port.p`.
     pub tail_pt: &'a [Pt],
     pub head_pt: &'a [Pt],
+    /// the `es` construction walk (ortho.c:1245-1252): edge indices ordered
+    /// tail node order, then per-tail out-edge order — the array C sorts, so
+    /// `edgecmp` ties keep THIS order (the epair sort is the stable glibc
+    /// mergesort).
+    pub edges: &'a [usize],
 }
 
 /// The ortho router's output: per edge (root-edge order), the routed
@@ -1200,9 +1213,12 @@ pub(crate) fn ortho_routes(input: &OrthoInput) -> Option<OrthoRoutes> {
     let mut mp = maze::mk_maze(input.coords, input.sizes, &mut rng)?;
     
 
-    // store the edges to be routed in es, along with their lengths
-    let mut es: Vec<Epair> = Vec::with_capacity(input.tails.len());
-    for (i, &tail) in input.tails.iter().enumerate() {
+    // store the edges to be routed in es, along with their lengths — the
+    // walk is `for n in agfstnode..: for e in agfstout..:` (ortho.c:1245),
+    // so the array the sort sees is in `input.edges` order
+    let mut es: Vec<Epair> = Vec::with_capacity(input.edges.len());
+    for &i in input.edges {
+        let tail = input.tails[i];
         let head = input.heads[i];
         let p = input.coords[tail];
         let q = input.coords[head];
@@ -1282,7 +1298,7 @@ pub(crate) fn ortho_routes(input: &OrthoInput) -> Option<OrthoRoutes> {
         });
     }
 
-    
+
     // attachOrthoEdges (the route index IS the es position — per_edge is in
     // es order)
     let mut poly: Vec<Option<Vec<Pt>>> = Vec::with_capacity(es.len());
