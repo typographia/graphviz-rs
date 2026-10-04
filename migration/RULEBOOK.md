@@ -773,6 +773,84 @@ single-entry `gvlayout` plugin API:
       parked in-spec (dense-corpus probe per ruling 12/12a; sep=""/
       esep="" stability probes per the SepFactorRule note).
 
+  39. *W2 (patchwork) close ledger (2026-10-04, controller-adopted at
+      wave close):* W2 landed as 5 commits (4 wave + fix), rebased over
+      the 6eed44d docs commit, ff-merged @ **846039c**; w2-patchwork
+      worktree removed, branch deleted at this close.
+      **Staffing deviation (quota-forced)**: the hunk review ran
+      CONTROLLER-INLINE — the session's opus reviewer died twice
+      mid-review; quota recovered 2026-10-04, so W3-W5 reviews return
+      to opus. **Review cycle**: engine hunks verdict FAITHFUL
+      (glibc_qsort's msort_with_tmp transcription, tree_map 1:1, the
+      set_edge_type/addXLabels/do_graph_label folds, mkTree/layoutTree/
+      walkTree); verdict FAIL carried five shared-surface blockers,
+      all fixed in one fix commit and controller-reverified against
+      the C anchors: **B1** mapBool case-sensitivity (strcasecmp every
+      arm; the digit gate is FIRST-CHAR gv_isdigit → `(int)strtol`
+      wrap: 4294967296 → false) — one shared `common::map_bool` now
+      serves both patchwork readers; **B2** strtod specials
+      (whitespace skip, inf/infinity/nan, C99 hex, overflow →
+      ±HUGE_VAL; only a zero-consumption `p == endp` takes the
+      default) — getArea/late_double_graph/late_double_node/
+      late_int_node all re-routed through `common::strconv` (SPEC FIX
+      5); **B3** empty-graph label (C's do_graph_label runs inside
+      graph_init BEFORE the patchworkinit.c:123 guard; the port folds
+      it pre-guard, html diagnostics drained pre-guard, the attach
+      gates on the label RECORD not the placed bit, output.c:239-252);
+      **B4** plain zoom (output.c:141 prints job->zoom =
+      init_job_viewport's size-fit — settled by gdb on the DWARF-bearing
+      ref binary after a probe misread cost hours; apply_job_zoom on
+      BOTH plain arms; the old size-driven refusal superseded by the
+      byte gate per §7.5); **B5** plain charset (labels.c:172-179:
+      CHAR_LATIN1 byte-translates silently, everything else
+      htmlEntityUTF8 — one shared switch). **Addenda**: A1 the
+      strconv routing for late_double_node/late_int_node (C's
+      `if (d < min)` RETURNS NaN — the port's former `f64::max` would
+      have clamped it); A2 the shared map_bool + the set_edge_type
+      fold to neato::state; A3 dead prefix scanners deleted.
+      **Ruling 1a lesson** (qsort tie permutation): an
+      whole-engine-output divergence class — every default-area node
+      sorts equal and glibc's mergesort permutation decides the
+      tiling; pinned by the committed qsort_probe.c bit-gate.
+      **Probe-misread lesson**: `graph 1 0.9821 0.9821` — the 1 IS
+      the zoom field; hours of source-chasing collapsed to one gdb
+      query; recorded: probe output gets read verbatim or not at
+      all. **DEV-004 sanctioned skips** (witness-verified honest):
+      Latin1.gv -Tplain's label line is reference-nondeterministic
+      (5 runs/5 md5s; freed-buffer return at output.c:103-108 +
+      write.c:203) — named skip consts (sweep_formats.sh 2 entries,
+      cross_validate 1), loud SKIP lines, floors subtract exactly.
+      **Witness: PASS** (21 oracle pins all carry ref-binary or
+      committed-C-probe legs; the fix commit is additive on tests; no
+      new todos). **Gates re-run personally** (worktree pre-merge AND
+      master post-merge): clippy 0; 33/33 suites × {debug,
+      ignored-debug, release, ignored-release}; sweep 878/880 (dot +
+      patchwork, 2 DEV-004 skips, 0 failures); ci.sh 0 (wasm
+      823,480 B). Master merge needed a goldens regen (the corpus
+      seed's dot-engine goldens live only in the worktree — the known
+      P1 gitignored-goldens shape; generate_corpus.sh + M2_ENGINES=
+      patchwork --engines, then 33/33 × 2 re-confirmed). **Officials**
+      2026-10-04T05:29:55Z (ENGINE=patchwork, cores 2,3, rounds 5,
+      load 4.23 decaying): per-file ratio_perf 0.96-1.15, **TOTAL 1.02**
+      — under the 2.0 ceiling, first M2 per-engine officials.
+      **Parked addenda**: AD-1 diagnostic-ORDER corner (the engine's
+      unknown-splines warning hits stderr immediately while C's html
+      label error prints in graph_init BEFORE the engine — reversed
+      order on doubly-pathological graphs; latent since W1, not a W2
+      regression; pin + fix ride a later wave); AD-2 the SVG
+      translate(nan) SIGN on area=inf/nan (2 bytes; C's pagination
+      expression tree not reproduced — README known-gaps, the
+      inf/nan pins keep everything else honest); witness advisory 1:
+      generate_corpus.sh's M4 engine-spelling whitelist validates
+      AFTER the generation loop (regeneration-repairable; reorder
+      next pass); advisory 2: plain_c.rs "twelve" comment drift
+      (assertion correctly requires 14). Deferred unchanged: fuzz
+      ATTRS-space extension, the snprintf(40) corner. **Next**: Tier
+      A dispatch — W5 implementer FIRST (the long pole;
+      neato.allium 1434 lines + rulings; DegType measure-then-decide
+      is its step 0), then W3 (osage; OWNS the ortho router) and W4
+      (twopi) staggered; W6∥W7 after W5; W8 last.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from

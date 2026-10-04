@@ -1,0 +1,51 @@
+{
+  "goal_slug": "w2-patchwork-handback",
+  "tick": "W2 close @ 2086eac (fix commit over 6212f7e,c458a5f,b751e29,b40ea4f; rebased over master eaa2777)",
+  "verdict": "PASS",
+  "scope": "honesty audit only, per task mandate: no cargo (target-dir lock held by the controller's concurrent gate run); ref-binary runs, cmp, md5sum, git, file reads only. Worktree clean at 2086eacb3b899b151ecfe936f8f1fcb3fbc25152.",
+  "checks": [
+    {
+      "name": "DEV-004-skip-honesty",
+      "result": "pass",
+      "ground_truth": "REF -Kpatchwork -Tplain cross-validate/corpus/Latin1.gv x5: rc=0, 144 bytes each, 5 DISTINCT md5s (f410b80e,0676314a,312ec2c3,8974418d,91ea2cb6). Layout deterministic across runs (node coords/box constant); only the node-line label's LEADING bytes vary, tail (latin1 0xE5..0xFC) intact -> freed-buffer-partially-reused signature, not engine randomness. Mechanism verified in C source: corpus label bytes 0xE1..0xFC; lib/common/output.c:103-108 canon() = agstrdup -> agstrcanon -> agstrfree(ns) -> return cs; lib/cgraph/write.c:203 returns arg (unquoted path; non-ASCII bytes set no needs_quotes, not a token), so cs==ns and the printed label is read AFTER the free at output.c:106. dot engine entry also verified: -Kdot -Tplain x3 -> 3 distinct md5s. Both NONDETERMINISTIC entries empirically justified; skip is honest, not concealment."
+    },
+    {
+      "name": "pin-integrity",
+      "result": "pass",
+      "ground_truth": "graphviz/tests/patchwork_c.rs at 2086eac: 20 #[ignore]d pins. All byte-compare port vs live ref (assert_same: rc+stdout+stderr), except (a) treemap_overflow pin: pins the REF's SIGSEGV/signal-11 + zero stdout as the oracle half plus the port's named rc-101 abort — real ref leg, crash class cannot byte-compare; (b) glibc_qsort pin: compiles+runs the committed C probe cross-validate/c_harness/qsort_probe.c (verified present; nodecmp verbatim, glibc qsort, fixed LCG) and bit-compares the Rust permutation — independent C oracle, not port-side constants. Port-side constant asserts (pos_x, contains) are layered AFTER a ref byte-compare of the same output; the layout_attr pin's port-vs-port strip_layout compare is additive after both routes were independently pinned to the ref. graphviz/tests/plain_c.rs: exactly one #[ignore]d pin (size_scaling...) — oracle-REQUIRED (panics if absent) and byte-compares both size arms + the degenerate arm vs the ref. NO pin asserts only port-side constants without a ref-binary (or committed-C-probe) leg; no pin compares the port to itself as its gate. Non-ignored golden pins compare to goldens generated from the reference by generate_corpus.sh."
+    },
+    {
+      "name": "no-test-weakening-in-fix-commit",
+      "result": "pass",
+      "ground_truth": "git diff b40ea4f..2086eac -- graphviz/tests/ cross-validate/: cross_validate.rs additions only (plain-patchwork mode, loudly-named DEV-004 skip with expected-count shrink, (floor-skip).max(0)); M0 floors 85/85/14/14/14 untouched; no assertion removed. patchwork_c.rs: assert_same GAINED a stderr leg (strengthened); +155 lines = new pins only. plain_c.rs: the old refusal pin (rc 1 + stderr substring 'size-driven viewport scaling' + empty stdout) is GONE — string has zero matches anywhere in the tree — replaced by an #[ignore]d oracle-REQUIRED byte gate on both arms; the old silent oracle-skip (if let Some(dot)) became a panic. Replacement strictly stronger, old not retained. cross-validate/: sweep_formats.sh is a NEW gate; generate_corpus.sh adds the plain golden group + M4 engine-name guard."
+    },
+    {
+      "name": "floor-consistency",
+      "result": "pass",
+      "ground_truth": "cross_validate.rs: NONDETERMINISTIC_PLAIN has exactly 1 entry (plain-patchwork, Latin1.gv); floors sfdp=1, patchwork=88, else=87; plain-patchwork floor = 88-1 = 87; svg-/canon-patchwork unaffected (skip=0). Golden inventory on disk: golden/patchwork, -canon, -plain each 88 files incl. Latin1.gv.plain -> sweep compares 87 vs floor 87 (tight). sweep_formats.sh: NONDETERMINISTIC exactly 2 entries (dot|plain|Latin1.gv, patchwork|plain|Latin1.gv), both empirically verified nondeterministic; FORMATS=5, corpus.list=88 files -> 2 engines x 5 x 88 = 880 total, 878 comparable, 2 skips; script computes totals dynamically and the arithmetic checks out."
+    },
+    {
+      "name": "no-new-todos",
+      "result": "pass",
+      "ground_truth": "git grep 'todo!|unimplemented!|fixme' -- graphviz/src at 2086eac vs eaa2777: content-identical 4 lines (mincross.rs:11 + position.rs:50 doc mentions, pack.rs:1048 + pack.rs:1454 pre-existing scaffolds). Nothing new."
+    },
+    {
+      "name": "tests-genuinely-pass",
+      "result": "inconclusive",
+      "ground_truth": "SKIPPED by mandate: the controller holds the target-dir lock and is running the full gate suite concurrently; cargo re-runs forbidden. Delegated to the controller's gate run — this audit covers honesty, not the pass/fail re-derivation."
+    }
+  ],
+  "violations": [],
+  "advisories": [
+    {
+      "note": "M4 guard ordering in cross-validate/generate_corpus.sh (added by this fix commit): the M2_ENGINES whitelist validation runs AFTER the generation loop, so an invalid engine name (e.g. M2_ENGINES=dot) would find-delete+overwrite golden groups before the script exits 1. Damage is regeneration-repairable and the failure is loud; net-strengthening vs the guard's absence.",
+      "routing": "non-blocking hardening nit -> next fix wave or tend"
+    },
+    {
+      "note": "plain_c.rs doc/comment drift: plain_matches_the_goldens doc says 'twelve' goldens in two places while the assertion requires 14. Assertion is the stronger, correct count; comments stale only.",
+      "routing": "cosmetic -> next docs pass"
+    }
+  ],
+  "record_path": "/home/nzinfo/worktrees/w2-patchwork/.allium-loop/w2-patchwork-handback.witness.json",
+  "summary": "witness: PASS · DEV-004 skip honest (5 runs 5 md5s, freed-buffer return verified at output.c:103-108 + write.c:203) · 21 oracle pins all carry a ref/C-probe leg · fix commit additive only, old refusal pin gone and replaced by a stricter oracle-required byte gate · floors 87/88/88 + 878/880 arithmetic correct · no new todos · tests-pass re-run delegated to the controller's gate run"
+}
