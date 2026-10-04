@@ -99,7 +99,24 @@ impl<T: OsetKey> Oset<T> {
         key: &T::Key,
         cmp: &dyn Fn(&T::Key, &T::Key) -> i32,
     ) -> Option<usize> {
-        self.search(key, cmp)?;
+        if self.search(key, cmp).is_none() {
+            // dttree.c:249-264's not-found arm — the split lists are
+            // terminated and reassembled WITHOUT a root (no_root):
+            //   r->left = NULL; l->right = NULL;
+            //   while ((t = r->left)) r = t;
+            //   r->left = link.right;  dt->data.here = link.left;
+            // (skipping this left the tree split across the sentinel and the
+            // next op consumed the half-state — the B1 corruption)
+            self.nodes[self.r_last].left = NIL;
+            self.nodes[self.l_last].right = NIL;
+            let mut r = self.r_last;
+            while self.nodes[r].left != NIL {
+                r = self.nodes[r].left;
+            }
+            self.nodes[r].left = self.nodes[0].right; // r->left = link.right
+            self.root = self.nodes[0].left; // dt->data.here = link.left
+            return None;
+        }
         let found = self.found;
         self.reassemble(found);
         Some(self.nodes[found].item.as_ref().expect("set").arena_ix())
@@ -161,6 +178,14 @@ impl<T: OsetKey> Oset<T> {
     fn search(&mut self, key: &T::Key, cmp: &dyn Fn(&T::Key, &T::Key) -> i32) -> Option<usize> {
         let mut root = self.root;
         if root == NIL {
+            // C's `l = r = &link` start state with nothing ever linked: the
+            // tails stay the sentinel and no node is found (dttree.c then
+            // falls into the not-found arm, whose `r->left = NULL;
+            // l->right = NULL;` + no_root walk is the identity on the
+            // sentinel — so the parked (0, 0, NIL) is the faithful park).
+            self.l_last = 0;
+            self.r_last = 0;
+            self.found = NIL;
             return None;
         }
         // `l = r = &link` — the sentinel slot 0
@@ -1245,3 +1270,223 @@ pub(crate) fn mk_maze(coords: &[Pt], sizes: &[(f64, f64)], rng: &mut Lcg48) -> O
 
 
 
+
+// ---------------------------------------------------------------------------
+// the dttree differential (the B1 gate): replay recorded op scripts through
+// [`Oset`] and bit-compare the tree SHAPE after every op against the
+// reference lib/cdt's own dttree.o, as captured by
+// cross-validate/c_harness/oset_probe.c (links the reference build's cdt
+// objects).  The shape dump is a preorder walk of the raw links, so a
+// corrupted splay history cannot hide behind equal set contents; the `f`
+// ops add the dtflatten/UNFLATTEN reshape leg.
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod oset_diff {
+    use super::*;
+
+    /// C `%g` for the integral-valued keys the fixtures use.
+    fn g(v: f64) -> String {
+        if v == v.trunc() && v.abs() < 1e15 {
+            format!("{}", v as i64)
+        } else {
+            format!("{}", v)
+        }
+    }
+
+    #[derive(Clone)]
+    struct DLeaf(f64, usize);
+    impl OsetKey for DLeaf {
+        type Key = f64;
+        fn oset_key(&self) -> f64 {
+            self.0
+        }
+        fn arena_ix(&self) -> usize {
+            self.1
+        }
+    }
+
+    #[derive(Clone)]
+    struct PLeaf((f64, f64), usize);
+    impl OsetKey for PLeaf {
+        type Key = (f64, f64);
+        fn oset_key(&self) -> (f64, f64) {
+            self.0
+        }
+        fn arena_ix(&self) -> usize {
+            self.1
+        }
+    }
+
+    /// the two live key shapes: bare double (dcmpid) / paird (chancmpid)
+    trait GKey {
+        fn fmt_g(&self) -> String;
+    }
+    impl GKey for f64 {
+        fn fmt_g(&self) -> String {
+            g(*self)
+        }
+    }
+    impl GKey for (f64, f64) {
+        fn fmt_g(&self) -> String {
+            format!("{}:{}", g(self.0), g(self.1))
+        }
+    }
+
+    fn dump<T: OsetKey>(t: &Oset<T>) -> String
+    where
+        T::Key: GKey,
+    {
+        if t.root == NIL {
+            return "empty\n".to_string();
+        }
+        fn walk<T: OsetKey>(t: &Oset<T>, n: usize, out: &mut String)
+        where
+            T::Key: GKey,
+        {
+            let item = t.nodes[n].item.as_ref().expect("set");
+            out.push('(');
+            out.push_str(&item.oset_key().fmt_g());
+            if t.nodes[n].left != NIL {
+                walk::<T>(t, t.nodes[n].left, out);
+            } else {
+                out.push('-');
+            }
+            if t.nodes[n].right != NIL {
+                walk::<T>(t, t.nodes[n].right, out);
+            } else {
+                out.push('-');
+            }
+            out.push(')');
+        }
+        let mut out = String::new();
+        walk::<T>(t, t.root, &mut out);
+        out.push('\n');
+        out
+    }
+
+    /// Replays `i V` / `m V` / `f` lines, printing the same transcript the
+    /// C probe does (op result line, then the post-op shape dump; `f` adds
+    /// the flattened list and its spine shape).
+    fn replay(ops: &str, pair: bool) -> String {
+        let mut out = String::new();
+        // one dict per run; `keys[ix]` recovers a leaf's key from its arena ix
+        if !pair {
+            let mut t = Oset::<DLeaf>::default();
+            let mut keys: Vec<f64> = Vec::new();
+            for line in ops.lines() {
+                if line.starts_with('f') {
+                    t.flatten();
+                    out.push_str("flat");
+                    for ix in t.spine() {
+                        out.push_str(&format!(" {}", g(keys[ix])));
+                    }
+                    out.push('\n');
+                } else {
+                    let v: f64 = line[2..].parse().expect("key");
+                    if line.starts_with('i') {
+                        let new = t.insert(DLeaf(v, keys.len()), &|a, b| dcmpid(a, b)).is_ok();
+                        if new {
+                            keys.push(v);
+                        }
+                        out.push_str(if new { "insert new\n" } else { "insert dup\n" });
+                    } else {
+                        out.push_str(if t.match_(&v, &|a, b| dcmpid(a, b)).is_some() {
+                            "match hit\n"
+                        } else {
+                            "match miss\n"
+                        });
+                    }
+                }
+                out.push_str(&dump(&t));
+            }
+        } else {
+            let mut t = Oset::<PLeaf>::default();
+            let mut keys: Vec<(f64, f64)> = Vec::new();
+            for line in ops.lines() {
+                if line.starts_with('f') {
+                    t.flatten();
+                    out.push_str("flat");
+                    for ix in t.spine() {
+                        out.push_str(&format!(" {}:{}", g(keys[ix].0), g(keys[ix].1)));
+                    }
+                    out.push('\n');
+                } else {
+                    let mut it = line[2..].split(':');
+                    let v = (
+                        it.next().expect("p1").parse::<f64>().expect("p1"),
+                        it.next().expect("p2").parse::<f64>().expect("p2"),
+                    );
+                    if line.starts_with('i') {
+                        let new = t.insert(PLeaf(v, keys.len()), &|a, b| chancmpid(a, b)).is_ok();
+                        if new {
+                            keys.push(v);
+                        }
+                        out.push_str(if new { "insert new\n" } else { "insert dup\n" });
+                    } else {
+                        out.push_str(if t.match_(&v, &|a, b| chancmpid(a, b)).is_some() {
+                            "match hit\n"
+                        } else {
+                            "match miss\n"
+                        });
+                    }
+                }
+                out.push_str(&dump(&t));
+            }
+        }
+        out
+    }
+
+    fn fixture(name: &str, ext: &str) -> String {
+        std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join(format!("../cross-validate/c_harness/oset/{}{}", name, ext)),
+        )
+        .expect("oset differential fixture (see cross-validate/c_harness/oset_probe.c)")
+    }
+
+    /// The B1 battery: every op's shape must match lib/cdt exactly — the
+    /// b1_outer script is the crashing repro's recorded outer-dict op
+    /// sequence; battery_d is 4000 dcmpid ops; battery_p is 3000
+    /// chancmpid (containment) ops.
+    #[test]
+    fn oset_shape_bit_matches_libcdt() {
+        for (name, pair) in
+            [("b1_outer", false), ("battery_d", false), ("battery_p", true)]
+        {
+            let got = replay(&fixture(name, ".ops"), pair);
+            let want = fixture(name, ".cdump");
+            if got != want {
+                let i = got
+                    .lines()
+                    .zip(want.lines())
+                    .position(|(a, b)| a != b)
+                    .expect("lengths equal in the fixture pairing");
+                let g: Vec<&str> = got.lines().collect();
+                let w: Vec<&str> = want.lines().collect();
+                panic!(
+                    "Oset shape diverged from lib/cdt dttree.o ({}): dump line {}\n  got  {}\n  want {}\n  last op: {}",
+                    name,
+                    i,
+                    g.get(i).unwrap_or(&"?"),
+                    w.get(i).unwrap_or(&"?"),
+                    fixture(name, ".ops").lines().nth(i / 2).unwrap_or("?"),
+                );
+            }
+        }
+    }
+
+    /// The same batteries with a `dtflatten` after every third op — the
+    /// UNFLATTEN reshape leg (the next op must splay the spine exactly as
+    /// C's dtrestore'd dict does).
+    #[test]
+    fn oset_flatten_reshape_bit_matches_libcdt() {
+        for (name, pair) in
+            [("b1_outer", false), ("battery_d", false), ("battery_p", true)]
+        {
+            let got = replay(&fixture(name, ".fops"), pair);
+            let want = fixture(name, ".fdump");
+            assert_eq!(got, want, "Oset flatten leg diverged ({})", name);
+        }
+    }
+}
