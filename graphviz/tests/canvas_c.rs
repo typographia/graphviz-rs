@@ -240,3 +240,58 @@ fn pagedir_valid_pairs_are_silent() {
 fn pagedir_warning_precedes_emit_warnings() {
     pin_svg("digraph{pagedir=LR; a->b [style=\"invis\"]; b [color=\"[0.5,red]\"];}");
 }
+
+// ---------------------------------------------------------------------------
+// `dpi`/`resolution` — init_job_dpi + the svg core's scale emission
+// ---------------------------------------------------------------------------
+
+/// `dpi=96` scales the page ROUND chains (62pt → 83pt = ROUND(62×96/72)),
+/// the viewBox, and the `scale(%g %g)` string (zoom × 96/72 = 1.33333);
+/// the graph-unit geometry and the translate do not move.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn dpi_scales_page_and_scale_string() {
+    pin_svg("digraph{dpi=96; a->b;}");
+    pin_svg("digraph{resolution=96; a->b;}");
+    pin_svg("digraph{dpi=300; a->b;}");
+    pin_svg("digraph{dpi=\"96.5\"; a->b;}");
+}
+
+/// `resolution` is the fallback; a set `dpi` wins even when it names the
+/// default (probed `resolution=96;dpi=72` → the plain 62pt page).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn resolution_is_the_dpi_fallback() {
+    pin_svg("digraph{resolution=96;dpi=72; a->b;}");
+}
+
+/// `late_double`'s arms: an empty/invalid value or a value that clamps to
+/// the 0 minimum (`dpi=bad`, `dpi=0`, `dpi=-5`, `dpi=nan`) falls back to
+/// the device default; `96abc` is the strtod prefix (96).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn dpi_parse_corners_fall_back_to_the_device_default() {
+    pin_svg("digraph{dpi=bad; a->b;}");
+    pin_svg("digraph{dpi=0; a->b;}");
+    pin_svg("digraph{dpi=-5; a->b;}");
+    pin_svg("digraph{dpi=nan; a->b;}");
+    pin_svg("digraph{dpi=96abc; a->b;}");
+    pin_svg("digraph{dpi=\" 96 \"; a->b;}");
+    pin_svg("digraph{dpi=0.5; a->b;}");
+}
+
+/// The triple compound with the pagination attrs, rotation, and the size
+/// fit (whose zoom is dpi-INDEPENDENT — getdoubles2ptf converts ×72 — so
+/// the scale string carries the whole dpi effect: probed
+/// `scale(0.827586)` = 0.62069 × 96/72); `dpi=inf` drives the ROUND chain
+/// to INT_MIN.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn dpi_composes_with_margin_pad_size_rotation() {
+    pin_svg("digraph{dpi=96; margin=0.5; a->b;}");
+    pin_svg("digraph{dpi=96; pad=0.5; margin=0.5; a->b;}");
+    pin_svg("digraph{dpi=96; pad=0.5; a->b;}");
+    pin_svg("digraph{dpi=96; size=\"1,1\"; a->b;}");
+    pin_svg("digraph{dpi=96; rotate=90; a->b;}");
+    pin_svg("digraph{dpi=inf; a->b;}");
+}

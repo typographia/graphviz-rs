@@ -56,9 +56,8 @@ pub const DEFAULT_NODESEP: f64 = 0.25;
 pub const POINTS_PER_INCH: f64 = 72.0;
 /// C: the SVG device's `default dpi` (gvrender_core_svg.c:816-822) —
 /// `init_job_dpi`'s GVRENDER_PLUGIN arm (emit.c:3346-3347), which is the arm
-/// `-Tsvg` takes (gvrender.c:95).  Not the graph-attr path: a set `dpi`/
-/// `resolution` attribute overrides this in C and is not ported (README
-/// known gaps).
+/// `-Tsvg` takes (gvrender.c:95).  A graph `dpi`/`resolution` value > 0
+/// replaces it (`init_job_dpi`).
 pub const DEFAULT_DPI: f64 = 72.0;
 /// C: the SVG device's `default margin - points` (gvrender_core_svg.c:816-
 /// 822) — `init_job_margin`'s GVRENDER_PLUGIN arm (emit.c:3320).
@@ -185,6 +184,9 @@ pub struct PageInfo {
     /// 62×116pt drawing prints a 38×72pt page and `scale(0.62069 0.62069)`,
     /// with the translate unchanged).
     pub zoom: f64,
+    /// `job->scale` — `zoom × dpi / 72` (emit.c:3672-3673); the svg core
+    /// prints it twice inside `scale(%g %g)`.
+    pub scale: f64,
     /// `job->rotation` — 90 under `rotate=90`/`orientation=l`/`landscape`
     /// (the svg core prints `rotate(-job->rotation)`, swaps the page axes,
     /// and the translate takes the rotated branch `-clip.UR`; probed: a
@@ -287,7 +289,7 @@ impl RichResult {
         // svg_begin_page
         out.extend_from_slice(b"<g id=\"graph0\" class=\"graph\" transform=\"scale(");
         out.extend_from_slice(
-            format!("{} {}", fmt_g(self.page.zoom, 6), fmt_g(self.page.zoom, 6)).as_bytes(),
+            format!("{} {}", fmt_g(self.page.scale, 6), fmt_g(self.page.scale, 6)).as_bytes(),
         );
         out.extend_from_slice(format!(") rotate({}) translate(", -self.page.rotation).as_bytes());
         print_double_into(out, self.page.translation.0);
@@ -2057,6 +2059,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         init_job_pad(graph),
         init_job_margin(graph),
         graph_centered(graph),
+        init_job_dpi(graph),
     );
 
     // initObjMapData on the root graph (emit.c:320-341): the anchor rides
@@ -2436,6 +2439,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
         init_job_pad(graph),
         init_job_margin(graph),
         graph_centered(graph),
+        init_job_dpi(graph),
     );
 
     // initObjMapData on the root graph (emit.c:320-341): the anchor rides
@@ -3233,6 +3237,38 @@ fn init_job_pad(graph: &Graph) -> Pt {
         .unwrap_or((DEFAULT_PAD, DEFAULT_PAD))
 }
 
+/// C: `init_job_dpi` (emit.c:3334-3353) for the landed svg surface.  The
+/// read is `GD_drawing(g)->dpi = late_double(g, "dpi", late_double(g,
+/// "resolution", 0, 0), 0)` (input.c:704-709): a missing attr, an empty
+/// value, or a zero-consumption `strtod` keeps the default (`late_double`,
+/// utils.c:55-69), a value below the minimum clamps to it — so `dpi=bad`,
+/// `dpi=0`, `dpi=-5` all land on the device default.  `> 0` wins; else the
+/// GVRENDER_PLUGIN arm takes the svg device's `default_dpi {72., 72.}`
+/// (gvrender_core_svg.c:816-822, gvrender.c:95).
+fn init_job_dpi(graph: &Graph) -> f64 {
+    let late_double = |name: &str, default: f64| -> f64 {
+        match graph.attr(&[], AttrCat::Graph, name) {
+            Some(v) if !v.is_empty() => match crate::common::strconv::c_strtod(v) {
+                Some((rv, _)) => {
+                    if rv < 0.0 {
+                        0.0
+                    } else {
+                        rv
+                    }
+                }
+                None => default,
+            },
+            _ => default,
+        }
+    };
+    let dpi = late_double("dpi", late_double("resolution", 0.0));
+    if dpi > 0.0 {
+        dpi
+    } else {
+        DEFAULT_DPI
+    }
+}
+
 /// C: `GD_drawing(g)->centered = mapbool(agget(g, "center"))` (input.c:689)
 /// — `init_job_pagination`'s centering gate (emit.c:1265-1271).  Absent or
 /// empty reads false (`mapBool`'s default).
@@ -3286,6 +3322,7 @@ fn paginate(bb: &(Pt, Pt)) -> PageInfo {
         (DEFAULT_PAD, DEFAULT_PAD),
         SVG_DEFAULT_MARGIN,
         false,
+        DEFAULT_DPI,
     )
 }
 
@@ -3301,6 +3338,7 @@ fn paginate_zoom(bb: &(Pt, Pt), zoom: f64) -> PageInfo {
         (DEFAULT_PAD, DEFAULT_PAD),
         SVG_DEFAULT_MARGIN,
         false,
+        DEFAULT_DPI,
     )
 }
 
@@ -3319,6 +3357,7 @@ fn paginate_view(
     pad: Pt,
     margin: Pt,
     centered: bool,
+    dpi: f64,
 ) -> PageInfo {
     let job_bb = (
         (bb.0.0 - pad.0, bb.0.1 - pad.1),
@@ -3343,13 +3382,11 @@ fn paginate_view(
         f64::max(f64::max(0.0, -2.0 * margin.1), image_size_page.1),
     );
     // initial window size (emit.c:1243-1245): ROUND((pageSize + 2×margin) ×
-    // dpi / POINTS_PER_INCH).  dpi is the svg device's `default_dpi
-    // {72., 72.}` (gvrender_core_svg.c:816-822) unless the graph sets
-    // `dpi`/`resolution` (init_job_dpi, emit.c:3334-3353) — not ported, a
-    // README known gap, so the device default is spelled here.
+    // dpi / POINTS_PER_INCH) — `dpi` is `init_job_dpi`'s resolution (the
+    // svg device default 72 unless the graph sets `dpi`/`resolution`)
     let (width, height) = (
-        round_up((page_size.0 + 2.0 * margin.0) * DEFAULT_DPI / POINTS_PER_INCH),
-        round_up((page_size.1 + 2.0 * margin.1) * DEFAULT_DPI / POINTS_PER_INCH),
+        round_up((page_size.0 + 2.0 * margin.0) * dpi / POINTS_PER_INCH),
+        round_up((page_size.1 + 2.0 * margin.1) * dpi / POINTS_PER_INCH),
     );
 
     // determine page box including centering (emit.c:1265-1271) — nonzero
@@ -3394,12 +3431,12 @@ fn paginate_view(
     // pageBoundingBox in device units (emit.c:1288-1293)
     let mut page_bb = (
         (
-            round_up(canvas_box_ll.0 * DEFAULT_DPI / POINTS_PER_INCH),
-            round_up(canvas_box_ll.1 * DEFAULT_DPI / POINTS_PER_INCH),
+            round_up(canvas_box_ll.0 * dpi / POINTS_PER_INCH),
+            round_up(canvas_box_ll.1 * dpi / POINTS_PER_INCH),
         ),
         (
-            round_up(canvas_box_ur_page.0 * DEFAULT_DPI / POINTS_PER_INCH),
-            round_up(canvas_box_ur_page.1 * DEFAULT_DPI / POINTS_PER_INCH),
+            round_up(canvas_box_ur_page.0 * dpi / POINTS_PER_INCH),
+            round_up(canvas_box_ur_page.1 * dpi / POINTS_PER_INCH),
         ),
     );
     // page orientation (emit.c:1294-1299) — `setup_page` runs after this
@@ -3434,6 +3471,11 @@ fn paginate_view(
             -clip.1.1 - canvas_box_ll.1 / zoom,
         )
     };
+    // C: `job->scale = zoom × dpi / POINTS_PER_INCH` (emit_graph,
+    // emit.c:3672-3673) — both axes, printed by the svg core's
+    // `scale(%g %g)`; the graph-unit geometry and the translate are not
+    // scaled by it (the transform string does the scaling).
+    let scale = zoom * dpi / POINTS_PER_INCH;
     PageInfo {
         width,
         height,
@@ -3441,6 +3483,7 @@ fn paginate_view(
         translation,
         clip,
         zoom,
+        scale,
         rotation,
     }
 }
