@@ -493,10 +493,15 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
                 n_nlbls += 1;
             }
         }
-        for e in 0..st.edges.len() {
-            if st.edges[e].tail_node != id {
-                continue;
-            }
+        // agfstout/agnxtout walk the node's out_seq Dttree ordered by
+        // agedgeseqcmpf (edge.c:388-402): head AGSEQ, then edge AGSEQ — the
+        // model's (head NodeId, edge ix) pair.  The walk order decides the
+        // object indexes the solver's Hilbert ties break on.
+        let mut out: Vec<usize> = (0..st.edges.len())
+            .filter(|&e| st.edges[e].tail_node == id)
+            .collect();
+        out.sort_by_key(|&e| (st.edges[e].head_node, e));
+        for e in out {
             if let Some(l) = &st.edges[e].xlabel {
                 if l.set {
                     n_set_lbls += 1;
@@ -580,9 +585,11 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
                 slot_owner.push((4, id));
             }
         }
-        let out: Vec<usize> = (0..st.edges.len())
+        // the same out_seq order (see the counts walk above)
+        let mut out: Vec<usize> = (0..st.edges.len())
             .filter(|&e| st.edges[e].tail_node == id)
             .collect();
+        out.sort_by_key(|&e| (st.edges[e].head_node, e));
         for e in out {
             if let Some(l) = st.edges[e].label.clone() {
                 if l.set {
