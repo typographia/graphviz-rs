@@ -14,6 +14,7 @@ pub mod glibc_qsort;
 pub mod postproc;
 pub mod rng;
 pub mod shape;
+pub mod selfarc;
 pub mod spline;
 pub mod strconv;
 pub mod textspan;
