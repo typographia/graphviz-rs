@@ -23,7 +23,7 @@ mod tree;
 mod tree_map;
 
 use crate::cgraph::model::{AttrCat, Boxf, Graph};
-use crate::common::spline::{EDGETYPE_LINE, EDGETYPE_NONE};
+use crate::common::spline::EDGETYPE_LINE;
 use crate::layout::neato::postproc::{
     self as neato_post, do_graph_label as neato_do_graph_label, EdgePost, GraphPost, LabelPost,
     NodePost, PostState,
@@ -72,37 +72,6 @@ impl GraphTree {
     }
 }
 
-/// `mapBool` (utils.c:325-344), the exact default-false reader — the
-/// `cluster` attribute arm of `is_a_cluster`.  (The same transcription as
-/// `layout::dot::dotinit::mapbool`; kept local so the engine does not import
-/// another engine's module.)
-fn map_bool(p: &str) -> bool {
-    if p.is_empty() {
-        return false;
-    }
-    if p == "false" || p == "no" {
-        return false;
-    }
-    if p == "true" || p == "yes" {
-        return true;
-    }
-    let b = p.as_bytes();
-    if b[0].is_ascii_digit() {
-        // `atoi(s) != 0` — the leading-digit integer prefix
-        let mut i = 0usize;
-        if matches!(b.first(), Some(b'+') | Some(b'-')) {
-            i = 1;
-        }
-        let digits = b[i..]
-            .iter()
-            .take_while(|c| c.is_ascii_digit())
-            .count();
-        let value: i64 = p[i..i + digits].parse().unwrap_or(i64::MAX);
-        return value != 0;
-    }
-    false
-}
-
 /// `is_a_cluster` (utils.c:695-699) for a SUBGRAPH — the root arm never
 /// fires (mkClusters only tests children): the name starts with "cluster"
 /// CASE-INSENSITIVELY, or the `cluster` attribute is mapBool-true.
@@ -112,7 +81,9 @@ fn is_a_cluster(g: &Graph, path: &[usize]) -> bool {
         return true;
     }
     match g.attr(path, AttrCat::Graph, "cluster") {
-        Some(v) => map_bool(v),
+        // mapBool(p, false) (utils.c:325-344) — the shared exact
+        // transcription (strcasecmp in every arm; B1)
+        Some(v) => crate::common::map_bool(v),
         None => false,
     }
 }
@@ -152,53 +123,6 @@ fn rec_clusters(g: &Graph, path: &[usize], tree: &mut GraphTree, mine: &mut Vec<
     }
 }
 
-/// `setEdgeType` (utils.c:1423-1436) with `edgeType` (utils.c:1374-1412):
-/// the `splines` attribute resolved against the EDGETYPE_* spellings, ORed
-/// into GD_flags and — for this engine — never consumed by anything but
-/// `addXLabels`' `EDGE_TYPE` read (postproc.c:427).  The unknown-value
-/// warning is a real `agwarningf` (the InitGraphDefaults pin).
-fn set_edge_type(g: &Graph, ctx: &mut LayoutCtx) -> u16 {
-    let dflt = EDGETYPE_LINE; // patchworkinit.c:109 — EDGETYPE_LINE
-    let Some(s) = g.attr(&[], AttrCat::Graph, "splines") else {
-        return dflt; // attribute not defined → the default
-    };
-    if s.is_empty() {
-        return EDGETYPE_NONE; // `*s == '\0'` → NONE
-    }
-    let b = s.as_bytes();
-    let et = if b[0] == b'0' {
-        EDGETYPE_LINE
-    } else if b[0].is_ascii_digit() {
-        crate::common::spline::EDGETYPE_SPLINE
-    } else if s.eq_ignore_ascii_case("curved") {
-        crate::common::spline::EDGETYPE_CURVED
-    } else if s.eq_ignore_ascii_case("compound") {
-        crate::common::spline::EDGETYPE_COMPOUND
-    } else if s.eq_ignore_ascii_case("false") || s.eq_ignore_ascii_case("line")
-        || s.eq_ignore_ascii_case("no")
-    {
-        EDGETYPE_LINE
-    } else if s.eq_ignore_ascii_case("none") {
-        EDGETYPE_NONE
-    } else if s.eq_ignore_ascii_case("ortho") {
-        crate::common::spline::EDGETYPE_ORTHO
-    } else if s.eq_ignore_ascii_case("polyline") {
-        crate::common::spline::EDGETYPE_PLINE
-    } else if s.eq_ignore_ascii_case("spline") || s.eq_ignore_ascii_case("true")
-        || s.eq_ignore_ascii_case("yes")
-    {
-        crate::common::spline::EDGETYPE_SPLINE
-    } else {
-        // utils.c:1407 — `Unknown "splines" value: "%s" - ignored`
-        ctx.diagnostics.record(
-            crate::layout::DiagLevel::Warn,
-            format!("Unknown \"splines\" value: \"{s}\" - ignored\n"),
-        );
-        dflt
-    };
-    et
-}
-
 /// `patchwork_layout` (patchworkinit.c:119-128) — the engine entry behind
 /// [`LayoutEngine`].
 pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -207,8 +131,12 @@ pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
     // node-default attribute (canon-visible on node-less graphs) and seeds
     // every existing node's own value (addattr).
     g.set_attr(&[], AttrCat::Node, "shape", "box");
-    // :109 — the edge-type store (never consumed; see set_edge_type)
-    let et = set_edge_type(g, ctx);
+    // :109 — `setEdgeType(g, EDGETYPE_LINE)` (utils.c:1423-1437): the
+    // faithful transcription lives once in [`crate::layout::neato::state`]
+    // (the neato family's own init reads it); the store is never consumed by
+    // anything but addXLabels' EDGE_TYPE read (postproc.c:418), and the
+    // unknown-value warning rides the same warn_stderr channel byte-for-byte
+    let et = crate::layout::neato::state::set_edge_type(g, EDGETYPE_LINE);
     // :110 — `Ndim = GD_ndim(g) = 2` (the algorithm only makes sense in 2D)
     g.layout.ndim = 2;
     // :111 — mkClusters
@@ -222,10 +150,32 @@ pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
         g.set_node_attr(id, "shape", "box");
     }
 
+    // C's graph_init ran do_graph_label BEFORE the engine (input.c:709) —
+    // before the patchworkinit.c:123 guard too, so even the early-return
+    // graph carries the root label record (its lp/lwidth/lheight attach on
+    // -Tdot, output.c:243-252).  The port folds that slice here.
+    let (root_label, mut label_sink) = root_graph_label(g);
+    for (level, text) in label_sink.drain(..) {
+        if text.is_empty() {
+            ctx.diagnostics.record_count_only(level);
+        } else {
+            ctx.diagnostics.record(level, text);
+        }
+    }
+
     // :123 — the empty guard, BEFORE patchworkLayout AND before
-    // dotneato_postprocess: the run's only engine effects are the init
-    // defaults above.
+    // dotneato_postprocess: the run's remaining engine effects are the
+    // layout and the post pass.
     if n_nodes == 0 && graphs.children[0].is_empty() {
+        // the early return still carries the init-time label record: the
+        // render-side attach (rec_attach_attrs) gates lp/lwidth/lheight on
+        // the GRAPH_LABEL bit + the record (output.c:239-252) and emit_graph
+        // draws the label text — both read the emit rows below
+        g.layout.has_labels |= root_label.has_labels_bit;
+        if let Some(l) = &root_label.label {
+            g.layout.root_label_pos = Some(l.pos);
+            g.layout.root_label_dimen = Some(l.dimen);
+        }
         return Ok(());
     }
 
@@ -280,11 +230,14 @@ pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
     // C's `graph_init` ran do_graph_label BEFORE the engine (input.c:709);
     // the port folds that slice here, ahead of the post pass that reads it.
     let mut st = build_post_state(g, &graphs, &bbs, &geo, &inits, et);
+    // the label record computed at init (see root_graph_label above)
+    st.graphs[0].label = root_label.label;
+    st.graphs[0].label_pos = root_label.label_pos;
+    st.has_labels |= root_label.has_labels_bit;
     // C prints its `agwarningf`s immediately; the engine threads the post
     // pass's records into the layout's diagnostics so the CLI's single drain
     // sees them in order.
     let mut sink: neato_post::DiagSink = Vec::new();
-    neato_do_graph_label(g, &mut st, &mut sink);
     neato_post::gv_postprocess(&mut sink, &mut st, true);
     for (level, text) in sink {
         if text.is_empty() {
@@ -299,6 +252,36 @@ pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
     Ok(())
 }
 
+/// `do_graph_label`'s root slice (input.c:830-871), computed at the point C
+/// runs it — inside `graph_init`, before the engine's layout (input.c:709)
+/// and therefore before the empty-graph early return.  The caller transfers
+/// the fields onto the PostState it builds after `patchworkLayout`.
+fn root_graph_label(g: &Graph) -> (RootLabel, neato_post::DiagSink) {
+    let mut st = PostState {
+        graphs: vec![neato_post::GraphPost::default()],
+        ..PostState::default()
+    };
+    let mut sink: neato_post::DiagSink = Vec::new();
+    neato_do_graph_label(g, &mut st, &mut sink);
+    // the sink carries the html graph-label error (DEV-009) — the caller
+    // records it before the guard, matching C's print-at-raise + count
+    (
+        RootLabel {
+            label: st.graphs[0].label.clone(),
+            label_pos: st.graphs[0].label_pos,
+            has_labels_bit: st.has_labels,
+        },
+        sink,
+    )
+}
+
+/// The init-time root label fields ([`root_graph_label`]).
+struct RootLabel {
+    label: Option<LabelPost>,
+    label_pos: u8,
+    has_labels_bit: u8,
+}
+
 /// The PostState build ([`neato_post::PostState`]): the graph bb tree, the
 /// node rows (coord/xlabel/poly dims) and the edge rows (all spline-less —
 /// patchwork routes no edges).
@@ -311,7 +294,7 @@ fn build_post_state(
     et: u16,
 ) -> PostState {
     let n_nodes = g.iter_nodes().count();
-    let mut st = PostState {
+    let st = PostState {
         graphs: graphs
             .paths
             .iter()
@@ -368,42 +351,17 @@ fn build_post_state(
         force: {
             // late_bool(gp, force, true) (postproc.c:568, utils.c:98-103) —
             // the `forcelabels` attribute over mapBool(p, false), hoisted
-            // from addXLabels (see the PostState::force docs)
+            // from addXLabels (see the PostState::force docs).  mapBool is
+            // case-insensitive in every arm (B1) — the shared transcription.
             if g.attr_def(&[], AttrCat::Graph, "forcelabels").is_none() {
                 true
             } else {
-                let v = g
-                    .attr(&[], AttrCat::Graph, "forcelabels")
-                    .unwrap_or_default();
-                if v.is_empty() {
-                    false
-                } else if v == "false" || v == "no" {
-                    false
-                } else if v == "true" || v == "yes" {
-                    true
-                } else {
-                    let b = v.as_bytes();
-                    if b[0].is_ascii_digit() || b[0] == b'+' || b[0] == b'-' {
-                        let mut i = 0usize;
-                        if matches!(b[0], b'+' | b'-') {
-                            i = 1;
-                        }
-                        let digits = b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
-                        if digits == 0 {
-                            false
-                        } else {
-                            let val: i64 = v[i..i + digits].parse().unwrap_or(i64::MAX);
-                            val != 0
-                        }
-                    } else {
-                        false
-                    }
-                }
+                crate::common::map_bool(
+                    g.attr(&[], AttrCat::Graph, "forcelabels").unwrap_or_default(),
+                )
             }
         },
     };
-    // GRAPH_LABEL rides the root label (do_graph_label sets it next)
-    st.has_labels |= g.layout.has_labels;
     st
 }
 
@@ -444,13 +402,15 @@ fn attach_rows(
             label_dimen: st.graphs[gi].label.as_ref().map(|l| l.dimen),
         })
         .collect();
-    // GD_label(root)->pos/dimen (output.c:239-247) — placed by
-    // place_root_label only when the label exists and was unset
+    // GD_label(root)->pos/dimen (output.c:239-247): the attach gate is the
+    // label RECORD (non-empty text, set by do_graph_label) — NOT the `set`
+    // bit.  place_root_label runs only when the record was unset, so an
+    // early-return (empty) graph's label attaches at its zero pos with its
+    // sized dimen (the probed `lp="0,0"` + lwidth/lheight on `graph
+    // {label="x"}`).
     if let Some(l) = &st.graphs[0].label {
-        if l.set {
-            g.layout.root_label_pos = Some(l.pos);
-            g.layout.root_label_dimen = Some(l.dimen);
-        }
+        g.layout.root_label_pos = Some(l.pos);
+        g.layout.root_label_dimen = Some(l.dimen);
     }
     for id in 0..n_nodes {
         // ND_coord, post-translate

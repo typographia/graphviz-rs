@@ -313,33 +313,29 @@ fn plain_renders_each_graph_of_a_stream() {
 }
 
 /// `size` reaches plain output as the `graph <zoom>` line's first number
-/// (output.c:141, `job->zoom`): a size that would scale is refused loudly,
-/// while a size the drawing fits changes nothing (probed: `size="1,1"` on a
-/// 254×136 bb prints `graph 0.28346 …`, `size="100,100"` prints `graph 1 …`).
+/// (output.c:141, `job->zoom`): the W2 B4 fix replaced the old loud refusal
+/// with C's actual behavior — the size-fit zoom PRINTS (a shrinking
+/// `size="1,1"` on a 254×136 bb prints `graph 0.28346 …`, probed), a
+/// non-fitting size keeps 1, and every arm byte-matches the oracle.  The
+/// old assertion (the refusal's exit code + stderr) is superseded: coming
+/// back stronger as a full byte gate on both arms (RULEBOOK §7.5).
 #[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn size_scaling_is_a_boundary_but_a_fitting_size_renders() {
     let body = "a [pos=\"0,0\"]; b [pos=\"200,100\"]; a -> b";
-    for (size, scales) in [("\"1,1\"", true), ("\"100,100\"", false)] {
+    for size in ["\"1,1\"", "\"100,100\""] {
         let source = format!("digraph{{size={size}; {body}}}");
         let ours = run_dot(&["-Knop1", "-Tplain"], source.as_bytes());
-        if scales {
-            assert_eq!(code(&ours), 1, "size={size}");
-            assert!(
-                String::from_utf8_lossy(&ours.stderr).contains("size-driven viewport scaling"),
-                "size={size}: expected the boundary"
-            );
-            assert!(ours.stdout.is_empty(), "boundary failures write nothing");
-        } else {
-            assert_eq!(code(&ours), 0, "size={size}");
-            if let Some(dot) = oracle() {
-                let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], source.as_bytes());
-                assert_eq!(
-                    String::from_utf8_lossy(&ours.stdout),
-                    String::from_utf8_lossy(&theirs.stdout),
-                    "size={size}"
-                );
-            }
-        }
+        assert_eq!(code(&ours), 0, "size={size}");
+        let Some(dot) = oracle() else {
+            panic!("oracle-required pin: build cross-validate/ref-root (RULEBOOK \u{a7}7.6)")
+        };
+        let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], source.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "size={size}"
+        );
     }
     // the failed-layout path never scales (GD_bb is 0×0, so `size` becomes
     // the box size): the port keeps the degenerate form, zoom 1 (probed)

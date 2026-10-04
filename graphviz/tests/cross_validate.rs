@@ -288,6 +288,7 @@ const ENGINE_MODES: &[(&str, &[&str], &str)] = &[
     ("canon-circo", &["-Kcirco", "-Tcanon"], "circo-canon"),
     ("svg-patchwork", &["-Kpatchwork", "-Tsvg"], "patchwork"),
     ("canon-patchwork", &["-Kpatchwork", "-Tcanon"], "patchwork-canon"),
+    ("plain-patchwork", &["-Kpatchwork", "-Tplain"], "patchwork-plain"),
     ("svg-osage", &["-Kosage", "-Tsvg"], "osage"),
     ("canon-osage", &["-Kosage", "-Tcanon"], "osage-canon"),
 ];
@@ -303,6 +304,7 @@ fn golden_name(mode: &str, base: &str) -> String {
         // the per-engine groups carry one naming pattern per directory kind
         m if m.starts_with("canon-") => format!("{base}.canon"),
         m if m.starts_with("svg-") => format!("{base}.svg"),
+        m if m.starts_with("plain-") => format!("{base}.plain"),
         other => unreachable!("unknown mode {other}"),
     }
 }
@@ -337,10 +339,24 @@ fn golden_inventory(mode: &str, dir: &Path) -> usize {
                 // file in them is that mode's naming pattern
                 m if m.starts_with("canon-") => name.ends_with(".canon"),
                 m if m.starts_with("svg-") => name.ends_with(".svg"),
+                m if m.starts_with("plain-") => name.ends_with(".plain"),
                 other => unreachable!("unknown mode {other}"),
             }
         })
         .count()
+}
+
+/// The DEV-004 files: (mode, corpus base) pairs whose REFERENCE output is
+/// nondeterministic (C reads a freed label buffer), so the byte gate is
+/// unfalsifiable there — write_plain's label line only, hence plain-kind
+/// modes only.  Every entry cites its evidence; the list is expected to stay
+/// at this one file.
+const NONDETERMINISTIC_PLAIN: &[(&str, &str)] = &[("plain-patchwork", "Latin1.gv")];
+
+fn nondeterministic_plain(mode: &str, path: &str) -> bool {
+    NONDETERMINISTIC_PLAIN
+        .iter()
+        .any(|(m, base)| *m == mode && path.ends_with(base))
 }
 
 /// The shared sweep loop: corpus.list × each mode whose golden group exists,
@@ -376,6 +392,14 @@ fn sweep_mode_groups(
             continue;
         };
         expected[mi] = golden_inventory(mode, &dir);
+        // the DEV-004 skips are sanctioned gaps: the expectation shrinks by
+        // exactly the files this build's skip list names for this mode
+        expected[mi] -= corpus
+            .iter()
+            .filter(|f| {
+                nondeterministic_plain(mode, f.as_os_str().to_str().unwrap_or(""))
+            })
+            .count();
         for file in corpus {
             let base = file
                 .file_name()
@@ -399,6 +423,21 @@ fn sweep_mode_groups(
                 String::from_utf8_lossy(&mine.stderr)
             );
             let actual = mine.stdout.clone();
+            // DEV-004 (the freed-label-buffer nondeterminism): C's -Tplain
+            // node line after a non-ASCII first quoted char reads freed
+            // buffer bytes — five consecutive reference runs of Latin1.gv
+            // under -Kpatchwork produce five DIFFERENT outputs (md5-verified
+            // at the W2 fix wave), so no port bytes can ever byte-match and
+            // the golden itself is a dice roll.  The port prints its
+            // documented deterministic shape; the sweep names the skip
+            // instead of pretending the comparison happened.
+            if nondeterministic_plain(mode, file.as_os_str().to_str().unwrap_or("")) {
+                eprintln!(
+                    "cross-validate: {mode} {} skipped — DEV-004 (the reference's plain label bytes are nondeterministic here)",
+                    file.display()
+                );
+                continue;
+            }
             if mode.starts_with("svg") {
                 let a = String::from_utf8_lossy(&actual);
                 let b = String::from_utf8_lossy(&expected);
@@ -433,7 +472,8 @@ fn sweep_mode_groups(
             compared[mi], expected[mi],
             "{mode}: compared {} corpus files, expected {} \
              (a golden has no corpus file? corpus.list and goldens must be \
-             regenerated together with generate_corpus.sh)",
+             regenerated together with generate_corpus.sh; DEV-004 skips \
+             are the one sanctioned gap)",
             compared[mi], expected[mi]
         );
     }
@@ -501,6 +541,14 @@ fn engine_groups_match_the_reference_once_generated() {
         .iter()
         .enumerate()
         .map(|(mi, (mode, _, _))| {
+            // the DEV-004 skip (plain-patchwork × Latin1.gv) is a sanctioned
+            // gap: the floor applies to the files that CAN be gated
+            let skip = corpus
+                .iter()
+                .filter(|f| {
+                    nondeterministic_plain(mode, f.as_os_str().to_str().unwrap_or(""))
+                })
+                .count() as i64;
             let floor = if mode.contains("sfdp") {
                 1
             } else if mode.contains("patchwork") {
@@ -508,6 +556,7 @@ fn engine_groups_match_the_reference_once_generated() {
             } else {
                 87
             };
+            let floor = (floor as i64 - skip).max(0) as usize;
             (mi, floor)
         })
         .collect();

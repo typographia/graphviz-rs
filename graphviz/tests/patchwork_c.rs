@@ -57,8 +57,9 @@ fn code(out: &std::process::Output) -> i32 {
     out.status.code().unwrap_or(-1)
 }
 
-/// Asserts the port's bytes equal the reference's for one (args, source)
-/// pair — the ε = 0 byte gate.
+/// Asserts the port's exit code, stdout AND stderr equal the reference's for
+/// one (args, source) pair — the ε = 0 byte gate, stderr included (the
+/// splines=banana warning is a pinned byte surface, not a side channel).
 fn assert_same(args: &[&str], src: &str) {
     let theirs = run_ref(&oracle(), args, src.as_bytes());
     let ours = run_mine(args, src.as_bytes());
@@ -67,6 +68,11 @@ fn assert_same(args: &[&str], src: &str) {
         String::from_utf8_lossy(&theirs.stdout),
         String::from_utf8_lossy(&ours.stdout),
         "stdout differs for {args:?}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&theirs.stderr),
+        String::from_utf8_lossy(&ours.stderr),
+        "stderr differs for {args:?}"
     );
 }
 
@@ -106,11 +112,12 @@ fn user_shape_is_overwritten_by_the_per_node_agset() {
     assert!(!text.contains("ellipse"), "user shape must not survive: {text}");
 }
 
-/// §3.6 quirk 2 (area/inset): absent / empty / garbage / negative / zero
-/// `area` all become DFLT_SZ 1.0 × SCALE 1000.0 (getArea, patchwork.c
-/// :64-70 + late_double utils.c:55-69); `inset` is additive side length per
-/// level (fullArea :57-62); non-cluster subgraph nodes lay out at the root
-/// level (mkTree's SPARENT protocol).
+/// §3.6 quirk 2 (area/inset): absent / empty / negative / zero `area` all
+/// become DFLT_SZ 1.0 × SCALE 1000.0 (getArea, patchwork.c:64-70 + late_double
+/// utils.c:55-69), and a numeric PREFIX parses as its prefix ("3abc" → 3.0 —
+/// see the specials pin for the full-grammar half); `inset` is additive side
+/// length per level (fullArea :57-62); non-cluster subgraph nodes lay out at
+/// the root level (mkTree's SPARENT protocol).
 #[test]
 #[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn area_inset_value_semantics_byte_match() {
@@ -467,4 +474,156 @@ fn glibc_qsort_tie_permutation_bit_matches_this_libc() {
     // the battery must be whole: every size 1..=64 × 6 patterns + the
     // 18 threshold sizes × 6
     assert_eq!(cases, 64 * PATTERNS.len() + big_sizes().len() * PATTERNS.len());
+}
+
+// ---------------------------------------------------------------------------
+// M3 (the W2 review's coverage findings): every probe that caught a fix-wave
+// defect becomes a pin.
+// ---------------------------------------------------------------------------
+
+/// B1's net: `cluster=TRUE` / `cluster=Yes` — mapBool's word arms are
+/// strcasecmp (utils.c:325-339), so an upper-case spelling MAKES a plain
+/// subgraph a cluster.  (The fix-wave port compared case-sensitively and
+/// treated the subgraph as plain.)
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn cluster_attr_is_case_insensitive() {
+    assert_same(
+        &["-Kpatchwork", "-Tdot"],
+        "graph { subgraph { cluster=TRUE; a } b }\n",
+    );
+    assert_same(
+        &["-Kpatchwork", "-Tsvg"],
+        "graph { subgraph { cluster=Yes; a; b } c }\n",
+    );
+}
+
+/// mapBool's digit arm is `(int)strtol(p, NULL, 10) != 0` (utils.c:335):
+/// 2^32 truncates to 0 and reads FALSE — the subgraph stays plain.  (An
+/// i64-widening reader would call it a cluster.)
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn cluster_attr_int_wrap_is_false() {
+    assert_same(
+        &["-Kpatchwork", "-Tdot"],
+        "graph { subgraph { cluster=4294967296; a } b }\n",
+    );
+}
+
+/// B2's net: getArea/late_double read the FULL strtod grammar (utils.c:64) —
+/// the specials, the hex floats, the leading-whitespace skip, and the
+/// numeric prefix.  `0x10` must be QUOTED (the lexer splits a bare `0x10`).
+/// `1e999` overflows to HUGE_VAL = +inf (transcribed arithmetic propagates
+/// it).  The -Tsvg page of the inf/nan shapes carries C's own undefined
+/// INT_MIN page-box casts (arith.h:48's ROUND through cvttsd2si) — pinned on
+/// the transcribed -Tcanon/-Tdot surfaces, whose bytes are deterministic.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn area_specials_read_through_the_full_strtod() {
+    for area in ["\"3abc\"", "\" 5\"", "-0", "1e999", "\"0x10\"", "nan", "\"INF\"", "infinity"] {
+        let src = format!("graph {{ n [area={area}] }}\n");
+        assert_same(&["-Kpatchwork", "-Tcanon"], &src);
+        assert_same(&["-Kpatchwork", "-Tdot"], &src);
+    }
+}
+
+/// The load-bearing comparator's helper surface: `splines=banana` warns with
+/// utils.c:1407's exact text and the layout proceeds — the stderr bytes are
+/// pinned (assert_same compares all three channels).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn unknown_splines_value_warns_and_proceeds() {
+    assert_same(
+        &["-Kpatchwork", "-Tcanon"],
+        "graph { splines=banana; a; b }\n",
+    );
+}
+
+/// rankdir under patchwork is INERT: use_rankdir is false (the engine's
+/// feature flags are 0, gvlayout_neato_layout.c:107-119), so graph_init
+/// stores `rankdir << 2` (input.c:655) — GD_flip reads 0, gv_nodesize runs
+/// unflipped, and the post translate offset is the bb's LL whatever the
+/// attribute says.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn rankdir_is_inert_under_patchwork() {
+    for rd in ["LR", "RL", "BT"] {
+        let src = format!("graph {{ rankdir={rd}; a -- b; c }}\n");
+        assert_same(&["-Kpatchwork", "-Tsvg"], &src);
+        assert_same(&["-Kpatchwork", "-Tdot"], &src);
+        assert_same(&["-Kpatchwork", "-Tplain"], &src);
+    }
+}
+
+/// The SPARENT claim protocol under a double listing: a node named in TWO
+/// clusters lands in exactly ONE leaf — the EARLIEST cluster in discovery
+/// order (mkTree recurses clusters first, patchwork.c:106-121) — and the
+/// root-level loop skips it.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn doubly_listed_node_claims_once() {
+    assert_same(
+        &["-Kpatchwork", "-Tdot"],
+        "graph { subgraph cluster_a { a; b } subgraph cluster_b { a; c } d }\n",
+    );
+    assert_same(
+        &["-Kpatchwork", "-Tsvg"],
+        "graph { subgraph cluster_a { subgraph cluster_inner { a } } subgraph cluster_b { a } }\n",
+    );
+}
+
+/// forcelabels' reader is mapBool too — `TRUE` (upper case) is true, and the
+/// xlabel solve proceeds (postproc.c:568's late_bool over mapBool(p, false),
+/// hoisted to the PostState build).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn forcelabels_reader_is_case_insensitive() {
+    assert_same(
+        &["-Kpatchwork", "-Tsvg"],
+        "graph { forcelabels=TRUE; subgraph cluster_c { a [xlabel=\"X\"] } b }\n",
+    );
+}
+
+/// B3's net: the root label survives the EMPTY-graph early return — the
+/// record exists (do_graph_label ran in graph_init, before the guard) and
+/// the -Tdot attach prints lp="0,0" + lwidth/lheight from its dimen
+/// (output.c:239-252 gates on the record, not the placed bit).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn empty_graph_label_attaches_lp() {
+    assert_same(&["-Kpatchwork", "-Tdot"], "graph { label=\"x\" }\n");
+    assert_same(&["-Kpatchwork", "-Tsvg"], "graph { label=\"x\" }\n");
+}
+
+/// B4's net: -Tplain's `graph <zoom>` field prints the size-fit zoom
+/// (output.c:141's job->zoom, init_job_viewport emit.c:3376-3425) — the
+/// plain bb as the drawing, no shrink keeping 1, for the dot engine and
+/// patchwork alike.  crazy.gv is the corpus's largest drawing.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn plain_graph_line_carries_the_size_fit_zoom() {
+    let crazy = std::fs::read(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../cross-validate/corpus/crazy.gv"),
+    )
+    .expect("crazy.gv in the corpus");
+    for engine in ["-Kpatchwork", ""] {
+        let args: Vec<&str> = engine.split(' ').chain(["-Tplain"]).collect();
+        let args = if engine.is_empty() { vec!["-Tplain"] } else { args };
+        assert_same(&args, std::str::from_utf8(&crazy).expect("utf8"));
+        // a shrinking size (both axes below the drawing) applies…
+        assert_same(
+            &args,
+            "graph { size=\"0.9,0.9\"; a -- b -- c -- d -- e }\n",
+        );
+        // …and a non-shrinking one keeps zoom 1 (`!` only grows)
+        assert_same(
+            &args,
+            "graph { size=\"20,20\"; a -- b -- c -- d -- e }\n",
+        );
+        assert_same(
+            &args,
+            "graph { size=\"20,20!\"; a -- b -- c -- d -- e }\n",
+        );
+    }
 }

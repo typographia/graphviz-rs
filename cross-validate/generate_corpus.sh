@@ -193,6 +193,7 @@ fi
 # ---------------------------------------------------------------- per-engine golden groups (M2, --engines)
 # golden/<E>/       <f>.svg          -K<E> -Tsvg      (design §6.2 gate 1)
 # golden/<E>-canon/ <f>.canon        -K<E> -Tcanon
+# golden/<E>-plain/ <f>.plain        -K<E> -Tplain     (design §6.2: canon+svg+plain)
 # Only successful C runs land (the `gen` contract), so an engine whose
 # reference run fails a file simply has fewer goldens — the sweep's floors
 # carry the expectation (sfdp: 1/87, the custom-empty.gv guard,
@@ -203,11 +204,12 @@ if [ "$ENGINES" -eq 1 ]; then
   # refusal), e.g. `M2_ENGINES=patchwork ./generate_corpus.sh --engines`.
   M2_ENGINES="${M2_ENGINES:-neato fdp sfdp twopi circo patchwork osage}"
   for E in $M2_ENGINES; do
-    mkdir -p "$GOLDEN/$E" "$GOLDEN/$E-canon"
+    mkdir -p "$GOLDEN/$E" "$GOLDEN/$E-canon" "$GOLDEN/$E-plain"
     find "$GOLDEN/$E" -maxdepth 1 -type f -delete
     find "$GOLDEN/$E-canon" -maxdepth 1 -type f -delete
+    find "$GOLDEN/$E-plain" -maxdepth 1 -type f -delete
   done
-  n_svg_e=0; n_canon_e=0
+  n_svg_e=0; n_canon_e=0; n_plain_e=0
   while IFS= read -r f; do
     src="$HERE/$f"
     base="$(basename "$f")"
@@ -216,7 +218,20 @@ if [ "$ENGINES" -eq 1 ]; then
       rm -f "$GOLDEN/$E/$base.svg.err1"
       if gen "$E-canon" "$base.canon" -K"$E" -Tcanon "$src"; then n_canon_e=$((n_canon_e+1)); fi
       rm -f "$GOLDEN/$E-canon/$base.canon.err1"
+      if gen "$E-plain" "$base.plain" -K"$E" -Tplain "$src"; then n_plain_e=$((n_plain_e+1)); fi
+      rm -f "$GOLDEN/$E-plain/$base.plain.err1"
     done
   done < "$LIST"
-  echo "golden(engines): svg_total=$n_svg_e canon_total=$n_canon_e over 7 engines (per-dir inventories: $(for E in $M2_ENGINES; do printf '%s=%s/%s ' "$E" "$(ls "$GOLDEN/$E" | wc -l)" "$(ls "$GOLDEN/$E-canon" | wc -l)"; done))"
+  echo "golden(engines): svg_total=$n_svg_e canon_total=$n_canon_e plain_total=$n_plain_e over 7 engines (per-dir inventories: $(for E in $M2_ENGINES; do printf '%s=%s/%s/%s ' "$E" "$(ls "$GOLDEN/$E" | wc -l)" "$(ls "$GOLDEN/$E-canon" | wc -l)" "$(ls "$GOLDEN/$E-plain" | wc -l)"; done))"
+fi
+# M4: the engine override must never be able to touch the DOT groups —
+# golden/{canon,dot,svg,plain} are regenerated only by the default (no
+# --engines) path above; assert the override was engine names only.
+if [ "$ENGINES" -eq 1 ]; then
+  for E in $M2_ENGINES; do
+    case "$E" in
+      neato|fdp|sfdp|twopi|circo|patchwork|osage) ;;
+      *) echo "ERROR: M2_ENGINES may only name engine spellings, got '$E'" >&2; exit 1 ;;
+    esac
+  done
 fi

@@ -530,41 +530,6 @@ fn make_simple_label(lbl: &mut Label) {
     lbl.space = lbl.dimen;
 }
 
-/// `htmlEntityUTF8` (utils.c:1183-1251), shared with the SVG path's
-/// transcription in [`crate::common::shape::text`] — one implementation of the
-/// grammar, the entity table and the UTF-8 fold, so the two renderers cannot
-/// drift (the model holds one char per byte, and the shared version returns
-/// the bytes).
-///
-/// Known C nondeterminism (I-4): `write_plain`'s label goes through
-/// `canon()` (output.c:103-108), which duplicates the text, canonicalizes it
-/// and frees the duplicate — and `_agstrcanon` (write.c:195-203) returns the
-/// *argument itself* when the decoded text needs no quoting, so `-Tplain`
-/// prints bytes `agstrfree` has just released.  Empirically: whenever the
-/// decoded label is "clean" (letters/digits/`_`/`.`/`-` only — e.g.
-/// `a&#65;b` → `aAb`), 8 runs produce 8 distinct byte strings while the
-/// *width* stays stable, so those bytes cannot be matched by any
-/// implementation; a decoded text that forces quoting (space, `&`, `<`,
-/// `"`, a non-ASCII byte, …) is byte-stable and byte-exact here.  This port
-/// emits the decoded UTF-8, deterministically.
-///
-/// Related expat gap (F-4): a *well-formed* reference to an XML-invalid
-/// character (`&#xD800;`, `&#xFFFF;`, `&#0;` — the values expat rejects)
-/// inside an **HTML-like** label makes C's expat fail with
-/// `Error: reference to invalid character number in line N` /
-/// `... <HTML>…` / `in label of node X`, drops the label and exits 1, while
-/// this port decodes the code point and renders with exit 0.  (A plain
-/// label never reaches expat: C itself decodes there — rc 0, with its own
-/// `no value for width of non-ASCII character` warning, probed.)  Modelling
-/// expat's reference validation is beyond M0, the same family as the `&#;`
-/// gap; documented rather than guarded because the port's output is a
-/// complete rendering, never a truncated one.
-fn html_entity_utf8(text: &str) -> String {
-    crate::common::shape::text::html_entity_utf8(text)
-        .iter()
-        .map(|&b| b as char)
-        .collect()
-}
 
 /// The object a label is made for — the pieces `strdup_and_subst_obj0`
 /// substitutes from (labels.c:483-516).
@@ -581,6 +546,16 @@ enum ObjRef {
         head_port: String,
         directed: bool,
     },
+}
+
+impl ObjRef {
+    /// The ROOT graph's name — the `agnameof(g)` the charset switch's entity
+    /// arm quotes in its diagnostics (labels.c:172-179).
+    fn graph_name(&self) -> &str {
+        match self {
+            ObjRef::Node { graph, .. } | ObjRef::Edge { graph, .. } => graph,
+        }
+    }
 }
 
 /// `strdup_and_subst_obj0` (labels.c:475-569). `\L` never substitutes here:
@@ -904,6 +879,7 @@ fn make_label(
     fontname: &str,
     fontcolor: &str,
     obj: &ObjRef,
+    latin1: bool,
 ) -> Label {
     // labels.c:136-137: "disregard HTML intent for empty string labels"
     let html = html && !raw.is_empty();
@@ -944,7 +920,14 @@ fn make_label(
         return lbl;
     }
     lbl.text = strdup_and_subst_obj0(raw, obj);
-    lbl.text = html_entity_utf8(&lbl.text);
+    // labels.c:172-179 — make_label's charset switch: CHAR_LATIN1 runs
+    // latin1ToUTF8 (entities UNtranslated, no diagnostic); every other
+    // charset runs htmlEntityUTF8.  The shared implementation (once-rule —
+    // the svg/canon path drives the same function).
+    lbl.text = crate::common::shape::text::convert_charset_with(&obj.graph_name(), latin1, &lbl.text)
+        .iter()
+        .map(|&b| b as char)
+        .collect();
     make_simple_label(&mut lbl);
     lbl
 }
@@ -2227,6 +2210,7 @@ impl RecordParser {
         fontname: &str,
         fontsize: f64,
         fontcolor: &str,
+        latin1: bool,
     ) -> Option<Field> {
         let mut rv = Field {
             n_flds: 0,
@@ -2301,7 +2285,7 @@ impl RecordParser {
                         }
                         if (mode & HASTEXT) != 0 {
                             let lp = close_field_text(
-                                &mut buf, graph, name, fontname, fontsize, fontcolor,
+                                &mut buf, graph, name, fontname, fontsize, fontcolor, latin1,
                             );
                             rv.fld[idx].lp = Some(lp);
                         }
@@ -2340,7 +2324,7 @@ impl RecordParser {
                     }
                     mode = HASTABLE;
                     let sub =
-                        self.parse_reclbl(!lr, false, graph, name, fontname, fontsize, fontcolor)?;
+                        self.parse_reclbl(!lr, false, graph, name, fontname, fontsize, fontcolor, latin1)?;
                     rv.fld.push(sub);
                     fi += 1;
                 }
@@ -2371,7 +2355,7 @@ impl RecordParser {
                         }
                         if (mode & HASTEXT) != 0 {
                             let lp = close_field_text(
-                                &mut buf, graph, name, fontname, fontsize, fontcolor,
+                                &mut buf, graph, name, fontname, fontsize, fontcolor, latin1,
                             );
                             rv.fld[idx].lp = Some(lp);
                         }
@@ -2464,6 +2448,7 @@ fn close_field_text(
     fontname: &str,
     fontsize: f64,
     fontcolor: &str,
+    latin1: bool,
 ) -> Label {
     let len = buf.text.len();
     if len > 1 && buf.text[len - 1] == ' ' && len - 1 != buf.hstsp {
@@ -2483,11 +2468,12 @@ fn close_field_text(
             graph: graph.to_string(),
             name: name.to_string(),
         },
+        latin1,
     )
 }
 
 /// `record_init` (shapes.c:3663-3715).
-fn record_init(n: &mut NodeGeom, attrs: &NodeAttrs, rankdir: u8) -> io::Result<()> {
+fn record_init(n: &mut NodeGeom, attrs: &NodeAttrs, rankdir: u8, latin1: bool) -> io::Result<()> {
     // `flip = !GD_realflip(agraphof(n))` (types.h:380): true unless the
     // rankdir is LR/RL
     let flip = rankdir & 1 == 0;
@@ -2504,6 +2490,7 @@ fn record_init(n: &mut NodeGeom, attrs: &NodeAttrs, rankdir: u8) -> io::Result<(
             &n.label.fontname,
             n.label.fontsize,
             &n.label.fontcolor,
+            latin1,
         )
     };
     let info = match parse(&n.label.text) {
@@ -4593,7 +4580,7 @@ fn gv_postprocess(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<
 // ------------------------------------------------------------------- build
 
 /// `common_init_node` (utils.c:427-457) plus `gv_nodesize`: one `NodeGeom`.
-fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8) -> io::Result<NodeGeom> {
+fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8, latin1: bool) -> io::Result<NodeGeom> {
     let node = g.node(id);
     let width = late_double(g.node_attr(id, "width"), DEFAULT_NODEWIDTH, MIN_NODEWIDTH);
     let height = late_double(
@@ -4639,6 +4626,7 @@ fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8) -> io::Result
         &fontname,
         &fontcolor,
         &obj,
+        latin1,
     );
     let label_html = label.html && shape.kind != ShapeKind::Record;
     let mut label = label;
@@ -4674,7 +4662,7 @@ fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8) -> io::Result
     let attrs = NodeAttrs { g, id };
     match n.shape.kind {
         ShapeKind::Poly => poly_init(&mut n, &attrs),
-        ShapeKind::Record => record_init(&mut n, &attrs, rankdir)?,
+        ShapeKind::Record => record_init(&mut n, &attrs, rankdir, latin1)?,
         ShapeKind::Point => point_init(&mut n, &attrs),
         ShapeKind::Epsf => {
             return Err(io::Error::other("epsf shapes are not ported in this build"));
@@ -4688,14 +4676,14 @@ fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8) -> io::Result
     // the node xlabel (utils.c:442-448)
     if let Some(xl) = g.node_attr(id, "xlabel").filter(|s| !s.is_empty()) {
         let html = node.attrs.is_html("xlabel");
-        let l = make_label(xl, html, false, fontsize, &fontname, &fontcolor, &obj);
+        let l = make_label(xl, html, false, fontsize, &fontname, &fontcolor, &obj, latin1);
         n.xlabel = Some(l);
     }
     Ok(n)
 }
 
 /// `common_init_edge` (utils.c:505-569): one `EdgeGeom`.
-fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str) -> io::Result<EdgeGeom> {
+fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str, latin1: bool) -> io::Result<EdgeGeom> {
     let e = &g.subgraph(&[]).edges[i];
     let (tail, head) = (e.tail, e.head);
     let directed = g.kind == GraphKind::Digraph;
@@ -4746,7 +4734,7 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str) -> io::R
                 directed,
             };
             Some(make_label(
-                raw, html, false, fontsize, &fontname, &fontcolor, &obj,
+                raw, html, false, fontsize, &fontname, &fontcolor, &obj, latin1,
             ))
         }
         _ => None,
@@ -4780,6 +4768,8 @@ fn build(g: &Graph) -> io::Result<Model> {
     let graph_name = g.name.clone();
     // the rankdir spelling (input.c:642-656): only its effect on the node
     // sizing and the record orientation is ported
+    // make_label's charset switch (labels.c:172-179) resolves ONCE per graph
+    let latin1 = crate::common::shape::html::charset_is_latin1(g);
     let rankdir = match late_nnstring(g.attr(&[], AttrCat::Graph, "rankdir"), "TB") {
         "LR" => 1u8,
         "BT" => 2u8,
@@ -4789,11 +4779,11 @@ fn build(g: &Graph) -> io::Result<Model> {
     // -- neato_init_graph → neato_init_node_edge (common_init_node/edge) --
     let mut nodes = Vec::new();
     for (id, _) in g.iter_nodes() {
-        nodes.push(init_node(g, id, &graph_name, rankdir)?);
+        nodes.push(init_node(g, id, &graph_name, rankdir, latin1)?);
     }
     let mut edges = Vec::new();
     for i in 0..g.subgraph(&[]).edges.len() {
-        edges.push(init_edge(g, i, &nodes, &graph_name)?);
+        edges.push(init_edge(g, i, &nodes, &graph_name, latin1)?);
     }
     let mut model = Model {
         nodes,
@@ -4883,6 +4873,7 @@ fn build(g: &Graph) -> io::Result<Model> {
             x: g.layout.bb.0 .0,
             y: g.layout.bb.0 .1,
         };
+        apply_job_zoom(g, &mut model);
         return Ok(model);
     }
     let pos_of = |id: NodeId| -> Option<[f64; 2]> { g.layout.pos_attr.get(id).copied().flatten() };
@@ -4953,17 +4944,6 @@ fn build(g: &Graph) -> io::Result<Model> {
             "the drawing extent is not finite (inf/nan in a pos attribute): C's page arithmetic is undefined there",
         ));
     }
-    // `job->zoom` from the `viewport` attribute (emit.c:3394-3416) — the only
-    // part of a viewport override `-Tplain` prints (output.c:141).  The dot
-    // core's renderer pads nothing, so the default view is the bb itself.
-    if let Some((_, zoom, _)) = crate::render::viewport_override(
-        g.attr(&[], AttrCat::Graph, "viewport"),
-        (model.bb_ur.x - model.bb_ll.x, model.bb_ur.y - model.bb_ll.y),
-        (0.0, 0.0),
-        None,
-    ) {
-        model.zoom = zoom;
-    }
     // `neato_translate` (neatosplines.c:992-1020): bbox LL to the origin
     let translate = !mapbool(late_nnstring(
         g.attr(&[], AttrCat::Graph, "notranslate"),
@@ -5008,22 +4988,37 @@ fn build(g: &Graph) -> io::Result<Model> {
     }
     // `gv_postprocess(g, 0)`
     gv_postprocess(&mut model, g, et_present)?;
-    // P24/`init_job_viewport` (emit.c:3376-3386): a `size`-driven zoom would
-    // reach the `graph <zoom>` line (output.c:141) — the dot core's renderer
-    // pads nothing, so the page box is the bb itself.  Unreachable on the
-    // failed-layout path above: there `GD_bb` is 0×0, so `size` becomes the
-    // box size and no scale applies (probed: C still prints `graph 1 0 0`).
-    if crate::render::size_zoom(
-        g.attr(&[], AttrCat::Graph, "size"),
-        (model.bb_ur.x - model.bb_ll.x, model.bb_ur.y - model.bb_ll.y),
-    )
-    .is_some()
-    {
-        return Err(io::Error::other(
-            "size-driven viewport scaling is not ported in this build",
-        ));
-    }
+
+    apply_job_zoom(g, &mut model);
     Ok(model)
+}
+
+
+/// `job->zoom` (init_job_viewport, emit.c:3356-3425; output.c:141): the
+/// `size` attribute's fit sets Z — the drawing argument is the final plain
+/// bb (the dot core pads nothing; gdb: job->bb == GD_bb for -Tplain) — and
+/// the `viewport` attribute's Z then overwrites it (init_job_viewport's
+/// sscanf retains/overwrites).  write_plain scales NOTHING: the coordinates
+/// print unscaled, only the zoom field reports the fit.  Both plain arms
+/// call it on their final box (the placed arm returns early with the
+/// engine-translated bb; the failed-layout path has the 0×0 box where `size`
+/// becomes the box size and no scale applies — probed: C still prints
+/// `graph 1 0 0`).
+fn apply_job_zoom(g: &Graph, model: &mut Model) {
+    if let Some(z) = crate::render::size_zoom(
+        g.attr(&[], AttrCat::Graph, "size"),
+        (model.bb_ur.x, model.bb_ur.y),
+    ) {
+        model.zoom = z;
+    }
+    if let Some((_, zoom, _)) = crate::render::viewport_override(
+        g.attr(&[], AttrCat::Graph, "viewport"),
+        (model.bb_ur.x - model.bb_ll.x, model.bb_ur.y - model.bb_ll.y),
+        (0.0, 0.0),
+        None,
+    ) {
+        model.zoom = zoom;
+    }
 }
 
 // ------------------------------------------------------------- write_plain

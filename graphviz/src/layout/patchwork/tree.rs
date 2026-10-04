@@ -115,10 +115,13 @@ pub(crate) fn late_double_graph(
         return dflt; // utils.c:57-58 — attr == NULL
     }
     match g.attr(path, AttrCat::Graph, name) {
-        Some(raw) if !raw.is_empty() => match text::c_atof(raw) {
-            Some(v) if v < min => min, // utils.c:66-67 — clamps UP
-            Some(v) => v,
-            None => dflt, // utils.c:64-65 — no conversion
+        Some(raw) if !raw.is_empty() => match crate::common::strconv::c_strtod(raw) {
+            // utils.c:64-65 — `p == endp` (no conversion) → the default; the
+            // FULL strtod grammar (nan/inf/hex, B2): utils.c:64's strtod
+            // accepts the specials and so must this read
+            Some((v, _used)) if v < min => min, // utils.c:66-67 — clamps UP
+            Some((v, _)) => v,
+            None => dflt,
         },
         _ => dflt, // utils.c:59-60 — empty value
     }
@@ -131,9 +134,11 @@ pub(crate) fn late_double_graph(
 fn get_area(declared: bool, value: Option<&str>) -> f64 {
     let area = match value {
         _ if !declared => DFLT_SZ,
-        Some(raw) if !raw.is_empty() => match text::c_atof(raw) {
-            Some(v) if v < 0.0 => 0.0, // late_double's clamp-up-to-minimum
-            Some(v) => v,
+        Some(raw) if !raw.is_empty() => match crate::common::strconv::c_strtod(raw) {
+            // the full strtod grammar (nan/inf/hex — B2); "3abc" still parses
+            // 3.0 (the prefix scan), no-conversion takes the default
+            Some((v, _used)) if v < 0.0 => 0.0, // late_double's clamp-up-to-minimum
+            Some((v, _)) => v,
             None => DFLT_SZ,
         },
         _ => DFLT_SZ,

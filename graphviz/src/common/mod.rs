@@ -20,6 +20,33 @@ pub mod textspan;
 pub mod textspan_lut;
 pub mod xlabel;
 
+/// C `mapBool(p, false)` (utils.c:325-339) — the exact default-false
+/// reader, shared by every engine (the once-rule; the pre-W2 copies carried
+/// two defects this transcription fixes: the word arms are strcasecmp —
+/// case-INSENSITIVE — and the digit arm is `(int)strtol(p, NULL, 10) != 0`,
+/// so `4294967296` wraps to 0 and reads FALSE, probe-verified against the
+/// reference).  The fall-through (non-empty, non-word, not digit-led)
+/// returns the DEFAULT, never atoi.
+pub fn map_bool(p: &str) -> bool {
+    if p.is_empty() {
+        return false;
+    }
+    if p.eq_ignore_ascii_case("false") || p.eq_ignore_ascii_case("no") {
+        return false;
+    }
+    if p.eq_ignore_ascii_case("true") || p.eq_ignore_ascii_case("yes") {
+        return true;
+    }
+    let b = p.as_bytes();
+    if b[0].is_ascii_digit() {
+        return match strconv::c_strtol(p) {
+            Some(v) => (v as i32) != 0, // (int)strtol's truncation
+            None => false,
+        };
+    }
+    false
+}
+
 /// Writes one of C's `agwarningf` diagnostics to stderr, byte-projected like
 /// `cgraph::write`'s `put` (the model text is Latin-1).  Moved verbatim from
 /// `rich::mod` at T1.5: its callers (`common::shape`'s port warnings, the nop

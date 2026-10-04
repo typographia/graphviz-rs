@@ -3151,7 +3151,15 @@ fn paginate_view(bb: &(Pt, Pt), zoom: f64, rotation: i32) -> PageInfo {
     let pad = DEFAULT_PAD;
     let job_bb = ((bb.0.0 - pad, bb.0.1 - pad), (bb.1.0 + pad, bb.1.1 + pad));
     let sz = (job_bb.1.0 - job_bb.0.0, job_bb.1.1 - job_bb.0.1);
-    let (mut width, mut height) = (round_up(sz.0 * zoom), round_up(sz.1 * zoom));
+    // init_job_pagination (emit.c:1230-1250): imageSize = job->view = the
+    // padded bb size × zoom; pageSize = fmax(0, imageSize) per axis (the
+    // default page is 0×0 and the svg margin is 0, so width = ROUND(pageSize)
+    // — the fmax is what makes a nan/inf bb print width/height "0pt" while
+    // the viewBox's own ROUND chain prints INT_MIN)
+    let (mut width, mut height) = (
+        round_up(f64::max(0.0, sz.0 * zoom)),
+        round_up(f64::max(0.0, sz.1 * zoom)),
+    );
     if rotation != 0 {
         std::mem::swap(&mut width, &mut height);
     }
@@ -3185,7 +3193,16 @@ fn paginate_view(bb: &(Pt, Pt), zoom: f64, rotation: i32) -> PageInfo {
 
 /// C: `ROUND` for the positive sizes the pagination sees.
 fn round_up(v: f64) -> i64 {
-    (v + 0.5) as i64
+    // arith.h:48 — `ROUND(f) = (f >= 0) ? (int)(f + .5) : (int)(f - .5)`.
+    // The (int) cast is C UB outside i32/NaN, deterministic on x86-64
+    // (cvttsd2si → INT_MIN), which is what the reference prints for the
+    // inf/nan page boxes (area=inf/nan pins).
+    let f = if v >= 0.0 { v + 0.5 } else { v - 0.5 };
+    if f.is_nan() || f >= 2_147_483_648.0 || f < -2_147_483_649.0 {
+        i32::MIN as i64
+    } else {
+        f.trunc() as i32 as i64
+    }
 }
 
 fn sub_pt(a: Pt, b: Pt) -> Pt {

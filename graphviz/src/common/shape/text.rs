@@ -98,8 +98,12 @@ impl Default for TextLabel {
 /// a value without a numeric prefix takes the default.
 pub fn late_double_node(graph: &Graph, id: NodeId, name: &str, dflt: f64, min: f64) -> f64 {
     match graph.node_attr(id, name) {
-        Some(raw) if !raw.is_empty() => match c_strtod_prefix(raw) {
-            Some(v) => v.max(min),
+        Some(raw) if !raw.is_empty() => match crate::common::strconv::c_strtod(raw) {
+            // utils.c:64 `strtod` — the FULL grammar (leading isspace skip,
+            // inf/infinity/nan[(…)], C99 hex floats, `1e999` → HUGE_VAL):
+            // `p == endp` (no conversion) keeps the default (None → dflt)
+            Some((v, _)) if v < min => min,
+            Some((v, _)) => v,
             None => dflt,
         },
         _ => dflt,
@@ -109,7 +113,9 @@ pub fn late_double_node(graph: &Graph, id: NodeId, name: &str, dflt: f64, min: f
 /// C: `late_int(n, N_x, dflt, min)` — `strtol`, `> INT_MAX` → default.
 pub fn late_int_node(graph: &Graph, id: NodeId, name: &str, dflt: i64, min: i64) -> i64 {
     match graph.node_attr(id, name) {
-        Some(raw) if !raw.is_empty() => match c_strtol_prefix(raw) {
+        Some(raw) if !raw.is_empty() => match crate::common::strconv::c_strtol(raw) {
+            // utils.c `strtol` base 10 — the full reader (leading isspace
+            // skip, sign); no conversion keeps the default
             Some(v) if v <= i32::MAX as i64 => v.max(min),
             _ => dflt,
         },
@@ -175,23 +181,6 @@ fn c_strtod_prefix(s: &str) -> Option<f64> {
         }
     }
     s[..end].parse::<f64>().ok()
-}
-
-/// C `strtol(s, &endp, 10)`'s prefix with the sign.
-fn c_strtol_prefix(s: &str) -> Option<i64> {
-    let b = s.as_bytes();
-    let mut i = 0;
-    if matches!(b.first(), Some(b'+') | Some(b'-')) {
-        i += 1;
-    }
-    let start = i;
-    while matches!(b.get(i), Some(c) if c.is_ascii_digit()) {
-        i += 1;
-    }
-    if i == start {
-        return None;
-    }
-    s[..i].parse::<i64>().ok()
 }
 
 /// C `atoi` (=`(int)strtol(s, NULL, 10)`): leading C whitespace, an optional
@@ -271,7 +260,13 @@ pub fn make_plain_label(
 /// `latin1ToUTF8`, every other charset runs `htmlEntityUTF8`.  The charset
 /// comes from the graph's attribute through `findCharset` (input.c:552-573).
 fn convert_charset(graph: &Graph, s: &str) -> Vec<u8> {
-    if super::html::charset_is_latin1(graph) {
+    convert_charset_with(graph.name.as_str(), super::html::charset_is_latin1(graph), s)
+}
+
+/// [`convert_charset`] for a caller that only carries the root graph's NAME
+/// and its `findCharset` verdict (the renderers' thread-through).
+pub(crate) fn convert_charset_with(graph_name: &str, latin1: bool, s: &str) -> Vec<u8> {
+    if latin1 {
         {
             let mut bytes = Vec::with_capacity(s.len());
             for ch in s.chars() {
@@ -284,11 +279,7 @@ fn convert_charset(graph: &Graph, s: &str) -> Vec<u8> {
     } else {
         // `agnameof(g)` on an unnamed root synthesizes `%<id>` (id.c:158-163);
         // every root of a run observes 1, ORACLE-probed
-        let name = if graph.name.is_empty() {
-            "%1"
-        } else {
-            graph.name.as_str()
-        };
+        let name = if graph_name.is_empty() { "%1" } else { graph_name };
         html_entity_utf8_g(s, name)
     }
 }

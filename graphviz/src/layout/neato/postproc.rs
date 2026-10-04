@@ -116,7 +116,7 @@ pub struct PostState {
     pub concentrate: bool,
     /// `EDGE_TYPE(g)` = `GD_flags(g) & EDGETYPE_MASK` (types.h) — the
     /// `HAVE_EDGE` gate's first clause in `addXLabels`
-    /// (postproc.c:403/:435).  W2 (patchwork carries EDGETYPE_LINE from
+    /// (postproc.c:399/:435).  W2 (patchwork carries EDGETYPE_LINE from
     /// `setEdgeType`, patchworkinit.c:109); engines that never set flags
     /// read EDGETYPE_NONE.
     pub et: u16,
@@ -414,7 +414,7 @@ pub fn translate_drawing(diag: &mut DiagSink, st: &mut PostState, rankdir: i32, 
 // is `layout::dot::postproc::add_x_labels`, same C text over DotState)
 // ---------------------------------------------------------------------------
 
-/// `HAVE_EDGE(ep)` (postproc.c:403) — `et != EDGETYPE_NONE && ED_spl != NULL`.
+/// `HAVE_EDGE(ep)` (postproc.c:399) — `et != EDGETYPE_NONE && ED_spl != NULL`.
 fn have_edge(st: &PostState, e: usize) -> bool {
     st.et != crate::common::spline::EDGETYPE_NONE && st.edges[e].spl.is_some()
 }
