@@ -1,0 +1,1425 @@
+-- allium: 3
+-- neato.allium
+--
+-- Scope: THE W5 DELTA - the not-yet-ported surface of `-Kneato`, distilled
+--   so the wave starts from a checklist instead of the C.  The neato
+--   substrate landed in W1 (master @ eaa2777) is inventoried here as
+--   LANDED-with-anchor and NOT re-specified: common/rng.rs (all three RNG
+--   streams bit-exact), support/ccomps.rs (pccomps), support/pack.rs
+--   (packGraphs/putGraphs), layout/neato/state.rs (neato_init_graph's Ndim
+--   half, setEdgeType, user_pos, addZ, scan_graph_mode's non-Reduce body,
+--   makeGraphData's rows), layout/neato/postproc.rs (gv_postprocess +
+--   addXLabels), layout/neato/adjust.rs + voronoi.rs (the adjust/voronoi
+--   family, build-scoped), layout/neato/splines.rs (spline_edges_ + the
+--   Nop>1/Nop==3 reuse), layout/neato/solve.rs (solve.c's LU solver) and
+--   the CLI -x/-n/-s/-L parses.  THIS FILE PINS THE REST: the Nop=0 arm of
+--   neato_layout (neatoinit.c:1341-1440) with its attribute resolutions,
+--   pack decision and per-component loop; checkStart/setSeed/checkExp/
+--   initRegular; neatoLayout's maxiter dispatch and guards; the -x Reduce
+--   branch of scan_graph_mode; stress majorization MODE_MAJOR (stress.c
+--   782-1116 - the float32 core, both initializers and the apsp/model
+--   table); the smart-ini subspace path (sparse_stress_subspace_
+--   majorization_kD, embed_graph/pca/closest/matrix_ops); MODE_KK (kkNeato
+--   + shortest_path + diffeq_model + solve_model + lu.c/matinv.c); MODE_SGD
+--   (sgd.c, the MT19937 stream); the W5-specific RNG DRAW ORDER and the
+--   float-law notes; the diagnostics inventory; the canon-visible model
+--   mutations; and the W5b/W5c build-truth boundary.
+-- Source of truth: the C at /home/nzinfo/src.svg/graphviz-16.1.0 -
+--   lib/neatogen/{neatoinit.c,stress.c,stuff.c,sgd.c,conjgrad.c,
+--   matrix_ops.c,embed_graph.c,pca.c,closest.c,kkutils.c,bfs.c,dijkstra.c,
+--   circuit.c,lu.c,matinv.c,stress.h,neato.h,sparsegraph.h,digcola.h},
+--   lib/common/{utils.c get_inputscale,macros.h hasPos/isFixed,const.h,
+--   input.c -s flag}, lib/pack/pack.c getPack, config.h.  Each rule cites
+--   the file:line it was distilled from.
+-- Port counterpart (W5 wave): layout/neato/engine.rs (new - the entry +
+--   dispatch), extensions to state.rs (Reduce, checkStart, N_pos), and the
+--   new solver modules stress/kk/sgd/apsp/matrix; common/rng.rs consumes
+--   as-is (no changes).
+-- Excludes: the W1-landed surfaces above; the W5b DIGCOLA solvers
+--   (stress_majorization_with_hierarchy, stress_majorization_cola,
+--   constrained_majorization*.c, smart_ini_x.c's IMDS_given_dim,
+--   quad_prog_vpsc.c, compute_hierarchy.c, lib/vpsc) and the W5c overlap
+--   solvers (cAdjust, vpscAdjust) - both are BOUNDARY rules here plus the
+--   standing deferrals in adjust-overlap.allium; the emitters; glibc qsort
+--   internals (transcribed per ruling 1a, common/glibc_qsort.rs).
+--
+-- ## build truth (the DIGCOLA/IPSEPCOLA/GTS preprocessor state, re-verified)
+--
+-- config.h:17 DIGCOLA DEFINED; config.h:258 IPSEPCOLA DEFINED;
+-- config.h:123 HAVE_GTS UNDEF.  Consequences, each traced to the C:
+--   * adjust.c's prism table row and AM_PRISM dispatch arm are compiled
+--     out; overlap=false resolves to AM_VOR (probe A9) - W1-landed.
+--   * scAdjust (constraint.c:755-838) is live - W1-landed.
+--   * the eight AM_ORTHO/AM_PORTHO dispatch arms call cAdjust
+--     (adjust.c:923-932) - LIVE code, solver W5c, W1 ruling 6b abort.
+--   * AM_VPSC calls vpscAdjust (adjust.c:947-949, solver adjust.c:636-688
+--     + lib/vpsc) - LIVE code, solver W5c, W1 ruling 6 abort.
+--   * AM_IPSEP is a faithful `return nret` no-solver arm
+--     (adjust.c:943-946, "handled during layout") - W1-landed FAITHFULLY;
+--     the "during layout" handler is majorization's MODE_IPSEP arm
+--     (neatoinit.c:1120-1182), i.e. W5b.  Rechecked 2026-10-04: the C
+--     text, the comment and the W1 ruling all agree; no change.
+--   * mode=hier / mode=ipsep are LEGAL spellings here (neatoinit.c:646-650
+--     are inside #ifdef DIGCOLA/#ifdef IPSEPCOLA and both compile in);
+--     they dispatch to the W5b solvers at neatoinit.c:1114-1183.
+--   * fdpAdjust and the whole of overlap.c (the GTS reduce-overlap stack)
+--     are compiled out - overlap.c:17 is `#if defined(HAVE_GTS) &&
+--     defined(SFDP)`; opt_arrangement.c's only caller is inside that
+--     gated world (callerless otherwise).
+--   * smart_ini_x.c's CMDS_orthog/IMDS_given_dim are DIGCOLA-gated and
+--     have exactly ONE caller: constrained_majorization.c:141 (W5b).  The
+--     KK path does NOT use smart_ini_x.c.
+--   * addCluster (neatoinit.c:1317-1330) is IPSEPCOLA-gated and therefore
+--     LIVE ON EVERY neato run that takes the multi-CC pack path - it is
+--     NOT mode=ipsep-only.  Pinned in AddClusterRule.
+--
+-- ## delta inventory (C function -> status; L = LANDED-with-anchor,
+--    W5 = W5-SCOPE, B = boundary (W5b/W5c), D = dead in this build)
+--
+-- neatoinit.c: neato_layout :1341-1440 W5 (its Nop arm :1350-1360 L -
+--   layout/nop.rs); neato_init_graph :592-602 L (state.rs);
+--   neato_init_node_edge :128-146 L; user_pos :75-126 L; neatoMode
+--   :632-660 W5; neatoModel :604-630 W5; graphAdjustMode call :1366 L
+--   (adjust.rs); checkStart :978-991 W5; setSeed :918-952 W5; checkExp
+--   :959-967 W5; initRegular :888-903 W5; neatoLayout :1273-1298 W5;
+--   kkNeato :1241-1270 W5; subset_model :1203-1218 W5; mds_model
+--   :1223-1238 W5; majorization :1076-1201 W5 (DIGCOLA arm :1113-1183 B);
+--   makeGraphData :747-887 L (acyclic/dfsCycle :676-728 B - dead under the
+--   W5 boundary); addZ :1303-1315 L (state.rs add_z); addCluster :1317-1330
+--   + add_cluster :434-442 W5; chkBB/init_nop family L (nop path).
+-- stuff.c: scan_graph_mode :201-279 W5-minus-Reduce (body L, Reduce branch
+--   :216-227 + degreeKind :120-144 + prune :154-176 W5); jitter_d/jitter3d/
+--   randompos :298-316 L-call/W5-site (draw sites - rng.rs consumers);
+--   initial_positions :318-339 W5; diffeq_model :341-387 W5; total_e
+--   :390-412 W5 (Verbose-only output); solve_model :414-432 W5;
+--   update_arrays :434-458 W5; D2E :461-493 W5; choose_node :495-529 W5;
+--   move_node :531-558 W5; shortest_path/s1 :634-683 W5; heap family
+--   :560-632 W5; setEdgeLen/lenattr :98-194 L (state.rs len_attr).
+-- stress.c: stress_majorization_kD_mkernel :782-1116 W5;
+--   initLayout :131-167 W5; sparse_stress_subspace_majorization_kD
+--   :229-640 W5; compute_stressf :44-74 / compute_stress1 :76-125 W5;
+--   circuitModel :169-220 W5; compute_apsp_packed :696-712 W5;
+--   compute_weighted_apsp_packed :645-661 W5;
+--   compute_apsp_artificial_weights_packed :714-774 W5; mdsModel
+--   :665-693 W5.
+-- matrix_ops.c: power_iteration :22-128 W5 (its rand%100 guesses);
+--   orthog1 :229-246 / orthog1f :383-399 W5; right_mult_with_vector_ff
+--   :401-423 W5; right_mult_with_vector_f/_d/_transpose :276-376 W5;
+--   mult_dense_mat :131-153 / mult_dense_mat_d :156-181 /
+--   mult_sparse_dense_mat_transpose :184-213 W5; square_vec/invert_vec/
+--   sqrt_vecf/invert_sqrt_vec/set_vector_valf/copy_vectorf/
+--   vectors_inner_productf/max_absf/vectors_mult_additionf W5;
+--   scadd/norm/max_abs/vectors_inner_product W5; init_vec_orth1 :250-259 D
+--   (callerless in this build).
+-- conjgrad.c: conjugate_gradient_mkernel :161-235 W5; conjugate_gradient_f
+--   :92-159 W5; conjugate_gradient (sparse) :23-85 D-for-W5 (sole caller
+--   opt_arrangement.c:77, which itself is callerless - W5b-adjacent at
+--   most).
+-- embed_graph.c: embed_graph :30-98 / center_coordinate :101-115 W5.
+-- pca.c: PCA_alloc :24-70 / iterativePCA_1D :72-97 W5.
+-- closest.c: closest_pairs2graph :302-311 + find_closest_pairs :164-235 +
+--   construct_graph/add_edge :237-300 W5 (the ONE qsort site of W5:
+--   gv_sort :179).
+-- kkutils.c: distance_kD :113-123, common_neighbors :21-33,
+--   fill/empty_neighbors_vec :34-50, compute_new_weights :165-194,
+--   restore_old_weights :196-207, compute_apsp(+weights) :53-104 W5;
+--   quicksort_place/quicksort_placef :140-163 D-for-W5 (callers are
+--   compute_hierarchy.c:77 and quad_prog_solve.c:81 - W5b/c).
+-- bfs.c: bfs :24-56 W5.  dijkstra.c: dijkstra_f :268-295 W5; ngdijkstra
+--   :155-187 W5; dijkstra_sgd :300-340 W5.
+-- circuit.c: solveCircuit :22-36 + circuit_model :38-64 W5.
+-- lu.c (163) + matinv.c (61): W5 (the circuit model's inverse; solve.c's
+--   different LU is already landed as solve.rs).
+-- sgd.c: sgd :139-255 + extract_adjacency :39-130 + fisheryates_shuffle
+--   :29-36 + calculate_stress :17-26 W5.
+-- W5b (B): stress_majorization_with_hierarchy (constrained_majorization.c,
+--   445 lines), stress_majorization_cola (constrained_majorization_ipsep.c,
+--   469), smart_ini_x.c (383), quad_prog_vpsc.c (628), quad_prog_solve.c
+--   (441), compute_hierarchy.c (117), lib/vpsc (~1.9k).
+-- W5c (B): cAdjust (constraint.c:1-753) + vpscAdjust (adjust.c:636-688)
+--   - see adjust-overlap.allium deferrals.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+-- neato.h:21-25.  THE NUMBERS ARE LOAD-BEARING: MODE_KK = 0 makes
+--   `layoutMode` FALSY in neato_layout's pack decision
+--   (`if (Pack < 0 && layoutMode)`, neatoinit.c:1375), so a mode=KK graph
+--   without explicit pack attributes never turns default packing on
+--   (PackModeRule).  Case-sensitive spellings (streq, neatoinit.c:639-650).
+enum ModeKind {
+    kk                                     -- "KK", MODE_KK = 0
+    | major                                -- "major", MODE_MAJOR = 1, default
+    | hier                                 -- "hier", MODE_HIER = 2 (W5b)
+    | ipsep                                -- "ipsep", MODE_IPSEP = 3 (W5b)
+    | sgd                                  -- "sgd", MODE_SGD = 4
+}
+
+-- neato.h:16-19.  The `model` attribute's resolution (neatoModel,
+--   neatoinit.c:604-630); default shortpath.
+enum ModelKind {
+    shortpath | circuit | subset | mds
+}
+
+-- neato.h:27-30.  setSeed's outcome (neatoinit.c:918-952).
+enum StartKind {
+    start_error                            -- INIT_ERROR = -1 (never produced
+                                           --   by setSeed in 16.1.0)
+    | start_self                           -- INIT_SELF = 0 ("self")
+    | start_regular                        -- INIT_REGULAR = 1 ("regular")
+    | start_random                         -- INIT_RANDOM = 2 ("random" or a
+                                           --   digit-led value)
+}
+
+------------------------------------------------------------
+-- Value Types
+------------------------------------------------------------
+
+-- sparsegraph.h:39 - `typedef int DistType`.  Every distance the apsp/bfs/
+--   dijkstra/embed machinery produces is a C int (the "integral shortest
+--   path values" of stress.c's comment); conversions to float/double
+--   happen at the consumers and are pinned where they bite.  The
+--   distance matrices themselves are solver-internal (int DistType
+--   pivot rows for the sparse path, an n(n+1)/2 float packed array for
+--   the dense path - stress.c:648/:699) and appear in the rules only
+--   through their CONSEQUENCES; no value type is declared for them.
+
+-- One connected component's solve view (neatoLayout's `gc` argument).
+value SolveUnit {
+    node_ids: Integer                      -- ND_id 0..n-1 assigned by
+                                           --   scan_graph_mode in creation
+                                           --   order (stuff.c:243/:253/:260)
+    epsilon: Decimal                       -- stuff.c:234/:248/:257 + attr
+    initial_dist: Decimal                  -- stuff.c:265-269
+    maxiter: Integer                       -- neatoinit.c:1280-1287
+    damping: Decimal                       -- MODE_KK only, stuff.c:236-239
+}
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity NeatoRun {
+    engine_entry: Boolean                  -- the Nop = 0 arm
+                                           --   (neatoinit.c:1361-1438)
+    mode: ModeKind                         -- neatoMode (:1365)
+    model: ModelKind                       -- neatoModel (:1367)
+    no_translate: Boolean                  -- mapbool "notranslate" (:1362)
+    psinputscale: Decimal                  -- get_inputscale(g) (:1363),
+                                           --   restored to the -s value at
+                                           --   :1439
+    pack_mode_defined: Boolean             -- getPackModeInfo != l_undef
+                                           --   (:1368)
+    pack: Integer                          -- getPack(g, -1, CL_OFFSET)
+                                           --   (:1369); >= 0 = pack path
+    pack_node_mode: Boolean                -- pinfo.mode forced l_node under
+                                           --   the l_undef branch (:1377)
+    start: StartKind                       -- checkStart's resolved init
+    seed: Integer                          -- the srand48 argument (default 1)
+    time_seeded: Boolean                   -- the clock corner fired
+                                           --   (neatoinit.c:946-947)
+    stresswt: Integer                      -- checkExp, 1 or 2 (:959-967)
+
+    units: SolveUnit with run = this       -- one per pccomps component, or
+                                           --   the single whole-graph unit
+}
+
+entity SolveUnit {
+    run: NeatoRun
+    n: Integer                             -- nG = scan_graph_mode's return
+    solver: ModeKind                       -- from the run
+    coords: Decimal                        -- the output ND_pos values
+    iterations: Integer                    -- the solver's return (-1 abort)
+    aborted: Boolean                       -- rv < 0 -> "layout aborted"
+                                           --   (neatoinit.c:1188-1190)
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    dflt_iterations: Integer = 200         -- DFLT_ITERATIONS, stress.h:23
+                                           --   (MODE_MAJOR's maxiter default)
+    sgd_iterations: Integer = 30           -- neatoinit.c:1285 (a FIXED count
+                                           --   for sgd, not a cap)
+    kk_iterations_factor: Integer = 100    -- neatoinit.c:1287: 100 * agnnodes
+    dflt_tolerance: Decimal = 0.0001       -- DFLT_TOLERANCE, stress.h:25
+    kk_epsilon_factor: Decimal = 0.0001    -- stuff.c:234: .0001 * nV
+    sgd_epsilon: Decimal = 0.01            -- stuff.c:248 (a min step size)
+    tolerance_cg: Decimal = 0.001          -- stress.h:21
+    num_pivots_stress: Integer = 40        -- stress.h:28 (sparse distances)
+    stress_pca_dim: Integer = 50           -- stress.c:34 (subspace dim cap)
+    pca_num_pairs: Integer = 4             -- pca.c:22 (pairs per node)
+    spring_coeff: Decimal = 1.0            -- Spring_coeff, const.h:158
+    cl_offset: Integer = 8                 -- CL_OFFSET, const.h:142
+    cc_pfx: String = "_neato_cc"           -- neatoinit.c:58 (pccomps prefix)
+    maxdim: Integer = 10                   -- MAXDIM, const.h:160
+    smart_noise: Decimal = 0.000001        -- stress.c:897's 1e-6
+    power_tol_gap: Decimal = 0.001         -- p_iteration_threshold,
+                                           --   matrix_ops.c:20 (tol = 1 - it)
+    power_max_iter_factor: Integer = 30    -- matrix_ops.c:30: 30 * n
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+-- Cluster A: the engine entry (neato_layout, neatoinit.c:1341-1440,
+--   Nop = 0 arm; the Nop arm is W1's landed nop path)
+------------------------------------------------------------
+
+rule EngineEntryPipeline {
+    when: EngineEntry(engine, run)
+
+    -- Order, as written (:1362-1437): noTranslate = mapbool("notranslate")
+    --   (:1362); PSinputscale = get_inputscale(g) (:1363); neato_init_graph
+    --   (:1364, LANDED); layoutMode = neatoMode (:1365); graphAdjustMode
+    --   (:1366, LANDED adjust.rs); model = neatoModel (:1367); pack
+    --   resolution (:1368-1379); then the Pack >= 0 path (:1380-1429) or
+    --   the Pack < 0 path (:1430-1436); finally gv_postprocess(g,
+    --   !noTranslate) (:1437, LANDED postproc.rs) and PSinputscale
+    --   restored (:1439).  Every layout path runs removeOverlapWith
+    --   exactly once per component set (no doAdjust gate - the adjust
+    --   spec's EngineGating).
+
+    requires: run.engine_entry
+
+    ensures:
+        init_before_layout(run)
+        and entry_order_as_written(run)
+        and psinputscale_restored_after_layout(run)
+        and run.units.count = component_count(run)
+}
+
+rule PsinputscaleRule {
+    when: AttributeResolution(engine, run)
+
+    -- get_inputscale (utils.c:78-83): the -s value wins when positive
+    --   (input.c:398-411 stores it: attached value atof'd, a bare -s is
+    --   72, -s0 is 72, negative rejects with usage exit 1 - the port's
+    --   cli.rs parses and rejects but does not yet STORE; W5 wires the
+    --   store); otherwise the `inputscale` attribute through
+    --   late_double(dflt -1, min 0), with an EXACTLY-zero read (a bit
+    --   compare) meaning 72.  An absent attr resolves to -1, which turns
+    --   user_pos's divide OFF (neatoinit.c:88/:101 test > 0).
+
+    ensures: run.psinputscale = resolve_inputscale(run)
+}
+
+rule ModeResolutionRule {
+    when: AttributeResolution(engine, run)
+
+    -- neatoMode (neatoinit.c:632-660): absent or EMPTY `mode` -> MODE_MAJOR
+    --   (:638).  streq is CASE-SENSITIVE: exactly "KK", "major", "sgd",
+    --   "hier", "ipsep" (the hier/ipsep arms compile in per the build
+    --   truth).  Anything else warns
+    --   "Illegal value %s for attribute \"mode\" in graph %s - ignored\n"
+    --   (:654-656, agwarningf = always-on) and stays MODE_MAJOR.
+
+    ensures: run.mode = resolve_mode(run)
+}
+
+rule ModelResolutionRule {
+    when: AttributeResolution(engine, run)
+
+    -- neatoModel (neatoinit.c:604-630): absent/empty -> MODEL_SHORTPATH
+    --   (:608-609); "circuit"/"subset"/"shortpath" exact (:610-615); "mds"
+    --   requires the EDGE attr `len` to be DECLARED (agattr_text find,
+    --   :617) - without it the two-line pair
+    --   "edges in graph %s have no len attribute. Hence, the mds model\n" +
+    --   AGPREV "is inappropriate. Reverting to the shortest path model.\n"
+    --   (:620-623) fires and the model reverts to shortpath.  Any other
+    --   value warns "Unknown value %s for attribute \"model\" in graph %s
+    --   - ignored\n" (:626-628) -> shortpath.
+
+    ensures: run.model = resolve_model(run)
+}
+
+rule StressWtRule {
+    when: AttributeResolution(engine, run)
+
+    -- checkExp (neatoinit.c:959-967): the `stresswt` graph attr through
+    --   late_int(dflt 2, min 0) - a value < 0 clamps UP to 0; 0 or > 2
+    --   warns "stresswt attribute value must be 1 or 2 - ignoring\n"
+    --   (:963, always-on) and becomes 2.  The survivor (1 or 2) IS the
+    --   `exp` flag slot of opts (opts = exp, then opt_smart_init |=
+    --   0x4 under start=self, :1089-1093; recovered by
+    --   `opts & opt_exp_flag` = &0x3, stress.c:814).
+
+    ensures: run.stresswt = 1 or run.stresswt = 2
+}
+
+rule StartSeedRule {
+    when: AttributeResolution(engine, run)
+
+    -- checkStart (neatoinit.c:978-991) + setSeed (:918-952).  seed starts
+    --   1 (:983).  setSeed: absent/empty `start` -> the caller's dflt
+    --   (INIT_RANDOM for majorization/SGD/KK's initial_positions,
+    --   INIT_SELF for mode=hier - :1089).  An alphabetic head matches the
+    --   prefixes self/regular/random (case-SENSITIVE startswith, :926-934;
+    --   e.g. "selfish" starts with "self") and advances p past the prefix;
+    --   any other alphabetic value -> dflt.  A digit head -> INIT_RANDOM.
+    --   INIT_RANDOM then parses p with `sscanf(p, "%ld", &seed)`; a
+    --   non-digit head or a failed parse takes seed = (unsigned)
+    --   time(NULL) AND WRITES IT BACK - agset(G, "start", ITOS(seed)),
+    --   :946-947 - the canon-leaking clock corner (rng-contract.allium
+    --   NeatoStartRandomUnseededCorner; deviation shape, never byte-pinned).
+    --   Back in checkStart: `if (N_pos && init != INIT_RANDOM)` warns
+    --   "node positions are ignored unless start=random\n" (:985-987) -
+    --   N_pos is the FIND-ONLY pos-attr declaration test (neatoinit.c:135),
+    --   so a declared-but-never-valued pos still arms the warning.
+    --   INIT_REGULAR runs initRegular (InitRegularRule).  srand48(seed)
+    --   runs on EVERY exit (:989) - the drand48 stream is re-seeded even
+    --   for start=self/regular.
+
+    ensures: run.seed = 1 or run.seed = parsed_or_clock_seed(run)
+        and run.start = resolve_start(run)
+        and run.time_seeded implies start_written_back(run)
+        and srand48_seeded_on_every_exit(run)
+}
+
+rule InitRegularRule {
+    when: AttributeResolution(engine, run)
+
+    -- initRegular (neatoinit.c:888-903), start=regular: a = 0.0, da =
+    --   2*M_PI/nG; per node in creation order: ND_pos[0] = nG *
+    --   Spring_coeff * cos(a), ND_pos[1] = nG * Spring_coeff * sin(a)
+    --   (nG * first - the multiply binds before cos), ND_pinned = P_SET,
+    --   a = a + da; Ndim > 2 adds jitter3d (drand48 draws).  The nodes
+    --   are therefore PINNED-SET (isFixed false - P_SET is not > P_SET -
+    --   so the solvers still move them; only choose_node's > P_SET skip
+    --   and initLayout's pinned bookkeeping see the difference).
+
+    ensures: regular_places_on_circle_and_pins_set(run)
+}
+
+rule PackModeRule {
+    when: PackDecision(engine, run)
+
+    -- neatoinit.c:1368-1379.  pmode = getPackModeInfo(g, l_undef, &pinfo)
+    --   (pack.c:1256-1258: parses `packmode`; array/aspect/cluster/graph/
+    --   node prefixes); Pack = getPack(g, -1, CL_OFFSET) (pack.c:1269-1282:
+    --   `pack` attr sscanf %d with i >= 0 -> i; leading t/T -> CL_OFFSET
+    --   8; absent/unparseable -> -1).  Then: pmode == l_undef ->
+    --   `if (Pack < 0 && layoutMode) Pack = CL_OFFSET` and
+    --   pinfo.mode = l_node (:1371-1378) - THE MODE_KK CORNER: layoutMode
+    --   is the numeric MODE_*, and MODE_KK == 0 is falsy, so a mode=KK
+    --   graph with no pack attributes takes the Pack < 0 (no-packing)
+    --   path.  pmode defined -> `else if (Pack < 0) Pack = CL_OFFSET`
+    --   (:1378-1379) - an explicit packmode forces packing even for KK.
+
+    ensures: run.pack_mode_defined = packmode_declared(run)
+        and run.pack = resolve_pack(run)
+        and run.pack_node_mode = (not run.pack_mode_defined)
+        and pack_default_off_for_kk(run)
+        and packmode_forces_pack(run)
+}
+
+rule PackPathRule {
+    when: PackDecision(engine, run)
+
+    -- Pack >= 0 (neatoinit.c:1380-1429): pccomps(g, &n_cc, cc_pfx, &pin)
+    --   (:1386, LANDED ccomps.rs).  n_cc > 1: per component IN pccomps
+    --   ORDER - graphviz_node_induce, neatoLayout(g, gc, ...),
+    --   removeOverlapWith(gc, &am), setEdgeType(gc, EDGETYPE_LINE)
+    --   (:1395 - a SECOND edge-type store, on the component), then
+    --   doEdges(gc) when noTranslate else spline_edges(gc); after the
+    --   loop, pin -> pinfo.fixed[0] = true only (:1399-1403),
+    --   pinfo.margin = (unsigned)Pack, pinfo.doSplines = true, packGraphs
+    --   (:1404-1407, LANDED pack.rs).  n_cc == 1: the whole graph goes
+    --   through the same steps once, WITHOUT packing (:1410-1415).  Then
+    --   compute_bb(g) (:1416), addZ(g) (:1417), and the component
+    --   subgraphs are DELETED (agdelete, :1420-1426 - they were
+    --   engine-created, so canon shows no trace), then AddClusterRule.
+
+    ensures: per_component_layout_then_pack(run)
+}
+
+rule AddClusterRule {
+    when: PackDecision(engine, run)
+
+    -- addCluster (neatoinit.c:1317-1330) runs after the cc cleanup on the
+    --   Pack >= 0 path, UNDER IPSEPCOLA - i.e. ALWAYS in this build, any
+    --   mode.  For each ROOT subgraph in creation order that is_a_cluster
+    --   (utils.c:695-699: name starts "cluster" case-insensitively or
+    --   cluster attr mapbool-true): agbindrec, add_cluster(g, subg)
+    --   (:434-442: ++GD_n_cluster(g), GD_clust append, do_graph_label
+    --   (subg)) and compute_bb(subg) (:1326).  Model mutation: cluster
+    --   labels are COMPUTED here and the clusters enter GD_clust, which
+    --   gv_postprocess's place_graph_label and compute_bb then walk.
+    --   A single-CC or non-pack run attaches NO clusters.
+
+    requires: run.pack >= 0
+
+    ensures: clusters_attached_on_pack_path_only(run)
+}
+
+rule NoTranslateRule {
+    when: PackDecision(engine, run)
+
+    -- :1396/:1413/:1434 - noTranslate (mapbool of `notranslate`) selects
+    --   doEdges(g) = compute_bb + spline_edges0(g, true) (:1335-1339)
+    --   over spline_edges(g) (the full router incl. translate); the
+    --   final gv_postprocess translates unless noTranslate (:1437).
+    --   Both arms and the postproc are LANDED (splines.rs/postproc.rs);
+    --   W5 only routes the choice.
+
+    ensures: run.no_translate = mapbool(run, "notranslate")
+        and notranslate_routes_edge_construction(run)
+}
+
+------------------------------------------------------------
+-- Cluster B: solver dispatch (neatoLayout, neatoinit.c:1273-1298)
+------------------------------------------------------------
+
+rule NeatoLayoutDispatch {
+    when: SolverDispatch(engine, unit)
+
+    -- maxiter first (:1280-1287): the `maxiter` attr through atoi (a
+    --   non-numeric value is 0, which is a LEGAL MaxIter - it disables
+    --   iteration); else MODE_MAJOR -> DFLT_ITERATIONS 200, MODE_SGD ->
+    --   30, else (KK, hier, ipsep) -> 100 * agnnodes(g).  Then
+    --   nG = scan_graph_mode(g, layoutMode) (:1289 - per COMPONENT);
+    --   nG < 2 or MaxIter < 0 -> return with NO layout (:1290-1291): the
+    --   component's nodes keep their pre-scan ND_pos (user_pos-parsed or
+    --   zero).  Dispatch: KK -> kkNeato, SGD -> sgd, everything else
+    --   (MAJOR/HIER/IPSEP) -> majorization (:1292-1297).
+
+    ensures: unit.solver = unit.run.mode
+        and maxiter_attr_or_mode_default(unit)
+        and no_layout_under_two_nodes_or_negative_maxiter(unit)
+}
+
+rule ScanGraphModeReduceRule {
+    when: SolverDispatch(engine, unit)
+
+    -- The Reduce (-x) branch of scan_graph_mode (stuff.c:216-227),
+    --   LANDED-body's missing half: before counting, per node in creation
+    --   order - degreeKind (:120-144: the degree ignoring loops and
+    --   multiedges; 0, 1 or 2 with the other endpoint for 1); deg 0 ->
+    --   agdelete(G->root, np); deg 1 -> agdelete AND prune(G, other, xp)
+    --   (:154-176: walk the chain, deleting degree<=1 nodes, fixing up
+    --   the iteration cursor).  Deletions are FROM THE ROOT GRAPH
+    --   (G may be a component subgraph) - a CANON-VISIBLE model
+    --   mutation: -x output omits singletons and trees.  The nV/nE
+    --   counts, Epsilon/Initial_dist and ND_id assignment all happen
+    --   AFTER the prune (:229-269), on the reduced graph.
+
+    requires: unit.run.reduce
+
+    ensures: singletons_and_trees_deleted_from_root(unit)
+}
+
+rule PerComponentRescanRule {
+    when: SolverDispatch(engine, unit)
+
+    -- neatoLayout runs per component, so scan_graph_mode re-runs per
+    --   component: ND_id restarts at 0 within each component
+    --   (stuff.c:243/:253/:260), Epsilon/Initial_dist/Damping re-resolve
+    --   from the component's (root-inherited) attributes, and
+    --   checkStart - called from majorization :1089 or
+    --   initial_positions stuff.c:327 - RE-RUNS srand48(seed) PER
+    --   COMPONENT.  Consequence: the drand48 stream restarts from the
+    --   same seed for every component, while the rand() stream does NOT
+    --   reset - its draws accumulate ACROSS components in pccomps order
+    --   (the load-bearing multi-CC RNG fact).
+
+    ensures: per_component_epsilon_and_ids(unit)
+        and drand48_reseeded_per_component(unit)
+        and rand_stream_continues_across_components(unit)
+}
+
+------------------------------------------------------------
+-- Cluster C: MODE_MAJOR - stress majorization (stress.c:782-1116)
+------------------------------------------------------------
+
+rule ModelMatrixRule {
+    when: StressMajorization(engine, unit)
+
+    -- The distance matrix selection (:833-859): model=subset ->
+    --   compute_apsp_artificial_weights_packed (:714-774 - reweight by
+    --   deg_i+deg_j-2*common_neighbors via compute_new_weights
+    --   kkutils.c:165-194, then Dijkstra-based apsp); model=circuit ->
+    --   circuitModel (:169-220 - conductance -1/ewgts into Gm,
+    --   solveCircuit -> matinv(lu.c/matinv.c, nG-1: the LAST node is
+    --   ignored), the float Dij from Gm_inv diagonals; a singular
+    --   (disconnected) matrix returns NULL); model=mds -> mdsModel
+    --   (:665-693 - weighted apsp then edge entries REPLACED by len,
+    --   fabsf delta accumulated for the Verbose trace); NULL or
+    --   shortpath falls to `graph->ewgts ? compute_weighted_apsp_packed
+    --   (:645-661, dijkstra_f) : compute_apsp_packed (:696-712, bfs)`
+    --   (:852-858).  circuit's NULL prints the always-on pair
+    --   "graph is disconnected. Hence, the circuit model\n" + AGPREV
+    --   "is undefined. Reverting to the shortest path model.\n"
+    --   (:842-845 - note: NO graph name in this one).  DistType is int
+    --   (sparsegraph.h:39); bfs fills unreachable entries with
+    --   closestDist + 10 (bfs.c:51-53), ngdijkstra with
+    --   prevClosestDist + 10 capped at INT_MAX (dijkstra.c:182-185).
+
+    ensures: distance_matrix_per_model(unit)
+}
+
+rule InitLayoutRule {
+    when: StressMajorization(engine, unit)
+
+    -- Non-smart initialization (stress.c:131-167, :901-903): per node in
+    --   ND_id order - hasPos (ND_pinned > 0, macros.h:18) copies the
+    --   parsed pos into coords (x,y then d >= 2), isFixed (pinned >
+    --   P_SET) raises the havePinned flag; a pos-less node draws
+    --   drand48() PER AXIS (:154-158).  Then orthog1 per axis over ALL
+    --   coords (:163-164, matrix_ops.c:229-246 - sequential double sum,
+    --   sum/n, subtract).  n == 1 or maxi == 0 returns 0 right after
+    --   (:906-909) - the d_coords from initLayout stand, no float32
+    --   conversion, no CG.
+
+    ensures: pos_nodes_kept_posless_nodes_drand48(unit)
+        and orthog1_per_axis_after_init(unit)
+}
+
+rule SmartIniGateRule {
+    when: StressMajorization(engine, unit)
+
+    -- smart_ini is `opts & opt_smart_init` (:813) - set only when
+    --   checkStart resolved start=self (:1092-1093) - and the subspace
+    --   path runs only when `smart_ini && n > 1` (:871): a lone node
+    --   under start=self takes the ORDINARY initLayout path.  The
+    --   subspace call (:876-882) passes `reweight_graph =
+    --   (model == MODEL_SUBSET)`, 50 iterations and num_pivots_stress
+    --   40; a negative return sets iterations = -1 and jumps to
+    --   finish1 (the "layout aborted" class).
+
+    ensures: smart_ini_only_under_start_self(unit)
+}
+
+rule SparseSubspaceRule {
+    when: StressMajorization(engine, unit)
+
+    -- sparse_stress_subspace_majorization_kD (stress.c:229-640), the
+    --   smart-ini initializer+solver.  subspace_dim = MIN(50, n)
+    --   (:256); num_centers_local = MIN(n, MAX(2*subspace_dim, 50))
+    --   (:297).  Order of the deterministic prologue: embed_graph
+    --   (embed_graph.c:30-98 - FIRST pivot rand() % n at :58, the rest
+    --   max-distance with NO tie-break draws; center_coordinate
+    --   :101-115 truncates each axis's mean to int), then PCA_alloc
+    --   (pca.c:24-70 - DD = coords*coords^T, power_iteration
+    --   matrix_ops.c:22-128 with tol 1-1e-3, max 30*n sweeps, and
+    --   rand() % 100 integer-vector guesses with a `goto choose` retry
+    --   while the normalized guess is shorter than 1e-10, plus the
+    --   exit-arm guesses for non-converged eigenvectors :84-101), then
+    --   the sparse distance structure over num_pivots_stress = 40
+    --   pivots: first pivot rand() % n (:347), later pivots the
+    --   farthest node with the tie-break
+    --   `(dist[j] == max_dist && rand() % (j + 1) == 0)` (:379),
+    --   distances per non-pivot = the 40 pivot rows (:418-449 -
+    --   num_visited_nodes is ALWAYS 0 there: dist was reset to -1 at
+    --   :391 and nothing re-populates it, so the visited machinery is
+    --   vestigial and each non-pivot row holds exactly num_centers
+    --   entries).
+
+    ensures: pivots_and_guesses_draw_rand(unit)
+        and nonpivot_rows_hold_pivot_distances_only(unit)
+}
+
+rule IterativePcaRule {
+    when: StressMajorization(engine, unit)
+
+    -- The 2-D smart direction (stress.c:503-528): directions zeroed;
+    --   Ndim != 2 takes the first subspace vectors as principal axes;
+    --   dim == 2 runs iterativePCA_1D (pca.c:72-97) =
+    --   closest_pairs2graph (closest.c:302-311: the 4*n closest pairs
+    --   of coords[0] - gv_sort(ordering) at closest.c:179 is THE W5
+    --   qsort site, size_t elements ordered by double `place`, ties in
+    --   glibc-qsort order per ruling 1a; the pair heap's greaterPriority
+    --   breaks EQUAL distances with rand() % 2, closest.c:77-78) then
+    --   mult_sparse_dense_mat_transpose/mult_dense_mat_d and
+    --   power_iteration(mat, dim, 1, ...).  A false return (retry cap
+    --   exceeded) falls back to directions[1] = e_1 (:522-527).
+
+    ensures: closest_pairs_sort_and_heap_tiebreaks(unit)
+}
+
+rule SubspaceLoopRule {
+    when: StressMajorization(engine, unit)
+
+    -- The 50-iteration subspace solve (stress.c:541-608): initial
+    --   layout = subspace * directions per axis; the restricted
+    --   Laplacian via mult_sparse_dense_mat_transpose + mult_dense_mat
+    --   (float result, matrix_ops.c:131-153); then per iteration,
+    --   axis-by-axis: b from the on-the-fly distance Laplacian
+    --   (:574-590, `dist_ij > 1e-30` skips zero distances,
+    --   L_ij = -ewgts[j]*dist_list[j]/dist_ij), right_mult_with_vector_d
+    --   restriction, conjugate_gradient_f(matrix, directions[k],
+    --   b_restricted, subspace_dim, tolerance_cg, subspace_dim, false)
+    --   (:593-595) - A TRUTHINESS CHECK, so a failure REALLY aborts:
+    --   iterations = -1, goto finish0 (:596-597, the design doc's
+    --   stress.c:593-598 site, with agerrorf
+    --   "conjugate_gradient: unexpected length 0 vector\n" printed by
+    --   the CG, conjgrad.c:141).  Convergence every TWO iterations
+    --   (:603-607): fabs(new-old)/(new + 1e-10) < Epsilon on
+    --   compute_stress1 (:76-125).  The random-directions else branch
+    --   (:530-537, rand()/RAND_MAX) is DEAD via this path - the only
+    --   caller always passes smart_ini truthy.
+
+    ensures: subspace_convergence_every_two_iterations(unit)
+        and subspace_cg_failure_aborts(unit)
+}
+
+rule SmartNoiseRule {
+    when: StressMajorization(engine, unit)
+
+    -- Back in the dense caller (:884-900): per axis - find max
+    --   |d_coords| (starting the scan at max = 1, so an all-tiny layout
+    --   divides by 1.0), divide, then `d_coords[i][j] += 1e-6 *
+    --   (drand48() - 0.5)` PER NODE (:896-898), then orthog1 per axis.
+    --   Draw order: axis by axis, node by node within the axis.
+
+    ensures: smart_noise_draws_axis_then_node(unit)
+}
+
+rule FloatCoreRule {
+    when: StressMajorization(engine, unit)
+
+    -- THE OPTIMIZATION CORE IS FLOAT32.  coords is `float **`
+    --   (stress.c:797) filled from the double d_coords by explicit
+    --   (float) casts (:916-923); lap2/lap1/dist_accumulator/b/
+    --   tmp_coords are float; constant_term = (float)n * (n - 1) / 2 is
+    --   a FLOAT expression (:928).  The double d_coords are OUTPUT
+    --   ONLY.  Deviations from pure float, each load-bearing: (a)
+    --   DegType is `long double` (:779) - the diagonal degrees
+    --   accumulate in 80-bit in BOTH the setup (:943-957) and the
+    --   per-iteration rebuild (:986-1032) before rounding back to
+    --   float; (b) vectors_inner_productf accumulates float products
+    --   (float*float, no promotion) into a DOUBLE (:459-468); (c)
+    --   right_mult_with_vector_ff walks the packed upper triangle with
+    --   its exact diag-then-offdiag accumulation order
+    --   (matrix_ops.c:401-423); (d) orthog1f accumulates the mean in
+    --   FLOAT (:383-399); (e) the converged test is DOUBLE arithmetic:
+    --   `change / old_stress < Epsilon || new_stress < Epsilon`
+    --   (:1056-1060) with old_stress seeded DBL_MAX (:974) and the
+    --   stress built as 2*(sum of per-axis inner products) +
+    --   constant_term - (lap2 products) (:1043-1052).
+
+    ensures: float32_core_with_pinned_deviations(unit)
+        and convergence_double_expression(unit)
+}
+
+rule StressIterationRule {
+    when: StressMajorization(engine, unit)
+
+    -- Per iteration (:981-1090), IN ORDER: (1) rebuild the distance
+    --   Laplacian lap1 from the CURRENT coords - exp==2 first
+    --   sqrt_vecf(lap2 -> lap1) (:987-989), then per row i the squared
+    --   distances into dist_accumulator via
+    --   `coords[k][i] + -1.0f * (coords[k] + i + 1)[x]` (the negation
+    --   spelling is as written, :999), invert_sqrt_vec, the >= FLT_MAX
+    --   || < 0 overflow guard zeroing entries (:1007-1011), then
+    --   lap1[count] (= or *= dist_accumulator[j] per exp) with the
+    --   degrees; (2) b[k] = lap1 * coords[k] (:1035-1038); (3)
+    --   new_stress (:1043-1052); (4) the converged test (:1056-1060);
+    --   (5) old_stress = new_stress; (6) the CG step per axis -
+    --   conjugate_gradient_mkernel(lap2, coords[k], b[k], n,
+    --   tolerance_cg, n) (:1063-1084).  Exit: iterations == maxi or
+    --   converged; then d_coords[i][j] = (double)coords[i][j]
+    --   (:1097-1101).  CONVERGENCE IS TESTED BEFORE the iteration's CG
+    --   step, so the final stored coords have had exactly `iterations`
+    --   CG updates, the last one AFTER the test that ended the loop.
+
+    ensures: iteration_order_laplacian_stress_test_cg(unit)
+}
+
+rule DenseCgQuirkRule {
+    when: StressMajorization(engine, unit)
+
+    -- conjugate_gradient_mkernel returns 0 or 1 (conjgrad.c:161-235) -
+    --   NEVER negative - and the dense caller tests `< 0`
+    --   (stress.c:1067/:1078): the dense CG failure path is DEAD.  The
+    --   r_r == 0 arm (agerrorf
+    --   "conjugate_gradient: unexpected length 0 vector\n", conjgrad.c
+    --   :215-219) would print and continue with the partially updated
+    --   coords, but it is guarded-only (r's max abs must exceed
+    --   tolerance_cg for the loop to be running while its squared norm
+    --   is exactly 0).  The port transcribes the loop with the same
+    --   dead check and a documented-unreachable const-shape, never an
+    --   abort.  Contrast SubspaceLoopRule, where the check is truthy
+    --   and live.  Inside the CG: orthog1f on x, b, Ax, p, Ap, r at
+    --   the written sites (:178-198), alpha/beta in DOUBLE with
+    --   explicit (float) casts at the vector updates (:206/:210),
+    --   p[j] = (float)beta * p[j] + r[j] fused-free (:223-225).
+
+    ensures: dense_cg_failure_check_is_dead(unit)
+}
+
+rule PinnedCgRule {
+    when: StressMajorization(engine, unit)
+
+    -- havePinned (any node with isFixed - P_FIX/P_PIN, i.e. only the
+    --   pos+"!"/pin=true nodes under the neato parse): per axis, CG
+    --   solves into a COPY and only non-fixed nodes take the new
+    --   value (:1063-1076); without pins the CG updates coords[k] in
+    --   place.  P_SET (a plain pos, or start=regular's circle) does
+    --   NOT constrain the solver.
+
+    ensures: only_fix_pinned_nodes_constrained(unit)
+}
+
+rule StoreBackRule {
+    when: StressMajorization(engine, unit)
+
+    -- majorization's tail (neatoinit.c:1186-1196): rv < 0 ->
+    --   agerr(AGPREV, "layout aborted\n") (:1188-1190, always-on,
+    --   CONTINUE class - the layout FINISHES and the emit happens;
+    --   exit code through the recorded-error counter) and the coords
+    --   hold whatever the aborted solver left; otherwise ND_pos(v)[i]
+    --   = coords[i][ND_id(v)] for i in 0..Ndim (:1191-1196).  The
+    --   Verbose prologue "model %d smart_init %d stresswt %d
+    --   iterations %d tol %f\n" / "convert graph: " / "majorization\n"
+    --   / "%d nodes %.2f sec\n" frames makeGraphData (:1100-1111).
+
+    ensures: layout_aborted_is_continue_class(unit)
+        and positions_stored_for_all_nodes(unit)
+}
+
+------------------------------------------------------------
+-- Cluster D: MODE_KK (kkNeato, neatoinit.c:1241-1270 + stuff.c)
+------------------------------------------------------------
+
+rule KkModelRule {
+    when: KamadaKawai(engine, unit)
+
+    -- kkNeato (:1241-1270): model=subset -> subset_model (:1203-1218,
+    --   makeGraphData(MODE_KK, MODEL_SUBSET) +
+    --   compute_apsp_artificial_weights kkutils.c:93-104 into GD_dist);
+    --   model=circuit -> circuit_model (circuit.c:38-64) with the
+    --   THREE-PAIR fallback on failure - "graph %s is disconnected.
+    --   Hence, the circuit model\n" + AGPREV "is undefined. Reverting
+    --   to the shortest path model.\n" + AGPREV "Alternatively, consider
+    --   running neato using -Gpack=true or decomposing\n" + AGPREV "the
+    --   graph into connected components.\n" (:1247-1254) - then
+    --   shortest_path; model=mds -> shortest_path then mds_model
+    --   (:1223-1238: GD_dist for edge pairs = ED_dist, AGSEQ indices);
+    --   else shortest_path (:634-649).  All four end in
+    --   initial_positions -> diffeq_model -> solve_model (:1262-1269).
+
+    ensures: kk_model_tables_with_circuit_fallback(unit)
+}
+
+rule KkShortestPathRule {
+    when: KamadaKawai(engine, unit)
+
+    -- shortest_path (stuff.c:634-683): GD_dist pre-filled with
+    --   Initial_dist (scan_graph_mode's new_array fill, :272), then per
+    --   source node s1 (:651-683) - a Dijkstra over ED_dist with the
+    --   hand-rolled binary heap (:560-632), ND_dist seeded Initial_dist,
+    --   make_spring writing BOTH triangles with the REACHED distance;
+    --   unreachable pairs keep Initial_dist.  GD_spring starts 1.0,
+    --   GD_sum_t 1.0, GD_t 0.0 (:272-275).
+
+    ensures: kk_dist_from_dijkstra_with_initial_dist_fallback(unit)
+}
+
+rule KkInitialPositionsRule {
+    when: KamadaKawai(engine, unit)
+
+    -- initial_positions (stuff.c:318-339): checkStart AGAIN (dflt
+    --   INIT_RANDOM - so srand48 re-runs; the KK path's draws below are
+    --   post-seed); start=regular RETURNS (initRegular already placed
+    --   on the circle); start=self warns ONCE PER PROCESS -
+    --   `static atomic_flag once` guarding "start=0 not supported with
+    --   mode=self - ignored\n" (:330-332; the text's "0" is the stale
+    --   spelling of INIT_SELF) and then falls through to the random
+    --   placement.  Per node from GD_neato_nlist: hasPos -> keep;
+    --   else randompos (:310-316): ND_pos[0] = 1 * drand48(), [1] = 1 *
+    --   drand48() (nG == 1 at this call), Ndim > 2 adds jitter3d.
+
+    ensures: kk_positions_random_or_kept(unit)
+        and start_self_warned_once_per_process(unit)
+}
+
+rule KkDiffeqRule {
+    when: KamadaKawai(engine, unit)
+
+    -- diffeq_model (stuff.c:341-387): K[i][j] = Spring_coeff /
+    --   (D[i][j]^2) for j < i, MULTIPLIED BY ED_factor(e) only when
+    --   agfindedge(G, nlist[i], nlist[j]) FINDS an edge - a DIRECTED
+    --   lookup, so a pair whose edge is stored tail=j,head=i gets NO
+    --   weight (:357-360; fact, not an idea - the port must reproduce
+    --   the direction test).  Then GD_t/GD_sum_t per the written
+    --   expressions (:365-383) with distvec's Ndim loop.
+
+    ensures: kk_spring_weights_directional_factor(unit)
+}
+
+rule KkSolveRule {
+    when: KamadaKawai(engine, unit)
+
+    -- solve_model (stuff.c:414-432): Epsilon2 = Epsilon * Epsilon
+    --   (Epsilon = .0001*nV or the attr); loop choose_node ->
+    --   move_node until choose_node returns NULL.  choose_node
+    --   (:495-529): GD_move >= MaxIter -> NULL; picks the non-(>
+    --   P_SET)-pinned node maximizing sum_t^2 (ties keep the FIRST -
+    --   strict > test :514); max < Epsilon2 -> NULL.  move_node
+    --   (:531-558): D2E (:461-493, scale = 1 / pow(sq, 1.5) - a DIVISION
+    --   by pow, and the Msub symmetric fill order as written), the
+    --   LANDED solve (solve.rs) on the Ndim x Ndim system, then
+    --   `b[i] = (Damping + 2 * (1 - Damping) * drand48()) * b[i]` -
+    --   left-associative ((2*(1-Damping)) * drand48()) - and
+    --   ND_pos += b[i] (:543-546); Ndim draws per move;
+    --   update_arrays (:434-458).  The Verbose final line and the
+    --   static `cnt` cadence are -v channels (outside the gates);
+    --   GD_move == MaxIter at exit prints the ALWAYS-ON
+    --   "Max. iterations (%d) reached on graph %s\n" (:429-431).
+
+    ensures: kk_energy_descent_with_damped_moves(unit)
+        and kk_max_iterations_warning_always_on(unit)
+}
+
+------------------------------------------------------------
+-- Cluster E: MODE_SGD (sgd.c:139-255)
+------------------------------------------------------------
+
+rule SgdModelWarnRule {
+    when: StochasticGradientDescent(engine, unit)
+
+    -- sgd (:141-150): model=circuit warns "circuit model not yet
+    --   supported in Gmode=sgd, reverting to shortpath model\n" and
+    --   model=mds warns "mds model not yet supported in Gmode=sgd,
+    --   reverting to shortpath model\n" (both agwarningf, always-on),
+    --   then proceeds as shortpath.  subset is SUPPORTED here
+    --   (extract_adjacency's in-place reweight, :83-124).
+
+    ensures: sgd_circuit_mds_revert_with_warnings(unit)
+}
+
+rule SgdTermsRule {
+    when: StochasticGradientDescent(engine, unit)
+
+    -- n = agnnodes_z (:151); n_terms sums n - n_fixed over non-fixed
+    --   nodes (:157-165) - isFixed (pinned > P_SET) nodes are excluded
+    --   as term SOURCES.  extract_adjacency (:39-130) walks agfstedge
+    --   per node (out then in, loops skipped), weights = ED_dist as
+    --   float, pinneds bitset; MODEL_SUBSET rewrites the weights in
+    --   place to deg_i + deg_j - 2*intersect (:83-124).  dijkstra_sgd
+    --   (dijkstra.c:300-340) per non-fixed source builds terms with
+    --   w = 1 / (d*d) (:327) for fixed targets or targets with a lower
+    --   index.  Verbose framing: "calculating shortest paths and
+    --   setting up stress terms:" ... " %.2f sec\n".
+
+    ensures: sgd_terms_skip_fixed_sources(unit)
+}
+
+rule SgdScheduleAndRngRule {
+    when: StochasticGradientDescent(engine, unit)
+
+    -- eta_max = 1/w_min, eta_min = Epsilon/w_max (Epsilon = .01 from
+    --   scan_graph_mode), lambda = log(eta_max/eta_min)/(MaxIter - 1)
+    --   (:181-193).  THEN initial_positions (:196 - the drand48 draws,
+    --   post-checkStart), then `rk_seed(0, &rstate)` (:213 - the
+    --   hard-coded stream; no attribute reaches it), then exactly
+    --   MaxIter iterations of: fisheryates_shuffle (:29-36 - i from
+    --   n_terms-1 DOWN to 1, j = rk_interval(i, rstate) per step, swap
+    --   terms[i]/terms[j]; n_terms == 0 draws nothing), eta = eta_max *
+    --   exp(-lambda * t), and the capped-step updates with
+    --   mu = fmin(eta * w, 1) (:214-241).  Positions copy back to
+    --   ND_pos x/y ONLY (:247-252): mode=sgd under dim=3 leaves the
+    --   jittered z from user_pos untouched.  Verbose prints
+    --   " %.3f" stress per iteration and "\nfinished in %.2f sec\n".
+
+    ensures: sgd_fixed_iteration_count_mt19937_shuffles(unit)
+        and sgd_copies_back_two_dimensions_only(unit)
+}
+
+------------------------------------------------------------
+-- Cluster F: the W5 RNG draw order (rng-contract.allium's consumption
+--   half - that spec pins the streams, this pins the ORDER)
+------------------------------------------------------------
+
+rule W5RandDrawOrder {
+    when: RandomDraw(engine, run)
+
+    -- The rand() stream rides the process-start state (implicit seed 1;
+    --   neato NEVER seeds it) and its draws interleave across the whole
+    --   run, components included, in this order: (1) smart-ini only -
+    --   embed_graph's first pivot rand()%n (embed_graph.c:58);
+    --   (2) PCA_alloc's power_iteration guesses - n draws per eigenvector
+    --   guess, dim-1 retries possible, plus exit-arm guesses
+    --   (matrix_ops.c:44/:91); (3) the 40-pivot selection - rand()%n,
+    --   then rand()%(j+1) per tie (stress.c:347/:379); (4) iterativePCA_1D
+    --   (2-D only) - closest.c's heap rand()%2 per EQUAL-distance
+    --   priority comparison (closest.c:78), then power_iteration again;
+    --   (5) the dense/sparse solvers draw NO rand.  All of it only under
+    --   start=self; the default start never touches rand().
+
+    ensures: rand_draws_only_under_smart_ini(run)
+}
+
+rule W5Drand48DrawOrder {
+    when: RandomDraw(engine, run)
+
+    -- The drand48 stream, srand48(seed) at every checkStart exit
+    --   (per component), consumed in this order: (1) user_pos's jitter
+    --   sites during init - BEFORE the seed when no z/3-D arm applies?
+    --   NO: init runs during neato_init_graph (:140), checkStart runs
+    --   LATER (majorization :1089 / initial_positions stuff.c:327), so
+    --   the init-time jitters draw from the PREVIOUS stream state
+    --   (process-start X = 0 on a fresh run - the landed unseeded()
+    --   shape) and checkStart RESEEDS over them (rng-contract.allium
+    --   Drand48ConsumerSites' init-time note); (2) post-seed: initLayout
+    --   - drand48() per axis per pos-less node (stress.c:154-158) - OR
+    --   the smart path's noise 1e-6*(drand48()-0.5) per axis per node
+    --   (:897); (3) KK - randompos 2 + jitter per pos-less node
+    --   (stuff.c:312-315) then Damping draws Ndim per MOVE (:544);
+    --   (4) SGD - randompos per pos-less node (:196->stuff.c:312-315);
+    --   (5) start=regular - initRegular's jitter3d per node
+    --   (neatoinit.c:900-902), drawn BEFORE srand48 (checkStart :988
+    --   precedes :989).
+
+    ensures: drand48_order_per_path(run)
+}
+
+rule W5Mt19937DrawOrder {
+    when: RandomDraw(engine, run)
+
+    -- The MT19937 stream exists ONLY under mode=sgd: rk_seed(0) per
+    --   sgd call (per component), then rk_interval(i) for i =
+    --   n_terms-1 down to 1, per iteration (sgd.c:213-215).  No other
+    --   engine surface touches it.
+
+    requires: run.mode = sgd
+
+    ensures: mt19937_only_in_sgd(run)
+}
+
+------------------------------------------------------------
+-- Cluster G: float law (RULEBOOK float-width rules + W1 lessons)
+------------------------------------------------------------
+
+rule FloatLawNotes {
+    when: StressMajorization(engine, unit)
+
+    -- (1) NO FMA: the reference build compiles -O2 with no -march
+    --   (design doc section 8.2), i.e. baseline x86-64 SSE2; the W5
+    --   PRE-CHECK is mechanical and mandatory BEFORE locking any float
+    --   behavior: `objdump -d stress.o | grep -c vfmadd` == 0 (same for
+    --   the kk/sgd/conjgrad/matrix_ops objects), re-run on any rebuild.
+    --   (2) Transcendentals: sqrt/sqrtf are IEEE-exact (hardware), but
+    --   exp, pow and hypot are libm calls - the ledger #34 cbrt lesson
+    --   generalizes: bit-probe Rust's f64::exp/powf/hypot against the
+    --   reference libm in the c_harness BEFORE trusting them (they are
+    --   load-bearing in sgd's eta, D2E's pow(sq,1.5) and sgd's
+    --   calculate_stress).  (3) Every division stays a division - no
+    --   reciprocal multiplication (the patchwork pattern): 1.0f/x,
+    --   1/sqrtf, sum/n, change/old_stress.  (4) Float-then-double
+    --   accumulations (vectors_inner_productf) and double-then-float
+    --   stores (mult_dense_mat) are ordered per the C, not re-associated.
+    --   (5) long double (DegType, stress.c:779) is open question 1.
+
+    ensures: no_fma_and_probed_transcendentals(unit)
+}
+
+------------------------------------------------------------
+-- Cluster H: qsort and scanner semantics
+------------------------------------------------------------
+
+rule ClosestSortRule {
+    when: StressMajorization(engine, unit)
+
+    -- W5's ONE qsort site: closest.c:179 gv_sort(ordering, n, 8,
+    --   cmp, place) - glibc qsort_r under an 8-byte element type,
+    --   comparator `place[x] < place[y] -> -1 / > -> 1 / else 0`
+--   (closest.c:150-162).  Ties are REAL (equal coords[0] projections
+    --   from degenerate subspaces) and the permutation feeds the pair
+    --   heap, hence iterativePCA's direction, hence every coordinate
+    --   under start=self.  Ruling 1a applies unchanged: transcribe the
+    --   reference glibc's msort path (common/glibc_qsort.rs already
+    --   carries it, probe-pinned at 492 cases for 8-byte elements).
+
+    ensures: closest_pairs_order_is_glibc_qsort(unit)
+}
+
+rule ScannerSemanticsRule {
+    when: AttributeResolution(engine, run)
+
+    -- The W5 delta's scanners route through the LANDED strconv.rs
+    --   (SPEC FIX 5 semantics: leading C whitespace, inf/nan/hex-float
+    --   specials, saturating overflow, zero-consumption = failure):
+    --   setSeed's `sscanf(p, "%ld", &seed)` (neatoinit.c:945 - %ld
+    --   skips whitespace, sign allowed, zero-consumption fails);
+    --   maxiter's atoi (prefix parse, garbage -> 0);
+    --   lenattr's %lf (LANDED); neatoMode/neatoModel's streq (exact,
+    --   case-sensitive); mapbool for notranslate (:1362) and
+    --   diredgeconstraints (W5b's arm, dead under the boundary);
+    --   getdouble's c_strtod for epsilon (LANDED); atof for Damping/
+    --   defaultdist (LANDED); late_int/late_double for stresswt
+    --   (min-0 clamp) and levelsgap (W5b arm).  ITOS for the clock
+    --   corner's writeback is %ld-style decimal, no padding.
+
+    ensures: scanners_route_through_strconv(run)
+}
+
+------------------------------------------------------------
+-- Cluster I: diagnostics inventory
+------------------------------------------------------------
+
+rule DiagnosticsInventory {
+    when: EngineEntry(engine, run)
+
+    -- ALWAYS-ON (byte-gated stderr; agwarningf/agerr pairs in file
+    --   order): mode illegal (neatoinit.c:654-656); model unknown
+    --   (:626-628); mds-without-len pair (:620-623); stresswt
+    --   (:963); pos-ignored (:986); bad edge len pair (LANDED,
+    --   stuff.c:109/:187); circuit-revert pairs - unnamed in the dense
+    --   path (stress.c:842-845), graph-named four-line pair under KK
+    --   (neatoinit.c:1247-1254); sgd circuit/mds reverts (sgd.c:142-149);
+    --   start=self once (stuff.c:331); KK max-iterations
+    --   (stuff.c:430-431); "layout aborted" AGPREV (neatoinit.c:1189);
+    --   the dense CG's dead agerrorf (conjgrad.c:217).  VERBOSE-GATED
+    --   (outside the oracle surface per adjust-overlap.allium ruling 5 /
+    --   ledger #33): scan "Scanning graph %s, %d nodes" (stuff.c:211);
+    --   majorization's four-line prologue (neatoinit.c:1101-1110); the
+    --   stress.c timer traces incl. "Calculating subset model"/"MDS
+    --   model"/"shortest paths", mdsModel's delta, the per-5-iteration
+    --   stress digits and "\nfinal e = ..." (:830-1095); solveCircuit's
+    --   "Calculating circuit model" (circuit.c:25); shortest_path's
+    --   trace (stuff.c:639-646); initial_positions/diffeq traces
+    --   (:324/:348); choose_node's cadence (:522-525); solve_model's
+    --   final-e (:423-427); sgd's traces (sgd.c:153/:177/:208/:238/:242);
+    --   the SIGUSR1-gated move dump (stuff.c:549-556, test_toggle -
+    --   unreachable in a normal run).
+
+    ensures: always_on_list_pinned_verbose_outside_gates(run)
+}
+
+------------------------------------------------------------
+-- Cluster J: model mutations (canon-visible state writes)
+------------------------------------------------------------
+
+rule ModelMutations {
+    when: EngineEntry(engine, run)
+
+    -- Canon-visible writes the engine itself makes: (1) -x deletes
+    --   singletons/trees from the ROOT (ScanGraphModeReduceRule);
+    --   (2) the pack path deletes its engine-created _neato_cc
+    --   subgraphs (net-zero canon) and RE-ATTACHES the input clusters
+    --   with do_graph_label + compute_bb (AddClusterRule);
+    --   (3) start's clock-corner writeback (StartSeedRule);
+    --   (4) addZ's `z` per-node writeback under Ndim >= 3 with the
+    --   z attr DECLARED (LANDED, neatoinit.c:1303-1315 - N_z is the
+    --   find-only declaration test); (5) ND_pos/ND_pinned/ED_dist are
+    --   engine-private state that only leaks through the emitters.
+    --   packmode/pack/epsilon/Damping/maxiter/stresswt are read-only.
+
+    ensures: mutation_inventory_complete(run)
+}
+
+------------------------------------------------------------
+-- Cluster K: the W5b/W5c boundary (build truth, placement, pins)
+------------------------------------------------------------
+
+rule W5bBoundary {
+    when: SolverDispatch(engine, unit)
+
+    -- WHERE: at majorization's dispatch (neatoinit.c:1113-1183) - the
+    --   boundary replaces `if (mode != MODE_MAJOR) { ... }` wholesale,
+    --   NOT at neatoMode: "hier"/"ipsep" are legal spellings that
+    --   resolve normally, checkStart/checkExp/makeGraphData and the
+    --   Verbose prologue all still run (makeGraphData's DIGCOLA
+    --   acyclic/dfsCycle pre-pass - neatoinit.c:676-728, haveDir - is
+    --   pure vtx_data computation with NO graph mutation, so the
+    --   boundary leaving it unported is unobservable).  SHAPE:
+    --   LayoutFailure::UnimplementedFeature { feature: "mode=hier /
+    --   mode=ipsep (DIGCOLA constrained majorization)", anchor:
+    --   "neatoinit.c:1117" } - DEV-009 ABORT, exit 1, zero stdout -
+    --   naming W5b, per the W1 ruling 6 pattern.  The port may still
+    --   share the LANDED prologue (scan, makeGraphData) before raising.
+    --   WHAT W5b REPLACES IT WITH: stress_majorization_with_hierarchy
+    --   (constrained_majorization.c) for hier; cluster_map +
+    --   ipsep_options (diredgeconstraints, noverlap from
+    --   am->mode AM_IPSEP/AM_VPSC, sepFactor gaps, nsize) +
+    --   stress_majorization_cola (constrained_majorization_ipsep.c +
+    --   quad_prog_vpsc.c + lib/vpsc) for ipsep, plus smart_ini_x.c's
+    --   IMDS_given_dim (constrained_majorization.c:141's initializer)
+    --   and compute_hierarchy.c.
+
+    requires: unit.run.mode = hier or unit.run.mode = ipsep
+
+    ensures: boundary_at_dispatch_not_at_mode_parse(unit)
+}
+
+rule W5cBoundaryStanding {
+    when: OverlapRemoval(engine, run)
+
+    -- UNCHANGED from W1 (adjust-overlap.allium rulings 6/6b, rechecked
+    --   against adjust.c:916-956): the eight ortho/portho arms
+    --   (`cAdjust(G, am->mode); ret = 0` - :923-932) and the AM_VPSC arm
+    --   (:947-949) are UnimplementedFeature aborts naming W5c;
+    --   AM_IPSEP stays a FAITHFUL `return nret` no-solver arm
+    --   (:943-946) - even though W5's boundary means the "layout-time
+    --   handling" it defers to can never have run; the arm's observable
+    --   behavior (no solver, no movement) is exactly what the C does
+    --   when the mode=ipsep solver's constraint pass is excluded, and
+    --   the boundary above fires before any of it matters.  W5c replaces
+    --   the two aborts with cAdjust (constraint.c:1-753) and vpscAdjust
+    --   (adjust.c:636-688 + lib/vpsc).
+
+    ensures: ipsep_arm_faithful_no_solver(run)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant SolverDeterminism {
+    -- Every coord is a function of (input graph, CLI flags, the three
+    --   RNG streams at their seeded states) - the ONLY entropy is the
+    --   documented clock corner (StartSeedRule), which the corpus and
+    --   fuzz never set.
+    for r in NeatoRuns:
+        r.time_seeded or deterministic_coords(r)
+}
+
+invariant ComponentSovereignty {
+    -- Per-unit state (ND_id, Epsilon, Initial_dist, MaxIter, the solver
+    --   matrices) is re-derived per component; only the rand() stream
+    --   crosses components, in pccomps order.
+    for u in SolveUnits:
+        u.n >= 0
+        and (u.n < 2 implies u.coords = passthrough_positions(u))
+}
+
+invariant ConvergenceTermination {
+    -- The dense loop runs at most MaxIter iterations (maxi >= 0 guarded
+    --   at stress.c:827-828 and :1290-1291); the subspace loop at most
+    --   50; KK's moves at most MaxIter; sgd exactly MaxIter.  The
+    --   returned count feeds only the Verbose channels - never bytes.
+    for u in SolveUnits:
+        u.iterations <= u.maxiter or u.aborted
+}
+
+invariant FloatCoreWidth {
+    -- The stress optimization's state that survives across iterations -
+    --   coords, lap2, lap1, b - is float32 (stress.c:797+); the stress
+    --   and convergence expressions are double; the degree diagonal is
+    --   long double (open question 1).
+    for u in SolveUnits:
+        u.aborted or coords_width_f32(u)
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor NeatoEngine {
+    identified_by: NeatoRun
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface NeatoLayout {
+    facing engine: NeatoEngine
+
+    provides:
+        EngineEntry(engine, run)
+        AttributeResolution(engine, run)
+        PackDecision(engine, run)
+        SolverDispatch(engine, unit)
+        StressMajorization(engine, unit)
+        KamadaKawai(engine, unit)
+        StochasticGradientDescent(engine, unit)
+        RandomDraw(engine, run)
+        OverlapRemoval(engine, run)
+}
+
+------------------------------------------------------------
+-- Gates (W5 pin map - what tests/neato_c.rs carries and which corpus
+--   corners exercise the delta; oracle-pin style per design section 6.2
+--   gate 4)
+------------------------------------------------------------
+
+-- PIN SET for tests/neato_c.rs (each #[ignore]d, live-oracle, panics
+--   without the oracle; one pin per quirk):
+--   1. maxiter/epsilon plumbing: mode=major default 200 vs maxiter=0
+--      (legal, no iterations - coords stay at initLayout values) and
+--      maxiter=1; epsilon attr override under each mode.
+--   2. start corners: default (no start attr - byte-identical A1
+--      repeat); start=self (smart path + the once-warning under KK);
+--      start=regular (circle + P_SET + the KK early return);
+--      start=12345 (deterministic seeded random); start=random (the
+--      clock corner - pin the WARNING/writeshape only, never bytes).
+--   3. model corners: model=circuit on a connected graph and on a
+--      disconnected one (both warning pairs, both reverts);
+--      model=mds with and without a declared len attr (the two-line
+--      revert pair); model=subset.
+--   4. mode corners: mode=KK (the no-default-pack corner on a
+--      multi-CC graph: NO packing happens), mode=sgd (MT stream),
+--      mode=bogus (the illegal warning), and the hier/ipsep boundary
+--      pins (see 9).
+--   5. stresswt=1 vs 2 (different lap exponent -> different bytes),
+--      stresswt=0 and stresswt=-3 (warning + 2), stresswt=banana.
+--   6. -x on a graph with singletons and a tree tail (canon shows the
+--      deletion) vs without -x.
+--   7. dim corners: dim=3 + z declared (addZ writeback, LANDED pin
+--      re-run through the ENGINE), dim=3 without z (jitter draws),
+--      dim=2 with dimen=3 (the dim/dimen mismatch the design doc left
+--      UNVERIFIED - pin it now).
+--   8. pack path: a two-component graph with default attrs (packs,
+--      CL_OFFSET margin), the same + packmode=node, the same + mode=KK
+--      (no packing - PackModeRule), the same + pinned node (bp[0]
+--      fixed), the same + a cluster subgraph (AddClusterRule's
+--      do_graph_label + compute_bb canon trace).
+--   9. boundary pins: mode=hier and mode=ipsep inputs (crafted
+--      test-only, NOT corpus additions) abort with the anchor text;
+--      overlap=ortho and overlap=vpsc likewise (W1 rulings 6/6b
+--      re-pinned through the live engine); overlap=ipsep alone
+--      (AM_IPSEP no-solver arm) still renders.
+--  10. seps/scale/normalize through the ENGINE on a positioned graph
+--      (the landed adjust family gains its first live callers).
+--
+-- CORPUS CORNERS that exercise the delta (existing 87; no narrowing):
+--   pos-less graphs (initLayout drand48 default-seed), pos-bearing +
+--   pinned customs (custom-pos-*), overlap=false twins
+--   (oldarrows.gv, ngk10_4.gv - the vAdjust movement A10), splines=true
+--   customs (the obstacle router under neato), custom-single-node.gv
+--   (the n == 1 early return), custom-empty.gv (nG < 2 guard),
+--   multiedge/selfloop customs (makeGraphData dedup/max/add).
+-- PROPOSED ADDITIONS (design section 6.3, land with golden floors):
+--   custom-neato-start.gv (start=<seed> + start=self + the warnings),
+--   custom-neato-dim3-z.gv (dim=3 + z writeback through the engine),
+--   custom-overlap-voronoi.gv (explicit voronoi + false twin).
+-- BOUNDARY CORPUS PIN (standing from W1, adjust-overlap.allium ruling 6):
+--   0 corpus files set mode= (grep over cross-validate/corpus, both
+--   tiers, re-verified 2026-10-04) and only oldarrows.gv/ngk10_4.gv set
+--   overlap= (both `overlap=false` -> AM_VOR).  The hier/ipsep/ortho/
+--   vpsc boundaries therefore never fire on the accepted corpus; the
+--   canon fuzz attribute space must stay mode=/overlap=-free for these
+--   spellings until W5b/W5c land.
+-- PERF: the 10-file min-of-5 table at wave close, TOTAL ratio <= 2.0
+--   ceiling (signature ruling 3), measurement only.
+
+------------------------------------------------------------
+-- Deferred Specifications
+------------------------------------------------------------
+
+deferred DigcolaSolvers.stress_majorization_with_hierarchy   -- see: W5b wave spec (constrained_majorization.c, incl. IMDS_given_dim's smart_ini_x.c initializer and compute_hierarchy.c)
+deferred DigcolaSolvers.stress_majorization_cola             -- see: W5b wave spec (constrained_majorization_ipsep.c + quad_prog_vpsc.c + quad_prog_solve.c + lib/vpsc, shared with W5c)
+deferred OverlapSolvers.cAdjust                              -- see: W5c wave spec (constraint.c:1-753; adjust-overlap.allium deferrals)
+deferred OverlapSolvers.vpscAdjust                           -- see: W5c wave spec (adjust.c:636-688 + lib/vpsc; adjust-overlap.allium deferrals)
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "stress.c's degree accumulator DegType is `long double` (stress.c:779 - the x86-64 SysV 80-bit extended format, 64-bit mantissa), used for BOTH the diagonal setup (stress.c:943-957) and the per-iteration rebuild (:986-1032) before rounding back to float. The port cannot spell 80-bit float natively. Proposed procedure (the ruling-4 decision-procedure pattern): first MEASURE - a c_harness driver linking the reference stress.o computes both the long-double and the f64 diagonal for a battery of graphs and reports whether the FLOAT result ever differs after rounding; if never on the battery (plausible: float's 24-bit mantissa swallows 80-vs-64-bit accumulation differences for corpus-sized n), transcribe with f64 accumulation and record the measured equivalence; if it ever differs, escalate to the controller with the failing case - the options are a software 80-bit transcription or a ledgered measured-ruling epsilon. Confirm the procedure and the battery."
+
+open question "power_iteration's initial-guess loop retries `goto choose` while the normalized random vector is shorter than 1e-10 (matrix_ops.c:51-54), and the C has NO retry cap - a pathologically unlucky stream could spin forever (rand()%100 integer vectors make true collinearity possible after exact cancellation). Corpus-reachability is nil (requires start=self plus a measure-zero draw pattern) and each retry consumes n draws, so a faithful transcription is the default. Confirm: transcribe unbounded (bug-for-bug), and should the port still carry a loud guard (named abort) at some retry count as an unimplemented-corner tripwire, or nothing at all?"
+
+open question "mode=sgd with EVERY node fixed (all pos carry `!` or pin=true) makes n_terms == 0, and sgd reads terms[0].w for w_min/w_max from a zero-length allocation (sgd.c:182-186) - a C UB read whose value decides eta_max/eta_min and hence every subsequent float. The port must pick a shape: (a) treat the all-fixed graph as a documented-unreachable (the design doc's guards-only class - but this one IS reachable with a crafted input), or (b) define the read as 0.0f (glibc calloc(0) commonly returns a minimal chunk whose first bytes are heap metadata - NOT reliably 0) with a README known-gaps entry. Recommend (b) with the probe question first: does the reference binary produce byte-stable output for such an input? Confirm."
+
+open question "The design doc's section 3.1 failure-matrix item 'the conjugate-gradient failure sets iterations = -1 and jumps to finish (stress.c:593-598)' resolves as TWO different truths: the SUBSPACE path's conjugate_gradient_f check is truthy and live (stress.c:593-598), while the DENSE path's conjugate_gradient_mkernel check is `< 0` against a function that only returns 0/1 - dead (stress.c:1067/:1078, DenseCgQuirkRule). The port plan: transcribe both faithfully (dead check as documented-unreachable, live check as the abort path feeding 'layout aborted'). No probe needed unless the controller wants the subspace CG failure's reachability demonstrated on a crafted matrix; the corpus never gets near it. Confirm the no-probe disposition."
+
+------------------------------------------------------------
+-- Reconciliation notes for the design doc (2026-10-04 W5 distill)
+------------------------------------------------------------
+
+-- note "The brief's pointer to 'design section 3.5's pipeline table'
+--   lands on circo in the signed doc; the neato pipeline table is
+--   section 3.1.  All anchors below use section 3.1's facts, re-verified
+--   against the C."
+-- note "The brief's 'lib/digcola?' guess: there is no lib/digcola
+--   DIRECTORY in 16.1.0 - digcola.h lives in lib/neatogen and the
+--   DIGCOLA sources are lib/neatogen/{constrained_majorization.c,
+--   constrained_majorization_ipsep.c,constraint.c,smart_ini_x.c,
+--   quad_prog_vpsc.c,quad_prog_solve.c,compute_hierarchy.c,
+--   opt_arrangement.c} plus lib/vpsc.  'lib/neatogen/constraints?' is
+--   constraint.c (singular)."
+-- note "The brief's 'layout.c?' question: lib/neatogen has no layout.c -
+--   neato's entry is neatoinit.c:1341-1440; layout.c is fdpgen's
+--   (fdp_layout, the W7 wave)."
+-- note "The brief's 'stress.c:797' float32 anchor verified verbatim:
+--   line 797 is `float **coords = NULL;` - the declaration that makes
+--   the optimization core single-precision; the casts feeding it are
+--   stress.c:916-923."
+-- note "The design doc's section 3.1 line 'Convergence change/old_stress
+--   < Epsilon || new_stress < Epsilon (:1059), checked every iteration'
+--   verified, with the refinement that the check runs BEFORE that
+--   iteration's CG step (StressIterationRule) - the loop stores one CG
+--   update past the passing test."
+-- note "smart_ini_x.c is NOT on the KK path (initial_positions is
+--   stuff.c:318 and does the KK init); smart_ini_x.c's only caller is
+--   constrained_majorization.c:141 - W5b scope.  Corrects any reading
+--   of the design doc's section 3.1 'initial_positions (PCA /
+--   smart_ini_x.c)' as W5 work."
+-- note "addCluster (neatoinit.c:1317-1330) is IPSEPCOLA-compiled and
+--   therefore runs on EVERY multi-CC pack-path run in this build, not
+--   only under mode=ipsep - the build-truth block's consequence list
+--   pins it (AddClusterRule).  The design doc does not mention it."
+-- note "MODE_KK == 0 disables the DEFAULT pack engagement
+--   (neatoinit.c:1375's truthiness on layoutMode) - a multi-CC mode=KK
+--   graph with no pack attributes lays out as ONE unit.  Not in the
+--   design doc; pinned in PackModeRule and gated by pin 8."
+-- note "The dense CG failure is dead code (`< 0` vs a 0/1 return,
+--   stress.c:1067/:1078) - the design doc's failure-matrix bullet
+--   conflates the two CG callers; split pinned in DenseCgQuirkRule and
+--   open question 4."
+-- note "The RNG table's 'stress.c:534 (random directions)' row is DEAD
+--   CODE in this build: sparse_stress_subspace_majorization_kD's only
+--   caller always passes smart_ini truthy (stress.c:871-882), so the
+--   random-directions branch (:530-537) never runs.  The rng-contract
+--   site list stays as documentation of the C text; the W5 draw-order
+--   contract (W5RandDrawOrder) excludes it."
+-- note "Per-component RNG asymmetry verified and pinned
+--   (PerComponentRescanRule): srand48 re-runs per component
+--   (checkStart from majorization :1089 / initial_positions
+--   stuff.c:327), while rand() and (for sgd) rk_seed(0) reset per
+--   component too - rk_seed is per sgd CALL, i.e. per component
+--   (sgd.c:213); only rand() accumulates across components."
+
+------------------------------------------------------------
+-- Controller rulings (2026-10-04, W5 dispatch)
+------------------------------------------------------------
+--
+-- RULING 1 (open question 1, DegType long double / FloatCoreRule +
+--   Invariant FloatCoreWidth): RATIFIED measure-then-decide - a
+--   c_harness driver links the reference stress.o and measures
+--   whether f64 accumulation EVER changes the float-rounded diagonal
+--   on a battery.  never -> f64 + recorded equivalence.  ever ->
+--   escalate to a SOFTWARE f80 TRANSCRIPTION.  The drafted
+--   "measured-ruling epsilon" alternative is STRUCK - unavailable
+--   under the epsilon-0 law unless the controller separately rules,
+--   and it does not.
+--
+-- RULING 2 (open question 2, power_iteration's goto-choose retry /
+--   SparseSubspaceRule + IterativePcaRule): RATIFIED "nothing" - a
+--   faithful unbounded transcription, NO tripwire/abort (any count
+--   would diverge when C terminates later; C hangs, the port hangs -
+--   faithful).  Document the draws-consumption semantics: every
+--   retry burns n rand() draws inside the W5RandDrawOrder contract.
+--
+-- RULING 3 (open question 3, mode=sgd all-fixed terms[0].w /
+--   SgdScheduleAndRngRule): RATIFIED probe-then-decide - the
+--   reference probe decides byte stability; the 0.0f recommendation
+--   is adopted only if the probe output confirms it; unstable ->
+--   DEV-004-class record + documented-unreachable (the drafted
+--   unconditional arm is superseded).
+--
+-- RULING 4 (open question 4, subspace CG reachability /
+--   SubspaceLoopRule + DenseCgQuirkRule): RATIFIED no probe -
+--   transcribe the live truthy check (stress.c:593-598) verbatim,
+--   guard semantics, no reachability demonstration.
+--
+-- Micro-nudges adopted at reconciliation (controller-owned):
+--   rng-contract.allium's init-time-site wording corrected to the
+--   ZERO-INIT unseeded drand48 state (X=0; first draw 11/2^48,
+--   probe-verified at W1) - NOT an implicit seed-1 stream; the design
+--   doc's 3.1/3.5 pipeline-table mixing, the lib/digcola path note,
+--   and the layout.c attribution note are recorded in the
+--   reconciliation notes above; PackModeRule (MODE_KK == 0 disables
+--   default pack engagement, pin 8) and KkDiffeqRule (the directed
+--   agfindedge lookup, stuff.c:357-360) stand as distilled.
+--
+-- Dispatch note (controller, same day): W5 is the Tier A long pole -
+--   its implementer dispatches FIRST, before W3/W4.  This spec +
+--   rulings commit with the W2 close docs pass.  No commit by the
+--   distiller.

@@ -209,3 +209,17 @@ perf-layered-s	218.371	430.056	293.065	0.75	1.47
 perf-mixed-m	323.716	483.592	575.125	0.56	0.84
 perf-wideflat-m	241.198	380.542	317.063	0.76	1.20
 TOTAL	4225.395	6956.662	5984.521	0.71	1.16
+
+# ==== RUN 2026-10-03T19:36:28Z  engine=dot  taskset -c 2,3  rounds=5 (MIN of interleaved) ====
+file	ours_perf_ms	ours_rel_ms	ref_ms	ratio_perf	ratio_rel
+perf-clusters-l	909.617	1866.959	1061.234	0.86	1.76
+perf-clusters-m	216.275	427.287	261.491	0.83	1.63
+perf-crossings-l	620.434	624.269	890.774	0.70	0.70
+perf-crossings-m	400.585	403.497	561.779	0.71	0.72
+perf-htmltables-m	230.003	340.153	302.828	0.76	1.12
+perf-layered-l	521.200	946.973	802.198	0.65	1.18
+perf-layered-m	430.536	816.584	584.481	0.74	1.40
+perf-layered-s	214.751	420.761	293.855	0.73	1.43
+perf-mixed-m	314.280	469.084	555.876	0.57	0.84
+perf-wideflat-m	228.673	355.085	295.609	0.77	1.20
+TOTAL	4086.354	6670.652	5610.125	0.73	1.19

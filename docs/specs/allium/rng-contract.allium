@@ -258,7 +258,9 @@ rule Drand48ConsumerSites {
     --     rectangle fills, T_Wd * (2 * drand48() - 1).
     --   INIT-TIME SITES (added 2026-10-04, W1 review M1 - the W1 worktree
     --     had dropped these; they draw BEFORE checkStart's srand48(seed),
-    --     i.e. from glibc's implicit seed-1 stream, so they are
+    --     i.e. from glibc's ZERO-INIT unseeded drand48 state (X=0; the
+    --     first draw is 11/2^48, probe-verified at W1 - NOT an implicit
+    --     srand48(1)), so they are
     --     deterministic and do NOT perturb the solver stream, which
     --     checkStart reseeds after init - call order verified:
     --     neatoinit.c:140 user_pos during scan, checkStart entered from

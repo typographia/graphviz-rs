@@ -26,3 +26,7 @@
 {"ts":"2026-10-03T01:43:30.988Z","agent":"Explore","duration_ms":3756}
 {"ts":"2026-10-03T17:11:54.741Z","agent":"general-purpose","duration_ms":2714}
 {"ts":"2026-10-03T17:12:07.458Z","agent":"allium:weed","duration_ms":3068}
+{"ts":"2026-10-03T19:41:50.662Z","agent":"allium:distill","duration_ms":4079}
+{"ts":"2026-10-03T19:42:09.584Z","agent":"general-purpose","duration_ms":3877}
+{"ts":"2026-10-03T21:52:42.883Z","agent":"general-purpose","duration_ms":6688}
+{"ts":"2026-10-03T21:52:57.538Z","agent":"allium:weed","duration_ms":10039}

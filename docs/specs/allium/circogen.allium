@@ -1,0 +1,1489 @@
+-- allium: 3
+-- circogen.allium
+--
+-- Scope: the radial/circular engine pair of Graphviz 16.1.0 - lib/circogen
+--   (block.c 94 + blockpath.c 643 + blocktree.c 214 + circpos.c 426 +
+--   circular.c 159 + circularinit.c 280 + edgelist.c 89 + nodelist.c 89,
+--   2374 lines with the eight headers) PLUS lib/twopigen (circle.c 343 +
+--   twopiinit.c 186 + circle.h 45, 574 lines).  The pair is distilled
+--   together because
+--   the M2 wave that commissioned this spec is W4 "the twopi engine" while
+--   the named source dir is circogen - and in the C the two names SPLIT:
+--   lib/circogen implements the CIRCO engine (biconnected-component
+--   circles), lib/twopigen implements the TWOPI engine (root-centered
+--   rings); they register as siblings of the neato_layout plugin
+--   (gvlayout_neato_layout.c:117 twopi, :118 circo, both with
+--   neatogen_features = {0} at :100-102, so LAYOUT_USES_RANKDIR is unset
+--   and GD_flip = 0 for both - no flip anywhere in either engine).  Both
+--   engines are distilled here at full depth; each is independently
+--   separable (circo does NOT depend on W5's solver, only on the shared
+--   hooks neato_init_node / adjustNodes / spline_edges / postproc - the
+--   design doc's own W6 note).
+-- Pinned: the entry guards (both engines return BEFORE init on the empty
+--   graph - the patchwork-reverse shape), the init pre-stages (setEdgeType
+--   store, Ndim forced 2, neato_init_node's attribute-driven gv_nodesize,
+--   the inert ED_factor store), circo's DERIVED strict-undirected graph
+--   (circomps) with its manual component induce, the block-cut tree DFS
+--   (blocktree.c) with every order carrier named, the block skeleton
+--   pipeline (clone/degree-list/pair-edge removal/spanning forest/longest
+--   path/residual placement/crossing reduction), THE COMPARATOR cmpDegree
+--   (blockpath.c:78-88, quoted), circpos's ring/rotation arithmetic with
+--   its exact double-operand orders, twopi's BFS rank machinery
+--   (leaf-distance, center choice, weight="0" EXACT-STRING edge gate,
+--   subtree spans with the precomputed-ratio order, ranksep colon-list
+--   parsing), every model mutation (twopi's two root writebacks - the
+--   only canon-visible effects in either engine), the full diagnostics
+--   inventory (including the PROBED single-node root segfault, rc 139),
+--   and the explicit does-not list (no RNG, no solver, no sortv, no
+--   attribute creation).
+-- Source of truth: the C at /home/nzinfo/src.svg/graphviz-16.1.0 -
+--   lib/circogen/*.{c,h}, lib/twopigen/*.{c,h}, plus every shared helper
+--   the engines call, re-read at the cited line: lib/common/{utils.c,
+--   const.h,types.h}, lib/neatogen/{neatoinit.c,adjust.c,neatosplines.c},
+--   lib/pack/{pack.c,ccomps.c}, lib/cgraph/{attr.c,edge.c,id.c,graph.c},
+--   lib/util/{gv_math.h,list.h,list.c,debug.h,alloc.h},
+--   plugin/neato_layout/gvlayout_neato_layout.c.  Each rule cites the
+--   file:line it was distilled from; probes against the reference binary
+--   (cross-validate/ref-root/bin/dot, 16.1.0) are dated 2026-10-04.
+-- Port counterpart (W4 wave): layout/twopi/ + layout/circo/ (new
+--   modules) wiring the landed common/postproc.rs (W1),
+--   layout/support/ccomps.rs + pack.rs (W1), layout/neato/adjust.rs (W1
+--   adjust-overlap.allium), common/glibc_qsort.rs (W2 patchwork ruling
+--   1a), and the W5 spline stage at its call shape.
+-- Excludes: spline_edges internals (neatosplines.c - W5; only the call
+--   shape and the edge-type dispatch pinned here), adjustNodes internals
+--   (adjust-overlap.allium), ccomps/packSubgraphs/getPackInfo internals
+--   (ccomps-pack.allium), dotneato_postprocess (W1 postproc.rs),
+--   orthoEdges (the ORTHO arm is live in this build but owned by W5),
+--   gv_cleanup_edge/gv_cleanup_node/closeDerivedGraph/freeBlocktree
+--   (memory only, no port surface), and glibc qsort internals (a
+--   transcription target - see DegreeListOrder and open question 2).
+--
+-- ## wave-label reconciliation (the load-bearing correction)
+--
+-- The W4 dispatch names lib/circogen "the twopi radial engine".  The C
+--   disagrees: grep + gvlayout_neato_layout.c show twopi_layout lives in
+--   lib/twopigen/twopiinit.c:71 and circogen's circo_layout powers
+--   "circo".  The design doc already ordered W4 twopi / W6 circo
+--   (2026-10-03-m2-all-engines-design.md, wave plan).  This spec covers
+--   BOTH engines so W4 lands complete either way; the controller picks
+--   the file split at reconciliation (open question 1).
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+-- circular.h:98-102 - cdata flag bits.  ONSTACK_F (:99) is SET/UNSET-
+--   declared but has ZERO users in lib/circogen (grep: only circular.h) -
+--   a dead flag; the port declares it for surface parity and never sets
+--   it.  VISITED is consumed by blockpath's two dfs passes; PARENT
+--   (ISPARENT) by createBlocktree/layout_block/position; PATH by
+--   place_residual_nodes; NEIGHBOR by place_node.
+enum NodeFlag {
+    visited                                -- VISITED_F 1<<0 (circular.h:98)
+    | onstack                              -- ONSTACK_F 1<<2 (:99) - DEAD,
+                                           --   never set by any code path
+    | parent                               -- PARENT_F 1<<3 (:100, ISPARENT)
+    | on_path                              -- PATH_F 1<<4 (:101, ONPATH)
+    | neighbor                             -- NEIGHBOR_F 1<<5 (:102)
+}
+
+-- block.h:54-56 - the single block flag, set once by position()'s
+--   coalesce arm (circpos.c:384); modeled as the Boolean Block.coalesced.
+
+-- The spellings setEdgeType (utils.c:1374-1409) can return; the store is
+--   ORed into GD_flags (utils.c:1435) and consumed by the shared spline
+--   stage (neatosplines.c:804 EDGE_TYPE read).  Same value set as
+--   patchwork.allium EdgeTypeBits (shared helper, separate specs).
+enum EdgeTypeBits {
+    edge_none | edge_line | edge_spline | edge_curved
+    | edge_compound | edge_ortho | edge_polyline
+}
+
+------------------------------------------------------------
+-- Value Types
+------------------------------------------------------------
+
+-- The graph bounding box written by the spline stage's compute_bb
+--   (neatosplines.c:835) and consumed by translation + render.
+value Boxf {
+    ll_x: Decimal
+    ll_y: Decimal
+    ur_x: Decimal
+    ur_y: Decimal
+}
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity CircogenGraph {
+    ndim: Integer                          -- GD_ndim(agroot(g)) = 2
+                                           --   (circularinit.c:62 /
+                                           --   twopiinit.c:57)
+    edge_type: EdgeTypeBits                -- setEdgeType store
+                                           --   (circularinit.c:60 /
+                                           --   twopiinit.c:56)
+    root_graph_attr: String?               -- agget(g, "root") - null when
+                                           --   undeclared (read-only)
+    mindist_declared: Boolean              -- circo only: agattr_text(rootg,
+                                           --   AGRAPH, "mindist", NULL)
+                                           --   find-only result
+                                           --   (circular.c:29)
+    root_node_attr_declared: Boolean       -- agattr_text(..., "root", NULL/
+                                           --   0) find-only result
+                                           --   (circular.c:30, twopiinit.c
+                                           --   :94)
+    oneblock: Boolean                      -- circo: mapbool(agget(realg,
+                                           --   "oneblock")) (circular.c:80)
+    derived: DerivedGraph?                 -- GD_alg store: circo's derived
+                                           --   strict-undirected graph,
+                                           --   null for twopi
+                                           --   (circularinit.c:106)
+    min_dist: Decimal                      -- circo: late_double mindist
+                                           --   (circular.c:34)
+    component_count: Integer               -- ncc from ccomps
+    bb: Boxf?                              -- GD_bb - written by the spline
+                                           --   stage's compute_bb
+                                           --   (neatosplines.c:835)
+
+    nodes: CircoNode with graph = this
+    edges: CircoEdge with graph = this
+    radial_nodes: RadialNode with graph = this
+}
+
+entity CircoNode {
+    graph: CircogenGraph
+    order_index: Integer                   -- creation order (agfstnode)
+    pos_x: Decimal?                        -- ND_pos[0] - THE engine write
+    pos_y: Decimal?                        -- ND_pos[1]
+    lw: Decimal                            -- ND_lw - attribute-fitted at
+    rw: Decimal                            --   init by neato_init_node's
+    ht: Decimal                            --   gv_nodesize, never rewritten
+                                           --   (neatoinit.c:65)
+    factor: Decimal                        -- ED_factor = late_double(E_weight,
+                                           --   1.0, 0.0) - INERT store
+                                           --   (circularinit.c:33)
+    root_written: Boolean                  -- twopi only: agxset(c, rootattr,
+                                           --   "1") (twopiinit.c:112/:134)
+}
+
+entity CircoEdge {
+    graph: CircogenGraph
+    order: Integer                         -- edata->order scratch: +/-1 sign
+                                           --   in the block dfs
+                                           --   (blocktree.c:66/:69), 0-based
+                                           --   crossing counter
+                                           --   (blockpath.c:396/:422)
+}
+
+-- The derived graph of circo (circularinit.c:95-158): a strict
+--   UNDIRECTED clone; name "derived"; stored on GD_alg(g) and closed at
+--   cleanup.  Never canon-visible.
+entity DerivedGraph {
+    owner: CircogenGraph
+    components: DerivedComponent with derived = this
+}
+
+entity DerivedComponent {
+    derived: DerivedGraph
+    -- nodes are DerivedNode with component = this
+}
+
+entity DerivedNode {
+    component: DerivedComponent
+    orig: CircoNode                        -- ORIGN (circularinit.c:82)
+    pos_x: Decimal                         -- ND_pos of the derived node -
+    pos_y: Decimal                         --   where the math runs
+    block: Block?                          -- BLOCK; each node lands in
+                                           --   EXACTLY one block
+    val: Integer                           -- VAL / LOWVAL - dfs discovery
+    low_val: Integer                       --   numbers (blocktree.c:61)
+    parent: DerivedNode?                   -- PARENT - dfs-tree parent
+                                           --   (blocktree.c:73)
+    flags: NodeFlag
+    degree: Integer                        -- DEGREE = ND_order scratch
+                                           --   (circular.h:120) - clone
+                                           --   degree in pass 3a
+    tparent: DerivedNode?                  -- spanning-tree parent
+                                           --   (blockpath.c:335)
+    leaf_one: DerivedNode?                 -- longest-path scratch
+    leaf_two: DerivedNode?
+    dist_one: Integer
+    dist_two: Integer
+    clone: DerivedNode?                    -- CLONE - xclone twin
+                                           --   (blockpath.c:56)
+    position: Integer                      -- POSITION - circle index
+                                           --   (blockpath.c:608)
+    psi: Decimal                           -- PSI - children offset angle
+                                           --   (circpos.c:291)
+    circle_rank: Integer?                  -- index into the block's
+                                           --   circle_list
+}
+
+entity Block {
+    child: DerivedNode?                    -- CHILD - connection node into
+                                           --   the parent block
+                                           --   (block.h:27)
+    radius: Decimal                        -- final (post-coalesce) radius
+    rad0: Decimal                          -- pre-coalesce radius
+                                           --   (blockpath.c:622)
+    parent_pos: Decimal                    -- single-node parent angle,
+                                           --   -1 = unset
+                                           --   (blockpath.c:625)
+    coalesced: Boolean                     -- COALESCED_F (block.h:54-56)
+    members: DerivedNode with block = this
+    children: Block                        -- blocklist, appended in
+                                           --   discovery order
+}
+
+-- twopi's rdata (circle.h:21-32) - one per original node; NO derived
+--   graph exists in the twopi pipeline (components are plain subgraphs
+--   of g deleted again at twopiinit.c:145-147).
+entity RadialNode {
+    graph: CircogenGraph
+    order_index: Integer
+    steps_to_leaf: Integer                 -- SLEAF (uint64 in C; INF =
+                                           --   n*n)
+    subtree_size: Integer                  -- STSIZE
+    child_count: Integer                   -- NCHILD
+    steps_to_center: Integer               -- SCENTER (rank index)
+    sparent: RadialNode?                   -- SPARENT - BFS-tree parent
+    span: Decimal                          -- SPAN radians
+    theta: Decimal                         -- THETA radians; sentinel UNSET
+                                           --   = 10.00 detected BIT-exactly
+    pos_x: Decimal?
+    pos_y: Decimal?
+    root_written: Boolean
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    ndim: Integer = 2                      -- circularinit.c:62, twopiinit.c
+                                           --   :57 ("only makes sense in 2D")
+    mindist_default: Decimal = 1.0         -- MINDIST, circular.c:18
+    cross_iterations: Integer = 10         -- CROSS_ITER, blockpath.c:433
+    def_ranksep: Decimal = 1.00            -- DEF_RANKSEP, circle.c:27
+    theta_unset_sentinel: Decimal = 10.00  -- UNSET, circle.c:28 (0 <= theta
+                                           --   <= 2PI so 10.0 is unambiguous)
+    min_ranksep: Decimal = 0.02            -- MIN_RANKSEP, const.h:88
+    pack_default_margin: Integer = 8       -- CL_OFFSET, const.h:142
+    pack_default_mode: Integer = 3         -- l_node, pack.h:55 (getPackInfo
+                                           --   dflt, twopiinit.c:120 /
+                                           --   circularinit.c:208)
+    points_per_inch: Integer = 72          -- geom.h:58 (PS2INCH)
+    block_name_format: String = "_block_%d"  -- circular.c:47, blocktree.c:30
+    clone_name_format: String = "_clone_%d"  -- blockpath.c:46/:49
+    span_name_format: String = "_span_%d"  -- blockpath.c:349
+    derived_graph_name: String = "derived" -- circularinit.c:104
+    subtree_size_precision_limit: Integer = 53
+                                           -- circle.c:190/:201 - assert
+                                           --   STSIZE <= 2^53 (LIVE)
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+-- Cluster A: entry and init
+------------------------------------------------------------
+
+rule CircoEntryPipeline {
+    when: EngineEntry(engine, graph)
+
+    -- circo_layout (circularinit.c:227-236): `if (agnnodes(g) == 0)
+    --   return;` (:229) fires BEFORE circo_init_graph (:230) - on the
+    --   empty graph there is NO setEdgeType, NO Ndim write, NO
+    --   neato_init_node, and none of spline_edges/dotneato_postprocess
+    --   (:233-235 are past the return).  The run's only effect is the
+    --   shared graph_init pre-stage gvLayout already did (the label="\N"
+    --   node default; probe 2026-10-04: `graph {}` -Kcirco -Tcanon gives
+    --   exactly `node [label="\N"];`).  Contrast patchwork, whose init
+    --   always runs.  Non-empty: circo_init_graph, then circoLayout
+    --   (:231), then free of the FIRST node's ND_alg (:233 - the comment
+    --   says ND_alg is reused by edge routing; only the first node's
+    --   block is freed, the rest leak - memory-only nit), spline_edges
+    --   (:234), dotneato_postprocess (:235).
+
+    requires: graph.nodes.count = 0
+
+    ensures:
+        init_layout_and_post_all_skipped(graph)
+}
+
+rule CircoInitGraph {
+    when: EngineEntry(engine, graph)
+
+    requires: graph.nodes.count > 0
+
+    -- circo_init_graph (circularinit.c:58-64), in order: (1)
+    --   setEdgeType(g, EDGETYPE_LINE) (:60; utils.c:1423-1436): splines
+    --   absent -> line default; defined-but-empty -> edge_none; else
+    --   edgeType's case-insensitive spellings with the
+    --   "Unknown \"splines\" value" agwarningf on no match (utils.c
+    --   :1407); ORed into GD_flags (:1435).  (2) Ndim (the neatogen
+    --   global) = GD_ndim(agroot(g)) = 2 (:62); the late_int "dim"
+    --   alternative is COMMENTED OUT (:61) - no attribute is read.  (3)
+    --   circular_init_node_edge (:37-55): gv_calloc'd zeroed ndata array
+    --   (:42) and GD_neato_nlist with a +1 NULL slot (:44); per node in
+    --   creation order: neato_init_node (neatoinit.c:60-66: agbindrec +
+    --   common_init_node + ND_pos = gv_calloc(GD_ndim) + gv_nodesize(n,
+    --   GD_flip=false) - the ATTRIBUTE-driven sizes, the REVERSE of
+    --   patchwork's cell-driven order), ND_alg(n) = alg + i (:47),
+    --   nlist[i++] = n (:48); then per node in creation order, per
+    --   out-edge in agfstout order: circular_init_edge (:28-34) =
+    --   agbindrec + common_init_edge + ED_factor = late_double(e,
+    --   E_weight, 1.0, 0.0) (:33).
+
+    ensures:
+        graph.edge_type = resolve_edge_type(graph)
+        and graph.ndim = config.ndim
+        and for n in graph.nodes:
+            n.graph = graph
+            and n.order_index >= 0
+            and n.pos_x != null
+            and n.lw >= 0.0
+            and n.rw >= 0.0
+            and n.ht >= 0.0
+            and n.factor = late_double_attr(graph, n, "weight", 1.0, 0.0)
+            and n.root_written = false
+        and for e in graph.edges:
+            e.graph = graph
+            and e.order = 0
+}
+
+rule EdFactorIsInert {
+    when: EngineEntry(engine, graph)
+
+    -- ED_factor is WRITTEN by circo_init_edge (circularinit.c:33) and by
+    --   twopi_init_edge (twopiinit.c:31), but the engines' pipelines
+    --   never read it: the consumers (fdpgen/tlayout.c:302/:304,
+    --   neatogen/stuff.c:359, neatoinit.c:813/:824) are all on neato/fdp
+    --   solver paths circo/twopi never enter (grep over lib/).  An
+    --   inert-but-set store, the patchwork edge-type class; no port
+    --   surface beyond the parse side effect (late_double follows SPEC
+    --   FIX 5's strtod grammar, min-clamp 0.0 only from below).
+
+    ensures: factor_written_never_read(graph)
+}
+
+rule TwopiEntryPipeline {
+    when: TwopiEntry(engine, graph)
+
+    -- twopi_layout (twopiinit.c:71-153): same empty guard BEFORE init
+    --   (`if (agnnodes(g) == 0) return;` :78-79, probed: empty canon =
+    --   `node [label="\N"];` only), then twopi_init_graph (:81), root
+    --   resolution (:82-96, TwopiRootResolution), the component dispatch
+    --   (:98-149), the graph-level root writeback (:150-151), and
+    --   dotneato_postprocess (:152) - which runs UNCONDITIONALLY on
+    --   non-empty graphs, including after the weight=0 error path.
+    --   twopi_init_graph (twopiinit.c:55-59) is circo_init_graph's twin:
+    --   setEdgeType (:56), Ndim = GD_ndim(agroot(g)) = 2 (:57),
+    --   twopi_init_node_edge (:34-53: zeroed rdata array (:41), nlist
+    --   with +1 slot (:42), neato_init_node per node (:44), then per
+    --   out-edge twopi_init_edge = agbindrec + common_init_edge +
+    --   ED_factor (:28-32); an `assert(n_nodes >= 0)` at :40 - LIVE).
+
+    requires: graph.nodes.count > 0
+
+    ensures:
+        init_before_layout(graph)
+        and post_stage_is_dotneato_postprocess_only(graph)
+        and graph.ndim = config.ndim
+        and graph.edge_type = resolve_edge_type(graph)
+}
+
+------------------------------------------------------------
+-- Cluster B: circo's derived graph and component dispatch
+------------------------------------------------------------
+
+rule DerivedGraphBuild {
+    when: ComponentScan(engine, graph)
+
+    -- circomps (circularinit.c:95-158): dg = agopen("derived",
+    --   Agstrictundirected, NULL) + agbindrec (:104-105); GD_alg(g) = dg
+    --   (:106, closed by closeDerivedGraph at cleanup - memory only).
+    --   Pass 1, per ORIGINAL node v in creation order, skipping any with
+    --   DNODE(v) already set (:109-110): makeDerivedNode(dg,
+    --   agnameof(v), 1, v) (:71-86: agnode(dg, name, 1) + agbindrec +
+    --   ND_alg = gv_alloc(cdata) + ND_pos = gv_calloc(Ndim) + copies
+    --   ND_lw/ND_rw/ND_ht from the original (needed by adjustNodes and
+    --   packSubgraphs, per the comment :67-69) + ORIGN(n) = v); DNODE(v)
+    --   = n (:112).  Pass 2, per node per OUT-edge (:115-123): dt !=
+    --   dh gates SELF-LOOPS OUT (original loops never reach the derived
+    --   graph); agedge(dg, dt, dh, NULL, 1) + agbindrec - on the STRICT
+    --   undirected dg a two-node pair with edges both ways COLLAPSES to
+    --   ONE undirected edge (tail = first-seen direction), and every
+    --   derived node pair carries at most one edge from here on.
+
+    ensures:
+        for n in graph.nodes:
+            n in one DerivedComponent
+        and derived_is_strict_undirected_loop_free(graph)
+        and for c in graph.derived.components:
+            count_derived_nodes(c) >= 1
+}
+
+rule ComponentInduceAndData {
+    when: ComponentScan(engine, graph)
+
+    -- ccomps(dg, &c_cnt, 0) (:126) splits the derived graph (internals =
+    --   ccomps-pack.allium; note the third argument is 0 and circo does
+    --   NOT call graphviz_node_induce).  The induce is MANUAL (:129-147):
+    --   per component sg, per sg node n in agfstnode order (p = ORIGN(n)),
+    --   per ORIGINAL out-edge e of p: dh = DNODE(aghead(e)); n != dh (the
+    --   loop gate again); ep = agedge(dg, n, dh, NULL, 1) (creates OR
+    --   finds) + agbindrec + agsubedge(sg, ep, 1) - the component gets
+    --   every original edge of its members, mapped to derived
+    --   coordinates.  Then EVERY dg edge gets ED_alg = gv_alloc(edata)
+    --   (:150-154) - order fields start at 0.
+
+    ensures:
+        for n in graph.nodes:
+            n in one DerivedComponent
+}
+
+rule CircoComponentDispatch {
+    when: ComponentScan(engine, graph)
+
+    -- circoLayout (circularinit.c:191-225): single component ->
+    --   circularLayout(ccs[0], g, &blockCount) (:202), copyPosns(ccs[0])
+    --   (:203), adjustNodes(g) (:204) on the ORIGINALS.  Multiple ->
+    --   getPackInfo(g, l_node, CL_OFFSET, &pinfo) (:208; pack.c:1284-1297:
+    --   margin = getPack(dflt 8), doSplines = false, mode via
+    --   getPackModeInfo; the Verbose trace "  margin %u\n" pack.c
+    --   :1289-1291); per component in ccs order: circularLayout (:212) +
+    --   adjustNodes(sg) (:213) on the DERIVED component; THEN
+    --   packSubgraphs(ncc, ccs, dg, &pinfo) (:219; pack.c:1107-1127 -
+    --   packs INSIDE the derived graph and recomputes GD_bb(dg)); THEN
+    --   copyPosns per component (:220-221).  THE ASYMMETRY IS LOAD-
+    --   BEARING: in the multi-component case the original nodes are
+    --   never adjustNodes'd directly - they receive the PACKED derived
+    --   positions; in the single-component case adjustNodes moves the
+    --   originals after copyPosns.  blockCount is a circoLayout LOCAL
+    --   initialized 0 (:200) and threaded through every component.
+
+    ensures:
+        adjust_targets_flip_between_single_and_multi(graph)
+        and copy_posns_after_pack_in_multi(graph)
+}
+
+rule CopyPosns {
+    when: ComponentScan(engine, graph)
+
+    -- copyPosns (circularinit.c:179-189): per derived node n in
+    --   agfstnode order, v = ORIGN(n): ND_pos(v)[0] = ND_pos(n)[0],
+    --   ND_pos(v)[1] = ND_pos(n)[1] - literal two-element copy (Ndim is
+    --   2 by fiat).  This is circo's ONLY original-node write: the
+    --   engine mutates no attributes at all (probe: a plain graph's
+    --   -Kcirco -Tcanon equals the input plus the shared label default).
+
+    ensures:
+        for n in graph.nodes:
+            n.pos_x = derived_pos_x_of(graph, n)
+            and n.pos_y = derived_pos_y_of(graph, n)
+        and no_attribute_writes(graph)
+}
+
+------------------------------------------------------------
+-- Cluster C: circo attribute reads and component entry
+------------------------------------------------------------
+
+rule CircoAttrReadsFindOnly {
+    when: ComponentLayout(engine, component)
+
+    -- initGraphAttrs (circular.c:24-37) runs per component: rootg =
+    --   agraphof(ORIGN(first derived node)) - the ORIGINAL graph; G_mindist
+    --   = agattr_text(rootg, AGRAPH, "mindist", NULL) (:29) and N_root =
+    --   agattr_text(rootg, AGNODE, "root", NULL) (:30) are FIND-ONLY -
+    --   agattr_ dispatches a NULL value to getattr (attr.c:317-331), so
+    --   NEITHER attribute is created (probe: plain-graph circo canon is
+    --   unchanged; contrast patchwork's shape=box creation).  rootname =
+    --   agget(rootg, "root") (:31).  initBlocklist + state->orderCount = 1
+    --   (:32-33 - per component, NOT global); min_dist = late_double(
+    --   rootg, G_mindist, MINDIST = 1.0, minimum 0.0) (:34): absent attr
+    --   -> 1.0; the SPEC FIX 5 strtod grammar (leading whitespace,
+    --   inf/nan/hex, overflow HUGE_VAL, p == endp -> default, clamp UP
+    --   to 0 only from below); so mindist="-1" -> 0.0, mindist="" -> 1.0.
+
+    ensures:
+        mindist_and_root_never_created(component)
+        and component.owner.min_dist = late_double_attr(
+            component.owner, null, "mindist", config.mindist_default, 0.0)
+        and component.owner.mindist_declared
+            = attr_declared(component.owner, "mindist")
+        and component.owner.root_node_attr_declared
+            = attr_declared(component.owner, "root")
+}
+
+rule CircoComponentEntry {
+    when: ComponentLayout(engine, component)
+
+    -- circularLayout (circular.c:67-94): agnnodes == 1 -> the derived
+    --   node's pos is set to (0, 0) and the function RETURNS (:70-75) -
+    --   no state, no blocks, blockCount untouched.  Otherwise state =
+    --   {.blockCount = *blockCount} (:77 - blockCount threads ACROSS
+    --   components; graphCopyCount and spanningTreeCount are zero-init
+    --   PER COMPONENT here, so _clone_N/_span_N names restart per
+    --   component while _block_N stays globally increasing), then
+    --   initGraphAttrs, then `mapbool(agget(realg, "oneblock"))` (:80) -
+    --   read on the ORIGINAL graph per component; mapBool semantics
+    --   (utils.c:325-339: null/empty -> false; strcasecmp false/no/
+    --   true/yes; FIRST-CHAR gv_isdigit -> atoi != 0; else default
+    --   false).  oneblock true -> createOneBlock (:81), else
+    --   createBlocktree (:83).  Then circPos (:84), freeBlocktree (:91),
+    --   and *blockCount = state.blockCount (:93).
+
+    requires: component_derived_node_count(component) != 1
+
+    ensures:
+        block_counter_threads_across_components(component)
+        and oneblock_read_per_component(component.owner)
+}
+
+rule OneBlockAlternative {
+    when: ComponentLayout(engine, component)
+
+    -- createOneBlock (circular.c:39-58): ONE subgraph "_block_%d"
+    --   (state->blockCount++) via agsubg on the component (:48) - note
+    --   NO agbindrec here, unlike makeBlockGraph (blocktree.c:33);
+    --   nothing in lib/circogen reads GD_ fields of block subgraphs, so
+    --   the missing bind is surface-free (recorded for the byte-parity
+    --   eye).  Every component node is agsubnode'd into it and BLOCK(n)
+    --   = bp, in agfstnode order (:52-55).  The DFS never runs on this
+    --   path.
+
+    requires: component.owner.oneblock
+
+    ensures:
+        single_block_contains_all_members_in_creation_order(component)
+}
+
+------------------------------------------------------------
+-- Cluster D: the block-cut tree (blocktree.c)
+------------------------------------------------------------
+
+rule DfsRootSelection {
+    when: BlockTreeBuild(engine, component)
+
+    -- find_blocks (blocktree.c:113-137): root = agfindnode(g,
+    --   state->rootname) if the ORIGINAL graph's `root` attr was
+    --   non-null (:119-121 - a NAME looked up in the COMPONENT; an
+    --   undeclared/empty attr yields no root here); else the FIRST
+    --   component node in creation order with late_bool(ORIGN(n),
+    --   state->N_root, false) (:122-129 - mapBool grammar via agxget,
+    --   default false; a declared-but-never-set `root` node attr with a
+    --   truthy DEFAULT would pick its first node); else agfstnode(g)
+    --   (:131-132).  GV_DEBUG("root = %s", ...) (:133) - Verbose-gated,
+    --   timestamp-prefixed (util/debug.h GV_INFO shape; PROBED:
+    --   "[Graphviz] blocktree.c:133: 2026-10-04 12:46:24 root = a") -
+    --   the clock-corner class, shape-match only, outside byte gates.
+
+    ensures: root_selection_name_then_flag_then_first(component)
+}
+
+rule BlockCutDfs {
+    when: BlockTreeBuild(engine, component)
+
+    -- THE DFS (blocktree.c:59-111), verbatim order carriers: at entry
+    --   LOWVAL(u) = VAL(u) = state->orderCount++ (:61 - orderCount
+    --   starts at 1 per component, so VAL(root) = 1; the comment at :72
+    --   claiming "VAL(root) == 0" is STALE - the test is just
+    --   "unvisited").  Edges iterate agfstedge/agnxtedge - cgraph's
+    --   undirected walk: out-edges (n as tail) in agfstout order, THEN
+    --   in-edges, skipping self-loops on the in side (edge.c:89-115).
+    --   Each edge's edata order is set ONCE on first touch: 1 for a
+    --   normal edge, -1 when v == u (loop) (:62-70).  Tree arm (VAL(v)
+    --   == 0): PARENT(v) = u, push e, recurse, LOWVAL(u) = imin(LOWVAL(u),
+    --   LOWVAL(v)) (gv_math.h:35); articulation when LOWVAL(v) >= VAL(u)
+    --   (:77).  The pop-until-e loop (:81-92) assembles a block: np =
+    --   aghead(ep) if EDGEORDER(ep) == 1 else agtail(ep); addNode
+    --   (agsubnode + BLOCK(np) = bp) only when !BLOCK(np) - so every
+    --   node lands in EXACTLY ONE block; block stays NULL if every
+    --   popped node was already claimed (no empty block is created).
+    --   Articulation-point placement (:93-100): if block non-empty,
+    --   u joins it iff u is blockless AND blockSize(block) > 1 - the
+    --   FIRST non-trivial child block - else u keeps whatever block it
+    --   already has; isRoot && BLOCK(u) == block -> insertBlock (FRONT
+    --   of the list), else appendBlock (BACK).  Back-edge arm
+    --   (:102-104): PARENT(u) != v -> LOWVAL(u) = imin(LOWVAL(u),
+    --   VAL(v)) (the tree-edge-back skip relies on strictness).  Root
+    --   tail (:106-110): isRoot && !BLOCK(u) -> u gets its own block,
+    --   insertBlock'ed FIRST.  Block subgraphs are named "_block_%d"
+    --   from state->blockCount++ (THREADING across components) and
+    --   agbindrec'd (makeBlockGraph :26-35).
+
+    ensures:
+        dfs_visit_order_out_then_in_edges(component)
+        and each_member_in_exactly_one_block(component)
+        and articulation_joins_first_nontrivial_child_block(component)
+        and root_block_first_in_list(component)
+}
+
+rule BlockTreeAssembly {
+    when: BlockTreeBuild(engine, component)
+
+    -- createBlocktree (blocktree.c:143-179): root = state->bl.first
+    --   (:149 - with a chosen root node this is the block inserted
+    --   first; otherwise the dfs-root's own block).  For each remaining
+    --   block bp in LIST order: scan its members in agfstnode order for
+    --   the MINIMUM VAL (strict <, ties keep the first, :161-171); that
+    --   node is CHILD(bp), its PARENT is the connection node;
+    --   SET_PARENT(parent) - the ISPARENT flag the later passes read
+    --   (:172); appendBlock(&BLOCK(parent)->children, bp) (:175 - child
+    --   blocks attach to their parent's block in state->bl list order).
+    --   initBlocklist zeroes the list (:177).  BLK_PARENT(b) = PARENT(
+    --   CHILD(b)) (block.h:51).
+
+    ensures:
+        child_is_min_val_member(component)
+        and children_attach_in_blocklist_order(component)
+}
+
+------------------------------------------------------------
+-- Cluster E: laying out one block (blockpath.c)
+------------------------------------------------------------
+
+rule BlockInduceAndClone {
+    when: BlockLayout(engine, block)
+
+    -- layout_block (blockpath.c:569-629) opens with block_graph (:372-384):
+    --   per member node in agfstnode(subg) order, per agfstout(component)
+    --   edge with BLOCK(aghead(e)) == sn: agsubedge(sn->sub_graph, e, 1)
+    --   - the induced block graph.  Then remove_pair_edges (:182-222)
+    --   opens with clone_graph (:36-73): clone = agsubg(ing,
+    --   "_clone_%d", state->graphCopyCount++) + agbindrec (:46-48);
+    --   xclone = agopen("_clone_%d", state->graphCopyCount++, ing->desc)
+    --   (:49-50 - the counter advances TWICE per clone and is zero-init
+    --   per component, CircoComponentEntry); per node: agsubnode(clone,
+    --   n, 1), xn = agnode(xclone, agnameof(n), 1) + agbindrec, CLONE(n)
+    --   = xn; per edge: agsubedge(clone, e, 1), xe = agedge(xclone, ...)
+    --   + agbindrec, ORIGE(xe) = e, DEGREE(xn)++ and DEGREE(xh)++ (the
+    --   xclone degrees start at the cloned valency; DEGREE is the
+    --   ND_order scratch, circular.h:120).
+
+    ensures:
+        degrees_start_at_valency_on_the_clone(block)
+}
+
+rule PairEdgeRemovalLoop {
+    when: BlockLayout(engine, block)
+
+    -- remove_pair_edges (blockpath.c:182-222): nodeCount = agnnodes(
+    --   xclone); dl = getList(g) (:191 - the degree list, below); the
+    --   loop runs counter < nodeCount - 3 (:193) - blocks with < 4
+    --   nodes NEVER enter it and pass through intact.  Each iteration:
+    --   currnode = the BACK of dl (the SMALLEST degree; empty -> NULL,
+   --    :194); dl's neighbors are REMOVED (:197-202); find_pair_edges
+    --   (:204); then each neighbor's DEGREE is decremented and it is
+    --   re-appended (:206-213); LIST_SORT(&dl, cmpDegree) AGAIN (:214);
+    --   agdelete(g, currnode) (:216).  The re-sort operates on the
+    --   REBUILT list - the glibc-qsort tie permutation is load-bearing
+    --   on every iteration.
+
+    requires: block_member_count(block) >= 4
+
+    ensures:
+        remove_min_degree_first_in_node_count_minus_three_rounds(block)
+        and resort_after_each_round(block)
+}
+
+rule DegreeListOrder {
+    when: BlockLayout(engine, block)
+
+    -- THE RESOLVED COMPARATOR.  cmpDegree (blockpath.c:78-88), VERBATIM:
+    --
+    --   static int cmpDegree(const void *x, const void *y) {
+    --     Agnode_t *const *a = x;
+    --     Agnode_t *const *b = y;
+    --     if (DEGREE(*a) < DEGREE(*b)) {
+    --       return 1;
+    --     }
+    --     if (DEGREE(*a) > DEGREE(*b)) {
+    --       return -1;
+    --     }
+    --     return 0;
+    --   }
+    --
+    --   Facts: (1) the key is the scratch DEGREE int - descending; (2)
+    --   ties return 0 and ties are COMMON (blockpath.c:98 sorts the
+    --   freshly-built list, :214 re-sorts after every round); (3) no
+    --   attribute is read.  LIST_SORT -> gv_list_sort_ (list.c:355-365)
+    --   -> plain glibc qsort over the 8-byte pointer array - the patchwork
+    --   ruling 1/1a contract, transcribed in common/glibc_qsort.rs; the
+    --   port reuses it unchanged (same element size as treenode_t*).
+
+    ensures:
+        sort_is_descending_by_scratch_degree(block)
+        and tie_permutation_is_glibc_qsort(block)
+}
+
+rule PairEdgeCountAndFill {
+    when: BlockLayout(engine, block)
+
+    -- find_pair_edges (blockpath.c:102-177): for each edge e at n
+    --   (agfstedge order), neighbor n1; inner loop over the OTHER edges
+    --   ep at n: neighbor n2; ex = agfindedge(g, n1, n2) decides
+    --   has_pair_edge.  Counting is guarded by `(uintptr_t)n1 <
+    --   (uintptr_t)n2` (:124) - a SYMMETRIC count-once: the (n1,n2) and
+    --   (n2,n1) visits each increment exactly once NO MATTER which
+    --   address order holds, so edge_cnt is address-order-INDEPENDENT
+    --   (open question 3 ratifies the no-surface reading).  The same
+    --   guard gates the single agdelete(outg, ORIGE(ex)) + ORIGE(ex) = 0
+    --   (:126-129) - the matched edge is removed from the SKELETON
+    --   outg.  diff = node_degree - 1 - edge_cnt (:140); diff > 0 fills:
+    --   if diff < |neighbors_without|, first pair them (0,1) (2,3) ...
+    --   (:142-150), then link neighbors_without[0] to [2], [3], ... for
+    --   the remainder (:152-158); else if diff == |neighbors_without|,
+    --   link tp = neighbors_with[0] (or NULL) to every one of them
+    --   (:161-172) - the tp == NULL arm is UNREACHABLE (it would need
+    --   edge_cnt = -1 with an all-without neighbor set; recorded, no
+    --   surface).  EVERY fill edge is created on xclone (g) ONLY
+    --   (:146/:155/:166) - the returned skeleton outg (:221) therefore
+    --   LACKS the fill edges and the spanning stage below may see a
+    --   FOREST (its own header says so, :341).  DEGREE bumps ride along
+    --   (:147-148/:156-157/:168-170).
+
+    ensures:
+        pair_count_is_address_order_independent(block)
+        and fill_edges_absent_from_returned_skeleton(block)
+}
+
+rule SpanningForestAndLongestPath {
+    when: BlockLayout(engine, block)
+
+    -- spanning_tree (blockpath.c:344-369): tree = agsubg(g, "_span_%d",
+    --   state->spanningTreeCount++) + agbindrec (:349-352); every node
+    --   agsubnode'd, DISTONE = DISTTWO = 0, UNSET_VISITED (:354-359);
+    --   per node in creation order, if !VISITED: TPARENT(n) = NULL and
+    --   dfs (:361-366) - the simple dfs (:321-339): SET_VISITED, per
+    --   agfstedge, unvisited neighbor gets agsubedge(tree, e, 1) +
+    --   TPARENT(neighbor) = n + recursion.  find_longest_path (:263-318):
+    --   a single-node tree returns [n] with ONPATH set (:270-276);
+    --   otherwise every leaf (agfstedge count == 1) in creation order
+    --   calls measure_distance(n, n, 0, NULL) (:278-285) - the walk up
+    --   TPARENT with the LEAFONE/LEAFTWO/DISTONE/DISTTWO four-slot
+    --   protocol (:224-260, arms verbatim including the `change` swap);
+    --   the branch node is the FIRST argmax of DISTONE + DISTTWO in
+    --   creation order (strict >, :288-294); common == NULL -> an EMPTY
+    --   list (:296-298 - then every node becomes residual below); the
+    --   path walks LEAFONE -> common via TPARENT (each ONPATH'd),
+    --   appends common (:300-306), and appends the REVERSED second path
+    --   only if DISTTWO(common) (:308-315; reverseAppend, nodelist.c
+    --   :74-79 = LIST_REVERSE + concat + free).
+
+    ensures:
+        forest_from_creation_order_roots(block)
+        and longest_path_is_first_argmax_branch(block)
+}
+
+rule ResidualPlacement {
+    when: BlockLayout(engine, block)
+
+    -- place_residual_nodes (blockpath.c:558-566): per node in agfstnode
+    --   order, !ONPATH -> place_node (:510-555): neighbors gathered from
+    --   agfstout THEN agfstin (each SET_NEIGHBOR'd, :516-523); with >= 2
+    --   neighbors the list is scanned cyclically for the first pair of
+    --   CONSECUTIVE neighbors (one, (one+1) % len, :527-536) ->
+    --   appendNodelist(list, one + 1, n); else the first ANY neighbor
+    --   slot (:539-547) -> insert after it; else LIST_APPEND (:549-550);
+    --   all NEIGHBOR marks cleared at the end (:552-553).
+    --   appendNodelist (nodelist.c:21-36) expands by one, LIST_SYNCs,
+    --   memmoves the tail, and asserts one <= LIST_SIZE (LIVE assert -
+    --   no NDEBUG in the reference config.h).  realignNodelist
+    --   (nodelist.c:38-45) rotates left by np pop-front/push-back steps
+    --   with assert(np < LIST_SIZE).
+
+    ensures: residual_nodes_neighbor_first_creation_order_last(block)
+}
+
+rule CrossingReduction {
+    when: BlockLayout(engine, block)
+
+    -- count_all_crossings (blockpath.c:386-431): every subg edge's
+    --   EDGEORDER reset to 0 (:394-398); then per list item IN LIST
+    --   ORDER: edges at n with EDGEORDER > 0 are "open" - for each open
+    --   ep with EDGEORDER(ep) > EDGEORDER(e) and neither endpoint == n,
+    --   crossings++ (:403-415; the openEdgeList dtset's pointer-keyed
+    --   order cannot change this SUM); remove e from open (:416); then
+    --   edges at n with EDGEORDER == 0 get EDGEORDER = order++ and enter
+    --   the open set (:420-426).  reduce (:439-475): per curnode
+    --   (agfstnode order) per edge (agfstedge order) per j in {0, 1}:
+    --   listCopy = LIST_COPY(list); insertNodelist(&list, curnode,
+    --   neighbor, j); newCrossings; STRICTLY better (newCrossings <
+    --   crossings) keeps the move (and returns immediately on 0 with
+    --   *cnt = 0, :462-465), otherwise the copy is restored (:466-469).
+    --   insertNodelist (nodelist.c:47-64) REMOVES curnode first and only
+    --   reinserts if the neighbor is found - a neighbor miss leaves the
+    --   node OUT of the list (pinned transcription).  reduce_edge_
+    --   crossings (:477-492): count; 0 -> return as-is; at most
+    --   CROSS_ITER = 10 rounds (:484); stop on no improvement or 0.
+
+    ensures:
+        crossing_moves_strict_improvement_only(block)
+        and at_most_ten_rounds(block)
+}
+
+rule CircleGeometry {
+    when: BlockLayout(engine, block)
+
+    -- After reduction (blockpath.c:588-628), verbatim operand orders:
+    --   N = list length; largest_node = largest_nodesize (:494-507: max
+    --   of ND_width/ND_height over ORIGN nodes - INCHES, the
+    --   attribute-fitted values neato_init_node fixed).  N == 1 ->
+    --   radius = 0, else radius = (double)N * (min_dist + largest_node)
+    --   / (2 * M_PI) (:594) - sum FIRST, then N*, then the division by
+    --   the double 2*M_PI.  The FIRST ISPARENT node in list order is
+    --   rotated to the front (realignNodelist, break, :596-603).  Then
+    --   k = 0; per item: POSITION = k, PSI = 0.0, theta = k * (2.0 *
+    --   M_PI / (double)N) (:610 - division FIRST, then multiply by k),
+    --   ND_pos = (radius * cos(theta), radius * sin(theta)) (:612-613),
+    --   k++.  sn->radius = largest_node / 2 (N == 1) else radius
+    --   (:618-621); sn->rad0 = sn->radius (:622); sn->parent_pos = -1
+    --   (:625); agclose(copyG) (:627).  Radians here are ALREADY
+    --   radian-valued M_PI arithmetic - the RULEBOOK to_radians() law
+    --   does not arise, but every operand order above is load-bearing.
+
+    ensures:
+        radius_expression_order(block)
+        and theta_expression_order(block)
+        and first_isparent_node_rotated_to_front(block)
+}
+
+------------------------------------------------------------
+-- Cluster F: positioning blocks relative to each other (circpos.c)
+------------------------------------------------------------
+
+rule DoBlockRecursion {
+    when: BlockPositioning(engine, block)
+
+    -- doBlock (circpos.c:395-421): child blocks FIRST (depth-first,
+    --   children-list order, childCount counted, :401-405); then
+    --   layout_block (:408) and sn->circle_list = longest_path (:409);
+    --   childCount > 0 -> centerAngle = position(childCount, length,
+    --   &longest_path, sn, min_dist) (:413-414, length >= 1 guaranteed);
+    --   length == 1 && BLK_PARENT(sn) -> sn->parent_pos = centerAngle
+    --   with a single += 2*M_PI wrap if negative (:416-420).  circPos =
+    --   doBlock(root) (circpos.c:423-426).
+
+    ensures: children_positioned_before_parent(block)
+}
+
+rule GetRotationArms {
+    when: BlockPositioning(engine, block)
+
+    -- getRotation (circpos.c:50-113), arms verbatim: parent_pos >= 0 ->
+    --   theta += M_PI - parent_pos; if (theta < 0) theta += 2 * M_PI;
+    --   return (:59-65 - ONE wrap-add only).  Circle of exactly 2 ->
+    --   theta - M_PI / 2.0 (:67-70).  Otherwise neighbor = CHILD(sn);
+    --   the closest node to (x, y) is scanned over agfstnode order
+    --   (skipping neighbor, which seeds mindist2) by hypot(pos + offset)
+    --   with STRICT < (:72-91).  neighbor == closest -> theta = 0
+    --   (:110-111).  Otherwise (:93-109): rho = rad0; r = radius - rho;
+    --   if COALESCED(sn) && -r < n_x: R = hypot(x, y); phi = atan2(n_y,
+    --   n_x + r); l = r - rho / cos(phi); theta += M_PI / 2.0 - phi -
+    --   asin(l / R * cos(phi)) (:103 - left-assoc: theta + ((PI/2 - phi)
+    --   - asin((l/R) * cos(phi)))); the asin argument can leave [-1, 1]
+    --   for extreme geometry and yield NaN - transcribed arithmetic
+    --   reproduces it for free.  Else: phi = atan2(ND_pos(neighbor)[1],
+    --   ND_pos(neighbor)[0]); theta += M_PI - phi - PSI(neighbor); if
+    --   (theta > 2 * M_PI) theta -= 2 * M_PI (:105-108 - again ONE
+    --   wrap).
+
+    ensures: rotation_arm_operand_order(block)
+}
+
+rule ApplyDeltaTransform {
+    when: BlockPositioning(engine, block)
+
+    -- applyDelta (circpos.c:118-143): per node in agfstnode order:
+    --   cosR = cos(rotate), sinR = sin(rotate) RECOMPUTED per node
+    --   (bit-identical each time); X = tmpX * cosR - tmpY * sinR; Y =
+    --   tmpX * sinR + tmpY * cosR; ND_pos = (X + x, Y + y); then child
+    --   blocks recursed in children-list order (:141-142) - the SAME
+    --   translate/rotate is applied down the whole subtree.
+
+    ensures: rotate_then_translate_left_assoc(block)
+}
+
+rule PositionScaleSolve {
+    when: BlockPositioning(engine, block)
+
+    -- position (circpos.c:307-390): state.nodeAngle = 2 * M_PI /
+    --   (double)length (:325); firstAngle = lastAngle = -1 (:326-327).
+    --   Per circle-list item in order, theta = counter * nodeAngle
+    --   (:332); ISPARENT nodes are appended to the parents array in
+    --   THAT order with getInfo filling diameter/childCount/minRadius
+    --   (:335-340; getInfo :178-199: per child in children order with
+    --   BLK_PARENT(child) == n: childCount++, maxRadius = fmax(maxRadius,
+    --   child->radius), diameter += 2 * child->radius + min_dist -
+    --   left-assoc sum; minRadius = stp->radius + min_dist + maxRadius).
+    --   The scale solve: 1 parent -> scale = 1.0 (:343-344); 2 -> delta
+    --   = next->theta - curr->theta folded to (2*M_PI - delta) when
+    --   delta > M_PI, then setInfo (:345-352); more -> the CYCLIC pass
+    --   (:353-367) where the last curr pairs with parents[0] and delta
+    --   gains + 2*M_PI.  setInfo (:201-212): t = p0->diameter *
+    --   p1->minRadius + p1->diameter * p0->minRadius; t /= 2*delta*
+    --   p0->minRadius*p1->minRadius (left-assoc ((2*delta)*p0)*p1); t =
+    --   fmax(t, 1); BOTH scales = fmax(scale, t).  positionChildren per
+    --   parent in parents order (:369-371).  Then the coalesce arm
+    --   (:381-384): childCount == 1 -> applyDelta(sn, -(maxRadius +
+    --   min_dist / 2), 0, 0) (maxRadius here is the getInfo-accumulated
+    --   max, :312-338); sn->radius += min_dist / 2 + maxRadius;
+    --   SET_COALESCED; else sn->radius = state.subtreeR (:386).  Return
+    --   angle = (state.firstAngle + state.lastAngle) / 2.0 - M_PI (:388).
+
+    ensures:
+        scale_expression_order(block)
+        and coalesce_arm_translates_half_negative(block)
+}
+
+rule PositionChildrenWalk {
+    when: BlockPositioning(engine, block)
+
+    -- positionChildren (circpos.c:214-297): childRadius = info->scale *
+    --   info->minRadius (:225).  length == 1: childAngle = 0; d =
+    --   info->diameter / (2 * M_PI); childRadius = fmax(childRadius, d);
+    --   d = 2 * M_PI * childRadius - info->diameter; d > 0 -> min_dist
+    --   += d / info->childCount (:226-233) - a PARAMETER-COPY bump: the
+    --   caller's min_dist never sees it.  Else childAngle = info->theta
+    --   - info->diameter / (2 * childRadius) (:235).  snRadius = fmax(
+    --   snRadius, childRadius + info->maxRadius) (:237); mindistAngle =
+    --   min_dist / childRadius (:239); midChild = (info->childCount + 1)
+    --   / 2 - INTEGER division (:241).  Per child in children order
+    --   (skip BLK_PARENT != info->n, skip empty circle_list, :242-246):
+    --   incidentAngle = child->radius / childRadius (:248).  length == 1
+    --   angle walk (:249-260): childAngle != 0 -> (childCount == 2 ?
+    --   childAngle = M_PI : childAngle += incidentAngle); firstAngle
+    --   < 0 captures the first; lastAngle = childAngle every time.
+    --   length > 1 (:261-267): childCount == 1 -> childAngle = info->
+    --   theta; else childAngle += incidentAngle + mindistAngle / 2.
+    --   deltaX = childRadius * cos(childAngle); deltaY = childRadius *
+    --   sin(childAngle) (:269-270); rotateAngle = getRotation(child,
+    --   deltaX, deltaY, childAngle) (:277); applyDelta (:278); then the
+    --   post-arms: length == 1 -> childAngle += incidentAngle +
+    --   mindistAngle else += incidentAngle + mindistAngle / 2
+    --   (:280-284); cnt == midChild -> midAngle = childAngle
+    --   (:285-287).  After the loop: length > 1 && info->n ==
+    --   stp->neighbor -> PSI(info->n) = midAngle (:290-292); state
+    --   writeback subtreeR/firstAngle/lastAngle (:294-296).
+
+    ensures:
+        child_angle_walk_operand_order(block)
+        and min_dist_bump_is_local_copy(block)
+}
+
+------------------------------------------------------------
+-- Cluster G: twopi root resolution and model mutations
+------------------------------------------------------------
+
+rule TwopiRootResolution {
+    when: TwopiEntry(engine, graph)
+
+    -- twopiinit.c:82-96: s = agget(g, "root") - NULL when undeclared.
+    --   Declared non-empty: ctr = agfindnode(g, s); NOT found ->
+    --   agwarningf("specified root node \"%s\" was not found.", s)
+    --   (NO trailing newline) followed by agerr(AGPREV, "Using default
+    --   calculation for root node\n") (:86-87) - the two messages
+    --   CONCATENATE on stderr (PROBED: `Warning: specified root node
+    --   "x" was not found.Using default calculation for root node`) and
+    --   setRoot = true.  Declared EMPTY: setRoot = true (:90-92).
+    --   Undeclared: setRoot stays false and NOTHING is ever written
+    --   back.  rootattr = agattr_text(g, AGNODE, "root", 0) (:94) -
+    --   FIND-ONLY (attr.c:326-329); setLocalRoot = rootattr != NULL.
+
+    ensures:
+        root_attr_never_created(graph)
+        and not_found_warning_is_newline_less_pair(graph)
+}
+
+rule TwopiRootWriteback {
+    when: TwopiEntry(engine, graph)
+
+    -- The ONLY canon-visible mutations of either engine
+    --   (twopiinit.c:103-152, PROBED): (1) per component, when the root
+    --   NODE attr exists (setLocalRoot) and no local root was found
+    --   (ncc == 1: !lctr, :111-112; ncc > 1: !lctr || lctr == ctr,
+    --   :133-134): agxset(c, rootattr, "1") - the auto-chosen center
+    --   node is marked (PROBE: `node [root=false]` + a--b -Ktwopi gives
+    --   `a [root=1]` with the node default round-tripped).  (2) When
+    --   setRoot: agset(g, "root", agnameof(ctr)) (:150-151) - only
+    --   reachable when the graph attr was DECLARED (agget was non-null),
+    --   writing the chosen/derived center's NAME (PROBE: root="" on
+    --   a--b gives `graph [root=a]`).  (3) THE CRASH: if setRoot and
+    --   ctr is STILL NULL after the dispatch - the single-node component
+    --   arm of circleLayout returns its ARGUMENT (circle.c:318), which
+    --   is NULL when no root was resolvable - agnameof(NULL) dereferences
+    --   null (id.c:145-170 via agraphof).  PROBED 2026-10-04:
+    --   `graph { root="x"; a; }` -Ktwopi -> rc 139 SIGSEGV with the two
+    --   warnings on stderr; a two-node graph with the same header is
+    --   fine (a real center is chosen) and writes root=a.  Crash-for-
+    --   crash pin per the patchwork ruling 2 class (open question 4).
+
+    requires: graph.root_graph_attr != null
+
+    ensures:
+        (chosen_center_written_back_when_set_root(graph)
+            or crash_for_crash_null_nameof(graph))
+        and for n in graph.nodes:
+            (n.root_written implies graph.root_node_attr_declared)
+}
+
+------------------------------------------------------------
+-- Cluster H: the twopi radial math (circle.c)
+------------------------------------------------------------
+
+rule TwopiComponentDispatch {
+    when: TwopiComponentScan(engine, graph)
+
+    -- twopiinit.c:98-149: ccomps(g, &ncc, 0) directly on the ORIGINAL
+    --   graph (:102) - no derived graph; component subgraphs are plain
+    --   subgraphs of g holding the same node objects, and are
+    --   agdelete'd again (:145-147).  ncc == 1: lctr = ctr, else the
+    --   first node with mapbool(agxget(n, rootattr)) (:61-69), else 0;
+    --   c = circleLayout(g, lctr) (:108); the root writebacks above;
+    --   free(ND_alg(first)) (:113-115); adjustNodes(g) (:116);
+    --   spline_edges(g) (:117).  ncc > 1: getPackInfo(g, l_node,
+    --   CL_OFFSET, &pinfo) + pinfo.doSplines = false (:119-121); per
+    --   component: lctr resolution with agcontains(sg, ctr) (:125-128),
+    --   graphviz_node_induce(sg, NULL) (:129 - the pack spec's
+    --   primitive), circleLayout(sg, lctr) (:130), writebacks (:131-134),
+    --   adjustNodes(sg) (:135); then free ND_alg of the first node
+    --   (NULL-guarded, :137-141), packSubgraphs(ncc, ccs, g, &pinfo)
+    --   (:142), spline_edges(g) (:143).
+
+    ensures:
+        twopi_lays_out_original_nodes_in_place(graph)
+        and multi_cc_induces_via_node_induce(graph)
+}
+
+rule RadialInitAndCenter {
+    when: RadialLayout(engine, component)
+
+    -- circleLayout (circle.c:312-343): single node -> pos (0, 0) and
+    --   RETURN THE ARGUMENT center (:314-319 - possibly NULL, the
+    --   TwopiRootWriteback crash carrier).  initLayout (:74-88): INF =
+    --   (uint64)n * n; SCENTER = INF; THETA = UNSET (10.00); SLEAF = 0
+    --   for leaves else INF, isLeaf (:54-72: all non-loop neighbors
+    --   equal).  center == NULL -> findCenterNode (:96-114): per leaf
+    --   (SLEAF == 0) setNStepsToLeaf (:34-52 - relaxation dfs, nsteps =
+    --   SLEAF(n) + 1, strict <, prev-skip); then the center is the
+    --   FIRST node of the max SLEAF: the loop test is `center == NULL
+    --   || SLEAF(n) > maxNStepsToLeaf` (:108) - the first node
+    --   unconditionally seeds (creation order breaks ties and even
+    --   seeds the max).  Verbose trace "root = %s max steps to root =
+    --   %llu\n" (:327-329, PROBED).
+
+    ensures: center_is_first_max_sleaf_creation_order(component)
+}
+
+rule RadialParentTree {
+    when: RadialLayout(engine, component)
+
+    -- setParentNodes (circle.c:147-166): SCENTER(center) = 0;
+    --   SPARENT(center) = 0; setNStepsToCenter (:117-140): a LIST-FIFO
+    --   BFS; the edge weight gate is `wt && streq(agxget(ep, wt), "0")`
+    --   (:128) - wt = agfindedgeattr(g, "weight") re-found per call,
+    --   and the test is the EXACT STRING "0" (mapBool is NOT used:
+    --   "0.0" and "00" pass, only literal "0" blocks); nsteps =
+    --   SCENTER(n) + 1 relaxes with strict <, assigning SPARENT(next) =
+    --   n and NCHILD(n)++ on first touch.  Any node left at its unset
+    --   SCENTER (a weight-0 cut the BFS never crossed) makes
+    --   setParentNodes return UINT64_MAX (:157-165) -> agerrorf("twopi:
+    --   use of weight=0 creates disconnected component.\n") (:331,
+    --   always-on; PROBED rc 1 with "Error: " prefix) and an EARLY
+    --   RETURN: no positions are written at all - every ND_pos stays
+    --   calloc zero - while twopi_layout CONTINUES (adjustNodes,
+    --   spline_edges, post) on the all-zeros layout.  Transcribed
+    --   garbage-in shape, pinned.
+
+    ensures:
+        weight_zero_string_gate(component)
+        and disconnect_error_then_continue_at_origin(component)
+}
+
+rule RadialSpansAndPositions {
+    when: RadialLayout(engine, component)
+
+    -- setSubtreeSize (circle.c:172-182): per node with NCHILD == 0 (a
+    --   BFS-tree leaf) in creation order: STSIZE(n)++ then +1 along the
+    --   SPARENT chain (bottom-up accumulation).  setSubtreeSpans (:210-
+    --   214): SPAN(center) = 2 * M_PI; setChildSubtreeSpans (:184-208):
+    --   ratio = SPAN(n) / (double)STSIZE(n) - the DIVISION FIRST; per
+    --   agfstedge edge with SPARENT(next) == n: skip when SPAN(next) is
+    --   not BIT-exactly zero (is_exactly_zero, gv_math.h:70 - the
+    --   multiedge guard; a -0.0 span would pass the gate but cannot
+    --   arise); assert STSIZE <= 2^53 (LIVE); SPAN(next) = ratio *
+    --   (double)STSIZE(next) - the PRECOMPUTED ratio, NOT
+    --   span*size/size (last-ulp load-bearing); recurse when
+    --   NCHILD(next) > 0.  setPositions (:246-250): THETA(center) = 0;
+    --   setChildPositions (:220-244): theta = 0 for the center else
+    --   THETA(n) - SPAN(n) / 2; per edge with SPARENT(next) == n: skip
+    --   when is_set(THETA(next)) (multiedges; is_set = !is_exactly_equal(
+    --   a, UNSET) - a BIT compare against 10.00, circle.c:217);
+    --   THETA(next) = theta + SPAN(next) / 2.0; theta += SPAN(next);
+    --   recurse on interior nodes.
+
+    ensures:
+        span_ratio_precomputed_order(component)
+        and theta_is_bit_sentinel_guarded(component)
+}
+
+rule RadialRankRadii {
+    when: RadialLayout(engine, component)
+
+    -- getRankseps (circle.c:258-287): p = late_string(g,
+    --   agfindgraphattr(g->root, "ranksep"), NULL); when non-NULL
+    --   (DECLARED - even if empty): `while (rk <= maxrank && (d =
+    --   strtod(p, &endp)) > 0)` - the C strtod grammar (SPEC FIX 5:
+    --   whitespace, specials, hex; a zero-consumption or d <= 0 value
+    --   STOPS the loop, it does NOT take any default); per accepted
+    --   value: delx = fmax(d, MIN_RANKSEP); xf += delx; ranks[rk++] =
+    --   xf; p = endp; skip gv_isspace and ':' (:273).  When NULL:
+    --   delx = DEF_RANKSEP = 1.0.  The remaining ranks fill with
+    --   xf += delx.  ranksep[0] = 0 always.  CORNERS: ranksep absent ->
+    --   rings 1, 2, ... ; ranksep "0.5:1" -> 0.5, 1.5 (PROBED:
+    --   "Rank separation = 0.000 0.500 1.500 " under -v, circle.c
+    --   :292-297, "%.03lf " per rank with trailing space); ranksep ""
+    --   or "0" or "x" -> delx stays 0.0 and EVERY ring radius is 0
+    --   (all nodes collapse to the origin - transcribed, open
+    --   question 5).  setAbsolutePos (:289-306): per node, hyp =
+    --   ranksep[SCENTER(n)]; ND_pos = (hyp * cos(THETA(n)), hyp *
+    --   sin(THETA(n))).
+
+    ensures:
+        ranksep_colon_list_grammar(component)
+        and zero_ranksep_collapses_all_rings(component)
+        and position_is_polar_to_cartesian(component)
+}
+
+------------------------------------------------------------
+-- Cluster I: shared stages and the does-not list
+------------------------------------------------------------
+
+rule SharedStageShape {
+    when: EngineEntry(engine, graph)
+
+    -- The stages both engines lean on, pinned at call shape only:
+    --   adjustNodes(G) = removeOverlapAs(G, agget(G, "overlap"))
+    --   (adjust.c:999-1002; internals = adjust-overlap.allium; circo
+    --   feeds it DERIVED components in multi-cc and originals in
+    --   single-cc, twopi feeds originals/components - same attr
+    --   surface).  ccomps / graphviz_node_induce / getPackInfo /
+    --   packSubgraphs = ccomps-pack.allium.  spline_edges (neatosplines.c
+    --   :832-848): compute_bb(g); every ND_pos translated by
+    --   -PS2INCH(GD_bb(g).LL); shiftClusters; spline_edges0(g, true)
+    --   (:803-819) reads EDGE_TYPE(g) - the setEdgeType store IS
+    --   consumed here (the patchwork SPEC FIX 2 class) - returns
+    --   immediately on EDGETYPE_NONE after neato_set_aspect; the
+    --   ORTHO arm is LIVE in this build (config.h:292 #define ORTHO),
+    --   so splines=ortho dispatches to orthoEdges (W5) and the
+    --   "Orthogonal edges not yet supported" agwarningf (:809, inside
+    --   the #ifndef ORTHO at :807) is COMPILED OUT - dead in 16.1.0
+    --   (inverse of the intuition).
+    --   dotneato_postprocess = W1 postproc.rs (circo: circularinit.c
+    --   :235; twopi: twopiinit.c:152).
+
+    ensures:
+        shared_stages_out_of_scope_internals_only(graph)
+        and graph.bb != null
+        and graph.component_count >= 1
+}
+
+rule NoRngNoSolverNoSortv {
+    when: EngineEntry(engine, graph)
+
+    -- By absence (grep over lib/circogen AND lib/twopigen): NO
+    --   rand/drand48/srand48/rk_* anywhere - both engines are entropy-
+    --   free; the rng.rs streams are untouched by W4.  No solver loop,
+    --   no sortv attribute, no cluster recursion, no pack UNLESS ncc > 1,
+    --   no Ndim > 2.  The ONLY sorts are the two LIST_SORT(cmpDegree)
+    --   calls (blockpath.c:98/:214).  The ONLY pseudo-randomness shape
+    --   is glibc qsort's tie permutation (DegreeListOrder) and the
+    --   address-order guard argued symmetric (PairEdgeCountAndFill).
+    --   Deterministic given input: two runs byte-identical (the A2
+    --   probe class).
+
+    ensures:
+        no_rng_no_solver(graph)
+        and deterministic_given_input(graph)
+}
+
+rule DiagnosticsInventory {
+    when: EngineEntry(engine, graph)
+
+    -- The COMPLETE inventory for the two engines' OWN lines: circo -
+    --   NOTHING (every fprintf is inside #ifdef DEBUG printers:
+    --   circular.c:96-159, blocktree.c:191-214, blockpath.c:631-643,
+    --   block.c:71-94, edgelist.c:75-89, nodelist.c:81-89; no
+    --   agerr/agwarningf/Verbose anywhere in lib/circogen), except the
+    --   Verbose + timestamped GV_DEBUG root trace (blocktree.c:133 -
+    --   clock class, shape-match only).  twopi - the always-on trio:
+    --   agwarningf("specified root node \"%s\" was not found.", s)
+    --   (NO trailing newline) + agerr(AGPREV, "Using default
+    --   calculation for root node\n") (twopiinit.c:86-87) and
+    --   agerrorf("twopi: use of weight=0 creates disconnected
+    --   component.\n") (circle.c:331 - surfaces as "Error: " and rc 1,
+    --   PROBED); plus the two Verbose traces (circle.c:292-297
+    --   "Rank separation = " + "%.03lf " each + "\n"; :327-329).  The
+    --   shared stages add: pack.c:1289-1291 "  margin %u\n" (Verbose,
+    --   multi-cc paths); the spline-stage ortho warning is DEAD in
+    --   this build (SharedStageShape).  All Verbose traces are
+    --   stderr-only and outside the byte gates (the adjust spec's
+    --   ruling-5 class).
+
+    ensures: inventory_as_listed_above_byte_gates_exclude_verbose(graph)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant EveryNodeExactlyOneBlock {
+    -- BlockCutDfs: addNode only fires when !BLOCK(np), and every node is
+    --   either popped into some block or covered by the root tail /
+    --   createOneBlock; articulation points land in the FIRST non-
+    --   trivial child block, or keep an earlier block, or (root, block-
+    --   less) get their own.
+    for g in CircogenGraphs:
+        for d in DerivedNodes:
+            d.component.derived.owner != g
+                or (d.block != null
+                    and count_blocks_containing(d, g) = 1)
+}
+
+invariant BlockStateLifecycle {
+    -- BlockCutDfs binds child/flags; layout_block sets radius/rad0 and
+    --   the -1 parent_pos sentinel (blockpath.c:618-625); position()
+    --   may coalesce (radius only GROWS past rad0, circpos.c:381-384)
+    --   and DoBlockRecursion fills parent_pos for single-node blocks
+    --   into [0, 2*pi) (circpos.c:416-420).  psi and circle_rank are
+    --   the position pass's outputs (blockpath.c:609, circpos.c:291).
+    for b in Blocks:
+        b.member_count >= 1
+        and b.radius >= b.rad0
+        and (b.parent_pos = -1
+            or (b.parent_pos >= 0.0 and b.parent_pos < 2 * pi))
+        and (not b.coalesced or b.child != null)
+        and for d in b.members:
+            d.circle_rank != null
+            and d.position >= 0
+            and d.psi >= 0.0
+}
+
+invariant EveryNodePositioned {
+    -- circo: layout_block writes every derived pos, copyPosns mirrors
+    --   them (circularinit.c:179-189); the single-node component arm
+    --   writes (0, 0) directly (circular.c:70-75).  twopi: setAbsolutePos
+    --   writes every node (circle.c:299-304); the weight=0 early return
+    --   is the pinned exception - zeros, flagged by rc 1.
+    for g in CircogenGraphs:
+        for n in g.nodes:
+            n.pos_x != null
+    and for r in RadialNodes:
+        r.pos_x != null
+}
+
+invariant BlockRadiusLaw {
+    -- CircleGeometry: N == 1 -> largest/2; else the circumference rule.
+    for b in Blocks:
+        (b.member_count = 1 implies
+            b.radius = b.largest_node / 2)
+        and (b.member_count > 1 implies
+            b.radius = (b.member_count
+                * (b.min_dist + b.largest_node)) / (2 * pi))
+        and count(b.children) >= 0
+        and for d in b.members:
+            d.block = b
+}
+
+invariant RadialStateLifecycle {
+    -- RadialInitAndCenter / RadialParentTree / RadialSpansAndPositions:
+    --   sleaf is 0 (leaf) or INF at init; subtree_size >= 1 for every
+    --   reached node; child_count counts assigned BFS children; a
+    --   non-center node with a set rank has the BFS parent it got on
+    --   first touch; spans are non-negative and the center's is the
+    --   full circle; theta is either the bit-sentinel UNSET or the
+    --   assigned non-negative angle.
+    for g in CircogenGraphs:
+        for r in g.radial_nodes:
+            r.graph = g
+            and r.order_index >= 0
+            and r.steps_to_leaf >= 0
+            and r.subtree_size >= 1
+            and r.child_count >= 0
+            and (r.steps_to_center = 0 implies r.sparent = null)
+            and (r.steps_to_center > 0 implies r.sparent != null)
+            and (r.span >= 0.0 and (r.theta = config.theta_unset_sentinel
+                or r.theta >= 0.0))
+            and (r.root_written implies
+                r.graph.root_node_attr_declared)
+}
+
+invariant DerivedNodePassState {
+    -- The cdata scratch union (circular.h:41-68) is written pass by pass,
+    --   and the passes do not overlap on any field the later passes read:
+    --   val/low_val/parent by the block dfs (blocktree.c:61/:73/:76);
+    --   degree by the skeleton clone (blockpath.c:67-68); tparent and
+    --   dist_one/dist_two by the spanning pass (blockpath.c:334-335,
+    --   :356-357); leaf_one/leaf_two by the longest-path walk
+    --   (blockpath.c:241-253); clone by clone_graph (blockpath.c:56);
+    --   position/psi by layout_block (blockpath.c:608-609).  ORIGN is
+    --   fixed at makeDerivedNode (circularinit.c:82) and never changes.
+    for g in CircogenGraphs:
+        for d in DerivedNodes:
+            d.component.derived.owner = g implies d.orig != g
+            and (d.parent != null implies d.low_val <= d.val)
+            and (d.flags = parent implies d.block != null)
+            and (d.leaf_one != null implies d.dist_one > 0)
+            and (d.leaf_two != null implies d.dist_two > 0)
+            and (d.tparent != d implies d.dist_one >= 0)
+            and (d.clone != null implies d.degree >= 0)
+            and (d.position > 0 implies d.psi >= 0.0)
+}
+
+invariant DeterministicGivenInput {
+    -- NoRngNoSolverNoSortv: the only entropy-shaped behaviors are the
+    --   glibc-qsort tie permutation (a transcription contract) and the
+    --   address-order count-once guard (argued symmetric); the GV_DEBUG
+    --   clock trace prints only under -v and never enters byte gates
+    --   (binding ruling: Verbose-trace unported; clock corners
+    --   shape-match only).
+    for g in CircogenGraphs:
+        not uses_entropy(g)
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+actor RadialEngine {
+    identified_by: CircogenGraph where nodes.count > 0
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface CircoLayout {
+    facing engine: RadialEngine
+
+    provides:
+        EngineEntry(engine, graph)
+        ComponentScan(engine, graph)
+        ComponentLayout(engine, component)
+        BlockTreeBuild(engine, component)
+        BlockLayout(engine, block)
+        BlockPositioning(engine, block)
+}
+
+surface TwopiLayout {
+    facing engine: RadialEngine
+
+    provides:
+        TwopiEntry(engine, graph)
+        TwopiComponentScan(engine, graph)
+        RadialLayout(engine, component)
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "The W4 dispatch labels lib/circogen 'the twopi radial engine', but in the C the names split: lib/circogen IS the circo engine (gvlayout_neato_layout.c:118) and twopi lives in lib/twopigen (twopiinit.c:71, :117); the design doc's own wave plan already sequenced W4 twopi / W6 circo. This spec covers BOTH engines at full depth so W4 lands complete under either reading. Confirm the file treatment: keep this joint circogen.allium (recommended - the engines share the entry/init/diagnostic/frame surface and total 2.9k lines), or split into circo.allium + twopi.allium at reconciliation?"
+
+open question "cmpDegree (blockpath.c:78-88) sorts 8-byte pointer arrays under plain glibc qsort with 0-on-ties - exactly the patchwork ruling 1/1a contract already transcribed in common/glibc_qsort.rs. Plan: reuse that module unchanged (same element size, same INT-key two-sided compare shape) and extend the existing 492-case probe battery with a degree-flavored battery (all-equal degrees is the common corpus case since isolated/symmetric blocks tie). Confirm no separate gate is wanted."
+
+open question "find_pair_edges' `(uintptr_t)n1 < (uintptr_t)n2` guard (blockpath.c:124) looks address-order-dependent but is a SYMMETRIC count-once: each unordered pair {n1,n2} is visited twice (once per orientation) and exactly one orientation satisfies any total order, so edge_cnt and the single agdelete are order-INDEPENDENT. Reading: no port surface, no probe needed beyond the corpus byte gates. Ratify, or does the controller want an explicit C probe pinning edge_cnt on a pair-rich block?"
+
+open question "TwopiRootWriteback's null path is a REAL reference segfault (probed 2026-10-04: `graph { root=\"x\"; a; }` -Ktwopi -> rc 139 SIGSEGV after both root warnings; 2+ nodes are safe). Proposed shape (the patchwork ruling 2 class): the port reproduces a loud intentional abort rc 101 naming agnameof(NULL) at twopiinit.c:151 + id.c:145 on the setRoot-and-ctr-null condition, with a TEST-ONLY pin asserting the reference's rc 139 as the missing byte oracle; never a silent fallback. Confirm the sanctioned shape."
+
+open question "ranksep declared-empty, \"0\", or non-numeric leaves delx = 0.0 so EVERY ring radius is 0 and all nodes collapse to the origin (circle.c:265-284 - the loop's d > 0 stop is a stop, not a default); ranksep absent is the 1.0 default. The transcribed strtod arithmetic reproduces this for free. Proposed: no special pins, corpus/fuzz never sets these (to verify), README known-gaps untouched - same treatment as patchwork ruling 3. Confirm."
+
+open question "Asserts are LIVE in the reference build (no NDEBUG in the 16.1.0 config.h): nodelist.c:22/:39 (append/realign bounds), circle.c:77/:190/:201 (nnodes >= 0, STSIZE <= 2^53), twopiinit.c:40, pack.c:1286. The STSIZE assert is reachable in principle via a >2^53-node input (unreachable in practice) and the nodelist asserts guard internal invariants of place/insert. Proposed: transcribe each as a loud named abort with the C anchor (the crash-for-crash class), no corpus additions. Confirm."
+
+------------------------------------------------------------
+-- Reconciliation notes for the design doc (2026-10-04 W4 distill)
+------------------------------------------------------------
+
+-- note "Design doc section 3.4's 'findCenterNode (ties by node order -
+--   UNVERIFIED body)' RESOLVES: the loop at circle.c:107-112 tests
+--   `center == NULL || SLEAF(n) > maxNStepsToLeaf` - the FIRST node
+--   always seeds center, and strict > thereafter keeps the earliest of
+--   any equal maxima: ties resolve to the first node in creation order
+--   regardless of value (a graph whose first node has SLEAF = INF can
+--   only be displaced by a STRICTLY larger value - which INF never
+--   faces).  Pinned in RadialInitAndCenter."
+-- note "Design doc section 3.5's 'UNVERIFIED: blockpath.c's degree-list
+--   ordering (cmpDegree :78) and the edgelist.c/nodelist.c dt-ordering'
+--   RESOLVES: cmpDegree is quoted verbatim in DegreeListOrder (descending
+--   scratch-degree, 0 on ties, glibc qsort); the edgelist Dtoset is
+--   pointer-keyed membership whose iteration cannot change the crossing
+--   SUM (CrossingReduction); nodelist's operations are the
+--   append/realign/insert/reverse primitives pinned in ResidualPlacement
+--   / CrossingReduction / SpanningForestAndLongestPath."
+-- note "The doc's 'block numbering state ... the port must hold in engine
+--   state, not a global' is CONFIRMED and refined: blockCount is a
+--   circoLayout LOCAL (circularinit.c:200) threaded through components
+--   via int*; graphCopyCount/spanningTreeCount live in circ_state, which
+--   is re-created per component (circular.c:77), so _clone_N/_span_N
+--   names restart per component while _block_N increases globally
+--   (CircoComponentEntry)."
+-- note "Two stale/odd C comments recorded so a byte-parity eye does not
+--   chase them: blocktree.c:72 'Since VAL(root) == 0' (VAL(root) = 1;
+--   the test is the unvisited-zero test), and circular.h:99's ONSTACK_F
+--   - set/unset helpers declared, zero users (grep over lib/circogen)."
+-- note "circo's createOneBlock omits the agbindrec its sibling
+--   makeBlockGraph performs (circular.c:48 vs blocktree.c:33); nothing
+--   reads GD_ fields of block subgraphs anywhere in lib/circogen, so it
+--   is surface-free (OneBlockAlternative)."
+
+------------------------------------------------------------
+-- Controller rulings (2026-10-04, W4 dispatch — all seven open
+-- questions resolved by the controller in one pass; the open-question
+-- declarations above stand as the distilled record, these are binding)
+------------------------------------------------------------
+
+-- RULING 1 (open question 1, the file split): JOINT SPEC RATIFIED.
+--   circogen.allium is ONE file covering circo + twopi; W4 (twopi)
+--   lands on it, and W6 (circo) closes against it as a DELTA
+--   comparison.  No split.
+--
+-- RULING 2 (open question 2, cmpDegree): REUSE common/glibc_qsort.rs
+--   RATIFIED - same 8-byte element, same glibc mergesort contract
+--   (patchwork ruling 1a class).  Extend that module's existing probe
+--   gate with the degree-flavored duplicate-key battery; no separate
+--   gate.
+--
+-- RULING 3 (open question 3, find_pair_edges count-once): the
+--   symmetry argument is RATIFIED (each unordered pair is visited in
+--   both orientations; any total order satisfies exactly one) - no
+--   port surface, no probe.
+--
+-- RULING 4 (open question 4, the single-node root segfault):
+--   CRASH-FOR-CRASH RATIFIED - the port aborts loudly with rc 101
+--   naming twopiinit.c:151 + id.c:145 on the setRoot-and-ctr-null
+--   condition; a TEST-ONLY pin asserts the reference's rc 139 as the
+--   missing byte oracle (patchwork ruling 2 class).  Never a silent
+--   fallback.
+--
+-- RULING 5 (open question 5, ranksep degenerate forms): RATIFIED -
+--   the transcribed arithmetic reproduces them for free (declared =>
+--   delx = 0 => all ring radii 0; absent = DEF_RANKSEP 1.0); no
+--   special pins, README known-gaps untouched.
+--
+-- RULING 6 (open question 6, live asserts): RATIFIED - transcribe
+--   each as a named loud abort with its C anchor (nodelist.c:22/:39,
+--   circle.c:77/:190/:201, twopiinit.c:40, pack.c:1286); no corpus
+--   additions.
+--
+-- RULING 7 (open question 7, the GV_DEBUG blocktree.c:133 timestamp
+--   trace): RATIFIED - shape-match only, unported; the clock-corners
+--   ruling binds; never in byte gates.
+--
+-- Dispatch note (controller, same day): Tier A order is W5 implementer
+--   first (longest pole), W3/W4 staggered after; the open-question
+--   list above is archived to the ledger with the spec commit.  No
+--   commit by the distiller - the controller commits after review.

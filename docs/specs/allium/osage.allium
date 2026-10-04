@@ -1,0 +1,1134 @@
+-- allium: 3
+-- osage.allium
+--
+-- Scope: lib/osage from Graphviz 16.1.0 - the recursive cluster-packing
+--   layout engine (osageinit.c 368 lines + osage.h 24, the whole engine) -
+--   distilled as the W3 gate for the Rust port.  Pinned: the entry pipeline
+--   (no empty-graph early return - the engine differs from patchwork here),
+--   the init pre-stage order (setEdgeType BEFORE Ndim BEFORE the node loop,
+--   because neato_init_node allocates ND_pos with GD_ndim), the ABSENCE of
+--   any model attribute write (no shape=box class effect - canon under
+--   osage is the input canon), cluster discovery with is_a_cluster and the
+--   hoisting recursion (the mkClusters pattern repeated from patchwork),
+--   the per-level pack contract (getPackInfo/getPack value semantics, the
+--   packmode parse, the sortv find-only reads and their always-on warning),
+--   the ND_alg claim protocol, putRects' mode dispatch with the
+--   packmode=aspect NULL-deref SEGFAULT (probe rc 139 - crash-for-crash),
+--   the two packing contracts' SORTS (verbatim comparators + the glibc
+--   tie ruling), the label WIDTH-only growth (the C's "height" comment is
+--   stale), the depth-halved margin + cluster-border arithmetic, the
+--   translate-to-origin, the dual-claim -inf/nan corner (probe-pinned),
+--   the reposition pass, the two spline branches (the ratio branch's
+--   PS2INCH/72 round-trip through neato_set_aspect is byte-visible), the
+--   dotneato_postprocess feed list, the COMPLETE diagnostic inventory
+--   (four always-on agwarningf classes, one of them WITHOUT a trailing
+--   newline - probe-verified) and the RNG answer: zero direct draws in
+--   lib/osage, zero on the mainline, and exactly ONE transitive stream -
+--   splines=ortho's partition shuffle at fixed seed 173 (call order
+--   pinned).
+-- Source of truth: the C at /home/nzinfo/src.svg/graphviz-16.1.0 -
+--   lib/osage/{osageinit.c,osage.h} plus every shared helper the engine
+--   calls, re-read at the cited line: lib/common/{utils.c,input.c,geom.h,
+--   const.h,types.h,macros.h}, lib/neatogen/{neatoinit.c,neatosplines.c,
+--   adjust.c,adjust.h}, lib/pack/{pack.c,pack.h}, lib/ortho/{ortho.c,
+--   maze.c,partition.c}, lib/cgraph/{attr.c,agerror.c}, lib/util/sort.h,
+--   plugin/neato_layout/gvlayout_neato_layout.c, config.h (the BUILD
+--   flags: ORTHO defined :292, HAVE_GTS undef :123), and the reference
+--   binary cross-validate/ref-root/bin/dot (every probe below is
+--   reproducible against it).  Each rule cites the file:line it was
+--   distilled from.
+-- Port counterpart (W3 wave): layout/osage/ (new module) wiring the
+--   already-landed common_init_node/common_init_edge, support/pack.rs
+--   (put_rects/array_rects/poly_rects - pack.rs:1234/:898/:1003), the
+--   neato init half (layout/neato/state.rs), the W1 postproc.rs and the
+--   W5 spline-router seams.
+-- Excludes: dotneato_postprocess / gv_postprocess internals (the shared
+--   post stage, W1 postproc.rs - only the FEED LIST is pinned here), the
+--   polyomino/array packing geometry internals (support/pack.rs is the
+--   existing transcription - only the osage-specific CALL CONTRACT, the
+--   mode dispatch and the sort sites are pinned here), the spline router's
+--   geometry (neatosplines.c:243-585 obstacle/makeSpline machinery - the
+--   neato family's W5 continuation; only the dispatch gates and the
+--   diagnostics are pinned here), orthoEdges' router internals (the M2
+--   loud-boundary surface - only its RNG stream, its qsort and its
+--   reachability are pinned here), the label-metric machinery inside
+--   make_label and the node-shape vertex algebra (M1 surfaces), and
+--   osage_cleanup / cleanup_graphs (osageinit.c:339-358 - memory only,
+--   no port surface, the M1 documented no-op).
+--
+-- ## design-doc reconciliation (2026-10-04 W3 distill)
+--
+-- The M2 design doc section 3.7 is CONFIRMED on: the pipeline anchors,
+--   the putRects call, the label-width growth, the depth>0 margin half,
+--   the translate-to-origin, the ratio branch shape, and the two
+--   diagnostic classes it names.  CORRECTED/ADDED here: (1) the doc's
+--   "sortv warning (:100-106)" is one of FOUR always-on diagnostic
+--   classes and its format string has NO trailing newline (probe: the
+--   canon output runs on the same line); (2) the doc does not mention
+--   that the "Orthogonal edges not yet supported" warning is DEAD in the
+--   reference build (config.h:292 #define ORTHO 1) - BOTH osage ortho
+--   arms route through the real orthoEdges, and the port's W1
+--   splines.rs:297-303 implements the dead warning as live (moot behind
+--   the P24 boundary today, but W3 must not rely on it); (3) the touch
+--   warnings (:623/:625) belong to the >=PLINE obstacle path - they need
+--   splines=true/polyline/ortho and are exercised by corpus ngk10_4 and
+--   oldarrows (both set splines=true; probe: the warning on stderr,
+--   rc 0); (4) the ratio branch's neato_set_aspect ND_coord round-trip is
+--   a float-law effect the doc does not name.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+-- pack.h:55 - the pack_mode ladder; the ORDER is load-bearing because
+--   osage clamps everything BELOW l_graph up to l_graph
+--   (osageinit.c:97) and l_aspect is the one value putRects refuses.
+enum PackMode {
+    l_undef | l_clust | l_node | l_graph | l_array | l_aspect
+}
+
+-- const.h:234-240, read back through the macros.h:25 mask (GD_flags &
+--   (7 << 1)).  The same spellings patchwork's spec pins; for osage the
+--   bits ARE consumed - by osage_layout's own else branch
+--   (osageinit.c:333-334) and by the post stage's addXLabels.
+enum EdgeTypeBits {
+    edge_none | edge_line | edge_curved | edge_pline
+    | edge_ortho | edge_spline | edge_compound
+}
+
+-- types.h:215-216; parsed from the `ratio` attribute by graph_init's
+--   setRatio (input.c:576-598) BEFORE the engine runs.  R_NONE = 0 is
+--   the default, and R_NONE is exactly the test osage_layout makes
+--   (osageinit.c:324).
+enum RatioKind {
+    r_none | r_value | r_fill | r_compress | r_auto | r_expand
+}
+
+------------------------------------------------------------
+-- Value Types
+------------------------------------------------------------
+
+value Boxf {
+    ll_x: Decimal
+    ll_y: Decimal
+    ur_x: Decimal
+    ur_y: Decimal
+}
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity OsageGraph {
+    parent: OsageGraph?                    -- the cluster this hangs under
+                                           --   (root = null)
+    ndim: Integer                          -- Ndim = GD_ndim = 2
+                                           --   (osageinit.c:52)
+    cluster_count: Integer                 -- GD_n_cluster (osageinit.c
+                                           --   :307)
+    clusters: OsageGraph with parent = this
+                                           -- GD_clust[1..n] in discovery
+                                           --   order (:310)
+    edge_type: EdgeTypeBits                -- the setEdgeType store
+                                           --   (osageinit.c:51)
+    ratio_kind: RatioKind                  -- fixed by graph_init
+                                           --   (input.c:685) before the
+                                           --   engine runs
+    bb: Boxf                               -- GD_bb - EVERY level gets one
+                                           --   (osageinit.c:92/:150/:223)
+    label: String?                         -- GD_label, dimen-consumed by
+                                           --   layout (:168)
+    pack: PackParams                       -- this level's resolved pack
+                                           --   parameters (osageinit.c
+                                           --   :96-97)
+
+    nodes: OsageNode with graph = this
+}
+
+entity OsageNode {
+    graph: OsageGraph
+    id: Integer                            -- creation order
+    coord_x: Decimal                       -- ND_coord, POINTS
+    coord_y: Decimal
+    lw: Decimal                            -- ND_lw/ND_rw/ND_ht in points
+    rw: Decimal                            --   via gv_nodesize
+    ht: Decimal                            --   (utils.c:1536-1547)
+    pos_x: Decimal?                        -- ND_pos, INCHES - allocated
+    pos_y: Decimal?                        --   for every node at init
+                                           --   (neatoinit.c:64), written
+                                           --   only by the ratio branch
+                                           --   (osageinit.c:327-328)
+    owner: OsageGraph?                     -- ND_alg - the claim/parent
+                                           --   store (osageinit.c:35,
+                                           --   :122-123)
+}
+
+entity PackParams {
+    margin: Integer                        -- pinfo.margin, unsigned
+                                           --   points (pack.c:1288)
+    mode: PackMode                         -- after osage's clamp
+                                           --   (osageinit.c:97)
+    sz: Integer                            -- the array_ digit suffix
+                                           --   (pack.c:1225-1226)
+    user_vals: Boolean                     -- PK_USER_VALS set (pack.h:58,
+                                           --   pack.c:1160-1163)
+    vals: Integer?                         -- the sortv values pointer
+                                           --   (osageinit.c:134)
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    dflt_sz: Decimal = 18.0                -- DFLT_SZ, osageinit.c:34 -
+                                           --   NOT patchwork's 1.0
+    dflt_pack_margin: Integer = 4          -- DFLT_MARGIN, adjust.h:24
+                                           --   ("4 points")
+    default_pack_mode: PackMode = l_array  -- osageinit.c:96's dflt arg
+    sep_fact: Decimal = 0.8                -- adjust.c:45
+    esep_default: Decimal = 3.2            -- SEPFACT * DFLT_MARGIN
+                                           --   (adjust.c:1082) - probe:
+                                           --   "margin (3.20,3.20)"
+    points_per_inch: Integer = 72          -- geom.h:58
+    default_node_width_in: Decimal = 0.75  -- const.h:74 (MIN 0.01, :75)
+    default_node_height_in: Decimal = 0.5  -- const.h:72 (MIN 0.02, :73)
+    default_fontsize: Decimal = 14.0       -- const.h:61 (MIN 1.0, :63)
+    ortho_partition_seed: Integer = 173    -- partition.c:684 - the ONLY
+                                           --   seed osage's call graph
+                                           --   ever touches
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+-- Cluster A: entry and init (osageinit.c:317-337, :46-63)
+------------------------------------------------------------
+
+rule EngineEntryPipeline {
+    when: EngineEntry(engine, graph)
+
+    -- osage_layout (osageinit.c:317-337), IN ORDER, with NO empty-graph
+    --   early return anywhere: cluster_init_graph (:319) and mkClusters
+    --   (:320) ALWAYS run, then layout(g, 0) (:321) and reposition (g, 0)
+    --   (:322), then the ratio/else spline branch (:324-335), then
+    --   dotneato_postprocess (:336) UNCONDITIONALLY.  Probe: `graph {} |
+    --   dot -Kosage -Tcanon` - rc 0, output is exactly the M0 default
+    --   canon (`node [label="\N"];`), no crash, no diagnostic.  The gvc
+    --   frame around it: gvLayout binds the graph record, selects the
+    --   engine and calls graph_init BEFORE the engine's layout, and only
+    --   registers cleanup afterwards (the patchwork spec's
+    --   EngineEntryPipeline anchors apply unchanged - same plugin file,
+    --   gvlayout_neato_layout.c:102-105/:120).
+
+    ensures:
+        init_before_layout(graph)
+        and post_stage_is_dotneato_postprocess_only(graph)
+        and layout_runs_for_empty_graph(graph)
+}
+
+rule GraphInitPreStage {
+    when: GraphInit(engine, graph)
+
+    -- graph_init (input.c:600) runs before cluster_init_graph and binds
+    --   ALL the N_*/E_* symbols find-only (input.c:675-791).  It creates
+    --   the node-default `label` = "\N" when absent (NODENAME_ESC,
+    --   const.h:80; input.c:729-731) - the ONLY attribute creation on
+    --   this engine's path, and it is engine-independent (M0 already
+    --   owns it).  use_rankdir is false because osage's plugin row
+    --   carries flags 0 (gvlayout_neato_layout.c:120:
+    --   {LAYOUT_CLUSTER, "osage", 0, &osage_engine,
+    --   &neatogen_features}, with neatogen_features = {0} at :107-109),
+    --   so the rankdir store is `rankdir << 2` (input.c:655): the low
+    --   bits stay 0 and GD_flip = 0 - no flip anywhere in this engine.
+    --   setRatio (:685 -> :576-598) fixes ratio_kind: `auto` ->
+    --   R_AUTO, `compress` -> R_COMPRESS, `expand` -> R_EXPAND, `fill`
+    --   -> R_FILL, anything else atof'd and R_VALUE only if > 0
+    --   (atof-parsed - the M1 c_strtod grammar does NOT apply here),
+    --   garbage/<= 0 leaves R_NONE.  do_graph_label(g) (:711) sets the
+    --   ROOT's GD_label + label_pos (root default BOTTOM, input.c
+    --   :857-862) - clusters get theirs later, at discovery.
+
+    ensures:
+        node_attrs_bound_find_only(graph)
+        and label_default_created_when_absent(graph)
+        and flip_is_false(graph)
+        and graph.ratio_kind = resolve_ratio_kind(graph)
+}
+
+rule InitGraphDefaults {
+    when: GraphInit(engine, graph)
+
+    -- cluster_init_graph (osageinit.c:46-63), in order: (1)
+    --   setEdgeType(g, EDGETYPE_LINE) (:51; utils.c:1423-1436) - the
+    --   splines attribute reads exactly as patchwork's spec pins it
+    --   (absent -> the line default; defined-but-empty -> edge_none;
+    --   otherwise edgeType's case-insensitive spellings, utils.c
+    --   :1374-1409, with the always-on warning at :1407 on no match) -
+    --   and CONTRARY to patchwork the bits ARE consumed here: by the
+    --   engine's own else branch (:333-334) and by addXLabels.  (2)
+    --   Ndim = GD_ndim(g) = 2 (:52) - BEFORE the node loop, because (3)
+    --   the node loop (:54-56) runs neato_init_node (neatoinit.c:60-66):
+    --   agbindrec, common_init_node (utils.c:427-454 - attribute-driven
+    --   width/height/label/shape fit), THEN ND_pos = calloc(GD_ndim)
+    --   (:64 - the ndim read is why the order matters; Ndim != 2 here
+    --   would size the position vector differently), THEN gv_nodesize(n,
+    --   GD_flip=false) (utils.c:1536-1547 - lw = rw = INCH2PS(width)/2,
+    --   ht = INCH2PS(height)).  (4) The edge loop (:57-62) binds the
+    --   edge record and runs common_init_edge (utils.c:509-567): the
+    --   E_label/E_xlabel/E_headlabel/E_taillabel reads are all
+    --   E_*-bound find-only, so an attribute that was never mentioned
+    --   yields NULL and NO label object is made; ports resolve through
+    --   chkPort; clip flags via E_tailclip/E_headclip.
+
+    ensures:
+        graph.edge_type = resolve_edge_type(graph)
+        and graph.ndim = 2
+        and set_edge_type_precedes_ndim_precedes_nodes(graph)
+        and no_attribute_created_by_engine(graph)
+}
+
+rule NoModelAttrWrites {
+    when: EngineEntry(engine, graph)
+
+    -- THE patchwork CONTRAST, and a load-bearing negative: lib/osage
+    --   performs NO agattr_text-with-default, NO agset and NO agxset
+    --   anywhere (grep empty over the directory).  The sortv lookups
+    --   (:101-102) are FIND-ONLY (agattr_text with NULL value is a
+    --   search, attr.c:317-331 - value non-NULL is the create arm, and
+    --   osage never passes one).  common_init_node/edge write only side
+    --   records, not model attributes.  Probe: `-Kosage -Tcanon` output
+    --   on every probed input is byte-identical to the input canon
+    --   (plus M0's label default) - there is NO shape=box class effect,
+    --   no root writeback, no z writeback.  The engine's model mutations
+    --   are ALL non-canon layout state: ND_coord, ND_pos, ND_alg,
+    --   GD_bb, GD_n_cluster/GD_clust, GD_flags' edge bits.
+
+    ensures:
+        canon_output_is_input_canon(graph)
+        and mutations_confined_to_layout_state(graph)
+}
+
+------------------------------------------------------------
+-- Cluster B: cluster discovery (osageinit.c:280-315)
+------------------------------------------------------------
+
+rule ClusterPredicate {
+    when: ClusterScan(engine, graph)
+
+    -- is_a_cluster (utils.c:695-699), identical to patchwork's pinned
+    --   rule: `g == g->root || !strncasecmp(agnameof(g), "cluster", 7)
+    --   || mapbool(agget(g, "cluster"))`.  mkClusters only ever tests
+    --   SUBGRAPHS, so the root arm never fires: name-prefix
+    --   (case-insensitive) or the `cluster` attribute mapbool-true.
+    --   mapBool's exact grammar (utils.c:325-339) is the SPEC FIX 5
+    --   class: null/empty -> default; strcasecmp arms; digit-led ->
+    --   atoi != 0; fall-through -> the DEFAULT.
+
+    ensures: subgraph_cluster_verdict_per_name_or_attr(graph)
+}
+
+rule ClusterHoistingRecursion {
+    when: ClusterScan(engine, graph)
+
+    -- mkClusters (osageinit.c:280-315) - the patchwork pattern
+    --   repeated, anchor for anchor: ONE scan of agfstsubg/agnxtsubg in
+    --   subgraph creation order (:294).  A cluster child binds its graph
+    --   record (:296), gets do_graph_label(subg) (:297 - the CLUSTER
+    --   label source; it sets GD_label with dimen, GD_label_pos with
+    --   the cluster default TOP / labelloc-b BOTTOM, and GD_border's
+    --   TOP_IX/BOTTOM_IX entry to PAD(dimen), input.c:877-893, flip
+    --   false so the rotated arms at :885-893 are dead), is appended to
+    --   the ENCLOSING list (:298) and recursed with pclist = NULL
+    --   (:299).  A non-cluster child is recursed INTO with the SAME
+    --   list (:302) - clusters inside plain subgraphs are HOISTED.  The
+    --   pclist == NULL tail (:305-314): GD_n_cluster(g) = list size - 1
+    --   (:307, after the assert :306), and the list is detached into
+    --   GD_clust(g) only when non-empty (:308-313).  The third
+    --   parameter `parent` is DEAD (never read, :281-315) - same dead
+    --   parameter as patchwork's mkClusters.
+
+    ensures:
+        cluster_lists_in_discovery_order(graph)
+        and nested_clusters_hoisted_to_nearest_cluster_ancestor(graph)
+        and cluster_label_and_border_set_at_discovery(graph)
+}
+
+------------------------------------------------------------
+-- Cluster C: per-level layout (osageinit.c:67-234)
+------------------------------------------------------------
+
+rule LevelTotalRule {
+    when: LevelLayout(engine, graph)
+
+    -- layout(g, depth) (:67-234) recurses into the DIRECT subclusters
+    --   FIRST (:82-86), summing nvs = sum of agnnodes(subg) - which
+    --   COUNTS NESTED nodes repeatedly (a node in a grandchild counts
+    --   in the child's agnnodes too); the arithmetic still works because
+    --   the claim protocol (NodeClaimProtocol) hands each node to the
+    --   DEEPEST listing level.  total = nv - nvs + GD_n_cluster(g)
+    --   (:88-89) = the number of rectangles this level packs (own
+    --   unclaimed nodes + direct subcluster boxes).
+
+    ensures:
+        subcluster_layout_before_own_nodes(graph)
+        and total_is_own_nodes_plus_cluster_boxes(graph)
+}
+
+rule EmptyLevelDefaultBox {
+    when: LevelLayout(engine, graph)
+
+    -- osageinit.c:91-94: `if (total == 0 && GD_label(g) == NULL)
+    --   { GD_bb(g) = (boxf){.UR = {DFLT_SZ, .y = DFLT_SZ}}; return; }`
+    --   - an EMPTY level (no own rectangles, no label) gets the box
+    --   (0,0)-(18,18) and returns BEFORE any packing: the zero-node
+    --   cluster's bb is 18x18 points (probe: `graph { subgraph
+    --   cluster_e {} z }` - rc 0, the root bb grows by the 18-pt box).
+    --   DFLT_SZ is 18 here (osageinit.c:34) - patchwork's DFLT_SZ is
+    --   1.0; the two are unrelated constants.  A level with total == 0
+    --   but a label does NOT return - it falls through to
+    --   LabelWidthRule's total==0 arm.
+
+    requires: graph.nodes.count = 0
+    requires: graph.cluster_count = 0
+    requires: graph.label = null
+
+    ensures: graph.bb.ll_x = 0
+        and graph.bb.ll_y = 0
+        and graph.bb.ur_x = config.dflt_sz
+        and graph.bb.ur_y = config.dflt_sz
+}
+
+rule PackModeResolution {
+    when: LevelLayout(engine, graph)
+
+    -- osageinit.c:96-97: getPackInfo(g, l_array, DFLT_MARGIN, &pinfo)
+    --   (pack.c:1284-1297): pinfo.margin = getPack(g, 4, 4)
+    --   (pack.c:1269-1282: the `pack` attribute read with sscanf
+    --   "%d", accepted only when >= 0; first char 't'/'T' -> the 4-pt
+    --   default; anything else -> not_def which osage sets = 4), then
+    --   getPackModeInfo -> parsePackModeInfo(agget(g, "packmode"),
+    --   l_array, pinfo) (pack.c:1211-1251): flags = 0, sz = 0, vals =
+    --   NULL reset, then `array`-prefix (chkFlags _c/_i/_u/_t/_b/_l/_r
+    --   :1143-1186 plus a trailing positive %d = sz), `aspect`-prefix
+    --   (float via sscanf, aspect=1 fallback - never consumed by
+    --   osage's path), or streq `cluster`/`graph`/`node`; UNPARSED text
+    --   silently keeps the default.  Back in osage (:97): pmode <
+    --   l_graph (l_undef/l_clust/l_node) clamps pinfo.mode = l_graph.
+    --   Reachable at putRects: l_graph (natural or clamped) and l_array
+    --   (the DEFAULT) and l_aspect.
+
+    ensures:
+        graph_default_pack_mode_is_array(graph)
+        and below_graph_clamps_to_graph(graph)
+        and margin_from_pack_attr(graph)
+}
+
+rule SortvAttrResolution {
+    when: LevelLayout(engine, graph)
+
+    -- osageinit.c:100-106: only when mode == l_array AND
+    --   (pinfo.flags & PK_USER_VALS) (i.e. packmode spelled `array_u`
+    --   or `_cu` etc.): cattr = agattr_text(root, AGRAPH, "sortv", 0),
+    --   vattr = agattr_text(root, AGNODE, "sortv", 0) - BOTH FIND-ONLY
+    --   (attr.c:317-331; a never-mentioned attribute stays NULL for the
+    --   whole run).  If BOTH come back NULL ->
+    --   agwarningf("Graph %s has array packing with user values but no
+    --   \"sortv\" attributes are defined.", agnameof(g)) (:104-105) -
+    --   ALWAYS-ON (not Verbose-gated) and the format string has NO
+    --   TRAILING NEWLINE: probe (`-Gpackmode=array_u`) shows the canon
+    --   output continuing on the same line:
+    --   `...are defined.graph {`.  agnameof of an anonymous root is the
+    --   "%1"-style generated name (probe-verified).  When set, every
+    --   rectangle's sortv value is late_int(obj, attr, 0, 0)
+    --   (:115/:127).
+
+    requires: graph.pack.mode = l_array
+    requires: graph.pack.user_vals
+
+    ensures:
+        sortv_reads_are_find_only(graph)
+        and warning_when_neither_declared(graph)
+        and warning_has_no_trailing_newline(graph)
+}
+
+rule LateIntValueRule {
+    when: LevelLayout(engine, graph)
+
+    -- late_int (utils.c:40-53), verbatim semantics: NULL attr ->
+    --   default; empty string -> default; strtol base-10 PREFIX parse
+    --   (the C strtol grammar - leading whitespace, optional sign,
+    --   LONG saturation); `p == endp` (zero consumption) OR rv >
+    --   INT_MAX -> the DEFAULT (NOT a clamp - "999999999999" -> 0);
+    --   rv < minimum -> minimum (so any NEGATIVE sortv -> 0); else the
+    --   truncated int.  Net shapes for osage's (default 0, minimum 0)
+    --   call: absent/empty/garbage/overflow -> 0; "-5" -> 0; "2" -> 2.
+    --   The values ride the packval_t (unsigned int) comparator
+    --   ucmpf.  Probe: sortv=-5 and sortv=abc both sort as 0
+    --   (input order among equals, via glibc stability).
+
+    ensures: sortv_value_semantics(graph)
+}
+
+rule NodeClaimProtocol {
+    when: LevelLayout(engine, graph)
+
+    -- osageinit.c:120-131: after the subcluster recursions, the level
+    --   iterates ITS OWN nodes (agfstnode membership order = creation
+    --   order) and claims each UNCLAIMED node: `if (ND_alg(n)) skip;
+    --   ND_alg(n) = g` (:122-123) - ND_alg doubles as the PARENT store
+    --   (PARENT(n), osageinit.c:35).  The node's rectangle is its
+    --   DRAWN SIZE: bb = (ND_xsize, ND_ysize) = (ND_lw + ND_rw,
+    --   ND_ht) (types.h:537-538) - the attribute+label-fit box from
+    --   common_init_node, in points.  Because subcluster layouts run
+    --   FIRST (LevelTotalRule), each node is claimed by the DEEPEST
+    --   cluster in discovery order that lists it, else the root level -
+    --   exactly one owner (the same protocol class as patchwork's
+    --   SPARENT claim, different store).  The guard `nv-nvs > 0`
+    --   (:120) skips the loop entirely when the arithmetic says every
+    --   node is cluster-resident.
+
+    ensures:
+        for n in graph.nodes:
+            count_levels_claiming(graph, n) = 1
+            and n.owner = deepest_cluster_listing(graph, n)
+}
+
+rule PutRectsDispatchRule {
+    when: LevelLayout(engine, graph)
+
+    -- osageinit.c:133-137: pinfo.vals = the vals LIST front (NULL when
+    --   empty, :134), then putRects(count, front(gs), &pinfo)
+    --   (pack.c:930-940): ng == 0 -> NULL; l_node/l_clust -> NULL
+    --   (unreachable - clamped at :97); l_graph -> polyRects; l_array
+    --   -> arrayRects; l_aspect -> NULL (falls off the end).  THE
+    --   CRASH: with packmode=aspect and a non-empty level, pts is NULL
+    --   and the reposition loop dereferences pts[i] UNCHECKED
+    --   (osageinit.c:143-146) - C SEGFAULT.  Probe: `graph { a; b } |
+    --   dot -Kosage -Tcanon -Gpackmode=aspect` - rc 139, core dumped,
+    --   silent (no diagnostic, zero stdout).  The sanctioned port shape
+    --   is the patchwork ruling 2 pattern (crash-for-crash): keep the
+    --   dispatch, turn the null into the loud named abort with this
+    --   anchor, and pin the reference's silent rc 139 as the missing
+    --   byte oracle.  With an EMPTY gs (DualClaimCornerRule) the NULL
+    --   return is harmless - the loop body never runs.
+
+    ensures:
+        aspect_mode_segfaults(graph)
+        and empty_level_null_is_harmless(graph)
+}
+
+rule ArrayRectsContract {
+    when: LevelLayout(engine, graph)
+
+    -- The DEFAULT path (mode l_array).  arrayRects (pack.c:604-714),
+    --   all already transcribed in support/pack.rs - osage pins the
+    --   CALL and these load-bearing internals: (1) rows/cols: sz > 0
+    --   fixes the major axis count (PK_COL_MAJOR flips which one),
+    --   else ceil(sqrt(ng)) as a DOUBLE sqrt/ceil (:622/:631) with the
+    --   integer ceil-div for the other axis; the Verbose trace "array
+    --   packing: %s %zu rows %zu columns\n" (:635-638).  (2) Each
+    --   rect's cell size = bb width/height + margin (:645-646).  (3)
+    --   THE SORT (:655-659): if pinfo.vals (the sortv array) ->
+    --   gv_sort(sinfo, ng, sizeof(ainfo *), ucmpf, vals) - ucmpf
+    --   (pack.c:554-566), verbatim:
+    --
+    --     const unsigned int dX = userVals[x->index];
+    --     const unsigned int dY = userVals[y->index];
+    --     if (dX > dY) return 1;
+    --     if (dX < dY) return -1;
+    --     return 0;
+    --
+    --   ASCENDING by user value, 0 on ties; gv_sort (sort.h:24-39) is
+    --   plain glibc qsort under a thread-local wrapper, SKIPPED when
+    --   ng <= 1.  Else if !(flags & PK_INPUT_ORDER) -> qsort(sinfo, ng,
+    --   sizeof(ainfo *), acmpf) (:658) - acmpf (pack.c:569-579),
+    --   verbatim:
+    --
+    --     double dX = x->height + x->width;
+    --     double dY = y->height + y->width;
+    --     if (dX < dY) return 1;
+    --     if (dX > dY) return -1;
+    --     return 0;
+    --
+    --   DESCENDING by height+width (note the flipped arms), 0 on ties.
+    --   Ties are the COMMON case (uniform default nodes are
+    --   size-identical); the tie permutation is the glibc-qsort
+    --   contract - ruling 1/1a of patchwork.allium applies UNCHANGED
+    --   (same libc, same element-size class, the common/glibc_qsort
+    --   transcription bit-compares it).  (4) Prefix-summed cell
+    --   offsets (:671-684 - heights accumulated BOTTOM-UP, :679-684)
+    --   and per-rect round()ed center positions (:687-707); round is
+    --   glibc's half-away-from-zero.
+
+    requires: graph.pack.mode = l_array
+
+    ensures:
+        user_vals_sort_ascending_unsigned(graph)
+        and default_sort_descending_by_size(graph)
+        and tie_permutation_is_glibc_qsort(graph)
+}
+
+rule PolyRectsContract {
+    when: LevelLayout(engine, graph)
+
+    -- mode l_graph (packmode=graph, or clamped from cluster/node).
+    --   polyRects (pack.c:716-759): stepSize = computeStep(ng, gs,
+    --   margin) (:721 - pack.c:65-98, the closed-form grid solve; the
+    --   Verbose trace "step size = %d\n" :722-723); stepSize <= 0 ->
+    --   NULL (:724-725) - the SAME unchecked-deref crash shape as
+    --   l_aspect, but UNREACHABLE BY MATH (computeStep's root is
+    --   clamped to >= 1 at :87-88 and its assert(d >= 0) :82 holds for
+    --   every non-negative input - open question 2 covers the ruling).
+    --   Then genBox per rect (:731), qsort(sinfo, ng, sizeof(ginfo *),
+    --   cmpf) (:739) - cmpf (pack.c:103-114), verbatim:
+    --
+    --     /* flip order to get descending array */
+    --     if (y->perim < x->perim) return -1;
+    --     if (y->perim > x->perim) return 1;
+    --     return 0;
+    --
+    --   DESCENDING by polyomino perimeter, 0 on ties - same glibc tie
+    --   ruling; then placeGraph's grid fit (:743-745) and the
+    --   Verbose>1 "pos[%zu] %.0f %.0f\n" dump (:753-756).
+
+    requires: graph.pack.mode = l_graph
+
+    ensures:
+        descending_perimeter_sort(graph)
+        and tie_permutation_is_glibc_qsort(graph)
+}
+
+rule ChildRepositionLoop {
+    when: LevelLayout(engine, graph)
+
+    -- osageinit.c:139-166: rootbb starts at {LL=(DBL_MAX,DBL_MAX),
+    --   UR=(-DBL_MAX,-DBL_MAX)}; per rect i (in gs order - clusters
+    --   first, then claimed nodes): bb translated BY pts[i] (LL and UR
+    --   each add_pointf'd), EXPANDBB into rootbb (MIN/MAX per side);
+    --   the first GD_n_cluster(g) entries write GD_bb(subg) = bb, the
+    --   rest write ND_coord(n) = mid_pointf(bb.LL, bb.UR) - the node's
+    --   CENTER in its own level's frame.  This loop is where a NULL pts
+    --   crashes (PutRectsDispatchRule).  Every write is float-visible.
+
+    ensures:
+        for g in OsageGraphs:
+            g.bb != null
+        and node_coord_is_cell_center(graph)
+}
+
+rule LabelWidthRule {
+    when: LevelLayout(engine, graph)
+
+    -- osageinit.c:168-181: only when GD_label(g) is set.  pt =
+    --   label->dimen; if total == 0, rootbb = {.UR = pt} - the label
+    --   dimen IS the whole box (LL stays origin).  Then d = pt.x -
+    --   (rootbb.UR.x - rootbb.LL.x); if d > 0 the box GROWS by d/2 on
+    --   BOTH x sides - WIDTH ONLY.  The C's own comment "height of
+    --   label is added below" (:176) is STALE AND WRONG: no y
+    --   adjustment exists in the block; the label height never affects
+    --   the level box (only GD_border does, for clusters, via
+    --   MarginBorderRule).  A ROOT-level label arrives from
+    --   graph_init's do_graph_label (input.c:711); a CLUSTER label
+    --   arrives from mkClusters (osageinit.c:297); both feed the same
+    --   dimen read.
+
+    requires: graph.label != null
+
+    ensures:
+        label_grows_width_only(graph)
+        and zero_total_label_is_the_box(graph)
+}
+
+rule MarginBorderRule {
+    when: LevelLayout(engine, graph)
+
+    -- osageinit.c:183-187: margin = depth > 0 ? pinfo.margin / 2.0 : 0
+    --   - HALF the pack margin on every CLUSTER level (the unsigned
+    --   int divided by the double 2.0), NONE at the root.  Then
+    --   LL.x/UR.x expand by margin, and LL.y -= margin +
+    --   GD_border(g)[BOTTOM_IX].y, UR.y += margin + GD_border(g)
+    --   [TOP_IX].y - the cluster-label border (set by do_graph_label
+    --   at discovery, PAD'd dimen, TOP by default / BOTTOM when
+    --   labelloc starts 'b', input.c:877-884; flip false so the
+    --   rotated RIGHT/LEFT arms at :885-893 are dead).  Zero label ->
+    --   zero border.  The x axis NEVER grows for a label.
+
+    ensures:
+        cluster_levels_get_half_margin(graph)
+        and root_level_gets_no_margin(graph)
+        and border_is_label_pad_on_y_only(graph)
+}
+
+rule TranslateToOriginRule {
+    when: LevelLayout(engine, graph)
+
+    -- osageinit.c:194-228: every child (clusters first, then nodes)
+    --   shifts by SUBTRACTING rootbb.LL (clusters' GD_bb and nodes'
+    --   ND_coord alike, with the Verbose>1 traces interleaved), then
+    --   GD_bb(g) = {.UR = rootbb.UR - rootbb.LL} (:222-223) - LL left
+    --   AT THE ORIGIN.  This origin guarantee is what makes
+    --   reposition's depth-0 pass a no-op and satisfies spline_edges0's
+    --   documented assumption ("GD_bb(g).LL is at the origin",
+    --   neatosplines.c:794-800).
+
+    ensures: level_bb_ll_at_origin(graph)
+}
+
+rule DualClaimCornerRule {
+    when: LevelLayout(engine, graph)
+
+    -- THE PROBE-PINNED POISON CORNER (ruling-3 float class).  A node
+    --   listed by TWO sibling clusters is claimed by the first
+    --   (NodeClaimProtocol); the second cluster then lays out with
+    --   total > 0 but an EMPTY gs: putRects returns NULL harmlessly,
+    --   rootbb stays {LL=(DBL_MAX,DBL_MAX), UR=(-DBL_MAX,-DBL_MAX)},
+    --   and the margin/border arithmetic (<= 4-ish) is ABSORBED (2 is
+    --   below DBL_MAX's ulp), so GD_bb(that cluster) = (0,0)-
+    --   (-inf,-inf): the final UR-LL subtraction 2*DBL_MAX overflows.
+    --   At the PARENT level the poisoned box is translated by pts[i]
+    --   (writing inf then -nan into it - probe-verified via -v2
+    --   traces) but EXPANDBB's plain MIN/MAX comparisons are all
+    --   FALSE against -inf/-nan, so the parent's box IGNORES the
+    --   poisoned child and stays byte-sane.  Probe: `graph { subgraph
+    --   cluster_x { a } subgraph cluster_y { a } }` - rc 0, root bb
+    --   58x40 pts, sane node positions, and `-v2` shows
+    --   `cluster_y : 0.000000 0.000000 -inf -inf` plus the
+    --   `inf inf -nan -nan` intermediate.  No byte surface was found
+    --   (plain/dot do not print cluster boxes) - the port reproduces
+    --   this by TRANSCRIBED ARITHMETIC ONLY, no special pins (the
+    --   patchwork ruling 3 pattern).
+
+    ensures:
+        fully_shadowed_cluster_gets_infinite_box(graph)
+        and parent_box_nan_ignores_poison(graph)
+        and transcribed_arithmetic_reproduces(graph)
+}
+
+------------------------------------------------------------
+-- Cluster D: reposition (osageinit.c:236-278)
+------------------------------------------------------------
+
+rule RepositionPass {
+    when: EngineEntry(engine, graph)
+
+    -- reposition(g, depth) (:236-278): the ROOT call (depth 0) does
+    --   NOT shift anything (both shift blocks are `if (depth)`
+    --   -gated, :247/:263) because layout already left the root's LL
+    --   at the origin; each cluster level shifts its OWN nodes
+    --   (PARENT(n) == g test, :249 - the ND_alg store read back) and
+    --   its DIRECT subcluster boxes by ITS GD_bb.LL, then recurses -
+    --   so coordinates land in ROOT-absolute points, accumulated
+    --   level by level.  Nodes whose PARENT(n) != g (impossible after
+    --   NodeClaimProtocol except for the API-crafted never-claimed
+    --   case) would keep stale coordinates - no crash, no
+    --   diagnostic.
+
+    ensures:
+        coordinates_root_absolute_after_reposition(graph)
+        and root_pass_is_noop(graph)
+}
+
+------------------------------------------------------------
+-- Cluster E: the spline branches (osageinit.c:324-335)
+------------------------------------------------------------
+
+rule RatioBranchRule {
+    when: EngineEntry(engine, graph)
+
+    -- osageinit.c:324-331: if GD_drawing(g)->ratio_kind != 0 (ANY
+    --   non-R_NONE ratio_kind, set by graph_init's setRatio): for
+    --   every ROOT-graph node in creation order, ND_pos[n][0] =
+    --   PS2INCH(ND_coord.x), ND_pos[n][1] = PS2INCH(ND_coord.y)
+    --   (:326-329 - geom.h:64, x / (double)72), then
+    --   spline_edges0(g, true) (:330).  spline_edges0
+    --   (neatosplines.c:803-816) FIRST runs neato_set_aspect(g)
+    --   (:805) which ALWAYS copies back ND_coord = POINTS_PER_INCH *
+    --   ND_pos (:1111-1122, operand order 72 * pos) - so the ratio
+    --   branch performs a /72 then *72 ROUND-TRIP on every node
+    --   coordinate EVEN WHEN NO SCALING APPLIES: a byte-visible
+    --   float-law effect (probe: `graph { a; b } -Gratio=2` - y
+    --   scaled 0.25 -> 1.5556 via R_VALUE's desired/actual factor;
+    --   with ratio_kind non-scaling (R_AUTO/R_COMPRESS) the
+    --   round-trip ulps remain).  _neato_set_aspect
+    --   (neatosplines.c:1023-1103) does the real scaling: root-only
+    --   (:1029-1030), R_FILL/R_EXPAND need GD_drawing->size (the `size`
+    --   attribute, input.c:686; R_FILL :1041, R_EXPAND :1057), R_VALUE
+    --   scales y by desired/actual when actual < desired else x by
+    --   actual/desired (:1067-1075), R_AUTO/R_COMPRESS fall through,
+    --   and scaleBB (:911, called :1098) scales every cluster bb to
+    --   match.  The translated/normalize arm (:1033-1035, LL nonzero
+    --   -> neato_translate) is UNREACHABLE from osage - layout left
+    --   the root LL at origin (TranslateToOriginRule).  Then et dispatch
+    --   (:804/:806): the EDGE_TYPE read happens BEFORE set_aspect,
+    --   and EDGETYPE_NONE (splines="") returns with NO routing.
+
+    requires: graph.ratio_kind != r_none
+
+    ensures:
+        pos_written_in_inches_then_copied_back(graph)
+        and coord_round_trip_byte_visible(graph)
+        and aspect_scaling_per_ratio_kind(graph)
+        and translate_arm_unreachable(graph)
+}
+
+rule ElseBranchRule {
+    when: EngineEntry(engine, graph)
+
+    -- osageinit.c:332-335 (ratio_kind == R_NONE): int et = EDGE_TYPE(g)
+    --   (macros.h:25, the 3-bit GD_flags mask set by setEdgeType at
+    --   init); `if (et != EDGETYPE_NONE) spline_edges1(g, et)` - so
+    --   splines="" (edge_none) routes NOTHING (ED_spl stays NULL for
+    --   every edge; probe: canon identical to the splines-less run),
+    --   and EVERY other value enters the router with its own type.
+
+    requires: graph.ratio_kind = r_none
+
+    ensures:
+        edge_none_routes_nothing(graph)
+        and other_edge_types_route(graph)
+}
+
+rule SplineRoutingGate {
+    when: EngineEntry(engine, graph)
+
+    -- The shared router contract osage inherits (neatosplines.c:737-776
+    --   splineEdges -> :586-723 spline_edges_), all W5-owned geometry
+    --   EXCEPT these gates: margin = esepFactor(g) (adjust.c:1070-1089:
+    --   `esep` attr via parseFactor, else `sep` / SEPFACT, else
+    --   SEPFACT * DFLT_MARGIN = 3.2 add-both-axes; Verbose trace "Edge
+    --   separation: add=%d (%f,%f)\n"); resolvePorts per edge; the
+    --   equivEdge multiedge coalescing map.  LINE (the osage default)
+    --   builds NO obstacles and straight-clips every edge.  edgetype
+    --   >= EDGETYPE_PLINE (spline/polyline/curved/compound/ortho) builds
+    --   node obstacles (makeObstacle with the esep margin) and runs
+    --   Plegal_arrangement; on FAILURE the always-on warnings -
+    --   ortho: "the bounding boxes of some nodes touch - falling back
+    --   to straight line edges\n" (:623), else: "some nodes with margin
+    --   (%.02f,%.02f) touch - falling back to straight line edges\n"
+    --   (:625, %.02f of the esep - probe-verified verbatim on corpus
+    --   ngk10_4 and oldarrows under osage, rc 0, BOTH set
+    --   splines=true).  On success SPLINE/PLINE open the visibility
+    --   config (Pobsopen) and route per edge; EDGETYPE_ORTHO calls the
+    --   REAL orthogonal router orthoEdges(g, false) (ortho.c:1161) -
+    --   the reference build HAS ORTHO (config.h:292 #define ORTHO 1;
+    --   probe: a triangle under -Gsplines=ortho yields axis-aligned
+    --   multi-segment routes, e.g. a 7-point polyline).  The
+    --   "Orthogonal edges not yet supported" warning (neatosplines.c
+    --   :809) sits in a `#ifndef ORTHO` block (:807-814) and is DEAD in
+    --   this build - probe: ratio + splines=ortho warns NOTHING.  M2
+    --   scope restates splines=ortho as the P24 loud boundary (design
+    --   doc section 1; ruling 6b class) - the port's W1 splines.rs
+    --   :297-303 implements the dead warning as LIVE (open question 1).
+    --   The multi-spline Nop==3 warning (:659) is unreachable under
+    --   osage (Nop is a nop-engine option, never set here).
+
+    ensures:
+        line_default_has_no_obstacles(graph)
+        and obstacle_path_warns_on_touch(graph)
+        and ortho_reaches_real_router(graph)
+        and ortho_unsupported_warning_is_dead(graph)
+}
+
+------------------------------------------------------------
+-- Cluster F: post stage and cleanup
+------------------------------------------------------------
+
+rule PostStageConsumption {
+    when: EngineEntry(engine, graph)
+
+    -- dotneato_postprocess(g) (osageinit.c:336) = gv_postprocess(g,
+    --   allowTranslation = 1) (postproc.c:691-694).  What osage FEEDS
+    --   it: (1) the cluster GD_bbs for EVERY level (place_graph_label
+    --   recurses GD_clust, postproc.c:608-611); (2) GD_label +
+    --   GD_label_pos for the root (dimen consumed at :619-655 - the
+    --   root label grows the final bb y and centers x; place_root_label
+    --   :675-676 sets pos/set); (3) ND_coord for every node and ED_spl
+    --   for every routed edge (translate_drawing, allowTranslation=1:
+    --   Offset = GD_bb(g).LL for RANKDIR_TB - rankdir is stored << 2 so
+    --   Rankdir reads TB, Flip false); (4) the xlabel pass addXLabels
+    --   (:616) READS EDGE_TYPE(g) (postproc.c:418, the same 3-bit mask -
+    --   the setEdgeType bits ARE consumed here, the patchwork SPEC FIX 2
+    --   class) and osage's ED_xlabel/ND_xlabel objects from
+    --   common_init_edge.  The post stage leaves the ROOT bb with LL at
+    --   the origin.
+
+    ensures:
+        post_consumes_bbs_coords_splines_labels(graph)
+        and root_bb_ll_at_origin_after_post(graph)
+}
+
+rule CleanupMemoryOnly {
+    when: EngineCleanup(engine, graph)
+
+    -- osage_cleanup (osageinit.c:349-358) + cleanup_graphs (:339-347):
+    --   gv_cleanup_edge / gv_cleanup_node (utils.c:1513-1534) and
+    --   free_label recursion plus the GD_clust array - memory only, no
+    --   port surface (the M1 documented no-op; cleanup runs only
+    --   post-emit).  Recorded for the byte-parity eye.
+
+    ensures: cleanup_has_no_port_surface(graph)
+}
+
+------------------------------------------------------------
+-- Cluster G: RNG, sorting, diagnostics
+------------------------------------------------------------
+
+rule NoEngineRng {
+    when: EngineEntry(engine, graph)
+
+    -- grep rand/drand48/srand48/nrand48/rk_ over lib/osage is EMPTY:
+    --   the engine calls NO RNG directly, and the mainline consumes NO
+    --   stream either - putRects/arrayRects/polyRects (pack.c grep:
+    --   only the three qsort sites), neato_set_aspect, the LINE router
+    --   and dotneato_postprocess are all draw-free; the neato SOLVER
+    --   (the usual stream consumer) is never called by osage.  The ONE
+    --   exception is OrthoPartitionRng below, gated behind
+    --   splines=ortho.  Determinism therefore holds for the whole
+    --   accepted corpus unless an input spells splines=ortho.
+
+    ensures: mainline_draws_nothing(graph)
+}
+
+rule OrthoPartitionRng {
+    when: EngineEntry(engine, graph)
+
+    -- splines=ortho AND a legal obstacle arrangement: spline_edges_ ->
+    --   orthoEdges(g, false) (ortho.c:1161) -> mkMaze -> partition
+    --   (maze.c:488 -> partition.c:666): srand48(173) (partition.c:684
+    --   - a FIXED seed, so the "random" ordering is deterministic),
+    --   then generateRandomOrdering(nsegs, permute) (:685 ->
+    --   :149-160): permute[i] = i+1, then ONE Fisher-Yates pass for i
+    --   in 0..nsegs with `j = (size_t)((double)i + drand48() *
+    --   (double)(n - i))` (:154) - exactly nsegs = 4 * (ncells + 1)
+    --   CONSECUTIVE drand48 draws per partition call, riding the
+    --   48-bit drand48/srand48 stream the port already transcribes
+    --   bit-exactly in common/rng.rs.  CALL ORDER is the pin: the
+    --   shuffle is the FIRST consumer of the stream in an osage run
+    --   (nothing before it draws), one call per mkMaze, and
+    --   construct_trapezoids consumes the permutation.  HAVE_SRAND48
+    --   is defined on this box, so the `#define srand48 srand`
+    --   fallback (partition.c:51-53) is dead.  The port routes this
+    --   through the same rng.rs stream discipline as every other
+    --   engine (same stream, same seed semantics).
+
+    requires: graph.edge_type = edge_ortho
+
+    ensures:
+        drand48_stream_seeded_173(graph)
+        and fisher_yates_draw_count_is_nsegs(graph)
+        and first_consumer_in_run(graph)
+}
+
+rule QsortTieSites {
+    when: EngineEntry(engine, graph)
+
+    -- EVERY comparison sort reachable from osage_layout, with the
+    --   glibc-qsort tie ruling (patchwork ruling 1/1a - common/
+    --   glibc_qsort bit-compares this exact libc) attached:
+    --   (1) pack.c:739 qsort(ginfo *, cmpf) - PolyRectsContract,
+    --   descending perimeter; (2) pack.c:658 qsort(ainfo *, acmpf) -
+    --   ArrayRectsContract's default, descending height+width; (3)
+    --   pack.c:656 gv_sort(ainfo *, ucmpf, vals) - the user-sortv
+    --   variant, ascending unsigned (gv_sort is plain glibc qsort
+    --   through a thread-local wrapper, sort.h:24-39, skipped when
+    --   nmemb <= 1); (4) ortho.c:1240 qsort(epair_t *, edgecmp) -
+    --   ortho-only, edgecmp (ortho.c:1130-1140) ASCENDING edge length
+    --   with 0 on ties.  NO other LIST_SORT/qsort exists in lib/osage
+    --   itself (grep empty).  Sites (2) and (3) decide bytes on the
+    --   mainline whenever two rectangles share a key - the common
+    --   case for default-sized nodes.
+
+    ensures: tie_permutation_is_glibc_qsort(graph)
+}
+
+rule DiagnosticsInventory {
+    when: EngineEntry(engine, graph)
+
+    -- The COMPLETE diagnostic inventory at osage call-graph scope,
+    --   split by gate.  ALWAYS-ON (byte-exact stderr, not Verbose-
+    --   gated): (1) the sortv warning, osageinit.c:104-105 - NO
+    --   trailing newline (probe-pinned; "Warning: " prefix from
+    --   agerror.c:110-113, agwarningf :175-183); (2) the splines
+    --   spelling warning, utils.c:1407 via setEdgeType (osageinit.c
+    --   :51) - the patchwork SPEC FIX 3 class; (3) the ortho touch
+    --   warning, neatosplines.c:623; (4) the margin touch warning,
+    --   neatosplines.c:625 (both always-on, probe-verified on
+    --   ngk10_4/oldarrows).  Verbose-GATED (stderr-only, outside the
+    --   byte gates, the documented-unported class): the layout/
+    --   reposition traces (osageinit.c:76-79, :151-154, :160-163,
+    --   :189-192, :205-208, :214-217, :225-228, :241-244, :253-256,
+    --   :269-272 - ALL `Verbose > 1`); pack.c:1289-1291 "  margin %u\n",
+    --   :1242-1249 the pack info block, :635-638 "array packing: ...",
+    --   :722-723 "step size = %d\n", :753-756 the pos dump (`Verbose >
+    --   1`); neatosplines.c:630-632 "Creating edges using %s\n";
+    --   adjust.c:1085-1087 "Edge separation: ..."; postproc.c:582-584
+    --   the labels-positioned trace.  NOTE the flag semantics that
+    --   gate them: `-v` sets Verbose = 1 and `-v2` sets 2 (args.c:92-95
+    --   - REPEATED `-vv` does NOT increment; it parses as `-v` with a
+    --   non-digit tail), so the osage traces need `-v2`, while every
+    --   `if (Verbose)` trace fires already at `-v` (probe-verified).
+    --   NO agerrorf exists at osage call-graph scope (the neato
+    --   user_pos "expected two doubles" error is NOT reachable - osage
+    --   never reads positions).
+
+    ensures:
+        always_on_diagnostics_byte_exact(graph)
+        and verbose_traces_outside_byte_gates(graph)
+        and no_error_paths(graph)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant EveryNodeClaimedExactlyOnce {
+    -- NodeClaimProtocol: the deepest-first claim store places each node
+    --   in exactly one level; extra listings are silently shadowed
+    --   (DualClaimCornerRule).
+    for g in OsageGraphs:
+        for n in g.nodes:
+            n.owner != null
+            and count_levels_claiming(g, n) = 1
+}
+
+invariant EveryLevelHasBoundingBox {
+    -- EmptyLevelDefaultBox covers the empty levels; the packing loop
+    --   covers the rest; the root's final LL sits at the origin
+    --   (TranslateToOriginRule) and stays there through the post stage
+    --   (PostStageConsumption).
+    for g in OsageGraphs:
+        g.bb != null
+        and (g.parent = null implies
+                (g.bb.ll_x = 0 and g.bb.ll_y = 0))
+}
+
+invariant CoordinatesRootAbsolute {
+    -- layout computes per-level frames; RepositionPass accumulates them
+    --   into root-absolute points before any routing or emit reads a
+    --   coordinate.
+    for n in OsageNodes:
+        n.coord_x != null
+        and n.coord_y != null
+}
+
+invariant DeterministicGivenInput {
+    -- NoEngineRng: the mainline has no entropy; the single gated stream
+    --   is itself fixed-seed (OrthoPartitionRng's srand48(173)), and the
+    --   only address-order dependence is the glibc qsort tie permutation
+    --   (QsortTieSites) - deterministic per libc.  Two runs of the same
+    --   input through the same build are byte-identical.
+    for g in OsageGraphs:
+        not uses_entropy(g)
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+-- Population = ENGINE-ENTRY graphs, unconditionally (the patchwork SPEC
+--   FIX 4 lesson: the early-return class is behavior ON the actor, not a
+--   different actor - osage has no engine-level empty-graph return
+--   anyway, EngineEntryPipeline).
+actor OsageEngine {
+    identified_by: OsageGraph
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface OsageLayout {
+    facing engine: OsageEngine
+
+    provides:
+        EngineEntry(engine, graph)
+        GraphInit(engine, graph)
+        ClusterScan(engine, graph)
+        LevelLayout(engine, graph)
+        EngineCleanup(engine, graph)
+}
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "The ortho router ownership.  The reference build HAS ORTHO compiled (config.h:292; probe: -Gsplines=ortho produces real axis-aligned multi-segment routes under -Kosage, and the ratio branch's `Orthogonal edges not yet supported` warning is DEAD - the ifndef-ORTHO guard, neatosplines.c:807-814, probe: ratio + ortho warns nothing).  osage therefore reaches the REAL orthoEdges from BOTH of its branches.  M2 scope (design doc section 1) restates splines=ortho as the P24 loud boundary, so W3 can ship the boundary and still pass every gate - but (a) which wave owns the ortho router itself (a W5c-class port or documented-unported forever), and (b) may W3 fix the port's W1 splines.rs:297-303, which implements the dead warning as LIVE (moot behind the boundary today, wrong against the oracle tomorrow)?  Proposed: W3 flips the warning to a documented-unreachable marker citing config.h:292 + the probe."
+
+open question "polyRects' stepSize <= 0 NULL path (pack.c:724-725) is the same unchecked-deref crash shape as the aspect SEGFAULT but is UNREACHABLE BY MATH (computeStep clamps its root to >= 1 at :87-88 and the d >= 0 assert at :82 cannot fail for real boxes). Sanctioned shape: documented-unreachable const-style marker, or the loud abort of patchwork ruling 2?  (The aspect crash itself follows ruling 2 as probe-pinned - rc 139 silent on the reference, loud named abort with the anchor in the port.)"
+
+open question "DualClaimCornerRule's -inf/-nan cluster bb: confirmed live on the reference (-v2 probe shows `cluster_y : 0.000000 0.000000 -inf -inf` and the `inf inf -nan -nan` intermediate) and byte-invisible on every probed renderer (plain/dot print no cluster boxes; the parent box's MIN/MAX absorbs the poison).  Confirm the port may rely on transcribed arithmetic with NO special pins (the patchwork ruling 3 pattern), or whether the -v2 trace bytes themselves should become a pin (they are Verbose-gated, so today they sit outside the byte gates)."
+
+open question "RatioBranchRule's dependency surface: neato_set_aspect / _neato_set_aspect / scaleBB (neatosplines.c:1023-1122) is the neato family's AspectState, which W1 landed as a seam (splines.rs:27-29 documents the family; the neato wave wires it).  Does W3 (a) wire the existing aspect surface for osage's ratio branch, (b) port the arithmetic into layout/osage/ (duplicating), or (c) defer the whole ratio branch behind a loud boundary until the neato wave lands it? The /72 *72 round-trip makes option (c) BYTE-WRONG for any input with a `ratio` attribute, so (a) is proposed if the surface exists."
+
+open question "Gate list ratification (see the wave report for the full proposal): the corner probes to pin in tests/osage_c.rs are (1) packmode=aspect rc 139 silent (crash-for-crash), (2) the sortv warning's missing-newline byte shape, (3) the -inf corner graph, (4) splines=\"\" no-routing, (5) ngk10_4/oldarrows' touch warning, (6) ratio=2's scaled coords (the round-trip), (7) the sortv=u ordering probe, (8) the zero-node-cluster 18-pt box.  Confirm the set and whether the corpus gains any osage-specific additions."
+
+------------------------------------------------------------
+-- Reconciliation notes for the design doc (2026-10-04 W3 distill)
+------------------------------------------------------------
+
+-- note "Design doc section 3.7's pipeline anchors CONFIRM at the cited
+--   lines: cluster_init_graph :46-63, mkClusters :281-315 (the doc's
+--   range; the function starts at :280's declaration line),
+--   layout :67-234, the putRects call :135-137, label growth :168-181,
+--   margin :183, translate :194-223, reposition :236-278, the ratio/
+--   else branches :324-335, dotneato_postprocess :336.  `support/
+--   pack.rs:1233` for put_rects is :1234 in the current tree (the pub
+--   fn line) - comment nit."
+-- note "The doc's diagnostic inventory needs the four-class split this
+--   spec pins (DiagnosticsInventory): the doc names the sortv warning
+--   and the margin-touch warning; the splines-spelling warning (via the
+--   engine's own setEdgeType) and the ortho touch variant (:623)
+--   complete the always-on set, and the whole Verbose>1 trace family
+--   plus the -v2-not-vv flag semantics (args.c:92-95) are new pins."
+-- note "The doc's `No RNG` for osage is CONFIRMED for lib/osage and the
+--   mainline, with the ortho partition exception pinned in
+--   OrthoPartitionRng (fixed seed 173, nsegs draws) - the doc's blanket
+--   claim should be read subject to that gate."
+
+------------------------------------------------------------
+-- Controller rulings (2026-10-04, W3 dispatch)
+------------------------------------------------------------
+--
+-- RULING 1 (open question 1, ORTHO ownership): W3 OWNS the ortho
+--   router port (ortho.c / maze.c / partition.c; partition's
+--   srand48(173) stream rides rng.rs per OrthoPartitionRng).  osage
+--   reaches the real orthoEdges from BOTH branches and the reference
+--   has ORTHO compiled (config.h:292), so any boundary would be
+--   byte-wrong for splines=ortho inputs.  The Excludes line naming
+--   "orthoEdges' router internals" is SUPERSEDED by this ruling:
+--   those internals move INTO W3 scope.  The same ruling flips the W1
+--   splines.rs:297-303 dead-warning implementation (`#ifndef ORTHO`,
+--   neatosplines.c:807-814) to a documented-unreachable marker citing
+--   config.h:292 + the ratio+ortho silent probe - as shipped it is a
+--   live epsilon-0 violation class (the port warns where C routes
+--   silently).
+--
+-- RULING 2 (open question 2, polyRects stepSize <= 0): a
+--   DOCUMENTED-UNREACHABLE marker with the math in the comment
+--   (computeStep clamps its root >= 1, pack.c:87-88; the d >= 0
+--   assert at :82 cannot fail for real boxes) - the glibc_qsort
+--   documented-invariant shape, NOT a loud abort.  Patchwork ruling 2
+--   stays scoped to REACHABLE crashes (packmode=aspect's rc 139 keeps
+--   the crash-for-crash abort).
+--
+-- RULING 3 (open question 3, DualClaimCornerRule's -inf/-nan bb):
+--   RATIFIED - transcribed arithmetic only, NO special pins; the -v2
+--   trace family stays documented-unported, outside the byte gates
+--   (the patchwork ruling 3 pattern).
+--
+-- RULING 4 (open question 4, RatioBranchRule's dependency surface):
+--   option (a) RATIFIED - wire the existing W1
+--   AspectState/neato_set_aspect seam (splines.rs:27-29); small seam
+--   adjustments are allowed within (a), duplicate copies are banned;
+--   the PS2INCH /72 *72 round-trip is byte-visible and preserved
+--   as-is.
+--
+-- RULING 5 (open question 5, gates): all 8 proposed osage_c.rs pins
+--   RATIFIED as proposed; NO corpus additions (the crafted pin inputs
+--   cover the corners); the -v2-not--vv flag semantics (args.c:92-95)
+--   go into the pin comments.
+--
+-- Dispatch note (controller, same day): Tier A order is W5 implementer
+--   first (longest pole), W3/W4 staggered after; this spec + rulings
+--   commit with the W2 close docs pass.  No commit by the distiller.
