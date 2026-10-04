@@ -1979,6 +1979,7 @@ fn clip_and_install(
         arrowsize,
         arrowsize,
         &mut st.graph_mut(bb_owner).bb,
+        false,
     );
 
     // the install: `new_spline(fe, pn)` allocated the record; C writes

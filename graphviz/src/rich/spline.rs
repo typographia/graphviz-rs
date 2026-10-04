@@ -371,8 +371,8 @@ pub fn make_straight_edges(
     if e_cnt == 1 {
         let (tc, hc, tp, hp, ts, hs, sf, ef, arsz) = &specs[0];
         out.push(clip_and_install(
-            &dumb, ts, hs, *tc, *hc, tp, hp, *sf, *ef, penwidth, penwidth, *arsz, *arsz, bb,
-        ));
+            &dumb, ts, hs, *tc, *hc, tp, hp, *sf, *ef, penwidth, penwidth, *arsz, *arsz, bb, false,
+    ));
         return out;
     }
     let mut del = (0.0, 0.0);
@@ -402,8 +402,8 @@ pub fn make_straight_edges(
             dumber.reverse();
         }
         out.push(clip_and_install(
-            &dumber, ts, hs, *tc, *hc, tp, hp, *sf, *ef, penwidth, penwidth, *arsz, *arsz, bb,
-        ));
+            &dumber, ts, hs, *tc, *hc, tp, hp, *sf, *ef, penwidth, penwidth, *arsz, *arsz, bb, false,
+    ));
         dumb[1] = (dumb[1].0 + del.0, dumb[1].1 + del.1);
         dumb[2] = (dumb[2].0 + del.0, dumb[2].1 + del.1);
     }
@@ -494,8 +494,8 @@ fn self_left(
         label_positions.push(label_pos);
         out.push(clip_and_install(
             &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
-            arrowsize, arrowsize, bb,
-        ));
+            arrowsize, arrowsize, bb, false,
+    ));
     }
     (out, label_positions)
 }
@@ -570,8 +570,8 @@ fn self_top(
         label_positions.push(label_pos);
         out.push(clip_and_install(
             &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
-            arrowsize, arrowsize, bb,
-        ));
+            arrowsize, arrowsize, bb, false,
+    ));
     }
     (out, label_positions)
 }
@@ -632,8 +632,8 @@ fn self_bottom(
         label_positions.push(label_pos);
         out.push(clip_and_install(
             &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
-            arrowsize, arrowsize, bb,
-        ));
+            arrowsize, arrowsize, bb, false,
+    ));
     }
     (out, label_positions)
 }
@@ -828,8 +828,8 @@ pub fn self_right(
         label_positions.push(label_pos);
         out.push(clip_and_install(
             &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
-            arrowsize, arrowsize, bb,
-        ));
+            arrowsize, arrowsize, bb, false,
+    ));
     }
     (out, label_positions)
 }

@@ -10,6 +10,7 @@
 //! per-component entry, pack.rs's module-docs gap closed).
 
 pub mod ccomps;
+pub(crate) mod ortho;
 pub mod pack;
 pub mod pathplan;
 pub mod routespl;

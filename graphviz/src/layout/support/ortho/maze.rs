@@ -39,8 +39,8 @@ pub(crate) struct Oset<T: OsetKey> {
     /// list, its `right` the LEFT list — dttree.c's reversed naming); slot 1
     /// parks the current root (slot 0 is shared by both split-list heads
     /// during the walk, so the root needs its own slot).
-    nodes: Vec<Onode<T>>,
-    root: usize,
+    pub(crate) nodes: Vec<Onode<T>>,
+    pub(crate) root: usize,
     /// the search walk's split-list tails (`l` and `r`) and the found node.
     l_last: usize,
     r_last: usize,
@@ -49,10 +49,10 @@ pub(crate) struct Oset<T: OsetKey> {
 
 const NIL: usize = usize::MAX;
 
-struct Onode<T> {
-    left: usize,
-    right: usize,
-    item: Option<T>,
+pub(crate) struct Onode<T> {
+    pub(crate) left: usize,
+    pub(crate) right: usize,
+    pub(crate) item: Option<T>,
 }
 
 impl<T: OsetKey> Default for Oset<T> {
@@ -111,20 +111,20 @@ impl<T: OsetKey> Oset<T> {
         if self.root == NIL {
             return;
         }
+        // the in-order collect (left, node, right — dtflatten's comparator
+        // order; preorder+reverse is NOT in-order and mislinks the spine)
         let mut order = Vec::new();
-        let mut stack = vec![self.root];
-        while let Some(ix) = stack.pop() {
-            let (l, r) = (self.nodes[ix].left, self.nodes[ix].right);
-            if r != NIL {
-                stack.push(r);
+        let mut stack: Vec<usize> = Vec::new();
+        let mut cur = self.root;
+        while cur != NIL || !stack.is_empty() {
+            while cur != NIL {
+                stack.push(cur);
+                cur = self.nodes[cur].left;
             }
-            if l != NIL {
-                stack.push(l);
-            }
+            let ix = stack.pop().expect("non-empty");
             order.push(ix);
+            cur = self.nodes[ix].right;
         }
-        // the stack walk pushes right-before-left; reverse for in-order
-        order.reverse();
         for w in order.windows(2) {
             self.nodes[w[0]].left = NIL;
             self.nodes[w[0]].right = w[1];
@@ -133,6 +133,15 @@ impl<T: OsetKey> Oset<T> {
         self.nodes[last].left = NIL;
         self.nodes[last].right = NIL;
         self.root = order[0];
+    }
+
+    /// The leaf's arena slot (the tree node at `tree_ix`'s payload).
+    pub(crate) fn leaf_arena_ix(&self, tree_ix: usize) -> usize {
+        self.nodes[tree_ix]
+            .item
+            .as_ref()
+            .unwrap_or_else(|| panic!("leaf_arena_ix: empty node {} (root {}, len {})", tree_ix, self.root, self.nodes.len()))
+            .arena_ix()
     }
 
     /// The in-order sequence of arena indices AFTER a [`Oset::flatten`] (the
@@ -324,7 +333,7 @@ pub(crate) struct Sedge {
 pub(crate) struct Sgraph {
     pub nodes: Vec<Snode>,
     pub edges: Vec<Sedge>,
-    live_nodes: usize,
+    pub(crate) live_nodes: usize,
     save_nnodes: usize,
     save_nedges: usize,
 }
@@ -332,6 +341,10 @@ pub(crate) struct Sgraph {
 impl Sgraph {
     pub(crate) fn nnodes(&self) -> usize {
         self.live_nodes
+    }
+    /// the `&mut [Snode]` the PQ ops take (the C code passes `g->nodes`).
+    pub(crate) fn nodes_mut(&mut self) -> &mut [Snode] {
+        &mut self.nodes
     }
 }
 
@@ -443,12 +456,17 @@ impl Pq {
         Ok(())
     }
 
-    /// fPQ.c:47-62 — `PQupheap` (the max-heap on `n_val`).
+    /// fPQ.c:47-62 — `PQupheap` (the max-heap on `n_val`).  The walk's
+    /// sentinel is C's `pq->pq[0] = &pq->guard` — a zero-valued snode — so
+    /// the loop reads `N_VAL(guard) < v`; every value PQ_insert stores is
+    /// `<= 0` (the `from` node's 0, or the negated distances), so the guard
+    /// test is always false and the walk stops at slot 0 exactly as C's
+    /// does.  The port's guard slot is index 0 with no payload.
     fn upheap(&mut self, mut k: usize, nodes: &mut [Snode]) {
         let x = self.pq[k];
         let v = nodes[x].n_val;
         let mut next = k / 2;
-        while nodes[self.pq[next]].n_val < v {
+        while next > 0 && nodes[self.pq[next]].n_val < v {
             self.pq[k] = self.pq[next];
             nodes[self.pq[k]].n_idx = k;
             k = next;
@@ -621,7 +639,9 @@ pub(crate) struct Channel {
     pub cp: usize,
     pub p: (f64, f64),
     /// (route index, segment index) in assign order.
-    pub seg_list: Vec<(usize, usize)>,
+    /// the assigned segments' flat-arena indices (ortho.c's `seg_list` of
+    /// `segment*`).
+    pub seg_list: Vec<usize>,
     pub g: Option<RawGraph>,
 }
 
@@ -698,7 +718,8 @@ impl ChanSet {
         self.tree.match_(key, &cmp)
     }
 
-    /// `dtflatten` — the in-order channel sequence.
+    /// `dtflatten` — the in-order channel sequence (the spine walk's slots
+    /// ARE the channel arena indices).
     pub(crate) fn flatten(&mut self) -> Vec<usize> {
         self.tree.flatten();
         self.tree.spine()
@@ -751,8 +772,9 @@ impl ChanDict {
     /// `addChan` (ortho.c:288-302).
     pub(crate) fn add_chan(&mut self, chan: Channel, j: f64) {
         let cmp = |a: &f64, b: &f64| dcmpid(a, b);
+        // `dtmatch` returns the item's arena slot directly
         let item_ix = match self.tree.match_(&j, &cmp) {
-            Some(leaf_ix) => self.leaf_item_ix(leaf_ix),
+            Some(item_ix) => item_ix,
             None => {
                 let ix = self.arena.len();
                 self.arena.push(ChanItem {
@@ -766,26 +788,31 @@ impl ChanDict {
         self.arena[item_ix].chans.insert(chan);
     }
 
-    fn leaf_item_ix(&self, tree_ix: usize) -> usize {
-        self.tree.item_arena_ix(tree_ix)
-    }
-
-    /// `dtflatten(chans)` — the in-order item sequence.
+    /// `dtflatten(chans)` — the in-order item sequence (the spine walk's
+    /// slots ARE the item arena indices).
     pub(crate) fn flatten(&mut self) -> Vec<usize> {
         self.tree.flatten();
-        let mut out = Vec::new();
-        for tree_ix in self.tree.spine() {
-            out.push(self.leaf_item_ix(tree_ix));
-        }
-        out
+        self.tree.spine()
     }
 
     /// `chanSearch`'s two-step lookup (ortho.c:383-392) — the coordinate,
     /// then the containing channel; returns (item ix, channel arena ix).
     pub(crate) fn search(&mut self, coord: f64, p: (f64, f64)) -> Option<(usize, usize)> {
         let cmp = |a: &f64, b: &f64| dcmpid(a, b);
-        let item_ix = self.tree.match_(&coord, &cmp)?;
-        Some((item_ix, self.arena[item_ix].chans.match_(&p)?))
+        let item_ix = match self.tree.match_(&coord, &cmp) {
+            Some(ix) => ix,
+            None => {
+                
+                return None;
+            }
+        };
+        match self.arena[item_ix].chans.match_(&p) {
+            Some(ci) => Some((item_ix, ci)),
+            None => {
+                
+                None
+            }
+        }
     }
 }
 
@@ -838,9 +865,16 @@ impl Maze {
 
 /// maze.c:136-191 — `updateWt`/`updateWts` (`ep` is C's `sedge* ep`).
 pub(crate) fn update_wts(mz: &mut Maze, cp_ix: usize, ep: Option<usize>) {
+    let cp = mz.cell(cp_ix).clone();
+    update_wts_ref(&mut mz.sg, &cp, ep);
+}
+
+/// [`update_wts`] with the cell taken by reference (the route walk's borrow
+/// split: the cell is read while the graph mutates).
+pub(crate) fn update_wts_ref(sg: &mut Sgraph, cp: &Cell, ep: Option<usize>) {
     const BIG: f64 = 16384.0;
     let chan = |w: f64| (w - 3.0) / 2.0;
-    let cp_bb = mz.cell(cp_ix).bb;
+    let cp_bb = cp.bb;
     let is_bend = |g: &Sgraph, e: usize| {
         g.nodes[g.edges[e].v1].is_vert != g.nodes[g.edges[e].v2].is_vert
     };
@@ -849,24 +883,22 @@ pub(crate) fn update_wts(mz: &mut Maze, cp_ix: usize, ep: Option<usize>) {
     let vsz = chan(cp_bb.1 .0 - cp_bb.0.0);
     let minsz = hsz.min(vsz);
 
-    let (nedges, edges) = {
-        let cp = mz.cell(cp_ix);
-        (cp.nedges, cp.edges.clone())
-    };
+    let (nedges, edges) = (cp.nedges, cp.edges.clone());
     // bend edges are added first
     let mut i = 0usize;
     while i < nedges {
         let e = edges[i];
-        if !is_bend(&mz.sg, e) {
+        if !is_bend(sg, e) {
             break;
         }
-        update_wt(&mut mz.sg, e, minsz);
+        update_wt(sg, e, minsz);
         i += 1;
     }
     while i < nedges {
         let e = edges[i];
-        if is_bend(&mz.sg, e) || Some(e) == ep {
-            update_wt(&mut mz.sg, e, if horz(&mz.sg, e) { hsz } else { vsz });
+        if is_bend(sg, e) || Some(e) == ep {
+            let w = if horz(sg, e) { hsz } else { vsz };
+            update_wt(sg, e, w);
         }
         i += 1;
     }
@@ -886,12 +918,12 @@ fn update_wt(g: &mut Sgraph, e: usize, sz: f64) {
 fn mark_small(mz: &mut Maze, sg: &Sgraph, cp_ix: usize) {
     let chan = |w: f64| (w - 3.0) / 2.0;
     let is_small = |v: f64| chan(v) < 2.0;
-    let (cp_bb, cp_sides) = {
+    let (cp_bb, cp_sides0) = {
         let cp = mz.cell(cp_ix);
         (cp.bb, cp.sides.clone())
     };
     if is_small(cp_bb.1 .1 - cp_bb.0.1) {
-        for onp_ix in cp_sides.into_iter().flatten() {
+        for onp_ix in cp_sides0.clone().into_iter().flatten() {
             if !sg.nodes[onp_ix].is_vert {
                 continue;
             }
@@ -902,7 +934,7 @@ fn mark_small(mz: &mut Maze, sg: &Sgraph, cp_ix: usize) {
                     mz.cell_mut(ocp).flags |= MZ_SMALLV;
                     let mut onp = mz.cell(ocp).sides.get(M_RIGHT).copied().flatten();
                     while let Some(on) = onp {
-                        if mz.is_node_cell_of_snode(&sg, on, 1) {
+                        if mz.is_node_cell_of_snode(&sg.nodes[on], 1) {
                             break;
                         }
                         ocp = sg.nodes[on].cells[1].expect("cells[1]");
@@ -916,7 +948,7 @@ fn mark_small(mz: &mut Maze, sg: &Sgraph, cp_ix: usize) {
                     mz.cell_mut(ocp).flags |= MZ_SMALLV;
                     let mut onp = mz.cell(ocp).sides.get(M_LEFT).copied().flatten();
                     while let Some(on) = onp {
-                        if mz.is_node_cell_of_snode(&sg, on, 0) {
+                        if mz.is_node_cell_of_snode(&sg.nodes[on], 0) {
                             break;
                         }
                         ocp = sg.nodes[on].cells[0].expect("cells[0]");
@@ -928,7 +960,7 @@ fn mark_small(mz: &mut Maze, sg: &Sgraph, cp_ix: usize) {
         }
     }
     if is_small(cp_bb.1 .0 - cp_bb.0.0) {
-        for onp_ix in cp_sides.into_iter().flatten() {
+        for onp_ix in cp_sides0.into_iter().flatten() {
             if sg.nodes[onp_ix].is_vert {
                 continue;
             }
@@ -939,7 +971,7 @@ fn mark_small(mz: &mut Maze, sg: &Sgraph, cp_ix: usize) {
                     mz.cell_mut(ocp).flags |= MZ_SMALLH;
                     let mut onp = mz.cell(ocp).sides.get(M_TOP).copied().flatten();
                     while let Some(on) = onp {
-                        if mz.is_node_cell_of_snode(&sg, on, 1) {
+                        if mz.is_node_cell_of_snode(&sg.nodes[on], 1) {
                             break;
                         }
                         ocp = sg.nodes[on].cells[1].expect("cells[1]");
@@ -953,7 +985,7 @@ fn mark_small(mz: &mut Maze, sg: &Sgraph, cp_ix: usize) {
                     mz.cell_mut(ocp).flags |= MZ_SMALLH;
                     let mut onp = mz.cell(ocp).sides.get(M_BOTTOM).copied().flatten();
                     while let Some(on) = onp {
-                        if mz.is_node_cell_of_snode(&sg, on, 0) {
+                        if mz.is_node_cell_of_snode(&sg.nodes[on], 0) {
                             break;
                         }
                         ocp = sg.nodes[on].cells[0].expect("cells[0]");
@@ -968,8 +1000,8 @@ fn mark_small(mz: &mut Maze, sg: &Sgraph, cp_ix: usize) {
 
 impl Maze {
     /// `IsNode(onp->cells[k])` — the flag test on the snode's k-th cell.
-    fn is_node_cell_of_snode(&self, sg: &Snode, _on: usize, k: usize) -> bool {
-        match sg.cells[k] {
+    fn is_node_cell_of_snode(&self, node: &Snode, k: usize) -> bool {
+        match node.cells[k] {
             Some(ix) => self.is_node(ix),
             None => false,
         }
@@ -1044,7 +1076,7 @@ impl PointDict {
 
 /// maze.c:289-305 — `findSVert` (the dict probe-or-create).
 fn find_svert(g: &mut Sgraph, dict: &mut PointDict, p: Pt, is_vert: bool) -> usize {
-    if let Some(&np) = dict.get(p) {
+    if let Some(np) = dict.get(p) {
         return np;
     }
     let np = create_snode(g);
@@ -1237,4 +1269,146 @@ pub(crate) fn mk_maze(coords: &[Pt], sizes: &[(f64, f64)], rng: &mut Lcg48) -> O
 
     mk_maze_graph(&mut mp, bb);
     Some(mp)
+}
+
+#[cfg(test)]
+mod dict_dbg {
+    use super::*;
+
+    #[test]
+    fn dbg_dict() {
+        let mut d = ChanDict::new();
+        d.add_chan(Channel { cp: 1, p: (-45.0, -9.0), seg_list: vec![], g: None }, 0.0);
+        d.add_chan(Channel { cp: 6, p: (45.0, 63.0), seg_list: vec![], g: None }, 0.0);
+        d.add_chan(Channel { cp: 10, p: (117.0, 153.0), seg_list: vec![], g: None }, 0.0);
+        d.add_chan(Channel { cp: 8, p: (-45.0, 153.0), seg_list: vec![], g: None }, -36.0);
+        let r = d.search(0.0, (45.0, 45.0));
+        eprintln!("search(0.0,(45,45)) = {:?}", r);
+        assert!(r.is_some());
+    }
+}
+
+#[cfg(test)]
+mod oset_dbg {
+    use super::*;
+
+    #[derive(Clone)]
+    struct Leaf {
+        key: f64,
+        ix: usize,
+    }
+    impl OsetKey for Leaf {
+        type Key = f64;
+        fn oset_key(&self) -> Self::Key {
+            self.key
+        }
+        fn arena_ix(&self) -> usize {
+            self.ix
+        }
+    }
+
+    #[test]
+    fn dbg_oset_search() {
+        let keys = [-36.0f64, 0.0, 36.0];
+        // the real extract order: v=-36 first, then the three v=0 (the 2nd
+        // and 3rd take the dtmatch-found path), then v=36
+        {
+            let mut t: Oset<Leaf> = Oset::default();
+            let cmp = |a: &f64, b: &f64| dcmpid(a, b);
+            let seq: [(f64, usize); 5] = [(-36.0, 0), (0.0, 1), (0.0, 1), (0.0, 1), (36.0, 3)];
+            for (k, ix) in seq {
+                if t.match_(&k, &cmp).is_none() {
+                    t.insert(Leaf { key: k, ix }, &cmp).err().map(|_| panic!("dup"));
+                }
+            }
+            for (i, &k) in [[-36.0, 0.0, 36.0].iter().next().unwrap(), &0.0, &36.0].iter().enumerate() {
+                let r = t.match_(k, &cmp);
+                eprintln!("real-order match({}) = {:?} at {}", k, r, i);
+            }
+        }
+        let mut t: Oset<Leaf> = Oset::default();
+        let cmp = |a: &f64, b: &f64| dcmpid(a, b);
+        for (i, &k) in keys.iter().enumerate() {
+            t.insert(Leaf { key: k, ix: i }, &cmp).err().map(|_| panic!("dup"));
+        }
+        for (i, &k) in keys.iter().enumerate() {
+            let r = t.match_(&k, &cmp);
+            eprintln!("match({}) = {:?} (want {})", k, r, i);
+            assert_eq!(r, Some(i));
+        }
+        // the interleave that the real run does: flatten, then match
+        t.flatten();
+        for (i, &k) in keys.iter().enumerate() {
+            let r = t.match_(&k, &cmp);
+            eprintln!("post-flatten match({}) = {:?} (want {})", k, r, i);
+            assert_eq!(r, Some(i));
+        }
+    }
+}
+
+#[cfg(test)]
+mod oset_dbg2 {
+    use super::*;
+
+    #[derive(Clone)]
+    struct L2 {
+        key: f64,
+        ix: usize,
+    }
+    impl OsetKey for L2 {
+        type Key = f64;
+        fn oset_key(&self) -> Self::Key {
+            self.key
+        }
+        fn arena_ix(&self) -> usize {
+            self.ix
+        }
+    }
+
+    fn validate(t: &Oset<L2>, keys: &[f64]) -> bool {
+        // walk from root, collect in-order, compare with sorted keys
+        let mut out = Vec::new();
+        let mut stack = vec![];
+        let mut cur = {
+            // mirror the fields via a probe match — read through spine after
+            // flatten instead; here walk raw via the public nodes
+            t.root
+        };
+        while cur != NIL || !stack.is_empty() {
+            while cur != NIL {
+                stack.push(cur);
+                cur = t.nodes[cur].left;
+            }
+            let ix = stack.pop().unwrap();
+            out.push(t.nodes[ix].item.as_ref().map(|l| l.key).unwrap_or(f64::NAN));
+            cur = t.nodes[ix].right;
+        }
+        let mut want: Vec<f64> = keys.to_vec();
+        want.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let ok = out == want;
+        if !ok {
+            eprintln!("INVALID: {:?} want {:?}", out, want);
+        }
+        ok
+    }
+
+    #[test]
+    fn dbg_flatten_repeat() {
+        let mut t: Oset<L2> = Oset::default();
+        let cmp = |a: &f64, b: &f64| dcmpid(a, b);
+        let seq: [(f64, usize); 5] = [(-36.0, 0), (0.0, 1), (0.0, 1), (0.0, 1), (36.0, 3)];
+        for (k, ix) in seq {
+            if t.match_(&k, &cmp).is_none() {
+                let _ = t.insert(L2 { key: k, ix }, &cmp);
+            }
+        }
+        let keys = [-36.0f64, 0.0, 36.0];
+        for round in 0..4 {
+            t.flatten();
+            assert!(validate(&t, &keys), "round {}", round);
+            for k in keys {
+                assert!(t.match_(&k, &cmp).is_some(), "round {} key {}", round, k);
+            }
+        }
+    }
 }

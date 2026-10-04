@@ -319,6 +319,11 @@ pub fn node_font(graph: &Graph, id: NodeId) -> FontInfo {
     }
 }
 
+/// const.h:61/:63 — `DEFAULT_FONTSIZE 14.0` / `MIN_FONTSIZE 1.0` (the
+/// render/plain.rs constants' shared twins; the engine-side inits read them).
+pub const DEFAULT_FONTSIZE: f64 = 14.0;
+pub const MIN_FONTSIZE: f64 = 1.0;
+
 /// C's `agnameof` anonymous fallback writes into ONE static 32-byte buffer
 /// (id.c:159-165), so the `strdup_and_subst_obj0` prelude — which computes
 /// several object names into the `g_str`/`t_str`/`h_str`/`n_str` POINTERS

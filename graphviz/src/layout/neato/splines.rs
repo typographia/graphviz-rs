@@ -294,13 +294,13 @@ pub fn spline_edges0(
     if et == crate::layout::neato::state::EDGETYPE_NONE {
         return;
     }
-    let et = if et == crate::layout::neato::state::EDGETYPE_ORTHO {
-        // the ORTHO-less build (config.h has no ORTHO): neatosplines.c:725-731
-        diag.push((DiagLevel::Warn, "Orthogonal edges not yet supported\n".to_string()));
-        crate::layout::neato::state::EDGETYPE_PLINE
-    } else {
-        et
-    };
+    // the `#ifndef ORTHO` warning arm (neatosplines.c:807-814) is DEAD in
+    // the reference build — config.h:292 `#define ORTHO 1` — and the probe
+    // confirms the oracle's silence: `graph { ratio=2; splines=ortho; …}` under
+    // -Kosage warns NOTHING and routes for real.  W3 (ruling 1) owns the
+    // router, so this driver must never warn; the W5 neato wave routes ORTHO
+    // through [`crate::layout::support::ortho`] like every other type.
+    let _ = et;
     let _ = splines_attr;
     let _ = et;
     // spline_edges1(g, et) — the driver below

@@ -152,9 +152,11 @@ fn sub_pointf(p: Pt, q: Pt) -> Pt {
     (p.0 - q.0, p.1 - q.1)
 }
 
-/// geomprocs.h's `perp` — the coordinate exchange (`(y, x)`).
+/// geomprocs.h:140-145 — `perp`: the 90° rotation `(-y, x)` (NOT the
+/// coordinate swap — the negation is what makes the vertical pass's flipped
+/// frame the mirror the trapezoidation expects).
 fn perp(p: Pt) -> Pt {
-    (p.1, p.0)
+    (-p.1, p.0)
 }
 
 /// partition.c:179-186 — `get_angle`.
@@ -322,12 +324,14 @@ fn make_new_monotone_poly(
     ms.chain[j].vnum = v1 as i32;
 
     let chain = &mut ms.chain;
-    chain[i].next = chain[p].next;
-    chain[chain[p].next as usize].prev = i as i32;
+    let pn = chain[p].next;
+    let qprev = chain[q].prev;
+    chain[i].next = pn;
+    chain[pn as usize].prev = i as i32;
     chain[i].prev = j as i32;
     chain[j].next = i as i32;
-    chain[j].prev = chain[q].prev;
-    chain[chain[q].prev as usize].next = j as i32;
+    chain[j].prev = qprev;
+    chain[qprev as usize].next = j as i32;
 
     chain[p].next = q as i32;
     chain[q].prev = p as i32;
@@ -667,15 +671,18 @@ pub(crate) fn partition(
         return None;
     }
     let hor_decomp = monotonate_trapezoids(nsegs, &segs, &hor_traps, false);
+    
 
     gen_segments(cells, bb, &mut segs, true);
     generate_random_ordering(nsegs, &mut permute, rng);
     let ver_traps = construct_trapezoids(&mut segs, &permute);
+    
     if ver_traps.is_empty() {
         crate::common::raw_stderr("vertical trapezoid construction failed\n");
         return None;
     }
     let vert_decomp = monotonate_trapezoids(nsegs, &segs, &ver_traps, true);
+    
 
     let mut rs = Vec::new();
     for v in &vert_decomp {
@@ -1461,4 +1468,59 @@ pub(crate) fn construct_trapezoids(seg: &mut [Segment], permute: &[usize]) -> Ve
         return Vec::new();
     }
     seidel.tr
+}
+
+#[cfg(test)]
+mod trap_dbg {
+    use super::*;
+
+    #[test]
+    fn dbg_traps() {
+        let cells = vec![((-9.0, 0.0), (45.0, 36.0)), ((63.0, 0.0), (117.0, 36.0))];
+        let bb = ((-45.0, -72.0), (153.0, 72.0));
+        let nsegs = 4 * 3;
+        let mut segs = vec![Segment::default(); nsegs + 1];
+        gen_segments(&cells, bb, &mut segs, false);
+        let mut rng = crate::common::rng::Lcg48::new(173);
+        let mut permute = vec![0usize; nsegs];
+        generate_random_ordering(nsegs, &mut permute, &mut rng);
+        eprintln!("permute: {:?}", permute);
+        for k in 1..=nsegs {
+            eprintln!(
+                "s {} ({},{})({},{}) n={} p={}",
+                k, segs[k].v0.0, segs[k].v0.1, segs[k].v1.0, segs[k].v1.1, segs[k].next, segs[k].prev
+            );
+        }
+        let tr = construct_trapezoids(&mut segs, &permute);
+        eprintln!("ntraps {}", tr.len());
+        let hd = monotonate_trapezoids(nsegs, &segs, &tr, false);
+        eprintln!("hor_decomp {} :", hd.len());
+        for b in &hd {
+            eprintln!("d {} {} {} {}", b.0 .0, b.0 .1, b.1 .0, b.1 .1);
+        }
+        for (k, t) in tr.iter().enumerate() {
+            eprintln!(
+                "t {} {} {} ({},{})({},{}) u {} {} d {} {} sink {} usave {} uside {} v{}",
+                k, t.lseg, t.rseg, t.hi.0, t.hi.1, t.lo.0, t.lo.1,
+                t.u0, t.u1, t.d0, t.d1, t.sink, t.usave, t.uside, t.is_valid as i32
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod part_dbg {
+    use super::partition;
+    #[test]
+    fn dbg_partition() {
+        // the debug dumps key on ORTHO_DBG; set it outside (cargo env)
+        let cells = vec![((-9.0, 0.0), (45.0, 36.0)), ((63.0, 0.0), (117.0, 36.0))];
+        let bb = ((-45.0, -72.0), (153.0, 72.0));
+        let mut rng = crate::common::rng::Lcg48::new(173);
+        let rs = partition(&cells, bb, &mut rng).unwrap();
+        eprintln!("final {} :", rs.len());
+        for b in &rs {
+            eprintln!("r {} {} {} {}", b.0 .0, b.0 .1, b.1 .0, b.1 .1);
+        }
+    }
 }

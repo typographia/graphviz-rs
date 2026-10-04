@@ -31,6 +31,10 @@
 
 use crate::cgraph::model::{Bezier, Pt};
 
+// the side bits the self-arc dispatch reads (shapes.rs's consts; the C
+// spellings are types.h BOTTOM|RIGHT|TOP|LEFT)
+use crate::common::shape::{SIDE_BOTTOM, SIDE_LEFT, SIDE_RIGHT, SIDE_TOP};
+
 /// C `gv_isspace` — the byte set `numFields` and the spline scan skip.
 pub(crate) fn gv_isspace(c: u8) -> bool {
     matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C)
@@ -1177,6 +1181,7 @@ fn shape_clip0(inside: &dyn Fn(Pt) -> bool, coord: Pt, curve: &mut [Pt; 4], left
 /// `head_*` arguments are the (possibly swapped) clip sides, and its
 /// `sflag0`/`eflag0` the post-`arrow_clip` resolution.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)] // C's parameter list, transcribed
 pub fn clip_and_install(
     ps: &[Pt],
     tail_shape: &EndShape<'_>,
@@ -1192,6 +1197,7 @@ pub fn clip_and_install(
     tail_arrowsize: f64,
     head_arrowsize: f64,
     bb: &mut (Pt, Pt),
+    ortho: bool,
 ) -> Bezier {
     let pn = ps.len();
     let mut ps = ps.to_vec();
@@ -1250,29 +1256,43 @@ pub fn clip_and_install(
         }
         end -= 3;
     }
-    // arrow_clip's non-ortho half (splines.c:92-97) — the caller resolved
-    // the flags/merges and swapped them for `j`
-    if sflag0 != 0 {
-        start = arrow_start_clip(
-            tail_penwidth,
-            tail_arrowsize,
+    // arrow_clip's two halves (splines.c:88-97): `info->isOrtho` runs
+    // arrowOrthoClip (one call, both flags); the plain arm runs the
+    // start/end clips in order
+    if ortho {
+        arrow_ortho_clip(
+            tail_penwidth.max(head_penwidth),
+            tail_arrowsize.max(head_arrowsize),
             &mut ps,
             start,
             end,
             &mut ends,
             sflag0,
-        );
-    }
-    if eflag0 != 0 {
-        end = arrow_end_clip(
-            head_penwidth,
-            head_arrowsize,
-            &mut ps,
-            start,
-            end,
-            &mut ends,
             eflag0,
         );
+    } else {
+        if sflag0 != 0 {
+            start = arrow_start_clip(
+                tail_penwidth,
+                tail_arrowsize,
+                &mut ps,
+                start,
+                end,
+                &mut ends,
+                sflag0,
+            );
+        }
+        if eflag0 != 0 {
+            end = arrow_end_clip(
+                head_penwidth,
+                head_arrowsize,
+                &mut ps,
+                start,
+                end,
+                &mut ends,
+                eflag0,
+            );
+        }
     }
     // install: the list carries every point from `start` through `end + 3`,
     // and the box grows per three-point segment
@@ -1392,14 +1412,14 @@ fn self_right(arcs: &mut [SelfArc], cnt: usize, stepx: f64, sizey: f64, clip: &m
     let stepy = (sizey / 2.0 / cnt as f64).max(2.0);
     let np = a0.np;
     let (tp, hp) = (a0.tp, a0.hp);
-    let mut sgn = if tp.y >= hp.y { 1.0 } else { -1.0 };
+    let mut sgn = if tp.1 >= hp.1 { 1.0 } else { -1.0 };
     let mut dx = a0.rw;
     let mut dy = 0.0f64;
     // the point_pair adjustment (splines.c:1005-1010): the top-right/
     // bottom-right corner pairs — exact box corners share the other port's
     // y — run the arc the other way
     let pair = convert_sides_to_points(a0.tail_side, a0.head_side);
-    if (pair == 32 || pair == 65) && tp.y == hp.y {
+    if (pair == 32 || pair == 65) && tp.1 == hp.1 {
         sgn = -sgn;
     }
     let mut tx = dx.min(3.0 * (np.0 + dx - tp.0));
@@ -1436,11 +1456,11 @@ fn self_left(arcs: &mut [SelfArc], cnt: usize, stepx: f64, sizey: f64, clip: &mu
     let stepy = (sizey / 2.0 / cnt as f64).max(2.0);
     let np = a0.np;
     let (tp, hp) = (a0.tp, a0.hp);
-    let mut sgn = if tp.y >= hp.y { 1.0 } else { -1.0 };
+    let mut sgn = if tp.1 >= hp.1 { 1.0 } else { -1.0 };
     let mut dx = a0.lw;
     let mut dy = 0.0f64;
     let pair = convert_sides_to_points(a0.tail_side, a0.head_side);
-    if (pair == 12 || pair == 67) && tp.y == hp.y {
+    if (pair == 12 || pair == 67) && tp.1 == hp.1 {
         sgn = -sgn;
     }
     let mut tx = dx.min(3.0 * (tp.0 + dx - np.0));
@@ -1564,5 +1584,128 @@ fn self_bottom(arcs: &mut [SelfArc], cnt: usize, sizex: f64, stepy: f64, clip: &
             }
         }
         clip(i, points);
+    }
+}
+
+
+/// C: `arrowOrthoClip` (arrows.c:350-437) — the ORTHO arm of `arrowClip`:
+/// the axis-aligned polyline shrinks the ARROW (not the spline) to fit the
+/// last segment at either end.  The two arrow lengths read the same edge
+/// attributes `arrow_length(e, flag)` does (the penwidth/arrowsize pair).
+#[allow(clippy::too_many_arguments)]
+pub fn arrow_ortho_clip(
+    penwidth: f64,
+    arrowsize: f64,
+    ps: &mut [Pt],
+    startp: usize,
+    endp: usize,
+    spl: &mut BezierEnds,
+    sflag: u32,
+    eflag: u32,
+) {
+    let dist = |p: Pt, q: Pt| ((p.0 - q.0).powi(2) + (p.1 - q.1).powi(2)).sqrt();
+    if sflag != 0 && eflag != 0 && endp == startp {
+        // the special case of two arrows on a single segment
+        let p = ps[endp];
+        let q = ps[endp + 3];
+        let mut tlen = arrow_length(penwidth, arrowsize, sflag);
+        let mut hlen = arrow_length(penwidth, arrowsize, eflag);
+        let d = dist(p, q);
+        if hlen + tlen >= d {
+            hlen = d / 3.0;
+            tlen = d / 3.0;
+        }
+        let s;
+        let t;
+        if p.1 == q.1 {
+            // horizontal segment
+            if p.0 < q.0 {
+                t = (q.0 - hlen, p.1);
+                s = (p.0 + tlen, p.1);
+            } else {
+                t = (q.0 + hlen, p.1);
+                s = (p.0 - tlen, p.1);
+            }
+        } else {
+            // vertical segment
+            if p.1 < q.1 {
+                t = (p.0, q.1 - hlen);
+                s = (p.0, p.1 + tlen);
+            } else {
+                t = (p.0, q.1 + hlen);
+                s = (p.0, p.1 - tlen);
+            }
+        }
+        ps[endp] = s;
+        ps[endp + 1] = s;
+        ps[endp + 2] = t;
+        ps[endp + 3] = t;
+        spl.sflag = sflag;
+        spl.sp = p;
+        spl.eflag = eflag;
+        spl.ep = q;
+        return;
+    }
+    if eflag != 0 {
+        let mut hlen = arrow_length(penwidth, arrowsize, eflag);
+        let p = ps[endp];
+        let q = ps[endp + 3];
+        let d = dist(p, q);
+        let maxd = 0.9 * d;
+        if hlen >= maxd {
+            // arrow too long
+            hlen = maxd;
+        }
+        let r = if p.1 == q.1 {
+            // horizontal segment
+            if p.0 < q.0 {
+                (q.0 - hlen, p.1)
+            } else {
+                (q.0 + hlen, p.1)
+            }
+        } else {
+            // vertical segment
+            if p.1 < q.1 {
+                (p.0, q.1 - hlen)
+            } else {
+                (p.0, q.1 + hlen)
+            }
+        };
+        ps[endp + 1] = p;
+        ps[endp + 2] = r;
+        ps[endp + 3] = r;
+        spl.eflag = eflag;
+        spl.ep = q;
+    }
+    if sflag != 0 {
+        let mut tlen = arrow_length(penwidth, arrowsize, sflag);
+        let p = ps[startp];
+        let q = ps[startp + 3];
+        let d = dist(p, q);
+        let maxd = 0.9 * d;
+        if tlen >= maxd {
+            // arrow too long
+            tlen = maxd;
+        }
+        let r = if p.1 == q.1 {
+            // horizontal segment
+            if p.0 < q.0 {
+                (p.0 + tlen, p.1)
+            } else {
+                (p.0 - tlen, p.1)
+            }
+        } else {
+            // vertical segment
+            if p.1 < q.1 {
+                (p.0, p.1 + tlen)
+            } else {
+                (p.0, p.1 - tlen)
+            }
+        };
+        ps[startp] = r;
+        ps[startp + 1] = r;
+        ps[startp + 2] = q;
+        spl.sflag = sflag;
+        spl.sp = p;
     }
 }

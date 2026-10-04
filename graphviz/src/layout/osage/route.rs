@@ -11,6 +11,11 @@
 use crate::cgraph::model::{AttrCat, Graph, NodeId, Pt};
 use crate::common::glibc_qsort::glibc_qsort;
 use crate::common::shape::{self, text};
+
+/// const.h:61/:63 — `DEFAULT_FONTSIZE 14.0`, `MIN_FONTSIZE 1.0` (the
+/// render/plain.rs constants' engine-side twins).
+const DEFAULT_FONTSIZE: f64 = 14.0;
+const MIN_FONTSIZE: f64 = 1.0;
 use crate::common::spline::{self, EndShape, EDGETYPE_CURVED, EDGETYPE_NONE, EDGETYPE_ORTHO,
     EDGETYPE_PLINE, EDGETYPE_SPLINE};
 use crate::layout::neato::adjust::esep_factor;
@@ -18,7 +23,7 @@ use crate::layout::neato::splines::{neato_set_aspect_factors, AspectCluster, Asp
 use crate::layout::support::pathplan::{self, PPoly};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 
-use super::{EdgeRow, Osage};
+use super::{nd_xsize, nd_ysize, Osage};
 
 /// `POLYID_NONE` (vispath.h:49) — `ND_lim`'s no-obstacle stamp.
 const POLYID_NONE: i32 = pathplan::POLYID_NONE;
@@ -246,11 +251,56 @@ fn spline_edges_(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutC
         }
     }
 
-    // the ORTHO dispatch (`#ifdef ORTHO` — LIVE, config.h:292)
+    // the ORTHO dispatch (`#ifdef ORTHO` — LIVE, config.h:292; ortho.c:1161).
+    // C ignores orthoEdges' return: on the mkMaze failure (-1) useEdges stays
+    // 0 and the drawing pass straight-routes everything; on the mid-router
+    // failures (shortPath's heap overflow, assignTracks' -1) the ATTACHED
+    // routes keep their splines and only the unattached edges fall back.
+    // `useEdges` is C's local (Nop > 1 || the ortho attach ran).
+    let mut use_edges = false;
+    let mut ortho: Option<crate::layout::support::ortho::OrthoRoutes> = None;
     if vconfig.is_none() && legal && edgetype == EDGETYPE_ORTHO {
-        crate::layout::support::ortho::ortho_edges(g, st, false, ctx)?;
-        return Ok(());
+        let coords: Vec<Pt> = (0..st.node.len()).map(|id| st.node[id].coord).collect();
+        let sizes: Vec<(f64, f64)> = (0..st.node.len())
+            .map(|id| (nd_xsize(st, id), nd_ysize(st, id)))
+            .collect();
+        let tails: Vec<usize> = (0..st.edge.len()).map(|i| st.edge[i].tail).collect();
+        let heads: Vec<usize> = (0..st.edge.len()).map(|i| st.edge[i].head).collect();
+        let tail_pt: Vec<Pt> = (0..st.edge.len())
+            .map(|i| {
+                let tail = st.edge[i].tail;
+                (
+                    st.node[tail].coord.0 + st.edge[i].tail_port.p.0,
+                    st.node[tail].coord.1 + st.edge[i].tail_port.p.1,
+                )
+            })
+            .collect();
+        let head_pt: Vec<Pt> = (0..st.edge.len())
+            .map(|i| {
+                let head = st.edge[i].head;
+                (
+                    st.node[head].coord.0 + st.edge[i].head_port.p.0,
+                    st.node[head].coord.1 + st.edge[i].head_port.p.1,
+                )
+            })
+            .collect();
+        let input = crate::layout::support::ortho::OrthoInput {
+            coords: &coords,
+            sizes: &sizes,
+            tails: &tails,
+            heads: &heads,
+            tail_pt: &tail_pt,
+            head_pt: &head_pt,
+        };
+        match crate::layout::support::ortho::ortho_routes(&input) {
+            Some(routes) => {
+                use_edges = true;
+                ortho = Some(routes);
+            }
+            None => {} // the -1 arm: useEdges stays 0
+        }
     }
+    let _ = use_edges;
 
     // the path-finding pass (neatosplines.c:655-662)
     if let Some(conf) = &vconfig {
@@ -265,6 +315,19 @@ fn spline_edges_(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutC
         }
     }
 
+    // attachOrthoEdges runs INSIDE the ortho block, before the drawing pass
+    // (ortho.c:1279): the routed splines must exist when the pass's
+    // addEdgeLabels reads ED_spl through getsplinepoints
+    if let Some(routes) = ortho {
+        for (rte_ix, poly) in routes.poly.into_iter().enumerate() {
+            if let Some(ps) = poly {
+                // the es order permutes — install by the route's OWN edge
+                let e = routes.edge_of[rte_ix];
+                install_ortho_spline(g, st, e, &ps, ctx)?;
+            }
+        }
+    }
+
     // the spline-drawing pass (neatosplines.c:669-712)
     let n_nodes = st.node.len();
     for tail in 0..n_nodes {
@@ -272,7 +335,12 @@ fn spline_edges_(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutC
             .filter(|&i| st.edge[i].tail == tail)
             .collect();
         for &i in &list {
-            // `if (useEdges && ED_spl(e))` — dead (osage's Nop is 0)
+            // `if (useEdges && ED_spl(e))` — the ortho-routed edges (osage's
+            // Nop is 0, so this arm is otherwise dead): addEdgeLabels only
+            if use_edges && st.edge[i].spl.is_some() {
+                add_edge_labels(g, st, i, ctx)?;
+                continue;
+            }
             if st.edge[i].count == 0 {
                 continue; // only do representative
             }
@@ -300,6 +368,63 @@ fn spline_edges_(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutC
             }
         }
     }
+    Ok(())
+}
+
+/// `attachOrthoEdges`' install half (ortho.c:1117-1118): clip_and_install
+/// through the ORTHO sinfo (`ignoreSwap = true`, `isOrtho = true` — the
+/// arrowOrthoClip arm).
+fn install_ortho_spline(
+    g: &mut Graph,
+    st: &mut Osage,
+    i: usize,
+    ps: &[Pt],
+    _ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let (tail, head) = (st.edge[i].tail, st.edge[i].head);
+    let digraph = g.kind == crate::cgraph::model::GraphKind::Digraph;
+    let (sflag, eflag) = spline::arrow_flags_warned(
+        digraph,
+        g.edges[i].attrs.get("dir").filter(|v| !v.is_empty()),
+        g.edges[i].attrs.get("arrowhead").filter(|v| !v.is_empty()),
+        g.edges[i].attrs.get("arrowtail").filter(|v| !v.is_empty()),
+    )
+    .0;
+    let tail_row = &st.node[tail];
+    let head_row = &st.node[head];
+    let tdims = node_dims(tail_row);
+    let hdims = node_dims(head_row);
+    let tail_shape = end_shape(tail_row, &tdims);
+    let head_shape = end_shape(head_row, &hdims);
+    let penwidth = edge_late_double_attr(g, st, i, "penwidth", 1.0, 0.0);
+    let arrowsize = edge_late_double_attr(g, st, i, "arrowsize", 1.0, 0.0);
+    let tail_port = st.edge[i].tail_port.clone();
+    let head_port = st.edge[i].head_port.clone();
+    let tail_coord = st.node[tail].coord;
+    let head_coord = st.node[head].coord;
+    let mut root_bb = st.graphs[0].bb;
+    let bez = spline::clip_and_install(
+        ps,
+        &tail_shape,
+        &head_shape,
+        tail_coord,
+        head_coord,
+        &tail_port,
+        &head_port,
+        sflag,
+        eflag,
+        penwidth,
+        penwidth,
+        arrowsize,
+        arrowsize,
+        &mut root_bb,
+        true, // info->isOrtho — arrowOrthoClip (splines.c:88-91)
+    );
+    st.graphs[0].bb = root_bb;
+    st.edge[i].spl = Some(crate::cgraph::model::Spline {
+        list: vec![bez],
+        bb: ((0.0, 0.0), (0.0, 0.0)),
+    });
     Ok(())
 }
 
@@ -447,7 +572,7 @@ fn make_straight_edges_osage(
         dumb[2].1 = dumb[3].1 + dxf * perp.1 / l_perp;
         del = (-(xstep as f64) * perp.0 / l_perp, -(xstep as f64) * perp.1 / l_perp);
     }
-    for (k, &e_i) in edge_list.iter().enumerate() {
+    for &e_i in edge_list.iter() {
         let dumber = if st.edge[e_i].head == head {
             [dumb[0], dumb[1], dumb[2], dumb[3]]
         } else {
@@ -562,7 +687,6 @@ fn make_self_arcs(g: &mut Graph, st: &mut Osage, i: usize, ctx: &mut LayoutCtx) 
             None => break,
         }
     }
-    let cnt = chain.len();
     let mut arcs: Vec<spline::SelfArc> = chain
         .iter()
         .map(|&k| {
@@ -586,7 +710,7 @@ fn make_self_arcs(g: &mut Graph, st: &mut Osage, i: usize, ctx: &mut LayoutCtx) 
     let nodesep = st.nodesep;
     let mut failure: Option<LayoutFailure> = None;
     {
-        let clip = |k: usize, points: [Pt; 7]| {
+        let mut clip = |k: usize, points: [Pt; 7]| {
             if failure.is_none() {
                 let e_i = chain[k];
                 match install_spline(g, st, e_i, &points, ctx) {
@@ -807,6 +931,7 @@ fn install_spline(
         arrowsize,
         arrowsize,
         &mut root_bb,
+        false,
     );
     st.graphs[0].bb = root_bb;
     st.edge[i].spl = Some(crate::cgraph::model::Spline {
@@ -1023,14 +1148,14 @@ fn plegal_arrangement(polys: &[&PPoly]) -> bool {
         let finish = vertex_list.len() - 1;
         polygon_list.push(Polygon { start, finish, bb });
     }
-    let mut found = find_ints(&mut vertex_list, &polygon_list);
+    let found = find_ints(&mut vertex_list, &polygon_list);
     if found < 0 {
         return false; // the "trying to delete a non-line" arm reads 0
     }
-    if !found {
-        found = find_inside(polys, &polygon_list);
+    if found == 0 && find_inside(polys, &polygon_list) {
+        return false;
     }
-    !found
+    found == 0
 }
 
 struct Vertex {

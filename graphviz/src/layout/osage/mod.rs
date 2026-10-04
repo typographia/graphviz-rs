@@ -200,7 +200,7 @@ pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
         route::spline_edges0(g, &mut st, ctx)?;
     } else {
         let et = st.graphs[0].edge_type;
-        if et != shape::EDGETYPE_NONE {
+        if et != crate::common::spline::EDGETYPE_NONE {
             route::spline_edges1(g, &mut st, et, ctx)?;
         }
     }
@@ -330,7 +330,8 @@ fn cluster_init_graph(g: &mut Graph, st: &mut Osage, ctx: &mut LayoutCtx) -> Res
     // shape-side collector fires once here (the dot precedent).
     shape::warn_unrecognized_ports(g);
     for i in 0..g.edges.len() {
-        st.edge.push(common_init_edge(g, st, i, ctx)?);
+        let row = common_init_edge(g, st, i, ctx)?;
+        st.edge.push(row);
     }
     Ok(())
 }
@@ -517,7 +518,7 @@ fn common_init_edge(g: &Graph, st: &mut Osage, i: usize, ctx: &mut LayoutCtx) ->
     let mut fi: Option<text::FontInfo> = None;
     let mut lfi: Option<text::FontInfo> = None;
     let init_font_edge_attr = || text::FontInfo {
-        size: edge_late_double(g, i, "fontsize", shape::DEFAULT_FONTSIZE, shape::MIN_FONTSIZE),
+        size: edge_late_double(g, i, "fontsize", text::DEFAULT_FONTSIZE, text::MIN_FONTSIZE),
         name: edge_late_nnstring(g, i, "fontname", "Times-Roman"),
         color: edge_late_nnstring(g, i, "fontcolor", "black"),
     };
@@ -527,7 +528,7 @@ fn common_init_edge(g: &Graph, st: &mut Osage, i: usize, ctx: &mut LayoutCtx) ->
             None => init_font_edge_attr(),
         };
         text::FontInfo {
-            size: edge_late_double(g, i, "labelfontsize", base.size, shape::MIN_FONTSIZE),
+            size: edge_late_double(g, i, "labelfontsize", base.size, text::MIN_FONTSIZE),
             name: match g.edges[i].attrs.get("labelfontname") {
                 Some(raw) if !raw.is_empty() => raw.to_string(),
                 _ => base.name,
@@ -1062,12 +1063,12 @@ fn agnnodes(g: &Graph, path: &[usize]) -> usize {
 }
 
 /// `ND_xsize(n)` (types.h:537) = ND_lw + ND_rw.
-fn nd_xsize(st: &Osage, n: NodeId) -> f64 {
+pub(crate) fn nd_xsize(st: &Osage, n: NodeId) -> f64 {
     st.node[n].lw + st.node[n].rw
 }
 
 /// `ND_ysize(n)` (types.h:538) = ND_ht.
-fn nd_ysize(st: &Osage, n: NodeId) -> f64 {
+pub(crate) fn nd_ysize(st: &Osage, n: NodeId) -> f64 {
     st.node[n].ht
 }
 
@@ -1428,6 +1429,9 @@ pub(crate) struct Osage {
     /// `GD_nodesep(root)` — graph_init's points() round trip (input.c:680);
     /// the multiedge fan reads it (routespl.c:1006).
     pub(crate) nodesep: f64,
+    /// `esepFactor(g)` — splineEdges' first read (the Expand the obstacle
+    /// builder and the touch warning consume).
+    pub(crate) margin: crate::layout::neato::adjust::Expand,
     /// `State` (globals.h:66) — `GVSPLINES` after splineEdges' tail.
     pub(crate) state_gvsplines: bool,
 }
@@ -1466,6 +1470,7 @@ impl Osage {
             edge: Vec::new(),
             has_labels: 0,
             nodesep,
+            margin: crate::layout::neato::adjust::Expand::default(),
             state_gvsplines: false,
         }
     }

@@ -376,6 +376,13 @@ struct NopEngine(u8);
 /// shape, see `Job::layout`'s audit note.
 struct PatchworkEngine;
 
+/// The osage plugin (W3): the recursive cluster packer
+/// (`crate::layout::osage::osage_layout` = osageinit.c's `osage_layout`).
+/// The registered features are `neatogen_features = {0}` (the osage row,
+/// gvlayout_neato_layout.c:102-105), so `graph_init` runs with
+/// `use_rankdir = false` — the port's rankdir-free shape.
+struct OsageEngine;
+
 /// The M0/M1 boundary as a plugin: a real upstream layout this build has not
 /// ported. Its `layout` is the loud refusal — upstream *succeeds* here
 /// (probed `-Kneato -Tcanon` on a pos-less graph), so the port refuses to
@@ -386,12 +393,12 @@ static DOT_PLUGIN: DotEngine = DotEngine;
 static NOP1_PLUGIN: NopEngine = NopEngine(1);
 static NOP2_PLUGIN: NopEngine = NopEngine(2);
 static PATCHWORK_PLUGIN: PatchworkEngine = PatchworkEngine;
+static OSAGE_PLUGIN: OsageEngine = OsageEngine;
 static NEATO_PLUGIN: UnportedEngine = UnportedEngine(Engine::Neato);
 static FDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Fdp);
 static SFDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Sfdp);
 static TWOPI_PLUGIN: UnportedEngine = UnportedEngine(Engine::Twopi);
 static CIRCO_PLUGIN: UnportedEngine = UnportedEngine(Engine::Circo);
-static OSAGE_PLUGIN: UnportedEngine = UnportedEngine(Engine::Osage);
 
 impl LayoutEngine for DotEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -436,6 +443,18 @@ impl LayoutEngine for PatchworkEngine {
     /// `patchwork_cleanup` (patchworkinit.c:136-151) frees the rdata array,
     /// the node list and the cluster list — Rust ownership drops them with
     /// the engine's tables; no observable surface.
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+
+impl LayoutEngine for OsageEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::osage::osage_layout(g, ctx)
+    }
+
+    /// `gvlayout_engine_s.cleanup` — vtable fidelity (P25).  C's
+    /// `osage_cleanup` (osageinit.c:349-358) + `cleanup_graphs` (:339-347)
+    /// free the spline/label records and the GD_clust array — Rust ownership
+    /// drops them with the engine's tables; the documented no-op analog.
     fn cleanup(&self, _g: &mut Graph) {}
 }
 
