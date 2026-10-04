@@ -1018,3 +1018,22 @@ open question "getArea's zero test is a BIT compare (is_exactly_zero, gv_math.h:
 --   shows the node default).  Treat the actor's population as
 --   ENGINE-ENTRY graphs (drop the condition when next tended): the
 --   early return is a behavior ON the actor, not a different actor.
+--
+-- SPEC FIX 5 (AreaValueRule / InsetFullAreaRule scanner reach — controller
+--   review 2026-10-04): "strtod PREFIX parse ... garbage -> 1000.0"
+--   underdescribes the grammar the port must meet.  C strtod (hence
+--   late_double, utils.c:45-58) SKIPS LEADING C WHITESPACE before the
+--   optional sign (" 3" -> 3000.0 — NOT garbage), accepts the specials
+--   inf/infinity/nan[chars] case-insensitively and C99 hex floats
+--   ("0x10" -> 126.49...), overflows to ±HUGE_VAL ("1e999" -> inf, no
+--   error path), and only a ZERO-CONSUMPTION parse (p == endp) takes
+--   the default.  The port's text.rs c_strtod_prefix/c_strtol_prefix
+--   reject all four classes AND the whitespace — route the late_double/
+--   late_int paths through common/strconv.rs's c_strtod/c_strtol
+--   (whitespace + specials + saturating grammar already there) and keep
+--   the p==endp -> default arm exact.  Blast radius beyond patchwork's
+--   area/inset: M1's late_double_node widths/fontsize and late_int_node.
+--   Same-class fix for mapBool (utils.c:325-338): strcasecmp arms, the
+--   digit gate is FIRST-CHAR gv_isdigit -> `atoi(p) != 0`, and the
+--   fall-through (non-empty, non-word, non-digit-leading) returns the
+--   DEFAULT, never atoi.
