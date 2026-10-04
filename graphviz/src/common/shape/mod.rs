@@ -614,11 +614,13 @@ fn sscanf_lf_lf_count(s: &str) -> (usize, f64, f64) {
 }
 
 /// The margin readers' shared shape (poly_init shapes.c:1994-2008,
-/// size_reclbl shapes.c:3516-3526 — both branch on the `sscanf` conversion
+/// size_reclbl shapes.c:3516-3526, and the graph `margin` parse in
+/// `init_gvc` emit.c:3232-3238 — all branch on the `sscanf` conversion
 /// count): count 1 pads BOTH axes with `marginx` (`i > 1` is the only read
-/// of `marginy`); count 0 → `PAD`.  The non-negative clamp lives with the
-/// poly caller only (shapes.c:1997-1998 — the record reader has none).
-fn sscanf_margin(s: &str) -> Option<(f64, f64)> {
+/// of `marginy`); count 0 → `PAD`/unset.  The non-negative clamp lives with
+/// the poly caller only (shapes.c:1997-1998 — the record and graph readers
+/// have none, so a negative graph margin reaches pagination).
+pub(crate) fn sscanf_margin(s: &str) -> Option<(f64, f64)> {
     match sscanf_lf_lf_count(s) {
         (2, x, y) => Some((x, y)),
         (1, x, _) => Some((x, x)),

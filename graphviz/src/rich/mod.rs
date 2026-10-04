@@ -51,6 +51,18 @@ pub const PENWIDTH_BOLD: f64 = 2.0;
 pub const DEFAULT_PAD: f64 = 4.0;
 /// C: `DEFAULT_NODESEP` (const.h) in inches, as `graph_init` scales it.
 pub const DEFAULT_NODESEP: f64 = 0.25;
+/// C: `POINTS_PER_INCH` (const.h) — the render-side inch→point scale
+/// (`init_gvc`'s margin parse, emit.c:3234-3236).
+pub const POINTS_PER_INCH: f64 = 72.0;
+/// C: the SVG device's `default dpi` (gvrender_core_svg.c:816-822) —
+/// `init_job_dpi`'s GVRENDER_PLUGIN arm (emit.c:3346-3347), which is the arm
+/// `-Tsvg` takes (gvrender.c:95).  Not the graph-attr path: a set `dpi`/
+/// `resolution` attribute overrides this in C and is not ported (README
+/// known gaps).
+pub const DEFAULT_DPI: f64 = 72.0;
+/// C: the SVG device's `default margin - points` (gvrender_core_svg.c:816-
+/// 822) — `init_job_margin`'s GVRENDER_PLUGIN arm (emit.c:3320).
+pub const SVG_DEFAULT_MARGIN: Pt = (0.0, 0.0);
 
 /// C: `gvcolor_t` after `gvrender_resolve_color`.
 #[derive(Clone, Debug, PartialEq)]
@@ -332,12 +344,22 @@ const BUILD_DATE: &str = "20260904.0139";
 
 // ------------------------------------------------------------- byte writers
 
-/// C: `gvprintdouble` — `0` inside ±0.005, else `%.02f` with trailing zeros
-/// trimmed (`gv_trim_zeros`).  Writes straight into the page buffer: every
-/// SVG coordinate and pen width reaches its output through here, so the
-/// trim runs in place on the bytes [`fmt_f_into`] appended and no
+/// C: `gvprintdouble` (gvdevice.c:514-526) — `0` inside ±0.005, else
+/// `%.02f` into a **50-byte buffer** with trailing zeros trimmed
+/// (`gv_trim_zeros`).  Writes straight into the page buffer: every SVG
+/// coordinate and pen width reaches its output through here, so the trim
+/// runs in place on the bytes [`fmt_f_into`] appended and no
 /// per-coordinate `String` is built.  Byte-identical to a `String`-returning
 /// form (same prefix arithmetic on the same digits).
+///
+/// The buffer cap is observable: `snprintf(buf, 50, …)` keeps at most 49
+/// bytes, so a value whose `%.02f` rendering is longer truncates — and a
+/// truncation that cuts *inside* the two-digit fraction then trips
+/// `gv_trim_zeros`' live assert (gvdevice.c:500, SIGABRT in the reference,
+/// probed at `margin="1e45"`/`"1e46"`; 0 stdout bytes — the header dies in
+/// the stdio buffer).  The port transcribes all three regimes: fits, the
+/// INVARIANT abort with the C anchor (DEV-009 crash-for-crash class, rc
+/// 101 vs C's 134), and the dot-less 49-byte truncation.
 fn print_double_into(out: &mut Vec<u8>, v: f64) {
     if v > -0.005 && v < 0.005 {
         out.push(b'0');
@@ -345,14 +367,33 @@ fn print_double_into(out: &mut Vec<u8>, v: f64) {
     }
     let start = out.len();
     fmt_f_into(out, v, 2);
-    let len = out.len() - start;
+    // snprintf's 49-byte payload cap
+    let len = (out.len() - start).min(49);
+    out.truncate(start + len);
+    // C: `gv_trim_zeros` (gvdevice.c:488-511) — strrchr(buf, '.'); absent
+    // → the whole string (the truncated regime); else exactly two digits
+    // must follow, and ".00" trims to the integer part, ".x0" to one digit
     let written = &out[start..];
-    let kept = if written.ends_with(b"00") {
-        len - 3
-    } else if written.ends_with(b"0") {
-        len - 1
-    } else {
-        len
+    let kept = match written.iter().rposition(|b| *b == b'.') {
+        None => len,
+        Some(dot) => {
+            if written.len() - dot - 1 != 2 {
+                panic!(
+                    "gvdevice.c:500: gv_trim_zeros: Assertion `isdigit((int)dotp[1]) && \
+                     isdigit((int)dotp[2]) && dotp[3] == '\\0'' failed — snprintf(50) \
+                     truncated inside the %.02f fraction"
+                );
+            }
+            if written[dot + 2] == b'0' {
+                if written[dot + 1] == b'0' {
+                    dot
+                } else {
+                    dot + 2
+                }
+            } else {
+                len
+            }
+        }
     };
     out.truncate(start + kept);
 }
@@ -2005,7 +2046,13 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // emit_graph: pagination (with the size fit), then the breadth-first
     // emit walk
     let zoom = size_zoom_of(graph, &bb);
-    let page = paginate_view(&bb, zoom, if landscape { 90 } else { 0 });
+    let page = paginate_view(
+        &bb,
+        zoom,
+        if landscape { 90 } else { 0 },
+        init_job_margin(graph),
+        graph_centered(graph),
+    );
 
     // initObjMapData on the root graph (emit.c:320-341): the anchor rides
     // href/URL, tooltip, target — the tooltip defaults to the graph's own
@@ -2371,7 +2418,13 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     };
 
     let zoom = size_zoom_of(graph, &bb);
-    let page = paginate_view(&bb, zoom, if landscape { 90 } else { 0 });
+    let page = paginate_view(
+        &bb,
+        zoom,
+        if landscape { 90 } else { 0 },
+        init_job_margin(graph),
+        graph_centered(graph),
+    );
 
     // initObjMapData on the root graph (emit.c:320-341): the anchor rides
     // href/URL, tooltip, target — the tooltip defaults to the graph's own
@@ -3132,56 +3185,175 @@ fn grow_bb(bb: &mut (Pt, Pt), pos: Pt, dimen: (f64, f64)) {
     bb.1.1 = bb.1.1.max(max.1);
 }
 
+/// C: `init_job_margin` (emit.c:3309-3330) for the landed svg surface.
+///
+/// The parse lives in `init_gvc` (emit.c:3227-3240): `agget(g, "margin")`
+/// through `sscanf("%lf,%lf")` — count 1 pads BOTH axes with marginx, count
+/// 0 leaves the default — times `POINTS_PER_INCH` on the way in (the attr is
+/// INCH).  No clamp here (unlike the node-margin readers), so negative
+/// margins reach pagination and C *shrinks* the page.  The default arm:
+/// `-Tsvg` selects as `GVRENDER_PLUGIN` (gvrender.c:95 returns it for every
+/// successful selection), so `job->margin = job->device.features->
+/// default_margin` = `{0., 0.}` (gvrender_core_svg.c:816-822);
+/// `DEFAULT_EMBED_MARGIN` (const.h:94) is the same 0 on the non-plugin arm
+/// C never reaches for svg.
+fn init_job_margin(graph: &Graph) -> Pt {
+    graph
+        .attr(&[], AttrCat::Graph, "margin")
+        .and_then(shape::sscanf_margin)
+        .map(|(x, y)| (x * POINTS_PER_INCH, y * POINTS_PER_INCH))
+        .unwrap_or(SVG_DEFAULT_MARGIN)
+}
+
+/// C: `GD_drawing(g)->centered = mapbool(agget(g, "center"))` (input.c:689)
+/// — `init_job_pagination`'s centering gate (emit.c:1265-1271).  Absent or
+/// empty reads false (`mapBool`'s default).
+fn graph_centered(graph: &Graph) -> bool {
+    graph
+        .attr(&[], AttrCat::Graph, "center")
+        .is_some_and(crate::common::map_bool)
+}
+
 /// C: `init_job_viewport` + `init_job_pagination` + `setup_page`.
 #[allow(dead_code)] // the zoom-1 entry; both wired pipelines use paginate_zoom
 fn paginate(bb: &(Pt, Pt)) -> PageInfo {
-    paginate_view(bb, 1.0, 0)
+    paginate_view(bb, 1.0, 0, SVG_DEFAULT_MARGIN, false)
 }
 
 /// [`paginate`] under a `size`-driven zoom: the page box is `view` (zoom ×
 /// the graph-units box, rounded per axis), the clip/translation stay in
-/// graph units (init_job_viewport + init_page, emit.c:3349-3607 — the
-/// translate's `canvasBox` term cancels the pad under scaling, probed).
+/// graph units (init_job_viewport + init_page, emit.c:3349-3607).
 #[allow(dead_code)] // the no-rotation entry; the wired pipelines pass rotation
 fn paginate_zoom(bb: &(Pt, Pt), zoom: f64) -> PageInfo {
-    paginate_view(bb, zoom, 0)
+    paginate_view(bb, zoom, 0, SVG_DEFAULT_MARGIN, false)
 }
 
 /// [`paginate`] with the landscape swap: `init_page`'s rotated branch
 /// (emit.c:3566-3577) takes the translate from `-clip.UR`, and the device
 /// page swaps the axes.
-fn paginate_view(bb: &(Pt, Pt), zoom: f64, rotation: i32) -> PageInfo {
+///
+/// `margin` is the resolved `job->margin` (points), `centered` the `center`
+/// attr's mapbool.  The svg device never takes C's `pagesize` branch (no
+/// `GVDEVICE_DOES_PAGES`, gvrender_core_svg.c:817), so pagination always
+/// runs the device-default page arm with the margin math live.
+fn paginate_view(
+    bb: &(Pt, Pt),
+    zoom: f64,
+    rotation: i32,
+    margin: Pt,
+    centered: bool,
+) -> PageInfo {
     let pad = DEFAULT_PAD;
     let job_bb = ((bb.0.0 - pad, bb.0.1 - pad), (bb.1.0 + pad, bb.1.1 + pad));
     let sz = (job_bb.1.0 - job_bb.0.0, job_bb.1.1 - job_bb.0.1);
-    // init_job_pagination (emit.c:1230-1250): imageSize = job->view = the
-    // padded bb size × zoom; pageSize = fmax(0, imageSize) per axis (the
-    // default page is 0×0 and the svg margin is 0, so width = ROUND(pageSize)
-    // — the fmax is what makes a nan/inf bb print width/height "0pt" while
-    // the viewBox's own ROUND chain prints INT_MIN)
-    let (mut width, mut height) = (
-        round_up(f64::max(0.0, sz.0 * zoom)),
-        round_up(f64::max(0.0, sz.1 * zoom)),
+
+    // init_job_pagination (emit.c:1191-1300).  `imageSize` = job->view = the
+    // padded bb size × zoom, rotated to page orientation first; the margin
+    // stays in page orientation throughout the page math.
+    let image_size_page = if rotation != 0 {
+        exch_xyf((sz.0 * zoom, sz.1 * zoom))
+    } else {
+        (sz.0 * zoom, sz.1 * zoom)
+    };
+    // page not set by user (emit.c:1227-1237): the svg device's default
+    // page is {0., 0.}, so pageSize = fmax(0, -2×margin) per axis, then
+    // fmax with the image.  The fmax chain is what makes a nan/inf bb print
+    // width/height "0pt" while the viewBox's own ROUND chain prints INT_MIN.
+    let page_size = (
+        f64::max(f64::max(0.0, -2.0 * margin.0), image_size_page.0),
+        f64::max(f64::max(0.0, -2.0 * margin.1), image_size_page.1),
     );
-    if rotation != 0 {
-        std::mem::swap(&mut width, &mut height);
-    }
-    let page_bb = ((0i64, 0i64), (width, height));
-    let focus = ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0);
+    // initial window size (emit.c:1243-1245): ROUND((pageSize + 2×margin) ×
+    // dpi / POINTS_PER_INCH).  dpi is the svg device's `default_dpi
+    // {72., 72.}` (gvrender_core_svg.c:816-822) unless the graph sets
+    // `dpi`/`resolution` (init_job_dpi, emit.c:3334-3353) — not ported, a
+    // README known gap, so the device default is spelled here.
+    let (width, height) = (
+        round_up((page_size.0 + 2.0 * margin.0) * DEFAULT_DPI / POINTS_PER_INCH),
+        round_up((page_size.1 + 2.0 * margin.1) * DEFAULT_DPI / POINTS_PER_INCH),
+    );
+
+    // determine page box including centering (emit.c:1265-1271) — nonzero
+    // only when the (center=true) drawing is smaller than the page, which
+    // for svg takes a NEGATIVE margin (the default page is 0×0)
+    let centering = if centered {
+        (
+            if page_size.0 > image_size_page.0 {
+                (page_size.0 - image_size_page.0) / 2.0
+            } else {
+                0.0
+            },
+            if page_size.1 > image_size_page.1 {
+                (page_size.1 - image_size_page.1) / 2.0
+            } else {
+                0.0
+            },
+        )
+    } else {
+        (0.0, 0.0)
+    };
+
+    // rotate back into graph orientation (emit.c:1273-1280)
+    let (image_size, margin, centering) = if rotation != 0 {
+        (
+            exch_xyf(image_size_page),
+            exch_xyf(margin),
+            exch_xyf(centering),
+        )
+    } else {
+        (image_size_page, margin, centering)
+    };
+
+    // canvas area, centered if necessary (emit.c:1282-1283)
+    let canvas_box_ll = add_pt(margin, centering);
+    let canvas_box_ur_page = add_pt(add_pt(margin, centering), image_size);
+
     // C: `job->pageSize = imageSize / zoom` — the *unrounded* size; only
     // `width`/`height`/`pageBoundingBox` go through ROUND
-    let page_size = sz;
-    let clip = (
-        sub_pt(focus, div_pt(page_size, 2.0)),
-        add_pt(focus, div_pt(page_size, 2.0)),
+    let page_size_graph = div_pt(image_size, zoom);
+
+    // pageBoundingBox in device units (emit.c:1288-1293)
+    let mut page_bb = (
+        (
+            round_up(canvas_box_ll.0 * DEFAULT_DPI / POINTS_PER_INCH),
+            round_up(canvas_box_ll.1 * DEFAULT_DPI / POINTS_PER_INCH),
+        ),
+        (
+            round_up(canvas_box_ur_page.0 * DEFAULT_DPI / POINTS_PER_INCH),
+            round_up(canvas_box_ur_page.1 * DEFAULT_DPI / POINTS_PER_INCH),
+        ),
     );
-    // init_page's translate (emit.c:3568-3577): the unrotated branch reads
-    // `-clip.LL`, the rotated branch `-clip.UR`; the `canvasBox` term is the
-    // svg core's zero canvas margin.
-    let translation = if rotation != 0 {
-        (-clip.1.0, -clip.1.1)
+    // page orientation (emit.c:1294-1299) — `setup_page` runs after this
+    // (emit.c:3618, inside emit_page) and reads the SWAPPED `canvasBox.LL`
+    // in its translate, so the swap happens here in C's order
+    let canvas_box_ll = if rotation != 0 {
+        std::mem::swap(&mut page_bb.0.0, &mut page_bb.0.1);
+        std::mem::swap(&mut page_bb.1.0, &mut page_bb.1.1);
+        exch_xyf(canvas_box_ll)
     } else {
-        (-clip.0.0, -clip.1.1)
+        canvas_box_ll
+    };
+
+    let focus = ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0);
+    let clip = (
+        sub_pt(focus, div_pt(page_size_graph, 2.0)),
+        add_pt(focus, div_pt(page_size_graph, 2.0)),
+    );
+    // setup_page's translate (emit.c:1566-1582).  svg carries
+    // GVRENDER_Y_GOES_DOWN (gvrender_core_svg.c:809), so both branches take
+    // the `-clip.UR` arm on y; the unrotated branch reads `-clip.LL` on x,
+    // the rotated one `-clip.UR`.  The `canvasBox.LL` terms are the margin
+    // (plus centering), pre-unscaled by zoom.
+    let translation = if rotation != 0 {
+        (
+            -clip.1.0 - canvas_box_ll.0 / zoom,
+            -clip.1.1 - canvas_box_ll.1 / zoom,
+        )
+    } else {
+        (
+            -clip.0.0 + canvas_box_ll.0 / zoom,
+            -clip.1.1 - canvas_box_ll.1 / zoom,
+        )
     };
     PageInfo {
         width,
@@ -3213,6 +3385,12 @@ fn sub_pt(a: Pt, b: Pt) -> Pt {
 }
 fn add_pt(a: Pt, b: Pt) -> Pt {
     (a.0 + b.0, a.1 + b.1)
+}
+/// C: `exch_xyf` (geomprocs.h) — the page-orientation swap `init_job_pagination`
+/// applies to `imageSize`/`margin`/`centering` and the rotation swap of
+/// `canvasBox`/`pageBoundingBox`.
+fn exch_xyf(p: Pt) -> Pt {
+    (p.1, p.0)
 }
 fn div_pt(a: Pt, k: f64) -> Pt {
     (a.0 / k, a.1 / k)
