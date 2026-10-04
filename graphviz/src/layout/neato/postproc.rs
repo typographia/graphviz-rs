@@ -708,6 +708,7 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
         // updateBB(gp, lp) (postproc.c:578) — the ROOT graph's box
         update_bb(st, pos, dimen, flip);
     }
+
     // postproc.c:582-587: the Verbose arm is the documented-unported trace
     // channel; the non-verbose shortfall is a real agwarningf.
     if cnt != n_lbls {

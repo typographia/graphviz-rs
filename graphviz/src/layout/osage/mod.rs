@@ -1261,6 +1261,7 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
     g.layout.pos = vec![None; n_nodes];
     g.layout.node_geom = vec![None; n_nodes];
     g.layout.polygon = vec![None; n_nodes];
+    g.layout.record_rects = vec![None; n_nodes];
     g.layout.node_xlabel_pos = vec![None; n_nodes];
     g.layout.splines = vec![None; n_edges];
     g.layout.edge_label_pos = vec![None; n_edges];
@@ -1319,6 +1320,7 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
         });
         // the record leaf boxes (output.c:213-224), node-relative
         if let Some(root) = &st.node[id].shape_field {
+
             let mut leaves: Vec<Boxf> = Vec::new();
             fn collect(f: &shape::Field, out: &mut Vec<Boxf>) {
                 if f.n_flds == 0 {
@@ -1398,9 +1400,9 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
         g.layout.edge_label_pos[e] = post.edges[e].label.as_ref().map(|l| l.pos);
         g.layout.head_label_pos[e] = post.edges[e].head_label.as_ref().map(|l| l.pos);
         g.layout.tail_label_pos[e] = post.edges[e].tail_label.as_ref().map(|l| l.pos);
-        g.layout.edge_label_set[e] = st.edge[e].label.as_ref().is_some_and(|l| l.set);
-        g.layout.head_label_set[e] = st.edge[e].head_label.as_ref().is_some_and(|l| l.set);
-        g.layout.tail_label_set[e] = st.edge[e].tail_label.as_ref().is_some_and(|l| l.set);
+        g.layout.edge_label_set[e] = post.edges[e].label.as_ref().is_some_and(|l| l.set);
+        g.layout.head_label_set[e] = post.edges[e].head_label.as_ref().is_some_and(|l| l.set);
+        g.layout.tail_label_set[e] = post.edges[e].tail_label.as_ref().is_some_and(|l| l.set);
         g.layout.edge_xlabel_pos[e] = post.edges[e]
             .xlabel
             .as_ref()
@@ -1475,5 +1477,7 @@ impl Osage {
         }
     }
 }
+
+
 
 

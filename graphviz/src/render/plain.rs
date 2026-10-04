@@ -3847,19 +3847,15 @@ fn center_pt(xlp: &XLabel) -> Pt {
 
 // ------------------------------------------------------------------- ports
 
-/// `NODECARD` (label/index.h:43): the R-tree keeps every object in one leaf
-/// up to this count, so `RTreeSearch`'s scan order stays the reversed insert
-/// order. Past it the leaf splits and the scan order becomes tree-structural
-/// — the renderer refuses instead of guessing.
-///
-/// The verified Hilbert/RTree candidate scan order — the one implementation
-/// lives in `common::xlabel` (relocated from rich/xlabel.rs at T1.5, where it
-/// was verified byte-exact on 187/187 previously-diverging graphs).
+/// The candidate scan — the one implementation lives in `common::xlabel`
+/// (relocated from rich/xlabel.rs at T1.5, verified byte-exact on 187/187
+/// previously-diverging graphs; W3 lifted the 64-object refusal with the
+/// R-tree transcription).
 fn hilbert_candidate_order(
     objs: &[XObject],
     xls: &[XLabel],
     bb: (Pt, Pt),
-) -> io::Result<Vec<usize>> {
+) -> io::Result<crate::common::xlabel::CandidateScan> {
     let items: Vec<(
         crate::common::shape::Pt,
         crate::common::shape::Pt,

@@ -131,13 +131,7 @@ pub fn xlhorder(obj_bb: (Pt, Pt)) -> u32 {
 pub fn hilbert_candidate_order(
     items: &[(Pt, Pt, Pt)],
     bb: ((f64, f64), (f64, f64)),
-) -> std::io::Result<Vec<usize>> {
-    const NODECARD: usize = 64;
-    if items.len() > NODECARD {
-        return Err(std::io::Error::other(format!(
-            "more than {NODECARD} label-placement objects: the R-tree scan order beyond one leaf is not ported in this build"
-        )));
-    }
+) -> std::io::Result<CandidateScan> {
     let order = xlhorder(((bb.0.0, bb.0.1), (bb.1.0, bb.1.1)));
     let mut keyed: Vec<(u32, usize)> = items
         .iter()
@@ -153,7 +147,56 @@ pub fn hilbert_candidate_order(
         entry.1 = i;
     }
     keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    Ok(keyed.into_iter().map(|(_, i)| i).collect())
+    let single_leaf_order: Vec<usize> = keyed.into_iter().map(|(_, i)| i).collect();
+
+    // xlspdxload (xlabels.c:523-531) — RTreeInsert per BAG entry, the bag
+    // walk being key ASCENDING with equal keys in reverse insertion order
+    // (cdt's Dttree puts the newer duplicate first on this path)
+    let mut bag: Vec<(u32, usize)> = items
+        .iter()
+        .enumerate()
+        .map(|(i, (pos, sz, lsz))| {
+            let r = objplpmks(*pos, *sz, *lsz);
+            let x = r.b[0] + (r.b[2] - r.b[0]) / 2.0;
+            let y = r.b[1] + (r.b[3] - r.b[1]) / 2.0;
+            (hd_hil_s_from_xy((x as i32, y as i32), order), i)
+        })
+        .collect();
+    bag.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+
+    let mut tree = Rtree::new();
+    for (_, i) in &bag {
+        let (pos, sz, lsz) = items[*i];
+        tree.insert(objplpmks_rt(pos, sz, lsz), *i);
+    }
+    // ≤64 insertions never split (AddBranch fills one leaf): the tree walk
+    // reduces to the verified single-leaf order
+    let split = tree.root != 0 && tree.nodes[tree.root].level > 0;
+    Ok(CandidateScan {
+        tree,
+        single_leaf_order: if split { None } else { Some(single_leaf_order) },
+    })
+}
+
+/// The candidate scan the solver consumes — C's R-tree plus its verified
+/// single-leaf reduction.  `single_leaf_order` is `Some` exactly when no
+/// split happened (≤ NODECARD objects), in which case the per-probe scan is
+/// that order's overlap-filtered restriction.
+pub struct CandidateScan {
+    tree: Rtree,
+    single_leaf_order: Option<Vec<usize>>,
+}
+
+impl CandidateScan {
+    /// `RTreeSearch(spdx, spdx->root, rect)`'s list, or `None` for the
+    /// single-leaf reduction (the caller sorts its overlap set by the
+    /// verified order).
+    fn search(&self, rect: Rect) -> Option<Vec<usize>> {
+        if self.single_leaf_order.is_some() {
+            return None;
+        }
+        Some(self.tree.search(self.tree.root, RtRect { b: rect.b }))
+    }
 }
 
 /// Coverage hook for C's `aabbaabb` (xlabels.c:140-155): the intersection area
@@ -171,6 +214,19 @@ fn objp2rect(pos: Pt, sz: Pt) -> Rect {
             round(pos.1),
             round(pos.0 + sz.0),
             round(pos.1 + sz.1),
+        ],
+    }
+}
+
+/// [`objplpmks`] in the R-tree's `RtRect` (the same C function; the tree
+/// carries `Rect_t` while the solver's probe keeps the [LL, UR] `Rect`).
+fn objplpmks_rt(pos: Pt, sz: Pt, lsz: Pt) -> RtRect {
+    RtRect {
+        b: [
+            (pos.0 - lsz.0).floor(),
+            (pos.1 - lsz.1).floor(),
+            (pos.0 + sz.0 + lsz.0).ceil(),
+            (pos.1 + sz.1 + lsz.1).ceil(),
         ],
     }
 }
@@ -224,7 +280,7 @@ struct BestPos {
 fn xlintersections(
     objs: &[Obj],
     lbls: &mut [XLabel],
-    candidate_order: &[usize],
+    scan: &CandidateScan,
     objp: usize,
     intrsx: &mut [Option<usize>; XLNBR],
 ) -> BestPos {
@@ -247,25 +303,45 @@ fn xlintersections(
         }
     }
     let rect = objplp2rect(&lbls[lp_idx]);
-    // candidate scan (C: RTreeSearch over the grown rects), in the verified
-    // scan order
-    let mut candidates: Vec<usize> = Vec::new();
-    for (i, o) in objs.iter().enumerate() {
-        let lsz = match o.lbl {
-            Some(l) => lbls[l].sz,
-            None => (0.0, 0.0),
-        };
-        let grown = objplpmks(o.pos, o.sz, lsz);
-        if overlap(rect, grown) {
-            candidates.push(i);
+    // candidate scan (C: RTreeSearch over the grown rects).  A split tree
+    // walks in C's list order; the single leaf keeps the verified
+    // (key desc, index asc) sort of the overlap set.
+    let mut candidates: Vec<usize> = match scan.search(rect) {
+        Some(list) => list
+            .into_iter()
+            .filter(|&i| {
+                // RTreeSearch tested the same grown rects; the filter is the
+                // same verdict through the solver's own primitives
+                let o = &objs[i];
+                let lsz = match o.lbl {
+                    Some(l) => lbls[l].sz,
+                    None => (0.0, 0.0),
+                };
+                overlap(rect, objplpmks(o.pos, o.sz, lsz))
+            })
+            .filter(|&i| i != objp)
+            .collect(),
+        None => {
+            let order = scan.single_leaf_order.as_deref().expect("single leaf");
+            let mut keyed: Vec<(usize, usize)> = Vec::new();
+            for (pos, &i) in order.iter().enumerate() {
+                let o = &objs[i];
+                let lsz = match o.lbl {
+                    Some(l) => lbls[l].sz,
+                    None => (0.0, 0.0),
+                };
+                if overlap(rect, objplpmks(o.pos, o.sz, lsz)) {
+                    keyed.push((pos, i));
+                }
+            }
+            keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            keyed
+                .into_iter()
+                .map(|(_, i)| i)
+                .filter(|&i| i != objp)
+                .collect()
         }
-    }
-    candidates.sort_by_key(|&i| {
-        candidate_order
-            .iter()
-            .position(|&c| c == i)
-            .expect("candidate")
-    });
+    };
     for cp in candidates {
         if cp == objp {
             continue;
@@ -411,7 +487,7 @@ fn record_lintrsx(
 
 /// C: `xladjust` — try the candidate positions in C's preference order and
 /// slide along the box edges when all of them intersect.
-fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: usize) -> BestPos {
+fn xladjust(objs: &[Obj], lbls: &mut [XLabel], scan: &CandidateScan, objp: usize) -> BestPos {
     let lp_idx = objs[objp].lbl.expect("object anchors a label");
     let (szx, szy) = lbls[lp_idx].sz;
     let (opos, osz) = (objs[objp].pos, objs[objp].sz);
@@ -421,13 +497,13 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: 
 
     // x left, top
     lbls[lp_idx].pos = (opos.0 - szx, opos.1 + osz.1);
-    let mut bp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
+    let mut bp = xlintersections(objs, lbls, scan, objp, &mut intrsx);
     if bp.n == 0 {
         return bp;
     }
     // mid
     lbls[lp_idx].pos = (opos.0 - szx, opos.1);
-    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, scan, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -436,7 +512,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: 
     }
     // bottom
     lbls[lp_idx].pos = (opos.0 - szx, opos.1 - szy);
-    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, scan, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -446,7 +522,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: 
 
     // x mid
     lbls[lp_idx].pos = (opos.0, opos.1 + osz.1);
-    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, scan, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -455,7 +531,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: 
     }
     // bottom
     lbls[lp_idx].pos = (opos.0, opos.1 - szy);
-    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, scan, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -465,7 +541,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: 
 
     // x right
     lbls[lp_idx].pos = (opos.0 + osz.0, opos.1 + osz.1);
-    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, scan, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -474,7 +550,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: 
     }
     // mid
     lbls[lp_idx].pos = (opos.0 + osz.0, opos.1);
-    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, scan, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -483,7 +559,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: 
     }
     // bottom
     lbls[lp_idx].pos = (opos.0 + osz.0, opos.1 - szy);
-    let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
+    let nbp = xlintersections(objs, lbls, scan, objp, &mut intrsx);
     if nbp.n == 0 {
         return nbp;
     }
@@ -505,7 +581,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: 
             let mut x = opos.0 - szx;
             while x <= opos.0 + osz.0 {
                 lbls[lp_idx].pos = (x, opos.1 + osz.1);
-                let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
+                let nbp = xlintersections(objs, lbls, scan, objp, &mut intrsx);
                 if nbp.n == 0 {
                     return nbp;
                 }
@@ -521,7 +597,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: 
             let mut y = opos.1 + osz.1;
             while y >= opos.1 - szy {
                 lbls[lp_idx].pos = (opos.0 - szx, y);
-                let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
+                let nbp = xlintersections(objs, lbls, scan, objp, &mut intrsx);
                 if nbp.n == 0 {
                     return nbp;
                 }
@@ -550,7 +626,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: 
             let mut x = opos.0 + osz.0;
             while x >= opos.0 - szx {
                 lbls[lp_idx].pos = (x, opos.1 - szy);
-                let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
+                let nbp = xlintersections(objs, lbls, scan, objp, &mut intrsx);
                 if nbp.n == 0 {
                     return nbp;
                 }
@@ -566,7 +642,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: 
             let mut y = opos.1 - szy;
             while y <= opos.1 + osz.1 {
                 lbls[lp_idx].pos = (opos.0 + osz.0, y);
-                let nbp = xlintersections(objs, lbls, candidate_order, objp, &mut intrsx);
+                let nbp = xlintersections(objs, lbls, scan, objp, &mut intrsx);
                 if nbp.n == 0 {
                     return nbp;
                 }
@@ -585,7 +661,7 @@ fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidate_order: &[usize], objp: 
 pub fn place_labels(
     objs: &mut [Obj],
     lbls: &mut [XLabel],
-    candidate_order: &[usize],
+    scan: &CandidateScan,
     force: bool,
 ) -> i32 {
     let mut r = 0;
@@ -593,7 +669,7 @@ pub fn place_labels(
         let Some(lp_idx) = objs[i].lbl else {
             continue;
         };
-        let bp = xladjust(objs, lbls, candidate_order, i);
+        let bp = xladjust(objs, lbls, scan, i);
         if bp.n == 0 {
             lbls[lp_idx].set = true;
         } else if bp.area == 0.0 {
@@ -607,4 +683,439 @@ pub fn place_labels(
         }
     }
     r
+}
+
+
+// ---------------------------------------------------------------------------
+// the R-tree — lib/label/{node.c, index.c, split.q.c, rectangle.c}, the full
+// two-dimensional R-tree behind `xlspdxload`/`RTreeSearch`.  The single-leaf
+// scan (the [`hilbert_candidate_order`] order) is the ≤64-object special
+// case; past NODECARD the tree splits and the candidate order becomes
+// tree-structural, which this port transcribes.
+// ---------------------------------------------------------------------------
+
+/// index.h — `NODECARD`.
+const NODECARD: usize = 64;
+/// index.h — `NUMDIMS`.
+const NUMDIMS: usize = 2;
+
+/// rectangle.c's `Rect_t` reduced to 2 dims (`boundary[i]` low, `boundary[i +
+/// NUMDIMS]` high).
+#[derive(Clone, Copy, Debug)]
+struct RtRect {
+    b: [f64; 2 * NUMDIMS],
+}
+
+impl RtRect {
+    /// rectangle.c:44-49 — `NullRect` (low[0] = 1, high[0] = -1: the
+    /// `Undefined` sentinel).
+    fn null() -> RtRect {
+        let mut r = RtRect { b: [0.0; 4] };
+        r.b[0] = 1.0;
+        r.b[NUMDIMS] = -1.0;
+        r
+    }
+    /// rectangle.c:32-34 — `Undefined` (low[0] > high[0]).
+    fn undefined(self) -> bool {
+        self.b[0] > self.b[NUMDIMS]
+    }
+    /// rectangle.c:88-104 — `CombineRect`.  C takes `fmin` on BOTH sides
+    /// (the high side included) — transcribed verbatim (the C's own quirk;
+    /// RULEBOOK §2, bug-for-bug).
+    fn combine(self, rr: RtRect) -> RtRect {
+        if self.undefined() {
+            return rr;
+        }
+        if rr.undefined() {
+            return self;
+        }
+        let mut new = RtRect { b: [0.0; 4] };
+        for i in 0..NUMDIMS {
+            new.b[i] = self.b[i].min(rr.b[i]);
+            let j = i + NUMDIMS;
+            new.b[j] = self.b[j].min(rr.b[j]);
+        }
+        new
+    }
+    /// rectangle.c:64-82 — `RectArea` (the u64 wrap of a negative extent,
+    /// the zero-extent early-out, the overflow exit).
+    fn area(self) -> u64 {
+        if self.undefined() {
+            return 0;
+        }
+        let mut area: u64 = 1;
+        for i in 0..NUMDIMS {
+            let dim = (self.b[i + NUMDIMS] - self.b[i]) as u64;
+            if dim == 0 {
+                return 0;
+            }
+            if u64::MAX / dim < area {
+                crate::common::err_stderr("label: area too large for rtree\n");
+                std::process::exit(1);
+            }
+            area = area.wrapping_mul(dim);
+        }
+        area
+    }
+    /// rectangle.c:106-116 — `Overlap` (touching counts).
+    fn overlaps(self, s: RtRect) -> bool {
+        for i in 0..NUMDIMS {
+            let j = i + NUMDIMS;
+            if self.b[i] > s.b[j] || s.b[i] > self.b[j] {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// node.h — `Branch_t`: a child node index or a data (object) slot.
+#[derive(Clone, Copy)]
+struct RtBranch {
+    rect: RtRect,
+    child: RtChild,
+}
+
+#[derive(Clone, Copy)]
+enum RtChild {
+    Node(usize),
+    Data(usize),
+    /// `InitBranch`'s NULL.
+    None,
+}
+
+/// node.h — `Node_t` (`count`, `level`, `branch[NODECARD]`).
+struct RtNode {
+    count: usize,
+    level: i32,
+    branch: Vec<RtBranch>,
+}
+
+impl RtNode {
+    /// node.c:20-28 — `RTreeNewNode` + `InitNode`.
+    fn new() -> RtNode {
+        RtNode {
+            count: 0,
+            level: -1,
+            branch: vec![
+                RtBranch { rect: RtRect::null(), child: RtChild::None };
+                NODECARD
+            ],
+        }
+    }
+    /// node.c:62-77 — `NodeCover`.
+    fn cover(&self) -> RtRect {
+        let mut r = RtRect::null();
+        let mut flag = true;
+        for b in &self.branch {
+            if !matches!(b.child, RtChild::None) {
+                if flag {
+                    r = b.rect;
+                    flag = false;
+                } else {
+                    r = r.combine(b.rect);
+                }
+            }
+        }
+        r
+    }
+    /// node.c:86-113 — `PickBranch` (smallest area increase; ties to the
+    /// smaller prior area; first wins otherwise).
+    fn pick_branch(&self, r: RtRect) -> usize {
+        let mut best_incr: u64 = 0;
+        let mut best_area: u64 = 0;
+        let mut best = 0usize;
+        let mut best_set = false;
+        for (i, b) in self.branch.iter().enumerate() {
+            if !matches!(b.child, RtChild::None) {
+                let rr = b.rect;
+                let area = rr.area();
+                let rect = r.combine(rr);
+                let increase = rect.area().wrapping_sub(area);
+                if !best_set || increase < best_incr {
+                    best = i;
+                    best_area = area;
+                    best_incr = increase;
+                    best_set = true;
+                } else if increase == best_incr && area < best_area {
+                    best = i;
+                    best_area = area;
+                    best_incr = increase;
+                }
+            }
+        }
+        best
+    }
+}
+
+/// index.h — `RTree_t` over an arena (C's pointers; the port's indices are
+/// stable, so the `Node_t **new` out-params become returned indices).
+pub(crate) struct Rtree {
+    pub(crate) nodes: Vec<RtNode>,
+    /// `rtp->root` — the arena index.
+    pub(crate) root: usize,
+}
+
+impl Rtree {
+    /// index.c:46-51 — `RTreeNewIndex` (a single leaf node).
+    fn new() -> Rtree {
+        let mut nodes = Vec::new();
+        let mut root = RtNode::new();
+        root.level = 0; // leaf
+        nodes.push(root);
+        Rtree { nodes, root: 0 }
+    }
+    fn new_node(&mut self) -> usize {
+        self.nodes.push(RtNode::new());
+        self.nodes.len() - 1
+    }
+
+    /// node.c:146-170 — `AddBranch` (`Err(nn)` is C's split with `*new =
+    /// nn`).
+    fn add_branch(&mut self, b: RtBranch, n: usize) -> Result<(), usize> {
+        if self.nodes[n].count < NODECARD {
+            for i in 0..NODECARD {
+                if matches!(self.nodes[n].branch[i].child, RtChild::None) {
+                    self.nodes[n].branch[i] = b;
+                    self.nodes[n].count += 1;
+                    return Ok(());
+                }
+            }
+            unreachable!("AddBranch: a full node without NODECARD entries");
+        }
+        Err(self.split_node(n, b))
+    }
+
+    /// index.c:147-183 — `RTreeInsert` (`*n` follows the root through the
+    /// split; the port writes `self.root`).
+    fn insert(&mut self, r: RtRect, data: usize) {
+        let mut newnode = None;
+        if self.insert2(r, data, self.root, &mut newnode, 0) {
+            // root was split — grow a new root, make tree taller
+            let newroot = self.new_node();
+            self.nodes[newroot].level = self.nodes[self.root].level + 1;
+            let b0 = RtBranch { rect: self.nodes[self.root].cover(), child: RtChild::Node(self.root) };
+            let _ = self.add_branch(b0, newroot);
+            let nn = newnode.expect("split set new");
+            let b1 = RtBranch { rect: self.nodes[nn].cover(), child: RtChild::Node(nn) };
+            let _ = self.add_branch(b1, newroot);
+            self.root = newroot;
+        }
+    }
+
+    /// index.c:190-220 — `RTreeInsert2`.  `Err(new)` is C's "child was split,
+    /// *new = n2".
+    fn insert2(
+        &mut self,
+        r: RtRect,
+        data: usize,
+        n: usize,
+        new: &mut Option<usize>,
+        level: usize,
+    ) -> bool {
+        let nlevel = self.nodes[n].level;
+        if nlevel > level as i32 {
+            let i = self.nodes[n].pick_branch(r);
+            let child = match self.nodes[n].branch[i].child {
+                RtChild::Node(c) => c,
+                _ => unreachable!("internal branch holds a node"),
+            };
+            if !self.insert2(r, data, child, new, level) {
+                // child was not split
+                let cur = self.nodes[n].branch[i].rect;
+                self.nodes[n].branch[i].rect = cur.combine(r);
+                false
+            } else {
+                // child was split
+                let child = match self.nodes[n].branch[i].child {
+                    RtChild::Node(c) => c,
+                    _ => unreachable!(),
+                };
+                self.nodes[n].branch[i].rect = self.nodes[child].cover();
+                let n2 = new.expect("split set new");
+                let b = RtBranch { rect: self.nodes[n2].cover(), child: RtChild::Node(n2) };
+                if let Err(nn) = self.add_branch(b, n) {
+                    *new = Some(nn);
+                    true
+                } else {
+                    false
+                }
+            }
+        } else if nlevel == level as i32 {
+            // at level for insertion — add rect, split if necessary
+            let b = RtBranch { rect: r, child: RtChild::Data(data) };
+            if let Err(nn) = self.add_branch(b, n) {
+                *new = Some(nn);
+                true
+            } else {
+                false
+            }
+        } else {
+            unreachable!("index.c:217 Not supposed to happen");
+        }
+    }
+
+    /// split.q.c:37-71 — `SplitNode` (returns the new node's arena index).
+    fn split_node(&mut self, n: usize, b: RtBranch) -> usize {
+        let level = self.nodes[n].level;
+        // GetBranches (split.q.c:76-99)
+        let mut branch_buf: Vec<RtBranch> = Vec::with_capacity(NODECARD + 1);
+        for i in 0..NODECARD {
+            branch_buf.push(self.nodes[n].branch[i]);
+        }
+        branch_buf.push(b);
+        let mut cover_split = branch_buf[0].rect;
+        for bb in branch_buf.iter().skip(1) {
+            cover_split = cover_split.combine(bb.rect);
+        }
+        let _cover_split_area = cover_split.area();
+        self.nodes[n] = RtNode::new();
+
+        // MethodZero (split.q.c:118-173): InitPVars + PickSeeds + the
+        // assignment loop + the fill-the-other-group tail
+        let mut partition = [-1i32; NODECARD + 1];
+        let mut taken = [false; NODECARD + 1];
+        let mut count = [0usize; 2];
+        let mut cover = [RtRect::null(), RtRect::null()];
+        let mut area = [0u64; 2];
+
+        // Classify (split.q.c:229-248)
+        fn classify(
+            branch_buf: &[RtBranch],
+            partition: &mut [i32; NODECARD + 1],
+            taken: &mut [bool; NODECARD + 1],
+            count: &mut [usize; 2],
+            cover: &mut [RtRect; 2],
+            area: &mut [u64; 2],
+            i: usize,
+            group: usize,
+        ) {
+            assert!(!taken[i]);
+            partition[i] = group as i32;
+            taken[i] = true;
+            if count[group] == 0 {
+                cover[group] = branch_buf[i].rect;
+            } else {
+                cover[group] = branch_buf[i].rect.combine(cover[group]);
+            }
+            area[group] = cover[group].area();
+            count[group] += 1;
+        }
+
+        // PickSeeds (split.q.c:196-224)
+        {
+            let seeds: Vec<u64> = branch_buf.iter().map(|bb| bb.rect.area()).collect();
+            let mut seed0 = 0usize;
+            let mut seed1 = 0usize;
+            let mut worst: u64 = 0;
+            for i in 0..NODECARD {
+                for j in (i + 1)..(NODECARD + 1) {
+                    let rect = branch_buf[i].rect.combine(branch_buf[j].rect);
+                    let waste = rect.area().wrapping_sub(seeds[i]).wrapping_sub(seeds[j]);
+                    if waste > worst {
+                        worst = waste;
+                        seed0 = i;
+                        seed1 = j;
+                    }
+                }
+            }
+            classify(&branch_buf, &mut partition, &mut taken, &mut count, &mut cover, &mut area, seed0, 0);
+            classify(&branch_buf, &mut partition, &mut taken, &mut count, &mut cover, &mut area, seed1, 1);
+        }
+
+        // the MethodZero assignment loop
+        while count[0] + count[1] < NODECARD + 1
+            && count[0] < NODECARD + 1
+            && count[1] < NODECARD + 1
+        {
+            let mut biggest_diff_set = false;
+            let mut biggest_diff: u64 = 0;
+            let mut chosen = 0usize;
+            let mut better_group = 0usize;
+            for i in 0..(NODECARD + 1) {
+                if !taken[i] {
+                    let r = branch_buf[i].rect;
+                    let rect = r.combine(cover[0]);
+                    let growth0 = rect.area().wrapping_sub(area[0]);
+                    let rect = r.combine(cover[1]);
+                    let growth1 = rect.area().wrapping_sub(area[1]);
+                    let diff;
+                    let group;
+                    if growth1 >= growth0 {
+                        diff = growth1.wrapping_sub(growth0);
+                        group = 0;
+                    } else {
+                        diff = growth0.wrapping_sub(growth1);
+                        group = 1;
+                    }
+                    if !biggest_diff_set || diff > biggest_diff {
+                        biggest_diff = diff;
+                        biggest_diff_set = true;
+                        chosen = i;
+                        better_group = group;
+                    } else if diff == biggest_diff && count[group] < count[better_group] {
+                        chosen = i;
+                        better_group = group;
+                    }
+                }
+            }
+            classify(&branch_buf, &mut partition, &mut taken, &mut count, &mut cover, &mut area, chosen, better_group);
+        }
+
+        // if one group too full, put remaining rects in the other
+        if count[0] + count[1] < NODECARD + 1 {
+            let group = if count[0] >= NODECARD + 1 { 1 } else { 0 };
+            for i in 0..(NODECARD + 1) {
+                if !taken[i] {
+                    classify(&branch_buf, &mut partition, &mut taken, &mut count, &mut cover, &mut area, i, group);
+                }
+            }
+        }
+
+        // LoadNodes (split.q.c:243-258)
+        let nn = self.new_node();
+        self.nodes[nn].level = level;
+        self.nodes[n].level = level;
+        for i in 0..(NODECARD + 1) {
+            match partition[i] {
+                0 => {
+                    let _ = self.add_branch(branch_buf[i], n);
+                }
+                1 => {
+                    let _ = self.add_branch(branch_buf[i], nn);
+                }
+                _ => unreachable!("partition[i] unset"),
+            }
+        }
+        debug_assert!(self.nodes[n].count + self.nodes[nn].count == NODECARD + 1);
+        nn
+    }
+
+    /// index.c:113-140 — `RTreeSearch`: the overlapping leaves' data slots in
+    /// C's list order (internal branches append child results at the TAIL;
+    /// leaf branches PREPEND each hit).
+    fn search(&self, n: usize, r: RtRect) -> Vec<usize> {
+        let node = &self.nodes[n];
+        if node.level > 0 {
+            let mut llp: Vec<usize> = Vec::new();
+            for b in &node.branch {
+                if let RtChild::Node(child) = b.child {
+                    if b.rect.overlaps(r) {
+                        llp.extend(self.search(child, r));
+                    }
+                }
+            }
+            llp
+        } else {
+            let mut llp: Vec<usize> = Vec::new();
+            for b in &node.branch {
+                if let RtChild::Data(d) = b.child {
+                    if b.rect.overlaps(r) {
+                        llp.insert(0, d); // RTreeLeafListAdd prepends
+                    }
+                }
+            }
+            llp
+        }
+    }
 }

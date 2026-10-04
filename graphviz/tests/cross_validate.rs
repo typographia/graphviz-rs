@@ -291,6 +291,7 @@ const ENGINE_MODES: &[(&str, &[&str], &str)] = &[
     ("plain-patchwork", &["-Kpatchwork", "-Tplain"], "patchwork-plain"),
     ("svg-osage", &["-Kosage", "-Tsvg"], "osage"),
     ("canon-osage", &["-Kosage", "-Tcanon"], "osage-canon"),
+    ("plain-osage", &["-Kosage", "-Tplain"], "osage-plain"),
 ];
 
 /// The golden file name for `mode` over a corpus base name.
@@ -351,7 +352,12 @@ fn golden_inventory(mode: &str, dir: &Path) -> usize {
 /// unfalsifiable there — write_plain's label line only, hence plain-kind
 /// modes only.  Every entry cites its evidence; the list is expected to stay
 /// at this one file.
-const NONDETERMINISTIC_PLAIN: &[(&str, &str)] = &[("plain-patchwork", "Latin1.gv")];
+const NONDETERMINISTIC_PLAIN: &[(&str, &str)] = &[
+    ("plain-patchwork", "Latin1.gv"),
+    // W3: the same freed-label-buffer read under -Kosage — five consecutive
+    // reference runs give five different outputs (md5-verified at the W3 gate)
+    ("plain-osage", "Latin1.gv"),
+];
 
 fn nondeterministic_plain(mode: &str, path: &str) -> bool {
     NONDETERMINISTIC_PLAIN
@@ -551,7 +557,7 @@ fn engine_groups_match_the_reference_once_generated() {
                 .count() as i64;
             let floor = if mode.contains("sfdp") {
                 1
-            } else if mode.contains("patchwork") {
+            } else if mode.contains("patchwork") || mode.contains("osage") {
                 88
             } else {
                 87
