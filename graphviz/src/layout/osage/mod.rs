@@ -209,7 +209,12 @@ pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
     let state_gvsplines = st.state_gvsplines;
     let mut sink: neato_post::DiagSink = Vec::new();
     let mut post = build_post_state(g, &st, state_gvsplines);
+
     neato_post::gv_postprocess(&mut sink, &mut post, true);
+    if std::env::var("ORTHO_DBG").is_ok() {
+        eprintln!("post: root bb={:?}", post.graphs[0].bb);
+        for (i, n) in post.nodes.iter().enumerate() { eprintln!("post: node {} {:?}", i, n.coord); }
+    }
     for (level, text) in sink {
         if text.is_empty() {
             ctx.diagnostics.record_count_only(level);
@@ -1271,12 +1276,16 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
     // clusters, the root (graphs[0]) excluded; the arena is preorder, which
     // is GD_clust's discovery order
     g.layout.cluster_paths = st.graphs[1..].iter().map(|r| r.path.clone()).collect();
+    // the post pass OWNS the final boxes and the placed label positions
+    // (place_graph_label/translate_bb wrote post.graphs); the engine's rows
+    // are the pre-translate inputs
     g.layout.clusters = st.graphs[1..]
         .iter()
-        .map(|row| ClusterGeom {
-            bb: row.bb,
-            label_pos: row.label.as_ref().map(|l| l.pos),
-            label_dimen: row.label.as_ref().map(|l| l.dimen),
+        .zip(post.graphs[1..].iter())
+        .map(|(row, posted)| ClusterGeom {
+            bb: posted.bb,
+            label_pos: posted.label.as_ref().map(|l| l.pos),
+            label_dimen: posted.label.as_ref().map(|l| l.dimen),
         })
         .collect();
     // GD_label(root)->pos/dimen (output.c:239-247): the attach gate is the
@@ -1288,7 +1297,7 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
     }
     let vertices_declared = g.attr_def(&[], AttrCat::Node, "vertices").is_some();
     for id in 0..n_nodes {
-        g.layout.pos[id] = Some(st.node[id].coord);
+        g.layout.pos[id] = Some(post.nodes[id].coord);
         // ND_xlabel(n)->pos, only when the solver set it (output.c:309-313)
         g.layout.node_xlabel_pos[id] = post.nodes[id]
             .xlabel
@@ -1296,14 +1305,13 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
             .filter(|l| l.set)
             .map(|l| l.pos);
         // the NodeGeom projection: the emit-time ND_bb is the box around the
-        // placed center (emit.c:4140-4143), from the init-time lw/rw/ht
-        // (flip is false; the post pass's gv_nodesize reset writes the same
-        // pair back)
+        // PLACED center (emit.c:4140-4143), from the post-pass lw/rw/ht pair
         let (lw, rw, ht) = (st.node[id].lw, st.node[id].rw, st.node[id].ht);
+        let placed = post.nodes[id].coord;
         g.layout.node_geom[id] = Some(NodeGeom {
             bb: (
-                (st.node[id].coord.0 - lw, st.node[id].coord.1 - ht / 2.0),
-                (st.node[id].coord.0 + rw, st.node[id].coord.1 + ht / 2.0),
+                (placed.0 - lw, placed.1 - ht / 2.0),
+                (placed.0 + rw, placed.1 + ht / 2.0),
             ),
             ht,
             lw,
@@ -1377,20 +1385,12 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
         }
     }
     for e in 0..n_edges {
-        if let Some(spl) = &st.edge[e].spl {
+        // ED_spl as the post pass left it (translate_drawing's map_edge ran
+        // on the PostState copy)
+        if let Some(spl) = &post.edges[e].spl {
             g.layout.splines[e] = Some(Spline {
-                list: spl
-                    .list
-                    .iter()
-                    .map(|b| Bezier {
-                        list: b.list.clone(),
-                        sflag: b.sflag,
-                        eflag: b.eflag,
-                        sp: b.sp,
-                        ep: b.ep,
-                    })
-                    .collect(),
-                bb: spl.bb,
+                list: spl.clone(),
+                bb: ((0.0, 0.0), (0.0, 0.0)),
             });
         }
         // output.c:377-396 — the lp/head_lp/tail_lp rows print whenever the
@@ -1475,3 +1475,5 @@ impl Osage {
         }
     }
 }
+
+
