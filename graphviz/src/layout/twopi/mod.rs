@@ -434,10 +434,14 @@ fn node_shape_of(g: &Graph, id: NodeId, row: &NodeRow) -> crate::layout::neato::
             },
             samplepoints,
         },
+        // the Round arm's `regular` is `poly->regular` (shapes.c:1953:
+        // template || the `regular` attribute — PolyInfo::regular carries
+        // the fold); a default ellipse is FALSE ⇒ polyOverlap kind 0
         _ => NodeShape::Round {
             width_in: row.width_in,
             height_in: row.height_in,
             samplepoints,
+            regular: row.poly.as_ref().map(|p| p.regular).unwrap_or(false),
         },
     }
 }

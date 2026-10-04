@@ -277,7 +277,24 @@ fn weight0_multi_component_seed() {
     );
 }
 
-/// B1 (the W4 review): findRootNode HITTING on a multi-component graph —
+/// The polyOverlap kind gate (poly.c:140/:236, the W4 review follow-up):
+/// `regular=true` on an ellipse flips the adjust poly to CIRCLE (the kind-2
+/// distance test), while the default ellipse (kind 0) walks the 20-gon SAT
+/// — the pair discriminates the two overlap predicates.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn poly_kind_regular_gate() {
+    assert_same(
+        &["-Ktwopi", "-Tsvg"],
+        "digraph { node [shape=ellipse regular=true]; a -> a; a -> b; }\n",
+    );
+    assert_same(
+        &["-Ktwopi", "-Tsvg"],
+        "digraph { node [shape=ellipse]; a -> a; a -> b; }\n",
+    );
+}
+
+/// B1 (the W4 review):/// B1 (the W4 review): findRootNode HITTING on a multi-component graph —
 /// the returned node must be a NodeId, not a member position (the ncc==1
 /// gate never caught the confusion because position == NodeId there).
 #[test]

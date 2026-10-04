@@ -186,7 +186,7 @@ fn run_rust(f: &Fixture) -> Result<Vec<(f64, f64)>, String> {
             pos: (*x, *y),
             width_in: *w,
             height_in: *h,
-            shape: NodeShape::Round { width_in: *w, height_in: *h, samplepoints: None },
+            shape: NodeShape::Round { width_in: *w, height_in: *h, samplepoints: None, regular: true },
             is_cluster: false,
             is_lnode: false,
         })

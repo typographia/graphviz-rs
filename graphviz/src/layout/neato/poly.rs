@@ -46,7 +46,11 @@ pub enum NodeShape {
     /// SH_POINT / SH_POLY with `sides < 3` — the genRound circle
     /// (poly.c:84-101), sized by `ND_width`/`ND_height` and the
     /// `samplepoints` attribute (DFLT_SAMPLE = 20, const.h:105).
-    Round { width_in: f64, height_in: f64, samplepoints: Option<i64> },
+    /// `regular` is `poly->regular` (template || the `regular` attribute,
+    /// shapes.c:1953) — the polyOverlap CIRCLE kind is gated on it
+    /// (poly.c:140/:236); an ellipse (`p_ellipse` has no `.regular`) is
+    /// kind 0.
+    Round { width_in: f64, height_in: f64, samplepoints: Option<i64>, regular: bool },
 }
 
 /// `DFLT_SAMPLE` (common/const.h:105 — 20; the W1 landing's 8 was a stale
@@ -131,14 +135,15 @@ pub fn make_add_poly(
         verts = vec![(b.0, b.1), (-b.0, b.1), (-b.0, -b.1), (b.0, -b.1)];
     } else {
         match shape {
-            NodeShape::Polygon { vertices, is_box_name, is_polygon_name, samplepoints, .. } => {
+            NodeShape::Polygon { vertices, is_box_name, is_polygon_name, regular, samplepoints } => {
                 sides = vertices.len();
                 let _ = samplepoints; // read at the genRound call below
                 if *is_box_name {
                     pp.kind = BOX;
                 } else if *is_polygon_name && is_box(vertices) {
                     pp.kind = BOX;
-                } else if sides < 3 {
+                } else if sides < 3 && *regular {
+                    // poly.c:140
                     pp.kind = CIRCLE;
                 } else {
                     pp.kind = 0;
@@ -180,8 +185,10 @@ pub fn make_add_poly(
                 ];
                 pp.kind = BOX;
             }
-            NodeShape::Round { samplepoints, .. } => {
-                pp.kind = CIRCLE;
+            NodeShape::Round { samplepoints, regular, .. } => {
+                // poly.c:140 — the CIRCLE kind needs `poly->regular`; a
+                // plain sides<3 shape (ellipse) is kind 0
+                pp.kind = if *regular { CIRCLE } else { 0 };
                 let (gv, gs) = gen_round(width_in, height_in, xmargin, ymargin, *samplepoints);
                 verts = gv;
                 sides = gs;
@@ -251,8 +258,9 @@ pub fn make_poly(
                 ];
                 pp.kind = BOX;
             }
-            NodeShape::Round { samplepoints, .. } => {
-                pp.kind = CIRCLE;
+            NodeShape::Round { samplepoints, regular, .. } => {
+                // poly.c:236 — the CIRCLE kind needs `poly->regular`
+                pp.kind = if *regular { CIRCLE } else { 0 };
                 let (gv, gs) = gen_round(width_in, height_in, 0.0, 0.0, *samplepoints);
                 verts = gv;
                 sides = gs;
