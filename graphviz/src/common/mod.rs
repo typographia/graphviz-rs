@@ -19,6 +19,7 @@ pub mod spline;
 pub mod strconv;
 pub mod textspan;
 pub mod textspan_lut;
+pub mod label_index;
 pub mod xlabel;
 
 /// C `mapBool(p, false)` (utils.c:325-339) — the exact default-false

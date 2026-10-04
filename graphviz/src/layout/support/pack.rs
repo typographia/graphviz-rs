@@ -693,7 +693,7 @@ fn gen_poly(
             cell_of(&mut pt, ssize);
             pt = (pt.0.round(), pt.1.round());
             for e in state::graph_out_edges(st, g, eg, n) {
-                let spl = layout.splines[e].as_ref();
+                let spl = layout.splines.get(e).and_then(|s| s.as_ref());
                 let head_coord = st.node[st.edge[e].head].coord;
                 fill_edge(spl, head_coord, pt, &mut ps, dx, dy, ssize, do_splines);
             }
@@ -1117,7 +1117,10 @@ fn compute_bb(st: &mut DotState, g: &Graph, gi: GraphIx, layout: &ModelLayout) {
         }
         // utils.c:662-684 — the out-edge splines and the set label records
         for e in state::graph_out_edges(st, g, gi, n) {
-            let Some(spl) = &layout.splines[e] else {
+            // the caller's emit rows carry ED_spl; an out-of-range row is
+            // the unrouted NULL (the twopi scratch layout is empty at
+            // pack time, exactly C's pack-time shape)
+            let Some(spl) = layout.splines.get(e).and_then(|s| s.as_ref()) else {
                 continue; // utils.c:663-664 — ED_spl == 0
             };
             for b in &spl.list {

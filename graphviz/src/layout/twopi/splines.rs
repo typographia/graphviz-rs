@@ -106,10 +106,6 @@ pub(super) fn spline_edges(
     // :843 — spline_edges0(g, true)
     let mut out = SplineOut {
         spl: vec![None; rows.edges.len()],
-        label_pos: vec![None; rows.edges.len()],
-        xlabel_pos: vec![None; rows.edges.len()],
-        head_label_pos: vec![None; rows.edges.len()],
-        tail_label_pos: vec![None; rows.edges.len()],
         bb: ((0.0, 0.0), (0.0, 0.0)),
     };
     spline_edges0(g, rows, rad, edge_type, &mut bb, &mut out, sink)?;
@@ -183,7 +179,7 @@ fn neato_set_aspect(g: &Graph, rows: &mut Tables, rad: &mut [Radial], bb: &mut (
     // here; recorded, not transcribed.
     let ratio = ratio_kind_of(g);
     if ratio != 0 {
-        let size = graph_size(g);
+        let size = graph_size_pts(g);
         let (mut xf, mut yf);
         match ratio {
             R_FILL => {
@@ -275,9 +271,10 @@ fn ratio_kind_of(g: &Graph) -> i32 {
     }
 }
 
-/// `getdoubles2ptf(g, "size", …)` — the `w,h` parse in POINTS; one number
-/// pads BOTH axes (the sscanf `%lf,%lf` comma-match semantics the T7a
-/// ledger pins); an unparseable/absent size leaves the calloc zeros.
+/// `getdoubles2ptf(g, "size", &GD_drawing(g)->size)` — the `w,h` parse,
+/// stored in POINTS (the `pt` in the name); one number pads BOTH axes (the
+/// sscanf `%lf,%lf` comma-match semantics the T7a ledger pins).  An
+/// unparseable/absent size leaves the calloc zeros.
 fn graph_size(g: &Graph) -> Pt {
     let Some(s) = g.attr(&[], AttrCat::Graph, "size") else {
         return (0.0, 0.0);
@@ -288,6 +285,16 @@ fn graph_size(g: &Graph) -> Pt {
     };
     let y = it.next().and_then(text::c_atof).unwrap_or(x);
     (x, y)
+}
+
+/// The POINTS pair `_neato_set_aspect`'s arms read
+/// (`GD_drawing(g)->size`).
+fn graph_size_pts(g: &Graph) -> Pt {
+    let (x, y) = graph_size(g);
+    (
+        x * shape::POINTS_PER_INCH,
+        y * shape::POINTS_PER_INCH,
+    )
 }
 
 /// The `ND_coord = POINTS_PER_INCH * ND_pos` sync (neatosplines.c
@@ -326,16 +333,18 @@ fn spline_edges1(
     // its class size and every twin's stays 0.
     let mut count: Vec<i32> = vec![0; rows.edges.len()];
     let mut to_virt: Vec<Option<usize>> = vec![None; rows.edges.len()];
-    let mut keys: Vec<EquivKey> = Vec::with_capacity(rows.edges.len());
+    // (key, leader edge) — the Dtoset's stored item
+    let mut keys: Vec<(EquivKey, usize)> = Vec::with_capacity(rows.edges.len());
     for i in 0..rows.edges.len() {
         let key = equiv_key(g, i, rows);
-        match keys.iter().position(|k| *k == key) {
+        match keys.iter().find(|(k, _)| *k == key) {
             None => {
                 // dtinsert stored it: newitem ran (ED_count = 1)
                 count[i] = 1;
-                keys.push(key);
+                keys.push((key, i));
             }
-            Some(l) => {
+            Some((_, l)) => {
+                let l = *l;
                 count[l] += 1;
                 to_virt[i] = to_virt[l];
                 to_virt[l] = Some(i);
@@ -566,27 +575,32 @@ fn draw_pass(
                 // :655-656 — makeSelfArcs(e, GD_nodesep(g->root))
                 let chain = chain_of(i, to_virt);
                 make_self_arcs(g, rows, &chain, nodesep, count[i], concentrate, &mut ed_spl, bb, out);
-            } else if let Some(line) = &paths[i] {
+            } else if let Some(_line) = &paths[i] {
                 // :657-680 — the vconfig arm; the HAVE_GTS block is dead
                 // (overlap.c undef), so the plain per-member walk
                 let cnt = if concentrate { 1 } else { count[i] };
                 let mut e0 = i;
                 for _ in 0..cnt {
-                    if et == EDGETYPE_SPLINE {
-                        make_spline(
-                            g,
-                            rows,
-                            e0,
-                            line,
-                            &obs,
-                            &mut ed_spl,
-                            &mut scratch,
-                            bb,
-                            out,
-                            sink,
-                        )?;
-                    } else {
-                        make_polyline(g, rows, e0, line, &mut ed_spl, bb, out);
+                    // each member routes its OWN ED_path (makeSpline reads
+                    // ED_path(e0), neatosplines.c:550)
+                    let member_line = paths[e0].clone();
+                    if let Some(member_line) = &member_line {
+                        if et == EDGETYPE_SPLINE {
+                            make_spline(
+                                g,
+                                rows,
+                                e0,
+                                member_line,
+                                &obs,
+                                &mut ed_spl,
+                                &mut scratch,
+                                bb,
+                                out,
+                                sink,
+                            )?;
+                        } else {
+                            make_polyline(g, rows, e0, _line, &mut ed_spl, bb, out);
+                        }
                     }
                     match to_virt[e0] {
                         Some(next) => e0 = next,
@@ -688,7 +702,6 @@ fn install_self_arcs(
                 l.set = true;
                 *bb = crate::common::postproc::add_label_bb(*bb, l.pos, l.dimen, false);
             }
-            out.label_pos[i] = Some(pos);
         }
         ed_spl[i] = Some(b.clone());
         out.spl[i] = Some(Spline { list: vec![b], bb: *bb });
@@ -745,7 +758,7 @@ fn make_port_labels(
     i: usize,
     ed_spl: &[Option<Bezier>],
     bb: &mut (Pt, Pt),
-    out: &mut SplineOut,
+    _out: &mut SplineOut,
 ) {
     // `if (!E_labelangle && !E_labeldistance) return;` — the declared-sym
     // probe
@@ -756,20 +769,21 @@ fn make_port_labels(
     }
     if rows.edges[i].head_label.is_some() && !rows.edges[i].head_label_set {
         if let Some(pos) = place_portlabel(g, rows, i, ed_spl[i].as_ref(), true) {
-            if let Some(l) = &rows.edges[i].head_label {
-                *bb = crate::common::postproc::add_label_bb(*bb, pos, l.dimen, false);
+            // place_portlabel writes the record's pos/set in C
+            if let Some(l) = &mut rows.edges[i].head_label {
+                l.pos = pos;
+                l.set = true;
+                *bb = crate::common::postproc::add_label_bb(*bb, l.pos, l.dimen, false);
             }
-            rows.edges[i].head_label_set = true;
-            out.head_label_pos[i] = Some(pos);
         }
     }
     if rows.edges[i].tail_label.is_some() && !rows.edges[i].tail_label_set {
         if let Some(pos) = place_portlabel(g, rows, i, ed_spl[i].as_ref(), false) {
-            if let Some(l) = &rows.edges[i].tail_label {
-                *bb = crate::common::postproc::add_label_bb(*bb, pos, l.dimen, false);
+            if let Some(l) = &mut rows.edges[i].tail_label {
+                l.pos = pos;
+                l.set = true;
+                *bb = crate::common::postproc::add_label_bb(*bb, l.pos, l.dimen, false);
             }
-            rows.edges[i].tail_label_set = true;
-            out.tail_label_pos[i] = Some(pos);
         }
     }
 }
@@ -1151,7 +1165,7 @@ fn make_polyline(
     line: &[Pt],
     ed_spl: &mut [Option<Bezier>],
     bb: &mut (Pt, Pt),
-    out: &mut SplineOut,
+    _out: &mut SplineOut,
 ) {
     let pts = pathplan::make_polyline(line);
     // (Verbose > 1's "polyline %s %s" trace at :531 is the unported
@@ -1183,9 +1197,9 @@ fn make_polyline(
         bb,
     );
     ed_spl[e] = Some(b.clone());
-    out.spl[e] = Some(Spline { list: vec![b], bb: *bb });
+    _out.spl[e] = Some(Spline { list: vec![b], bb: *bb });
     // addEdgeLabels(e) (:526)
-    make_port_labels(g, rows, e, ed_spl, bb, out);
+    make_port_labels(g, rows, e, ed_spl, bb, _out);
 }
 
 /// `makeObstacle` (neatosplines.c:281-466) — the node's obstacle polygon

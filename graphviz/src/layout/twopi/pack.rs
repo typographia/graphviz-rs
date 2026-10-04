@@ -66,6 +66,14 @@ pub(super) fn pack_subgraphs_twopi(
     // the scratch DotState: the root arena entry + one per component
     // subgraph, in the ccomps creation order C's ccs[] array carries
     let mut st = DotState::new();
+    // the root arena entry first (DOT_ROOT = 0, path []) — the index's
+    // sub-slices resolve the model paths from it (the dot_init_subg shape)
+    st.graphs.push(state::GraphInfo {
+        path: Vec::new(),
+        parent: None,
+        ..state::GraphInfo::default()
+    });
+    st.touch_model(DOT_ROOT);
     let mut gis: Vec<GraphIx> = Vec::with_capacity(comps.len());
     for cc in comps {
         let gi = st.graphs.len();
@@ -81,10 +89,27 @@ pub(super) fn pack_subgraphs_twopi(
     // values (the stale-zero ND_coord field never reaches pack in C — the
     // readers go through the function; see the module docs)
     let n_nodes = g.iter_nodes().count();
+    // the members filter (build_sub_index) caps the arena at n_real_nodes
+    st.n_real_nodes = n_nodes;
+    st.n_real_edges = g.edges.len();
+    // the edge rows the router walks index (st.edge[e].head for fillEdge's
+    // `coord(aghead(e))`); the rest of the row is the calloc'd record
+    st.edge = (0..g.edges.len())
+        .map(|i| crate::layout::dot::state::EdgeInfo {
+            head: g.edges[i].head,
+            tail: g.edges[i].tail,
+            ..Default::default()
+        })
+        .collect();
     st.node = (0..n_nodes)
         .map(|n| NodeInfo {
             pos: Some(rad[n].pos),
             coord: (rad[n].pos.0 * 72.0, rad[n].pos.1 * 72.0),
+            // the sizes `compute_bb`/`genPoly`'s ND_xsize/ND_ysize read
+            // (points; live in C — gv_nodesize filled them at init)
+            lw: rows.nodes[n].lw,
+            rw: rows.nodes[n].rw,
+            ht: rows.nodes[n].ht,
             ..NodeInfo::default()
         })
         .collect();

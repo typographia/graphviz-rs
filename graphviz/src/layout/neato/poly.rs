@@ -45,12 +45,14 @@ pub enum NodeShape {
     Record { b: ((f64, f64), (f64, f64)) },
     /// SH_POINT / SH_POLY with `sides < 3` — the genRound circle
     /// (poly.c:84-101), sized by `ND_width`/`ND_height` and the
-    /// `samplepoints` attribute (DFLT_SAMPLE = 8, poly.c:87).
+    /// `samplepoints` attribute (DFLT_SAMPLE = 20, const.h:105).
     Round { width_in: f64, height_in: f64, samplepoints: Option<i64> },
 }
 
-/// `DFLT_SAMPLE` (poly.c:87's fallback; common/const.h).
-const DFLT_SAMPLE: usize = 8;
+/// `DFLT_SAMPLE` (common/const.h:105 — 20; the W1 landing's 8 was a stale
+/// transcription the W4 twopi byte gates caught: ngk10_4's dense vAdjust
+/// diverged on the 20-side genRound polygons).
+const DFLT_SAMPLE: usize = 20;
 
 /// `breakPoly` (poly.c:36-39) — the port's drop is the Vec drop; kept for
 /// the call-shape parity of the driver.

@@ -191,14 +191,15 @@ fn assert_stsize(cond: bool, anchor: &'static str) -> Result<(), LayoutFailure> 
 /// multiedges").  C's recursion depth is the graph's diameter; transcribed
 /// as recursion.
 fn set_nsteps_to_leaf(comp: &Comp, rad: &mut [Radial], at: usize, prev: Option<usize>) {
-    let nsteps = rad[at].steps_to_leaf + 1;
+    let nsteps = rad[comp.nodes[at]].steps_to_leaf + 1;
     for e in 0..comp.adj[at].len() {
         let next = comp.other(at, e);
         if prev == Some(next) {
             continue;
         }
-        if nsteps < rad[next].steps_to_leaf {
-            rad[next].steps_to_leaf = nsteps;
+        let nn = comp.nodes[next];
+        if nsteps < rad[nn].steps_to_leaf {
+            rad[nn].steps_to_leaf = nsteps;
             set_nsteps_to_leaf(comp, rad, next, Some(at));
         }
     }

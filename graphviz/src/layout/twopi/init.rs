@@ -88,6 +88,7 @@ pub(crate) struct NodeRow {
 pub(crate) struct EdgeRow {
     /// `ED_label(e)` + its `set` bit (the routers set it, splines.c).
     pub label: Option<text::TextLabel>,
+    #[allow(dead_code)]
     pub label_set: bool,
     /// `ED_label_ontop(e)` — `mapbool(late_string(e, E_label_float,
     /// "false"))` (utils.c:517).

@@ -52,9 +52,27 @@ use init::{NodeRow, Tables};
 /// [`LayoutEngine`].
 #[allow(clippy::too_many_lines)]
 pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    // graph_init's do_graph_label slice (input.c:709, :830-905) — C runs it
+    // BEFORE the engine (the patchwork twin's placement), so even the
+    // early-return graph carries the root label record.
+    let (root_label, mut label_sink) = root_graph_label(g);
+    for (level, text) in label_sink.drain(..) {
+        if text.is_empty() {
+            ctx.diagnostics.record_count_only(level);
+        } else {
+            ctx.diagnostics.record(level, text);
+        }
+    }
+
     // twopiinit.c:78-79 — the empty guard BEFORE init: no setEdgeType, no
-    // Ndim write, no node/edge init, no post pass.
+    // Ndim write, no node/edge init, no post pass.  The init-time label
+    // record rides the early return (the patchwork twin).
     if g.iter_nodes().next().is_none() {
+        g.layout.has_labels |= root_label.has_labels_bit;
+        if let Some(l) = &root_label.label {
+            g.layout.root_label_pos = Some(l.pos);
+            g.layout.root_label_dimen = Some(l.dimen);
+        }
         return Ok(());
     }
 
@@ -126,13 +144,20 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
         // (built below, after the per-component layout)
     }
     for cc in &comps {
-        let members = cc.members.clone();
+        // `agfstnode(sg)` walks the subgraph's n_seq — ordered by the
+        // node's GLOBAL AGSEQ (node.c:283-288, agsubnodeseqcmpf), i.e.
+        // creation order, NOT the ccomps dfs pop order the port's
+        // `Component.members` records.  Every C walk below the ccomps
+        // call (node_induce's agfstnode(sg), findRootNode, circleLayout)
+        // is this creation order; the sort is the walk.
+        let mut members = cc.members.clone();
+        members.sort_unstable();
         // :129 — `graphviz_node_induce(sg, NULL)` (multi-CC only; the
         // single-component run never builds the subgraph's edge set).
         // The ccomps subgraphs hold nodes only — "these must be obtained
         // from the root graph" (ccomps.c:199).
         if ncc > 1 {
-            ccomps::node_induce(g, &cc.path.clone(), &cc.members, None);
+            ccomps::node_induce(g, &cc.path.clone(), &members, None);
         }
         // the induced edges live in the component subgraph
         let induced: Vec<(usize, NodeId, NodeId)> = if ncc > 1 {
@@ -251,7 +276,10 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
     }
 
     // ---- dotneato_postprocess (twopiinit.c:152) ----
-    let mut st = build_post_state(g, &rows, &rad, &splines)?;
+    let mut st = build_post_state(g, &rows, &splines, edge_type)?;
+    st.graphs[0].label = root_label.label;
+    st.graphs[0].label_pos = root_label.label_pos;
+    st.has_labels |= root_label.has_labels_bit;
     let mut sink: neato_post::DiagSink = Vec::new();
     neato_post::gv_postprocess(&mut sink, &mut st, true);
     for (level, text) in sink {
@@ -401,12 +429,6 @@ fn pack_components(
 pub(crate) struct SplineOut {
     /// per root edge: the `ED_spl` row (None = unrouted).
     pub spl: Vec<Option<Spline>>,
-    /// `ED_label(e)->pos`/`->set` for edges with a label record.
-    pub label_pos: Vec<Option<(f64, f64)>>,
-    /// `ED_xlabel/ED_head_label/ED_tail_label` positions (set bits).
-    pub xlabel_pos: Vec<Option<(f64, f64)>>,
-    pub head_label_pos: Vec<Option<(f64, f64)>>,
-    pub tail_label_pos: Vec<Option<(f64, f64)>>,
     /// `GD_bb(g)` — `compute_bb`'s result, then the translate.
     pub bb: Boxf,
 }
@@ -418,16 +440,18 @@ pub(crate) struct SplineOut {
 fn build_post_state(
     g: &Graph,
     rows: &Tables,
-    rad: &[Radial],
     spl: &SplineOut,
+    edge_type_used: u16,
 ) -> Result<PostState, LayoutFailure> {
     let n_nodes = rows.nodes.len();
     let n_edges = rows.edges.len();
     let mut nodes: Vec<NodePost> = Vec::with_capacity(n_nodes);
     for (id, _) in g.iter_nodes() {
         let r = &rows.nodes[id];
+        // the ND_coord FIELD (synced by neato_set_aspect to 72*ND_pos,
+        // then translated like C) — NOT the ND_pos inches
         nodes.push(NodePost {
-            coord: rad[id].pos,
+            coord: r.coord,
             xlabel: r.xlabel.clone().map(|xl| neato_post::LabelPost {
                 text: xl.text,
                 pos: (0.0, 0.0),
@@ -441,10 +465,19 @@ fn build_post_state(
     let edges: Vec<EdgePost> = (0..n_edges)
         .map(|i| {
             let e = &g.edges[i];
+            let r = &rows.edges[i];
+            let to_lp = |l: &crate::common::shape::text::TextLabel| neato_post::LabelPost {
+                text: l.text.clone(),
+                pos: l.pos,
+                dimen: l.dimen,
+                set: l.set,
+            };
             EdgePost {
-                spl: spl.spl[i].as_ref().map(|s| {
-                    s.list.iter().map(|b| b.clone()).collect()
-                }),
+                spl: spl.spl[i].as_ref().map(|s| s.list.clone()),
+                label: r.label.as_ref().map(to_lp),
+                xlabel: r.xlabel.as_ref().map(to_lp),
+                head_label: r.head_label.as_ref().map(to_lp),
+                tail_label: r.tail_label.as_ref().map(to_lp),
                 tail_name: g.node(e.tail).name.clone(),
                 head_name: g.node(e.head).name.clone(),
                 tail_node: e.tail,
@@ -469,7 +502,7 @@ fn build_post_state(
         rankdir: 0,
         state_gvsplines: true,
         concentrate: false,
-        et: 0,
+        et: edge_type_used,
         has_labels: rows.has_labels | g.layout.has_labels,
         edge_labels_done: false,
         force: {
@@ -507,6 +540,13 @@ fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &SplineOut) {
     g.layout.record_rects = vec![None; n_nodes];
     g.layout.bb = st.graphs[0].bb;
     g.layout.has_labels = st.has_labels;
+    // the root label record's attach (output.c:239-247 — the record gates,
+    // not the `set` bit; place_root_label ran only when the record was
+    // unset, so an early-return graph's label attaches at its zero pos)
+    if let Some(l) = &st.graphs[0].label {
+        g.layout.root_label_pos = Some(l.pos);
+        g.layout.root_label_dimen = Some(l.dimen);
+    }
     // twopi writes no GD_clust: `g.layout.clusters`/`cluster_paths` stay
     // empty (the probed `class="cluster"` absence under -Ktwopi)
     for id in 0..n_nodes {
@@ -537,31 +577,53 @@ fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &SplineOut) {
             });
         }
     }
+    // the label rows are the POST-pass state (addXLabels placed the unset
+    // records after the routing); the dot attach's unconditional record
+    // gate — output.c:180-190 prints the record's text+pos
     for i in 0..n_edges {
-        g.layout.splines[i] = spl.spl[i].clone();
-        if let Some(p) = spl.label_pos[i] {
-            // output.c:180-190 gates the label text+pos on the RECORD
-            if rows.edges[i].label.is_some() {
-                g.layout.edge_label_pos[i] = Some(p);
-                g.layout.edge_label_set[i] = rows.edges[i].label_set;
-            }
-        }
-        if let Some(p) = spl.head_label_pos[i] {
-            if rows.edges[i].head_label.is_some() {
-                g.layout.head_label_pos[i] = Some(p);
-                g.layout.head_label_set[i] = rows.edges[i].head_label_set;
-            }
-        }
-        if let Some(p) = spl.tail_label_pos[i] {
-            if rows.edges[i].tail_label.is_some() {
-                g.layout.tail_label_pos[i] = Some(p);
-                g.layout.tail_label_set[i] = rows.edges[i].tail_label_set;
-            }
-        }
-        if let Some(p) = spl.xlabel_pos[i] {
-            if rows.edges[i].xlabel.is_some() {
-                g.layout.edge_xlabel_pos[i] = Some(p);
-            }
-        }
+        // the POST-pass spline rows (translate_drawing moved the copies
+        // the routing installed; the router's own output is the
+        // pre-translate space)
+        g.layout.splines[i] = st.edges[i].spl.as_ref().map(|list| Spline {
+            list: list.clone(),
+            bb: spl.bb,
+        });
+        g.layout.edge_label_pos[i] = st.edges[i].label.as_ref().map(|l| l.pos);
+        g.layout.head_label_pos[i] = st.edges[i].head_label.as_ref().map(|l| l.pos);
+        g.layout.tail_label_pos[i] = st.edges[i].tail_label.as_ref().map(|l| l.pos);
+        g.layout.edge_label_set[i] = st.edges[i].label.as_ref().is_some_and(|l| l.set);
+        g.layout.head_label_set[i] = st.edges[i].head_label.as_ref().is_some_and(|l| l.set);
+        g.layout.tail_label_set[i] = st.edges[i].tail_label.as_ref().is_some_and(|l| l.set);
+        g.layout.edge_xlabel_pos[i] =
+            st.edges[i].xlabel.as_ref().filter(|l| l.set).map(|l| l.pos);
     }
+}
+
+
+/// `do_graph_label`'s root slice (input.c:830-905), computed at the point
+/// C runs it — inside `graph_init`, before the engine (input.c:709).  The
+/// caller transfers the fields onto the PostState it builds after the
+/// layout (the patchwork twin).
+fn root_graph_label(g: &Graph) -> (RootLabel, neato_post::DiagSink) {
+    let mut st = PostState {
+        graphs: vec![neato_post::GraphPost::default()],
+        ..PostState::default()
+    };
+    let mut sink: neato_post::DiagSink = Vec::new();
+    neato_post::do_graph_label(g, &mut st, &mut sink);
+    (
+        RootLabel {
+            label: st.graphs[0].label.clone(),
+            label_pos: st.graphs[0].label_pos,
+            has_labels_bit: st.has_labels,
+        },
+        sink,
+    )
+}
+
+/// The init-time root label fields ([`root_graph_label`]).
+struct RootLabel {
+    label: Option<neato_post::LabelPost>,
+    label_pos: u8,
+    has_labels_bit: u8,
 }
