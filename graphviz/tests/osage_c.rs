@@ -302,8 +302,32 @@ fn splines_ortho_routes_for_real() {
     for fmt in ["-Tsvg", "-Tcanon", "-Tdot", "-Tplain"] {
         assert_same(&["-Kosage", fmt], src);
     }
-    // a self-loop under ortho (the addLoop arm, ortho.c:1254)
-    let src = "graph { splines=ortho; a; a }\n";
+    // a single isolated node under ortho (the maze with one gcell, no edges)
+    let src = "graph { splines=ortho; a }\n";
+    for fmt in ["-Tsvg", "-Tcanon", "-Tplain"] {
+        assert_same(&["-Kosage", fmt], src);
+    }
+    // CRAFTED self-loop pins: a real `a--a` edge takes addLoop's arm
+    // (ortho.c:417-435 — the dn/sn source pair plus the two side edges).
+    // The second input is the recorded Oset-corruption repro (the B1 fix
+    // round): pre-fix this aborted in chanSearch, the reference routes it.
+    let src = "graph { splines=ortho; a -- a }\n";
+    for fmt in ["-Tsvg", "-Tcanon", "-Tplain"] {
+        assert_same(&["-Kosage", fmt], src);
+    }
+    let src = "graph { splines=ortho; a; b; c; a -- a; b -- b; a -- b; b -- c; c -- c }\n";
+    for fmt in ["-Tsvg", "-Tcanon", "-Tplain"] {
+        assert_same(&["-Kosage", fmt], src);
+    }
+    // the directed tie-order repro (the B2 fix round): equal-length edges
+    // whose es order comes from the node-major walk, not creation order
+    let src = "digraph { splines=ortho; a -> b; b -> c; c -> a; a -> c; b -> a [taillabel=t] }\n";
+    for fmt in ["-Tsvg", "-Tcanon", "-Tplain"] {
+        assert_same(&["-Kosage", fmt], src);
+    }
+    // the curved triangle (the B4 fix round): the a--c bend rides the
+    // shortest-cycle centroid
+    let src = "graph { splines=curved; a; b; c; a -- b; b -- c; a -- c }\n";
     for fmt in ["-Tsvg", "-Tcanon", "-Tplain"] {
         assert_same(&["-Kosage", fmt], src);
     }

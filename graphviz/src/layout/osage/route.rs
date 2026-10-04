@@ -280,6 +280,18 @@ fn spline_edges_(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutC
                 )
             })
             .collect();
+        // the es construction walk (ortho.c:1245-1252): `for n in
+        // agfstnode..: for e in agfstout..:` — node order, then each tail's
+        // out-edges in insertion order (the creation-order filter below is
+        // exactly agnxtout's order)
+        let edges: Vec<usize> = (0..st.node.len())
+            .flat_map(|tail| {
+                let row: Vec<usize> = (0..st.edge.len())
+                    .filter(|&i| st.edge[i].tail == tail)
+                    .collect();
+                row
+            })
+            .collect();
         let input = crate::layout::support::ortho::OrthoInput {
             coords: &coords,
             sizes: &sizes,
@@ -287,6 +299,7 @@ fn spline_edges_(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutC
             heads: &heads,
             tail_pt: &tail_pt,
             head_pt: &head_pt,
+            edges: &edges,
         };
         // `None` is the -1 arm: useEdges stays 0
         if let Some(routes) = crate::layout::support::ortho::ortho_routes(&input) {
@@ -601,64 +614,132 @@ fn bend(spl: &mut [Pt; 4], centroid: Pt) {
     spl[2] = a;
 }
 
-/// `get_cycle_centroid` (routespl.c:861-931) — the centroid of the shortest
-/// cycle (length >= 3) through the edge, else `get_centroid` (:844-859, the
-/// node-coordinate mean).  The search is the port's BFS from the head back to
-/// the tail over the undirected projection, never taking the edge itself.
+/// routespl.c:844-859 — `get_centroid` (the GD_bb center, NOT the node mean).
+fn get_centroid(st: &Osage) -> Pt {
+    let bb = st.graphs[0].bb;
+    ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0)
+}
+
+/// routespl.c:793-810 — `cycle_contains_edge`: the edge's (tail, head) must
+/// appear as CONSECUTIVE cycle entries (with the wrap-around pair).
+fn cycle_contains_edge(st: &Osage, cycle: &[usize], e: usize) -> bool {
+    let (start, end) = (st.edge[e].tail, st.edge[e].head);
+    let cycle_len = cycle.len();
+    for i in 0..cycle_len {
+        let c_start = cycle[if i == 0 { cycle_len - 1 } else { i - 1 }];
+        let c_end = cycle[i];
+        if c_start == start && c_end == end {
+            return true;
+        }
+    }
+    false
+}
+
+/// routespl.c:811-836 — `is_cycle_unique`: false when an existing cycle of
+/// the SAME LENGTH has all its items inside `cycle` (the LIST_CONTAINS
+/// membership scan).
+fn is_cycle_unique(cycles: &[Vec<usize>], cycle: &[usize]) -> bool {
+    let cycle_len = cycle.len();
+    for cur in cycles {
+        if cur.len() == cycle_len {
+            let mut all_items_match = true;
+            for &item in cur {
+                if !cycle.contains(&item) {
+                    all_items_match = false;
+                    break;
+                }
+            }
+            if all_items_match {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// routespl.c:838-863 — `dfs`, verbatim including the shared `visited` list:
+/// the search node already visited closes a cycle (copied when unique
+/// against `end`), otherwise it is appended, every out-edge (agfstout order
+/// = the model's per-tail creation order) recursed, and `visited` dropped
+/// back ONCE after the loop.
+fn dfs(
+    st: &Osage,
+    search: usize,
+    visited: &mut Vec<usize>,
+    end: usize,
+    cycles: &mut Vec<Vec<usize>>,
+) {
+    if visited.contains(&search) {
+        if search == end && is_cycle_unique(cycles, visited) {
+            cycles.push(visited.clone());
+        }
+    } else {
+        visited.push(search);
+        for i in 0..st.edge.len() {
+            if st.edge[i].tail != search {
+                continue;
+            }
+            let n = st.edge[i].head;
+            dfs(st, n, visited, end, cycles);
+        }
+        if !visited.is_empty() {
+            visited.pop();
+        }
+    }
+}
+
+/// routespl.c:865-882 — `find_all_cycles`: a fresh `dfs(g, n, …, n)` per
+/// node in agfstnode order.
+fn find_all_cycles(st: &Osage) -> Vec<Vec<usize>> {
+    let mut cycles = Vec::new();
+    for n in 0..st.node.len() {
+        let mut cycle = Vec::new();
+        dfs(st, n, &mut cycle, n, &mut cycles);
+    }
+    cycles
+}
+
+/// routespl.c:884-901 — `find_shortest_cycle_with_edge`: the length filter,
+/// then the STRICTLY-shorter-or-first test before the containment probe.
+fn find_shortest_cycle_with_edge<'a>(
+    cycles: &'a [Vec<usize>],
+    st: &Osage,
+    e: usize,
+    min_size: usize,
+) -> Option<&'a Vec<usize>> {
+    let mut shortest: Option<&Vec<usize>> = None;
+    for cycle in cycles {
+        let cycle_len = cycle.len();
+        if cycle_len < min_size {
+            continue;
+        }
+        if shortest.is_none() || shortest.expect("checked").len() > cycle_len {
+            if cycle_contains_edge(st, cycle, e) {
+                shortest = Some(cycle);
+            }
+        }
+    }
+    shortest
+}
+
+/// `get_cycle_centroid` (routespl.c:903-931) — the centroid of the shortest
+/// cycle (length >= 3) CONTAINING THE EDGE, else `get_centroid` (the bb
+/// center).  The search is C's exhaustive dfs cycle enumeration, verbatim.
 fn get_cycle_centroid(st: &Osage, e: usize) -> Pt {
-    let n = st.node.len();
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for row in &st.edge {
-        if row.tail != row.head {
-            adj[row.tail].push(row.head);
-            adj[row.head].push(row.tail);
-        }
-    }
-    let (tail, head) = (st.edge[e].tail, st.edge[e].head);
-    let mut prev: Vec<Option<usize>> = vec![None; n];
-    let mut seen = vec![false; n];
-    seen[head] = true;
-    let mut queue = std::collections::VecDeque::new();
-    queue.push_back(head);
-    let mut found = false;
-    while let Some(v) = queue.pop_front() {
-        if v == tail {
-            found = true;
-            break;
-        }
-        for &w in &adj[v] {
-            if v == head && w == tail {
-                continue; // the cycle must be length >= 3
+    let cycles = find_all_cycles(st);
+    match find_shortest_cycle_with_edge(&cycles, st, e, 3) {
+        Some(cycle) => {
+            let mut sum = (0.0, 0.0);
+            let mut cnt = 0.0f64;
+            for &n in cycle {
+                sum.0 += st.node[n].coord.0;
+                sum.1 += st.node[n].coord.1;
+                cnt += 1.0;
             }
-            if !seen[w] {
-                seen[w] = true;
-                prev[w] = Some(v);
-                queue.push_back(w);
-            }
+            (sum.0 / cnt, sum.1 / cnt)
         }
+        None => get_centroid(st),
     }
-    if !found {
-        let mut sum = (0.0, 0.0);
-        for row in &st.node {
-            sum.0 += row.coord.0;
-            sum.1 += row.coord.1;
-        }
-        let cnt = n as f64;
-        return (sum.0 / cnt, sum.1 / cnt);
-    }
-    let mut sum = (0.0, 0.0);
-    let mut cnt = 0.0f64;
-    let mut v = tail;
-    loop {
-        sum.0 += st.node[v].coord.0;
-        sum.1 += st.node[v].coord.1;
-        cnt += 1.0;
-        match prev[v] {
-            Some(p) => v = p,
-            None => break,
-        }
-    }
-    (sum.0 / cnt, sum.1 / cnt)
 }
 
 fn approx_eqpt(p: Pt, q: Pt, eps: f64) -> bool {
@@ -1004,12 +1085,19 @@ fn make_obstacle(g: &Graph, st: &mut Osage, id: NodeId, is_ortho: bool) -> Optio
     // SH_POLY and SH_POINT share the switch arm; `sides >= 3` takes the
     // polygon half, anything less the ellipse half
     let (sides, verts, is_poly) = if is_ortho {
-        // the ORTHO arm: the node's bounding box (fixedshape takes the shape
-        // box, else the outline-scaled lw/rw pair)
+        // the ORTHO arm (neatosplines.c:341-370): fixedshape takes the
+        // outline's own box (polyBB, the OUTER periphery only — the label
+        // must not grow the obstacle); otherwise lw/rw scaled to sum to the
+        // outline width
         let mut vs = [(0.0, 0.0); 4];
         if poly.fixedshape {
-            let mut bb: ((f64, f64), (f64, f64)) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-            for &v in &poly.vertices {
+            // polyBB (utils.c:604-621): `verts += (peris-1)*sides` — the
+            // outer ring only
+            let peris = poly.peripheries.max(1);
+            let sides = poly.sides;
+            let ring = &poly.vertices[(peris - 1) * sides..peris * sides];
+            let mut bb = (ring[0], ring[0]);
+            for &v in &ring[1..] {
                 bb.0.0 = bb.0.0.min(v.0);
                 bb.0.1 = bb.0.1.min(v.1);
                 bb.1.0 = bb.1.0.max(v.0);
@@ -1020,10 +1108,13 @@ fn make_obstacle(g: &Graph, st: &mut Osage, id: NodeId, is_ortho: bool) -> Optio
             vs[2] = bb.1;
             vs[3] = (bb.0.0, bb.1.1);
         } else {
+            // C: `width = ND_lw + ND_rw; outline_width = INCH2PS(
+            // ND_outline_width)` — the inches C stored round-trip back to
+            // points; `outline_lw = ND_lw * outline_width / width`
             let width = row.lw + row.rw;
-            let outline_width = row.width_in.max(0.0);
-            let outline_lw = row.lw * outline_width * 72.0 / width;
-            let outline_ht = row.height_in * 72.0;
+            let outline_width = poly.outline.0 / shape::POINTS_PER_INCH * shape::POINTS_PER_INCH;
+            let outline_lw = row.lw * outline_width / width;
+            let outline_ht = poly.outline.1 / shape::POINTS_PER_INCH * shape::POINTS_PER_INCH;
             vs[0] = (-outline_lw, -outline_ht / 2.0);
             vs[1] = (outline_lw, -outline_ht / 2.0);
             vs[2] = (outline_lw, outline_ht / 2.0);
@@ -1076,9 +1167,10 @@ fn make_obstacle(g: &Graph, st: &mut Osage, id: NodeId, is_ortho: bool) -> Optio
             }
         } else {
             // the ellipse: the circumscribed polygon corner about the
-            // OUTLINE box + margin
-            let width = row.width_in * shape::POINTS_PER_INCH;
-            let height = row.height_in * shape::POINTS_PER_INCH;
+            // OUTLINE box + margin (neatosplines.c:436-443 — INCH2PS of the
+            // stored outline inches, not ND_width/height)
+            let width = poly.outline.0 / shape::POINTS_PER_INCH * shape::POINTS_PER_INCH;
+            let height = poly.outline.1 / shape::POINTS_PER_INCH * shape::POINTS_PER_INCH;
             margin = if pmargin.do_add { (pmargin.x, pmargin.y) } else { (0.0, 0.0) };
             let ellipse_a = (width + margin.0) / 2.0;
             let ellipse_b = (height + margin.1) / 2.0;
