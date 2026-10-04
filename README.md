@@ -152,8 +152,22 @@ rendering, an unported format with `-o f` leaves an **empty `f`** behind
   subsystem); named-entity handling outside HTML-like labels, `\L` in record
   field labels, and record-vs-HTML label precedence land with the same M1
   label work.
-* `tailclip=false`/`headclip=false`, `normalize`, `pad`/`margin` are
-  unmodeled; none are corpus-visible.
+* `tailclip=false`/`headclip=false`, `normalize`, `pad` are unmodeled; none
+  are corpus-visible.  The graph-level `margin` render attribute IS ported
+  (page width/height, viewBox and translate all expand by it; negative
+  margins shrink the page; `center` centers a negative-margin canvas) — its
+  one reachable crash corner reproduces C bug-for-bug: a margin whose
+  `%.02f` translate rendering truncates inside `gvprintdouble`'s 50-byte
+  buffer trips `gv_trim_zeros`' live assert (gvdevice.c:500) — C SIGABRTs
+  (rc 134, zero stdout bytes), the port aborts loudly with the same anchor
+  and rc 101 (the DEV-009 crash-for-crash class).
+* Two more render-canvas attrs C honors on svg that the port keeps at their
+  device defaults, the margin wave's adjacent class (probed, parked):
+  `pad` (init_job_pad, emit.c:3290-3307 — probed `pad=0.5` → a 126pt page
+  where the port prints 62pt) and `dpi`/`resolution` (init_job_dpi,
+  emit.c:3334-3353 — probed `dpi=96` → 179pt and a ×96/72 viewBox).
+  `pagedir`'s `pagedir=%s ignored` warning (emit.c:1252-1262) is likewise
+  unported (DEV-005's ordered-subset stderr; stdout unaffected).
 * Node `xlabel` placement is engine-side for the dot engine (the SVG renders
   the solver's `xlp` row).  The nop pipeline has no producer for it, so there
   an HTML-page box does not grow by a placed node xlabel and `-Tdot` prints
