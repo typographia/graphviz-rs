@@ -28,7 +28,7 @@ pub(crate) mod partition;
 use crate::common::glibc_qsort::glibc_qsort;
 use crate::common::rng::Lcg48;
 
-use maze::{update_wts_ref, ChanDict, Channel, Maze, Sgraph, M_BOTTOM, M_LEFT, M_RIGHT, M_TOP};
+use maze::{update_wts_ref, ChanDict, Channel, Maze, Sgraph, M_BOTTOM, M_LEFT, M_RIGHT, M_TOP, NIL};
 use partition::Pt;
 
 /// ortho.c:44-47 — `epair_t` (`d` = DIST2, `e` = the edge index).
@@ -654,11 +654,10 @@ fn assign_tracks(mp: &mut Maze, segs: &mut [Segment]) -> i32 {
     
 
     // add edges between parallel segments + remove appropriate edges
-    if add_p_edges(mp, false, segs) != 0 {
+    if add_p_edges_dict(mp, false, segs) != 0 {
         return -1;
     }
-    
-    if add_p_edges(mp, true, segs) != 0 {
+    if add_p_edges_dict(mp, true, segs) != 0 {
         return -1;
     }
 
@@ -985,121 +984,145 @@ fn remove_edge(segs: &[Segment], seg1_ix: usize, seg2_ix: usize, dir: i32, mp: &
     );
 }
 
-/// ortho.c:913-1003 + :1005-1018 — `addPEdges`/`add_p_edges` (the
-/// parallel-pair lattice over one dict; `vert` selects vchans/hchans).
-fn add_p_edges(mp: &mut Maze, vert: bool, segs: &mut [Segment]) -> i32 {
-    let items: Vec<usize> = if vert {
-        mp.vchans.flatten()
+/// ortho.c:913-1003 — `addPEdges` over ONE channel (the parallel-pair
+/// lattice).
+fn add_p_edges_chan(mp: &mut Maze, vert: bool, item_ix: usize, ci: usize, segs: &mut [Segment]) -> i32 {
+    let size = if vert {
+        mp.vchans.arena[item_ix].chans.arena[ci].seg_list.len()
     } else {
-        mp.hchans.flatten()
+        mp.hchans.arena[item_ix].chans.arena[ci].seg_list.len()
     };
-    for item_ix in items {
-        let n_chans = if vert {
-            mp.vchans.arena[item_ix].chans.arena.len()
-        } else {
-            mp.hchans.arena[item_ix].chans.arena.len()
-        };
-        for ci in 0..n_chans {
-            let size = if vert {
-                mp.vchans.arena[item_ix].chans.arena[ci].seg_list.len()
+    if size == 0 {
+        return 0;
+    }
+    for i in 0..size {
+        if i + 1 >= size {
+            break;
+        }
+        for j in (i + 1)..size {
+            let (id_i, id_j) = if vert {
+                (
+                    mp.vchans.arena[item_ix].chans.arena[ci].seg_list[i],
+                    mp.vchans.arena[item_ix].chans.arena[ci].seg_list[j],
+                )
             } else {
-                mp.hchans.arena[item_ix].chans.arena[ci].seg_list.len()
+                (
+                    mp.hchans.arena[item_ix].chans.arena[ci].seg_list[i],
+                    mp.hchans.arena[item_ix].chans.arena[ci].seg_list[j],
+                )
             };
-            if size == 0 {
+            // `if (!edge_exists(G,i,j) && !edge_exists(G,j,i))`
+            {
+                let g = if vert {
+                    mp.vchans.arena[item_ix].chans.arena[ci].g.as_ref().expect("graph")
+                } else {
+                    mp.hchans.arena[item_ix].chans.arena[ci].g.as_ref().expect("graph")
+                };
+                if g.edge_exists(i, j) || g.edge_exists(j, i) {
+                    continue;
+                }
+            }
+            if !is_parallel(&segs[id_i], &segs[id_j]) {
                 continue;
             }
-            for i in 0..size {
-                if i + 1 >= size {
-                    break;
-                }
-                for j in (i + 1)..size {
-                    let (id_i, id_j) = if vert {
-                        (
-                            mp.vchans.arena[item_ix].chans.arena[ci].seg_list[i],
-                            mp.vchans.arena[item_ix].chans.arena[ci].seg_list[j],
-                        )
+            // get_directions (ortho.c:935-950)
+            let dir = {
+                let prev_i = segs[id_i].prev;
+                let prev_j = segs[id_j].prev;
+                if prev_i.is_none() {
+                    if prev_j.is_none() {
+                        0
                     } else {
-                        (
-                            mp.hchans.arena[item_ix].chans.arena[ci].seg_list[i],
-                            mp.hchans.arena[item_ix].chans.arena[ci].seg_list[j],
-                        )
-                    };
-                    // `if (!edge_exists(G,i,j) && !edge_exists(G,j,i))`
-                    {
-                        let g = if vert {
-                            mp.vchans.arena[item_ix].chans.arena[ci]
-                                .g
-                                .as_ref()
-                                .expect("graph")
-                        } else {
-                            mp.hchans.arena[item_ix].chans.arena[ci]
-                                .g
-                                .as_ref()
-                                .expect("graph")
-                        };
-                        if g.edge_exists(i, j) || g.edge_exists(j, i) {
-                            continue;
-                        }
+                        1
                     }
-                    if !is_parallel(&segs[id_i], &segs[id_j]) {
-                        continue;
-                    }
-                    // get_directions (ortho.c:935-950)
-                    let dir = {
-                        let prev_i = segs[id_i].prev;
-                        let prev_j = segs[id_j].prev;
-                        if prev_i.is_none() {
-                            if prev_j.is_none() {
-                                0
-                            } else {
-                                1
-                            }
-                        } else if prev_j.is_none() {
-                            1
-                        } else if segs[prev_i.unwrap()].comm_coord
-                            == segs[prev_j.unwrap()].comm_coord
-                        {
-                            0
-                        } else {
-                            1
-                        }
-                    };
-                    let (hops_a, prec1) = match decide_point(segs, id_i, id_j, 0, dir) {
-                        Ok(v) => v,
-                        Err(()) => return -1,
-                    };
-                    let (hops_b, prec2) = match decide_point(segs, id_i, id_j, 1, 1 - dir) {
-                        Ok(v) => v,
-                        Err(()) => return -1,
-                    };
+                } else if prev_j.is_none() {
+                    1
+                } else if segs[prev_i.unwrap()].comm_coord == segs[prev_j.unwrap()].comm_coord {
+                    0
+                } else {
+                    1
+                }
+            };
+            let (hops_a, prec1) = match decide_point(segs, id_i, id_j, 0, dir) {
+                Ok(v) => v,
+                Err(()) => return -1,
+            };
+            let (hops_b, prec2) = match decide_point(segs, id_i, id_j, 1, 1 - dir) {
+                Ok(v) => v,
+                Err(()) => return -1,
+            };
 
-                    // the precedence lattice (ortho.c:965-996)
-                    if prec1 == -1 {
-                        set_parallel_edges(segs, id_j, id_i, dir, 0, hops_a, mp);
-                        set_parallel_edges(segs, id_j, id_i, 1 - dir, 1, hops_b, mp);
-                        if prec2 == 1 {
-                            remove_edge(segs, id_i, id_j, 1 - dir, mp);
-                        }
-                    } else if prec1 == 0 {
-                        if prec2 == -1 {
-                            set_parallel_edges(segs, id_j, id_i, dir, 0, hops_a, mp);
-                            set_parallel_edges(segs, id_j, id_i, 1 - dir, 1, hops_b, mp);
-                        } else if prec2 == 0 || prec2 == 1 {
-                            set_parallel_edges(segs, id_i, id_j, 0, dir, hops_a, mp);
-                            set_parallel_edges(segs, id_i, id_j, 1, 1 - dir, hops_b, mp);
-                        }
-                    } else if prec1 == 1 {
-                        set_parallel_edges(segs, id_i, id_j, 0, dir, hops_a, mp);
-                        set_parallel_edges(segs, id_i, id_j, 1, 1 - dir, hops_b, mp);
-                        if prec2 == -1 {
-                            remove_edge(segs, id_i, id_j, 1 - dir, mp);
-                        }
-                    }
+            // the precedence lattice (ortho.c:965-996)
+            if prec1 == -1 {
+                set_parallel_edges(segs, id_j, id_i, dir, 0, hops_a, mp);
+                set_parallel_edges(segs, id_j, id_i, 1 - dir, 1, hops_b, mp);
+                if prec2 == 1 {
+                    remove_edge(segs, id_i, id_j, 1 - dir, mp);
+                }
+            } else if prec1 == 0 {
+                if prec2 == -1 {
+                    set_parallel_edges(segs, id_j, id_i, dir, 0, hops_a, mp);
+                    set_parallel_edges(segs, id_j, id_i, 1 - dir, 1, hops_b, mp);
+                } else if prec2 == 0 || prec2 == 1 {
+                    set_parallel_edges(segs, id_i, id_j, 0, dir, hops_a, mp);
+                    set_parallel_edges(segs, id_i, id_j, 1, 1 - dir, hops_b, mp);
+                }
+            } else if prec1 == 1 {
+                set_parallel_edges(segs, id_i, id_j, 0, dir, hops_a, mp);
+                set_parallel_edges(segs, id_i, id_j, 1, 1 - dir, hops_b, mp);
+                if prec2 == -1 {
+                    remove_edge(segs, id_i, id_j, 1 - dir, mp);
                 }
             }
         }
     }
     0
+}
+
+/// ortho.c:1005-1018 — `add_p_edges`: the dtflatten walk over the LIVE
+/// spine.  The walk's own chanSearch calls (inside set_parallel_edges/
+/// removeEdge) dtmatch the same dicts, which UNFLATTENs and splays the tree
+/// under the walk, rewriting the `right` links `dtlink` reads — so a
+/// snapshot of the flatten order does NOT reproduce C: whole chanItems are
+/// skipped (or revisited) exactly as the splay history dictates.  The
+/// successor links are therefore RE-READ after every channel's processing.
+fn add_p_edges_dict(mp: &mut Maze, vert: bool, segs: &mut [Segment]) -> i32 {
+    // the walk must not hold borrows into the dict across the per-channel
+    // work (which mutates both dicts through mp), so the spine is walked by
+    // raw node indices with re-reads through short-lived borrows
+    fn dict_of(mp: &Maze, vert: bool) -> &ChanDict {
+        if vert {
+            &mp.vchans
+        } else {
+            &mp.hchans
+        }
+    }
+    dict_of_mut(mp, vert).flatten();
+    let mut cur = dict_of(mp, vert).tree_root();
+    while cur != NIL {
+        let item_ix = dict_of(mp, vert).tree_item_of(cur);
+        // `for (l2 = dtflatten(lp); ...)` — the inner spine at entry
+        dict_of_mut(mp, vert).flatten_item(item_ix);
+        let mut cur2 = dict_of(mp, vert).item_tree_root(item_ix);
+        while cur2 != NIL {
+            let ci = dict_of(mp, vert).item_channel_of(item_ix, cur2);
+            if add_p_edges_chan(mp, vert, item_ix, ci, segs) != 0 {
+                return -1;
+            }
+            // RE-READ: the splay history may have rewritten the link
+            cur2 = dict_of(mp, vert).item_tree_next(item_ix, cur2);
+        }
+        cur = dict_of(mp, vert).tree_next(cur);
+    }
+    0
+}
+
+fn dict_of_mut(mp: &mut Maze, vert: bool) -> &mut ChanDict {
+    if vert {
+        &mut mp.vchans
+    } else {
+        &mut mp.hchans
+    }
 }
 
 /// ortho.c:1050-1058 — `vtrack`.
@@ -1297,6 +1320,7 @@ pub(crate) fn ortho_routes(input: &OrthoInput) -> Option<OrthoRoutes> {
             edge_of: es.iter().map(|ep| ep.e).collect(),
         });
     }
+
 
 
     // attachOrthoEdges (the route index IS the es position — per_edge is in

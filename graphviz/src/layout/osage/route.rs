@@ -15,6 +15,7 @@ use crate::common::shape::{self, text};
 use crate::common::spline::{self, EndShape, EDGETYPE_CURVED, EDGETYPE_NONE, EDGETYPE_ORTHO,
     EDGETYPE_PLINE, EDGETYPE_SPLINE};
 use crate::layout::neato::adjust::esep_factor;
+use crate::layout::osage::out_edge_walk;
 use crate::layout::neato::splines::{neato_set_aspect_factors, AspectCluster, AspectState};
 use crate::layout::support::pathplan::{self, PPoly};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
@@ -70,12 +71,10 @@ fn spline_edges(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutCt
     // by the canonicalized (n1, p1, n2, p2) — a total comparator, so the
     // sorted-vec probe is exact (the pack.rs PointSet precedent)
     let mut map: Vec<Key> = Vec::new();
-    let n_nodes = st.node.len();
-    for tail in 0..n_nodes {
-        for i in 0..st.edge.len() {
-            if st.edge[i].tail != tail {
-                continue;
-            }
+    // agfstout order (neatosplines.c:755-759): (head AGSEQ, edge AGSEQ)
+    let walk = out_edge_walk(st);
+    for tail_list in walk.iter() {
+        for &i in tail_list {
             // `if (Nop > 1 && ED_spl(e))` — osage's Nop is 0
             let leader = equiv_edge(&mut map, st, i);
             if leader != i {
@@ -92,7 +91,10 @@ fn spline_edges(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutCt
 /// `resolvePorts` (shapes.c:4334-4343) — the dyna arms re-run `compassPort`
 /// through `closestSide`.
 fn resolve_ports(st: &mut Osage) {
-    for e in 0..st.edge.len() {
+    // agfstout order (neatosplines.c:745-749) — the walk itself is
+    // order-insensitive (pure per-edge computation), but stay faithful
+    for tail_list in out_edge_walk(st).iter() {
+        for &e in tail_list {
         let (tail, head) = (st.edge[e].tail, st.edge[e].head);
         if st.edge[e].tail_port.dyna {
             let row = &st.node[tail];
@@ -116,6 +118,7 @@ fn resolve_ports(st: &mut Osage) {
             );
             st.edge[e].head_port = p;
         }
+    }
     }
 }
 
@@ -282,16 +285,9 @@ fn spline_edges_(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutC
             .collect();
         // the es construction walk (ortho.c:1245-1252): `for n in
         // agfstnode..: for e in agfstout..:` — node order, then each tail's
-        // out-edges in insertion order (the creation-order filter below is
-        // exactly agnxtout's order)
-        let edges: Vec<usize> = (0..st.node.len())
-            .flat_map(|tail| {
-                let row: Vec<usize> = (0..st.edge.len())
-                    .filter(|&i| st.edge[i].tail == tail)
-                    .collect();
-                row
-            })
-            .collect();
+        // out-edges by (head AGSEQ, edge AGSEQ) (edge.c:388-402), the order
+        // edgecmp's stable ties keep
+        let edges: Vec<usize> = out_edge_walk(st).into_iter().flatten().collect();
         let input = crate::layout::support::ortho::OrthoInput {
             coords: &coords,
             sizes: &sizes,
@@ -311,12 +307,9 @@ fn spline_edges_(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutC
 
     // the path-finding pass (neatosplines.c:655-662)
     if let Some(conf) = &vconfig {
-        let n_nodes = st.node.len();
-        for tail in 0..n_nodes {
-            for i in 0..st.edge.len() {
-                if st.edge[i].tail != tail {
-                    continue;
-                }
+        // agfstout order (neatosplines.c:636-640)
+        for tail_list in out_edge_walk(st).iter() {
+            for &i in tail_list {
                 st.edge[i].path = Some(get_path(st, i, conf, true));
             }
         }
@@ -335,13 +328,9 @@ fn spline_edges_(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutC
         }
     }
 
-    // the spline-drawing pass (neatosplines.c:669-712)
-    let n_nodes = st.node.len();
-    for tail in 0..n_nodes {
-        let list: Vec<usize> = (0..st.edge.len())
-            .filter(|&i| st.edge[i].tail == tail)
-            .collect();
-        for &i in &list {
+    // the spline-drawing pass (neatosplines.c:650-654) — agfstout order
+    for tail_list in out_edge_walk(st).iter() {
+        for &i in tail_list {
             // `if (useEdges && ED_spl(e))` — the ortho-routed edges (osage's
             // Nop is 0, so this arm is otherwise dead): addEdgeLabels only
             if use_edges && st.edge[i].spl.is_some() {
@@ -664,6 +653,7 @@ fn is_cycle_unique(cycles: &[Vec<usize>], cycle: &[usize]) -> bool {
 /// back ONCE after the loop.
 fn dfs(
     st: &Osage,
+    walk: &[Vec<usize>],
     search: usize,
     visited: &mut Vec<usize>,
     end: usize,
@@ -675,12 +665,11 @@ fn dfs(
         }
     } else {
         visited.push(search);
-        for i in 0..st.edge.len() {
-            if st.edge[i].tail != search {
-                continue;
-            }
+        // the out-edge walk is agfstout order (routespl.c:855) — (head
+        // AGSEQ, edge AGSEQ) per tail
+        for &i in &walk[search] {
             let n = st.edge[i].head;
-            dfs(st, n, visited, end, cycles);
+            dfs(st, walk, n, visited, end, cycles);
         }
         if !visited.is_empty() {
             visited.pop();
@@ -691,10 +680,11 @@ fn dfs(
 /// routespl.c:865-882 — `find_all_cycles`: a fresh `dfs(g, n, …, n)` per
 /// node in agfstnode order.
 fn find_all_cycles(st: &Osage) -> Vec<Vec<usize>> {
+    let walk = out_edge_walk(st);
     let mut cycles = Vec::new();
     for n in 0..st.node.len() {
         let mut cycle = Vec::new();
-        dfs(st, n, &mut cycle, n, &mut cycles);
+        dfs(st, &walk, n, &mut cycle, n, &mut cycles);
     }
     cycles
 }

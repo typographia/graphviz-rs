@@ -47,7 +47,7 @@ pub(crate) struct Oset<T: OsetKey> {
     found: usize,
 }
 
-const NIL: usize = usize::MAX;
+pub(crate) const NIL: usize = usize::MAX;
 
 pub(crate) struct Onode<T> {
     pub(crate) left: usize,
@@ -815,6 +815,40 @@ impl ChanDict {
         let item_ix = self.tree.match_(&coord, &cmp)?;
         self.arena[item_ix].chans.match_(&p).map(|ci| (item_ix, ci))
     }
+
+    // -- the LIVE flatten-walk accessors (the add_p_edges walk follows the
+    // dtflatten spine while its own chanSearch calls splay the tree under
+    // it, rewriting the `right` links the walk reads — ortho.c:1006-1017) --
+
+    /// the dict's spine root (after [`ChanDict::flatten`]).
+    pub(crate) fn tree_root(&self) -> usize {
+        self.tree.root
+    }
+    /// the spine successor of `node`, RE-READ at each step.
+    pub(crate) fn tree_next(&self, node: usize) -> usize {
+        self.tree.nodes[node].right
+    }
+    /// the item a spine node carries.
+    pub(crate) fn tree_item_of(&self, node: usize) -> usize {
+        self.tree.nodes[node].item.as_ref().expect("set").arena_ix()
+    }
+    /// `dtflatten(lp)` for one item's inner dict.
+    pub(crate) fn flatten_item(&mut self, item_ix: usize) {
+        self.arena[item_ix].chans.tree.flatten();
+    }
+    pub(crate) fn item_tree_root(&self, item_ix: usize) -> usize {
+        self.arena[item_ix].chans.tree.root
+    }
+    pub(crate) fn item_tree_next(&self, item_ix: usize, node: usize) -> usize {
+        self.arena[item_ix].chans.tree.nodes[node].right
+    }
+    pub(crate) fn item_channel_of(&self, item_ix: usize, node: usize) -> usize {
+        self.arena[item_ix].chans.tree.nodes[node]
+            .item
+            .as_ref()
+            .expect("set")
+            .arena_ix()
+    }
 }
 
 /// maze.h:63-72 — `maze`.
@@ -877,6 +911,10 @@ pub(crate) fn update_wts_ref(sg: &mut Sgraph, cp: &Cell, ep: Option<usize>) {
     let vsz = chan(cp_bb.1 .0 - cp_bb.0.0);
     let minsz = hsz.min(vsz);
 
+    // `isBend = BEND(g, ep)` — the TRAVERSED edge's bendness, fixed for the
+    // whole second loop (maze.c:175/:189): when the path BENT through this
+    // cell, every non-bend tail edge is cut too, not only e == ep
+    let ep_is_bend = ep.is_some_and(|e| is_bend(sg, e));
     let (nedges, edges) = (cp.nedges, cp.edges.clone());
     // bend edges are added first
     let mut i = 0usize;
@@ -890,7 +928,7 @@ pub(crate) fn update_wts_ref(sg: &mut Sgraph, cp: &Cell, ep: Option<usize>) {
     }
     while i < nedges {
         let e = edges[i];
-        if is_bend(sg, e) || Some(e) == ep {
+        if ep_is_bend || Some(e) == ep {
             let w = if horz(sg, e) { hsz } else { vsz };
             update_wt(sg, e, w);
         }

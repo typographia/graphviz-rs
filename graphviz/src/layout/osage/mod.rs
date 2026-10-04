@@ -326,15 +326,21 @@ fn cluster_init_graph(g: &mut Graph, st: &mut Osage, ctx: &mut LayoutCtx) -> Res
             lim: 0,
         });
     }
-    // :57-62 — the edge loop (agfstout order: per tail in creation order,
-    // out-edges by (head AGSEQ, edge AGSEQ) — the model edge order).  The
+    // :57-62 — the edge loop, in agfstout order: per tail (agfstnode), the
+    // tail's out-edges by (head AGSEQ, edge AGSEQ) (edge.c:388-402).  The
     // `chkPort` rv==1 diagnostics print during the walk in C; the port's
     // shape-side collector fires once here (the dot precedent).
     shape::warn_unrecognized_ports(g);
-    for i in 0..g.edges.len() {
-        let row = common_init_edge(g, st, i, ctx)?;
-        st.edge.push(row);
+    // st.edge stays in CREATION-index identity (every later site indexes it
+    // by the model edge ix); only the INIT WALK runs in agfstout order —
+    // rows land in their own slots
+    let mut walk: Vec<usize> = (0..g.edges.len()).collect();
+    walk.sort_unstable_by_key(|&i| (g.edges[i].head, i));
+    let mut rows: Vec<Option<EdgeRow>> = (0..g.edges.len()).map(|_| None).collect();
+    for &i in &walk {
+        rows[i] = Some(common_init_edge(g, st, i, ctx)?);
     }
+    st.edge.extend(rows.into_iter().map(|r| r.expect("every edge initialized")));
     Ok(())
 }
 
@@ -1065,6 +1071,23 @@ fn agnnodes(g: &Graph, path: &[usize]) -> usize {
 }
 
 /// `ND_xsize(n)` (types.h:537) = ND_lw + ND_rw.
+/// cgraph's out-list order (edge.c:388-402, `agedgeseqcmpf`): each node's
+/// out-edges walk in (head AGSEQ, edge AGSEQ) order — creation order only
+/// WITHIN one (tail, head) pair.  `agfstout`/`agnxtout` iterate that dict,
+/// so every C per-tail walk in this engine (osageinit.c:57-62,
+/// neatosplines.c:749/:757/:638/:652, ortho.c:1245, routespl.c:855) sees
+/// this permutation; the port's per-tail walks must too.
+pub(crate) fn out_edge_walk(st: &Osage) -> Vec<Vec<usize>> {
+    let mut out: Vec<Vec<usize>> = vec![Vec::new(); st.node.len()];
+    for i in 0..st.edge.len() {
+        out[st.edge[i].tail].push(i);
+    }
+    for list in &mut out {
+        list.sort_unstable_by_key(|&i| (st.edge[i].head, i));
+    }
+    out
+}
+
 pub(crate) fn nd_xsize(st: &Osage, n: NodeId) -> f64 {
     st.node[n].lw + st.node[n].rw
 }
