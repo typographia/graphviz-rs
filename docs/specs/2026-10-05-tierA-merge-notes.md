@@ -44,3 +44,23 @@ order; jobs below apply at the SECOND of the two, unless noted.
 8. **W5 parked voronoi twin seed** lands with W5's close; merge-time
    golden regen on master uses M2_ENGINES=neato (now additive-safe per
    daf2bcd) + a default-mode full regen by the controller at the close.
+
+## Interim states (2026-10-05, deliberate + self-healing)
+
+- **master's engine_groups gate is RED right now**: the shared golden/
+  carries sibling-wave groups (twopi/neato/osage) that master@329d232
+  doesn't implement. corpus_canon stays green (88-corpus direction).
+  Self-heals at the FIRST Tier A merge (W3 brings the orphan-golden
+  filter + engine-refused probe; W4 brings landed()). No close gates on
+  master until then. Deliberate, documented — not a regression to fix
+  on master directly.
+- **Merge order**: W3 first (its W3.1 F1 fix is the only gate left),
+  then margin-fix may rebase (heals its 2 cross_validate reds the same
+  way) but its CLOSE waits for W4 too (needs landed() for the neato/
+  twopi groups). W4's merge waits for W5's vAdjust (ngk10_4 ×2 —
+  master keeps its all-green-at-close invariant).
+- **arith.h:48 ROUND is sign-branched** (`(f>=0)?(int)(f+.5):(int)(f-.5)`)
+  — margin-fix's round_up transcribes it incl. the C-UB overflow →
+  i32::MIN x86-64 determinism (pinned). The W4 review's "(int)(f+.5)"
+  quote was the positive arm only (B4's input is clamped-positive — no
+  impact). Prefer the general round_up at any merge collision.
