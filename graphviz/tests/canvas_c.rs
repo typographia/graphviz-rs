@@ -1,0 +1,192 @@
+//! The render-canvas attribute wave (round 2 of the margin-fix brief): the
+//! graph `pad`, the `pagedir` warning, `dpi`/`resolution`, and the `-y`
+//! flag — byte pins against the reference build at test time, no committed
+//! goldens (the suites' live-oracle form).
+//!
+//! C reference behavior, traced to source and probed on
+//! `cross-validate/ref-root/bin/dot` (graphviz 16.1.0):
+//!
+//! * *`pad`* (`init_gvc` emit.c:3244-3256 + `init_job_pad` emit.c:3290-3307):
+//!   the same `sscanf("%lf,%lf")` inch parse as `margin`, ×POINTS_PER_INCH,
+//!   landing in GRAPH units — `job->bb = bb ∓ pad` (init_job_viewport
+//!   emit.c:3371-3372) — so it moves the `size` zoom fit, the clip (the
+//!   background polygon), the translate, and the page box.  Default: the svg
+//!   render features' `default pad` 4.0 (gvrender_core_svg.c:811, the
+//!   GVRENDER_PLUGIN arm, gvrender.c:95).  No clamp: a negative pad SHRINKS
+//!   the job box (negative page sizes reach the clip).
+//! * *`pagedir`* (emit.c:1247-1262 + init_gvc :3258-3261): `pagecode` on
+//!   exactly the first two spellings; any pair whose component sum fails
+//!   `abs(x)==1 && abs(y)==1` resets to B/L and warns
+//!   `Warning: pagedir=%s ignored` on stderr — stdout is byte-identical
+//!   (svg has one page).  Valid pairs are {L,R}×{B,T} in either position
+//!   (BL/LB/BR/BT? no — probed: BL/LT/TL/RB silent; LR/TB/XX/bl/single-char
+//!   warn; `BLS` reads only `B`+`L` and is silent).
+//! * *`dpi`/`resolution`* (input.c:704-709 + `init_job_dpi` emit.c:3334-3353):
+//!   `late_double(dpi, default = late_double(resolution, 0, 0), min 0)` —
+//!   a value > 0 replaces the svg device's `default_dpi {72.,72.}`; the
+//!   page ROUND chains (width/height/pageBoundingBox) and the svg core's
+//!   `scale(%g %g)` (`job->scale = zoom × dpi / 72`, emit.c:3672-3673) all
+//!   scale, the graph-unit geometry and the translate do not.  `size`'s
+//!   zoom is dpi-independent (getdoubles2ptf converts ×72, input.c:476-501).
+//! * *`-y` / `Y_invert`* (input.c:415-416 sets the global; consumers
+//!   output.c:31-36 `yDir`, emit.c:1570-1581, emit.c:3685): the writers
+//!   flip every y through `yDir(y, GD_bb.UR.y + GD_bb.LL.y)` — `-Tplain`
+//!   (node coords, splines, edge-label pos; the `graph` header line is NOT
+//!   flipped) and `-Tdot` (bb, pos, xlp, splines, lps) — while `-Tsvg` is
+//!   byte-invariant (Y_GOES_DOWN selects the same translate arm either way;
+//!   probed md5-identical) and `-Tcanon` never sees coordinates.
+//!
+//! RULEBOOK §7.6: an oracle-required test must **panic when the oracle is
+//! absent**.  Run with the deep sweep: `cargo test -- --ignored`.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// Resolves a path under `cross-validate/`, which lives in the repository
+/// root (three levels up from the crate; worktrees symlink it).
+fn under_cross_validate(rel: &[&str]) -> Option<PathBuf> {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    for root in [manifest.join(".."), manifest.join("../../../..")] {
+        let mut p = root.join("cross-validate");
+        for part in rel {
+            p.push(part);
+        }
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// The reference `dot`.  Panics when absent (RULEBOOK §7.6).
+fn oracle() -> PathBuf {
+    under_cross_validate(&["ref-root", "bin", "dot"]).expect(
+        "the reference dot is required for the canvas pins \
+         (cross-validate/ref-root/bin/dot absent)",
+    )
+}
+
+struct Run {
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+    code: Option<i32>,
+}
+
+fn run(bin: &Path, args: &[&str], src: &str) -> Run {
+    let mut child = Command::new(bin)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn dot");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin piped")
+        .write_all(src.as_bytes())
+        .expect("write stdin");
+    let out = child.wait_with_output().expect("wait dot");
+    Run {
+        stdout: out.stdout,
+        stderr: out.stderr,
+        code: out.status.code(),
+    }
+}
+
+/// The pin: our bytes/rc equal the oracle's for `src` under `format`.
+fn pin_fmt(format: &str, src: &str) {
+    let label = format!("{format} {src:?}");
+    let expected = run(&oracle(), &[format], src);
+    let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &[format], src);
+    assert_eq!(
+        got.code, expected.code,
+        "exit code diverges from the oracle for {label} \
+         (stderr: {} vs {})",
+        String::from_utf8_lossy(&got.stderr),
+        String::from_utf8_lossy(&expected.stderr),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&got.stdout),
+        String::from_utf8_lossy(&expected.stdout),
+        "stdout bytes diverge from the oracle for {label}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&got.stderr),
+        String::from_utf8_lossy(&expected.stderr),
+        "stderr bytes diverge from the oracle for {label}"
+    );
+}
+
+fn pin_svg(src: &str) {
+    pin_fmt("-Tsvg", src);
+}
+
+// ---------------------------------------------------------------------------
+// `pad` — init_job_pad → the same pagination consumer chain as margin
+// ---------------------------------------------------------------------------
+
+/// The dispatch probe: `pad=0.5` expands the job box to 126×180pt (the
+/// graph's 54×108 + 2×36 per axis) and moves the clip/translate with it.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pad_half_inch_expands_the_job_box() {
+    pin_svg("digraph{pad=0.5; a->b;}");
+}
+
+/// Per-axis pads land in graph units per axis.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pad_per_axis() {
+    pin_svg("digraph{pad=\"0.5,1\"; a->b;}");
+}
+
+/// The compound: pad and margin stack (pad widens the drawing, margin
+/// widens the page around it) — probed 198×252pt with viewBox LL (36,36).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pad_and_margin_compose() {
+    pin_svg("digraph{pad=0.5; margin=0.5; a->b;}");
+}
+
+/// `pad=0` removes the default 4-point pad: the 54×108pt drawing prints
+/// 54×108 and the translate collapses to (0 108).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pad_zero_removes_the_default() {
+    pin_svg("digraph{pad=0; a->b;}");
+    pin_svg("digraph{pad=\"0,0\"; a->b;}");
+    pin_svg("digraph{a->b;}");
+}
+
+/// A negative pad SHRINKS the job box: pad=-1 gives sz = (−90,−36), a 0pt
+/// page, a negative viewBox, and an inverted clip (probed translate(-72 36)).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pad_negative_shrinks_the_job_box() {
+    pin_svg("digraph{pad=-1; a->b;}");
+    pin_svg("digraph{pad=-1; margin=-1; a->b;}");
+}
+
+/// Parse corners: `abc`/`,-3` unset; `1x,2`/`0.5,` count-1 pads both axes;
+/// `0,0` sets zero.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pad_parse_corners() {
+    pin_svg("digraph{pad=abc; a->b;}");
+    pin_svg("digraph{pad=\"1x,2\"; a->b;}");
+    pin_svg("digraph{pad=\"0.5,\"; a->b;}");
+    pin_svg("digraph{pad=\",-3\"; a->b;}");
+}
+
+/// The pad moves the `size` zoom fit (`Z = fmin(size/sz)` over the PADDED
+/// size), and composes with margin + centering under rotation.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pad_moves_the_size_fit_and_composes() {
+    pin_svg("digraph{pad=0.5; size=\"1,1\"; a->b;}");
+    pin_svg("digraph{pad=0.5; rotate=90; a->b;}");
+    pin_svg("digraph{pad=0.5; size=\"1,1\"; margin=0.5; center=true; a->b;}");
+    pin_svg("digraph{pad=3; a->b;}");
+}

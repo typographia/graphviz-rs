@@ -1971,11 +1971,12 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // viewport), anything that moves them refuses (probed:
     // `viewport="100,100"` → a 100×100 page with a shifted focus).
     if boundary.is_none() {
-        // the page box is the bb plus the svg core's 4-point pad per side —
+        // the page box is the bb plus `job->pad` per side (init_job_pad) —
         // the same box `paginate` builds
+        let pad = init_job_pad(graph);
         let view_default = (
-            bb.1.0 - bb.0.0 + 2.0 * DEFAULT_PAD,
-            bb.1.1 - bb.0.1 + 2.0 * DEFAULT_PAD,
+            bb.1.0 - bb.0.0 + 2.0 * pad.0,
+            bb.1.1 - bb.0.1 + 2.0 * pad.1,
         );
         let focus_default = ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0);
         let node_lookup = |name: &str| -> Option<(f64, f64)> {
@@ -2045,11 +2046,12 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
 
     // emit_graph: pagination (with the size fit), then the breadth-first
     // emit walk
-    let zoom = size_zoom_of(graph, &bb);
+    let zoom = size_zoom_of(graph, &bb, init_job_pad(graph));
     let page = paginate_view(
         &bb,
         zoom,
         if landscape { 90 } else { 0 },
+        init_job_pad(graph),
         init_job_margin(graph),
         graph_centered(graph),
     );
@@ -2378,10 +2380,13 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     // same Sanctioned refusals the nop pipeline records), pagination and the
     // breadth-first emit walk.
     if boundary.is_none() {
-        let view_default = (
-            bb.1.0 - bb.0.0 + 2.0 * DEFAULT_PAD,
-            bb.1.1 - bb.0.1 + 2.0 * DEFAULT_PAD,
-        );
+        let view_default = {
+            let pad = init_job_pad(graph);
+            (
+                bb.1.0 - bb.0.0 + 2.0 * pad.0,
+                bb.1.1 - bb.0.1 + 2.0 * pad.1,
+            )
+        };
         let focus_default = ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0);
         let node_lookup = |name: &str| -> Option<(f64, f64)> {
             graph
@@ -2417,11 +2422,12 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
         },
     };
 
-    let zoom = size_zoom_of(graph, &bb);
+    let zoom = size_zoom_of(graph, &bb, init_job_pad(graph));
     let page = paginate_view(
         &bb,
         zoom,
         if landscape { 90 } else { 0 },
+        init_job_pad(graph),
         init_job_margin(graph),
         graph_centered(graph),
     );
@@ -2730,12 +2736,10 @@ pub fn simple_scale_applies(graph: &Graph) -> bool {
 }
 
 /// `init_job_viewport`'s zoom (emit.c:3376-3386) for a drawing whose job box
-/// is `bb` plus the pad — the shared tail of both render pipelines.
-fn size_zoom_of(graph: &Graph, bb: &(Pt, Pt)) -> f64 {
-    let drawing = (
-        bb.1.0 - bb.0.0 + 2.0 * DEFAULT_PAD,
-        bb.1.1 - bb.0.1 + 2.0 * DEFAULT_PAD,
-    );
+/// is `bb` plus `job->pad` (emit.c:3371-3372) — the shared tail of both
+/// render pipelines.
+fn size_zoom_of(graph: &Graph, bb: &(Pt, Pt), pad: Pt) -> f64 {
+    let drawing = (bb.1.0 - bb.0.0 + 2.0 * pad.0, bb.1.1 - bb.0.1 + 2.0 * pad.1);
     crate::render::size_zoom(graph.attr(&[], AttrCat::Graph, "size"), drawing).unwrap_or(1.0)
 }
 
@@ -3205,6 +3209,24 @@ fn init_job_margin(graph: &Graph) -> Pt {
         .unwrap_or(SVG_DEFAULT_MARGIN)
 }
 
+/// C: `init_job_pad` (emit.c:3290-3307) for the landed svg surface.  The
+/// parse lives in `init_gvc` (emit.c:3244-3256), the same `sscanf("%lf,%lf")`
+/// count shape as margin (count 1 pads both axes), INCH,
+/// ×`POINTS_PER_INCH` on the way in — but the value lands in GRAPH units
+/// (`job->bb = bb ∓ pad`, init_job_viewport emit.c:3371-3372), so it moves
+/// the zoom's `size` fit and the clip along with the page box.  Default
+/// arm: `-Tsvg` selects as `GVRENDER_PLUGIN` (gvrender.c:95), so
+/// `job->pad = job->render.features->default_pad` = 4.0
+/// (gvrender_core_svg.c:811); `DEFAULT_GRAPH_PAD` (const.h:96) is the same
+/// 4 on the non-plugin arm C never reaches for svg.
+fn init_job_pad(graph: &Graph) -> Pt {
+    graph
+        .attr(&[], AttrCat::Graph, "pad")
+        .and_then(shape::sscanf_margin)
+        .map(|(x, y)| (x * POINTS_PER_INCH, y * POINTS_PER_INCH))
+        .unwrap_or((DEFAULT_PAD, DEFAULT_PAD))
+}
+
 /// C: `GD_drawing(g)->centered = mapbool(agget(g, "center"))` (input.c:689)
 /// — `init_job_pagination`'s centering gate (emit.c:1265-1271).  Absent or
 /// empty reads false (`mapBool`'s default).
@@ -3217,7 +3239,14 @@ fn graph_centered(graph: &Graph) -> bool {
 /// C: `init_job_viewport` + `init_job_pagination` + `setup_page`.
 #[allow(dead_code)] // the zoom-1 entry; both wired pipelines use paginate_zoom
 fn paginate(bb: &(Pt, Pt)) -> PageInfo {
-    paginate_view(bb, 1.0, 0, SVG_DEFAULT_MARGIN, false)
+    paginate_view(
+        bb,
+        1.0,
+        0,
+        (DEFAULT_PAD, DEFAULT_PAD),
+        SVG_DEFAULT_MARGIN,
+        false,
+    )
 }
 
 /// [`paginate`] under a `size`-driven zoom: the page box is `view` (zoom ×
@@ -3225,7 +3254,14 @@ fn paginate(bb: &(Pt, Pt)) -> PageInfo {
 /// graph units (init_job_viewport + init_page, emit.c:3349-3607).
 #[allow(dead_code)] // the no-rotation entry; the wired pipelines pass rotation
 fn paginate_zoom(bb: &(Pt, Pt), zoom: f64) -> PageInfo {
-    paginate_view(bb, zoom, 0, SVG_DEFAULT_MARGIN, false)
+    paginate_view(
+        bb,
+        zoom,
+        0,
+        (DEFAULT_PAD, DEFAULT_PAD),
+        SVG_DEFAULT_MARGIN,
+        false,
+    )
 }
 
 /// [`paginate`] with the landscape swap: `init_page`'s rotated branch
@@ -3240,11 +3276,14 @@ fn paginate_view(
     bb: &(Pt, Pt),
     zoom: f64,
     rotation: i32,
+    pad: Pt,
     margin: Pt,
     centered: bool,
 ) -> PageInfo {
-    let pad = DEFAULT_PAD;
-    let job_bb = ((bb.0.0 - pad, bb.0.1 - pad), (bb.1.0 + pad, bb.1.1 + pad));
+    let job_bb = (
+        (bb.0.0 - pad.0, bb.0.1 - pad.1),
+        (bb.1.0 + pad.0, bb.1.1 + pad.1),
+    );
     let sz = (job_bb.1.0 - job_bb.0.0, job_bb.1.1 - job_bb.0.1);
 
     // init_job_pagination (emit.c:1191-1300).  `imageSize` = job->view = the
