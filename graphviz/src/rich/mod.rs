@@ -1702,6 +1702,9 @@ fn setup_edge(
 /// The whole nop render-side pipeline (`init_nop`'s geometry plus the emit
 /// preparation).  `pos` is the cached `pos` attribute values (points).
 pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
+    // gvRenderJobs runs init_job_pagination (emit.c:4294) before the emit
+    // walk, so the pagedir warning precedes every emit-time warning
+    warn_pagedir_ignored(graph);
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
     // the nop pipeline's engine leg sizes no labels, so this render-side
@@ -2123,6 +2126,9 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
 /// and label *drawing* (the polygon/record/HTML emitters) is the shared
 /// [`emit`] stack.
 pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
+    // gvRenderJobs runs init_job_pagination (emit.c:4294) before the emit
+    // walk, so the pagedir warning precedes every emit-time warning
+    warn_pagedir_ignored(graph);
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
     // the dot pipeline parsed (and printed for) every html label engine-side
@@ -3234,6 +3240,40 @@ fn graph_centered(graph: &Graph) -> bool {
     graph
         .attr(&[], AttrCat::Graph, "center")
         .is_some_and(crate::common::map_bool)
+}
+
+/// C: `init_gvc`'s pagedir (emit.c:3258-3261 — a non-empty attr replaces
+/// "BL") + `init_job_pagination`'s pagecode block (emit.c:1247-1262):
+/// `pagecode` on exactly the first TWO spellings, and any pair whose
+/// component sum fails `abs(x) == 1 && abs(y) == 1` resets to B/L with
+/// `agwarningf("pagedir=%s ignored\n", gvc->pagedir)`.  The valid pairs are
+/// exactly {L,R}×{B,T} in either position (`pagecode`'s arm letters); a
+/// one-char or non-letter spelling codes (0,0) and warns; a THIRD character
+/// is never read (`BLS` is silent, probed).  At svg's one page the pages
+/// array itself is unobservable, so the warning is the whole surface.  It
+/// fires at `gvRenderJobs`' pagination point (emit.c:4294) — before every
+/// emit-time warning.
+fn warn_pagedir_ignored(graph: &Graph) {
+    let pagedir = graph
+        .attr(&[], AttrCat::Graph, "pagedir")
+        .filter(|p| !p.is_empty())
+        .unwrap_or("BL");
+    // C `pagecode` (emit.c:1170-1188): 'T'/'B' step y, 'L'/'R' step x
+    // ('T'/'R' also seed pagesArrayFirst — a no-op at one page), any other
+    // byte is (0,0)
+    let code = |b: u8| match b {
+        b'T' => (0i32, -1i32),
+        b'B' => (0, 1),
+        b'L' => (1, 0),
+        b'R' => (-1, 0),
+        _ => (0, 0),
+    };
+    let bytes = pagedir.as_bytes();
+    let (major_x, major_y) = code(bytes[0]);
+    let (minor_x, minor_y) = code(*bytes.get(1).unwrap_or(&0));
+    if (major_x + minor_x).abs() != 1 || (major_y + minor_y).abs() != 1 {
+        crate::common::warn_stderr(&format!("pagedir={pagedir} ignored\n"));
+    }
 }
 
 /// C: `init_job_viewport` + `init_job_pagination` + `setup_page`.

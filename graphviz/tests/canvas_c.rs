@@ -190,3 +190,53 @@ fn pad_moves_the_size_fit_and_composes() {
     pin_svg("digraph{pad=0.5; size=\"1,1\"; margin=0.5; center=true; a->b;}");
     pin_svg("digraph{pad=3; a->b;}");
 }
+
+// ---------------------------------------------------------------------------
+// `pagedir` — init_job_pagination's pagecode block (the warning is the whole
+// svg surface; stdout stays byte-identical)
+// ---------------------------------------------------------------------------
+
+/// The invalid spellings warn on stderr with the attr's own bytes; stdout is
+/// unchanged (svg has one page).  `XX`/`bl` code (0,0); `LR`/`TB` are
+/// opposite steps summing to zero.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pagedir_invalid_warns_stdout_unchanged() {
+    pin_svg("digraph{pagedir=LR; a->b;}");
+    pin_svg("digraph{pagedir=TB; a->b;}");
+    pin_svg("digraph{pagedir=XX; a->b;}");
+    pin_svg("digraph{pagedir=bl; a->b;}");
+}
+
+/// A ONE-character spelling reads `pagedir[1] == '\0'` → (0,0) → warns;
+/// a THIRD character is never read — `BLS` codes B+L and is silent.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pagedir_reads_exactly_two_characters() {
+    pin_svg("digraph{pagedir=B; a->b;}");
+    pin_svg("digraph{pagedir=L; a->b;}");
+    pin_svg("digraph{pagedir=BLS; a->b;}");
+}
+
+/// The silent valid pairs are exactly {L,R}×{B,T} in either position
+/// (component sums (±1,±1)): BL/LB/BR/LT/RB/RT/TL/TR; absent and `""`
+/// keep "BL" (init_gvc's `p[0]` gate).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pagedir_valid_pairs_are_silent() {
+    pin_svg("digraph{pagedir=BL; a->b;}");
+    pin_svg("digraph{pagedir=LT; a->b;}");
+    pin_svg("digraph{pagedir=RB; a->b;}");
+    pin_svg("digraph{pagedir=TL; a->b;}");
+    pin_svg("digraph{pagedir=\"\"; a->b;}");
+    pin_svg("digraph{a->b;}");
+}
+
+/// The warning keeps its pagination-time order against an emit-time
+/// warning (gvRenderJobs:4294 precedes the emit walk): the pagedir line
+/// comes FIRST on stderr.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pagedir_warning_precedes_emit_warnings() {
+    pin_svg("digraph{pagedir=LR; a->b [style=\"invis\"]; b [color=\"[0.5,red]\"];}");
+}
