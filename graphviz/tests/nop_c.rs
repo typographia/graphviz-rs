@@ -704,20 +704,14 @@ fn nop_failure_diagnostics_in_c_order() {
 }
 
 /// The non-M0 engines report the boundary through `layout` as well.  (The
-/// dot engine left this list at M1 T2: its contract is the real phase-1
-/// sequencer now, pinned by `dot_layout_mutates_the_model_on_the_model`.)
-/// Patchwork (W2) and Osage (W3) left it too — their landed pins below are
-/// the positive contract, and this list now names only the truly unported.
+/// dot engine left this list at M1 T2, Patchwork at W2, Osage at W3, and
+/// Twopi at W4: each landed engine's contract is its real layout now —
+/// pinned in patchwork_c.rs / twopi_c.rs / nop_c.rs.)
 #[test]
 fn layout_reports_unimplemented_engines() {
     let mut g = parse_dot("digraph{a}").expect("parse");
-    for engine in [
-        Engine::Neato,
-        Engine::Fdp,
-        Engine::Sfdp,
-        Engine::Twopi,
-        Engine::Circo,
-    ] {
+    for engine in [Engine::Neato, Engine::Fdp, Engine::Sfdp, Engine::Circo] {
+>>>>>>> a63a635 (W4 witness closeout: remove six stray root scratch artifacts + fix the nop_c landed-engine pin (Twopi left the unimplemented list at W4; the landed contract asserted instead))
         // T1 moved the failure type to `crate::layout` with the contract;
         // `Unimplemented` now carries the engine's canonical spelling, which
         // is exactly the text the CLI's boundary message prints
@@ -759,6 +753,22 @@ fn osage_layout_is_landed() {
         "osage must place every node, got {:?}",
         g.layout.pos
     );
+
+/// W4: the twopi engine's landed contract — `layout` computes the radial
+/// layout in place (the model's canon-visible mutation is the root
+/// writeback), instead of the W2-era stub refusal.
+#[test]
+fn twopi_layout_is_landed() {
+    let mut g = parse_dot("graph { root=\"\"; a -- b }").expect("parse");
+    layout(&mut g, Engine::Twopi).expect("twopi layout");
+    // the root writeback (twopiinit.c:150-151) — the canon-visible mutation
+    let root = g
+        .subgraph(&[])
+        .attrs
+        .own
+        .get("root")
+        .expect("root attr written back");
+    assert_eq!(root, "a");
 }
 
 /// P10: the nop paths must not destroy edge `pos` attributes (T14's splines
