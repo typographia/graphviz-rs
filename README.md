@@ -161,13 +161,16 @@ rendering, an unported format with `-o f` leaves an **empty `f`** behind
   buffer trips `gv_trim_zeros`' live assert (gvdevice.c:500) — C SIGABRTs
   (rc 134, zero stdout bytes), the port aborts loudly with the same anchor
   and rc 101 (the DEV-009 crash-for-crash class).
-* Two more render-canvas attrs C honors on svg that the port keeps at their
-  device defaults, the margin wave's adjacent class (probed, parked):
-  `pad` (init_job_pad, emit.c:3290-3307 — probed `pad=0.5` → a 126pt page
-  where the port prints 62pt) and `dpi`/`resolution` (init_job_dpi,
-  emit.c:3334-3353 — probed `dpi=96` → 179pt and a ×96/72 viewBox).
-  `pagedir`'s `pagedir=%s ignored` warning (emit.c:1252-1262) is likewise
-  unported (DEV-005's ordered-subset stderr; stdout unaffected).
+* `-O`'s auto output filename (args.c:97-99; `auto_output_filename`,
+  gvdevice.c:84-115 — input filename + `.` + the format spelling,
+  `"noname.gv"` for stdin; consumed at gvdevice_initialize,
+  gvdevice.c:126-141) is not ported: the reference writes the bytes into
+  `<input>.<fmt>` beside the input with empty stdout, the port keeps the
+  M0 single-`-o` shape and prints to stdout (the file content and the
+  port's stdout are byte-identical — pinned in `canvas_c`).  The same
+  deferred family, each flag recognized with its tail dropped but carrying
+  its own unported behavior: `-c` (writes the plugin config) and `-P`
+  (renders the plugin-configuration graph).
 * Node `xlabel` placement is engine-side for the dot engine (the SVG renders
   the solver's `xlp` row).  The nop pipeline has no producer for it, so there
   an HTML-page box does not grow by a placed node xlabel and `-Tdot` prints

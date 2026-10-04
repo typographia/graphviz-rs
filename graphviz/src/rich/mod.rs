@@ -3458,8 +3458,12 @@ fn paginate_view(
     // setup_page's translate (emit.c:1566-1582).  svg carries
     // GVRENDER_Y_GOES_DOWN (gvrender_core_svg.c:809), so both branches take
     // the `-clip.UR` arm on y; the unrotated branch reads `-clip.LL` on x,
-    // the rotated one `-clip.UR`.  The `canvasBox.LL` terms are the margin
-    // (plus centering), pre-unscaled by zoom.
+    // the rotated one `-clip.UR`.  C's arm test is
+    // `(job->flags & GVRENDER_Y_GOES_DOWN) || Y_invert` — the flag is
+    // already set for svg, so the `-y` flag (Y_invert) cannot move the arm
+    // here (probed md5-identical); the flag lives on `Job` for the writers
+    // (output.c's yDir).  The `canvasBox.LL` terms are the margin (plus
+    // centering), pre-unscaled by zoom.
     let translation = if rotation != 0 {
         (
             -clip.1.0 - canvas_box_ll.0 / zoom,

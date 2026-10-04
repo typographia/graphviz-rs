@@ -257,6 +257,14 @@ pub struct Job {
     /// two-method vtable shape (P25) freezes the signatures, so interior
     /// mutability carries the data out. (`Copy` went with it.)
     pub diagnostics: RefCell<Diagnostics>,
+    /// `-y` (the C `Y_invert` global, input.c:415-416; a P15 documented
+    /// field): the writers flip every y through `yDir(y, GD_bb.UR.y +
+    /// GD_bb.LL.y)` (output.c:31-37) — `-Tplain`'s coordinates and `-Tdot`'s
+    /// attached geometry.  `-Tsvg` is byte-invariant (its GVRENDER_Y_GOES_DOWN
+    /// flag already selects the `−clip.UR.y` translate arm, emit.c:1570-1581,
+    /// and its devscale is unreachable under DOES_TRANSFORM) and `-Tcanon`
+    /// prints no coordinates.
+    pub y_invert: bool,
 }
 
 impl Job {
@@ -329,7 +337,7 @@ impl Job {
             // FORMAT_DOT's `dot_begin_graph` hook (gvrender_core_dot.c:404):
             // the placed geometry attaches as attributes before the write
             Format::Dot | Format::Gv => {
-                crate::render::plain::attach_attrs(g);
+                crate::render::plain::attach_attrs(g, self.y_invert);
                 write::Mode::Dot
             }
             Format::Svg => {
@@ -344,7 +352,7 @@ impl Job {
                 }
                 return Ok(());
             }
-            Format::Plain => return crate::render::plain::render_plain(g, w),
+            Format::Plain => return crate::render::plain::render_plain(g, w, self.y_invert),
             Format::Other(_) => {
                 return Err(io::Error::other(format!(
                     "output format \"{}\" is not implemented in this build (M0 renders canon, dot and gv)",

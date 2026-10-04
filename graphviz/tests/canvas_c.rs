@@ -295,3 +295,138 @@ fn dpi_composes_with_margin_pad_size_rotation() {
     pin_svg("digraph{dpi=96; rotate=90; a->b;}");
     pin_svg("digraph{dpi=inf; a->b;}");
 }
+
+// ---------------------------------------------------------------------------
+// `-y` / `Y_invert` — input.c:415-416 + output.c's yDir writers
+// ---------------------------------------------------------------------------
+
+/// The pin: our bytes/rc equal the oracle's for `src` under a full argument
+/// list (the flag-position pins).
+fn pin_args(args: &[&str], src: &str) {
+    let label = format!("{args:?} {src:?}");
+    let expected = run(&oracle(), args, src);
+    let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), args, src);
+    assert_eq!(
+        got.code, expected.code,
+        "exit code diverges from the oracle for {label} \
+         (stderr: {} vs {})",
+        String::from_utf8_lossy(&got.stderr),
+        String::from_utf8_lossy(&expected.stderr),
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&got.stdout),
+        String::from_utf8_lossy(&expected.stdout),
+        "stdout bytes diverge from the oracle for {label}"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&got.stderr),
+        String::from_utf8_lossy(&expected.stderr),
+        "stderr bytes diverge from the oracle for {label}"
+    );
+}
+
+/// `-y -Tplain` flips node coordinates, spline points and the edge-label
+/// pos through `yDir(y, PS2INCH(GD_bb.UR.y + GD_bb.LL.y))` (output.c:79)
+/// while the `graph` header keeps the raw bb (output.c:140-144 — probed:
+/// node a 1.25 → 0.25, header `1 0.75 1.5` unchanged).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn y_flag_flips_plain_coordinates() {
+    pin_args(&["-y", "-Tplain"], "digraph{a->b;}");
+    pin_args(
+        &["-y", "-Tplain"],
+        "digraph{a->b [label=\"e\"]; a->c [label=\"f\"];}",
+    );
+}
+
+/// `-y -Tdot` flips the attached geometry through `yDir(y, offsets.Y)` —
+/// the graph/cluster `bb`, node `pos`, `xlp`, splines, `lp` (output.c:236-
+/// 237/:241/:295-311) — probed `bb="0,108,54,0"` where no-flag prints
+/// `bb="0,0,54,108"`.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn y_flag_flips_dot_geometry() {
+    pin_args(
+        &["-y", "-Tdot"],
+        "digraph{subgraph cluster0{a->b [label=\"e\"];} c [xlabel=\"x\"];}",
+    );
+    pin_args(&["-y", "-Tdot"], "digraph{a->b;}");
+}
+
+/// `-Tsvg` is byte-INVARIANT under `-y` (its GVRENDER_Y_GOES_DOWN flag
+/// already selects the `-clip.UR.y` translate arm, emit.c:1570-1581, and
+/// its devscale is unreachable under DOES_TRANSFORM — probed md5-identical
+/// on the whole document), and `-Tcanon` never sees coordinates.  `-yy`
+/// repeats the letter harmlessly (one flag character per token).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn y_flag_is_invariant_for_svg_and_canon() {
+    pin_args(&["-y", "-Tsvg"], "digraph{a->b;}");
+    pin_args(&["-y", "-Tcanon"], "digraph{a->b;}");
+    pin_args(&["-yy", "-Tsvg"], "digraph{a->b;}");
+}
+
+/// C's flag loop is ONE flag character per token (`rest = &argv[i][2]`,
+/// input.c:279) and the no-value flags never read `rest` — a bundled tail
+/// (`-y=1`, `-x=1`) is silently dropped, rc 0, never re-parsed as flags.
+/// (`-Ofoo`/`-c2`/`-P2` also drop the tail, but each flag carries its own
+/// unported BEHAVIOR — see the `-O` divergence pin and the README.)
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn no_value_flags_own_the_whole_token() {
+    pin_args(&["-y=1", "-Tsvg"], "digraph{a->b;}");
+    pin_args(&["-x=1", "-Tsvg"], "digraph{a->b;}");
+    pin_args(&["-yy", "-Tsvg"], "digraph{a->b;}");
+}
+
+/// `-O`'s auto output filename (args.c:97-99 sets `auto_outfile_names`;
+/// `auto_output_filename`, gvdevice.c:84-115 — input filename + `.` + the
+/// format spelling, `"noname.gv"` :91 for stdin; consumed at
+/// gvdevice_initialize, gvdevice.c:126-141) is NOT ported: the reference
+/// writes the bytes into `<input>.<fmt>` beside the input and leaves stdout
+/// EMPTY, while the port keeps the M0 single-`-o` shape and prints to
+/// stdout.  The pin asserts the content identity that survives (the file
+/// the reference writes is byte-identical with the port's stdout) plus the
+/// divergence itself; README's known-gaps carries the entry.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn o_flag_auto_filename_is_a_documented_divergence() {
+    let dir = std::env::temp_dir().join(format!(
+        "graphviz-canvas-o-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let input = dir.join("in.gv");
+    std::fs::write(&input, "digraph{a->b;}").expect("write input");
+
+    // the input path is an ARGUMENT (C's `-O` names the output after it);
+    // stdin stays empty
+    let expected = run(
+        &oracle(),
+        &["-O", "-Tsvg", input.to_str().expect("utf8")],
+        "",
+    );
+    let got = run(
+        env!("CARGO_BIN_EXE_dot").as_ref(),
+        &["-O", "-Tsvg", input.to_str().expect("utf8")],
+        "",
+    );
+    assert_eq!(got.code, expected.code, "rc diverges for -O");
+    // the reference's stdout is EMPTY — the bytes went into in.gv.svg
+    assert!(
+        expected.stdout.is_empty(),
+        "reference -O should write the file, not stdout (got {} bytes)",
+        expected.stdout.len()
+    );
+    let written = std::fs::read(dir.join("in.gv.svg")).expect("reference -O output file");
+    assert_eq!(
+        String::from_utf8_lossy(&written),
+        String::from_utf8_lossy(&got.stdout),
+        "the reference's in.gv.svg must be byte-identical with the port's stdout"
+    );
+    std::fs::remove_dir_all(&dir).expect("cleanup");
+}

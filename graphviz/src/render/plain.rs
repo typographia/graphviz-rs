@@ -5068,7 +5068,11 @@ fn apply_job_zoom(g: &Graph, model: &mut Model) {
 // ------------------------------------------------------------- write_plain
 
 /// `write_plain` (output.c:129-213).
-fn write_plain(model: &Model, w: &mut dyn io::Write) -> io::Result<()> {
+fn write_plain(
+    model: &Model,
+    w: &mut dyn io::Write,
+    y_dir: impl Fn(f64) -> f64,
+) -> io::Result<()> {
     // `graph <zoom> <W> <H>` (output.c:140-144); `job->zoom` is 1 unless a
     // `viewport` override set its third component
     put(w, "graph ")?;
@@ -5085,7 +5089,7 @@ fn write_plain(model: &Model, w: &mut dyn io::Write) -> io::Result<()> {
         put(w, " ")?;
         put(w, &printdouble(ps2inch(n.coord.x)))?;
         put(w, " ")?;
-        put(w, &printdouble(ps2inch(n.coord.y)))?;
+        put(w, &printdouble(ps2inch(y_dir(n.coord.y))))?;
         put(w, " ")?;
         put(w, &printdouble(n.width))?;
         put(w, " ")?;
@@ -5131,7 +5135,7 @@ fn write_plain(model: &Model, w: &mut dyn io::Write) -> io::Result<()> {
                     put(w, " ")?;
                     put(w, &printdouble(ps2inch(p.x)))?;
                     put(w, " ")?;
-                    put(w, &printdouble(ps2inch(p.y)))?;
+                    put(w, &printdouble(ps2inch(y_dir(p.y))))?;
                 }
             }
         }
@@ -5141,7 +5145,7 @@ fn write_plain(model: &Model, w: &mut dyn io::Write) -> io::Result<()> {
             put(w, " ")?;
             put(w, &printdouble(ps2inch(l.pos.x)))?;
             put(w, " ")?;
-            put(w, &printdouble(ps2inch(l.pos.y)))?;
+            put(w, &printdouble(ps2inch(y_dir(l.pos.y))))?;
         }
         put(w, " ")?;
         put(w, &e.style)?;
@@ -5155,7 +5159,7 @@ fn write_plain(model: &Model, w: &mut dyn io::Write) -> io::Result<()> {
 
 /// Renders the laid-out graph in the plain format
 /// (`gvrender_core_dot.c:465`, `dot_end_graph` → `write_plain`).
-pub fn render_plain(g: &Graph, w: &mut dyn io::Write) -> io::Result<()> {
+pub fn render_plain(g: &Graph, w: &mut dyn io::Write, y_invert: bool) -> io::Result<()> {
     let mut model = build(g)?;
     // the per-line attribute reads of output.c:164-170 and 207-208
     for n in model.nodes.iter_mut() {
@@ -5174,7 +5178,17 @@ pub fn render_plain(g: &Graph, w: &mut dyn io::Write) -> io::Result<()> {
         e.style = late_nnstring(g.edge_attr(&[], e.index, "style"), "solid").to_string();
         e.color = late_nnstring(g.edge_attr(&[], e.index, "color"), DEFAULT_COLOR).to_string();
     }
-    write_plain(&model, w)
+    // C `setYInvert` (output.c:88-95): offsets.YF = PS2INCH(GD_bb.UR.y +
+    // GD_bb.LL.y), the flip applied INSIDE PS2INCH (output.c:79) — the
+    // `graph` header line is NOT flipped
+    let y_off = model.bb_ur.y + model.bb_ll.y;
+    write_plain(&model, w, |y: f64| {
+        if y_invert {
+            y_off - y
+        } else {
+            y
+        }
+    })
 }
 
 
@@ -5191,12 +5205,14 @@ pub fn render_plain(g: &Graph, w: &mut dyn io::Write) -> io::Result<()> {
 /// differs from the default, RULEBOOK §2's print rule).
 ///
 /// Engine-blind (P23): every value comes off the
-/// [`crate::cgraph::model::Layout`] rows.  The `-y` output-axis inversion
-/// (`Y_invert`, output.c:88-95) is an M0-unmodeled flag, so `yDir` is the
-/// identity here — the same standing deviation as the renderers.
-pub fn attach_attrs(g: &mut Graph) {
+/// [`crate::cgraph::model::Layout`] rows.  `-y` (`Y_invert`, input.c:415-416)
+/// flips every y through `yDir(y, y_off)` with `y_off = GD_bb.UR.y +
+/// GD_bb.LL.y` — `setYInvert` (output.c:88-95) evaluated on the ROOT graph
+/// in `write_dot` (output.c:267) and shared by every cluster level.
+pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
     use crate::cgraph::model::has_labels;
-    let y_dir = |y: f64| y; // Y_invert ? Y_off - y : y
+    let y_off = g.layout.bb.1 .1 + g.layout.bb.0 .1;
+    let y_dir = move |y: f64| if y_invert { y_off - y } else { y };
 
     // safe_dcl's declarations (output.c:267-290)
     g.declare_attr(&[], AttrCat::Node, "pos");
@@ -5374,13 +5390,18 @@ pub fn attach_attrs(g: &mut Graph) {
         }
         cluster_children[pa].push(i);
     }
-    attach_bb(g, &[], &cluster_children);
+    attach_bb(g, &[], &cluster_children, &y_dir);
 }
 
 /// `rec_attach_bb` (output.c:229-252): `bb` everywhere, the label's
 /// `lp`/`lwidth`/`lheight` when the label text is non-empty, then the
 /// clusters in `GD_clust` order.
-fn attach_bb(g: &mut Graph, path: &[usize], cluster_children: &[Vec<usize>]) {
+fn attach_bb(
+    g: &mut Graph,
+    path: &[usize],
+    cluster_children: &[Vec<usize>],
+    y_dir: &dyn Fn(f64) -> f64,
+) {
     use crate::render::fmt::fmt_f;
     let is_root = path.is_empty();
     let idx = if is_root {
@@ -5405,9 +5426,9 @@ fn attach_bb(g: &mut Graph, path: &[usize], cluster_children: &[Vec<usize>]) {
         &format!(
             "{},{},{},{}",
             fmt_g(bb.0.0, 5),
-            fmt_g(bb.0.1, 5),
+            fmt_g(y_dir(bb.0.1), 5),
             fmt_g(bb.1.0, 5),
-            fmt_g(bb.1.1, 5)
+            fmt_g(y_dir(bb.1.1), 5)
         ),
     );
     let label = match idx {
@@ -5419,7 +5440,7 @@ fn attach_bb(g: &mut Graph, path: &[usize], cluster_children: &[Vec<usize>]) {
             path,
             AttrCat::Graph,
             "lp",
-            &format!("{},{}", fmt_g(lp.0, 5), fmt_g(lp.1, 5)),
+            &format!("{},{}", fmt_g(lp.0, 5), fmt_g(y_dir(lp.1), 5)),
         );
         g.xset_attr(path, AttrCat::Graph, "lwidth", &format!("{}", fmt_f(ps2inch(dimen.0), 2)));
         g.xset_attr(path, AttrCat::Graph, "lheight", &format!("{}", fmt_f(ps2inch(dimen.1), 2)));
@@ -5430,7 +5451,7 @@ fn attach_bb(g: &mut Graph, path: &[usize], cluster_children: &[Vec<usize>]) {
     let children = cluster_children[slot].clone();
     for child in children {
         let path = g.layout.cluster_paths[child].clone();
-        attach_bb(g, &path, cluster_children);
+        attach_bb(g, &path, cluster_children, y_dir);
     }
 }
 

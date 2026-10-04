@@ -91,6 +91,9 @@ pub fn native_convert(text: &str, format: &str) -> Result<String, String> {
             engine,
             format,
             diagnostics: Default::default(),
+            // the wasm `convert` surface carries no CLI flags: C's Y_invert
+            // global defaults to false
+            y_invert: false,
         };
         if let Err(e) = job.layout(&mut g) {
             match e {

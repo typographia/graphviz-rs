@@ -161,6 +161,12 @@ pub struct Options {
     pub reduce: bool,
     /// The `-L…` fdp tuning flags (upstream writes the `fdp_parms` global).
     pub fdp: FdpParams,
+    /// `-y` (upstream `Y_invert = true`, input.c:415-416): the writers flip
+    /// every y through `yDir(y, GD_bb.UR.y + GD_bb.LL.y)` (output.c:31-37) —
+    /// `-Tplain`'s coordinates and `-Tdot`'s attached geometry; `-Tsvg` is
+    /// byte-invariant (its Y_GOES_DOWN flag selects the same translate arm,
+    /// emit.c:1570-1581) and `-Tcanon` sees no coordinates.
+    pub y_invert: bool,
 }
 
 impl Default for Options {
@@ -177,6 +183,7 @@ impl Default for Options {
             verbose: false,
             reduce: false,
             fdp: FdpParams::default(),
+            y_invert: false,
         }
     }
 }
@@ -361,13 +368,14 @@ fn apply_flags(
         return Err(unrecognized_option_error(argv0, None));
     }
 
-    let bytes = body.as_bytes();
-    let mut pos = 0;
-    while pos < bytes.len() {
-        let c = body[pos..].chars().next().unwrap();
-        pos += c.len_utf8();
-        let rest = &body[pos..];
-        match c {
+    // C's flag loop is one flag CHARACTER per token (`switch (c =
+    // argv[i][1])` over `rest = &argv[i][2]`, input.c:279-280): every case
+    // either reads `rest` as its value or drops it, and none ever continues
+    // to a second flag in the same token — so the port parses exactly one
+    // character here and every arm below owns the whole argument.
+    let c = body.chars().next().expect("non-empty body checked above");
+    let rest = &body[c.len_utf8()..];
+    match c {
             'G' | 'N' | 'E' | 'A' => {
                 // Upstream requires the declaration to be attached
                 // (`if (*rest) global_def(rest, ...)`, input.c:281-314), so a
@@ -550,24 +558,32 @@ fn apply_flags(
                 }
                 return Ok(None);
             }
-            'y' | 'x' | 'O' | 'c' | 'P' => {
-                if c == 'x' {
-                    // upstream `Reduce = true` (input.c:412-414 in the main
-                    // loop, and the neato pre-pass args.c:46-48 — the same
-                    // effect in both; W5's scan_graph_mode consumes it).
-                    // Neither site reads past the flag character, so the
-                    // whole argument is consumed here (`-xwhatever` sets
-                    // Reduce and drops the tail), exactly like C's switch.
-                    opts.reduce = true;
-                    return Ok(None);
-                }
-                // `-y` (Y_invert), `-O`, `-c` and `-P` keep their
-                // recognized-but-stored-nowhere M0 shape.
+            // Every one of these cases owns the WHOLE argument in C — the
+            // flag loop is one flag character per token (`rest =
+            // &argv[i][2]`, input.c:279), and none of them reads `rest`, so
+            // a bundled tail (`-y=1`, `-Ofoo`, `-c2`, `-P2`, `-yy`) is
+            // silently dropped, never re-parsed as flags (probed rc 0 on
+            // every one).
+            'x' => {
+                // upstream `Reduce = true` (input.c:412-414 in the main
+                // loop, and the neato pre-pass args.c:46-48 — the same
+                // effect in both; W5's scan_graph_mode consumes it)
+                opts.reduce = true;
+                return Ok(None);
             }
-            _ => return Err(unrecognized_option_error(argv0, Some(c))),
+            'y' => {
+                // upstream `Y_invert = true` (input.c:415-416)
+                opts.y_invert = true;
+                return Ok(None);
+            }
+            'O' | 'c' | 'P' => {
+                // `-O` (args.c:97-99), `-c` (args.c:100-102) and `-P`
+                // (input.c:362-364) set their bit and nothing more — the
+                // recognized-but-stored-nowhere M0 shape
+                return Ok(None);
+            }
+            _ => Err(unrecognized_option_error(argv0, Some(c))),
         }
-    }
-    Ok(None)
 }
 
 /// `config_extra_args`' `-v` case (`lib/common/args.c:92-95`):
@@ -895,6 +911,7 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
         engine,
         format: gvc::Format::parse(&opts.format).expect("validated -T"),
         diagnostics: Default::default(),
+        y_invert: opts.y_invert,
     };
     match job.layout(g) {
         Ok(()) => {
