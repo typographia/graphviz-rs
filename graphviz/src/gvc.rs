@@ -500,6 +500,11 @@ pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
         Engine::Dot => &DOT_PLUGIN,
         Engine::Nop1 => &NOP1_PLUGIN,
         Engine::Nop2 => &NOP2_PLUGIN,
+        // the landed engines ride the same plugin table here as the CLI's
+        // `Job::layout` does (Tier A merge ruling, merge-notes item 3) —
+        // this entry's list SHRINKS to the truly unported engines only
+        Engine::Patchwork => &PATCHWORK_PLUGIN,
+        Engine::Osage => &OSAGE_PLUGIN,
         other => return Err(LayoutFailure::Unimplemented(other.name())),
     };
     plugin.layout(g, &mut ctx)

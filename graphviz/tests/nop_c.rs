@@ -706,6 +706,8 @@ fn nop_failure_diagnostics_in_c_order() {
 /// The non-M0 engines report the boundary through `layout` as well.  (The
 /// dot engine left this list at M1 T2: its contract is the real phase-1
 /// sequencer now, pinned by `dot_layout_mutates_the_model_on_the_model`.)
+/// Patchwork (W2) and Osage (W3) left it too — their landed pins below are
+/// the positive contract, and this list now names only the truly unported.
 #[test]
 fn layout_reports_unimplemented_engines() {
     let mut g = parse_dot("digraph{a}").expect("parse");
@@ -715,8 +717,6 @@ fn layout_reports_unimplemented_engines() {
         Engine::Sfdp,
         Engine::Twopi,
         Engine::Circo,
-        Engine::Osage,
-        Engine::Patchwork,
     ] {
         // T1 moved the failure type to `crate::layout` with the contract;
         // `Unimplemented` now carries the engine's canonical spelling, which
@@ -726,6 +726,39 @@ fn layout_reports_unimplemented_engines() {
             Err(LayoutFailure::Unimplemented(engine.name()))
         );
     }
+}
+
+/// Patchwork landed at W2 behind the plugin table; this entry (the pre-`Job`
+/// seam the tests use) must route to it identically — the treemap gives
+/// every node a position (Tier A merge ruling, merge-notes item 3; the pin
+/// fails if the table refreezes).
+#[test]
+fn patchwork_layout_is_landed() {
+    let mut g = parse_dot("graph { a; b }").expect("parse");
+    layout(&mut g, Engine::Patchwork).expect("patchwork layout");
+    let n = g.iter_nodes().count();
+    assert_eq!(g.layout.pos.len(), n);
+    assert!(
+        g.layout.pos.iter().all(|p| p.is_some()),
+        "the treemap must place every node, got {:?}",
+        g.layout.pos
+    );
+}
+
+/// Osage landed at W3 behind the plugin table; this entry routes to it
+/// identically — the layout gives every node a position (`attach_rows`
+/// fills `g.layout.pos` for the whole arena).
+#[test]
+fn osage_layout_is_landed() {
+    let mut g = parse_dot("graph { a; b }").expect("parse");
+    layout(&mut g, Engine::Osage).expect("osage layout");
+    let n = g.iter_nodes().count();
+    assert_eq!(g.layout.pos.len(), n);
+    assert!(
+        g.layout.pos.iter().all(|p| p.is_some()),
+        "osage must place every node, got {:?}",
+        g.layout.pos
+    );
 }
 
 /// P10: the nop paths must not destroy edge `pos` attributes (T14's splines
