@@ -5,7 +5,7 @@
 //! reference build (`cross-validate/ref-root/bin/dot`, 16.1.0), NOT from the
 //! port; an absent reference is a panic with instructions, never a skip.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
 /// The reference binary, resolved under the repo root; PANICS when absent
