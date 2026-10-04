@@ -1006,8 +1006,19 @@ fn poly_rects(gs: &[Boxf], pinfo: &PackInfo) -> Option<Vec<Pt>> {
     // calculate grid size
     let step_size = compute_step(ng, gs, pinfo.margin);
     // pack.c:722-723 — the `Verbose` trace: unported trace channel
+    //
+    // pack.c:724-725's `if (stepSize <= 0) return 0` is a
+    // DOCUMENTED-UNREACHABLE arm (osage.allium ruling 2): computeStep clamps
+    // its root to >= 1 (pack.c:87-88, the `if (root == 0) root = 1` above)
+    // and its `assert(d >= 0)` (pack.c:82) holds for every real box, so
+    // stepSize >= 1 by construction — the glibc_qsort
+    // documented-invariant shape, NOT a loud abort (patchwork ruling 2 is
+    // scoped to REACHABLE crashes; packmode=aspect's rc 139 keeps the
+    // crash-for-crash abort at the osage caller).
     if step_size <= 0 {
-        return None;
+        unreachable!(
+            "pack.c:724-725: computeStep's clamp (pack.c:87-88) makes stepSize >= 1"
+        );
     }
 
     // generate polyomino cover for the rectangles
