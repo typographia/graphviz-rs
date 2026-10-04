@@ -76,7 +76,12 @@ fn combine_rect(r: &LRect, rr: &LRect) -> LRect {
     }
     for i in 0..NUMDIMS {
         new.b[i] = r.b[i].min(rr.b[i]);
-        new.b[i + NUMDIMS] = r.b[i + NUMDIMS].max(rr.b[i + NUMDIMS]);
+        // C's own bug is the contract (rectangle.c:98-101): the HIGH side
+        // also takes fmin — a "combination" that can SHRINK below either
+        // input's high edge.  Transcribed bug-for-bug (RULEBOOK §2); W3's
+        // independent port carries the same reading.
+        let j = i + NUMDIMS;
+        new.b[j] = r.b[j].min(rr.b[j]);
     }
     new
 }

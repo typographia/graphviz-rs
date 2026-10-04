@@ -670,12 +670,9 @@ fn engine_groups_match_the_reference_once_generated() {
             } else if mode.contains("twopi") {
                 89
             } else {
-                // patchwork + osage ride the corpus growth (W3/W4 review):
-                // every file laid out successfully by the reference
-                91
-            };
-                88
-            } else {
+                // patchwork rides the corpus growth too (A4, the W4
+                // review): every file laid out successfully by the
+                // reference, the three twopi seeds included
                 91
             };
             (mi, (floor as i64 - skip).max(0) as usize)

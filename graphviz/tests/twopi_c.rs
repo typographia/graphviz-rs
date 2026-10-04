@@ -277,7 +277,65 @@ fn weight0_multi_component_seed() {
     );
 }
 
-/// The not-found root warning pair: the newline-less
+/// B1 (the W4 review): findRootNode HITTING on a multi-component graph —
+/// the returned node must be a NodeId, not a member position (the ncc==1
+/// gate never caught the confusion because position == NodeId there).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn find_root_node_hits_on_multi_cc() {
+    assert_same(
+        &["-Ktwopi", "-Tcanon"],
+        "graph { node [root=true]; a; b -- c; }\n",
+    );
+    assert_same(
+        &["-Ktwopi", "-Tcanon"],
+        "graph { root=\"\"; node [root=true]; a; b -- c; }\n",
+    );
+}
+
+/// B3 (the W4 review): the makeSelfArcs CONCENTRATE arm collapses the chain
+/// to its leader — one self arc, not three (neatosplines.c:209-214).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn concentrate_collapses_self_arc_chains() {
+    assert_same(
+        &["-Ktwopi", "-Tsvg"],
+        "digraph { concentrate=true; a -> a; a -> a; a -> b; }\n",
+    );
+}
+
+/// B4 (the W4 review): nodesep is POINTS-rounded — `ROUND(a*72)` =
+/// `(int)(a*72 + 0.5)` (geom.h:62, arith.h:48), consumed as `int xstep`.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nodesep_is_points_rounded() {
+    assert_same(
+        &["-Ktwopi", "-Tsvg"],
+        "digraph { nodesep=0.3; node [shape=point]; a -> a; a -> b; }\n",
+    );
+}
+
+/// B5 (the W4 review): ranksep="nan" — C's `(d = strtod(...)) > 0` is FALSE
+/// for NaN, so the loop stops and delx keeps 0 → every ring radius 0
+/// (all nodes at the origin).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn ranksep_nan_collapses_the_rings() {
+    assert_same(&["-Ktwopi", "-Tsvg"], "digraph { ranksep=\"nan\"; a -> b -> c }\n");
+}
+
+/// B6 (the W4 review): `size="1 , 2"` — sscanf's literal comma must match
+/// the byte right after the first number's consumption (ledger #32a's
+/// class); "1 , 2" fails the comma match → count 1 → BOTH axes pad with 1.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn size_comma_match_semantics() {
+    assert_same(&["-Ktwopi", "-Tsvg"], "digraph { ratio=fill; size=\"1 , 2\"; a -> b }\n");
+    assert_same(&["-Ktwopi", "-Tsvg"], "digraph { ratio=fill; size=\"1x,2\"; a -> b }\n");
+    assert_same(&["-Ktwopi", "-Tsvg"], "digraph { ratio=fill; size=\"6,9\"; a -> b }\n");
+}
+
+/// The not-found root warning pair/// The not-found root warning pair: the newline-less
 /// `specified root node "zz" was not found.` + the AGPREV continuation
 /// `Using default calculation for root node\n` — one stderr line, and the
 /// default calculation still writes the chosen center back.

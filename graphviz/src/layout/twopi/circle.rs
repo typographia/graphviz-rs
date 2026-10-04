@@ -451,7 +451,9 @@ pub(crate) fn get_rankseps(g: &Graph, maxrank: u64) -> Vec<f64> {
             let Some((d, end)) = c_strtod(&text[off..]) else {
                 break;
             };
-            if d <= 0.0 {
+            // C's `(d = strtod(p, &endp)) > 0` is FALSE for NaN — the loop
+            // stops and delx keeps its current value (circle.c:268)
+            if !(d > 0.0) {
                 break;
             }
             delx = d.max(MIN_RANKSEP);

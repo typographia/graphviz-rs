@@ -276,14 +276,20 @@ fn ratio_kind_of(g: &Graph) -> i32 {
 /// sscanf `%lf,%lf` comma-match semantics the T7a ledger pins).  An
 /// unparseable/absent size leaves the calloc zeros.
 fn graph_size(g: &Graph) -> Pt {
+    use crate::common::strconv::c_strtod;
     let Some(s) = g.attr(&[], AttrCat::Graph, "size") else {
         return (0.0, 0.0);
     };
-    let mut it = s.split(',');
-    let Some(x) = it.next().and_then(text::c_atof) else {
+    let Some((x, consumed)) = c_strtod(s) else {
         return (0.0, 0.0);
     };
-    let y = it.next().and_then(text::c_atof).unwrap_or(x);
+    // `%lf,%lf`: the literal comma must match the byte right after the
+    // first `%lf`'s consumption — count 1 pads BOTH axes with the first
+    // value (the T7a ledger's sscanf pin, ledger #32a's class)
+    let Some(rest) = s[consumed..].strip_prefix(',') else {
+        return (x, x);
+    };
+    let y = c_strtod(rest).map(|(v, _)| v).unwrap_or(x);
     (x, y)
 }
 
@@ -553,7 +559,7 @@ fn draw_pass(
     et: u16,
     use_edges: bool,
     concentrate: bool,
-    nodesep: f64,
+    nodesep: i64,
     bb: &mut (Pt, Pt),
     out: &mut SplineOut,
     sink: &mut Vec<(DiagLevel, String)>,
@@ -643,15 +649,19 @@ fn chain_of(leader: usize, to_virt: &[Option<usize>]) -> Vec<usize> {
 }
 
 /// `GD_nodesep(g->root)` (input.c:649-651: `late_double(nodesep,
-/// DEFAULT_NODESEP 0.25, MIN_NODESEP 0.02)` × `POINTS()`).
-fn nodesep_of(g: &Graph) -> f64 {
+/// DEFAULT_NODESEP 0.25, MIN_NODESEP 0.02)` × `POINTS()`), clamped FIRST
+/// then rounded — `POINTS(a)` = `ROUND(a*72)` = `(int)(a*72 + 0.5)`
+/// (geom.h:62, arith.h:48): an INT the fan offsets consume as `int xstep`.
+fn nodesep_of(g: &Graph) -> i64 {
     let v = match g.attr(&[], AttrCat::Graph, "nodesep") {
         Some(s) if !s.is_empty() => crate::common::strconv::c_strtod(s)
             .map(|(v, _)| v)
             .unwrap_or(0.25),
         _ => 0.25,
     };
-    v.max(0.02) * shape::POINTS_PER_INCH
+    let xf = v.max(0.02);
+    // ROUND(xf * POINTS_PER_INCH), C's (int)(f + .5)
+    (xf * shape::POINTS_PER_INCH + 0.5) as i64
 }
 
 /// `makeSelfArcs` (neatosplines.c:202-226): one self-arc routes alone; a
@@ -662,7 +672,7 @@ fn make_self_arcs(
     g: &Graph,
     rows: &mut Tables,
     chain: &[usize],
-    nodesep: f64,
+    nodesep: i64,
     count: i32,
     concentrate: bool,
     ed_spl: &mut [Option<Bezier>],
@@ -670,12 +680,14 @@ fn make_self_arcs(
     out: &mut SplineOut,
 ) {
     let _ = count;
-    let (beziers, positions) = self_edge_dispatch(g, rows, chain, nodesep, bb);
     if chain.len() == 1 || concentrate {
-        // (:209-214) — makeSelfEdge(edges1, 1, …)
-        install_self_arcs(g, rows, chain, beziers, positions, ed_spl, bb, out);
+        // (:209-214) — makeSelfEdge(edges1, 1, …): the CONCENTRATE arm
+        // collapses the chain to its LEADER (the twins keep no splines)
+        let (beziers, positions) = self_edge_dispatch(g, rows, &chain[..1], nodesep, bb);
+        install_self_arcs(g, rows, &chain[..1], beziers, positions, ed_spl, bb, out);
     } else {
-        // (:215-224) — makeSelfEdge(edges, cnt, …)
+        // (:215-224) — makeSelfEdge(edges, cnt, …) over the whole chain
+        let (beziers, positions) = self_edge_dispatch(g, rows, chain, nodesep, bb);
         install_self_arcs(g, rows, chain, beziers, positions, ed_spl, bb, out);
     }
 }
@@ -716,7 +728,7 @@ fn self_edge_dispatch(
     g: &Graph,
     rows: &Tables,
     chain: &[usize],
-    nodesep: f64,
+    nodesep: i64,
     bb: &mut (Pt, Pt),
 ) -> (Vec<Bezier>, Vec<Option<Pt>>) {
     let leader = chain[0];
@@ -742,7 +754,7 @@ fn self_edge_dispatch(
         sflag,
         eflag,
         cnt: chain.len(),
-        stepx: nodesep,
+        stepx: nodesep as f64,
         penwidth,
         arrowsize,
         label_sizes: &label_sizes,
@@ -990,7 +1002,7 @@ fn make_straight_edge(
     chain: &[usize],
     et: u16,
     concentrate: bool,
-    nodesep: f64,
+    nodesep: i64,
     ed_spl: &mut [Option<Bezier>],
     bb: &mut (Pt, Pt),
     out: &mut SplineOut,
@@ -1015,7 +1027,7 @@ fn make_straight_edge(
                 }
             })
             .collect(),
-        nodesep,
+        nodesep: nodesep as f64,
         nop: 0,
         concentrate,
         state_gvsplines: false,
@@ -1117,7 +1129,7 @@ fn make_spline(
         sink.push((
             DiagLevel::Err,
             format!(
-                "makeSpline: failed to make spline edge ({},{}).\n",
+                "makeSpline: failed to make spline edge ({},{})\n",
                 g.node(ei.tail).name,
                 g.node(ei.head).name
             ),

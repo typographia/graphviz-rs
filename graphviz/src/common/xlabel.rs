@@ -146,6 +146,30 @@ pub fn hilbert_candidate_order(
     for (i, entry) in keyed.iter_mut().enumerate() {
         entry.1 = i;
     }
+    // the INSERTION order: key ascending, equal keys NEWER-first —
+    // dtopen(&Hdisc, Dtobag) walks the splay tree key-asc and dtinsert's
+    // OBAG duplicate path (dttree.c:229-235) hoists the NEWER duplicate
+    // ahead of the equal-key run
+    let mut insert_order = keyed.clone();
+    insert_order.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+
+    const NODECARD: usize = 64;
+    if items.len() > NODECARD {
+        // the leaf splits: the per-query scan order is tree-structural —
+        // build the real R-tree (lib/label) and let each xlintersections
+        // probe run RTreeSearch (the W4 port of label/index.c)
+        let mut idx = crate::common::label_index::LabelIndex::new();
+        for (_, i) in &insert_order {
+            let (pos, sz, lsz) = &items[*i];
+            let r = objplpmks(*pos, *sz, *lsz);
+            idx.insert(crate::common::label_index::LRect { b: r.b }, *i);
+        }
+        return Ok(CandidateSource::Index(idx));
+    }
+
+    // the ≤64 single-leaf scan: key descending, oldest duplicate first —
+    // the reverse of the insertion walk (RTreeSearch returns the one
+    // leaf's branches reversed)
     keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     let single_leaf_order: Vec<usize> = keyed.into_iter().map(|(_, i)| i).collect();
 

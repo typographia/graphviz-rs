@@ -1,0 +1,181 @@
+graph 1 12.525 13.046
+node _box 4.8615 4.6459 0.05 0.05 "" solid point black lightgrey
+node box 5.7275 5.1459 0.05 0.05 "" solid point black lightgrey
+node boxbox 6.5935 5.6459 0.05 0.05 "" solid point black lightgrey
+node lbox 4.8615 5.6459 0.05 0.05 "" solid point black lightgrey
+node lboxlbox 4.8615 6.6459 0.05 0.05 "" solid point black lightgrey
+node rbox 3.9955 5.1459 0.05 0.05 "" solid point black lightgrey
+node rboxrbox 3.1294 5.6459 0.05 0.05 "" solid point black lightgrey
+node olbox 3.9955 4.1459 0.05 0.05 "" solid point black lightgrey
+node olboxolbox 3.1294 3.6459 0.05 0.05 "" solid point black lightgrey
+node orbox 4.8615 3.6459 0.05 0.05 "" solid point black lightgrey
+node orboxorbox 4.8615 2.6459 0.05 0.05 "" solid point black lightgrey
+node obox 5.7275 4.1459 0.05 0.05 "" solid point black lightgrey
+node oboxobox 6.5935 3.6459 0.05 0.05 "" solid point black lightgrey
+node _crow 10 9.6321 0.05 0.05 "" solid point black lightgrey
+node crow 10.5 10.498 0.05 0.05 "" solid point black lightgrey
+node crowcrow 11 11.364 0.05 0.05 "" solid point black lightgrey
+node lcrow 9.0004 9.6321 0.05 0.05 "" solid point black lightgrey
+node lcrowlcrow 8.0004 9.6321 0.05 0.05 "" solid point black lightgrey
+node rcrow 10.5 8.766 0.05 0.05 "" solid point black lightgrey
+node rcrowrcrow 11 7.9 0.05 0.05 "" solid point black lightgrey
+node _diamond 7.4865 6.8959 0.05 0.05 "" solid point black lightgrey
+node diamond 8.3525 7.3959 0.05 0.05 "" solid point black lightgrey
+node diamonddiamond 9.2185 7.8959 0.05 0.05 "" solid point black lightgrey
+node ldiamond 7.4865 7.8959 0.05 0.05 "" solid point black lightgrey
+node ldiamondldiamond 7.4865 8.8959 0.05 0.05 "" solid point black lightgrey
+node rdiamond 6.6205 7.3959 0.05 0.05 "" solid point black lightgrey
+node rdiamondrdiamond 5.7544 7.8959 0.05 0.05 "" solid point black lightgrey
+node oldiamond 6.6205 6.3959 0.05 0.05 "" solid point black lightgrey
+node oldiamondoldiamond 5.7544 5.8959 0.05 0.05 "" solid point black lightgrey
+node ordiamond 7.4865 5.8959 0.05 0.05 "" solid point black lightgrey
+node ordiamondordiamond 7.4865 4.8959 0.05 0.05 "" solid point black lightgrey
+node odiamond 8.3525 6.3959 0.05 0.05 "" solid point black lightgrey
+node odiamondodiamond 9.2185 5.8959 0.05 0.05 "" solid point black lightgrey
+node _dot 2.0004 11.021 0.05 0.05 "" solid point black lightgrey
+node dot 2.0004 12.021 0.05 0.05 "" solid point black lightgrey
+node dotdot 2.0004 13.021 0.05 0.05 "" solid point black lightgrey
+node odot 2.0004 10.021 0.05 0.05 "" solid point black lightgrey
+node odotodot 2.0004 9.0209 0.05 0.05 "" solid point black lightgrey
+node _inv 4.8615 9.5209 0.05 0.05 "" solid point black lightgrey
+node inv 5.7275 10.021 0.05 0.05 "" solid point black lightgrey
+node invinv 6.5935 10.521 0.05 0.05 "" solid point black lightgrey
+node linv 4.8615 10.521 0.05 0.05 "" solid point black lightgrey
+node linvlinv 4.8615 11.521 0.05 0.05 "" solid point black lightgrey
+node rinv 3.9955 10.021 0.05 0.05 "" solid point black lightgrey
+node rinvrinv 3.1294 10.521 0.05 0.05 "" solid point black lightgrey
+node olinv 3.9955 9.0209 0.05 0.05 "" solid point black lightgrey
+node olinvolinv 3.1294 8.5209 0.05 0.05 "" solid point black lightgrey
+node orinv 4.8615 8.5209 0.05 0.05 "" solid point black lightgrey
+node orinvorinv 4.8615 7.5209 0.05 0.05 "" solid point black lightgrey
+node oinv 5.7275 9.0209 0.05 0.05 "" solid point black lightgrey
+node oinvoinv 6.5935 8.5209 0.05 0.05 "" solid point black lightgrey
+node _none 4.2504 6.0209 0.05 0.05 "" solid point black lightgrey
+node none 4.2504 7.0209 0.05 0.05 "" solid point black lightgrey
+node nonenone 4.2504 8.0209 0.05 0.05 "" solid point black lightgrey
+node _normal 8.2365 3.5209 0.05 0.05 "" solid point black lightgrey
+node normal 9.1025 4.0209 0.05 0.05 "" solid point black lightgrey
+node normalnormal 9.9685 4.5209 0.05 0.05 "" solid point black lightgrey
+node lnormal 8.2365 4.5209 0.05 0.05 "" solid point black lightgrey
+node lnormallnormal 8.2365 5.5209 0.05 0.05 "" solid point black lightgrey
+node rnormal 7.3705 4.0209 0.05 0.05 "" solid point black lightgrey
+node rnormalrnormal 6.5044 4.5209 0.05 0.05 "" solid point black lightgrey
+node olnormal 7.3705 3.0209 0.05 0.05 "" solid point black lightgrey
+node olnormalolnormal 6.5044 2.5209 0.05 0.05 "" solid point black lightgrey
+node ornormal 8.2365 2.5209 0.05 0.05 "" solid point black lightgrey
+node ornormalornormal 8.2365 1.5209 0.05 0.05 "" solid point black lightgrey
+node onormal 9.1025 3.0209 0.05 0.05 "" solid point black lightgrey
+node onormalonormal 9.9685 2.5209 0.05 0.05 "" solid point black lightgrey
+node _tee 11.125 5.1321 0.05 0.05 "" solid point black lightgrey
+node tee 11.625 5.9981 0.05 0.05 "" solid point black lightgrey
+node teetee 12.125 6.8641 0.05 0.05 "" solid point black lightgrey
+node ltee 10.125 5.1321 0.05 0.05 "" solid point black lightgrey
+node lteeltee 9.1254 5.1321 0.05 0.05 "" solid point black lightgrey
+node rtee 11.625 4.266 0.05 0.05 "" solid point black lightgrey
+node rteertee 12.125 3.4 0.05 0.05 "" solid point black lightgrey
+node _vee 2.1254 3.2571 0.05 0.05 "" solid point black lightgrey
+node vee 2.6254 4.1231 0.05 0.05 "" solid point black lightgrey
+node veevee 3.1254 4.9891 0.05 0.05 "" solid point black lightgrey
+node lvee 1.1254 3.2571 0.05 0.05 "" solid point black lightgrey
+node lveelvee 0.12537 3.2571 0.05 0.05 "" solid point black lightgrey
+node rvee 2.6254 2.391 0.05 0.05 "" solid point black lightgrey
+node rveervee 3.1254 1.525 0.05 0.05 "" solid point black lightgrey
+node _curve 11.5 1.7571 0.05 0.05 "" solid point black lightgrey
+node curve 12 2.6231 0.05 0.05 "" solid point black lightgrey
+node curvecurve 12.5 3.4891 0.05 0.05 "" solid point black lightgrey
+node lcurve 10.5 1.7571 0.05 0.05 "" solid point black lightgrey
+node lcurvelcurve 9.5004 1.7571 0.05 0.05 "" solid point black lightgrey
+node rcurve 12 0.89103 0.05 0.05 "" solid point black lightgrey
+node rcurvercurve 12.5 0.025 0.05 0.05 "" solid point black lightgrey
+node _icurve 2.1254 8.1321 0.05 0.05 "" solid point black lightgrey
+node icurve 2.6254 8.9981 0.05 0.05 "" solid point black lightgrey
+node icurveicurve 3.1254 9.8641 0.05 0.05 "" solid point black lightgrey
+node licurve 1.1254 8.1321 0.05 0.05 "" solid point black lightgrey
+node licurvelicurve 0.12537 8.1321 0.05 0.05 "" solid point black lightgrey
+node ricurve 2.6254 7.266 0.05 0.05 "" solid point black lightgrey
+node ricurvericurve 3.1254 6.4 0.05 0.05 "" solid point black lightgrey
+edge _box box 4 4.8865 4.6604 4.9872 4.7185 5.3686 4.9387 5.5815 5.0617 box 5.1298 4.9443 solid black
+edge _box lbox 4 4.8615 4.6748 4.8615 4.7901 4.8615 5.2238 4.8615 5.4709 lbox 4.738 5.1562 solid black
+edge _box rbox 4 4.8365 4.6604 4.7357 4.7185 4.3544 4.9387 4.1414 5.0617 rbox 4.3617 4.9443 solid black
+edge _box olbox 4 4.8365 4.6315 4.7357 4.5733 4.3544 4.3532 4.1414 4.2302 olbox 4.3308 4.5142 solid black
+edge _box orbox 4 4.8615 4.6171 4.8615 4.5017 4.8615 4.0681 4.8615 3.821 orbox 4.6995 4.3024 solid black
+edge _box obox 4 4.8865 4.6315 4.9872 4.5733 5.3686 4.3532 5.5815 4.2302 obox 5.0951 4.5142 solid black
+edge box boxbox 4 5.7525 5.1604 5.835 5.208 6.1055 5.3642 6.3177 5.4867 boxbox 5.8268 5.4069 solid black
+edge lbox lboxlbox 4 4.8615 5.6748 4.8615 5.7698 4.8615 6.0807 4.8615 6.3254 lboxlbox 4.6146 6.0834 solid black
+edge rbox rboxrbox 4 3.9705 5.1604 3.888 5.208 3.6174 5.3642 3.4052 5.4867 rboxrbox 3.4333 5.4069 solid black
+edge olbox olboxolbox 4 3.9705 4.1315 3.888 4.0839 3.6174 3.9277 3.4052 3.8052 olboxolbox 3.3715 4.0517 solid black
+edge orbox orboxorbox 4 4.8615 3.6171 4.8615 3.5221 4.8615 3.2112 4.8615 2.9665 orboxorbox 4.5375 3.3751 solid black
+edge obox oboxobox 4 5.7525 4.1315 5.835 4.0839 6.1055 3.9277 6.3177 3.8052 oboxobox 5.7573 4.0517 solid black
+edge _crow crow 4 10.015 9.657 10.073 9.7578 10.293 10.139 10.416 10.352 crow 10.077 10.088 solid black
+edge _crow lcrow 4 9.9715 9.6321 9.8539 9.6321 9.4054 9.6321 9.1611 9.6321 lcrow 9.4082 9.7154 solid black
+edge _crow rcrow 4 10.015 9.6071 10.074 9.5043 10.302 9.1099 10.423 8.8997 rcrow 10.057 9.3367 solid black
+edge crow crowcrow 4 10.515 10.523 10.563 10.606 10.72 10.879 10.843 11.092 crowcrow 10.401 10.891 solid black
+edge lcrow lcrowlcrow 4 8.9715 9.6321 8.8726 9.6321 8.5394 9.6321 8.2907 9.6321 lcrowlcrow 8.3149 9.7154 solid black
+edge rcrow rcrowrcrow 4 10.515 8.741 10.564 8.6551 10.732 8.365 10.856 8.1494 rcrowrcrow 10.362 8.5286 solid black
+edge _diamond diamond 4 7.5115 6.9104 7.6073 6.9657 7.9569 7.1675 8.174 7.2929 diamond 7.5997 7.185 solid black
+edge _diamond ldiamond 4 7.4865 6.9248 7.4865 7.0317 7.4865 7.4118 7.4865 7.6635 ldiamond 7.2242 7.3775 solid black
+edge _diamond rdiamond 4 7.4615 6.9104 7.3676 6.9646 7.0304 7.1593 6.8125 7.2851 rdiamond 6.8709 7.181 solid black
+edge _diamond oldiamond 4 7.4615 6.8815 7.3676 6.8273 7.0304 6.6326 6.8125 6.5068 oldiamond 6.84 6.7775 solid black
+edge _diamond ordiamond 4 7.4865 6.8671 7.4865 6.7602 7.4865 6.3801 7.4865 6.1283 ordiamond 7.1856 6.5811 solid black
+edge _diamond odiamond 4 7.5115 6.8815 7.6073 6.8262 7.9569 6.6243 8.174 6.499 odiamond 7.565 6.7736 solid black
+edge diamond diamonddiamond 4 8.3775 7.4104 8.4526 7.4537 8.6834 7.587 8.8843 7.703 diamonddiamond 8.1449 7.64 solid black
+edge ldiamond ldiamondldiamond 4 7.4865 7.9248 7.4865 8.0056 7.4865 8.2429 7.4865 8.4627 ldiamondldiamond 6.9619 8.2771 solid black
+edge rdiamond rdiamondrdiamond 4 6.5955 7.4104 6.5248 7.4511 6.3163 7.5715 6.1246 7.6822 rdiamondrdiamond 5.8277 7.6296 solid black
+edge oldiamond oldiamondoldiamond 4 6.5955 6.3815 6.5248 6.3407 6.3163 6.2203 6.1246 6.1097 oldiamondoldiamond 5.766 6.3289 solid black
+edge ordiamond ordiamondordiamond 4 7.4865 5.8671 7.4865 5.7862 7.4865 5.549 7.4865 5.3292 ordiamondordiamond 6.8847 5.6815 solid black
+edge odiamond odiamondodiamond 4 8.3775 6.3815 8.4526 6.3382 8.6834 6.2049 8.8843 6.0889 odiamondodiamond 8.0754 6.1519 solid black
+edge _dot dot 4 2.0004 11.05 2.0004 11.169 2.0004 11.625 2.0004 11.867 dot 1.9116 11.542 solid black
+edge _dot odot 4 2.0004 10.992 2.0004 10.873 2.0004 10.417 2.0004 10.175 odot 1.8769 10.667 solid black
+edge dot dotdot 4 2.0004 12.05 2.0004 12.15 2.0004 12.493 2.0004 12.743 dotdot 1.8229 12.48 solid black
+edge odot odotodot 4 2.0004 9.9921 2.0004 9.8914 2.0004 9.5484 2.0004 9.2985 odotodot 1.7534 9.7286 solid black
+edge _inv inv 4 4.8865 9.5354 4.9872 9.5935 5.3686 9.8137 5.5815 9.9367 inv 5.1453 9.8193 solid black
+edge _inv linv 4 4.8615 9.5498 4.8615 9.6685 4.8615 10.125 4.8615 10.367 linv 4.7534 10.042 solid black
+edge _inv rinv 4 4.8365 9.5354 4.7328 9.5953 4.3317 9.8268 4.1231 9.9472 rinv 4.3679 9.8246 solid black
+edge _inv olinv 4 4.8365 9.5065 4.7328 9.4466 4.3317 9.2151 4.1231 9.0946 olinv 4.337 9.3839 solid black
+edge _inv orinv 4 4.8615 9.4921 4.8615 9.3734 4.8615 8.9173 4.8615 8.6747 orinv 4.7149 9.1667 solid black
+edge _inv oinv 4 4.8865 9.5065 4.9872 9.4483 5.3686 9.2282 5.5815 9.1052 oinv 5.1105 9.3892 solid black
+edge inv invinv 4 5.7525 10.035 5.835 10.083 6.1055 10.239 6.3177 10.362 invinv 5.8576 10.282 solid black
+edge linv linvlinv 4 4.8615 10.55 4.8615 10.65 4.8615 10.99 4.8615 11.239 linvlinv 4.6454 10.978 solid black
+edge rinv rinvrinv 4 3.9705 10.035 3.883 10.086 3.5844 10.258 3.3678 10.383 rinvrinv 3.4454 10.293 solid black
+edge olinv olinvolinv 4 3.9705 9.0065 3.883 8.956 3.5844 8.7836 3.3678 8.6585 olinvolinv 3.3836 8.9159 solid black
+edge orinv orinvorinv 4 4.8615 8.4921 4.8615 8.392 4.8615 8.0523 4.8615 7.8028 orinvorinv 4.5683 8.2308 solid black
+edge oinv oinvoinv 4 5.7525 9.0065 5.835 8.9589 6.1055 8.8027 6.3177 8.6802 oinvoinv 5.7882 8.9267 solid black
+edge _none none 4 4.2504 6.0498 4.2504 6.1945 4.2504 6.8406 4.2504 6.99 none 4.1154 6.6032 solid black
+edge none nonenone 4 4.2504 7.0498 4.2504 7.1663 4.2504 7.6073 4.2504 7.8531 nonenone 3.9804 7.5348 solid black
+edge _normal normal 4 8.2615 3.5354 8.3603 3.5924 8.7288 3.8052 8.9438 3.9293 normal 8.4059 3.8157 solid black
+edge _normal lnormal 4 8.2365 3.5498 8.2365 3.6657 8.2365 4.1031 8.2365 4.3495 lnormal 8.0205 4.033 solid black
+edge _normal rnormal 4 8.2115 3.5354 8.1097 3.5941 7.7219 3.8181 7.5102 3.9402 rnormal 7.641 3.8211 solid black
+edge _normal olnormal 4 8.2115 3.5065 8.1097 3.4478 7.7219 3.2238 7.5102 3.1016 olnormal 7.6101 3.3874 solid black
+edge _normal ornormal 4 8.2365 3.4921 8.2365 3.3762 8.2365 2.9388 8.2365 2.6924 ornormal 7.9819 3.1756 solid black
+edge _normal onormal 4 8.2615 3.5065 8.3603 3.4495 8.7288 3.2367 8.9438 3.1126 onormal 8.3712 3.3929 solid black
+edge normal normalnormal 4 9.1275 4.0354 9.207 4.0813 9.4613 4.2281 9.6697 4.3484 normalnormal 9.0052 4.2752 solid black
+edge lnormal lnormallnormal 4 8.2365 4.5498 8.2365 4.6459 8.2365 4.9631 8.2365 5.2091 lnormallnormal 7.8045 4.7961 solid black
+edge rnormal rnormalrnormal 4 7.3455 4.0354 7.2615 4.0839 6.9827 4.2448 6.7688 4.3683 rnormalrnormal 6.6175 4.2852 solid black
+edge olnormal olnormalolnormal 4 7.3455 3.0065 7.2615 2.958 6.9827 2.797 6.7688 2.6736 olnormalolnormal 6.5557 2.9234 solid black
+edge ornormal ornormalornormal 4 8.2365 2.4921 8.2365 2.396 8.2365 2.0788 8.2365 1.8328 ornormalornormal 7.7274 2.2458 solid black
+edge onormal onormalonormal 4 9.1275 3.0065 9.207 2.9606 9.4613 2.8138 9.6697 2.6935 onormalonormal 8.9357 2.9333 solid black
+edge _tee tee 4 11.14 5.157 11.204 5.2687 11.468 5.7247 11.577 5.9145 tee 11.278 5.6191 solid black
+edge _tee ltee 4 11.097 5.1321 10.968 5.1321 10.441 5.1321 10.222 5.1321 ltee 10.559 5.2154 solid black
+edge _tee rtee 4 11.14 5.1071 11.204 4.9954 11.468 4.5394 11.577 4.3496 rtee 11.254 4.8117 solid black
+edge tee teetee 4 11.64 6.0231 11.699 6.1248 11.922 6.5127 12.045 6.7243 teetee 11.68 6.457 solid black
+edge ltee lteeltee 4 10.097 5.1321 9.98 5.1321 9.539 5.1321 9.2932 5.1321 lteeltee 9.4944 5.2154 solid black
+edge rtee rteertee 4 11.64 4.241 11.699 4.1393 11.922 3.7514 12.045 3.5398 rteertee 11.634 3.9737 solid black
+edge _vee vee 4 2.1398 3.282 2.1974 3.3818 2.4139 3.7567 2.5374 3.9708 vee 2.2422 3.7097 solid black
+edge _vee lvee 4 2.0965 3.2571 1.9806 3.2571 1.5432 3.2571 1.2968 3.2571 lvee 1.581 3.3404 solid black
+edge _vee rvee 4 2.1398 3.2321 2.198 3.1313 2.4182 2.7499 2.5411 2.537 rvee 2.2209 2.9679 solid black
+edge vee veevee 4 2.6398 4.1481 2.6863 4.2286 2.8362 4.4882 2.9573 4.698 veevee 2.6058 4.5063 solid black
+edge lvee lveelvee 4 1.0965 3.2571 1.0004 3.2571 0.68321 3.2571 0.43719 3.2571 lveelvee 0.53553 3.3404 solid black
+edge rvee rveervee 4 2.6398 2.366 2.688 2.2826 2.8474 2.0065 2.9705 1.7932 rveervee 2.5662 2.1629 solid black
+edge _curve curve 4 11.515 1.782 11.573 1.8828 11.793 2.2642 11.916 2.4771 curve 11.561 2.2129 solid black
+edge _curve lcurve 4 11.472 1.7571 11.356 1.7571 10.922 1.7571 10.675 1.7571 lcurve 10.9 1.8404 solid black
+edge _curve rcurve 4 11.515 1.7321 11.573 1.6313 11.793 1.2499 11.916 1.037 rcurve 11.538 1.4679 solid black
+edge curve curvecurve 4 12.015 2.6481 12.062 2.7306 12.219 3.0011 12.341 3.2133 curvecurve 11.87 3.014 solid black
+edge lcurve lcurvelcurve 4 10.472 1.7571 10.377 1.7571 10.066 1.7571 9.8209 1.7571 lcurvelcurve 9.7992 1.8404 solid black
+edge rcurve rcurvercurve 4 12.015 0.86604 12.062 0.78354 12.219 0.51301 12.341 0.30078 rcurvercurve 11.823 0.66675 solid black
+edge _icurve icurve 4 2.1398 8.157 2.198 8.2578 2.4182 8.6392 2.5411 8.8521 icurve 2.1669 8.5879 solid black
+edge _icurve licurve 4 2.0965 8.1321 1.9812 8.1321 1.5475 8.1321 1.3005 8.1321 licurve 1.5057 8.2154 solid black
+edge _icurve ricurve 4 2.1398 8.1071 2.198 8.0063 2.4182 7.6249 2.5411 7.412 ricurve 2.1438 7.8429 solid black
+edge icurve icurveicurve 4 2.6398 9.0231 2.6874 9.1056 2.8436 9.3761 2.9661 9.5883 icurveicurve 2.456 9.389 solid black
+edge licurve licurvelicurve 4 1.0965 8.1321 1.0015 8.1321 0.69065 8.1321 0.44591 8.1321 licurvelicurve 0.38561 8.2154 solid black
+edge ricurve ricurvericurve 4 2.6398 7.241 2.6874 7.1585 2.8436 6.888 2.9661 6.6758 ricurvericurve 2.4097 7.0417 solid black
+stop

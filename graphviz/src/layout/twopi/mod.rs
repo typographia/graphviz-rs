@@ -221,8 +221,21 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
                 // crash-for-crash (the A6 ruling's shape): C dereferences
                 // NULL inside agxset and segfaults deterministically —
                 // probed `graph { node [root=x]; a; }`: reference rc 139
+                // the ref stderr carries the warning pair C printed before
+                // the crash; flush the buffered diag records (same prefixes
+                // the CLI drain adds)
+                for d in diag.iter() {
+                    if d.text.is_empty() {
+                        continue;
+                    }
+                    if d.level == crate::layout::DiagLevel::Err {
+                        crate::common::err_stderr(&d.text);
+                    } else {
+                        crate::common::warn_stderr(&d.text);
+                    }
+                }
                 panic!(
-                    "twopiinit.c:{} agxset(c, rootattr, \"1\") on the NULL                      circleLayout return (single-node component, no local                      root; reference exits SIGSEGV, rc 139)",
+                    "twopiinit.c:{} agxset(c, rootattr, \"1\") on the NULL circleLayout return (single-node component, no local root; reference exits SIGSEGV, rc 139)",
                     if ncc == 1 { "112" } else { "134" }
                 );
             };
@@ -272,9 +285,20 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
             // `agnameof(ctr)` dereferences NULL through agraphof
             // (id.c:145-170) and segfaults deterministically — probed
             // `graph { root="x"; a; }`: reference rc 139
-            panic!(
-                "twopiinit.c:151 + id.c:145 agnameof(ctr) on the NULL center                  (setRoot with every component single-node and no resolvable \
-                 root; reference exits SIGSEGV, rc 139)"
+            // the ref stderr carries the warning pair C printed before
+            // the crash; flush the buffered diag records
+            for d in diag.iter() {
+                if d.text.is_empty() {
+                    continue;
+                }
+                if d.level == crate::layout::DiagLevel::Err {
+                    crate::common::err_stderr(&d.text);
+                } else {
+                    crate::common::warn_stderr(&d.text);
+                }
+            }
+panic!(
+                "twopiinit.c:151 + id.c:145 agnameof(ctr) on the NULL center (setRoot with every component single-node and no resolvable root; reference exits SIGSEGV, rc 139)"
             );
         };
         let name = g.node(c).name.clone();
@@ -303,11 +327,12 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
 /// `findRootNode` (twopiinit.c:61-69): the first member whose
 /// `mapbool(agxget(n, rootattr))` is true, in creation order; `None` =
 /// C's NULL.
-fn find_root_node(g: &Graph, comp: &Comp) -> Option<usize> {
-    for (pos, &n) in comp.nodes.iter().enumerate() {
+fn find_root_node(g: &Graph, comp: &Comp) -> Option<NodeId> {
+    // C's findRootNode returns the NODE (twopiinit.c:61-69, agnxtnode walk)
+    for &n in comp.nodes.iter() {
         let v = g.node_attr(n, "root").unwrap_or("");
         if crate::common::map_bool(v) {
-            return Some(pos);
+            return Some(n);
         }
     }
     None
