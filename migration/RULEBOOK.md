@@ -851,6 +851,54 @@ single-entry `gvlayout` plugin API:
       is its step 0), then W3 (osage; OWNS the ortho router) and W4
       (twopi) staggered; W6∥W7 after W5; W8 last.
 
+  40. *W3 (osage + ortho router) close ledger (2026-10-05, controller-run
+      close):* W3 landed as 17 commits over 50a2fb5 (the wave + the
+      W3.1 fix wave together) plus one controller merge commit, rebased
+      over 429e416 (zero intersection:
+      master carried only docs + the daf2bcd script law), ff-merged @
+      **cd2a146**; w3-osage worktree removed, branch deleted at this
+      close. **Review cycle** (opus hunks → fix wave → controller
+      re-run → allium:witness): the witness's randomized differential
+      (720 graphs × svg/canon/plain → 0 byte diffs) peeled THREE stacked
+      divergence layers the corpus gates could not see (W3.1/F1): every
+      per-tail out-edge walk now follows cgraph's agfstout order
+      ((head AGSEQ, edge AGSEQ), cgraph/edge.c:388-402) via one shared
+      `out_edge_walk` helper at 7 sites; maze updateWts reads a
+      fixed-per-loop isBend (maze.c:175/:189); and add_p_edges' dtflatten
+      walk reads the LIVE spine (dtmatch inside the walk splay-rewrites
+      the followed chain — the port's snapshot walk was "too correct").
+      Plus B3 fixedsize cluster, B4 curved verbatim (routespl.c:773-931),
+      B5 debug residue, A4 pack-sort stability note. **Dispatch-seam
+      ruling landed at merge** (merge-notes item 3, W4 convention): the
+      free `gvc::layout()` routes through `engine.plugin()` — which
+      repaired W2's patchwork freeze in passing (the free fn never grew
+      a Patchwork arm; nop_c's Unimplemented list had been green for the
+      wrong reason since W2) — nop_c's list now names only the truly
+      unported {neato fdp sfdp circo}, and patchwork/osage/twopi carry
+      landed pins. **F2**: `goldens_corpus_sync_no_true_orphans` turns
+      the loud-skip comments into an enforced test. **Shared-golden law
+      proven live**: the controller's earlier cleanup had deleted W3's
+      legitimate osage groups with W4's over-gen trash; regenerated
+      from master (88/88/88) — daf2bcd's additive engines-mode held
+      (meta corpus:91 untouched, W4's twopi seeds intact); W5's
+      golden-clobber incident is the case this law closes. **Gates
+      re-run personally** (worktree pre-merge AND master post-merge):
+      clippy 0; debug --no-fail-fast 473/0 → 475/0 (+2 landed pins);
+      release 472/0 → 474/0; ignored 72/0; sweep osage 439/440 + 1
+      DEV-004 skip + 0 failures. **Witness: PASS**. **Officials**
+      2026-10-05T07:50 CST (ENGINE=osage, cores 2,3, rounds 5): per-file
+      ratio_perf 0.78–1.16, **TOTAL 0.91** — under the 2.0 ceiling
+      (M2 signature ruling 3), osage's first run FASTER than C overall.
+      **Recorded for W4/W5 rebases**: the ngk10_4 root cause was NOT
+      vAdjust — it is the poly.rs Round-kind gate (shapes.c:1953
+      regular = template ∥ `regular` attr; poly.c:140/:236 kind =
+      CIRCLE iff regular, else 0 → 20-gon SAT); W4's fix landed
+      (d4beff1), W5's pin12_poly_kind_svg is the master baseline;
+      per-tail walks must adopt out_edge_walk (item 3b); equivEdge
+      substrate = W3's field-wise comparator; R-tree = W4's
+      label_index.rs. **Next**: W4 rebase+adopt (in flight), then
+      margin-fix rebase+close, then W6∥W7 briefs.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
