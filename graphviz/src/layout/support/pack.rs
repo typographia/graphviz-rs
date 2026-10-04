@@ -1015,6 +1015,14 @@ fn poly_rects(gs: &[Boxf], pinfo: &PackInfo) -> Option<Vec<Pt>> {
     // documented-invariant shape, NOT a loud abort (patchwork ruling 2 is
     // scoped to REACHABLE crashes; packmode=aspect's rc 139 keeps the
     // crash-for-crash abort at the osage caller).
+    //
+    // NOTE for future readers: this box's sorts (`polyRects`' :735
+    // `qsort(infs, ng, ...)` by descending `index.area` and the graph-half's
+    // `genPoly` block sort) are glibc's STABLE MERGESORT on this toolchain —
+    // ties keep the input order (the module-head note).  Do NOT "fix" the
+    // equal-key tie order into Rust's `sort_by` (different algorithm, and
+    // `f64` areas make the order observable through the generated polyomino
+    // cover); replay glibc via `glibc_qsort` exactly like every other site.
     if step_size <= 0 {
         unreachable!(
             "pack.c:724-725: computeStep's clamp (pack.c:87-88) makes stepSize >= 1"

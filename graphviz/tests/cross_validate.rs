@@ -807,13 +807,3 @@ fn whitelist_parses_its_toml_subset() {
         committed.iter().map(|s| &s.path).collect::<Vec<_>>()
     );
 }
-
-#[test]
-fn dbg_probe_path() {
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    eprintln!("manifest = {:?}", manifest);
-    let p = under_cross_validate(&["corpus", "custom-empty.gv"]);
-    eprintln!("probe = {:?}", p);
-    let p2 = std::path::Path::new("/home/nzinfo/worktrees/w3-osage/cross-validate/corpus/custom-empty.gv");
-    eprintln!("absolute exists = {}", p2.exists());
-}

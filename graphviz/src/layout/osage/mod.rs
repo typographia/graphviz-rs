@@ -211,10 +211,6 @@ pub fn osage_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
     let mut post = build_post_state(g, &st, state_gvsplines);
 
     neato_post::gv_postprocess(&mut sink, &mut post, true);
-    if std::env::var("ORTHO_DBG").is_ok() {
-        eprintln!("post: root bb={:?}", post.graphs[0].bb);
-        for (i, n) in post.nodes.iter().enumerate() { eprintln!("post: node {} {:?}", i, n.coord); }
-    }
     for (level, text) in sink {
         if text.is_empty() {
             ctx.diagnostics.record_count_only(level);
