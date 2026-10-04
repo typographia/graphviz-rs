@@ -24,6 +24,14 @@ order; jobs below apply at the SECOND of the two, unless noted.
    rebase (today W3's CLI dispatches via the plugin table while the free
    fn still freezes Osage at the M0 boundary — nop_c green for the wrong
    reason). Also fold in W4's `landed()` helper (gvc.rs, gate-sweep use).
+3b. **Per-tail walk order (W3.1 F1 class) — audit W4/W5 at rebase.** W3.1
+   converted all seven per-tail out-edge walks to the cgraph
+   agfstout order ((head AGSEQ, edge AGSEQ), edge.c:388-402) via a shared
+   out_edge_walk helper, plus the maze updateWts fixed-isBend and the LIVE
+   (self-disturbing) dtflatten walk. W4's twopi per-tail walks (self-arc
+   chains, equivalence classes) and W5's neato equivalents must adopt the
+   same helper at rebase and re-run a randomized differential batch —
+   these gaps are corpus-unreachable and invisible to the standard gates.
 4. **DFLT_SAMPLE 8→20.** W4 has 20 (C const.h:105 — correct; W1's 8 was
    stale). W5 still carries 8: at W5's rebase resolve to 20 and FULLY
    re-gate (the poly sample stream feeds genRound paths).
