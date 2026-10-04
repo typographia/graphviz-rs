@@ -1150,7 +1150,7 @@ fn build_node_shapes(g: &Graph, st: &DotState) -> Vec<NodeShape> {
                     crate::common::shape::DEFAULT_NODE_HEIGHT,
                     crate::common::shape::MIN_NODE_HEIGHT,
                 );
-                let (info, _space) = crate::common::shape::poly_init_desc(
+                let (info, _space) = crate::common::shape::poly_init_desc_quiet(
                     g,
                     id,
                     &template,
@@ -1188,7 +1188,7 @@ fn build_node_shapes(g: &Graph, st: &DotState) -> Vec<NodeShape> {
                     crate::common::shape::MIN_NODE_HEIGHT,
                 );
                 let (info, _space) =
-                    crate::common::shape::poly_init(g, id, &template, &label, width, height);
+                    crate::common::shape::poly_init_quiet(g, id, &template, &label, width, height);
                 NodeShape {
                     width: info.final_width,
                     height: info.final_height,
@@ -1222,7 +1222,7 @@ fn build_node_shapes(g: &Graph, st: &DotState) -> Vec<NodeShape> {
                     crate::common::shape::MIN_NODE_HEIGHT,
                 );
                 let (info, _space) =
-                    crate::common::shape::poly_init(g, id, &template, &label, width, height);
+                    crate::common::shape::poly_init_quiet(g, id, &template, &label, width, height);
                 NodeShape {
                     width: info.final_width,
                     height: info.final_height,

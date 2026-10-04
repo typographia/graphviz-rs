@@ -176,14 +176,14 @@ fn node_inside_fn(
         }
         // star_fns.insidefn = star_inside (shapes.c:279)
         Some(shape::ShapeBind::GeometryOnly("star", t, d)) => {
-            let (info, _space) = shape::poly_init_desc(g, id, &t, d, &label, width, height);
+            let (info, _space) = shape::poly_init_desc_quiet(g, id, &t, d, &label, width, height);
             Ok(Some(Box::new(move |p| {
                 shape::star_inside(&info, penwidth, 0, p)
             })))
         }
         // cylinder_fns.insidefn = poly_inside (shapes.c:287)
         Some(shape::ShapeBind::GeometryOnly(_name, t, d)) => {
-            let (info, _space) = shape::poly_init_desc(g, id, &t, d, &label, width, height);
+            let (info, _space) = shape::poly_init_desc_quiet(g, id, &t, d, &label, width, height);
             let dims = shape::NodeDims {
                 width: info.final_width,
                 height: info.final_height,
@@ -200,7 +200,7 @@ fn node_inside_fn(
             })))
         }
         Some(shape::ShapeBind::Matched(_, template)) => {
-            let (info, _space) = shape::poly_init(g, id, &template, &label, width, height);
+            let (info, _space) = shape::poly_init_quiet(g, id, &template, &label, width, height);
             let dims = shape::NodeDims {
                 width: info.final_width,
                 height: info.final_height,
@@ -217,7 +217,7 @@ fn node_inside_fn(
         Some(shape::ShapeBind::Unknown) => {
             // C: `user_shape` binds Shapes[0] (box)
             let template = shape::bind_box_template();
-            let (info, _space) = shape::poly_init(g, id, &template, &label, width, height);
+            let (info, _space) = shape::poly_init_quiet(g, id, &template, &label, width, height);
             let dims = shape::NodeDims {
                 width: info.final_width,
                 height: info.final_height,

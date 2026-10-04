@@ -1189,7 +1189,10 @@ fn setup_node(
             Shape::Record { name, root }
         }
         Some(shape::ShapeBind::Matched(bound, template)) => {
-            let (info, space) = shape::poly_init(graph, id, &template, &label, width, height);
+            // the render projection re-derives what C reads from the stored
+            // ND_shape_info — C's poly_init ran once at init, so this is the
+            // quiet rebuild (poly_init_quiet)
+            let (info, space) = shape::poly_init_quiet(graph, id, &template, &label, width, height);
             label.space = space;
             width = info.final_width;
             height = info.final_height;
@@ -1209,7 +1212,7 @@ fn setup_node(
                 warn_stderr(&format!("using box for unknown shape {shape_name}\n"));
             }
             let (bound, template) = ("box", shape::bind_box_template());
-            let (info, space) = shape::poly_init(graph, id, &template, &label, width, height);
+            let (info, space) = shape::poly_init_quiet(graph, id, &template, &label, width, height);
             label.space = space;
             width = info.final_width;
             height = info.final_height;
@@ -1247,7 +1250,7 @@ fn setup_node(
         // polygon walk (cylinder via the CYLINDER round_corners arm)
         Some(shape::ShapeBind::GeometryOnly(name @ ("star" | "cylinder"), template, desc)) => {
             let (info, space) =
-                shape::poly_init_desc(graph, id, &template, desc, &label, width, height);
+                shape::poly_init_desc_quiet(graph, id, &template, desc, &label, width, height);
             label.space = space;
             width = info.final_width;
             height = info.final_height;
@@ -1267,7 +1270,7 @@ fn setup_node(
                 ));
             }
             let (bound, template) = ("box", shape::bind_box_template());
-            let (info, space) = shape::poly_init(graph, id, &template, &label, width, height);
+            let (info, space) = shape::poly_init_quiet(graph, id, &template, &label, width, height);
             label.space = space;
             width = info.final_width;
             height = info.final_height;

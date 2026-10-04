@@ -656,7 +656,36 @@ pub fn poly_init_desc(
     width_in: f64,
     height_in: f64,
 ) -> (PolyInfo, (f64, f64)) {
-    poly_init_inner(graph, id, template, label, width_in, height_in, desc)
+    poly_init_inner(graph, id, template, label, width_in, height_in, desc, true)
+}
+
+/// The port-side RE-DERIVATION of [`poly_init`] (the port resolver and the
+/// clip rebuild the shape's numbers from the stored attributes where C reads
+/// `ND_shape_info(n)`): C's `poly_init` runs ONCE per node (the initfn of
+/// `common_init_node`), so these rebuilds must stay SILENT — the
+/// `fixedsize` warning (shapes.c:2114-2121) fires at init only.
+pub fn poly_init_quiet(
+    graph: &Graph,
+    id: NodeId,
+    template: &PolyTemplate,
+    label: &TextLabel,
+    width_in: f64,
+    height_in: f64,
+) -> (PolyInfo, (f64, f64)) {
+    poly_init_desc_quiet(graph, id, template, PolyDesc::None, label, width_in, height_in)
+}
+
+/// [`poly_init_quiet`] with the [`poly_init_desc`] branches.
+pub fn poly_init_desc_quiet(
+    graph: &Graph,
+    id: NodeId,
+    template: &PolyTemplate,
+    desc: PolyDesc,
+    label: &TextLabel,
+    width_in: f64,
+    height_in: f64,
+) -> (PolyInfo, (f64, f64)) {
+    poly_init_inner(graph, id, template, label, width_in, height_in, desc, false)
 }
 
 fn poly_init_inner(
@@ -667,6 +696,7 @@ fn poly_init_inner(
     width_in: f64,
     height_in: f64,
     desc: PolyDesc,
+    warn_fixed: bool,
 ) -> (PolyInfo, (f64, f64)) {
     let regular = template.regular || mapbool(graph.node_attr(id, "regular").unwrap_or(""));
     let mut peripheries = template.peripheries;
@@ -780,13 +810,25 @@ fn poly_init_inner(
     }
     let min_bb = bb;
 
-    // increase node size to width/height if needed
-    let fxd = late_string_node(graph, id, "fixed", "false");
+    // increase node size to width/height if needed — `late_string(n,
+    // N_fixed, "false")` with N_fixed = agfindnodeattr(g, "fixedsize")
+    // (input.c:742): the `fixed` attribute C ignores entirely
+    let fxd = late_string_node(graph, id, "fixedsize", "false");
     // C: `*fxd == 's' && streq(fxd, "shape")`
     let fixedshape = fxd == "shape";
     if fixedshape {
         bb = (width, height);
     } else if mapbool(fxd) {
+        // shapes.c:2114-2121 — the units-mixed verbatim condition (the
+        // requested INCHES against the label's POINTS), the always-on
+        // `agwarningf` printing immediately
+        if warn_fixed && (width < label.dimen.0 || height < label.dimen.1) {
+            crate::common::warn_stderr(&format!(
+                "node '{}', graph '{}' size too small for label\n",
+                graph.node(id).name,
+                graph.name
+            ));
+        }
         bb = (width, height);
     } else {
         width = width.max(bb.0);
@@ -1010,6 +1052,19 @@ fn poly_init_inner(
         }
     }
 
+    // C's final store (shapes.c:2369-2381): the fixedshape arm fmaxes the
+    // label dimension into BOTH the size and the outline pairs, in inches
+    // (`ND_width = PS2INCH(fmax(dimen.x, bb.x))` vs the plain `PS2INCH(bb.x)`
+    // elsewhere); the port keeps the pre-PS2INCH points values, which the
+    // consumers round-trip through INCH2PS.
+    let (final_bb, outline) = if fixedshape {
+        (
+            (dimen.0.max(bb.0), dimen.1.max(bb.1)),
+            (dimen.0.max(outline_bb.0), dimen.1.max(outline_bb.1)),
+        )
+    } else {
+        (bb, outline_bb)
+    };
     let info = PolyInfo {
         regular,
         peripheries,
@@ -1019,9 +1074,9 @@ fn poly_init_inner(
         distortion,
         vertices,
         fixedshape,
-        final_width: bb.0 / POINTS_PER_INCH,
-        final_height: bb.1 / POINTS_PER_INCH,
-        outline: (outline_bb.0, outline_bb.1),
+        final_width: final_bb.0 / POINTS_PER_INCH,
+        final_height: final_bb.1 / POINTS_PER_INCH,
+        outline,
     };
     (info, (space_x, space_y))
 }
@@ -1076,7 +1131,7 @@ pub fn init_record(graph: &Graph, id: NodeId, label: &TextLabel, text: &str) -> 
     size_reclbl(graph, id, &mut root);
     let width_in = late_double_node(graph, id, "width", DEFAULT_NODE_WIDTH, MIN_NODE_WIDTH);
     let height_in = late_double_node(graph, id, "height", DEFAULT_NODE_HEIGHT, MIN_NODE_HEIGHT);
-    let fixed = mapbool(late_string_node(graph, id, "fixed", "false"));
+    let fixed = mapbool(late_string_node(graph, id, "fixedsize", "false")); // N_fixed ("fixedsize", input.c:742)
     let mut sz = (width_in * POINTS_PER_INCH, height_in * POINTS_PER_INCH);
     if !fixed {
         sz.0 = root.size.0.max(sz.0);
@@ -1528,16 +1583,36 @@ pub fn poly_inside_rankdir(
         return p.0 >= bbox.0.0 && p.0 <= bbox.1.0 && p.1 >= bbox.0.1 && p.1 <= bbox.1.1;
     }
     let sides = info.sides;
-    let n_width = node_dims.width * POINTS_PER_INCH;
-    let n_height = node_dims.height * POINTS_PER_INCH;
-    let n_outline_width = node_dims.outline_width * POINTS_PER_INCH;
-    let n_outline_height = node_dims.outline_height * POINTS_PER_INCH;
-    // shapes.c:2446-2454 — the flip branch reads the *flipped* ND_lw/rw/ht,
-    // which unswaps back to the unrotated (width, height) pair
-    let (xsize, ysize) = if node_dims.flipped {
-        (node_dims.ht, node_dims.lw + node_dims.rw)
+    // shapes.c:2434-2470 — the fixedshape branch sizes everything from the
+    // drawn vertices' own box (polyBB), NOT the stored ND_* dims
+    let (n_width, n_height, n_outline_width, n_outline_height, xsize, ysize) = if info.fixedshape {
+        let peris = info.peripheries.max(1);
+        let ring = &info.vertices[(peris - 1) * sides..peris * sides];
+        let mut bb = (ring[0], ring[0]);
+        for &v in &ring[1..] {
+            bb.0.0 = bb.0.0.min(v.0);
+            bb.0.1 = bb.0.1.min(v.1);
+            bb.1.0 = bb.1.0.max(v.0);
+            bb.1.1 = bb.1.1.max(v.1);
+        }
+        let w = bb.1.0 - bb.0.0;
+        let h = bb.1.1 - bb.0.1;
+        // the flip branch (shapes.c:2443-2453) with both dims from the box
+        let (xsize, ysize) = if node_dims.flipped { (h, w) } else { (w, h) };
+        (w, h, w, h, xsize, ysize)
     } else {
-        (node_dims.lw + node_dims.rw, node_dims.ht)
+        let nw = node_dims.width * POINTS_PER_INCH;
+        let nh = node_dims.height * POINTS_PER_INCH;
+        let now_ = node_dims.outline_width * POINTS_PER_INCH;
+        let noh = node_dims.outline_height * POINTS_PER_INCH;
+        // shapes.c:2446-2454 — the flip branch reads the *flipped*
+        // ND_lw/rw/ht, which unswaps back to the unrotated (width, height)
+        let (xsize, ysize) = if node_dims.flipped {
+            (node_dims.ht, node_dims.lw + node_dims.rw)
+        } else {
+            (node_dims.lw + node_dims.rw, node_dims.ht)
+        };
+        (nw, nh, now_, noh, xsize, ysize)
     };
     let scalex = if xsize != 0.0 { n_width / xsize } else { 0.0 };
     let scaley = if ysize != 0.0 { n_height / ysize } else { 0.0 };
@@ -2054,21 +2129,21 @@ pub fn resolve_node_port(
     }
     let (info, desc): (PolyInfo, PolyDesc) = match bind {
         Some(ShapeBind::GeometryOnly("star", t, d)) => {
-            let (info, _s) = poly_init_desc(g, id, &t, d, &label, width, height);
+            let (info, _s) = poly_init_desc_quiet(g, id, &t, d, &label, width, height);
             (info, d)
         }
         Some(ShapeBind::GeometryOnly("cylinder", t, d)) => {
-            let (info, _s) = poly_init_desc(g, id, &t, d, &label, width, height);
+            let (info, _s) = poly_init_desc_quiet(g, id, &t, d, &label, width, height);
             (info, d)
         }
         Some(ShapeBind::GeometryOnly("point", _, _)) => unreachable!("handled above"),
         Some(ShapeBind::Matched(_b, t)) => {
-            let (info, _s) = poly_init(g, id, &t, &label, width, height);
+            let (info, _s) = poly_init_quiet(g, id, &t, &label, width, height);
             (info, PolyDesc::None)
         }
         // user_shape binds Shapes[0]; the render-side boundary owns the rest
         _ => {
-            let (info, _s) = poly_init(g, id, &bind_box_template(), &label, width, height);
+            let (info, _s) = poly_init_quiet(g, id, &bind_box_template(), &label, width, height);
             (info, PolyDesc::None)
         }
     };

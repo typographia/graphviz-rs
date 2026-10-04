@@ -1963,10 +1963,19 @@ fn poly_init(n: &mut NodeGeom, attrs: &NodeAttrs) {
             vertices.push(pp);
             outline_bb = Pt::new(2.0 * pp.x, 2.0 * pp.y);
         }
-        n.width = ps2inch(bb.x);
-        n.height = ps2inch(bb.y);
-        n.outline_width = ps2inch(outline_bb.x);
-        n.outline_height = ps2inch(outline_bb.y);
+        // the C final store (shapes.c:2369-2381): the fixedshape arm fmaxes
+        // the label dimension into both pairs
+        if fixedshape {
+            n.width = ps2inch(dimen.x.max(bb.x));
+            n.height = ps2inch(dimen.y.max(bb.y));
+            n.outline_width = ps2inch(dimen.x.max(outline_bb.x));
+            n.outline_height = ps2inch(dimen.y.max(outline_bb.y));
+        } else {
+            n.width = ps2inch(bb.x);
+            n.height = ps2inch(bb.y);
+            n.outline_width = ps2inch(outline_bb.x);
+            n.outline_height = ps2inch(outline_bb.y);
+        }
         n.info = Some(ShapeInfo::Poly(PolyInfo {
             peripheries,
             sides,
@@ -2083,10 +2092,17 @@ fn poly_init(n: &mut NodeGeom, attrs: &NodeAttrs) {
             outline_bb.y = outline_bb.y.max(2.0 * q.y.abs());
         }
     }
-    n.width = ps2inch(bb.x);
-    n.height = ps2inch(bb.y);
-    n.outline_width = ps2inch(outline_bb.x);
-    n.outline_height = ps2inch(outline_bb.y);
+    if fixedshape {
+        n.width = ps2inch(dimen.x.max(bb.x));
+        n.height = ps2inch(dimen.y.max(bb.y));
+        n.outline_width = ps2inch(dimen.x.max(outline_bb.x));
+        n.outline_height = ps2inch(dimen.y.max(outline_bb.y));
+    } else {
+        n.width = ps2inch(bb.x);
+        n.height = ps2inch(bb.y);
+        n.outline_width = ps2inch(outline_bb.x);
+        n.outline_height = ps2inch(outline_bb.y);
+    }
     n.info = Some(ShapeInfo::Poly(PolyInfo {
         peripheries,
         sides,
@@ -2683,12 +2699,37 @@ fn poly_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
     let vertices = &poly.vertices;
     let peripheries = poly.peripheries;
     if ctx.lastn != Some(n.id) {
-        let xsize = n.lw + n.rw;
-        let ysize = n.ht;
-        let n_width = inch2ps(n.width);
-        let n_height = inch2ps(n.height);
-        let n_outline_width = inch2ps(n.outline_width);
-        let n_outline_height = inch2ps(n.outline_height);
+        // shapes.c:2434-2441 — the fixedshape branch sizes everything from
+        // the drawn vertices' own box (polyBB), not the stored ND_* dims
+        let (n_width, n_height, n_outline_width, n_outline_height, xsize, ysize) = if poly.fixedshape
+        {
+            let peris = peripheries.max(1);
+            let ring = &vertices[(peris - 1) * sides..peris * sides];
+            let mut bb = (ring[0], ring[0]);
+            for &v in &ring[1..] {
+                bb.0.x = bb.0.x.min(v.x);
+                bb.0.y = bb.0.y.min(v.y);
+                bb.1.x = bb.1.x.max(v.x);
+                bb.1.y = bb.1.y.max(v.y);
+            }
+            let w = bb.1.x - bb.0.x;
+            let h = bb.1.y - bb.0.y;
+            // the render model carries no flip (GD_rankdir is the engine's
+            // 0 here — osage never flips)
+            let (xsize, ysize) = (w, h);
+            (w, h, w, h, xsize, ysize)
+        } else {
+            let xsize = n.lw + n.rw;
+            let ysize = n.ht;
+            (
+                inch2ps(n.width),
+                inch2ps(n.height),
+                inch2ps(n.outline_width),
+                inch2ps(n.outline_height),
+                xsize,
+                ysize,
+            )
+        };
         ctx.scalex = n_width;
         if xsize != 0.0 {
             ctx.scalex /= xsize;
