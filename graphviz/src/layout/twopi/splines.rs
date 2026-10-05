@@ -942,23 +942,25 @@ fn arrow_flags_of(g: &Graph, i: usize) -> (u32, u32) {
     (s, e)
 }
 
-/// The owned shape view the clip closures resolve per endpoint —
-/// `ND_shape(n)->fns->insidefn`'s data (the port's re-derivation, the
-/// same one `chk_port_value` makes), held by value so a closure can
-/// rebuild the borrowed [`EndShape`] per call.
-enum ShapeData {
-    Poly(PolyInfo, shape::NodeDims),
-    Record(shape::Field, f64),
+/// The BORROWED shape view the clip closures resolve per endpoint —
+/// `ND_shape(n)->fns->insidefn`'s data (the port's re-derivation, the same
+/// one `chk_port_value` makes).  C reads the node's live `PolyShape`/field
+/// pointers through `insidefn` with no copy; the port borrows the rows the
+/// same way — the per-endpoint cost is the scalar [`shape::NodeDims`] build
+/// (plus one `penwidth` attr read), never a `PolyInfo`/`Field` deep clone.
+enum ShapeData<'a> {
+    Poly(&'a PolyInfo, shape::NodeDims),
+    Record(&'a shape::Field, f64),
     None,
 }
 
 /// The inside test the shape resolves to (`poly_inside`/`point_inside`/
 /// `star_inside`/`record_inside` under the neato family's fixed
 /// `rankdir = 0`).
-fn end_shape_data(g: &Graph, id: usize, rows: &Tables) -> ShapeData {
+fn end_shape_data<'a>(g: &Graph, id: usize, rows: &'a Tables) -> ShapeData<'a> {
     match rows.nodes[id].shape_kind {
-        Some(ShapeKind::Point) => {
-            let Some(info) = rows.nodes[id].poly.clone() else {
+        Some(ShapeKind::Point) | Some(ShapeKind::Poly) => {
+            let Some(info) = rows.nodes[id].poly.as_ref() else {
                 return ShapeData::None;
             };
             let dims = shape::NodeDims {
@@ -974,25 +976,8 @@ fn end_shape_data(g: &Graph, id: usize, rows: &Tables) -> ShapeData {
             };
             ShapeData::Poly(info, dims)
         }
-        Some(ShapeKind::Poly) => {
-            let Some(info) = rows.nodes[id].poly.clone() else {
-                return ShapeData::None;
-            };
-            let dims = shape::NodeDims {
-                width: info.final_width,
-                height: info.final_height,
-                outline_width: info.outline.0 / shape::POINTS_PER_INCH,
-                outline_height: info.outline.1 / shape::POINTS_PER_INCH,
-                lw: rows.nodes[id].lw,
-                rw: rows.nodes[id].rw,
-                ht: rows.nodes[id].ht,
-                penwidth: shape::node_penwidth(g, id),
-                flipped: false,
-            };
-            ShapeData::Poly(info, dims)
-        }
-        Some(ShapeKind::Record) => match &rows.nodes[id].record {
-            Some(f) => ShapeData::Record(f.clone(), shape::node_penwidth(g, id)),
+        Some(ShapeKind::Record) => match rows.nodes[id].record.as_ref() {
+            Some(f) => ShapeData::Record(f, shape::node_penwidth(g, id)),
             None => ShapeData::None,
         },
         None => ShapeData::None,
@@ -1004,7 +989,7 @@ fn end_shape_data(g: &Graph, id: usize, rows: &Tables) -> ShapeData {
 /// (point/star included — `poly_inside`'s `sides <= 2` ellipse arm is the
 /// carried test) rides [`EndShape::Poly`], records ride
 /// [`EndShape::Record`].
-fn end_shape<'a>(_g: &Graph, _id: usize, data: &'a ShapeData) -> EndShape<'a> {
+fn end_shape<'a>(_g: &Graph, _id: usize, data: &'a ShapeData<'_>) -> EndShape<'a> {
     match data {
         ShapeData::Poly(info, dims) => EndShape::Poly(info, dims, 0),
         ShapeData::Record(f, pw) => EndShape::Record(f, *pw, 0),
@@ -1058,18 +1043,20 @@ fn make_straight_edge(
         edge_type: et,
     };
     let slots: Vec<usize> = (0..router.edges.len()).collect();
-    // the endpoints' owned shape data, resolved once (C reads
-    // ND_shape(n)->fns->insidefn's data live; the rows are frozen for the
-    // stage's duration)
-    let n_nodes = rows.nodes.len();
-    let shape_data: Vec<ShapeData> =
-        (0..n_nodes).map(|id| end_shape_data(g, id, rows)).collect();
     let mut clip = |slot: usize, seg: [Pt; 4]| {
         let i = router.edges[slot].idx;
         let ei = &g.edges[i];
         let (sflag, eflag) = arrow_flags_of(g, i);
-        let tail_shape = end_shape(g, ei.tail, &shape_data[ei.tail]);
-        let head_shape = end_shape(g, ei.head, &shape_data[ei.head]);
+        // C reads ND_shape(n)->fns->insidefn's data LIVE per edge (a
+        // pointer, no copy) — the borrowed end_shape_data is the same
+        // O(1)-per-edge read; an O(nodes) precompute here made the family's
+        // per-chain loop O(edges x nodes) and 30x the reference on fan
+        // graphs.  The borrows end at clip_and_install, before the &mut
+        // rows use below.
+        let tail_data = end_shape_data(g, ei.tail, rows);
+        let head_data = end_shape_data(g, ei.head, rows);
+        let tail_shape = end_shape(g, ei.tail, &tail_data);
+        let head_shape = end_shape(g, ei.head, &head_data);
         let tail_port = rows.edges[i].tail_port.clone();
         let head_port = rows.edges[i].head_port.clone();
         let penwidth = edge_penwidth(g, i);

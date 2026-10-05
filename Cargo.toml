@@ -19,6 +19,9 @@ strip = true
 # T9 性能基准 profile:继承 release 的 codegen(opt-level 3),不受上面
 # opt-level="z" 的尺寸取向拖累 —— ≤2× 门禁以 `--profile perf` 的构建为准;
 # [profile.release] 本身服务于 M3 wasm 预算,勿动。
+# 符号表 + DWARF 只服务 perf record/report 的采样归因,不影响 codegen。
 [profile.perf]
 inherits = "release"
 opt-level = 3
+strip = false
+debug = true
