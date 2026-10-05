@@ -135,9 +135,95 @@ pub struct Component {
     pub members: Vec<NodeId>,
 }
 
+/// The walk's adjacency, built ONCE per `scan` over the decomposed graph's
+/// edge list in the same order the per-node filters used to consult it.
+///
+/// Complexity contract: C's dfs walks `agfstedge`/`agnxtedge` — the node's
+/// own in/out dicts, O(deg) per visit (edge.c:94-115).  The retired port
+/// form scanned the WHOLE edge list twice per popped node
+/// (`edges.iter().filter(…)`) — O(E) per visit, O(N·E) per walk, 20% of
+/// wideflat's wall.  The consumption shape makes the index exact: the
+/// mark-on-push protocol pops each node ONCE and its incident block runs to
+/// completion atomically — out-edges first in edge-list order, then
+/// in-edges (self-loops excluded) in edge-list order — so a per-node
+/// arena-order bucket list, built by one O(E) sweep, consults the exact
+/// same candidate sequence as the filters did.  C's agnxtout CURSOR
+/// semantics never re-ask for a node's edges, so there is no
+/// restart-from-head case to preserve.
+struct WalkIndex {
+    /// CSR: `out_heads[out_off[n]..out_off[n+1]]` — n's out-edge heads, in
+    /// the subgraph edge list's own order.
+    out_heads: Vec<NodeId>,
+    out_off: Vec<usize>,
+    /// CSR: `in_tails[in_off[n]..in_off[n+1]]` — the tails of n's in-edges
+    /// with self-loops excluded (`e.tail != n`), in edge-list order.
+    in_tails: Vec<NodeId>,
+    in_off: Vec<usize>,
+}
+
+impl WalkIndex {
+    /// One O(N+E) sweep; the fill pass walks the edge list in order and
+    /// appends at each bucket's cursor, so every bucket is edge-list order.
+    fn build(g: &Graph, gi: &[usize]) -> Self {
+        let edges = &g.subgraph(gi).edges;
+        let n = g.iter_nodes().count();
+        let mut out_off = vec![0usize; n + 1];
+        let mut in_off = vec![0usize; n + 1];
+        for e in edges {
+            out_off[e.tail + 1] += 1;
+            if e.tail != e.head {
+                in_off[e.head + 1] += 1;
+            }
+        }
+        for i in 0..n {
+            out_off[i + 1] += out_off[i];
+            in_off[i + 1] += in_off[i];
+        }
+        let mut out_heads = vec![0; out_off[n]];
+        let mut in_tails = vec![0; in_off[n]];
+        let mut out_fill = out_off.clone();
+        let mut in_fill = in_off.clone();
+        for e in edges {
+            out_heads[out_fill[e.tail]] = e.head;
+            out_fill[e.tail] += 1;
+            if e.tail != e.head {
+                in_tails[in_fill[e.head]] = e.tail;
+                in_fill[e.head] += 1;
+            }
+        }
+        WalkIndex {
+            out_heads,
+            out_off,
+            in_tails,
+            in_off,
+        }
+    }
+
+    /// n's out-edge heads, edge-list order (`e.tail == n` block).
+    fn outs(&self, n: NodeId) -> &[NodeId] {
+        &self.out_heads[self.out_off[n]..self.out_off[n + 1]]
+    }
+
+    /// the tails of n's in-edges, self-loops excluded, edge-list order
+    /// (the `e.head == n && e.tail != n` block).
+    fn ins(&self, n: NodeId) -> &[NodeId] {
+        &self.in_tails[self.in_off[n]..self.in_off[n + 1]]
+    }
+}
+
 /// `dfs` (ccomps.c:63-81) — the LIFO walk with mark-on-push; `action` runs
 /// per POPPED node (`insertFn`, :94).  Returns the count (ccomps.c:80).
-fn dfs(g: &Graph, gi: &[usize], start: NodeId, marks: &mut MarkStore, mut action: impl FnMut(NodeId)) -> usize {
+///
+/// The edge walk is C's `agfstedge`/`agnxtedge` (ccomps.c:73) over the
+/// decomposed graph's own lists — OUT-edges of n first, then IN-edges with
+/// self-loops skipped (edge.c:89-116) — carried by [`WalkIndex`] so each
+/// visit is O(deg), not O(E).
+fn dfs(
+    idx: &WalkIndex,
+    start: NodeId,
+    marks: &mut MarkStore,
+    mut action: impl FnMut(NodeId),
+) -> usize {
     // push (ccomps.c:50-53): mark + append at the BACK
     let mut stack: Vec<NodeId> = vec![start];
     marks.set(start, true);
@@ -146,22 +232,15 @@ fn dfs(g: &Graph, gi: &[usize], start: NodeId, marks: &mut MarkStore, mut action
     while let Some(n) = stack.pop() {
         cnt += 1;
         action(n);
-        // agfstedge/agnxtedge (ccomps.c:73) over the decomposed graph's own
-        // edge list (the subgraph's list in insertion order — C's per-subg
-        // in/out dicts), OUT-edges of n first, then IN-edges with self-loops
-        // skipped (edge.c:89-116).
-        let edges = &g.subgraph(gi).edges;
-        for e in edges.iter().filter(|e| e.tail == n) {
-            // ccomps.c:74-75: tail when tail != n, else head
-            let other = if e.tail != n { e.tail } else { e.head };
+        // ccomps.c:74-75: the opposite endpoint (the head for an out-edge,
+        // the tail for an in-edge); mark at PUSH time (:76-77)
+        for &other in idx.outs(n) {
             if !marks.marked(other) {
-                // push (ccomps.c:76-77): mark at PUSH time
                 marks.set(other, true);
                 stack.push(other);
             }
         }
-        for e in edges.iter().filter(|e| e.head == n && e.tail != n) {
-            let other = e.tail;
+        for &other in idx.ins(n) {
             if !marks.marked(other) {
                 marks.set(other, true);
                 stack.push(other);
@@ -248,6 +327,11 @@ fn scan(
     // BOTH scans walk the DECOMPOSED graph's own nodes (agfstnode(g)) —
     // gi-scoped, not the root table.
     let nodes: Vec<NodeId> = g.iter_local_nodes(gi).map(|(id, _)| id).collect();
+    // the walk's adjacency over the decomposed graph's own edge list —
+    // built once, owned, before the &mut subgraph installs (gi's edge list
+    // is stable for the whole scan: the installs only touch the COMPONENT
+    // subgraphs' node dicts, never gi's edges)
+    let idx = WalkIndex::build(g, gi);
     if let Some(is_pinned) = pin {
         for &n in &nodes {
             if marks.marked(n) || !is_pinned(n) {
@@ -260,7 +344,7 @@ fn scan(
             let mut members = std::mem::take(&mut components[0].members);
             // the walk scans the DECOMPOSED graph (C's `dfs(g, …)`); the
             // component subgraph only receives the members
-            dfs(g, gi, n, marks, |m| members.push(m));
+            dfs(&idx, n, marks, |m| members.push(m));
             components[0].members = members;
             install_members(g, &components[0].path, &components[0].members);
         }
@@ -274,7 +358,7 @@ fn scan(
         }
         let path = open_component(g, gi, pfx, components.len());
         let mut members = Vec::new();
-        dfs(g, gi, n, marks, |m| members.push(m));
+        dfs(&idx, n, marks, |m| members.push(m));
         install_members(g, &path, &members);
         components.push(Component { path, members });
     }
@@ -332,17 +416,46 @@ pub fn node_induce(
     if target == edgeset {
         return 0; // node_induce.c:22-24
     }
+    // agfstout(edgeset, n)/agnxtout (:28-29) is the node's OWN out dict —
+    // O(deg) per member.  The retired port form rescanned the WHOLE edge-set
+    // list per member (`edges.iter().filter(…)`) — O(members x edges), 21%
+    // of wideflat's wall after the dfs fix.  The consumption shape is the
+    // same single-shot block as the dfs (each member's out set is taken
+    // exactly once, in edge-set order, and the installs mutate only the
+    // TARGET, never the edge set), so one O(E) index sweep of the edge-set
+    // positions, per tail in edge-set order, consults the exact same
+    // candidate sequence.
+    let eset_edges = g.subgraph(edgeset).edges.len();
+    let mut off = vec![0usize; g.iter_nodes().count() + 1];
+    {
+        let edges = &g.subgraph(edgeset).edges;
+        for e in edges {
+            off[e.tail + 1] += 1;
+        }
+        for i in 0..off.len() - 1 {
+            off[i + 1] += off[i];
+        }
+    }
+    let mut ei = vec![0usize; eset_edges];
+    {
+        let edges = &g.subgraph(edgeset).edges;
+        let mut fill = off.clone();
+        for (i, e) in edges.iter().enumerate() {
+            ei[fill[e.tail]] = i;
+            fill[e.tail] += 1;
+        }
+    }
     let mut count = 0usize;
     for &n in members {
-        // agfstout(edgeset, n)/agnxtout (:28-29): the edge set's own list.
         // The descriptors are cloned out first so the installs cannot alias
         // the walk (C walks a list the installs do not mutate; the port's
         // Vec would).
-        let outs: Vec<(NodeId, String)> = g.subgraph(edgeset)
-            .edges
+        let outs: Vec<(NodeId, String)> = ei[off[n]..off[n + 1]]
             .iter()
-            .filter(|e| e.tail == n)
-            .map(|e| (e.head, e.key.clone()))
+            .map(|&i| {
+                let e = &g.subgraph(edgeset).edges[i];
+                (e.head, e.key.clone())
+            })
             .collect();
         for (head, key) in outs {
             // :30-31 — `agsubnode(g, aghead(e), 0)`: the membership probe

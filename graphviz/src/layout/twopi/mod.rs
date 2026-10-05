@@ -171,11 +171,21 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
         // attributes (circle.c:120-128)
         let member_set: std::collections::HashSet<NodeId> = members.iter().copied().collect();
         let induced: Vec<(usize, NodeId, NodeId)> = if ncc > 1 {
+            // the per-member agfstout walk at O(N+E): one sweep buckets the
+            // root edges by tail in arena order, then each member consumes
+            // its bucket in member order — the exact candidate sequence the
+            // retired per-member whole-list rescan produced (O(members x
+            // edges); it was the last scan-class hotspot in the wideflat
+            // profile)
+            let mut by_tail: Vec<Vec<(usize, NodeId)>> = vec![Vec::new(); node_len];
+            for (i, e) in g.edges.iter().enumerate() {
+                by_tail[e.tail].push((i, e.head));
+            }
             let mut list = Vec::new();
             for &n in &members {
-                for (i, e) in g.edges.iter().enumerate() {
-                    if e.tail == n && member_set.contains(&e.head) {
-                        list.push((i, e.tail, e.head));
+                for &(i, head) in &by_tail[n] {
+                    if member_set.contains(&head) {
+                        list.push((i, n, head));
                     }
                 }
             }
