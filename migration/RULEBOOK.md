@@ -899,6 +899,89 @@ single-entry `gvlayout` plugin API:
       label_index.rs. **Next**: W4 rebase+adopt (in flight), then
       margin-fix rebase+close, then W6∥W7 briefs.
 
+  41. *margin-fix (render attrs) close ledger + four controller items
+      (2026-10-06, controller-run close):* the graph-level render
+      attribute wave — `margin` (emit.c:3229-3320, the full
+      init_job_pagination/setup_page consumer chain + gvprintdouble's
+      50-byte buffer incl. the SIGABRT regime) and round 2 `pad`
+      (emit.c:3290-3307, GRAPH units moving the whole pagination chain),
+      `pagedir` (pagecode's exactly-two-spelling read; the ignored-warning
+      fires at gvRenderJobs:4294 BEFORE every emit-time warning —
+      order-pinned), `dpi`/`resolution` (emit.c:3334-3353;
+      PageInfo.scale = zoom×dpi/72; the three ROUND chains take real dpi),
+      `-y`/Y_invert (-Tplain flips inside PS2INCH, -Tdot wraps the M0
+      yDir seam, -Tsvg byte-INVARIANT under Y_GOES_DOWN — probed
+      md5-identical), plus C's one-flag-per-token flag consumption
+      (input.c:279-280; `-y=1` rendered rc 0 where the port errored). 6
+      commits, rebased zero-conflict onto the W4 merge point, ff-merged @
+      **1b50cfe**; worktree removed, branch deleted at this close. 36
+      live-oracle pins (margin_c 16 + canvas_c 20); BASE evidence 16
+      red / 4 green (each item's red set proves its fix). Deferred +
+      README'd: -O auto output filename (gvdevice.c:84-115; the pin
+      asserts the divergence identity), -c/-P unported families. Gates
+      re-run personally on master @ 6ecd329: clippy 0; debug 481/0;
+      release 480/0; **ignored 127/0** (+36); sweep dot 454/455 + 1
+      DEV-004 + 0 failures. Witness: none (fix-wave class; the pin sets
+      + BASE evidence carry attestation).
+      **Erratum to #40**: the master-side "sweep osage 439/440" citation
+      was VACUOUS — sweep_formats.sh resolved corpus.list paths against
+      the INVOCATION cwd, so a run from the repo root turned every leg
+      into "can't open" on BOTH sides (rc 2 == rc 2, empty == empty) and
+      the byte tally passed at the full count (my run; W3's worktree-side
+      numbers were real, and the 720×3 witness differential carried the
+      substance). Fixed with $HERE resolution + a loud hard error on any
+      missing corpus file (W4 close commit 3fb3f06), verified
+      cwd-independent from `/`; real osage numbers on the 91-list:
+      **454/455 + 1 DEV-004 + 0**. The CRASH_FOR_CRASH named list
+      (merge-notes item 6) landed in the same commit: twopi
+      single-node-root ×5 formats judge PASS only on (ref rc 139 silent ∧
+      port rc 101 loud ∧ both stdouts empty); any other shape stays FAIL.
+      **generate_corpus.sh law bug (daf2bcd debt, found by margin-fix)**:
+      the mode tests were `[ -z "$ENGINES" ]` against a NUMERIC flag —
+      "0" is non-empty, so the default-mode M0 wipe and meta rewrite were
+      DEAD CODE and every run fell into the engines-mode meta-append that
+      cites M2_ENGINES before its default assignment (set -u abort on
+      plain `--engines`; the default path would have aborted at the next
+      full regen). Fixed @ **6ecd329** (`-eq 0` idiom + default hoisted);
+      default-mode regen verified live (meta rewritten corpus:91; canon
+      119 / dot 91 / svg 28 / plain 14; engine groups untouched).
+      **AD-3 (parked)**: the DOT engine panics on some random graphs —
+      mincross.rs:2385 `ND_order == window base + slot` (T11a's aliasing
+      debug pin), port rc 101 vs ref rc 0. Pre-existing (witness ruling-2
+      flag; invisible to W4's gates). Reproducer preserved at
+      /home/nzinfo/w4-witness-evidence/randiff/g004.gv. Either the
+      aliasing derivation missed a C case (cluster.c:242 class) or a real
+      port bug — a dot-owner fix task, not a wave regression.
+      **AD-4 (parked)**: the double-transcription collision. W4's twopi
+      carries its own neato-family stack (legal.rs 444 lines; the
+      obstacle family in its splines.rs 671) while W5's branch carries an
+      independent one (router/stress/matrix/kkdist + its legal variant).
+      Law: ONE transcription per C family; W5's is the correctness
+      baseline (probe-verified field-sides mask + swap_ends_p-constant-
+      false); the alignment round fires after W4's perf wave settles.
+      Two known C-source misreadings flagged to both sides to self-check:
+      dijkstra's 0-based "even slot = right child" parent formula
+      (dijkstra.c:36 — a 1-based (i-1)/2 misread yields FLT_MAX distances
+      on len-attributed graphs) and swap_ends_p ≡ false
+      (neatosplines.c:39-42 — the sflag/eflag swap is dotsplines.c:113's
+      dot-only mechanism).
+      **W4 state at this close**: merged @ 4ee4e52 with witness PASS
+      (3rd ruling: the implementer's root-cause REVERSAL verified against
+      C first-hand — agfstout reads out_seq only (edge.c:26-37), so
+      init.rs's out-image walk was correct and Comp::new already matched
+      agfstedge's block order; the true defect was the equiv-map
+      arena-order walk, fixed by shared `per_tail_edge_walk` at the four
+      per-tail loops; differential 460 graphs / 1380 legs → 0 diff with
+      162 refusal legs rc+stdout+stderr byte-equal; the concentrate
+      global (input.c:700-701 → postproc.c:104) wiring landed as the
+      differential's 4th find) — but **OFFICIALS BLOCKED**: ENGINE=twopi
+      TOTAL ratio_perf **8.00** (ceiling 2.0; wideflat-m 30.6, real by
+      single-shot probe under equal load — an algorithmic-complexity gap,
+      not noise). Perf-fix round in flight; W4's own ledger entry lands
+      with its green officials (#42). Master merged W4's full gate
+      battery: debug 481/0, release 480/0, ignored 91/0, sweep
+      twopi+osage 903/910 + 5 CRASH_FOR_CRASH + 2 DEV-004 + 0.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
