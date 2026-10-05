@@ -1025,6 +1025,33 @@ single-entry `gvlayout` plugin API:
       them earlier would create a third parallel neato-family
       transcription.**
 
+  43. *t-perf-ccomps close ledger (2026-10-06, controller-run close):*
+      the #42 reported shared-surface item, fixed as its own mini-wave @
+      **5558767** (+145/−22 support/ccomps.rs, +16 twopi/mod.rs). Three
+      O(N·E) full-list scans became O(N+E): `dfs` (a CSR `WalkIndex`
+      built once per `scan`), `node_induce` (one O(E) position index),
+      and twopi's multi-CC induced build (per-tail arena-order buckets).
+      The semantic trap was audited BEFORE coding (as instructed): the
+      retired form's per-node filter block ran to completion atomically
+      (mark-on-push pops each node once, no cursor reuse, no
+      restart-from-head), so bucket+sequential consumption is EXACTLY
+      the old candidate sequence, and C's agnxtout cursor never re-asks
+      a node either — contract documented on WalkIndex. Byte-neutrality:
+      perf-corpus 30/30 per step, all suites (my re-run on master:
+      debug 481/0, release 480/0, ignored 127/0, clippy 0), randiff
+      220+400 graphs 0 diff, sweep twopi/dot/osage/patchwork clean.
+      Perf: wideflat-m -Ktwopi wall 0.565s → 0.263s stepwise (dfs →
+      node_induce → induced; now UNDER ref's 0.289s; profile has no
+      scan-class symbol above 2%). **Officials** (controller,
+      2026-10-06): ENGINE=twopi **TOTAL 0.50** (was 0.71), ENGINE=dot
+      **TOTAL 0.73** (no regression) — both appended to BASELINE.
+      Worktree removed, branch deleted at this close. Note: a fresh
+      worktree's first debug run shows 2 environmental reds
+      (goldens_corpus_sync + the adjust reference) until the gitignored
+      ref-root/golden links are populated from the master checkout —
+      recorded so the next worktree opener doesn't chase it as a
+      regression.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
