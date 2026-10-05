@@ -154,7 +154,7 @@ impl Engine {
     pub fn landed(self) -> bool {
         !matches!(
             self,
-            Engine::Neato | Engine::Fdp | Engine::Sfdp | Engine::Circo | Engine::Osage
+            Engine::Neato | Engine::Fdp | Engine::Sfdp | Engine::Circo
         )
     }
 }

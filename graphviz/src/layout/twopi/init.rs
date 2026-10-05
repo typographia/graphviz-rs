@@ -631,19 +631,13 @@ pub(crate) fn twopi_init_node_edge(
         common_init_node(g, id, &mut rows, diag)?;
     }
     // twopiinit.c:48-52 — per node in creation order, per out-edge in
-    // agfstout order ((head AGSEQ, edge AGSEQ) — RULEBOOK §2)
-    let node_len = n_nodes;
-    let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); node_len];
-    for (i, e) in g.edges.iter().enumerate() {
-        out_edges[e.tail].push(i);
-    }
-    for list in out_edges.iter_mut() {
-        list.sort_by_key(|&i| (g.edges[i].head, i));
-    }
-    for list in &out_edges {
-        for &i in list {
-            common_init_edge(g, i, &mut rows, diag);
-        }
+    // agfstout order ((head AGSEQ, edge AGSEQ) — RULEBOOK §2).  The walk is
+    // OUT-IMAGES ONLY: `installedge` files an edge's out image under its
+    // declared tail and its in image under the head's in_seq (edge.c:166-183),
+    // which `agfstout` never reads — so `common_init_edge` runs once per
+    // edge, never twice.
+    for i in super::per_tail_edge_walk(g) {
+        common_init_edge(g, i, &mut rows, diag);
     }
     // common_init_edge's chkPort warnings (utils.c:555-556/:563-564 inside
     // the port attach) — collected in the same per-tail walk.

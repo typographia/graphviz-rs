@@ -328,8 +328,8 @@ fn spline_edges1(
         g.attr(&[], AttrCat::Graph, "sep"),
         g.attr(&[], AttrCat::Graph, "esep"),
     );
-    // :749-751 — resolvePorts per edge
-    for i in 0..rows.edges.len() {
+    // :749-751 — resolvePorts per edge, in the per-tail agfstout walk
+    for i in super::per_tail_edge_walk(g) {
         resolve_ports(g, i, rows);
     }
     // :753-771 — the equivalence map: `equivEdge` coalesces same-endpoint
@@ -337,11 +337,17 @@ fn spline_edges1(
     // the FIRST edge stored under a key (neatosplines.c:113-122), and
     // each twin increments the leader (:764-768) — so a leader's count is
     // its class size and every twin's stays 0.
+    //
+    // THE WALK CARRIES THE ORDER: the loop is per node in creation order,
+    // per agfstout edge (:755-757), so an undirected multi-edge's chain
+    // members link in the per-tail order, not the root arena order (the
+    // `graph{a--b;b--a;a--b}` chain: C links 0→1→2, arena order would link
+    // 0→2→1 and swap the fan's middle/outer splines).
     let mut count: Vec<i32> = vec![0; rows.edges.len()];
     let mut to_virt: Vec<Option<usize>> = vec![None; rows.edges.len()];
     // (key, leader edge) — the Dtoset's stored item
     let mut keys: Vec<(EquivKey, usize)> = Vec::with_capacity(rows.edges.len());
-    for i in 0..rows.edges.len() {
+    for i in super::per_tail_edge_walk(g) {
         let key = equiv_key(g, i, rows);
         match keys.iter().find(|(k, _)| *k == key) {
             None => {
@@ -513,22 +519,23 @@ fn spline_edges_(
         }
     }
     // :628-637 — the path-finding pass: `ED_path(e) = getPath(e, vconfig,
-    // true)` — the endpoints from the (synced) `ND_coord` field
+    // true)` — the endpoints from the (synced) `ND_coord` field, in the
+    // per-tail agfstout walk (:638-641)
     let paths: Vec<Option<Vec<Pt>>> = if vconfig.is_some() {
         let cfg = vconfig.as_ref().expect("vconfig");
-        (0..rows.edges.len())
-            .map(|i| {
-                let e = &g.edges[i];
-                let p = add_pt(rows.nodes[e.tail].coord, rows.edges[i].tail_port.p);
-                let q = add_pt(rows.nodes[e.head].coord, rows.edges[i].head_port.p);
-                Some(pathplan::pobspath(cfg, p, lim[e.tail], q, lim[e.head]))
-            })
-            .collect()
+        let mut paths: Vec<Option<Vec<Pt>>> = vec![None; rows.edges.len()];
+        for i in super::per_tail_edge_walk(g) {
+            let e = &g.edges[i];
+            let p = add_pt(rows.nodes[e.tail].coord, rows.edges[i].tail_port.p);
+            let q = add_pt(rows.nodes[e.head].coord, rows.edges[i].head_port.p);
+            paths[i] = Some(pathplan::pobspath(cfg, p, lim[e.tail], q, lim[e.head]));
+        }
+        paths
     } else {
         vec![None; rows.edges.len()]
     };
     // :641-673 — the drawing pass, per node in creation order, per
-    // agfstout edge (the arena's per-tail order)
+    // agfstout edge (the out-dict's (AGSEQ(head), AGSEQ(edge)) order)
     let nodesep = nodesep_of(g);
     draw_pass(
         g,
@@ -566,58 +573,75 @@ fn draw_pass(
 ) -> Result<(), LayoutFailure> {
     let mut ed_spl: Vec<Option<Bezier>> = vec![None; rows.edges.len()];
     let mut scratch = RouteScratch::default();
-    let n_nodes = rows.nodes.len();
-    for n in 0..n_nodes {
-        for i in 0..rows.edges.len() {
-            let e = &g.edges[i];
-            if e.tail != n {
-                continue;
-            }
-            if use_edges && ed_spl[i].is_some() {
-                // :645-652 — the useEdges reuse (Nop > 1): unreachable
-            } else if count[i] == 0 {
-                continue; // :653-654 — only do representative
-            } else if n == e.head {
-                // :655-656 — makeSelfArcs(e, GD_nodesep(g->root))
-                let chain = chain_of(i, to_virt);
-                make_self_arcs(g, rows, &chain, nodesep, count[i], concentrate, &mut ed_spl, bb, out);
-            } else if let Some(_line) = &paths[i] {
-                // :657-680 — the vconfig arm; the HAVE_GTS block is dead
-                // (overlap.c undef), so the plain per-member walk
-                let cnt = if concentrate { 1 } else { count[i] };
-                let mut e0 = i;
-                for _ in 0..cnt {
-                    // each member routes its OWN ED_path (makeSpline reads
-                    // ED_path(e0), neatosplines.c:550)
-                    let member_line = paths[e0].clone();
-                    if let Some(member_line) = &member_line {
-                        if et == EDGETYPE_SPLINE {
-                            make_spline(
-                                g,
-                                rows,
-                                e0,
-                                member_line,
-                                &obs,
-                                &mut ed_spl,
-                                &mut scratch,
-                                bb,
-                                out,
-                                sink,
-                            )?;
-                        } else {
-                            make_polyline(g, rows, e0, _line, &mut ed_spl, bb, out);
-                        }
-                    }
-                    match to_virt[e0] {
-                        Some(next) => e0 = next,
-                        None => break,
+    // :641-642 — the drawing pass walks per node in creation order, per
+    // agfstout edge (the out-dict's (AGSEQ(head), AGSEQ(edge)) order)
+    for i in super::per_tail_edge_walk(g) {
+        let e = &g.edges[i];
+        let n = e.tail;
+        if use_edges && ed_spl[i].is_some() {
+            // :645-652 — the useEdges reuse (Nop > 1): unreachable
+        } else if count[i] == 0 {
+            continue; // :653-654 — only do representative
+        } else if n == e.head {
+            // :655-656 — makeSelfArcs(e, GD_nodesep(g->root))
+            let chain = chain_of(i, to_virt);
+            make_self_arcs(
+                g,
+                rows,
+                &chain,
+                nodesep,
+                count[i],
+                concentrate,
+                &mut ed_spl,
+                bb,
+                out,
+            );
+        } else if let Some(_line) = &paths[i] {
+            // :657-680 — the vconfig arm; the HAVE_GTS block is dead
+            // (overlap.c undef), so the plain per-member walk
+            let cnt = if concentrate { 1 } else { count[i] };
+            let mut e0 = i;
+            for _ in 0..cnt {
+                // each member routes its OWN ED_path (makeSpline reads
+                // ED_path(e0), neatosplines.c:550)
+                let member_line = paths[e0].clone();
+                if let Some(member_line) = &member_line {
+                    if et == EDGETYPE_SPLINE {
+                        make_spline(
+                            g,
+                            rows,
+                            e0,
+                            member_line,
+                            &obs,
+                            &mut ed_spl,
+                            &mut scratch,
+                            bb,
+                            out,
+                            sink,
+                        )?;
+                    } else {
+                        make_polyline(g, rows, e0, _line, &mut ed_spl, bb, out);
                     }
                 }
-            } else {
-                // :681-683 — makeStraightEdge(g, e, edgetype, &sinfo)
-                let chain = chain_of(i, to_virt);
-                make_straight_edge(g, rows, &chain, et, concentrate, nodesep, &mut ed_spl, bb, out);
+                match to_virt[e0] {
+                    Some(next) => e0 = next,
+                    None => break,
+                }
             }
+        } else {
+            // :681-683 — makeStraightEdge(g, e, edgetype, &sinfo)
+            let chain = chain_of(i, to_virt);
+            make_straight_edge(
+                g,
+                rows,
+                &chain,
+                et,
+                concentrate,
+                nodesep,
+                &mut ed_spl,
+                bb,
+                out,
+            );
         }
     }
     // the splines land in the caller's output (the ctx split above keeps

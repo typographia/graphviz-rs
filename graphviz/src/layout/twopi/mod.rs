@@ -52,6 +52,12 @@ use init::{NodeRow, Tables};
 /// [`LayoutEngine`].
 #[allow(clippy::too_many_lines)]
 pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    // graph_init's Concentrate slice (input.c:700-701): `p = agget(g,
+    // "concentrate"); Concentrate = mapbool(p);` — the process global the
+    // post pass's `lost %s %s edge` gate (postproc.c:104) reads, set
+    // before the engine like the rest of graph_init.
+    ctx.concentrate =
+        crate::common::map_bool(g.attr(&[], AttrCat::Graph, "concentrate").unwrap_or(""));
     // graph_init's do_graph_label slice (input.c:709, :830-905) — C runs it
     // BEFORE the engine (the patchwork twin's placement), so even the
     // early-return graph carries the root label record.
@@ -306,7 +312,7 @@ panic!(
     }
 
     // ---- dotneato_postprocess (twopiinit.c:152) ----
-    let mut st = build_post_state(g, &rows, &splines, edge_type)?;
+    let mut st = build_post_state(g, &rows, &splines, edge_type, ctx.concentrate)?;
     st.graphs[0].label = root_label.label;
     st.graphs[0].label_pos = root_label.label_pos;
     st.has_labels |= root_label.has_labels_bit;
@@ -322,6 +328,25 @@ panic!(
     ctx.diagnostics = diag;
     attach_rows(g, &st, &rows, &splines);
     Ok(())
+}
+
+/// C's per-tail root walk `for (n = agfstnode(g); ...) for (e = agfstout(g,
+/// n); ...)` — the edge order every twopi/neato-spline root loop uses
+/// (twopiinit.c:48-52; neatosplines.c:638-641, :641-673, :749-751,
+/// :755-771): per node in creation order, its out-edges in the out-dict's
+/// `(AGSEQ(head), AGSEQ(edge))` order (edge.c:388-402).  Every edge
+/// appears EXACTLY ONCE — `installedge` files the out image under the
+/// declared tail only (edge.c:166-183); the in image lands in the head's
+/// `in_seq`, which `agfstout` never reads.
+pub(crate) fn per_tail_edge_walk(g: &Graph) -> Vec<usize> {
+    let mut by_tail: Vec<Vec<usize>> = vec![Vec::new(); g.iter_nodes().count()];
+    for (i, e) in g.edges.iter().enumerate() {
+        by_tail[e.tail].push(i);
+    }
+    for list in by_tail.iter_mut() {
+        list.sort_by_key(|&i| (g.edges[i].head, i));
+    }
+    by_tail.into_iter().flatten().collect()
 }
 
 /// `findRootNode` (twopiinit.c:61-69): the first member whose
@@ -477,6 +502,7 @@ fn build_post_state(
     rows: &Tables,
     spl: &SplineOut,
     edge_type_used: u16,
+    concentrate: bool,
 ) -> Result<PostState, LayoutFailure> {
     let n_nodes = rows.nodes.len();
     let n_edges = rows.edges.len();
@@ -536,7 +562,10 @@ fn build_post_state(
         // `rankdir=` is set (the patchwork shape)
         rankdir: 0,
         state_gvsplines: true,
-        concentrate: false,
+        // the process global `Concentrate` (input.c:700-701) — map_edge's
+        // `lost %s %s edge` gate (postproc.c:104) reads it, so a
+        // concentrate run with twin edges stays silent like C's
+        concentrate,
         et: edge_type_used,
         has_labels: rows.has_labels | g.layout.has_labels,
         edge_labels_done: false,

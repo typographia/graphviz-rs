@@ -294,7 +294,7 @@ fn poly_kind_regular_gate() {
     );
 }
 
-/// B1 (the W4 review):/// B1 (the W4 review): findRootNode HITTING on a multi-component graph —
+/// B1 (the W4 review): findRootNode HITTING on a multi-component graph —
 /// the returned node must be a NodeId, not a member position (the ncc==1
 /// gate never caught the confusion because position == NodeId there).
 #[test]
@@ -352,7 +352,7 @@ fn size_comma_match_semantics() {
     assert_same(&["-Ktwopi", "-Tsvg"], "digraph { ratio=fill; size=\"6,9\"; a -> b }\n");
 }
 
-/// The not-found root warning pair/// The not-found root warning pair: the newline-less
+/// The not-found root warning pair: the newline-less
 /// `specified root node "zz" was not found.` + the AGPREV continuation
 /// `Using default calculation for root node\n` — one stderr line, and the
 /// default calculation still writes the chosen center back.
