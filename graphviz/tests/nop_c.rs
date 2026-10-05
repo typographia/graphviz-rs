@@ -54,6 +54,7 @@ use std::process::{Command, Stdio};
 
 use graphviz::cgraph::parser::{parse_dot, parse_dot_named_with_warnings};
 use graphviz::cgraph::write::agwrite;
+use graphviz::cgraph::model::AttrCat;
 use graphviz::gvc::{Engine, LayoutFailure, layout};
 
 /// Resolves a path under `cross-validate/`, which lives in the repository
@@ -711,7 +712,6 @@ fn nop_failure_diagnostics_in_c_order() {
 fn layout_reports_unimplemented_engines() {
     let mut g = parse_dot("digraph{a}").expect("parse");
     for engine in [Engine::Neato, Engine::Fdp, Engine::Sfdp, Engine::Circo] {
->>>>>>> a63a635 (W4 witness closeout: remove six stray root scratch artifacts + fix the nop_c landed-engine pin (Twopi left the unimplemented list at W4; the landed contract asserted instead))
         // T1 moved the failure type to `crate::layout` with the contract;
         // `Unimplemented` now carries the engine's canonical spelling, which
         // is exactly the text the CLI's boundary message prints
@@ -753,21 +753,17 @@ fn osage_layout_is_landed() {
         "osage must place every node, got {:?}",
         g.layout.pos
     );
+}
 
-/// W4: the twopi engine's landed contract — `layout` computes the radial
-/// layout in place (the model's canon-visible mutation is the root
-/// writeback), instead of the W2-era stub refusal.
+/// Twopi landed at W4 behind the plugin table; this entry (the pre-`Job`
+/// seam the tests use) must route to it identically — the root writeback
+/// (twopiinit.c:150-151) is the canon-visible mutation.
 #[test]
 fn twopi_layout_is_landed() {
     let mut g = parse_dot("graph { root=\"\"; a -- b }").expect("parse");
     layout(&mut g, Engine::Twopi).expect("twopi layout");
     // the root writeback (twopiinit.c:150-151) — the canon-visible mutation
-    let root = g
-        .subgraph(&[])
-        .attrs
-        .own
-        .get("root")
-        .expect("root attr written back");
+    let root = g.attr(&[], AttrCat::Graph, "root").expect("root written back");
     assert_eq!(root, "a");
 }
 

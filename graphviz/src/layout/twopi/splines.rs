@@ -1064,7 +1064,7 @@ fn make_straight_edge(
             penwidth,
             arrowsize,
             arrowsize,
-            bb,
+            bb, false,
         );
         ed_spl[i] = Some(b.clone());
         out.spl[i] = Some(Spline {
@@ -1161,7 +1161,7 @@ fn make_spline(
         penwidth,
         arrowsize,
         arrowsize,
-        bb,
+        bb, false,
     );
     ed_spl[e] = Some(b.clone());
     out.spl[e] = Some(Spline { list: vec![b], bb: *bb });
@@ -1206,7 +1206,7 @@ fn make_polyline(
         penwidth,
         arrowsize,
         arrowsize,
-        bb,
+        bb, false,
     );
     ed_spl[e] = Some(b.clone());
     _out.spl[e] = Some(Spline { list: vec![b], bb: *bb });

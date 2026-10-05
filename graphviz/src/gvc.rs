@@ -476,6 +476,9 @@ impl LayoutEngine for OsageEngine {
     /// `osage_cleanup` (osageinit.c:349-358) + `cleanup_graphs` (:339-347)
     /// free the spline/label records and the GD_clust array — Rust ownership
     /// drops them with the engine's tables; the documented no-op analog.
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+
 impl LayoutEngine for TwopiEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         // twopi_layout (twopiinit.c:71-153) — the radial pipeline

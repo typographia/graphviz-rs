@@ -97,7 +97,7 @@ pub fn self_left(
         label_positions.push(label_pos);
         out.push(clip_and_install(
             &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
-            arrowsize, arrowsize, bb,
+            arrowsize, arrowsize, bb, false,
         ));
     }
     (out, label_positions)
@@ -173,7 +173,7 @@ pub fn self_top(
         label_positions.push(label_pos);
         out.push(clip_and_install(
             &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
-            arrowsize, arrowsize, bb,
+            arrowsize, arrowsize, bb, false,
         ));
     }
     (out, label_positions)
@@ -235,7 +235,7 @@ pub fn self_bottom(
         label_positions.push(label_pos);
         out.push(clip_and_install(
             &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
-            arrowsize, arrowsize, bb,
+            arrowsize, arrowsize, bb, false,
         ));
     }
     (out, label_positions)
@@ -433,7 +433,7 @@ pub fn self_right(
         label_positions.push(label_pos);
         out.push(clip_and_install(
             &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
-            arrowsize, arrowsize, bb,
+            arrowsize, arrowsize, bb, false,
         ));
     }
     (out, label_positions)
