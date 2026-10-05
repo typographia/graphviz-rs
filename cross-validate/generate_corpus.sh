@@ -89,6 +89,10 @@ for arg in "$@"; do
   esac
 done
 
+# The per-engine group list — resolved BEFORE any use (the meta-append at the
+# golden loop cites it under `set -u`, and the engines section reuses it).
+M2_ENGINES="${M2_ENGINES:-neato fdp sfdp twopi circo patchwork osage}"
+
 # ---------------------------------------------------------------- corpus 重建
 if [ "$GOLDEN_ONLY" -eq 0 ]; then
   [ -d "$CORPUS" ] || mkdir -p "$CORPUS"
@@ -129,7 +133,9 @@ N_CORPUS=$(wc -l < "$LIST")
 # (91→90)。自此引擎波对 M0 组只有增量权;全量替换只属于默认模式。
 for d in canon dot svg plain; do
   mkdir -p "$GOLDEN/$d"
-  if [ -z "$ENGINES" ]; then
+  # numeric idiom — ENGINES holds 0/1, and `[ -z "0" ]` is FALSE, which made
+  # the default-mode wipe dead code (margin-fix finding, 2026-10-06)
+  if [ "$ENGINES" -eq 0 ]; then
     find "$GOLDEN/$d" -maxdepth 1 -type f -delete
   fi
 done
@@ -149,7 +155,7 @@ gen() {
 }
 
 # meta 只在默认(全量)模式下重写;engines 模式增量追加标记行,不清史。
-if [ -z "$ENGINES" ]; then
+if [ "$ENGINES" -eq 0 ]; then
   {
     echo "# golden/_meta.txt — 由 cross-validate/generate_corpus.sh 生成,勿手编"
     echo "anchor: graphviz 16.1.0 @ e41c710710be080ad37af1b51c6e2f8beffa9ee5"
