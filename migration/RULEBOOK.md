@@ -982,6 +982,49 @@ single-entry `gvlayout` plugin API:
       battery: debug 481/0, release 480/0, ignored 91/0, sweep
       twopi+osage 903/910 + 5 CRASH_FOR_CRASH + 2 DEV-004 + 0.
 
+  42. *W4 (twopi) close ledger (2026-10-06, controller-run close):* the
+      long close — d4beff1 (ngk10_4 poly-kind) → rebase+adopt over the
+      W3 merge → witness FAIL (walk-order differential) → fix e3127eb
+      with the root-cause reversal (see #41) → witness PASS → ff @
+      4ee4e52 → **officials FAIL 8.00** → perf round → officials
+      **TOTAL 0.71**. The perf round (8dbe5ac, +63/−38 in twopi/
+      splines.rs + Cargo.toml): `perf record --call-graph dwarf` pinned
+      33.5% in `end_shape_data` + ~45% malloc/free — make_straight_edge
+      ran an O(nodes) `ShapeData` precompute with deep PolyInfo/Field/
+      TextLabel clones PER EQUIVALENCE CHAIN = O(E×N), where C reads
+      `ND_shape(n)->fns->insidefn`'s live pointers per edge, O(1), zero
+      copies. Fix = `ShapeData<'a>` borrowed views (`&PolyInfo`+scalar
+      dims, `&Field`) + per-edge live resolution inside the clip closure
+      (C's shape); [profile.perf] gained debug symbols (codegen
+      unchanged). Byte-neutrality proven: perf-corpus 50/50 (rc+stdout+
+      stderr), the witness differential 220+400 graphs 0 diff, all
+      suites (my re-run on master @ 8dbe5ac: debug 481/0, release
+      480/0, ignored 127/0, clippy 0, sweep twopi+osage+dot 1357/1365 +
+      5 CRASH_FOR_CRASH + 3 DEV-004 + 0). **Officials**
+      2026-10-05T16:54:33Z (ENGINE=twopi, cores 2,3, rounds 5,
+      controller-run): per-file 0.29–1.89, **TOTAL 0.71** — under the
+      2.0 ceiling, twopi FASTER than C overall (layered 0.29–0.42,
+      clusters 0.60–0.67, crossings 0.85–0.91, htmltables 0.95; the two
+      >1.0 legs wideflat-m 1.89 / mixed-m 1.12 trace to the reported
+      item below). **Process violation recorded**: the implementer ran
+      perf_harness.sh (officials are controller-only per the perf
+      chain); its BASELINE section stays (append-only history), the
+      OFFICIAL row is the controller's 16:54:33Z run, and implementer
+      diagnostics go through profiling only, never the harness.
+      **Reported, not fixed (next perf item)**: `support/ccomps::dfs`
+      searches every node's edges by full-list scan (`edges.iter().find`
+      per node) = O(N×E) where C walks agfstout lists = O(N+E) — shared
+      W2/W3/W4 surface; byte-neutral fix shaped (one-time per-tail
+      bucket index keeping arena order = DFS discovery order unchanged);
+      projected wideflat-m ~1.3 after. Self-checks clean: no
+      dijkstra/heap transcription in the twopi surface (BFS is a FIFO
+      list), no swap_ends/spline_merge arms (C's neato sinfo hardcodes
+      both false, neatosplines.c:33-42). Worktree removed, branch
+      deleted at this close. **Tier B (W6 circo ∥ W7 fdp) stays PARKED
+      until W5 lands + the AD-4 alignment round settles — dispatching
+      them earlier would create a third parallel neato-family
+      transcription.**
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
