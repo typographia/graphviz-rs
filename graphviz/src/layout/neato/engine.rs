@@ -1686,7 +1686,7 @@ fn postprocess(
     // arena mid-run, so stale entries of since-deleted edges are dropped
     // (C's per-component ED_spl dies with the component subgraphs at
     // neatoinit.c:1420-1426)
-    root_bb = ((0.0f64, 0.0f64), (0.0f64, 0.0f64));
+    root_bb = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
     let mut head_label_pos: Vec<Option<Pt>> = (0..n_edges).map(|_| None).collect();
     let mut tail_label_pos: Vec<Option<Pt>> = (0..n_edges).map(|_| None).collect();
     let mut head_label_set: Vec<bool> = vec![false; n_edges];
@@ -1721,6 +1721,11 @@ fn postprocess(
         root_bb.0 .1 = root_bb.0 .1.min(outcome.bb.0 .1);
         root_bb.1 .0 = root_bb.1 .0.max(outcome.bb.1 .0);
         root_bb.1 .1 = root_bb.1 .1.max(outcome.bb.1 .1);
+    }
+    // no outcome at all (an empty graph): C's (0,0)-(0,0) early return
+    // (utils.c:641-645)
+    if root_bb.1 .0 < root_bb.0 .0 {
+        root_bb = ((0.0, 0.0), (0.0, 0.0));
     }
     // the GD_has_labels bits ride the RECORDS' existence (utils.c:537-548)
     if head_label_pos.iter().any(|p| p.is_some()) {
