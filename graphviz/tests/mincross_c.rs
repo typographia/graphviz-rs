@@ -162,3 +162,174 @@ fn interclust_cycle_canon_matches_oracle() {
         "}\n",
     ));
 }
+
+/// AD-3 (the random-corpus dot panic wave): the multi-component class the
+/// witness's randiff corpus found (`g004.gv` — three components, `nodesep=1`,
+/// a `weight=0` edge, mixed shapes).  C orders the per-component windows with
+/// WINDOW-LOCAL `ND_order` stamps (install_in_rank, mincross.c:1163, inside
+/// init_mccomp's advanced window, mincross.c:423-433) — the debug pin used
+/// to demand the cluster form's root coordinates (cluster.c:236-242) and
+/// tripped `ND_order == window base + slot` on the second component.  The
+/// layout bytes were and are exact; the pins freeze the class.
+///
+/// Every leg is byte-compared in all three structural formats, exit 0 both
+/// sides (the reference's rc 0 is the oracle the panic used to deny).
+fn ad3_pin(src: &str) {
+    for fmt in ["canon", "svg", "plain"] {
+        let run = |bin: &Path| {
+            let mut child = Command::new(bin)
+                .arg("-Kdot")
+                .arg(format!("-T{fmt}"))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .expect("spawn dot");
+            child
+                .stdin
+                .as_mut()
+                .expect("stdin piped")
+                .write_all(src.as_bytes())
+                .expect("write stdin");
+            child.wait_with_output().expect("wait dot")
+        };
+        let expected = run(&oracle());
+        assert!(
+            expected.status.success(),
+            "oracle rc != 0 for {fmt}: {}",
+            String::from_utf8_lossy(&expected.stderr)
+        );
+        let got = run(&Path::new(env!("CARGO_BIN_EXE_dot")));
+        assert!(
+            got.status.success(),
+            "our dot rc != 0 for {fmt}: {}",
+            String::from_utf8_lossy(&got.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&got.stdout),
+            String::from_utf8_lossy(&expected.stdout),
+            "{fmt} bytes diverge from the oracle"
+        );
+    }
+}
+
+/// The g004 reproducer verbatim.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn ad3_multicomponent_random_reproducer() {
+    ad3_pin(concat!(
+        "graph G {\n",
+        "  nodesep=1;\n",
+        "  n1 [shape=box];\n",
+        "  n0 -- n4;\n",
+        "  n4 -- n1 [weight=7];\n",
+        "  n2 -- n1;\n",
+        "  n3 -- n2;\n",
+        "  n7 [shape=box];\n",
+        "  n8 [shape=ellipse, regular=true];\n",
+        "  n8 -- n6;\n",
+        "  n8 -- n11;\n",
+        "  n11 -- n7;\n",
+        "  n11 -- n8;\n",
+        "  n16 -- n17;\n",
+        "  n15 -- n12;\n",
+        "  n17 -- n12;\n",
+        "  n15 -- n14;\n",
+        "  n17 -- n15 [weight=0];\n",
+        "  n14 -- n17;\n",
+        "  n17 -- n13;\n",
+        "  n12 -- n15;\n",
+        "  n13 -- n16;\n",
+        "  n16 -- n14;\n",
+        "  n14 -- n12;\n",
+        "  n13 -- n15;\n",
+        "}\n",
+    ));
+}
+
+/// Nearby form: the weight=0 edge dropped (no constrained flat edge; the
+/// component advance and the reorder pin stay).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn ad3_multicomponent_no_weight0() {
+    ad3_pin(concat!(
+        "graph G {\n",
+        "  nodesep=1;\n",
+        "  n1 [shape=box];\n",
+        "  n0 -- n4;\n",
+        "  n4 -- n1 [weight=7];\n",
+        "  n2 -- n1;\n",
+        "  n3 -- n2;\n",
+        "  n16 -- n17;\n",
+        "  n15 -- n12;\n",
+        "  n17 -- n12;\n",
+        "  n15 -- n14;\n",
+        "  n14 -- n17;\n",
+        "  n17 -- n13;\n",
+        "  n12 -- n15;\n",
+        "  n13 -- n16;\n",
+        "  n16 -- n14;\n",
+        "  n14 -- n12;\n",
+        "  n13 -- n15;\n",
+        "}\n",
+    ));
+}
+
+/// Nearby form: nodesep dropped, self-loop added, a fourth single-node
+/// component (a deeper first-component advance before the trip rank).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn ad3_multicomponent_four_components() {
+    ad3_pin(concat!(
+        "graph G {\n",
+        "  n1 [shape=box];\n",
+        "  n0 -- n4;\n",
+        "  n4 -- n1 [weight=7];\n",
+        "  n2 -- n1;\n",
+        "  n3 -- n2;\n",
+        "  n16 -- n17;\n",
+        "  n15 -- n12;\n",
+        "  n17 -- n12;\n",
+        "  n15 -- n14;\n",
+        "  n17 -- n15 [weight=0];\n",
+        "  n14 -- n17;\n",
+        "  n17 -- n13;\n",
+        "  n12 -- n15;\n",
+        "  n13 -- n16;\n",
+        "  n16 -- n14;\n",
+        "  n14 -- n12;\n",
+        "  n13 -- n15;\n",
+        "  n11 -- n11;\n",
+        "  z1;\n",
+        "}\n",
+    ));
+}
+
+/// Nearby form: the same shape spelled directed (the component phase and
+/// its local stamps are spelling-independent).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn ad3_multicomponent_directed() {
+    ad3_pin(concat!(
+        "digraph G {\n",
+        "  nodesep=1;\n",
+        "  n1 [shape=box];\n",
+        "  n0 -> n4;\n",
+        "  n4 -> n1 [weight=7];\n",
+        "  n2 -> n1;\n",
+        "  n3 -> n2;\n",
+        "  n16 -> n17;\n",
+        "  n15 -> n12;\n",
+        "  n17 -> n12;\n",
+        "  n15 -> n14;\n",
+        "  n17 -> n15 [weight=0];\n",
+        "  n14 -> n17;\n",
+        "  n17 -> n13;\n",
+        "  n12 -> n15;\n",
+        "  n13 -> n16;\n",
+        "  n16 -> n14;\n",
+        "  n14 -> n12;\n",
+        "  n13 -> n15;\n",
+        "}\n",
+    ));
+}

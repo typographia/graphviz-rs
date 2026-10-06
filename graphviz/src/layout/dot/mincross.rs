@@ -1210,7 +1210,7 @@ impl Xt {
     /// build: `transpose_step_xt` carries `(node, slot)` for `left`, and its
     /// `right` read at slot `i + 1` is untouched by the step's earlier
     /// exchanges (they reach slots ≤ `i` — C's own live-array read).
-    fn build(&mut self, st: &DotState, w: Win, r: i32, n: i32) {
+    fn build(&mut self, st: &DotState, w: Win, gi: GraphIx, r: i32, n: i32) {
         self.off_in.clear();
         self.off_in.push(0);
         self.off_out.clear();
@@ -1220,13 +1220,20 @@ impl Xt {
         let row =
             &st.graphs[w.storage].rank[r].v[w.base as usize..(w.base + n) as usize];
         for (i, &u) in row.iter().enumerate() {
-            // The reorder pin (ND_order == window base + slot) at build time;
-            // exchanges inside the step preserve it for every slot they have
-            // not reached, which is all the snapshot needs.
+            // The reorder pin at build time, in the phase's own coordinates
+            // (slot-local over the graph's own array, base-offset for a
+            // cluster window into the root — see reorder's pin note); the
+            // exchanges inside the step preserve it for every slot they
+            // have not reached, which is all the snapshot needs.
+            let order_pin = if w.storage == gi {
+                i as i32
+            } else {
+                w.base + i as i32
+            };
             debug_assert_eq!(
                 st.node[u].order,
-                w.base + i as i32,
-                "F-1 snapshot: ND_order == window base + slot"
+                order_pin,
+                "F-1 snapshot: ND_order == the phase's reorder pin"
             );
             for &e in &st.node[u].inn {
                 let t = st.edge[e].tail;
@@ -1435,7 +1442,7 @@ fn transpose_step_xt(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r
     let mut xt = std::mem::take(&mut mcc.xt);
     if n > 1 {
         let w = mcc.win(st, gi, r);
-        xt.build(st, w, r, n);
+        xt.build(st, w, gi, r, n);
     }
     let mut left = if n > 0 { mcc.v_get(st, gi, r, 0) } else { NULLV };
     // `left`'s slot in the snapshot; the two move together (`right` is always
@@ -2376,21 +2383,42 @@ fn reorder(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, rev
                 let p1 = *Mcc::mval(st, lp_node);
                 let p2 = *Mcc::mval(st, rp_node);
                 if p1 > p2 || (p1 >= p2 && reverse) {
-                    // exchange writes the array at ND_order positions.  ND_order
-                    // is the ROOT-array slot (merge_ranks stamps `pos` starting
-                    // at ipos, cluster.c:242 aliases the cluster window there),
-                    // so it equals window base + slot: base = 0 for the root
-                    // graph, ipos for a cluster (the mincross.c:645 invariant
-                    // transpose_step asserts, in root coordinates).
+                    // exchange writes the array at ND_order positions, so the
+                    // port pins ND_order to the phase's own coordinates.
+                    // The reorder pin, in the phase's own coordinates.  C
+                    // stamps ND_order WINDOW-LOCALLY during the component
+                    // phase (install_in_rank, mincross.c:1163, inside
+                    // init_mccomp's advanced window, mincross.c:429) and in
+                    // ROOT coordinates for the cluster windows (merge_ranks
+                    // stamps at ipos, cluster.c:236-242) and after merge2
+                    // (mincross.c:826-828, v = av re-stamped 0..n).  The
+                    // window's storage graph separates the regimes: a
+                    // window over the walked graph's own array (the
+                    // component phase, storage == gi) carries slot-local
+                    // orders; a window into the root's array (a cluster's,
+                    // storage == dot root != gi) carries orders offset by
+                    // the base.  (AD-3: the first form is what g004's
+                    // second component trips — the assert used to demand
+                    // base + slot in both regimes.)
+                    let order_pin = if w.storage == gi {
+                        lp
+                    } else {
+                        w.base + lp
+                    };
                     debug_assert_eq!(
                         st.node[lp_node].order,
-                        w.base + lp,
-                        "ND_order == window base + slot"
+                        order_pin,
+                        "ND_order == the phase's reorder pin"
                     );
+                    let order_pin = if w.storage == gi {
+                        rp
+                    } else {
+                        w.base + rp
+                    };
                     debug_assert_eq!(
                         st.node[rp_node].order,
-                        w.base + rp,
-                        "ND_order == window base + slot"
+                        order_pin,
+                        "ND_order == the phase's reorder pin"
                     );
                     exchange(mcc, st, lp_node, rp_node);
                     mcc.row.swap(lp as usize, rp as usize);
