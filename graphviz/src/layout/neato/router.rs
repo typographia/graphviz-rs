@@ -611,6 +611,7 @@ fn get_path(
 /// clip_and_install.  C's failure arm is `agerrorf` + return — the edge
 /// carries no spline and the emit skips it.
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn make_spline(
     g: &Graph,
     tables: &RouterTables,
@@ -622,6 +623,10 @@ fn make_spline(
     directed: bool,
     diag: &mut crate::layout::Diagnostics,
     splines: &std::cell::RefCell<Vec<Option<Spline>>>,
+    head_label_pos: &std::cell::RefCell<Vec<Option<Pt>>>,
+    tail_label_pos: &std::cell::RefCell<Vec<Option<Pt>>>,
+    head_label_set: &std::cell::RefCell<Vec<bool>>,
+    tail_label_set: &std::cell::RefCell<Vec<bool>>,
     scratch: &mut RouteScratch,
 ) {
     let p = path[0];
@@ -666,8 +671,14 @@ fn make_spline(
                 bb,
                 false,
             );
-            splines.borrow_mut()[ei] =
-                Some(Spline { list: vec![bez], bb: ((0.0, 0.0), (0.0, 0.0)) });
+            // addEdgeLabels → makePortLabels (splines.c:1306)
+            let routed = Spline { list: vec![bez], bb: ((0.0, 0.0), (0.0, 0.0)) };
+            let (hp2, hs2, tp2, ts2) = make_port_labels(g, ei, &routed, bb);
+            head_label_pos.borrow_mut()[ei] = hp2;
+            tail_label_pos.borrow_mut()[ei] = tp2;
+            head_label_set.borrow_mut()[ei] = hs2;
+            tail_label_set.borrow_mut()[ei] = ts2;
+            splines.borrow_mut()[ei] = Some(routed);
         }
         Err(()) => {
             diag.record(
@@ -685,6 +696,7 @@ fn make_spline(
 /// `makePolyline` (neatosplines.c:510-523): the routed polyline tripled and
 /// clipped (no spline fitting).
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn make_poly_line(
     g: &Graph,
     tables: &RouterTables,
@@ -694,6 +706,10 @@ fn make_poly_line(
     path: &[Pt],
     directed: bool,
     splines: &std::cell::RefCell<Vec<Option<Spline>>>,
+    head_label_pos: &std::cell::RefCell<Vec<Option<Pt>>>,
+    tail_label_pos: &std::cell::RefCell<Vec<Option<Pt>>>,
+    head_label_set: &std::cell::RefCell<Vec<bool>>,
+    tail_label_set: &std::cell::RefCell<Vec<bool>>,
 ) {
     let spl = pp_make_polyline(path);
     let e = &g.edges[ei];
@@ -721,8 +737,14 @@ fn make_poly_line(
         bb,
         false,
     );
-    splines.borrow_mut()[ei] =
-        Some(Spline { list: vec![bez], bb: ((0.0, 0.0), (0.0, 0.0)) });
+    // addEdgeLabels → makePortLabels (splines.c:1306)
+    let routed = Spline { list: vec![bez], bb: ((0.0, 0.0), (0.0, 0.0)) };
+    let (hp2, hs2, tp2, ts2) = make_port_labels(g, ei, &routed, bb);
+    head_label_pos.borrow_mut()[ei] = hp2;
+    tail_label_pos.borrow_mut()[ei] = tp2;
+    head_label_set.borrow_mut()[ei] = hs2;
+    tail_label_set.borrow_mut()[ei] = ts2;
+    splines.borrow_mut()[ei] = Some(routed);
 }
 
 /// `spline_edges_`' obstacle arm (neatosplines.c:601-706): the obstacles,
@@ -835,10 +857,27 @@ fn spline_edges_obstacle(
                         directed,
                         diag,
                         splines,
+                        head_label_pos,
+                        tail_label_pos,
+                        head_label_set,
+                        tail_label_set,
                         &mut RouteScratch::default(),
                     );
                 } else {
-                    make_poly_line(g, tables, coords, bb, e0, path, directed, splines);
+                    make_poly_line(
+                        g,
+                        tables,
+                        coords,
+                        bb,
+                        e0,
+                        path,
+                        directed,
+                        splines,
+                        head_label_pos,
+                        tail_label_pos,
+                        head_label_set,
+                        tail_label_set,
+                    );
                 }
             }
         }
@@ -882,7 +921,13 @@ fn make_port_labels(
         }
     };
     if !((la_decl && eff("labelangle", true)) || (ld_decl && eff("labeldistance", true))) {
+        if std::env::var("W5_DEBUG_SOLVER").is_ok() {
+            eprintln!("MPL| edge={} gate FAIL la_decl={} ld_decl={}", ei, la_decl, ld_decl);
+        }
         return (None, false, None, false);
+    }
+    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
+        eprintln!("MPL| edge={} gate OK", ei);
     }
 
     let ge = &g.edges[ei];
@@ -941,6 +986,9 @@ fn make_port_labels(
     let mut head_pos = None;
     let mut head_set = false;
     if let Some(raw) = ge.attrs.get("headlabel").filter(|v| !v.is_empty()) {
+        if std::env::var("W5_DEBUG_SOLVER").is_ok() {
+            eprintln!("MPL| head raw={:?}", raw);
+        }
         let mut label = make_edge_label_named(g, ge, &lfi, raw, main_text.as_deref(), "headlabel", &mut quiet);
         if let Some(pos) = place(true) {
             label.pos = pos;
@@ -955,6 +1003,9 @@ fn make_port_labels(
     let mut tail_pos = None;
     let mut tail_set = false;
     if let Some(raw) = ge.attrs.get("taillabel").filter(|v| !v.is_empty()) {
+        if std::env::var("W5_DEBUG_SOLVER").is_ok() {
+            eprintln!("MPL| tail raw={:?}", raw);
+        }
         let mut label = make_edge_label_named(g, ge, &lfi, raw, main_text.as_deref(), "taillabel", &mut quiet);
         if let Some(pos) = place(false) {
             label.pos = pos;

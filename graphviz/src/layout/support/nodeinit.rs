@@ -262,7 +262,9 @@ pub fn common_init_edge_labels(
         color: edge_late_nnstring(g, ei, "fontcolor", "black"),
     };
     let label = edge_label_of(g, ei, "label", &font);
-    let xlabel = if g.attr_def(&[], AttrCat::Node, "xlabel").is_some() {
+    // C gates on E_xlabel — the EDGE category's declared symbol
+    // (utils.c:525); the xlabel is an edge attribute, not a node one.
+    let xlabel = if g.attr_def(&[], AttrCat::Edge, "xlabel").is_some() {
         edge_label_of(g, ei, "xlabel", &font)
     } else {
         None

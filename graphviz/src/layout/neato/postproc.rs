@@ -545,6 +545,9 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
     let flip = st.flip();
     // An object for each node, each positioned external label, any cluster
     // label, and all unset edge labels and xlabels (postproc.c:471-475).
+    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
+        eprintln!("XL| counts nn={} ne={} set={} cl={} has={:#x}", n_nlbls, n_elbls, n_set_lbls, n_clbls, has);
+    }
     let mut objs: Vec<Obj> = Vec::with_capacity(n_nodes + n_set_lbls + n_clbls + n_elbls);
     let mut lbls: Vec<XLabel> = Vec::new();
     // C's `bb.LL = (pointf){DBL_MAX, …}` — the placer's own box
@@ -690,7 +693,18 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
             return;
         }
     };
+    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
+        eprintln!("XL| objs={} lbls={} slots={}", objs.len(), lbls.len(), slot_owner.len());
+        for (i, l) in lbls.iter().enumerate() {
+            eprintln!("XL| lbl[{}] set={} dimen=({:.4},{:.4})", i, l.set, l.sz.0, l.sz.1);
+        }
+    }
     crate::common::xlabel::place_labels(&mut objs, &mut lbls, &candidate_order, force);
+    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
+        for (i, l) in lbls.iter().enumerate() {
+            eprintln!("XL| placed[{}] set={} pos=({:.4},{:.4})", i, l.set, l.pos.0, l.pos.1);
+        }
+    }
 
     // postproc.c:572-583 — write the placed positions back and grow GD_bb
     let mut cnt = 0usize;
@@ -714,6 +728,11 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
         lp.set = true;
         // updateBB(gp, lp) (postproc.c:578) — the ROOT graph's box
         update_bb(st, pos, dimen, flip);
+        if std::env::var("W5_DEBUG_SOLVER").is_ok() {
+            let bb = st.graphs[0].bb;
+            eprintln!("XL| placed kind={} idx={} pos=({:.4},{:.4}) dimen=({:.4},{:.4}) bb=({:.4},{:.4})-({:.4},{:.4})",
+                kind, idx, pos.0, pos.1, dimen.0, dimen.1, bb.0.0, bb.0.1, bb.1.0, bb.1.1);
+        }
     }
 
     // postproc.c:582-587: the Verbose arm is the documented-unported trace

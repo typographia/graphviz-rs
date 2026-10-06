@@ -1754,6 +1754,9 @@ fn postprocess(
                 // label/xlabel rows addXLabels collects
                 let (label, xlabel) =
                     crate::layout::support::nodeinit::common_init_edge_labels(g, i);
+                    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
+                        eprintln!("CIEL| edge={} label={:?} xlabel={:?}", i, label.as_ref().map(|l| &l.text), xlabel.as_ref().map(|l| &l.text));
+                    }
                 let mut ep = crate::layout::neato::postproc::EdgePost {
                     spl: splines[i].as_ref().map(|s| s.list.clone()),
                     tail_name: g.node(e.tail).name.clone(),
@@ -1773,6 +1776,9 @@ fn postprocess(
                 }
                 if let Some(xl) = xlabel {
                     st_has_labels |= crate::cgraph::model::has_labels::EDGE_XLABEL;
+                    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
+                        eprintln!("XLBIT| edge={} bit set has={:#x}", i, st_has_labels);
+                    }
                     ep.xlabel = Some(crate::layout::neato::postproc::LabelPost {
                         text: xl.text,
                         pos: (0.0, 0.0),

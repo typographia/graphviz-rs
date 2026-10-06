@@ -1497,3 +1497,12 @@ fn subst_obj_graph_name(graph_name: &str, s: &str) -> String {
     }
     out
 }
+
+#[cfg(test)]
+mod wtest {
+    #[test]
+    fn wtest_second() {
+        let w = crate::common::textspan::estimate_text_width_1pt("Times-Roman", "second", false, false);
+        eprintln!("WTOUT| w1pt={:.10}", w);
+    }
+}
