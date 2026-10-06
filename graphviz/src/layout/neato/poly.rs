@@ -53,9 +53,7 @@ pub enum NodeShape {
     Round { width_in: f64, height_in: f64, samplepoints: Option<i64>, regular: bool },
 }
 
-/// `DFLT_SAMPLE` (common/const.h:105 — 20; the W1 landing's 8 was a stale
-/// transcription the W4 twopi byte gates caught: ngk10_4's dense vAdjust
-/// diverged on the 20-side genRound polygons).
+/// `DFLT_SAMPLE` (poly.c:87's fallback; common/const.h:105).
 const DFLT_SAMPLE: usize = 20;
 
 /// `breakPoly` (poly.c:36-39) — the port's drop is the Vec drop; kept for
@@ -135,7 +133,7 @@ pub fn make_add_poly(
         verts = vec![(b.0, b.1), (-b.0, b.1), (-b.0, -b.1), (b.0, -b.1)];
     } else {
         match shape {
-            NodeShape::Polygon { vertices, is_box_name, is_polygon_name, regular, samplepoints } => {
+            NodeShape::Polygon { vertices, is_box_name, is_polygon_name, samplepoints, regular } => {
                 sides = vertices.len();
                 let _ = samplepoints; // read at the genRound call below
                 if *is_box_name {

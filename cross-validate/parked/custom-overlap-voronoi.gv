@@ -1,0 +1,9 @@
+graph {
+	graph [overlap=false];
+	a [pos="0,0!", width=1.2, height=1.2];
+	b [pos="0.5,0.4"];
+	c [pos="2,2"];
+	a -- b;
+	b -- c;
+	c -- a;
+}

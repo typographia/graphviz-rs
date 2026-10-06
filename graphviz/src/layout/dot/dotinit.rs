@@ -276,6 +276,56 @@ fn common_init_node(
     }
     let width = text::late_double_node(g, id, "width", shape::DEFAULT_NODE_WIDTH, shape::MIN_NODE_WIDTH);
     let height = text::late_double_node(g, id, "height", shape::DEFAULT_NODE_HEIGHT, shape::MIN_NODE_HEIGHT);
+    // The init-time warning half of the shape stack (C raises it inside
+    // bind_shape/poly_init, i.e. inside this same `common_init_node`):
+    // `user_shape`'s once-per-name `using box for unknown shape`
+    // (shapes.c:3961, bind time utils.c:433) and the usershape probes
+    // (shapes.c:2021-2047 — `custom`'s shapefile, then any shape's
+    // nonempty `image`).  The svg render side's rich emission rides the
+    // same process-wide first-bind cache, so it stays single-warning.
+    if let Some(shape::ShapeBind::Unknown) = shape::bind_shape(&shape_name) {
+        if shape::user_shape_first_bind(&shape_name) {
+            diag.record(
+                DiagLevel::Warn,
+                format!("using box for unknown shape {shape_name}\n"),
+            );
+        }
+    }
+    if shape_name == "custom" {
+        let sfile = g.node_attr(id, "shapefile");
+        let probe = shape::probe_usershape(g, sfile);
+        for w in &probe.warnings {
+            diag.record(DiagLevel::Warn, w.clone());
+        }
+        if !probe.image {
+            diag.record(
+                DiagLevel::Warn,
+                format!(
+                    "No or improper shapefile=\"{}\" for node \"{}\"\n",
+                    sfile.unwrap_or("<nil>"),
+                    g.node(id).name
+                ),
+            );
+        }
+    } else if let Some(img) = g.node_attr(id, "image").filter(|s| !s.is_empty()) {
+        // shapes.c:2040-2047 — the `image` arm is poly_init's, so the
+        // shapes with their own initfns (record, point) never read it
+        if !matches!(
+            shape::bind_shape(&shape_name),
+            None | Some(shape::ShapeBind::GeometryOnly("point", ..))
+        ) {
+            let probe = shape::probe_usershape(g, Some(img));
+            for w in &probe.warnings {
+                diag.record(DiagLevel::Warn, w.clone());
+            }
+            if !probe.image {
+                diag.record(
+                    DiagLevel::Warn,
+                    format!("No or improper image=\"{img}\" for node \"{}\"\n", g.node(id).name),
+                );
+            }
+        }
+    }
     // ND_shape(n)->fns->initfn(n): the shape sizing
     let (fw, fh, shape_field) = match shape::bind_shape(&shape_name) {
         None => {

@@ -121,10 +121,24 @@ here. One timing nuance: because C opens the `-o` output file before
 rendering, an unported format with `-o f` leaves an **empty `f`** behind
 (exit 1, error on stderr) — the port matches this (gvc.rs, format dispatch).
 
-* Real layout engines (`neato`, `fdp`, `sfdp`, `twopi`, `circo`, `osage`,
-  `patchwork`, and the `dot` layout itself) are M1/M2 work: `-Tdot` renders the
-  pre-layout canonical form (C's post-layout `bb`/`pos`/`width` attributes are
-  not produced; `golden/dot/` holds them for M1).
+* Real layout engines (`fdp`, `sfdp`, `twopi`, `circo`, `osage`) are M2 work:
+  `-Tdot` renders the pre-layout canonical form (C's post-layout `bb`/`pos`/
+  `width` attributes are not produced; `golden/dot/` holds them for M1).
+  `neato` landed at W5 (mode=KK/major/sgd; canon surface byte-exact over the
+  whole corpus); the placed-geometry surfaces (`-Tsvg`/`-Tplain`/`-Tdot` for
+  neato) and the `splines=true` obstacle router are the W5 svg increment.
+* neato's `start=random` (the clock corner): C writes `(unsigned)time(NULL)`
+  back into the `start` attribute (canon-visible, nondeterministic bytes);
+  the port writes the deterministic `0` — the shape (a decimal writeback)
+  matches, the digits never byte-match by construction
+  (rng-contract.allium NeatoStartRandomUnseededCorner; pinned as a shape in
+  tests/neato_c.rs `pin2_start_clock_corner_shape`).
+* neato's mode=KK + model=circuit/mds index their matrices by the global
+  AGSEQ: the reference SEGFAULTS (rc 139, zero stdout) whenever an edge
+  touches the last-created node; the port raises the crash-for-crash named
+  abort (rc 101, the C anchor on stderr) at that shape and transcribes the
+  shifted indexing bit-exactly on the safe shapes (gdb-pinned; the ledger
+  #37 A6 class).
 * Diagnostics C prints but the port does not: the once-per-process renderer
   warnings (entity width fallback, unknown arrow type, "0 out of N labels
   positioned"), the charset/`latin1ToUTF8` notices, and

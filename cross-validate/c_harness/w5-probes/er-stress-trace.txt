@@ -1,0 +1,69 @@
+  vtx[0] edges=[0, 9, 3, 6, 10] ewgts=Some([0.0, 1.0, 1.0, 1.0, 1.0])
+  vtx[1] edges=[1, 4, 11, 9] ewgts=Some([0.0, 1.0, 1.0, 1.0])
+  vtx[2] edges=[2, 5, 7, 8, 10, 11] ewgts=Some([0.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+  vtx[3] edges=[3, 0] ewgts=Some([0.0, 1.0])
+  vtx[4] edges=[4, 1] ewgts=Some([0.0, 1.0])
+  vtx[5] edges=[5, 2] ewgts=Some([0.0, 1.0])
+  vtx[6] edges=[6, 0] ewgts=Some([0.0, 1.0])
+  vtx[7] edges=[7, 2] ewgts=Some([0.0, 1.0])
+  vtx[8] edges=[8, 2] ewgts=Some([0.0, 1.0])
+  vtx[9] edges=[9, 1, 0] ewgts=Some([0.0, 1.0, 1.0])
+  vtx[10] edges=[10, 0, 2] ewgts=Some([0.0, 1.0, 1.0])
+  vtx[11] edges=[11, 2, 1] ewgts=Some([0.0, 1.0, 1.0])
+mkernel: n=12 dim=2 opts=0b10 model=0 maxi=200 smart=false
+  vtx[0]: edges=[0, 9, 3, 6, 10] ewgts=Some([0.0, 1.0, 1.0, 1.0, 1.0])
+  vtx[1]: edges=[1, 4, 11, 9] ewgts=Some([0.0, 1.0, 1.0, 1.0])
+  vtx[2]: edges=[2, 5, 7, 8, 10, 11] ewgts=Some([0.0, 1.0, 1.0, 1.0, 1.0, 1.0])
+  vtx[3]: edges=[3, 0] ewgts=Some([0.0, 1.0])
+  vtx[4]: edges=[4, 1] ewgts=Some([0.0, 1.0])
+  vtx[5]: edges=[5, 2] ewgts=Some([0.0, 1.0])
+  vtx[6]: edges=[6, 0] ewgts=Some([0.0, 1.0])
+  vtx[7]: edges=[7, 2] ewgts=Some([0.0, 1.0])
+  vtx[8]: edges=[8, 2] ewgts=Some([0.0, 1.0])
+  vtx[9]: edges=[9, 1, 0] ewgts=Some([0.0, 1.0, 1.0])
+  vtx[10]: edges=[10, 0, 2] ewgts=Some([0.0, 1.0, 1.0])
+  vtx[11]: edges=[11, 2, 1] ewgts=Some([0.0, 1.0, 1.0])
+  Dij[:6]: [0.0, 2.0, 2.0, 1.0, 3.0, 3.0]
+mkr it=0 new_stress=38.404200 converged=false
+mkr it=1 new_stress=17.494058 converged=false
+mkr it=2 new_stress=14.543162 converged=false
+mkr it=3 new_stress=12.381671 converged=false
+mkr it=4 new_stress=10.442073 converged=false
+mkr it=5 new_stress=8.900443 converged=false
+mkr it=6 new_stress=7.714759 converged=false
+mkr it=7 new_stress=6.494513 converged=false
+mkr it=8 new_stress=5.293930 converged=false
+mkr it=9 new_stress=4.154347 converged=false
+mkr it=10 new_stress=3.146829 converged=false
+mkr it=11 new_stress=2.519099 converged=false
+mkr it=12 new_stress=2.206308 converged=false
+mkr it=13 new_stress=2.049436 converged=false
+mkr it=14 new_stress=1.962094 converged=false
+mkr it=15 new_stress=1.909269 converged=false
+mkr it=16 new_stress=1.875536 converged=false
+mkr it=17 new_stress=1.853124 converged=false
+mkr it=18 new_stress=1.837710 converged=false
+mkr it=19 new_stress=1.826853 converged=false
+mkr it=20 new_stress=1.819010 converged=false
+mkr it=21 new_stress=1.813263 converged=false
+mkr it=22 new_stress=1.808972 converged=false
+mkr it=23 new_stress=1.805751 converged=false
+mkr it=24 new_stress=1.803307 converged=false
+mkr it=25 new_stress=1.801435 converged=false
+mkr it=26 new_stress=1.800010 converged=false
+mkr it=27 new_stress=1.798914 converged=false
+mkr it=28 new_stress=1.798067 converged=false
+mkr it=29 new_stress=1.797418 converged=false
+mkr it=30 new_stress=1.796904 converged=false
+mkr it=31 new_stress=1.796518 converged=false
+mkr it=32 new_stress=1.796202 converged=false
+mkr it=33 new_stress=1.795974 converged=false
+mkr it=34 new_stress=1.795799 converged=true
+solver rv=35 n=12 maxi=200 eps=1e-4
+  out d_coords[0]: [-1.2397558689117432, 0.5398100018501282, 0.6659846305847168, -2.12648868560791, 1.085132122039795, 1.8270814418792725, -2.212186574935913, 1.2749316692352295, 0.22473670542240143, -0.6042778491973877, -0.4787006378173828, 1.04373300075531]
+  out d_coords[1]: [0.2997779846191406, 1.2813827991485596, -0.8568181395530701, 0.9858932495117188, 2.2292306423187256, -0.8842247128486633, -0.29014480113983154, -1.7974942922592163, -1.9325097799301147, 1.2881280183792114, -0.5812844634056091, 0.25806352496147156]
+pre-post: bb=((0.0, 0.0), (352.0420600624104, 335.6453104019165))
+pre-post node0=(99.2808879930877, 178.7247190475464) node1=(227.40963068794244, 249.40026569366455)
+pre-post spl0=Bezier { list: [(54.591659203447165, 213.30329950777013), (61.20309947793266, 208.18765473875018), (68.68928928470265, 202.39516684882915), (75.6180215212333, 197.0340153674288)], sflag: 0, eflag: 0, sp: (0.0, 0.0), ep: (0.0, 0.0) }
+post-post node0=(99.2808879930877, 178.7247190475464)
+post-post spl0=Bezier { list: [(54.591659203447165, 213.30329950777013), (61.20309947793266, 208.18765473875018), (68.68928928470265, 202.39516684882915), (75.6180215212333, 197.0340153674288)], sflag: 0, eflag: 0, sp: (0.0, 0.0), ep: (0.0, 0.0) }

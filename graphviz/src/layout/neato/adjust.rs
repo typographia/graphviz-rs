@@ -412,7 +412,6 @@ pub fn sep_factor(sep: Option<&str>, esep: Option<&str>) -> Expand {
     .unwrap_or(Expand { x: DFLT_MARGIN, y: DFLT_MARGIN, do_add: true });
     pmargin
 }
-
 /// `esepFactor` (adjust.c:1070-1089): the mirrored reader.
 pub fn esep_factor(sep: Option<&str>, esep: Option<&str>) -> Expand {
     match esep
@@ -1056,7 +1055,7 @@ pub fn remove_overlap_with(
     nodes: &[AdjustNode],
     positions: &mut [Pt],
     am: &AdjustData,
-    attr: &AdjustAttrs,
+    attr: &AdjustAttrs<'_>,
     _diag: &mut Vec<(crate::layout::DiagLevel, String)>,
 ) -> Result<bool, crate::layout::LayoutFailure> {
     // the dispatcher raises no diagnostics itself: the mode resolution
@@ -1107,12 +1106,15 @@ pub fn remove_overlap_with(
                 });
             }
             AdjustMode::Ipsep => {
-                // adjust.c:944-945 — `return nret` (handled during layout);
-                // the layout-side handler is W5c's
-                return Err(crate::layout::LayoutFailure::UnimplementedFeature {
-                    feature: "overlap=ipsep (handled during layout)",
-                    anchor: "adjust.c:944-945; W5c",
-                });
+                // adjust.c:943-946 — the faithful `return nret` no-solver
+                // arm ("handled during layout"): the layout-time handler is
+                // the MODE_IPSEP majorization arm (W5b), and W5cBoundary-
+                // Standing pins the arm's observable behavior — no solver,
+                // no movement — exactly what the C does when the mode=
+                // ipsep constraint pass is excluded.  NOT a boundary: the
+                // run renders (the neato_c pin9 re-pin through the live
+                // engine).
+                return Ok(nret != 0);
             }
             AdjustMode::Prism => {
                 // compiled out in this build (:937-942); unreachable (the
@@ -1150,7 +1152,7 @@ pub fn remove_overlap_as(
     nodes: &[AdjustNode],
     positions: &mut [Pt],
     flag: Option<&str>,
-    attr: &AdjustAttrs,
+    attr: &AdjustAttrs<'_>,
     diag: &mut Vec<(crate::layout::DiagLevel, String)>,
 ) -> Result<bool, crate::layout::LayoutFailure> {
     if nodes.len() < 2 {
@@ -1175,12 +1177,12 @@ pub fn adjust_nodes(
 /// The graph attributes the family reads (adjust.c:699/:864/:876/:1051/
 /// :1053/:810/:109 + the first out-edge normalize reads).
 #[derive(Debug, Clone, Default)]
-pub struct AdjustAttrs {
-    pub normalize: Option<&'static str>,
-    pub scale: Option<&'static str>,
-    pub sep: Option<&'static str>,
-    pub esep: Option<&'static str>,
-    pub voro_margin: Option<&'static str>,
+pub struct AdjustAttrs<'a> {
+    pub normalize: Option<&'a str>,
+    pub scale: Option<&'a str>,
+    pub sep: Option<&'a str>,
+    pub esep: Option<&'a str>,
+    pub voro_margin: Option<&'a str>,
     /// the first node-with-out-edge's (tail, head) — normalize's reference
     /// edge (adjust.c:739-742).
     pub first_out_edge: Option<(usize, usize)>,

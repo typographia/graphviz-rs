@@ -185,12 +185,160 @@ pub enum PolyDesc {
 }
 
 /// C's `Shapes[]` entries this port does not render, each with the spelling
-/// the loud boundary names.  `epsf`/`custom` need image support.  (`star`
-/// and `cylinder` left this list at T8: their `poly_desc_t::vertex_gen`
-/// wiring, shapes.c:2215-2224, landed in [`poly_init_inner`] and their draw
-/// halves ride the regular polygon walk and the CYLINDER `round_corners`
-/// arm.)
-const UNPORTED_SHAPES: &[&str] = &["epsf", "custom"];
+/// the loud boundary names.  `epsf` needs image support.  (`star` and
+/// `cylinder` left this list at T8: their `poly_desc_t::vertex_gen` wiring,
+/// shapes.c:2215-2224, landed in [`poly_init_inner`] and their draw halves
+/// ride the regular polygon walk and the CYLINDER `round_corners` arm.
+/// `custom` left it with the user-shape arm: without a resolvable shapefile
+/// C binds it to the box clone and draws the box (shapes.c:3949-3960), and
+/// with one the image draw is the RICH caller's boundary.)
+const UNPORTED_SHAPES: &[&str] = &["epsf"];
+
+/// `user_shape`'s process-global registry (shapes.c:3940-3967): the FIRST
+/// bind of an unknown name clones `Shapes[0]` and warns (agwarningf, `Lib ==
+/// NULL` and the name != "custom"); later binds of the same name hit the
+/// cache silently.  Returns whether THIS bind is the cache miss — the caller
+/// emits the warning through its own channel.  `thread_local` is the process
+/// scope here (single-threaded by §1), matching C's never-freed `UserShape`
+/// list across graphs.
+pub fn user_shape_first_bind(name: &str) -> bool {
+    use std::cell::RefCell;
+    use std::collections::HashSet;
+    if name == "custom" {
+        return false; // the Lib/custom arm binds silently (shapes.c:3958)
+    }
+    thread_local! {
+        static USER_SHAPES: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    }
+    USER_SHAPES.with(|s| s.borrow_mut().insert(name.to_string()))
+}
+
+/// `gvusershape_size`'s probe (gvusershape.c:813-838) as the `custom`
+/// shapefile arm runs it (shapes.c:2024-2032): `safefile` the name, open it,
+/// sniff the 20-byte header.  `image == true` marks a recognized image type —
+/// the image-draw half is the loud boundary (the size parsers are unported);
+/// `false` is C's `imagesize == (-1, -1)` outcome, where the caller emits
+/// `No or improper shapefile=…` (shapes.c:2027-2032) and the node stays the
+/// plain box.
+pub struct UsershapeProbe {
+    /// the gvusershape warnings in raise order; the caller's `No or
+    /// improper …` lands after these
+    pub warnings: Vec<String>,
+    pub image: bool,
+}
+
+/// C's `strerror(errno)` — the bare text without Rust's ` (os error N)`
+/// suffix (the same strip cli.rs applies to its copy).
+fn strerror_text(e: &std::io::Error) -> String {
+    let text = e.to_string();
+    match e.raw_os_error() {
+        Some(code) => match text.rfind(&format!(" (os error {code})")) {
+            Some(at) => text[..at].to_string(),
+            None => text,
+        },
+        None => text,
+    }
+}
+
+/// `safefile` (utils.c:266-303).  `SERVER_NAME` disables file loading (read
+/// once at graph init, input.c:228; the warning is once per process through
+/// the `atomic_flag`, utils.c:277-284).  `Gvfilepath` is NULL here (the
+/// port's `--filepath` is accepted-and-dropped), so the directory list is
+/// the root graph's `imagepath` attr (input.c:626-630); with no list a
+/// relative name passes through unchanged (`*filename == PATH_SEPARATOR ||
+/// LIST_IS_EMPTY(&dirs)`, utils.c:296-299).
+fn safefile(g: &Graph, filename: &str, warnings: &mut Vec<String>) -> Option<String> {
+    thread_local! {
+        static SERVER_WARNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    if let Ok(server) = std::env::var("SERVER_NAME") {
+        if !SERVER_WARNED.with(|f| f.replace(true)) {
+            warnings.push(format!(
+                "file loading is disabled because the environment contains SERVER_NAME=\"{server}\"\n"
+            ));
+        }
+        return None;
+    }
+    let dirs: Vec<&str> = g
+        .attr(&[], AttrCat::Graph, "imagepath")
+        .filter(|p| !p.is_empty())
+        .map(|p| p.split(':').collect())
+        .unwrap_or_default();
+    if filename.starts_with('/') || dirs.is_empty() {
+        return Some(filename.to_string());
+    }
+    // findPath (utils.c:250-263) — the first `dir/filename` join that
+    // satisfies access(R_OK); an empty dir token joins as `/filename`, C's
+    // `%.*s%c%s` with a zero-width dir
+    for d in dirs {
+        let joined = format!("{d}/{filename}");
+        if std::fs::File::open(&joined).is_ok() {
+            return Some(joined);
+        }
+    }
+    None
+}
+
+/// The header sniffer (gvusershape.c:124-183).  `HDRLEN` is 20 and a short
+/// read fails the `fread(…) == HDRLEN` gate — under 20 bytes is `FT_NULL`
+/// whatever the bytes.  The magic table (gvusershape.c:48-59) in table
+/// order; the `FT_XML`→`<svg` and `FT_RIFF`→`WEBP` sub-sniffs only refine
+/// the type enum (gvusershape.c:146-171) and every refined spelling stays a
+/// recognized type, so the `image` outcome collapses to the first-prefix
+/// match here.
+const HDRLEN: usize = 20;
+const IMAGE_MAGICS: &[&[u8]] = &[
+    b"\x89PNG\x0D\x0A\x1A\x0A",
+    b"%!PS-Adobe-",
+    b"BM",
+    b"GIF8",
+    b"\xFF\xD8\xFF",
+    b"%PDF-",
+    b"\xC5\xD0\xD3\xC6",
+    b"<?xml",
+    b"RIFF",
+    b"\x00\x00\x01\x00",
+];
+
+/// The probe.  Warning texts and their order (gvusershape.c:700-705,
+/// :750-757): `Filename "…" is unsafe` (a NULL `safefile`), `<strerror>
+/// while opening <safefile result>`, `"<name>" was not found as a file or
+/// as a shape library member` (the `find_user_shape` library has no
+/// members in this build).  Failed opens are not cached in C's `ImageDict`
+/// (gvusershape_open frees on the failure paths), so the warnings repeat
+/// per node — the probe re-runs per call for the same reason.
+pub fn probe_usershape(g: &Graph, sfile: Option<&str>) -> UsershapeProbe {
+    use std::io::Read;
+    let mut warnings = Vec::new();
+    // gvusershape.c:819-822 — no shape file, no shape size ((-1, -1))
+    let name = match sfile {
+        Some(n) if !n.is_empty() => n,
+        _ => return UsershapeProbe { warnings, image: false },
+    };
+    let Some(fn_) = safefile(g, name, &mut warnings) else {
+        warnings.push(format!("Filename \"{name}\" is unsafe\n"));
+        return UsershapeProbe { warnings, image: false };
+    };
+    // gv_fopen (util/gv_fopen.h) is fopen; errno survives to the warning
+    let bytes = match std::fs::File::open(&fn_).map(|mut f| {
+        let mut b = Vec::new();
+        let _ = f.read_to_end(&mut b);
+        b
+    }) {
+        Ok(b) => b,
+        Err(e) => {
+            warnings.push(format!("{} while opening {}\n", strerror_text(&e), fn_));
+            return UsershapeProbe { warnings, image: false };
+        }
+    };
+    if bytes.len() >= HDRLEN && IMAGE_MAGICS.iter().any(|m| bytes[..m.len()] == **m) {
+        return UsershapeProbe { warnings, image: true };
+    }
+    warnings.push(format!(
+        "\"{name}\" was not found as a file or as a shape library member\n"
+    ));
+    UsershapeProbe { warnings, image: false }
+}
 
 /// C: `bind_shape` (shapes.c:3970) — `streq` table lookup (case sensitive),
 /// `user_shape`'s `Shapes[0]` fallback for anything unknown.
@@ -294,6 +442,7 @@ pub fn bind_shape(name: &str) -> Option<ShapeBind> {
         // C: `user_shape` — Shapes[0] with a warning
         _ => return Some(ShapeBind::Unknown),
     };
+
     let template = match matched {
         "box" => poly(false, 1, 4, 0.0, 0.0, 0.0),
         "polygon" => poly(false, 1, 0, 0.0, 0.0, 0.0),

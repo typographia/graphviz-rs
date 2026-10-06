@@ -1682,13 +1682,13 @@ pub fn get_pack_mode(st: &DotState, g: &Graph, gi: GraphIx, dflt: PackMode) -> P
     get_pack_mode_info(st, g, gi, dflt, &mut info)
 }
 
-/// `getPack` (pack.c:1269-1282) — the `pack` attribute: a non-negative
-/// integer wins; `t`/`T` takes `dflt`; anything else (including undeclared
-/// and empty) stays `not_def`.
-pub fn get_pack(st: &DotState, g: &Graph, gi: GraphIx, not_def: i32, dflt: i32) -> i32 {
+/// `getPack`'s body over the raw attribute value — the once-rule home both
+/// the DotState wrapper and the W5 neato engine read (the grammar must not
+/// fork).
+pub fn get_pack_from_attr(p: Option<&str>, not_def: i32, dflt: i32) -> i32 {
     let mut v = not_def;
 
-    if let Some(p) = graph_attr(st, g, gi, "pack") {
+    if let Some(p) = p {
         let matched_nonneg = match sscanf_int(p) {
             Some(i) if i >= 0 => {
                 v = i;
@@ -1708,6 +1708,12 @@ pub fn get_pack(st: &DotState, g: &Graph, gi: GraphIx, not_def: i32, dflt: i32) 
     v
 }
 
+/// `getPack` (pack.c:1269-1282) — the DotState wrapper over
+/// [`get_pack_from_attr`].
+pub fn get_pack(st: &DotState, g: &Graph, gi: GraphIx, not_def: i32, dflt: i32) -> i32 {
+    get_pack_from_attr(graph_attr(st, g, gi, "pack"), not_def, dflt)
+}
+
 /// `getPackInfo` (pack.c:1284-1297) — margin first, then the mode grammar.
 pub fn get_pack_info(
     st: &DotState,
@@ -1724,3 +1730,169 @@ pub fn get_pack_info(
     pinfo.fixed = None;
     get_pack_mode_info(st, g, gi, dflt, pinfo)
 }
+
+// ---------------------------------------------------------------------------
+// the neato-family node-mode packing (W5): genPoly/placeGraphs over
+// per-graph node boxes and splines, without a DotState.  The algorithms
+// are the landed poly_graphs machinery's; only the data source differs
+// (C reads the same ND_ fields through the graph record).
+// ---------------------------------------------------------------------------
+
+/// one graph's pack input: its bb, its nodes' (coord, xsize, ysize), and
+/// its per-node out-edge splines with head coords.
+pub struct NodePackGraph {
+    pub bb: Boxf,
+    /// `ND_coord` + `ND_xsize`/`ND_ysize` per node (creation order).
+    pub nodes: Vec<(Pt, f64, f64)>,
+    /// per node, `agfstout`'s (spline, head coord) pairs.
+    pub out_edges: Vec<Vec<(Option<Spline>, Pt)>>,
+}
+
+/// `genPoly`'s node-mode arm (pack.c:336-396) over [`NodePackGraph`]s.
+fn gen_poly_nodes(
+    gi: usize,
+    graphs: &[NodePackGraph],
+    info: &mut GInfo,
+    ssize: i32,
+    pinfo: &PackInfo,
+    center: Pt,
+) {
+    let g0 = &graphs[gi];
+    let margin = pinfo.margin;
+    let do_splines = pinfo.do_splines;
+    // an empty graph's bb is C's (0,0)-(0,0) (utils.c:641-645) — the
+    // sentinel never reaches the grid math
+    let (bb_ll, bb_ur) = if g0.nodes.is_empty() {
+        ((0.0, 0.0), (0.0, 0.0))
+    } else {
+        g0.bb
+    };
+    let dx = center.0 - bb_ll.0.round();
+    let dy = center.1 - bb_ll.0.round();
+
+    let mut ps = PointSet::new();
+    for (ni, (ptf, xsize, ysize)) in g0.nodes.iter().enumerate() {
+        let mut pt = (ptf.0.round(), ptf.1.round());
+        move_pt(&mut pt, dx, dy);
+        let s2 = (
+            (margin as f64 + xsize / 2.0).round(),
+            (margin as f64 + ysize / 2.0).round(),
+        );
+        let mut ll = (pt.0 - s2.0, pt.1 - s2.1);
+        let mut ur = (pt.0 + s2.0, pt.1 + s2.1);
+        cell_of(&mut ll, ssize);
+        ll = (ll.0.round(), ll.1.round());
+        cell_of(&mut ur, ssize);
+        ur = (ur.0.round(), ur.1.round());
+
+        let mut x = ll.0;
+        while x <= ur.0 {
+            let mut y = ll.1;
+            while y <= ur.1 {
+                ps.add(x, y);
+                y += 1.0;
+            }
+            x += 1.0;
+        }
+
+        cell_of(&mut pt, ssize);
+        pt = (pt.0.round(), pt.1.round());
+        for (spl, head_coord) in &g0.out_edges[ni] {
+            fill_edge(spl.as_ref(), *head_coord, pt, &mut ps, dx, dy, ssize, do_splines);
+        }
+    }
+
+    info.cells = ps.points();
+    let w = grid(bb_ur.0 - bb_ll.0 + 2.0 * margin as f64, ssize);
+    let h = grid(bb_ur.1 - bb_ll.1 + 2.0 * margin as f64, ssize);
+    info.perim = w + h;
+}
+
+/// `packGraphs`' polyomino half for the neato family (pack.c:942-1000's
+/// putGraphs with mode <= l_graph, genPoly's node arm): returns each
+/// graph's placement offset.  `None` when no placement came back.
+pub fn poly_graphs_nodes(
+    graphs: &mut [NodePackGraph],
+    pinfo: &mut PackInfo,
+) -> Option<Vec<Pt>> {
+    let ng = graphs.len();
+    if ng == 0 {
+        return None;
+    }
+    let fixed = pinfo.fixed.as_deref();
+    let mut fixed_cnt = 0;
+    let mut fixed_bb: Boxf = ((0.0, 0.0), (0.0, 0.0));
+
+    for (i, g0) in graphs.iter().enumerate() {
+        if let Some(fixed) = fixed
+            && fixed[i]
+        {
+            let bb = (
+                (g0.bb.0.0.round(), g0.bb.0.1.round()),
+                (g0.bb.1.0.round(), g0.bb.1.1.round()),
+            );
+            if fixed_cnt > 0 {
+                fixed_bb.0.0 = fixed_bb.0.0.min(bb.0.0);
+                fixed_bb.0.1 = fixed_bb.0.1.min(bb.0.1);
+                fixed_bb.1.0 = fixed_bb.1.0.max(bb.1.0);
+                fixed_bb.1.1 = fixed_bb.1.1.max(bb.1.1);
+            } else {
+                fixed_bb = bb;
+            }
+            fixed_cnt += 1;
+        }
+    }
+
+    let bbs: Vec<Boxf> = graphs.iter().map(|g0| g0.bb).collect();
+    let step_size = compute_step(ng, &bbs, pinfo.margin);
+    if step_size <= 0 {
+        return None;
+    }
+
+    let mut center = (0.0, 0.0);
+    if fixed.is_some() {
+        center.0 = ((fixed_bb.0.0 + fixed_bb.1.0) / 2.0).round();
+        center.1 = ((fixed_bb.0.1 + fixed_bb.1.1) / 2.0).round();
+    }
+    let mut infos: Vec<GInfo> = Vec::with_capacity(ng);
+    for (i, _) in graphs.iter().enumerate() {
+        let mut info = GInfo { index: i, ..GInfo::default() };
+        // pinfo.mode <= l_graph on every neato caller (l_node default) —
+        // genPoly's node arm (the gen_box bb-only arm is l_graph+)
+        gen_poly_nodes(i, graphs, &mut info, step_size, pinfo, center);
+        infos.push(info);
+    }
+
+    let mut order: Vec<usize> = (0..ng).collect();
+    order.sort_by(|&a, &b| cmpf(&infos[a], &infos[b]));
+
+    let mut ps = PointSet::new();
+    let mut places = vec![(0.0, 0.0); ng];
+    match fixed {
+        Some(fixed) => {
+            // the reproduced pack.c:860-870 inconsistency (the poly_graphs
+            // twin's BUG(port) note)
+            for (i, &si) in order.iter().enumerate() {
+                if fixed[i] {
+                    let place = place_fixed(&infos[si], &mut ps, center);
+                    places[infos[si].index] = place;
+                }
+            }
+            for (i, &si) in order.iter().enumerate() {
+                if !fixed[i] {
+                    let place = place_graph(i, &infos[si], &mut ps, step_size, pinfo.margin, &bbs);
+                    places[infos[si].index] = place;
+                }
+            }
+        }
+        None => {
+            for (i, &si) in order.iter().enumerate() {
+                let place = place_graph(i, &infos[si], &mut ps, step_size, pinfo.margin, &bbs);
+                places[infos[si].index] = place;
+            }
+        }
+    }
+
+    Some(places)
+}
+

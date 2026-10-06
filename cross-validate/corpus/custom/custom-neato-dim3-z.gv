@@ -1,0 +1,10 @@
+graph {
+	graph [dim=3];
+	node [z=1];
+	a [pos="0,0"];
+	b [pos="2,1"];
+	c [pos="1,2"];
+	a -- b;
+	b -- c;
+	c -- a;
+}

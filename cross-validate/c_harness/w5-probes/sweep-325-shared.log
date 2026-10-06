@@ -1,0 +1,584 @@
+      2,3c2
+      < node a 1.2611 0.25 2.5223 0.5 �
+      < Yps<jåæçèéêëìíîïðñòóôõöøùúûü solid ellipse black lightgrey
+      ---
+      25,27c25,27
+      < <polyline fill="none" stroke="black" points="116.08,-77.09 111.14,-77.83"/>
+      < <polyline fill="none" stroke="black" points="111.14,-77.83 106.19,-78.57"/>
+      < <polyline fill="none" stroke="black" points="106.19,-78.57 101.25,-79.3"/>
+      13c13
+      < 		pos="e,116.08,77.088 48.854,87.132 56.45,85.997 83.432,81.966 101.36,79.287"];
+      ---
+      > 		pos="e,161.08,92.088 48.854,87.132 56.45,85.997 83.432,81.966 101.36,79.287"];
+      13c13
+      < 		pos="e,116.08,77.088 48.854,87.132 56.45,85.997 83.432,81.966 101.36,79.287"];
+      ---
+      > 		pos="e,161.08,92.088 48.854,87.132 56.45,85.997 83.432,81.966 101.36,79.287"];
+      26,27c26,27
+      < <polygon fill="black" stroke="black" points="432.5,-323.3 434.42,-331.07 426.66,-332.99 424.73,-325.23 432.5,-323.3"/>
+      < <polyline fill="none" stroke="black" points="425.7,-329.11 423.76,-329.59"/>
+      ---
+      19c19
+      < 		pos="e,433.95,327.06 355.93,346.43 365.19,344.13 403.89,334.52 423.86,329.57"];
+      ---
+      > 		pos="e,588.95,482.06 355.93,346.43 365.19,344.13 403.89,334.52 423.86,329.57"];
+      19c19
+      < 		pos="e,433.95,327.06 355.93,346.43 365.19,344.13 403.89,334.52 423.86,329.57"];
+      ---
+      > 		pos="e,588.95,482.06 355.93,346.43 365.19,344.13 403.89,334.52 423.86,329.57"];
+      35c35
+      < <polygon fill="black" stroke="black" points="107.16,-98.01 103.22,-88.17 100.16,-98.32 107.16,-98.01"/>
+      ---
+      > <polygon fill="black" stroke="black" points="203.37,-233.65 212.23,-239.46 208.93,-229.39 203.37,-233.65"/>
+      22c22
+      < 	red -> green	[pos="e,103.15,86.659 104.96,127.71 104.57,118.79 104.09,107.88 103.65,97.851"];
+      ---
+      > 	red -> green	[pos="e,213.15,240.66 104.96,127.71 104.57,118.79 104.09,107.88 103.65,97.851"];
+      22c22
+      < 	red -> green	[pos="e,103.15,86.659 104.96,127.71 104.57,118.79 104.09,107.88 103.65,97.851"];
+      ---
+      > 	red -> green	[pos="e,213.15,240.66 104.96,127.71 104.57,118.79 104.09,107.88 103.65,97.851"];
+      7,8c7,8
+      < <svg width="185pt" height="170pt"
+      <  viewBox="0.00 0.00 185.00 170.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+      ---
+      2c2
+      < 	graph [bb="0,0,177.35,161.63"];
+      ---
+      > 	graph [bb="0,0,398.48,161.63"];
+      1,2c1,2
+      < graph 1 2.4632 2.2448
+      < node table 1.0889 1.1973 1.231 0.74444 <<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0">
+      ---
+      2c2
+      < 	graph [bb="0,0,177.35,161.63"];
+      ---
+      > 	graph [bb="0,0,398.48,161.63"];
+      7,10c7,10
+      < <svg width="133pt" height="74pt"
+      <  viewBox="0.00 0.00 133.00 74.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+      < <g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 70.32)">
+      2c2
+      < 	graph [bb="0,0,125.21,66.32"];
+      ---
+      > 	graph [bb="0,0,125.21,64.609"];
+      1c1
+      < graph 1 1.739 0.92111
+      ---
+      > graph 1 1.739 0.89735
+      2c2
+      < 	graph [bb="0,0,125.21,66.32"];
+      ---
+      > 	graph [bb="0,0,125.21,64.609"];
+      32c32
+      < <polygon fill="black" stroke="black" points="60.56,-27.16 69.94,-22.22 59.53,-20.24 60.56,-27.16"/>
+      ---
+      > <polygon fill="black" stroke="black" points="129.41,-51.51 140.01,-51.5 131.72,-44.9 129.41,-51.51"/>
+      37c37
+      < 	a -> c	[pos="e,71.434,22 53.516,24.677 55.71,24.35 57.954,24.014 60.211,23.677"];
+      ---
+      > 	a -> c	[pos="e,141.43,52 53.516,24.677 55.71,24.35 57.954,24.014 60.211,23.677"];
+      37c37
+      < 	a -> c	[pos="e,71.434,22 53.516,24.677 55.71,24.35 57.954,24.014 60.211,23.677"];
+      ---
+      > 	a -> c	[pos="e,141.43,52 53.516,24.677 55.71,24.35 57.954,24.014 60.211,23.677"];
+      26,27c26,27
+      < <path fill="none" stroke="black" d="M54,-105.23C54,-105.23 61.66,-90.3 67.04,-79.79"/>
+      < <polygon fill="black" stroke="black" points="70.07,-81.55 71.52,-71.05 63.84,-78.36 70.07,-81.55"/>
+      ---
+      13,15c13,15
+      < 	a:ne -> b:sw	[pos="e,72.206,69.708 54,105.23 54,105.23 61.655,90.296 67.038,79.793"];
+      < 	a:s -> b:n	[pos="e,99.206,105.71 27,69.234 27,69.234 69.326,90.614 89.166,100.64"];
+      < 	b:e -> a:w	[pos="e,0,87.234 126.21,87.708 126.21,87.708 42.087,87.392 11.2,87.276"];
+      5,9c5,9
+      < edge a b 4 0.75 1.4616 0.75 1.4616 0.85632 1.2541 0.93108 1.1082 solid black
+      < edge a b 4 0.375 0.96158 0.375 0.96158 0.96286 1.2585 1.2384 1.3977 solid black
+      < edge b a 4 1.7529 1.2182 1.7529 1.2182 0.58455 1.2138 0.15556 1.2122 solid black
+      13,15c13,15
+      < 	a:ne -> b:sw	[pos="e,72.206,69.708 54,105.23 54,105.23 61.655,90.296 67.038,79.793"];
+      < 	a:s -> b:n	[pos="e,99.206,105.71 27,69.234 27,69.234 69.326,90.614 89.166,100.64"];
+      < 	b:e -> a:w	[pos="e,0,87.234 126.21,87.708 126.21,87.708 42.087,87.392 11.2,87.276"];
+      37c37
+      < <polygon fill="black" stroke="black" points="59.43,-29.08 69.96,-27.91 61,-22.25 59.43,-29.08"/>
+      ---
+      > <polygon fill="black" stroke="black" points="129.45,-57.21 140.03,-57.69 132.05,-50.72 129.45,-57.21"/>
+      38,39c38,39
+      < 	a -> c	[pos="e,71.434,28.254 52.725,23.937 55.204,24.509 57.749,25.096 60.307,25.686"];
+      < 	d -> b	[pos="e,152.72,88.254 171.43,83.937 168.95,84.509 166.41,85.096 163.85,85.686"];
+      ---
+      38,39c38,39
+      < 	a -> c	[pos="e,71.434,28.254 52.725,23.937 55.204,24.509 57.749,25.096 60.307,25.686"];
+      < 	d -> b	[pos="e,152.72,88.254 171.43,83.937 168.95,84.509 166.41,85.096 163.85,85.686"];
+      ---
+      28,29c28,29
+      < <path fill="none" stroke="black" d="M53.44,-37.7C53.44,-37.7 55.52,-37.13 58.8,-36.24"/>
+      < <polygon fill="black" stroke="black" points="59.44,-39.69 68.17,-33.69 57.6,-32.94 59.44,-39.69"/>
+      ---
+      15c15
+      < 	r:a -> h	[pos="e,69.632,33.293 53.441,37.7 53.441,37.7 55.523,37.133 58.796,36.243"];
+      ---
+      > 	r:a -> h	[pos="s,53.441,37.7 64.488,34.693 66.11,34.252 67.841,33.781 69.632,33.293"];
+      5c5
+      < edge r h 4 0.74224 0.52361 0.74224 0.52361 0.77115 0.51574 0.81661 0.50337 solid black
+      ---
+      > edge r h 4 0.89567 0.48185 0.9182 0.47572 0.94224 0.46918 0.96711 0.46241 solid black
+      15c15
+      < 	r:a -> h	[pos="e,69.632,33.293 53.441,37.7 53.441,37.7 55.523,37.133 58.796,36.243"];
+      ---
+      > 	r:a -> h	[pos="s,53.441,37.7 64.488,34.693 66.11,34.252 67.841,33.781 69.632,33.293"];
+      27c27
+      < <polygon fill="black" stroke="black" points="361.57,-27.44 370.94,-22.5 360.53,-20.52 361.57,-27.44"/>
+      ---
+      > <polygon fill="black" stroke="black" points="368.92,-130.77 372.43,-140.76 375.92,-130.75 368.92,-130.77"/>
+      10c10
+      < 	plain123 -> "123starts_with_digit"	[pos="e,372.44,22.274 372.08,22.327 372.14,22.318 372.2,22.309 372.26,22.3"];
+      ---
+      > 	plain123 -> "123starts_with_digit"	[pos="e,372.44,142.27 372.08,22.327 372.14,22.318 372.2,22.309 372.26,22.3"];
+      10c10
+      < 	plain123 -> "123starts_with_digit"	[pos="e,372.44,22.274 372.08,22.327 372.14,22.318 372.2,22.309 372.26,22.3"];
+      ---
+      > 	plain123 -> "123starts_with_digit"	[pos="e,372.44,142.27 372.08,22.327 372.14,22.318 372.2,22.309 372.26,22.3"];
+      54,55c54,55
+      < <path fill="none" stroke="black" d="M134.7,-82.11C134.7,-82.11 135.02,-78.08 135.38,-73.68"/>
+      < <polygon fill="black" stroke="black" points="138.85,-74.26 136.17,-64.01 131.87,-73.69 138.85,-74.26"/>
+      ---
+  err 1d0
+  err < Warning: node plain, port right unrecognized
+      22,23c22,23
+      < 	ports:f1 -> nested:top	[pos="e,136.3,62.5 134.7,82.108 134.7,82.108 135.02,78.082 135.38,73.678"];
+      < 	nested:bottom -> plain:right	[pos="e,66.6,81.24 68.868,12.9 68.868,12.9 67.808,44.856 66.974,69.975"];
+      ---
+  err 1d0
+  err < Warning: node plain, port right unrecognized
+      6,7c6,7
+      < edge ports nested 4 1.8708 1.1404 1.8708 1.1404 1.8753 1.0845 1.8803 1.0233 solid black
+      < edge nested plain 4 0.9565 0.17917 0.9565 0.17917 0.94177 0.62301 0.93019 0.97187 solid black
+      ---
+  err 1d0
+  err < Warning: node plain, port right unrecognized
+      22,23c22,23
+      < 	ports:f1 -> nested:top	[pos="e,136.3,62.5 134.7,82.108 134.7,82.108 135.02,78.082 135.38,73.678"];
+      < 	nested:bottom -> plain:right	[pos="e,66.6,81.24 68.868,12.9 68.868,12.9 67.808,44.856 66.974,69.975"];
+      ---
+  err 1d0
+  err < Warning: node plain, port right unrecognized
+      7,8c7,8
+      < <svg width="206pt" height="116pt"
+      <  viewBox="0.00 0.00 206.00 116.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+      ---
+      2c2
+      < 	graph [bb="0,0,198,108"];
+      ---
+      > 	graph [bb="0,0,184,108"];
+      1,2c1,2
+      < graph 1 2.75 1.5
+      < node a 2.125 1.25 0.75 0.5 a solid ellipse black lightgrey
+      ---
+      2c2
+      < 	graph [bb="0,0,198,108"];
+      ---
+      > 	graph [bb="0,0,184,108"];
+      125c125
+      < <text xml:space="preserve" text-anchor="middle" x="150.61" y="-151.44" font-family="Times,serif" font-size="14.00">S(b)</text>
+      ---
+      > <text xml:space="preserve" text-anchor="middle" x="127.58" y="-144.83" font-family="Times,serif" font-size="14.00">S(b)</text>
+      61c61
+      < 		lp="150.61,155.64",
+      ---
+      > 		lp="127.58,149.03",
+      19c19
+      < edge LR_6 LR_6 7 1.6655 2.2554 1.8099 2.2544 1.9244 2.2231 1.9244 2.1616 1.9244 2.1251 1.884 2.0992 1.821 2.0841 "S(b)" 2.0918 2.1616 solid black
+      ---
+      > edge LR_6 LR_6 7 1.6655 2.2554 1.8099 2.2544 1.9244 2.2231 1.9244 2.1616 1.9244 2.1251 1.884 2.0992 1.821 2.0841 "S(b)" 1.772 2.0698 solid black
+      61c61
+      < 		lp="150.61,155.64",
+      ---
+      > 		lp="127.58,149.03",
+      45,46c45,46
+      < <path fill="none" stroke="black" d="M177.92,-210.03C177.92,-210.03 179.59,-192 180.73,-179.6"/>
+      < <polygon fill="black" stroke="black" points="184.21,-179.94 181.65,-169.66 177.24,-179.3 184.21,-179.94"/>
+      ---
+      21c21
+      < 	node0:f0 -> node1:n	[pos="e,181.79,168.15 177.92,210.03 177.92,210.03 179.59,192 180.73,179.6"];
+      ---
+      > 	node0:f0 -> node1:n	[pos="s,177.92,210.03 178.98,198.59 180.12,186.19 181.79,168.15 181.79,168.15"];
+      10,16c10,16
+      < edge node0 node1 4 2.4712 2.9171 2.4712 2.9171 2.4943 2.6666 2.5102 2.4944 solid black
+      < edge node0 node2 4 2.2003 2.5726 2.2003 2.5726 1.4286 1.5264 1.1572 1.1586 solid black
+      < edge node0 node3 4 2.2003 2.2282 2.2003 2.2282 1.3505 2.1333 0.99195 2.0933 solid black
+      21c21
+      < 	node0:f0 -> node1:n	[pos="e,181.79,168.15 177.92,210.03 177.92,210.03 179.59,192 180.73,179.6"];
+      ---
+      > 	node0:f0 -> node1:n	[pos="s,177.92,210.03 178.98,198.59 180.12,186.19 181.79,168.15 181.79,168.15"];
+      28d27
+      < <text xml:space="preserve" text-anchor="middle" x="169.22" y="-358.75" font-family="Times,serif" font-size="8.00">:s:</text>
+      40d38
+      < <text xml:space="preserve" text-anchor="middle" x="132.64" y="-293.23" font-family="Times,serif" font-size="8.00">:r:</text>
+      98d97
+      < 		head_lp="169.22,361.15",
+      103d101
+      < 		head_lp="132.64,295.63",
+      98d97
+      < 		head_lp="169.22,361.15",
+      103d101
+      < 		head_lp="132.64,295.63",
+      28c28
+      < <polygon fill="#fe0300" stroke="#fe0300" points="316.56,-292.37 317.28,-302.94 323.31,-294.22 316.56,-292.37"/>
+      ---
+      > <polygon fill="#fe0300" stroke="#fe0300" points="600.86,-640.73 609.92,-646.23 606.27,-636.28 600.86,-640.73"/>
+      17c17
+      < 		pos="e,316.88,304.4 329.35,259.03 326.57,269.16 323.03,282.02 319.87,293.52"];
+      ---
+      > 		pos="e,610.88,647.4 329.35,259.03 326.57,269.16 323.03,282.02 319.87,293.52"];
+      17c17
+      < 		pos="e,316.88,304.4 329.35,259.03 326.57,269.16 323.03,282.02 319.87,293.52"];
+      ---
+      > 		pos="e,610.88,647.4 329.35,259.03 326.57,269.16 323.03,282.02 319.87,293.52"];
+      29c29
+      < <polygon fill="black" stroke="black" points="56.32,-83.69 66.35,-80.25 56.37,-76.69 56.32,-83.69"/>
+      ---
+      > <polygon fill="black" stroke="black" points="122.45,-131.44 132.63,-134.38 126.51,-125.74 122.45,-131.44"/>
+      19c19
+      < 		pos="e,67.86,80.261 36.221,80.053 42.377,80.094 49.46,80.14 56.428,80.186"];
+      ---
+      > 		pos="e,133.86,135.26 36.221,80.053 42.377,80.094 49.46,80.14 56.428,80.186"];
+      8c8
+      < edge 2 2 7 1.5501 1.2087 1.688 1.2187 1.8084 1.1881 1.8084 1.1168 1.8084 1.0756 1.7682 1.0479 1.7075 1.0339 "a " 1.8759 1.1168 solid black
+      ---
+      > edge 2 2 7 1.5501 1.2087 1.688 1.2187 1.8084 1.1881 1.8084 1.1168 1.8084 1.0756 1.7682 1.0479 1.7075 1.0339 "a " 1.6733 1.2575 solid black
+      19c19
+      < 		pos="e,67.86,80.261 36.221,80.053 42.377,80.094 49.46,80.14 56.428,80.186"];
+      ---
+      > 		pos="e,133.86,135.26 36.221,80.053 42.377,80.094 49.46,80.14 56.428,80.186"];
+      26d25
+      < <text xml:space="preserve" text-anchor="middle" x="64.24" y="-87.2" font-family="Times,serif" font-size="14.00">none</text>
+      37d35
+      < <text xml:space="preserve" text-anchor="middle" x="54.41" y="-202.24" font-family="Times,serif" font-size="14.00">none</text>
+      23d22
+      < 			tail_lp="64.242,91.395",
+      30d28
+      < 			tail_lp="169.78,53.838",
+      23d22
+      < 			tail_lp="64.242,91.395",
+      30d28
+      < 			tail_lp="169.78,53.838",
+      7,9c7,9
+      < <svg width="504pt" height="436pt"
+      <  viewBox="0.00 0.00 504.00 436.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+      < <g id="graph0" class="graph" transform="scale(0.71996 0.71996) rotate(0) translate(4 601.54)">
+      2c2
+      < 	graph [bb="0,0,692.04,597.54",
+      ---
+      > 	graph [bb="0,0,678.04,574.6",
+      1,138c1,138
+      < graph 0.72828 9.6117 8.2992
+      < node A 0.99399 2.029 0.75 0.5 A solid house black lightgrey
+      < node C 3.3296 2.31 0.75 0.5 C solid house black lightgrey
+      2c2
+      < 	graph [bb="0,0,692.04,597.54",
+      ---
+      > 	graph [bb="0,0,678.04,574.6",
+      132c132
+      < <polygon fill="black" stroke="black" points="610.96,-913.35 605.75,-922.57 615.57,-918.61 610.96,-913.35"/>
+      ---
+      > <polygon fill="black" stroke="black" points="765.35,-1153.89 773.78,-1160.31 771.19,-1150.03 765.35,-1153.89"/>
+      454,460c454,460
+      < 	3000 -> 0000	[pos="e,604.61,923.57 628.61,902.52 623.83,906.72 618.29,911.57 612.89,916.31"];
+      < 	4000 -> 3000	[pos="e,653.2,877.89 673.81,854.03 669.59,858.92 664.98,864.26 660.63,869.3"];
+      < 	5000 -> 4000	[pos="e,704.6,817.33 724.38,793.04 720.59,797.69 716.19,803.09 711.82,808.46"];
+      454,460c454,460
+      < 	3000 -> 0000	[pos="e,604.61,923.57 628.61,902.52 623.83,906.72 618.29,911.57 612.89,916.31"];
+      < 	4000 -> 3000	[pos="e,653.2,877.89 673.81,854.03 669.59,858.92 664.98,864.26 660.63,869.3"];
+      < 	5000 -> 4000	[pos="e,704.6,817.33 724.38,793.04 720.59,797.69 716.19,803.09 711.82,808.46"];
+      26c26
+      < <polygon fill="white" stroke="white" points="580.78,-588.49 586.41,-597.46 587.6,-586.93 580.78,-588.49"/>
+      ---
+      > <polygon fill="white" stroke="white" points="421.5,-428.33 411.85,-423.98 416.68,-433.41 421.5,-428.33"/>
+      19c19
+      < 	"AvantGarde-Book" -> "AvantGarde-Demi"	[pos="e,586.75,598.94 578.73,563.78 580.4,571.1 582.37,579.76 584.24,587.92"];
+      ---
+      > 	"AvantGarde-Book" -> "AvantGarde-Demi"	[pos="e,410.75,422.94 578.73,563.78 580.4,571.1 582.37,579.76 584.24,587.92"];
+      19c19
+      < 	"AvantGarde-Book" -> "AvantGarde-Demi"	[pos="e,586.75,598.94 578.73,563.78 580.4,571.1 582.37,579.76 584.24,587.92"];
+      ---
+      > 	"AvantGarde-Book" -> "AvantGarde-Demi"	[pos="e,410.75,422.94 578.73,563.78 580.4,571.1 582.37,579.76 584.24,587.92"];
+      39,40c39,40
+      < <path fill="none" stroke="black" d="M17.33,-30.34C17.33,-30.34 79.74,-11.58 105.58,-3.81"/>
+      < <polygon fill="black" stroke="black" points="106.57,-7.17 115.14,-0.94 104.55,-0.46 106.57,-7.17"/>
+      ---
+      16c16
+      < 	a:f0 -> b:f1	[pos="e,116.59,0.5 17.331,30.339 17.331,30.339 79.742,11.576 105.58,3.8073"];
+      ---
+      > 	a:f0 -> b:f1	[pos="s,17.331,30.339 28.332,27.032 54.174,19.263 116.59,0.5 116.59,0.5"];
+      4c4
+      < edge a b 4 0.24071 0.42138 0.24071 0.42138 1.1075 0.16078 1.4664 0.052879 solid black
+      ---
+      > edge a b 4 0.3935 0.37544 0.75242 0.26754 1.6192 0.0069444 1.6192 0.0069444 solid black
+      16c16
+      < 	a:f0 -> b:f1	[pos="e,116.59,0.5 17.331,30.339 17.331,30.339 79.742,11.576 105.58,3.8073"];
+      ---
+      > 	a:f0 -> b:f1	[pos="s,17.331,30.339 28.332,27.032 54.174,19.263 116.59,0.5 116.59,0.5"];
+      36,37c36,37
+      < <path fill="none" stroke="black" d="M105.75,-204.3C105.75,-204.3 114.35,-234.57 119.13,-251.35"/>
+      < <polygon fill="black" stroke="black" points="115.71,-252.14 121.81,-260.8 122.44,-250.22 115.71,-252.14"/>
+      ---
+      18c18
+      < 	a:bala -> b:left	[pos="e,122.23,262.25 105.75,204.3 105.75,204.3 114.35,234.57 119.13,251.35"];
+      ---
+      > 	a:bala -> b:left	[pos="s,105.75,204.3 108.85,215.2 113.62,231.99 122.23,262.25 122.23,262.25"];
+      9,15c9,15
+      < edge a b 4 1.4687 2.8375 1.4687 2.8375 1.5882 3.2578 1.6545 3.491 solid black
+      < edge a y 4 2.0198 1.743 2.0198 1.743 2.0194 1.7432 2.0186 1.7436 solid black
+      < edge a d 4 0.91756 2.0875 0.91756 2.0875 0.90983 1.8764 0.90216 1.6671 solid black
+      18c18
+      < 	a:bala -> b:left	[pos="e,122.23,262.25 105.75,204.3 105.75,204.3 114.35,234.57 119.13,251.35"];
+      ---
+      > 	a:bala -> b:left	[pos="s,105.75,204.3 108.85,215.2 113.62,231.99 122.23,262.25 122.23,262.25"];
+      28c28
+      < <polygon fill="black" stroke="black" points="226.64,-159.48 228.91,-149.13 220.68,-155.81 226.64,-159.48"/>
+      ---
+      > <polygon fill="black" stroke="black" points="365.41,-269.67 375.49,-272.93 369.65,-264.1 365.41,-269.67"/>
+      10c10
+      < 	Контрагенты -> БанковскиеСчета	[pos="e,229.7,147.85 214.17,173.06 217.15,168.22 220.45,162.87 223.67,157.63"];
+      ---
+      > 	Контрагенты -> БанковскиеСчета	[pos="e,376.7,273.85 214.17,173.06 217.15,168.22 220.45,162.87 223.67,157.63"];
+      10c10
+      < 	Контрагенты -> БанковскиеСчета	[pos="e,229.7,147.85 214.17,173.06 217.15,168.22 220.45,162.87 223.67,157.63"];
+      ---
+      > 	Контрагенты -> БанковскиеСчета	[pos="e,376.7,273.85 214.17,173.06 217.15,168.22 220.45,162.87 223.67,157.63"];
+      7,9c7,9
+      < <svg width="540pt" height="501pt"
+      <  viewBox="0.00 0.00 540.00 501.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+      < <g id="graph0" class="graph" transform="scale(0.718765 0.718765) rotate(0) translate(4 692.37)">
+      2c2
+      < 	graph [bb="0,0,743.29,688.37",
+      ---
+      > 	graph [bb="0,0,743.29,603.75",
+      1c1
+      < graph 0.7265 10.323 9.5607
+      ---
+      > graph 0.7265 10.323 8.3854
+      2c2
+      < 	graph [bb="0,0,743.29,688.37",
+      ---
+      > 	graph [bb="0,0,743.29,603.75",
+      26c26
+      < <polygon fill="black" stroke="black" points="53.99,-48.6 63.24,-53.78 59.24,-43.97 53.99,-48.6"/>
+      ---
+      > <polygon fill="black" stroke="black" points="330.09,-370.46 339.25,-375.77 335.4,-365.9 330.09,-370.46"/>
+      141c141
+      < 	1972 -> 1976	[pos="e,64.238,54.918 48.141,36.684 50.892,39.8 53.8,43.094 56.699,46.378",
+      ---
+      > 	1972 -> 1976	[pos="e,340.24,376.92 48.141,36.684 50.892,39.8 53.8,43.094 56.699,46.378",
+      141c141
+      < 	1972 -> 1976	[pos="e,64.238,54.918 48.141,36.684 50.892,39.8 53.8,43.094 56.699,46.378",
+      ---
+      > 	1972 -> 1976	[pos="e,340.24,376.92 48.141,36.684 50.892,39.8 53.8,43.094 56.699,46.378",
+      33,34c33,34
+      < <path fill="none" stroke="black" d="M101.11,-123.91C101.11,-123.91 112.55,-132.27 121.13,-138.55"/>
+      < <polygon fill="black" stroke="black" points="119.04,-141.35 129.18,-144.43 123.17,-135.7 119.04,-141.35"/>
+      ---
+      16c16
+      < 	struct1:f1 -> struct2:f0	[pos="e,130.4,145.33 101.11,123.91 101.11,123.91 112.55,132.27 121.13,138.55"];
+      ---
+      > 	struct1:f1 -> struct2:f0	[pos="s,101.11,123.91 110.38,130.68 118.96,136.96 130.4,145.33 130.4,145.33"];
+      5,6c5,6
+      < edge struct1 struct2 4 1.4043 1.7209 1.4043 1.7209 1.5632 1.8371 1.6824 1.9243 solid black
+      < edge struct1 struct3 4 2.0802 1.2209 2.0802 1.2209 1.7073 0.94319 1.4323 0.73828 solid black
+      ---
+      16c16
+      < 	struct1:f1 -> struct2:f0	[pos="e,130.4,145.33 101.11,123.91 101.11,123.91 112.55,132.27 121.13,138.55"];
+      ---
+      > 	struct1:f1 -> struct2:f0	[pos="s,101.11,123.91 110.38,130.68 118.96,136.96 130.4,145.33 130.4,145.33"];
+      7,9c7,9
+      < <svg width="363pt" height="315pt"
+      <  viewBox="0.00 0.00 363.00 315.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+      < <g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 311.41)">
+      2c2
+      < 	graph [bb="0,0,354.88,307.41",
+      ---
+      > 	graph [bb="0,0,350.02,307.85",
+      1c1
+      < graph 1 4.9288 4.2696
+      ---
+      > graph 1 4.8614 4.2757
+      2c2
+      < 	graph [bb="0,0,354.88,307.41",
+      ---
+      > 	graph [bb="0,0,350.02,307.85",
+      7,9c7,9
+      < <svg width="463pt" height="629pt"
+      <  viewBox="0.00 0.00 463.00 629.00" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
+      < <g id="graph0" class="graph" transform="scale(1 1) rotate(0) translate(4 624.84)">
+      2c2
+      < 	graph [bb="0,0,455.19,620.84",
+      ---
+      > 	graph [bb="0,0,267.01,248.32",
+      1,106c1,106
+      < graph 1 6.3221 8.6227
+      < node A 0.57064 2.7021 0.75 0.5 A solid house black lightgrey
+      < node C 4.9935 3.4606 0.75 0.5 C solid house black lightgrey
+      2c2
+      < 	graph [bb="0,0,455.19,620.84",
+      ---
+      > 	graph [bb="0,0,267.01,248.32",
+      35,36c35,36
+      < <path fill="none" stroke="black" d="M152.31,-171.63C152.31,-171.63 214.34,-173.75 240.52,-174.64"/>
+      < <polygon fill="black" stroke="black" points="240.32,-178.14 250.43,-174.98 240.56,-171.14 240.32,-178.14"/>
+      ---
+      17c17
+      < 	node0:f0 -> node1:f1	[pos="e,251.95,175.03 152.31,171.63 152.31,171.63 214.34,173.75 240.52,174.64"];
+      ---
+      > 	node0:f0 -> node1:f1	[pos="s,152.31,171.63 163.74,172.02 189.91,172.91 251.95,175.03 251.95,175.03"];
+      11,18c11,18
+      < edge node0 node1 4 2.1154 2.3837 2.1154 2.3837 2.977 2.4131 3.3405 2.4256 solid black
+      < edge node0 node4 4 2.7488 2.7281 2.7488 2.7281 1.927 2.7622 1.5739 2.7768 solid black
+      < edge node1 node2 4 3.1934 2.0866 3.1934 2.0866 3.6823 1.7097 3.9191 1.5272 solid black
+      17c17
+      < 	node0:f0 -> node1:f1	[pos="e,251.95,175.03 152.31,171.63 152.31,171.63 214.34,173.75 240.52,174.64"];
+      ---
+      > 	node0:f0 -> node1:f1	[pos="s,152.31,171.63 163.74,172.02 189.91,172.91 251.95,175.03 251.95,175.03"];
+      35,36c35,36
+      < <path fill="none" stroke="black" d="M157.85,-215.37C157.85,-215.37 158.63,-234.66 159.15,-247.62"/>
+      < <polygon fill="black" stroke="black" points="155.65,-247.75 159.55,-257.6 162.65,-247.46 155.65,-247.75"/>
+      ---
+      22c22
+      < 		pos="e,159.62,259.11 157.85,215.37 157.85,215.37 158.63,234.66 159.15,247.62"];
+      ---
+      > 		pos="s,157.85,215.37 158.31,226.86 158.84,239.82 159.62,259.11 159.62,259.11"];
+      15,31c15,31
+      < edge node0 node1 4 2.1923 2.9912 2.1923 2.9912 2.2032 3.2591 2.2104 3.4391 solid black
+      < edge node0 node2 4 1.2048 2.6134 1.2048 2.6134 1.225 2.9559 1.2374 3.1645 solid black
+      < edge node1 node3 4 3.4635 3.5987 3.4635 3.5987 2.6896 3.106 2.3752 2.9058 solid black
+      22c22
+      < 		pos="e,159.62,259.11 157.85,215.37 157.85,215.37 158.63,234.66 159.15,247.62"];
+      ---
+      > 		pos="s,157.85,215.37 158.31,226.86 158.84,239.82 159.62,259.11 159.62,259.11"];
+      34c34
+      < <polygon fill="blue" stroke="blue" points="325.54,-208.64 327.58,-219.04 332.47,-209.64 325.54,-208.64"/>
+      ---
+      > <polygon fill="blue" stroke="blue" points="538.91,-436.58 548.33,-441.44 544,-431.77 538.91,-436.58"/>
+      19c19
+      < 		pos="e,327.37,220.54 334.49,171.11 332.89,182.26 330.79,196.78 328.96,209.51"];
+      ---
+      > 		pos="e,549.37,442.54 334.49,171.11 332.89,182.26 330.79,196.78 328.96,209.51"];
+      19c19
+      < 		pos="e,327.37,220.54 334.49,171.11 332.89,182.26 330.79,196.78 328.96,209.51"];
+      ---
+      > 		pos="e,549.37,442.54 334.49,171.11 332.89,182.26 330.79,196.78 328.96,209.51"];
+sweep_formats: 325/440 byte-identical, 0 DEV-004 skips, 115 failures
+  FAIL -Kneato -Tplain Latin1.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg arr_none.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot arr_none.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv arr_none.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg arrows.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot arrows.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv arrows.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg ctext.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot ctext.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv ctext.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg custom-html-label.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot custom-html-label.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain custom-html-label.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv custom-html-label.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg custom-multiedge.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot custom-multiedge.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain custom-multiedge.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv custom-multiedge.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg custom-nested-cluster.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot custom-nested-cluster.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv custom-nested-cluster.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg custom-ports.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot custom-ports.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain custom-ports.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv custom-ports.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg custom-pos-cluster.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot custom-pos-cluster.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv custom-pos-cluster.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg custom-pos-record-html.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot custom-pos-record-html.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain custom-pos-record-html.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv custom-pos-record-html.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg custom-quoted-id.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot custom-quoted-id.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv custom-quoted-id.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg custom-record.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot custom-record.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain custom-record.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv custom-record.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg custom-selfloop.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot custom-selfloop.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain custom-selfloop.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv custom-selfloop.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg fsm.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot fsm.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain fsm.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv fsm.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg hashtable.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot hashtable.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain hashtable.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv hashtable.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg honda-tokoro.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot honda-tokoro.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv honda-tokoro.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg jsort.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot jsort.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv jsort.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg nhg.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot nhg.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain nhg.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv nhg.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg oldarrows.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot oldarrows.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv oldarrows.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg pgram.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot pgram.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain pgram.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv pgram.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg polypoly.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot polypoly.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv polypoly.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg psfonttest.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot psfonttest.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv psfonttest.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg record2.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot record2.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain record2.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv record2.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg records.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot records.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain records.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv records.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg russian.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot russian.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv russian.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg sdh.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot sdh.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain sdh.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv sdh.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg shells.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot shells.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv shells.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg structs.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot structs.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain structs.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv structs.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg train11.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot train11.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain train11.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv train11.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg trapeziumlr.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot trapeziumlr.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain trapeziumlr.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv trapeziumlr.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg tree.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot tree.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain tree.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv tree.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg triedds.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot triedds.gv (rc 0 vs 0)
+  FAIL -Kneato -Tplain triedds.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv triedds.gv (rc 0 vs 0)
+  FAIL -Kneato -Tsvg viewfile.gv (rc 0 vs 0)
+  FAIL -Kneato -Tdot viewfile.gv (rc 0 vs 0)
+  FAIL -Kneato -Tgv viewfile.gv (rc 0 vs 0)

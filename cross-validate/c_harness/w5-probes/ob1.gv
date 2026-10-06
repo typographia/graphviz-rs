@@ -1,0 +1,1 @@
+graph{splines=true; a [pos="0,0!"]; b [pos="10,0!"]; c [pos="5,0.5!"]; a -- b }

@@ -1248,11 +1248,31 @@ fn setup_node(
         Some(shape::ShapeBind::Unknown) => {
             // C: `user_shape` binds Shapes[0] and warns once per name
             // (shapes.c:3961)
-            if !warned.iter().any(|n| n == &shape_name) {
+            if !warned.iter().any(|n| n == &shape_name)
+                && shape::user_shape_first_bind(&shape_name)
+            {
                 warned.push(shape_name.clone());
                 // C's format carries the trailing `\n` (shapes.c:3961);
-                // `warn_stderr` prints its text verbatim (DEV-005).
+                // `warn_stderr` prints its text verbatim (DEV-005).  The
+                // once-cache is the process-global user-shape registry,
+                // shared with the layout-side bind.
                 warn_stderr(&format!("using box for unknown shape {shape_name}\n"));
+            }
+            // `custom` reached this arm through user_shape (its UNPORTED
+            // listing is gone): the box draw is portable, but a RECOGNIZED
+            // image file sends C down the image draw (shapes.c:2034-2038) —
+            // that half stays the loud boundary.  The probe's warnings
+            // already raised in common_init_node; only the outcome matters
+            // here.
+            if shape_name == "custom" {
+                let has_image =
+                    shape::probe_usershape(graph, graph.node_attr(id, "shapefile")).image;
+                if has_image && boundary.is_none() {
+                    *boundary = Some(
+                        "the shape=custom image draw (a resolvable shapefile) is not implemented in this build"
+                            .to_string(),
+                    );
+                }
             }
             let (bound, template) = ("box", shape::bind_box_template());
             let (info, space) = shape::poly_init_quiet(graph, id, &template, &label, width, height);

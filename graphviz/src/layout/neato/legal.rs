@@ -1,71 +1,62 @@
-//! `Plegal_arrangement` — `lib/neatogen/legal.c` (429 lines): the obstacle
-//! overlap test the spline stage's obstacle path runs before opening the
-//! visibility graph (`if ((legal = Plegal_arrangement(obs, npoly)))`,
-//! neatosplines.c:618).  `false` falls back to straight-line edges with
-//! the margin-touch warning; `true` lets `Pobsopen` build the router.
+//! `Plegal_arrangement` (neatogen/legal.c) — the pairwise-obstacle legality
+//! gate `spline_edges_` (neatosplines.c:617-630) runs before any routing:
+//! the obstacle polygons must be pairwise non-intersecting — no side
+//! crossings (`find_ints`' x-sorted sweep) and no containment
+//! (`findInside`) — or the neato family warns and falls back to
+//! straight-line edges.
 //!
-//! Transcription shape: C sorts the vertex pointers with `gt`
-//! (legal.c:309-322 — x-major, then y, ties 0) under plain glibc qsort and
-//! walks the sweep with an active-edge LIST.  The boolean result is
-//! order-invariant (a walk that would short-circuit on a found
-//! intersection finds one under any tie permutation), so the port's stable
-//! sort keeps C's tie order without a glibc transcription.  The `trying to
-//! delete a non-line` error (legal.c:343) is the malformed-active-list
-//! guard C never reaches on engine-built obstacles — a panic here is the
-//! internally-constructed invariant class (RULEBOOK §2), not an oracle
-//! surface.
+//! The C walks raw `vertex*` with `after`/`prior` ring arithmetic; this
+//! transcription keeps the walk over arena indices (each polygon's
+//! vertices are contiguous, so the ring is `start..=finish` with the
+//! finish→start wrap), preserving the sweep order and the exact float
+//! comparisons.  `find_ints`' intersection point is computed only to feed
+//! `realIntersect`'s shared-point guards — the same algebra in the same
+//! order, so degenerate-touch verdicts match bit for bit.
 
-use crate::layout::support::pathplan::{in_poly, PPoly};
+use crate::common::shape::Pt;
 
-type Pt = (f64, f64);
+/// C `vertex` (legal.c:44-49): the position, the owning polygon, and the
+/// sweep's `active` slot (`usize::MAX` = C's NULL).
+#[derive(Clone, Copy)]
+struct Vertex {
+    pos: Pt,
+    poly: usize,
+    active: usize,
+}
 
-/// `polygon` (legal.c:38-42) over the flat vertex arena.
+/// C `polygon` (legal.c:50-54): the contiguous vertex-arena range plus the
+/// bounding box.
 struct Polygon {
     start: usize,
     finish: usize,
     bb: (Pt, Pt),
 }
 
-/// `Plegal_arrangement` (legal.c:357-429): build the flat vertex list,
-/// `find_ints` first, then `findInside` when clean; `true` = no overlaps.
-pub(crate) fn legal_arrangement(polys: &[&PPoly]) -> bool {
-    let mut polygon_list: Vec<Polygon> = Vec::with_capacity(polys.len());
-    let mut verts: Vec<Pt> = Vec::new();
-    let mut poly_of: Vec<usize> = Vec::new();
-    for (i, p) in polys.iter().enumerate() {
-        let start = verts.len();
-        let mut bb: (Pt, Pt) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-        for &(x, y) in &p.ps {
-            bb.0.0 = bb.0.0.min(x);
-            bb.0.1 = bb.0.1.min(y);
-            bb.1.0 = bb.1.0.max(x);
-            bb.1.1 = bb.1.1.max(y);
-            verts.push((x, y));
-            poly_of.push(i);
-        }
-        polygon_list.push(Polygon {
-            start,
-            finish: verts.len() - 1,
-            bb,
-        });
+/// `after(v)` (legal.c:32): the ring successor — `finish` wraps to `start`.
+#[inline]
+fn after(v: usize, verts: &[Vertex], polys: &[Polygon]) -> usize {
+    let p = &polys[verts[v].poly];
+    if v == p.finish {
+        p.start
+    } else {
+        v + 1
     }
-    // legal.c:386-393 — the per-polygon bb/finish fold happens inline
-    // above; `found = find_ints(...)` at :394
-    let found = find_ints(&verts, &poly_of, &polygon_list);
-    if found < 0 {
-        // legal.c:395-398 — the error return is `0` (no arrangement)
-        return false;
-    }
-    let mut found = found > 0;
-    if !found {
-        // legal.c:399-401 — `if (!found) found = findInside(...)`
-        found = find_inside(polys, &polygon_list);
-    }
-    // legal.c:404 — `return !found`
-    !found
 }
 
-/// `sign` (legal.c:46-52).
+/// `prior(v)` (legal.c:33): the ring predecessor — `start` wraps to
+/// `finish`.
+#[inline]
+fn prior(v: usize, verts: &[Vertex], polys: &[Polygon]) -> usize {
+    let p = &polys[verts[v].poly];
+    if v == p.start {
+        p.finish
+    } else {
+        v - 1
+    }
+}
+
+/// `sign` (legal.c:57-64).
+#[inline]
 fn sign(v: f64) -> i32 {
     if v < 0.0 {
         -1
@@ -76,44 +67,29 @@ fn sign(v: f64) -> i32 {
     }
 }
 
-/// `after(v)` (legal.c:25) — the vertex's polygon's cyclic successor.
-fn after(v: usize, poly_of: &[usize], polys: &[Polygon]) -> usize {
-    let p = &polys[poly_of[v]];
-    if v == p.finish {
-        p.start
-    } else {
-        v + 1
-    }
-}
-
-/// `sgnarea` (legal.c:47-64) — the three sign products of the triangles
-/// the edges (l, after l) and (m, after m) make from vertex l.
-fn sgnarea(
-    verts: &[Pt],
-    poly_of: &[usize],
-    polys: &[Polygon],
-    l: usize,
-    m: usize,
-    out: &mut [i32; 3],
-) {
-    let a = verts[l].0;
-    let b = verts[l].1;
-    let la = after(l, poly_of, polys);
-    let c = verts[la].0 - a;
-    let d = verts[la].1 - b;
-    let e = verts[m].0 - a;
-    let f = verts[m].1 - b;
-    let ma = after(m, poly_of, polys);
-    let g = verts[ma].0 - a;
-    let h = verts[ma].1 - b;
+/// `sgnarea` (legal.c:67-87): the signs of the areas of the triangles
+/// `after(l)` makes with `m`'s two ends, and their product.
+fn sgnarea(l: usize, m: usize, i: &mut [i32; 3], verts: &[Vertex], polys: &[Polygon]) {
+    let a = verts[l].pos.0;
+    let b = verts[l].pos.1;
+    let lc = after(l, verts, polys);
+    let c = verts[lc].pos.0 - a;
+    let d = verts[lc].pos.1 - b;
+    let e = verts[m].pos.0 - a;
+    let f = verts[m].pos.1 - b;
+    let mc = after(m, verts, polys);
+    let g = verts[mc].pos.0 - a;
+    let h = verts[mc].pos.1 - b;
     let mut t = c * f - d * e;
-    out[0] = sign(t);
+    i[0] = sign(t);
     t = c * h - d * g;
-    out[1] = sign(t);
-    out[2] = out[0] * out[1];
+    i[1] = sign(t);
+    i[2] = i[0] * i[1];
 }
 
-/// `between` (legal.c:70-92).
+/// `between` (legal.c:104-125): where `g` sits in the un-ordered interval
+/// `(f, h)` — 1 inside, -1 outside, 0 on a boundary.
+#[inline]
 fn between(f: f64, g: f64, h: f64) -> i32 {
     if f < g {
         if g < h {
@@ -136,80 +112,78 @@ fn between(f: f64, g: f64, h: f64) -> i32 {
     0
 }
 
-/// `online` (legal.c:99-108) — is vertex `i` of line m on line l?
-fn online(
-    verts: &[Pt],
-    poly_of: &[usize],
-    polys: &[Polygon],
-    l: usize,
-    m: usize,
-    i: usize,
-) -> i32 {
-    let a = verts[l];
-    let b = verts[after(l, poly_of, polys)];
+/// `online` (legal.c:131-143): is vertex `i` (0 = `pos`, else the ring
+/// successor) of `m` on line `l`?
+fn online(l: usize, m: usize, i: i32, verts: &[Vertex], polys: &[Polygon]) -> i32 {
+    let a = verts[l].pos;
+    let b = verts[after(l, verts, polys)].pos;
     let c = if i == 0 {
-        verts[m]
+        verts[m].pos
     } else {
-        verts[after(m, poly_of, polys)]
+        verts[after(m, verts, polys)].pos
     };
     if a.0 == b.0 {
         if a.0 == c.0 && -1 != between(a.1, c.1, b.1) {
             1
         } else {
-            -1
+            0
         }
     } else {
         between(a.0, c.0, b.0)
     }
 }
 
-/// `intpoint` (legal.c:113-172) — the detected intersection's coordinates;
-/// `None` = C's `return 0` (no point produced).
+/// `intpoint` (legal.c:148-213): the detected intersection point of sides
+/// `l` and `m`, by the `cond` classification (3 = proper crossing, 2 = a
+/// common segment, 1 = a vertex of `m` on `l`).
+#[allow(clippy::many_single_char_names)]
 fn intpoint(
-    verts: &[Pt],
-    poly_of: &[usize],
-    polys: &[Polygon],
     l: usize,
     m: usize,
+    x: &mut f64,
+    y: &mut f64,
     cond: i32,
-) -> Option<(f64, f64)> {
+    verts: &[Vertex],
+    polys: &[Polygon],
+) -> bool {
     if cond <= 0 {
-        return None;
+        return false;
     }
-    let ls = verts[l];
-    let le = verts[after(l, poly_of, polys)];
-    let ms = verts[m];
-    let me = verts[after(m, poly_of, polys)];
-    // `SLOPE(p, q)` (legal.c:18): ((p.y - q.y) / (p.x - q.x))
+    let ls = verts[l].pos;
+    let le = verts[after(l, verts, polys)].pos;
+    let ms = verts[m].pos;
+    let me = verts[after(m, verts, polys)].pos;
+
+    // `SLOPE(p,q)` (legal.c:28)
     let slope = |p: Pt, q: Pt| (p.1 - q.1) / (p.0 - q.0);
-    let x: f64;
-    let y: f64;
+
     match cond {
         3 => {
             // a simple intersection
             if ls.0 == le.0 {
-                x = ls.0;
-                y = me.1 + slope(ms, me) * (x - me.0);
+                *x = ls.0;
+                *y = me.1 + slope(ms, me) * (*x - me.0);
             } else if ms.0 == me.0 {
-                x = ms.0;
-                y = le.1 + slope(ls, le) * (x - le.0);
+                *x = ms.0;
+                *y = le.1 + slope(ls, le) * (*x - le.0);
             } else {
                 let m1 = slope(ms, me);
                 let m2 = slope(ls, le);
                 let c1 = ms.1 - m1 * ms.0;
                 let c2 = ls.1 - m2 * ls.0;
-                x = (c2 - c1) / (m1 - m2);
-                y = (m1 * c2 - c1 * m2) / (m1 - m2);
+                *x = (c2 - c1) / (m1 - m2);
+                *y = (m1 * c2 - c1 * m2) / (m1 - m2);
             }
         }
         2 => {
             // the two lines have a common segment
-            let (pt1, pt2);
-            if online(verts, poly_of, polys, l, m, 0) == -1 {
+            let pt1: Pt;
+            let pt2: Pt;
+            if online(l, m, 0, verts, polys) == -1 {
                 // ms between ls and le
                 pt1 = ms;
-                pt2 = if online(verts, poly_of, polys, m, l, 1) == -1 {
-                    if online(verts, poly_of, polys, m, l, 0) == -1 {
+                pt2 = if online(m, l, 1, verts, polys) == -1 {
+                    if online(m, l, 0, verts, polys) == -1 {
                         le
                     } else {
                         ls
@@ -217,11 +191,11 @@ fn intpoint(
                 } else {
                     me
                 };
-            } else if online(verts, poly_of, polys, l, m, 1) == -1 {
+            } else if online(l, m, 1, verts, polys) == -1 {
                 // me between ls and le
                 pt1 = me;
-                pt2 = if online(verts, poly_of, polys, l, m, 0) == -1 {
-                    if online(verts, poly_of, polys, m, l, 0) == -1 {
+                pt2 = if online(l, m, 0, verts, polys) == -1 {
+                    if online(m, l, 0, verts, polys) == -1 {
                         le
                     } else {
                         ls
@@ -231,214 +205,214 @@ fn intpoint(
                 };
             } else {
                 // may be degenerate?
-                if online(verts, poly_of, polys, m, l, 0) != -1 {
-                    return None;
+                if online(m, l, 0, verts, polys) != -1 {
+                    return false;
                 }
                 pt1 = ls;
                 pt2 = le;
             }
-            x = (pt1.0 + pt2.0) / 2.0;
-            y = (pt1.1 + pt2.1) / 2.0;
+            *x = (pt1.0 + pt2.0) / 2.0;
+            *y = (pt1.1 + pt2.1) / 2.0;
         }
         1 => {
             // a vertex of line m is on line l
             if (ls.0 - le.0) * (ms.1 - ls.1) == (ls.1 - le.1) * (ms.0 - ls.0) {
-                x = ms.0;
-                y = ms.1;
+                *x = ms.0;
+                *y = ms.1;
             } else {
-                x = me.0;
-                y = me.1;
+                *x = me.0;
+                *y = me.1;
             }
         }
-        _ => return None,
+        _ => {}
     }
-    Some((x, y))
+    true
 }
 
-/// `EQ_PT` (legal.c:21).
-fn eq_pt(v: Pt, w: Pt) -> bool {
-    v.0 == w.0 && v.1 == w.1
+/// `realIntersect` (legal.c:227-249): is this a REAL crossing (not the two
+/// sides merely sharing an endpoint on a vertical side)?
+fn real_intersect(l: usize, m: usize, p: Pt, verts: &[Vertex], polys: &[Polygon]) -> bool {
+    let vft = verts[l].pos;
+    let avft = verts[after(l, verts, polys)].pos;
+    let vsd = verts[m].pos;
+    let avsd = verts[after(m, verts, polys)].pos;
+    let eq = |a: Pt, b: Pt| a.0 == b.0 && a.1 == b.1;
+
+    (vft.0 != avft.0 && vsd.0 != avsd.0)
+        || (vft.0 == avft.0 && !eq(vft, p) && !eq(avft, p))
+        || (vsd.0 == avsd.0 && !eq(vsd, p) && !eq(avsd, p))
 }
 
-/// `find_intersection` (legal.c:293-307) — do segments l and m intersect?
-fn find_intersection(
-    verts: &[Pt],
-    poly_of: &[usize],
-    polys: &[Polygon],
-    l: usize,
-    m: usize,
-) -> bool {
+/// `findIntersection` (legal.c:252-284): do sides `l` and `m` intersect?
+fn find_intersection(l: usize, m: usize, verts: &[Vertex], polys: &[Polygon]) -> bool {
     let mut i = [0i32; 3];
-    sgnarea(verts, poly_of, polys, l, m, &mut i);
+    sgnarea(l, m, &mut i, verts, polys);
+
     if i[2] > 0 {
         return false;
     }
-    let x;
-    let y;
+
+    let (mut x, mut y) = (0.0f64, 0.0f64);
     if i[2] < 0 {
-        sgnarea(verts, poly_of, polys, m, l, &mut i);
+        sgnarea(m, l, &mut i, verts, polys);
         if i[2] > 0 {
             return false;
         }
         let cond = if i[2] < 0 {
             3
         } else {
-            online(verts, poly_of, polys, m, l, i[0].unsigned_abs() as usize)
+            online(m, l, i[0].abs(), verts, polys)
         };
-        let Some(p) = intpoint(verts, poly_of, polys, l, m, cond) else {
+        if !intpoint(l, m, &mut x, &mut y, cond, verts, polys) {
             return false;
-        };
-        (x, y) = p;
+        }
     } else {
         let cond = if i[0] == i[1] {
-            2 * online(verts, poly_of, polys, l, m, 0)
-                .max(online(verts, poly_of, polys, l, m, 1))
+            2 * online(l, m, 0, verts, polys).max(online(l, m, 1, verts, polys))
         } else {
-            online(verts, poly_of, polys, l, m, i[0].unsigned_abs() as usize)
+            online(l, m, i[0].abs(), verts, polys)
         };
-        let Some(p) = intpoint(verts, poly_of, polys, l, m, cond) else {
+        if !intpoint(l, m, &mut x, &mut y, cond, verts, polys) {
             return false;
-        };
-        (x, y) = p;
+        }
     }
-    real_intersect_flat(verts, poly_of, polys, l, m, (x, y))
+
+    real_intersect(l, m, (x, y), verts, polys)
 }
 
-/// `realIntersect` over the flat arena.
-fn real_intersect_flat(
-    verts: &[Pt],
-    poly_of: &[usize],
-    polys: &[Polygon],
-    l: usize,
-    m: usize,
-    p: Pt,
-) -> bool {
-    let vft = verts[l];
-    let avft = verts[after(l, poly_of, polys)];
-    let vsd = verts[m];
-    let avsd = verts[after(m, poly_of, polys)];
-    (vft.0 != avft.0 && vsd.0 != avsd.0)
-        || (vft.0 == avft.0 && !eq_pt(vft, p) && !eq_pt(avft, p))
-        || (vsd.0 == avsd.0 && !eq_pt(vsd, p) && !eq_pt(avsd, p))
+/// `gt` (legal.c:286-300): the x-then-y order over vertex positions.
+fn gt(a: Pt, b: Pt) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    if a.0 > b.0 {
+        Ordering::Greater
+    } else if a.0 < b.0 {
+        Ordering::Less
+    } else if a.1 > b.1 {
+        Ordering::Greater
+    } else if a.1 < b.1 {
+        Ordering::Less
+    } else {
+        Ordering::Equal
+    }
 }
 
-/// `find_ints` (legal.c:324-353) — the x-sweep with the active-edge list.
-/// Returns 1 (an intersection), 0 (none), -1 (the malformed-list error).
-fn find_ints(verts: &[Pt], poly_of: &[usize], polys: &[Polygon]) -> i32 {
+/// `find_ints` (legal.c:303-355): the pairwise side-intersection sweep —
+/// vertices sorted by x, each vertex's two ring edges tested against the
+/// active set (forward edges enter, backward edges leave).  Returns 1 when
+/// an intersection is found, 0 when not, -1 on the active-set corruption
+/// error (C's `agerrorf("trying to delete a non-line")` arm).
+fn find_ints(verts: &mut [Vertex], polys: &mut [Polygon]) -> i32 {
     let nverts = verts.len();
-    let mut order: Vec<usize> = (0..nverts).collect();
-    // `gt` (legal.c:309-322): x-major, then y; ties keep C's original
-    // order — glibc mergesort's stability (the ledger-18 dependency) is
-    // the port's stable `sort_by` here.
-    order.sort_by(|&a, &b| {
-        let (pa, pb) = (verts[a], verts[b]);
-        pa.0.partial_cmp(&pb.0).unwrap_or(std::cmp::Ordering::Equal).then(
-            pa.1.partial_cmp(&pb.1).unwrap_or(std::cmp::Ordering::Equal),
-        )
-    });
+    let mut pvertex: Vec<usize> = (0..nverts).collect();
+
+    // sort vertices by x coordinate (the `gt` order; ties on coincident
+    // positions break by index so the sweep is deterministic — C's qsort is
+    // not stable, but tied vertices compare equal in every later test, so
+    // the verdict is order-independent)
+    pvertex.sort_by(|&a, &b| gt(verts[a].pos, verts[b].pos).then(a.cmp(&b)));
+
+    // the sweep's active list (C's `LIST(vertex*) all`): vertex indices
+    // whose forward edge is still open
     let mut all: Vec<usize> = Vec::new();
-    let mut active: Vec<bool> = vec![false; nverts];
-    for &i in &order {
-        let pt1 = i;
-        let mut pt2 = prior_flat(pt1, poly_of, polys);
+    let mut found = 0i32;
+
+    'outer: for i in 0..nverts {
+        let pt1 = pvertex[i];
+        let mut pt2 = prior(pt1, verts, polys);
         let mut templ = pt2;
         for _k in 0..2 {
-            match gt(pt1, pt2, verts) {
-                -1 => {
-                    // forward edge: test against the active list, then insert
-                    for &j in &all {
-                        if find_intersection(verts, poly_of, polys, j, templ) {
-                            return 1;
+            // each vertex has 2 edges
+            match gt(verts[pt1].pos, verts[pt2].pos) {
+                std::cmp::Ordering::Less => {
+                    // forward edge: test and insert
+                    for j in 0..all.len() {
+                        let tempa = all[j];
+                        found = find_intersection(tempa, templ, verts, polys) as i32;
+                        if found != 0 {
+                            break 'outer;
                         }
                     }
                     all.push(templ);
-                    active[templ] = true;
+                    verts[templ].active = all.len() - 1;
                 }
-                1 => {
-                    // backward edge: delete from the active list
-                    if !active[templ] {
-                        // legal.c:343 — C's `agerrorf("trying to delete a
-                        // non-line\n"); return -1;` — unreachable on
-                        // engine-built obstacles
+                std::cmp::Ordering::Greater => {
+                    // backward edge: delete
+                    let slot = verts[templ].active;
+                    if slot == usize::MAX {
                         return -1;
                     }
-                    all.retain(|&j| j != templ);
-                    active[templ] = false;
+                    // C's LIST_REMOVE puts the LAST list element into the
+                    // freed slot (lib/util/list.h), so the displaced
+                    // entry's active slot must follow
+                    let last = all.len() - 1;
+                    let moved = all[last];
+                    all[slot] = moved;
+                    verts[moved].active = slot;
+                    all.truncate(last);
+                    verts[templ].active = usize::MAX;
                 }
-                _ => {}
+                std::cmp::Ordering::Equal => {}
             }
-            // `pt2 = after(pt1); templ = pt1;` (legal.c:345-346)
-            pt2 = after_flat(pt1, poly_of, polys);
-            templ = pt1;
+            pt2 = after(pvertex[i], verts, polys);
+            templ = pvertex[i];
         }
     }
-    0
+    found
 }
 
-/// `prior`/`after` for the sweep (the vertex's own polygon).
-fn prior_flat(v: usize, poly_of: &[usize], polys: &[Polygon]) -> usize {
-    let p = &polys[poly_of[v]];
-    if v == p.start {
-        p.finish
-    } else {
-        v - 1
+/// `Plegal_arrangement` (legal.c:357-407): build the per-polygon bbox
+/// arena, sweep for side crossings, then containment.  `true` = the
+/// arrangement is legal (routing may proceed).
+pub fn plegal_arrangement(polys: &[&[Pt]]) -> bool {
+    let n_polys = polys.len();
+    let nverts: usize = polys.iter().map(|p| p.len()).sum();
+
+    let mut verts: Vec<Vertex> = Vec::with_capacity(nverts);
+    let mut plist: Vec<Polygon> = Vec::with_capacity(n_polys);
+    let mut vno = 0usize;
+    for (i, p) in polys.iter().enumerate() {
+        let start = vno;
+        let mut bb: (Pt, Pt) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+        for q in *p {
+            bb.0 .0 = bb.0 .0.min(q.0);
+            bb.0 .1 = bb.0 .1.min(q.1);
+            bb.1 .0 = bb.1 .0.max(q.0);
+            bb.1 .1 = bb.1 .1.max(q.1);
+            verts.push(Vertex { pos: *q, poly: i, active: usize::MAX });
+            vno += 1;
+        }
+        plist.push(Polygon { start, finish: vno - 1, bb });
     }
-}
 
-fn after_flat(v: usize, poly_of: &[usize], polys: &[Polygon]) -> usize {
-    let p = &polys[poly_of[v]];
-    if v == p.finish {
-        p.start
-    } else {
-        v + 1
+    let mut found = find_ints(&mut verts, &mut plist);
+    if found < 0 {
+        return false;
     }
-}
-
-/// `gt` (legal.c:309-322) on two vertices' positions.
-fn gt(a: usize, b: usize, verts: &[Pt]) -> i32 {
-    let (pa, pb) = (verts[a], verts[b]);
-    if pa.0 > pb.0 {
-        1
-    } else if pa.0 < pb.0 {
-        -1
-    } else if pa.1 > pb.1 {
-        1
-    } else if pa.1 < pb.1 {
-        -1
-    } else {
-        0
-    }
-}
-
-/// `findInside` (legal.c:335-355) — the nesting test: one polygon's first
-/// vertex inside another (each pair is disjoint or nested by
-/// construction).
-fn find_inside(polys: &[&PPoly], polygon_list: &[Polygon]) -> bool {
-    for i in 0..polys.len() {
-        let p1 = polys[i];
-        let pt = p1.ps[0];
-        for j in (i + 1)..polys.len() {
-            let p2 = polys[j];
-            if nested(polygon_list[i].bb, polygon_list[j].bb) {
-                if in_poly(p2.ps.as_slice(), pt) {
-                    return true;
+    if found == 0 {
+        // findInside (legal.c:332-355): containment — for each bbox-nested
+        // pair, the outer's FIRST vertex inside the inner
+        let inbox = |p: Pt, bb: &(Pt, Pt)| {
+            p.0 <= bb.1 .0 && p.0 >= bb.0 .0 && p.1 <= bb.1 .1 && p.1 >= bb.0 .1
+        };
+        'outer: for i in 0..n_polys {
+            for j in (i + 1)..n_polys {
+                let nested_i_in_j =
+                    inbox(plist[i].bb.0, &plist[j].bb) && inbox(plist[i].bb.1, &plist[j].bb);
+                let nested_j_in_i =
+                    inbox(plist[j].bb.0, &plist[i].bb) && inbox(plist[j].bb.1, &plist[i].bb);
+                if nested_i_in_j {
+                    if crate::layout::support::pathplan::in_poly(polys[j], polys[i][0]) {
+                        found = 1;
+                        break 'outer;
+                    }
+                } else if nested_j_in_i
+                    && crate::layout::support::pathplan::in_poly(polys[i], polys[j][0])
+                {
+                    found = 1;
+                    break 'outer;
                 }
-            } else if nested(polygon_list[j].bb, polygon_list[i].bb)
-                && in_poly(p1.ps.as_slice(), p2.ps[0])
-            {
-                return true;
             }
         }
     }
-    false
-}
-
-/// `NESTED(a, b)` (legal.c:333): a's box inside b's.
-fn nested(a: (Pt, Pt), b: (Pt, Pt)) -> bool {
-    inbox(a.0, b) && inbox(a.1, b)
-}
-
-/// `INBOX(p, bb)` (legal.c:332).
-fn inbox(p: Pt, bb: (Pt, Pt)) -> bool {
-    p.0 <= bb.1.0 && p.0 >= bb.0.0 && p.1 <= bb.1.1 && p.1 >= bb.0.0
+    found == 0
 }

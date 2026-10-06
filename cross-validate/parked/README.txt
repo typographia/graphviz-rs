@@ -1,0 +1,1 @@
+cross-validate/parked/custom-overlap-voronoi.gv — the W5 corpus seed, PARKED out of corpus/custom/ because the generator owns corpus.list and the file would re-enter the nop1 -Tplain golden gate, which the port fails on a PRE-EXISTING gap (the nop path "overlap adjustment is not ported" refusal; C renders). The seed is complete and correct; it lands with the nop-adjust wave.

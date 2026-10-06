@@ -459,15 +459,23 @@ fn apply_flags(
                 return Ok(None);
             }
             's' => {
-                // Attached value only (input.c:398-411); `-s` alone means
-                // "scale by 72". The scale itself lands with the layout
-                // tasks; upstream's rejection of negative values stays.
-                if rest.parse::<f64>().is_ok_and(|v| v < 0.0) {
+                // input.c:405-410 — an attached value is atof'd (a negative
+                // rejects with usage exit 1; an EXACTLY-zero value stores 72);
+                // a bare `-s` stores 72.  The value rides the C
+                // process-global carrier (`state::set_psinputscale`) that
+                // `get_inputscale` reads.
+                if rest.is_empty() {
+                    crate::layout::neato::state::set_psinputscale(72.0);
+                    return Ok(None);
+                }
+                let v = crate::common::strconv::c_strtod(rest).map(|(v, _)| v).unwrap_or(0.0);
+                if v < 0.0 {
                     return Err(usage_error(
                         argv0,
                         &format!("Invalid parameter \"{rest}\" for -s flag\n"),
                     ));
                 }
+                crate::layout::neato::state::set_psinputscale(if v == 0.0 { 72.0 } else { v });
                 return Ok(None);
             }
             'v' => {
@@ -569,6 +577,9 @@ fn apply_flags(
                 // loop, and the neato pre-pass args.c:46-48 — the same
                 // effect in both; W5's scan_graph_mode consumes it)
                 opts.reduce = true;
+                // C's Reduce is a process global (input.c:412-414) — the
+                // neato engine's scan_graph_mode reads the carrier
+                crate::layout::neato::state::set_reduce(true);
                 return Ok(None);
             }
             'y' => {
@@ -938,18 +949,27 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
             drop(sink);
         }
         Err(LayoutFailure::Nop {
-            bad_pos,
             port_warnings,
             no_pos,
+            pre,
+            ..
         }) => {
-            // user_pos's per-node diagnostics, then the edge walk's port
-            // warnings (both `neato_init_node_edge` loops, neatoinit.c:76-145),
-            // then init_nop's pair — one message across two lines
-            // (`agerr(AGPREV, …)` appends without a new `Error: ` prefix)
-            for (node, pos) in &bad_pos {
-                eprint_raw(&format!(
-                    "Error: node {node}, position {pos}, expected two doubles\n"
-                ));
+            // C's raise order on the failing nop path: per node the
+            // `common_init_node` records then that node's `user_pos` error
+            // (`pre` — both halves of `neato_init_node_edge`'s node loop,
+            // neatoinit.c:128-140), then the edge walk's port warnings
+            // (neatoinit.c:142-145), then init_nop's pair — one message
+            // across two lines (`agerr(AGPREV, …)` appends without a new
+            // `Error: ` prefix)
+            use crate::layout::DiagLevel;
+            for (level, text) in &pre {
+                if text.is_empty() {
+                    continue;
+                }
+                match level {
+                    DiagLevel::Err => eprint_raw(&format!("Error: {text}")),
+                    DiagLevel::Warn => eprint_raw(&format!("Warning: {text}")),
+                }
             }
             for text in port_warnings {
                 eprint_raw(&format!("Warning: {text}\n"));
@@ -960,6 +980,9 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
                 ));
                 eprint_raw("as required by the -n flag\n");
             }
+            // the `pre` records already printed from the failure payload —
+            // drop the channel's copy so the post-render drain stays silent
+            job.diagnostics.borrow_mut().reset();
             // `neato_layout` returns normally after the error and
             // `gvLayoutJobs` reports success, so the graph still renders —
             // fall through to the render below with the error recorded.
@@ -1056,6 +1079,9 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
 
 /// Runs the `dot` CLI over `argv` (including `argv[0]`) and returns the exit code.
 pub fn run(argv: Vec<String>) -> i32 {
+    // one invocation = one process: the neato family's process RNG streams
+    // start at C's process-start state
+    crate::common::rng::reset_process_streams();
     let argv0 = argv.first().map(String::as_str);
     let mut warnings = Vec::new();
     let scanned = scan_args(&argv, &mut warnings);

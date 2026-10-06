@@ -4626,9 +4626,15 @@ fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8, latin1: bool)
         MIN_NODEHEIGHT,
     );
     let shape_name = late_nnstring(g.node_attr(id, "shape"), DEFAULT_NODESHAPE).to_string();
-    if g.node_attr(id, "shapefile").is_some_and(|s| !s.is_empty()) {
+    // shapes.c:2024-2038 — a `custom` shapefile only stops the plain writer
+    // when the probe recognized a real image: then the node geometry is the
+    // image-gROWN size and the size parsers are the unported half (P24).  A
+    // failed open or an unidentified header leaves C's plain box — the
+    // probe's warnings already raised at the engine's common_init_node, so
+    // only the outcome is consumed here.
+    if crate::common::shape::probe_usershape(g, g.node_attr(id, "shapefile")).image {
         return Err(io::Error::other(
-            "shapefile (custom/epsf shapes) is not ported in this build",
+            "the shape=custom image draw (a resolvable shapefile) is not implemented in this build",
         ));
     }
     let shape = bind_shape(&shape_name);

@@ -19,7 +19,6 @@
 use crate::cgraph::model::Graph;
 use crate::common::rng::Lcg48;
 use crate::common::shape::collect_unrecognized_ports;
-use crate::common::warn_stderr;
 use crate::layout::neato::state::{self, UserPos};
 use crate::layout::LayoutFailure;
 
@@ -29,21 +28,26 @@ use crate::layout::LayoutFailure;
 /// check. Both nop levels share it — `Nop = 1` vs `Nop = 2` only changes the
 /// rendering geometry (adjust, edge-spline reuse), which lands with Tasks
 /// 14/15.
-pub(crate) fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
+pub(crate) fn nop(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Result<(), LayoutFailure> {
     // `neato_init_graph` (neatoinit.c:592-602) — the relocated slice; the
     // edge-type bits and `GD_odim` are read nowhere on the nop path.
     let (ndim, _odim, _edge_type) = state::neato_init_graph(g);
     g.layout.ndim = ndim;
 
     // `neato_init_node_edge` (neatoinit.c:136-145: `int nG = agnnodes(g)`)
-    // → `user_pos` per node, creation order (neatoinit.c:76-140). A missing
+    // → per node `neato_init_node` (the `common_init_node` run — its
+    // warnings and label/html diagnostics raise here, neatoinit.c:57-70)
+    // then `user_pos`, creation order (neatoinit.c:76-140). A missing
     // `pos` attribute (`posptr == NULL`) or an empty value returns quietly;
     // an unparseable non-empty value errors per node and leaves the node
     // without a position.  The process `drand48` stream rides an `Lcg48`
     // UNSEEDED (zero-init X=0 — first draw 11/2^48; probe-pinned at
     // [`crate::common::rng::Lcg48::unseeded`]) — the nop branch never seeds
     // (checkStart's srand48(1) default lives on the solver path), so the
-    // z-jitter draws come from the zero-init stream.
+    // z-jitter draws come from the zero-init stream.  The `CommonInit`
+    // sizes are computed and dropped: the nop path's renderers re-derive
+    // label/shape sizing from the attributes (the M0/T1.5 architecture),
+    // and nothing on the nop path reads the engine's ND_ sizes.
     let node_len = g.iter_nodes().count();
     let n_g = node_len;
     let psinputscale = 72.0; // the nop branch's `PSinputscale = 72`
@@ -53,9 +57,16 @@ pub(crate) fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
     // POINTS_PER_INCH
     let mut z_points: Vec<f64> = vec![0.0; node_len];
     let mut bad_pos: Vec<(String, String)> = Vec::new();
+    // the per-node diagnostics in C's raise order (`agerr` prints at raise
+    // time): each node's `common_init_node` records, then that node's
+    // `user_pos` error
+    let mut pre: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
 
     let mut index = 0;
     while index < node_len {
+        let mut node_diag = crate::layout::Diagnostics::default();
+        let _init = crate::layout::support::nodeinit::common_init_node(g, index, &mut node_diag, None);
+        pre.extend(node_diag.iter().map(|d| (d.level, d.text.clone())));
         match state::user_pos(g, index, ndim, psinputscale, n_g, &mut rng) {
             UserPos::Absent => {}
             UserPos::Parsed { pos: p, z, pin: _ } => {
@@ -64,7 +75,13 @@ pub(crate) fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
                 pos[index] = Some(p);
                 z_points[index] = z;
             }
-            UserPos::Error { name, raw } => bad_pos.push((name, raw)),
+            UserPos::Error { name, raw } => {
+                bad_pos.push((name.clone(), raw.clone()));
+                pre.push((
+                    crate::layout::DiagLevel::Err,
+                    format!("node {name}, position {raw}, expected two doubles\n"),
+                ));
+            }
         }
         index += 1;
     }
@@ -103,13 +120,19 @@ pub(crate) fn nop(g: &mut Graph) -> Result<(), LayoutFailure> {
             bad_pos,
             port_warnings,
             no_pos,
+            pre,
         });
     }
-    for text in &port_warnings {
-        // C's port-warning formats end in `\n` (shapes.c:364, 2894-2896);
-        // `warn_stderr` prints its text verbatim (DEV-005), so the newline
-        // rides here.
-        warn_stderr(&format!("{text}\n"));
+    // C's port-warning formats end in `\n` (shapes.c:364, 2894-2896); they
+    // print after every node's records and before the render — flushed into
+    // the diagnostics channel in raise order so one drain carries them.
+    pre.extend(
+        port_warnings
+            .iter()
+            .map(|text| (crate::layout::DiagLevel::Warn, format!("{text}\n"))),
+    );
+    for (level, text) in pre {
+        diag.record(level, text);
     }
     nop_init_edges(g);
     Ok(())

@@ -1,0 +1,1 @@
+graph{ a [pos="0,0!",shape=circle]; b [pos="0.05,0.05!",shape=circle]; c [pos="0.5794,0.4793!",shape=circle]; overlap=voro }

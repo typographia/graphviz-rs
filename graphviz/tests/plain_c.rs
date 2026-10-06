@@ -171,7 +171,11 @@ fn plain_matches_the_goldens() {
         eprintln!("skipping: cross-validate/golden/plain not found");
         return;
     };
-    assert_eq!(goldens.len(), 14, "expected the 14 pos-carrying goldens");
+    assert_eq!(
+        goldens.len(),
+        15,
+        "expected the 15 pos-carrying goldens (W5 added two pos-bearing seeds)"
+    );
     for (corpus, golden) in goldens {
         let bytes = std::fs::read(&corpus).expect("read corpus file");
         let mine = run_dot(&["-Knop1", "-Tplain"], &bytes);

@@ -390,6 +390,10 @@ struct DotEngine;
 /// `cgraph::model::Layout::nop_level`.
 struct NopEngine(u8);
 
+/// The neato plugin (W5): `neato_layout`'s Nop = 0 arm — the full solver
+/// dispatch ([`crate::layout::neato::engine`]).
+struct NeatoEngine;
+
 /// The patchwork plugin (W2): the squarified treemap
 /// (`crate::layout::patchwork::patchwork_layout` = patchworkinit.c's
 /// `patchwork_layout`).  The registered features are `neatogen_features =
@@ -423,7 +427,7 @@ static NOP1_PLUGIN: NopEngine = NopEngine(1);
 static NOP2_PLUGIN: NopEngine = NopEngine(2);
 static PATCHWORK_PLUGIN: PatchworkEngine = PatchworkEngine;
 static OSAGE_PLUGIN: OsageEngine = OsageEngine;
-static NEATO_PLUGIN: UnportedEngine = UnportedEngine(Engine::Neato);
+static NEATO_PLUGIN: NeatoEngine = NeatoEngine;
 static FDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Fdp);
 static SFDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Sfdp);
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
@@ -449,13 +453,24 @@ impl LayoutEngine for DotEngine {
 }
 
 impl LayoutEngine for NopEngine {
-    fn layout(&self, g: &mut Graph, _ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         // the nop level rides on the layout for the renderers that read it
         // (gvlayout_neato_layout.c:48-58)
         g.layout.nop_level = self.0;
-        crate::layout::nop::nop(g)
+        crate::layout::nop::nop(g, &mut ctx.diagnostics)
     }
 
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+
+impl LayoutEngine for NeatoEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::neato_layout(g, ctx)
+    }
+
+    /// `gvlayout_engine_s.cleanup` — vtable fidelity (P25).  C's
+    /// `neato_cleanup` frees the solver tables and the ND_pos arrays after
+    /// emit; Rust ownership drops them with the call.
     fn cleanup(&self, _g: &mut Graph) {}
 }
 

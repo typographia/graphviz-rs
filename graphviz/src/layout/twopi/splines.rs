@@ -38,7 +38,7 @@ use crate::common::spline::{clip_and_install, EndShape};
 use crate::common::shape::bezier::bezier as bezier_eval;
 use crate::common::shape::{self, text, PolyInfo};
 use crate::layout::neato::adjust::Expand;
-use crate::layout::neato::legal::legal_arrangement;
+use crate::layout::neato::legal::plegal_arrangement;
 use crate::layout::neato::splines::{make_straight_edges, RouteEdge, RouterState};
 use crate::layout::neato::state::{
     EDGETYPE_CURVED, EDGETYPE_NONE, EDGETYPE_ORTHO, EDGETYPE_PLINE, EDGETYPE_SPLINE,
@@ -494,7 +494,11 @@ fn spline_edges_(
         }
         if !obs.is_empty() {
             let refs: Vec<&PPoly> = obs.iter().collect();
-            let legal = legal_arrangement(&refs);
+            // the unified legal transcription (W5's probe-verified baseline:
+                  // field-sides mask + swap_ends_p constant-false)
+                  let legal = plegal_arrangement(
+                      &refs.iter().map(|o| o.ps.as_slice()).collect::<Vec<_>>(),
+                  );
             if legal {
                 if et != EDGETYPE_ORTHO {
                     vconfig = pathplan::pobsopen(&refs);

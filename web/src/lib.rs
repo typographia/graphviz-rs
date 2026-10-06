@@ -130,6 +130,7 @@ fn layout_error_text(e: &graphviz::gvc::LayoutFailure) -> String {
             bad_pos,
             port_warnings: _,
             no_pos,
+            pre: _,
         } => {
             let mut text = String::new();
             for (node, pos) in bad_pos {

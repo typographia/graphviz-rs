@@ -240,12 +240,13 @@ fn nop_canon_matches_the_goldens() {
         eprintln!("skipping: cross-validate/golden/canon not found");
         return;
     };
-    // 14 pos-carrying files x nop1/nop2: the original 12, the xlabel-order
-    // probe added with the fix-round goldens, and t14b's edge-pos pin
+    // 15 pos-carrying files x nop1/nop2: the original 12, the xlabel-order
+    // probe added with the fix-round goldens, t14b's edge-pos pin, and W5's
+    // two pos-bearing seeds (custom-neato-start / custom-neato-dim3-z)
     assert_eq!(
         goldens.len(),
-        28,
-        "expected the 14 pos-carrying files x nop1/nop2 goldens"
+        30,
+        "expected the 15 pos-carrying files x nop1/nop2 goldens"
     );
     for (corpus, spelling, golden) in goldens {
         let bytes = std::fs::read(&corpus).expect("read corpus file");
@@ -527,17 +528,25 @@ fn nop_failure_still_takes_the_output_file_slot() {
 
 // ------------------------------------------------- the M0 engine boundary
 
-/// The real layout engines are not ported in M0: the port fails honestly
-/// where C runs a real layout (probed: `-Kneato -Tcanon` on a pos-less graph
-/// succeeds upstream — that output is not faked).
+/// The not-yet-ported engines fail honestly where C runs a real layout (the
+/// M0 pin; the neato half flipped at W5 — `-Kneato` now runs the real
+/// solver, so the honest-failure leg moved to `-Kfdp` and the neato leg
+/// pins the flip itself: the layout RUNS, rc 0, canon bytes out).
 #[test]
 fn unimplemented_engines_fail_honestly() {
-    let mine = run_dot(&["-Kneato", "-Tcanon"], b"digraph{a}");
+    // W5: neato is past the boundary — the canon bytes are the placed
+    // model's (a single node carries no geometry, so the input echoes) and
+    // the run succeeds
+    let neato = run_dot(&["-Kneato", "-Tcanon"], b"digraph{a}");
+    assert_eq!(code(&neato), 0, "neato lays out since W5");
+    assert_eq!(String::from_utf8_lossy(&neato.stdout), "digraph {\n\tnode [label=\"\\N\"];\n\ta;\n}\n");
+    // fdp is still the M0 boundary: the loud refusal, zero stdout
+    let mine = run_dot(&["-Kfdp", "-Tcanon"], b"digraph{a}");
     assert_eq!(code(&mine), 1);
     assert!(mine.stdout.is_empty());
     let err = String::from_utf8_lossy(&mine.stderr);
     assert!(
-        err.contains("neato") && err.contains("not implemented"),
+        err.contains("fdp") && err.contains("not implemented"),
         "unexpected message: {err:?}"
     );
 }

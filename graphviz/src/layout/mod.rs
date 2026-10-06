@@ -228,6 +228,16 @@ pub enum LayoutFailure {
         bad_pos: Vec<(String, String)>,
         port_warnings: Vec<String>,
         no_pos: Option<(String, String)>,
+        /// the per-node records that raise *before* the failure surfaces:
+        /// `neato_init_node_edge`'s node loop interleaves each
+        /// `common_init_node`'s shape diagnostics with that node's
+        /// `user_pos` error (neatoinit.c:128-138), all of it ahead of the
+        /// edge walk's `port_warnings` and `init_nop`'s scan — C prints
+        /// through `agerr` at raise time, so the order is the byte law.
+        /// Texts carry their own trailing newline, without the
+        /// `Error: `/`Warning: ` prefix; count-only records ride as empty
+        /// texts (the CLI prints nothing for them).
+        pre: Vec<(crate::layout::DiagLevel, String)>,
     },
     /// A whole engine whose layout this build has not ported (documented
     /// boundary; upstream runs a real layout here — probed `-Kneato

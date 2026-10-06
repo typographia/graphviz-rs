@@ -39,7 +39,7 @@ struct Fixture {
     /// (name, x, y, width, height) in creation order.
     nodes: &'static [(&'static str, f64, f64, f64, f64)],
     /// the Rust-side graph attributes.
-    attr: AdjustAttrs,
+    attr: AdjustAttrs<'static>,
     /// the overlap spelling the Rust dispatcher gets.
     overlap: Option<&'static str>,
 }
@@ -186,6 +186,8 @@ fn run_rust(f: &Fixture) -> Result<Vec<(f64, f64)>, String> {
             pos: (*x, *y),
             width_in: *w,
             height_in: *h,
+            // the probe's shapeOf shim pins SH_POINT — poly->regular = true, so the
+            // CIRCLE kind gate (poly.c:140/:236) holds on the C side too
             shape: NodeShape::Round { width_in: *w, height_in: *h, samplepoints: None, regular: true },
             is_cluster: false,
             is_lnode: false,

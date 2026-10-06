@@ -23,6 +23,8 @@ corpus/custom/custom-attr-defaults.gv
 corpus/custom/custom-empty.gv
 corpus/custom/custom-html-label.gv
 corpus/custom/custom-multiedge.gv
+corpus/custom/custom-neato-dim3-z.gv
+corpus/custom/custom-neato-start.gv
 corpus/custom/custom-nested-cluster.gv
 corpus/custom/custom-patchwork-area.gv
 corpus/custom/custom-ports.gv

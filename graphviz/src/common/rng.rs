@@ -93,6 +93,12 @@ impl GlibcRand {
     }
 }
 
+impl Clone for GlibcRand {
+    fn clone(&self) -> Self {
+        GlibcRand { state: self.state, f: self.f, r: self.r }
+    }
+}
+
 impl Default for GlibcRand {
     /// glibc's process-start state: `rand()` without any `srand` call is the
     /// `srand(1)` state (the probe's `rand-default` and `rand-1` streams are
@@ -237,3 +243,76 @@ impl RkState {
 }
 
 const RK_STATE_LEN: usize = 624;
+
+// ---------------------------------------------------------------------------
+// The process RNG streams (C's process globals)
+// ---------------------------------------------------------------------------
+
+// C's `drand48`/`rand` state is PROCESS state, not per-graph state: neato's
+// `checkStart` seeds `srand48(seed)` per component and the stream continues
+// from there — including ACROSS graphs of one multi-graph invocation, and
+// the init-time jitter draws of a LATER graph land on the continued state
+// (rng-contract.allium Drand48ConsumerSites / neato.allium W5Drand48DrawOrder).
+// The carrier is the RENDER_ERROR/GRAPH_ONCE precedent (C globals →
+// thread-local Cell/RefCell, never `static mut`, RULEBOOK §1); the CLI resets
+// both streams at `run()` start (one invocation = one process), which keeps
+// in-process tests deterministic at the same per-invocation semantics.
+//
+// The nop path deliberately keeps its own fresh `Lcg48::unseeded()` per call
+// (W1's pinned shape): nop never seeds, so on a single-graph run — every
+// gate — the two spellings coincide.
+
+use std::cell::RefCell;
+
+thread_local! {
+    static DRAND48: RefCell<Lcg48> = RefCell::new(Lcg48::unseeded());
+    static GLIBC_RAND: RefCell<GlibcRand> = RefCell::new(GlibcRand::default());
+}
+
+/// `drand48()` — one draw from the process stream.
+pub fn process_drand48() -> f64 {
+    DRAND48.with(|s| s.borrow_mut().next_f64())
+}
+
+/// `srand48(seed)` — reseed the process drand48 stream (every checkStart
+/// exit; StartSeedRule).
+pub fn process_srand48(seed: i64) {
+    DRAND48.with(|s| *s.borrow_mut() = Lcg48::new(seed));
+}
+
+/// `rand()` — one draw from the process stream (never reseeded by neato).
+pub fn process_rand() -> i32 {
+    GLIBC_RAND.with(|s| s.borrow_mut().rand())
+}
+
+/// Reset both streams to the process-start state (`drand48` zero-init X=0,
+/// `rand` the srand(1) state) — one invocation, one process.
+pub fn reset_process_streams() {
+    DRAND48.with(|s| *s.borrow_mut() = Lcg48::unseeded());
+    GLIBC_RAND.with(|s| *s.borrow_mut() = GlibcRand::default());
+}
+
+/// Take both streams out (the neato engine works on local copies across a
+/// layout call and stores them back — C's globals continue across graphs).
+pub fn take_process_streams() -> (Lcg48, GlibcRand) {
+    // C's `drand48` zero-init state IS `Lcg48::unseeded()`, so the replace
+    // target is the same value clippy's take() would suggest — the spelling
+    // is the semantics (take both streams out, fresh state back in)
+    let d = DRAND48.with(|s| {
+        let old = s.borrow_mut().clone();
+        *s.borrow_mut() = Lcg48::unseeded();
+        old
+    });
+    let r = GLIBC_RAND.with(|s| {
+        let old = s.borrow().clone();
+        *s.borrow_mut() = GlibcRand::default();
+        old
+    });
+    (d, r)
+}
+
+/// Store both streams back (see [`take_process_streams`]).
+pub fn store_process_streams(drand48: &Lcg48, rand: &GlibcRand) {
+    DRAND48.with(|s| *s.borrow_mut() = drand48.clone());
+    GLIBC_RAND.with(|s| *s.borrow_mut() = rand.clone());
+}

@@ -1,0 +1,10 @@
+graph {
+	graph [start=424242];
+	a -- b;
+	b -- c;
+	c -- d;
+	d -- a;
+	b -- d [len=2];
+	e -- f;
+	e [pos="1,1"];
+}

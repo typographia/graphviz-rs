@@ -871,6 +871,44 @@ impl Graph {
         self.node_table.iter().enumerate()
     }
 
+    /// `agdelete(G_root, n)` (graph.c's agdelnode): the node leaves EVERY
+    /// dict (the root's and every subgraph's, recursively — deleting from
+    /// the root closes it in each subgraph's dict) and its incident edges
+    /// leave every level's edge list.  The `node_table` slot stays (the
+    /// engine's side tables index by `NodeId`); enumeration is dict-driven
+    /// at every level, so a deleted node is invisible from here on.
+    /// W5's `-x` Reduce and the pack-path cleanup are the callers.
+    pub fn delete_node_everywhere(&mut self, id: NodeId) {
+        let name = self.node_table[id].name.clone();
+        self.del_node_rec(&mut Vec::new(), &name, id);
+    }
+
+    fn del_node_rec(&mut self, path: &mut Vec<usize>, name: &str, id: NodeId) {
+        {
+            let level = self.subgraph_mut(path);
+            level.nodes.remove(name);
+            level
+                .edges
+                .retain(|e| e.tail != id && e.head != id);
+        }
+        for i in 0..self.subgraph(path).subgraphs.len() {
+            path.push(i);
+            self.del_node_rec(path, name, id);
+            path.pop();
+        }
+    }
+
+    /// `agdelete(g, subg)` for an ENGINE-CREATED subgraph (neatoinit.c:1424):
+    /// the subgraph leaves its parent's list.  The port's dict/vec shape
+    /// makes this a positional removal; the attrs/labels owned by the
+    /// subgraph drop with it (C's agclose-lite — the component subgraphs
+    /// carry no user state).
+    pub fn delete_subgraph_at(&mut self, path: &[usize]) {
+        debug_assert!(!path.is_empty(), "the root is not deletable");
+        let (parent, last) = path.split_at(path.len() - 1);
+        self.subgraph_mut(parent).subgraphs.remove(last[0]);
+    }
+
     /// The nodes installed in the graph at `path`, in creation order.
     pub fn iter_local_nodes(&self, path: &[usize]) -> impl Iterator<Item = (NodeId, &Node)> + '_ {
         let scope = self.subgraph(path);

@@ -37,10 +37,83 @@
 
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
 use crate::common::strconv::{c_strtod, c_strtol};
+use crate::layout::neato::kk::KkTables;
 use crate::layout::{DiagLevel, Diagnostics};
 
 /// const.h:160 — `MAXDIM`.
 pub const MAXDIM: i64 = 10;
+/// const.h:160 as the array-length form the solver stack indexes with.
+pub const MAXDIM_USIZE: usize = 10;
+/// const.h:158 — `Spring_coeff`.
+pub const SPRING_COEFF: f64 = 1.0;
+
+// ---------------------------------------------------------------------------
+// C's process globals the neato family reads (globals.h:53-70).  The carrier
+// is the RENDER_ERROR/GRAPH_ONCE precedent (C globals → thread-local Cell,
+// never `static mut`, RULEBOOK §1); the CLI sets them from `-s`/`-x` and the
+// engine reads them at entry.  One invocation = one process.
+// ---------------------------------------------------------------------------
+
+use std::cell::Cell;
+
+thread_local! {
+    /// C `PSinputscale` (globals.h:58) — the `-s` store (72 for a bare
+    /// `-s`/`-s0`, input.c:405-410) or 0 (the zero-init global, the default).
+    static PSINPUTSCALE: Cell<f64> = const { Cell::new(0.0) };
+    /// C `Reduce` (globals.h:54) — the `-x` flag (input.c:412-414).
+    static REDUCE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// C `PSinputscale`'s value (read by [`get_inputscale`]).
+pub fn psinputscale() -> f64 {
+    PSINPUTSCALE.with(|c| c.get())
+}
+
+/// The `-s` store (cli's parse arm; input.c:405-410).
+pub fn set_psinputscale(v: f64) {
+    PSINPUTSCALE.with(|c| c.set(v));
+}
+
+/// C `Reduce` (the `-x` flag; read by [`scan_graph_mode`]).
+pub fn reduce() -> bool {
+    REDUCE.with(|c| c.get())
+}
+
+/// The `-x` store (cli's parse arm).
+pub fn set_reduce(v: bool) {
+    REDUCE.with(|c| c.set(v));
+}
+
+/// `get_inputscale` (utils.c:74-84): the -s value wins when positive;
+/// otherwise the `inputscale` attribute through `late_double(dflt -1, min 0)`,
+/// an EXACTLY-zero read meaning 72.
+pub fn get_inputscale(g: &Graph) -> f64 {
+    let ps = psinputscale();
+    if ps > 0.0 {
+        return ps; // command line flag prevails
+    }
+    let d = late_double_graph(g, "inputscale", -1.0, 0.0);
+    if d == 0.0 {
+        crate::common::shape::POINTS_PER_INCH
+    } else {
+        d
+    }
+}
+
+/// `late_double(g, attr, dflt, min)` (utils.c:56-70) — the GRAPH form.
+pub fn late_double_graph(g: &Graph, name: &str, dflt: f64, min: f64) -> f64 {
+    if g.attr_def(&[], AttrCat::Graph, name).is_none() {
+        return dflt;
+    }
+    match g.attr(&[], AttrCat::Graph, name) {
+        Some(raw) if !raw.is_empty() => match c_strtod(raw) {
+            Some((v, _)) if v < min => min,
+            Some((v, _)) => v,
+            None => dflt,
+        },
+        _ => dflt,
+    }
+}
 /// stress.h:23 — `DFLT_ITERATIONS` (mode=major's default iteration budget).
 pub const DFLT_ITERATIONS: i32 = 200;
 /// stress.h:25 — `DFLT_TOLERANCE` (mode=major's default `Epsilon`).
@@ -60,6 +133,20 @@ pub const MODE_MAJOR: i32 = 1;
 pub const MODE_HIER: i32 = 2;
 pub const MODE_IPSEP: i32 = 3;
 pub const MODE_SGD: i32 = 4;
+
+/// neato.h:27-30 — `INIT_*`, `setSeed`'s outcome.  `Error` (INIT_ERROR = -1)
+/// is never produced by setSeed in 16.1.0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InitKind {
+    Self_,
+    Regular,
+    Random,
+}
+
+/// `isFixed` (macros.h:19) — `ND_pinned > P_SET`.
+pub fn is_fixed(pinned: u8) -> bool {
+    pinned > P_SET
+}
 
 /// neato.h:16-19 — `MODEL_*` (the `model` attribute's resolution, W5).
 pub const MODEL_SHORTPATH: i32 = 0;
@@ -653,4 +740,435 @@ pub struct NeatoState {
     pub pins: Vec<u8>,
     /// `ED_dist` per root edge (`setEdgeLen`).
     pub edge_dist: Vec<f64>,
+}
+
+// ---------------------------------------------------------------------------
+// W5: the component scope view + the engine-side scan/makeGraphData
+// ---------------------------------------------------------------------------
+
+/// One solve unit's graph view (`neatoLayout`'s `g` argument — the root or a
+/// pccomps component subgraph).  The walks reproduce C's enumerators:
+///
+/// * `agfstnode`/`agnxtnode` = creation order restricted to the scope's dict
+///   (Ruling P16; [`Graph::iter_local_nodes`]);
+/// * `agfstout` = the scope's edges with tail n, ordered by
+///   **(head AGSEQ, edge AGSEQ)** — the model's pinned `(head, root index)`
+///   order (the writer's `visible_edges`, edge.c:381-396);
+/// * `agfstin` = the mirror **(tail AGSEQ, edge AGSEQ)**;
+/// * `agfstedge`/`agnxtedge` = out-edges then in-edges.
+///
+/// The scope's edges are ROOT arena indices: the component subgraph's
+/// installed clones share the root images' identity (the model's
+/// shared-edge convention), and every solver read (ED_dist side table,
+/// attrs through the ancestor chain) goes through them.
+#[derive(Clone, Debug, Default)]
+pub struct Scope {
+    /// the subgraph path; empty = the root.
+    pub path: Vec<usize>,
+    /// the root arena indices of the scope's edge set (the induce result).
+    pub root_edges: Vec<usize>,
+}
+
+impl Scope {
+    /// The root-graph scope.
+    pub fn root(g: &Graph) -> Scope {
+        Scope { path: Vec::new(), root_edges: (0..g.edges.len()).collect() }
+    }
+
+    /// Rebuild the scope's edge set after a MODEL MUTATION shifted the
+    /// root's edge arena (the `-x` Reduce deletions): the root scope is the
+    /// whole arena again; a component scope re-maps its installed clones
+    /// through the (tail, head, key) identity.
+    pub fn refresh(&mut self, g: &Graph) {
+        if self.path.is_empty() {
+            self.root_edges = (0..g.edges.len()).collect();
+            return;
+        }
+        let mut by_key: std::collections::BTreeMap<(usize, usize, &str), usize> =
+            std::collections::BTreeMap::new();
+        for (i, e) in g.edges.iter().enumerate() {
+            by_key.insert((e.tail, e.head, e.key.as_str()), i);
+        }
+        self.root_edges = g
+            .subgraph(&self.path)
+            .edges
+            .iter()
+            .filter_map(|e| by_key.get(&(e.tail, e.head, e.key.as_str())).copied())
+            .collect();
+    }
+
+    /// `agfstnode`/`agnxtnode` over the scope, in creation order.
+    pub fn nodes(&self, g: &Graph) -> Vec<NodeId> {
+        g.iter_local_nodes(&self.path).map(|(id, _)| id).collect()
+    }
+
+    /// `agfstout(g, n)` — out-edges in (head, root index) order.
+    pub fn out_edges(&self, g: &Graph, n: NodeId) -> Vec<usize> {
+        let mut v: Vec<usize> = self
+            .root_edges
+            .iter()
+            .copied()
+            .filter(|&e| g.edges[e].tail == n)
+            .collect();
+        v.sort_unstable_by_key(|&e| (g.edges[e].head, e));
+        v
+    }
+
+    /// `agfstin(g, n)` — in-edges in (tail, root index) order.
+    pub fn in_edges(&self, g: &Graph, n: NodeId) -> Vec<usize> {
+        let mut v: Vec<usize> = self
+            .root_edges
+            .iter()
+            .copied()
+            .filter(|&e| g.edges[e].head == n && g.edges[e].tail != n)
+            .collect();
+        v.sort_unstable_by_key(|&e| (g.edges[e].tail, e));
+        v
+    }
+
+    /// `agfstedge(g, n)` — out-edges then in-edges (loops never appear:
+    /// C's agnxtedge walks the same two lists).
+    pub fn edges_of(&self, g: &Graph, n: NodeId) -> Vec<usize> {
+        let mut v = self.out_edges(g, n);
+        v.extend(self.in_edges(g, n));
+        v
+    }
+}
+
+/// `degreeKind` (stuff.c:120-144): the degree ignoring loops and multiedges;
+/// 0, 1 or 2, with the other endpoint for 1.
+pub fn degree_kind(g: &Graph, scope: &Scope, n: NodeId) -> (i32, Option<NodeId>) {
+    let mut deg = 0;
+    let mut other: Option<NodeId> = None;
+    for e in scope.edges_of(g, n) {
+        let (t, h) = (g.edges[e].tail, g.edges[e].head);
+        if t == h {
+            continue; // ignore loops
+        }
+        if deg == 1 {
+            // ignore multiedge
+            if (t == n && Some(h) == other) || (Some(t) == other && h == n) {
+                continue;
+            }
+            return (2, other);
+        } else {
+            // deg == 0
+            other = Some(if t == n { h } else { t });
+            deg += 1;
+        }
+    }
+    (deg, other)
+}
+
+/// `prune` (stuff.c:154-176): np is at the end of a chain — degree 0 removes
+/// it, degree 1 removes it and recurses, degree > 1 stops.  Deletions are
+/// FROM THE ROOT GRAPH (the model's every-dict shape).  `next` is the outer
+/// iteration cursor, fixed up when it points at a deleted node; returns the
+/// fixed-up next.
+pub fn prune(g: &mut Graph, scope: &mut Scope, mut np: Option<NodeId>, next: NodeId) -> NodeId {
+    let mut next = next;
+    while let Some(cur) = np {
+        let (deg, other) = degree_kind(g, scope, cur);
+        if deg == 0 {
+            if next == cur {
+                next = next_in_scope(g, scope, cur);
+            }
+            g.delete_node_everywhere(cur);
+            scope.refresh(g);
+            np = None;
+        } else if deg == 1 {
+            if next == cur {
+                next = next_in_scope(g, scope, cur);
+            }
+            g.delete_node_everywhere(cur);
+            scope.refresh(g);
+            np = other;
+        } else {
+            np = None;
+        }
+    }
+    next
+}
+
+/// `agnxtnode(G, np)` over the scope's creation order (None at the end).
+fn next_in_scope(g: &Graph, scope: &Scope, cur: NodeId) -> NodeId {
+    let nodes = scope.nodes(g);
+    let pos = nodes.iter().position(|&x| x == cur).expect("cursor in scope");
+    match nodes.get(pos + 1) {
+        Some(&n) => n,
+        None => cur, // C's NULL; the caller's loop ends on the equality test
+    }
+}
+
+/// The engine-side `scan_graph_mode` (stuff.c:201-279): the Reduce branch
+/// (the W1 gap), the per-mode Epsilon/Damping slice, `ND_id` in creation
+/// order, `setEdgeLen`'s per-edge ED_dist + total, `Initial_dist`, and the
+/// KK tables.  `ids` is the engine's ND_id table (indexed by NodeId, reset
+/// here per component); the function is `&mut Graph` only for Reduce's
+/// deletions.
+pub struct ScanOut {
+    /// `nV` (the function's return).
+    pub n_v: usize,
+    /// the per-node creation order (`GD_neato_nlist`).
+    pub nlist: Vec<NodeId>,
+    /// ED_dist per ROOT edge index (the scope's edges).
+    pub edge_dist: Vec<f64>,
+    /// `ND_pinned` (unchanged; carried for the caller's shape).
+    pub pins: Vec<u8>,
+    /// the KK tables under `!Nop && mode == MODE_KK`.
+    pub kk: Option<KkTables>,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn scan_graph_mode_scoped(
+    g: &mut Graph,
+    scope: &mut Scope,
+    st: &mut NeatoState,
+    mode: i32,
+    ndim: usize,
+    diag: &mut Diagnostics,
+) -> ScanOut {
+    // "Scanning graph %s, %d nodes" (stuff.c:210-212) — the Verbose-gated
+    // trace: the documented-unported channel (adjust-overlap.allium ruling 5,
+    // ledger #33).
+
+    // Eliminate singletons and trees (stuff.c:216-227) — deletions from the
+    // root graph, the iteration cursor fixed up as C's does
+    if reduce() {
+        // C walks with `xp = agnxtnode(G, np)` computed before each delete
+        // and lets `prune` fix the cursor up; over the scope's creation-order
+        // snapshot that is the same set as "visit the survivors in creation
+        // order", which is what the still_there test does here.
+        let nodes = scope.nodes(g);
+        for &np in &nodes {
+            let still_there = g.subgraph(&scope.path).nodes.contains_key(&g.node(np).name);
+            if !still_there {
+                continue; // deleted by an earlier prune
+            }
+            let (deg, other) = degree_kind(g, scope, np);
+            if deg == 0 {
+                // singleton node
+                g.delete_node_everywhere(np);
+                scope.refresh(g);
+            } else if deg == 1 {
+                g.delete_node_everywhere(np);
+                scope.refresh(g);
+                let next = scope.nodes(g).iter().copied().find(|&x| x != np).unwrap_or(np);
+                let _ = prune(g, scope, other, next);
+            }
+        }
+        // the deletions shifted the root's edge arena — the scope's edge
+        // set re-maps before any walk
+        scope.refresh(g);
+        // the nodes() list is re-derived too (deleted nodes left it)
+        let _ = &nodes;
+    }
+
+    let n_v = g.iter_local_nodes(&scope.path).count();
+    let nodes = scope.nodes(g);
+    st.edge_dist = vec![0.0; g.edges.len()];
+    let mut edge_dist = vec![0.0f64; g.edges.len()];
+
+    // the per-mode Epsilon slice (stuff.c:233-263)
+    match mode {
+        MODE_KK => {
+            st.epsilon = 0.0001 * n_v as f64;
+            getdouble(g, "epsilon", &mut st.epsilon);
+            st.damping = match g.attr(&[], AttrCat::Graph, "Damping") {
+                Some(s) => c_strtod(s).map(|(v, _)| v).unwrap_or(0.0),
+                None => 0.99,
+            };
+        }
+        MODE_SGD => {
+            st.epsilon = 0.01;
+            getdouble(g, "epsilon", &mut st.epsilon);
+        }
+        _ => {
+            st.epsilon = DFLT_TOLERANCE;
+            getdouble(g, "epsilon", &mut st.epsilon);
+        }
+    }
+
+    // ND_id in creation order + setEdgeLen per node's out-edges
+    // (stuff.c:240-262: `GD_neato_nlist` = the creation order; ND_id = i)
+    let lenx_present = g.attr_def(&[], AttrCat::Edge, "len").is_some();
+    let mut total_len = 0.0f64;
+    let dfltlen = 1.0;
+    for (i, &np) in nodes.iter().enumerate() {
+        for ei in scope.out_edges(g, np) {
+            let (mut len, err) = len_attr(g, ei, lenx_present);
+            if err == 2 {
+                let raw = g.edges[ei].attrs.get("len").unwrap_or("");
+                diag.record(DiagLevel::Warn, format!("bad edge len \"{raw}\""));
+                // stuff.c:187 — `agnameof(G)`: the SCANNED graph (the
+                // component subgraph on the pack path, `_neato_cc0`-style)
+                diag.record_prev(&format!(
+                    " in {} - setting to {dfltlen:.02}\n",
+                    scope_graph_display_name(g, scope)
+                ));
+                len = dfltlen;
+            } else if err == 1 {
+                len = dfltlen;
+            }
+            edge_dist[ei] = len;
+            total_len += len;
+        }
+        let _ = i;
+    }
+
+    // `defaultdist` / `Initial_dist` (stuff.c:265-269)
+    let n_e = scope_root_edge_count(g, scope);
+    st.initial_dist = match g.attr(&[], AttrCat::Graph, "defaultdist") {
+        Some(s) if !s.is_empty() => {
+            let v = c_strtod(s).map(|(x, _)| x).unwrap_or(0.0);
+            st.epsilon.max(v)
+        }
+        _ => {
+            total_len / (if n_e > 0 { n_e as f64 } else { 1.0 }) * (n_v as f64).sqrt() + 1.0
+        }
+    };
+
+    let kk = if mode == MODE_KK {
+        Some(KkTables::new(n_v, ndim, st.initial_dist))
+    } else {
+        None
+    };
+
+    ScanOut { n_v, nlist: nodes, edge_dist, pins: Vec::new(), kk }
+}
+
+/// `agnedges(G)` for the scope (the root's edge count restricted to it) —
+/// `Initial_dist`'s nE.
+fn scope_root_edge_count(_g: &Graph, scope: &Scope) -> usize {
+    scope.root_edges.len()
+}
+
+/// `agnameof(G)` for the scope's graph — the component subgraph's engine
+/// name on the pack path; the root's anonymous spelling is `%1`.
+pub fn scope_graph_display_name(g: &Graph, scope: &Scope) -> String {
+    if scope.path.is_empty() {
+        graph_name(g)
+    } else {
+        g.subgraph(&scope.path).name.clone()
+    }
+}
+
+/// `agnameof(the root graph)` — the engine diagnostics' graph spelling.
+pub fn graph_name(g: &Graph) -> String {
+    if g.name.is_empty() {
+        "%1".to_string()
+    } else {
+        g.name.clone()
+    }
+}
+
+/// `makeGraphData` (neatoinit.c:747-887) over a scope: the same rows as the
+/// W1 root form, walked in `agfstedge` order and rooted at the scope's
+/// edges.  Returns the sparse graph (rows in ND_id order) and the
+/// undirected edge count.
+pub fn make_graph_data_scoped(
+    g: &Graph,
+    scope: &Scope,
+    st: &NeatoState,
+    mode: i32,
+    model: i32,
+) -> (Vec<VtxData>, usize) {
+    let nodes = scope.nodes(g);
+    // the ND_id map — the vtx_data rows carry the PER-COMPONENT ids (C's
+    // `ND_id(vp)`, scan_graph_mode's creation-order assignment)
+    let id_of: std::collections::BTreeMap<usize, usize> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, &n)| (n, i))
+        .collect();
+    let nv = nodes.len();
+    let have_len: bool;
+    let have_wt: bool;
+    if model != MODEL_SUBSET {
+        have_len = g.attr_def(&[], AttrCat::Edge, "len").is_some();
+        have_wt = g.attr_def(&[], AttrCat::Edge, "weight").is_some();
+    } else {
+        have_len = false;
+        have_wt = false;
+    }
+    let have_dir = mode == MODE_HIER || mode == MODE_IPSEP;
+
+    let mut pm: std::collections::BTreeMap<(i32, i32), usize> = std::collections::BTreeMap::new();
+    let mut graph: Vec<VtxData> = Vec::with_capacity(nv);
+    let mut ne = 0usize;
+    for (i, &node_id) in nodes.iter().enumerate() {
+        pm.clear();
+        let mut row = VtxData::default();
+        row.edges = vec![0];
+        if have_len || have_dir {
+            row.ewgts = Some(vec![0.0]);
+        }
+        if have_dir {
+            row.edists = Some(vec![0]);
+        }
+        let mut j = 1usize;
+        for ei in scope.edges_of(g, node_id) {
+            let e = &g.edges[ei];
+            if e.head == e.tail {
+                continue; // ignore loops
+            }
+            let (ta, ha) = (
+                *id_of.get(&e.tail).expect("edge endpoint in scope"),
+                *id_of.get(&e.head).expect("edge endpoint in scope"),
+            );
+            let (mut a, mut b) = (ta as i32, ha as i32);
+            if a > b {
+                std::mem::swap(&mut a, &mut b);
+            }
+            let idx = match pm.get(&(a, b)) {
+                Some(seen) => *seen,
+                None => {
+                    pm.insert((a, b), j);
+                    j
+                }
+            };
+            let other = if e.tail == node_id { ha } else { ta };
+            // ED_factor feeds ONLY the eweights rows (dead in this build:
+            // the sole reader is DEBUG_COLA's dump, neatoinit.c:1017) — not
+            // read on the solver path
+            let dist = st.edge_dist.get(ei).copied().unwrap_or(1.0);
+            if idx != j {
+                // seen before: weight ADDS, length takes the MAX
+                if have_wt {
+                    // (no eweights rows: the engine's vtx_data carries
+                    // ewgts only — MODEL weights are ewgts in this build's
+                    // dense/sparse readers)
+                    let _ = 0;
+                }
+                if have_len {
+                    let w = row.ewgts.as_mut().expect("haveLen");
+                    w[idx] = w[idx].max(dist as f32);
+                }
+            } else {
+                ne += 1;
+                j += 1;
+                row.edges.push(other as i32);
+                if have_len {
+                    row.ewgts.as_mut().expect("haveLen").push(dist as f32);
+                } else if have_dir {
+                    row.ewgts.as_mut().expect("haveDir").push(1.0);
+                }
+                if have_dir {
+                    let d = g.edges[ei].attrs.get("dir").unwrap_or("");
+                    let tag = if d.starts_with("none") {
+                        0i8
+                    } else if node_id == e.head {
+                        1i8
+                    } else {
+                        -1i8
+                    };
+                    row.edists.as_mut().expect("haveDir").push(tag);
+                }
+            }
+        }
+        row.edges[0] = i as i32;
+        graph.push(row);
+    }
+    ne /= 2;
+    (graph, ne)
 }

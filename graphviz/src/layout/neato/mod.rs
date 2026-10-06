@@ -7,10 +7,21 @@
 //! rather than forking copies.
 
 pub mod adjust;
-pub(crate) mod legal;
+pub mod closest;
+pub mod embed;
+pub mod engine;
+pub mod kk;
+pub mod legal;
+pub mod kkdist;
+pub mod kkutils;
+pub mod lu;
+pub mod matrix;
 pub mod postproc;
+pub mod router;
 pub mod poly;
 pub mod solve;
 pub mod splines;
+pub mod sgd;
 pub mod state;
+pub mod stress;
 pub mod voronoi;
