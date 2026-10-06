@@ -1421,17 +1421,31 @@ fn pack_path(
                 out_edges.push(oe);
             }
             // the component bb (C's polyGraphs:801-824 — `compute_bb(g);
-            // bbs[i] = GD_bb(g)` AFTER the per-component spline_edges): the
-            // routed splines grow the box (a self-loop's overhang feeds
-            // computeStep and placeGraph), and the outcome's bb is exactly
-            // that post-routing compute_bb.  The genPoly CELLS stay
-            // node-box based (pack.c's genPoly node arm) — only this bb is
-            // the grown one.  An empty graph is C's (0,0)-(0,0) early
-            // return (utils.c:641-645).
+            // bbs[i] = GD_bb(g)` AFTER the per-component spline_edges): C
+            // REBUILDS the box from the node boxes plus every RAW ED_spl
+            // list point of the component's out-edges, so a control point
+            // that update_bb_bz's refined-curve cover left out still enters
+            // here (pgram's core bb LL.y = -64.9413 comes from one; the
+            // router-grown box bottoms out higher, and the pack step/perim
+            // arithmetic amplifies the difference into wrong placements).
+            // The genPoly CELLS stay node-box based (pack.c's genPoly node
+            // arm).  An empty graph is C's (0,0)-(0,0) early return
+            // (utils.c:641-645).
             let bb: (Pt, Pt) = if nodes.is_empty() {
                 ((0.0, 0.0), (0.0, 0.0))
             } else {
-                outcomes[ci].bb
+                let mut bb = compute_bb_at(&c_nodes, router_tables, &coords);
+                for spl in outcomes[ci].splines.iter().flatten() {
+                    for bez in &spl.list {
+                        for p in &bez.list {
+                            bb.0 .0 = bb.0 .0.min(p.0);
+                            bb.0 .1 = bb.0 .1.min(p.1);
+                            bb.1 .0 = bb.1 .0.max(p.0);
+                            bb.1 .1 = bb.1 .1.max(p.1);
+                        }
+                    }
+                }
+                bb
             };
             packs.push(crate::layout::support::pack::NodePackGraph { bb, nodes, out_edges });
         }

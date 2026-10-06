@@ -1768,7 +1768,7 @@ fn gen_poly_nodes(
         g0.bb
     };
     let dx = center.0 - bb_ll.0.round();
-    let dy = center.1 - bb_ll.0.round();
+    let dy = center.1 - bb_ll.1.round();
 
     let mut ps = PointSet::new();
     for (ni, (ptf, xsize, ysize)) in g0.nodes.iter().enumerate() {
@@ -1868,6 +1868,14 @@ pub fn poly_graphs_nodes(
 
     let mut ps = PointSet::new();
     let mut places = vec![(0.0, 0.0); ng];
+    let trace = std::env::var("W5_DEBUG_PACK").is_ok();
+    if trace {
+        eprintln!("PACK| ng={ng} step={step_size} margin={}", pinfo.margin);
+        for (i, inf) in infos.iter().enumerate() {
+            eprintln!("PACK| info[{i}] idx={} perim={} nc={} bb=({:?})", inf.index, inf.perim, inf.cells.len(), bbs[i]);
+        }
+        eprintln!("PACK| order={order:?}");
+    }
     match fixed {
         Some(fixed) => {
             // the reproduced pack.c:860-870 inconsistency (the poly_graphs
@@ -1890,6 +1898,11 @@ pub fn poly_graphs_nodes(
                 let place = place_graph(i, &infos[si], &mut ps, step_size, pinfo.margin, &bbs);
                 places[infos[si].index] = place;
             }
+        }
+    }
+    if trace {
+        for (i, p) in places.iter().enumerate() {
+            eprintln!("PACK| places[{i}] = {:?}", p);
         }
     }
 
