@@ -311,7 +311,7 @@ fn spline_edges_line(
 ) -> RouteOutcome {
     // splineEdges' entry passes: resolvePorts, then the equivEdge map
     resolve_ports(g, scope, tables, coords);
-    let (count, to_virt, _leader_of) = equiv_edges(g, scope, tables);
+    let (count, to_virt, leader_of) = equiv_edges(g, scope, tables);
 
     // the makePortLabels rows (the addEdgeLabels half of the drawing pass)
     let head_label_pos: std::cell::RefCell<Vec<Option<Pt>>> =
@@ -805,7 +805,7 @@ fn spline_edges_obstacle(
     }
 
     // the drawing pass (neatosplines.c:667-706)
-    let (count, to_virt, _leader_of) = equiv_edges(g, scope, tables);
+    let (count, to_virt, leader_of) = equiv_edges(g, scope, tables);
     for &n in &nodes {
         for ei in scope.out_edges(g, n) {
             if count[ei] == 0 {
