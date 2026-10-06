@@ -1052,6 +1052,39 @@ single-entry `gvlayout` plugin API:
       recorded so the next worktree opener doesn't chase it as a
       regression.
 
+  44. *AD-3 close ledger (2026-10-06, controller-run close):* the dot
+      engine's random-graph panic RESOLVED — root cause: the T11a
+      aliasing derivation missed a window PHASE, not a port algorithm
+      bug. C stamps ND_order WINDOW-LOCALLY during the multi-component
+      phase (install_in_rank, mincross.c:1163, inside init_mccomp's
+      advanced window, mincross.c:429-433); base+offset holds only for
+      the CLUSTER windows (merge_ranks stamps at ipos, cluster.c:236-242)
+      and after merge2 (mincross.c:826-828 re-stamp). Runtime probe at
+      the panic: gi=root, window storage=root, base=4 (init_mccomp had
+      advanced), r=1, ND_order=0/1 — slot-local values the old pin read
+      as base+slot violations. Release builds (assertion compiled out)
+      had been byte-identical to the reference on g004 ALL ALONG — the
+      algorithm was right, the debug invariant was wrong. Fix @
+      **11cc612**: the three reorder pins + the F-1 snapshot build are
+      PHASE-AWARE (window storage == the walked graph's own array →
+      slot-local; window into the root's array → base+offset), pure
+      debug code, release bytes unchanged by construction. Pins:
+      `ad3_pin` + 4 ignored pins (g004 + three neighbor shapes, canon+
+      svg+plain byte-compare, both sides rc 0 — the oracle the panic had
+      been denying) — ignored 127→131. Gates re-run personally on
+      master: debug 481/0, release 480/0, ignored 131/0, clippy 0,
+      sweep dot+twopi+osage 1357/1365 + 5 CRASH_FOR_CRASH + 3 DEV-004 +
+      0. Worktree removed, branch deleted at this close.
+      **AD-5 (new, routed to a round)**: 4 randiff graphs (g038/g132/
+      g143/g154) diverge from the reference on **-Kdot svg/plain**
+      (canon clean) — a spline-geometry class; three carry weight=0
+      edges (flat_reorder's constrained-flat-edge exclusion is the
+      suspect), g154 has none (self-loop + point-shape class). Verified
+      pre-existing at d76c894 (per-graph release-binary comparison);
+      reproducers live in /home/nzinfo/w4-witness-evidence/randiff/ —
+      copy them into a committed c_harness fixture at the round's
+      start.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
