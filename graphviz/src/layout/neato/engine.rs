@@ -1458,6 +1458,18 @@ fn pack_path(
                                     .iter()
                                     .map(|p| (p.0 + place.0, p.1 + place.1))
                                     .collect();
+                                // C's ED_spl carries the arrow ends INSIDE
+                                // the beziers (bz.sp = bz.list[0],
+                                // bz.ep = bz.list[bz.size-1]), so the list
+                                // shift moves them; this port's separate
+                                // sp/ep fields must follow the same shift
+                                // or the arrowheads (arrow_gen's p) stay at
+                                // the pre-pack positions (the
+                                // custom-selfloop 14pt arrow class)
+                                bez.sp.0 += place.0;
+                                bez.sp.1 += place.1;
+                                bez.ep.0 += place.0;
+                                bez.ep.1 += place.1;
                             }
                         }
                     }
