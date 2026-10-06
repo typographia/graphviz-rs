@@ -374,7 +374,7 @@ fn spline_edges_line(
             let (tail, head) = (g.edges[ei].tail, g.edges[ei].head);
             if tail == head {
                 // makeSelfArcs(e, GD_nodesep(g->root)) — the self-arc arm
-                self_arcs(g, tables, coords, bb, ei, directed, &leader_of, &splines);
+                self_arcs(g, tables, coords, bb, ei, directed, &to_virt, &splines);
             } else {
                 // makeStraightEdge(g, e, et, &sinfo): the chain's dumb[] fan
                 let chain_rows: Vec<usize> =
@@ -814,7 +814,7 @@ fn spline_edges_obstacle(
             let (tail, head) = (g.edges[ei].tail, g.edges[ei].head);
             if tail == head {
                 // makeSelfArcs(e, GD_nodesep(g->root))
-                self_arcs(g, tables, coords, bb, ei, directed, &leader_of, splines);
+                self_arcs(g, tables, coords, bb, ei, directed, &to_virt, splines);
                 continue;
             }
             let cnt = if concentrate { 1 } else { count[ei] };
@@ -986,20 +986,12 @@ fn self_arcs(
     bb: &mut (Pt, Pt),
     ei: usize,
     directed: bool,
-    leader_of: &[Option<usize>],
+    to_virt: &[Option<usize>],
     splines: &std::cell::RefCell<Vec<Option<Spline>>>,
 ) {
     // the chain: the members whose leader is ei (including ei), in ED_to_virt
     // order — C's `edges[i] = e; e = ED_to_virt(e)` walk
-    let members: Vec<usize> = {
-        let mut m = vec![ei];
-        let mut cur = ei;
-        while let Some(next) = scan_virt(g, leader_of, cur) {
-            m.push(next);
-            cur = next;
-        }
-        m
-    };
+    let members: Vec<usize> = chain_of(ei, to_virt);
     let tail = g.edges[ei].tail;
     let info = &tables.nodes[tail];
     let np = coords[tail];
@@ -1063,21 +1055,6 @@ fn self_arcs(
     spline::make_self_edge(&mut arcs, stepx, stepx, &mut clip);
 }
 
-/// the ED_to_virt successor through the leader map (the members whose leader
-/// is `cur`'s leader, chained LIFO — the scan reproduces the walk order).
-fn scan_virt(
-    g: &Graph,
-    leader_of: &[Option<usize>],
-    cur: usize,
-) -> Option<usize> {
-    let leader = leader_of[cur];
-    for (candidate, l) in leader_of.iter().enumerate() {
-        if *l == leader && candidate != cur && g.edges[candidate].tail == g.edges[cur].tail {
-            return Some(candidate);
-        }
-    }
-    None
-}
 
 /// The per-member arrow flags (`arrow_flags(e, &sflag, &eflag)` inside
 /// arrow_clip — each member resolves its own).
