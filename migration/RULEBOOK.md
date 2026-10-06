@@ -1085,6 +1085,42 @@ single-entry `gvlayout` plugin API:
       copy them into a committed c_harness fixture at the round's
       start.
 
+  45. *AD-5 close ledger (2026-10-06, controller-run close):* the
+      -Kdot svg/plain spline divergence on the 4 randiff graphs
+      RESOLVED — one line: the port's `interclexp` flat arm passed
+      `subg` to `flat_edge` where C binds `g = dot_root(subg)`
+      (cluster.c:163) and passes THAT (cluster.c:193) — so C's
+      `GD_has_flat_edges` lands on the ROOT, never the cluster, and
+      every cluster pass's flat_reorder gates on its OWN flag
+      (mincross.c:1331) and early-returns: the LR-fix NEVER runs in a
+      cluster pass, the two cross-cluster flat edges stay unmerged in
+      flat_out, dotsplines splits them at `le0 != le1` into two cnt=1
+      groups, and makeSimpleFlat(cnt=1) draws two overlapping straight
+      lines — which is the reference output. The port's subg mistake
+      armed the cluster's flag, ran the LR-fix, flat_rev'd a
+      cross-cluster pair backward, merge_oneway'd to_virt, and fanned
+      what C draws straight. Plus the accompanying transcription bit:
+      C's `elist_append(e, ND_other(agtail(e)))` in flat_rev ALLOCATES
+      the other-list (pointer non-NULL) — the port's `other_list` bit
+      was not set there; supplied. g154 (no weight=0) fixed by the same
+      line — one class, one root cause; the weight=0 suspicion from
+      #44 was wrong. Fixtures committed (g038/g132/g143/g154 in
+      c_harness) + `ad5_cross_cluster_flat_edge_fixtures` pin (4 ×
+      svg/plain byte-compare). Gates re-run personally on master @
+      **94daa82**: debug 481/0, release 480/0, ignored 132/0, clippy 0,
+      sweep dot+twopi 903/910 + 5 CRASH_FOR_CRASH + 2 DEV-004 + 0;
+      implementer's DOT-leg differential went 652/660 → **660/660**.
+      Worktree removed, branch deleted at this close.
+      **AD-6 (new, routed)**: g197 diverges on -Kdot svg/plain (canon
+      clean), minimized to two lines:
+      `digraph{ n2 -> n1 [tailport=w]; n1 -> n2; }` — a cross-rank
+      reversed edge pair whose tailport fails ports_eq so the pair
+      stays unchained, and the two regular chains' box-routed bends
+      differ (base==fixed on both sides of the ranking); verified
+      pre-existing at 6d1c9e2. Reproducer at
+      /tmp/randiff/g197.gv — commit it as a fixture at the round's
+      start (same class of action as AD-5's).
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
