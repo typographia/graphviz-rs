@@ -1,0 +1,4 @@
+digraph me3 {
+a -> b [xlabel="second"];
+a -> b;
+}

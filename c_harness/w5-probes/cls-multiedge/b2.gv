@@ -1,0 +1,5 @@
+digraph {
+  a -> b
+  a -> b [label="second"]
+  b -> a
+}

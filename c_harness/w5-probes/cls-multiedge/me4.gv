@@ -1,0 +1,4 @@
+digraph me4 {
+a -> b
+a -> b [label="second"]
+}

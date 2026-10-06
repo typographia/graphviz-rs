@@ -1500,7 +1500,26 @@ fn pack_path(
         let root_scope = Scope::root(g);
         layout_and_adjust(g, ctx, streams, root_scope.clone(), layout_mode, model, am, ndim, &mut st0, router_tables)?;
         let outcome = geometry_stage(g, &root_scope, &mut router_tables, &mut coords, no_translate, edge_type, &mut st0, &mut ctx.diagnostics)?;
-        outcomes.push(outcome);
+        // :1415 — compute_bb(g) (utils.c:633-691) over the routed geometry,
+        // REPLACING the router's grown box: C rebuilds GD_bb from the node
+        // boxes and every RAW ED_spl list point, and a multiedge bulge's
+        // control point can stick out above update_bb_bz's refined-curve
+        // cover (the custom-multiedge 1.7pt height class — ref bb UR.y
+        // 53.31617 vs the curve cover's ~50.76, probed at addXLabels).
+        // addCluster (:1428) has not run yet and no label record is set
+        // (addXLabels runs in gv_postprocess), so the cluster and set-label
+        // arms are empty here exactly as in C.
+        let node_hw: Vec<(f64, f64)> = (0..coords.len())
+            .map(|n| {
+                let info = &router_tables.nodes[n];
+                (info.lw + info.rw, info.ht)
+            })
+            .collect();
+        let bb = compute_bb_engine(&coords, &node_hw, &outcome.splines, &[]);
+        outcomes.push(GeometryOutcome {
+            bb,
+            ..outcome
+        });
     }
 
     // :1416-1417 — compute_bb(g); addZ(g) (the z harvest reads the solver's
