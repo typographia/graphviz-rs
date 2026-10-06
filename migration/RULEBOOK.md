@@ -1121,6 +1121,38 @@ single-entry `gvlayout` plugin API:
       /tmp/randiff/g197.gv — commit it as a fixture at the round's
       start (same class of action as AD-5's).
 
+  46. *AD-6 close ledger (2026-10-07, controller-run close):* the g197
+      tailport-pair divergence RESOLVED by one default value —
+      `EdgeInfo::default().tree_index` was **-1, must be 0** (state.rs,
+      @ **85bef5c** on 08e3a12). Mechanism (three gdb sessions to
+      close): C's model-edge records are calloc-zeroed (agbindrec), so
+      a MODEL edge's ED_tree_index stays 0 forever — ns's -1 sweep
+      (ns.c:905-913) walks only the fast ND_in lists (chain images),
+      never the model edge (gdb at dotsplines.c:353: the model
+      n2→n1[tailport=w] edge carries ti=0, ns's tree slot 0). The
+      port's -1 default made dotsplines' `edge_cmp_ports` read
+      `(-1) & 32 = 32` = spurious BWDEDGE on the uncollected main edge
+      → it swapped one comparison object's port view and not the
+      other's → edgecmp sorted [bwd, fwd] where C sorts [fwd, bwd] →
+      the MAINGRAPH carrier became the group CANDIDATE → the "-C is
+      on" split arm (dotsplines.c:377-379) fired → C's one cnt=2
+      Multisep fan became two cnt=1 independent routes → bent where C
+      draws straight. Three honest handbacks preceded the fix (the
+      tree_index-lifecycle hypothesis → the fast-table membership
+      hypothesis → the calloc-zero fact); the fixture (c_harness/
+      g197.gv) landed first, the fix last. Safety: ns's own sweep
+      overwrites the fast images to -1 before tree building (default
+      invisible there); collected edges are setflags-stamped (81/161);
+      the ONLY reader of the default is the uncollected main edge —
+      exactly the divergent behavior. Verified: g197 svg/plain
+      byte-identical; AD-5's four fixtures regression-free; DOT-leg
+      differentials 220+400 graphs × 3 formats = **1860 legs 0
+      mismatch**; witness differ (twopi) 220+400 = 0 diff; all suites
+      (my re-run on master: debug 481/0, release 480/0, ignored
+      **133/0** — the ad6 pin ×4 shapes, clippy 0, sweep dot+twopi+
+      osage 1357/1365 + 5 CRASH_FOR_CRASH + 3 DEV-004 + 0). Worktree
+      removed, branch deleted at this close.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
