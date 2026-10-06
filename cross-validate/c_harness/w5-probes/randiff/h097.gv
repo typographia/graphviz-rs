@@ -1,0 +1,19 @@
+digraph r{
+graph [splines=true];
+node [shape=diamond fontsize=10];
+m0;
+"m1-z";
+m2;
+m3;
+m4;
+m5;
+m6 [color=red];
+m7;
+"m8-z";
+m9;
+"m1-z" -- m5;
+m0 -> m7 [color=black];
+m3 -> m2;
+m6 -> m0;
+m4 -> m7;
+}

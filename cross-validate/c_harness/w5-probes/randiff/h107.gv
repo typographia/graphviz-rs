@@ -1,0 +1,24 @@
+digraph r{
+graph [splines=false];
+node [shape=polygon fontsize=9];
+m0 [color=blue];
+m1;
+m2;
+"m3-y" [color=blue];
+m4;
+m5;
+m6;
+"m7-z" [color=teal];
+m8;
+"m9-z" [color=red];
+m10 [color=teal];
+m11;
+"m12-z";
+"m13-y";
+"m14-y" [color=red];
+"m3-y" -- "m9-z";
+"m9-z" -> m11;
+m11 -> "m9-z";
+m1 -> "m14-y";
+"m13-y" -> m11;
+}

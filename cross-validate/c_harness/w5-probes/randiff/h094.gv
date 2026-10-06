@@ -1,0 +1,15 @@
+digraph r{
+node [shape=point fontsize=14];
+m0;
+m1;
+m2 [color=red];
+"m3-z";
+m4;
+m5;
+m5 -- "m3-z";
+m1 -> m0;
+m5 -- m0;
+m2 -> m5;
+"m3-z" -- m2;
+"m3-z" -- m5;
+}

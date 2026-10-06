@@ -1,0 +1,18 @@
+digraph r{
+graph [splines=false fontsize=12];
+node [shape=diamond fontsize=13];
+m0;
+"m1-z";
+m2;
+m3;
+m4;
+m3 -- m4;
+m4 -- "m1-z" [color=gray];
+m3 -- m3 [color=black];
+m0 -> m2;
+m3 -- m4;
+m0 -- m3;
+m0 -- "m1-z";
+m0 -> m2;
+m0 -> m0;
+}

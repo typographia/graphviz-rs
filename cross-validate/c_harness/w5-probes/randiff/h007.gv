@@ -1,0 +1,12 @@
+digraph r{
+graph [splines=true];
+node [shape=house fontsize=10];
+m0;
+m1;
+"m2-x";
+m3;
+m0 -> "m2-x";
+m3 -- m1;
+m3 -- "m2-x";
+m0 -- "m2-x" [color=gray];
+}

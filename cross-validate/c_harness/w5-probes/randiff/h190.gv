@@ -1,0 +1,7 @@
+digraph r{
+graph [splines=false];
+node [shape=box fontsize=9];
+m0;
+m1;
+m1 -> m0;
+}

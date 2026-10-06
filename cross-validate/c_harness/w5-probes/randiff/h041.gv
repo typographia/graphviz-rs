@@ -1,0 +1,18 @@
+digraph r{
+graph [nodesep=0.60 fontsize=10];
+node [shape=house fontsize=10];
+m0;
+m1;
+m2;
+m3;
+m4;
+m5;
+"m6-y";
+m7;
+m8;
+m9;
+m10 [color=blue];
+m11;
+m2 -> m0;
+m0 -- m7;
+}

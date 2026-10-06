@@ -1,0 +1,13 @@
+digraph r{
+graph [fontsize=11];
+node [shape=ellipse fontsize=12];
+m0;
+m1;
+m2;
+m0 -- m0;
+m1 -> m1;
+m0 -> m1;
+m0 -- m2;
+m1 -- m0;
+m1 -> m0 [color=black];
+}

@@ -1,0 +1,37 @@
+digraph r{
+graph [splines=true];
+node [shape=house fontsize=12];
+"m0-x";
+m1 [color=red];
+m2;
+m3;
+m4;
+"m5-z";
+m6;
+"m7-z";
+m8;
+m9;
+m10;
+"m11-y";
+m12 [color=red];
+m13 [color=blue];
+m14;
+"m15-z";
+"m0-x" -> m13;
+m1 -- m8;
+"m7-z" -- m13;
+m10 -- m4;
+m10 -> m6;
+m1 -> m14;
+m1 -> m9;
+"m15-z" -- "m7-z" [color=gray];
+m3 -- m9;
+"m15-z" -- m14;
+m6 -> "m11-y";
+"m15-z" -> m2;
+"m0-x" -> m3;
+m6 -> m2;
+m6 -- m10;
+"m15-z" -> "m0-x";
+m13 -- m12;
+}

@@ -1,0 +1,7 @@
+digraph r{
+node [shape=polygon fontsize=9];
+"m0-y";
+m1;
+m1 -- m1;
+m1 -> m1;
+}

@@ -1,0 +1,10 @@
+digraph r{
+node [shape=box fontsize=10];
+m0 [color=blue];
+m1;
+m2;
+m2 -- m1;
+m2 -> m1;
+m1 -- m0;
+m2 -> m1;
+}

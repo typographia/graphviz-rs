@@ -1,0 +1,12 @@
+digraph r{
+node [shape=triangle fontsize=10];
+m0 [color=blue];
+m1;
+"m2-z";
+m3;
+m4;
+m5;
+m6;
+m7 [color=blue];
+m7 -- m6;
+}

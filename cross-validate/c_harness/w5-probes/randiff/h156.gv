@@ -1,0 +1,10 @@
+digraph r{
+graph [splines=true];
+node [shape=point fontsize=11];
+m0;
+m1;
+m2 [color=blue];
+m3 [color=red];
+"m4-z";
+"m4-z" -- m1;
+}

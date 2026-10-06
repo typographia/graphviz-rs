@@ -1,0 +1,12 @@
+digraph r{
+graph [fontsize=9];
+node [shape=polygon fontsize=12];
+m0 [color=red];
+"m1-y";
+m2;
+m3;
+m3 -> m2;
+m0 -> m2;
+m0 -- m2;
+m2 -> m0;
+}

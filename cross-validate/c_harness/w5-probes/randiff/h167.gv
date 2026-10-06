@@ -1,0 +1,7 @@
+digraph r{
+node [shape=circle fontsize=10];
+m0;
+m1;
+m2;
+m0 -> m2;
+}

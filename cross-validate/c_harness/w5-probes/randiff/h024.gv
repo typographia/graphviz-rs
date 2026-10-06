@@ -1,0 +1,12 @@
+digraph r{
+graph [splines=true nodesep=0.24];
+node [shape=diamond fontsize=12];
+m0;
+m1;
+m2;
+m3;
+m3 -- m2;
+m3 -- m2;
+m0 -> m0;
+m1 -> m3;
+}

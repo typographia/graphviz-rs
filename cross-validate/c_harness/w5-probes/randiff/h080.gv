@@ -1,0 +1,25 @@
+digraph r{
+node [shape=hexagon fontsize=9];
+m0;
+m1;
+m2;
+m3 [color=teal];
+m4 [color=blue];
+"m5-x" [color=blue];
+m6;
+"m7-y";
+m8;
+m9;
+m6 -- m3 [color=black];
+m4 -> m8;
+m6 -> "m5-x";
+"m5-x" -- "m5-x" [color=black];
+m0 -- m1;
+m2 -> m4;
+m1 -> "m7-y";
+m0 -- m6;
+m6 -- m4;
+m1 -- m1;
+m6 -- "m5-x";
+m4 -> m0;
+}

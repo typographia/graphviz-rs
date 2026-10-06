@@ -1,0 +1,38 @@
+digraph r{
+graph [fontsize=16];
+node [shape=triangle fontsize=12];
+m0;
+"m1-y";
+m2;
+m3;
+m4;
+"m5-x";
+m6 [color=red];
+m7;
+m8;
+m9;
+m10 [color=blue];
+m11;
+m12;
+m13;
+m4 -- m0;
+m7 -> m12;
+m7 -> m8;
+"m5-x" -- m6;
+m13 -- "m5-x";
+m10 -- m12;
+m4 -> m3;
+m13 -> "m1-y";
+m11 -- m9 [color=black];
+m4 -- m8 [color=gray];
+m4 -- m4;
+m4 -> m0;
+m8 -> m8;
+m10 -- m3;
+m10 -> m8 [color=gray];
+m4 -> "m1-y";
+m9 -- m4 [color=gray];
+m6 -> m2;
+m12 -- m13;
+m11 -> m12 [color=black];
+}

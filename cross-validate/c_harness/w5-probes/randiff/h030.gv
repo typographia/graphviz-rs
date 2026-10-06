@@ -1,0 +1,17 @@
+digraph r{
+graph [nodesep=0.59];
+node [shape=point fontsize=10];
+m0;
+m1;
+m2;
+m3;
+m4;
+m5;
+"m6-z";
+"m7-y";
+m8;
+m9 [color=red];
+m10;
+m11 [color=blue];
+m0 -- m0;
+}

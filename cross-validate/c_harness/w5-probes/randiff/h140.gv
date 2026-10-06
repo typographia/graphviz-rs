@@ -1,0 +1,24 @@
+digraph r{
+node [shape=hexagon fontsize=11];
+m0 [color=teal];
+m1;
+m2;
+m3 [color=teal];
+m4;
+m5 [color=red];
+m6;
+m7;
+m8 [color=teal];
+m7 -> m2;
+m3 -- m0;
+m2 -- m0;
+m0 -> m4;
+m2 -> m1;
+m1 -- m2 [color=gray];
+m0 -> m2 [color=black];
+m1 -- m7;
+m4 -- m4;
+m4 -> m7;
+m4 -> m6;
+m5 -> m3;
+}

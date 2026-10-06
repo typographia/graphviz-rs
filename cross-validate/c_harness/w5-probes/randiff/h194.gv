@@ -1,0 +1,10 @@
+digraph r{
+graph [nodesep=0.46];
+node [shape=triangle fontsize=13];
+m0;
+m1;
+m2;
+m2 -> m1;
+m1 -> m0;
+m1 -> m2;
+}

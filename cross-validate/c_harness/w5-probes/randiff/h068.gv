@@ -1,0 +1,28 @@
+digraph r{
+graph [splines=false];
+node [shape=point fontsize=13];
+"m0-z";
+m1 [color=blue];
+m2;
+m3;
+m4;
+m5 [color=red];
+"m6-z";
+m7;
+"m8-z";
+m9;
+m10;
+m11 [color=teal];
+m12;
+m13;
+m14;
+m9 -- m12;
+m5 -> m9;
+m1 -> "m0-z";
+"m0-z" -- m13;
+m14 -- m12;
+"m6-z" -> m5;
+m3 -- m7;
+m11 -- "m6-z";
+m5 -> m4;
+}

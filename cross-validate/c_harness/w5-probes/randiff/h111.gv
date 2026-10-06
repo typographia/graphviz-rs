@@ -1,0 +1,24 @@
+digraph r{
+graph [splines=true];
+node [shape=triangle fontsize=13];
+m0 [color=blue];
+m1;
+m2;
+m3;
+"m4-x";
+m5;
+m6;
+m7;
+"m4-x" -> m2;
+m0 -> "m4-x";
+m0 -- m2;
+m3 -- m5;
+m0 -- m3;
+m2 -- m6;
+m1 -- m5;
+m7 -- m1;
+m0 -- m5;
+"m4-x" -> m5 [color=black];
+"m4-x" -- m2;
+m2 -> "m4-x" [color=gray];
+}

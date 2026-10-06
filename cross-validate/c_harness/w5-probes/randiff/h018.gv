@@ -1,0 +1,12 @@
+digraph r{
+graph [splines=false];
+node [shape=ellipse fontsize=13];
+m0;
+m1;
+m2 [color=red];
+m3;
+m4;
+m5;
+m1 -- m4;
+m4 -- m4;
+}

@@ -1,0 +1,23 @@
+digraph r{
+node [shape=ellipse fontsize=11];
+"m0-y";
+m1;
+m2;
+"m3-z" [color=blue];
+m4 [color=blue];
+m5;
+"m6-x";
+m7;
+m8 [color=teal];
+m9;
+m10;
+m11;
+m12;
+m13;
+m14;
+m15;
+m9 -> m11 [color=gray];
+m14 -- m2 [color=gray];
+"m3-z" -> m13;
+"m6-x" -> m12 [color=gray];
+}

@@ -1,0 +1,21 @@
+digraph r{
+graph [splines=true];
+node [shape=hexagon fontsize=9];
+m0;
+"m1-y" [color=blue];
+m2;
+m3;
+m4;
+m5;
+m6 [color=red];
+m7;
+m8;
+"m9-x";
+m10;
+m11;
+m12;
+m13;
+m14;
+"m15-y";
+m10 -> m11;
+}

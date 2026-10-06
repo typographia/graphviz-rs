@@ -1,0 +1,16 @@
+digraph r{
+graph [nodesep=0.52];
+node [shape=point fontsize=11];
+m0;
+m1;
+m2;
+m3;
+m4;
+m5;
+m6 [color=blue];
+m7;
+m1 -> m6;
+m0 -- m5;
+m3 -- m7;
+m0 -- m4;
+}

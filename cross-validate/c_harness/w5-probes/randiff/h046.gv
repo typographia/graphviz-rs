@@ -1,0 +1,21 @@
+digraph r{
+graph [fontsize=16];
+node [shape=diamond fontsize=11];
+m0 [color=red];
+m1;
+"m2-y";
+m3;
+m4;
+m5 [color=red];
+m6;
+m7;
+m3 -- m6;
+m6 -> "m2-y";
+"m2-y" -- m4 [color=gray];
+m0 -- "m2-y";
+m6 -> m1;
+m6 -> m5;
+m0 -> m1;
+m0 -- m3;
+m4 -> m4;
+}

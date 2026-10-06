@@ -1,0 +1,17 @@
+digraph r{
+graph [splines=false nodesep=0.42];
+node [shape=house fontsize=14];
+"m0-z";
+"m1-y" [color=red];
+m2 [color=teal];
+m3;
+m4;
+m5;
+m6;
+m7 [color=red];
+m8;
+m5 -- m6 [color=black];
+m2 -- "m1-y";
+m4 -- "m0-z";
+m8 -> m4;
+}

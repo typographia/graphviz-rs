@@ -1,0 +1,8 @@
+digraph r{
+node [shape=ellipse fontsize=11];
+"m0-y";
+m1;
+m2;
+m3 [color=red];
+m1 -> m2 [color=black];
+}
