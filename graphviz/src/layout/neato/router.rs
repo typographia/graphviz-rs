@@ -232,6 +232,13 @@ pub struct RouteOutcome {
     pub tail_label_pos: Vec<Option<Pt>>,
     pub head_label_set: Vec<bool>,
     pub tail_label_set: Vec<bool>,
+    /// `ED_label`'s placed point for the SELF-ARC members — the self fns'
+    /// own label arm (splines.c:862-864/969-971/1040-1042/1114-1116) sets
+    /// pos and set during routing, and `makeSelfArcs` then grows GD_bb by
+    /// the label box (neatosplines.c:224/:237).  None/false everywhere
+    /// else: a plain edge's label record stays unset for addXLabels.
+    pub label_pos: Vec<Option<Pt>>,
+    pub label_set: Vec<bool>,
 }
 
 /// `splineEdges` + `spline_edges_` for one layout unit (the scope's graph
@@ -261,6 +268,10 @@ pub fn spline_edges_engine(
         std::cell::RefCell::new(vec![false; n_edges]);
     let tail_label_set: std::cell::RefCell<Vec<bool>> =
         std::cell::RefCell::new(vec![false; n_edges]);
+    let label_pos: std::cell::RefCell<Vec<Option<Pt>>> =
+        std::cell::RefCell::new((0..n_edges).map(|_| None).collect());
+    let label_set: std::cell::RefCell<Vec<bool>> =
+        std::cell::RefCell::new(vec![false; n_edges]);
 
     // the obstacle family: splines=true (SPLINE), splines=polyline (PLINE)
     // and splines=ortho (ORTHO) route through makeObstacle + pathplan
@@ -280,6 +291,8 @@ pub fn spline_edges_engine(
             &tail_label_pos,
             &head_label_set,
             &tail_label_set,
+            &label_pos,
+            &label_set,
         );
     }
 
@@ -293,6 +306,8 @@ pub fn spline_edges_engine(
         directed,
         concentrate,
         &splines,
+        &label_pos,
+        &label_set,
     )
 }
 
@@ -308,6 +323,8 @@ fn spline_edges_line(
     directed: bool,
     concentrate: bool,
     splines: &std::cell::RefCell<Vec<Option<Spline>>>,
+    label_pos: &std::cell::RefCell<Vec<Option<Pt>>>,
+    label_set: &std::cell::RefCell<Vec<bool>>,
 ) -> RouteOutcome {
     // splineEdges' entry passes: resolvePorts, then the equivEdge map
     resolve_ports(g, scope, tables, coords);
@@ -374,7 +391,24 @@ fn spline_edges_line(
             let (tail, head) = (g.edges[ei].tail, g.edges[ei].head);
             if tail == head {
                 // makeSelfArcs(e, GD_nodesep(g->root)) — the self-arc arm
-                self_arcs(g, tables, coords, bb, ei, directed, &to_virt, &splines);
+                self_arcs(
+                    g,
+                    tables,
+                    coords,
+                    bb,
+                    ei,
+                    directed,
+                    &to_virt,
+                    &splines,
+                    Some(SelfArcLabels {
+                        label_pos: &label_pos,
+                        label_set: &label_set,
+                        head_label_pos: &head_label_pos,
+                        tail_label_pos: &tail_label_pos,
+                        head_label_set: &head_label_set,
+                        tail_label_set: &tail_label_set,
+                    }),
+                );
             } else {
                 // makeStraightEdge(g, e, et, &sinfo): the chain's dumb[] fan
                 let chain_rows: Vec<usize> =
@@ -413,6 +447,8 @@ fn spline_edges_line(
         tail_label_pos: tail_label_pos.take(),
         head_label_set: head_label_set.take(),
         tail_label_set: tail_label_set.take(),
+        label_pos: label_pos.take(),
+        label_set: label_set.take(),
     }
 }
 
@@ -765,6 +801,8 @@ fn spline_edges_obstacle(
     tail_label_pos: &std::cell::RefCell<Vec<Option<Pt>>>,
     head_label_set: &std::cell::RefCell<Vec<bool>>,
     tail_label_set: &std::cell::RefCell<Vec<bool>>,
+    label_pos: &std::cell::RefCell<Vec<Option<Pt>>>,
+    label_set: &std::cell::RefCell<Vec<bool>>,
 ) -> RouteOutcome {
     // `margin = esepFactor(g)` (neatosplines.c:745)
     let margin = crate::layout::neato::adjust::esep_factor(
@@ -812,7 +850,19 @@ fn spline_edges_obstacle(
     // no visibility config: every non-self edge falls to C's straight-line
     // drawing pass — the landed LINE arm is exactly that pass
     let Some(vc) = &vconfig else {
-        return spline_edges_line(g, scope, tables, coords, bb, edge_type, directed, concentrate, splines);
+        return spline_edges_line(
+            g,
+            scope,
+            tables,
+            coords,
+            bb,
+            edge_type,
+            directed,
+            concentrate,
+            splines,
+            label_pos,
+            label_set,
+        );
     };
 
     // the path pass (neatosplines.c:641-650): ED_path per edge
@@ -834,7 +884,24 @@ fn spline_edges_obstacle(
             let (tail, head) = (g.edges[ei].tail, g.edges[ei].head);
             if tail == head {
                 // makeSelfArcs(e, GD_nodesep(g->root))
-                self_arcs(g, tables, coords, bb, ei, directed, &to_virt, splines);
+                self_arcs(
+                    g,
+                    tables,
+                    coords,
+                    bb,
+                    ei,
+                    directed,
+                    &to_virt,
+                    splines,
+                    Some(SelfArcLabels {
+                        label_pos: &label_pos,
+                        label_set: &label_set,
+                        head_label_pos: &head_label_pos,
+                        tail_label_pos: &tail_label_pos,
+                        head_label_set: &head_label_set,
+                        tail_label_set: &tail_label_set,
+                    }),
+                );
                 continue;
             }
             let cnt = if concentrate { 1 } else { count[ei] };
@@ -888,6 +955,8 @@ fn spline_edges_obstacle(
         tail_label_pos: tail_label_pos.borrow().clone(),
         head_label_set: head_label_set.borrow().clone(),
         tail_label_set: tail_label_set.borrow().clone(),
+        label_pos: label_pos.borrow().clone(),
+        label_set: label_set.borrow().clone(),
     }
 }
 
@@ -1018,15 +1087,27 @@ fn make_port_labels(
     (head_pos, head_set, tail_pos, tail_set)
 }
 
+/// The label rows `makeSelfArcs` fills: the self fns' own `ED_label` arm
+/// plus the per-member `makePortLabels`.
+struct SelfArcLabels<'a> {
+    label_pos: &'a std::cell::RefCell<Vec<Option<Pt>>>,
+    label_set: &'a std::cell::RefCell<Vec<bool>>,
+    head_label_pos: &'a std::cell::RefCell<Vec<Option<Pt>>>,
+    tail_label_pos: &'a std::cell::RefCell<Vec<Option<Pt>>>,
+    head_label_set: &'a std::cell::RefCell<Vec<bool>>,
+    tail_label_set: &'a std::cell::RefCell<Vec<bool>>,
+}
+
 /// `makeSelfArcs` (neatosplines.c:218-241): the chain routes as one
 /// `makeSelfEdge` call — `edges[i] = e; e = ED_to_virt(e)` fills cnt rows,
 /// both sizex and sizey are `GD_nodesep(root)` (neatosplines.c:673's
 /// caller) — with per-member ports and the label write-back riding
 /// [`spline::SelfArc`].  C's `sinfo` ops are the per-member
 /// `clip_and_install(e, aghead(e), points, 7, sinfo)`, which also grows
-/// the bb; `updateBB`/`makePortLabels` run after for labels/port labels
-/// (a labelled self-arc is the standing follow-up — `label_dimen` stays
-/// `None` and no label bb is added).
+/// the bb; then per member `if (ED_label(e)) updateBB(...)` (the self fns
+/// set pos+set for every member with a label record) and
+/// `makePortLabels(e)`.  `labels` carries the `ED_label` rows out to the
+/// engine (None on the callers that don't collect them).
 #[allow(clippy::too_many_arguments)]
 fn self_arcs(
     g: &Graph,
@@ -1037,6 +1118,7 @@ fn self_arcs(
     directed: bool,
     to_virt: &[Option<usize>],
     splines: &std::cell::RefCell<Vec<Option<Spline>>>,
+    labels: Option<SelfArcLabels<'_>>,
 ) {
     // the chain: the members whose leader is ei (including ei), in ED_to_virt
     // order — C's `edges[i] = e; e = ED_to_virt(e)` walk
@@ -1047,11 +1129,16 @@ fn self_arcs(
     // the arc rows: per-member ports (node-relative ports translated by
     // ND_coord), the node's gv_nodesize pair, the side bits verbatim (an
     // arc with no ports has both 0 — the family's portless arm), GD_flip
-    // false on the neato family, and no label rows yet
+    // false on the neato family, and the member's own label dimen (the
+    // self fns' `if (ED_label(e))` arm reads it)
     let mut arcs: Vec<spline::SelfArc> = members
         .iter()
         .map(|&m| {
             let (tp, hp) = &tables.ports[m];
+            let label_dimen =
+                crate::layout::support::nodeinit::common_init_edge_labels(g, m)
+                    .0
+                    .map(|l| l.dimen);
             spline::SelfArc {
                 tp: (tp.p.0 + np.0, tp.p.1 + np.1),
                 hp: (hp.p.0 + np.0, hp.p.1 + np.1),
@@ -1062,7 +1149,7 @@ fn self_arcs(
                 tail_side: tp.side,
                 head_side: hp.side,
                 flip: false,
-                label_dimen: None,
+                label_dimen,
                 label_pos: None,
             }
         })
@@ -1102,6 +1189,32 @@ fn self_arcs(
             Some(Spline { list: vec![bez], bb: ((0.0, 0.0), (0.0, 0.0)) });
     };
     spline::make_self_edge(&mut arcs, stepx, stepx, &mut clip);
+    // per member: `if (ED_label(e)) updateBB(g, ED_label(e)); makePortLabels(e);`
+    // (neatosplines.c:222-223/:236-239) — the self fns set pos+set for every
+    // member with a label record
+    for (k, &m) in members.iter().enumerate() {
+        if let Some(pos) = arcs[k].label_pos {
+            if let Some(l) = crate::layout::support::nodeinit::common_init_edge_labels(g, m).0 {
+                *bb = crate::common::postproc::add_label_bb(*bb, pos, l.dimen, false);
+                if let Some(labels) = &labels {
+                    labels.label_pos.borrow_mut()[m] = Some(pos);
+                    labels.label_set.borrow_mut()[m] = true;
+                }
+            }
+        }
+        // makePortLabels(e) — the {head,tail}label half (labelangle/
+        // labeldistance gated); the routed spline is the one just installed
+        if let Some(labels) = &labels {
+            if let Some(spl) = splines.borrow().get(m).and_then(|s| s.as_ref()) {
+                let routed = Spline { list: spl.list.clone(), bb: ((0.0, 0.0), (0.0, 0.0)) };
+                let (hp, hs, tp2, ts) = make_port_labels(g, m, &routed, bb);
+                labels.head_label_pos.borrow_mut()[m] = hp;
+                labels.tail_label_pos.borrow_mut()[m] = tp2;
+                labels.head_label_set.borrow_mut()[m] = hs;
+                labels.tail_label_set.borrow_mut()[m] = ts;
+            }
+        }
+    }
 }
 
 

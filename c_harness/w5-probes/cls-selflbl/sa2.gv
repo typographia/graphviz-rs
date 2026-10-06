@@ -1,0 +1,5 @@
+digraph sa2 {
+  a -> a [label="loop"];
+  b -> c;
+  x -> x [label="xx"];
+}

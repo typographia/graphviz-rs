@@ -1,0 +1,6 @@
+digraph sa3 {
+  layout=neato;
+  a -> a [label="L1"];
+  a -> a [label="L2"];
+  q -> q;
+}

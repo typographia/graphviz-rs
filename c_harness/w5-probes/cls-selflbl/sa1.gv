@@ -1,0 +1,4 @@
+digraph sa {
+  a -> a [label="loop" labelangle=25 labeldistance=2];
+  b -> c;
+}

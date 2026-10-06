@@ -1445,6 +1445,13 @@ fn pack_path(
                         }
                     }
                 }
+                // C's compute_bb label arm (utils.c:669-671): a SET
+                // ED_label (the self-arc members') enters via addLabelBB
+                for (ei, pos) in outcomes[ci].label_pos.iter().enumerate() {
+                    if outcomes[ci].label_set[ei] {
+                        grow_bb_by_set_labels(g, ei, *pos, true, &mut bb);
+                    }
+                }
                 bb
             };
             packs.push(crate::layout::support::pack::NodePackGraph { bb, nodes, out_edges });
@@ -1452,11 +1459,13 @@ fn pack_path(
         if let Some(places) = crate::layout::support::pack::poly_graphs_nodes(&mut packs, pinfo) {
             // shiftGraphs (pack.c:1049-1075) — each graph's ND_pos (inches,
             // not carried past the solver here), ND_coord, splines and label
-            // records shift by the placement.  No label record is set at
-            // this point (addXLabels runs in gv_postprocess), and the
-            // solver's ND_pos third axis is harvested by addZ below, so the
-            // coord + spline shifts are the observable half.
-            for (comp, place) in components.iter().zip(places.iter()) {
+            // records shift by the placement.  The only label records SET
+            // at this point are the self-arc members' `ED_label` rows and
+            // makePortLabels' head/tail rows (both set during routing), and
+            // C's shiftEdge shifts those with the splines; everything else
+            // (the exterior labels) is placed later by addXLabels.  The
+            // solver's ND_pos third axis is harvested by addZ below.
+            for (ci, (comp, place)) in components.iter().zip(places.iter()).enumerate() {
                 let scope_c = scope_from_path(g, &comp.path);
                 let members: Vec<usize> = scope_c.nodes(g);
                 for &n in &members {
@@ -1465,6 +1474,20 @@ fn pack_path(
                 }
                 for (ei, e) in g.edges.iter().enumerate() {
                     if members.contains(&e.tail) || members.contains(&e.head) {
+                        // C's shiftEdge (pack.c:974-996): the label records
+                        // ride doSplines — ED_label/xlabel/head_label/
+                        // tail_label pos shift with the splines
+                        let o = &mut outcomes[ci];
+                        for row in [
+                            &mut o.label_pos,
+                            &mut o.head_label_pos,
+                            &mut o.tail_label_pos,
+                        ] {
+                            if let Some(p) = row[ei].as_mut() {
+                                p.0 += place.0;
+                                p.1 += place.1;
+                            }
+                        }
                         if let Some(sp) = &mut merged[ei] {
                             for bez in &mut sp.list {
                                 bez.list = bez
@@ -1502,7 +1525,17 @@ fn pack_path(
                 (info.lw + info.rw, info.ht)
             })
             .collect();
-        let packed_bb = compute_bb_engine(&coords, &node_hw, &merged, &[]);
+        let mut packed_bb = compute_bb_engine(&coords, &node_hw, &merged, &[]);
+        // C's compute_bb label arms (utils.c:669-671): the root's SET
+        // ED_label records — the self-arc members', shifted with the pack —
+        // enter via addLabelBB
+        for o in outcomes.iter() {
+            for (ei, pos) in o.label_pos.iter().enumerate() {
+                if o.label_set[ei] {
+                    grow_bb_by_set_labels(g, ei, *pos, true, &mut packed_bb);
+                }
+            }
+        }
         outcomes[0].splines = merged;
         outcomes[0].bb = packed_bb;
         for o in outcomes.iter_mut().skip(1) {
@@ -1530,6 +1563,14 @@ fn pack_path(
             })
             .collect();
         let bb = compute_bb_engine(&coords, &node_hw, &outcome.splines, &[]);
+        let mut bb = bb;
+        // C's compute_bb label arm (utils.c:669-671): a SET ED_label (the
+        // self-arc members') enters via addLabelBB
+        for (ei, pos) in outcome.label_pos.iter().enumerate() {
+            if outcome.label_set[ei] {
+                grow_bb_by_set_labels(g, ei, *pos, true, &mut bb);
+            }
+        }
         outcomes.push(GeometryOutcome {
             bb,
             ..outcome
@@ -1650,6 +1691,8 @@ fn postprocess(
     let mut tail_label_pos: Vec<Option<Pt>> = (0..n_edges).map(|_| None).collect();
     let mut head_label_set: Vec<bool> = vec![false; n_edges];
     let mut tail_label_set: Vec<bool> = vec![false; n_edges];
+    let mut label_pos: Vec<Option<Pt>> = (0..n_edges).map(|_| None).collect();
+    let mut label_set: Vec<bool> = vec![false; n_edges];
     for outcome in all_outcomes.iter().chain(outcome.iter()) {
         for (ei, spl) in outcome.splines.iter().enumerate() {
             if ei < splines.len() && splines[ei].is_none() {
@@ -1666,6 +1709,12 @@ fn postprocess(
             if ei < tail_label_pos.len() && tail_label_pos[ei].is_none() {
                 tail_label_pos[ei] = *pos;
                 tail_label_set[ei] = outcome.tail_label_set[ei];
+            }
+        }
+        for (ei, pos) in outcome.label_pos.iter().enumerate() {
+            if ei < label_pos.len() && label_pos[ei].is_none() {
+                label_pos[ei] = *pos;
+                label_set[ei] = outcome.label_set[ei];
             }
         }
         root_bb.0 .0 = root_bb.0 .0.min(outcome.bb.0 .0);
@@ -1800,11 +1849,19 @@ fn postprocess(
                 };
                 if let Some(l) = label {
                     st_has_labels |= crate::cgraph::model::has_labels::EDGE_LABEL;
+                    // a self-arc member's record arrives SET (the self fns'
+                    // own label arm placed it during routing — C's
+                    // ED_label(e)->set at splines.c:864/971/1042/1116), and
+                    // addXLabels then treats it as a fixed obstacle
+                    let (pos, set) = match label_pos.get(i).copied().flatten() {
+                        Some(p) if label_set[i] => (p, true),
+                        _ => ((0.0, 0.0), false),
+                    };
                     ep.label = Some(crate::layout::neato::postproc::LabelPost {
                         text: l.text,
-                        pos: (0.0, 0.0),
+                        pos,
                         dimen: l.dimen,
-                        set: false,
+                        set,
                     });
                 }
                 if let Some(xl) = xlabel {
@@ -2063,6 +2120,10 @@ pub(crate) struct GeometryOutcome {
     pub tail_label_pos: Vec<Option<Pt>>,
     pub head_label_set: Vec<bool>,
     pub tail_label_set: Vec<bool>,
+    /// the self-arc members' placed `ED_label` rows (root-edge indexed —
+    /// the self fns' own label arm)
+    pub label_pos: Vec<Option<Pt>>,
+    pub label_set: Vec<bool>,
 }
 
 /// `doEdges`/`spline_edges` for one layout unit (neatoinit.c:1335-1339 /
@@ -2142,7 +2203,33 @@ pub(crate) fn geometry_stage(
         tail_label_pos: outcome.tail_label_pos,
         head_label_set: outcome.head_label_set,
         tail_label_set: outcome.tail_label_set,
+        label_pos: outcome.label_pos,
+        label_set: outcome.label_set,
     })
+}
+
+/// The SET `ED_label` record's bb contribution (C's `compute_bb` label
+/// arm, utils.c:669-671): `addLabelBB(bb, ED_label(e), flip)` for a set
+/// record — the self-arc members' rows.  The record's dimen comes from the
+/// same init the PostState build runs.
+fn grow_bb_by_set_labels(
+    g: &Graph,
+    ei: usize,
+    label_pos: Option<Pt>,
+    label_set: bool,
+    bb: &mut (Pt, Pt),
+) {
+    if !label_set && label_pos.is_none() {
+        return;
+    }
+    if let (Some(l), Some(pos)) = (
+        crate::layout::support::nodeinit::common_init_edge_labels(g, ei)
+            .0
+            .as_ref(),
+        label_pos,
+    ) {
+        *bb = crate::common::postproc::add_label_bb(*bb, pos, l.dimen, false);
+    }
 }
 
 /// `compute_bb` (utils.c:633-691) over the engine's tables: `coord(n)` =
