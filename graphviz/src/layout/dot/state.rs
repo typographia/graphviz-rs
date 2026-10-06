@@ -716,6 +716,14 @@ pub struct EdgeInfo {
     pub cutvalue: i32,
     /// `ED_tree_index(e)` (types.h:593 int) — the tree-edge slot in
     /// `Tree_edge`, `-1` while a non-tree edge (ns.c:45 `TREE_EDGE`).
+    ///
+    /// AD-6: C's records are calloc-zeroed (agbindrec), so a MODEL edge's
+    /// `ED_tree_index` stays **0** through the whole pipeline — ns's -1
+    /// sweep (ns.c:905-913) walks only the fast `ND_in` lists (chain
+    /// images), never the model edge.  The default here must therefore be
+    /// 0, not -1: dotsplines' `edge_cmp_ports` reads
+    /// `ED_tree_index(main) & BWDEDGE` on the uncollected main edge, and a
+    /// -1 there (`-1 & 32` = 32) spuriously swaps its port view (g197).
     pub tree_index: i32,
     /// `ED_showboxes(e)` (types.h:594 unsigned char).
     pub showboxes: u8,
@@ -789,7 +797,7 @@ impl Default for EdgeInfo {
             count: 0,
             minlen: 0,
             cutvalue: 0,
-            tree_index: -1,
+            tree_index: 0,
             showboxes: 0,
             label: None,
             label_alias: None,

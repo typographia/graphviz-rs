@@ -388,3 +388,64 @@ fn ad5_cross_cluster_flat_edge_fixtures() {
         }
     }
 }
+
+/// AD-6 (the tailport pair): `n2 -> n1 [tailport=w]; n1 -> n2;` — an
+/// opposite rank-spanning pair whose ports_eq fails (the tailport breaks
+/// the match), so class2 keeps the two chains separate; the divergence
+/// was in dotsplines' regular-edge routing (the bend geometry), traced to
+/// edge_cmp_ports' BWDEDGE normalization reading a stale tree_index.  The
+/// two-line form is the committed fixture cross-validate/c_harness/
+/// g197.gv's content; here it plus three neighboring forms are
+/// byte-compared in svg + plain.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn ad6_tailport_pair_fixtures() {
+    let cases = [
+        // the minimized reproducer
+        "digraph r{\nn2 -> n1 [tailport=w];\nn1 -> n2;\n}",
+        // no tailport: ports_eq succeeds, the pair merges into one chain
+        "digraph r{\nn2 -> n1;\nn1 -> n2;\n}",
+        // head-port compass spelling: same shape, other side
+        "digraph r{\nn2 -> n1 [headport=e];\nn1 -> n2;\n}",
+        // a third edge joining the pair
+        "digraph r{\nn2 -> n1 [tailport=w];\nn1 -> n2;\nn0 -> n1;\n}",
+    ];
+    for src in cases {
+        for fmt in ["svg", "plain"] {
+            let run = |bin: &Path| {
+                let mut child = Command::new(bin)
+                    .arg("-Kdot")
+                    .arg(format!("-T{fmt}"))
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .expect("spawn dot");
+                child
+                    .stdin
+                    .as_mut()
+                    .expect("stdin piped")
+                    .write_all(src.as_bytes())
+                    .expect("write stdin");
+                child.wait_with_output().expect("wait dot")
+            };
+            let expected = run(&oracle());
+            assert!(
+                expected.status.success(),
+                "oracle rc != 0: {}",
+                String::from_utf8_lossy(&expected.stderr)
+            );
+            let got = run(&Path::new(env!("CARGO_BIN_EXE_dot")));
+            assert!(
+                got.status.success(),
+                "our dot rc != 0: {}",
+                String::from_utf8_lossy(&got.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&got.stdout),
+                String::from_utf8_lossy(&expected.stdout),
+                "{fmt} bytes diverge from the oracle for {src:?}"
+            );
+        }
+    }
+}
