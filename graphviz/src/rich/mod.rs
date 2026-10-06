@@ -6095,6 +6095,24 @@ fn arrow_prims(
     flag: u32,
     arrow_style: &Style,
 ) {
+    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
+        eprintln!("arw p=({:.4},{:.4}) u=({:.4},{:.4}) flag={}", p.0, p.1, u.0, u.1, flag);
+        for op in spline::arrow_gen(p, u, arrowsize, penwidth, flag) {
+            match op {
+                spline::ArrowOp::Polygon(pts, _) => {
+                    for pt in &pts {
+                        eprintln!("arwout| poly ({:.4},{:.4})", pt.0, pt.1);
+                    }
+                }
+                spline::ArrowOp::Polyline(pts) => {
+                    for pt in &pts {
+                        eprintln!("arwout| line ({:.4},{:.4})", pt.0, pt.1);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
     for op in spline::arrow_gen(p, u, arrowsize, penwidth, flag) {
         match op {
             spline::ArrowOp::Polygon(pts, filled) => out.push(Prim::Polygon {

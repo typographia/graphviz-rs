@@ -1044,3 +1044,30 @@ pub fn arrow_gen(
     }
     ops
 }
+
+#[cfg(test)]
+mod ag_dump {
+    use super::*;
+
+    #[test]
+    fn agtest_dump() {
+        let (p, u) = ((73.42f64, 21.7f64), (62.11f64, 23.39f64));
+        let (tip, ops) = arrow_gen_type(p, u, 1.0, 1.0, 1);
+        eprintln!("AGTOUT| tip=({:.6},{:.6})", tip.0, tip.1);
+        for op in &ops {
+            match op {
+                crate::rich::spline::ArrowOp::Polygon(pts, _) => {
+                    for pt in pts {
+                        eprintln!("AGTOUT|   poly ({:.6},{:.6})", pt.0, pt.1);
+                    }
+                }
+                crate::rich::spline::ArrowOp::Polyline(pts) => {
+                    for pt in pts {
+                        eprintln!("AGTOUT|   line ({:.6},{:.6})", pt.0, pt.1);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
