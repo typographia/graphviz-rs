@@ -2247,6 +2247,9 @@ pub(crate) fn neato_set_aspect_engine(
     // the Nop>1 scaleEdge arm dies (Nop is 0 on the solver path); the node
     // scale — ND_pos(n) *= (xf, yf) — is the caller's coords table, and
     // scaleBB rides the caller's post-routing bb recompute
+    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
+        eprintln!("ASPECT| xf={:.6} yf={:.6} bb_in=({:.4},{:.4})-({:.4},{:.4})", xf, yf, bb.0.0, bb.0.1, bb.1.0, bb.1.1);
+    }
     for c in coords.iter_mut() {
         c.0 *= xf;
         c.1 *= yf;
