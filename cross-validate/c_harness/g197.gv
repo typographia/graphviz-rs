@@ -1,0 +1,4 @@
+digraph r{
+n2 -> n1 [tailport=w];
+n1 -> n2;
+}
