@@ -254,7 +254,19 @@ fn interclexp(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, subg: Graph
                     // e == fe: nothing (C's empty branch)
                 } else {
                     if st.edge[e].to_virt.is_none() {
-                        flat_edge(st, subg, e);
+                        // C's interclexp binds `g = dot_root(subg)`
+                        // (cluster.c:163) and passes THAT to flat_edge
+                        // (cluster.c:193) — the flag lands on the ROOT
+                        // (`GD_has_flat_edges(dot_root(g)) =
+                        // GD_has_flat_edges(g) = true`, fastgr.c:217-220),
+                        // never on the cluster: a cluster pass's
+                        // flat_reorder gates on its OWN flag
+                        // (mincross.c:1331) and must early-return for these
+                        // edges.  (AD-5: passing `subg` armed the cluster's
+                        // LR-fix, whose flat_rev merge_oneway'd a cross-
+                        // cluster flat pair and fanned what C draws as two
+                        // overlapping straight lines.)
+                        flat_edge(st, st.dot_root(), e);
                     }
                     prev = Some(e);
                 }

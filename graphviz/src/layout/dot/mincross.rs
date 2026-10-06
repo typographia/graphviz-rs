@@ -2042,6 +2042,17 @@ fn flat_rev(
             if st.edge[rev].edge_type == FLATORDER && st.edge[rev].to_orig.is_none() {
                 st.edge[rev].to_orig = Some(e);
             }
+            // AD-5: C's elist_append(e, ND_other(agtail(e))) also allocates
+            // the list, so the pointer is non-NULL afterwards; the port
+            // models that pointer as the other_list bit, and the dotsplines
+            // collection gates its ND_other arm on the bit — without it the
+            // moved edge is invisible at routing time and the opposite flat
+            // edge loses its group partner (g038/g132/g143 class).
+            // AD-5: C's elist_append also allocates ND_other's list, so the
+            // pointer is non-NULL afterwards; the port models that pointer
+            // as the other_list bit and the dotsplines collection gates its
+            // ND_other arm on the bit.
+            st.node[tail].other_list = true;
             st.node[tail].other.push(e);
         }
         None => {

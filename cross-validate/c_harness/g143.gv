@@ -1,0 +1,40 @@
+digraph G {
+  n1 [shape=box];
+  n3 [shape=box];
+  n8 [shape=box];
+  n1 -> n7;
+  n3 -> n2;
+  n9 -> "n6 x";
+  n8 -> n9;
+  n2 -> n4;
+  subgraph cluster_1a {
+    label="cluA";
+    n10;
+    n11;
+    "n12 x";
+  }
+  subgraph cluster_1b {
+    n13;
+    n14;
+  }
+  n14 [shape=point];
+  n13 -> n14;
+  "n12 x" -> n14;
+  "n12 x" -> n10 [weight=0];
+  n11 -> n13;
+  n14 -> n13;
+  n14 -> n13 [weight=2.5];
+  n13 -> "n12 x";
+  n13 -> n11;
+  n16 [shape=box];
+  n17 [shape=ellipse, regular=true];
+  n18 [shape=ellipse, regular=true];
+  n15 -> n17;
+  n16 -> n18 [weight=2];
+  n18 -> n16;
+  n16 -> n16;
+  n15 -> n15;
+  n17 -> n18;
+  n15 -> n15;
+  n18 -> n15;
+}

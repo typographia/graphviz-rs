@@ -333,3 +333,58 @@ fn ad3_multicomponent_directed() {
         "}\n",
     ));
 }
+
+/// AD-5 (the cross-cluster flat-edge fan): four random-corpus graphs
+/// (committed under `cross-validate/c_harness/`) whose `-Kdot` svg/plain
+/// splines diverged — the port's interclexp passed the CLUSTER graph to
+/// `flat_edge` (cluster.c:193), arming that cluster's
+/// `GD_has_flat_edges` and so running flat_reorder's LR-fix in a cluster
+/// pass C never runs it in; the pass's flat_rev merge_oneway'd a
+/// cross-cluster flat pair and the shared main edge fanned what C draws
+/// as two overlapping straight lines.  Each fixture is byte-compared
+/// against the oracle in svg + plain (canon was already identical — the
+/// divergence is spline geometry only).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn ad5_cross_cluster_flat_edge_fixtures() {
+    let dir = under_cross_validate(&["c_harness"]).expect("c_harness fixtures");
+    for base in ["g038.gv", "g132.gv", "g143.gv", "g154.gv"] {
+        let src = std::fs::read_to_string(dir.join(base)).expect("fixture read");
+        for fmt in ["svg", "plain"] {
+            let run = |bin: &Path| {
+                let mut child = Command::new(bin)
+                    .arg("-Kdot")
+                    .arg(format!("-T{fmt}"))
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .expect("spawn dot");
+                child
+                    .stdin
+                    .as_mut()
+                    .expect("stdin piped")
+                    .write_all(src.as_bytes())
+                    .expect("write stdin");
+                child.wait_with_output().expect("wait dot")
+            };
+            let expected = run(&oracle());
+            assert!(
+                expected.status.success(),
+                "oracle rc != 0 for {base} {fmt}: {}",
+                String::from_utf8_lossy(&expected.stderr)
+            );
+            let got = run(&Path::new(env!("CARGO_BIN_EXE_dot")));
+            assert!(
+                got.status.success(),
+                "our dot rc != 0 for {base} {fmt}: {}",
+                String::from_utf8_lossy(&got.stderr)
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&got.stdout),
+                String::from_utf8_lossy(&expected.stdout),
+                "{fmt} bytes diverge from the oracle for {base}"
+            );
+        }
+    }
+}
