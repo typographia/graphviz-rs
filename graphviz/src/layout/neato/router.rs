@@ -611,7 +611,6 @@ fn get_path(
 /// clip_and_install.  C's failure arm is `agerrorf` + return — the edge
 /// carries no spline and the emit skips it.
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn make_spline(
     g: &Graph,
     tables: &RouterTables,
@@ -695,7 +694,6 @@ fn make_spline(
 
 /// `makePolyline` (neatosplines.c:510-523): the routed polyline tripled and
 /// clipped (no spline fitting).
-#[allow(clippy::too_many_arguments)]
 #[allow(clippy::too_many_arguments)]
 fn make_poly_line(
     g: &Graph,
