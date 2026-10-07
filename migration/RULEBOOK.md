@@ -1268,9 +1268,26 @@ single-entry `gvlayout` plugin API:
       unconditionally) where reality's 0x40-class stream leaves one
       hole.  The refinement needs a second mtrace pass over the
       0x40-class stream (the tracer's size filter is a parameter) and a
-      per-class bin in cshadow — tooling committed in w7-probes.  State:
-      sweep fdp 468/485 + 1 DEV-004 skip, randiff 600/600 both configs,
-      all gates green, branch w7-fdp @ 4cad6fd.
+      per-class bin in cshadow — tooling committed in w7-probes.
+      REFINEMENT of the evidence (same session, gdb on the reference's
+      OWN heap — no LD_PRELOAD, whose library shifts the heap map and
+      changes hole availability): **the 0x70 tcache is EMPTY (count=0,
+      head=NULL, read from the tcache struct at heap_base+0x10) at
+      agopen("derived") AND at every mkDeriveNode, for clust2 AND crazy
+      alike** — the derived chunks are served from the ARENA's
+      unsorted/small bins and the top, not the tcache.  The model's
+      tcache LIFO matched the validated graphs because the arena-bin
+      serving order coincided with it there (clust2: two descending
+      holes 0x...4270 > 0x...4170).  crazy/ldbxtried/oldarrows/sdh share
+      ONE signature: the first derived node pops an arena hole (crazy
+      0x6f3280, chunk header 0x71 verified in place), the rest carve
+      fresh ascending — the model's two-chunk tcache residue inverts the
+      first pair.  Extending cshadow to exactness means modeling the
+      arena's free-chunk set and _int_malloc's serving order (unsorted
+      scan / smallbin FIFO / best-fit split) — a step beyond the bounded
+      tcache replay the ruling (b) authorized; controller call needed.
+      State: sweep fdp 468/485 + 1 DEV-004 skip, randiff 600/600 both
+      configs, all gates green, branch w7-fdp @ 4cad6fd.
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
