@@ -510,7 +510,7 @@ fn circumscribed_corner(a: f64, b: f64, i: usize, nsides: usize) -> Pt {
 /// at `coord` with the margin applied; `None` is C's unsupported-shape arm
 /// (the node then carries `ND_lim = POLYID_NONE`).
 #[allow(clippy::too_many_arguments)]
-fn make_obstacle(
+pub(crate) fn make_obstacle(
     g: &Graph,
     n: usize,
     info: &NodeShapeInfo,
@@ -648,7 +648,7 @@ fn make_barriers(obs: &[PPoly], pp: i32, qp: i32) -> Vec<crate::layout::support:
 
 /// `getPath` (neatosplines.c:492-508) — the visibility-graph shortest path
 /// between the edge's translated endpoints (chkPts rides `ND_lim`).
-fn get_path(
+pub(crate) fn get_path(
     g: &Graph,
     tables: &RouterTables,
     coords: &[Pt],
@@ -668,7 +668,7 @@ fn get_path(
 /// clip_and_install.  C's failure arm is `agerrorf` + return — the edge
 /// carries no spline and the emit skips it.
 #[allow(clippy::too_many_arguments)]
-fn make_spline(
+pub(crate) fn make_spline(
     g: &Graph,
     tables: &RouterTables,
     coords: &[Pt],
@@ -1110,7 +1110,7 @@ fn make_port_labels(
 
 /// The label rows `makeSelfArcs` fills: the self fns' own `ED_label` arm
 /// plus the per-member `makePortLabels`.
-struct SelfArcLabels<'a> {
+pub(crate) struct SelfArcLabels<'a> {
     label_pos: &'a std::cell::RefCell<Vec<Option<Pt>>>,
     label_set: &'a std::cell::RefCell<Vec<bool>>,
     head_label_pos: &'a std::cell::RefCell<Vec<Option<Pt>>>,
@@ -1130,7 +1130,7 @@ struct SelfArcLabels<'a> {
 /// `makePortLabels(e)`.  `labels` carries the `ED_label` rows out to the
 /// engine (None on the callers that don't collect them).
 #[allow(clippy::too_many_arguments)]
-fn self_arcs(
+pub(crate) fn self_arcs(
     g: &Graph,
     tables: &RouterTables,
     coords: &mut [Pt],

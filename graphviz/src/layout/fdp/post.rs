@@ -1,0 +1,258 @@
+//! The emit tail: `gv_postprocess(g, 0)` (layout.c:1076 —
+//! allowTranslation ZERO) over the landed neato-family PostState, plus
+//! the emit-surface attach (the twopi `build_post_state`/`attach_rows`
+//! pattern with fdp's rows).  Rankdir is INERT here end to end (the
+//! plugin row's flags 0 → GD_flip = 0; PROBE P13).
+
+use super::{Fdp, GraphRef};
+use crate::cgraph::model::{AttrCat, Graph};
+use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
+
+type Pt = (f64, f64);
+
+/// The PostState build + `gv_postprocess(g, 0)` + the attach.
+pub(crate) fn gv_postprocess_fdp(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    st: &mut Fdp,
+) -> Result<(), LayoutFailure> {
+    use crate::layout::neato::postproc as np;
+
+    // ---- the graph arena: [0] the root, then the clusters in preorder ----
+    let mut paths: Vec<Vec<usize>> = Vec::new();
+    let mut children: Vec<Vec<usize>> = Vec::new();
+    preorder_clusters(st, &[], &mut paths, &mut children);
+    let n_graphs = paths.len() + 1;
+
+    let mut graphs: Vec<np::GraphPost> = Vec::with_capacity(n_graphs);
+    // [0] — the root
+    graphs.push(np::GraphPost {
+        children: (1..=children[0].len()).map(|i| i).collect(),
+        bb: g.layout.bb,
+        label: st.root_label.clone(),
+        label_pos: st.root_label_pos,
+        border: [(0.0, 0.0); 4],
+    });
+    // [1..] — the clusters (preorder)
+    for (i, p) in paths.iter().enumerate() {
+        let (label, label_pos) = st
+            .clust_label
+            .get(p)
+            .cloned()
+            .unwrap_or((None, 0));
+        let bb_inch = st.bb(p);
+        graphs.push(np::GraphPost {
+            children: children[i + 1].clone(),
+            bb: (
+                (
+                    crate::common::shape::POINTS_PER_INCH * bb_inch.0 .0,
+                    crate::common::shape::POINTS_PER_INCH * bb_inch.0 .1,
+                ),
+                (
+                    crate::common::shape::POINTS_PER_INCH * bb_inch.1 .0,
+                    crate::common::shape::POINTS_PER_INCH * bb_inch.1 .1,
+                ),
+            ),
+            label,
+            label_pos,
+            border: st.border.get(p).copied().unwrap_or([(0.0, 0.0); 4]),
+        });
+    }
+    let _ = &children;
+
+    // ---- the nodes ----
+    let nodes: Vec<np::NodePost> = (0..g.iter_nodes().count())
+        .map(|i| np::NodePost {
+            coord: (
+                crate::common::shape::POINTS_PER_INCH * st.pos[i][0],
+                crate::common::shape::POINTS_PER_INCH * st.pos[i][1],
+            ),
+            xlabel: st.xlabel[i].clone().map(|xl| np::LabelPost {
+                text: xl.text,
+                pos: (0.0, 0.0),
+                dimen: xl.dimen,
+                set: false,
+            }),
+            width_in: st.width[i],
+            height_in: st.height[i],
+        })
+        .collect();
+
+    // ---- the edges ----
+    let edges: Vec<np::EdgePost> = (0..g.edges.len())
+        .map(|i| {
+            let e = &g.edges[i];
+            let to_lp = |l: &crate::common::shape::text::TextLabel| np::LabelPost {
+                text: l.text.clone(),
+                pos: (0.0, 0.0),
+                dimen: l.dimen,
+                set: false,
+            };
+            np::EdgePost {
+                spl: g.layout.splines.get(i).and_then(|s| s.as_ref().map(|x| x.list.clone())),
+                label: st.edge_label[i].as_ref().map(to_lp),
+                xlabel: st.edge_xlabel[i].as_ref().map(to_lp),
+                head_label: st.edge_head_label[i].as_ref().map(to_lp),
+                tail_label: st.edge_tail_label[i].as_ref().map(to_lp),
+                tail_name: g.node(e.tail).name.clone(),
+                head_name: g.node(e.head).name.clone(),
+                tail_node: e.tail,
+                head_node: e.head,
+                ..np::EdgePost::default()
+            }
+        })
+        .collect();
+
+    let mut post = np::PostState {
+        graphs,
+        nodes,
+        edges,
+        // GD_rankdir's low bits stay 0 (no LAYOUT_USES_RANKDIR): flip is
+        // false and rankdir 0 — the rankdir-INERT engine (PROBE P13)
+        rankdir: 0,
+        state_gvsplines: g.layout.state_gvsplines,
+        concentrate: ctx.concentrate,
+        et: st.edge_type,
+        has_labels: st.has_labels,
+        edge_labels_done: false,
+        force: false,
+    };
+    let mut sink: np::DiagSink = Vec::new();
+    // layout.c:1076 — gv_postprocess(g, 0): translate_drawing NEVER runs
+    np::gv_postprocess(&mut sink, &mut post, false);
+    for (level, text) in sink {
+        if text.is_empty() {
+            ctx.diagnostics.record_count_only(level);
+        } else {
+            ctx.diagnostics.record(level, text);
+        }
+    }
+
+    // ---- the attach ----
+    attach(g, st, post);
+    Ok(())
+}
+
+/// The clusters in preorder with per-node children indices.
+fn preorder_clusters(
+    st: &Fdp,
+    path: &[usize],
+    paths: &mut Vec<Vec<usize>>,
+    children: &mut Vec<Vec<usize>>,
+) {
+    let kids: Vec<Vec<usize>> = st
+        .clust_list
+        .get(path)
+        .cloned()
+        .unwrap_or_default();
+    let mut mine = Vec::new();
+    for k in &kids {
+        mine.push(paths.len() + 1);
+        paths.push(k.clone());
+    }
+    children.push(mine);
+    for k in &kids {
+        preorder_clusters(st, k, paths, children);
+    }
+}
+
+/// The emit-surface attach (the twopi pattern).
+fn attach(g: &mut Graph, st: &Fdp, post: crate::layout::neato::postproc::PostState) {
+    let n_nodes = post.nodes.len();
+    let n_edges = post.edges.len();
+    g.layout.pos = vec![None; n_nodes];
+    g.layout.node_geom = vec![None; n_nodes];
+    g.layout.polygon = vec![None; n_nodes];
+    g.layout.node_xlabel_pos = vec![None; n_nodes];
+    g.layout.record_rects = vec![None; n_nodes];
+    g.layout.edge_label_pos = vec![None; n_edges];
+    g.layout.head_label_pos = vec![None; n_edges];
+    g.layout.tail_label_pos = vec![None; n_edges];
+    g.layout.edge_label_set = vec![false; n_edges];
+    g.layout.head_label_set = vec![false; n_edges];
+    g.layout.tail_label_set = vec![false; n_edges];
+    g.layout.edge_xlabel_pos = vec![None; n_edges];
+    if g.layout.splines.len() < n_edges {
+        g.layout.splines.resize(n_edges, None);
+    }
+    g.layout.bb = post.graphs[0].bb;
+    g.layout.has_labels = post.has_labels;
+    // the root label record (output.c:239-247)
+    if let Some(l) = &post.graphs[0].label {
+        g.layout.root_label_pos = Some(l.pos);
+        g.layout.root_label_dimen = Some(l.dimen);
+    }
+    // GD_clust(root)'s rows: preorder paths + the geometry
+    let mut paths: Vec<Vec<usize>> = Vec::new();
+    preorder_paths(st, &[], &mut paths);
+    g.layout.cluster_paths = paths;
+    g.layout.clusters = post
+        .graphs
+        .iter()
+        .skip(1)
+        .map(|gr| crate::cgraph::model::ClusterGeom {
+            bb: gr.bb,
+            label_pos: gr.label.as_ref().filter(|l| !l.text.is_empty()).map(|l| l.pos),
+            label_dimen: gr.label.as_ref().map(|l| l.dimen),
+        })
+        .collect();
+    // the label rows are the POST-pass state (addXLabels placed the unset
+    // records after the routing)
+    // the spline rows stay what the ROUTER attached (allowTranslation = 0
+    // never translates them)
+    for i in 0..n_edges {
+        g.layout.edge_label_pos[i] = post.edges[i].label.as_ref().map(|l| l.pos);
+        g.layout.head_label_pos[i] = post.edges[i].head_label.as_ref().map(|l| l.pos);
+        g.layout.tail_label_pos[i] = post.edges[i].tail_label.as_ref().map(|l| l.pos);
+        g.layout.edge_label_set[i] = post.edges[i].label.as_ref().map(|l| l.set).unwrap_or(false);
+        g.layout.head_label_set[i] = post.edges[i].head_label.as_ref().map(|l| l.set).unwrap_or(false);
+        g.layout.tail_label_set[i] = post.edges[i].tail_label.as_ref().map(|l| l.set).unwrap_or(false);
+        g.layout.edge_xlabel_pos[i] = post.edges[i]
+            .xlabel
+            .as_ref()
+            .filter(|l| l.set)
+            .map(|l| l.pos);
+    }
+    for id in 0..n_nodes {
+        let coord = post.nodes[id].coord;
+        g.layout.pos[id] = Some(coord);
+        g.layout.node_xlabel_pos[id] = post.nodes[id]
+            .xlabel
+            .as_ref()
+            .filter(|l| l.set)
+            .map(|l| l.pos);
+        let (lw, rw, ht) = (st.lw[id], st.rw[id], st.ht[id]);
+        g.layout.node_geom[id] = Some(crate::cgraph::model::NodeGeom {
+            bb: ((coord.0 - lw, coord.1 - ht / 2.0), (coord.0 + rw, coord.1 + ht / 2.0)),
+            ht,
+            lw,
+            rw,
+        });
+        // the polygon rows (the synthetic cluster nodes' rewritten
+        // vertices among them)
+        if let Some(poly) = &st.poly[id] {
+            g.layout.polygon[id] = Some(crate::cgraph::model::PolyEmit {
+                vertices: poly.vertices.clone(),
+                sides: poly.sides,
+                width: st.width[id],
+                height: st.height[id],
+            });
+        }
+    }
+}
+
+/// The cluster paths in preorder (the attach's row order).
+fn preorder_paths(st: &Fdp, path: &[usize], paths: &mut Vec<Vec<usize>>) {
+    for k in st.clust_list.get(path).into_iter().flatten() {
+        paths.push(k.clone());
+        preorder_paths(st, k, paths);
+    }
+}
+
+/// The unused-import keepers (the file's shape rides the twopi twin).
+#[allow(unused)]
+fn _keepers(g: &Graph) -> Option<AttrCat> {
+    let _ = g.attr(&[], AttrCat::Graph, "label");
+    let _ = GraphRef::Root;
+    None
+}

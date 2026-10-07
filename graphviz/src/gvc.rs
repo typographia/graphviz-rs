@@ -418,6 +418,14 @@ struct TwopiEngine;
 /// `GD_flip = 0` and the engine never flips).
 struct CircoEngine;
 
+/// The fdp plugin (W7): the force-directed placement engine
+/// (`crate::layout::fdp::fdp_layout` = fdpgen's `fdp_layout`).  The
+/// registered features are `neatogen_features = {0}` (the fdp row,
+/// gvlayout_neato_layout.c:113), so `graph_init` runs with
+/// `use_rankdir = false` — `GD_flip = 0` and the rankdir-INERT shape
+/// (PROBE P13).
+struct FdpEngine;
+
 /// The M0/M1 boundary as a plugin: a real upstream layout this build has not
 /// ported. Its `layout` is the loud refusal — upstream *succeeds* here
 /// (probed `-Kneato -Tcanon` on a pos-less graph), so the port refuses to
@@ -430,7 +438,7 @@ static NOP2_PLUGIN: NopEngine = NopEngine(2);
 static PATCHWORK_PLUGIN: PatchworkEngine = PatchworkEngine;
 static OSAGE_PLUGIN: OsageEngine = OsageEngine;
 static NEATO_PLUGIN: NeatoEngine = NeatoEngine;
-static FDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Fdp);
+static FDP_PLUGIN: FdpEngine = FdpEngine;
 static SFDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Sfdp);
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 static CIRCO_PLUGIN: CircoEngine = CircoEngine;
@@ -501,6 +509,19 @@ impl LayoutEngine for OsageEngine {
     /// `osage_cleanup` (osageinit.c:349-358) + `cleanup_graphs` (:339-347)
     /// free the spline/label records and the GD_clust array — Rust ownership
     /// drops them with the engine's tables; the documented no-op analog.
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+
+impl LayoutEngine for FdpEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        // fdp_layout (layout.c:1063-1078) — the force-directed pipeline
+        crate::layout::fdp::fdp_layout(g, ctx)
+    }
+
+    /// `gvlayout_engine_s.cleanup` — vtable fidelity (P25).  C's
+    /// `fdp_cleanup` (fdpinit.c:135-146) frees the node/edge records and
+    /// the gdata rows only *after* emit; Rust ownership drops the engine's
+    /// tables with the `layout()` call — the documented no-op analog.
     fn cleanup(&self, _g: &mut Graph) {}
 }
 
@@ -583,6 +604,7 @@ pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
         Engine::Twopi => &TWOPI_PLUGIN,
         Engine::Neato => &NEATO_PLUGIN,
         Engine::Circo => &CIRCO_PLUGIN,
+        Engine::Fdp => &FDP_PLUGIN,
         other => return Err(LayoutFailure::Unimplemented(other.name())),
     };
     plugin.layout(g, &mut ctx)

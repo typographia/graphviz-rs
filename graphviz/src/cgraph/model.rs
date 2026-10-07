@@ -637,6 +637,21 @@ pub struct Layout {
     /// fresh `Layout`, and the dotsplines aux graph is created after the
     /// outer routing began, i.e. while C's global is still GVBEGIN).
     pub state_gvsplines: bool,
+    /// fdp's `IS_CLUST_NODE(n)` bit per node (macros.h:23 — the synthetic
+    /// `__%d:%s` cluster-edge stand-ins clustNode creates, utils.c:745):
+    /// indexed by [`NodeId`].  The plain emitter skips these node rows and
+    /// strips their `__%d:` name prefix on edge endpoints
+    /// (output.c:156-157/:114), and the canon/dot writers run
+    /// `undoClusterEdges` before printing (gvrender_core_dot.c:407-409).
+    /// Producer: the fdp engine; `false` is C's zero record — every other
+    /// engine leaves it empty and no reader fires.
+    pub clust_node: Vec<bool>,
+    /// fdp's `HAS_CLUST_EDGE(g)` (macros.h:24-25 — the `cl_edge_t` record
+    /// processClusterEdges attaches, utils.c:1057-1062): the
+    /// undo-at-emit gate (output.c:403-405's
+    /// `if (HAS_CLUST_EDGE(g)) undoClusterEdges(g);`).  Producer: the fdp
+    /// engine.
+    pub has_clust_edge: bool,
 }
 
 /// The `vertices` attach input ([`Layout::polygon`]).

@@ -22,6 +22,7 @@
 //! ledgered ruling.
 
 pub mod dot;
+pub(crate) mod fdp;
 pub mod neato;
 pub mod nop;
 pub(crate) mod osage;

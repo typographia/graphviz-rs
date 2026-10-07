@@ -918,6 +918,10 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
     // anymore.  Every engine
     // dispatches through `Engine::plugin()`; the unported seven Err from
     // their plugins.
+    // the -L flags wrote `fdp_parms` during C's arg parse (args.c:150-198
+    // setFDPAttr/fdp_extra_args — a process global the engine reads); the
+    // port threads the parsed copy here, before the engine call
+    crate::layout::fdp::set_fdp_parms(opts.fdp.clone());
     let job = gvc::Job {
         engine,
         format: gvc::Format::parse(&opts.format).expect("validated -T"),

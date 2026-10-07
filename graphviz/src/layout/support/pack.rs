@@ -1797,6 +1797,9 @@ fn gen_poly_nodes(
 
         cell_of(&mut pt, ssize);
         pt = (pt.0.round(), pt.1.round());
+        if ni >= g0.out_edges.len() {
+            panic!("PACKDBG ni={} nodes={} out_edges={}", ni, g0.nodes.len(), g0.out_edges.len());
+        }
         for (spl, head_coord) in &g0.out_edges[ni] {
             fill_edge(spl.as_ref(), *head_coord, pt, &mut ps, dx, dy, ssize, do_splines);
         }

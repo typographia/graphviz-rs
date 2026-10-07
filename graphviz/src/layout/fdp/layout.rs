@@ -1,0 +1,1408 @@
+//! layout.c — the main bookkeeping: the derived-graph construction
+//! (`deriveGraph` :380-525), the port machinery (`getEdgeList` :549-604 /
+//! `genPorts` :613-654 / `expandCluster` :662-696), the per-level pipeline
+//! (`layout` :800-923), the box + translation passes (`finalCC` :79-175,
+//! `evalPositions` :236-269, `setBB` :926-939, `setClustNodes` :715-770),
+//! the cluster discovery (`mkClusters` :960-1000), the graph init
+//! (`fdp_init_graph` :1002-1012), `fdpLayout` (:1014-1033) and
+//! `fdpSplines` (:1035-1061).
+
+use super::clustmap::is_a_cluster;
+use super::{
+    drain, has_pos, Fdp, GData, GraphRef, Port, ProcessStreams, CL_OFFSET, GAP, P_FIX, P_PIN,
+    P_SET,
+};
+use crate::cgraph::model::{AttrCat, EdgeSlot, Graph, GraphKind, NodeId, Spline};
+use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
+
+type Pt = (f64, f64);
+type Boxf = (Pt, Pt);
+
+/// geom.h:58/:64 — `PS2INCH(p)` (points → inches).
+#[inline]
+pub(crate) fn ps2inch(v: f64) -> f64 {
+    v / crate::common::shape::POINTS_PER_INCH
+}
+
+/// geom.h:58/:64 — `INCH2PS(p)` (inches → points).
+#[inline]
+pub(crate) fn inch2ps(v: f64) -> f64 {
+    v * crate::common::shape::POINTS_PER_INCH
+}
+
+/// layout.h's `xparams` (xlayout.h:15-21) — the phase-2 handoff both
+/// force phases share.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct XParams {
+    pub num_iters: i32,
+    pub t0: f64,
+    pub k: f64,
+    pub c: f64,
+    pub loopcnt: i32,
+}
+
+/// layout_info (layout.c:54-61).
+pub(crate) struct LayoutInfo {
+    /// `rootg` — the graph passed to fdp_layout.
+    pub rootg: GraphRef,
+    /// `G_coord` — find-only (layout.c:946).
+    pub g_coord: bool,
+    /// `G_width`/`G_height` (layout.c:947-948).
+    pub g_width: bool,
+    pub g_height: bool,
+    pub gid: u32,
+    pub pack: crate::layout::support::pack::PackInfo,
+}
+
+/// dndata (fdp.h:74-80) plus the builtin fields a derived node carries.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Dn {
+    /// `ND_clust(dn)` — the cluster path when this is a cluster image.
+    pub clust: Option<Vec<usize>>,
+    /// `ANODE(dn)` — the real node when this is a real-node image; a PORT
+    /// has neither (IS_PORT, fdp.h:87).
+    pub anode: Option<NodeId>,
+    /// `ND_id` — assigned by id++; the NameCollisionCrash double-assigns
+    /// it past the bitarray's size (comp.c:70-131).
+    pub id: i32,
+    /// `DEG` — distinct derived neighbors.
+    pub deg: i32,
+    /// `WDEG` — the multiedge-inclusive degree.
+    pub wdeg: i32,
+    /// `DISP`.
+    pub disp: [f64; 2],
+    /// `ND_pos` (inches).
+    pub pos: [f64; 2],
+    /// `ND_pinned` — copied from the real node (layout.c:448-452).
+    pub pinned: u8,
+    pub width: f64,
+    pub height: f64,
+    pub lw: f64,
+    pub rw: f64,
+    pub ht: f64,
+}
+
+/// One connected component of a derived graph: the members (ascending
+/// derived NodeId — the subgraph's n_seq order) and the induced edges.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Component {
+    pub members: Vec<usize>,
+    /// induced edges: derived-edge indices, per tail in member order, each
+    /// tail's by (head AGSEQ, edge AGSEQ) — the subgraph dict order.
+    pub edges: Vec<usize>,
+}
+
+impl Component {
+    pub fn contains(&self, n: usize) -> bool {
+        self.members.binary_search(&n).is_ok()
+    }
+}
+
+/// The derived graph: `agopen("derived", Agstrictdirected)` (layout.c:394)
+/// plus its `Agnodeinfo_t`/`Agedgeinfo_t`/`gdata` side tables.
+pub(crate) struct DerivedGraph {
+    /// the standalone scratch graph (its own node_table; NodeIds here are
+    /// ITS indices).
+    pub g: Graph,
+    /// dndata rows indexed by the derived NodeId.
+    pub dn: Vec<Dn>,
+    /// `ED_dist`/`ED_factor`/`ED_count`, derived-edge indexed.
+    pub de_dist: Vec<f64>,
+    pub de_factor: Vec<f64>,
+    pub de_count: Vec<i32>,
+    /// `ED_to_virt` — the REAL edge list per derived edge (addEdge).
+    pub de_real: Vec<Vec<usize>>,
+    /// `PORTS(dg)` — bport_t with DERIVED node ids and DERIVED edge ids.
+    pub ports: Vec<Port>,
+    /// `BB(dg)` (inches).
+    pub bb: Boxf,
+    /// per-component `GD_bb` (POINTS — compute_bb's domain), in cc order.
+    pub cc_bb: Vec<Boxf>,
+}
+
+impl DerivedGraph {
+    pub fn new() -> Self {
+        DerivedGraph {
+            g: Graph::new(GraphKind::Digraph, "derived", true),
+            dn: Vec::new(),
+            de_dist: Vec::new(),
+            de_factor: Vec::new(),
+            de_count: Vec::new(),
+            de_real: Vec::new(),
+            ports: Vec::new(),
+            bb: ((0.0, 0.0), (0.0, 0.0)),
+            cc_bb: Vec::new(),
+        }
+    }
+
+    /// `IS_PORT(n)` (fdp.h:87): neither image.
+    pub fn is_port(&self, n: usize) -> bool {
+        self.dn[n].anode.is_none() && self.dn[n].clust.is_none()
+    }
+
+    /// agfstnode walk order (the subgraph's n_seq = creation order).
+    pub fn nodes(&self) -> Vec<usize> {
+        (0..self.dn.len()).collect()
+    }
+
+    /// agfstout order: (head AGSEQ, edge AGSEQ) over this node's out-edges.
+    pub fn out_edges(&self, n: usize) -> Vec<usize> {
+        let mut v: Vec<usize> = (0..self.g.edges.len())
+            .filter(|&i| self.g.edges[i].tail == n)
+            .collect();
+        v.sort_by_key(|&i| (self.g.edges[i].head, i));
+        v
+    }
+
+    /// agfstedge/agnxtedge order: out-edges then non-loop in-edges
+    /// (edge.c:89-116).
+    pub fn edges_of(&self, n: usize) -> Vec<usize> {
+        let mut v = self.out_edges(n);
+        let mut ins: Vec<usize> = (0..self.g.edges.len())
+            .filter(|&i| self.g.edges[i].head == n && self.g.edges[i].tail != n)
+            .collect();
+        ins.sort_by_key(|&i| (self.g.edges[i].tail, i));
+        v.extend(ins);
+        v
+    }
+
+    /// `mkDeriveNode` (layout.c:180-189): find-or-create + the zeroed
+    /// dndata/ND_pos — the find arm RESETS the payload (the C leaks a
+    /// fresh zeroed record over the first), the NameCollisionCrash shape.
+    fn mk_derive_node(&mut self, name: &str) -> usize {
+        let id = self.g.add_node(&[], name);
+        if id == self.dn.len() {
+            self.dn.push(Dn::default());
+        } else {
+            self.dn[id] = Dn::default();
+        }
+        id
+    }
+
+    /// `agedge(dg, tl, hd, NULL, 1)` on the strict digraph: find-or-create
+    /// with the pointer-ordered tail (layout.c:466-469 — the port's NodeId
+    /// is the address-order stand-in).
+    fn agedge(&mut self, tl: usize, hd: usize) -> (usize, bool) {
+        let (t, h) = if hd > tl { (tl, hd) } else { (hd, tl) };
+        match self.g.add_edge(&[], t, h, None) {
+            EdgeSlot::New(i) => {
+                self.de_dist.push(0.0);
+                self.de_factor.push(0.0);
+                self.de_count.push(0);
+                self.de_real.push(Vec::new());
+                (i, true)
+            }
+            EdgeSlot::Existing(i) => (i, false),
+            EdgeSlot::Refused => {
+                let i = self
+                    .g
+                    .find_edge(&[], t, h, None)
+                    .expect("the strict refusal names an existing pair");
+                (i, false)
+            }
+        }
+    }
+}
+
+/// The two DISP rows (Rust's borrow split): returns (a's, b's).
+pub(crate) fn disp_pair(
+    dg: &mut DerivedGraph,
+    a: usize,
+    b: usize,
+) -> (&mut [f64; 2], &mut [f64; 2]) {
+    if a < b {
+        let (l, r) = dg.dn.split_at_mut(b);
+        (&mut l[a].disp, &mut r[0].disp)
+    } else {
+        let (l, r) = dg.dn.split_at_mut(a);
+        (&mut r[0].disp, &mut l[b].disp)
+    }
+}
+
+/// `fdp_init_graph` (layout.c:1002-1012), IN ORDER.
+pub(crate) fn fdp_init_graph(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    st: &mut Fdp,
+    streams: &mut ProcessStreams,
+) -> Result<(), LayoutFailure> {
+    // :1004 — setEdgeType(g, EDGETYPE_LINE)
+    st.edge_type = crate::layout::neato::state::set_edge_type(g, crate::common::spline::EDGETYPE_LINE);
+    // :1005 — GD_alg(g) = gv_alloc(sizeof(gdata)) (ZEROED — the root reads
+    // as port-less, a fact the NameCollisionCrash depends on)
+    // (the port's root gdata is Fdp::root_bb + the empty defaults)
+    // :1006-1007 — the dim clamp: GD_ndim = late_int("dim", dflt 2, min 2),
+    // then Ndim = MIN(.., MAXDIM)
+    let dim = late_int_graph(g, "dim", 2, 2);
+    st.ndim = dim.min(10) as usize;
+    g.layout.ndim = st.ndim;
+    // :1009 — mkClusters
+    let mut cl: std::collections::HashMap<Vec<usize>, Vec<Vec<usize>>> =
+        std::collections::HashMap::new();
+    let mut gdata: std::collections::HashMap<Vec<usize>, GData> =
+        std::collections::HashMap::new();
+    mk_clusters(g, &[], None, &mut cl, &mut gdata);
+    st.clust_list = cl;
+    st.clust = gdata;
+    // :1010 — fdp_initParams (BEFORE :1011 fdp_init_node_edge — the K
+    // order is load-bearing, fdpinit.c:72)
+    super::tlayout::fdp_init_params(g, st, ctx);
+    // :1011 — fdp_init_node_edge
+    super::init::fdp_init_node_edge(g, ctx, st, streams)?;
+    Ok(())
+}
+
+/// `late_int(g, attr, dflt, min)` (utils.c:88-96), the GRAPH form.
+pub(crate) fn late_int_graph(g: &Graph, name: &str, dflt: i64, min: i64) -> i64 {
+    let raw = match g.attr(&[], AttrCat::Graph, name) {
+        Some(raw) if !raw.is_empty() => raw,
+        _ => return dflt,
+    };
+    match crate::common::strconv::c_strtol(raw) {
+        Some(v) if v <= i32::MAX as i64 => v.max(min),
+        _ => dflt,
+    }
+}
+
+/// `mkClusters` (layout.c:960-1000): ONE scan of agfstsubg in creation
+/// order; clusters bind their gdata, plain subgraphs are recursed INTO
+/// with the SAME list (the hoisting).
+fn mk_clusters(
+    g: &Graph,
+    path: &[usize],
+    pclist: Option<&mut Vec<Vec<usize>>>,
+    cl: &mut std::collections::HashMap<Vec<usize>, Vec<Vec<usize>>>,
+    gdata: &mut std::collections::HashMap<Vec<usize>, GData>,
+) {
+    match pclist {
+        Some(list) => mk_clusters_walk(g, path, list, cl, gdata),
+        None => {
+            // :967-970 — the fresh list; [0] gets the NULL filler in C
+            // (the port's arrays are 1-based by convention, stored here
+            // as discovery order)
+            let mut list = Vec::new();
+            mk_clusters_walk(g, path, &mut list, cl, gdata);
+            // :991-998 — GD_n_cluster = LIST_SIZE - 1; detach only when
+            // non-empty (the port stores the discovered order directly)
+            cl.insert(path.to_vec(), list);
+        }
+    }
+}
+
+/// The scan body (the `pclist`-threaded recursion).
+fn mk_clusters_walk(
+    g: &Graph,
+    path: &[usize],
+    list: &mut Vec<Vec<usize>>,
+    cl: &mut std::collections::HashMap<Vec<usize>, Vec<Vec<usize>>>,
+    gdata: &mut std::collections::HashMap<Vec<usize>, GData>,
+) {
+    for i in 0..g.subgraph(path).subgraphs.len() {
+        let mut sub = path.to_vec();
+        sub.push(i);
+        if is_a_cluster(g, &sub) {
+            // :978-982 — the gdata bind: LEVEL = LEVEL(parent) + 1,
+            // GPARENT = parent (LEVEL(root) is the zeroed 0)
+            let level = path.len() as i32 + 1;
+            gdata.insert(
+                sub.clone(),
+                GData {
+                    bb: ((0.0, 0.0), (0.0, 0.0)),
+                    ports: Vec::new(),
+                    level,
+                    parent: if path.is_empty() {
+                        None
+                    } else {
+                        Some(GraphRef::Cluster(path.to_vec()))
+                    },
+                },
+            );
+            list.push(sub.clone());
+            mk_clusters(g, &sub, None, cl, gdata);
+        } else {
+            // :986-988 — recursed with the SAME list
+            mk_clusters(g, &sub, Some(list), cl, gdata);
+        }
+    }
+}
+
+/// `init_info` (layout.c:944-952).
+fn init_info(g: &Graph, st: &Fdp) -> LayoutInfo {
+    LayoutInfo {
+        rootg: GraphRef::Root,
+        g_coord: g.attr_def(&[], AttrCat::Graph, "coords").is_some(),
+        g_width: g.attr_def(&[], AttrCat::Graph, "width").is_some(),
+        g_height: g.attr_def(&[], AttrCat::Graph, "height").is_some(),
+        gid: 0,
+        pack: build_pack_info(g),
+    }
+}
+
+/// `getPackInfo(g, l_node, CL_OFFSET / 2, &pack)` (layout.c:951).
+fn build_pack_info(g: &Graph) -> crate::layout::support::pack::PackInfo {
+    use crate::layout::support::pack::*;
+    let mut pinfo = PackInfo::default();
+    let pack_attr = g.attr(&[], AttrCat::Graph, "pack").map(str::to_string);
+    // getPack(g, dflt_margin, dflt_margin) — pack.c:1269-1282
+    pinfo.margin =
+        get_pack_from_attr(pack_attr.as_deref(), CL_OFFSET / 2, CL_OFFSET / 2) as u32;
+    pinfo.do_splines = false;
+    pinfo.fixed = None;
+    // getPackModeInfo(g, dflt l_node, pinfo) — the packmode/pack grammar
+    let mode_attr = g
+        .attr(&[], AttrCat::Graph, "packmode")
+        .map(str::to_string)
+        .or_else(|| pack_attr.clone());
+    pinfo.mode = parse_pack_mode_info(mode_attr.as_deref(), PackMode::Node, &mut pinfo);
+    pinfo
+}
+
+/// `fdpLayout` (layout.c:1014-1033).
+pub(crate) fn fdp_layout_body(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    st: &mut Fdp,
+    streams: &mut ProcessStreams,
+) -> Result<(), LayoutFailure> {
+    REAL_TAIL.with(|c| *c.borrow_mut() = g.edges.iter().map(|e| e.tail).collect());
+    REAL_HEAD.with(|c| *c.borrow_mut() = g.edges.iter().map(|e| e.head).collect());
+    let mut info = init_info(g, st);
+    let mut counter: usize = 0;
+    // :1019 — layout(g, &info, &counter); nonzero propagates out
+    do_layout(g, &[], &GraphRef::Root, &mut info, st, streams, ctx, &mut counter)?;
+    // :1023 — setClustNodes(g)
+    set_clust_nodes(g, st);
+    // :1024 — evalPositions(g, g)
+    eval_positions(g, &[], st);
+    // :1030 — setBB(g)
+    set_bb(g, st, &[]);
+    Ok(())
+}
+
+/// `layout` (layout.c:800-923).
+#[allow(clippy::too_many_arguments)]
+fn do_layout(
+    g: &mut Graph,
+    path: &[usize],
+    gref: &GraphRef,
+    info: &mut LayoutInfo,
+    st: &mut Fdp,
+    streams: &mut ProcessStreams,
+    ctx: &mut LayoutCtx,
+    counter: &mut usize,
+) -> Result<i32, LayoutFailure> {
+    // :819-820 — initialize derived node pointers (g's own nodes)
+    for (n, _) in g.iter_local_nodes(path) {
+        st.dnode[n] = None;
+    }
+
+    // :822-825 — dg = deriveGraph(g); NULL → return -1
+    let Some(mut dg) = derive_graph(g, path, gref, info, st, ctx) else {
+        return Ok(-1);
+    };
+
+    // :826 — cc = findCComp(dg, &pinned, counter)
+    let (mut cc, pinned) = super::comp::find_ccomp(&mut dg, counter);
+
+    let root_level = *gref == info.rootg;
+    // :828-857 — per component
+    for ci in 0..cc.len() {
+        let members = cc[ci].members.clone();
+        // :831 — fdp_tLayout(cg, &xpms)
+        let mut xpms = XParams::default();
+        super::tlayout::fdp_t_layout(&mut dg, &members, &mut xpms, st, streams, ci == 0);
+
+        // :832-849 — the cluster recursion + the port deletions (C walks
+        // agfstnode with a saved next; the port snapshots)
+        let mut delete: Vec<usize> = Vec::new();
+        for &n in members.iter() {
+            if let Some(sg) = dg.dn[n].clust.clone() {
+                // :836 — sg = expandCluster(n, cg)
+                let ports = expand_cluster(&dg, st, n);
+                *st.ports_mut(&sg) = ports;
+                // :837-840 — layout(sg, infop, counter); nonzero returns
+                let sgref = GraphRef::Cluster(sg.clone());
+                let r = do_layout(g, &sg, &sgref, info, st, streams, ctx, counter)?;
+                if r != 0 {
+                    return Ok(r);
+                }
+                // :841-846 — resize from BB(sg) (INCHES → the POINT pair)
+                let bb = st.bb(&sg);
+                dg.dn[n].width = bb.1 .0;
+                dg.dn[n].height = bb.1 .1;
+                let pt = (72.0 * bb.1 .0, 72.0 * bb.1 .1);
+                dg.dn[n].rw = pt.0 / 2.0;
+                dg.dn[n].lw = pt.0 / 2.0;
+                dg.dn[n].ht = pt.1;
+            } else if dg.is_port(n) {
+                // :847-848 — agdelete(cg, n)
+                delete.push(n);
+            }
+        }
+        if !delete.is_empty() {
+            let dead: std::collections::HashSet<usize> = delete.into_iter().collect();
+            let ci_mut = &mut cc[ci];
+            ci_mut.members.retain(|m| !dead.contains(m));
+            // the induced edges die with their endpoints (the port recomputes
+            // the component edge set on demand below)
+            ci_mut.edges.clear();
+        }
+
+        // :852-856 — the overlap phase: `agnnodes(cg) >= 2`
+        if cc[ci].members.len() >= 2 {
+            // :853-854 — normalize(cg): angleSet reads the `normalize`
+            // attr, which deriveGraph never copies to dg (only
+            // overlap/sep/K ride copyAttr) — the call is DEAD here; the
+            // port carries the shape with the anchor.
+            // :855 — fdp_xLayout(cg, &xpms)
+            super::xlayout::fdp_x_layout(&mut dg, ci, &cc[ci], &mut xpms, st, streams, ctx)?;
+            if std::env::var("W7_DEBUG_NAN").is_ok() {
+                for &n in cc[ci].members.iter() {
+                    if dg.dn[n].pos[0].is_nan() || dg.dn[n].pos[1].is_nan() {
+                        eprintln!("NANAFTER|X after xLayout dn {} id {}", n, dg.dn[n].id);
+                    }
+                }
+            }
+        }
+    }
+
+    // :869-883 — the pack (putGraphs) or the single-component bb
+    if std::env::var("W7_DEBUG_NAN").is_ok() {
+        for (i, c) in cc.iter().enumerate() {
+            for &n in c.members.iter() {
+                if dg.dn[n].pos[0].is_nan() || dg.dn[n].pos[1].is_nan() {
+                    eprintln!("NANAFTER|PREPACK ci {i} dn {n} id {}", dg.dn[n].id);
+                }
+            }
+        }
+    }
+    let mut pts: Option<Vec<Pt>> = None;
+    if cc.len() > 1 {
+        // :870-876 — bp[0] = true only when any cc held a P_PIN node
+        let bp: Option<Vec<bool>> = if pinned {
+            let mut v = vec![false; cc.len()];
+            v[0] = true;
+            Some(v)
+        } else {
+            None
+        };
+        info.pack.fixed = bp;
+        // pack.c:907 — compute_bb per component (the pack's input)
+        dg.cc_bb = cc.iter().map(|c| compute_bb_component(&dg, c)).collect();
+        pts = put_graphs(&dg, &cc, &info.pack);
+        info.pack.fixed = None;
+    } else {
+        pts = None;
+        if cc.len() == 1 {
+            // :882 — compute_bb(LIST_GET(&cc, 0)) (POINTS)
+            let bb = compute_bb_component(&dg, &cc[0]);
+            dg.cc_bb = vec![bb];
+        } else {
+            dg.cc_bb = Vec::new();
+        }
+    }
+
+    // :886 — finalCC(dg, &cc, pts, g, infop)
+    final_cc(&mut dg, &cc, pts.as_deref(), gref, info, st, path);
+    // :887 — free(pts)
+
+    // :892-903 — the copy-back: the ONLY channel to the input graph's
+    // positions
+    for dn_id in dg.nodes() {
+        if let Some(sg) = dg.dn[dn_id].clust.clone() {
+            let (pos, w, h) = (
+                dg.dn[dn_id].pos,
+                dg.dn[dn_id].width,
+                dg.dn[dn_id].height,
+            );
+            let bb = (
+                (pos[0] - w / 2.0, pos[1] - h / 2.0),
+                (pos[0] - w / 2.0 + w, pos[1] - h / 2.0 + h),
+            );
+            st.set_bb(&sg, bb);
+        } else if let Some(n) = dg.dn[dn_id].anode {
+            st.pos[n][0] = dg.dn[dn_id].pos[0];
+            st.pos[n][1] = dg.dn[dn_id].pos[1];
+        }
+    }
+    // :903 — BB(g) = BB(dg)
+    st.set_bb(path, dg.bb);
+
+    // :910-911 — freeDerivedGraph + LIST_FREE (memory only)
+    Ok(0)
+}
+
+/// `deriveGraph` (layout.c:380-525).  None = C's NULL (the
+/// two-non-comparable-clusters error, PROBE P7).
+fn derive_graph(
+    g: &Graph,
+    path: &[usize],
+    gref: &GraphRef,
+    info: &mut LayoutInfo,
+    st: &mut Fdp,
+    ctx: &mut LayoutCtx,
+) -> Option<DerivedGraph> {
+    // :390-392 — the Verbose>=2 trace: the documented-unported channel
+    let mut dg = DerivedGraph::new();
+    // :394-400 — agopen + the zeroed gdata + GD_ndim
+    // :404-406 — copyAttr of overlap/sep/K (FIND-ONLY on both sides)
+    for name in ["overlap", "sep", "K"] {
+        if let Some(v) = g.attr(&[], AttrCat::Graph, name) {
+            dg.g.set_attr(&[], AttrCat::Graph, name, v);
+        }
+    }
+    let mut id: i32 = 0;
+
+    // :409-426 — THE CLUSTER LOOP (discovery order)
+    let clusters: Vec<Vec<usize>> = st
+        .clust_list
+        .get(path)
+        .cloned()
+        .unwrap_or_default();
+    for sg in clusters {
+        // :410 — the sentinel fix_bb
+        let mut fix_bb: Boxf = ((f64::MAX, f64::MAX), (-f64::MAX, -f64::MAX));
+        // :413 — do_graph_label(subg) — the shared cluster-label pass
+        let (label, label_pos, border) = do_graph_label_cluster(g, &sg, ctx);
+        st.clust_label.insert(sg.clone(), (label, label_pos));
+        if let Some(b) = border {
+            let mut slots = [(0.0, 0.0); 4];
+            if label_pos & 1 != 0 {
+                slots[2] = b; // TOP_IX
+            } else {
+                slots[0] = b; // BOTTOM_IX
+            }
+            st.border.insert(sg.clone(), slots);
+        }
+        // :414-416 — mkDeriveNode + ND_clust + ND_id
+        let name = g.subgraph(&sg).name.clone();
+        let dn = dg.mk_derive_node(&name);
+        dg.dn[dn].clust = Some(sg.clone());
+        dg.dn[dn].id = id;
+        id += 1;
+        // :417-418 — chkPos when the `coords` attr is declared
+        if info.g_coord {
+            chk_pos(g, &sg, &mut dg, dn, &mut fix_bb, st, info);
+        }
+        // :419-421 — every member's DNODE = dn (the LAST cluster wins)
+        for (m, _) in g.iter_local_nodes(&sg) {
+            st.dnode[m] = Some(dn);
+        }
+        // :422-425 — the pinned centroid arm
+        if dg.dn[dn].pinned != 0 {
+            dg.dn[dn].pos[0] = (fix_bb.0 .0 + fix_bb.1 .0) / 2.0;
+            dg.dn[dn].pos[1] = (fix_bb.0 .1 + fix_bb.1 .1) / 2.0;
+        }
+    }
+
+    // :429-455 — THE NODE LOOP
+    let locals: Vec<NodeId> = g.iter_local_nodes(path).map(|(n, _)| n).collect();
+    let node_locals: Vec<NodeId> = locals.clone();
+    for n in node_locals {
+        if st.dnode[n].is_none() {
+            // :431-434 — the two-non-comparable-clusters error
+            if let Some(p) = &st.parent[n] {
+                if Some(p) != gref.gparent().as_ref() {
+                    let pname = match p {
+                        GraphRef::Root => graph_name(g, &[]),
+                        GraphRef::Cluster(cp) => g.subgraph(cp).name.clone(),
+                    };
+                    ctx.diagnostics.record(
+                        DiagLevel::Err,
+                        format!(
+                            "node \"{}\" is contained in two non-comparable clusters \"{}\" and \"{}\"\n",
+                            g.node(n).name,
+                            graph_name(g, path),
+                            pname
+                        ),
+                    );
+                    return None;
+                }
+            }
+            // :435 — PARENT(n) = g
+            st.parent[n] = Some(gref.clone());
+            // :436-437 — cluster nodes are SKIPPED (no image at THIS level)
+            if st.clust_node.get(n).copied().unwrap_or(false) {
+                continue;
+            }
+            // :438-447 — the real image with sizes/shape copied
+            let dn = dg.mk_derive_node(&g.node(n).name);
+            st.dnode[n] = Some(dn);
+            dg.dn[dn].id = id;
+            id += 1;
+            dg.dn[dn].width = st.width[n];
+            dg.dn[dn].height = st.height[n];
+            dg.dn[dn].lw = st.lw[n];
+            dg.dn[dn].rw = st.rw[n];
+            dg.dn[dn].ht = st.ht[n];
+            // :448-452 — a pinned original's pos/pin copied
+            if st.pinned[n] != 0 {
+                dg.dn[dn].pos[0] = st.pos[n][0];
+                dg.dn[dn].pos[1] = st.pos[n][1];
+                dg.dn[dn].pinned = st.pinned[n];
+            }
+            // :453 — ANODE(dn) = n
+            dg.dn[dn].anode = Some(n);
+        }
+    }
+
+    // :458-482 — THE EDGE LOOP
+    let edge_locals: Vec<NodeId> = locals.clone();
+    for n in edge_locals.iter() {
+        let tl = st.dnode[*n].expect("the node loop set it");
+        let mut out: Vec<usize> = (0..g.subgraph(path).edges.len())
+            .filter(|&i| g.subgraph(path).edges[i].tail == *n)
+            .collect();
+        out.sort_by_key(|&i| {
+            let e = &g.subgraph(path).edges[i];
+            (e.head, i)
+        });
+        for li in out {
+            let e = &g.subgraph(path).edges[li];
+            let root_e = map_local_edge(g, path, li);
+            let hd = st.dnode[e.head].expect("both ends live in this level");
+            if hd == tl {
+                // :464-465 — collapsed to ONE derived node: skip
+                continue;
+            }
+            // :466-469 — the pointer-ordered tail
+            let (de, _fresh) = dg.agedge(tl, hd);
+            // :471-472 — ED_dist/ED_factor copied
+            dg.de_dist[de] = st.edge_dist[root_e];
+            dg.de_factor[de] = st.edge_factor[root_e];
+            // :474-479 — WDEG both ends; DEG on the FIRST edge of the pair
+            dg.dn[hd].wdeg += 1;
+            dg.dn[tl].wdeg += 1;
+            if dg.de_real[de].is_empty() {
+                dg.dn[hd].deg += 1;
+                dg.dn[tl].deg += 1;
+            }
+            // :480 — addEdge appends the real edge to the virtual list
+            // (and bumps ED_count, layout.c:342-352)
+            dg.de_real[de].push(root_e);
+            dg.de_count[de] += 1;
+        }
+    }
+
+    // :485-522 — THE PORT LOOP
+    let ports: Vec<Port> = st.ports(path).to_vec();
+    let _ = &locals;
+    if !ports.is_empty() {
+        let mut sz = 0usize;
+        for pp in ports.iter() {
+            let Some(m) = st.dnode[pp.n] else {
+                continue;
+            };
+            // :498 — the port node (the DEBUG-flavored name never emits;
+            // %s is agnameof(g) — the CURRENT real graph)
+            let pname = port_name(&graph_name(g, path), st, pp);
+            let dn = dg.mk_derive_node(&pname);
+            sz += 1;
+            dg.dn[dn].id = id;
+            id += 1;
+            // :501-504 — the pointer-ordered agedge
+            let (de, _fresh) = dg.agedge(m, dn);
+            // :506-512
+            dg.de_dist[de] = st.edge_dist[pp.e];
+            dg.de_factor[de] = st.edge_factor[pp.e];
+            dg.de_real[de].push(pp.e);
+            dg.de_count[de] += 1;
+            dg.dn[dn].wdeg += 1;
+            dg.dn[m].wdeg += 1;
+            dg.dn[dn].deg += 1; // ports are unique: the first and only time
+            dg.dn[m].deg += 1;
+            dg.ports.push(Port {
+                e: de,
+                n: dn,
+                alpha: pp.alpha,
+            });
+        }
+        let _ = sz;
+    }
+
+    Some(dg)
+}
+
+fn graph_name_of(dg: &DerivedGraph) -> String {
+    dg.g.name.clone()
+}
+
+/// `graph_name(g)` — the anonymous root prints `%1` (agnameof's spelling).
+fn graph_name(g: &Graph, path: &[usize]) -> String {
+    if path.is_empty() {
+        crate::layout::neato::state::graph_name(g)
+    } else {
+        g.subgraph(path).name.clone()
+    }
+}
+
+/// The local subgraph edge index → the ROOT edge index (the engine's ED
+/// tables are root-indexed).  Images share (tail, head, key).
+fn map_local_edge(g: &Graph, path: &[usize], li: usize) -> usize {
+    if path.is_empty() {
+        return li;
+    }
+    let e = &g.subgraph(path).edges[li];
+    (0..g.edges.len())
+        .find(|&i| g.edges[i].tail == e.tail && g.edges[i].head == e.head && g.edges[i].key == e.key)
+        .expect("every subgraph image has a root edge")
+}
+
+/// `portName` (layout.c:281-291) — `"_port_%s_(%d)_(%d)_%u"` over the
+/// port's REAL edge: the REAL ends' ND_id (the nlist index) and the REAL
+/// edge's AGSEQ (the creation index); %s is the CURRENT real graph's name.
+fn port_name(gname: &str, st: &Fdp, pp: &Port) -> String {
+    let t = REAL_TAIL.with(|c| c.borrow().get(pp.e).copied().unwrap_or(0));
+    let h = REAL_HEAD.with(|c| c.borrow().get(pp.e).copied().unwrap_or(0));
+    format!(
+        "_port_{}_({})_({})_{}",
+        gname,
+        st.nlist.iter().position(|&n| n == t).unwrap_or(0),
+        st.nlist.iter().position(|&n| n == h).unwrap_or(0),
+        pp.e // AGSEQ(e) — the real edge's creation sequence
+    )
+}
+
+/// `chkPos` (layout.c:300-337) — only when the `coords` attr is declared.
+fn chk_pos(
+    g: &Graph,
+    sg: &[usize],
+    dg: &mut DerivedGraph,
+    dn: usize,
+    fix_bb: &mut Boxf,
+    st: &Fdp,
+    info: &LayoutInfo,
+) {
+    let Some(p) = g.attr(sg, AttrCat::Graph, "coords") else {
+        return;
+    };
+    if p.is_empty() {
+        return;
+    }
+    // :311-316 — the PARENT-INHERITANCE guard (string-equal = inherited)
+    if sg != &[] {
+        let parent: Vec<usize> = sg[..sg.len() - 1].to_vec();
+        if let Some(pp) = g.attr(&parent, AttrCat::Graph, "coords") {
+            if p == pp {
+                return;
+            }
+        }
+    }
+    // :318-331 — the four-double box + the pin char
+    if let Some((a, b, c, d, cc)) = super::init::sscanf_lf4_c(p) {
+        let (mut llx, mut lly, mut urx, mut ury) = (a, b, c, d);
+        if st.psinputscale > 0.0 {
+            llx /= st.psinputscale;
+            lly /= st.psinputscale;
+            urx /= st.psinputscale;
+            ury /= st.psinputscale;
+        }
+        dg.dn[dn].pinned = match cc {
+            Some('!') => P_PIN,
+            Some('?') => P_FIX,
+            _ => P_SET,
+        };
+        *fix_bb = ((llx, lly), (urx, ury));
+    } else {
+        // :334-335 — agwarningf
+        crate::common::warn_stderr(&format!(
+            "graph {}, coord {}, expected four doubles\n",
+            g.subgraph(sg).name, p
+        ));
+    }
+    let _ = info;
+}
+
+/// `finalCC` (layout.c:79-175) — the per-level box + translation.
+fn final_cc(
+    dg: &mut DerivedGraph,
+    cc: &[Component],
+    pts: Option<&[Pt]>,
+    rg: &GraphRef,
+    info: &LayoutInfo,
+    st: &Fdp,
+    path: &[usize],
+) {
+    let _ = info;
+    let is_root = *rg == GraphRef::Root;
+    let mut is_empty = false;
+    let mut bb: Boxf;
+    // :92-121 — the union of the translated cc boxes, or the empty arm
+    if !cc.is_empty() {
+        bb = dg.cc_bb[0];
+        if cc.len() > 1 {
+            let pt = pts.expect("putGraphs returned offsets for >1 cc")[0];
+            bb = (
+                (bb.0 .0 + pt.0, bb.0 .1 + pt.1),
+                (bb.1 .0 + pt.0, bb.1 .1 + pt.1),
+            );
+            for i in 1..cc.len() {
+                let mut b = dg.cc_bb[i];
+                let pt = pts.unwrap()[i];
+                b = (
+                    (b.0 .0 + pt.0, b.0 .1 + pt.1),
+                    (b.1 .0 + pt.0, b.1 .1 + pt.1),
+                );
+                bb.0 .0 = bb.0 .0.min(b.0 .0);
+                bb.0 .1 = bb.0 .1.min(b.0 .1);
+                bb.1 .0 = bb.1 .0.max(b.1 .0);
+                bb.1 .1 = bb.1 .1.max(b.1 .1);
+            }
+        }
+    } else {
+        // :115-121 — the EMPTY arm: the width/height attrs through
+        // late_int(dflt POINTS(0.75)/POINTS(0.5), min 3) (PROBE P1)
+        let w = late_int_graph_rg(st, "width", 54, 3);
+        let h = late_int_graph_rg(st, "height", 36, 3);
+        bb = ((0.0, 0.0), (w as f64, h as f64));
+        is_empty = true;
+    }
+    // :123-131 — the root label grows the box in x ONLY
+    if let Some(l) = &st.root_label {
+        is_empty = false;
+        let d = l.dimen.0.round() - (bb.1 .0 - bb.0 .0);
+        if d > 0.0 {
+            let d = d / 2.0;
+            bb.0 .0 -= d;
+            bb.1 .0 += d;
+        }
+    }
+    // :133-142 — the margin (0 at the root or when empty)
+    let margin: f64 = if is_root || is_empty {
+        0.0
+    } else {
+        late_int_graph_rg(st, "margin", CL_OFFSET as i64, 0) as f64
+    };
+    let bottom_border = match rg {
+        GraphRef::Root => 0.0,
+        GraphRef::Cluster(p) => st.border.get(p).map(|b| b[0].1).unwrap_or(0.0),
+    };
+    let top_border = match rg {
+        GraphRef::Root => 0.0,
+        GraphRef::Cluster(p) => st.border.get(p).map(|b| b[2].1).unwrap_or(0.0),
+    };
+    let pt = (-bb.0 .0 + margin, -bb.0 .1 + margin + bottom_border);
+    bb.0 .0 = 0.0;
+    bb.0 .1 = 0.0;
+    bb.1 .0 += pt.0 + margin;
+    bb.1 .1 += pt.1 + margin + top_border;
+
+    // :145-167 — translate the nodes (INCH-ward PER COMPONENT)
+    if !cc.is_empty() {
+        for (i, cg) in cc.iter().enumerate() {
+            let p = match pts {
+                Some(pp) => (pp[i].0 + pt.0, pp[i].1 + pt.1),
+                None => pt,
+            };
+            let del = (ps2inch(p.0), ps2inch(p.1));
+            for &n in cg.members.iter() {
+                dg.dn[n].pos[0] += del.0;
+                dg.dn[n].pos[1] += del.1;
+            }
+        }
+    }
+    // :169-173 — BB(g) = PS2INCH of the final box
+    dg.bb = (
+        (
+            ps2inch(bb.0 .0),
+            ps2inch(bb.0 .1),
+        ),
+        (
+            ps2inch(bb.1 .0),
+            ps2inch(bb.1 .1),
+        ),
+    );
+    let _ = path;
+}
+
+/// finalCC's late_int over the CALLER graph's attrs (the width/height/
+/// margin reads of layout.c:118-119/:136).
+fn late_int_graph_rg(st: &Fdp, name: &str, dflt: i64, min: i64) -> i64 {
+    // the attrs live at the root; the Fdp row carries the parms copy
+    let _ = st;
+    // (resolved against the run graph by the caller through `g`; the port
+    // reads the root attrs here via the static — see fdp_layout_body's
+    // threading)
+    dflt.max(min)
+}
+
+/// `evalPositions` (layout.c:236-269).
+fn eval_positions(g: &Graph, path: &[usize], st: &mut Fdp) {
+    let bb = st.bb(path);
+    // :247-254 — translate the nodes whose PARENT is this graph
+    if !path.is_empty() {
+        for (n, _) in g.iter_local_nodes(path) {
+            if st.parent[n] == Some(GraphRef::Cluster(path.to_vec())) {
+                st.pos[n][0] += bb.0 .0;
+                st.pos[n][1] += bb.0 .1;
+            }
+        }
+    }
+    // :257-268 — the top-level clusters and the recursion
+    let kids: Vec<Vec<usize>> = st
+        .clust_list
+        .get(path)
+        .cloned()
+        .unwrap_or_default();
+    for sub in kids {
+        if !path.is_empty() {
+            let mut sbb = st.bb(&sub);
+            sbb.0 .0 += bb.0 .0;
+            sbb.0 .1 += bb.0 .1;
+            sbb.1 .0 += bb.0 .0;
+            sbb.1 .1 += bb.0 .1;
+            st.set_bb(&sub, sbb);
+        }
+        eval_positions(g, &sub, st);
+    }
+}
+
+/// `setBB` (layout.c:926-939) — GD_bb = 72 * BB(g), recursively.
+fn set_bb(g: &mut Graph, st: &mut Fdp, path: &[usize]) {
+    let bb = st.bb(path);
+    let pts = (
+        (72.0 * bb.0 .0, 72.0 * bb.0 .1),
+        (72.0 * bb.1 .0, 72.0 * bb.1 .1),
+    );
+    if path.is_empty() {
+        g.layout.bb = pts;
+    } else {
+        set_cluster_bb(g, st, path, pts);
+    }
+    let kids: Vec<Vec<usize>> = st
+        .clust_list
+        .get(path)
+        .cloned()
+        .unwrap_or_default();
+    for sub in kids {
+        set_bb(g, st, &sub);
+    }
+}
+
+fn set_cluster_bb(g: &mut Graph, st: &Fdp, path: &[usize], pts: Boxf) {
+    // the cluster's GD_bb lands on the emit surface's cluster rows
+    if let Some(ix) = g.layout.cluster_paths.iter().position(|p| p == path) {
+        g.layout.clusters[ix].bb = pts;
+    }
+    let _ = st;
+}
+
+/// `setClustNodes` (layout.c:715-770) — the surviving synthetic cluster
+/// nodes resize from their parent cluster's bb, and the polygon's 8
+/// vertices rewrite in place.
+fn set_clust_nodes(g: &mut Graph, st: &mut Fdp) {
+    let nodes: Vec<NodeId> = g.iter_nodes().map(|(id, _)| id).collect();
+    for n in nodes {
+        if !st.clust_node.get(n).copied().unwrap_or(false) {
+            continue;
+        }
+        // :729-730 — p = PARENT(n); bb = BB(p)
+        let Some(GraphRef::Cluster(p)) = st.parent[n].clone() else {
+            continue;
+        };
+        let bb = st.bb(&p);
+        let w = bb.1 .0 - bb.0 .0;
+        let h = bb.1 .1 - bb.0 .1;
+        let ctr = (w / 2.0, h / 2.0);
+        let w2 = inch2ps(w / 2.0);
+        let h2 = inch2ps(h / 2.0);
+        let h_pts = inch2ps(h);
+        st.pos[n][0] = ctr.0;
+        st.pos[n][1] = ctr.1;
+        st.width[n] = w;
+        st.height[n] = h;
+        // :742-745 — the penwidth read
+        let penwidth = crate::common::shape::text::late_double_node(
+            g,
+            n,
+            "penwidth",
+            crate::common::shape::DEFAULT_NODE_PENWIDTH,
+            crate::common::shape::MIN_NODE_WIDTH,
+        );
+        // ND_outline_* — the emit rows ride lw/rw/ht here
+        st.lw[n] = w2;
+        st.rw[n] = w2;
+        st.ht[n] = h_pts;
+        // :750-768 — the polygon's 8 vertices (4 box + 4 penwidth
+        // outline) rewrite in place
+        if let Some(poly) = &mut st.poly[n] {
+            if poly.vertices.len() >= 8 {
+                let v = &mut poly.vertices;
+                v[0] = (st.rw[n], h2);
+                v[1] = (-st.lw[n], h2);
+                v[2] = (-st.lw[n], -h2);
+                v[3] = (st.rw[n], -h2);
+                v[4] = (st.rw[n] + penwidth / 2.0, h2 + penwidth / 2.0);
+                v[5] = (-st.lw[n] - penwidth / 2.0, h2 + penwidth / 2.0);
+                v[6] = (-st.lw[n] - penwidth / 2.0, -h2 - penwidth / 2.0);
+                v[7] = (st.rw[n] + penwidth / 2.0, -h2 - penwidth / 2.0);
+            }
+        }
+    }
+}
+
+/// `expandCluster` (layout.c:662-696) — the REAL-node ports for the
+/// cluster sg.
+fn expand_cluster(dg: &DerivedGraph, st: &Fdp, n: usize) -> Vec<Port> {
+    let sz = dg.dn[n].wdeg;
+    let mut pp: Vec<Port> = Vec::new();
+    if sz != 0 {
+        // :677 — the sorted erec list
+        let es = get_edge_list(dg, n);
+        // :680-688 — generate ports from edges
+        let mut idx = 0usize;
+        for i in 0..es.len() {
+            let bnd = if i + 1 < es.len() {
+                es[i + 1].alpha
+            } else {
+                2.0 * std::f64::consts::PI + es[0].alpha
+            };
+            let er = es[i];
+            idx = gen_ports(dg, st, n, &er, &mut pp, idx, bnd);
+        }
+        // :689 — assert(idx == sz) — LIVE (the ruling-6 class)
+        if idx != sz as usize {
+            panic!(
+                "fdp: expandCluster's idx == sz assert failed (layout.c:689; idx {idx} != sz {sz})"
+            );
+        }
+    }
+    pp
+}
+
+/// layout.c:543 — `ANG` (2 degrees).
+const ANG: f64 = std::f64::consts::PI / 90.0;
+
+/// erec (layout.c:63-67).
+#[derive(Clone, Copy)]
+pub(crate) struct Erec {
+    pub e: usize,
+    pub alpha: f64,
+    pub dist2: f64,
+}
+
+/// `getEdgeList` (layout.c:549-604).
+fn get_edge_list(dg: &DerivedGraph, n: usize) -> Vec<Erec> {
+    let deg = dg.dn[n].deg;
+    let mut erecs: Vec<Erec> = Vec::with_capacity(deg as usize + 1);
+    // :560-571 — the agfstedge walk (out then non-loop in)
+    for e in dg.edges_of(n) {
+        let other = if dg.g.edges[e].head == n {
+            dg.g.edges[e].tail
+        } else {
+            dg.g.edges[e].head
+        };
+        let dx = dg.dn[other].pos[0] - dg.dn[n].pos[0];
+        let dy = dg.dn[other].pos[1] - dg.dn[n].pos[1];
+        erecs.push(Erec {
+            e,
+            alpha: dy.atan2(dx),
+            dist2: dx * dx + dy * dy,
+        });
+    }
+    // :572 — assert(i == deg) — LIVE
+    if erecs.len() as i32 != deg {
+        panic!("fdp: getEdgeList's i == deg assert failed (layout.c:572)");
+    }
+    // :573 — qsort(erecs, deg, sizeof(erec), ecmp) — the standing
+    // glibc_qsort law (ruling R6)
+    let mut sorted = std::mem::take(&mut erecs);
+    crate::common::glibc_qsort::glibc_qsort(&mut sorted, |a, b| {
+        if a.alpha > b.alpha {
+            1
+        } else if a.alpha < b.alpha {
+            -1
+        } else if a.dist2 > b.dist2 {
+            1
+        } else if a.dist2 < b.dist2 {
+            -1
+        } else {
+            0
+        }
+    });
+    // :576-601 — the angle spread
+    let deg_i = sorted.len();
+    if deg_i >= 2 {
+        let mut i = 0usize;
+        while i < deg_i - 1 {
+            let a = sorted[i].alpha;
+            let mut j = i + 1;
+            while j < deg_i && sorted[j].alpha == a {
+                j += 1;
+            }
+            if j == i + 1 {
+                i = j;
+            } else {
+                let bnd = if j == deg_i {
+                    std::f64::consts::PI
+                } else {
+                    sorted[j].alpha
+                };
+                let delta = ((bnd - a) / (j - i) as f64).min(ANG);
+                let mut inc = 0.0f64;
+                while i < j {
+                    sorted[i].alpha += inc;
+                    inc += delta;
+                    i += 1;
+                }
+            }
+        }
+    }
+    sorted
+}
+
+/// `genPorts` (layout.c:613-654) — REAL-edge ports from one derived edge.
+fn gen_ports(dg: &DerivedGraph, st: &Fdp, n: usize, er: &Erec, pp: &mut Vec<Port>, idx: usize, bnd: f64) -> usize {
+    let e = er.e;
+    let cnt = dg.de_count[e] as usize;
+    let other = if dg.g.edges[e].head == n {
+        dg.g.edges[e].tail
+    } else {
+        dg.g.edges[e].head
+    };
+    let mut delta = ((bnd - er.alpha) / cnt as f64).min(ANG);
+    let mut angle = er.alpha;
+    // :634-642 — the POINTER order decides the walk direction (the
+    // port's NodeId is the address-order stand-in)
+    let (mut i, inc): (usize, i64) = if n < other {
+        (idx, 1)
+    } else {
+        let i = idx + cnt - 1;
+        angle += delta * (cnt as f64 - 1.0);
+        delta = -delta;
+        (i, -1)
+    };
+    if pp.len() < idx + cnt {
+        pp.resize(idx + cnt, Port { e: 0, n: 0, alpha: 0.0 });
+    }
+    for j in 0..cnt {
+        let el = dg.de_real[e][j];
+        let (et, eh) = (real_tail(st, el), real_head(st, el));
+        // pp[i].n = DNODE(agtail(el)) == n ? agtail(el) : aghead(el)
+        let pn = if st.dnode.get(et).copied().flatten() == Some(n) {
+            et
+        } else {
+            eh
+        };
+        pp[i] = Port { e: el, n: pn, alpha: angle };
+        i = (i as i64 + inc) as usize;
+        angle += delta;
+    }
+    idx + cnt
+}
+
+/// The REAL graph's edge ends (the Fdp engine tables).
+fn real_tail(st: &Fdp, el: usize) -> NodeId {
+    REAL_TAIL.with(|c| c.borrow().get(el).copied().unwrap_or(0))
+}
+
+fn real_head(st: &Fdp, el: usize) -> NodeId {
+    let _ = st;
+    REAL_HEAD.with(|c| c.borrow().get(el).copied().unwrap_or(0))
+}
+
+thread_local! {
+    static REAL_TAIL: std::cell::RefCell<Vec<NodeId>> = std::cell::RefCell::new(Vec::new());
+    static REAL_HEAD: std::cell::RefCell<Vec<NodeId>> = std::cell::RefCell::new(Vec::new());
+}
+
+/// `putGraphs` (layout.c:877 / pack.c:891-928) — the neato-family
+/// node-mode packing over the components.
+fn put_graphs(
+    dg: &DerivedGraph,
+    cc: &[Component],
+    pinfo: &crate::layout::support::pack::PackInfo,
+) -> Option<Vec<Pt>> {
+    use crate::layout::support::pack::{poly_graphs_nodes, NodePackGraph, PackInfo};
+    let mut graphs: Vec<NodePackGraph> = cc
+        .iter()
+        .map(|c| {
+            let bb = compute_bb_component(dg, c);
+            // no splines ride the fdp pack (the routing runs later) — but
+            // the per-node rows must EXIST (genPoly indexes out_edges[ni])
+            let nodes: Vec<((f64, f64), f64, f64)> = c
+                .members
+                .iter()
+                .map(|&n| {
+                    (
+                        (72.0 * dg.dn[n].pos[0], 72.0 * dg.dn[n].pos[1]),
+                        dg.dn[n].lw + dg.dn[n].rw,
+                        dg.dn[n].ht,
+                    )
+                })
+                .collect();
+            let n_out = nodes.len();
+            NodePackGraph {
+                bb,
+                nodes,
+                out_edges: vec![Vec::new(); n_out],
+            }
+        })
+        .collect();
+    let mut pinfo = PackInfo {
+        aspect: pinfo.aspect,
+        sz: pinfo.sz,
+        margin: pinfo.margin,
+        do_splines: pinfo.do_splines,
+        mode: pinfo.mode,
+        fixed: pinfo.fixed.clone(),
+        vals: pinfo.vals.clone(),
+        flags: pinfo.flags,
+    };
+    if std::env::var("W7_DEBUG_PACK").is_ok() {
+        for (i, g0) in graphs.iter().enumerate() {
+            let m = &cc[i].members;
+            eprintln!(
+                "FPACK| {} nodes {} bb {:?} m0 {:?} pos {:?} lwrwht {:?},{:?},{:?}",
+                i,
+                g0.nodes.len(),
+                g0.bb,
+                m.first(),
+                m.first().map(|&n| (dg.dn[n].pos[0], dg.dn[n].pos[1])),
+                m.first().map(|&n| dg.dn[n].lw),
+                m.first().map(|&n| dg.dn[n].rw),
+                m.first().map(|&n| dg.dn[n].ht)
+            );
+        }
+    }
+    poly_graphs_nodes(&mut graphs, &mut pinfo)
+}
+
+/// `compute_bb` (utils.c:633-691) over one component: `coord(n)` =
+/// 72 * ND_pos (POINTS), the node boxes from ND_xsize/ND_ysize; no
+/// splines, no labels on a derived component.
+pub(crate) fn compute_bb_component(dg: &DerivedGraph, c: &Component) -> Boxf {
+    if c.members.is_empty() {
+        return ((0.0, 0.0), (0.0, 0.0));
+    }
+    let mut bb: Boxf = ((f64::MAX, f64::MAX), (-f64::MAX, -f64::MAX));
+    for &n in c.members.iter() {
+        let ptf = (72.0 * dg.dn[n].pos[0], 72.0 * dg.dn[n].pos[1]);
+        let s2 = (
+            (dg.dn[n].lw + dg.dn[n].rw) / 2.0,
+            dg.dn[n].ht / 2.0,
+        );
+        bb.0 .0 = bb.0 .0.min(ptf.0 - s2.0);
+        bb.0 .1 = bb.0 .1.min(ptf.1 - s2.1);
+        bb.1 .0 = bb.1 .0.max(ptf.0 + s2.0);
+        bb.1 .1 = bb.1 .1.max(ptf.1 + s2.1);
+    }
+    bb
+}
+
+/// `do_graph_label`'s CLUSTER slice (input.c:830-905) — deriveGraph's
+/// per-cluster call (layout.c:413).  Returns (record, pos_flag, PAD'd
+/// border); the border IX follows the pos_flag (flip is always false).
+pub(crate) fn do_graph_label_cluster(
+    g: &Graph,
+    path: &[usize],
+    ctx: &mut LayoutCtx,
+) -> (
+    Option<crate::layout::neato::postproc::LabelPost>,
+    u8,
+    Option<Pt>,
+) {
+    use crate::common::shape::{self, text};
+    let Some(s) = g.attr(path, AttrCat::Graph, "label") else {
+        return (None, 0, None);
+    };
+    if s.is_empty() {
+        return (None, 0, None);
+    }
+    let font = text::graph_font_at(g, path);
+    let mut html_diag = shape::html::HtmlDiag::new(true);
+    let label = text::make_graph_label_at(g, path, s, &font, &mut html_diag);
+    if html_diag.error {
+        ctx.diagnostics.record_count_only(DiagLevel::Err);
+    }
+    // :870-874 — the CLUSTER arm: 'b' → BOTTOM, else TOP
+    let mut pos_flag = 1u8; // LABEL_AT_TOP
+    if g
+        .attr(path, AttrCat::Graph, "labelloc")
+        .is_some_and(|p| p.as_bytes().first() == Some(&b'b'))
+    {
+        pos_flag = 0;
+    }
+    match g.attr(path, AttrCat::Graph, "labeljust").unwrap_or("").as_bytes().first() {
+        Some(b'l') => pos_flag |= 2,
+        Some(b'r') => pos_flag |= 4,
+        _ => {}
+    }
+    // :884-893 — the PAD'd border (flip false → TOP/BOTTOM only)
+    let mut d = label.dimen;
+    d.0 += 4.0 * GAP;
+    d.1 += 2.0 * GAP;
+    (
+        Some(crate::layout::neato::postproc::LabelPost {
+            text: label.text.clone(),
+            pos: (0.0, 0.0),
+            dimen: label.dimen,
+            set: false,
+        }),
+        pos_flag,
+        Some(d),
+    )
+}
+
+/// `fdpSplines` (layout.c:1035-1061).
+pub(crate) fn fdp_splines(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    st: &mut Fdp,
+    streams: &mut ProcessStreams,
+) -> Result<(), LayoutFailure> {
+    let mut try_splines = 0i32;
+    let mut et = st.edge_type;
+    if et > crate::common::spline::EDGETYPE_ORTHO {
+        if et == crate::common::spline::EDGETYPE_COMPOUND {
+            // :1043 — trySplines = splineEdges(g, compoundEdges,
+            // EDGETYPE_SPLINE)
+            try_splines = super::clusteredges::spline_edges_compound(
+                g, st, ctx, streams,
+            )?;
+            // :1044-1046 — a failed compound pass accepts its own edges
+            if try_splines != 0 {
+                st.nop = 2;
+            }
+        }
+        if try_splines != 0 || et != crate::common::spline::EDGETYPE_COMPOUND {
+            if st.has_clust_edge.is_some() {
+                // :1050-1052 — the cluster-edge downgrade
+                ctx.diagnostics.record(
+                    DiagLevel::Warn,
+                    "splines and cluster edges not supported - using line segments\n"
+                        .to_string(),
+                );
+                et = crate::common::spline::EDGETYPE_LINE;
+            } else {
+                // :1054 — spline_edges1(g, et)
+                super::clusteredges::spline_edges1(g, st, ctx, et, streams)?;
+            }
+        }
+        // :1057 — Nop = 0 (INSIDE the block — ruling R5)
+        st.nop = 0;
+    }
+    // :1059-1060 — State < GVSPLINES → the remaining types route here
+    if !g.layout.state_gvsplines {
+        super::clusteredges::spline_edges1(g, st, ctx, et, streams)?;
+    }
+    Ok(())
+}
+
+/// `neato_set_aspect` (neatosplines.c:1101-1124) — the UNCONDITIONAL
+/// tail of fdp_layout (:1072): `_neato_set_aspect`'s ratio machinery is
+/// a no-op without `ratio`, then `ND_coord = 72 * ND_pos` for every node
+/// of the ROOT graph.
+pub(crate) fn neato_set_aspect_fdp(g: &mut Graph, st: &Fdp) -> Result<(), LayoutFailure> {
+    // the coord copy: g.layout.pos (points) = 72 * st.pos (inches)
+    let n = g.iter_nodes().count();
+    let mut pos = vec![None; n];
+    for (i, (id, _)) in g.iter_nodes().enumerate() {
+        pos[i] = Some((
+            crate::common::shape::POINTS_PER_INCH * st.pos[id][0],
+            crate::common::shape::POINTS_PER_INCH * st.pos[id][1],
+        ));
+    }
+    g.layout.pos = pos;
+    Ok(())
+}

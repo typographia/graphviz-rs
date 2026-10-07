@@ -322,3 +322,129 @@ fn edge_label_of(g: &Graph, ei: usize, name: &str, font: &text::FontInfo) -> Opt
         ))
     }
 }
+
+// ---------------------------------------------------------------------------
+// `common_init_edge`'s full four-record form (utils.c:509-543) — the W7
+// fdp engine's call shape.  twopi's `init.rs` carries its own row-writing
+// transcription of the same C (landed W4); this is the value-returning
+// shared form (the once-rule home), verified line-for-line against it.
+// ---------------------------------------------------------------------------
+
+/// The four label records `common_init_edge` builds (utils.c:509-543)
+/// plus the `GD_has_labels` bits it folds: `(ED_label, ED_xlabel,
+/// ED_head_label, ED_tail_label, bits)`.  The `\L` substitution and the
+/// html error channel ride the landed text helpers exactly as twopi's
+/// transcription does.
+pub fn common_init_edge_records(
+    g: &Graph,
+    i: usize,
+    diag: &mut Diagnostics,
+) -> (
+    Option<text::TextLabel>,
+    Option<text::TextLabel>,
+    Option<text::TextLabel>,
+    Option<text::TextLabel>,
+    u8,
+) {
+    let e = &g.edges[i];
+    // `struct fontinfo fi/lfi` (utils.c:466-467): `fontname` NULL = unset
+    let init_font_edge_attr = || text::FontInfo {
+        size: edge_late_double(g, i, "fontsize", 14.0, 1.0),
+        name: edge_late_nnstring(g, i, "fontname", "Times-Roman"),
+        color: edge_late_nnstring(g, i, "fontcolor", "black"),
+    };
+    let init_font_label_edge_attr = |fi: Option<&text::FontInfo>| {
+        let base = match fi {
+            Some(f) => f.clone(),
+            None => init_font_edge_attr(),
+        };
+        text::FontInfo {
+            size: edge_late_double(g, i, "labelfontsize", base.size, 1.0),
+            name: match g.edges[i].attrs.get("labelfontname") {
+                Some(raw) if !raw.is_empty() => raw.to_string(),
+                _ => base.name,
+            },
+            color: match g.edges[i].attrs.get("labelfontcolor") {
+                Some(raw) if !raw.is_empty() => raw.to_string(),
+                _ => base.color,
+            },
+        }
+    };
+    let mut loud = |font: &text::FontInfo, raw: &str, main: Option<&str>, attr: &str| {
+        let mut html_diag = shape::html::HtmlDiag::new(true);
+        let label = text::make_edge_label_named(g, e, font, raw, main, attr, &mut html_diag);
+        if html_diag.error {
+            diag.record_count_only(DiagLevel::Err);
+        }
+        label
+    };
+    let mut fi: Option<text::FontInfo> = None;
+    let mut lfi: Option<text::FontInfo> = None;
+    let mut bits: u8 = 0;
+
+    // E_label && (str = agxget(e, E_label)) && str[0] (utils.c:510-518)
+    let mut label = None;
+    {
+        let declared = g.attr_def(&[], AttrCat::Edge, "label").is_some();
+        let raw = e.attrs.get("label").unwrap_or("").to_string();
+        if declared && !raw.is_empty() {
+            let font = init_font_edge_attr();
+            bits |= crate::cgraph::model::has_labels::EDGE_LABEL;
+            label = Some(loud(&font, &raw, None, "label"));
+            fi = Some(font);
+        }
+    }
+    // E_xlabel (utils.c:524-530 — compiled after ED_label, so `\L` sees it)
+    let mut xlabel = None;
+    {
+        let declared = g.attr_def(&[], AttrCat::Edge, "xlabel").is_some();
+        let raw = e.attrs.get("xlabel").unwrap_or("").to_string();
+        if declared && !raw.is_empty() {
+            let font = fi.get_or_insert_with(init_font_edge_attr).clone();
+            bits |= crate::cgraph::model::has_labels::EDGE_XLABEL;
+            xlabel = Some(loud(
+                &font,
+                &raw,
+                label.as_ref().map(|l| l.text.as_str()),
+                "xlabel",
+            ));
+        }
+    }
+    // E_headlabel (utils.c:531-537)
+    let mut head = None;
+    {
+        let declared = g.attr_def(&[], AttrCat::Edge, "headlabel").is_some();
+        let raw = e.attrs.get("headlabel").unwrap_or("").to_string();
+        if declared && !raw.is_empty() {
+            let f = init_font_label_edge_attr(fi.as_ref());
+            bits |= crate::cgraph::model::has_labels::HEAD_LABEL;
+            head = Some(loud(
+                &f,
+                &raw,
+                label.as_ref().map(|l| l.text.as_str()),
+                "headlabel",
+            ));
+            lfi = Some(f);
+        }
+    }
+    // E_taillabel (utils.c:538-543)
+    let mut tail = None;
+    {
+        let declared = g.attr_def(&[], AttrCat::Edge, "taillabel").is_some();
+        let raw = e.attrs.get("taillabel").unwrap_or("").to_string();
+        if declared && !raw.is_empty() {
+            let f = match lfi {
+                Some(ref f) => f.clone(),
+                None => init_font_label_edge_attr(fi.as_ref()),
+            };
+            bits |= crate::cgraph::model::has_labels::TAIL_LABEL;
+            tail = Some(loud(
+                &f,
+                &raw,
+                label.as_ref().map(|l| l.text.as_str()),
+                "taillabel",
+            ));
+        }
+    }
+    (label, xlabel, head, tail, bits)
+}
