@@ -41,6 +41,10 @@ corpus/custom/custom-pos-styles.gv
 corpus/custom/custom-pos-undirected.gv
 corpus/custom/custom-pos-utf8.gv
 corpus/custom/custom-pos-xlabel-order.gv
+corpus/custom/custom-circo-mindist.gv
+corpus/custom/custom-circo-oneblock.gv
+corpus/custom/custom-circo-overlap-multi-cc.gv
+corpus/custom/custom-circo-root-flag.gv
 corpus/custom/custom-quoted-id.gv
 corpus/custom/custom-record.gv
 corpus/custom/custom-selfloop.gv

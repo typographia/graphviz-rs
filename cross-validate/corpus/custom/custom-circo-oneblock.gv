@@ -1,0 +1,9 @@
+/* corpus/custom: circo oneblock=true — createOneBlock's single-block path
+ * (circular.c:39-58; the DFS never runs).  Corpus-unreachable: no corpus
+ * file sets oneblock. */
+graph {
+	graph [oneblock=true]
+	a -- b -- c -- d -- a
+	a -- c
+	e -- f -- g
+}

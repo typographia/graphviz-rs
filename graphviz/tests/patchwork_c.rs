@@ -627,3 +627,108 @@ fn plain_graph_line_carries_the_size_fit_zoom() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// W6 (joint spec circogen.allium controller ruling 2): cmpDegree
+// (blockpath.c:78-88) sorts the degree list under plain glibc qsort — the
+// same 8-byte element, the same 0-on-ties two-sided comparator — so the
+// battery above extends here with the DEGREE-flavored duplicate-key
+// patterns (descending i32 keys; all-equal is the common corpus case).
+// No separate gate: the same probe-vs-transcription protocol.
+// ---------------------------------------------------------------------------
+
+/// The degree-flavored probe: `cmpDegree`'s comparator shape over
+/// duplicate-heavy i32 keys, printing each case's permutation.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn glibc_qsort_degree_battery_matches_this_libc() {
+    let src = r##"
+#include <stdlib.h>
+#include <stdio.h>
+static int cmpDegree(const void *x, const void *y) {
+  const int *a = x, *b = y;
+  if (*a < *b) return 1;
+  if (*a > *b) return -1;
+  return 0;
+}
+int main(void) {
+    for (int n = 1; n <= 64; n++) {
+        for (int pat = 0; pat < 4; pat++) {
+            int a[64];
+            for (int i = 0; i < n; i++) {
+                switch (pat) {
+                case 0: a[i] = 3; break;                    /* all-equal degrees */
+                case 1: a[i] = (i % 3); break;              /* few distinct keys */
+                case 2: a[i] = n - i; break;                /* descending (sorted) */
+                default: a[i] = (i * 7) % 5; break;         /* stride ties */
+                }
+            }
+            qsort(a, n, sizeof(int), cmpDegree);
+            printf("# %d %d\n", n, pat);
+            for (int i = 0; i < n; i++) printf(" %d", a[i]);
+            printf("\n");
+        }
+    }
+    return 0;
+}
+"##;
+    let probe = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("qsort_degree_probe");
+    let src_path = probe.with_extension("c");
+    std::fs::write(&src_path, src).expect("write probe source");
+    let build = Command::new("cc")
+        .arg("-O2")
+        .arg(&src_path)
+        .arg("-o")
+        .arg(&probe)
+        .output()
+        .expect("run cc");
+    assert!(
+        build.status.success(),
+        "compiling the degree probe failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let out = Command::new(&probe).output().expect("run the probe");
+    assert!(out.status.success(), "probe failed");
+
+    let text = String::from_utf8(out.stdout).expect("probe output utf-8");
+    let mut lines = text.lines();
+    let mut cases = 0usize;
+    while let Some(header) = lines.next() {
+        let header = header.strip_prefix("# ").expect("probe header");
+        let (n_str, pat_str) = header.split_once(' ').expect("header fields");
+        let n: usize = n_str.parse().expect("n");
+        let pat: usize = pat_str.parse().expect("pat");
+        let keys: Vec<i32> = lines
+            .next()
+            .expect("permutation line")
+            .split_whitespace()
+            .map(|t| t.parse().expect("key"))
+            .collect();
+        assert_eq!(keys.len(), n, "probe permutation length for {header}");
+
+        let mut input: Vec<i32> = (0..n)
+            .map(|i| match pat {
+                0 => 3,
+                1 => (i % 3) as i32,
+                2 => (n - i) as i32,
+                _ => ((i * 7) % 5) as i32,
+            })
+            .collect();
+        graphviz::common::glibc_qsort::glibc_qsort(&mut input, |a: &i32, b: &i32| {
+            if a < b {
+                1
+            } else if a > b {
+                -1
+            } else {
+                0
+            }
+        });
+        assert_eq!(
+            input, keys,
+            "degree-permutation drift at n={n} pattern={pat} — the glibc \
+             contract moved; re-transcribe (see the module docs)"
+        );
+        cases += 1;
+    }
+    assert_eq!(cases, 64 * 4);
+}

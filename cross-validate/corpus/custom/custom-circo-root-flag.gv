@@ -1,0 +1,11 @@
+/* corpus/custom: circo root selection — the graph attr `root` is
+ * declared-EMPTY (agget returns "" — find_blocks' name lookup fails) and
+ * the node attr `root` is declared with node d flagged true, so the dfs
+ * root is d, not the first node (blocktree.c:113-132). */
+graph {
+	node [root=false]
+	graph [root=""]
+	a -- b -- c
+	d [root=true]
+	d -- c
+}

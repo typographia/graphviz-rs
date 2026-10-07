@@ -1,0 +1,11 @@
+/* corpus/custom: circo multi-CC with overlap=false — the derived
+ * components' adjustNodes is a PROVEN no-op (dg carries no attrs, the mode
+ * resolves AM_NONE: adjust.c:999-1002 over circularinit.c:213), then the
+ * pack runs inside the derived graph and copyPosns mirrors it
+ * (circularinit.c:206-221).  The corpus's overlap files are connected. */
+graph {
+	graph [overlap=false]
+	a -- b -- c
+	d -- e
+	f
+}

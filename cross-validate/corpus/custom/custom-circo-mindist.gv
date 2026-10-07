@@ -1,0 +1,9 @@
+/* corpus/custom: circo mindist=2.5 — the block radius rule
+ * N*(min_dist+largest)/(2*pi) with a non-default min_dist
+ * (circular.c:34, blockpath.c:594).  Corpus-unreachable: no corpus file
+ * sets mindist. */
+graph {
+	graph [mindist=2.5]
+	a -- b -- c -- a
+	b -- d -- e -- b
+}
