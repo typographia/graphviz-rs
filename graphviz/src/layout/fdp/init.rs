@@ -172,7 +172,26 @@ pub(crate) fn fdp_init_node_edge(
     // ND_id(n) = i++
     let ids: Vec<NodeId> = g.iter_nodes().map(|(id, _)| id).collect();
     let mut rows: Vec<(NodeId, NodeRow)> = Vec::new();
+    // the 0x70-class shadow of common_init_node's own stream: the label
+    // text strdup (kept when the processed length lands in the class)
+    // and the estimate-measure churn (the non-hardcoded-font fallback —
+    // textspan_lut.c:776's path; the first call's font-metrics row
+    // stays cached).  The effective font = the node's fontname attr,
+    // else the graph's, else Times.
+    let graph_font = g.attr(&[], AttrCat::Graph, "fontname").unwrap_or("Times").to_string();
+    let mut first_node = true;
     for id in ids {
+        let raw_label = g.node_attr(id, "label").unwrap_or("");
+        let fontname = {
+            let f = g.node_attr(id, "fontname").unwrap_or("");
+            if f.is_empty() { graph_font.clone() } else { f.to_string() }
+        };
+        // the sizing runs only for a NON-EMPTY label attribute (an empty
+        // label = no make_label sizing at all — oldarrows' `label=""`)
+        let font_estimate = !raw_label.is_empty()
+            && !crate::common::textspan::font_family_is_known(&fontname);
+        crate::layout::fdp::cshadow::init_node_stream(raw_label.len(), font_estimate, first_node);
+        first_node = false;
         rows.push((id, init_node(g, id, ctx, st)));
     }
     for (id, row) in rows {

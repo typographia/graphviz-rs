@@ -77,6 +77,14 @@ fn font_in_list_permissive(value: &str, list: &[&str]) -> bool {
         .any(|name| font_name_equal_permissive(value, name))
 }
 
+/// C: the `get_metrics_for_font_family` table hit test — true when the
+/// font family has hard-coded metrics (the no-allocation path).
+pub fn font_family_is_known(font_name: &str) -> bool {
+    ALL_FONT_METRICS
+        .iter()
+        .any(|family| font_in_list_permissive(font_name, family.font_name))
+}
+
 /// C: `get_metrics_for_font_family` —— 按表序查找;未命中回退到 "Times"
 /// 度量(C 在此打印一次性告警,不影响返回值)。
 fn get_metrics_for_font_family(font_name: &str) -> &'static FontFamilyMetrics {

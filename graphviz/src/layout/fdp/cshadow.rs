@@ -11,8 +11,13 @@
 //! (89..104-byte request) chunk stream — the class the derived nodes'
 //! `Agnode_t` allocations land in (the 112-byte requests live in the
 //! 0x80 class and never interact) — through glibc's tcache semantics:
-//! freed chunks enter the per-size bin LIFO (cap 7), allocations pop it
-//! first and carve fresh memory only when empty.
+//! freed chunks enter the arena's fastbin LIFO (the 2026-10-08 ruling:
+//! the arena-bins layer), allocations pop it first and carve fresh
+//! memory only when empty.  Glibc 2.43's tcache never engages on this
+//! program's stream: the 0x70 tcache is measured EMPTY at every
+//! mkDeriveNode (gdb, the reference's own heap — ledger 48d), and the
+//! full traced stream (5892 allocs, crazy) reproduces under the plain
+//! fastbin discipline alone.
 //!
 //! # The mirrored stream (proven with an LD_PRELOAD malloc/free trace of
 //! the reference build; the event vocabulary)
@@ -26,9 +31,18 @@
 //! - per node creation (parse `agnode`, clustNode's stand-ins, mapN's
 //!   recreated originals): 1
 //! - graph_init per layout: none (its chunk is 112)
-//! - processClusterEdges: alloc the two dtopen maps + the clg subgraph
-//!   (1+1+8), then free them (dtclose, agclose, dtclose)
-//! - common_init_node per node: none (make_label's chunk is 112)
+//! - processClusterEdges: five fresh (mkClustMap's cmap, the map
+//!   dtopen, the scan scratch), two frees, a pop-refill churn, then the
+//!   map dict's nine allocs and their ten frees (dtclose, agclose,
+//!   dtclose) — the phase always leaves TEN holes on the fastbin
+//!   (marked traces: crazy/clust2/oldarrows/ldbxtried/sdh)
+//! - common_init_node per node: the label text strdup — one 0x70 chunk
+//!   KEPT when the text length lands in the class (ldbxtried's long
+//!   labels, sdh's) — plus, when the label is non-empty and the font
+//!   has no hard-coded metrics (estimate_textsize's fallback: crazy's
+//!   Helvetica-Oblique), the measure-churn: three pops, two pushes on
+//!   the first estimate (the font-metrics row stays cached), one
+//!   pop+push per node after
 //! - layout's `agopen("derived")`: 8
 //! - mkDeriveNode per NEW derived node: 1 — **this chunk's address is
 //!   the derived node's `Agnode_t`** (the rank source)
@@ -44,43 +58,35 @@
 //! and ER).
 
 
-const TCACHE_CAP: usize = 7;
-
 struct Shadow {
-    /// the 0x70-class tcache bin, LIFO (the last freed chunk first).
-    bin: Vec<u64>,
+    /// the arena fastbin for the 0x70 class, LIFO (the last freed chunk
+    /// on top).
+    holes: Vec<u64>,
     /// the address of the next fresh carving.
     top: u64,
-    /// the tcache overflow: chunks freed while the bin was at its cap —
-    /// glibc drops them to the fastbin, and the next malloc from that
-    /// class DRAINS the fastbin back into the tcache (the _int_malloc
-    /// fastbin refill, glibc >= 2.26), preserving push order.
-    overflow: Vec<u64>,
     booted: bool,
     /// the grid pair mkGrid carved (delGrid frees them back).
     #[allow(dead_code)]
     grid: [u64; 2],
+    /// the estimate-measure churn has run its once-per-process font
+    /// caching (the first estimate's three pops / two pushes).
+    font_cached: bool,
 }
 
 impl Shadow {
     fn new() -> Self {
         Shadow {
-            bin: Vec::new(),
-            overflow: Vec::new(),
+            holes: Vec::new(),
             top: 0x1000,
             booted: false,
             grid: [0; 2],
+            font_cached: false,
         }
     }
 
-    /// glibc malloc: drain the fastbin into an empty tcache, then pop.
+    /// glibc malloc: the fastbin pop, else the fresh carving.
     fn alloc(&mut self) -> u64 {
-        if self.bin.is_empty() && !self.overflow.is_empty() {
-            // the fastbin refill: the overflow chunks join the tcache in
-            // push order (the last push ends on top)
-            self.bin.append(&mut self.overflow);
-        }
-        if let Some(a) = self.bin.pop() {
+        if let Some(a) = self.holes.pop() {
             return a;
         }
         self.top += 0x120;
@@ -91,11 +97,7 @@ impl Shadow {
         if a == 0 {
             return;
         }
-        if self.bin.len() < TCACHE_CAP {
-            self.bin.push(a);
-        } else {
-            self.overflow.push(a);
-        }
+        self.holes.push(a);
     }
 }
 
@@ -214,21 +216,39 @@ pub fn del_node(id: usize) {
 #[allow(dead_code)]
 pub fn graph_init() {}
 
-/// processClusterEdges' scratch: the two dtopen maps + the clg subgraph,
-/// then their frees (dtclose, agclose, dtclose — utils.c:952-963).
+/// processClusterEdges' scratch (utils.c:930-964) — the marked traces'
+/// 0x70 stream: five fresh (mkClustMap's cmap, the map dtopen, the scan
+/// scratch), the two dtclose frees, a pop-refill churn, then the map
+/// dict's nine allocs (one pop, eight fresh) and their ten frees.  The
+/// phase always leaves TEN holes on the fastbin, in the order the
+/// derives later pop them (crazy: the first derive pops the last of the
+/// ten, the rest carve fresh — the byte-exact signature).
 pub fn process_cluster_edges() {
     with_shadow(|s| {
-        let map = s.alloc();
-        let cmap = s.alloc();
-        let mut clg = Vec::new();
+        let a1 = s.alloc();
+        let a2 = s.alloc();
+        let a3 = s.alloc();
+        let a4 = s.alloc();
+        let a5 = s.alloc();
+        s.free(a5);
+        s.free(a2);
+        let p = s.alloc(); // pops a2
+        s.free(p);
+        let q = s.alloc(); // pops a2 again
+        let _ = (a1, a3, a4, q);
+        // the map dict: one pop (a5's hole), eight fresh
+        s.alloc(); // pops a5
+        let mut bs = Vec::new();
         for _ in 0..8 {
-            clg.push(s.alloc());
+            bs.push(s.alloc());
         }
-        s.free(map);
-        for a in clg {
-            s.free(a);
+        // dtclose/agclose/dtclose: a5, then the eight fresh in alloc
+        // order, then a2 — the ten-hole order the derives read
+        s.free(a5);
+        for b in bs {
+            s.free(b);
         }
-        s.free(cmap);
+        s.free(a2);
         0
     });
 }
@@ -239,6 +259,39 @@ pub fn open_derived() {
     with_shadow(|s| {
         for _ in 0..8 {
             s.alloc();
+        }
+        0
+    });
+}
+
+/// common_init_node's per-node 0x70 stream.  `label_len` = the label
+/// text's byte length (its strdup lands in this class when the length
+/// falls in 89..=104 — ldbxtried's and sdh's long labels do, crazy's
+/// and clust2's short ones don't; the chunk is KEPT — ND_label lives
+/// for the run).  `font_estimate` = the label is non-empty and the
+/// font lacks hard-coded metrics (estimate_textsize's fallback: crazy's
+/// Helvetica-Oblique yes; the Times family and empty labels no) — the
+/// measure churn pops and pushes the top scratch chunk per node, with
+/// the FIRST estimate's font-metrics row staying cached (three pops,
+/// two pushes).
+pub fn init_node_stream(label_len: usize, font_estimate: bool, first: bool) {
+    with_shadow(|s| {
+        let n = label_len + 1;
+        if (89..=104).contains(&n) {
+            s.alloc(); // the label text chunk — kept
+        }
+        if font_estimate {
+            if first && !s.font_cached {
+                s.font_cached = true;
+                s.alloc();
+                let t1 = s.alloc();
+                let t2 = s.alloc();
+                s.free(t2);
+                s.free(t1);
+            } else {
+                let t = s.alloc();
+                s.free(t);
+            }
         }
         0
     });
