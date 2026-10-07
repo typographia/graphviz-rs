@@ -1341,7 +1341,34 @@ single-entry `gvlayout` plugin API:
       conditions — feasible but a fresh calibration campaign).  State:
       sweep fdp 472/485 + 1 DEV-004 skip + 12 failures (the 3 files × 4),
       randiff 600/600 both configs, all gates green, branch w7-fdp @
-      7dbf754.
+      7dbf754.  THE CONSOLIDATION CALIBRATION (ruling 3, same day,
+      commit 9612945): the full cross-class all-class traces captured
+      (msall_oldarrows 5856 events — the complete malloc/calloc/free
+      stream with chunk sizes) and the full glibc state machine built
+      and validated in simulation: the per-class tcache (cap 7) + the
+      per-class fastbins + malloc_consolidate fired at every >0x80-byte
+      request + the fastbin refill (the head served direct, the
+      remainder pushed to the tcache in walk order) — **all 35 oldarrows
+      derives serve FRESH under the simulation, matching the truth**;
+      crazy's derives pop the PCE hole (no consolidation trigger between
+      its PCE frees and derives: its churn = 90-byte = in-class).
+      LANDED: the empty-label consolidation trigger (oldarrows' 144-byte
+      per-node label allocations, >0x80, clear the fastbin) — ldbxtried
+      and sdh byte-identical on all formats (their long-label strdups
+      pop the holes; the simulation zero DN mismatches); NET +4 legs
+      (sweep 476/485).  **the residue**: biological regressed to 4 legs
+      — its single `label=""` node does not fire the consolidation in
+      the reference while oldarrows' identical-shape nodes do (35×) —
+      the trigger's per-construct condition is the open calibration
+      (the current hypothesis: the width attribute's presence —
+      oldarrows width=0.5 vs biological shape=oval — needs one marked
+      all-class trace of biological to pin).  oldarrows itself remains
+      4 legs (its divergence = the x-layout/overlap-removal class — the
+      t-layout is byte-identical, verified against the reference's
+      post-t-layout coords; NOT the allocator class).  State: sweep fdp
+      476/485 + 1 DEV-004 skip + 8 failures (oldarrows 4 + biological
+      4), randiff 600/600 both configs, clippy 0, tests 42/0 both
+      configs, branch w7-fdp @ 9612945.
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
