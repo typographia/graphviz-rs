@@ -1153,6 +1153,63 @@ single-entry `gvlayout` plugin API:
       osage 1357/1365 + 5 CRASH_FOR_CRASH + 3 DEV-004 + 0). Worktree
       removed, branch deleted at this close.
 
+  47. *W5 (neato) close ledger (2026-10-07, controller-run close):* the
+      biggest wave — the solver-driven engine (stress majorization,
+      KK, sgd; the DIGCOLA/IPSEPCOLA boundary per the W5b/W5c ruling)
+      + the shared neato-family stack, landed as ~30 linear commits
+      over efe4de7 (ff @ 6c360d6), then the controller close set @
+      **884cd60**. **Staffing rotation (recorded)**: the original
+      implementer delivered increments 1-9 + the pin suite, then
+      context-rotated over ~1000 tool uses and many 429-wall
+      resumes (handbacks became restatements); a FRESH class finisher
+      was seeded with a distilled state brief and closed the last
+      five classes in one long round. **The alignment round**
+      (69c41d0, merge-notes items 1/2/3b executed): legal.rs = ONE
+      transcription (W5's, the correctness baseline: field-sides
+      mask + swap_ends_p ≡ false), the obstacle/spline family = W4's
+      splines.rs with W5's router semantics folded in, the solver
+      stack survives whole, the six fix set landed at its mapped
+      spots. **The five close classes** (fresh finisher, each with C
+      anchors): (1) multiedge — the real root cause was C's
+      compute_bb (neatoinit.c:1415) running for BOTH n_cc arms and
+      REPLACING GD_bb from node boxes + RAW ED_spl list points (the
+      router's curve cover excludes a parallel-edge bulge's inner
+      control points); (2) pgram — gen_poly_nodes' dy read bb.X where
+      C reads LL.y (pack.c:294-295), shifting the whole cell raster;
+      pack bbs = fresh compute_bb per component (pack.c:800-824);
+      (3) self-loop edge labels placed DURING routing
+      (splines.c:861-873) + makeSelfArcs updateBB/makePortLabels
+      (neatosplines.c:218-243); (4) ratio=fill — the postprocess bb
+      merge must not floor LL at the origin (C's translate-entry bb is
+      strictly positive after the fill scale, utils.c:641-647); (5)
+      html-table edge ports (shapes.c:2892-2897) + edge labels sized
+      through the parsed-HTML path. Plus the mid-wave finds: C's
+      map_edge keeps spl->sp/ep PRE-translate (the arrow mixed-frame
+      bug-for-bug, output.c), the chain walks must follow ED_to_virt's
+      forward LIFO (a position scan hang), pack shiftGraphs moves the
+      bezier-embedded endpoints. **Witness: PASS** (randiff batch B
+      600/600 reproduced personally; the Latin1 leg PROVEN DEV-004 —
+      5 ref runs 5 md5s, port deterministic with identical positions;
+      all 5 C anchors verified first-hand; zero test loosening) with
+      three close conditions, all executed: the neato|plain|Latin1
+      DEV-004 row (sweep + cross_validate), the master default-mode
+      regen over the 93-file corpus (healed the three disclosed
+      golden-absence reds; canon 123 / dot 93 / svg 30 / plain 15),
+      and landed(Neato) + neato groups 93/93/93 (my flip commit also
+      added the free gvc::layout Neato arm — the freeze class's third
+      instance, this time caught by the controller's own
+      neato_layout_is_landed pin before any merge). **Gates re-run
+      personally on master**: debug **488/0**, release **487/0**,
+      ignored 157/0, clippy 0, sweep dot+neato+twopi+osage 1851/1860
+      + 5 CRASH_FOR_CRASH + 4 DEV-004 + 0 failures. **Officials**
+      2026-10-07T02:23:07Z (ENGINE=neato, cores 2,3, rounds 5): per-
+      file 0.99–1.31, **TOTAL 1.04** — under the 2.0 ceiling; neato
+      essentially at parity on arrival (the 1.31 wideflat leg = the
+      stress solver's dense path, an optimization-phase target).
+      Worktree removed, branches deleted (w5-neato,
+      w5-neato-prealign) at this close. **Tier B (W6 circo ∥ W7 fdp)
+      UNLOCKED** — briefs + distills next; then W8 (sfdp) closes M2.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
