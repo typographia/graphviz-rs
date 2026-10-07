@@ -113,6 +113,8 @@ fn clust_node(
         st.clust_node.resize(cn + 1, false);
     }
     st.clust_node[cn] = true;
+    // SET_CLUST_NODE(cn) came with an agnode — the 0x70-class chunk
+    super::cshadow::new_node(cn);
     // :737-747 — the attrs: declare-with-"" if missing, then set on the
     // synthetic node itself
     for (attr, val) in [("label", ""), ("style", "invis"), ("shape", "box")] {
@@ -154,6 +156,9 @@ pub(crate) fn process_cluster_edges(
     st: &mut Fdp,
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
+    // the scratch's 0x70-class chunk stream: the two dtopen maps, the clg
+    // subgraph's eight, then the frees (utils.c:942-963's order)
+    super::cshadow::process_cluster_edges();
     // :939 — cmap = mkClustMap(g)
     let mut cmap = std::collections::HashMap::new();
     mk_clust_map(g, &[], &mut cmap, st, ctx);
@@ -197,8 +202,10 @@ pub(crate) fn process_cluster_edges(
         }
     }
 
-    // :953-956 — delete the originals (clg dict order = the mark order)
+    // :953-956 — delete the originals (clg dict order = the mark order);
+    // each agdelnode frees the node's creation chunk
     for n in originals {
+        super::cshadow::del_node(n);
         g.delete_node_everywhere(n);
     }
     // :957 — agclose(clg)

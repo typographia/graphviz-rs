@@ -537,6 +537,7 @@ impl<'a> Parser<'a> {
             None => self.fresh_identity(),
         };
         let mut g = Graph::new(kind, &name, strict);
+        g.parse_events.push(crate::cgraph::model::ParseEvent::GraphOpen);
         // gvContext() declares a *proto-graph* node default `label = "\N"`
         // (gvc.c: `agattr_text(NULL, AGNODE, "label", NODENAME_ESC)`), and
         // agmakedatadict copies the proto dict into every main graph it opens
@@ -711,7 +712,12 @@ impl<'a> Parser<'a> {
         let id = {
             let name = self.internal_name(IdKind::Node, &name);
             let path = self.path();
-            self.g().add_node(&path, &name)
+            let before = self.g().iter_nodes().count();
+            let id = self.g().add_node(&path, &name);
+            if self.g().iter_nodes().count() > before {
+                self.g().parse_events.push(crate::cgraph::model::ParseEvent::Node(id));
+            }
+            id
         };
         let port = match (port, sport) {
             (Some(p), Some(s)) => Some(format!("{p}:{s}")), // concatPort
@@ -767,6 +773,7 @@ impl<'a> Parser<'a> {
             None => self.fresh_identity(),
         };
         let idx = self.g().open_subgraph(&parent, Some(&name));
+        self.g().parse_events.push(crate::cgraph::model::ParseEvent::SubgraphOpen);
         let mut path = parent;
         path.push(idx);
         self.stack.push(Frame {

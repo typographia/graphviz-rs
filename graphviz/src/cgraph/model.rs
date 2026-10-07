@@ -396,6 +396,26 @@ pub struct Graph {
     /// root only: the layout layer's per-node positions, filled by
     /// [`crate::gvc::layout`] (see [`Layout`]).
     pub layout: Layout,
+    /// root only: the parse's allocation-order events (graph open,
+    /// subgraph open, node creation) in execution order — the fdp
+    /// engine's allocator shadow (`layout::fdp::cshadow`) replays them
+    /// to model the reference build's derived-node address order
+    /// (layout.c:466-469/:634's pointer comparisons).  Engine-blind:
+    /// the record is a fact of the parse; only fdp reads it.
+    pub parse_events: Vec<ParseEvent>,
+}
+
+/// One parse-time allocation-order event (see [`Graph::parse_events`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParseEvent {
+    /// `agopen` of the main graph (the 0x80-class record is untracked;
+    /// the event's dict churn is not).
+    GraphOpen,
+    /// `agsubg` — a subgraph's eight dict chunks.
+    SubgraphOpen,
+    /// `agnode` on a NEW node — one chunk, keyed by the node's
+    /// [`NodeId`] for the deletion free.
+    Node(NodeId),
 }
 
 /// The allowed charsets (C `CHAR_*`, const.h:186-189) — the classification
@@ -785,6 +805,7 @@ impl Graph {
             anon_seq: 0,
             graph_seq: 0,
             layout: Layout::default(),
+            parse_events: Vec::new(),
         }
     }
 
@@ -860,6 +881,7 @@ impl Graph {
             strict,
             nodes: Dict::new(),
             edges: Vec::new(),
+            parse_events: Vec::new(),
             subgraphs: Vec::new(),
             seq,
             attrs,

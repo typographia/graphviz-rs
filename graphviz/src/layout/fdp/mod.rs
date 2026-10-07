@@ -47,6 +47,7 @@
 //! missing byte oracle.
 
 pub(crate) mod clusteredges;
+pub(crate) mod cshadow;
 pub(crate) mod clustmap;
 pub(crate) mod comp;
 pub(crate) mod grid;
@@ -412,6 +413,9 @@ fn fdp_layout_inner(
     st: &mut Fdp,
     streams: &mut ProcessStreams,
 ) -> Result<(), LayoutFailure> {
+    // the allocator shadow replays the parse's 0x70-class chunk stream
+    // (the derived-node address order's determinant — see cshadow's doc)
+    cshadow::replay(&g.parse_events);
     // graph_init's do_graph_label slice (input.c:709) ran BEFORE the
     // engine in C: the ROOT record (input.c:830-876 — the root arm sets
     // the record and pos_flag, then returns before any border write).

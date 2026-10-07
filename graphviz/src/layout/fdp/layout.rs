@@ -59,6 +59,10 @@ pub(crate) struct LayoutInfo {
 /// dndata (fdp.h:74-80) plus the builtin fields a derived node carries.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Dn {
+    /// the shadowed `Agnode_t` chunk address — layout.c's pointer
+    /// comparisons (`hd > tl` :466-469, `n < other` :634) read THIS, not
+    /// the creation order.
+    pub addr: u64,
     /// `ND_clust(dn)` — the cluster path when this is a cluster image.
     pub clust: Option<Vec<usize>>,
     /// `ANODE(dn)` — the real node when this is a real-node image; a PORT
@@ -168,18 +172,30 @@ impl DerivedGraph {
     fn mk_derive_node(&mut self, name: &str) -> usize {
         let id = self.g.add_node(&[], name);
         if id == self.dn.len() {
-            self.dn.push(Dn::default());
+            // the NEW-node arm: the shadow's agnode chunk IS the
+            // Agnode_t address the C's pointer comparisons read
+            let addr = super::cshadow::derive_node();
+            self.dn.push(Dn {
+                addr,
+                ..Dn::default()
+            });
         } else {
-            self.dn[id] = Dn::default();
+            // the find arm allocates nothing — the Agnode_t POINTER is
+            // unchanged (only the dndata/ND_pos re-alloc zeroed)
+            let old = self.dn[id].addr;
+            self.dn[id] = Dn {
+                addr: old,
+                ..Dn::default()
+            };
         }
         id
     }
 
     /// `agedge(dg, tl, hd, NULL, 1)` on the strict digraph: find-or-create
-    /// with the pointer-ordered tail (layout.c:466-469 — the port's NodeId
-    /// is the address-order stand-in).
-    fn agedge(&mut self, tl: usize, hd: usize) -> (usize, bool) {
-        let (t, h) = if hd > tl { (tl, hd) } else { (hd, tl) };
+    /// with the pointer-ordered tail (layout.c:466-469 — the shadowed
+    /// chunk addresses ARE the C's pointer order).
+    fn agedge_ordered(&mut self, tl: usize, hd: usize, ta: u64, ha: u64) -> (usize, bool) {
+        let (t, h) = if ha > ta { (tl, hd) } else { (hd, tl) };
         match self.g.add_edge(&[], t, h, None) {
             EdgeSlot::New(i) => {
                 self.de_dist.push(0.0);
@@ -406,7 +422,9 @@ fn do_layout(
         let members = cc[ci].members.clone();
         // :831 — fdp_tLayout(cg, &xpms)
         let mut xpms = XParams::default();
+        super::cshadow::grid_open();
         super::tlayout::fdp_t_layout(&mut dg, &members, &mut xpms, st, streams, ci == 0);
+        super::cshadow::grid_close();
 
         // :832-849 — the cluster recursion + the port deletions (C walks
         // agfstnode with a saved next; the port snapshots)
@@ -469,6 +487,7 @@ fn do_layout(
         info.pack.fixed = bp;
         // pack.c:907 — compute_bb per component (the pack's input)
         dg.cc_bb = cc.iter().map(|c| compute_bb_component(&dg, c)).collect();
+        super::cshadow::put_graphs();
         pts = put_graphs(&dg, &cc, &info.pack);
         info.pack.fixed = None;
     } else {
@@ -519,6 +538,8 @@ fn derive_graph(
     ctx: &mut LayoutCtx,
 ) -> Option<DerivedGraph> {
     // :390-392 — the Verbose>=2 trace: the documented-unported channel
+    // :394 — agopen("derived"): the shadow's derived-graph dicts
+    super::cshadow::open_derived();
     let mut dg = DerivedGraph::new();
     // :394-400 — agopen + the zeroed gdata + GD_ndim
     // :404-406 — copyAttr of overlap/sep/K (FIND-ONLY on both sides)
@@ -646,8 +667,10 @@ fn derive_graph(
                 // :464-465 — collapsed to ONE derived node: skip
                 continue;
             }
-            // :466-469 — the pointer-ordered tail
-            let (de, _fresh) = dg.agedge(tl, hd);
+            // :466-469 — the pointer-ordered tail (the shadowed Agnode_t
+            // address order)
+            let (ta, ha) = (dg.dn[tl].addr, dg.dn[hd].addr);
+            let (de, _fresh) = dg.agedge_ordered(tl, hd, ta, ha);
             // :471-472 — ED_dist/ED_factor copied
             dg.de_dist[de] = st.edge_dist[root_e];
             dg.de_factor[de] = st.edge_factor[root_e];
@@ -682,7 +705,7 @@ fn derive_graph(
             dg.dn[dn].id = id;
             id += 1;
             // :501-504 — the pointer-ordered agedge
-            let (de, _fresh) = dg.agedge(m, dn);
+            let (de, _fresh) = dg.agedge_ordered(m, dn, dg.dn[m].addr, dg.dn[dn].addr);
             // :506-512
             dg.de_dist[de] = st.edge_dist[pp.e];
             dg.de_factor[de] = st.edge_factor[pp.e];
@@ -1131,7 +1154,7 @@ fn gen_ports(dg: &DerivedGraph, st: &Fdp, n: usize, er: &Erec, pp: &mut Vec<Port
     let mut angle = er.alpha;
     // :634-642 — the POINTER order decides the walk direction (the
     // port's NodeId is the address-order stand-in)
-    let (mut i, inc): (usize, i64) = if n < other {
+    let (mut i, inc): (usize, i64) = if dg.dn[n].addr < dg.dn[other].addr {
         (idx, 1)
     } else {
         let i = idx + cnt - 1;
@@ -1340,12 +1363,126 @@ pub(crate) fn fdp_splines(
 }
 
 /// `neato_set_aspect` (neatosplines.c:1101-1124) — the UNCONDITIONAL
-/// tail of fdp_layout (:1072): `_neato_set_aspect`'s ratio machinery is
-/// a no-op without `ratio`, then `ND_coord = 72 * ND_pos` for every node
-/// of the ROOT graph.
-pub(crate) fn neato_set_aspect_fdp(g: &mut Graph, st: &Fdp) -> Result<(), LayoutFailure> {
-    // the coord copy: g.layout.pos (points) = 72 * st.pos (inches)
+/// tail of fdp_layout (:1072): `_neato_set_aspect`'s ratio machinery
+/// (R_FILL/R_EXPAND/R_VALUE over the root's `ratio`/`size`, the landed
+/// [`crate::layout::neato::splines::neato_set_aspect_factors`] arms),
+/// then `ND_coord = 72 * ND_pos` for every node of the ROOT graph.
+pub(crate) fn neato_set_aspect_fdp(g: &mut Graph, st: &mut Fdp) -> Result<(), LayoutFailure> {
+    use crate::layout::neato::splines::{neato_set_aspect_factors, AspectState};
+    // setRatio (input.c:578-598) + getdoubles2ptf (input.c:476-498) —
+    // the reading is shared-engine-scope debt (ledger 48's AspectState
+    // seam note); the arms run through the landed factors pass
+    let ratio_kind = match g.attr(&[], AttrCat::Graph, "ratio") {
+        Some("fill") => 1,
+        Some("expand") => 2,
+        Some(other) => match other
+            .strip_prefix(|c: char| c == '=')
+            .and_then(|r| crate::common::strconv::c_strtod(r))
+            .or_else(|| crate::common::strconv::c_strtod(other))
+        {
+            Some((r, _)) if r > 0.0 => 3,
+            _ => 0,
+        },
+        None => 0,
+    };
+    let size = g.attr(&[], AttrCat::Graph, "size").and_then(|s| {
+        let (x, used) = crate::common::strconv::c_strtod(s)?;
+        match s[used..].strip_prefix(',') {
+            Some(rest) => {
+                let (y, _) = crate::common::strconv::c_strtod(rest)?;
+                Some((x * 72.0, y * 72.0))
+            }
+            None => Some((x * 72.0, x * 72.0)),
+        }
+    });
+    // the root's rows in the C's aspect-time state: ND_pos INCHES (the
+    // factors scale them in place), GD_bb POINTS (setBB ran), clusters'
+    // GD_bb POINTS, no labels yet (routing runs after)
     let n = g.iter_nodes().count();
+    let mut st_aspect = AspectState {
+        is_root: true,
+        ratio_kind,
+        ratio: None,
+        size,
+        flip: false,
+        nop: 0,
+        bb: g.layout.bb,
+        root_label: None,
+        clusters: st
+            .clust_list
+            .get(&Vec::new())
+            .into_iter()
+            .flatten()
+            .map(|path| {
+                let bb = st.bb(path);
+                crate::layout::neato::splines::AspectCluster {
+                    bb: (
+                        (
+                            crate::common::shape::POINTS_PER_INCH * bb.0 .0,
+                            crate::common::shape::POINTS_PER_INCH * bb.0 .1,
+                        ),
+                        (
+                            crate::common::shape::POINTS_PER_INCH * bb.1 .0,
+                            crate::common::shape::POINTS_PER_INCH * bb.1 .1,
+                        ),
+                    ),
+                    label_pos: None,
+                    children: Vec::new(),
+                }
+            })
+            .collect(),
+        pos: (0..n)
+            .map(|i| {
+                (
+                    st.pos.get(i).map(|p| p[0]).unwrap_or(0.0),
+                    st.pos.get(i).map(|p| p[1]).unwrap_or(0.0),
+                )
+            })
+            .collect(),
+        xlabels: Vec::new(),
+        edges: Vec::new(),
+        factors: None,
+    };
+    let out = neato_set_aspect_factors(&mut st_aspect);
+    if let Some((_xf, _yf)) = out.factors {
+        // ND_pos *= (xf, yf); scaleBB recursed over the clusters
+        for (i, p) in st_aspect.pos.iter().enumerate() {
+            if let Some(row) = st.pos.get_mut(i) {
+                row[0] = p.0;
+                row[1] = p.1;
+            }
+        }
+        st.set_bb(
+            &[],
+            (
+                (st_aspect.bb.0 .0 / crate::common::shape::POINTS_PER_INCH, st_aspect.bb.0 .1 / crate::common::shape::POINTS_PER_INCH),
+                (st_aspect.bb.1 .0 / crate::common::shape::POINTS_PER_INCH, st_aspect.bb.1 .1 / crate::common::shape::POINTS_PER_INCH),
+            ),
+        );
+        // GD_bb (points) scales too — the router and the emit read it
+        g.layout.bb = st_aspect.bb;
+        let top: Vec<Vec<usize>> = st
+            .clust_list
+            .get(&Vec::new())
+            .cloned()
+            .unwrap_or_default();
+        for (path, cl) in top.iter().zip(st_aspect.clusters.iter()) {
+            st.set_bb(
+                path,
+                (
+                    (
+                        cl.bb.0 .0 / crate::common::shape::POINTS_PER_INCH,
+                        cl.bb.0 .1 / crate::common::shape::POINTS_PER_INCH,
+                    ),
+                    (
+                        cl.bb.1 .0 / crate::common::shape::POINTS_PER_INCH,
+                        cl.bb.1 .1 / crate::common::shape::POINTS_PER_INCH,
+                    ),
+                ),
+            );
+        }
+    }
+    // the coord copy: g.layout.pos (points) = 72 * ND_pos (inches)
     let mut pos = vec![None; n];
     for (i, (id, _)) in g.iter_nodes().enumerate() {
         pos[i] = Some((
