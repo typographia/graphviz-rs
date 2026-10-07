@@ -209,6 +209,13 @@ pub(crate) struct Fdp {
     /// `DNODE(n)` (fdp.h:65 — ND_next): the CURRENT level's derived
     /// image; reset per layout() call (layout.c:819-820).
     pub dnode: Vec<Option<usize>>,
+    /// The WRITE EPOCH of each `dnode` slot — the level that set it.  The
+    /// C compares `DNODE(x) == dn` by Agnode_t POINTER, which cannot
+    /// alias across recursion levels; my per-level indices can (the
+    /// clust2 level-1 collapse: a stale internal image index equalled the
+    /// parent's cluster-image index).  The epoch restores the pointer
+    /// semantics: only same-level writes ever compare equal.
+    pub dnode_gen: Vec<Option<u64>>,
     /// `ED_dist`/`ED_factor` (fdpinit.c:71-72), root-edge indexed.
     pub edge_dist: Vec<f64>,
     pub edge_factor: Vec<f64>,
@@ -286,6 +293,7 @@ impl Fdp {
             clust_node: Vec::new(),
             parent: Vec::new(),
             dnode: Vec::new(),
+            dnode_gen: Vec::new(),
             edge_dist: Vec::new(),
             edge_factor: Vec::new(),
             edge_compound: Vec::new(),

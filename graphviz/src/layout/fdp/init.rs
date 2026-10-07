@@ -162,6 +162,7 @@ pub(crate) fn fdp_init_node_edge(
     }
     st.parent = vec![None; table_len];
     st.dnode = vec![None; table_len];
+    st.dnode_gen = vec![None; table_len];
     st.outline = vec![(0.0, 0.0); table_len];
     st.label = Vec::new();
     st.shape_name = Vec::new();

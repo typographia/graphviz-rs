@@ -117,11 +117,26 @@ fn do_rep(
     if dist > st.parms.mlimit {
         force = 0.0;
     }
+    let dbg = std::env::var("W7_DEBUG_X3").is_ok();
+    let pn = if dbg { Some(dg.g.node(p).name.clone()) } else { None };
+    let qn = if dbg { Some(dg.g.node(q).name.clone()) } else { None };
     let (dp_, dq_) = super::layout::disp_pair(dg, p, q);
     dq_[0] += xdelta * force;
     dq_[1] += ydelta * force;
     dp_[0] -= xdelta * force;
     dp_[1] -= ydelta * force;
+    if dbg {
+        let t = pn.as_deref().unwrap();
+        let u = qn.as_deref().unwrap();
+        if t.contains("6th Edition") || u.contains("6th Edition") {
+            let (tn, td) = if t.contains("6th Edition") {
+                (t, dp_)
+            } else {
+                (u, dq_)
+            };
+            eprintln!("RUN|{}|{}|{:?}|{:?}", tn, u, td[0], td[1]);
+        }
+    }
     ov
 }
 
@@ -163,15 +178,32 @@ fn apply_attr(
     let dout = dist - din;
     let x_k = X_PARAMS.with(|c| c.borrow().k);
     let force = dout * dout / ((x_k + din) * dist);
+    let (pn, qn) = if std::env::var("W7_DEBUG_X3").is_ok() {
+        (dg.g.node(p).name.clone(), dg.g.node(q).name.clone())
+    } else {
+        (String::new(), String::new())
+    };
+    if std::env::var("W7_DEBUG_X3").is_ok() && (pn.contains("6th Edition") || qn.contains("6th Edition")) {
+        eprintln!(
+            "ATTR|{}|{}|dist={:?}|din={:?}|f={:?}|deltas=({:?},{:?})",
+            pn, qn, dist, din, force, xdelta, ydelta
+        );
+    }
     let (dp_, dq_) = super::layout::disp_pair(dg, p, q);
     dq_[0] -= xdelta * force;
     dq_[1] -= ydelta * force;
     dp_[0] += xdelta * force;
     dp_[1] += ydelta * force;
+    if std::env::var("W7_DEBUG_X3").is_ok() {
+        let (nm, d) = if pn.contains("6th Edition") { (pn, dp_) } else { (qn, dq_) };
+        eprintln!("RUNA|{}|{:?}|{:?}", nm, d[0], d[1]);
+    }
     let _ = streams;
 }
 
 thread_local! {
+    /// the adjust-call counter for the W7_DEBUG_X2 disp dumps
+    static X_DBG_I: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
     /// xlayout.c:35-41 — `static xparams xParams = {60, 0.0, 0.3, 1.5, 0}`:
     /// the FILE static (its C row persists across components and across
     /// runs of one process — a positive -LC sticks).
@@ -197,6 +229,11 @@ fn adjust(
     marg: &crate::layout::neato::adjust::Expand,
 ) -> i32 {
     let mut overlaps = 0i32;
+    let names: Vec<String> = cv
+        .members
+        .iter()
+        .map(|&m| dg.g.node(m).name.clone())
+        .collect();
     for &n in cv.members.iter() {
         dg.dn[n].disp = [0.0, 0.0];
     }
@@ -215,6 +252,16 @@ fn adjust(
     if overlaps == 0 {
         return 0;
     }
+    if std::env::var("W7_DEBUG_X2").is_ok() {
+        eprintln!("DISPITER i={}", X_DBG_I.with(|c| c.get()));
+        X_DBG_I.with(|c| c.set(c.get() + 1));
+        for &m in cv.members.iter() {
+            eprintln!(
+                "D|{}|{:?}|{:?}",
+                dg.g.node(m).name, dg.dn[m].disp[0], dg.dn[m].disp[1]
+            );
+        }
+    }
     // :216-232 — the move: EXACT P_PIN skips; the (disp*temp)/len shape
     let temp2 = temp * temp;
     for &n in cv.members.iter() {
@@ -229,6 +276,9 @@ fn adjust(
             dg.dn[n].pos[1] += d1;
         } else {
             let len = len2.sqrt();
+            if std::env::var("W7_DEBUG_X2").is_ok() {
+                eprintln!("LEN {} {:?} len2={:?}", names[n], len, len2);
+            }
             dg.dn[n].pos[0] += d0 * temp / len;
             dg.dn[n].pos[1] += d1 * temp / len;
         }
@@ -285,7 +335,35 @@ fn x_layout(
             if temp <= 0.0 {
                 break;
             }
+            if std::env::var("W7_DEBUG_X").is_ok() {
+                eprintln!("XPRE|n={}|i={}|temp={:?}", nnodes, i, temp);
+                for &m in cv.members.iter() {
+                    eprintln!(
+                        "XN|{}|{:?}|{:?}|{:?}|{:?}",
+                        dg.g.node(m).name,
+                        dg.dn[m].pos[0],
+                        dg.dn[m].pos[1],
+                        dg.dn[m].width,
+                        dg.dn[m].height
+                    );
+                }
+            }
+            if std::env::var("W7_DEBUG_X2").is_ok() && i == 11 && nnodes == 41 {
+                eprintln!(
+                    "XPARAMS|x_ov={:?}|x_nonov={:?}|x_k={:?}|temp={:?}|marg=({:?},{:?},{})",
+                    x_ov,
+                    x_nonov,
+                    X_PARAMS.with(|c| c.borrow().k),
+                    temp,
+                    marg.x,
+                    marg.y,
+                    marg.do_add
+                );
+            }
             ov = adjust(dg, cv, st, streams, temp, x_ov, x_nonov, &marg);
+            if std::env::var("W7_DEBUG_X").is_ok() {
+                eprintln!("XPOST|n={}|ov={}", nnodes, ov);
+            }
             if ov == 0 {
                 break;
             }
@@ -293,6 +371,9 @@ fn x_layout(
         // :283 — the K GROWTH is on the LOCAL copy
         xpms.k += k0;
         try_i += 1;
+        if std::env::var("W7_DEBUG_X").is_ok() {
+            eprintln!("XTRY| try {} end ov {}", try_i, ov);
+        }
     }
     let _ = ctx;
     ov

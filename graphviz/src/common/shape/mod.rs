@@ -1111,10 +1111,17 @@ fn poly_init_inner(
                 let mut p = (r.0 * (skewdist + r.1 * gdistortion) + r.1 * gskew, r.1);
 
                 // orient P.x,P.y
-                let alpha = orientation * std::f64::consts::PI / 180.0 + p.1.atan2(p.0);
+                // arith.h:49 — `RADIANS(deg) = (deg)/180.0 * M_PI`:
+                // DIVIDE first (the multiply-first spelling is a
+                // different double by 1 ULP on odd degrees)
+                let alpha = orientation / 180.0 * std::f64::consts::PI + p.1.atan2(p.0);
                 sinx = alpha.sin();
                 cosx = alpha.cos();
-                let h = (p.0 * p.0 + p.1 * p.1).sqrt();
+                // shapes.c:2262 — `P.x = P.y = hypot(P.x, P.y)`: glibc's
+                // correctly-rounded hypot, NOT the naive sqrt(x*x+y*y)
+                // (a 1-ULP difference here flips fdp's inclusive
+                // `overlap` test and re-seeds the whole layout)
+                let h = p.0.hypot(p.1);
                 p.0 = h * cosx;
                 p.1 = h * sinx;
 

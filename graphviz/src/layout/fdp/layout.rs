@@ -404,9 +404,22 @@ fn do_layout(
     ctx: &mut LayoutCtx,
     counter: &mut usize,
 ) -> Result<i32, LayoutFailure> {
+    // the level epoch: `DNODE(n) = 0` (layout.c:819-820) erases the
+    // POINTER identity a child level leaves behind only for the CURRENT
+    // level's nodes — a stale DNODE from a sibling recursion still
+    // compares unequal to every node of THIS level (pointers cannot
+    // alias across live levels).  The epoch is that inequality, made
+    // explicit for the index-valued table.
+    let prev_epoch = LEVEL_EPOCH.with(|c| {
+        let prev = c.get();
+        c.set(prev + 1);
+        prev
+    });
+    let _epoch_guard = EpochGuard(prev_epoch);
     // :819-820 — initialize derived node pointers (g's own nodes)
     for (n, _) in g.iter_local_nodes(path) {
         st.dnode[n] = None;
+        st.dnode_gen[n] = None;
     }
 
     // :822-825 — dg = deriveGraph(g); NULL → return -1
@@ -442,6 +455,16 @@ fn do_layout(
                 }
                 // :841-846 — resize from BB(sg) (INCHES → the POINT pair)
                 let bb = st.bb(&sg);
+                if std::env::var("W7_DEBUG_X").is_ok() {
+                    eprintln!(
+                        "BB|n={}|LL={:?},{:?}|UR={:?},{:?}",
+                        dg.g.node(n).name,
+                        bb.0 .0,
+                        bb.0 .1,
+                        bb.1 .0,
+                        bb.1 .1
+                    );
+                }
                 dg.dn[n].width = bb.1 .0;
                 dg.dn[n].height = bb.1 .1;
                 let pt = (72.0 * bb.1 .0, 72.0 * bb.1 .1);
@@ -582,8 +605,10 @@ fn derive_graph(
             chk_pos(g, &sg, &mut dg, dn, &mut fix_bb, st, info);
         }
         // :419-421 — every member's DNODE = dn (the LAST cluster wins)
+        let ep = level_epoch();
         for (m, _) in g.iter_local_nodes(&sg) {
             st.dnode[m] = Some(dn);
+            st.dnode_gen[m] = Some(ep);
         }
         // :422-425 — the pinned centroid arm
         if dg.dn[dn].pinned != 0 {
@@ -625,6 +650,7 @@ fn derive_graph(
             // :438-447 — the real image with sizes/shape copied
             let dn = dg.mk_derive_node(&g.node(n).name);
             st.dnode[n] = Some(dn);
+            st.dnode_gen[n] = Some(level_epoch());
             dg.dn[dn].id = id;
             id += 1;
             dg.dn[dn].width = st.width[n];
@@ -759,7 +785,9 @@ fn port_name(gname: &str, st: &Fdp, pp: &Port) -> String {
         gname,
         st.nlist.iter().position(|&n| n == t).unwrap_or(0),
         st.nlist.iter().position(|&n| n == h).unwrap_or(0),
-        pp.e // AGSEQ(e) — the real edge's creation sequence
+        pp.e + 1 // AGSEQ(e) — the per-kind seq counter pre-increments,
+                 // so the first root edge is seq 1 (probes: clust2's
+                 // x->a0 = 7 at index 6; tiny1's x->a = 2 at index 1)
     )
 }
 
@@ -858,8 +886,14 @@ fn final_cc(
         bb = ((0.0, 0.0), (w as f64, h as f64));
         is_empty = true;
     }
-    // :123-131 — the root label grows the box in x ONLY
-    if let Some(l) = &st.root_label {
+    // :123-131 — GD_label(rg): the CURRENT level's graph label grows the
+    // box in x ONLY (the root's own label at the root level; a cluster's
+    // own label at its level — the nested-cluster collapse)
+    let level_label: Option<&crate::layout::neato::postproc::LabelPost> = match rg {
+        GraphRef::Root => st.root_label.as_ref(),
+        GraphRef::Cluster(_) => st.clust_label.get(path).and_then(|(l, _)| l.as_ref()),
+    };
+    if let Some(l) = level_label {
         is_empty = false;
         let d = l.dimen.0.round() - (bb.1 .0 - bb.0 .0);
         if d > 0.0 {
@@ -1056,6 +1090,19 @@ fn expand_cluster(dg: &DerivedGraph, st: &Fdp, n: usize) -> Vec<Port> {
                 "fdp: expandCluster's idx == sz assert failed (layout.c:689; idx {idx} != sz {sz})"
             );
         }
+        if std::env::var("W7_DEBUG_X").is_ok() {
+            eprintln!("PORTS n={} sz={}", dg.g.node(n).name, pp.len());
+            for p in pp.iter() {
+                let el = p.e;
+                eprintln!(
+                    "PT|{}->{}|{}|{:?}",
+                    real_tail(el),
+                    real_head(el),
+                    p.n,
+                    p.alpha
+                );
+            }
+        }
     }
     pp
 }
@@ -1169,11 +1216,19 @@ fn gen_ports(dg: &DerivedGraph, st: &Fdp, n: usize, er: &Erec, pp: &mut Vec<Port
         let el = dg.de_real[e][j];
         let (et, eh) = (real_tail(el), real_head(el));
         // pp[i].n = DNODE(agtail(el)) == n ? agtail(el) : aghead(el)
-        let pn = if st.dnode.get(et).copied().flatten() == Some(n) {
-            et
-        } else {
-            eh
-        };
+        let pn = if dnode_is(st, et, n) { et } else { eh };
+        if std::env::var("W7_DEBUG_X2").is_ok() {
+            eprintln!(
+                "GP|n={}|el={}|et={}|eh={}|det={:?}|deh={:?}|pn={}",
+                n,
+                el,
+                et,
+                eh,
+                st.dnode.get(et).copied().flatten(),
+                st.dnode.get(eh).copied().flatten(),
+                pn
+            );
+        }
         pp[i] = Port { e: el, n: pn, alpha: angle };
         i = (i as i64 + inc) as usize;
         angle += delta;
@@ -1193,6 +1248,31 @@ fn real_head(el: usize) -> NodeId {
 thread_local! {
     static REAL_TAIL: std::cell::RefCell<Vec<NodeId>> = std::cell::RefCell::new(Vec::new());
     static REAL_HEAD: std::cell::RefCell<Vec<NodeId>> = std::cell::RefCell::new(Vec::new());
+    /// the current `layout()` recursion depth tag (the do_layout entry
+    /// bumps it; the guard restores it on the way out)
+    static LEVEL_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// restores the level epoch when the recursive `layout()` returns.
+struct EpochGuard(u64);
+
+impl Drop for EpochGuard {
+    fn drop(&mut self) {
+        LEVEL_EPOCH.with(|c| c.set(self.0));
+    }
+}
+
+/// the CURRENT level's epoch (the writer's mark for `dnode`).
+fn level_epoch() -> u64 {
+    LEVEL_EPOCH.with(|c| c.get())
+}
+
+/// the `DNODE(x) == dn` test (layout.c:634 and genPorts' :634): the
+/// stored image compares equal ONLY when written by THIS level — the
+/// C's pointer identity across recursion levels.
+fn dnode_is(st: &Fdp, real: NodeId, dn: usize) -> bool {
+    st.dnode.get(real).copied().flatten() == Some(dn)
+        && st.dnode_gen.get(real).copied().flatten() == Some(level_epoch())
 }
 
 /// `putGraphs` (layout.c:877 / pack.c:891-928) — the neato-family
@@ -1230,7 +1310,7 @@ fn put_graphs(
             let mut out: Vec<Vec<(Option<crate::cgraph::model::Spline>, Pt)>> =
                     Vec::with_capacity(c.members.len());
             for &n in c.members.iter() {
-                let mut v: Vec<(
+                let v: Vec<(
                     Option<crate::cgraph::model::Spline>,
                     Pt,
                 )> = dg
