@@ -719,15 +719,14 @@ fn nop_failure_diagnostics_in_c_order() {
 #[test]
 fn layout_reports_unimplemented_engines() {
     let mut g = parse_dot("digraph{a}").expect("parse");
-    for engine in [Engine::Sfdp] {
-        // T1 moved the failure type to `crate::layout` with the contract;
-        // `Unimplemented` now carries the engine's canonical spelling, which
-        // is exactly the text the CLI's boundary message prints
-        assert_eq!(
-            layout(&mut g, engine),
-            Err(LayoutFailure::Unimplemented(engine.name()))
-        );
-    }
+    // T1 moved the failure type to `crate::layout` with the contract;
+    // `Unimplemented` now carries the engine's canonical spelling, which
+    // is exactly the text the CLI's boundary message prints.  (fdp left
+    // the list at W7, circo at W6.)
+    assert_eq!(
+        layout(&mut g, Engine::Sfdp),
+        Err(LayoutFailure::Unimplemented(Engine::Sfdp.name()))
+    );
 }
 
 /// Circo landed at W6 behind the plugin table; this entry routes to it
