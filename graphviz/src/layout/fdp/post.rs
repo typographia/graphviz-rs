@@ -115,7 +115,17 @@ pub(crate) fn gv_postprocess_fdp(
         et: st.edge_type,
         has_labels: st.has_labels,
         edge_labels_done: false,
-        force: false,
+        // late_bool(gp, force, true) (postproc.c:568) — the `forcelabels`
+        // attr's read, the twopi twin's spelling
+        force: {
+            if g.attr_def(&[], AttrCat::Graph, "forcelabels").is_none() {
+                true
+            } else {
+                crate::common::map_bool(
+                    g.attr(&[], AttrCat::Graph, "forcelabels").unwrap_or_default(),
+                )
+            }
+        },
     };
     let mut sink: np::DiagSink = Vec::new();
     // layout.c:1076 — gv_postprocess(g, 0): translate_drawing NEVER runs

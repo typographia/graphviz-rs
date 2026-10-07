@@ -464,6 +464,9 @@ fn update_bb(st: &mut PostState, pos: Pt, dimen: Pt, flip: bool) {
 /// patchwork they are unreachable — the engine creates no edge label
 /// records).
 fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
+    if std::env::var("W7_DEBUG_XL").is_ok() {
+        eprintln!("XLCALL| enter has_labels {:#x} edge_labels_done {}", st.has_labels, st.edge_labels_done);
+    }
     let has = st.has_labels;
     let et = st.et;
     let mut n_nlbls = 0usize; // # of unset node xlabels
@@ -594,6 +597,9 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
             .collect();
         out.sort_by_key(|&e| (st.edges[e].head_node, e));
         for e in out {
+            if std::env::var("W7_DEBUG_XL").is_ok() {
+                eprintln!("XLWALK| node {} edge {} spl {:?} lblset {}", id, e, st.edges[e].spl.is_some(), st.edges[e].label.as_ref().map(|l| l.set).unwrap_or(false));
+            }
             if let Some(l) = st.edges[e].label.clone() {
                 if l.set {
                     objs.push(Obj { pos: (0.0, 0.0), sz: (0.0, 0.0), lbl: None });
