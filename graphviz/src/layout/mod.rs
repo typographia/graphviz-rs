@@ -27,6 +27,7 @@ pub mod nop;
 pub(crate) mod osage;
 pub(crate) mod patchwork;
 pub mod support;
+pub(crate) mod circo;
 pub(crate) mod twopi;
 
 use std::borrow::Cow;

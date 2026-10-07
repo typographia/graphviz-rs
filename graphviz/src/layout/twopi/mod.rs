@@ -34,9 +34,9 @@
 //! [`twopi_layout`] across the module boundary (the nop precedent).
 
 pub(crate) mod circle;
-mod init;
+pub(crate) mod init;
 mod pack;
-mod splines;
+pub(crate) mod splines;
 
 use crate::cgraph::model::{AttrCat, Boxf, Graph, NodeId, Spline};
 use crate::common::shape::text;
@@ -46,7 +46,7 @@ use crate::layout::support::ccomps::{self, MarkStore};
 use crate::layout::{LayoutCtx, LayoutFailure};
 
 use circle::{Comp, Radial};
-use init::{NodeRow, Tables};
+use init::Tables;
 
 /// `twopi_layout` (twopiinit.c:71-153) — the engine entry behind
 /// [`LayoutEngine`].
@@ -447,7 +447,11 @@ fn adjust_component(
 /// C `poly.c`'s `shapeOf`-keyed view ([`NodeShape`]) from the engine row —
 /// the polygon vertices (points, CCW), the record box, or the genRound
 /// circle's stored-back pair.
-fn node_shape_of(g: &Graph, id: NodeId, row: &NodeRow) -> crate::layout::neato::poly::NodeShape {
+pub(crate) fn node_shape_of(
+    g: &Graph,
+    id: NodeId,
+    row: &crate::layout::twopi::init::NodeRow,
+) -> crate::layout::neato::poly::NodeShape {
     use crate::layout::neato::poly::NodeShape;
     let samplepoints = g
         .attr_def(&[], AttrCat::Node, "samplepoints")
@@ -507,7 +511,7 @@ pub(crate) struct SplineOut {
 /// (coord/dims/labels), the edge rows (splines + labels), the single graph
 /// row (GD_bb; twopi writes no GD_clust — `GD_n_cluster` stays 0 for this
 /// engine, so cluster boxes never render under it, probed).
-fn build_post_state(
+pub(crate) fn build_post_state(
     g: &Graph,
     rows: &Tables,
     spl: &SplineOut,
@@ -596,7 +600,7 @@ fn build_post_state(
 
 /// The emit-row fill (the dot engine's `attach_layout_rows` twin;
 /// renderers stay engine-blind, P23).
-fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &SplineOut) {
+pub(crate) fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &SplineOut) {
     let n_nodes = rows.nodes.len();
     let n_edges = rows.edges.len();
     g.layout.pos = vec![None; n_nodes];
@@ -678,7 +682,7 @@ fn attach_rows(g: &mut Graph, st: &PostState, rows: &Tables, spl: &SplineOut) {
 /// C runs it — inside `graph_init`, before the engine (input.c:709).  The
 /// caller transfers the fields onto the PostState it builds after the
 /// layout (the patchwork twin).
-fn root_graph_label(g: &Graph) -> (RootLabel, neato_post::DiagSink) {
+pub(crate) fn root_graph_label(g: &Graph) -> (RootLabel, neato_post::DiagSink) {
     let mut st = PostState {
         graphs: vec![neato_post::GraphPost::default()],
         ..PostState::default()
@@ -696,8 +700,8 @@ fn root_graph_label(g: &Graph) -> (RootLabel, neato_post::DiagSink) {
 }
 
 /// The init-time root label fields ([`root_graph_label`]).
-struct RootLabel {
-    label: Option<neato_post::LabelPost>,
-    label_pos: u8,
-    has_labels_bit: u8,
+pub(crate) struct RootLabel {
+    pub(crate) label: Option<neato_post::LabelPost>,
+    pub(crate) label_pos: u8,
+    pub(crate) has_labels_bit: u8,
 }

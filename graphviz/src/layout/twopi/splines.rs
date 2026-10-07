@@ -129,17 +129,19 @@ pub(crate) fn spline_edges_pos(
         p.0 -= off.0;
         p.1 -= off.1;
     }
-    // :841-842 — shiftClusters(g, GD_bb(g).LL): the bb shifts so LL is the
-    // origin; no clusters exist for this engine.
+    // :849 — shiftClusters(g, GD_bb(g).LL): the ROOT bb (and each cluster,
+    // of which this engine family has none) shifts by the POINTS offset
+    // GD_bb(g).LL itself — `UR -= offset; LL -= offset` per component
+    // (neatosplines.c:826-830).  The shift is by the RAW POINTS value, NOT
+    // by the PS2INCH round-trip the ND_pos translate uses, so the new LL is
+    // `LL - LL` = exactly 0 and the UR carries one subtraction's rounding.
+    // (Probed 2026-10-07, custom-record.gv -Kcirco: the post pass's Offset
+    // reads this bb; a /72*72 round-trip here leaves a 1-ulp residue that
+    // surfaces in -Tdot's record `rects`.)
     let mut bb: (Pt, Pt) = (
-        (
-            bb.0.0 - off.0 * shape::POINTS_PER_INCH,
-            bb.0.1 - off.1 * shape::POINTS_PER_INCH,
-        ),
-        (
-            bb.1.0 - off.0 * shape::POINTS_PER_INCH,
-            bb.1.1 - off.1 * shape::POINTS_PER_INCH,
-        ),
+        // LL - LL is exactly +0.0 (the fold seeds are finite)
+        (0.0, 0.0),
+        (bb.1.0 - bb.0.0, bb.1.1 - bb.0.1),
     );
     // :843 — spline_edges0(g, true)
     let mut out = SplineOut {

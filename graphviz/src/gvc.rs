@@ -152,7 +152,7 @@ impl Engine {
     /// compare the stub refusal against the reference's layout, which is
     /// not a gate (the group's golden dir appears when the wave lands).
     pub fn landed(self) -> bool {
-        !matches!(self, Engine::Fdp | Engine::Sfdp | Engine::Circo)
+        !matches!(self, Engine::Fdp | Engine::Sfdp)
     }
 }
 
@@ -413,6 +413,11 @@ struct OsageEngine;
 /// `Job::layout`'s audit note.
 struct TwopiEngine;
 
+/// The circo plugin object (gvlayout_neato_layout.c:118 — circo's row,
+/// `neatogen_features = {0}` like twopi's: no LAYOUT_USES_RANKDIR, so
+/// `GD_flip = 0` and the engine never flips).
+struct CircoEngine;
+
 /// The M0/M1 boundary as a plugin: a real upstream layout this build has not
 /// ported. Its `layout` is the loud refusal — upstream *succeeds* here
 /// (probed `-Kneato -Tcanon` on a pos-less graph), so the port refuses to
@@ -428,7 +433,7 @@ static NEATO_PLUGIN: NeatoEngine = NeatoEngine;
 static FDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Fdp);
 static SFDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Sfdp);
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
-static CIRCO_PLUGIN: UnportedEngine = UnportedEngine(Engine::Circo);
+static CIRCO_PLUGIN: CircoEngine = CircoEngine;
 
 impl LayoutEngine for DotEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -511,6 +516,20 @@ impl LayoutEngine for TwopiEngine {
     /// gvlayout.c:113-115); Rust ownership drops the engine's tables with
     /// the `layout()` call — the documented no-op analog (the patchwork
     /// twin).
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+
+impl LayoutEngine for CircoEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        // circo_layout (circularinit.c:227-236) — the circular pipeline
+        crate::layout::circo::circo_layout(g, ctx)
+    }
+
+    /// `gvlayout_engine_s.cleanup` — vtable fidelity (P25).  C's
+    /// `circo_cleanup` (circularinit.c:239-258) closes the derived graph and
+    /// frees the node/edge records only *after* emit (gvFreeLayout,
+    /// gvlayout.c:113-115); Rust ownership drops the engine's tables with
+    /// the `layout()` call — the documented no-op analog (the twopi twin).
     fn cleanup(&self, _g: &mut Graph) {}
 }
 
