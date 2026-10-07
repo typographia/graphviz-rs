@@ -152,10 +152,7 @@ impl Engine {
     /// compare the stub refusal against the reference's layout, which is
     /// not a gate (the group's golden dir appears when the wave lands).
     pub fn landed(self) -> bool {
-        !matches!(
-            self,
-            Engine::Neato | Engine::Fdp | Engine::Sfdp | Engine::Circo
-        )
+        !matches!(self, Engine::Fdp | Engine::Sfdp | Engine::Circo)
     }
 }
 
@@ -565,6 +562,7 @@ pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
         Engine::Patchwork => &PATCHWORK_PLUGIN,
         Engine::Osage => &OSAGE_PLUGIN,
         Engine::Twopi => &TWOPI_PLUGIN,
+        Engine::Neato => &NEATO_PLUGIN,
         other => return Err(LayoutFailure::Unimplemented(other.name())),
     };
     plugin.layout(g, &mut ctx)

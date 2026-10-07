@@ -394,6 +394,10 @@ const NONDETERMINISTIC_PLAIN: &[(&str, &str)] = &[
     // reference runs give five different outputs (md5-verified at the W3 gate)
     ("plain-osage", "Latin1.gv"),
     ("plain-twopi", "Latin1.gv"),
+    // W5: the same freed-label-buffer read under -Kneato — five consecutive
+    // reference runs give five different md5s (witness-verified at the W5
+    // close; the port is deterministic with identical position columns)
+    ("plain-neato", "Latin1.gv"),
 ];
 
 fn nondeterministic_plain(mode: &str, path: &str) -> bool {

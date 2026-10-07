@@ -28,7 +28,7 @@ LIST="${LIST:-$HERE/corpus.list}"
 # Latin1.gv's -Tplain label line: C prints freed-buffer bytes — five
 # consecutive reference runs give five different outputs (md5-verified at the
 # W2 fix wave), for the dot engine and the M2 engines alike (DEV-004).
-NONDETERMINISTIC=("dot|plain|Latin1.gv" "patchwork|plain|Latin1.gv" "osage|plain|Latin1.gv" "twopi|plain|Latin1.gv")
+NONDETERMINISTIC=("dot|plain|Latin1.gv" "patchwork|plain|Latin1.gv" "osage|plain|Latin1.gv" "twopi|plain|Latin1.gv" "neato|plain|Latin1.gv")
 
 # CRASH_FOR_CRASH (merge-notes item 6, lands with the W4 close): triples
 # where the REFERENCE crashes silently — rc 139 (SIGSEGV), empty stdout, no

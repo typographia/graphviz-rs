@@ -720,7 +720,7 @@ fn nop_failure_diagnostics_in_c_order() {
 #[test]
 fn layout_reports_unimplemented_engines() {
     let mut g = parse_dot("digraph{a}").expect("parse");
-    for engine in [Engine::Neato, Engine::Fdp, Engine::Sfdp, Engine::Circo] {
+    for engine in [Engine::Fdp, Engine::Sfdp, Engine::Circo] {
         // T1 moved the failure type to `crate::layout` with the contract;
         // `Unimplemented` now carries the engine's canonical spelling, which
         // is exactly the text the CLI's boundary message prints
@@ -729,6 +729,22 @@ fn layout_reports_unimplemented_engines() {
             Err(LayoutFailure::Unimplemented(engine.name()))
         );
     }
+}
+
+/// Neato landed at W5 behind the plugin table; this entry routes to it
+/// identically — the solver-driven layout gives every node a position
+/// (the neato family's rows fill through the shared attach path).
+#[test]
+fn neato_layout_is_landed() {
+    let mut g = parse_dot("graph { a -- b }").expect("parse");
+    layout(&mut g, Engine::Neato).expect("neato layout");
+    let n = g.iter_nodes().count();
+    assert_eq!(g.layout.pos.len(), n);
+    assert!(
+        g.layout.pos.iter().all(|p| p.is_some()),
+        "neato must place every node, got {:?}",
+        g.layout.pos
+    );
 }
 
 /// Patchwork landed at W2 behind the plugin table; this entry (the pre-`Job`
