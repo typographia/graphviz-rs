@@ -5055,9 +5055,12 @@ fn build(g: &Graph) -> io::Result<Model> {
 /// becomes the box size and no scale applies — probed: C still prints
 /// `graph 1 0 0`).
 fn apply_job_zoom(g: &Graph, model: &mut Model) {
+    // the C's sz = job->bb.UR − job->bb.LL — the SPAN, not the UR: the
+    // root graph label's postproc space drives bb.LL.y negative (crazy's
+    // multi-line label −266.4pt) and the size-fit reads the span
     if let Some(z) = crate::render::size_zoom(
         g.attr(&[], AttrCat::Graph, "size"),
-        (model.bb_ur.x, model.bb_ur.y),
+        (model.bb_ur.x - model.bb_ll.x, model.bb_ur.y - model.bb_ll.y),
     ) {
         model.zoom = z;
     }
