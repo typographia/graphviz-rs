@@ -8,6 +8,8 @@ use super::{Fdp, GraphRef};
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::layout::{LayoutCtx, LayoutFailure};
 
+type Pt = (f64, f64);
+
 /// The PostState build + `gv_postprocess(g, 0)` + the attach.
 pub(crate) fn gv_postprocess_fdp(
     g: &mut Graph,
@@ -77,21 +79,52 @@ pub(crate) fn gv_postprocess_fdp(
         .collect();
 
     // ---- the edges ----
+    // the label rows merge the init records (text/dimen) with the ROUTER's
+    // placement (ED_label->pos/set — clip_and_install's and makeSelfArcs'
+    // write-backs land on the layout rows): a label the router placed is
+    // SET and addXLabels must treat it as a fixed object, not re-place it
     let edges: Vec<np::EdgePost> = (0..g.edges.len())
         .map(|i| {
             let e = &g.edges[i];
-            let to_lp = |l: &crate::common::shape::text::TextLabel| np::LabelPost {
-                text: l.text.clone(),
-                pos: (0.0, 0.0),
-                dimen: l.dimen,
-                set: false,
+            let to_lp = |l: &crate::common::shape::text::TextLabel,
+                         pos: Option<Pt>,
+                         set: bool|
+             -> np::LabelPost {
+                np::LabelPost {
+                    text: l.text.clone(),
+                    pos: pos.unwrap_or((0.0, 0.0)),
+                    dimen: l.dimen,
+                    set,
+                }
             };
+            let row_pos = |r: &[Option<Pt>]| r.get(i).copied().flatten();
+            let row_set = |r: &[bool]| r.get(i).copied().unwrap_or(false);
             np::EdgePost {
                 spl: g.layout.splines.get(i).and_then(|s| s.as_ref().map(|x| x.list.clone())),
-                label: st.edge_label[i].as_ref().map(to_lp),
-                xlabel: st.edge_xlabel[i].as_ref().map(to_lp),
-                head_label: st.edge_head_label[i].as_ref().map(to_lp),
-                tail_label: st.edge_tail_label[i].as_ref().map(to_lp),
+                label: st.edge_label[i].as_ref().map(|l| {
+                    to_lp(
+                        l,
+                        row_pos(&g.layout.edge_label_pos),
+                        row_set(&g.layout.edge_label_set),
+                    )
+                }),
+                xlabel: st.edge_xlabel[i].as_ref().map(|l| {
+                    to_lp(l, row_pos(&g.layout.edge_xlabel_pos), false)
+                }),
+                head_label: st.edge_head_label[i].as_ref().map(|l| {
+                    to_lp(
+                        l,
+                        row_pos(&g.layout.head_label_pos),
+                        row_set(&g.layout.head_label_set),
+                    )
+                }),
+                tail_label: st.edge_tail_label[i].as_ref().map(|l| {
+                    to_lp(
+                        l,
+                        row_pos(&g.layout.tail_label_pos),
+                        row_set(&g.layout.tail_label_set),
+                    )
+                }),
                 tail_name: g.node(e.tail).name.clone(),
                 head_name: g.node(e.head).name.clone(),
                 tail_node: e.tail,

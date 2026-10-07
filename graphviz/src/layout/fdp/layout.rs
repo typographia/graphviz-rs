@@ -1203,28 +1203,52 @@ fn put_graphs(
     pinfo: &crate::layout::support::pack::PackInfo,
 ) -> Option<Vec<Pt>> {
     use crate::layout::support::pack::{poly_graphs_nodes, NodePackGraph, PackInfo};
+    // the derived node's coords in POINTS (compute_bb's domain)
+    let coord = |n: usize| (72.0 * dg.dn[n].pos[0], 72.0 * dg.dn[n].pos[1]);
+    let member: std::collections::HashSet<usize> =
+        cc.iter().flat_map(|c| c.members.iter().copied()).collect();
     let mut graphs: Vec<NodePackGraph> = cc
         .iter()
         .map(|c| {
             let bb = compute_bb_component(dg, c);
-            // no splines ride the fdp pack (the routing runs later) — but
-            // the per-node rows must EXIST (genPoly indexes out_edges[ni])
             let nodes: Vec<((f64, f64), f64, f64)> = c
                 .members
                 .iter()
                 .map(|&n| {
                     (
-                        (72.0 * dg.dn[n].pos[0], 72.0 * dg.dn[n].pos[1]),
+                        coord(n),
                         dg.dn[n].lw + dg.dn[n].rw,
                         dg.dn[n].ht,
                     )
                 })
                 .collect();
+            // genPoly's per-node out-edge lines (pack.c:386-389): one
+            // straight-line fill per out-edge, pt -> the HEAD's coord —
+            // doSplines is false (the routing runs after the pack), so
+            // every entry carries no spline and the landed fill_edge
+            // takes its line arm
+            let mut out: Vec<Vec<(Option<crate::cgraph::model::Spline>, Pt)>> =
+                    Vec::with_capacity(c.members.len());
+            for &n in c.members.iter() {
+                let mut v: Vec<(
+                    Option<crate::cgraph::model::Spline>,
+                    Pt,
+                )> = dg
+                    .out_edges(n)
+                    .into_iter()
+                    .filter(|&e| member.contains(&dg.g.edges[e].head))
+                    .map(|e| (None, coord(dg.g.edges[e].head)))
+                    .collect();
+                out.push(v);
+            }
             let n_out = nodes.len();
             NodePackGraph {
                 bb,
                 nodes,
-                out_edges: vec![Vec::new(); n_out],
+                out_edges: {
+                    let _ = n_out;
+                    out
+                },
             }
         })
         .collect();

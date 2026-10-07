@@ -1407,17 +1407,20 @@ pub fn make_self_edge(arcs: &mut [SelfArc], sizex: f64, sizey: f64, clip: &mut d
 
 /// `selfRight` (splines.c:984-1053).
 fn self_right(arcs: &mut [SelfArc], cnt: usize, stepx: f64, sizey: f64, clip: &mut dyn FnMut(usize, [Pt; 7])) {
-    let a0 = &arcs[0];
+    let (a0_np, a0_tp, a0_hp, a0_rw, a0_tp_s, a0_hp_s) = (
+        arcs[0].np, arcs[0].tp, arcs[0].hp, arcs[0].rw,
+        arcs[0].tail_side, arcs[0].head_side,
+    );
     let stepy = (sizey / 2.0 / cnt as f64).max(2.0);
-    let np = a0.np;
-    let (tp, hp) = (a0.tp, a0.hp);
+    let np = a0_np;
+    let (tp, hp) = (a0_tp, a0_hp);
     let mut sgn = if tp.1 >= hp.1 { 1.0 } else { -1.0 };
-    let mut dx = a0.rw;
+    let mut dx = a0_rw;
     let mut dy = 0.0f64;
     // the point_pair adjustment (splines.c:1005-1010): the top-right/
     // bottom-right corner pairs — exact box corners share the other port's
     // y — run the arc the other way
-    let pair = convert_sides_to_points(a0.tail_side, a0.head_side);
+    let pair = convert_sides_to_points(a0_tp_s, a0_hp_s);
     if (pair == 32 || pair == 65) && tp.1 == hp.1 {
         sgn = -sgn;
     }
@@ -1441,6 +1444,9 @@ fn self_right(arcs: &mut [SelfArc], cnt: usize, stepx: f64, sizey: f64, clip: &m
         if let Some(dim) = arc.label_dimen {
             let width = if arc.flip { dim.1 } else { dim.0 };
             arc.label_pos = Some((np.0 + dx + width / 2.0, np.1));
+            if std::env::var("W7_DEBUG_SELF").is_ok() {
+                eprintln!("SELF|R| np {a0_np:?} dx {dx} width {width} stepx {stepx} rw0 {a0_rw}");
+            }
             if width > stepx {
                 dx += width - stepx;
             }
