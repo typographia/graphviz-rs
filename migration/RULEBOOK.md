@@ -1319,6 +1319,29 @@ single-entry `gvlayout` plugin API:
       init_job_viewport — the svg/dot/gv outputs never print it).  State:
       sweep fdp 469/485 accounted (crazy 3/4 formats), randiff 600/600
       both configs, all gates green, branch w7-fdp @ a3946d6.
+      RULING 2's FINAL SLICE (2026-10-08, commits 7dbf754+): crazy -Tplain
+      CLOSED — the viewport zoom read the bb's UR instead of the SPAN
+      (UR − LL): the C's sz = job->bb.UR − job->bb.LL (emit.c:3367-3377)
+      and the root graph label's postproc space (postproc.c:646, the
+      multi-line label's padded 266.4pt) drives bb.LL.y NEGATIVE — the
+      span then exceeds the UR by exactly that space.  crazy =
+      byte-identical on ALL FIVE formats.  THE OLDARROWS/LDBXTRIED/SDH
+      RESIDUE — the boundary evidence, measured on complete fixed-site
+      traces (msfix_*.txt recipe): the derives carve FRESH-ASCENDING
+      (oldarrows' DNs 0x708b60, 0x716bc0, ... ascending) while the
+      traced 0x70 fastbin holds TEN UNPOPPED holes — the real malloc
+      skipped a non-empty same-class fastbin — the only glibc mechanism =
+      malloc_consolidate fired by the UNTRACED cross-class allocations
+      (every >0x80-byte request consolidates the fastbin into the
+      unsorted bin, where the holes merge with adjacent chunks and leave
+      the class), which the 0x70-only tracer cannot observe — the
+      consolidation-timing boundary of the ruling's escape hatch, with
+      the trigger class identified.  The exact model requires the full
+      cross-class stream per input (an every-malloc gdb trace with size
+      conditions — feasible but a fresh calibration campaign).  State:
+      sweep fdp 472/485 + 1 DEV-004 skip + 12 failures (the 3 files × 4),
+      randiff 600/600 both configs, all gates green, branch w7-fdp @
+      7dbf754.
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
