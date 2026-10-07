@@ -1210,6 +1210,38 @@ single-entry `gvlayout` plugin API:
       w5-neato-prealign) at this close. **Tier B (W6 circo ∥ W7 fdp)
       UNLOCKED** — briefs + distills next; then W8 (sfdp) closes M2.
 
+  48. *W7 (fdp) in-flight ledger (2026-10-07, implementer round)*:
+      three entries. (a) **forcelabels** — gv_postprocess's label_params_t
+      .force = late_bool(gp, "forcelabels", true) (postproc.c:568); the
+      fdp port's PostState originally hardcoded force=false and the xlabel
+      placer dropped crowded edge labels (dfa: 12/20 placed + the
+      "exterior labels" warning vs the reference's silent 20/20); fixed
+      in the fdp post build with the twopi twin's spelling — recorded
+      because EVERY neato-family engine landing must re-derive this read,
+      the third instance of the class. (b) **P11's single-edge ED_count
+      mystery** — on `cluster_a -- x; ... splines=compound` (ONE clone
+      edge after processClusterEdges), the reference enters
+      compoundEdges' routing arm with ED_count(clone) = 1 although the
+      equivalence walk provably runs once with leader == e (which leaves
+      the count 0); gdb-verified count=1 at clusteredges.c:227 with
+      to_virt NULL; the source-level writer was not found in one session.
+      The R2 pin uses the MULTIEDGE spelling where both sides' counts
+      agree (2) and the arm is taken. (c) **the W7 malloc-order
+      question** — layout.c's `hd > tl` (:466-469) and genPorts' `n <
+      other` (:634) compare glibc heap addresses of the DERIVED graph's
+      nodes; the order is byte-observable (float accumulation order →
+      ulps → amplified positions) and is a deterministic function of the
+      run's allocation stream, whose tcache state at deriveGraph carries
+      PARSE-era chunks (traced: Heawood's two 0x70-class holes were
+      allocated at parse time, freed, re-alloc'd and re-freed before the
+      derived-node allocations consume them LIFO). The controller ruled
+      (b) a bounded allocator model; the one-session time-box could not
+      close it — the bin state at deriveGraph depends on the PARSER's
+      allocation/free stream, which the engine transcription does not
+      bound (the model mechanics themselves FIT: given the bin state, the
+      tcache LIFO + fresh-ascending pattern reproduced the traced
+      derived-node order exactly). Status: W7 unmerged pending the
+      controller's next ruling on (b)'s scope.
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from

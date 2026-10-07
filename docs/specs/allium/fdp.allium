@@ -115,19 +115,31 @@
 --   stderr "Error: node "a" is contained in two non-comparable clusters
 --   "cluster_2" and "cluster_1"", and the graph STILL EMITS (canon on
 --   stdout) - the engine aborts internally, gvLayout cannot see it.
+--   (W7 tend, approved 2026-10-07: the probe's input needs the SUBGRAPH
+--   keyword - `digraph { a -> b; subgraph cluster_1 { a } subgraph
+--   cluster_2 { a } }`; the bare `cluster_1 { a }` spelling declares a
+--   NODE named cluster_1 and the error never fires.)
 -- P8 node pos="1,xyz" -> "Warning: node a, position 1,xyz, expected two
 --   floats", rc 0, canon keeps the attr.
 -- P9 coincident pinned nodes (pos="0,0!" twice) -> "Warning: Overlap
 --   value "prism" unsupported - ignored", rc 0 (PrismDegradation).
 -- P10 a node sharing a name with a sibling cluster
---   (`subgraph cluster_x { c } cluster_x`) -> rc 134 SIGABRT, LIVE assert
---   `bitarray_get: Assertion 'index < self.size_bits'`
---   (util/bitarray.h:66), deterministic 6/6; MALLOC_PERTURB_ does not
---   change it (the trigger is the double ND_id, not uninit memory).
+--   (`graph { subgraph cluster_x { c } cluster_x; }` - the trailing
+--   cluster_x is a NODE declaration whose name equals the sibling
+--   cluster's) -> rc 134 SIGABRT, LIVE assert
+--   `bitarray_get: Assertion 'index < self.size_bits && "out of bounds
+--   access"'` (util/bitarray.h:66), deterministic 6/6; MALLOC_PERTURB_
+--   does not change it (the trigger is the double ND_id, not uninit
+--   memory).  (W7 tend, approved 2026-10-07.)
 -- P11 a legit cluster edge (-Gsplines=compound) -> rc 134 SIGABRT,
 --   LIVE assert `gv_list_get_: Assertion 'index < list.size'`
 --   (util/list.c:211) from compoundEdges' LIST_FRONT on an EMPTY
---   objectList (clusteredges.c:227).
+--   objectList (clusteredges.c:227).  (W7 tend, approved 2026-10-07:
+--   the pin uses the MULTIEDGE spelling - `cluster_a -- x; cluster_a
+--   -- x; ... splines=compound` - so the equivalence class makes
+--   ED_count > 0 and both sides take compoundEdges' arm; the
+--   single-edge spelling leaves the port's count at 0 while the
+--   reference reads 1 - see the W7 ledger's P11 note.)
 -- P12 legit cluster edges (cluster_x -- cluster_y, cluster_x -- e) ->
 --   rc 0 and canon IDENTICAL to the input (the synthetic __N: nodes are
 --   undone by undoClusterEdges at emit, output.c:404).
