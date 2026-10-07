@@ -1,0 +1,1595 @@
+-- allium: 3
+-- fdp.allium
+--
+-- Scope: THE W7 DELTA - the fdp engine of Graphviz 16.1.0, distilled as a
+--   delta over the landed neato-family surfaces.  lib/fdpgen is the whole
+--   named source: fdpinit.c 158 + layout.c 1078 + tlayout.c 601 +
+--   xlayout.c 342 + grid.c 248 + clusteredges.c 270 + comp.c 134 + the
+--   six headers (~300 lines; dbg.c 350 is #ifdef DEBUG and excluded).
+--   There is NO hedges.c and NO xbounds.c in 16.1.0 - the wave brief's
+--   guesses name files that do not exist (see the reconciliation notes).
+--   fdp registers as a sibling of neato in the SAME plugin
+--   (gvlayout_neato_layout.c:113 {LAYOUT_FDP, "fdp", 0,
+--   &fdpgen_engine, &neatogen_features} - flags 0, so GD_flip = 0 and
+--   rankdir is INERT end to end, probe 2026-10-07).
+-- SHARED WITH neato.allium (referenced, NOT re-distilled; fdp consumes
+--   the W5-landed solver stack at its call shape - the standing
+--   one-transcription-per-C-family ruling): setSeed's grammar and clock
+--   corner (neato.allium StartSeedRule - but fdp calls setSeed DIRECTLY,
+--   never checkStart, so the N_pos warning, initRegular and the
+--   checkStart srand48 do NOT exist on this engine); get_inputscale
+--   (PsinputscaleRule); sepFactor/esepFactor and the whole
+--   removeOverlapAs/normalize/simpleScale/vAdjust family
+--   (adjust-overlap.allium); splineEdges/spline_edges1/spline_edges_/Nop
+--   and the ortho router boundary (neato.allium + the W1 splines.rs
+--   seam); neato_set_aspect/_neato_set_aspect (the AspectState seam,
+--   osage.allium RatioBranchRule); putGraphs/getPackInfo/
+--   graphviz_node_induce (ccomps-pack.allium); gv_postprocess (W1
+--   postproc.rs); the three RNG streams (rng-contract.allium); late_int/
+--   late_double/mapbool/setEdgeType scanners (the landed strconv.rs).
+-- THIS FILE PINS THE REST: the entry pipeline and its failure early
+--   return; fdp's own init order (processClusterEdges BEFORE the node
+--   count); the K attribute family (graph `K` -> spring constant AND the
+--   default edge len); node pos/pin parsing; the cluster recursion
+--   (deriveGraph / findCComp / expandCluster / ports); the two-phase
+--   force model (tlayout's point-node phase over the grid or O(n^2),
+--   xlayout's overlap-expansion phase) with EVERY float shape and BOTH
+--   RNG draw orders (drand48 initial placement, rand() coincidence
+--   jitter); the overlap="n:mode" split parser and its
+--   removeOverlapAs-SKIPPED-when-clear corner; the prism build truth
+--   (the GTS arm is compiled out, so fdp's DEFAULT overlap resolution
+--   warns and degrades to Voronoi); the fdpSplines dispatch incl. the
+--   cluster-edge line-segment fallback; the canon-visible mutations and
+--   crash corners (both probe-pinned LIVE asserts); the complete
+--   diagnostic inventory.
+-- Source of truth: the C at /home/nzinfo/src.svg/graphviz-16.1.0 -
+--   lib/fdpgen/*.{c,h} plus every shared helper the engine calls,
+--   re-read at the cited line: lib/common/{utils.c, const.h, types.h,
+--   macros.h, args.c, globals.c, output.c}, lib/neatogen/{neatoinit.c,
+--   adjust.c, neatosplines.c, adjust.h}, lib/pack/pack.c,
+--   plugin/neato_layout/gvlayout_neato_layout.c, lib/util/{alloc.h,
+--   list.c, bitarray.h}, config.h, and the reference binary
+--   cross-validate/ref-root/bin/dot (16.1.0; every probe below is dated
+--   2026-10-07 and reproducible against it).
+-- Port counterpart (W7 wave): layout/fdp/ (new module) wiring the landed
+--   common/rng.rs (drand48 + the unseeded rand() process stream),
+--   layout/neato/state.rs (setSeed, setEdgeType, scanners), layout/neato/
+--   adjust.rs (removeOverlapAs family), layout/neato/splines.rs
+--   (spline_edges_ + AspectState + the ortho boundary),
+--   support/pack.rs (putGraphs), layout/postproc.rs, and
+--   common/glibc_qsort.rs only via the SHARED qsort contract (fdp's one
+--   qsort site sorts plain C doubles with no ties in the accepted
+--   corpus; see QsortSite).
+-- Excludes: dotneato_postprocess/gv_postprocess internals (W1);
+--   removeOverlapAs/normalize/simpleScale/vAdjust internals
+--   (adjust-overlap.allium - only fdp's CALL CONTRACT is pinned here);
+--   spline_edges_/makeObstacle/getPath/makeSpline/Plegal_arrangement
+--   geometry (the W5 router; fdp owns only its compoundEdges wrapper in
+--   clusteredges.c); processClusterEdges/undoClusterEdges internals
+--   beyond the model-mutation inventory (lib/common/utils.c - the
+--   emit-side round trip is the W1 emit surface); putGraphs internals
+--   (ccomps-pack.allium); dbg.c (DEBUG-only, no port surface); memory
+--   management (freeDeriveNode/freeDerivedGraph/fdp_cleanup - no port
+--   surface, the M1 documented no-op).
+--
+-- ## build truth (re-verified 2026-10-07)
+--
+-- config.h:123 HAVE_GTS UNDEF (and SFDP undefined with it).  Consequence
+--   traced to the C: adjust.c's adjustMode table keeps the FIRST prism
+--   row ({AM_PRISM, "prism", "prism"}, :777-778) compiled OUT and the
+--   LAST row ({AM_PRISM, "prism", 0}, :797) compiled IN - so the spelling
+--   "prism" still MATCHES (strncasecmp prefix arm, :823-825), but
+--   ap->print == NULL fires
+--   agwarningf("Overlap value \"prism\" unsupported - ignored\n",
+--   :826-829) and REASSIGNS ap = &adjustMode[1] = {AM_VOR, "voronoi",
+--   "Voronoi"} BEFORE the mode is stored (:830-832).  fdp's DEFAULT
+--   overlap resolution is exactly "9:prism" (xlayout.c:33), so the
+--   removeOverlapAs arm of a persistently-overlapping layout warns and
+--   degrades to Voronoi/vAdjust (probe 2026-10-07: two coincident pinned
+--   nodes -> the warning, rc 0).  Contrast sfdp, which hits the GTS wall
+--   directly (probe: the same graph under -Ksfdp -> rc 1
+--   "Error: remove_overlap: Graphviz not built with triangulation
+--   library") - fdp never reaches fdpAdjust; the AM_PRISM dispatch arm
+--   (adjust.c:938-940) is compiled out.  ORTHO is compiled in
+--   (config.h:292), so splines=ortho reaches the REAL orthoEdges under
+--   fdp (probe rc 0; the "Orthogonal edges not yet supported" warning of
+--   neatosplines.c:809 is dead, the osage.allium ruling 1 class).
+--
+-- ## probe record (2026-10-07, cross-validate/ref-root/bin/dot)
+--
+-- P1 `graph {}` -Kfdp -Tcanon -> rc 0, the M0 default canon
+--   (`node [label="\N"];`); -Tplain -> `graph 1 0.75 0.5` (the
+--   finalCC empty arm).  NO early return: the engine init runs on the
+--   empty graph (osage shape, NOT the circo/twopi shape).
+-- P2 default 4-node run -Tplain, twice -> byte-IDENTICAL (the srand48(1)
+--   default seed is the only entropy).
+-- P3 -Gstart=self -> "Warning: fdp does not support start=self -
+--   ignoring" on stderr, rc 0; -Tplain output DIVERGES across a 1.2 s
+--   sleep (the time(NULL) reseed), same-second runs coincide.
+-- P4 -Gstart=regular -> no warning; -Tplain DIVERGES across 1.2 s
+--   (the same clock arm).
+-- P5 -Gstart=123 -> byte-identical across runs (deterministic).
+-- P6 -Gstart=random -> canon gains `graph [start=1791342956];` (the
+--   ITOS writeback; rng-contract deviation shape).
+-- P7 two clusters claiming one node at different depths -> rc 1,
+--   stderr "Error: node "a" is contained in two non-comparable clusters
+--   "cluster_2" and "cluster_1"", and the graph STILL EMITS (canon on
+--   stdout) - the engine aborts internally, gvLayout cannot see it.
+-- P8 node pos="1,xyz" -> "Warning: node a, position 1,xyz, expected two
+--   floats", rc 0, canon keeps the attr.
+-- P9 coincident pinned nodes (pos="0,0!" twice) -> "Warning: Overlap
+--   value "prism" unsupported - ignored", rc 0 (PrismDegradation).
+-- P10 a node sharing a name with a sibling cluster
+--   (`subgraph cluster_x { c } cluster_x`) -> rc 134 SIGABRT, LIVE assert
+--   `bitarray_get: Assertion 'index < self.size_bits'`
+--   (util/bitarray.h:66), deterministic 6/6; MALLOC_PERTURB_ does not
+--   change it (the trigger is the double ND_id, not uninit memory).
+-- P11 a legit cluster edge (-Gsplines=compound) -> rc 134 SIGABRT,
+--   LIVE assert `gv_list_get_: Assertion 'index < list.size'`
+--   (util/list.c:211) from compoundEdges' LIST_FRONT on an EMPTY
+--   objectList (clusteredges.c:227).
+-- P12 legit cluster edges (cluster_x -- cluster_y, cluster_x -- e) ->
+--   rc 0 and canon IDENTICAL to the input (the synthetic __N: nodes are
+--   undone by undoClusterEdges at emit, output.c:404).
+-- P13 -Grankdir=LR vs unset -> IDENTICAL -Tplain output (rankdir inert).
+-- P14 -Gsplines= (empty, GRAPH level) -> -Tplain emits NO edge lines
+--   (unrouted edges are dropped by the plain emitter).
+-- P15 -Lbad -> "Warning: unknown flag -Lbad - ignored", rc 0;
+--   -Lmabc -> "Error: bad value in flag -Lmabc - ignored" + the usage
+--   dump, rc 1.
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+-- const.h:234-240 - the REAL bit ladder (x<<1, read through the
+--   macros.h:25 EDGE_TYPE mask (7 << 1)).  Same value set osage.allium
+--   pins; NOTE circogen.allium's EdgeTypeBits lists a different order -
+--   const.h is authoritative and osage/fdp agree.  The ladder ORDER is
+--   load-bearing twice in fdp: fdpSplines' `et > EDGETYPE_ORTHO` gate
+--   (layout.c:1041 - SPLINE and COMPOUND only) and layout.c:1074's
+--   `!= EDGETYPE_NONE` gate around the whole spline stage.
+enum EdgeTypeBits {
+    edge_none                              -- EDGETYPE_NONE     (0 << 1)
+    | edge_line                            -- EDGETYPE_LINE     (1 << 1)
+    | edge_curved                          -- EDGETYPE_CURVED   (2 << 1)
+    | edge_pline                           -- EDGETYPE_PLINE    (3 << 1)
+    | edge_ortho                           -- EDGETYPE_ORTHO    (4 << 1)
+    | edge_spline                          -- EDGETYPE_SPLINE   (5 << 1)
+    | edge_compound                        -- EDGETYPE_COMPOUND (6 << 1)
+}
+
+-- neato.h:27-30 via setSeed (neatoinit.c:918-952) - the SAME resolution
+--   neato.allium StartSeedRule pins, called here with dflt INIT_RANDOM
+--   (tlayout.c:169).  The INIT_* NUMBERS are load-bearing once: the
+--   start=self arm's `T_seed = DFLT_smode` stores the numeric
+--   INIT_RANDOM (2) into the seed slot - a DEAD store (T_seed is only
+--   read under T_smode == INIT_RANDOM, which self is not).
+enum StartKind {
+    start_self                             -- INIT_SELF = 0
+    | start_regular                        -- INIT_REGULAR = 1
+    | start_random                         -- INIT_RANDOM = 2 (the dflt)
+}
+
+-- const.h:247-249.  ND_pinned holds these EXACT ints and the tests
+--   discriminate by shape: tlayout's updatePos skips `pinned & P_FIX`
+--   (BITWISE - P_SET=1 fails, P_FIX=2 and P_PIN=3 pass, tlayout.c:320);
+--   xlayout's adjust skips `pinned == P_PIN` (EXACT equality -
+--   P_SET/P_FIX move, tlayout.c:218); initPositions' hasPos tests
+--   `pinned > 0` (macros.h:18); findCComp collects `== P_PIN` exactly
+--   (comp.c:93).
+enum PinKind {
+    p_none                                 -- 0
+    | p_set                                -- P_SET = 1 (position supplied)
+    | p_fix                                -- P_FIX = 2 (fixed by layout)
+    | p_pin                                -- P_PIN = 3 (position fixed)
+}
+
+------------------------------------------------------------
+-- Value Types
+------------------------------------------------------------
+
+-- BB(g) of the gdata (fdp.h:33) - the bounding box in INCHES; GD_bb is
+--   its POINTS image, written only by setBB (layout.c:926-939) after
+--   evalPositions.  Every layout-internal coordinate is INCHES; the
+--   PS2INCH/POINTS_PER_INCH (geom.h:58/:64, /72 and *72) boundaries are
+--   pinned where they bite (finalCC, setBB, sepFactor, chkPos,
+--   initialPositions).
+value Boxf {
+    ll_x: Decimal
+    ll_y: Decimal
+    ur_x: Decimal
+    ur_y: Decimal
+}
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity FdpRun {
+    engine_entry: Boolean                  -- the fdp_layout call
+                                           --   (layout.c:1063-1078)
+    ndim: Integer                          -- Ndim = GD_ndim(root), the
+                                           --   clamp of rule DimClamp
+    edge_type: EdgeTypeBits                -- the setEdgeType(g,
+                                           --   EDGETYPE_LINE) store
+                                           --   (layout.c:1004)
+    psinputscale: Decimal                  -- get_inputscale(g), saved and
+                                           --   restored (:1065-1077)
+    start: StartKind                       -- setSeed(g, INIT_RANDOM, &seed)
+                                           --   (tlayout.c:169)
+    seed: Integer                          -- the srand48 argument; 1 unless
+                                           --   a digit-led `start`
+    time_seeded: Boolean                   -- the clock corner fired
+                                           --   (self/regular/garbage/
+                                           --   random-without-digits)
+    k_spring: Decimal                      -- D_K = T_K, the resolved `K`
+                                           --   graph attr (tlayout.c:163)
+                                           --   - ALSO the default edge len
+                                           --   (fdpinit.c:72)
+    maxiters: Integer                      -- DFLT 600 or the attr
+    pass1: Integer                         -- unscaled * maxiters / 100
+    use_grid: Boolean                      -- -Lg flips off (default ON)
+    use_new: Boolean                       -- -LO flips off (default ON)
+    num_iters: Integer                     -- -Ln; -1 = split by pass1
+    unscaled: Integer                      -- -LU, default 50 (%)
+    c_repulsion: Decimal                   -- -LC as read (default 0.0 =
+                                           --   "use xlayout's 1.5")
+    t0_cli: Decimal?                       -- -LT (null = unset sentinel)
+    tfact: Decimal                         -- -LT*, default 1.0
+    mlimit: Decimal                        -- -Lm, default HUGE_VAL
+    has_clust_edge: Boolean                -- the CL_EDGE_TAG record
+                                           --   (macros.h:24; set by
+                                           --   processClusterEdges,
+                                           --   utils.c:924-928)
+    failed: Boolean                        -- the two-non-comparable-clusters
+                                           --   early return
+                                           --   (layout.c:1069-1071)
+    cluster_count: Integer                 -- GD_n_cluster(root)
+    bb: Boxf?                              -- GD_bb(root) in points, set by
+                                           --   setBB (layout.c:935)
+
+    ports: FdpPort with run = this
+    derived: FdpDerivedNode with run = this
+}
+
+-- One derived node of one recursion level (dndata, fdp.h:74-80; the
+--   derived GRAPH itself - agopen("derived", Agstrictdirected),
+--   layout.c:394 - is the per-level container).  A node may be a
+--   CLUSTER image (ND_clust set, ANODE null), a real-node image
+--   (ANODE set), a PORT (both null - IS_PORT, fdp.h:87), or - the
+--   NameCollisionCrash corner - accidentally BOTH cluster and real
+--   image.
+entity FdpDerivedNode {
+    run: FdpRun
+    is_cluster: Boolean                    -- ND_clust(dn) != NULL
+    is_real: Boolean                       -- ANODE(dn) != NULL
+    is_port: Boolean                       -- IS_PORT(n): neither
+    node_id: Integer                       -- ND_id - see the double-assign
+                                           --   crash corner
+    deg: Integer                           -- DEG - distinct neighbors
+    wdeg: Integer                          -- WDEG - multiedge-inclusive
+    disp_x: Decimal                        -- DISP, per-iteration scratch
+    disp_y: Decimal
+    pos_x: Decimal                         -- ND_pos of the derived node
+    pos_y: Decimal
+    pinned: PinKind                        -- copied from the real node
+                                           --   (layout.c:448-452)
+}
+
+-- bport_t (fdp.h:19-23): the boundary hooks a cluster inherits from its
+--   parent level's layout (expandCluster, layout.c:662-696).  0-e with
+--   a NULL-e sentinel at the end (the `while (pp->e)` walks).
+entity FdpPort {
+    run: FdpRun
+    alpha: Decimal                         -- angle on the cluster ellipse
+    real_node_id: Integer                  -- ND_id of pp->n
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    ndim_const: Integer = 2                -- NDIM, fdp.h:17 (the fdp
+                                           --   fixed 2-D; NOT GD_ndim)
+    maxdim: Integer = 10                   -- MAXDIM, const.h:160
+    dflt_maxiters: Integer = 600           -- DFLT_maxIters, tlayout.c:97
+    dflt_k: Decimal = 0.3                  -- DFLT_K, tlayout.c:98
+    dflt_seed: Integer = 1                 -- DFLT_seed, tlayout.c:100
+    dflt_smode: StartKind = start_random   -- DFLT_smode, tlayout.c:101
+    dflt_cell_factor: Integer = 3          -- T_Cell = 3 * T_K
+                                           --   (tlayout.c:177-180)
+    dflt_unscaled: Integer = 50            -- fdpParms, globals.c:34
+    dflt_num_iters: Integer = -1           -- fdpParms, globals.c:33
+    dflt_c: Decimal = 0.0                  -- fdpParms, globals.c:35
+    dflt_tfact: Decimal = 1.0              -- fdpParms, globals.c:36
+    dflt_t0: Decimal = -1.0                -- the UNSET sentinel
+                                           --   (globals.c:38, tlayout.c
+                                           --   :105/:118)
+    dflt_mlimit: Decimal = inf             -- HUGE_VAL, globals.c:39
+    use_grid_dflt: Boolean = true          -- fdpParms, globals.c:31
+    use_new_dflt: Boolean = true           -- fdpParms, globals.c:32
+    expfactor: Decimal = 1.2               -- EXPFACTOR, tlayout.c:96
+    max_angle_step: Decimal = pi / 90      -- ANG = 2 degrees,
+                                           --   layout.c:543
+    dflt_overlap: String = "9:prism"       -- DFLT_overlap, xlayout.c:33
+    x_dflt_iters: Integer = 60             -- xParams, xlayout.c:36
+    x_dflt_t0: Decimal = 0.0               -- xlayout.c:37
+    x_dflt_k: Decimal = 0.3                -- xlayout.c:38
+    x_dflt_c: Decimal = 1.5                -- xlayout.c:39 - the EFFECTIVE
+                                           --   C (fdp_parms C <= 0 never
+                                           --   overrides, xlayout.c:77-78)
+    cl_offset: Integer = 8                 -- CL_OFFSET, const.h:142 (the
+                                           --   pack margin default is
+                                           --   CL_OFFSET / 2 = 4,
+                                           --   layout.c:951)
+    dflt_margin: Decimal = 4.0             -- DFLT_MARGIN, adjust.h:24
+    sepfact: Decimal = 0.8                 -- SEPFACT, adjust.c:45
+    points_per_inch: Integer = 72          -- geom.h:58/:64
+    dflt_node_width_in: Decimal = 0.75     -- DEFAULT_NODEWIDTH, const.h:74
+                                           --   (the empty-graph bb arm)
+    dflt_node_height_in: Decimal = 0.5     -- DEFAULT_NODEHEIGHT,
+                                           --   const.h:72
+    cluster_edge_pad_x: Integer = 4        -- XPAD, macros.h:27 (the gv_
+                                           --   postprocess label PAD)
+    cluster_edge_pad_y: Integer = 2        -- YPAD, macros.h:28
+    dflt_sample: Integer = 20              -- DFLT_SAMPLE, const.h:105 -
+                                           --   NOT an fdp constant: it
+                                           --   lives in the SHARED
+                                           --   overlap-removal sampling
+                                           --   (neatogen/poly.c:99, the
+                                           --   vAdjust arm of the prism
+                                           --   degradation) and the map
+                                           --   emitter; recorded here so
+                                           --   the W7 implementer does not
+                                           --   look for an fdp-local use
+                                           --   (there is none in
+                                           --   lib/fdpgen).
+    ortho_partition_seed: Integer = 173    -- partition.c:684 - the ONLY
+                                           --   stream splines=ortho can
+                                           --   reach, shared with
+                                           --   osage.allium
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+-- Cluster A: entry and init
+------------------------------------------------------------
+
+rule FdpEntryPipeline {
+    when: EngineEntry(engine, run)
+
+    -- fdp_layout (layout.c:1063-1078), IN ORDER: save PSinputscale and
+    --   set it to get_inputscale(g) (:1065-1067 - neato.allium
+    --   PsinputscaleRule, shared); fdp_init_graph (:1068); `if
+    --   (fdpLayout(g) != 0) return;` (:1069-1071) - THE EARLY RETURN:
+    --   on the two-non-comparable-clusters error the run does NO
+    --   neato_set_aspect, NO splines and NO gv_postprocess, and the
+    --   saved PSinputscale is leaked (memory-only; PROBE P7: rc 1 via
+    --   the agerr counter, canon still emitted because gvLayout's
+    --   engine slot returns void and cannot see the failure -
+    --   gvlayout.c:84).  Otherwise: neato_set_aspect(g) (:1072 -
+    --   UNCONDITIONAL, not ratio-gated like osage's; the coord copy
+    --   ND_coord = 72 * ND_pos always runs, neatosplines.c:1106-1123),
+    --   `if (EDGE_TYPE(g) != EDGETYPE_NONE) fdpSplines(g)` (:1074),
+    --   gv_postprocess(g, 0) (:1076 - allowTranslation ZERO: no
+    --   translate_drawing, no Offset - the postproc.c:656-673 block is
+    --   skipped wholesale; legitimate because finalCC already left the
+    --   root bb LL at the origin), PSinputscale restored (:1077).
+
+    ensures:
+        init_before_layout(run)
+        and aspect_then_splines_then_post(run)
+        and post_allow_translation_is_zero(run)
+        and run.engine_entry
+        and run.psinputscale = resolve_inputscale(run)
+        and (run.failed implies run.bb = null)
+}
+
+rule InitGraphStage {
+    when: GraphInit(engine, run)
+
+    -- fdp_init_graph (layout.c:1002-1012), IN ORDER: (1) setEdgeType(g,
+    --   EDGETYPE_LINE) (:1004) - splines absent -> line; defined-but-
+    --   empty -> edge_none; else the case-insensitive spellings of
+    --   edgeType (utils.c:1374-1409) with the always-on "Unknown
+    --   \"splines\" value" warning (:1412); ORed into GD_flags
+    --   (:1434-1436).  (2) GD_alg(g) = gv_alloc(sizeof(gdata)) (:1005 -
+    --   gv_alloc ZEROES, util/alloc.h:47; the gdata stays zero => the
+    --   root reads as port-less, a fact the NameCollisionCrash depends
+    --   on).  (3) THE DIM CLAMP: GD_ndim(root) = late_int(g, the "dim"
+    --   graph attr FIND-ONLY, dflt 2, MINIMUM 2) (:1006) - dim=1 and
+    --   dim=0 clamp UP to 2 - then Ndim = GD_ndim = MIN(.., MAXDIM 10)
+    --   (:1007) - dim=15 lands at 10.  GD_ndim sizes ND_pos allocations
+    --   (fdpinit.c:79) but the fdp MATH only ever touches slots 0 and 1
+    --   (NDIM is the fixed fdp.h:17 macro); initialPositions'
+    --   PSinputscale loop divides exactly NDIM = 2 slots even when
+    --   dim = 3 (fdpinit.c:54-56).  (4) mkClusters (:1009,
+    --   ClusterDiscovery).  (5) fdp_initParams (:1010, ParamsResolution)
+    --   - BEFORE (6) fdp_init_node_edge (:1011): the ORDER is
+    --   load-bearing because init_edge's default edge len is
+    --   fdp_parms->K, which fdp_initParams has just overwritten with
+    --   the graph's K (fdpinit.c:72, ParamsResolution).
+
+    ensures:
+        run.edge_type = resolve_edge_type(run)
+        and run.ndim = clamp_dim_attr(run)
+        and k_resolved_before_edges(run)
+        and root_gdata_zeroed(run)
+}
+
+rule ClusterDiscovery {
+    when: GraphInit(engine, run)
+
+    -- mkClusters (layout.c:960-1000) - the osage hoisting pattern, plus
+    --   per-cluster gdata: ONE scan of agfstsubg/agnxtsubg in subgraph
+    --   creation order (:975).  is_a_cluster (utils.c:703-707: the root
+    --   arm never fires here; name starts "cluster" case-insensitively;
+    --   or the `cluster` attr mapbool-true) -> agbindrec + GD_alg =
+    --   gv_alloc(gdata) (:978-979 - zeroed: LEVEL defaults 0),
+    --   GD_ndim(subg) = GD_ndim(agroot(parent)) (:980),
+    --   LEVEL(subg) = LEVEL(parent) + 1 (:981), GPARENT(subg) = parent
+    --   (:982), appended to the ENCLOSING list (:983), recursed with
+    --   pclist = NULL (:984).  A non-cluster child is recursed INTO
+    --   with the SAME list (:987) - clusters inside plain subgraphs are
+    --   HOISTED.  The pclist == NULL tail: assert(LIST_SIZE - 1 <=
+    --   INT_MAX) (:991 - LIVE), GD_n_cluster(g) = LIST_SIZE - 1 (:992),
+    --   and the list is detached into GD_clust(g) only when non-empty
+    --   (:993-998).  [0] is a NULL filler; clusters are [1..cnt].
+
+    ensures:
+        clusters_in_discovery_order_hoisted(run)
+        and run.cluster_count = count_root_clusters(run)
+}
+
+rule ParamsResolution {
+    when: GraphInit(engine, run)
+
+    -- fdp_initParams (tlayout.c:153-188) runs ONCE, on the ROOT graph.
+    --   T_useGrid/T_useNew/T_numIters/T_unscaled/T_C/T_Tfact copy the
+    --   CLI-parm defaults (:154-160; the -L flag set in args.c:150-198:
+    --   -Lg useGrid=0, -LO useNew=0, -Lm Mlimit, -Ln numIters, -LU
+    --   unscaled, -LC C, -LT* Tfact, -LT T0; a bad value is agerrorf
+    --   "bad value in flag -L%s - ignored\n" + usage, rc 1 - PROBE P15;
+    --   an unknown flag is agwarningf "unknown flag -L%s - ignored\n",
+    --   rc 0).  T_Cell = 0.0 (:158).  maxiter = late_int(the `maxiter`
+    --   graph attr, 600, min 0) (:161-162).  THE K FAMILY: D_K = T_K =
+    --   late_double(the `K` graph attr, 0.3, min 0) (:163) - one
+    --   attribute feeds BOTH the spring constant of every force
+    --   expression AND the default edge len of init_edge (fdpinit.c:72:
+    --   ED_dist(e) = late_double(e, E_len, fdp_parms->K, 0.0) - absent/
+    --   empty len -> K; len < 0 clamps to 0; len="0" -> 0, and
+    --   applyAttr then divides by it - transcribed garbage-in).
+    --   T_T0: if the parm D_T0 is the -1 sentinel, T_T0 = late_double(
+    --   the `T0` graph attr, -1.0, min 0) (:164-167) - an explicit
+    --   T0=-1 clamps to 0.0 and is NOT the sentinel; T0=0 is legal and
+    --   freezes tlayout (cool <= 0 -> gAdjust/adjust return immediately)
+    --   while xlayout recomputes its own (XLayoutParams).  T_seed = 1
+    --   (:168); T_smode = setSeed(g, INIT_RANDOM, &T_seed) (:169 -
+    --   neato.allium StartSeedRule's grammar: absent/empty -> dflt;
+    --   case-sensitive self/regular/random prefixes; digit head ->
+    --   INIT_RANDOM with sscanf %ld; the clock+ITOS-writeback arm for
+    --   random-without-digits and non-prefix garbage - PROBE P6).  NO
+    --   checkStart: the N_pos warning, initRegular and checkStart's own
+    --   srand48 DO NOT EXIST on this engine.  T_smode == INIT_SELF ->
+    --   agwarningf("fdp does not support start=self - ignoring\n")
+    --   (:170-173 - PROBE P3) and T_seed = DFLT_smode, i.e. the NUMBER
+    --   2 - a DEAD store (T_seed is only read under INIT_RANDOM);
+    --   T_smode STAYS INIT_SELF and the seeding clock-corners below.
+    --   T_pass1 = T_unscaled * T_maxIters / 100 (:175 - integer
+    --   arithmetic, 50*600/100 = 300).  useGrid -> T_Cell <= 0 becomes
+    --   3 * T_K (:177-180).
+
+    ensures:
+        run.k_spring = late_double_attr(run, null, "K", config.dflt_k, 0.0)
+        and run.maxiters = late_int_attr(run, "maxiter", config.dflt_maxiters, 0)
+        and run.pass1 = (run.unscaled * run.maxiters) / 100
+        and run.use_grid = not cli_grid_off(run)
+        and run.use_new = not cli_new_off(run)
+        and run.num_iters = cli_num_iters(run)
+        and run.unscaled = cli_unscaled(run)
+        and run.c_repulsion = cli_c(run)
+        and run.tfact = cli_tfact(run)
+        and run.t0_cli = cli_t0(run)
+        and run.mlimit = cli_mlimit(run)
+        and run.seed = 1 or run.seed = parsed_seed(run)
+        and run.start = resolve_start(run)
+        and run.time_seeded implies start_written_back_or_clock(run)
+        and self_warns_and_seeds_by_clock(run)
+}
+
+rule InitNodeEdge {
+    when: GraphInit(engine, run)
+
+    -- fdp_init_node_edge (fdpinit.c:83-111), IN ORDER: (1) aginit
+    --   (:89); (2) processClusterEdges(g) (:90) - the MODEL MUTATION:
+    --   edges whose endpoint node NAME starts "cluster" and matches a
+    --   declared cluster subgraph (mapc, utils.c:823-826, via
+    --   mkClustMap :939/:1592-1607) are rewritten to synthetic
+    --   "__%d:%s" nodes (clustNode, utils.c:731-753: SET_CLUST_NODE,
+    --   agsubnode into the cluster, setAttr CREATES the graph's
+    --   label/style/shape node attrs with empty defaults when absent,
+    --   :744-746) and the ORIGINALS are deleted (:948-953 - they live
+    --   in the scratch __clusternodes subg); each rewritten edge sets
+    --   ED_compound and counts into the CL_EDGE_TAG record (:924-928)
+    --   that later arms the fdpSplines fallback.  The five rejection
+    --   warnings all return 0 (no rewrite): "cluster cycle %s -- %s
+    --   not supported\n" (:861-863 - the C prints agnameof(t) TWICE,
+    --   the head's name is never shown - bug-for-bug pin), "tail/head
+    --   cluster %s inside head/tail cluster %s\n" (:869-879), "tail
+    --   node %s inside head cluster %s\n" (:887-889), "head node %s
+    --   inside tail cluster %s\n" (:897-900).  NET CANON IS ZERO for
+    --   the accepted shapes: undoClusterEdges (utils.c:1030-1074) runs
+    --   at EMIT (output.c:404) and rebuilds the originals - PROBE P12.
+    --   (3) the node count is taken AFTER the possible additions
+    --   (:92-96); GD_neato_nlist = calloc(nn + 1) (:96); per node in
+    --   creation order: init_node (common_init_node, ND_pos =
+    --   calloc(GD_ndim), gv_nodesize with GD_flip=false, :77-81),
+    --   nlist[i] = n, ND_id(n) = i++ (:98-102).  (4) E_len = agattr_
+    --   text(g, AGEDGE, "len", NULL) FIND-ONLY (:104); per node per
+    --   OUT-edge in agfstout order: init_edge = agbindrec +
+    --   ED_factor = late_double(E_weight, 1.0, 0.0) + ED_dist =
+    --   late_double(E_len, K, 0.0) + common_init_edge (:69-75).  (5)
+    --   initialPositions (:110, PosAttrRule).
+
+    ensures:
+        process_cluster_edges_before_counting(run)
+        and run.has_clust_edge = cluster_edge_rewritten(run)
+        and ids_dense_creation_order(run)
+        and for e in run-derived-edges:
+            e.factor = late_double_attr(e, "weight", 1.0, 0.0)
+            and e.dist = late_double_attr(e, "len", run.k_spring, 0.0)
+}
+
+rule PosAttrRule {
+    when: GraphInit(engine, run)
+
+    -- initialPositions (fdpinit.c:34-65): the `pos` NODE attr is
+    --   FIND-ONLY (:43-45) - never declared, the whole pass is a
+    --   no-op.  `pin` likewise (:46).  Per node in nlist order: a
+    --   non-empty pos parses with sscanf("%lf,%lf%c") (:52) - >= 2
+    --   conversions wins, the %c captures the THIRD field; PSinputscale
+    --   > 0 divides exactly NDIM = 2 slots (:53-56); ND_pinned = P_SET
+    --   (:57), upgraded to P_PIN when the char is '!' OR the pin attr
+    --   mapbool-true (:58-59).  A failed parse (fewer than 2 fields)
+    --   prints the RAW fprintf "Warning: node %s, position %s, expected
+    --   two floats\n" (:61-62 - literal "Warning: " prefix, NOT the
+    --   agerr machinery; always-on; PROBE P8) and leaves the node
+    --   pos-less at its calloc zeros.  Contrast neato's user_pos: the
+    --   SAME message text through a different channel, and neato
+    --   rejects 3+-field vectors while fdp's %c swallows them.
+
+    ensures:
+        pos_pin_parse_semantics(run)
+        and warning_is_raw_fprintf(run)
+        and parse_failure_leaves_calloc_zeros(run)
+}
+
+------------------------------------------------------------
+-- Cluster B: the level recursion (layout.c)
+------------------------------------------------------------
+
+rule LayoutPipeline {
+    when: LevelLayout(engine, run)
+
+    -- layout(g, infop, counter) (layout.c:800-923), recursion level =
+    --   root or one cluster: (1) DNODE reset to 0 for all of g's own
+    --   nodes (:819-820); (2) dg = deriveGraph(g) (:822) - NULL ->
+    --   return -1 (:823-825, the TwoComparableClusters error, rule
+    --   DeriveGraphRule); (3) cc = findCComp(dg, &pinned, counter)
+    --   (:826, FindCCompRule); (4) PER COMPONENT in cc order (:828-857):
+    --   fdp_tLayout(cg, &xpms) (:831, the ClusterC rules); then per cg
+    --   node in creation order: a CLUSTER image -> expandCluster +
+    --   layout(sg) RECURSION + resize the cluster node from BB(sg)
+    --   (:834-846: ND_width = BB(sg).UR.x, ND_height = BB(sg).UR.y,
+    --   ND_rw = ND_lw = 72 * UR.x / 2, ND_ht = 72 * UR.y - INCH->POINT
+    --   mid-divide, :841-846); a PORT -> agdelete from cg (:847-848);
+    --   then `if (agnnodes(cg) >= 2) { if (g == rootg) normalize(cg);
+    --   fdp_xLayout(cg, &xpms); }` (:852-856 - normalize is the
+    --   adjust.c:722 rotation, run ONLY at the root level on the
+    --   component, BEFORE xLayout; internals =
+    --   adjust-overlap.allium); (5) > 1 cc -> putGraphs(cc, front,
+    --   NULL, &pack) (:877 - ccomps-pack.allium; pack.fixed = bp with
+    --   bp[0] = true ONLY when any cc holds a P_PIN node, :869-876) ==
+    --   1 cc -> compute_bb (:881-882); (6) finalCC (:886, FinalCCRule);
+    --   (7) the COPY-BACK (:892-902): per dg node - a cluster image
+    --   writes BB(sg) = the node's pos/width/height box; a real image
+    --   writes ND_pos(real) = ND_pos(dn) - THE ONLY CHANNEL back to
+    --   the input graph's positions; (8) BB(g) = BB(dg) (:903); (9)
+    --   freeDerivedGraph + LIST_FREE (:910-911, memory only).  A
+    --   recursion's nonzero return propagates straight out (:837-840).
+
+    ensures:
+        derive_before_components(run)
+        and recursion_depth_is_cluster_depth(run)
+        and copy_back_is_the_only_real_write(run)
+}
+
+rule DeriveGraphRule {
+    when: LevelLayout(engine, run)
+
+    -- deriveGraph (layout.c:380-525): dg = agopen("derived",
+    --   Agstrictdirected) + agbindrec + zeroed gdata (:394-396);
+    --   GD_ndim(dg) = GD_ndim(agroot) (:400); copyAttr of `overlap`,
+    --   `sep`, `K` from g to dg (FIND-ONLY on both sides - an
+    --   undeclared attr is NOT created on dg, :404-406/:355-372).  THE
+    --   CLUSTER LOOP (:409-426), per GD_clust entry in discovery order:
+    --   do_graph_label(subg) (:413 - the shared cluster-label pass);
+    --   dn = mkDeriveNode(dg, agnameof(subg)) (:414 - agnode
+    --   find-or-create + zeroed dndata + ND_pos calloc, :180-189);
+    --   ND_clust(dn) = subg; ND_id = id++; G_coord declared ->
+    --   chkPos (:417-418, below); every member's DNODE = dn (:419-421
+    --   - the LAST cluster listing a node WINS); a chkPos-pinned
+    --   cluster image takes the CENTER of its fix_bb (:422-425, the
+    --   UNWRITTEN-box center when chkPos failed - (DBL_MAX +
+    --   -DBL_MAX)/2 = NaN corner, transcribed).  THE NODE LOOP
+    --   (:429-455), per unclaimed node: `PARENT(n) && PARENT(n) !=
+    --   GPARENT(g)` -> agerrorf("node \"%s\" is contained in two
+    --   non-comparable clusters \"%s\" and \"%s\"\n", agnameof(n),
+    --   agnameof(g), agnameof(PARENT(n))) and return NULL (:431-434 -
+    --   PROBE P7: rc 1, emit continues, no positions written);
+    --   PARENT(n) = g (:435); a cluster node (IS_CLUST_NODE) is
+    --   SKIPPED here (:436-437 - it has no derived image at THIS
+    --   level); otherwise a real image with sizes/shape COPIED from
+    --   the original (:438-447), a pinned original's pos/pin copied
+    --   (:448-452), ANODE(dn) = n (:453).  THE EDGE LOOP (:458-482),
+    --   per node per out-edge: hd == tl (both ends collapsed into ONE
+    --   derived node - intra-cluster or self) -> SKIP (:464-465);
+    --   otherwise agedge(dg, ...) ordered by POINTER VALUE
+    --   (`hd > tl` swaps, :466-469 - ADDRESS-ORDERED TAIL, the port
+    --   re-pinning in genPorts depends on it), ED_dist/ED_factor
+    --   copied (:471-472), WDEG++ both ends (:474-475), DEG++ only on
+    --   the FIRST edge of the pair (NEW_EDGE = ED_to_virt still 0,
+    --   :476-479), addEdge appends the real edge to the virtual list
+    --   (:480, :342-352).  THE PORT LOOP (:485-522) copies
+    --   PORTS(g) into PORTS(dg) (root: always empty - gdata zeroed;
+    --   cluster levels: the parent's expandCluster output), creating a
+    --   port node per hook (portName "_port_%s_(%d)_(%d)_%u",
+    --   :281-291 - DEBUG-flavored names, observable under -Tcanon of a
+    --   subgraph? no: ports are deleted from the components and never
+    --   reach emit) with pointer-ordered agedge and WDEG/DEG++
+    --   (:509-512).
+
+    ensures:
+        derived_is_strict_directed(run)
+        and member_claim_last_cluster_wins(run)
+        and edge_collapse_skips_intra_cluster(run)
+        and agedge_ordered_by_pointer(run)
+        and pinned_centroid_implies_parsed_box(run)
+}
+
+rule TwoComparableCheck {
+    when: LevelLayout(engine, run)
+
+    -- The PARENT/GPARENT machinery: PARENT(n) = ND_clust(n) (fdp.h:66)
+    --   is "the smallest containing cluster", set ONLY by deriveGraph's
+    --   node loop (layout.c:435).  The error fires when a node was
+    --   claimed by an inner cluster g1 (PARENT = g1) and a LATER
+    --   deriveGraph at a cluster g2 with GPARENT(g2) != g1 sees it
+    --   unclaimed - i.e. the node sits in two clusters NEITHER of
+    --   which contains the other.  PROBE P7 shape:
+    --   cluster_0 { cluster_1 { a } } + cluster_2 { a } - the message
+    --   names the CURRENT graph first, the earlier claimant second.
+    --   A node inside a SIBLING of the claiming cluster never trips it
+    --   (the claim loop's DNODE overwrite happens at the same level).
+
+    requires: run.failed
+
+    ensures:
+        error_names_current_then_claimant(run)
+        and early_return_skips_aspect_splines_post(run)
+}
+
+rule ChkPosRule {
+    when: LevelLayout(engine, run)
+
+    -- chkPos (layout.c:300-337), only when the GRAPH attr `coords` is
+    --   DECLARED (infop->G_coord, find-only, layout.c:946): a
+    --   non-empty coords value parses with sscanf("%lf,%lf,%lf,%lf%c")
+    --   (:318-319) - four doubles = the box; PSinputscale > 0 divides
+    --   all four (:320-325); the trailing char pins the cluster image:
+    --   '!' -> P_PIN, '?' -> P_FIX, otherwise P_SET (:326-331).  The
+    --   PARENT-INHERITANCE guard (:311-316): if the value is
+    --   string-EQUAL to the parent graph's coords value, the cluster
+    --   is assumed to have INHERITED it and is left unpinned.  A
+    --   failed parse warns "graph %s, coord %s, expected four
+    --   doubles\n" (:334-335, agwarningf) and leaves the image
+    --   UNPINNED.  CONSEQUENCE (a documented-unreachable, the osage
+    --   ruling 2 class): deriveGraph's centroid arm (layout.c:422-425)
+    --   guards on ND_pinned(dn), which chkPos sets ONLY on the
+    --   successful parse that also wrote fix_bb - so the raw
+    --   {DBL_MAX..-DBL_MAX} fix_bb can never reach the division; the
+    --   NaN center is DEAD in the C and the port carries it as an
+    --   unreachable marker, never an abort.
+
+    requires: attr_declared(run, "coords")
+
+    ensures:
+        coords_box_pins_cluster(run)
+        and inherited_value_not_pinned(run)
+        and failed_parse_leaves_image_unpinned(run)
+}
+
+rule FindCCompRule {
+    when: LevelLayout(engine, run)
+
+    -- findCComp (comp.c:62-134): generalized components of dg that
+    --   MERGE all port-bearing and all P_PIN-bearing pieces into the
+    --   FIRST component.  bitarray sized agnnodes_z(dg) (:70 - the
+    --   NameCollisionCrash's bounds).  Ports present -> one "cc%s_%zu"
+    --   subg (name counter = c_cnt + the PERSISTENT *counter threaded
+    --   through the whole recursion, :75/:120) with gdata, PORTS/
+    --   NPORTS copied, then dfs per unmarked port node (:74-86); the
+    --   dfs (comp.c:37-49) walks agfstedge/agnxtedge marking ND_id.
+    --   Then per unmarked node with ND_pinned == P_PIN EXACTLY
+    --   (:90-103): the same subg is REUSED (one port-or-pinned
+    --   component) and pinflag = 1; graphviz_node_induce(subg, NULL)
+    --   when the subg exists (:104-105).  Then the REMAINING
+    --   components as "cc%s+%zu" subgs, each induced (:108-117) -
+    --   NOTE the + separator vs the _ of the first name.  The LIST is
+    --   rebuilt from agfstsubg order with `c_cnt--` per entry and
+    --   assert(c_cnt == 0) (:127-131 - LIVE).  The counter makes cc
+    --   names unique across the WHOLE run (recursion included).
+
+    ensures:
+        ports_and_pins_merge_into_first_component(run)
+        and cc_names_thread_a_global_counter(run)
+        and every_node_in_exactly_one_component(run)
+}
+
+rule ExpandClusterRule {
+    when: LevelLayout(engine, run)
+
+    -- expandCluster (layout.c:662-696) + getEdgeList (:549-604) +
+    --   genPorts (:613-654): for a laid-out cluster image n (WDEG(n)
+    --   = its multiedge-inclusive degree), the port list is built
+    --   from the derived edges AT n.  getEdgeList: per agfstedge
+    --   (out-then-in walk), alpha = atan2(dy, dx) to the OTHER end,
+    --   dist2 = dx*dx + dy*dy (:560-570); assert(i == DEG(n)) (:572,
+    --   LIVE); qsort(erecs, deg, sizeof(erec), ecmp) (:573) - ecmp
+    --   (:528-541) orders by alpha ASCENDING with strict > arms and
+    --   0 on ties, dist2 as the second key - glibc qsort tie
+    --   contract (patchwork ruling 1a; ties need BIT-EQUAL angles,
+    --   absent from the accepted corpus).  THE ANGLE SPREAD
+    --   (:576-601): runs of equal alpha are spread by delta =
+    --   min((bnd - a)/(j - i), ANG = pi/90) starting at inc = 0,
+    --   IN-PLACE in qsort order (the run's LAST member keeps the
+    --   original alpha only if delta == ANG - no: every member gains
+    --   its inc; the arithmetic is as written).  genPorts per edge
+    --   record with bnd = the NEXT alpha (wrapping to 2*pi + the
+    --   first's, :680-686): delta = min((bnd - alpha)/cnt, ANG);
+    --   `n < other` (POINTER order) walks ports FORWARD from idx,
+    --   else BACKWARD from idx + cnt - 1 with negated delta
+    --   (:634-642) - the ADDRESS ORDER of the real nodes decides
+    --   which multiedge lands on which angle; each port carries
+    --   alpha and its REAL edge (:645-652).  assert(idx == sz)
+    --   (:689, LIVE).  The ports attach to the CLUSTER subgraph
+    --   (PORTS(sg), :691-692) and are consumed by the recursion's
+    --   deriveGraph + the tlayout boundary arm (updatePos) and then
+    --   DELETED from the component (LayoutPipeline).
+
+    ensures:
+        ports_sorted_by_angle_then_distance(run)
+        and equal_angle_runs_spread_capped(run)
+        and multiedge_port_order_is_pointer_ordered(run)
+        and for p in run.ports:
+            p.run = run
+            and p.real_node_id >= 0
+            and p.alpha >= -2 * pi and p.alpha <= 4 * pi
+}
+
+rule FinalCCRule {
+    when: LevelLayout(engine, run)
+
+    -- finalCC (layout.c:79-175): the per-level box + translation.
+    --   Box = the UNION of the cc boxes, each translated by its pts[i]
+    --   entry (putGraphs' output; a single cc uses pts = NULL and
+    --   no per-component offset, :92-121).  An EMPTY cc (no nodes
+    --   anywhere) -> bb = (0,0)-(POINTS(width), POINTS(height)) with
+    --   the GRAPH attrs `width`/`height` through late_int(dflt
+    --   POINTS(0.75)/POINTS(0.5), min 3) (:115-121 - PROBE P1:
+    --   -Tplain "graph 1 0.75 0.5"); isEmpty = 1.  A root LABEL
+    --   (GD_label(rg), set by the shared graph_init do_graph_label)
+    --   clears isEmpty and grows the box in x ONLY: d = round(dimen.x)
+    --   - (UR.x - LL.x); d > 0 -> d /= 2, LL.x -= d, UR.x += d
+    --   (:123-131 - the "height of label added below" comment is
+    --   STALE, the osage LabelWidthRule twin).  margin = 0 when
+    --   isRoot (rg == infop->rootg - the CALLER graph, NOT dg) or
+    --   isEmpty, else late_int(rg, the `margin` graph attr,
+    --   CL_OFFSET 8, min 0) (:133-136); pt = (-LL.x + margin, -LL.y
+    --   + margin + GD_border(rg)[BOTTOM_IX].y) and the box is
+    --   re-based to LL = (0,0) with UR growing by pt + margin +
+    --   border[TOP_IX].y (:137-142).  THE TRANSLATION (:145-167):
+    --   per cc, per node in creation order, ND_pos += PS2INCH(p.x/y)
+    --   where p = pts[i] + pt (or pt alone when pts is NULL) - the
+    --   delta is converted INCH-ward PER COMPONENT, a float shape.
+    --   BB(g) (the gdata box, inches) = PS2INCH of the final box
+    --   (:169-173).
+
+    ensures:
+        empty_graph_box_is_width_height_attrs(run)
+        label_grows_width_only(run)
+        root_and_empty_get_no_margin(run)
+        bb_ll_rebased_to_origin(run)
+}
+
+rule EvalPositionsAndSetBB {
+    when: LevelLayout(engine, run)
+
+    -- fdpLayout's tail (layout.c:1014-1033): setClustNodes (:1023),
+    --   evalPositions (:1024), setBB (:1030).  setClustNodes
+    --   (:715-770): per root node with IS_CLUST_NODE (the processCluster
+    --   Edge synthetics that SURVIVED - see NameCollisionCrash for the
+    --   accidental case), p = PARENT(n), bb = BB(p): the node's pos =
+    --   the bb CENTER, width/height = the bb dims, lw = rw =
+    --   INCH2PS(w/2), ht = INCH2PS(h), ND_outline_* = dims +
+    --   penwidth (late_double(N_penwidth, DEFAULT_NODEPENWIDTH,
+    --   MIN_NODEPENWIDTH), :742-745), and the polygon's 8 vertices
+    --   (4 box + 4 penwidth outline) are REWRITTEN in place
+    --   (:750-768) - emitter-visible model mutation.  evalPositions
+    --   (:236-269): per level, nodes with PARENT(n) == g translate by
+    --   BB(g).LL (LL is ABSOLUTE here after finalCC's re-base chain);
+    --   each subcluster's BB translates by bb.LL and recurses.  setBB
+    --   (:926-939): GD_bb = 72 * BB(g) for g and EVERY cluster,
+    --   recursively.
+
+    ensures:
+        cluster_nodes_resized_from_parent_bb(run)
+        positions_root_absolute(run)
+        gd_bb_is_points_image(run)
+}
+
+------------------------------------------------------------
+-- Cluster C: tlayout - the point-node force phase
+------------------------------------------------------------
+
+rule TLayoutParams {
+    when: ForceIteration(engine, run)
+
+    -- fdp_tLayout (tlayout.c:573-601) runs PER COMPONENT: pp =
+    --   PORTS(g); reset = init_params (:575); ctr = initPositions
+    --   (:576); the grid or non-grid loop (:578-591); the ctr
+    --   translation back (:593-598); `if (reset) reset_params()`
+    --   (:599-600).  init_params (:115-150): T_T0 == -1 (the sentinel)
+    --   -> T_T0 = T_Tfact * T_K * sqrt(nnodes) / 5 (:121 - multiply
+    --   chain left-assoc: ((T_Tfact * T_K) * sqrt(nnodes)) / 5) and
+    --   reset = true; xpms->T0 = cool(T_pass1) = T_T0 * (maxiters -
+    --   pass1)/maxiters (:132, :103); xpms->K/C/numIters = maxiters -
+    --   pass1 (:133-135).  THE LOOP SPLIT (:137-148): numIters >= 0 -
+    --   numIters <= pass1 -> T_loopcnt = numIters, xpms->loopcnt = 0
+    --   (ALL iterations in tlayout, NONE in xlayout); numIters <=
+    --   maxiters -> pass1 / numIters - pass1; numIters > maxiters ->
+    --   NEITHER arm runs: the loop counts KEEP THEIR PREVIOUS VALUES
+    --   (zero at the first call) - -Ln601 under the 600 default means
+    --   ZERO iterations, transcribed garbage-in.  numIters < 0 (the
+    --   default) -> T_loopcnt = pass1, loopcnt = numIters-equivalent
+    --   remainder (:145-148).  reset_params restores T_T0 = -1 (:105)
+    --   AFTER the component, so the NEXT component/subcluster
+    --   recomputes its own T0 - per-component temperature scaling;
+    --   with an explicit T0 (attr or -LT) the sentinel never fires
+    --   and every level shares the value.
+
+    ensures:
+        t0_recomputed_per_component(run)
+        and loop_split_rules(run)
+        and negative_numiters_splits_at_pass1(run)
+}
+
+rule InitPositionsRule {
+    when: ForceIteration(engine, run)
+
+    -- initPositions (tlayout.c:413-567) - the boundary + the srand48
+    --   seeding + the initial placement, PER COMPONENT.  Boundary:
+    --   nG = agnnodes - NPORTS (:414); the pinned nodes' bbox
+    --   (:423-436); size = T_K * (sqrt(nG) + 1.0); T_Wd = T_Ht =
+    --   EXPFACTOR * size/2 (:438-439).  n_pos == 1 -> ctr = the
+    --   pinned node (:440-442).  n_pos > 1 -> ctr = bbox center;
+    --   width/height = EXPFACTOR * bbox dims; area = 4*Wd*Ht; quot =
+    --   width*height/area: quot >= 1 -> Wd = width/2, Ht = height/2;
+    --   quot > 0 -> quot = 2*sqrt(quot), Wd = width/quot, Ht =
+    --   height/quot; quot == 0 -> the degenerate arms (width > 0 ->
+    --   height = area/width; else height > 0 -> width = area/height;
+    --   else keep), then the ENCLOSING ELLIPSE alpha = atan2(Ht, Wd),
+    --   Wd /= cos(alpha), Ht /= sin(alpha) (:443-476).  n_pos == 0 ->
+    --   ctr = (0,0) and Wd/Ht stay the circular default (:477-479).
+    --   THE SEED (:481-487): T_smode == INIT_RANDOM -> local_seed =
+    --   T_seed (1, or the digit parse); OTHERWISE - including
+    --   start=self AND start=regular - local_seed = (long)time(NULL):
+    --   THE CLOCK CORNERS (PROBES P3/P4 - divergent across seconds,
+    --   rng-contract deviation shape).  srand48(local_seed).  Ports
+    --   present (:498-546): each port lands ON the ellipse
+    --   (Wd*cos(alpha)+ctr.x, Ht*sin(alpha)+ctr.y) and is P_SET;
+    --   each other pinned node translates by -ctr; each unpinned
+    --   node averages its POSITIONED non-loop neighbors
+    --   ((p*cnt + pos)/(cnt + 1) running form, :523-530): cnt > 1 ->
+    --   the average; cnt == 1 -> 0.98*x + 0.1*ctr.x and 0.9*y +
+    --   0.1*ctr.y (THE ASYMMETRIC COEFFICIENTS - 0.98/0.9 is a C
+    --   quirk, :535-537); cnt == 0 -> angle = 2*pi*drand48(),
+    --   radius = 0.9*drand48() - EXACTLY TWO drand48 draws, in this
+    --   order (:538-543); all P_SET (:544).  No ports (:547-564):
+    --   pinned nodes translate by -ctr; every other node draws
+    --   Wd*(2*drand48()-1), Ht*(2*drand48()-1) - two draws per node,
+    --   node by node in creation order, in BOTH the n_pos and the
+    --   no-pos arm.  Returns ctr; fdp_tLayout adds it back AFTER the
+    --   iterations (:593-598).
+
+    ensures:
+        boundary_from_pinned_or_size(run)
+        and srand48_per_component(run)
+        and (run.time_seeded or drand48_order_two_per_node(run))
+        and neighbor_average_placement(run)
+        and single_neighbor_quirk_098_09(run)
+}
+
+rule GridLayout {
+    when: ForceIteration(engine, run)
+
+    -- T_useGrid (DEFAULT ON, -Lg off): gAdjust (tlayout.c:358-381)
+    --   per iteration: temp <= 0 -> return (:362-363); clearGrid
+    --   (:365); DISP zeroed and addGrid per node in creation order
+    --   with cell (FLOOR(x/T_Cell), FLOOR(y/T_Cell)) (:367-371);
+    --   applyAttr per node per OUT-edge with n != head (self-loops
+    --   skipped, :373-377); walkGrid(gridRepulse) (:378); updatePos
+    --   (:380).  THE GRID (grid.c): a cdt DT_OSET keyed by (i,j)
+    --   under ijcmpf (:91-107 - i primary, j secondary); mkGrid
+    --   dtopen(Dtoset) (:156-163) over a SINGLE GLOBAL _grid
+    --   (:109 - single-threaded by construction, memsets per call);
+    --   dtinsert returns the EXISTING cell on an equal key, so each
+    --   cell chains its nodes via newNode PREPEND (:203-215) - the
+    --   per-cell list is in REVERSE creation order; walkGrid
+    --   (dtwalk, :221-223) visits cells in ASCENDING (i,j) order -
+    --   address-independent, deterministic.  gridRepulse
+    --   (tlayout.c:250-281): EVERY ORDERED intra-cell pair p != q
+    --   applies applyRep (both directions - 2x per unordered pair,
+    --   :265-269), then doNeighbor for the EIGHT adjacent cells in
+    --   the fixed order (-1,-1) (-1,0) (-1,+1) (0,-1) (0,+1)
+    --   (+1,-1) (+1,0) (+1,+1) (:271-278) - ONE direction only (p in
+    --   this cell, q in the neighbor; each neighboring unordered
+    --   pair is thus visited twice, once from each side);
+    --   doNeighbor gates dist < T_Cell (:243-244).
+
+    requires: run.use_grid
+
+    ensures:
+        cells_in_ascending_ij_order(run)
+        and intra_cell_pairs_both_directions(run)
+        and neighbors_one_direction_cell_lt(run)
+        and self_loops_no_attraction(run)
+}
+
+rule NonGridLayout {
+    when: ForceIteration(engine, run)
+
+    -- adjust (tlayout.c:383-406), -Lg: temp <= 0 -> return; DISP
+    --   zeroed; then ONE node loop: repulsion against every LATER
+    --   node (n1 = agnxtnode(g, n) .. - each unordered pair ONCE,
+    --   :395-398), then attraction per OUT-edge (self-loops
+    --   skipped, :399-402); updatePos (:405).  Identical force
+    --   vocabulary to the grid path; only the PAIR ENUMERATION and
+    --   the T_Cell gate differ, so -Lg is a distinct byte stream.
+
+    requires: not run.use_grid
+
+    ensures: all_pairs_once_in_creation_order(run)
+}
+
+rule RepulsionForce {
+    when: ForceIteration(engine, run)
+
+    -- doRep (tlayout.c:190-211), verbatim shape: `while (!(dist > 0))
+    --   { xdelta = 5 - rand() % 10; ydelta = 5 - rand() % 10; dist =
+    --   hypot(xdelta, ydelta); }` - THE rand() STREAM: coincident
+    --   nodes draw PAIRS of rand() values until the jitter separates
+    --   them (the process-start stream, implicit seed 1, NEVER
+    --   re-seeded by fdp - rng-contract.allium).  force = 0 when
+    --   dist > Mlimit (fdp_parms, -Lm, default HUGE_VAL -> never);
+    --   else T_useNew -> K*K/(dist*dist*dist), else K*K/(dist*dist)
+    --   (divisions as written, :199-204); IS_PORT(p) && IS_PORT(q)
+    --   -> force *= 10.0 (:205-206); DISP(q) += d*force, DISP(p) -=
+    --   d*force (:207-210).  applyRep = doRep over the position
+    --   delta with dist = hypot (:214-220).
+
+    ensures:
+        coincidence_jitter_draws_rand(run)
+        and mlimit_zeroes_force(run)
+        and use_new_cubes_distance(run)
+        and port_port_force_times_ten(run)
+}
+
+rule AttractionForce {
+    when: ForceIteration(engine, run)
+
+    -- applyAttr (tlayout.c:286-309): dist2 = dx*dx + dy*dy; the
+    --   SAME rand() jitter loop while dist2 == 0.0 (:295-299); dist
+    --   = sqrt(dist2); T_useNew -> force = ED_factor(e) * (dist -
+    --   ED_dist(e)) / dist, else force = ED_factor(e) * dist /
+    --   ED_dist(e) (:301-304 - ED_dist = the len/K resolution of
+    --   InitNodeEdge; a 0 len makes the non-new arm divide by zero:
+    --   inf, transcribed); DISP(q) -= d*force, DISP(p) += d*force
+    --   (:305-308).  ED_factor = late_double(E_weight, 1.0, 0.0)
+    --   (fdpinit.c:71) - weight=-5 clamps to 0: the edge pulls with
+    --   force 0.
+
+    ensures:
+        attraction_signs_q_minus_p_plus(run)
+        and use_new_is_hooke_centered(run)
+        and zero_weight_edge_is_inert(run)
+        and coincident_attraction_draws_rand(run)
+}
+
+rule UpdatePos {
+    when: ForceIteration(engine, run)
+
+    -- updatePos (tlayout.c:311-354): temp2 = temp*temp; per node in
+    --   creation order: `ND_pinned(n) & P_FIX` -> SKIP (bitwise:
+    --   P_SET moves, P_FIX/P_PIN do not, :320-321); len2 = disp^2
+    --   sums; len2 < temp2 -> pos += disp, else fact = temp /
+    --   sqrt(len2), pos += disp * fact (:327-334).  WITH PORTS
+    --   (:337-348): d = sqrt(x^2/Wd^2 + y^2/Ht^2); IS_PORT(n) ->
+    --   pos = (x/d, y/d) (ON the ellipse); else d >= 1.0 ->
+    --   pos = (0.95*x/d, 0.95*y/d); else pos = (x, y).
+
+    ensures:
+        fix_bit_skips_update(run)
+        and temperature_clamps_step(run)
+        and ports_pinned_to_ellipse_boundary(run)
+}
+
+------------------------------------------------------------
+-- Cluster D: xlayout - the overlap-expansion phase
+------------------------------------------------------------
+
+rule XLayoutGate {
+    when: XLayout(engine, run)
+
+    -- fdp_xLayout (xlayout.c:307-342): ovlp = agget(g, "overlap");
+    --   null/empty -> DFLT_overlap "9:prism" (:319-321).  THE SPLIT
+    --   (:323-332): a colon EXISTS and (is at position 0 OR the first
+    --   char is a digit) -> tries = atoi(prefix) (negative clamps to
+    --   0), rest = after the colon; else tries = 0 and rest = the
+    --   WHOLE value ("abc:def" stays whole).  `if (tries &&
+    --   !x_layout(g, xpms, tries)) return;` (:339-340) - THE
+    --   LOAD-BEARING EARLY RETURN: x_layout returns 0 both when there
+    --   were NO overlaps to begin with and when the tries removed
+    --   them all - in BOTH cases removeOverlapAs NEVER RUNS: no
+    --   normalize re-run, no scale, no prism warning, no Voronoi.  A
+    --   nonzero return (overlaps persisted through all tries) falls
+    --   to removeOverlapAs(g, rest) (:341 - adjust-overlap.allium;
+    --   the "prism" spelling warns and degrades to AM_VOR per the
+    --   build truth).  x_layout itself (:247-293): X_marg =
+    --   sepFactor(g) (:251 - the `sep`/`esep` parse, shared;
+    --   doAdd values converted POINTS->INCHES via PS2INCH, :253-255);
+    --   cntOverlaps == 0 -> return 0 (:256-258); per try (:262-284):
+    --   xinit_params (:263), X_ov = X_C * K^2 (:264), X_nonov =
+    --   nedges * X_ov * 2.0 / (nnodes * (nnodes - 1)) (:265), the
+    --   X_loopcnt iteration loop with cool() over X_numIters and a
+    --   `temp <= 0.0` break (:275-282), `xpms.K += K` per try (:283
+    --   - the K GROWTH is on a LOCAL copy; the caller's xparams never
+    --   sees it).
+
+    ensures:
+        overlap_prefix_parses_tries(run)
+        and clear_layout_skips_remove_overlap(run)
+        and k_grows_per_try_locally(run)
+}
+
+rule XLayoutParams {
+    when: XLayout(engine, run)
+
+    -- xinit_params (xlayout.c:70-92) over the STATIC xParams
+    --   {60, 0.0, 0.3, 1.5, 0} (:35-41): numIters/T0/loopcnt copy
+    --   from the caller's xparams EVERY try; K = the (possibly grown)
+    --   xpms.K; `if (xpms->C > 0.0) xParams.C = xpms->C` (:77-78) -
+    --   the fdp C default 0.0 NEVER overrides, so the EFFECTIVE
+    --   expansion constant is xParams.C = 1.5 unless -LC names a
+    --   positive value (which then PERSISTS in the static across
+    --   components).  T0 == 0 (possible when unscaled = 100, making
+    --   xpms->T0 = cool(pass1) = 0) -> T0 = K * sqrt(n) / 5 (:80-81).
+    --   Returns K2 = K*K (:79) for the caller's X_ov.
+
+    ensures:
+        effective_c_is_one_point_five(run)
+        and c_cli_zero_is_ignored(run)
+        and zero_t0_recomputed(run)
+}
+
+rule XLayoutForces {
+    when: XLayout(engine, run)
+
+    -- The x-phase vocabulary.  overlap(p, q) (:103-107): xdelta =
+    --   |dx|, ydelta = |dy|; overlap iff xdelta <= WD2(p) + WD2(q)
+    --   AND ydelta <= HT2(p) + HT2(q) - INCLUSIVE tests; WD2/HT2
+    --   (:44-52): doAdd -> half-size + margin, else half-size *
+    --   margin.  RAD = hypot(WD2, HT2) (:61-65).  doRep (:122-149):
+    --   the SAME rand() coincidence loop as tlayout (:127-131); ov =
+    --   overlap(p, q); force = X_ov/(dist*dist) or
+    --   X_nonov/(dist*dist) (:132-135); `if (dist > Mlimit) force =
+    --   0` AFTER the computation (:136-137 - byte-equal to tlayout's
+    --   order, transcribed as written); DISP signed as tlayout.
+    --   applyAttr (:160-186): OVERLAPPING pairs get force 0 (return
+    --   early, :161-169); otherwise dout = dist - (RAD(p) + RAD(q)),
+    --   force = dout*dout / ((X_K + din) * dist) (:170-175); DISP
+    --   signed as tlayout.  adjust (:191-234): DISP zeroed; per node
+    --   per LATER node ov = applyRep, overlaps += ov; per OUT-edge
+    --   applyAttr (NO self-loop test needed - applyAttr's early
+    --   return covers coincident ends); overlaps == 0 -> return 0
+    --   WITHOUT moving (:213-214); else the move (:216-232):
+    --   `ND_pinned(n) == P_PIN` (EXACT) -> skip; len2 < temp2 -> pos
+    --   += disp, else len = sqrt(len2), pos += disp * temp / len
+    --   ((disp*temp)/len, :229-230 - a DIFFERENT shape from
+    --   tlayout's precomputed fact).  Returns the overlap count.
+
+    ensures:
+        overlap_test_inclusive(run)
+        and overlapping_pairs_no_attraction(run)
+        and exact_p_pin_skips_move(run)
+        and move_shape_temp_times_disp(run)
+}
+
+------------------------------------------------------------
+-- Cluster E: splines, aspect, post
+------------------------------------------------------------
+
+rule FdpSplinesDispatch {
+    when: SplineStage(engine, run)
+
+    -- fdpSplines (layout.c:1035-1061), entered only when
+    --   EDGE_TYPE(g) != EDGETYPE_NONE (:1074 - splines="" routes
+    --   NOTHING and sets no State; PROBE P14: -Tplain drops the
+    --   edges).  `et > EDGETYPE_ORTHO` (SPLINE or COMPOUND, :1041):
+    --   COMPOUND -> trySplines = splineEdges(g, compoundEdges,
+    --   EDGETYPE_SPLINE) (:1043 - the shared equivEdge/margin
+    --   prologue, neatosplines.c:737-776, with edgefn = compoundEdges)
+    --   and a FAILED compound pass sets Nop = 2 (:1044-1046 - "accept
+    --   edges done by compoundEdges": spline_edges_' equivEdge walk
+    --   then gives already-routed edges their own class,
+    --   neatosplines.c:758-764); `trySplines || et != COMPOUND` ->
+    --   HAS_CLUST_EDGE(g) (the processClusterEdges record) ->
+    --   agwarningf("splines and cluster edges not supported - using
+    --   line segments\n") and et = EDGETYPE_LINE (:1049-1052), else
+    --   spline_edges1(g, et) (:1054); Nop = 0 (:1057 - INSIDE the
+    --   block: for et <= ORTHO the CLI's Nop value survives, but no
+    --   fdp path reads it before spline_edges1 resets the
+    --   equivalence logic).  THE SECOND ARM (:1059-1060): `if (State
+    --   < GVSPLINES) spline_edges1(g, et)` - State is set by
+    --   splineEdges on success (neatosplines.c:777), so this fires
+    --   exactly when the first block did not route (LINE/CURVED/
+    --   PLINE/ORTHO) or the cluster-edge fallback downgraded et to
+    --   LINE.  splines=ortho therefore reaches the REAL orthoEdges
+    --   (probe P-ortho rc 0; the P24 loud boundary is W3's, shared).
+    --   compoundEdges (clusteredges.c:207-270, THE fdp-OWN wrapper):
+    --   self arcs -> makeSelfArcs(e, GD_nodesep(g)) (:221-222); each
+    --   multiedge set -> objectList (:224, below); assert(size <=
+    --   INT_MAX) (:225, LIVE); Plegal_arrangement (:227); overlapping
+    --   obstacles -> Pobsopen/Pobsclose (:228-235) with the warning
+    --   "compoundEdges: could not construct obstacles - falling back
+    --   to straight line edges\n" (:230, rv = 1); a failed legality
+    --   -> "compoundEdges: nodes touch - falling back to straight
+    --   line edges\n" (:240) plus ONE of the AGPREV pairs: "pack
+    --   value %d is smaller than esep (%.03f,%.03f)\n" (:242) when
+    --   getPack(g, CL_OFFSET, CL_OFFSET) <= pm, else "sep value
+    --   (%.03f,%.03f) is smaller than esep (%.03f,%.03f)\n" (:244) -
+    --   the rv = 1 guard keeps these to the FIRST failing edge
+    --   (:237).  objectList (:151-198): endpoints that ARE cluster
+    --   nodes bump to GPARENT and EXCLUDE their own cluster
+    --   (:163-172); the level walk raises the deeper side
+    --   (raiseLevel, :129-142), then pairwise addGraphObjs up to
+    --   the common ancestor with the endpoints and their carriers
+    --   excluded (:187-195).  makeClustObs (:56-96): the cluster bb
+    --   expanded by the sep margin (doAdd arms vs the multiplicative
+    --   pm->x - 1.0 arms, :70-83), vertices in CW order (:85-93).
+
+    ensures:
+        edge_none_routes_nothing(run)
+        and compound_failure_reroutes_with_nop_two(run)
+        and cluster_edge_downgrades_to_line(run)
+        and state_gate_catches_remaining_types(run)
+        and compound_edges_warns_with_agprev_pair(run)
+}
+
+rule AspectAndPost {
+    when: SplineStage(engine, run)
+
+    -- neato_set_aspect(g) runs UNCONDITIONALLY before fdpSplines
+    --   (layout.c:1072): _neato_set_aspect does nothing unless the
+    --   root carries a ratio_kind (GD_flip = 0 kills the flip arms;
+    --   the LL != 0 translate arm is dead because finalCC re-based
+    --   the box), but the COORD COPY always runs: ND_coord = 72 *
+    --   ND_pos for every node of the ROOT graph (neatosplines.c:
+    --   1106-1123 - the AspectState seam, osage.allium RatioBranchRule;
+    --   a /72-style round-trip is NOT forced here because fdp never
+    --   divides first).  gv_postprocess(g, 0) (W1 postproc.rs) with
+    --   allowTranslation = 0: cluster label placement, addXLabels,
+    --   the root-label PAD growth (cluster_edge_pad_x/y) and
+    --   place_root_label still run; translate_drawing NEVER does -
+    --   so RANKDIR IS INERT end to end under fdp (PROBE P13; the
+    --   plugin row's flags 0 already forces GD_flip = 0 and
+    --   use_rankdir = false at graph_init).
+
+    ensures:
+        aspect_coord_copy_unconditional(run)
+        and rankdir_is_inert(run)
+        and post_label_pads_still_apply(run)
+}
+
+------------------------------------------------------------
+-- Cluster F: RNG draw order (rng-contract.allium's consumption half)
+------------------------------------------------------------
+
+rule FdpRngDrawOrder {
+    when: RandomDraw(engine, run)
+
+    -- THE drand48 STREAM: one srand48 per fdp_tLayout call (per
+    --   component, per recursion level - initPositions :487), from
+    --   T_seed under start=absent/digit, else the CLOCK (P3/P4).
+    --   Draws, in order: per port-bearing unpinned node with no
+    --   positioned neighbor, TWO draws (angle then radius,
+    --   tlayout.c:539-540); per port-less unpinned node, TWO draws
+    --   (x then y, :554-555/:560-561).  Nothing else in the engine
+    --   draws drand48 (grep over lib/fdpgen).  THE rand() STREAM:
+    --   the process-start state (implicit seed 1; fdp NEVER seeds
+    --   it), drawn ONLY in the coincidence jitter loops - tlayout
+    --   doRep (:195-196), tlayout applyAttr (:296-297), xlayout
+    --   doRep (:128-129) - TWO draws per attempt until the distance
+    --   is positive, interleaved with the force loops in loop order.
+    --   Reachable with crafted inputs (two nodes at one pos= value);
+    --   the accepted corpus never triggers it, but the port must
+    --   carry the exact draw sites because a jitter changes every
+    --   downstream float.  NO MT19937 anywhere (sgd is neato-only).
+
+    ensures:
+        drand48_per_component_two_draws_per_node(run)
+        and rand_only_in_jitter_loops(run)
+        and no_mt19937(run)
+}
+
+------------------------------------------------------------
+-- Cluster G: diagnostics, mutations, crash corners
+------------------------------------------------------------
+
+rule DiagnosticsInventory {
+    when: EngineEntry(engine, run)
+
+    -- ALWAYS-ON (byte-gated stderr): (1) pos-parse raw fprintf,
+    --   fdpinit.c:61-62 (PROBE P8); (2) the two-non-comparable-
+    --   clusters agerrorf, layout.c:431-434 (PROBE P7 - "Error: "
+    --   prefix, rc 1, emit continues); (3) coords-parse agwarningf,
+    --   layout.c:334-335; (4) "splines and cluster edges not
+    --   supported - using line segments\n", layout.c:1050-1051;
+    --   (5) "fdp does not support start=self - ignoring\n",
+    --   tlayout.c:171 (PROBE P3); (6) the compoundEdges trio,
+    --   clusteredges.c:230/:240/:242-245; (7) the processClusterEdges
+    --   rejection warnings, utils.c:861-863 (the cycle message
+    --   prints the TAIL's name twice - bug-for-bug), :869-879,
+    --   :887-889, :897-900; (8) "Overlap value \"prism\" unsupported
+    --   - ignored\n", adjust.c:826-829 (PROBE P9); (9) the shared
+    --   splines-spelling warning, utils.c:1412.  LIVE ASSERTS (the
+    --   ruling-6 class - transcribe each as a loud named abort with
+    --   its anchor): comp.c:70-131's bitarray bounds
+    --   (util/bitarray.h:66 - PROBE P10, rc 134), comp.c:131's
+    --   c_cnt assert, layout.c:572 (i == deg), layout.c:689
+    --   (idx == sz), layout.c:991, clusteredges.c:225/:258, and the
+    --   gv_list_get bounds (util/list.c:211 - PROBE P11, rc 134),
+    --   utils.c:1058.  VERBOSE-GATED (outside the byte gates, the
+    --   documented-unported class): "layout %s\n"/"end %s\n"
+    --   (layout.c:816/:916, Verbose - PROBED under -v2), "derive
+    --   graph _dg_%d of %s\n" (layout.c:391, Verbose >= 2), "xLayout
+    --   " + "tries = %d, mode = %s\n" (xlayout.c:317/:337, Verbose),
+    --   "grid(%d,%d): %s\n" (grid.c:212-214, Verbose >= 3), the pack
+    --   block (pack.c, Verbose), "Node separation"/"Edge separation"
+    --   (adjust.c, Verbose), "overlap: %s value %d scaling %.04f\n"
+    --   (adjust.c:851-854, Verbose), "Adjusting %s using %s\n"
+    --   (adjust.c:913, Verbose).  The tlayout/xlayout prIndent
+    --   traces are #ifdef DEBUG - DEAD.
+
+    ensures:
+        always_on_list_pinned_verbose_outside_gates(run)
+        and live_asserts_are_loud_aborts(run)
+}
+
+rule ModelMutations {
+    when: EngineEntry(engine, run)
+
+    -- Canon-visible writes the engine itself makes: (1) the `start`
+    --   clock writeback, agset(G, "start", ITOS(seed)) (neatoinit.c
+    --   :946-947, via setSeed - PROBE P6); (2) processClusterEdges'
+    --   round trip - synthetic "__%d:%s" nodes + the created label/
+    --   style/shape attr definitions in, originals deleted, and
+    --   undoClusterEdges (output.c:404) restoring the originals at
+    --   emit: NET canon is the input (PROBE P12), the crash corner
+    --   aside (NameCollisionCrash); (3) setClustNodes' rewrite of
+    --   surviving cluster nodes (pos/size/outline/polygon vertices,
+    --   EvalPositionsAndSetBB) - the synthetic nodes are gone by
+    --   emit, so this is emitter-INTERNAL state; (4) cluster labels
+    --   via do_graph_label at deriveGraph (:413, shared); (5)
+    --   ND_pos/ND_coord/ND_pinned/ED_spl are engine-private state
+    --   leaking only through the emitters.  K/T0/maxiter/sep/
+    --   overlap/coords/margin/dim/len/weight are READ-ONLY.  NO
+    --   sortv, NO z, NO dimen writebacks.
+
+    ensures:
+        mutation_inventory_complete(run)
+        and start_writeback_is_the_only_attr_write(run)
+}
+
+rule NameCollisionCrash {
+    when: LevelLayout(engine, run)
+
+    -- PROBE P10 (rc 134, deterministic 6/6): any node whose NAME
+    --   equals a SIBLING cluster's name (and survives
+    --   processClusterEdges - the rewritten shapes delete the
+    --   original first; the rejection-warning shapes do not) makes
+    --   deriveGraph call mkDeriveNode TWICE for one cgraph node:
+    --   the cluster loop creates "cluster_x" (ND_id = 0), then
+    --   agnode(dg, "cluster_x", 1) in the node loop FINDS it and
+    --   returns the SAME node - a second dndata/ND_pos allocation
+    --   leaks over the first, ANODE and ND_clust BOTH get set, and
+    --   ND_id(dn) = id++ runs AGAIN (now 1) while agnnodes(dg) == 1.
+    --   findCComp's bitarray (sized agnnodes) then takes
+    --   bitarray_get(marks, 1) -> the LIVE bounds assert
+    --   (util/bitarray.h:66) -> SIGABRT.  A node named like a cluster
+    --   in a DIFFERENT cluster is safe (claimed by the inner loop
+    --   first - PROBE P-variant rc 0).  SANCTIONED SHAPE (the
+    --   crash-for-crash class): the port transcribes find-or-create +
+    --   the double ND_id assignment + the bounds-checked bitarray and
+    --   aborts loudly naming comp.c:70-131 + bitarray.h:66; the TEST-
+    --   ONLY pin asserts the reference's rc 134 + the assert text as
+    --   the missing byte oracle.  Never a silent fallback.
+
+    requires: node_name_equals_sibling_cluster_name(run)
+
+    ensures: double_assign_then_bounds_abort(run)
+}
+
+rule CompoundPortsCrash {
+    when: SplineStage(engine, run)
+
+    -- PROBE P11 (rc 134): a legit cluster edge under
+    --   splines=compound reaches compoundEdges on the REAL graph,
+    --   whose endpoints are the synthetic cluster node (PARENT never
+    --   set - deriveGraph skips cluster nodes) and a plain node;
+    --   objectList's level walk then produces an EMPTY obstacle list
+    --   and compoundEdges' LIST_FRONT(&objl) (clusteredges.c:227)
+    --   trips the LIVE gv_list_get bounds assert (util/list.c:211).
+    --   Same sanctioned shape as NameCollisionCrash: transcribe the
+    --   empty-list LIST_GET as a loud abort naming clusteredges.c:
+    --   227 + list.c:211; the TEST-ONLY pin carries the reference's
+    --   rc 134.
+
+    requires: run.has_clust_edge
+    requires: run.edge_type = edge_compound
+
+    ensures: empty_object_list_abort(run)
+}
+
+rule PrismDegradation {
+    when: XLayout(engine, run)
+
+    -- The build-truth consequence (see the header): on a layout whose
+    --   overlaps SURVIVE x_layout's tries, removeOverlapAs(g,
+    --   "prism") matches the compiled-in LAST prism row
+    --   (adjust.c:797), warns "Overlap value \"prism\" unsupported -
+    --   ignored\n" (:826-829) and stores AM_VOR BEFORE the store
+    --   (:830-832) - so the DEFAULT fdp overlap removal, when it runs
+    --   at all, is Voronoi/vAdjust through removeOverlapWith's
+    --   normalize + simpleScale prologue (adjust.c:906-913; internals
+    --   = adjust-overlap.allium; DFLT_SAMPLE 20 lives in THAT stack,
+    --   neatogen/poly.c:99).  fdpAdjust and the AM_PRISM dispatch arm
+    --   are compiled out - fdp NEVER reaches the GTS stack (contrast
+    --   PROBE sfdp: rc 1 "Graphviz not built with triangulation
+    --   library").  PROBE P9: two coincident P_PIN nodes (which no
+    --   phase can separate) -> the warning, rc 0.
+
+    requires: run.overlap_removal_reached
+
+    ensures: prism_warns_and_degrades_to_voronoi(run)
+}
+
+------------------------------------------------------------
+-- Invariants
+------------------------------------------------------------
+
+invariant DeterministicGivenSeed {
+    -- FdpRngDrawOrder: the ONLY entropy is the clock corner (self/
+    --   regular/garbage/random-without-digits), which the corpus and
+    --   fuzz never set; everything else is a function of (input, CLI
+    --   flags, seed).  PROBES P2/P5.
+    for r in FdpRuns:
+        r.time_seeded or deterministic_coords(r)
+}
+
+invariant EveryNodePositioned {
+    -- The copy-back is the only channel to the input graph; every
+    -- derived node passes through fdp_tLayout's placement and the
+    -- updatePos moves; the failed run is the pinned exception.
+    for r in FdpRuns:
+        r.failed or all_derived_positioned(r)
+    and for r in FdpRuns:
+        for n in r.derived:
+            n.pos_x != null and n.pos_y != null
+            and n.disp_x != null and n.disp_y != null
+}
+
+invariant RecursionTerminates {
+    -- layout recurses only into GD_clust entries of the CURRENT level
+    --   (expandCluster's ND_clust), and GD_clust is finite and acyclic
+    --   by cgraph construction (ClusterDiscovery); each level's derived
+    --   graph is fresh (agopen per call).
+    for r in FdpRuns:
+        r.failed or recursion_depth(r) = max_cluster_nesting(r)
+}
+
+invariant ForceVocabulary {
+    -- Both phases accumulate DISP the same way and apply it through a
+    --   temperature clamp; the differences are exactly the pinned ones
+    --   (grid pair enumeration, T_Cell gate, x's overlap classes and
+    --   P_PIN-exact move skip).
+    for r in FdpRuns:
+        for n in r.derived:
+            n.run = r
+            and n.node_id >= 0
+            and n.wdeg >= n.deg
+            and (n.is_cluster or n.is_real or n.is_port)
+            and (n.pinned != p_pin or not n.is_port)
+}
+
+invariant SeedLaw {
+    -- ParamsResolution: seed is 1, the digit parse, or the clock; the
+    --   start=self dead store never reaches a draw.
+    for r in FdpRuns:
+        r.seed = 1
+        or r.time_seeded
+        or (r.start = start_random and r.seed >= 0)
+}
+
+------------------------------------------------------------
+-- Actor Declarations
+------------------------------------------------------------
+
+-- Population = ENGINE-ENTRY graphs, unconditionally: fdp has NO
+--   empty-graph early return (PROBE P1 - the init runs and the empty
+--   box arm fires; the osage SPEC FIX 4 shape, not the circo one).
+actor FdpEngine {
+    identified_by: FdpRun
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface FdpLayout {
+    facing engine: FdpEngine
+
+    provides:
+        EngineEntry(engine, run)
+        GraphInit(engine, run)
+        LevelLayout(engine, run)
+        ForceIteration(engine, run)
+        XLayout(engine, run)
+        SplineStage(engine, run)
+        RandomDraw(engine, run)
+}
+
+------------------------------------------------------------
+-- Gates (W7 pin map - what tests/fdp_c.rs carries)
+------------------------------------------------------------
+
+-- PIN SET (each #[ignore]d, live-oracle, one pin per quirk):
+--   1. determinism: P2's default run twice (byte gates) and P5's
+--      start=123 (deterministic); P3/P4/P6 pin the CLOCK CORNERS by
+--      warning/canonical shape ONLY (never bytes): the start=self
+--      warning, the start=regular silence, the start=random writeback.
+--   2. P7 the two-non-comparable-clusters error: rc 1 + the exact
+--      message + canon still emitted + NO position writes.
+--   3. P10 the name-collision abort: rc 134 + the assert text.
+--   4. P11 the compound-ports abort: rc 134 + the assert text.
+--   5. P9 the prism warning (coincident pinned pair); P14 splines=""
+--      dropping plain edges; the splines-spelling warning.
+--   6. -L flag corners: -Lg vs default (different bytes - the pair
+--      enumeration differs), -Ln601 (zero iterations - the split-skip
+--      quirk), -Lbad/-Lmabc (warning vs error + usage, rc).
+--   7. pos/pin corners: pos="1,xyz" (P8 warning + zeros), pos="0,0!"
+--      twins (P9), pin=true vs trailing "!" (same P_PIN), a declared
+--      but empty `pos` (no warning, no pin).
+--   8. K family: K=1.0 with no len (edges resolve to 1.0),
+--      len=-5 (clamp to 0, zero-weight inertness via ED_factor
+--      separate: weight=-5 -> force 0), T0=0 (frozen tlayout, xlayout
+--      still expands).
+--   9. cluster recursion: the P12 cluster-edge round trips (canon
+--      identical), a nested cluster (the recursion + ports path), the
+--      coords attr with "!"/"?" (chkPos pins), the coords-parent-
+--      inheritance guard.
+--  10. rankdir inertness (P13) and the empty-graph box (P1).
+--
+-- CORPUS: the accepted corpus exercises the default path only
+--   (no `start`, no `coords`, no cluster-name collisions, no
+--   splines=compound); the pins above are crafted test-only inputs -
+--   no corpus additions proposed.
+-- BOUNDARY: splines=ortho reaches the shared orthoEdges (W3-owned
+--   router, the osage.allium ruling 1 class); fdp itself adds no
+--   ortho surface beyond the dispatch.  overlap= spellings route
+--   through removeOverlapAs exactly once per component at most
+--   (XLayoutGate's early return).
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "NameCollisionCrash's port shape (PROBE P10, rc 134): the C is a LIVE-assert bug - mkDeriveNode runs twice on one cgraph node (agnode find-or-create), ND_id is assigned twice, and findCComp's bounds-checked bitarray aborts. Proposed: the crash-for-crash class (the twopi/osage ruling 2 pattern) - transcribe find-or-create + the double ND_id assignment + the bounds-checked bitarray, abort loudly naming comp.c:70-131 + util/bitarray.h:66, and carry the reference's rc 134 + assert text as a TEST-ONLY pin (the missing byte oracle). No corpus additions. Confirm."
+
+open question "CompoundPortsCrash's port shape (PROBE P11, rc 134): a legit cluster edge under splines=compound drives compoundEdges' objectList to an EMPTY obstacle list (the synthetic cluster node's PARENT is never set, so the level walk emits nothing) and LIST_FRONT trips gv_list_get's bounds assert (clusteredges.c:227 + util/list.c:211). Same proposed shape as open question 1: transcribed empty-list LIST_GET as a loud abort + a TEST-ONLY rc 134 pin. Confirm."
+
+open question "The -Ln > maxiters corner (TLayoutParams): with numIters strictly greater than maxIters, NEITHER branch of the loop split (tlayout.c:137-148) fires, so the iteration counts keep their previous values - zero on the first and only call. Proposed: transcribed garbage-in (the patchwork ruling 3 pattern - no special pins, the corpus never sets -Ln beyond 600), with pin 6's -Ln601 crafted case documenting it. Confirm."
+
+open question "The start=self / start=regular clock corners (PROBES P3/P4): both reach initPositions' `local_seed = (long)time(NULL)` arm (tlayout.c:482-486), so runs DIVERGE across seconds but COINCIDE within one second - unlike neato's single clock arm, fdp has TWO entry points into it and one of them (self) carries a warning plus the DEAD `T_seed = DFLT_smode` store (tlayout.c:172-173 - the numeric INIT_RANDOM 2 written into the seed slot, never read). Proposed: the rng-contract deviation shape - pin the warning and the writeback, never the bytes; no probe beyond P3/P4. Confirm."
+
+open question "The -n CLI flag under fdp: fdpSplines resets Nop = 0 INSIDE the `et > EDGETYPE_ORTHO` block (layout.c:1057), so a CLI-provided Nop (the neato -n surface, accepted by this binary - probed rc 0) SURVIVES into spline_edges1 on the LINE/PLINE/ORTHO path and into neato_set_aspect's `Nop > 1` scaleEdge arm. No fdp path routes edges before that point, so the equivalence-class arm is a no-op today and the observable difference is nil on every probed input. Proposed: pin the placement as written (this spec), let the landed CLI surface own -n, and add no fdp-specific pin. Confirm."
+
+open question "The erec qsort tie contract (ExpandClusterRule): ecmp (layout.c:528-541) returns 0 only on BIT-EQUAL (alpha, dist2) pairs, which needs two edges with identical atan2 results and squared lengths - absent from the accepted corpus and unforced by the fuzz's attribute space. Proposed: the common/glibc_qsort reuse applies unchanged if a tie ever appears (the osage QsortTieSites pattern), but W7 adds no dedicated probe battery for it. Confirm."
+
+------------------------------------------------------------
+-- Reconciliation notes for the design doc (2026-10-07 W7 distill)
+------------------------------------------------------------
+
+-- note "The wave brief's 'grid.c, hedges.c, xbounds.c' tree guess:
+--   grid.c EXISTS; hedges.c and xbounds.c DO NOT exist in 16.1.0
+--   (they were removed years ago; grep over the whole tree).  The
+--   brief's 'fdpinit.c the entry' and 'the fdp iteration loop over
+--   fdblocks' resolve as: the entry is fdp_layout (layout.c:1063) and
+--   the iteration loop is fdp_tLayout/fdp_xLayout; there are no
+--   'fdblocks' in this tree."
+-- note "The brief's 'the K attribute family' resolves as ONE graph
+--   attribute with THREE consumers: the spring constant (T_K, every
+--   force expression), the default edge len (fdpinit.c:72 - a
+--   LOAD-BEARING ORDER: fdp_initParams runs before
+--   fdp_init_node_edge), and the derived-graph attr copy (layout.c
+--   :406, inert within fdpgen).  There is no per-node K."
+-- note "The brief's 'fdp: no_pin semantics' resolves as: there is NO
+--   no-pin attribute; pinning is pos + '!' / pin=true (fdpinit.c:57-59)
+--   and coords + '!' / '?' (layout.c:326-331), with the PIN KIND tests
+--   pinned per site (bitwise & P_FIX in tlayout, == P_PIN in xlayout
+--   and findCComp)."
+-- note "The brief's 'how fdp routes splines (the shared neato path)' is
+--   CONFIRMED with one fdp-own wrapper: fdpSplines routes through
+--   spline_edges1 = splineEdges(spline_edges_) for every type, with
+--   compoundEdges (clusteredges.c) as the COMPOUND edgefn and the
+--   cluster-edge downgrade to LINE.  State/Nop semantics are the landed
+--   W5 seam's."
+-- note "circogen.allium's EdgeTypeBits enum order disagrees with
+--   const.h:234-240 (it interleaves spline/curved and lists a phantom
+--   'polyline'); const.h is authoritative and THIS spec + osage.allium
+--   agree.  Recorded for the tend pass; not edited here (single-file
+--   dispatch)."
+-- note "The empty-graph behavior differs from circo/twopi (early
+--   return BEFORE init) and matches osage (everything runs, the empty
+--   box arm produces 0.75x0.5): PROBE P1.  The actor population
+--   reflects that."
+-- == Controller rulings (2026-10-07, closing the six open questions) ==
+-- R1 NameCollisionCrash (P10, ref rc 134): W4's crash-for-crash shape —
+--   transcribe the double ND_id assign verbatim, the findCComp bounds
+--   trip becomes a loud named abort (rc 101) citing comp.c:70-131 +
+--   bitarray.h:66; TEST-ONLY pin asserts ref rc 134 + assert text vs
+--   port rc 101 + the CRASH_FOR_CRASH accounting.  No golden.
+-- R2 CompoundPortsCrash (P11, ref rc 134): same shape — the empty
+--   objectList transcription + the LIST_FRONT bounds trip as a loud
+--   named abort citing clusteredges.c:227 + list.c:211; pin per R1.
+-- R3 -Ln > maxiters (zero/stale iterations): transcribed garbage-in
+--   verbatim (tlayout.c:137-148's neither-branch IS the behavior); no
+--   dedicated pin — the corpus never hits it, randiff covers if one
+--   ever does.
+-- R4 start=self / start=regular clock corners (P3/P4): the established
+--   clock-corner rule (W1 BUG-rule class) — warning + canonical pins
+--   only, NEVER byte pins; the DEAD DFLT_smode store is transcribed
+--   with a dead-code note.
+-- R5 -n Nop placement inside the et block (layout.c:1057): transcribed
+--   as written; the CLI surface owns -n; no fdp-specific pin (nil
+--   observable difference today).
+-- R6 erec qsort ties (layout.c:528-541): common::glibc_qsort reuse per
+--   the standing law; no dedicated battery — if a corpus tie ever
+--   appears, the W2 qsort_probe pattern extends.
+-- R7 (beyond the six) the DEFAULT '9:prism' warn+degrade-to-AM_VOR and
+--   the clear-layout early return (no normalize/scale) are MAINLINE
+--   rules already — this ruling just ratifies them as probed truth
+--   (HAVE_GTS undef build facts), not corner cases.

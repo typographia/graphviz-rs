@@ -61,9 +61,13 @@ enum TreeNodeKind {
 --   setEdgeType.  For patchwork the result is ORed into GD_flags and
 --   NEVER consumed (the engine routes no edges) - kept because the store
 --   is an init-visible effect.
+-- CORRECTED 2026-10-07 (the W7 distill finding; const.h:234-240 is
+-- authoritative — bit values (n << 1), n = 0..6; the landed W2 code
+-- already transcribes const.h directly, which is why the gates were
+-- green despite this listing)
 enum EdgeTypeBits {
-    edge_none | edge_line | edge_spline | edge_curved
-    | edge_compound | edge_ortho | edge_polyline
+    edge_none | edge_line | edge_curved | edge_polyline
+    | edge_ortho | edge_spline | edge_compound
 }
 
 ------------------------------------------------------------

@@ -95,9 +95,14 @@ enum NodeFlag {
 --   ORed into GD_flags (utils.c:1435) and consumed by the shared spline
 --   stage (neatosplines.c:804 EDGE_TYPE read).  Same value set as
 --   patchwork.allium EdgeTypeBits (shared helper, separate specs).
+-- CORRECTED 2026-10-07 (W7 distill finding; the W4 gates were green
+-- because the landed code transcribes const.h directly): the order and
+-- spellings below are const.h:234-240 VERBATIM — bit values are
+-- (n << 1) for n = 0..6; ANY edge_type comparison takes const.h as the
+-- authority, never a spec listing.
 enum EdgeTypeBits {
-    edge_none | edge_line | edge_spline | edge_curved
-    | edge_compound | edge_ortho | edge_polyline
+    edge_none | edge_line | edge_curved | edge_polyline
+    | edge_ortho | edge_spline | edge_compound
 }
 
 ------------------------------------------------------------
