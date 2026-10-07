@@ -1242,6 +1242,35 @@ single-entry `gvlayout` plugin API:
       tcache LIFO + fresh-ascending pattern reproduced the traced
       derived-node order exactly). Status: W7 unmerged pending the
       controller's next ruling on (b)'s scope.
+      (d) *implementer round 2026-10-08*: classes 1-3 closed and the
+      repairs are in (commit 4cad6fd): (i) the **level-epoch DNODE** —
+      `DNODE(x) == dn` compares Agnode_t pointers which cannot alias
+      across recursion levels, but per-level INDEX tables can (clust2's
+      level-1 collapse: the stale internal a1 image index equalled the
+      parent's cluster-image index, genPorts stored the port's node as
+      a1, cluster_c1's whole interior collapsed); fixed with a parallel
+      write-epoch table.  (ii) **final_cc's label box** reads
+      `GD_label(rg)` — every level's OWN graph label, not the root's
+      (layout.c:123-131; nested-cluster bb collapse).  (iii) two ulp
+      repairs in poly_init: the orient hypotenuse is glibc hypot
+      (shapes.c:2262) and RADIANS is `(deg)/180.0 * M_PI` (arith.h:49,
+      divide first) — either alone flips fdp's INCLUSIVE overlap test
+      (crazy: 16/41 widths 1 ulp off, root bb 44in vs 32in).  (iv) AGSEQ
+      pre-increments (root edge seq = index+1).  **class 4 evidence
+      (crazy/ldbxtried/oldarrows/sdh)**: the shadow's pop for crazy's
+      first derived node is wrong — mtrace shows the reference's
+      derived-node `Agnode_t` chunk (0x6f3280) NEVER APPEARS in the
+      0x70-class trace (sizeof(Agnode_t) = 48 → the 0x40 class), i.e.
+      the model's size-class premise holds only where a proxy
+      correlation was validated (Heawood/Petersen/NaN/star/ER/h086/
+      jsort/clust2 — still 600/600 randiff); for crazy the bin at derive
+      carries 2 phantom chunks (the PCE 10-alloc/10-free burst replayed
+      unconditionally) where reality's 0x40-class stream leaves one
+      hole.  The refinement needs a second mtrace pass over the
+      0x40-class stream (the tracer's size filter is a parameter) and a
+      per-class bin in cshadow — tooling committed in w7-probes.  State:
+      sweep fdp 468/485 + 1 DEV-004 skip, randiff 600/600 both configs,
+      all gates green, branch w7-fdp @ 4cad6fd.
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
