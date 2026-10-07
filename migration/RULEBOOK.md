@@ -1288,6 +1288,37 @@ single-entry `gvlayout` plugin API:
       tcache replay the ruling (b) authorized; controller call needed.
       State: sweep fdp 468/485 + 1 DEV-004 skip, randiff 600/600 both
       configs, all gates green, branch w7-fdp @ 4cad6fd.
+      RULING 2 (2026-10-08, the arena-bins layer authorized) — the
+      round's outcome (commit a3946d6): the mechanism is **the arena
+      fastbin LIFO and NOTHING else** — glibc 2.43's tcache never
+      engages on this program's stream (the 0x70 tcache measured empty
+      at every mkDeriveNode on the reference's own heap; the full
+      5892-alloc crazy stream reproduces under plain fastbin discipline
+      175/176, the one deviation the post-derive consolidation class).
+      cshadow's tcache/overflow pair is REPLACED by the hole-stack +
+      fresh model, with the phase vocabulary calibrated on complete
+      marked traces (the fixed-return-site tracer — per-call temporary
+      breakpoints lose ~85% of events on big graphs; the recipe in
+      w7-probes' history).  **crazy and clust2 are byte-identical on all
+      formats**; randiff 600/600 both configs (no regression on the fuzz
+      200).  The label-strdup rule: the label text's strdup lands in the
+      class when the length does (ldbxtried's and sdh's long labels —
+      one KEPT chunk per such node); the estimate-measure churn = the
+      get_metrics_for_font_family fallback (textspan_lut.c:776) — three
+      pops, two pushes on the first miss (the font-metrics row cached),
+      one pop+push per node after, gated on a NON-EMPTY label attribute
+      (oldarrows' label="") and a non-Times family.  **the residue
+      (oldarrows/ldbxtried/sdh)**: the PCE's dict trees — dtclose frees
+      Dttree cells in the tree's SORTED walk order, not the alloc order,
+      and the tree cell count scales with the content — my fixed-shape
+      PCE encoding matches crazy's and clust2's trees but not theirs;
+      the fix = model the dict inserts as a sorted collection and
+      dtclose as its in-order walk.  Also open: crazy -Tplain's viewport
+      zoom — the layout coords are byte-identical and only the size-fit's
+      sz differs (the root graph label's bb widening feeding
+      init_job_viewport — the svg/dot/gv outputs never print it).  State:
+      sweep fdp 469/485 accounted (crazy 3/4 formats), randiff 600/600
+      both configs, all gates green, branch w7-fdp @ a3946d6.
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
