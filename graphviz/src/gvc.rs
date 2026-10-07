@@ -582,6 +582,7 @@ pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
         Engine::Osage => &OSAGE_PLUGIN,
         Engine::Twopi => &TWOPI_PLUGIN,
         Engine::Neato => &NEATO_PLUGIN,
+        Engine::Circo => &CIRCO_PLUGIN,
         other => return Err(LayoutFailure::Unimplemented(other.name())),
     };
     plugin.layout(g, &mut ctx)

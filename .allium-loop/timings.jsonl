@@ -42,3 +42,5 @@
 {"ts":"2026-10-06T20:12:50.024Z","agent":"claude","duration_ms":9104}
 {"ts":"2026-10-07T03:04:49.115Z","agent":"claude","duration_ms":2844}
 {"ts":"2026-10-07T03:05:02.376Z","agent":"allium:distill","duration_ms":2264}
+{"ts":"2026-10-07T03:50:56.699Z","agent":"claude","duration_ms":3113}
+{"ts":"2026-10-07T03:52:41.849Z","agent":"Explore","duration_ms":1405}

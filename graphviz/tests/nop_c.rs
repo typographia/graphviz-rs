@@ -720,7 +720,7 @@ fn nop_failure_diagnostics_in_c_order() {
 #[test]
 fn layout_reports_unimplemented_engines() {
     let mut g = parse_dot("digraph{a}").expect("parse");
-    for engine in [Engine::Fdp, Engine::Sfdp, Engine::Circo] {
+    for engine in [Engine::Fdp, Engine::Sfdp] {
         // T1 moved the failure type to `crate::layout` with the contract;
         // `Unimplemented` now carries the engine's canonical spelling, which
         // is exactly the text the CLI's boundary message prints
@@ -729,6 +729,22 @@ fn layout_reports_unimplemented_engines() {
             Err(LayoutFailure::Unimplemented(engine.name()))
         );
     }
+}
+
+/// Circo landed at W6 behind the plugin table; this entry routes to it
+/// identically — the circular layout places every node (the blocks walk
+/// fills the rows through the shared attach path).
+#[test]
+fn circo_layout_is_landed() {
+    let mut g = parse_dot("graph { a -- b; b -- c; c -- a }").expect("parse");
+    layout(&mut g, Engine::Circo).expect("circo layout");
+    let n = g.iter_nodes().count();
+    assert_eq!(g.layout.pos.len(), n);
+    assert!(
+        g.layout.pos.iter().all(|p| p.is_some()),
+        "circo must place every node, got {:?}",
+        g.layout.pos
+    );
 }
 
 /// Neato landed at W5 behind the plugin table; this entry routes to it
