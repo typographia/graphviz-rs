@@ -297,12 +297,28 @@ fn edge_late_nnstring(g: &Graph, ei: usize, name: &str, dflt: &str) -> String {
 fn edge_label_of(g: &Graph, ei: usize, name: &str, font: &text::FontInfo) -> Option<text::TextLabel> {
     g.attr_def(&[], AttrCat::Edge, name)?;
     let raw = g.edges[ei].attrs.get(name).filter(|r| !r.is_empty())?;
-    Some(text::make_plain_label(
-        g,
-        g.edges[ei].tail,
-        font,
-        raw,
-        false,
-        None,
-    ))
+    // make_label's html arm (labels.c:145-161): `aghtmlstr(str)` routes
+    // through make_html_label for edge labels too — the same dispatch the
+    // dot engine's class2 label uses ([`text::make_edge_label_named`])
+    if g.edges[ei].attrs.is_html(name) {
+        let mut diag = shape::html::HtmlDiag::new(true);
+        Some(text::make_edge_label_named(
+            g,
+            &g.edges[ei],
+            font,
+            raw,
+            None,
+            name,
+            &mut diag,
+        ))
+    } else {
+        Some(text::make_plain_label(
+            g,
+            g.edges[ei].tail,
+            font,
+            raw,
+            false,
+            None,
+        ))
+    }
 }

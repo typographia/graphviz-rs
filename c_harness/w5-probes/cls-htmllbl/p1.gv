@@ -1,0 +1,9 @@
+digraph {
+  node [shape=plaintext]
+  t [label=<<TABLE BORDER="0" CELLBORDER="1" CELLSPACING="0">
+    <TR><TD>name</TD><TD BGCOLOR="lightblue">value</TD></TR>
+    <TR><TD>rows</TD><TD PORT="r2">2</TD></TR>
+  </TABLE>>]
+  x
+  t:r2 -> x
+}

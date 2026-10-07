@@ -72,6 +72,9 @@ pub struct NodeShapeInfo {
     /// `ND_shape_info(n)` for `record`/`Mrecord` (the `record_init` field
     /// tree).
     pub record: Option<shape::Field>,
+    /// `ND_label(n)->u.html` when the label parsed to a TABLE — `poly_port`'s
+    /// `htmlPort` branch (shapes.c:2892) reads it for a `PORT="..."` cell.
+    pub html: Option<shape::html::Tbl>,
     /// `ND_lw`/`ND_rw`/`ND_ht` (points).
     pub lw: f64,
     pub rw: f64,
@@ -161,6 +164,10 @@ impl RouterTables {
             nodes.push(NodeShapeInfo {
                 poly: init.poly,
                 record: init.record,
+                html: match init.label.html_label {
+                    Some(shape::html::Label::Tbl(t)) => Some(*t),
+                    _ => None,
+                },
                 lw: init.lw,
                 rw: init.rw,
                 ht: init.ht,
@@ -208,6 +215,20 @@ fn edge_port(_g: &Graph, _n: usize, info: &NodeShapeInfo, raw: &str) -> Port {
                     shape::compass_port(Some(f.b), node_box, compass.unwrap_or("_"), f.sides, None, 0).0
                 }
                 None => shape::compass_port(Some(field.b), node_box, portname, field.sides, None, 0).0,
+            }
+        }
+        None if info.html.is_some() => {
+            // `poly_port`'s htmlPort branch (shapes.c:2892-2897): a node
+            // whose label parsed to an HTML *table* resolves a PORT NAME
+            // through the cell's box (`html_port`, htmltable.c:918-934 —
+            // the box in the parse's node-relative frame), then the compass
+            // against it with the cell's side mask; a MISS falls to C's
+            // `else` arm below.
+            let tbl = info.html.as_ref().expect("checked");
+            if let Some((box_, sides)) = shape::html::html_port(tbl, portname) {
+                shape::compass_port(Some(box_), node_box, compass.unwrap_or("_"), sides, None, 0).0
+            } else {
+                shape::compass_port(None, node_box, portname, 0, None, 0).0
             }
         }
         None => {
