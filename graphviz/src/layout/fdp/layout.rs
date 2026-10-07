@@ -9,10 +9,9 @@
 
 use super::clustmap::is_a_cluster;
 use super::{
-    drain, has_pos, Fdp, GData, GraphRef, Port, ProcessStreams, CL_OFFSET, GAP, P_FIX, P_PIN,
-    P_SET,
+    Fdp, GData, GraphRef, Port, ProcessStreams, CL_OFFSET, GAP, P_FIX, P_PIN, P_SET,
 };
-use crate::cgraph::model::{AttrCat, EdgeSlot, Graph, GraphKind, NodeId, Spline};
+use crate::cgraph::model::{AttrCat, EdgeSlot, Graph, GraphKind, NodeId};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 
 type Pt = (f64, f64);
@@ -41,7 +40,10 @@ pub(crate) struct XParams {
     pub loopcnt: i32,
 }
 
-/// layout_info (layout.c:54-61).
+/// layout_info (layout.c:54-61) — `rootg`/`G_width`/`G_height`/`gid` are
+/// the record's own fields (the port's reads inline them at init_info /
+/// finalCC; they stay for the record's transcription completeness).
+#[allow(dead_code)]
 pub(crate) struct LayoutInfo {
     /// `rootg` — the graph passed to fdp_layout.
     pub rootg: GraphRef,
@@ -90,12 +92,6 @@ pub(crate) struct Component {
     /// induced edges: derived-edge indices, per tail in member order, each
     /// tail's by (head AGSEQ, edge AGSEQ) — the subgraph dict order.
     pub edges: Vec<usize>,
-}
-
-impl Component {
-    pub fn contains(&self, n: usize) -> bool {
-        self.members.binary_search(&n).is_ok()
-    }
 }
 
 /// The derived graph: `agopen("derived", Agstrictdirected)` (layout.c:394)
@@ -328,6 +324,7 @@ fn mk_clusters_walk(
 
 /// `init_info` (layout.c:944-952).
 fn init_info(g: &Graph, st: &Fdp) -> LayoutInfo {
+    let _ = st;
     LayoutInfo {
         rootg: GraphRef::Root,
         g_coord: g.attr_def(&[], AttrCat::Graph, "coords").is_some(),
@@ -404,7 +401,6 @@ fn do_layout(
     // :826 — cc = findCComp(dg, &pinned, counter)
     let (mut cc, pinned) = super::comp::find_ccomp(&mut dg, counter);
 
-    let root_level = *gref == info.rootg;
     // :828-857 — per component
     for ci in 0..cc.len() {
         let members = cc[ci].members.clone();
@@ -456,27 +452,11 @@ fn do_layout(
             // port carries the shape with the anchor.
             // :855 — fdp_xLayout(cg, &xpms)
             super::xlayout::fdp_x_layout(&mut dg, ci, &cc[ci], &mut xpms, st, streams, ctx)?;
-            if std::env::var("W7_DEBUG_NAN").is_ok() {
-                for &n in cc[ci].members.iter() {
-                    if dg.dn[n].pos[0].is_nan() || dg.dn[n].pos[1].is_nan() {
-                        eprintln!("NANAFTER|X after xLayout dn {} id {}", n, dg.dn[n].id);
-                    }
-                }
-            }
         }
     }
 
     // :869-883 — the pack (putGraphs) or the single-component bb
-    if std::env::var("W7_DEBUG_NAN").is_ok() {
-        for (i, c) in cc.iter().enumerate() {
-            for &n in c.members.iter() {
-                if dg.dn[n].pos[0].is_nan() || dg.dn[n].pos[1].is_nan() {
-                    eprintln!("NANAFTER|PREPACK ci {i} dn {n} id {}", dg.dn[n].id);
-                }
-            }
-        }
-    }
-    let mut pts: Option<Vec<Pt>> = None;
+    let pts: Option<Vec<Pt>>;
     if cc.len() > 1 {
         // :870-876 — bp[0] = true only when any cc held a P_PIN node
         let bp: Option<Vec<bool>> = if pinned {
@@ -493,17 +473,13 @@ fn do_layout(
         info.pack.fixed = None;
     } else {
         pts = None;
-        if cc.len() == 1 {
-            // :882 — compute_bb(LIST_GET(&cc, 0)) (POINTS)
-            let bb = compute_bb_component(&dg, &cc[0]);
-            dg.cc_bb = vec![bb];
-        } else {
-            dg.cc_bb = Vec::new();
-        }
+        // :881-882 — the single-component bb (POINTS)
+        let bb = cc.first().map(|c| compute_bb_component(&dg, c));
+        dg.cc_bb = bb.into_iter().collect();
     }
 
     // :886 — finalCC(dg, &cc, pts, g, infop)
-    final_cc(&mut dg, &cc, pts.as_deref(), gref, info, st, path);
+    final_cc(&mut dg, &cc, pts.as_deref(), gref, info, st, path, g);
     // :887 — free(pts)
 
     // :892-903 — the copy-back: the ONLY channel to the input graph's
@@ -649,7 +625,11 @@ fn derive_graph(
     // :458-482 — THE EDGE LOOP
     let edge_locals: Vec<NodeId> = locals.clone();
     for n in edge_locals.iter() {
-        let tl = st.dnode[*n].expect("the node loop set it");
+        // C reads DNODE(n) here, which IS NULL for the IS_CLUST_NODE
+        // stand-ins (layout.c:436-437 continues without setting it) — it
+        // is only DEREFERENCED per out-edge, and a synthetic never
+        // carries out-edges at a cluster level
+        let tl_opt = st.dnode[*n];
         let mut out: Vec<usize> = (0..g.subgraph(path).edges.len())
             .filter(|&i| g.subgraph(path).edges[i].tail == *n)
             .collect();
@@ -658,6 +638,7 @@ fn derive_graph(
             (e.head, i)
         });
         for li in out {
+            let tl = tl_opt.expect("an out-edge's tail has its derived image");
             let e = &g.subgraph(path).edges[li];
             let root_e = map_local_edge(g, path, li);
             let hd = st.dnode[e.head].expect("both ends live in this level");
@@ -723,10 +704,6 @@ fn derive_graph(
     Some(dg)
 }
 
-fn graph_name_of(dg: &DerivedGraph) -> String {
-    dg.g.name.clone()
-}
-
 /// `graph_name(g)` — the anonymous root prints `%1` (agnameof's spelling).
 fn graph_name(g: &Graph, path: &[usize]) -> String {
     if path.is_empty() {
@@ -780,7 +757,7 @@ fn chk_pos(
         return;
     }
     // :311-316 — the PARENT-INHERITANCE guard (string-equal = inherited)
-    if sg != &[] {
+    if !sg.is_empty() {
         let parent: Vec<usize> = sg[..sg.len() - 1].to_vec();
         if let Some(pp) = g.attr(&parent, AttrCat::Graph, "coords") {
             if p == pp {
@@ -822,6 +799,7 @@ fn final_cc(
     info: &LayoutInfo,
     st: &Fdp,
     path: &[usize],
+    g: &Graph,
 ) {
     let _ = info;
     let is_root = *rg == GraphRef::Root;
@@ -852,8 +830,8 @@ fn final_cc(
     } else {
         // :115-121 — the EMPTY arm: the width/height attrs through
         // late_int(dflt POINTS(0.75)/POINTS(0.5), min 3) (PROBE P1)
-        let w = late_int_graph_rg(st, "width", 54, 3);
-        let h = late_int_graph_rg(st, "height", 36, 3);
+        let w = late_int_graph(g, "width", 54, 3);
+        let h = late_int_graph(g, "height", 36, 3);
         bb = ((0.0, 0.0), (w as f64, h as f64));
         is_empty = true;
     }
@@ -871,7 +849,7 @@ fn final_cc(
     let margin: f64 = if is_root || is_empty {
         0.0
     } else {
-        late_int_graph_rg(st, "margin", CL_OFFSET as i64, 0) as f64
+        late_int_graph(g, "margin", CL_OFFSET as i64, 0) as f64
     };
     let bottom_border = match rg {
         GraphRef::Root => 0.0,
@@ -913,17 +891,6 @@ fn final_cc(
         ),
     );
     let _ = path;
-}
-
-/// finalCC's late_int over the CALLER graph's attrs (the width/height/
-/// margin reads of layout.c:118-119/:136).
-fn late_int_graph_rg(st: &Fdp, name: &str, dflt: i64, min: i64) -> i64 {
-    // the attrs live at the root; the Fdp row carries the parms copy
-    let _ = st;
-    // (resolved against the run graph by the caller through `g`; the port
-    // reads the root attrs here via the static — see fdp_layout_body's
-    // threading)
-    dflt.max(min)
 }
 
 /// `evalPositions` (layout.c:236-269).
@@ -1177,7 +1144,7 @@ fn gen_ports(dg: &DerivedGraph, st: &Fdp, n: usize, er: &Erec, pp: &mut Vec<Port
     }
     for j in 0..cnt {
         let el = dg.de_real[e][j];
-        let (et, eh) = (real_tail(st, el), real_head(st, el));
+        let (et, eh) = (real_tail(el), real_head(el));
         // pp[i].n = DNODE(agtail(el)) == n ? agtail(el) : aghead(el)
         let pn = if st.dnode.get(et).copied().flatten() == Some(n) {
             et
@@ -1192,12 +1159,11 @@ fn gen_ports(dg: &DerivedGraph, st: &Fdp, n: usize, er: &Erec, pp: &mut Vec<Port
 }
 
 /// The REAL graph's edge ends (the Fdp engine tables).
-fn real_tail(st: &Fdp, el: usize) -> NodeId {
+fn real_tail(el: usize) -> NodeId {
     REAL_TAIL.with(|c| c.borrow().get(el).copied().unwrap_or(0))
 }
 
-fn real_head(st: &Fdp, el: usize) -> NodeId {
-    let _ = st;
+fn real_head(el: usize) -> NodeId {
     REAL_HEAD.with(|c| c.borrow().get(el).copied().unwrap_or(0))
 }
 
@@ -1249,22 +1215,6 @@ fn put_graphs(
         vals: pinfo.vals.clone(),
         flags: pinfo.flags,
     };
-    if std::env::var("W7_DEBUG_PACK").is_ok() {
-        for (i, g0) in graphs.iter().enumerate() {
-            let m = &cc[i].members;
-            eprintln!(
-                "FPACK| {} nodes {} bb {:?} m0 {:?} pos {:?} lwrwht {:?},{:?},{:?}",
-                i,
-                g0.nodes.len(),
-                g0.bb,
-                m.first(),
-                m.first().map(|&n| (dg.dn[n].pos[0], dg.dn[n].pos[1])),
-                m.first().map(|&n| dg.dn[n].lw),
-                m.first().map(|&n| dg.dn[n].rw),
-                m.first().map(|&n| dg.dn[n].ht)
-            );
-        }
-    }
     poly_graphs_nodes(&mut graphs, &mut pinfo)
 }
 

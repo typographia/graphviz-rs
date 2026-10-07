@@ -540,14 +540,13 @@ fn unimplemented_engines_fail_honestly() {
     let neato = run_dot(&["-Kneato", "-Tcanon"], b"digraph{a}");
     assert_eq!(code(&neato), 0, "neato lays out since W5");
     assert_eq!(String::from_utf8_lossy(&neato.stdout), "digraph {\n\tnode [label=\"\\N\"];\n\ta;\n}\n");
-    // fdp is still the M0 boundary: the loud refusal, zero stdout
-    let mine = run_dot(&["-Kfdp", "-Tcanon"], b"digraph{a}");
-    assert_eq!(code(&mine), 1);
-    assert!(mine.stdout.is_empty());
-    let err = String::from_utf8_lossy(&mine.stderr);
-    assert!(
-        err.contains("fdp") && err.contains("not implemented"),
-        "unexpected message: {err:?}"
+    // W7: fdp is past the boundary too — the canon echoes (a single node
+    // carries no geometry).  The M0 boundary list is down to {sfdp}.
+    let fdp = run_dot(&["-Kfdp", "-Tcanon"], b"digraph{a}");
+    assert_eq!(code(&fdp), 0, "fdp lays out since W7");
+    assert_eq!(
+        String::from_utf8_lossy(&fdp.stdout),
+        "digraph {\n\tnode [label=\"\\N\"];\n\ta;\n}\n"
     );
 }
 
@@ -720,7 +719,7 @@ fn nop_failure_diagnostics_in_c_order() {
 #[test]
 fn layout_reports_unimplemented_engines() {
     let mut g = parse_dot("digraph{a}").expect("parse");
-    for engine in [Engine::Fdp, Engine::Sfdp] {
+    for engine in [Engine::Sfdp] {
         // T1 moved the failure type to `crate::layout` with the contract;
         // `Unimplemented` now carries the engine's canonical spelling, which
         // is exactly the text the CLI's boundary message prints

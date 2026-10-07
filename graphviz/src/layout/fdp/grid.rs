@@ -6,8 +6,6 @@
 //! node list in reverse-insertion order; `mkGrid`'s single GLOBAL `_grid`
 //! (:109) is per-call state here.
 
-use super::layout::DerivedGraph;
-
 /// cell (grid.c:23-27's `cell`): the gridpt key plus the node chain.
 #[derive(Default)]
 pub(crate) struct Cell {
@@ -57,36 +55,9 @@ impl Grid {
         self.cells.get(&(i, j))
     }
 
-    /// `walkGrid` (:221-223) — dtwalk's ascending (i,j) order.
-    pub fn walk(&self, mut f: impl FnMut((i32, i32), &[usize])) {
-        for (k, c) in self.cells.iter() {
-            f(*k, &c.nodes);
-        }
-    }
-
     /// `delGrid` (:195-200) — memory only.
     pub fn drop_grid(self) {
         drop(self);
     }
 }
 
-/// grid.c:91-107 — `ijcmpf`: i primary, j secondary (the port's key
-/// order is the same lexicographic one).
-pub(crate) fn ijcmpf(a: (i32, i32), b: (i32, i32)) -> std::cmp::Ordering {
-    a.cmp(&b)
-}
-
-/// The grid's node ids are DERIVED-graph node ids; the alias keeps the
-/// call sites' spelling close to the C.
-pub type GridNode = usize;
-
-/// A probe shim: the grid never needs the graph, but tlayout's
-/// gridRepulse closure does — the alias documents the pairing.
-pub type GridGraph = DerivedGraph;
-
-/// grid.c:238-248 — `gLength` (DEBUG-only in C; the port's walks count
-/// directly).  Kept for the transcription ledger.
-#[allow(dead_code)]
-pub(crate) fn g_length(c: &Cell) -> usize {
-    c.nodes.len()
-}

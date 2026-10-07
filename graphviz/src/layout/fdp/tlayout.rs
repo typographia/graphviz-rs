@@ -78,12 +78,6 @@ impl Default for TParm {
     }
 }
 
-/// The Python-repr-style formatter for the op dumps ({:+e} minus the sign
-/// convention difference is close enough for the textual diff).
-fn fmt_e(v: f64) -> String {
-    format!("{v:+e}")
-}
-
 /// tlayout.c:103 — `cool(t)`.
 fn cool(p: &TParm, t: i32) -> f64 {
     p.t0 * (p.max_iters - t) as f64 / p.max_iters as f64
@@ -268,13 +262,6 @@ fn apply_rep(dg: &mut DerivedGraph, st: &Fdp, streams: &mut ProcessStreams, p: u
     let xdelta = dg.dn[q].pos[0] - dg.dn[p].pos[0];
     let ydelta = dg.dn[q].pos[1] - dg.dn[p].pos[1];
     let dist = xdelta.hypot(ydelta);
-    if std::env::var("W7_DEBUG_OPS").is_ok() && GADJ_COUNT.with(|c| c.get()) == 10 {
-        let pid = dg.dn[p].id;
-        let qid = dg.dn[q].id;
-        if pid == 0 || qid == 0 {
-            eprintln!("OP|rep|{}|{}|xd {} yd {} dist {}", pid, qid, fmt_e(xdelta), fmt_e(ydelta), fmt_e(dist));
-        }
-    }
     do_rep(dg, st, streams, p, q, xdelta, ydelta, dist);
 }
 
@@ -349,14 +336,6 @@ fn apply_attr(
         ydelta = 5.0 - (streams.rand.rand() % 10) as f64;
         dist2 = xdelta * xdelta + ydelta * ydelta;
     }
-    if std::env::var("W7_DEBUG_OPS").is_ok() {
-        let pid = dg.dn[p].id;
-        let qid = dg.dn[q].id;
-        if pid == 0 || qid == 0 {
-            let dist0 = dist2.sqrt();
-            eprintln!("OP|attr|{}|{}|xd {} yd {} dist {}", pid, qid, fmt_e(xdelta), fmt_e(ydelta), fmt_e(dist0));
-        }
-    }
     let dist = dist2.sqrt();
     let force = if st.t.use_new {
         dg.de_factor[e] * (dist - dg.de_dist[e]) / dist
@@ -408,11 +387,6 @@ fn update_pos(dg: &mut DerivedGraph, members: &[usize], st: &Fdp, temp: f64, has
     }
 }
 
-thread_local! {
-    static FIRST_GADJ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    static GADJ_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// tlayout.c:356 — `FLOOR(d)` = `(int)floor(d)`.
 #[inline]
 fn floor_i(d: f64) -> i32 {
@@ -431,38 +405,6 @@ fn g_adjust(
 ) {
     if temp <= 0.0 {
         return;
-    }
-    GADJ_COUNT.with(|c| c.set(c.get() + 1));
-    if let Ok(k) = std::env::var("W7_DEBUG_TK") {
-        let k: usize = k.parse().unwrap_or(0);
-        let n = GADJ_COUNT.with(|c| c.get());
-        if n == k {
-            let mut rows: Vec<(i32, u64, u64)> = cv
-                .members
-                .iter()
-                .map(|&n| (dg.dn[n].id, dg.dn[n].pos[0].to_bits(), dg.dn[n].pos[1].to_bits()))
-                .collect();
-            rows.sort();
-            let s: Vec<String> = rows
-                .iter()
-                .map(|(nid, xb, yb)| {
-                    format!("{nid}:{:+e}:{:+e}", f64::from_bits(*xb), f64::from_bits(*yb))
-                })
-                .collect();
-            eprintln!("MPOS|t{k}|{}", s.join(";"));
-            std::process::exit(9);
-        }
-    }
-    if std::env::var("W7_DEBUG_T0").is_ok() && temp == cool(&st.t.clone(), 0) && FIRST_GADJ.with(|c| !c.get()) {
-        FIRST_GADJ.with(|c| c.set(true));
-        let mut rows: Vec<(i32, u64, u64)> =
-            cv.members.iter().map(|&n| (dg.dn[n].id, dg.dn[n].pos[0].to_bits(), dg.dn[n].pos[1].to_bits())).collect();
-        rows.sort();
-        let s: Vec<String> = rows
-            .iter()
-            .map(|(nid, xb, yb)| format!("{nid}:{:+e}:{:+e}", f64::from_bits(*xb), f64::from_bits(*yb)))
-            .collect();
-        eprintln!("MPOS|g0|{}", s.join(";"));
     }
     grid.clear();
     // :367-371 — DISP zeroed and addGrid per node in creation order
@@ -489,23 +431,6 @@ fn g_adjust(
         grid_repulse(grid, dg, st, streams, k, &nodes);
     }
     // :380 — updatePos
-    if let Ok(k) = std::env::var("W7_DEBUG_DP") {
-        let k: usize = k.parse().unwrap_or(0);
-        if GADJ_COUNT.with(|c| c.get()) == k + 1 {
-            for &n in cv.members.iter() {
-                if dg.dn[n].id == 0 {
-                    eprintln!(
-                        "MDISP|0|{:+e}:{:+e}|{:+e}:{:+e}",
-                        dg.dn[n].disp[0],
-                        dg.dn[n].disp[1],
-                        dg.dn[n].pos[0],
-                        dg.dn[n].pos[1]
-                    );
-                    std::process::exit(9);
-                }
-            }
-        }
-    }
     update_pos(dg, cv.members.as_slice(), st, temp, has_ports);
 }
 
@@ -572,7 +497,7 @@ fn init_positions(
     let size = st.t.k * ((n_g as f64).sqrt() + 1.0);
     st.t.wd = EXPFACTOR * (size / 2.0);
     st.t.ht = EXPFACTOR * (size / 2.0);
-    let mut ctr;
+    let ctr;
     if n_pos == 1 {
         // :440-442
         ctr = (bb.0 .0, bb.0 .1);
@@ -624,17 +549,6 @@ fn init_positions(
     streams.drand48 = Lcg48::new(local_seed);
 
     let pi_times_2 = std::f64::consts::PI * 2.0;
-    if std::env::var("W7_DEBUG_NAN").is_ok() {
-        eprintln!(
-            "IP| members {:?} pp {} n_pos {} Wd {:e} Ht {:e} K {:e}",
-            cv.members.iter().map(|&n| (n, dg.dn[n].id)).collect::<Vec<_>>(),
-            pp.len(),
-            n_pos,
-            st.t.wd,
-            st.t.ht,
-            st.t.k
-        );
-    }
     if !pp.is_empty() {
         // :498-505 — the ports land ON the ellipse
         for p in pp {
@@ -735,13 +649,6 @@ pub(crate) fn fdp_t_layout(
     // :576 — ctr = initPositions
     let cv = CompView::build(dg, members);
     let ctr = init_positions(&cv, dg, st, streams, &pp);
-    if std::env::var("W7_DEBUG_NAN").is_ok() {
-        for &n in cv.members.iter() {
-            if dg.dn[n].pos[0].is_nan() || dg.dn[n].pos[1].is_nan() {
-                eprintln!("NANIN|initPositions dn {n}");
-            }
-        }
-    }
     // :578-591 — the grid or non-grid loop
     let has_ports = !pp.is_empty();
     if st.t.use_grid {
@@ -755,13 +662,6 @@ pub(crate) fn fdp_t_layout(
         for i in 0..st.t.loopcnt {
             let temp = cool(&st.t, i);
             adjust(&cv, dg, st, streams, temp, has_ports);
-        }
-    }
-    if std::env::var("W7_DEBUG_NAN").is_ok() {
-        for &n in cv.members.iter() {
-            if dg.dn[n].pos[0].is_nan() || dg.dn[n].pos[1].is_nan() {
-                eprintln!("NANIN|tLayout-end dn {n}");
-            }
         }
     }
     // :593-598 — the ctr translation back

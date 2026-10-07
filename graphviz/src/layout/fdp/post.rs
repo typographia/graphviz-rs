@@ -6,9 +6,7 @@
 
 use super::{Fdp, GraphRef};
 use crate::cgraph::model::{AttrCat, Graph};
-use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
-
-type Pt = (f64, f64);
+use crate::layout::{LayoutCtx, LayoutFailure};
 
 /// The PostState build + `gv_postprocess(g, 0)` + the attach.
 pub(crate) fn gv_postprocess_fdp(
@@ -27,7 +25,7 @@ pub(crate) fn gv_postprocess_fdp(
     let mut graphs: Vec<np::GraphPost> = Vec::with_capacity(n_graphs);
     // [0] — the root
     graphs.push(np::GraphPost {
-        children: (1..=children[0].len()).map(|i| i).collect(),
+        children: (1..=children[0].len()).collect(),
         bb: g.layout.bb,
         label: st.root_label.clone(),
         label_pos: st.root_label_pos,

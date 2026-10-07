@@ -196,38 +196,12 @@ fn adjust(
     x_nonov: f64,
     marg: &crate::layout::neato::adjust::Expand,
 ) -> i32 {
-    adjust_pairs(dg, cv, st, streams, temp, x_ov, x_nonov, marg, None)
-}
-
-/// [`adjust`] with the pair-set debug dump (the W7 bisection channel).
-#[allow(clippy::too_many_arguments)]
-fn adjust_pairs(
-    dg: &mut DerivedGraph,
-    cv: &super::tlayout::CompView,
-    st: &Fdp,
-    streams: &mut ProcessStreams,
-    temp: f64,
-    x_ov: f64,
-    x_nonov: f64,
-    marg: &crate::layout::neato::adjust::Expand,
-    pair_dump: Option<(usize, bool, bool)>,
-) -> i32 {
     let mut overlaps = 0i32;
     for &n in cv.members.iter() {
         dg.dn[n].disp = [0.0, 0.0];
     }
-    let want_pairs = pair_dump.map(|(_, _, at)| at).unwrap_or(false);
     for (idx, &n) in cv.members.iter().enumerate() {
         for &n1 in cv.members.iter().skip(idx + 1) {
-            if want_pairs && overlap(dg, n, n1, marg) {
-                eprintln!(
-                    "XPAIR| {} {} dx {:e} dy {:e}",
-                    dg.dn[n].id,
-                    dg.dn[n1].id,
-                    (dg.dn[n1].pos[0] - dg.dn[n].pos[0]).abs(),
-                    (dg.dn[n1].pos[1] - dg.dn[n].pos[1]).abs()
-                );
-            }
             let ov = apply_rep(dg, st, streams, n, n1, x_ov, x_nonov, marg);
             overlaps += ov as i32;
         }
@@ -293,6 +267,7 @@ fn x_layout(
     let mut xpms = *pxpms;
     let k0 = xpms.k;
     let mut try_i = 0;
+    let _ = try_i;
     while ov != 0 && try_i < tries {
         // :263 — xinit_params over the static row
         let k2 = xinit_params(cv.members.as_slice(), &xpms);
@@ -305,54 +280,12 @@ fn x_layout(
             (x.loopcnt, x.num_iters, x.t0)
         });
         // :275-282 — the iteration loop with the temp <= 0 break
-        let dbg = std::env::var("W7_DEBUG_X").is_ok();
         for i in 0..x_loopcnt {
             let temp = cool(&XParams { num_iters: x_num_iters, t0: x_t0, k: 0.0, c: 0.0, loopcnt: 0 }, i);
             if temp <= 0.0 {
                 break;
             }
-            if let Ok(target) = std::env::var("W7_DEBUG_POS") {
-                let t: usize = target.parse().unwrap_or(0);
-                if try_i == 0 && i as usize >= t {
-                    let mut rows: Vec<(i32, u64, u64)> = cv
-                        .members
-                        .iter()
-                        .map(|&n| {
-                            (
-                                dg.dn[n].id,
-                                dg.dn[n].pos[0].to_bits(),
-                                dg.dn[n].pos[1].to_bits(),
-                            )
-                        })
-                        .collect();
-                    rows.sort();
-                    let s: Vec<String> = rows
-                        .iter()
-                        .map(|(nid, xb, yb)| {
-                            format!(
-                                "{nid}:{:+e}:{:+e}",
-                                f64::from_bits(*xb),
-                                f64::from_bits(*yb)
-                            )
-                        })
-                        .collect();
-                    eprintln!("MPOS|{t}|{}", s.join(";"));
-                    std::process::exit(9);
-                }
-            }
-            let pair_dump = std::env::var("W7_DEBUG_PAIRS")
-                .ok()
-                .and_then(|v| v.parse::<usize>().ok())
-                .map(|target| (target, try_i == 0, i as usize == target));
-            if std::env::var("W7_DEBUG_GATE").is_ok() {
-                eprintln!("GATE| try_i {} i {} pair_dump {:?}", try_i, i, pair_dump);
-            }
-            ov = adjust_pairs(
-                dg, cv, st, streams, temp, x_ov, x_nonov, &marg, pair_dump,
-            );
-            if dbg {
-                eprintln!("XIT| try {} it {} temp {:e} ov {}", try_i + 1, i, temp, ov);
-            }
+            ov = adjust(dg, cv, st, streams, temp, x_ov, x_nonov, &marg);
             if ov == 0 {
                 break;
             }
@@ -360,19 +293,6 @@ fn x_layout(
         // :283 — the K GROWTH is on the LOCAL copy
         xpms.k += k0;
         try_i += 1;
-        if std::env::var("W7_DEBUG_X").is_ok() {
-            eprintln!(
-                "XTRY| try {} end ov {} X_ov {:e} X_nonov {:e} loopcnt {} niters {} t0 {:e} k {:e} nedges {}",
-                try_i, ov, x_ov, x_nonov, x_loopcnt, x_num_iters, x_t0, xpms.k, nedges
-            );
-        }
-    }
-    if std::env::var("W7_DEBUG_X").is_ok() {
-        let m = &marg;
-        eprintln!(
-            "XEND| final ov {} marg doAdd {} x {} y {}",
-            ov, m.do_add, m.x, m.y
-        );
     }
     let _ = ctx;
     ov

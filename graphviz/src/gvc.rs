@@ -335,6 +335,8 @@ impl Job {
             // the placed geometry attaches as attributes before the write
             Format::Dot | Format::Gv => {
                 crate::render::plain::attach_attrs(g, self.y_invert);
+                // attach_attrs_and_arrows' tail (output.c:403-405)
+                crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
                 write::Mode::Dot
             }
             Format::Svg => {
@@ -357,6 +359,8 @@ impl Job {
                 )));
             }
         };
+        // FORMAT_CANON's begin_graph hook (gvrender_core_dot.c:407-409)
+        crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
         write::agwrite_mode(g, w, mode)
     }
 }

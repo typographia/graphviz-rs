@@ -652,6 +652,11 @@ pub struct Layout {
     /// `if (HAS_CLUST_EDGE(g)) undoClusterEdges(g);`).  Producer: the fdp
     /// engine.
     pub has_clust_edge: bool,
+    /// fdp's `ED_compound` mark per ROOT edge (the clone keys of
+    /// checkCompound's cloneEdge, utils.c:809) — the undo pass's edge set
+    /// (undoClusterEdges' `if (ED_compound(e)) edgelist[i++] = e` walk).
+    /// Producer: the fdp engine.
+    pub clust_compound: Vec<bool>,
 }
 
 /// The `vertices` attach input ([`Layout::polygon`]).
@@ -905,6 +910,10 @@ impl Graph {
             level
                 .edges
                 .retain(|e| e.tail != id && e.head != id);
+            // the edge-position probe caches indices into `edges`; a
+            // level's retain shifts them (the W7 fdp undo deletes nodes
+            // with a warm probe — the stale index panics)
+            self.edge_probe.borrow_mut().valid = false;
         }
         for i in 0..self.subgraph(path).subgraphs.len() {
             path.push(i);

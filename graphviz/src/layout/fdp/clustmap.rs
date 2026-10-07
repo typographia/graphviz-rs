@@ -5,7 +5,7 @@
 //! fdp_init_node_edge (fdpinit.c:90); the undo half runs at EMIT
 //! (output.c:404 / gvrender_core_dot.c:407-409) and restores the input.
 
-use super::{Fdp, GraphRef};
+use super::Fdp;
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 
@@ -316,35 +316,36 @@ fn check_compound(
     1
 }
 
-/// utils.c:966-993 — `mapN`: the undo-side inverse — an `__%d:%s` node
-/// maps back to the original (created fresh with default attrs when the
-/// deletion took it away).
-pub(crate) fn map_n(g: &mut Graph, n: NodeId, clg: &[usize], st: &mut Fdp) -> NodeId {
-    if !st.clust_node.get(n).copied().unwrap_or(false) {
+// ---------------------------------------------------------------------------
+// the EMIT-side undo — output.c:403-405 / gvrender_core_dot.c:407-409's
+// `undoClusterEdges(g)` gate, run from the render paths off the
+// `Layout::has_clust_edge` + `Layout::clust_compound` rows (the engine's
+// Fdp record dies with the layout; the port threads the marks).
+// ---------------------------------------------------------------------------
+
+/// `mapN`'s emit-side twin: the `__%d:%s` node maps back to the original
+/// (recreated with default attrs when the deletion took it away).
+fn map_n_emit(g: &mut Graph, n: NodeId) -> NodeId {
+    if !g.layout.clust_node.get(n).copied().unwrap_or(false) {
         return n;
     }
-    // agsubnode(clg, n, 1)
     let name = g.node(n).name.clone();
-    g.subgraph_mut(clg).nodes.insert(&name, n);
-    // name = strchr(agnameof(n), ':') + 1
     let orig = name.split_once(':').map(|(_, r)| r).unwrap_or("").to_string();
     if let Some(id) = g.lookup_node(&[], &orig) {
         return id;
     }
     let nn = g.add_node(&[], &orig);
-    // SET_CLUST_NODE(nn) — the recreated original is ITSELF marked
-    if st.clust_node.len() <= nn {
-        st.clust_node.resize(nn + 1, false);
+    if g.layout.clust_node.len() <= nn {
+        g.layout.clust_node.resize(nn + 1, false);
     }
-    st.clust_node[nn] = true;
-    // Set all attributes to default (utils.c:984-988)
+    g.layout.clust_node[nn] = true;
     let defs: Vec<(String, String)> = g
         .default_attrs(&[], AttrCat::Node)
         .into_iter()
         .map(|(a, b)| (a.to_string(), b.to_string()))
         .collect();
     for (a, d) in defs {
-        if g.node(nn).attrs.get(&a).map(|v| v == &d).unwrap_or(false) {
+        if g.node(nn).attrs.get(&a).is_some_and(|v| v == d) {
             continue;
         }
         g.set_node_attr(nn, &a, &d);
@@ -352,12 +353,12 @@ pub(crate) fn map_n(g: &mut Graph, n: NodeId, clg: &[usize], st: &mut Fdp) -> No
     nn
 }
 
-/// utils.c:995-1029 — `undoCompound`: the rebuilt edge inherits the
-/// drawing records.
-fn undo_compound(g: &mut Graph, ei: usize, clg: &[usize], st: &mut Fdp) {
+/// `undoCompound` (utils.c:995-1029): the rebuilt edge inherits the
+/// clone's attrs and the drawing records.
+fn undo_compound_emit(g: &mut Graph, ei: usize) {
     let (t, h) = (g.edges[ei].tail, g.edges[ei].head);
-    let ntail = map_n(g, t, clg, st);
-    let nhead = map_n(g, h, clg, st);
+    let ntail = map_n_emit(g, t);
+    let nhead = map_n_emit(g, h);
     let ce = match g.add_edge(&[], ntail, nhead, None) {
         crate::cgraph::model::EdgeSlot::New(i) => i,
         crate::cgraph::model::EdgeSlot::Existing(i) => i,
@@ -365,13 +366,12 @@ fn undo_compound(g: &mut Graph, ei: usize, clg: &[usize], st: &mut Fdp) {
             .find_edge(&[], ntail, nhead, None)
             .expect("the strict refusal names an existing pair"),
     };
-    // cloneEdge(e, ntail, nhead) — agcopyattr is unconditional
     let attrs = g.edges[ei].attrs.clone();
     g.edges[ce].attrs = attrs;
-    // ED_spl/ED_label/ED_xlabel/ED_head_label/ED_tail_label transfer —
-    // the port's g.layout rows swap
+    // the drawing records transfer (ED_spl, ED_label, the label LPs)
     let spl = g.layout.splines.get(ei).cloned().flatten();
-    let lp = g.layout.edge_label_pos.get(ei).copied().flatten();
+    let lp = g.layout.edge_label_pos.get(ei).cloned().flatten();
+    let lpset = g.layout.edge_label_set.get(ei).copied();
     if g.layout.splines.len() > ce {
         g.layout.splines[ce] = spl;
         g.layout.splines[ei] = None;
@@ -380,41 +380,39 @@ fn undo_compound(g: &mut Graph, ei: usize, clg: &[usize], st: &mut Fdp) {
         g.layout.edge_label_pos[ce] = lp;
         g.layout.edge_label_pos[ei] = None;
     }
+    if let (Some(rows), Some(v)) = (g.layout.edge_label_set.get_mut(ce), lpset) {
+        *rows = v;
+    }
 }
 
-/// utils.c:1031-1074 — `undoClusterEdges` (the EMIT-side half; the caller
-/// gates on `HAS_CLUST_EDGE`).
-pub(crate) fn undo_cluster_edges(g: &mut Graph, st: &mut Fdp) {
-    let ecnt = st.cl_edge_count;
-    if ecnt == 0 {
+/// `undoClusterEdges` (utils.c:1031-1074) — the EMIT-side pass; the
+/// caller gates on `g.layout.has_clust_edge`.
+pub fn undo_cluster_edges_emit(g: &mut Graph) {
+    if !g.layout.has_clust_edge {
         return;
     }
-    let clgi = g.open_subgraph(&[], Some("__clusternodes"));
-    let clg = vec![clgi];
     // the ED_compound edges, in creation order
     let list: Vec<usize> = (0..g.subgraph(&[]).edges.len())
-        .filter(|&i| st.pending_compound.contains(&edge_key(g, i)))
+        .filter(|&i| g.layout.clust_compound.get(i).copied().unwrap_or(false))
         .collect();
     for ei in list {
-        undo_compound(g, ei, &clg, st);
+        undo_compound_emit(g, ei);
     }
-    // delete the cluster nodes parked in clg
-    let doomed: Vec<NodeId> = g
-        .iter_local_nodes(&clg)
-        .map(|(id, _)| id)
+    // the synthetic cluster nodes die with their edges (the node
+    // deletion drops every incident edge, including the clones)
+    let doomed: Vec<NodeId> = (0..g.iter_nodes().map(|(id, _)| id).max().unwrap_or(0) + 1)
+        .filter(|id| g.layout.clust_node.get(*id).copied().unwrap_or(false))
         .collect();
     for n in doomed {
-        g.delete_node_everywhere(n);
+        // alive only if the dicts still hold it (a recreated original is
+        // NOT marked... map_n_emit marks it — C's mapN marks it too and
+        // the deletion loop walks clg, the PARKED set, not every mark;
+        // the port mirrors that by deleting only the still-synthetic
+        // nodes whose name carries the marker prefix)
+        let nm = g.node(n).name.as_str();
+        if nm.starts_with("__") && nm.contains(':') {
+            g.delete_node_everywhere(n);
+        }
     }
-    g.delete_subgraph_at(&clg);
-    st.cl_edge_count = 0;
-}
-
-fn edge_key(g: &Graph, i: usize) -> (NodeId, NodeId, String) {
-    (g.edges[i].tail, g.edges[i].head, g.edges[i].key.clone())
-}
-
-/// The `GPARENT` of a cluster path — re-exported for the emit side.
-pub(crate) fn gparent_of(path: &[usize]) -> Option<GraphRef> {
-    GraphRef::Cluster(path.to_vec()).gparent()
+    g.layout.has_clust_edge = false;
 }

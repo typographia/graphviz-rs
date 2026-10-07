@@ -9,11 +9,6 @@ use super::{has_pos, Fdp, ProcessStreams, P_PIN, P_SET};
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
 use crate::layout::{LayoutCtx, LayoutFailure};
 
-/// const.h:72-75 — the fdp fixed defaults (`DEFAULT_NODEWIDTH` 0.75 /
-/// `DEFAULT_NODEHEIGHT` 0.5; the empty-graph box arm reads these).
-pub(crate) const DEFAULT_NODEWIDTH: f64 = 0.75;
-pub(crate) const DEFAULT_NODEHEIGHT: f64 = 0.5;
-
 /// `initialPositions` (fdpinit.c:34-65).
 fn initial_positions(g: &Graph, st: &mut Fdp) {
     // :43-45 — the `pos` NODE attr is FIND-ONLY: never declared, the
@@ -48,10 +43,10 @@ fn initial_positions(g: &Graph, st: &mut Fdp) {
                 st.pinned[n] = P_PIN;
             }
         } else {
-            // :61-62 — the RAW fprintf (literal "Warning: " prefix, NOT
-            // the agerr machinery; always-on; PROBE P8)
+            // :61-62 — the RAW fprintf (always-on; PROBE P8) — the
+            // "Warning: " prefix rides the warn_stderr channel
             crate::common::warn_stderr(&format!(
-                "Warning: node {}, position {}, expected two floats\n",
+                "node {}, position {}, expected two floats\n",
                 g.node(n).name, p
             ));
         }
@@ -158,7 +153,13 @@ pub(crate) fn fdp_init_node_edge(
     st.poly = vec![None; table_len];
     st.record = vec![None; table_len];
     st.xlabel = Vec::new();
+    // IS_CLUST_NODE lives on the node records — the table rebuild carries
+    // the marks processClusterEdges set (the C's records survive aginit)
+    let old_marks = std::mem::take(&mut st.clust_node);
     st.clust_node = vec![false; table_len];
+    for (i, v) in old_marks.into_iter().take(table_len).enumerate() {
+        st.clust_node[i] = v;
+    }
     st.parent = vec![None; table_len];
     st.dnode = vec![None; table_len];
     st.outline = vec![(0.0, 0.0); table_len];
@@ -173,7 +174,7 @@ pub(crate) fn fdp_init_node_edge(
     for id in ids {
         rows.push((id, init_node(g, id, ctx, st)));
     }
-    for (i, (id, row)) in rows.into_iter().enumerate() {
+    for (id, row) in rows {
         st.width[id] = row.width;
         st.height[id] = row.height;
         st.lw[id] = row.lw;

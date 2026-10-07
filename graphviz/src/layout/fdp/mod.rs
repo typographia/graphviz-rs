@@ -136,7 +136,11 @@ pub(crate) struct Port {
 /// gdata (fdp.h:30-40) — the per-graph record the engine hangs off every
 /// cluster graph (the root's row keeps only `BB`; its ports/level/parent
 /// are the zeroed defaults the NameCollisionCrash depends on).
+/// `level`/`parent` are the record's own fields (fdp.h:45-47) — the
+/// port's reads go through the subgraph path, the fields stay for the
+/// record's transcription completeness.
 #[derive(Clone, Debug, Default)]
+#[allow(dead_code)]
 pub(crate) struct GData {
     /// `BB(g)` — the bounding box IN INCHES (GD_bb is its POINTS image,
     /// written by setBB).
@@ -330,7 +334,8 @@ impl Fdp {
         &mut self.clust.entry(path.to_vec()).or_default().ports
     }
 
-    /// `LEVEL(g)`.
+    /// `LEVEL(g)` (the accessor parity note above).
+    #[allow(dead_code)]
     pub fn level(&self, path: &[usize]) -> i32 {
         if path.is_empty() {
             0
@@ -339,7 +344,9 @@ impl Fdp {
         }
     }
 
-    /// `GPARENT(g)`.
+    /// `GPARENT(g)` (kept for the record's accessor parity with fdp.h:47;
+    /// the readers use [`GraphRef::gparent`] on the stored PARENT rows).
+    #[allow(dead_code)]
     pub fn gparent(&self, path: &[usize]) -> Option<GraphRef> {
         if path.is_empty() {
             None
@@ -377,7 +384,17 @@ pub fn fdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailur
     // the emit surface reads these even on the failed run (C's gvLayout
     // returns void; the graph emits whatever state it holds)
     g.layout.has_clust_edge = st.has_clust_edge.is_some();
-    let n = g.iter_nodes().count();
+    let edges: Vec<(usize, usize, String)> = g
+        .subgraph(&[])
+        .edges
+        .iter()
+        .map(|e| (e.tail, e.head, e.key.clone()))
+        .collect();
+    g.layout.clust_compound = edges
+        .iter()
+        .map(|k| st.pending_compound.contains(k))
+        .collect();
+    let n = g.iter_nodes().map(|(id, _)| id).max().unwrap_or(0) + 1;
     if g.layout.clust_node.len() < n {
         g.layout.clust_node.resize(n, false);
     }
