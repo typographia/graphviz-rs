@@ -224,6 +224,21 @@ fn attach(g: &mut Graph, st: &Fdp, post: crate::layout::neato::postproc::PostSta
             .map(|l| l.pos);
     }
     for id in 0..n_nodes {
+        // the record nodes' `rects` attach rows (output.c:213-224 — the
+        // leaf boxes of the record field tree)
+        if let Some(f) = &st.record[id] {
+            let mut leaves: Vec<((f64, f64), (f64, f64))> = Vec::new();
+            fn collect(f: &crate::common::shape::Field, out: &mut Vec<((f64, f64), (f64, f64))>) {
+                if f.n_flds == 0 {
+                    out.push(f.b);
+                }
+                for i in 0..f.n_flds {
+                    collect(&f.fld[i], out);
+                }
+            }
+            collect(f, &mut leaves);
+            g.layout.record_rects[id] = Some(leaves);
+        }
         let coord = post.nodes[id].coord;
         g.layout.pos[id] = Some(coord);
         g.layout.node_xlabel_pos[id] = post.nodes[id]
