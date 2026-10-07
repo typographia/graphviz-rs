@@ -46,7 +46,6 @@ use crate::layout::neato::state::{
 use crate::layout::support::pathplan::{self, PPoly, RouteScratch};
 use crate::layout::{DiagLevel, LayoutFailure};
 
-use super::circle::Radial;
 use super::init::{NodeRow, ShapeKind, Tables};
 use super::SplineOut;
 
@@ -68,11 +67,50 @@ const R_EXPAND: i32 = 3;
 const R_FILL: i32 = 4;
 const R_VALUE: i32 = 5;
 
-/// `spline_edges(g)` (neatosplines.c:832-848) — the whole stage.
-pub(super) fn spline_edges(
+/// `spline_edges(g)` (neatosplines.c:832-848) — the whole stage.  The
+/// neato-family stage is ONE transcription (this module, W4's home); the
+/// position storage is the caller's — twopi's `rdata` rows project their
+/// `ND_pos` into [`spline_edges`]' slice, circo (W6) its originals.  The
+/// `ND_pos`/`ND_coord` unit discipline in the module docs is storage-free.
+pub(crate) fn spline_edges(
     g: &Graph,
     rows: &mut Tables,
-    rad: &mut [Radial],
+    rad: &mut [impl poscell::PosCell],
+    edge_type: u16,
+    sink: &mut Vec<(DiagLevel, String)>,
+) -> Result<SplineOut, LayoutFailure> {
+    let mut pos: Vec<Pt> = rad.iter().map(|r| *r.pos_ref()).collect();
+    let out = spline_edges_pos(g, rows, &mut pos, edge_type, sink)?;
+    for (r, p) in rad.iter_mut().zip(pos.iter()) {
+        *r.pos_mut() = *p;
+    }
+    Ok(out)
+}
+
+/// The minimal cell the stage projects: `ND_pos` in, `ND_pos` out.  Twopi's
+/// `Radial` and circo's plain pair both implement it.
+pub(crate) mod poscell {
+    /// A position-bearing cell.
+    pub trait PosCell {
+        fn pos_ref(&self) -> &(f64, f64);
+        fn pos_mut(&mut self) -> &mut (f64, f64);
+    }
+    impl PosCell for (f64, f64) {
+        fn pos_ref(&self) -> &(f64, f64) {
+            self
+        }
+        fn pos_mut(&mut self) -> &mut (f64, f64) {
+            self
+        }
+    }
+}
+
+/// [`spline_edges`] over a bare `ND_pos` slice (inches) — the engine-free
+/// form circo's pipeline drives directly.
+pub(crate) fn spline_edges_pos(
+    g: &Graph,
+    rows: &mut Tables,
+    pos: &mut [Pt],
     edge_type: u16,
     sink: &mut Vec<(DiagLevel, String)>,
 ) -> Result<SplineOut, LayoutFailure> {
@@ -81,15 +119,15 @@ pub(super) fn spline_edges(
     // addXLabels in the post pass, `ED_spl`/the `set` labels with the
     // routing below, `GD_label->set` with place_root_label) — the node
     // boxes only, the C anchors recorded at each fold site.
-    let bb = compute_bb_at_entry(rows, rad);
+    let bb = compute_bb_at_entry(rows, pos);
     // :835-840 — the ND_pos translate by -PS2INCH(GD_bb(g).LL)
     let off = (
         bb.0.0 / shape::POINTS_PER_INCH,
         bb.0.1 / shape::POINTS_PER_INCH,
     );
-    for r in rad.iter_mut() {
-        r.pos.0 -= off.0;
-        r.pos.1 -= off.1;
+    for p in pos.iter_mut() {
+        p.0 -= off.0;
+        p.1 -= off.1;
     }
     // :841-842 — shiftClusters(g, GD_bb(g).LL): the bb shifts so LL is the
     // origin; no clusters exist for this engine.
@@ -108,19 +146,19 @@ pub(super) fn spline_edges(
         spl: vec![None; rows.edges.len()],
         bb: ((0.0, 0.0), (0.0, 0.0)),
     };
-    spline_edges0(g, rows, rad, edge_type, &mut bb, &mut out, sink)?;
+    spline_edges0(g, rows, pos, edge_type, &mut bb, &mut out, sink)?;
     out.bb = bb;
     Ok(out)
 }
 
 /// `compute_bb` at spline_edges' entry (utils.c:651-658): every node's
 /// `coord(n)` box (the FUNCTION over the `ND_pos` inches).
-fn compute_bb_at_entry(rows: &Tables, rad: &[Radial]) -> (Pt, Pt) {
+fn compute_bb_at_entry(rows: &Tables, pos: &[Pt]) -> (Pt, Pt) {
     let mut ll = (f64::MAX, f64::MAX);
     let mut ur = (f64::MIN, f64::MIN);
-    for (i, r) in rad.iter().enumerate() {
+    for (i, p) in pos.iter().enumerate() {
         let row = &rows.nodes[i];
-        let ptf = coord_fn(r.pos);
+        let ptf = coord_fn(*p);
         let s2 = ((row.lw + row.rw) / 2.0, row.ht / 2.0);
         ll.0 = ll.0.min(ptf.0 - s2.0);
         ll.1 = ll.1.min(ptf.1 - s2.1);
@@ -134,7 +172,7 @@ fn compute_bb_at_entry(rows: &Tables, rad: &[Radial]) -> (Pt, Pt) {
 fn spline_edges0(
     g: &Graph,
     rows: &mut Tables,
-    rad: &mut [Radial],
+    pos: &mut [Pt],
     et: u16,
     bb: &mut (Pt, Pt),
     out: &mut SplineOut,
@@ -142,7 +180,7 @@ fn spline_edges0(
 ) -> Result<(), LayoutFailure> {
     // :804 — `if (set_aspect) neato_set_aspect(g)` (the ALWAYS-run coord
     // sync lives there)
-    neato_set_aspect(g, rows, rad, bb);
+    neato_set_aspect(g, rows, pos, bb);
     // :805 — `if (et == EDGETYPE_NONE) return;` — `splines=""`: skip
     // routing entirely (the bb stands)
     if et == EDGETYPE_NONE {
@@ -165,13 +203,13 @@ fn spline_edges0(
         });
     }
     // :817 — spline_edges1(g, et) → splineEdges(g, spline_edges_, et)
-    spline_edges1(g, rows, rad, et, bb, out, sink)
+    spline_edges1(g, rows, pos, et, bb, out, sink)
 }
 
 /// `neato_set_aspect` (neatosplines.c:1111-1122): `_neato_set_aspect`'s
 /// ratio arms over the parsed `ratio`/`size` attrs, then the ALWAYS-run
 /// coordinate sync (`ND_coord = POINTS_PER_INCH * ND_pos`, :1119-1121).
-fn neato_set_aspect(g: &Graph, rows: &mut Tables, rad: &mut [Radial], bb: &mut (Pt, Pt)) {
+fn neato_set_aspect(g: &Graph, rows: &mut Tables, pos: &mut [Pt], bb: &mut (Pt, Pt)) {
     // (:1024) — `if (g->root != g) return false`: the stage runs on the
     // root.  (:1026-1029) — `if (GD_bb(g).LL.x || GD_bb(g).LL.y)`
     // translate: shiftClusters zeroed LL before this call on every
@@ -184,7 +222,7 @@ fn neato_set_aspect(g: &Graph, rows: &mut Tables, rad: &mut [Radial], bb: &mut (
         match ratio {
             R_FILL => {
                 if size.0 <= 0.0 {
-                    sync_coord(rows, rad);
+                    sync_coord(rows, pos);
                     return;
                 }
                 xf = size.0 / bb.1.0;
@@ -201,7 +239,7 @@ fn neato_set_aspect(g: &Graph, rows: &mut Tables, rad: &mut [Radial], bb: &mut (
             }
             R_EXPAND => {
                 if size.0 <= 0.0 {
-                    sync_coord(rows, rad);
+                    sync_coord(rows, pos);
                     return;
                 }
                 xf = size.0 / bb.1.0;
@@ -211,7 +249,7 @@ fn neato_set_aspect(g: &Graph, rows: &mut Tables, rad: &mut [Radial], bb: &mut (
                     xf = scale;
                     yf = scale;
                 } else {
-                    sync_coord(rows, rad);
+                    sync_coord(rows, pos);
                     return;
                 }
             }
@@ -231,23 +269,23 @@ fn neato_set_aspect(g: &Graph, rows: &mut Tables, rad: &mut [Radial], bb: &mut (
             }
             // R_AUTO/R_COMPRESS reach the `else return translated` (:1096)
             _ => {
-                sync_coord(rows, rad);
+                sync_coord(rows, pos);
                 return;
             }
         }
         // (:1098-1103) — the scale; `Nop > 1`'s scaleEdge arm is the nop
         // path's (twopi never sets Nop); `GD_flip` is false for this
         // engine, so no xf/yf swap.
-        for r in rad.iter_mut() {
-            r.pos.0 *= xf;
-            r.pos.1 *= yf;
+        for p in pos.iter_mut() {
+            p.0 *= xf;
+            p.1 *= yf;
         }
         bb.0.0 *= xf;
         bb.0.1 *= yf;
         bb.1.0 *= xf;
         bb.1.1 *= yf;
     }
-    sync_coord(rows, rad);
+    sync_coord(rows, pos);
 }
 
 /// `setRatio` (input.c:578-597).
@@ -305,9 +343,9 @@ fn graph_size_pts(g: &Graph) -> Pt {
 
 /// The `ND_coord = POINTS_PER_INCH * ND_pos` sync (neatosplines.c
 /// :1118-1121) — every node, every call.
-fn sync_coord(rows: &mut Tables, rad: &[Radial]) {
-    for (i, r) in rad.iter().enumerate() {
-        rows.nodes[i].coord = coord_fn(r.pos);
+fn sync_coord(rows: &mut Tables, pos: &[Pt]) {
+    for (i, p) in pos.iter().enumerate() {
+        rows.nodes[i].coord = coord_fn(*p);
     }
 }
 
@@ -316,7 +354,7 @@ fn sync_coord(rows: &mut Tables, rad: &[Radial]) {
 fn spline_edges1(
     g: &Graph,
     rows: &mut Tables,
-    rad: &mut [Radial],
+    _pos: &mut [Pt],
     et: u16,
     bb: &mut (Pt, Pt),
     out: &mut SplineOut,
@@ -364,7 +402,7 @@ fn spline_edges1(
         }
     }
     // :775 — `if (edgefn(g, &margin, et)) return 1;`
-    spline_edges_(g, rows, rad, &margin, et, &count, &to_virt, bb, out, sink)?;
+    spline_edges_(g, rows, &margin, et, &count, &to_virt, bb, out, sink)?;
     // :776 — `State = GVSPLINES` (the post state's state_gvsplines row)
     Ok(())
 }
@@ -464,7 +502,6 @@ fn port_box(rows: &Tables, id: usize) -> (Pt, Pt) {
 fn spline_edges_(
     g: &Graph,
     rows: &mut Tables,
-    _rad: &mut [Radial],
     margin: &Expand,
     et: u16,
     count: &[i32],

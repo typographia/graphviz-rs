@@ -56,6 +56,19 @@ pub(crate) struct Radial {
     pub pos: (f64, f64),
 }
 
+/// The spline stage's position projection
+/// ([`crate::layout::twopi::splines::poscell::PosCell`]) — `ND_pos` in,
+/// `ND_pos` out.
+impl super::splines::poscell::PosCell for Radial {
+    fn pos_ref(&self) -> &(f64, f64) {
+        &self.pos
+    }
+    fn pos_mut(&mut self) -> &mut (f64, f64) {
+        &mut self.pos
+    }
+}
+
+
 /// One component's view of the graph — C's `sg` argument of
 /// `circleLayout`.  For `ncc == 1` this is the ROOT graph itself
 /// (twopiinit.c:108); for `ncc > 1` the induced component subgraph
