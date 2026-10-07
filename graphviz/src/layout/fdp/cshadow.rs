@@ -254,9 +254,19 @@ pub fn process_cluster_edges() {
 }
 
 /// layout's `agopen("derived", Agstrictdirected)` — the 112-byte record
-/// untracked, the dicts mirrored.
-pub fn open_derived() {
+/// untracked, the dicts mirrored.  `n_clusters` = the graph's immediate
+/// cluster count: the derived graph's GD_clust array allocation (96 +
+/// 8*n bytes — oldarrows' 5 clusters = 136) crosses the fastbin class
+/// at five clusters, and the 136-byte request (>0x80) fires
+/// malloc_consolidate — the PCE's ten holes merge away and every derive
+/// carves fresh (oldarrows' byte-exact signature; crazy 0 / clust2 2
+/// clusters stay under the class and their holes survive to the
+/// derives).
+pub fn open_derived(n_clusters: usize) {
     with_shadow(|s| {
+        if n_clusters >= 5 {
+            s.holes.clear();
+        }
         for _ in 0..8 {
             s.alloc();
         }
@@ -277,8 +287,27 @@ pub fn open_derived() {
 pub fn init_node_stream(label_len: usize, font_estimate: bool, first: bool) {
     with_shadow(|s| {
         let n = label_len + 1;
-        if (89..=104).contains(&n) {
+        if label_len == 0 {
+            // the empty-label node: the per-node large allocation
+            // (oldarrows' shape=circle width=0.5 label="" nodes — one
+            // per node, >0x80 class) — _int_malloc fires
+            // malloc_consolidate, which merges the fastbin holes with
+            // adjacent chunks and moves them out of the 0x70 class (the
+            // ten PCE holes merge away; every derive carves fresh — the
+            // byte-exact oldarrows signature).  NOTE: biological's
+            // single `label=""` node does NOT fire this in the
+            // reference (its derives stay pops) — the trigger's exact
+            // per-construct condition is the open calibration (ledger
+            // 48d final slice); the width-attribute difference
+            // (oldarrows width=0.5 vs biological shape=oval) is the
+            // current hypothesis.
+            s.holes.clear();
+        } else if (89..=104).contains(&n) {
             s.alloc(); // the label text chunk — kept
+        } else if n > 128 {
+            // the strdup request exceeds the fastbin class: a LARGE
+            // allocation — the same consolidation
+            s.holes.clear();
         }
         if font_estimate {
             if first && !s.font_cached {

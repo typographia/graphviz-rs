@@ -546,6 +546,9 @@ fn init_positions(
             .map(|d| d.as_secs() as i64)
             .unwrap_or(0)
     };
+    if std::env::var("W7_DEBUG_INIT").is_ok() {
+        eprintln!("INITSEED smode={} seed={}", st.t.smode, local_seed);
+    }
     streams.drand48 = Lcg48::new(local_seed);
 
     let pi_times_2 = std::f64::consts::PI * 2.0;
@@ -639,6 +642,15 @@ fn init_positions(
         for &np in cv.members.iter() {
             dg.dn[np].pos[0] = st.t.wd * (2.0 * streams.drand48.next_f64() - 1.0);
             dg.dn[np].pos[1] = st.t.ht * (2.0 * streams.drand48.next_f64() - 1.0);
+        }
+    }
+    if std::env::var("W7_DEBUG_INIT").is_ok() {
+        eprintln!("INITPOS n={}", cv.members.len());
+        for &np in cv.members.iter() {
+            eprintln!(
+                "IP|{}|{:?}|{:?}",
+                dg.g.node(np).name, dg.dn[np].pos[0], dg.dn[np].pos[1]
+            );
         }
     }
     ctr

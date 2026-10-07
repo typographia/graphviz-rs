@@ -561,8 +561,12 @@ fn derive_graph(
     ctx: &mut LayoutCtx,
 ) -> Option<DerivedGraph> {
     // :390-392 — the Verbose>=2 trace: the documented-unported channel
-    // :394 — agopen("derived"): the shadow's derived-graph dicts
-    super::cshadow::open_derived();
+    // :394 — agopen("derived"): the shadow's derived-graph dicts; the
+    // derived graph's clist allocation scales with the immediate cluster
+    // count and consolidates the fastbin at five clusters (see
+    // cshadow::open_derived)
+    let n_clusters = st.clust_list.get(path).map(Vec::len).unwrap_or(0);
+    super::cshadow::open_derived(n_clusters);
     let mut dg = DerivedGraph::new();
     // :394-400 — agopen + the zeroed gdata + GD_ndim
     // :404-406 — copyAttr of overlap/sep/K (FIND-ONLY on both sides)
