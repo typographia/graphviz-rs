@@ -12,10 +12,14 @@
 //! sentinel to take care of the root case implicitly, and the deletion
 //! fixup depends on the nil's parent surviving the rotations.
 
+//! Module 1/4 of the prism-port cone (ledger 48d): the consumer
+//! (get_overlap_graph, overlap.c) is the next transcription module —
+//! the landed-ahead state carries the dead-code allowance.
 /// A key: (x, node) — `comp_scan_points`' comparison field pair.  The
 /// order = x then node (the numeric x order over the finite values —
 /// `total_cmp`).
 #[derive(Clone, Copy, Debug)]
+#[allow(dead_code)]
 pub(crate) struct Key(f64, usize);
 
 impl PartialEq for Key {
@@ -25,13 +29,17 @@ impl PartialEq for Key {
 }
 impl Eq for Key {}
 
+#[allow(dead_code)]
 impl Key {
+    #[allow(dead_code)]
     fn new(x: f64, node: usize) -> Self {
         Key(x, node)
     }
+    #[allow(dead_code)]
     fn x(&self) -> f64 {
         self.0
     }
+    #[allow(dead_code)]
     fn node(&self) -> usize {
         self.1
     }
@@ -49,10 +57,13 @@ impl PartialOrd for Key {
     }
 }
 
+#[allow(dead_code)]
 const NIL: usize = 0;
+#[allow(dead_code)]
 const ROOT: usize = 1;
 
 #[derive(Clone, Copy)]
+#[allow(dead_code)]
 struct Node {
     parent: usize,
     left: usize,
@@ -61,10 +72,12 @@ struct Node {
     key: Key,
 }
 
+#[allow(dead_code)]
 pub(crate) struct RbTree {
     nodes: Vec<Node>,
 }
 
+#[allow(dead_code)]
 impl RbTree {
     fn set_parent(&mut self, i: usize, p: usize) {
         self.nodes[i].parent = p;
@@ -382,10 +395,12 @@ impl RbTree {
 
 /// `comp_scan_points`' order: x, then node.  The coords are finite so
 /// `total_cmp` is the numeric order.
+#[allow(dead_code)]
 fn key_gt(a: Key, b: Key) -> bool {
     a > b
 }
 
+#[allow(dead_code)]
 fn key_lt(a: Key, b: Key) -> bool {
     a < b
 }

@@ -5,6 +5,8 @@
 //! the reference's edge set; the collinear fallback is call_tri's
 //! n-1 chain (delaunay.c:346-358).
 
+#![allow(dead_code)] // module 2/4 of the prism cone — landed ahead of the consumer
+
 /// The edgelist in call_tri's shape: `pairs` of point indices, the same
 /// count convention as the C's (the `pnedges` × 2 array).  The edges
 /// exclude the super-triangle artifacts and exclude the point

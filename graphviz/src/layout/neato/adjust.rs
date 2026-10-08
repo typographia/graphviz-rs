@@ -472,6 +472,16 @@ fn make_info(nodes: &[AdjustNode], pmargin: Expand) -> Result<Vec<InfoRow>, ()> 
     for (i, info) in infos.iter_mut().enumerate() {
         info.site.sitenbr = i;
     }
+    if std::env::var("W7_DEBUG_VERTS").is_ok() {
+        eprintln!("POLYS n={}", infos.len());
+        for (i, info) in infos.iter().enumerate() {
+            let pv: Vec<(f64, f64)> = info.poly.verts.iter().map(|v| (v.0, v.1)).collect();
+            eprintln!("POLY {i} kind={:?} nverts={}", info.poly.kind, pv.len());
+            for v in &pv {
+                eprintln!("PV {i} {:?} {:?}", v.0, v.1);
+            }
+        }
+    }
     Ok(infos)
 }
 
@@ -725,6 +735,15 @@ fn voro_compare(o: Pt, p: Pt, q: Pt) -> i32 {
 /// `newPos` (adjust.c:406-413).
 fn new_pos(st: &mut Vstate, infos: &mut [InfoRow], do_all: bool) {
     add_corners(st, infos);
+    if std::env::var("W7_DEBUG_VERTS").is_ok() {
+        eprintln!("VERTS n={}", infos.len());
+        for (i, ip) in infos.iter().enumerate() {
+            eprintln!("SITE {i} nverts={}", ip.verts.len());
+            for v in &ip.verts {
+                eprintln!("V {i} {:?} {:?}", v.0, v.1);
+            }
+        }
+    }
     for ip in infos.iter_mut() {
         if do_all || ip.overlaps {
             newpos(ip);
