@@ -1390,6 +1390,23 @@ single-entry `gvlayout` plugin API:
       State: sweep fdp 476/485 + 1 DEV-004 skip + 8 failures
       (oldarrows 4 + biological 4), randiff 600/600 both configs,
       clippy 0, tests 42/0 both configs, branch w7-fdp @ 9612945+.
+      THE PRISM-PORT SCOPE INVENTORY (ruling 4 authorization
+      acknowledged, 2026-10-08): the prism arm's dependency cone
+      measured — remove_overlap (neatogen/overlap.c 609 lines:
+      ideal_distance_avoid_overlap, the get_overlap_graph interval-sweep
+      via RBTree, overlap_scaling bisection, the OverlapSmoother CG
+      machine) + **call_tri.c (105 lines: the Delaunay triangulation
+      B = call_tri(m, x) feeding the smoother)** + **lib/rbtree/
+      red_black_tree.c (567 lines: RBTreeCreate/Insert/ExactQuery/
+      Delete/Predecessor for the sweep)** + the
+      StressMajorizationSmoother_smooth integration (maxit_sm=1) —
+      ≈1280 C lines across three modules plus the sparse-matrix ops
+      (the W1 matrix/lu/solve modules provide the bases).  This is a
+      fresh W1-class transcription slice, not a final-slice calibration
+      — the next session executes it with fresh budget; the branch's
+      landed state (7 files byte-exact, randiff 600/600, the prism
+      diagnosis + the traces + the simulator harness committed) is the
+      safe handoff point.
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
