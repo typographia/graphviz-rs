@@ -1342,3 +1342,21 @@ Ordered entry work, from the M0 ledger / final review:
     and flat_edge, never cleared); flat.rs pass 3 gates the label+other
     scan on it.  T6's dotsplines gates (dotsplines.c:189/:307/:312) must
     re-check this class when they land.
+
+## In-flight agents (recorded at spawn per §7 rule 3)
+
+- 2026-10-08 **W8 sfdp implementer** — `aaa1b56df791645d7`, worktree
+  `/home/nzinfo/worktrees/w8-sfdp`, branch `w8-sfdp` @ 4407df1, brief
+  `docs/specs/2026-10-08-w8-brief.md` + spec `docs/specs/allium/sfdp.allium`
+  (rulings R1-R5 at its tail).  The last M2 engine; closes M2 on landing.
+- 2026-10-08 **W7 fdp witness** — `af8d9c417a3feaa75`, independent
+  verification of the W7 close claim on `w7-fdp` @ 92a3af3; record at
+  `/tmp/w7-witness-record.md`.
+- 2026-10-08 **W6 officials run** — detached supervisor
+  `/tmp/officials-supervisor.sh` (ENGINES="circo fdp", one engine at a
+  time), logs `/tmp/officials-{circo,fdp}.log`.  circo's perf-clusters-l
+  reference leg alone runs ~45+ min at 2500 nodes — expect a multi-day
+  run; the supervisor restarts after a teardown and stops on the
+  BASELINE-append or the 2.0-ceiling terminal condition.
+- closed 2026-10-08: W7 fdp implementer `ae9f638d882df150b` (residue closed
+  @ 92a3af3); sfdp distill `ae0cab9bea4c7c901` (spec + rulings @ e6d06b0).
