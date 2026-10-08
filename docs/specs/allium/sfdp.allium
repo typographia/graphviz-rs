@@ -1,0 +1,1083 @@
+-- allium: 3
+-- sfdp.allium
+--
+-- Scope: THE W8 DELTA - the sfdp engine of Graphviz 16.1.0, distilled as a
+--   delta over the landed neato-family surfaces.  lib/sfdpgen is the whole
+--   named solver source: sfdpinit.c 318 + spring_electrical.c 1188 +
+--   post_process.c 1017 + Multilevel.c 306 + sparse_solve.c 147 +
+--   stress_model.c 49 + the six headers (~300 lines).  Plus the
+--   lib/sparse slices sfdp alone drives: QuadTree.c 690 (the real
+--   Barnes-Hutt tree), SparseMatrix.c's CSR/coordinate/symmetrize/
+--   coarsening helpers, general.c's drand()/distance() one-liners, and
+--   util/random.c's gv_permutation (the coarsening shuffle).  color_palette.c
+--   (7622 lines, the edgepaint map renderer) and the rest of lib/sparse are
+--   NOT reachable from this engine and are excluded.
+--   sfdp registers as a sibling of neato/fdp in the SAME plugin
+--   (gvlayout_neato_layout.c:115 {LAYOUT_SFDP, "sfdp", 0,
+--   &sfdpgen_engine, &neatogen_features} - flags 0, so GD_flip = 0 and
+--   rankdir is INERT end to end, like fdp).  The engine entry is its OWN
+--   sfdp_layout (sfdpinit.c:226), NOT neato_layout - sfdp never touches the
+--   neato stress/KK/SGD solver stack; it calls only the SHARED init/adjust/
+--   spline/postproc/pack helpers at their call shape.
+-- SHARED WITH neato.allium / fdp.allium (referenced, NOT re-distilled):
+--   setSeed's grammar and clock corner (neato.allium StartSeedRule - sfdp
+--   calls setSeed DIRECTLY with dflt INIT_RANDOM, exactly like fdp, so the
+--   N_pos warning, initRegular and checkStart's srand48 do NOT exist here);
+--   the EdgeTypeBits ladder and setEdgeType scanner (fdp.allium); getSizes/
+--   makeMatrix (adjust.c:512/:542 - the ONLY shared solver-adjacent helpers,
+--   pinned at their call contract); graphAdjustMode and the
+--   getAdjustMode/overlap table (adjust-overlap.allium - sfdp's call uses
+--   dflt "0"/"" resolving AM_NONE, and the AM_PRISM arm is compiled OUT);
+--   removeOverlapWith/normalize/simpleScale (adjust-overlap.allium -
+--   reached via the Ndim==2 doAdjust gate); spline_edges (neato.allium +
+--   the W5 router); putGraphs/getPackInfo/graphviz_node_induce/ccomps
+--   (ccomps-pack.allium); gv_postprocess/dotneato_postprocess (W1
+--   postproc.rs); the glibc rand()/drand() stream transcription
+--   (rng-contract.allium SfdpSeedDefault + SfdpReseedAsymmetry - see the
+--   RngStreamOrder note below for the ONE fact not yet ledgered there).
+-- THIS FILE PINS THE REST: the entry pipeline and the build-config gate
+--   (the always-on remove_overlap stub error); the init order
+--   (setEdgeType EDGETYPE_LINE, dim/dimen -> Ndim/odim clamp, sfdp init
+--   node/edge); tuneControl's attribute table (K, repulsiveforce, levels,
+--   smoothing, quadtree, beautify, overlap_shrink, rotation, label_scheme);
+--   makeMatrix + getPos (pin positions are OVERWRITTEN - random_start is
+--   always true); the multilevel coarsen/solve/prolongate ladder with the
+--   coarsening rand() shuffle that runs BEFORE the first srand(123) (the
+--   load-bearing determinism fact); the three solver kernels (slow/normal/
+--   fast) and their tscheme dispatch; the power-law auto-p heuristic; the
+--   post_process smoothing switch; pcp_rotate + rotation; the remove_overlap
+--   call with overlap=-1 + label_sizes=NULL that ALWAYS reaches the stub;
+--   the component split (ccomps + packSubgraphs + spline_edges per cc); the
+--   canon-visible mutations (start writeback, dim echo); the complete
+--   diagnostic inventory.
+-- Source of truth: the C at /home/nzinfo/src.svg/graphviz-16.1.0 -
+--   lib/sfdpgen/*.{c,h}, lib/sparse/{QuadTree.c, SparseMatrix.c,
+--   general.c, general.h, QuadTree.h, SparseMatrix.h}, lib/util/random.c,
+--   lib/neatogen/{adjust.c, adjust.h, neatoinit.c, neatosplines.c,
+--   overlap.c}, lib/common/{utils.c, const.h, types.h, geom.h, postproc.c},
+--   lib/pack/pack.c, plugin/neato_layout/gvlayout_neato_layout.c, config.h;
+--   re-read at the cited line.  Reference binary
+--   cross-validate/ref-root/bin/dot (16.1.0 (20260904.0139)); every probe
+--   below is dated 2026-10-08 and reproducible against it.
+-- Port counterpart (W8 wave): layout/sfdp/ (new module) wiring the landed
+--   common/rng.rs (the rand()/drand() transcription), layout/neato/state.rs
+--   (setSeed scanner), layout/neato/adjust.rs (graphAdjustMode + getSizes/
+--   makeMatrix), layout/neato/splines.rs (spline_edges), support/ccomps.rs
+--   + support/pack.rs (ccomps/packSubgraphs/getPackInfo), layout/postproc.rs,
+--   and a NEW sparse-matrix + quadtree transcription (SparseMatrix/QuadTree
+--   have NO landing yet; sfdp owns their single-engine slices).
+-- Excludes: dotneato_postprocess/gv_postprocess internals (W1);
+--   removeOverlapWith/normalize/simpleScale/vAdjust internals
+--   (adjust-overlap.allium - only sfdp's CALL CONTRACT is pinned here);
+--   spline_edges/obstacle router geometry (the W5 router; sfdp adds no
+--   spline surface beyond the plain line path); getSizes/makeMatrix
+--   internals (adjust.c - the emit-side round trip is pinned at call
+--   shape); the GTS (triangulation) arm of remove_overlap (compiled out);
+--   color_palette.c and every other lib/sparse file not reached by the
+--   three kernels + coarsening; memory management (SparseMatrix_delete/
+--   Multilevel_delete/QuadTree_delete - no port surface, the M1 no-op);
+--   the DEBUG/_statistics/TIME/DEBUG_PRINT instrumentation (compiled out of
+--   the reference, VERBOSE only where specifically pinned).
+--
+-- ## build truth (re-verified 2026-10-08)
+--
+-- config.h:123 HAVE_GTS UNDEF, config.h:313 SFDP DEFINED (= 1).  Three
+--   consequences traced to the C, each load-bearing:
+--   (1) overlap.c compiles the #else STUB for remove_overlap (:588-616):
+--       `static atomic_flag once;` + `if
+--       (!atomic_flag_test_and_set(&once)) agerrorf("remove_overlap:
+--       Graphviz not built with triangulation library\n")`.  It ignores
+--       EVERY argument (dim, A, x, label_sizes, ntry, initial_scaling,
+--       edge_labeling_scheme, ...) - including the `if (!label_sizes)
+--       return;` and `if (!ntry) return;` short-circuits that the REAL
+--       (GTS) body carries.  sfdp's solver calls remove_overlap on EVERY
+--       non-empty layout (spring_electrical.c:1181), so EVERY corpus file
+--       except the empty graph exits rc 1 with that exact stderr line AND
+--       a complete SVG on stdout.  This is the DEV-009 CONTINUE site
+--       that is ALWAYS on the engine's default path.  The port models the
+--       stub verbatim as a Job-scoped once flag (not engine-static):
+--       record one error, continue layout, exit 1 through the recorded
+--       error counter.
+--   (2) adjust.c's adjustMode table keeps the AM_PRISM row OUT of its
+--       compiled position ({AM_PRISM, "prism", 0} at :797 has print == NULL):
+--       `overlap=prism*` still MATCHES (strncasecmp prefix, :824-825), but
+--       prints NULL fires agwarningf("Overlap value \"prism\" unsupported -
+--       ignored\n", :826-829) and reassigns ap = &adjustMode[1] = AM_VOR
+--       BEFORE the mode is stored.  sfdp's graphAdjustMode(g, &am, 0)
+--       (sfdpinit.c:243) with `0` as dflt: no `overlap` attr -> dflt "" ->
+--       getAdjustMode s=="" -> AM_NONE.  So am.mode is AM_NONE by default,
+--       AM_VOR for overlap=false/voronoi/prism, but NEVER AM_PRISM - the
+--       `if (am.mode == AM_PRISM && doAdjust)` branch in sfdp_layout
+--       (:245-256) is DEAD, which means ctrl.overlap is ALWAYS -1 (:261-262),
+--       `sizes = getSizes(...)` never runs (sfdpLayout :91), and the
+--       remove_overlap call always passes overlap=-1 AND label_sizes=NULL.
+--   (3) The solver's `quadtree` scheme default is QUAD_TREE_HYBRID
+--       (spring_electrical_control_new :67), but tuneControl overwrites it
+--       with late_quadtree_scheme(...) dflt QUAD_TREE_NORMAL (sfdpinit.c
+--       :214) - so the DEFAULT running scheme is QUAD_TREE_NORMAL, and
+--       QUAD_TREE_HYBRID only when the attr names it (and then only for
+--       A->m > QUAD_TREE_HYBRID_SIZE = 10000, :1135).
+--
+-- ## probe record (2026-10-08, cross-validate/ref-root/bin/dot)
+--
+-- P1 `graph G { a -- b; b -- c; c -- d; d -- a; a -- c }` -Ksfdp -Tsvg:
+--   rc 1, stderr "Error: remove_overlap: Graphviz not built with
+--   triangulation library", 2494 bytes of SVG on stdout.  Two runs byte-
+--   IDENTICAL (determinism).
+-- P2 `graph {}` -Ksfdp -Tsvg: rc 0, empty stderr, 564 bytes SVG (the
+--   empty-graph 0.75x0.5 arm).
+-- P3 -Gstart=self / -Gstart=regular -Tplain: stderr
+--   "Warning: sfdp only supports start=random" (from tuneControl's
+--   init != INIT_RANDOM) + the stub error, rc 1; -Tplain DIVERGES across
+--   a 1.2 s sleep (the setSeed time(NULL) arm).
+-- P4 -Gstart=123 -Tplain: NO warning, deterministic (byte-identical
+--   across runs) - a digit-led start is INIT_RANDOM and accepted.
+-- P5 -Gstart=random -Tcanon: canon gains `graph [start=1791441258];` -
+--   the setSeed ITOS writeback (clock corner, deviation shape, never
+--   byte-pinned).
+-- P6 -Gdim=3 -Tplain on a--b--c: plain shows 2D node coords only, NO
+--   z; -Tsvg rc 1 (stub) 2D geometry.  Unpinned -Gdim=3 -Tcanon shows
+--   `graph [dim=3];` but NO per-node pos/z - sfdp (unlike neato) does
+--   NOT write self-computed pos/z back into the canon graph (the pos
+--   print bit is off for engine-computed positions).
+-- P7 -Gquadtree=false -Tplain: stderr carries the unconditional
+--   "spring_electrical_embedding_slow" line (:404) BEFORE the stub error
+--   - the slow kernel's startup fprintf, the ONLY observable slow-vs-
+--   normal marker.
+-- P8 -Glabel_scheme=5 -Tplain: "Warning: label_scheme = 5 > 4 :
+--   ignoring" + stub, rc 1 (tuneControl's >4 clamp).
+-- P9 -GK=10 vs -GK=0.1 -Tplain: `graph 1 34.73 16.255` vs
+--   `graph 1 1.1028 0.65465` - K is the natural edge length and scales
+--   the whole layout.
+-- P10 -Ln50 -Ksfdp: ignored silently (no -L surface on sfdp; the
+--   neato/fdp -L parser is not reached), stub error only.
+-- P11 pinned pos="10,10!" node under sfdp -Tplain: node lands at
+--   (1.43, 0.25), NOT (10,10) - pin positions are OVERWRITTEN (random
+--   start always true; getPos's copy is discarded by the srand/drand init).
+-- P12 -v overlap lines: default "overlap: none value 0 scaling 0.0000";
+--   -Goverlap=false "overlap: Voronoi value 0 scaling 0.0000";
+--   -Goverlap=prism warns "Overlap value \"prism\" unsupported -
+--   ignored" then "overlap: Voronoi".  All three then print
+--   "ctrl->overlap=-1" (spring_electrical.c:1172, Verbose-only) and hit
+--   the stub: ctrl.overlap is -1 in every reachable build path.
+-- P13 -n2 -Ksfdp: NO "no position" error, just the stub (sfdp ignores
+--   Nop, like fdp - A11's class).
+
+------------------------------------------------------------
+-- Enumerations
+------------------------------------------------------------
+
+-- const.h:234-240 - the shared EdgeTypeBits ladder (setEdgeType
+--   EDGETYPE_LINE at sfdpinit.c:54; same value set the other neato-family
+--   specs pin).  sfdp reads it ONCE (the init store); the spline stage
+--   consumes the stored value through the shared W5 router.
+enum EdgeTypeBits {
+    edge_none                              -- EDGETYPE_NONE     (0 << 1)
+    | edge_line                            -- EDGETYPE_LINE     (1 << 1)
+    | edge_curved                          -- EDGETYPE_CURVED   (2 << 1)
+    | edge_pline                           -- EDGETYPE_PLINE    (3 << 1)
+    | edge_ortho                           -- EDGETYPE_ORTHO    (4 << 1)
+    | edge_spline                          -- EDGETYPE_SPLINE   (5 << 1)
+    | edge_compound                        -- EDGETYPE_COMPOUND (6 << 1)
+}
+
+-- neato.h:27-30 via setSeed (neatoinit.c:918-952) - the SAME resolution
+--   as the other engine specs, called here with dflt INIT_RANDOM
+--   (sfdpinit.c:205).  sfdp warns when the resolution is NOT
+--   INIT_RANDOM (tuneControl :206-207).  INIT_RANDOM = 2.
+enum StartKind {
+    start_self                             -- INIT_SELF = 0
+    | start_regular                        -- INIT_REGULAR = 1
+    | start_random                         -- INIT_RANDOM = 2 (the dflt)
+}
+
+-- spring_electrical.h:21 - the smoothing ladder.  HAVE_GTS undef compiles
+--   SMOOTHING_TRIANGLE and SMOOTHING_RNG OUT of late_smooth's alpha arm
+--   (sfdpinit.c:119-163) but the ENUM keeps their slots (so SMOOTHING_SPRING
+--   is 4).  The numeric cap in late_smooth is SMOOTHING_SPRING (4) when
+--   HAVE_GTS is undef (sfdpinit.c:132).
+enum SmoothingKind {
+    smoothing_none                         -- SMOOTHING_NONE (0, dflt)
+    | smoothing_stress_graph_dist          -- SMOOTHING_STRESS_MAJORIZATION_GRAPH_DIST (1)
+    | smoothing_stress_avg_dist            -- SMOOTHING_STRESS_MAJORIZATION_AVG_DIST (2)
+    | smoothing_stress_power_dist          -- SMOOTHING_STRESS_MAJORIZATION_POWER_DIST (3)
+    | smoothing_spring                     -- SMOOTHING_SPRING (4)
+    | smoothing_triangle                   -- SMOOTHING_TRIANGLE (5, GTS-only)
+    | smoothing_rng                        -- SMOOTHING_RNG (6, GTS-only)
+}
+
+-- spring_electrical.h:25 - the quadtree scheme ladder.  The DEFAULT running
+--   value is QUAD_TREE_NORMAL (tuneControl, sfdpinit.c:214); QUAD_TREE_HYBRID
+--   exists only via the attr name, gated by QUAD_TREE_HYBRID_SIZE (10000).
+enum QuadTreeScheme {
+    quadtree_none                          -- QUAD_TREE_NONE (0)
+    | quadtree_normal                      -- QUAD_TREE_NORMAL (1, dflt)
+    | quadtree_fast                        -- QUAD_TREE_FAST (2)
+    | quadtree_hybrid                      -- QUAD_TREE_HYBRID (3)
+}
+
+-- Edge label schemes (spring_electrical.h:47-50 comment + the
+--   late_int label_scheme attr).  0 = no action; 1/2 = penalty-based
+--   constraint methods; 3 = straight-line penalty + overlap removal.  The
+--   >4 clamp warns and resets to 0 (sfdpinit.c:220-223).
+enum EdgeLabelScheme {
+    elscheme_none                          -- 0 (dflt)
+    | elscheme_penalty                     -- 1
+    | elscheme_penalty2                    -- 2
+    | elscheme_straightline_penalty        -- 3 (ELSCHEME_STRAIGHTLINE_PENALTY)
+    | elscheme_straightline_penalty2       -- 4 (ELSCHEME_STRAIGHTLINE_PENALTY2)
+}
+
+------------------------------------------------------------
+-- Value Types
+------------------------------------------------------------
+
+-- BB(g) - the postprocess bounding box in INCHES (the shared GD_bb
+--   value, set only by dotneato_postprocess).  sfdp itself does not
+--   compute it; it is carried on the run only so the W8 implementer sees
+--   the postprocess boundary.  All solver coordinates are INCHES; the
+--   PS2INCH/POINTS_PER_INCH (/72, *72) boundary bites at pad = 4/72
+--   (sfdpinit.c:246-247) and inside the shared postproc, not in the solver.
+value Boxf {
+    ll_x: Decimal
+    ll_y: Decimal
+    ur_x: Decimal
+    ur_y: Decimal
+}
+
+------------------------------------------------------------
+-- Entities
+------------------------------------------------------------
+
+entity SfdpRun {
+    engine_entry: Boolean                  -- the sfdp_layout call
+                                           --   (sfdpinit.c:226-295)
+    ndim: Integer                          -- Ndim = GD_ndim(root), the
+                                           --   clamp of DimClamp
+    odim: Integer                          -- GD_odim(root) = MIN(outdim,
+                                           --   Ndim) - the OUTPUT dim;
+                                           --   plain/svg always render
+                                           --   the first 2 of these
+    edge_type: EdgeTypeBits                -- setEdgeType(g, EDGETYPE_LINE)
+                                           --   (sfdpinit.c:54)
+    start: StartKind                       -- setSeed(g, INIT_RANDOM, &seed)
+                                           --   (sfdpinit.c:205)
+    seed: Integer                          -- random_seed; 123 unless a
+                                           --   digit-led `start`
+    time_seeded: Boolean                   -- the clock corner fired
+                                           --   (non-digit `start` under
+                                           --   INIT_RANDOM)
+    k_spring: Decimal                      -- ctrl->K, the `K` graph attr
+                                           --   (late_double, dflt -1)
+    repulsive_exponent: Decimal            -- ctrl->p = -repulsiveforce
+                                           --   (dflt AUTOP)
+    c_natural: Decimal                     -- C = 0.2 build constant
+    levels: Integer                        -- ctrl->multilevels, `levels`
+                                           --   attr (dflt INT_MAX)
+    smoothing: SmoothingKind               -- late_smooth (dflt NONE)
+    tscheme: QuadTreeScheme                -- late_quadtree_scheme
+                                           --   (dflt NORMAL)
+    beautify_leaves: Boolean               -- mapbool `beautify`
+    do_shrinking: Boolean                  -- mapBool `overlap_shrink`
+                                           --   dflt true
+    rotation: Decimal                      -- `rotation` attr (dflt 0.0)
+    edge_labeling_scheme: EdgeLabelScheme   -- `label_scheme` attr, >4 -> 0
+    overlap: Integer                       -- ctrl->overlap; ALWAYS -1 in
+                                           --   this build (see StdOverlap)
+    initial_scaling: Decimal               -- ctrl->initial_scaling = -4
+    maxiter: Integer                       -- ctrl->maxiter = 500, fixed
+    step: Decimal                          -- ctrl->step = 0.1
+    adaptive_cooling: Boolean              -- true, then false after the
+                                           --   coarsest level
+    max_qtree_level: Integer               -- 10
+    power_law_graph: Boolean               -- power_law_graph(A) result
+    ncc: Integer                           -- ccomps component count
+    bb: Boxf?                              -- the postprocess bb
+
+    matrix: SfdpMatrix with run = this
+    coords: SfdpCoords with run = this
+}
+
+-- The CSR sparse matrix (SparseMatrix.h:34-49).  sfdp consumes it in two
+--   regimes: the level-0 adjacency (weighted by `weight`, adjust.c
+--   :542-584), and each coarsening level's sub-matrix (multiply3).  The
+--   real values drive coarsening (max-weight matching) and stress/smoothing
+--   distances.
+entity SfdpMatrix {
+    run: SfdpRun
+    m: Integer                             -- rows
+    n: Integer                             -- cols (= m, square)
+    nz: Integer                            -- stored entries
+    ia: List<Integer>                       -- CSR row pointers
+    ja: List<Integer>                       -- CSR column indices
+    a: List<Decimal>                        -- values (REAL)
+    is_symmetric: Boolean                  -- cached is_symmetric flag
+    is_pattern_symmetric: Boolean          -- cached pattern flag
+}
+
+-- The coordinate block x[i*dim+k]: node i at dimension k.  This is the
+--   object the solver mutates in place through coarsening, per-level solve,
+--   prolongation and post-process.  One SfdpCoords per sfdpLayout component
+--   (getPos allocates Ndim * agnnodes doubles, sfdpinit.c:66-82).
+entity SfdpCoords {
+    run: SfdpRun
+    dim: Integer                           -- Ndim
+    n: Integer                             -- agnnodes(g)
+    x: List<Decimal>                       -- length Ndim * n
+}
+
+------------------------------------------------------------
+-- Config
+------------------------------------------------------------
+
+config {
+    maxdim: Integer = 10                   -- MAXDIM, const.h:160
+    dflt_outdim: Integer = 2               -- late_int dimen dflt/min, sfdpinit.c:55
+    dflt_ndim: Integer = 2                 -- late_int dim dflt/min, sfdpinit.c:56
+    dflt_seed: Integer = 123               -- spring_electrical.c:62
+    c_natural: Decimal = 0.2               -- spring_electrical.c:36
+    quadtree_size: Integer = 45            -- spring_electrical.c:39
+    barnes_hutt: Decimal = 0.6             -- spring_electrical.c:43
+    tol: Decimal = 0.001                   -- spring_electrical.c:47
+    cool: Decimal = 0.90                   -- spring_electrical.c:49
+    dflt_maxiter: Integer = 500            -- spring_electrical.c:59
+    dflt_step: Decimal = 0.1               -- spring_electrical.c:60
+    max_qtree_level: Integer = 10          -- spring_electrical.c:58
+    autop: Decimal = -1.0001234            -- AUTOP, spring_electrical.h:19
+    mindist: Decimal = 0.000000000000001   -- MINDIST, sparse/general.h:73 (= 1e-15)
+    quadtree_hybrid_size: Integer = 10000  -- QUAD_TREE_HYBRID_SIZE, .h:23
+    max_cluster_size: Integer = 4          -- MAX_CLUSTER_SIZE, Multilevel.h:29
+    minsize: Integer = 4                   -- Multilevel.c:23
+    min_coarsen_factor: Decimal = 0.75     -- Multilevel.c:24
+    overlap_epsilon: Decimal = 0.005       -- remove_overlap GTS body (dead)
+    edge_label_pfx: String = "|edgelabel|" -- ELS, adjust.c:507
+    dflt_margin: Decimal = 4.0             -- DFLT_MARGIN, adjust.h:24 (points)
+    points_per_inch: Integer = 72          -- geom.h:58
+    cl_offset: Integer = 8                 -- CL_OFFSET, const.h:142
+    dflt_node_width_in: Decimal = 0.75     -- DEFAULT_NODEWIDTH, const.h:74
+    dflt_node_height_in: Decimal = 0.5     -- DEFAULT_NODEHEIGHT, const.h:72
+    stress_lambda0: Decimal = 0.05         -- StressMajorizationSmoother2_new
+                                           --   call, post_process.c:997
+    triangle_maxit: Integer = 50           -- TriangleSmoother_smooth, :849
+    stress_maxit: Integer = 50             -- StressMajorizationSmoother_smooth
+                                           --   calls, :998
+    sm_tol_cg: Decimal = 0.01              -- StressMajorizationSmoother tc, :344
+    stress_tol_cg: Decimal = 0.1           -- stress_model.c:36 (SM_SCHEME_STRESS)
+    spring_smoother_maxiter: Integer = 20  -- SpringSmoother_new, :933
+    spring_smoother_step_scale: Decimal = 0.5  -- step /= 2, :932
+    prolongate_alpha: Decimal = 0.5        -- interpolate_coord, spring_electrical.c:816
+    prolongate_delta_scale: Decimal = 0.001 -- prolongate delta, :1155 (K*0.001)
+    refine_k_scale: Decimal = 0.75         -- ctrl->K *= 0.75, :1159
+    power_law_p: Decimal = -1.8            -- the auto-p plg value, :1119
+    error_not_square: Integer = -100       -- ERROR_NOT_SQUARE_MATRIX, .h:16
+}
+
+------------------------------------------------------------
+-- Rules
+------------------------------------------------------------
+-- Cluster A: entry, init and the build-config gate
+------------------------------------------------------------
+
+rule SfdpEntryPipeline {
+    when: EngineEntry(engine, run)
+
+    -- sfdp_layout (sfdpinit.c:226-295), IN ORDER: sfdp_init_graph(g)
+    --   (:227 -> InitGraphStage); `int doAdjust = Ndim == 2` (:228);
+    --   `if (agnnodes(g)) { ... }` (:230) - THE EMPTY-GRAPH GUARD: zero
+    --   nodes skips the whole solver/ccomps/overlap body, so an empty
+    --   graph emits NO stub error and rc 0 (PROBE P2, 564-byte SVG).
+    --   Inside: tuneControl (:233 -> TuneControl); graphAdjustMode(g, &am,
+    --   0) (:240-244 -> StdOverlap - GTS arm :241 compiled out); pad.x/y =
+    --   PS2INCH(DFLT_MARGIN) = 4/72 (:246-247); the AM_PRISM branch
+    --   (:248-256) is DEAD this build; else ctrl.overlap = -1 (:258-262);
+    --   `if (Verbose) spring_electrical_control_print(ctrl)` (:264);
+    --   ccomps(g, &ncc, 0) (:270 - no prefix); ncc == 1 -> sfdpLayout
+    --   (:272), `if (doAdjust) removeOverlapWith(g, &am)` (:273),
+    --   spline_edges(g) (:274); ncc > 1 -> getPackInfo(g, l_node,
+    --   CL_OFFSET, &pinfo) + pinfo.doSplines=true (:277-278), then PER
+    --   COMPONENT in ccomps order: graphviz_node_induce(sg, NULL) (:281),
+    --   sfdpLayout(sg, &ctrl, pad) (:282), `if (doAdjust)
+    --   removeOverlapWith(sg, &am)` (:283), setEdgeType(sg, EDGETYPE_LINE)
+    --   (:284), spline_edges(sg) (:285); packSubgraphs(ncc, ccs, g, &pinfo)
+    --   (:287); then `agdelete(g, ccs[i])` per cc + free (:289-291).
+    --   Finally dotneato_postprocess(g) (:295) - runs on the EMPTY graph
+    --   too (unlike the solver body).  NOTE unlike fdp there is NO early
+    --   return and NO PSinputscale save/restore; the aspect copy is inside
+    --   spline_edges (the shared W5 router), not a separate call.
+
+    ensures:
+        init_before_layout(run)
+        and empty_graph_skips_solver(run)
+        and (run.ndim = 2 implies removeOverlapWith_called(run))
+        and splines_then_pack_then_post(run)
+}
+
+rule SfdpStdOverlapGate {
+    when: EngineEntry(engine, run)
+
+    -- THE BUILD-CONFIG GATE (the design's A7 + probe P1/P12).  In this
+    --   HAVE_GTS-undef build the solver's remove_overlap call compiles to
+    --   the once-per-process stub (overlap.c:588-616): it ignores args,
+    --   fires agerrorf("remove_overlap: Graphviz not built with
+    --   triangulation library\n") exactly once, and returns doing nothing.
+    --   multilevel_spring_electrical_embedding calls it on EVERY non-empty
+    --   layout (spring_electrical.c:1181), so every graph with >= 1 node
+    --   exits rc 1 with that stderr line and a COMPLETE SVG on stdout
+    --   (2300-9000+ bytes over the corpus).  The port transcribes the stub
+    --   verbatim as a Job-scoped once flag (record one error, continue,
+    --   exit 1 via the recorded-error counter); the flag must be
+    --   per-layout-run, NOT a process/engine static, so each API/CLI
+    --   layout on a fresh Job fires it once (not once per process).
+
+    ensures:
+        non_empty_layout_records_overlap_error(run)
+        and stub_does_not_stop_layout(run)
+        and exit_code_is_1(run)
+}
+
+------------------------------------------------------------
+-- Cluster B: init and the derived matrix/coords
+------------------------------------------------------------
+
+rule InitGraphStage {
+    when: GraphInit(engine, run)
+
+    -- sfdp_init_graph (sfdpinit.c:50-60), IN ORDER: setEdgeType(g,
+    --   EDGETYPE_LINE) (:54 - splines absent -> line; defined-but-empty ->
+    --   edge_none; else the case-insensitive spelling table with the
+    --   always-on "Unknown value" warning, utils.c:1374-1436).  outdim =
+    --   late_int(g, agfindgraphattr(g, "dimen"), 2, 2) (:55 - FIND-ONLY,
+    --   dflt 2, min 2).  GD_ndim(agroot(g)) = late_int(g, agfindgraphattr
+    --   (g, "dim"), outdim, 2) (:56) then Ndim = GD_ndim(root) = MIN(..,
+    --   MAXDIM 10) (:57) - dim=15 lands at 10, dim=1/0 clamp UP to
+    --   outdim.  GD_odim(root) = MIN(outdim, Ndim) (:58).  sfdp_init_node_
+    --   edge (:59) -> neato_init_node per node then sfdp_init_edge per
+    --   out-edge (common_init_edge, :32-47).  NOTE the RULEBOOK §3.3 claim
+    --   "dimen/dim -> Ndim/odim" is exactly this; there is NO psinputscale
+    --   here (that is fdp-only).
+
+    ensures:
+        run.edge_type = resolve_edge_type(run)
+        and run.ndim = clamp_dim_attr(run)
+        and run.odim = clamp_odim(run)
+}
+
+rule MakeMatrixStage {
+    when: GraphInit(engine, run)
+
+    -- makeMatrix (adjust.c:542-584), shared, called from sfdpLayout
+    --   (sfdpinit.c:91, BEFORE getSizes/getPos).  Assigns ND_id(n) = i in
+    --   creation order (:549-551), then builds I/J/val from agfstout/
+    --   agnxtout in node order (:560-571), val = 1 unless the `weight`
+    --   edge attr parses a double (`sscanf(agxget(e, sym), "%lf", &v)`,
+    --   :566-568; FIND-ONLY via agfindedgeattr :557).  Returns
+    --   SparseMatrix_from_coordinate_arrays as MATRIX_TYPE_REAL with
+    --   is_symmetric/is_pattern_symmetric left at their zeroed defaults
+    --   (FALSE) - so multilevel_spring_electrical_embedding's
+    --   `!SparseMatrix_is_symmetric(A, false)` is TRUE and it takes the
+    --   get_real_adjacency_matrix_symmetrized path (see
+    --   SymmetrizeMatrixStage), which DROPS duplicate/self edges and
+    --   unwraps `weight` to 1.
+
+    ensures: matrix_built_from_weighted_adjacency(run)
+}
+
+rule SymmetrizeMatrixStage {
+    when: GraphInit(engine, run)
+
+    -- multilevel_spring_electrical_embedding's head (spring_electrical.c
+    --   :1080-1084): `!SparseMatrix_is_symmetric(A, false) || A->type !=
+    --   MATRIX_TYPE_REAL` -> A = SparseMatrix_get_real_adjacency_matrix
+    --   _symmetrized(A), which symmetrizes, sets every entry to 1 (the
+    --   `weight` is thus only consulted in makeMatrix for symmetry
+    --   classification, then discarded), and removes the diagonal;
+    --   otherwise A = SparseMatrix_remove_diagonal(A) (no symmetrize).
+    --   Because makeMatrix leaves the symmetric flag false, the
+    --   symmetrize-all-entries-to-1 path is the NORMAL one; a self-edge
+    --   a->a is dropped by remove_diagonal, and a->b plus b->a collapse
+    --   to one undirected 1.  This is the matrix the coarsening ladder and
+    --   all three kernels consume.
+
+    ensures: matrix_symmetrized_and_unit_weighted(run)
+}
+
+------------------------------------------------------------
+-- Cluster C: tuneControl and the attribute surface
+------------------------------------------------------------
+
+rule TuneControl {
+    when: AttributeResolution(engine, run)
+
+    -- tuneControl (sfdpinit.c:200-224), IN ORDER, against the raw ctrl from
+    --   spring_electrical_control_new (:225 -> control defaults 123/p AUTOP/
+    --   K -1/multilevels 0/max_qtree_level 10/maxiter 500/step .1/adaptive
+    --   true/beautify false/smoothing NONE/overlap 0/do_shrinking true/
+    --   tscheme HYBRID/initial_scaling -4/rotation 0/edge_labeling_scheme 0):
+    --   (1) seed = ctrl->random_seed, init = setSeed(g, INIT_RANDOM,
+    --   &seed), `if (init != INIT_RANDOM) agwarningf("sfdp only supports
+    --   start=random\n")` (:205-207), ctrl->random_seed = seed (:208).
+    --   This is the DIRECT setSeed call (fdp shape): absent/empty/digit
+    --   start -> INIT_RANDOM; alphabetic non-random ("self"/"regular"/
+    --   prefixed) -> the warning; a non-digit parseable head under
+    --   INIT_RANDOM -> seed = (unsigned)time(NULL) AND agset start=ITOS
+    --   writeback (the clock corner).  (2) ctrl->K = late_double(g,
+    --   agfindgraphattr(g, "K"), -1.0, 0.0) (:210).  (3) ctrl->p =
+    --   -1.0*late_double(g, agfindgraphattr(g, "repulsiveforce"), -AUTOP,
+    --   0.0) (:211) - note the DEFAULT is -(-AUTOP) = +AUTOP (positive),
+    --   which the solver later sees as p >= 0 -> p = -1 (flip, see
+    --   SolverConstantFlip).  (4) ctrl->multilevels = late_int(..., "levels",
+    --   INT_MAX, 0) (:212).  (5) ctrl->smoothing = late_smooth(..., NONE)
+    --   (:213 - digits gated <= SMOOTHING_SPRING 4; alpha names avg_dist/
+    --   graph_dist/none/power_dist/spring; triangle/rng compiled out).
+    --   (6) ctrl->tscheme = late_quadtree_scheme(..., QUAD_TREE_NORMAL)
+    --   (:214 - digits gated [QUAD_TREE_NONE..QUAD_TREE_FAST]; names none/
+    --   false -> NONE, normal/true/yes -> NORMAL, fast -> FAST; the
+    --   default is NORMAL, overriding control_new's HYBRID).  (7)
+    --   ctrl->beautify_leaves = mapbool(agget(g, "beautify")) (:216).  (8)
+    --   ctrl->do_shrinking = mapBool(agget(g, "overlap_shrink"), true)
+    --   (:217).  (9) ctrl->rotation = late_double(..., "rotation", 0.0,
+    --   -DBL_MAX) (:218).  (10) ctrl->edge_labeling_scheme = late_int(...,
+    --   "label_scheme", 0, 0) (:219), `if (> 4) agwarningf("label_scheme
+    --   = %d > 4 : ignoring\n") + reset 0` (:220-223).
+
+    ensures:
+        run.seed = config.dflt_seed unless digit_start(run)
+        and run.k_spring = resolve_k(run)
+        and run.repulsive_exponent = negate_repulsiveforce(run)
+        and run.levels = resolve_levels(run)
+        and run.smoothing = resolve_smoothing(run)
+        and run.tscheme = resolve_quadtree_scheme(run)
+        and run.beautify_leaves = resolve_beautify(run)
+        and run.do_shrinking = resolve_overlap_shrink(run)
+        and run.rotation = resolve_rotation(run)
+        and run.edge_labeling_scheme = clamp_label_scheme(run)
+        and (init_nonrandom(run) implies start_warning(run))
+}
+
+rule SolverConstantFlip {
+    when: SolverEntry(engine, run)
+
+    -- Every solver kernel does, after the optional random init and K
+    --   resolution (spring_electrical.c:289/:429/:564/:725): `if (p >= 0)
+    --   ctrl->p = p = -1`.  Since tuneControl stores p = -1*repulsiveforce
+    --   with a POSITIVE AUTOP default, the DEFAULT resolves p = -1 (the
+    --   classic Fruchterman-Reingold repulsion 1/dist).  A user
+    --   repulsiveforce=2 -> p = -2.  p is only ever AUTO-reset to -1.8 by
+    --   the power-law heuristic in the multilevel head (see
+    --   PowerLawAutopRule), which sets ctrl->p BEFORE the first kernel
+    --   call, so a plg graph overrides the -1 default to -1.8.
+    --   KP = pow(K, 1 - p); CRK = pow(C, (2.-p)/3.)/K (:290-291 etc.).
+
+    ensures: p_resolves_negative_one_unless_plg_or_attr(run)
+}
+
+------------------------------------------------------------
+-- Cluster D: the RNG stream and coarsening order (the determinism class)
+------------------------------------------------------------
+
+rule SfdpRngStreamOrder {
+    when: RandomDraw(engine, run)
+
+    -- THE LOAD-BEARING DETERMINISM FACT the rng-contract.allium has NOT yet
+    -- ledged (carry it here; the tend pass should fold it into
+    -- SfdpReseedAsymmetry).  There are TWO rand() consumption regimes:
+    --   (A) COARSENING shuffle (BEFORE any srand): Multilevel_new ->
+    --     Multilevel_establish -> Multilevel_coarsen ->
+    --     maximal_independent_edge_set_heavest_edge_pernode_supernodes_first
+    --     (Multilevel.c:58-146) calls gv_permutation(m) (:104), which
+    --     Fisher-Yates shuffles {0..m-1} via gv_random(i+1) (util/random.c
+    --     :15-33) -> rand() (the TYPE_3 stream) in its GLIBC PROCESS-START
+    --     state (implicit seed 1; sfdp has NOT yet called srand).  This
+    --     shuffle's ORDER is what the max-weight matching iterates in, so
+    --     it is byte-load-bearing.  The matching also consumes a[j] (the
+    --     REAL matrix values - after symmetrize-to-1 they are all 1, so
+    --     the `a[j] > amax` tie-break never advances jamax, making the
+    --     FIRST eligible neighbor win - a determinism carrier).
+    --   (B) SOLVER rand()/drand() (AFTER the first srand(123)): each
+    --     per-level solve does `srand(ctrl->random_seed)` then `for (i...)
+    --     x[i] = drand()` (spring_electrical.c:283-284 fast, :423-424
+    --     slow, :558-559 normal, :719-720 spring) - FOUR seed sites, one
+    --     per kernel entry, restarting the stream from 123 EACH LEVEL and
+    --     EACH COMPONENT.  The coarsest level runs first (random_start
+    --     still true, srand(123) + dim*n drand() draws); after the first
+    --     prolongate the ladder sets ctrl->random_start = false (:1158),
+    --     so the FINER levels do NOT re-init coordinates but STILL call
+    --     srand(123) (the `if (ctrl->random_start)` guard only wraps the
+    --     draw loop, not the srand - so the stream resets at every level
+    --     even when no draws happen on finer levels).  Further drand()
+    --     consumers AFTER init, on each level: prolongate's edge jitter
+    --     `delta*(drand() - 0.5)` (:848, drawn in the R->m row/column
+    --     traversal, one per restricted-matrix entry beyond the diagonal
+    --     :843-851); post_process.c:330 (`72 * drand()` when the stress
+    --     matrix's x is all-zero) and :643 (`0.0001 * (drand() + .0001) *
+    --     dij` coincidence perturb).
+    --   The interleaving is therefore: [coarsening rand() shuffle on the
+    --   process-start stream] THEN [srand(123) + dim*n drand() at the
+    --   coarsest level] THEN [prolongate jitter drand() after refine]
+    --   THEN [srand(123) again at each finer level (no coords drawn)] THEN
+    --   [post_process drand() draws on whatever the last srand(123) left
+    --   the stream at].  Every count is float-terminated and per-graph
+    --   deterministic; the port must hold the rand() state in engine state
+    --   (not a global) and reproduce this exact site order.
+
+    ensures:
+        coarsening_shuffle_precedes_first_seed(run)
+        and srand_restarts_at_every_kernel_entry(run)
+        and random_start_gates_draws_only(run)
+        and prolongate_jitter_after_refine(run)
+        and postprocess_draws_on_last_seeded_stream(run)
+}
+
+------------------------------------------------------------
+-- Cluster E: the multilevel coarsening ladder
+------------------------------------------------------------
+
+rule MultilevelCoarsen {
+    when: LevelLayout(engine, run)
+
+    -- multilevel_spring_electrical_embedding's ladder (spring_electrical.c
+    --   :1055-1188).  After the matrix prep + edge-label short-circuit
+    --   (EdgeLabelShortCircuit), mctrl = {.maxlevel = ctrl->multilevels}
+    --   (:1106, maxlevel == INT_MAX by default = coarsen to the floor);
+    --   grid0 = Multilevel_new(A, mctrl) (:1107); grid =
+    --   Multilevel_get_coarsest(grid0) (:1109).  Multilevel_establish
+    --   (Multilevel.c:250-282) recurses coarsening while `grid->level <
+    --   ctrl.maxlevel - 1`(:262); Multilevel_coarsen(:206-243) loops
+    --   Multilevel_coarsen_internal while `nc > min_coarsen_factor*n`
+    --   (:241).  coarsen_internal (:148-204): the supernode-first matching
+    --   (decompose_to_supervariables then MAX_CLUSTER_SIZE-4 chunking),
+    --   then the max-weight edge matching in gv_permutation order, then
+    --   singleton clusters; stops if `nc == n || nc < minsize` (:165, minsize 4);
+    --   builds P = coordinate matrix {cluster -> node}, R = P^T, cA =
+    --   R*A*P, R = divide_row_by_degree(R), remove_diagonal.  power_law_
+    --   graph(A) (:1116 -> PowerLawAutopRule) sets p = -1.8 iff the degree
+    --   histogram says so.  The solve loop (:1122-1162) runs the kernel at
+    --   each level from coarsest to finest; after each non-finest level it
+    --   prolongates (interpolate_coord AVERAGE + delta*(drand()-0.5)
+    --   jitter, :813-851), then sets random_start=false, K *= 0.75,
+    --   adaptive_cooling=false, step = 0.1 (:1158-1161).  After the loop:
+    --   post_process_smoothing (:1170); Verbose "ctrl->overlap=%d"
+    --   (:1172); pcp_rotate (always, dim==2, :1175-1177); `if
+    --   (ctrl->rotation != 0) rotate` (:1178); remove_overlap(:1181 ->
+    --   the stub).  Then *ctrl = ctrl0 restores the pre-run control
+    --   (:1185).
+
+    ensures:
+        coarsen_to_floor_when_levels_unbounded(run)
+        and matching_in_permutation_order(run)
+        and refine_resets_step_and_cooling(run)
+        and control_restored_after(run)
+}
+
+rule PowerLawAutopRule {
+    when: LevelLayout(engine, run)
+
+    -- power_law_graph (spring_electrical.c:854-876): scans degrees, buckets
+    --   mask[deg], and returns true iff `mask[1] > 0.8*max && mask[1] >
+    --   0.3*m` (a heavy tail of degree-1 leaves).  If true and ctrl->p ==
+    --   AUTOP, ctrl->p = -1.8 (:1117-1120) BEFORE the first kernel call -
+    --   so an unset repulsiveforce on such a graph resolves p = -1.8, not
+    --   -1.  This is a pure integer histogram with no RNG and no float
+    --   ties; it is byte-load-bearing only through p.
+
+    ensures: plg_sets_p_to_negative_1_8(run)
+}
+
+rule EdgeLabelShortCircuit {
+    when: LevelLayout(engine, run)
+
+    -- multilevel_spring_electrical_embedding's edge-label branch (:1087-
+    --   :1104): when edge_labeling_scheme is ELSCHEME_STRAIGHTLINE_PENALTY
+    --   (3) or ELSCHEME_STRAIGHTLINE_PENALTY2 (4) AND n_edge_label_nodes >
+    --   0, it shorts the matching to the "|edgelabel|" nodes (shorting_edge
+    --   _label_nodes), recursively embeds the shorted matrix, attaches the
+    --   edge-label coordinates at the neighbor average (attach_edge_label
+    --   _coordinates, :960-1002), then calls remove_overlap directly and
+    --   returns WITHOUT the coarsening ladder.  BUT n_edge_label_nodes is
+    --   only nonzero when getSizes ran, which only happens when ctrl.overlap
+    --   >= 0 - which this build NEVER sets (overlap is always -1, sizes
+    --   always NULL, sfdpLayout :90-96).  So this whole branch is DEAD in
+    --   the reference build; label_scheme=3/4 still reaches the normal
+    --   ladder (probed: only the stub error, no divergence).  Recorded so
+    --   the W8 implementer does not chase a live branch.
+
+    ensures: edge_label_branch_unreachable_when_sizes_null(run)
+}
+
+------------------------------------------------------------
+-- Cluster F: the three solver kernels and their dispatch
+------------------------------------------------------------
+
+rule SolverKernelDispatch {
+    when: ForceIteration(engine, run)
+
+    -- multilevel_spring_electrical_embedding's per-level dispatch (:1133-
+    --   :1142): QUAD_TREE_NONE -> spring_electrical_embedding_slow;
+    --   QUAD_TREE_FAST or (QUAD_TREE_HYBRID && A->m > 10000) ->
+    --   spring_electrical_embedding_fast (with a Verbose note "QUAD_TREE_
+    --   HYBRID, size larger than %d, switch to fast quadtree"); else ->
+    --   spring_electrical_embedding (the NORMAL/hybrid kernel).  The
+    --   normal kernel is the DEFAULT (tscheme NORMAL from tuneControl):
+    --   it uses the quadtree only when `n >= quadtree_size 45` (:543-546),
+    --   else a brute-force O(n^2) repulsion - the quadtree and slow paths
+    --   differ only in how repulsive forces are computed (the attractive
+    --   force and update loops are byte-identical modulo the force values).
+    --   The slow kernel's ONLY extra observable is its unconditional
+    --   startup fprintf "spring_electrical_embedding_slow" (:404, PROBE P7).
+
+    ensures:
+        tscheme_selects_kernel(run)
+        and quadtree_only_when_n_at_least_45(run)
+}
+
+rule SpringElectricalIteration {
+    when: ForceIteration(engine, run)
+
+    -- The per-level force loop (spring_electrical.c:569-650, normal kernel;
+    --   fast :295-360, slow :434-492).  Common arithmetic, IN ORDER per
+    --   iteration: build/keep quadtree at the optimizer's level; attractive
+    --   force `f[k] -= CRK*(x_i - x_j)*dist` over edges (skip self, :592-
+    --   :598); repulsive force - quadtree supernodes (`dist = MAX(dist,
+    --   MINDIST 1e-15)`, `f[k] += w*KP*(x_i - center)/pow(dist, 1-p)`,
+    --   :614-619) or brute force over all j (skip self, distance_cropped =
+    --   max(distance, MINDIST), :620-628); normalize `F = sqrt(sum f^2); if
+    --   (F > 0) f /= F`; Fnorm += F (:631-634); move `x += step*f`
+    --   (:636-638).  After the node loop: train the qtree-level optimizer
+    --   (fast: `counts[0] + 0.85*counts[1] + 3.3*counts[2]`, :356-357;
+    --   normal: `5*nsuper_avg + counts_avg`, :646) and `step =
+    --   update_step(adaptive_cooling, step, Fnorm, Fnorm0)` (:649): non-
+    --   adaptive -> cool*step (0.90); adaptive Fnorm >= Fnorm0 -> cool*step;
+    --   Fnorm > 0.95*Fnorm0 -> unchanged; else 0.99*step/cool.  Terminate
+    --   when `step > tol (0.001) && iter < maxiter (500)` fails (:650).
+    --   The quadtree construction (QuadTree_new_from_point_list, QuadTree.c
+    --   :311-357) computes the min/max width, multiplies by 0.52, inserts
+    --   points in order via QuadTree_add (get_quadrant bit-order :398-413).
+    --   Force accumulation is exact-float; the ONLY nondeterminism is the
+    --   rand() coordinate init that precedes it (SfdpRngStreamOrder).
+
+    ensures:
+        force_update_is_deterministic_float(run)
+        and cooling_schedule_exact(run)
+}
+
+------------------------------------------------------------
+-- Cluster G: post-process smoothing, rotation, overlap
+------------------------------------------------------------
+
+rule PostProcessSmoothing {
+    when: SplineStage(engine, run)
+
+    -- post_process_smoothing (post_process.c:957-1017), switch on
+    --   ctrl.smoothing: NONE (dflt) -> nothing; SPRING -> SpringSmoother
+    --   (ideal_distance_matrix D, ctrl.random_start=false/multilevels=1/
+    --   step/=2/maxiter=20, :854-938) then spring_electrical_spring
+    --   _embedding (:949-952, the DIMMER spring kernel with spring-length
+    --   force, its own srand(123) at :719); STRESS_MAJORIZATION_{GRAPH,
+    --   AVG,POWER}_DIST -> StressMajorizationSmoother2_new(..., lambda0
+    --   0.05, dist_scheme) then StressMajorizationSmoother_smooth(..., 50)
+    --   (:983-1000); TRIANGLE/RNG (compiled out) -> TriangleSmoother.
+    --   The stress smooth's coincidence perturb at :643 and all-zero
+    --   re-randomize at :330 are the post-process rand() consumers
+    --   (SfdpRngStreamOrder).  TriangleSmoother/RNG are unreachable (the
+    --   smoothing names "triangle"/"rng" are dropped by late_smooth's
+    --   alpha arm, but the enum slots persist).
+
+    ensures: smoothing_applied_per_scheme(run)
+}
+
+rule PcpRotationRule {
+    when: SplineStage(engine, run)
+
+    -- pcp_rotate (spring_electrical.c:878-928) runs UNCONDITIONALLY when
+    --   dim == 2 after smoothing and BEFORE the rotation attr (the :1175-
+    --   :1178 gate): it centers the points, computes the covariance
+    --   eigenvector (the 2x2 symmetric matrix closed-form, :904-917; the
+    --   y[1]==0 arm picks axis (0,1)), and rotates so the principal axis
+    --   aligns.  Then `if (ctrl->rotation != 0) rotate(n, dim, x, angle)`
+    --   (:930-958) applies the user rotation about the centroid using
+    --   radian = 3.14159/180 (the truncated FOUR-DECIMAL pi approximation,
+    --   :933 - a load-bearing float constant, not M_PI).  Both are in-place
+    --   and deterministic; dim != 2 skips pcp entirely.
+
+    ensures: pcp_then_user_rotation_in_place(run)
+}
+
+------------------------------------------------------------
+-- Cluster H: component split and edge routing
+------------------------------------------------------------
+
+rule ComponentSplit {
+    when: LevelLayout(engine, run)
+
+    -- ccomps(g, &ncc, 0) (sfdpinit.c:270, no prefix - shared ccomps-pack
+    --   .allium).  ncc == 1: single sfdpLayout + removeOverlapWith +
+    --   spline_edges.  ncc > 1: getPackInfo(g, l_node, CL_OFFSET, &pinfo)
+    --   with doSplines = true (:277-278), then per cc IN CCOMPS ORDER:
+    --   graphviz_node_induce(sg, 0), sfdpLayout(sg, ...), removeOverlapWith
+    --   (if Ndim 2), setEdgeType(sg, EDGETYPE_LINE), spline_edges(sg);
+    --   packSubgraphs(ncc, ccs, g, &pinfo) (:287).  Each component is its
+    --   OWN sfdpLayout -> its OWN makeMatrix/getPos -> its OWN srand(123)
+    --   restart, so multi-component graphs replay the stream per component
+    --   (SfdpRngStreamOrder's per-component note).  The Ndim != 2 path
+    --   (dim=3) skips removeOverlapWith (doAdjust false) but STILL calls
+    --   remove_overlap inside the solver, so the stub always fires.
+
+    ensures:
+        per_component_solve_in_ccomps_order(run)
+        and single_cc_skips_pack(run)
+        and multi_cc_packs_with_splines(run)
+}
+
+------------------------------------------------------------
+-- Cluster I: diagnostics and canon-visible mutations
+------------------------------------------------------------
+
+rule DiagnosticsInventory {
+    when: SplineStage(engine, run)
+
+    -- The complete stderr surface, gated on the relevant triggers:
+    --   (1) "Error: remove_overlap: Graphviz not built with triangulation
+    --       library" - the stub, always, non-empty graph, rc 1 (P1).
+    --   (2) "Warning: sfdp only supports start=random" - tuneControl when
+    --       setSeed resolves non-INIT_RANDOM (P3), rc still 1 via the stub.
+    --   (3) "Warning: Overlap value \"prism\" unsupported - ignored" -
+    --       getAdjustMode when overlap starts "prism" (P12), from
+    --       graphAdjustMode.
+    --   (4) "Overlap value \"X\" unsupported - ignored" (generic) - the
+    --       spelled-value unfound arm; and "Unrecognized overlap value
+    --       \"X\" - using false" - the unmappable-bool arm (adjust.c:826-
+    --       :847).
+    --   (5) "Warning: label_scheme = %d > 4 : ignoring" - tuneControl
+    --       (:220-223, P8).
+    --   (6) "spring_electrical_embedding_slow" - the slow kernel startup
+    --       fprintf (:404), UNCONDITIONAL on quadtree=none / attr-reachable
+    --       (P7).  Not gated on Verbose.
+    --   (7) Verbose-only: spring_electrical_control_print (sfdpinit.c:264,
+    --       spring_electrical.c:82-99 - the full control dump incl. "random
+    --       start 1 seed 123", "K : -1.000", "max levels 2147483647",
+    --       "quadtree size 45 max_level 10"), the getAdjustMode "overlap:
+    --       %s value %d scaling %.04f" line (adjust.c:862-864), the
+    --       "ctrl->overlap=%d" line (spring_electrical.c:1172), the
+    --       "Adjusting %s using %s" line (adjust.c:906), and the pack/
+    --       spline Verbose chatter already pinned in the shared specs.
+    --   (8) The shared "Unknown value \"X\"" splines spelling warning
+    --       (utils.c), and the chkPort port warning (common_init_edge) -
+    --       both already landed.
+
+    ensures: diagnostics_surface_is_loud_and_exact(run)
+}
+
+rule ModelMutations {
+    when: SplineStage(engine, run)
+
+    -- Canon-visible writes, the complete list: (1) setSeed's clock-corner
+    --   `agset(G, "start", ITOS(seed))` when start=random is non-digit
+    --   (neatoinit.c:946-947; PROBE P5 - `graph [start=1791441258];`).
+    --   (2) the `graph [dim=N]` echo for a dim graph attr (PROBE P6) - an
+    --   INPUT echo, not a solver write.  (3) NO pos/z writeback: sfdp's
+    --   sfdpLayout copies solver positions into ND_pos (sfdpinit.c:99-103)
+    --   but the engine-computed `pos` attr is never agset with print-on, so
+    --   canon does NOT gain per-node pos/z (contrast neato's addZ).  There
+    --   is no root agset, no graphattr write, and no pack margin mutation
+    --   (packSubgraphs moves positions, it writes no attributes).  The
+    --   empty graph still emits the M0 default (`node [label="\N"];`, P2).
+
+    ensures:
+        only_clock_seed_is_written_back(run)
+        and no_pos_writeback(run)
+}
+
+------------------------------------------------------------
+-- Actor
+------------------------------------------------------------
+
+actor SfdpEngine {
+    identified_by: SfdpRun
+}
+
+------------------------------------------------------------
+-- Surfaces
+------------------------------------------------------------
+
+surface SfdpLayout {
+    facing engine: SfdpEngine
+
+    provides:
+        EngineEntry(engine, run)
+        GraphInit(engine, run)
+        AttributeResolution(engine, run)
+        SolverEntry(engine, run)
+        LevelLayout(engine, run)
+        ForceIteration(engine, run)
+        RandomDraw(engine, run)
+        SplineStage(engine, run)
+}
+
+------------------------------------------------------------
+-- Gates (W8 pin map - what tests/sfdp_c.rs carries)
+------------------------------------------------------------
+
+-- PIN SET (each #[ignore]d, live-oracle, one pin per quirk):
+--   1. determinism: P1's default 4-node run twice (byte gates), P4's
+--      start=123 (deterministic); P5 pins the start=random clock writeback
+--      by canonical SHAPE only (never bytes - canon gains `graph
+--      [start=<clock>]`).
+--   2. the stub-error triple: non-empty graph -> rc 1 + the exact
+--      "Error: remove_overlap: Graphviz not built with triangulation
+--      library" stderr line + complete SVG (P1); empty graph -> rc 0 +
+--      empty stderr + 564-byte SVG (P2).
+--   3. start warnings: start=self / start=regular -> "Warning: sfdp only
+--      supports start=random" (P3); start=123 -> no warning (P4).
+--   4. dim=3: plain shows 2D only, no z; canon echoes `graph [dim=3]`
+--      with NO pos/z writeback (P6); dim=15 clamps Ndim to MAXDIM 10 but
+--      canon echoes only the raw `graph [dim=15]` (the clamp is solver-
+--      internal, not a canon writeback).
+--   5. quadtree=none -> the unconditional "spring_electrical_embedding_slow"
+--      stderr marker (P7); the slow/normal/fast kernel output equivalence.
+--   6. label_scheme=5 -> "Warning: label_scheme = 5 > 4 : ignoring" (P8).
+--   7. K family: K=10 vs K=0.1 -> different bb scale (P9); the K=-1
+--      average-edge-length resolution (single-node -> K = 1 via the
+--      ia[m]==0 arm, spring_electrical.c:158).
+--   8. overlap spellings: overlap=false/voronoi/prism -> the Voronoi line
+--      + still ctrl->overlap=-1 (P12); the prism unsupported warning.
+--   9. pinned pos is OVERWRITTEN (P11): pos="10,10!" lands at the solver's
+--      random-init position, NOT (10,10) - the pin is read by getPos but
+--      discarded by the srand/drand init (random_start always true).
+--  10. -n2 -Ksfdp: no "no position" error, just the stub (P13, sfdp
+--      ignores Nop like fdp); -Ln50 ignored silently (P10).
+
+-- CORPUS: the accepted corpus exercises the default path only (no start,
+--   no dim=3, no label_scheme, no quadtree attr, no overlap attr); the
+--   pins above are crafted test-only inputs - the custom-sfdp-stub.gv seed
+--   row (§6.3) is the one corpus addition: the stub triple + the quadtree/
+--   smoothing attrs.
+-- BOUNDARY: splines=ortho reaches the shared orthoEdges (W3-owned router);
+--   sfdp adds no ortho surface.  overlap= spellings route through
+--   graphAdjustMode + (Ndim==2) removeOverlapWith exactly once per
+--   component at most; the solver-internal remove_overlap is always the
+--   stub.
+
+------------------------------------------------------------
+-- Open Questions
+------------------------------------------------------------
+
+open question "The dead AM_PRISM branch (sfdpinit.c:248-256): graphAdjustMode(g, am, 0) can never yield AM_PRISM in this HAVE_GTS-undef build because the compiled AM_PRISM row has print == NULL, so any overlap=prism value warns and reassigns to AM_VOR (adjust.c:824-832) BEFORE the mode is stored - and an absent overlap resolves AM_NONE via the empty-string dflt. Consequence: ctrl.overlap is -1 and getSizes never runs, so the solver's remove_overlap always fires the stub with label_sizes == NULL and overlap == -1. Proposed: pin the branch as DEAD (never reachable), transcribe graphAdjustMode/getAdjustMode verbatim (shared adjust-overlap.allium), and let the stub fire unconditionally; no sfdp-specific pin beyond the stub triple. Confirm the AM_PRISM body is transcribed as dead code (not resurrected)."
+
+open question "The dim=3 z story (PROBE P6): the solver runs Ndim==3 internally (positions have 3 components), but plain/svg render only the first 2 and the engine-computed pos is never agset with print-on, so canon shows a graph-dim-3 echo but NO per-node pos/z (contrast neato's addZ writeback). The only canon-observable z is a USER-provided 3-coordinate pos (input echo). Proposed: no z writeback rule, no addZ surface on sfdp; the W8 implementer does not port addZ for this engine. Confirm."
+
+------------------------------------------------------------
+-- Reconciliation notes for the design doc (2026-10-08 W8 distill)
+------------------------------------------------------------
+
+-- note "The design's §3.3 'sfdpLayout ... getSizes when overlap >= 0' and
+--   'dimen/dim -> Ndim/odim' resolve CONFIRMED with one sharpening: overlap
+--   >= 0 is NEVER true in this build (ctrl.overlap is always -1), so
+--   getSizes NEVER runs and label_sizes passed to remove_overlap is always
+--   NULL.  The `if (ctrl->overlap >= 0)` gate (sfdpinit.c:91) is dead-by-
+--   build, not dead-by-default."
+-- note "The design's §7 RNG table row for sfdp lists four srand sites
+--   (spring_electrical.c:283/:423/:558/:719).  RE-VERIFIED: correct, but
+--   the table MISSES the coarsening shuffle - gv_permutation (Multilevel.c
+--   :104) draws rand() on the glibc process-start stream BEFORE the first
+--   srand(123), so there is a FIFTH, pre-srand consumer that the
+--   rng-contract.allium's SfdpReseedAsymmetry does not yet name.  The
+--   RngStreamOrder rule above carries it; a tend pass should fold it into
+--   rng-contract.allium."
+-- note "The design's §4.3 'sfdp does NOT read maxiter (500 governs every
+--   run)' resolves CONFIRMED: spring_electrical.c:59 is the fixed 500, no
+--   attr reaches it, and the -Ln CLI flag is ignored silently (PROBE P10)."
+-- note "The design's §3.3 'quadtree default QUAD_TREE_NORMAL :215'
+--   resolves CONFIRMED, with the sharpening that control_new's HYBRID
+--   default (:67) is overwritten by tuneControl's NORMAL default, so the
+--   running default is NORMAL (and HYBRID only via the attr name, gated by
+--   A->m > 10000)."
+-- note "The design's §3.3 'sfdp only supports start=random warning' and the
+--   start=self row resolve CONFIRMED (PROBE P3): the warning fires for ANY
+--   non-INIT_RANDOM resolution (self/regular/alphabetic), and start=123
+--   (digit-led) is INIT_RANDOM with no warning (P4).  The setSeed clock-
+--   corner writeback (start=random) is the SAME as neato/fdp per
+--   rng-contract.allium, reached here through the DIRECT setSeed call."
+-- note "The design's A7 'only custom-empty.gv exits 0' resolves as: the
+--   agnnodes(g) == 0 guard skips the solver body entirely; every graph with
+--   >= 1 node fires the stub and exits 1 (PROBE P1/P2)."
+-- note "fdp.allium's 'sfdp hits the GTS wall directly' note (build truth)
+--   is CONFIRMED and made the spec's StdOverlapGate: the solver's
+--   remove_overlap (not the adjust.c removeOverlapWith) is what reaches
+--   the stub."
+
+------------------------------------------------------------
+-- Controller rulings (W8 brief, 2026-10-08) - every claim below was
+-- re-verified first-hand at the cited line before it was ruled.
+------------------------------------------------------------
+
+-- R1 - the AM_PRISM arm: UNREACHABLE BY BUILD, and the live contract is the
+--   PARSER-LEVEL FALLBACK, not the dead body.  Ruled ACCEPT on the distill's
+--   open question, with the mechanism sharpened (the distill named only the
+--   compiled-out case; there are TWO independent guards and the observable
+--   one is the table row):
+--     (a) config.h:123 is `/* #undef HAVE_GTS */`, so adjust.c:786-788's
+--         `#if defined(HAVE_GTS) && defined(SFDP) {AM_PRISM, "prism", "prism"}`
+--         row is NOT compiled; the live row is adjust.c:797-799's
+--         `#if !(defined(HAVE_GTS) && defined(SFDP)) {AM_PRISM, "prism", 0}`
+--         - same mode, print == NULL.
+--     (b) getAdjustMode (adjust.c:813-846) therefore takes the print == NULL
+--         arm at :822-830: `agwarningf("Overlap value \"%s\" unsupported -
+--         ignored\n", ap->attrib)`, `ap = &adjustMode[1]`, and the mode that
+--         lands is adjustMode[1] - which in a no-GTS build is AM_VOR
+--         (adjust.c:785), NOT AM_PRISM.
+--     (c) adjust.c:937-943's `case AM_PRISM: fdpAdjust(...)` is compiled out
+--         too, so even a forged AM_PRISM could not reach the adjust path.
+--   FIRST-HAND (reference binary, 2026-10-08):
+--     `digraph{overlap=prism;a->b;b->c;c->a;}`
+--       -Kfdp -Tplain  -> stderr `Warning: Overlap value "prism" unsupported - ignored`, rc 0
+--       -Ksfdp -Tplain -> the same warning, then the stub error (R2), rc 1
+--   => the RULE the W8 implementer must pin is the WARNING PLUS THE AM_VOR
+--   FALLBACK on the `overlap=prism` spelling (both engines - it is the shared
+--   adjust-overlap.allium table, reached here through sfdp's own
+--   graphAdjustMode call at sfdpinit.c:240-244).  The dead AM_PRISM body
+--   (sfdpinit.c:249-256) is transcribed-dead with its anchor and gets NO
+--   separate pin - exactly the fdp W7 "fdpAdjust was never compiled" class,
+--   and the same disposition: record the build truth, pin the observable.
+--   RULING: no sfdp-specific pin beyond (i) the warning text verbatim and
+--   (ii) the AM_VOR fallback; the `ctrl.overlap = -1` / `sizes = NULL`
+--   consequence (sfdpinit.c:258-261) stands as the distill wrote it.
+
+-- R2 - the stub text: LEDGER CORRECTION to the M2 design.  A7 quotes the
+--   reference stub as "Graphviz not built with overlap support"; the live
+--   text is `Error: remove_overlap: Graphviz not built with triangulation
+--   library` (a single agerrorf at lib/neatogen/overlap.c:606; a tree-wide
+--   grep for "not built with" returns exactly one site).  The spec's
+--   StdOverlapGate carries the verbatim text and that anchor; the design's
+--   A7 wording is corrected in the W8 brief.  rc/stdout shape re-verified
+--   first-hand: rc 1, stdout empty (PROBE P1/P2 + the probes above).
+
+-- R3 - the dim=3 z story: RULED, with one refinement to the open question's
+--   wording.  The distill's conclusion (no z writeback rule, no addZ surface,
+--   the W8 implementer does not port addZ) is ACCEPTED; the mechanism is
+--   sharper than "the engine-computed pos is never written":
+--     (a) sfdpLayout DOES write ND_pos for every node, for all Ndim
+--         components - sfdpinit.c:108-111 (`ND_pos(n)[i] = npos[i]`).
+--     (b) Ndim = MIN(dim, MAXDIM) with dim defaulting to the `dimen` value
+--         and 2 in the base case (sfdpinit.c:55-58); so the writing happens
+--         only for dim>=3 inputs.
+--     (c) there is no addZ on this path: addZ (neatoinit.c:1303) is called
+--         only from neato_layout (:1354/:1417/:1433).
+--   => the only z-visible surface is a USER-supplied 3-coordinate pos echoed
+--   through canon; the engine itself adds no z line.  RULING: no z-writeback
+--   rule; the canon `graph [dim=N]` echo rule stands as written.
+
+-- R4 - the pre-srand coarsening shuffle: the RngStreamOrder rule's finding
+--   that gv_permutation (Multilevel.c:104) draws rand() on the glibc
+--   process-start stream BEFORE the first srand(123) is LOAD-BEARING for
+--   byte parity and is hereby ruled in.  The W8 brief must carry it as a
+--   first-class determinism fact, and the tend pass folds it into
+--   rng-contract.allium (whose SfdpReseedAsymmetry does not yet name a
+--   pre-srand consumer).
+
+-- R5 - scope boundaries: the excluded surfaces (color_palette.c and the
+--   unreachable lib/sparse remainder; the neato stress/KK/SGD stack; the
+--   GTS/PRISM machinery) are ACCEPTED as non-scope.  The plugin registration
+--   fact (gvlayout_neato_layout.c:115, flags 0 => GD_flip 0 => rankdir inert)
+--   is pinned as written - it is the fdp-parallel FreezeGate class the W7
+--   and W6 close chains each caught.
+
