@@ -433,9 +433,10 @@ fn do_layout(
     // :828-857 — per component
     for ci in 0..cc.len() {
         let members = cc[ci].members.clone();
-        // :831 — fdp_tLayout(cg, &xpms)
+        // :831 — fdp_tLayout(cg, &xpms); the grid's two size-scaled
+        // allocations are the fdp path's large-bin requests
         let mut xpms = XParams::default();
-        super::cshadow::grid_open();
+        super::cshadow::grid_open(members.len());
         super::tlayout::fdp_t_layout(&mut dg, &members, &mut xpms, st, streams, ci == 0);
         super::cshadow::grid_close();
 
@@ -455,16 +456,6 @@ fn do_layout(
                 }
                 // :841-846 — resize from BB(sg) (INCHES → the POINT pair)
                 let bb = st.bb(&sg);
-                if std::env::var("W7_DEBUG_X").is_ok() {
-                    eprintln!(
-                        "BB|n={}|LL={:?},{:?}|UR={:?},{:?}",
-                        dg.g.node(n).name,
-                        bb.0 .0,
-                        bb.0 .1,
-                        bb.1 .0,
-                        bb.1 .1
-                    );
-                }
                 dg.dn[n].width = bb.1 .0;
                 dg.dn[n].height = bb.1 .1;
                 let pt = (72.0 * bb.1 .0, 72.0 * bb.1 .1);
@@ -1075,6 +1066,10 @@ fn expand_cluster(dg: &DerivedGraph, st: &Fdp, n: usize) -> Vec<Port> {
     let sz = dg.dn[n].wdeg;
     let mut pp: Vec<Port> = Vec::new();
     if sz != 0 {
+        // :676 — `gv_calloc(sz + 1, sizeof(bport_t))`: the request's
+        // consolidation fires (before the recursive layout's derives)
+        // once the cluster's weighted degree reaches 42
+        super::cshadow::port_array(sz as usize);
         // :677 — the sorted erec list
         let es = get_edge_list(dg, n);
         // :680-688 — generate ports from edges
@@ -1093,19 +1088,6 @@ fn expand_cluster(dg: &DerivedGraph, st: &Fdp, n: usize) -> Vec<Port> {
             panic!(
                 "fdp: expandCluster's idx == sz assert failed (layout.c:689; idx {idx} != sz {sz})"
             );
-        }
-        if std::env::var("W7_DEBUG_X").is_ok() {
-            eprintln!("PORTS n={} sz={}", dg.g.node(n).name, pp.len());
-            for p in pp.iter() {
-                let el = p.e;
-                eprintln!(
-                    "PT|{}->{}|{}|{:?}",
-                    real_tail(el),
-                    real_head(el),
-                    p.n,
-                    p.alpha
-                );
-            }
         }
     }
     pp
@@ -1221,18 +1203,6 @@ fn gen_ports(dg: &DerivedGraph, st: &Fdp, n: usize, er: &Erec, pp: &mut Vec<Port
         let (et, eh) = (real_tail(el), real_head(el));
         // pp[i].n = DNODE(agtail(el)) == n ? agtail(el) : aghead(el)
         let pn = if dnode_is(st, et, n) { et } else { eh };
-        if std::env::var("W7_DEBUG_X2").is_ok() {
-            eprintln!(
-                "GP|n={}|el={}|et={}|eh={}|det={:?}|deh={:?}|pn={}",
-                n,
-                el,
-                et,
-                eh,
-                st.dnode.get(et).copied().flatten(),
-                st.dnode.get(eh).copied().flatten(),
-                pn
-            );
-        }
         pp[i] = Port { e: el, n: pn, alpha: angle };
         i = (i as i64 + inc) as usize;
         angle += delta;

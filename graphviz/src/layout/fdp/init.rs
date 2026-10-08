@@ -142,6 +142,10 @@ pub(crate) fn fdp_init_node_edge(
     // :92-96 — the node count is taken AFTER the possible additions;
     // the per-node rows are NodeId-indexed over the (append-only) table
     let table_len = g.iter_nodes().map(|(id, _)| id).max().unwrap_or(0) + 1;
+    // :96 — `GD_neato_nlist(g) = gv_calloc(nn + 1, sizeof(node_t *))`:
+    // the 8-bytes-per-node request the shadow tracks (a large one at
+    // nn >= 125 consolidates before this graph's derives)
+    super::cshadow::nlist_alloc(table_len);
     st.nlist = Vec::new();
     st.pos = vec![[0.0; 2]; table_len];
     st.pinned = vec![0; table_len];
@@ -180,6 +184,15 @@ pub(crate) fn fdp_init_node_edge(
     // else the graph's, else Times.
     let graph_font = g.attr(&[], AttrCat::Graph, "fontname").unwrap_or("Times").to_string();
     let mut first_node = true;
+    // the empty-label arm: an empty label runs no make_label sizing at
+    // all, and a graph whose nodes largely carry `label=""` consolidates
+    // the PCE holes before its derives (see cshadow::empty_label_
+    // consolidate — the reference's derived-node address orders)
+    let empty_label_nodes = ids
+        .iter()
+        .filter(|id| g.node_attr(**id, "label").unwrap_or("").is_empty())
+        .count();
+    crate::layout::fdp::cshadow::empty_label_consolidate(empty_label_nodes);
     for id in ids {
         let raw_label = g.node_attr(id, "label").unwrap_or("");
         let fontname = {

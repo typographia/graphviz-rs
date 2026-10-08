@@ -1444,9 +1444,6 @@ fn self_right(arcs: &mut [SelfArc], cnt: usize, stepx: f64, sizey: f64, clip: &m
         if let Some(dim) = arc.label_dimen {
             let width = if arc.flip { dim.1 } else { dim.0 };
             arc.label_pos = Some((np.0 + dx + width / 2.0, np.1));
-            if std::env::var("W7_DEBUG_SELF").is_ok() {
-                eprintln!("SELF|R| np {a0_np:?} dx {dx} width {width} stepx {stepx} rw0 {a0_rw}");
-            }
             if width > stepx {
                 dx += width - stepx;
             }

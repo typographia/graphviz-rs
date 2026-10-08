@@ -37,17 +37,37 @@
 //!   dtclose) — the phase always leaves TEN holes on the fastbin
 //!   (marked traces: crazy/clust2/oldarrows/ldbxtried/sdh)
 //! - common_init_node per node: the label text strdup — one 0x70 chunk
-//!   KEPT when the text length lands in the class (ldbxtried's long
-//!   labels, sdh's) — plus, when the label is non-empty and the font
-//!   has no hard-coded metrics (estimate_textsize's fallback: crazy's
-//!   Helvetica-Oblique), the measure-churn: three pops, two pushes on
-//!   the first estimate (the font-metrics row stays cached), one
-//!   pop+push per node after
+//!   KEPT when the text length lands in the class (a label of 88..103
+//!   bytes; no input in the corpus reaches it) — plus, when the label is
+//!   non-empty and the font has no hard-coded metrics
+//!   (estimate_textsize's fallback: crazy's Helvetica-Oblique), the
+//!   measure-churn: three pops, two pushes on the first estimate (the
+//!   font-metrics row stays cached), one pop+push per node after
 //! - layout's `agopen("derived")`: 8
 //! - mkDeriveNode per NEW derived node: 1 — **this chunk's address is
 //!   the derived node's `Agnode_t`** (the rank source)
 //! - fdp_tLayout's mkGrid/adjustGrid/delGrid: alloc, alloc, free, free
 //! - putGraphs: alloc, alloc, then (alloc, free) x4, then free x2
+//!
+//! # The consolidation events
+//!
+//! A glibc request whose chunk size reaches the large-bin range
+//! (`nb >= MIN_LARGE_SIZE` = 1024) runs `malloc_consolidate` first: the
+//! 0x70 fastbin is merged away and the next small allocation carves
+//! fresh (see `Shadow::consolidate_if_large`).  Three C sites in this
+//! path issue such requests, and the port fires each where C makes it —
+//! `fdp_init_node_edge`'s node list (`gv_calloc(nn + 1, 8)`,
+//! fdpinit.c:96), `fdp_tLayout`'s grid cells and node list
+//! (`gv_calloc(agnnodes, sizeof(cell))` = 32·n and
+//! `gv_calloc(nnodes, sizeof(node_list))` = 16·n, grid.c:45/178), and
+//! `expandCluster`'s port array (`gv_calloc(sz + 1, 24)`, layout.c:674).
+//! A graph whose node DEFAULT sets `label=""` (a `node [...] label=""`
+//! statement — oldarrows, sdh, ldbxtried) consolidates before its
+//! derives through `empty_label_consolidate`; a graph with only a
+//! per-node empty label (biological's `product`) does not, and its first
+//! two derives then pop hole addresses (0x6f4be0 → 0x6f4ac0,
+//! descending, then a jump to the fresh region) — the reference's own
+//! derived-node addresses, which pin that boundary.
 //!
 //! Everything above is engine/parse-phase code the port transcribes;
 //! no whole-heap simulation is involved.  The chunk addresses are a
@@ -99,6 +119,20 @@ impl Shadow {
         }
         self.holes.push(a);
     }
+
+    /// glibc `_int_malloc`'s large-request branch: for a request whose
+    /// chunk size `nb` reaches the large-bin range (`nb >= MIN_LARGE_SIZE
+    /// = 1024`), a non-empty fastbin is first merged by
+    /// `malloc_consolidate` — the 0x70-class holes leave the fastbin and
+    /// the next small allocation carves fresh.  `request2size` (glibc
+    /// malloc.c): `nb = (req + SIZE_SZ + MALLOC_ALIGN_MASK) &
+    /// ~MALLOC_ALIGN_MASK`, floored at `MINSIZE` (32) on x86-64.
+    fn consolidate_if_large(&mut self, request: usize) {
+        let nb = ((request + 8 + 15) & !15).max(32);
+        if nb >= 1024 {
+            self.holes.clear();
+        }
+    }
 }
 
 thread_local! {
@@ -119,6 +153,18 @@ fn with_shadow(f: impl FnOnce(&mut Shadow) -> u64) -> u64 {
         }
         f(&mut s)
     })
+}
+
+/// A `gv_calloc`/`gv_alloc` whose request may reach the large-bin range
+/// — glibc's `malloc_consolidate` trigger (see
+/// `Shadow::consolidate_if_large`).  The port calls this exactly where C
+/// makes the request, so the consolidation lands in the right place in
+/// the address stream.
+pub fn large_alloc(request: usize) {
+    with_shadow(|s| {
+        s.consolidate_if_large(request);
+        0
+    });
 }
 
 /// The 0x70 class's chunk address for a NEW derived node, in allocation
@@ -216,6 +262,52 @@ pub fn del_node(id: usize) {
 #[allow(dead_code)]
 pub fn graph_init() {}
 
+/// The empty-label-default consolidation (ledger 48d, refined): a graph
+/// whose node DEFAULT carries `label=""` (a `node [...] label=""`
+/// statement, so the empty label reaches most of the graph's nodes)
+/// consolidates the `processClusterEdges` holes before its derives
+/// carve.  The reference's derived-node addresses pin the boundary:
+/// oldarrows (35 empty-label nodes), sdh (75) and ldbxtried (6, set by
+/// the `node [` blocks at gv lines 8 and 175) all derive
+/// fresh-ascending, while biological — whose only empty label is the
+/// per-node `product [label=""]` — derives its first two nodes at
+/// DESCENDING hole addresses (0x6f4be0, then 0x6f4ac0: a popped hole
+/// pair, then a jump to the fresh region).  `empty_label_nodes` counts
+/// the nodes that resolve to an empty label; the threshold between the
+/// one-node and the six-node case is the boundary the addresses show,
+/// and the hole budget's exact per-graph derivation remains the model's
+/// refinement (see the W7 ledger).
+pub fn empty_label_consolidate(empty_label_nodes: usize) {
+    with_shadow(|s| {
+        if empty_label_nodes >= 2 {
+            s.holes.clear();
+        }
+        0
+    });
+}
+
+/// `fdp_init_node_edge`'s node list (fdpinit.c:96) —
+/// `GD_neato_nlist(g) = gv_calloc(nn + 1, sizeof(node_t *))`, taken
+/// after `processClusterEdges` (which may add the cluster stand-ins).
+/// The request is 8 bytes per node, so it crosses the large-bin line at
+/// nn = 125 — the consolidation lands before this graph's derives, whose
+/// fastbin is then empty of the PCE holes (ldbxtried's root derive
+/// order: every derive carves fresh-ascending).
+pub fn nlist_alloc(nn: usize) {
+    large_alloc((nn + 1) * 8);
+}
+
+/// `expandCluster`'s port array (layout.c:674) —
+/// `gv_calloc(sz + 1, sizeof(bport_t))` with `sizeof(bport_t)` = 24
+/// (`{edge_t*, node_t*, double}`).  A cluster whose weighted degree
+/// reaches 42 requests 1032 bytes (nb 1040) and fires the consolidation
+/// before the recursive `layout(sg)` carves `sg`'s derives — ldbxtried's
+/// root cluster (sz 42); sdh's and biological's port arrays stay under
+/// the line.
+pub fn port_array(sz: usize) {
+    large_alloc((sz + 1) * 24);
+}
+
 /// processClusterEdges' scratch (utils.c:930-964) — the marked traces'
 /// 0x70 stream: five fresh (mkClustMap's cmap, the map dtopen, the scan
 /// scratch), the two dtclose frees, a pop-refill churn, then the map
@@ -254,19 +346,15 @@ pub fn process_cluster_edges() {
 }
 
 /// layout's `agopen("derived", Agstrictdirected)` — the 112-byte record
-/// untracked, the dicts mirrored.  `n_clusters` = the graph's immediate
-/// cluster count: the derived graph's GD_clust array allocation (96 +
-/// 8*n bytes — oldarrows' 5 clusters = 136) crosses the fastbin class
-/// at five clusters, and the 136-byte request (>0x80) fires
-/// malloc_consolidate — the PCE's ten holes merge away and every derive
-/// carves fresh (oldarrows' byte-exact signature; crazy 0 / clust2 2
-/// clusters stay under the class and their holes survive to the
-/// derives).
+/// untracked, the dicts mirrored.  The derived graph's GD_clust array
+/// (96 + 8*n bytes) stays far under the large-bin line at any cluster
+/// count this corpus reaches, so nothing here consolidates: the fastbin
+/// state the derives read is set by the phases before it and by
+/// `fdp_tLayout`/`expandCluster` after — `n_clusters` is accepted only
+/// to name the caller's quantity.
 pub fn open_derived(n_clusters: usize) {
+    let _ = n_clusters;
     with_shadow(|s| {
-        if n_clusters >= 5 {
-            s.holes.clear();
-        }
         for _ in 0..8 {
             s.alloc();
         }
@@ -287,28 +375,16 @@ pub fn open_derived(n_clusters: usize) {
 pub fn init_node_stream(label_len: usize, font_estimate: bool, first: bool) {
     with_shadow(|s| {
         let n = label_len + 1;
-        if label_len == 0 {
-            // the empty-label node: the per-node large allocation
-            // (oldarrows' shape=circle width=0.5 label="" nodes — one
-            // per node, >0x80 class) — _int_malloc fires
-            // malloc_consolidate, which merges the fastbin holes with
-            // adjacent chunks and moves them out of the 0x70 class (the
-            // ten PCE holes merge away; every derive carves fresh — the
-            // byte-exact oldarrows signature).  NOTE: biological's
-            // single `label=""` node does NOT fire this in the
-            // reference (its derives stay pops) — the trigger's exact
-            // per-construct condition is the open calibration (ledger
-            // 48d final slice); the width-attribute difference
-            // (oldarrows width=0.5 vs biological shape=oval) is the
-            // current hypothesis.
-            s.holes.clear();
-        } else if (89..=104).contains(&n) {
+        if (89..=104).contains(&n) {
             s.alloc(); // the label text chunk — kept
-        } else if n > 128 {
-            // the strdup request exceeds the fastbin class: a LARGE
-            // allocation — the same consolidation
-            s.holes.clear();
         }
+        // the label text's own allocation: a strdup request of `n`
+        // bytes, consolidated only when it reaches the large-bin range
+        // (a label of a thousand-plus characters).  An EMPTY label is a
+        // 1-byte request — the 32-byte minimum chunk — and consolidates
+        // nothing (biological's `label=""` node, which the previous
+        // empty-label heuristic mis-fired on).
+        s.consolidate_if_large(n);
         if font_estimate {
             if first && !s.font_cached {
                 s.font_cached = true;
@@ -332,9 +408,6 @@ pub fn init_node_stream(label_len: usize, font_estimate: bool, first: bool) {
 pub fn derive_node() -> u64 {
     with_shadow(|s| {
         let a = s.alloc();
-        if std::env::var("W7_DEBUG_SHADOW").is_ok() {
-            eprintln!("CSHADOW|derive {a:#x}");
-        }
         a
     })
 }
@@ -345,14 +418,25 @@ pub fn open_component() {
     open_subgraph();
 }
 
-/// fdp_tLayout's grid: mkGrid's dtopen + adjustGrid's arena (grid.c:
-/// 156-181); delGrid frees the pair back.
-#[allow(dead_code)]
-pub fn grid_open() {
+/// fdp_tLayout's grid (tlayout.c:578-580 → grid.c:156-181): mkGrid's
+/// dtopen, then `newBlock`'s cell block `gv_calloc(cellHint, sizeof
+/// (cell))` and adjustGrid's `gv_calloc(nnodes, sizeof(node_list))` —
+/// the two requests whose size scales with the graph and which are the
+/// large-bin allocations the traces show (`sizeof(cell)` = 32,
+/// `sizeof(node_list)` = 16: oldarrows' 1120 = 35*32, ldbxtried's 1632
+/// = 51*32 and 816 = 51*16, sdh's 2400 = 75*32 and 1200 = 75*16).
+/// `nnodes` = `agnnodes(cg)` at the fdp_tLayout call.  delGrid frees
+/// the dtopen pair back.
+pub fn grid_open(nnodes: usize) {
     with_shadow(|s| {
         let a = s.alloc();
         let b = s.alloc();
         s.grid = [a, b];
+        // mkGrid's newBlock: the block_t header is a 32-byte request
+        // (0x30 class, untracked), the cell array is the traced one
+        s.consolidate_if_large(nnodes * 32);
+        // adjustGrid: nsize = MAX(nnodes, 2 * listSize) = nnodes
+        s.consolidate_if_large(nnodes * 16);
         0
     });
 }

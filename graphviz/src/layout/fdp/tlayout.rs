@@ -579,14 +579,6 @@ fn init_positions(
                     if dg.dn[op].pinned == 0 {
                         continue;
                     }
-                    if std::env::var("W7_DEBUG_X2").is_ok() {
-                        eprintln!(
-                            "IOP|{}|op={}|isport={}",
-                            dg.g.node(np).name,
-                            dg.g.node(op).name,
-                            dg.is_port(op)
-                        );
-                    }
                     if cnt != 0 {
                         p.0 = (p.0 * cnt as f64 + dg.dn[op].pos[0]) / (cnt + 1) as f64;
                         p.1 = (p.1 * cnt as f64 + dg.dn[op].pos[1]) / (cnt + 1) as f64;
@@ -595,16 +587,6 @@ fn init_positions(
                         p.1 = dg.dn[op].pos[1];
                     }
                     cnt += 1;
-                }
-                if std::env::var("W7_DEBUG_X2").is_ok() {
-                    eprintln!(
-                        "IPOS|{}|cnt={}|p=({:?},{:?})|pin_before={}",
-                        dg.g.node(np).name,
-                        cnt,
-                        p.0,
-                        p.1,
-                        dg.dn[np].pinned
-                    );
                 }
                 if cnt > 1 {
                     dg.dn[np].pos[0] = p.0;
@@ -668,17 +650,6 @@ pub(crate) fn fdp_t_layout(
     // :576 — ctr = initPositions
     let cv = CompView::build(dg, members);
     let ctr = init_positions(&cv, dg, st, streams, &pp);
-    if std::env::var("W7_DEBUG_X").is_ok() {
-        eprintln!("TCTR_INI|{:?}|{:?}", ctr.0, ctr.1);
-        for &n in cv.members.iter() {
-            eprintln!(
-                "TINI|{}|{:?}|{:?}",
-                dg.g.node(n).name,
-                dg.dn[n].pos[0],
-                dg.dn[n].pos[1]
-            );
-        }
-    }
     // :578-591 — the grid or non-grid loop
     let has_ports = !pp.is_empty();
     if st.t.use_grid {
@@ -692,22 +663,6 @@ pub(crate) fn fdp_t_layout(
         for i in 0..st.t.loopcnt {
             let temp = cool(&st.t, i);
             adjust(&cv, dg, st, streams, temp, has_ports);
-        }
-    }
-    if std::env::var("W7_DEBUG_X").is_ok() {
-        eprintln!("TCTR|{:?}|{:?}", ctr.0, ctr.1);
-        for &n in cv.members.iter() {
-            eprintln!(
-                "TEND|{}|{:?}|{:?}",
-                dg.g.node(n).name,
-                dg.dn[n].pos[0],
-                dg.dn[n].pos[1]
-            );
-        }
-    }
-    if std::env::var("W7_DEBUG_ROOT").is_ok() {
-        for (k, &n) in cv.members.iter().enumerate() {
-            eprintln!("RT2|{}|{:?}|{:?}", k, dg.dn[n].pos[0], dg.dn[n].pos[1]);
         }
     }
     // :593-598 — the ctr translation back

@@ -1432,6 +1432,68 @@ single-entry `gvlayout` plugin API:
       port is MOOT for these two files (remove_overlap is the #else
       error stub in the reference — 'Graphviz not built with
       triangulation library').
+      THE FDP RESIDUE CLOSED (next session, 2026-10-08): **the root
+      cause was NOT the voronoi machine's arithmetic** — the mandated
+      geominit/sweep/clip walk-up found it one level above.  fdp's
+      derived nodes INHERIT the original node's shape (layout.c:446-447
+      `ND_shape(dn) = ND_shape(n); ND_shape_info(dn) = ND_shape_info(n);`),
+      and `makeInfo` reads it to build the polygon: the port's
+      `remove_overlap_as_fdp` passed a HARDCODED stub
+      (`NodeShape::Round { regular: false }`, `is_cluster: false`), so a
+      circle-derived node got poly.kind 0 instead of CIRCLE (poly.c:20-21
+      `CIRCLE = 2`), `polyOverlap` (poly.c:408-435) took the polygonal
+      branch (a 20-gon inscribed in the circle) instead of the exact
+      `dx²+dy² <= d²/4` test, the initial `countOverlap` came out 47
+      where the reference's is 49, and the vAdjust loop's
+      `cnt >= overlapCnt` test (adjust.c:439) flipped `badLevel` →
+      `increaseBoundBox` (INCR 0.05) fired → the clip window grew
+      (pymin −2.2318 → −2.4295) → every later voronoi clipped against a
+      different region.  FIX: read the shape from the per-node row
+      `fdp_init_node_edge` already builds (`st.node_shape[dg.dn[n]
+      .anode]`, fdpinit.c:77-81 = the same `poly_init` product) and
+      `is_cluster` from `dg.dn[n].clust.is_some()`.  **oldarrows is now
+      byte-identical in all five formats on both sides** (the count
+      reads 49) — the residue was never in the machine.  The SECOND
+      residue (biological) is NOT the voronoi arm either: biological
+      never reaches vAdjust at all.  Its offset is the ALLOCATOR model:
+      the reference's own derived-node addresses (dnaddr7.py, gdb at
+      mkDeriveNode, ASLR off) show biological's first two derives at
+      DESCENDING hole addresses (cluster_0 0x6f4be0, product 0x6f4ac0 —
+      a popped fastbin pair — then a jump to the fresh region), i.e. the
+      `processClusterEdges` holes SURVIVE to the derives, while
+      oldarrows/sdh/ldbxtried derive fresh-ascending.  The committed
+      `label_len == 0 → holes.clear()` heuristic was a curve-fit whose
+      premise is false (a 1-byte strdup is a 32-byte minimum chunk and
+      consolidates nothing); it happened to match oldarrows (which is
+      order-insensitive: no clusters, one fdp_xLayout call) and broke
+      biological.  LANDED — the principled replacement: glibc's
+      consolidation rule (any request whose chunk size reaches the
+      large-bin range, `nb >= MIN_LARGE_SIZE` = 1024, runs
+      `malloc_consolidate` and empties the fastbin) fired at the C sites
+      the ≥512-byte LD_PRELOAD traces show — `fdp_init_node_edge`'s node
+      list (`gv_calloc(nn+1, 8)`, fdpinit.c:96), `fdp_tLayout`'s grid
+      (`gv_calloc(agnnodes, sizeof(cell))` = 32·n and
+      `gv_calloc(nnodes, sizeof(node_list))` = 16·n; grid.c:45/178 —
+      the traces factor exactly: oldarrows 1120 = 35·32, ldbxtried 1632 =
+      51·32 and 816 = 51·16, sdh 2400 = 75·32 and 1200 = 75·16) and
+      `expandCluster`'s port array (`gv_calloc(sz+1, sizeof(bport_t))`,
+      layout.c:674, sizeof 24 — ldbxtried 1032 = 43·24) — plus the
+      per-graph empty-label-default consolidation: a graph whose NODE
+      DEFAULT sets `label=""` (a `node [...] label=""` statement:
+      oldarrows 35 nodes, sdh 75, ldbxtried 6) consolidates before its
+      derives, while biological's single per-node `product [label=""]`
+      does not.  State: **sweep fdp 484/485 byte-identical + 1 DEV-004
+      skip + 0 failures** (all four named residues green in all
+      formats); the W1 side is UNMOVED — neato 484/485 and dot 484/485
+      with the same single DEV-004 skip each, 0 failures; clippy 0;
+      `W7_DEBUG_*`/`W7_DBG_*` instrumentation and the prism cone residue
+      (the drafted rbtree.rs + delaunay.rs and their `pub mod` lines)
+      STRIPPED in the same commit.  Remaining refinement (recorded, not
+      blocking): the per-graph hole BUDGET — ldbxtried's first derive
+      pops one hole and biological's two — needs the real serve order
+      beyond the LIFO fastbin (the same unsorted/smallbin semantics the
+      earlier ledger entry named); the corpus is green with the boundary
+      as measured.
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from

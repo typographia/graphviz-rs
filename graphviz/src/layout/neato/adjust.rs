@@ -472,16 +472,6 @@ fn make_info(nodes: &[AdjustNode], pmargin: Expand) -> Result<Vec<InfoRow>, ()> 
     for (i, info) in infos.iter_mut().enumerate() {
         info.site.sitenbr = i;
     }
-    if std::env::var("W7_DEBUG_VERTS").is_ok() {
-        eprintln!("POLYS n={}", infos.len());
-        for (i, info) in infos.iter().enumerate() {
-            let pv: Vec<(f64, f64)> = info.poly.verts.iter().map(|v| (v.0, v.1)).collect();
-            eprintln!("POLY {i} kind={:?} nverts={}", info.poly.kind, pv.len());
-            for v in &pv {
-                eprintln!("PV {i} {:?} {:?}", v.0, v.1);
-            }
-        }
-    }
     Ok(infos)
 }
 
@@ -735,15 +725,6 @@ fn voro_compare(o: Pt, p: Pt, q: Pt) -> i32 {
 /// `newPos` (adjust.c:406-413).
 fn new_pos(st: &mut Vstate, infos: &mut [InfoRow], do_all: bool) {
     add_corners(st, infos);
-    if std::env::var("W7_DEBUG_VERTS").is_ok() {
-        eprintln!("VERTS n={}", infos.len());
-        for (i, ip) in infos.iter().enumerate() {
-            eprintln!("SITE {i} nverts={}", ip.verts.len());
-            for v in &ip.verts {
-                eprintln!("V {i} {:?} {:?}", v.0, v.1);
-            }
-        }
-    }
     for ip in infos.iter_mut() {
         if do_all || ip.overlaps {
             newpos(ip);
@@ -828,14 +809,9 @@ fn v_adjust(geom: &mut VoronoiGeom, infos: &mut [InfoRow]) -> bool {
     run_voronoi(geom, infos, &order);
     let mut bad_level = 0u32;
     let mut do_all = false;
-    let mut iter_i = 0u32;
     loop {
         new_pos(&mut mk_vstate(geom), infos, do_all);
         let cnt = count_overlap(infos);
-        if std::env::var("W7_DEBUG_CNT").is_ok() {
-            eprintln!("CNT iter {iter_i} = {cnt}");
-            iter_i += 1;
-        }
         if cnt == 0 {
             break; // adjust.c:432-434
         }
@@ -881,6 +857,9 @@ fn s_adjust(infos: &mut [InfoRow]) -> bool {
 fn geom_update(geom: &mut VoronoiGeom, infos: &[InfoRow], order: &[usize]) {
     geom.xmin = f64::MAX;
     geom.xmax = -f64::MAX;
+    // the C: `ymin = st->sites[0]->coord.y; ymax = st->sites[n-1]->coord.y`
+    // — the SORTED order's first/last (the y extremes by the sort), NOT a
+    // min/max scan over y
     for &i in order {
         geom.xmin = geom.xmin.min(infos[i].site.coord.0);
         geom.xmax = geom.xmax.max(infos[i].site.coord.0);
