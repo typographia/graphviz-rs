@@ -1417,7 +1417,21 @@ single-entry `gvlayout` plugin API:
       (red_black_tree → delaunay → overlap.c → the fdpAdjust feed);
       the branch's landed state (7 files byte-exact, randiff 600/600,
       the prism diagnosis + the traces + the simulator harness
-      committed) is the safe handoff point.
+      committed) is the safe handoff point.  **CORRECTION OF THE PRISM
+      DIAGNOSIS (same day, the FDPADJ gdb probe)**: the earlier
+      'GTS+SFDP build' claim was WRONG — the probe 'No compiled code
+      for line 588 in adjust.c' proves the reference has NO GTS+SFDP
+      prism (fdpAdjust never compiled): overlap=false → adjustMode[1] =
+      AM_VOR (the no-GTS table's second row) → **the landed voronoi
+      stack (v_adjust) IS the reference's x-layout path for these
+      graphs, on both sides**.  The oldarrows/biological divergence is
+      therefore INSIDE the landed voronoi arm's execution on the fdp
+      inputs (the positions identical at the arm's entry — the t-layout
+      verified) — the next investigation (v_adjust's makeInfo/sizes/SC
+      params on the fdp feed), NOT a port; the authorized overlap.c
+      port is MOOT for these two files (remove_overlap is the #else
+      error stub in the reference — 'Graphviz not built with
+      triangulation library').
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
