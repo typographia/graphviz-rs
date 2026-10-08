@@ -1505,6 +1505,44 @@ single-entry `gvlayout` plugin API:
       anti-heuristic argument flags.  The boundary lands in the
       optimization phase's fuzz watch if such a graph ever generates;
       the corpus + randiff 600 are green as measured.
+
+  49. *W7 (fdp) close ledger (2026-10-08, controller-run close):* the
+      wave = the fdpgen family (~2.7k C lines) behind the P25 plugin +
+      the cshadow allocator model (the bounded-shadow ruling) + the
+      strip.  31 commits over 6ea47e1, ff-merged @ **0abccf3** (the
+      witness fixups rode the tip).  **Witness: PASS, all six claims
+      confirmed** (/tmp/w7-witness-record.md) — every gate number
+      reproduced exactly (debug 490/0, release 489/0, ignored 190/0,
+      clippy 0, sweep fdp 484/485 + 1 DEV-004 with the arithmetic
+      verified 484+1=485=97×5, sweep neato+dot 968/970 unmoved, randiff
+      600/600 + neato 600/600, DEV-004 re-proven live 5 runs/5 md5s);
+      the C anchors read first-hand; zero removed assertions; the
+      nop_c flips are strengthenings.  Three undisclosed findings, all
+      executed at close: (1) the `empty_label_consolidate >= 2`
+      threshold's blind spot ledgered in 48's refinements; (2) the
+      cshadow instrumentation-era dead surface stripped (the mod.rs/
+      layout.rs transcription-completeness allows are deliberate and
+      stayed); (3) §5's stale "87 files" corrected to 97.  **The
+      controller's own lesson (ledgered here because it generalizes):
+      a liveness grep capped with `| head` declared `grid_close` dead —
+      layout.rs:441 calls it; the head budget had filled on
+      same-name-different-function comment matches.  Never cap a
+      liveness grep.**  Close chain: rebase (31 commits, zero
+      conflicts) → worktree gates green → ff-merge → master battery
+      green (debug 490/0, release 489/0, ignored 190/0, clippy 0, sweep
+      fdp+neato+dot 1452/1455 + 3 DEV-004 skips + 0 failures) →
+      M2_ENGINES=fdp goldens regen (97/97/97; the fdp engine_groups gate
+      live and green on master).  **The freeze class's ledger**: W7
+      landed the FDP_PLUGIN flip + the free gvc::layout fdp arm + the
+      nop_c unported list drops to {sfdp} — the W8 wave empties it.
+      **Officials PENDING** (the detached supervisor runs
+      ENGINES="circo fdp" strictly serially; circo's precondition alone
+      is multi-hour — the fdp leg's BASELINE row + the worktree/branch
+      cleanup close on its completion; circo's #48 likewise).  **W8
+      (sfdp) is IN FLIGHT** (the last M2 engine) — spec + rulings
+      R1-R5 @ e6d06b0, the pre-srand shuffle folded into rng-contract
+      @ 2412366, brief @ 4407df1, implementer dispatched on
+      w8-sfdp; its landing closes M2 → the optimization phase.
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
