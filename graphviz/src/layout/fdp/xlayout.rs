@@ -395,15 +395,6 @@ pub(crate) fn fdp_x_layout(
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let cv = super::tlayout::CompView::build(dg, comp.members.as_slice());
-    if std::env::var("W7_DEBUG_INIT").is_ok() {
-        eprintln!("XT n={}", cv.members.len());
-        for &np in cv.members.iter() {
-            eprintln!(
-                "XT|{}|{:?}|{:?}",
-                dg.g.node(np).name, dg.dn[np].pos[0], dg.dn[np].pos[1]
-            );
-        }
-    }
     // :309-321 — ovlp = agget(g, "overlap"); null/empty → DFLT
     let attr = dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "overlap").map(str::to_string);
     let ovlp: String = match attr.as_deref() {
