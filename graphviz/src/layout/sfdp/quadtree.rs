@@ -104,7 +104,7 @@ fn get_quadrant(dim: usize, center: &[f64], coord: &[f64]) -> i32 {
     let mut d = 0i32;
     for i in (0..dim).rev() {
         if coord[i] - center[i] < 0.0 {
-            d = 2 * d;
+            d *= 2;
         } else {
             d = 2 * d + 1;
         }
