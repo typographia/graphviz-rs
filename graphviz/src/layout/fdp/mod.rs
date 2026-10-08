@@ -505,3 +505,4 @@ pub(crate) fn drain(sink: Vec<(DiagLevel, String)>, ctx: &mut LayoutCtx) {
     }
 }
 pub mod rbtree;
+pub mod delaunay;
