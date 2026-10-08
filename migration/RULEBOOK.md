@@ -131,14 +131,16 @@ feature + C anchor, exit 1, zero stdout. Deferred work uses greppable markers:
 
 The corpus + oracle goldens are the executable inventory:
 
-- `cross-validate/corpus/` + `corpus.list` — **committed** (87 files: 61
-  upstream + 26 custom; order-sensitive pins for every fixed bug).
+- `cross-validate/corpus/` + `corpus.list` — **committed** (97 files: 61
+  upstream + 36 custom; order-sensitive pins for every fixed bug. The
+  "87 files" of the earlier closes was the M0-era count — corrected at
+  the W7 close.)
 - `cross-validate/golden/` — **gitignored, oracle-regenerated**; never commit,
   never hand-edit (`generate_corpus.sh`).
 - `cross-validate/ref-root/` — the C reference build (`build-ref.sh`, built
   from `~/src.svg/graphviz-16.1.0`, P6 worktree). **Read-only.** `dot -V` must
   be `16.1.0 (20260904.0139)`.
-- `cross-validate/cross_validate.rs` — live gate: 87 files × 5 modes, ε = 0,
+- `cross-validate/cross_validate.rs` — live gate: 97 files × 5 modes, ε = 0,
   whitelist **frozen empty**. Golden-missing contract: a wholly absent
   directory skips with a printed hint (fresh-clone must stay green); present
   directories enforce per-group counts against absolute floors.
@@ -1488,12 +1490,21 @@ single-entry `gvlayout` plugin API:
       with the same single DEV-004 skip each, 0 failures; clippy 0;
       `W7_DEBUG_*`/`W7_DBG_*` instrumentation and the prism cone residue
       (the drafted rbtree.rs + delaunay.rs and their `pub mod` lines)
-      STRIPPED in the same commit.  Remaining refinement (recorded, not
-      blocking): the per-graph hole BUDGET — ldbxtried's first derive
-      pops one hole and biological's two — needs the real serve order
-      beyond the LIFO fastbin (the same unsorted/smallbin semantics the
-      earlier ledger entry named); the corpus is green with the boundary
-      as measured.
+      STRIPPED in the same commit.  Remaining refinements (recorded, not
+      blocking — both named by the W7 witness, 2026-10-08): (1) the
+      per-graph hole BUDGET — ldbxtried's first derive pops one hole and
+      biological's two — needs the real serve order beyond the LIFO
+      fastbin (the same unsorted/smallbin semantics the earlier ledger
+      entry named); the corpus is green with the boundary as measured.
+      (2) `empty_label_consolidate`'s `empty_label_nodes >= 2` threshold
+      is itself a narrow fit — pinned only by biological (1 explicit
+      per-node empty label) vs ldbxtried (6, via node-default blocks);
+      a hypothetical graph with >= 2 EXPLICIT per-node `label=""` (not a
+      node default) would consolidate in the port where the reference
+      provably does not — the same curve-fit class the round's own
+      anti-heuristic argument flags.  The boundary lands in the
+      optimization phase's fuzz watch if such a graph ever generates;
+      the corpus + randiff 600 are green as measured.
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from

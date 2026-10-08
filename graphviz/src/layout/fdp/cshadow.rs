@@ -86,7 +86,6 @@ struct Shadow {
     top: u64,
     booted: bool,
     /// the grid pair mkGrid carved (delGrid frees them back).
-    #[allow(dead_code)]
     grid: [u64; 2],
     /// the estimate-measure churn has run its once-per-process font
     /// caching (the first estimate's three pops / two pushes).
@@ -167,13 +166,6 @@ pub fn large_alloc(request: usize) {
     });
 }
 
-/// The 0x70 class's chunk address for a NEW derived node, in allocation
-/// order (the port calls this exactly where mkDeriveNode's agnode runs).
-#[allow(dead_code)]
-pub fn derive_node_addr() -> u64 {
-    derive_node()
-}
-
 /// Replay a parsed graph's allocation-order events (the parser's
 /// record).  The boot replays lazily on the first call.
 pub fn replay(events: &[crate::cgraph::model::ParseEvent]) {
@@ -206,31 +198,6 @@ pub fn replay(events: &[crate::cgraph::model::ParseEvent]) {
     });
 }
 
-/// The boot replay + `agopen` of a parsed/main graph: the 112-byte graph
-/// record is the 0x80 class (untracked); the dicts are 8 fresh-or-reused
-/// 0x70 chunks.
-#[allow(dead_code)]
-pub fn open_graph() {
-    with_shadow(|s| {
-        for _ in 0..8 {
-            s.alloc();
-        }
-        0
-    });
-}
-
-/// `agsubg` — every subgraph open (the parse's clusters,
-/// processClusterEdges' `__clusternodes`, findCComp's components).
-#[allow(dead_code)]
-pub fn open_subgraph() {
-    with_shadow(|s| {
-        for _ in 0..8 {
-            s.alloc();
-        }
-        0
-    });
-}
-
 /// `agnode` on a NEW node — one 0x70 chunk.  `id` is the port's parse
 /// order (the chunk is remembered for the deletion free).
 pub fn new_node(id: usize) {
@@ -257,10 +224,6 @@ pub fn del_node(id: usize) {
         });
     }
 }
-
-/// `graph_init` per layout — its 112-byte chunk is untracked.
-#[allow(dead_code)]
-pub fn graph_init() {}
 
 /// The empty-label-default consolidation (ledger 48d, refined): a graph
 /// whose node DEFAULT carries `label=""` (a `node [...] label=""`
@@ -412,12 +375,6 @@ pub fn derive_node() -> u64 {
     })
 }
 
-/// findCComp's component subgraphs.
-#[allow(dead_code)]
-pub fn open_component() {
-    open_subgraph();
-}
-
 /// fdp_tLayout's grid (tlayout.c:578-580 → grid.c:156-181): mkGrid's
 /// dtopen, then `newBlock`'s cell block `gv_calloc(cellHint, sizeof
 /// (cell))` and adjustGrid's `gv_calloc(nnodes, sizeof(node_list))` —
@@ -429,6 +386,7 @@ pub fn open_component() {
 /// the dtopen pair back.
 pub fn grid_open(nnodes: usize) {
     with_shadow(|s| {
+        // mkGrid's dtopen pair — two 0x70 chunks.
         let a = s.alloc();
         let b = s.alloc();
         s.grid = [a, b];
@@ -441,7 +399,7 @@ pub fn grid_open(nnodes: usize) {
     });
 }
 
-#[allow(dead_code)]
+/// delGrid — the dtopen pair returns to the bin.
 pub fn grid_close() {
     with_shadow(|s| {
         let [a, b] = s.grid;
