@@ -1368,7 +1368,28 @@ single-entry `gvlayout` plugin API:
       post-t-layout coords; NOT the allocator class).  State: sweep fdp
       476/485 + 1 DEV-004 skip + 8 failures (oldarrows 4 + biological
       4), randiff 600/600 both configs, clippy 0, tests 42/0 both
-      configs, branch w7-fdp @ 9612945.
+      configs, branch w7-fdp @ 9612945.  THE PRISM-ARM DIAGNOSIS (the
+      next ruling's slice, same day): the oldarrows/biological common
+      residual is NOT the allocator and NOT an arithmetic slip — the
+      landed adjust stack's AM_PRISM arm is a deliberate no-op
+      (adjust.rs:1119-1122 'compiled out in this build'), and the landed
+      ADJUSTMODE table assumed the no-GTS build (the prism row
+      print=NULL → 'Overlap value unsupported - ignored' → the mode
+      falls to none).  The reference build is GTS+SFDP: adjustMode[1] =
+      {AM_PRISM, "prism"} (adjust.c:786), so overlap=false → AM_PRISM →
+      fdpAdjust (adjust.c:587-630) → remove_overlap (neatogen/overlap.c,
+      609 lines: the OverlapSmoother CG machine + the overlap graph +
+      overlap_scaling).  Evidence: the t-layout byte-identical
+      coord-by-coord against the reference's post-t-layout dump
+      (oldarrows a=-1.5291698930724862 both sides); the component
+      structure identical (one fdp_xLayout call, 35 nodes — an earlier
+      '2 components' reading was a trace miscount); the divergence
+      starts exactly at the prism arm's output.  The port = the
+      prism-arm port (overlap.c ~600 lines + the OverlapSmoother CG +
+      the matrix calls — the W1 matrix module provides the bases).
+      State: sweep fdp 476/485 + 1 DEV-004 skip + 8 failures
+      (oldarrows 4 + biological 4), randiff 600/600 both configs,
+      clippy 0, tests 42/0 both configs, branch w7-fdp @ 9612945+.
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
