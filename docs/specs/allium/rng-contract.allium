@@ -321,6 +321,18 @@ rule SfdpReseedAsymmetry {
     --   rand: NEVER. This per-entry restart is what makes sfdp's bytes
     --   probe-reproducible despite multilevel iteration counts.
 
+    -- THE FIFTH, PRE-SRAND CONSUMER (W8 distill R4, 2026-10-08; folded
+    --   here from sfdp.allium's RngStreamOrder): gv_permutation
+    --   (lib/util/random.c, called from Multilevel.c:104 as the coarsening
+    --   shuffle) draws rand() on the glibc PROCESS-START stream (default
+    --   seed 1) BEFORE the first srand(123) of the ladder's first solver
+    --   entry. The shuffle's consumption count (a permutation of n
+    --   levels of rand() draws) therefore depends on the process-start
+    --   stream, and the per-entry restarts never re-run it. Any port
+    --   that seeds 123 before the coarsening loop diverges from the
+    --   first matching step on - W8's brief carries this as a
+    --   first-class determinism fact.
+
     requires: run.engine = sfdp
 
     ensures: run.rand_seed = config.sfdp_default_seed
