@@ -8,5 +8,6 @@
 //! spline_edges, the post pass — is the landed shared stack consumed at
 //! sfdp's call shape, never a fork (the AD-4 law).
 
+pub(crate) mod multilevel;
 pub(crate) mod quadtree;
 pub(crate) mod sparse;
