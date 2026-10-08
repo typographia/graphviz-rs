@@ -809,9 +809,14 @@ fn v_adjust(geom: &mut VoronoiGeom, infos: &mut [InfoRow]) -> bool {
     run_voronoi(geom, infos, &order);
     let mut bad_level = 0u32;
     let mut do_all = false;
+    let mut iter_i = 0u32;
     loop {
         new_pos(&mut mk_vstate(geom), infos, do_all);
         let cnt = count_overlap(infos);
+        if std::env::var("W7_DEBUG_CNT").is_ok() {
+            eprintln!("CNT iter {iter_i} = {cnt}");
+            iter_i += 1;
+        }
         if cnt == 0 {
             break; // adjust.c:432-434
         }
