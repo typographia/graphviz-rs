@@ -1,0 +1,541 @@
+//! `lib/sparse/QuadTree.c` — the Barnes-Hutt tree the sfdp solvers consume
+//! (W8 slice; no other engine reaches it).  The C node identities become
+//! arena indices: `QuadTree_repulsive_force_interact`'s `qt1 == qt2`
+//! pointer comparison (QuadTree.c:183, :207) is an exact index equality,
+//! and the per-cell force scratch (`qt->data`, get_or_alloc_force_qt
+//! :122-129) moves into a per-node side table so the recursion stays
+//! shared-read (no aliasing).
+//!
+//! The linked list `q->l` keeps C's order exactly: the n == 0 arm stores
+//! the single node (:455-463), the max-level overflow arm PREPENDS
+//! (:508-511), and the split arm empties the list (:494-498) — so a
+//! non-empty `l` only ever holds one node (leaf) or the prepend-ordered
+//! overflow bucket.  `node_data.data`'s force-array alias
+//! (get_or_assign_node_force :111-121) is a write-through cache of
+//! `force[id]` — the id never changes — so the port reads/writes
+//! `force[id]` directly.
+
+#![allow(dead_code)] // the landed-ahead module allowance, dropped at the wave close
+
+use super::sparse::{distance_cropped, point_distance};
+
+/// MACHINEACC (general.h:70) — the add-internal box check's slack (the C
+/// check is a measurement no-op: the `return NULL` is commented out,
+/// QuadTree.c:451).
+const MACHINEACC: f64 = 1.0e-16;
+
+/// `struct node_data_struct` (QuadTree.h:21-27) — the alias `data` field
+/// is the `force[id]` slot (see the module doc).
+#[derive(Clone, Debug)]
+pub(crate) struct NodeData {
+    pub node_weight: f64,
+    pub coord: Vec<f64>,
+    pub id: i32,
+}
+
+/// `struct QuadTree_struct` (QuadTree.h:31-47) as an arena node.
+pub(crate) struct Qt {
+    /// number of items at or below this cell.
+    pub n: i32,
+    pub total_weight: f64,
+    pub dim: usize,
+    /// cell center; `center ± width` are the bounds ("width" is a radius).
+    pub center: Vec<f64>,
+    pub width: f64,
+    /// the average coordinates (`None` while n == 0).
+    pub average: Option<Vec<f64>>,
+    /// the 2^dim children, `-1` = absent (`qts`).
+    pub qts: Vec<i32>,
+    /// the linked list, head first (see the module doc).
+    pub l: Vec<NodeData>,
+    pub max_level: i32,
+}
+
+/// The tree arena (root = index 0).
+pub(crate) struct QuadTree {
+    pub nodes: Vec<Qt>,
+}
+
+/// `QuadTree_new` (QuadTree.c:359-375) as an arena push.
+fn qt_new(nodes: &mut Vec<Qt>, dim: usize, center: &[f64], width: f64, max_level: i32) -> i32 {
+    debug_assert!(width > 0.0);
+    nodes.push(Qt {
+        n: 0,
+        total_weight: 0.0,
+        dim,
+        center: center.to_vec(),
+        width,
+        average: None,
+        qts: vec![-1; 1 << dim],
+        l: Vec::new(),
+        max_level,
+    });
+    (nodes.len() - 1) as i32
+}
+
+/// `QuadTree_new_in_quadrant` (QuadTree.c:415-436): the child cell's
+/// center decomposes the quadrant id into per-axis ±width offsets.
+fn qt_new_in_quadrant(
+    nodes: &mut Vec<Qt>,
+    dim: usize,
+    parent_center: &[f64],
+    width: f64,
+    max_level: i32,
+    mut i: i32,
+) -> i32 {
+    let idx = qt_new(nodes, dim, parent_center, width, max_level);
+    {
+        let c = &mut nodes[idx as usize].center;
+        for k in 0..dim {
+            if i % 2 == 0 {
+                c[k] -= width;
+            } else {
+                c[k] += width;
+            }
+            i = (i - i % 2) / 2;
+        }
+    }
+    idx
+}
+
+/// `QuadTree_get_quadrant` (QuadTree.c:398-413): the bit order is axis
+/// dim-1 first (the binary reading of `{+,-,…}` high-to-low).
+fn get_quadrant(dim: usize, center: &[f64], coord: &[f64]) -> i32 {
+    let mut d = 0i32;
+    for i in (0..dim).rev() {
+        if coord[i] - center[i] < 0.0 {
+            d = 2 * d;
+        } else {
+            d = 2 * d + 1;
+        }
+    }
+    d
+}
+
+impl QuadTree {
+    /// `QuadTree_new_from_point_list` (QuadTree.c:311-357): the min/max
+    /// width (floored at 1e-5, :344), the 0.52 fudge (:345), then the
+    /// points inserted in id order (:348-350).
+    pub(crate) fn new_from_point_list(dim: usize, coord: &[f64], max_level: i32) -> QuadTree {
+        let n = coord.len() / dim;
+        let mut nodes: Vec<Qt> = Vec::new();
+        let mut xmin = coord[..dim].to_vec();
+        let mut xmax = coord[..dim].to_vec();
+        for i in 1..n {
+            for k in 0..dim {
+                xmin[k] = xmin[k].min(coord[i * dim + k]);
+                xmax[k] = xmax[k].max(coord[i * dim + k]);
+            }
+        }
+        let mut width = xmax[0] - xmin[0];
+        for k in 0..dim {
+            width = width.max(xmax[k] - xmin[k]);
+        }
+        width = width.max(0.00001); // :344 — one point gives width = 0!
+        width *= 0.52; // :345
+        let mut center = vec![0.0; dim];
+        for k in 0..dim {
+            center[k] = (xmin[k] + xmax[k]) * 0.5;
+        }
+        let root = qt_new(&mut nodes, dim, &center, width, max_level);
+        let mut tree = QuadTree { nodes };
+        for i in 0..n {
+            tree.add(&coord[i * dim..(i + 1) * dim], 1.0, i as i32, root);
+        }
+        tree
+    }
+
+    /// `QuadTree_add` (QuadTree.c:517-521) → `QuadTree_add_internal`
+    /// (:437-514).  The box-membership check at :445-453 is a measurement
+    /// no-op in C (the `return NULL` is commented out) and is not
+    /// transcribed beyond its anchor.
+    fn add(&mut self, coord: &[f64], weight: f64, id: i32, root: i32) {
+        self.add_internal(coord, weight, id, root, 0);
+    }
+
+    fn add_internal(&mut self, coord: &[f64], weight: f64, id: i32, qi: i32, level: i32) {
+        let dim = self.nodes[qi as usize].dim;
+        let max_level = self.nodes[qi as usize].max_level;
+        if self.nodes[qi as usize].n == 0 {
+            // :455-463 — the empty cell takes the point directly
+            let q = &mut self.nodes[qi as usize];
+            q.n = 1;
+            q.total_weight = weight;
+            q.average = Some(coord.to_vec());
+            debug_assert!(q.l.is_empty());
+            q.l = vec![NodeData { node_weight: weight, coord: coord.to_vec(), id }];
+        } else if level < max_level {
+            // :464-501 — open up into the 2^dim children
+            {
+                let q = &mut self.nodes[qi as usize];
+                q.total_weight += weight;
+                let n = q.n as f64;
+                let avg = q.average.as_mut().expect("split cell has an average");
+                for i in 0..dim {
+                    avg[i] = (avg[i] * n + coord[i]) / (n + 1.0);
+                }
+            }
+            let ii = {
+                let q = &self.nodes[qi as usize];
+                get_quadrant(dim, &q.center, coord)
+            };
+            debug_assert!((0..(1 << dim) as i32).contains(&ii));
+            if self.nodes[qi as usize].qts[ii as usize] == -1 {
+                let (center, width) = {
+                    let q = &self.nodes[qi as usize];
+                    (q.center.clone(), q.width / 2.0)
+                };
+                let child = qt_new_in_quadrant(&mut self.nodes, dim, &center, width, max_level, ii);
+                self.nodes[qi as usize].qts[ii as usize] = child;
+            }
+            let child = self.nodes[qi as usize].qts[ii as usize];
+            self.add_internal(coord, weight, id, child, level + 1);
+
+            // :480-499 — the cell's own single node descends too, then the
+            // parent's list clears
+            if let Some(old) = self.nodes[qi as usize].l.first().cloned() {
+                debug_assert_eq!(self.nodes[qi as usize].n, 1);
+                let ii = get_quadrant(dim, &self.nodes[qi as usize].center, &old.coord);
+                debug_assert!((0..(1 << dim) as i32).contains(&ii));
+                if self.nodes[qi as usize].qts[ii as usize] == -1 {
+                    let (center, width) = {
+                        let q = &self.nodes[qi as usize];
+                        (q.center.clone(), q.width / 2.0)
+                    };
+                    let child =
+                        qt_new_in_quadrant(&mut self.nodes, dim, &center, width, max_level, ii);
+                    self.nodes[qi as usize].qts[ii as usize] = child;
+                }
+                let child = self.nodes[qi as usize].qts[ii as usize];
+                self.add_internal(&old.coord, old.node_weight, old.id, child, level + 1);
+                self.nodes[qi as usize].l.clear();
+            }
+            self.nodes[qi as usize].n += 1;
+        } else {
+            // :502-512 — level too high: the overflow bucket PREPENDS
+            let q = &mut self.nodes[qi as usize];
+            debug_assert!(q.qts.iter().all(|&c| c == -1));
+            q.n += 1;
+            q.total_weight += weight;
+            let n = q.n as f64;
+            let avg = q.average.as_mut().expect("bucket cell has an average");
+            for i in 0..dim {
+                avg[i] = (avg[i] * n + coord[i]) / (n + 1.0);
+            }
+            let nd = NodeData { node_weight: weight, coord: coord.to_vec(), id };
+            debug_assert!(!q.l.is_empty());
+            q.l.insert(0, nd);
+        }
+        // :446-452 — the box check's slack, transcribed for the anchor's
+        // shape (no observable)
+        let _ = (MACHINEACC, &self.nodes[qi as usize].center);
+    }
+
+    /// `QuadTree_get_supernodes` (QuadTree.c:95-109) — the normal kernel's
+    /// per-node far-field list.  `center`/`supernode_wgts`/`distances` grow
+    /// with the supernode count (C's recalloc at :41-50 — the growth is
+    /// unobservable, every slot is written before it is read).
+    pub(crate) fn get_supernodes(
+        &self,
+        bh: f64,
+        pt: &[f64],
+        nodeid: i32,
+        center: &mut Vec<f64>,
+        supernode_wgts: &mut Vec<f64>,
+        distances: &mut Vec<f64>,
+        counts: &mut f64,
+    ) -> usize {
+        *counts = 0.0;
+        let mut nsuper: usize = 0;
+        self.get_supernodes_internal(
+            0,
+            bh,
+            pt,
+            nodeid,
+            &mut nsuper,
+            center,
+            supernode_wgts,
+            distances,
+            counts,
+        );
+        nsuper
+    }
+
+    /// `QuadTree_get_supernodes_internal` (QuadTree.c:52-93).  The `counts`
+    /// increment at :56 fires BEFORE the null check — the port's `qi >= 0`
+    /// keeps the same count (the caller never passes a null root, but the
+    /// recursion's absent children skip the increment entirely in C).
+    #[allow(clippy::too_many_arguments)]
+    fn get_supernodes_internal(
+        &self,
+        qi: i32,
+        bh: f64,
+        pt: &[f64],
+        nodeid: i32,
+        nsuper: &mut usize,
+        center: &mut Vec<f64>,
+        supernode_wgts: &mut Vec<f64>,
+        distances: &mut Vec<f64>,
+        counts: &mut f64,
+    ) {
+        if qi < 0 {
+            return;
+        }
+        *counts += 1.0;
+        let qt = &self.nodes[qi as usize];
+        let dim = qt.dim;
+        for l in &qt.l {
+            if l.id != nodeid {
+                center.resize((*nsuper + 1) * dim, 0.0);
+                supernode_wgts.resize(*nsuper + 1, 0.0);
+                distances.resize(*nsuper + 1, 0.0);
+                center[*nsuper * dim..*nsuper * dim + dim].copy_from_slice(&l.coord);
+                supernode_wgts[*nsuper] = l.node_weight;
+                distances[*nsuper] = point_distance(pt, &l.coord, dim);
+                *nsuper += 1;
+            }
+        }
+        if qt.qts.iter().any(|&c| c != -1) {
+            let dist = point_distance(&qt.center, pt, dim);
+            if qt.width < bh * dist {
+                // :77-85 — the cell collapses to one supernode at its
+                // AVERAGE (the C reads qt->average, not the center)
+                center.resize((*nsuper + 1) * dim, 0.0);
+                supernode_wgts.resize(*nsuper + 1, 0.0);
+                distances.resize(*nsuper + 1, 0.0);
+                let avg = qt.average.clone().expect("populated cell has an average");
+                center[*nsuper * dim..*nsuper * dim + dim].copy_from_slice(&avg);
+                supernode_wgts[*nsuper] = qt.total_weight;
+                distances[*nsuper] = point_distance(&avg, pt, dim);
+                *nsuper += 1;
+            } else {
+                for i in 0..(1 << dim) as i32 {
+                    self.get_supernodes_internal(
+                        qt.qts[i as usize],
+                        bh,
+                        pt,
+                        nodeid,
+                        nsuper,
+                        center,
+                        supernode_wgts,
+                        distances,
+                        counts,
+                    );
+                }
+            }
+        }
+    }
+
+    /// `QuadTree_get_repulsive_force` (QuadTree.c:283-310) — the FAST
+    /// kernel's all-pairs cell interaction, then the accumulate.  `force`
+    /// is the dim*n node array; `counts` the [cell-cell, cell-node,
+    /// cells] trio (divided by n at :308).
+    pub(crate) fn get_repulsive_force(
+        &self,
+        force: &mut [f64],
+        x: &[f64],
+        bh: f64,
+        p: f64,
+        kp: f64,
+        counts: &mut [f64; 4],
+    ) {
+        let n = (self.nodes[0].n) as usize;
+        let dim = self.nodes[0].dim;
+        *counts = [0.0; 4];
+        for v in force.iter_mut().take(dim * n) {
+            *v = 0.0;
+        }
+        // the per-cell force scratch (`qt->data`, allocated lazily)
+        let mut cell_force: Vec<Vec<f64>> = self.nodes.iter().map(|_| Vec::new()).collect();
+        // QuadTree_repulsive_force_interact(qt, qt, …) — root vs root
+        interact_pair(self, 0, 0, x, force, bh, p, kp, counts, &mut cell_force);
+        accumulate(self, 0, force, counts, &mut cell_force);
+        for c in counts.iter_mut() {
+            *c /= n as f64;
+        }
+    }
+}
+
+/// The `qt1 == qt2` split arm of `QuadTree_repulsive_force_interact`
+/// (QuadTree.c:207-214): the (i, j ≥ i) upper-triangle child pairs.
+#[allow(clippy::too_many_arguments)]
+fn interact_pair(
+    tree: &QuadTree,
+    i1: i32,
+    i2: i32,
+    x: &[f64],
+    force: &mut [f64],
+    bh: f64,
+    p: f64,
+    kp: f64,
+    counts: &mut [f64; 4],
+    cell_force: &mut Vec<Vec<f64>>,
+) {
+    interact(tree, i1, i2, i1 == i2, x, force, bh, p, kp, counts, cell_force);
+}
+
+/// `QuadTree_repulsive_force_interact` (QuadTree.c:131-242).  `same` is
+/// C's `qt1 == qt2` pointer equality.
+#[allow(clippy::too_many_arguments)]
+fn interact(
+    tree: &QuadTree,
+    q1: i32,
+    q2: i32,
+    same: bool,
+    x: &[f64],
+    force: &mut [f64],
+    bh: f64,
+    p: f64,
+    kp: f64,
+    counts: &mut [f64; 4],
+    cell_force: &mut Vec<Vec<f64>>,
+) {
+    if q1 < 0 || q2 < 0 {
+        return;
+    }
+    debug_assert!(tree.nodes[q1 as usize].n > 0 && tree.nodes[q2 as usize].n > 0);
+    let dim = tree.nodes[q1 as usize].dim;
+
+    // :147-167 — far enough: one cell-cell interaction at the averages.
+    // When q1 == q2 the C aliases ONE force array through both f1 and f2,
+    // so `f1[k] += f; f2[k] -= f` nets to zero — the index spelling below
+    // reproduces exactly that.
+    let dist = point_distance(
+        tree.nodes[q1 as usize].average.as_ref().unwrap(),
+        tree.nodes[q2 as usize].average.as_ref().unwrap(),
+        dim,
+    );
+    if tree.nodes[q1 as usize].width + tree.nodes[q2 as usize].width < bh * dist {
+        counts[0] += 1.0;
+        let x1 = tree.nodes[q1 as usize].average.clone().unwrap();
+        let w1 = tree.nodes[q1 as usize].total_weight;
+        let x2 = tree.nodes[q2 as usize].average.clone().unwrap();
+        let w2 = tree.nodes[q2 as usize].total_weight;
+        debug_assert!(dist > 0.0);
+        if cell_force[q1 as usize].len() != dim {
+            cell_force[q1 as usize].resize(dim, 0.0);
+        }
+        if cell_force[q2 as usize].len() != dim {
+            cell_force[q2 as usize].resize(dim, 0.0);
+        }
+        for k in 0..dim {
+            let f = if p == -1.0 {
+                w1 * w2 * kp * (x1[k] - x2[k]) / (dist * dist)
+            } else {
+                w1 * w2 * kp * (x1[k] - x2[k]) / dist.powf(1.0 - p)
+            };
+            cell_force[q1 as usize][k] += f;
+            cell_force[q2 as usize][k] -= f;
+        }
+        return;
+    }
+
+    // :171-203 — both at leaves: the node-node interactions
+    let l1 = &tree.nodes[q1 as usize].l;
+    let l2 = &tree.nodes[q2 as usize].l;
+    if !l1.is_empty() && !l2.is_empty() {
+        for a in l1 {
+            let i1 = a.id;
+            for b in l2 {
+                let i2 = b.id;
+                if (same && i2 < i1) || i1 == i2 {
+                    continue;
+                }
+                counts[1] += 1.0;
+                let dist = distance_cropped(x, dim, i1 as usize, i2 as usize);
+                for k in 0..dim {
+                    let f = if p == -1.0 {
+                        a.node_weight * b.node_weight * kp * (a.coord[k] - b.coord[k]) / (dist * dist)
+                    } else {
+                        a.node_weight * b.node_weight * kp * (a.coord[k] - b.coord[k])
+                            / dist.powf(1.0 - p)
+                    };
+                    force[i1 as usize * dim + k] += f;
+                    force[i2 as usize * dim + k] -= f;
+                }
+            }
+        }
+        return;
+    }
+
+    // :207-241 — split one side (the bigger box first, else one that is
+    // not at the last level); the both-leaves case is caught above (the
+    // C assert at :238)
+    let (w1, w2) = (tree.nodes[q1 as usize].width, tree.nodes[q2 as usize].width);
+    let (n1_empty, n2_empty) = (
+        tree.nodes[q1 as usize].l.is_empty(),
+        tree.nodes[q2 as usize].l.is_empty(),
+    );
+    if same {
+        let kids = tree.nodes[q1 as usize].qts.clone();
+        for i in 0..(1 << dim) as i32 {
+            for j in i..(1 << dim) as i32 {
+                interact_pair(tree, kids[i as usize], kids[j as usize], x, force, bh, p, kp, counts, cell_force);
+            }
+        }
+    } else if w1 > w2 && n1_empty {
+        let kids = tree.nodes[q1 as usize].qts.clone();
+        for i in 0..(1 << dim) as i32 {
+            interact(tree, kids[i as usize], q2, false, x, force, bh, p, kp, counts, cell_force);
+        }
+    } else if w2 > w1 && n2_empty {
+        let kids = tree.nodes[q2 as usize].qts.clone();
+        for i in 0..(1 << dim) as i32 {
+            interact(tree, kids[i as usize], q1, false, x, force, bh, p, kp, counts, cell_force);
+        }
+    } else if n1_empty {
+        let kids = tree.nodes[q1 as usize].qts.clone();
+        for i in 0..(1 << dim) as i32 {
+            interact(tree, kids[i as usize], q2, false, x, force, bh, p, kp, counts, cell_force);
+        }
+    } else {
+        debug_assert!(!n2_empty);
+        let kids = tree.nodes[q2 as usize].qts.clone();
+        for i in 0..(1 << dim) as i32 {
+            interact(tree, kids[i as usize], q1, false, x, force, bh, p, kp, counts, cell_force);
+        }
+    }
+}
+
+/// `QuadTree_repulsive_force_accumulate` (QuadTree.c:244-281): push the
+/// cell forces down, weight-proportionally, to the leaves' nodes.
+fn accumulate(
+    tree: &QuadTree,
+    qi: i32,
+    force: &mut [f64],
+    counts: &mut [f64; 4],
+    cell_force: &mut Vec<Vec<f64>>,
+) {
+    let qt = &tree.nodes[qi as usize];
+    let dim = qt.dim;
+    let wgt = qt.total_weight;
+    if cell_force[qi as usize].len() != dim {
+        cell_force[qi as usize].resize(dim, 0.0);
+    }
+    debug_assert!(wgt > 0.0);
+    counts[2] += 1.0;
+    if !qt.l.is_empty() {
+        for l in &qt.l {
+            let wgt2 = l.node_weight / wgt;
+            for k in 0..dim {
+                force[l.id as usize * dim + k] += wgt2 * cell_force[qi as usize][k];
+            }
+        }
+        return;
+    }
+    for i in 0..(1 << dim) as i32 {
+        let c = qt.qts[i as usize];
+        if c < 0 {
+            continue;
+        }
+        debug_assert!(tree.nodes[c as usize].n > 0);
+        if cell_force[c as usize].len() != dim {
+            cell_force[c as usize].resize(dim, 0.0);
+        }
+        let wgt2 = tree.nodes[c as usize].total_weight / wgt;
+        for k in 0..dim {
+            cell_force[c as usize][k] += wgt2 * cell_force[qi as usize][k];
+        }
+        accumulate(tree, c, force, counts, cell_force);
+    }
+}
