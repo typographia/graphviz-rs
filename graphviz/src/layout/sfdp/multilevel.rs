@@ -107,7 +107,7 @@ fn maximal_independent_edge_set(
         if superp[i + 1] - superp[i] <= 1 {
             continue;
         }
-        let nz0 = clusterp[ncluster] as usize;
+        let mut nz0 = clusterp[ncluster] as usize;
         for j in superp[i]..superp[i + 1] {
             let node = super_nodes[j as usize] as usize;
             matched[node] = MATCHED;
@@ -116,6 +116,10 @@ fn maximal_independent_edge_set(
             if nz - nz0 >= MAX_CLUSTER_SIZE {
                 ncluster += 1;
                 clusterp[ncluster] = nz as i32;
+                // :114 — nz0 rides along (a supernode larger than
+                // MAX_CLUSTER_SIZE chunks into ceil(size/4) clusters; the
+                // missing reset spawned an empty cluster per extra member)
+                nz0 = nz;
             }
         }
         if nz > nz0 {
@@ -217,28 +221,35 @@ fn coarsen_internal(a: &Matrix, rng: &mut GlibcRand) -> Option<(Matrix, Matrix, 
 /// old∘new, R composes new∘old (:224-231).  Returns the (cA, P, R) triple
 /// or `None` at the floor.
 fn coarsen(a0: &Matrix, rng: &mut GlibcRand) -> Option<(Matrix, Matrix, Matrix)> {
+    // C's do-while (:213-243) KEEPS the last successful round: when a
+    // later internal round fails (its local cA0 goes NULL), the outer
+    // *cA/*P/*R still hold the previous round's triple — the failure only
+    // ends the loop, it does not discard the coarsening done so far.  A
+    // failure on the FIRST round is the only true None (nothing ever
+    // landed in *cA).
     let n = a0.n as i32;
     let mut a: Matrix = a0.clone();
-    let mut p: Option<Matrix> = None;
-    let mut r: Option<Matrix> = None;
+    let mut acc: Option<(Matrix, Matrix, Matrix)> = None;
     loop {
-        let (ca, p0, r0) = coarsen_internal(&a, rng)?;
-        // :222-235 — compose the round into the running operators
-        p = Some(match p.take() {
-            Some(pp) => Matrix::multiply(&pp, &p0),
+        let Some((ca, p0, r0)) = coarsen_internal(&a, rng) else {
+            return acc; // :223 — a failed round ends the loop, acc survives
+        };
+        // :228-235 — compose the round into the running operators
+        let p = match acc.as_ref() {
+            Some((_, pp, _)) => Matrix::multiply(pp, &p0),
             None => p0,
-        });
-        r = Some(match r.take() {
-            Some(rr) => Matrix::multiply(&r0, &rr),
+        };
+        let r = match acc.as_ref() {
+            Some((_, _, rr)) => Matrix::multiply(&r0, rr),
             None => r0,
-        });
+        };
         let nc = ca.n;
         a = ca; // :240
+        acc = Some((a.clone(), p, r));
         if !((nc as f64) > MIN_COARSEN_FACTOR * n as f64) {
-            break;
+            return acc;
         }
     }
-    Some((a, p.unwrap(), r.unwrap()))
 }
 
 /// `Multilevel_new` + `Multilevel_establish` (Multilevel.c:284-297,
