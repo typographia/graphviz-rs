@@ -1690,14 +1690,19 @@ Ordered entry work, from the M0 ledger / final review:
   BASELINE rows, worktree state) before trusting any "in flight"
   belief.  perf_event_paranoid re-applied =1 (the standing
   after-reboot rule).
-- 2026-10-16 **W8 sfdp implementer (fresh)** — worktree
-  `/home/nzinfo/worktrees/w8-sfdp`, branch `w8-sfdp` @ a9c4e93 (4
-  commits landed: sparse slices / QuadTree / clippy / Multilevel+R4
-  shuffle) + the dead predecessor's WIP (cli.rs, gvc.rs,
-  neato/engine.rs, sfdp/mod.rs modified; postprocess.rs,
-  spring_electrical.rs untracked) inherited as suspect-to-verify.
-  Brief `docs/specs/2026-10-08-w8-brief.md` + spec R1-R5.  The last
-  M2 engine; closes M2 on landing.
+- 2026-10-17 **W8 close chain** — handback #2 ACCEPTED (484/485 + 1
+  named DEV-004 skip + 0 unexplained; randiff 600/600; all gates
+  green; the DEV-004 row landed controller-side @ 6fcfd95).  Branch
+  `w8-sfdp` @ 59f5403, 15 commits over 832a9a9 (one trivial rebase
+  over 6fcfd95 lands at merge).  Opus hunk reviewer + independent
+  witness dispatched in parallel; then controller gates → ff-merge →
+  master battery → M2_ENGINES=sfdp goldens → ledger #50.  The sfdp
+  officials run queues after fdp in the supervisor.  **W8 landing
+  closes M2** — the unported list is EMPTY (UnportedEngine retired).
+- closed 2026-10-17: W8 sfdp implementer (fresh dispatch) — fix
+  round R1 closed all 14 open legs (the geometry_stage inch-space
+  translate + scaleBB, the QuadTree counts++ before the null check
+  with the 1<<dim NULL-children walk, the UnportedEngine retirement).
 - 2026-10-16 **officials supervisor relaunched** —
   `/tmp/officials-supervisor.sh` ENGINES="circo fdp" (the rebuilt
   script; the old instance + logs died in the reboot).  circo first,
