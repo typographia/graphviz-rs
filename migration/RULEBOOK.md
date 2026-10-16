@@ -1678,18 +1678,32 @@ Ordered entry work, from the M0 ledger / final review:
 
 ## In-flight agents (recorded at spawn per §7 rule 3)
 
-- 2026-10-08 **W8 sfdp implementer** — `aaa1b56df791645d7`, worktree
-  `/home/nzinfo/worktrees/w8-sfdp`, branch `w8-sfdp` @ 4407df1, brief
-  `docs/specs/2026-10-08-w8-brief.md` + spec `docs/specs/allium/sfdp.allium`
-  (rulings R1-R5 at its tail).  The last M2 engine; closes M2 on landing.
-- 2026-10-08 **W7 fdp witness** — `af8d9c417a3feaa75`, independent
-  verification of the W7 close claim on `w7-fdp` @ 92a3af3; record at
-  `/tmp/w7-witness-record.md`.
-- 2026-10-08 **W6 officials run** — detached supervisor
-  `/tmp/officials-supervisor.sh` (ENGINES="circo fdp", one engine at a
-  time), logs `/tmp/officials-{circo,fdp}.log`.  circo's perf-clusters-l
-  reference leg alone runs ~45+ min at 2500 nodes — expect a multi-day
-  run; the supervisor restarts after a teardown and stops on the
-  BASELINE-append or the 2.0-ceiling terminal condition.
-- closed 2026-10-08: W7 fdp implementer `ae9f638d882df150b` (residue closed
-  @ 92a3af3); sfdp distill `ae0cab9bea4c7c901` (spec + rulings @ e6d06b0).
+- 2026-10-16 **REBOOT INCIDENT (process law added)**: the 2026-10-08
+  machine reboot (kernel -34 → -38) killed the detached officials
+  supervisor AND wiped /tmp — the circo/fdp officials runs in flight
+  were lost with zero BASELINE rows written; the W8 implementer agent
+  (`aaa1b56df791645d7`, dead at the 429 wall since 10-08 17:04) was
+  unreachable from the post-reboot session.  **Law**: a detached
+  process survives a session teardown but NOT a power loss — any
+  multi-day controller job must be RECONCILED at session start
+  (check uptime/kernel, /proc/sys/kernel/perf_event_paranoid,
+  BASELINE rows, worktree state) before trusting any "in flight"
+  belief.  perf_event_paranoid re-applied =1 (the standing
+  after-reboot rule).
+- 2026-10-16 **W8 sfdp implementer (fresh)** — worktree
+  `/home/nzinfo/worktrees/w8-sfdp`, branch `w8-sfdp` @ a9c4e93 (4
+  commits landed: sparse slices / QuadTree / clippy / Multilevel+R4
+  shuffle) + the dead predecessor's WIP (cli.rs, gvc.rs,
+  neato/engine.rs, sfdp/mod.rs modified; postprocess.rs,
+  spring_electrical.rs untracked) inherited as suspect-to-verify.
+  Brief `docs/specs/2026-10-08-w8-brief.md` + spec R1-R5.  The last
+  M2 engine; closes M2 on landing.
+- 2026-10-16 **officials supervisor relaunched** —
+  `/tmp/officials-supervisor.sh` ENGINES="circo fdp" (the rebuilt
+  script; the old instance + logs died in the reboot).  circo first,
+  then fdp; one engine at a time; stops per engine on the
+  BASELINE-append or 2.0-ceiling terminal condition.
+- closed 2026-10-08: W7 fdp implementer (residue @ 92a3af3), W7
+  witness (PASS, ledger #49), sfdp distill (spec + rulings @
+  e6d06b0), W8 implementer #1 (died at the 429 wall mid-plugin-
+  wiring; WIP inherited by the fresh dispatch).
