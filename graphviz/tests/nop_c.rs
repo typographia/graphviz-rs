@@ -719,14 +719,25 @@ fn nop_failure_diagnostics_in_c_order() {
 #[test]
 fn layout_reports_unimplemented_engines() {
     let mut g = parse_dot("digraph{a}").expect("parse");
+    // W8 landed sfdp behind the plugin table (the real multilevel
+    // spring-electrical layout), so the boundary list drops to {fdp} —
+    // the last unported engine.  (fdp left the list at W7, circo at W6.)
     // T1 moved the failure type to `crate::layout` with the contract;
     // `Unimplemented` now carries the engine's canonical spelling, which
-    // is exactly the text the CLI's boundary message prints.  (fdp left
-    // the list at W7, circo at W6.)
+    // is exactly the text the CLI's boundary message prints
     assert_eq!(
-        layout(&mut g, Engine::Sfdp),
-        Err(LayoutFailure::Unimplemented(Engine::Sfdp.name()))
+        layout(&mut g, Engine::Fdp),
+        Err(LayoutFailure::Unimplemented(Engine::Fdp.name()))
     );
+}
+
+/// Sfdp landed at W8 behind the plugin table; this entry routes to it
+/// identically — the multilevel spring-electrical layout runs and fills
+/// the rows (the circo_layout_is_landed shape).
+#[test]
+fn sfdp_layout_is_landed() {
+    let mut g = parse_dot("digraph { a -> b; b -> c; c -> a }").expect("parse");
+    layout(&mut g, Engine::Sfdp).expect("sfdp layout");
 }
 
 /// Circo landed at W6 behind the plugin table; this entry routes to it
