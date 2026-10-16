@@ -491,7 +491,14 @@ fn interact(
             interact(tree, kids[i as usize], q2, false, x, force, bh, p, kp, counts, cell_force);
         }
     } else {
-        debug_assert!(!n2_empty);
+        // :237-241 — this arm IS C's `!l2` branch: the reachable state is
+        // l1 non-empty + l2 EMPTY (l2 non-empty already returned in the
+        // leaf-leaf block above).  The inverted polarity fired on a
+        // C-reachable, C-handled state (q1 leaf, q2 internal, w1==w2 —
+        // Heawood under -Gquadtree=fast panicked where the reference
+        // exits rc 1).  C's own assert(0) (:242) is the BOTH-leaves case,
+        // which the leaf-leaf block above catches.
+        debug_assert!(n2_empty);
         let kids = tree.nodes[q2 as usize].qts.clone();
         for i in 0..(1 << dim) as i32 {
             interact(tree, kids[i as usize], q1, false, x, force, bh, p, kp, counts, cell_force);
