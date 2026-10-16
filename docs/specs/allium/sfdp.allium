@@ -601,11 +601,15 @@ rule SfdpRngStreamOrder {
     --     EACH COMPONENT.  The coarsest level runs first (random_start
     --     still true, srand(123) + dim*n drand() draws); after the first
     --     prolongate the ladder sets ctrl->random_start = false (:1158),
-    --     so the FINER levels do NOT re-init coordinates but STILL call
-    --     srand(123) (the `if (ctrl->random_start)` guard only wraps the
-    --     draw loop, not the srand - so the stream resets at every level
-    --     even when no draws happen on finer levels).  Further drand()
-    --     consumers AFTER init, on each level: prolongate's edge jitter
+    --     so the FINER levels neither re-init coordinates NOR re-seed:
+    --     CORRECTED 2026-10-17 (W8 review; the earlier wording claimed
+    --     srand sits outside the guard - it does NOT): at all four sites
+    --     `srand(ctrl->random_seed)` is INSIDE `if
+    --     (ctrl->random_start) {` together with the draw loop (verified
+    --     first-hand at :282-285/:422-425/:557-560/:718-721), so after
+    --     random_start = false the stream simply CONTINUES from wherever
+    --     the previous draws left it.  Further drand() consumers AFTER
+    --     init, on each level: prolongate's edge jitter
     --     `delta*(drand() - 0.5)` (:848, drawn in the R->m row/column
     --     traversal, one per restricted-matrix entry beyond the diagonal
     --     :843-851); post_process.c:330 (`72 * drand()` when the stress
@@ -614,15 +618,15 @@ rule SfdpRngStreamOrder {
     --   The interleaving is therefore: [coarsening rand() shuffle on the
     --   process-start stream] THEN [srand(123) + dim*n drand() at the
     --   coarsest level] THEN [prolongate jitter drand() after refine]
-    --   THEN [srand(123) again at each finer level (no coords drawn)] THEN
-    --   [post_process drand() draws on whatever the last srand(123) left
-    --   the stream at].  Every count is float-terminated and per-graph
-    --   deterministic; the port must hold the rand() state in engine state
-    --   (not a global) and reproduce this exact site order.
+    --   THEN [post_process drand() draws continuing that same stream -
+    --   no re-seed at finer levels].  Every count is float-terminated
+    --   and per-graph deterministic; the port must hold the rand()
+    --   state in engine state (not a global) and reproduce this exact
+    --   site order.
 
     ensures:
         coarsening_shuffle_precedes_first_seed(run)
-        and srand_restarts_at_every_kernel_entry(run)
+        and srand_gated_by_random_start(run)
         and random_start_gates_draws_only(run)
         and prolongate_jitter_after_refine(run)
         and postprocess_draws_on_last_seeded_stream(run)
