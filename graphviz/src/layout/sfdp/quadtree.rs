@@ -258,9 +258,6 @@ impl QuadTree {
             distances,
             counts,
         );
-        if dbg {
-            eprintln!("DBG qsn out nsuper={} c0={:.17} w0={:.17} d0={:.17} counts={:.17}", nsuper, center.first().copied().unwrap_or(-9.0), supernode_wgts.first().copied().unwrap_or(-9.0), distances.first().copied().unwrap_or(-9.0), counts);
-        }
         nsuper
     }
 
