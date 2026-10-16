@@ -1086,6 +1086,9 @@ pub fn run(argv: Vec<String>) -> i32 {
     // one invocation = one process: the neato family's process RNG streams
     // start at C's process-start state
     crate::common::rng::reset_process_streams();
+    // one invocation = one C process: the remove_overlap stub's once flag
+    // (overlap.c:591) starts unset
+    crate::layout::sfdp::reset_overlap_stub();
     let argv0 = argv.first().map(String::as_str);
     let mut warnings = Vec::new();
     let scanned = scan_args(&argv, &mut warnings);

@@ -430,6 +430,14 @@ struct CircoEngine;
 /// (PROBE P13).
 struct FdpEngine;
 
+/// The sfdp plugin object (W8): the multilevel spring-electrical engine
+/// (`crate::layout::sfdp::sfdp_layout` = sfdpinit.c's `sfdp_layout`).
+/// The registered features are `neatogen_features = {0}` (the sfdp row,
+/// gvlayout_neato_layout.c:115), so `graph_init` runs with
+/// `use_rankdir = false` — `GD_flip = 0` and rankdir is INERT end to end
+/// (the twopi/circo shape).
+struct SfdpEngine;
+
 /// The M0/M1 boundary as a plugin: a real upstream layout this build has not
 /// ported. Its `layout` is the loud refusal — upstream *succeeds* here
 /// (probed `-Kneato -Tcanon` on a pos-less graph), so the port refuses to
@@ -443,7 +451,7 @@ static PATCHWORK_PLUGIN: PatchworkEngine = PatchworkEngine;
 static OSAGE_PLUGIN: OsageEngine = OsageEngine;
 static NEATO_PLUGIN: NeatoEngine = NeatoEngine;
 static FDP_PLUGIN: FdpEngine = FdpEngine;
-static SFDP_PLUGIN: UnportedEngine = UnportedEngine(Engine::Sfdp);
+static SFDP_PLUGIN: SfdpEngine = SfdpEngine;
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 static CIRCO_PLUGIN: CircoEngine = CircoEngine;
 
@@ -558,6 +566,21 @@ impl LayoutEngine for CircoEngine {
     fn cleanup(&self, _g: &mut Graph) {}
 }
 
+impl LayoutEngine for SfdpEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        // sfdp_layout (sfdpinit.c:226-295) — the multilevel pipeline; Nop
+        // is never read on this path (PROBE P13, the fdp shape)
+        crate::layout::sfdp::sfdp_layout(g, ctx)
+    }
+
+    /// `gvlayout_engine_s.cleanup` — vtable fidelity (P25).  C's
+    /// `sfdp_cleanup` (sfdpinit.c:297-308) frees the edge/node records
+    /// only *after* emit (gvFreeLayout, gvlayout.c:113-115); Rust ownership
+    /// drops the engine's tables with the `layout()` call — the documented
+    /// no-op analog (the circo twin).
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+
 impl LayoutEngine for UnportedEngine {
     fn layout(&self, _g: &mut Graph, _ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         Err(LayoutFailure::Unimplemented(self.0.name()))
@@ -609,6 +632,7 @@ pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
         Engine::Neato => &NEATO_PLUGIN,
         Engine::Circo => &CIRCO_PLUGIN,
         Engine::Fdp => &FDP_PLUGIN,
+        Engine::Sfdp => &SFDP_PLUGIN,
         other => return Err(LayoutFailure::Unimplemented(other.name())),
     };
     plugin.layout(g, &mut ctx)

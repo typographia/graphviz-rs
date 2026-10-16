@@ -319,7 +319,7 @@ pub(crate) fn neato_model(g: &Graph, ctx: &mut LayoutCtx) -> i32 {
 
 /// `getPackModeInfo` (pack.c:1256-1258) — the neato engine's own `agget`
 /// read (no GD defaults on this path).
-fn get_pack_mode_info(
+pub(crate) fn get_pack_mode_info(
     g: &Graph,
     pinfo: &mut crate::layout::support::pack::PackInfo,
 ) -> crate::layout::support::pack::PackMode {
@@ -1019,7 +1019,7 @@ fn sgd_layout(
 /// The `width_in`/`height_in` AdjustNode feeds ride `dims` — C's adjust
 /// family reads the poly_init-sized `ND_width`/`ND_height` (shapes.c:2372-
 /// 2378 write the sized bb back in inches), not the raw attributes.
-fn engine_node_shape(
+pub(crate) fn engine_node_shape(
     g: &Graph,
     id: usize,
     info: &crate::layout::neato::router::NodeShapeInfo,
@@ -1079,7 +1079,7 @@ fn samplepoints_attr(g: &Graph, id: usize) -> Option<i64> {
 /// solver path's own positions ride the same rows, so the shape mirrors C's
 /// ND_pos indirection; PERF(port): a per-scope id table if this ever shows.
 #[allow(clippy::too_many_arguments)]
-fn run_adjust(
+pub(crate) fn run_adjust(
     g: &Graph,
     scope: &Scope,
     #[allow(unused_variables)] // the solver state's ED_dist/Epsilon ride the rows
@@ -1637,7 +1637,7 @@ fn single_path(
 
 /// The component scope from an induced subgraph path: the scope's edge set
 /// is the root images of the installed clones (the (tail, head, key) map).
-fn scope_from_path(g: &Graph, path: &[usize]) -> Scope {
+pub(crate) fn scope_from_path(g: &Graph, path: &[usize]) -> Scope {
     if path.is_empty() {
         return Scope::root(g);
     }
@@ -2189,7 +2189,10 @@ pub(crate) fn geometry_stage(
     // spline_edges0(g, true): the aspect pass (ND_coord = 72 * ND_pos after
     // _neato_set_aspect's ratio machinery — a no-op without `ratio`), then
     // the router
-    let _ = neato_set_aspect_engine(g, scope, tables, coords, &bb);
+    let moved = neato_set_aspect_engine(g, scope, tables, coords, &bb);
+    if std::env::var("W8_DEBUG").is_ok() {
+        eprintln!("DBG geom post-aspect moved={} coords0={:?} bb={:?}", moved, coords[0], bb);
+    }
     let outcome = crate::layout::neato::router::spline_edges_engine(
         g,
         scope,
@@ -2217,7 +2220,7 @@ pub(crate) fn geometry_stage(
 /// arm, utils.c:669-671): `addLabelBB(bb, ED_label(e), flip)` for a set
 /// record — the self-arc members' rows.  The record's dimen comes from the
 /// same init the PostState build runs.
-fn grow_bb_by_set_labels(
+pub(crate) fn grow_bb_by_set_labels(
     g: &Graph,
     ei: usize,
     label_pos: Option<Pt>,
