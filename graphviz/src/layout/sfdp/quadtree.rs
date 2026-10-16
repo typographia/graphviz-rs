@@ -258,13 +258,18 @@ impl QuadTree {
             distances,
             counts,
         );
+        if dbg {
+            eprintln!("DBG qsn out nsuper={} c0={:.17} w0={:.17} d0={:.17} counts={:.17}", nsuper, center.first().copied().unwrap_or(-9.0), supernode_wgts.first().copied().unwrap_or(-9.0), distances.first().copied().unwrap_or(-9.0), counts);
+        }
         nsuper
     }
 
-    /// `QuadTree_get_supernodes_internal` (QuadTree.c:52-93).  The `counts`
-    /// increment at :56 fires BEFORE the null check — the port's `qi >= 0`
-    /// keeps the same count (the caller never passes a null root, but the
-    /// recursion's absent children skip the increment entirely in C).
+    /// `QuadTree_get_supernodes_internal` (QuadTree.c:52-93).  LOAD-BEARING:
+    /// the `counts` increment at :56 fires BEFORE the null check — C
+    /// recurses into all `1<<dim` child slots including NULL ones, and each
+    /// NULL child still bumps `counts` (oracle: sdh's first call is
+    /// counts=29 ref vs 21 with the check-first order).  The port returns
+    /// early on absent slots but must count them.
     #[allow(clippy::too_many_arguments)]
     fn get_supernodes_internal(
         &self,
@@ -278,10 +283,10 @@ impl QuadTree {
         distances: &mut Vec<f64>,
         counts: &mut f64,
     ) {
+        *counts += 1.0;
         if qi < 0 {
             return;
         }
-        *counts += 1.0;
         let qt = &self.nodes[qi as usize];
         let dim = qt.dim;
         for l in &qt.l {
