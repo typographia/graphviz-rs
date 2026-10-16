@@ -1543,6 +1543,55 @@ single-entry `gvlayout` plugin API:
       R1-R5 @ e6d06b0, the pre-srand shuffle folded into rng-contract
       @ 2412366, brief @ 4407df1, implementer dispatched on
       w8-sfdp; its landing closes M2 → the optimization phase.
+
+  50. *W8 (sfdp) close ledger (2026-10-17, controller-run close):* the
+      wave that CLOSES M2 — lib/sfdpgen (six .c files) + the lib/sparse
+      slices sfdp alone drives (QuadTree 690, the CSR SparseMatrix
+      core, general.c) + Multilevel + post_process, 17 commits ff'd @
+      **97e3717** (the branch predates W7's merge; the rebase sequence
+      resolved the gvc.rs FdpEngine×SfdpEngine seam in both engines'
+      favor).  **The restart**: the first implementer died at the 429
+      wall mid-plugin-wiring; the reboot severed it; the fresh
+      implementer inherited 4 commits + a 6-file WIP and found **8 real
+      divergences in the WIP** (all C-anchored fixes: the sparse row-
+      pointer law, the PATTERN arms, the SIGNED mask compares, copy's
+      ia[m] sizing, solve_at's real dim, multilevel's nz0-after-chunk +
+      the last-successful-*cA accumulate) plus transcribed VERBATIM the
+      **average_edge_length missing-`+k` upstream quirk**
+      (spring_electrical.c:163 `coord[dim*ja[j]]` — gdb-verified K on
+      the 3-cycle; DO NOT REPAIR).  **Review + witness in parallel**
+      (the W7 pattern): reviewer 1 BLOCKER + 1 MUST + 1 spec SHOULD;
+      witness PASS all claims.  The BLOCKER: the interact ladder's
+      `!l2` arm had its debug-assert polarity INVERTED —
+      `-Gquadtree=fast Heawood` panicked rc 101 on a C-reachable,
+      C-handled state; fixed 6d87528→7f3a2b6 with a live-oracle
+      fast-kernel pin PROVEN pin-fails-on-BASE (the pre-fix binary
+      fails it).  Why it survived: the fast/hybrid kernels were never
+      run under debug assertions — the corpus legs all take NORMAL.
+      The MUST: a W8_DEBUG eprintln leftover, stripped.  The SHOULD
+      (controller-tended @ 59e3840): sfdp.allium's RNG rule claimed
+      srand sits outside the random_start guard — FALSE at all four
+      sites, corrected with the first-hand verification.  **The
+      DEV-004 row** `sfdp|plain|Latin1.gv` landed controller-side
+      @ 6fcfd95 (5 runs/5 md5s re-verified).  **Gates (controller
+      re-run, rebased branch + master battery, identical numbers)**:
+      debug 491/0, release 490/0, ignored 192/0, clippy 0, sweep
+      sfdp+fdp+neato+dot **1936/1940 + 4 DEV-004 skips + 0 failures**
+      (sfdp 484/485 + 1 named skip = fully accounted), randiff sfdp
+      600/600.  **The sfdp golden groups are 1/1/1 BY C'S OWN EXIT
+      CODES** — the stub makes every non-empty graph exit rc 1, and
+      generate_corpus.sh lands rc-0 outputs only (the M0 nop-era
+      convention); the sweep + randiff are sfdp's live byte gates;
+      recorded so nobody mistakes 1/1/1 for a generation failure.
+      **UnportedEngine RETIRED** — the dispatch is total over all 8
+      engines; nop_c's unported list pin asserts EMPTY; the M2 close
+      condition is code, not a doc claim.  **M2 CODE STATE: COMPLETE.**
+      Remaining before the optimization phase: the officials rows
+      (circo → fdp → sfdp, the supervisor runs them serially; circo's
+      crossings-l ref leg ~66 min, the timing phase is multi-day per
+      engine) + per-engine TOTAL ≤ 2.0 checks.  Then the optimization
+      phase (every engine ratio_perf ≤ 1.0; patchwork 1.02 the known
+      offender) → the production gate.
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
