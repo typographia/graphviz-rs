@@ -92,14 +92,18 @@ impl Matrix {
         for i in 0..m {
             a.ia[i + 1] += a.ia[i];
         }
-        // :449-452 — the scatter, in input order (the running row cursor)
-        let mut cursor: Vec<i32> = a.ia.clone();
+        // :446-452 — the scatter MUTATES ia in place (C's
+        // `a[ia[irn[i]]] = val[i]; ja[ia[irn[i]]++] = jcn[i]`): after the
+        // loop each ia[i] is row i's END.  Do NOT scatter through a
+        // separate cursor — the final shift below is only correct against
+        // the mutated ia (oracle-caught: a separate cursor left every row
+        // pointer off by one row).
         for i in 0..nz {
             let r = irn[i] as usize;
-            let slot = cursor[r] as usize;
+            let slot = a.ia[r] as usize;
             a.a[slot] = val[i];
             a.ja[slot] = jcn[i];
-            cursor[r] += 1;
+            a.ia[r] += 1;
         }
         // :453-454 — shift the counters back into row pointers
         for i in (1..=m).rev() {
@@ -159,15 +163,22 @@ impl Matrix {
         for i in 0..n {
             b.ia[i + 1] += b.ia[i];
         }
-        // :90-96 — the stable scatter (per row in order)
-        let mut cursor: Vec<i32> = b.ia.clone();
+        // :90-96 — the stable scatter MUTATES ib in place (C's
+        // `jb[ib[ja[j]]] = i; b[ib[ja[j]]++] = a[j]`); the final shift
+        // (:121-122) is only correct against the mutated ib — do NOT
+        // scatter through a separate cursor.
         for i in 0..m {
             for j in self.ia[i]..self.ia[i + 1] {
                 let jj = self.ja[j as usize] as usize;
-                let slot = cursor[jj] as usize;
+                let slot = b.ia[jj] as usize;
                 b.ja[slot] = i as i32;
-                b.a[slot] = self.a[j as usize];
-                cursor[jj] += 1;
+                // :91-93 — the value store only on the REAL arm (a PATTERN
+                // matrix carries no `a` at all — the get_real_adjacency_
+                // matrix_symmetrized path transposes a pattern copy)
+                if self.ty == MatType::Real {
+                    b.a[slot] = self.a[j as usize];
+                }
+                b.ia[jj] += 1;
             }
         }
         // :121-122
@@ -242,13 +253,19 @@ impl Matrix {
 
     /// `SparseMatrix_copy` (SparseMatrix.c:1163-1177).
     pub(crate) fn copy(&self) -> Matrix {
-        let mut b = Matrix::new(self.m, self.n, self.nz, self.ty);
+        // C sizes the copy by ia[A->m] (:1168-1172), NOT by the allocated
+        // ja/a capacity — the producers (multiply/multiply3) leave the
+        // arrays over-allocated past nz.  The nz field rides ia[m] too.
+        let nz = self.ia[self.m] as usize;
+        let mut b = Matrix::new(self.m, self.n, nz, self.ty);
         b.ia.copy_from_slice(&self.ia);
-        b.ja[..self.ia[self.m] as usize].copy_from_slice(&self.ja[..self.ia[self.m] as usize]);
-        b.a.copy_from_slice(&self.a);
+        b.ja.copy_from_slice(&self.ja[..nz]);
+        if self.ty == MatType::Real {
+            b.a.copy_from_slice(&self.a[..nz]);
+        }
         b.is_pattern_symmetric = self.is_pattern_symmetric;
         b.is_symmetric = self.is_symmetric;
-        b.nz = self.nz;
+        b.nz = nz;
         b
     }
 
@@ -300,16 +317,19 @@ impl Matrix {
         }
     }
 
-    /// `SparseMatrix_add` (SparseMatrix.c:517-616), REAL arm — A's entries
-    /// in order, then B's new columns appended in B's order; shared columns
-    /// sum in place.  The mask stamps absolute nz positions and compares
-    /// against `ic[i]` (:550-561).
+    /// `SparseMatrix_add` (SparseMatrix.c:517-616) — A's entries in order,
+    /// then B's new columns appended in B's order; shared columns sum in
+    /// place.  The mask stamps absolute nz positions and compares against
+    /// `ic[i]` (:550-561).  The PATTERN arm (:594-608) merges the sparsity
+    /// only (no values — the get_real_adjacency_matrix_symmetrized path
+    /// adds two pattern copies).
     pub(crate) fn add(a: &Matrix, b: &Matrix) -> Matrix {
-        debug_assert!(a.ty == MatType::Real && b.ty == MatType::Real);
+        debug_assert!(a.ty == b.ty);
+        let pattern = a.ty == MatType::Pattern;
         let m = a.m;
         let n = a.n;
         let nzmax = a.nz + b.nz;
-        let mut c = Matrix::new(m, n, nzmax, MatType::Real);
+        let mut c = Matrix::new(m, n, nzmax, a.ty);
         let mut mask = vec![-1i32; n as usize];
         let mut nz: usize = 0;
         c.ia[0] = 0;
@@ -318,16 +338,20 @@ impl Matrix {
                 let jj = j as usize;
                 mask[a.ja[jj] as usize] = nz as i32;
                 c.ja[nz] = a.ja[jj];
-                c.a[nz] = a.a[jj];
+                if !pattern {
+                    c.a[nz] = a.a[jj];
+                }
                 nz += 1;
             }
             for j in b.ia[i]..b.ia[i + 1] {
                 let jj = j as usize;
                 if mask[b.ja[jj] as usize] < c.ia[i] {
                     c.ja[nz] = b.ja[jj];
-                    c.a[nz] = b.a[jj];
+                    if !pattern {
+                        c.a[nz] = b.a[jj];
+                    }
                     nz += 1;
-                } else {
+                } else if !pattern {
                     c.a[mask[b.ja[jj] as usize] as usize] += b.a[jj];
                 }
             }
@@ -401,7 +425,9 @@ impl Matrix {
                 for k in b.ia[jj]..b.ia[jj + 1] {
                     let bj = k as usize;
                     let jc = b.ja[bj] as usize;
-                    if (mask[jc] as usize) < c.ia[i] as usize {
+                    // :737 — SIGNED compare: a stale -(i)-2 stamp or the -1 init is
+                    // always "new" (C compares ints, not sizes)
+                    if mask[jc] < c.ia[i] {
                         mask[jc] = nz as i32;
                         c.ja[nz] = b.ja[bj];
                         c.a[nz] = a.a[ajj] * b.a[bj];
@@ -456,7 +482,8 @@ impl Matrix {
                     for k in c.ia[ll]..c.ia[ll + 1] {
                         let ck = k as usize;
                         let kc = c.ja[ck] as usize;
-                        if (mask[kc] as usize) < d.ia[i] as usize {
+                        // :826 — SIGNED compare (see multiply)
+                        if mask[kc] < d.ia[i] {
                             mask[kc] = nz as i32;
                             d.ja[nz] = c.ja[ck];
                             d.a[nz] = a.a[ajj] * b.a[bl] * c.a[ck];
