@@ -790,13 +790,9 @@ fn merge_outcomes(g: &Graph, outcomes: &[GeometryOutcome]) -> Merged {
 /// The merged emit rows (see [`merge_outcomes`]).
 struct Merged {
     splines: Vec<Option<crate::cgraph::model::Spline>>,
-    #[allow(dead_code)]
     head_label_pos: Vec<Option<Pt>>,
-    #[allow(dead_code)]
     tail_label_pos: Vec<Option<Pt>>,
-    #[allow(dead_code)]
     head_label_set: Vec<bool>,
-    #[allow(dead_code)]
     tail_label_set: Vec<bool>,
     label_pos: Vec<Option<Pt>>,
     label_set: Vec<bool>,
@@ -884,6 +880,13 @@ fn build_post_and_attach(
             }
         },
     };
+    // the GD_has_labels bits ride the RECORDS' existence (utils.c:537-548)
+    if merged.head_label_pos.iter().any(|p| p.is_some()) {
+        st.has_labels |= crate::cgraph::model::has_labels::HEAD_LABEL;
+    }
+    if merged.tail_label_pos.iter().any(|p| p.is_some()) {
+        st.has_labels |= crate::cgraph::model::has_labels::TAIL_LABEL;
+    }
     let mut sink: neato_post::DiagSink = Vec::new();
     // :294 — dotneato_postprocess = gv_postprocess(g, 1)
     neato_post::gv_postprocess(&mut sink, &mut st, true);
@@ -922,11 +925,14 @@ fn build_post_and_attach(
             bb: st.graphs[0].bb,
         });
         g.layout.edge_label_pos[i] = st.edges[i].label.as_ref().map(|l| l.pos);
-        g.layout.head_label_pos[i] = st.edges[i].head_label.as_ref().map(|l| l.pos);
-        g.layout.tail_label_pos[i] = st.edges[i].tail_label.as_ref().map(|l| l.pos);
+        // the head/tail rows ride the MERGED router records (the neato
+        // attach's shape, engine.rs:2036-2039) — the PostState's
+        // head_label/tail_label rows are not the transport here
+        g.layout.head_label_pos[i] = merged.head_label_pos[i];
+        g.layout.tail_label_pos[i] = merged.tail_label_pos[i];
         g.layout.edge_label_set[i] = st.edges[i].label.as_ref().is_some_and(|l| l.set);
-        g.layout.head_label_set[i] = st.edges[i].head_label.as_ref().is_some_and(|l| l.set);
-        g.layout.tail_label_set[i] = st.edges[i].tail_label.as_ref().is_some_and(|l| l.set);
+        g.layout.head_label_set[i] = merged.head_label_set[i];
+        g.layout.tail_label_set[i] = merged.tail_label_set[i];
         g.layout.edge_xlabel_pos[i] = st.edges[i]
             .xlabel
             .as_ref()
