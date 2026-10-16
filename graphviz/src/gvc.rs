@@ -438,12 +438,6 @@ struct FdpEngine;
 /// (the twopi/circo shape).
 struct SfdpEngine;
 
-/// The M0/M1 boundary as a plugin: a real upstream layout this build has not
-/// ported. Its `layout` is the loud refusal — upstream *succeeds* here
-/// (probed `-Kneato -Tcanon` on a pos-less graph), so the port refuses to
-/// fake that output and reports [`LayoutFailure::Unimplemented`].
-struct UnportedEngine(Engine);
-
 static DOT_PLUGIN: DotEngine = DotEngine;
 static NOP1_PLUGIN: NopEngine = NopEngine(1);
 static NOP2_PLUGIN: NopEngine = NopEngine(2);
@@ -581,14 +575,6 @@ impl LayoutEngine for SfdpEngine {
     fn cleanup(&self, _g: &mut Graph) {}
 }
 
-impl LayoutEngine for UnportedEngine {
-    fn layout(&self, _g: &mut Graph, _ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-        Err(LayoutFailure::Unimplemented(self.0.name()))
-    }
-
-    fn cleanup(&self, _g: &mut Graph) {}
-}
-
 /// Lays out `g` in place, engine by engine — the pre-`Job` entry the tests
 /// use. The nop engines parse every node's `pos` into
 /// [`crate::cgraph::model::Layout::pos_attr`] (the raw `ND_pos` cache the
@@ -633,7 +619,6 @@ pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
         Engine::Circo => &CIRCO_PLUGIN,
         Engine::Fdp => &FDP_PLUGIN,
         Engine::Sfdp => &SFDP_PLUGIN,
-        other => return Err(LayoutFailure::Unimplemented(other.name())),
     };
     plugin.layout(g, &mut ctx)
 }
