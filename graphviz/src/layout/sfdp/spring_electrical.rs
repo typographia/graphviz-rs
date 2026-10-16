@@ -19,7 +19,7 @@ use super::multilevel::{multilevel_new, Level};
 use super::quadtree::QuadTree;
 use super::sparse::{distance, distance_cropped, MatType, Matrix, MINDIST};
 use crate::common::rng::GlibcRand;
-use crate::layout::{Diagnostics, LayoutCtx};
+use crate::layout::LayoutCtx;
 
 /// spring_electrical.c:36.
 pub(crate) const C: f64 = 0.2;
@@ -68,6 +68,9 @@ pub(crate) struct Ctrl {
     pub overlap: i32,
     pub do_shrinking: bool,
     pub tscheme: i32,
+    // dead-by-build: consumed only by the remove_overlap stub's arguments
+    // (overlap.c:598 (void) initial_scaling) — recorded for the shape
+    #[allow(dead_code)]
     pub initial_scaling: f64,
     pub rotation: f64,
     pub edge_labeling_scheme: i32,
@@ -146,7 +149,9 @@ impl OnedOptimizer {
         } else {
             debug_assert!(i < MAX_I);
             if self.work[i] < self.work[i + 1] && self.i > 0 {
-                self.i = 0.max(self.i.wrapping_sub(1));
+                // C's MAX(0, i-1) — the i > 0 guard makes the clamp
+                // redundant
+                self.i -= 1;
             } else {
                 self.i += 1;
                 self.direction = OPT_UP;
@@ -502,6 +507,7 @@ fn spring_electrical_embedding_slow(
 /// NORMAL kernel (the default): brute-force repulsion below
 /// `quadtree_size` 45, `QuadTree_get_supernodes` above.
 #[allow(clippy::too_many_lines)]
+#[allow(unused_assignments)] // nsuper_avg/counts_avg reset per iteration (C :565-566)
 fn spring_electrical_embedding(
     dim: usize,
     a0: &Matrix,
@@ -959,6 +965,9 @@ fn pcp_rotate(n: usize, dim: usize, x: &mut [f64]) {
 /// `rotate` (spring_electrical.c:930-958) — the user `rotation` about the
 /// centroid.  The radian is the TRUNCATED `3.14159/180` (:933), a
 /// load-bearing constant, NOT M_PI/180.
+// the truncated 3.14159/180 is LOAD-BEARING (C :933 spells the literal —
+// NOT M_PI/180), so the approx_constant lint is silenced at the anchor
+#[allow(clippy::approx_constant)]
 fn rotate(n: usize, dim: usize, x: &mut [f64], angle: f64) {
     debug_assert_eq!(dim, 2);
     let radian = 3.14159 / 180.0;

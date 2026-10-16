@@ -712,23 +712,28 @@ fn nop_failure_diagnostics_in_c_order() {
     }
 }
 
-/// The non-M0 engines report the boundary through `layout` as well.  (The
-/// dot engine left this list at M1 T2, Patchwork at W2, Osage at W3, and
-/// Twopi at W4: each landed engine's contract is its real layout now —
-/// pinned in patchwork_c.rs / twopi_c.rs / nop_c.rs.)
+/// The unported list is now EMPTY (M2 closed at W8): dot, patchwork,
+/// osage, twopi, circo, neato, fdp and sfdp all dispatch to real layouts.
+/// This pin walks the full dispatch and asserts no engine reports the
+/// `Unimplemented` boundary anymore.
 #[test]
 fn layout_reports_unimplemented_engines() {
     let mut g = parse_dot("digraph{a}").expect("parse");
-    // W8 landed sfdp behind the plugin table (the real multilevel
-    // spring-electrical layout), so the boundary list drops to {fdp} —
-    // the last unported engine.  (fdp left the list at W7, circo at W6.)
-    // T1 moved the failure type to `crate::layout` with the contract;
-    // `Unimplemented` now carries the engine's canonical spelling, which
-    // is exactly the text the CLI's boundary message prints
-    assert_eq!(
-        layout(&mut g, Engine::Fdp),
-        Err(LayoutFailure::Unimplemented(Engine::Fdp.name()))
-    );
+    for engine in [
+        Engine::Dot,
+        Engine::Patchwork,
+        Engine::Osage,
+        Engine::Twopi,
+        Engine::Circo,
+        Engine::Neato,
+        Engine::Fdp,
+        Engine::Sfdp,
+    ] {
+        assert_ne!(
+            layout(&mut g, engine),
+            Err(graphviz::layout::LayoutFailure::Unimplemented(engine.name()))
+        );
+    }
 }
 
 /// Sfdp landed at W8 behind the plugin table; this entry routes to it

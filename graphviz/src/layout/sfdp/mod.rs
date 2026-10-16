@@ -487,7 +487,7 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
                 adjust_unit(g, &scope, &am, &mut pos, &tables, ctx)?;
             }
             let mut nodeinit = NodeInit { pos, z: Vec::new(), pins: Vec::new() };
-            let mut outcome = geometry_stage(
+            let outcome = geometry_stage(
                 g,
                 &scope,
                 &mut tables,
@@ -497,7 +497,6 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
                 &mut nodeinit,
                 &mut ctx.diagnostics,
             )?;
-            pos = nodeinit.pos;
             outcomes.push(outcome);
         } else {
             // :274-287 — the multi-component path
@@ -526,7 +525,7 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
                 let _ = state::set_edge_type(g, EDGETYPE_LINE);
                 // :285
                 let mut nodeinit = NodeInit { pos: pos.clone(), z: Vec::new(), pins: Vec::new() };
-                let mut outcome = geometry_stage(
+                let outcome = geometry_stage(
                     g,
                     &scope,
                     &mut tables,
