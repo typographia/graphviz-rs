@@ -2169,17 +2169,31 @@ pub(crate) fn geometry_stage(
     let mut bb = compute_bb_at(&nodes, tables, coords);
 
     // the noTranslate branch's translate (spline_edges only):
-    // spline_edges (neatosplines.c:841-848) — `ND_pos -= PS2INCH(bb.LL)` on
-    // the INCH positions is `ND_coord -= bb.LL` on the POINT coords (the
-    // same shift), and shiftClusters/translateG move the boxes by bb.LL
+    // spline_edges (neatosplines.c:842-848) subtracts PS2INCH(bb.LL) —
+    // bb.LL/72 — from the INCH ND_pos, and ND_coord is re-derived
+    // afterwards (neato_set_aspect, neatosplines.c:1117-1120:
+    // ND_coord = POINTS_PER_INCH * ND_pos).  The rounding of that
+    // inch-space round-trip is LOAD-BEARING: 72*(pos − LL/72) differs
+    // from 72*pos − LL by ~2^-47, which -Tdot/-Tgv's full-precision
+    // record `rects` expose (the records.gv 7.1054e-15 leg).  The
+    // translation therefore happens on positions.pos and the POINT
+    // coords are recomputed from the translated inches.
     if !no_translate {
-        // translateG/shiftClusters (neatosplines.c:819-848): the LL and UR
-        // both move by the offset (the width is preserved)
-        let (ox, oy) = (bb.0 .0, bb.0 .1);
+        // shiftClusters/translateG (neatosplines.c:827-830, :978-981): the
+        // LL and UR both move by the offset (the width is preserved)
+        let (ox, oy) = (bb.0 .0 / crate::common::shape::POINTS_PER_INCH as f64,
+                        bb.0 .1 / crate::common::shape::POINTS_PER_INCH as f64);
         for &n in &nodes {
-            coords[n].0 -= ox;
-            coords[n].1 -= oy;
+            positions.pos[n][0] -= ox;
+            positions.pos[n][1] -= oy;
         }
+        for &n in &nodes {
+            coords[n] = (
+                crate::common::shape::POINTS_PER_INCH as f64 * positions.pos[n][0],
+                crate::common::shape::POINTS_PER_INCH as f64 * positions.pos[n][1],
+            );
+        }
+        let (ox, oy) = (bb.0 .0, bb.0 .1);
         bb.0 .0 -= ox;
         bb.0 .1 -= oy;
         bb.1 .0 -= ox;
@@ -2189,7 +2203,7 @@ pub(crate) fn geometry_stage(
     // spline_edges0(g, true): the aspect pass (ND_coord = 72 * ND_pos after
     // _neato_set_aspect's ratio machinery — a no-op without `ratio`), then
     // the router
-    let moved = neato_set_aspect_engine(g, scope, tables, coords, &bb);
+    let moved = neato_set_aspect_engine(g, scope, tables, coords, &mut bb);
     if std::env::var("W8_DEBUG").is_ok() {
         eprintln!("DBG geom post-aspect moved={} coords0={:?} bb={:?}", moved, coords[0], bb);
     }
@@ -2272,7 +2286,7 @@ pub(crate) fn neato_set_aspect_engine(
     scope: &Scope,
     _tables: &crate::layout::neato::router::RouterTables,
     coords: &mut [Pt],
-    bb: &(Pt, Pt),
+    bb: &mut (Pt, Pt),
 ) -> bool {
     // `_neato_set_aspect` (neatosplines.c:1024-1102): root only; the ratio
     // kind from `setRatio` (input.c:578-598) and the `size` pair from
@@ -2331,7 +2345,7 @@ pub(crate) fn neato_set_aspect_engine(
         }
     });
     // the in-aspect translate: the caller already put bb.LL at the origin
-    let bb = *bb;
+
 
     let (xf, yf) = match ratio_kind {
         RatioKind::Fill => {
@@ -2374,7 +2388,8 @@ pub(crate) fn neato_set_aspect_engine(
 
     // the Nop>1 scaleEdge arm dies (Nop is 0 on the solver path); the node
     // scale — ND_pos(n) *= (xf, yf) — is the caller's coords table, and
-    // scaleBB rides the caller's post-routing bb recompute
+    // scaleBB (neatosplines.c:915-918) scales the graph bb by the same
+    // factors — GD_bb rides the caller's bb in/out
     if std::env::var("W5_DEBUG_SOLVER").is_ok() {
         eprintln!("ASPECT| xf={:.6} yf={:.6} bb_in=({:.4},{:.4})-({:.4},{:.4})", xf, yf, bb.0.0, bb.0.1, bb.1.0, bb.1.1);
     }
@@ -2382,5 +2397,10 @@ pub(crate) fn neato_set_aspect_engine(
         c.0 *= xf;
         c.1 *= yf;
     }
+    // :915-918 — scaleBB
+    bb.0.0 *= xf;
+    bb.0.1 *= yf;
+    bb.1.0 *= xf;
+    bb.1.1 *= yf;
     true
 }
