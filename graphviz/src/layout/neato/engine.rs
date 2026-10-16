@@ -2203,10 +2203,7 @@ pub(crate) fn geometry_stage(
     // spline_edges0(g, true): the aspect pass (ND_coord = 72 * ND_pos after
     // _neato_set_aspect's ratio machinery — a no-op without `ratio`), then
     // the router
-    let moved = neato_set_aspect_engine(g, scope, tables, coords, &mut bb);
-    if std::env::var("W8_DEBUG").is_ok() {
-        eprintln!("DBG geom post-aspect moved={} coords0={:?} bb={:?}", moved, coords[0], bb);
-    }
+    let _moved = neato_set_aspect_engine(g, scope, tables, coords, &mut bb);
     let outcome = crate::layout::neato::router::spline_edges_engine(
         g,
         scope,
