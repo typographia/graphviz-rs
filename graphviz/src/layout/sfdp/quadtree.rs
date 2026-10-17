@@ -305,8 +305,8 @@ impl QuadTree {
                 center.resize((*nsuper + 1) * dim, 0.0);
                 supernode_wgts.resize(*nsuper + 1, 0.0);
                 distances.resize(*nsuper + 1, 0.0);
-                let avg = qt.average.clone().expect("populated cell has an average");
-                center[*nsuper * dim..*nsuper * dim + dim].copy_from_slice(&avg);
+                let avg: &[f64] = qt.average.as_deref().expect("populated cell has an average");
+                center[*nsuper * dim..*nsuper * dim + dim].copy_from_slice(avg);
                 supernode_wgts[*nsuper] = qt.total_weight;
                 distances[*nsuper] = point_distance(&avg, pt, dim);
                 *nsuper += 1;
@@ -340,6 +340,7 @@ impl QuadTree {
         p: f64,
         kp: f64,
         counts: &mut [f64; 4],
+        cell_force: &mut Vec<Vec<f64>>,
     ) {
         let n = (self.nodes[0].n) as usize;
         let dim = self.nodes[0].dim;
@@ -347,11 +348,22 @@ impl QuadTree {
         for v in force.iter_mut().take(dim * n) {
             *v = 0.0;
         }
-        // the per-cell force scratch (`qt->data`, allocated lazily)
-        let mut cell_force: Vec<Vec<f64>> = self.nodes.iter().map(|_| Vec::new()).collect();
+        // the per-cell force scratch (`qt->data`, allocated lazily).  The
+        // buffer rides in from the caller and is reused across solver
+        // iterations (C rebuilds the tree — and qt->data with it — every
+        // iteration; the reuse is unobservable, every cell's forces are
+        // re-accumulated from zero below).  The per-cell Vecs keep their
+        // capacity across iterations (clear, not drop).
+        if cell_force.len() != self.nodes.len() {
+            cell_force.clear();
+            cell_force.resize(self.nodes.len(), Vec::new());
+        }
+        for v in cell_force.iter_mut() {
+            v.clear();
+        }
         // QuadTree_repulsive_force_interact(qt, qt, …) — root vs root
-        interact_pair(self, 0, 0, x, force, bh, p, kp, counts, &mut cell_force);
-        accumulate(self, 0, force, counts, &mut cell_force);
+        interact_pair(self, 0, 0, x, force, bh, p, kp, counts, cell_force);
+        accumulate(self, 0, force, counts, cell_force);
         for c in counts.iter_mut() {
             *c /= n as f64;
         }
@@ -409,9 +421,10 @@ fn interact(
     );
     if tree.nodes[q1 as usize].width + tree.nodes[q2 as usize].width < bh * dist {
         counts[0] += 1.0;
-        let x1 = tree.nodes[q1 as usize].average.clone().unwrap();
+        // borrowed reads — the C hands are raw pointers into the two cells
+        let x1: &[f64] = tree.nodes[q1 as usize].average.as_ref().unwrap();
         let w1 = tree.nodes[q1 as usize].total_weight;
-        let x2 = tree.nodes[q2 as usize].average.clone().unwrap();
+        let x2: &[f64] = tree.nodes[q2 as usize].average.as_ref().unwrap();
         let w2 = tree.nodes[q2 as usize].total_weight;
         debug_assert!(dist > 0.0);
         if cell_force[q1 as usize].len() != dim {
@@ -469,24 +482,25 @@ fn interact(
         tree.nodes[q2 as usize].l.is_empty(),
     );
     if same {
-        let kids = tree.nodes[q1 as usize].qts.clone();
+        // borrowed — the recursion takes the tree by shared reference
+        let kids = &tree.nodes[q1 as usize].qts;
         for i in 0..(1 << dim) as i32 {
             for j in i..(1 << dim) as i32 {
                 interact_pair(tree, kids[i as usize], kids[j as usize], x, force, bh, p, kp, counts, cell_force);
             }
         }
     } else if w1 > w2 && n1_empty {
-        let kids = tree.nodes[q1 as usize].qts.clone();
+        let kids = &tree.nodes[q1 as usize].qts;
         for i in 0..(1 << dim) as i32 {
             interact(tree, kids[i as usize], q2, false, x, force, bh, p, kp, counts, cell_force);
         }
     } else if w2 > w1 && n2_empty {
-        let kids = tree.nodes[q2 as usize].qts.clone();
+        let kids = &tree.nodes[q2 as usize].qts;
         for i in 0..(1 << dim) as i32 {
             interact(tree, kids[i as usize], q1, false, x, force, bh, p, kp, counts, cell_force);
         }
     } else if n1_empty {
-        let kids = tree.nodes[q1 as usize].qts.clone();
+        let kids = &tree.nodes[q1 as usize].qts;
         for i in 0..(1 << dim) as i32 {
             interact(tree, kids[i as usize], q2, false, x, force, bh, p, kp, counts, cell_force);
         }
@@ -499,7 +513,7 @@ fn interact(
         // exits rc 1).  C's own assert(0) (:242) is the BOTH-leaves case,
         // which the leaf-leaf block above catches.
         debug_assert!(n2_empty);
-        let kids = tree.nodes[q2 as usize].qts.clone();
+        let kids = &tree.nodes[q2 as usize].qts;
         for i in 0..(1 << dim) as i32 {
             interact(tree, kids[i as usize], q1, false, x, force, bh, p, kp, counts, cell_force);
         }

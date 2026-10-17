@@ -315,6 +315,10 @@ fn spring_electrical_embedding_fast(
     let crk = C.powf((2.0 - p) / 3.0) / k;
 
     let mut force = vec![0.0f64; dim * n];
+    // the per-cell force scratch, reused across iterations (see
+    // get_repulsive_force's note — C rebuilds it per iteration; the reuse
+    // is unobservable)
+    let mut cell_force: Vec<Vec<f64>> = Vec::new();
     let mut iter = 0;
     let mut fnorm = 0.0f64;
     loop {
@@ -324,7 +328,7 @@ fn spring_electrical_embedding_fast(
 
         max_qtree_level = opt.get() as i32;
         let qt = QuadTree::new_from_point_list(dim, &x[..dim * n], max_qtree_level);
-        qt.get_repulsive_force(&mut force, x, BH, p, kp, &mut counts);
+        qt.get_repulsive_force(&mut force, x, BH, p, kp, &mut counts, &mut cell_force);
 
         // :324-333 — the attractive force over the row entries
         for i in 0..n {
