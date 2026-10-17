@@ -382,9 +382,20 @@ impl QuadTree {
         let dim = qt.dim;
         for l in &qt.l {
             if l.id != nodeid {
-                center.resize((*nsuper + 1) * dim, 0.0);
-                supernode_wgts.resize(*nsuper + 1, 0.0);
-                distances.resize(*nsuper + 1, 0.0);
+                // monotone growth: every slot at index < nsuper is written
+                // before the caller reads it, so the len only ever needs to
+                // cover the high-water mark (the per-node shrink/regrow
+                // resize zero-fills C never pays)
+                let need = (*nsuper + 1) * dim;
+                if center.len() < need {
+                    center.resize(need, 0.0);
+                }
+                if supernode_wgts.len() < *nsuper + 1 {
+                    supernode_wgts.resize(*nsuper + 1, 0.0);
+                }
+                if distances.len() < *nsuper + 1 {
+                    distances.resize(*nsuper + 1, 0.0);
+                }
                 center[*nsuper * dim..*nsuper * dim + dim].copy_from_slice(&l.coord);
                 supernode_wgts[*nsuper] = l.node_weight;
                 distances[*nsuper] = point_distance(pt, &l.coord, dim);
@@ -396,9 +407,16 @@ impl QuadTree {
             if qt.width < bh * dist {
                 // :77-85 — the cell collapses to one supernode at its
                 // AVERAGE (the C reads qt->average, not the center)
-                center.resize((*nsuper + 1) * dim, 0.0);
-                supernode_wgts.resize(*nsuper + 1, 0.0);
-                distances.resize(*nsuper + 1, 0.0);
+                let need = (*nsuper + 1) * dim;
+                if center.len() < need {
+                    center.resize(need, 0.0);
+                }
+                if supernode_wgts.len() < *nsuper + 1 {
+                    supernode_wgts.resize(*nsuper + 1, 0.0);
+                }
+                if distances.len() < *nsuper + 1 {
+                    distances.resize(*nsuper + 1, 0.0);
+                }
                 let avg: &[f64] = qt.average.as_deref().expect("populated cell has an average");
                 center[*nsuper * dim..*nsuper * dim + dim].copy_from_slice(avg);
                 supernode_wgts[*nsuper] = qt.total_weight;
