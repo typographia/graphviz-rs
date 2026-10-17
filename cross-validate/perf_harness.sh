@@ -31,6 +31,19 @@ TSV="$PERF/BASELINE.tsv"
 MD="$PERF/BASELINE.md"
 CORES="${TASKSET_CORES:-2,3}"
 ROUNDS="${ROUNDS:-5}"
+# Protocol amendment 2026-10-17 (user directive: a dev-speed signal for the
+# engines whose reference runtime is inherently multi-hour — circo): HEAVY_FILES
+# lists basenames measured at HEAVY_ROUNDS (default 1) instead of ROUNDS.  The
+# corpus is NEVER skipped — every file is still measured; only the round count
+# differs, and the BASELINE row records the split verbatim.  Default (no env)
+# remains the untouched close protocol: ROUNDS everywhere.
+HEAVY_FILES="${HEAVY_FILES:-}"
+HEAVY_ROUNDS="${HEAVY_ROUNDS:-1}"
+# SKIP_FILES — DEV-TIER ONLY: basenames excluded from THIS run's timing so a
+# fast signal does not wait on multi-hour reference legs.  Never set by the
+# close protocol; the skip set is printed loudly and recorded in the BASELINE
+# row, and the close-bar run for the same engine MUST cover those files.
+SKIP_FILES="${SKIP_FILES:-}"
 # The M2 per-engine measurement mode (design 2026-10-03-m2-all-engines-design.md
 # §6.2 item 5, §10 signature ruling 3): ENGINE=<spelling> times that engine's
 # `dot -K<E> -Tsvg` over the same 10 perf corpus files, appends its own dated
@@ -60,17 +73,51 @@ if [ "$ENGINE" = "dot" ]; then
 else
   # the corpus-perf goldens are the DOT engine's bytes; an engine run has no
   # byte precondition yet (its wave's sweep is the correctness gate) — record
-  # rc agreement between ours and the reference per file instead
+  # rc agreement between ours and the reference per file instead.  DEV-TIER
+  # SKIP_FILES files skip the precondition here too (the close-bar run
+  # covers them); the skip set is echoed below when the FILES filter builds.
   echo "=== perf harness: ENGINE=$ENGINE rc-agreement precondition"
   for f in "$PERF"/*.gv; do
+    base="$(basename "$f" .gv)"
+    skip=""
+    for s in $SKIP_FILES; do [ "$s" = "$base" ] && skip=1; done
+    [ -n "$skip" ] && continue
     ours_rc=0; "$HERE/../target/perf/dot" -K"$ENGINE" -Tsvg -o /dev/null "$f" >/dev/null 2>&1 || ours_rc=$?
     ref_rc=0;  taskset -c "$CORES" "$REF" -K"$ENGINE" -Tsvg -o /dev/null "$f" >/dev/null 2>&1 || ref_rc=$?
-    [ "$ours_rc" = "$ref_rc" ] || { echo "ERROR: rc mismatch on $f (ours $ours_rc vs ref $ref_rc)" >&2; exit 1; }
+    if [ "$ours_rc" = "$ref_rc" ]; then continue; fi
+    # CRASH_FOR_CRASH parity (the sweep's named shape, A6/ruling-2 class):
+    # the reference dies silently (SIGABRT/SIGSEGV) at a C-side defect while
+    # the port takes the documented LOUD abort (rc 101) — both with empty
+    # stdout.  Anything else is a hard error.
+    if [ "$ref_rc" -eq 134 ] || [ "$ref_rc" -eq 139 ]; then
+      ref_out="$PERF/.pc_ref.$$"; ours_out="$PERF/.pc_ours.$$"
+      taskset -c "$CORES" "$REF" -K"$ENGINE" -Tsvg -o "$ref_out" "$f" >/dev/null 2>&1 || true
+      "$HERE/../target/perf/dot" -K"$ENGINE" -Tsvg -o "$ours_out" "$f" >/dev/null 2>&1 || true
+      ro=$( [ -s "$ref_out" ] && echo nonempty || echo empty)
+      oo=$( [ -s "$ours_out" ] && echo nonempty || echo empty)
+      rm -f "$ref_out" "$ours_out"
+      if [ "$ro" = "empty" ] && [ "$oo" = "empty" ] && [ "$ours_rc" -eq 101 ]; then
+        echo "PASS  (CRASH_FOR_CRASH named shape: ref rc $ref_rc silent / port rc 101 loud): $(basename "$f")"
+        continue
+      fi
+    fi
+    echo "ERROR: rc mismatch on $f (ours $ours_rc vs ref $ref_rc)" >&2; exit 1
   done
 fi
 
 FILES=()
 for f in "$PERF"/*.gv; do FILES+=("$f"); done
+if [ -n "$SKIP_FILES" ]; then
+  echo "=== perf harness: DEV-TIER SKIP (close bar MUST cover these): $SKIP_FILES" >&2
+  FILTERED=()
+  for f in "${FILES[@]}"; do
+    base="$(basename "$f" .gv)"
+    skip=""
+    for s in $SKIP_FILES; do [ "$s" = "$base" ] && skip=1; done
+    [ -z "$skip" ] && FILTERED+=("$f")
+  done
+  FILES=("${FILTERED[@]}")
+fi
 
 # one timed run -> milliseconds (float, 3 decimals); stdout discarded
 time_ms() { # $1=binary $2=file
@@ -99,17 +146,22 @@ GOV="$(cat /sys/devices/system/cpu/cpu${CORES%%,*}/cpufreq/scaling_governor 2>/d
 KERNEL="$(uname -r)"
 
 echo "=== perf harness: timing (engine=$ENGINE cores=$CORES rounds=$ROUNDS, min of interleaved)"
+[ -n "$HEAVY_FILES" ] && echo "=== perf harness: heavy-file rounds split (amendment 2026-10-17): $HEAVY_FILES at ROUNDS=$HEAVY_ROUNDS"
 HDR="file	ours_perf_ms	ours_rel_ms	ref_ms	ratio_perf	ratio_rel"
 SUM_PERF=0; SUM_REL=0; SUM_REF=0
 ROWS=()
 for f in "${FILES[@]}"; do
   base="$(basename "$f" .gv)"
+  rounds="$ROUNDS"
+  for h in $HEAVY_FILES; do
+    [ "$h" = "$base" ] && rounds="$HEAVY_ROUNDS"
+  done
   # warmup — one per binary, not timed
   taskset -c "$CORES" "$OURS_PERF" -Tsvg -o /dev/null "$f" > /dev/null 2>&1
   taskset -c "$CORES" "$OURS_REL"  -Tsvg -o /dev/null "$f" > /dev/null 2>&1
   taskset -c "$CORES" "$REF"       -Tsvg -o /dev/null "$f" > /dev/null 2>&1
   P=(); R=(); F=()
-  for ((i = 1; i <= ROUNDS; i++)); do
+  for ((i = 1; i <= rounds; i++)); do
     P+=("$(time_ms "$OURS_PERF" "$f")")
     R+=("$(time_ms "$OURS_REL" "$f")")
     F+=("$(time_ms "$REF" "$f")")
@@ -166,6 +218,12 @@ fi
   printf '| taskset cores | %s |\n' "$CORES"
   printf '| engine | %s |\n' "$ENGINE"
   printf '| date | %s |\n' "$STAMP"
+  if [ -n "$HEAVY_FILES" ]; then
+    printf '| rounds split | %s files at ROUNDS=%s (amendment 2026-10-17, user directive: dev-speed officials for multi-hour reference runtimes; the corpus is NOT skipped — every file measured, heavy files at min-of-%s) |\n' "$(echo "$HEAVY_FILES" | wc -w)" "$HEAVY_ROUNDS" "$HEAVY_ROUNDS"
+  fi
+  if [ -n "$SKIP_FILES" ]; then
+    printf '| DEV-TIER skip | %s (NOT measured in this run; the close-bar run for this engine covers them) |\n' "$SKIP_FILES"
+  fi
   # live value, not a hardcoded claim: paranoid>=2 blocks perf record/stat
   # (user-granted sudo applied paranoid=1 on 2026-09-30; the sysctl is
   # runtime-only — re-apply after reboot, Phase C step 0)
