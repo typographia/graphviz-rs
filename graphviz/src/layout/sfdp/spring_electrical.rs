@@ -319,6 +319,7 @@ fn spring_electrical_embedding_fast(
     // get_repulsive_force's note — C rebuilds it per iteration; the reuse
     // is unobservable)
     let mut cell_force: Vec<Vec<f64>> = Vec::new();
+    let mut qt: Option<QuadTree> = None;
     let mut iter = 0;
     let mut fnorm = 0.0f64;
     loop {
@@ -327,8 +328,9 @@ fn spring_electrical_embedding_fast(
         fnorm = 0.0;
 
         max_qtree_level = opt.get() as i32;
-        let qt = QuadTree::new_from_point_list(dim, &x[..dim * n], max_qtree_level);
-        qt.get_repulsive_force(&mut force, x, BH, p, kp, &mut counts, &mut cell_force);
+        let tree = qt.get_or_insert_with(|| QuadTree::new_from_point_list(dim, &x[..dim * n], max_qtree_level));
+        tree.rebuild(dim, &x[..dim * n], max_qtree_level);
+        tree.get_repulsive_force(&mut force, x, BH, p, kp, &mut counts, &mut cell_force);
 
         // :324-333 — the attractive force over the row entries
         for i in 0..n {
@@ -571,6 +573,13 @@ fn spring_electrical_embedding(
 
     let mut opt = OnedOptimizer::new(max_qtree_level as usize);
     let mut f = vec![0.0f64; dim];
+    // scratch the supernode lists grow into (C's center/supernode_wgts/
+    // distances recalloc trio) — hoisted out of the iteration loop, the
+    // capacities persist like C's kernel-scope allocations
+    let mut center: Vec<f64> = Vec::new();
+    let mut supernode_wgts: Vec<f64> = Vec::new();
+    let mut distances: Vec<f64> = Vec::new();
+    let mut qt: Option<QuadTree> = None;
     let mut iter = 0;
     let mut fnorm = 0.0f64;
     loop {
@@ -580,17 +589,15 @@ fn spring_electrical_embedding(
         nsuper_avg = 0.0;
         counts_avg = 0.0;
 
-        let mut qt: Option<QuadTree> = None;
         if use_qt {
             max_qtree_level = opt.get() as i32;
-            qt = Some(QuadTree::new_from_point_list(dim, &x[..dim * n], max_qtree_level));
+            match qt.as_mut() {
+                Some(tree) => tree.rebuild(dim, &x[..dim * n], max_qtree_level),
+                None => {
+                    qt = Some(QuadTree::new_from_point_list(dim, &x[..dim * n], max_qtree_level))
+                }
+            }
         }
-
-        // scratch the supernode lists grow into (C's center/supernode_wgts/
-        // distances recalloc trio)
-        let mut center: Vec<f64> = Vec::new();
-        let mut supernode_wgts: Vec<f64> = Vec::new();
-        let mut distances: Vec<f64> = Vec::new();
 
         for i in 0..n {
             for kk in 0..dim {
@@ -728,6 +735,10 @@ pub(crate) fn spring_electrical_spring_embedding(
 
     let mut f = vec![0.0f64; dim];
     let mut xold = vec![0.0f64; dim * n];
+    let mut qt: Option<QuadTree> = None;
+    let mut center: Vec<f64> = Vec::new();
+    let mut supernode_wgts: Vec<f64> = Vec::new();
+    let mut distances: Vec<f64> = Vec::new();
     let mut iter = 0;
     let mut fnorm = 0.0f64;
     loop {
@@ -736,13 +747,14 @@ pub(crate) fn spring_electrical_spring_embedding(
         let fnorm0 = fnorm;
         fnorm = 0.0;
 
-        let mut qt: Option<QuadTree> = None;
         if use_qt {
-            qt = Some(QuadTree::new_from_point_list(dim, &x[..dim * n], max_qtree_level));
+            match qt.as_mut() {
+                Some(tree) => tree.rebuild(dim, &x[..dim * n], max_qtree_level),
+                None => {
+                    qt = Some(QuadTree::new_from_point_list(dim, &x[..dim * n], max_qtree_level))
+                }
+            }
         }
-        let mut center: Vec<f64> = Vec::new();
-        let mut supernode_wgts: Vec<f64> = Vec::new();
-        let mut distances: Vec<f64> = Vec::new();
 
         for i in 0..n {
             for kk in 0..dim {

@@ -51,39 +51,89 @@ pub(crate) struct Qt {
     pub max_level: i32,
 }
 
-/// The tree arena (root = index 0).
+/// The tree arena (root = index 0).  The solver kernels rebuild the tree
+/// every iteration (C: QuadTree_delete + QuadTree_new_from_point_list per
+/// iteration, spring_electrical.c:322/:592); `free` pools the arena nodes
+/// so the rebuild reuses each cell's heap buffers instead of
+/// reallocating them (unobservable — every field is reinitialized on
+/// reuse, and C's own per-cell `center`/`qts` are fresh-zeroed too).
 pub(crate) struct QuadTree {
     pub nodes: Vec<Qt>,
+    free: Vec<Qt>,
 }
 
-/// `QuadTree_new` (QuadTree.c:359-375) as an arena push.
-fn qt_new(nodes: &mut Vec<Qt>, dim: usize, center: &[f64], width: f64, max_level: i32) -> i32 {
+/// `QuadTree_new` (QuadTree.c:359-375) as an arena push — pooled.
+fn qt_new(
+    nodes: &mut Vec<Qt>,
+    free: &mut Vec<Qt>,
+    dim: usize,
+    center: &[f64],
+    width: f64,
+    max_level: i32,
+) -> i32 {
     debug_assert!(width > 0.0);
-    nodes.push(Qt {
-        n: 0,
-        total_weight: 0.0,
-        dim,
-        center: center.to_vec(),
-        width,
-        average: None,
-        qts: vec![-1; 1 << dim],
-        l: Vec::new(),
-        max_level,
-    });
+    let mut q = match free.pop() {
+        Some(mut q) => {
+            q.reset(dim, width, max_level);
+            q
+        }
+        None => Qt {
+            n: 0,
+            total_weight: 0.0,
+            dim,
+            center: center.to_vec(),
+            width,
+            average: None,
+            qts: vec![-1; 1 << dim],
+            l: Vec::new(),
+            max_level,
+        },
+    };
+    if q.center.len() == center.len() {
+        q.center.copy_from_slice(center);
+    } else {
+        q.center = center.to_vec();
+    }
+    nodes.push(q);
     (nodes.len() - 1) as i32
+}
+
+impl Qt {
+    /// reinitialize a pooled cell (all fields; see the arena note).
+    fn reset(&mut self, dim: usize, width: f64, max_level: i32) {
+        self.n = 0;
+        self.total_weight = 0.0;
+        self.dim = dim;
+        self.width = width;
+        // the average's heap buffer stays for reuse; a stale value is
+        // never read (the n == 0 arm overwrites before any read — the
+        // Option only guards the fresh-allocation arm)
+        if self.average.is_none() {
+            self.average = Some(vec![0.0; dim]);
+        }
+        if self.qts.len() == 1 << dim {
+            self.qts.fill(-1);
+        } else {
+            self.qts.clear();
+            self.qts.resize(1 << dim, -1);
+        }
+        self.l.clear();
+        self.max_level = max_level;
+    }
 }
 
 /// `QuadTree_new_in_quadrant` (QuadTree.c:415-436): the child cell's
 /// center decomposes the quadrant id into per-axis ±width offsets.
 fn qt_new_in_quadrant(
     nodes: &mut Vec<Qt>,
+    free: &mut Vec<Qt>,
     dim: usize,
     parent_center: &[f64],
     width: f64,
     max_level: i32,
     mut i: i32,
 ) -> i32 {
-    let idx = qt_new(nodes, dim, parent_center, width, max_level);
+    let idx = qt_new(nodes, free, dim, parent_center, width, max_level);
     {
         let c = &mut nodes[idx as usize].center;
         for k in 0..dim {
@@ -137,12 +187,43 @@ impl QuadTree {
         for k in 0..dim {
             center[k] = (xmin[k] + xmax[k]) * 0.5;
         }
-        let root = qt_new(&mut nodes, dim, &center, width, max_level);
-        let mut tree = QuadTree { nodes };
+        let mut free: Vec<Qt> = Vec::new();
+        let root = qt_new(&mut nodes, &mut free, dim, &center, width, max_level);
+        let mut tree = QuadTree { nodes, free };
         for i in 0..n {
             tree.add(&coord[i * dim..(i + 1) * dim], 1.0, i as i32, root);
         }
         tree
+    }
+
+    /// The per-iteration rebuild: pool the previous arena, then the
+    /// `QuadTree_new_from_point_list` min/max + insert sequence verbatim.
+    pub(crate) fn rebuild(&mut self, dim: usize, coord: &[f64], max_level: i32) {
+        let n = coord.len() / dim;
+        let mut xmin = coord[..dim].to_vec();
+        let mut xmax = coord[..dim].to_vec();
+        for i in 1..n {
+            for k in 0..dim {
+                xmin[k] = xmin[k].min(coord[i * dim + k]);
+                xmax[k] = xmax[k].max(coord[i * dim + k]);
+            }
+        }
+        let mut width = xmax[0] - xmin[0];
+        for k in 0..dim {
+            width = width.max(xmax[k] - xmin[k]);
+        }
+        width = width.max(0.00001);
+        width *= 0.52;
+        let mut center = vec![0.0; dim];
+        for k in 0..dim {
+            center[k] = (xmin[k] + xmax[k]) * 0.5;
+        }
+        // pool the whole previous arena (root included)
+        self.free.extend(self.nodes.drain(..));
+        let root = qt_new(&mut self.nodes, &mut self.free, dim, &center, width, max_level);
+        for i in 0..n {
+            self.add(&coord[i * dim..(i + 1) * dim], 1.0, i as i32, root);
+        }
     }
 
     /// `QuadTree_add` (QuadTree.c:517-521) → `QuadTree_add_internal`
@@ -161,9 +242,19 @@ impl QuadTree {
             let q = &mut self.nodes[qi as usize];
             q.n = 1;
             q.total_weight = weight;
-            q.average = Some(coord.to_vec());
+            // pooled cells keep their average/node buffers — write in place
+            let mut reused = false;
+            if let Some(avg) = q.average.as_mut() {
+                if avg.len() == dim {
+                    avg.copy_from_slice(coord);
+                    reused = true;
+                }
+            }
+            if !reused {
+                q.average = Some(coord.to_vec());
+            }
             debug_assert!(q.l.is_empty());
-            q.l = vec![NodeData { node_weight: weight, coord: coord.to_vec(), id }];
+            q.l.push(NodeData { node_weight: weight, coord: coord.to_vec(), id });
         } else if level < max_level {
             // :464-501 — open up into the 2^dim children
             {
@@ -185,7 +276,9 @@ impl QuadTree {
                     let q = &self.nodes[qi as usize];
                     (q.center.clone(), q.width / 2.0)
                 };
-                let child = qt_new_in_quadrant(&mut self.nodes, dim, &center, width, max_level, ii);
+                let child = qt_new_in_quadrant(
+                    &mut self.nodes, &mut self.free, dim, &center, width, max_level, ii,
+                );
                 self.nodes[qi as usize].qts[ii as usize] = child;
             }
             let child = self.nodes[qi as usize].qts[ii as usize];
@@ -202,8 +295,9 @@ impl QuadTree {
                         let q = &self.nodes[qi as usize];
                         (q.center.clone(), q.width / 2.0)
                     };
-                    let child =
-                        qt_new_in_quadrant(&mut self.nodes, dim, &center, width, max_level, ii);
+                    let child = qt_new_in_quadrant(
+                        &mut self.nodes, &mut self.free, dim, &center, width, max_level, ii,
+                    );
                     self.nodes[qi as usize].qts[ii as usize] = child;
                 }
                 let child = self.nodes[qi as usize].qts[ii as usize];
