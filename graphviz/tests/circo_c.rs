@@ -49,7 +49,10 @@ fn oracle() -> PathBuf {
 
 fn run_in(mut cmd: Command, args: &[&str], stdin: &[u8]) -> std::process::Output {
     use std::io::Write as _;
-    cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     let mut child = cmd.spawn().expect("spawn");
     child
         .stdin
@@ -100,10 +103,7 @@ fn empty_graph_canon_is_the_label_default_alone() {
     assert_same(&["-Kcirco", "-Tcanon"], src);
     let theirs = run_ref(&["-Kcirco", "-Tcanon"], src.as_bytes());
     let text = String::from_utf8_lossy(&theirs.stdout);
-    assert_eq!(
-        text, "graph {\n\tnode [label=\"\\N\"];\n}\n",
-        "{text}"
-    );
+    assert_eq!(text, "graph {\n\tnode [label=\"\\N\"];\n}\n", "{text}");
 }
 
 /// The single-node component arm: pos (0,0), no state, no blocks, and the
@@ -215,3 +215,61 @@ fn articulation_chain_and_single_edge_blocks() {
         "graph { r -- s; s -- t; s -- u; t -- v; u -- v; v -- w; w -- r }\n",
     );
 }
+
+// ---------------------------------------------------------------------------
+// the xlabel int-range gate (xlabels.c:513-514) — the circo officials
+// precondition's catch: engines whose coordinates run past ±2^31 abort in
+// the reference at xlhdxload's int-range assert; the port takes the same
+// site as a named abort (rc 101, the crash-for-crash convention: ref rc
+// 134 = SIGABRT).  The fixture is the perf-corpus graph that trips it
+// (3601 lines, 3599 objects); embedded via include_str! so the pin stays
+// file-faithful.
+// ---------------------------------------------------------------------------
+
+const PERF_MIXED_M: &str = include_str!("../../cross-validate/corpus-perf/perf-mixed-m.gv");
+
+/// The gate pin: the reference SIGABRTs (rc 134, the glibc assert text on
+/// stderr); the port names the same site and condition (rc 101).  Fails
+/// on the pre-fix binary — its panic text is the downstream Hilbert-key
+/// shift overflow, not this site, so the message assert is what makes it
+/// fail-on-BASE.
+#[test]
+#[ignore = "oracle crash pin; run in the wave gate (cargo test -- --ignored)"]
+fn xlabel_center_int_range_gate_perf_mixed_m() {
+    let theirs = run_ref(&["-Kcirco", "-Tsvg"], PERF_MIXED_M.as_bytes());
+    // SIGABRT: no exit code, signal 6 — the shell's 128+6 = 134
+    assert_eq!(
+        theirs.status.code(),
+        None,
+        "the reference is expected to die by signal (SIGABRT) in xlhdxload"
+    );
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        assert_eq!(
+            theirs.status.signal(),
+            Some(6),
+            "the reference is expected to SIGABRT in xlhdxload on this fixture",
+        );
+    }
+    let ours = run_in(
+        Command::new(env!("CARGO_BIN_EXE_dot")),
+        &["-Kcirco", "-Tsvg"],
+        PERF_MIXED_M.as_bytes(),
+    );
+    assert_eq!(
+        ours.status.code(),
+        Some(101),
+        "the port names the abort instead of reaching the layout"
+    );
+    let err = String::from_utf8_lossy(&ours.stderr);
+    assert!(
+        err.contains("xlabels.c:514"),
+        "the abort must name the C site, got {err:?}"
+    );
+    assert!(
+        err.contains("y >= INT_MIN && y <= INT_MAX"),
+        "the abort must carry the C assert condition, got {err:?}"
+    );
+}
+

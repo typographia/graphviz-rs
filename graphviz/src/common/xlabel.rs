@@ -49,6 +49,16 @@ struct Rect {
     b: [f64; 4],
 }
 
+/// C xlhdxload's int-range assert (xlabels.c:513-514) as a named abort:
+/// the reference build SIGABRTs here (glibc `Assertion 'y >= INT_MIN &&
+/// y <= INT_MAX' failed`, rc 134); the port reports rc 101 with the same
+/// site and condition (the crash-for-crash convention).
+fn xl_center_int_range_abort(axis: &str, anchor: &str) -> ! {
+    panic!(
+        "xlabel placement: the object-center {axis} coordinate is outside int range          ({anchor}: Assertion '{axis} >= INT_MIN && {axis} <= INT_MAX' failed);          the reference build aborts here"
+    );
+}
+
 /// C: `aabbaabb` (xlabels.c:140-155) — 0 unless the rectangles touch or
 /// overlap (`Overlap`, rectangle.c:103), else the intersection area.
 fn aabbaabb(r: Rect, s: Rect) -> f64 {
@@ -143,7 +153,18 @@ pub fn hilbert_candidate_order(
             let r = objplpmks(*pos, *sz, *lsz);
             let x = r.b[0] + (r.b[2] - r.b[0]) / 2.0;
             let y = r.b[1] + (r.b[3] - r.b[1]) / 2.0;
-            // C truncates the centers with an `(int)` cast
+            // C xlhdxload (xlabels.c:513-514) asserts the centers fit an
+            // int BEFORE the `(int)` casts.  Engines whose coordinates run
+            // past ±2^31 abort here in the reference (SIGABRT, rc 134 —
+            // probed: circo on perf-mixed-m fires the y assert at :514);
+            // the port takes the named abort instead of letting the
+            // saturating/wrapping casts feed the Hilbert key.
+            if !(x >= i32::MIN as f64 && x <= i32::MAX as f64) {
+                xl_center_int_range_abort("x", "xlabels.c:513");
+            }
+            if !(y >= i32::MIN as f64 && y <= i32::MAX as f64) {
+                xl_center_int_range_abort("y", "xlabels.c:514");
+            }
             (hd_hil_s_from_xy((x as i32, y as i32), order), 0usize)
         })
         .collect();
@@ -175,7 +196,9 @@ pub fn hilbert_candidate_order(
     // the reverse of the insertion walk (RTreeSearch returns the one
     // leaf's branches reversed)
     keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-    Ok(CandidateSource::Order(keyed.into_iter().map(|(_, i)| i).collect()))
+    Ok(CandidateSource::Order(
+        keyed.into_iter().map(|(_, i)| i).collect(),
+    ))
 }
 
 /// The candidate source one solver run uses: the ≤64 analytic order (the
@@ -299,14 +322,10 @@ fn xlintersections(
                     candidates.push(i);
                 }
             }
-            candidates.sort_by_key(|&i| {
-                order.iter().position(|&c| c == i).expect("candidate")
-            });
+            candidates.sort_by_key(|&i| order.iter().position(|&c| c == i).expect("candidate"));
             candidates
         }
-        CandidateSource::Index(idx) => idx.search(&crate::common::label_index::LRect {
-            b: rect.b,
-        }),
+        CandidateSource::Index(idx) => idx.search(&crate::common::label_index::LRect { b: rect.b }),
     };
     for cp in candidates {
         if cp == objp {
@@ -453,7 +472,12 @@ fn record_lintrsx(
 
 /// C: `xladjust` — try the candidate positions in C's preference order and
 /// slide along the box edges when all of them intersect.
-fn xladjust(objs: &[Obj], lbls: &mut [XLabel], candidates: &CandidateSource, objp: usize) -> BestPos {
+fn xladjust(
+    objs: &[Obj],
+    lbls: &mut [XLabel],
+    candidates: &CandidateSource,
+    objp: usize,
+) -> BestPos {
     let lp_idx = objs[objp].lbl.expect("object anchors a label");
     let (szx, szy) = lbls[lp_idx].sz;
     let (opos, osz) = (objs[objp].pos, objs[objp].sz);
