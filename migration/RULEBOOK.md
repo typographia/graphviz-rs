@@ -1783,6 +1783,30 @@ Ordered entry work, from the M0 ledger / final review:
   as the circo remove_pair_edges DEV class with a documentation pin; the
   port completes rc 0).  Controller gates: debug 491/0, release 490/0,
   ignored 194/0, clippy 0, sweep circo+dot+neato 1452/1455 + 3 skips +
+- 2026-10-17 **opt-fmt-f MERGED @ f661d68 (optimization phase task #1
+  DONE, controller-run close)** — the binary-limb fast path for the
+  exact formatter's shifted fixed-notation class.  Characterization:
+  circo's htmltables-m writes ~2.4e48-magnitude coords at prec 2
+  (rich/mod.rs:371 print_double_into → fmt_f_into(_, v, 2), ~11k
+  distinct writes); s=m·5^prec fits u128 but t=e+prec ~160+ makes
+  s<<t overflow → EVERY coordinate took the decimal bignum (~160
+  mul_small passes each) — the 87.9% profile.  The fix: when prec ≤ 20
+  (s < 2^100) and the shift overflows, build s·2^t as a BINARY bignum
+  (two-limb seed, one shl_limbs word+bit pass, ≤ 2^1091, stack-only
+  [u64;19] + [u8;340]) and convert to decimal ONCE by repeated
+  division by 10^19 in u128 (rem < 10^19 keeps (rem<<64)|limb in u128 —
+  every digit exact); the decimal bignum now serves ONLY prec > 20.
+  Byte-identity: both paths render the same exact integer
+  round(|v|·10^prec).  PROOF: a 200k-pair differential test + t=960..991
+  tie exponents + f64::MAX/2.38e48/1e300 boundary anchors, byte-equality
+  through BOTH paths; 7-engine sweeps 0 failures; output `cmp`-identical
+  to the pre-change binary.  Measured: htmltables-m -Kcirco 24.3s →
+  0.54-0.65s (**~40x**); wideflat-m 3.2s (layout-bound, not fmt) —
+  the circo monster files are layout-bound and unaffected.  Controller
+  battery: debug 492/0, release 491/0, ignored 194/0, clippy 0, sweep
+  circo+fdp 968/970 + 2 skips + 0 failures.  NEXT: the official circo
+  fast-tier re-measure (expect ~0.8 where 17.46 stood), then the circo
+  heavy pass (1-round monsters) queued after sfdp's officials.
   0 failures; the agent's full 8-engine fence 3867/3880 + 5 CRASH_FOR_CRASH
   + 8 DEV-004 + 0 failures.  Observations parked: (i) the port's DEBUG
   build panics at pack.rs:731 (i32 mul overflow) where C wraps silently —
