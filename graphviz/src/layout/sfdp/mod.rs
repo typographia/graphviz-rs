@@ -171,21 +171,29 @@ fn sfdp_init_graph(g: &Graph) -> (usize, usize, u16) {
 /// ND_id is the member index in creation order; `weight` parses through
 /// sscanf's `%lf` (any successful conversion wins, else 1; FIND-ONLY via
 /// the attr declaration).
-fn make_matrix(g: &Graph, members: &[usize], out_edges: &dyn Fn(usize) -> Vec<usize>) -> Matrix {
+fn make_matrix(
+    g: &Graph,
+    members: &[usize],
+    out_edges: &[Vec<usize>],
+) -> Matrix {
     let nnodes = members.len();
     let mut irn: Vec<i32> = Vec::new();
     let mut jcn: Vec<i32> = Vec::new();
     let mut val: Vec<f64> = Vec::new();
+    // the row index of each member — the `position` scan hoisted out of the
+    // edge loop (the members slice is immutable here, so the map is
+    // value-identical to the per-edge scan it replaces)
+    let row_of: std::collections::HashMap<usize, usize> =
+        members.iter().enumerate().map(|(i, &m)| (m, i)).collect();
     // :557 — agfindedgeattr(g, "weight"): FIND-ONLY
     let weight_declared = g.attr_def(&[], AttrCat::Edge, "weight").is_some();
-    for (row, &n) in members.iter().enumerate() {
-        for e in out_edges(n) {
+    for (row, _n) in members.iter().enumerate() {
+        for &e in &out_edges[row] {
             irn.push(row as i32);
             let head = g.edges[e].head;
             jcn.push(
-                members
-                    .iter()
-                    .position(|&m| m == head)
+                *row_of
+                    .get(&head)
                     .expect("a component edge's head is a member") as i32,
             );
             // :566-568 — sscanf("%lf") != 1 falls to 1
@@ -367,8 +375,26 @@ fn sfdp_layout_scoped(
 ) {
     let members = scope.nodes(g);
     let n = members.len();
-    // :92 — makeMatrix (ND_id = the member index in creation order)
-    let a = make_matrix(g, &members, &|n| scope.out_edges(g, n));
+    // :92 — makeMatrix (ND_id = the member index in creation order).
+    // The adjacency is bucketed ONCE (the T9-C1 cache class): `out_edges`
+    // scans the whole root-edge arena per node — O(N·E) — so the rows are
+    // precomputed here instead.  By construction each row equals
+    // `scope.out_edges(g, n)`: the same root_edges filtered to `tail ==
+    // n` in arena order, stable-sorted by (head, edge index) — the exact
+    // key list `out_edges` sorts on.
+    let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let row_of: std::collections::HashMap<usize, usize> =
+        members.iter().enumerate().map(|(i, &m)| (m, i)).collect();
+    for &e in &scope.root_edges {
+        let tail = g.edges[e].tail;
+        if let Some(&row) = row_of.get(&tail) {
+            out_edges[row].push(e);
+        }
+    }
+    for row in out_edges.iter_mut() {
+        row.sort_unstable_by_key(|&e| (g.edges[e].head, e));
+    }
+    let a = make_matrix(g, &members, &out_edges);
     // :94-101 — getSizes is dead-by-build (ctrl.overlap always -1)
     // :102 — getPos: the calloc'd zero array.  The copy loop is gated on
     // hasPos(n) = ND_pinned > 0, and ND_pinned is set ONLY by user_pos
