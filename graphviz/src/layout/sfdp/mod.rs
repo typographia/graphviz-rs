@@ -51,8 +51,8 @@ use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::rng::{store_process_streams, take_process_streams, GlibcRand};
 use crate::layout::neato::adjust::{self, AdjustData};
 use crate::layout::neato::engine::{
-    compute_bb_at, geometry_stage, get_pack_mode_info, grow_bb_by_set_labels, run_adjust,
-    scope_from_path, GeometryOutcome, NodeInit,
+    compute_bb_at, edge_key_map, geometry_stage, get_pack_mode_info, grow_bb_by_set_labels,
+    run_adjust, scope_from_key_map, scope_from_path, GeometryOutcome, NodeInit,
 };
 use crate::layout::neato::postproc::{self as neato_post, EdgePost, NodePost, PostState};
 use crate::layout::neato::router::RouterTables;
@@ -630,6 +630,9 @@ fn pack_subgraphs(
     pinfo: &mut PackInfo,
     outcomes: &mut [GeometryOutcome],
 ) {
+    // the (tail, head, key) identity table, built ONCE for the pack pass
+    // (each scope_from_path rebuilt it over every root edge)
+    let by_key = edge_key_map(g);
     // the merged spline table (the components partition the root's edges)
     let mut merged: Vec<Option<crate::cgraph::model::Spline>> =
         (0..g.edges.len()).map(|_| None).collect();
@@ -642,7 +645,7 @@ fn pack_subgraphs(
     }
     let mut packs: Vec<NodePackGraph> = Vec::with_capacity(comps.len());
     for (ci, comp) in comps.iter().enumerate() {
-        let scope = scope_from_path(g, &comp.path);
+        let scope = scope_from_key_map(g, &comp.path, &by_key);
         let c_nodes = scope.nodes(g);
         let mut nodes = Vec::with_capacity(c_nodes.len());
         let mut out_edges = Vec::with_capacity(c_nodes.len());
@@ -686,7 +689,7 @@ fn pack_subgraphs(
         // shiftGraphs (pack.c:1049-1075): the coords, the splines and the
         // SET label records shift by the placement
         for (ci, (comp, place)) in comps.iter().zip(places.iter()).enumerate() {
-            let scope = scope_from_path(g, &comp.path);
+            let scope = scope_from_key_map(g, &comp.path, &by_key);
             let members = scope.nodes(g);
             let member_set: std::collections::HashSet<usize> = members.iter().copied().collect();
             for &n in &members {

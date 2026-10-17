@@ -1630,10 +1630,32 @@ pub(crate) fn scope_from_path(g: &Graph, path: &[usize]) -> Scope {
     if path.is_empty() {
         return Scope::root(g);
     }
-    let mut by_key: std::collections::BTreeMap<(usize, usize, &str), usize> =
-        std::collections::BTreeMap::new();
+    let by_key = edge_key_map(g);
+    scope_from_key_map(g, path, &by_key)
+}
+
+/// The (tail, head, key) → root-edge-index identity table `scope_from_path`
+/// builds, hoisted out to a once-per-invocation build for callers that
+/// resolve many component scopes against the same root.  The map is a pure
+/// lookup structure — never iterated — so the choice of map is
+/// unobservable; a hash map keeps each per-component resolve linear.
+pub(crate) fn edge_key_map(g: &Graph) -> std::collections::HashMap<(usize, usize, &str), usize> {
+    let mut by_key: std::collections::HashMap<(usize, usize, &str), usize> =
+        std::collections::HashMap::with_capacity(g.edges.len());
     for (i, e) in g.edges.iter().enumerate() {
         by_key.insert((e.tail, e.head, e.key.as_str()), i);
+    }
+    by_key
+}
+
+/// `scope_from_path`'s body against a prebuilt identity table.
+pub(crate) fn scope_from_key_map(
+    g: &Graph,
+    path: &[usize],
+    by_key: &std::collections::HashMap<(usize, usize, &str), usize>,
+) -> Scope {
+    if path.is_empty() {
+        return Scope::root(g);
     }
     let root_edges = g.subgraph(path)
         .edges
