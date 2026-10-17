@@ -1783,6 +1783,21 @@ Ordered entry work, from the M0 ledger / final review:
   as the circo remove_pair_edges DEV class with a documentation pin; the
   port completes rc 0).  Controller gates: debug 491/0, release 490/0,
   ignored 194/0, clippy 0, sweep circo+dot+neato 1452/1455 + 3 skips +
+- 2026-10-18 **THE PRODUCTION GATE IS FIRED (user's continue = the
+  call)** — three checkers dispatched in parallel per the brief
+  (45efac9): **Checker J** (gate-scratch worktree, /tmp/gate-j-record.md)
+  — the judge's mutation self-test: ≥15 deliberate mutations across
+  defect classes, every one must be caught by some gate; **Checker A**
+  (gate-a-readout worktree, /tmp/gate-a-record.md) — fresh-eyes
+  randomized differential (≥300 random graphs × 8 engines × 3 formats,
+  rc+bytes) + ~20 adversarial hand-crafted shapes; **Checker B**
+  (read-only on master, /tmp/gate-b-record.md) — the §1 laws vs the
+  tree, the banned-container/float-format classifications, the
+  #[ignore]-panic sampling, the no-weakening history sample, the ledger
+  spot-reproduction, the DEV-class cross-check vs README.  Controller
+  verifies every finding first-hand before accepting; the 生产可用
+  verdict is the user's alone.  Pre-gate bundle:
+  ~/graphviz-rs-backups/graphviz-rs-pregate-20261018.bundle.
 - 2026-10-18 **opt-sfdp2 MERGED + sfdp CLOSED AT 0.89 — UNDER 1.0**
   (f8dd87f; trajectory 2.22 → 1.18 → 0.89 over two rounds).  The
   "flat" post-fix profile actually had structure the second look
