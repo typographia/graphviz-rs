@@ -1090,14 +1090,23 @@ pub(crate) fn run_adjust(
     ctx: &mut LayoutCtx,
     tables: &crate::layout::neato::router::RouterTables,
 ) -> Result<bool, LayoutFailure> {
+    // the ND_id map, computed ONCE: `scope_id` is a pure function of
+    // (scope, g, n) and g is immutable here, so hoisting the O(nlist × N)
+    // `nodes().position()` scans (one full `Scope::nodes` dict walk per
+    // node, three times over) to a single walk is value-identical by
+    // construction (the T9-C1/ledger #34 cache class).
+    let order = scope.nodes(g);
+    let id_of: std::collections::HashMap<usize, usize> =
+        order.iter().enumerate().map(|(i, &n)| (n, i)).collect();
     let nodes_rows: Vec<AdjustNode> = nlist
         .iter()
         .map(|&n| {
             // the shape view + the poly_init-sized ND_width/ND_height
             // (shapes.c:2372-2378 write the sized bb back in inches) —
             // both from the init-time tables, C's ND_shape_info reads
+            let id = id_of[&n];
             AdjustNode {
-                pos: (pos_by_id_pos(&scope, g, n, pos_by_id).0, pos_by_id_pos(&scope, g, n, pos_by_id).1),
+                pos: (pos_by_id[id][0], pos_by_id[id][1]),
                 width_in: tables.nodes[n].dims.width,
                 height_in: tables.nodes[n].dims.height,
                 shape: engine_node_shape(g, n, &tables.nodes[n]),
@@ -1109,8 +1118,8 @@ pub(crate) fn run_adjust(
     let mut positions: Vec<(f64, f64)> = nlist
         .iter()
         .map(|&n| {
-            let p = pos_by_id_pos(scope, g, n, pos_by_id);
-            (p.0, p.1)
+            let id = id_of[&n];
+            (pos_by_id[id][0], pos_by_id[id][1])
         })
         .collect();
     let attr = AdjustAttrs {
@@ -1136,33 +1145,13 @@ pub(crate) fn run_adjust(
     for (level, text) in sink {
         record_diag(ctx, level, text);
     }
-    // the adjusted positions land back in the ND_id view
+    // the adjusted positions land back in the ND_id view (the hoisted map)
     for (i, &n) in nlist.iter().enumerate() {
-        let id = scope_id(scope, g, n);
+        let id = id_of[&n];
         pos_by_id[id][0] = positions[i].0;
         pos_by_id[id][1] = positions[i].1;
     }
     Ok(ret)
-}
-
-/// ND_pos of `n` in the ND_id view.
-fn pos_by_id_pos(
-    scope: &Scope,
-    g: &Graph,
-    n: usize,
-    pos_by_id: &[Vec<f64>],
-) -> (f64, f64) {
-    let id = scope_id(scope, g, n);
-    (pos_by_id[id][0], pos_by_id[id][1])
-}
-
-/// ND_id of a node (its position in the scope's creation order).
-fn scope_id(scope: &Scope, g: &Graph, n: usize) -> usize {
-    scope
-        .nodes(g)
-        .iter()
-        .position(|&x| x == n)
-        .expect("node in scope")
 }
 
 /// `addZ` (neatoinit.c:1303-1315) — the LANDED add_z over the engine's
