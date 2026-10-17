@@ -46,6 +46,9 @@ pub(crate) struct Qt {
     pub average: Option<Vec<f64>>,
     /// the 2^dim children, `-1` = absent (`qts`).
     pub qts: Vec<i32>,
+    /// any child slot occupied (the `qts.iter().any(|&c| c != -1)` probe,
+    /// hoisted to a flag maintained at child creation/reset).
+    pub has_child: bool,
     /// the linked list, head first (see the module doc).
     pub l: Vec<NodeData>,
     pub max_level: i32,
@@ -60,6 +63,9 @@ pub(crate) struct Qt {
 pub(crate) struct QuadTree {
     pub nodes: Vec<Qt>,
     free: Vec<Qt>,
+    /// pooled `node_data` records (the l entries), reused across the
+    /// per-iteration rebuilds
+    nd_pool: Vec<NodeData>,
 }
 
 /// `QuadTree_new` (QuadTree.c:359-375) as an arena push — pooled.
@@ -85,6 +91,7 @@ fn qt_new(
             width,
             average: None,
             qts: vec![-1; 1 << dim],
+            has_child: false,
             l: Vec::new(),
             max_level,
         },
@@ -117,6 +124,7 @@ impl Qt {
             self.qts.clear();
             self.qts.resize(1 << dim, -1);
         }
+        self.has_child = false;
         self.l.clear();
         self.max_level = max_level;
     }
@@ -146,6 +154,51 @@ fn qt_new_in_quadrant(
         }
     }
     idx
+}
+
+/// Push a `node_data`, reusing a pooled record's heap buffer when one is
+/// free (C: the node_data malloc per add — pooled here, every field
+/// rewritten before use).
+fn push_pooled(l: &mut Vec<NodeData>, pool: &mut Vec<NodeData>, weight: f64, coord: &[f64], id: i32) {
+    let mut nd = match pool.pop() {
+        Some(mut nd) => {
+            nd.node_weight = weight;
+            nd.id = id;
+            if nd.coord.len() == coord.len() {
+                nd.coord.copy_from_slice(coord);
+            } else {
+                nd.coord = coord.to_vec();
+            }
+            nd
+        }
+        None => NodeData { node_weight: weight, coord: coord.to_vec(), id },
+    };
+    nd.node_weight = weight;
+    nd.id = id;
+    l.push(nd);
+}
+
+/// The overflow bucket's prepend, pooled (see push_pooled).
+fn insert_pooled(l: &mut Vec<NodeData>, pool: &mut Vec<NodeData>, weight: f64, coord: &[f64], id: i32) {
+    let nd = match pool.pop() {
+        Some(mut nd) => {
+            nd.node_weight = weight;
+            nd.id = id;
+            if nd.coord.len() == coord.len() {
+                nd.coord.copy_from_slice(coord);
+            } else {
+                nd.coord = coord.to_vec();
+            }
+            nd
+        }
+        None => NodeData { node_weight: weight, coord: coord.to_vec(), id },
+    };
+    l.insert(0, nd);
+}
+
+/// Clear an l list into the pool (records keep their buffers).
+fn clear_pooled(l: &mut Vec<NodeData>, pool: &mut Vec<NodeData>) {
+    pool.extend(l.drain(..));
 }
 
 /// `QuadTree_get_quadrant` (QuadTree.c:398-413): the bit order is axis
@@ -189,9 +242,10 @@ impl QuadTree {
         }
         let mut free: Vec<Qt> = Vec::new();
         let root = qt_new(&mut nodes, &mut free, dim, &center, width, max_level);
-        let mut tree = QuadTree { nodes, free };
+        let mut tree = QuadTree { nodes, free, nd_pool: Vec::new() };
+        let mut scratch: Vec<f64> = Vec::new();
         for i in 0..n {
-            tree.add(&coord[i * dim..(i + 1) * dim], 1.0, i as i32, root);
+            tree.add(&coord[i * dim..(i + 1) * dim], 1.0, i as i32, root, &mut scratch);
         }
         tree
     }
@@ -221,8 +275,9 @@ impl QuadTree {
         // pool the whole previous arena (root included)
         self.free.extend(self.nodes.drain(..));
         let root = qt_new(&mut self.nodes, &mut self.free, dim, &center, width, max_level);
+        let mut scratch: Vec<f64> = Vec::new();
         for i in 0..n {
-            self.add(&coord[i * dim..(i + 1) * dim], 1.0, i as i32, root);
+            self.add(&coord[i * dim..(i + 1) * dim], 1.0, i as i32, root, &mut scratch);
         }
     }
 
@@ -230,11 +285,19 @@ impl QuadTree {
     /// (:437-514).  The box-membership check at :445-453 is a measurement
     /// no-op in C (the `return NULL` is commented out) and is not
     /// transcribed beyond its anchor.
-    fn add(&mut self, coord: &[f64], weight: f64, id: i32, root: i32) {
-        self.add_internal(coord, weight, id, root, 0);
+    fn add(&mut self, coord: &[f64], weight: f64, id: i32, root: i32, scratch: &mut Vec<f64>) {
+        self.add_internal(coord, weight, id, root, 0, scratch);
     }
 
-    fn add_internal(&mut self, coord: &[f64], weight: f64, id: i32, qi: i32, level: i32) {
+    fn add_internal(
+        &mut self,
+        coord: &[f64],
+        weight: f64,
+        id: i32,
+        qi: i32,
+        level: i32,
+        scratch: &mut Vec<f64>,
+    ) {
         let dim = self.nodes[qi as usize].dim;
         let max_level = self.nodes[qi as usize].max_level;
         if self.nodes[qi as usize].n == 0 {
@@ -254,7 +317,7 @@ impl QuadTree {
                 q.average = Some(coord.to_vec());
             }
             debug_assert!(q.l.is_empty());
-            q.l.push(NodeData { node_weight: weight, coord: coord.to_vec(), id });
+            push_pooled(&mut q.l, &mut self.nd_pool, weight, coord, id);
         } else if level < max_level {
             // :464-501 — open up into the 2^dim children
             {
@@ -280,12 +343,15 @@ impl QuadTree {
                     &mut self.nodes, &mut self.free, dim, &center, width, max_level, ii,
                 );
                 self.nodes[qi as usize].qts[ii as usize] = child;
+                self.nodes[qi as usize].has_child = true;
             }
             let child = self.nodes[qi as usize].qts[ii as usize];
-            self.add_internal(coord, weight, id, child, level + 1);
+            self.add_internal(coord, weight, id, child, level + 1, scratch);
 
             // :480-499 — the cell's own single node descends too, then the
-            // parent's list clears
+            // parent's list clears.  The node's coord copies through the
+            // arena's scratch buffer (C hands the node_data pointer down;
+            // the clone allocated per descent)
             if let Some(old) = self.nodes[qi as usize].l.first().cloned() {
                 debug_assert_eq!(self.nodes[qi as usize].n, 1);
                 let ii = get_quadrant(dim, &self.nodes[qi as usize].center, &old.coord);
@@ -299,10 +365,11 @@ impl QuadTree {
                         &mut self.nodes, &mut self.free, dim, &center, width, max_level, ii,
                     );
                     self.nodes[qi as usize].qts[ii as usize] = child;
+                    self.nodes[qi as usize].has_child = true;
                 }
                 let child = self.nodes[qi as usize].qts[ii as usize];
-                self.add_internal(&old.coord, old.node_weight, old.id, child, level + 1);
-                self.nodes[qi as usize].l.clear();
+                self.add_internal(&old.coord, old.node_weight, old.id, child, level + 1, scratch);
+                clear_pooled(&mut self.nodes[qi as usize].l, &mut self.nd_pool);
             }
             self.nodes[qi as usize].n += 1;
         } else {
@@ -316,9 +383,8 @@ impl QuadTree {
             for i in 0..dim {
                 avg[i] = (avg[i] * n + coord[i]) / (n + 1.0);
             }
-            let nd = NodeData { node_weight: weight, coord: coord.to_vec(), id };
             debug_assert!(!q.l.is_empty());
-            q.l.insert(0, nd);
+            insert_pooled(&mut q.l, &mut self.nd_pool, weight, coord, id);
         }
         // :446-452 — the box check's slack, transcribed for the anchor's
         // shape (no observable)
@@ -402,7 +468,7 @@ impl QuadTree {
                 *nsuper += 1;
             }
         }
-        if qt.qts.iter().any(|&c| c != -1) {
+        if qt.has_child {
             let dist = point_distance(&qt.center, pt, dim);
             if qt.width < bh * dist {
                 // :77-85 — the cell collapses to one supernode at its
