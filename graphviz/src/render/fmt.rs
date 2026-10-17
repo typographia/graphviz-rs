@@ -693,7 +693,7 @@ mod tests {
             *seed
         }
         let mut seed = 0x9E3779B97F4A7C15u64;
-        let mut check = |bits: u64, prec: usize| {
+        let check = |bits: u64, prec: usize| {
             let v = f64::from_bits(bits);
             if !v.is_finite() {
                 return;
