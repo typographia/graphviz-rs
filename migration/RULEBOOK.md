@@ -1772,6 +1772,20 @@ Ordered entry work, from the M0 ledger / final review:
   the W8 implementer (branch circo-xlabel-fix); the precondition now carries
   the sweep's CRASH_FOR_CRASH named shape (ref 134/139 silent + port 101
   loud + empty stdouts = named pass).
+- 2026-10-17 **THE CIRCO EVALUATION NUMBER (the fast tier delivered)**:
+  htmltables-m **ratio_perf 17.46** (ours 11935 ms vs ref 684 ms), TOTAL
+  14.80 > 2.0 → the ceiling check correctly refused (no BASELINE row;
+  append-only hygiene held).  **The profile: 97.92% of cycles in
+  `render::fmt::fmt_f_into`** — NOT the circogen layout.  circo's output
+  shape on this file (huge coordinates + thousands of html-table numeric
+  fields) drives the exact glibc `%.*f` transcription into its
+  bignum worst path; dot never hits it (0.73 TOTAL).  **The optimization
+  phase's first target = accelerate the exact formatter's fixed-notation
+  path inside the byte-exactness law** (the layout itself is ~2% of the
+  run).  The heavy 7-file pass is DEFERRED until after that fix — measuring
+  pre-optimization monsters burns a day for numbers that must be re-taken.
+  The officials-sup unit now runs ENGINES="fdp sfdp" (circo re-queues
+  post-optimization).  Fast-tier log: /tmp/officials-circo-fast.log.
 - 2026-10-17 **officials supervisor v3 — systemd user unit** — the
   10-16 setsid supervisor (ENGINES="circo fdp" then widened to
   "circo fdp sfdp") + its in-flight circo harness DIED with the
