@@ -1783,6 +1783,22 @@ Ordered entry work, from the M0 ledger / final review:
   as the circo remove_pair_edges DEV class with a documentation pin; the
   port completes rc 0).  Controller gates: debug 491/0, release 490/0,
   ignored 194/0, clippy 0, sweep circo+dot+neato 1452/1455 + 3 skips +
+- 2026-10-18 **opt-sfdp MERGED (f78d8f6) + sfdp officials CLOSED: TOTAL
+  1.18** (was 2.22 refused) — per-file 0.92-1.49; the real culprit was
+  NOT the solver loops but the shared `run_adjust` surface: scope_id()
+  did full scope.nodes dict walks PER NODE (~4 O(N) walks per node =
+  O(N²) probes — the 37.6%+26.1% profile cliff) + makeMatrix's O(N·E)
+  out_edges rescans.  C1 hoists the ND_id map; C2 buckets the adjacency
+  once per solve unit (same sort key list ⇒ row[i] ≡ out_edges by
+  construction).  Byte-parity proven directly (identical SVGs from
+  different binaries); gates 492/491/194 + clippy 0 + sweeps 0 failures.
+  Officials on cores 4,5 (2,3 owned by the circo pass; recorded in the
+  row): wideflat 3.71→1.49, layered-l 2.02→1.14, crossings parity.
+  **ALL 8 ENGINES NOW UNDER THE 2.0 CEILING** (circo's full close pass
+  pending — its fast tier is 0.49).  Post-fix sfdp profile is FLAT
+  (top 2.8% pow) — diffuse solver math, deep-optimization territory.
+  Remaining >1.0 engines for the ≤1.0 aspiration: sfdp 1.18,
+  patchwork 1.02, neato 1.04.
 - 2026-10-18 **opt-sfdp dispatched (optimization task #2)** — the sfdp
   profile pinned **~64% in Scope::nodes (37.6%) + Dict::get (26.1%)**:
   the per-level solver loops walk the graph through per-node cdt probes
