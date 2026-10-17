@@ -326,6 +326,20 @@ fn fmt_finite_into(out: &mut Vec<u8>, v: f64, prec: usize) {
                 assemble_into(out, neg, &digits[start..], prec);
                 return;
             }
+            // s * 2^shift leaves the u128 range (huge coordinate magnitudes
+            // are exactly this class) but is still a tiny binary bignum:
+            // s < 2^100 and shift <= 971 + 20 bound the product by 2^1091.
+            // Shift in binary (limb-wise, near-free), then convert to
+            // decimal once -- no per-step decimal carries.
+            debug_assert!(shift <= 991, "finite-double binary exponent bound");
+            let mut limbs = [0u64; LIMB_SCRATCH];
+            limbs[0] = s as u64;
+            limbs[1] = (s >> 64) as u64;
+            shl_limbs(&mut limbs, shift);
+            let mut digits = [0u8; 340]; // 2^1091 expands to <= 329 digits
+            let start = write_limbs_msd(&mut digits, &mut limbs);
+            assemble_into(out, neg, &digits[start..], prec);
+            return;
         } else {
             let d = (-t) as u32;
             let q: u128 = if d <= 127 {
@@ -370,9 +384,81 @@ fn write_u128_msd(buf: &mut [u8; 64], mut q: u128) -> usize {
     i
 }
 
-/// Decimal bignum fallback for everything the u128 fast path does not take:
-/// `prec > 20` (its rounding block), magnitudes whose scaled integer
-/// overflows the u128 (1e300 and friends), and scaled values below 2^-128.
+/// Limbs of scratch room for the shifted binary bignum: two limbs for
+/// `s < 2^100` plus the 15 whole words of the largest shift (991) and one
+/// carried bit -- 18 used, one spare.
+const LIMB_SCRATCH: usize = 19;
+
+/// `10^19`, the widest power of ten below `2^64`; the decimal-conversion
+/// chunk. `rem < 10^19` keeps `(rem << 64) | limb` inside a `u128`.
+const CHUNK: u128 = 10_000_000_000_000_000_000;
+
+/// Shift a little-endian u64-limb bignum left by `shift` bits in place.
+/// Exact by construction: a bit shift loses nothing.
+fn shl_limbs(limbs: &mut [u64], shift: u32) {
+    let words = (shift / 64) as usize;
+    let bits = shift % 64;
+    if words > 0 {
+        limbs.copy_within(..limbs.len() - words, words);
+        limbs[..words].fill(0);
+    }
+    if bits > 0 {
+        let mut carry = 0u64;
+        for limb in limbs.iter_mut() {
+            let next = *limb >> (64 - bits);
+            *limb = (*limb << bits) | carry;
+            carry = next;
+        }
+    }
+}
+
+/// Decimal digits of a little-endian u64-limb binary bignum, most-significant
+/// first into `buf`; returns the index of the leading digit. Exactness: the
+/// only arithmetic is division by [`CHUNK`] -- `10^19` divides the binary
+/// bignum with remainder `rem < 10^19`, and `(rem << 64) | limb` never
+/// truncates a `u128`, so every digit is the integer's true digit. The value
+/// zero comes out as the single digit `0`.
+fn write_limbs_msd(buf: &mut [u8], limbs: &mut [u64]) -> usize {
+    let mut n = limbs.len();
+    while n > 0 && limbs[n - 1] == 0 {
+        n -= 1;
+    }
+    debug_assert!(n > 0, "bignum path only runs on nonzero values");
+    let mut i = buf.len();
+    let mut chunk = [0u8; 19];
+    while n > 0 {
+        // One full division of the active limbs by 10^19.
+        let mut rem: u128 = 0;
+        for j in (0..n).rev() {
+            let cur = (rem << 64) | u128::from(limbs[j]);
+            limbs[j] = (cur / CHUNK) as u64;
+            rem = cur % CHUNK;
+        }
+        while n > 0 && limbs[n - 1] == 0 {
+            n -= 1;
+        }
+        // `rem < 10^19`: exactly 19 digits, zero-padded.
+        for cell in chunk.iter_mut().rev() {
+            *cell = b'0' + (rem % 10) as u8;
+            rem /= 10;
+        }
+        if n == 0 {
+            // Most significant chunk: strip its leading zeros.
+            let first = chunk.iter().position(|&c| c != b'0').unwrap_or(18);
+            let lead = &chunk[first..];
+            i -= lead.len();
+            buf[i..i + lead.len()].copy_from_slice(lead);
+        } else {
+            i -= chunk.len();
+            buf[i..i + chunk.len()].copy_from_slice(&chunk);
+        }
+    }
+    i
+}
+
+/// Decimal bignum fallback for `prec > 20` (the rounding block is the only
+/// thing it owns now): the binary-limb path above covers every `prec <= 20`
+/// case, shifted or not.
 fn fmt_finite_bignum(out: &mut Vec<u8>, m: u64, e: i32, t: i32, prec: usize, neg: bool) {
     let mut dig = digits_from(m);
     if t >= 0 {
@@ -592,8 +678,76 @@ mod tests {
     }
 
     #[test]
-    fn non_finite_uses_c_forms() {
-        assert_eq!(fmt_f(f64::INFINITY, 3), "inf");
+    fn binary_limb_path_matches_decimal_bignum_everywhere() {
+        // Differential proof of the shifted binary-limb fast path: for every
+        // finite value the decimal bignum (`fmt_finite_bignum`, unchanged)
+        // and the binary-limb path must produce byte-identical digits.  The
+        // value sweep pins both exact-tie shapes (odd/even floors) and
+        // random bit patterns across the whole magnitude range the shifted
+        // path serves (t in 0..=991), the u128 in-range boundary
+        // (t <= s.leading_zeros()), and the bignum-side sizes just past it.
+        fn xorshift(seed: &mut u64) -> u64 {
+            *seed ^= *seed << 13;
+            *seed ^= *seed >> 7;
+            *seed ^= *seed << 17;
+            *seed
+        }
+        let mut seed = 0x9E3779B97F4A7C15u64;
+        let mut check = |bits: u64, prec: usize| {
+            let v = f64::from_bits(bits);
+            if !v.is_finite() {
+                return;
+            }
+            let (m, e) = super::decompose(v.abs());
+            if m == 0 {
+                return;
+            }
+            let t = e + prec as i32;
+            if !(0..=991).contains(&t) {
+                return;
+            }
+            // Slow reference: the unchanged decimal bignum, assembled the
+            // same way.
+            let neg = v.is_sign_negative();
+            let mut slow = Vec::new();
+            super::fmt_finite_bignum(&mut slow, m, e, t, prec, neg);
+            let mut fast = Vec::new();
+            super::fmt_f_into(&mut fast, v, prec);
+            assert_eq!(fast, slow, "bits {bits:#018x} prec {prec}");
+        };
+        // 2^-61 * 10^60-style exact ties through the shifted path at prec 2:
+        // pick exponents so the scaled product crosses the u128 boundary.
+        for t in 960..=991 {
+            // m = 2^52 (frac 0), binary exponent t - 2 so t = e + prec.
+            check(((t - 2 + 1023) as u64) << 52, 2);
+        }
+        // Random mantissas across the whole exponent range, prec 0..=20
+        // (covers the tie-heavy low bits and both boundary sides).
+        for _ in 0..200_000 {
+            let bits = xorshift(&mut seed) & ((1u64 << 63) - 1);
+            let prec = (xorshift(&mut seed) % 21) as usize;
+            check(bits, prec);
+        }
+        // Named anchors: huge coordinate magnitudes of the perf corpus class.
+        for (v, prec) in [
+            (2.38e48_f64, 2),
+            (f64::from_bits(0x7FE0_0000_0000_0000), 2),
+            (1e300, 0),
+            (f64::MAX, 20),
+            (f64::from_bits(0x7FEF_FFFF_FFFF_FFFF), 2),
+        ] {
+            let mut out = Vec::new();
+            super::fmt_f_into(&mut out, v, prec);
+            let neg = v.is_sign_negative();
+            let (m, e) = super::decompose(v.abs());
+            let mut slow = Vec::new();
+            super::fmt_finite_bignum(&mut slow, m, e, e + prec as i32, prec, neg);
+            assert_eq!(out, slow);
+        }
+    }
+
+    #[test]
+    fn non_finite_uses_c_forms() {        assert_eq!(fmt_f(f64::INFINITY, 3), "inf");
         assert_eq!(fmt_f(f64::NEG_INFINITY, 3), "-inf");
         assert_eq!(fmt_f(f64::NAN, 0), "nan");
         assert_eq!(fmt_f(-f64::NAN, 2), "-nan");
