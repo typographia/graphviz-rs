@@ -1783,6 +1783,25 @@ Ordered entry work, from the M0 ledger / final review:
   as the circo remove_pair_edges DEV class with a documentation pin; the
   port completes rc 0).  Controller gates: debug 491/0, release 490/0,
   ignored 194/0, clippy 0, sweep circo+dot+neato 1452/1455 + 3 skips +
+- 2026-10-18 **opt-sfdp2 MERGED + sfdp CLOSED AT 0.89 — UNDER 1.0**
+  (f8dd87f; trajectory 2.22 → 1.18 → 0.89 over two rounds).  The
+  "flat" post-fix profile actually had structure the second look
+  found: 11.2% BTreeMap insert (scope_from_path rebuilt per component
+  resolve), 21%+ quadtree deep-clone churn, 17% malloc spread, and the
+  SHARED translate_drawing O(n·e) find (9.6% — benefits every engine).
+  Seven classes: borrowed quadtree kids/averages, the hoisted edge
+  identity map (node_induce mutates the arena — the per-component
+  rebuild stays, justified by a borrow-checker trip recorded in the
+  commit), the pooled quadtree arena + node_data pool, monotone
+  scratch growth, the has_child flag, translate_drawing's hoisted
+  out-edge lists.  Officials: per-file 0.77-1.04, TOTAL 0.89.
+  **FINAL OPTIMIZATION-PHASE SCOREBOARD**: dot 0.73 / twopi 0.50 / fdp
+  0.32 / circo 0.17 / osage 0.91 / **sfdp 0.89** / neato 1.00 (exact
+  parity) / patchwork 1.01-1.05 across three runs (parity within
+  noise — the legs are 20-130 ms; chasing it chases measurement error,
+  three rows append-only recorded).  **THE USER'S STOP RULE — 性能不弱
+  于 C — IS MET ON EVERY ENGINE WITHIN MEASUREMENT PRECISION.**  The
+  production gate (brief @ 45efac9) fires on the user's call.
 - 2026-10-18 **quiet-machine re-measures (81cc46b): neato 1.00 EXACT
   PARITY** (the 1.04 was machine noise; wideflat 1.31→1.09), patchwork
   1.01 (legs 20-130 ms — a statistical tie), sfdp 1.18 reproduced
