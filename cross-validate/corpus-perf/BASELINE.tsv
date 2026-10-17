@@ -364,3 +364,54 @@ perf-htmltables-m	348.911	541.910	687.303	0.51	0.79
 perf-layered-xs	3883.050	9752.059	24395.602	0.16	0.40
 perf-mixed-m	60.356	143.042	130.239	0.46	1.10
 TOTAL	4622.431	11201.720	26886.853	0.17	0.42
+
+# ==== RUN 2026-10-17T18:24:43Z  engine=patchwork  taskset -c 2,3  rounds=5 (MIN of interleaved) ====
+file	ours_perf_ms	ours_rel_ms	ref_ms	ratio_perf	ratio_rel
+perf-clusters-l	20.637	27.964	20.175	1.02	1.39
+perf-clusters-m	11.699	14.122	11.787	0.99	1.20
+perf-clusters-xs	5.891	5.967	6.195	0.95	0.96
+perf-crossings-l	9.964	12.064	8.299	1.20	1.45
+perf-crossings-m	8.972	10.720	8.008	1.12	1.34
+perf-crossings-xs	3.967	5.220	5.347	0.74	0.98
+perf-htmltables-m	61.805	87.828	64.418	0.96	1.36
+perf-layered-l	27.004	37.816	27.567	0.98	1.37
+perf-layered-m	22.572	28.782	21.820	1.03	1.32
+perf-layered-s	16.043	20.791	16.402	0.98	1.27
+perf-layered-xs	6.887	8.129	7.317	0.94	1.11
+perf-mixed-m	20.727	28.043	21.435	0.97	1.31
+perf-wideflat-m	69.736	96.411	64.565	1.08	1.49
+TOTAL	285.904	383.857	283.335	1.01	1.35
+
+# ==== RUN 2026-10-17T18:25:22Z  engine=sfdp  taskset -c 2,3  rounds=5 (MIN of interleaved) ====
+file	ours_perf_ms	ours_rel_ms	ref_ms	ratio_perf	ratio_rel
+perf-clusters-l	393.159	583.703	376.167	1.05	1.55
+perf-clusters-m	167.701	242.705	162.767	1.03	1.49
+perf-clusters-xs	19.798	27.986	20.527	0.96	1.36
+perf-crossings-l	42.665	63.453	46.727	0.91	1.36
+perf-crossings-m	34.751	50.204	37.175	0.93	1.35
+perf-crossings-xs	8.638	10.054	9.744	0.89	1.03
+perf-htmltables-m	433.832	642.641	410.088	1.06	1.57
+perf-layered-l	746.005	1185.576	664.724	1.12	1.78
+perf-layered-m	543.993	835.906	493.503	1.10	1.69
+perf-layered-s	332.556	498.517	308.677	1.08	1.62
+perf-layered-xs	66.624	93.941	64.526	1.03	1.46
+perf-mixed-m	282.240	430.711	276.041	1.02	1.56
+perf-wideflat-m	1446.855	2367.767	957.561	1.51	2.47
+TOTAL	4518.817	7033.164	3828.227	1.18	1.84
+
+# ==== RUN 2026-10-17T18:31:05Z  engine=neato  taskset -c 2,3  rounds=5 (MIN of interleaved) ====
+file	ours_perf_ms	ours_rel_ms	ref_ms	ratio_perf	ratio_rel
+perf-clusters-l	13776.728	21489.178	14002.796	0.98	1.53
+perf-clusters-m	2214.676	3552.382	2241.943	0.99	1.58
+perf-clusters-xs	65.994	112.420	63.690	1.04	1.77
+perf-crossings-l	80.660	154.026	82.059	0.98	1.88
+perf-crossings-m	59.694	113.740	62.401	0.96	1.82
+perf-crossings-xs	9.200	13.275	9.474	0.97	1.40
+perf-htmltables-m	31515.468	35422.346	31206.642	1.01	1.14
+perf-layered-l	25130.798	40297.104	25491.409	0.99	1.58
+perf-layered-m	16600.103	26803.970	16879.395	0.98	1.59
+perf-layered-s	6742.523	11250.152	6852.700	0.98	1.64
+perf-layered-xs	395.229	680.926	393.841	1.00	1.73
+perf-mixed-m	9747.334	11528.339	9629.787	1.01	1.20
+perf-wideflat-m	9790.828	13670.539	9021.812	1.09	1.52
+TOTAL	116129.235	165088.397	115937.949	1.00	1.42
