@@ -231,6 +231,14 @@ CORPUS = [
     ("perf-htmltables-m", lambda s: htmltables(2800, s), 401),         # ref ~342ms
     ("perf-wideflat-m", lambda s: wideflat(10000, s), 501),            # ref 312ms
     ("perf-mixed-m", lambda s: mixed(1800, s), 601),                   # ref ~600ms
+    # The -xs tier (user directive 2026-10-18): ~10%-scale variants of the
+    # classes whose circo reference runtime is multi-hour (block-cut
+    # crossing minimization is superlinear).  Fixed seeds, deterministic
+    # like every row; ADDITIVE — the full-size originals above are
+    # untouched and remain the close bar for the other engines.
+    ("perf-layered-xs", lambda s: layered(8, 60, s), 111),     # ~480 nodes
+    ("perf-clusters-xs", lambda s: clusters(4, 3, 15, 60, s), 211),    # ~180 nodes
+    ("perf-crossings-xs", lambda s: crossings(30, 10, s), 311),        # ~300 nodes
 ]
 
 
