@@ -1772,6 +1772,26 @@ Ordered entry work, from the M0 ledger / final review:
   the W8 implementer (branch circo-xlabel-fix); the precondition now carries
   the sweep's CRASH_FOR_CRASH named shape (ref 134/139 silent + port 101
   loud + empty stdouts = named pass).
+- 2026-10-17 **circo-xlabel-fix MERGED @ master (ff, controller-run)** —
+  b6d0c0b the xlabel int-range gate (C xlabels.c:513-514 mirrored as a
+  named abort; pin proven fails-on-BASE; engine matrix: only circo trips —
+  dot/neato/twopi/fdp/sfdp/osage/patchwork legs 0/0 or 1/1 unmoved) +
+  4b2e6b1 the wideflat heap-corruption NO-ORACLE adjudication (ref dies at
+  agclose graph.c:146 free via remove_pair_edges blockpath.c:219 — a
+  VICTIM chunk of diffuse clone-mutation UB; glibc's detection is
+  libc/heap-layout-accidental, not an algorithmic precondition; documented
+  as the circo remove_pair_edges DEV class with a documentation pin; the
+  port completes rc 0).  Controller gates: debug 491/0, release 490/0,
+  ignored 194/0, clippy 0, sweep circo+dot+neato 1452/1455 + 3 skips +
+  0 failures; the agent's full 8-engine fence 3867/3880 + 5 CRASH_FOR_CRASH
+  + 8 DEV-004 + 0 failures.  Observations parked: (i) the port's DEBUG
+  build panics at pack.rs:731 (i32 mul overflow) where C wraps silently —
+  a pre-existing robustness decision for the optimization phase's fuzz
+  watch; (ii) a stash `fmt churn + xlabel fix mixed` preserves the
+  rejected whole-crate rustfmt churn (adopting rustfmt wholesale = a user
+  ruling, not taken).  **fdp officials IN THE TIMING PHASE: crossings-m
+  ratio 0.49 — fdp is ~2x FASTER than C and does NOT hit the formatter
+  wall.**
 - 2026-10-17 **opt-fmt-f dispatched (optimization phase task #1)** — a
   second implementer on worktree `/home/nzinfo/worktrees/opt-fmt-f`
   (branch opt-fmt-f @ f10a5c5): accelerate the exact formatter's
