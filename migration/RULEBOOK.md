@@ -1752,6 +1752,26 @@ Ordered entry work, from the M0 ledger / final review:
   round R1 closed all 14 open legs (the geometry_stage inch-space
   translate + scaleBB, the QuadTree counts++ before the null check
   with the 1<<dim NULL-children walk, the UnportedEngine retirement).
+- 2026-10-17 **PROTOCOL AMENDMENT (user directive) + a NEW DIVERGENCE CLASS
+  caught**: circo's reference runtime is inherently multi-hour on 7 of the 10
+  perf files (two monsters 1-2.5h/LEG) — the full close protocol cannot feed
+  a dev loop.  Amended @ eef3b5f: HEAVY_FILES/HEAVY_ROUNDS (per-file round
+  split, corpus never skipped in the close bar, BASELINE records the split)
+  + SKIP_FILES (DEV-tier only, loud, close bar must cover).  The amended
+  precondition's FIRST-EVER walk of perf-mixed-m/wideflat-m under -Kcirco
+  caught: **perf-mixed-m — ref SIGABRT at xlabels.c:514 `xlhdxload` assert
+  `y >= INT_MIN && y <= INT_MAX`** (circo's coordinates overflow the xlabel
+  R-tree's int load) vs **the port panicking rc 101 at label_index.rs:237
+  (a DIFFERENT site — the missing int gate lets the layout run to the wrong
+  invariant)** = a real fix (translate the gate, named abort, fail-on-BASE
+  pin); **perf-wideflat-m — ref dies of glibc heap corruption (`double free
+  or corruption (!prev)`, deterministic 134 on 3 runs) while the port
+  COMPLETES rc 0 with full 10.5MB SVG** = C's own memory bug, adjudication
+  in flight (mirror-as-named-abort iff the site is deterministic and
+  identifiable, else a named no-oracle DEV class).  Fix round dispatched to
+  the W8 implementer (branch circo-xlabel-fix); the precondition now carries
+  the sweep's CRASH_FOR_CRASH named shape (ref 134/139 silent + port 101
+  loud + empty stdouts = named pass).
 - 2026-10-17 **officials supervisor v3 — systemd user unit** — the
   10-16 setsid supervisor (ENGINES="circo fdp" then widened to
   "circo fdp sfdp") + its in-flight circo harness DIED with the
