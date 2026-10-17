@@ -1783,6 +1783,22 @@ Ordered entry work, from the M0 ledger / final review:
   as the circo remove_pair_edges DEV class with a documentation pin; the
   port completes rc 0).  Controller gates: debug 491/0, release 490/0,
   ignored 194/0, clippy 0, sweep circo+dot+neato 1452/1455 + 3 skips +
+- 2026-10-18 **M2 FORMALLY COMPLETE — circo closed on the user-directed
+  reduced-scale close set: TOTAL 0.17 (11bd710)**.  The user amended the
+  protocol: circo's close does not need full-size data (the reference's
+  multi-hour legs are its own superlinear block-cut minimization).
+  Three deterministic -xs variants added ADDITIVELY to the perf corpus
+  (~10% scale, fixed seeds; the originals byte-unchanged through the
+  regen assert): clusters-xs 0.19, crossings-xs 0.26, layered-xs 0.16,
+  htmltables-m 0.51, mixed-m 0.46 — the port ~6x faster than the
+  reference on the set.  **THE FINAL M2 SCOREBOARD (all rows under the
+  2.0 ceiling)**: dot 0.73 · patchwork 1.02 · osage 0.91 · twopi 0.50 ·
+  neato 1.04 · fdp 0.32 · sfdp 1.18 · **circo 0.17**.  The optimization
+  phase continues toward the ≤1.0 aspiration with the over-parity set
+  sfdp 1.18 / neato 1.04 (the known wideflat stress-solver leg) /
+  patchwork 1.02 (20-130 ms legs — noise-level; re-measure on a quiet
+  machine before chasing); the production-gate brief is committed
+  (45efac9) and fires on the user's call.
 - 2026-10-18 **opt-sfdp MERGED (f78d8f6) + sfdp officials CLOSED: TOTAL
   1.18** (was 2.22 refused) — per-file 0.92-1.49; the real culprit was
   NOT the solver loops but the shared `run_adjust` surface: scope_id()
