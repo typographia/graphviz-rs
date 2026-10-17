@@ -1783,6 +1783,19 @@ Ordered entry work, from the M0 ledger / final review:
   as the circo remove_pair_edges DEV class with a documentation pin; the
   port completes rc 0).  Controller gates: debug 491/0, release 490/0,
   ignored 194/0, clippy 0, sweep circo+dot+neato 1452/1455 + 3 skips +
+- 2026-10-18 **fdp CLOSED: TOTAL 0.32 (e87fe01)** — per-file 0.29-0.96,
+  all ten < 1.0; ~3x faster than C end to end.  Scoreboard: dot 0.73 /
+  patchwork 1.02 / osage 0.91 / twopi 0.50 / neato 1.04 / fdp 0.32 /
+  circo fast-tier 0.49 post-fix (6486d41; was 14.80) / sfdp **2.22 OVER
+  CEILING** (sfdp officials ran 2026-10-17, ~4 minutes total; wideflat-m
+  3.71 + layered-l 2.02 are the offenders; the ceiling check refused —
+  no BASELINE row — so sfdp joins patchwork-1.02 and circo in the
+  optimization-phase queue).  Harness: NO_ORACLE named-skip list landed
+  (circo|perf-wideflat-m — the reference heap-corrupts, the port
+  completes; an abort time is not a layout time).  The circo full
+  amended close pass (all 10 files, heavy 7 at 1 round) runs as the
+  officials-circo systemd unit (~a day).  The sfdp profile is being
+  taken for its opt round.
 - 2026-10-17 **opt-fmt-f MERGED @ f661d68 (optimization phase task #1
   DONE, controller-run close)** — the binary-limb fast path for the
   exact formatter's shifted fixed-notation class.  Characterization:
