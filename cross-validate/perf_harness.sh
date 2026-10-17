@@ -44,6 +44,14 @@ HEAVY_ROUNDS="${HEAVY_ROUNDS:-1}"
 # close protocol; the skip set is printed loudly and recorded in the BASELINE
 # row, and the close-bar run for the same engine MUST cover those files.
 SKIP_FILES="${SKIP_FILES:-}"
+# NO_ORACLE — (engine basename) pairs where the REFERENCE cannot produce a
+# timing oracle: it aborts deterministically on its own defect while the
+# port completes (the W8 close's circo-xlabel-fix adjudication: wideflat-m
+# dies of glibc heap corruption — "double free or corruption (!prev)" from
+# remove_pair_edges' clone churn, 3/3 runs — while the port completes rc 0
+# with full output).  Named-passed loudly and excluded from the run (an
+# abort time is not a layout time); never counted toward the TOTAL.
+NO_ORACLE="${NO_ORACLE:-circo|perf-wideflat-m.gv}"
 # The M2 per-engine measurement mode (design 2026-10-03-m2-all-engines-design.md
 # §6.2 item 5, §10 signature ruling 3): ENGINE=<spelling> times that engine's
 # `dot -K<E> -Tsvg` over the same 10 perf corpus files, appends its own dated
@@ -81,6 +89,7 @@ else
     base="$(basename "$f" .gv)"
     skip=""
     for s in $SKIP_FILES; do [ "$s" = "$base" ] && skip=1; done
+    for pair in $NO_ORACLE; do [ "$pair" = "$ENGINE|$base.gv" ] && skip=1; done
     [ -n "$skip" ] && continue
     ours_rc=0; "$HERE/../target/perf/dot" -K"$ENGINE" -Tsvg -o /dev/null "$f" >/dev/null 2>&1 || ours_rc=$?
     ref_rc=0;  taskset -c "$CORES" "$REF" -K"$ENGINE" -Tsvg -o /dev/null "$f" >/dev/null 2>&1 || ref_rc=$?
@@ -107,6 +116,18 @@ fi
 
 FILES=()
 for f in "$PERF"/*.gv; do FILES+=("$f"); done
+if [ -n "$NO_ORACLE" ]; then
+  FILTERED=()
+  for f in "${FILES[@]}"; do
+    base="$(basename "$f" .gv)"
+    skip=""
+    for pair in $NO_ORACLE; do
+      [ "$pair" = "$ENGINE|$base.gv" ] && { skip=1; echo "SKIP  (NO_ORACLE named reference defect): -K$ENGINE $base" >&2; }
+    done
+    [ -z "$skip" ] && FILTERED+=("$f")
+  done
+  FILES=("${FILTERED[@]}")
+fi
 if [ -n "$SKIP_FILES" ]; then
   echo "=== perf harness: DEV-TIER SKIP (close bar MUST cover these): $SKIP_FILES" >&2
   FILTERED=()
