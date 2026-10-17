@@ -1752,11 +1752,17 @@ Ordered entry work, from the M0 ledger / final review:
   round R1 closed all 14 open legs (the geometry_stage inch-space
   translate + scaleBB, the QuadTree counts++ before the null check
   with the 1<<dim NULL-children walk, the UnportedEngine retirement).
-- 2026-10-16 **officials supervisor relaunched** —
-  `/tmp/officials-supervisor.sh` ENGINES="circo fdp" (the rebuilt
-  script; the old instance + logs died in the reboot).  circo first,
-  then fdp; one engine at a time; stops per engine on the
-  BASELINE-append or 2.0-ceiling terminal condition.
+- 2026-10-17 **officials supervisor v3 — systemd user unit** — the
+  10-16 setsid supervisor (ENGINES="circo fdp" then widened to
+  "circo fdp sfdp") + its in-flight circo harness DIED with the
+  overnight session interruption (not a reboot — the detached tree
+  was reaped at teardown; ~11h of precondition progress lost, still
+  pre-BASELINE).  Relaunched as `systemd-run --user
+  --unit=officials-sup` (ENGINES="circo fdp sfdp") — a transient
+  user unit survives session teardowns and harness restarts;
+  liveness = `systemctl --user status officials-sup`, NOT `pgrep -f`
+  (the pattern matches the polling shell's own wrapper command line
+  — the false-positive class this incident exposed).
 - closed 2026-10-08: W7 fdp implementer (residue @ 92a3af3), W7
   witness (PASS, ledger #49), sfdp distill (spec + rulings @
   e6d06b0), W8 implementer #1 (died at the 429 wall mid-plugin-
