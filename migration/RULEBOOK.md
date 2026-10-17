@@ -1772,6 +1772,14 @@ Ordered entry work, from the M0 ledger / final review:
   the W8 implementer (branch circo-xlabel-fix); the precondition now carries
   the sweep's CRASH_FOR_CRASH named shape (ref 134/139 silent + port 101
   loud + empty stdouts = named pass).
+- 2026-10-17 **opt-fmt-f dispatched (optimization phase task #1)** — a
+  second implementer on worktree `/home/nzinfo/worktrees/opt-fmt-f`
+  (branch opt-fmt-f @ f10a5c5): accelerate the exact formatter's
+  fixed-notation path (the 97.9% fmt_f_into hot spot) with a provably
+  exact fast path (Grisu-class integer computation + bignum fallback),
+  byte-exactness as the non-negotiable law, full 5-format sweeps for all
+  7 engines as the fence.  Runs IN PARALLEL with the circo-xlabel-fix
+  branch (2 concurrent implementers, within the max-3 ruling).
 - 2026-10-17 **THE CIRCO EVALUATION NUMBER (the fast tier delivered)**:
   htmltables-m **ratio_perf 17.46** (ours 11935 ms vs ref 684 ms), TOTAL
   14.80 > 2.0 → the ceiling check correctly refused (no BASELINE row;
