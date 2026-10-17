@@ -1783,6 +1783,13 @@ Ordered entry work, from the M0 ledger / final review:
   as the circo remove_pair_edges DEV class with a documentation pin; the
   port completes rc 0).  Controller gates: debug 491/0, release 490/0,
   ignored 194/0, clippy 0, sweep circo+dot+neato 1452/1455 + 3 skips +
+- 2026-10-18 **opt-sfdp dispatched (optimization task #2)** — the sfdp
+  profile pinned **~64% in Scope::nodes (37.6%) + Dict::get (26.1%)**:
+  the per-level solver loops walk the graph through per-node cdt probes
+  where C indexes flat arrays — the T9-C1 class (already solved for dot:
+  1.75→1.10).  Implementer caching the node order/ids at the
+  multilevel boundaries with an equality debug pin (the RNG consumption
+  order must not move).  Worktree /home/nzinfo/worktrees/opt-sfdp.
 - 2026-10-18 **fdp CLOSED: TOTAL 0.32 (e87fe01)** — per-file 0.29-0.96,
   all ten < 1.0; ~3x faster than C end to end.  Scoreboard: dot 0.73 /
   patchwork 1.02 / osage 0.91 / twopi 0.50 / neato 1.04 / fdp 0.32 /
