@@ -1783,6 +1783,15 @@ Ordered entry work, from the M0 ledger / final review:
   as the circo remove_pair_edges DEV class with a documentation pin; the
   port completes rc 0).  Controller gates: debug 491/0, release 490/0,
   ignored 194/0, clippy 0, sweep circo+dot+neato 1452/1455 + 3 skips +
+- 2026-10-18 **quiet-machine re-measures (81cc46b): neato 1.00 EXACT
+  PARITY** (the 1.04 was machine noise; wideflat 1.31→1.09), patchwork
+  1.01 (legs 20-130 ms — a statistical tie), sfdp 1.18 reproduced
+  exactly (the one real gap).  The ≤1.0 aspiration's remaining set is
+  sfdp alone + the two statistical ties.  **opt-sfdp2 dispatched (the
+  final sfdp round)** — allocation churn in the multilevel ladder (the
+  flat profile's malloc/free spread; leads: C's SparseMatrix reuse vs
+  the port's per-level reallocs, the prolongate loops, the quadtree
+  pooling).  Worktree /home/nzinfo/worktrees/opt-sfdp2.
 - 2026-10-18 **M2 FORMALLY COMPLETE — circo closed on the user-directed
   reduced-scale close set: TOTAL 0.17 (11bd710)**.  The user amended the
   protocol: circo's close does not need full-size data (the reference's
