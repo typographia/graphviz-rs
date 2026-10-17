@@ -198,7 +198,7 @@ fn insert_pooled(l: &mut Vec<NodeData>, pool: &mut Vec<NodeData>, weight: f64, c
 
 /// Clear an l list into the pool (records keep their buffers).
 fn clear_pooled(l: &mut Vec<NodeData>, pool: &mut Vec<NodeData>) {
-    pool.extend(l.drain(..));
+    pool.append(l);
 }
 
 /// `QuadTree_get_quadrant` (QuadTree.c:398-413): the bit order is axis
@@ -273,7 +273,7 @@ impl QuadTree {
             center[k] = (xmin[k] + xmax[k]) * 0.5;
         }
         // pool the whole previous arena (root included)
-        self.free.extend(self.nodes.drain(..));
+        self.free.append(&mut self.nodes);
         let root = qt_new(&mut self.nodes, &mut self.free, dim, &center, width, max_level);
         let mut scratch: Vec<f64> = Vec::new();
         for i in 0..n {
