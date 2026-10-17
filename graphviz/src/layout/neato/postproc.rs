@@ -377,6 +377,17 @@ pub fn translate_drawing(diag: &mut DiagSink, st: &mut PostState, rankdir: i32, 
         return;
     }
     let n_real = st.nodes.len();
+    // the out-edge lists by tail (C walks agfstout/agnxtout adjacency; the
+    // port's per-node full-edge filter inside the node loop is O(n·e)).
+    // Ascending edge order per tail — exactly the filter's output order.
+    let mut out_by_tail: Vec<Vec<usize>> = vec![Vec::new(); n_real];
+    if st.state_gvsplines {
+        for (e, ed) in st.edges.iter().enumerate() {
+            if ed.tail_node < n_real {
+                out_by_tail[ed.tail_node].push(e);
+            }
+        }
+    }
     for id in 0..n_real {
         if rankdir != 0 {
             // gv_nodesize(v, false) (postproc.c:163) — the UNflipped pair
@@ -397,10 +408,7 @@ pub fn translate_drawing(diag: &mut DiagSink, st: &mut PostState, rankdir: i32, 
         // its TAIL's turn (agfstout(g, v)), so each edge is mapped exactly
         // once — map_point is not idempotent (rotation + offset)
         if st.state_gvsplines {
-            let out: Vec<usize> = (0..st.edges.len())
-                .filter(|&e| st.edges[e].tail_node == id)
-                .collect();
-            for e in out {
+            for &e in &out_by_tail[id] {
                 map_edge(diag, st, e, rankdir, offset);
             }
         }
