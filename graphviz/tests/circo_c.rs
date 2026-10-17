@@ -273,3 +273,47 @@ fn xlabel_center_int_range_gate_perf_mixed_m() {
     );
 }
 
+/// DEV-named no-oracle class (heap-corruption divergence): on
+/// perf-wideflat-m the REFERENCE dies deterministically (3/3 runs) by
+/// glibc `malloc_printerr: double free or corruption (!prev)` — SIGABRT
+/// (signal 6) inside `agclose(g)` at remove_pair_edges (blockpath.c:219 →
+/// graph.c:146 `free(g)`, a 128-byte chunk = the standalone clone graph
+/// struct).  The corrupting write happens earlier in remove_pair_edges'
+/// clone-mutation churn (agdelete/agedge/LIST ops); the freed chunk is a
+/// victim, not the defect — diffuse UB downstream of circo's
+/// clone_graph/remove_pair_edges bookkeeping, glibc-detection-dependent
+/// (not algorithmically guaranteed).  The memory-safe port therefore
+/// COMPLETES (rc 0, full SVG in release); no byte oracle can exist.  This
+/// pin documents the class: the reference must keep SIGABRTing, and the
+/// port must never emit the glibc corruption text (memory safety).
+#[test]
+#[ignore = "oracle documentation pin; run in the wave gate (cargo test -- --ignored)"]
+fn wideflat_heap_corruption_is_reference_only() {
+    let theirs = run_ref(&["-Kcirco", "-Tsvg"],
+                         include_str!("../../cross-validate/corpus-perf/perf-wideflat-m.gv")
+                             .as_bytes());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::ExitStatusExt as _;
+        assert_eq!(
+            theirs.status.code(),
+            None,
+            "the reference is expected to die by signal on this fixture"
+        );
+        assert_eq!(
+            theirs.status.signal(),
+            Some(6),
+            "the reference is expected to SIGABRT via glibc heap-corruption detection"
+        );
+    }
+    let ours = run_in(
+        Command::new(env!("CARGO_BIN_EXE_dot")),
+        &["-Kcirco", "-Tsvg"],
+        include_str!("../../cross-validate/corpus-perf/perf-wideflat-m.gv").as_bytes(),
+    );
+    let err = String::from_utf8_lossy(&ours.stderr);
+    assert!(
+        !err.contains("double free or corruption"),
+        "the port must stay memory-safe where C corrupts the heap"
+    );
+}
