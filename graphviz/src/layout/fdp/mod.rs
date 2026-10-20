@@ -430,7 +430,11 @@ fn fdp_layout_inner(
     let (root_label, root_label_pos, has_labels, sink) = root_graph_label(g);
     st.root_label = root_label;
     st.root_label_pos = root_label_pos;
-    st.has_labels = has_labels;
+    // GD_has_labels accumulates; the init pass already set the node/edge
+    // bits (common_init_node's NODE_XLABEL, common_init_edge's four) — the
+    // root-label probe must OR, not replace (2026-10-20 gate finding: the
+    // replacement dropped every node xlabel from fdp's postproc).
+    st.has_labels = has_labels | g.layout.has_labels;
     drain(sink, ctx);
 
     // :1065-1067 — save PSinputscale and set it to get_inputscale(g)

@@ -18,6 +18,11 @@ pub(crate) fn gv_postprocess_fdp(
 ) -> Result<(), LayoutFailure> {
     use crate::layout::neato::postproc as np;
 
+    // GD_has_labels accumulates on the root graph across init; the engine's
+    // snapshot predates the per-node init in this pipeline, so fold the live
+    // bits in here (2026-10-20 gate finding: node xlabels vanished from fdp).
+    st.has_labels |= g.layout.has_labels;
+
     // ---- the graph arena: [0] the root, then the clusters in preorder ----
     let mut paths: Vec<Vec<usize>> = Vec::new();
     let mut children: Vec<Vec<usize>> = Vec::new();

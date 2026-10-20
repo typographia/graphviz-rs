@@ -1186,20 +1186,20 @@ fn setup_node(
     // the same font triple, `make_label(..., is_record = false, ...)`.  The
     // solver's placement drives `lbl->set`, so an unplaced record draws
     // nothing (emit.c:1829 `ND_xlabel(n) && ND_xlabel(n)->set`).  The build
-    // mirrors the engine's (`dot_init_node`, utils.c:443-447) — plain arm
-    // only, `\L` reading the just-made main label; an HTML-like value keeps
-    // the engine's documented raw-text shape (dotinit's module docs).
+    // mirrors the engine's (`dot_init_node`, utils.c:443-447), including the
+    // HTML-like arm (`aghtmlstr`); `\L` reads the just-made main label.
     let xlabel_raw = graph.node_attr(id, "xlabel").unwrap_or("");
     let xlabel = if xlabel_raw.is_empty() {
         None
     } else {
-        Some(text::make_plain_label(
+        let mut quiet = html::HtmlDiag::new(loud);
+        Some(text::make_node_xlabel(
             graph,
             id,
             &font,
             xlabel_raw,
-            true,
             Some(&label.text),
+            &mut quiet,
         ))
     };
 
@@ -2602,11 +2602,37 @@ fn emit_clusters_prims(
         // the colors (emit.c:3834-3853): color sets both, pencolor overrides
         // the pen, fillcolor overrides the fill, bgcolor fills when nothing
         // else did
-        let attr = |name: &str| sg.attrs.own.get(name).filter(|v| !v.is_empty());
+        // C reads every one of these through `agget(sg, …)`, which walks the
+        // subgraph's inheritance chain to the root (emit.c:3837-3850); the
+        // own-attrs-only read dropped a root `bgcolor`/`color`/`fillcolor`
+        // from cluster boxes (random-corpus finding, 2026-10-20).  Walk the
+        // path's own attrs nearest-first, then the declared defaults.
+        let attr = |name: &str| {
+            (0..=path.len())
+                .rev()
+                .find_map(|d| {
+                    graph
+                        .subgraph(&path[..d])
+                        .attrs
+                        .own
+                        .get(name)
+                        .filter(|v| !v.is_empty())
+                })
+                .or_else(|| {
+                    graph
+                        .attr_def(path, AttrCat::Graph, name)
+                        .map(|d| d.defval.as_str())
+                        .filter(|v| !v.is_empty())
+                })
+        };
         let color = attr("color");
         let pencolor = attr("pencolor").or(color).unwrap_or(DEFAULT_COLOR);
         let mut fillcolor = attr("fillcolor").or(color).map(str::to_string);
-        if fillcolor.is_none() {
+        // emit.c:3846 — `(filled == 0 || !fillcolor) && bgcolor`: bgcolor
+        // fills an unfilled cluster even when `color` already supplied a
+        // fillcolor (the shape of the random-corpus finding: a root
+        // bgcolor + a cluster color must still fill with the bgcolor).
+        if !filled || fillcolor.is_none() {
             if let Some(bg) = attr("bgcolor") {
                 fillcolor = Some(bg.to_string());
                 filled = true;

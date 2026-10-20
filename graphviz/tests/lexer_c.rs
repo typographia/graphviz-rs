@@ -402,6 +402,13 @@ fn fuzzed_inputs_lex_identically_to_the_reference_scanner() {
 #[test]
 #[ignore = "several thousand differential comparisons; run before releases"]
 fn fuzzed_inputs_lex_identically_deep_sweep() {
+    // RULEBOOK 7.6: an `#[ignore]`d oracle-required test must panic when the
+    // oracle is absent. The shallow twin above may skip (the suite stays
+    // useful without a C compiler); this deep leg may not.
+    assert!(
+        harness().is_some(),
+        "the deep lexer sweep is oracle-required: scan_dump.c needs a C compiler and the C checkout (GV_C_REF)"
+    );
     fuzz_sweep(5_000);
 }
 

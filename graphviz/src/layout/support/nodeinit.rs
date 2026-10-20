@@ -129,17 +129,18 @@ pub fn common_init_node(
         && !g.node_attr(id, "xlabel").unwrap_or("").is_empty()
     {
         g.layout.has_labels |= crate::cgraph::model::has_labels::NODE_XLABEL;
-        // the plain arm only; an HTML-like xlabel keeps the raw text (the
-        // documented engine-side shape, dotinit's module docs).  `\L` reads
-        // the just-made main label (utils.c:441 assigns ND_label first).
+        // `make_label(n, str, aghtmlstr(str), false, fi…)` (utils.c:443-447):
+        // the HTML arm matches the main label's; `\L` reads the just-made
+        // main label (utils.c:441 assigns ND_label first).
         let raw_x = g.node_attr(id, "xlabel").unwrap_or("").to_string();
-        xlabel = Some(text::make_plain_label(
+        let mut xl_diag = crate::common::shape::html::HtmlDiag::new(false);
+        xlabel = Some(text::make_node_xlabel(
             g,
             id,
             &font,
             &raw_x,
-            true,
             Some(&label.text),
+            &mut xl_diag,
         ));
     }
     // utils.c:453 — ND_shape(n)->fns->initfn(n): `record_init` for

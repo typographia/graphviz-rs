@@ -83,6 +83,9 @@ pub struct NodeShapeInfo {
     pub dims: shape::NodeDims,
     pub outline: (f64, f64),
     pub penwidth: f64,
+    /// `ND_xlabel(n)` (utils.c:443-447) — the record `common_init_node`
+    /// built; the postproc's addXLabels consumes it.
+    pub xlabel: Option<crate::common::shape::text::TextLabel>,
 }
 
 impl NodeShapeInfo {
@@ -174,6 +177,7 @@ impl RouterTables {
                 dims,
                 outline: init.outline,
                 penwidth: dims.penwidth,
+                xlabel: init.xlabel,
             });
         }
 

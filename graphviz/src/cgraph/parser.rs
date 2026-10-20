@@ -179,21 +179,40 @@ pub fn parse_stream_named_with_warnings(
     // The grammar recurses per open brace and C's bison stack still holds
     // 3331 nested subgraphs, so run on a thread with a generous stack rather
     // than risk overflowing the caller's.
-    std::thread::scope(|s| {
-        std::thread::Builder::new()
-            .stack_size(64 * 1024 * 1024)
-            .spawn_scoped(s, move || {
-                let mut parser = Parser::new(input, warnings);
-                if let Some(name) = file_name {
-                    parser.lex.set_file_name(name);
-                }
-                let (graph, resume) = parser.parse()?;
-                Ok(StreamGraph { graph, resume })
-            })
-            .expect("spawn parse thread")
-            .join()
-            .unwrap_or_else(|e| std::panic::resume_unwind(e))
-    })
+    //
+    // wasm32-unknown-unknown has no thread spawn (std's Thread::new returns
+    // UNSUPPORTED_PLATFORM), and the previous unconditional spawn made every
+    // wasm `convert` call panic at `.expect`.  Parse inline there: the
+    // recursion depth is bounded by MAX_OPEN_BODIES and the wasm stack is
+    // the caller's (a deep-nesting input traps rather than panicking; the
+    // native path keeps the 64 MiB trampoline).
+    #[cfg(not(target_family = "wasm"))]
+    {
+        std::thread::scope(|s| {
+            std::thread::Builder::new()
+                .stack_size(64 * 1024 * 1024)
+                .spawn_scoped(s, move || {
+                    let mut parser = Parser::new(input, warnings);
+                    if let Some(name) = file_name {
+                        parser.lex.set_file_name(name);
+                    }
+                    let (graph, resume) = parser.parse()?;
+                    Ok(StreamGraph { graph, resume })
+                })
+                .expect("spawn parse thread")
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e))
+        })
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let mut parser = Parser::new(input, warnings);
+        if let Some(name) = file_name {
+            parser.lex.set_file_name(name);
+        }
+        let (graph, resume) = parser.parse()?;
+        Ok(StreamGraph { graph, resume })
+    }
 }
 
 // ---------------------------------------------------------------------------

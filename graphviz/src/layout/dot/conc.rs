@@ -317,11 +317,19 @@ fn rebuild_vlists(
         // conc.c:168 — the pointer alias GD_rank(g)[r].v = root.v + order;
         // the port materializes the aliased slice (module docs).
         let start = lead_order.max(0) as usize;
-        let alias: Vec<VNodeId> = st.graph(DOT_ROOT).rank[r].v[start..].to_vec();
+        let n = st.graph(gi).rank[r].n.max(0) as usize;
+        let mut alias: Vec<VNodeId> = st.graph(DOT_ROOT).rank[r].v[start..].to_vec();
+        // C's aliased pointer can run past the root's materialized tail; the
+        // walk below stops on the rank array's NULL sentinel (conc.c:171),
+        // so pad a short tail with NULLV rather than indexing out of bounds
+        // (random-corpus finding, 2026-10-20: len 7 / index 7 panic where C
+        // rendered).
+        if alias.len() < n {
+            alias.resize(n, usize::MAX);
+        }
         st.graph_mut(gi).rank[r].av = alias.clone();
         st.graph_mut(gi).rank[r].v = alias;
         let mut maxi: i32 = -1;
-        let n = st.graph(gi).rank[r].n.max(0) as usize;
         for i in 0..n {
             // C breaks on the rank array's NULL sentinel (conc.c:171); the
             // port's Vec can carry NULLV slots (cluster.rs's make_slots).

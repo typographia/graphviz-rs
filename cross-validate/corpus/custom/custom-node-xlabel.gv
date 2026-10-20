@@ -1,0 +1,6 @@
+digraph G {
+  node [xlabel="node xlabel"];
+  a -> b;
+  c [xlabel="only c", shape=box];
+  c -> a;
+}

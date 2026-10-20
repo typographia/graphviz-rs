@@ -24,12 +24,15 @@ corpus/custom/custom-circo-mindist.gv
 corpus/custom/custom-circo-oneblock.gv
 corpus/custom/custom-circo-overlap-multi-cc.gv
 corpus/custom/custom-circo-root-flag.gv
+corpus/custom/custom-cluster-bgcolor.gv
 corpus/custom/custom-empty.gv
 corpus/custom/custom-html-label.gv
+corpus/custom/custom-html-xlabel.gv
 corpus/custom/custom-multiedge.gv
 corpus/custom/custom-neato-dim3-z.gv
 corpus/custom/custom-neato-start.gv
 corpus/custom/custom-nested-cluster.gv
+corpus/custom/custom-node-xlabel.gv
 corpus/custom/custom-patchwork-area.gv
 corpus/custom/custom-ports.gv
 corpus/custom/custom-pos-box.gv

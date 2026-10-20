@@ -132,6 +132,26 @@ fn named_and_strict_headers_keep_their_kind_and_name() {
 }
 
 #[test]
+fn header_keywords_are_case_insensitive() {
+    // scan.l is built with --case-insensitive: GRAPH/DIGRAPH are the same
+    // keyword rules as graph/digraph, and the action that fixes the graph
+    // type (scan.l:100-104) is the only observable effect - the token stays
+    // an Id carrying its scanned case either way. A case-sensitive
+    // comparison leaves graphType unset, so GRAPH { a -- b } would parse as
+    // a *directed* graph (and reject the -- edge).
+    for (src, kind) in [
+        ("GRAPH { a -- b }", GraphKind::Graph),
+        ("Graph { a -- b }", GraphKind::Graph),
+        ("DIGRAPH { a -> b }", GraphKind::Digraph),
+        ("Digraph { a -> b }", GraphKind::Digraph),
+    ] {
+        let g = parse(src);
+        assert_eq!(g.kind, kind, "{src}");
+        assert_eq!(g.iter_nodes().count(), 2, "{src}");
+    }
+}
+
+#[test]
 fn user_label_default_replaces_the_seed_and_prints() {
     // `digraph {node [label=x] a}` -> `node [label=x];` + `a;` (the node was
     // created after the declaration, so its own value is the default).
@@ -880,7 +900,10 @@ fn oracle_accepts_the_whole_corpus() {
 #[test]
 #[ignore = "slow (~35s): deep nesting is quadratic in the model's path walk"]
 fn deep_nesting_agrees_with_the_oracle() {
-    let Some(dot) = oracle() else { return };
+    // oracle-required pin (RULEBOOK §7.6): never pass by silently skipping
+    let Some(dot) = oracle() else {
+        panic!("deep-nesting pin is oracle-required: build cross-validate/ref-root (RULEBOOK §7.6)")
+    };
     let nest = |n: usize| format!("digraph{{{}a{}}}", "{".repeat(n), "}".repeat(n));
     for n in [10usize, 100, 3331, 3332] {
         let input = nest(n);

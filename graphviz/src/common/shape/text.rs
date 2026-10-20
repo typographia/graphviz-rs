@@ -222,6 +222,67 @@ pub fn c_atof(s: &str) -> Option<f64> {
     c_strtod_prefix(s.trim_start())
 }
 
+/// C \`make_label(n, str, aghtmlstr(str), false, fi…)\` for a node's
+/// \`xlabel\` (utils.c:443-447): the HTML arm parses and sizes exactly like
+/// the main label's HTML arm (labels.c:145-152); the plain arm is
+/// [\`make_plain_label\`].  \`l_str\` is the just-made main label's text, which
+/// the HTML substitution table's \`\\L\` reads (utils.c:441 assigns ND_label
+/// before the xlabel).
+pub fn make_node_xlabel(
+    graph: &Graph,
+    id: NodeId,
+    font: &FontInfo,
+    raw: &str,
+    l_str: Option<&str>,
+    diag: &mut super::html::HtmlDiag,
+) -> TextLabel {
+    if !(graph.node(id).attrs.is_html("xlabel") && !raw.is_empty()) {
+        return make_plain_label(graph, id, font, raw, true, l_str);
+    }
+    let mut out = TextLabel {
+        fontsize: font.size,
+        fontname: font.name.clone(),
+        fontcolor: font.color.clone(),
+        ..TextLabel::default()
+    };
+    let Some(mut parsed) = super::html::parse(raw, super::html::charset_to_str(graph), diag)
+    else {
+        return make_plain_label(graph, id, font, raw, true, l_str);
+    };
+    let mut env = super::html::Env {
+        size: font.size,
+        name: font.name.clone(),
+        color: font.color.clone(),
+        subst: super::html::SubstCtx::node(&graph.name, &graph.node(id).name),
+    };
+    if let Some(l) = l_str {
+        env.subst.l_str = l.to_string();
+    }
+    let dimen = match &mut parsed {
+        super::html::Label::Txt(t) => {
+            super::html::size_html_txt(t, &env);
+            super::html::finish_txt_box(t)
+        }
+        super::html::Label::Tbl(t) => {
+            super::html::size_html_tbl(t, &env);
+            super::html::finish_tbl_box(
+                t,
+                super::html::get_pen_color(
+                    graph.node_attr(id, "pencolor"),
+                    graph.node_attr(id, "color"),
+                ),
+            )
+        }
+        // a whole-label image has no C production (htmlparse.y)
+        super::html::Label::Img(_) => (0.0, 0.0),
+    };
+    out.html = true;
+    out.html_label = Some(parsed);
+    out.dimen = dimen;
+    out.text = raw.to_string();
+    out
+}
+
 /// C: `make_label(n, text, html=false, is_record=false, fi…)` for the plain
 /// (non-HTML-like) path, used by both `common_init_node` and the record
 /// field labels.
@@ -1496,13 +1557,4 @@ fn subst_obj_graph_name(graph_name: &str, s: &str) -> String {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod wtest {
-    #[test]
-    fn wtest_second() {
-        let w = crate::common::textspan::estimate_text_width_1pt("Times-Roman", "second", false, false);
-        eprintln!("WTOUT| w1pt={:.10}", w);
-    }
 }

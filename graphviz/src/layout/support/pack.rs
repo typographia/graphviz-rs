@@ -1909,3 +1909,19 @@ pub fn poly_graphs_nodes(
     Some(places)
 }
 
+#[cfg(test)]
+mod gate_tests {
+    use super::compute_step;
+
+    /// `computeStep` (pack.c:65-98) adds `2 * margin` to every box edge,
+    /// on both the width and the height. Two 3x3 boxes at margin 8 are
+    /// 19x19, giving a=199, b=-76, c=-722, d=580488 and r=2.105 -> 2;
+    /// counting the margin once on *either* axis lands at 1.60/1.86 -> 1.
+    /// Margin 1 gives 0.554 -> 0, lifted to 1 by pack.c:95's zero floor.
+    #[test]
+    fn compute_step_counts_the_margin_on_both_sides() {
+        let bbs = [((0.0, 0.0), (3.0, 3.0)), ((0.0, 0.0), (3.0, 3.0))];
+        assert_eq!(compute_step(2, &bbs, 8), 2);
+        assert_eq!(compute_step(2, &bbs, 1), 1);
+    }
+}

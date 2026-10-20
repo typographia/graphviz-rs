@@ -702,3 +702,36 @@ fn fdp_l_bad_value_errors_with_usage() {
     let err = parse_args(&argv(&["-Lmfoo"])).unwrap_err();
     assert!(err.starts_with("Error: bad value in flag -Lmfoo - ignored\n"));
 }
+
+/// The `-Glayout=` NO_SUPPORT path (gvlayout.c:66-74): the injected graph
+/// attribute names an unknown engine, so `gvLayoutJobs` reports the layout
+/// type plus the plugin list, then the "not done" line, writes nothing,
+/// and exits 1. This is a *different* message site from `-K` (input.c:343-
+/// 361), so the `-Kbogus` tests cannot see a drift here.
+#[test]
+fn glayout_unknown_engine_reports_the_layout_type_and_writes_nothing() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Glayout=bogus", "-Tcanon"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"digraph {}")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        concat!(
+            "Error: Layout type: \"bogus\" not recognized. Use one of: ",
+            "circo dot fdp neato nop nop1 nop2 osage patchwork sfdp twopi\n",
+            "Error: Layout was not done.  Missing layout plugins? \n"
+        )
+    );
+    assert_eq!(out.status.code(), Some(1));
+}

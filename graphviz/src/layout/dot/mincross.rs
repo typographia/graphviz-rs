@@ -3068,3 +3068,21 @@ pub fn enqueue_neighbors(st: &mut DotState, q: &mut Vec<VNodeId>, n0: VNodeId, p
         }
     }
 }
+
+#[cfg(test)]
+mod gate_tests {
+    use super::ordercmpf;
+    use std::cmp::Ordering;
+
+    /// `ordercmpf` (mincross.c:1561-1571) is an ascending `int` compare.
+    /// The median walk sorts `TI_list` with it and then indexes from the
+    /// low end, so a flipped comparator changes the weighted median of any
+    /// node with four or more cross-penalty edges. No corpus graph carries
+    /// that shape, hence this direct pin.
+    #[test]
+    fn ordercmpf_sorts_ascending() {
+        assert_eq!(ordercmpf(&1, &2), Ordering::Less);
+        assert_eq!(ordercmpf(&2, &1), Ordering::Greater);
+        assert_eq!(ordercmpf(&2, &2), Ordering::Equal);
+    }
+}

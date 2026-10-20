@@ -1745,6 +1745,11 @@ fn postprocess(
     if tail_label_pos.iter().any(|p| p.is_some()) {
         st_has_labels |= crate::cgraph::model::has_labels::TAIL_LABEL;
     }
+    // GD_has_labels |= NODE_XLABEL for every node record common_init_node
+    // built (utils.c:443-447) — the addXLabels early-out gate reads it.
+    if tables.nodes.iter().any(|n| n.xlabel.is_some()) {
+        st_has_labels |= crate::cgraph::model::has_labels::NODE_XLABEL;
+    }
     // the preorder graph list: paths[0] = the root, then every subgraph in
     // creation order, depth-first (the patchwork GraphTree's shape); the
     // children are the preorder indices of each graph's immediate subgraphs
@@ -1838,7 +1843,16 @@ fn postprocess(
         nodes: (0..n_nodes)
             .map(|id| crate::layout::neato::postproc::NodePost {
                 coord: coords.get(id).copied().unwrap_or((0.0, 0.0)),
-                xlabel: None,
+                // ND_xlabel (utils.c:443-447): the record common_init_node
+                // built — unplaced, so addXLabels collects it (postproc.c:485)
+                xlabel: tables.nodes[id].xlabel.as_ref().map(|xl| {
+                    crate::layout::neato::postproc::LabelPost {
+                        text: xl.text.clone(),
+                        pos: (0.0, 0.0),
+                        dimen: xl.dimen,
+                        set: false,
+                    }
+                }),
                 // the shape-final inches (poly_init's rewrite) — the
                 // addNodeObj/poly_inside sizing pair
                 width_in: tables.nodes[id].dims.width,

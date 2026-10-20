@@ -148,10 +148,18 @@ fn common_init_node(
     {
         rows.has_labels |= crate::cgraph::model::has_labels::NODE_XLABEL;
         let raw_x = g.node_attr(id, "xlabel").unwrap_or("").to_string();
-        // the plain arm only (the documented engine-side shape, dotinit's
-        // module docs); `\L` reads the just-made main label (utils.c:441
-        // assigns ND_label before :443-447 reads the xlabel)
-        let xl = text::make_plain_label(g, id, &font, &raw_x, true, Some(&label.text));
+        // `make_label(n, str, aghtmlstr(str), false, fi…)` — both arms;
+        // `\L` reads the just-made main label (utils.c:441 assigns ND_label
+        // before :443-447 reads the xlabel)
+        let mut xl_diag = shape::html::HtmlDiag::new(false);
+        let xl = text::make_node_xlabel(
+            g,
+            id,
+            &font,
+            &raw_x,
+            Some(&label.text),
+            &mut xl_diag,
+        );
         rows.nodes[id].xlabel = Some(xl);
     }
     // utils.c:449-451 — ND_showboxes

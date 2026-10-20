@@ -841,10 +841,19 @@ fn build_post_and_attach(
     let n_nodes = g.iter_nodes().count();
     let n_edges = g.edges.len();
     let mut st_has_labels = g.layout.has_labels | root_label.2;
+    if tables.nodes.iter().any(|n| n.xlabel.is_some()) {
+        st_has_labels |= crate::cgraph::model::has_labels::NODE_XLABEL;
+    }
     let nodes: Vec<NodePost> = (0..n_nodes)
         .map(|id| NodePost {
             coord: coords.get(id).copied().unwrap_or((0.0, 0.0)),
-            xlabel: None,
+            // ND_xlabel (utils.c:443-447): the record common_init_node built
+            xlabel: tables.nodes[id].xlabel.as_ref().map(|xl| neato_post::LabelPost {
+                text: xl.text.clone(),
+                pos: (0.0, 0.0),
+                dimen: xl.dimen,
+                set: false,
+            }),
             width_in: tables.nodes[id].dims.width,
             height_in: tables.nodes[id].dims.height,
         })

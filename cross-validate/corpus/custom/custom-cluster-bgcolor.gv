@@ -1,0 +1,5 @@
+digraph G {
+  bgcolor="lightgrey";
+  subgraph cluster_a { label="c"; color=blue; a; b; }
+  a -> b;
+}

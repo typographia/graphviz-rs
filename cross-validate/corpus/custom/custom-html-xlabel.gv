@@ -1,0 +1,5 @@
+digraph G {
+  a [xlabel=<<b>bold</b>>];
+  b [xlabel=<<TABLE><TR><TD>cell</TD></TR></TABLE>>];
+  a -> b;
+}

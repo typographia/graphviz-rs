@@ -260,18 +260,17 @@ fn common_init_node(
         let raw_x = g.node_attr(id, "xlabel").unwrap_or("").to_string();
         // `make_label(n, str, aghtmlstr(str), false, fi…)` (labels.c:110):
         // the plain arm runs `strdup_and_subst_obj0` + the entity fold +
-        // `make_simple_label`.  An HTML-like xlabel value takes C's
-        // make_html_label arm — unported here (no corpus reach; the record
-        // would carry the raw text and no dimen), noted at the module docs.
-        // `\L` reads the just-made main label (utils.c:441 assigns ND_label
-        // before :443-447 reads the xlabel).
-        st.node[id].xlabel = Some(text::make_plain_label(
+        // `make_simple_label`; an HTML-like xlabel takes the same
+        // make_html_label arm as the main label.  `\L` reads the just-made
+        // main label (utils.c:441 assigns ND_label before :443-447 reads
+        // the xlabel).
+        st.node[id].xlabel = Some(text::make_node_xlabel(
             g,
             id,
             &font,
             &raw_x,
-            true,
             Some(&label.text),
+            &mut html_diag,
         ));
     }
     let width = text::late_double_node(g, id, "width", shape::DEFAULT_NODE_WIDTH, shape::MIN_NODE_WIDTH);

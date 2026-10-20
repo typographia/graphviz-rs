@@ -1653,3 +1653,21 @@ fn contain_nodes(ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, t: &mut PosT
         );
     }
 }
+
+#[cfg(test)]
+mod gate_tests {
+    use super::c_round;
+
+    /// `ROUND(f)` (arith.h:48) is half-away-from-zero, not `f + 0.4`: the
+    /// exact half is the only input where the two spellings differ, and no
+    /// corpus graph reaches it, so this pin is the rounding operand's gate.
+    #[test]
+    fn c_round_is_half_away_from_zero() {
+        assert_eq!(c_round(0.5), 1);
+        assert_eq!(c_round(1.5), 2);
+        assert_eq!(c_round(0.4), 0);
+        assert_eq!(c_round(-0.5), -1);
+        assert_eq!(c_round(-1.5), -2);
+        assert_eq!(c_round(-0.4), 0);
+    }
+}

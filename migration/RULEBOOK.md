@@ -1948,3 +1948,51 @@ Ordered entry work, from the M0 ledger / final review:
   witness (PASS, ledger #49), sfdp distill (spec + rulings @
   e6d06b0), W8 implementer #1 (died at the 429 wall mid-plugin-
   wiring; WIP inherited by the fresh dispatch).
+- 2026-10-20 **PRODUCTION GATE RE-DISPATCHED (the 10-18 dispatch died
+  with the session teardown before any checker wrote a report)** — three
+  checkers running in parallel, each in its own worktree at d124434:
+  Checker J (mutation self-test) `gate-j`
+  agent-cbdb446e-b63c-4a87-a928-99bee8a26e07 in
+  /home/nzinfo/worktrees/gate-j; Checker A (semantics) `gate-a`
+  agent-a459f8d7-e555-4854-ad2f-4d5b5159f2dc in
+  /home/nzinfo/worktrees/gate-a; Checker B (obedience) `gate-b`
+  agent-a382df52-5396-4c5b-be88-07ca152e8373 in
+  /home/nzinfo/worktrees/gate-b (new branch gate-b-readout).  Reports
+  land as GATE-{A,B,J}-REPORT.md in each worktree; the controller
+  verifies every finding first-hand before the gate report.
+- 2026-10-20 **PRODUCTION GATE COMPLETE (controller-run; the three
+  dispatched checkers all died on provider 429 before writing a report)**
+  — the controller executed the three protocols itself and verified every
+  finding first-hand.  Checker J: 15 mutations; 8 caught (M01-M04, M08,
+  M12-M14), 2 refuted (M06 is an equivalent mutation - the rank in-edge
+  scan's early return is order-independent; M15 is caught by
+  `cgraph_model` under the full battery, the first harness only compared
+  `-Tdot`), 1 harness error (M09's text is the `-Glayout=` site, not
+  `-K`), 5 real gate holes closed with fail-on-BASE pins:
+  `parser::header_keywords_are_case_insensitive` (M05),
+  `position::gate_tests::c_round_is_half_away_from_zero` (M07),
+  `cli::glayout_unknown_engine_reports_the_layout_type_and_writes_nothing`
+  (M09), `pack::gate_tests::compute_step_counts_the_margin_on_both_sides`
+  (M10), `mincross::gate_tests::ordercmpf_sorts_ascending` (M11).
+  Checker A: 160 random graphs x 8 engines x 4 formats = 5 120 legs;
+  1 212 mismatches triaged (680 rc 0/0 + 312 rc 1/1 geometry residue,
+  132 P24 boundaries, 72 C-fails/port-succeeds, 16 reference SIGABRTs);
+  the geometry class is sub-point (median 0.06 pt, ~0.5 pt observed) and
+  corpus-invisible.  Seven real defects fixed: node `ND_xlabel` wiring in
+  neato/sfdp (utils.c:427-455, postproc.c:405-587), HTML-like xlabel via
+  `text::make_node_xlabel`, cluster bgcolor inheritance (emit.c:3777-3947),
+  `conc.rs` `rebuild_vlists` NULL-sentinel bounds (conc.c:160-188), the
+  wasm parse-thread cfg split, fdp's `GD_has_labels` OR (postproc.c:405),
+  and two fake gates made loud (RULEBOOK 7.6: `parser`'s oracle pin,
+  `lexer_c`'s deep sweep).  Checker B: no unsafe, no runtime deps, no
+  thread/time in output paths (the transcribed clock corner excepted), all
+  HashMap/HashSet sites lookup/membership/count-only, float text only via
+  `render::fmt`, the no-oracle ignored run fails everywhere it should,
+  360-commit history audit found no weakened test (4 net-assert-loss
+  commits all stronger rewrites), 8 ledger claims reproduced, two
+  assert-free scratch test modules removed.  Docs:
+  `docs/specs/2026-10-20-production-gate-report.md`; README's stale M0
+  status/known-gaps replaced by the final deviation list.  Final battery:
+  release + `--ignored` green, debug 238 passed, sweep 3 987/4 000 + 5
+  CRASH_FOR_CRASH + 8 DEV-004 + 0, cross_validate 247 comparisons at
+  epsilon = 0, clippy 0, wasm builds.  The 生产可用 verdict is the user's.

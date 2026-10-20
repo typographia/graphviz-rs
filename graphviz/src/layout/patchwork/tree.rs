@@ -505,13 +505,14 @@ fn common_init_node_state(
         // documented engine-side shape, dotinit's module docs).  `\L` reads
         // the just-made main label (utils.c:441 assigns ND_label first).
         let raw_x = g.node_attr(id, "xlabel").unwrap_or("").to_string();
-        xlabel = Some(text::make_plain_label(
+        let mut xl_diag = shape::html::HtmlDiag::new(false);
+        xlabel = Some(text::make_node_xlabel(
             g,
             id,
             &font,
             &raw_x,
-            true,
             Some(&label.text),
+            &mut xl_diag,
         ));
     }
     // utils.c:453 — ND_shape(n)->fns->initfn(n): poly_init on the box
