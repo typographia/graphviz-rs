@@ -36,6 +36,43 @@ pub struct CommonInit {
     pub outline: (f64, f64),
 }
 
+thread_local! {
+    /// How many [`SilentGuard`] scopes are in flight.
+    static SILENT_INIT: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Mute the raise-time prints of a `common_init_node` rebuild.
+///
+/// C initialises each node once, so its `agerrorf`s go straight to stderr a
+/// single time.  The fdp and neato router tables rebuild the same nodes from
+/// the attributes (`RouterTables::build_silent`, the `clusteredges` call
+/// sites) — those rebuilds must keep the *diagnostics* (they size the shapes)
+/// but must not repeat the bytes C printed once.
+pub struct SilentGuard(());
+
+impl SilentGuard {
+    pub fn new() -> Self {
+        SILENT_INIT.with(|s| s.set(s.get() + 1));
+        SilentGuard(())
+    }
+}
+
+impl Default for SilentGuard {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Drop for SilentGuard {
+    fn drop(&mut self) {
+        SILENT_INIT.with(|s| s.set(s.get() - 1));
+    }
+}
+
+fn silent() -> bool {
+    SILENT_INIT.with(|s| s.get() != 0)
+}
+
 /// `common_init_node` (utils.c:427-454).  `shape_override` is patchwork's
 /// forced `shape=box` (the engine wrote the attr per node and re-reads it
 /// here); `None` reads the attribute (`late_nnstring(n, N_shape, "ellipse")`).
@@ -74,7 +111,7 @@ pub fn common_init_node(
     };
     let is_html = g.node(id).attrs.is_html("label") && !raw_label.is_empty();
     if is_html {
-        let mut html_diag = shape::html::HtmlDiag::new(true);
+        let mut html_diag = shape::html::HtmlDiag::new(!silent());
         match shape::html::parse(&raw_label, shape::html::charset_to_str(g), &mut html_diag) {
             Some(mut parsed) => {
                 let env = shape::html::Env {
@@ -163,7 +200,9 @@ pub fn common_init_node(
             // prints AT RAISE TIME (agerror.c:86-125); the sink keeps only
             // the level so a later abort (sfdp's splines.c:1277) still
             // shows the line the reference showed.
-            crate::common::err_stderr(&format!("bad label format {}\n", label.text));
+            if !silent() {
+                crate::common::err_stderr(&format!("bad label format {}\n", label.text));
+            }
             diag.record_count_only(DiagLevel::Err);
         }
         (w, h, None, Some(field), (0.0, 0.0))

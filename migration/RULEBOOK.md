@@ -2024,3 +2024,35 @@ Ordered entry work, from the M0 ledger / final review:
   3 987/4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0; random differential
   4/5 120; debug 497 passed; release + `--ignored` (194) green; clippy
   0; wasm builds.
+- 2026-10-22 **REBUILD-STDERR WAVE** — follow-up on the residual wave
+  (`9dc42f0`), contract unchanged.  Closed (R5): `RouterTables::build_silent`
+  muted the sink but not the record-label arm's raise-time
+  `crate::common::err_stderr` (shapes.c:3682 → `agerrorf` writes at once), so
+  every rebuild repeated the `bad label format` line — `fdp g047` printed
+  four where the reference prints two.  A thread-local `SilentGuard` in
+  `layout/support/nodeinit.rs` gates the eager print; `build_silent` holds it.
+  Correction to the R3 entry: `agdelete(cg, n)` (layout.c:847-848) does
+  **not** free the port's `Agnode_t` — `cg` is a `findCComp` component
+  subgraph, and `agdelnode` (node.c:198-212) frees only when `g == agroot(g)`.
+  An instrumented rebuild of the reference (source restored, `dot_static`
+  byte-identical to the pinned copy again) shows the six `agdelete` calls
+  followed by `freeDerivedGraph`'s `agclose` releasing all nine derived nodes
+  in creation order.  Re-ordering the port's release to match regresses
+  twelve legs (`g036/g071/g091/g092` x svg/dot/plain) and was reverted; the
+  pre-wave stream stays and the gap is documented as a model limitation.
+  Residual unchanged in substance: `fdp g027` (svg/dot/plain) and
+  `fdp dot g047`, both the 0x70 shadow.  Root cause now pinned: the seven
+  recycled chunks at the second sibling's derive are `findCComp`'s
+  component-subgraph dicts (allocated by `agsubg` right after the derived
+  nodes, freed by `agclose` before the node chunks, popped LIFO by the next
+  `agopen` + `mkDeriveNode`); the port models `agopen` but neither `agsubg`
+  nor its release, so the ports land on the wrong side of `n3` and three
+  edge directions flip (C: `n3 -> p5` out, `p3 -> n3` / `p4 -> n3` in).  For
+  `g027` the same flip hits the intra-cluster edge `n13 -> n11` and changes
+  the layout structurally.  Measured-and-reverted candidates:
+  `agclose(dg)`'s eight dict frees (breaks `g092`), creation-order node
+  release (breaks four graphs), a component-subgraph dict model (breaks
+  `g036`).  Report: `docs/specs/2026-10-22-rebuild-stderr-report.md`.
+  Battery: release + `--ignored` green, clippy 0, wasm builds, `gate-fdp`
+  4/640 (stdout), `gate-all` 3/5 120 (g047 now byte-equal on stderr and both
+  sides exit 1).

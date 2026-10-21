@@ -225,6 +225,9 @@ impl RouterTables {
     /// router reads the ND_shape records the init left instead of
     /// re-initialising, so nothing is lost.
     pub fn build_silent(g: &mut Graph) -> RouterTables {
+        // the rebuild re-runs `common_init_node` on nodes C initialised once:
+        // keep the sizing, drop the repeated raise-time bytes
+        let _quiet = crate::layout::support::nodeinit::SilentGuard::new();
         let mut scratch = crate::layout::Diagnostics::default();
         Self::build(g, &mut scratch)
     }
