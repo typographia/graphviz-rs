@@ -1592,6 +1592,80 @@ single-entry `gvlayout` plugin API:
       engine) + per-engine TOTAL ≤ 2.0 checks.  Then the optimization
       phase (every engine ratio_perf ≤ 1.0; patchwork 1.02 the known
       offender) → the production gate.
+- 2026-10-22 **REBUILD-STDERR WAVE** — follow-up on the residual wave
+  (`9dc42f0`), contract unchanged.  Closed (R5): `RouterTables::build_silent`
+  muted the sink but not the record-label arm's raise-time
+  `crate::common::err_stderr` (shapes.c:3682 → `agerrorf` writes at once), so
+  every rebuild repeated the `bad label format` line — `fdp g047` printed
+  four where the reference prints two.  A thread-local `SilentGuard` in
+  `layout/support/nodeinit.rs` gates the eager print; `build_silent` holds it.
+  Correction to the R3 entry: `agdelete(cg, n)` (layout.c:847-848) does
+  **not** free the port's `Agnode_t` — `cg` is a `findCComp` component
+  subgraph, and `agdelnode` (node.c:198-212) frees only when `g == agroot(g)`.
+  An instrumented rebuild of the reference (source restored, `dot_static`
+  byte-identical to the pinned copy again) shows the six `agdelete` calls
+  followed by `freeDerivedGraph`'s `agclose` releasing all nine derived nodes
+  in creation order.  Re-ordering the port's release to match regresses
+  twelve legs (`g036/g071/g091/g092` x svg/dot/plain) and was reverted; the
+  pre-wave stream stays and the gap is documented as a model limitation.
+  Residual unchanged in substance: `fdp g027` (svg/dot/plain) and
+  `fdp dot g047`, both the 0x70 shadow.  Root cause now pinned: the seven
+  recycled chunks at the second sibling's derive are `findCComp`'s
+  component-subgraph dicts (allocated by `agsubg` right after the derived
+  nodes, freed by `agclose` before the node chunks, popped LIFO by the next
+  `agopen` + `mkDeriveNode`); the port models `agopen` but neither `agsubg`
+  nor its release, so the ports land on the wrong side of `n3` and three
+  edge directions flip (C: `n3 -> p5` out, `p3 -> n3` / `p4 -> n3` in).  For
+  `g027` the same flip hits the intra-cluster edge `n13 -> n11` and changes
+  the layout structurally.  Measured-and-reverted candidates:
+  `agclose(dg)`'s eight dict frees (breaks `g092`), creation-order node
+  release (breaks four graphs), a component-subgraph dict model (breaks
+  `g036`).  Report: `docs/specs/2026-10-22-rebuild-stderr-report.md`.
+  Battery: release + `--ignored` green, clippy 0, wasm builds, `gate-fdp`
+  4/640 (stdout), `gate-all` 3/5 120 (g047 now byte-equal on stderr and both
+  sides exit 1).
+
+      **2026-10-22 ALLOCATOR-MODEL WAVE.**  The residual 0x70 shadow was
+      re-measured from the reference's own heap instead of inferred.  Method:
+      gdb breakpoints on `malloc`/`calloc` filtered to requests 89..104 (the
+      112-byte class) plus a `free` filtered by the chunk header's size word,
+      with `FinishBreakpoint` for the returned address and a six-frame
+      backtrace for attribution — `dot_static` carries full DWARF, so no
+      source instrumentation was needed.  **Two model facts corrected.**
+      (a) `tcache_count` is **16**, not 7: the reference's
+      `tcache->num_slots[5]` reaches 16, and a host control program returns 16
+      chunks LIFO where `tcache_count=7` returns 7 and `0` returns 1.
+      (b) Consolidation is `nb >= 1024` and clears only the **fastbin**.  With
+      tcache(16)+fastbin(LIFO)+clear-on-large the full 112-byte address stream
+      of `g047` (296 events), `g036` (379) and `g092` (295) reproduces with
+      **zero** mismatches; without the consolidation each diverges at 10-16
+      events.  **Vocabulary the port never had**: `graph_init`'s one chunk;
+      `processClusterEdges`'s `cmap`/`map`/`clg` (1+1+8 allocs, then `map`,
+      `clg`'s 8 in `0,2,1,3,4,5,6,7`, `cmap`); the per-HTML-label libxml pair
+      (2 allocs + 2 frees) in `common_init_node` **and** `common_init_edge`;
+      `agopen`'s id-map 8192 and the first `mkDeriveNode`'s `n_id` 8192;
+      `findCComp`'s 8 per component plus its `n_id` 8192;
+      `freeDerivedGraph`'s `agclose` ordering (component dicts, then **all**
+      derived nodes in creation order — ports included — then the level's 8
+      dicts); the `splineEdges`/`xlnew` no-op pairs.  **Transcribed and
+      measured**: the faithful replay closes `g047` in all four formats and
+      keeps `g027` at its three legs, but breaks `g092`'s three — `gate-fdp`
+      **6/640**, `gate-all` **6/5120** against the current 4/640 and 3/5120 —
+      so it was reverted.  The measured A/F *pattern* then matches the
+      reference exactly (only the two no-op dtopens differ), which pins the
+      residual on the post-consolidation **unsorted bin** (glibc merges the
+      fastbin into it and splits the merged region; reproducing that needs
+      real chunk sizes and adjacency for every allocation in the process) and,
+      for `g027`, on `splines=ortho`'s channel graph (147 extra 112-byte
+      chunks from `extractVChans`/`extractHChans`/`addChan` that the port
+      does not model).  Four unsorted-bin orderings (drop, ascending,
+      descending, FIFO, LIFO) were each implemented and measured; none moves
+      the gate.  **The calibrated stream therefore stays**, and the last four
+      stdout legs are recorded as out of the shadow's reach rather than as an
+      untried idea.  Report: `docs/specs/2026-10-22-rebuild-stderr-report.md`
+      §5.  Battery unchanged: release + `--ignored` green, clippy 0, wasm
+      builds, `gate-fdp` 4/640, `gate-all` 3/5120.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from

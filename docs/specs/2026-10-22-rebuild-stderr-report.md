@@ -90,3 +90,88 @@ the honest number for stdout bytes.
 - `cargo clippy --release --all-targets`: 0 warnings.
 - `cargo build -p graphviz-rs-web --target wasm32-unknown-unknown`: builds.
 - `gate-fdp.sh`: 4 / 640.  `gate-all.sh`: 3 / 5 120.
+
+## 5. The allocator model, measured (2026-10-22, second pass)
+
+The shadow's doc comment carried two assumptions that this pass measured and
+corrected.  The method is a gdb trace of the reference's own heap: a
+breakpoint on `malloc`/`calloc` filtered to requests of 89..104 bytes (the
+112-byte chunk class, `request2size(96|104) = 112`), a `free` breakpoint
+filtered by the chunk header's size word, and a `FinishBreakpoint` that logs
+the returned address plus a six-frame backtrace.  Instrumenting the source
+was not needed; `dot_static` carries full DWARF.
+
+### 5.1 `tcache_count` is 16, not 7
+
+`/tmp/tc2.py` prints `tcache->num_slots[5]` (the 112-byte bin) at the
+reference's own `malloc(96)` calls and sees counts up to 16.  A control
+program on this host confirms the default:
+
+```
+20 x malloc(96); free all; malloc 20
+default : 15 14 13 12 11 10 9 8 7 6 5 4 3 2 1 0 16 17 18 19   (16 cached)
+tcache=7:  6  5  4  3  2  1 0  -1 ...                          (7 cached)
+tcache=0:  0 -1 ...                                            (none cached)
+```
+
+So the model is **tcache(16) + fastbin(LIFO)**.  The old 7 was the upstream
+default, not this build's.
+
+### 5.2 Consolidation
+
+Every request whose `nb >= 1024` runs `malloc_consolidate` first.  With the
+trace's full event list, the model
+
+> tcache(16) LIFO -> fastbin LIFO -> fresh; on `nb >= 1024`, clear the fastbin
+
+reproduces **every** 112-byte allocation address in `g047` (296 events),
+`g036` (379) and `g092` (295) with zero mismatches.  Without the
+consolidation the same traces diverge at 10-16 events.
+
+### 5.3 The event vocabulary the port was missing
+
+Per fdp level, the reference's 0x70 stream is:
+
+| site | events |
+|---|---|
+| `graph_init` (gvLayoutJobs) | 1 |
+| `processClusterEdges` (utils.c:939-963) | `cmap`, `map`, `clg`'s 8 `dtopen`; then `dtclose(map)`, `agclose(clg)`'s 8 in order `0,2,1,3,4,5,6,7`, `dtclose(cmap)` |
+| `common_init_node`'s `make_html_label` | 2 allocs + 2 frees per HTML label |
+| `common_init_edge` (4 labels) | the same pair per HTML label |
+| `deriveGraph`'s `agopen` | the new graph's id map grows to 8192 (consolidates), then 8 dicts |
+| first `mkDeriveNode` | the node chunk, then `installnodetoroot`'s `n_id` grows to 8192 (consolidates) |
+| `findCComp` per component | 8 dicts, then `dfs`'s first `agsubnode` grows `n_id` to 8192 |
+| `mkGrid`/`delGrid` | 1 `dtopen` (plus the size-scaled cell/list arrays) |
+| `freeDerivedGraph`'s `agclose` | component dicts (per component, order `0,2,1,3,4,5,6,7`), then every derived node in creation order (**ports included**), then the level's 8 dicts |
+| `splineEdges`, `xlnew` | 1 `dtopen` + 1 `dtclose` each (no-ops for the free list) |
+
+The port models only the `agopen` 8, one chunk per derive, a calibrated
+`processClusterEdges` shape, the grid, and the node release.
+
+### 5.4 The faithful replay, measured and reverted
+
+Transcribing the table above (tcache 16, the component dicts, the level dicts,
+the 8192 growths, the HTML pairs, the single `mkGrid` `dtopen`) plus the
+creation-order node release closes **`g047` completely** (svg, dot, plain and
+canon) and leaves `g027` at its three legs — but it breaks `g092`'s three,
+for `gate-fdp` **6 / 640** and `gate-all` **6 / 5 120** against the current
+4 / 640 and 3 / 5 120.  The measured event *pattern* then matches the
+reference exactly (diff of the A/F sequence: only the two no-op
+`splineEdges`/`xlnew` dtopens), so the residual is purely the addresses the
+allocator returns after a consolidation:
+
+- glibc does not discard the fastbin on consolidation — it merges the chunks
+  into the unsorted bin, and later small requests split the merged region.
+  Reproducing that needs real chunk sizes and real adjacency for *every*
+  allocation in the process, including libxml's and the R-tree's.
+- `g027` additionally runs `splines=ortho`; its trace carries 147 extra
+  112-byte chunks from `extractVChans`/`extractHChans`/`addChan`
+  (the channel graph), which the port does not model at all.
+
+Both are outside the shadow's premise (a per-class replay of the engine's own
+allocations).  Four unsorted-bin orderings (drop / ascending / descending /
+FIFO / LIFO) were each implemented and measured; none changes the gate.
+
+Conclusion: the current calibrated stream stays.  The last four stdout legs
+are not reachable by further tuning; they need a chunk-level glibc emulation
+driven by every allocation site in the process.
