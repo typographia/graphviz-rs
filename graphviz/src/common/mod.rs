@@ -88,6 +88,40 @@ pub(crate) fn raw_stderr(text: &str) {
     let _ = std::io::stderr().write_all(&shape::text::project_latin1(text));
 }
 
+/// C's `UNREACHABLE()` (util/unreachable.h:30-35): `file:line: claimed
+/// unreachable code was reached` on stderr, then `abort()`.  The process
+/// must die by SIGABRT (exit status 134) like the reference, so the port
+/// cannot use a Rust panic here (that exits 101).  `file`/`line` are the
+/// C source position, never the port's.
+pub(crate) fn c_unreachable(file: &str, line: u32) -> ! {
+    use std::io::Write as _;
+    let _ = std::io::stdout().flush();
+    let _ = writeln!(std::io::stderr(), "{file}:{line}: claimed unreachable code was reached");
+    std::process::abort()
+}
+
+/// glibc's `assert()` failure (ortho.c:389-390 and friends):
+/// `<prog>: file:line: func: Assertion <expr> failed.` then `abort()`.
+/// `<prog>` is `program_invocation_short_name` — the basename of argv[0].
+pub(crate) fn c_assert_fail(file: &str, line: u32, func: &str, expr: &str) -> ! {
+    use std::io::Write as _;
+    let prog = std::env::args_os()
+        .next()
+        .map(|a| {
+            std::path::Path::new(&a)
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "dot".to_string())
+        })
+        .unwrap_or_else(|| "dot".to_string());
+    let _ = std::io::stdout().flush();
+    let _ = writeln!(
+        std::io::stderr(),
+        "{prog}: {file}:{line}: {func}: Assertion `{expr}' failed."
+    );
+    std::process::abort()
+}
+
 /// The render-side slice of C's `agmaxerr` (agerror.c:140-141): the emit
 /// path prints its ERROR-class diagnostics immediately (like C's `agerr`)
 /// and has no `Diagnostics` sink in reach, so the level rides this flag to

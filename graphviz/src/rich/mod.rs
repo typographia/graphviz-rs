@@ -1140,8 +1140,10 @@ fn setup_node(
                 label.html = true;
                 label.html_label = Some(parsed);
                 label.dimen = dimen;
-                // htmltable.c:1940-1943 — a table label's text becomes the
-                // literal `<TABLE>` (image-map titles, and any later `\L`)
+                // labels.c:150-151 keeps the raw string as the text;
+                // htmltable.c:1936-1938 then replaces a table body's text
+                // with the literal `<TABLE>` (image-map titles, any later `\L`)
+                label.text = raw_label.clone();
                 if matches!(label.html_label, Some(html::Label::Tbl(_))) {
                     label.text = "<TABLE>".to_string();
                 }
@@ -1226,7 +1228,9 @@ fn setup_node(
             } else {
                 "Mrecord"
             };
-            let (w, h, root) = shape::init_record(graph, id, &label, &label.text);
+            // the quiet re-derivation: C's record_init ran once, at layout
+            // time, and its bad-label agerrorf was raised there
+            let (w, h, root, _bad) = shape::init_record(graph, id, &label, &label.text);
             width = w;
             height = h;
             Shape::Record { name, root }
@@ -2993,14 +2997,19 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
                 .iter()
                 .map(|&j| edges[j].label.as_ref().map(|l| l.dimen))
                 .collect();
+            // C's `clip_and_install` resolves `arrow_flags` per MEMBER
+            // (arrows.c:218), so each chain entry carries its own pair
+            let member_flags: Vec<(u32, u32)> = members
+                .iter()
+                .map(|&j| (edges[j].sflag, edges[j].eflag))
+                .collect();
             let params = spline::SelfArcParams {
                 coord: tail_coord,
                 lw: nodes[tail].lw,
                 rw: nodes[tail].rw,
                 ht: nodes[tail].ht,
                 shape: &tail_shape,
-                sflag: edges[i].sflag,
-                eflag: edges[i].eflag,
+                member_flags: &member_flags,
                 cnt,
                 stepx: sep,
                 penwidth: edges[i].penwidth,

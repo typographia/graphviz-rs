@@ -161,7 +161,9 @@ fn node_inside_fn(
     match shape::bind_shape(&shape_name) {
         // record/Mrecord — the field tree, re-run deterministically
         None => {
-            let (_w, _h, root) = shape::init_record(g, id, &label, &label.text);
+            // re-derivation of the tree dot_init_node already parsed (C reads
+            // the stored ND_shape_info); the bad-label error was raised there
+            let (_w, _h, root, _bad) = shape::init_record(g, id, &label, &label.text);
             Ok(Some(Box::new(move |p| {
                 shape::record_inside(&root, None, penwidth, p)
             })))

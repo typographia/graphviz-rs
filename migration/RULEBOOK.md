@@ -1996,3 +1996,31 @@ Ordered entry work, from the M0 ledger / final review:
   release + `--ignored` green, debug 238 passed, sweep 3 987/4 000 + 5
   CRASH_FOR_CRASH + 8 DEV-004 + 0, cross_validate 247 comparisons at
   epsilon = 0, clippy 0, wasm builds.  The 生产可用 verdict is the user's.
+
+- 2026-10-21 **POST-GATE RESIDUAL WAVE (neato/fdp/sfdp)** — the
+  residual-defect hunt on top of `4b79dcc`, contract unchanged (byte
+  exact vs the pinned reference).  Closed: (R1) neato's pack shift now
+  moves `ND_pos` (inches) as well as `ND_coord` — C's `shiftGraphs`
+  (pack.c:1060-1065) moves both and `addCluster`'s `compute_bb`
+  (utils.c:650) reads `72*ND_pos`, so the ~2^-47 round-trip residue is
+  load-bearing (g143's cluster LLx); (R2) sfdp's pre-abort stderr —
+  `agerrorf`/`agwarningf` print at raise time, so the sink now prints
+  eagerly and counts only (g099's prism warning, g111's bad label
+  format); (R3) fdp's port release — `agdelete(cg,n)` frees the port
+  chunk between sibling recursions and `freeDerivedGraph` must skip it
+  (per-port free + `deleted_ports` filter); (R4) fdp no longer re-runs
+  `common_init_node` from `RouterTables::build` (the duplicate bad
+  label format).  Residual: **4 / 5 120** — fdp g027 (svg/dot/plain)
+  and fdp g047 (dot), both the 0x70 heap-address shadow's cluster-level
+  ordering: `initPositions` averages positioned neighbours in
+  `agfstedge` order, the shadow's derived-node addresses order the
+  edges differently than the reference, and 300 tLayout iterations
+  amplify the few-ULP difference into the cluster `bb` residue
+  (`-1.5987e-14` vs `0`).  The `agclose(dg)` dict-chunk free was
+  measured as a candidate fix: it closes g047 but opens g092 (three
+  legs) and no chunk count 0/2/4/6/8 satisfies both, so the model is
+  left unchanged rather than trading one witness for three.  Report:
+  `docs/specs/2026-10-21-residual-wave-report.md`.  Battery: sweep
+  3 987/4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0; random differential
+  4/5 120; debug 497 passed; release + `--ignored` (194) green; clippy
+  0; wasm builds.

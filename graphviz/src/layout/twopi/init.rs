@@ -169,7 +169,11 @@ fn common_init_node(
     let (fw, fh, kind, poly, record) = match shape::bind_shape(&shape_name) {
         // record/Mrecord: record_init (shapes.c)
         None => {
-            let (w, h, root_field) = shape::init_record(g, id, &label, &label.text);
+            let (w, h, root_field, bad) = shape::init_record(g, id, &label, &label.text);
+            if bad {
+                // shapes.c:3682 - record_init's agerrorf("bad label format %s\n")
+                diag.record(DiagLevel::Err, format!("bad label format {}\n", label.text));
+            }
             // the leaf boxes (output.c:213-224's `rects` attach rows)
             let mut leaves: Vec<((f64, f64), (f64, f64))> = Vec::new();
             fn collect(f: &shape::Field, out: &mut Vec<((f64, f64), (f64, f64))>) {
@@ -317,6 +321,11 @@ fn make_node_label(
                 label.html = true;
                 label.html_label = Some(parsed);
                 label.dimen = dimen;
+                // labels.c:150-151 / htmltable.c:1936-1938
+                label.text = raw.to_string();
+                if matches!(label.html_label, Some(shape::html::Label::Tbl(_))) {
+                    label.text = "<TABLE>".to_string();
+                }
                 if html_diag.raised() {
                     html_diag.prev(&format!("in label of node {}\n", g.node(id).name));
                 }

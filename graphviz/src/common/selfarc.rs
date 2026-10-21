@@ -49,8 +49,9 @@ pub fn self_left(
     shape: &EndShape<'_>,
     tail_port: &crate::common::shape::Port,
     head_port: &crate::common::shape::Port,
-    sflag: u32,
-    eflag: u32,
+    // each member's own `arrow_flags(e)` pair, in chain order — C's
+    // `clip_and_install` resolves them per member, not per chain
+    flags: &[(u32, u32)],
     cnt: usize,
     stepx: f64,
     penwidth: f64,
@@ -96,7 +97,17 @@ pub fn self_left(
         }
         label_positions.push(label_pos);
         out.push(clip_and_install(
-            &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
+            &points,
+            shape,
+            shape,
+            np,
+            np,
+            tail_port,
+            head_port,
+            flags[i].0,
+            flags[i].1,
+            penwidth,
+            penwidth,
             arrowsize, arrowsize, bb, false,
         ));
     }
@@ -113,8 +124,9 @@ pub fn self_top(
     shape: &EndShape<'_>,
     tail_port: &crate::common::shape::Port,
     head_port: &crate::common::shape::Port,
-    sflag: u32,
-    eflag: u32,
+    // each member's own `arrow_flags(e)` pair, in chain order — C's
+    // `clip_and_install` resolves them per member, not per chain
+    flags: &[(u32, u32)],
     cnt: usize,
     stepx: f64,
     penwidth: f64,
@@ -172,7 +184,17 @@ pub fn self_top(
         }
         label_positions.push(label_pos);
         out.push(clip_and_install(
-            &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
+            &points,
+            shape,
+            shape,
+            np,
+            np,
+            tail_port,
+            head_port,
+            flags[i].0,
+            flags[i].1,
+            penwidth,
+            penwidth,
             arrowsize, arrowsize, bb, false,
         ));
     }
@@ -187,8 +209,9 @@ pub fn self_bottom(
     shape: &EndShape<'_>,
     tail_port: &crate::common::shape::Port,
     head_port: &crate::common::shape::Port,
-    sflag: u32,
-    eflag: u32,
+    // each member's own `arrow_flags(e)` pair, in chain order — C's
+    // `clip_and_install` resolves them per member, not per chain
+    flags: &[(u32, u32)],
     cnt: usize,
     stepx: f64,
     penwidth: f64,
@@ -234,7 +257,17 @@ pub fn self_bottom(
         }
         label_positions.push(label_pos);
         out.push(clip_and_install(
-            &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
+            &points,
+            shape,
+            shape,
+            np,
+            np,
+            tail_port,
+            head_port,
+            flags[i].0,
+            flags[i].1,
+            penwidth,
+            penwidth,
             arrowsize, arrowsize, bb, false,
         ));
     }
@@ -249,8 +282,8 @@ pub struct SelfArcParams<'a> {
     pub rw: f64,
     pub ht: f64,
     pub shape: &'a EndShape<'a>,
-    pub sflag: u32,
-    pub eflag: u32,
+    /// each member's own `arrow_flags(e)` pair, in chain order
+    pub member_flags: &'a [(u32, u32)],
     pub cnt: usize,
     /// `GD_nodesep` — `makeSelfArcs`' `stepx`/`sizey` pair.
     pub stepx: f64,
@@ -281,8 +314,7 @@ pub fn make_self_edge(
             p.shape,
             tail_port,
             head_port,
-            p.sflag,
-            p.eflag,
+            p.member_flags,
             p.cnt,
             p.stepx,
             p.penwidth,
@@ -300,8 +332,7 @@ pub fn make_self_edge(
                 p.shape,
                 tail_port,
                 head_port,
-                p.sflag,
-                p.eflag,
+                p.member_flags,
                 p.cnt,
                 p.stepx,
                 p.penwidth,
@@ -316,8 +347,7 @@ pub fn make_self_edge(
                 p.shape,
                 tail_port,
                 head_port,
-                p.sflag,
-                p.eflag,
+                p.member_flags,
                 p.cnt,
                 p.stepx,
                 p.penwidth,
@@ -335,8 +365,7 @@ pub fn make_self_edge(
             p.shape,
             tail_port,
             head_port,
-            p.sflag,
-            p.eflag,
+            p.member_flags,
             p.cnt,
             p.stepx,
             p.penwidth,
@@ -352,8 +381,7 @@ pub fn make_self_edge(
             p.shape,
             tail_port,
             head_port,
-            p.sflag,
-            p.eflag,
+            p.member_flags,
             p.cnt,
             p.stepx,
             p.penwidth,
@@ -374,8 +402,9 @@ pub fn self_right(
     shape: &EndShape<'_>,
     tail_port: &crate::common::shape::Port,
     head_port: &crate::common::shape::Port,
-    sflag: u32,
-    eflag: u32,
+    // each member's own `arrow_flags(e)` pair, in chain order — C's
+    // `clip_and_install` resolves them per member, not per chain
+    flags: &[(u32, u32)],
     #[allow(unused_variables)] cnt: usize,
     stepx: f64,
     penwidth: f64,
@@ -431,10 +460,21 @@ pub fn self_right(
             }
         }
         label_positions.push(label_pos);
-        out.push(clip_and_install(
-            &points, shape, shape, np, np, tail_port, head_port, sflag, eflag, penwidth, penwidth,
+        let bz = clip_and_install(
+            &points,
+            shape,
+            shape,
+            np,
+            np,
+            tail_port,
+            head_port,
+            flags[i].0,
+            flags[i].1,
+            penwidth,
+            penwidth,
             arrowsize, arrowsize, bb, false,
-        ));
+        );
+        out.push(bz);
     }
     (out, label_positions)
 }

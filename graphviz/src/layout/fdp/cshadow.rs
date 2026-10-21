@@ -79,6 +79,14 @@
 
 
 struct Shadow {
+    /// the 0x70 class tcache bin (glibc's `tcache_count` default 7):
+    /// freed chunks land here FIRST, LIFO, and `malloc` drains it before
+    /// the fastbin.  `malloc_consolidate` never touches tcache chunks --
+    /// the g071 trace shows exactly this: seventeen derived-node chunks
+    /// are freed, the following 8192-byte request consolidates the
+    /// fastbin away, and the next level still pops the SEVEN most recent
+    /// frees before carving fresh.
+    tcache: Vec<u64>,
     /// the arena fastbin for the 0x70 class, LIFO (the last freed chunk
     /// on top).
     holes: Vec<u64>,
@@ -95,6 +103,7 @@ struct Shadow {
 impl Shadow {
     fn new() -> Self {
         Shadow {
+            tcache: Vec::new(),
             holes: Vec::new(),
             top: 0x1000,
             booted: false,
@@ -105,6 +114,9 @@ impl Shadow {
 
     /// glibc malloc: the fastbin pop, else the fresh carving.
     fn alloc(&mut self) -> u64 {
+        if let Some(a) = self.tcache.pop() {
+            return a;
+        }
         if let Some(a) = self.holes.pop() {
             return a;
         }
@@ -116,7 +128,11 @@ impl Shadow {
         if a == 0 {
             return;
         }
-        self.holes.push(a);
+        if self.tcache.len() < 7 {
+            self.tcache.push(a);
+        } else {
+            self.holes.push(a);
+        }
     }
 
     /// glibc `_int_malloc`'s large-request branch: for a request whose
@@ -257,7 +273,21 @@ pub fn empty_label_consolidate(empty_label_nodes: usize) {
 /// fastbin is then empty of the PCE holes (ldbxtried's root derive
 /// order: every derive carves fresh-ascending).
 pub fn nlist_alloc(nn: usize) {
-    large_alloc((nn + 1) * 8);
+    let req = (nn + 1) * 8;
+    with_shadow(|s| {
+        // gv_calloc -> malloc: the large-bin branch may consolidate first
+        s.consolidate_if_large(req);
+        // a request that lands in the 0x70 class CONSUMES a chunk of it
+        // (the array is KEPT for the run, like the label strdup): nn in
+        // 11..=12 makes 8*(nn+1) land in 89..=104.  Missing this popped
+        // hole shifted every later derive by one address (g071's
+        // cluster_0/cluster_1 order).
+        let nb = ((req + 8 + 15) & !15).max(32);
+        if nb == 0x70 {
+            s.alloc();
+        }
+        0
+    });
 }
 
 /// `expandCluster`'s port array (layout.c:674) —
@@ -325,6 +355,7 @@ pub fn open_derived(n_clusters: usize) {
     });
 }
 
+
 /// common_init_node's per-node 0x70 stream.  `label_len` = the label
 /// text's byte length (its strdup lands in this class when the length
 /// falls in 89..=104 — ldbxtried's and sdh's long labels do, crazy's
@@ -375,7 +406,32 @@ pub fn derive_node() -> u64 {
     })
 }
 
-/// fdp_tLayout's grid (tlayout.c:578-580 → grid.c:156-181): mkGrid's
+/// freeDerivedGraph's node release (layout.c:203-232): agclose(g)
+/// frees every derived node's Agnode_t chunk back to the 0x70 fastbin,
+/// in creation order.  The NEXT level's derives then pop them LIFO
+/// (descending addresses) - the cluster-level address order the C shows
+/// (g047's n5 < n3 < n1).
+pub fn free_derive_nodes(addrs: &[u64]) {
+    with_shadow(|s| {
+        for &a in addrs {
+            s.free(a);
+        }
+        0
+    });
+}
+
+/// `agdelete(cg, n)` on a PORT node (layout.c:847-848) - the port's
+/// `Agnode_t` chunk returns to the 0x70 bin right after the cluster
+/// recursion that produced it, i.e. BETWEEN two sibling recursions.
+pub fn free_derive_node(addr: u64) {
+    with_shadow(|s| {
+
+        s.free(addr);
+        0
+    });
+}
+
+/// fdp_tLayout's grid (tlayout.c:578-580 -> grid.c:156-181): mkGrid's
 /// dtopen, then `newBlock`'s cell block `gv_calloc(cellHint, sizeof
 /// (cell))` and adjustGrid's `gv_calloc(nnodes, sizeof(node_list))` —
 /// the two requests whose size scales with the graph and which are the
@@ -386,6 +442,7 @@ pub fn derive_node() -> u64 {
 /// the dtopen pair back.
 pub fn grid_open(nnodes: usize) {
     with_shadow(|s| {
+
         // mkGrid's dtopen pair — two 0x70 chunks.
         let a = s.alloc();
         let b = s.alloc();
@@ -402,6 +459,7 @@ pub fn grid_open(nnodes: usize) {
 /// delGrid — the dtopen pair returns to the bin.
 pub fn grid_close() {
     with_shadow(|s| {
+
         let [a, b] = s.grid;
         s.free(b);
         s.free(a);
@@ -413,6 +471,7 @@ pub fn grid_close() {
 /// alloc x2, then (alloc, free) x4, then free x2 — the traced order.
 pub fn put_graphs() {
     with_shadow(|s| {
+
         s.alloc();
         s.alloc();
         for _ in 0..4 {

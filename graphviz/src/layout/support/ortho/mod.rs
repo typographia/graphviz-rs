@@ -348,11 +348,16 @@ fn assign_segs(routes: &mut Routes, mp: &mut Maze) {
             } else {
                 mp.hchans.search(comm_coord, p)
             };
-            let Some((item_ix, chan_ix)) = found else {
-                // chanSearch's asserts (ortho.c:388-390) — the channel set is
-                // built from the same cells the routes run over, so the
-                // containing channel exists
-                panic!("ortho.c:388 chanSearch: no channel for a route segment (invariant)");
+            let (item_ix, chan_ix) = match found {
+                Ok(v) => v,
+                // chanSearch's asserts (ortho.c:388-390): the reference dies
+                // by SIGABRT at the failing assert
+                Err(expr) => crate::common::c_assert_fail(
+                    "ortho.c",
+                    if expr == "chani" { 389 } else { 390 },
+                    "chanSearch",
+                    expr,
+                ),
             };
             let chans = if is_vert {
                 &mut mp.vchans.arena[item_ix].chans
@@ -399,11 +404,12 @@ fn temp_sedge(sg: &mut Sgraph, v1: usize, v2: usize) {
     let idx = sg.edges.len();
     let (i1, i2) = (sg.nodes[v1].index, sg.nodes[v2].index);
     sg.edges.push(maze::Sedge { v1: i1, v2: i2, weight: 0.0, cnt: 0 });
+    // the flat-arena aliasing: see maze::adj_set
     let n_adj1 = sg.nodes[v1].n_adj;
-    sg.nodes[v1].adj_edge_list[n_adj1] = idx;
+    maze::adj_set(sg, v1, n_adj1, idx);
     sg.nodes[v1].n_adj += 1;
     let n_adj2 = sg.nodes[v2].n_adj;
-    sg.nodes[v2].adj_edge_list[n_adj2] = idx;
+    maze::adj_set(sg, v2, n_adj2, idx);
     sg.nodes[v2].n_adj += 1;
 }
 
@@ -425,7 +431,7 @@ fn short_path(pq: &mut maze::Pq, sg: &mut Sgraph, from: usize, to: usize) -> Res
         }
         let n_adj = sg.nodes[n].n_adj;
         for y in 0..n_adj {
-            let e = sg.nodes[n].adj_edge_list[y];
+            let e = maze::adj_get(sg, n, y);
             let (v1, v2, wt) = {
                 let edge = &sg.edges[e];
                 (edge.v1, edge.v2, edge.weight)

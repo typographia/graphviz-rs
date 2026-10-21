@@ -398,7 +398,12 @@ fn common_init_node(
     let (fw, fh, shape_field, poly) = match shape::bind_shape(&shape_name) {
         // record/Mrecord: record_init — the port sizes the field tree
         None => {
-            let (w, h, root_field) = shape::init_record(g, id, &label, &label.text);
+            let (w, h, root_field, bad) = shape::init_record(g, id, &label, &label.text);
+            if bad {
+                // shapes.c:3682 - record_init's agerrorf("bad label format %s\n")
+                ctx.diagnostics
+                    .record(DiagLevel::Err, format!("bad label format {}\n", label.text));
+            }
             (w, h, Some(root_field), None)
         }
         Some(shape::ShapeBind::GeometryOnly("point", _t, _d)) => {
@@ -503,6 +508,11 @@ fn make_node_label(
                 label.html = true;
                 label.html_label = Some(parsed);
                 label.dimen = dimen;
+                // labels.c:150-151 / htmltable.c:1936-1938
+                label.text = raw.to_string();
+                if matches!(label.html_label, Some(shape::html::Label::Tbl(_))) {
+                    label.text = "<TABLE>".to_string();
+                }
                 if diag.raised() {
                     diag.prev(&format!("in label of node {}\n", g.node(id).name));
                 }
@@ -1259,7 +1269,7 @@ fn build_post_state(g: &Graph, st: &Osage, state_gvsplines: bool) -> PostState {
         // `State = GVSPLINES` rides splineEdges' tail (the port's
         // [`Osage::state_gvsplines`]); splines="" never runs it.
         state_gvsplines,
-        concentrate: false,
+        concentrate: st.concentrate,
         et: st.graphs[0].edge_type,
         has_labels: st.has_labels,
         edge_labels_done: false,
@@ -1462,6 +1472,10 @@ pub(crate) struct Osage {
     pub(crate) margin: crate::layout::neato::adjust::Expand,
     /// `State` (globals.h:66) — `GVSPLINES` after splineEdges' tail.
     pub(crate) state_gvsplines: bool,
+    /// C's process global `Concentrate` (input.c:700-701): the drawing pass
+    /// routes only the representative of each equivalence class
+    /// (neatosplines.c:223/:693, routespl.c:988).
+    pub(crate) concentrate: bool,
 }
 
 impl Osage {
@@ -1500,6 +1514,9 @@ impl Osage {
             nodesep,
             margin: crate::layout::neato::adjust::Expand::default(),
             state_gvsplines: false,
+            concentrate: crate::common::map_bool(
+                g.attr(&[], AttrCat::Graph, "concentrate").unwrap_or_default(),
+            ),
         }
     }
 }

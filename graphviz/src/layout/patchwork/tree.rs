@@ -478,6 +478,11 @@ fn common_init_node_state(
                 label.html = true;
                 label.html_label = Some(parsed);
                 label.dimen = dimen;
+                // labels.c:150-151 / htmltable.c:1936-1938
+                label.text = raw_label.clone();
+                if matches!(label.html_label, Some(shape::html::Label::Tbl(_))) {
+                    label.text = "<TABLE>".to_string();
+                }
                 if html_diag.raised() {
                     html_diag.prev(&format!("in label of node {}\n", g.node(id).name));
                 }

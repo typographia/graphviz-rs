@@ -384,9 +384,42 @@ pub(crate) fn create_snode(g: &mut Sgraph) -> usize {
 }
 
 /// sgraph.c:128-133 — `addEdgeToNode`.
-fn add_edge_to_node(np: &mut Snode, idx: usize) {
-    np.adj_edge_list[np.n_adj] = idx;
-    np.n_adj += 1;
+fn add_edge_to_node(g: &mut Sgraph, v: usize, idx: usize) {
+    let y = g.nodes[v].n_adj;
+    adj_set(g, v, y, idx);
+    g.nodes[v].n_adj += 1;
+}
+
+/// The arena write (`np->adj_edge_list[y] = val`).
+///
+/// C keeps ONE flat arena of six slots per real node (sgraph.c:41-53).
+/// When a node overflows its six, the write lands in the NEXT node slots
+/// and `n_adj` still grows - the reference build relies on that aliasing
+/// (a tall-node maze overflows here and still routes).
+pub(crate) fn adj_set(g: &mut Sgraph, v: usize, y: usize, val: usize) {
+    let cap = g.nodes[v].adj_edge_list.len();
+    if y < cap {
+        g.nodes[v].adj_edge_list[y] = val;
+    } else if let Some(next) = g.nodes.get_mut(v + 1) {
+        let off = y - cap;
+        if off < next.adj_edge_list.len() {
+            next.adj_edge_list[off] = val;
+        }
+    }
+}
+
+/// The arena read (`np->adj_edge_list[y]`).
+pub(crate) fn adj_get(g: &Sgraph, v: usize, y: usize) -> usize {
+    let cap = g.nodes[v].adj_edge_list.len();
+    if y < cap {
+        g.nodes[v].adj_edge_list[y]
+    } else {
+        g.nodes
+            .get(v + 1)
+            .and_then(|n| n.adj_edge_list.get(y - cap))
+            .copied()
+            .unwrap_or(0)
+    }
 }
 
 /// sgraph.c:136-152 — `createSEdge`.
@@ -394,8 +427,8 @@ pub(crate) fn create_sedge(g: &mut Sgraph, v1: usize, v2: usize, wt: f64) -> usi
     let idx = g.edges.len();
     let (i1, i2) = (g.nodes[v1].index, g.nodes[v2].index);
     g.edges.push(Sedge { v1: i1, v2: i2, weight: wt, cnt: 0 });
-    add_edge_to_node(&mut g.nodes[v1], idx);
-    add_edge_to_node(&mut g.nodes[v2], idx);
+    add_edge_to_node(g, v1, idx);
+    add_edge_to_node(g, v2, idx);
     idx
 }
 
@@ -810,10 +843,22 @@ impl ChanDict {
 
     /// `chanSearch`'s two-step lookup (ortho.c:383-392) — the coordinate,
     /// then the containing channel; returns (item ix, channel arena ix).
-    pub(crate) fn search(&mut self, coord: f64, p: (f64, f64)) -> Option<(usize, usize)> {
+    pub(crate) fn search(
+        &mut self,
+        coord: f64,
+        p: (f64, f64),
+    ) -> Result<(usize, usize), &'static str> {
         let cmp = |a: &f64, b: &f64| dcmpid(a, b);
-        let item_ix = self.tree.match_(&coord, &cmp)?;
-        self.arena[item_ix].chans.match_(&p).map(|ci| (item_ix, ci))
+        // ortho.c:388-390: `assert(chani)` then `assert(cp)` - the Err
+        // carries the C expression whose assert fails (the reference
+        // aborts on it)
+        let Some(item_ix) = self.tree.match_(&coord, &cmp) else {
+            return Err("chani");
+        };
+        match self.arena[item_ix].chans.match_(&p) {
+            Some(ci) => Ok((item_ix, ci)),
+            None => Err("cp"),
+        }
     }
 
     // -- the LIVE flatten-walk accessors (the add_p_edges walk follows the

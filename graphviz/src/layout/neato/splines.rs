@@ -111,6 +111,9 @@ pub struct RoutedSpl {
     pub list: Vec<Bezier>,
 }
 
+/// `bend` (routespl.c:933-952) — shared with dot's `splines=curved` arm.
+use crate::layout::support::cycles::bend;
+
 /// `makeStraightEdges` (routespl.c:975-1048): the straight/degenerate/
 /// multi-edge fan.  `edge_list` is the representative first.
 /// `clip` is the caller's `clip_and_install` (the shared
@@ -119,8 +122,8 @@ pub struct RoutedSpl {
 pub fn make_straight_edges(
     st: &RouterState,
     edge_list: &[usize],
-    curved: bool,
-    clip: &mut dyn FnMut(usize, [Pt; 4]),
+    curved_centroid: Option<Pt>,
+    clip: &mut dyn FnMut(usize, &[Pt]),
 ) {
     let mut dumb: [Pt; 4];
     let e0 = edge_list[0];
@@ -136,8 +139,13 @@ pub fn make_straight_edges(
     if e_cnt == 1 || st.concentrate {
         // routespl.c:988-992 (the `curved` bend is EDGETYPE_CURVED's — the
         // neato family never resolves to CURVED here)
-        let _ = curved;
-        clip(e0, dumb);
+        // routespl.c:986-991: `if (curved) bend(dumb,
+        // get_cycle_centroid(g, edge_list[0]));` - the caller computes the
+        // centroid (it owns the node coords and the graph's cycle walk)
+        if let Some(centroid) = curved_centroid {
+            bend(&mut dumb, centroid);
+        }
+        clip(e0, &dumb);
         return;
     }
     let del: Pt;
@@ -168,7 +176,21 @@ pub fn make_straight_edges(
         } else {
             dumber = [dumb[3], dumb[2], dumb[1], dumb[0]];
         }
-        clip(e_i, dumber);
+        if st.edge_type == crate::common::spline::EDGETYPE_PLINE {
+            // routespl.c:1032-1038 — the PLINE arm runs make_polyline on the
+            // four fan points (pathplan/util.c:44-62): p0,p0, then each
+            // interior point three times, then p3,p3.  clip_and_install
+            // then sees a 10-point path and clips segment-wise.
+            let pl: Vec<Pt> = vec![
+                dumber[0], dumber[0],
+                dumber[1], dumber[1], dumber[1],
+                dumber[2], dumber[2], dumber[2],
+                dumber[3], dumber[3],
+            ];
+            clip(e_i, &pl);
+        } else {
+            clip(e_i, &dumber);
+        }
         dumb[1] = (dumb[1].0 + del.0, dumb[1].1 + del.1);
         dumb[2] = (dumb[2].0 + del.0, dumb[2].1 + del.1);
     }

@@ -166,8 +166,9 @@ fn neato_layout_inner(
     // :1428's addCluster runs on the Pack >= 0 path ONLY (neatoinit.c:1380
     // vs :1430) — the Pack < 0 path registers no clusters, so nothing
     // renders (is_a_cluster gates on the attach, not the name alone)
+    let mut pos_inches: Vec<Vec<f64>> = Vec::new();
     let cluster_paths: Vec<Vec<usize>> = if pack >= 0 {
-        pack_path(g, ctx, streams, layout_mode, model, &am, &mut pinfo, pack, no_translate, ndim, st0, &mut router_tables, &mut coords, edge_type, &mut outcomes)?
+        pack_path(g, ctx, streams, layout_mode, model, &am, &mut pinfo, pack, no_translate, ndim, st0, &mut router_tables, &mut coords, edge_type, &mut outcomes, &mut pos_inches)?
     } else {
         single_path(g, ctx, streams, layout_mode, model, &am, no_translate, ndim, st0, &mut router_tables, &mut coords, edge_type, &mut outcomes)?;
         Vec::new()
@@ -176,7 +177,7 @@ fn neato_layout_inner(
 
     // :1437 — gv_postprocess(g, !noTranslate); :1439 — PSinputscale restored
     // (the global is unchanged in the port — the engine never writes it)
-    postprocess(g, ctx, !no_translate, edge_type, single_outcome, &coords, &router_tables, &outcomes, &cluster_paths)?;
+    postprocess(g, ctx, !no_translate, edge_type, single_outcome, &coords, &router_tables, &outcomes, &cluster_paths, &pos_inches)?;
     let _ = &outcomes;
     Ok(())
 }
@@ -1336,6 +1337,7 @@ fn pack_path(
     coords: &mut [Pt],
     edge_type: u16,
     outcomes: &mut Vec<GeometryOutcome>,
+    pos_inches: &mut Vec<Vec<f64>>,
 ) -> Result<Vec<Vec<usize>>, LayoutFailure> {
     let mut coords = coords;
     // :1386 — pccomps(g, &n_cc, cc_pfx, &pin) — the LANDED ccomps; the
@@ -1460,18 +1462,35 @@ fn pack_path(
                 for &n in &members {
                     coords[n].0 += place.0;
                     coords[n].1 += place.1;
+                    // pack.c:1060-1065 -- shiftGraphs moves ND_pos by
+                    // PS2INCH(dx) and ND_coord by dx.  The two are NOT the
+                    // same number: 72*(pos + dx/72) differs from 72*pos + dx
+                    // by ~2^-47, and addCluster's compute_bb (utils.c:650)
+                    // reads 72*ND_pos, so the inch copy is load-bearing.
+                    st0.pos[n][0] += place.0 / crate::common::shape::POINTS_PER_INCH as f64;
+                    st0.pos[n][1] += place.1 / crate::common::shape::POINTS_PER_INCH as f64;
                 }
                 for (ei, e) in g.edges.iter().enumerate() {
                     if members.contains(&e.tail) || members.contains(&e.head) {
                         // C's shiftEdge (pack.c:974-996): the label records
                         // ride doSplines — ED_label/xlabel/head_label/
-                        // tail_label pos shift with the splines
+                        // tail_label pos shift with the splines.  The shift
+                        // is UNCONDITIONAL: a record still sitting at (0,0)
+                        // (an exterior label addXLabels has not placed yet)
+                        // ends up at -place, and -Tplain prints that raw pos.
                         let o = &mut outcomes[ci];
-                        for row in [
-                            &mut o.label_pos,
-                            &mut o.head_label_pos,
-                            &mut o.tail_label_pos,
+                        for (row, name) in [
+                            (&mut o.label_pos, "label"),
+                            (&mut o.head_label_pos, "headlabel"),
+                            (&mut o.tail_label_pos, "taillabel"),
                         ] {
+                            if row[ei].is_none()
+                                && crate::layout::support::nodeinit::edge_has_label_record(
+                                    g, ei, name,
+                                )
+                            {
+                                row[ei] = Some((0.0, 0.0));
+                            }
                             if let Some(p) = row[ei].as_mut() {
                                 p.0 += place.0;
                                 p.1 += place.1;
@@ -1514,7 +1533,19 @@ fn pack_path(
                 (info.lw + info.rw, info.ht)
             })
             .collect();
-        let mut packed_bb = compute_bb_engine(&coords, &node_hw, &merged, &[]);
+        // utils.c:650 -- coord(n) = POINTS_PER_INCH * ND_pos.  After the
+        // pack shift ND_pos and ND_coord diverge by an ULP (see the
+        // shiftGraphs note above); C rebuilds the root box from the INCH
+        // copy.
+        let inch_coords: Vec<Pt> = (0..coords.len())
+            .map(|n| {
+                (
+                    crate::common::shape::POINTS_PER_INCH as f64 * st0.pos[n][0],
+                    crate::common::shape::POINTS_PER_INCH as f64 * st0.pos[n][1],
+                )
+            })
+            .collect();
+        let mut packed_bb = compute_bb_engine(&inch_coords, &node_hw, &merged, &[]);
         // C's compute_bb label arms (utils.c:669-671): the root's SET
         // ED_label records — the self-arc members', shifted with the pack —
         // enter via addLabelBB
@@ -1590,6 +1621,7 @@ fn pack_path(
     // compute_bb(subg) sees — the translate shifts the box with the graph)
     let mut clusters = Vec::new();
     add_cluster(g, &mut clusters);
+    *pos_inches = std::mem::take(&mut st0.pos);
     Ok(clusters)
 }
 
@@ -1680,6 +1712,7 @@ fn postprocess(
     tables: &crate::layout::neato::router::RouterTables,
     all_outcomes: &[GeometryOutcome],
     cluster_paths: &[Vec<usize>],
+    pos_inches: &[Vec<f64>],
 ) -> Result<(), LayoutFailure> {
     let _ = edge_type;
     let mut st_has_labels = g.layout.has_labels;
@@ -1796,10 +1829,22 @@ fn postprocess(
             for &n in &members {
                 let info = &tables.nodes[n];
                 let xsize = info.lw + info.rw;
-                bb.0 .0 = bb.0 .0.min(coords[n].0 - xsize / 2.0);
-                bb.0 .1 = bb.0 .1.min(coords[n].1 - info.ht / 2.0);
-                bb.1 .0 = bb.1 .0.max(coords[n].0 + xsize / 2.0);
-                bb.1 .1 = bb.1 .1.max(coords[n].1 + info.ht / 2.0);
+                // utils.c:650 -- ptf = coord(n) = POINTS_PER_INCH * ND_pos,
+                // NOT the ND_coord copy: after a pack shift the two differ by
+                // an ULP and the cluster box carries the residue (g143's
+                // 7.1054e-15 LL.x).
+                let c = if pos_inches.is_empty() {
+                    coords[n]
+                } else {
+                    (
+                        crate::common::shape::POINTS_PER_INCH as f64 * pos_inches[n][0],
+                        crate::common::shape::POINTS_PER_INCH as f64 * pos_inches[n][1],
+                    )
+                };
+                bb.0 .0 = bb.0 .0.min(c.0 - xsize / 2.0);
+                bb.0 .1 = bb.0 .1.min(c.1 - info.ht / 2.0);
+                bb.1 .0 = bb.1 .0.max(c.0 + xsize / 2.0);
+                bb.1 .1 = bb.1 .1.max(c.1 + info.ht / 2.0);
             }
             for &n in &members {
                 for ei in scope.out_edges(g, n) {
@@ -1883,9 +1928,12 @@ fn postprocess(
                     // own label arm placed it during routing — C's
                     // ED_label(e)->set at splines.c:864/971/1042/1116), and
                     // addXLabels then treats it as a fixed obstacle
+                    // the record's pos is a plain point (pack.c:974-982
+                    // shifts it whether or not it is set); `set` is the
+                    // separate placement flag addXLabels reads
                     let (pos, set) = match label_pos.get(i).copied().flatten() {
-                        Some(p) if label_set[i] => (p, true),
-                        _ => ((0.0, 0.0), false),
+                        Some(p) => (p, label_set[i]),
+                        None => ((0.0, 0.0), false),
                     };
                     ep.label = Some(crate::layout::neato::postproc::LabelPost {
                         text: l.text,
@@ -1913,7 +1961,9 @@ fn postprocess(
         // splineEdges' tail (`State = GVSPLINES`, neatosplines.c:767) —
         // translate_drawing's edge-spline gate reads it
         state_gvsplines: true,
-        concentrate: false,
+        concentrate: crate::common::map_bool(
+            g.attr(&[], AttrCat::Graph, "concentrate").unwrap_or_default(),
+        ),
         et: edge_type,
         has_labels: st_has_labels,
         edge_labels_done: false,
@@ -2034,14 +2084,12 @@ fn postprocess(
             })
         })
         .collect();
+    // output.c:377-381 prints `lp` from the ED_label RECORD — an existing but
+    // unplaced label still carries pos (0,0) (the translate's map_edge skips
+    // it: no spline, no map).  The `set` bit is the separate draw gate
+    // (`edge_label_set`), and the -Tdot attach already gates on ED_spl.
     g.layout.edge_label_pos = (0..n_edges)
-        .map(|i| {
-            st.edges[i]
-                .label
-                .as_ref()
-                .filter(|l| l.set)
-                .map(|l| l.pos)
-        })
+        .map(|i| st.edges[i].label.as_ref().map(|l| l.pos))
         .collect();
     g.layout.edge_label_set = (0..n_edges)
         .map(|i| st.edges[i].label.as_ref().is_some_and(|l| l.set))
@@ -2182,6 +2230,11 @@ pub(crate) fn geometry_stage(
     // `coord(n) = POINTS_PER_INCH * ND_pos(n)` (utils.c:161-168): the
     // solver's positions ARE the coords input — every bb/translate/router
     // read goes through this copy
+    // `Concentrate = mapbool(agget(g, "concentrate"))` (input.c:701) —
+    // the global the routing pass reads (routespl.c:986, neatosplines.c:692)
+    let concentrate = crate::common::map_bool(
+        g.attr(&[], AttrCat::Graph, "concentrate").unwrap_or_default(),
+    );
     let nodes = scope.nodes(g);
     for &n in &nodes {
         coords[n] = (
@@ -2237,7 +2290,7 @@ pub(crate) fn geometry_stage(
         &mut bb,
         edge_type,
         matches!(g.kind, crate::cgraph::model::GraphKind::Digraph),
-        false,
+        concentrate,
         diag,
     );
     Ok(GeometryOutcome {

@@ -30,6 +30,12 @@ use crate::layout::neato::state::Scope;
 
 type Pt = (f64, f64);
 
+/// `poly_port`'s `sides` (shapes.c:2890): the all-sides mask every
+/// non-record port starts from.  It is not cosmetic: `compassPort` masks the
+/// returned `side` bits with it (`side = sides & SIDE_LEFT`, shapes.c:2794),
+/// and the self-arc dispatch reads those bits to choose left/right/top.
+const ALL_SIDES: u8 = shape::SIDE_BOTTOM | shape::SIDE_RIGHT | shape::SIDE_TOP | shape::SIDE_LEFT;
+
 /// `late_double(e, sym, dflt, min)` (utils.c:56-70) — the EDGE form (the
 /// dot engine's compound.rs twin is dotgen-local; the neato router carries
 /// this one for penwidth/arrowsize).
@@ -83,6 +89,11 @@ pub struct NodeShapeInfo {
     pub dims: shape::NodeDims,
     pub outline: (f64, f64),
     pub penwidth: f64,
+    /// `IS_BOX(n)` (shapes.c:205) - true only for the `box` polygon
+    /// (its `rect`/`rectangle` aliases): the one poly family whose
+    /// `compassPort` takes the exact box coordinate instead of aiming at
+    /// the shape boundary (poly_port, shapes.c:2901-2907).
+    pub is_box: bool,
     /// `ND_xlabel(n)` (utils.c:443-447) — the record `common_init_node`
     /// built; the postproc's addXLabels consumes it.
     pub xlabel: Option<crate::common::shape::text::TextLabel>,
@@ -90,7 +101,10 @@ pub struct NodeShapeInfo {
 
 impl NodeShapeInfo {
     fn node_box(&self) -> ((f64, f64), (f64, f64)) {
-        ((-self.rw, -self.ht / 2.0), (self.lw, self.ht / 2.0))
+        // compassPort's `bp == NULL` box (shapes.c:2724-2731) uses ND_lw
+        // on BOTH sides (`b.UR.x = ND_lw(n); b.LL.x = -b.UR.x;`) even
+        // though the node spans -rw..+lw; the port keeps that quirk.
+        ((-self.lw, -self.ht / 2.0), (self.lw, self.ht / 2.0))
     }
 
     /// the `EndShape` the clip's inside test reads (`ND_shape(n)->fns->
@@ -177,6 +191,10 @@ impl RouterTables {
                 dims,
                 outline: init.outline,
                 penwidth: dims.penwidth,
+                is_box: matches!(
+                    text::late_nnstring_node(g, id, "shape", "ellipse").as_str(),
+                    "box" | "rect" | "rectangle"
+                ),
                 xlabel: init.xlabel,
             });
         }
@@ -190,9 +208,25 @@ impl RouterTables {
 
         // `GD_nodesep(g->root)` (input.c's parse: late_double dflt 0.25 min
         // 0.02, INCH2PS at the use)
-        let nodesep = crate::common::shape::POINTS_PER_INCH
-            * late_double_graph(g, "nodesep", 0.25, 0.02);
+        // input.c:659 - `GD_nodesep(g) = POINTS(xf)` = ROUND(inches * 72):
+        // an int in points. Keeping the raw product left the self-arc
+        // stepx fractional (0.57in -> 41.04 instead of 41), which shifted
+        // every self-loop by the fraction.
+        let nodesep =
+            (crate::common::shape::POINTS_PER_INCH * late_double_graph(g, "nodesep", 0.25, 0.02)
+                + 0.5) as i32 as f64;
         RouterTables { nodes, ports, nodesep, rankdir }
+    }
+
+    /// [`Self::build`] without the diagnostic channel.  fdp's
+    /// `fdp_init_node_edge` already ran `common_init_node` for every node
+    /// (fdpinit.c:99), so this re-derivation must not repeat its records
+    /// (a record label's `bad label format` would print twice).  C's
+    /// router reads the ND_shape records the init left instead of
+    /// re-initialising, so nothing is lost.
+    pub fn build_silent(g: &mut Graph) -> RouterTables {
+        let mut scratch = crate::layout::Diagnostics::default();
+        Self::build(g, &mut scratch)
     }
 }
 
@@ -206,6 +240,25 @@ fn edge_port(_g: &Graph, _n: usize, info: &NodeShapeInfo, raw: &str) -> Port {
         return Port::center();
     }
     let node_box = info.node_box();
+    // C's poly_port (shapes.c:2900-2907): `ictxtp` is NULL only for
+    // IS_BOX; every other poly shape aims the compass ray at the shape
+    // boundary through its insidefn (compassPoint's bisection). Passing
+    // NULL everywhere took the exact box coordinate and left east/west
+    // ports up to the 0.5pt clip tolerance off C's point.
+    let inside = |pt: Pt| {
+        shape::poly_inside_rankdir(
+            info.poly.as_ref().expect("poly shape"),
+            &info.dims,
+            None,
+            pt,
+            0,
+        )
+    };
+    let ictxt: Option<&dyn Fn(Pt) -> bool> = if info.is_box || info.poly.is_none() {
+        None
+    } else {
+        Some(&inside)
+    };
     match &info.record {
         Some(field) => {
             // `record_port` (shapes.c:3743-3755): the field's box, then the
@@ -232,7 +285,7 @@ fn edge_port(_g: &Graph, _n: usize, info: &NodeShapeInfo, raw: &str) -> Port {
             if let Some((box_, sides)) = shape::html::html_port(tbl, portname) {
                 shape::compass_port(Some(box_), node_box, compass.unwrap_or("_"), sides, None, 0).0
             } else {
-                shape::compass_port(None, node_box, portname, 0, None, 0).0
+                shape::compass_port(None, node_box, portname, ALL_SIDES, ictxt, 0).0
             }
         }
         None => {
@@ -241,7 +294,7 @@ fn edge_port(_g: &Graph, _n: usize, info: &NodeShapeInfo, raw: &str) -> Port {
             // directly (poly_port's local `compass` default "_" never
             // reaches the non-HTML arm); passing the "_" default here
             // would send every explicit compass to the dyna arm instead
-            shape::compass_port(None, node_box, portname, 0, None, 0).0
+            shape::compass_port(None, node_box, portname, ALL_SIDES, ictxt, 0).0
         }
     }
 }
@@ -282,6 +335,24 @@ pub fn spline_edges_engine(
     concentrate: bool,
     diag: &mut crate::layout::Diagnostics,
 ) -> RouteOutcome {
+    // `spline_edges0`'s `if (et == EDGETYPE_NONE) return;`
+    // (neatosplines.c:807): `splines=none` and the empty `splines=""`
+    // route NOTHING — no edge record, no label pass.  The port used to fall
+    // through to the LINE arm and emit pos= on every edge.
+    if edge_type == spline::EDGETYPE_NONE {
+        let n = g.edges.len();
+        return RouteOutcome {
+            splines: vec![None; n],
+            bb: *bb,
+            head_label_pos: vec![None; n],
+            tail_label_pos: vec![None; n],
+            head_label_set: vec![false; n],
+            tail_label_set: vec![false; n],
+            label_pos: vec![None; n],
+            label_set: vec![false; n],
+        };
+    }
+
     let n_edges = g.edges.len();
     let splines: std::cell::RefCell<Vec<Option<Spline>>> =
         std::cell::RefCell::new((0..n_edges).map(|_| None).collect());
@@ -364,8 +435,59 @@ fn spline_edges_line(
         std::cell::RefCell::new(vec![false; g.edges.len()]);
     let tail_label_set: std::cell::RefCell<Vec<bool>> =
         std::cell::RefCell::new(vec![false; g.edges.len()]);
+
+    draw_straight_pass(
+        g,
+        scope,
+        tables,
+        coords,
+        bb,
+        edge_type,
+        directed,
+        concentrate,
+        splines,
+        &head_label_pos,
+        &tail_label_pos,
+        &head_label_set,
+        &tail_label_set,
+        label_pos,
+        label_set,
+        &count,
+        &to_virt,
+        &leader_of,
+        false,
+    )
+}
+
+/// The drawing pass when `vconfig == NULL` (neatosplines.c:667-706):
+/// `useEdges && ED_spl(e)` keeps the attached route and runs
+/// `addEdgeLabels` only; every other edge rides makeStraightEdge.  The LINE
+/// arm and the ORTHO fallback share this pass — they differ only in
+/// `use_edges` (C's `Nop > 1 || the ortho attach ran`).
+#[allow(clippy::too_many_arguments)]
+fn draw_straight_pass(
+    g: &Graph,
+    scope: &Scope,
+    tables: &mut RouterTables,
+    coords: &mut [Pt],
+    bb: &mut (Pt, Pt),
+    edge_type: u16,
+    directed: bool,
+    concentrate: bool,
+    splines: &std::cell::RefCell<Vec<Option<Spline>>>,
+    head_label_pos: &std::cell::RefCell<Vec<Option<Pt>>>,
+    tail_label_pos: &std::cell::RefCell<Vec<Option<Pt>>>,
+    head_label_set: &std::cell::RefCell<Vec<bool>>,
+    tail_label_set: &std::cell::RefCell<Vec<bool>>,
+    label_pos: &std::cell::RefCell<Vec<Option<Pt>>>,
+    label_set: &std::cell::RefCell<Vec<bool>>,
+    count: &[i32],
+    to_virt: &[Option<usize>],
+    leader_of: &[Option<usize>],
+    use_edges: bool,
+) -> RouteOutcome {
     // the router's view of the scope's edges (the landed
-    // make_straight_edges' input rows): row r ⇔ root edge arena[r]
+    // make_straight_edges' input rows): row r <=> root edge arena[r]
     let nodes = scope.nodes(g);
     let mut arena: Vec<usize> = Vec::new(); // row -> root edge index
     for &n in &nodes {
@@ -410,6 +532,20 @@ fn spline_edges_line(
         arena.iter().enumerate().map(|(r, &ei)| (ei, r)).collect();
     for &n in &nodes {
         for ei in scope.out_edges(g, n) {
+            // `if (useEdges && ED_spl(e))` (neatosplines.c:669-672): an
+            // ortho-attached route keeps its spline; only addEdgeLabels
+            // runs.  Nop == 3's clip arm is unreachable (the port's Nop is 0).
+            if use_edges {
+                let attached = splines.borrow()[ei].clone();
+                if let Some(spl) = attached {
+                    let (hp, hs, tp2, ts) = make_port_labels(g, ei, &spl, bb);
+                    head_label_pos.borrow_mut()[ei] = hp;
+                    tail_label_pos.borrow_mut()[ei] = tp2;
+                    head_label_set.borrow_mut()[ei] = hs;
+                    tail_label_set.borrow_mut()[ei] = ts;
+                    continue;
+                }
+            }
             if count[ei] == 0 {
                 continue; // only do representative
             }
@@ -423,33 +559,47 @@ fn spline_edges_line(
                     bb,
                     ei,
                     directed,
-                    &to_virt,
-                    &splines,
+                    to_virt,
+                    concentrate,
+                    splines,
                     Some(SelfArcLabels {
-                        label_pos: &label_pos,
-                        label_set: &label_set,
-                        head_label_pos: &head_label_pos,
-                        tail_label_pos: &tail_label_pos,
-                        head_label_set: &head_label_set,
-                        tail_label_set: &tail_label_set,
+                        label_pos,
+                        label_set,
+                        head_label_pos,
+                        tail_label_pos,
+                        head_label_set,
+                        tail_label_set,
                     }),
                 );
             } else {
                 // makeStraightEdge(g, e, et, &sinfo): the chain's dumb[] fan
                 let chain_rows: Vec<usize> =
-                    chain_of(ei, &to_virt).iter().map(|&m| row_of[&m]).collect();
+                    chain_of(ei, to_virt).iter().map(|&m| row_of[&m]).collect();
+                let curved_centroid = if edge_type == spline::EDGETYPE_CURVED
+                    && (chain_rows.len() == 1 || concentrate)
+                {
+                    Some(crate::layout::support::cycles::cycle_centroid(
+                        g,
+                        &nodes,
+                        &mut |n| coords[n],
+                        ei,
+                        *bb,
+                    ))
+                } else {
+                    None
+                };
                 let g_ref = g;
                 let tables_ref = &*tables;
                 let coords_ref = &*coords;
-                let hlp_ref = &head_label_pos;
-                let tlp_ref = &tail_label_pos;
-                let hls_ref = &head_label_set;
-                let tls_ref = &tail_label_set;
-                let mut clip = |idx: usize, pts: [Pt; 4]| {
+                let hlp_ref = head_label_pos;
+                let tlp_ref = tail_label_pos;
+                let hls_ref = head_label_set;
+                let tls_ref = tail_label_set;
+                let mut clip = |idx: usize, pts: &[Pt]| {
                     // idx is the row — the arena's root edge index
                     let member = arena[idx];
                     let bez = clip_member(g_ref, tables_ref, coords_ref, member, pts, directed, bb);
-                    // addEdgeLabels → makePortLabels (routespl.c:1038)
+                    // addEdgeLabels -> makePortLabels (routespl.c:1038)
                     let routed = Spline { list: vec![bez.clone()], bb: ((0.0, 0.0), (0.0, 0.0)) };
                     let (hp, hs, tp2, ts) =
                         make_port_labels(g_ref, member, &routed, bb);
@@ -460,7 +610,7 @@ fn spline_edges_line(
                     splines.borrow_mut()[member] =
                         Some(Spline { list: vec![bez], bb: ((0.0, 0.0), (0.0, 0.0)) });
                 };
-                make_straight_edges(&st, &chain_rows, edge_type == spline::EDGETYPE_CURVED, &mut clip);
+                make_straight_edges(&st, &chain_rows, curved_centroid, &mut clip);
             }
         }
     }
@@ -806,6 +956,48 @@ fn make_poly_line(
     splines.borrow_mut()[ei] = Some(routed);
 }
 
+/// `attachOrthoEdges`' install half (ortho.c:1117-1118): clip_and_install
+/// through the ORTHO `splineInfo` (`ignoreSwap = true`, `isOrtho = true` —
+/// the arrowOrthoClip arm).
+#[allow(clippy::too_many_arguments)]
+fn install_ortho_spline(
+    g: &Graph,
+    tables: &RouterTables,
+    coords: &[Pt],
+    bb: &mut (Pt, Pt),
+    ei: usize,
+    ps: &[Pt],
+    directed: bool,
+    splines: &std::cell::RefCell<Vec<Option<Spline>>>,
+) {
+    let e = &g.edges[ei];
+    let (tp, hp) = &tables.ports[ei];
+    // neatosplines.c:39-42 — swap_ends_p is the constant false
+    let (sflag, eflag) = member_arrow_flags(g, ei, directed);
+    let tail_shape = tables.nodes[e.tail].end_shape(0);
+    let head_shape = tables.nodes[e.head].end_shape(0);
+    let penwidth = late_double_edge(g, ei, "penwidth", 1.0, 0.0);
+    let arrowsize = late_double_edge(g, ei, "arrowsize", 1.0, 0.0);
+    let bez = crate::common::spline::clip_and_install(
+        ps,
+        &tail_shape,
+        &head_shape,
+        coords[e.tail],
+        coords[e.head],
+        tp,
+        hp,
+        sflag,
+        eflag,
+        penwidth,
+        penwidth,
+        arrowsize,
+        arrowsize,
+        bb,
+        true, // sinfo.isOrtho (ortho.c:1278) — arrowOrthoClip
+    );
+    splines.borrow_mut()[ei] = Some(Spline { list: vec![bez], bb: ((0.0, 0.0), (0.0, 0.0)) });
+}
+
 /// `spline_edges_`' obstacle arm (neatosplines.c:601-706): the obstacles,
 /// the legality gate, the visibility path pass, the spline-drawing pass.
 /// HAVE_GTS is undefined in the reference build, so the makeMultiSpline
@@ -835,6 +1027,10 @@ fn spline_edges_obstacle(
         g.attr(&[], AttrCat::Graph, "esep"),
     );
     let is_ortho = edge_type == spline::EDGETYPE_ORTHO;
+
+    // splineEdges' resolvePorts pass (neatosplines.c:748-752): the dyna
+    // ports must be resolved before getPath / orthoEdges read them
+    resolve_ports(g, scope, tables, coords);
 
     // the obstacle pass (neatosplines.c:604-613): ND_lim per node
     let nodes = scope.nodes(g);
@@ -872,9 +1068,109 @@ fn spline_edges_obstacle(
         );
     }
 
-    // no visibility config: every non-self edge falls to C's straight-line
-    // drawing pass — the landed LINE arm is exactly that pass
+    // the ORTHO dispatch (neatosplines.c:642-648, `#ifdef ORTHO` — LIVE:
+    // config.h:292).  C never opens a visibility config for ORTHO;
+    // orthoEdges routes on the maze and attaches the splines itself, then
+    // the drawing pass's `useEdges && ED_spl(e)` arm keeps them.
+    let mut use_edges = false;
+    if vconfig.is_none() && legal && is_ortho {
+        // AGSEQ is the position in the scope's node walk (C's component
+        // graph): compact the root-indexed tables to that frame.
+        let local: std::collections::BTreeMap<usize, usize> =
+            nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+        let oc: Vec<Pt> = nodes.iter().map(|&n| coords[n]).collect();
+        let sizes: Vec<(f64, f64)> = nodes
+            .iter()
+            .map(|&n| (tables.nodes[n].lw + tables.nodes[n].rw, tables.nodes[n].ht))
+            .collect();
+        // rows for edges OUTSIDE the scope (a pack component) are never
+        // read — the walk below only carries in-scope edges — but the
+        // array is root-edge indexed, so fill the holes with 0
+        let tails: Vec<usize> = g
+            .edges
+            .iter()
+            .map(|e| local.get(&e.tail).copied().unwrap_or(0))
+            .collect();
+        let heads: Vec<usize> = g
+            .edges
+            .iter()
+            .map(|e| local.get(&e.head).copied().unwrap_or(0))
+            .collect();
+        let tail_pt: Vec<Pt> = g
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                (
+                    coords[e.tail].0 + tables.ports[i].0.p.0,
+                    coords[e.tail].1 + tables.ports[i].0.p.1,
+                )
+            })
+            .collect();
+        let head_pt: Vec<Pt> = g
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                (
+                    coords[e.head].0 + tables.ports[i].1.p.0,
+                    coords[e.head].1 + tables.ports[i].1.p.1,
+                )
+            })
+            .collect();
+        // the es walk (ortho.c:1245-1252): agfstnode order, then agfstout
+        let mut walk: Vec<usize> = Vec::new();
+        for &n in &nodes {
+            walk.extend(scope.out_edges(g, n));
+        }
+        let input = crate::layout::support::ortho::OrthoInput {
+            coords: &oc,
+            sizes: &sizes,
+            tails: &tails,
+            heads: &heads,
+            tail_pt: &tail_pt,
+            head_pt: &head_pt,
+            edges: &walk,
+        };
+        if let Some(routes) = crate::layout::support::ortho::ortho_routes(&input) {
+            // attachOrthoEdges (ortho.c:1279) runs INSIDE the block, before
+            // the drawing pass's addEdgeLabels reads ED_spl
+            for (rte, poly) in routes.poly.iter().enumerate() {
+                if let Some(ps) = poly {
+                    let ei = routes.edge_of[rte];
+                    install_ortho_spline(g, tables, coords, bb, ei, ps, directed, splines);
+                }
+            }
+            use_edges = true;
+        }
+    }
+    // no visibility config: the ORTHO attach keeps its splines and the
+    // rest fall to makeStraightEdge; otherwise the whole pass is the LINE arm
     let Some(vc) = &vconfig else {
+        if use_edges {
+            let (count, to_virt, leader_of) = equiv_edges(g, scope, tables);
+            return draw_straight_pass(
+                g,
+                scope,
+                tables,
+                coords,
+                bb,
+                edge_type,
+                directed,
+                concentrate,
+                splines,
+                head_label_pos,
+                tail_label_pos,
+                head_label_set,
+                tail_label_set,
+                label_pos,
+                label_set,
+                &count,
+                &to_virt,
+                &leader_of,
+                true,
+            );
+        }
         return spline_edges_line(
             g,
             scope,
@@ -917,6 +1213,7 @@ fn spline_edges_obstacle(
                     ei,
                     directed,
                     &to_virt,
+                    concentrate,
                     splines,
                     Some(SelfArcLabels {
                         label_pos: &label_pos,
@@ -1142,12 +1439,18 @@ pub(crate) fn self_arcs(
     ei: usize,
     directed: bool,
     to_virt: &[Option<usize>],
+    concentrate: bool,
     splines: &std::cell::RefCell<Vec<Option<Spline>>>,
     labels: Option<SelfArcLabels<'_>>,
 ) {
     // the chain: the members whose leader is ei (including ei), in ED_to_virt
     // order — C's `edges[i] = e; e = ED_to_virt(e)` walk
-    let members: Vec<usize> = chain_of(ei, to_virt);
+    // makeSelfArcs (neatosplines.c:218-224): cnt == 1 or Concentrate
+    // draws the LEADER alone - concentrate coalesces the class to one loop
+    let mut members: Vec<usize> = chain_of(ei, to_virt);
+    if concentrate || members.len() == 1 {
+        members.truncate(1);
+    }
     let tail = g.edges[ei].tail;
     let info = &tables.nodes[tail];
     let np = coords[tail];
@@ -1264,7 +1567,7 @@ fn clip_member(
     tables: &RouterTables,
     coords: &[Pt],
     ei: usize,
-    pts: [Pt; 4],
+    pts: &[Pt],
     directed: bool,
     bb: &mut (Pt, Pt),
 ) -> crate::cgraph::model::Bezier {
@@ -1279,7 +1582,7 @@ fn clip_member(
     let penwidth = late_double_edge(g, ei, "penwidth", 1.0, 0.0);
     let arrowsize = late_double_edge(g, ei, "arrowsize", 1.0, 0.0);
     spline::clip_and_install(
-        &pts,
+        pts,
         &tail_shape,
         &head_shape,
         coords[tail],

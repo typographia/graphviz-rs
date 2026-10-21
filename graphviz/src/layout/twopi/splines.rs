@@ -189,21 +189,8 @@ fn spline_edges0(
         return Ok(());
     }
     // :806-812 — `#ifndef ORTHO` is COMPILED OUT in this build (config.h
-    // :292 defines ORTHO): no warning, no PLINE rewrite.  The dispatch to
-    // orthoEdges happens inside spline_edges_; refused at the same site.
-    if et == EDGETYPE_ORTHO {
-        return Err(LayoutFailure::UnimplementedFeature {
-            feature: "the splines=ortho router (orthoEdges)",
-            anchor: "neatosplines.c:812",
-        });
-    }
-    // (routespl.c:989) — `splines=curved` would reach the bend arm
-    if et == EDGETYPE_CURVED {
-        return Err(LayoutFailure::UnimplementedFeature {
-            feature: "the splines=curved bend (get_cycle_centroid)",
-            anchor: "routespl.c:989",
-        });
-    }
+    // :292 defines ORTHO): no warning, no PLINE rewrite.  The ORTHO
+    // dispatch (orthoEdges) and the CURVED bend live in spline_edges_.
     // :817 — spline_edges1(g, et) → splineEdges(g, spline_edges_, et)
     spline_edges1(g, rows, pos, et, bb, out, sink)
 }
@@ -521,9 +508,11 @@ fn spline_edges_(
     let mut obs: Vec<PPoly> = Vec::new();
     let mut lim: Vec<i32> = vec![pathplan::POLYID_NONE; rows.nodes.len()];
     let mut vconfig = None;
+    // C's `legal` (neatosplines.c:594) - 0 when obs is NULL
+    let mut legal = false;
     if et >= EDGETYPE_PLINE {
         for i in 0..rows.nodes.len() {
-            match make_obstacle(g, i, &rows.nodes[i], margin) {
+            match make_obstacle(g, i, &rows.nodes[i], margin, et == EDGETYPE_ORTHO) {
                 Some(poly) => {
                     lim[i] = obs.len() as i32;
                     obs.push(poly);
@@ -535,7 +524,7 @@ fn spline_edges_(
             let refs: Vec<&PPoly> = obs.iter().collect();
             // the unified legal transcription (W5's probe-verified baseline:
                   // field-sides mask + swap_ends_p constant-false)
-                  let legal = plegal_arrangement(
+                  legal = plegal_arrangement(
                       &refs.iter().map(|o| o.ps.as_slice()).collect::<Vec<_>>(),
                   );
             if legal {
@@ -577,6 +566,92 @@ fn spline_edges_(
     } else {
         vec![None; rows.edges.len()]
     };
+    // :642-648 (`#ifdef ORTHO`, LIVE: config.h:292): C never opens a
+    // visibility config for ORTHO; orthoEdges routes on the maze and
+    // attaches the splines itself, and useEdges becomes 1 so the drawing
+    // pass keeps them.
+    let mut attached: Vec<Option<Bezier>> = vec![None; rows.edges.len()];
+    let mut use_edges = use_edges;
+    if vconfig.is_none() && legal && et == EDGETYPE_ORTHO {
+        let n_nodes = rows.nodes.len();
+        let coords: Vec<Pt> = (0..n_nodes).map(|n| rows.nodes[n].coord).collect();
+        let sizes: Vec<(f64, f64)> = (0..n_nodes)
+            .map(|n| (rows.nodes[n].lw + rows.nodes[n].rw, rows.nodes[n].ht))
+            .collect();
+        let tails: Vec<usize> = g.edges.iter().map(|e| e.tail).collect();
+        let heads: Vec<usize> = g.edges.iter().map(|e| e.head).collect();
+        let tail_pt: Vec<Pt> = g
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                (
+                    rows.nodes[e.tail].coord.0 + rows.edges[i].tail_port.p.0,
+                    rows.nodes[e.tail].coord.1 + rows.edges[i].tail_port.p.1,
+                )
+            })
+            .collect();
+        let head_pt: Vec<Pt> = g
+            .edges
+            .iter()
+            .enumerate()
+            .map(|(i, e)| {
+                (
+                    rows.nodes[e.head].coord.0 + rows.edges[i].head_port.p.0,
+                    rows.nodes[e.head].coord.1 + rows.edges[i].head_port.p.1,
+                )
+            })
+            .collect();
+        // the es walk (ortho.c:1245-1252): agfstnode order, then agfstout
+        let walk = super::per_tail_edge_walk(g);
+        let input = crate::layout::support::ortho::OrthoInput {
+            coords: &coords,
+            sizes: &sizes,
+            tails: &tails,
+            heads: &heads,
+            tail_pt: &tail_pt,
+            head_pt: &head_pt,
+            edges: &walk,
+        };
+        if let Some(routes) = crate::layout::support::ortho::ortho_routes(&input) {
+            // attachOrthoEdges (ortho.c:1117-1118): clip_and_install with
+            // the ORTHO sinfo (isOrtho = true)
+            for (rte, poly) in routes.poly.iter().enumerate() {
+                if let Some(ps) = poly {
+                    let ei = routes.edge_of[rte];
+                    let e = &g.edges[ei];
+                    let (sflag, eflag) = arrow_flags_of(g, ei);
+                    let tail_data = end_shape_data(g, e.tail, rows);
+                    let head_data = end_shape_data(g, e.head, rows);
+                    let tail_shape = end_shape(g, e.tail, &tail_data);
+                    let head_shape = end_shape(g, e.head, &head_data);
+                    let tail_port = rows.edges[ei].tail_port.clone();
+                    let head_port = rows.edges[ei].head_port.clone();
+                    let penwidth = edge_penwidth(g, ei);
+                    let arrowsize = edge_arrowsize(g, ei);
+                    let b = clip_and_install(
+                        ps,
+                        &tail_shape,
+                        &head_shape,
+                        rows.nodes[e.tail].coord,
+                        rows.nodes[e.head].coord,
+                        &tail_port,
+                        &head_port,
+                        sflag,
+                        eflag,
+                        penwidth,
+                        penwidth,
+                        arrowsize,
+                        arrowsize,
+                        bb,
+                        true,
+                    );
+                    attached[ei] = Some(b);
+                }
+            }
+            use_edges = true;
+        }
+    }
     // :641-673 — the drawing pass, per node in creation order, per
     // agfstout edge (the out-dict's (AGSEQ(head), AGSEQ(edge)) order)
     let nodesep = nodesep_of(g);
@@ -589,6 +664,7 @@ fn spline_edges_(
         &obs,
         et,
         use_edges,
+        attached,
         concentrate,
         nodesep,
         bb,
@@ -608,13 +684,14 @@ fn draw_pass(
     obs: &[PPoly],
     et: u16,
     use_edges: bool,
+    attached: Vec<Option<Bezier>>,
     concentrate: bool,
     nodesep: i64,
     bb: &mut (Pt, Pt),
     out: &mut SplineOut,
     sink: &mut Vec<(DiagLevel, String)>,
 ) -> Result<(), LayoutFailure> {
-    let mut ed_spl: Vec<Option<Bezier>> = vec![None; rows.edges.len()];
+    let mut ed_spl: Vec<Option<Bezier>> = attached;
     let mut scratch = RouteScratch::default();
     // :641-642 — the drawing pass walks per node in creation order, per
     // agfstout edge (the out-dict's (AGSEQ(head), AGSEQ(edge)) order)
@@ -622,7 +699,9 @@ fn draw_pass(
         let e = &g.edges[i];
         let n = e.tail;
         if use_edges && ed_spl[i].is_some() {
-            // :645-652 — the useEdges reuse (Nop > 1): unreachable
+            // :645-652 — `addEdgeLabels(e)`; the Nop == 3 reuse arm is
+            // unreachable (twopi never sets Nop)
+            make_port_labels(g, rows, i, &ed_spl, bb, out);
         } else if count[i] == 0 {
             continue; // :653-654 — only do representative
         } else if n == e.head {
@@ -803,7 +882,10 @@ fn self_edge_dispatch(
     let row = &rows.nodes[e.tail];
     let tail_port = rows.edges[leader].tail_port.clone();
     let head_port = rows.edges[leader].head_port.clone();
-    let (sflag, eflag) = arrow_flags_of(g, leader);
+    // C's `clip_and_install(e, ...)` runs `arrow_flags(e)` on the MEMBER it
+    // is installing (splines.c:1260-1265 / arrows.c:218), not on the chain
+    // leader: members of one self-arc chain can differ (e.g. `dir=back`)
+    let member_flags: Vec<(u32, u32)> = chain.iter().map(|&i| arrow_flags_of(g, i)).collect();
     let penwidth = edge_penwidth(g, leader);
     let arrowsize = edge_arrowsize(g, leader);
     let shape_data = end_shape_data(g, e.tail, rows);
@@ -818,8 +900,7 @@ fn self_edge_dispatch(
         rw: row.rw,
         ht: row.ht,
         shape: &shape,
-        sflag,
-        eflag,
+        member_flags: &member_flags,
         cnt: chain.len(),
         stepx: nodesep as f64,
         penwidth,
@@ -1086,7 +1167,22 @@ fn make_straight_edge(
         edge_type: et,
     };
     let slots: Vec<usize> = (0..router.edges.len()).collect();
-    let mut clip = |slot: usize, seg: [Pt; 4]| {
+    // routespl.c:986-991: `if (curved) bend(dumb,
+    // get_cycle_centroid(g, edge_list[0]));` - the centroid comes from the
+    // graph's cycle walk, only in the lone-edge / Concentrate arm
+    let curved_centroid = if et == EDGETYPE_CURVED && (chain.len() == 1 || concentrate) {
+        let nodes: Vec<usize> = (0..rows.nodes.len()).collect();
+        Some(crate::layout::support::cycles::cycle_centroid(
+            g,
+            &nodes,
+            &mut |n| rows.nodes[n].coord,
+            chain[0],
+            *bb,
+        ))
+    } else {
+        None
+    };
+    let mut clip = |slot: usize, seg: &[Pt]| {
         let i = router.edges[slot].idx;
         let ei = &g.edges[i];
         let (sflag, eflag) = arrow_flags_of(g, i);
@@ -1105,7 +1201,7 @@ fn make_straight_edge(
         let penwidth = edge_penwidth(g, i);
         let arrowsize = edge_arrowsize(g, i);
         let b = clip_and_install(
-            &seg,
+            seg,
             &tail_shape,
             &head_shape,
             rows.nodes[ei.tail].coord,
@@ -1128,7 +1224,7 @@ fn make_straight_edge(
         // addEdgeLabels(e0) (routespl.c:1030/:1045)
         make_port_labels(g, rows, i, ed_spl, bb, out);
     };
-    make_straight_edges(&router, &slots, et == EDGETYPE_CURVED, &mut clip);
+    make_straight_edges(&router, &slots, curved_centroid, &mut clip);
 }
 
 /// `makeSpline` (neatosplines.c:541-567).
@@ -1273,11 +1369,55 @@ fn make_polyline(
 /// default arm — the port's shape kinds are always set for carried
 /// shapes, and epsf binds the box fallback whose geometry is the Poly
 /// arm's).
-fn make_obstacle(g: &Graph, id: usize, row: &NodeRow, margin: &Expand) -> Option<PPoly> {
+fn make_obstacle(
+    g: &Graph,
+    id: usize,
+    row: &NodeRow,
+    margin: &Expand,
+    is_ortho: bool,
+) -> Option<PPoly> {
     match row.shape_kind {
         // SH_POLY / SH_POINT (the shapeOf initfn classes)
         Some(ShapeKind::Poly) | Some(ShapeKind::Point) => {
             let poly = row.poly.as_ref()?;
+            if is_ortho {
+                // :335-362 - the ORTHO arm: the node BOUNDING BOX (the
+                // outline), 4 corners.  The local `margin` stays {0}, so the
+                // loop applies no offset (neatosplines.c:399-434).
+                let vs: Vec<Pt> = if poly.fixedshape {
+                    // polyBB (utils.c:604-620): the OUTER periphery bbox
+                    let sides = poly.sides.max(1);
+                    let peris = poly.peripheries.max(1);
+                    let off = (peris - 1) * sides;
+                    let verts = poly.vertices.get(off..off + sides)?;
+                    let (mut ll, mut ur) = (verts[0], verts[0]);
+                    for v in &verts[1..] {
+                        ll = (ll.0.min(v.0), ll.1.min(v.1));
+                        ur = (ur.0.max(v.0), ur.1.max(v.1));
+                    }
+                    vec![ll, (ur.0, ll.1), ur, (ll.0, ur.1)]
+                } else {
+                    let width = row.lw + row.rw;
+                    let outline_width = row.outline_w_in * shape::POINTS_PER_INCH;
+                    let outline_lw = if width != 0.0 {
+                        row.lw * outline_width / width
+                    } else {
+                        0.0
+                    };
+                    let outline_ht = row.outline_h_in * shape::POINTS_PER_INCH;
+                    vec![
+                        (-outline_lw, -outline_ht / 2.0),
+                        (outline_lw, -outline_ht / 2.0),
+                        (outline_lw, outline_ht / 2.0),
+                        (-outline_lw, outline_ht / 2.0),
+                    ]
+                };
+                let mut ps = vec![(0.0, 0.0); 4];
+                for j in 0..4 {
+                    ps[4 - j - 1] = (vs[j].0 + row.coord.0, vs[j].1 + row.coord.1);
+                }
+                return Some(PPoly { ps });
+            }
             let (is_poly, sides, verts): (bool, usize, Vec<Pt>) = if poly.sides >= 3 {
                 // :299-309 — the real polygon: the OUTERMOST periphery's
                 // vertices, penwidth's extra ring included

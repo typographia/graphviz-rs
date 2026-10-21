@@ -436,7 +436,14 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
             if text.is_empty() {
                 ctx.diagnostics.record_count_only(level);
             } else {
-                ctx.diagnostics.record(level, text);
+                // C's agwarningf prints AT RAISE TIME (agerror.c:86-125).
+                // The sink keeps only the level: the reference's abort path
+                // (splines.c:1277) still shows the warning that preceded it.
+                match level {
+                    DiagLevel::Warn => crate::common::warn_stderr(&text),
+                    DiagLevel::Err => crate::common::err_stderr(&text),
+                }
+                ctx.diagnostics.record_count_only(level);
             }
         }
         (st.graphs[0].label.clone(), st.graphs[0].label_pos, st.has_labels)
@@ -484,7 +491,14 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
             if text.is_empty() {
                 ctx.diagnostics.record_count_only(level);
             } else {
-                ctx.diagnostics.record(level, text);
+                // C's agwarningf prints AT RAISE TIME (agerror.c:86-125).
+                // The sink keeps only the level: the reference's abort path
+                // (splines.c:1277) still shows the warning that preceded it.
+                match level {
+                    DiagLevel::Warn => crate::common::warn_stderr(&text),
+                    DiagLevel::Err => crate::common::err_stderr(&text),
+                }
+                ctx.diagnostics.record_count_only(level);
             }
         }
         // :246-247 — pad = PS2INCH(DFLT_MARGIN); consumed only by the dead
@@ -698,12 +712,22 @@ fn pack_subgraphs(
             }
             for (ei, e) in g.edges.iter().enumerate() {
                 if member_set.contains(&e.tail) || member_set.contains(&e.head) {
+                    // pack.c:974-982 shifts every EXISTING record, set or
+                    // not: an exterior label still at (0,0) ends at -place
+                    // and -Tplain prints that raw pos
                     let o = &mut outcomes[ci];
-                    for row in [
-                        &mut o.label_pos,
-                        &mut o.head_label_pos,
-                        &mut o.tail_label_pos,
+                    for (row, name) in [
+                        (&mut o.label_pos, "label"),
+                        (&mut o.head_label_pos, "headlabel"),
+                        (&mut o.tail_label_pos, "taillabel"),
                     ] {
+                        if row[ei].is_none()
+                            && crate::layout::support::nodeinit::edge_has_label_record(
+                                g, ei, name,
+                            )
+                        {
+                            row[ei] = Some((0.0, 0.0));
+                        }
                         if let Some(p) = row[ei].as_mut() {
                             p.0 += place.0;
                             p.1 += place.1;
@@ -872,9 +896,12 @@ fn build_post_and_attach(
             };
             if let Some(l) = label {
                 st_has_labels |= crate::cgraph::model::has_labels::EDGE_LABEL;
+                // the record's pos is a plain point (pack.c:974-982 shifts
+                // it whether or not it is set); `set` is the separate
+                // placement flag addXLabels reads
                 let (pos, set) = match merged.label_pos.get(i).copied().flatten() {
-                    Some(p) if merged.label_set[i] => (p, true),
-                    _ => ((0.0, 0.0), false),
+                    Some(p) => (p, merged.label_set[i]),
+                    None => ((0.0, 0.0), false),
                 };
                 ep.label = Some(neato_post::LabelPost { text: l.text, pos, dimen: l.dimen, set });
             }

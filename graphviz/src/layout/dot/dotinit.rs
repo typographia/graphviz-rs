@@ -333,7 +333,11 @@ fn common_init_node(
             // kluge included).  T6b: the parsed tree is C's
             // `ND_shape_info(n)` (types.h:411) — the router's `record_path`
             // pboxfn reads its field boxes.
-            let (w, h, root_field) = shape::init_record(g, id, &label, &label.text);
+            let (w, h, root_field, bad) = shape::init_record(g, id, &label, &label.text);
+            if bad {
+                // shapes.c:3682 - record_init's agerrorf("bad label format %s\n")
+                diag.record(DiagLevel::Err, format!("bad label format {}\n", label.text));
+            }
             (w, h, Some(root_field))
         }
         // point_fns.initfn = point_init (shapes.c:252) — its own record
@@ -453,6 +457,11 @@ fn make_node_label(
                 label.html = true;
                 label.html_label = Some(parsed);
                 label.dimen = dimen;
+                // labels.c:150-151 / htmltable.c:1936-1938
+                label.text = raw.to_string();
+                if matches!(label.html_label, Some(shape::html::Label::Tbl(_))) {
+                    label.text = "<TABLE>".to_string();
+                }
                 // make_label appends the continuation when make_html_label
                 // returned non-zero — warnings included (labels.c:148-154)
                 if diag.raised() {

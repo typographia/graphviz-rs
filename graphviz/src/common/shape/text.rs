@@ -236,7 +236,26 @@ pub fn make_node_xlabel(
     l_str: Option<&str>,
     diag: &mut super::html::HtmlDiag,
 ) -> TextLabel {
-    if !(graph.node(id).attrs.is_html("xlabel") && !raw.is_empty()) {
+    let html = graph.node(id).attrs.is_html("xlabel");
+    make_html_or_plain_label(graph, id, font, raw, html, l_str, diag)
+}
+
+/// C `make_label(n, raw, html, false, fi…)` with the html-ness supplied by the
+/// caller rather than read from an attribute: the record field labels inherit
+/// their parent label's bit (shapes.c:3444 `make_label(n, text, lbl->html,
+/// false, …)`), which is what makes an `Mrecord` carrying an HTML label draw
+/// its field as HTML.
+pub fn make_html_or_plain_label(
+    graph: &Graph,
+    id: NodeId,
+    font: &FontInfo,
+    raw: &str,
+    html: bool,
+    l_str: Option<&str>,
+    diag: &mut super::html::HtmlDiag,
+) -> TextLabel {
+    // labels.c:136-137: "disregard HTML intent for empty string labels"
+    if !(html && !raw.is_empty()) {
         return make_plain_label(graph, id, font, raw, true, l_str);
     }
     let mut out = TextLabel {

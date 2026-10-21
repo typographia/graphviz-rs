@@ -106,6 +106,14 @@ pub fn common_init_node(
                 label.html = true;
                 label.html_label = Some(parsed);
                 label.dimen = dimen;
+                // labels.c:150-151: make_label keeps the raw string as the
+                // text; htmltable.c:1936-1938 then replaces a TABLE body's
+                // text with the literal `<TABLE>`.  The record arm re-parses
+                // this text, so it must be the raw label.
+                label.text = raw_label.clone();
+                if matches!(label.html_label, Some(shape::html::Label::Tbl(_))) {
+                    label.text = "<TABLE>".to_string();
+                }
                 if html_diag.raised() {
                     html_diag.prev(&format!("in label of node {}\n", g.node(id).name));
                 }
@@ -149,7 +157,15 @@ pub fn common_init_node(
     // every other bound name
     let is_record = shape_name == "record" || shape_name == "Mrecord";
     let (poly_w, poly_h, poly, record, outline) = if is_record {
-        let (w, h, field) = shape::init_record(g, id, &label, &label.text);
+        let (w, h, field, bad) = shape::init_record(g, id, &label, &label.text);
+        if bad {
+            // shapes.c:3682 - record_init's agerrorf("bad label format %s\n")
+            // prints AT RAISE TIME (agerror.c:86-125); the sink keeps only
+            // the level so a later abort (sfdp's splines.c:1277) still
+            // shows the line the reference showed.
+            crate::common::err_stderr(&format!("bad label format {}\n", label.text));
+            diag.record_count_only(DiagLevel::Err);
+        }
         (w, h, None, Some(field), (0.0, 0.0))
     } else if let Some(shape::ShapeBind::GeometryOnly("point", _, _)) =
         shape::bind_shape(&shape_name)
@@ -293,6 +309,19 @@ fn edge_late_nnstring(g: &Graph, ei: usize, name: &str, dflt: &str) -> String {
         Some(raw) if !raw.is_empty() => raw.to_string(),
         _ => dflt.to_string(),
     }
+}
+
+/// The record-existence half of `common_init_edge`'s four label arms
+/// (utils.c:517/:525/:533/:539): the attribute symbol is declared and this
+/// edge's value is non-empty.  pack.c:974-982's `shiftEdge` moves the
+/// record's `pos` whether or not it has been placed, so the pack shift needs
+/// the same predicate the record build uses.
+pub fn edge_has_label_record(g: &Graph, ei: usize, name: &str) -> bool {
+    g.attr_def(&[], AttrCat::Edge, name).is_some()
+        && g.edges[ei]
+            .attrs
+            .get(name)
+            .is_some_and(|r| !r.is_empty())
 }
 
 fn edge_label_of(g: &Graph, ei: usize, name: &str, font: &text::FontInfo) -> Option<text::TextLabel> {

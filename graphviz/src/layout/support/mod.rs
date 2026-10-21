@@ -10,6 +10,7 @@
 //! per-component entry, pack.rs's module-docs gap closed).
 
 pub mod ccomps;
+pub(crate) mod cycles;
 pub mod nodeinit;
 pub(crate) mod ortho;
 pub mod pack;

@@ -1264,8 +1264,16 @@ pub struct Field {
 }
 
 /// C: `record_init` — parse, size, resize, position.  Returns the node's
-/// `(width_in, height_in)` plus the parsed root field.
-pub fn init_record(graph: &Graph, id: NodeId, label: &TextLabel, text: &str) -> (f64, f64, Field) {
+/// `(width_in, height_in)`, the parsed root field, and the `bad label
+/// format` flag (shapes.c:3682's `agerrorf`, which the *layout* call sites
+/// raise — the render side re-derives the same tree quietly and must not
+/// print it a second time).
+pub fn init_record(
+    graph: &Graph,
+    id: NodeId,
+    label: &TextLabel,
+    text: &str,
+) -> (f64, f64, Field, bool) {
     let lr_top = !matches!(
         // C: `flip = !GD_realflip(agraphof(n))` (shapes.c:3672).  The *real*
         // rankdir is stored even by neato/nop (input.c:636-646), so a graph
@@ -1275,13 +1283,13 @@ pub fn init_record(graph: &Graph, id: NodeId, label: &TextLabel, text: &str) -> 
         Some("LR") | Some("RL")
     );
     let mut root = Field::default();
-    if !parse_reclbl(graph, id, label, text, lr_top, true, &mut root) {
-        // C: `agerrorf("bad label format %s\n")` then retry `\N`. Documented
-        // gap (P24): the port reproduces the fallback geometry exactly (probed
-        // byte-identical stdout) but not the error itself — C's run exits 1
-        // with the full page still on stdout, and modelling that
-        // render-then-fail state is beyond M0 (see plain.rs's record_init for
-        // the same note).
+    // shapes.c:3678-3685: on a parse failure C raises `agerrorf("bad label
+    // format %s\n", ND_label(n)->text)` and retries the label as `\N`; the
+    // run still emits the whole page and exits 1.  The diagnostic is returned
+    // rather than raised here because the render side re-derives the field
+    // tree (`rich`) and C's record_init ran only once.
+    let bad_format = !parse_reclbl(graph, id, label, text, lr_top, true, &mut root);
+    if bad_format {
         root = Field::default();
         parse_reclbl(graph, id, label, "\\N", lr_top, true, &mut root);
     }
@@ -1303,6 +1311,7 @@ pub fn init_record(graph: &Graph, id: NodeId, label: &TextLabel, text: &str) -> 
         root.size.0 / POINTS_PER_INCH,
         (root.size.1 + 1.0) / POINTS_PER_INCH, // C's "+1" kluge
         root,
+        bad_format,
     )
 }
 
@@ -1365,13 +1374,18 @@ fn parse_reclbl(
                 // record label already stored in ND_label (utils.c:441 runs
                 // before record_init at :457): for a record that is the raw
                 // string (labels.c:143-149 keeps it unsubstituted).
-                let lp = self::text::make_plain_label(
+                // the field inherits the parent label's html bit
+                // (shapes.c:3444), so an HTML label on a record shape draws
+                // each field as HTML instead of as plain text
+                let mut quiet = self::html::HtmlDiag::new(false);
+                let lp = self::text::make_html_or_plain_label(
                     graph,
                     id,
                     &font,
                     &t,
-                    true,
+                    html,
                     Some(&label.text),
+                    &mut quiet,
                 );
                 rv.fld[fi - 1].lp = Some(Box::new(lp));
                 rv.fld[fi - 1].lr = true;
@@ -1963,7 +1977,9 @@ fn cwrotatepf(p: Pt, ccwrot: i32) -> Pt {
     match ccwrot {
         90 => (p.1, -p.0),
         180 => (p.0, -p.1),
-        270 => (-p.1, p.0),
+        // geom.c:156-158 — C's 270 arm is `exch_xyf(p)`, i.e. (y, x), not the
+        // mathematical (-y, x).  Mirror it exactly.
+        270 => (p.1, p.0),
         _ => p,
     }
 }

@@ -430,6 +430,10 @@ fn do_layout(
     // :826 — cc = findCComp(dg, &pinned, counter)
     let (mut cc, pinned) = super::comp::find_ccomp(&mut dg, counter);
 
+    // the ports agdelete removed from the derived graph: C's agclose
+    // walk no longer sees them, so freeDerivedGraph must not free them
+    // a second time
+    let mut deleted_ports: std::collections::HashSet<usize> = std::collections::HashSet::new();
     // :828-857 — per component
     for ci in 0..cc.len() {
         let members = cc[ci].members.clone();
@@ -463,7 +467,10 @@ fn do_layout(
                 dg.dn[n].lw = pt.0 / 2.0;
                 dg.dn[n].ht = pt.1;
             } else if dg.is_port(n) {
-                // :847-848 — agdelete(cg, n)
+                // :847-848 — agdelete(cg, n): the port's chunk returns to
+                // the 0x70 bin HERE, between sibling recursions
+                super::cshadow::free_derive_node(dg.dn[n].addr);
+                deleted_ports.insert(n);
                 delete.push(n);
             }
         }
@@ -537,7 +544,15 @@ fn do_layout(
     // :903 — BB(g) = BB(dg)
     st.set_bb(path, dg.bb);
 
-    // :910-911 — freeDerivedGraph + LIST_FREE (memory only)
+    // :910-911 — freeDerivedGraph: agclose frees the derived nodes'
+    // 0x70 chunks in creation order (the NEXT level's derives pop them)
+    let addrs: Vec<u64> = dg
+        .nodes()
+        .into_iter()
+        .filter(|n| !deleted_ports.contains(n))
+        .map(|n| dg.dn[n].addr)
+        .collect();
+    super::cshadow::free_derive_nodes(&addrs);
     Ok(0)
 }
 
@@ -579,6 +594,14 @@ fn derive_graph(
         let mut fix_bb: Boxf = ((f64::MAX, f64::MAX), (-f64::MAX, -f64::MAX));
         // :413 — do_graph_label(subg) — the shared cluster-label pass
         let (label, label_pos, border) = do_graph_label_cluster(g, &sg, ctx);
+        // input.c:840 — do_graph_label sets GD_has_labels(SG->root) |=
+        // GRAPH_LABEL for a NON-EMPTY label, and gv_postprocess reads that
+        // ROOT bit to gate countClusterLabels/addClusterObj (postproc.c:461).
+        // A labeled cluster is therefore an obstacle in the exterior-label
+        // solver even when the root graph has no label of its own.
+        if label.is_some() {
+            st.has_labels |= crate::cgraph::model::has_labels::GRAPH_LABEL;
+        }
         st.clust_label.insert(sg.clone(), (label, label_pos));
         if let Some(b) = border {
             let mut slots = [(0.0, 0.0); 4];

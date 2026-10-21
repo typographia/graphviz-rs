@@ -238,6 +238,9 @@ pub(crate) fn compound_edges(
                     ei,
                     false,
                     to_virt,
+                    crate::common::map_bool(
+                        g.attr(&[], AttrCat::Graph, "concentrate").unwrap_or_default(),
+                    ),
                     splines,
                     None,
                 );
@@ -417,7 +420,10 @@ pub(crate) fn spline_edges_compound(
     let esep = g.attr(&[], AttrCat::Graph, "esep").map(str::to_string);
     let margin = crate::layout::neato::adjust::esep_factor(sep.as_deref(), esep.as_deref());
     // the RouterTables: the port values + node shapes the router reads
-    let tables = crate::layout::neato::router::RouterTables::build(g, &mut ctx.diagnostics);
+    // fdp already ran common_init_node in fdp_init_node_edge
+    // (fdpinit.c:99); C's router reads the ND_shape records, so the
+    // re-derivation here must not repeat the node-init records
+    let tables = crate::layout::neato::router::RouterTables::build_silent(g);
     let mut coords: Vec<Pt> = g.layout.pos.iter().map(|p| p.unwrap_or((0.0, 0.0))).collect();
     // :748-775 — the equiv walk, then the edgefn
     let (count, to_virt) = equiv_edges(g, st);
@@ -465,7 +471,7 @@ pub(crate) fn spline_edges1(
     _streams: &mut ProcessStreams,
 ) -> Result<(), LayoutFailure> {
     let scope = crate::layout::neato::state::Scope::root(g);
-    let mut tables = crate::layout::neato::router::RouterTables::build(g, &mut ctx.diagnostics);
+    let mut tables = crate::layout::neato::router::RouterTables::build_silent(g);
     let mut coords: Vec<Pt> = g.layout.pos.iter().map(|p| p.unwrap_or((0.0, 0.0))).collect();
     let mut bb = g.layout.bb;
     let outcome = crate::layout::neato::router::spline_edges_engine(

@@ -287,7 +287,8 @@ pub fn polyline_midpoint(spl: &[Bezier]) -> Pt {
             k += 3;
         }
     }
-    unreachable!("polylineMidpoint: dist exhausted its own sum")
+    // splines.c:1277 - UNREACHABLE(): the reference prints and aborts
+    crate::common::c_unreachable("splines.c", 1277)
 }
 
 /// `dotneato_closest` (utils.c:560-615) — the point on the spline closest to

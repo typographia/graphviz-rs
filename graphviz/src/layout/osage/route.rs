@@ -347,12 +347,22 @@ fn spline_edges_(g: &mut Graph, st: &mut Osage, edgetype: u16, ctx: &mut LayoutC
                 // the HAVE_GTS block (neatosplines.c:688-706) is DEAD in this
                 // build (config.h:123 HAVE_GTS undef): straight to the
                 // per-virtual-edge loop
+                // `cnt = ED_count(e); if (Concentrate) cnt = 1;` then
+                // `for (i = 0; i < cnt; i++) { …; e0 = ED_to_virt(e0); }`
+                // (neatosplines.c:692-699)
+                let mut cnt = st.edge[i].count.max(0) as usize;
+                if st.concentrate {
+                    cnt = 1;
+                }
                 let mut e0 = i;
-                loop {
+                for k in 0..cnt {
                     if edgetype == EDGETYPE_SPLINE {
                         make_spline(g, st, e0, &obs_refs, ctx)?;
                     } else {
                         make_polyline_edge(g, st, e0, ctx)?;
+                    }
+                    if k + 1 == cnt {
+                        break;
                     }
                     match st.edge[e0].to_virt {
                         Some(next) => e0 = next,
@@ -540,8 +550,8 @@ fn make_straight_edges_osage(
     ];
     let e_cnt = edge_list.len();
     let head = st.edge[e0].head;
-    // `if (e_cnt == 1 || Concentrate)` — Concentrate is false for osage
-    if e_cnt == 1 {
+    // `if (e_cnt == 1 || Concentrate)` (routespl.c:988)
+    if e_cnt == 1 || st.concentrate {
         if et == EDGETYPE_CURVED {
             bend(&mut dumb, get_cycle_centroid(st, e0));
         }
@@ -739,7 +749,9 @@ fn approx_eqpt(p: Pt, q: Pt, eps: f64) -> bool {
 /// `makeSelfArcs` (neatosplines.c:202-218) + `makeSelfEdge`
 /// (splines.c:1162-1197) through the shared router.
 fn make_self_arcs(g: &mut Graph, st: &mut Osage, i: usize, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-    let cnt = st.edge[i].count;
+    // `if (cnt == 1 || Concentrate)` (neatosplines.c:223) — the collapse is
+    // the chain-length clamp below
+    let cnt = if st.concentrate { 1 } else { st.edge[i].count };
     debug_assert!(cnt >= 0, "splines.c:204 assert(ED_count(e) >= 0)");
     let mut chain = vec![i];
     let mut e0 = i;

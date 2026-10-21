@@ -3835,7 +3835,8 @@ fn polyline_midpoint(spl: &[Bez]) -> Pt {
             dist -= d;
         }
     }
-    unreachable!("polylineMidpoint: no segment")
+    // splines.c:1277 - UNREACHABLE(): the reference prints and aborts
+    crate::common::c_unreachable("splines.c", 1277)
 }
 
 /// `edgeMidpoint` (splines.c:1270-1300) for `EDGETYPE_LINE`: a degenerate
@@ -4671,7 +4672,10 @@ fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8, latin1: bool)
         &obj,
         latin1,
     );
-    let label_html = label.html && shape.kind != ShapeKind::Record;
+    // output.c:153-159 prints the raw attribute wrapped in angle brackets for
+    // **any** HTML label; make_label keeps `html` set for record shapes too
+    // (labels.c:143-149), so the record arm is not exempt.
+    let label_html = label.html;
     let mut label = label;
     if label_html {
         // `write_plain` prints `agxget(n, N_label)` — the raw attribute — for
@@ -5366,17 +5370,22 @@ pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
             }
             g.set_edge_attr(&[], e, "pos", &buf);
         }
-        if let Some(pos) = g.layout.edge_label_pos[e] {
-            g.set_edge_attr(&[], e, "lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
-        }
-        if let Some(pos) = g.layout.edge_xlabel_pos[e] {
-            g.set_edge_attr(&[], e, "xlp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
-        }
-        if let Some(pos) = g.layout.head_label_pos[e] {
-            g.set_edge_attr(&[], e, "head_lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
-        }
-        if let Some(pos) = g.layout.tail_label_pos[e] {
-            g.set_edge_attr(&[], e, "tail_lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+        // output.c:347-396: the label attrs ride INSIDE `if (ED_spl(e))` —
+        // an edge the router skipped (a concentrated image, a failed
+        // makeSpline) keeps its unset ED_label and gets no lp/head_lp/tail_lp
+        if g.layout.splines[e].is_some() {
+            if let Some(pos) = g.layout.edge_label_pos[e] {
+                g.set_edge_attr(&[], e, "lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+            }
+            if let Some(pos) = g.layout.edge_xlabel_pos[e] {
+                g.set_edge_attr(&[], e, "xlp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+            }
+            if let Some(pos) = g.layout.head_label_pos[e] {
+                g.set_edge_attr(&[], e, "head_lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+            }
+            if let Some(pos) = g.layout.tail_label_pos[e] {
+                g.set_edge_attr(&[], e, "tail_lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+            }
         }
     }
 

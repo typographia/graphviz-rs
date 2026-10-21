@@ -25,7 +25,9 @@ fn straight_edge_single() {
         ..RouterState::default()
     };
     let mut clipped: Vec<(usize, [(f64, f64); 4])> = Vec::new();
-    make_straight_edges(&st, &[0], false, &mut |e, pts| clipped.push((e, pts)));
+    make_straight_edges(&st, &[0], None, &mut |e, pts| {
+        clipped.push((e, [pts[0], pts[1], pts[2], pts[3]]));
+    });
     assert_eq!(clipped.len(), 1);
     assert_eq!(clipped[0].1, [(10.0, 20.0), (10.0, 20.0), (30.0, 40.0), (30.0, 40.0)]);
 }
@@ -45,7 +47,9 @@ fn straight_edge_fan() {
         ..RouterState::default()
     };
     let mut clipped: Vec<[(f64, f64); 4]> = Vec::new();
-    make_straight_edges(&st, &[0, 1, 2], false, &mut |_e, pts| clipped.push(pts));
+    make_straight_edges(&st, &[0, 1, 2], None, &mut |_e, pts| {
+        clipped.push([pts[0], pts[1], pts[2], pts[3]]);
+    });
     assert_eq!(clipped.len(), 3);
     // perp = (0-0, 100-0) = (0, 100); l = 100; dx = 14*2/2 = 14 → control
     // points offset +14 in y on the first edge, stepping back by 14
@@ -77,7 +81,9 @@ fn straight_edge_degenerate() {
         ..RouterState::default()
     };
     let mut clipped: Vec<[(f64, f64); 4]> = Vec::new();
-    make_straight_edges(&st, &[0, 1], false, &mut |_e, pts| clipped.push(pts));
+    make_straight_edges(&st, &[0, 1], None, &mut |_e, pts| {
+        clipped.push([pts[0], pts[1], pts[2], pts[3]]);
+    });
     for pts in &clipped {
         assert_eq!(pts[1], pts[0]);
         assert_eq!(pts[2], pts[3]);
@@ -247,4 +253,28 @@ fn aspect_factors() {
     let mut st = AspectState { is_root: false, ratio_kind: 3, ratio: Some(2.0), ..AspectState::default() };
     let out = neato_set_aspect_factors(&mut st);
     assert!(!out.moved);
+}
+
+/// `splines=curved`'s lone-edge bend (routespl.c:986-991 + bend :933-952):
+/// the control points sit at the midpoint pulled AWAY from the centroid by
+/// chord/5.  tail (0,0), head (100,0), centroid (50,-50) -> mid (50,0),
+/// r = 100/5 = 20, v = (0,-50), |v| = 50 -> a = (50, 0 - (-1)*20) = (50,20).
+#[test]
+fn curved_edge_bends_away_from_the_centroid() {
+    let st = RouterState {
+        edges: vec![RouteEdge {
+            tail_coord: (0.0, 0.0),
+            head_coord: (100.0, 0.0),
+            count: 1,
+            same_direction: true,
+            ..RouteEdge::default()
+        }],
+        nodesep: 14.0,
+        ..RouterState::default()
+    };
+    let mut clipped: Vec<[(f64, f64); 4]> = Vec::new();
+    make_straight_edges(&st, &[0], Some((50.0, -50.0)), &mut |_e, pts| {
+        clipped.push([pts[0], pts[1], pts[2], pts[3]]);
+    });
+    assert_eq!(clipped[0], [(0.0, 0.0), (50.0, 20.0), (50.0, 20.0), (100.0, 0.0)]);
 }

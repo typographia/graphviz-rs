@@ -309,6 +309,12 @@ impl Job {
             };
         }
         let mut ctx = LayoutCtx::default();
+        // Concentrate = mapbool(agget(g, "concentrate")) (input.c:700-701):
+        // graph_init sets the process global for EVERY engine, so the parse
+        // belongs here, not in one plugin
+        ctx.concentrate = crate::common::map_bool(
+            g.attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate").unwrap_or_default(),
+        );
         let result = self.engine.plugin().layout(g, &mut ctx);
         // interface evolution (RULEBOOK section 6): the diagnostics sink
         // survives the layout call on Job; T8's DEV-009 consumption reads it
@@ -605,6 +611,10 @@ pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
         };
     }
     let mut ctx = LayoutCtx::default();
+    // input.c:700-701 - the graph_init Concentrate global, every engine
+    ctx.concentrate = crate::common::map_bool(
+        g.attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate").unwrap_or_default(),
+    );
     let plugin: &dyn LayoutEngine = match engine {
         Engine::Dot => &DOT_PLUGIN,
         Engine::Nop1 => &NOP1_PLUGIN,
