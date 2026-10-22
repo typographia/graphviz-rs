@@ -131,9 +131,11 @@ port is not byte-identical; everything else either matches or fails loudly
 (exit 1, zero stdout, a message naming the feature and its C anchor). The
 gate report carries the evidence.
 
-**Loud refusals (P24).** `splines=ortho` (dot) and `splines=curved` (twopi)
-are not implemented: the run exits 1, writes nothing, and names the feature
-and its C anchor. `-Knop2 -Tplain` refuses when an edge `pos` actually parses
+**Loud refusals (P24).** `splines=ortho` (dot) is not implemented: the run exits 1, writes nothing,
+and names the feature and its C anchor.  (`splines=curved` is ported: the
+twopi, dot and fdp corpus sweeps are byte-identical, and neato/sfdp can differ
+by ~0.01 pt in the bend control point on graphs whose shortest cycle is
+tied — the same class as the label/geometry residual below.) `-Knop2 -Tplain` refuses when an edge `pos` actually parses
 into a spline (the reuse path); a `pos` that does not parse falls back to
 routing exactly like C, warning included in the DEV-005 stderr subset. An unported output format with `-o f` leaves an **empty `f`**
 behind (C opens the file before rendering; exit 1, error on stderr). `-O`, `-c` and `-P` are
