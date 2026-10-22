@@ -829,3 +829,22 @@ fn nop2_malformed_edge_pos_falls_back_to_routing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+
+/// `-P` (gvplugin.c:487-801): the plugin graph, byte-for-byte against the
+/// pinned build's canon output (stored as a golden — the registry is fixed for
+/// a build, so this pins the construction order, the alias hacks and the
+/// invisible scaffolding at once).
+#[test]
+fn plugin_graph_matches_the_reference_canon() {
+    let (out, err, code) = run_dot(&["-P", "-Tcanon"]);
+    assert_eq!(code, Some(0), "stderr={err}");
+    assert_eq!(err, "");
+    let want = include_str!("data/plugins.canon");
+    assert_eq!(out, want, "-P -Tcanon must equal the pinned reference");
+
+    // -P ignores its inputs, including ones that do not exist
+    let (out2, _, code2) = run_dot(&["-P", "-Tcanon", "/nonexistent/nope.gv"]);
+    assert_eq!(code2, Some(0));
+    assert_eq!(out2, want);
+}
+

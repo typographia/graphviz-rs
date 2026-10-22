@@ -10,6 +10,7 @@ pub mod common;
 pub mod gvc;
 pub mod layout;
 pub mod render;
+pub(crate) mod plugins;
 pub mod rich;
 
 /// Ported upstream Graphviz version.

@@ -157,6 +157,8 @@ pub struct Options {
     pub auto_outfile: bool,
     /// Non-option arguments, in order.
     pub files: Vec<String>,
+    /// `-P` (input.c:362-364): render the plugin graph instead of the inputs.
+    pub plugin_graph: bool,
     /// `-v[<level>]` (upstream counts levels; the brief fixes a `bool`).
     pub verbose: bool,
     /// `-x` (upstream `Reduce`, set by BOTH the neato pre-pass
@@ -186,6 +188,7 @@ impl Default for Options {
             outfile: None,
             auto_outfile: false,
             files: Vec::new(),
+            plugin_graph: false,
             verbose: false,
             reduce: false,
             fdp: FdpParams::default(),
@@ -598,10 +601,16 @@ fn apply_flags(
                 opts.auto_outfile = true;
                 return Ok(None);
             }
-            'c' | 'P' => {
-                // `-c` (args.c:100-102) and `-P` (input.c:362-364) set their
-                // bit and nothing more — the recognized-but-stored-nowhere M0
-                // shape
+            'P' => {
+                // `-P` (input.c:362-364): `P_graph = gvplugin_graph(gvc)`
+                opts.plugin_graph = true;
+                return Ok(None);
+            }
+            'c' => {
+                // `-c` (args.c:100-102) sets `gvc->common.config`; the pinned
+                // build is static (DEMAND_LOADING=0), so configuration writes
+                // nothing and the run continues normally — probed: `dot -c`
+                // exits 0 silently and `dot -c -Tcanon t.gv` renders t.gv.
                 return Ok(None);
             }
             _ => Err(unrecognized_option_error(argv0, Some(c))),
@@ -1236,6 +1245,23 @@ pub fn run(argv: Vec<String>) -> i32 {
     let mut max_err: i32 = 0;
     let mut rc: i32 = 0;
     let mut out = OutTarget::new();
+
+    // `-P` (input.c:362-364): the plugin graph replaces the inputs entirely
+    // (probed: a missing input still exits 0) and renders once, under C's
+    // literal `'<internal>'` input name (probed: `-P -O` writes
+    // `'<internal>'.canon`).
+    if opts.plugin_graph {
+        let mut graph = crate::plugins::plugin_graph();
+        apply_global_defs(&mut graph, &opts);
+        if layout_and_render(&mut graph, &opts, &mut out, Some("'<internal>'"), 0) {
+            max_err = max_err.max(AGERR);
+        }
+        if crate::common::take_max_error() {
+            max_err = max_err.max(AGERR);
+        }
+        rc = rc.max(max_err);
+        return rc.max(graphviz_errors);
+    }
 
     for input in &inputs {
         let name = match input {

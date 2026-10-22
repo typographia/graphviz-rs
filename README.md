@@ -136,10 +136,11 @@ are not implemented: the run exits 1, writes nothing, and names the feature
 and its C anchor. `-Knop2 -Tplain` refuses when an edge `pos` actually parses
 into a spline (the reuse path); a `pos` that does not parse falls back to
 routing exactly like C, warning included in the DEV-005 stderr subset. An unported output format with `-o f` leaves an **empty `f`**
-behind (C opens the file before rendering; exit 1, error on stderr). `-O`'s
-auto output filename, `-c` (plugin config) and `-P` (plugin graph) are
-recognized but not implemented; `-O` prints to stdout instead of writing
-`<input>.<fmt>`.
+behind (C opens the file before rendering; exit 1, error on stderr). `-O`, `-c` and `-P` are
+implemented: `-O` writes `<input>.<fmt>` (`.n` for the n-th graph of one
+input, `noname.gv` for stdin, the `-o` name ignored), `-P` renders the plugin
+graph instead of the inputs (`'<internal>'` as the input name), and `-c` is
+the reference's own no-op in this static build.
 
 **Diagnostics (DEV-005, DEV-006).** On success paths the port prints an
 ordered subset of C's stderr: the once-per-process renderer warnings (entity
