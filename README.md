@@ -136,9 +136,15 @@ gate report carries the evidence.
 the neato family's fallback, svg/plain/dot/canon), `splines=polyline` and
 `splines=line`.
 
-**Loud refusals (P24).** `-Knop2 -Tplain` refuses when an edge `pos` actually parses
-into a spline (the reuse path); a `pos` that does not parse falls back to
-routing exactly like C, warning included in the DEV-005 stderr subset. An unported output format with `-o f` leaves an **empty `f`**
+**nop2 edge `pos`.** `user_spline`'s reuse path is ported: a 3n+1 `pos` is
+installed verbatim (translated with the drawing, growing the page), a
+malformed one warns once per process with C's text and the edge is routed.
+The nop family's `-Tdot` also attaches the placed geometry now — C's
+`attach_attrs` reads the same `ND_coord`/`ED_spl`/`GD_bb` records the
+`-Tplain` page carries. 600 nop legs (nop1/nop2 × 100 graphs × plain/dot/svg)
+are byte-identical; the root graph label stays unported (loud on `-Tsvg`).
+
+**Loud refusals (P24).** An unported output format with `-o f` leaves an **empty `f`**
 behind (C opens the file before rendering; exit 1, error on stderr). `-O`, `-c` and `-P` are
 implemented: `-O` writes `<input>.<fmt>` (`.n` for the n-th graph of one
 input, `noname.gv` for stdin, the `-o` name ignored), `-P` renders the plugin
@@ -194,7 +200,11 @@ loudly by the port; every other placement matches C.
 
 **Label geometry.** Named entities outside HTML labels, `\L` in record
 fields, and record-vs-HTML precedence follow the same rules as the M1 label
-work. `tailclip=false`/`headclip=false` are honoured by every engine,
+work. The nop family's `xlabel` placement and cluster drawing are unported
+(DEV-012): `-Tsvg` and the nop `-Tdot` attach refuse them loudly rather than
+dropping the label/outline (a node `xlp` and the registered clusters' `bb`
+*are* attached on `-Tdot`; edge `xlabel`/`headlabel`/`taillabel` and cluster
+labels are refused). `tailclip=false`/`headclip=false` are honoured by every engine,
 `normalize` and `pad` are modelled, and the graph-level `margin` attribute is
 ported including its C crash corner. The production-gate report's HTML
 cell-port sub-point residue does not reproduce on this build: 495 generated

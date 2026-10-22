@@ -134,7 +134,7 @@ pub(crate) fn nop(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Resul
     for (level, text) in pre {
         diag.record(level, text);
     }
-    nop_init_edges(g);
+    nop_init_edges(g, diag);
     Ok(())
 }
 
@@ -148,12 +148,16 @@ pub(crate) fn nop(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Resul
 /// grammar lives once in [`crate::common::spline`].  Runs where C runs it,
 /// after `init_nop`'s position check and before `compute_bb` (neatoinit.c:541,
 /// 549), so a failed layout captures nothing.  C's malformed-`pos`
-/// `agwarningf`s are once-per-process renderer diagnostics — unported here as
-/// before (RULEBOOK DEV-005's stderr subset); a malformed value parses to
-/// `None` and the edge is routed, byte-identically.  The values stay the
-/// attribute's own numbers (the `pos_attr` precedent): the render pass
-/// translates its copies with the geometry.
-fn nop_init_edges(g: &mut Graph) {
+/// `agwarningf`s ride C's single `static atomic_flag warned`
+/// (neatoinit.c:271): the FIRST malformed value in the process raises one
+/// line — either `doesn't have 3n+1 points` (the field count) or `syntax
+/// error` (a token the `%lf,%lf` scan cannot read) — and every later one is
+/// silent.  A malformed value parses to `None` and the edge is routed,
+/// byte-identically.  The values stay the attribute's own numbers (the
+/// `pos_attr` precedent): the render pass translates its copies with the
+/// geometry.
+fn nop_init_edges(g: &mut Graph, diag: &mut crate::layout::Diagnostics) {
+    use crate::common::spline::UserSplineError;
     if g.edges.is_empty() {
         return; // `agnedges(g) == 0` — AllEdges, nothing to capture
     }
@@ -172,13 +176,38 @@ fn nop_init_edges(g: &mut Graph) {
                 e.attrs.get("arrowhead").filter(|v| !v.is_empty()),
                 e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
             );
-            crate::common::spline::parse_user_spline(e.attrs.get("pos").unwrap_or_default(), sflag, eflag)
-                .map(|list| crate::cgraph::model::Spline {
+            match crate::common::spline::parse_user_spline(
+                e.attrs.get("pos").unwrap_or_default(),
+                sflag,
+                eflag,
+            ) {
+                Ok(list) => Some(crate::cgraph::model::Spline {
                     list,
                     // C: `new_spline` zero-fills `spl->bb`; nothing on this
                     // path computes it (splines.c sets it when routing)
                     bb: ((0.0, 0.0), (0.0, 0.0)),
-                })
+                }),
+                Err(UserSplineError::Empty) => None,
+                Err(kind) => {
+                    // one `warned` flag guards both messages (neatoinit.c:271,
+                    // :297, :306): whichever malformed value comes first
+                    // suppresses every later notice, of either kind
+                    if crate::common::once("nop2 user_spline pos") {
+                        let tail = g.node(e.tail).name.as_str();
+                        let head = g.node(e.head).name.as_str();
+                        let text = match kind {
+                            UserSplineError::PointCount => format!(
+                                "pos attribute for edge ({tail},{head}) doesn't have 3n+1 points\n"
+                            ),
+                            _ => format!(
+                                "syntax error in pos attribute for edge ({tail},{head})\n"
+                            ),
+                        };
+                        diag.record(crate::layout::DiagLevel::Warn, text);
+                    }
+                    None
+                }
+            }
         })
         .collect();
 }

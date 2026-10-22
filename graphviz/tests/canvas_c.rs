@@ -576,3 +576,136 @@ fn dot_splines_ortho_matches_the_oracle() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// nop2 edge `pos` reuse + the -Tdot attach for the nop family
+// ---------------------------------------------------------------------------
+
+/// `user_spline` (neatoinit.c:263-347): a 3n+1 `pos` is installed as the
+/// edge's spline verbatim and `spline_edges_` skips the route
+/// (`useEdges = Nop > 1`, neatosplines.c:592) — then `compute_bb` grows the
+/// page over its points (utils.c:651-658) and `neato_translate` moves it by
+/// `ll` (translateE).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop2_reuses_the_edge_pos_spline() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; \
+             a -> b [pos=\"0,0 24,0 48,0 72,0\"]; }";
+    for f in ["-Tplain", "-Tdot", "-Tsvg"] {
+        pin_args(&["-Knop2", f], g);
+    }
+}
+
+/// The field-count rejection: `e,72,0 0,0 36,0 72,0` leaves 3 points after
+/// the head anchor, so C warns `doesn't have 3n+1 points` once and routes
+/// the edge instead (neatoinit.c:294-301).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop2_rejects_a_non_3n1_edge_pos() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; \
+             a -> b [pos=\"e,72,0 0,0 36,0 72,0\"]; }";
+    for f in ["-Tplain", "-Tdot"] {
+        pin_args(&["-Knop2", f], g);
+    }
+}
+
+/// C's single `static atomic_flag warned` (neatoinit.c:271) guards both
+/// messages: two malformed edges in one graph and a second graph on the
+/// same input still print exactly one line.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop2_user_spline_warning_is_once_per_process() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; \
+             c [pos=\"144,0!\"]; a -> b [pos=\"junk\"]; \
+             b -> c [pos=\"0,0 1,0\"]; } \
+             digraph H { a [pos=\"0,0!\"]; b [pos=\"1,1!\"]; \
+             a -> b [pos=\"a b c d\"]; }";
+    pin_args(&["-Knop2", "-Tplain"], g);
+}
+
+/// `-Tdot`'s `attach_attrs` reads the placed records (`ND_coord`, `ED_spl`,
+/// `GD_bb`); the nop engine leaves them to the render pass, so the writer
+/// publishes the same geometry the -Tplain page carries — for both levels.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_dot_attaches_the_placed_geometry() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b; }";
+    for k in ["-Knop1", "-Knop2"] {
+        pin_args(&[k, "-Tdot"], g);
+    }
+}
+
+/// `user_spline`'s tail (`set_label(e, ED_label(e), "lp")`, neatoinit.c:334)
+/// plus `translateE`: the edge `lp` is re-attached in the translated frame
+/// (`36,10` + `27,18` = `63,28`) and the page grows to hold it.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop2_dot_attaches_the_edge_lp() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; \
+             a -> b [pos=\"0,0 24,0 48,0 72,0\", label=\"x\", lp=\"36,10\"]; }";
+    pin_args(&["-Knop2", "-Tdot"], g);
+}
+
+/// `output.c:309-313`: the node `xlp` rides the placed row the plain model
+/// fills (`addXLabels`' node leg), so `-Tdot` attaches it for the nop family.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_dot_attaches_the_node_xlp() {
+    let g = "digraph G { a [pos=\"0,0!\", xlabel=\"NX\"]; b [pos=\"72,0!\"]; a -> b; }";
+    pin_args(&["-Knop1", "-Tdot"], g);
+}
+
+/// DEV-012: the nop family's edge-`xlabel`/`headlabel`/`taillabel` placement
+/// is unported, so `-Tdot` and `-Tsvg` refuse instead of dropping the label
+/// (C draws it).  The reference has no refusal, so this pins the port's own
+/// loud shape: exit 1, no stdout, a message naming the attribute.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_xlabel_placement_is_refused_loudly() {
+    let cases = [
+        ("-Tdot", "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b [xlabel=\"X\"]; }", "edge xlabel"),
+        ("-Tdot", "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b [headlabel=\"H\"]; }", "edge headlabel"),
+        ("-Tsvg", "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b [xlabel=\"X\"]; }", "xlabel placement"),
+        ("-Tsvg", "digraph G { a [pos=\"0,0!\", xlabel=\"NX\"]; b [pos=\"72,0!\"]; a -> b; }", "xlabel placement"),
+    ];
+    for (fmt, src, needle) in cases {
+        let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Knop1", fmt], src);
+        assert_eq!(got.code, Some(1), "{fmt} {src:?} must exit 1");
+        assert!(got.stdout.is_empty(), "{fmt} {src:?} must write no bytes");
+        let err = String::from_utf8_lossy(&got.stderr);
+        assert!(
+            err.contains(needle),
+            "{fmt} {src:?}: stderr {err:?} must name {needle:?}"
+        );
+    }
+}
+
+/// `dfs`/`translateG` (neatoinit.c:455-475, neatosplines.c:975-987): a
+/// cluster registers only when it declares a parseable `bb`; its box is that
+/// value shifted by the root's `ll`, and `-Tdot` attaches it.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_dot_attaches_the_cluster_bb() {
+    let g = "digraph G { subgraph cluster_0 { bb=\"0,0,100,50\"; \
+             a [pos=\"10,10!\"]; b [pos=\"60,10!\"]; } }";
+    pin_args(&["-Knop1", "-Tdot"], g);
+    pin_args(&["-Knop1", "-Tplain"], g);
+}
+
+/// The nop emit walk has no cluster leg and the -Tdot attach has no cluster
+/// label rows: a registered cluster's outline/label is refused, not dropped.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_cluster_geometry_is_refused_loudly() {
+    let cases = [
+        ("-Tsvg", "digraph G { subgraph cluster_0 { bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }", "cluster geometry"),
+        ("-Tdot", "digraph G { subgraph cluster_0 { bb=\"0,0,100,50\"; label=\"c\"; a [pos=\"10,10!\"]; } }", "cluster label"),
+    ];
+    for (fmt, src, needle) in cases {
+        let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Knop1", fmt], src);
+        assert_eq!(got.code, Some(1), "{fmt} {src:?} must exit 1");
+        assert!(got.stdout.is_empty(), "{fmt} {src:?} must write no bytes");
+        let err = String::from_utf8_lossy(&got.stderr);
+        assert!(err.contains(needle), "{fmt} {src:?}: stderr {err:?} must name {needle:?}");
+    }
+}

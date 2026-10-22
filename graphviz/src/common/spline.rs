@@ -289,20 +289,36 @@ fn num_fields(s: &str) -> usize {
     }
 }
 
+/// Why `user_spline` refused a `pos` value — C's two once-per-process
+/// `agwarningf`s and the quiet empty-attribute case.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserSplineError {
+    /// `*pos == '\0'` (neatoinit.c:274-275) — no warning, the edge routes.
+    Empty,
+    /// `npts < 4 || npts % 3 != 1` (neatoinit.c:295-301).
+    PointCount,
+    /// A token the `%lf,%lf` scan could not read (neatoinit.c:305-312).
+    Syntax,
+}
+
 /// C: `user_spline` (neatoinit.c:263-347) — an edge `pos` value reused as the
 /// edge's spline, verbatim, when `Nop >= 2`.  The value is one or more
 /// `;`-separated groups of 3n+1 points, each group optionally preceded by
 /// `s,x,y` (tail anchor) and/or `e,x,y` (head anchor); an anchor seen anywhere
 /// arms its side's arrow (`sflag`/`eflag`, the edge's resolved arrow types) on
-/// every group.  `None` when the value is empty or malformed — C warns once
+/// every group.  `Err` when the value is empty or malformed — C warns once
 /// (`pos attribute for edge (%s,%s) doesn't have 3n+1 points` / `syntax error
-/// in pos attribute for edge (%s,%s)`) and the edge is routed instead.  The
-/// spline's own `bb` stays at C's zeroed `new_spline` value; nothing is
-/// clipped here: the points are installed as given and the arrows draw at the
-/// anchors.
-pub fn parse_user_spline(pos: &str, sflag: u32, eflag: u32) -> Option<Vec<Bezier>> {
+/// in pos attribute for edge (%s,%s)`) and the edge is routed instead; the
+/// caller owns the once-per-process gate and the node names.  The spline's
+/// own `bb` stays at C's zeroed `new_spline` value; nothing is clipped here:
+/// the points are installed as given and the arrows draw at the anchors.
+pub fn parse_user_spline(
+    pos: &str,
+    sflag: u32,
+    eflag: u32,
+) -> Result<Vec<Bezier>, UserSplineError> {
     if pos.is_empty() {
-        return None;
+        return Err(UserSplineError::Empty);
     }
     let mut out: Vec<Bezier> = Vec::new();
     let mut rest = pos;
@@ -341,14 +357,14 @@ pub fn parse_user_spline(pos: &str, sflag: u32, eflag: u32) -> Option<Vec<Bezier
         let npts = num_fields(rest);
         if npts < 4 || npts % 3 != 1 {
             // C: `pos attribute for edge (%s,%s) doesn't have 3n+1 points`
-            return None;
+            return Err(UserSplineError::PointCount);
         }
         let mut list: Vec<(f64, f64)> = Vec::with_capacity(npts);
         let mut at = 0usize;
         for _ in 0..npts {
             let Some((xy, used)) = scan_xy_at(rest, at) else {
                 // C: `syntax error in pos attribute for edge (%s,%s)`
-                return None;
+                return Err(UserSplineError::Syntax);
             };
             list.push(xy);
             at = used;
@@ -378,7 +394,7 @@ pub fn parse_user_spline(pos: &str, sflag: u32, eflag: u32) -> Option<Vec<Bezier
         }
         out.push(newspl);
         if !more {
-            return Some(out);
+            return Ok(out);
         }
     }
 }

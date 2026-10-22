@@ -29,7 +29,12 @@
 //!    (`clip_and_install` + `bezier_clip`'s 0.5pt bisection, splines.c:107),
 //!    trimmed by the arrowhead (`arrowEndClip`, arrows.c:285), offset
 //!    perpendicularly for parallel edges and routed by `makeSelfEdge`'s
-//!    self-arc router family (splines.c:1162-1200) for self arcs.
+//!    self-arc router family (splines.c:1162-1200) for self arcs.  A nop2
+//!    run whose edge carries a 3n+1 `pos` skips all of that for that edge:
+//!    `user_spline` (neatoinit.c:263-347) installs the value as `ED_spl`
+//!    before `compute_bb`, `translateE` moves it with the drawing, and
+//!    `spline_edges_`' `useEdges` arm (neatosplines.c:592, :655) leaves it
+//!    alone.
 //! 4. **`gv_postprocess(g, 0)`**: `addXLabels` (postproc.c:404) runs the
 //!    xlabel placement solver (`lib/label/xlabels.c`) over every unset edge
 //!    label, anchored at the edge midpoint (`edgeMidpoint`), and grows the
@@ -48,10 +53,10 @@
 //!
 //! Non-default `overlap` adjustment, `ratio` scaling, non-TB `rankdir`
 //! rotations, `splines` values other than the neato straight line,
-//! `shapefile` images, and non-normal arrow types on *routed* edges. A nop2
-//! run whose edges carry `pos` is refused too: `nop_init_edges`
-//! (neatoinit.c:365-418) would reuse those splines where this port routes
-//! straight lines. Cluster registration is ported for the bounding box (a
+//! `shapefile` images, and non-normal arrow types on *routed* edges. The
+//! root graph label is not placed (the `-Tsvg` path refuses it loudly; on
+//! this page it has no visible effect). Cluster registration is ported for
+//! the bounding box (a
 //! declared cluster `bb` folds into `compute_bb`, neatoinit.c:455-495);
 //! cluster label placement has no plain-visible effect. Port labels
 //! (`headlabel`/`taillabel` with `labelangle`/`labeldistance`) are not
@@ -862,6 +867,9 @@ struct Model {
     /// `GD_bb(g)`
     bb_ll: Pt,
     bb_ur: Pt,
+    /// the registered clusters (`GD_clust` preorder): model path +
+    /// `GD_bb(clust)` after `neato_translate` (the -Tdot attach reads them)
+    clusters: Vec<(Vec<usize>, (Pt, Pt))>,
     /// `job->zoom` — 1 unless a `viewport` override sets its third component
     /// (init_job_viewport, emit.c:3413; printed by output.c:141)
     zoom: f64,
@@ -4256,10 +4264,12 @@ fn edge_type(g: &Graph) -> io::Result<bool> {
     ))
 }
 
-/// `compute_bb` (utils.c:633-702) at `init_nop` time: nodes (no splines or
-/// labels exist yet) plus the bounding boxes of the clusters that declared a
-/// `bb` attribute (utils.c:694-697).
-fn compute_bb(nodes: &[NodeGeom], clusters: &[(Pt, Pt)]) -> (Pt, Pt) {
+/// `compute_bb` (utils.c:633-702) at `init_nop` time: the node boxes and
+/// their set xlabels, every edge's `ED_spl` points and set labels (the nop2
+/// user splines are installed before this pass, neatoinit.c:549), plus the
+/// bounding boxes of the clusters that declared a `bb` attribute
+/// (utils.c:694-697).
+fn compute_bb(nodes: &[NodeGeom], clusters: &[(Pt, Pt)], edges: &[EdgeGeom]) -> (Pt, Pt) {
     if nodes.is_empty() && clusters.is_empty() {
         return (Pt::default(), Pt::default());
     }
@@ -4278,6 +4288,25 @@ fn compute_bb(nodes: &[NodeGeom], clusters: &[(Pt, Pt)]) -> (Pt, Pt) {
             && xl.set
         {
             add_label_bb(&mut bb, xl.pos, xl.dimen);
+        }
+    }
+    // utils.c:651-673 — the out-edge loop: every routed/reused `ED_spl`
+    // point, then the edge's SET labels (a nop2 `lp` repositions them before
+    // this pass runs)
+    for e in edges {
+        let Some(spl) = &e.spl else { continue };
+        for bz in spl {
+            for p in &bz.list {
+                bb.0.x = bb.0.x.min(p.x);
+                bb.0.y = bb.0.y.min(p.y);
+                bb.1.x = bb.1.x.max(p.x);
+                bb.1.y = bb.1.y.max(p.y);
+            }
+        }
+        if let Some(l) = &e.label
+            && l.set
+        {
+            add_label_bb(&mut bb, l.pos, l.dimen);
         }
     }
     // `for (int i = 1; i <= GD_n_cluster(g); i++) EXPANDBB(&bb, B2BF(...))`
@@ -4321,8 +4350,13 @@ fn chk_bb(sub: &Graph) -> Option<(Pt, Pt)> {
 /// parent; non-cluster subgraphs are transparent (their own subgraphs attach
 /// to the same parent). Only the bbs seen outside an already-registered
 /// cluster fold into the root's bounding box.
-fn collect_cluster_bbs(g: &Graph) -> Vec<(Pt, Pt)> {
-    fn walk(g: &Graph, path: &[usize], out: &mut Vec<(Pt, Pt)>, registered: bool) {
+/// The registered clusters in `GD_clust` preorder: model path + declared
+/// `bb` (`dfs`, neatoinit.c:455-475).  A cluster registers only when
+/// `is_a_cluster` holds and `chkBB` parsed a `bb`; a subgraph that is not
+/// (or has no `bb`) is transparent — its own subgraphs attach to the same
+/// parent.
+fn collect_cluster_rows(g: &Graph) -> Vec<(Vec<usize>, (Pt, Pt))> {
+    fn walk(g: &Graph, path: &[usize], out: &mut Vec<(Vec<usize>, (Pt, Pt))>) {
         for (i, sub) in g.subgraph(path).subgraphs.iter().enumerate() {
             let mut child = path.to_vec();
             child.push(i);
@@ -4333,21 +4367,22 @@ fn collect_cluster_bbs(g: &Graph) -> Vec<(Pt, Pt)> {
             };
             match bb {
                 Some(bb) => {
-                    if !registered {
-                        out.push(bb);
-                    }
-                    // registered: further clusters attach to this cluster
-                    walk(g, &child, out, true);
+                    out.push((child.clone(), bb));
+                    walk(g, &child, out);
                 }
-                // `dfs`'s transparent branch: this subgraph's own subgraphs
-                // attach to the same parent
-                None => walk(g, &child, out, registered),
+                None => walk(g, &child, out),
             }
         }
     }
     let mut out = Vec::new();
-    walk(g, &[], &mut out, false);
+    walk(g, &[], &mut out);
     out
+}
+
+/// Whether any subgraph registers as a nop cluster (`dfs`, neatoinit.c:455-475):
+/// `is_a_cluster` and a parseable `bb`.
+pub(crate) fn has_registered_cluster(g: &Graph) -> bool {
+    !collect_cluster_rows(g).is_empty()
 }
 
 /// The equivalence classes of `splineEdges` (neatosplines.c:754-774): edges
@@ -4357,6 +4392,11 @@ fn equivalence_classes(edges: &[EdgeGeom]) -> Vec<Vec<usize>> {
     // (tail, head, port bits) canonicalized the way `equivEdge` does
     type EquivKey = (usize, u64, u64, usize, u64, u64);
     let mut classes: Vec<(EquivKey, Vec<usize>)> = Vec::new();
+    // `if (Nop > 1 && ED_spl(e)) { ED_count(e)++; }` (neatosplines.c:754-759):
+    // a reused user spline "should have its own equivalence class", so it is
+    // kept out of the map entirely — a parallel edge can neither coalesce
+    // into it nor it into a parallel edge
+    let mut singles: Vec<usize> = Vec::new();
     let mut walk: Vec<usize> = (0..edges.len()).collect();
     walk.sort_by_key(|&i| {
         let e = &edges[i];
@@ -4364,6 +4404,10 @@ fn equivalence_classes(edges: &[EdgeGeom]) -> Vec<Vec<usize>> {
     });
     for &i in &walk {
         let e = &edges[i];
+        if e.spl.is_some() {
+            singles.push(i);
+            continue;
+        }
         let tp = [e.tail_port.p.x.to_bits(), e.tail_port.p.y.to_bits()];
         let hp = [e.head_port.p.x.to_bits(), e.head_port.p.y.to_bits()];
         let key = if e.tail < e.head {
@@ -4380,7 +4424,11 @@ fn equivalence_classes(edges: &[EdgeGeom]) -> Vec<Vec<usize>> {
             None => classes.push((key, vec![i])),
         }
     }
-    classes.into_iter().map(|(_, members)| members).collect()
+    classes
+        .into_iter()
+        .map(|(_, members)| members)
+        .chain(singles.into_iter().map(|i| vec![i]))
+        .collect()
 }
 
 /// The `splineEdges` → `spline_edges_` walk for `EDGETYPE_LINE`
@@ -4421,7 +4469,16 @@ fn spline_edges(
         let e = &edges[i];
         (e.tail, e.head, e.index)
     });
+    // `useEdges = Nop > 1` (neatosplines.c:592): a parsed nop2 `pos` keeps
+    // its spline — `build` installed it before `compute_bb`, exactly where
+    // C's `user_spline` runs, so this walk only routes the rest.
+    // `if (useEdges && ED_spl(e)) { addEdgeLabels(e); continue; }`
+    // (neatosplines.c:655-658): `addEdgeLabels` is `makePortLabels`, the
+    // head/tail label placement (splines.c:1305-1307) — no spline geometry.
     for &i in &walk {
+        if edges[i].spl.is_some() {
+            continue;
+        }
         if count[i] == 0 {
             continue; // only do representative (neatosplines.c:654)
         }
@@ -4835,22 +4892,14 @@ fn build(g: &Graph) -> io::Result<Model> {
         edges,
         bb_ll: Pt::default(),
         bb_ur: Pt::default(),
+        clusters: Vec::new(),
         zoom: 1.0,
     };
-    // P23/neatoinit.c:365-418: `nop_init_edges` + `user_spline` give an edge
-    // whose `pos` attribute parses its spline verbatim for Nop = 2, and this
-    // renderer's nop path routes instead — such a run must not render here.
-    //
-    // The trigger is a spline that actually PARSED (`Layout::splines` holds
-    // it), not merely a non-empty `pos`: a value `user_spline` rejects
-    // (`pos="junk"`, or a point count that is not 3n+1) makes C warn and fall
-    // back to routing, and this renderer routes too — byte-identically, since
-    // the warning is the DEV-005 stderr-subset class.
-    if g.layout.nop_level == 2 && g.layout.splines.iter().any(|s| s.is_some()) {
-        return Err(io::Error::other(
-            "nop2 edge-pos spline reuse (neatoinit.c:365-418) is not ported in this build",
-        ));
-    }
+    // P23/neatoinit.c:365-418: `nop_init_edges` + `user_spline` leave the
+    // parsed splines in `Layout::splines`; `spline_edges_`' `useEdges =
+    // Nop > 1` arm (neatosplines.c:592, :656) reuses them below instead of
+    // routing.  A value `user_spline` rejects (`pos="junk"`, a point count
+    // that is not 3n+1) parses to `None` and the edge is routed as usual.
     // T8 (Part E): a run that *did* place (dot fills `Layout::pos`; nop
     // never writes it) feeds the PLACED rows — ND_coord/ED_spl and the label
     // positions the emit rows carry — into the model here, replacing the P24
@@ -4972,9 +5021,46 @@ fn build(g: &Graph) -> io::Result<Model> {
     }
     // `nop_init_graphs` (neatoinit.c:455-495): the clusters that declared a
     // `bb` attribute register here and fold into the bounding box
-    let clusters = collect_cluster_bbs(g);
-    // `compute_bb` (utils.c:633)
-    let bb = compute_bb(&model.nodes, &clusters);
+    model.clusters = collect_cluster_rows(g);
+    let clusters: Vec<(Pt, Pt)> = model.clusters.iter().map(|(_, bb)| *bb).collect();
+    // `user_spline`'s tail (neatoinit.c:334-341) + `translateE`'s install
+    // order: the reused splines are in `ED_spl` BEFORE `compute_bb`
+    // (neatoinit.c:549), so their points grow the page, and `set_label`
+    // (`lp`) has already marked the edge labels for the same pass.  The
+    // values stay the attribute's own numbers; `neato_translate` shifts
+    // them below.
+    for (i, e) in model.edges.iter_mut().enumerate() {
+        let Some(spl) = g.layout.splines.get(i).and_then(|s| s.as_ref()) else {
+            continue;
+        };
+        e.spl = Some(
+            spl.list
+                .iter()
+                .map(|b| Bez {
+                    list: b.list.iter().map(|p| Pt::new(p.0, p.1)).collect(),
+                    sflag: b.sflag != 0,
+                    eflag: b.eflag != 0,
+                    sp: Pt::new(b.sp.0, b.sp.1),
+                    ep: Pt::new(b.ep.0, b.ep.1),
+                })
+                .collect(),
+        );
+        // `set_label` (neatoinit.c:186-193): `sscanf(lp, "%lf,%lf")`
+        if let Some(l) = e.label.as_mut()
+            && !l.set
+            && let Some(lp) = g.edge_attr(&[], i, "lp")
+            && !lp.is_empty()
+            && let Some((a, b)) = lp.split_once(',')
+            && let Some(x) = crate::common::shape::text::c_atof(a)
+            && let Some(y) = crate::common::shape::text::c_atof(b)
+        {
+            l.pos = Pt::new(x, y);
+            l.set = true;
+        }
+    }
+    // `compute_bb` (utils.c:633) — nodes, node xlabels, the out-edge spline
+    // points and SET edge labels, then the cluster boxes
+    let bb = compute_bb(&model.nodes, &clusters, &model.edges);
     model.bb_ll = bb.0;
     model.bb_ur = bb.1;
     // P24: a `pos` of `inf`/`nan` parses fine, and C's own output there is
@@ -4995,12 +5081,41 @@ fn build(g: &Graph) -> io::Result<Model> {
         g.attr(&[], AttrCat::Graph, "notranslate"),
         "false",
     ));
+    // `neato_translate`'s point-space delta (neatosplines.c:990): the node
+    // positions move by `PS2INCH(ll)`; the splines (`translateE`) and every
+    // SET label move by `ll` itself.
     if translate && (model.bb_ll.x != 0.0 || model.bb_ll.y != 0.0) {
         let ll = model.bb_ll;
         let offset = Pt::new(ps2inch(ll.x), ps2inch(ll.y));
         for n in model.nodes.iter_mut() {
             n.pos.x -= offset.x;
             n.pos.y -= offset.y;
+        }
+        for e in model.edges.iter_mut() {
+            if let Some(spl) = e.spl.as_mut() {
+                for b in spl.iter_mut() {
+                    for p in b.list.iter_mut() {
+                        p.x -= ll.x;
+                        p.y -= ll.y;
+                    }
+                    if b.sflag {
+                        b.sp = b.sp.sub(ll);
+                    }
+                    if b.eflag {
+                        b.ep = b.ep.sub(ll);
+                    }
+                }
+            }
+            if let Some(l) = e.label.as_mut()
+                && l.set
+            {
+                l.pos = l.pos.sub(ll);
+            }
+        }
+        // `translateG` (neatosplines.c:975-987) recurses into `GD_clust`
+        for (_, bb) in model.clusters.iter_mut() {
+            bb.0 = bb.0.sub(ll);
+            bb.1 = bb.1.sub(ll);
         }
         model.bb_ll = model.bb_ll.sub(ll);
         model.bb_ur = model.bb_ur.sub(ll);
@@ -5214,6 +5329,151 @@ pub fn render_plain(g: &Graph, w: &mut dyn io::Write, y_invert: bool) -> io::Res
 /// flips every y through `yDir(y, y_off)` with `y_off = GD_bb.UR.y +
 /// GD_bb.LL.y` — `setYInvert` (output.c:88-95) evaluated on the ROOT graph
 /// in `write_dot` (output.c:267) and shared by every cluster level.
+/// Publish the nop family's geometry into the [`crate::cgraph::model::Layout`]
+/// rows that [`attach_attrs`] reads.
+///
+/// C's `attach_attrs` (output.c:254-418) reads `ND_coord`, `ED_spl`,
+/// `ED_label` and `GD_bb` — the very records the -Tplain writer prints.  The
+/// placed engines fill the matching Layout rows; the nop engine leaves its
+/// geometry to the render pass (P24, [`build`]'s nop branch), so the -Tdot
+/// writer has to publish what that pass computed instead of echoing the
+/// input attributes.  A `build` refusal (an unported nop feature) is the
+/// writer's refusal too: the -Tplain page and the -Tdot attach share one
+/// boundary.
+pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
+    use crate::cgraph::model as m;
+    if g.layout.nop_level == 0 {
+        return Ok(());
+    }
+    let model = build(g)?;
+    g.layout.pos = model
+        .nodes
+        .iter()
+        .map(|n| Some((n.coord.x, n.coord.y)))
+        .collect();
+    // output.c:300-305 prints `PS2INCH(ND_lw + ND_rw)` and `PS2INCH(ND_ht)`;
+    // the `bb` row itself is not read by the attach
+    g.layout.node_geom = model
+        .nodes
+        .iter()
+        .map(|n| {
+            Some(m::NodeGeom {
+                bb: (
+                    (n.coord.x - n.lw, n.coord.y - n.ht / 2.0),
+                    (n.coord.x + n.rw, n.coord.y + n.ht / 2.0),
+                ),
+                ht: n.ht,
+                lw: n.lw,
+                rw: n.rw,
+            })
+        })
+        .collect();
+    g.layout.bb = (
+        (model.bb_ll.x, model.bb_ll.y),
+        (model.bb_ur.x, model.bb_ur.y),
+    );
+    g.layout.splines = model
+        .edges
+        .iter()
+        .map(|e| {
+            e.spl.as_ref().map(|spl| m::Spline {
+                list: spl
+                    .iter()
+                    .map(|b| m::Bezier {
+                        list: b.list.iter().map(|p| (p.x, p.y)).collect(),
+                        sflag: b.sflag as u32,
+                        eflag: b.eflag as u32,
+                        sp: (b.sp.x, b.sp.y),
+                        ep: (b.ep.x, b.ep.y),
+                    })
+                    .collect(),
+                bb: ((0.0, 0.0), (0.0, 0.0)),
+            })
+        })
+        .collect();
+    // output.c:377-381 prints `lp` for every edge that HAS a label record
+    // (the `set` bit gates the drawing, not the attribute)
+    g.layout.edge_label_pos = model
+        .edges
+        .iter()
+        .map(|e| e.label.as_ref().map(|l| (l.pos.x, l.pos.y)))
+        .collect();
+    g.layout.edge_label_set = model
+        .edges
+        .iter()
+        .map(|e| e.label.as_ref().is_some_and(|l| l.set))
+        .collect();
+    // output.c:309-313 — `xlp` only when the solver set the record
+    g.layout.node_xlabel_pos = model
+        .nodes
+        .iter()
+        .map(|n| {
+            n.xlabel
+                .as_ref()
+                .filter(|l| l.set)
+                .map(|l| (l.pos.x, l.pos.y))
+        })
+        .collect();
+    // the -Tdot attach has no `head_lp`/`tail_lp`/edge-`xlp` rows to read
+    // (the plain model places only the main edge label): C places and
+    // prints all three (`addEdgeLabels`/`addXLabels`), so refuse rather
+    // than attach an edge that silently lost its labels — the -Tsvg nop
+    // path refuses the same features
+    for e in &g.edges {
+        for name in ["headlabel", "taillabel", "xlabel"] {
+            if let Some(v) = e.attrs.get(name).filter(|v| !v.is_empty()) {
+                return Err(io::Error::other(format!(
+                    "edge {name}=\"{v}\" is not implemented in this build"
+                )));
+            }
+        }
+    }
+    // `GD_has_labels`: `common_init_node` sets NODE_XLABEL (utils.c:446),
+    // `common_init_edge` EDGE_LABEL (utils.c:521) — the nop path runs both,
+    // so the `safe_dcl` gates at output.c:267-290 see them too.  The
+    // xlabel/head/tail label bits stay off: those placements are unported.
+    let mut has = g.layout.has_labels;
+    for n in &model.nodes {
+        if n.xlabel.is_some() {
+            has |= m::has_labels::NODE_XLABEL;
+        }
+    }
+    for e in &model.edges {
+        if e.label.is_some() {
+            has |= m::has_labels::EDGE_LABEL;
+        }
+    }
+    g.layout.has_labels = has;
+    // `rec_attach_bb` walks `GD_clust`: the cluster boxes are the declared
+    // `bb` after `translateG`, and their labels need `do_graph_label`'s
+    // placement (unported here) — refuse rather than attach a cluster that
+    // silently lost its `lp`/`lwidth`/`lheight`
+    g.layout.cluster_paths = model.clusters.iter().map(|(p, _)| p.clone()).collect();
+    g.layout.clusters = model
+        .clusters
+        .iter()
+        .map(|(_, bb)| m::ClusterGeom {
+            bb: ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y)),
+            label_pos: None,
+            label_dimen: None,
+        })
+        .collect();
+    for (path, _) in &model.clusters {
+        if let Some(v) = g
+            .subgraph(path)
+            .attrs
+            .own
+            .get("label")
+            .filter(|v| !v.is_empty())
+        {
+            return Err(io::Error::other(format!(
+                "cluster label=\"{v}\" is not implemented in this build"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
     use crate::cgraph::model::has_labels;
     let y_off = g.layout.bb.1 .1 + g.layout.bb.0 .1;
@@ -5258,13 +5518,13 @@ pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
             g.set_node_attr(id, "height", &format!("{}", fmt_g(ps2inch(geom.ht), 5)));
             g.set_node_attr(id, "width", &format!("{}", fmt_g(ps2inch(geom.lw + geom.rw), 5)));
         }
-        if let Some(pos) = g.layout.node_xlabel_pos[id] {
+        if let Some(pos) = g.layout.node_xlabel_pos.get(id).copied().flatten() {
             g.set_node_attr(id, "xlp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
         }
         // output.c:316 — `strcmp(ND_shape(n)->name, "record") == 0`
         let shape_name = late_nnstring(g.node_attr(id, "shape"), "ellipse");
         if shape_name == "record" {
-            if let Some(rects) = g.layout.record_rects[id].clone()
+            if let Some(rects) = g.layout.record_rects.get(id).cloned().flatten()
                 && let Some((x, y)) = g.layout.pos[id]
             {
                 let mut buf = String::new();
@@ -5282,7 +5542,7 @@ pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
                 g.set_node_attr(id, "rects", &buf);
             }
         } else if g.attr_def(&[], AttrCat::Node, "vertices").is_some()
-            && g.layout.polygon[id].is_some()
+            && g.layout.polygon.get(id).is_some_and(|p| p.is_some())
         {
             // output.c:320-345 — isPolygon nodes: the first `sides`
             // vertices, `%.5g %.5g` in inches, or the sampled ellipse when
@@ -5333,7 +5593,7 @@ pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
         // output.c:349-354 — `ED_edge_type(e) == IGNORED` skips; with
         // concentrate off no root edge is IGNORED (the concentrated images
         // live on conc.c's own records), and ED_spl == NULL prints nothing
-        if let Some(spl) = &g.layout.splines[e] {
+        if let Some(spl) = g.layout.splines.get(e).and_then(|s| s.as_ref()) {
             let mut buf = String::new();
             for (i, bz) in spl.list.iter().enumerate() {
                 if i > 0 {
@@ -5365,17 +5625,17 @@ pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
         // output.c:347-396: the label attrs ride INSIDE `if (ED_spl(e))` —
         // an edge the router skipped (a concentrated image, a failed
         // makeSpline) keeps its unset ED_label and gets no lp/head_lp/tail_lp
-        if g.layout.splines[e].is_some() {
-            if let Some(pos) = g.layout.edge_label_pos[e] {
+        if g.layout.splines.get(e).is_some_and(|s| s.is_some()) {
+            if let Some(pos) = g.layout.edge_label_pos.get(e).copied().flatten() {
                 g.set_edge_attr(&[], e, "lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
             }
-            if let Some(pos) = g.layout.edge_xlabel_pos[e] {
+            if let Some(pos) = g.layout.edge_xlabel_pos.get(e).copied().flatten() {
                 g.set_edge_attr(&[], e, "xlp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
             }
-            if let Some(pos) = g.layout.head_label_pos[e] {
+            if let Some(pos) = g.layout.head_label_pos.get(e).copied().flatten() {
                 g.set_edge_attr(&[], e, "head_lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
             }
-            if let Some(pos) = g.layout.tail_label_pos[e] {
+            if let Some(pos) = g.layout.tail_label_pos.get(e).copied().flatten() {
                 g.set_edge_attr(&[], e, "tail_lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
             }
         }

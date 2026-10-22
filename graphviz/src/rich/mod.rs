@@ -1754,6 +1754,31 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         edges[i].head_port = port_of(&nodes[e.head], headport);
     }
 
+    // P24: a registered cluster (`dfs`, neatoinit.c:455-475) draws its box
+    // and label through `emit_clusters`; the nop path's emit walk has no
+    // cluster leg (the -Tdot attach does carry the boxes now), so C's
+    // outline would be silently missing.  Refuse.
+    if boundary.is_none() && crate::render::plain::has_registered_cluster(graph) {
+        boundary = Some("cluster geometry is not implemented in this build".to_string());
+    }
+    // P24: `addXLabels`' node-`xlabel` and edge-`xlabel` legs are not
+    // ported here — `setup_node`/`setup_edge` build the records but nothing
+    // feeds them to the solver, so `set` never turns on and C's label would
+    // be silently dropped.  Refuse instead (the -Tdot nop attach refuses
+    // the same attributes).
+    if boundary.is_none() {
+        let node_x = graph
+            .iter_nodes()
+            .any(|(_, n)| n.attrs.get("xlabel").is_some_and(|v| !v.is_empty()));
+        let edge_x = graph
+            .edges
+            .iter()
+            .any(|e| e.attrs.get("xlabel").is_some_and(|v| !v.is_empty()));
+        if node_x || edge_x {
+            boundary = Some("xlabel placement is not implemented in this build".to_string());
+        }
+    }
+
     // `user_pos` cached the attribute values in points; C stores ND_pos in
     // inches (PSinputscale = 72) and multiplies back on the way to ND_coord
     const P_SIN: f64 = 72.0;

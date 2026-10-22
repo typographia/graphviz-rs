@@ -1780,6 +1780,44 @@ single-entry `gvlayout` plugin API:
   (neato/fdp/sfdp/dot, `splines=line`) — the production-gate report's
   "sub-point residual" does not reproduce on this build.
 
+- 2026-10-22 **nop2 edge-`pos` REUSE CLOSED** (post-M3 residual, backlog
+  item 4).  `-Knop2` with an edge `pos` used to be the last loud refusal in
+  the plain renderer.  The reuse now follows C's order: `nop_init_edges`
+  parses each `pos` into `Layout::splines`; `build` installs those splines
+  into the model *before* `compute_bb` (neatoinit.c:549), so their points
+  grow the page (utils.c:651-658); `set_label` reads `lp` into the edge
+  label and marks it set (neatoinit.c:186-193, :334-341);
+  `neato_translate`/`translateE` move points, anchors and set labels by
+  `ll` while the nodes move by `PS2INCH(ll)`; `spline_edges_`'s
+  `useEdges = Nop > 1` arm (neatosplines.c:592, :655) leaves the edge
+  alone, and a spline-bearing edge keeps its own equivalence class
+  (neatosplines.c:754-759).  `user_spline`'s two warnings ride one
+  `static atomic_flag` (neatoinit.c:271): the first malformed value in the
+  process raises `doesn't have 3n+1 points` or `syntax error`, later ones
+  are silent — `common::once` reproduces that, across graphs in one run.
+  Verified: 100 corpus graphs × {nop1,nop2} × {plain,dot,svg,canon,gv} =
+  **1 000/1 000** byte-identical (rc + stderr), plus a 72-leg hand matrix
+  (mixed pos/no-pos parallels, self loops, multi-group `;` splines,
+  `s,/e,` anchors, `splines=""`, `notranslate`, ports, negative coords,
+  `-y`).  `-Tdot` for the nop family was silently echoing the *input*
+  attributes (`bb="0,0,0,0"`, raw `pos`): C's `attach_attrs` reads
+  `ND_coord`/`ED_spl`/`GD_bb`, which the nop engine leaves to the render
+  pass, so `publish_nop_geometry` now feeds the same rows `attach_attrs`
+  reads and `has_labels` gains the `EDGE_LABEL`/`NODE_XLABEL` bits
+  `common_init_edge`/`common_init_node` set for every engine.  Pins:
+  `canvas_c::nop2_reuses_the_edge_pos_spline`,
+  `::nop2_rejects_a_non_3n1_edge_pos`,
+  `::nop2_user_spline_warning_is_once_per_process`,
+  `::nop_dot_attaches_the_placed_geometry`, `::nop2_dot_attaches_the_edge_lp`.
+  The same pass found and closed two silent nop drops: `-Tdot` now attaches
+  the registered clusters' boxes (`dfs` + `translateG`), and `xlabel`
+  placement / cluster labels are refused loudly instead of vanishing
+  (DEV-012; a node `xlp` *is* attached because the plain model places it,
+  and the nop `-Tsvg` emit walk has no cluster leg, so a registered cluster
+  refuses there too).  Remaining nop boundary: the root graph label (loud
+  on `-Tsvg`, ignored by `-Tplain`'s page, so `-Tdot` prints the unexpanded
+  bb there).
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
@@ -1833,6 +1871,7 @@ single-entry `gvlayout` plugin API:
 | DEV-009 | 2026-09-28 | C's dot failure model is THREE-class, probe-proven: CONTINUE (agerrorf prints, layout finishes, output written, exit 1 via the recorded-error counter — ordering/edge-length sites), ABORT (agerrorf + graphviz_exit, zero stdout — mincross virtual_weight), INVARIANT-PANIC (agerrorf + assert(0) with asserts live in the ref build → SIGABRT — compound). Port mirror: diagnostics-sink record + finish + emit + exit max(rc, recorded-count); `Err(LayoutFailure)` only for ABORT + P24 boundaries; unreachable internal guards (install_in_rank family) stay invariant-translations with the annotated unreachable-path observable, never oracle-probed gates | Joint audit A (oracle-probed), kit Step 2 close, controller |
 | DEV-010 | 2026-09-28 | kit prompts 03/04 gate: `.claude/settings.json` was absent from the repo; the kit forbids agent self-install. User explicitly delegated the install at the gate question (answer: 授权 Claude 代装) — kit template installed verbatim (cargo/git deny rules as-is, no adaptation; JSON validated). The denies bind fan-out loops AND the controller; wave gates and batch commits require a user dissolve or further authorization | User delegation at Step-4 kickoff, controller |
 | DEV-011 | 2026-09-28 | Standing user authorization (2026-09-28, in-session): the CONTROLLER may (a) toggle the settings.json cargo deny rules at wave gates to run the referee (cargo build + golden byte-compare suites), restoring the denies immediately after the gate, and (b) run batch-boundary `git commit`s (the kit's orchestrator-commits-at-batch-boundaries act) despite the git commit deny. Loop agents (implementers/reviewers/fixers) remain bound — the in-loop no-compile contract (kit: drafts don't compile) and no-agent-commits rule are unchanged | User messages "授权你可无视…deny 规则…正常执行" + "授权 git commit", controller |
+| DEV-012 | 2026-10-22 | nop-family `xlabel` placement and cluster drawing are unported: `addXLabels`' node/edge xlabel legs (postproc.c:404-596) never feed the solver on the nop path, and the nop `-Tsvg` emit walk has no `emit_clusters` leg, so C would draw labels/outlines this build would silently drop. Both now **refuse** loudly (found while closing the nop2 edge-`pos` reuse). The nop `-Tdot` attach still attaches a node `xlp` (the plain model places it) and every registered cluster's `bb` (`dfs`+`translateG`); it refuses edge `xlabel`/`headlabel`/`taillabel` and cluster labels. No corpus file carries an `xlabel` or a registered cluster | Post-M3 residual wave, controller |
 
 Amendments to this file are made by the controller between batches, with the
 ruling ID of the deciding conversation.
@@ -1853,8 +1892,12 @@ Ordered entry work, from the M0 ledger / final review:
    grown-rect pre-filter, xlabels.c:525-530; behavior-identity with
    plain's deleted copy proved in the T1.5 review). Any order-semantics
    fix lands once, there (P22).
-4. **`plain` nop2 edge-pos context**: parameterize the render path (or carry
-   splines in `Layout`) so the loud refusal becomes C's actual reuse behavior.
+4. **~~`plain` nop2 edge-pos context~~ DONE 2026-10-22**: the reuse landed
+   on the "carry splines in `Layout`" arm — `build` installs the parsed
+   `ED_spl` before `compute_bb` (where C's `user_spline` runs), `translateE`
+   moves it, `spline_edges_` skips it, and `user_spline`'s two `agwarningf`s
+   print once per process. The nop family's `-Tdot` attaches the placed
+   geometry too (`publish_nop_geometry` feeds `attach_attrs`' Layout rows).
 5. **Label subsystem** (one M1 work package): `\L` record-field substitution
    (labels.c:302-305), record-vs-HTML label precedence, HTML cell-port
    geometry, `Error: bad label format` exit-code fidelity (DEV-006) — DONE

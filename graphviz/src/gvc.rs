@@ -340,6 +340,11 @@ impl Job {
             // FORMAT_DOT's `dot_begin_graph` hook (gvrender_core_dot.c:404):
             // the placed geometry attaches as attributes before the write
             Format::Dot | Format::Gv => {
+                // the nop family's geometry is render-side (P24,
+                // `plain::build`'s nop branch); publish it into the Layout
+                // rows `attach_attrs` reads (C's attach reads ND_coord /
+                // ED_spl / GD_bb, which every engine has by then)
+                crate::render::plain::publish_nop_geometry(g)?;
                 crate::render::plain::attach_attrs(g, self.y_invert);
                 // attach_attrs_and_arrows' tail (output.c:403-405)
                 crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
