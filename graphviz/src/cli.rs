@@ -150,6 +150,11 @@ pub struct Options {
     /// `-o<file>`; upstream keeps one output job per `-o`, the brief fixes a
     /// single `Option`, so the last `-o` wins.
     pub outfile: Option<String>,
+    /// `-O` (args.c:97-99, `gvc->common.auto_outfile_names`): derive the
+    /// output filename from the input name and the format (gvdevice.c:85-113),
+    /// one file per rendered graph.  Overrides every `-o` — the usage text says
+    /// so and `auto_output_filename` overwrites `job->output_filename`.
+    pub auto_outfile: bool,
     /// Non-option arguments, in order.
     pub files: Vec<String>,
     /// `-v[<level>]` (upstream counts levels; the brief fixes a `bool`).
@@ -179,6 +184,7 @@ impl Default for Options {
             edge_attrs: Vec::new(),
             no_layout: 0,
             outfile: None,
+            auto_outfile: false,
             files: Vec::new(),
             verbose: false,
             reduce: false,
@@ -587,10 +593,15 @@ fn apply_flags(
                 opts.y_invert = true;
                 return Ok(None);
             }
-            'O' | 'c' | 'P' => {
-                // `-O` (args.c:97-99), `-c` (args.c:100-102) and `-P`
-                // (input.c:362-364) set their bit and nothing more — the
-                // recognized-but-stored-nowhere M0 shape
+            'O' => {
+                // `-O` (args.c:97-99): `gvc->common.auto_outfile_names = true`
+                opts.auto_outfile = true;
+                return Ok(None);
+            }
+            'c' | 'P' => {
+                // `-c` (args.c:100-102) and `-P` (input.c:362-364) set their
+                // bit and nothing more — the recognized-but-stored-nowhere M0
+                // shape
                 return Ok(None);
             }
             _ => Err(unrecognized_option_error(argv0, Some(c))),
@@ -884,11 +895,51 @@ impl OutTarget {
     }
 }
 
+
+/// `auto_output_filename` (gvdevice.c:85-113): the `-O` name.
+///
+/// `input` is C's `job->input_filename` (`NULL` for stdin, which falls back
+/// to `noname.gv`); `graph_index` is the 0-based index of the graph inside
+/// that input — C appends `.<index+1>` for every graph after the first.  The
+/// format is C's `output_langname`, split on `:` **from the end**, each
+/// component emitted followed by a dot, so `svg` gives `t.gv.svg` and
+/// `svg:cairo` would give `t.gv.cairo.svg`.
+fn auto_output_filename(input: Option<&str>, graph_index: usize, format: &str) -> String {
+    let mut name = String::from(input.unwrap_or("noname.gv"));
+    if graph_index > 0 {
+        name.push('.');
+        name.push_str(&(graph_index + 1).to_string());
+    }
+    name.push('.');
+    let src = format.as_bytes();
+    let mut src_end = src.len();
+    let mut q = src.len();
+    loop {
+        if q < src.len() && src[q] == b':' {
+            name.push_str(&format[q + 1..src_end]);
+            name.push('.');
+            src_end = q;
+        }
+        if q == 0 {
+            name.push_str(&format[..src_end]);
+            break;
+        }
+        q -= 1;
+    }
+    name
+}
+
 /// Lays out and renders one parsed graph the way C's job does: into `-o`'s
 /// file — once, see [`OutTarget`] — or stdout. A file that cannot be opened
 /// reports per job (gvdevice.c:135) and leaves the graph unwritten. Returns
 /// whether an error was reported (C's `agreseterrors` sees one).
-fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool {
+fn layout_and_render(
+    g: &mut Graph,
+    opts: &Options,
+    out: &mut OutTarget,
+    input_name: Option<&str>,
+    graph_index: usize,
+) -> bool {
     let mut reported = false;
     // `gvLayoutJobs` first re-selects the engine from the `layout` graph
     // attribute (gvlayout.c:66-74, `agget(g, "layout")` — set and non-NULL
@@ -1025,14 +1076,24 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
     }
 
     let mut stdout = std::io::stdout().lock();
+    // `-O` (gvdevice.c:85-113): every rendered graph gets its own file, named
+    // from the input name, the graph index and the format; it overrides `-o`.
+    let auto_name = if opts.auto_outfile {
+        Some(auto_output_filename(input_name, graph_index, &opts.format))
+    } else {
+        None
+    };
+    let mut auto_file: std::fs::File;
     // `to_file` is decided per job, exactly like C's `if (!job->output_file)`
     // branch: after the first write the filename is gone, so this is false.
-    let to_file = opts.outfile.is_some() && !out.diverted;
-    let name = opts.outfile.as_deref().filter(|_| to_file);
+    let to_file = auto_name.is_none() && opts.outfile.is_some() && !out.diverted;
+    let name = auto_name
+        .as_deref()
+        .or_else(|| opts.outfile.as_deref().filter(|_| to_file));
     let sink: &mut dyn Write = if let Some(name) = name {
-        if out.file.is_none() {
+        if auto_name.is_some() {
             match std::fs::File::create(name) {
-                Ok(f) => out.file = Some(f),
+                Ok(f) => auto_file = f,
                 Err(e) => {
                     eprintln!(
                         "Error: Could not open \"{name}\" for writing : {}",
@@ -1041,8 +1102,22 @@ fn layout_and_render(g: &mut Graph, opts: &Options, out: &mut OutTarget) -> bool
                     return true;
                 }
             }
+            &mut auto_file
+        } else {
+            if out.file.is_none() {
+                match std::fs::File::create(name) {
+                    Ok(f) => out.file = Some(f),
+                    Err(e) => {
+                        eprintln!(
+                            "Error: Could not open \"{name}\" for writing : {}",
+                            strerror(&e)
+                        );
+                        return true;
+                    }
+                }
+            }
+            out.file.as_mut().expect("just opened")
         }
-        out.file.as_mut().expect("just opened")
     } else {
         &mut stdout
     };
@@ -1167,6 +1242,14 @@ pub fn run(argv: Vec<String>) -> i32 {
             Input::File(name) => name.as_str(),
             Input::Stdin => "<stdin>",
         };
+        // C's `job->input_filename`: the argv spelling, NULL for stdin (which
+        // `auto_output_filename` turns into `noname.gv`).
+        let input_name = match input {
+            Input::File(name) => Some(name.as_str()),
+            Input::Stdin => None,
+        };
+        // `job->graph_index`: 0-based, reset per input, advanced per graph.
+        let mut graph_index: usize = 0;
         let bytes = match read_input(input) {
             Ok(bytes) => bytes,
             Err(err) => {
@@ -1231,9 +1314,10 @@ pub fn run(argv: Vec<String>) -> i32 {
             // `gvLayoutJobs` + `gvRenderJobs`, then `agreseterrors()` (dot.c):
             // the per-graph errors fold into `rc` and the level resets, so a
             // later graph's success does not wash out an earlier failure.
-            if layout_and_render(&mut graph, &opts, &mut out) {
+            if layout_and_render(&mut graph, &opts, &mut out, input_name, graph_index) {
                 max_err = max_err.max(AGERR);
             }
+            graph_index += 1;
             // the render-side ERROR-class sites (the color-list check at the
             // html fill) print immediately and count here — C's `agmaxerr`
             // read through `agreseterrors` (cmd/dot/dot.c:74)

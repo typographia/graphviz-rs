@@ -735,3 +735,66 @@ fn glayout_unknown_engine_reports_the_layout_type_and_writes_nothing() {
     );
     assert_eq!(out.status.code(), Some(1));
 }
+
+// ------------------------------------------------------------------- -O
+
+/// `-O` (args.c:97-99, gvdevice.c:85-113): one file per rendered graph, named
+/// `<input>.<format>` (plus `.<n>` for the n-th graph of the same input), the
+/// `-o` name ignored, and `noname.gv` for stdin.
+#[test]
+fn auto_output_filename_matches_upstream() {
+    let dir = std::env::temp_dir().join(format!("gv-rs-o-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("t.gv");
+    std::fs::write(&input, "digraph{a->b}\n").unwrap();
+    let multi = dir.join("m.gv");
+    std::fs::write(&multi, "digraph{a->b}\ndigraph{c->d}\n").unwrap();
+
+    // the oracle for the bytes: the same run without -O
+    let (want_svg, _, _) = run_dot(&["-Tsvg", input.to_str().unwrap()]);
+
+    let st = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tsvg", "-O", input.to_str().unwrap()])
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(st.code(), Some(0));
+    let got = std::fs::read_to_string(dir.join("t.gv.svg")).expect("t.gv.svg written");
+    assert_eq!(got, want_svg, "-O bytes must equal the stdout bytes");
+
+    // every graph of one input gets its own file; -o is ignored
+    let st = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tcanon", "-O", "-o", "ignored.canon", multi.to_str().unwrap()])
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .status()
+        .unwrap();
+    assert_eq!(st.code(), Some(0));
+    assert!(dir.join("m.gv.canon").is_file(), "first graph -> m.gv.canon");
+    assert!(dir.join("m.gv.2.canon").is_file(), "second graph -> m.gv.2.canon");
+    assert!(
+        !dir.join("ignored.canon").exists(),
+        "-O causes the -o name to be ignored"
+    );
+
+    // stdin has no filename: C falls back to noname.gv
+    let st = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tcanon", "-O"])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .and_then(|mut c| {
+            use std::io::Write;
+            c.stdin.take().unwrap().write_all(b"digraph{a->b}\n")?;
+            c.wait()
+        })
+        .unwrap();
+    assert_eq!(st.code(), Some(0));
+    assert!(dir.join("noname.gv.canon").is_file(), "stdin -> noname.gv.canon");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
