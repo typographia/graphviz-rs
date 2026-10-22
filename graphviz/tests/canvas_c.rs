@@ -540,3 +540,39 @@ fn neato_honours_tailclip_and_headclip() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// `splines=ortho` — dotsplines.c:251's live `#ifdef ORTHO` block
+// ---------------------------------------------------------------------------
+
+/// The maze router (`lib/ortho`), the channel tracks and the ortho clip
+/// (`sinfo.isOrtho` -> `arrowOrthoClip`), plus the labelled arm's
+/// `setEdgeLabelPos` + `Orthogonal edges do not currently handle edge labels`
+/// warning (ortho.c:1198-1201).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn dot_splines_ortho_matches_the_oracle() {
+    for src in [
+        "digraph{a->b;b->c;c->a;}",
+        "digraph{rankdir=LR;a->b;a->c;b->d;c->d;d->e;}",
+        "digraph{node[shape=box];a->b;b->c;c->a;a->d;d->b;}",
+        "digraph{a->b[label=x];b->c;c->a;}",
+        "digraph{a->b[xlabel=x];b->c;c->a;}",
+    ] {
+        for args in [["-Gsplines=ortho", "-Tsvg"], ["-Gsplines=ortho", "-Tplain"]] {
+            let expected = run(&oracle(), &args, src);
+            let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &args, src);
+            assert_eq!(got.code, expected.code, "rc diverges for {args:?} {src:?}");
+            assert_eq!(
+                String::from_utf8_lossy(&got.stdout),
+                String::from_utf8_lossy(&expected.stdout),
+                "stdout diverges for {args:?} {src:?}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&got.stderr),
+                String::from_utf8_lossy(&expected.stderr),
+                "stderr diverges for {args:?} {src:?}"
+            );
+        }
+    }
+}

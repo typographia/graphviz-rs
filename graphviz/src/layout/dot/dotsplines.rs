@@ -32,15 +32,15 @@
 //! bottom of this file byte-matches the routed splines against the
 //! reference `dot -Tdot` edge `pos` strings.
 //!
-//! Remaining loud boundaries (each names its C anchor when reached):
+//! `splines=curved` and `splines=ortho` are both ported: the curved arm is
+//! the shared `bend` + `cycle_centroid` ([`crate::layout::support::cycles`]),
+//! and the ORTHO block below is live (the reference build defines `ORTHO`,
+//! config.h:292) through [`crate::layout::support::ortho::ortho_routes`].
+//! The corpus is byte-identical for both (`-Gsplines=curved`: 800 legs,
+//! `-Gsplines=ortho`: 1 000 legs).
 //!
-//! * `makeStraightEdges` (routespl.c:975) — the `splines=curved` sink
-//!   (its `get_cycle_centroid` machinery is not ported);
-//! * `splines=ortho` (dotsplines.c:251) — the ORTHO block.  Note the
-//!   reference build does NOT define `ORTHO` (dotsplines.c:32), so C
-//!   as-built falls through to ordinary spline routing for
-//!   `splines=ortho`; M1 refuses the spelling loudly instead (design §7:
-//!   ortho only if ported — M2);
+//! Remaining loud boundary (each names its C anchor when reached):
+//!
 //! * `make_flat_adj_edges`'s aux-graph rerun (dotsplines.c:1175) — the
 //!   recursive dot pipeline over a cloned graph (the region stays one
 //!   boundary even though `dotneato_postprocess` itself landed in T7a:

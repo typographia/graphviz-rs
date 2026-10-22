@@ -1763,6 +1763,23 @@ single-entry `gvlayout` plugin API:
   the HTML cell-port sub-point residual.  Pin:
   `canvas_c::neato_honours_tailclip_and_headclip`.
 
+- 2026-10-22 **A/B BACKLOG CLOSED — `splines=ortho` was already ported.**
+  The post-M3 plan carried "port dot's `splines=ortho`" as the one remaining
+  functional gap (the 4 514-line `lib/ortho` router).  It is not a gap:
+  `layout/support/ortho/` holds the transcription (mod.rs = ortho.c, maze.rs,
+  partition.rs; 4 406 lines) and `dotsplines.rs:800-818` runs the live
+  `#ifdef ORTHO` block, including `setEdgeLabelPos` + the
+  `Orthogonal edges do not currently handle edge labels` warning.  Verified:
+  `-Gsplines=ortho` over 100 corpus graphs × {dot, neato, fdp, sfdp} ×
+  {svg} = **400/400**, and dot/neato × {plain, dot, canon} = **600/600**,
+  all byte-identical (rc and stderr included).  The stale doc claims were
+  the only real defect: README's "loud refusals" paragraph and the
+  `dotsplines` module header (which still said curved was unported and that
+  the reference build does not define `ORTHO`) are corrected.  Also
+  re-probed and clean: 495 generated HTML/record cell-port graphs
+  (neato/fdp/sfdp/dot, `splines=line`) — the production-gate report's
+  "sub-point residual" does not reproduce on this build.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from

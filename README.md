@@ -131,10 +131,12 @@ port is not byte-identical; everything else either matches or fails loudly
 (exit 1, zero stdout, a message naming the feature and its C anchor). The
 gate report carries the evidence.
 
-**Loud refusals (P24).** `splines=ortho` (dot) is not implemented: the run exits 1, writes nothing,
-and names the feature and its C anchor.  `splines=curved` is ported and
-byte-identical across all eight engines (`-Gsplines=curved` over the 100-graph
-corpus × 8 engines = 800 legs, 0 differences). `-Knop2 -Tplain` refuses when an edge `pos` actually parses
+**Spline kinds.** All four are ported and byte-identical over the corpus:
+`splines=curved` (800 legs, 8 engines), `splines=ortho` (1 000 legs, dot and
+the neato family's fallback, svg/plain/dot/canon), `splines=polyline` and
+`splines=line`.
+
+**Loud refusals (P24).** `-Knop2 -Tplain` refuses when an edge `pos` actually parses
 into a spline (the reuse path); a `pos` that does not parse falls back to
 routing exactly like C, warning included in the DEV-005 stderr subset. An unported output format with `-o f` leaves an **empty `f`**
 behind (C opens the file before rendering; exit 1, error on stderr). `-O`, `-c` and `-P` are
@@ -190,15 +192,15 @@ be held by the model: C echoes the raw bytes, the port refuses. An
 unterminated quote as the whole input is silently accepted by C and refused
 loudly by the port; every other placement matches C.
 
-**Label and geometry residuals.** HTML cell-port geometry has a sub-point
-residual; named entities outside HTML labels, `\L` in record fields, and
-record-vs-HTML precedence follow the same rules as the M1 label work.
-`tailclip=false`/`headclip=false` are honoured by every engine, `normalize`
-and `pad` are modelled, and the graph-level `margin` attribute is ported
-including its C crash corner. Generated graphs that combine HTML/record
-labels, compass ports and `splines=line` can differ from C by a fraction of
-a point in neato/fdp/sfdp (median 0.06 pt, observed up to ~0.5 pt); no
-corpus file does.
+**Label geometry.** Named entities outside HTML labels, `\L` in record
+fields, and record-vs-HTML precedence follow the same rules as the M1 label
+work. `tailclip=false`/`headclip=false` are honoured by every engine,
+`normalize` and `pad` are modelled, and the graph-level `margin` attribute is
+ported including its C crash corner. The production-gate report's HTML
+cell-port sub-point residue does not reproduce on this build: 495 generated
+graphs that combine HTML/record labels, cell ports, compass ports and
+`splines=line` are byte-identical across neato/fdp/sfdp/dot, and no corpus
+file exhibits it.
 
 **Other.** A `-Glayout=` injection lands after the parse, so a subgraph's
 first `layout=` warning count can differ by one stderr line; stdout is
