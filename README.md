@@ -132,10 +132,9 @@ port is not byte-identical; everything else either matches or fails loudly
 gate report carries the evidence.
 
 **Loud refusals (P24).** `splines=ortho` (dot) is not implemented: the run exits 1, writes nothing,
-and names the feature and its C anchor.  (`splines=curved` is ported: the
-twopi, dot and fdp corpus sweeps are byte-identical, and neato/sfdp can differ
-by ~0.01 pt in the bend control point on graphs whose shortest cycle is
-tied — the same class as the label/geometry residual below.) `-Knop2 -Tplain` refuses when an edge `pos` actually parses
+and names the feature and its C anchor.  `splines=curved` is ported and
+byte-identical across all eight engines (`-Gsplines=curved` over the 100-graph
+corpus × 8 engines = 800 legs, 0 differences). `-Knop2 -Tplain` refuses when an edge `pos` actually parses
 into a spline (the reuse path); a `pos` that does not parse falls back to
 routing exactly like C, warning included in the DEV-005 stderr subset. An unported output format with `-o f` leaves an **empty `f`**
 behind (C opens the file before rendering; exit 1, error on stderr). `-O`, `-c` and `-P` are
@@ -144,13 +143,15 @@ input, `noname.gv` for stdin, the `-o` name ignored), `-P` renders the plugin
 graph instead of the inputs (`'<internal>'` as the input name), and `-c` is
 the reference's own no-op in this static build.
 
-**Diagnostics (DEV-005).** On success paths the port prints an
-ordered subset of C's stderr: the once-per-process renderer warnings (entity
-width fallback, unknown arrow type, label-count summary) and the charset
-notices are absent — stderr only, output bytes match. An unparseable record
-label is no longer in that class: `Error: bad label format` is raised at
-layout time, the label re-parses as `\N`, the fallback page matches byte for
-byte and the run exits 1 like C (DEV-006 closed, 2026-10-22).
+**Diagnostics (DEV-005).** The M1-era stderr subset is closed: the
+font-metrics fallback, the character-width fallback (C's doubled
+`Warning: Warning:` included), the unknown-arrow-type and charset notices
+print C's text at the same point in the run, and the exterior-label count
+summary is implemented at both postproc call sites. Probed individually and
+across 800 corpus engine×graph legs, stderr and exit codes are identical.
+An unparseable record label is likewise closed: `Error: bad label format` is
+raised at layout time, the label re-parses as `\N`, the fallback page matches
+byte for byte and the run exits 1 like C (DEV-006, 2026-10-22).
 
 **Nondeterministic reference (DEV-004).** `-Tplain` after a non-ASCII first
 quoted character prints freed-buffer garbage in C; the port prints the

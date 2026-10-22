@@ -1717,6 +1717,39 @@ single-entry `gvlayout` plugin API:
   matching.  Pins: `canvas_c::record_unterminated_group_is_a_bad_label_format`
   and `record_syntax_errors_fall_back_to_the_node_name`.
 
+- 2026-10-22 **DEV-005 CLOSED** (same batch).  The M1-era "ordered subset"
+  of C's success-path stderr has no unported member left: the font-metrics
+  fallback (`no hard-coded metrics for '<font>'.  Falling back to 'Times'
+  metrics`, textspan_lut.c:776), the character-width fallback
+  (`no value for width of non-ASCII character %u…`, textspan_lut.c:811-823 —
+  the reference's *doubled* `Warning: Warning:` reproduced), the unknown
+  arrow type (`Arrow type "%s" unknown - ignoring`, arrows.c:206) and
+  `Unsupported charset "%s" - assuming utf-8` (input.c:571) were probed
+  one by one against the reference and match byte for byte; the
+  exterior-label count summary (postproc.c:586) is implemented at both
+  `dot` and `neato` call sites.  Measured scope: 800 engine×graph legs
+  (8 engines × 100 corpus graphs, `-Tsvg`) compare **stderr and exit code
+  with 0 differences**.  The README's "stderr subset" paragraph and the
+  §9 DEV-005 row are updated.
+
+- 2026-10-22 **`splines=curved` CENTROID FIXED** (post-M3 residual, item B).
+  The last curved residual (`neato/sfdp` on `arrows.gv`/`pgram.gv`, ~0.01-0.4 pt
+  in the bend control point) is gone: `-Gsplines=curved` over the 100-graph
+  corpus × 8 engines is **800/800 byte-identical**.  Root cause: C's
+  `clip_and_install` grows `GD_bb(agraphof(tail))` (splines.c:318), and for an
+  induced component subgraph `agraphof` is the ROOT graph — so installing one
+  edge never moves the *component's* box, which is what `get_centroid`
+  (routespl.c:776) hands to `bend`.  The port passed its per-component `bb`
+  (the one `clip_and_install` grows) into `cycle_centroid`, so each curved edge
+  bent toward a box shifted by the previous edges' arrowheads: `gdb` on the
+  static reference showed `_neato_cc3`'s box at (0,0)-(40.440861,287.117844)
+  while the port's had already become (-1.883997,0)-(40.440861,287.117844).
+  The router now freezes the component box at pass entry (`frozen_bb`) and
+  keeps the live box for the root scope, where the two are the same object and
+  the growth is legitimate.  Pin:
+  `canvas_c::curved_centroid_keeps_the_component_box` (two components; a lone
+  component routes on the root and cannot see the bug).
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
@@ -1763,7 +1796,7 @@ single-entry `gvlayout` plugin API:
 | DEV-002 | 2026-09-24 | `-Tps -o f` (and any unported format with `-o`) creates an empty output file before refusing — matches C's open-early timing (gvc.rs:239-242) | T12, oracle-faithful |
 | DEV-003 | 2026-09-25 | wasm `convert` error path carries the failure reason only (chkPort warnings dropped) and returns a JS string: a JS consumer re-encodes the Latin-1-decoded text as UTF-8 (`E9` → `C3 A9`); lone JS surrogates arrive as U+FFFD. Inherent to the JS-string boundary | T16 + final review (doc nits) |
 | DEV-004 | 2026-09-25 | `-Tplain` edge-label text after a non-ASCII first quoted char: C prints freed-buffer garbage (nondeterministic); the port prints the decoded text. Shape-matched, not byte-matched | T14b I-4, controller |
-| DEV-005 | 2026-09-25 | Renderer-warning stderr on success paths asserts an *ordered subset* of C's stderr until the M1 diagnostics pass (charset/entity/label-count warnings unported) | T11 #9, reviewer |
+| DEV-005 | 2026-09-25 | ~~Renderer-warning stderr on success paths asserts an *ordered subset* of C's stderr (charset/entity/label-count warnings unported)~~ — **CLOSED**: the font-metrics and character-width fallbacks, the unknown-arrow-type and charset notices and the exterior-label count summary all print C's text; 800 corpus engine×graph legs compare stderr + rc with 0 differences (2026-10-22) | T11 #9, closed post-M3 |
 | DEV-006 | 2026-09-26 | ~~`Error: bad label format` (unparseable record label): C exits 1 after rendering the full page; the port renders the identical page with exit 0~~ — **CLOSED 2026-10-22**: the port's `parse_reclbl` ignored C's `flag` (EOF is an error unless top-level, shapes.c:3423), so it accepted an unterminated group; the guard makes the layout-time agerrorf fire and the `\N` page byte-identical | T14b N-2, closed post-M3 |
 | DEV-007 | 2026-09-26 | First-token unterminated quote: C **silently accepts** (exit 0, zero bytes); the port fails loudly with the scanning error. The port is on the safe side of the divergence | Final review Minor-1 (README wording corrected) |
 | DEV-008 | 2026-09-27 | M1 loop staffing is role-based, not session-inherited (the kit flags inheritance as a deviation): reviewers = opus, implementers = sonnet, critical/final reviews = fable; the controller authors RULEBOOK/design docs/inventory rows itself. Sampling seeds and reviewer samples are regenerated fresh each verification round (round 1 ≠ round 2 files) | Kit Step 1 consolidation, controller at feasibility gate (P18) |

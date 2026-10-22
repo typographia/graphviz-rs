@@ -467,3 +467,39 @@ fn record_syntax_errors_fall_back_to_the_node_name() {
         pin_fmt("-Tsvg", src);
     }
 }
+
+// ---------------------------------------------------------------------------
+// `splines=curved` — the centroid's bounding box
+// ---------------------------------------------------------------------------
+
+/// C's `clip_and_install` grows `GD_bb(agraphof(tail))`, which for an induced
+/// component subgraph is the ROOT graph (splines.c:318); `get_centroid`
+/// reads the COMPONENT's box (routespl.c:776).  Installing one edge must
+/// therefore not move the box the next edge's bend is measured against.
+/// Two components are required: a lone component is routed on the root, where
+/// both boxes are the same object and the growth is legitimate.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn curved_centroid_keeps_the_component_box() {
+    let src = "digraph G { graph [rankdir=LR nodesep=0] node [shape=point label=\"\"] \
+               edge [fontsize=10] \
+               _dot -> dot [arrowhead=dot label=dot] \
+               dot -> dotdot [arrowhead=dotdot label=dotdot] \
+               _dot -> odot [arrowhead=odot label=odot] \
+               odot -> odotodot [arrowhead=odotodot label=odotodot] \
+               x -> y }";
+    let args = ["-Kneato", "-Gsplines=curved", "-Tsvg"];
+    let expected = run(&oracle(), &args, src);
+    let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &args, src);
+    assert_eq!(got.code, expected.code, "rc diverges for the curved pin");
+    assert_eq!(
+        String::from_utf8_lossy(&got.stdout),
+        String::from_utf8_lossy(&expected.stdout),
+        "curved stdout diverges from the oracle"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&got.stderr),
+        String::from_utf8_lossy(&expected.stderr),
+        "curved stderr diverges from the oracle"
+    );
+}

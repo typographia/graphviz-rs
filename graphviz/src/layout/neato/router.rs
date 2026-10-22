@@ -492,6 +492,9 @@ fn draw_straight_pass(
     // the router's view of the scope's edges (the landed
     // make_straight_edges' input rows): row r <=> root edge arena[r]
     let nodes = scope.nodes(g);
+    // the component box is frozen before any edge installs; the root's box
+    // is the one clip_and_install grows, so it stays live there
+    let frozen_bb = *bb;
     let mut arena: Vec<usize> = Vec::new(); // row -> root edge index
     for &n in &nodes {
         for ei in scope.out_edges(g, n) {
@@ -578,6 +581,7 @@ fn draw_straight_pass(
                 // makeStraightEdge(g, e, et, &sinfo): the chain's dumb[] fan
                 let chain_rows: Vec<usize> =
                     chain_of(ei, to_virt).iter().map(|&m| row_of[&m]).collect();
+                let centroid_bb = if scope.path.is_empty() { *bb } else { frozen_bb };
                 let curved_centroid = if edge_type == spline::EDGETYPE_CURVED
                     && (chain_rows.len() == 1 || concentrate)
                 {
@@ -586,7 +590,12 @@ fn draw_straight_pass(
                         &nodes,
                         &mut |n| coords[n],
                         ei,
-                        *bb,
+                        // C: `get_centroid` reads GD_bb(gc) — the COMPONENT's
+                        // box.  `clip_and_install` grows GD_bb(agraphof(tail)),
+                        // which for an induced component subgraph is the ROOT
+                        // graph, so the component's box never moves while its
+                        // edges are installed (routespl.c:776, splines.c:318).
+                        centroid_bb,
                     ))
                 } else {
                     None
