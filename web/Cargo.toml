@@ -5,7 +5,11 @@ edition.workspace = true
 license.workspace = true
 authors.workspace = true
 description = "WebAssembly bindings for graphviz-rs (wasm-bindgen)"
-repository = "https://github.com/Actrium/supramark"
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+keywords = ["graphviz", "dot", "wasm", "webassembly", "graph"]
+categories = ["wasm", "visualization"]
 
 [lib]
 crate-type = ["cdylib", "rlib"]

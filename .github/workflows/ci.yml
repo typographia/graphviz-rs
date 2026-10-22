@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  push:
+    branches: [master]
+    tags: ["*"]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+  # Release wasm artifact budget (bytes).  1.0.0 ships 2,127,484; the ceiling
+  # is deliberately loose so a dependency bump cannot silently double it.
+  WASM_BUDGET: "2621440"
+
+jobs:
+  test:
+    name: test (linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # The C reference and its goldens are not committed (they are built
+      # locally by cross-validate/build-ref.sh), so the oracle-backed suites
+      # skip with their printed notice; everything pinned by literals runs.
+      - name: debug suite
+        run: cargo test -p graphviz-rs
+      - name: release suite
+        run: cargo test -p graphviz-rs --release
+      - name: web binding (native path)
+        run: cargo test -p graphviz-rs-web
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
+
+  wasm:
+    name: wasm32 build + size budget
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: build (debug)
+        run: cargo build -p graphviz-rs-web --target wasm32-unknown-unknown
+      - name: build (release)
+        run: cargo build -p graphviz-rs-web --release --target wasm32-unknown-unknown
+      - name: size budget
+        run: |
+          set -eu
+          f=target/wasm32-unknown-unknown/release/graphviz_rs_web.wasm
+          size=$(stat -c %s "$f")
+          echo "release wasm: $size bytes (budget $WASM_BUDGET)"
+          test "$size" -le "$WASM_BUDGET"

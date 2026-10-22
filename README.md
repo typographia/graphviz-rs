@@ -12,12 +12,25 @@ $ cargo run -p graphviz-rs --bin dot -- -V
 dot - graphviz version 16.1.0
 ```
 
-Status: **M2 complete — all eight layout engines ported.** `dot`, `neato`,
-`fdp`, `sfdp`, `twopi`, `circo`, `osage` and `patchwork`, plus the
-`nop`/`nop1`/`nop2` reference engines. The corpus runs at ε = 0; the
-production gate is recorded in
-`docs/specs/2026-10-20-production-gate-report.md`, and the known deviations
-are listed at the end of this file.
+Status: **1.0.0 (2026-10-22)** — all eight layout engines ported: `dot`,
+`neato`, `fdp`, `sfdp`, `twopi`, `circo`, `osage` and `patchwork`, plus
+the `nop`/`nop1`/`nop2` reference engines. The corpus runs at ε = 0.
+
+Release battery (`1.0.0`):
+
+| gate | result |
+|---|---|
+| `gate-all` (4 engines × 4 formats × 320 graphs) | 5 117 / 5 120 byte-identical + 3 REF_NONDET |
+| `gate-fdp` | 636 / 640 + 4 REF_NONDET |
+| `sweep_formats.sh` fdp neato sfdp dot | 1 996 / 2 000 + 4 DEV-004 skips, 0 failures |
+| `sweep_formats.sh` twopi circo osage patchwork | 1 991 / 2 000 + 5 crash-for-crash + 4 DEV-004 skips, 0 failures |
+| tests | 488 release + 194 `--ignored` + 489 debug + 8 web, clippy clean, wasm builds |
+
+Every residual leg is a named **reference** defect, not a port divergence:
+REF_NONDET (fdp reads heap addresses — `docs/specs/2026-10-22-rebuild-stderr-report.md` §6),
+DEV-004 (C prints freed memory), and the crash-for-crash class. The production
+gate is recorded in `docs/specs/2026-10-20-production-gate-report.md`; the
+known deviations are listed at the end of this file.
 
 ## Build & test
 
@@ -138,6 +151,16 @@ exit 0. Both are stderr/exit-code only — output bytes match.
 quoted character prints freed-buffer garbage in C; the port prints the
 decoded text. Shape-matched, not byte-matched; the sweep's 8 skips are this
 class.
+
+**Allocator-dependent reference (REF_NONDET).** `fdp` orders derived-graph
+edges by comparing raw `node_t*` addresses (`lib/fdpgen/layout.c`:466, :501,
+:634), so its geometry depends on the allocator: the pinned reference produces
+seven distinct layouts for `g027` across `glibc.malloc.tcache_count` settings,
+and twelve of 160 corpus graphs change under jemalloc. `fdp g027`
+(svg/dot/plain) and `fdp -Tdot g047` therefore have no byte oracle; they are
+counted as REF_NONDET, never as passes. Evidence and reproduction:
+`docs/specs/2026-10-22-rebuild-stderr-report.md` §6 and
+`cross-validate/ref_nondet_probe.sh`.
 
 **Version and wasm (DEV-001, DEV-003).** `dot -V` omits C's build-date suffix
 (the SVG header still pins the reference's stamp). The wasm `convert` returns

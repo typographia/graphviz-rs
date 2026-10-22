@@ -8,6 +8,11 @@ members = ["graphviz", "web"]
 edition = "2024"
 license = "EPL-2.0"
 authors = ["kookyleo <kookyleo@gmail.com>"]
+repository = "https://github.com/coreseekdev/graphviz-rs"
+homepage = "https://github.com/coreseekdev/graphviz-rs"
+# Not published to crates.io: the workspace ships as a repository + wasm
+# artifact, and the port's contract is pinned to a local C reference build.
+publish = false
 
 # wasm 尺寸取向(沿 d2-rs profile)
 [profile.release]
