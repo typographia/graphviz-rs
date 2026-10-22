@@ -390,7 +390,7 @@ fn no_value_flags_own_the_whole_token() {
 /// divergence itself; README's known-gaps carries the entry.
 #[test]
 #[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
-fn o_flag_auto_filename_is_a_documented_divergence() {
+fn o_flag_writes_the_auto_named_file() {
     let dir = std::env::temp_dir().join(format!(
         "graphviz-canvas-o-{}-{}",
         std::process::id(),
@@ -410,23 +410,30 @@ fn o_flag_auto_filename_is_a_documented_divergence() {
         &["-O", "-Tsvg", input.to_str().expect("utf8")],
         "",
     );
-    let got = run(
-        env!("CARGO_BIN_EXE_dot").as_ref(),
-        &["-O", "-Tsvg", input.to_str().expect("utf8")],
-        "",
-    );
-    assert_eq!(got.code, expected.code, "rc diverges for -O");
     // the reference's stdout is EMPTY — the bytes went into in.gv.svg
     assert!(
         expected.stdout.is_empty(),
         "reference -O should write the file, not stdout (got {} bytes)",
         expected.stdout.len()
     );
+    // read it before the port runs: both write the same path
     let written = std::fs::read(dir.join("in.gv.svg")).expect("reference -O output file");
+    let got = run(
+        env!("CARGO_BIN_EXE_dot").as_ref(),
+        &["-O", "-Tsvg", input.to_str().expect("utf8")],
+        "",
+    );
+    assert_eq!(got.code, expected.code, "rc diverges for -O");
+    assert!(
+        got.stdout.is_empty(),
+        "the port's -O writes the file, not stdout (got {} bytes)",
+        got.stdout.len()
+    );
+    let mine = std::fs::read(dir.join("in.gv.svg")).expect("port -O output file");
     assert_eq!(
+        String::from_utf8_lossy(&mine),
         String::from_utf8_lossy(&written),
-        String::from_utf8_lossy(&got.stdout),
-        "the reference's in.gv.svg must be byte-identical with the port's stdout"
+        "the port's in.gv.svg must be byte-identical with the reference's"
     );
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
