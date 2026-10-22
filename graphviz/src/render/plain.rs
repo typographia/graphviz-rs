@@ -51,9 +51,8 @@
 //!
 //! # M0 boundaries (each fails loudly rather than faking numbers)
 //!
-//! Non-default `overlap` adjustment, `ratio` scaling, non-TB `rankdir`
-//! rotations, `splines` values other than the neato straight line,
-//! `shapefile` images, and non-normal arrow types on *routed* edges. The
+//! Non-default `overlap` adjustment, `ratio` scaling, `splines` values
+//! other than the neato straight line, and `shapefile` images. The
 //! root graph label is not placed (the `-Tsvg` path refuses it loudly; on
 //! this page it has no visible effect). Cluster registration is ported for
 //! the bounding box (a
@@ -112,9 +111,6 @@ const MIN_POINT: f64 = 0.0003;
 const DEFAULT_BORDER: f64 = 1.0;
 const DEFAULT_CELLPADDING: f64 = 2.0;
 const DEFAULT_CELLSPACING: f64 = 2.0;
-/// arrows.c:29/385 — arrow geometry constants.
-const ARROW_LENGTH: f64 = 10.0;
-const ARROW_WIDTH: f64 = 0.35;
 /// geom.h:74 — the APPROXEQPT tolerance of the spline degeneracy checks.
 const MILLIPOINT: f64 = 0.001;
 /// emit.c:739 — `check_control_points`' maximum distance from the line.
@@ -2945,222 +2941,42 @@ fn shape_clip0(
     }
 }
 
-/// `miter_shape` (arrows.c:449-513): the three line-join points.
-fn miter_shape(base_left: Pt, p: Pt, base_right: Pt, penwidth: f64) -> [Pt; 3] {
-    if (base_left.x == p.x && base_left.y == p.y) || (base_right.x == p.x && base_right.y == p.y) {
-        return [p, p, p];
-    }
-    let dxa = p.x - base_left.x;
-    let dya = p.y - base_left.y;
-    let hypota = dxa.hypot(dya);
-    let cos_alpha = dxa / hypota;
-    let sin_alpha = dya / hypota;
-    let alpha = if dya > 0.0 {
-        cos_alpha.acos()
-    } else {
-        -cos_alpha.acos()
-    };
-    let p1 = Pt::new(
-        p.x - penwidth / 2.0 * sin_alpha,
-        p.y + penwidth / 2.0 * cos_alpha,
-    );
-    let dxb = base_right.x - p.x;
-    let dyb = base_right.y - p.y;
-    let hypotb = dxb.hypot(dyb);
-    let cos_beta = dxb / hypotb;
-    let beta = if dyb > 0.0 {
-        cos_beta.acos()
-    } else {
-        -cos_beta.acos()
-    };
-    let beta_rev = beta - PI;
-    let mut theta = beta_rev - alpha;
-    if theta <= -PI {
-        theta += 2.0 * PI;
-    }
-    let stroke_miterlimit = 4.0;
-    let normalized_miter_length = 1.0 / (theta / 2.0).sin();
-    let sin_beta = dyb / hypotb;
-    let sin_beta_minus_pi = -sin_beta;
-    let cos_beta_minus_pi = -cos_beta;
-    let p2 = Pt::new(
-        p.x + penwidth / 2.0 * sin_beta_minus_pi,
-        p.y - penwidth / 2.0 * cos_beta_minus_pi,
-    );
-    if normalized_miter_length > stroke_miterlimit {
-        // the bevel fallback: the midpoint of P1-P2 approximates the miter
-        let pbevel = Pt::new((p1.x + p2.x) / 2.0, (p1.y + p2.y) / 2.0);
-        return [pbevel, p1, p2];
-    }
-    let l = penwidth / 2.0 / (theta / 2.0).tan();
-    let p3 = Pt::new(p1.x + l * cos_alpha, p1.y + l * sin_alpha);
-    [p3, p1, p2]
-}
-
-/// `arrow_type_normal0` (arrows.c:516-614) for a plain `normal` arrow laid
-/// along the x-axis with the tip towards -x, reduced to the length
-/// `arrow_length_normal` (arrows.c:618-660) derives from it:
-/// `full_length - overlap` where the base shift `delta_base` carries
-/// `cosPhi = -1` (the tip points down the -x axis), so the two half-penwidth
-/// terms cancel and the length is `-P3.x` of the miter join.
-fn arrow_normal_length(lenfact: f64, arrowsize: f64, penwidth: f64) -> f64 {
-    let arrowwidth = if penwidth > 4.0 {
-        ARROW_WIDTH * penwidth / 4.0
-    } else {
-        ARROW_WIDTH
-    };
-    let u = Pt::new(lenfact * arrowsize * ARROW_LENGTH, 0.0);
-    let v = Pt::new(-u.y * arrowwidth, u.x * arrowwidth);
-    let q = u; // q = p + u with p at the origin
-    let base_left = Pt::new(-v.x, -v.y);
-    let base_right = v;
-    let tip = Pt::new(-u.x, -u.y);
-    let shape = miter_shape(base_left, tip, base_right, penwidth);
-    let delta_tip = shape[0].sub(tip);
-    let delta_base = Pt::new(-penwidth / 2.0, 0.0); // cosPhi = -1 (tip towards -x)
-    // the non-INV branch
-    let q = q.sub(delta_tip);
-    let q = q.sub(delta_base);
-    let full_length = q.x;
-    let overlap = penwidth / 2.0; // overlap_at_base (no ARR_MOD_INV)
-    full_length - overlap
-}
-
-const ARR_TYPE_NONE: u32 = 0;
-const ARR_TYPE_NORM: u32 = 1;
-const ARR_MOD_INV: u32 = 1 << 5;
-
-/// `arrow_match_name` (arrows.c:163-194): up to four arrow spellings packed
-/// 8 bits apart; unknown names keep what was parsed so far.
-fn arrow_match_name(name: &str) -> Option<u32> {
-    let one = |_rest: &str| -> Option<(u32, usize)> {
-        // the Arrownames table (arrows.c:79-101), longest-modified spellings
-        // folded to their type plus the INV/LEFT/RIGHT mods plain reports
-        const NAMES: &[(&str, u32)] = &[
-            ("box", 4),
-            ("crow", 2),
-            ("curve", 7),
-            ("diamond", 5),
-            ("empty", ARR_TYPE_NORM | ARR_MOD_INV),
-            ("gap", 8),
-            ("half", 8 | (1 << 4)),
-            ("inv", ARR_TYPE_NORM | ARR_MOD_INV),
-            ("tee", 3),
-            ("dot", 6),
-            ("normal", ARR_TYPE_NORM),
-            ("none", ARR_TYPE_NONE),
-            ("odot", 6 | (1 << 4)),
-            ("obox", 4 | (1 << 4)),
-            ("odiamond", 5 | (1 << 4)),
-            ("onormal", ARR_TYPE_NORM | (1 << 4)),
-            ("otee", 3 | (1 << 4)),
-            ("ocrow", 2 | (1 << 4)),
-            ("ocurve", 7 | (1 << 4)),
-        ];
-        for (spelling, flag) in NAMES {
-            if let Some(idx) = name.strip_prefix(*spelling) {
-                let _ = idx;
-                return Some((*flag, spelling.len()));
-            }
-        }
-        None
-    };
-    let mut rest = name;
-    let mut flag = 0u32;
-    let mut i = 0usize;
-    while !rest.is_empty() && i < 4 {
-        let Some((f, used)) = one(rest) else {
-            return None; // unknown: C warns and keeps what it has
-        };
-        if f & 0xF == 8 && i == 3 {
-            // a trailing GAP is dropped
-        } else if f & 0xF != 0 {
-            flag |= f << (i * 8);
-            i += 1;
-        }
-        rest = &rest[used..];
-    }
-    Some(flag)
-}
-
 /// `arrow_flags` (arrows.c:215-246) reduced to plain's inputs: the graph
 /// directedness plus `dir`/`arrowhead`/`arrowtail`. Resolved at clip time,
-/// like C's `arrow_clip`, so a failed layout never touches it.
-fn arrow_flags(g: &Graph, eidx: usize) -> io::Result<(u32, u32)> {
-    let directed = g.kind == GraphKind::Digraph;
-    let mut sflag = ARR_TYPE_NONE;
-    let mut eflag = if directed {
-        ARR_TYPE_NORM
-    } else {
-        ARR_TYPE_NONE
+/// like C's `arrow_clip`, so a failed layout never touches it.  The name
+/// grammar is the shared one (`common::spline::arrow_flags_warned`), so every
+/// spelling in `Arrowsynonyms`/`Arrowmods`/`Arrownames` resolves here —
+/// `vee`, `pen`, `icurve`, `invempty`, `ediamond`, `ltee`, `rtee`, …
+/// An unknown spelling is C's `agwarningf` + keep-what-matched, on stderr
+/// like the `-Tsvg` path's copy.
+fn arrow_flags(g: &Graph, eidx: usize) -> (u32, u32) {
+    let attr = |name: &str| {
+        let v = late_nnstring(g.edge_attr(&[], eidx, name), "");
+        if v.is_empty() {
+            None
+        } else {
+            Some(v.to_string())
+        }
     };
-    let dir = late_nnstring(g.edge_attr(&[], eidx, "dir"), "");
-    if !dir.is_empty() {
-        match dir.to_ascii_lowercase().as_str() {
-            "forward" => {
-                sflag = ARR_TYPE_NONE;
-                eflag = ARR_TYPE_NORM;
-            }
-            "back" => {
-                sflag = ARR_TYPE_NORM;
-                eflag = ARR_TYPE_NONE;
-            }
-            "both" => {
-                sflag = ARR_TYPE_NORM;
-                eflag = ARR_TYPE_NORM;
-            }
-            "none" => {
-                sflag = ARR_TYPE_NONE;
-                eflag = ARR_TYPE_NONE;
-            }
-            _ => {}
-        }
+    let ((sflag, eflag), warn) = crate::common::spline::arrow_flags_warned(
+        g.kind == GraphKind::Digraph,
+        attr("dir").as_deref(),
+        attr("arrowhead").as_deref(),
+        attr("arrowtail").as_deref(),
+    );
+    if let Some(w) = warn.as_deref() {
+        // C: `agwarningf("Arrow type \"%s\" unknown - ignoring\n")` from
+        // `arrow_match_name` (arrows.c:206), then the slots that matched are
+        // used; the text already carries C's exact bytes
+        crate::common::warn_stderr(w);
     }
-    if eflag == ARR_TYPE_NORM {
-        let head = late_nnstring(g.edge_attr(&[], eidx, "arrowhead"), "");
-        if !head.is_empty() {
-            match arrow_match_name(head) {
-                Some(f) => eflag = f,
-                None => {
-                    return Err(io::Error::other(format!(
-                        "arrow type \"{head}\" is not ported in this build"
-                    )));
-                }
-            }
-        }
-    }
-    if sflag == ARR_TYPE_NORM {
-        let tail = late_nnstring(g.edge_attr(&[], eidx, "arrowtail"), "");
-        if !tail.is_empty() {
-            match arrow_match_name(tail) {
-                Some(f) => sflag = f,
-                None => {
-                    return Err(io::Error::other(format!(
-                        "arrow type \"{tail}\" is not ported in this build"
-                    )));
-                }
-            }
-        }
-    }
-    Ok((sflag, eflag))
+    (sflag, eflag)
 }
 
-/// `arrow_length` (arrows.c:253-283): the sum over the four packed arrows.
+/// `arrow_length` (arrows.c:253-283): the per-slot `Arrowtypes` table walk,
+/// shared with the dot router (`common::spline::arrow_length`).
 fn arrow_length(flag: u32, penwidth: f64, arrowsize: f64) -> f64 {
-    if arrowsize == 0.0 {
-        return 0.0;
-    }
-    let mut length = 0.0;
-    for i in 0..4u32 {
-        let f = (flag >> (i * 8)) & 0xF;
-        match f {
-            0 => {}
-            1 => length += arrow_normal_length(1.0, arrowsize, penwidth),
-            8 => length += 0.5 * arrowsize * ARROW_LENGTH, // ARR_TYPE_GAP
-            _ => return f64::NAN,                          // other arrow types are not ported
-        }
-    }
-    length
+    crate::common::spline::arrow_length(penwidth, arrowsize, flag)
 }
 
 /// `arrowEndClip` (arrows.c:285-312): pull the head end in by the arrow
@@ -3367,19 +3183,13 @@ fn clip_and_install(
     // `arrow_clip` (splines.c:97-135): swapEnds and splineMerge are false in
     // the neato path; the flags resolve here, at clip time
     #[allow(clippy::collapsible_if)]
-    let (sflag, eflag) = arrow_flags(g, eidx)?;
+    let (sflag, eflag) = arrow_flags(g, eidx);
     if sflag != 0 {
         let slen = arrow_length(sflag, e.penwidth, e.arrowsize);
-        if slen.is_nan() {
-            return Err(io::Error::other("arrow type is not ported in this build"));
-        }
         start = arrow_start_clip(ps, start, end, slen, &mut bez);
     }
     if eflag != 0 {
         let elen = arrow_length(eflag, e.penwidth, e.arrowsize);
-        if elen.is_nan() {
-            return Err(io::Error::other("arrow type is not ported in this build"));
-        }
         end = arrow_end_clip(ps, end, start, elen, &mut bez);
     }
     // copy ps[start..end+4], growing the bbox per segment (splines.c:300-315)
@@ -5006,13 +4816,15 @@ fn build(g: &Graph) -> io::Result<Model> {
             "the scale attribute's position scaling is not ported in this build",
         ));
     }
-    if rankdir != 0 {
-        // the LR/BT/RL rotations of the drawing (translate_drawing,
-        // poly_inside's ccwrotatepf) are not ported
-        return Err(io::Error::other(
-            "rankdir rotations are not ported in this build",
-        ));
-    }
+    // `rankdir` is INERT on the nop path: the neato plugin registers
+    // `neatogen_features = {0}` (gvlayout_neato_layout.c:117), so
+    // `graph_init` runs with `use_rankdir = false` and `GD_flip` stays 0,
+    // and `neato_layout`'s nop branch calls `gv_postprocess(g, 0)` — the
+    // `translate_drawing` rotation (postproc.c:680-697) needs
+    // `allowTranslation`.  Only the sizing half (input.c:642-656) is
+    // observable, and `init_node` already applies it.  Probed: `-Knop1
+    // -Tplain -Grankdir=LR` prints the TB geometry.
+    let _ = rankdir;
     // `user_pos`'s division: `ND_pos` is the attribute in inches
     for (id, _) in g.iter_nodes() {
         if let Some(p) = pos_of(id) {

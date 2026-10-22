@@ -709,3 +709,72 @@ fn nop_cluster_geometry_is_refused_loudly() {
         assert!(err.contains(needle), "{fmt} {src:?}: stderr {err:?} must name {needle:?}");
     }
 }
+
+/// `arrow_length`'s `Arrowtypes` table walk (arrows.c:253-283) is the whole
+/// per-type set — `normal`, `crow`, `tee`, `box`, `diamond`, `dot`,
+/// `curve`, `gap` — each with its own penwidth term (`tee`'s two
+/// `polygon_extend_over_polyline` quirk included), so every spelling in
+/// `Arrownames` clips the routed spline identically, on both sides of the
+/// edge (`dir=both`), and in a self arc.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_clips_every_arrow_type() {
+    for name in [
+        "normal", "crow", "tee", "box", "diamond", "dot", "curve", "none", "inv", "vee",
+        "pen", "empty", "mpty", "icurve", "invempty", "odot", "obox", "odiamond", "onormal",
+        "otee", "ocrow", "ocurve", "ediamond", "ltee", "rtee", "lcrow", "rcrow", "halfopen",
+    ] {
+        let g = format!(
+            "digraph G {{ a [pos=\"0,0!\"]; b [pos=\"216,0!\"]; \
+             a -> b [arrowhead={name}, arrowtail={name}, dir=both]; \
+             b -> b [arrowhead={name}]; }}"
+        );
+        pin_args(&["-Knop1", "-Tplain"], &g);
+        pin_args(&["-Knop1", "-Tdot"], &g);
+    }
+}
+
+/// The `ARR_MOD_INV` arm overlaps the *tip* by the length at which the arrow's
+/// width equals the penwidth (`arrow_length_normal`, arrows.c:1216-1221);
+/// the non-INV arm uses `penwidth/2` at the base.  Probed: `inv` pulls the
+/// stem to x=0.78541 where `normal` stops at 0.81849 on the same edge.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_inv_arrow_uses_the_tip_overlap() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; \
+             a -> b [arrowhead=inv]; }";
+    pin_args(&["-Knop1", "-Tplain"], g);
+    pin_args(&["-Knop1", "-Tdot"], g);
+}
+
+/// An unknown spelling keeps the slots matched so far and warns
+/// `Warning: Arrow type "<rest>" unknown - ignoring` on stderr
+/// (arrows.c:206) — stdout still carries the clipped spline.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_unknown_arrow_name_warns_and_renders() {
+    for value in ["dotdot", "zzz", "normal junk", "dot normal", "none normal"] {
+        let g = format!(
+            "digraph G {{ a [pos=\"0,0!\"]; b [pos=\"216,0!\"]; \
+             a -> b [arrowhead=\"{value}\"]; }}"
+        );
+        pin_args(&["-Knop1", "-Tplain"], &g);
+        pin_args(&["-Knop1", "-Tdot"], &g);
+    }
+}
+
+/// The reference SIGABRTs (`full_base_width > 0` in `arrow_length_crow`,
+/// arrows.c:1353) on `crow` with `penwidth=0`: a Graphviz crash, out of the
+/// byte contract, so the port renders.  Pinned as the reference's shape only
+/// (rc 134, empty stdout) so a future C change is noticed.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_crow_penwidth_zero_is_a_reference_abort() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"216,0!\"]; \
+             a -> b [arrowhead=crow, penwidth=0]; }";
+    let expected = run(&oracle(), &["-Knop1", "-Tplain"], g);
+    // SIGABRT kills the process, so `status.code()` is None (the shell
+    // reports 134 = 128 + 6)
+    assert_eq!(expected.code, None, "reference must abort on SIGABRT");
+    assert!(expected.stdout.is_empty(), "reference must write no bytes");
+}

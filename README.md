@@ -198,6 +198,20 @@ be held by the model: C echoes the raw bytes, the port refuses. An
 unterminated quote as the whole input is silently accepted by C and refused
 loudly by the port; every other placement matches C.
 
+**Arrow types.** `arrow_length`'s `Arrowtypes` table walk is ported in
+full — `normal`, `crow`, `tee`, `box`, `diamond`, `dot`, `curve` and the
+`gap`/none sentinel, each with its own penwidth term — and the name grammar
+is C's `Arrowsynonyms`/`Arrowmods`/`Arrownames` chain, so `vee`, `pen`,
+`empty`, `inv`, `icurve`, `invempty`, `odot`/`obox`/`odiamond`,
+`ediamond`, `ltee`/`rtee`/`lcrow`/`rcrow` and the rest clip the routed
+spline identically on `-Tplain` and `-Tdot` (1 280 pinned legs over both nop
+levels × five formats × four edge shapes, plus a 1 220-leg penwidth/arrowsize
+sweep). An unknown spelling warns `Warning: Arrow type "…" unknown - ignoring`
+and keeps the slots that matched, like C. `crow` with `penwidth=0` is the one
+remaining shape: the reference aborts on `full_base_width > 0`
+(arrows.c:1353), so it is a Graphviz crash and out of the byte contract — the
+port renders.
+
 **Label geometry.** Named entities outside HTML labels, `\L` in record
 fields, and record-vs-HTML precedence follow the same rules as the M1 label
 work. The nop family's `xlabel` placement and cluster drawing are unported

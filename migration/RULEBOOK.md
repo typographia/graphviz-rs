@@ -2288,3 +2288,32 @@ Ordered entry work, from the M0 ledger / final review:
   Battery: release + `--ignored` green, clippy 0, wasm builds, `gate-fdp`
   4/640 (stdout), `gate-all` 3/5 120 (g047 now byte-equal on stderr and both
   sides exit 1).
+- 2026-10-22 **ARROW-LENGTH WAVE** — the last loud refusal on the plain
+  renderer's routed edges.  `plain.rs` carried an M0 reduction of
+  `arrow_length` that knew only `normal` and the `gap` sentinel and returned
+  `NaN` for everything else (the caller turned that into `arrow type is not
+  ported`), so `arrowhead=dot|vee|box|crow|tee|diamond|odot|…` refused on
+  `-Tplain`/`-Tdot`; `inv` also clipped silently wrong because the local
+  `arrow_normal_length` hard-coded `overlap_at_base`.  Replaced with the
+  shared transcription already in `common/spline.rs` (the full
+  `Arrowtypes[]` walk: `normal`, `crow`, `tee` with its
+  `polygon_extend_over_polyline` double-count, `box`/`curve` `penwidth/2`,
+  `dot` `penwidth`, `diamond`'s `2*full_length`, and the `ARR_MOD_INV`
+  `overlap_at_tip` arm), and the local flattened name table with
+  `common::spline::arrow_flags_warned` — so `vee`, `pen`, `icurve`,
+  `invempty`, `ediamond`, `ltee`/`rtee`/`lcrow`/`rcrow`, `halfopen` and
+  the deprecated `empty`/`mpty` spellings all resolve, `dir` is matched
+  case-sensitively like C's `streq`, and an unknown spelling prints C's
+  `Warning: Arrow type "…" unknown - ignoring` on stderr (the same
+  `warn_stderr` the `-Tsvg` path uses) instead of refusing.  Verified:
+  1 280 legs (nop1/nop2 × plain/dot/svg/gv/canon × 32 spellings ×
+  head/tail/both/self) byte-identical in stdout, stderr and rc; 270-leg and
+  1 220-leg penwidth/arrowsize sweeps identical except `crow`+`penwidth=0`,
+  where the reference dies on `full_base_width > 0` (arrows.c:1353, SIGABRT
+  — a Graphviz crash, out of contract; the port renders and the pin records
+  the reference's shape).  Corpus: nop sweep unchanged at 924/1 000 (its 76
+  legs are the pre-existing `rects`/cluster/xlabel boundaries), 8-engine
+  sweep 3 987/4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.  Pins:
+  `nop_clips_every_arrow_type`, `nop_inv_arrow_uses_the_tip_overlap`,
+  `nop_unknown_arrow_name_warns_and_renders`,
+  `nop_crow_penwidth_zero_is_a_reference_abort`.
