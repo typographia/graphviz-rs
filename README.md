@@ -144,6 +144,19 @@ The nop family's `-Tdot` also attaches the placed geometry now — C's
 `-Tplain` page carries. 600 nop legs (nop1/nop2 × 100 graphs × plain/dot/svg)
 are byte-identical; the root graph label stays unported (loud on `-Tsvg`).
 
+**Overlap adjustment.** `adjustNodes` (adjust.c:999) runs under `-Knop1`
+only, after the edge scan and before `compute_bb`, and the nop path now uses
+the same `layout::neato::adjust` port the placed engines do. `normalize` and
+`scale` apply before the mode is consulted, so they move the drawing under
+the default `overlap` too. `overlap=true|false|voronoi|scale|compress|scalexy|
+ipsep|oscale` (plus `sep`/`esep`/`voro_margin`) are byte-identical on
+`-Tplain` and `-Tdot`; `prism` takes C's warn-and-rebind-to-voronoi path and
+an unknown spelling its warn-and-use-false path. `overlap=vpsc` and the
+`ortho*`/`portho*` family stay loud boundaries — their solvers are the same
+W5c gap the placed engines carry. The emit-side `-Tsvg` path builds its own
+rows and has no copy of the solver, so it refuses `overlap` (non-default),
+`normalize` and `scale` loudly rather than drawing unadjusted positions.
+
 **Loud refusals (P24).** An unported output format with `-o f` leaves an **empty `f`**
 behind (C opens the file before rendering; exit 1, error on stderr). `-O`, `-c` and `-P` are
 implemented: `-O` writes `<input>.<fmt>` (`.n` for the n-th graph of one

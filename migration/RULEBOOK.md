@@ -2317,3 +2317,36 @@ Ordered entry work, from the M0 ledger / final review:
   `nop_clips_every_arrow_type`, `nop_inv_arrow_uses_the_tip_overlap`,
   `nop_unknown_arrow_name_warns_and_renders`,
   `nop_crow_penwidth_zero_is_a_reference_abort`.
+- 2026-10-22 **NOP ADJUST WAVE** — `adjustNodes` (adjust.c:999) was a loud
+  refusal on the plain renderer and a silent divergence on the emit path.
+  `init_nop(g, 1)` reaches it only under `Nop == 1` with no background
+  (neatoinit.c:539), after the edge scan and before `compute_bb`, and
+  `removeOverlapWith` runs `normalize` + `simpleScale` *before* the mode is
+  consulted (adjust.c:905-907) — so `-Knop1 -Gnormalize=45` was silently
+  wrong (no refusal, different page) and `-Gscale=2` refused.  The whole
+  family was already ported for the placed engines
+  (`layout/neato/adjust.rs`, W5); `plain::build` now calls the same
+  `adjust_nodes` with rows built from the model (width/height in inches,
+  `NodeShape` from the node's `PolyInfo`/`Field`, `|edgelabel|` names,
+  `first_out_edge` for `normalize`), prints the mode diagnostics eagerly
+  through `warn_stderr`/`err_stderr` (C raises them at parse time) and
+  writes the moved positions back into `ND_pos`.  `PolyInfo` gained
+  `regular` (`poly->regular`, shapes.c:1953/:3170) for `makePoly`'s CIRCLE
+  kind.  Closed: `overlap=true|false|voronoi|scale|compress|scalexy|ipsep|
+  oscale`, `prism` (warn + rebind to voronoi), unknown spellings (warn +
+  use false), `normalize`, `scale`, `sep`/`esep`/`voro_margin`.  Still
+  loud: `overlap=vpsc` and the eight `ortho*`/`portho*` modes (the W5c
+  solvers, the same boundary the placed engines carry).  The emit-side
+  `-Tsvg` path builds its own rows and has no solver copy, so it now refuses
+  any adjusting attribute (`overlap` non-default, `normalize`, `scale`)
+  instead of silently drawing the unadjusted page — gated on the layout
+  having placed, because `init_nop` returns before the adjust on a missing
+  `pos` and C still renders that failure page.  Verified: 308/312 random
+  overlap legs (4 = C's own `inf` coordinates, caught by the existing
+  non-finite guard, and one reference SIGABRT on `scalexy`), 72-leg
+  engine×format×mode edge matrix (one-node early return, failed layout,
+  nop2 inertness, prism warnings), nop sweep unchanged at 924/1 000 and the
+  8-engine sweep at 3 987/4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.  Pins:
+  `nop1_applies_the_overlap_adjustment`, `nop1_applies_normalize_and_scale`,
+  `nop2_ignores_the_adjustment`, `nop1_overlap_warnings_follow_the_c_order`,
+  `nop_svg_refuses_the_adjustment`.

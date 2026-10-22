@@ -778,3 +778,103 @@ fn nop_crow_penwidth_zero_is_a_reference_abort() {
     assert_eq!(expected.code, None, "reference must abort on SIGABRT");
     assert!(expected.stdout.is_empty(), "reference must write no bytes");
 }
+
+/// `adjustNodes` (adjust.c:999) runs `normalize`, `simpleScale` and the
+/// overlap solvers before `compute_bb`, so under `-Knop1` every node
+/// position (and therefore the page) depends on it.  The nop path now uses
+/// the same `layout::neato::adjust` port the placed engines do, so every
+/// implemented mode is byte-identical.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop1_applies_the_overlap_adjustment() {
+    // overlapping nodes: a 3x3 grid packed into 12pt
+    let body = "a [pos=\"0,0!\"]; b [pos=\"10,0!\"]; c [pos=\"20,0!\"]; \
+                d [pos=\"0,10!\"]; e [pos=\"10,10!\"]; f [pos=\"20,10!\"]; \
+                g [pos=\"0,20!\"]; h [pos=\"10,20!\"]; i [pos=\"20,20!\"]; \
+                a -> b; b -> c; a -> d; d -> e; e -> f; b -> e; e -> h; h -> i";
+    for mode in [
+        "false", "voronoi", "scale", "compress", "scalexy", "ipsep", "oscale", "true",
+    ] {
+        let g = format!("digraph G {{ overlap={mode}; {body} }}");
+        pin_args(&["-Knop1", "-Tplain"], &g);
+        pin_args(&["-Knop1", "-Tdot"], &g);
+    }
+    // sep/esep/voro_margin feed the polygon expansion
+    for extra in ["sep=3", "esep=+4,2", "voro_margin=0.3"] {
+        let g = format!("digraph G {{ overlap=false; {extra}; {body} }}");
+        pin_args(&["-Knop1", "-Tplain"], &g);
+    }
+}
+
+/// `normalize` (adjust.c:722-764) and `simpleScale` (adjust.c:870-894) run
+/// BEFORE the mode is consulted, so they apply under the default `overlap`
+/// too: the first node moves to the origin, the drawing rotates, and every
+/// position scales.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop1_applies_normalize_and_scale() {
+    let body = "a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; c [pos=\"36,40!\"]; \
+                a -> b; b -> c; a -> c";
+    for extra in ["normalize=45", "normalize=true", "normalize=-90", "scale=2", "scale=2,3"] {
+        let g = format!("digraph G {{ {extra}; {body} }}");
+        pin_args(&["-Knop1", "-Tplain"], &g);
+        pin_args(&["-Knop1", "-Tdot"], &g);
+    }
+}
+
+/// `init_nop(g, 1)` is the nop branch's only call and the adjust is gated on
+/// `Nop == 1` inside it (neatoinit.c:539), so `-Knop2` ignores the
+/// attribute entirely — no movement and no mode warning.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop2_ignores_the_adjustment() {
+    let body = "a [pos=\"0,0!\"]; b [pos=\"10,0!\"]; c [pos=\"20,10!\"]; a -> b; b -> c";
+    for extra in ["overlap=false", "overlap=prism", "scale=2", "normalize=45"] {
+        let g = format!("digraph G {{ {extra}; {body} }}");
+        pin_args(&["-Knop2", "-Tplain"], &g);
+        pin_args(&["-Knop2", "-Tdot"], &g);
+    }
+}
+
+/// The mode parse warns on stderr at raise time (`Overlap value "prism"
+/// unsupported - ignored`, `Unrecognized overlap value "bogus" - using
+/// false`) and returns before it for fewer than two nodes (adjust.c:990).
+/// A layout that never placed (a missing `pos`) returns from `init_nop`
+/// before the adjust (neatoinit.c:527-533) and renders without a warning.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop1_overlap_warnings_follow_the_c_order() {
+    let two = "digraph G { a [pos=\"0,0!\"]; b [pos=\"10,0!\"]; a -> b }";
+    for extra in ["overlap=prism", "overlap=prism0", "overlap=bogus", "overlap=scale=2"] {
+        pin_args(&["-Knop1", "-Tplain"], &format!("digraph G {{ {extra}; a [pos=\"0,0!\"]; b [pos=\"10,0!\"]; a -> b }}"));
+    }
+    // one node: the early return precedes the parse, so no warning
+    pin_args(&["-Knop1", "-Tplain"], "digraph G { overlap=prism; a [pos=\"0,0!\"] }");
+    // failed layout: no adjustment, no warning
+    pin_args(&["-Knop1", "-Tplain"], "digraph G { overlap=prism; a; b; a -> b }");
+    let _ = two;
+}
+
+/// The emit-side svg path builds its own rows and has no copy of the solver,
+/// so an attribute that would move a node is refused there (P24) instead of
+/// drawn at the unadjusted positions.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_svg_refuses_the_adjustment() {
+    let body = "a [pos=\"0,0!\"]; b [pos=\"10,0!\"]; a -> b";
+    for (extra, needle) in [
+        ("overlap=false", "overlap attribute's node adjustment"),
+        ("normalize=45", "normalize attribute's rotation"),
+        ("scale=2", "scale attribute's position scaling"),
+    ] {
+        let g = format!("digraph G {{ {extra}; {body} }}");
+        let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Knop1", "-Tsvg"], &g);
+        assert_eq!(got.code, Some(1), "{extra} must exit 1");
+        assert!(got.stdout.is_empty(), "{extra} must write no bytes");
+        let err = String::from_utf8_lossy(&got.stderr);
+        assert!(err.contains(needle), "{extra}: stderr {err:?} must name {needle:?}");
+    }
+    // the default overlap still renders
+    let g = format!("digraph G {{ overlap=true; {body} }}");
+    pin_args(&["-Knop1", "-Tsvg"], &g);
+}

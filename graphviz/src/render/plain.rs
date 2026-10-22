@@ -19,9 +19,12 @@
 //!    numbers divided by `PSinputscale` (72) — cached by
 //!    [`crate::gvc::layout`] in
 //!    [`crate::cgraph::model::Layout::pos_attr`].
-//! 3. **`init_nop(g, 1)`** (neatoinit.c:509): `adjustNodes` is a no-op for
-//!    the default `overlap` value (`adjustMode[0]` is `AM_NONE`,
-//!    adjust.c:776); `compute_bb` (utils.c:633) over the node boxes;
+//! 3. **`init_nop(g, 1)`** (neatoinit.c:509): `adjustNodes`
+//!    (adjust.c:999) - the shared `layout::neato::adjust` port, run after
+//!    the edge scan; `normalize`/`scale` move the positions even for the
+//!    default `overlap` (`adjustMode[0]` is `AM_NONE`, adjust.c:776), and
+//!    the overlap solvers follow.  Then `compute_bb` (utils.c:633) over the
+//!    node boxes;
 //!    `neato_translate` (neatosplines.c:992) moves the bbox LL to the
 //!    origin; `neato_set_aspect` (neatosplines.c:1111) assigns
 //!    `ND_coord = 72 * ND_pos`; `spline_edges0` routes straight-line Béziers
@@ -51,8 +54,9 @@
 //!
 //! # M0 boundaries (each fails loudly rather than faking numbers)
 //!
-//! Non-default `overlap` adjustment, `ratio` scaling, `splines` values
-//! other than the neato straight line, and `shapefile` images. The
+//! `overlap=vpsc` and the `ortho*`/`portho*` modes (the W5c solvers),
+//! `ratio` scaling, `splines` values other than the neato straight line,
+//! and `shapefile` images. The
 //! root graph label is not placed (the `-Tsvg` path refuses it loudly; on
 //! this page it has no visible effect). Cluster registration is ported for
 //! the bounding box (a
@@ -746,6 +750,10 @@ struct PolyInfo {
     /// `poly->option.fixedshape` (`fixedsize=shape`); affects only rendering
     #[allow(dead_code)]
     fixedshape: bool,
+    /// poly->regular (shapes.c:1953 template || regular; point_init hard-sets
+    /// it, shapes.c:3170).  The overlap adjustment reads it for the CIRCLE
+    /// kind (poly.c:140).
+    regular: bool,
     vertices: Vec<Pt>,
 }
 
@@ -1984,6 +1992,7 @@ fn poly_init(n: &mut NodeGeom, attrs: &NodeAttrs) {
             peripheries,
             sides,
             fixedshape,
+            regular,
             vertices,
         }));
         return;
@@ -2111,6 +2120,7 @@ fn poly_init(n: &mut NodeGeom, attrs: &NodeAttrs) {
         peripheries,
         sides,
         fixedshape,
+        regular,
         vertices,
     }));
 }
@@ -2173,6 +2183,8 @@ fn point_init(n: &mut NodeGeom, attrs: &NodeAttrs) {
         peripheries,
         sides: 2,
         fixedshape: false,
+        // poly->regular = true (shapes.c:3170) - the CIRCLE kind
+        regular: true,
         vertices,
     }));
 }
@@ -4674,6 +4686,113 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str, latin1: 
     })
 }
 
+/// adjustNodes (adjust.c:999-1002) for the nop path.  init_nop calls it only
+/// when `adjust && Nop == 1 && !haveBackground` (neatoinit.c:539) - so under
+/// `-Knop1` with no background image.  normalize and simpleScale run before
+/// the mode is consulted (adjust.c:905-907), which is why they apply even for
+/// the default `overlap`; the overlap solvers themselves are the shared
+/// layout::neato::adjust port (W5).
+fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io::Result<()> {
+    use crate::layout::neato::adjust::{self, AdjustAttrs, AdjustNode};
+    use crate::layout::neato::poly::NodeShape;
+
+    // the `agnnodes(G) < 2` early return (adjust.c:990, :903) precedes the
+    // mode parse, so a one-node graph never even warns
+    if g.layout.nop_level != 1 || nodes.len() < 2 {
+        return Ok(());
+    }
+    let mut rows: Vec<AdjustNode> = Vec::with_capacity(nodes.len());
+    let mut positions: Vec<(f64, f64)> = Vec::with_capacity(nodes.len());
+    for n in nodes.iter() {
+        let attrs = NodeAttrs { g, id: n.id };
+        let samplepoints = attrs
+            .get("samplepoints")
+            .and_then(crate::common::strconv::c_strtol)
+            .map(|v| v as i64);
+        let round = |regular: bool| NodeShape::Round {
+            width_in: n.width,
+            height_in: n.height,
+            samplepoints,
+            regular,
+        };
+        let shape = match (&n.info, n.shape.kind) {
+            (Some(ShapeInfo::Record(f)), _) => NodeShape::Record {
+                b: ((f.b_ll.x, f.b_ll.y), (f.b_ur.x, f.b_ur.y)),
+            },
+            (Some(ShapeInfo::Poly(p)), _) if p.sides >= 3 => NodeShape::Polygon {
+                vertices: p.vertices.iter().map(|v| (v.x, v.y)).collect(),
+                regular: p.regular,
+                is_box_name: n.shape.name == "box",
+                is_polygon_name: n.shape.name == "polygon",
+                samplepoints,
+            },
+            (Some(ShapeInfo::Poly(p)), _) => round(p.regular),
+            (Some(ShapeInfo::Point(p)), _) => round(p.regular),
+            // no shape info: only the epsf arm, refused in init_node
+            (None, _) => round(false),
+        };
+        rows.push(AdjustNode {
+            pos: (n.pos.x, n.pos.y),
+            width_in: n.width,
+            height_in: n.height,
+            shape,
+            // ND_clust is never set on a nop node (nop_init_graphs keeps
+            // clusters in GD_clust)
+            is_cluster: false,
+            is_lnode: n.name.starts_with("|edgelabel|"),
+        });
+        positions.push((n.pos.x, n.pos.y));
+    }
+    // normalize's reference edge (adjust.c:739-742): the first node in
+    // creation order with an out-edge, taking its first out-edge
+    let mut first_out_edge = None;
+    'outer: for (pos, n) in nodes.iter().enumerate() {
+        for e in edges {
+            if e.tail == n.id {
+                first_out_edge = Some((pos, e.head));
+                break 'outer;
+            }
+        }
+    }
+    let read = |name: &str| g.attr(&[], AttrCat::Graph, name).map(str::to_string);
+    let (normalize, scale, sep, esep, voro_margin) = (
+        read("normalize"),
+        read("scale"),
+        read("sep"),
+        read("esep"),
+        read("voro_margin"),
+    );
+    let attr = AdjustAttrs {
+        normalize: normalize.as_deref(),
+        scale: scale.as_deref(),
+        sep: sep.as_deref(),
+        esep: esep.as_deref(),
+        voro_margin: voro_margin.as_deref(),
+        first_out_edge,
+    };
+    let overlap = read("overlap");
+    let mut diag: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
+    let moved = adjust::adjust_nodes(&rows, &mut positions, overlap.as_deref(), &attr, &mut diag)
+        .map_err(|f| match f {
+            crate::layout::LayoutFailure::UnimplementedFeature { feature, anchor } => {
+                io::Error::other(format!("{feature} is not implemented in this build ({anchor})"))
+            }
+            other => io::Error::other(format!("{other:?}")),
+        })?;
+    // C prints through agwarningf/agerrorf at raise time (adjust.c:828, :843)
+    for (level, text) in diag {
+        match level {
+            crate::layout::DiagLevel::Err => crate::common::err_stderr(&text),
+            crate::layout::DiagLevel::Warn => crate::common::warn_stderr(&text),
+        }
+    }
+    if moved {
+        for (n, p) in nodes.iter_mut().zip(positions) {
+            n.pos = Pt::new(p.0, p.1);
+        }
+    }
+    Ok(())
+}
 /// The `neato_layout` `Nop` branch plus `gv_postprocess`, up to the state
 /// `write_plain` prints.
 fn build(g: &Graph) -> io::Result<Model> {
@@ -4788,32 +4907,12 @@ fn build(g: &Graph) -> io::Result<Model> {
     if failed {
         return Ok(model);
     }
-    // `adjustNodes` (adjust.c:999): the default `overlap` value is AM_NONE
-    if let Some(overlap) = g.attr(&[], AttrCat::Graph, "overlap")
-        && !overlap.is_empty()
-        && !mapbool(overlap)
-    {
-        return Err(io::Error::other(
-            "overlap adjustment is not ported in this build",
-        ));
-    }
     // `_neato_set_aspect`: only `ratio` scales
     if let Some(ratio) = g.attr(&[], AttrCat::Graph, "ratio")
         && !ratio.is_empty()
     {
         return Err(io::Error::other(
             "ratio scaling is not ported in this build",
-        ));
-    }
-    // P24/`simpleScale` (adjust.c:870-894): `scale` rescales the node
-    // positions inside `adjustNodes`, reached only under nop1 (and only with
-    // two or more nodes); the `graph` line's numbers would change
-    if g.layout.nop_level == 1
-        && g.iter_nodes().count() >= 2
-        && super::super::rich::simple_scale_applies(g)
-    {
-        return Err(io::Error::other(
-            "the scale attribute's position scaling is not ported in this build",
         ));
     }
     // `rankdir` is INERT on the nop path: the neato plugin registers
@@ -4831,6 +4930,9 @@ fn build(g: &Graph) -> io::Result<Model> {
             model.nodes[id].pos = Pt::new(p[0] / POINTS_PER_INCH, p[1] / POINTS_PER_INCH);
         }
     }
+    // `adjustNodes` (adjust.c:999, neatoinit.c:539): nop1 only, after the
+    // edge scan and before `compute_bb`
+    adjust_nop_nodes(g, &mut model.nodes, &model.edges)?;
     // `nop_init_graphs` (neatoinit.c:455-495): the clusters that declared a
     // `bb` attribute register here and fold into the bounding box
     model.clusters = collect_cluster_rows(g);

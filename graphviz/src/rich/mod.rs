@@ -2062,25 +2062,51 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         }
     }
 
-    // P24: `scale` (simpleScale, adjust.c:870-894) rescales every node
-    // position inside `adjustNodes`, which only nop1 reaches (init_nop's
-    // `adjust && Nop == 1`), and only with at least two nodes
-    // (removeOverlapWith's early return, adjust.c:903).
+    // P24: `adjustNodes` (adjust.c:999) runs `normalize`, `simpleScale` and
+    // the overlap solvers before any spline is routed, so every node
+    // position on this page depends on it.  `init_nop` reaches it only when
+    // `adjust && Nop == 1 && !haveBackground` (neatoinit.c:539) and only
+    // with at least two nodes (adjust.c:903).  The -Tplain/-Tdot model runs
+    // the shared port; this emit-side path builds its own rows and has no
+    // copy of the solver, so any attribute that would move a node is
+    // refused rather than rendered at the unadjusted positions.
     // Sanctioned over-refusal (P24, recorded): C's `simpleScale` multiplies
     // every position and returns "adjusted" even when nothing observably
     // moves (e.g. all `pos="0,0"`), so C renders while we refuse.  Deriving
     // "nothing moves" would mean re-evaluating every position's product
     // against ISZERO thresholds for no gate-covered case; the loud refusal is
     // the conservative side.
-    if boundary.is_none()
-        && graph.layout.nop_level == 1
-        && graph.iter_nodes().count() >= 2
-        && simple_scale_applies(graph)
-    {
-        boundary = Some(
-            "the scale attribute's position scaling is not implemented in this build"
-                .to_string(),
-        );
+    // init_nop returns -1 before the adjust when a node has no position
+    // (neatoinit.c:527-533), so a failed layout never reaches it - C still
+    // renders the failure page.
+    let placed = graph.iter_nodes().all(|(id, n)| {
+        graph.layout.pos_attr.get(id).copied().flatten().is_some()
+            || n.name.starts_with("cluster")
+    });
+    if boundary.is_none() && placed && graph.layout.nop_level == 1 && graph.iter_nodes().count() >= 2 {
+        let mut sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
+        let overlap = graph.attr(&[], AttrCat::Graph, "overlap");
+        let mode = crate::layout::neato::adjust::get_adjust_mode(overlap, &mut sink);
+        if mode.mode != crate::layout::neato::adjust::AdjustMode::None || !sink.is_empty() {
+            boundary = Some(
+                "the overlap attribute's node adjustment is not implemented in this build"
+                    .to_string(),
+            );
+        } else if simple_scale_applies(graph) {
+            boundary = Some(
+                "the scale attribute's position scaling is not implemented in this build"
+                    .to_string(),
+            );
+        } else if crate::layout::neato::adjust::angle_set(
+            graph.attr(&[], AttrCat::Graph, "normalize"),
+        )
+        .is_some()
+        {
+            boundary = Some(
+                "the normalize attribute's rotation is not implemented in this build"
+                    .to_string(),
+            );
+        }
     }
 
     // `job->rotation` — landscape orientation (`rotate`=90, `orientation`
