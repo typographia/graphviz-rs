@@ -1323,7 +1323,7 @@ fn parse_reclbl(
     label: &TextLabel,
     s: &str,
     lr: bool,
-    _flag: bool,
+    flag: bool,
     rv: &mut Field,
 ) -> bool {
     let html = label.html;
@@ -1402,6 +1402,13 @@ fn parse_reclbl(
         let c = match bytes.get(i) {
             Some(&c) => c,
             None => {
+                // shapes.c:3423: `(!*reclblp && !flag) || (mode & INPORT)`
+                // is a syntax error — only the top-level call may end at EOF,
+                // and never inside a `<port>`.  Without the `flag` guard an
+                // unterminated group (`{a|b`) parses as if it had closed.
+                if !flag || mode & INPORT != 0 {
+                    return false;
+                }
                 close_leaf!(true);
                 return true;
             }

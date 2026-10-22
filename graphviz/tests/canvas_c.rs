@@ -437,3 +437,33 @@ fn o_flag_writes_the_auto_named_file() {
     );
     std::fs::remove_dir_all(&dir).expect("cleanup");
 }
+
+// ---------------------------------------------------------------------------
+// record labels — the `flag` guard in `parse_reclbl` (shapes.c:3423)
+// ---------------------------------------------------------------------------
+
+/// An unterminated `{…}` group is a syntax error: C's `parse_reclbl` only
+/// accepts EOF in the top-level call (`!*reclblp && !flag`), so `record_init`
+/// raises `Error: bad label format {a|b`, re-parses the label as `\N`, draws
+/// the fallback page and leaves rc 1.  Before the guard the port treated the
+/// dangling group as closed (two fields, rc 0, a 59pt page).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn record_unterminated_group_is_a_bad_label_format() {
+    pin_fmt("-Tsvg", "digraph{a[shape=record,label=\"{a|b\"]}");
+}
+
+/// The other syntax errors `parse_reclbl` reports — a stray `}` or `>`, a `<`
+/// with no terminator, and a group mixed with text — all take the same
+/// `\N` fallback, rc and stderr included.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn record_syntax_errors_fall_back_to_the_node_name() {
+    for src in [
+        "digraph{a[shape=record,label=\"a|b}\"]}",
+        "digraph{a[shape=record,label=\"<a\"]}",
+        "digraph{a[shape=record,label=\"{a{b}}\"]}",
+    ] {
+        pin_fmt("-Tsvg", src);
+    }
+}

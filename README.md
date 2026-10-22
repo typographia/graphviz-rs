@@ -144,12 +144,13 @@ input, `noname.gv` for stdin, the `-o` name ignored), `-P` renders the plugin
 graph instead of the inputs (`'<internal>'` as the input name), and `-c` is
 the reference's own no-op in this static build.
 
-**Diagnostics (DEV-005, DEV-006).** On success paths the port prints an
+**Diagnostics (DEV-005).** On success paths the port prints an
 ordered subset of C's stderr: the once-per-process renderer warnings (entity
 width fallback, unknown arrow type, label-count summary) and the charset
-notices are absent. An unparseable record label prints `Error: bad label
-format` in C and exits 1 after rendering; the port renders the same page with
-exit 0. Both are stderr/exit-code only — output bytes match.
+notices are absent — stderr only, output bytes match. An unparseable record
+label is no longer in that class: `Error: bad label format` is raised at
+layout time, the label re-parses as `\N`, the fallback page matches byte for
+byte and the run exits 1 like C (DEV-006 closed, 2026-10-22).
 
 **Nondeterministic reference (DEV-004).** `-Tplain` after a non-ASCII first
 quoted character prints freed-buffer garbage in C; the port prints the

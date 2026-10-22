@@ -1700,6 +1700,23 @@ single-entry `gvlayout` plugin API:
       explicitly **not** pursued: it would reproduce a defect, not a
       behaviour.  Artifacts: report §6, `cross-validate/ref_nondet_probe.sh`.
 
+- 2026-10-22 **DEV-006 CLOSED** (post-M3 residual work, item B).
+  `digraph{a[shape=record,label="{a|b"]}` — the reference exits 1 with
+  `Error: bad label format {a|b`, re-parses the label as `\N` and draws the
+  62x45pt fallback page; the port exited 0 and drew the *unterminated* group
+  as if it had closed (two fields, 62x59pt).  The diagnostic plumbing was
+  never the problem — `dotinit`/`nodeinit`/`twopi`/`osage` all raise
+  `agerrorf`'s line at layout time — the parse itself was: C's
+  `parse_reclbl` rejects EOF unless it is the top-level call
+  (`(!*reclblp && !flag) || (mode & INPORT)`, shapes.c:3423), and the port's
+  copy carried the parameter as `_flag` and returned success on every EOF.
+  With the guard in place the parse fails, the layout call site prints, and
+  the `\N` tree drives both the sizing and the render re-derivation.  Pinned:
+  `-Tsvg/-Tplain/-Tdot/-Tcanon` byte-identical (815/96/170/67 B) with rc 1 and
+  identical stderr, plus 11 malformed-label shapes x dot/neato/fdp/twopi all
+  matching.  Pins: `canvas_c::record_unterminated_group_is_a_bad_label_format`
+  and `record_syntax_errors_fall_back_to_the_node_name`.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from
@@ -1747,7 +1764,7 @@ single-entry `gvlayout` plugin API:
 | DEV-003 | 2026-09-25 | wasm `convert` error path carries the failure reason only (chkPort warnings dropped) and returns a JS string: a JS consumer re-encodes the Latin-1-decoded text as UTF-8 (`E9` → `C3 A9`); lone JS surrogates arrive as U+FFFD. Inherent to the JS-string boundary | T16 + final review (doc nits) |
 | DEV-004 | 2026-09-25 | `-Tplain` edge-label text after a non-ASCII first quoted char: C prints freed-buffer garbage (nondeterministic); the port prints the decoded text. Shape-matched, not byte-matched | T14b I-4, controller |
 | DEV-005 | 2026-09-25 | Renderer-warning stderr on success paths asserts an *ordered subset* of C's stderr until the M1 diagnostics pass (charset/entity/label-count warnings unported) | T11 #9, reviewer |
-| DEV-006 | 2026-09-26 | `Error: bad label format` (unparseable record label): C exits 1 after rendering the full page; the port renders the identical page with exit 0 — documented at the record-parse fallback in both renderers | T14b N-2, parked M1 |
+| DEV-006 | 2026-09-26 | ~~`Error: bad label format` (unparseable record label): C exits 1 after rendering the full page; the port renders the identical page with exit 0~~ — **CLOSED 2026-10-22**: the port's `parse_reclbl` ignored C's `flag` (EOF is an error unless top-level, shapes.c:3423), so it accepted an unterminated group; the guard makes the layout-time agerrorf fire and the `\N` page byte-identical | T14b N-2, closed post-M3 |
 | DEV-007 | 2026-09-26 | First-token unterminated quote: C **silently accepts** (exit 0, zero bytes); the port fails loudly with the scanning error. The port is on the safe side of the divergence | Final review Minor-1 (README wording corrected) |
 | DEV-008 | 2026-09-27 | M1 loop staffing is role-based, not session-inherited (the kit flags inheritance as a deviation): reviewers = opus, implementers = sonnet, critical/final reviews = fable; the controller authors RULEBOOK/design docs/inventory rows itself. Sampling seeds and reviewer samples are regenerated fresh each verification round (round 1 ≠ round 2 files) | Kit Step 1 consolidation, controller at feasibility gate (P18) |
 | DEV-009 | 2026-09-28 | C's dot failure model is THREE-class, probe-proven: CONTINUE (agerrorf prints, layout finishes, output written, exit 1 via the recorded-error counter — ordering/edge-length sites), ABORT (agerrorf + graphviz_exit, zero stdout — mincross virtual_weight), INVARIANT-PANIC (agerrorf + assert(0) with asserts live in the ref build → SIGABRT — compound). Port mirror: diagnostics-sink record + finish + emit + exit max(rc, recorded-count); `Err(LayoutFailure)` only for ABORT + P24 boundaries; unreachable internal guards (install_in_rank family) stay invariant-translations with the annotated unreachable-path observable, never oracle-probed gates | Joint audit A (oracle-probed), kit Step 2 close, controller |
@@ -1777,7 +1794,8 @@ Ordered entry work, from the M0 ledger / final review:
    splines in `Layout`) so the loud refusal becomes C's actual reuse behavior.
 5. **Label subsystem** (one M1 work package): `\L` record-field substitution
    (labels.c:302-305), record-vs-HTML label precedence, HTML cell-port
-   geometry, `Error: bad label format` exit-code fidelity (DEV-006).
+   geometry, `Error: bad label format` exit-code fidelity (DEV-006) — DONE
+   2026-10-22.
 6. **Diagnostics completion**: charset/`latin1ToUTF8` notices and the
    once-per-process renderer warnings; then upgrade DEV-005's stderr
    subset-matching to full equality.
