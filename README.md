@@ -133,8 +133,9 @@ gate report carries the evidence.
 
 **Loud refusals (P24).** `splines=ortho` (dot) and `splines=curved` (twopi)
 are not implemented: the run exits 1, writes nothing, and names the feature
-and its C anchor. `-Knop2 -Tplain` on an edge-`pos` graph refuses for the
-same reason. An unported output format with `-o f` leaves an **empty `f`**
+and its C anchor. `-Knop2 -Tplain` refuses when an edge `pos` actually parses
+into a spline (the reuse path); a `pos` that does not parse falls back to
+routing exactly like C, warning included in the DEV-005 stderr subset. An unported output format with `-o f` leaves an **empty `f`**
 behind (C opens the file before rendering; exit 1, error on stderr). `-O`'s
 auto output filename, `-c` (plugin config) and `-P` (plugin graph) are
 recognized but not implemented; `-O` prints to stdout instead of writing

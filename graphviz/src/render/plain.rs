@@ -4840,21 +4840,15 @@ fn build(g: &Graph) -> io::Result<Model> {
         zoom: 1.0,
     };
     // P23/neatoinit.c:365-418: `nop_init_edges` + `user_spline` give an edge
-    // whose `pos` attribute is non-empty its spline verbatim for Nop = 2 (and
-    // `neato_translate` then shifts it), while this port routes straight
-    // lines — such a run must not render here.
+    // whose `pos` attribute parses its spline verbatim for Nop = 2, and this
+    // renderer's nop path routes instead — such a run must not render here.
     //
-    // Sanctioned over-refusal (P23, until M1): the trigger is any non-empty
-    // `pos`, including values `user_spline` would reject (`pos="junk"`),
-    // where C warns and routes — the SVG path ports that fallback, this one
-    // refuses instead of guessing at the numbers.
-    if g.layout.nop_level == 2
-        && g.attr_def(&[], AttrCat::Edge, "pos").is_some()
-        && g.subgraph(&[])
-            .edges
-            .iter()
-            .any(|e| !e.attrs.get("pos").unwrap_or_default().is_empty())
-    {
+    // The trigger is a spline that actually PARSED (`Layout::splines` holds
+    // it), not merely a non-empty `pos`: a value `user_spline` rejects
+    // (`pos="junk"`, or a point count that is not 3n+1) makes C warn and fall
+    // back to routing, and this renderer routes too — byte-identically, since
+    // the warning is the DEV-005 stderr-subset class.
+    if g.layout.nop_level == 2 && g.layout.splines.iter().any(|s| s.is_some()) {
         return Err(io::Error::other(
             "nop2 edge-pos spline reuse (neatoinit.c:365-418) is not ported in this build",
         ));

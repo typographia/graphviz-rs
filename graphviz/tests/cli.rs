@@ -798,3 +798,34 @@ fn auto_output_filename_matches_upstream() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+
+/// `user_spline`'s fallback (neatoinit.c:263-347): a `pos` that does not
+/// parse (here: a point count that is not 3n+1) makes C warn and route the
+/// edge normally.  The port routes too — the refusal is reserved for a spline
+/// that actually parsed.
+#[test]
+fn nop2_malformed_edge_pos_falls_back_to_routing() {
+    let dir = std::env::temp_dir().join(format!("gv-rs-nop2-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let with = dir.join("bad.gv");
+    std::fs::write(
+        &with,
+        "digraph{a[pos=\"0,0!\"];b[pos=\"72,0!\"];a->b[pos=\"e,10,0 0,0 5,0 10,0\"]}\n",
+    )
+    .unwrap();
+    let without = dir.join("plain.gv");
+    std::fs::write(
+        &without,
+        "digraph{a[pos=\"0,0!\"];b[pos=\"72,0!\"];a->b}\n",
+    )
+    .unwrap();
+
+    let (bad, bad_err, code) = run_dot(&["-Knop2", "-Tplain", with.to_str().unwrap()]);
+    assert_eq!(code, Some(0), "C warns and renders, rc 0; stderr={bad_err}");
+    let (plain, _, _) = run_dot(&["-Knop2", "-Tplain", without.to_str().unwrap()]);
+    assert_eq!(bad, plain, "a rejected pos routes exactly like no pos at all");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
