@@ -1750,6 +1750,19 @@ single-entry `gvlayout` plugin API:
   `canvas_c::curved_centroid_keeps_the_component_box` (two components; a lone
   component routes on the root and cannot see the bug).
 
+- 2026-10-22 **`tailclip`/`headclip` IN THE NEATO FAMILY** (post-M3 residual,
+  item B).  `graph{node[shape=box]; a--b[tailclip=false]}` with `-Kneato`
+  clipped the tail anyway (the path started on the box instead of at the node
+  center).  `noClip` (utils.c:476-486) is applied by `common_init_edge`
+  (utils.c:558-566), which dot/osage/twopi call but the neato family does not
+  — its ports come from `RouterTables::build`.  The clear is now in that
+  builder (so neato, sfdp and fdp all inherit it), and the eight-case matrix
+  (`tailclip`/`headclip`/both/true/0/port-bearing, three engines, svg+plain)
+  matches the reference.  `normalize` and `pad` were re-probed across all
+  eight engines and already match; the README's "unmodeled" list is down to
+  the HTML cell-port sub-point residual.  Pin:
+  `canvas_c::neato_honours_tailclip_and_headclip`.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from

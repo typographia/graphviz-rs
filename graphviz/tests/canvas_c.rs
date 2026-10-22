@@ -503,3 +503,40 @@ fn curved_centroid_keeps_the_component_box() {
         "curved stderr diverges from the oracle"
     );
 }
+
+// ---------------------------------------------------------------------------
+// `tailclip` / `headclip` — `common_init_edge`'s clip clear
+// ---------------------------------------------------------------------------
+
+/// `noClip` (utils.c:476-486) clears `ED_tail_port(e).clip` when the
+/// attribute is declared, non-empty and does not mapbool to true
+/// (utils.c:558-566).  The neato family builds its ports in
+/// `RouterTables` rather than through dot's `common_init_edge`, so it needs
+/// the same clear: without it `tailclip=false` still clipped the tail and
+/// the path started on the box instead of at the node center.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn neato_honours_tailclip_and_headclip() {
+    for (args, src) in [
+        (["-Kneato", "-Tsvg"], "graph{node[shape=box];a--b[tailclip=false]}"),
+        (["-Kneato", "-Tsvg"], "graph{node[shape=box];a--b[headclip=false]}"),
+        (["-Kneato", "-Tsvg"], "graph{node[shape=box];a--b[tailclip=false headclip=false]}"),
+        (["-Ksfdp", "-Tsvg"], "graph{node[shape=box];a--b[tailclip=false]}"),
+        (["-Kfdp", "-Tsvg"], "graph{node[shape=box];a--b[headclip=false]}"),
+        (["-Kneato", "-Tplain"], "graph{node[shape=box];a--b[tailclip=false]}"),
+    ] {
+        let expected = run(&oracle(), &args, src);
+        let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &args, src);
+        assert_eq!(got.code, expected.code, "rc diverges for {args:?} {src:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&got.stdout),
+            String::from_utf8_lossy(&expected.stdout),
+            "stdout diverges for {args:?} {src:?}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&got.stderr),
+            String::from_utf8_lossy(&expected.stderr),
+            "stderr diverges for {args:?} {src:?}"
+        );
+    }
+}

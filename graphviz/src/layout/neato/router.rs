@@ -200,9 +200,19 @@ impl RouterTables {
         }
 
         let mut ports = Vec::with_capacity(g.edges.len());
-        for e in &g.edges {
-            let tp = edge_port(g, e.tail, &nodes[e.tail], e.attrs.get("tailport").unwrap_or(""));
-            let hp = edge_port(g, e.head, &nodes[e.head], e.attrs.get("headport").unwrap_or(""));
+        for (i, e) in g.edges.iter().enumerate() {
+            let mut tp = edge_port(g, e.tail, &nodes[e.tail], e.attrs.get("tailport").unwrap_or(""));
+            let mut hp = edge_port(g, e.head, &nodes[e.head], e.attrs.get("headport").unwrap_or(""));
+            // `if (noClip(e, E_tailclip)) ED_tail_port(e).clip = false;`
+            // (utils.c:558-566; noClip :476-486) — a declared, non-empty
+            // `tailclip`/`headclip` that does not mapbool to true stops the
+            // endpoint clip in clip_and_install
+            if no_clip(g, i, "tailclip") {
+                tp.clip = false;
+            }
+            if no_clip(g, i, "headclip") {
+                hp.clip = false;
+            }
             ports.push((tp, hp));
         }
 
@@ -1766,6 +1776,18 @@ fn chain_of(ei: usize, to_virt: &[Option<usize>]) -> Vec<usize> {
         cur = next;
     }
     out
+}
+
+/// `noClip` (utils.c:476-486): a declared, non-empty `tailclip`/`headclip`
+/// value that does not mapbool to true.
+fn no_clip(g: &Graph, i: usize, name: &str) -> bool {
+    if g.attr_def(&[], AttrCat::Edge, name).is_some() {
+        let raw = g.edges[i].attrs.get(name).unwrap_or("");
+        if !raw.is_empty() {
+            return !crate::common::map_bool(raw);
+        }
+    }
+    false
 }
 
 #[cfg(test)]

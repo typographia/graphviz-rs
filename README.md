@@ -193,12 +193,12 @@ loudly by the port; every other placement matches C.
 **Label and geometry residuals.** HTML cell-port geometry has a sub-point
 residual; named entities outside HTML labels, `\L` in record fields, and
 record-vs-HTML precedence follow the same rules as the M1 label work.
-`tailclip=false`/`headclip=false`, `normalize` and `pad` are unmodeled (not
-corpus-visible). The graph-level `margin` attribute is ported, including its
-C crash corner. Generated graphs that combine HTML/record labels, compass
-ports and `splines=line` can differ from C by a fraction of a point in
-neato/fdp/sfdp (median 0.06 pt, observed up to ~0.5 pt); no corpus file
-does.
+`tailclip=false`/`headclip=false` are honoured by every engine, `normalize`
+and `pad` are modelled, and the graph-level `margin` attribute is ported
+including its C crash corner. Generated graphs that combine HTML/record
+labels, compass ports and `splines=line` can differ from C by a fraction of
+a point in neato/fdp/sfdp (median 0.06 pt, observed up to ~0.5 pt); no
+corpus file does.
 
 **Other.** A `-Glayout=` injection lands after the parse, so a subgraph's
 first `layout=` warning count can differ by one stderr line; stdout is
