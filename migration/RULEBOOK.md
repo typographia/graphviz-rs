@@ -1666,6 +1666,40 @@ single-entry `gvlayout` plugin API:
       §5.  Battery unchanged: release + `--ignored` green, clippy 0, wasm
       builds, `gate-fdp` 4/640, `gate-all` 3/5120.
 
+      **2026-10-22 REF_NONDET RULING.**  The four residual stdout legs
+      (`fdp g027` svg/dot/plain, `fdp -Tdot g047`) are reclassified from
+      "port defect under investigation" to **REF_NONDET**: the reference's
+      output depends on the allocator, so no byte oracle exists for them.
+      **The code says so**: `lib/fdpgen/layout.c` orders derived-graph edges
+      by raw `node_t*` comparison at :466 (`hd > tl`), :501 (`dn > m`) and
+      :634 (`n < other`), and the comment above :634 admits the intent ("add
+      them in order if address of n is smaller than other node address").
+      **Proof 1, tunable**: same static binary, same input, only
+      `GLIBC_TUNABLES=glibc.malloc.tcache_count` varied — `g027 -Tsvg` has
+      **seven** distinct md5s (0/1/2/5-8 → 06aff8, 3 → 29a6f8, 4 → 17d958,
+      12/48/64/96/128 → 2aab17, 16/20 → 0d7cc8, 24 → 6b9b3d, 32 → 6ffa06),
+      and the tc16-vs-tc0 diff changes the canvas from 968x330 to 853x322
+      (200 lines), not just attribute order.  **Proof 2, different malloc**:
+      a dynamically linked build of e41c710 (source copy without `.git`, so
+      `gen_version.py` takes its "cannot query Git ⇒ STABLE" branch and still
+      reports 16.1.0) is byte-identical to the pinned static reference under
+      default glibc on all 160 corpus graphs (**control 0/160**), and with
+      `LD_PRELOAD=libjemalloc.so.2` it differs on **fdp 12/160**
+      (g016 g017 g022 g027 g036 g047 g091 g092 g112 g124 g127 g137) and
+      **0/160** for dot, neato, sfdp — the defect is fdp-only, exactly where
+      the three comparisons live.  jemalloc's `g027` bytes equal glibc's
+      `tcache_count=0` bytes, i.e. one of the layouts glibc itself produces.
+      **Scope**: reference vs itself (default vs tc0), 160 graphs — fdp svg
+      11/160, dot 12/160, plain 11/160, canon 0/160 (canon carries no
+      coordinates); other engines 0/160 in every format.  **Ruling**: the
+      four legs are subtracted from the gate tally and named, never folded
+      into "byte-identical" — `gate-fdp` **636/640 + 4 REF_NONDET**,
+      `gate-all` **5117/5120 + 3 REF_NONDET**; the port's answers sit inside
+      the reference's own output envelope (`fdp -Tdot g047` is byte-identical
+      to the reference at `tcache_count=64`).  Chunk-level glibc emulation is
+      explicitly **not** pursued: it would reproduce a defect, not a
+      behaviour.  Artifacts: report §6, `cross-validate/ref_nondet_probe.sh`.
+
 ## 7. Process rules (learned the hard way — M0 incident record)
 
 1. **Parallel worktrees, serial merges** (P1): each task branches `t<N>` from

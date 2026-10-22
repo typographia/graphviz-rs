@@ -175,3 +175,124 @@ FIFO / LIFO) were each implemented and measured; none changes the gate.
 Conclusion: the current calibrated stream stays.  The last four stdout legs
 are not reachable by further tuning; they need a chunk-level glibc emulation
 driven by every allocation site in the process.
+
+## 6. Ruling: the last four legs are a reference defect (REF_NONDET)
+
+Section 5 concluded that the residual is the post-consolidation unsorted bin.
+The next question is whether the port should chase it at all.  It should not:
+**fdp's output is not a function of its input.**  It is a function of the
+input *and* the heap addresses glibc happens to return.
+
+### 6.1 The code: three raw pointer comparisons
+
+`lib/fdpgen/layout.c` orders derived-graph edges by comparing `node_t *`
+values:
+
+| site | code | effect |
+|------|------|--------|
+| :466 | `if (hd > tl)` | direction of the derived edge |
+| :501 | `if (dn > m)` | direction of a cluster-port edge |
+| :634 | `if (n < other)` | index/angle sweep of parallel edges at a port |
+
+The comment above :634 states the intent outright: *"add them in order if
+address of n is smaller than other node address. Otherwise, reverse order."*
+The author wanted a cheap arbitrary-but-consistent order and used the address;
+the order leaks into geometry.  All three sites are in `lib/fdpgen/`, so the
+defect can only ever affect `-Kfdp` — which is what the corpus shows (§6.4).
+
+### 6.2 Proof 1: changing only a glibc tunable changes the reference's output
+
+Same pinned static binary, same input, only `GLIBC_TUNABLES` varied:
+
+| `glibc.malloc.tcache_count` | `g027.gv -Tsvg` md5 (12) |
+|---|---|
+| 0, 1, 2, 5, 6, 7, 8 | `06aff81b7f60` |
+| 3 | `29a6f872818c` |
+| 4 | `17d9580effa7` |
+| 12, 48, 64, 96, 128 | `2aab1734ccb9` |
+| 16, 20 (the pinned build's setting) | `0d7cc8c33171` |
+| 24 | `6b9b3dc22f69` |
+| 32 | `6ffa06ec8ffb` |
+
+Seven distinct layouts.  The `tc16` vs `tc0` diff is not attribute ordering:
+the canvas goes from `968x330` to `853x322`, 200 lines change.
+
+### 6.3 Proof 2: a different malloc — jemalloc
+
+The pinned reference is statically linked, so `LD_PRELOAD` cannot reach it.
+A dynamically linked build of the same commit was made for the experiment:
+
+```
+cp -a graphviz-16.1.0 /tmp/gv-src-dyn && rm /tmp/gv-src-dyn/.git   # no .git =>
+    gen_version.py takes its "cannot query Git => STABLE" branch and still
+    reports 16.1.0 (20260904.0139), identical to the pinned build
+cd /tmp/gv-src-dyn && make distclean && ./configure \
+  --with-pangocairo=no --prefix=/tmp/gv-dyn-root ...same switches as
+  build-ref.sh, shared instead of --disable-shared...
+make -j20 && make install
+```
+
+Control: the dynamic build under the default glibc is **byte-identical to the
+pinned static reference on all 160 corpus graphs** (`-Kfdp -Tsvg`, 0 / 160
+differ), so the experiment measures the allocator and nothing else.
+
+With `LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libjemalloc.so.2` (160 graphs,
+`-Tsvg`, glibc vs jemalloc, same binary):
+
+| engine | differ |
+|---|---|
+| fdp | **12 / 160** — g016 g017 g022 g027 g036 g047 g091 g092 g112 g124 g127 g137 |
+| dot | 0 / 160 |
+| neato | 0 / 160 |
+| sfdp | 0 / 160 |
+
+For `g027.gv -Tsvg` jemalloc yields `06aff81b7f60` — the *same* bytes the
+static build produces at `tcache_count=0`, i.e. the jemalloc answer is one of
+the layouts glibc itself can produce.
+
+### 6.4 Scope on the corpus (reference vs itself)
+
+Default glibc vs `tcache_count=0`, 160 graphs:
+
+| format | fdp differ | dot / neato / sfdp |
+|---|---|---|
+| svg | 11 / 160 | 0 / 160 |
+| dot | 12 / 160 (+g049) | — |
+| plain | 11 / 160 | — |
+| canon | 0 / 160 | — |
+
+`canon` is immune because it carries no coordinates.  Every other engine is
+immune because the three comparisons are fdp-only.
+
+The committed corpus is worse than the random one: `bash
+cross-validate/ref_nondet_probe.sh` (100 graphs from `corpus.list`) reports
+**17 / 100** fdp `-Tsvg` graphs whose reference output moves with
+`tcache_count` — Heawood, NaN, abstract, alf, awilliams, biological, clust3,
+clust4, custom-pos-cluster, grammar, jsort, mike, rowe, shells, try, unix,
+unix2.  The port reproduces the pinned build on all 17 of them (the two gate
+witnesses come from the random corpus, not from this list), which is the
+point: allocator sensitivity is not the same as a port failure.
+
+### 6.5 Ruling
+
+The four residual legs —
+
+```
+fdp g027.gv   -Tsvg  -Tdot  -Tplain
+fdp g047.gv   -Tdot
+```
+
+— are **REF_NONDET**: the reference's answer depends on the allocator, so no
+byte oracle exists for them any more than for DEV-004.  They are subtracted
+from the gate tally and named, never folded into "byte-identical".
+
+The port's own answers are inside the reference's legitimate output envelope:
+`fdp -Tdot g047` is byte-identical to the reference's `tcache_count=64`
+output, and `g027` differs from the reference only in the way two glibc
+configurations differ from each other.
+
+Gate tally after the ruling: `gate-fdp` **636 / 640 byte-identical + 4
+REF_NONDET**, `gate-all` **5 117 / 5 120 + 3 REF_NONDET** (the g047 leg is
+counted once in `gate-all`'s fdp block).
+
+Reproduce with `cross-validate/ref_nondet_probe.sh <graph.gv>...`.
