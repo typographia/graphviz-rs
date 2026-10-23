@@ -946,40 +946,37 @@ fn unported_style_fails_loudly() {
     }
 }
 
-/// The gradient refusal covers the edge labels too: C paints a
+/// An edge label's HTML background gradient draws on both paths: C paints a
 /// `<linearGradient>` for a colon color list bgcolor wherever it appears
-/// (setFill, htmltable.c:348-368); the port refuses loudly on both the nop
-/// path (main label, `setup_edge`) and the dot pipeline (exterior labels,
-/// `from_graph_post_dot`) instead of silently flat-filling the first color.
+/// (setFill, htmltable.c:348-368), and the pushed obj state has no id, so the
+/// defs carry the bare `l_0` (allocObj, htmltable.c:676-712).
 #[test]
-fn edge_html_gradient_fails_loudly() {
+fn edge_html_gradient_draws() {
     let table = "<<TABLE BGCOLOR=\"red:blue\"><TR><TD>x</TD></TR></TABLE>>";
-    let refusal = "Error: an HTML-like label gradient background is not implemented \
-                   in this build\n";
-    // nop path: the main edge label
-    let out = run_dot(
-        &["-Knop1", "-Tsvg"],
-        format!("digraph{{a [pos=\"0,0\"]; b [pos=\"0,0\"]; a -> b [label={table}]}}").as_bytes(),
-    );
-    assert_eq!(code(&out), 1);
-    assert_eq!(out.stdout, b"");
-    assert_eq!(String::from_utf8_lossy(&out.stderr), refusal);
-    // dot pipeline: an exterior label (head side)
-    let out = run_dot(
-        &["-Kdot", "-Tsvg"],
-        format!("digraph{{a -> b [headlabel={table}]}}").as_bytes(),
-    );
-    assert_eq!(code(&out), 1);
-    assert_eq!(out.stdout, b"");
-    assert_eq!(String::from_utf8_lossy(&out.stderr), refusal);
-    // dot pipeline: the tail side refuses with the same message
-    let out = run_dot(
-        &["-Kdot", "-Tsvg"],
-        format!("digraph{{a -> b [taillabel={table}]}}").as_bytes(),
-    );
-    assert_eq!(code(&out), 1);
-    assert_eq!(out.stdout, b"");
-    assert_eq!(String::from_utf8_lossy(&out.stderr), refusal);
+    let legs = [
+        format!("digraph{{a [pos=\"0,0\"]; b [pos=\"0,0\"]; a -> b [label={table}]}}"),
+        format!("digraph{{a -> b [headlabel={table}]}}"),
+        format!("digraph{{a -> b [taillabel={table}]}}"),
+    ];
+    let engines = ["-Knop1", "-Kdot", "-Kdot"];
+    for (src, engine) in legs.iter().zip(engines) {
+        let ours = run_dot(&[engine, "-Tsvg"], src.as_bytes());
+        assert_eq!(code(&ours), 0, "{engine} {src}");
+        let text = String::from_utf8_lossy(&ours.stdout);
+        assert!(
+            text.contains("<linearGradient id=\"l_0\"")
+                && text.contains("fill=\"url(#l_0)\""),
+            "{engine} {src} draws the gradient"
+        );
+        if let Some(dot) = oracle() {
+            let theirs = run_ref(&dot, &[engine, "-Tsvg"], src.as_bytes());
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "{engine} {src}"
+            );
+        }
+    }
 }
 
 /// P13: a character above U+00FF in the model is a bug — the projection is

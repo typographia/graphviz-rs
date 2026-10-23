@@ -915,6 +915,92 @@ fn nop_viewport_transforms_the_page() {
     );
 }
 
+/// `setFill`'s gradient arm (shapes.c:2982-3000, emit.c:3857-3866,
+/// htmltable.c:348-368) and the svg core's gradient writer
+/// (gvrender_core_svg.c:559-646): the color-list grammar (fractions, extra
+/// stops, malformed tails, schemes), linear and radial forms with
+/// `gradientangle`, every fill site (node shapes, clusters, the canvas box,
+/// HTML table/cell backgrounds), the `<defs>` id numbering (file-scope
+/// counters, so a second graph continues them; the html label's pushed obj
+/// state drops the object prefix), and the page transforms that carry them.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_gradient_fills_draw() {
+    let cases = [
+        // node shapes
+        "digraph{a [style=filled, fillcolor=\"red:blue\"]}",
+        "digraph{a [style=\"filled,radial\", fillcolor=\"red:blue\"]}",
+        "digraph{a [shape=box, style=\"filled,rounded\", fillcolor=\"red:blue\"]}",
+        "digraph{a [shape=box, style=\"filled,diagonals\", fillcolor=\"red:blue\"]}",
+        "digraph{a [shape=hexagon, style=filled, fillcolor=\"red:blue\"]}",
+        "digraph{a [shape=doublecircle, style=filled, fillcolor=\"red:blue\"]}",
+        "digraph{a [peripheries=3, style=filled, fillcolor=\"red:blue\"]}",
+        "digraph{a [shape=record, style=filled, fillcolor=\"red:blue\", label=\"x|y\"]}",
+        "digraph{a [shape=Mrecord, style=filled, fillcolor=\"red:blue\", label=\"x|y\"]}",
+        "digraph{a [shape=note, style=filled, fillcolor=\"red:blue\"]}",
+        "digraph{a [shape=cylinder, style=filled, fillcolor=\"red:blue\"]}",
+        "digraph{a [shape=plaintext, style=filled, fillcolor=\"red:blue\"]}",
+        "digraph{a [shape=point, fillcolor=\"red:blue\", style=filled]}",
+        // the list grammar
+        "digraph{a [style=filled, fillcolor=\"red;0.3:blue\"]}",
+        "digraph{a [style=filled, fillcolor=\"red:blue;0.8\"]}",
+        "digraph{a [style=filled, fillcolor=\"red;0.2:blue;0.3:green\"]}",
+        "digraph{a [style=filled, fillcolor=\"red;x:blue\"]}",
+        "digraph{a [style=filled, fillcolor=\"red:\"]}",
+        "digraph{a [style=filled, fillcolor=\":blue\"]}",
+        "digraph{a [style=filled, fillcolor=\"red:zzz\"]}",
+        "digraph{a [style=filled, fillcolor=\"Red:BLUE\"]}",
+        "digraph{a [style=filled, fillcolor=\"#ff000080:#0000ff40\"]}",
+        "digraph{a [style=filled, fillcolor=\"transparent:blue\"]}",
+        "digraph{a [style=filled, fillcolor=\"1:2\", colorscheme=set19]}",
+        "digraph{a [style=filled, fillcolor=\"red:blue\", gradientangle=45]}",
+        "digraph{a [style=\"filled,radial\", fillcolor=\"red:blue\", gradientangle=270]}",
+        // clusters
+        "digraph{subgraph cluster_a{style=filled; fillcolor=\"red:blue\"; label=\"A\"; x}}",
+        "digraph{subgraph cluster_a{style=\"filled,rounded\"; fillcolor=\"red:blue\"; label=\"A\"; x}}",
+        "digraph{subgraph cluster_a{style=\"filled,radial\"; fillcolor=\"red:blue\"; label=\"A\"; x}}",
+        "digraph{subgraph cluster_a{style=filled; bgcolor=\"red:blue\"; label=\"A\"; x}}",
+        "digraph{subgraph cluster_a{style=\"filled,striped\"; fillcolor=\"red;0.3:blue\"; label=\"A\"; x}}",
+        "digraph{subgraph cluster_a{style=filled; fillcolor=\"red:blue\"; peripheries=0; label=\"A\"; x}}",
+        "digraph{subgraph cluster_a{style=filled; fillcolor=\"red:blue\"; subgraph cluster_b{style=\"filled,radial\"; fillcolor=\"green:yellow\"; y} x}}",
+        // the canvas box
+        "digraph{bgcolor=\"red:blue\"; a}",
+        "digraph{bgcolor=\"red:blue\"; style=radial; a}",
+        "digraph{bgcolor=\"red;0.6:blue\"; gradientangle=200; a}",
+        "digraph{size=\"1,1\"; bgcolor=\"red:blue\"; a}",
+        "digraph{rotate=90; bgcolor=\"red:blue\"; a}",
+        // html backgrounds (the pushed obj state has no id)
+        "digraph{a [shape=box, label=<<TABLE BGCOLOR=\"red:blue\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a [shape=box, label=<<TABLE BGCOLOR=\"red:blue\" STYLE=\"RADIAL\" GRADIENTANGLE=\"45\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a [shape=box, label=<<TABLE><TR><TD BGCOLOR=\"red:blue\">x</TD><TD>y</TD></TR></TABLE>>]}",
+        "digraph{a [shape=box, label=<<TABLE BGCOLOR=\"red:blue\" STYLE=\"ROUNDED\" BORDER=\"2\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a [shape=box, label=<<TABLE BGCOLOR=\"red:blue\"><TR><TD><TABLE BGCOLOR=\"green:yellow\"><TR><TD>z</TD></TR></TABLE></TD></TR></TABLE>>]}",
+        "digraph{a -> b [headlabel=<<TABLE BGCOLOR=\"red:blue\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{subgraph cluster_a{label=<<TABLE BGCOLOR=\"red:blue\"><TR><TD>x</TD></TR></TABLE>>; a}}",
+        // the id counters run across objects and documents
+        "digraph{bgcolor=\"red:blue\"; a [style=filled,fillcolor=\"red:blue\"]; b [style=\"filled,radial\",fillcolor=\"red:blue\"]; subgraph cluster_c{style=filled;fillcolor=\"red:blue\"; c [style=filled,fillcolor=\"red:blue\"]} a->b->c}",
+        "digraph{a [style=filled, fillcolor=\"red:blue\"]}\ndigraph{b [style=filled, fillcolor=\"red:green\"]}",
+        // the page transforms the defs ride on
+        "digraph{size=\"1,1\"; a [style=filled,fillcolor=\"red:blue\"]}",
+        "digraph{margin=\"0.5,0.5\"; a [style=filled,fillcolor=\"red:blue\"]}",
+        "digraph{viewport=\"120,80,1.5,10,20\"; a [style=filled,fillcolor=\"red:blue\"]}",
+        "digraph{dpi=96; a [style=filled,fillcolor=\"red:blue\"]}",
+        "digraph{pad=0.2; a [style=filled,fillcolor=\"red:blue\"]}",
+    ];
+    for src in cases {
+        pin_args(&["-Tsvg"], src);
+    }
+    // the nop pipelines take the same fill path
+    for src in [
+        "digraph{a [pos=\"0,0\", style=filled, fillcolor=\"red:blue\"]}",
+        "digraph{a [pos=\"0,0\", style=\"filled,radial\", fillcolor=\"red:blue\", gradientangle=60]}",
+        "digraph{a [pos=\"0,0\", shape=box, style=\"filled,rounded\", fillcolor=\"red:blue\"]}",
+    ] {
+        pin_args(&["-Knop1", "-Tsvg"], src);
+        pin_args(&["-Knop2", "-Tsvg"], src);
+    }
+}
+
 /// rec_attach_bb (output.c:229-252) walks GD_clust: the box plus, for a
 /// labeled cluster, lp/lwidth/lheight from the do_graph_label record
 /// place_graph_label positioned.

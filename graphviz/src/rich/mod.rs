@@ -67,7 +67,7 @@ pub const SVG_DEFAULT_MARGIN: Pt = (0.0, 0.0);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Paint {
     /// `COLOR_STRING`: printed verbatim (`transparent` → `none`).
-    Str(&'static str),
+    Str(std::borrow::Cow<'static, str>),
     /// `RGBA_BYTE`.
     Rgba([u8; 4]),
 }
@@ -82,6 +82,23 @@ pub enum Pen {
     None,
 }
 
+/// C: `obj_state_t`'s gradient slots (`gvrender_set_gradient_vals`,
+/// gvrender.c:1090-1095): the second stop, the `gradientangle` and the
+/// fraction `findStopColor` derived.  The first stop is the object's
+/// `fillcolor`, i.e. [`Style::fill`]; carrying this record is what turns a
+/// `FILL` into a `GRADIENT`/`RGRADIENT` (const.h:222-224).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Gradient {
+    /// `style.radial` — `RGRADIENT` when true, `GRADIENT` otherwise
+    pub radial: bool,
+    /// `obj->stopcolor`
+    pub stop: Paint,
+    /// `obj->gradient_angle` (degrees, already through `late_int`)
+    pub angle: i32,
+    /// `obj->gradient_frac` (0 = no fraction in the color list)
+    pub frac: f64,
+}
+
 /// C: the drawable parts of `obj_state_t` a primitive carries.
 #[derive(Clone, Debug, Default)]
 pub struct Style {
@@ -89,6 +106,8 @@ pub struct Style {
     pub stroke: Paint,
     pub penwidth: f64,
     pub pen: Pen,
+    /// `None` = a flat fill (or no fill at all)
+    pub gradient: Option<Gradient>,
 }
 
 impl Style {
@@ -99,13 +118,14 @@ impl Style {
             stroke,
             penwidth,
             pen,
+            gradient: None,
         }
     }
 }
 
 impl Default for Paint {
     fn default() -> Self {
-        Paint::Str(DEFAULT_COLOR)
+        Paint::Str(DEFAULT_COLOR.into())
     }
 }
 
@@ -154,6 +174,13 @@ pub enum Prim {
         title: Option<String>,
         children: Vec<Prim>,
     },
+    /// `emit_html_label`'s `allocObj`/`freeObj` (htmltable.c:676-731): the
+    /// pushed `obj_state_t` inherits the object but *not* its `id`, so every
+    /// primitive an HTML label draws sees `obj->id == NULL` — a gradient
+    /// `<defs>` there loses the object prefix (`l_0`, not `node1_l_0`).
+    /// The markers emit no bytes; the writer keeps the id stack.
+    PushObjId,
+    PopObjId,
     /// `svg_begin_anchor`/`svg_end_anchor` (gvrender_core_svg.c:401-433):
     /// the map-data wrapper an object with a URL/tooltip gets.  Each `None`
     /// attribute omits its spelling; `id` carries the `a_` prefix's payload.
@@ -327,11 +354,18 @@ impl RichResult {
         }
         // C's graph-level anchor wraps only the canvas fill (emit_graph's
         // begin_anchor → gvrender_box → end_anchor precede the objects)
+        // C's gradient counters are file-scope statics; the thread-local
+        // mirror continues them across graphs exactly as the reference does
+        let mut st = SvgState {
+            obj_id: Some("graph0".to_string()),
+            ..SvgState::default()
+        };
         for (i, prim) in self.prims.iter().enumerate() {
             if i == 1 && self.graph_map.is_some() {
                 out.extend_from_slice(b"</a>\n</g>\n");
             }
-            write_prim(out, prim);
+            // every top-level primitive draws inside `<g id="graph0">`
+            write_prim(out, prim, &mut st);
         }
         out.extend_from_slice(b"</g>\n</svg>\n");
     }
@@ -484,17 +518,33 @@ fn xml_isentity(s: &[u8]) -> bool {
     s.get(i) == Some(&b';')
 }
 
-/// C: `svg_grstyle`.
-fn grstyle(out: &mut Vec<u8>, style: &Style, filled: bool) {
+/// C: `svg_grstyle` (gvrender_core_svg.c:165-213).  A gradient fill names
+/// the `<defs>` block [`write_grad_defs`] emitted just before the element
+/// (`url(#<obj>_l_<n>)`); a flat one prints its fill color.
+fn grstyle(
+    out: &mut Vec<u8>,
+    style: &Style,
+    filled: bool,
+    obj_id: Option<&str>,
+    gid: Option<u64>,
+) {
     out.extend_from_slice(b" fill=\"");
     if filled {
-        print_paint(out, &style.fill);
-        if let Paint::Rgba(c) = &style.fill
-            && c[3] > 0
-            && c[3] < 255
-        {
-            out.extend_from_slice(b"\" fill-opacity=\"");
-            fmt_f_into(out, c[3] as f64 / 255.0, 6);
+        if let (Some(g), Some(gid)) = (style.gradient.as_ref(), gid) {
+            out.extend_from_slice(b"url(#");
+            print_obj_id(out, obj_id);
+            out.extend_from_slice(
+                format!("{}_{gid})", if g.radial { "r" } else { "l" }).as_bytes(),
+            );
+        } else {
+            print_paint(out, &style.fill);
+            if let Paint::Rgba(c) = &style.fill
+                && c[3] > 0
+                && c[3] < 255
+            {
+                out.extend_from_slice(b"\" fill-opacity=\"");
+                fmt_f_into(out, c[3] as f64 / 255.0, 6);
+            }
         }
     } else {
         out.extend_from_slice(b"none");
@@ -519,6 +569,235 @@ fn grstyle(out: &mut Vec<u8>, style: &Style, filled: bool) {
         fmt_f_into(out, c[3] as f64 / 255.0, 6);
     }
     out.push(b'"');
+}
+
+thread_local! {
+    /// C's `static int gradId`/`rgradId` (gvrender_core_svg.c:583/620):
+    /// file-scope counters that survive the job, so a second graph in the
+    /// same process continues the numbering (`node1_l_1`).
+    static GRAD_IDS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// The svg writer's mutable state: C's `job->obj->id` (plus the `obj_state_t`
+/// stack the html label pushes) and the gradient id counters (taken from the
+/// C statics' thread-local mirror).
+#[derive(Default)]
+struct SvgState {
+    obj_id: Option<String>,
+    obj_stack: Vec<Option<String>>,
+}
+
+impl SvgState {
+    fn next_linear(&mut self) -> u64 {
+        GRAD_IDS.with(|c| {
+            let v = c.get();
+            c.set((v.0 + 1, v.1));
+            v.0
+        })
+    }
+
+    fn next_radial(&mut self) -> u64 {
+        GRAD_IDS.with(|c| {
+            let v = c.get();
+            c.set((v.0, v.1 + 1));
+            v.1
+        })
+    }
+
+    /// `gvrender_begin_node`/`begin_cluster`: the object's id for everything
+    /// drawn inside its `<g>`.
+    fn enter(&mut self, id: &str) {
+        self.obj_stack.push(self.obj_id.take());
+        self.obj_id = Some(id.to_string());
+    }
+
+    fn leave(&mut self) {
+        self.obj_id = self.obj_stack.pop().flatten();
+    }
+}
+
+/// `gvputs_xml(obj->id)` followed by the `'_'` separator the gradient ids
+/// carry (`svg_gradstyle`/`svg_grstyle`): nothing at all for a NULL id.
+fn print_obj_id(out: &mut Vec<u8>, obj_id: Option<&str>) {
+    if let Some(id) = obj_id {
+        escape_xml(out, id, false, true, true);
+        out.push(b'_');
+    }
+}
+
+/// C: `svg_print_gradient_color` (gvrender_core_svg.c:147-163) — the color
+/// spelling inside a `<stop>`.  Unlike `svg_print_paint`, `transparent`
+/// becomes `black` rather than `none`.
+fn print_gradient_color(out: &mut Vec<u8>, color: &Paint) {
+    match color {
+        Paint::Str(s) => out.extend_from_slice(if *s == "transparent" {
+            b"black".as_slice()
+        } else {
+            s.as_bytes()
+        }),
+        Paint::Rgba(c) => out.extend_from_slice(
+            format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2]).as_bytes(),
+        ),
+    }
+}
+
+/// C: `svg_print_stop` (gvrender_core_svg.c:559-579).  The offsets are
+/// printed `%.03f` except at the two ends (within 0.0005), which collapse to
+/// `0`/`1`.
+fn print_stop(out: &mut Vec<u8>, offset: f64, color: &Paint) {
+    if (offset - 0.0).abs() < 0.0005 {
+        out.extend_from_slice(b"<stop offset=\"0\" style=\"stop-color:");
+    } else if (offset - 1.0).abs() < 0.0005 {
+        out.extend_from_slice(b"<stop offset=\"1\" style=\"stop-color:");
+    } else {
+        out.extend_from_slice(b"<stop offset=\"");
+        fmt_f_into(out, offset, 3);
+        out.extend_from_slice(b"\" style=\"stop-color:");
+    }
+    print_gradient_color(out, color);
+    out.extend_from_slice(b";stop-opacity:");
+    match color {
+        Paint::Rgba(c) if c[3] < 255 => fmt_f_into(out, c[3] as f64 / 255.0, 6),
+        Paint::Str(s) if *s == "transparent" => out.extend_from_slice(b"0"),
+        _ => out.extend_from_slice(b"1."),
+    }
+    out.extend_from_slice(b";\"/>\n");
+}
+
+/// C: `get_gradient_points` (utils.c:1446-1493) with `flags = 0` — the svg
+/// core's left-hand coordinate system.  `A` is the point array the shape
+/// itself is drawn from; a two-point array is an ellipse's centre/corner
+/// pair, anything longer takes the extremes of its points.
+fn gradient_points(a: &[Pt], angle: f64) -> (Pt, Pt) {
+    let (min, max) = if a.len() == 2 {
+        let rx = a[1].0 - a[0].0;
+        let ry = a[1].1 - a[0].1;
+        ((a[0].0 - rx, a[0].1 - ry), (a[0].0 + rx, a[0].1 + ry))
+    } else {
+        let mut min = a[0];
+        let mut max = a[0];
+        for p in a {
+            if p.0 < min.0 {
+                min.0 = p.0;
+            }
+            if p.1 < min.1 {
+                min.1 = p.1;
+            }
+            if p.0 > max.0 {
+                max.0 = p.0;
+            }
+            if p.1 > max.1 {
+                max.1 = p.1;
+            }
+        }
+        (min, max)
+    };
+    let center = ((min.0 + max.0) / 2.0, (min.1 + max.1) / 2.0);
+    let half_x = max.0 - center.0;
+    let sina = angle.sin();
+    let cosa = angle.cos();
+    (
+        (
+            center.0 - half_x * cosa,
+            -center.1 + (max.1 - center.1) * sina,
+        ),
+        (
+            center.0 + half_x * cosa,
+            -center.1 - (center.1 - min.1) * sina,
+        ),
+    )
+}
+
+/// The `<defs>` block a gradient-filled element emits before itself
+/// (`svg_gradstyle`/`svg_rgradstyle`), or `None` for a flat fill.  `pts` is
+/// the shape's own point array: C computes the linear gradient line from the
+/// very points it then prints.
+fn write_grad_defs(
+    out: &mut Vec<u8>,
+    style: &Style,
+    filled: bool,
+    obj_id: Option<&str>,
+    st: &mut SvgState,
+    pts: &[Pt],
+) -> Option<u64> {
+    let g = style.gradient.as_ref()?;
+    if !filled {
+        return None;
+    }
+    if g.radial {
+        Some(write_rgrad_defs(out, g, &style.fill, obj_id, st))
+    } else {
+        Some(write_lin_defs(out, g, &style.fill, obj_id, st, pts))
+    }
+}
+
+/// C: `svg_gradstyle` (gvrender_core_svg.c:581-615).
+fn write_lin_defs(
+    out: &mut Vec<u8>,
+    g: &Gradient,
+    fill: &Paint,
+    obj_id: Option<&str>,
+    st: &mut SvgState,
+    pts: &[Pt],
+) -> u64 {
+    let id = st.next_linear();
+    let angle = g.angle as f64 * std::f64::consts::PI / 180.0;
+    let (g0, g1) = gradient_points(pts, angle);
+    out.extend_from_slice(b"<defs>\n<linearGradient id=\"");
+    print_obj_id(out, obj_id);
+    out.extend_from_slice(format!("l_{id}\" gradientUnits=\"userSpaceOnUse\" ").as_bytes());
+    out.extend_from_slice(b"x1=\"");
+    print_double_into(out, g0.0);
+    out.extend_from_slice(b"\" y1=\"");
+    print_double_into(out, g0.1);
+    out.extend_from_slice(b"\" x2=\"");
+    print_double_into(out, g1.0);
+    out.extend_from_slice(b"\" y2=\"");
+    print_double_into(out, g1.1);
+    out.extend_from_slice(b"\" >\n");
+    // C: `gradient_frac > 0` shifts both stops around the fraction
+    print_stop(
+        out,
+        if g.frac > 0.0 { g.frac - 0.001 } else { 0.0 },
+        fill,
+    );
+    print_stop(out, if g.frac > 0.0 { g.frac } else { 1.0 }, &g.stop);
+    out.extend_from_slice(b"</linearGradient>\n</defs>\n");
+    id
+}
+
+/// C: `svg_rgradstyle` (gvrender_core_svg.c:617-646) — the focus point
+/// turns with the angle, in whole percent.
+fn write_rgrad_defs(
+    out: &mut Vec<u8>,
+    g: &Gradient,
+    fill: &Paint,
+    obj_id: Option<&str>,
+    st: &mut SvgState,
+) -> u64 {
+    let id = st.next_radial();
+    let (ifx, ify) = if g.angle == 0 {
+        (50.0, 50.0)
+    } else {
+        let angle = g.angle as f64 * std::f64::consts::PI / 180.0;
+        (
+            (50.0 * (1.0 + angle.cos())).round(),
+            (50.0 * (1.0 - angle.sin())).round(),
+        )
+    };
+    out.extend_from_slice(b"<defs>\n<radialGradient id=\"");
+    print_obj_id(out, obj_id);
+    out.extend_from_slice(b"r_");
+    out.extend_from_slice(id.to_string().as_bytes());
+    out.extend_from_slice(b"\" cx=\"50%\" cy=\"50%\" r=\"75%\" fx=\"");
+    fmt_f_into(out, ifx, 0);
+    out.extend_from_slice(b"%\" fy=\"");
+    fmt_f_into(out, ify, 0);
+    out.extend_from_slice(b"%\">\n");
+    print_stop(out, 0.0, fill);
+    print_stop(out, 1.0, &g.stop);
+    out.extend_from_slice(b"</radialGradient>\n</defs>\n");
+    id
 }
 
 /// C: `svg_print_paint`.
@@ -610,18 +889,25 @@ fn write_text_decoration(out: &mut Vec<u8>, flags: u32) {
     }
 }
 
-/// Writes one primitive (recursively for groups).
-fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
+/// Writes one primitive (recursively for groups).  `st` carries C's
+/// `job->obj->id` at this point in the emit walk — the gradient `<defs>` and
+/// its `url(#...)` both carry it — plus the file-scope gradient counters.
+fn write_prim(out: &mut Vec<u8>, prim: &Prim, st: &mut SvgState) {
     match prim {
         Prim::Comment(s) => write_comment(out, s),
+        // no bytes: the html label's pushed obj state has no id (allocObj)
+        Prim::PushObjId => st.obj_stack.push(st.obj_id.take()),
+        Prim::PopObjId => st.obj_id = st.obj_stack.pop().flatten(),
         Prim::Ellipse {
             p0,
             p1,
             style,
             filled,
         } => {
+            let oid = st.obj_id.clone();
+            let gid = write_grad_defs(out, style, *filled, oid.as_deref(), st, &[*p0, *p1]);
             out.extend_from_slice(b"<ellipse");
-            grstyle(out, style, *filled);
+            grstyle(out, style, *filled, oid.as_deref(), gid);
             out.extend_from_slice(b" cx=\"");
             print_double_into(out, p0.0);
             out.extend_from_slice(b"\" cy=\"");
@@ -633,8 +919,10 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
             out.extend_from_slice(b"\"/>\n");
         }
         Prim::Polygon { pts, style, filled } => {
+            let oid = st.obj_id.clone();
+            let gid = write_grad_defs(out, style, *filled, oid.as_deref(), st, pts);
             out.extend_from_slice(b"<polygon");
-            grstyle(out, style, *filled);
+            grstyle(out, style, *filled, oid.as_deref(), gid);
             out.extend_from_slice(b" points=\"");
             for p in pts {
                 print_double_into(out, p.0);
@@ -649,7 +937,8 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
         }
         Prim::Polyline { pts, style } => {
             out.extend_from_slice(b"<polyline");
-            grstyle(out, style, false);
+            let oid = st.obj_id.clone();
+            grstyle(out, style, false, oid.as_deref(), None);
             out.extend_from_slice(b" points=\"");
             for (i, p) in pts.iter().enumerate() {
                 print_double_into(out, p.0);
@@ -666,8 +955,10 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
             style,
             filled,
         } => {
+            let oid = st.obj_id.clone();
+            let gid = write_grad_defs(out, style, *filled, oid.as_deref(), st, pts);
             out.extend_from_slice(b"<path");
-            grstyle(out, style, *filled);
+            grstyle(out, style, *filled, oid.as_deref(), gid);
             out.extend_from_slice(b" d=\"");
             bzptarray(out, pts);
             out.extend_from_slice(b"\"/>\n");
@@ -764,9 +1055,11 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
                 escape_xml(out, title, false, true, true);
                 out.extend_from_slice(b"</title>\n");
             }
+            st.enter(id);
             for child in children {
-                write_prim(out, child);
+                write_prim(out, child, st);
             }
+            st.leave();
             out.extend_from_slice(b"</g>\n");
         }
         Prim::Anchor {
@@ -803,7 +1096,7 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim) {
             }
             out.extend_from_slice(b">\n");
             for child in children {
-                write_prim(out, child);
+                write_prim(out, child, st);
             }
             // svg_end_anchor
             out.extend_from_slice(b"</a>\n</g>\n");
@@ -838,6 +1131,9 @@ pub struct NodeRt {
     pub penwidth_set: bool,
     pub style: NodeStyle,
     pub colors: ObjectColors,
+    /// `obj->fillcolor`'s gradient partner (`setFill`): present when the
+    /// node's fill is a color list and the shape draws it
+    pub gradient: Option<Gradient>,
     /// the object's own `ColorScheme` (`setColorScheme(agget(n,
     /// "colorscheme"))`, emit.c:1781) — in effect for every color the node's
     /// emit resolves, its label's font color included
@@ -1029,14 +1325,14 @@ fn to_paint(c: color::GvColor) -> Paint {
     }
 }
 
-fn find_fill(
-    graph: &Graph,
-    id: NodeId,
-    scheme: &color::ColorScheme,
-    boundary: &mut Option<String>,
-) -> (Paint, String) {
+/// C: `findFill`/`findFillDflt` — the fill attribute, else the pen, else the
+/// default.  The *name* is what `gvrender_set_fillcolor` and `findStopColor`
+/// read, so a color list reaches both; C resolves only the piece
+/// `findStopColor` kept, so the raw list is never looked up as a color
+/// (shapes.c:2982-3000).
+fn find_fill(graph: &Graph, id: NodeId) -> String {
     let fillcolor = text::late_nnstring_node(graph, id, "fillcolor", "");
-    let name = if !fillcolor.is_empty() {
+    if !fillcolor.is_empty() {
         fillcolor
     } else {
         let c = text::late_nnstring_node(graph, id, "color", "");
@@ -1045,17 +1341,7 @@ fn find_fill(
         } else {
             c
         }
-    };
-    // setFill (shapes.c:2984-3000/:3889-3905): a real gradient list is
-    // unported here — refuse where C would draw a linearGradient
-    if find_stop_color(&name).is_some() && boundary.is_none() {
-        *boundary = Some(
-            "a gradient fill (a fillcolor color list) is not implemented in this build (setFill, shapes.c:2984 + emit.c:4337)"
-                .to_string(),
-        );
     }
-    let paint = to_paint(color::resolve(scheme, &name));
-    (paint, name)
 }
 
 /// C: `penColor` — the node's pen color.
@@ -1146,17 +1432,6 @@ fn setup_node(
                 label.text = raw_label.clone();
                 if matches!(label.html_label, Some(html::Label::Tbl(_))) {
                     label.text = "<TABLE>".to_string();
-                }
-                // P24: a colon color list is a gradient fill (setFill,
-                // htmltable.c:348-368), which this port does not draw
-                if let html::Label::Tbl(t) = label.html_label.as_ref().expect("parsed")
-                    && html_tree_uses_gradient(t)
-                    && boundary.is_none()
-                {
-                    *boundary = Some(
-                        "an HTML-like label gradient background is not implemented in this build"
-                            .to_string(),
-                    );
                 }
                 if diag.raised() {
                     diag.prev(&format!(
@@ -1382,6 +1657,12 @@ fn setup_node(
             ));
         }
     }
+    // setFill (shapes.c:2982-3000, :3889-3905): a color list becomes a
+    // linear (or, under `style=radial`, radial) gradient — the first stop is
+    // the fill color, the second the parsed one (black when the list names
+    // only one), and `frac` shifts both stops.  `point` never takes this
+    // path (point_gencode, shapes.c:3284).
+    let mut gradient: Option<Gradient> = None;
     let fill = if shape.name() == "point" {
         // point_gencode (shapes.c:3284) — `findFillDflt(n, "black")`
         let fillcolor = text::late_nnstring_node(graph, id, "fillcolor", "");
@@ -1393,9 +1674,27 @@ fn setup_node(
         };
         to_paint(color::resolve(scheme, &name))
     } else if style.filled {
-        find_fill(graph, id, scheme, boundary).0
+        let name = find_fill(graph, id);
+        match find_stop_color(&name) {
+            Some((c0, c1, frac)) => {
+                // C resolves clrs[0] first (gvrender_set_fillcolor), then the
+                // stop color — the warning order follows
+                let fill = to_paint(color::resolve(scheme, &c0));
+                gradient = Some(Gradient {
+                    radial: style.radial,
+                    stop: to_paint(color::resolve(
+                        scheme,
+                        c1.as_deref().unwrap_or(DEFAULT_COLOR),
+                    )),
+                    angle: text::late_int_node(graph, id, "gradientangle", 0, 0) as i32,
+                    frac,
+                });
+                fill
+            }
+            None => to_paint(color::resolve(scheme, &name)),
+        }
     } else {
-        Paint::Str(DEFAULT_FILL)
+        Paint::Str(DEFAULT_FILL.into())
     };
     let attr_penwidth = graph.node_attr(id, "penwidth").filter(|v| !v.is_empty());
     NodeRt {
@@ -1429,6 +1728,7 @@ fn setup_node(
             fill,
             stroke: node_pencolor(graph, id, scheme),
         },
+        gradient,
         scheme: scheme.clone(),
         xlabel,
     }
@@ -1529,18 +1829,6 @@ fn setup_edge(
                 lp.html = true;
                 lp.html_label = Some(parsed);
                 lp.dimen = dimen;
-                // P24: a colon color list is a gradient fill (setFill,
-                // htmltable.c:348-368), which this port does not draw — the
-                // same predicate the node label applies in setup_node
-                if let html::Label::Tbl(t) = lp.html_label.as_ref().expect("parsed")
-                    && html_tree_uses_gradient(t)
-                    && boundary.is_none()
-                {
-                    *boundary = Some(
-                        "an HTML-like label gradient background is not implemented in this build"
-                            .to_string(),
-                    );
-                }
                 // make_label appends the continuation when make_html_label
                 // returned non-zero — warnings included (labels.c:157-159)
                 if diag.raised() {
@@ -1659,7 +1947,7 @@ fn setup_edge(
             .map(str::to_string)
             .unwrap_or_else(|| font.color.clone()),
     };
-    let mut exterior = |name: &str| -> Option<TextLabel> {
+    let exterior = |name: &str| -> Option<TextLabel> {
         let raw = e.attrs.get(name).filter(|v| !v.is_empty())?;
         // make_label's edge arm (labels.c:110-183) — compiled after ED_label
         // exists, so `\L` reads the main label's text (labels.c:326-329)
@@ -1673,17 +1961,6 @@ fn setup_edge(
             name,
             &mut quiet,
         );
-        // P24: the gradient refusal covers the exterior labels — C would
-        // paint a linearGradient here too (setFill, htmltable.c:348-368)
-        if boundary.is_none()
-            && let Some(html::Label::Tbl(t)) = l.html_label.as_ref()
-            && html_tree_uses_gradient(t)
-        {
-            *boundary = Some(
-                "an HTML-like label gradient background is not implemented in this build"
-                    .to_string(),
-            );
-        }
         Some(l)
     };
     let head_label = exterior("headlabel");
@@ -3177,6 +3454,7 @@ fn emit_clusters_prims(
         // in the renderer list, radial/striped/rounded are removed
         let style_words = parse_style(sg.attrs.own.get("style").unwrap_or(""));
         let mut filled = false;
+        let mut radial = false;
         let mut striped = false;
         let mut rounded = false;
         let mut pen_words: Vec<String> = Vec::new();
@@ -3187,9 +3465,11 @@ fn emit_clusters_prims(
                     pen_words.push(w.clone());
                 }
                 // "radial" only marks the fill as radial — with a color list
-                // as a *radial* gradient (emit.c:3860-3864); both gradient
-                // kinds are unported, so all it leaves is the fill
-                "radial" => filled = true,
+                // it draws a *radial* gradient (emit.c:3860-3864)
+                "radial" => {
+                    filled = true;
+                    radial = true;
+                }
                 "striped" => striped = true,
                 "rounded" => rounded = true,
                 _ => pen_words.push(w.clone()),
@@ -3235,25 +3515,35 @@ fn emit_clusters_prims(
                 filled = true;
             }
         }
-        // emit.c:3855-3866 — findStopColor runs on every *filled* cluster; a
-        // real color list would be drawn as a (radial) gradient, which this
-        // build does not carry.  The striped arm paints from the raw list, so
-        // color lists keep working there.
+        // emit.c:3855-3866 — findStopColor runs on every *filled* cluster: a
+        // color list becomes a linear (radial under `style=radial`) gradient
+        // whose first stop is the fill color.  The striped arm paints from
+        // the raw list and passes no fill, so the gradient stays unused
+        // there.
         let fill_name = fillcolor.as_deref().unwrap_or(DEFAULT_FILL);
-        let gradient = filled && find_stop_color(fill_name).is_some();
-        if gradient && !(striped && !rounded) && boundary.is_none() {
-            *boundary = Some(
-                "a gradient cluster fill (a fillcolor color list) is not implemented in this build (emit.c:3857 + emit.c:4337)"
-                    .to_string(),
-            );
-        }
+        let mut gradient = None;
         // C sets the fill and pen colors only on the arm that draws with
         // them, so an unused slot never runs the color lookup (and its
         // unknown-name warning)
-        let fill = if filled && !gradient {
-            to_paint(color::resolve(scheme, fill_name))
+        let fill = if filled {
+            match find_stop_color(fill_name) {
+                Some((c0, c1, frac)) => {
+                    let fill = to_paint(color::resolve(scheme, &c0));
+                    gradient = Some(Gradient {
+                        radial,
+                        stop: to_paint(color::resolve(
+                            scheme,
+                            c1.as_deref().unwrap_or(DEFAULT_COLOR),
+                        )),
+                        angle: late_int_angle(attr("gradientangle")),
+                        frac,
+                    });
+                    fill
+                }
+                None => to_paint(color::resolve(scheme, fill_name)),
+            }
         } else {
-            Paint::Str(DEFAULT_FILL)
+            Paint::Str(DEFAULT_FILL.into())
         };
         let penwidth_attr = attr("penwidth").and_then(text::c_atof);
         // emit.c:3854-3858 — `G_penwidth` feeds `gvrender_set_penwidth`
@@ -3274,7 +3564,10 @@ fn emit_clusters_prims(
             _ => 1,
         };
         let pen_paint = || to_paint(color::resolve(scheme, pencolor));
-        let style = Style::shape(fill.clone(), Paint::Str("none"), penwidth, node_style.pen());
+        let style = Style {
+            gradient: gradient.clone(),
+            ..Style::shape(fill.clone(), Paint::Str("none".into()), penwidth, node_style.pen())
+        };
         let ll = geom.bb.0;
         let ur = geom.bb.1;
         // gvrender_box (gvrender.c): LL, UL, UR, LR
@@ -3289,7 +3582,7 @@ fn emit_clusters_prims(
                     stroke: if peripheries != 0 {
                         pen_paint()
                     } else {
-                        Paint::Str("none")
+                        Paint::Str("none".into())
                     },
                     ..style.clone()
                 };
@@ -3311,7 +3604,7 @@ fn emit_clusters_prims(
                 stroke: if peripheries != 0 {
                     pen_paint()
                 } else {
-                    Paint::Str("none")
+                    Paint::Str("none".into())
                 },
                 ..style.clone()
             };
@@ -3342,7 +3635,10 @@ fn emit_clusters_prims(
             });
         } else if filled {
             // emit.c:3912-3915 — no periphery, fill only, transparent pen
-            let mut fill_style = Style::shape(fill, Paint::Str("none"), penwidth, node_style.pen());
+            let mut fill_style = Style {
+                gradient: gradient.clone(),
+                ..Style::shape(fill, Paint::Str("none".into()), penwidth, node_style.pen())
+            };
             fill_style.pen = Pen::Solid;
             children.push(Prim::Polygon {
                 pts: box_pts,
@@ -5318,7 +5614,7 @@ fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
     } else if filled {
         n.colors.fill.clone()
     } else {
-        Paint::Str(DEFAULT_FILL)
+        Paint::Str(DEFAULT_FILL.into())
     };
 
     let mut peripheries = match &n.shape {
@@ -5335,7 +5631,7 @@ fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
     // (point_gencode, shapes.c:3301-3305)
     if peripheries == 0 && filled {
         peripheries = 1;
-        stroke = if is_point { fill.clone() } else { Paint::Str("transparent") };
+        stroke = if is_point { fill.clone() } else { Paint::Str("transparent".into()) };
     }
 
     // C: `const graphviz_polygon_style_t style = stylenode(job, n);` —
@@ -5354,7 +5650,14 @@ fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
             ..PolyStyle::default()
         },
     };
-    let shape_style = || Style::shape(fill.clone(), stroke.clone(), penwidth, pen);
+    // poly_gencode/record_gencode hand the same fill (and its gradient
+    // partner) to the first periphery's shape element; the later peripheries
+    // pass `filled = 0`, which suppresses the gradient too
+    let gradient = if filled { n.gradient.clone() } else { None };
+    let shape_style = || Style {
+        gradient: gradient.clone(),
+        ..Style::shape(fill.clone(), stroke.clone(), penwidth, pen)
+    };
 
     match &n.shape {
         Shape::Poly { info, .. } => {
@@ -5388,12 +5691,15 @@ fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
                     // for the polygon, then back for the underline itself
                     out.push(Prim::Polygon {
                         pts: pts.clone(),
-                        style: Style::shape(
-                            fill.clone(),
-                            Paint::Str("transparent"),
-                            penwidth,
-                            pen,
-                        ),
+                        style: Style {
+                            gradient: gradient.clone(),
+                            ..Style::shape(
+                                fill.clone(),
+                                Paint::Str("transparent".into()),
+                                penwidth,
+                                pen,
+                            )
+                        },
                         filled,
                     });
                     out.push(Prim::Polyline {
@@ -5483,7 +5789,7 @@ fn emit_fields(out: &mut Vec<Prim>, f: &Field, coord: Pt, n: &NodeRt) {
             out.push(Prim::Polyline {
                 pts: af.to_vec(),
                 style: Style::shape(
-                    Paint::Str(DEFAULT_FILL),
+                    Paint::Str(DEFAULT_FILL.into()),
                     n.colors.stroke.clone(),
                     penwidth,
                     pen,
@@ -5506,7 +5812,11 @@ fn emit_plain_label(
 ) {
     if label.html {
         if let Some(parsed) = &label.html_label {
+            // allocObj/freeObj (htmltable.c:676-731): the html draw runs on
+            // a pushed obj state whose `id` is NULL
+            out.push(Prim::PushObjId);
             emit_html_label(out, parsed, label, scheme, ctx);
+            out.push(Prim::PopObjId);
         }
         return;
     }
@@ -5539,30 +5849,6 @@ fn emit_plain_label(
         }
         p_y -= span.size.1;
     }
-}
-
-/// C: `findStopColor` (emit.c) read as a yes/no — does this color value
-/// parse as a colon list with a non-empty first color?  Those backgrounds
-/// become a `linearGradient` in C, which this port does not draw; the P24
-/// boundary in `setup_node` names it.
-fn is_color_list(v: &str) -> bool {
-    let mut parts = v.split(':');
-    let first = parts.next().unwrap_or("");
-    !first.trim().is_empty() && parts.next().is_some()
-}
-
-/// The P24 predicate over a whole html tree: any element whose BGCOLOR is a
-/// gradient list (setFill, htmltable.c:348-368).
-fn html_tree_uses_gradient(t: &html::Tbl) -> bool {
-    if t.data.bgcolor.as_deref().is_some_and(is_color_list) {
-        return true;
-    }
-    t.cells.iter().any(|c| {
-        if c.data.bgcolor.as_deref().is_some_and(is_color_list) {
-            return true;
-        }
-        matches!(&c.child, html::Label::Tbl(sub) if html_tree_uses_gradient(sub))
-    })
 }
 
 /// C: `heightOfLbl` (htmltable.c:726-745) — the html tree's box height.
@@ -5809,10 +6095,11 @@ fn do_border(
     };
     pm.penwidth = f64::from(dp.border);
     let style = Style {
-        fill: Paint::Str(DEFAULT_FILL),
+        fill: Paint::Str(DEFAULT_FILL.into()),
         stroke: resolve_color_name(&color, scheme),
         penwidth: pm.penwidth,
         pen: pm.pen,
+        gradient: None,
     };
     if dp.style.rounded {
         round_corners(
@@ -5898,14 +6185,32 @@ fn do_border(
 /// C: `setFill` (htmltable.c:348-368) minus the gradient arms — the flat
 /// fill color and the transparent pen.  Gradient lists never reach here (the
 /// setup P24 refuses them first).
-fn html_fill(bg: &str, scheme: &color::ColorScheme) -> Paint {
-    // `setFill` (htmltable.c:348-370) runs the color list through
-    // `findStopColor` first: a `;`-malformed list prints C's ERROR and the
-    // fill falls back to the raw string; a real gradient list is refused at
-    // the label-setup boundary (the html_tree_uses_gradient predicate), so
-    // the Some arm here is unreachable for html fills
-    let _ = find_stop_color(bg);
-    resolve_color_name(bg, scheme)
+/// C: `setFill` (htmltable.c:348-370) — the fill color plus, for a color
+/// list, the gradient its partner describes.  A `;`-malformed list prints
+/// C's ERROR and the fill falls back to the raw string.
+fn html_fill(
+    bg: &str,
+    angle: i32,
+    radial: bool,
+    scheme: &color::ColorScheme,
+) -> (Paint, Option<Gradient>) {
+    match find_stop_color(bg) {
+        Some((c0, c1, frac)) => {
+            // clrs[0] first, then the stop color (C's warning order)
+            let fill = resolve_color_name(&c0, scheme);
+            let stop = resolve_color_name(c1.as_deref().unwrap_or(DEFAULT_COLOR), scheme);
+            (
+                fill,
+                Some(Gradient {
+                    radial,
+                    stop,
+                    angle,
+                    frac,
+                }),
+            )
+        }
+        None => (resolve_color_name(bg, scheme), None),
+    }
 }
 
 /// A parsed `color;frac:color;frac` list (C's `colorsegs_t`).
@@ -6051,6 +6356,19 @@ fn find_stop_color(colorlist: &str) -> Option<(String, Option<String>, f64)> {
     ))
 }
 
+/// C: `late_int(obj, G_gradientangle, 0, 0)` (utils.c:40-52) over an
+/// already-read value: a missing or unparsable one keeps 0, a negative one
+/// clamps to 0.
+fn late_int_angle(v: Option<&str>) -> i32 {
+    match v
+        .filter(|s| !s.is_empty())
+        .and_then(crate::common::strconv::c_strtol)
+    {
+        Some(n) if n <= i32::MAX as i64 => n.max(0) as i32,
+        _ => 0,
+    }
+}
+
 /// C: `THIN_LINE` (emit.c:592) — the penwidth the stripe fills force.
 const THIN_LINE: f64 = 0.5;
 
@@ -6072,6 +6390,8 @@ fn striped_box(
     pts[1].0 = pts[0].0;
     pts[2].0 = pts[0].0;
     let mut stripe = style.clone();
+    // each stripe is a plain §set_fillcolor§ fill, never a gradient
+    stripe.gradient = None;
     if stripe.penwidth > THIN_LINE {
         stripe.penwidth = THIN_LINE;
     }
@@ -6112,7 +6432,8 @@ fn emit_html_rules(
     nextc: Option<&html::Cell>,
     scheme: &color::ColorScheme,
 ) {
-    let paint = html_fill(color, scheme);
+    // the rule color is a plain pen/fill color, never a gradient list
+    let paint = html_fill(color, 0, false, scheme).0;
     // htmltable.c:458-462 sets both the fill and the pen to the table's pen
     // color, at the 1.0 penwidth the rule pass forced
     let rule_style = Style {
@@ -6120,6 +6441,7 @@ fn emit_html_rules(
         stroke: paint,
         penwidth: 1.0,
         pen: Pen::Solid,
+        gradient: None,
     };
     let pts = (
         (cp.data.b.0.0 + pos.0, cp.data.b.0.1 + pos.1),
@@ -6278,12 +6600,18 @@ fn emit_html_tbl(
     }
     // fill first (htmltable.c:545-557)
     if let Some(bg) = &tbl.data.bgcolor {
-        let fill = html_fill(bg, scheme);
+        let (fill, gradient) = html_fill(
+            bg,
+            tbl.data.gradientangle as i32,
+            tbl.data.style.radial,
+            scheme,
+        );
         let style = Style {
             fill,
-            stroke: Paint::Str("transparent"),
+            stroke: Paint::Str("transparent".into()),
             penwidth: pm.penwidth,
             pen: pm.pen,
+            gradient,
         };
         if tbl.data.style.rounded {
             // htmltable.c:551-553 — the rounded fill insets its corners by
@@ -6424,12 +6752,18 @@ fn emit_html_cell(
         return;
     }
     if let Some(bg) = &cell.data.bgcolor {
-        let fill = html_fill(bg, scheme);
+        let (fill, gradient) = html_fill(
+            bg,
+            cell.data.gradientangle as i32,
+            cell.data.style.radial,
+            scheme,
+        );
         let style = Style {
             fill,
-            stroke: Paint::Str("transparent"),
+            stroke: Paint::Str("transparent".into()),
             penwidth: pm.penwidth,
             pen: pm.pen,
+            gradient,
         };
         if cell.data.style.rounded {
             round_corners(
@@ -7017,15 +7351,38 @@ fn emit_background(
     if spec == "transparent" {
         return;
     }
+    // emit_background's gradient arm (emit.c:1497-1519): the canvas box is
+    // filled with the list's first color and its partner is the second stop;
+    // `style=radial` on the graph selects the radial form
+    // (checkClusterStyle, emit.c:1504).
+    let mut gradient = None;
     let fill = if bgcolor.is_empty() {
-        Paint::Str("white")
+        Paint::Str("white".into())
+    } else if let Some((c0, c1, frac)) = find_stop_color(&spec) {
+        let radial = parse_style(graph.attr(&[], AttrCat::Graph, "style").unwrap_or(""))
+            .iter()
+            .any(|w| w == "radial");
+        let fill = to_paint(color::resolve(scheme, &c0));
+        gradient = Some(Gradient {
+            radial,
+            stop: to_paint(color::resolve(
+                scheme,
+                c1.as_deref().unwrap_or(DEFAULT_COLOR),
+            )),
+            angle: late_int_angle(graph.attr(&[], AttrCat::Graph, "gradientangle")),
+            frac,
+        });
+        fill
     } else {
         to_paint(color::resolve(scheme, &spec))
     };
     let (ll, ur) = clip;
     out.push(Prim::Polygon {
         pts: vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)],
-        style: Style::shape(fill, Paint::Str("transparent"), PENWIDTH_NORMAL, Pen::Solid),
+        style: Style {
+            gradient,
+            ..Style::shape(fill, Paint::Str("transparent".into()), PENWIDTH_NORMAL, Pen::Solid)
+        },
         filled: true,
     });
 }

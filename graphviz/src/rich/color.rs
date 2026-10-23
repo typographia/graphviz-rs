@@ -25,8 +25,12 @@ use super::color_names::COLOR_LIB;
 /// (`COLOR_STRING`, `RGBA_BYTE`).
 #[derive(Clone, Debug, PartialEq)]
 pub enum GvColor {
-    /// `COLOR_STRING`: printed as-is by the SVG renderer.
-    String(&'static str),
+    /// `COLOR_STRING`: printed as-is by the SVG renderer.  C stores a
+    /// *pointer* into the caller's buffer, and `gvrender_set_fillcolor`
+    /// restores the `':'` it truncated for the lookup — so a color list's
+    /// stored string is the whole list, in the user's spelling
+    /// (gvrender.c:450-465).
+    String(std::borrow::Cow<'static, str>),
     /// `RGBA_BYTE`: printed as `#%02x%02x%02x` (+ opacity from alpha).
     Rgba([u8; 4]),
 }
@@ -342,8 +346,10 @@ fn hsv2rgb(h: f64, s: f64, v: f64) -> (f64, f64, f64) {
 /// against the device's known colors and `colorxlate`.
 pub fn resolve(scheme: &ColorScheme, name: &str) -> GvColor {
     let first = name.split(':').next().unwrap_or(name);
-    if let Some(i) = known_color_index(first) {
-        return GvColor::String(KNOWN_COLORS[i]);
+    if known_color_index(first).is_some() {
+        // a known name skips colorxlate: the stored string is the caller's
+        // buffer, i.e. the full list and the user's case
+        return GvColor::String(std::borrow::Cow::Owned(name.to_string()));
     }
     let (color, ok) = colorxlate(scheme, first);
     // the set-color diagnostic (gvrender.c:190-210), once per name

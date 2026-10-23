@@ -188,6 +188,27 @@ both nop levels and the dot engine (names, junk, inf/nan, zero and negative
 zoom, `size`/`rotate`/`margin`/`center`/`dpi`/`pad` combinations) are
 byte-identical.
 
+**Gradient fills.** `setFill`'s gradient arm (shapes.c:2982-3000,
+emit.c:3857-3866, htmltable.c:348-368) turns a `fillcolor`/`bgcolor` color
+list into the svg core's `<linearGradient>`/`<radialGradient>`
+(gvrender_core_svg.c:559-646) on every fill site: node shapes (through
+`poly_gencode`/`record_gencode`, the `point` shape excepted, as in C), cluster
+boxes, the canvas background box, and HTML table/cell backgrounds.
+`parseSegs`' fraction and extra-stop grammar, the `gradientangle` rotation
+(including the radial focus point), alpha stops, colorschemes and the
+`GRADIENT`/`RGRADIENT` split all follow C, and the gradient line is computed
+from the very point array the shape prints. The `<defs>` ids come from C's
+file-scope counters, so they continue across objects and across documents in
+one process; an HTML label's pushed `obj_state_t` has no `id`
+(htmltable.c:676-712), so its defs carry the bare `l_0`. A color list that
+`findStopColor` rejects stays a flat `set_fillcolor`, which resolves its first
+`:`-separated element but prints the user's whole spelling - C restores the
+`:` it truncated for the lookup, and the stored `COLOR_STRING` points into the
+same buffer (gvrender.c:450-465). 489 probe legs over both nop levels and
+the dot engine (every builtin shape, the list grammar, clusters, the canvas
+box, HTML backgrounds, id numbering, and the `size`/`rotate`/`margin`/`dpi`/
+`pad`/`viewport` page transforms) are byte-identical.
+
 **Root graph label.** `do_graph_label` (input.c:830-874) builds the root's
 label in `init_graph`, before the engine runs, so its `no hard-coded
 metrics` notice precedes every node label's. `gv_postprocess`
@@ -286,9 +307,8 @@ whose own `bb` parses, `do_graph_label` sizes its label, `place_graph_label`
 `rounded` draws the box through `round_corners` (the Bézier perimeter, the pen
 turned transparent when `peripheries=0` leaves only the fill), `striped` fills
 it with `stripedBox`'s `THIN_LINE` stripe polygons parsed from the `fillcolor`
-color list and then outlines the box, and `radial` is a plain fill unless the
-fill is a color list - a real gradient, the one fill kind this build does not
-draw, which is refused loudly rather than flattened. A root `lp` is honoured
+color list and then outlines the box, and `radial` turns a color list into a
+radial gradient. A root `lp` is honoured
 too (`nop_init_graphs`'s root arm, neatoinit.c:483-488): the label keeps that
 position, `compute_bb` folds its box into the page (utils.c:698-700) and
 `gv_postprocess` skips the growth.
