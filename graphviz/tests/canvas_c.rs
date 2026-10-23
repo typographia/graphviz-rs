@@ -1071,3 +1071,25 @@ fn nop_places_node_and_edge_xlabels() {
         }
     }
 }
+
+/// `-Tplain-ext` is `write_plain(job, g, job, true)` (output.c:129): the
+/// same page as `-Tplain` with each edge endpoint's raw `tailport`/
+/// `headport` appended (`writenodeandport`, output.c:110-127).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn plain_ext_appends_the_endpoint_ports() {
+    let body = "a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; c [pos=\"36,40!\"]";
+    for g in [
+        format!("digraph G {{ {body}; a->b; b->c }}"),
+        format!("digraph G {{ {body}; a->b [tailport=e, headport=w] }}"),
+        format!("digraph G {{ {body}; a->b [tailport=\"n:s\", headport=\"s:n\"] }}"),
+        format!("digraph G {{ {body}; a->b [tailport=\"\"]; b->c [headport=\"x\"] }}"),
+        format!("digraph G {{ {body}; a [shape=record, label=\"<p>1|<q>2\"]; a:p -> b [tailport=p] }}"),
+        format!("digraph G {{ {body}; a->b [label=\"L\"]; b->c [xlabel=\"X\"] }}"),
+        format!("digraph G {{ {body}; a->a [tailport=n] }}"),
+    ] {
+        for eng in ["-Knop1", "-Knop2"] {
+            pin_args(&[eng, "-Tplain-ext"], &g);
+        }
+    }
+}

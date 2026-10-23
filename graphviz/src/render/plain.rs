@@ -5367,8 +5367,10 @@ fn apply_job_zoom(g: &Graph, model: &mut Model) {
 /// `write_plain` (output.c:129-213).
 fn write_plain(
     model: &Model,
+    g: &Graph,
     w: &mut dyn io::Write,
     y_dir: impl Fn(f64) -> f64,
+    ext: bool,
 ) -> io::Result<()> {
     // `graph <zoom> <W> <H>` (output.c:140-144); `job->zoom` is 1 unless a
     // `viewport` override set its third component
@@ -5423,8 +5425,22 @@ fn write_plain(
             put(w, "edge")?;
             put(w, " ")?;
             put(w, &agstrcanon(&model.nodes[e.tail].name))?;
+            // `plain-ext` appends the endpoint's port when the attribute is
+            // non-empty (output.c:176-181, `writenodeandport` output.c:122-126)
+            if ext
+                && let Some(port) = g.edge_attr(&[], e.index, "tailport").filter(|p| !p.is_empty())
+            {
+                put(w, ":")?;
+                put(w, &agstrcanon(port))?;
+            }
             put(w, " ")?;
             put(w, &agstrcanon(&model.nodes[e.head].name))?;
+            if ext
+                && let Some(port) = g.edge_attr(&[], e.index, "headport").filter(|p| !p.is_empty())
+            {
+                put(w, ":")?;
+                put(w, &agstrcanon(port))?;
+            }
             put(w, " ")?;
             put(w, &printint(spline_points))?;
             for bz in spl {
@@ -5456,7 +5472,12 @@ fn write_plain(
 
 /// Renders the laid-out graph in the plain format
 /// (`gvrender_core_dot.c:465`, `dot_end_graph` → `write_plain`).
-pub fn render_plain(g: &Graph, w: &mut dyn io::Write, y_invert: bool) -> io::Result<()> {
+pub fn render_plain(
+    g: &Graph,
+    w: &mut dyn io::Write,
+    y_invert: bool,
+    ext: bool,
+) -> io::Result<()> {
     let mut model = build(g)?;
     // the per-line attribute reads of output.c:164-170 and 207-208
     for n in model.nodes.iter_mut() {
@@ -5479,13 +5500,19 @@ pub fn render_plain(g: &Graph, w: &mut dyn io::Write, y_invert: bool) -> io::Res
     // GD_bb.LL.y), the flip applied INSIDE PS2INCH (output.c:79) — the
     // `graph` header line is NOT flipped
     let y_off = model.bb_ur.y + model.bb_ll.y;
-    write_plain(&model, w, |y: f64| {
-        if y_invert {
-            y_off - y
-        } else {
-            y
-        }
-    })
+    write_plain(
+        &model,
+        g,
+        w,
+        |y: f64| {
+            if y_invert {
+                y_off - y
+            } else {
+                y
+            }
+        },
+        ext,
+    )
 }
 
 

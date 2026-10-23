@@ -142,7 +142,10 @@ malformed one warns once per process with C's text and the edge is routed.
 The nop family's `-Tdot` also attaches the placed geometry now — C's
 `attach_attrs` reads the same `ND_coord`/`ED_spl`/`GD_bb` records the
 `-Tplain` page carries. 600 nop legs (nop1/nop2 × 100 graphs × plain/dot/svg)
-are byte-identical; the root graph label stays unported (loud on `-Tsvg`).
+are byte-identical; the root graph label is placed and drawn on both pipelines
+(see below), and `-Tplain-ext` - the same page with each edge endpoint's
+`tailport`/`headport` appended (`write_plain`'s `extend` arm,
+output.c:129/:176-181) - is byte-identical over the corpus too.
 
 **Overlap adjustment.** `adjustNodes` (adjust.c:999) runs under `-Knop1`
 only, after the edge scan and before `compute_bb`, and the nop path now uses

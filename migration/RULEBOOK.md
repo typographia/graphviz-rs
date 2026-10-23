@@ -2449,3 +2449,17 @@ Ordered entry work, from the M0 ledger / final review:
   8 DEV-004 + 0.  Pins: `nop_places_node_and_edge_xlabels`,
   `nop_head_and_tail_labels_are_refused_loudly` (replacing the old
   `nop_xlabel_placement_is_refused_loudly`).
+- 2026-10-23 **PLAIN-EXT WAVE** - `-Tplain-ext` was `Format::Other` (a loud
+  "not implemented" boundary) although C's writer is the same function with
+  one flag: `write_plain(job, g, job, true)` (output.c:129).  The only
+  difference is `writenodeandport` (output.c:110-127): `-Tplain` passes
+  empty ports, `-Tplain-ext` the raw `agget(e,"tailport")`/
+  `agget(e,"headport")` values, appended as `name:port` after
+  `agstrcanon`.  `Format::PlainExt` now routes to
+  `render_plain(..., ext)`; the two `nop_c` pins that used `plain-ext`
+  as the stub probe (`stub_formats_fail_loudly`, the `-o` empty-file leg)
+  moved to `-Tps`.  Verified: 7-leg x 4-engine matrix (nop1/nop2/dot/neato;
+  no port, both ports, `n:s`/`s:n`, empty port, record port, labels,
+  self loop) and the whole corpus x nop1/nop2/dot (297/300 - the three
+  diffs are `Latin1.gv`'s DEV-004 freed-buffer label bytes).  Pin:
+  `plain_ext_appends_the_endpoint_ports`.

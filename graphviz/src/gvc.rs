@@ -175,6 +175,10 @@ pub enum Format {
     Gv,
     Svg,
     Plain,
+    /// `plain-ext`: `write_plain(job, g, job, true)` (output.c:129) - the
+    /// same page with the edge endpoints' `tailport`/`headport` appended
+    /// (output.c:176-181).
+    PlainExt,
     /// A recognized device whose renderer is not ported yet, carrying its
     /// spelling for the boundary diagnostic (`-Tps` names "ps").
     Other(&'static str),
@@ -205,7 +209,7 @@ impl Format {
             "json" => Some(Format::Other("json")),
             "json0" => Some(Format::Other("json0")),
             "pic" => Some(Format::Other("pic")),
-            "plain-ext" => Some(Format::Other("plain-ext")),
+            "plain-ext" => Some(Format::PlainExt),
             "pov" => Some(Format::Other("pov")),
             "ps" => Some(Format::Other("ps")),
             "ps2" => Some(Format::Other("ps2")),
@@ -234,6 +238,7 @@ impl Format {
             Format::Gv => "gv",
             Format::Svg => "svg",
             Format::Plain => "plain",
+            Format::PlainExt => "plain-ext",
             Format::Other(name) => name,
         }
     }
@@ -362,7 +367,10 @@ impl Job {
                 }
                 return Ok(());
             }
-            Format::Plain => return crate::render::plain::render_plain(g, w, self.y_invert),
+            Format::Plain => return crate::render::plain::render_plain(g, w, self.y_invert, false),
+            Format::PlainExt => {
+                return crate::render::plain::render_plain(g, w, self.y_invert, true);
+            }
             Format::Other(_) => {
                 return Err(io::Error::other(format!(
                     "output format \"{}\" is not implemented in this build (M0 renders canon, dot and gv)",

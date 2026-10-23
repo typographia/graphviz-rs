@@ -899,17 +899,13 @@ fn stub_formats_fail_loudly() {
     // pos-carrying: the layout succeeds and `svg` renders for real now
     let mine = run_dot(&["-Knop1", "-Tsvg"], b"digraph{a [pos=\"1,2\"]}");
     // UNION of intent (fix round 2 merge): t14 landed `svg` (renders, exit 0)
-    // and m0-foundation landed `plain` (Task 15), so the still-stubbed sibling
-    // `plain-ext` is the loud-boundary probe here.
+    // and m0-foundation landed `plain` (Task 15); `plain-ext` renders too
+    // now (write_plain's `extend` arm), so `-Tps` is the loud-boundary probe
+    // here.
     assert_eq!(code(&mine), 0);
     assert!(mine.stdout.starts_with(b"<?xml version=\"1.0\""));
     assert!(mine.stderr.is_empty());
     // the rest of the device list names its own spelling (`-Tps`)
-    let mine = run_dot(&["-Knop1", "-Tplain-ext"], b"digraph{a [pos=\"1,2\"]}");
-    assert_eq!(
-        String::from_utf8_lossy(&mine.stderr),
-        "Error: output format \"plain-ext\" is not implemented in this build (M0 renders canon, dot and gv)\n"
-    );
     let mine = run_dot(&["-Knop1", "-Tps"], b"digraph{a [pos=\"1,2\"]}");
     assert_eq!(
         String::from_utf8_lossy(&mine.stderr),
@@ -929,12 +925,12 @@ fn stub_formats_fail_loudly() {
     assert_eq!(mine.stderr, theirs.stderr, "same layout failure text");
     assert_eq!(mine.stdout, theirs.stdout, "same degenerate svg page");
     // the `-o` file is still created and the slot consumed; a stubbed format
-    // (`plain-ext` after Task 15 landed `plain`) leaves it empty
+    // (`-Tps`) leaves it empty
     let file = std::env::temp_dir().join("graphviz-rs-stub-o-test.txt");
     let _ = std::fs::remove_file(&file);
     let path = file.to_str().expect("temp path");
     let mine = run_dot(
-        &["-Knop1", "-Tplain-ext", "-o", path],
+        &["-Knop1", "-Tps", "-o", path],
         b"digraph{a [pos=\"1,2\"]}",
     );
     assert_eq!(code(&mine), 1);
