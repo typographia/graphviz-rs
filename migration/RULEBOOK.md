@@ -2567,9 +2567,10 @@ Ordered entry work, from the M0 ledger / final review:
   still drew a box), and the fill/pen resolve only where C calls
   `gvrender_set_fillcolor`/`gvrender_set_pencolor`, so a striped cluster no
   longer warns `<color> is not a known color` about the raw list.  Verified:
-  714 probe legs (36 style shapes x nop1/nop2 x svg/dot/plain/plain-ext/gv/
-  canon, the dot engine's own cluster boxes, nesting, colorschemes, alpha,
-  `peripheries` edges, `-y`, `size`/`ratio`/`rotate`), 699 byte-identical in
+  714 probe legs (34 style shapes x nop1/nop2 x svg/dot/plain/plain-ext/gv/
+  canon = 408; 15 nesting/scheme/peripheries/alpha files x 2 engines x 6
+  formats = 180; 15 files x `-y`/`size`/`ratio`/`rotate` = 90; 6 real-layout
+  files x 6 formats = 36), 699 byte-identical in
   stdout+stderr+rc; the other 15 differ only in the emit-diagnostics gap now
   recorded as DEV-013.  Corpus nop sweep unchanged at 998/1 000 (2 DEV-004),
   8-engine sweep unchanged at 3 987/4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.
