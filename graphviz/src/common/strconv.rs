@@ -36,6 +36,18 @@ pub(crate) fn c_strtod(s: &str) -> Option<(f64, usize)> {
     Some((value, i + used))
 }
 
+/// C `sscanf(s, "%lf,%lf") == 2`: two `%lf` conversions with the literal
+/// comma matched in place (no whitespace skip), so `"10 ,20"` converts only
+/// once and fails.  The `lp` grammars of `nop_init_graphs`//// `user_spline` read through it.
+pub(crate) fn c_scan_lf_pair(s: &str) -> Option<(f64, f64)> {
+    let (x, n) = c_strtod(s)?;
+    if s.as_bytes().get(n) != Some(&b',') {
+        return None;
+    }
+    let (y, _) = c_strtod(&s[n + 1..])?;
+    Some((x, y))
+}
+
 /// [`c_strtod`] after the whitespace and sign.
 fn strtod_body(s: &str) -> Option<(f64, usize)> {
     let lower = s.to_ascii_lowercase();

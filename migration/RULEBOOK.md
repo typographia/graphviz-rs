@@ -1871,7 +1871,7 @@ single-entry `gvlayout` plugin API:
 | DEV-009 | 2026-09-28 | C's dot failure model is THREE-class, probe-proven: CONTINUE (agerrorf prints, layout finishes, output written, exit 1 via the recorded-error counter — ordering/edge-length sites), ABORT (agerrorf + graphviz_exit, zero stdout — mincross virtual_weight), INVARIANT-PANIC (agerrorf + assert(0) with asserts live in the ref build → SIGABRT — compound). Port mirror: diagnostics-sink record + finish + emit + exit max(rc, recorded-count); `Err(LayoutFailure)` only for ABORT + P24 boundaries; unreachable internal guards (install_in_rank family) stay invariant-translations with the annotated unreachable-path observable, never oracle-probed gates | Joint audit A (oracle-probed), kit Step 2 close, controller |
 | DEV-010 | 2026-09-28 | kit prompts 03/04 gate: `.claude/settings.json` was absent from the repo; the kit forbids agent self-install. User explicitly delegated the install at the gate question (answer: 授权 Claude 代装) — kit template installed verbatim (cargo/git deny rules as-is, no adaptation; JSON validated). The denies bind fan-out loops AND the controller; wave gates and batch commits require a user dissolve or further authorization | User delegation at Step-4 kickoff, controller |
 | DEV-011 | 2026-09-28 | Standing user authorization (2026-09-28, in-session): the CONTROLLER may (a) toggle the settings.json cargo deny rules at wave gates to run the referee (cargo build + golden byte-compare suites), restoring the denies immediately after the gate, and (b) run batch-boundary `git commit`s (the kit's orchestrator-commits-at-batch-boundaries act) despite the git commit deny. Loop agents (implementers/reviewers/fixers) remain bound — the in-loop no-compile contract (kit: drafts don't compile) and no-agent-commits rule are unchanged | User messages "授权你可无视…deny 规则…正常执行" + "授权 git commit", controller |
-| DEV-012 | 2026-10-22 | nop-family `xlabel` placement and cluster drawing are unported: `addXLabels`' node/edge xlabel legs (postproc.c:404-596) never feed the solver on the nop path, and the nop `-Tsvg` emit walk has no `emit_clusters` leg, so C would draw labels/outlines this build would silently drop. Both now **refuse** loudly (found while closing the nop2 edge-`pos` reuse). The nop `-Tdot` attach still attaches a node `xlp` (the plain model places it) and every registered cluster's `bb` (`dfs`+`translateG`); it refuses edge `xlabel`/`headlabel`/`taillabel` and cluster labels. No corpus file carries an `xlabel` or a registered cluster | Post-M3 residual wave, controller |
+| DEV-012 | 2026-10-22 | nop-family `xlabel` placement and cluster drawing were unported.  CLOSED 2026-10-23 except two residues: `addXLabels`' node/edge xlabel legs now feed the solver on both nop pipelines (XLABEL WAVE), and the nop `-Tsvg` emit walk now carries `emit_clusters` with the cluster label placed and attached (CLUSTER WAVE: `common::cluster`, `do_graph_label(subg)`, `place_graph_label`, `addClusterObj`, the `lp` arms, `compute_bb`'s SET-root-label fold).  Still unported and refused loudly: cluster `style=radial|striped|rounded` fills, and edge `headlabel`/`taillabel`.  No corpus file carries an `xlabel` or a registered cluster | Post-M3 residual wave, controller |
 
 Amendments to this file are made by the controller between batches, with the
 ruling ID of the deciding conversation.
@@ -2463,3 +2463,42 @@ Ordered entry work, from the M0 ledger / final review:
   self loop) and the whole corpus x nop1/nop2/dot (297/300 - the three
   diffs are `Latin1.gv`'s DEV-004 freed-buffer label bytes).  Pin:
   `plain_ext_appends_the_endpoint_ports`.
+- 2026-10-23 **CLUSTER WAVE** - DEV-012's remaining nop half is closed: a
+  registered cluster draws on both nop pipelines.  `nop_init_graphs`
+  (neatoinit.c:448-495) was ported only far enough to fold the declared
+  `bb` into `compute_bb`; the emit walk had no cluster leg (`-Tsvg`
+  refused the whole page) and the `-Tdot` attach had no
+  `lp`/`lwidth`/`lheight` rows.  Ported: `common::cluster` (the
+  `is_a_cluster` + `chkBB` + `dfs` walk, shared with the engine because
+  `layout::nop` must print the per-cluster `do_graph_label` font-metrics
+  notice between the node records and `nop_init_edges`);
+  `make_cluster_label` on both pipelines (the subgraph's OWN `label` - a
+  root label set after the subgraph does not reach it - its own font, TOP by
+  default, `labelloc`/`labeljust`); the `lp` arm; `place_graph_label`
+  (postproc.c:734-759) with the PAD'd dimen `do_graph_label` stored in
+  `GD_border`; `translateG`/`scaleBB` over the boxes and set labels;
+  `addClusterObj` (postproc.c:371-386) as xlabel obstacles in post-order;
+  `emit_clusters` via the shared `emit_cluster_prefix` (the tree code
+  lifted out of the dot path) and the `rec_attach_bb` label rows.  Two
+  latent bugs surfaced and were fixed: `compute_bb` (utils.c:698-700) must
+  fold a SET root graph label into the page, and `gv_postprocess` must skip
+  the growth/placement for it - so a root `lp` is now honoured
+  (`nop_init_graphs`'s root arm, neatoinit.c:483-488) instead of being
+  silently overridden, and `translateG`/`scaleBB` move the root label
+  with the drawing.  `chkBB` now uses C's `sscanf("%lf,...")` comma
+  grammar (`common::strconv::c_scan_lf_pair`, no whitespace skip before the
+  literal comma), which also tightens the edge/graph `lp` reads.  Verified:
+  120-leg matrix (nop1/nop2 x svg/dot/plain x 20 cluster cases:
+  label/labelloc/labeljust/lp/fontsize/HTML/filled/peripheries/nested/
+  hoisted/unregistered/no-bb/bb-swap/bb-junk/root-lp/cluster-lp-outside/
+  xlabel/ratio/size/notranslate/escape) plus 240 more legs over
+  gv/canon/plain-ext and `-y`, all byte-identical in stdout, stderr and rc;
+  corpus nop sweep unchanged at 998/1 000 (2 DEV-004), 8-engine sweep
+  unchanged at 3 987/4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.  Pins:
+  `nop_draws_registered_clusters`, `nop_cluster_labels_enter_the_attach`,
+  `nop_root_lp_places_the_graph_label`,
+  `nop_cluster_label_metrics_follow_the_node_records`,
+  `nop_cluster_labels_are_xlabel_obstacles` (replacing
+  `nop_cluster_geometry_is_refused_loudly`).  Remaining in DEV-012: cluster
+  `style=radial|striped|rounded` fills and edge
+  `headlabel`/`taillabel`.

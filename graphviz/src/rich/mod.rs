@@ -1732,6 +1732,9 @@ fn nop_translate(
     pos: &mut [(f64, f64)],
     edges: &mut [EdgeRt],
     bb: &mut ((f64, f64), (f64, f64)),
+    clusters: &mut [(Vec<usize>, ((f64, f64), (f64, f64)))],
+    cluster_labels: &mut [Option<GraphLabel>],
+    root_label: &mut Option<GraphLabel>,
 ) {
     let ll = bb.0;
     let off = (ll.0 / 72.0, ll.1 / 72.0);
@@ -1758,6 +1761,27 @@ fn nop_translate(
             label.pos = (label.pos.0 - ll.0, label.pos.1 - ll.1);
         }
     }
+    // `translateG` starts at the root graph, so a SET root label moves too
+    if let Some(gl) = root_label.as_mut()
+        && gl.set
+    {
+        gl.pos.0 -= ll.0;
+        gl.pos.1 -= ll.1;
+    }
+    // `translateG` (neatosplines.c:975-987): every cluster box and every SET
+    // cluster label moves with the drawing
+    for (i, (_, cbb)) in clusters.iter_mut().enumerate() {
+        cbb.0 .0 -= ll.0;
+        cbb.0 .1 -= ll.1;
+        cbb.1 .0 -= ll.0;
+        cbb.1 .1 -= ll.1;
+        if let Some(l) = cluster_labels[i].as_mut()
+            && l.set
+        {
+            l.pos.0 -= ll.0;
+            l.pos.1 -= ll.1;
+        }
+    }
     bb.1.0 -= bb.0.0;
     bb.1.1 -= bb.0.1;
     bb.0.0 = 0.0;
@@ -1776,6 +1800,9 @@ fn nop_aspect(
     pos: &mut [(f64, f64)],
     edges: &mut [EdgeRt],
     bb: &mut ((f64, f64), (f64, f64)),
+    clusters: &mut [(Vec<usize>, ((f64, f64), (f64, f64)))],
+    cluster_labels: &mut [Option<GraphLabel>],
+    root_label: &mut Option<GraphLabel>,
 ) -> bool {
     use crate::render::plain::{RatioKind, ratio_kind, size_pt};
 
@@ -1786,7 +1813,7 @@ fn nop_aspect(
     // the translate INSIDE the aspect does not consult `notranslate`
     if bb.0.0 != 0.0 || bb.0.1 != 0.0 {
         translated = true;
-        nop_translate(pos, edges, bb);
+        nop_translate(pos, edges, bb, clusters, cluster_labels, root_label);
     }
     let size = size_pt(graph);
     let (xf, yf) = match kind {
@@ -1840,6 +1867,26 @@ fn nop_aspect(
         p.0 *= xf;
         p.1 *= yf;
     }
+    // `scaleBB` (neatosplines.c:913-931): a SET root label, the cluster
+    // boxes and every SET cluster label
+    if let Some(gl) = root_label.as_mut()
+        && gl.set
+    {
+        gl.pos.0 *= xf;
+        gl.pos.1 *= yf;
+    }
+    for (i, (_, cbb)) in clusters.iter_mut().enumerate() {
+        cbb.0 .0 *= xf;
+        cbb.0 .1 *= yf;
+        cbb.1 .0 *= xf;
+        cbb.1 .1 *= yf;
+        if let Some(l) = cluster_labels[i].as_mut()
+            && l.set
+        {
+            l.pos.0 *= xf;
+            l.pos.1 *= yf;
+        }
+    }
     bb.0.0 *= xf;
     bb.0.1 *= yf;
     bb.1.0 *= xf;
@@ -1870,17 +1917,42 @@ fn spl_midpoint(spl: &[spline::Bezier]) -> Pt {
     crate::common::postproc::polyline_midpoint(spl)
 }
 
+/// `place_graph_label` (postproc.c:734-759) over the registered clusters:
+/// an `lp`-positioned label is already set, the rest sit against their box's
+/// `labelloc` edge, offset by half the PADDED dimen (`do_graph_label` stored
+/// `PAD(dimen)` in `GD_border`, input.c:876-881).  The box is NOT grown.
+fn place_cluster_labels(
+    clusters: &[(Vec<usize>, ((f64, f64), (f64, f64)))],
+    labels: &mut [Option<GraphLabel>],
+) {
+    const GAP: f64 = 4.0;
+    for (i, (_, bb)) in clusters.iter().enumerate() {
+        let Some(l) = labels[i].as_mut() else {
+            continue;
+        };
+        if l.set {
+            continue;
+        }
+        let d = (l.dimen.0 + 4.0 * GAP, l.dimen.1 + 2.0 * GAP);
+        l.pos = crate::common::postproc::place_cluster_label_pos(l.bits, *bb, d);
+        l.set = true;
+    }
+}
+
 /// `addXLabels` (postproc.c:399-583) on the nop emit rows: the object array
 /// is built exactly as the plain model's (`addNodeObj`/`addLabelObj`, the
-/// `agfstout` walk order, `HAVE_EDGE` for unset edge labels), then the
-/// shared solver (`common::xlabel::place_labels`) places every unset node
-/// `xlabel` and edge label, and each placed centre grows the box
-/// (`addLabelBB`, postproc.c:569-580).
+/// `agfstout` walk order, `HAVE_EDGE` for unset edge labels, the SET cluster
+/// labels as post-order obstacles), then the shared solver
+/// (`common::xlabel::place_labels`) places every unset node `xlabel` and
+/// edge label, and each placed centre grows the box (`addLabelBB`,
+/// postproc.c:569-580).
 fn place_nop_xlabels(
     graph: &Graph,
     nodes: &mut [NodeRt],
     edges: &mut [EdgeRt],
     bb: &mut (Pt, Pt),
+    clusters: &[(Vec<usize>, ((f64, f64), (f64, f64)))],
+    cluster_labels: &[Option<GraphLabel>],
 ) -> io::Result<()> {
     use crate::common::xlabel::{Obj, XLabel};
     fn adjust(bb: &mut (Pt, Pt), pos: Pt, sz: Pt) {
@@ -1984,6 +2056,21 @@ fn place_nop_xlabels(
     if xls.is_empty() {
         return Ok(()); // `if (n_lbls == 0) return` (postproc.c:474)
     }
+    // `addClusterObj` (postproc.c:371-386): a SET cluster label is an
+    // obstacle too, added post-order over the `GD_clust` tree
+    let paths: Vec<Vec<usize>> = clusters.iter().map(|(p, _)| p.clone()).collect();
+    for i in crate::render::plain::cluster_postorder(&paths) {
+        let Some(l) = cluster_labels[i].as_ref().filter(|l| l.set) else {
+            continue;
+        };
+        let p = (l.pos.0 - l.dimen.0 / 2.0, l.pos.1 - l.dimen.1 / 2.0);
+        adjust(&mut obj_bb, p, l.dimen);
+        objs.push(Obj {
+            pos: p,
+            sz: l.dimen,
+            lbl: None,
+        });
+    }
     // `xlinitialize`: the R-tree scan order over the finished object array
     let items: Vec<((f64, f64), (f64, f64), (f64, f64))> = objs
         .iter()
@@ -2016,6 +2103,54 @@ fn place_nop_xlabels(
 
 /// The whole nop render-side pipeline (`init_nop`'s geometry plus the emit
 /// preparation).
+/// `GD_label` for a graph object on the nop path: the `do_graph_label`
+/// record's dimension plus the placement state `nop_init_graphs`'s `lp` arm
+/// and `place_graph_label` drive (input.c:830-874, postproc.c:734-759).
+struct GraphLabel {
+    dimen: (f64, f64),
+    /// `GD_label_pos`: LABEL_AT_TOP 1, LEFT 2, RIGHT 4 (const.h:175-178)
+    bits: u8,
+    pos: (f64, f64),
+    set: bool,
+}
+
+/// `do_graph_label` for a REGISTERED CLUSTER (`add_cluster`,
+/// neatoinit.c:435-444): the subgraph's OWN `label` (the creation snapshot —
+/// a root `label` set after the subgraph does not reach it), the subgraph's
+/// own font, TOP by default (`input.c:843-850`) and `labeljust` at the
+/// sides.  The render pass re-parses the text at emit time; here only the
+/// dimension and the placement bits matter.
+fn make_cluster_label(graph: &Graph, path: &[usize]) -> Option<GraphLabel> {
+    const LABEL_AT_TOP: u8 = 1;
+    const LABEL_AT_LEFT: u8 = 2;
+    const LABEL_AT_RIGHT: u8 = 4;
+    let sg = graph.subgraph(path);
+    let raw = sg.attrs.own.get("label")?;
+    if raw.is_empty() {
+        return None;
+    }
+    let font = text::graph_font_at(graph, path);
+    let mut quiet = html::HtmlDiag::new(false);
+    let label = text::make_graph_label_at(graph, path, raw, &font, &mut quiet);
+    let mut bits = match sg.attrs.own.get("labelloc") {
+        Some(p) if p.starts_with('b') => 0,
+        _ => LABEL_AT_TOP,
+    };
+    if let Some(just) = sg.attrs.own.get("labeljust") {
+        if just.starts_with('l') {
+            bits |= LABEL_AT_LEFT;
+        } else if just.starts_with('r') {
+            bits |= LABEL_AT_RIGHT;
+        }
+    }
+    Some(GraphLabel {
+        dimen: label.dimen,
+        bits,
+        pos: (0.0, 0.0),
+        set: false,
+    })
+}
+
 pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // gvRenderJobs runs init_job_pagination (emit.c:4294) before the emit
     // walk, so the pagedir warning precedes every emit-time warning
@@ -2060,13 +2195,6 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
             || node.name.as_bytes().starts_with(b"cluster")
     });
 
-    // P24: a registered cluster (`dfs`, neatoinit.c:455-475) draws its box
-    // and label through `emit_clusters`; the nop path's emit walk has no
-    // cluster leg (the -Tdot attach does carry the boxes now), so C's
-    // outline would be silently missing.  Refuse.
-    if boundary.is_none() && layout_ok && crate::render::plain::has_registered_cluster(graph) {
-        boundary = Some("cluster geometry is not implemented in this build".to_string());
-    }
     // `user_pos` cached the attribute values in points; C stores ND_pos in
     // inches (PSinputscale = 72) and multiplies back on the way to ND_coord
     const P_SIN: f64 = 72.0;
@@ -2168,9 +2296,75 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         }
     }
 
+    // `nop_init_graphs` (neatoinit.c:455-495): the clusters that declared a
+    // `bb` register in `GD_clust` order and `do_graph_label(subg)` builds
+    // each label; the `lp` arm then positions it.  A failed layout returns
+    // -1 before this call, so `GD_n_cluster` stays 0 and C emits no cluster.
+    let mut clusters: Vec<(Vec<usize>, ((f64, f64), (f64, f64)))> = if layout_ok {
+        crate::common::cluster::registered(graph)
+    } else {
+        Vec::new()
+    };
+    let mut cluster_labels: Vec<Option<GraphLabel>> = clusters
+        .iter()
+        .map(|(path, _)| make_cluster_label(graph, path))
+        .collect();
+    for (i, (path, _)) in clusters.iter().enumerate() {
+        let Some(l) = cluster_labels[i].as_mut() else {
+            continue;
+        };
+        // neatoinit.c:487-493: `sscanf(s, "%lf,%lf", &x, &y) == 2`
+        if let Some(lp) = graph.subgraph(path).attrs.own.get("lp")
+            && let Some((x, y)) = crate::common::strconv::c_scan_lf_pair(lp)
+        {
+            l.pos = (x, y);
+            l.set = true;
+        }
+    }
+
+    // `do_graph_label` (input.c:830-874) at graph init: the ROOT label's
+    // record.  `nop_init_graphs`'s root arm (:483-488) applies the `lp`
+    // position before `compute_bb`, which folds a SET label into the page.
+    const GAP: f64 = 4.0;
+    let mut root_label: Option<GraphLabel> = graph
+        .attr(&[], AttrCat::Graph, "label")
+        .filter(|l| !l.is_empty())
+        .map(|raw| {
+            let font = text::graph_font(graph);
+            let mut quiet = html::HtmlDiag::new(false);
+            let label = text::make_graph_label(graph, &font, raw, &mut quiet);
+            GraphLabel {
+                dimen: label.dimen,
+                bits: root_label_side(graph),
+                pos: (0.0, 0.0),
+                set: false,
+            }
+        });
+    if let Some(gl) = root_label.as_mut()
+        && layout_ok
+        && let Some(lp) = graph.attr(&[], AttrCat::Graph, "lp")
+        && let Some((x, y)) = crate::common::strconv::c_scan_lf_pair(lp)
+    {
+        gl.pos = (x, y);
+        gl.set = true;
+    }
+
     // compute_bb (utils.c:633) expands over the spline points and *set* edge
-    // labels of every out-edge, after the nodes
-    let mut bb = compute_bb(graph, &nodes, &pos, &edges);
+    // labels of every out-edge, after the nodes, then over the cluster boxes
+    // and a SET root label
+    let cluster_boxes: Vec<((f64, f64), (f64, f64))> =
+        clusters.iter().map(|(_, bb)| *bb).collect();
+    let mut bb = compute_bb(
+        graph,
+        &nodes,
+        &pos,
+        &edges,
+        &cluster_boxes,
+        root_label
+            .as_ref()
+            .filter(|l| l.set)
+            .map(|l| (l.pos, l.dimen)),
+    );
     if !layout_ok {
         for n in nodes.iter_mut() {
             n.coord = (0.0, 0.0);
@@ -2182,12 +2376,29 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         && !late_bool(graph, "notranslate", false)
         && (bb.0.0 != 0.0 || bb.0.1 != 0.0)
     {
-        nop_translate(&mut pos, &mut edges, &mut bb);
+        nop_translate(
+            &mut pos,
+            &mut edges,
+            &mut bb,
+            &mut clusters,
+            &mut cluster_labels,
+            &mut root_label,
+        );
     }
     // `neato_set_aspect` -> `_neato_set_aspect` (neatosplines.c:1019-1102):
     // both nop levels run it, and a shift makes `init_nop` throw away every
     // user spline (`freeEdgeInfo`, neatoinit.c:578-582).
-    if layout_ok && nop_aspect(graph, &mut pos, &mut edges, &mut bb) {
+    if layout_ok
+        && nop_aspect(
+            graph,
+            &mut pos,
+            &mut edges,
+            &mut bb,
+            &mut clusters,
+            &mut cluster_labels,
+            &mut root_label,
+        )
+    {
         for e in edges.iter_mut() {
             e.spl.clear();
         }
@@ -2264,10 +2475,20 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
             run_splines(graph, &mut nodes, &mut edges, &mut bb);
         }
 
+        // `gv_postprocess`'s `place_graph_label` (postproc.c:734-759): the
+        // clusters' unset labels are positioned inside their own boxes first,
+        // so `addXLabels` can treat them as obstacles
+        place_cluster_labels(&clusters, &mut cluster_labels);
         // `gv_postprocess`'s `addXLabels` (postproc.c:616): place the unset
         // node `xlabel`s and edge labels, growing the box
-        if let Err(e) = place_nop_xlabels(graph, &mut nodes, &mut edges, &mut bb)
-            && boundary.is_none()
+        if let Err(e) = place_nop_xlabels(
+            graph,
+            &mut nodes,
+            &mut edges,
+            &mut bb,
+            &clusters,
+            &cluster_labels,
+        ) && boundary.is_none()
         {
             boundary = Some(e.to_string());
         }
@@ -2280,25 +2501,21 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // `gv_postprocess` when a node has no position, so a failed layout keeps
     // the calloc'd (0,0) position and the empty box - the reference still
     // draws the label there (emit.c:3653).
-    const GAP: f64 = 4.0;
-    let glabel: Option<((f64, f64), (f64, f64))> = graph
-        .attr(&[], AttrCat::Graph, "label")
-        .filter(|l| !l.is_empty())
-        .map(|raw| {
-            let font = text::graph_font(graph);
-            let mut quiet = html::HtmlDiag::new(false);
-            let label = text::make_graph_label(graph, &font, raw, &mut quiet);
-            let dimen = label.dimen;
-            if !(layout_ok && extent_finite) {
-                return ((0.0, 0.0), dimen);
-            }
-            // postproc.c:619-621: `dimen = GD_label(g)->dimen; PAD(dimen)`
-            let padded = (dimen.0 + 4.0 * GAP, dimen.1 + 2.0 * GAP);
-            let bits = root_label_side(graph);
-            bb = crate::common::postproc::grow_bb_for_root_label(bb, padded, bits);
-            let p = crate::common::postproc::place_root_label_pos(bits, bb, padded);
-            (p, dimen)
-        });
+    let glabel: Option<((f64, f64), (f64, f64))> = root_label.as_mut().map(|gl| {
+        if !(layout_ok && extent_finite) {
+            return ((0.0, 0.0), gl.dimen);
+        }
+        // a SET label (the `lp` arm) is already placed, and its box is
+        // already in `compute_bb` — C's `!GD_label(g)->set` skips it here
+        if gl.set {
+            return (gl.pos, gl.dimen);
+        }
+        // postproc.c:619-621: `dimen = GD_label(g)->dimen; PAD(dimen)`
+        let padded = (gl.dimen.0 + 4.0 * GAP, gl.dimen.1 + 2.0 * GAP);
+        bb = crate::common::postproc::grow_bb_for_root_label(bb, padded, gl.bits);
+        let p = crate::common::postproc::place_root_label_pos(gl.bits, bb, padded);
+        (p, gl.dimen)
+    });
 
     // P24: `viewport` (init_job_viewport, emit.c:3394-3416) overrides the
     // page transform and focus; M0 renders the default view.  A viewport that
@@ -2450,12 +2667,36 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         }
     };
 
-    // emit_graph's prefix: the root graph label sits between the background
-    // and the node/edge walk (emit.c:3652-3664); the nop path has no clusters
+    // emit_graph's prefix: the root graph label right after the background
+    // (emit.c:3657) and then `emit_view`'s clusters, which C lays down before
+    // the nodes and edges (emit.c:3513-3515)
     let mut prefix: Vec<Prim> = Vec::new();
     if let Some((pos, dimen)) = glabel {
         graph_label_prims(graph, pos, dimen, &mut prefix);
     }
+    let cluster_paths: Vec<Vec<usize>> = clusters.iter().map(|(p, _)| p.clone()).collect();
+    let cluster_geoms: Vec<crate::cgraph::model::ClusterGeom> = clusters
+        .iter()
+        .enumerate()
+        .map(|(i, (_, bb))| {
+            let label = cluster_labels[i]
+                .as_ref()
+                .filter(|l| l.set)
+                .map(|l| (l.pos, l.dimen));
+            crate::cgraph::model::ClusterGeom {
+                bb: *bb,
+                label_pos: label.map(|(p, _)| p),
+                label_dimen: label.map(|(_, d)| d),
+            }
+        })
+        .collect();
+    emit_cluster_prefix(
+        graph,
+        &cluster_paths,
+        &cluster_geoms,
+        &mut prefix,
+        &mut boundary,
+    );
     let prims = emit_prefixed(graph, &nodes, &edges, page.clip, prefix);
 
     RichResult {
@@ -2681,26 +2922,13 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     if let (Some(pos), Some(dimen)) = (graph.layout.root_label_pos, graph.layout.root_label_dimen) {
         graph_label_prims(graph, pos, dimen, &mut prefix);
     }
-    // the cluster tree over the flat `GD_clust` preorder: entry i's children
-    // are the entries whose nearest registered cluster ancestor is i; the
-    // rest are root-level (children[0])
-    let paths = &graph.layout.cluster_paths;
-    let mut cluster_children: Vec<Vec<usize>> = vec![Vec::new(); paths.len() + 1];
-    for (i, p) in paths.iter().enumerate() {
-        // the DFS preorder puts every ancestor before its descendants, so a
-        // single pass suffices; the LONGEST such prefix is the nearest
-        // registered ancestor
-        let mut pa = 0usize;
-        let mut best = 0usize;
-        for (j, q) in paths.iter().enumerate().take(i) {
-            if p.len() > q.len() && p.starts_with(q) && q.len() > best {
-                best = q.len();
-                pa = j + 1;
-            }
-        }
-        cluster_children[pa].push(i);
-    }
-    emit_clusters_prims(graph, &cluster_children, &cluster_children[0], &mut prefix, &mut boundary);
+    emit_cluster_prefix(
+        graph,
+        &graph.layout.cluster_paths,
+        &graph.layout.clusters,
+        &mut prefix,
+        &mut boundary,
+    );
 
     // The shared render tail: the P24 viewport/size/landscape checks (the
     // same Sanctioned refusals the nop pipeline records), pagination and the
@@ -2830,13 +3058,15 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
 /// registered cluster ancestor's slots.
 fn emit_clusters_prims(
     graph: &Graph,
+    paths: &[Vec<usize>],
+    geoms: &[crate::cgraph::model::ClusterGeom],
     cluster_children: &[Vec<usize>],
     slots: &[usize],
     out: &mut Vec<Prim>,
     boundary: &mut Option<String>,
 ) {
     for &i in slots {
-        let path = &graph.layout.cluster_paths[i];
+        let path = &paths[i];
         // the emitted cluster id is `clust<AGSEQ>` (getObjId, emit.c:229-247)
         // — the subgraph's *creation* sequence per main graph, stamped by the
         // model at `agopen1` (graph.c:82-83).  A non-cluster subgraph created
@@ -2844,7 +3074,7 @@ fn emit_clusters_prims(
         // not spell it (weed A A5: `graph { {rank=same; d} subgraph
         // cluster_7 { b } }` is clust2, not clust1).
         let my_seq = graph.subgraph(path).seq;
-        let geom = &graph.layout.clusters[i];
+        let geom = &geoms[i];
         let sg = graph.subgraph(path);
         // emit_begin_cluster (emit.c:3800) sets the scheme from the
         // subgraph's own `colorscheme` before its box and label resolve
@@ -3042,8 +3272,31 @@ fn emit_clusters_prims(
         // `emit_end_cluster(job)` runs BEFORE the sub-clusters (emit.c:3940-
         // 3943 "lay down clusters before sub_clusters"), so a nested cluster
         // is a SIBLING group in the output, not a child of this one.
-        emit_clusters_prims(graph, cluster_children, &cluster_children[i + 1], out, boundary);
+        emit_clusters_prims(
+            graph,
+            paths,
+            geoms,
+            cluster_children,
+            &cluster_children[i + 1],
+            out,
+            boundary,
+        );
     }
+}
+
+/// `emit_view`'s cluster pass (emit.c:3513-3515): the `GD_clust` tree over
+/// the flat preorder, emitted from the root.  Both pipelines call it with
+/// their own rows — the dot engine's attached `cluster_paths`/`clusters`
+/// and the nop path's translated/scaled geometry.
+fn emit_cluster_prefix(
+    graph: &Graph,
+    paths: &[Vec<usize>],
+    geoms: &[crate::cgraph::model::ClusterGeom],
+    out: &mut Vec<Prim>,
+    boundary: &mut Option<String>,
+) {
+    let children = crate::render::plain::cluster_tree(paths);
+    emit_clusters_prims(graph, paths, geoms, &children, &children[0], out, boundary);
 }
 
 /// The `nodesep` the spline pass uses (`graph_init`'s `POINTS(nodesep)`).
@@ -3125,9 +3378,18 @@ fn late_bool(graph: &Graph, name: &str, default: bool) -> bool {
 /// C: `compute_bb` (utils.c:633) — the node boxes, then every out-edge's
 /// spline points and *set* labels (`addLabelBB`).  Routed splines do not exist
 /// yet, so only reused `pos` splines and `lp`-positioned labels land here.
-fn compute_bb(graph: &Graph, nodes: &[NodeRt], pos: &[(f64, f64)], edges: &[EdgeRt]) -> (Pt, Pt) {
+fn compute_bb(
+    graph: &Graph,
+    nodes: &[NodeRt],
+    pos: &[(f64, f64)],
+    edges: &[EdgeRt],
+    clusters: &[((f64, f64), (f64, f64))],
+    root_label: Option<((f64, f64), (f64, f64))>,
+) -> (Pt, Pt) {
     let count = graph.iter_nodes().count();
-    if count == 0 {
+    // utils.c:641-646: no nodes AND no clusters leaves the box at the origin
+    // (a SET root label does not resurrect it — C returns before that arm)
+    if count == 0 && clusters.is_empty() {
         return ((0.0, 0.0), (0.0, 0.0));
     }
     let mut bb = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
@@ -3168,6 +3430,20 @@ fn compute_bb(graph: &Graph, nodes: &[NodeRt], pos: &[(f64, f64)], edges: &[Edge
             bb.1.0 = bb.1.0.max(max.0);
             bb.1.1 = bb.1.1.max(max.1);
         }
+    }
+    // `for (i = 1; i <= GD_n_cluster(g); i++) EXPANDBB(&bb, B2BF(...))`
+    for (ll, ur) in clusters {
+        bb.0.0 = bb.0.0.min(ll.0);
+        bb.0.1 = bb.0.1.min(ll.1);
+        bb.1.0 = bb.1.0.max(ur.0);
+        bb.1.1 = bb.1.1.max(ur.1);
+    }
+    // `if (GD_label(g) && GD_label(g)->set) bb = addLabelBB(...)` (utils.c:698)
+    if let Some((pos, dimen)) = root_label {
+        bb.0.0 = bb.0.0.min(pos.0 - dimen.0 / 2.0);
+        bb.0.1 = bb.0.1.min(pos.1 - dimen.1 / 2.0);
+        bb.1.0 = bb.1.0.max(pos.0 + dimen.0 / 2.0);
+        bb.1.1 = bb.1.1.max(pos.1 + dimen.1 / 2.0);
     }
     bb
 }

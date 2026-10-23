@@ -96,12 +96,28 @@ fn get_metrics_for_font_family(font_name: &str) -> &'static FontFamilyMetrics {
     // C: the once-per-font-name notice (textspan_lut.c:776-783) — the
     // message carries its own `Warning: ` inside the format, so C prints the
     // prefix doubled (ORACLE-confirmed)
-    if crate::common::once(&format!("metrics-{font_name}")) {
-        crate::common::warn_stderr(&format!(
-            "Warning: no hard-coded metrics for '{font_name}'.  Falling back to 'Times' metrics\n"
-        ));
+    if let Some(text) = metrics_notice(font_name) {
+        crate::common::warn_stderr(&text);
     }
     get_metrics_for_font_family("Times")
+}
+
+/// The `no hard-coded metrics` notice for `font_name`, consuming C's
+/// once-per-font-name flag (textspan_lut.c:776-783).  `None` when the family
+/// has hard-coded metrics or the notice already fired.  Split out so a
+/// caller that must *defer* the print (`layout::nop`'s cluster-label probe,
+/// whose text lands in the diagnostics channel in raise order) can own both
+/// the flag and the bytes.
+pub fn metrics_notice(font_name: &str) -> Option<String> {
+    if font_family_is_known(font_name) {
+        return None;
+    }
+    if !crate::common::once(&format!("metrics-{font_name}")) {
+        return None;
+    }
+    Some(format!(
+        "Warning: no hard-coded metrics for '{font_name}'.  Falling back to 'Times' metrics\n"
+    ))
 }
 
 /// C: `get_metrics_for_font_variant`。

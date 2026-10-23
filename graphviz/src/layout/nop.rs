@@ -139,6 +139,14 @@ pub(crate) fn nop(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Resul
     for (level, text) in pre {
         diag.record(level, text);
     }
+    // `nop_init_graphs` (neatoinit.c:489-495): each registered cluster's
+    // `do_graph_label(subg)` builds its label — and prints its font-metrics
+    // notice — after every node record and before `nop_init_edges`'s edges
+    for (path, _) in crate::common::cluster::registered(g) {
+        if let Some(text) = crate::common::shape::text::note_cluster_label_metrics(g, &path) {
+            diag.record(crate::layout::DiagLevel::Warn, text);
+        }
+    }
     nop_init_edges(g, diag);
     Ok(())
 }

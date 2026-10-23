@@ -125,6 +125,28 @@ pub fn grow_bb_for_root_label(bb: (Pt, Pt), dimen: Pt, pos_flag: u8) -> (Pt, Pt)
     (ll, ur)
 }
 
+/// `place_graph_label`'s position math (postproc.c:734-759) for a CLUSTER:
+/// the label sits inside its own box against the `labelloc` edge, offset by
+/// half the PADDED `dimen` (`GD_border[TOP_IX/BOTTOM_IX]` was set to
+/// `PAD(label dimen)` by `do_graph_label`, input.c:876-881).  Unlike the
+/// root label the box is not grown — C assumes the label already fits.
+pub fn place_cluster_label_pos(pos_flag: u8, bb: (Pt, Pt), d: Pt) -> Pt {
+    let mut p: Pt;
+    if pos_flag & 4 != 0 {
+        p = (bb.1.0 - d.0 / 2.0, 0.0);
+    } else if pos_flag & 2 != 0 {
+        p = (bb.0.0 + d.0 / 2.0, 0.0);
+    } else {
+        p = ((bb.0.0 + bb.1.0) / 2.0, 0.0);
+    }
+    if pos_flag & 1 != 0 {
+        p.1 = bb.1.1 - d.1 / 2.0;
+    } else {
+        p.1 = bb.0.1 + d.1 / 2.0;
+    }
+    p
+}
+
 /// `place_root_label`'s position math (postproc.c:184-196) — the label point
 /// inside the grown `GD_bb`; the caller writes `pos`/`set = true`.
 pub fn place_root_label_pos(pos_flag: u8, bb: (Pt, Pt), d: Pt) -> Pt {

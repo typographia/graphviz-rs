@@ -93,6 +93,21 @@ impl Default for TextLabel {
     }
 }
 
+/// `do_graph_label`'s font-metrics notice for a REGISTERED CLUSTER:
+/// `add_cluster` builds it (`do_graph_label(subg)`, neatoinit.c:435-444)
+/// during `nop_init_graphs`, i.e. after `scan_graph`'s node records and
+/// before `nop_init_edges`.  The text is RETURNED rather than printed so the
+/// engine can land it in the diagnostics channel in that order; the
+/// once-flag is consumed here, so the render pass's real label stays silent.
+pub fn note_cluster_label_metrics(graph: &Graph, path: &[usize]) -> Option<String> {
+    let text = graph.subgraph(path).attrs.own.get("label")?;
+    if text.is_empty() {
+        return None;
+    }
+    let font = graph_font_at(graph, path);
+    crate::common::textspan::metrics_notice(&font.name)
+}
+
 /// `do_graph_label`'s font-metrics notice (input.c:830-874).  C builds the
 /// ROOT graph label in `init_graph`, BEFORE the engine's
 /// `common_init_node`/`common_init_edge` run, so its

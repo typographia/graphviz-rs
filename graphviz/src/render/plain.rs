@@ -38,10 +38,12 @@
 //!    before `compute_bb`, `translateE` moves it with the drawing, and
 //!    `spline_edges_`' `useEdges` arm (neatosplines.c:592, :655) leaves it
 //!    alone.
-//! 4. **`gv_postprocess(g, 0)`**: `addXLabels` (postproc.c:404) runs the
-//!    xlabel placement solver (`lib/label/xlabels.c`) over every unset edge
-//!    label, anchored at the edge midpoint (`edgeMidpoint`), and grows the
-//!    bbox with each placed label.
+//! 4. **`gv_postprocess(g, 0)`**: `place_graph_label` (postproc.c:734) puts
+//!    every cluster label inside its own box (an `lp`-positioned one is
+//!    already set), then `addXLabels` (postproc.c:404) runs the xlabel
+//!    placement solver (`lib/label/xlabels.c`) over every unset edge label,
+//!    anchored at the edge midpoint (`edgeMidpoint`), with the SET cluster
+//!    labels as obstacles, and grows the bbox with each placed label.
 //!
 //! A layout that *failed* (`init_nop` returned -1) never reaches steps 3-4:
 //! `ND_coord` and `GD_bb` stay zero and edges have no splines, but
@@ -56,14 +58,13 @@
 //!
 //! `overlap=vpsc` and the `ortho*`/`portho*` modes (the W5c solvers),
 //! `splines` values other than the neato straight line, and `shapefile`
-//! images. The
-//! root graph label is not placed (the `-Tsvg` path refuses it loudly; on
-//! this page it has no visible effect). Cluster registration is ported for
-//! the bounding box (a
-//! declared cluster `bb` folds into `compute_bb`, neatoinit.c:455-495);
-//! cluster label placement has no plain-visible effect. Port labels
-//! (`headlabel`/`taillabel` with `labelangle`/`labeldistance`) are not
-//! ported; neither affects any accepted byte.
+//! images. Cluster registration is ported in full: a declared cluster `bb`
+//! folds into `compute_bb` (utils.c:694-697) and its `do_graph_label` record
+//! is placed and attached (neatoinit.c:435-495, postproc.c:734-759) — the
+//! boxes and labels themselves are emit-side, so this page prints none of
+//! them. Port labels (`headlabel`/`taillabel` with
+//! `labelangle`/`labeldistance`) are not ported; neither affects any accepted
+//! byte.
 //!
 //! # Byte projection (P13)
 //!
@@ -648,7 +649,8 @@ fn substitute(esc: char, obj: &ObjRef) -> Option<String> {
 
 /// `do_graph_label` (input.c:830-874) for the ROOT graph: the `label`
 /// attribute through `make_label`, plus the `labelloc`/`labeljust` bits
-/// (`const.h:175-178`).  A cluster's label is DEV-012 (refused elsewhere).
+/// (`const.h:175-178`).  A cluster's label goes through
+/// [`make_cluster_label`], whose defaults differ (TOP for a non-root graph).
 fn make_graph_label(g: &Graph, latin1: bool) -> Option<(Label, u8)> {
     const LABEL_AT_TOP: u8 = 1;
     const LABEL_AT_LEFT: u8 = 2;
@@ -677,6 +679,50 @@ fn make_graph_label(g: &Graph, latin1: bool) -> Option<(Label, u8)> {
         _ => 0,
     };
     if let Some(just) = g.attr(&[], AttrCat::Graph, "labeljust") {
+        if just.starts_with('l') {
+            bits |= LABEL_AT_LEFT;
+        } else if just.starts_with('r') {
+            bits |= LABEL_AT_RIGHT;
+        }
+    }
+    Some((label, bits))
+}
+
+/// `do_graph_label` for a REGISTERED CLUSTER (`add_cluster`,
+/// neatoinit.c:435-444): the label text is the subgraph's OWN value
+/// (`agget(sg, "label")`, the creation snapshot — a root `label` set after
+/// the subgraph is created does not reach it), and the placement defaults to
+/// TOP for a non-root graph (`input.c:843-850`: only a `labelloc` starting
+/// with `b` selects BOTTOM).
+fn make_cluster_label(g: &Graph, path: &[usize], latin1: bool) -> Option<(Label, u8)> {
+    const LABEL_AT_TOP: u8 = 1;
+    const LABEL_AT_LEFT: u8 = 2;
+    const LABEL_AT_RIGHT: u8 = 4;
+    let sg = g.subgraph(path);
+    let raw = sg.attrs.own.get("label")?;
+    if raw.is_empty() {
+        return None;
+    }
+    let font = crate::common::shape::text::graph_font_at(g, path);
+    let html = sg.attrs.own.is_html("label");
+    let obj = ObjRef::Graph {
+        name: sg.name.clone(),
+    };
+    let label = make_label(
+        raw,
+        html,
+        false,
+        font.size,
+        &font.name,
+        &font.color,
+        &obj,
+        latin1,
+    );
+    let mut bits = match sg.attrs.own.get("labelloc") {
+        Some(p) if p.starts_with('b') => 0,
+        _ => LABEL_AT_TOP,
+    };
+    if let Some(just) = sg.attrs.own.get("labeljust") {
         if just.starts_with('l') {
             bits |= LABEL_AT_LEFT;
         } else if just.starts_with('r') {
@@ -921,11 +967,18 @@ struct Model {
     /// the registered clusters (`GD_clust` preorder): model path +
     /// `GD_bb(clust)` after `neato_translate` (the -Tdot attach reads them)
     clusters: Vec<(Vec<usize>, (Pt, Pt))>,
+    /// `GD_label(GD_clust[i])` — `do_graph_label(subg)`'s record plus the
+    /// `labelloc`/`labeljust` bits (`input.c:842-869`), aligned with
+    /// `clusters`.  `None` when the cluster has no `label`.
+    cluster_labels: Vec<Option<(Label, u8)>>,
     /// `GD_label(g)` after `place_root_label`: (pos, dimen) in points.
     /// `dimen` is the UNPADDED label size — the value `rec_attach_bb`
     /// prints as `lwidth`/`lheight` (output.c:243-247).  On a failed
     /// layout the label is never placed and pos stays (0,0).
     glabel: Option<(Pt, Pt)>,
+    /// whether `GD_label(g)` is SET (an `lp`-positioned label): a set label
+    /// rides `translateG`/`scaleBB` and `gv_postprocess` leaves it alone
+    glabel_set: bool,
     /// `job->zoom` — 1 unless a `viewport` override sets its third component
     /// (init_job_viewport, emit.c:3413; printed by output.c:141)
     zoom: f64,
@@ -4141,10 +4194,17 @@ pub(crate) fn edge_type(g: &Graph) -> io::Result<bool> {
 
 /// `compute_bb` (utils.c:633-702) at `init_nop` time: the node boxes and
 /// their set xlabels, every edge's `ED_spl` points and set labels (the nop2
-/// user splines are installed before this pass, neatoinit.c:549), plus the
+/// user splines are installed before this pass, neatoinit.c:549), the
 /// bounding boxes of the clusters that declared a `bb` attribute
-/// (utils.c:694-697).
-fn compute_bb(nodes: &[NodeGeom], clusters: &[(Pt, Pt)], edges: &[EdgeGeom]) -> (Pt, Pt) {
+/// (utils.c:694-697), and finally a SET root graph label's box
+/// (utils.c:698-700 — an `lp`-positioned label is part of the page before
+/// `neato_translate` moves it with everything else).
+fn compute_bb(
+    nodes: &[NodeGeom],
+    clusters: &[(Pt, Pt)],
+    edges: &[EdgeGeom],
+    root_label: Option<(Pt, Pt)>,
+) -> (Pt, Pt) {
     if nodes.is_empty() && clusters.is_empty() {
         return (Pt::default(), Pt::default());
     }
@@ -4191,73 +4251,65 @@ fn compute_bb(nodes: &[NodeGeom], clusters: &[(Pt, Pt)], edges: &[EdgeGeom]) -> 
         bb.1.x = bb.1.x.max(ur.x);
         bb.1.y = bb.1.y.max(ur.y);
     }
+    // `if (GD_label(g) && GD_label(g)->set) bb = addLabelBB(bb, GD_label(g), ...)`
+    if let Some((pos, dimen)) = root_label {
+        bb.0.x = bb.0.x.min(pos.x - dimen.x / 2.0);
+        bb.0.y = bb.0.y.min(pos.y - dimen.y / 2.0);
+        bb.1.x = bb.1.x.max(pos.x + dimen.x / 2.0);
+        bb.1.y = bb.1.y.max(pos.y + dimen.y / 2.0);
+    }
     bb
 }
 
-/// `is_a_cluster` (utils.c:704-710): the name starts with `cluster`
-/// (case-insensitive `strncasecmp`) or the `cluster` attribute is true.
-fn is_a_cluster(name: &str, cluster_attr: Option<&str>) -> bool {
-    name.get(..7)
-        .is_some_and(|p| p.eq_ignore_ascii_case("cluster"))
-        || mapbool(cluster_attr.unwrap_or_default())
-}
-
-/// `chkBB` (neatoinit.c:412-433): a parseable `bb` attribute of the subgraph's
-/// own value; a LL.y above UR.y is normalized (the `-y` form).
-fn chk_bb(sub: &Graph) -> Option<(Pt, Pt)> {
-    let s = sub.attrs.own.get("bb")?;
-    let mut it = s.split(',');
-    let llx = strtod_prefix(it.next()?)?;
-    let lly = strtod_prefix(it.next()?)?;
-    let urx = strtod_prefix(it.next()?)?;
-    let ury = strtod_prefix(it.next()?)?;
-    // C checks `sscanf(...) == 4`: a trailing junk token would still parse in
-    // C (no %c), so any four leading doubles count
-    let (mut ll, mut ur) = (Pt::new(llx, lly), Pt::new(urx, ury));
-    if ll.y > ur.y {
-        std::mem::swap(&mut ll.y, &mut ur.y);
-    }
-    Some((ll, ur))
-}
-
-/// `nop_init_graphs` + `dfs` (neatoinit.c:455-495): every subgraph that
-/// `is_a_cluster` and carries a parseable `bb` registers as a cluster of its
-/// parent; non-cluster subgraphs are transparent (their own subgraphs attach
-/// to the same parent). Only the bbs seen outside an already-registered
-/// cluster fold into the root's bounding box.
-/// The registered clusters in `GD_clust` preorder: model path + declared
-/// `bb` (`dfs`, neatoinit.c:455-475).  A cluster registers only when
-/// `is_a_cluster` holds and `chkBB` parsed a `bb`; a subgraph that is not
-/// (or has no `bb`) is transparent — its own subgraphs attach to the same
-/// parent.
+/// The registered clusters in `GD_clust` preorder — the `dfs` walk
+/// `nop_init_graphs` runs (`is_a_cluster` + `chkBB`, neatoinit.c:448-495),
+/// shared with the engine's label-metrics probe.
 fn collect_cluster_rows(g: &Graph) -> Vec<(Vec<usize>, (Pt, Pt))> {
-    fn walk(g: &Graph, path: &[usize], out: &mut Vec<(Vec<usize>, (Pt, Pt))>) {
-        for (i, sub) in g.subgraph(path).subgraphs.iter().enumerate() {
-            let mut child = path.to_vec();
-            child.push(i);
-            let bb = if is_a_cluster(&sub.name, sub.attrs.own.get("cluster")) {
-                chk_bb(sub)
-            } else {
-                None
-            };
-            match bb {
-                Some(bb) => {
-                    out.push((child.clone(), bb));
-                    walk(g, &child, out);
-                }
-                None => walk(g, &child, out),
+    crate::common::cluster::registered(g)
+        .into_iter()
+        .map(|(p, (ll, ur))| (p, (Pt::new(ll.0, ll.1), Pt::new(ur.0, ur.1))))
+        .collect()
+}
+
+/// The `GD_clust` tree over a flat preorder path list: slot `i + 1` holds the
+/// slots whose NEAREST registered cluster ancestor is entry `i`; slot 0 is
+/// the root.  C's emit/attach walk `GD_clust` per graph, and a cluster
+/// hoisted out of a non-cluster subgraph is a member of its nearest
+/// registered ancestor whatever the model path depth.
+pub(crate) fn cluster_tree(paths: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); paths.len() + 1];
+    for (i, p) in paths.iter().enumerate() {
+        // the DFS preorder puts every ancestor before its descendants, so a
+        // single pass suffices; the LONGEST such prefix is the nearest
+        // registered ancestor
+        let mut pa = 0usize;
+        let mut best = 0usize;
+        for (j, q) in paths.iter().enumerate().take(i) {
+            if p.len() > q.len() && p.starts_with(q) && q.len() > best {
+                best = q.len();
+                pa = j + 1;
             }
+        }
+        children[pa].push(i);
+    }
+    children
+}
+
+/// The cluster rows in `addClusterObj`'s POST-order (postproc.c:371-386):
+/// a cluster's children come before the cluster's own label.
+pub(crate) fn cluster_postorder(paths: &[Vec<usize>]) -> Vec<usize> {
+    let children = cluster_tree(paths);
+    fn walk(slot: usize, children: &[Vec<usize>], out: &mut Vec<usize>) {
+        for &c in &children[slot] {
+            walk(c + 1, children, out);
+        }
+        if slot > 0 {
+            out.push(slot - 1);
         }
     }
     let mut out = Vec::new();
-    walk(g, &[], &mut out);
+    walk(0, &children, &mut out);
     out
-}
-
-/// Whether any subgraph registers as a nop cluster (`dfs`, neatoinit.c:455-475):
-/// `is_a_cluster` and a parseable `bb`.
-pub(crate) fn has_registered_cluster(g: &Graph) -> bool {
-    !collect_cluster_rows(g).is_empty()
 }
 
 /// The equivalence classes of `splineEdges` (neatosplines.c:754-774): edges
@@ -4481,6 +4533,23 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
     }
     // `xlinitialize`: the R-tree scan order over the finished object array
     let candidate_order = hilbert_candidate_order(&objs, &xls, obj_bb)?;
+    // `addClusterObj` (postproc.c:371-386): every SET cluster label is an
+    // obstacle, added POST-order (a nested cluster's label before its
+    // parent's) and only when something is actually being placed — C's
+    // `n_lbls == 0` early return precedes the cluster walk.
+    let paths: Vec<Vec<usize>> = model.clusters.iter().map(|(p, _)| p.clone()).collect();
+    for i in cluster_postorder(&paths) {
+        let Some((l, _)) = model.cluster_labels[i].as_ref().filter(|(l, _)| l.set) else {
+            continue;
+        };
+        let p = Pt::new(l.pos.x - l.dimen.x / 2.0, l.pos.y - l.dimen.y / 2.0);
+        adjust(&mut obj_bb, p, l.dimen);
+        objs.push(XObject {
+            pos: p,
+            sz: l.dimen,
+            lbl: None,
+        });
+    }
     let force = mapbool(late_nnstring(
         g.attr(&[], AttrCat::Graph, "forcelabels"),
         "true",
@@ -4550,10 +4619,11 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
     Ok(())
 }
 
-/// `gv_postprocess(g, 0)` (postproc.c:607-644) without translation.
-/// `place_graph_label` has nothing to do (no cluster carries a label in
-/// this port), then `addXLabels`, then the root graph label's box growth
-/// and placement.  `GD_flip` is 0 and `Rankdir` is TB on the neato family
+/// `gv_postprocess(g, 0)` (postproc.c:607-644) without translation:
+/// `place_graph_label` (the cluster labels), `addXLabels` (with the set
+/// cluster labels as obstacles), then the root graph label's box growth and
+/// placement — skipped when `nop_init_graphs`'s `lp` arm already set it.
+/// `GD_flip` is 0 and `Rankdir` is TB on the neato family
 /// (`neatogen_features = {0}`), so only the non-flip TB arms run.
 fn gv_postprocess(
     model: &mut Model,
@@ -4561,10 +4631,41 @@ fn gv_postprocess(
     et_present: bool,
     glabel: &mut Option<(Label, u8)>,
 ) -> io::Result<()> {
+    // `place_graph_label` (postproc.c:734-759) — the clusters' labels first:
+    // an `lp`-positioned one is already set, the rest are centred inside
+    // their own box (TOP by default, `labelloc` `b` = BOTTOM, `labeljust`
+    // l/r at the side) using the PADDED dimen `do_graph_label` stored.
+    // `addXLabels` then sees them as obstacles.
+    for i in 0..model.clusters.len() {
+        let bb = model.clusters[i].1;
+        let Some((label, bits)) = model.cluster_labels[i].as_mut() else {
+            continue;
+        };
+        if label.set {
+            continue;
+        }
+        let d = Pt::new(label.dimen.x + 4.0 * GAP, label.dimen.y + 2.0 * GAP);
+        let p = crate::common::postproc::place_cluster_label_pos(
+            *bits,
+            ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y)),
+            (d.x, d.y),
+        );
+        label.pos = Pt::new(p.0, p.1);
+        label.set = true;
+    }
     add_xlabels(model, g, et_present)?;
     let Some((label, bits)) = glabel.as_mut() else {
         return Ok(());
     };
+    // an `lp`-positioned label is already placed, and `compute_bb` already
+    // folded its box in — `postproc.c:619` skips the growth and the placement
+    if label.set {
+        // `model.glabel` already carries the `translateG`/`scaleBB`-moved
+        // position (build seeded it from the same `lp` record)
+        debug_assert!(model.glabel.is_some());
+        model.glabel_set = true;
+        return Ok(());
+    }
     // postproc.c:619-621: `dimen = GD_label(g)->dimen; PAD(dimen)`
     let mut dimen = label.dimen;
     dimen.x += 4.0 * GAP;
@@ -4820,10 +4921,23 @@ fn neato_translate_model(model: &mut Model) {
             l.pos = l.pos.sub(ll);
         }
     }
-    // `translateG` (neatosplines.c:975-987) recurses into `GD_clust`
-    for (_, bb) in model.clusters.iter_mut() {
+    // `translateG` starts at the root graph: a SET root label moves too
+    if model.glabel_set
+        && let Some((pos, _)) = model.glabel.as_mut()
+    {
+        *pos = pos.sub(ll);
+    }
+    // `translateG` (neatosplines.c:975-987) recurses into `GD_clust`, moving
+    // every SET cluster label with its box
+    for i in 0..model.clusters.len() {
+        let bb = &mut model.clusters[i].1;
         bb.0 = bb.0.sub(ll);
         bb.1 = bb.1.sub(ll);
+        if let Some((l, _)) = model.cluster_labels[i].as_mut()
+            && l.set
+        {
+            l.pos = l.pos.sub(ll);
+        }
     }
     model.bb_ll = model.bb_ll.sub(ll);
     model.bb_ur = model.bb_ur.sub(ll);
@@ -4959,11 +5073,26 @@ fn nop_set_aspect(g: &Graph, model: &mut Model) -> bool {
     model.bb_ll.y *= yf;
     model.bb_ur.x *= xf;
     model.bb_ur.y *= yf;
-    for (_, bb) in model.clusters.iter_mut() {
+    // `scaleBB` (neatosplines.c:913-931): the root box, a SET root label,
+    // then every cluster box and label
+    if model.glabel_set
+        && let Some((pos, _)) = model.glabel.as_mut()
+    {
+        pos.x *= xf;
+        pos.y *= yf;
+    }
+    for i in 0..model.clusters.len() {
+        let bb = &mut model.clusters[i].1;
         bb.0.x *= xf;
         bb.0.y *= yf;
         bb.1.x *= xf;
         bb.1.y *= yf;
+        if let Some((l, _)) = model.cluster_labels[i].as_mut()
+            && l.set
+        {
+            l.pos.x *= xf;
+            l.pos.y *= yf;
+        }
     }
     true
 }
@@ -5085,6 +5214,17 @@ fn build(g: &Graph) -> io::Result<Model> {
     // `do_graph_label` (input.c:711, :830-874) runs in `init_graph`, before
     // the engine's node/edge init
     let mut glabel = make_graph_label(g, latin1);
+    // `nop_init_graphs`'s root arm (neatoinit.c:483-488): with `GD_label(g)`
+    // present and the `lp` attribute declared, a two-double value sets the
+    // label's position and marks it placed — so `gv_postprocess` neither
+    // grows the box for it nor re-places it, and `compute_bb` folds it in.
+    if let Some((label, _)) = glabel.as_mut()
+        && let Some(lp) = g.attr(&[], AttrCat::Graph, "lp")
+        && let Some((x, y)) = crate::common::strconv::c_scan_lf_pair(lp)
+    {
+        label.pos = Pt::new(x, y);
+        label.set = true;
+    }
     let rankdir = match late_nnstring(g.attr(&[], AttrCat::Graph, "rankdir"), "TB") {
         "LR" => 1u8,
         "BT" => 2u8,
@@ -5106,7 +5246,12 @@ fn build(g: &Graph) -> io::Result<Model> {
         bb_ll: Pt::default(),
         bb_ur: Pt::default(),
         clusters: Vec::new(),
-        glabel: None,
+        cluster_labels: Vec::new(),
+        glabel: glabel
+            .as_ref()
+            .filter(|(l, _)| l.set)
+            .map(|(l, _)| (l.pos, l.dimen)),
+        glabel_set: glabel.as_ref().is_some_and(|(l, _)| l.set),
         zoom: 1.0,
     };
     // P23/neatoinit.c:365-418: `nop_init_edges` + `user_spline` leave the
@@ -5216,8 +5361,27 @@ fn build(g: &Graph) -> io::Result<Model> {
     // edge scan and before `compute_bb`
     let did_adjust = adjust_nop_nodes(g, &mut model.nodes, &model.edges)?;
     // `nop_init_graphs` (neatoinit.c:455-495): the clusters that declared a
-    // `bb` attribute register here and fold into the bounding box
+    // `bb` attribute register here and fold into the bounding box; each
+    // registration runs `do_graph_label(subg)`, then the `lp` arm positions
+    // the label before `compute_bb` sees it
     model.clusters = collect_cluster_rows(g);
+    model.cluster_labels = model
+        .clusters
+        .iter()
+        .map(|(path, _)| make_cluster_label(g, path, latin1))
+        .collect();
+    for (i, (path, _)) in model.clusters.iter().enumerate() {
+        let Some((label, _)) = model.cluster_labels[i].as_mut() else {
+            continue;
+        };
+        // neatoinit.c:487-493: `sscanf(s, "%lf,%lf", &x, &y) == 2`
+        if let Some(lp) = g.subgraph(path).attrs.own.get("lp")
+            && let Some((x, y)) = crate::common::strconv::c_scan_lf_pair(lp)
+        {
+            label.pos = Pt::new(x, y);
+            label.set = true;
+        }
+    }
     let clusters: Vec<(Pt, Pt)> = model.clusters.iter().map(|(_, bb)| *bb).collect();
     // `user_spline`'s tail (neatoinit.c:334-341) + `translateE`'s install
     // order: the reused splines are in `ED_spl` BEFORE `compute_bb`
@@ -5256,7 +5420,11 @@ fn build(g: &Graph) -> io::Result<Model> {
     }
     // `compute_bb` (utils.c:633) — nodes, node xlabels, the out-edge spline
     // points and SET edge labels, then the cluster boxes
-    let bb = compute_bb(&model.nodes, &clusters, &model.edges);
+    let root_label = glabel
+        .as_ref()
+        .filter(|(l, _)| l.set)
+        .map(|(l, _)| (l.pos, l.dimen));
+    let bb = compute_bb(&model.nodes, &clusters, &model.edges, root_label);
     model.bb_ll = bb.0;
     model.bb_ur = bb.1;
     // P24: a `pos` of `inf`/`nan` parses fine, and C's own output there is
@@ -5695,37 +5863,32 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
             has |= m::has_labels::EDGE_XLABEL;
         }
     }
-    if model.glabel.is_some() {
+    // `do_graph_label` sets GRAPH_LABEL for the ROOT label and for every
+    // registered cluster's label (input.c:838, reached from `add_cluster`)
+    if model.glabel.is_some() || model.cluster_labels.iter().any(|l| l.is_some()) {
         has |= m::has_labels::GRAPH_LABEL;
     }
     g.layout.has_labels = has;
     // `rec_attach_bb` walks `GD_clust`: the cluster boxes are the declared
-    // `bb` after `translateG`, and their labels need `do_graph_label`'s
-    // placement (unported here) — refuse rather than attach a cluster that
-    // silently lost its `lp`/`lwidth`/`lheight`
+    // `bb` after `translateG`, and each label's `lp`/`lwidth`/`lheight` comes
+    // from the `do_graph_label` record `place_graph_label` positioned
     g.layout.cluster_paths = model.clusters.iter().map(|(p, _)| p.clone()).collect();
     g.layout.clusters = model
         .clusters
         .iter()
-        .map(|(_, bb)| m::ClusterGeom {
-            bb: ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y)),
-            label_pos: None,
-            label_dimen: None,
+        .enumerate()
+        .map(|(i, (_, bb))| {
+            let label = model.cluster_labels[i]
+                .as_ref()
+                .filter(|(l, _)| l.set)
+                .map(|(l, _)| (l.pos, l.dimen));
+            m::ClusterGeom {
+                bb: ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y)),
+                label_pos: label.map(|(p, _)| (p.x, p.y)),
+                label_dimen: label.map(|(_, d)| (d.x, d.y)),
+            }
         })
         .collect();
-    for (path, _) in &model.clusters {
-        if let Some(v) = g
-            .subgraph(path)
-            .attrs
-            .own
-            .get("label")
-            .filter(|v| !v.is_empty())
-        {
-            return Err(io::Error::other(format!(
-                "cluster label=\"{v}\" is not implemented in this build"
-            )));
-        }
-    }
     Ok(())
 }
 

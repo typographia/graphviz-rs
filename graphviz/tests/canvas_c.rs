@@ -693,21 +693,128 @@ fn nop_dot_attaches_the_cluster_bb() {
     pin_args(&["-Knop1", "-Tplain"], g);
 }
 
-/// The nop emit walk has no cluster leg and the -Tdot attach has no cluster
-/// label rows: a registered cluster's outline/label is refused, not dropped.
+/// A registered cluster draws its box and label on the nop emit walk
+/// (emit_view's emit_clusters, emit.c:3513-3515 + :3777-3947): the declared
+/// bb translated/scaled with the drawing, the label placed by
+/// place_graph_label (postproc.c:734-759) — TOP by default for a non-root
+/// graph, labelloc/labeljust honored — and an lp-positioned one left where
+/// the attribute put it.  Both nop levels.
 #[test]
 #[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
-fn nop_cluster_geometry_is_refused_loudly() {
+fn nop_draws_registered_clusters() {
     let cases = [
-        ("-Tsvg", "digraph G { subgraph cluster_0 { bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }", "cluster geometry"),
-        ("-Tdot", "digraph G { subgraph cluster_0 { bb=\"0,0,100,50\"; label=\"c\"; a [pos=\"10,10!\"]; } }", "cluster label"),
+        "digraph G { subgraph cluster_0 { bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"hi\"; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"hi\"; labelloc=b; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"hi\"; labeljust=l; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"hi\"; labeljust=r; labelloc=b; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"hi\"; lp=\"20,30\"; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"hi\"; fontsize=8; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=<<b>hi</b>>; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=filled; color=lightgrey; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; peripheries=2; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        // nested, and a cluster hoisted out of a non-cluster subgraph
+        "digraph G { subgraph cluster_a { label=\"A\"; bb=\"0,0,200,200\"; a [pos=\"20,20!\"]; subgraph cluster_b { label=\"B\"; bb=\"50,50,150,150\"; b [pos=\"80,80!\"]; } } }",
+        "digraph G { subgraph outer { subgraph cluster_a { label=\"A\"; bb=\"0,0,100,100\"; a [pos=\"20,20!\"]; } } }",
+        // the label is not inherited from a root label set after the subgraph
+        "digraph G { subgraph cluster_0 { bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } label=\"late\"; }",
     ];
-    for (fmt, src, needle) in cases {
-        let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Knop1", fmt], src);
-        assert_eq!(got.code, Some(1), "{fmt} {src:?} must exit 1");
-        assert!(got.stdout.is_empty(), "{fmt} {src:?} must write no bytes");
-        let err = String::from_utf8_lossy(&got.stderr);
-        assert!(err.contains(needle), "{fmt} {src:?}: stderr {err:?} must name {needle:?}");
+    for src in cases {
+        pin_args(&["-Knop1", "-Tsvg"], src);
+        pin_args(&["-Knop2", "-Tsvg"], src);
+    }
+    // the scaled/translated box under ratio and size, and the -y page
+    pin_args(
+        &["-Knop1", "-Tsvg"],
+        "digraph G { ratio=2; subgraph cluster_a { label=\"A\"; bb=\"0,0,100,100\"; a [pos=\"20,20!\"]; b [pos=\"80,80!\"]; a->b } }",
+    );
+    pin_args(
+        &["-Knop2", "-Tsvg"],
+        "digraph G { size=\"1,1\"; subgraph cluster_a { label=\"A\"; bb=\"0,0,100,100\"; a [pos=\"20,20!\"]; b [pos=\"80,80!\"]; a->b } }",
+    );
+    pin_args(
+        &["-y", "-Knop1", "-Tdot"],
+        "digraph G { subgraph cluster_a { label=\"A\"; bb=\"0,0,100,100\"; a [pos=\"20,20!\"]; } }",
+    );
+}
+
+/// rec_attach_bb (output.c:229-252) walks GD_clust: the box plus, for a
+/// labeled cluster, lp/lwidth/lheight from the do_graph_label record
+/// place_graph_label positioned.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_cluster_labels_enter_the_attach() {
+    for src in [
+        "digraph G { subgraph cluster_0 { label=\"c\"; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"c\"; labelloc=b; labeljust=r; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"c\"; lp=\"5,5\"; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_a { label=\"A\"; bb=\"0,0,200,200\"; a [pos=\"20,20!\"]; subgraph cluster_b { label=\"B\"; bb=\"50,50,150,150\"; b [pos=\"80,80!\"]; } } }",
+    ] {
+        pin_args(&["-Knop1", "-Tdot"], src);
+        pin_args(&["-Knop2", "-Tdot"], src);
+        pin_args(&["-Knop1", "-Tplain"], src);
+    }
+}
+
+/// nop_init_graphs' root arm (neatoinit.c:483-488): a declared lp sets the
+/// root label's position and marks it placed, so compute_bb folds its box
+/// into the page (utils.c:698-700), translateG/scaleBB move it with the
+/// drawing, and gv_postprocess neither grows the box nor re-places it.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_root_lp_places_the_graph_label() {
+    for src in [
+        "digraph G { label=\"root\"; lp=\"10,20\"; a [pos=\"10,10!\"]; }",
+        "digraph G { label=\"root\"; lp=\"0,0\"; a [pos=\"50,50!\"]; }",
+        "digraph G { label=\"root\"; lp=\"100,100\"; a [pos=\"10,10!\"]; }",
+        "digraph G { label=\"root\"; lp=\"0,-100\"; a [pos=\"10,10!\"]; }",
+        "digraph G { label=\"root\"; lp=\"10,20\"; subgraph cluster_a { label=\"A\"; bb=\"0,0,100,100\"; a [pos=\"20,20!\"]; } }",
+        // no label -> the lp is inert (C gates on GD_label(g))
+        "digraph G { lp=\"10,20\"; a [pos=\"10,10!\"]; }",
+        // a value that does not parse leaves the label at the bottom
+        "digraph G { label=\"root\"; lp=\"junk\"; a [pos=\"10,10!\"]; }",
+    ] {
+        pin_args(&["-Knop1", "-Tsvg"], src);
+        pin_args(&["-Knop1", "-Tdot"], src);
+        pin_args(&["-Knop1", "-Tplain"], src);
+    }
+}
+
+/// do_graph_label(subg) for each registered cluster runs inside
+/// nop_init_graphs, after scan_graph's node records and before
+/// nop_init_edges — so the cluster's font-metrics notice lands between the
+/// node labels' and the edge labels'.  A failed layout returns -1 before the
+/// call, so no cluster notice prints at all.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_cluster_label_metrics_follow_the_node_records() {
+    pin_args(
+        &["-Knop1", "-Tsvg"],
+        "digraph G { label=\"root\"; fontname=\"NoSuchRoot\"; subgraph cluster_a { label=\"cl\"; fontname=\"NoSuchClust\"; bb=\"0,0,100,100\"; a [pos=\"10,10!\", label=\"n\", fontname=\"NoSuchNode\"]; } }",
+    );
+    pin_args(
+        &["-Knop2", "-Tplain"],
+        "digraph G { subgraph cluster_a { label=\"cl\"; fontname=\"NoSuchClust\"; bb=\"0,0,100,100\"; a [pos=\"10,10!\"]; } }",
+    );
+    // the failed layout: no cluster label is built, so no notice
+    pin_args(
+        &["-Knop1", "-Tsvg"],
+        "digraph G { subgraph cluster_a { label=\"cl\"; fontname=\"NoSuchClust\"; bb=\"0,0,100,100\"; a [pos=\"10,10!\"]; b; } }",
+    );
+}
+
+/// addClusterObj (postproc.c:371-386): a SET cluster label is an obstacle for
+/// the xlabel solver, added post-order over the cluster tree.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_cluster_labels_are_xlabel_obstacles() {
+    for src in [
+        "digraph G { subgraph cluster_a { label=\"A\"; bb=\"0,0,300,200\"; a [pos=\"20,20!\", xlabel=\"aa\"]; b [pos=\"200,150!\", xlabel=\"bb\"]; a->b [label=\"e\", xlabel=\"ex\"]; } }",
+        "digraph G { subgraph cluster_a { label=\"A\"; bb=\"0,0,300,300\"; a [pos=\"20,20!\", xlabel=\"aa\"]; subgraph cluster_b { label=\"B\"; bb=\"100,100,250,250\"; b [pos=\"150,150!\", xlabel=\"bb\"]; } } }",
+    ] {
+        pin_args(&["-Knop1", "-Tsvg"], src);
+        pin_args(&["-Knop2", "-Tsvg"], src);
+        pin_args(&["-Knop1", "-Tplain"], src);
     }
 }
 

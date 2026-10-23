@@ -259,22 +259,29 @@ port renders.
 
 **Label geometry.** Named entities outside HTML labels, `\L` in record
 fields, and record-vs-HTML precedence follow the same rules as the M1 label
-work. The nop family's `xlabel` placement is ported on both pipelines (DEV-012's
-xlabel half): `addXLabels` (postproc.c:399-583) builds the object array -
-node boxes, set-label obstacles and midpoint anchors for unset edge labels -
-runs the shared solver and attaches `xlp` (output.c:309-313, :382-386) on
-`-Tplain`, `-Tdot` and `-Tsvg`, `forcelabels=false` included. Cluster
-drawing and edge `headlabel`/`taillabel` remain unported: `-Tsvg` and the
-nop `-Tdot` attach refuse them loudly rather than dropping the
-outline/label (the registered clusters' `bb` *is* attached on `-Tdot`, and
-a record node's fields attach their `rects`, `set_record_rects`,
-output.c:213-227). `tailclip=false`/`headclip=false` are honoured by every engine,
-`normalize` and `pad` are modelled, and the graph-level `margin` attribute is
-ported including its C crash corner. The production-gate report's HTML
-cell-port sub-point residue does not reproduce on this build: 495 generated
-graphs that combine HTML/record labels, cell ports, compass ports and
-`splines=line` are byte-identical across neato/fdp/sfdp/dot, and no corpus
-file exhibits it.
+work. The nop family's `xlabel` placement is ported on both pipelines:
+`addXLabels` (postproc.c:399-583) builds the object array - node boxes,
+set-label obstacles (the cluster labels included, `addClusterObj`,
+postproc.c:371-386) and midpoint anchors for unset edge labels - runs the
+shared solver and attaches `xlp` (output.c:309-313, :382-386) on `-Tplain`,
+`-Tdot` and `-Tsvg`, `forcelabels=false` included. Registered clusters draw
+in full: `nop_init_graphs` (neatoinit.c:448-495) registers every subgraph
+whose own `bb` parses, `do_graph_label` sizes its label, `place_graph_label`
+(postproc.c:734-759) positions it (`labelloc`/`labeljust`/`lp`), and
+`emit_view`'s `emit_clusters` lays down the box and label on `-Tsvg` while
+`rec_attach_bb` (output.c:229-252) attaches `bb`/`lp`/`lwidth`/`lheight` on
+`-Tdot`. A root `lp` is honoured too (`nop_init_graphs`'s root arm,
+neatoinit.c:483-488): the label keeps that position, `compute_bb` folds its
+box into the page (utils.c:698-700) and `gv_postprocess` skips the growth.
+Edge `headlabel`/`taillabel` remain unported and are refused loudly; a
+record node's fields attach their `rects` (`set_record_rects`,
+output.c:213-227). `tailclip=false`/`headclip=false` are honoured by every
+engine, `normalize` and `pad` are modelled, and the graph-level `margin`
+attribute is ported including its C crash corner. The production-gate
+report's HTML cell-port sub-point residue does not reproduce on this build:
+495 generated graphs that combine HTML/record labels, cell ports, compass
+ports and `splines=line` are byte-identical across neato/fdp/sfdp/dot, and no
+corpus file exhibits it.
 
 **Other.** A `-Glayout=` injection lands after the parse, so a subgraph's
 first `layout=` warning count can differ by one stderr line; stdout is
