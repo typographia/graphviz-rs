@@ -569,10 +569,13 @@ impl ObjRef {
     }
 }
 
-/// `strdup_and_subst_obj0` (labels.c:475-569). `\L` never substitutes here:
-/// `ND_label`/`ED_label` are still NULL while `make_label` runs, so C keeps
-/// the literal `\L`.
-fn strdup_and_subst_obj0(text: &str, obj: &ObjRef) -> String {
+/// `strdup_and_subst_obj0` (labels.c:282-380).  `l_text` is the object's
+/// already-made main label text — C's `l_str` default is the literal `\L`
+/// and only a non-NULL `GD_label`/`ND_label`/`ED_label` replaces it.  A label
+/// being made for the object itself passes `None` (the record does not exist
+/// yet); the edge's `xlabel`/`headlabel`/`taillabel` are made *after*
+/// `ED_label`, so they pass its text (labels.c:519 vs 524-545).
+fn strdup_and_subst_obj0(text: &str, obj: &ObjRef, l_text: Option<&str>) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len());
     let mut i = 0usize;
@@ -580,7 +583,7 @@ fn strdup_and_subst_obj0(text: &str, obj: &ObjRef) -> String {
         let c = chars[i];
         if c == '\\' && i + 1 < chars.len() {
             let next = chars[i + 1];
-            if let Some(s) = substitute(next, obj) {
+            if let Some(s) = substitute(next, obj, l_text) {
                 out.push_str(&s);
                 i += 2;
                 continue;
@@ -592,7 +595,7 @@ fn strdup_and_subst_obj0(text: &str, obj: &ObjRef) -> String {
     out
 }
 
-fn substitute(esc: char, obj: &ObjRef) -> Option<String> {
+fn substitute(esc: char, obj: &ObjRef, l_text: Option<&str>) -> Option<String> {
     Some(match esc {
         'G' => match obj {
             ObjRef::Graph { name } => name.clone(),
@@ -637,7 +640,7 @@ fn substitute(esc: char, obj: &ObjRef) -> Option<String> {
             ObjRef::Node { name, .. } => name.clone(),
             ObjRef::Graph { .. } | ObjRef::Edge { .. } => "\\N".to_string(),
         },
-        'L' => "\\L".to_string(),
+        'L' => l_text.unwrap_or("\\L").to_string(),
         // escBackslash=0 falls through to `agxbprint("\\%c", c)`, so `\\`
         // re-emits *two* backslashes here; `make_simple_label` collapses them
         // to one afterwards, and `-Tplain` prints the pre-collapse `label->text`
@@ -948,6 +951,11 @@ struct EdgeGeom {
     head: NodeId,
     label: Option<Label>,
     xlabel: Option<Label>,
+    /// `ED_head_label`/`ED_tail_label` (types.h:549-550): the port labels
+    /// `makePortLabels` places from `labelangle`/`labeldistance`, or the
+    /// `addXLabels` solver when those are absent
+    head_label: Option<Label>,
+    tail_label: Option<Label>,
     tail_port: Port,
     head_port: Port,
     spl: Option<Vec<Bez>>,
@@ -998,6 +1006,25 @@ fn make_label(
     obj: &ObjRef,
     latin1: bool,
 ) -> Label {
+    make_label_l(
+        raw, html, is_record, fontsize, fontname, fontcolor, obj, latin1, None,
+    )
+}
+
+/// `make_label` (labels.c:121-190) with the object's main-label text the
+/// `\L` escape reads (`strdup_and_subst_obj0`'s `l_str`).
+#[allow(clippy::too_many_arguments)]
+fn make_label_l(
+    raw: &str,
+    html: bool,
+    is_record: bool,
+    fontsize: f64,
+    fontname: &str,
+    fontcolor: &str,
+    obj: &ObjRef,
+    latin1: bool,
+    l_text: Option<&str>,
+) -> Label {
     // labels.c:136-137: "disregard HTML intent for empty string labels"
     let html = html && !raw.is_empty();
     let mut lbl = Label::new(fontname, fontsize, fontcolor);
@@ -1036,7 +1063,7 @@ fn make_label(
         }
         return lbl;
     }
-    lbl.text = strdup_and_subst_obj0(raw, obj);
+    lbl.text = strdup_and_subst_obj0(raw, obj, l_text);
     // labels.c:172-179 — make_label's charset switch: CHAR_LATIN1 runs
     // latin1ToUTF8 (entities UNtranslated, no diagnostic); every other
     // charset runs htmlEntityUTF8.  The shared implementation (once-rule —
@@ -3374,6 +3401,7 @@ fn make_straight_edges(
     if e_cnt == 1 {
         let mut ps = dumb.to_vec();
         clip_and_install(g, nodes, edges, leader, &mut ps, bb)?;
+        make_port_labels(g, &mut edges[leader], bb);
         return Ok(());
     }
     // the parallel-offset branch (routespl.c:1005-1024); `xstep` is C's
@@ -3409,8 +3437,8 @@ fn make_straight_edges(
         };
         let mut ps = dumber.to_vec();
         clip_and_install(g, nodes, edges, eidx, &mut ps, bb)?;
-        // `addEdgeLabels(e0)` — `makePortLabels` needs the port-label
-        // attributes, which no accepted input declares
+        // `addEdgeLabels(e0)` (routespl.c:1038)
+        make_port_labels(g, &mut edges[eidx], bb);
     }
     Ok(())
 }
@@ -3725,18 +3753,24 @@ fn make_self_edge(
             && (head_port.side & 8) == 0
             && (tail_port.side != head_port.side || (tail_port.side & (4 | 1)) == 0))
     {
-        self_right(g, nodes, edges, class, tp, hp, bb)
+        self_right(g, nodes, edges, class, tp, hp, bb)?;
     } else if (tail_port.side & 8) != 0 || (head_port.side & 8) != 0 {
         if (tail_port.side & 2) != 0 || (head_port.side & 2) != 0 {
-            self_top(g, nodes, edges, class, tp, hp, bb)
+            self_top(g, nodes, edges, class, tp, hp, bb)?;
         } else {
-            self_left(g, nodes, edges, class, tp, hp, bb)
+            self_left(g, nodes, edges, class, tp, hp, bb)?;
         }
     } else if (tail_port.side & 4) != 0 {
-        self_top(g, nodes, edges, class, tp, hp, bb)
+        self_top(g, nodes, edges, class, tp, hp, bb)?;
     } else {
-        self_bottom(g, nodes, edges, class, tp, hp, bb)
+        self_bottom(g, nodes, edges, class, tp, hp, bb)?;
     }
+    // `makeSelfArcs` places every member's port label after the arcs and
+    // their main labels (neatosplines.c:229/241)
+    for &eidx in class {
+        make_port_labels(g, &mut edges[eidx], bb);
+    }
+    Ok(())
 }
 
 /// `polylineMidpoint` (splines.c:1229-1258).
@@ -3792,6 +3826,130 @@ fn edge_midpoint(e: &EdgeGeom) -> Pt {
     polyline_midpoint(spl)
 }
 
+/// `edgeTailpoint` (postproc.c:243-260): the spline's tail end — the `sp` of
+/// a `sflag` bezier, else its first point.  No spline reads the origin.
+fn edge_tailpoint(e: &EdgeGeom) -> Pt {
+    let Some(spl) = e.spl.as_deref() else {
+        return Pt::default();
+    };
+    let b = &spl[0];
+    if b.sflag {
+        b.sp
+    } else {
+        b.list[0]
+    }
+}
+
+/// `edgeHeadpoint` (postproc.c:262-279): the spline's head end.
+fn edge_headpoint(e: &EdgeGeom) -> Pt {
+    let Some(spl) = e.spl.as_deref() else {
+        return Pt::default();
+    };
+    let b = &spl[spl.len() - 1];
+    if b.eflag {
+        b.ep
+    } else {
+        b.list[b.list.len() - 1]
+    }
+}
+
+/// `set_label` (neatoinit.c:186-193): `sscanf(lp, "%lf,%lf") == 2` positions
+/// the record and marks it placed.
+fn set_label(g: &Graph, i: usize, name: &str, l: Option<&mut Label>) {
+    let Some(l) = l else {
+        return;
+    };
+    if let Some(v) = g.edge_attr(&[], i, name)
+        && let Some((x, y)) = crate::common::strconv::c_scan_lf_pair(v)
+    {
+        l.pos = Pt::new(x, y);
+        l.set = true;
+    }
+}
+
+/// `PORT_LABEL_ANGLE`/`PORT_LABEL_DISTANCE` (const.h:101-102)
+const PORT_LABEL_ANGLE: f64 = -25.0;
+const PORT_LABEL_DISTANCE: f64 = 10.0;
+
+/// `place_portlabel` (splines.c:1314-1364): the exterior label `labeldistance`
+/// away from the spline's end, at `labelangle` off the end tangent.  Returns
+/// false when neither attribute carries a value (C's `streq(agxget, "")`).
+fn place_portlabel(g: &Graph, e: &mut EdgeGeom, head_p: bool) -> bool {
+    let angle_attr = g.edge_attr(&[], e.index, "labelangle").unwrap_or("");
+    let dist_attr = g.edge_attr(&[], e.index, "labeldistance").unwrap_or("");
+    if angle_attr.is_empty() && dist_attr.is_empty() {
+        return false;
+    }
+    let Some(spl) = e.spl.as_deref() else {
+        return false;
+    };
+    let (pe, pf);
+    if !head_p {
+        let b = &spl[0];
+        if b.sflag {
+            pe = b.sp;
+            pf = b.list[0];
+        } else {
+            pe = b.list[0];
+            let c = [b.list[0], b.list[1], b.list[2], b.list[3]];
+            pf = bezier(&c, 0.1, None, None);
+        }
+    } else {
+        let b = &spl[spl.len() - 1];
+        let n = b.list.len();
+        if b.eflag {
+            pe = b.ep;
+            pf = b.list[n - 1];
+        } else {
+            pe = b.list[n - 1];
+            let c = [b.list[n - 4], b.list[n - 3], b.list[n - 2], b.list[n - 1]];
+            pf = bezier(&c, 0.9, None, None);
+        }
+    }
+    // C splines.c:1352-1354 — the angle is measured from the spline anchor
+    // `pe`, not from the origin: `atan2(pf.y - pe.y, pf.x - pe.x) + RADIANS(...)`
+    let angle = (pf.y - pe.y).atan2(pf.x - pe.x)
+        + late_double(
+            g.edge_attr(&[], e.index, "labelangle"),
+            PORT_LABEL_ANGLE,
+            -180.0,
+        )
+        .to_radians();
+    let dist = PORT_LABEL_DISTANCE
+        * late_double(g.edge_attr(&[], e.index, "labeldistance"), 1.0, 0.0);
+    let l = if head_p {
+        e.head_label.as_mut()
+    } else {
+        e.tail_label.as_mut()
+    };
+    let Some(l) = l else {
+        return false;
+    };
+    l.pos = Pt::new(pe.x + dist * angle.cos(), pe.y + dist * angle.sin());
+    l.set = true;
+    true
+}
+
+/// `makePortLabels` (splines.c:1203-1218): with `labelangle`/`labeldistance`
+/// declared, place each unset port label and grow the graph box through
+/// `updateBB` — head first, then tail.
+fn make_port_labels(g: &Graph, e: &mut EdgeGeom, bb: &mut (Pt, Pt)) {
+    let declared = |n: &str| g.attr_def(&[], AttrCat::Edge, n).is_some();
+    if !declared("labelangle") && !declared("labeldistance") {
+        return;
+    }
+    if e.head_label.as_ref().is_some_and(|l| !l.set) && place_portlabel(g, e, true)
+        && let Some(l) = &e.head_label
+    {
+        update_bb(bb, l);
+    }
+    if e.tail_label.as_ref().is_some_and(|l| !l.set) && place_portlabel(g, e, false)
+        && let Some(l) = &e.tail_label
+    {
+        update_bb(bb, l);
+    }
+}
+
 // ---------------------------------------------------------- xlabel solver
 
 /// The `xlabel_t` slots of `addXLabels`.
@@ -3806,6 +3964,8 @@ enum XTarget {
     NodeX(usize),
     EdgeLabel(usize),
     EdgeX(usize),
+    TailLabel(usize),
+    HeadLabel(usize),
 }
 
 /// One placement object (`object_t`): a node box, a set label box, or the
@@ -4238,10 +4398,20 @@ fn compute_bb(
                 bb.1.y = bb.1.y.max(p.y);
             }
         }
-        if let Some(l) = &e.label
-            && l.set
+        // utils.c:672-679 — the label, then head, tail and xlabel, each only
+        // when SET (a nop2 `lp`/`head_lp`/… repositions them before this pass)
+        for l in [
+            e.label.as_ref(),
+            e.head_label.as_ref(),
+            e.tail_label.as_ref(),
+            e.xlabel.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
         {
-            add_label_bb(&mut bb, l.pos, l.dimen);
+            if l.set {
+                add_label_bb(&mut bb, l.pos, l.dimen);
+            }
         }
     }
     // `for (int i = 1; i <= GD_n_cluster(g); i++) EXPANDBB(&bb, B2BF(...))`
@@ -4365,6 +4535,7 @@ fn spline_edges(
     nodes: &[NodeGeom],
     edges: &mut [EdgeGeom],
     bb: &mut (Pt, Pt),
+    port_labels: bool,
 ) -> io::Result<()> {
     let classes = equivalence_classes(edges);
     // `ED_count`: 1 (+1 per member) for the leader of a class, 0 for
@@ -4404,6 +4575,12 @@ fn spline_edges(
     // head/tail label placement (splines.c:1305-1307) — no spline geometry.
     for &i in &walk {
         if edges[i].spl.is_some() {
+            // `addEdgeLabels(e)` (neatosplines.c:655-657): only when the
+            // pass runs at all — with `posEdges == AllEdges` C never calls
+            // `spline_edges0`, so those labels stay for `addXLabels`
+            if port_labels {
+                make_port_labels(g, &mut edges[i], bb);
+            }
             continue;
         }
         if count[i] == 0 {
@@ -4420,13 +4597,16 @@ fn spline_edges(
     Ok(())
 }
 
-/// `addXLabels` (postproc.c:404-596): position every unset edge label via the
-/// xlabel solver and grow the bbox. Only node xlabels and edge labels exist
-/// in this port (edge `xlabel`/`headlabel`/`taillabel` are not produced by
-/// any accepted input).
+/// `addXLabels` (postproc.c:404-596): position every unset node xlabel, edge
+/// label, port label and edge xlabel via the solver and grow the bbox — the
+/// label/xlabel on the edge's midpoint, the port labels on their own spline
+/// ends (`edgeTailpoint`/`edgeHeadpoint`, postproc.c:513/528).
 fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()> {
     let any_node_xlabel = model.nodes.iter().any(|n| n.xlabel.is_some());
-    let any_edge_label = model.edges.iter().any(|e| e.label.is_some());
+    let any_edge_label = model
+        .edges
+        .iter()
+        .any(|e| e.label.is_some() || e.xlabel.is_some() || e.head_label.is_some() || e.tail_label.is_some());
     if !any_node_xlabel && !any_edge_label {
         return Ok(());
     }
@@ -4488,11 +4668,15 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
             }
         }
         for &ei in &out_edges_of[n.id] {
-            // postproc.c:477-546: `ED_label`, then `ED_xlabel` (the head/tail
-            // labels are refused before this point)
+            // postproc.c:477-546: `ED_label`, `ED_tail_label`,
+            // `ED_head_label`, then `ED_xlabel` — the port labels anchor on
+            // their own spline end (postproc.c:513/528)
+            let e = &model.edges[ei];
             for (lbl, which) in [
-                (model.edges[ei].label.as_ref(), 1u8),
-                (model.edges[ei].xlabel.as_ref(), 2u8),
+                (e.label.as_ref(), 1u8),
+                (e.tail_label.as_ref(), 3u8),
+                (e.head_label.as_ref(), 4u8),
+                (e.xlabel.as_ref(), 2u8),
             ] {
                 let Some(l) = lbl else { continue };
                 if l.set {
@@ -4503,9 +4687,15 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
                         sz: l.dimen,
                         lbl: None,
                     });
-                } else if have_edge(&model.edges[ei]) {
-                    // `addXLabel` with initObj = 1: a point object at the midpoint
-                    let pos = edge_midpoint(&model.edges[ei]);
+                } else if have_edge(e) {
+                    // `addXLabel` with initObj = 1: a point object at the
+                    // label's anchor — `edgeMidpoint` for the label and the
+                    // xlabel, the spline ends for the port labels
+                    let pos = match which {
+                        3 => edge_tailpoint(e),
+                        4 => edge_headpoint(e),
+                        _ => edge_midpoint(e),
+                    };
                     objs.push(XObject {
                         pos,
                         sz: Pt::default(),
@@ -4517,10 +4707,11 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
                         pos: l.pos,
                         set: false,
                     });
-                    targets.push(if which == 1 {
-                        XTarget::EdgeLabel(ei)
-                    } else {
-                        XTarget::EdgeX(ei)
+                    targets.push(match which {
+                        1 => XTarget::EdgeLabel(ei),
+                        3 => XTarget::TailLabel(ei),
+                        4 => XTarget::HeadLabel(ei),
+                        _ => XTarget::EdgeX(ei),
                     });
                     let oi = objs.len() - 1;
                     objs[oi].lbl = Some(xi);
@@ -4592,11 +4783,15 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
         }
         let pos = center_pt(xlp);
         match targets[xi] {
-            XTarget::EdgeLabel(i) | XTarget::EdgeX(i) => {
-                let l = if matches!(targets[xi], XTarget::EdgeX(_)) {
-                    model.edges[i].xlabel.as_mut().unwrap()
-                } else {
-                    model.edges[i].label.as_mut().unwrap()
+            XTarget::EdgeLabel(i)
+            | XTarget::EdgeX(i)
+            | XTarget::TailLabel(i)
+            | XTarget::HeadLabel(i) => {
+                let l = match targets[xi] {
+                    XTarget::EdgeX(_) => model.edges[i].xlabel.as_mut().unwrap(),
+                    XTarget::TailLabel(_) => model.edges[i].tail_label.as_mut().unwrap(),
+                    XTarget::HeadLabel(_) => model.edges[i].head_label.as_mut().unwrap(),
+                    _ => model.edges[i].label.as_mut().unwrap(),
                 };
                 l.set = true;
                 l.pos = pos;
@@ -4795,10 +4990,21 @@ fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8, latin1: bool)
     n.lw = w / 2.0;
     n.rw = w / 2.0;
     n.ht = inch2ps(n.height);
-    // the node xlabel (utils.c:442-448)
+    // the node xlabel (utils.c:442-448): made after ND_label, so its `\L`
+    // reads the node's own label text (labels.c:305-309 vs 442)
     if let Some(xl) = g.node_attr(id, "xlabel").filter(|s| !s.is_empty()) {
         let html = node.attrs.is_html("xlabel");
-        let l = make_label(xl, html, false, fontsize, &fontname, &fontcolor, &obj, latin1);
+        let l = make_label_l(
+            xl,
+            html,
+            false,
+            fontsize,
+            &fontname,
+            &fontcolor,
+            &obj,
+            latin1,
+            Some(n.label.text.as_str()),
+        );
         n.xlabel = Some(l);
     }
     Ok(n)
@@ -4859,10 +5065,55 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str, latin1: 
         Some(raw) if !raw.is_empty() => Some(mk(raw, e.attrs.is_html("label"))),
         _ => None,
     };
+    // the exterior labels read the main label through `\L`
+    // (`strdup_and_subst_obj0`'s `l_str`, labels.c:326-329): they are made
+    // after `ED_label`, unlike the label itself
+    let l_text = label.as_ref().map(|l| l.text.as_str());
     // `ED_xlabel` (utils.c:524-530): made after the label, so its metrics
     // notice follows the label's
     let xlabel = match g.edge_attr(&[], i, "xlabel") {
-        Some(raw) if !raw.is_empty() => Some(mk(raw, e.attrs.is_html("xlabel"))),
+        Some(raw) if !raw.is_empty() => Some(make_label_l(
+            raw,
+            e.attrs.is_html("xlabel"),
+            false,
+            fontsize,
+            &fontname,
+            &fontcolor,
+            &obj,
+            latin1,
+            l_text,
+        )),
+        _ => None,
+    };
+    // `initFontLabelEdgeAttr` (utils.c:464-471): the `labelfont*` triple over
+    // the edge's own font record — head and tail labels share it
+    let lfontsize = late_double(
+        g.edge_attr(&[], i, "labelfontsize"),
+        fontsize,
+        MIN_FONTSIZE,
+    );
+    let lfontname = late_nnstring(g.edge_attr(&[], i, "labelfontname"), &fontname).to_string();
+    let lfontcolor = late_nnstring(g.edge_attr(&[], i, "labelfontcolor"), &fontcolor).to_string();
+    // `ED_head_label`/`ED_tail_label` (utils.c:532-545)
+    let mk_l = |raw: &str, html: bool| {
+        make_label_l(
+            raw,
+            html,
+            false,
+            lfontsize,
+            &lfontname,
+            &lfontcolor,
+            &obj,
+            latin1,
+            l_text,
+        )
+    };
+    let head_label = match g.edge_attr(&[], i, "headlabel") {
+        Some(raw) if !raw.is_empty() => Some(mk_l(raw, e.attrs.is_html("headlabel"))),
+        _ => None,
+    };
+    let tail_label = match g.edge_attr(&[], i, "taillabel") {
+        Some(raw) if !raw.is_empty() => Some(mk_l(raw, e.attrs.is_html("taillabel"))),
         _ => None,
     };
     // `ED_tail_port(e) = chkPort(ND_shape(agtail(e))->fns->portfn, …)`
@@ -4879,6 +5130,8 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str, latin1: 
         head,
         label,
         xlabel,
+        head_label,
+        tail_label,
         tail_port,
         head_port,
         spl: None,
@@ -4915,10 +5168,20 @@ fn neato_translate_model(model: &mut Model) {
                 }
             }
         }
-        if let Some(l) = e.label.as_mut()
-            && l.set
+        // `translateE` (neatosplines.c:954-978): every SET record — the main
+        // label, the xlabel and both port labels
+        for l in [
+            e.label.as_mut(),
+            e.xlabel.as_mut(),
+            e.head_label.as_mut(),
+            e.tail_label.as_mut(),
+        ]
+        .into_iter()
+        .flatten()
         {
-            l.pos = l.pos.sub(ll);
+            if l.set {
+                l.pos = l.pos.sub(ll);
+            }
         }
     }
     // `translateG` starts at the root graph: a SET root label moves too
@@ -5055,12 +5318,35 @@ fn nop_set_aspect(g: &Graph, model: &mut Model) -> bool {
     // survive in the dangling block and `attach_attrs` still prints it.
     if g.layout.nop_level > 1 {
         for e in model.edges.iter_mut() {
-            if e.spl.is_some()
-                && let Some(l) = e.label.as_mut()
+            if e.spl.is_none() {
+                continue;
+            }
+            // `scaleEdge` (neatosplines.c:857-905): the main label scales
+            // about the origin, the port labels ride their endpoint's
+            // displacement (`delh`/`delt`) — the xlabel is not touched
+            let delh = Pt::new(
+                POINTS_PER_INCH * model.nodes[e.head].pos.x * (xf - 1.0),
+                POINTS_PER_INCH * model.nodes[e.head].pos.y * (yf - 1.0),
+            );
+            let delt = Pt::new(
+                POINTS_PER_INCH * model.nodes[e.tail].pos.x * (xf - 1.0),
+                POINTS_PER_INCH * model.nodes[e.tail].pos.y * (yf - 1.0),
+            );
+            if let Some(l) = e.label.as_mut()
                 && l.set
             {
                 l.pos.x *= xf;
                 l.pos.y *= yf;
+            }
+            if let Some(l) = e.head_label.as_mut()
+                && l.set
+            {
+                l.pos = l.pos.add(delh);
+            }
+            if let Some(l) = e.tail_label.as_mut()
+                && l.set
+            {
+                l.pos = l.pos.add(delt);
             }
         }
     }
@@ -5405,18 +5691,12 @@ fn build(g: &Graph) -> io::Result<Model> {
                 })
                 .collect(),
         );
-        // `set_label` (neatoinit.c:186-193): `sscanf(lp, "%lf,%lf")`
-        if let Some(l) = e.label.as_mut()
-            && !l.set
-            && let Some(lp) = g.edge_attr(&[], i, "lp")
-            && !lp.is_empty()
-            && let Some((a, b)) = lp.split_once(',')
-            && let Some(x) = crate::common::shape::text::c_atof(a)
-            && let Some(y) = crate::common::shape::text::c_atof(b)
-        {
-            l.pos = Pt::new(x, y);
-            l.set = true;
-        }
+        // `set_label` (neatoinit.c:334-341): the main label, then the
+        // xlabel and the two port labels, each from its own attribute
+        set_label(g, i, "lp", e.label.as_mut());
+        set_label(g, i, "xlp", e.xlabel.as_mut());
+        set_label(g, i, "head_lp", e.head_label.as_mut());
+        set_label(g, i, "tail_lp", e.tail_label.as_mut());
     }
     // `compute_bb` (utils.c:633) — nodes, node xlabels, the out-edge spline
     // points and SET edge labels, then the cluster boxes
@@ -5465,6 +5745,10 @@ fn build(g: &Graph) -> io::Result<Model> {
             e.spl = None;
         }
     }
+    // `posEdges` (neatoinit.c:365-391, :578-582): `AllEdges` means every root
+    // edge carried a user spline, and then `spline_edges0` never runs — so
+    // neither does `addEdgeLabels`, and the port labels wait for `addXLabels`
+    let pos_edges_all = !model.edges.is_empty() && model.edges.iter().all(|e| e.spl.is_some());
     // `neato_set_aspect` (neatosplines.c:1111-1127)
     for n in model.nodes.iter_mut() {
         n.coord = Pt::new(POINTS_PER_INCH * n.pos.x, POINTS_PER_INCH * n.pos.y);
@@ -5488,7 +5772,13 @@ fn build(g: &Graph) -> io::Result<Model> {
             }
         }
         let mut bb = (model.bb_ll, model.bb_ur);
-        spline_edges(g, &model.nodes, &mut model.edges, &mut bb)?;
+        spline_edges(
+            g,
+            &model.nodes,
+            &mut model.edges,
+            &mut bb,
+            !pos_edges_all,
+        )?;
         model.bb_ll = bb.0;
         model.bb_ur = bb.1;
     }
@@ -5775,6 +6065,28 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
         .iter()
         .map(|e| e.label.as_ref().is_some_and(|l| l.set))
         .collect();
+    // output.c:387-396 — `head_lp`/`tail_lp` whenever the record EXISTS
+    // (like `lp`; the `set` bit gates the drawing, not the attribute)
+    g.layout.head_label_pos = model
+        .edges
+        .iter()
+        .map(|e| e.head_label.as_ref().map(|l| (l.pos.x, l.pos.y)))
+        .collect();
+    g.layout.head_label_set = model
+        .edges
+        .iter()
+        .map(|e| e.head_label.as_ref().is_some_and(|l| l.set))
+        .collect();
+    g.layout.tail_label_pos = model
+        .edges
+        .iter()
+        .map(|e| e.tail_label.as_ref().map(|l| (l.pos.x, l.pos.y)))
+        .collect();
+    g.layout.tail_label_set = model
+        .edges
+        .iter()
+        .map(|e| e.tail_label.as_ref().is_some_and(|l| l.set))
+        .collect();
     // output.c:382-386 - `xlp` only when the solver set the record
     g.layout.edge_xlabel_pos = model
         .edges
@@ -5825,30 +6137,10 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
             _ => None,
         })
         .collect();
-    // a layout that never placed (`init_nop` returned -1) leaves every
-    // label unset, so C attaches no `head_lp`/`tail_lp`/`xlp` and the
-    // refusals below do not apply — the failure page still renders
-    let placed = g.iter_nodes().all(|(id, n)| {
-        g.layout.pos_attr.get(id).copied().flatten().is_some()
-            || n.name.as_bytes().starts_with(b"cluster")
-    });
-    // the -Tdot attach has no `head_lp`/`tail_lp` rows to read (the plain
-    // model places the main edge label and the `xlabel`): C places and
-    // prints both (`addEdgeLabels`), so refuse rather than attach an edge
-    // that silently lost its labels - the -Tsvg nop path refuses the same two
-    for e in g.edges.iter().filter(|_| placed) {
-        for name in ["headlabel", "taillabel"] {
-            if let Some(v) = e.attrs.get(name).filter(|v| !v.is_empty()) {
-                return Err(io::Error::other(format!(
-                    "edge {name}=\"{v}\" is not implemented in this build"
-                )));
-            }
-        }
-    }
     // `GD_has_labels`: `common_init_node` sets NODE_XLABEL (utils.c:446),
-    // `common_init_edge` EDGE_LABEL (utils.c:521) — the nop path runs both,
-    // so the `safe_dcl` gates at output.c:267-290 see them too.  The
-    // head/tail label bits stay off: those placements are unported.
+    // `common_init_edge` EDGE_LABEL, EDGE_XLABEL, HEAD_LABEL and TAIL_LABEL
+    // (utils.c:521-545) — the nop path runs both, so the `safe_dcl` gates at
+    // output.c:267-290 see them too.
     let mut has = g.layout.has_labels;
     for n in &model.nodes {
         if n.xlabel.is_some() {
@@ -5861,6 +6153,12 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
         }
         if e.xlabel.is_some() {
             has |= m::has_labels::EDGE_XLABEL;
+        }
+        if e.head_label.is_some() {
+            has |= m::has_labels::HEAD_LABEL;
+        }
+        if e.tail_label.is_some() {
+            has |= m::has_labels::TAIL_LABEL;
         }
     }
     // `do_graph_label` sets GRAPH_LABEL for the ROOT label and for every

@@ -1871,7 +1871,7 @@ single-entry `gvlayout` plugin API:
 | DEV-009 | 2026-09-28 | C's dot failure model is THREE-class, probe-proven: CONTINUE (agerrorf prints, layout finishes, output written, exit 1 via the recorded-error counter — ordering/edge-length sites), ABORT (agerrorf + graphviz_exit, zero stdout — mincross virtual_weight), INVARIANT-PANIC (agerrorf + assert(0) with asserts live in the ref build → SIGABRT — compound). Port mirror: diagnostics-sink record + finish + emit + exit max(rc, recorded-count); `Err(LayoutFailure)` only for ABORT + P24 boundaries; unreachable internal guards (install_in_rank family) stay invariant-translations with the annotated unreachable-path observable, never oracle-probed gates | Joint audit A (oracle-probed), kit Step 2 close, controller |
 | DEV-010 | 2026-09-28 | kit prompts 03/04 gate: `.claude/settings.json` was absent from the repo; the kit forbids agent self-install. User explicitly delegated the install at the gate question (answer: 授权 Claude 代装) — kit template installed verbatim (cargo/git deny rules as-is, no adaptation; JSON validated). The denies bind fan-out loops AND the controller; wave gates and batch commits require a user dissolve or further authorization | User delegation at Step-4 kickoff, controller |
 | DEV-011 | 2026-09-28 | Standing user authorization (2026-09-28, in-session): the CONTROLLER may (a) toggle the settings.json cargo deny rules at wave gates to run the referee (cargo build + golden byte-compare suites), restoring the denies immediately after the gate, and (b) run batch-boundary `git commit`s (the kit's orchestrator-commits-at-batch-boundaries act) despite the git commit deny. Loop agents (implementers/reviewers/fixers) remain bound — the in-loop no-compile contract (kit: drafts don't compile) and no-agent-commits rule are unchanged | User messages "授权你可无视…deny 规则…正常执行" + "授权 git commit", controller |
-| DEV-012 | 2026-10-22 | nop-family `xlabel` placement and cluster drawing were unported.  CLOSED 2026-10-23 except two residues: `addXLabels`' node/edge xlabel legs now feed the solver on both nop pipelines (XLABEL WAVE), and the nop `-Tsvg` emit walk now carries `emit_clusters` with the cluster label placed and attached (CLUSTER WAVE: `common::cluster`, `do_graph_label(subg)`, `place_graph_label`, `addClusterObj`, the `lp` arms, `compute_bb`'s SET-root-label fold).  Still unported and refused loudly: cluster `style=radial|striped|rounded` fills, and edge `headlabel`/`taillabel`.  No corpus file carries an `xlabel` or a registered cluster | Post-M3 residual wave, controller |
+| DEV-012 | 2026-10-22 | nop-family `xlabel` placement and cluster drawing were unported.  CLOSED 2026-10-23 except one residue.  `addXLabels`' node/edge xlabel legs now feed the solver on both nop pipelines (XLABEL WAVE), and the nop `-Tsvg` emit walk now carries `emit_clusters` with the cluster label placed and attached (CLUSTER WAVE: `common::cluster`, `do_graph_label(subg)`, `place_graph_label`, `addClusterObj`, the `lp` arms, `compute_bb`'s SET-root-label fold).  The exterior labels (`headlabel`/`taillabel`) now place too (PORT-LABEL WAVE: `makePortLabels`/`place_portlabel`, the `addXLabels` head/tail legs, `head_lp`/`tail_lp`, `translateE`/`scaleEdge`, the attach rows).  Still unported and refused loudly: cluster `style=radial|striped|rounded` fills.  No corpus file carries an `xlabel` or a registered cluster | Post-M3 residual wave, controller |
 
 Amendments to this file are made by the controller between batches, with the
 ruling ID of the deciding conversation.
@@ -2502,3 +2502,40 @@ Ordered entry work, from the M0 ledger / final review:
   `nop_cluster_geometry_is_refused_loudly`).  Remaining in DEV-012: cluster
   `style=radial|striped|rounded` fills and edge
   `headlabel`/`taillabel`.
+- 2026-10-23 **PORT-LABEL WAVE** - DEV-012's edge `headlabel`/`taillabel`
+  half is closed on the nop family, on both pipelines.  Ported: the
+  `ED_head_label`/`ED_tail_label` records through `initFontLabelEdgeAttr`
+  (utils.c:464-471, :532-545); `makePortLabels` (splines.c:1203-1218) +
+  `place_portlabel` (splines.c:1314-1364) at every C call site - the
+  straight-edge class loop and its single-edge arm (routespl.c:1038), the
+  per-member self-arc call (neatosplines.c:229/241) and the reused user
+  spline (neatosplines.c:655) - all gated on the spline pass running at all
+  (`posEdges != AllEdges`, neatoinit.c:578-582); `addXLabels`' head/tail legs
+  (postproc.c:509-535), which turn the rest into solver slots anchored on
+  `edgeTailpoint`/`edgeHeadpoint` (postproc.c:243-279) and a SET record into
+  an obstacle, in C's label/tail/head/xlabel object order; `compute_bb`'s
+  utils.c:672-679 arms; `translateE` (neatosplines.c:954-978) and
+  `scaleEdge`'s endpoint-displacement arms (neatosplines.c:857-905, `Nop >
+  1`); `set_label` for `head_lp`/`tail_lp` (neatoinit.c:334-341); the
+  `head_lp`/`tail_lp` attach rows (output.c:387-396 - printed whenever the
+  record EXISTS, unlike the `set`-gated `xlp`) and the emit draw.  Two
+  adjacent gaps surfaced and were fixed: the input `xlp` was ignored
+  (`set_label` only ran for `lp`, so a nop2 `xlp` echoed the raw attribute
+  instead of the translated position), and `\L` never substituted for the
+  exterior records or the node `xlabel` - C's `strdup_and_subst_obj0` reads
+  `ED_label`/`ND_label`'s text when the record already exists
+  (labels.c:302-329), which the port always passed `None` for.  Verified:
+  388 probe legs (18 label shapes x nop1/nop2 x svg/dot/plain/plain-ext/
+  gv/canon, `-y` included: HTML, `\L`, `labelfont*`, empty and junk
+  attribute values, self loops, parallels, clusters, edge defaults,
+  `splines=none`, failed layout, size/ratio) - 385 byte-identical in
+  stdout, stderr and rc; the other three are the pre-existing C freed-label
+  crash class (`ratio=fill` + a SET exterior label: `freeEdgeInfo` frees the
+  record, `addXLabels`/emit then read it, SIGSEGV - the same UB a SET main
+  `lp` already triggers), which the port renders instead.  Corpus nop sweep
+  unchanged at 998/1 000 (2 DEV-004), 8-engine sweep unchanged at 3 987/
+  4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.  Pins:
+  `nop_places_head_and_tail_labels`, `nop_port_labels_follow_labelangle`,
+  `nop_head_lp_sets_the_exterior_labels`,
+  `nop_port_labels_are_xlabel_obstacles` (replacing
+  `nop_head_and_tail_labels_are_refused_loudly`).

@@ -273,9 +273,14 @@ whose own `bb` parses, `do_graph_label` sizes its label, `place_graph_label`
 `-Tdot`. A root `lp` is honoured too (`nop_init_graphs`'s root arm,
 neatoinit.c:483-488): the label keeps that position, `compute_bb` folds its
 box into the page (utils.c:698-700) and `gv_postprocess` skips the growth.
-Edge `headlabel`/`taillabel` remain unported and are refused loudly; a
-record node's fields attach their `rects` (`set_record_rects`,
-output.c:213-227). `tailclip=false`/`headclip=false` are honoured by every
+Edge `headlabel`/`taillabel` place on the same path: `makePortLabels`
+(splines.c:1203-1218) puts them `labeldistance` from the spline end at
+`labelangle` whenever the spline pass runs (`spline_edges0` is skipped under
+`posEdges == AllEdges`, neatoinit.c:578-582), the rest become `addXLabels`
+slots anchored on `edgeHeadpoint`/`edgeTailpoint` (postproc.c:523-535), and
+`head_lp`/`tail_lp` from a parsed nop2 `pos` position them before
+`compute_bb`; `-Tdot` attaches both and `-Tsvg` draws them. A record node's
+fields attach their `rects` (`set_record_rects`, output.c:213-227). `tailclip=false`/`headclip=false` are honoured by every
 engine, `normalize` and `pad` are modelled, and the graph-level `margin`
 attribute is ported including its C crash corner. The production-gate
 report's HTML cell-port sub-point residue does not reproduce on this build:

@@ -655,30 +655,91 @@ fn nop_dot_attaches_the_node_xlp() {
     pin_args(&["-Knop1", "-Tdot"], g);
 }
 
-/// DEV-012 (remaining): the nop family's edge `headlabel`/`taillabel`
-/// placement is unported, so `-Tdot` and `-Tsvg` refuse instead of
-/// dropping the label (C draws it).  The reference has no refusal, so this
-/// pins the port's own loud shape: exit 1, no stdout, a message naming the
-/// attribute.  The node and edge `xlabel` legs are ported (see
-/// `nop_places_node_and_edge_xlabels`).
+/// `addXLabels`' head/tail legs (postproc.c:523-535): with no
+/// `labelangle`/`labeldistance` the unset port labels are exterior labels
+/// anchored at the spline's head/tail points, placed by the solver and
+/// attached as `head_lp`/`tail_lp` — on both nop levels and both pipelines.
+/// The `\L` escape reads `ED_label`'s text, which exists before the exterior
+/// records are made (labels.c:519 vs 532-545).
 #[test]
 #[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
-fn nop_head_and_tail_labels_are_refused_loudly() {
-    let cases = [
-        ("-Tdot", "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b [headlabel=\"H\"]; }", "edge headlabel"),
-        ("-Tdot", "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b [taillabel=\"T\"]; }", "edge taillabel"),
-        ("-Tsvg", "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b [headlabel=\"H\"]; }", "edge headlabel"),
-    ];
-    for (fmt, src, needle) in cases {
-        let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Knop1", fmt], src);
-        assert_eq!(got.code, Some(1), "{fmt} {src:?} must exit 1");
-        assert!(got.stdout.is_empty(), "{fmt} {src:?} must write no bytes");
-        let err = String::from_utf8_lossy(&got.stderr);
-        assert!(
-            err.contains(needle),
-            "{fmt} {src:?}: stderr {err:?} must name {needle:?}"
-        );
+fn nop_places_head_and_tail_labels() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"144,72!\"]; \
+             a -> b [headlabel=\"H\", taillabel=\"T\"]; }";
+    for args in [
+        ["-Knop1", "-Tdot"],
+        ["-Knop2", "-Tdot"],
+        ["-Knop1", "-Tsvg"],
+        ["-Knop2", "-Tsvg"],
+        ["-Knop1", "-Tplain"],
+    ] {
+        pin_args(&args, g);
     }
+    let sub = "digraph G { a [pos=\"0,0!\"]; b [pos=\"144,72!\"]; \
+               a -> b [label=\"main\", headlabel=\"head \\L\", taillabel=\"tail \\L\"]; }";
+    pin_args(&["-Knop1", "-Tdot"], sub);
+    pin_args(&["-Knop1", "-Tsvg"], sub);
+}
+
+/// `makePortLabels` (splines.c:1203-1218) + `place_portlabel`
+/// (splines.c:1314-1364): a declared `labelangle`/`labeldistance` places the
+/// port labels at the spline end before `addXLabels` runs — but only when
+/// `spline_edges0` runs.  With every edge carrying a user `pos` (`posEdges ==
+/// AllEdges`, neatoinit.c:578-582) C skips the pass and the labels fall back
+/// to the solver; with `SomeEdges` the pass runs and the reused spline is
+/// port-placed too.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_port_labels_follow_labelangle() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"144,72!\"]; \
+             a -> b [headlabel=\"H\", taillabel=\"T\", labelangle=45, labeldistance=2]; }";
+    pin_args(&["-Knop1", "-Tdot"], g);
+    pin_args(&["-Knop2", "-Tdot"], g);
+    pin_args(&["-Knop1", "-Tsvg"], g);
+    let all = "digraph G { a [pos=\"0,0!\"]; b [pos=\"144,72!\"]; \
+               a -> b [pos=\"e,130,50 10,10 70,30 100,45 130,50\", \
+               headlabel=\"H\", taillabel=\"T\", labelangle=45, labeldistance=2]; }";
+    pin_args(&["-Knop2", "-Tdot"], all);
+    pin_args(&["-Knop2", "-Tsvg"], all);
+    let some = "digraph G { a [pos=\"0,0!\"]; b [pos=\"144,72!\"]; c [pos=\"0,216!\"]; \
+                a -> b [pos=\"e,130,50 10,10 70,30 100,45 130,50\", \
+                headlabel=\"H\", taillabel=\"T\", labelangle=45, labeldistance=2]; \
+                a -> c [headlabel=\"H2\", taillabel=\"T2\", labelangle=45, labeldistance=2]; }";
+    pin_args(&["-Knop2", "-Tdot"], some);
+    pin_args(&["-Knop2", "-Tsvg"], some);
+}
+
+/// `user_spline`'s `set_label` tail (neatoinit.c:334-341): `head_lp`/`tail_lp`
+/// (and the `xlp` the xlabel leg reads) position the exterior records before
+/// `compute_bb`, so they ride the translate and skip `addXLabels` — only for
+/// a parsed nop2 `pos` (neatoinit.c:371); `-Knop1` never reads `pos` and the
+/// three attributes are ignored.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_head_lp_sets_the_exterior_labels() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"144,72!\"]; \
+             a -> b [headlabel=\"H\", taillabel=\"T\", xlabel=\"X\", \
+             head_lp=\"10,20\", tail_lp=\"30,40\", xlp=\"50,60\", \
+             pos=\"e,130,50 10,10 70,30 100,45 130,50\"]; }";
+    pin_args(&["-Knop2", "-Tdot"], g);
+    pin_args(&["-Knop2", "-Tsvg"], g);
+    pin_args(&["-Knop2", "-Tplain"], g);
+    pin_args(&["-Knop1", "-Tdot"], g);
+}
+
+/// `addXLabels` treats a SET port label as an obstacle (`addLabelObj`,
+/// postproc.c:509-517) while an unset one becomes a solver slot anchored on
+/// its spline end; the four label kinds share one object array in C's
+/// label/tail/head/xlabel order (postproc.c:477-546).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_port_labels_are_xlabel_obstacles() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"144,72!\"]; \
+             a -> b [headlabel=\"H\", taillabel=\"T\", xlabel=\"X\", \
+             head_lp=\"60,60\", tail_lp=\"80,40\", \
+             pos=\"e,130,50 10,10 70,30 100,45 130,50\"]; }";
+    pin_args(&["-Knop2", "-Tdot"], g);
+    pin_args(&["-Knop2", "-Tsvg"], g);
 }
 
 /// `dfs`/`translateG` (neatoinit.c:455-475, neatosplines.c:975-987): a
