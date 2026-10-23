@@ -799,6 +799,67 @@ fn nop_draws_registered_clusters() {
     );
 }
 
+/// checkClusterStyle's stripped words plus emit.c:3867-3918's three draw
+/// arms: `rounded` routes the box through round_corners
+/// (C's AF corner order, a transparent pen when no periphery draws),
+/// `striped` paints stripedBox's THIN_LINE stripe polygons
+/// and then the plain unfilled box, and `radial` is a plain
+/// fill unless the fillcolor is a color list (that stays the gradient
+/// boundary).  `peripheries` now reads through late_int's
+/// default/clamp, which also fixes the plain arm's `peripheries="junk"`.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_cluster_styles_draw() {
+    let cases = [
+        // rounded: outline, filled, no periphery (both branches), penwidth,
+        // dashes, peripheries=2
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=rounded; color=red; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=\"rounded,filled\"; fillcolor=yellow; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=\"rounded,filled\"; fillcolor=yellow; peripheries=0; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=rounded; peripheries=0; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=rounded; color=blue; penwidth=3; peripheries=2; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=\"rounded,dashed\"; color=blue; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        // striped: fractions, the last stripe closing on the box edge, the
+        // THIN_LINE penwidth clamp both ways, no periphery, colorscheme
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=striped; fillcolor=\"red:blue\"; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=striped; fillcolor=\"red;0.25:blue;0.25:green\"; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=striped; fillcolor=\"red:\"; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=striped; fillcolor=\"red:blue\"; peripheries=0; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=striped; fillcolor=\"red:blue\"; penwidth=3; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=striped; fillcolor=\"red:blue\"; penwidth=0.3; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=striped; colorscheme=accent3; fillcolor=\"/accent3/1:/accent3/2\"; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        // radial without a color list is just the filled box
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=radial; color=red; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=radial; peripheries=0; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=\"radial,rounded\"; color=red; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=\"rounded,striped\"; color=red; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=\"striped,filled\"; fillcolor=\"red;0.3:blue\"; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        // late_int peripheries: junk keeps the default, negative clamps to 0
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=filled; fillcolor=red; peripheries=\"junk\"; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=filled; fillcolor=red; peripheries=-1; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+    ];
+    for src in cases {
+        pin_args(&["-Knop1", "-Tsvg"], src);
+        pin_args(&["-Knop2", "-Tsvg"], src);
+    }
+    // parseSegs' two diagnostics: the malformed value is an ERROR (output
+    // written, exit 1) whose AGCONTINUE "in cluster" line continues it; the
+    // oversize warning glues the same line onto a Warning
+    pin_args(
+        &["-Knop1", "-Tsvg"],
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=striped; fillcolor=\"red;x:blue\"; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+    );
+    pin_args(
+        &["-Knop1", "-Tsvg"],
+        "digraph G { subgraph cluster_0 { label=\"A\"; style=striped; fillcolor=\"red;0.8:blue;0.8\"; bb=\"0,0,100,50\"; a [pos=\"10,10!\"]; } }",
+    );
+    // the same arms under the dot engine's own cluster boxes
+    pin_args(
+        &["-Tsvg"],
+        "digraph G { subgraph cluster_a { label=\"A\"; style=rounded; a; b; a->b; } subgraph cluster_b { label=\"B\"; style=striped; fillcolor=\"red:blue\"; c; d; } }",
+    );
+}
+
 /// rec_attach_bb (output.c:229-252) walks GD_clust: the box plus, for a
 /// labeled cluster, lp/lwidth/lheight from the do_graph_label record
 /// place_graph_label positioned.

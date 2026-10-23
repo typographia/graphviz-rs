@@ -3174,9 +3174,10 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
 
 /// `emit_clusters` (emit.c:3777-3947) — the cluster groups, recursively, in
 /// `GD_clust` order: `svg_begin_cluster`'s group, the box (per
-/// `checkClusterStyle`'s words and the peripheries/fill decision), the
-/// cluster label, then the nested clusters (emit.c:3940-3941, clusters
-/// before nodes and edges).  `slots` names the table entries this call
+/// `checkClusterStyle`'s words and the peripheries/fill decision: a plain
+/// box, `round_corners`, or `stripedBox` plus its outline), the cluster
+/// label, then the nested clusters (emit.c:3940-3941, clusters before nodes
+/// and edges).  `slots` names the table entries this call
 /// emits — the root call receives the root-level clusters, a cluster's
 /// recursion its `GD_clust(subg)` children.
 ///
@@ -3220,6 +3221,7 @@ fn emit_clusters_prims(
         // in the renderer list, radial/striped/rounded are removed
         let style_words = parse_style(sg.attrs.own.get("style").unwrap_or(""));
         let mut filled = false;
+        let mut striped = false;
         let mut rounded = false;
         let mut pen_words: Vec<String> = Vec::new();
         for w in &style_words {
@@ -3228,32 +3230,12 @@ fn emit_clusters_prims(
                     filled = true;
                     pen_words.push(w.clone());
                 }
-                "radial" => {
-                    filled = true;
-                    if boundary.is_none() {
-                        *boundary = Some(
-                            "the radial cluster fill is not implemented in this build"
-                                .to_string(),
-                        );
-                    }
-                }
-                "striped" => {
-                    if boundary.is_none() {
-                        *boundary = Some(
-                            "the striped cluster fill is not implemented in this build"
-                                .to_string(),
-                        );
-                    }
-                }
-                "rounded" => {
-                    rounded = true;
-                    if boundary.is_none() {
-                        *boundary = Some(
-                            "the rounded cluster corner style is not implemented in this build"
-                                .to_string(),
-                        );
-                    }
-                }
+                // "radial" only marks the fill as radial — with a color list
+                // as a *radial* gradient (emit.c:3860-3864); both gradient
+                // kinds are unported, so all it leaves is the fill
+                "radial" => filled = true,
+                "striped" => striped = true,
+                "rounded" => rounded = true,
                 _ => pen_words.push(w.clone()),
             }
         }
@@ -3297,10 +3279,25 @@ fn emit_clusters_prims(
                 filled = true;
             }
         }
-        let stroke = to_paint(color::resolve(scheme, pencolor));
-        let fill = match &fillcolor {
-            Some(n) => to_paint(color::resolve(scheme, n)),
-            None => to_paint(color::resolve(scheme, DEFAULT_FILL)),
+        // emit.c:3855-3866 — findStopColor runs on every *filled* cluster; a
+        // real color list would be drawn as a (radial) gradient, which this
+        // build does not carry.  The striped arm paints from the raw list, so
+        // color lists keep working there.
+        let fill_name = fillcolor.as_deref().unwrap_or(DEFAULT_FILL);
+        let gradient = filled && find_stop_color(fill_name).is_some();
+        if gradient && !(striped && !rounded) && boundary.is_none() {
+            *boundary = Some(
+                "a gradient cluster fill (a fillcolor color list) is not implemented in this build (emit.c:3857 + emit.c:4337)"
+                    .to_string(),
+            );
+        }
+        // C sets the fill and pen colors only on the arm that draws with
+        // them, so an unused slot never runs the color lookup (and its
+        // unknown-name warning)
+        let fill = if filled && !gradient {
+            to_paint(color::resolve(scheme, fill_name))
+        } else {
+            Paint::Str(DEFAULT_FILL)
         };
         let penwidth_attr = attr("penwidth").and_then(text::c_atof);
         // emit.c:3854-3858 — `G_penwidth` feeds `gvrender_set_penwidth`
@@ -3310,35 +3307,89 @@ fn emit_clusters_prims(
             penwidth_attr.unwrap_or(1.0),
             penwidth_attr.is_some(),
         );
+        // emit.c:3867/3883 — late_int(sg, G_peripheries, 1, 0): a missing or
+        // unparsable value keeps the default and a negative one clamps to 0
+        // (a plain atoi drew a box for peripheries="junk")
         let peripheries = match attr("peripheries") {
-            Some(p) => text::c_atoi(p),
+            Some(p) if !p.is_empty() => match crate::common::strconv::c_strtol(p) {
+                Some(v) if v <= i32::MAX as i64 => v.max(0) as i32,
+                _ => 1,
+            },
             _ => 1,
         };
-        let style = Style::shape(fill.clone(), stroke.clone(), penwidth, node_style.pen());
+        let pen_paint = || to_paint(color::resolve(scheme, pencolor));
+        let style = Style::shape(fill.clone(), Paint::Str("none"), penwidth, node_style.pen());
+        let ll = geom.bb.0;
+        let ur = geom.bb.1;
+        // gvrender_box (gvrender.c): LL, UL, UR, LR
+        let box_pts = vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)];
         if rounded {
-            if boundary.is_none() {
-                *boundary = Some(
-                    "the rounded cluster corner style is not implemented in this build"
-                        .to_string(),
+            // emit.c:3867-3880 — doPerim || filled; the pen goes transparent
+            // when only the fill draws.  AF is C's corner order
+            // (LL, LR, UR, UL), not the box order.
+            if peripheries != 0 || filled {
+                let af = [ll, (ur.0, ll.1), ur, (ll.0, ur.1)];
+                let rstyle = Style {
+                    stroke: if peripheries != 0 {
+                        pen_paint()
+                    } else {
+                        Paint::Str("none")
+                    },
+                    ..style.clone()
+                };
+                round_corners(
+                    &mut children,
+                    &af,
+                    rstyle,
+                    PolyStyle {
+                        rounded: true,
+                        ..Default::default()
+                    },
+                    filled,
                 );
             }
-        } else if peripheries != 0 {
-            // gvrender_box (gvrender.c): LL, UL, UR, LR
-            let ll = geom.bb.0;
-            let ur = geom.bb.1;
+        } else if striped {
+            // emit.c:3881-3906 — stripedBox paints the stripes at THIN_LINE,
+            // then the plain unfilled box at the object's own penwidth
+            let sstyle = Style {
+                stroke: if peripheries != 0 {
+                    pen_paint()
+                } else {
+                    Paint::Str("none")
+                },
+                ..style.clone()
+            };
+            let af = [ll, (ur.0, ll.1), ur, (ll.0, ur.1)];
+            let rv = striped_box(&mut children, af, fill_name, scheme, &sstyle);
+            if rv > 1 {
+                // agerr(AGPREV, "in cluster %s\n", …): the bytes continue
+                // parseSegs' unterminated warning and the level stays the one
+                // that message set (2 = error, 3 = warning)
+                crate::common::prev_stderr(&format!("in cluster {}\n", sg.name));
+                if rv == 2 {
+                    crate::common::bump_max_error();
+                }
+            }
             children.push(Prim::Polygon {
-                pts: vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)],
-                style,
+                pts: box_pts,
+                style: sstyle,
+                filled: false,
+            });
+        } else if peripheries != 0 {
+            children.push(Prim::Polygon {
+                pts: box_pts,
+                style: Style {
+                    stroke: pen_paint(),
+                    ..style.clone()
+                },
                 filled,
             });
         } else if filled {
             // emit.c:3912-3915 — no periphery, fill only, transparent pen
-            let ll = geom.bb.0;
-            let ur = geom.bb.1;
             let mut fill_style = Style::shape(fill, Paint::Str("none"), penwidth, node_style.pen());
             fill_style.pen = Pen::Solid;
             children.push(Prim::Polygon {
-                pts: vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)],
+                pts: box_pts,
                 style: fill_style,
                 filled: true,
             });
@@ -5866,80 +5917,121 @@ struct ColorSeg {
     has_fraction: bool,
 }
 
-/// C `getSegLen` (emit.c:429-447): the `;fraction` suffix of one segment.
-/// `None` = the malformed spelling parseSegs errors on.
-fn seg_len(seg: &str) -> Option<f64> {
-    match seg.find(';') {
-        None => Some(0.0),
-        Some(i) => match crate::common::strconv::c_strtod(&seg[i + 1..]) {
-            Some((v, used)) if used > 0 && v >= 0.0 => Some(v),
-            _ => None,
-        },
+/// C: `tok` (util/tokenize.h) with `":"` separators — the first token is
+/// yielded even when empty, a run of separators is skipped, and a trailing
+/// separator still yields one empty token.
+fn tok_colon(s: &str) -> Vec<&str> {
+    let b = s.as_bytes();
+    let mut out = Vec::new();
+    let mut end = 0;
+    while end < b.len() && b[end] != b':' {
+        end += 1;
     }
+    out.push(&s[..end]);
+    loop {
+        if end >= b.len() {
+            break;
+        }
+        let mut start = end;
+        while start < b.len() && b[start] == b':' {
+            start += 1;
+        }
+        if start >= b.len() {
+            out.push("");
+            break;
+        }
+        let mut e = start;
+        while e < b.len() && b[e] != b':' {
+            e += 1;
+        }
+        out.push(&s[start..e]);
+        end = e;
+    }
+    out
 }
 
-/// C `parseSegs` (emit.c:470-516) + `findStopColor` (emit.c:4337-4372): the
-/// `:`-list grammar enforced at DRAW time.  `None` = a plain fill of the raw
-/// string (any diagnostics printed); `Some` = a real gradient list — this
-/// build does not draw gradients, so callers refuse.
-fn find_stop_color(colorlist: &str) -> Option<(String, Option<String>, f64)> {
-    // parseSegs' single `static atomic_flag warned` guards BOTH of its
-    // messages (emit.c:474)
-    let mut warned = false;
+/// C `parseSegs` (emit.c:470-516): the `":"`-list grammar enforced at DRAW
+/// time.  Returns the segments and C's status — 0 okay, 3 a warning (both
+/// carry segments), 1/2 a malformed `;` value (no segments; 2 means this call
+/// printed the message, 1 that the process-wide flag already had).  C's single
+/// `static atomic_flag warned` guards both of parseSegs' messages for the whole
+/// process, so the port keys it with `common::once`.
+fn parse_segs(colorlist: &str) -> (Option<Vec<ColorSeg>>, i32) {
     let mut segs: Vec<ColorSeg> = Vec::new();
     let mut left = 1.0f64;
-    for seg in colorlist.split(':').filter(|s| !s.is_empty()) {
-        let (color, _t) = match seg.find(';') {
-            None => (Some(seg.to_string()), 0.0),
-            Some(i) => (Some(seg[..i].to_string()), {
-                match crate::common::strconv::c_strtod(&seg[i + 1..]) {
-                    Some((v, used)) if used > 0 && v >= 0.0 => v,
+    let mut rv = 0;
+    for tok in tok_colon(colorlist) {
+        let (color, v) = match tok.find(';') {
+            None => (Some(tok), 0.0),
+            Some(i) => {
+                let (color, rest) = tok.split_at(i);
+                match crate::common::strconv::c_strtod(&rest[1..]) {
+                    Some((v, used)) if used > 0 && v >= 0.0 => (Some(color), v),
                     _ => {
                         // parseSegs' once flag guards both messages
                         // (emit.c:474-481); the ERROR class counts for the
                         // exit (DEV-009 CONTINUE: output written, exit 1)
-                        if !warned {
-                            warned = true;
+                        if crate::common::once("parseSegs") {
                             crate::common::err_stderr(&format!(
                                 "Illegal value in \"{colorlist}\" color attribute; float expected after ';'\n"
                             ));
                             crate::common::bump_max_error();
+                            return (None, 2);
                         }
-                        let _ = warned;
-                        return None;
+                        return (None, 1);
                     }
                 }
-            }),
+            }
         };
-        let v = seg_len(seg)?;
+        let mut v = v;
         let del = v - left;
         if del > 1e-5 {
-            if !warned {
-                warned = true;
+            if crate::common::once("parseSegs") {
                 // C's format has no trailing newline: the next message glues
                 crate::common::warn_stderr(&format!(
                     "Total size > 1 in \"{colorlist}\" color spec "
                 ));
+                rv = 3;
             }
-            // v = left (clamped) after the warning
+            v = left;
         }
-        let v = if del > 1e-5 { left } else { v };
         left -= v;
         segs.push(ColorSeg {
-            color: if color.as_deref().is_some_and(|c| !c.is_empty()) {
-                color
-            } else {
-                None
-            },
+            color: color.filter(|c| !c.is_empty()).map(str::to_string),
             t: v,
             has_fraction: v > 0.0,
         });
         if left.abs() < 1e-5 {
+            left = 0.0;
             break;
         }
     }
-    // findStopColor's verdict: at least two segments with a first color
-    if segs.len() < 2 || segs[0].color.is_none() {
+    // distribute the remainder into the zero-length slots; else the last
+    if left > 0.0 {
+        let nseg = segs.iter().filter(|s| s.t <= 0.0).count();
+        if nseg > 0 {
+            let delta = left / nseg as f64;
+            for s in segs.iter_mut().filter(|s| s.t <= 0.0) {
+                s.t = delta;
+            }
+        } else if let Some(last) = segs.last_mut() {
+            last.t += left;
+        }
+    }
+    // terminate at the last positive segment
+    while segs.last().is_some_and(|s| s.t <= 0.0) {
+        segs.pop();
+    }
+    (Some(segs), rv)
+}
+
+/// C `findStopColor` (emit.c:4337-4372): `Some` = a real gradient list — this
+/// build does not draw gradients, so callers refuse.  A parseSegs warning
+/// (`Total size > 1`) makes C return false, so the fill stays flat.
+fn find_stop_color(colorlist: &str) -> Option<(String, Option<String>, f64)> {
+    let (segs, rv) = parse_segs(colorlist);
+    let segs = segs?;
+    if rv != 0 || segs.len() < 2 || segs[0].color.is_none() {
         return None;
     }
     if segs.len() > 2 {
@@ -5959,6 +6051,56 @@ fn find_stop_color(colorlist: &str) -> Option<(String, Option<String>, f64)> {
         segs[1].color.clone(),
         frac,
     ))
+}
+
+/// C: `THIN_LINE` (emit.c:592) — the penwidth the stripe fills force.
+const THIN_LINE: f64 = 0.5;
+
+/// C: `stripedBox` (emit.c:595-641) — the vertical stripe fill; `rotate` is
+/// always 0 for clusters.  The stripes draw at THIN_LINE while the caller's
+/// box keeps the object's own penwidth.
+fn striped_box(
+    out: &mut Vec<Prim>,
+    af: [Pt; 4],
+    clrs: &str,
+    scheme: &color::ColorScheme,
+    style: &Style,
+) -> i32 {
+    let (segs, rv) = parse_segs(clrs);
+    let Some(segs) = segs else { return rv };
+    let mut pts = af;
+    let lastx = pts[1].0;
+    let xdelta = pts[1].0 - pts[0].0;
+    pts[1].0 = pts[0].0;
+    pts[2].0 = pts[0].0;
+    let mut stripe = style.clone();
+    if stripe.penwidth > THIN_LINE {
+        stripe.penwidth = THIN_LINE;
+    }
+    for (i, s) in segs.iter().enumerate() {
+        let Some(color) = &s.color else { break };
+        if s.t <= 0.0 {
+            continue;
+        }
+        // the last stripe closes on the box's own edge
+        let x = if i + 1 == segs.len() {
+            lastx
+        } else {
+            pts[0].0 + xdelta * s.t
+        };
+        pts[1].0 = x;
+        pts[2].0 = x;
+        let mut st = stripe.clone();
+        st.fill = to_paint(color::resolve(scheme, color));
+        out.push(Prim::Polygon {
+            pts: pts.to_vec(),
+            style: st,
+            filled: true,
+        });
+        pts[0].0 = x;
+        pts[3].0 = x;
+    }
+    rv
 }
 
 /// C: `emit_html_rules` (htmltable.c:451-515) — the lines drawn between

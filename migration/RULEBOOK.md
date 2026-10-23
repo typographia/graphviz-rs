@@ -1871,7 +1871,9 @@ single-entry `gvlayout` plugin API:
 | DEV-009 | 2026-09-28 | C's dot failure model is THREE-class, probe-proven: CONTINUE (agerrorf prints, layout finishes, output written, exit 1 via the recorded-error counter — ordering/edge-length sites), ABORT (agerrorf + graphviz_exit, zero stdout — mincross virtual_weight), INVARIANT-PANIC (agerrorf + assert(0) with asserts live in the ref build → SIGABRT — compound). Port mirror: diagnostics-sink record + finish + emit + exit max(rc, recorded-count); `Err(LayoutFailure)` only for ABORT + P24 boundaries; unreachable internal guards (install_in_rank family) stay invariant-translations with the annotated unreachable-path observable, never oracle-probed gates | Joint audit A (oracle-probed), kit Step 2 close, controller |
 | DEV-010 | 2026-09-28 | kit prompts 03/04 gate: `.claude/settings.json` was absent from the repo; the kit forbids agent self-install. User explicitly delegated the install at the gate question (answer: 授权 Claude 代装) — kit template installed verbatim (cargo/git deny rules as-is, no adaptation; JSON validated). The denies bind fan-out loops AND the controller; wave gates and batch commits require a user dissolve or further authorization | User delegation at Step-4 kickoff, controller |
 | DEV-011 | 2026-09-28 | Standing user authorization (2026-09-28, in-session): the CONTROLLER may (a) toggle the settings.json cargo deny rules at wave gates to run the referee (cargo build + golden byte-compare suites), restoring the denies immediately after the gate, and (b) run batch-boundary `git commit`s (the kit's orchestrator-commits-at-batch-boundaries act) despite the git commit deny. Loop agents (implementers/reviewers/fixers) remain bound — the in-loop no-compile contract (kit: drafts don't compile) and no-agent-commits rule are unchanged | User messages "授权你可无视…deny 规则…正常执行" + "授权 git commit", controller |
-| DEV-012 | 2026-10-22 | nop-family `xlabel` placement and cluster drawing were unported.  CLOSED 2026-10-23 except one residue.  `addXLabels`' node/edge xlabel legs now feed the solver on both nop pipelines (XLABEL WAVE), and the nop `-Tsvg` emit walk now carries `emit_clusters` with the cluster label placed and attached (CLUSTER WAVE: `common::cluster`, `do_graph_label(subg)`, `place_graph_label`, `addClusterObj`, the `lp` arms, `compute_bb`'s SET-root-label fold).  The exterior labels (`headlabel`/`taillabel`) now place too (PORT-LABEL WAVE: `makePortLabels`/`place_portlabel`, the `addXLabels` head/tail legs, `head_lp`/`tail_lp`, `translateE`/`scaleEdge`, the attach rows).  Still unported and refused loudly: cluster `style=radial|striped|rounded` fills.  No corpus file carries an `xlabel` or a registered cluster | Post-M3 residual wave, controller |
+| DEV-012 | 2026-10-22 | nop-family `xlabel` placement and cluster drawing were unported.  CLOSED 2026-10-23 except one residue.  `addXLabels`' node/edge xlabel legs now feed the solver on both nop pipelines (XLABEL WAVE), and the nop `-Tsvg` emit walk now carries `emit_clusters` with the cluster label placed and attached (CLUSTER WAVE: `common::cluster`, `do_graph_label(subg)`, `place_graph_label`, `addClusterObj`, the `lp` arms, `compute_bb`'s SET-root-label fold).  The exterior labels (`headlabel`/`taillabel`) now place too (PORT-LABEL WAVE: `makePortLabels`/`place_portlabel`, the `addXLabels` head/tail legs, `head_lp`/`tail_lp`, `translateE`/`scaleEdge`, the attach rows).  The cluster `style=radial|striped|rounded` fills draw as well (CLUSTER-STYLE WAVE); the one residue is a *gradient* fill (a `fillcolor` color list under `filled`/`radial`), which is the port-wide unported gradient kind and stays a loud refusal.  No corpus file carries an `xlabel` or a registered cluster | Post-M3 residual wave, controller |
+
+| DEV-013 | 2026-10-23 | Emit-time draw diagnostics print only on the `-Tsvg` path.  `-Tdot`/`-Tgv`/`-Tcanon`/`-Tplain` write from the model without running the emit walk, so the unknown-color notice, `parseSegs`' two messages and the `in cluster` continuation never appear there - and a malformed fill color list (`"red;x:blue"`) exits 0 instead of C's 1.  Probed on nodes (`setFill`) as well as clusters, so the gap predates the cluster-style wave; output bytes are unaffected | CLUSTER-STYLE WAVE discovery, controller |
 
 Amendments to this file are made by the controller between batches, with the
 ruling ID of the deciding conversation.
@@ -2539,3 +2541,36 @@ Ordered entry work, from the M0 ledger / final review:
   `nop_head_lp_sets_the_exterior_labels`,
   `nop_port_labels_are_xlabel_obstacles` (replacing
   `nop_head_and_tail_labels_are_refused_loudly`).
+
+- 2026-10-23 **CLUSTER-STYLE WAVE** - DEV-012's last draw residue is closed:
+  cluster `style=rounded|striped|radial` render on both pipelines.  Ported
+  `checkClusterStyle`'s word handling (emit.c:367-409: `filled` stays in the
+  renderer list, `radial` also sets the fill, `striped`/`rounded` are removed)
+  and emit.c:3867-3918's three arms: `rounded` -> `round_corners` over C's AF
+  corner order (LL, LR, UR, UL) gated on `doPerim || filled`, the pen forced
+  transparent when no periphery draws; `striped` -> `stripedBox`
+  (emit.c:595-641: `parseSegs`, the `THIN_LINE` 0.5 penwidth clamp, each stripe
+  polygon advancing `pts[0].x`/`pts[3].x` and the last one closing on the box
+  edge) followed by the unfilled `gvrender_box` at the object's own penwidth;
+  `radial` without a color list is the plain filled box C draws (the
+  `RGRADIENT` arm needs a real gradient, which stays unported and is refused
+  loudly like every other gradient fill).  `parseSegs` was rewritten to C's
+  full contract - a faithful `tok` clone (a leading empty token is kept, runs
+  of `:` skipped, a trailing `:` yields one), the remainder distributed into
+  the zero-length slots or the last segment, trailing-zero trimming, the
+  process-wide `once` flag both messages share, and `findStopColor`'s
+  `rv != 0 -> false` - and `stripedBox`'s status drives C's `agerr(AGPREV,
+  "in cluster %s\n")` continuation: an ERROR for a malformed `;` value (output
+  written, exit 1) and a glued tail on the oversize warning.  Two adjacent
+  bugs fixed: `peripheries` now reads through `late_int`'s default/0 clamp (a
+  `peripheries="junk"` cluster drew with a transparent pen, and a negative one
+  still drew a box), and the fill/pen resolve only where C calls
+  `gvrender_set_fillcolor`/`gvrender_set_pencolor`, so a striped cluster no
+  longer warns `<color> is not a known color` about the raw list.  Verified:
+  714 probe legs (36 style shapes x nop1/nop2 x svg/dot/plain/plain-ext/gv/
+  canon, the dot engine's own cluster boxes, nesting, colorschemes, alpha,
+  `peripheries` edges, `-y`, `size`/`ratio`/`rotate`), 699 byte-identical in
+  stdout+stderr+rc; the other 15 differ only in the emit-diagnostics gap now
+  recorded as DEV-013.  Corpus nop sweep unchanged at 998/1 000 (2 DEV-004),
+  8-engine sweep unchanged at 3 987/4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.
+  Pins: `nop_cluster_styles_draw`.

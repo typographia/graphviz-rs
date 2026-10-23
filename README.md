@@ -270,9 +270,16 @@ whose own `bb` parses, `do_graph_label` sizes its label, `place_graph_label`
 (postproc.c:734-759) positions it (`labelloc`/`labeljust`/`lp`), and
 `emit_view`'s `emit_clusters` lays down the box and label on `-Tsvg` while
 `rec_attach_bb` (output.c:229-252) attaches `bb`/`lp`/`lwidth`/`lheight` on
-`-Tdot`. A root `lp` is honoured too (`nop_init_graphs`'s root arm,
-neatoinit.c:483-488): the label keeps that position, `compute_bb` folds its
-box into the page (utils.c:698-700) and `gv_postprocess` skips the growth.
+`-Tdot`. The cluster `style` words follow `checkClusterStyle` (emit.c:367-409):
+`rounded` draws the box through `round_corners` (the Bézier perimeter, the pen
+turned transparent when `peripheries=0` leaves only the fill), `striped` fills
+it with `stripedBox`'s `THIN_LINE` stripe polygons parsed from the `fillcolor`
+color list and then outlines the box, and `radial` is a plain fill unless the
+fill is a color list - a real gradient, the one fill kind this build does not
+draw, which is refused loudly rather than flattened. A root `lp` is honoured
+too (`nop_init_graphs`'s root arm, neatoinit.c:483-488): the label keeps that
+position, `compute_bb` folds its box into the page (utils.c:698-700) and
+`gv_postprocess` skips the growth.
 Edge `headlabel`/`taillabel` place on the same path: `makePortLabels`
 (splines.c:1203-1218) puts them `labeldistance` from the spline end at
 `labelangle` whenever the spline pass runs (`spline_edges0` is skipped under
