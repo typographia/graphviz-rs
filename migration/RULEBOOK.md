@@ -2389,3 +2389,37 @@ Ordered entry work, from the M0 ledger / final review:
   `nop_ratio_drops_the_user_spline_but_keeps_the_label`,
   `nop_notranslate_is_gated_but_the_aspect_translate_is_not`,
   `nop_ratio_with_a_user_spline_label_is_a_reference_crash`.
+- 2026-10-23 **ROOT-LABEL / RECORD-RECTS WAVE** - the root graph label was
+  a loud refusal on `-Tsvg` and absent from the nop emit walk entirely:
+  `do_graph_label` (input.c:830-874) builds `GD_label(root)` in
+  `init_graph`, before the engine, and `gv_postprocess` (postproc.c:617-660)
+  pads its dimen (`XPAD += 4*GAP`, `YPAD += 2*GAP`, GAP = 4), grows
+  `GD_bb` (TOP adds to `UR.y`, otherwise `LL.y` loses it; a wider label
+  centres both x edges) and calls `place_root_label` (postproc.c:180-200).
+  Closed on the plain model (`make_graph_label` + `gv_postprocess` via the
+  shared `common::postproc::grow_bb_for_root_label`/`place_root_label_pos`)
+  and on the emit rows (`rich::root_label_side` + `rich::graph_label_prims`,
+  the latter extracted from `from_graph_post_dot` so both pipelines draw the
+  same prefix).  Two order details: the root's metrics notice precedes every
+  node label's (`note_graph_label_metrics` now runs at the top of
+  `layout::nop::nop`, standing in for `init_graph`), and the ROOT defaults
+  to `LABEL_AT_BOTTOM` with case-sensitive `t`/`l`/`r` tests.
+  A failed `init_nop` returns before `gv_postprocess`, so C still draws the
+  label at its calloc'd (0,0) on the degenerate page - the port does the same
+  and the `-Tsvg` refusals for `headlabel`/`taillabel`, `xlabel` and
+  registered clusters are now gated on the layout having placed, which also
+  fixes `honda-tokoro.gv`/`oldarrows.gv` (failure pages, previously
+  refused).  `rec_attach_bb`'s `set_record_rects` (output.c:213-227) had
+  already landed with the same wave: each record field's
+  `rects="%.5g,%.5g,%.5g,%.5g"` from `f->b + ND_coord`.  Verified:
+  140-leg label matrix (nop1/nop2 x plain/dot/gv/canon/svg x 14
+  label/labelloc/labeljust/fontsize/fontname/escape/HTML spellings), 112-leg
+  plain-only rerun, and the corpus legs that used to differ.  Corpus: nop
+  sweep 924 -> 984 (root label) -> 998/1 000 with the two `Latin1.gv -Tplain`
+  legs named DEV-004 (the reference prints freed-buffer bytes: 5 runs, 5
+  md5s, now listed for `nop1`/`nop2` too); 8-engine sweep unchanged at
+  3 987/4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.  Pins:
+  `nop_places_the_root_graph_label`,
+  `graph_label_metrics_warning_precedes_node_labels`,
+  `nop_attach_emits_record_rects`,
+  `nop_failure_page_still_draws_the_root_label`.

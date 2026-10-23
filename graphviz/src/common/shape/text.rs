@@ -93,6 +93,28 @@ impl Default for TextLabel {
     }
 }
 
+/// `do_graph_label`'s font-metrics notice (input.c:830-874).  C builds the
+/// ROOT graph label in `init_graph`, BEFORE the engine's
+/// `common_init_node`/`common_init_edge` run, so its
+/// `no hard-coded metrics` warning precedes the node labels'.  The render
+/// pass builds the real label later; the once-flag then keeps this probe's
+/// text and only the ORDER on stderr is restored here.
+pub fn note_graph_label_metrics(graph: &Graph) {
+    let Some(text) = graph.attr(&[], AttrCat::Graph, "label") else {
+        return;
+    };
+    if text.is_empty() {
+        return;
+    }
+    let font = graph_font(graph);
+    let mut out = TextLabel {
+        fontsize: font.size,
+        fontname: font.name.clone(),
+        ..TextLabel::default()
+    };
+    make_simple_label(&font, text, &mut out);
+}
+
 /// C: `late_double(n, N_x, dflt, min)` (`lib/common/utils.c`) — `strtod` of
 /// the attribute value with a default and a floor; an undeclared attribute or
 /// a value without a numeric prefix takes the default.

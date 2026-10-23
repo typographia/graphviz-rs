@@ -106,6 +106,25 @@ pub fn add_x_label(
     }
 }
 
+/// `gv_postprocess`'s root-label box growth (postproc.c:617-660) for the
+/// non-flipped TB case — the only one the neato family reaches (`GD_flip`
+/// is 0, `Rankdir` is TB).  `dimen` is the PAD'd label size.
+pub fn grow_bb_for_root_label(bb: (Pt, Pt), dimen: Pt, pos_flag: u8) -> (Pt, Pt) {
+    let (mut ll, mut ur) = bb;
+    // LABEL_AT_TOP
+    if pos_flag & 1 != 0 {
+        ur.1 += dimen.1;
+    } else {
+        ll.1 -= dimen.1;
+    }
+    if dimen.0 > ur.0 - ll.0 {
+        let diff = (dimen.0 - (ur.0 - ll.0)) / 2.0;
+        ll.0 -= diff;
+        ur.0 += diff;
+    }
+    (ll, ur)
+}
+
 /// `place_root_label`'s position math (postproc.c:184-196) — the label point
 /// inside the grown `GD_bb`; the caller writes `pos`/`set = true`.
 pub fn place_root_label_pos(pos_flag: u8, bb: (Pt, Pt), d: Pt) -> Pt {

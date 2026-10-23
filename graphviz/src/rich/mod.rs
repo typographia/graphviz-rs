@@ -1876,11 +1876,28 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         edges[i].head_port = port_of(&nodes[e.head], headport);
     }
 
+    // init_nop: compute_bb, then neato_translate when the lower left is not
+    // at the origin, then neato_set_aspect's ND_coord copy.
+    //
+    // When `init_nop` reports `node %s in graph %s has no position` it returns
+    // -1 *before* any of that — and before `nop_init_edges`, so a failed
+    // layout reuses no edge `pos` —: `dot` still renders, but with every
+    // `ND_coord` at the origin and `GD_bb` left at (0,0)-(0,0) — the
+    // degenerate page the reference emits on this path (probed).  The port
+    // reads the same condition off the model: a non-`cluster` node without a
+    // parsed `pos` is exactly `init_nop`'s failure, and `gvc::layout` reports
+    // it without touching the graph.
+
+    let layout_ok = graph.iter_nodes().all(|(id, node)| {
+        graph.layout.pos_attr.get(id).copied().flatten().is_some()
+            || node.name.as_bytes().starts_with(b"cluster")
+    });
+
     // P24: a registered cluster (`dfs`, neatoinit.c:455-475) draws its box
     // and label through `emit_clusters`; the nop path's emit walk has no
     // cluster leg (the -Tdot attach does carry the boxes now), so C's
     // outline would be silently missing.  Refuse.
-    if boundary.is_none() && crate::render::plain::has_registered_cluster(graph) {
+    if boundary.is_none() && layout_ok && crate::render::plain::has_registered_cluster(graph) {
         boundary = Some("cluster geometry is not implemented in this build".to_string());
     }
     // P24: `addXLabels`' node-`xlabel` and edge-`xlabel` legs are not
@@ -1888,7 +1905,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // feeds them to the solver, so `set` never turns on and C's label would
     // be silently dropped.  Refuse instead (the -Tdot nop attach refuses
     // the same attributes).
-    if boundary.is_none() {
+    if boundary.is_none() && layout_ok {
         let node_x = graph
             .iter_nodes()
             .any(|(_, n)| n.attrs.get("xlabel").is_some_and(|v| !v.is_empty()));
@@ -1910,22 +1927,6 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
             None => (0.0, 0.0),
         })
         .collect();
-
-    // init_nop: compute_bb, then neato_translate when the lower left is not
-    // at the origin, then neato_set_aspect's ND_coord copy.
-    //
-    // When `init_nop` reports `node %s in graph %s has no position` it returns
-    // -1 *before* any of that — and before `nop_init_edges`, so a failed
-    // layout reuses no edge `pos` —: `dot` still renders, but with every
-    // `ND_coord` at the origin and `GD_bb` left at (0,0)-(0,0) — the
-    // degenerate page the reference emits on this path (probed).  The port
-    // reads the same condition off the model: a non-`cluster` node without a
-    // parsed `pos` is exactly `init_nop`'s failure, and `gvc::layout` reports
-    // it without touching the graph.
-    let layout_ok = graph.iter_nodes().all(|(id, node)| {
-        graph.layout.pos_attr.get(id).copied().flatten().is_some()
-            || node.name.as_bytes().starts_with(b"cluster")
-    });
 
     // P10: `nop_init_edges` (neatoinit.c:365-391) + `user_spline`
     // (neatoinit.c:263-347) — with `Nop >= 2` and a declared edge `pos`
@@ -1967,8 +1968,11 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // reaches them today, and the refusal keeps the pipeline honest.
     for e in graph.edges.iter() {
         for name in ["headlabel", "taillabel"] {
+            // a failed layout never reaches the emit walk's label records in
+            // C either: the reference renders the degenerate page instead
             if let Some(v) = e.attrs.get(name).filter(|v| !v.is_empty())
                 && boundary.is_none()
+                && layout_ok
             {
                 boundary = Some(format!(
                     "edge {name}=\"{v}\" is not implemented in this build"
@@ -2107,19 +2111,32 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         );
     }
 
-    // P24: the root graph label (do_graph_label → place_root_label, and the
-    // bb growth in emit_page's `emit_label(EMIT_GLABEL, …)`) is not ported.
-    // ER.gv's failure page renders it at the origin, so this is observable.
-    if boundary.is_none()
-        && graph
-            .attr(&[], AttrCat::Graph, "label")
-            .is_some_and(|l| !l.is_empty())
-    {
-        boundary = Some(
-            "the root graph label is not implemented in this build"
-                .to_string(),
-        );
-    }
+    // `gv_postprocess`'s root graph label (postproc.c:617-660):
+    // `do_graph_label` sized the record at graph init; the box grows by the
+    // PAD'd dimen (`XPAD += 4*GAP`, `YPAD += 2*GAP`, GAP = 4) and
+    // `place_root_label` centers it.  `init_nop` returns -1 before
+    // `gv_postprocess` when a node has no position, so a failed layout keeps
+    // the calloc'd (0,0) position and the empty box - the reference still
+    // draws the label there (emit.c:3653).
+    const GAP: f64 = 4.0;
+    let glabel: Option<((f64, f64), (f64, f64))> = graph
+        .attr(&[], AttrCat::Graph, "label")
+        .filter(|l| !l.is_empty())
+        .map(|raw| {
+            let font = text::graph_font(graph);
+            let mut quiet = html::HtmlDiag::new(false);
+            let label = text::make_graph_label(graph, &font, raw, &mut quiet);
+            let dimen = label.dimen;
+            if !(layout_ok && extent_finite) {
+                return ((0.0, 0.0), dimen);
+            }
+            // postproc.c:619-621: `dimen = GD_label(g)->dimen; PAD(dimen)`
+            let padded = (dimen.0 + 4.0 * GAP, dimen.1 + 2.0 * GAP);
+            let bits = root_label_side(graph);
+            bb = crate::common::postproc::grow_bb_for_root_label(bb, padded, bits);
+            let p = crate::common::postproc::place_root_label_pos(bits, bb, padded);
+            (p, dimen)
+        });
 
     // P24: `viewport` (init_job_viewport, emit.c:3394-3416) overrides the
     // page transform and focus; M0 renders the default view.  A viewport that
@@ -2271,7 +2288,13 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         }
     };
 
-    let prims = emit(graph, &nodes, &edges, page.clip);
+    // emit_graph's prefix: the root graph label sits between the background
+    // and the node/edge walk (emit.c:3652-3664); the nop path has no clusters
+    let mut prefix: Vec<Prim> = Vec::new();
+    if let Some((pos, dimen)) = glabel {
+        graph_label_prims(graph, pos, dimen, &mut prefix);
+    }
+    let prims = emit_prefixed(graph, &nodes, &edges, page.clip, prefix);
 
     RichResult {
         page,
@@ -2493,54 +2516,8 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     // (emit.c:3653-3655 draws GD_label right after the background; emit_view
     // puts the clusters before the nodes, emit.c:3513-3515).
     let mut prefix: Vec<Prim> = Vec::new();
-    if let Some(pos) = graph.layout.root_label_pos
-        && let Some(dimen) = graph.layout.root_label_dimen
-    {
-        let font = text::graph_font(graph);
-        if let Some(raw) = graph.attr(&[], AttrCat::Graph, "label").filter(|l| !l.is_empty()) {
-            let mut quiet = html::HtmlDiag::new(false);
-            let mut label = text::make_graph_label(graph, &font, raw, &mut quiet);
-            label.pos = pos;
-            label.dimen = dimen;
-            label.set = true;
-            let scheme = colorscheme_of(graph);
-            // emit_graph's initObjMapData (emit.c:3578) + the group id the
-            // page writes (`getObjId` on the root: the explicit `id`
-            // attribute IS the object id (emit.c:219-223, substituted at
-            // emit.c:176), else `graph<AGSEQ>` — the page-level `<g
-            // id="graph0">` group above does not honor it yet, so neither
-            // does this; the anchor base does)
-            let subst = |v: &str| text::subst_obj_graph(&graph.name, Some(&label.text), v, true);
-            let gurl = graph
-                .attr(&[], AttrCat::Graph, "href")
-                .filter(|v| !v.is_empty())
-                .or_else(|| graph.attr(&[], AttrCat::Graph, "URL").filter(|v| !v.is_empty()))
-                .map(|v| subst(v));
-            let gtarget = graph
-                .attr(&[], AttrCat::Graph, "target")
-                .filter(|v| !v.is_empty())
-                .map(|v| subst(v));
-            let gtooltip_attr = graph
-                .attr(&[], AttrCat::Graph, "tooltip")
-                .filter(|v| !v.is_empty());
-            let gtooltip = gtooltip_attr
-                .map(|v| subst(v))
-                .or_else(|| Some(label.text.clone()));
-            let gobj_id = graph
-                .attr(&[], AttrCat::Graph, "id")
-                .filter(|v| !v.is_empty())
-                .map(|v| subst(v))
-                .unwrap_or_else(|| "graph0".to_string());
-            let ctx = HtmlAnchorCtx {
-                obj_id: &gobj_id,
-                obj_url: gurl,
-                obj_target: gtarget,
-                obj_tooltip: gtooltip,
-                explicit_tooltip: gtooltip_attr.is_some(),
-                subst: &subst,
-            };
-            emit_plain_label(&mut prefix, &label, &scheme, Some(&ctx));
-        }
+    if let (Some(pos), Some(dimen)) = (graph.layout.root_label_pos, graph.layout.root_label_dimen) {
+        graph_label_prims(graph, pos, dimen, &mut prefix);
     }
     // the cluster tree over the flat `GD_clust` preorder: entry i's children
     // are the entries whose nearest registered cluster ancestor is i; the
@@ -6449,13 +6426,80 @@ fn emit_background(
     });
 }
 
-/// C: `emit_view`'s default walk: each node, then for each out-edge the head
-/// node and the edge (`ND_state` suppresses re-emission).
-fn emit(graph: &Graph, nodes: &[NodeRt], edges: &[EdgeRt], clip: (Pt, Pt)) -> Vec<Prim> {
-    emit_prefixed(graph, nodes, edges, clip, Vec::new())
+/// `do_graph_label`'s position bits (input.c:851-866) for the ROOT graph:
+/// the root defaults to `LABEL_AT_BOTTOM`, `labelloc` starting with `t`
+/// selects TOP, and `labeljust` `l`/`r` add LEFT/RIGHT (const.h:175-178).
+fn root_label_side(graph: &Graph) -> u8 {
+    const LABEL_AT_TOP: u8 = 1;
+    const LABEL_AT_LEFT: u8 = 2;
+    const LABEL_AT_RIGHT: u8 = 4;
+    let mut bits = match graph.attr(&[], AttrCat::Graph, "labelloc") {
+        Some(p) if p.starts_with('t') => LABEL_AT_TOP,
+        _ => 0,
+    };
+    if let Some(just) = graph.attr(&[], AttrCat::Graph, "labeljust") {
+        if just.starts_with('l') {
+            bits |= LABEL_AT_LEFT;
+        } else if just.starts_with('r') {
+            bits |= LABEL_AT_RIGHT;
+        }
+    }
+    bits
 }
 
-/// [`emit`] with the prims that precede the node/edge walk — `emit_page`'s
+/// `emit_graph`'s root graph label (emit.c:3653-3655): `GD_label` drawn right
+/// after the background, wrapped in the root's anchor (`initObjMapData`,
+/// emit.c:3578).  The label record itself was built at graph init
+/// (`do_graph_label`) and placed by `gv_postprocess`; this only draws it.
+fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) {
+    let font = text::graph_font(graph);
+    let Some(raw) = graph.attr(&[], AttrCat::Graph, "label").filter(|l| !l.is_empty()) else {
+        return;
+    };
+    let mut quiet = html::HtmlDiag::new(false);
+    let mut label = text::make_graph_label(graph, &font, raw, &mut quiet);
+    label.pos = pos;
+    label.dimen = dimen;
+    label.set = true;
+    let scheme = colorscheme_of(graph);
+    // emit_graph's initObjMapData (emit.c:3578) + the group id the page
+    // writes (`getObjId` on the root: the explicit `id` attribute IS the
+    // object id (emit.c:219-223, substituted at emit.c:176), else
+    // `graph<AGSEQ>` - the page-level `<g id="graph0">` group above does not
+    // honor it yet, so neither does this; the anchor base does)
+    let subst = |v: &str| text::subst_obj_graph(&graph.name, Some(&label.text), v, true);
+    let gurl = graph
+        .attr(&[], AttrCat::Graph, "href")
+        .filter(|v| !v.is_empty())
+        .or_else(|| graph.attr(&[], AttrCat::Graph, "URL").filter(|v| !v.is_empty()))
+        .map(&subst);
+    let gtarget = graph
+        .attr(&[], AttrCat::Graph, "target")
+        .filter(|v| !v.is_empty())
+        .map(&subst);
+    let gtooltip_attr = graph
+        .attr(&[], AttrCat::Graph, "tooltip")
+        .filter(|v| !v.is_empty());
+    let gtooltip = gtooltip_attr
+        .map(&subst)
+        .or_else(|| Some(label.text.clone()));
+    let gobj_id = graph
+        .attr(&[], AttrCat::Graph, "id")
+        .filter(|v| !v.is_empty())
+        .map(&subst)
+        .unwrap_or_else(|| "graph0".to_string());
+    let ctx = HtmlAnchorCtx {
+        obj_id: &gobj_id,
+        obj_url: gurl,
+        obj_target: gtarget,
+        obj_tooltip: gtooltip,
+        explicit_tooltip: gtooltip_attr.is_some(),
+        subst: &subst,
+    };
+    emit_plain_label(out, &label, &scheme, Some(&ctx));
+}
+
+/// `emit_view`'s walk with the prims that precede the node/edge walk — `emit_page`'s
 /// order (emit.c:3652-3664): background, then the root graph label, then
 /// `emit_view`'s clusters, then the nodes/edges.
 fn emit_prefixed(

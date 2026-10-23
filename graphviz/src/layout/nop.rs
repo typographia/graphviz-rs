@@ -29,6 +29,11 @@ use crate::layout::LayoutFailure;
 /// rendering geometry (adjust, edge-spline reuse), which lands with Tasks
 /// 14/15.
 pub(crate) fn nop(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Result<(), LayoutFailure> {
+    // `do_graph_label` (input.c:711, :830-874) runs in `init_graph`, before
+    // the engine: its font-metrics notice therefore precedes every node
+    // label's.  The render pass builds the real label later; this probe only
+    // restores the order on stderr.
+    crate::common::shape::text::note_graph_label_metrics(g);
     // `neato_init_graph` (neatoinit.c:592-602) — the relocated slice; the
     // edge-type bits and `GD_odim` are read nowhere on the nop path.
     let (ndim, _odim, _edge_type) = state::neato_init_graph(g);

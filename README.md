@@ -173,6 +173,19 @@ SIGSEGVs on `-Tplain`/`-Tplain-ext`/`-Tsvg` for a nop2 graph that combines
 a user spline, an edge label and a ratio shift (a use-after-free of the
 freed label), which is out of the byte contract.
 
+**Root graph label.** `do_graph_label` (input.c:830-874) builds the root's
+label in `init_graph`, before the engine runs, so its `no hard-coded
+metrics` notice precedes every node label's. `gv_postprocess`
+(postproc.c:617-660) then pads the label's dimen by `4*GAP`/`2*GAP`
+(GAP = 4), grows `GD_bb` (the TOP bit adds to `UR.y`, otherwise `LL.y`
+loses it; a label wider than the box centres both x edges), and
+`place_root_label` centres it on the chosen border. The root defaults to
+`labelloc=b`; `labelloc=t` and `labeljust=l|r` select the others.
+Byte-identical on `-Tplain`, `-Tdot`, `-Tsvg`, `-Tgv` and `-Tcanon`
+for both nop levels, including a failed `init_nop`: C returns before
+`gv_postprocess`, so the reference draws the label at its calloc'd (0,0)
+on the degenerate page and the port matches that page byte for byte.
+
 **Loud refusals (P24).** An unported output format with `-o f` leaves an **empty `f`**
 behind (C opens the file before rendering; exit 1, error on stderr). `-O`, `-c` and `-P` are
 implemented: `-O` writes `<input>.<fmt>` (`.n` for the n-th graph of one
@@ -246,8 +259,9 @@ fields, and record-vs-HTML precedence follow the same rules as the M1 label
 work. The nop family's `xlabel` placement and cluster drawing are unported
 (DEV-012): `-Tsvg` and the nop `-Tdot` attach refuse them loudly rather than
 dropping the label/outline (a node `xlp` and the registered clusters' `bb`
-*are* attached on `-Tdot`; edge `xlabel`/`headlabel`/`taillabel` and cluster
-labels are refused). `tailclip=false`/`headclip=false` are honoured by every engine,
+*are* attached on `-Tdot`, and a record node's fields attach their `rects`
+(`set_record_rects`, output.c:213-227); edge
+`xlabel`/`headlabel`/`taillabel` and cluster labels are refused). `tailclip=false`/`headclip=false` are honoured by every engine,
 `normalize` and `pad` are modelled, and the graph-level `margin` attribute is
 ported including its C crash corner. The production-gate report's HTML
 cell-port sub-point residue does not reproduce on this build: 495 generated

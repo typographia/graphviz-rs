@@ -969,3 +969,79 @@ fn nop_ratio_with_a_user_spline_label_is_a_reference_crash() {
         assert!(expected.stdout.is_empty(), "{fmt}: reference wrote bytes");
     }
 }
+
+/// `do_graph_label` (input.c:830-874) builds the root label at graph init and
+/// `gv_postprocess` (postproc.c:617-660) grows `GD_bb` by its PAD'd dimen
+/// (`XPAD += 4*GAP`, `YPAD += 2*GAP`, GAP = 4) and centres it
+/// (`place_root_label`, postproc.c:180-200).  `emit_graph` draws it right
+/// after the background (emit.c:3653).  The ROOT defaults to
+/// `LABEL_AT_BOTTOM`; `labelloc=t` selects TOP and `labeljust` l/r add
+/// LEFT/RIGHT (const.h:175-178).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_places_the_root_graph_label() {
+    let body = "a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b";
+    for extra in [
+        "label=\"hi\"",
+        "label=\"hi\"; labelloc=t",
+        "label=\"hi\"; labelloc=b",
+        "label=\"hi\"; labeljust=l",
+        "label=\"hi\"; labeljust=r",
+        "label=\"hi\"; labelloc=t; labeljust=l",
+        "label=\"a very long graph label indeed\"",
+        "label=\"\"; labelloc=t",
+        "label=\"\\G\"",
+        "label=\"<b>hi</b>\"",
+        "label=\"x\"; fontsize=30",
+        "label=\"x\"; fontname=\"Courier\"",
+        "label=\"line1\\nline2\"",
+    ] {
+        let g = format!("digraph G {{ {extra}; {body} }}");
+        for eng in ["-Knop1", "-Knop2"] {
+            pin_args(&[eng, "-Tplain"], &g);
+            pin_args(&[eng, "-Tdot"], &g);
+            pin_args(&[eng, "-Tsvg"], &g);
+        }
+    }
+}
+
+/// `do_graph_label` runs in `init_graph` (input.c:711) before the engine
+/// sizes any node label, so the root's `no hard-coded metrics` notice
+/// precedes every node label's on stderr.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn graph_label_metrics_warning_precedes_node_labels() {
+    let g = "digraph G { label=\"hi\"; \n             a [pos=\"0,0!\", fontname=\"NoSuchFont\"]; \n             b [pos=\"72,0!\", fontname=\"OtherFont\"]; a -> b }";
+    for eng in ["-Knop1", "-Knop2"] {
+        pin_args(&[eng, "-Tplain"], g);
+        pin_args(&[eng, "-Tsvg"], g);
+    }
+}
+
+/// `set_record_rects` (output.c:213-227): the nop `-Tdot` attach prints each
+/// record field's `rects` as `f->b.LL + ND_coord`, `%.5g` per coordinate,
+/// gated on `ND_shape(n)->name == "record"`.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_attach_emits_record_rects() {
+    let g = "digraph G { \n             a [pos=\"0,0!\", shape=record, label=\"<l>left|<r>right\"]; \n             b [pos=\"72,0!\"]; a -> b }";
+    for eng in ["-Knop1", "-Knop2"] {
+        pin_args(&[eng, "-Tdot"], g);
+    }
+}
+
+/// A failed `init_nop` (a node without `pos`) returns -1 before
+/// `gv_postprocess` and before the emit walk's label records, so C still
+/// renders the degenerate page: every `ND_coord` at the origin, `GD_bb` at
+/// (0,0)-(0,0), the root label at its calloc'd (0,0), and no cluster /
+/// exterior-label geometry.  The port refuses none of it on that arm.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_failure_page_still_draws_the_root_label() {
+    let g = "digraph G { label=\"hi\"; labelloc=t; a; b; \n             a -> b [headlabel=\"x\", taillabel=\"y\"] }";
+    for eng in ["-Knop1", "-Knop2"] {
+        pin_args(&[eng, "-Tsvg"], g);
+        pin_args(&[eng, "-Tdot"], g);
+        pin_args(&[eng, "-Tplain"], g);
+    }
+}

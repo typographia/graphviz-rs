@@ -539,6 +539,10 @@ fn make_simple_label(lbl: &mut Label) {
 /// The object a label is made for — the pieces `strdup_and_subst_obj0`
 /// substitutes from (labels.c:483-516).
 enum ObjRef {
+    /// the ROOT graph itself (do_graph_label's make_label(sg, ...))
+    Graph {
+        name: String,
+    },
     Node {
         graph: String,
         name: String,
@@ -558,6 +562,7 @@ impl ObjRef {
     /// arm quotes in its diagnostics (labels.c:172-179).
     fn graph_name(&self) -> &str {
         match self {
+            ObjRef::Graph { name } => name,
             ObjRef::Node { graph, .. } | ObjRef::Edge { graph, .. } => graph,
         }
     }
@@ -589,6 +594,7 @@ fn strdup_and_subst_obj0(text: &str, obj: &ObjRef) -> String {
 fn substitute(esc: char, obj: &ObjRef) -> Option<String> {
     Some(match esc {
         'G' => match obj {
+            ObjRef::Graph { name } => name.clone(),
             ObjRef::Node { graph, .. } => graph.clone(),
             ObjRef::Edge { graph, .. } => graph.clone(),
         },
@@ -616,19 +622,19 @@ fn substitute(esc: char, obj: &ObjRef) -> Option<String> {
             }
             // labels.c:531-540: guarded by `isEdge`, so a node label gets
             // nothing at all
-            ObjRef::Node { .. } => String::new(),
+            ObjRef::Graph { .. } | ObjRef::Node { .. } => String::new(),
         },
         'T' => match obj {
             ObjRef::Edge { tail, .. } => tail.clone(),
-            ObjRef::Node { .. } => "\\T".to_string(),
+            ObjRef::Graph { .. } | ObjRef::Node { .. } => "\\T".to_string(),
         },
         'H' => match obj {
             ObjRef::Edge { head, .. } => head.clone(),
-            ObjRef::Node { .. } => "\\H".to_string(),
+            ObjRef::Graph { .. } | ObjRef::Node { .. } => "\\H".to_string(),
         },
         'N' => match obj {
             ObjRef::Node { name, .. } => name.clone(),
-            ObjRef::Edge { .. } => "\\N".to_string(),
+            ObjRef::Graph { .. } | ObjRef::Edge { .. } => "\\N".to_string(),
         },
         'L' => "\\L".to_string(),
         // escBackslash=0 falls through to `agxbprint("\\%c", c)`, so `\\`
@@ -638,6 +644,46 @@ fn substitute(esc: char, obj: &ObjRef) -> Option<String> {
         '\\' => "\\\\".to_string(),
         other => format!("\\{other}"),
     })
+}
+
+/// `do_graph_label` (input.c:830-874) for the ROOT graph: the `label`
+/// attribute through `make_label`, plus the `labelloc`/`labeljust` bits
+/// (`const.h:175-178`).  A cluster's label is DEV-012 (refused elsewhere).
+fn make_graph_label(g: &Graph, latin1: bool) -> Option<(Label, u8)> {
+    const LABEL_AT_TOP: u8 = 1;
+    const LABEL_AT_LEFT: u8 = 2;
+    const LABEL_AT_RIGHT: u8 = 4;
+    let raw = g.attr(&[], AttrCat::Graph, "label")?;
+    if raw.is_empty() {
+        return None;
+    }
+    let fontsize = late_double(
+        g.attr(&[], AttrCat::Graph, "fontsize"),
+        DEFAULT_FONTSIZE,
+        MIN_FONTSIZE,
+    );
+    let fontname =
+        late_nnstring(g.attr(&[], AttrCat::Graph, "fontname"), DEFAULT_FONTNAME).to_string();
+    let fontcolor =
+        late_nnstring(g.attr(&[], AttrCat::Graph, "fontcolor"), DEFAULT_COLOR).to_string();
+    let html = g.subgraph(&[]).attrs.own.is_html("label");
+    let obj = ObjRef::Graph {
+        name: g.name.clone(),
+    };
+    let label = make_label(raw, html, false, fontsize, &fontname, &fontcolor, &obj, latin1);
+    // the ROOT graph defaults to BOTTOM (`sg != agroot(sg)` takes TOP)
+    let mut bits = match g.attr(&[], AttrCat::Graph, "labelloc") {
+        Some(p) if p.starts_with('t') => LABEL_AT_TOP,
+        _ => 0,
+    };
+    if let Some(just) = g.attr(&[], AttrCat::Graph, "labeljust") {
+        if just.starts_with('l') {
+            bits |= LABEL_AT_LEFT;
+        } else if just.starts_with('r') {
+            bits |= LABEL_AT_RIGHT;
+        }
+    }
+    Some((label, bits))
 }
 
 // ------------------------------------------------------------------ shapes
@@ -874,6 +920,11 @@ struct Model {
     /// the registered clusters (`GD_clust` preorder): model path +
     /// `GD_bb(clust)` after `neato_translate` (the -Tdot attach reads them)
     clusters: Vec<(Vec<usize>, (Pt, Pt))>,
+    /// `GD_label(g)` after `place_root_label`: (pos, dimen) in points.
+    /// `dimen` is the UNPADDED label size — the value `rec_attach_bb`
+    /// prints as `lwidth`/`lheight` (output.c:243-247).  On a failed
+    /// layout the label is never placed and pos stays (0,0).
+    glabel: Option<(Pt, Pt)>,
     /// `job->zoom` — 1 unless a `viewport` override sets its third component
     /// (init_job_viewport, emit.c:3413; printed by output.c:141)
     zoom: f64,
@@ -915,7 +966,7 @@ fn make_label(
                 // label of the object name (`nameOf`)
                 lbl.html = false;
                 lbl.text = match obj {
-                    ObjRef::Node { name, .. } => name.clone(),
+                    ObjRef::Graph { name } | ObjRef::Node { name, .. } => name.clone(),
                     ObjRef::Edge {
                         tail,
                         head,
@@ -4485,10 +4536,41 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
 }
 
 /// `gv_postprocess(g, 0)` (postproc.c:607-644) without translation.
-fn gv_postprocess(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()> {
-    // `place_graph_label`: no cluster carries a label in this port; the root
-    // graph label is NULL in the nop path
+/// `place_graph_label` has nothing to do (no cluster carries a label in
+/// this port), then `addXLabels`, then the root graph label's box growth
+/// and placement.  `GD_flip` is 0 and `Rankdir` is TB on the neato family
+/// (`neatogen_features = {0}`), so only the non-flip TB arms run.
+fn gv_postprocess(
+    model: &mut Model,
+    g: &Graph,
+    et_present: bool,
+    glabel: &mut Option<(Label, u8)>,
+) -> io::Result<()> {
     add_xlabels(model, g, et_present)?;
+    let Some((label, bits)) = glabel.as_mut() else {
+        return Ok(());
+    };
+    // postproc.c:619-621: `dimen = GD_label(g)->dimen; PAD(dimen)`
+    let mut dimen = label.dimen;
+    dimen.x += 4.0 * GAP;
+    dimen.y += 2.0 * GAP;
+    let (ll, ur) = crate::common::postproc::grow_bb_for_root_label(
+        ((model.bb_ll.x, model.bb_ll.y), (model.bb_ur.x, model.bb_ur.y)),
+        (dimen.x, dimen.y),
+        *bits,
+    );
+    model.bb_ll = Pt::new(ll.0, ll.1);
+    model.bb_ur = Pt::new(ur.0, ur.1);
+    // `place_root_label(g, dimen)` (postproc.c:180-200)
+    let (px, py) = crate::common::postproc::place_root_label_pos(
+        *bits,
+        ((model.bb_ll.x, model.bb_ll.y), (model.bb_ur.x, model.bb_ur.y)),
+        (dimen.x, dimen.y),
+    );
+    let p = Pt::new(px, py);
+    label.pos = p;
+    label.set = true;
+    model.glabel = Some((p, label.dimen));
     Ok(())
 }
 
@@ -4980,6 +5062,9 @@ fn build(g: &Graph) -> io::Result<Model> {
     // sizing and the record orientation is ported
     // make_label's charset switch (labels.c:172-179) resolves ONCE per graph
     let latin1 = crate::common::shape::html::charset_is_latin1(g);
+    // `do_graph_label` (input.c:711, :830-874) runs in `init_graph`, before
+    // the engine's node/edge init
+    let mut glabel = make_graph_label(g, latin1);
     let rankdir = match late_nnstring(g.attr(&[], AttrCat::Graph, "rankdir"), "TB") {
         "LR" => 1u8,
         "BT" => 2u8,
@@ -5001,6 +5086,7 @@ fn build(g: &Graph) -> io::Result<Model> {
         bb_ll: Pt::default(),
         bb_ur: Pt::default(),
         clusters: Vec::new(),
+        glabel: None,
         zoom: 1.0,
     };
     // P23/neatoinit.c:365-418: `nop_init_edges` + `user_spline` leave the
@@ -5084,6 +5170,11 @@ fn build(g: &Graph) -> io::Result<Model> {
         .iter_nodes()
         .any(|(id, n)| pos_of(id).is_none() && !n.name.as_bytes().starts_with(b"cluster"));
     if failed {
+        // `init_nop` returns -1 before `gv_postprocess`, so the label keeps
+        // its zero position (`GD_label` is calloc'd) and the box stays empty;
+        // `attach_attrs` still prints `lp`/`lwidth`/`lheight` because it
+        // tests the TEXT, not `set` (output.c:239)
+        model.glabel = glabel.map(|(l, _)| (Pt::default(), l.dimen));
         return Ok(model);
     }
     // `rankdir` is INERT on the nop path: the neato plugin registers
@@ -5214,7 +5305,7 @@ fn build(g: &Graph) -> io::Result<Model> {
         model.bb_ur = bb.1;
     }
     // `gv_postprocess(g, 0)`
-    gv_postprocess(&mut model, g, et_present)?;
+    gv_postprocess(&mut model, g, et_present, &mut glabel)?;
 
     apply_job_zoom(g, &mut model);
     Ok(model)
@@ -5480,12 +5571,47 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
                 .map(|l| (l.pos.x, l.pos.y))
         })
         .collect();
+    // `rec_attach_bb`'s label arm (output.c:239-248): `lp` and the
+    // `lwidth`/`lheight` pair from `GD_label(g)`
+    g.layout.root_label_pos = model.glabel.map(|(pos, _)| (pos.x, pos.y));
+    g.layout.root_label_dimen = model.glabel.map(|(_, dimen)| (dimen.x, dimen.y));
+    // output.c:315-317 — `set_record_rects`: the record's LEAF field boxes
+    // (node-relative, points), depth-first.  `record_init` stored them in
+    // the shape info, so the nop path has them without the dot engine's
+    // `Layout` producer.
+    g.layout.record_rects = model
+        .nodes
+        .iter()
+        .map(|n| match &n.info {
+            Some(ShapeInfo::Record(f)) => {
+                fn collect(f: &Field, out: &mut Vec<m::Boxf>) {
+                    if f.n_flds == 0 {
+                        out.push(((f.b_ll.x, f.b_ll.y), (f.b_ur.x, f.b_ur.y)));
+                    }
+                    for i in 0..f.n_flds {
+                        collect(&f.fld[i], out);
+                    }
+                }
+                let mut leaves = Vec::new();
+                collect(f, &mut leaves);
+                Some(leaves)
+            }
+            _ => None,
+        })
+        .collect();
+    // a layout that never placed (`init_nop` returned -1) leaves every
+    // label unset, so C attaches no `head_lp`/`tail_lp`/`xlp` and the
+    // refusals below do not apply — the failure page still renders
+    let placed = g.iter_nodes().all(|(id, n)| {
+        g.layout.pos_attr.get(id).copied().flatten().is_some()
+            || n.name.as_bytes().starts_with(b"cluster")
+    });
     // the -Tdot attach has no `head_lp`/`tail_lp`/edge-`xlp` rows to read
     // (the plain model places only the main edge label): C places and
     // prints all three (`addEdgeLabels`/`addXLabels`), so refuse rather
     // than attach an edge that silently lost its labels — the -Tsvg nop
     // path refuses the same features
-    for e in &g.edges {
+    for e in g.edges.iter().filter(|_| placed) {
         for name in ["headlabel", "taillabel", "xlabel"] {
             if let Some(v) = e.attrs.get(name).filter(|v| !v.is_empty()) {
                 return Err(io::Error::other(format!(
@@ -5508,6 +5634,9 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
         if e.label.is_some() {
             has |= m::has_labels::EDGE_LABEL;
         }
+    }
+    if model.glabel.is_some() {
+        has |= m::has_labels::GRAPH_LABEL;
     }
     g.layout.has_labels = has;
     // `rec_attach_bb` walks `GD_clust`: the cluster boxes are the declared
