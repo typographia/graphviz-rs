@@ -2423,3 +2423,29 @@ Ordered entry work, from the M0 ledger / final review:
   `graph_label_metrics_warning_precedes_node_labels`,
   `nop_attach_emits_record_rects`,
   `nop_failure_page_still_draws_the_root_label`.
+- 2026-10-23 **XLABEL WAVE** - DEV-012's xlabel half is closed on both nop
+  pipelines.  `addXLabels` (postproc.c:399-583) was unported: `-Tsvg`
+  refused any `xlabel`, the nop `-Tdot` attach refused the edge leg, and
+  the plain model had no edge `xlabel` record at all.  Ported: the object
+  array in C's interleaved order (node box, then the node's `xlabel`
+  attached to it, then per out-edge `ED_label` and `ED_xlabel` - a set
+  label as its own obstacle, an unset one as a zero-size anchor at
+  `edgeMidpoint` when `HAVE_EDGE` holds), the shared
+  `common::xlabel::place_labels` solver, the centre write-back and
+  `addLabelBB` growth, and `forcelabels`.  `rich::place_nop_xlabels`
+  replaces the older edge-label-only `rich::add_xlabels` (whose placer box
+  started at `f64::MIN` instead of `-f64::MAX` and which had no node leg);
+  `plain::add_xlabels` gained the `ED_xlabel` arm, `EdgeGeom` the
+  `xlabel` record (same `initFontEdgeAttr` font as the label, made after
+  it), `publish_nop_geometry` the `edge_xlabel_pos` row and the
+  `-Tdot` refusal dropped `xlabel` (head/tail labels stay loud).  The
+  emit-side spline pass is now gated on `edge_type`, so `splines=none`
+  draws no edges and a non-`line` spelling is a loud boundary instead of a
+  silent straight-line page.  Verified: 100-leg matrix (nop1/nop2 x
+  plain/dot/svg/gv/canon x node/edge/HTML xlabels, `forcelabels=false`,
+  `label`+`lp`, `splines=none`, self loops, both directions) byte-identical
+  in stdout, stderr and rc; corpus nop sweep unchanged at 998/1 000 (2
+  DEV-004), 8-engine sweep unchanged at 3 987/4 000 + 5 CRASH_FOR_CRASH +
+  8 DEV-004 + 0.  Pins: `nop_places_node_and_edge_xlabels`,
+  `nop_head_and_tail_labels_are_refused_loudly` (replacing the old
+  `nop_xlabel_placement_is_refused_loudly`).

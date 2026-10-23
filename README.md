@@ -256,12 +256,16 @@ port renders.
 
 **Label geometry.** Named entities outside HTML labels, `\L` in record
 fields, and record-vs-HTML precedence follow the same rules as the M1 label
-work. The nop family's `xlabel` placement and cluster drawing are unported
-(DEV-012): `-Tsvg` and the nop `-Tdot` attach refuse them loudly rather than
-dropping the label/outline (a node `xlp` and the registered clusters' `bb`
-*are* attached on `-Tdot`, and a record node's fields attach their `rects`
-(`set_record_rects`, output.c:213-227); edge
-`xlabel`/`headlabel`/`taillabel` and cluster labels are refused). `tailclip=false`/`headclip=false` are honoured by every engine,
+work. The nop family's `xlabel` placement is ported on both pipelines (DEV-012's
+xlabel half): `addXLabels` (postproc.c:399-583) builds the object array -
+node boxes, set-label obstacles and midpoint anchors for unset edge labels -
+runs the shared solver and attaches `xlp` (output.c:309-313, :382-386) on
+`-Tplain`, `-Tdot` and `-Tsvg`, `forcelabels=false` included. Cluster
+drawing and edge `headlabel`/`taillabel` remain unported: `-Tsvg` and the
+nop `-Tdot` attach refuse them loudly rather than dropping the
+outline/label (the registered clusters' `bb` *is* attached on `-Tdot`, and
+a record node's fields attach their `rects`, `set_record_rects`,
+output.c:213-227). `tailclip=false`/`headclip=false` are honoured by every engine,
 `normalize` and `pad` are modelled, and the graph-level `margin` attribute is
 ported including its C crash corner. The production-gate report's HTML
 cell-port sub-point residue does not reproduce on this build: 495 generated

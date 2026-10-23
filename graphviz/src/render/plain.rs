@@ -901,6 +901,7 @@ struct EdgeGeom {
     tail: NodeId,
     head: NodeId,
     label: Option<Label>,
+    xlabel: Option<Label>,
     tail_port: Port,
     head_port: Port,
     spl: Option<Vec<Bez>>,
@@ -3751,6 +3752,7 @@ struct XLabel {
 enum XTarget {
     NodeX(usize),
     EdgeLabel(usize),
+    EdgeX(usize),
 }
 
 /// One placement object (`object_t`): a node box, a set label box, or the
@@ -4106,7 +4108,7 @@ fn resolve_port(n: &NodeGeom, other: &NodeGeom, oldport: &Port) -> Port {
 
 /// The `EDGE_TYPE` selection of `setEdgeType`/`edgeType` (utils.c) reduced to
 /// what this port routes: the neato default straight line, or none.
-fn edge_type(g: &Graph) -> io::Result<bool> {
+pub(crate) fn edge_type(g: &Graph) -> io::Result<bool> {
     let Some(s) = g.attr(&[], AttrCat::Graph, "splines") else {
         return Ok(true); // the `EDGETYPE_LINE` default of `neato_init_graph`
     };
@@ -4434,34 +4436,43 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
             }
         }
         for &ei in &out_edges_of[n.id] {
-            let Some(l) = &model.edges[ei].label else {
-                continue;
-            };
-            if l.set {
-                let p = Pt::new(l.pos.x - l.dimen.x / 2.0, l.pos.y - l.dimen.y / 2.0);
-                adjust(&mut obj_bb, p, l.dimen);
-                objs.push(XObject {
-                    pos: p,
-                    sz: l.dimen,
-                    lbl: None,
-                });
-            } else if have_edge(&model.edges[ei]) {
-                // `addXLabel` with initObj = 1: a point object at the midpoint
-                let pos = edge_midpoint(&model.edges[ei]);
-                objs.push(XObject {
-                    pos,
-                    sz: Pt::default(),
-                    lbl: None,
-                });
-                let xi = xls.len();
-                xls.push(XLabel {
-                    sz: l.dimen,
-                    pos: l.pos,
-                    set: false,
-                });
-                targets.push(XTarget::EdgeLabel(ei));
-                let oi = objs.len() - 1;
-                objs[oi].lbl = Some(xi);
+            // postproc.c:477-546: `ED_label`, then `ED_xlabel` (the head/tail
+            // labels are refused before this point)
+            for (lbl, which) in [
+                (model.edges[ei].label.as_ref(), 1u8),
+                (model.edges[ei].xlabel.as_ref(), 2u8),
+            ] {
+                let Some(l) = lbl else { continue };
+                if l.set {
+                    let p = Pt::new(l.pos.x - l.dimen.x / 2.0, l.pos.y - l.dimen.y / 2.0);
+                    adjust(&mut obj_bb, p, l.dimen);
+                    objs.push(XObject {
+                        pos: p,
+                        sz: l.dimen,
+                        lbl: None,
+                    });
+                } else if have_edge(&model.edges[ei]) {
+                    // `addXLabel` with initObj = 1: a point object at the midpoint
+                    let pos = edge_midpoint(&model.edges[ei]);
+                    objs.push(XObject {
+                        pos,
+                        sz: Pt::default(),
+                        lbl: None,
+                    });
+                    let xi = xls.len();
+                    xls.push(XLabel {
+                        sz: l.dimen,
+                        pos: l.pos,
+                        set: false,
+                    });
+                    targets.push(if which == 1 {
+                        XTarget::EdgeLabel(ei)
+                    } else {
+                        XTarget::EdgeX(ei)
+                    });
+                    let oi = objs.len() - 1;
+                    objs[oi].lbl = Some(xi);
+                }
             }
         }
     }
@@ -4512,8 +4523,12 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
         }
         let pos = center_pt(xlp);
         match targets[xi] {
-            XTarget::EdgeLabel(i) => {
-                let l = model.edges[i].label.as_mut().unwrap();
+            XTarget::EdgeLabel(i) | XTarget::EdgeX(i) => {
+                let l = if matches!(targets[xi], XTarget::EdgeX(_)) {
+                    model.edges[i].xlabel.as_mut().unwrap()
+                } else {
+                    model.edges[i].label.as_mut().unwrap()
+                };
                 l.set = true;
                 l.pos = pos;
                 let mut bb = (model.bb_ll, model.bb_ur);
@@ -4697,52 +4712,56 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str, latin1: 
     let head_raw = g.edge_attr(&[], i, "headport").unwrap_or_default();
     let (tname, tcompass, _) = crate::common::shape::chk_port(tail_raw);
     let (hname, hcompass, _) = crate::common::shape::chk_port(head_raw);
-    let label = match g.edge_attr(&[], i, "label") {
-        Some(raw) if !raw.is_empty() => {
-            // `initFontEdgeAttr` (utils.c:447-453)
-            let fontsize = late_double(
-                g.edge_attr(&[], i, "fontsize"),
-                DEFAULT_FONTSIZE,
-                MIN_FONTSIZE,
-            );
-            let fontname =
-                late_nnstring(g.edge_attr(&[], i, "fontname"), DEFAULT_FONTNAME).to_string();
-            let fontcolor =
-                late_nnstring(g.edge_attr(&[], i, "fontcolor"), DEFAULT_COLOR).to_string();
-            let html = e.attrs.is_html("label");
-            // labels.c:311-318 — the substitution prelude holds the root
-            // graph's, the tail's and the head's `agnameof` results in
-            // pointers, and the anonymous fallback writes them all into ONE
-            // static buffer, so every fallback slot reads the LAST fallback
-            // name computed (see
-            // [`crate::common::shape::text::clobber_alias`])
-            let alias = crate::common::shape::text::clobber_alias([
-                graph_name,
-                nodes[tail].name.as_str(),
-                nodes[head].name.as_str(),
-            ]);
-            fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
-                match alias {
-                    Some(w) if v.starts_with('%') => w,
-                    _ => v,
-                }
-            }
-            let obj = ObjRef::Edge {
-                graph: pick(alias, graph_name).to_string(),
-                tail: pick(alias, &nodes[tail].name).to_string(),
-                head: pick(alias, &nodes[head].name).to_string(),
-                // C's `\E` reads the port `name` fields, and `common_init_edge`
-                // makes the label *before* `chkPort` fills them (utils.c:519
-                // vs 556/564) — the names are still NULL here, so an edge
-                // label's `\E` never carries the ports (probed).
-                tail_port: String::new(),
-                head_port: String::new(),
-                directed,
-            };
-            Some(make_label(
-                raw, html, false, fontsize, &fontname, &fontcolor, &obj, latin1,
-            ))
+    // `initFontEdgeAttr` (utils.c:447-453): the label and the `xlabel` share
+    // the one font record (`if (!fi.fontname) initFontEdgeAttr`, utils.c:520)
+    let fontsize = late_double(
+        g.edge_attr(&[], i, "fontsize"),
+        DEFAULT_FONTSIZE,
+        MIN_FONTSIZE,
+    );
+    let fontname = late_nnstring(g.edge_attr(&[], i, "fontname"), DEFAULT_FONTNAME).to_string();
+    let fontcolor = late_nnstring(g.edge_attr(&[], i, "fontcolor"), DEFAULT_COLOR).to_string();
+    // labels.c:311-318 - the substitution prelude holds the root graph's,
+    // the tail's and the head's `agnameof` results in pointers, and the
+    // anonymous fallback writes them all into ONE static buffer, so every
+    // fallback slot reads the LAST fallback name computed (see
+    // [`crate::common::shape::text::clobber_alias`])
+    let alias = crate::common::shape::text::clobber_alias([
+        graph_name,
+        nodes[tail].name.as_str(),
+        nodes[head].name.as_str(),
+    ]);
+    fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
+        match alias {
+            Some(w) if v.starts_with('%') => w,
+            _ => v,
         }
+    }
+    let obj = ObjRef::Edge {
+        graph: pick(alias, graph_name).to_string(),
+        tail: pick(alias, &nodes[tail].name).to_string(),
+        head: pick(alias, &nodes[head].name).to_string(),
+        // C's `\E` reads the port `name` fields, and `common_init_edge`
+        // makes the label *before* `chkPort` fills them (utils.c:519
+        // vs 556/564) - the names are still NULL here, so an edge
+        // label's `\E` never carries the ports (probed).
+        tail_port: String::new(),
+        head_port: String::new(),
+        directed,
+    };
+    let mk = |raw: &str, html: bool| {
+        make_label(
+            raw, html, false, fontsize, &fontname, &fontcolor, &obj, latin1,
+        )
+    };
+    let label = match g.edge_attr(&[], i, "label") {
+        Some(raw) if !raw.is_empty() => Some(mk(raw, e.attrs.is_html("label"))),
+        _ => None,
+    };
+    // `ED_xlabel` (utils.c:524-530): made after the label, so its metrics
+    // notice follows the label's
+    let xlabel = match g.edge_attr(&[], i, "xlabel") {
+        Some(raw) if !raw.is_empty() => Some(mk(raw, e.attrs.is_html("xlabel"))),
         _ => None,
     };
     // `ED_tail_port(e) = chkPort(ND_shape(agtail(e))->fns->portfn, …)`
@@ -4758,6 +4777,7 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str, latin1: 
         tail,
         head,
         label,
+        xlabel,
         tail_port,
         head_port,
         spl: None,
@@ -5560,6 +5580,17 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
         .iter()
         .map(|e| e.label.as_ref().is_some_and(|l| l.set))
         .collect();
+    // output.c:382-386 - `xlp` only when the solver set the record
+    g.layout.edge_xlabel_pos = model
+        .edges
+        .iter()
+        .map(|e| {
+            e.xlabel
+                .as_ref()
+                .filter(|l| l.set)
+                .map(|l| (l.pos.x, l.pos.y))
+        })
+        .collect();
     // output.c:309-313 — `xlp` only when the solver set the record
     g.layout.node_xlabel_pos = model
         .nodes
@@ -5606,13 +5637,12 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
         g.layout.pos_attr.get(id).copied().flatten().is_some()
             || n.name.as_bytes().starts_with(b"cluster")
     });
-    // the -Tdot attach has no `head_lp`/`tail_lp`/edge-`xlp` rows to read
-    // (the plain model places only the main edge label): C places and
-    // prints all three (`addEdgeLabels`/`addXLabels`), so refuse rather
-    // than attach an edge that silently lost its labels — the -Tsvg nop
-    // path refuses the same features
+    // the -Tdot attach has no `head_lp`/`tail_lp` rows to read (the plain
+    // model places the main edge label and the `xlabel`): C places and
+    // prints both (`addEdgeLabels`), so refuse rather than attach an edge
+    // that silently lost its labels - the -Tsvg nop path refuses the same two
     for e in g.edges.iter().filter(|_| placed) {
-        for name in ["headlabel", "taillabel", "xlabel"] {
+        for name in ["headlabel", "taillabel"] {
             if let Some(v) = e.attrs.get(name).filter(|v| !v.is_empty()) {
                 return Err(io::Error::other(format!(
                     "edge {name}=\"{v}\" is not implemented in this build"
@@ -5623,7 +5653,7 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
     // `GD_has_labels`: `common_init_node` sets NODE_XLABEL (utils.c:446),
     // `common_init_edge` EDGE_LABEL (utils.c:521) — the nop path runs both,
     // so the `safe_dcl` gates at output.c:267-290 see them too.  The
-    // xlabel/head/tail label bits stay off: those placements are unported.
+    // head/tail label bits stay off: those placements are unported.
     let mut has = g.layout.has_labels;
     for n in &model.nodes {
         if n.xlabel.is_some() {
@@ -5633,6 +5663,9 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
     for e in &model.edges {
         if e.label.is_some() {
             has |= m::has_labels::EDGE_LABEL;
+        }
+        if e.xlabel.is_some() {
+            has |= m::has_labels::EDGE_XLABEL;
         }
     }
     if model.glabel.is_some() {

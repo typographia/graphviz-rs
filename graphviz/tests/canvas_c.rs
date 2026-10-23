@@ -655,18 +655,19 @@ fn nop_dot_attaches_the_node_xlp() {
     pin_args(&["-Knop1", "-Tdot"], g);
 }
 
-/// DEV-012: the nop family's edge-`xlabel`/`headlabel`/`taillabel` placement
-/// is unported, so `-Tdot` and `-Tsvg` refuse instead of dropping the label
-/// (C draws it).  The reference has no refusal, so this pins the port's own
-/// loud shape: exit 1, no stdout, a message naming the attribute.
+/// DEV-012 (remaining): the nop family's edge `headlabel`/`taillabel`
+/// placement is unported, so `-Tdot` and `-Tsvg` refuse instead of
+/// dropping the label (C draws it).  The reference has no refusal, so this
+/// pins the port's own loud shape: exit 1, no stdout, a message naming the
+/// attribute.  The node and edge `xlabel` legs are ported (see
+/// `nop_places_node_and_edge_xlabels`).
 #[test]
 #[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
-fn nop_xlabel_placement_is_refused_loudly() {
+fn nop_head_and_tail_labels_are_refused_loudly() {
     let cases = [
-        ("-Tdot", "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b [xlabel=\"X\"]; }", "edge xlabel"),
         ("-Tdot", "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b [headlabel=\"H\"]; }", "edge headlabel"),
-        ("-Tsvg", "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b [xlabel=\"X\"]; }", "xlabel placement"),
-        ("-Tsvg", "digraph G { a [pos=\"0,0!\", xlabel=\"NX\"]; b [pos=\"72,0!\"]; a -> b; }", "xlabel placement"),
+        ("-Tdot", "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b [taillabel=\"T\"]; }", "edge taillabel"),
+        ("-Tsvg", "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b [headlabel=\"H\"]; }", "edge headlabel"),
     ];
     for (fmt, src, needle) in cases {
         let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Knop1", fmt], src);
@@ -1043,5 +1044,30 @@ fn nop_failure_page_still_draws_the_root_label() {
         pin_args(&[eng, "-Tsvg"], g);
         pin_args(&[eng, "-Tdot"], g);
         pin_args(&[eng, "-Tplain"], g);
+    }
+}
+
+/// `addXLabels` (postproc.c:399-583): the nop family's node `xlabel` and
+/// edge `xlabel` legs are ported on both pipelines - the object array
+/// (node boxes, set-label obstacles, midpoint anchors for unset edge labels),
+/// the shared `common::xlabel::place_labels` solver, the `xlp` attach
+/// (output.c:309-313, :382-386) and `forcelabels`.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_places_node_and_edge_xlabels() {
+    let body = "a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; c [pos=\"36,40!\"]";
+    for g in [
+        format!("digraph G {{ {body}; a [xlabel=\"nx\"]; a->b; b->c [xlabel=\"ex\"] }}"),
+        format!("digraph G {{ {body}; a [xlabel=\"<b>hx</b>\"]; a->b [xlabel=\"<i>ey</i>\"] }}"),
+        format!("digraph G {{ forcelabels=false; {body}; a [xlabel=\"nx\"]; a->b [xlabel=\"ex\"] }}"),
+        format!("digraph G {{ {body}; a->b [label=\"only\", lp=\"40,30\"] }}"),
+        format!("digraph G {{ splines=none; {body}; a->b [label=\"l\"] }}"),
+        format!("digraph G {{ {body}; a [xlabel=\"x\"]; a->a [xlabel=\"self\"] }}"),
+    ] {
+        for eng in ["-Knop1", "-Knop2"] {
+            pin_args(&[eng, "-Tplain"], &g);
+            pin_args(&[eng, "-Tdot"], &g);
+            pin_args(&[eng, "-Tsvg"], &g);
+        }
     }
 }

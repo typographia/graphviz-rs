@@ -846,7 +846,7 @@ pub struct NodeRt {
     /// external `xlabel`, drawn by `emit_node` after the shape's gencode —
     /// only when the solver set it (emit.c:1829-1830).  The position comes
     /// from [`crate::cgraph::model::Layout::node_xlabel_pos`] on the dot
-    /// path; the nop pipeline has no producer for it (see the module docs).
+    /// path and from `place_nop_xlabels` on the nop path.
     pub xlabel: Option<TextLabel>,
 }
 
@@ -1847,8 +1847,175 @@ fn nop_aspect(
     true
 }
 
+/// `edgeMidpoint` (splines.c:1210-1244) over one edge's Bézier list: the
+/// degenerate-spline test first, then `polylineMidpoint`.
+fn spl_midpoint(spl: &[spline::Bezier]) -> Pt {
+    let first = &spl[0];
+    let p = if first.sflag != 0 {
+        first.sp
+    } else {
+        first.list[0]
+    };
+    let last = &spl[spl.len() - 1];
+    let q = if last.eflag != 0 {
+        last.ep
+    } else {
+        last.list[last.list.len() - 1]
+    };
+    if crate::common::postproc::dist2(p, q)
+        < crate::common::postproc::MILLIPOINT * crate::common::postproc::MILLIPOINT
+    {
+        return p;
+    }
+    crate::common::postproc::polyline_midpoint(spl)
+}
+
+/// `addXLabels` (postproc.c:399-583) on the nop emit rows: the object array
+/// is built exactly as the plain model's (`addNodeObj`/`addLabelObj`, the
+/// `agfstout` walk order, `HAVE_EDGE` for unset edge labels), then the
+/// shared solver (`common::xlabel::place_labels`) places every unset node
+/// `xlabel` and edge label, and each placed centre grows the box
+/// (`addLabelBB`, postproc.c:569-580).
+fn place_nop_xlabels(
+    graph: &Graph,
+    nodes: &mut [NodeRt],
+    edges: &mut [EdgeRt],
+    bb: &mut (Pt, Pt),
+) -> io::Result<()> {
+    use crate::common::xlabel::{Obj, XLabel};
+    fn adjust(bb: &mut (Pt, Pt), pos: Pt, sz: Pt) {
+        bb.0.0 = bb.0.0.min(pos.0);
+        bb.0.1 = bb.0.1.min(pos.1);
+        bb.1.0 = bb.1.0.max(pos.0 + sz.0);
+        bb.1.1 = bb.1.1.max(pos.1 + sz.1);
+    }
+    if !nodes.iter().any(|n| n.xlabel.is_some()) && !edges.iter().any(|e| e.label.is_some()) {
+        return Ok(());
+    }
+    // `agfstout`/`agnxtout` walk order: per tail, ascending (head, edge)
+    let mut out_edges_of: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
+    for (ei, e) in edges.iter().enumerate() {
+        out_edges_of[e.tail].push(ei);
+    }
+    for list in out_edges_of.iter_mut() {
+        list.sort_by_key(|&ei| (edges[ei].head, ei));
+    }
+    // the object array of `addXLabels` in C's order (postproc.c:444-556)
+    let mut objs: Vec<Obj> = Vec::new();
+    let mut xls: Vec<XLabel> = Vec::new();
+    // what a placed label writes back: (row, 0 = node xlabel / 1 = edge
+    // label / 2 = edge xlabel)
+    let mut targets: Vec<(usize, u8)> = Vec::new();
+    let mut obj_bb = ((f64::MAX, f64::MAX), (-f64::MAX, -f64::MAX));
+    for (id, n) in nodes.iter().enumerate() {
+        // `addNodeObj` (postproc.c:345-361)
+        let sz = (n.width * 72.0, n.height * 72.0);
+        let pos = (n.coord.0 - sz.0 / 2.0, n.coord.1 - sz.1 / 2.0);
+        adjust(&mut obj_bb, pos, sz);
+        objs.push(Obj {
+            pos,
+            sz,
+            lbl: None,
+        });
+        let obji = objs.len() - 1;
+        if let Some(xl) = &n.xlabel {
+            let dimen = xl.dimen;
+            if xl.set {
+                // `addLabelObj` in its own slot
+                let p = (xl.pos.0 - dimen.0 / 2.0, xl.pos.1 - dimen.1 / 2.0);
+                adjust(&mut obj_bb, p, dimen);
+                objs.push(Obj {
+                    pos: p,
+                    sz: dimen,
+                    lbl: None,
+                });
+            } else {
+                // `addXLabel` attached to the node's own object
+                let xi = xls.len();
+                xls.push(XLabel {
+                    sz: dimen,
+                    pos: xl.pos,
+                    set: false,
+                });
+                targets.push((id, 0u8));
+                objs[obji].lbl = Some(xi);
+            }
+        }
+        for &ei in &out_edges_of[id] {
+            // postproc.c:477-546: `ED_label`, then `ED_xlabel` (the head/tail
+            // labels are refused before this point).  Both anchor on the
+            // midpoint when unset and HAVE_EDGE holds.
+            for (lbl, which) in [
+                (edges[ei].label.as_ref(), 1u8),
+                (edges[ei].xlabel.as_ref(), 2u8),
+            ] {
+                let Some(l) = lbl else { continue };
+                let dimen = l.dimen;
+                if l.set {
+                    // `addLabelObj`: a sized obstacle at the label's box
+                    let p = (l.pos.0 - dimen.0 / 2.0, l.pos.1 - dimen.1 / 2.0);
+                    adjust(&mut obj_bb, p, dimen);
+                    objs.push(Obj {
+                        pos: p,
+                        sz: dimen,
+                        lbl: None,
+                    });
+                } else if !edges[ei].spl.is_empty() {
+                    // `addXLabel` with initObj = 1: a point object at the midpoint
+                    let pos = spl_midpoint(&edges[ei].spl);
+                    objs.push(Obj {
+                        pos,
+                        sz: (0.0, 0.0),
+                        lbl: None,
+                    });
+                    let xi = xls.len();
+                    xls.push(XLabel {
+                        sz: dimen,
+                        pos: l.pos,
+                        set: false,
+                    });
+                    targets.push((ei, which));
+                    let oi = objs.len() - 1;
+                    objs[oi].lbl = Some(xi);
+                }
+            }
+        }
+    }
+    if xls.is_empty() {
+        return Ok(()); // `if (n_lbls == 0) return` (postproc.c:474)
+    }
+    // `xlinitialize`: the R-tree scan order over the finished object array
+    let items: Vec<((f64, f64), (f64, f64), (f64, f64))> = objs
+        .iter()
+        .map(|o| {
+            let lsz = o.lbl.map(|l| xls[l].sz).unwrap_or_default();
+            (o.pos, o.sz, lsz)
+        })
+        .collect();
+    let candidate_order = xlabel::hilbert_candidate_order(&items, obj_bb)?;
+    let force = late_bool(graph, "forcelabels", true);
+    xlabel::place_labels(&mut objs, &mut xls, &candidate_order, force);
+    // the tail loop (postproc.c:569-580): centres go back on the labels
+    for (xi, xlp) in xls.iter().enumerate() {
+        if !xlp.set {
+            continue;
+        }
+        let center = (xlp.pos.0 + xlp.sz.0 / 2.0, xlp.pos.1 + xlp.sz.1 / 2.0);
+        let (row, which) = targets[xi];
+        let l = match which {
+            0 => nodes[row].xlabel.as_mut().unwrap(),
+            1 => edges[row].label.as_mut().unwrap(),
+            _ => edges[row].xlabel.as_mut().unwrap(),
+        };
+        l.set = true;
+        l.pos = center;
+        *bb = crate::common::postproc::add_label_bb(*bb, center, l.dimen, false);
+    }
+    Ok(())
+}
+
 /// The whole nop render-side pipeline (`init_nop`'s geometry plus the emit
-/// preparation).  `pos` is the cached `pos` attribute values (points).
+/// preparation).
 pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // gvRenderJobs runs init_job_pagination (emit.c:4294) before the emit
     // walk, so the pagedir warning precedes every emit-time warning
@@ -1900,24 +2067,6 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     if boundary.is_none() && layout_ok && crate::render::plain::has_registered_cluster(graph) {
         boundary = Some("cluster geometry is not implemented in this build".to_string());
     }
-    // P24: `addXLabels`' node-`xlabel` and edge-`xlabel` legs are not
-    // ported here — `setup_node`/`setup_edge` build the records but nothing
-    // feeds them to the solver, so `set` never turns on and C's label would
-    // be silently dropped.  Refuse instead (the -Tdot nop attach refuses
-    // the same attributes).
-    if boundary.is_none() && layout_ok {
-        let node_x = graph
-            .iter_nodes()
-            .any(|(_, n)| n.attrs.get("xlabel").is_some_and(|v| !v.is_empty()));
-        let edge_x = graph
-            .edges
-            .iter()
-            .any(|e| e.attrs.get("xlabel").is_some_and(|v| !v.is_empty()));
-        if node_x || edge_x {
-            boundary = Some("xlabel placement is not implemented in this build".to_string());
-        }
-    }
-
     // `user_pos` cached the attribute values in points; C stores ND_pos in
     // inches (PSinputscale = 72) and multiplies back on the way to ND_coord
     const P_SIN: f64 = 72.0;
@@ -2099,16 +2248,29 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
                 );
             }
         }
-        run_splines(graph, &mut nodes, &mut edges, &mut bb);
+        // `spline_edges0`: `EDGE_TYPE(gp)` is the `et` the label solver
+        // reads back as `HAVE_EDGE` (postproc.c:399); a non-`line` value is
+        // a loud boundary (the port routes straight edges only)
+        let et_present = match crate::render::plain::edge_type(graph) {
+            Ok(v) => v,
+            Err(e) => {
+                if boundary.is_none() {
+                    boundary = Some(e.to_string());
+                }
+                false
+            }
+        };
+        if et_present {
+            run_splines(graph, &mut nodes, &mut edges, &mut bb);
+        }
 
-        // gv_postprocess/addXLabels: place unplaced edge labels, growing the box
-        add_xlabels(
-            &nodes,
-            &mut edges,
-            &mut bb,
-            &mut boundary,
-            late_bool(graph, "forcelabels", true),
-        );
+        // `gv_postprocess`'s `addXLabels` (postproc.c:616): place the unset
+        // node `xlabel`s and edge labels, growing the box
+        if let Err(e) = place_nop_xlabels(graph, &mut nodes, &mut edges, &mut bb)
+            && boundary.is_none()
+        {
+            boundary = Some(e.to_string());
+        }
     }
 
     // `gv_postprocess`'s root graph label (postproc.c:617-660):
@@ -3258,123 +3420,6 @@ fn port_of(n: &NodeRt, port_attr: &str) -> shape::Port {
         }
     }
 }
-/// C: `addXLabels` (postproc.c:405-596) — place the unplaced edge labels with
-/// the map placer and grow the bounding box (`updateBB`).  The object array is
-/// built in C's interleaved order — per node its box, then that node's
-/// out-edges' unplaced-label anchors (postproc.c:477-546) — which is the
-/// order `placeLabels` places the labels in.
-fn add_xlabels(
-    nodes: &[NodeRt],
-    edges: &mut [EdgeRt],
-    bb: &mut (Pt, Pt),
-    boundary: &mut Option<String>,
-    force: bool,
-) {
-    if !edges.iter().any(|e| e.label.is_some()) {
-        return;
-    }
-    let mut objs: Vec<xlabel::Obj> = Vec::new();
-    let mut lbls: Vec<xlabel::XLabel> = Vec::new();
-    // C: `bb.LL = (pointf){DBL_MAX, …}` — the placer's own bounding box over
-    // the objects (unplaced anchors, size 0, do not adjust it)
-    let mut placer_bb = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-    // per edge: the lbls slot its unplaced label landed in (obj order)
-    let mut label_slot: Vec<Option<usize>> = vec![None; edges.len()];
-    // C walks `agfstout`/`agnxtout` = per tail, ascending (head AGSEQ, edge
-    // AGSEQ) — the same dict order the emit walk uses, not file order
-    let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
-    for (ei, ge) in edges.iter().enumerate() {
-        out_edges[ge.tail].push(ei);
-    }
-    for list in out_edges.iter_mut() {
-        list.sort_by_key(|&ei| (edges[ei].head, ei));
-    }
-    for (ni, n) in nodes.iter().enumerate() {
-        // addNodeObj: the box, lower-left corner at pos
-        let sz = (n.lw + n.rw, n.ht);
-        objs.push(xlabel::Obj {
-            pos: (n.coord.0 - sz.0 / 2.0, n.coord.1 - sz.1 / 2.0),
-            sz,
-            lbl: None,
-        });
-        for &ei in &out_edges[ni] {
-            let e = &mut edges[ei];
-            let Some(label) = e.label.as_mut() else {
-                continue;
-            };
-            if label.set {
-                continue;
-            }
-            let seed = e
-                .spl
-                .last()
-                .map(spline::edge_midpoint)
-                .unwrap_or((0.0, 0.0));
-            // addXLabel: a zero-size anchor object at the seed point
-            objs.push(xlabel::Obj {
-                pos: seed,
-                sz: (0.0, 0.0),
-                lbl: Some(lbls.len()),
-            });
-            lbls.push(xlabel::XLabel {
-                pos: seed,
-                sz: label.dimen,
-                set: false,
-            });
-            label_slot[ei] = Some(lbls.len() - 1);
-        }
-    }
-    // C: `label_params_t params = {.bb = bb, …}` — the accumulated object box
-    // feeds `xlinitialize`'s Hilbert depth, and the verified scan order chain
-    // (shared with render/plain.rs) turns it into the candidate order
-    for o in &objs {
-        placer_bb.0.0 = placer_bb.0.0.min(o.pos.0);
-        placer_bb.0.1 = placer_bb.0.1.min(o.pos.1);
-        placer_bb.1.0 = placer_bb.1.0.max(o.pos.0 + o.sz.0);
-        placer_bb.1.1 = placer_bb.1.1.max(o.pos.1 + o.sz.1);
-    }
-    let items: Vec<(Pt, Pt, Pt)> = objs
-        .iter()
-        .map(|o| {
-            let lsz = match o.lbl {
-                Some(l) => lbls[l].sz,
-                None => (0.0, 0.0),
-            };
-            (o.pos, o.sz, lsz)
-        })
-        .collect();
-    let candidate_order = match xlabel::hilbert_candidate_order(&items, placer_bb) {
-        Ok(order) => order,
-        Err(e) => {
-            if boundary.is_none() {
-                *boundary = Some(e.to_string());
-            }
-            return;
-        }
-    };
-    xlabel::place_labels(&mut objs, &mut lbls, &candidate_order, force);
-    for (ei, e) in edges.iter_mut().enumerate() {
-        let Some(Some(slot)) = label_slot.get(ei).copied() else {
-            continue;
-        };
-        let Some(label) = e.label.as_mut() else {
-            continue;
-        };
-        let xl = &lbls[slot];
-        // C: `if (xlp->set)` — a label the placer could not place (impossible
-        // with force, its default, but forcelabels=false leaves it unset)
-        // stays unpositioned and out of the bounding box
-        if !xl.set {
-            continue;
-        }
-        // C: `lp->pos = centerPt(xlp)` — the box center
-        label.pos = (xl.pos.0 + xl.sz.0 / 2.0, xl.pos.1 + xl.sz.1 / 2.0);
-        label.set = true;
-        // updateBB
-        grow_bb(bb, label.pos, label.dimen);
-    }
-}
-
 /// C: `addLabelBB`.
 fn grow_bb(bb: &mut (Pt, Pt), pos: Pt, dimen: (f64, f64)) {
     let min = (pos.0 - dimen.0 / 2.0, pos.1 - dimen.1 / 2.0);
