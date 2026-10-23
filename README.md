@@ -157,6 +157,22 @@ W5c gap the placed engines carry. The emit-side `-Tsvg` path builds its own
 rows and has no copy of the solver, so it refuses `overlap` (non-default),
 `normalize` and `scale` loudly rather than drawing unadjusted positions.
 
+**Aspect ratio.** `_neato_set_aspect` (neatosplines.c:1019-1102) runs on
+both nop levels, after `compute_bb` and before the splines are routed:
+`ratio=fill`/`expand`/`<number>` scale the node positions and the page by
+the same factors, with the `size` target read through `getdoubles2ptf`
+(`sscanf("%lf,%lf%c")`, one value for both axes, inches). `ratio=auto` and
+`compress` keep the box untransformed, a non-positive or unparsable value
+leaves the ratio off, and `size` alone is inert. The shift also makes
+`init_nop` throw away every user edge spline (`freeEdgeInfo`) and re-route
+it, while the edge label survives at its `scaleEdge`-scaled position.
+`notranslate` gates the outer `neato_translate` but not the one inside the
+aspect, so a ratio drawing still moves to the origin. Byte-identical on
+`-Tplain`, `-Tdot`, `-Tsvg`, `-Tgv` and `-Tcanon`; the reference
+SIGSEGVs on `-Tplain`/`-Tplain-ext`/`-Tsvg` for a nop2 graph that combines
+a user spline, an edge label and a ratio shift (a use-after-free of the
+freed label), which is out of the byte contract.
+
 **Loud refusals (P24).** An unported output format with `-o f` leaves an **empty `f`**
 behind (C opens the file before rendering; exit 1, error on stderr). `-O`, `-c` and `-P` are
 implemented: `-O` writes `<input>.<fmt>` (`.n` for the n-th graph of one

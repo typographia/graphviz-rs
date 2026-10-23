@@ -878,3 +878,94 @@ fn nop_svg_refuses_the_adjustment() {
     let g = format!("digraph G {{ overlap=true; {body} }}");
     pin_args(&["-Knop1", "-Tsvg"], &g);
 }
+
+/// `_neato_set_aspect` (neatosplines.c:1019-1102): `setRatio`'s
+/// `R_FILL`/`R_EXPAND`/`R_VALUE` arms (input.c:578-598) plus the `size`
+/// target (getdoubles2ptf, input.c:476-501).  `init_nop(g, 1)` runs it for
+/// both nop levels, after `compute_bb` and before the splines are routed,
+/// so the nodes, the page and the re-routed splines all carry the scale.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_applies_the_ratio_aspect() {
+    let body = "a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; c [pos=\"36,40!\"]; \
+                a -> b; b -> c; a -> c";
+    for extra in [
+        "ratio=2",
+        "ratio=0.5",
+        "ratio=1",
+        "ratio=fill; size=\"4,3\"",
+        "ratio=expand; size=\"9,9\"",
+        "ratio=fill",
+        "ratio=expand",
+        "ratio=auto",
+        "ratio=compress",
+        "ratio=bogus",
+        "size=\"4,3\"",
+        "ratio=2; size=\"10,2\"",
+    ] {
+        let g = format!("digraph G {{ {extra}; {body} }}");
+        for eng in ["-Knop1", "-Knop2"] {
+            pin_args(&[eng, "-Tplain"], &g);
+            pin_args(&[eng, "-Tdot"], &g);
+            pin_args(&[eng, "-Tsvg"], &g);
+        }
+    }
+}
+
+/// A `ratio` shift makes `init_nop` drop every user spline
+/// (`freeEdgeInfo`, neatoinit.c:578-582) and re-route it.  The `ED_label`
+/// survives: C frees it without clearing the pointer, so the `scaleEdge`
+/// scaling and `set` stay in the dangling block and `attach_attrs` prints
+/// them — the port keeps the same bytes.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_ratio_drops_the_user_spline_but_keeps_the_label() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; \
+             a -> b [pos=\"e,64,0 10,0 30,6 40,-6 54,0\", label=\"hi\", lp=\"100,100\"] }";
+    pin_args(&["-Knop2", "-Tdot"], g);
+    // without the label the plain writer survives; with it the reference
+    // crashes (see the pin below)
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; \
+             a -> b [pos=\"e,64,0 10,0 30,6 40,-6 54,0\"] }";
+    for extra in ["-Gratio=2", "-Gratio=fill -Gsize=4,3", "-Gratio=2 -Gnotranslate=true"] {
+        pin_args(&["-Knop2", "-Tplain", extra], g);
+        pin_args(&["-Knop2", "-Tdot", extra], g);
+    }
+}
+
+/// `notranslate` gates the outer `neato_translate` (neatoinit.c:520) but not
+/// the one inside `_neato_set_aspect`, so a ratio drawing still moves to the
+/// origin while the nodes keep their attribute positions.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_notranslate_is_gated_but_the_aspect_translate_is_not() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; a -> b }";
+    for extra in ["-Gnotranslate=true", "-Gratio=2 -Gnotranslate=true"] {
+        for eng in ["-Knop1", "-Knop2"] {
+            pin_args(&[eng, "-Tplain", extra], g);
+            pin_args(&[eng, "-Tdot", extra], g);
+            pin_args(&[eng, "-Tsvg", extra], g);
+        }
+    }
+}
+
+/// The reference SIGSEGVs on `-Tplain`/`-Tplain-ext`/`-Tsvg` for a nop2
+/// graph with a user edge spline, an edge label and a `ratio` shift: the
+/// renderer reads `ED_label(e)->text` after `freeEdgeInfo` freed it (the
+/// tcache next-pointer lands on the `text` field).  A Graphviz
+/// use-after-free, out of the byte contract; the port renders.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_ratio_with_a_user_spline_label_is_a_reference_crash() {
+    let g = "digraph G { a [pos=\"0,0!\"]; b [pos=\"72,0!\"]; \
+             a -> b [pos=\"e,64,0 10,0 30,6 40,-6 54,0\", label=\"hi\", lp=\"30,20\"] }";
+    for fmt in ["-Tplain", "-Tplain-ext", "-Tsvg"] {
+        let expected = run(&oracle(), &["-Knop2", fmt, "-Gratio=2"], g);
+        assert_eq!(
+            expected.code, None,
+            "{fmt}: reference must abort on SIGSEGV, got {:?}",
+            expected.code
+        );
+        assert!(expected.stdout.is_empty(), "{fmt}: reference wrote bytes");
+    }
+}

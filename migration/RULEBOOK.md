@@ -2350,3 +2350,42 @@ Ordered entry work, from the M0 ledger / final review:
   `nop1_applies_the_overlap_adjustment`, `nop1_applies_normalize_and_scale`,
   `nop2_ignores_the_adjustment`, `nop1_overlap_warnings_follow_the_c_order`,
   `nop_svg_refuses_the_adjustment`.
+- 2026-10-23 **ASPECT-RATIO WAVE** — `_neato_set_aspect`
+  (neatosplines.c:1019-1102) was a loud refusal on `-Tplain`/`-Tdot`
+  (`ratio scaling is not ported`) and a *silent* divergence everywhere else:
+  `-Tsvg` ignored `ratio` entirely, and `notranslate` was ignored by the
+  emit path too (probed: `-Knop1 -Tsvg -Gnotranslate=true` shifted the page
+  by the bb LL where C keeps the origin).  `init_nop(g, 1)` runs the aspect
+  for BOTH nop levels (only the later spline decision looks at `Nop`), after
+  `compute_bb` and before `spline_edges0`.  Closed on the plain model
+  (`nop_set_aspect` + the extracted `ratio_kind`/`size_pt` helpers) and on
+  the emit rows (`rich::nop_aspect`, `rich::nop_translate`, with the outer
+  translate now gated on `notranslate`).  Details that had to be matched:
+  `setRatio`'s case-sensitive `streq` spellings and `atof > 0` test;
+  `getdoubles2ptf`'s `sscanf("%lf,%lf%c")` with its single-value fallback
+  (so `size="4,abc"` is 4×4, not "no size"); `R_FILL`'s two-axis stretch
+  rule; `R_AUTO`/`R_COMPRESS` returning only `translated`; the aspect's own
+  `neato_translate` that ignores `notranslate`.  `didShift` also drives
+  `freeEdgeInfo` (neatoinit.c:578-582): a ratio shift throws away every
+  user edge spline and re-routes it.  `freeEdgeInfo` calls
+  `free_label(ED_label(e))` WITHOUT clearing the pointer, so the label's
+  `scaleEdge`-scaled position and `set` survive in the dangling block and
+  `attach_attrs` prints them — the port keeps the label and drops only the
+  spline.  `scaleEdge`'s spline arm is unobservable (any `ED_spl` there
+  implies `posEdges != NoEdges`, so it is freed right after).  Verified:
+  156-leg corpus-free ratio matrix (nop1/nop2 × plain/dot × 13 ratio/size
+  spellings × 3 graph shapes), 100-leg cluster/label/format matrix
+  (plain/dot/svg/gv/canon × `-y` × `notranslate`), 216-leg mixed matrix —
+  all byte-identical in stdout, stderr and rc; the only diffs are the
+  pre-existing `-Tplain-ext` stub and the DEV-012 cluster/xlabel and P24
+  overlap refusals on the emit path.  The reference SIGSEGVs on
+  `-Tplain`/`-Tplain-ext`/`-Tsvg` for a nop2 graph combining a user spline,
+  an edge label and a ratio shift (use-after-free of the freed label's
+  `text` field) — a Graphviz crash, out of the byte contract; the port
+  renders and the pin records the reference's shape.  Corpus: nop sweep
+  unchanged at 924/1 000, 8-engine sweep unchanged at 3 987/4 000 +
+  5 CRASH_FOR_CRASH + 8 DEV-004 + 0.  Pins:
+  `nop_applies_the_ratio_aspect`,
+  `nop_ratio_drops_the_user_spline_but_keeps_the_label`,
+  `nop_notranslate_is_gated_but_the_aspect_translate_is_not`,
+  `nop_ratio_with_a_user_spline_label_is_a_reference_crash`.

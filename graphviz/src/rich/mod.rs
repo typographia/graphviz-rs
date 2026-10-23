@@ -1725,6 +1725,128 @@ fn setup_edge(
     }
 }
 
+/// `neato_translate` (neatosplines.c:992-1017) on the emit rows:
+/// `ND_pos` by `PS2INCH(ll)` (inches), the user splines and every SET label
+/// by `ll` (`translateE`), and the graph box by `ll` (`translateG`).
+fn nop_translate(
+    pos: &mut [(f64, f64)],
+    edges: &mut [EdgeRt],
+    bb: &mut ((f64, f64), (f64, f64)),
+) {
+    let ll = bb.0;
+    let off = (ll.0 / 72.0, ll.1 / 72.0);
+    for p in pos.iter_mut() {
+        p.0 -= off.0;
+        p.1 -= off.1;
+    }
+    for e in edges.iter_mut() {
+        for b in e.spl.iter_mut() {
+            for p in b.list.iter_mut() {
+                p.0 -= ll.0;
+                p.1 -= ll.1;
+            }
+            if b.sflag != 0 {
+                b.sp = (b.sp.0 - ll.0, b.sp.1 - ll.1);
+            }
+            if b.eflag != 0 {
+                b.ep = (b.ep.0 - ll.0, b.ep.1 - ll.1);
+            }
+        }
+        if let Some(label) = &mut e.label
+            && label.set
+        {
+            label.pos = (label.pos.0 - ll.0, label.pos.1 - ll.1);
+        }
+    }
+    bb.1.0 -= bb.0.0;
+    bb.1.1 -= bb.0.1;
+    bb.0.0 = 0.0;
+    bb.0.1 = 0.0;
+}
+
+/// `_neato_set_aspect` (neatosplines.c:1019-1102) on the emit rows.
+/// `GD_flip` is always 0 on the neato family (`neatogen_features = {0}`) and
+/// the root label is not placed.  `scaleEdge`'s spline arm is unobservable —
+/// any edge holding an `ED_spl` here came from `user_spline`, so `init_nop`
+/// frees it right after (`freeEdgeInfo`) — but its label arm survives: C
+/// frees the label without clearing `ED_label(e)`, leaving the scaled
+/// position and `set` in the dangling block.
+fn nop_aspect(
+    graph: &Graph,
+    pos: &mut [(f64, f64)],
+    edges: &mut [EdgeRt],
+    bb: &mut ((f64, f64), (f64, f64)),
+) -> bool {
+    use crate::render::plain::{RatioKind, ratio_kind, size_pt};
+
+    let Some(kind) = ratio_kind(graph) else {
+        return false;
+    };
+    let mut translated = false;
+    // the translate INSIDE the aspect does not consult `notranslate`
+    if bb.0.0 != 0.0 || bb.0.1 != 0.0 {
+        translated = true;
+        nop_translate(pos, edges, bb);
+    }
+    let size = size_pt(graph);
+    let (xf, yf) = match kind {
+        RatioKind::Inert => return translated,
+        RatioKind::Fill => {
+            let Some((sx, sy)) = size else {
+                return translated;
+            };
+            let xf = sx / bb.1.0;
+            let yf = sy / bb.1.1;
+            if xf < 1.0 || yf < 1.0 {
+                if xf < yf { (1.0, yf / xf) } else { (xf / yf, 1.0) }
+            } else {
+                (xf, yf)
+            }
+        }
+        RatioKind::Expand => {
+            let Some((sx, sy)) = size else {
+                return translated;
+            };
+            let xf = sx / bb.1.0;
+            let yf = sy / bb.1.1;
+            if xf > 1.0 && yf > 1.0 {
+                let scale = xf.min(yf);
+                (scale, scale)
+            } else {
+                return translated;
+            }
+        }
+        RatioKind::Value(desired) => {
+            let actual = bb.1.1 / bb.1.0;
+            if actual < desired {
+                (1.0, desired / actual)
+            } else {
+                (actual / desired, 1.0)
+            }
+        }
+    };
+    if graph.layout.nop_level > 1 {
+        for e in edges.iter_mut() {
+            if !e.spl.is_empty()
+                && let Some(l) = e.label.as_mut()
+                && l.set
+            {
+                l.pos.0 *= xf;
+                l.pos.1 *= yf;
+            }
+        }
+    }
+    for p in pos.iter_mut() {
+        p.0 *= xf;
+        p.1 *= yf;
+    }
+    bb.0.0 *= xf;
+    bb.0.1 *= yf;
+    bb.1.0 *= xf;
+    bb.1.1 *= yf;
+    true
+}
+
 /// The whole nop render-side pipeline (`init_nop`'s geometry plus the emit
 /// preparation).  `pos` is the cached `pos` attribute values (points).
 pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
@@ -1902,39 +2024,20 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         }
         bb = ((0.0, 0.0), (0.0, 0.0));
     }
-    if bb.0.0 != 0.0 || bb.0.1 != 0.0 {
-        // neato_translate: ND_pos -= PS2INCH(LL), splines and set labels
-        // -= LL (translateE), bb -= LL.  Only user splines exist here —
-        // the routing pass runs below.
-        let off = (bb.0.0 / 72.0, bb.0.1 / 72.0);
-        let ll = bb.0;
-        for p in pos.iter_mut() {
-            p.0 -= off.0;
-            p.1 -= off.1;
-        }
+    // `bool translate = !mapbool(agget(g, "notranslate"))` (neatoinit.c:520)
+    if layout_ok
+        && !late_bool(graph, "notranslate", false)
+        && (bb.0.0 != 0.0 || bb.0.1 != 0.0)
+    {
+        nop_translate(&mut pos, &mut edges, &mut bb);
+    }
+    // `neato_set_aspect` -> `_neato_set_aspect` (neatosplines.c:1019-1102):
+    // both nop levels run it, and a shift makes `init_nop` throw away every
+    // user spline (`freeEdgeInfo`, neatoinit.c:578-582).
+    if layout_ok && nop_aspect(graph, &mut pos, &mut edges, &mut bb) {
         for e in edges.iter_mut() {
-            for b in e.spl.iter_mut() {
-                for p in b.list.iter_mut() {
-                    p.0 -= ll.0;
-                    p.1 -= ll.1;
-                }
-                if b.sflag != 0 {
-                    b.sp = (b.sp.0 - ll.0, b.sp.1 - ll.1);
-                }
-                if b.eflag != 0 {
-                    b.ep = (b.ep.0 - ll.0, b.ep.1 - ll.1);
-                }
-            }
-            if let Some(label) = &mut e.label
-                && label.set
-            {
-                label.pos = (label.pos.0 - ll.0, label.pos.1 - ll.1);
-            }
+            e.spl.clear();
         }
-        bb.1.0 -= bb.0.0;
-        bb.1.1 -= bb.0.1;
-        bb.0.0 = 0.0;
-        bb.0.1 = 0.0;
     }
     for (i, n) in nodes.iter_mut().enumerate() {
         n.coord = (pos[i].0 * 72.0, pos[i].1 * 72.0);

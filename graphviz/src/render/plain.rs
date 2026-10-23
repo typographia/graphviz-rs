@@ -55,8 +55,8 @@
 //! # M0 boundaries (each fails loudly rather than faking numbers)
 //!
 //! `overlap=vpsc` and the `ortho*`/`portho*` modes (the W5c solvers),
-//! `ratio` scaling, `splines` values other than the neato straight line,
-//! and `shapefile` images. The
+//! `splines` values other than the neato straight line, and `shapefile`
+//! images. The
 //! root graph label is not placed (the `-Tsvg` path refuses it loudly; on
 //! this page it has no visible effect). Cluster registration is ported for
 //! the bounding box (a
@@ -4686,20 +4686,199 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str, latin1: 
     })
 }
 
+/// `neato_translate` (neatosplines.c:940-1004) + `translateG`
+/// (neatosplines.c:975-987): the drawing's LL to the origin — `ND_pos` by
+/// `PS2INCH(ll)` (inches), the splines (`translateE`) and every SET label by
+/// `ll` itself, and the graph/cluster boxes by `ll`.
+fn neato_translate_model(model: &mut Model) {
+    let ll = model.bb_ll;
+    let offset = Pt::new(ps2inch(ll.x), ps2inch(ll.y));
+    for n in model.nodes.iter_mut() {
+        n.pos.x -= offset.x;
+        n.pos.y -= offset.y;
+    }
+    for e in model.edges.iter_mut() {
+        if let Some(spl) = e.spl.as_mut() {
+            for b in spl.iter_mut() {
+                for p in b.list.iter_mut() {
+                    p.x -= ll.x;
+                    p.y -= ll.y;
+                }
+                if b.sflag {
+                    b.sp = b.sp.sub(ll);
+                }
+                if b.eflag {
+                    b.ep = b.ep.sub(ll);
+                }
+            }
+        }
+        if let Some(l) = e.label.as_mut()
+            && l.set
+        {
+            l.pos = l.pos.sub(ll);
+        }
+    }
+    // `translateG` (neatosplines.c:975-987) recurses into `GD_clust`
+    for (_, bb) in model.clusters.iter_mut() {
+        bb.0 = bb.0.sub(ll);
+        bb.1 = bb.1.sub(ll);
+    }
+    model.bb_ll = model.bb_ll.sub(ll);
+    model.bb_ur = model.bb_ur.sub(ll);
+}
+
+/// `_neato_set_aspect` (neatosplines.c:1019-1102) for the nop path:
+/// `setRatio`'s `R_FILL`/`R_EXPAND`/`R_VALUE` arms (input.c:578-598), the
+/// `size` target (getdoubles2ptf, input.c:476-501) and the in-aspect
+/// translate.  `GD_flip` is inert on the neato family (the plugin registers
+/// `neatogen_features = {0}`), `Nop > 1` skips the `scaleEdge` walk, and the
+/// root label is not placed.  The return value is C's `moved`: it decides
+/// whether `init_nop` throws away user splines and labels (neatoinit.c:578).
+/// `setRatio` (input.c:578-598): the `ratio` attribute's kind.  `streq`
+/// makes the four spellings case-sensitive; anything else goes through
+/// `atof`, and a non-positive value leaves `ratio_kind` at `R_NONE`.
+pub(crate) enum RatioKind {
+    /// `R_VALUE` with `GD_drawing->ratio`
+    Value(f64),
+    /// `R_FILL`
+    Fill,
+    /// `R_EXPAND`
+    Expand,
+    /// `R_AUTO` / `R_COMPRESS`: C's `else return translated`
+    Inert,
+}
+
+pub(crate) fn ratio_kind(g: &Graph) -> Option<RatioKind> {
+    match g.attr(&[], AttrCat::Graph, "ratio") {
+        None => None,
+        Some("auto") | Some("compress") => Some(RatioKind::Inert),
+        Some("expand") => Some(RatioKind::Expand),
+        Some("fill") => Some(RatioKind::Fill),
+        Some(other) => match crate::common::strconv::c_strtod(other) {
+            Some((v, _)) if v > 0.0 => Some(RatioKind::Value(v)),
+            _ => None,
+        },
+    }
+}
+
+/// `getdoubles2ptf(g, "size")` (input.c:476-501): `sscanf("%lf,%lf%c")`,
+/// falling back to one value for both axes, INCHES -> POINTS.
+pub(crate) fn size_pt(g: &Graph) -> Option<(f64, f64)> {
+    g.attr(&[], AttrCat::Graph, "size").and_then(|p| {
+        let (x, used) = crate::common::strconv::c_strtod(p)?;
+        if let Some(rest) = p[used..].strip_prefix(',')
+            && let Some((y, _)) = crate::common::strconv::c_strtod(rest)
+            && x > 0.0
+            && y > 0.0
+        {
+            return Some((x * POINTS_PER_INCH, y * POINTS_PER_INCH));
+        }
+        if x > 0.0 {
+            Some((x * POINTS_PER_INCH, x * POINTS_PER_INCH))
+        } else {
+            None
+        }
+    })
+}
+
+fn nop_set_aspect(g: &Graph, model: &mut Model) -> bool {
+    let Some(kind) = ratio_kind(g) else {
+        return false;
+    };
+    let mut translated = false;
+    // the translate INSIDE the aspect (neatosplines.c:1030-1033) — unlike
+    // the caller's, it does not consult `notranslate`
+    if model.bb_ll.x != 0.0 || model.bb_ll.y != 0.0 {
+        translated = true;
+        neato_translate_model(model);
+    }
+    let size = size_pt(g);
+    let (xf, yf) = match kind {
+        RatioKind::Inert => return translated,
+        RatioKind::Fill => {
+            let Some((sx, sy)) = size else {
+                return translated;
+            };
+            let xf = sx / model.bb_ur.x;
+            let yf = sy / model.bb_ur.y;
+            // fill is weird because both X and Y can stretch
+            if xf < 1.0 || yf < 1.0 {
+                if xf < yf { (1.0, yf / xf) } else { (xf / yf, 1.0) }
+            } else {
+                (xf, yf)
+            }
+        }
+        RatioKind::Expand => {
+            let Some((sx, sy)) = size else {
+                return translated;
+            };
+            let xf = sx / model.bb_ur.x;
+            let yf = sy / model.bb_ur.y;
+            if xf > 1.0 && yf > 1.0 {
+                let scale = xf.min(yf);
+                (scale, scale)
+            } else {
+                return translated;
+            }
+        }
+        RatioKind::Value(desired) => {
+            let actual = model.bb_ur.y / model.bb_ur.x;
+            if actual < desired {
+                (1.0, desired / actual)
+            } else {
+                (actual / desired, 1.0)
+            }
+        }
+    };
+    // `if (Nop > 1)` scaleEdge (neatosplines.c:857-905).  Its spline arm
+    // is unobservable: any edge that has an `ED_spl` here came from
+    // `user_spline`, which makes `posEdges != NoEdges`, so `init_nop`'s
+    // `freeEdgeInfo` (neatoinit.c:578-582) throws the spline away right
+    // after this.  The `ED_label` arm is observable: C frees the label
+    // without clearing `ED_label(e)`, so the (scaled) position and `set`
+    // survive in the dangling block and `attach_attrs` still prints it.
+    if g.layout.nop_level > 1 {
+        for e in model.edges.iter_mut() {
+            if e.spl.is_some()
+                && let Some(l) = e.label.as_mut()
+                && l.set
+            {
+                l.pos.x *= xf;
+                l.pos.y *= yf;
+            }
+        }
+    }
+    for n in model.nodes.iter_mut() {
+        n.pos.x *= xf;
+        n.pos.y *= yf;
+    }
+    // `scaleBB` (neatosplines.c:913-931) scales GD_bb and every cluster box
+    model.bb_ll.x *= xf;
+    model.bb_ll.y *= yf;
+    model.bb_ur.x *= xf;
+    model.bb_ur.y *= yf;
+    for (_, bb) in model.clusters.iter_mut() {
+        bb.0.x *= xf;
+        bb.0.y *= yf;
+        bb.1.x *= xf;
+        bb.1.y *= yf;
+    }
+    true
+}
 /// adjustNodes (adjust.c:999-1002) for the nop path.  init_nop calls it only
 /// when `adjust && Nop == 1 && !haveBackground` (neatoinit.c:539) - so under
 /// `-Knop1` with no background image.  normalize and simpleScale run before
 /// the mode is consulted (adjust.c:905-907), which is why they apply even for
 /// the default `overlap`; the overlap solvers themselves are the shared
 /// layout::neato::adjust port (W5).
-fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io::Result<()> {
+fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io::Result<bool> {
     use crate::layout::neato::adjust::{self, AdjustAttrs, AdjustNode};
     use crate::layout::neato::poly::NodeShape;
 
     // the `agnnodes(G) < 2` early return (adjust.c:990, :903) precedes the
     // mode parse, so a one-node graph never even warns
     if g.layout.nop_level != 1 || nodes.len() < 2 {
-        return Ok(());
+        return Ok(false);
     }
     let mut rows: Vec<AdjustNode> = Vec::with_capacity(nodes.len());
     let mut positions: Vec<(f64, f64)> = Vec::with_capacity(nodes.len());
@@ -4791,7 +4970,7 @@ fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io
             n.pos = Pt::new(p.0, p.1);
         }
     }
-    Ok(())
+    Ok(moved)
 }
 /// The `neato_layout` `Nop` branch plus `gv_postprocess`, up to the state
 /// `write_plain` prints.
@@ -4907,14 +5086,6 @@ fn build(g: &Graph) -> io::Result<Model> {
     if failed {
         return Ok(model);
     }
-    // `_neato_set_aspect`: only `ratio` scales
-    if let Some(ratio) = g.attr(&[], AttrCat::Graph, "ratio")
-        && !ratio.is_empty()
-    {
-        return Err(io::Error::other(
-            "ratio scaling is not ported in this build",
-        ));
-    }
     // `rankdir` is INERT on the nop path: the neato plugin registers
     // `neatogen_features = {0}` (gvlayout_neato_layout.c:117), so
     // `graph_init` runs with `use_rankdir = false` and `GD_flip` stays 0,
@@ -4932,7 +5103,7 @@ fn build(g: &Graph) -> io::Result<Model> {
     }
     // `adjustNodes` (adjust.c:999, neatoinit.c:539): nop1 only, after the
     // edge scan and before `compute_bb`
-    adjust_nop_nodes(g, &mut model.nodes, &model.edges)?;
+    let did_adjust = adjust_nop_nodes(g, &mut model.nodes, &model.edges)?;
     // `nop_init_graphs` (neatoinit.c:455-495): the clusters that declared a
     // `bb` attribute register here and fold into the bounding box
     model.clusters = collect_cluster_rows(g);
@@ -4995,44 +5166,25 @@ fn build(g: &Graph) -> io::Result<Model> {
         g.attr(&[], AttrCat::Graph, "notranslate"),
         "false",
     ));
-    // `neato_translate`'s point-space delta (neatosplines.c:990): the node
-    // positions move by `PS2INCH(ll)`; the splines (`translateE`) and every
-    // SET label move by `ll` itself.
     if translate && (model.bb_ll.x != 0.0 || model.bb_ll.y != 0.0) {
-        let ll = model.bb_ll;
-        let offset = Pt::new(ps2inch(ll.x), ps2inch(ll.y));
-        for n in model.nodes.iter_mut() {
-            n.pos.x -= offset.x;
-            n.pos.y -= offset.y;
-        }
+        neato_translate_model(&mut model);
+    }
+    // `neato_set_aspect` (neatosplines.c:1111-1127) -> `_neato_set_aspect`
+    // (:1019-1102).  Both nop levels reach it: `init_nop(g, 1)` always runs
+    // the `adjust` half, and only the spline decision below looks at `Nop`.
+    let did_shift = nop_set_aspect(g, &mut model);
+    // `if (posEdges != NoEdges && (didShift || didAdjust)) freeEdgeInfo(g)`
+    // (neatoinit.c:578-582): a moved drawing throws away every user spline
+    // and `spline_edges0` re-routes it.  `freeEdgeInfo` also calls
+    // `free_label(ED_label(e))` but never clears `ED_label(e)`, so the
+    // dangling struct keeps `set` and its (translated, or scaled by
+    // `scaleEdge`) position — `addXLabels` skips it and `attach_attrs`
+    // prints it.  The port keeps the label for the same bytes; only the
+    // spline is dropped.
+    if did_adjust || did_shift {
         for e in model.edges.iter_mut() {
-            if let Some(spl) = e.spl.as_mut() {
-                for b in spl.iter_mut() {
-                    for p in b.list.iter_mut() {
-                        p.x -= ll.x;
-                        p.y -= ll.y;
-                    }
-                    if b.sflag {
-                        b.sp = b.sp.sub(ll);
-                    }
-                    if b.eflag {
-                        b.ep = b.ep.sub(ll);
-                    }
-                }
-            }
-            if let Some(l) = e.label.as_mut()
-                && l.set
-            {
-                l.pos = l.pos.sub(ll);
-            }
+            e.spl = None;
         }
-        // `translateG` (neatosplines.c:975-987) recurses into `GD_clust`
-        for (_, bb) in model.clusters.iter_mut() {
-            bb.0 = bb.0.sub(ll);
-            bb.1 = bb.1.sub(ll);
-        }
-        model.bb_ll = model.bb_ll.sub(ll);
-        model.bb_ur = model.bb_ur.sub(ll);
     }
     // `neato_set_aspect` (neatosplines.c:1111-1127)
     for n in model.nodes.iter_mut() {
