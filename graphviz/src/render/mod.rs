@@ -49,6 +49,7 @@ type NodeLookup<'a> = &'a dyn Fn(&str) -> Option<(f64, f64)>;
 pub fn viewport_override(
     attr: Option<&str>,
     view_default: (f64, f64),
+    zoom_default: f64,
     focus_default: (f64, f64),
     node_coord: Option<NodeLookup<'_>>,
 ) -> Option<ViewportOverride> {
@@ -68,7 +69,9 @@ pub fn viewport_override(
         }
     };
     let mut view = view_default;
-    let mut zoom = 1.0f64;
+    // C keeps whatever Z the size fit wrote when the viewport converts fewer
+    // than three numbers (sscanf only assigns what it scans)
+    let mut zoom = zoom_default;
     let mut focus = focus_default;
     let (x, n1) = scan_lf(s, 0)?;
     view.0 = x;
@@ -97,12 +100,19 @@ pub fn viewport_override(
         }
         return Some((view, zoom, focus));
     }
-    // form 2: `%[^,]%c` — a bare node name running to the next comma (or
-    // end); the trailing `%c` only converts when something follows it, so
-    // `rv == 4` — the name *is* used — means end-of-string, and `rv == 5`
-    // falls through to form 3
-    let name_end = s[n3..].find(',').map_or(s.len(), |comma| n3 + comma);
-    let name = &s[n3..name_end];
+    // form 2: `%[^,]%c` — a bare node name starting after the comma and
+    // running to the next comma (or end); the trailing `%c` only converts
+    // when something follows it, so `rv == 4` — the name *is* used — means
+    // end-of-string, and `rv == 5` falls through to form 3.  Without a
+    // comma the third conversion ends the scan (rv == 3).
+    if b.get(n3) != Some(&b',') {
+        return Some((view, zoom, focus));
+    }
+    let name_start = n3 + 1;
+    let name_end = s[name_start..]
+        .find(',')
+        .map_or(s.len(), |comma| name_start + comma);
+    let name = &s[name_start..name_end];
     let has_tail = name_end < s.len();
     if !has_tail {
         if let Some(c) = node_coord.and_then(|f| f(name)) {
@@ -159,45 +169,10 @@ fn getdoubles2ptf(p: &str) -> Option<((f64, f64), bool)> {
 /// (`digits[.digits][e[±]digits]`; gvc's attribute numbers are decimals).
 /// Returns the value and the index past it.
 fn scan_lf(s: &str, from: usize) -> Option<(f64, usize)> {
-    let b = s.as_bytes();
-    let mut i = from;
-    while matches!(b.get(i), Some(b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C)) {
-        i += 1;
-    }
-    let start = i;
-    let mut digits = 0;
-    if matches!(b.get(i), Some(b'+') | Some(b'-')) {
-        i += 1;
-    }
-    while matches!(b.get(i), Some(c) if c.is_ascii_digit()) {
-        i += 1;
-        digits += 1;
-    }
-    if matches!(b.get(i), Some(b'.')) {
-        let mut j = i + 1;
-        while matches!(b.get(j), Some(c) if c.is_ascii_digit()) {
-            j += 1;
-            digits += 1;
-        }
-        if digits > 0 {
-            i = j;
-        }
-    }
-    if digits == 0 {
-        return None;
-    }
-    let mut end = i;
-    if matches!(b.get(end), Some(b'e') | Some(b'E')) {
-        let mut j = end + 1;
-        if matches!(b.get(j), Some(b'+') | Some(b'-')) {
-            j += 1;
-        }
-        let exp = b[j..].iter().take_while(|c| c.is_ascii_digit()).count();
-        if exp > 0 {
-            end = j + exp;
-        }
-    }
-    Some((s[start..end].parse::<f64>().ok()?, end))
+    // sscanf's %lf is strtod: leading whitespace, a sign, then the full
+    // grammar (inf/infinity, nan(...), hex and decimal floats)
+    let (v, used) = crate::common::strconv::c_strtod(&s[from..])?;
+    Some((v, from + used))
 }
 
 /// `POINTS(a_inches)` (const.h): `ROUND(a_inches * POINTS_PER_INCH)`.
@@ -240,17 +215,17 @@ mod tests {
     #[test]
     fn viewport_override_mirrors_the_reference_readings() {
         let (view, zoom, focus) =
-            viewport_override(Some("262"), (262.0, 144.0), (131.0, 72.0), None).expect("converts");
+            viewport_override(Some("262"), (262.0, 144.0), 1.0, (131.0, 72.0), None).expect("converts");
         assert_eq!(view, (262.0, 144.0), "the drawing keeps its page");
         assert_eq!(zoom, 1.0);
         assert_eq!(focus, (131.0, 72.0));
         let (view, zoom, _) =
-            viewport_override(Some("100,100"), (262.0, 144.0), (131.0, 72.0), None)
+            viewport_override(Some("100,100"), (262.0, 144.0), 1.0, (131.0, 72.0), None)
                 .expect("converts");
         assert_eq!(view, (100.0, 100.0));
         assert_eq!(zoom, 1.0);
         let (view, zoom, _) =
-            viewport_override(Some("1,1,0.5"), (262.0, 144.0), (131.0, 72.0), None)
+            viewport_override(Some("1,1,0.5"), (262.0, 144.0), 1.0, (131.0, 72.0), None)
                 .expect("converts");
         assert_eq!(view, (1.0, 1.0));
         assert_eq!(zoom, 0.5);
@@ -259,32 +234,67 @@ mod tests {
         let (_, _, focus) = viewport_override(
             Some("1,1,0.5,'a'"),
             (262.0, 144.0),
+            1.0,
             (131.0, 72.0),
             Some(&lookup),
         )
         .expect("converts");
         assert_eq!(focus, (27.0, 18.0));
-        // a comma-terminated name leaves rv == 3 in C (the `%[^,]` scan hits
-        // the comma), so the focus keeps its default
+        // the bare name form: at end-of-string `%[^,]` converts and the
+        // trailing `%c` fails, so rv == 4 and the name is used
         let (_, _, focus) = viewport_override(
             Some("100,100,1,a"),
             (262.0, 144.0),
+            1.0,
+            (131.0, 72.0),
+            Some(&lookup),
+        )
+        .expect("converts");
+        assert_eq!(focus, (27.0, 18.0));
+        // ... but a name followed by a comma makes `%c` convert (rv == 5),
+        // which falls to the `%lf,%lf` form; the next field is not a number,
+        // so the focus keeps its default
+        let (_, _, focus) = viewport_override(
+            Some("100,100,1,a,5"),
+            (262.0, 144.0),
+            1.0,
             (131.0, 72.0),
             Some(&lookup),
         )
         .expect("converts");
         assert_eq!(focus, (131.0, 72.0));
+        // the size fit's Z survives a viewport that converts fewer than
+        // three numbers (sscanf keeps what it did not assign)
+        let (_, zoom, _) = viewport_override(
+            Some("100,100"),
+            (262.0, 144.0),
+            0.25,
+            (131.0, 72.0),
+            None,
+        )
+        .expect("converts");
+        assert_eq!(zoom, 0.25);
+        // sscanf's %lf is strtod, so inf/nan spellings convert
+        let (view, _, _) = viewport_override(
+            Some("inf,nan"),
+            (262.0, 144.0),
+            1.0,
+            (131.0, 72.0),
+            None,
+        )
+        .expect("converts");
+        assert!(view.0.is_infinite() && view.1.is_nan());
         // junk and emptiness change nothing
         assert_eq!(
-            viewport_override(Some("junk"), (262.0, 144.0), (131.0, 72.0), None),
+            viewport_override(Some("junk"), (262.0, 144.0), 1.0, (131.0, 72.0), None),
             None
         );
         assert_eq!(
-            viewport_override(Some(""), (262.0, 144.0), (131.0, 72.0), None),
+            viewport_override(Some(""), (262.0, 144.0), 1.0, (131.0, 72.0), None),
             None
         );
         assert_eq!(
-            viewport_override(None, (262.0, 144.0), (131.0, 72.0), None),
+            viewport_override(None, (262.0, 144.0), 1.0, (131.0, 72.0), None),
             None
         );
     }

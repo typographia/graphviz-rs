@@ -176,6 +176,18 @@ SIGSEGVs on `-Tplain`/`-Tplain-ext`/`-Tsvg` for a nop2 graph that combines
 a user spline, an edge label and a ratio shift (a use-after-free of the
 freed label), which is out of the byte contract.
 
+**Page viewport.** `init_job_viewport`'s `viewport` attribute
+(emit.c:3394-3416) replaces the page's view size, zoom and focus. Its three
+`sscanf` forms (two numbers, three, a quoted or bare node name, then the
+focus pair) read through `strtod`'s full grammar, so `inf`/`nan` spellings
+convert like C; the `size` fit's zoom survives a spelling that converts fewer
+than three numbers, and `-Tplain`'s `graph` line reports it. The svg core's
+whole page transform - width/height, viewBox, translate, the background box
+and the clip - follows the overridden view/zoom/focus. 4 188 probe legs over
+both nop levels and the dot engine (names, junk, inf/nan, zero and negative
+zoom, `size`/`rotate`/`margin`/`center`/`dpi`/`pad` combinations) are
+byte-identical.
+
 **Root graph label.** `do_graph_label` (input.c:830-874) builds the root's
 label in `init_graph`, before the engine runs, so its `no hard-coded
 metrics` notice precedes every node label's. `gv_postprocess`

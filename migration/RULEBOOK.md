@@ -2575,3 +2575,26 @@ Ordered entry work, from the M0 ledger / final review:
   recorded as DEV-013.  Corpus nop sweep unchanged at 998/1 000 (2 DEV-004),
   8-engine sweep unchanged at 3 987/4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.
   Pins: `nop_cluster_styles_draw`.
+
+- 2026-10-23 **VIEWPORT WAVE** - `init_job_viewport`'s `viewport` attribute
+  (emit.c:3394-3416) is ported on both render pipelines and both nop levels.
+  The sscanf forms go through `render::viewport_override`, which now takes
+  the `size` fit's Z as the default (C's sscanf keeps the value it did not
+  assign), and `scan_lf` now delegates to `common::strconv::c_strtod` so
+  `inf`/`nan`/hex spellings convert like C.  `paginate_view` takes the
+  resolved (view, zoom, focus): the default view is the padded span x the
+  fit and the focus the *unpadded* bb's center, and the clip derives its UR
+  from the LL (`LL + pageSize`, emit.c:1552-1565) - the spelling that makes
+  the inf/nan page bytes match.  `-Tplain`'s `graph` line keeps the fit's Z
+  when the viewport does not override it (`apply_job_zoom` passes
+  `model.zoom`).  Both P24 refusals ("the viewport attribute's page
+  transform is not implemented") are gone.  Verified: 4 188 probe legs
+  (3 graphs x 18 viewport spellings x nop1/nop2 x
+  svg/plain/plain-ext/dot/gv/canon, plus the dot engine and
+  `size`/`ratio`/`rotate`/`margin`/`center`/`dpi`/`pad`/`page`
+  combinations) all byte-identical in stdout+stderr+rc.  Corpus nop sweep
+  unchanged at 998/1 000 (2 DEV-004), 8-engine sweep unchanged at 3 987/
+  4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.  Pins:
+  `nop_viewport_transforms_the_page` (svg_c's
+  `scale_and_viewport_fitting_is_a_boundary` now asserts the oracle's page
+  instead of the refusal).

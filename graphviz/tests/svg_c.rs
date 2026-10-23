@@ -1673,15 +1673,25 @@ fn scale_and_viewport_fitting_is_a_boundary() {
             String::from_utf8_lossy(&theirs.stdout)
         );
     }
-    // viewport refuses for both engines
+    // viewport overrides the page transform for both engines (init_job_viewport's
+    // view/zoom/focus): the page becomes 100x100 and the drawing is clipped to
+    // the focus
     for spelling in ["-Knop1", "-Knop2"] {
         let source = format!("digraph{{viewport=\"100,100\"; {body}}}");
         let ours = run_dot(&[spelling, "-Tsvg"], source.as_bytes());
-        assert_eq!(code(&ours), 1, "viewport {spelling}");
+        assert_eq!(code(&ours), 0, "viewport {spelling}");
         assert!(
-            String::from_utf8_lossy(&ours.stderr).contains("viewport attribute's page transform")
+            String::from_utf8_lossy(&ours.stdout).contains("width=\"100pt\" height=\"100pt\""),
+            "viewport {spelling} resizes the page"
         );
-        assert!(ours.stdout.is_empty());
+        if let Some(dot) = oracle() {
+            let theirs = run_ref(&dot, &[spelling, "-Tsvg"], source.as_bytes());
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "viewport {spelling}"
+            );
+        }
     }
     // identity and junk scales render like the reference
     for value in ["\"1,1\"", "\"0\"", "\"junk\"", "\"\""] {

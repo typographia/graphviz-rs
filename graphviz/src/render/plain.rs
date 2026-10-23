@@ -5813,6 +5813,7 @@ fn apply_job_zoom(g: &Graph, model: &mut Model) {
     if let Some((_, zoom, _)) = crate::render::viewport_override(
         g.attr(&[], AttrCat::Graph, "viewport"),
         (model.bb_ur.x - model.bb_ll.x, model.bb_ur.y - model.bb_ll.y),
+        model.zoom,
         (0.0, 0.0),
         None,
     ) {

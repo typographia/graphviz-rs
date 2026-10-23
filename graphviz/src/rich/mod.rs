@@ -2720,49 +2720,22 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         (p, gl.dimen)
     });
 
-    // P24: `viewport` (init_job_viewport, emit.c:3394-3416) overrides the
-    // page transform and focus; M0 renders the default view.  A viewport that
-    // leaves view/zoom/focus at their defaults is accepted (probed:
-    // `viewport="262"` on a 262pt-wide drawing is byte-identical with no
-    // viewport), anything that moves them refuses (probed:
-    // `viewport="100,100"` → a 100×100 page with a shifted focus).
-    if boundary.is_none() {
-        // the page box is the bb plus `job->pad` per side (init_job_pad) —
-        // the same box `paginate` builds
-        let pad = init_job_pad(graph);
-        let view_default = (
-            bb.1.0 - bb.0.0 + 2.0 * pad.0,
-            bb.1.1 - bb.0.1 + 2.0 * pad.1,
-        );
-        let focus_default = ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0);
-        let node_lookup = |name: &str| -> Option<(f64, f64)> {
+    // init_job_viewport's `viewport` (emit.c:3394-3416) replaces the page's
+    // view size, zoom and focus; the defaults - the padded span scaled by the
+    // `size` fit and the bb center - are what paginate_view builds when the
+    // attribute is absent or converts nothing.
+    let viewport = viewport_of(
+        graph,
+        &bb,
+        size_zoom_of(graph, &bb, init_job_pad(graph)),
+        |name| {
             graph
                 .iter_nodes()
                 .find(|(_, n)| n.name == name)
                 .and_then(|(id, _)| nodes.get(id))
                 .map(|n| (n.coord.0, n.coord.1))
-        };
-        if let Some((view, zoom, focus)) = crate::render::viewport_override(
-            graph.attr(&[], AttrCat::Graph, "viewport"),
-            view_default,
-            focus_default,
-            Some(&node_lookup),
-        ) {
-            // Sanctioned over-refusal (P24, recorded): `unchanged` is exact
-            // f64 equality, so a near-default view on a drawing whose padded
-            // size is not a round number (C 44.3204…, user 44.32) is refused
-            // although C's own bytes would not change; accepting such a case
-            // would require bit-identical default arithmetic, so we refuse
-            // loudly instead of risking a silent transform difference.
-            let unchanged = view == view_default && zoom == 1.0 && focus == focus_default;
-            if !unchanged {
-                boundary = Some(
-                    "the viewport attribute's page transform is not implemented in this build"
-                        .to_string(),
-                );
-            }
-        }
-    }
+        },
+    );
 
     // P24: `adjustNodes` (adjust.c:999) runs `normalize`, `simpleScale` and
     // the overlap solvers before any spline is routed, so every node
@@ -2837,6 +2810,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         init_job_margin(graph),
         graph_centered(graph),
         init_job_dpi(graph),
+        viewport,
     );
 
     // initObjMapData on the root graph (emit.c:320-341): the anchor rides
@@ -3062,40 +3036,21 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
         &mut boundary,
     );
 
-    // The shared render tail: the P24 viewport/size/landscape checks (the
-    // same Sanctioned refusals the nop pipeline records), pagination and the
-    // breadth-first emit walk.
-    if boundary.is_none() {
-        let view_default = {
-            let pad = init_job_pad(graph);
-            (
-                bb.1.0 - bb.0.0 + 2.0 * pad.0,
-                bb.1.1 - bb.0.1 + 2.0 * pad.1,
-            )
-        };
-        let focus_default = ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0);
-        let node_lookup = |name: &str| -> Option<(f64, f64)> {
+    // init_job_viewport's `viewport` (emit.c:3394-3416) — the same override
+    // the nop pipeline applies.
+    let viewport = viewport_of(
+        graph,
+        &bb,
+        size_zoom_of(graph, &bb, init_job_pad(graph)),
+        |name| {
             graph
                 .iter_nodes()
                 .find(|(_, n)| n.name == name)
                 .and_then(|(id, _)| nodes.get(id))
                 .map(|n| (n.coord.0, n.coord.1))
-        };
-        if let Some((view, zoom, focus)) = crate::render::viewport_override(
-            graph.attr(&[], AttrCat::Graph, "viewport"),
-            view_default,
-            focus_default,
-            Some(&node_lookup),
-        ) {
-            let unchanged = view == view_default && zoom == 1.0 && focus == focus_default;
-            if !unchanged {
-                boundary = Some(
-                    "the viewport attribute's page transform is not implemented in this build"
-                        .to_string(),
-                );
-            }
-        }
-    }
+        },
+    );
+
     // `job->rotation` — landscape orientation (`rotate`=90, `orientation`
     // beginning with 'l'/'L', or a true `landscape`; input.c:692-696)
     let landscape = match graph.attr(&[], AttrCat::Graph, "rotate") {
@@ -3117,6 +3072,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
         init_job_margin(graph),
         graph_centered(graph),
         init_job_dpi(graph),
+        viewport,
     );
 
     // initObjMapData on the root graph (emit.c:320-341): the anchor rides
@@ -3530,6 +3486,31 @@ pub fn simple_scale_applies(graph: &Graph) -> bool {
 fn size_zoom_of(graph: &Graph, bb: &(Pt, Pt), pad: Pt) -> f64 {
     let drawing = (bb.1.0 - bb.0.0 + 2.0 * pad.0, bb.1.1 - bb.0.1 + 2.0 * pad.1);
     crate::render::size_zoom(graph.attr(&[], AttrCat::Graph, "size"), drawing).unwrap_or(1.0)
+}
+
+/// `init_job_viewport`'s `viewport` read (emit.c:3394-3416): the user's
+/// (view, zoom, focus), or `None` when the attribute is absent, empty or
+/// converts nothing - [`paginate_view`] then builds the defaults.  The
+/// fallbacks are C's own: the padded span x the `size` fit and the bb center.
+fn viewport_of(
+    graph: &Graph,
+    bb: &(Pt, Pt),
+    zoom: f64,
+    coord: impl Fn(&str) -> Option<Pt>,
+) -> Option<crate::render::ViewportOverride> {
+    let pad = init_job_pad(graph);
+    let view_default = (
+        (bb.1.0 - bb.0.0 + 2.0 * pad.0) * zoom,
+        (bb.1.1 - bb.0.1 + 2.0 * pad.1) * zoom,
+    );
+    let focus_default = ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0);
+    crate::render::viewport_override(
+        graph.attr(&[], AttrCat::Graph, "viewport"),
+        view_default,
+        zoom,
+        focus_default,
+        Some(&|name: &str| coord(name)),
+    )
 }
 
 /// C: `late_bool(obj, attr, default)` (utils.c:98-103) over a graph attribute:
@@ -4024,6 +4005,7 @@ fn paginate(bb: &(Pt, Pt)) -> PageInfo {
         SVG_DEFAULT_MARGIN,
         false,
         DEFAULT_DPI,
+        None,
     )
 }
 
@@ -4040,6 +4022,7 @@ fn paginate_zoom(bb: &(Pt, Pt), zoom: f64) -> PageInfo {
         SVG_DEFAULT_MARGIN,
         false,
         DEFAULT_DPI,
+        None,
     )
 }
 
@@ -4059,6 +4042,7 @@ fn paginate_view(
     margin: Pt,
     centered: bool,
     dpi: f64,
+    viewport: Option<crate::render::ViewportOverride>,
 ) -> PageInfo {
     let job_bb = (
         (bb.0.0 - pad.0, bb.0.1 - pad.1),
@@ -4066,13 +4050,27 @@ fn paginate_view(
     );
     let sz = (job_bb.1.0 - job_bb.0.0, job_bb.1.1 - job_bb.0.1);
 
-    // init_job_pagination (emit.c:1191-1300).  `imageSize` = job->view = the
-    // padded bb size × zoom, rotated to page orientation first; the margin
-    // stays in page orientation throughout the page math.
+    // init_job_viewport (emit.c:3356-3416): the default view is the padded
+    // span scaled by the `size` fit and the focus the *unpadded* bb`s center;
+    // a `viewport` attribute replaces all three (the view in points, the
+    // zoom, the focus in graph units).  init_job_pagination then reads
+    // `job->view` as the image size and `job->zoom` as the scale.
+    let (view, zoom, focus) = match viewport {
+        Some((v, z, f)) => (v, z, f),
+        None => (
+            (sz.0 * zoom, sz.1 * zoom),
+            zoom,
+            ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0),
+        ),
+    };
+
+    // init_job_pagination (emit.c:1191-1300).  `imageSize` = job->view,
+    // rotated to page orientation first; the margin stays in page
+    // orientation throughout the page math.
     let image_size_page = if rotation != 0 {
-        exch_xyf((sz.0 * zoom, sz.1 * zoom))
+        exch_xyf(view)
     } else {
-        (sz.0 * zoom, sz.1 * zoom)
+        view
     };
     // page not set by user (emit.c:1227-1237): the svg device's default
     // page is {0., 0.}, so pageSize = fmax(0, -2×margin) per axis, then
@@ -4151,11 +4149,11 @@ fn paginate_view(
         canvas_box_ll
     };
 
-    let focus = ((bb.0.0 + bb.1.0) / 2.0, (bb.0.1 + bb.1.1) / 2.0);
-    let clip = (
-        sub_pt(focus, div_pt(page_size_graph, 2.0)),
-        add_pt(focus, div_pt(page_size_graph, 2.0)),
-    );
+    // setup_page's clip (emit.c:1552-1565): page 0 of 1, so the LL is
+    // `focus - pageSize/2` and the UR is *derived from the LL* - the
+    // `LL + pageSize` spelling matters when the size is inf/nan.
+    let clip_ll = sub_pt(focus, div_pt(page_size_graph, 2.0));
+    let clip = (clip_ll, add_pt(clip_ll, page_size_graph));
     // setup_page's translate (emit.c:1566-1582).  svg carries
     // GVRENDER_Y_GOES_DOWN (gvrender_core_svg.c:809), so both branches take
     // the `-clip.UR` arm on y; the unrotated branch reads `-clip.LL` on x,

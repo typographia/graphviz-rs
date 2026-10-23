@@ -860,6 +860,61 @@ fn nop_cluster_styles_draw() {
     );
 }
 
+/// `init_job_viewport`'s `viewport` read (emit.c:3394-3416) replaces the
+/// page's view size, zoom and focus: the sscanf forms (two numbers, three
+/// numbers, a quoted or bare node name, a focus pair), the `size` fit's Z
+/// surviving a two-number spelling, and the whole page transform the svg
+/// core derives from them (width/height, viewBox, translate, the background
+/// box).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_viewport_transforms_the_page() {
+    let body = "a [pos=\"0,0\"]; b [pos=\"120,40\"]; a -> b";
+    let cases = [
+        "100,100",
+        "100,100,2",
+        "100,100,2,10,20",
+        "100,100,2,a",
+        "100,100,2,'a'",
+        "100,100,2,'a b'",
+        "100,100,2,zzz",
+        "100,100,2,a,5",
+        "262",
+        "junk",
+        "",
+        "inf,inf",
+        "nan,nan",
+        "-10,-10",
+        "1e3,1e3,1e-3",
+        "50,50,0",
+    ];
+    for v in cases {
+        let src = format!("digraph{{viewport=\"{v}\"; {body}}}");
+        pin_args(&["-Knop1", "-Tsvg"], &src);
+        pin_args(&["-Knop2", "-Tsvg"], &src);
+    }
+    // the fit's Z survives a viewport that converts fewer than three numbers
+    pin_args(
+        &["-Knop1", "-Tsvg"],
+        &format!("digraph{{size=\"1,1\"; viewport=\"100,100\"; {body}}}"),
+    );
+    pin_args(
+        &["-Knop2", "-Tplain"],
+        &format!("digraph{{size=\"1,1\"; viewport=\"100,100\"; {body}}}"),
+    );
+    // landscape, margins, centering, dpi and the dot engine
+    for extra in ["rotate=90", "margin=\"0.5,0.5\"", "center=true", "dpi=96", "pad=0.2"] {
+        pin_args(
+            &["-Knop1", "-Tsvg"],
+            &format!("digraph{{{extra}; viewport=\"120,80,2,10,20\"; {body}}}"),
+        );
+    }
+    pin_args(
+        &["-Tsvg"],
+        "digraph G { viewport=\"120,80,1.5,10,20\"; label=\"T\"; subgraph cluster_a { label=\"A\"; a->b; } c->a; }",
+    );
+}
+
 /// rec_attach_bb (output.c:229-252) walks GD_clust: the box plus, for a
 /// labeled cluster, lp/lwidth/lheight from the do_graph_label record
 /// place_graph_label positioned.
