@@ -1509,3 +1509,75 @@ fn plain_ext_appends_the_endpoint_ports() {
         }
     }
 }
+/// initObjMapData / initMapData (emit.c:163-197, :320-341), the anchor
+/// placement in emit_graph / emit_clusters / the node gencodes, and
+/// svg_print_id_class (gvrender_core_svg.c:98-114): the root label's
+/// GD_label text (an HTML table body's literal `<TABLE>`) as the default
+/// tooltip, tooltip preprocessing (charset + interpretCRNL) before the
+/// object substitution, the root `id` prefix on every non-root object id,
+/// the cluster anchors that inherit the nearest ancestor's map attributes,
+/// the node xlabel outside the shape's anchor, and the `class` tail on every
+/// object group.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_map_data_and_anchors_draw() {
+    let cases = [
+        // the root: GD_label text, tooltip preprocessing, substitution
+        "digraph{URL=\"u\"; label=<<TABLE><TR><TD>x</TD></TR></TABLE>>; a}",
+        "digraph{URL=\"u\"; label=<<B>a&amp;b</B>>; a}",
+        "digraph{URL=\"u\"; label=\"a&amp;b\"; a}",
+        "digraph{URL=\"u\"; label=\"L\"; tooltip=\"x\\ny\"; a}",
+        "digraph{URL=\"u\\G\"; target=\"t\\L\"; label=\"L\"; a}",
+        "digraph{URL=\"u\"; tooltip=\"t\\G\"; label=\"L\"; a}",
+        "digraph{tooltip=\"t&amp;q\"; a}",
+        // the root id prefix reaches every non-root object
+        "digraph{URL=\"u\"; label=\"L\"; id=\"foo\"; a}",
+        "digraph{id=\"foo\"; subgraph cluster_c {b} a}",
+        "digraph{id=\"foo\\G\"; a->b}",
+        "digraph{id=\"f\\L\"; label=\"L\"; a}",
+        "digraph{id=\"foo\"; subgraph cluster_c { id=\"bar\"; b } a}",
+        // cluster anchors: inherited href/tooltip/target, own id, nesting
+        "digraph{URL=\"u\"; label=\"L\"; subgraph cluster_c {label=\"C\"; b} a}",
+        "digraph{URL=\"u\"; subgraph cluster_c {subgraph cluster_d {label=\"D\"; b}} a}",
+        "digraph{subgraph cluster_c {URL=\"v\"; label=\"C\"; b} a}",
+        "digraph{subgraph cluster_c {tooltip=\"t&amp;x\\nz\"; label=\"C\"; b} a}",
+        "digraph{subgraph cluster_c {label=<<TABLE><TR><TD HREF=\"cu\">z</TD></TR></TABLE>>; b} a}",
+        "digraph{URL=\"u\"; subgraph cluster_c { href=\"\"; label=\"A\"; c } d}",
+        // node / edge tooltips and ids
+        "digraph{a[URL=\"u\"; tooltip=\"a&amp;b\"]; b}",
+        "digraph{a[URL=\"u\"; tooltip=\"x\\ny\"]; b}",
+        "digraph{a[URL=\"u\"; id=\"n1\"]; b}",
+        "digraph{a->b[URL=\"u\"; edgetooltip=\"e&amp;t\"; headlabel=\"H\"]}",
+        "digraph{a->b[URL=\"u\"; labeltooltip=\"l\\nz\"; taillabel=\"T\"]}",
+        "digraph{a->b[URL=\"u\"; label=<<TABLE><TR><TD HREF=\"cu\">z</TD></TR></TABLE>>]}",
+        // the node xlabel sits outside the shape's anchor
+        "digraph{a[URL=\"u\"; xlabel=\"X\"]}",
+        "digraph{a[URL=\"u\"; xlabel=<<TABLE><TR><TD HREF=\"cu\">z</TD></TR></TABLE>>]}",
+        // the substitution escapes a graph object resolves differently
+        "digraph{id=\"x\\N\"; z; y}",
+        "digraph{id=\"x\\E\"; a->b}",
+        "digraph{id=\"x\\L\"; label=\"L\"; a}",
+        "digraph{label=\"a\\Eb\"; a}",
+        "digraph{URL=\"a\\Eb\"; label=\"L\"; subgraph cluster_c{label=\"C\"; b} a}",
+        // the class attribute tail
+        "digraph{class=\"g\"; a[class=\"n\"]; a->b[class=\"e\"]}",
+        "digraph{class=\"g\"; subgraph cluster_c {b} a}",
+        "digraph{class=\"a&amp;b\"; a}",
+    ];
+    for src in cases {
+        for eng in ["-Knop1", "-Knop2"] {
+            pin_args(&[eng, "-Tsvg"], src);
+        }
+    }
+    // the dot engine's emit path carries the same map data
+    pin_args(
+        &["-Tsvg"],
+        "digraph{URL=\"u\"; id=\"foo\"; class=\"g\"; label=<<TABLE><TR><TD HREF=\"cu\">x</TD></TR></TABLE>>; a [xlabel=\"X\"]; a->b [tooltip=\"t&amp;q\"]}",
+    );
+    // the map data is engine-blind: the same page from a non-dot layout
+    pin_args(
+        &["-Kneato", "-Tsvg"],
+        "digraph{URL=\"u\"; label=\"L\"; subgraph cluster_c {label=\"C\"; b} a}",
+    );
+}
+

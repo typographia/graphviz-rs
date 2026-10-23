@@ -170,7 +170,9 @@ pub enum Prim {
     /// `svg_begin_node`/`svg_begin_edge`/… with its `<title>`.
     Group {
         id: String,
-        class: &'static str,
+        /// `svg_print_id_class`'s class spelling (gvrender_core_svg.c:98-114):
+        /// the object kind, then `agget(obj, "class")` when non-empty
+        class: String,
         title: Option<String>,
         children: Vec<Prim>,
     },
@@ -181,6 +183,12 @@ pub enum Prim {
     /// The markers emit no bytes; the writer keeps the id stack.
     PushObjId,
     PopObjId,
+    /// emit_graph's gvrender_end_anchor (emit.c:3664-3665): the root anchor
+    /// opened before emit_background wraps the canvas box AND the root graph
+    /// label, then closes before emit_view's clusters.  The writer emits the
+    /// close bytes only when the root carries a URL/tooltip; the open rides
+    /// the page header (RichResult::graph_map).
+    CloseGraphAnchor,
     /// `svg_begin_anchor`/`svg_end_anchor` (gvrender_core_svg.c:401-433):
     /// the map-data wrapper an object with a URL/tooltip gets.  Each `None`
     /// attribute omits its spelling; `id` carries the `a_` prefix's payload.
@@ -242,6 +250,13 @@ pub struct RichResult {
     /// The root graph's map data (initObjMapData on the graph): the anchor
     /// `to_svg_compat` wraps the page prims in.
     pub graph_map: Option<(String, Option<String>, Option<String>, Option<String>)>,
+    /// getObjId on the root graph — the explicit `id` attribute, else
+    /// `graph<AGSEQ>`.  The page group and the anchor's `a_` group both
+    /// carry it (emit.c:219-247, gvrender_core_svg.c:98-114).
+    pub graph_id: String,
+    /// the root's `class` attribute, appended to the page group's
+    /// `class="graph"` (svg_print_id_class, gvrender_core_svg.c:98-114)
+    pub graph_class: Option<String>,
     pub prims: Vec<Prim>,
 }
 
@@ -314,7 +329,14 @@ impl RichResult {
             b"\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n",
         );
         // svg_begin_page
-        out.extend_from_slice(b"<g id=\"graph0\" class=\"graph\" transform=\"scale(");
+        out.extend_from_slice(b"<g id=\"");
+        escape_xml(out, &self.graph_id, false, true, true);
+        out.extend_from_slice(b"\" class=\"graph");
+        if let Some(cls) = &self.graph_class {
+            out.push(b' ');
+            escape_xml(out, cls, false, true, true);
+        }
+        out.extend_from_slice(b"\" transform=\"scale(");
         out.extend_from_slice(
             format!("{} {}", fmt_g(self.page.scale, 6), fmt_g(self.page.scale, 6)).as_bytes(),
         );
@@ -352,17 +374,20 @@ impl RichResult {
             }
             out.extend_from_slice(b">\n");
         }
-        // C's graph-level anchor wraps only the canvas fill (emit_graph's
-        // begin_anchor → gvrender_box → end_anchor precede the objects)
         // C's gradient counters are file-scope statics; the thread-local
         // mirror continues them across graphs exactly as the reference does
         let mut st = SvgState {
-            obj_id: Some("graph0".to_string()),
+            obj_id: Some(self.graph_id.clone()),
             ..SvgState::default()
         };
-        for (i, prim) in self.prims.iter().enumerate() {
-            if i == 1 && self.graph_map.is_some() {
-                out.extend_from_slice(b"</a>\n</g>\n");
+        for prim in &self.prims {
+            // emit_graph's anchor closes after the background AND the root
+            // graph label (emit.c:3664-3665); the marker rides the prefix
+            if matches!(prim, Prim::CloseGraphAnchor) {
+                if self.graph_map.is_some() {
+                    out.extend_from_slice(b"</a>\n</g>\n");
+                }
+                continue;
             }
             // every top-level primitive draws inside `<g id="graph0">`
             write_prim(out, prim, &mut st);
@@ -1101,6 +1126,9 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim, st: &mut SvgState) {
             // svg_end_anchor
             out.extend_from_slice(b"</a>\n</g>\n");
         }
+        // the top-level loop owns the root anchor's close (it needs the
+        // graph's map state); a marker that reaches here draws nothing
+        Prim::CloseGraphAnchor => {}
     }
 }
 
@@ -1829,6 +1857,13 @@ fn setup_edge(
                 lp.html = true;
                 lp.html_label = Some(parsed);
                 lp.dimen = dimen;
+                // labels.c:146 keeps the raw string as the text;
+                // htmltable.c:1936-1938 then replaces a table body's text
+                // with the literal `<TABLE>` (image-map titles, any later `\L`)
+                lp.text = label_raw.clone();
+                if matches!(lp.html_label, Some(html::Label::Tbl(_))) {
+                    lp.text = "<TABLE>".to_string();
+                }
                 // make_label appends the continuation when make_html_label
                 // returned non-zero — warnings included (labels.c:157-159)
                 if diag.raised() {
@@ -1904,6 +1939,10 @@ fn setup_edge(
                     lp.html = true;
                     lp.html_label = Some(parsed);
                     lp.dimen = dimen;
+                    lp.text = xlabel_raw.clone();
+                    if matches!(lp.html_label, Some(html::Label::Tbl(_))) {
+                        lp.text = "<TABLE>".to_string();
+                    }
                     if quiet.raised() {
                         quiet.prev(&edge_continuation(graph, e));
                     }
@@ -3090,44 +3129,17 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         viewport,
     );
 
-    // initObjMapData on the root graph (emit.c:320-341): the anchor rides
-    // href/URL, tooltip, target — the tooltip defaults to the graph's own
-    // label text, and without a label there is none
-    let graph_map = {
-        let gattrs = |k: &str| {
-            graph
-                .attr(&[], AttrCat::Graph, k)
-                .filter(|v| !v.is_empty())
-                .map(str::to_string)
-        };
-        let url = gattrs("href").or_else(|| gattrs("URL"));
-        let tooltip_attr = gattrs("tooltip");
-        let tooltip = tooltip_attr.clone().or_else(|| {
-            graph
-                .attr(&[], AttrCat::Graph, "label")
-                .filter(|l| !l.is_empty())
-                .map(str::to_string)
-        });
-        let target = gattrs("target");
-        if url.is_some() || tooltip_attr.is_some() {
-            Some((
-                "graph0".to_string(),
-                url,
-                tooltip,
-                target,
-            ))
-        } else {
-            None
-        }
-    };
-
     // emit_graph's prefix: the root graph label right after the background
     // (emit.c:3657) and then `emit_view`'s clusters, which C lays down before
-    // the nodes and edges (emit.c:3513-3515)
+    // the nodes and edges (emit.c:3513-3515).  The root anchor opened in the
+    // page header closes after both (emit.c:3664-3665).
     let mut prefix: Vec<Prim> = Vec::new();
-    if let Some((pos, dimen)) = glabel {
-        graph_label_prims(graph, pos, dimen, &mut prefix);
-    }
+    let root_label_text = if let Some((pos, dimen)) = glabel {
+        graph_label_prims(graph, pos, dimen, &mut prefix)
+    } else {
+        None
+    };
+    prefix.push(Prim::CloseGraphAnchor);
     let cluster_paths: Vec<Vec<usize>> = clusters.iter().map(|(p, _)| p.clone()).collect();
     let cluster_geoms: Vec<crate::cgraph::model::ClusterGeom> = clusters
         .iter()
@@ -3153,6 +3165,35 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     );
     let prims = emit_prefixed(graph, &nodes, &edges, page.clip, prefix);
 
+    // initObjMapData on the root graph (emit.c:320-341): the anchor rides
+    // href/URL, tooltip, target — every value substituted as a graph object
+    // (labels.c:295-301, so \L is the label text), the tooltip defaulting to
+    // that same text when the attribute is absent
+    let graph_map = {
+        let subst = |v: &str| text::subst_obj_graph(&graph.name, root_label_text.as_deref(), v, true);
+        let gattrs = |k: &str| {
+            graph
+                .attr(&[], AttrCat::Graph, k)
+                .filter(|v| !v.is_empty())
+                .map(|v| subst(v))
+        };
+        let url = gattrs("href").or_else(|| gattrs("URL"));
+        let tooltip_attr = graph
+            .attr(&[], AttrCat::Graph, "tooltip")
+            .filter(|v| !v.is_empty());
+        let tooltip = tooltip_attr
+            .map(|t| subst(&preprocess_tooltip(graph, t)))
+            .or_else(|| root_label_text.clone());
+        let target = gattrs("target");
+        // getObjId on the root: the explicit `id` attribute, else graph0
+        let graph_id = root_obj_id(graph, root_label_text.as_deref());
+        if url.is_some() || tooltip_attr.is_some() {
+            Some((graph_id.clone(), url, tooltip, target))
+        } else {
+            None
+        }
+    };
+
     RichResult {
         page,
         comment: graph
@@ -3174,6 +3215,11 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         boundary,
         error_seen,
         graph_map,
+        graph_id: root_obj_id(graph, root_label_text.as_deref()),
+        graph_class: graph
+            .attr(&[], AttrCat::Graph, "class")
+            .filter(|v| !v.is_empty())
+            .map(str::to_string),
         prims,
     }
 }
@@ -3298,13 +3344,19 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     // (`paginate`), as in the nop pipeline.
     let bb = graph.layout.bb;
 
-    // emit_graph's prefix: the cluster groups, then the root graph label
-    // (emit.c:3653-3655 draws GD_label right after the background; emit_view
-    // puts the clusters before the nodes, emit.c:3513-3515).
+    // emit_graph's prefix: the root graph label, the root anchor's close,
+    // then the cluster groups (emit.c:3653-3665 draws GD_label right after
+    // the background and ends the anchor before emit_view, whose clusters
+    // precede the nodes, emit.c:3513-3515).
     let mut prefix: Vec<Prim> = Vec::new();
-    if let (Some(pos), Some(dimen)) = (graph.layout.root_label_pos, graph.layout.root_label_dimen) {
-        graph_label_prims(graph, pos, dimen, &mut prefix);
-    }
+    let root_label_text = if let (Some(pos), Some(dimen)) =
+        (graph.layout.root_label_pos, graph.layout.root_label_dimen)
+    {
+        graph_label_prims(graph, pos, dimen, &mut prefix)
+    } else {
+        None
+    };
+    prefix.push(Prim::CloseGraphAnchor);
     emit_cluster_prefix(
         graph,
         &graph.layout.cluster_paths,
@@ -3353,26 +3405,29 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     );
 
     // initObjMapData on the root graph (emit.c:320-341): the anchor rides
-    // href/URL, tooltip, target — the tooltip defaults to the graph's own
-    // label text, and without a label there is none
+    // href/URL, tooltip, target — every value substituted as a graph object
+    // (labels.c:295-301, so \L is the label text), the tooltip defaulting to
+    // that same text when the attribute is absent
     let graph_map = {
+        let subst = |v: &str| text::subst_obj_graph(&graph.name, root_label_text.as_deref(), v, true);
         let gattrs = |k: &str| {
             graph
                 .attr(&[], AttrCat::Graph, k)
                 .filter(|v| !v.is_empty())
-                .map(str::to_string)
+                .map(|v| subst(v))
         };
         let url = gattrs("href").or_else(|| gattrs("URL"));
-        let tooltip_attr = gattrs("tooltip");
-        let tooltip = tooltip_attr.clone().or_else(|| {
-            graph
-                .attr(&[], AttrCat::Graph, "label")
-                .filter(|l| !l.is_empty())
-                .map(str::to_string)
-        });
+        let tooltip_attr = graph
+            .attr(&[], AttrCat::Graph, "tooltip")
+            .filter(|v| !v.is_empty());
+        let tooltip = tooltip_attr
+            .map(|t| subst(&preprocess_tooltip(graph, t)))
+            .or_else(|| root_label_text.clone());
         let target = gattrs("target");
+        // getObjId on the root: the explicit `id` attribute, else graph0
+        let graph_id = root_obj_id(graph, root_label_text.as_deref());
         if url.is_some() || tooltip_attr.is_some() {
-            Some(("graph0".to_string(), url, tooltip, target))
+            Some((graph_id.clone(), url, tooltip, target))
         } else {
             None
         }
@@ -3401,6 +3456,11 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
         boundary,
         error_seen,
         graph_map,
+        graph_id: root_obj_id(graph, root_label_text.as_deref()),
+        graph_class: graph
+            .attr(&[], AttrCat::Graph, "class")
+            .filter(|v| !v.is_empty())
+            .map(str::to_string),
         prims,
     }
 }
@@ -3647,7 +3707,7 @@ fn emit_clusters_prims(
             });
         }
         // the cluster label (emit.c:3920-3921)
-        if let (Some(pos), Some(dimen)) = (geom.label_pos, geom.label_dimen)
+        let clabel = if let (Some(pos), Some(dimen)) = (geom.label_pos, geom.label_dimen)
             && let Some(raw) = sg.attrs.own.get("label").filter(|l| !l.is_empty())
         {
             // emit.c:3925-3930 re-reads the label through `emit_label`'s
@@ -3659,48 +3719,53 @@ fn emit_clusters_prims(
             label.pos = pos;
             label.dimen = dimen;
             label.set = true;
-            // emit_cluster's initObjMapData (emit.c:3767): the cluster's own
-            // map state; getObjId (emit.c:219-223) takes the cluster's
-            // explicit `id` attribute (substituted, emit.c:176) over
-            // `clust<AGSEQ>`
-            let subst = |v: &str| text::subst_obj_graph(&sg.name, Some(&label.text), v, true);
-            let curl = sg
-                .attrs
-                .own
-                .get("href")
-                .filter(|v| !v.is_empty())
-                .or_else(|| sg.attrs.own.get("URL").filter(|v| !v.is_empty()))
-                .map(|v| subst(v));
-            let ctarget = sg
-                .attrs
-                .own
-                .get("target")
-                .filter(|v| !v.is_empty())
-                .map(|v| subst(v));
-            let ctooltip_attr = sg.attrs.own.get("tooltip").filter(|v| !v.is_empty());
-            let ctooltip = ctooltip_attr
-                .map(|v| subst(v))
-                .or_else(|| Some(label.text.clone()));
-            let cluster_id = sg
-                .attrs
-                .own
-                .get("id")
-                .filter(|v| !v.is_empty())
-                .map(|v| subst(v))
-                .unwrap_or_else(|| format!("clust{}", my_seq));
+            Some(label)
+        } else {
+            None
+        };
+        // emit_begin_cluster's initObjMapData (emit.c:3767): the cluster's
+        // map state, read through `agget` — so the nearest ancestor's value
+        // wins (a root `href` reaches every cluster).  getObjId
+        // (emit.c:219-223) takes the cluster's explicit `id` attribute
+        // (substituted, emit.c:176) over `clust<AGSEQ>`.
+        let ltext = clabel.as_ref().map(|l| l.text.clone());
+        let subst = |v: &str| text::subst_obj_graph(&sg.name, ltext.as_deref(), v, true);
+        let curl = attr("href").or_else(|| attr("URL")).map(|v| subst(v));
+        let ctarget = attr("target").map(|v| subst(v));
+        let ctooltip_attr = attr("tooltip");
+        let ctooltip = ctooltip_attr
+            .map(|t| subst(&preprocess_tooltip(graph, t)))
+            .or_else(|| ltext.clone());
+        // `agget(sg, "id")` inherits: a root id names every cluster too
+        let raw_cluster_id = attr("id")
+            .map(str::to_string)
+            .unwrap_or_else(|| prefixed_obj_id(graph, "clust", my_seq));
+        let cluster_id = subst(&raw_cluster_id);
+        if let Some(label) = &clabel {
             let ctx = HtmlAnchorCtx {
                 obj_id: &cluster_id,
-                obj_url: curl,
-                obj_target: ctarget,
-                obj_tooltip: ctooltip,
+                obj_url: curl.clone(),
+                obj_target: ctarget.clone(),
+                obj_tooltip: ctooltip.clone(),
                 explicit_tooltip: ctooltip_attr.is_some(),
                 subst: &subst,
             };
             emit_plain_label(&mut children, &label, scheme, Some(&ctx));
         }
+        // emit_clusters' anchor (emit.c:3799-3803, :3923-3932): it wraps the
+        // box AND the label, opening inside the cluster's own group
+        if curl.is_some() || ctooltip_attr.is_some() {
+            children = vec![Prim::Anchor {
+                id: Some(cluster_id.clone()),
+                href: curl,
+                tooltip: ctooltip,
+                target: ctarget,
+                children,
+            }];
+        }
         out.push(Prim::Group {
-            id: format!("clust{}", my_seq),
-            class: "cluster",
+            id: cluster_id,
+            class: group_class("cluster", attr("class")),
             title: Some(sg.name.clone()),
             children,
         });
@@ -5738,8 +5803,8 @@ fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
             }
             emit_fields(&mut out, root, n.coord, n);
             // record_gencode draws no main label; emit_node's external-label
-            // draw still follows (emit.c:1826-1831 — it is outside codefn)
-            emit_node_xlabel(&mut out, n, ctx);
+            // draw still follows (emit.c:1826-1831 — it is outside codefn
+            // AND outside the shape's anchor, so the caller draws it)
             return out;
         }
     }
@@ -5747,7 +5812,6 @@ fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
     if !is_point {
         emit_plain_label(&mut out, &label, &n.scheme, Some(ctx));
     }
-    emit_node_xlabel(&mut out, n, ctx);
     out
 }
 
@@ -5946,9 +6010,13 @@ fn edge_map_state(
     let subst = |v: &str| text::subst_obj_edge(graph, ge, v, l_str, true);
     let dflt_url = chain("href", "URL").map(|v| subst(v));
     let dflt_target = ne("target").map(|v| subst(v));
+    // emit.c:2815-2843: every <part>tooltip attribute runs preprocessTooltip
+    // before strdup_and_subst_obj; the label fallbacks do not
     let part_tooltip = |attr: &str, fallback: Option<String>| -> (Option<String>, bool) {
         (
-            ne(attr).map(|v| subst(v)).or(fallback),
+            ne(attr)
+                .map(|v| subst(&preprocess_tooltip(graph, v)))
+                .or(fallback),
             ne(attr).is_some(),
         )
     };
@@ -7389,6 +7457,90 @@ fn emit_background(
     });
 }
 
+/// C: interpretCRNL (emit.c:259-291) — a backslash introduces one of three
+/// line-break spellings; every other dyad loses the backslash, and a
+/// trailing backslash disappears.
+fn interpret_crnl(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('n') | Some('l') => out.push('\n'),
+            Some('r') => out.push('\r'),
+            Some(other) => out.push(other),
+            None => {}
+        }
+    }
+    out
+}
+
+/// C: preprocessTooltip (emit.c:299-317) — the root graph's charset decides
+/// latin1ToUTF8 vs htmlEntityUTF8, then interpretCRNL rewrites the breaks.
+/// Only explicit tooltip ATTRIBUTES pass through here; a tooltip that falls
+/// back to the object's label is gv_strdup(obj->label) (emit.c:184).
+fn preprocess_tooltip(graph: &Graph, s: &str) -> String {
+    interpret_crnl(&text::preprocess_charset(graph, s))
+}
+
+/// C: GD_drawing(root)->id (input.c:787-788) — the root's `id` attribute,
+/// substituted once at graph init.  do_graph_label runs first (input.c:711),
+/// so `\L` already resolves to the root label's text.
+fn drawing_id(graph: &Graph) -> Option<String> {
+    let raw = graph.attr(&[], AttrCat::Graph, "id").filter(|v| !v.is_empty())?;
+    // the label record is not stored on the model; re-derive it only when
+    // the id actually asks for it
+    let ltext = if raw.contains("\\L") {
+        root_label_text(graph)
+    } else {
+        None
+    };
+    Some(text::subst_obj_graph(&graph.name, ltext.as_deref(), raw, true))
+}
+
+/// `GD_label(g)->text` for the root: the table body's literal `<TABLE>`
+/// (htmltable.c:1937-1940), an HTML string's source, or a plain label's
+/// substituted and entity-decoded text (labels.c:169-180).
+fn root_label_text(graph: &Graph) -> Option<String> {
+    let raw = graph
+        .attr(&[], AttrCat::Graph, "label")
+        .filter(|l| !l.is_empty())?;
+    let font = text::graph_font(graph);
+    let mut quiet = html::HtmlDiag::new(false);
+    Some(text::make_graph_label(graph, &font, raw, &mut quiet).text)
+}
+
+/// getObjId's non-root spelling (emit.c:229-247): `{gid}_{pfx}{seq}`, or
+/// `{pfx}{seq}` without a root id.
+fn prefixed_obj_id(graph: &Graph, pfx: &str, seq: impl std::fmt::Display) -> String {
+    match drawing_id(graph) {
+        Some(gid) => format!("{gid}_{pfx}{seq}"),
+        None => format!("{pfx}{seq}"),
+    }
+}
+
+/// getObjId on the root graph (emit.c:229-247): the explicit `id` attribute
+/// — substituted by initMapData with the root's label text as `\L` — else
+/// `graph<AGSEQ>`.
+fn root_obj_id(graph: &Graph, label_text: Option<&str>) -> String {
+    graph
+        .attr(&[], AttrCat::Graph, "id")
+        .filter(|v| !v.is_empty())
+        .map(|v| text::subst_obj_graph(&graph.name, label_text, v, true))
+        .unwrap_or_else(|| "graph0".to_string())
+}
+/// `svg_print_id_class`'s class tail (gvrender_core_svg.c:98-114): the
+/// object kind, then `agget(obj, "class")` when non-empty — the attribute
+/// text goes through `gvputs_xml` unchanged (no substitution).
+fn group_class(kind: &str, cls: Option<&str>) -> String {
+    match cls.filter(|c| !c.is_empty()) {
+        Some(c) => format!("{kind} {c}"),
+        None => kind.to_string(),
+    }
+}
 /// `do_graph_label`'s position bits (input.c:851-866) for the ROOT graph:
 /// the root defaults to `LABEL_AT_BOTTOM`, `labelloc` starting with `t`
 /// selects TOP, and `labeljust` `l`/`r` add LEFT/RIGHT (const.h:175-178).
@@ -7414,11 +7566,11 @@ fn root_label_side(graph: &Graph) -> u8 {
 /// after the background, wrapped in the root's anchor (`initObjMapData`,
 /// emit.c:3578).  The label record itself was built at graph init
 /// (`do_graph_label`) and placed by `gv_postprocess`; this only draws it.
-fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) {
+fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) -> Option<String> {
     let font = text::graph_font(graph);
-    let Some(raw) = graph.attr(&[], AttrCat::Graph, "label").filter(|l| !l.is_empty()) else {
-        return;
-    };
+    let raw = graph
+        .attr(&[], AttrCat::Graph, "label")
+        .filter(|l| !l.is_empty())?;
     let mut quiet = html::HtmlDiag::new(false);
     let mut label = text::make_graph_label(graph, &font, raw, &mut quiet);
     label.pos = pos;
@@ -7444,7 +7596,7 @@ fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) {
         .attr(&[], AttrCat::Graph, "tooltip")
         .filter(|v| !v.is_empty());
     let gtooltip = gtooltip_attr
-        .map(&subst)
+        .map(|t| subst(&preprocess_tooltip(graph, t)))
         .or_else(|| Some(label.text.clone()));
     let gobj_id = graph
         .attr(&[], AttrCat::Graph, "id")
@@ -7460,6 +7612,10 @@ fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) {
         subst: &subst,
     };
     emit_plain_label(out, &label, &scheme, Some(&ctx));
+    // C: GD_label(g)->text — what initObjMapData hands the map data as the
+    // default tooltip (emit.c:328, :184), and the \L replacement for every
+    // later substitution on this object
+    Some(label.text)
 }
 
 /// `emit_view`'s walk with the prims that precede the node/edge walk — `emit_page`'s
@@ -7539,11 +7695,16 @@ fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, s
     // base and `<a>` wrapper all carry the substituted text
     let attrs = &graph.node(id).attrs;
     let subst = |v: &str| text::subst_obj_node(graph, id, v, Some(&n.label.text), true);
-    let obj_id = attrs
+    // getObjId's result — explicit id or `{gid}_node<seq>` — then
+    // initObjMapData's strdup_and_subst_obj over the WHOLE spelling
+    // (emit.c:176), so a `\\N` inside the root's id prefix resolves to
+    // this node's name
+    let raw_id = attrs
         .get("id")
         .filter(|v| !v.is_empty())
-        .map(|v| subst(v))
-        .unwrap_or_else(|| format!("node{}", seq));
+        .map(str::to_string)
+        .unwrap_or_else(|| prefixed_obj_id(graph, "node", seq));
+    let obj_id = subst(&raw_id);
     // initObjMapData + emit_begin_node's anchor gate (emit.c:327-340,
     // :356-361): url from `href` (then `URL`), tooltip from `tooltip` else
     // the label text, target from `target` — the anchor fires on the url or
@@ -7554,9 +7715,11 @@ fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, s
         .filter(|v| !v.is_empty())
         .or_else(|| attrs.get("URL").filter(|v| !v.is_empty()))
         .map(|v| subst(v));
+    // an explicit tooltip runs preprocessTooltip before the substitution
+    // (emit.c:328, :314-316); the label fallback is gv_strdup(obj->label)
     let tooltip_attr = attrs.get("tooltip").filter(|v| !v.is_empty());
     let tooltip = tooltip_attr
-        .map(|v| subst(v))
+        .map(|v| subst(&preprocess_tooltip(graph, v)))
         .or_else(|| Some(n.label.text.clone()));
     let target = attrs
         .get("target")
@@ -7586,9 +7749,13 @@ fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, s
             children,
         }];
     }
+    // emit_node's external-label draw (emit.c:1829-1830): after the shape's
+    // gencode returned — the anchor the gencode opened is already closed,
+    // so the xlabel sits inside the node group but outside the anchor
+    emit_node_xlabel(&mut children, n, &ctx);
     out.push(Prim::Group {
         id: obj_id,
-        class: "node",
+        class: group_class("node", attrs.get("class")),
         title: Some(graph.node(id).name.clone()),
         children,
     });
@@ -7645,12 +7812,13 @@ fn emit_edge(
     // getObjId (emit.c:219-223) + initMapData's `strdup_and_subst_obj`
     // (emit.c:176): the explicit `id` attribute IS the object id, else
     // `edge<AGSEQ>`; the substitution applies to the whole getObjId result
-    let obj_id = ge
+    let raw_id = ge
         .attrs
         .get("id")
         .filter(|v| !v.is_empty())
-        .map(|v| subst(v))
-        .unwrap_or_else(|| format!("edge{}", index + 1));
+        .map(str::to_string)
+        .unwrap_or_else(|| prefixed_obj_id(graph, "edge", index + 1));
+    let obj_id = subst(&raw_id);
     let st = edge_map_state(graph, e, ge);
     // the whole-edge map state is what allocObj hands the html draws of the
     // four labels (emit_edge_label emit.c:2916-2922 mutates nothing)
@@ -7680,7 +7848,7 @@ fn emit_edge(
     children.extend(label_prims);
     out.push(Prim::Group {
         id: obj_id,
-        class: "edge",
+        class: group_class("edge", ge.attrs.get("class")),
         title: Some(title),
         children,
     });

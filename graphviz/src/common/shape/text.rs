@@ -401,6 +401,17 @@ pub(crate) fn convert_charset_with(graph_name: &str, latin1: bool, s: &str) -> V
     }
 }
 
+/// `preprocessTooltip`'s charset step (emit.c:299-317): the root graph's
+/// `findCharset` verdict picks `latin1ToUTF8` or `htmlEntityUTF8`, the same
+/// switch a plain label runs.  The bytes come back in the port's byte-as-char
+/// convention (see `escape_xml` in the SVG writer).
+pub fn preprocess_charset(graph: &Graph, s: &str) -> String {
+    convert_charset(graph, s)
+        .iter()
+        .map(|&b| b as char)
+        .collect()
+}
+
 /// C `latin1ToUTF8` (utils.c:1260-1288): each byte ≥ 0x80 becomes its
 /// two-byte UTF-8 encoding, entities untranslated.
 pub(crate) fn latin1_to_utf8(bytes: &[u8]) -> Vec<u8> {
@@ -559,7 +570,11 @@ pub fn subst_obj_graph(
                         Some(t) => out.push_str(t),
                         None => out.push_str("\\L"),
                     },
-                    'N' | 'E' | 'T' | 'H' => {
+                    // C's AGRAPH arm leaves n_str/t_str/h_str at their
+                    // defaults but has no else for `\E` (isEdge == 0), so a
+                    // graph object drops it entirely (labels.c:306-322)
+                    'E' => {}
+                    'N' | 'T' | 'H' => {
                         out.push('\\');
                         out.push(next);
                     }
@@ -1598,7 +1613,10 @@ fn subst_obj_graph_name(graph_name: &str, s: &str) -> String {
                 chars.next();
                 match next {
                     'G' => out.push_str(graph_name),
-                    'L' | 'N' | 'E' | 'T' | 'H' => {
+                    // `\E` renders nothing for a graph object (no else in
+                    // C's isEdge branch, labels.c:306-322)
+                    'E' => {}
+                    'L' | 'N' | 'T' | 'H' => {
                         out.push('\\');
                         out.push(next);
                     }

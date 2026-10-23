@@ -334,6 +334,32 @@ report's HTML cell-port sub-point residue does not reproduce on this build:
 ports and `splines=line` are byte-identical across neato/fdp/sfdp/dot, and no
 corpus file exhibits it.
 
+**Map data.** Every object's SVG anchor follows `initObjMapData`/`initMapData`
+(emit.c:163-197, :320-341): `href` then `URL`, `target`, and `tooltip` whose
+default is the object's own label text - an HTML table body's text is the
+literal `<TABLE>` (htmltable.c:1937-1940), an HTML string keeps its source and
+a plain label its substituted, entity-decoded text. An explicit `tooltip`
+attribute runs `preprocessTooltip` first (emit.c:299-317): the root graph's
+charset picks `latin1ToUTF8` or `htmlEntityUTF8`, then `interpretCRNL` turns
+`\n`/`\l` into newlines, `\r` into a carriage return and drops the backslash
+of every other dyad - so `tooltip="t\G"` prints `tG`, not the graph name. The
+root `id` attribute is `GD_drawing(root)->id` (input.c:787-788) and prefixes
+every non-root object id (`foo_node1`, `foo_edge1`, `foo_clust1`, `a_foo`,
+`<g id="foo" class="graph">`), while an object's own `id` still wins. The
+whole getObjId spelling then goes through the object's own substitution
+(emit.c:176), so a `\N` in the root prefix resolves to each node's name and
+a graph object drops `\E` entirely (labels.c:306-322).
+`svg_print_id_class`'s `class` attribute appends to every group
+(gvrender_core_svg.c:98-114). The root anchor wraps the canvas box and the
+root label and closes before the clusters (emit.c:3652-3665); registered
+clusters get their own anchor around box and label, reading the map
+attributes through `agget` so a root `URL` reaches every cluster and a nested
+cluster inherits its nearest ancestor's value (emit.c:3799-3803, :3923-3932);
+a node's `xlabel` is drawn after the shape's anchor has closed
+(emit.c:1829-1830). Verified: 484 probe legs (graph label forms x map
+attributes x cluster shapes, node/edge map slots, HTML label text and tooltip
+spellings) byte-identical, 70 pins.
+
 **Other.** A `-Glayout=` injection lands after the parse, so a subgraph's
 first `layout=` warning count can differ by one stderr line; stdout is
 unaffected.
