@@ -1009,7 +1009,12 @@ fn nop_gradient_fills_draw() {
 #[test]
 #[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
 fn nop_zero_periphery_and_arrow_fill() {
-    for shape in ["ellipse", "circle", "box", "hexagon", "doublecircle", "point", "plaintext", "record"] {
+    for shape in [
+        "ellipse", "circle", "box", "hexagon", "doublecircle", "point", "plaintext", "record",
+        // the cylinder's repeated Bézier control points exercise the
+        // bisector walk's "same point keeps the offset" rule
+        "cylinder",
+    ] {
         for p in ["0", "1", "2", "3"] {
             for fill in ["red", "\"red:blue\""] {
                 pin_args(

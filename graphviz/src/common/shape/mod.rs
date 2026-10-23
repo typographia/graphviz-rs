@@ -1166,29 +1166,35 @@ fn poly_init_inner(
         }
 
         if outp > 1 {
-            // periphery offsets along the angle bisectors, GAP apart
-            let mut r = vertices[0];
-            let mut q = r;
+            // C's bisector walk (shapes.c:2291-2338).  §beta§ starts from the
+            // first DISTINCT predecessor of §vertices[0]§ (scanning
+            // backwards), and the "same point" test compares against the
+            // PREVIOUS iteration's Q, not the array neighbour: a repeated
+            // vertex keeps the offset its start point computed, which is how
+            // the cylinder's repeated Bézier control points get their
+            // periphery (shapes.c:2307-2313).
+            let r0 = vertices[0];
+            let mut q0 = r0;
             for j in 1..sides {
-                q = vertices[(sides - j) % sides];
-                if q != r {
+                q0 = vertices[(sides - j) % sides];
+                if q0 != r0 {
                     break;
                 }
             }
-            let mut beta = (r.1 - q.1).atan2(r.0 - q.0);
+            let mut beta = (r0.1 - q0.1).atan2(r0.0 - q0.0);
+            let mut qprev = q0;
             let mut cosx = 0.0f64;
             let mut sinx = 0.0f64;
             for i in 0..sides {
                 let mut q = vertices[i];
-                let qprev = vertices[(i + sides - 1) % sides];
                 if q != qprev {
-                    let mut j = 1;
-                    loop {
+                    // the first vertex after Q that differs from it
+                    let mut r = vertices[(i + 1) % sides];
+                    for j in 1..sides {
                         r = vertices[(i + j) % sides];
-                        if r != q || j >= sides {
+                        if r != q {
                             break;
                         }
-                        j += 1;
                     }
                     let alpha = beta;
                     beta = (r.1 - q.1).atan2(r.0 - q.0);
@@ -1197,6 +1203,7 @@ fn poly_init_inner(
                     sinx = (alpha - gamma).sin() * temp;
                     cosx = (alpha - gamma).cos() * temp;
                 }
+                qprev = q;
                 for j in 1..peripheries {
                     q.0 += cosx;
                     q.1 += sinx;
