@@ -209,6 +209,13 @@ the dot engine (every builtin shape, the list grammar, clusters, the canvas
 box, HTML backgrounds, id numbering, and the `size`/`rotate`/`margin`/`dpi`/
 `pad`/`viewport` page transforms) are byte-identical.
 
+**Fills and outlines.** An arrowhead fills with the edge's `fillcolor`,
+which defaults to the pen color (`fillcolor = late_nnstring(e, E_fillcolor,
+color)`, emit.c:2412-2416), and a `peripheries=0` node draws the
+penwidth-expanded outline C keeps in the base vertex slots (shapes.c:254-296)
+- so it is half a penwidth *larger* than its nominal box, matching the
+reference.
+
 **Root graph label.** `do_graph_label` (input.c:830-874) builds the root's
 label in `init_graph`, before the engine runs, so its `no hard-coded
 metrics` notice precedes every node label's. `gv_postprocess`

@@ -7039,9 +7039,11 @@ fn emit_edge_prims(
         penwidth,
         e.style.pen(),
     );
-    // arrow_gen resets the line style to the default (solid) per arrow
+    // arrow_gen resets the line style to the default (solid) per arrow, and
+    // fills with `obj->fillcolor` — the edge's `fillcolor` (which defaults to
+    // the pen color, emit.c:2412-2416), not the pen itself
     let arrow_style = Style::shape(
-        e.colors.stroke.clone(),
+        e.colors.fill.clone(),
         e.colors.stroke.clone(),
         penwidth,
         Pen::Solid,

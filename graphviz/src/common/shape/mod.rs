@@ -1048,15 +1048,23 @@ fn poly_init_inner(
         if outp > peripheries {
             // C: `P.x += penwidth / 2` where P is the LAST ring point the
             // loop above produced — the OUTER periphery (shapes.c:2181-2191).
-            // `vertices[1]` is only the outer ring when peripheries == 1;
-            // with more, it is the innermost, and the outline (which
-            // `poly_inside`'s bbox/ellipse test clips against) came out
-            // smaller than the node itself.
+            // The outline lands at `sides * peripheries`, which is a slot
+            // *inside* the array when `peripheries == 0`: C overwrites the
+            // base pair there (shapes.c:287-291), and `poly_gencode`'s
+            // "no boundary but filled" rule then draws that outline
+            // (shapes.c:3012-3015) — so a zero-periphery node is a penwidth
+            // larger, not smaller.
             let mut pp = vertices[vertices.len() - 1];
             pp.0 += penwidth / 2.0;
             pp.1 += penwidth / 2.0;
-            vertices.push((-pp.0, -pp.1));
-            vertices.push(pp);
+            let i = sides * peripheries;
+            if i + 1 < vertices.len() {
+                vertices[i] = (-pp.0, -pp.1);
+                vertices[i + 1] = pp;
+            } else {
+                vertices.push((-pp.0, -pp.1));
+                vertices.push(pp);
+            }
             outline_bb.0 = 2.0 * pp.0;
             outline_bb.1 = 2.0 * pp.1;
         }

@@ -1001,6 +1001,47 @@ fn nop_gradient_fills_draw() {
     }
 }
 
+/// Two fill residues: §peripheries=0§ draws the penwidth-expanded outline C
+/// overwrites into the base vertex pair (shapes.c:254-296, :3012-3015), and
+/// an edge arrowhead fills with the edge's §fillcolor§ — which defaults to
+/// the pen (§fillcolor = late_nnstring(e, E_fillcolor, color)§,
+/// emit.c:2412-2416) — rather than with the pen alone.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn nop_zero_periphery_and_arrow_fill() {
+    for shape in ["ellipse", "circle", "box", "hexagon", "doublecircle", "point", "plaintext", "record"] {
+        for p in ["0", "1", "2", "3"] {
+            for fill in ["red", "\"red:blue\""] {
+                pin_args(
+                    &["-Tsvg"],
+                    &format!("digraph{{a [shape={shape}, peripheries={p}, style=filled, fillcolor={fill}]}}"),
+                );
+            }
+        }
+    }
+    // a penwidth widens the outline the zero-periphery node draws
+    for pw in ["0", "0.5", "3"] {
+        pin_args(
+            &["-Tsvg"],
+            &format!("digraph{{a [peripheries=0, penwidth={pw}, style=filled, fillcolor=red]}}"),
+        );
+    }
+    for arrow in ["normal", "inv", "dot", "box", "diamond", "crow", "tee", "vee"] {
+        for extra in ["", "style=filled, ", "fillcolor=green, ", "color=blue, fillcolor=green, "] {
+            pin_args(
+                &["-Tsvg"],
+                &format!("digraph{{a->b [{extra}arrowhead={arrow}]}}"),
+            );
+            pin_args(
+                &["-Tsvg"],
+                &format!("digraph{{a->b [{extra}arrowtail={arrow}, dir=both]}}"),
+            );
+        }
+    }
+    pin_args(&["-Tsvg"], "digraph{a->a [style=filled, fillcolor=\"red:blue\"]}");
+    pin_args(&["-Tsvg"], "digraph{a->b [color=\"red:blue\", fillcolor=green]}");
+}
+
 /// rec_attach_bb (output.c:229-252) walks GD_clust: the box plus, for a
 /// labeled cluster, lp/lwidth/lheight from the do_graph_label record
 /// place_graph_label positioned.
