@@ -259,7 +259,7 @@ fn unknown_format_stops_at_its_argument_position() {
     assert_eq!(code(&out), 1);
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        format!("dot - graphviz version 16.1.0\n{expected}")
+        format!("dot - graphviz version 16.1.0 (20260904.0139)\n{expected}")
     );
 }
 
@@ -758,7 +758,7 @@ fn v0_disables_the_banner_like_c() {
     let out = run_dot(&["-v2x", "-Tcanon"], b"digraph{a->b}");
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "dot - graphviz version 16.1.0\n"
+        "dot - graphviz version 16.1.0 (20260904.0139)\n"
     );
 }
 

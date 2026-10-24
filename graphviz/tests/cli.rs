@@ -311,7 +311,7 @@ fn graph_attr_shorthand_applies_to_all_three() {
 #[test]
 fn version_flag_matches_c() {
     let (_, err, _) = run_dot(&["-V"]);
-    assert_eq!(err, "dot - graphviz version 16.1.0\n");
+    assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\n");
 }
 
 #[test]
@@ -324,7 +324,7 @@ fn version_flag_exits_zero() {
 fn version_prefix_and_long_forms() {
     for flag in ["-Vfoo", "--version"] {
         let (out, err, code) = run_dot(&[flag]);
-        assert_eq!(err, "dot - graphviz version 16.1.0\n", "{flag}");
+        assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\n", "{flag}");
         assert!(out.is_empty(), "{flag}");
         assert_eq!(code, Some(0), "{flag}");
     }
@@ -432,7 +432,7 @@ fn verbose_prints_version_banner_like_upstream() {
     // upstream's plugin dump (`Using layout: …` and the lists that follow)
     // lands with the plugin/config task.
     let (out, err, code) = run_dot(&["-v", "-Tcanon"]);
-    assert_eq!(err, "dot - graphviz version 16.1.0\n");
+    assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\n");
     assert!(out.is_empty());
     assert_eq!(code, Some(0));
 }
@@ -458,7 +458,7 @@ fn verbose_plus_version_prints_banner_twice_like_upstream() {
     let (_, err, code) = run_dot(&["-V", "-v"]);
     assert_eq!(
         err,
-        "dot - graphviz version 16.1.0\ndot - graphviz version 16.1.0\n"
+        "dot - graphviz version 16.1.0 (20260904.0139)\ndot - graphviz version 16.1.0 (20260904.0139)\n"
     );
     assert_eq!(code, Some(0));
 }
@@ -474,7 +474,7 @@ fn verbose_swallows_the_rest_of_its_argument_like_c() {
     // `option -Z unrecognized`.
     for arg in ["-verbose", "-vfoo", "-vZ", "-v2x"] {
         let (out, err, code) = run_dot(&[arg]);
-        assert_eq!(err, "dot - graphviz version 16.1.0\n", "{arg}");
+        assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\n", "{arg}");
         assert!(out.is_empty(), "{arg}");
         assert_eq!(code, Some(0), "{arg}");
     }
@@ -514,19 +514,19 @@ fn quiet_warning_ordering_matches_c() {
     let (_, err, code) = run_dot(&["-v", "-q0"]);
     assert_eq!(
         err,
-        "dot - graphviz version 16.1.0\nInvalid parameter \"0\" for -q flag - ignored\n"
+        "dot - graphviz version 16.1.0 (20260904.0139)\nInvalid parameter \"0\" for -q flag - ignored\n"
     );
     assert_eq!(code, Some(0));
 
     let (_, err, code) = run_dot(&["-q0", "-V"]);
     assert_eq!(
         err,
-        "Invalid parameter \"0\" for -q flag - ignored\ndot - graphviz version 16.1.0\n"
+        "Invalid parameter \"0\" for -q flag - ignored\ndot - graphviz version 16.1.0 (20260904.0139)\n"
     );
     assert_eq!(code, Some(0));
 
     let (_, err, code) = run_dot(&["-V", "-q0"]);
-    assert_eq!(err, "dot - graphviz version 16.1.0\n");
+    assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\n");
     assert_eq!(code, Some(0));
 }
 

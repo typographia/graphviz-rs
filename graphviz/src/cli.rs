@@ -197,11 +197,14 @@ impl Default for Options {
     }
 }
 
-/// Version banner printed by `-V` (and by `-v`, upstream input.c:239-243).
-/// Upstream appends the build date in parentheses; the port fixes the
-/// date-free form (Ruling P7: determinism over the build stamp).
+/// Version banner printed by `-V` (and by `-v`, upstream input.c:239-243,
+/// :267): `%s - %s version %s (%s)`, the build stamp pinned to the
+/// reference's.
 fn version_banner() -> String {
-    format!("{CMD_NAME} - graphviz version {VERSION}")
+    format!(
+        "{CMD_NAME} - graphviz version {VERSION} ({})",
+        crate::BUILD_DATE
+    )
 }
 
 /// Full usage message; upstream interpolates `argv[0]` verbatim into the
