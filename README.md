@@ -342,7 +342,14 @@ a plain label its substituted, entity-decoded text. An explicit `tooltip`
 attribute runs `preprocessTooltip` first (emit.c:299-317): the root graph's
 charset picks `latin1ToUTF8` or `htmlEntityUTF8`, then `interpretCRNL` turns
 `\n`/`\l` into newlines, `\r` into a carriage return and drops the backslash
-of every other dyad - so `tooltip="t\G"` prints `tG`, not the graph name. The
+of every other dyad - so `tooltip="t\G"` prints `tG`, not the graph name.
+Inside an HTML label expat substitutes attribute values before the element
+callbacks run (htmllex.c:1048-1091), so `HREF="a&amp;b"` reaches the anchor as
+`a&b` and prints `xlink:href="a&amp;b"`: the five predefined XML names and
+numeric character references decode in one left-to-right pass
+(`&#x26;#38;` becomes the literal `&#38;`), a character reference yields its
+UTF-8 bytes whatever the graph charset, and an undefined name stays a parse
+error. The
 root `id` attribute is `GD_drawing(root)->id` (input.c:787-788) and prefixes
 every non-root object id (`foo_node1`, `foo_edge1`, `foo_clust1`, `a_foo`,
 `<g id="foo" class="graph">`), while an object's own `id` still wins. The
@@ -358,7 +365,7 @@ cluster inherits its nearest ancestor's value (emit.c:3799-3803, :3923-3932);
 a node's `xlabel` is drawn after the shape's anchor has closed
 (emit.c:1829-1830). Verified: 484 probe legs (graph label forms x map
 attributes x cluster shapes, node/edge map slots, HTML label text and tooltip
-spellings) byte-identical, 70 pins.
+spellings) plus 34 attribute-substitution legs byte-identical, 138 pins.
 
 **Other.** A `-Glayout=` injection lands after the parse, so a subgraph's
 first `layout=` warning count can differ by one stderr line; stdout is

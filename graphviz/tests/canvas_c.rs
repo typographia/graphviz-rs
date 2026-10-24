@@ -1581,3 +1581,79 @@ fn nop_map_data_and_anchors_draw() {
     );
 }
 
+/// expat's attribute-value normalization (htmllex.c:1050-1080 hands each tag
+/// to XML_Parse): before the element callbacks run, the five predefined XML
+/// entities and numeric character references are substituted in every
+/// attribute value, so `HREF="a&amp;b"` reaches hreffn as `a&b` and the SVG
+/// anchor prints `xlink:href="a&amp;b"` — not `a&amp;amp;b`.  The
+/// substitution is a single left-to-right pass (`&#x26;#38;` becomes the
+/// literal `&#38;`), literal newlines/tabs were already folded to spaces by
+/// the value scan, character references keep their character (`&#xD;` stays
+/// a CR, `&#9;` a tab), a character reference produces UTF-8 bytes whatever
+/// the input charset, and an undefined name stays a parse error (both
+/// binaries exit 1 with the same diagnostic).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn html_map_attributes_decode_entities() {
+    let cases = [
+        // table / TD / inline-element map attributes over the XML five
+        "digraph{a[label=<<TABLE TOOLTIP=\"a&amp;b\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE TOOLTIP=\"a&#38;b\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE TOOLTIP=\"a&#x26;b\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE TOOLTIP=\"a&lt;b\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE TOOLTIP=\"a&quot;b\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE HREF=\"a&#38;b\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE ID=\"a&#38;b\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE><TR><TD TITLE=\"a&amp;b\">x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<B TITLE=\"a&#38;b\">x</B>>]}",
+        // the UTF-8 output of a character reference
+        "digraph{a[label=<<TABLE HREF=\"\u{e9}\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE TOOLTIP=\"\u{e9}\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE TOOLTIP=\"&#233;\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE TOOLTIP=\"&#xe9;\"><TR><TD>x</TD></TR></TABLE>>]}",
+        // the anchor attributes on the TD that carries the href
+        "digraph{a[label=<<TABLE><TR><TD HREF=\"a&amp;b\">x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE><TR><TD TARGET=\"a&amp;b\" HREF=\"u\">x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE><TR><TD ID=\"a&amp;b\" HREF=\"u\">x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE><TR><TD TOOLTIP=\"a&#38;b\" HREF=\"u\">x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE HREF=\"a&amp;b\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<B HREF=\"a&amp;b\">q</B>>]}",
+        "digraph{a[label=<<TABLE><TR><TD HREF=\"a&amp;amp;b\">x</TD></TR></TABLE>>]}",
+        // tooltips still run interpretCRNL after the substitution
+        "digraph{a[label=<<TABLE TOOLTIP=\"t&amp;q\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE><TR><TD TOOLTIP=\"t\\nq\">x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE><TR><TD HREF=\"u\" TOOLTIP=\"t&amp;q\">x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE><TR><TD HREF=\"u\" TARGET=\"tg\">x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<B HREF=\"u\" TOOLTIP=\"t\\G\">q</B>>]}",
+        "digraph{a[URL=\"v\"; label=<<B HREF=\"u\">q</B>>]}",
+        // the substitution is one pass, and the character survives raw
+        "digraph{a[label=<<TABLE><TR><TD HREF=\"u\" TOOLTIP=\"&#x26;#38;\">x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE><TR><TD HREF=\"u\" TOOLTIP=\"a&#xD;b\">x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE><TR><TD HREF=\"u\" TOOLTIP=\"a&#9;b\">x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE><TR><TD HREF=\"u\" TOOLTIP=\"&apos;q&apos;\">x</TD></TR></TABLE>>]}",
+        "digraph{a[label=<<TABLE><TR><TD HREF=\"u\" TOOLTIP=\"&amp;&lt;&gt;&quot;&apos;\">x</TD></TR></TABLE>>]}",
+        // a character reference is UTF-8 even under a single-byte charset,
+        // while a literal byte went through latin1ToUTF8 first
+        "digraph{charset=\"latin1\"; a[label=<<TABLE><TR><TD HREF=\"u\" TOOLTIP=\"&#233;\">x</TD></TR></TABLE>>]}",
+        "digraph{charset=\"latin1\"; a[label=<<TABLE><TR><TD HREF=\"u\" TOOLTIP=\"\u{e9}\">x</TD></TR></TABLE>>]}",
+    ];
+    for src in cases {
+        for eng in ["-Knop1", "-Knop2"] {
+            pin_args(&[eng, "-Tsvg"], src);
+        }
+    }
+    // the dot engine's html lexer is the same code
+    pin_args(
+        &["-Tsvg"],
+        "digraph{a[label=<<TABLE HREF=\"a&amp;b\" TOOLTIP=\"&#38;q\"><TR><TD TARGET=\"t&amp;t\">x</TD></TR></TABLE>>]}",
+    );
+    // an undefined entity name is still a parse error after the substitution
+    // pass is added.  Pinned on the dot engine only: the nop path's engine leg
+    // and render leg both parse a node label, so the same diagnostic prints
+    // twice there (DEV-023).
+    pin_args(
+        &["-Tsvg"],
+        "digraph{a[label=<<TABLE TOOLTIP=\"a&bogus;b\"><TR><TD>x</TD></TR></TABLE>>]}",
+    );
+}
+

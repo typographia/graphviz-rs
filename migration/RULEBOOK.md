@@ -1876,6 +1876,7 @@ single-entry `gvlayout` plugin API:
 | DEV-020 | 2026-10-23 | Two object-identity attributes were ignored.  `id` on the ROOT graph is `GD_drawing(root)->id` (input.c:787-788, substituted at graph init) and `getObjId` prefixes EVERY non-root object with it (`foo_node1`, `a_foo`, `<g id="foo" class="graph">`), while the port always spelled `graph0`/`node1`/`edge1`/`clust1`; and `svg_print_id_class` appends `agget(obj, "class")` to every group's class (gvrender_core_svg.c:98-114) - inherited for clusters, own-only for nodes/edges.  CLOSED 2026-10-23 (MAP-DATA WAVE): `drawing_id`/`prefixed_obj_id`/`root_obj_id` carry the prefix (`\L` re-derives the root label text, `\G` is the graph name), `RichResult::graph_id`/`graph_class` spell the page group, and `group_class` adds the class tail.  getObjId's result is substituted as a WHOLE with the object as gobj (emit.c:176), so a `\N` inside the root's prefix resolves to each node's own name (`x\N` -> `xz_node1`); C's AGRAPH arm drops `\E` entirely (labels.c:306-322), which the port's graph substitution kept | MAP-DATA WAVE discovery, controller |
 | DEV-021 | 2026-10-23 | A node's `xlabel` was drawn INSIDE the node's anchor: the shape's gencode closes the anchor before returning (shapes.c:3089-3095), so C's `emit_label(EMIT_NLABEL)` (emit.c:1829-1830) lands after `</a>` but inside `<g id="node1">`.  With a URL the port wrapped the xlabel in the same `<a>`.  CLOSED 2026-10-23 (MAP-DATA WAVE): `emit_node_prims` no longer draws the xlabel; `emit_node` appends it after the anchor | MAP-DATA WAVE discovery, controller |
 | DEV-022 | 2026-10-23 | The edge render-side HTML label (and the edge `xlabel`) never set `lp.text`, so the map tooltip's `obj->label` fallback was empty: `a->b [URL=u, label=<<TABLE>…>]` printed `<a xlink:href="u">` where C prints `xlink:title="&lt;TABLE&gt;"` (labels.c:146 keeps the source, htmltable.c:1937-1940 rewrites a table body).  CLOSED 2026-10-23 (MAP-DATA WAVE) | MAP-DATA WAVE discovery, controller |
+| DEV-023 | 2026-10-24 | HTML parse diagnostics are mis-timed on the neato/nop leg.  C parses every label and xlabel once at init (`neato_init_node` -> `gv_nodesize` -> `make_label`, neatoinit.c:60-66), so a failing `<<…>>` prints BEFORE `init_nop`'s "has no position" error and the failed label is rewritten in place (`lp->html = false`, htmltable.c:1890-1918) - which is why emit never re-parses and the message appears once.  The port's nop engine leg parses only NODE labels there; an EDGE label and any `xlabel` are first parsed by the render leg, so `a->b[label=<<B>x</I>>]` and `a[xlabel=…]` print their diagnostic AFTER the position error.  A node label error is printed TWICE (engine leg loud + `from_graph_post_nop`'s `loud=true` render leg), and a failing node `xlabel` never appends the `in label of node a` AGPREV continuation nor records the error level, so `dot -Tsvg` exits 0 where C exits 1 (`a[xlabel=<<B>x</I>>]`).  Edge labels/xlabels and positioned graphs are byte-exact.  OPEN - probe evidence e1/e5/e9/e10; the entity pin keeps its error leg on the dot engine only | ENTITY-DECODE WAVE discovery, controller |
 | DEV-008 | 2026-09-27 | M1 loop staffing is role-based, not session-inherited (the kit flags inheritance as a deviation): reviewers = opus, implementers = sonnet, critical/final reviews = fable; the controller authors RULEBOOK/design docs/inventory rows itself. Sampling seeds and reviewer samples are regenerated fresh each verification round (round 1 ≠ round 2 files) | Kit Step 1 consolidation, controller at feasibility gate (P18) |
 | DEV-009 | 2026-09-28 | C's dot failure model is THREE-class, probe-proven: CONTINUE (agerrorf prints, layout finishes, output written, exit 1 via the recorded-error counter — ordering/edge-length sites), ABORT (agerrorf + graphviz_exit, zero stdout — mincross virtual_weight), INVARIANT-PANIC (agerrorf + assert(0) with asserts live in the ref build → SIGABRT — compound). Port mirror: diagnostics-sink record + finish + emit + exit max(rc, recorded-count); `Err(LayoutFailure)` only for ABORT + P24 boundaries; unreachable internal guards (install_in_rank family) stay invariant-translations with the annotated unreachable-path observable, never oracle-probed gates | Joint audit A (oracle-probed), kit Step 2 close, controller |
 | DEV-010 | 2026-09-28 | kit prompts 03/04 gate: `.claude/settings.json` was absent from the repo; the kit forbids agent self-install. User explicitly delegated the install at the gate question (answer: 授权 Claude 代装) — kit template installed verbatim (cargo/git deny rules as-is, no adaptation; JSON validated). The denies bind fan-out loops AND the controller; wave gates and batch commits require a user dissolve or further authorization | User delegation at Step-4 kickoff, controller |
@@ -1958,6 +1959,27 @@ single-entry `gvlayout` plugin API:
   same wave.  Corpus nop sweep unchanged at 998/1 000 (2 DEV-004),
   8-engine sweep unchanged at 3 987/4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004
   + 0.  Pins: `nop_map_data_and_anchors_draw` (70 legs).
+
+- 2026-10-24 **ENTITY-DECODE WAVE** - HTML attribute values now pass through
+  expat's reference substitution.  `htmllex.c:1048-1091` hands each tag to
+  `XML_Parse`, so the five predefined XML names and numeric character
+  references are decoded BEFORE the element callbacks (`hreffn`, `tooltipfn`,
+  `targetfn`, `idfn`, `titlefn`) see them: `HREF="a&amp;b"` reaches the anchor
+  as `a&b` and prints `xlink:href="a&amp;b"`, where the port printed
+  `a&amp;amp;b`; `TOOLTIP="&#233;"` prints `é`, `TOOLTIP="&#38;b"` prints
+  `&amp;b`.  The pass is left-to-right and single (`&#x26;#38;` becomes the
+  literal `&#38;`), the value scan already folded literal newlines/tabs to
+  spaces before it, a character reference yields its UTF-8 bytes whatever the
+  graph charset (`charset=latin1` decodes the reference while a literal byte
+  goes through `latin1ToUTF8` first), and an undefined name stays a parse
+  error (both binaries exit 1 with the same `undefined entity` text).
+  Verified: 34 attribute legs (table/TD/inline-element HREF/TOOLTIP/TITLE/ID/
+  TARGET over `&amp;`, `&#38;`, `&#x26;`, `&quot;`, `&lt;`, `&apos;`,
+  `&#233;`, `&#xe9;`, raw UTF-8, the double-escape and the latin1 pair), 0
+  differences.  The same probes exposed DEV-023 (nop html-diagnostic timing),
+  which stays open.  Corpus nop sweep unchanged at 998/1 000 (2 DEV-004),
+  8-engine sweep unchanged at 3 987/4 000 + 5 CRASH_FOR_CRASH + 8 DEV-004
+  + 0.  Pins: `html_map_attributes_decode_entities` (68 legs).
 
 Amendments to this file are made by the controller between batches, with the
 ruling ID of the deciding conversation.

@@ -1721,6 +1721,12 @@ impl<'a> Lexer<'a> {
                         return Err(self.xml_fail("not well-formed (invalid token)"));
                     };
                     let val = String::from_utf8_lossy(&val).into_owned();
+                    // expat substitutes character/entity references in
+                    // attribute values before handing them to the element
+                    // callbacks (htmllex.c:1048-1091 feeds each tag to
+                    // XML_Parse), so `HREF="a&amp;b"` reaches hreffn as
+                    // `a&b` and the anchor re-escapes it once
+                    let val = decode_attr_entities(&val);
                     // XML attribute uniqueness is per exact spelling (names
                     // are case-sensitive); expat rejects the duplicate
                     if attrs.iter().any(|(k, _)| *k == key) {
@@ -2008,6 +2014,52 @@ fn is_xml_char(c: u32) -> bool {
         | 0x20..=0xD7FF
         | 0xE000..=0xFFFD
         | 0x10000..=0x10FFFF)
+}
+
+/// expat's attribute-value reference substitution: the five predefined
+/// XML names and numeric character references become the characters they
+/// denote.  The parser already validated the value, so every `&` has a
+/// terminating `;`.  Characters are pushed as their UTF-8 bytes in the
+/// port's byte-as-char convention (the SVG writer emits one byte per char).
+fn decode_attr_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        let tail = &rest[i + 1..];
+        let Some(semi) = tail.find(';') else {
+            out.push_str(&rest[i..]);
+            return out;
+        };
+        let name = &tail[..semi];
+        if let Some(num) = name.strip_prefix('#') {
+            let v = match num.strip_prefix(['x', 'X']) {
+                Some(hex) => u32::from_str_radix(hex, 16).ok(),
+                None => num.parse::<u32>().ok(),
+            };
+            if let Some(c) = v.and_then(char::from_u32) {
+                let mut buf = [0u8; 4];
+                for b in c.encode_utf8(&mut buf).bytes() {
+                    out.push(b as char);
+                }
+            }
+        } else {
+            let c = match name {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                _ => None,
+            };
+            if let Some(c) = c {
+                out.push(c);
+            }
+        }
+        rest = &tail[semi + 1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Whether the parser's encoding validates UTF-8 sequences ("UTF-8") or
