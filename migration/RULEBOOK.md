@@ -1881,6 +1881,7 @@ single-entry `gvlayout` plugin API:
 | DEV-025 | 2026-10-24 | `-v` prints only C's banner; the rest of C's verbose channel is absent (the plugin list, `Using render/device/layout`, the `[Graphviz] file:line: <timestamp> Starting phase N` traces, the network-simplex/mincross/routesplines statistics and the `gvRenderJobs ... secs` line).  The reference's own output is nondeterministic (wall-clock stamps and timings), so byte equality is unattainable even for C against itself - this belongs with DEV-004's nondeterministic-reference class rather than a byte gate.  OPEN (reference-nondeterministic) - the banner half is fixed by DEV-001 | BANNER WAVE discovery, controller |
 | DEV-026 | 2026-10-24 | Cluster draw diagnostics are ordered after the node/edge ones, where C emits them first.  `emit_view` lays clusters down before the objects (emit.c:3513-3515), so `digraph{subgraph cluster_x{style=filled;fillcolor="red;x:blue"; c}; d[color=nosuchcolor]}` prints the cluster's `Illegal value` before the node's unknown-color notice in C, while the port prints the node notice first: the cluster Prim build runs after `setup_objects` because the prefix needs the bb grown by label placement.  The background and root-label phases were hoisted in DRAW-DIAG WAVE; the cluster phase needs the same split (its fill/pen/gradient resolution extracted from `emit_clusters_prims`).  No corpus file carries two draw-time diagnostics, so the 8-engine sweep is unaffected | DRAW-DIAG WAVE discovery, controller |
 | DEV-027 | 2026-10-24 | The reference SIGSEGVs (rc -11, empty stdout/stderr) on an edge color whose first segment is empty: `digraph{a->b[color=";0.5:blue"]}`.  Graphviz crashes are out of scope by contract, so this is a CRASH_FOR_CRASH-class leg, not a byte gate; the port draws the segments and exits 0 | DRAW-DIAG WAVE discovery, controller |
+| DEV-028 | 2026-10-24 | The arrow-name warning is a ROUTING-time diagnostic in C (splines.c:79 `arrow_clip`, neatogen/neatoinit.c:278 `user_spline`), so it precedes every render-time warning; the port raises it in the shared render setup.  The count matches (one per edge, and none when the layout routed no splines is a port over-report), but a graph with both an unknown arrow name and, say, an unsupported node style prints them in the opposite order: `digraph{n0[style=striped,color="red;0.5:green;0.3:blue"]; n0->n1[arrowhead=zzz]}` puts both Arrow lines first in C.  Moving it needs a warning call at every router site (dot/neato/osage/twopi/circo/patchwork) plus the nop exception, because the nop family routes render-side in this port; the corpus has no such combination | DRAW-DIAG WAVE discovery, controller |
 | DEV-008 | 2026-09-27 | M1 loop staffing is role-based, not session-inherited (the kit flags inheritance as a deviation): reviewers = opus, implementers = sonnet, critical/final reviews = fable; the controller authors RULEBOOK/design docs/inventory rows itself. Sampling seeds and reviewer samples are regenerated fresh each verification round (round 1 ≠ round 2 files) | Kit Step 1 consolidation, controller at feasibility gate (P18) |
 | DEV-009 | 2026-09-28 | C's dot failure model is THREE-class, probe-proven: CONTINUE (agerrorf prints, layout finishes, output written, exit 1 via the recorded-error counter — ordering/edge-length sites), ABORT (agerrorf + graphviz_exit, zero stdout — mincross virtual_weight), INVARIANT-PANIC (agerrorf + assert(0) with asserts live in the ref build → SIGABRT — compound). Port mirror: diagnostics-sink record + finish + emit + exit max(rc, recorded-count); `Err(LayoutFailure)` only for ABORT + P24 boundaries; unreachable internal guards (install_in_rank family) stay invariant-translations with the annotated unreachable-path observable, never oracle-probed gates | Joint audit A (oracle-probed), kit Step 2 close, controller |
 | DEV-010 | 2026-09-28 | kit prompts 03/04 gate: `.claude/settings.json` was absent from the repo; the kit forbids agent self-install. User explicitly delegated the install at the gate question (answer: 授权 Claude 代装) — kit template installed verbatim (cargo/git deny rules as-is, no adaptation; JSON validated). The denies bind fan-out loops AND the controller; wave gates and batch commits require a user dissolve or further authorization | User delegation at Step-4 kickoff, controller |
@@ -2040,16 +2041,22 @@ single-entry `gvlayout` plugin API:
   the root label's fontcolor before `emit_view`, and `color::resolve` models
   the device `knowncolors` table (SVG has one, the other devices do not), which
   is observable under a colorscheme that cannot resolve `transparent`.
-  The edge `multicolor` arm (emit.c:1973-2050) is ported: a color with both
+  The style list now goes through `gvrender_set_style`
+  (gvrender.c:483-516): `checkStyle` (shapes.c:422-523) strips the
+  shape-specific words first (rounded/diagonals/radial always, striped on a
+  box, wedged on an ellipse) and every remaining spelling the renderer does
+  not know warns `gvrender_set_style: unsupported style X - ignoring`
+  and is ignored, so the P24 refusal now covers only the three real painters
+  this build lacks (striped box, wedged ellipse, tapered edge) instead of
+  every occurrence.  The edge `multicolor` arm (emit.c:1973-2050) is ported: a color with both
   `;` and `:` goes through `parseSegs`, a bad fraction is the ERROR class with
   the `in edge` continuation, and a good list draws one pen color per
   arc-length fraction (`Bezier`/`splitBSpline`, utils.c:175, emit.c:1917) with
   the arrows in the first/last color; a failed list keeps the raw `:` count for
-  the parallel fallback.  Verified: the 95-leg pin (19 sources x 5 formats), the earlier 40-leg
+  the parallel fallback.  Verified: the 115-leg pin (23 sources x 5 formats), the earlier 40-leg
   diagnostic matrix, and the multicolor variants (3-4 colors, multi-cubic
-  splines, `dir=both`, undirected, unknown segment names).  8-engine sweep unchanged at
-  3987/4000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.  Pins: svg_c's
-  `draw_diagnostics_reach_every_writer` (95 legs).
+  splines, `dir=both`, undirected, unknown segment names), plus a 1 200-leg randomized color/style probe whose only remaining class is DEV-028 (arrow-warning phase).  8-engine sweep unchanged at
+  3987/4000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.  Pins: svg_c's `draw_diagnostics_reach_every_writer` (115 legs).
 
 Amendments to this file are made by the controller between batches, with the
 ruling ID of the deciding conversation.

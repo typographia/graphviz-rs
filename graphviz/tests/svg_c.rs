@@ -929,19 +929,35 @@ fn decorated_html_tables_match_the_reference() {
     eprintln!("html-draw pin: {checked} table pages byte-exact");
 }
 
-/// F8/P24: the styles this port still does not render fail loudly.
+/// F8/P24: the styles this port still does not render fail loudly.  Only the
+/// three real painters are refusals - `striped` on a box and `wedged` on an
+/// ellipse (the shapes `checkStyle` keeps them for, shapes.c:503-513) and
+/// `tapered` on an edge.  Every other occurrence is C's
+/// `gvrender_set_style: unsupported style X - ignoring`, pinned by
+/// `draw_diagnostics_reach_every_writer`.
 #[test]
 fn unported_style_fails_loudly() {
-    for word in ["striped", "wedged", "tapered"] {
-        let src = format!("digraph{{a [pos=\"0,0\", style={word}]}}");
+    for (src, msg) in [
+        (
+            "digraph{a [pos=\"0,0\", shape=box, style=striped]}",
+            "node style \"striped\"",
+        ),
+        (
+            "digraph{a [pos=\"0,0\", style=wedged]}",
+            "node style \"wedged\"",
+        ),
+        (
+            "digraph{a [pos=\"0,0\"]; b [pos=\"54,0\"]; a -> b [style=tapered]}",
+            "edge style \"tapered\"",
+        ),
+    ] {
         let out = run_dot(&["-Knop1", "-Tsvg"], src.as_bytes());
-        assert_eq!(code(&out), 1);
-        assert_eq!(out.stdout, b"");
+        assert_eq!(code(&out), 1, "{src}");
+        assert_eq!(out.stdout, b"", "{src}");
         assert_eq!(
             String::from_utf8_lossy(&out.stderr),
-            format!(
-                "Error: node style \"{word}\" is not implemented in this build\n"
-            )
+            format!("Error: {msg} is not implemented in this build\n"),
+            "{src}"
         );
     }
 }
@@ -2523,6 +2539,11 @@ fn draw_diagnostics_reach_every_writer() {
         "digraph { a -> b [color=\"red;x:blue\"]; c [style=filled, fillcolor=nosuchcolor] }",
         // the background's transparent pen resolves before any object color
         "digraph { bgcolor=nosuchbg; a [color=nosuchnode] }",
+        // gvrender_set_style's unsupported-style notices (warn and ignore)
+        "digraph { a [style=striped]; }",
+        "digraph { a -> b [style=rounded]; }",
+        "digraph { a [style=weird]; }",
+        "digraph { a [shape=box, style=wedged]; }",
         // gradient list diagnostics
         "digraph { a [style=filled, fillcolor=\"red;0.5:green;0.3:blue\"]; }",
         "digraph { a [style=filled, fillcolor=\"red;0.5:green;0.9:blue\"]; }",

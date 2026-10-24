@@ -1364,6 +1364,24 @@ fn to_paint(c: color::GvColor) -> Paint {
 /// read, so a color list reaches both; C resolves only the piece
 /// `findStopColor` kept, so the raw list is never looked up as a color
 /// (shapes.c:2982-3000).
+/// The spellings `gvrender_set_style` (gvrender.c:491-510) recognizes; any
+/// other style word warns `gvrender_set_style: unsupported style X - ignoring`.
+fn is_pen_style_word(word: &str) -> bool {
+    matches!(
+        word,
+        "solid"
+            | "dashed"
+            | "dotted"
+            | "invis"
+            | "invisible"
+            | "bold"
+            | "setlinewidth"
+            | "filled"
+            | "unfilled"
+            | "tapered"
+    )
+}
+
 fn find_fill(graph: &Graph, id: NodeId) -> String {
     let fillcolor = text::late_nnstring_node(graph, id, "fillcolor", "");
     if !fillcolor.is_empty() {
@@ -1678,16 +1696,41 @@ fn setup_node(
     if shape.name() == "Mrecord" {
         style.rounded = true;
     }
-    // P24: node styles whose rendering this port does not carry.  `rounded`
-    // and `diagonals` are drawn (round_corners, shapes.c:709); `striped`/
-    // `wedged` need emit.c's stripe/wedge painters and `tapered` the taper.
-    for word in style_words
-        .iter()
-        .filter(|w| matches!(w.as_str(), "tapered" | "striped" | "wedged"))
-    {
-        if boundary.is_none() {
-            *boundary = Some(format!(
-                "node style \"{word}\" is not implemented in this build"
+    // `checkStyle` (shapes.c:422-523) strips the shape-specific words before
+    // `gvrender_set_style` sees them: rounded/diagonals/radial always,
+    // striped on a box, wedged on an ellipse.  The rest of the list goes to
+    // `gvrender_set_style` (gvrender.c:483-516), which knows only the pen and
+    // fill words and warns for every other spelling.
+    let (is_box, is_ellipse) = match &shape {
+        Shape::Poly { info, .. } => (
+            info.sides == 4
+                && (info.orientation % 90.0).abs() < 0.5
+                && info.distortion == 0.0
+                && info.skew == 0.0,
+            info.sides <= 2,
+        ),
+        _ => (false, false),
+    };
+    for word in &style_words {
+        let stripped = match word.as_str() {
+            "rounded" | "diagonals" | "radial" => true,
+            "striped" if is_box => true,
+            "wedged" if is_ellipse => true,
+            _ => false,
+        };
+        if stripped {
+            // the two real painters this build does not carry (P24); the
+            // stripped-and-ignored spellings just fall through silently
+            if matches!(word.as_str(), "striped" | "wedged") && boundary.is_none() {
+                *boundary = Some(format!(
+                    "node style \"{word}\" is not implemented in this build"
+                ));
+            }
+            continue;
+        }
+        if !is_pen_style_word(word) {
+            crate::common::warn_stderr(&format!(
+                "gvrender_set_style: unsupported style {word} - ignoring\n"
             ));
         }
     }
@@ -2024,16 +2067,20 @@ fn setup_edge(
 
     let style_words = parse_style(e.attrs.get("style").unwrap_or(""));
     let style = NodeStyle::from_words(&style_words);
-    // P24: styles whose rendering this port does not carry
-    for word in style_words.iter().filter(|w| {
-        matches!(
-            w.as_str(),
-            "rounded" | "diagonals" | "tapered" | "striped" | "wedged"
-        )
-    }) {
-        if boundary.is_none() {
-            *boundary = Some(format!(
-                "edge style \"{word}\" is not implemented in this build"
+    // emit_begin_edge hands the raw list to `gvrender_set_style`
+    // (emit.c:2726) with no shape filtering, so every spelling it does not
+    // know warns and is ignored.  `tapered` is known there and drawn by
+    // `taper()`; this build does not carry that painter (P24).
+    for word in &style_words {
+        if word == "tapered" {
+            if boundary.is_none() {
+                *boundary = Some(format!(
+                    "edge style \"{word}\" is not implemented in this build"
+                ));
+            }
+        } else if !is_pen_style_word(word) {
+            crate::common::warn_stderr(&format!(
+                "gvrender_set_style: unsupported style {word} - ignoring\n"
             ));
         }
     }
@@ -2101,9 +2148,16 @@ fn setup_edge(
     } else {
         to_paint(color::resolve(scheme, &color_name))
     };
-    let fill = match attr("fillcolor") {
-        Some(n) => to_paint(color::resolve(scheme, n)),
-        None => stroke.clone(),
+    // a successful `multicolor` jumps to `done` (emit.c:2398-2401), so the
+    // edge's own fillcolor is never resolved; the segmented draw carries its
+    // own pen colors and paints no fill
+    let fill = if multi_segs.is_some() {
+        Paint::Str(DEFAULT_FILL.into())
+    } else {
+        match attr("fillcolor") {
+            Some(n) => to_paint(color::resolve(scheme, n)),
+            None => stroke.clone(),
+        }
     };
     // emit.c:2381-2388 counts the `:` separators; each word resolves on its
     // own inside the parallel draw
@@ -7685,12 +7739,18 @@ fn background_paint(graph: &Graph) -> Option<(Paint, Option<Gradient>)> {
     // (checkClusterStyle, emit.c:1504).
     let mut gradient = None;
     let fill = if bgcolor.is_empty() {
+        // the default white fill is special-cased in resolveColor (no
+        // warning possible), but the pen still resolves (emit.c:1522-1523)
+        let _ = color::resolve(scheme, "transparent");
         Paint::Str("white".into())
     } else if let Some((c0, c1, frac)) = find_stop_color(&spec) {
         let radial = parse_style(graph.attr(&[], AttrCat::Graph, "style").unwrap_or(""))
             .iter()
             .any(|w| w == "radial");
         let fill = to_paint(color::resolve(scheme, &c0));
+        // gvrender_set_pencolor(job, "transparent") sits between the fill and
+        // the second stop (emit.c:1506-1510): the warning order follows
+        let _ = color::resolve(scheme, "transparent");
         gradient = Some(Gradient {
             radial,
             stop: to_paint(color::resolve(
@@ -7702,14 +7762,13 @@ fn background_paint(graph: &Graph) -> Option<(Paint, Option<Gradient>)> {
         });
         fill
     } else {
-        to_paint(color::resolve(scheme, &spec))
+        let fill = to_paint(color::resolve(scheme, &spec));
+        // the flat arm resolves the pen right after the fill (emit.c:1522-1523);
+        // the SVG Prim carries it as a literal, but the resolution — and its
+        // unknown-color warning — still happens
+        let _ = color::resolve(scheme, "transparent");
+        fill
     };
-    // gvrender_set_pencolor(job, "transparent") always follows the fill
-    // (emit.c:1506-1507, :1522-1523); the SVG Prim carries it as a literal,
-    // but the resolution — and its unknown-color warning — still happens.
-    // (The default "white" fill is special-cased in resolveColor, so only
-    // the pen can warn here.)
-    let _ = color::resolve(scheme, "transparent");
     Some((fill, gradient))
 }
 
