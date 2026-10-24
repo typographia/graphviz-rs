@@ -2568,3 +2568,46 @@ fn draw_diagnostics_reach_every_writer() {
         }
     }
 }
+
+/// emit_view lays the clusters down before it walks the nodes and edges
+/// (emit.c:3513-3515), so every cluster's style, color and label notices
+/// precede the objects'.  `nop_init_graphs` registers the clusters the same
+/// way, so `-Knop1` orders them identically; the striped painter's parseSegs
+/// notice and its `in cluster` continuation ride the same phase.
+#[test]
+fn cluster_draw_diagnostics_precede_objects() {
+    let Some(dot) = oracle() else { return };
+    let sources = [
+        // gvrender_set_style, then the node's pen
+        "digraph { subgraph cluster_x { bb=\"0,0,100,50\"; style=\"zzz,filled\"; fillcolor=red; c [pos=\"10,10!\"] }; d [pos=\"40,10!\"; color=nosuchcolor] }",
+        // outer cluster, nested cluster, then the node: parent before child
+        "digraph { subgraph cluster_o { bb=\"0,0,100,50\"; style=zzz; color=nosuch1; subgraph cluster_i { bb=\"0,0,40,20\"; fillcolor=nosuch2; label=\"x\"; i [pos=\"10,10!\"] }; o [pos=\"50,10!\"] }; n [pos=\"90,10!\"; fillcolor=nosuch3] }",
+        // stripedBox's parseSegs error and the `in cluster` continuation
+        "digraph { subgraph cluster_x { bb=\"0,0,100,50\"; style=striped; fillcolor=\"red;x:blue\"; c [pos=\"10,10!\"] }; d [pos=\"40,10!\"; color=nosuchcolor] }",
+        // the label's pen (emit.c:1892) resolves in the same phase
+        "digraph { subgraph cluster_x { bb=\"0,0,100,50\"; label=\"L\"; fontcolor=nosuch4; c [pos=\"10,10!\"] }; d [pos=\"40,10!\"; fillcolor=nosuch5; style=filled] }",
+        // ... and so do an html label's table colors
+        "digraph { subgraph cluster_x { bb=\"0,0,100,50\"; label=<<TABLE BGCOLOR=\"nosuchhtml\"><TR><TD>x</TD></TR></TABLE>>; c [pos=\"10,10!\"] }; d [pos=\"40,10!\"; fillcolor=nosuch5; style=filled] }",
+        "digraph { subgraph cluster_x { bb=\"0,0,100,50\"; label=<<TABLE BORDER=\"2\" COLOR=\"nosuchborder\"><TR><TD BGCOLOR=\"red:blue\">x</TD></TR></TABLE>>; c [pos=\"10,10!\"] }; d [pos=\"40,10!\"; fillcolor=nosuch5; style=filled] }",
+    ];
+    for engine in ["-Kdot", "-Knop1"] {
+        for fmt in ["svg", "plain"] {
+            let flag = format!("-T{fmt}");
+            for src in sources {
+                let ours = run_dot(&[engine, flag.as_str()], src.as_bytes());
+                let theirs = run_ref(&dot, &[engine, flag.as_str()], src.as_bytes());
+                assert_eq!(code(&ours), code(&theirs), "{engine} {fmt} {src}");
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stderr),
+                    String::from_utf8_lossy(&theirs.stderr),
+                    "{engine} {fmt} {src}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stdout),
+                    String::from_utf8_lossy(&theirs.stdout),
+                    "{engine} {fmt} {src}"
+                );
+            }
+        }
+    }
+}

@@ -2855,6 +2855,29 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // ... then draws the root label, whose fontcolor resolves before
     // emit_view's clusters and objects (emit.c:3653-3655, :1892)
     graph_label_font_diag(graph);
+    // When `init_nop` reports `node %s in graph %s has no position` it returns
+    // -1 before any of the layout tail — and before `nop_init_edges` and
+    // `nop_init_graphs` —: `dot` still renders, but with every `ND_coord` at
+    // the origin, `GD_bb` left at (0,0)-(0,0) and `GD_n_cluster` at 0.  The
+    // port reads the same condition off the model: a non-`cluster` node
+    // without a parsed `pos` is exactly `init_nop`'s failure, and
+    // `gvc::layout` reports it without touching the graph.
+    let layout_ok = graph.iter_nodes().all(|(id, node)| {
+        graph.layout.pos_attr.get(id).copied().flatten().is_some()
+            || node.name.as_bytes().starts_with(b"cluster")
+    });
+    // `nop_init_graphs` (neatoinit.c:455-495): the clusters that declared a
+    // `bb` register in `GD_clust` order.  Collected here because emit_view's
+    // cluster phase (emit.c:3513-3515) resolves every cluster's style, colors
+    // and label before emit_graph walks the nodes and edges; the translate
+    // below only moves their boxes.
+    let mut clusters: Vec<(Vec<usize>, ((f64, f64), (f64, f64)))> = if layout_ok {
+        crate::common::cluster::registered(graph)
+    } else {
+        Vec::new()
+    };
+    let cluster_paths: Vec<Vec<usize>> = clusters.iter().map(|(p, _)| p.clone()).collect();
+    let cluster_draws = cluster_draw_pass(graph, &cluster_paths);
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
     // the nop engine leg parsed (and printed for) every label and xlabel
@@ -2875,20 +2898,6 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // init_nop: compute_bb, then neato_translate when the lower left is not
     // at the origin, then neato_set_aspect's ND_coord copy.
     //
-    // When `init_nop` reports `node %s in graph %s has no position` it returns
-    // -1 *before* any of that — and before `nop_init_edges`, so a failed
-    // layout reuses no edge `pos` —: `dot` still renders, but with every
-    // `ND_coord` at the origin and `GD_bb` left at (0,0)-(0,0) — the
-    // degenerate page the reference emits on this path (probed).  The port
-    // reads the same condition off the model: a non-`cluster` node without a
-    // parsed `pos` is exactly `init_nop`'s failure, and `gvc::layout` reports
-    // it without touching the graph.
-
-    let layout_ok = graph.iter_nodes().all(|(id, node)| {
-        graph.layout.pos_attr.get(id).copied().flatten().is_some()
-            || node.name.as_bytes().starts_with(b"cluster")
-    });
-
     // `user_pos` cached the attribute values in points; C stores ND_pos in
     // inches (PSinputscale = 72) and multiplies back on the way to ND_coord
     const P_SIN: f64 = 72.0;
@@ -2972,15 +2981,8 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         }
     }
 
-    // `nop_init_graphs` (neatoinit.c:455-495): the clusters that declared a
-    // `bb` register in `GD_clust` order and `do_graph_label(subg)` builds
-    // each label; the `lp` arm then positions it.  A failed layout returns
-    // -1 before this call, so `GD_n_cluster` stays 0 and C emits no cluster.
-    let mut clusters: Vec<(Vec<usize>, ((f64, f64), (f64, f64)))> = if layout_ok {
-        crate::common::cluster::registered(graph)
-    } else {
-        Vec::new()
-    };
+    // `do_graph_label(subg)` builds each cluster label; the `lp` arm then
+    // positions it.
     let mut cluster_labels: Vec<Option<GraphLabel>> = clusters
         .iter()
         .map(|(path, _)| make_cluster_label(graph, path))
@@ -3313,7 +3315,6 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         None
     };
     prefix.push(Prim::CloseGraphAnchor);
-    let cluster_paths: Vec<Vec<usize>> = clusters.iter().map(|(p, _)| p.clone()).collect();
     let cluster_geoms: Vec<crate::cgraph::model::ClusterGeom> = clusters
         .iter()
         .enumerate()
@@ -3332,6 +3333,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     emit_cluster_prefix(
         graph,
         &cluster_paths,
+        &cluster_draws,
         &cluster_geoms,
         &mut prefix,
         &mut boundary,
@@ -3414,6 +3416,9 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     // ... then draws the root label, whose fontcolor resolves before
     // emit_view's clusters and objects (emit.c:3653-3655, :1892)
     graph_label_font_diag(graph);
+    // emit_view's cluster phase (emit.c:3513-3515): every cluster's style,
+    // colors and label resolve before emit_graph walks the nodes and edges
+    let cluster_draws = cluster_draw_pass(graph, &graph.layout.cluster_paths);
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
     // the dot pipeline parsed (and printed for) every html label engine-side
@@ -3531,6 +3536,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     emit_cluster_prefix(
         graph,
         &graph.layout.cluster_paths,
+        &cluster_draws,
         &graph.layout.clusters,
         &mut prefix,
         &mut boundary,
@@ -3636,6 +3642,235 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     }
 }
 
+/// The draw state emit_clusters resolves before it paints (emit.c:3777-3930):
+/// the filtered style words and their gvrender_set_style notices, the
+/// fill/pen/gradient colors, the striped segments and the label record.
+/// Resolution prints the draw-time diagnostics, so the plan pass runs in
+/// emit_view's cluster phase - before emit_graph's node/edge walk
+/// (emit.c:3513-3515) - and the prim build only paints.
+struct ClusterDraw {
+    scheme: color::ColorScheme,
+    style: Style,
+    striped: bool,
+    rounded: bool,
+    filled: bool,
+    peripheries: i32,
+    pen: Option<Paint>,
+    stripes: Vec<(f64, Paint, bool)>,
+    label: Option<crate::common::shape::text::TextLabel>,
+}
+
+/// C: emit_clusters's per-cluster resolution (emit.c:3777-3930) without the
+/// geometry: checkClusterStyle + gvrender_set_style, the colors and the label
+/// record, in C's order.
+fn cluster_draw(graph: &Graph, path: &[usize]) -> ClusterDraw {
+    let sg = graph.subgraph(path);
+    let scheme = object_colorscheme(
+        sg.attrs.own.get("colorscheme"),
+        graph.attr(&[], AttrCat::Graph, "colorscheme"),
+    );
+    // the style words (checkClusterStyle, emit.c:3735-3776): filled stays in
+    // the renderer list, radial/striped/rounded are removed
+    let style_words = parse_style(sg.attrs.own.get("style").unwrap_or(""));
+    let mut filled = false;
+    let mut radial = false;
+    let mut striped = false;
+    let mut rounded = false;
+    let mut pen_words: Vec<String> = Vec::new();
+    for w in &style_words {
+        match w.as_str() {
+            "filled" => {
+                filled = true;
+                pen_words.push(w.clone());
+            }
+            "radial" => {
+                filled = true;
+                radial = true;
+            }
+            "striped" => striped = true,
+            "rounded" => rounded = true,
+            _ => pen_words.push(w.clone()),
+        }
+    }
+    // gvrender_set_style (gvrender.c:483-516) over the filtered list, in
+    // order: setlinewidth consumes the next word as its width
+    let mut wi = 0;
+    while wi < pen_words.len() {
+        let word = pen_words[wi].as_str();
+        wi += 1;
+        if word == "setlinewidth" {
+            wi += 1;
+            continue;
+        }
+        if !is_pen_style_word(word) {
+            crate::common::warn_stderr(&format!(
+                "gvrender_set_style: unsupported style {word} - ignoring\n"
+            ));
+        }
+    }
+    let node_style = NodeStyle::from_words(&pen_words);
+    // C reads every one of these through agget(sg, ...), which walks the
+    // subgraph's inheritance chain to the root (emit.c:3837-3850)
+    let attr = |name: &str| {
+        (0..=path.len())
+            .rev()
+            .find_map(|d| {
+                graph
+                    .subgraph(&path[..d])
+                    .attrs
+                    .own
+                    .get(name)
+                    .filter(|v| !v.is_empty())
+            })
+            .or_else(|| {
+                graph
+                    .attr_def(path, AttrCat::Graph, name)
+                    .map(|d| d.defval.as_str())
+                    .filter(|v| !v.is_empty())
+            })
+    };
+    let color = attr("color");
+    let pencolor = attr("pencolor").or(color).unwrap_or(DEFAULT_COLOR);
+    let mut fillcolor = attr("fillcolor").or(color).map(str::to_string);
+    // emit.c:3846 - (filled == 0 || !fillcolor) && bgcolor
+    if !filled || fillcolor.is_none() {
+        if let Some(bg) = attr("bgcolor") {
+            fillcolor = Some(bg.to_string());
+            filled = true;
+        }
+    }
+    let fill_name = fillcolor.as_deref().unwrap_or(DEFAULT_FILL).to_string();
+    let mut gradient = None;
+    let fill = if filled {
+        match find_stop_color(&fill_name) {
+            Some((c0, c1, frac)) => {
+                let fill = to_paint(color::resolve(&scheme, &c0));
+                gradient = Some(Gradient {
+                    radial,
+                    stop: to_paint(color::resolve(
+                        &scheme,
+                        c1.as_deref().unwrap_or(DEFAULT_COLOR),
+                    )),
+                    angle: late_int_angle(attr("gradientangle")),
+                    frac,
+                });
+                fill
+            }
+            None => to_paint(color::resolve(&scheme, &fill_name)),
+        }
+    } else {
+        Paint::Str(DEFAULT_FILL.into())
+    };
+    let penwidth_attr = attr("penwidth").and_then(text::c_atof);
+    // emit.c:3854-3858 - G_penwidth feeds gvrender_set_penwidth AFTER
+    // gvrender_set_style, so the attribute wins over the words
+    let penwidth = node_style.drawn_penwidth(penwidth_attr.unwrap_or(1.0), penwidth_attr.is_some());
+    // emit.c:3867/3883 - late_int(sg, G_peripheries, 1, 0)
+    let peripheries = match attr("peripheries") {
+        Some(p) if !p.is_empty() => match crate::common::strconv::c_strtol(p) {
+            Some(v) if v <= i32::MAX as i64 => v.max(0) as i32,
+            _ => 1,
+        },
+        _ => 1,
+    };
+    // the pen resolves only where C sets it (emit.c:3884-3910): the arms that
+    // draw a periphery; the fill-only arm paints "transparent" unlooked-up
+    let pen = (peripheries != 0).then(|| to_paint(color::resolve(&scheme, pencolor)));
+    // emit.c:3881-3906 - stripedBox runs after set_pencolor
+    let (stripes, rv) = if striped {
+        striped_segs(&fill_name, &scheme)
+    } else {
+        (Vec::new(), 0)
+    };
+    if rv > 1 {
+        // agerr(AGPREV, "in cluster %s\n", ...): the bytes continue parseSegs'
+        // unterminated warning and the level stays the one that message set
+        // (2 = error, 3 = warning)
+        crate::common::prev_stderr(&format!("in cluster {}\n", sg.name));
+        if rv == 2 {
+            crate::common::bump_max_error();
+        }
+    }
+    // emit.c:3920-3921 - emit_label(job, EMIT_CLABEL, lab)
+    let label = match sg.attrs.own.get("label").filter(|l| !l.is_empty()) {
+        Some(raw) => {
+            let font = text::graph_font_at(graph, path);
+            let mut quiet = html::HtmlDiag::new(false);
+            Some(text::make_graph_label_at(graph, path, raw, &font, &mut quiet))
+        }
+        None => None,
+    };
+    // emit_label draws the label (emit.c:3920-3921) inside emit_clusters, so
+    // its pen and html color resolutions belong to the cluster phase - before
+    // emit_graph's node and edge walk.  Run the same painter into a scratch
+    // buffer now: color::resolve dedupes each notice, so the real draw below
+    // stays silent.  (The record's geometry is not final yet; only the
+    // diagnostics matter here.)
+    if let Some(label) = &label {
+        let mut scratch = Vec::new();
+        emit_plain_label(&mut scratch, label, &scheme, None);
+    }
+    ClusterDraw {
+        scheme,
+        style: Style {
+            gradient,
+            ..Style::shape(fill, Paint::Str("none".into()), penwidth, node_style.pen())
+        },
+        striped,
+        rounded,
+        filled,
+        peripheries,
+        pen,
+        stripes,
+        label,
+    }
+}
+
+/// emit_view's cluster phase (emit.c:3513-3515): every cluster resolves its
+/// style, colors and label before emit_graph walks the nodes and edges.
+fn cluster_draw_pass(graph: &Graph, paths: &[Vec<usize>]) -> Vec<ClusterDraw> {
+    fn walk(
+        graph: &Graph,
+        paths: &[Vec<usize>],
+        children: &[Vec<usize>],
+        slots: &[usize],
+        draws: &mut [Option<ClusterDraw>],
+    ) {
+        for &i in slots {
+            draws[i] = Some(cluster_draw(graph, &paths[i]));
+            walk(graph, paths, children, &children[i + 1], draws);
+        }
+    }
+    let children = crate::render::plain::cluster_tree(paths);
+    let mut draws: Vec<Option<ClusterDraw>> = (0..paths.len()).map(|_| None).collect();
+    walk(graph, paths, &children, &children[0], &mut draws);
+    draws
+        .into_iter()
+        .map(|d| d.expect("every cluster is planned"))
+        .collect()
+}
+
+/// stripedBox's color half (emit.c:549-638): parseSegs' notices and one
+/// resolved paint per stripe, in segment order.  The flag marks the segment
+/// that closes on the box's own edge.
+fn striped_segs(clrs: &str, scheme: &color::ColorScheme) -> (Vec<(f64, Paint, bool)>, i32) {
+    let (segs, rv) = parse_segs(clrs);
+    let mut out = Vec::new();
+    let Some(segs) = segs else { return (out, rv) };
+    for (i, s) in segs.iter().enumerate() {
+        let Some(color) = &s.color else { break };
+        if s.t <= 0.0 {
+            continue;
+        }
+        out.push((
+            s.t,
+            to_paint(color::resolve(scheme, color)),
+            i + 1 == segs.len(),
+        ));
+    }
+    (out, rv)
+}
+
 /// `emit_clusters` (emit.c:3777-3947) — the cluster groups, recursively, in
 /// `GD_clust` order: `svg_begin_cluster`'s group, the box (per
 /// `checkClusterStyle`'s words and the peripheries/fill decision: a plain
@@ -3653,9 +3888,11 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
 /// builds — carries it at all.  C's emit iterates `GD_clust(g)` per graph
 /// and never consults the model path, so the children here are the nearest
 /// registered cluster ancestor's slots.
+
 fn emit_clusters_prims(
     graph: &Graph,
     paths: &[Vec<usize>],
+    draws: &[ClusterDraw],
     geoms: &[crate::cgraph::model::ClusterGeom],
     cluster_children: &[Vec<usize>],
     slots: &[usize],
@@ -3673,48 +3910,20 @@ fn emit_clusters_prims(
         let my_seq = graph.subgraph(path).seq;
         let geom = &geoms[i];
         let sg = graph.subgraph(path);
-        // emit_begin_cluster (emit.c:3800) sets the scheme from the
-        // subgraph's own `colorscheme` before its box and label resolve
-        let scheme = object_colorscheme(
-            sg.attrs.own.get("colorscheme"),
-            graph.attr(&[], AttrCat::Graph, "colorscheme"),
-        );
-        let scheme = &scheme;
+        // the resolved draw state (see cluster_draw): the plan pass already
+        // ran the resolution in emit_view's cluster phase, so this build only
+        // paints - nothing resolves (or warns) twice
+        let d = &draws[i];
+        let scheme = &d.scheme;
+        let filled = d.filled;
+        let rounded = d.rounded;
+        let striped = d.striped;
+        let peripheries = d.peripheries;
+        let style = d.style.clone();
+        let pen_paint = || d.pen.clone().unwrap_or_else(|| Paint::Str("none".into()));
         let mut children: Vec<Prim> = Vec::new();
-        // the style words (checkClusterStyle, emit.c:3735-3776): filled stays
-        // in the renderer list, radial/striped/rounded are removed
-        let style_words = parse_style(sg.attrs.own.get("style").unwrap_or(""));
-        let mut filled = false;
-        let mut radial = false;
-        let mut striped = false;
-        let mut rounded = false;
-        let mut pen_words: Vec<String> = Vec::new();
-        for w in &style_words {
-            match w.as_str() {
-                "filled" => {
-                    filled = true;
-                    pen_words.push(w.clone());
-                }
-                // "radial" only marks the fill as radial — with a color list
-                // it draws a *radial* gradient (emit.c:3860-3864)
-                "radial" => {
-                    filled = true;
-                    radial = true;
-                }
-                "striped" => striped = true,
-                "rounded" => rounded = true,
-                _ => pen_words.push(w.clone()),
-            }
-        }
-        let node_style = NodeStyle::from_words(&pen_words);
-        // the colors (emit.c:3834-3853): color sets both, pencolor overrides
-        // the pen, fillcolor overrides the fill, bgcolor fills when nothing
-        // else did
-        // C reads every one of these through `agget(sg, …)`, which walks the
-        // subgraph's inheritance chain to the root (emit.c:3837-3850); the
-        // own-attrs-only read dropped a root `bgcolor`/`color`/`fillcolor`
-        // from cluster boxes (random-corpus finding, 2026-10-20).  Walk the
-        // path's own attrs nearest-first, then the declared defaults.
+        // C reads these through agget(sg, ...), which walks the subgraph's
+        // inheritance chain to the root (emit.c:3837-3850)
         let attr = |name: &str| {
             (0..=path.len())
                 .rev()
@@ -3732,72 +3941,6 @@ fn emit_clusters_prims(
                         .map(|d| d.defval.as_str())
                         .filter(|v| !v.is_empty())
                 })
-        };
-        let color = attr("color");
-        let pencolor = attr("pencolor").or(color).unwrap_or(DEFAULT_COLOR);
-        let mut fillcolor = attr("fillcolor").or(color).map(str::to_string);
-        // emit.c:3846 — `(filled == 0 || !fillcolor) && bgcolor`: bgcolor
-        // fills an unfilled cluster even when `color` already supplied a
-        // fillcolor (the shape of the random-corpus finding: a root
-        // bgcolor + a cluster color must still fill with the bgcolor).
-        if !filled || fillcolor.is_none() {
-            if let Some(bg) = attr("bgcolor") {
-                fillcolor = Some(bg.to_string());
-                filled = true;
-            }
-        }
-        // emit.c:3855-3866 — findStopColor runs on every *filled* cluster: a
-        // color list becomes a linear (radial under `style=radial`) gradient
-        // whose first stop is the fill color.  The striped arm paints from
-        // the raw list and passes no fill, so the gradient stays unused
-        // there.
-        let fill_name = fillcolor.as_deref().unwrap_or(DEFAULT_FILL);
-        let mut gradient = None;
-        // C sets the fill and pen colors only on the arm that draws with
-        // them, so an unused slot never runs the color lookup (and its
-        // unknown-name warning)
-        let fill = if filled {
-            match find_stop_color(fill_name) {
-                Some((c0, c1, frac)) => {
-                    let fill = to_paint(color::resolve(scheme, &c0));
-                    gradient = Some(Gradient {
-                        radial,
-                        stop: to_paint(color::resolve(
-                            scheme,
-                            c1.as_deref().unwrap_or(DEFAULT_COLOR),
-                        )),
-                        angle: late_int_angle(attr("gradientangle")),
-                        frac,
-                    });
-                    fill
-                }
-                None => to_paint(color::resolve(scheme, fill_name)),
-            }
-        } else {
-            Paint::Str(DEFAULT_FILL.into())
-        };
-        let penwidth_attr = attr("penwidth").and_then(text::c_atof);
-        // emit.c:3854-3858 — `G_penwidth` feeds `gvrender_set_penwidth`
-        // AFTER `gvrender_set_style`, so the attribute wins over the words
-        // (`bold` = PENWIDTH_BOLD, gvcjob.h:41)
-        let penwidth = node_style.drawn_penwidth(
-            penwidth_attr.unwrap_or(1.0),
-            penwidth_attr.is_some(),
-        );
-        // emit.c:3867/3883 — late_int(sg, G_peripheries, 1, 0): a missing or
-        // unparsable value keeps the default and a negative one clamps to 0
-        // (a plain atoi drew a box for peripheries="junk")
-        let peripheries = match attr("peripheries") {
-            Some(p) if !p.is_empty() => match crate::common::strconv::c_strtol(p) {
-                Some(v) if v <= i32::MAX as i64 => v.max(0) as i32,
-                _ => 1,
-            },
-            _ => 1,
-        };
-        let pen_paint = || to_paint(color::resolve(scheme, pencolor));
-        let style = Style {
-            gradient: gradient.clone(),
-            ..Style::shape(fill.clone(), Paint::Str("none".into()), penwidth, node_style.pen())
         };
         let ll = geom.bb.0;
         let ur = geom.bb.1;
@@ -3840,16 +3983,7 @@ fn emit_clusters_prims(
                 ..style.clone()
             };
             let af = [ll, (ur.0, ll.1), ur, (ll.0, ur.1)];
-            let rv = striped_box(&mut children, af, fill_name, scheme, &sstyle, false);
-            if rv > 1 {
-                // agerr(AGPREV, "in cluster %s\n", …): the bytes continue
-                // parseSegs' unterminated warning and the level stays the one
-                // that message set (2 = error, 3 = warning)
-                crate::common::prev_stderr(&format!("in cluster {}\n", sg.name));
-                if rv == 2 {
-                    crate::common::bump_max_error();
-                }
-            }
+            striped_box(&mut children, af, &d.stripes, &sstyle, false);
             children.push(Prim::Polygon {
                 pts: box_pts,
                 style: sstyle,
@@ -3866,10 +4000,7 @@ fn emit_clusters_prims(
             });
         } else if filled {
             // emit.c:3912-3915 — no periphery, fill only, transparent pen
-            let mut fill_style = Style {
-                gradient: gradient.clone(),
-                ..Style::shape(fill, Paint::Str("none".into()), penwidth, node_style.pen())
-            };
+            let mut fill_style = d.style.clone();
             fill_style.pen = Pen::Solid;
             children.push(Prim::Polygon {
                 pts: box_pts,
@@ -3878,15 +4009,12 @@ fn emit_clusters_prims(
             });
         }
         // the cluster label (emit.c:3920-3921)
+        // the label record the plan pass built (emit.c:3920-3921); it draws
+        // only when the engine placed it
         let clabel = if let (Some(pos), Some(dimen)) = (geom.label_pos, geom.label_dimen)
-            && let Some(raw) = sg.attrs.own.get("label").filter(|l| !l.is_empty())
+            && let Some(label) = &d.label
         {
-            // emit.c:3925-3930 re-reads the label through `emit_label`'s
-            // record, whose font triple is `sg`'s own (input.c:852-857) —
-            // the root-only read would drop a cluster [fontsize=8]
-            let font = text::graph_font_at(graph, path);
-            let mut quiet = html::HtmlDiag::new(false);
-            let mut label = text::make_graph_label_at(graph, path, raw, &font, &mut quiet);
+            let mut label = label.clone();
             label.pos = pos;
             label.dimen = dimen;
             label.set = true;
@@ -3946,6 +4074,7 @@ fn emit_clusters_prims(
         emit_clusters_prims(
             graph,
             paths,
+            draws,
             geoms,
             cluster_children,
             &cluster_children[i + 1],
@@ -3962,12 +4091,13 @@ fn emit_clusters_prims(
 fn emit_cluster_prefix(
     graph: &Graph,
     paths: &[Vec<usize>],
+    draws: &[ClusterDraw],
     geoms: &[crate::cgraph::model::ClusterGeom],
     out: &mut Vec<Prim>,
     boundary: &mut Option<String>,
 ) {
     let children = crate::render::plain::cluster_tree(paths);
-    emit_clusters_prims(graph, paths, geoms, &children, &children[0], out, boundary);
+    emit_clusters_prims(graph, paths, draws, geoms, &children, &children[0], out, boundary);
 }
 
 /// The `nodesep` the spline pass uses (`graph_init`'s `POINTS(nodesep)`).
@@ -5930,14 +6060,8 @@ fn emit_node_prims(n: &NodeRt, name: &str, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim>
                     // unfilled polygon at the object's own penwidth
                     if j == 0 {
                         let af = [pts[0], pts[1], pts[2], pts[3]];
-                        let rv = striped_box(
-                            &mut out,
-                            af,
-                            &n.fill_name,
-                            &n.scheme,
-                            &shape_style(),
-                            true,
-                        );
+                        let (segs, rv) = striped_segs(&n.fill_name, &n.scheme);
+                        striped_box(&mut out, af, &segs, &shape_style(), true);
                         if rv > 1 {
                             // agerr(AGPREV, "in node %s\n", …)
                             crate::common::prev_stderr(&format!("in node {name}\n"));
@@ -6646,13 +6770,10 @@ const THIN_LINE: f64 = 0.5;
 fn striped_box(
     out: &mut Vec<Prim>,
     af: [Pt; 4],
-    clrs: &str,
-    scheme: &color::ColorScheme,
+    segs: &[(f64, Paint, bool)],
     style: &Style,
     rotate: bool,
-) -> i32 {
-    let (segs, rv) = parse_segs(clrs);
-    let Some(segs) = segs else { return rv };
+) {
     // nodes pass rotate=1 (shapes.c:3031), clusters 0 (emit.c:3903)
     let mut pts = if rotate {
         [af[2], af[3], af[0], af[1]]
@@ -6664,26 +6785,18 @@ fn striped_box(
     pts[1].0 = pts[0].0;
     pts[2].0 = pts[0].0;
     let mut stripe = style.clone();
-    // each stripe is a plain §set_fillcolor§ fill, never a gradient
+    // each stripe is a plain set_fillcolor fill, never a gradient
     stripe.gradient = None;
     if stripe.penwidth > THIN_LINE {
         stripe.penwidth = THIN_LINE;
     }
-    for (i, s) in segs.iter().enumerate() {
-        let Some(color) = &s.color else { break };
-        if s.t <= 0.0 {
-            continue;
-        }
+    for (t, paint, last) in segs {
         // the last stripe closes on the box's own edge
-        let x = if i + 1 == segs.len() {
-            lastx
-        } else {
-            pts[0].0 + xdelta * s.t
-        };
+        let x = if *last { lastx } else { pts[0].0 + xdelta * *t };
         pts[1].0 = x;
         pts[2].0 = x;
         let mut st = stripe.clone();
-        st.fill = to_paint(color::resolve(scheme, color));
+        st.fill = paint.clone();
         out.push(Prim::Polygon {
             pts: pts.to_vec(),
             style: st,
@@ -6692,7 +6805,6 @@ fn striped_box(
         pts[0].0 = x;
         pts[3].0 = x;
     }
-    rv
 }
 
 /// C: `emit_html_rules` (htmltable.c:451-515) — the lines drawn between
