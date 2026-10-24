@@ -353,11 +353,10 @@ impl Job {
                 // `plain::build`'s nop branch); publish it into the Layout
                 // rows `attach_attrs` reads (C's attach reads ND_coord /
                 // ED_spl / GD_bb, which every engine has by then)
-                // the plain model build also runs emit_edge's arrow grammar;
-                // the emit walk below is the loud copy (C runs emit_edge once)
-                let prev = crate::common::spline::suppress_arrow_warnings(true);
+                // the plain build is the nop family's router here, so its
+                // arrow-name notice is C's routing-time one (splines.c:79)
+                // and prints; the emit walk below stays quiet (DEV-028)
                 let published = crate::render::plain::publish_nop_geometry(g);
-                crate::common::spline::suppress_arrow_warnings(prev);
                 published?;
                 crate::render::plain::attach_attrs(g, self.y_invert);
                 // attach_attrs_and_arrows' tail (output.c:403-405)

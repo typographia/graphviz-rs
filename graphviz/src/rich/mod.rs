@@ -2105,20 +2105,15 @@ fn setup_edge(
         .and_then(text::c_atof)
         .unwrap_or(PENWIDTH_NORMAL);
     let penwidth_set = attr("penwidth").is_some();
-    // C warns from arrow_match_name at the first unknown spelling
-    // (arrows.c:206); the emit-time warning lands on stderr before any
-    // layout diagnostics ordering concern (the render runs last)
-    let ((sflag, eflag), arrow_warn) = spline::arrow_flags_warned(
+    // the name grammar resolves here for the DRAW; C's warning comes from
+    // arrow_flags inside arrow_clip, i.e. at routing time (splines.c:79),
+    // so each router raises it (DEV-028) and this copy stays quiet
+    let (sflag, eflag) = spline::arrow_flags(
         matches!(graph.kind, GraphKind::Digraph),
         attr("dir"),
         attr("arrowhead"),
         attr("arrowtail"),
     );
-    if let Some(w) = arrow_warn.as_deref() {
-        // the collected text already carries C's exact bytes (DEV-005:
-        // `warn_stderr` prints verbatim)
-        crate::common::warn_stderr(w);
-    }
     // T7a: the full arrow-type grammar draws (arrows.c:447-1180 — the
     // arrow_gen family in [`crate::rich::spline`]); the arrow_flags parse
     // already handled the name grammar.  An unknown name warns in C and
@@ -4390,6 +4385,21 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
             .collect();
         followers.reverse();
         let members: Vec<usize> = std::iter::once(i).chain(followers).collect();
+        // C's `clip_and_install` resolves `arrow_flags` per MEMBER
+        // (arrows.c:218) and the name grammar warns there (splines.c:79) -
+        // at routing time, before every render-time notice (DEV-028)
+        for &j in &members {
+            let e = &graph.edges[j];
+            let (_, w) = spline::arrow_flags_warned(
+                matches!(graph.kind, GraphKind::Digraph),
+                e.attrs.get("dir").filter(|v| !v.is_empty()),
+                e.attrs.get("arrowhead").filter(|v| !v.is_empty()),
+                e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
+            );
+            if let Some(w) = w {
+                crate::common::warn_stderr(&w);
+            }
+        }
         let drawn: Vec<spline::Bezier>;
         // `makeSelfArcs` routes the whole class chain and positions each
         // member's own label (neatosplines.c:226-244)

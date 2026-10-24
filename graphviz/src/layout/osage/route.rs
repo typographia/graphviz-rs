@@ -389,13 +389,17 @@ fn install_ortho_spline(
 ) -> Result<(), LayoutFailure> {
     let (tail, head) = (st.edge[i].tail, st.edge[i].head);
     let digraph = g.kind == crate::cgraph::model::GraphKind::Digraph;
-    let (sflag, eflag) = spline::arrow_flags_warned(
+    // arrow_flags inside arrow_clip: the unknown-name notice prints at
+    // ROUTING time in C (splines.c:79), before every render diagnostic
+    let ((sflag, eflag), arrow_warn) = spline::arrow_flags_warned(
         digraph,
         g.edges[i].attrs.get("dir").filter(|v| !v.is_empty()),
         g.edges[i].attrs.get("arrowhead").filter(|v| !v.is_empty()),
         g.edges[i].attrs.get("arrowtail").filter(|v| !v.is_empty()),
-    )
-    .0;
+    );
+    if let Some(w) = arrow_warn.as_deref() {
+        crate::common::warn_stderr(w);
+    }
     let tail_row = &st.node[tail];
     let head_row = &st.node[head];
     let tdims = node_dims(tail_row);
@@ -969,13 +973,17 @@ fn install_spline(
     // arrow_flags (arrows.c:216-250) over the edge's attributes —
     // ED_conc_opp_flag is unset on the neato path
     let digraph = g.kind == crate::cgraph::model::GraphKind::Digraph;
-    let (sflag, eflag) = spline::arrow_flags_warned(
+    // arrow_flags inside arrow_clip: the unknown-name notice prints at
+    // ROUTING time in C (splines.c:79), before every render diagnostic
+    let ((sflag, eflag), arrow_warn) = spline::arrow_flags_warned(
         digraph,
         g.edges[i].attrs.get("dir").filter(|v| !v.is_empty()),
         g.edges[i].attrs.get("arrowhead").filter(|v| !v.is_empty()),
         g.edges[i].attrs.get("arrowtail").filter(|v| !v.is_empty()),
-    )
-    .0;
+    );
+    if let Some(w) = arrow_warn.as_deref() {
+        crate::common::warn_stderr(w);
+    }
     // `info->splineMerge`/`info->swapEnds` are false-always on the neato path
     // (neatosplines.c:33-43), `info->ignoreSwap` false, `info->isOrtho`
     // false — EXCEPT the ortho installer, which carries its own sinfo

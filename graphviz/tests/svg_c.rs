@@ -2611,3 +2611,45 @@ fn cluster_draw_diagnostics_precede_objects() {
         }
     }
 }
+
+/// The arrow-name grammar's notice is a ROUTING-time diagnostic in C
+/// (arrow_flags inside arrow_clip, splines.c:79; user_spline, neatoinit.c:278),
+/// so it precedes every render-time one - a cluster's or node's style and
+/// color notices included.  It fires once per routed edge (and not at all
+/// where the engine routes nothing, e.g. patchwork or a failed nop), which
+/// the render walk no longer re-reports.
+#[test]
+fn arrow_name_notice_precedes_render_diagnostics() {
+    let Some(dot) = oracle() else { return };
+    let sources = [
+        // the notice, then a striped node's style and color notices
+        "digraph{n0[style=striped,color=\"red;0.5:green;0.3:blue\"]; n0->n1[arrowhead=zzz]}",
+        // a plain unknown name: one notice per routed edge, none elsewhere
+        "digraph{a->b[arrowhead=zzz]}",
+        // nop2's user_spline notice, then the pos warning, then the clip's
+        "digraph{a[pos=\"0,0!\"];b[pos=\"72,0!\"];a->b[arrowhead=zzz;pos=\"e,72,0 0,0 72,0\"]}",
+    ];
+    for engine in [
+        "-Kdot", "-Kneato", "-Kfdp", "-Kcirco", "-Ktwopi", "-Kosage", "-Kpatchwork", "-Knop1",
+        "-Knop2",
+    ] {
+        for fmt in ["svg", "dot"] {
+            let flag = format!("-T{fmt}");
+            for src in sources {
+                let ours = run_dot(&[engine, flag.as_str()], src.as_bytes());
+                let theirs = run_ref(&dot, &[engine, flag.as_str()], src.as_bytes());
+                assert_eq!(code(&ours), code(&theirs), "{engine} {fmt} {src}");
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stderr),
+                    String::from_utf8_lossy(&theirs.stderr),
+                    "{engine} {fmt} {src}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stdout),
+                    String::from_utf8_lossy(&theirs.stdout),
+                    "{engine} {fmt} {src}"
+                );
+            }
+        }
+    }
+}

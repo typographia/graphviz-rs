@@ -2044,13 +2044,18 @@ fn arrow_flags_of(g: &Graph, st: &DotState, e: EdgeIx) -> (u32, u32) {
     // (arrows.c:113-250); the port's edge arena is not the shape it takes,
     // so this wraps it and adds only the ED_conc_opp_flag recursion, which
     // is the part that needs the arena (T8 dedup of the T6b debt).
-    let (mut sflag, mut eflag) = crate::common::spline::arrow_flags_warned(
+    // the name grammar's warning is a ROUTING-time diagnostic in C
+    // (arrow_flags inside arrow_clip, splines.c:79), so it prints here and
+    // the render walk's copy stays quiet (DEV-028)
+    let ((mut sflag, mut eflag), arrow_warn) = crate::common::spline::arrow_flags_warned(
         g.kind == crate::cgraph::model::GraphKind::Digraph,
         g.edges[e].attrs.get("dir").filter(|v| !v.is_empty()),
         g.edges[e].attrs.get("arrowhead").filter(|v| !v.is_empty()),
         g.edges[e].attrs.get("arrowtail").filter(|v| !v.is_empty()),
-    )
-    .0;
+    );
+    if let Some(w) = arrow_warn.as_deref() {
+        crate::common::warn_stderr(w);
+    }
     // ED_conc_opp_flag: pick up the opposing edge's arrows
     if st.edge[e].conc_opp_flag {
         let (ht, hd) = (st.edge[e].head, st.edge[e].tail);

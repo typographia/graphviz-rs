@@ -1569,15 +1569,21 @@ pub(crate) fn self_arcs(
 
 
 /// The per-member arrow flags (`arrow_flags(e, &sflag, &eflag)` inside
-/// arrow_clip — each member resolves its own).
+/// arrow_clip — each member resolves its own).  C's name grammar warns for
+/// an unknown spelling right here, at ROUTING time (splines.c:79), so the
+/// notice precedes every render-time one (DEV-028).
 fn member_arrow_flags(g: &Graph, ei: usize, directed: bool) -> (u32, u32) {
     let e = &g.edges[ei];
-    crate::common::spline::arrow_flags(
+    let (flags, warn) = crate::common::spline::arrow_flags_warned(
         directed,
         e.attrs.get("dir").filter(|v| !v.is_empty()),
         e.attrs.get("arrowhead").filter(|v| !v.is_empty()),
         e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
-    )
+    );
+    if let Some(w) = warn.as_deref() {
+        crate::common::warn_stderr(w);
+    }
+    flags
 }
 
 /// `clip_and_install` for one member edge (splines.c:242-330 over the neato

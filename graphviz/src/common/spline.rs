@@ -148,10 +148,11 @@ pub fn arrow_match_name(name: &str) -> u32 {
 }
 
 thread_local! {
-    // Suppresses the name grammar's warning.  Two port call sites model the
-    // same C `emit_edge` (the render walk and the plain builder, plus the
-    // nop geometry publish that also runs the plain build), so the caller
-    // keeps exactly one of them loud.
+    // Suppresses the name grammar's warning.  The `-Tplain` writer runs the
+    // emit walk and then the plain model build, which replays the same
+    // grammar; that caller keeps the routing-time notice single.  (The walk
+    // itself no longer warns: C's notice comes from arrow_clip at routing
+    // time, so each router raises it - DEV-028.)
     static SUPPRESS_ARROW_WARNINGS: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
 }

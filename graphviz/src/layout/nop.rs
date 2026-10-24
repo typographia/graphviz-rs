@@ -202,13 +202,20 @@ fn nop_init_edges(g: &mut Graph, diag: &mut crate::layout::Diagnostics) {
         .map(|i| {
             let e = &g.edges[i];
             // arrow_flags(e, &stype, &etype) — user_spline's first act
-            // (neatoinit.c:274); the flags ride every parsed group
-            let (sflag, eflag) = crate::common::spline::arrow_flags(
+            // (neatoinit.c:274); the flags ride every parsed group.  It
+            // warns for an unknown spelling, but only after the empty-pos
+            // return (neatoinit.c:271-274), so the notice needs a value
+            let ((sflag, eflag), arrow_warn) = crate::common::spline::arrow_flags_warned(
                 directed,
                 e.attrs.get("dir").filter(|v| !v.is_empty()),
                 e.attrs.get("arrowhead").filter(|v| !v.is_empty()),
                 e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
             );
+            if !e.attrs.get("pos").unwrap_or_default().is_empty()
+                && let Some(w) = arrow_warn
+            {
+                crate::common::warn_stderr(&w);
+            }
             match crate::common::spline::parse_user_spline(
                 e.attrs.get("pos").unwrap_or_default(),
                 sflag,
