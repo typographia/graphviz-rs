@@ -301,6 +301,11 @@ fn non_space(s: &str) -> bool {
 pub struct HtmlDiag {
     /// C's `ctx->warn` (htmllex.c:752): raised by every `agwarningf` site.
     pub warn: bool,
+    /// How many diagnostics this accumulator has raised.  C's `make_label`
+    /// reads `make_html_label`'s return value per call; a shared accumulator
+    /// (dotinit hands one to the main label and then the xlabel) needs the
+    /// per-call delta, which the sticky `warn`/`error` flags cannot give.
+    raises: u32,
     /// C's `ctx->error` (htmllex.c:753): raised by the first fatal site;
     /// `htmlerror`'s guard (htmllex.c:57-59) then silences later ones — the
     /// port fails fast at the first fatal site, which prints the same single
@@ -325,6 +330,7 @@ impl HtmlDiag {
         HtmlDiag {
             warn: false,
             error: false,
+            raises: 0,
             loud,
         }
     }
@@ -332,6 +338,7 @@ impl HtmlDiag {
     /// C `agwarningf`.
     fn warn(&mut self, text: &str) {
         self.warn = true;
+        self.raises += 1;
         if self.loud {
             crate::common::warn_stderr(text);
         }
@@ -343,6 +350,7 @@ impl HtmlDiag {
             return;
         }
         self.error = true;
+        self.raises += 1;
         if self.loud {
             crate::common::err_stderr(text);
         }
@@ -350,6 +358,7 @@ impl HtmlDiag {
 
     /// The unguarded print for `lexerror`'s doubled output.
     fn raw_error(&mut self, text: &str) {
+        self.raises += 1;
         if self.loud {
             crate::common::err_stderr(text);
         }
@@ -361,6 +370,7 @@ impl HtmlDiag {
     /// flag does not rise (ORACLE: `SIDES="lx"` prints the warning alone, no
     /// `in label of` continuation).
     fn raw_warn(&mut self, text: &str) {
+        self.raises += 1;
         if self.loud {
             crate::common::warn_stderr(text);
         }
@@ -379,6 +389,21 @@ impl HtmlDiag {
     /// consumes the sizing walk's [`SIZING_RAISED`] bit on the way out.
     pub fn raised(&self) -> bool {
         self.error || self.warn || SIZING_RAISED.with(|r| r.replace(false))
+    }
+
+    /// `parseHTML`'s `*warn` value: 3 when an error fired, else 1 on any
+    /// warning, else 0.
+    /// A mark for [`Self::since`] - see `raises`.
+    pub fn mark(&self) -> u32 {
+        self.raises
+    }
+
+    /// Whether a diagnostic fired since `mark` - C's per-call read of
+    /// `make_html_label`'s return value, which is what appends the object
+    /// continuation (labels.c:148-159).  Consumes the sizing walk's bit the
+    /// way [`Self::raised`] does.
+    pub fn since(&self, mark: u32) -> bool {
+        self.raises != mark || SIZING_RAISED.with(|r| r.replace(false))
     }
 
     /// `parseHTML`'s `*warn` value: 3 when an error fired, else 1 on any

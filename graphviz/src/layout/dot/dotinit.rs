@@ -245,11 +245,6 @@ fn common_init_node(
     let shape_name = text::late_nnstring_node(g, id, "shape", "ellipse");
     let mut html_diag = shape::html::HtmlDiag::new(true);
     let mut label = make_node_label(g, id, &font, &raw_label, &shape_name, &mut html_diag);
-    // C's `agmaxerr` counts the html label's agerrorf sites for the exit
-    // code (DEV-009); the bytes printed at raise time
-    if html_diag.error {
-        diag.record_count_only(DiagLevel::Err);
-    }
     // `N_xlabel && (str = agxget(n, N_xlabel)) && str[0]` (utils.c:443-447):
     // the record `make_label` made, plus GD_has_labels(agraphof(n)) |=
     // NODE_XLABEL
@@ -272,6 +267,12 @@ fn common_init_node(
             Some(&label.text),
             &mut html_diag,
         ));
+    }
+    // C's `agmaxerr` counts every html `agerrorf` for the exit code
+    // (DEV-009), the xlabel's included - it raises after the main label, so
+    // the check has to follow both `make_label` calls
+    if html_diag.error {
+        diag.record_count_only(DiagLevel::Err);
     }
     let width = text::late_double_node(g, id, "width", shape::DEFAULT_NODE_WIDTH, shape::MIN_NODE_WIDTH);
     let height = text::late_double_node(g, id, "height", shape::DEFAULT_NODE_HEIGHT, shape::MIN_NODE_HEIGHT);

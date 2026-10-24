@@ -178,7 +178,11 @@ pub fn common_init_node(
         // the HTML arm matches the main label's; `\L` reads the just-made
         // main label (utils.c:441 assigns ND_label first).
         let raw_x = g.node_attr(id, "xlabel").unwrap_or("").to_string();
-        let mut xl_diag = crate::common::shape::html::HtmlDiag::new(false);
+        // C's `common_init_node` runs make_label for the xlabel right here
+        // (utils.c:443-447), so its html diagnostics print at init - the
+        // `SilentGuard` rebuilds stay muted, and the render leg re-parses
+        // silently
+        let mut xl_diag = crate::common::shape::html::HtmlDiag::new(!silent());
         xlabel = Some(text::make_node_xlabel(
             g,
             id,
@@ -187,6 +191,9 @@ pub fn common_init_node(
             Some(&label.text),
             &mut xl_diag,
         ));
+        if xl_diag.error {
+            diag.record_count_only(DiagLevel::Err);
+        }
     }
     // utils.c:453 — ND_shape(n)->fns->initfn(n): `record_init` for
     // record/Mrecord, `point_init` for point (its own initfn — the

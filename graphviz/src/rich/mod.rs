@@ -1385,9 +1385,9 @@ fn node_pencolor(graph: &Graph, id: NodeId, scheme: &color::ColorScheme) -> Pain
 /// C: `common_init_node` + the shape `initfn` + `gv_nodesize`.
 ///
 /// `loud` gates the html parse's diagnostics: the port derives html labels
-/// in two passes and C parses once, so the dot pipeline (which parsed
-/// engine-side) re-parses silently here, while the nop pipeline — whose
-/// engine leg sizes no labels — prints here, once.
+/// in two passes and C parses once, so both pipelines re-parse silently
+/// here — dot's engine leg (`dotinit`) and the nop leg (`layout/nop.rs`,
+/// C's `common_init_node`) have already printed.
 fn setup_node(
     graph: &Graph,
     id: NodeId,
@@ -2678,17 +2678,18 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     warn_pagedir_ignored(graph);
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
-    // the nop pipeline's engine leg sizes no labels, so this render-side
-    // parse is the ONLY one — it prints (the loud half of setup_node/edge)
-    // and any error counts into the recorded exit level
+    // the nop engine leg parsed (and printed for) every label and xlabel
+    // already - `layout/nop.rs` runs C's `common_init_node` and
+    // `common_init_edge` before `init_nop` - so this render-side re-parse
+    // stays silent; the recorded error level came from the engine
     let mut error_seen = false;
     let mut nodes: Vec<NodeRt> = (0..graph.iter_nodes().count())
-        .map(|id| setup_node(graph, id, &mut warned, &mut boundary, true, &mut error_seen))
+        .map(|id| setup_node(graph, id, &mut warned, &mut boundary, false, &mut error_seen))
         .collect();
     let mut edges: Vec<EdgeRt> = graph
         .edges
         .iter()
-        .map(|e| setup_edge(graph, e, &mut boundary, true, &mut error_seen))
+        .map(|e| setup_edge(graph, e, &mut boundary, false, &mut error_seen))
         .collect();
 
     // ports (common_init_edge's tail): the shape's portfn on the endpoint

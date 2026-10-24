@@ -244,7 +244,12 @@ summary is implemented at both postproc call sites. Probed individually and
 across 800 corpus engine×graph legs, stderr and exit codes are identical.
 An unparseable record label is likewise closed: `Error: bad label format` is
 raised at layout time, the label re-parses as `\N`, the fallback page matches
-byte for byte and the run exits 1 like C (DEV-006, 2026-10-22).
+byte for byte and the run exits 1 like C (DEV-006, 2026-10-22). An HTML
+label or xlabel is parsed once, at init - the nop family in
+`neato_init_node`/`neato_init_edge` (both before `init_nop`'s position
+check), dot in `dotinit` - so a failing one prints its diagnostic once, at
+C's point in the run, followed by the `in label of node ...` continuation
+and the recorded exit level; the render leg re-parses silently (DEV-023).
 
 **Nondeterministic reference (DEV-004).** `-Tplain` after a non-ASCII first
 quoted character prints freed-buffer garbage in C; the port prints the

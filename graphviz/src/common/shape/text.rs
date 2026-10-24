@@ -274,7 +274,14 @@ pub fn make_node_xlabel(
     diag: &mut super::html::HtmlDiag,
 ) -> TextLabel {
     let html = graph.node(id).attrs.is_html("xlabel");
-    make_html_or_plain_label(graph, id, font, raw, html, l_str, diag)
+    let mark = diag.mark();
+    let out = make_html_or_plain_label(graph, id, font, raw, html, l_str, diag);
+    // labels.c:148-159 - make_label appends the object continuation whenever
+    // make_html_label returned non-zero, warnings included
+    if diag.since(mark) {
+        diag.prev(&format!("in label of node {}\n", graph.node(id).name));
+    }
+    out
 }
 
 /// C `make_label(n, raw, html, false, fi…)` with the html-ness supplied by the

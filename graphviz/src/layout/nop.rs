@@ -94,8 +94,28 @@ pub(crate) fn nop(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Resul
 
     state::add_z(g, ndim, &z_points);
 
-    // `neato_init_node_edge`'s second loop (neatoinit.c:142-145):
-    // `neato_init_edge` → `common_init_edge` → `chkPort`/`portfn`, whose
+    // `neato_init_node_edge`'s second loop (neatoinit.c:142-145) -
+    // `neato_init_edge` -> `common_init_edge`, whose four label records raise
+    // their html diagnostics HERE, before `init_nop`'s position check.  The
+    // records are dropped (the render pass re-derives them); only the bytes
+    // and the recorded exit level survive.  `agfstout`/`agnxtout` order is
+    // the port's (head AGSEQ, edge AGSEQ).
+    {
+        let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); node_len];
+        for (i, e) in g.edges.iter().enumerate() {
+            out_edges[e.tail].push(i);
+        }
+        for list in out_edges.iter_mut() {
+            list.sort_by_key(|&i| (g.edges[i].head, i));
+        }
+        for list in &out_edges {
+            for &i in list {
+                let _ = crate::layout::support::nodeinit::common_init_edge_records(g, i, diag);
+            }
+        }
+    }
+
+    // The same edge loop's `chkPort`/`portfn` half (utils.c:556/:564), whose
     // `unrecognized()` warnings reach stderr here — after every node's
     // `user_pos` diagnostic and before `init_nop`'s position check (probed).
     // Collected rather than printed so a *failing* layout can report them in

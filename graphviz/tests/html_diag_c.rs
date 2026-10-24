@@ -21,9 +21,13 @@ fn oracle() -> Option<PathBuf> {
 }
 
 fn run(dot: &std::path::Path, src: &str) -> std::process::Output {
+    run_args(dot, &["-Tsvg"], src)
+}
+
+fn run_args(dot: &std::path::Path, args: &[&str], src: &str) -> std::process::Output {
     use std::io::Write as _;
     let mut child = Command::new(dot)
-        .arg("-Tsvg")
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -138,5 +142,83 @@ fn html_diagnostics_match_the_reference() {
             String::from_utf8_lossy(&theirs.stderr),
             "{src}: stderr"
         );
+    }
+}
+
+/// DEV-023: every label and xlabel parses ONCE, at init, and its diagnostics
+/// land where C raises them - `neato_init_node`/`neato_init_edge` for the
+/// nop family (`layout/nop.rs` runs C's `common_init_node` and
+/// `common_init_edge`), `dotinit` for dot - with the `in label of ...`
+/// continuation and the recorded exit level.  The render-side re-parse stays
+/// silent, so the block prints once.
+///
+/// The failing node `xlabel` on the dot engine (and on a positioned nop
+/// graph) is NOT pinned here: C's `parseHTML` hands back the parser's partial
+/// label and draws it, where the port falls back to the raw source text -
+/// that half of DEV-023 stays open.
+#[test]
+fn html_diagnostics_are_raised_at_init() {
+    let Some(dot) = oracle() else {
+        panic!("the reference build is required for this pin");
+    };
+    let all = ["dot", "-Knop1", "-Knop2"];
+    let nop = ["-Knop1", "-Knop2"];
+    // (engines, source)
+    let cases: [(&[&str], &str); 11] = [
+        // a node label, a bogus entity, an edge label / xlabel / head / tail
+        (
+            &all,
+            "digraph{a[label=<<B>x</I>>]}",
+        ),
+        (
+            &all,
+            "digraph{a[label=<<TABLE TOOLTIP=\"a&bogus;b\"><TR><TD>x</TD></TR></TABLE>>]}",
+        ),
+        (&all, "digraph{a->b[label=<<B>x</I>>]}"),
+        (&all, "digraph{a->b[xlabel=<<B>x</I>>]}"),
+        (&all, "digraph{a->b[headlabel=<<B>x</I>>]}"),
+        (&all, "digraph{a->b[taillabel=<<B>x</I>>]}"),
+        // the same edge label on a positioned graph (the layout succeeds)
+        (
+            &all,
+            "digraph{node[pos=\"0,0!\"]; a->b[label=<<B>x</I>>]}",
+        ),
+        (
+            &all,
+            "digraph{a[pos=\"0,0!\"]; b[pos=\"1,0!\"]; a->b[label=<<B>x</I>>]}",
+        ),
+        // a failing table xlabel (the fatal arm leaves nothing to draw)
+        (
+            &all,
+            "digraph{a[xlabel=<<TABLE><TR><TD>x</TD></TR></TABLE>>]}",
+        ),
+        // a failing text xlabel: nop draws nothing for the unplaced record
+        (&nop, "digraph{a[xlabel=<<B>x</I>>]}"),
+        (&nop, "digraph{a[xlabel=<<B>x</I>>]; b}"),
+    ];
+    for (engines, src) in cases {
+        for eng in engines {
+            let args: Vec<&str> = if *eng == "dot" {
+                vec!["-Tsvg"]
+            } else {
+                vec![eng, "-Tsvg"]
+            };
+            let ours = run_args(std::path::Path::new(env!("CARGO_BIN_EXE_dot")), &args, src);
+            let theirs = run_args(&dot, &args, src);
+            let label = format!("{args:?} {src:?}");
+            assert_eq!(
+                ours.status.code(),
+                theirs.status.code(),
+                "{label}: exit code (ours {:?} vs theirs {:?})",
+                String::from_utf8_lossy(&ours.stderr),
+                String::from_utf8_lossy(&theirs.stderr),
+            );
+            assert_eq!(ours.stdout, theirs.stdout, "{label}: stdout");
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stderr),
+                String::from_utf8_lossy(&theirs.stderr),
+                "{label}: stderr"
+            );
+        }
     }
 }
