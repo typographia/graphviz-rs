@@ -147,10 +147,26 @@ pub fn arrow_match_name(name: &str) -> u32 {
     arrow_match_name_warned(name).0
 }
 
+thread_local! {
+    // Suppresses the name grammar's warning.  Two port call sites model the
+    // same C `emit_edge` (the render walk and the plain builder, plus the
+    // nop geometry publish that also runs the plain build), so the caller
+    // keeps exactly one of them loud.
+    static SUPPRESS_ARROW_WARNINGS: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+/// Selects whether [`arrow_match_name_warned`] returns its message; returns
+/// the previous setting.
+pub fn suppress_arrow_warnings(v: bool) -> bool {
+    SUPPRESS_ARROW_WARNINGS.with(|c| c.replace(v))
+}
+
 /// [`arrow_match_name`] with C's `agwarningf` surfacing
 /// (arrows.c:206: `Arrow type "%s" unknown - ignoring\n`) — the accumulated
 /// slots survive, exactly like C's early return.
 pub fn arrow_match_name_warned(name: &str) -> (u32, Option<String>) {
+    let quiet = SUPPRESS_ARROW_WARNINGS.with(|c| c.get());
     let mut flag: u32 = 0;
     let mut rest = name;
     let mut i = 0usize;
@@ -161,7 +177,7 @@ pub fn arrow_match_name_warned(name: &str) -> (u32, Option<String>) {
             // C: warn + `return` — the accumulated slots survive
             return (
                 flag,
-                Some(format!("Arrow type \"{rest}\" unknown - ignoring\n")),
+                (!quiet).then(|| format!("Arrow type \"{rest}\" unknown - ignoring\n")),
             );
         }
         if f == ARR_TYPE_GAP && i == 3 {

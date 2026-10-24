@@ -340,6 +340,10 @@ impl Job {
     /// semantics are kept), but nothing is written — so the file exists
     /// **empty** where C's render would have filled it. Documented deviation.
     pub fn render(&self, g: &mut Graph, w: &mut dyn io::Write) -> io::Result<()> {
+        // the device's `knowncolors` table (gvrender_resolve_color,
+        // gvrender.c:188-210): only the SVG device has one, and it changes
+        // which names reach colorxlate (see `color::resolve`)
+        crate::rich::color::set_device_known_colors(matches!(self.format, Format::Svg));
         let mode = match self.format {
             Format::Canon => write::Mode::Canon,
             // FORMAT_DOT's `dot_begin_graph` hook (gvrender_core_dot.c:404):
@@ -349,7 +353,12 @@ impl Job {
                 // `plain::build`'s nop branch); publish it into the Layout
                 // rows `attach_attrs` reads (C's attach reads ND_coord /
                 // ED_spl / GD_bb, which every engine has by then)
-                crate::render::plain::publish_nop_geometry(g)?;
+                // the plain model build also runs emit_edge's arrow grammar;
+                // the emit walk below is the loud copy (C runs emit_edge once)
+                let prev = crate::common::spline::suppress_arrow_warnings(true);
+                let published = crate::render::plain::publish_nop_geometry(g);
+                crate::common::spline::suppress_arrow_warnings(prev);
+                published?;
                 crate::render::plain::attach_attrs(g, self.y_invert);
                 // attach_attrs_and_arrows' tail (output.c:403-405)
                 crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
@@ -367,9 +376,14 @@ impl Job {
                 }
                 return Ok(());
             }
-            Format::Plain => return crate::render::plain::render_plain(g, w, self.y_invert, false),
+            Format::Plain => {
+                // FORMAT_PLAIN's begin_graph hook is empty (gvrender_core_dot.c:412-414)
+                self.emit_walk(g);
+                return self.plain_quiet(g, w, false);
+            }
             Format::PlainExt => {
-                return crate::render::plain::render_plain(g, w, self.y_invert, true);
+                self.emit_walk(g);
+                return self.plain_quiet(g, w, true);
             }
             Format::Other(_) => {
                 return Err(io::Error::other(format!(
@@ -380,7 +394,44 @@ impl Job {
         };
         // FORMAT_CANON's begin_graph hook (gvrender_core_dot.c:407-409)
         crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
+        self.emit_walk(g);
         write::agwrite_mode(g, w, mode)
+    }
+
+    /// The generic emit walk's diagnostics, for the writers that do not
+    /// build the display list themselves.
+    ///
+    /// gvRenderJobs always goes through emit_graph/emit_page (emit.c:3717,
+    /// :3620): the device's own callbacks only decide what *bytes* come
+    /// out, while the walk itself -- setColorScheme, the per-node/edge
+    /// gvrender_set_pencolor/set_fillcolor resolution, parseSegs, the
+    /// cluster continuation -- is shared by every device.  So
+    /// -Tdot/-Tgv/-Tcanon/-Tplain print the same draw-time diagnostics as
+    /// -Tsvg, and a parseSegs failure sets the same exit code.  The port's
+    /// walk is the display-list build (the SVG device's only source); here
+    /// the list is dropped after the build, which leaves exactly the
+    /// stderr/exit-code channel.
+    /// [`crate::render::plain::render_plain`] with the arrow-name warning
+    /// suppressed: its model build replays `emit_edge`'s grammar, which the
+    /// emit walk already reported.
+    fn plain_quiet(&self, g: &Graph, w: &mut dyn io::Write, ext: bool) -> io::Result<()> {
+        let prev = crate::common::spline::suppress_arrow_warnings(true);
+        let out = crate::render::plain::render_plain(g, w, self.y_invert, ext);
+        crate::common::spline::suppress_arrow_warnings(prev);
+        out
+    }
+
+    fn emit_walk(&self, g: &Graph) {
+        let rich = if g.layout.nop_level == 0 {
+            crate::rich::from_graph_post_dot(g)
+        } else {
+            crate::rich::from_graph_post_nop(g)
+        };
+        if rich.error_seen {
+            self.diagnostics
+                .borrow_mut()
+                .record_count_only(crate::layout::DiagLevel::Err);
+        }
     }
 }
 

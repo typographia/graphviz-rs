@@ -20,6 +20,31 @@
 //! [`c_strcasecmp`] (ASCII only, locale independent).
 
 use super::color_names::COLOR_LIB;
+use std::cell::Cell;
+
+thread_local! {
+    /// Whether the device in use declares a `knowncolors` table
+    /// (`gvrender_resolve_color`, gvrender.c:188-210).  SVG does
+    /// (`svg_knowncolors`); the dot/canon/plain devices leave it NULL, so
+    /// every name goes through `colorxlate` there.  The difference is only
+    /// observable through the unknown-color warning: under a colorscheme that
+    /// cannot resolve a known name (e.g. `colorscheme=nosuchscheme` +
+    /// `transparent`) the NULL-list devices warn and the SVG device does not.
+    static DEVICE_KNOWN_COLORS: Cell<bool> = const { Cell::new(true) };
+}
+
+/// Selects the device half of [`resolve`]; returns the previous setting.
+pub fn set_device_known_colors(v: bool) -> bool {
+    DEVICE_KNOWN_COLORS.with(|c| c.replace(v))
+}
+
+/// Whether the active device declares `knowncolors`.  For the devices this
+/// build renders (SVG vs dot/canon/plain/gv) this is also the
+/// `GVDEVICE_DOES_TRUECOLOR` bit — the SVG device has both, the others
+/// neither — which `emit_background` needs (emit.c:1489-1497).
+pub fn device_has_known_colors() -> bool {
+    DEVICE_KNOWN_COLORS.with(|c| c.get())
+}
 
 /// C: `gvcolor_t` reduced to the two types the SVG device can hold
 /// (`COLOR_STRING`, `RGBA_BYTE`).
@@ -346,7 +371,7 @@ fn hsv2rgb(h: f64, s: f64, v: f64) -> (f64, f64, f64) {
 /// against the device's known colors and `colorxlate`.
 pub fn resolve(scheme: &ColorScheme, name: &str) -> GvColor {
     let first = name.split(':').next().unwrap_or(name);
-    if known_color_index(first).is_some() {
+    if DEVICE_KNOWN_COLORS.with(|c| c.get()) && known_color_index(first).is_some() {
         // a known name skips colorxlate: the stored string is the caller's
         // buffer, i.e. the full list and the user's case
         return GvColor::String(std::borrow::Cow::Owned(name.to_string()));

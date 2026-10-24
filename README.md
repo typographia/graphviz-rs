@@ -256,6 +256,8 @@ than the raw source reaching the page (DEV-023). Unrecognized port names
 (`a:foo->b`) warn on every engine: neato and fdp replay the same `chkPort`
 walk as dot and nop, in `agfstout` order (DEV-024).
 
+The emit walk's draw-time diagnostics reach every writer: @@-Tdot@@/@@-Tgv@@/@@-Tcanon@@/@@-Tplain@@ run the same walk as @@-Tsvg@@ before writing, so the unknown-color notice, @@parseSegs@@' messages and the @@in cluster@@/@@in edge@@ continuations print there too, and a malformed color list exits 1 (DEV-013). The setup follows @@emit_graph@@'s breadth-first order, an `invis` node never resolves its colors, the background and root label resolve before the objects, and the device `knowncolors` table is modelled per format. An edge color carrying both `;` and `:` is `multicolor`: one pen color per arc-length fraction (the segmented draw, `Bezier`/`splitBSpline`), the arrows in the first and last color, and the `in edge` continuation with the DEFAULT_COLOR fallback when the list is malformed. Cluster diagnostics are the one ordering residue (DEV-026).
+
 **Nondeterministic reference (DEV-004).** `-Tplain` after a non-ASCII first
 quoted character prints freed-buffer garbage in C; the port prints the
 decoded text. Shape-matched, not byte-matched; the sweep's 8 skips are this

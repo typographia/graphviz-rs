@@ -1279,6 +1279,16 @@ pub struct EdgeRt {
     /// run's color scheme (C resolves each word through
     /// `gvrender_set_pencolor` inside the parallel loop)
     pub color_paints: Vec<Paint>,
+    /// C's `numc` (emit.c:2381): the `:` separators in the raw `color`.  It
+    /// decides the parallel-Bézier draw and its `numc2` offset even when the
+    /// list collapsed to one color — a failed `multicolor` keeps `numc` from
+    /// the raw string while drawing DEFAULT_COLOR (emit.c:2396-2401).
+    pub parallel_numc: usize,
+    /// `multicolor`'s segments (emit.c:1973-2050): set only when the raw
+    /// color carried BOTH `;` and `:` and `parseSegs` returned segments, in
+    /// which case C draws one pen color per arc-length fraction and returns
+    /// before the single-color path.
+    pub multi_segs: Option<Vec<ColorSeg>>,
     pub style: NodeStyle,
     pub colors: ObjectColors,
     /// the edge's own `ColorScheme` (emit.c:3068)
@@ -1687,7 +1697,14 @@ fn setup_node(
     // only one), and `frac` shifts both stops.  `point` never takes this
     // path (point_gencode, shapes.c:3284).
     let mut gradient: Option<Gradient> = None;
-    let fill = if shape.name() == "point" {
+    // emit_node's `invis` check (emit.c:1816-1821) returns before
+    // emit_begin_node, so an invisible node's colors are never resolved and
+    // its fill list never reaches parseSegs: no warning, no error, no exit
+    // bit.  Nothing is drawn from these paints either.
+    let invisible = style.invisible;
+    let fill = if invisible {
+        Paint::Str(DEFAULT_FILL.into())
+    } else if shape.name() == "point" {
         // point_gencode (shapes.c:3284) — `findFillDflt(n, "black")`
         let fillcolor = text::late_nnstring_node(graph, id, "fillcolor", "");
         let name = if !fillcolor.is_empty() {
@@ -1750,7 +1767,11 @@ fn setup_node(
         style,
         colors: ObjectColors {
             fill,
-            stroke: node_pencolor(graph, id, scheme),
+            stroke: if invisible {
+                Paint::Str(DEFAULT_COLOR.into())
+            } else {
+                node_pencolor(graph, id, scheme)
+            },
         },
         gradient,
         scheme: scheme.clone(),
@@ -2042,7 +2063,40 @@ fn setup_edge(
     // business: the dot path fills them from the emit rows
     // ([`from_graph_post_dot`]); the nop path keeps the M0 refusal below.
     let color_name = e.attrs.get("color").unwrap_or("").to_string();
-    let stroke = if color_name.is_empty() {
+    // emit.c:2374-2390: the ':' and ';' counts decide between the three edge
+    // color modes.  A color with BOTH separators is a multicolor list
+    // (`multicolor`, emit.c:1973-2050): the whole string goes through
+    // parseSegs, a malformed fraction is the ERROR class (message + exit 1,
+    // output still written) with the `in edge` continuation, and a good list
+    // draws one pen color per arc-length fraction ([`emit_multicolor_edges`]).
+    // A failed list keeps C's DEFAULT_COLOR fallback through the parallel
+    // draw (its raw `numc` still applies).
+    let numsemi = color_name.matches(';').count();
+    let numc = color_name.matches(':').count();
+    let multicolor = numsemi > 0 && numc > 0;
+    let mut multicolor_fallback = false;
+    let mut multi_segs: Option<Vec<ColorSeg>> = None;
+    if multicolor {
+        let (segs, rv) = parse_segs(&color_name);
+        multi_segs = segs;
+        // 1/2 mean "no segments": multicolor returns 1 and the caller falls
+        // back to DEFAULT_COLOR (emit.c:1987-1994, :2396-2401)
+        multicolor_fallback = rv == 1 || rv == 2;
+        if rv > 1 {
+            let sep = if matches!(graph.kind, GraphKind::Digraph) {
+                " -> "
+            } else {
+                " -- "
+            };
+            crate::common::prev_stderr(&format!(
+                "in edge {}{}{}\n",
+                graph.node(e.tail).name,
+                sep,
+                graph.node(e.head).name
+            ));
+        }
+    }
+    let stroke = if color_name.is_empty() || multicolor {
         to_paint(color::resolve(scheme, DEFAULT_COLOR))
     } else {
         to_paint(color::resolve(scheme, &color_name))
@@ -2055,6 +2109,14 @@ fn setup_edge(
     // own inside the parallel draw
     let color_paints: Vec<Paint> = if color_name.is_empty() {
         Vec::new()
+    } else if multicolor {
+        // a failed multicolor still takes the parallel draw with the raw
+        // `numc` and the DEFAULT_COLOR fallback (emit.c:2396-2401, :2444)
+        if multicolor_fallback {
+            vec![to_paint(color::resolve(scheme, DEFAULT_COLOR))]
+        } else {
+            Vec::new()
+        }
     } else {
         color_name
             .split(':')
@@ -2074,6 +2136,8 @@ fn setup_edge(
         spl: Vec::new(),
         color_raw: color_name.clone(),
         color_paints,
+        parallel_numc: numc,
+        multi_segs,
         style,
         colors: ObjectColors { fill, stroke },
         penwidth,
@@ -2668,10 +2732,58 @@ fn make_cluster_label(graph: &Graph, path: &[usize]) -> Option<GraphLabel> {
     })
 }
 
+/// The render-side object setup in `emit_graph`'s breadth-first walk order
+/// (emit.c:3555-3562): a node, then for each of its out-edges the head node
+/// and the edge.  The draw-time diagnostics (unknown colors, `parseSegs`)
+/// fire from `emit_node`/`emit_edge_graphics` in this order, and a node that
+/// was already emitted is not resolved a second time, so the setup has to
+/// follow the walk rather than run nodes-then-edges.
+fn setup_objects(
+    graph: &Graph,
+    warned: &mut Vec<String>,
+    boundary: &mut Option<String>,
+    error_seen: &mut bool,
+) -> (Vec<NodeRt>, Vec<EdgeRt>) {
+    let n_nodes = graph.iter_nodes().count();
+    let mut nodes: Vec<Option<NodeRt>> = (0..n_nodes).map(|_| None).collect();
+    let mut edges: Vec<Option<EdgeRt>> = graph.edges.iter().map(|_| None).collect();
+    // `agfstout`/`agnxtout`: per tail, ascending (head AGSEQ, edge AGSEQ)
+    let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
+    for (ei, e) in graph.edges.iter().enumerate() {
+        out_edges[e.tail].push(ei);
+    }
+    for list in out_edges.iter_mut() {
+        list.sort_by_key(|&ei| (graph.edges[ei].head, ei));
+    }
+    for id in 0..n_nodes {
+        if nodes[id].is_none() {
+            nodes[id] = Some(setup_node(graph, id, warned, boundary, false, error_seen));
+        }
+        for &ei in &out_edges[id] {
+            let head = graph.edges[ei].head;
+            if nodes[head].is_none() {
+                nodes[head] = Some(setup_node(graph, head, warned, boundary, false, error_seen));
+            }
+            if edges[ei].is_none() {
+                edges[ei] = Some(setup_edge(graph, &graph.edges[ei], boundary, false, error_seen));
+            }
+        }
+    }
+    (
+        nodes.into_iter().map(|n| n.expect("every node is set up")).collect(),
+        edges.into_iter().map(|e| e.expect("every edge is set up")).collect(),
+    )
+}
+
 pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // gvRenderJobs runs init_job_pagination (emit.c:4294) before the emit
     // walk, so the pagedir warning precedes every emit-time warning
     warn_pagedir_ignored(graph);
+    // emit_page resolves the background before any object (emit.c:3648-3653)
+    let bg = background_paint(graph);
+    // ... then draws the root label, whose fontcolor resolves before
+    // emit_view's clusters and objects (emit.c:3653-3655, :1892)
+    graph_label_font_diag(graph);
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
     // the nop engine leg parsed (and printed for) every label and xlabel
@@ -2679,14 +2791,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // `common_init_edge` before `init_nop` - so this render-side re-parse
     // stays silent; the recorded error level came from the engine
     let mut error_seen = false;
-    let mut nodes: Vec<NodeRt> = (0..graph.iter_nodes().count())
-        .map(|id| setup_node(graph, id, &mut warned, &mut boundary, false, &mut error_seen))
-        .collect();
-    let mut edges: Vec<EdgeRt> = graph
-        .edges
-        .iter()
-        .map(|e| setup_edge(graph, e, &mut boundary, false, &mut error_seen))
-        .collect();
+    let (mut nodes, mut edges) = setup_objects(graph, &mut warned, &mut boundary, &mut error_seen);
 
     // ports (common_init_edge's tail): the shape's portfn on the endpoint
     for (i, e) in graph.edges.iter().enumerate() {
@@ -3160,7 +3265,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         &mut prefix,
         &mut boundary,
     );
-    let prims = emit_prefixed(graph, &nodes, &edges, page.clip, prefix);
+    let prims = emit_prefixed(graph, &nodes, &edges, page.clip, bg, prefix);
 
     // initObjMapData on the root graph (emit.c:320-341): the anchor rides
     // href/URL, tooltip, target — every value substituted as a graph object
@@ -3233,20 +3338,18 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     // gvRenderJobs runs init_job_pagination (emit.c:4294) before the emit
     // walk, so the pagedir warning precedes every emit-time warning
     warn_pagedir_ignored(graph);
+    // emit_page resolves the background before any object (emit.c:3648-3653)
+    let bg = background_paint(graph);
+    // ... then draws the root label, whose fontcolor resolves before
+    // emit_view's clusters and objects (emit.c:3653-3655, :1892)
+    graph_label_font_diag(graph);
     let mut warned: Vec<String> = Vec::new();
     let mut boundary: Option<String> = None;
     // the dot pipeline parsed (and printed for) every html label engine-side
     // (dotinit's make_node_label / common_init_edge); this render-side
     // re-parse stays silent
     let mut error_seen = false;
-    let mut nodes: Vec<NodeRt> = (0..graph.iter_nodes().count())
-        .map(|id| setup_node(graph, id, &mut warned, &mut boundary, false, &mut error_seen))
-        .collect();
-    let mut edges: Vec<EdgeRt> = graph
-        .edges
-        .iter()
-        .map(|e| setup_edge(graph, e, &mut boundary, false, &mut error_seen))
-        .collect();
+    let (mut nodes, mut edges) = setup_objects(graph, &mut warned, &mut boundary, &mut error_seen);
 
     // ND_coord: the placed row (points, already translated by
     // dotneato_postprocess).  A node the engine did not place reads the
@@ -3430,7 +3533,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
         }
     };
 
-    let prims = emit_prefixed(graph, &nodes, &edges, page.clip, prefix);
+    let prims = emit_prefixed(graph, &nodes, &edges, page.clip, bg, prefix);
 
     RichResult {
         page,
@@ -6279,10 +6382,10 @@ fn html_fill(
 }
 
 /// A parsed `color;frac:color;frac` list (C's `colorsegs_t`).
-struct ColorSeg {
-    color: Option<String>,
-    t: f64,
-    has_fraction: bool,
+pub struct ColorSeg {
+    pub color: Option<String>,
+    pub t: f64,
+    pub has_fraction: bool,
 }
 
 /// C: `tok` (util/tokenize.h) with `":"` separators — the first token is
@@ -7004,7 +7107,7 @@ fn emit_parallel_color_edges(out: &mut Vec<Prim>, e: &EdgeRt, penwidth: f64) {
     const SEP: f64 = 2.0; // emit.c:2364
     // C's numc counts the ':' SEPARATORS (emit.c:2381-2385), one fewer than
     // the colors themselves
-    let numc = e.color_paints.len() - 1;
+    let numc = e.parallel_numc;
     let numc2 = (2.0 + numc as f64) / 2.0;
     let colors = &e.color_paints;
     let headcolor = &colors[0];
@@ -7075,6 +7178,149 @@ fn emit_parallel_color_edges(out: &mut Vec<Prim>, e: &EdgeRt, penwidth: f64) {
     }
 }
 
+/// C `Bezier` (utils.c:175-205): de Casteljau on one cubic at `t`, writing
+/// the left and right control polygons.
+fn bezier_split(v: &[Pt], t: f64) -> ([Pt; 4], [Pt; 4]) {
+    let mut vt = [[(0.0f64, 0.0f64); 4]; 4];
+    for j in 0..4 {
+        vt[0][j] = v[j];
+    }
+    for i in 1..4 {
+        for j in 0..(4 - i) {
+            vt[i][j] = (
+                (1.0 - t) * vt[i - 1][j].0 + t * vt[i - 1][j + 1].0,
+                (1.0 - t) * vt[i - 1][j].1 + t * vt[i - 1][j + 1].1,
+            );
+        }
+    }
+    let left = [vt[0][0], vt[1][0], vt[2][0], vt[3][0]];
+    let right = [vt[3][0], vt[2][1], vt[1][2], vt[0][3]];
+    (left, right)
+}
+
+/// C `splitBSpline` (emit.c:1917-1968): split at fraction `t` of the
+/// polyline-approximated arc length.  A multi-cubic spline keeps whole cubics
+/// on either side and splits only the one that contains `t`.
+fn split_bspline(bz: &[Pt], t: f64) -> (Vec<Pt>, Vec<Pt>) {
+    let cnt = (bz.len() - 1) / 3;
+    if cnt == 1 {
+        let (l, r) = bezier_split(bz, t);
+        return (l.to_vec(), r.to_vec());
+    }
+    let mut lens = vec![0.0f64; cnt];
+    let mut sum = 0.0;
+    for i in 0..cnt {
+        let p = &bz[3 * i..3 * i + 4];
+        lens[i] = spline::dist(p[0], p[1])
+            + spline::dist(p[1], p[2])
+            + spline::dist(p[2], p[3]);
+        sum += lens[i];
+    }
+    let len = t * sum;
+    sum = 0.0;
+    let mut i = 0usize;
+    while i < cnt {
+        sum += lens[i];
+        if sum >= len {
+            break;
+        }
+        i += 1;
+    }
+    // t < 1 makes the loop stop before cnt; C would index out of bounds
+    // otherwise, so this clamp is unreachable in C's domain
+    i = i.min(cnt - 1);
+    let mut left: Vec<Pt> = bz[..3 * (i + 1) + 1].to_vec();
+    let mut right: Vec<Pt> = bz[3 * i..].to_vec();
+    let last = lens[i];
+    let r = (len - (sum - last)) / last;
+    let (l, rr) = bezier_split(&bz[3 * i..3 * i + 4], r);
+    left[3 * i..3 * i + 4].copy_from_slice(&l);
+    right[..4].copy_from_slice(&rr);
+    (left, right)
+}
+
+/// emit.c:1973-2050 `multicolor`: one pen color per arc-length fraction, the
+/// split at each segment boundary, then the arrows in the first/last color.
+fn emit_multicolor_edges(out: &mut Vec<Prim>, e: &EdgeRt, segs: &[ColorSeg], penwidth: f64) {
+    let paint_of = |c: &str| to_paint(color::resolve(&e.scheme, c));
+    for spl in &e.spl {
+        let bz: Vec<Pt> = spl.list.clone();
+        let mut left = 1.0f64;
+        let mut first = true;
+        let mut right: Vec<Pt> = Vec::new();
+        let mut endcolor: Option<String> = segs.first().and_then(|s| s.color.clone());
+        for seg in segs {
+            let Some(c) = seg.color.as_deref() else { break };
+            // C resolves the pen BEFORE the zero-length skip
+            let paint = paint_of(c);
+            left -= seg.t;
+            endcolor = Some(c.to_string());
+            if seg.t.abs() < 1e-5 {
+                continue;
+            }
+            if first {
+                first = false;
+                let (l, r) = split_bspline(&bz, seg.t);
+                out.push(Prim::Path {
+                    pts: l,
+                    style: Style::shape(
+                        e.colors.fill.clone(),
+                        paint,
+                        penwidth,
+                        e.style.pen(),
+                    ),
+                    filled: false,
+                });
+                right = r;
+                if left.abs() < 1e-5 {
+                    break;
+                }
+            } else if left.abs() < 1e-5 {
+                out.push(Prim::Path {
+                    pts: right.clone(),
+                    style: Style::shape(
+                        e.colors.fill.clone(),
+                        paint,
+                        penwidth,
+                        e.style.pen(),
+                    ),
+                    filled: false,
+                });
+                break;
+            } else {
+                let (l, r) = split_bspline(&right, seg.t / (left + seg.t));
+                out.push(Prim::Path {
+                    pts: l,
+                    style: Style::shape(
+                        e.colors.fill.clone(),
+                        paint,
+                        penwidth,
+                        e.style.pen(),
+                    ),
+                    filled: false,
+                });
+                right = r;
+            }
+        }
+        if spl.sflag != 0 {
+            let c = segs
+                .first()
+                .and_then(|s| s.color.as_deref())
+                .unwrap_or(DEFAULT_COLOR);
+            let p = paint_of(c);
+            let style = Style::shape(p.clone(), p, penwidth, Pen::Solid);
+            arrow_prims(out, spl.sp, spl.list[0], e.arrowsize, penwidth, spl.sflag, &style);
+        }
+        if spl.eflag != 0 {
+            let c = endcolor.as_deref().unwrap_or(DEFAULT_COLOR);
+            let p = paint_of(c);
+            let style = Style::shape(p.clone(), p, penwidth, Pen::Solid);
+            let last = spl.list[spl.list.len() - 1];
+            arrow_prims(out, spl.ep, last, e.arrowsize, penwidth, spl.eflag, &style);
+        }
+    }
+}
+
 /// The edge's prims in the two groups `emit_end_edge` draws them: the spline
 /// (inside the whole-edge anchor when that fired, emit.c:2877-2878) and the
 /// labels (AFTER `end_anchor`, emit.c:2937-2953).
@@ -7088,10 +7334,19 @@ fn emit_edge_prims(
         return (Vec::new(), labels);
     }
     let penwidth = e.style.drawn_penwidth(e.penwidth, e.penwidth_set);
+    // `multicolor` returns 0 and emit_edge_graphics jumps to `done`
+    // (emit.c:2396-2401): the segmented draw replaces both the single and
+    // the parallel forms
+    if let Some(segs) = &e.multi_segs {
+        let mut out = Vec::new();
+        emit_multicolor_edges(&mut out, e, segs, penwidth);
+        emit_edge_labels(&mut labels, e, ctx, st);
+        return (out, labels);
+    }
     // emit.c:2452 — "if more than one color - then generate parallel
     // Béziers, one per color"; the arrows take colors[0] for the head and
     // colors[1] (or colors[0]) for the tail (emit.c:2507-2521)
-    if e.color_paints.len() > 1 {
+    if e.parallel_numc > 0 && !e.color_paints.is_empty() {
         let mut out = Vec::new();
         emit_parallel_color_edges(&mut out, e, penwidth);
         emit_edge_labels(&mut labels, e, ctx, st);
@@ -7398,13 +7653,13 @@ fn spline_bb(spl: &spline::Bezier) -> (Pt, Pt) {
     bb
 }
 
-/// C: `emit_background` — the page rectangle.
-fn emit_background(
-    out: &mut Vec<Prim>,
-    graph: &Graph,
-    clip: (Pt, Pt),
-    scheme: &color::ColorScheme,
-) {
+/// `emit_background`'s color work (emit.c:1478-1526), split out so the
+/// resolution — and its unknown-color warnings — runs in `emit_page`'s order,
+/// before the graph label, the clusters and every node/edge.  `None` means
+/// the page paints nothing (a truecolor device with `bgcolor=transparent`).
+fn background_paint(graph: &Graph) -> Option<(Paint, Option<Gradient>)> {
+    let scheme = colorscheme_of(graph);
+    let scheme = &scheme;
     let bgcolor = graph
         .attr(&[], AttrCat::Graph, "bgcolor")
         .unwrap_or("")
@@ -7414,9 +7669,15 @@ fn emit_background(
     } else {
         bgcolor.clone()
     };
-    // truecolor device: a transparent background paints nothing
+    // truecolor device: a transparent background paints nothing.  A device
+    // without truecolor rewrites it to white and still resolves the
+    // `transparent` pen (emit.c:1489-1497), so the unknown-color warning
+    // fires there.
     if spec == "transparent" {
-        return;
+        if !color::device_has_known_colors() {
+            let _ = color::resolve(scheme, "transparent");
+        }
+        return None;
     }
     // emit_background's gradient arm (emit.c:1497-1519): the canvas box is
     // filled with the list's first color and its partner is the second stop;
@@ -7443,6 +7704,38 @@ fn emit_background(
     } else {
         to_paint(color::resolve(scheme, &spec))
     };
+    // gvrender_set_pencolor(job, "transparent") always follows the fill
+    // (emit.c:1506-1507, :1522-1523); the SVG Prim carries it as a literal,
+    // but the resolution — and its unknown-color warning — still happens.
+    // (The default "white" fill is special-cased in resolveColor, so only
+    // the pen can warn here.)
+    let _ = color::resolve(scheme, "transparent");
+    Some((fill, gradient))
+}
+
+/// `emit_label`'s pen resolution for the root graph label (emit.c:1892):
+/// `gvrender_set_pencolor(job, lp->fontcolor)` with the page's scheme.  The
+/// Prim build resolves it again (the unknown-name notice is once-guarded), so
+/// this early call only fixes the warning's position in emit_page's order.
+fn graph_label_font_diag(graph: &Graph) {
+    if graph
+        .attr(&[], AttrCat::Graph, "label")
+        .is_none_or(str::is_empty)
+    {
+        return;
+    }
+    let scheme = colorscheme_of(graph);
+    let font = text::graph_font(graph);
+    let _ = color::resolve(&scheme, &font.color);
+}
+
+/// C: `emit_background` — the page rectangle.
+fn emit_background(
+    out: &mut Vec<Prim>,
+    clip: (Pt, Pt),
+    bg: Option<(Paint, Option<Gradient>)>,
+) {
+    let Some((fill, gradient)) = bg else { return };
     let (ll, ur) = clip;
     out.push(Prim::Polygon {
         pts: vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)],
@@ -7623,11 +7916,11 @@ fn emit_prefixed(
     nodes: &[NodeRt],
     edges: &[EdgeRt],
     clip: (Pt, Pt),
+    bg: Option<(Paint, Option<Gradient>)>,
     prefix: Vec<Prim>,
 ) -> Vec<Prim> {
-    let scheme = colorscheme_of(graph);
     let mut out: Vec<Prim> = Vec::new();
-    emit_background(&mut out, graph, clip, &scheme);
+    emit_background(&mut out, clip, bg);
     out.extend(prefix);
     // C: `agfstout`/`agnxtout` walk `g->e_seq`, a Dttree on `agedgeseqcmpf`
     // (cgraph/edge.c:381-396): per tail, out-edges in ascending

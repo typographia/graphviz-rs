@@ -2484,3 +2484,66 @@ fn svg_anchors_match_the_reference() {
         );
     }
 }
+
+/// DEV-013: the emit walk's draw-time diagnostics reach every writer.
+///
+/// gvRenderJobs always runs emit_graph/emit_page; only the device's callbacks
+/// differ, so the unknown-color notice, parseSegs' messages and their
+/// continuations land on stderr for -Tdot/-Tgv/-Tcanon/-Tplain exactly as for
+/// -Tsvg, and a malformed color list exits 1 everywhere.  The walk order also
+/// matters: the background precedes the graph label, clusters precede nodes,
+/// and nodes/edges follow the breadth-first walk.
+#[test]
+fn draw_diagnostics_reach_every_writer() {
+    let Some(dot) = oracle() else { return };
+    let sources = [
+        // a malformed fill list on a filled node / a striped cluster
+        "digraph { a [style=filled, fillcolor=\"red;x:blue\"]; }",
+        "digraph { subgraph cluster_x { style=striped; fillcolor=\"red;x:blue\"; c } }",
+        // the valid forms stay silent
+        "digraph { a [style=filled, fillcolor=\"red;0.5:blue\"]; }",
+        "digraph { subgraph cluster_x { style=filled; fillcolor=\"red;0.5:blue\"; c } }",
+        // unknown names: node, edge, cluster, background
+        "digraph { a [style=filled, fillcolor=nosuchcolor]; }",
+        "digraph { a -> b [color=nosuchcolor]; }",
+        "digraph { subgraph cluster_x { color=nosuchcolor; c } }",
+        "digraph { bgcolor=nosuchcolor; a }",
+        // the device's knowncolors table: SVG knows transparent, the other
+        // devices send it through colorxlate, which fails under this scheme
+        "digraph { colorscheme=nosuchscheme; a [color=transparent] }",
+        "digraph { colorscheme=nosuchscheme; a }",
+        // an invisible node never resolves its colors (emit_node returns early)
+        "digraph { a [style=invis, color=nosuchcolor] }",
+        // the edge multicolor branch: only a color with BOTH separators goes
+        // through parseSegs, and a failure keeps the parallel draw
+        "digraph { a -> b [color=\"red;x:blue\"]; }",
+        "digraph { a -> b [color=\"red;0.5:blue\"]; }",
+        "digraph { a -> b [color=\"red:blue\"]; }",
+        // a failed multicolor keeps the raw colon count for the offset draw
+        "digraph { a -> b [color=\"red;x:blue\"]; c [style=filled, fillcolor=nosuchcolor] }",
+        // the background's transparent pen resolves before any object color
+        "digraph { bgcolor=nosuchbg; a [color=nosuchnode] }",
+        // gradient list diagnostics
+        "digraph { a [style=filled, fillcolor=\"red;0.5:green;0.3:blue\"]; }",
+        "digraph { a [style=filled, fillcolor=\"red;0.5:green;0.9:blue\"]; }",
+        "digraph { a [style=filled, fillcolor=\"red;\"]; }",
+    ];
+    for fmt in ["svg", "dot", "canon", "plain", "gv"] {
+        let flag = format!("-T{fmt}");
+        for src in sources {
+            let ours = run_dot(&[&flag], src.as_bytes());
+            let theirs = run_ref(&dot, &[&flag], src.as_bytes());
+            assert_eq!(code(&ours), code(&theirs), "{fmt} {src}");
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stderr),
+                String::from_utf8_lossy(&theirs.stderr),
+                "{fmt} {src}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "{fmt} {src}"
+            );
+        }
+    }
+}
