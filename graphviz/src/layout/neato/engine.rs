@@ -118,6 +118,12 @@ fn neato_layout_inner(
     // ports) — the common_init_node slice runs here, where C's
     // neato_init_node_edge runs it
     let mut router_tables = crate::layout::neato::router::RouterTables::build(g, &mut ctx.diagnostics);
+    // `common_init_edge`'s `chkPort`/`portfn` half (utils.c:556/:564): the
+    // unrecognized-port warnings, raised per out-edge after the label
+    // records (the same walk `collect_unrecognized_ports` replays)
+    for w in crate::common::shape::collect_unrecognized_ports(g) {
+        record_diag(ctx, DiagLevel::Warn, format!("{w}\n"));
+    }
     // the ND_coord table (points, ROOT-indexed): neato_set_aspect's copy
     let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map(|_| (0.0, 0.0)).collect();
     for (name, raw) in bad_pos {

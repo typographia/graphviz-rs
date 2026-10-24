@@ -244,6 +244,13 @@ pub(crate) fn fdp_init_node_edge(
     for ei in 0..ne {
         init_edge(g, ei, st, &mut ctx.diagnostics);
     }
+    // `common_init_edge`'s `chkPort`/`portfn` half (utils.c:556/:564): the
+    // unrecognized-port warnings, raised per out-edge after the label
+    // records
+    for w in crate::common::shape::collect_unrecognized_ports(g) {
+        ctx.diagnostics
+            .record(crate::layout::DiagLevel::Warn, format!("{w}\n"));
+    }
     // HAS_CLUST_EDGE (utils.c:1057-1062) — the record processClusterEdges
     // attached
     st.has_clust_edge = if st.cl_edge_count > 0 { Some(st.cl_edge_count) } else { None };

@@ -252,7 +252,9 @@ C's point in the run, followed by the `in label of node ...` continuation
 and the recorded exit level; the render leg re-parses silently. A label
 that fails to parse also stops before the size walk, so it keeps zero
 dimensions: a failing `xlabel` is never placed and nothing is drawn, rather
-than the raw source reaching the page (DEV-023).
+than the raw source reaching the page (DEV-023). Unrecognized port names
+(`a:foo->b`) warn on every engine: neato and fdp replay the same `chkPort`
+walk as dot and nop, in `agfstout` order (DEV-024).
 
 **Nondeterministic reference (DEV-004).** `-Tplain` after a non-ASCII first
 quoted character prints freed-buffer garbage in C; the port prints the

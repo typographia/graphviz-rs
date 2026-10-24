@@ -545,3 +545,53 @@ fn pin11_process_stream_carries_across_graphs() {
         "the second graph's bytes prove the stream carry"
     );
 }
+
+/// `common_init_edge`'s `chkPort`/`portfn` half (utils.c:556/:564): an
+/// unrecognized port name warns at init on every engine - the neato and fdp
+/// legs never raised it, because their `common_init_edge` transcription
+/// (`common_init_edge_records`) covers only the four label records.  The
+/// walk is `agfstout` order (tail, then head, per out-edge), and a record
+/// node's own port names stay silent.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn chk_port_warnings_match_the_reference() {
+    let cases = [
+        // one bad tail port, both ends bad, a compass suffix, a repeat edge
+        "digraph{a[pos=\"0,0!\"]; b[pos=\"1,0!\"]; a:foo->b}",
+        "digraph{a[pos=\"0,0!\"]; b[pos=\"1,0!\"]; a:foo->b:bar}",
+        "digraph{a[pos=\"0,0!\"]; b[pos=\"1,0!\"]; a:foo:n->b}",
+        "digraph{a[pos=\"0,0!\"]; b[pos=\"1,0!\"]; a:foo->b; a:bar->b; a->b:baz}",
+        // recognized ports and record fields stay silent
+        "digraph{a[pos=\"0,0!\"]; b[pos=\"1,0!\"]; a:s->b:n}",
+        "digraph{node[shape=record]; a[pos=\"0,0!\"]; b[pos=\"1,0!\"]; a:f0->b}",
+        "digraph{node[shape=record]; a[pos=\"0,0!\"]; b[pos=\"1,0!\"]; a:zz->b:yy}",
+        // the headport attribute joins the walk, and undirected edges warn too
+        "digraph{a[pos=\"0,0!\"]; b[pos=\"1,0!\"]; a:foo->b [headport=\"bar\"]}",
+        "graph{a[pos=\"0,0!\"]; b[pos=\"1,0!\"]; a:foo--b}",
+    ];
+    for src in cases {
+        for eng in [&["-Kneato"][..], &["-Kfdp"], &["-Knop1"], &["-Knop2"], &[]] {
+            let mut args: Vec<&str> = eng.to_vec();
+            args.push("-Tsvg");
+            let expected = run(&oracle(), &args, src);
+            let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &args, src);
+            let label = format!("{args:?} {src:?}");
+            assert_eq!(
+                got.code, expected.code,
+                "exit code diverges from the oracle for {label} (stderr: {} vs {})",
+                String::from_utf8_lossy(&got.stderr),
+                String::from_utf8_lossy(&expected.stderr),
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&got.stdout),
+                String::from_utf8_lossy(&expected.stdout),
+                "stdout bytes diverge from the oracle for {label}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&got.stderr),
+                String::from_utf8_lossy(&expected.stderr),
+                "stderr bytes diverge from the oracle for {label}"
+            );
+        }
+    }
+}
