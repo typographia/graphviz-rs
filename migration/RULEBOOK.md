@@ -2058,10 +2058,10 @@ single-entry `gvlayout` plugin API:
   the `in edge` continuation, and a good list draws one pen color per
   arc-length fraction (`Bezier`/`splitBSpline`, utils.c:175, emit.c:1917) with
   the arrows in the first/last color; a failed list keeps the raw `:` count for
-  the parallel fallback.  Verified: the 115-leg pin (23 sources x 5 formats), the earlier 40-leg
+  the parallel fallback.  Verified: the 130-leg pin (26 sources x 5 formats), the earlier 40-leg
   diagnostic matrix, and the multicolor variants (3-4 colors, multi-cubic
   splines, `dir=both`, undirected, unknown segment names), plus a 1 200-leg randomized color/style probe whose only remaining class is DEV-028 (arrow-warning phase).  8-engine sweep unchanged at
-  3987/4000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.  Pins: svg_c's `draw_diagnostics_reach_every_writer` (115 legs).
+  3987/4000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.  Pins: svg_c's `draw_diagnostics_reach_every_writer` (130 legs).
 
 Amendments to this file are made by the controller between batches, with the
 ruling ID of the deciding conversation.
