@@ -929,19 +929,15 @@ fn decorated_html_tables_match_the_reference() {
     eprintln!("html-draw pin: {checked} table pages byte-exact");
 }
 
-/// F8/P24: the styles this port still does not render fail loudly.  Only the
-/// three real painters are refusals - `striped` on a box and `wedged` on an
-/// ellipse (the shapes `checkStyle` keeps them for, shapes.c:503-513) and
-/// `tapered` on an edge.  Every other occurrence is C's
-/// `gvrender_set_style: unsupported style X - ignoring`, pinned by
+/// F8/P24: the styles this port still does not render fail loudly - the
+/// wedged ellipse (its `ellipticWedge` painter, shapes.c:3027-3033) and the
+/// tapered edge (`taper()`, emit.c:2419-2440).  Every other occurrence is
+/// either drawn (`striped` on a box, `rounded`, `diagonals`, `radial`) or
+/// C's `gvrender_set_style: unsupported style X - ignoring`, both pinned by
 /// `draw_diagnostics_reach_every_writer`.
 #[test]
 fn unported_style_fails_loudly() {
     for (src, msg) in [
-        (
-            "digraph{a [pos=\"0,0\", shape=box, style=striped]}",
-            "node style \"striped\"",
-        ),
         (
             "digraph{a [pos=\"0,0\", style=wedged]}",
             "node style \"wedged\"",
@@ -2539,6 +2535,10 @@ fn draw_diagnostics_reach_every_writer() {
         "digraph { a -> b [color=\"red;x:blue\"]; c [style=filled, fillcolor=nosuchcolor] }",
         // the background's transparent pen resolves before any object color
         "digraph { bgcolor=nosuchbg; a [color=nosuchnode] }",
+        // the striped box painter (stripedBox, emit.c:595-641)
+        "digraph { a [shape=box, style=striped, fillcolor=\"red:blue\"]; }",
+        "digraph { a [shape=box, style=striped, fillcolor=\"red;0.3:blue;0.3:green\"]; }",
+        "digraph { a [shape=box, style=striped, fillcolor=\"red;x:blue\"]; }",
         // gvrender_set_style's unsupported-style notices (warn and ignore)
         "digraph { a [style=striped]; }",
         "digraph { a -> b [style=rounded]; }",

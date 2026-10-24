@@ -1168,6 +1168,10 @@ pub struct NodeRt {
     /// from [`crate::cgraph::model::Layout::node_xlabel_pos`] on the dot
     /// path and from `place_nop_xlabels` on the nop path.
     pub xlabel: Option<TextLabel>,
+    /// `findFill(n)`'s raw name when a fill painter reads it: the striped
+    /// box and the wedged ellipse parse the list themselves
+    /// (shapes.c:3000-3004, :3027-3033)
+    pub fill_name: String,
 }
 
 /// The node style bits `checkStyle` extracts plus the words the renderer sees.
@@ -1711,6 +1715,9 @@ fn setup_node(
         ),
         _ => (false, false),
     };
+    // checkStyle only sets the bit when it strips the word (shapes.c:503-513)
+    style.striped &= is_box;
+    style.wedged &= is_ellipse;
     for word in &style_words {
         let stripped = match word.as_str() {
             "rounded" | "diagonals" | "radial" => true,
@@ -1719,9 +1726,9 @@ fn setup_node(
             _ => false,
         };
         if stripped {
-            // the two real painters this build does not carry (P24); the
-            // stripped-and-ignored spellings just fall through silently
-            if matches!(word.as_str(), "striped" | "wedged") && boundary.is_none() {
+            // the wedged ellipse's painter needs `ellipticWedge`, which this
+            // build does not carry (P24); `striped` on a box is drawn below
+            if word == "wedged" && boundary.is_none() {
                 *boundary = Some(format!(
                     "node style \"{word}\" is not implemented in this build"
                 ));
@@ -1757,6 +1764,11 @@ fn setup_node(
             if c.is_empty() { "black".to_string() } else { c }
         };
         to_paint(color::resolve(scheme, &name))
+    } else if style.striped || style.wedged {
+        // shapes.c:3000-3004: `fillcolor = findFill(n); filled = 1` — the
+        // list goes to the stripe/wedge painter unparsed, so no color is
+        // resolved here (and no gradient)
+        Paint::Str(DEFAULT_FILL.into())
     } else if style.filled {
         let name = find_fill(graph, id);
         match find_stop_color(&name) {
@@ -1819,6 +1831,11 @@ fn setup_node(
         gradient,
         scheme: scheme.clone(),
         xlabel,
+        fill_name: if style.filled || style.striped || style.wedged {
+            find_fill(graph, id)
+        } else {
+            String::new()
+        },
     }
 }
 
@@ -3823,7 +3840,7 @@ fn emit_clusters_prims(
                 ..style.clone()
             };
             let af = [ll, (ur.0, ll.1), ur, (ll.0, ur.1)];
-            let rv = striped_box(&mut children, af, fill_name, scheme, &sstyle);
+            let rv = striped_box(&mut children, af, fill_name, scheme, &sstyle, false);
             if rv > 1 {
                 // agerr(AGPREV, "in cluster %s\n", …): the bytes continue
                 // parseSegs' unterminated warning and the level stays the one
@@ -5813,7 +5830,7 @@ fn node_scale(n: &NodeRt) -> (f64, f64) {
 /// batch output, and `style.striped`/`style.wedged` (shapes.c:3037-3043,
 /// emit.c:549-638) are loud P24 refusals in `setup_node`, so no striped or
 /// wedged node ever reaches this walk.
-fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
+fn emit_node_prims(n: &NodeRt, name: &str, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
     let mut out: Vec<Prim> = Vec::new();
     let mut label = n.label.clone();
     // ND_label(n)->pos = ND_coord(n)
@@ -5827,7 +5844,9 @@ fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
     // the fill from `findFillDflt(n, "black")` (the builder stashed it in
     // the fill slot)
     let is_point = n.shape.name() == "point";
-    let mut filled = if is_point { true } else { n.style.filled };
+    // poly_gencode (shapes.c:3000-3004): striped/wedged force `filled = 1`
+    // even though the shape's own style has no `filled` word
+    let mut filled = is_point || n.style.filled || n.style.striped || n.style.wedged;
     let fill = if is_point {
         n.colors.fill.clone()
     } else if filled {
@@ -5905,6 +5924,33 @@ fn emit_node_prims(n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
                     if poly_style.diagonals {
                         Mcircle_hack(&mut out, n, shape_style());
                     }
+                } else if n.style.striped {
+                    // shapes.c:3029-3036: stripedBox paints the stripes at
+                    // THIN_LINE for the first periphery only, then the plain
+                    // unfilled polygon at the object's own penwidth
+                    if j == 0 {
+                        let af = [pts[0], pts[1], pts[2], pts[3]];
+                        let rv = striped_box(
+                            &mut out,
+                            af,
+                            &n.fill_name,
+                            &n.scheme,
+                            &shape_style(),
+                            true,
+                        );
+                        if rv > 1 {
+                            // agerr(AGPREV, "in node %s\n", …)
+                            crate::common::prev_stderr(&format!("in node {name}\n"));
+                            if rv == 2 {
+                                crate::common::bump_max_error();
+                            }
+                        }
+                    }
+                    out.push(Prim::Polygon {
+                        pts,
+                        style: shape_style(),
+                        filled: false,
+                    });
                 } else if poly_style.underline {
                     // shapes.c:3040-3045 — the outline's pen goes transparent
                     // for the polygon, then back for the underline itself
@@ -6603,10 +6649,16 @@ fn striped_box(
     clrs: &str,
     scheme: &color::ColorScheme,
     style: &Style,
+    rotate: bool,
 ) -> i32 {
     let (segs, rv) = parse_segs(clrs);
     let Some(segs) = segs else { return rv };
-    let mut pts = af;
+    // nodes pass rotate=1 (shapes.c:3031), clusters 0 (emit.c:3903)
+    let mut pts = if rotate {
+        [af[2], af[3], af[0], af[1]]
+    } else {
+        af
+    };
     let lastx = pts[1].0;
     let xdelta = pts[1].0 - pts[0].0;
     pts[1].0 = pts[0].0;
@@ -8088,7 +8140,7 @@ fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, s
         explicit_tooltip: tooltip_attr.is_some(),
         subst: &subst,
     };
-    let mut children = emit_node_prims(n, &ctx);
+    let mut children = emit_node_prims(n, &graph.node(id).name, &ctx);
     if url.is_some() || tooltip_attr.is_some() {
         children = vec![Prim::Anchor {
             id: Some(obj_id.clone()),

@@ -2046,9 +2046,14 @@ single-entry `gvlayout` plugin API:
   shape-specific words first (rounded/diagonals/radial always, striped on a
   box, wedged on an ellipse) and every remaining spelling the renderer does
   not know warns `gvrender_set_style: unsupported style X - ignoring`
-  and is ignored, so the P24 refusal now covers only the three real painters
-  this build lacks (striped box, wedged ellipse, tapered edge) instead of
-  every occurrence.  The edge `multicolor` arm (emit.c:1973-2050) is ported: a color with both
+  and is ignored, and the P24 refusal now covers only the two painters this
+  build still lacks (wedged ellipse, tapered edge) instead of every
+  occurrence.  The striped box is drawn: `stripedBox` (emit.c:595-641) runs
+  for the first periphery with `rotate=1` (shapes.c:3029-3036) and the
+  outline follows unfilled, sharing the cluster painter with the node
+  geometry; the striped/wedged fill arm also skips the color resolution
+  (C passes the raw list to the painter) and forces `filled = 1`, which is
+  what the `peripheries == 0` rule and the transparent pen key off.  The edge `multicolor` arm (emit.c:1973-2050) is ported: a color with both
   `;` and `:` goes through `parseSegs`, a bad fraction is the ERROR class with
   the `in edge` continuation, and a good list draws one pen color per
   arc-length fraction (`Bezier`/`splitBSpline`, utils.c:175, emit.c:1917) with
