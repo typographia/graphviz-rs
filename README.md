@@ -249,7 +249,10 @@ label or xlabel is parsed once, at init - the nop family in
 `neato_init_node`/`neato_init_edge` (both before `init_nop`'s position
 check), dot in `dotinit` - so a failing one prints its diagnostic once, at
 C's point in the run, followed by the `in label of node ...` continuation
-and the recorded exit level; the render leg re-parses silently (DEV-023).
+and the recorded exit level; the render leg re-parses silently. A label
+that fails to parse also stops before the size walk, so it keeps zero
+dimensions: a failing `xlabel` is never placed and nothing is drawn, rather
+than the raw source reaching the page (DEV-023).
 
 **Nondeterministic reference (DEV-004).** `-Tplain` after a non-ASCII first
 quoted character prints freed-buffer garbage in C; the port prints the

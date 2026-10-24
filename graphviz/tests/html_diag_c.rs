@@ -152,59 +152,40 @@ fn html_diagnostics_match_the_reference() {
 /// continuation and the recorded exit level.  The render-side re-parse stays
 /// silent, so the block prints once.
 ///
-/// The failing node `xlabel` on the dot engine (and on a positioned nop
-/// graph) is NOT pinned here: C's `parseHTML` hands back the parser's partial
-/// label and draws it, where the port falls back to the raw source text -
-/// that half of DEV-023 stays open.
+/// A fatal parse also leaves the label unsized (`make_html_label` returns
+/// before the size walk, htmltable.c:1886-1890), so a failing `xlabel` keeps
+/// `dimen` zero, the placer never sets it, and nothing is drawn - the raw
+/// source text must not reach the page.
 #[test]
 fn html_diagnostics_are_raised_at_init() {
     let Some(dot) = oracle() else {
         panic!("the reference build is required for this pin");
     };
-    let all = ["dot", "-Knop1", "-Knop2"];
-    let nop = ["-Knop1", "-Knop2"];
-    // (engines, source)
-    let cases: [(&[&str], &str); 11] = [
+    let cases: [&str; 14] = [
         // a node label, a bogus entity, an edge label / xlabel / head / tail
-        (
-            &all,
-            "digraph{a[label=<<B>x</I>>]}",
-        ),
-        (
-            &all,
-            "digraph{a[label=<<TABLE TOOLTIP=\"a&bogus;b\"><TR><TD>x</TD></TR></TABLE>>]}",
-        ),
-        (&all, "digraph{a->b[label=<<B>x</I>>]}"),
-        (&all, "digraph{a->b[xlabel=<<B>x</I>>]}"),
-        (&all, "digraph{a->b[headlabel=<<B>x</I>>]}"),
-        (&all, "digraph{a->b[taillabel=<<B>x</I>>]}"),
+        "digraph{a[label=<<B>x</I>>]}",
+        "digraph{a[label=<<TABLE TOOLTIP=\"a&bogus;b\"><TR><TD>x</TD></TR></TABLE>>]}",
+        "digraph{a->b[label=<<B>x</I>>]}",
+        "digraph{a->b[xlabel=<<B>x</I>>]}",
+        "digraph{a->b[headlabel=<<B>x</I>>]}",
+        "digraph{a->b[taillabel=<<B>x</I>>]}",
         // the same edge label on a positioned graph (the layout succeeds)
-        (
-            &all,
-            "digraph{node[pos=\"0,0!\"]; a->b[label=<<B>x</I>>]}",
-        ),
-        (
-            &all,
-            "digraph{a[pos=\"0,0!\"]; b[pos=\"1,0!\"]; a->b[label=<<B>x</I>>]}",
-        ),
+        "digraph{node[pos=\"0,0!\"]; a->b[label=<<B>x</I>>]}",
+        "digraph{a[pos=\"0,0!\"]; b[pos=\"1,0!\"]; a->b[label=<<B>x</I>>]}",
         // a failing table xlabel (the fatal arm leaves nothing to draw)
-        (
-            &all,
-            "digraph{a[xlabel=<<TABLE><TR><TD>x</TD></TR></TABLE>>]}",
-        ),
-        // a failing text xlabel: nop draws nothing for the unplaced record
-        (&nop, "digraph{a[xlabel=<<B>x</I>>]}"),
-        (&nop, "digraph{a[xlabel=<<B>x</I>>]; b}"),
+        "digraph{a[xlabel=<<TABLE><TR><TD>x</TD></TR></TABLE>>]}",
+        // a failing text xlabel, unpositioned and positioned, alone and
+        // beside a valid table label and an edge
+        "digraph{a[xlabel=<<B>x</I>>]}",
+        "digraph{a[xlabel=<<B>x</I>>]; b}",
+        "digraph{a[pos=\"0,0!\"]; a[xlabel=<<B>x</I>>]}",
+        "digraph{a[pos=\"0,0!\"]; a[xlabel=<<B>x</B>>]}",
+        "digraph{a[pos=\"0,0!\"]; a[xlabel=<<B>x</I>>]; b[pos=\"1,0!\"]; a->b}",
     ];
-    for (engines, src) in cases {
-        for eng in engines {
-            let args: Vec<&str> = if *eng == "dot" {
-                vec!["-Tsvg"]
-            } else {
-                vec![eng, "-Tsvg"]
-            };
-            let ours = run_args(std::path::Path::new(env!("CARGO_BIN_EXE_dot")), &args, src);
-            let theirs = run_args(&dot, &args, src);
+    for src in cases {
+        for args in [&["-Tsvg"][..], &["-Knop1", "-Tsvg"], &["-Knop2", "-Tsvg"]] {
+            let ours = run_args(std::path::Path::new(env!("CARGO_BIN_EXE_dot")), args, src);
+            let theirs = run_args(&dot, args, src);
             let label = format!("{args:?} {src:?}");
             assert_eq!(
                 ours.status.code(),

@@ -310,7 +310,12 @@ pub fn make_html_or_plain_label(
     };
     let Some(mut parsed) = super::html::parse(raw, super::html::charset_to_str(graph), diag)
     else {
-        return make_plain_label(graph, id, font, raw, true, l_str);
+        // htmltable.c:1886-1890 - the rv==3 arm keeps the raw text with
+        // `html` off and never runs the size walk, so `dimen` stays zero;
+        // a zero-size xlabel is unplaceable (`placeLabels` leaves `set`
+        // false) and nothing is drawn
+        out.text = raw.to_string();
+        return out;
     };
     let mut env = super::html::Env {
         size: font.size,
