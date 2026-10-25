@@ -2385,11 +2385,13 @@ ruling ID of the deciding conversation.
 
   **Named boundary.**  A user who spells a subgraph `_new_rank` gets it
   reused by `agsubg(..., 1)`; C's `removeFill` then deletes that subgraph's
-  user nodes as collateral.  The model has no deleted-node representation
-  (the renderers walk the node table), so the port refuses loudly
-  (`UnimplementedFeature`, dotinit.c:263-271) instead of publishing an extra
-  node.  A `_new_rank` that realFillRanks created holds only fillers and is
-  handled exactly.
+  user nodes as collateral.  At the time of this wave the model had no
+  deleted-node representation (the renderers walked the node table), so the
+  port refused loudly (`UnimplementedFeature`, dotinit.c:263-271) instead of
+  publishing an extra node.  A `_new_rank` that realFillRanks created holds
+  only fillers and is handled exactly.  The REDUCE WAVE below adds the live
+  view (`Graph::node_live`) that makes this shape expressible; lifting the
+  boundary is queued there.
 
   Verified: 180 legs over 15 hand-built shapes x {plain, dot, canon, svg} x
   {plain, ratio=compress, rankdir=BT} = 0; 800 legs over 200 random graphs
@@ -2401,6 +2403,54 @@ ruling ID of the deciding conversation.
   10 DEV-004 + 0.  Pins: `newrank_filler_nodes_canon_matches_oracle` (five
   gap shapes) and `newrank_filler_pathplan_errors_match_oracle` (the
   `prerror` bytes plus the page, `-Tplain`).
+
+- 2026-10-25 **REDUCE WAVE** - neato's `-x` (`Reduce`, input.c:412-414)
+  was already transcribed (`scan_graph_mode`'s loop, stuff.c:216-227: a
+  degree-0 node and a degree-1 node plus `prune`'s whole tree leave the ROOT
+  graph through `agdelete(G->root, np)`), but three of the surfaces that
+  read the result still walked the ARENA instead of `agfstnode`:
+
+  (a) `-Tplain`'s node loop and `-Tsvg`'s emit walk printed every deleted
+  node with its init geometry, and rich's `compute_bb` sized the page from
+  them, so a fully reduced graph rendered as one dead node's 54x36 box
+  instead of the empty 8x8 page;
+  (b) `compute_bb_engine` (neato) folded the dead rows' (0,0) boxes into
+  `GD_bb`, giving `bb="0,0,54,36"` where C prints `0,0,0,0`;
+  (c) `addXLabels`' two walks (postproc.c:428/:477) collected a dead node's
+  xlabel, placed it, and grew the page by its box (`c [xlabel="xx"]` in an
+  otherwise fully reduced graph was the last 4-format divergence).
+
+  C frees the record, so the port models the distinction explicitly:
+  `Graph::iter_live_nodes` / `Graph::node_live` are the root dict's
+  membership in creation order (`agfstnode`), while `iter_nodes` / `n_nodes`
+  stay arena-shaped because every engine side table is `NodeId`-indexed.
+  The mask is threaded where a walk needs it - `Model::node_live`,
+  `PostState::live`, `compute_bb_engine`'s `live` argument - with an EMPTY
+  slice meaning "nothing was ever deleted", the state every other engine is
+  in.
+
+  Why not compact the arena instead: the deletion runs inside
+  `scan_graph_mode`, i.e. after `neato_init_node_edge` (whose `NodeInit`
+  `pos`/`z`/`pins` are `NodeId`-indexed) and after `pccomps` built the
+  component member lists the pack path re-uses.  C re-derives membership
+  from the dicts at each walk, so it can delete mid-flight; renumbering
+  here would stale those tables.  Note the deletion must stay where it is:
+  the reference prints `user_pos`'s `node c, position junk, expected two
+  doubles` for a node it deletes immediately afterwards, so moving the
+  reduce before `neato_init_node_edge` would drop that stderr line.
+
+  Verified: 90 legs over 15 shapes x {plain, plain-ext, dot, svg, canon, gv}
+  and 25 legs over 5 pack shapes (pack/packmode x reduced components) = 0;
+  `cargo test` and `-- --ignored` green; clippy clean; the corpus ten-engine
+  sweep unchanged at 4985/5000 + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0.  Pins:
+  `reduce_x_deletes_nodes_match_the_reference` (13 shapes x five devices)
+  and `delete_node_leaves_the_arena_but_not_the_live_view` (the model
+  contract).
+
+  Follow-up this unlocks: `removeFill`'s named boundary (FILLER WAVE above)
+  can now be modelled as `delete_node_everywhere` + the live view instead of
+  a loud refusal - the collateral user nodes in a user-written `_new_rank`
+  subgraph are exactly this shape.
 
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
