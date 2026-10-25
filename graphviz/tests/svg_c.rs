@@ -1763,6 +1763,50 @@ fn overlap_ortho_modes_match_the_reference() {
     }
 }
 
+
+/// `overlap=vpsc` runs the VPSC block solver (vpscAdjust, adjust.c:637-692):
+/// pass 0 is the x solve with the neighbour-list heuristic, pass 1 the plain
+/// y solve, both over the same float coordinate view and the same variables.
+/// The matrix covers both nop spellings, the devices that print coordinates
+/// (svg/plain/dot) and the one that prints only the model (canon), plus the
+/// sep/esep forms that change `opt.gap`.
+///
+/// The graph deliberately has no two nodes sharing an x or a y: a tie there
+/// is broken by `CmpNodePos`'s pointer compare, which makes the reference's
+/// own output depend on the allocator (see the RULEBOOK's vpsc entry).
+#[test]
+fn overlap_vpsc_matches_the_reference() {
+    let Some(dot) = oracle() else { return };
+    let body = "node [shape=box]; \
+                a [pos=\"0,0!\"]; b [pos=\"9,5!\"]; c [pos=\"12,8!\"]; \
+                d [pos=\"3,10!\"]; e [pos=\"6,2!\"]; \
+                a -- b; b -- c; c -- d; d -- e; e -- a";
+    for sep in ["", "-Gsep=+8", "-Gsep=+0.05", "-Gesep=+0.2", "-Gsep=-4"] {
+        for spelling in ["-Knop1", "-Knop2"] {
+            for format in ["-Tsvg", "-Tplain", "-Tdot", "-Tcanon"] {
+                let source = format!("graph G {{ overlap=vpsc; {body} }}");
+                let mut args = vec![spelling, format];
+                if !sep.is_empty() {
+                    args.push(sep);
+                }
+                let ours = run_dot(&args, source.as_bytes());
+                let theirs = run_ref(&dot, &args, source.as_bytes());
+                assert_eq!(code(&ours), code(&theirs), "vpsc {sep} {spelling} {format}");
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stdout),
+                    String::from_utf8_lossy(&theirs.stdout),
+                    "vpsc {sep} {spelling} {format}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stderr),
+                    String::from_utf8_lossy(&theirs.stderr),
+                    "vpsc {sep} {spelling} {format}"
+                );
+            }
+        }
+    }
+}
+
 /// N-2: a `pos` of `nan,0` used to hang `-Tplain` forever — plain's
 /// `bezier_clip` exit test (`abs() <= 0.5 &&`) is never true for NaN, where
 /// C's `do {} while (fabs(...) > .5 || fabs(...) > .5)` (splines.c:144)

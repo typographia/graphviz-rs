@@ -11,10 +11,12 @@
 //!   parsing and the AM_PRISM dispatch case are dead code and NOT ported
 //!   (ruling 4); the warn+fallthrough-to-AM_VOR is;
 //! * `overlap=vpsc`/`overlap=ipsep` and the eight ortho/portho modes are
-//!   LIVE dispatch targets in C (IPSEPCOLA defined, config.h:258) whose
-//!   solvers are W5c — W1 ships them as `UnimplementedFeature` boundaries
-//!   naming the C anchor + "W5c" (ruling 6), with a corpus pin proving no
-//!   accepted file reaches them;
+//!   LIVE dispatch targets in C (IPSEPCOLA defined, config.h:258).  The
+//!   ortho family runs the constraint solver (`constraint.rs`), `vpsc` runs
+//!   the block solver (`vpsc.rs`), and `ipsep` keeps W1 ruling 6's faithful
+//!   no-solver arm — its constraint pass lives in the layout (`mode=ipsep`),
+//!   which is still a boundary; a corpus pin proves no accepted file reaches
+//!   those;
 //! * the Verbose traces are the documented-unported channel (ruling 5);
 //! * simpleScale's defined-but-unparseable `scale` (adjust.c:878/:880 read
 //!   uninitialized stack doubles) is a NO-OP here — PROBED (ruling 4's
@@ -924,7 +926,7 @@ fn overlap_bb(b0: &(Pt, Pt), b1: &(Pt, Pt)) -> bool {
 
 /// constraint.c:605-611 — the scAdjust node record (`info`; bb is a plain
 /// boxf — the POINTS/SCALE integer machinery belongs to cAdjust's nitem,
-/// constraint.c:483-494, W5c).
+/// constraint.c:483-494).
 struct ScInfo {
     pos: Pt,
     bb: (Pt, Pt),
@@ -1058,8 +1060,8 @@ pub fn sc_adjust(nodes: &[AdjustNode], positions: &mut [Pt], margin: Expand, equ
 /// `removeOverlapWith` (adjust.c:898-982): the dispatcher.
 /// `nodes` is creation order; `positions` the ND_pos rows (mutated in
 /// place); `attr` carries the graph attributes the arms read.  Diagnostics
-/// ride `diag`.  The W5c arms (vpsc/ipsep/ortho family) are the ruling-6
-/// boundaries.
+/// ride `diag`.  The ortho family and `vpsc` solve; `ipsep` is the faithful
+/// no-solver arm (its layout-time constraint pass is the boundary).
 pub fn remove_overlap_with(
     nodes: &[AdjustNode],
     positions: &mut [Pt],
@@ -1128,10 +1130,10 @@ pub fn remove_overlap_with(
                 false
             }
             AdjustMode::Vpsc => {
-                return Err(crate::layout::LayoutFailure::UnimplementedFeature {
-                    feature: "overlap=vpsc (vpscAdjust)",
-                    anchor: "adjust.c:947-949 vpscAdjust; W5c",
-                });
+                // vpscAdjust (adjust.c:637-692): the VPSC block solver over
+                // the float coordinate view; C's return value is 0
+                super::vpsc::vpsc_adjust(nodes, positions, &sep_factor(attr.sep, attr.esep));
+                false
             }
             AdjustMode::Ipsep => {
                 // adjust.c:943-946 — the faithful `return nret` no-solver

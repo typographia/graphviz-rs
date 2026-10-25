@@ -168,9 +168,11 @@ fn any_overlap(items: &[Item]) -> bool {
 }
 
 /// `initItem` (constraint.c:488-511).
-fn init_item(row: &AdjustNode, margin: &Expand) -> Item {
-    let x = points(SCALE as f64 * row.pos.0);
-    let y = points(SCALE as f64 * row.pos.1);
+/// `pos` is the current ND_pos (normalize/simpleScale have already written
+/// it); the row's own `pos` is the pre-adjust snapshot and is stale here.
+fn init_item(row: &AdjustNode, pos: (f64, f64), margin: &Expand) -> Item {
+    let x = points(SCALE as f64 * pos.0);
+    let y = points(SCALE as f64 * pos.1);
     let (w2, h2) = if margin.do_add {
         (
             d2i(SCALE as f64 * (points(row.width_in / 2.0) as f64 + margin.x)),
@@ -607,7 +609,7 @@ pub fn c_adjust(
         .iter()
         .enumerate()
         .map(|(i, row)| {
-            let mut it = init_item(row, margin);
+            let mut it = init_item(row, positions[i], margin);
             it.node = i;
             it
         })

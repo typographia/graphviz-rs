@@ -413,10 +413,9 @@ fn pin9_boundaries_canon() {
             "overlap=ortho"
         );
     }
-    // W1 ruling 6b's `overlap=vpsc` arm is still the W5c loud abort: the
-    // reference runs vpscAdjust (rc 0) while the port refuses.  The pin
-    // asserts the abort shape and the reference's success so the deviation
-    // stays loud.
+    // W1 ruling 6b's `overlap=vpsc` arm landed with the VPSC block solver
+    // (`layout/neato/vpsc.rs`): the port runs vpscAdjust and matches the
+    // reference byte-for-byte on the canon surface.
     {
         let src = "graph{ a [pos=\"0,0!\"]; b [pos=\"1,1\"]; a -- b; overlap=vpsc }";
         let expected = run(&oracle(), &["-Kneato", "-Tcanon"], src);
@@ -426,12 +425,11 @@ fn pin9_boundaries_canon() {
             &["-Kneato", "-Tcanon"],
             src,
         );
-        assert_eq!(got.code, Some(1), "the port aborts overlap=vpsc");
-        assert!(got.stdout.is_empty());
-        let err = String::from_utf8_lossy(&got.stderr);
-        assert!(
-            err.contains("not implemented") && err.contains("W5c"),
-            "the abort names W5c: {err}"
+        assert_eq!(got.code, Some(0), "the port runs vpscAdjust");
+        assert_eq!(
+            String::from_utf8_lossy(&got.stdout),
+            String::from_utf8_lossy(&expected.stdout),
+            "overlap=vpsc"
         );
     }
     // AM_IPSEP alone still renders (the faithful no-solver arm)
