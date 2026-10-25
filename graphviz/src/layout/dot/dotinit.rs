@@ -1031,13 +1031,36 @@ fn do_dot(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<DotState, LayoutFailure>
     let pack = get_pack(g, -1, CL_OFFSET);
     let mode_undef = pack_mode_undef(g);
     if mode_undef && pack < 0 {
-        dot_layout(g, ctx)
-    } else {
-        Err(LayoutFailure::UnimplementedFeature {
-            feature: "pack/packmode with dot layout",
-            anchor: "dotinit.c:449-500",
-        })
+        return dot_layout(g, ctx);
     }
+    // dotinit.c:449-472 — pack information is in play: the defaults are
+    // filled in (the margin from `pack`, `mode = l_graph` when only the
+    // margin was given) and the graph is decomposed into "connected"
+    // components, where nodes are joined by an edge OR by sharing a
+    // top-level cluster (`cccomps`, ccomps.c:437-499).
+    let ncc = crate::layout::support::ccomps::cccomps(g, &mut |m| {
+        // ccomps.c:267-273 — the cluster-collision line: printed verbatim at
+        // raise time, rc unchanged (the reference renders on)
+        ctx.diagnostics.record(DiagLevel::Raw, m);
+    })
+    .len();
+    // dotinit.c:466-472 / :488-493: ONE component, or a `ratio` adjustment in
+    // play, runs the plain `dotLayout(g)` — byte-identical to the no-pack
+    // path (the component subgraphs cccomps builds are deleted again at
+    // :501-504, so the model never shows them).  Probed: `pack=true` on a
+    // connected graph, and `pack=true ratio=fill` on a disconnected one,
+    // both match the same graph without `pack`.
+    if ncc <= 1 || crate::render::plain::ratio_kind(g).is_some() {
+        return dot_layout(g, ctx);
+    }
+    // The refusal below is a P24 boundary, not a C path: print whatever the
+    // diagnostics channel is holding first, because C printed each record at
+    // raise time and the CLI's single drain only runs on the success path.
+    ctx.diagnostics.flush_stderr();
+    Err(LayoutFailure::UnimplementedFeature {
+        feature: "pack/packmode with multiple components and no ratio",
+        anchor: "dotinit.c:473-487",
+    })
 }
 
 /// `dot_layout` (dotinit.c:510-518): with nodes, `doDot`; then

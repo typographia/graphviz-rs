@@ -49,9 +49,14 @@
 //!   `-1` branch is dead, ccomps.c:504 vs :506-519) and the port ships only
 //!   the `dot` binary.  Ledgered non-port; revisit only if a future
 //!   tool-binary wave ships ccomps(1).
-//! * **`cccomps`/`mapClust`** (ccomps.c:218-499, dot's cluster-aware
-//!   decomposition) are outside W1 (same ruling block): dot's landed
-//!   surface and dot-rank-order.allium own them.
+//! * **`cccomps`' DECOMPOSITION half** (ccomps.c:218-437 — `deriveGraph`,
+//!   `deriveClusters`, the `dfs` walk and `unionNodes`) is ported as
+//!   [`cccomps`]: `doDot`'s pack branch needs the component COUNT to decide
+//!   between the plain `dotLayout` and the pack (dotinit.c:465-472).  The
+//!   SUBGRAPH half (`projectG`/`subgInduce`, the `agsubg`/`node_induce`
+//!   calls, `mapClust`) is the multi-component pack wave's: every component
+//!   subgraph is deleted again at dotinit.c:501-504, so the model never
+//!   shows it.
 //! * **`ccomps`' verbose lines** (ccomps.c:480-489, the `cccomps` block's
 //!   `if (Verbose) fprintf`) ride the T2-R1 documented-unported trace
 //!   channel — like pack.rs:68-73, no reads remain.
@@ -475,4 +480,166 @@ pub fn node_induce(
         }
     }
     count
+}
+
+// ---------------------------------------------------------------------------
+// cccomps (ccomps.c:218-499) - dot's cluster-aware decomposition
+// ---------------------------------------------------------------------------
+
+/// One `cccomps` component: its real nodes in `unionNodes` order
+/// (ccomps.c:322-335 — the derived node's dict order, i.e. the DFS POP order,
+/// with a cluster contributing its own `agfstnode` walk).
+#[derive(Clone, Debug)]
+pub struct CcComponent {
+    pub members: Vec<NodeId>,
+}
+
+/// A node of the DERIVED graph (ccomps.c:218-299 `deriveGraph`): a top-level
+/// cluster stands for all of its members, every other node for itself.
+enum DNode {
+    Node(NodeId),
+    Cluster(Vec<usize>),
+}
+
+/// `is_a_cluster` (utils.c:704-710) for a SUBGRAPH: the name starts with
+/// `cluster` case-insensitively, or the subgraph's OWN `cluster` attribute is
+/// mapbool-true (`agget`, no inheritance — the `common::cluster` predicate).
+fn is_cluster(g: &Graph, path: &[usize]) -> bool {
+    let sub = g.subgraph(path);
+    sub.name
+        .get(..7)
+        .is_some_and(|p| p.eq_ignore_ascii_case("cluster"))
+        || crate::common::map_bool(sub.attrs.own.get("cluster").unwrap_or_default())
+}
+
+/// `deriveClusters` (ccomps.c:250-280): walk the subgraph tree; a cluster
+/// becomes one derived node holding every node in its dict, a non-cluster
+/// subgraph is transparent (the recursion descends into it).  A node claimed
+/// by two non-nested clusters keeps the FIRST claim and reports the second,
+/// the `Error: node "%s" belongs to two non-nested clusters "%s" and "%s"`
+/// line (ccomps.c:267-273) — the reference renders on, rc 0.
+fn derive_clusters(
+    g: &Graph,
+    path: &[usize],
+    dnodes: &mut Vec<DNode>,
+    dn_name: &mut Vec<String>,
+    owner: &mut [Option<usize>],
+    warn: &mut impl FnMut(String),
+) {
+    for i in 0..g.subgraph(path).subgraphs.len() {
+        let mut child = path.to_vec();
+        child.push(i);
+        if is_cluster(g, &child) {
+            let dn = dnodes.len();
+            let cname = g.subgraph(&child).name.clone();
+            dnodes.push(DNode::Cluster(child.clone()));
+            dn_name.push(cname.clone());
+            for (id, _) in g.iter_local_nodes(&child) {
+                if let Some(prev) = owner[id] {
+                    warn(format!(
+                        "Error: node \"{}\" belongs to two non-nested clusters \"{}\" and \"{}\"\n",
+                        g.node(id).name,
+                        cname,
+                        dn_name[prev]
+                    ));
+                }
+                owner[id] = Some(dn);
+            }
+        } else {
+            derive_clusters(g, &child, dnodes, dn_name, owner, warn);
+        }
+    }
+}
+
+/// `cccomps` (ccomps.c:437-499), decomposition half: the components of the
+/// derived graph where nodes are joined by an edge OR by sharing a top-level
+/// cluster.  `doDot` needs only the COUNT (dotinit.c:465-472 branches on
+/// `ncc == 1`), but the members ride along for the pack wave.
+///
+/// The component SUBGRAPHS C creates (`agsubg(g, name, 1)` plus
+/// `unionNodes`/`node_induce`/`subGInduce`) are deliberately not built here:
+/// every one of them is deleted again at dotinit.c:501-504, so the model
+/// never shows them.  Building them is the multi-component pack wave's job.
+pub fn cccomps(g: &Graph, warn: &mut impl FnMut(String)) -> Vec<CcComponent> {
+    if g.iter_nodes().count() == 0 {
+        return Vec::new();
+    }
+    let n = g.iter_nodes().count();
+    let mut dnodes: Vec<DNode> = Vec::new();
+    let mut dn_name: Vec<String> = Vec::new();
+    let mut owner: Vec<Option<usize>> = vec![None; n];
+    derive_clusters(g, &[], &mut dnodes, &mut dn_name, &mut owner, warn);
+    // `for (n = agfstnode(g); n; n = agnxtnode(g, n)) if (dnodeOf(n)) continue;`
+    for (id, node) in g.iter_nodes() {
+        if owner[id].is_none() {
+            let dn = dnodes.len();
+            dnodes.push(DNode::Node(id));
+            dn_name.push(node.name.clone());
+            owner[id] = Some(dn);
+        }
+    }
+    // `for (n = agfstnode(g); ...) for (e = agfstout(g, n); ...)`: an
+    // undirected dg edge per (tail, head) class; `hd > tl` only picks the
+    // stored direction, the graph is strict-undirected (ccomps.c:288-298)
+    let mut pair_seen: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    let mut dedges: Vec<(usize, usize)> = Vec::new();
+    for (id, _) in g.iter_nodes() {
+        let mut out: Vec<usize> = (0..g.subgraph(&[]).edges.len())
+            .filter(|&e| g.subgraph(&[]).edges[e].tail == id)
+            .collect();
+        out.sort_by_key(|&e| (g.subgraph(&[]).edges[e].head, e));
+        for e in out {
+            let hd = owner[g.subgraph(&[]).edges[e].head].expect("every node is derived");
+            let tl = owner[id].expect("every node is derived");
+            if hd == tl {
+                continue;
+            }
+            let key = if hd < tl { (hd, tl) } else { (tl, hd) };
+            if pair_seen.insert(key) {
+                dedges.push(key);
+            }
+        }
+    }
+    // adjacency in `agfstedge` order: out first, then in, each by
+    // (other AGSEQ, edge AGSEQ) — the derived node's seq is its index
+    let mut adj: Vec<Vec<(usize, usize)>> = vec![Vec::new(); dnodes.len()];
+    for (ei, &(a, b)) in dedges.iter().enumerate() {
+        adj[a].push((b, ei));
+        adj[b].push((a, ei));
+    }
+    for list in adj.iter_mut() {
+        list.sort_unstable_by_key(|&(other, e)| (other, e));
+    }
+    // the LIFO walk of `dfs` (ccomps.c:63-81) with mark-on-push
+    let mut marked = vec![false; dnodes.len()];
+    let mut comps: Vec<CcComponent> = Vec::new();
+    for start in 0..dnodes.len() {
+        if marked[start] {
+            continue;
+        }
+        let mut stack = vec![start];
+        marked[start] = true;
+        let mut pop_order: Vec<usize> = Vec::new();
+        while let Some(dn) = stack.pop() {
+            pop_order.push(dn);
+            for &(other, _) in &adj[dn] {
+                if !marked[other] {
+                    marked[other] = true;
+                    stack.push(other);
+                }
+            }
+        }
+        // `unionNodes` (ccomps.c:322-335)
+        let mut members: Vec<NodeId> = Vec::new();
+        for dn in pop_order {
+            match &dnodes[dn] {
+                DNode::Node(id) => members.push(*id),
+                DNode::Cluster(path) => {
+                    members.extend(g.iter_local_nodes(path).map(|(id, _)| id));
+                }
+            }
+        }
+        comps.push(CcComponent { members });
+    }
+    comps
 }

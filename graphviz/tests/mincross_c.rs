@@ -564,3 +564,68 @@ fn user_new_rank_subgraph_deletion_matches_oracle() {
         pin(src);
     }
 }
+
+/// Runs `-T<fmt>` on stdin and returns (exit code, stdout, stderr).
+fn run_fmt(bin: &Path, fmt: &str, src: &str) -> (Option<i32>, Vec<u8>, Vec<u8>) {
+    let mut child = Command::new(bin)
+        .args([fmt])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn dot");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin piped")
+        .write_all(src.as_bytes())
+        .expect("write stdin");
+    let out = child.wait_with_output().expect("wait dot");
+    (out.status.code(), out.stdout, out.stderr)
+}
+
+/// `doDot`'s pack branch (dotinit.c:449-504) when it does NOT pack:
+/// `ncc <= 1` or a `ratio` adjustment in play both run the plain
+/// `dotLayout(g)` (dotinit.c:466-472 / :488-493), and the component
+/// subgraphs `cccomps` builds are deleted again (:501-504) - so the bytes
+/// equal the same graph without `pack`.  The multi-component pack itself
+/// stays a named boundary; this pin holds the gate that decides it.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pack_gate_matches_the_reference() {
+    let cases = [
+        // one component: the margin and mode spellings
+        "digraph { pack=8; a->b; b->c }\n",
+        "digraph { pack=0; a->b }\n",
+        "digraph { pack=t; subgraph cluster_a { label=\"A\"; a1 } a1->b }\n",
+        "digraph { pack=true; subgraph cluster_a { a1->a2 } }\n",
+        "digraph { packmode=node; subgraph cluster_a { a1->a2 } a2->b }\n",
+        "digraph { packmode=graph; rankdir=LR; a->b->c }\n",
+        "digraph { packmode=cluster; subgraph cluster_a { a1 } }\n",
+        "digraph { packmode=array_c4; a->b }\n",
+        // several components, but a ratio kind keeps the plain path
+        "digraph { pack=true; ratio=fill; a->b; c->d }\n",
+        "digraph { pack=true; ratio=0.5; a->b; c->d }\n",
+        "digraph { packmode=array; ratio=expand; a->b; c->d; e }\n",
+        // the node-less graph: cccomps reports zero components
+        "digraph { pack=true; }\n",
+    ];
+    for src in cases {
+        for fmt in ["-Tplain", "-Tdot", "-Tsvg", "-Tcanon", "-Tgv"] {
+            let label = format!("{fmt} {src:?}");
+            let expected = run_fmt(&oracle(), fmt, src);
+            let got = run_fmt(env!("CARGO_BIN_EXE_dot").as_ref(), fmt, src);
+            assert_eq!(got.0, expected.0, "exit code diverges for {label}");
+            assert_eq!(
+                String::from_utf8_lossy(&got.1),
+                String::from_utf8_lossy(&expected.1),
+                "stdout diverges for {label}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&got.2),
+                String::from_utf8_lossy(&expected.2),
+                "stderr diverges for {label}"
+            );
+        }
+    }
+}
