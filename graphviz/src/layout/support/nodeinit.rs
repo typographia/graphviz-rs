@@ -227,6 +227,16 @@ pub fn common_init_node(
             None,
             outline,
         )
+    } else if matches!(shape::bind_shape(&shape_name), Some(shape::ShapeBind::Epsf)) {
+        // epsf_fns.initfn = epsf_init (psusershape.c:100-120): the size is
+        // the file's bounding box; a failure keeps the attributes.  No poly
+        // and no outline — C never runs poly_init for this shape.
+        let init = crate::common::epsf::init(g, id);
+        for w in &init.warnings {
+            diag.record(DiagLevel::Warn, w.clone());
+        }
+        let (w, h) = init.size.unwrap_or((width, height));
+        (w, h, None, None, (0.0, 0.0))
     } else {
         // shapes.c:2016-2047 — poly_init's usershape arm: `custom` (the one
         // user-bound name with `usershape = true`) requires a shapefile;

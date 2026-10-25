@@ -31,6 +31,8 @@ pub(crate) enum ShapeKind {
     Point,
     /// `record_init`
     Record,
+    /// `epsf_init`
+    Epsf,
 }
 
 /// The engine's per-node row — the `Agnodeinfo_t` slice this pipeline
@@ -138,6 +140,8 @@ fn common_init_node(
     );
     // utils.c:433 — bind_shape(late_nnstring(n, N_shape, DEFAULT_NODESHAPE))
     let shape_name = text::late_nnstring_node(g, id, "shape", "ellipse");
+    // bind_shape's `shapefile` rewrite (shapes.c:3975-3979)
+    let shape_name = shape::effective_shape_name(g, id, &shape_name);
     // utils.c:434-442 — make_label(..., shapeOf(n) == SH_RECORD, fi…)
     let font = text::node_font(g, id);
     let raw_label = g.node_attr(id, "label").unwrap_or("").to_string();
@@ -221,10 +225,21 @@ fn common_init_node(
                 None,
             )
         }
+        // epsf_fns.initfn = epsf_init (psusershape.c:100-120): the size is
+        // the file's bounding box; a failure keeps the attributes.  No poly
+        // and no outline.
+        Some(shape::ShapeBind::Epsf) => {
+            let init = crate::common::epsf::init(g, id);
+            for w in &init.warnings {
+                diag.record(DiagLevel::Warn, w.clone());
+            }
+            let (w, h) = init.size.unwrap_or((width, height));
+            (w, h, Some(ShapeKind::Epsf), None, None)
+        }
         // `user_shape`'s `Shapes[0]` box fallback (shapes.c:3961) — the
         // geometry half only (the render side owns the warning; the dot
         // engine's documented shape)
-        Some(shape::ShapeBind::Unknown) | Some(shape::ShapeBind::Unported(_)) => {
+        Some(shape::ShapeBind::Unknown) => {
             let template: PolyTemplate = shape::bind_box_template();
             let (info, space) = shape::poly_init(g, id, &template, &label, width, height);
             label.space = space;

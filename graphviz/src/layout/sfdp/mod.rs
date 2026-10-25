@@ -94,6 +94,13 @@ fn remove_overlap_stub(ctx: &mut LayoutCtx) {
         // agerrorf (overlap.c:606) prints at raise time with the `Error: `
         // prefix; the count-only record drives the exit through the
         // recorded-error counter (DEV-009 CONTINUE).
+        //
+        // C has already printed every warning raised before this point —
+        // the node init (`epsf_init`'s file warnings) runs before the
+        // solver.  The port's channel is deferred to the CLI drain, so
+        // flush it here first or the interleaving inverts (the failed-epsf
+        // -Ksfdp leg: the warning must precede this line).
+        ctx.diagnostics.flush_stderr();
         crate::common::err_stderr(
             "remove_overlap: Graphviz not built with triangulation library\n",
         );

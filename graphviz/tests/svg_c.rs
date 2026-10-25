@@ -711,22 +711,51 @@ fn nop_failure_with_labeled_edge_emits_the_empty_edge_group() {
     );
 }
 
-/// F8/P24: shapes C knows but this port does not render fail loudly instead of
-/// producing plausible wrong bytes (star has a custom vertex generator).
+/// P25: the epsf usershape.  `epsf_init` (psusershape.c:100-120) sizes the
+/// node from the file's `%%BoundingBox:` (`PS2INCH`) and `epsf_gencode`
+/// (shapes.c:4003-4033) writes the raw `translate newpath user_shape_N`
+/// line into the display list — the dot family exports carry it as their
+/// FIRST line (the walk runs before `end_job`).  Byte-exact against the
+/// reference for the drawing formats, the plain writer, and the
+/// missing-shapefile warning (`safefile(NULL)` -> the node keeps its
+/// 0.75x0.5 attributes).
 #[test]
-fn unported_shape_fails_loudly() {
-    // T8 moved `star` (and `cylinder`) onto the ported vertex-generator
-    // path, so the loud boundary's specimen is `epsf` now (usershape
-    // embedding, shapes.c:3058-3078)
-    let out = run_dot(
-        &["-Knop1", "-Tsvg"],
-        b"digraph{a [pos=\"0,0\", shape=epsf]}",
+fn epsf_shapes_size_and_draw() {
+    let Some(dot) = oracle() else { return };
+    let dir = std::env::temp_dir().join(format!(
+        "graphviz-epsf-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("clock")
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let eps = dir.join("shape.eps");
+    std::fs::write(
+        &eps,
+        "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 10 20 110 220\n% end\n",
+    )
+    .expect("write eps");
+    let src = format!(
+        "digraph{{a[shape=epsf,shapefile=\"{}\",label=\"hi\"]; b; a->b}}",
+        eps.display()
     );
-    assert_eq!(code(&out), 1);
-    assert_eq!(out.stdout, b"");
+    for fmt in ["-Tsvg", "-Tdot", "-Tplain", "-Tcanon"] {
+        let theirs = run_ref(&dot, &[fmt], src.as_bytes());
+        let ours = run_dot(&[fmt], src.as_bytes());
+        assert_eq!(code(&ours), code(&theirs), "{fmt} exit");
+        assert_eq!(ours.stderr, theirs.stderr, "{fmt} stderr");
+        assert_eq!(ours.stdout, theirs.stdout, "{fmt} stdout");
+    }
+    // no shapefile: the warning, then the default attribute box
+    let theirs = run_ref(&dot, &["-Tplain"], b"digraph{a[shape=epsf]}");
+    let ours = run_dot(&["-Tplain"], b"digraph{a[shape=epsf]}");
+    assert_eq!(ours.stdout, theirs.stdout);
+    assert_eq!(ours.stderr, theirs.stderr);
     assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
-        "Error: node shape \"epsf\" (shape=\"epsf\") is not implemented in this build\n"
+        String::from_utf8_lossy(&ours.stderr),
+        "Warning: shapefile not set or not found for epsf node a\n"
     );
 }
 

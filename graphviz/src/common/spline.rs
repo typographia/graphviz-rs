@@ -1105,6 +1105,9 @@ pub enum EndShape<'a> {
     /// the record's root field plus the node's `penwidth` attribute
     /// (`record_inside`, shapes.c:3762), and the rankdir.
     Record(&'a crate::common::shape::Field, f64, u8),
+    /// `epsf_inside` (shapes.c:3992): the `ND_lw`/`ND_rw`/`ND_ht` box, and
+    /// the rankdir.
+    Epsf(&'a crate::common::shape::NodeDims, u8),
     /// C's `ND_shape(n) == NULL || insidefn == NULL`.
     None,
 }
@@ -1123,6 +1126,7 @@ fn inside_test(shape: &EndShape<'_>, bp: Option<&(Pt, Pt)>, p: Pt) -> bool {
         EndShape::Record(root, pw, rankdir) => {
             crate::common::shape::record_inside_rankdir(root, bp.copied(), *pw, p, *rankdir)
         }
+        EndShape::Epsf(dims, rankdir) => crate::common::shape::epsf_inside_rankdir(dims, p, *rankdir),
         EndShape::None => false,
     }
 }

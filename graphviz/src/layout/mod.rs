@@ -158,6 +158,28 @@ impl Diagnostics {
         }
     }
 
+    /// Print every text record now, in raise order, and clear the channel.
+    ///
+    /// C's `agerr` prints at raise time (agerror.c:111-112); the port defers
+    /// the channel to the CLI's single drain.  A site that must print
+    /// immediately (an `err_stderr` C orders after earlier warnings) flushes
+    /// the pending records first so the interleaving matches C — and the
+    /// cleared channel keeps the drain from repeating them.  Count-only
+    /// records print nothing; their levels are folded by the caller's own
+    /// record when the exit code matters.
+    pub fn flush_stderr(&mut self) {
+        for d in &self.records {
+            if d.text.is_empty() {
+                continue;
+            }
+            match d.level {
+                DiagLevel::Err => crate::common::err_stderr(&d.text),
+                DiagLevel::Warn => crate::common::warn_stderr(&d.text),
+            }
+        }
+        self.records.clear();
+    }
+
     /// `agreseterrors()` (agerror.c:185-189): return the recorded maximum
     /// and clear the channel — per graph, like cmd/dot/dot.c:74.
     pub fn reset(&mut self) -> Option<DiagLevel> {

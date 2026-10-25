@@ -377,11 +377,11 @@ impl Job {
             }
             Format::Plain => {
                 // FORMAT_PLAIN's begin_graph hook is empty (gvrender_core_dot.c:412-414)
-                self.emit_walk(g);
+                write_raw(w, &self.emit_walk(g))?;
                 return self.plain_quiet(g, w, false);
             }
             Format::PlainExt => {
-                self.emit_walk(g);
+                write_raw(w, &self.emit_walk(g))?;
                 return self.plain_quiet(g, w, true);
             }
             Format::Other(_) => {
@@ -393,7 +393,7 @@ impl Job {
         };
         // FORMAT_CANON's begin_graph hook (gvrender_core_dot.c:407-409)
         crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
-        self.emit_walk(g);
+        write_raw(w, &self.emit_walk(g))?;
         write::agwrite_mode(g, w, mode)
     }
 
@@ -420,7 +420,12 @@ impl Job {
         out
     }
 
-    fn emit_walk(&self, g: &Graph) {
+    /// The `fprintf(job->output_file, …)` lines the walk produces (today
+    /// `epsf_gencode`'s PostScript translate, shapes.c:4018-4021).  C writes
+    /// them during the walk, which for these devices precedes the body
+    /// because the graph text is written at `end_job`; the caller drains
+    /// them into the writer first.
+    fn emit_walk(&self, g: &Graph) -> Vec<String> {
         let rich = if g.layout.nop_level == 0 {
             crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot)
         } else {
@@ -431,7 +436,17 @@ impl Job {
                 .borrow_mut()
                 .record_count_only(crate::layout::DiagLevel::Err);
         }
+        rich.raw_lines()
     }
+}
+
+/// The emit walk's `fprintf(job->output_file, …)` lines, drained in order
+/// before the writer's own body (C's `end_job` timing).
+fn write_raw(w: &mut dyn io::Write, lines: &[String]) -> io::Result<()> {
+    for line in lines {
+        w.write_all(line.as_bytes())?;
+    }
+    Ok(())
 }
 
 // ------------------------------------------------------------ engine plugins

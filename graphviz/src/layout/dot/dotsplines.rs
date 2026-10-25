@@ -257,6 +257,9 @@ struct NodeShape {
     flipped: bool,
     /// `GD_rankdir2`'s low bits — the inside tests rotate by it.
     rankdir: u8,
+    /// `epsf_fns.insidefn = epsf_inside` (shapes.c:271) — the one shape
+    /// whose inside test is the `ND_lw`/`ND_rw`/`ND_ht` box, not a polygon.
+    epsf: bool,
 }
 
 impl NodeShape {
@@ -291,6 +294,9 @@ impl SplineInfoTbl {
         if let Some(root) = &ns.record {
             return ShapeParts::Record(root, ns.penwidth, ns.rankdir);
         }
+        if ns.epsf {
+            return ShapeParts::Epsf(ns.rankdir);
+        }
         ShapeParts::None
     }
 }
@@ -300,6 +306,8 @@ impl SplineInfoTbl {
 enum ShapeParts<'a> {
     Poly(&'a crate::common::shape::PolyInfo, u8),
     Record(&'a crate::common::shape::Field, f64, u8),
+    /// epsf_inside: the dims box, no polygon
+    Epsf(u8),
     None,
 }
 
@@ -1108,6 +1116,7 @@ fn build_node_shapes(g: &Graph, st: &DotState) -> Vec<NodeShape> {
                     penwidth,
                     flipped,
                     rankdir,
+                    epsf: false,
                 }
             }
             Some(crate::common::shape::ShapeBind::GeometryOnly("point", _t, _d)) => {
@@ -1121,6 +1130,7 @@ fn build_node_shapes(g: &Graph, st: &DotState) -> Vec<NodeShape> {
                     penwidth,
                     flipped,
                     rankdir,
+                    epsf: false,
                     poly: Some(info),
                     record: None,
                 }
@@ -1158,6 +1168,7 @@ fn build_node_shapes(g: &Graph, st: &DotState) -> Vec<NodeShape> {
                     penwidth,
                     flipped,
                     rankdir,
+                    epsf: false,
                     poly: Some(info),
                     record: None,
                 }
@@ -1188,14 +1199,47 @@ fn build_node_shapes(g: &Graph, st: &DotState) -> Vec<NodeShape> {
                     penwidth,
                     flipped,
                     rankdir,
+                    epsf: false,
                     poly: Some(info),
                     record: None,
                 }
             }
+            // epsf_fns.initfn = epsf_init (psusershape.c:100-120): no poly,
+            // and the inside test is the lw/rw/ht box (epsf_inside)
+            Some(crate::common::shape::ShapeBind::Epsf) => {
+                let width = crate::common::shape::text::late_double_node(
+                    g,
+                    id,
+                    "width",
+                    crate::common::shape::DEFAULT_NODE_WIDTH,
+                    crate::common::shape::MIN_NODE_WIDTH,
+                );
+                let height = crate::common::shape::text::late_double_node(
+                    g,
+                    id,
+                    "height",
+                    crate::common::shape::DEFAULT_NODE_HEIGHT,
+                    crate::common::shape::MIN_NODE_HEIGHT,
+                );
+                let (w, h) = crate::common::epsf::quiet(g, id)
+                    .map(|(_, (w, h))| (w / 72.0, h / 72.0))
+                    .unwrap_or((width, height));
+                NodeShape {
+                    poly: None,
+                    record: None,
+                    width: w,
+                    height: h,
+                    outline_width: 0.0,
+                    outline_height: 0.0,
+                    penwidth,
+                    flipped,
+                    rankdir,
+                    epsf: true,
+                }
+            }
             // `user_shape`'s Shapes[0] box fallback (shapes.c:3961) — the
             // geometry half, exactly as dot_init_node sized it
-            Some(crate::common::shape::ShapeBind::Unknown)
-            | Some(crate::common::shape::ShapeBind::Unported(_)) => {
+            Some(crate::common::shape::ShapeBind::Unknown) => {
                 let template = crate::common::shape::bind_box_template();
                 let label = st.node[id].label.clone().unwrap_or_default();
                 let width = crate::common::shape::text::late_double_node(
@@ -1222,6 +1266,7 @@ fn build_node_shapes(g: &Graph, st: &DotState) -> Vec<NodeShape> {
                     penwidth,
                     flipped,
                     rankdir,
+                    epsf: false,
                     poly: Some(info),
                     record: None,
                 }
@@ -1969,6 +2014,10 @@ fn clip_and_install_impl(
         ShapeParts::Record(root, pw, rd) => {
             tail_shape = crate::common::spline::EndShape::Record(root, pw, rd);
         }
+        ShapeParts::Epsf(rd) => {
+            tdims = sp.nodes[tn].dims_of(st, tn);
+            tail_shape = crate::common::spline::EndShape::Epsf(&tdims, rd);
+        }
         ShapeParts::None => {
             tail_shape = crate::common::spline::EndShape::None;
         }
@@ -1980,6 +2029,10 @@ fn clip_and_install_impl(
         }
         ShapeParts::Record(root, pw, rd) => {
             head_shape = crate::common::spline::EndShape::Record(root, pw, rd);
+        }
+        ShapeParts::Epsf(rd) => {
+            hdims = sp.nodes[hn].dims_of(st, hn);
+            head_shape = crate::common::spline::EndShape::Epsf(&hdims, rd);
         }
         ShapeParts::None => {
             head_shape = crate::common::spline::EndShape::None;

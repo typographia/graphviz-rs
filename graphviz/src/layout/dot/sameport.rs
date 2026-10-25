@@ -15,10 +15,8 @@
 //!   (deterministic, attribute-only — the same values C's record carries).
 //!   `poly_inside`/`record_inside`/`bezier_clip` are the T1.5-relocated
 //!   `common::shape` stack — never `render/plain.rs`'s M0-era twins
-//!   (design §7, T6 row).  An `Unported` shape binding is the render-side
-//!   P24 class: the boundary names it (C as-built would clip with the real
-//!   insidefn — the documented refusal follows the project's unported-shape
-//!   stance).
+//!   (design §7, T6 row).  `epsf` carries no polygon, so its inside test is
+//!   `epsf_inside`'s `ND_lw`/`ND_rw`/`ND_ht` box (shapes.c:3992).
 //! * `MC_SCALE` (const.h:99) is 256.  `prt.order`'s
 //!   `(MC_SCALE * (ND_lw(u) + p.x)) / (ND_lw(u) + ND_rw(u))` lands in C's
 //!   `unsigned char` — in-range by construction (p.x ∈ [−lw, +rw] gives
@@ -233,12 +231,21 @@ fn node_inside_fn(
             };
             Ok(Some(Box::new(move |p| shape::poly_inside(&info, &dims, None, p))))
         }
-        Some(shape::ShapeBind::Unported(why)) => {
-            let _ = why; // the render-side boundary names the shape spelling
-            Err(LayoutFailure::UnimplementedFeature {
-                feature: "sameport's port clipping for an unported node shape",
-                anchor: "sameport.c:143, shapes.c:3961",
-            })
+        // epsf_fns.insidefn = epsf_inside (shapes.c:271): the lw/rw/ht box,
+        // no polygon and no outline
+        Some(shape::ShapeBind::Epsf) => {
+            let dims = shape::NodeDims {
+                width: 0.0,
+                height: 0.0,
+                outline_width: 0.0,
+                outline_height: 0.0,
+                lw: st.node[u].lw,
+                rw: st.node[u].rw,
+                ht: st.node[u].ht,
+                penwidth,
+                flipped: false,
+            };
+            Ok(Some(Box::new(move |p| shape::epsf_inside_rankdir(&dims, p, 0))))
         }
     }
 }

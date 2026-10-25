@@ -430,8 +430,11 @@ fn common_init_node_state(
         shape::MIN_NODE_HEIGHT,
     );
     // utils.c:435 — bind_shape(late_nnstring(n, N_shape, …)): the engine
-    // wrote "box" on every node, so this binds the box template
+    // wrote "box" on every node, so this binds the box template — unless a
+    // resolvable `shapefile` rewrites the name to `custom` (shapes.c:3975-
+    // 3979), which is the one case the usershape probe below fires on
     let shape_name = text::late_nnstring_node(g, id, "shape", "ellipse");
+    let shape_name = shape::effective_shape_name(g, id, &shape_name);
     let font = text::node_font(g, id);
     let raw_label = g.node_attr(id, "label").unwrap_or("").to_string();
     // utils.c:438-442 — make_label(str, aghtmlstr(str), shapeOf ==
@@ -519,6 +522,37 @@ fn common_init_node_state(
             Some(&label.text),
             &mut xl_diag,
         ));
+    }
+    // shapes.c:2016-2047 — poly_init's usershape arm (the warnings raise
+    // inside poly_init in C; the shared port copy carries no diagnostics
+    // channel): `custom`'s shapefile, then any shape's nonempty `image`
+    if shape_name == "custom" {
+        let sfile = g.node_attr(id, "shapefile");
+        let probe = shape::probe_usershape(g, sfile);
+        for w in &probe.warnings {
+            diag.record(DiagLevel::Warn, w.clone());
+        }
+        if !probe.image {
+            diag.record(
+                DiagLevel::Warn,
+                format!(
+                    "No or improper shapefile=\"{}\" for node \"{}\"\n",
+                    sfile.unwrap_or("<nil>"),
+                    g.node(id).name
+                ),
+            );
+        }
+    } else if let Some(img) = g.node_attr(id, "image").filter(|s| !s.is_empty()) {
+        let probe = shape::probe_usershape(g, Some(img));
+        for w in &probe.warnings {
+            diag.record(DiagLevel::Warn, w.clone());
+        }
+        if !probe.image {
+            diag.record(
+                DiagLevel::Warn,
+                format!("No or improper image=\"{img}\" for node \"{}\"\n", g.node(id).name),
+            );
+        }
     }
     // utils.c:453 — ND_shape(n)->fns->initfn(n): poly_init on the box
     // template ("box" is a matched name, so the unknown-shape fallback is

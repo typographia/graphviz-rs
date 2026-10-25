@@ -4996,8 +4996,14 @@ fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8, latin1: bool)
         ShapeKind::Poly => poly_init(&mut n, &attrs),
         ShapeKind::Record => record_init(&mut n, &attrs, rankdir, latin1)?,
         ShapeKind::Point => point_init(&mut n, &attrs),
+        // epsf_fns.initfn = epsf_init (psusershape.c:100-120): the layout
+        // already raised the warnings; this reads the same cache for the
+        // node's width/height (a failure keeps the attributes)
         ShapeKind::Epsf => {
-            return Err(io::Error::other("epsf shapes are not ported in this build"));
+            if let Some((_, (w, h))) = crate::common::epsf::quiet(g, id) {
+                n.width = w / 72.0;
+                n.height = h / 72.0;
+            }
         }
     }
     // `gv_nodesize(n, GD_flip=false)` (utils.c:1536-1550)
@@ -5439,7 +5445,7 @@ fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io
             },
             (Some(ShapeInfo::Poly(p)), _) => round(p.regular),
             (Some(ShapeInfo::Point(p)), _) => round(p.regular),
-            // no shape info: only the epsf arm, refused in init_node
+            // no shape info: the epsf arm carries no polygon either
             (None, _) => round(false),
         };
         rows.push(AdjustNode {

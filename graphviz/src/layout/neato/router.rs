@@ -89,6 +89,9 @@ pub struct NodeShapeInfo {
     pub dims: shape::NodeDims,
     pub outline: (f64, f64),
     pub penwidth: f64,
+    /// `epsf_fns.initfn = epsf_init` (shapes.c:264-269) — the shape has no
+    /// polygon, so `makeObstacle`'s SH_EPSF arm builds the lw/rw/ht box.
+    pub epsf: bool,
     /// `IS_BOX(n)` (shapes.c:205) - true only for the `box` polygon
     /// (its `rect`/`rectangle` aliases): the one poly family whose
     /// `compassPort` takes the exact box coordinate instead of aiming at
@@ -115,6 +118,9 @@ impl NodeShapeInfo {
             EndShape::Poly(info, &self.dims, rankdir)
         } else if let Some(field) = &self.record {
             EndShape::Record(field, self.penwidth, rankdir)
+        } else if self.epsf {
+            // epsf_fns.insidefn = epsf_inside (shapes.c:271)
+            EndShape::Epsf(&self.dims, rankdir)
         } else {
             EndShape::None
         }
@@ -195,6 +201,14 @@ impl RouterTables {
                     text::late_nnstring_node(g, id, "shape", "ellipse").as_str(),
                     "box" | "rect" | "rectangle"
                 ),
+                epsf: matches!(
+                    shape::bind_shape(shape::effective_shape_name(
+                        g,
+                        id,
+                        &text::late_nnstring_node(g, id, "shape", "ellipse"),
+                    )),
+                    Some(shape::ShapeBind::Epsf)
+                ),
                 xlabel: init.xlabel,
             });
         }
@@ -259,15 +273,20 @@ fn edge_port(_g: &Graph, _n: usize, info: &NodeShapeInfo, raw: &str) -> Port {
     // NULL everywhere took the exact box coordinate and left east/west
     // ports up to the 0.5pt clip tolerance off C's point.
     let inside = |pt: Pt| {
-        shape::poly_inside_rankdir(
-            info.poly.as_ref().expect("poly shape"),
-            &info.dims,
-            None,
-            pt,
-            0,
-        )
+        if info.epsf {
+            // epsf_fns.insidefn = epsf_inside (shapes.c:271)
+            shape::epsf_inside_rankdir(&info.dims, pt, 0)
+        } else {
+            shape::poly_inside_rankdir(
+                info.poly.as_ref().expect("poly shape"),
+                &info.dims,
+                None,
+                pt,
+                0,
+            )
+        }
     };
-    let ictxt: Option<&dyn Fn(Pt) -> bool> = if info.is_box || info.poly.is_none() {
+    let ictxt: Option<&dyn Fn(Pt) -> bool> = if info.is_box || (info.poly.is_none() && !info.epsf) {
         None
     } else {
         Some(&inside)
@@ -703,6 +722,25 @@ pub(crate) fn make_obstacle(
             (coord.0 + x * margin.x, coord.1 + y * margin.y)
         }
     };
+    if info.epsf {
+        // SH_EPSF (neatosplines.c:458-482): the lw/rw/ht box, CW order
+        let ps = if margin.do_add {
+            vec![
+                gen_pt(-info.lw - margin.x, -info.ht - margin.y),
+                gen_pt(-info.lw - margin.x, info.ht + margin.y),
+                gen_pt(info.rw + margin.x, info.ht + margin.y),
+                gen_pt(info.rw + margin.x, -info.ht - margin.y),
+            ]
+        } else {
+            vec![
+                rec_pt(-info.lw, -info.ht),
+                rec_pt(-info.lw, info.ht),
+                rec_pt(info.rw, info.ht),
+                rec_pt(info.rw, -info.ht),
+            ]
+        };
+        return Some(PPoly { ps });
+    }
     if let Some(field) = &info.record {
         // SH_RECORD (neatosplines.c:436-457): the field-root box, CW order
         let b = field.b;

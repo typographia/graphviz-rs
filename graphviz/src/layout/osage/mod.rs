@@ -369,6 +369,8 @@ fn common_init_node(
     let font = text::node_font(g, id);
     let raw_label = g.node_attr(id, "label").unwrap_or("").to_string();
     let shape_name = text::late_nnstring_node(g, id, "shape", "ellipse");
+    // bind_shape's `shapefile` rewrite (shapes.c:3975-3979)
+    let shape_name = shape::effective_shape_name(g, id, &shape_name);
     let mut html_diag = shape::html::HtmlDiag::new(true);
     let mut label = make_node_label(g, id, &font, &raw_label, &shape_name, &mut html_diag);
     if html_diag.error {
@@ -436,13 +438,15 @@ fn common_init_node(
             label.space = space;
             (info.final_width, info.final_height, None, Some(info))
         }
-        // the unported-shape boundary stays loud (P24) — a shape this build
-        // cannot size must never silently take another's box
-        Some(shape::ShapeBind::Unported(name)) => {
-            return Err(LayoutFailure::UnimplementedFeature {
-                feature: "shape sizing",
-                anchor: Box::leak(format!("shapes.c ({name} template)").into_boxed_str()),
-            });
+        // epsf_fns.initfn = epsf_init (psusershape.c:100-120): the size is
+        // the file's bounding box; a failure keeps the attributes
+        Some(shape::ShapeBind::Epsf) => {
+            let init = crate::common::epsf::init(g, id);
+            for w in &init.warnings {
+                ctx.diagnostics.record(DiagLevel::Warn, w.clone());
+            }
+            let (w, h) = init.size.unwrap_or((width, height));
+            (w, h, None, None)
         }
     };
     Ok(InitNode {
@@ -452,7 +456,7 @@ fn common_init_node(
         height_in: fh,
         shape_field,
         poly,
-        shape_name,
+        shape_name: shape_name.to_string(),
     })
 }
 
@@ -1416,7 +1420,7 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
                         height: st.node[id].height_in,
                     });
                 }
-                Some(shape::ShapeBind::Unported(_)) => {}
+                Some(shape::ShapeBind::Epsf) => {}
                 Some(shape::ShapeBind::GeometryOnly(_, _, _)) => {}
                 None => {}
             }

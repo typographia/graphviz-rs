@@ -167,9 +167,10 @@ pub enum ShapeBind {
     /// P24 boundary: `point` (point_fns, shapes.c:251-256), `star`
     /// (star_fns :276-280), `cylinder` (cylinder_fns :283-287)
     GeometryOnly(&'static str, PolyTemplate, PolyDesc),
-    /// a name C knows whose rendering this port does not carry (custom vertex
-    /// generators, `epsf`, the SBOLv set, …): P24 fails loudly
-    Unported(&'static str),
+    /// `epsf` (epsf_fns, shapes.c:264-269): `epsf_init` sizes the node from
+    /// the `shapefile`'s bounding box and `epsf_gencode` prints the
+    /// PostScript translate — the one shape with no polygon at all.
+    Epsf,
 }
 
 /// C `poly_desc_t` (shapes.c:31-36) — the custom size/vertex generators a
@@ -184,15 +185,6 @@ pub enum PolyDesc {
     None,
 }
 
-/// C's `Shapes[]` entries this port does not render, each with the spelling
-/// the loud boundary names.  `epsf` needs image support.  (`star` and
-/// `cylinder` left this list at T8: their `poly_desc_t::vertex_gen` wiring,
-/// shapes.c:2215-2224, landed in [`poly_init_inner`] and their draw halves
-/// ride the regular polygon walk and the CYLINDER `round_corners` arm.
-/// `custom` left it with the user-shape arm: without a resolvable shapefile
-/// C binds it to the box clone and draws the box (shapes.c:3949-3960), and
-/// with one the image draw is the RICH caller's boundary.)
-const UNPORTED_SHAPES: &[&str] = &["epsf"];
 
 /// `user_shape`'s process-global registry (shapes.c:3940-3967): the FIRST
 /// bind of an unknown name clones `Shapes[0]` and warns (agwarningf, `Lib ==
@@ -254,7 +246,13 @@ fn strerror_text(e: &std::io::Error) -> String {
 /// the root graph's `imagepath` attr (input.c:626-630); with no list a
 /// relative name passes through unchanged (`*filename == PATH_SEPARATOR ||
 /// LIST_IS_EMPTY(&dirs)`, utils.c:296-299).
-fn safefile(g: &Graph, filename: &str, warnings: &mut Vec<String>) -> Option<String> {
+pub(crate) fn safefile(g: &Graph, filename: &str, warnings: &mut Vec<String>) -> Option<String> {
+    // utils.c:268-269 — `if (!filename || !filename[0]) return NULL;` runs
+    // BEFORE the server check, so an absent/empty shapefile never raises the
+    // SERVER_NAME warning either.
+    if filename.is_empty() {
+        return None;
+    }
     thread_local! {
         static SERVER_WARNED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
@@ -429,8 +427,10 @@ pub fn bind_shape(name: &str) -> Option<ShapeBind> {
     if name == "record" || name == "Mrecord" {
         return None;
     }
-    if let Some(why) = UNPORTED_SHAPES.iter().find(|n| **n == name) {
-        return Some(ShapeBind::Unported(why));
+    // epsf_fns (shapes.c:264-269, table row :357): its own initfn, so
+    // poly_init never runs and C attaches no `vertices` row
+    if name == "epsf" {
+        return Some(ShapeBind::Epsf);
     }
     // shapes with a geometry port: point_fns' p_circle template (shapes.c:298),
     // star_fns' p_star (:358 — sides 10 + star_gen), cylinder_fns' p_cylinder
@@ -718,6 +718,9 @@ pub enum Shape {
         name: &'static str,
         root: Field,
     },
+    /// `epsf_fns` (shapes.c:264-269): no polygon and no record — the node's
+    /// gencode is the PostScript translate plus the label.
+    Epsf,
 }
 
 /// C: `shape_kind` (`shapeOf`) reduced to what the port distinguishes.
@@ -725,6 +728,7 @@ pub enum Shape {
 pub enum ShapeKind {
     Poly,
     Record,
+    Epsf,
 }
 
 impl Shape {
@@ -732,17 +736,19 @@ impl Shape {
         match self {
             Shape::Poly { .. } => ShapeKind::Poly,
             Shape::Record { .. } => ShapeKind::Record,
+            Shape::Epsf => ShapeKind::Epsf,
         }
     }
     pub fn name(&self) -> &'static str {
         match self {
             Shape::Poly { name, .. } | Shape::Record { name, .. } => name,
+            Shape::Epsf => "epsf",
         }
     }
     pub fn poly(&self) -> Option<&PolyInfo> {
         match self {
             Shape::Poly { info, .. } => Some(info),
-            Shape::Record { .. } => None,
+            Shape::Record { .. } | Shape::Epsf => None,
         }
     }
 }
@@ -1978,6 +1984,15 @@ fn same_side(p0: (f64, f64), p1: (f64, f64), l0: (f64, f64), l1: (f64, f64)) -> 
     let s0 = a * p0.0 + b * p0.1 - c >= 0.0;
     let s1 = a * p1.0 + b * p1.1 - c >= 0.0;
     s0 == s1
+}
+
+/// `epsf_inside` (shapes.c:3992-4001): the box test on the node's
+/// `ND_lw`/`ND_rw`/`ND_ht` — the epsf shape carries no polygon, so this
+/// is its whole insidefn.
+pub fn epsf_inside_rankdir(node_dims: &NodeDims, p: (f64, f64), rankdir: u8) -> bool {
+    let p = ccwrotatepf(p, 90 * rankdir as i32);
+    let x2 = node_dims.ht / 2.0;
+    p.1 >= -x2 && p.1 <= x2 && p.0 >= -node_dims.lw && p.0 <= node_dims.rw
 }
 
 /// The node measurements `poly_inside` reads off the node record.

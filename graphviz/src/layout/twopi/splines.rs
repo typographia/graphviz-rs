@@ -1075,6 +1075,7 @@ fn arrow_flags_of(g: &Graph, i: usize) -> (u32, u32) {
 enum ShapeData<'a> {
     Poly(&'a PolyInfo, shape::NodeDims),
     Record(&'a shape::Field, f64),
+    Epsf(shape::NodeDims),
     None,
 }
 
@@ -1104,6 +1105,18 @@ fn end_shape_data<'a>(g: &Graph, id: usize, rows: &'a Tables) -> ShapeData<'a> {
             Some(f) => ShapeData::Record(f, shape::node_penwidth(g, id)),
             None => ShapeData::None,
         },
+        // epsf_inside (shapes.c:3992): the lw/rw/ht box, no polygon
+        Some(ShapeKind::Epsf) => ShapeData::Epsf(shape::NodeDims {
+            width: rows.nodes[id].width_in,
+            height: rows.nodes[id].height_in,
+            outline_width: 0.0,
+            outline_height: 0.0,
+            lw: rows.nodes[id].lw,
+            rw: rows.nodes[id].rw,
+            ht: rows.nodes[id].ht,
+            penwidth: shape::node_penwidth(g, id),
+            flipped: false,
+        }),
         None => ShapeData::None,
     }
 }
@@ -1117,6 +1130,7 @@ fn end_shape<'a>(_g: &Graph, _id: usize, data: &'a ShapeData<'_>) -> EndShape<'a
     match data {
         ShapeData::Poly(info, dims) => EndShape::Poly(info, dims, 0),
         ShapeData::Record(f, pw) => EndShape::Record(f, *pw, 0),
+        ShapeData::Epsf(dims) => EndShape::Epsf(dims, 0),
         ShapeData::None => EndShape::None,
     }
 }
@@ -1377,6 +1391,26 @@ fn make_obstacle(
     is_ortho: bool,
 ) -> Option<PPoly> {
     match row.shape_kind {
+        // SH_EPSF (neatosplines.c:458-482): the lw/rw/ht box, CW order
+        Some(ShapeKind::Epsf) => {
+            let pt = row.coord;
+            let ps = if margin.do_add {
+                vec![
+                    (pt.0 - row.lw - margin.x, pt.1 - row.ht - margin.y),
+                    (pt.0 - row.lw - margin.x, pt.1 + row.ht + margin.y),
+                    (pt.0 + row.rw + margin.x, pt.1 + row.ht + margin.y),
+                    (pt.0 + row.rw + margin.x, pt.1 - row.ht - margin.y),
+                ]
+            } else {
+                vec![
+                    (pt.0 - row.lw * margin.x, pt.1 - row.ht * margin.y),
+                    (pt.0 - row.lw * margin.x, pt.1 + row.ht * margin.y),
+                    (pt.0 + row.rw * margin.x, pt.1 + row.ht * margin.y),
+                    (pt.0 + row.rw * margin.x, pt.1 - row.ht * margin.y),
+                ]
+            };
+            Some(PPoly { ps })
+        }
         // SH_POLY / SH_POINT (the shapeOf initfn classes)
         Some(ShapeKind::Poly) | Some(ShapeKind::Point) => {
             let poly = row.poly.as_ref()?;

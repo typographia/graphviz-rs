@@ -1054,6 +1054,9 @@ fn end_shape<'a>(row: &'a super::NodeRow, dims: &'a shape::NodeDims) -> EndShape
     if let Some(root) = &row.shape_field {
         return EndShape::Record(root, 1.0, 0);
     }
+    if row.shape_name == "epsf" {
+        return EndShape::Epsf(dims, 0);
+    }
     EndShape::None
 }
 
@@ -1062,11 +1065,30 @@ fn end_shape<'a>(row: &'a super::NodeRow, dims: &'a shape::NodeDims) -> EndShape
 // ---------------------------------------------------------------------------
 
 /// `makeObstacle` (neatosplines.c:318-396) — the node's margin-expanded
-/// obstacle polygon, CW order.  `None` is C's NULL (SH_USER_SHAPE — the
-/// unported-shape boundary fired at init, so unreachable here).
+/// obstacle polygon, CW order.  `None` is C's NULL (SH_USER_SHAPE).
 fn make_obstacle(g: &Graph, st: &mut Osage, id: NodeId, is_ortho: bool) -> Option<PPoly> {
     let pmargin = st.margin;
     let coord = st.node[id].coord;
+    // SH_EPSF (neatosplines.c:458-482): the lw/rw/ht box, CW order
+    if st.node[id].shape_name == "epsf" {
+        let (lw, rw, ht) = (st.node[id].lw, st.node[id].rw, st.node[id].ht);
+        let ps = if pmargin.do_add {
+            vec![
+                (coord.0 - lw - pmargin.x, coord.1 - ht - pmargin.y),
+                (coord.0 - lw - pmargin.x, coord.1 + ht + pmargin.y),
+                (coord.0 + rw + pmargin.x, coord.1 + ht + pmargin.y),
+                (coord.0 + rw + pmargin.x, coord.1 - ht - pmargin.y),
+            ]
+        } else {
+            vec![
+                (coord.0 - lw * pmargin.x, coord.1 - ht * pmargin.y),
+                (coord.0 - lw * pmargin.x, coord.1 + ht * pmargin.y),
+                (coord.0 + rw * pmargin.x, coord.1 + ht * pmargin.y),
+                (coord.0 + rw * pmargin.x, coord.1 - ht * pmargin.y),
+            ]
+        };
+        return Some(PPoly { ps });
+    }
     // `shapeOf(n)` (shapes.c:3401-3430): record → SH_RECORD, point →
     // SH_POINT, the poly family → SH_POLY, user_shape → SH_USER_SHAPE
     if let Some(fld) = &st.node[id].shape_field {

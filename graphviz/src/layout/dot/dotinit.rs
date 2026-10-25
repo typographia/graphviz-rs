@@ -29,10 +29,9 @@
 //!   diagnostics sink — the `agerr` channel — whose printing is T8's
 //!   diagnostics completion; until then the port's stderr stays the DEV-005
 //!   ordered *subset* of C's, byte-identical to M0's.
-//! * The unknown-shape warning (`user_shape`, shapes.c:3961) and the
-//!   unported-shape P24 boundary stay render-side (rich), so the canon path's
-//!   stderr is unchanged; `common_init_node` carries only the geometry
-//!   half.
+//! * The unknown-shape warning (`user_shape`, shapes.c:3961) stays
+//!   render-side (rich), so the canon path's stderr is unchanged;
+//!   `common_init_node` carries only the geometry half.
 //!
 //! # The cleanup family (dotinit.c:102-194) — Rust drop/no-op analogs
 //!
@@ -230,8 +229,7 @@ pub fn dot_init_node_edge(g: &mut Graph, st: &mut DotState, diag: &mut Diagnosti
 /// label plus the shape's final `ND_width`/`ND_height` (inches) — the values
 /// `poly_init`/`record_init` store back.  The `ND_showboxes` byte it also
 /// sets is carried from T6 (nothing reads it before the spline router); the
-/// unknown-shape warning and the unported-shape boundary stay render-side
-/// (module docs).
+/// unknown-shape warning stays render-side (module docs).
 fn common_init_node(
     g: &Graph,
     st: &mut DotState,
@@ -315,7 +313,7 @@ fn common_init_node(
         // shapes with their own initfns (record, point) never read it
         if !matches!(
             shape::bind_shape(&shape_name),
-            None | Some(shape::ShapeBind::GeometryOnly("point", ..))
+            None | Some(shape::ShapeBind::GeometryOnly("point", ..)) | Some(shape::ShapeBind::Epsf)
         ) {
             let probe = shape::probe_usershape(g, Some(img));
             for w in &probe.warnings {
@@ -361,10 +359,22 @@ fn common_init_node(
             label.space = space;
             (w, h, None)
         }
+        // epsf_fns.initfn = epsf_init (psusershape.c:100-120): the node's
+        // size is the file's bounding box, and a failure leaves the
+        // width/height attributes untouched
+        Some(shape::ShapeBind::Epsf) => {
+            let init = crate::common::epsf::init(g, id);
+            for w in &init.warnings {
+                diag.record(DiagLevel::Warn, w.clone());
+            }
+            match init.size {
+                Some((w, h)) => (w, h, None),
+                None => (width, height, None),
+            }
+        }
         // `user_shape`'s `Shapes[0]` box fallback (shapes.c:3961) — the
         // geometry half only; the render side owns the unknown-shape warning
-        // and the unported-shape P24 boundary (module docs)
-        Some(shape::ShapeBind::Unknown) | Some(shape::ShapeBind::Unported(_)) => {
+        Some(shape::ShapeBind::Unknown) => {
             let template = shape::bind_box_template();
             let (w, h, space) = poly_size(g, id, &template, &label, width, height);
             label.space = space;
@@ -1052,8 +1062,7 @@ pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
 /// The emit-row fill (design §3.2): the placed geometry moves onto
 /// `cgraph::model::Layout` at the point C's `dot_layout` hands the graph to
 /// the renderer.  Renderers stay engine-blind (P23): they read these rows
-/// only.  The `Result` carries the P24 boundary for the unported-shape
-/// `vertices` attach (see the polygon arm below).
+/// only.
 fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), LayoutFailure> {
     use crate::cgraph::model::{Bezier, Spline};
     let n_nodes = st.n_real_nodes;
@@ -1170,18 +1179,7 @@ fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), LayoutFailure>
                 }
                 // epsf_fns.initfn = epsf_init (shapes.c:264-269, table row
                 // :357): not poly_init, so C attaches no `vertices` row.
-                Some(shape::ShapeBind::Unported("epsf")) => {}
-                // C gives these shapes real poly_init templates with their
-                // own p_* vertex generators; this port carries neither the
-                // geometry nor the drawing half, and box bytes here would be
-                // silent divergence.
-                Some(shape::ShapeBind::Unported(_name)) => {
-                    return Err(LayoutFailure::UnimplementedFeature {
-                        feature: "a named polygon shape's `vertices` attach \
-                                  (the shape's p_* template is unported)",
-                        anchor: "shapes.c:1928 isPolygon",
-                    });
-                }
+                Some(shape::ShapeBind::Epsf) => {}
                 // record/Mrecord: record_init — the `rects` row, never
                 // `vertices` (output.c:314-317)
                 None => {}

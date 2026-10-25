@@ -14,6 +14,7 @@ pub mod cluster;
 pub mod ellipse;
 pub mod taper;
 pub mod usershape;
+pub mod epsf;
 pub mod math;
 pub mod glibc_qsort;
 pub mod postproc;

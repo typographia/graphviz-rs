@@ -163,6 +163,10 @@ pub enum Prim {
     /// rect is the graph-unit box C computes; the writer negates `ur.1`
     /// like every other primitive.
     Image { name: String, ll: Pt, ur: Pt },
+    /// a writer's own text line (`epsf_gencode`'s PostScript translate,
+    /// shapes.c:4018-4021 — `fprintf(job->output_file, …)` bypasses every
+    /// renderer, so the bytes land verbatim in any format)
+    Raw(String),
     /// `svg_textspan`; `pos` already includes `yoffset_centerline`.
     Text {
         pos: Pt,
@@ -266,6 +270,28 @@ pub struct RichResult {
 }
 
 impl RichResult {
+    /// The `fprintf(job->output_file, …)` lines of the walk, in emit order
+    /// (today `epsf_gencode`'s PostScript translate).  C writes them during
+    /// the walk, so on the devices whose graph text lands at `end_job` they
+    /// precede the body; the group/anchor nesting only affects the SVG
+    /// stream, not the order.
+    pub fn raw_lines(&self) -> Vec<String> {
+        fn walk(prims: &[Prim], out: &mut Vec<String>) {
+            for p in prims {
+                match p {
+                    Prim::Raw(text) => out.push(text.clone()),
+                    Prim::Group { children, .. } | Prim::Anchor { children, .. } => {
+                        walk(children, out);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.prims, &mut out);
+        out
+    }
+
     /// `RichResult::to_svg_compat` — the compat projection: the bytes
     /// `gvrender_core_svg.c` writes.
     ///
@@ -993,6 +1019,7 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim, st: &mut SvgState) {
             bzptarray(out, pts);
             out.extend_from_slice(b"\"/>\n");
         }
+        Prim::Raw(text) => out.extend_from_slice(text.as_bytes()),
         Prim::Image { name, ll, ur } => {
             // core_loadimage_svg (gvloadimage_core.c:60-88): originx =
             // b.LL.x, originy = b.UR.y, and the writer's y-flip negates it.
@@ -1222,6 +1249,9 @@ pub struct NodeRt {
     /// the `gvrender_usershape` draw poly_gencode makes for a
     /// usershape node or a non-usershape `image` (shapes.c:3058-3079)
     pub image: Option<NodeImage>,
+    /// `ND_shape_info(n)` for `shape=epsf` — `epsf_init`'s record, whose
+    /// translate offset and macro id `epsf_gencode` prints
+    pub epsf: Option<crate::common::epsf::Desc>,
 }
 
 /// `gvrender_usershape`'s inputs (gvrender.c:670-799): the file
@@ -1853,6 +1883,7 @@ fn setup_node(
     );
 
     // bind_shape + the shape's initfn
+    let mut epsf_desc: Option<crate::common::epsf::Desc> = None;
     let shape = match shape::bind_shape(&shape_name) {
         None => {
             let name: &'static str = if shape_name == "record" {
@@ -1943,10 +1974,20 @@ fn setup_node(
                 info,
             }
         }
-        // the remaining GeometryOnly shape (`point`'s siblings, if any land)
-        // and the unported set: the boundary names the same spelling C binds
-        Some(shape::ShapeBind::GeometryOnly(why, ..))
-        | Some(shape::ShapeBind::Unported(why)) => {
+        // epsf_fns.initfn = epsf_init (psusershape.c:100-120): the size is
+        // the file's bounding box; the gencode reads the stored desc
+        Some(shape::ShapeBind::Epsf) => {
+            let desc = crate::common::epsf::quiet(graph, id);
+            if let Some((_, (w, h))) = desc {
+                width = w / 72.0;
+                height = h / 72.0;
+            }
+            epsf_desc = desc.map(|(d, _)| d);
+            Shape::Epsf
+        }
+        // the remaining GeometryOnly shape (`point`'s siblings, if any land):
+        // the boundary names the spelling C binds
+        Some(shape::ShapeBind::GeometryOnly(why, ..)) => {
             if boundary.is_none() {
                 *boundary = Some(format!(
                     "node shape \"{why}\" (shape=\"{shape_name}\") is not implemented in this build"
@@ -1976,6 +2017,8 @@ fn setup_node(
             root.size.0 / shape::POINTS_PER_INCH,
             root.size.1 / shape::POINTS_PER_INCH,
         ),
+        // epsf never runs poly_init, so ND_outline_* stay 0
+        Shape::Epsf => (0.0, 0.0),
     };
     let penwidth_attr =
         text::late_double_node(graph, id, "penwidth", shape::DEFAULT_NODE_PENWIDTH, 0.0);
@@ -2118,11 +2161,13 @@ fn setup_node(
         } else {
             String::new()
         },
-        // poly_gencode only; a record or point keeps its own gencode
+        epsf: epsf_desc,
+        // poly_gencode only; a record, point or epsf keeps its own gencode
         image: if is_record
             || matches!(
                 shape::bind_shape(&shape_name),
                 Some(shape::ShapeBind::GeometryOnly("point", ..))
+                    | Some(shape::ShapeBind::Epsf)
             ) {
             None
         } else {
@@ -4822,6 +4867,7 @@ fn end_shape<'a>(n: &'a NodeRt) -> spline::EndShape<'a> {
         Shape::Poly { info, .. } => spline::EndShape::Poly(info, &n.dims, 0),
         // record_inside grows the box by half the *attribute* penwidth
         Shape::Record { root, .. } => spline::EndShape::Record(root, n.penwidth, 0),
+        Shape::Epsf => spline::EndShape::Epsf(&n.dims, 0),
     }
 }
 
@@ -4854,6 +4900,15 @@ fn port_of(n: &NodeRt, port_attr: &str) -> shape::Port {
                 0,
             )
             .0
+        }
+        // epsf_fns.portfn = poly_port (shapes.c:270) with epsf_inside; C's
+        // IS_BOX(n) is false (the shape has no polygon), so the port aims
+        // with the inside test
+        Shape::Epsf => {
+            let half = (n.lw, n.ht / 2.0);
+            let node_box = ((-half.0, -half.1), (half.0, half.1));
+            let inside = |p: Pt| shape::epsf_inside_rankdir(&n.dims, p, 0);
+            shape::poly_port(node_box, portname, Some(&inside), 0).0
         }
     }
 }
@@ -6327,6 +6382,8 @@ fn emit_node_prims(
         // has a boundary, so 1 keeps that rule inert on this path (nothing
         // else in the record arm reads peripheries).
         Shape::Record { .. } => 1,
+        // epsf draws no periphery at all
+        Shape::Epsf => 1,
     };
     // if no boundary but filled, set boundary color to transparent
     // (poly_gencode) — a point takes the FILL color instead
@@ -6351,6 +6408,7 @@ fn emit_node_prims(
             rounded: n.style.rounded,
             ..PolyStyle::default()
         },
+        Shape::Epsf => PolyStyle::default(),
     };
     // poly_gencode/record_gencode hand the same fill (and its gradient
     // partner) to the first periphery's shape element; the later peripheries
@@ -6509,6 +6567,17 @@ fn emit_node_prims(
                     }
                 }
             }
+        }
+        // epsf_gencode (shapes.c:4003-4033): a NULL desc returns before
+        // the label, so a failed epsf draws neither line nor label
+        Shape::Epsf => {
+            let Some(desc) = n.epsf else { return out };
+            out.push(Prim::Raw(format!(
+                "{} {} translate newpath user_shape_{}\n",
+                fmt_g(n.coord.0 + desc.offset.0, 5),
+                fmt_g(n.coord.1 + desc.offset.1, 5),
+                desc.macro_id
+            )));
         }
         Shape::Record { root, .. } => {
             let (rll, rur) = root.b;
