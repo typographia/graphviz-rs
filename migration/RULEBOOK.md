@@ -2055,8 +2055,8 @@ single-entry `gvlayout` plugin API:
   shape-specific words first (rounded/diagonals/radial always, striped on a
   box, wedged on an ellipse) and every remaining spelling the renderer does
   not know warns `gvrender_set_style: unsupported style X - ignoring`
-  and is ignored, and the P24 refusal now covers only the one painter this
-  build still lacks (tapered edge) instead of every occurrence.  The
+  and is ignored, and no style painter is refused any more — the striped
+  box, the wedged ellipse and the tapered edge all draw.  The
   striped box is drawn: `stripedBox` (emit.c:595-641) runs for the first
   periphery with `rotate=1` (shapes.c:3029-3036) and the outline follows
   unfilled, sharing the cluster painter with the node geometry.  The
@@ -2068,7 +2068,15 @@ single-entry `gvlayout` plugin API:
   fill per wedge, and `poly_gencode` then clears `filled` for good
   (shapes.c:3031), so the outline follows unfilled on every periphery.
   A `point` keeps its own painter (point_gencode, shapes.c:3232-3318): it
-  fills with the raw list and never wedges.  The striped/wedged fill arm
+  fills with the raw list and never wedges.  The tapered edge is drawn by
+  `common/taper.rs`, a verbatim `taper.c`: 20 samples per cubic
+  (`pathtolines`), the `dir`-selected half-width profile
+  (`for`/`rev`/`both`/`none`, default forward on a directed graph),
+  miter joins capped at 10x the half-width with the bevel fallback, then the
+  two offsets closed into one filled polygon in the edge's pen colour with a
+  transparent outline (emit.c:2420-2441).  Only the first Bézier tapers and
+  only its arrows follow; `tapered` outranks the parallel-colour draw but
+  not a successful `multicolor`.  The striped/wedged fill arm
   also skips the color resolution (C passes the raw list to the painter)
   and forces `filled = 1`, which is what the `peripheries == 0` rule and
   the transparent pen key off; that arm never calls
@@ -2082,7 +2090,7 @@ single-entry `gvlayout` plugin API:
   the parallel fallback.  Verified: the 130-leg pin (26 sources x 5 formats), the 24-leg cluster-phase ordering pin (6 sources x 2 engines x 2 formats), the 54-leg arrow-phase pin (3 sources x 9 engines x 2 formats), the earlier 40-leg
   diagnostic matrix, and the multicolor variants (3-4 colors, multi-cubic
   splines, `dir=both`, undirected, unknown segment names), plus a 1 200-leg randomized color/style probe whose only remaining class is DEV-028 (arrow-warning phase).  The wedged ellipse was probed on 16 sources x 5 formats (2-4 wedges, explicit fractions, `peripheries=0`, a doublecircle, the malformed and overfull lists with their `in node` continuations, a non-ellipse, a point, a wide `b/a < 1/4` ellipse, `bgcolor` inheritance, `transparent` background, a colorscheme list) and matches byte for byte.  8-engine sweep unchanged at
-  4985/5000 + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0 (all ten engines).  Pins: svg_c's `draw_diagnostics_reach_every_writer` (130 legs), `cluster_draw_diagnostics_precede_objects` (24 legs), `arrow_name_notice_precedes_render_diagnostics` (54 legs) and `wedged_ellipse_draws` (10 sources x 3 formats).
+  4985/5000 + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0 (all ten engines).  Pins: svg_c's `draw_diagnostics_reach_every_writer` (130 legs), `cluster_draw_diagnostics_precede_objects` (24 legs), `arrow_name_notice_precedes_render_diagnostics` (54 legs), `wedged_ellipse_draws` (10 sources x 3 formats) and `tapered_edge_draws` (8 sources x 2 engines x 2 formats).
 
 **2026-10-25 REF_NONDET (wedged fill on a gradient background).**  A
 `style=wedged` node whose `fillcolor` has no ':' never sets a fill of its
