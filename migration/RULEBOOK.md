@@ -2164,6 +2164,59 @@ ruling ID of the deciding conversation.
   ten-engine sweep unchanged at 4985/5000 + 5 CRASH_FOR_CRASH + 10
   DEV-004 + 0.  Pins: `image_nodes_draw_and_size`.
 
+- 2026-10-25 **EPSF WAVE** - `shape=epsf` is the last `ShapeBind::Unported`
+  and now lands whole: sizing, the raw PostScript line, the inside test,
+  and the obstacle arm, on all eight placed engines plus nop.  The file
+  half is `common/epsf.rs` (`psusershape.c`): `EPSF_contents` is a
+  process-global cache keyed by the `safefile` result, so the first
+  successful parse assigns the macro id (`N_EPSF_files++`) and every later
+  node with that name reuses it (a failure is not cached, so it warns
+  again).  `user_init` scans with C's `sscanf(line, "%%%%BoundingBox: %d %d
+  %d %d")` - the literal's four percents are two scanf escapes, so the line
+  must START with exactly `%%BoundingBox:` (a single `%` gives `BoundingBox
+  not found`), the scan stops at the first line where the box and the
+  `must_inline` marker (`line[0] != '%'` and a `read` substring) are both
+  found, and the three failure texts are `couldn't open epsf file %s`,
+  `BoundingBox not found in epsf file %s`, `couldn't read from epsf file
+  %s`.  `epsf_init` (psusershape.c:100-120) sizes the node with `PS2INCH`
+  (w/72, h/72) and stores `desc->offset = (-x - dx/2, -y - dy/2)` + the
+  macro id; a failure leaves the `width`/`height` attributes in place, which
+  is why a failed epsf still has the 0.75x0.5 constructor box (and why
+  `-Ksfdp` on a failed epsf prints the tiny page - `initfn` never runs).
+  `safefile` now returns NULL for an absent/empty name BEFORE the
+  SERVER_NAME check (utils.c:268-269), which is what makes `shape=epsf`
+  with no `shapefile` warn `shapefile not set or not found for epsf node
+  %s` instead of trying to open the empty path.  The draw half is
+  `epsf_gencode` (shapes.c:4003-4033): `fprintf(job->output_file, "%.5g
+  %.5g translate newpath user_shape_%d\n", ...)` bypasses the renderer, so
+  the bytes are format-independent and, on the devices whose graph text
+  lands at `end_job`, they are the file's FIRST line (`-Tdot`/`-Tcanon`/
+  `-Tplain`/`-Tgv`) and precede the body in `-Tsvg`.  The port models it as
+  `Prim::Raw` in the display list, with `RichResult::raw_lines` walking
+  through groups/anchors and `gvc::write_raw` draining the lines before the
+  writer's body; a NULL desc returns before the line AND the label.  The
+  inside test is `epsf_inside` (shapes.c:3992-4001), the `ND_lw`/`ND_rw`/
+  `ND_ht` box with no polygon, wired through `EndShape::Epsf` in the dot
+  router, sameport, neato, twopi and osage, and through `port_of` in the
+  rich walk (`poly_port` with the epsf inside test, `IS_BOX` false).
+  `makeObstacle`'s SH_EPSF arm (neatosplines.c:458-482) is transcribed
+  literally, including C's `-ND_ht` (full height, not `ht/2`) in the
+  `doAdd` branch.  `bind_shape`'s shapefile rewrite now also reaches
+  patchwork/twopi/osage through `effective_shape_name`; patchwork's forced
+  `shape=box` therefore binds `custom` for a resolvable shapefile and
+  prints the usershape probe's warnings (`No or improper shapefile=...`).
+  `-Tplain`'s Epsf arm reads the same cache for the node's width/height
+  instead of failing.  Diagnostics: sfdp's `remove_overlap` stub now calls
+  `Diagnostics::flush_stderr` before printing its own error, because C
+  raises the epsf warning during `init_node_edge` (before the solver) and
+  the port's channel is deferred to the CLI drain - without the flush the
+  `-Ksfdp` failed-epsf legs inverted the two lines.  Verified: a 360-leg
+  probe (15 sources x svg/dot/plain/canon/gv x {plain, -Knop1} + 7 placed
+  engines x svg/plain) byte-identical in stdout+stderr+rc; the corpus
+  ten-engine sweep unchanged at 4985/5000 + 5 CRASH_FOR_CRASH + 10 DEV-004
+  + 0.  Pins: `epsf_shapes_size_and_draw` (replacing
+  `unported_shape_fails_loudly`).
+
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
 Ordered entry work, from the M0 ledger / final review:
