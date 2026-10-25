@@ -2055,22 +2055,47 @@ single-entry `gvlayout` plugin API:
   shape-specific words first (rounded/diagonals/radial always, striped on a
   box, wedged on an ellipse) and every remaining spelling the renderer does
   not know warns `gvrender_set_style: unsupported style X - ignoring`
-  and is ignored, and the P24 refusal now covers only the two painters this
-  build still lacks (wedged ellipse, tapered edge) instead of every
-  occurrence.  The striped box is drawn: `stripedBox` (emit.c:595-641) runs
-  for the first periphery with `rotate=1` (shapes.c:3029-3036) and the
-  outline follows unfilled, sharing the cluster painter with the node
-  geometry; the striped/wedged fill arm also skips the color resolution
-  (C passes the raw list to the painter) and forces `filled = 1`, which is
-  what the `peripheries == 0` rule and the transparent pen key off.  The edge `multicolor` arm (emit.c:1973-2050) is ported: a color with both
+  and is ignored, and the P24 refusal now covers only the one painter this
+  build still lacks (tapered edge) instead of every occurrence.  The
+  striped box is drawn: `stripedBox` (emit.c:595-641) runs for the first
+  periphery with `rotate=1` (shapes.c:3029-3036) and the outline follows
+  unfilled, sharing the cluster painter with the node geometry.  The
+  wedged ellipse is drawn too: `ellipse.rs` carries C's Maisonobe cubic
+  approximation (`genEllipticPath`, ellipse.c:190-283 — the doubling `n`
+  search, the `estimateError` coefficient tables split at `b/a = 1/4`, the
+  degenerate `lineTo` to the centre), `wedged_ellipse` walks `parseSegs`'
+  segments like `wedgedEllipse` (emit.c:549-590) at THIN_LINE with a plain
+  fill per wedge, and `poly_gencode` then clears `filled` for good
+  (shapes.c:3031), so the outline follows unfilled on every periphery.
+  A `point` keeps its own painter (point_gencode, shapes.c:3232-3318): it
+  fills with the raw list and never wedges.  The striped/wedged fill arm
+  also skips the color resolution (C passes the raw list to the painter)
+  and forces `filled = 1`, which is what the `peripheries == 0` rule and
+  the transparent pen key off; that arm never calls
+  `gvrender_set_fillcolor`, so the object keeps the job's current fill —
+  the canvas colour `emit_background` left behind (emit.c:1522), which is
+  why `style=wedged` without a ':' fills white (or the `bgcolor`).  The edge `multicolor` arm (emit.c:1973-2050) is ported: a color with both
   `;` and `:` goes through `parseSegs`, a bad fraction is the ERROR class with
   the `in edge` continuation, and a good list draws one pen color per
   arc-length fraction (`Bezier`/`splitBSpline`, utils.c:175, emit.c:1917) with
   the arrows in the first/last color; a failed list keeps the raw `:` count for
   the parallel fallback.  Verified: the 130-leg pin (26 sources x 5 formats), the 24-leg cluster-phase ordering pin (6 sources x 2 engines x 2 formats), the 54-leg arrow-phase pin (3 sources x 9 engines x 2 formats), the earlier 40-leg
   diagnostic matrix, and the multicolor variants (3-4 colors, multi-cubic
-  splines, `dir=both`, undirected, unknown segment names), plus a 1 200-leg randomized color/style probe whose only remaining class is DEV-028 (arrow-warning phase).  8-engine sweep unchanged at
-  3987/4000 + 5 CRASH_FOR_CRASH + 8 DEV-004 + 0.  Pins: svg_c's `draw_diagnostics_reach_every_writer` (130 legs), `cluster_draw_diagnostics_precede_objects` (24 legs) and `arrow_name_notice_precedes_render_diagnostics` (54 legs).
+  splines, `dir=both`, undirected, unknown segment names), plus a 1 200-leg randomized color/style probe whose only remaining class is DEV-028 (arrow-warning phase).  The wedged ellipse was probed on 16 sources x 5 formats (2-4 wedges, explicit fractions, `peripheries=0`, a doublecircle, the malformed and overfull lists with their `in node` continuations, a non-ellipse, a point, a wide `b/a < 1/4` ellipse, `bgcolor` inheritance, `transparent` background, a colorscheme list) and matches byte for byte.  8-engine sweep unchanged at
+  4985/5000 + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0 (all ten engines).  Pins: svg_c's `draw_diagnostics_reach_every_writer` (130 legs), `cluster_draw_diagnostics_precede_objects` (24 legs), `arrow_name_notice_precedes_render_diagnostics` (54 legs) and `wedged_ellipse_draws` (10 sources x 3 formats).
+
+**2026-10-25 REF_NONDET (wedged fill on a gradient background).**  A
+`style=wedged` node whose `fillcolor` has no ':' never sets a fill of its
+own, so it inherits the job's — which after `emit_background` is
+`obj->fillcolor.u.string`, a bare pointer (`gvrender_resolve_color`,
+gvrender.c:193).  With a plain `bgcolor` that points at the attribute
+string and the wedge outline prints it; with a *gradient* `bgcolor`
+`emit_background` frees `clrs[0]` right after storing it
+(emit.c:1506-1518), so the reference reads freed memory: the pinned static
+build prints `fill="a"` where the value was `red`, and that byte comes
+from the allocator, not from the input.  The port prints the colour the
+pointer held before the free (`red`); the leg is named here rather than
+folded into the sweep.  Not emulated (a defect, not a behaviour).
 
 Amendments to this file are made by the controller between batches, with the
 ruling ID of the deciding conversation.
