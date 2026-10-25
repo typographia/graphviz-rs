@@ -2484,6 +2484,46 @@ ruling ID of the deciding conversation.
   4985/5000 + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0.  Pin:
   `user_new_rank_subgraph_deletion_matches_oracle` (8 shapes, canon).
 
+- 2026-10-25 **PACK-GATE WAVE** - `doDot`'s pack branch (dotinit.c:449-504)
+  no longer refuses wholesale.  The gate is `ncc`: with pack information in
+  play C decomposes the graph with `cccomps` (ccomps.c:437-499 — components
+  joined by an edge OR by sharing a top-level cluster) and then runs the
+  PLAIN `dotLayout(g)` whenever `ncc <= 1` (dotinit.c:466-472) or a `ratio`
+  kind is set (:488-493); only `ncc > 1` with `R_NONE` reaches the per
+  component layout + `packSubgraphs` (:473-487).
+
+  The decomposition half is ported (`support::ccomps::cccomps`):
+  `deriveGraph`'s cluster nodes (`deriveClusters`, ccomps.c:250-280 — a node
+  claimed by two non-nested clusters keeps the SECOND claim and reports the
+  first, `Error: node "x" belongs to two non-nested clusters "cluster_b" and
+  "cluster_a"`), the strict-undirected edge classes, `dfs`'s LIFO
+  mark-on-push walk and `unionNodes`' expansion.  The SUBGRAPH half
+  (`agsubg` + `projectG`/`subgInduce`/`mapClust`) is deliberately not built:
+  every component subgraph is deleted again at :501-504, so the model never
+  shows one — it belongs to the multi-component pack wave, which is now the
+  only `pack` boundary left ("pack/packmode with multiple components and no
+  ratio", dotinit.c:473-487).
+
+  Shape notes the probes forced:
+  (a) the two gate arms are byte-identical to the no-pack path — probed on
+  `pack=true` over a connected graph and on `pack=true ratio=fill` over a
+  disconnected one, five devices each;
+  (b) the collision line prints BEFORE the refusal.  C prints at raise time;
+  the port defers the whole diagnostics channel to the CLI's drain, which
+  only runs on the success path, so the boundary arm flushes the channel
+  first (`Diagnostics::flush_stderr`), keeping the two lines in C's order;
+  (c) `pack=t` takes `getPack`'s default margin (CL_OFFSET), `pack=0` is a
+  real margin (0) rather than "absent" — `get_pack` already read both, and
+  `pack=0` therefore enters the gate, exactly like C.
+
+  Verified: 16 hand-built pack shapes x {plain, dot, svg, canon, gv} = 80
+  legs, 0; the `cccomps` count cross-checked on the collision shapes (`w1`
+  is ncc=2 — the second cluster's claim moves `x` out of the first, so the
+  two clusters never join); `cargo test` and `-- --ignored` green; clippy
+  clean; the corpus ten-engine sweep unchanged at 4985/5000 +
+  5 CRASH_FOR_CRASH + 10 DEV-004 + 0.  Pin: `pack_gate_matches_the_reference`
+  (12 shapes x five devices).
+
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
 Ordered entry work, from the M0 ledger / final review:
