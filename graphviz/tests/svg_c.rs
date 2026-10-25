@@ -937,25 +937,16 @@ fn decorated_html_tables_match_the_reference() {
 /// `draw_diagnostics_reach_every_writer`.
 #[test]
 fn unported_style_fails_loudly() {
-    for (src, msg) in [
-        (
-            "digraph{a [pos=\"0,0\", style=wedged]}",
-            "node style \"wedged\"",
-        ),
-        (
-            "digraph{a [pos=\"0,0\"]; b [pos=\"54,0\"]; a -> b [style=tapered]}",
-            "edge style \"tapered\"",
-        ),
-    ] {
-        let out = run_dot(&["-Knop1", "-Tsvg"], src.as_bytes());
-        assert_eq!(code(&out), 1, "{src}");
-        assert_eq!(out.stdout, b"", "{src}");
-        assert_eq!(
-            String::from_utf8_lossy(&out.stderr),
-            format!("Error: {msg} is not implemented in this build\n"),
-            "{src}"
-        );
-    }
+    // the tapered edge's `taper()` is the one painter this build still lacks
+    let src = "digraph{a [pos=\"0,0\"]; b [pos=\"54,0\"]; a -> b [style=tapered]}";
+    let out = run_dot(&["-Knop1", "-Tsvg"], src.as_bytes());
+    assert_eq!(code(&out), 1, "{src}");
+    assert_eq!(out.stdout, b"", "{src}");
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Error: edge style \"tapered\" is not implemented in this build\n",
+        "{src}"
+    );
 }
 
 /// An edge label's HTML background gradient draws on both paths: C paints a
@@ -2650,6 +2641,57 @@ fn arrow_name_notice_precedes_render_diagnostics() {
                     "{engine} {fmt} {src}"
                 );
             }
+        }
+    }
+}
+
+/// `style=wedged` fills an ellipse with one `ellipticWedge` path per color
+/// segment (emit.c:549-590, ellipse.c:190-283): the Maisonobe cubic
+/// approximation of each arc, drawn at THIN_LINE with a plain fill, then the
+/// outline unfilled.  The bit only survives `checkStyle` on an ellipse
+/// (shapes.c:503-513), the `multicolor` test is a plain `strchr` for ':'
+/// (shapes.c:2917), and a `point` keeps its own painter (shapes.c:3232-3318),
+/// which fills with the raw list and never wedges.
+#[test]
+fn wedged_ellipse_draws() {
+    let Some(dot) = oracle() else { return };
+    let sources = [
+        // two, three and four wedges, with and without explicit fractions
+        "digraph{a[style=wedged,fillcolor=\"red:blue\"]}",
+        "digraph{a[style=wedged,fillcolor=\"red;0.3:blue;0.3:green\"]}",
+        "digraph{a[style=wedged,fillcolor=\"red:blue:green:yellow\"]}",
+        // peripheries=0 forces one transparent outline; the second periphery
+        // of a doublecircle draws unfilled
+        "digraph{a[style=wedged;peripheries=0;fillcolor=\"green:yellow\"]; b[shape=doublecircle;style=wedged;fillcolor=\"red:blue\"]}",
+        // parseSegs' error continuation (\`in node\`) and its warning form
+        "digraph{a[shape=circle,style=wedged,fillcolor=\"red;x:blue\"]}",
+        "digraph{a[style=wedged,fillcolor=\"red;0.5:blue;0.5\"]}",
+        // the word only strips on an ellipse; a point fills with the raw list
+        "digraph{a[shape=hexagon,style=wedged,fillcolor=\"red:blue\"]; b[shape=point,style=wedged,fillcolor=\"red:blue\"]}",
+        // without a ':' nothing wedges: the ellipse keeps the job's fill,
+        // which emit_background left at the canvas color
+        "digraph{bgcolor=lightyellow; a[style=wedged]}",
+        "digraph{a[style=wedged]; b[style=filled,fillcolor=blue]; c[style=wedged]}",
+        // a wide ellipse needs more segments (the b/a ratio picks the
+        // coefficient table)
+        "digraph{a[shape=ellipse,width=6,height=0.5,style=wedged,fillcolor=\"red:blue:green\"]}",
+    ];
+    for fmt in ["svg", "dot", "plain"] {
+        let flag = format!("-T{fmt}");
+        for src in sources {
+            let ours = run_dot(&[flag.as_str()], src.as_bytes());
+            let theirs = run_ref(&dot, &[flag.as_str()], src.as_bytes());
+            assert_eq!(code(&ours), code(&theirs), "{fmt} {src}");
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stderr),
+                String::from_utf8_lossy(&theirs.stderr),
+                "{fmt} {src}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "{fmt} {src}"
+            );
         }
     }
 }

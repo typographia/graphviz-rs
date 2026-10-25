@@ -1419,6 +1419,7 @@ fn node_pencolor(graph: &Graph, id: NodeId, scheme: &color::ColorScheme) -> Pain
 fn setup_node(
     graph: &Graph,
     id: NodeId,
+    page_fill: &Paint,
     warned: &mut Vec<String>,
     boundary: &mut Option<String>,
     loud: bool,
@@ -1726,13 +1727,6 @@ fn setup_node(
             _ => false,
         };
         if stripped {
-            // the wedged ellipse's painter needs `ellipticWedge`, which this
-            // build does not carry (P24); `striped` on a box is drawn below
-            if word == "wedged" && boundary.is_none() {
-                *boundary = Some(format!(
-                    "node style \"{word}\" is not implemented in this build"
-                ));
-            }
             continue;
         }
         if !is_pen_style_word(word) {
@@ -1765,10 +1759,14 @@ fn setup_node(
         };
         to_paint(color::resolve(scheme, &name))
     } else if style.striped || style.wedged {
-        // shapes.c:3000-3004: `fillcolor = findFill(n); filled = 1` — the
-        // list goes to the stripe/wedge painter unparsed, so no color is
-        // resolved here (and no gradient)
-        Paint::Str(DEFAULT_FILL.into())
+        // shapes.c:3000-3004: `fillcolor = findFill(n); filled = 1` — but C
+        // never calls `gvrender_set_fillcolor` on that name, so the object
+        // keeps the job's current fill, which `emit_background` left at the
+        // canvas color (emit.c:1522) — probed: no bgcolor gives white,
+        // bgcolor=lightyellow gives lightyellow.  The list itself goes to
+        // the stripe/wedge painter unparsed, so no color is resolved here
+        // (and no gradient).
+        page_fill.clone()
     } else if style.filled {
         let name = find_fill(graph, id);
         match find_stop_color(&name) {
@@ -2806,6 +2804,7 @@ fn make_cluster_label(graph: &Graph, path: &[usize]) -> Option<GraphLabel> {
 /// follow the walk rather than run nodes-then-edges.
 fn setup_objects(
     graph: &Graph,
+    page_fill: &Paint,
     warned: &mut Vec<String>,
     boundary: &mut Option<String>,
     error_seen: &mut bool,
@@ -2823,12 +2822,12 @@ fn setup_objects(
     }
     for id in 0..n_nodes {
         if nodes[id].is_none() {
-            nodes[id] = Some(setup_node(graph, id, warned, boundary, false, error_seen));
+            nodes[id] = Some(setup_node(graph, id, page_fill, warned, boundary, false, error_seen));
         }
         for &ei in &out_edges[id] {
             let head = graph.edges[ei].head;
             if nodes[head].is_none() {
-                nodes[head] = Some(setup_node(graph, head, warned, boundary, false, error_seen));
+                nodes[head] = Some(setup_node(graph, head, page_fill, warned, boundary, false, error_seen));
             }
             if edges[ei].is_none() {
                 edges[ei] = Some(setup_edge(graph, &graph.edges[ei], boundary, false, error_seen));
@@ -2880,7 +2879,15 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
     // `common_init_edge` before `init_nop` - so this render-side re-parse
     // stays silent; the recorded error level came from the engine
     let mut error_seen = false;
-    let (mut nodes, mut edges) = setup_objects(graph, &mut warned, &mut boundary, &mut error_seen);
+    // the job's current fill when the node walk starts: `emit_background`
+    // left it at the canvas color (emit.c:1522), or at DEFAULT_FILL when
+    // there is no canvas box (a transparent background, emit.c:1497)
+    let page_fill = match &bg {
+        Some((fill, _)) => fill.clone(),
+        None => Paint::Str(DEFAULT_FILL.into()),
+    };
+    let (mut nodes, mut edges) =
+        setup_objects(graph, &page_fill, &mut warned, &mut boundary, &mut error_seen);
 
     // ports (common_init_edge's tail): the shape's portfn on the endpoint
     for (i, e) in graph.edges.iter().enumerate() {
@@ -3420,7 +3427,15 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
     // (dotinit's make_node_label / common_init_edge); this render-side
     // re-parse stays silent
     let mut error_seen = false;
-    let (mut nodes, mut edges) = setup_objects(graph, &mut warned, &mut boundary, &mut error_seen);
+    // the job's current fill when the node walk starts: `emit_background`
+    // left it at the canvas color (emit.c:1522), or at DEFAULT_FILL when
+    // there is no canvas box (a transparent background, emit.c:1497)
+    let page_fill = match &bg {
+        Some((fill, _)) => fill.clone(),
+        None => Paint::Str(DEFAULT_FILL.into()),
+    };
+    let (mut nodes, mut edges) =
+        setup_objects(graph, &page_fill, &mut warned, &mut boundary, &mut error_seen);
 
     // ND_coord: the placed row (points, already translated by
     // dotneato_postprocess).  A node the engine did not place reads the
@@ -6055,6 +6070,30 @@ fn emit_node_prims(n: &NodeRt, name: &str, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim>
                     // gvrender_ellipse: af[0] = center, af[1] = corner
                     let p0 = ((pts[0].0 + pts[1].0) / 2.0, (pts[0].1 + pts[1].1) / 2.0);
                     let p1 = pts[1];
+                    // shapes.c:3027-3032: the wedges replace the fill, and
+                    // only a ':' list reaches the painter (multicolor); the
+                    // outline then draws unfilled.  A point has its own
+                    // painter (point_gencode, shapes.c:3232-3318): it fills
+                    // the ellipse with the raw list and never wedges
+                    if n.style.wedged && !is_point && j == 0 && n.fill_name.contains(':') {
+                        let rv = wedged_ellipse(
+                            &mut out,
+                            [pts[0], pts[1]],
+                            &n.fill_name,
+                            &n.scheme,
+                            &shape_style(),
+                        );
+                        if rv > 1 {
+                            // agerr(AGPREV, "in node %s\n", …)
+                            crate::common::prev_stderr(&format!("in node {name}\n"));
+                            if rv == 2 {
+                                crate::common::bump_max_error();
+                            }
+                        }
+                        // shapes.c:3031: `filled = 0` persists for the
+                        // later peripheries too
+                        filled = false;
+                    }
                     out.push(Prim::Ellipse {
                         p0,
                         p1,
@@ -6815,6 +6854,56 @@ fn striped_box(
         pts[0].0 = x;
         pts[3].0 = x;
     }
+}
+
+/// C: `wedgedEllipse` (emit.c:549-590) — one filled Bézier wedge per color
+/// segment of a `style=wedged` ellipse, from `angle0 = 0` around the
+/// circumference.  The wedges draw at THIN_LINE; the caller then draws the
+/// outline unfilled.  A malformed list returns before any wedge (1/2) or
+/// after them (3), exactly like `parseSegs`.
+fn wedged_ellipse(
+    out: &mut Vec<Prim>,
+    af: [Pt; 2],
+    clrs: &str,
+    scheme: &color::ColorScheme,
+    style: &Style,
+) -> i32 {
+    let (segs, rv) = parse_segs(clrs);
+    if rv == 1 || rv == 2 {
+        return rv;
+    }
+    let Some(segs) = segs else { return rv };
+    // the ellipse's center and semi-axes from the box corners
+    let ctr = ((af[0].0 + af[1].0) / 2.0, (af[0].1 + af[1].1) / 2.0);
+    let semi = (af[1].0 - ctr.0, af[1].1 - ctr.1);
+    let mut wedge = style.clone();
+    // each wedge is a plain set_fillcolor fill, never a gradient
+    wedge.gradient = None;
+    if wedge.penwidth > THIN_LINE {
+        wedge.penwidth = THIN_LINE;
+    }
+    let mut angle0 = 0.0;
+    for (i, s) in segs.iter().enumerate() {
+        let Some(color) = &s.color else { break };
+        if s.t <= 0.0 {
+            continue;
+        }
+        let angle1 = if i + 1 == segs.len() {
+            2.0 * std::f64::consts::PI
+        } else {
+            angle0 + 2.0 * std::f64::consts::PI * s.t
+        };
+        let pts = crate::common::ellipse::elliptic_wedge(ctr, semi.0, semi.1, angle0, angle1);
+        let mut st = wedge.clone();
+        st.fill = to_paint(color::resolve(scheme, color));
+        out.push(Prim::Path {
+            pts,
+            style: st,
+            filled: true,
+        });
+        angle0 = angle1;
+    }
+    rv
 }
 
 /// C: `emit_html_rules` (htmltable.c:451-515) — the lines drawn between

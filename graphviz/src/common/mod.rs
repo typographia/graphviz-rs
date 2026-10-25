@@ -11,6 +11,7 @@
 //! `rich` in the module DAG.
 
 pub mod cluster;
+pub mod ellipse;
 pub mod math;
 pub mod glibc_qsort;
 pub mod postproc;
