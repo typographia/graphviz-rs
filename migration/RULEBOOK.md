@@ -342,9 +342,11 @@ single-entry `gvlayout` plugin API:
       reads (position.c v[0] sites) are LOUD index panics in the port —
       never silent skips or zero-substitutes.  DEBUG-only mincross
       functions (check_order/check_vlists/node_in_root_vlist and
-      install_in_rank's nlist walk) are documented-not-ported; realFillRanks'
-      filler arm and flat_edges are UnimplementedFeature boundaries
-      (mincross.c:988-999; position.c:139 guarded by has_flat_edge).
+      install_in_rank's nlist walk) are documented-not-ported; the two
+      UnimplementedFeature boundaries this item originally named are both
+      PORTED now — flat_edges (position.c:139, guarded by has_flat_edge) at
+      T5, and realFillRanks' filler arm (mincross.c:988-999) in the FILLER
+      WAVE below.
   27. *class2 backward-shadow transcription inversion (T4 integration,
       found by canon_fuzz)*: the port skipped C's `aghead(opp) !=
       agtail(e)` first clause backwards — class2.c:279-281 proceeds ONLY
@@ -2328,6 +2330,78 @@ ruling ID of the deciding conversation.
   `overlap_vpsc_matches_the_reference` (one five-node graph x nop1/nop2 x
   four devices x five sep forms) and `pin9_boundaries_canon`'s vpsc arm,
   now byte equality.
+- 2026-10-25 **FILLER WAVE** - `realFillRanks` (mincross.c:967-1002), the
+  last loud refusal on the dot path.  With `newrank=true` the ranks come
+  from the dot2 constraint graph, so a cluster can own ranks it has neither
+  a node nor an edge on; `fillRanks` (called from `init_mincross` when
+  `GD_flags & NEW_RANK`) walks every cluster, marks the ranks its members
+  and member edges cover, and for each hole creates a REAL model node in
+  the root's `_new_rank` subgraph: `ND_rank = i`, `ND_lw = ND_rw = 0.5`,
+  `ND_ht = 1`, `ND_UF_size = 1`, `agsubnode(cluster, n, 1)`.  The fillers
+  take part in class2/decompose/expand_cluster/position like any cluster
+  member and `removeFill` (dotinit.c:258-274) drops them after
+  `dot_position`, before sameports/splines/emit.
+
+  Four shapes the probes caught:
+  (a) C's `agsubnode` recurses through `agparent` (node.c:254-272), so the
+  filler is installed in EVERY ancestor dict, not just the cluster's.  The
+  first draft installed it in the cluster only; a nested cluster's filler
+  then never got `ND_clust` at the root level, so `build_ranks(root)`
+  installed it directly in the root rank array and `merge_ranks` inserted
+  it again - a duplicate row entry, caught by `transpose_step`'s
+  `assert(ND_order(v) < ND_order(w))` (mincross.c:645).  The port now uses
+  `add_node`'s ancestor walk, which is exactly `agsubnode`.
+  (b) `removeFill` must also drop the records: the fillers are the node
+  table's tail (nothing else creates model nodes during dot layout), so the
+  table truncates back to `n_real_nodes`.  Without it the renderers'
+  `iter_nodes` walk still printed them.  `DotState::node` keeps the arena
+  slots - virtual nodes were allocated after the fillers - and nothing reads
+  a dead filler's record.
+  (c) the `n_real_nodes` bound in `members_of`'s index, `agcontains`
+  (mincross and conc) and `agnameof_node` had to become the node table's
+  length: an `agfstnode` walk between fillRanks and removeFill sees the
+  fillers.  `attach_phase_attrs` likewise walks the table.
+  (d) `removeFill`'s `agdelsubg` removes a ROOT subgraph, so every later
+  root child's `GraphInfo::path` shifts down one: the paths are rebased and
+  the removed subtree's records marked dead (postproc/dotsplines walk
+  `children` by GraphIx, not by path).
+
+  **The pathplan `prerror` channel.**  The filler's extra cluster width made
+  a new class of routing failures reachable: `Ptriangulate` cannot ear-clip
+  the constraint polygon, and C prints
+  `lib/pathplan/shortest.c:333: triangulation failed` and
+  `:203: cannot find triangle path` (shortest.c:26-27's `prerror`) before
+  falling back to a straight line.  Those four reachable sites (182, 193,
+  203, 333) now record on a new `DiagLevel::Raw`, which prints the text
+  verbatim, rides the same ordered channel as the `agerr` records (C prints
+  at raise time) and never folds into `agmaxerr`.  The realloc `prerror`s
+  (95/100/110/352/441) stay unported: `Vec` cannot fail.
+
+  **phase=2/3.**  With fillers alive the reference segfaults in
+  `attach_attrs_and_arrows` (output.c:314, `ND_shape(n)` is NULL for a
+  filler - `common_init_node` never ran): out of contract.  The port emits a
+  valid page there (the filler prints as `%_new_rank_<n>`); no oracle
+  exists.
+
+  **Named boundary.**  A user who spells a subgraph `_new_rank` gets it
+  reused by `agsubg(..., 1)`; C's `removeFill` then deletes that subgraph's
+  user nodes as collateral.  The model has no deleted-node representation
+  (the renderers walk the node table), so the port refuses loudly
+  (`UnimplementedFeature`, dotinit.c:263-271) instead of publishing an extra
+  node.  A `_new_rank` that realFillRanks created holds only fillers and is
+  handled exactly.
+
+  Verified: 180 legs over 15 hand-built shapes x {plain, dot, canon, svg} x
+  {plain, ratio=compress, rankdir=BT} = 0; 800 legs over 200 random graphs
+  (1-3 clusters, nested clusters, LR/BT/RL, concentrate, compound, rank=same,
+  labels) = 0; the whole 100-file corpus with `-Gnewrank=true` forced x five
+  formats = 499/500 byte-identical with the one DEV-004 leg (Latin1.gv
+  `-Tplain`); `cargo test` (44 groups) and `-- --ignored` green; clippy
+  clean; the ten-engine sweep unchanged at 4985/5000 + 5 CRASH_FOR_CRASH +
+  10 DEV-004 + 0.  Pins: `newrank_filler_nodes_canon_matches_oracle` (five
+  gap shapes) and `newrank_filler_pathplan_errors_match_oracle` (the
+  `prerror` bytes plus the page, `-Tplain`).
+
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
 Ordered entry work, from the M0 ledger / final review:
