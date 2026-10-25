@@ -448,7 +448,7 @@ fn rich_result_layer_is_the_render_input() {
     let source = "digraph{a [pos=\"0,0\"] b [pos=\"120,60\"] a -> b}";
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
 
     // 8pt pad around the 174×96 bounding box, translate = (-clip.LL, -clip.UR.y)
     assert_eq!(rich.page.width, 182);
@@ -477,7 +477,7 @@ fn minimal_svg_document_is_pinned() {
     let source = "digraph{a [pos=\"0,0\"] b [pos=\"120,60\"] a -> b}";
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
     let mut bytes = Vec::new();
     rich.to_svg_compat(&mut bytes).unwrap();
 
@@ -500,7 +500,7 @@ fn emit_walk_follows_the_edge_seq_dict() {
     let source = "digraph{a [pos=\"0,0\"]; b [pos=\"120,0\"]; c [pos=\"0,120\"]; d [pos=\"120,120\"]; a -> c; a -> b}";
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
     let names: Vec<&str> = rich
         .prims
         .iter()
@@ -535,7 +535,7 @@ fn empty_label_spans_are_not_emitted() {
     let source = "digraph{n [shape=record, pos=\"0,0\", label=\"\\n\\nDecl\"]}";
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
     let texts: Vec<&str> = collect_texts(&rich.prims);
     assert_eq!(texts, ["Decl"], "empty spans must not render");
 
@@ -543,7 +543,7 @@ fn empty_label_spans_are_not_emitted() {
     let source = "digraph{n [pos=\"0,0\", label=\"\\n\\nx\"]}";
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
     assert_eq!(collect_texts(&rich.prims), ["x"]);
 }
 
@@ -556,7 +556,7 @@ fn record_orientation_follows_the_real_rankdir() {
     let dim = |source: &str| -> (f64, f64) {
         let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
         graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-        let rich = graphviz::rich::from_graph_post_nop(&graph);
+        let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
         // the root record outline: the first polygon inside the first
         // node group (the prim list starts with the background polygon)
         fn first_node_polygon(prims: &[graphviz::rich::Prim]) -> Option<(f64, f64)> {
@@ -665,7 +665,7 @@ fn consecutive_spaces_escape_as_nbsp_in_comments_and_titles() {
     let source = "digraph{\"x  y\" [pos=\"0,0\", label=\"two  spaces\"]}";
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
     let mut bytes = Vec::new();
     rich.to_svg_compat(&mut bytes).unwrap();
     let text = String::from_utf8(bytes).unwrap();
@@ -984,7 +984,7 @@ fn utf8_label_survives_the_round_trip() {
     let projected: String = source.bytes().map(|b| b as char).collect();
     let mut graph = graphviz::cgraph::parser::parse_dot(&projected).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
     let mut bytes = Vec::new();
     rich.to_svg_compat(&mut bytes).unwrap();
     let text = String::from_utf8(bytes).unwrap();
@@ -1267,7 +1267,7 @@ fn parallel_edge_classes_follow_the_dict_walk() {
     // offsets step `nodesep` apart from the first member's +·(cnt-1)/2
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
     let mut paths = 0;
     for prim in &rich.prims {
         if let graphviz::rich::Prim::Group { children, .. } = prim {
@@ -2721,4 +2721,165 @@ fn tapered_edge_draws() {
             }
         }
     }
+}
+
+/// `gvusershape.c`'s size parsers + `gvrender_usershape` on the svg
+/// device, and `bind_shape`'s shapefile rewrite.  The image files are
+/// synthesised here so the pin does not depend on any corpus asset; the
+/// reference and the port see the same absolute paths.
+#[test]
+fn image_nodes_draw_and_size() {
+    let Some(dot) = oracle() else { return };
+    let dir = std::env::temp_dir().join(format!("gvimg-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, bytes: &[u8]| -> String {
+        let p = dir.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        p.to_string_lossy().into_owned()
+    };
+
+    // PNG 32x16 (IHDR at offset 16, big endian)
+    let mut png = vec![0u8; 33];
+    png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    png[16..20].copy_from_slice(&32u32.to_be_bytes());
+    png[20..24].copy_from_slice(&16u32.to_be_bytes());
+    let png = write("a.png", &png);
+
+    // GIF 40x30 (logical screen descriptor, little endian)
+    let mut gif = vec![0u8; 30];
+    gif[..6].copy_from_slice(b"GIF89a");
+    gif[6..8].copy_from_slice(&40u16.to_le_bytes());
+    gif[8..10].copy_from_slice(&30u16.to_le_bytes());
+    let gif = write("a.gif", &gif);
+
+    // BMP 50x60 (C's odd msw<<16|lsw pair)
+    let mut bmp = vec![0u8; 32];
+    bmp[..2].copy_from_slice(b"BM");
+    bmp[18..20].copy_from_slice(&50u16.to_le_bytes());
+    bmp[22..24].copy_from_slice(&60u16.to_le_bytes());
+    let bmp = write("a.bmp", &bmp);
+
+    // JPEG 70x80 (SOF0 after one skipped segment)
+    let mut jpg = vec![0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00];
+    jpg.extend_from_slice(&[0xff, 0xc0, 0x00, 0x11, 0x08]);
+    jpg.extend_from_slice(&80u16.to_be_bytes());
+    jpg.extend_from_slice(&70u16.to_be_bytes());
+    jpg.extend_from_slice(&[0u8; 12]);
+    let jpg = write("a.jpg", &jpg);
+
+    // a JPEG whose marker chain runs off the end -> "Parsing of ... failed"
+    let mut badjpg = vec![0xff, 0xd8, 0xff];
+    badjpg.extend_from_slice(&[0xff; 17]);
+    let badjpg = write("bad.jpg", &badjpg);
+
+    // SVG with width/height, one with viewBox only, one with units
+    let svg = write(
+        "a.svg",
+        b"<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"90\" height=\"20\"><rect/></svg>\n",
+    );
+    let svgb = write(
+        "v.svg",
+        b"<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 33 44\"><rect/></svg>\n",
+    );
+    let svgu = write(
+        "u.svg",
+        b"<?xml version=\"1.0\"?>\n<svg width=\"1in\" height=\"0.5in\"><rect/></svg>\n",
+    );
+
+    // WEBP 15x16 (RIFF container, VP8 chunk) — no loadimage plugin
+    let mut webp = vec![0u8; 40];
+    webp[..4].copy_from_slice(b"RIFF");
+    webp[8..12].copy_from_slice(b"WEBP");
+    webp[26..28].copy_from_slice(&15u16.to_le_bytes());
+    webp[28..30].copy_from_slice(&16u16.to_le_bytes());
+    let webp = write("a.webp", &webp);
+
+    // ICO 24x25, PDF MediaBox, PS BoundingBox, an EPS magic, a plain text file
+    let mut ico = vec![0u8; 40];
+    ico[..4].copy_from_slice(b"\x00\x00\x01\x00");
+    ico[6] = 24;
+    ico[7] = 25;
+    let ico = write("a.ico", &ico);
+    let pdf = write(
+        "a.pdf",
+        b"%PDF-1.4\n1 0 obj\n<< /Type /Page /MediaBox [0 0 120 130] >>\nendobj\n",
+    );
+    let ps = write(
+        "a.ps",
+        b"%!PS-Adobe-3.0\n%%BoundingBox: 10 20 110 140\nshowpage\n",
+    );
+    let eps = write(
+        "a.eps",
+        b"\xc5\xd0\xd3\xc6\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00",
+    );
+    let txt = write("a.txt", b"hello world this is not an image at all\n");
+
+    let cases = [
+        // the six recognised types through the svg device
+        format!("digraph{{ a [image=\"{png}\"]; }}"),
+        format!("digraph{{ a [image=\"{gif}\"]; }}"),
+        format!("digraph{{ a [image=\"{jpg}\"]; }}"),
+        format!("digraph{{ a [image=\"{svg}\"]; }}"),
+        format!("digraph{{ a [image=\"{svgb}\"]; }}"),
+        format!("digraph{{ a [image=\"{svgu}\"]; }}"),
+        // no svg plugin: the warning, and no <image>
+        format!("digraph{{ a [image=\"{bmp}\"]; }}"),
+        format!("digraph{{ a [image=\"{webp}\"]; }}"),
+        format!("digraph{{ a [image=\"{ico}\"]; }}"),
+        format!("digraph{{ a [image=\"{pdf}\"]; }}"),
+        format!("digraph{{ a [image=\"{ps}\"]; }}"),
+        format!("digraph{{ a [image=\"{eps}\"]; }}"),
+        // a broken JPEG warns while the size parsers run
+        format!("digraph{{ a [image=\"{badjpg}\"]; }}"),
+        // a non-image and a missing file
+        format!("digraph{{ a [image=\"{txt}\"]; }}"),
+        "digraph{ a [image=\"/nope/x.png\"]; }".to_string(),
+        "digraph{ a [image=\"\"]; }".to_string(),
+        // shape=custom's shapefile, and bind_shape's rewrite of every other
+        // shape name
+        format!("digraph{{ a [shape=custom, shapefile=\"{gif}\"]; }}"),
+        format!("digraph{{ a [shape=box, shapefile=\"{gif}\"]; }}"),
+        format!("digraph{{ a [shape=record, label=\"x|y\", shapefile=\"{gif}\"]; }}"),
+        format!("digraph{{ a [shape=point, image=\"{gif}\"]; }}"),
+        format!("digraph{{ a [shape=record, label=\"x|y\", image=\"{gif}\"]; }}"),
+        format!("digraph{{ a [shape=foo, image=\"{gif}\"]; }}"),
+        // imagescale / imagepos
+        format!("digraph{{ a [image=\"{gif}\", imagescale=true, width=3, height=2]; }}"),
+        format!("digraph{{ a [image=\"{gif}\", imagescale=width, width=3, height=2]; }}"),
+        format!("digraph{{ a [image=\"{gif}\", imagescale=both, width=3, height=2]; }}"),
+        format!("digraph{{ a [image=\"{gif}\", imagepos=bl, width=3, height=2]; }}"),
+        format!("digraph{{ a [image=\"{gif}\", imagepos=tr, width=3, height=2]; }}"),
+        // dpi moves the draw size (72 by default) away from the layout's 96
+        format!("graph [dpi=150]; digraph{{ a [image=\"{png}\"]; }}"),
+        // rotation takes the image writer's swapped branch
+        format!("digraph{{ rotate=90; a [image=\"{png}\"]; }}"),
+        // the nop pipeline sizes and draws too
+        format!("digraph{{ a [pos=\"10,10!\", image=\"{gif}\"]; b [pos=\"100,100!\"]; a->b; }}"),
+        // several nodes, and a cluster
+        format!("digraph{{ subgraph cluster_x {{ a [image=\"{gif}\"]; }} b [image=\"{gif}\"]; a->b [label=\"e\"]; }}"),
+    ];
+    for src in &cases {
+        for (engine, fmt) in [
+            ("-Kdot", "-Tsvg"),
+            ("-Kdot", "-Tplain"),
+            ("-Kdot", "-Tdot"),
+            ("-Knop1", "-Tsvg"),
+            ("-Kneato", "-Tsvg"),
+        ] {
+            let ours = run_dot(&[engine, fmt], src.as_bytes());
+            let theirs = run_ref(&dot, &[engine, fmt], src.as_bytes());
+            assert_eq!(code(&ours), code(&theirs), "{engine} {fmt} {src}");
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stderr),
+                String::from_utf8_lossy(&theirs.stderr),
+                "{engine} {fmt} {src}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "{engine} {fmt} {src}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }

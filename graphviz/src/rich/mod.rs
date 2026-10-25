@@ -158,6 +158,11 @@ pub enum Prim {
         /// shape's fill on (shapes.c:660/:4217); edge splines always pass 0.
         filled: bool,
     },
+    /// `core_loadimage_svg` (gvloadimage_core.c:60-88): the user-shape
+    /// image, placed by `gvrender_usershape` (gvrender.c:670-799).  The
+    /// rect is the graph-unit box C computes; the writer negates `ur.1`
+    /// like every other primitive.
+    Image { name: String, ll: Pt, ur: Pt },
     /// `svg_textspan`; `pos` already includes `yoffset_centerline`.
     Text {
         pos: Pt,
@@ -378,6 +383,7 @@ impl RichResult {
         // mirror continues them across graphs exactly as the reference does
         let mut st = SvgState {
             obj_id: Some(self.graph_id.clone()),
+            rotation: self.page.rotation,
             ..SvgState::default()
         };
         for prim in &self.prims {
@@ -606,6 +612,9 @@ thread_local! {
 struct SvgState {
     obj_id: Option<String>,
     obj_stack: Vec<Option<String>>,
+    /// `job->rotation` — the image writer's rotated branch
+    /// (gvloadimage_core.c:68-79) is the only primitive that reads it
+    rotation: i32,
 }
 
 impl SvgState {
@@ -984,6 +993,44 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim, st: &mut SvgState) {
             bzptarray(out, pts);
             out.extend_from_slice(b"\"/>\n");
         }
+        Prim::Image { name, ll, ur } => {
+            // core_loadimage_svg (gvloadimage_core.c:60-88): originx =
+            // b.LL.x, originy = b.UR.y, and the writer's y-flip negates it.
+            // The numbers go through `gvprintf("%g")`, not
+            // `gvprintdouble`'s trimmed two decimals.
+            let width = ur.0 - ll.0;
+            let height = ur.1 - ll.1;
+            let g = |v: f64| fmt_g(v, 6).into_bytes();
+            out.extend_from_slice(b"<image xlink:href=\"");
+            escape_xml(out, name, false, false, false);
+            if st.rotation != 0 {
+                out.extend_from_slice(b"\" width=\"");
+                out.extend_from_slice(&g(height));
+                out.extend_from_slice(b"px\" height=\"");
+                out.extend_from_slice(&g(width));
+                out.extend_from_slice(b"px\" preserveAspectRatio=\"xMidYMid meet\" x=\"");
+                out.extend_from_slice(&g(ll.0));
+                out.extend_from_slice(b"\" y=\"");
+                out.extend_from_slice(&g(-ur.1));
+                out.extend_from_slice(b"\" transform=\"rotate(");
+                out.extend_from_slice(st.rotation.to_string().as_bytes());
+                out.push(b' ');
+                out.extend_from_slice(&g(ll.0));
+                out.push(b' ');
+                out.extend_from_slice(&g(-ur.1));
+                out.extend_from_slice(b")\"/>\n");
+            } else {
+                out.extend_from_slice(b"\" width=\"");
+                out.extend_from_slice(&g(width));
+                out.extend_from_slice(b"px\" height=\"");
+                out.extend_from_slice(&g(height));
+                out.extend_from_slice(b"px\" preserveAspectRatio=\"xMinYMin meet\" x=\"");
+                out.extend_from_slice(&g(ll.0));
+                out.extend_from_slice(b"\" y=\"");
+                out.extend_from_slice(&g(-ur.1));
+                out.extend_from_slice(b"\"/>\n");
+            }
+        }
         Prim::Text {
             pos,
             just,
@@ -1172,6 +1219,119 @@ pub struct NodeRt {
     /// box and the wedged ellipse parse the list themselves
     /// (shapes.c:3000-3004, :3027-3033)
     pub fill_name: String,
+    /// the `gvrender_usershape` draw poly_gencode makes for a
+    /// usershape node or a non-usershape `image` (shapes.c:3058-3079)
+    pub image: Option<NodeImage>,
+}
+
+/// `gvrender_usershape`'s inputs (gvrender.c:670-799): the file
+/// name, the size in points at the job dpi, and the two placement words.
+#[derive(Clone, Debug)]
+pub struct NodeImage {
+    pub name: String,
+    pub w: f64,
+    pub h: f64,
+    pub scale: ImageScale,
+    pub pos: ImagePos,
+    /// `us->type` — the loadimage plugin key
+    pub kind: crate::common::usershape::Kind,
+}
+
+/// `imagescale` (gvrender.c:618-630).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageScale {
+    False,
+    True,
+    Width,
+    Height,
+    Both,
+}
+
+/// `imagepos` (gvrender.c:632-660).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImagePos {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    MiddleLeft,
+    MiddleCenter,
+    MiddleRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+impl NodeImage {
+    /// The scale/position walk (gvrender.c:706-780): the image box inside
+    /// the polygon's box.  `None` is C's early return for a
+    /// non-positive size.
+    fn place(&self, mut ll: Pt, mut ur: Pt) -> Option<(Pt, Pt)> {
+        if self.w <= 0.0 && self.h <= 0.0 {
+            return None;
+        }
+        let pw = ur.0 - ll.0;
+        let ph = ur.1 - ll.1;
+        let mut iw = self.w;
+        let mut ih = self.h;
+        let scalex = pw / iw;
+        let scaley = ph / ih;
+        match self.scale {
+            ImageScale::True => {
+                if scalex < scaley {
+                    iw *= scalex;
+                    ih *= scalex;
+                } else {
+                    iw *= scaley;
+                    ih *= scaley;
+                }
+            }
+            ImageScale::Width => iw *= scalex,
+            ImageScale::Height => ih *= scaley,
+            ImageScale::Both => {
+                iw *= scalex;
+                ih *= scaley;
+            }
+            ImageScale::False => {}
+        }
+        if iw < pw {
+            match self.pos {
+                ImagePos::TopLeft | ImagePos::MiddleLeft | ImagePos::BottomLeft => {
+                    ur.0 = ll.0 + iw;
+                }
+                ImagePos::TopRight | ImagePos::MiddleRight | ImagePos::BottomRight => {
+                    ll.0 += pw - iw;
+                    ur.0 = ll.0 + iw;
+                }
+                _ => {
+                    ll.0 += (pw - iw) / 2.0;
+                    ur.0 -= (pw - iw) / 2.0;
+                }
+            }
+        }
+        if ih < ph {
+            match self.pos {
+                ImagePos::TopLeft | ImagePos::TopCenter | ImagePos::TopRight => {
+                    ll.1 = ur.1 - ih;
+                }
+                ImagePos::BottomLeft | ImagePos::BottomCenter | ImagePos::BottomRight => {
+                    ll.1 += ih;
+                    ur.1 = ll.1 - ih;
+                }
+                _ => {
+                    ll.1 += (ph - ih) / 2.0;
+                    ur.1 -= (ph - ih) / 2.0;
+                }
+            }
+        }
+        // gvrender.c:786-795 — the bottom/right arms can invert the box
+        if ll.0 > ur.0 {
+            std::mem::swap(&mut ll.0, &mut ur.0);
+        }
+        if ll.1 > ur.1 {
+            std::mem::swap(&mut ll.1, &mut ur.1);
+        }
+        Some((ll, ur))
+    }
 }
 
 /// The node style bits `checkStyle` extracts plus the words the renderer sees.
@@ -1417,6 +1577,137 @@ fn node_pencolor(graph: &Graph, id: NodeId, scheme: &color::ColorScheme) -> Pain
     }
 }
 
+/// The output language `gvloadimage` keys its plugin table on
+/// (`job->render.type`, gvloadimage.c:57): `svg` for `-Tsvg`, and
+/// `dot` for the dot/canon/gv/plain family (the plain writer is the
+/// dot renderer plugin's).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImageTarget {
+    Svg,
+    Dot,
+}
+
+impl ImageTarget {
+    fn lang(self) -> &'static str {
+        match self {
+            ImageTarget::Svg => "svg",
+            ImageTarget::Dot => "dot",
+        }
+    }
+}
+
+/// The two engines the core table installs for the pairs the port can
+/// reach: the SVG writer (core_loadimage_svg) and the no-op
+/// (core_loadimage_null).  `gvloadimage_select`'s table
+/// (gvloadimage_core.c:282-336) has the `engine_svg` rows draw and the
+/// `engine_null` rows accept the type and emit nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LoadImageEngine {
+    Svg,
+    Null,
+}
+
+// job->loadimage.engine (gvloadimage.c:36-37): set only on a plugin hit,
+// so a miss falls through to the previous image's engine.  One render
+// job per display-list build, hence a thread-local reset at the entry.
+thread_local! {
+    static LOADIMAGE_ENGINE: std::cell::Cell<Option<LoadImageEngine>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn reset_loadimage_engine() {
+    LOADIMAGE_ENGINE.with(|c| c.set(None));
+}
+
+/// gvloadimage_select (gvloadimage.c:31-45) + the core table: a hit
+/// installs the row's engine, a miss keeps whatever the previous image
+/// installed (and the caller prints the warning).
+fn image_plugin(
+    kind: crate::common::usershape::Kind,
+    target: ImageTarget,
+) -> Option<LoadImageEngine> {
+    use crate::common::usershape::Kind::*;
+    match target {
+        // png:svg gif:svg jpeg:svg svg:svg
+        ImageTarget::Svg => matches!(kind, Png | Gif | Jpeg | Svg).then_some(LoadImageEngine::Svg),
+        // the dot rows: png/gif/jpeg/ps/eps/svg (all engine_null)
+        ImageTarget::Dot => {
+            matches!(kind, Png | Gif | Jpeg | Ps | Eps | Svg).then_some(LoadImageEngine::Null)
+        }
+    }
+}
+
+/// `get_imagescale` (gvrender.c:618-630) — `strcasecmp` on
+/// the words, then `mapbool` for the boolean spellings.
+fn image_scale(s: &str) -> ImageScale {
+    if s.is_empty() {
+        return ImageScale::False;
+    }
+    if s.eq_ignore_ascii_case("width") {
+        return ImageScale::Width;
+    }
+    if s.eq_ignore_ascii_case("height") {
+        return ImageScale::Height;
+    }
+    if s.eq_ignore_ascii_case("both") {
+        return ImageScale::Both;
+    }
+    if crate::common::map_bool(s) {
+        return ImageScale::True;
+    }
+    ImageScale::False
+}
+
+/// `get_imagepos` (gvrender.c:632-660).
+fn image_pos(s: &str) -> ImagePos {
+    match s.to_ascii_lowercase().as_str() {
+        "tl" => ImagePos::TopLeft,
+        "tc" => ImagePos::TopCenter,
+        "tr" => ImagePos::TopRight,
+        "ml" => ImagePos::MiddleLeft,
+        "mr" => ImagePos::MiddleRight,
+        "bl" => ImagePos::BottomLeft,
+        "bc" => ImagePos::BottomCenter,
+        "br" => ImagePos::BottomRight,
+        _ => ImagePos::MiddleCenter,
+    }
+}
+
+/// poly_gencode's `usershape_p` block (shapes.c:3058-3079): a
+/// `usershape` node draws its `shapefile` (only `custom` has one),
+/// and every other shape draws `image`.  The record and point
+/// gencodes have no such block.  The size is re-derived at the job dpi
+/// (`gvusershape_size_dpi`, gvusershape.c:795-804), which for svg is
+/// the device's 72 unless the graph overrides it.
+fn node_image(graph: &Graph, id: NodeId, shape_name: &str) -> Option<NodeImage> {
+    // only the `custom` clone carries `usershape = true`
+    let usershape = shape_name == "custom";
+    let name = if usershape {
+        graph.node_attr(id, "shapefile").filter(|s| !s.is_empty())?
+    } else {
+        graph.node_attr(id, "image").filter(|s| !s.is_empty())?
+    };
+    // `gvusershape_find` — the draw only happens when the layout
+    // loaded the file; the probe's warnings already fired at init
+    let probe = shape::probe_usershape(graph, Some(name));
+    let kind = probe.kind?;
+    let (w, h, file_dpi) = probe.size?;
+    let dpi = if file_dpi != 0 {
+        file_dpi as f64
+    } else {
+        init_job_dpi(graph)
+    };
+    let conv = |v: i32| (v as f64 * 72.0 / dpi) as i32 as f64;
+    Some(NodeImage {
+        name: name.to_string(),
+        w: conv(w),
+        h: conv(h),
+        scale: image_scale(graph.node_attr(id, "imagescale").unwrap_or("false")),
+        pos: image_pos(graph.node_attr(id, "imagepos").unwrap_or("mc")),
+        kind,
+    })
+}
+
 /// C: `common_init_node` + the shape `initfn` + `gv_nodesize`.
 ///
 /// `loud` gates the html parse's diagnostics: the port derives html labels
@@ -1446,6 +1737,8 @@ fn setup_node(
     // bind_shape at utils.c:433, make_label at 441 with `shapeOf(n) ==
     // SH_RECORD`); `record`/`Mrecord` are exactly bind_shape's None case
     let shape_name = text::late_nnstring_node(graph, id, "shape", "ellipse");
+    // bind_shape's `shapefile` rewrite (shapes.c:3975-3979)
+    let shape_name = shape::effective_shape_name(graph, id, &shape_name);
     let is_record = shape_name == "record" || shape_name == "Mrecord";
     let mut label = text::TextLabel {
         fontsize: font.size,
@@ -1591,31 +1884,15 @@ fn setup_node(
         Some(shape::ShapeBind::Unknown) => {
             // C: `user_shape` binds Shapes[0] and warns once per name
             // (shapes.c:3961)
-            if !warned.iter().any(|n| n == &shape_name)
-                && shape::user_shape_first_bind(&shape_name)
+            if !warned.iter().any(|n| n == shape_name)
+                && shape::user_shape_first_bind(shape_name)
             {
-                warned.push(shape_name.clone());
+                warned.push(shape_name.to_string());
                 // C's format carries the trailing `\n` (shapes.c:3961);
                 // `warn_stderr` prints its text verbatim (DEV-005).  The
                 // once-cache is the process-global user-shape registry,
                 // shared with the layout-side bind.
                 warn_stderr(&format!("using box for unknown shape {shape_name}\n"));
-            }
-            // `custom` reached this arm through user_shape (its UNPORTED
-            // listing is gone): the box draw is portable, but a RECOGNIZED
-            // image file sends C down the image draw (shapes.c:2034-2038) —
-            // that half stays the loud boundary.  The probe's warnings
-            // already raised in common_init_node; only the outcome matters
-            // here.
-            if shape_name == "custom" {
-                let has_image =
-                    shape::probe_usershape(graph, graph.node_attr(id, "shapefile")).image;
-                if has_image && boundary.is_none() {
-                    *boundary = Some(
-                        "the shape=custom image draw (a resolvable shapefile) is not implemented in this build"
-                            .to_string(),
-                    );
-                }
             }
             let (bound, template) = ("box", shape::bind_box_template());
             let (info, space) = shape::poly_init_quiet(graph, id, &template, &label, width, height);
@@ -1840,6 +2117,16 @@ fn setup_node(
             find_fill(graph, id)
         } else {
             String::new()
+        },
+        // poly_gencode only; a record or point keeps its own gencode
+        image: if is_record
+            || matches!(
+                shape::bind_shape(&shape_name),
+                Some(shape::ShapeBind::GeometryOnly("point", ..))
+            ) {
+            None
+        } else {
+            node_image(graph, id, &shape_name)
         },
     }
 }
@@ -2848,7 +3135,9 @@ fn setup_objects(
     )
 }
 
-pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
+pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget) -> RichResult {
+    // a new render job: job->loadimage.engine starts empty
+    reset_loadimage_engine();
     // gvRenderJobs runs init_job_pagination (emit.c:4294) before the emit
     // walk, so the pagedir warning precedes every emit-time warning
     warn_pagedir_ignored(graph);
@@ -3348,7 +3637,7 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
         &mut prefix,
         &mut boundary,
     );
-    let prims = emit_prefixed(graph, &nodes, &edges, page.clip, bg, prefix);
+    let prims = emit_prefixed(graph, &nodes, &edges, page.clip, bg, prefix, target);
 
     // initObjMapData on the root graph (emit.c:320-341): the anchor rides
     // href/URL, tooltip, target — every value substituted as a graph object
@@ -3417,7 +3706,9 @@ pub fn from_graph_post_nop(graph: &Graph) -> RichResult {
 /// and the clusters' emit records.  Nothing here routes or places; the shape
 /// and label *drawing* (the polygon/record/HTML emitters) is the shared
 /// [`emit`] stack.
-pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
+pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
+    // a new render job: job->loadimage.engine starts empty
+    reset_loadimage_engine();
     // gvRenderJobs runs init_job_pagination (emit.c:4294) before the emit
     // walk, so the pagedir warning precedes every emit-time warning
     warn_pagedir_ignored(graph);
@@ -3628,7 +3919,7 @@ pub fn from_graph_post_dot(graph: &Graph) -> RichResult {
         }
     };
 
-    let prims = emit_prefixed(graph, &nodes, &edges, page.clip, bg, prefix);
+    let prims = emit_prefixed(graph, &nodes, &edges, page.clip, bg, prefix, target);
 
     RichResult {
         page,
@@ -4845,9 +5136,14 @@ fn paginate_view(
     };
 
     // setup_page's clip (emit.c:1552-1565): page 0 of 1, so the LL is
-    // `focus - pageSize/2` and the UR is *derived from the LL* - the
-    // `LL + pageSize` spelling matters when the size is inf/nan.
-    let clip_ll = sub_pt(focus, div_pt(page_size_graph, 2.0));
+    // `focus + pageSize * (0 - 1/2)` and the UR is *derived from the
+    // LL*.  Both spellings matter when the size is inf/nan: C multiplies by
+    // the negative half (a NaN pageSize keeps its flipped sign through the
+    // add), and the UR reuses the LL.
+    let clip_ll = (
+        focus.0 + page_size_graph.0 * (0.0 - 1.0 / 2.0),
+        focus.1 + page_size_graph.1 * (0.0 - 1.0 / 2.0),
+    );
     let clip = (clip_ll, add_pt(clip_ll, page_size_graph));
     // setup_page's translate (emit.c:1566-1582).  svg carries
     // GVRENDER_Y_GOES_DOWN (gvrender_core_svg.c:809), so both branches take
@@ -4865,7 +5161,10 @@ fn paginate_view(
         )
     } else {
         (
-            -clip.0.0 + canvas_box_ll.0 / zoom,
+            // C's `-clip.LL.x + canvas/zoom`; the reference build
+            // folds it to `canvas/zoom - clip.LL.x`, which is exact for
+            // every finite/inf operand and decides the printed NaN sign
+            canvas_box_ll.0 / zoom - clip.0.0,
             -clip.1.1 - canvas_box_ll.1 / zoom,
         )
     };
@@ -4900,9 +5199,6 @@ fn round_up(v: f64) -> i64 {
     }
 }
 
-fn sub_pt(a: Pt, b: Pt) -> Pt {
-    (a.0 - b.0, a.1 - b.1)
-}
 fn add_pt(a: Pt, b: Pt) -> Pt {
     (a.0 + b.0, a.1 + b.1)
 }
@@ -5993,7 +6289,12 @@ fn node_scale(n: &NodeRt) -> (f64, f64) {
 /// batch output, and `style.striped`/`style.wedged` (shapes.c:3037-3043,
 /// emit.c:549-638) are loud P24 refusals in `setup_node`, so no striped or
 /// wedged node ever reaches this walk.
-fn emit_node_prims(n: &NodeRt, name: &str, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim> {
+fn emit_node_prims(
+    n: &NodeRt,
+    name: &str,
+    ctx: &HtmlAnchorCtx<'_>,
+    target: ImageTarget,
+) -> Vec<Prim> {
     let mut out: Vec<Prim> = Vec::new();
     let mut label = n.label.clone();
     // ND_label(n)->pos = ND_coord(n)
@@ -6163,6 +6464,50 @@ fn emit_node_prims(n: &NodeRt, name: &str, ctx: &HtmlAnchorCtx<'_>) -> Vec<Prim>
                 }
                 // fill innermost periphery only
                 filled = false;
+            }
+            // gvrender_usershape (shapes.c:3058-3079): the innermost
+            // periphery's box, then the scale/position fit
+            if let Some(img) = &n.image {
+                // gvrender_usershape's early return (gvrender.c:695-696): a
+                // non-positive size never reaches gvloadimage
+                let sized = !(img.w <= 0.0 && img.h <= 0.0);
+                if sized {
+                    match image_plugin(img.kind, target) {
+                        Some(engine) => LOADIMAGE_ENGINE.with(|c| c.set(Some(engine))),
+                        None => crate::common::warn_stderr(&format!(
+                            "No loadimage plugin for \"{}:{}\"\n",
+                            img.kind.stringtype(),
+                            target.lang()
+                        )),
+                    }
+                }
+                // the engine the job holds now: a miss left the previous
+                // image's engine installed
+                let engine = LOADIMAGE_ENGINE.with(|c| c.get());
+                if sized && engine == Some(LoadImageEngine::Svg) {
+                    // the engine_svg rows draw; the engine_null rows of the
+                    // dot table accept the type and emit nothing
+                    let pts: Vec<Pt> = (0..sides)
+                        .map(|i| {
+                            let v = info.vertices.get(i).copied().unwrap_or((0.0, 0.0));
+                            (v.0 * xsize + n.coord.0, v.1 * ysize + n.coord.1)
+                        })
+                        .collect();
+                    let (mut ll, mut ur) = (pts[0], pts[0]);
+                    for p in &pts[1..] {
+                        ll.0 = ll.0.min(p.0);
+                        ll.1 = ll.1.min(p.1);
+                        ur.0 = ur.0.max(p.0);
+                        ur.1 = ur.1.max(p.1);
+                    }
+                    if let Some((a, b)) = img.place(ll, ur) {
+                        out.push(Prim::Image {
+                            name: img.name.clone(),
+                            ll: a,
+                            ur: b,
+                        });
+                    }
+                }
             }
         }
         Shape::Record { root, .. } => {
@@ -8303,6 +8648,7 @@ fn emit_prefixed(
     clip: (Pt, Pt),
     bg: Option<(Paint, Option<Gradient>)>,
     prefix: Vec<Prim>,
+    target: ImageTarget,
 ) -> Vec<Prim> {
     let mut out: Vec<Prim> = Vec::new();
     emit_background(&mut out, clip, bg);
@@ -8335,14 +8681,14 @@ fn emit_prefixed(
     for id in 0..nodes.len() {
         if !drawn[id] && node_in_box(&nodes[id]) {
             drawn[id] = true;
-            emit_node(&mut out, graph, nodes, id, id + 1);
+            emit_node(&mut out, graph, nodes, id, id + 1, target);
         }
         for &ei in &out_edges[id] {
             let ge = &graph.edges[ei];
             let head = ge.head;
             if !drawn[head] && node_in_box(&nodes[head]) {
                 drawn[head] = true;
-                emit_node(&mut out, graph, nodes, head, head + 1);
+                emit_node(&mut out, graph, nodes, head, head + 1, target);
             }
             // C: `edge_in_box(e, job->clip)` (emit.c:2686) — the spline's bb or
             // an (unplaced counts too) label's box must overlap the page
@@ -8358,7 +8704,14 @@ fn emit_prefixed(
 }
 
 /// C: `emit_node` — the comment, the invis short-circuit, then the group.
-fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, seq: usize) {
+fn emit_node(
+    out: &mut Vec<Prim>,
+    graph: &Graph,
+    nodes: &[NodeRt],
+    id: NodeId,
+    seq: usize,
+    image_target: ImageTarget,
+) {
     let n = &nodes[id];
     out.push(Prim::Comment(graph.node(id).name.clone()));
     if n.style.invisible {
@@ -8414,7 +8767,7 @@ fn emit_node(out: &mut Vec<Prim>, graph: &Graph, nodes: &[NodeRt], id: NodeId, s
         explicit_tooltip: tooltip_attr.is_some(),
         subst: &subst,
     };
-    let mut children = emit_node_prims(n, &graph.node(id).name, &ctx);
+    let mut children = emit_node_prims(n, &graph.node(id).name, &ctx, image_target);
     if url.is_some() || tooltip_attr.is_some() {
         children = vec![Prim::Anchor {
             id: Some(obj_id.clone()),

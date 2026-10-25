@@ -215,8 +215,8 @@ pub fn user_shape_first_bind(name: &str) -> bool {
 
 /// `gvusershape_size`'s probe (gvusershape.c:813-838) as the `custom`
 /// shapefile arm runs it (shapes.c:2024-2032): `safefile` the name, open it,
-/// sniff the 20-byte header.  `image == true` marks a recognized image type —
-/// the image-draw half is the loud boundary (the size parsers are unported);
+/// sniff the 20-byte header, then run the format's size parser
+/// (gvusershape.c:742-790).  `image == true` marks a recognized image type;
 /// `false` is C's `imagesize == (-1, -1)` outcome, where the caller emits
 /// `No or improper shapefile=…` (shapes.c:2027-2032) and the node stays the
 /// plain box.
@@ -225,6 +225,13 @@ pub struct UsershapeProbe {
     /// improper …` lands after these
     pub warnings: Vec<String>,
     pub image: bool,
+    /// `us->w`, `us->h`, `us->dpi` after the format parser — present only
+    /// when the file opened and the type is recognized (`gvusershape_open`
+    /// returned a record; an unrecognized magic frees it and returns NULL)
+    pub size: Option<(i32, i32, i32)>,
+    /// `us->type` — the loadimage plugin key's first half
+    /// (gvloadimage.c:57); present exactly when `size` is
+    pub kind: Option<crate::common::usershape::Kind>,
 }
 
 /// C's `strerror(errno)` — the bare text without Rust's ` (os error N)`
@@ -282,23 +289,62 @@ fn safefile(g: &Graph, filename: &str, warnings: &mut Vec<String>) -> Option<Str
 /// The header sniffer (gvusershape.c:124-183).  `HDRLEN` is 20 and a short
 /// read fails the `fread(…) == HDRLEN` gate — under 20 bytes is `FT_NULL`
 /// whatever the bytes.  The magic table (gvusershape.c:48-59) in table
-/// order; the `FT_XML`→`<svg` and `FT_RIFF`→`WEBP` sub-sniffs only refine
-/// the type enum (gvusershape.c:146-171) and every refined spelling stays a
-/// recognized type, so the `image` outcome collapses to the first-prefix
-/// match here.
+/// order; the `FT_XML`→`<svg` and `FT_RIFF`→`WEBP` sub-sniffs
+/// (gvusershape.c:146-171) refine the type for the size parser and the
+/// loadimage plugin key, while every recognized spelling is `image = true`.
 const HDRLEN: usize = 20;
-const IMAGE_MAGICS: &[&[u8]] = &[
-    b"\x89PNG\x0D\x0A\x1A\x0A",
-    b"%!PS-Adobe-",
-    b"BM",
-    b"GIF8",
-    b"\xFF\xD8\xFF",
-    b"%PDF-",
-    b"\xC5\xD0\xD3\xC6",
-    b"<?xml",
-    b"RIFF",
-    b"\x00\x00\x01\x00",
+const IMAGE_MAGICS: &[(&[u8], crate::common::usershape::Kind)] = &[
+    (b"\x89PNG\x0D\x0A\x1A\x0A", crate::common::usershape::Kind::Png),
+    (b"%!PS-Adobe-", crate::common::usershape::Kind::Ps),
+    (b"BM", crate::common::usershape::Kind::Bmp),
+    (b"GIF8", crate::common::usershape::Kind::Gif),
+    (b"\xFF\xD8\xFF", crate::common::usershape::Kind::Jpeg),
+    (b"%PDF-", crate::common::usershape::Kind::Pdf),
+    (b"\xC5\xD0\xD3\xC6", crate::common::usershape::Kind::Eps),
+    (b"<?xml", crate::common::usershape::Kind::Xml),
+    (b"RIFF", crate::common::usershape::Kind::Riff),
+    (b"\x00\x00\x01\x00", crate::common::usershape::Kind::Ico),
 ];
+
+/// `imagetype`'s two sub-sniffs (gvusershape.c:146-171): an `<?xml`
+/// declaration resolves to `svg` when a `<svg` tag follows the closing
+/// `>`, and a `RIFF` container to `webp` when the form type at offset 8
+/// is `WEBP`.
+fn refine_kind(
+    kind: crate::common::usershape::Kind,
+    bytes: &[u8],
+) -> crate::common::usershape::Kind {
+    use crate::common::usershape::Kind;
+    match kind {
+        Kind::Xml => {
+            // skip the rest of the XML declaration when `>` is not in the
+            // first HDRLEN bytes (fread left the cursor at 20)
+            let mut at = if bytes[..HDRLEN].contains(&b'>') {
+                HDRLEN
+            } else {
+                match bytes[HDRLEN..].iter().position(|b| *b == b'>') {
+                    Some(p) => HDRLEN + p + 1,
+                    None => return Kind::Xml,
+                }
+            };
+            while at + 4 <= bytes.len() {
+                if &bytes[at..at + 4] == b"<svg" {
+                    return Kind::Svg;
+                }
+                at += 1;
+            }
+            Kind::Xml
+        }
+        Kind::Riff => {
+            if bytes.get(8..12) == Some(b"WEBP") {
+                Kind::Webp
+            } else {
+                Kind::Riff
+            }
+        }
+        k => k,
+    }
+}
 
 /// The probe.  Warning texts and their order (gvusershape.c:700-705,
 /// :750-757): `Filename "…" is unsafe` (a NULL `safefile`), `<strerror>
@@ -310,14 +356,20 @@ const IMAGE_MAGICS: &[&[u8]] = &[
 pub fn probe_usershape(g: &Graph, sfile: Option<&str>) -> UsershapeProbe {
     use std::io::Read;
     let mut warnings = Vec::new();
+    let none = |warnings: Vec<String>| UsershapeProbe {
+        warnings,
+        image: false,
+        size: None,
+        kind: None,
+    };
     // gvusershape.c:819-822 — no shape file, no shape size ((-1, -1))
     let name = match sfile {
         Some(n) if !n.is_empty() => n,
-        _ => return UsershapeProbe { warnings, image: false },
+        _ => return none(warnings),
     };
     let Some(fn_) = safefile(g, name, &mut warnings) else {
         warnings.push(format!("Filename \"{name}\" is unsafe\n"));
-        return UsershapeProbe { warnings, image: false };
+        return none(warnings);
     };
     // gv_fopen (util/gv_fopen.h) is fopen; errno survives to the warning
     let bytes = match std::fs::File::open(&fn_).map(|mut f| {
@@ -328,16 +380,46 @@ pub fn probe_usershape(g: &Graph, sfile: Option<&str>) -> UsershapeProbe {
         Ok(b) => b,
         Err(e) => {
             warnings.push(format!("{} while opening {}\n", strerror_text(&e), fn_));
-            return UsershapeProbe { warnings, image: false };
+            return none(warnings);
         }
     };
-    if bytes.len() >= HDRLEN && IMAGE_MAGICS.iter().any(|m| bytes[..m.len()] == **m) {
-        return UsershapeProbe { warnings, image: true };
+    if bytes.len() >= HDRLEN
+        && let Some((_, kind)) = IMAGE_MAGICS
+            .iter()
+            .find(|(m, _)| bytes[..m.len()] == **m)
+    {
+        let kind = refine_kind(*kind, &bytes);
+        let us = crate::common::usershape::size(kind, &bytes, name, &mut warnings);
+        return UsershapeProbe {
+            warnings,
+            image: true,
+            size: Some((us.w, us.h, us.dpi)),
+            kind: Some(kind),
+        };
     }
     warnings.push(format!(
         "\"{name}\" was not found as a file or as a shape library member\n"
     ));
-    UsershapeProbe { warnings, image: false }
+    none(warnings)
+}
+
+/// C `bind_shape`'s name rewrite (shapes.c:3975-3979): a `shapefile`
+/// that `safefile` resolves binds the `custom` clone for every name but
+/// `epsf` — so `shape=box, shapefile=x.png` draws a box with the
+/// image on top, and `shape=record` loses its record label (shapeOf reads
+/// the BOUND shape, shapes.c:1908-1928).
+pub fn effective_shape_name<'a>(graph: &Graph, id: NodeId, name: &'a str) -> &'a str {
+    let mut warnings = Vec::new();
+    let resolvable = graph
+        .node_attr(id, "shapefile")
+        .filter(|s| !s.is_empty())
+        .and_then(|s| safefile(graph, s, &mut warnings))
+        .is_some();
+    if resolvable && name != "epsf" {
+        "custom"
+    } else {
+        name
+    }
 }
 
 /// C: `bind_shape` (shapes.c:3970) — `streq` table lookup (case sensitive),
@@ -840,6 +922,37 @@ pub fn poly_init_desc_quiet(
     poly_init_inner(graph, id, template, label, width_in, height_in, desc, false)
 }
 
+/// `poly_init`'s imagesize block (shapes.c:2021-2049): a
+/// `usershape` shape reads its `shapefile` (only `custom` does), and
+/// every other shape reads `image`.  A loaded file pads by 2pt; the
+/// `(-1, -1)` failure leaves the size at 0 (the caller's `No or
+/// improper …` warning already fired at init).
+fn usershape_imagesize(graph: &Graph, id: NodeId) -> (f64, f64) {
+    let raw = graph
+        .node_attr(id, "shape")
+        .filter(|s| !s.is_empty())
+        .unwrap_or("ellipse");
+    let shape_name = effective_shape_name(graph, id, raw);
+    // `ND_shape(n)->usershape` is true only for the `custom`
+    // clone: an unknown name binds `Shapes[0]` with `usershape = false`
+    // (shapes.c:3958-3966)
+    let usershape = shape_name == "custom";
+    let sfile = if usershape {
+        graph.node_attr(id, "shapefile")
+    } else {
+        match graph.node_attr(id, "image") {
+            Some(img) if !img.is_empty() => Some(img),
+            _ => return (0.0, 0.0),
+        }
+    };
+    let (w, h) = crate::common::usershape::gvusershape_size(graph, sfile);
+    if w == -1.0 && h == -1.0 {
+        (0.0, 0.0)
+    } else {
+        (w + 2.0, h + 2.0)
+    }
+}
+
 fn poly_init_inner(
     graph: &Graph,
     id: NodeId,
@@ -921,9 +1034,10 @@ fn poly_init_inner(
         }
     }
 
-    // initialize node bb to labelsize (user shapes/images are not ported, so
-    // `imagesize` stays 0 as C's no-image path leaves it)
-    let mut bb = (dimen.0.max(0.0), dimen.1.max(0.0));
+    // initialize node bb to labelsize (shapes.c:2046-2048); the user-shape
+    // and `image` sizing is poly_init's own (shapes.c:2021-2044)
+    let imagesize = usershape_imagesize(graph, id);
+    let mut bb = (dimen.0.max(imagesize.0), dimen.1.max(imagesize.1));
 
     if sides <= 2 && (distortion != 0.0 || skew != 0.0) {
         // convert request to a polygon with a large number of sides

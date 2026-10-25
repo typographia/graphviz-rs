@@ -243,8 +243,11 @@ fn common_init_node(
     // `shapeOf(n)` is read before the label in C too (bind_shape at
     // utils.c:433, `shapeOf(n) == SH_RECORD` at 438)
     let shape_name = text::late_nnstring_node(g, id, "shape", "ellipse");
+    // bind_shape's `shapefile` rewrite (shapes.c:3975-3979) runs
+    // before shapeOf, so a resolvable shapefile makes the label non-record
+    let shape_name = shape::effective_shape_name(g, id, &shape_name);
     let mut html_diag = shape::html::HtmlDiag::new(true);
-    let mut label = make_node_label(g, id, &font, &raw_label, &shape_name, &mut html_diag);
+    let mut label = make_node_label(g, id, &font, &raw_label, shape_name, &mut html_diag);
     // `N_xlabel && (str = agxget(n, N_xlabel)) && str[0]` (utils.c:443-447):
     // the record `make_label` made, plus GD_has_labels(agraphof(n)) |=
     // NODE_XLABEL

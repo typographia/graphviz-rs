@@ -422,9 +422,9 @@ impl Job {
 
     fn emit_walk(&self, g: &Graph) {
         let rich = if g.layout.nop_level == 0 {
-            crate::rich::from_graph_post_dot(g)
+            crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot)
         } else {
-            crate::rich::from_graph_post_nop(g)
+            crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Dot)
         };
         if rich.error_seen {
             self.diagnostics

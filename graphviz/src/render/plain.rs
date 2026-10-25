@@ -1915,6 +1915,30 @@ impl<'a> NodeAttrs<'a> {
     }
 }
 
+/// `poly_init`'s imagesize block (shapes.c:2021-2049): a
+/// `usershape` node reads its `shapefile` (only `custom` has one),
+/// every other shape its `image`; a loaded file pads by 2pt.
+fn usershape_imagesize(attrs: &NodeAttrs) -> Pt {
+    let raw = late_nnstring(attrs.get("shape"), DEFAULT_NODESHAPE);
+    let shape_name = crate::common::shape::effective_shape_name(attrs.g, attrs.id, raw);
+    // only the `custom` clone carries `usershape = true`
+    let usershape = shape_name == "custom";
+    let sfile = if usershape {
+        attrs.get("shapefile")
+    } else {
+        match attrs.get("image") {
+            Some(img) if !img.is_empty() => Some(img),
+            _ => return Pt::default(),
+        }
+    };
+    let (w, h) = crate::common::usershape::gvusershape_size(attrs.g, sfile);
+    if w == -1.0 && h == -1.0 {
+        Pt::default()
+    } else {
+        Pt::new(w + 2.0, h + 2.0)
+    }
+}
+
 /// `quant` (shapes.c:3158-3166).
 fn quant(v: f64, q: f64) -> f64 {
     let r = (v / q + 0.5).floor() * q;
@@ -1989,9 +2013,9 @@ fn poly_init(n: &mut NodeGeom, attrs: &NodeAttrs) {
         dimen.y = quant(dimen.y, q);
     }
 
-    // imagesize: the `image`/`shapefile` sizing reads files; C treats a
-    // missing file as 0x0 and no accepted input uses it
-    let imagesize = Pt::default();
+    // imagesize (shapes.c:2021-2049): a `usershape` node's `shapefile`
+    // (only `custom` has one) or any other shape's `image`
+    let imagesize = usershape_imagesize(attrs);
 
     // the node bb starts at the label size (shapes.c:2046-2048)
     let mut bb = Pt::new(dimen.x.max(imagesize.x), dimen.y.max(imagesize.y));
@@ -4897,17 +4921,8 @@ fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8, latin1: bool)
         MIN_NODEHEIGHT,
     );
     let shape_name = late_nnstring(g.node_attr(id, "shape"), DEFAULT_NODESHAPE).to_string();
-    // shapes.c:2024-2038 — a `custom` shapefile only stops the plain writer
-    // when the probe recognized a real image: then the node geometry is the
-    // image-gROWN size and the size parsers are the unported half (P24).  A
-    // failed open or an unidentified header leaves C's plain box — the
-    // probe's warnings already raised at the engine's common_init_node, so
-    // only the outcome is consumed here.
-    if crate::common::shape::probe_usershape(g, g.node_attr(id, "shapefile")).image {
-        return Err(io::Error::other(
-            "the shape=custom image draw (a resolvable shapefile) is not implemented in this build",
-        ));
-    }
+    // bind_shape's `shapefile` rewrite (shapes.c:3975-3979)
+    let shape_name = crate::common::shape::effective_shape_name(g, id, &shape_name).to_string();
     let shape = bind_shape(&shape_name);
     let fontsize = late_double(g.node_attr(id, "fontsize"), DEFAULT_FONTSIZE, MIN_FONTSIZE);
     let fontname = late_nnstring(g.node_attr(id, "fontname"), DEFAULT_FONTNAME).to_string();

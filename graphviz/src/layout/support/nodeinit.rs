@@ -98,6 +98,8 @@ pub fn common_init_node(
         Some(s) => s.to_string(),
         None => text::late_nnstring_node(g, id, "shape", "ellipse"),
     };
+    // bind_shape's `shapefile` rewrite (shapes.c:3975-3979)
+    let shape_name = shape::effective_shape_name(g, id, &shape_name);
     let font = text::node_font(g, id);
     let raw_label = g.node_attr(id, "label").unwrap_or("").to_string();
     // utils.c:438-442 — make_label(str, aghtmlstr(str), shapeOf ==
