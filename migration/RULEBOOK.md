@@ -2390,8 +2390,9 @@ ruling ID of the deciding conversation.
   port refused loudly (`UnimplementedFeature`, dotinit.c:263-271) instead of
   publishing an extra node.  A `_new_rank` that realFillRanks created holds
   only fillers and is handled exactly.  The REDUCE WAVE below adds the live
-  view (`Graph::node_live`) that makes this shape expressible; lifting the
-  boundary is queued there.
+  view (`Graph::node_live`) that makes this shape expressible, and the
+  NEWRANK-USER WAVE lifts the boundary with it (narrowed to the shape where
+  the reference itself segfaults).
 
   Verified: 180 legs over 15 hand-built shapes x {plain, dot, canon, svg} x
   {plain, ratio=compress, rankdir=BT} = 0; 800 legs over 200 random graphs
@@ -2447,10 +2448,41 @@ ruling ID of the deciding conversation.
   and `delete_node_leaves_the_arena_but_not_the_live_view` (the model
   contract).
 
-  Follow-up this unlocks: `removeFill`'s named boundary (FILLER WAVE above)
-  can now be modelled as `delete_node_everywhere` + the live view instead of
-  a loud refusal - the collateral user nodes in a user-written `_new_rank`
-  subgraph are exactly this shape.
+  Follow-up this unlocked: `removeFill`'s named boundary (FILLER WAVE
+  above) is lifted in the NEWRANK-USER WAVE below.
+
+- 2026-10-25 **NEWRANK-USER WAVE** - the `removeFill` boundary the FILLER
+  WAVE left behind.  A user who writes `subgraph _new_rank { u }` gets that
+  subgraph reused by `agsubg(g, "_new_rank", 1)` in `realFillRanks`, and
+  `removeFill` (dotinit.c:258-274) then deletes its USER nodes as collateral:
+  it walks `agfstnode(sg)` and calls `agdelnode` on everything it finds.
+  The port refused loudly because the model had no deleted-node
+  representation; the REDUCE WAVE's live view is exactly that representation,
+  so the refusal is gone and the deletion loop (already written for the
+  fillers) now also covers user nodes: `delete_node_everywhere` clears every
+  dict, the renderers and the rank walks read `Graph::node_live`, and the
+  arena keeps the record because `DotState::node` is `NodeId`-indexed.
+
+  Two shapes the reference cannot answer, both out of contract:
+  (a) a deleted user node with an incident edge (`subgraph _new_rank {u}
+  a->u`) — C segfaults, and the port's positional edge arena would go stale,
+  so this stays a NAMED abort, narrowed to
+  "removeFill's deletion of a user node with incident edges"
+  (dotinit.c:263-271), rc 1 and no stdout;
+  (b) a graph whose only node is deleted — C segfaults as well; the port
+  publishes an empty page (no oracle exists).
+
+  `attach_phase_attrs` (dotinit.c:283-300) now walks `iter_live_nodes`:
+  phase 3 attaches AFTER `dot_position` ran `removeFill`, so a collateral
+  node must not print `rank`/`order` there, while the fillers of phase 1/2
+  are still live and do.
+
+  Verified: 8 shapes x {plain, plain-ext, dot, svg, canon, gv} = 0 on the
+  in-contract set (plus the two crash shapes checked for a loud shape), the
+  four crash-free probe shapes from the boundary hunt, `cargo test` and
+  `-- --ignored` green, clippy clean, ten-engine sweep unchanged at
+  4985/5000 + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0.  Pin:
+  `user_new_rank_subgraph_deletion_matches_oracle` (8 shapes, canon).
 
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
