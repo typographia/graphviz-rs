@@ -229,10 +229,16 @@ fn arena_node_name(g: &Graph, st: &DotState, v: VNodeId) -> String {
     }
 }
 
-/// `agcontains(g, n)` for a REAL node `n` — the model-membership probe
-/// ([`state::members_of`]'s predicate, pointwise).
+/// `agcontains(g, n)` — the model-membership probe
+/// ([`state::members_of`]'s predicate, pointwise).  The bound is the node
+/// table's length, not `n_real_nodes`: a `realFillRanks` filler is a real
+/// model node C's `agcontains` finds in the dict, and `dot_concentrate`
+/// (position.c:59) runs before `removeFill`.  A virtual node is past the
+/// table (it has no `AGID`, so C's probe fails too).
 fn agcontains(g: &Graph, st: &DotState, gi: GraphIx, n: VNodeId) -> bool {
-    debug_assert!(n < st.n_real_nodes, "agcontains on a non-model node");
+    if n >= g.n_nodes() {
+        return false;
+    }
     let sub = g.subgraph(&st.graph(gi).path);
     sub.nodes.contains_key(&g.node(n).name)
 }

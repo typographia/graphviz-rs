@@ -5510,6 +5510,7 @@ fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io
         match level {
             crate::layout::DiagLevel::Err => crate::common::err_stderr(&text),
             crate::layout::DiagLevel::Warn => crate::common::warn_stderr(&text),
+            crate::layout::DiagLevel::Raw => crate::common::raw_stderr(&text),
         }
     }
     // the positions are written back unconditionally: an ortho move leaves

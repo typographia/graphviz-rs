@@ -2873,6 +2873,7 @@ fn adjust_nop_positions(
         match level {
             crate::layout::DiagLevel::Err => crate::common::err_stderr(&text),
             crate::layout::DiagLevel::Warn => crate::common::warn_stderr(&text),
+            crate::layout::DiagLevel::Raw => crate::common::raw_stderr(&text),
         }
     }
     Ok(moved)

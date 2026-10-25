@@ -1008,6 +1008,7 @@ fn layout_and_render(
                 match d.level {
                     DiagLevel::Err => eprint_raw(&format!("Error: {}", d.text)),
                     DiagLevel::Warn => eprint_raw(&format!("Warning: {}", d.text)),
+                    DiagLevel::Raw => eprint_raw(&d.text),
                 }
             }
             if sink.reset() == Some(DiagLevel::Err) {
@@ -1036,6 +1037,7 @@ fn layout_and_render(
                 match level {
                     DiagLevel::Err => eprint_raw(&format!("Error: {text}")),
                     DiagLevel::Warn => eprint_raw(&format!("Warning: {text}")),
+                    DiagLevel::Raw => eprint_raw(text),
                 }
             }
             for text in port_warnings {
@@ -1150,6 +1152,7 @@ fn layout_and_render(
             match d.level {
                 DiagLevel::Err => eprint_raw(&format!("Error: {}", d.text)),
                 DiagLevel::Warn => eprint_raw(&format!("Warning: {}", d.text)),
+                DiagLevel::Raw => eprint_raw(&d.text),
             }
         }
         if sink.reset() == Some(DiagLevel::Err) {

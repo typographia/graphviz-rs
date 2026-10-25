@@ -281,7 +281,7 @@ fn routesplines_(
     }
     let poly: Vec<Pt> = polypoints[..pi].to_vec();
     let eps = [pp_start.p, pp_end.p];
-    let pl = match pathplan::pshortestpath(&poly, eps) {
+    let pl = match pathplan::pshortestpath(&mut ctx.diagnostics, &poly, eps) {
         Ok(pl) => pl,
         Err(()) => {
             ctx.diagnostics
@@ -622,7 +622,7 @@ fn checkpath(
 /// Vec per the module-docs contract.
 pub fn simple_spline_route(ctx: &mut LayoutCtx, tp: Pt, hp: Pt, poly: &[Pt], polyline: bool) -> Vec<Pt> {
     let eps = [tp, hp];
-    let pl = match pathplan::pshortestpath(poly, eps) {
+    let pl = match pathplan::pshortestpath(&mut ctx.diagnostics, poly, eps) {
         Ok(pl) => pl,
         Err(()) => return Vec::new(),
     };

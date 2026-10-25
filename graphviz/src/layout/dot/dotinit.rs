@@ -812,7 +812,9 @@ pub(crate) fn nonconstraint_edge(g: &Graph, i: EdgeIx) -> bool {
 fn attach_phase_attrs(g: &mut Graph, st: &DotState, maxphase: i32) {
     g.declare_attr(&[], AttrCat::Node, "rank");
     g.declare_attr(&[], AttrCat::Node, "order");
-    for id in 0..st.n_real_nodes {
+    // `agfstnode(g)` walks the node table — `realFillRanks`' fillers are
+    // still live here (removeFill runs after dot_position, dotinit.c:331)
+    for id in 0..g.n_nodes() {
         if maxphase >= 1 {
             let rank = st.node[id].rank;
             g.set_node_attr(id, "rank", &rank.to_string());
@@ -937,7 +939,7 @@ pub(crate) fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<DotState,
     // are consumed by dot_splines, so they stay canon-invisible until the
     // router lands (exactly as in C between :333 and :334).
     if (st.graph(DOT_ROOT).flags & crate::layout::dot::state::NEW_RANK) != 0 {
-        remove_fill(g, &mut st);
+        remove_fill(g, &mut st)?;
     }
     super::sameport::dot_sameports(ctx, g, &mut st, DOT_ROOT)?;
     // dotinit.c:334 — dot_splines (wired at the T6b integration).
@@ -1279,14 +1281,13 @@ fn remove_from_rank(st: &mut DotState, g: GraphIx, n: VNodeId) {
 
 /// `removeFill` (dotinit.c:258-274): remove the fill nodes `dot2_rank`
 /// added (they live in the `_new_rank` subgraph), from the rank array, the
-/// fast node list and the model.  WIRED at T3 — dotLayout's
-/// `GD_flags(g) & NEW_RANK` branch (dotinit.c:331-332).  removeFill is the
-/// counterpart of mincross's `realFillRanks`/`fillRanks` (mincross.c:988
-/// `agsubg(dot_root(g), "_new_rank", 1)`; `fillRanks` :1004, called by
-/// `init_mincross` :1025, which `dot_mincross` :333 drives at :356) — a
-/// harmless no-op at T3 only because mincross is not yet wired; the branch
-/// becomes load-bearing at T4.
-fn remove_fill(g: &mut Graph, st: &mut DotState) {
+/// fast node list and the model — the counterpart of mincross's
+/// `realFillRanks`/`fillRanks` (mincross.c:988 `agsubg(dot_root(g),
+/// "_new_rank", 1)`; `fillRanks` :1004, called by `init_mincross` :1025).
+/// dotLayout's `GD_flags(g) & NEW_RANK` branch (dotinit.c:331-332) runs it
+/// after `dot_position`, so the fillers take part in mincross and position
+/// and are gone before `dot_sameports`/`dot_splines`/emit.
+fn remove_fill(g: &mut Graph, st: &mut DotState) -> Result<(), LayoutFailure> {
     // agsubg(g, "_new_rank", 0): find, don't create
     let sg = g
         .subgraphs
@@ -1294,16 +1295,29 @@ fn remove_fill(g: &mut Graph, st: &mut DotState) {
         .position(|s| s.name == "_new_rank")
         .map(|i| vec![i]);
     let Some(path) = sg else {
-        return; // !sg
+        return Ok(()); // !sg
     };
     // agfstnode(sg) walks the subgraph's nodes in creation order (AGSEQ) —
     // the dict's bucket order is not the walk order
     let members: Vec<NodeId> = {
         let sub = g.subgraph(&path);
-        (0..g.iter_nodes().count())
+        (0..g.n_nodes())
             .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
             .collect()
     };
+    // C's `agdelnode` also drops any USER node that happens to sit in the
+    // subgraph (a user spelling a subgraph `_new_rank`): removeFill does not
+    // distinguish fillers.  The model has no deleted-node representation —
+    // the renderers walk `iter_nodes`, i.e. the node table — so such a node
+    // would still print.  Refuse loudly rather than publish an extra node
+    // (P24); a `_new_rank` realFillRanks created holds only fillers, and
+    // those are the node table's tail (truncated below).
+    if members.iter().any(|&n| n < st.n_real_nodes) {
+        return Err(LayoutFailure::UnimplementedFeature {
+            feature: "removeFill's deletion of user nodes in a user-named `_new_rank` subgraph",
+            anchor: "dotinit.c:263-271",
+        });
+    }
     for n in members {
         // delete_fast_node(g, n) — the root's fast list
         state::delete_fast_node(st, DOT_ROOT, n);
@@ -1317,11 +1331,43 @@ fn remove_fill(g: &mut Graph, st: &mut DotState) {
             sub.retain_edges(|e| e.tail != n && e.head != n); // T9-C F4
         }
     }
+    // agdelnode's table half: the fillers are the node table's tail
+    // (realFillRanks creates them last and nothing else creates model nodes
+    // during dot layout), so the table truncates back to the input count.
+    // DotState::node keeps the arena slots — virtual nodes were allocated
+    // after the fillers — and nothing reads a deleted filler's record.
+    g.truncate_nodes(st.n_real_nodes);
     // agdelsubg(g, sg)
-    if let Some(i) = path.first() {
-        g.subgraphs.remove(*i);
+    let gix = path[0];
+    g.subgraphs.remove(gix);
+    // `agdelsubg`'s record half.  `_new_rank` is a ROOT subgraph, so the
+    // removal shifts every later root child down one: rebase those paths
+    // and mark the removed subtree's records dead (their model path is
+    // gone; nothing addresses them after this point — mincross and position
+    // are done, and postproc/dotsplines walk `children` by GraphIx, not by
+    // path).  A `_new_rank` the user wrote sits anywhere among the
+    // siblings, which is why this cannot be a `pop`.
+    for gi in 0..st.graphs.len() {
+        let p = &mut st.graphs[gi].path;
+        match p.first().copied() {
+            Some(x) if x == gix => {
+                p.clear();
+                p.push(usize::MAX); // dead record
+            }
+            Some(x) if x > gix => p[0] = x - 1,
+            _ => {}
+        }
     }
+    let live: Vec<GraphIx> = st
+        .graph(DOT_ROOT)
+        .children
+        .iter()
+        .copied()
+        .filter(|&c| st.graphs[c].path.first() != Some(&usize::MAX))
+        .collect();
+    st.graph_mut(DOT_ROOT).children = live;
     // the enumeration index: the subgraph removal reshuffles every
     // GraphInfo::path, so the whole frame is dropped (DotState::touch_model_all)
     st.touch_model_all();
+    Ok(())
 }

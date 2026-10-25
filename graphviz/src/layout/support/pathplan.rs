@@ -54,6 +54,21 @@
 //!   exactly as C's, and the accepted corpus never reaches these prints).
 
 use crate::cgraph::model::Pt;
+use crate::layout::{DiagLevel, Diagnostics};
+
+/// `prerror` (shortest.c:26-27): the pathplan library's raw stderr line —
+/// `fprintf(stderr, "lib/pathplan/%s:%d: %s\n", __FILE__, __LINE__, msg)`.
+/// The build compiles from inside `lib/pathplan`, so `__FILE__` is the bare
+/// basename; the line number is the C site's `__LINE__`.  The port records
+/// it on the ordered diagnostics channel ([`DiagLevel::Raw`]) because C
+/// prints at raise time, in sequence with the `agerr` records; it carries no
+/// level and never affects the exit code.
+fn prerror(diag: &mut Diagnostics, line: u32, msg: &str) {
+    diag.record(
+        DiagLevel::Raw,
+        format!("lib/pathplan/shortest.c:{line}: {msg}\n"),
+    );
+}
 
 // ---------------------------------------------------------------------------
 // pathgeom.h
@@ -1419,7 +1434,11 @@ struct Deque {
 /// between `eps`.  `Ok(points)` is C's 0 + output route; `Err(())` is C's
 /// negative return (`-1` bad input / `-2` allocation — every caller tests
 /// `< 0`).
-pub fn pshortestpath(polyp: &[Pt], eps: [Pt; 2]) -> Result<Vec<Pt>, ()> {
+pub fn pshortestpath(
+    diag: &mut Diagnostics,
+    polyp: &[Pt],
+    eps: [Pt; 2],
+) -> Result<Vec<Pt>, ()> {
     let pn = polyp.len();
 
     // The loaded slot list: C builds pnls/pnlps by walking the polygon in
@@ -1483,7 +1502,7 @@ pub fn pshortestpath(polyp: &[Pt], eps: [Pt; 2]) -> Result<Vec<Pt>, ()> {
     let coord_of_record = |record: usize| -> Pt { polyp[loaded[record]] };
 
     // generate list of triangles
-    if triangulate_slots(&mut tris, pnll, &coord_of_record) != 0 {
+    if triangulate_slots(diag, &mut tris, pnll, &coord_of_record) != 0 {
         return Err(());
     }
 
@@ -1500,7 +1519,7 @@ pub fn pshortestpath(polyp: &[Pt], eps: [Pt; 2]) -> Result<Vec<Pt>, ()> {
         trii += 1;
     }
     if trii == tris.len() {
-        // prerror("source point not in any triangle")
+        prerror(diag, 182, "source point not in any triangle");
         return Err(());
     }
     let ftrii = trii;
@@ -1509,15 +1528,15 @@ pub fn pshortestpath(polyp: &[Pt], eps: [Pt; 2]) -> Result<Vec<Pt>, ()> {
         trii += 1;
     }
     if trii == tris.len() {
-        // prerror("destination point not in any triangle")
+        prerror(diag, 193, "destination point not in any triangle");
         return Err(());
     }
     let ltrii = trii;
 
     // mark the strip of triangles from eps[0] to eps[1]
     if !marktripath(&mut tris, ftrii, ltrii) {
-        // prerror("cannot find triangle path"); a straight line is better
-        // than failing (shortest.c:202-214)
+        // a straight line is better than failing (shortest.c:202-214)
+        prerror(diag, 203, "cannot find triangle path");
         return Ok(vec![eps[0], eps[1]]);
     }
 
@@ -1637,15 +1656,17 @@ pub fn pshortestpath(polyp: &[Pt], eps: [Pt; 2]) -> Result<Vec<Pt>, ()> {
 /// array's record ids verbatim and `coords` resolves a record to its
 /// vertex.
 fn triangulate_slots(
+    diag: &mut Diagnostics,
     tris: &mut Vec<Triangle>,
     point_count: usize,
     coords: &dyn Fn(usize) -> Pt,
 ) -> i32 {
     let mut points: Vec<usize> = (0..point_count).collect();
-    triangulate_slots_rec(tris, &mut points, coords)
+    triangulate_slots_rec(diag, tris, &mut points, coords)
 }
 
 fn triangulate_slots_rec(
+    diag: &mut Diagnostics,
     tris: &mut Vec<Triangle>,
     points: &mut Vec<usize>,
     coords: &dyn Fn(usize) -> Pt,
@@ -1676,11 +1697,11 @@ fn triangulate_slots_rec(
                     j += 1;
                 }
                 points.truncate(point_count - 1);
-                return triangulate_slots_rec(tris, points, coords);
+                return triangulate_slots_rec(diag, tris, points, coords);
             }
             pnli += 1;
         }
-        // prerror("triangulation failed") — C prints and returns 0
+        prerror(diag, 333, "triangulation failed");
         0
     } else if loadtriangle(
         tris,
@@ -1944,11 +1965,12 @@ mod tests {
     fn pshortestpath_square_cases() {
         // C-"CCW" (mathematically clockwise) square
         let sq = [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0)];
+        let mut diag = Diagnostics::default();
         // same edge (both points on one boundary edge): inside one triangle
-        let p = pshortestpath(&sq, [(1.0, 0.0), (9.0, 0.0)]).expect("ok");
+        let p = pshortestpath(&mut diag, &sq, [(1.0, 0.0), (9.0, 0.0)]).expect("ok");
         assert_eq!(p, vec![(1.0, 0.0), (9.0, 0.0)]);
         // corner to corner: the path stays within the square
-        let p = pshortestpath(&sq, [(1.0, 1.0), (9.0, 9.0)]).expect("ok");
+        let p = pshortestpath(&mut diag, &sq, [(1.0, 1.0), (9.0, 9.0)]).expect("ok");
         assert_eq!(p.first(), Some(&(1.0, 1.0)));
         assert_eq!(p.last(), Some(&(9.0, 9.0)));
         // every vertex of the funnel path is a polygon vertex or an endpoint
@@ -1968,17 +1990,25 @@ mod tests {
     #[test]
     fn pshortestpath_accepts_cw_input() {
         let cw = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)];
-        let p = pshortestpath(&cw, [(1.0, 1.0), (9.0, 9.0)]).expect("ok");
+        let p = pshortestpath(&mut Diagnostics::default(), &cw, [(1.0, 1.0), (9.0, 9.0)])
+            .expect("ok");
         assert_eq!(p.first(), Some(&(1.0, 1.0)));
         assert_eq!(p.last(), Some(&(9.0, 9.0)));
     }
 
-    /// shortest.c:181-198 — a point outside every triangle errors (C's -1,
-    /// prerror'd).
+    /// shortest.c:181-198 — a point outside every triangle errors (C's -1)
+    /// and records the `prerror` line (shortest.c:182).
     #[test]
     fn pshortestpath_rejects_outside_point() {
         let sq = [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0)];
-        assert!(pshortestpath(&sq, [(20.0, 20.0), (1.0, 1.0)]).is_err());
+        let mut diag = Diagnostics::default();
+        assert!(pshortestpath(&mut diag, &sq, [(20.0, 20.0), (1.0, 1.0)]).is_err());
+        let texts: Vec<&str> = diag.iter().map(|d| d.text.as_str()).collect();
+        assert_eq!(
+            texts,
+            vec!["lib/pathplan/shortest.c:182: source point not in any triangle\n"]
+        );
+        assert_eq!(diag.max_level(), None, "prerror carries no agerr level");
     }
 
     /// visibility.c:46-62 — the exported primitives' tolerance.

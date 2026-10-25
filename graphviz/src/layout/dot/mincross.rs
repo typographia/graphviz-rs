@@ -99,10 +99,11 @@
 //!   boundary debt below), so the fast path reads C's zero fill.
 //! * `ND_alg` (types.h:484) — set by flat.c:183 (T6); [`check_label_order`]
 //!   takes the gate as a caller-supplied predicate.
-//! * `realFillRanks`'s rank-filler node creation (mincross.c:988-999) needs
-//!   post-init model node creation, which the frozen schema cannot
-//!   represent: that one arm is the loud
-//!   [`LayoutFailure::UnimplementedFeature`] boundary at [`real_fill_ranks`].
+//! * `realFillRanks`'s rank-filler nodes (mincross.c:988-999) are real
+//!   model nodes created after parsing ([`real_fill_ranks`]): `add_node`
+//!   appends to the node table and installs the dict images (`agsubnode`'s
+//!   ancestor walk), and `removeFill` truncates the table again — see the
+//!   helper docs.
 //!
 //! # Boundary debt — port-aware crossing evaluation's value half
 //!
@@ -483,7 +484,9 @@ fn is_a_cluster(st: &DotState, g: &Graph, gi: GraphIx) -> bool {
 /// nodes (fastgr.c:200-214 — no `AGID`), so only real model nodes can
 /// contain: the port states that de-facto rule directly.
 fn agcontains_node(st: &DotState, g: &Graph, gi: GraphIx, v: VNodeId) -> bool {
-    if v >= st.n_real_nodes {
+    // the node table's bound, not `n_real_nodes`: a `realFillRanks` filler is
+    // a real model node and IS contained (mincross.c:999's `agsubnode`)
+    if v >= g.n_nodes() {
         return false;
     }
     // `dtsearch` probes by name without materializing it: the cdt Dict
@@ -1912,27 +1915,67 @@ pub fn rec_reset_vlists(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx
     }
 }
 
+/// The filler nodes' model-name prefix.  C's `agnode(sg, NULL, 1)`
+/// (mincross.c:991) leaves the node anonymous — `agnameof` renders `%<id>`
+/// (id.c:155-167) from the shared odd-stride counter, which the port cannot
+/// reproduce after parsing.  The model keys nodes by name, so the filler gets
+/// a name no input can spell: the lexer routes every `%`-spelled name through
+/// the internal map, which replaces it with a drawn odd id (`%1`, `%3`, …),
+/// so a `%`-prefixed *non-numeric* spelling never becomes a model key.  The
+/// name is unobservable in every completed run — `removeFill`
+/// (dotinit.c:258-274) deletes the filler before every output surface; the
+/// reference's `phase=2`/`phase=3` paths, the only ones that would print it,
+/// crash (out of contract), and there the port at least emits valid syntax.
+const FILLER_NAME_PREFIX: &str = "%_new_rank_";
+
+/// `sg = agsubg(dot_root(g), "_new_rank", 1)` (mincross.c:990): open (or find)
+/// the root's filler subgraph and give it a [`state::GraphInfo`].  The
+/// subgraph is the root's LAST child, so its preorder slot is the arena's end
+/// (`dot_init_subg`'s invariant: GraphIx is preorder).
+fn new_rank_subgraph(g: &mut Graph, st: &mut DotState) -> GraphIx {
+    let idx = g.open_subgraph(&[], Some("_new_rank"));
+    // a user-written `_new_rank` subgraph already has a GraphInfo (dot_init_subg
+    // walked it) — C's `agsubg(…, 1)` reuses the same object, so must we
+    if let Some(gi) = (0..st.graphs.len()).find(|&gi| st.graphs[gi].path == [idx]) {
+        return gi;
+    }
+    let gi = st.graphs.len();
+    st.graphs.push(state::GraphInfo {
+        path: vec![idx],
+        parent: Some(DOT_ROOT),
+        ..state::GraphInfo::default()
+    });
+    st.graph_mut(DOT_ROOT).children.push(gi);
+    st.touch_model_all();
+    gi
+}
+
 /// `realFillRanks` (mincross.c:967-1002): guarantee every cluster has a node
 /// on every rank, creating a small filler node in the `_new_rank` subgraph
-/// where none exists.  Node creation is the frozen-schema boundary — the
-/// port refuses loudly (the P24 [`LayoutFailure::UnimplementedFeature`]
-/// boundary) at the first rank that would need a filler node (T4
-/// integration reopens this with the T5 node-arena work).
+/// where none exists.
+///
+/// The filler is a REAL model node (`agnode`, mincross.c:991) — it enters the
+/// node table and the root's dict, is installed into the cluster's dict
+/// (`agsubnode`, :999) and only there, and lives in [`DotState::node`] at the
+/// arena index that equals its `NodeId`.  C then sets `ND_rank`, `ND_lw`/
+/// `ND_rw` (0.5), `ND_ht` (1) and `ND_UF_size` (1); everything else is the
+/// zeroed `agbindrec` record — `ND_node_type` stays NORMAL.
 fn real_fill_ranks(
-    g: &Graph,
+    g: &mut Graph,
     st: &mut DotState,
     gi: GraphIx,
     ranks: &mut Vec<bool>,
     sg: &mut Option<GraphIx>,
-) -> Result<(), LayoutFailure> {
+    fill_seq: &mut u32,
+) {
     let n_cluster = st.graph(gi).n_cluster;
     for c in 1..=n_cluster {
         let clust = st.graph(gi).clusters[c - 1];
-        real_fill_ranks(g, st, clust, ranks, sg)?;
+        real_fill_ranks(g, st, clust, ranks, sg, fill_seq);
     }
 
     if gi == DOT_ROOT {
-        return Ok(()); // dot_root(g) == g (mincross.c:975)
+        return; // dot_root(g) == g (mincross.c:975)
     }
     for b in ranks.iter_mut() {
         *b = false; // bitarray_clear
@@ -1957,29 +2000,36 @@ fn real_fill_ranks(
     }
     for i in st.graph(gi).minrank..=st.graph(gi).maxrank {
         if !ranks[i as usize] {
-            // mincross.c:987-999 — `sg = agsubg(dot_root(g), "_new_rank", 1);
-            // n = agnode(sg, NULL, 1); … ND_rank(n) = i; ND_lw(n) = ND_rw(n)
-            // = 0.5; ND_ht(n) = 1; ND_UF_size(n) = 1; alloc_elist(4, …);
-            // agsubnode(g, n, 1);` — the filler-node feature.  The frozen
-            // DotState carries no node-arena growth path for the scaffold.
-            let _ = sg;
-            return Err(LayoutFailure::UnimplementedFeature {
-                feature: "the realFillRanks filler-node arm",
-                anchor: "mincross.c:988-999",
+            // mincross.c:987-999
+            let sgi = *sg.get_or_insert_with(|| new_rank_subgraph(g, st));
+            let sg_path = st.graph(sgi).path.clone();
+            let name = format!("{FILLER_NAME_PREFIX}{fill_seq}");
+            *fill_seq += 1;
+            let id = g.add_node(&sg_path, &name); // agnode(sg, NULL, 1)
+            debug_assert_eq!(id, st.node.len(), "arena index == NodeId");
+            let cluster_path = st.graph(gi).path.clone();
+            g.add_node(&cluster_path, &name); // agsubnode(g, n, 1)
+            st.node.push(state::NodeInfo {
+                rank: i,
+                lw: 0.5,
+                rw: 0.5,
+                ht: 1.0,
+                uf_size: 1,
+                ..state::NodeInfo::default()
             });
+            st.touch_model_all(); // the new node's dict images
         }
     }
-    Ok(())
 }
 
 /// `fillRanks` (mincross.c:1004-1009).
-fn fill_ranks(g: &Graph, st: &mut DotState, gi: GraphIx) -> Result<(), LayoutFailure> {
+fn fill_ranks(g: &mut Graph, st: &mut DotState, gi: GraphIx) {
     let rnks_sz = (st.graph(gi).maxrank + 2).max(0) as usize;
     let mut rnks = vec![false; rnks_sz]; // bitarray_new
     let mut sg: Option<GraphIx> = None;
-    real_fill_ranks(g, st, gi, &mut rnks, &mut sg)?;
+    let mut fill_seq = 0u32;
+    real_fill_ranks(g, st, gi, &mut rnks, &mut sg, &mut fill_seq);
     // bitarray_reset(&rnks) — drop
-    Ok(())
 }
 
 /// `init_mincross` (mincross.c:1011-1032).  mincross.c:1014-1015 — `if
@@ -2001,7 +2051,7 @@ fn init_mincross(
     mcc.ti_list = vec![0; size];
     mincross_options(mcc, g);
     if st.graph(gi).flags & NEW_RANK != 0 {
-        fill_ranks(g, st, gi)?;
+        fill_ranks(g, st, gi);
     }
     // class2(g) — T4-R1: mincross consumes class2; its virtual_weight
     // (class2.rs:45, anchored at mincross.c:1726) stays hosted there and is
@@ -2826,9 +2876,12 @@ fn agnameof_graph<'a>(g: &'a Graph, st: &DotState, gi: GraphIx) -> &'a str {
     g.subgraph(&st.graph(gi).path).name.as_str()
 }
 
-/// `agnameof(n)` for the abort messages (mincross.c:1158 etc.).  A real
-/// model node renders its input name — the accessor every sink record uses
-/// (`do_ordering_for_nodes`'s `g.node(n).name`).  A fastgr virtual node is
+/// `agnameof(n)` for the abort messages (mincross.c:1158 etc.).  A model
+/// node renders its table name — the accessor every sink record uses
+/// (`do_ordering_for_nodes`'s `g.node(n).name`); a `realFillRanks` filler
+/// is in the table, so it renders its synthetic `%_new_rank_<n>` spelling
+/// where C renders the anonymous `%<id>` (unobservable: the filler cannot
+/// reach these guards).  A fastgr virtual node is
 /// raw-allocated (`virtual_node`, fastgr.c:199-213): C zero-fills the record
 /// (`gv_alloc` = `gv_calloc(1, …)`, alloc.h:47) and sets only `AGTYPE`, so
 /// `agnameof` (id.c:145-167) reads the never-assigned `AGID` 0 — bytes that
@@ -2836,8 +2889,8 @@ fn agnameof_graph<'a>(g: &'a Graph, st: &DotState, gi: GraphIx) -> &'a str {
 /// accident the port does not model.  The port renders C's fallback shape
 /// instead: the `LOCALNAMEPREFIX` `%<id>` render (cghdr.h:46, id.c:163) over
 /// the node's arena index.
-fn agnameof_node(g: &Graph, st: &DotState, n: VNodeId) -> String {
-    if n < st.n_real_nodes {
+fn agnameof_node(g: &Graph, n: VNodeId) -> String {
+    if n < g.n_nodes() {
         g.node(n).name.clone()
     } else {
         format!("%{n}")
@@ -2867,7 +2920,7 @@ pub fn install_in_rank(
 
     if st.graph(gi).rank[ri].an <= 0 {
         let gname = agnameof_graph(g, st, gi);
-        let nname = agnameof_node(g, st, n);
+        let nname = agnameof_node(g, n);
         return Err(LayoutFailure::Aborted {
             message: Cow::Owned(format!(
                 "install_in_rank, line 1157: {gname} {nname} rank {r} i = {i} an = 0\n"
@@ -2886,7 +2939,7 @@ pub fn install_in_rank(
     // (mincross.c:1166-1175) DEBUG-only GD_nlist membership walk —
     // documented-not-ported.
     if st.node[n].order > st.graph(mcc.root).rank[ri].an {
-        let nname = agnameof_node(g, st, n);
+        let nname = agnameof_node(g, n);
         let root_an = st.graph(mcc.root).rank[ri].an;
         return Err(LayoutFailure::Aborted {
             message: Cow::Owned(format!(
@@ -2909,7 +2962,7 @@ pub fn install_in_rank(
     // `GD_rank(g)[r].v + ND_order(n) > GD_rank(g)[r].av +
     // GD_rank(Root)[r].an` — pointer arithmetic: base + order > Root.an
     if mcc.win(st, gi, r).base + st.node[n].order > st.graph(mcc.root).rank[ri].an {
-        let nname = agnameof_node(g, st, n);
+        let nname = agnameof_node(g, n);
         let order = st.node[n].order;
         let root_an = st.graph(mcc.root).rank[ri].an;
         return Err(LayoutFailure::Aborted {

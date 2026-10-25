@@ -84,10 +84,17 @@ pub struct Diag {
 pub enum DiagLevel {
     /// `AGWARN` — printed with the `Warning: ` prefix.
     Warn = 0,
-    /// `AGERR` — printed with the `Error: ` prefix; an error here is what
-    /// makes the run exit 1 through the recorded-error counter
-    /// (cmd/dot/dot.c:74,81: `graphviz_exit(MAX(rc, r))`).
+/// `AGERR` — printed with the `Error: ` prefix; an error here is what
+/// makes the run exit 1 through the recorded-error counter
+/// (cmd/dot/dot.c:74,81: `graphviz_exit(MAX(rc, r))`).
     Err = 1,
+    /// NOT an `agerrlevel_t` value: the pathplan library's `prerror`
+    /// (shortest.c:26-27) — `fprintf(stderr, "lib/pathplan/%s:%d: %s\n",
+    /// __FILE__, __LINE__, msg)`, printed verbatim, no prefix.  It rides
+    /// this ordered channel because C prints it at raise time, in sequence
+    /// with the `agerr` records; it never folds into `agmaxerr`, so
+    /// [`Diagnostics::max_level`] ignores it.
+    Raw = 2,
 }
 
 /// The `agerr` channel as a value: the records in the order the layout
@@ -121,7 +128,11 @@ impl Diagnostics {
     /// `agerrors()` / `agmaxerr` (agerror.c:141, 183): the maximum level
     /// recorded, `None` when nothing was raised (C's counter then reads 0).
     pub fn max_level(&self) -> Option<DiagLevel> {
-        self.records.iter().map(|d| d.level).max()
+        self.records
+            .iter()
+            .map(|d| d.level)
+            .filter(|l| *l != DiagLevel::Raw)
+            .max()
     }
 
     /// `agerr`/`agerrorf`/`agwarningf`: append one record.
@@ -175,6 +186,9 @@ impl Diagnostics {
             match d.level {
                 DiagLevel::Err => crate::common::err_stderr(&d.text),
                 DiagLevel::Warn => crate::common::warn_stderr(&d.text),
+                // prerror: the text already carries C's
+                // `lib/pathplan/<file>:<line>: ` prefix
+                DiagLevel::Raw => crate::common::raw_stderr(&d.text),
             }
         }
         self.records.clear();

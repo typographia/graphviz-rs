@@ -449,6 +449,7 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
                 match level {
                     DiagLevel::Warn => crate::common::warn_stderr(&text),
                     DiagLevel::Err => crate::common::err_stderr(&text),
+                    DiagLevel::Raw => crate::common::raw_stderr(&text),
                 }
                 ctx.diagnostics.record_count_only(level);
             }
@@ -504,6 +505,7 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
                 match level {
                     DiagLevel::Warn => crate::common::warn_stderr(&text),
                     DiagLevel::Err => crate::common::err_stderr(&text),
+                    DiagLevel::Raw => crate::common::raw_stderr(&text),
                 }
                 ctx.diagnostics.record_count_only(level);
             }

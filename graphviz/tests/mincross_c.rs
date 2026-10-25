@@ -449,3 +449,80 @@ fn ad6_tailport_pair_fixtures() {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// realFillRanks' filler nodes (mincross.c:967-1002)
+// ---------------------------------------------------------------------------
+
+/// The filler arm — the last loud `UnimplementedFeature` refusal on the dot
+/// path until this wave.  `newrank=true` ranks through the dot2 constraint
+/// graph, so a cluster can own ranks it has neither a node nor an edge on;
+/// `realFillRanks` then creates a real, small model node on each such rank
+/// (`_new_rank`, mincross.c:988-999) so the cluster's skeleton can span it.
+///
+/// The filler changes the cluster's width and every downstream coordinate,
+/// so the pin compares the whole `-Tcanon` page: one gap, two clusters
+/// sharing the gap rank, a nested cluster, two gaps in one cluster, and a
+/// flipped layout with edge labels on the crossing edges.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn newrank_filler_nodes_canon_matches_oracle() {
+    pin("digraph G { newrank=true; subgraph cluster_a { a; b; } a -> x; x -> b; }\n");
+    pin(
+        "digraph G { newrank=true; subgraph cluster_a { a; b; } subgraph cluster_c { c; d; } \
+         a -> x; x -> b; c -> x; x -> d; }\n",
+    );
+    pin("digraph G { newrank=true; subgraph cluster_a { a; subgraph cluster_b { b; } } a -> x; x -> b; }\n");
+    pin("digraph G { newrank=true; subgraph cluster_a { a; b; c; } a -> x; x -> b; b -> z; z -> c; }\n");
+    pin(
+        "digraph G { newrank=true; rankdir=LR; subgraph cluster_a { a; b; } \
+         a -> x [label=\"e1\"]; x -> b [label=\"e2\"]; }\n",
+    );
+}
+
+/// Runs `-Tplain` on stdin and returns (exit code, stdout, stderr) — the
+/// pin shape the `prerror` lines need (they are stderr-only).
+fn run_plain(bin: &Path, src: &str) -> (Option<i32>, Vec<u8>, Vec<u8>) {
+    let mut child = Command::new(bin)
+        .arg("-Tplain")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn dot");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin piped")
+        .write_all(src.as_bytes())
+        .expect("write stdin");
+    let out = child.wait_with_output().expect("wait dot");
+    (out.status.code(), out.stdout, out.stderr)
+}
+
+/// `prerror` (shortest.c:26-27) — the pathplan library's raw stderr line.
+/// The filler arm made this class reachable: the extra cluster width pushes
+/// an edge's constraint polygon into a shape `Ptriangulate` cannot ear-clip,
+/// and C prints `lib/pathplan/shortest.c:333: triangulation failed` plus
+/// `:203: cannot find triangle path` before falling back to a straight line.
+/// Both binaries must print the same bytes AND the same route.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn newrank_filler_pathplan_errors_match_oracle() {
+    let src = "digraph G { newrank=true; subgraph cluster_1 { c1_0; c1_1; c1_2; c1_3 } \
+               x1 -> x2; c0_0 -> x0; c1_0 -> x0; x2 -> c1_3; \
+               { rank=same; c0_0; x0; } }\n";
+    let (rc, out, err) = run_plain(&oracle(), src);
+    let (mrc, mout, merr) = run_plain(Path::new(env!("CARGO_BIN_EXE_dot")), src);
+    assert_eq!(mrc, rc, "exit code");
+    assert_eq!(
+        String::from_utf8_lossy(&mout),
+        String::from_utf8_lossy(&out),
+        "plain page"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&merr),
+        String::from_utf8_lossy(&err),
+        "pathplan prerror lines"
+    );
+}

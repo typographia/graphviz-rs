@@ -913,6 +913,25 @@ impl Graph {
         self.node_table.iter().enumerate()
     }
 
+    /// `agnnodes(g)` (utils.c) without the walk: `n_seq`'s count.  A node the
+    /// engine created through `add_node` counts while it is live — that is
+    /// what `agfstnode` sees, and dot's `realFillRanks` fillers (mincross.c:993)
+    /// are created that way.
+    pub fn n_nodes(&self) -> usize {
+        self.node_table.len()
+    }
+
+    /// `agdelnode`'s table half for a node created through `add_node` during
+    /// layout: drop the trailing records.  `realFillRanks`' fillers are
+    /// created last and removed together (`removeFill`, dotinit.c:267), so
+    /// truncating to the input count is exact — the engine's own node arena
+    /// (`DotState::node`) keeps its slots because virtual nodes were
+    /// allocated after them.
+    pub fn truncate_nodes(&mut self, n: usize) {
+        debug_assert!(n <= self.node_table.len());
+        self.node_table.truncate(n);
+    }
+
     /// `agdelete(G_root, n)` (graph.c's agdelnode): the node leaves EVERY
     /// dict (the root's and every subgraph's, recursively — deleting from
     /// the root closes it in each subgraph's dict) and its incident edges

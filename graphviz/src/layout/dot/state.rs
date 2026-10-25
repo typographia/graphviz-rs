@@ -1839,18 +1839,19 @@ fn group_by_tail(rows: GroupRows) -> EdgeLists {
 
 /// Build `gi`'s sub-index: members from the graph's own node dict (the same
 /// membership the per-root-node `contains_key` probe tested — node names are
-/// unique in the root table, so dict entry ↔ member is a bijection, and the
-/// `n_real_nodes` bound is the filter that probe carried), edge lists from
-/// the graph's own images resolved to root indices.
+/// unique in the root table, so dict entry ↔ member is a bijection), edge
+/// lists from the graph's own images resolved to root indices.
+///
+/// The member bound is the node table's length (`Graph::n_nodes`), i.e.
+/// `agfstnode`'s `n_seq` count, NOT `n_real_nodes`: dot's `realFillRanks`
+/// fillers (mincross.c:988-999) are model nodes created after the input and
+/// removed again by `removeFill` (dotinit.c:258-274), and every `agfstnode`
+/// walk between those two points sees them.  Virtual nodes never enter a
+/// dict, so they stay out either way.
 fn build_sub_index(st: &DotState, g: &Graph, gi: GraphIx, pairs: &PairIndex) -> SubIndex {
     let path = st.graph(gi).path.clone();
     let sub = g.subgraph(&path);
-    let mut members: Vec<u32> = sub
-        .nodes
-        .iter()
-        .map(|(_, &id)| id as u32)
-        .filter(|&id| (id as usize) < st.n_real_nodes)
-        .collect();
+    let mut members: Vec<u32> = sub.nodes.iter().map(|(_, &id)| id as u32).collect();
     members.sort_unstable();
 
     // out rows keyed (tail, root head, root index, image position), in rows
@@ -1953,7 +1954,7 @@ mod tests {
 
         pub fn members(st: &DotState, g: &Graph, gi: GraphIx) -> Vec<VNodeId> {
             let sub = g.subgraph(&st.graph(gi).path);
-            (0..st.n_real_nodes)
+            (0..g.n_nodes())
                 .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
                 .collect()
         }
