@@ -1293,6 +1293,13 @@ pub struct EdgeRt {
     /// which case C draws one pen color per arc-length fraction and returns
     /// before the single-color path.
     pub multi_segs: Option<Vec<ColorSeg>>,
+    /// `tapered` in the raw style list (emit.c:2360-2368): `emit_edge_graphics`
+    /// then draws one filled `taper()` polygon instead of the spline, and only
+    /// the first Bézier's arrows.
+    pub tapered: bool,
+    /// `taperfun` (taper.c:2084-2095): the half-width profile `taper()` uses,
+    /// fixed by the `dir` attribute and the graph's directedness
+    pub taper_rad: crate::common::taper::RadFunc,
     pub style: NodeStyle,
     pub colors: ObjectColors,
     /// the edge's own `ColorScheme` (emit.c:3068)
@@ -1857,7 +1864,6 @@ fn edge_continuation(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
 fn setup_edge(
     graph: &Graph,
     e: &crate::cgraph::model::Edge,
-    boundary: &mut Option<String>,
     loud: bool,
     error_seen: &mut bool,
 ) -> EdgeRt {
@@ -2085,14 +2091,11 @@ fn setup_edge(
     // emit_begin_edge hands the raw list to `gvrender_set_style`
     // (emit.c:2726) with no shape filtering, so every spelling it does not
     // know warns and is ignored.  `tapered` is known there and drawn by
-    // `taper()`; this build does not carry that painter (P24).
+    // `taper()` below.
+    let mut tapered = false;
     for word in &style_words {
         if word == "tapered" {
-            if boundary.is_none() {
-                *boundary = Some(format!(
-                    "edge style \"{word}\" is not implemented in this build"
-                ));
-            }
+            tapered = true;
         } else if !is_pen_style_word(word) {
             crate::common::warn_stderr(&format!(
                 "gvrender_set_style: unsupported style {word} - ignoring\n"
@@ -2202,6 +2205,11 @@ fn setup_edge(
         color_paints,
         parallel_numc: numc,
         multi_segs,
+        tapered,
+        taper_rad: crate::common::taper::taperfun(
+            attr("dir").unwrap_or(""),
+            matches!(graph.kind, GraphKind::Digraph),
+        ),
         style,
         colors: ObjectColors { fill, stroke },
         penwidth,
@@ -2830,7 +2838,7 @@ fn setup_objects(
                 nodes[head] = Some(setup_node(graph, head, page_fill, warned, boundary, false, error_seen));
             }
             if edges[ei].is_none() {
-                edges[ei] = Some(setup_edge(graph, &graph.edges[ei], boundary, false, error_seen));
+                edges[ei] = Some(setup_edge(graph, &graph.edges[ei], false, error_seen));
             }
         }
     }
@@ -7657,6 +7665,61 @@ fn emit_edge_prims(
     if let Some(segs) = &e.multi_segs {
         let mut out = Vec::new();
         emit_multicolor_edges(&mut out, e, segs, penwidth);
+        emit_edge_labels(&mut labels, e, ctx, st);
+        return (out, labels);
+    }
+    // emit.c:2420-2441: `tapered` replaces BOTH the single and the parallel
+    // draws — one filled `taper()` polygon from the first Bézier (the later
+    // ones are not drawn), then that Bézier's arrows in the edge's own
+    // pen/fill colors
+    if e.tapered {
+        let mut out = Vec::new();
+        let spl = &e.spl[0];
+        let pts = crate::common::taper::taper(&spl.list, e.taper_rad, penwidth);
+        // gvrender_set_pencolor(job, "transparent") then
+        // gvrender_set_fillcolor(job, color): the polygon is a filled shape
+        // in the pen colour with no outline
+        out.push(Prim::Polygon {
+            pts,
+            style: Style::shape(
+                e.colors.stroke.clone(),
+                Paint::Str("transparent".into()),
+                penwidth,
+                e.style.pen(),
+            ),
+            filled: true,
+        });
+        // the pen goes back to `color` and the fill to `fillcolor` before the
+        // arrows (emit.c:2432-2434)
+        let arrow_style = Style::shape(
+            e.colors.fill.clone(),
+            e.colors.stroke.clone(),
+            penwidth,
+            Pen::Solid,
+        );
+        if spl.sflag != 0 {
+            arrow_prims(
+                &mut out,
+                spl.sp,
+                spl.list[0],
+                e.arrowsize,
+                penwidth,
+                spl.sflag,
+                &arrow_style,
+            );
+        }
+        if spl.eflag != 0 {
+            let last = spl.list[spl.list.len() - 1];
+            arrow_prims(
+                &mut out,
+                spl.ep,
+                last,
+                e.arrowsize,
+                penwidth,
+                spl.eflag,
+                &arrow_style,
+            );
+        }
         emit_edge_labels(&mut labels, e, ctx, st);
         return (out, labels);
     }

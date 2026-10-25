@@ -929,26 +929,6 @@ fn decorated_html_tables_match_the_reference() {
     eprintln!("html-draw pin: {checked} table pages byte-exact");
 }
 
-/// F8/P24: the styles this port still does not render fail loudly - the
-/// wedged ellipse (its `ellipticWedge` painter, shapes.c:3027-3033) and the
-/// tapered edge (`taper()`, emit.c:2419-2440).  Every other occurrence is
-/// either drawn (`striped` on a box, `rounded`, `diagonals`, `radial`) or
-/// C's `gvrender_set_style: unsupported style X - ignoring`, both pinned by
-/// `draw_diagnostics_reach_every_writer`.
-#[test]
-fn unported_style_fails_loudly() {
-    // the tapered edge's `taper()` is the one painter this build still lacks
-    let src = "digraph{a [pos=\"0,0\"]; b [pos=\"54,0\"]; a -> b [style=tapered]}";
-    let out = run_dot(&["-Knop1", "-Tsvg"], src.as_bytes());
-    assert_eq!(code(&out), 1, "{src}");
-    assert_eq!(out.stdout, b"", "{src}");
-    assert_eq!(
-        String::from_utf8_lossy(&out.stderr),
-        "Error: edge style \"tapered\" is not implemented in this build\n",
-        "{src}"
-    );
-}
-
 /// An edge label's HTML background gradient draws on both paths: C paints a
 /// `<linearGradient>` for a colon color list bgcolor wherever it appears
 /// (setFill, htmltable.c:348-368), and the pushed obj state has no id, so the
@@ -2692,6 +2672,53 @@ fn wedged_ellipse_draws() {
                 String::from_utf8_lossy(&theirs.stdout),
                 "{fmt} {src}"
             );
+        }
+    }
+}
+
+/// `style=tapered` replaces the spline with one filled `taper()` polygon
+/// (taper.c:187-311): the curve is flattened into 20 samples per cubic, each
+/// gets a half-width from the `dir`-selected profile, and the two offsets
+/// plus the miter/bevel corners close the shape.  Only the first Bézier is
+/// tapered, its arrows are drawn afterwards, and the fill is the edge's own
+/// pen colour (the raw `:` list included) with a transparent outline.
+#[test]
+fn tapered_edge_draws() {
+    let Some(dot) = oracle() else { return };
+    let sources = [
+        // the default profile, and the four `dir` spellings
+        "digraph{a->b[style=tapered]}",
+        "digraph{a->b[style=tapered;dir=both]}",
+        "digraph{a->b[style=tapered;dir=back]}",
+        // undirected: `nonefunc`'s constant width
+        "graph{a--b[style=tapered]}",
+        // a bent spline (two Béziers) tapers only the first
+        "digraph{a->b->c; a->c[style=tapered]}",
+        // the raw colour list is printed verbatim; fillcolor feeds the arrow
+        "digraph{a->b[style=tapered;color=\"red:blue\"]}",
+        "digraph{a->b[style=tapered,bold;penwidth=3;color=green;fillcolor=yellow]}",
+        // a self loop, and the dash patterns riding the filled outline
+        "digraph{a->a[style=tapered]}",
+        "digraph{a->b[style=\"tapered,dashed\";label=\"e\"]}",
+    ];
+    for engine in ["-Kdot", "-Knop1"] {
+        for fmt in ["svg", "plain"] {
+            let flag = format!("-T{fmt}");
+            for src in sources {
+                let ours = run_dot(&[engine, flag.as_str()], src.as_bytes());
+                let theirs = run_ref(&dot, &[engine, flag.as_str()], src.as_bytes());
+                assert_eq!(code(&ours), code(&theirs), "{engine} {fmt} {src}");
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stderr),
+                    String::from_utf8_lossy(&theirs.stderr),
+                    "{engine} {fmt} {src}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stdout),
+                    String::from_utf8_lossy(&theirs.stdout),
+                    "{engine} {fmt} {src}"
+                );
+            }
         }
     }
 }
