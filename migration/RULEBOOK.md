@@ -2217,6 +2217,53 @@ ruling ID of the deciding conversation.
   + 0.  Pins: `epsf_shapes_size_and_draw` (replacing
   `unported_shape_fails_loudly`).
 
+- 2026-10-25 **ORTHO / cAdjust WAVE** - the eight `overlap=ortho*`/
+  `portho*` modes are the last W5c solver except vpsc, and now land whole
+  in `layout/neato/constraint.rs` (`constraint.c`).  `cAdjust` builds an
+  integer point box per node (`SCALE` = 10, `round`/`points`/`d2i`), then
+  solves ONE axis at a time: the ortho family (`mkConstraintG`) gets one
+  cg node per distinct coordinate, chained with `minlen = SCALE`, and every
+  visible overlapping pair raises that edge's `minlen`; the portho family
+  (`mkNConstraintG`) gets one cg node per item and an edge per intersecting
+  pair, weighted 100 when the original graph has that edge (`agfindedge`,
+  direction-sensitive in a digraph and symmetric in an undirected one).
+  The solve is the dot network simplex itself - `rank(cg, 2, INT_MAX)` =
+  `ns::rank2(.., balance 2, maxiter INT_MAX, searchsize -1)` - and the
+  result is written back as `ND_pos = PS2INCH(pt) / SCALE` (C spells it as
+  two divisions, not one by 720).  The eight switch arms map mode ->
+  ordered (axis, intersectfn, ortho) pairs; `ret` is hard-set 0, so
+  `didAdjust` stays 0 for a pure ortho move: the root label is NOT unset
+  and `freeEdgeInfo` does NOT throw the user splines away (`render/plain`
+  now copies the solved positions back unconditionally instead of keying
+  the copy on `moved`).  The sort that decides the item order is libcdt's
+  `Dtobag`: a splay tree keyed on the coordinate PLUS the bag duplicate
+  chain, so the order of EQUAL keys is part of the contract (probed:
+  `-685,846,1370,0,685,0,2054,0,0,0,-423,-1370` flattens as
+  `11 0 10 5 9 8 7 3 4 1 2 6`, neither insertion nor reverse-insertion
+  order).  The port transcribes `dttree.c`'s insert (rotations, the
+  duplicate link list, `dtflatten`/`dtlink`) verbatim; two unit tests pin
+  the probed orders - an "approximate" ordering left four twopi legs
+  divergent.  `makeInfo` (adjust.c:142-143) reads `ND_pos` AFTER
+  `normalize`/`simpleScale`, so `make_info` now takes the position slice
+  instead of the row's pre-normalize copy (the Voronoi path silently lost
+  the rotation/scaling before).  The emit-side `-Tsvg` path no longer
+  refuses an adjusting attribute: `rich::adjust_nop_positions` rebuilds the
+  same `AdjustNode` rows from the `NodeRt` records and runs the shared
+  solver in init_nop's slot (before `compute_bb`).  Because the generic
+  emit walk is also the diagnostics-only pass for -Tplain/-Tdot/-Tgv (they
+  build their own model, which adjusts and reports) it stays quiet there;
+  only `-Tsvg` and `-Tcanon` (no model build of its own) report from the
+  walk.  Verified: an 11360-leg probe (71 overlap sources x {nop1, nop2} x
+  {svg, plain, dot, canon} x the 14 overlap spellings + six
+  normalize/scale/sep combinations) byte-identical in stdout+stderr+rc;
+  the corpus ten-engine sweep unchanged at 4985/5000 + 5 CRASH_FOR_CRASH +
+  10 DEV-004 + 0.  Pins: `overlap_ortho_modes_match_the_reference`,
+  `nop_svg_applies_the_adjustment` (replacing
+  `nop_svg_refuses_the_adjustment`),
+  `scale_and_viewport_fitting_follows_the_reference` (replacing the
+  boundary pin), and `pin9_boundaries_canon`'s ortho arm now asserts byte
+  equality while its vpsc arm keeps the W5c abort.
+
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
 Ordered entry work, from the M0 ledger / final review:
