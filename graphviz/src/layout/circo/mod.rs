@@ -626,6 +626,13 @@ fn adjust_originals(
         esep: leak(read("esep")),
         voro_margin: leak(read("voro_margin")),
         first_out_edge,
+        // `agfindedge(g, p->np, nxp->np)` (constraint.c:242); row = node id
+        // here, and an undirected graph matches either direction
+        has_edge: Some(&|a: usize, b: usize| {
+            g.find_edge(&[], a, b, None).is_some()
+                || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph)
+                    && g.find_edge(&[], b, a, None).is_some())
+        }),
     };
     let mut sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
     let mut positions: Vec<(f64, f64)> = pos.to_vec();

@@ -2754,6 +2754,130 @@ fn nop_aspect(
     true
 }
 
+/// `adjustNodes` (adjust.c:999-1002) for the emit-side nop rows.
+///
+/// `init_nop` calls it only with `adjust && Nop == 1 && !haveBackground`
+/// (neatoinit.c:539), after `nop_init_edges` and before `compute_bb` — the
+/// same slot `render::plain` fills for the -Tplain model.  This path builds
+/// its own rows, so it rebuilds the `AdjustNode` view from the `NodeRt`
+/// records (the `ND_*` values `common_init_node` left) here.
+///
+/// Returns C's `didAdjust`: `normalize`/`simpleScale` plus the solver's own
+/// `ret`.  The ortho family hard-sets `ret = 0` (adjust.c:923-932), so a pure
+/// ortho move reports `false` even though the positions changed.
+fn adjust_nop_positions(
+    graph: &Graph,
+    nodes: &[NodeRt],
+    pos: &mut [(f64, f64)],
+    edges: &[EdgeRt],
+    loud: bool,
+) -> Result<bool, String> {
+    use crate::layout::neato::adjust::{self, AdjustAttrs, AdjustNode};
+    use crate::layout::neato::poly::NodeShape;
+
+    // `agnnodes(G) < 2` returns before the mode parse (adjust.c:990, :903)
+    if graph.layout.nop_level != 1 || nodes.len() < 2 {
+        return Ok(false);
+    }
+    let mut rows: Vec<AdjustNode> = Vec::with_capacity(nodes.len());
+    for (id, n) in nodes.iter().enumerate() {
+        let samplepoints = graph
+            .node_attr(id, "samplepoints")
+            .and_then(crate::common::strconv::c_strtol)
+            .map(|v| v as i64);
+        let round = |regular: bool| NodeShape::Round {
+            width_in: n.width,
+            height_in: n.height,
+            samplepoints,
+            regular,
+        };
+        // `ND_shape(n)->name` (poly.c:139/:141): the spelling the node bound,
+        // which `bind_shape` leaves as the requested name
+        let raw_shape = text::late_nnstring_node(graph, id, "shape", "ellipse");
+        let raw_name = shape::effective_shape_name(graph, id, &raw_shape);
+        let shape = match &n.shape {
+            Shape::Record { root, .. } => NodeShape::Record { b: root.b },
+            Shape::Poly { info, .. } if info.sides >= 3 => NodeShape::Polygon {
+                vertices: info.vertices.clone(),
+                regular: info.regular,
+                is_box_name: raw_name == "box",
+                is_polygon_name: raw_name == "polygon",
+                samplepoints,
+            },
+            Shape::Poly { info, .. } => round(info.regular),
+            // no polygon at all (epsf): the -Tplain model's `(None, _)` arm
+            Shape::Epsf => round(false),
+        };
+        rows.push(AdjustNode {
+            pos: pos[id],
+            width_in: n.width,
+            height_in: n.height,
+            shape,
+            // ND_clust is never set on a nop node
+            is_cluster: false,
+            is_lnode: graph.node(id).name.starts_with("|edgelabel|"),
+        });
+    }
+    // normalize's reference edge (adjust.c:739-742): the first node in
+    // creation order with an out-edge, taking its first out-edge
+    let mut first_out_edge = None;
+    'outer: for (i, _) in nodes.iter().enumerate() {
+        for e in edges {
+            if e.tail == i {
+                first_out_edge = Some((i, e.head));
+                break 'outer;
+            }
+        }
+    }
+    let read = |name: &str| graph.attr(&[], AttrCat::Graph, name).map(str::to_string);
+    let (normalize, scale, sep, esep, voro_margin) = (
+        read("normalize"),
+        read("scale"),
+        read("sep"),
+        read("esep"),
+        read("voro_margin"),
+    );
+    let attr = AdjustAttrs {
+        normalize: normalize.as_deref(),
+        scale: scale.as_deref(),
+        sep: sep.as_deref(),
+        esep: esep.as_deref(),
+        voro_margin: voro_margin.as_deref(),
+        first_out_edge,
+        // `agfindedge(g, p->np, nxp->np)` (constraint.c:242) over the row
+        // indices; an undirected graph matches either direction
+        has_edge: Some(&|a: usize, b: usize| {
+            graph.find_edge(&[], a, b, None).is_some()
+                || (matches!(graph.kind, GraphKind::Graph)
+                    && graph.find_edge(&[], b, a, None).is_some())
+        }),
+    };
+    let mut diag: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
+    let moved = adjust::adjust_nodes(&rows, pos, read("overlap").as_deref(), &attr, &mut diag)
+        .map_err(|f| match f {
+            crate::layout::LayoutFailure::UnimplementedFeature { feature, anchor } => {
+                format!("{feature} is not implemented in this build ({anchor})")
+            }
+            other => format!("{other:?}"),
+        })?;
+    // C raises these through agwarningf/agerrorf at this point of the
+    // pipeline (adjust.c:828, :843), after `common_init_node`'s own warnings.
+    // The -Tplain/-Tdot/-Tcanon writers build their own model, which runs
+    // the same adjustment and reports there (the emit walk is diagnostics-
+    // only for them, like its arrow-name notice), so only the SVG device —
+    // whose display list is this walk — is loud here.
+    if !loud {
+        return Ok(moved);
+    }
+    for (level, text) in diag {
+        match level {
+            crate::layout::DiagLevel::Err => crate::common::err_stderr(&text),
+            crate::layout::DiagLevel::Warn => crate::common::warn_stderr(&text),
+        }
+    }
+    Ok(moved)
+}
+
 /// `edgeTailpoint` (postproc.c:243-260) over the emit rows.
 fn spl_tailpoint(spl: &[spline::Bezier]) -> Pt {
     let b = &spl[0];
@@ -3180,7 +3304,7 @@ fn setup_objects(
     )
 }
 
-pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget) -> RichResult {
+pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool) -> RichResult {
     // a new render job: job->loadimage.engine starts empty
     reset_loadimage_engine();
     // gvRenderJobs runs init_job_pagination (emit.c:4294) before the emit
@@ -3371,6 +3495,34 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget) -> RichResult {
         gl.set = true;
     }
 
+    // `adjustNodes` (adjust.c:999): `normalize`, `simpleScale` and the
+    // overlap solvers run before `compute_bb`, so every node position on this
+    // page depends on them.  `init_nop` reaches the call only when
+    // `adjust && Nop == 1 && !haveBackground` (neatoinit.c:539) and with at
+    // least two nodes (adjust.c:903); `init_nop` returns -1 before it when a
+    // node has no position (neatoinit.c:527-533), so a failed layout never
+    // adjusts and C still renders the failure page.
+    let mut did_adjust = false;
+    if boundary.is_none() && layout_ok {
+        match adjust_nop_positions(graph, &nodes, &mut pos, &edges, adjust_loud) {
+            Ok(moved) => did_adjust = moved,
+            Err(text) => {
+                if boundary.is_none() {
+                    boundary = Some(text);
+                }
+            }
+        }
+    }
+    // `if (didAdjust) { if (GD_label(g)) GD_label(g)->set = false; }`
+    // (neatoinit.c:543-548): an adjusted drawing drops a SET root label
+    // before `compute_bb` folds it in.  The ortho family hard-sets `ret = 0`
+    // (adjust.c:923-932), so a pure ortho move does NOT clear it.
+    if did_adjust
+        && let Some(gl) = root_label.as_mut()
+    {
+        gl.set = false;
+    }
+
     // compute_bb (utils.c:633) expands over the spline points and *set* edge
     // labels of every out-edge, after the nodes, then over the cluster boxes
     // and a SET root label
@@ -3408,9 +3560,9 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget) -> RichResult {
         );
     }
     // `neato_set_aspect` -> `_neato_set_aspect` (neatosplines.c:1019-1102):
-    // both nop levels run it, and a shift makes `init_nop` throw away every
-    // user spline (`freeEdgeInfo`, neatoinit.c:578-582).
-    if layout_ok
+    // both nop levels run it.  A shift OR an adjust makes `init_nop` throw
+    // away every user spline (`freeEdgeInfo`, neatoinit.c:578-582).
+    let did_shift = layout_ok
         && nop_aspect(
             graph,
             &mut pos,
@@ -3419,8 +3571,8 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget) -> RichResult {
             &mut clusters,
             &mut cluster_labels,
             &mut root_label,
-        )
-    {
+        );
+    if did_shift || did_adjust {
         for e in edges.iter_mut() {
             e.spl.clear();
         }
@@ -3571,53 +3723,6 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget) -> RichResult {
                 .map(|n| (n.coord.0, n.coord.1))
         },
     );
-
-    // P24: `adjustNodes` (adjust.c:999) runs `normalize`, `simpleScale` and
-    // the overlap solvers before any spline is routed, so every node
-    // position on this page depends on it.  `init_nop` reaches it only when
-    // `adjust && Nop == 1 && !haveBackground` (neatoinit.c:539) and only
-    // with at least two nodes (adjust.c:903).  The -Tplain/-Tdot model runs
-    // the shared port; this emit-side path builds its own rows and has no
-    // copy of the solver, so any attribute that would move a node is
-    // refused rather than rendered at the unadjusted positions.
-    // Sanctioned over-refusal (P24, recorded): C's `simpleScale` multiplies
-    // every position and returns "adjusted" even when nothing observably
-    // moves (e.g. all `pos="0,0"`), so C renders while we refuse.  Deriving
-    // "nothing moves" would mean re-evaluating every position's product
-    // against ISZERO thresholds for no gate-covered case; the loud refusal is
-    // the conservative side.
-    // init_nop returns -1 before the adjust when a node has no position
-    // (neatoinit.c:527-533), so a failed layout never reaches it - C still
-    // renders the failure page.
-    let placed = graph.iter_nodes().all(|(id, n)| {
-        graph.layout.pos_attr.get(id).copied().flatten().is_some()
-            || n.name.starts_with("cluster")
-    });
-    if boundary.is_none() && placed && graph.layout.nop_level == 1 && graph.iter_nodes().count() >= 2 {
-        let mut sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
-        let overlap = graph.attr(&[], AttrCat::Graph, "overlap");
-        let mode = crate::layout::neato::adjust::get_adjust_mode(overlap, &mut sink);
-        if mode.mode != crate::layout::neato::adjust::AdjustMode::None || !sink.is_empty() {
-            boundary = Some(
-                "the overlap attribute's node adjustment is not implemented in this build"
-                    .to_string(),
-            );
-        } else if simple_scale_applies(graph) {
-            boundary = Some(
-                "the scale attribute's position scaling is not implemented in this build"
-                    .to_string(),
-            );
-        } else if crate::layout::neato::adjust::angle_set(
-            graph.attr(&[], AttrCat::Graph, "normalize"),
-        )
-        .is_some()
-        {
-            boundary = Some(
-                "the normalize attribute's rotation is not implemented in this build"
-                    .to_string(),
-            );
-        }
-    }
 
     // `job->rotation` — landscape orientation (`rotate`=90, `orientation`
     // beginning with 'l'/'L', or a true `landscape`; input.c:692-696).  The
@@ -4463,37 +4568,6 @@ fn nodesep(graph: &Graph) -> f64 {
         _ => DEFAULT_NODESEP,
     };
     inches * 72.0
-}
-
-/// C: `simpleScale` (adjust.c:870-894) — does the `scale` attribute rescale
-/// the node positions?  Reads through `agget` (so a declared-but-unset
-/// attribute counts as absent) with `sscanf("%lf,%lf")`, rejects near-zero
-/// components and the identity, exactly like C.
-pub fn simple_scale_applies(graph: &Graph) -> bool {
-    let Some(p) = graph.attr(&[], AttrCat::Graph, "scale") else {
-        return false;
-    };
-    let iszero = |v: f64| v.abs() < 0.000000001;
-    let Some((x, n1)) = crate::common::strconv::c_strtod(p) else {
-        return false;
-    };
-    let mut count = 1;
-    let mut y = x;
-    if p.as_bytes().get(n1) == Some(&b',')
-        && let Some((y2, _)) = crate::common::strconv::c_strtod(&p[n1 + 1..])
-    {
-        count = 2;
-        y = y2;
-    }
-    if iszero(x) {
-        return false;
-    }
-    if count == 1 {
-        y = x;
-    } else if iszero(y) {
-        return false;
-    }
-    !(y == 1.0 && x == 1.0)
 }
 
 /// `init_job_viewport`'s zoom (emit.c:3376-3386) for a drawing whose job box

@@ -1272,28 +1272,35 @@ fn nop1_overlap_warnings_follow_the_c_order() {
     let _ = two;
 }
 
-/// The emit-side svg path builds its own rows and has no copy of the solver,
-/// so an attribute that would move a node is refused there (P24) instead of
-/// drawn at the unadjusted positions.
+/// The emit-side svg path runs the same `adjustNodes` the -Tplain model
+/// does (init_nop's `Nop == 1` slot), so an attribute that moves a node
+/// moves it here too instead of being refused; `Nop == 2` never reaches the
+/// call, so the same attributes are inert there.
 #[test]
 #[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
-fn nop_svg_refuses_the_adjustment() {
-    let body = "a [pos=\"0,0!\"]; b [pos=\"10,0!\"]; a -> b";
-    for (extra, needle) in [
-        ("overlap=false", "overlap attribute's node adjustment"),
-        ("normalize=45", "normalize attribute's rotation"),
-        ("scale=2", "scale attribute's position scaling"),
+fn nop_svg_applies_the_adjustment() {
+    let body = "a [pos=\"0,0!\"]; b [pos=\"10,0!\"]; c [pos=\"3,2!\"]; a -> b; b -> c";
+    for extra in [
+        "overlap=false",
+        "overlap=true",
+        "overlap=voronoi",
+        "overlap=scale",
+        "overlap=compress",
+        "overlap=ortho",
+        "overlap=orthoxy",
+        "overlap=portho",
+        "overlap=porthoxy",
+        "normalize=45",
+        "scale=2",
+        "overlap=voronoi; normalize=30; scale=1.5",
     ] {
         let g = format!("digraph G {{ {extra}; {body} }}");
-        let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Knop1", "-Tsvg"], &g);
-        assert_eq!(got.code, Some(1), "{extra} must exit 1");
-        assert!(got.stdout.is_empty(), "{extra} must write no bytes");
-        let err = String::from_utf8_lossy(&got.stderr);
-        assert!(err.contains(needle), "{extra}: stderr {err:?} must name {needle:?}");
+        pin_args(&["-Knop1", "-Tsvg"], &g);
     }
-    // the default overlap still renders
-    let g = format!("digraph G {{ overlap=true; {body} }}");
-    pin_args(&["-Knop1", "-Tsvg"], &g);
+    for extra in ["overlap=voronoi", "normalize=45", "scale=2"] {
+        let g = format!("digraph G {{ {extra}; {body} }}");
+        pin_args(&["-Knop2", "-Tsvg"], &g);
+    }
 }
 
 /// `_neato_set_aspect` (neatosplines.c:1019-1102): `setRatio`'s

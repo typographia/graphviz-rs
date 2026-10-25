@@ -448,7 +448,7 @@ fn rich_result_layer_is_the_render_input() {
     let source = "digraph{a [pos=\"0,0\"] b [pos=\"120,60\"] a -> b}";
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg, true);
 
     // 8pt pad around the 174×96 bounding box, translate = (-clip.LL, -clip.UR.y)
     assert_eq!(rich.page.width, 182);
@@ -477,7 +477,7 @@ fn minimal_svg_document_is_pinned() {
     let source = "digraph{a [pos=\"0,0\"] b [pos=\"120,60\"] a -> b}";
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg, true);
     let mut bytes = Vec::new();
     rich.to_svg_compat(&mut bytes).unwrap();
 
@@ -500,7 +500,7 @@ fn emit_walk_follows_the_edge_seq_dict() {
     let source = "digraph{a [pos=\"0,0\"]; b [pos=\"120,0\"]; c [pos=\"0,120\"]; d [pos=\"120,120\"]; a -> c; a -> b}";
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg, true);
     let names: Vec<&str> = rich
         .prims
         .iter()
@@ -535,7 +535,7 @@ fn empty_label_spans_are_not_emitted() {
     let source = "digraph{n [shape=record, pos=\"0,0\", label=\"\\n\\nDecl\"]}";
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg, true);
     let texts: Vec<&str> = collect_texts(&rich.prims);
     assert_eq!(texts, ["Decl"], "empty spans must not render");
 
@@ -543,7 +543,7 @@ fn empty_label_spans_are_not_emitted() {
     let source = "digraph{n [pos=\"0,0\", label=\"\\n\\nx\"]}";
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg, true);
     assert_eq!(collect_texts(&rich.prims), ["x"]);
 }
 
@@ -556,7 +556,7 @@ fn record_orientation_follows_the_real_rankdir() {
     let dim = |source: &str| -> (f64, f64) {
         let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
         graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-        let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
+        let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg, true);
         // the root record outline: the first polygon inside the first
         // node group (the prim list starts with the background polygon)
         fn first_node_polygon(prims: &[graphviz::rich::Prim]) -> Option<(f64, f64)> {
@@ -665,7 +665,7 @@ fn consecutive_spaces_escape_as_nbsp_in_comments_and_titles() {
     let source = "digraph{\"x  y\" [pos=\"0,0\", label=\"two  spaces\"]}";
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg, true);
     let mut bytes = Vec::new();
     rich.to_svg_compat(&mut bytes).unwrap();
     let text = String::from_utf8(bytes).unwrap();
@@ -1013,7 +1013,7 @@ fn utf8_label_survives_the_round_trip() {
     let projected: String = source.bytes().map(|b| b as char).collect();
     let mut graph = graphviz::cgraph::parser::parse_dot(&projected).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg, true);
     let mut bytes = Vec::new();
     rich.to_svg_compat(&mut bytes).unwrap();
     let text = String::from_utf8(bytes).unwrap();
@@ -1296,7 +1296,7 @@ fn parallel_edge_classes_follow_the_dict_walk() {
     // offsets step `nodesep` apart from the first member's +·(cnt-1)/2
     let mut graph = graphviz::cgraph::parser::parse_dot(source).unwrap();
     graphviz::gvc::layout(&mut graph, graphviz::gvc::Engine::Nop1).unwrap();
-    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg);
+    let rich = graphviz::rich::from_graph_post_nop(&graph, graphviz::rich::ImageTarget::Svg, true);
     let mut paths = 0;
     for prim in &rich.prims {
         if let graphviz::rich::Prim::Group { children, .. } = prim {
@@ -1660,19 +1660,29 @@ fn parallel_edges_with_ports_are_separate_classes() {
 }
 
 /// M-5: `scale` (simpleScale, adjust.c:870-894) rescales the node positions
-/// inside `adjustNodes`, which only nop1 reaches — so a scaling `scale` is
-/// the boundary under nop1 while nop2 renders byte-exactly (probed: page
-/// 122pt vs 182pt); `viewport` (emit.c:3394-3416) overrides the page
-/// transform for both engines (probed: a 100×100 page with a shifted focus).
+/// inside `adjustNodes`, which only nop1 reaches — so a scaling `scale`
+/// shrinks the nop1 page (probed: 122pt vs 182pt) while nop2 renders it
+/// inert; `viewport` (emit.c:3394-3416) overrides the page transform for
+/// both engines (probed: a 100×100 page with a shifted focus).
 #[test]
-fn scale_and_viewport_fitting_is_a_boundary() {
+fn scale_and_viewport_fitting_follows_the_reference() {
     let body = "a [pos=\"0,0\"]; b [pos=\"120,0\"]; a -> b";
-    // scale under nop1 refuses, under nop2 renders like the oracle
+    // scale under nop1 rescales the page, under nop2 stays inert
     let scaled = format!("digraph{{scale=\"0.5\"; {body}}}");
     let ours = run_dot(&["-Knop1", "-Tsvg"], scaled.as_bytes());
-    assert_eq!(code(&ours), 1, "scale under nop1");
-    assert!(String::from_utf8_lossy(&ours.stderr).contains("scale attribute's position scaling"));
-    assert!(ours.stdout.is_empty());
+    assert_eq!(code(&ours), 0, "scale under nop1");
+    assert!(
+        String::from_utf8_lossy(&ours.stdout).contains("width=\"122pt\""),
+        "scale under nop1 rescales the page"
+    );
+    if let Some(dot) = oracle() {
+        let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], scaled.as_bytes());
+        assert_eq!(
+            String::from_utf8_lossy(&ours.stdout),
+            String::from_utf8_lossy(&theirs.stdout),
+            "scale under nop1"
+        );
+    }
     let ours = run_dot(&["-Knop2", "-Tsvg"], scaled.as_bytes());
     assert_eq!(code(&ours), 0, "scale under nop2 is inert");
     if let Some(dot) = oracle() {
@@ -1714,6 +1724,41 @@ fn scale_and_viewport_fitting_is_a_boundary() {
                 String::from_utf8_lossy(&theirs.stdout),
                 "scale={value}"
             );
+        }
+    }
+}
+
+/// The eight `overlap=ortho*`/`portho*` modes (adjust.c:923-932 ->
+/// constraint.c:522 `cAdjust`): each builds the integer constraint graph on
+/// one axis at a time and solves it with the dot network simplex.  `init_nop`
+/// reaches the call only under nop1, so nop2 leaves the same attributes
+/// inert.  Probed against the oracle on overlapping three-node layouts for
+/// both output surfaces.
+#[test]
+fn overlap_ortho_modes_match_the_reference() {
+    let Some(dot) = oracle() else { return };
+    let body = "a [pos=\"0,0!\"]; b [pos=\"8,3!\"]; c [pos=\"4,5!\"]; \
+                a -> b; b -> c; a -> c";
+    for mode in [
+        "ortho", "orthoxy", "orthoyx", "ortho_yx", "portho", "porthoxy", "porthoyx", "portho_yx",
+    ] {
+        for spelling in ["-Knop1", "-Knop2"] {
+            for format in ["-Tsvg", "-Tplain"] {
+                let source = format!("digraph G {{ overlap={mode}; {body} }}");
+                let ours = run_dot(&[spelling, format], source.as_bytes());
+                let theirs = run_ref(&dot, &[spelling, format], source.as_bytes());
+                assert_eq!(code(&ours), code(&theirs), "{mode} {spelling} {format}");
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stdout),
+                    String::from_utf8_lossy(&theirs.stdout),
+                    "{mode} {spelling} {format}"
+                );
+                assert_eq!(
+                    String::from_utf8_lossy(&ours.stderr),
+                    String::from_utf8_lossy(&theirs.stderr),
+                    "{mode} {spelling} {format}"
+                );
+            }
         }
     }
 }

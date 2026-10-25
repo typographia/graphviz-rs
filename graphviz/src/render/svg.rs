@@ -19,7 +19,7 @@ pub fn render_svg(g: &Graph, w: &mut dyn io::Write) -> io::Result<bool> {
     let rich = if g.layout.nop_level == 0 {
         crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Svg)
     } else {
-        crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Svg)
+        crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Svg, true)
     };
     rich.to_svg_compat(w).map(|()| rich.error_seen)
 }

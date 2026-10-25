@@ -414,6 +414,15 @@ fn remove_overlap_as_fdp(
         esep: esep.as_deref(),
         voro_margin: voro.as_deref(),
         first_out_edge,
+        // `agfindedge(g, p->np, nxp->np)` (constraint.c:242) over the row
+        // indices (`cv.members[pos]` is the derived graph's node); an
+        // undirected graph matches either direction
+        has_edge: Some(&|a: usize, b: usize| {
+            let (na, nb) = (cv.members[a], cv.members[b]);
+            dg.g.find_edge(&[], na, nb, None).is_some()
+                || (matches!(dg.g.kind, crate::cgraph::model::GraphKind::Graph)
+                    && dg.g.find_edge(&[], nb, na, None).is_some())
+        }),
     };
     let mut diag: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
     let moved = adjust::remove_overlap_as(

@@ -394,22 +394,39 @@ fn pin9_boundaries_canon() {
             "the boundary text names W5b: {err}"
         );
     }
-    // the W1 rulings 6/6b arms: the port's W5c loud abort is the SANCTIONED
-    // deviation — cAdjust RUNS in the reference (rc 0) while the port
-    // refuses until W5c.  The pin asserts the port's abort shape and the
-    // reference's success so the deviation stays loud.
-    for overlap in ["ortho", "vpsc"] {
-        let src = format!(
-            "graph{{ a [pos=\"0,0!\"]; b [pos=\"1,1\"]; a -- b; overlap={overlap} }}"
-        );
-        let expected = run(&oracle(), &["-Kneato", "-Tcanon"], &src);
-        assert_eq!(expected.code, Some(0), "the reference runs cAdjust/vpsc");
+    // W1 ruling 6's cAdjust arm landed with W5c's constraint solver:
+    // `overlap=ortho` now runs in the port and matches the reference
+    // byte-for-byte on the canon surface.
+    {
+        let src = "graph{ a [pos=\"0,0!\"]; b [pos=\"1,1\"]; a -- b; overlap=ortho }";
+        let expected = run(&oracle(), &["-Kneato", "-Tcanon"], src);
+        assert_eq!(expected.code, Some(0), "the reference runs cAdjust");
         let got = run(
             env!("CARGO_BIN_EXE_dot").as_ref(),
             &["-Kneato", "-Tcanon"],
-            &src,
+            src,
         );
-        assert_eq!(got.code, Some(1), "the port aborts overlap={overlap}");
+        assert_eq!(got.code, Some(0), "the port runs cAdjust");
+        assert_eq!(
+            String::from_utf8_lossy(&got.stdout),
+            String::from_utf8_lossy(&expected.stdout),
+            "overlap=ortho"
+        );
+    }
+    // W1 ruling 6b's `overlap=vpsc` arm is still the W5c loud abort: the
+    // reference runs vpscAdjust (rc 0) while the port refuses.  The pin
+    // asserts the abort shape and the reference's success so the deviation
+    // stays loud.
+    {
+        let src = "graph{ a [pos=\"0,0!\"]; b [pos=\"1,1\"]; a -- b; overlap=vpsc }";
+        let expected = run(&oracle(), &["-Kneato", "-Tcanon"], src);
+        assert_eq!(expected.code, Some(0), "the reference runs vpscAdjust");
+        let got = run(
+            env!("CARGO_BIN_EXE_dot").as_ref(),
+            &["-Kneato", "-Tcanon"],
+            src,
+        );
+        assert_eq!(got.code, Some(1), "the port aborts overlap=vpsc");
         assert!(got.stdout.is_empty());
         let err = String::from_utf8_lossy(&got.stderr);
         assert!(

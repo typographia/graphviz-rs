@@ -434,6 +434,14 @@ fn adjust_component(
         esep: leak(read("esep")),
         voro_margin: leak(read("voro_margin")),
         first_out_edge,
+        // `agfindedge(g, p->np, nxp->np)` (constraint.c:242) over the ROW
+        // indices; an undirected graph matches either direction
+        has_edge: Some(&|a: usize, b: usize| {
+            let (na, nb) = (comp.nodes[a], comp.nodes[b]);
+            g.find_edge(&[], na, nb, None).is_some()
+                || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph)
+                    && g.find_edge(&[], nb, na, None).is_some())
+        }),
     };
     let mut sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
     let moved = adjust::adjust_nodes(&nodes, &mut positions, overlap.as_deref(), &attr, &mut sink)?;

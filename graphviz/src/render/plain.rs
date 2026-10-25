@@ -5486,6 +5486,15 @@ fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io
         esep: esep.as_deref(),
         voro_margin: voro_margin.as_deref(),
         first_out_edge,
+        // `agfindedge(g, p->np, nxp->np)` (constraint.c:242) over the row
+        // indices (`nodes[pos].id` is the model node); an undirected graph
+        // matches either direction
+        has_edge: Some(&|a: usize, b: usize| {
+            let (na, nb) = (nodes[a].id, nodes[b].id);
+            g.find_edge(&[], na, nb, None).is_some()
+                || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph)
+                    && g.find_edge(&[], nb, na, None).is_some())
+        }),
     };
     let overlap = read("overlap");
     let mut diag: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
@@ -5503,10 +5512,11 @@ fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io
             crate::layout::DiagLevel::Warn => crate::common::warn_stderr(&text),
         }
     }
-    if moved {
-        for (n, p) in nodes.iter_mut().zip(positions) {
-            n.pos = Pt::new(p.0, p.1);
-        }
+    // the positions are written back unconditionally: an ortho move leaves
+    // C's `ret` at 0 (adjust.c:923-932) but still rewrites ND_pos, and the
+    // copy is the identity when nothing moved
+    for (n, p) in nodes.iter_mut().zip(positions) {
+        n.pos = Pt::new(p.0, p.1);
     }
     Ok(moved)
 }

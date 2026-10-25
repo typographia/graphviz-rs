@@ -429,7 +429,14 @@ impl Job {
         let rich = if g.layout.nop_level == 0 {
             crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot)
         } else {
-            crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Dot)
+            // -Tcanon is the one non-SVG device with no model build of its
+            // own, so its emit walk is the only place the adjustment can
+            // raise C's warnings; the others report from their own build
+            crate::rich::from_graph_post_nop(
+                g,
+                crate::rich::ImageTarget::Dot,
+                matches!(self.format, Format::Canon),
+            )
         };
         if rich.error_seen {
             self.diagnostics

@@ -447,7 +447,11 @@ pub fn get_sizes(nodes: &[AdjustNode], pad: Pt, want_elabels: bool) -> (Vec<f64>
 
 /// `makeInfo` (adjust.c:122-161): the per-node site/polygon tables.
 /// Returns Err on the unknown-shape makePoly failure (adjust.c:148-152).
-fn make_info(nodes: &[AdjustNode], pmargin: Expand) -> Result<Vec<InfoRow>, ()> {
+fn make_info(
+    nodes: &[AdjustNode],
+    positions: &[Pt],
+    pmargin: Expand,
+) -> Result<Vec<InfoRow>, ()> {
     let mut infos = Vec::with_capacity(nodes.len());
     let poly_add = pmargin.do_add;
     // we need inches for makeAddPoly (adjust.c:137-139)
@@ -456,9 +460,11 @@ fn make_info(nodes: &[AdjustNode], pmargin: Expand) -> Result<Vec<InfoRow>, ()> 
     } else {
         (pmargin.x, pmargin.y)
     };
-    for n in nodes {
+    for (i, n) in nodes.iter().enumerate() {
         let mut row = InfoRow::default();
-        row.site.coord = n.pos;
+        // ip->site.coord = ND_pos(node) (adjust.c:142-143): the CURRENT
+        // position, after normalize/simpleScale have already written it
+        row.site.coord = positions[i];
         let ok = if poly_add {
             make_add_poly(&mut row.poly, &n.shape, n.is_cluster, n.width_in, n.height_in, mx, my)
         } else {
@@ -1059,7 +1065,7 @@ pub fn remove_overlap_with(
     positions: &mut [Pt],
     am: &AdjustData,
     attr: &AdjustAttrs<'_>,
-    _diag: &mut Vec<(crate::layout::DiagLevel, String)>,
+    diag: &mut Vec<(crate::layout::DiagLevel, String)>,
 ) -> Result<bool, crate::layout::LayoutFailure> {
     // the dispatcher raises no diagnostics itself: the mode resolution
     // (get_adjust_mode/graphAdjustMode) owns the two warnings, and the
@@ -1095,12 +1101,31 @@ pub fn remove_overlap_with(
             | AdjustMode::Ortho
             | AdjustMode::Orthoxy
             | AdjustMode::Orthoyx => {
-                // cAdjust's dispatch arm (:923-932; ret hard-set 0) — the
-                // solver is W5c (ruling 6)
-                return Err(crate::layout::LayoutFailure::UnimplementedFeature {
-                    feature: "overlap=ortho*/portho* (cAdjust)",
-                    anchor: "adjust.c:923-932 -> constraint.c:522 cAdjust; W5c",
-                });
+                // cAdjust (constraint.c:536-616): the constraint-graph
+                // solver, `ret` hard-set 0 (adjust.c:923-932)
+                let no_edge = |_: usize, _: usize| false;
+                let has_edge = attr.has_edge.unwrap_or(&no_edge);
+                let mode = match am.mode {
+                    AdjustMode::Ortho => super::constraint::Mode::Ortho,
+                    AdjustMode::OrthoYx => super::constraint::Mode::OrthoYx,
+                    AdjustMode::Orthoxy => super::constraint::Mode::Orthoxy,
+                    AdjustMode::Orthoyx => super::constraint::Mode::Orthoyx,
+                    AdjustMode::POrtho => super::constraint::Mode::POrtho,
+                    AdjustMode::POrthoYx => super::constraint::Mode::POrthoYx,
+                    AdjustMode::POrthoxy => super::constraint::Mode::POrthoxy,
+                    _ => super::constraint::Mode::POrthoyx,
+                };
+                let margin = sep_factor(attr.sep, attr.esep);
+                let mut lctx = crate::layout::LayoutCtx::default();
+                super::constraint::c_adjust(nodes, positions, &margin, mode, has_edge, &mut lctx);
+                for d in lctx.diagnostics.iter() {
+                    diag.push((d.level, d.text.clone()));
+                }
+                // C hard-sets `ret = 0` here (adjust.c:923-932): the solver
+                // reports movement through ND_pos only, so `didAdjust` — and
+                // with it the root-label unset and `freeEdgeInfo` — stays 0
+                // unless normalize/simpleScale moved something.
+                false
             }
             AdjustMode::Vpsc => {
                 return Err(crate::layout::LayoutFailure::UnimplementedFeature {
@@ -1132,7 +1157,7 @@ pub fn remove_overlap_with(
     }
 
     // the Voronoi-stack path (:960-981)
-    let mut infos = match make_info(nodes, sep_factor(attr.sep, attr.esep)) {
+    let mut infos = match make_info(nodes, positions, sep_factor(attr.sep, attr.esep)) {
         Ok(i) => i,
         Err(()) => return Ok(nret != 0), // makeInfo failed (:961-964)
     };
@@ -1179,7 +1204,7 @@ pub fn adjust_nodes(
 
 /// The graph attributes the family reads (adjust.c:699/:864/:876/:1051/
 /// :1053/:810/:109 + the first out-edge normalize reads).
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct AdjustAttrs<'a> {
     pub normalize: Option<&'a str>,
     pub scale: Option<&'a str>,
@@ -1189,4 +1214,9 @@ pub struct AdjustAttrs<'a> {
     /// the first node-with-out-edge's (tail, head) — normalize's reference
     /// edge (adjust.c:739-742).
     pub first_out_edge: Option<(usize, usize)>,
+    /// `agfindedge(g, p->np, nxp->np)` for two ROW indices (constraint.c:242):
+    /// the caller owns the row->node map, and an undirected graph matches
+    /// either direction.  `None` = no real-edge boost (only the `portho*`
+    /// modes read it).
+    pub has_edge: Option<&'a dyn Fn(usize, usize) -> bool>,
 }

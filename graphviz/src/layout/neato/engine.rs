@@ -1146,6 +1146,14 @@ pub(crate) fn run_adjust(
                 .expect("scope out-edge head outside the scope's node list");
             Some((i, h))
         }),
+        // `agfindedge(g, p->np, nxp->np)` (constraint.c:242) over the ROW
+        // indices: an undirected root matches either direction
+        has_edge: Some(&|a: usize, b: usize| {
+            let (na, nb) = (nlist[a], nlist[b]);
+            g.find_edge(&[], na, nb, None).is_some()
+                || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph)
+                    && g.find_edge(&[], nb, na, None).is_some())
+        }),
     };
     let mut sink: Vec<(DiagLevel, String)> = Vec::new();
     let ret = remove_overlap_with(&nodes_rows, &mut positions, am, &attr, &mut sink)?;

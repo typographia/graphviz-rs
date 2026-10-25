@@ -8,6 +8,7 @@
 
 pub mod adjust;
 pub mod closest;
+pub mod constraint;
 pub mod embed;
 pub mod engine;
 pub mod kk;
