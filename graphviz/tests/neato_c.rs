@@ -610,3 +610,63 @@ fn chk_port_warnings_match_the_reference() {
         }
     }
 }
+
+/// `-x` (Reduce, input.c:412-414) — `scan_graph_mode`'s deletion loop
+/// (stuff.c:216-227): a singleton, a leaf and the whole tree hanging off it
+/// leave the root, and C's `agdelete` frees them, so every later `agfstnode`
+/// walk — the emit paths, `compute_bb`'s `agnnodes` count, `addXLabels`'
+/// object walk — never sees them.  The port keeps the records in the arena
+/// (NodeIds must stay dense) and filters them through `Graph::node_live`.
+///
+/// The shapes pin the four surfaces that used to leak: a fully reduced graph
+/// (the page must collapse to 8x8pt / `graph 1 0 0`), a partial reduction
+/// (the surviving cycle's bytes), a deleted node carrying a label + xlabel
+/// (its box must not grow the page), and a deleted node under a cluster.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn reduce_x_deletes_nodes_match_the_reference() {
+    let cases = [
+        // everything is a singleton or a tree: the graph empties
+        "digraph G { a->b; c; }",
+        "digraph G { a->b; c [label=\"C label\", xlabel=\"xx\"]; }",
+        "digraph G { subgraph cluster_x { x1->x2 } y; }",
+        "digraph G { a->b; c [shape=box, label=\"dead node\"]; }",
+        // a cycle survives, its trees and singletons go
+        "digraph G { a->b->c->a; d; }",
+        "digraph G { a->b->c->a; d->e; }",
+        "digraph G { subgraph cluster_x { x1->x2->x3->x1 } y; }",
+        // rankdir, edge labels and ports ride the survivors
+        "digraph G { rankdir=LR; a->b; c; }",
+        "digraph G { a->b [label=\"e1\"]; c->d; e; }",
+        "digraph G { node [shape=record]; a->b; c [label=\"<f0> x|<f1> y\"]; }",
+        // a pin keeps its component; a `pos` node is not pinned
+        "digraph G { a->b; c [pin=true]; }",
+        "digraph G { a->b; c [pos=\"100,200\"]; }",
+        // the deletion is silent; a bad pos on a deleted node still warns
+        "digraph G { a->b; c [pos=\"junk\"]; }",
+    ];
+    for src in cases {
+        for fmt in ["-Tplain", "-Tdot", "-Tsvg", "-Tcanon", "-Tgv"] {
+            let args = ["-Kneato", "-x", fmt];
+            let label = format!("{args:?} {src:?}");
+            let expected = run(&oracle(), &args, src);
+            let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &args, src);
+            assert_eq!(
+                got.code, expected.code,
+                "exit code diverges from the oracle for {label} (stderr: {} vs {})",
+                String::from_utf8_lossy(&got.stderr),
+                String::from_utf8_lossy(&expected.stderr),
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&got.stdout),
+                String::from_utf8_lossy(&expected.stdout),
+                "stdout bytes diverge from the oracle for {label}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&got.stderr),
+                String::from_utf8_lossy(&expected.stderr),
+                "stderr bytes diverge from the oracle for {label}"
+            );
+        }
+    }
+}

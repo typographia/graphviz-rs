@@ -134,6 +134,12 @@ pub struct PostState {
     /// build time so this module stays `&Graph`-free like the rest of the W1
     /// pass.  `true` is C's default when the attribute is absent.
     pub force: bool,
+    /// `agfstnode`'s view over the node arena (`Graph::node_live`): false for
+    /// a node neato's `-x` Reduce deleted (stuff.c:216-227).  `addXLabels`'
+    /// two walks are `for (n = agfstnode(g); …)` (postproc.c:428, :477), so a
+    /// dead row contributes neither an object nor a label — and its xlabel
+    /// must not grow the page.  EMPTY = no deletions (every other engine).
+    pub live: Vec<bool>,
 }
 
 impl PostState {
@@ -494,6 +500,9 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
     // (`n_set_lbls`'s only C consumer is `n_objs`'s calloc size, postproc.c
     // :471-475 — mirrored as the objs capacity below.)
     for id in 0..n_nodes {
+        if !st.live.get(id).copied().unwrap_or(true) {
+            continue;
+        }
         if let Some(l) = &st.nodes[id].xlabel {
             if l.set {
                 n_set_lbls += 1;
@@ -568,6 +577,9 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
     // The object walk (postproc.c:477-565): per node its object + xlabel,
     // then each out-edge's label, tail, head, xlabel.
     for id in 0..n_nodes {
+        if !st.live.get(id).copied().unwrap_or(true) {
+            continue;
+        }
         // addNodeObj (postproc.c:351-371)
         let sz = (st.nodes[id].width_in * 72.0, st.nodes[id].height_in * 72.0);
         let pos = (

@@ -4641,7 +4641,10 @@ fn compute_bb(
     clusters: &[((f64, f64), (f64, f64))],
     root_label: Option<((f64, f64), (f64, f64))>,
 ) -> (Pt, Pt) {
-    let count = graph.iter_nodes().count();
+    // `agnnodes(g)` is `agfstnode`'s count — a node neato's `-x` Reduce
+    // deleted (stuff.c:216-227) is gone from C's walk but stays in the arena
+    let live = graph.node_live();
+    let count = live.iter().filter(|&&l| l).count();
     // utils.c:641-646: no nodes AND no clusters leaves the box at the origin
     // (a SET root label does not resurrect it — C returns before that arm)
     if count == 0 && clusters.is_empty() {
@@ -4649,6 +4652,9 @@ fn compute_bb(
     }
     let mut bb = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
     for (i, n) in nodes.iter().enumerate() {
+        if !live.get(i).copied().unwrap_or(true) {
+            continue;
+        }
         let p = (pos[i].0 * 72.0, pos[i].1 * 72.0);
         let s2 = ((n.lw + n.rw) / 2.0, n.ht / 2.0);
         let ll = (p.0 - s2.0, p.1 - s2.1);
@@ -8808,6 +8814,9 @@ fn emit_prefixed(
         list.sort_by_key(|&ei| (graph.edges[ei].head, ei));
     }
     let mut drawn = vec![false; nodes.len()];
+    // `agfstnode`'s view: a node deleted by neato's `-x` Reduce
+    // (stuff.c:216-227) is gone from C's walk, the arena keeps its row
+    let live = graph.node_live();
     // C: `emit_node` skips a node whose own box does not overlap the page
     // (`node_in_box`, emit.c:1808 + 1636-1639, box from `init_bb_node`
     // emit.c:4136-4144).  A node whose `pos` is NaN has a NaN box, which
@@ -8823,14 +8832,14 @@ fn emit_prefixed(
     // C's ids are `AGSEQ`: the creation order of each object kind, 1-based
     // (`getObjId`)
     for id in 0..nodes.len() {
-        if !drawn[id] && node_in_box(&nodes[id]) {
+        if live[id] && !drawn[id] && node_in_box(&nodes[id]) {
             drawn[id] = true;
             emit_node(&mut out, graph, nodes, id, id + 1, target);
         }
         for &ei in &out_edges[id] {
             let ge = &graph.edges[ei];
             let head = ge.head;
-            if !drawn[head] && node_in_box(&nodes[head]) {
+            if live[head] && !drawn[head] && node_in_box(&nodes[head]) {
                 drawn[head] = true;
                 emit_node(&mut out, graph, nodes, head, head + 1, target);
             }

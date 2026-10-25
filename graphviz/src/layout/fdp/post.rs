@@ -140,6 +140,7 @@ pub(crate) fn gv_postprocess_fdp(
         .collect();
 
     let mut post = np::PostState {
+        live: Vec::new(), // fdp never deletes a node
         graphs,
         nodes,
         edges,

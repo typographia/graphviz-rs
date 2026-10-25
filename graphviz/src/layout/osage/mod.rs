@@ -1206,6 +1206,7 @@ fn reposition(st: &mut Osage, gi: usize, depth: usize) {
 fn build_post_state(g: &Graph, st: &Osage, state_gvsplines: bool) -> PostState {
     let n_nodes = g.iter_nodes().count();
     PostState {
+        live: Vec::new(), // osage never deletes a node
         graphs: st
             .graphs
             .iter()

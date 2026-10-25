@@ -1226,9 +1226,20 @@ pub(crate) fn compute_bb_engine(
     node_hw: &[(f64, f64)],
     splines: &[Option<crate::cgraph::model::Spline>],
     cluster_bbs: &[(crate::layout::neato::splines::Pt, crate::layout::neato::splines::Pt)],
+    live: &[bool],
 ) -> (crate::layout::neato::splines::Pt, crate::layout::neato::splines::Pt) {
     use crate::layout::neato::splines::Pt;
-    if coords.is_empty() && cluster_bbs.is_empty() {
+    // `live` is `agfstnode`'s view over the arena (`Graph::node_live`):
+    // an empty slice means no node was ever deleted (the sfdp caller), so
+    // every row counts.  utils.c:641-646 counts `agnnodes(g)`, not the
+    // arena — neato's `-x` Reduce (stuff.c:216-227) leaves dead records behind.
+    let is_live = |i: usize| live.is_empty() || live.get(i).copied().unwrap_or(false);
+    let any_live = if live.is_empty() {
+        !coords.is_empty()
+    } else {
+        live.iter().any(|&l| l)
+    };
+    if !any_live && cluster_bbs.is_empty() {
         return ((0.0, 0.0), (0.0, 0.0));
     }
     let mut bb: (Pt, Pt) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
@@ -1239,6 +1250,9 @@ pub(crate) fn compute_bb_engine(
         bb.1 .1 = bb.1 .1.max(ur.1);
     }
     for (i, c) in coords.iter().enumerate() {
+        if !is_live(i) {
+            continue;
+        }
         let (lw_rw, ht) = node_hw[i];
         expand(
             &mut bb,
@@ -1559,7 +1573,8 @@ fn pack_path(
                 )
             })
             .collect();
-        let mut packed_bb = compute_bb_engine(&inch_coords, &node_hw, &merged, &[]);
+        let mut packed_bb =
+            compute_bb_engine(&inch_coords, &node_hw, &merged, &[], &g.node_live());
         // C's compute_bb label arms (utils.c:669-671): the root's SET
         // ED_label records — the self-arc members', shifted with the pack —
         // enter via addLabelBB
@@ -1596,7 +1611,7 @@ fn pack_path(
                 (info.lw + info.rw, info.ht)
             })
             .collect();
-        let bb = compute_bb_engine(&coords, &node_hw, &outcome.splines, &[]);
+        let bb = compute_bb_engine(&coords, &node_hw, &outcome.splines, &[], &g.node_live());
         let mut bb = bb;
         // C's compute_bb label arm (utils.c:669-671): a SET ED_label (the
         // self-arc members') enters via addLabelBB
@@ -1985,6 +2000,7 @@ fn postprocess(
             .attr_def(&[], AttrCat::Graph, "forcelabels")
             .map(|_| crate::common::map_bool(g.attr(&[], AttrCat::Graph, "forcelabels").unwrap_or_default()))
             .unwrap_or(true),
+        live: g.node_live(),
     };
     let mut st = st;
     for (gi, ch) in children.into_iter().enumerate() {

@@ -295,6 +295,7 @@ fn build_post_state(
 ) -> PostState {
     let n_nodes = g.iter_nodes().count();
     let st = PostState {
+        live: Vec::new(), // patchwork never deletes a node
         graphs: graphs
             .paths
             .iter()

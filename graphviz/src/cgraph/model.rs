@@ -913,6 +913,31 @@ impl Graph {
         self.node_table.iter().enumerate()
     }
 
+    /// The LIVE nodes in creation order — `agfstnode`'s view: the records
+    /// installed in the root dict.  Identical to [`Graph::iter_nodes`] unless
+    /// a node was deleted after parsing: neato's `-x` Reduce
+    /// (`scan_graph_mode`, stuff.c:216-227) calls `agdelete(G->root, np)`,
+    /// which frees the node in C and removes it from every dict.  The port's
+    /// arena keeps the record (NodeIds must stay dense), so `iter_nodes` —
+    /// and the tables sized from it — still see it, while every emit-side
+    /// walk, which in C is `agfstnode`, must not.
+    pub fn iter_live_nodes(&self) -> impl Iterator<Item = (NodeId, &Node)> {
+        self.node_table
+            .iter()
+            .enumerate()
+            .filter(|(_, n)| self.nodes.contains_key(&n.name))
+    }
+
+    /// [`Graph::iter_live_nodes`] as a mask over the arena (index =
+    /// [`NodeId`]): true = `agfstnode` sees the node.
+    pub fn node_live(&self) -> Vec<bool> {
+        let mut live = vec![false; self.node_table.len()];
+        for (id, _) in self.iter_live_nodes() {
+            live[id] = true;
+        }
+        live
+    }
+
     /// `agnnodes(g)` (utils.c) without the walk: `n_seq`'s count.  A node the
     /// engine created through `add_node` counts while it is live — that is
     /// what `agfstnode` sees, and dot's `realFillRanks` fillers (mincross.c:993)
@@ -936,8 +961,10 @@ impl Graph {
     /// dict (the root's and every subgraph's, recursively — deleting from
     /// the root closes it in each subgraph's dict) and its incident edges
     /// leave every level's edge list.  The `node_table` slot stays (the
-    /// engine's side tables index by `NodeId`); enumeration is dict-driven
-    /// at every level, so a deleted node is invisible from here on.
+    /// engine's side tables index by `NodeId`), so DICT-driven walks stop
+    /// seeing the node while ARENA walks (`iter_nodes`, `n_nodes`) do not —
+    /// C frees the record, so `agfstnode`-shaped consumers must go through
+    /// [`Graph::iter_live_nodes`] / [`Graph::node_live`].
     /// W5's `-x` Reduce and the pack-path cleanup are the callers.
     pub fn delete_node_everywhere(&mut self, id: NodeId) {
         let name = self.node_table[id].name.clone();

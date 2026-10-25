@@ -570,6 +570,7 @@ pub(crate) fn build_post_state(
         })
         .collect();
     let st = PostState {
+        live: Vec::new(), // twopi never deletes a node
         graphs: vec![neato_post::GraphPost {
             children: Vec::new(),
             bb: spl.bb,

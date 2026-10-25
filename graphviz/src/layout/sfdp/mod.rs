@@ -770,7 +770,8 @@ fn pack_subgraphs(
         })
         .collect();
     let mut packed_bb =
-        crate::layout::neato::engine::compute_bb_engine(coords, &node_hw, &merged, &[]);
+        // sfdp never deletes a node, so the live mask stays empty (all live)
+        crate::layout::neato::engine::compute_bb_engine(coords, &node_hw, &merged, &[], &[]);
     for o in outcomes.iter() {
         for (ei, pos) in o.label_pos.iter().enumerate() {
             if o.label_set[ei] {
@@ -927,6 +928,7 @@ fn build_post_and_attach(
         })
         .collect();
     let mut st = PostState {
+        live: Vec::new(), // sfdp never deletes a node
         graphs: vec![neato_post::GraphPost {
             children: Vec::new(),
             bb: merged.bb,

@@ -990,6 +990,12 @@ struct Model {
     /// `job->zoom` — 1 unless a `viewport` override sets its third component
     /// (init_job_viewport, emit.c:3413; printed by output.c:141)
     zoom: f64,
+    /// `agfstnode`'s view over the arena (index = `NodeId`): false for a
+    /// node deleted after parsing (neato's `-x` Reduce, stuff.c:216-227).
+    /// `model.nodes` stays arena-indexed — edges address it by `NodeId` —
+    /// so the emit walk skips the dead rows here instead (output.c:147's
+    /// `agfstnode` never yields them).
+    node_live: Vec<bool>,
 }
 
 // ------------------------------------------------------------- label making
@@ -5571,6 +5577,7 @@ fn build(g: &Graph) -> io::Result<Model> {
             .map(|(l, _)| (l.pos, l.dimen)),
         glabel_set: glabel.as_ref().is_some_and(|(l, _)| l.set),
         zoom: 1.0,
+        node_live: g.node_live(),
     };
     // P23/neatoinit.c:365-418: `nop_init_edges` + `user_spline` leave the
     // parsed splines in `Layout::splines`; `spline_edges_`' `useEdges =
@@ -5872,8 +5879,12 @@ fn write_plain(
     put(w, " ")?;
     put(w, &printdouble(ps2inch(model.bb_ur.y)))?;
     put(w, "\n")?;
-    // nodes in creation order (`IS_CLUST_NODE` never applies under nop)
-    for n in &model.nodes {
+    // nodes in creation order (`IS_CLUST_NODE` never applies under nop);
+    // `agfstnode` never yields a node neato's `-x` Reduce deleted (stuff.c:216-227)
+    for (id, n) in model.nodes.iter().enumerate() {
+        if !model.node_live.get(id).copied().unwrap_or(true) {
+            continue;
+        }
         put(w, "node ")?;
         put(w, &agstrcanon(&n.name))?;
         put(w, " ")?;

@@ -598,3 +598,42 @@ fn edge_refusal_and_existing_slots_survive_the_index() {
     };
     assert_eq!(i, j);
 }
+
+// ---------------------------------------------------------------------------
+// deletion vs the live view (neato's -x Reduce)
+// ---------------------------------------------------------------------------
+
+/// `agdelete(G_root, n)` leaves the arena slot behind (engines index side
+/// tables by `NodeId`), so the two enumerations must disagree afterwards:
+/// `iter_nodes` keeps creation order over the arena, `iter_live_nodes`
+/// is `agfstnode`'s view.  Probed against `dot -Kneato -x`, where the
+/// deletion comes from `scan_graph_mode` (stuff.c:216-227).
+#[test]
+fn delete_node_leaves_the_arena_but_not_the_live_view() {
+    let mut g = digraph("G", false);
+    let a = g.add_node(&[], "a");
+    let b = g.add_node(&[], "b");
+    let c = g.add_node(&[], "c");
+    let sub = g.open_subgraph(&[], Some("cluster_x"));
+    g.add_node(&[sub], "a");
+    g.add_edge(&[], a, b, None);
+    g.add_edge(&[], b, c, None);
+    assert_eq!(g.node_live(), vec![true, true, true]);
+
+    // a's image lives in the cluster too; the deletion clears every level
+    g.delete_node_everywhere(b);
+    assert_eq!(g.n_nodes(), 3, "the arena keeps the record");
+    assert_eq!(
+        g.iter_nodes().map(|(i, _)| i).collect::<Vec<_>>(),
+        vec![a, b, c]
+    );
+    assert_eq!(
+        g.iter_live_nodes().map(|(i, _)| i).collect::<Vec<_>>(),
+        vec![a, c],
+        "agfstnode walks the root dict"
+    );
+    assert_eq!(g.node_live(), vec![true, false, true]);
+    // the incident edges left every level's list
+    assert!(g.edges.is_empty());
+    assert!(g.subgraph(&[sub]).edges.is_empty());
+}
