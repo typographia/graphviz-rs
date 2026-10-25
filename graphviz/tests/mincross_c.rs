@@ -526,3 +526,41 @@ fn newrank_filler_pathplan_errors_match_oracle() {
         "pathplan prerror lines"
     );
 }
+
+/// A user-written `_new_rank` subgraph: `agsubg(..., 1)` in `realFillRanks`
+/// reuses it, and `removeFill` (dotinit.c:263-271) then deletes its USER
+/// nodes as collateral — `removeFill` never distinguishes fillers.  The
+/// deletion now rides `delete_node_everywhere` + the live view, so the
+/// renderers and the rank walks agree with C's `agdelnode`.
+///
+/// Excluded (the reference segfaults, so there is no byte oracle): a deleted
+/// user node with an incident edge (`subgraph _new_rank {u} a->u`), and a
+/// graph whose only node is deleted.  The port takes the named P24 abort for
+/// the first; the second publishes an empty page.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn user_new_rank_subgraph_deletion_matches_oracle() {
+    let cases = [
+        // isolated user node next to a cluster
+        "digraph { newrank=true; subgraph cluster_a { a1; a2 } subgraph _new_rank { u } a1->a2 }\n",
+        // nested clusters plus two collateral nodes
+        "digraph { newrank=true; subgraph cluster_a { a1; a2; subgraph cluster_b { b1 } } \
+         subgraph _new_rank { u1; u2 } a1->a2; a2->b1 }\n",
+        // the deleted node shares no edge with the rest
+        "digraph { newrank=true; subgraph _new_rank { u } a->b; c->d }\n",
+        // a cluster with a label, a dead node carrying a label
+        "digraph { newrank=true; rankdir=LR; subgraph cluster_a { label=\"A\"; a1->a2 } \
+         subgraph _new_rank { u [label=\"dead\"] } }\n",
+        // the user subgraph nested inside a cluster
+        "digraph { newrank=true; subgraph cluster_c { subgraph _new_rank { u } c1 } a->b }\n",
+        // two subgraphs, the second one named differently
+        "digraph { newrank=true; subgraph _new_rank { u } subgraph _new_rank2 { w } a->b }\n",
+        // phase=1 returns before removeFill, so the node is still there
+        "digraph { newrank=true; phase=1; subgraph cluster_a { a1 } subgraph _new_rank { u } a->b }\n",
+        // rank=same in the root
+        "digraph { newrank=true; rank=same; subgraph _new_rank { u } a->b; {rank=same; a; b} }\n",
+    ];
+    for src in cases {
+        pin(src);
+    }
+}

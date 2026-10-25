@@ -812,9 +812,11 @@ pub(crate) fn nonconstraint_edge(g: &Graph, i: EdgeIx) -> bool {
 fn attach_phase_attrs(g: &mut Graph, st: &DotState, maxphase: i32) {
     g.declare_attr(&[], AttrCat::Node, "rank");
     g.declare_attr(&[], AttrCat::Node, "order");
-    // `agfstnode(g)` walks the node table — `realFillRanks`' fillers are
-    // still live here (removeFill runs after dot_position, dotinit.c:331)
-    for id in 0..g.n_nodes() {
+    // `agfstnode(g)`: the root dict.  `realFillRanks`' fillers are live
+    // here (removeFill runs after dot_position, dotinit.c:331) — a user node
+    // removeFill deleted is not (phase 3 returns after it)
+    let live: Vec<NodeId> = g.iter_live_nodes().map(|(id, _)| id).collect();
+    for id in live {
         if maxphase >= 1 {
             let rank = st.node[id].rank;
             g.set_node_attr(id, "rank", &rank.to_string());
@@ -1307,14 +1309,21 @@ fn remove_fill(g: &mut Graph, st: &mut DotState) -> Result<(), LayoutFailure> {
     };
     // C's `agdelnode` also drops any USER node that happens to sit in the
     // subgraph (a user spelling a subgraph `_new_rank`): removeFill does not
-    // distinguish fillers.  The model has no deleted-node representation —
-    // the renderers walk `iter_nodes`, i.e. the node table — so such a node
-    // would still print.  Refuse loudly rather than publish an extra node
-    // (P24); a `_new_rank` realFillRanks created holds only fillers, and
-    // those are the node table's tail (truncated below).
-    if members.iter().any(|&n| n < st.n_real_nodes) {
+    // distinguish fillers.  The deletion loop below is the same for both —
+    // the node leaves every dict, so `agfstnode`-shaped consumers stop
+    // seeing it (the live view, `Graph::node_live`); the arena keeps the
+    // record because the engine's tables are `NodeId`-indexed, exactly the
+    // split neato's `-x` Reduce established.
+    // A user node that still has incident edges takes the model's edge arena
+    // down with it (`agdelnode` frees the edges; the port's `DotState::edge`
+    // and every root-edge index behind it are positional).  The reference
+    // segfaults on exactly this shape (`subgraph _new_rank {u} a->u`), so a
+    // loud named abort is the contract-shaped answer rather than a panic.
+    if members.iter().any(|&n| {
+        n < st.n_real_nodes && g.edges.iter().any(|e| e.tail == n || e.head == n)
+    }) {
         return Err(LayoutFailure::UnimplementedFeature {
-            feature: "removeFill's deletion of user nodes in a user-named `_new_rank` subgraph",
+            feature: "removeFill's deletion of a user node with incident edges",
             anchor: "dotinit.c:263-271",
         });
     }
