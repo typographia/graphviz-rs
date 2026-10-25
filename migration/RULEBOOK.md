@@ -2261,9 +2261,73 @@ ruling ID of the deciding conversation.
   `nop_svg_applies_the_adjustment` (replacing
   `nop_svg_refuses_the_adjustment`),
   `scale_and_viewport_fitting_follows_the_reference` (replacing the
-  boundary pin), and `pin9_boundaries_canon`'s ortho arm now asserts byte
-  equality while its vpsc arm keeps the W5c abort.
+   boundary pin), and `pin9_boundaries_canon`'s ortho arm now asserts byte
+   equality (its vpsc arm still expected the W5c abort there; the VPSC wave
+   below flipped it).
 
+- 2026-10-25 **VPSC WAVE** - `overlap=vpsc` (`vpscAdjust`, adjust.c:637-692)
+  now runs the block solver in `layout/neato/vpsc.rs`, a transcription of
+  `lib/vpsc` (generate-constraints / block / blocks / solve_VPSC) driven the
+  way `removeoverlaps` (quad_prog_vpsc.c:564-579) drives it: one x pass with
+  the neighbour-list heuristic (`transitiveClosure = true`), then a y pass
+  with the plain first-above/first-below links, over a `float` view of
+  `ND_pos` (both casts are part of the result) and `opt.gap = 2*PS2INCH(sep)`
+  (or twice `DFLT_MARGIN`).  `IncVPSC::solve` alternates `satisfy` (merge
+  across the most violated inactive constraint, splitting first when it is
+  internal) with `splitBlocks` (split on the most negative Lagrange
+  multiplier) until `|dCost| <= 0.0001`; `Block::merge`'s tie-break is the
+  `vars.size() < b->vars.size()` comparison and `Block::split` re-populates
+  the two halves from the active-constraint tree, so both are transcribed
+  with their traversal orders intact.
+
+  Three things the first draft got wrong and the probes caught:
+  (a) the blocks must be built AFTER the constraint generator has set every
+  desired position - C's `newIncVPSC` runs at the end of
+  `generateNonoverlapConstraints`, so `Block::Block` seeds `posn` from the
+  real coordinate; building them in `Vpsc::new` from `newVariable`'s
+  placeholder 1.0 left every block at 1.0 and silently disabled `cost` and
+  `splitBlocks` (the initial blocks were also missing from the set-order
+  vector, so the solver ran `satisfy` only).  (b) both passes share the
+  variables: C reuses one `CMajEnvVPSC`, and the previous pass's overlap
+  constraints are deleted first (`deleteConstraint` does not unlink them
+  from `Variable::in/out`, so C leaves dangling pointers there - the port
+  models the intended removal by starting each pass with empty lists).
+  (c) `vpscAdjust` and `cAdjust`'s `initItem` both read the row's
+  pre-adjust position instead of the live `positions` slice, so any
+  `normalize`/`scale` before the solve was lost: the ortho family had the
+  same bug and it was only visible once a graph whose `normalize` rotates a
+  near-tie was probed (`-Goverlap=ortho -Gnormalize=true` on a five-node
+  chain diverged in both solvers before the fix).  `init_item` now takes
+  the position explicitly.
+
+  **REF_NONDET ruling.**  The scanline's `NodeSet` is ordered by
+  `CmpNodePos`, which falls back to `u < v` on the `Node*` - and
+  `genXConstraints` frees its `Node`s while `genYConstraints` reuses those
+  chunks, so two nodes with EXACTLY equal scan positions can come out in
+  either order.  Minimal reproducer (`cross-validate/ref_nondet_vpsc.sh`):
+  two boxes, `n2 [pos="-0.203,0.361!"]` and `n11 [pos="-1.215,0.361!"]` —
+  same y, so the y scanline ties, and `-Knop1 -Tplain -Goverlap=vpsc` gives
+  n2 above n11 by default and below it when `GLIBC_TUNABLES` is set AT ALL
+  (even `tcache_count=7`); the port follows the tunable-set column.
+  `s15graph14`/`s15digraph14` are the same pair inside 15 nodes.  Flipping
+  the port's tie-break to descending index fixes those two graphs and
+  breaks `s20graph14`/`s20digraph14` instead.  The 24 affected legs of the
+  2272-leg probe are therefore named REF_NONDET and subtracted, exactly
+  like the fdp address-order legs (§9, 2026-10-22); chunk-level glibc
+  emulation is still not pursued.  `std::set<Block*>` order was checked and
+  IS creation order for these graphs, so it needs no shadow.
+
+  Verified: the 2272-leg vpsc probe (71 sources x {nop1, nop2} x
+  {svg, plain, dot, canon} x four sep/esep forms) = 2248 byte-identical +
+  24 named REF_NONDET; 1920 legs over 60 random graphs (2-60 nodes, random
+  sizes, `fixedsize`) = 0; 80 cluster/normalize legs = 77 + 3 REF_NONDET
+  (one adjacent pair with equal normalized y); 1674 ortho/vpsc x
+  normalize/scale legs = 0; the 11360-leg ortho probe still 0; `cargo test`
+  and `-- --ignored` green; clippy clean; the corpus ten-engine sweep
+  unchanged at 4985/5000 + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0.  Pins:
+  `overlap_vpsc_matches_the_reference` (one five-node graph x nop1/nop2 x
+  four devices x five sep forms) and `pin9_boundaries_canon`'s vpsc arm,
+  now byte equality.
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
 Ordered entry work, from the M0 ledger / final review:
