@@ -2108,6 +2108,62 @@ folded into the sweep.  Not emulated (a defect, not a behaviour).
 Amendments to this file are made by the controller between batches, with the
 ruling ID of the deciding conversation.
 
+- 2026-10-25 **IMAGE WAVE** - the user-shape size parsers and the svg image
+  draw land, and `bind_shape`'s shapefile rewrite closes the last
+  `shape=custom` refusal.  `common/usershape.rs` is
+  `gvusershape.c`'s size half: the `imagetype` sniff's two
+  refinements (`<?xml` → `svg` after the declaration's `>`, `RIFF` →
+  `webp` when the form type at offset 8 is `WEBP`) and one
+  parser per type - `png_size` (IHDR at 16), `gif_size` (the screen
+  descriptor), `bmp_size` (C's `msw << 16 | lsw` pair), `jpeg_size`
+  (the marker walk to `0xc0`/`0xc2`, `Parsing of "…" failed` at
+  EOF), `webp_size`, `ico_size`, `svg_size` (`find_attribute`'s
+  `[a-z][a-zA-Z]*="…"` scan, the unit table, `viewBox` as the per-line
+  fallback), `ps_size` (`%%BoundingBox:`, dpi 72) and `pdf_size`
+  (`/MediaBox`, digits-and-dot tokens only).  `gvusershape_size` turns the
+  record into points with `(int)(w * 72 / dpi)`, dpi = the record's own
+  (PS) else the graph's `dpi`/`resolution` when >= 1 else
+  `DEFAULT_DPI` 96, and `poly_init` now adds the 2pt pad and
+  starts `bb` at `max(dimen, imagesize)` (shapes.c:2021-2049) in
+  both poly_init copies.  The draw side is `gvrender_usershape`
+  (gvrender.c:670-799) at the JOB dpi - the svg device's 72 unless the
+  graph overrides it, so a 32px image lays out at 24pt and draws at 32px -
+  with `imagescale`'s four fits, `imagepos`'s nine
+  placements, and C's final LL/UR swap (the bottom/right arms invert the
+  box).  `core_loadimage_svg`'s bytes go through `gvprintf("%g")`
+  (not `gvprintdouble`'s trimmed two decimals), and the rotated branch
+  swaps width/height and adds the `rotate(...)` transform.
+  `gvloadimage`'s plugin table decides what draws: `png/gif/jpeg/svg`
+  on `svg`, `png/gif/jpeg/ps/eps/svg` on `dot` (which is
+  also the plain writer's target - it is the dot renderer plugin), and
+  every other pair prints `No loadimage plugin for "<type>:<lang>"`
+  once per draw.  `job->loadimage.engine` is sticky: only a hit installs an
+  engine, so a miss keeps the previous image's engine and still draws
+  through it (a gif followed by a bmp prints the `No loadimage plugin`
+  warning and then the bmp's `<image>` from the svg engine), which the
+  port models with a per-render thread-local reset at the top of both
+  `from_graph_post_*` entries.  SVG does not do pages, so each graph
+  is a fresh job and a fresh engine.  `bind_shape`'s name rewrite
+  (shapes.c:3975-3979) is ported as
+  `common::shape::effective_shape_name`: a `safefile`-resolvable
+  `shapefile` binds `custom` for every name but `epsf`,
+  so `shape=box, shapefile=x` is a box with the image on top,
+  `shape=record` loses its record label (shapeOf reads the BOUND
+  shape), and an unknown name keeps `usershape = false`
+  (shapes.c:3958-3966) so its `image` attribute still draws.  The
+  svg writer's clip LL now uses C's spelling
+  (`focus + pageSize * (0 - 1/2)`) and the translation x its
+  folded form (`canvas/zoom - clip.LL.x`), which is exact for
+  finite/inf operands and reproduces the reference's `nan` (not
+  `-nan`) on `viewport="nan,nan"`.  Verified: 333 probe
+  legs (every format x 5 writers, the scale/pos matrices, dpi 36-150,
+  rotate, imagepath, clusters, anchors, all eight placed engines plus
+  nop/nop1/nop2, and the missing/empty/non-image/short/broken files)
+  byte-identical in stdout+stderr+rc except the three pre-existing `epsf`
+  P24 legs; the pin's 31 sources x 5 engine/format legs.  Corpus
+  ten-engine sweep unchanged at 4985/5000 + 5 CRASH_FOR_CRASH + 10
+  DEV-004 + 0.  Pins: `image_nodes_draw_and_size`.
+
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
 Ordered entry work, from the M0 ledger / final review:
