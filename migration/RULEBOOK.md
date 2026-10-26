@@ -2524,6 +2524,75 @@ ruling ID of the deciding conversation.
   5 CRASH_FOR_CRASH + 10 DEV-004 + 0.  Pin: `pack_gate_matches_the_reference`
   (12 shapes x five devices).
 
+- 2026-10-26 **PACK-MULTI WAVE** - the last `pack` boundary is gone:
+  `ncc > 1` with `ratio_kind == R_NONE` (dotinit.c:473-487) now runs the
+  per-component `dotLayout(sg)` + `packSubgraphs` path.  The `_cc_<i>`
+  subgraphs C creates (`agsubg`, ccomps.c:471-479), induces
+  (`graphviz_node_induce`, `subGInduce`) and deletes again (:501-504) ARE
+  built in the model, because `dotLayout(sg)` reads a component through its
+  node list, its induced edges and its projected cluster tree; they are
+  dropped by `ccomps::delete_components` before anything else observes the
+  graph, so `-Tcanon` never shows one (the pin asserts it).
+
+  (a) `projectG`/`subgInduce`/`mapClust` (ccomps.c:368-410) are ported: a
+  cluster projects the members the component holds plus their induced edges
+  and copies its own attributes (`agcopyattr`); an empty cluster is still
+  created when `in_cluster`, so the nesting survives; `GD_cc_subg` (:397)
+  keeps a component from projecting into itself or an earlier component; the
+  map records `(projected path, original path)` for `copyClusterInfo`.
+  (b) `initSubg` (dotinit.c:343-360) gives each component a FRESH zeroed
+  `Agraphinfo_t`: no `size`/`page`/`showboxes`, `GD_has_labels(sg) = 0`
+  (class2 therefore builds no edge-label vnodes for a component — a C quirk,
+  kept) and its OWN `GD_bb`.  `root_has_labels`/`note_labels` carry the
+  other half of that quirk, that `agraphof` writes land on the main record.
+  (c) every walk C does over the LAYOUT graph is scoped in the port — each of
+  these was a live probe failure, not a precaution: `attach_phase_attrs`
+  walks `agfstnode(g)` (:279-293), so a component stamps only its own nodes
+  (phase=1 used to overwrite component 0's ranks); `cluster::incident_edges`
+  is `agfstedge(dot_root(subg), n)` (cluster.c:160), so a root edge the
+  component did not induce is invisible (the non-nested-collision shape
+  indexed past the arena); `ortho_edges`' maze walks `agfstnode(g)` /
+  `agfstout(g, n)`, so gcell indices are positions in THAT walk
+  (splines=ortho used to emit spurious "trapezoid segment construction
+  failed" lines).
+  (d) `GD_bb` is ONE record per graph, not per run: `graph_t` holds no
+  layout fields, geometry lives in `Agraphinfo_t` (types.h:354), and
+  `clip_and_install` grows `GD_bb(agraphof(agtail(e)))` (splines.c:243/:310)
+  — under `dotLayout(sg)` that is the MAIN root's box in the component's
+  local coordinates.  The port keeps it in `DotState::main_root_bb`,
+  accumulated by every non-root `clip_and_install_impl` and folded onto the
+  merged root before `attachPos`.  It is invisible on the success path
+  (`packSubgraphs`' `compute_bb(root)` overwrites the box, pack.c:1116) but
+  not on the failed one: `packmode=aspect` returns NULL from `putGraphs`
+  before `shiftGraphs`, and the only `compute_bb` bypasses there are the
+  `ng == 0` / `l_graph` arms (pack.c:897-909) — the root therefore keeps the
+  grown box (ref `0,0,0,71.697` vs our `0,0,0,0`, found with gdb
+  watchpoints on `dot_static`).
+  (e) `copyClusterInfo` lists the same ORIGINAL cluster in every component
+  that sees it (`GD_clust(root)[nclust++] = cg`, unconditional) and
+  `translate_bb` recurses over `GD_clust(g)[1..GD_n_cluster(g)]`
+  (postproc.c:145-146), so a doubly listed cluster is translated twice; the
+  port iterates the cluster list, not the subgraph tree (the collision shape
+  lost one translation before).
+  (f) the merged root: `DotState` is per component, C's record set is not, so
+  `merge_component_graphs` moves each component's graph records — the
+  component, its projected clusters, their boxes, label records, label
+  positions and border allowances — into the merged tree by model path before
+  the packer walks it, and the arena is truncated back to the root tree once
+  the model subgraphs are deleted.
+  (g) `pack.rs`: `shift_edge_state` translates the label positions of every
+  edge the graph holds (`label`/`xlabel`/`head_label`/`tail_label`), and
+  `compute_bb` reads splines and label sizes from the edge state, so the
+  packed boxes match C's `ED_spl`/label geometry.
+
+  Verified: `cargo test` 509 passed / 247 ignored, `--release` 508 / 247,
+  `-- --ignored` 247 / 0, clippy clean, corpus ten-engine sweep unchanged at
+  4985/5000 + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0.  Probes: 16 shapes x five
+  devices = 0; a 60-shape x seven-device sweep differs only on the `xdot`
+  legs, which are out of contract (the CLI refuses "output format xdot" with
+  "is not implemented in this build").  Pin: `pack_multi_components_match_the_reference`
+  (25 shapes x five devices).
+
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
 Ordered entry work, from the M0 ledger / final review:
