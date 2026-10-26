@@ -154,11 +154,14 @@ the same `layout::neato::adjust` port the placed engines do. `normalize` and
 the default `overlap` too. `overlap=true|false|voronoi|scale|compress|scalexy|
 ipsep|oscale` (plus `sep`/`esep`/`voro_margin`) are byte-identical on
 `-Tplain` and `-Tdot`; `prism` takes C's warn-and-rebind-to-voronoi path and
-an unknown spelling its warn-and-use-false path. `overlap=vpsc` and the
-`ortho*`/`portho*` family stay loud boundaries — their solvers are the same
-W5c gap the placed engines carry. The emit-side `-Tsvg` path builds its own
-rows and has no copy of the solver, so it refuses `overlap` (non-default),
-`normalize` and `scale` loudly rather than drawing unadjusted positions.
+an unknown spelling its warn-and-use-false path. `overlap=vpsc` runs the same
+VPSC solver as `mode=ipsep`; its block order is the reference's
+pointer-order `std::set` iteration, so the shapes whose reference bytes move
+under `GLIBC_TUNABLES` are REF_NONDET. The `ortho*`/`portho*` family stays a
+loud boundary — its solver is the same W5c gap the placed engines carry.
+The emit-side `-Tsvg` path builds its own rows and has no copy of the solver,
+so it refuses `overlap` (non-default), `normalize` and `scale` loudly rather
+than drawing unadjusted positions.
 
 **Aspect ratio.** `_neato_set_aspect` (neatosplines.c:1019-1102) runs on
 both nop levels, after `compute_bb` and before the splines are routed:
@@ -283,6 +286,22 @@ corners (fdp), C reads `time(NULL)` and writes the epoch back into `start`.
 The port does the same, so bytes match only when both run in the same second —
 the one deliberate exception to "no time in output paths", and C's own
 behavior.
+
+**neato `mode=hier` and `mode=ipsep` (DIGCOLA/IPSEPCOLA).** Both
+constrained-majorization modes are ported end to end: the hierarchy solver
+(`constrained_majorization.c`, `compute_hierarchy.c`, `quad_prog_solve.c`,
+`smart_ini_x.c`, `opt_arrangement.c`) and the IPSEPCOLA chain
+(`constrained_majorization_ipsep.c`, `quad_prog_vpsc.c`, `lib/vpsc`) with
+`overlap=ipsep|vpsc`, `diredgeconstraints`, clusters, `sep`/`esep` and
+`dim=3`. Every allocator-stable shape is byte-identical on the six emit
+surfaces. Two corners are not bytes: (1) IPSEPCOLA's `IncVPSC` iterates a
+`std::set<Block*>` in POINTER order, so a `splitBlocks` pass visits a
+different number of blocks when the allocator changes — the reference's own
+bytes move under `GLIBC_TUNABLES=glibc.malloc.tcache_count=0` (measured on
+random ipsep shapes and on six corpus files), which is REF_NONDET; (2) a
+cluster that reaches outside the component being laid out makes C's
+`bitarray_set` (neatoinit.c:230, util/bitarray.h:81) abort, and the port
+mirrors it with a named abort (rc 101).
 
 **C's crashes and failure classes (DEV-009).** neato `mode=KK` with
 `model=circuit`/`mds` segfaults in C when an edge touches the last-created

@@ -401,16 +401,22 @@ fn pin9_boundaries_canon() {
         );
     }
     {
+        // IPSEPCOLA landed with the ipsep wave: mode=ipsep now runs and
+        // matches the reference byte-for-byte on the canon surface.
         let src = "graph{ a -- b; b -- c; mode=ipsep }";
         let expected = run(&oracle(), &["-Kneato", "-Tcanon"], src);
         assert_eq!(expected.code, Some(0), "the reference runs mode=ipsep");
         let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Kneato", "-Tcanon"], src);
-        assert_eq!(got.code, Some(1), "the port aborts mode=ipsep");
-        assert!(got.stdout.is_empty(), "zero stdout on the abort");
-        let err = String::from_utf8_lossy(&got.stderr);
-        assert!(
-            err.contains("mode=ipsep") && err.contains("neatoinit.c:1119"),
-            "the boundary text names IPSEPCOLA: {err}"
+        assert_eq!(got.code, Some(0), "the port runs mode=ipsep");
+        assert_eq!(
+            String::from_utf8_lossy(&got.stdout),
+            String::from_utf8_lossy(&expected.stdout),
+            "mode=ipsep canon bytes"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&got.stderr),
+            String::from_utf8_lossy(&expected.stderr),
+            "mode=ipsep stderr"
         );
     }
     // W1 ruling 6's cAdjust arm landed with W5c's constraint solver:

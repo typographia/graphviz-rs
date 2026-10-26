@@ -45,7 +45,8 @@ use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::rng::{GlibcRand, Lcg48};
 use crate::common::strconv::c_strtol;
 use crate::layout::neato::adjust::{
-    graph_adjust_mode, remove_overlap_with, AdjustAttrs, AdjustData, AdjustNode,
+    graph_adjust_mode, remove_overlap_with, sep_factor, AdjustAttrs, AdjustData, AdjustMode,
+    AdjustNode, DFLT_MARGIN,
 };
 use crate::layout::neato::kk::{self, KkTables};
 use crate::common::rng::RkState;
@@ -102,6 +103,11 @@ fn neato_layout_inner(
     ctx: &mut LayoutCtx,
     streams: &mut ProcessStreams,
 ) -> Result<(), LayoutFailure> {
+    // `do_graph_label` (input.c:711, :830-874) runs in `graph_init`, before the
+    // engine's node sizing, so the ROOT label's font-metrics notice precedes
+    // every node label's.  The render pass builds the real label later; the
+    // once-flag keeps this probe's text and only restores the order on stderr.
+    crate::common::shape::text::note_graph_label_metrics(g);
     // :1362 — noTranslate = mapbool(agget(g, "notranslate"))
     let no_translate = match g.attr(&[], AttrCat::Graph, "notranslate") {
         Some(v) => crate::common::map_bool(v),
@@ -567,7 +573,7 @@ pub(crate) fn neato_layout_component(
         )?,
         _ => majorization(
             g, ctx, streams, &scope, layout_mode, model, maxiter, ndim, n_g, &nlist,
-            &mut pos_by_id, &mut pins_by_id, st0, st,
+            &mut pos_by_id, &mut pins_by_id, am, st0, st,
         )?,
     }
 
@@ -602,6 +608,7 @@ fn majorization(
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
     pins_by_id: &mut [u8],
+    am: &AdjustData,
     #[allow(unused_variables)] // initRegular writes the solver view; st0 carries z
     st0: &mut NodeInit,
     st: &mut NeatoState,
@@ -619,16 +626,6 @@ fn majorization(
     // :1107 — makeGraphData BEFORE the dispatch (the boundary shares the
     // prologue — W5bBoundary)
     let mut graph = make_graph_data_scoped(g, scope, st, layout_mode, model).0;
-
-    // :1113-1183 — the DIGCOLA dispatch.  `mode=hier` is live; `mode=ipsep`
-    // (the IPSEPCOLA half: cluster mapping, overlap constraints, the VPSC
-    // post-pass) is still the named boundary.
-    if layout_mode == MODE_IPSEP {
-        return Err(LayoutFailure::UnimplementedFeature {
-            feature: "mode=ipsep (IPSEPCOLA constrained majorization)",
-            anchor: "neatoinit.c:1119",
-        });
-    }
 
     // :1186 — the dense solver (NodeView reads the ORIGINAL parse states —
     // C's initLayout reads ND_pos while writing d_coords, two arrays here
@@ -661,6 +658,61 @@ fn majorization(
             model,
             maxiter,
             lgap,
+            st.epsilon,
+            &mut streams.drand48,
+            &mut streams.rand,
+            &mut ctx.diagnostics,
+        )
+    } else if layout_mode == MODE_IPSEP {
+        // :1114-1183 — the IPSEPCOLA option block: the edge gap is
+        // `levelsgap`, the direction arm `diredgeconstraints`, the overlap arm
+        // the `overlap` mode, and the gap twice the separation factor
+        let lgap =
+            crate::layout::neato::state::late_double_graph(g, "levelsgap", 0.0, -f64::MAX);
+        let diredges = match g.attr(&[], AttrCat::Graph, "diredgeconstraints") {
+            Some(s) if crate::common::map_bool(&s) => 1,
+            Some(s) if s.len() >= 4 && s.as_bytes()[..4].eq_ignore_ascii_case(b"hier") => 2,
+            _ => 0,
+        };
+        let noverlap = match am.mode {
+            AdjustMode::Ipsep => 1,
+            AdjustMode::Vpsc => 2,
+            _ => 0,
+        };
+        let margin = sep_factor(
+            g.attr(&[], AttrCat::Graph, "sep").filter(|v| !v.is_empty()),
+            g.attr(&[], AttrCat::Graph, "esep").filter(|v| !v.is_empty()),
+        );
+        let gap = if margin.do_add {
+            (2.0 * ps2inch(margin.x), 2.0 * ps2inch(margin.y))
+        } else {
+            let d = 2.0 * ps2inch(DFLT_MARGIN);
+            (d, d)
+        };
+        // `nsize[i] = ND_width/ND_height` — only the non-overlap generators
+        // read it, and the port sizes nodes lazily, so build it on demand
+        let nsize = if noverlap != 0 {
+            ipsep_node_sizes(g, &mut ctx.diagnostics)
+        } else {
+            vec![(0.0, 0.0); n_g]
+        };
+        let mut opt = crate::layout::neato::quad_prog_vpsc::IpsSepOptions {
+            diredges,
+            edge_gap: lgap,
+            noverlap,
+            gap,
+            nsize,
+            clusters: cluster_map(g, &scope),
+        };
+        crate::layout::neato::constrained_majorization_ipsep::stress_majorization_cola(
+            &mut graph,
+            n_g,
+            &mut d_coords,
+            &nodes,
+            ndim,
+            model,
+            maxiter,
+            &mut opt,
             st.epsilon,
             &mut streams.drand48,
             &mut streams.rand,
@@ -1219,6 +1271,90 @@ fn is_a_cluster(g: &Graph, path: &[usize]) -> bool {
         Some(v) => crate::common::map_bool(v),
         None => false,
     }
+}
+
+/// `cluster_map` (neatoinit.c:198-245) — the IPSEPCOLA cluster membership.
+/// Every ROOT subgraph whose name starts `cluster` contributes its nodes (in
+/// `agfstnode` order, i.e. the model's local walk); the remaining nodes are
+/// the "top level".  C runs this on the COMPONENT graph `g`: the member scan
+/// compares `AGSEQ` against `agfstnode(g)`, so a cluster node outside the
+/// component leaves `ind == agnnodes(g)` and `bitarray_set` (neatoinit.c:230)
+/// trips `util/bitarray.h:81` — every multi-component graph with a cluster
+/// aborts in the reference.  The indices C stores are component-local, which
+/// is also what the VPSC variable set expects.  A node claimed by two
+/// clusters makes the `ntoplevel` bookkeeping underflow, so the port keeps
+/// that guard as a loud named abort too.
+fn cluster_map(g: &Graph, scope: &Scope) -> crate::layout::neato::quad_prog_vpsc::ClusterData {
+    use crate::layout::neato::quad_prog_vpsc::ClusterData;
+    let nodes = scope.nodes(g);
+    let n = nodes.len();
+    let id_of: std::collections::BTreeMap<usize, usize> =
+        nodes.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let mut assigned = vec![false; n];
+    let mut clusters: Vec<Vec<usize>> = Vec::new();
+    let mut clustersizes: Vec<usize> = Vec::new();
+    let mut nvars = 0usize;
+    for i in 0..g.subgraphs.len() {
+        let path = vec![i];
+        if !is_a_cluster(g, &path) {
+            continue;
+        }
+        let members: Vec<usize> = g
+            .iter_local_nodes(&path)
+            .map(|(id, _)| {
+                // C scans agfstnode(g) for the cluster node's AGSEQ and falls
+                // through with ind == agnnodes(g); bitarray_set then trips the
+                // bounds assert.  A cluster node outside this component is
+                // therefore a reference abort, not a layout.
+                *id_of.get(&id).unwrap_or_else(|| {
+                    panic!(
+                        concat!(
+                            "neato: cluster_map: bitarray_set: out of bounds access ",
+                            "(neatoinit.c:230; util/bitarray.h:81) — a cluster node is ",
+                            "not in this component; the reference build SIGABRTs here"
+                        )
+                    )
+                })
+            })
+            .collect();
+        nvars += members.len();
+        clustersizes.push(members.len());
+        for &m in &members {
+            assigned[m] = true;
+        }
+        clusters.push(members);
+    }
+    if nvars > n {
+        panic!(
+            "neato: cluster_map: Assertion 'cdata.ntoplevel == agnnodes_z(g) - cdata.nvars' failed (neatoinit.c:241; a node is claimed by two clusters — the reference build SIGABRTs here)"
+        );
+    }
+    let toplevel: Vec<usize> = (0..n).filter(|&i| !assigned[i]).collect();
+    let nclusters = clusters.len();
+    ClusterData {
+        nvars,
+        nclusters,
+        clusters,
+        clustersizes,
+        ntoplevel: n - nvars,
+        toplevel,
+        bb: vec![Default::default(); nclusters],
+    }
+}
+
+/// `ND_width`/`ND_height` per node (inches) for the IPSEPCOLA non-overlap
+/// constraints.  C sizes every node in `neato_init_node_edge`; the port
+/// defers that to the router tables, so the constraint pass builds the two
+/// values it needs through the same `common_init_node` call (the once-per-
+/// font notices keep their single print).
+fn ipsep_node_sizes(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Vec<(f64, f64)> {
+    let ids: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
+    ids.into_iter()
+        .map(|id| {
+            let init = crate::layout::support::nodeinit::common_init_node(g, id, diag, None);
+            (init.poly_w, init.poly_h)
+        })
+        .collect()
 }
 
 /// `add_cluster` (neatoinit.c:434-442) + `addCluster` (:1317-1330): per ROOT

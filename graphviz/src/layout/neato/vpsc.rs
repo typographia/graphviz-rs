@@ -86,12 +86,12 @@ struct Blk {
 }
 
 /// `Rectangle` (generate-constraints.h:22-52).
-#[derive(Clone, Copy)]
-struct Rect {
-    min_x: f64,
-    max_x: f64,
-    min_y: f64,
-    max_y: f64,
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Rect {
+    pub min_x: f64,
+    pub max_x: f64,
+    pub min_y: f64,
+    pub max_y: f64,
 }
 
 impl Rect {
@@ -332,20 +332,26 @@ fn unguarded_linear_insert(
 
 // ------------------------------------------------------------------- the solver
 
-struct Vpsc {
+pub struct Vpsc {
     vars: Vec<Var>,
     cons: Vec<Con>,
     blocks: Vec<Blk>,
     /// `Blocks` (a `std::set<Block*>`) in creation order.
     order: Vec<usize>,
     block_time: i64,
+    /// `IncVPSC::cs` — the constraint set the CURRENT solver instance holds
+    /// (global constraints then the pass's overlap constraints).
+    cs: Vec<usize>,
+    /// `IncVPSC::inactive` — persists across `satisfy()` calls; a satisfied
+    /// constraint leaves the list until a split puts it back.
+    inactive: Vec<usize>,
 }
 
 impl Vpsc {
     /// newVariable(i, 1.0, 1.0) (quad_prog_vpsc.c:214): the variables are
     /// made first, with a placeholder desired position; the blocks are built
     /// later, by init_blocks, once the desired positions are known.
-    fn new(n: usize) -> Vpsc {
+    pub(crate) fn new(n: usize) -> Vpsc {
         Vpsc {
             vars: (0..n)
                 .map(|_| Var {
@@ -361,6 +367,8 @@ impl Vpsc {
             blocks: Vec::new(),
             order: Vec::new(),
             block_time: 0,
+            cs: Vec::new(),
+            inactive: Vec::new(),
         }
     }
 
@@ -414,7 +422,7 @@ impl Vpsc {
         self.position(self.cons[c].right) - self.cons[c].gap - self.position(self.cons[c].left)
     }
 
-    fn new_constraint(&mut self, left: usize, right: usize, gap: f64) -> usize {
+    pub(crate) fn new_constraint(&mut self, left: usize, right: usize, gap: f64) -> usize {
         let id = self.cons.len();
         self.cons.push(Con {
             left,
@@ -741,7 +749,12 @@ impl Vpsc {
                 self.merge_across(lb, rb, v);
             } else {
                 split_ctr += 1;
-                assert!(split_ctr <= 10000, "Cycle Error!");
+                assert!(
+                    split_ctr <= 10000,
+                    "neato: Cycle Error! (solve_VPSC.cpp:190 throws \
+                     std::runtime_error; uncaught, the reference build SIGABRTs \
+                     here, rc 134)"
+                );
                 let (c, l, r) = self.split_between(lb, self.cons[v].left, self.cons[v].right);
                 inactive.push(c);
                 self.merge_across(l, r, v);
@@ -750,7 +763,12 @@ impl Vpsc {
         }
         self.cleanup();
         for &c in cs_all {
-            assert!(self.slack(c) >= -TOL, "Unsatisfied constraint");
+            assert!(
+                self.slack(c) >= -TOL,
+                "neato: Unsatisfied constraint (solve_VPSC.cpp:208 throws \
+                 std::runtime_error; uncaught, the reference build SIGABRTs \
+                 here, rc 134)"
+            );
         }
     }
 
@@ -895,19 +913,30 @@ impl Vpsc {
             }
         }
         self.init_blocks(&bb, k);
+        let vars: Vec<usize> = (0..n).collect();
         if k == 0 {
-            self.generate_x(&bb, use_neighbour_lists)
+            self.generate_x(&bb, &vars, use_neighbour_lists)
         } else {
-            self.generate_y(&bb)
+            self.generate_y(&bb, &vars)
         }
     }
 
-    /// `generateXConstraints` (generate-constraints.cpp:146-222)
-    fn generate_x(&mut self, rs: &[Rect], use_neighbour_lists: bool) -> Vec<usize> {
+    /// `generateXConstraints` (generate-constraints.cpp:146-222).  `vars[i]`
+    /// is the variable the i-th rectangle drives — the identity for the
+    /// overlap pass, a cluster member / dummy for the IPSEPCOLA generator.
+    pub(crate) fn generate_x(
+        &mut self,
+        rs: &[Rect],
+        vars: &[usize],
+        use_neighbour_lists: bool,
+    ) -> Vec<usize> {
         let n = rs.len();
         let mut cx = Vec::with_capacity(n);
         let mut events = Vec::with_capacity(2 * n);
         for i in 0..n {
+            // generate-constraints.cpp:152 — the generator sets the desired
+            // position itself
+            self.vars[vars[i]].desired = rs[i].centre_x();
             cx.push(rs[i].centre_x());
             events.push(Event {
                 ty: 0,
@@ -961,13 +990,13 @@ impl Vpsc {
                 if use_neighbour_lists {
                     for u in left_neigh[v].clone() {
                         let sep = (rs[v].width() + rs[u].width()) / 2.0;
-                        let c = self.new_constraint(u, v, sep);
+                        let c = self.new_constraint(vars[u], vars[v], sep);
                         constraints.push(c);
                         ord_remove(&mut right_neigh[u], v);
                     }
                     for u in right_neigh[v].clone() {
                         let sep = (rs[v].width() + rs[u].width()) / 2.0;
-                        let c = self.new_constraint(v, u, sep);
+                        let c = self.new_constraint(vars[v], vars[u], sep);
                         constraints.push(c);
                         ord_remove(&mut left_neigh[u], v);
                     }
@@ -976,13 +1005,13 @@ impl Vpsc {
                     let r = first_below[v];
                     if let Some(l) = l {
                         let sep = (rs[v].width() + rs[l].width()) / 2.0;
-                        let c = self.new_constraint(l, v, sep);
+                        let c = self.new_constraint(vars[l], vars[v], sep);
                         constraints.push(c);
                         first_below[l] = first_below[v];
                     }
                     if let Some(r) = r {
                         let sep = (rs[v].width() + rs[r].width()) / 2.0;
-                        let c = self.new_constraint(v, r, sep);
+                        let c = self.new_constraint(vars[v], vars[r], sep);
                         constraints.push(c);
                         first_above[r] = first_above[v];
                     }
@@ -995,12 +1024,13 @@ impl Vpsc {
         constraints
     }
 
-    /// `generateYConstraints` (generate-constraints.cpp:228-273)
-    fn generate_y(&mut self, rs: &[Rect]) -> Vec<usize> {
+    /// `generateYConstraints` (generate-constraints.cpp:228-273).
+    pub(crate) fn generate_y(&mut self, rs: &[Rect], vars: &[usize]) -> Vec<usize> {
         let n = rs.len();
         let mut cy = Vec::with_capacity(n);
         let mut events = Vec::with_capacity(2 * n);
         for i in 0..n {
+            self.vars[vars[i]].desired = rs[i].centre_y();
             cy.push(rs[i].centre_y());
             events.push(Event {
                 ty: 0,
@@ -1039,13 +1069,13 @@ impl Vpsc {
                 let r = first_below[v];
                 if let Some(l) = l {
                     let sep = (rs[v].height() + rs[l].height()) / 2.0;
-                    let c = self.new_constraint(l, v, sep);
+                    let c = self.new_constraint(vars[l], vars[v], sep);
                     constraints.push(c);
                     first_below[l] = first_below[v];
                 }
                 if let Some(r) = r {
                     let sep = (rs[v].height() + rs[r].height()) / 2.0;
-                    let c = self.new_constraint(v, r, sep);
+                    let c = self.new_constraint(vars[v], vars[r], sep);
                     constraints.push(c);
                     first_above[r] = first_above[v];
                 }
@@ -1055,6 +1085,106 @@ impl Vpsc {
             }
         }
         constraints
+    }
+}
+
+/// The `IncVPSC` lifecycle the IPSEPCOLA environment drives: a fresh solver
+/// instance over the current constraint set (`newIncVPSC`), then repeated
+/// `satisfy()` calls from the majorization loop, or `solve()` for the static
+/// overlap pass.  Variables persist across instances (C's `Variable*` array
+/// outlives every `VPSC`), so the `ins`/`outs` lists survive too.
+impl Vpsc {
+    /// `newVariable(id, desiredPos, weight)` for a slot the solver's block
+    /// set does not cover (the IPSEPCOLA cluster dummies and the temporary
+    /// top-level variables the cluster constraints are remapped off).
+    pub(crate) fn new_var(&mut self, desired: f64, weight: f64) -> usize {
+        let id = self.vars.len();
+        self.vars.push(Var {
+            desired,
+            weight,
+            offset: 0.0,
+            block: usize::MAX,
+            ins: Vec::new(),
+            outs: Vec::new(),
+        });
+        id
+    }
+
+    /// `setVariableDesiredPos`.
+    pub(crate) fn set_desired(&mut self, i: usize, v: f64) {
+        self.vars[i].desired = v;
+    }
+
+    /// `getVariablePos` — `block->posn + offset`.
+    pub(crate) fn pos(&self, i: usize) -> f64 {
+        self.position(i)
+    }
+
+    /// `IncVPSC::IncVPSC(n, vs, m, cs)`: one block per solver variable, its
+    /// position seeded from the desired position, and every constraint
+    /// inactive.
+    pub(crate) fn new_inc(&mut self, solver_n: usize, cs: Vec<usize>) {
+        self.blocks.clear();
+        self.order.clear();
+        self.block_time = 0;
+        for i in 0..solver_n {
+            self.vars[i].offset = 0.0;
+            let b = self.new_block(Some(i));
+            self.order.push(b);
+        }
+        for &c in &cs {
+            self.cons[c].active = false;
+        }
+        self.inactive = cs.clone();
+        self.cs = cs;
+    }
+
+    /// `satisfyVPSC` — `IncVPSC::satisfy()`, the incremental arm.
+    pub(crate) fn satisfy_vpsc(&mut self) {
+        let mut inactive = std::mem::take(&mut self.inactive);
+        let cs_all = self.cs.clone();
+        self.satisfy(&mut inactive, &cs_all);
+        self.inactive = inactive;
+    }
+
+    /// `solveVPSC` — `IncVPSC::solve()`, the cost-descending arm.
+    pub(crate) fn solve_vpsc(&mut self) {
+        let cs_all = self.cs.clone();
+        self.solve(&cs_all);
+        self.inactive = cs_all;
+    }
+
+    /// `remapInConstraints(u, v, dgap)` (csolve_VPSC.cpp:95-103).
+    pub(crate) fn remap_in(&mut self, u: usize, v: usize, dgap: f64) {
+        let ins = std::mem::take(&mut self.vars[u].ins);
+        for &c in &ins {
+            self.cons[c].right = v;
+            self.cons[c].gap += dgap;
+            self.vars[v].ins.push(c);
+        }
+    }
+
+    /// `remapOutConstraints(u, v, dgap)` (csolve_VPSC.cpp:104-112).
+    pub(crate) fn remap_out(&mut self, u: usize, v: usize, dgap: f64) {
+        let outs = std::mem::take(&mut self.vars[u].outs);
+        for &c in &outs {
+            self.cons[c].left = v;
+            self.cons[c].gap += dgap;
+            self.vars[v].outs.push(c);
+        }
+    }
+
+    /// "remove constraints from previous iteration": C deletes the previous
+    /// pass's overlap constraints without unlinking them, so the variables'
+    /// in/out lists would hold dangling pointers; the port models the
+    /// intended removal by dropping the links of every constraint at or
+    /// after `from` (the global constraints keep theirs — they are never
+    /// deleted).
+    pub(crate) fn clear_links_from(&mut self, from: usize) {
+        for v in self.vars.iter_mut() {
+            v.ins.retain(|&c| c < from);
+            v.outs.retain(|&c| c < from);
+        }
     }
 }
 
