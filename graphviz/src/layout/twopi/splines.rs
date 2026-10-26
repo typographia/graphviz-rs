@@ -26,11 +26,9 @@
 //!
 //! The ORTHO arm is LIVE in this build (config.h:292 `#define ORTHO` —
 //! the joint spec's `SharedStageShape` correction of the W1 skeleton's
-//! dead-arm reading): `splines=ortho` dispatches to `orthoEdges`, which
-//! is W3's router — the loud [`LayoutFailure::UnimplementedFeature`]
-//! boundary names it.  `splines=curved` reaches `makeStraightEdges`' bend
-//! arm (`get_cycle_centroid`, routespl.c:989) — unported, the same loud
-//! boundary class (no corpus file sets either spelling).
+//! dead-arm reading): `splines=ortho` dispatches to `orthoEdges`.  The
+//! `splines=curved` bend arm (`get_cycle_centroid`, routespl.c:989) is
+//! ported too, so neither spelling is a boundary.
 
 use crate::cgraph::model::{AttrCat, Bezier, Graph, GraphKind, Spline};
 use crate::common::selfarc::{make_self_edge, SelfArcParams};

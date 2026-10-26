@@ -896,8 +896,8 @@ fn edge_type(ctx: &mut LayoutCtx, s: &str, default: u16) -> u16 {
     } else if s.eq_ignore_ascii_case("no") {
         EDGETYPE_LINE
     } else if s.eq_ignore_ascii_case("ortho") {
-        // the ortho *router* is the dotsplines.c:32 P24 boundary — T6; the
-        // flag itself is recorded here exactly like C
+        // the flag itself is recorded here exactly like C; the router is
+        // dotsplines.c:32's orthoEdges (live)
         EDGETYPE_ORTHO
     } else if s.eq_ignore_ascii_case("polyline") {
         EDGETYPE_PLINE

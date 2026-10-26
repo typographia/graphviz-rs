@@ -39,13 +39,10 @@
 //! The corpus is byte-identical for both (`-Gsplines=curved`: 800 legs,
 //! `-Gsplines=ortho`: 1 000 legs).
 //!
-//! Remaining loud boundary (each names its C anchor when reached):
-//!
-//! * `make_flat_adj_edges`'s aux-graph rerun (dotsplines.c:1175) — the
-//!   recursive dot pipeline over a cloned graph (the region stays one
-//!   boundary even though `dotneato_postprocess` itself landed in T7a:
-//!   [`clone_graph_model`]'s fixed aux declaration set below is the
-//!   recorded deviation to clear first).
+//! `make_flat_adj_edges`'s aux-graph rerun (dotsplines.c:1175-1287) is
+//! ported too: [`make_flat_adj_edges_aux`] runs the recursive dot
+//! pipeline over [`clone_graph_model`]'s aux copy, so the module
+//! carries no loud boundary any more.
 //!
 //! The dotsplines.c:445-465 port-label walk is the T4-R3 coherent-zero
 //! stand-in (see its comment): C's `ED_head_label`/`ED_tail_label`
@@ -206,12 +203,6 @@ const SELF_EDGE_KIND: i32 = 8;
 /// splines.c:372 — beginpath/endpath's OWN `FUDGE` (dotsplines.c:2173's
 /// unrelated `FUDGE 4` is [`FUDGE`]); C's `(FUDGE-2)` side-arm term is 0.
 const SPLINES_FUDGE: f64 = 2.0;
-
-/// The P24 loud boundary (module docs): the run fails, exit 1, zero stdout,
-/// naming the feature and its C anchor.
-fn boundary(feature: &'static str, anchor: &'static str) -> LayoutFailure {
-    LayoutFailure::UnimplementedFeature { feature, anchor }
-}
 
 // -- the C records -----------------------------------------------------------
 
@@ -2853,10 +2844,9 @@ fn make_simple_flat(
 // -- make_flat_adj_edges (dotsplines.c:1129-1288) -----------------------------
 
 /// `make_flat_adj_edges` (dotsplines.c:1129-1288) — all flat edges between
-/// two ADJACENT nodes.  The record-shape warning and the no-port branches
-/// are ported; the aux-graph rerun (cloneGraph → the recursive dot pipeline
-/// → dotneato_postprocess, dotsplines.c:1175-1287) is the P24 boundary —
-/// its `dotneato_postprocess` (postproc.c) is unported (module docs).
+/// two ADJACENT nodes: the record-shape warning, the no-port branches and
+/// the aux-graph rerun (cloneGraph → the recursive dot pipeline →
+/// dotneato_postprocess, dotsplines.c:1175-1287) all run.
 fn make_flat_adj_edges(
     ctx: &mut LayoutCtx,
     g: &mut Graph,
@@ -2981,10 +2971,10 @@ fn clone_graph_model(g: &Graph) -> Graph {
     // therefore undeclared on the aux graph where C would copy it.  The
     // delta is self-consistent (every aux `late_*` read takes its default
     // on both sides for the names C nulls via `setState`, and the aux run
-    // never writes those names) and corpus-unreachable (the aux rerun
-    // itself sits behind the make_flat_adj_edges P24 boundary); a wider
-    // corpus that reaches the aux path should revisit this against
-    // dotsplines.c:801-815 before trusting the bytes.
+    // never writes those names); the aux path IS reachable now that
+    // make_flat_adj_edges' rerun is ported, so a root attribute outside
+    // the fixed set should be revisited against dotsplines.c:801-815
+    // before trusting the bytes.
     for name in NODE_AUX_DECLS {
         auxg.declare_attr(&[], AttrCat::Node, name);
     }

@@ -6,11 +6,9 @@
 //! arm through the landed `make_self_edge`.
 //!
 //! The `edgetype >= EDGETYPE_PLINE` obstacle arm (makeObstacle/Plegal/
-//! Pobsopen/getPath/makeSpline, neatosplines.c:243-585) is the W5 obstacle
-//! increment: the branch raises the loud boundary until it lands (P24; the
-//! corpus's default `splines` resolution is LINE, so the guard never fires
-//! there).  `EDGETYPE_CURVED` stays in the LINE arm (`bend`'s cycle
-//! centroid pending — same increment).
+//! Pobsopen/getPath/makeSpline, neatosplines.c:243-585) is ported
+//! ([`spline_edges_obstacle`]), and `EDGETYPE_CURVED` routes its bend
+//! through the cycle centroid in the LINE arm.
 //!
 //! Indexing: every table here is ROOT-indexed (NodeId / the root edge
 //! arena) — the engine's ND_coord table is root-indexed too, and a node
