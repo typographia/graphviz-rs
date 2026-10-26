@@ -302,6 +302,16 @@ fn late_nnstring<'a>(value: Option<&'a str>, default: &'a str) -> &'a str {
 
 // ------------------------------------------------------- string canonical
 
+/// `agstrcanon` for an object's NAME: an HTML-spelled id prints as `<name>`
+/// (write.c:209-213, output.c:146-148).
+fn canon_name(name: &str, html: bool) -> String {
+    if html {
+        format!("<{name}>")
+    } else {
+        agstrcanon(name)
+    }
+}
+
 /// `_agstrcanon` (write.c:113-204): the exact text `write_plain` emits for a
 /// name or label; HTML-like values print as `<...>` (handled by callers via
 /// `agcanonhtmlstr`, write.c:209).
@@ -877,6 +887,9 @@ enum ShapeInfo {
 struct NodeGeom {
     id: NodeId,
     name: String,
+    /// `aghtmlstr(name)`: `write_plain` prints such a name as `<…>`
+    /// (output.c:146-148, `agstrcanon`).
+    name_html: bool,
     /// `ND_pos` — inches (the `pos` attribute divided by 72).
     pos: Pt,
     /// `ND_coord` — points.
@@ -4978,6 +4991,7 @@ fn init_node(g: &Graph, id: NodeId, graph_name: &str, rankdir: u8, latin1: bool)
     let mut n = NodeGeom {
         id,
         name: node.name.clone(),
+        name_html: node.html,
         pos: Pt::default(),
         coord: Pt::default(),
         width,
@@ -5886,7 +5900,7 @@ fn write_plain(
             continue;
         }
         put(w, "node ")?;
-        put(w, &agstrcanon(&n.name))?;
+        put(w, &canon_name(&n.name, n.name_html))?;
         put(w, " ")?;
         put(w, &printdouble(ps2inch(n.coord.x)))?;
         put(w, " ")?;
@@ -5926,7 +5940,10 @@ fn write_plain(
             let spline_points: usize = spl.iter().map(|b| b.list.len()).sum();
             put(w, "edge")?;
             put(w, " ")?;
-            put(w, &agstrcanon(&model.nodes[e.tail].name))?;
+            put(
+                w,
+                &canon_name(&model.nodes[e.tail].name, model.nodes[e.tail].name_html),
+            )?;
             // `plain-ext` appends the endpoint's port when the attribute is
             // non-empty (output.c:176-181, `writenodeandport` output.c:122-126)
             if ext
@@ -5936,7 +5953,10 @@ fn write_plain(
                 put(w, &agstrcanon(port))?;
             }
             put(w, " ")?;
-            put(w, &agstrcanon(&model.nodes[e.head].name))?;
+            put(
+                w,
+                &canon_name(&model.nodes[e.head].name, model.nodes[e.head].name_html),
+            )?;
             if ext
                 && let Some(port) = g.edge_attr(&[], e.index, "headport").filter(|p| !p.is_empty())
             {

@@ -42,6 +42,17 @@ fn err(src: &str) -> LexError {
     }
 }
 
+/// Lex `src` to the end and return the end-of-input state: the scanner's line
+/// and column plus `aagerror`'s start-condition note (`None` when the input
+/// ended in `INITIAL`).  C's flex scanner ends the scan at EOF inside a
+/// string or comment instead of raising a scanner error; only the parser's
+/// rejection of the EOF lookahead makes `aagerror` print the note.
+fn eof_state(src: &str) -> (usize, usize, Option<String>) {
+    let mut lx = Lexer::new(src);
+    while lx.next_tok().expect("unexpected lex error") != Tok::Eof {}
+    (lx.line(), lx.column(), lx.eof_detail().map(str::to_string))
+}
+
 use Tok::{Colon, Comma, Eq, Id, LBrace, LBracket, Num, RBrace, RBracket, Semi, Str};
 
 // ---------------------------------------------------------------- identifiers
@@ -246,12 +257,17 @@ fn adjacent_strings_are_not_joined() {
 }
 
 #[test]
-fn unterminated_string_is_an_error_with_position() {
-    let e = err("\"abc");
-    assert!(e.msg.contains("quoted string"), "{}", e.msg);
-    assert!(e.to_string().contains("line 1"), "{}", e);
-    let e = err("x\n\"abc");
-    assert_eq!(e.line, 2, "{}", e.msg);
+fn unterminated_string_ends_the_scan_with_the_qstring_note() {
+    // flex ends the scan at EOF in `qstring` (token 0); the note is what
+    // `aagerror` adds when the parser rejects that EOF lookahead.
+    let (line, _, detail) = eof_state("\"abc");
+    assert_eq!(line, 1);
+    let detail = detail.expect("qstring note");
+    assert!(detail.contains("quoted string"), "{detail}");
+    assert!(detail.contains("String starting:\"abc"), "{detail}");
+    let (line, _, detail) = eof_state("x\n\"abc");
+    assert_eq!(line, 2);
+    assert!(detail.expect("qstring note").contains("quoted string"));
 }
 
 // ----------------------------------------------------------------- html labels
@@ -276,10 +292,12 @@ fn html_labels_strip_only_the_outer_brackets() {
 }
 
 #[test]
-fn unterminated_html_is_an_error_with_position() {
-    let e = err("x\n<abc");
-    assert!(e.msg.contains("HTML"), "{}", e.msg);
-    assert_eq!(e.line, 2, "{}", e.msg);
+fn unterminated_html_ends_the_scan_with_the_hstring_note() {
+    let (line, _, detail) = eof_state("x\n<abc");
+    assert_eq!(line, 2);
+    let detail = detail.expect("hstring note");
+    assert!(detail.contains("HTML"), "{detail}");
+    assert!(detail.contains("String starting:<abc"), "{detail}");
 }
 
 // ------------------------------------------------------------------- comments
@@ -306,10 +324,10 @@ fn comments_are_skipped() {
 }
 
 #[test]
-fn unterminated_comment_is_an_error_with_position() {
-    let e = err("x\n/* still open");
-    assert!(e.msg.contains("comment"), "{}", e.msg);
-    assert_eq!(e.line, 2, "{}", e.msg);
+fn unterminated_comment_ends_the_scan_with_the_comment_note() {
+    let (line, _, detail) = eof_state("x\n/* still open");
+    assert_eq!(line, 2);
+    assert!(detail.expect("comment note").contains("comment"));
 }
 
 // ----------------------------------------------------------- `#` / cpp lines
@@ -643,9 +661,9 @@ fn illegal_char_error_has_line_and_col() {
 /// Found by differential fuzzing against the upstream flex rules: the error for
 /// an unterminated `/*...*/` must count the newlines inside the comment.
 #[test]
-fn unterminated_comment_error_counts_its_newlines() {
-    let e = err("a\n/* one\ntwo");
-    assert_eq!((e.line, e.col), (3, 4), "{}", e.msg);
+fn unterminated_comment_counts_its_newlines() {
+    let (line, col, _) = eof_state("a\n/* one\ntwo");
+    assert_eq!((line, col), (3, 4));
 }
 
 /// Found by differential fuzzing: scan.l stores a `#line` file name only when

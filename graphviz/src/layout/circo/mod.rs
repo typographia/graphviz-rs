@@ -392,38 +392,104 @@ fn circo_layout_components(
     Ok(())
 }
 
-/// `circomps` (circularinit.c:95-158) — the derived graph and its
-/// components.  Pass 1 creates a derived node per original (nothing is
-/// pre-set, so nothing is skipped); pass 2 walks the per-tail original
+/// \`circomps\` (circularinit.c:95-158) — the derived graph and its
+/// components.  Pass 1 creates a derived node per original NAME (nothing
+/// is pre-set, so nothing is skipped); pass 2 walks the per-tail original
 /// edges and keeps one strict-undirected edge per class (self-loops gated,
-/// the reverse-direction probe collapses); `ccomps` splits; the manual
+/// the reverse-direction probe collapses); \`ccomps\` splits; the manual
 /// induce's RESULT is the induced edge set.
 fn circomps(g: &Graph, rows: &Tables) -> (Derived, Vec<DComponent>) {
     let n = g.iter_nodes().count();
     // pass 1 (circularinit.c:108-113): makeDerivedNode per original, in
-    // creation order, copying the init-fitted sizes (circularinit.c:79-81)
-    let mut dg = Derived {
-        nodes: (0..n)
-            .map(|id| DNode::new(id, rows.nodes[id].lw, rows.nodes[id].rw, rows.nodes[id].ht))
-            .collect(),
-        edges: Vec::new(),
-    };
-    // pass 2 (:115-123): per node per out-edge in the per-tail walk —
-    // `dt != dh` gates the original's self-loops out
-    let mut pair: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
-    for i in crate::layout::twopi::per_tail_edge_walk(g) {
-        let e = &g.edges[i];
-        let (dt, dh) = (e.tail as u32, e.head as u32);
-        if dt != dh {
-            dedge_find_or_create(&mut dg, &mut pair, dt, dh);
+    // creation order, copying the init-fitted sizes (circularinit.c:79-81).
+    //
+    // The derived node's key is \`agnameof(v)\` — the RAW text with the html
+    // flag dropped, because \`agnode(dg, name, 1)\` re-dups it as a PLAIN
+    // string (id.c:52-53).  So an HTML id and its plain spelling COLLIDE in
+    // the strict derived graph, and the collision re-runs makeDerivedNode
+    // on the EXISTING node: \`agbindrec\` is a no-op (rec.c:99-107), the
+    // \`ND_alg\`/\`ND_pos\` allocations are REPLACED (a fresh zeroed position)
+    // and \`ORIGN(n)\` is OVERWRITTEN (circularinit.c:76-83).  The derived
+    // node therefore represents the LAST original of that name, and the
+    // earlier aliases keep their init position (0,0) — \`copyPosns\` writes
+    // ORIGN only (:179-189).
+    let mut dn_of: Vec<u32> = vec![0; n];
+    let mut by_name: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+    let mut nodes: Vec<DNode> = Vec::new();
+    for (v, node) in g.iter_nodes() {
+        let (lw, rw, ht) = (rows.nodes[v].lw, rows.nodes[v].rw, rows.nodes[v].ht);
+        let name = node.name.as_str();
+        if let Some(&d) = by_name.get(name) {
+            dn_of[v] = d;
+            nodes[d as usize] = DNode::new(v, lw, rw, ht);
+        } else {
+            let d = nodes.len() as u32;
+            by_name.insert(name, d);
+            dn_of[v] = d;
+            nodes.push(DNode::new(v, lw, rw, ht));
         }
     }
-    // (:150-154): every dg edge gets ED_alg — `edata` with order 0 — done
+    let mut dg = Derived {
+        nodes,
+        edges: Vec::new(),
+    };
+    // the per-tail out-edge walk (\`agfstout(g, v)\`): grouped by tail,
+    // sorted by (head AGSEQ, edge AGSEQ) — twopi::per_tail_edge_walk's
+    // order, kept per tail for the induce loop below
+    let mut by_tail: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (i, e) in g.edges.iter().enumerate() {
+        by_tail[e.tail].push(i);
+    }
+    for list in by_tail.iter_mut() {
+        list.sort_by_key(|&i| (g.edges[i].head, i));
+    }
+    // pass 2 (:115-123): per node per out-edge in the per-tail walk —
+    // \`dt != dh\` gates BOTH the original's true self-loops and the derived
+    // self-loops a name collision creates (\`b -> <b>\`)
+    let mut pair: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
+    for list in &by_tail {
+        for &i in list {
+            let e = &g.edges[i];
+            let (dt, dh) = (dn_of[e.tail], dn_of[e.head]);
+            if dt != dh {
+                dedge_find_or_create(&mut dg, &mut pair, dt, dh);
+            }
+        }
+    }
+    // (:150-154): every dg edge gets ED_alg — \`edata\` with order 0 — done
     // inline by the DEdge constructor.
     // (:126): ccomps(dg, &c_cnt, 0) — discovery order, members creation
     // order (the component subgraphs' node dicts sort by AGSEQ).  The mark
     // + LIFO dfs over the derived adjacency.
-    let comps = derived_ccomps(&dg);
+    let mut comps = derived_ccomps(&dg);
+    // (:129-147) — "replace block nodes with block contents": \`ccomps\`
+    // returns node-only subgraphs (pack/ccomps.c:172), so EVERY component
+    // edge is re-added from each member's ORIGN out-edges.  When an alias
+    // shadows the tail (\`b -> c\` with \`ORIGN\` = \`<b>\`), the pass-2 edge is
+    // NOT re-added and the component loses it.
+    for comp in comps.iter_mut() {
+        let mut seen = vec![false; dg.edges.len()];
+        let mut edges = Vec::new();
+        for &d in &comp.members {
+            let p = dg.nodes[d as usize].orig;
+            for &i in &by_tail[p] {
+                let dh = dn_of[g.edges[i].head];
+                if d == dh {
+                    continue;
+                }
+                let e = *pair
+                    .get(&(d, dh))
+                    .or_else(|| pair.get(&(dh, d)))
+                    .expect("pass 2 created every derived edge");
+                if !seen[e as usize] {
+                    seen[e as usize] = true;
+                    edges.push(e);
+                }
+            }
+        }
+        edges.sort_unstable();
+        comp.edges = edges;
+    }
     (dg, comps)
 }
 

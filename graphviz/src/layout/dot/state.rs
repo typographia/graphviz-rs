@@ -2058,7 +2058,7 @@ mod tests {
         pub fn members(st: &DotState, g: &Graph, gi: GraphIx) -> Vec<VNodeId> {
             let sub = g.subgraph(&st.graph(gi).path);
             (0..g.n_nodes())
-                .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
+                .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
                 .collect()
         }
 

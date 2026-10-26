@@ -1625,7 +1625,7 @@ fn remove_fill(g: &mut Graph, st: &mut DotState) -> Result<(), LayoutFailure> {
     let members: Vec<NodeId> = {
         let sub = g.subgraph(&path);
         (0..g.n_nodes())
-            .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
+            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
             .collect()
     };
     // C's `agdelnode` also drops any USER node that happens to sit in the

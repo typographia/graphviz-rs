@@ -376,8 +376,7 @@ fn scan(
 /// [`Component::members`] carries).
 fn install_members(g: &mut Graph, path: &[usize], members: &[NodeId]) {
     for &m in members {
-        let name = g.node(m).name.clone();
-        g.subgraph_mut(path).nodes.insert(&name, m);
+        g.install_node(path, m);
     }
 }
 
@@ -464,8 +463,8 @@ pub fn node_induce(
             .collect();
         for (head, key) in outs {
             // :30-31 — `agsubnode(g, aghead(e), 0)`: the membership probe
-            let head_name = g.node(head).name.clone();
-            if !g.subgraph(target).nodes.contains_key(&head_name) {
+            let head_key = g.node_key(head);
+            if !g.subgraph(target).nodes.contains_key(&head_key) {
                 continue;
             }
             // :31 `agsubedge(g, e, 1)` — the port's add_edge cflag arm
@@ -533,8 +532,8 @@ fn project_g(
         .iter_local_nodes(subg)
         .map(|(id, _)| id)
         .filter(|&id| {
-            let nm = &g.node(id).name;
-            g.subgraph(comp).nodes.contains_key(nm)
+            let nm = g.node_key(id);
+            g.subgraph(comp).nodes.contains_key(&nm)
         })
         .collect();
     if !members.is_empty() {
@@ -542,8 +541,7 @@ fn project_g(
         let mut path = comp.to_vec();
         path.push(i);
         for id in members {
-            let nm = g.node(id).name.clone();
-            g.subgraph_mut(&path).nodes.insert(&nm, id);
+            g.install_node(&path, id);
         }
         proj = Some(path);
     } else if in_cluster {
@@ -610,8 +608,7 @@ pub fn build_component(
     let mut ordered = members.to_vec();
     ordered.sort_unstable();
     for &id in &ordered {
-        let nm = g.node(id).name.clone();
-        g.subgraph_mut(&path).nodes.insert(&nm, id);
+        g.install_node(&path, id);
     }
     node_induce(g, &path, &ordered, None);
     let mut clusters = Vec::new();

@@ -439,7 +439,7 @@ impl Walk {
         identity.sort_unstable();
         let sub = g.subgraph(path);
         let nodes: Vec<VNodeId> = (0..node_len)
-            .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
+            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
             .collect();
         let mut out = vec![Vec::new(); node_len];
         for e in &sub.edges {

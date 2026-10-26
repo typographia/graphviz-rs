@@ -944,7 +944,7 @@ pub fn scan_graph_mode_scoped(
         // order", which is what the still_there test does here.
         let nodes = scope.nodes(g);
         for &np in &nodes {
-            let still_there = g.subgraph(&scope.path).nodes.contains_key(&g.node(np).name);
+            let still_there = g.subgraph(&scope.path).nodes.contains_key(&g.node_key(np));
             if !still_there {
                 continue; // deleted by an earlier prune
             }

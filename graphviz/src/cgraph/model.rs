@@ -78,6 +78,11 @@ pub type NodeId = usize;
 #[derive(Clone)]
 pub struct Node {
     pub name: String,
+    /// `aghtmlstr(name)`: the name was spelled as an HTML-like token.  C's
+    /// string table keys on (text, is_html) (`refstr_eq`, refstr.c:43-50), so
+    /// `<b>` and `"b"` are DIFFERENT nodes, and `agstrcanon` writes this one
+    /// back as `<b>` (write.c:209-213).
+    pub html: bool,
     pub attrs: AttrList,
 }
 
@@ -357,6 +362,9 @@ pub enum EdgeSlot {
 pub struct Graph {
     pub kind: GraphKind,
     pub name: String,
+    /// `aghtmlstr(name)` for a graph whose name came from an HTML-like token
+    /// (`subgraph <s>`); the writer spells it `<s>`.
+    pub name_html: bool,
     pub strict: bool,
     /// name → [`NodeId`] for the nodes installed in *this* graph, in cdt order
     /// (see the module docs for the lookup/enumeration contract).
@@ -788,12 +796,30 @@ pub mod has_labels {
     pub const EDGE_XLABEL: u8 = 1 << 5;
 }
 
+/// The identity key C uses for a named object: its string table compares the
+/// text AND the HTML-like bit (`refstr_eq`, refstr.c:43-50), so `<b>` and
+/// `"b"` are two entries.  The P13 projection keeps every input character at
+/// or below U+00FF, so a private-use prefix cannot collide with a real name.
+fn id_key(name: &str, html: bool) -> std::borrow::Cow<'_, str> {
+    if html {
+        std::borrow::Cow::Owned(format!("\u{E000}{name}"))
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    }
+}
+
 impl Graph {
     /// `agopen`: a new main graph with the given descriptor.
     pub fn new(kind: GraphKind, name: &str, strict: bool) -> Self {
+        Graph::new_with_html(kind, name, false, strict)
+    }
+
+    /// [`Graph::new`] for a name that came from an HTML-like token.
+    pub fn new_with_html(kind: GraphKind, name: &str, name_html: bool, strict: bool) -> Self {
         Graph {
             kind,
             name: name.to_string(),
+            name_html,
             strict,
             nodes: Dict::new(),
             edges: Vec::new(),
@@ -845,12 +871,23 @@ impl Graph {
     /// the same object, an unnamed one is always new (its local `%<n>` name).
     /// Returns the subgraph's index within `parent`.
     pub fn open_subgraph(&mut self, parent: &[usize], name: Option<&str>) -> usize {
+        self.open_subgraph_html(parent, name, false)
+    }
+
+    /// [`Graph::open_subgraph`] for a name spelled as an HTML-like token: the
+    /// subgraph table keys on (text, is_html), like C's `g_id` over AGIDs.
+    pub fn open_subgraph_html(
+        &mut self,
+        parent: &[usize],
+        name: Option<&str>,
+        name_html: bool,
+    ) -> usize {
         if let Some(nm) = name
             && let Some(i) = self
                 .subgraph(parent)
                 .subgraphs
                 .iter()
-                .position(|s| s.name == nm)
+                .position(|s| s.name == nm && s.name_html == name_html)
         {
             return i;
         }
@@ -878,6 +915,7 @@ impl Graph {
         parent_graph.subgraphs.push(Graph {
             kind,
             name,
+            name_html,
             strict,
             nodes: Dict::new(),
             edges: Vec::new(),
@@ -925,7 +963,7 @@ impl Graph {
         self.node_table
             .iter()
             .enumerate()
-            .filter(|(_, n)| self.nodes.contains_key(&n.name))
+            .filter(|(_, n)| self.nodes.contains_key(&id_key(&n.name, n.html)))
     }
 
     /// [`Graph::iter_live_nodes`] as a mask over the arena (index =
@@ -1007,7 +1045,22 @@ impl Graph {
         self.node_table
             .iter()
             .enumerate()
-            .filter(move |(_, n)| scope.nodes.contains_key(&n.name))
+            .filter(move |(_, n)| scope.nodes.contains_key(&id_key(&n.name, n.html)))
+    }
+
+    /// The `Graph::nodes` key of node `id` (see [`id_key`]): its own name,
+    /// prefixed when the id was spelled as an HTML-like token.  Every
+    /// membership probe must go through this instead of comparing `name`.
+    pub fn node_key(&self, id: NodeId) -> std::borrow::Cow<'_, str> {
+        let n = &self.node_table[id];
+        id_key(&n.name, n.html)
+    }
+
+    /// `agsubnode(g, n, 1)` for a node already in the table: install its
+    /// image into the graph at `path` under [`Graph::node_key`].
+    pub fn install_node(&mut self, path: &[usize], id: NodeId) {
+        let key = self.node_key(id).into_owned();
+        self.subgraph_mut(path).nodes.insert(&key, id);
     }
 
     /// `agsubnode(g, n, 1)`: find `name` in the graph at `path`, then in each
@@ -1016,17 +1069,23 @@ impl Graph {
     /// Lookups probe the cdt tables the way `dtsearch` does — with
     /// move-to-front — so the enumeration order of `nodes` follows C.
     pub fn lookup_node(&mut self, path: &[usize], name: &str) -> Option<NodeId> {
-        if let Some(id) = self.subgraph_mut(path).nodes.get_mtf(name) {
+        self.lookup_node_html(path, name, false)
+    }
+
+    /// [`Graph::lookup_node`] for an HTML-like spelling; see [`id_key`].
+    pub fn lookup_node_html(&mut self, path: &[usize], name: &str, html: bool) -> Option<NodeId> {
+        let key = id_key(name, html);
+        if let Some(id) = self.subgraph_mut(path).nodes.get_mtf(&key) {
             return Some(*id);
         }
         // the nearest ancestor that has the node owns it
         for depth in (0..path.len()).rev() {
-            if let Some(id) = self.subgraph_mut(&path[..depth]).nodes.get_mtf(name) {
+            if let Some(id) = self.subgraph_mut(&path[..depth]).nodes.get_mtf(&key) {
                 let id = *id;
                 // install the image at every level between the owner and the
                 // target (both exclusive of the owner, which already has it)
                 for d in (depth + 1..=path.len()).rev() {
-                    self.subgraph_mut(&path[..d]).nodes.insert(name, id);
+                    self.subgraph_mut(&path[..d]).nodes.insert(&key, id);
                 }
                 return Some(id);
             }
@@ -1040,11 +1099,19 @@ impl Graph {
     /// (`installnodetoroot`). Its own attributes start as a snapshot of the
     /// node-kind defaults in effect at `path` (`agmakeattrs`).
     pub fn add_node(&mut self, path: &[usize], name: &str) -> NodeId {
-        if let Some(id) = self.lookup_node(path, name) {
+        self.add_node_html(path, name, false)
+    }
+
+    /// [`Graph::add_node`] for a name spelled as an HTML-like token; see
+    /// [`id_key`] for why that is a different node from the plain spelling.
+    pub fn add_node_html(&mut self, path: &[usize], name: &str, html: bool) -> NodeId {
+        if let Some(id) = self.lookup_node_html(path, name, html) {
             return id;
         }
+        let key = id_key(name, html);
         let mut node = Node {
             name: name.to_string(),
+            html,
             attrs: AttrList::default(),
         };
         for (n, v, html) in self.default_attrs_html(path, AttrCat::Node) {
@@ -1053,7 +1120,7 @@ impl Graph {
         let id = self.node_table.len();
         self.node_table.push(node);
         for depth in (0..=path.len()).rev() {
-            self.subgraph_mut(&path[..depth]).nodes.insert(name, id);
+            self.subgraph_mut(&path[..depth]).nodes.insert(&key, id);
         }
         id
     }

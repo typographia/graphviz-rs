@@ -273,6 +273,37 @@ fn xlabel_center_int_range_gate_perf_mixed_m() {
     );
 }
 
+/// HTML and plain spellings of one name are DISTINCT cgraph objects
+/// (refstr.c keys on (text, is_html)) but the DERIVED graph is keyed by
+/// `agnameof` alone: `agnode(dg, name, 1)` re-dups the raw text as a PLAIN
+/// string (id.c:52-53), so `<b>` and `b` collapse into one derived node.
+/// The collision re-runs `makeDerivedNode` (circularinit.c:76-83) —
+/// `agbindrec` no-ops, `ND_pos` is re-allocated and `ORIGN` is overwritten
+/// — so the derived node represents the LAST original of that name and
+/// `copyPosns` (:179-189) leaves the earlier aliases at their init (0,0).
+/// The component's edge set is then rebuilt from `ORIGN`'s out-edges only
+/// (:129-147), so a shadowed tail drops the edge and the block falls apart
+/// (both nodes at the origin).  `-Tplain` is excluded: its label column is
+/// the DEV-004 freed-buffer class.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn html_and_plain_names_collapse_in_the_derived_graph() {
+    for src in [
+        "digraph { b; <b> }\n",
+        "digraph { <b>; b }\n",
+        "digraph { b; <b>; c; b -> c }\n",
+        "digraph { <b>; b; c; b -> c }\n",
+        "digraph { b; <b>; c }\n",
+        "digraph { <b> -> b }\n",
+        "digraph { <b> -> b -> c }\n",
+        "digraph { <b>; b; <i>; i; <b> -> <i> }\n",
+    ] {
+        for fmt in ["-Tcanon", "-Tdot", "-Tgv", "-Tsvg"] {
+            assert_same(&["-Kcirco", fmt], src);
+        }
+    }
+}
+
 /// DEV-named no-oracle class (heap-corruption divergence): on
 /// perf-wideflat-m the REFERENCE dies deterministically (3/3 runs) by
 /// glibc `malloc_printerr: double free or corruption (!prev)` — SIGABRT

@@ -196,6 +196,16 @@ pub struct Lexer<'a> {
     error: Option<LexError>,
     /// C `yyextra->Sbuf`: the accumulating `qstring`/`hstring` text.
     sbuf: Vec<u8>,
+    /// True when the current Tok::Eof came from the literal at-sign sentinel
+    /// (GRAPH_EOF_TOKEN), which is a real consumed character with a position
+    /// of its own - unlike a true end of input.
+    eof_sentinel: bool,
+    /// C's end-of-input behaviour inside a start condition: flex ends the
+    /// scan (token 0) instead of reporting a scanner error, and `aagerror`
+    /// only learns the state's note later, when the *parser* rejects the
+    /// lookahead.  Holds that note (`scanning a quoted string …`) once an
+    /// unterminated string or comment has hit end of input.
+    eof_detail: Option<String>,
     /// `chkNum` warnings; upstream prints them to stderr via `agwarningf`.
     /// Drained with [`Lexer::take_warnings`].
     warnings: Vec<String>,
@@ -230,6 +240,8 @@ impl<'a> Lexer<'a> {
             done: false,
             error: None,
             sbuf: Vec::new(),
+            eof_sentinel: false,
+            eof_detail: None,
             warnings: Vec::new(),
             file: None,
             tok_line: 1,
@@ -260,6 +272,18 @@ impl<'a> Lexer<'a> {
                 Err(e)
             }
         }
+    }
+
+    /// `aagerror`'s start-condition note for an end of input reached inside a
+    /// string or comment (see [`Lexer::eof_detail`]); `None` otherwise.
+    pub fn eof_detail(&self) -> Option<&str> {
+        self.eof_detail.as_deref()
+    }
+
+    /// Whether the current Tok::Eof came from the at-sign sentinel (see
+    /// [Lexer::eof_sentinel]).
+    pub fn eof_sentinel(&self) -> bool {
+        self.eof_sentinel
     }
 
     /// 1-based line of the scanner's current position.
@@ -409,17 +433,16 @@ impl<'a> Lexer<'a> {
                 Ok(())
             }
             None => {
-                // aagerror: "scanning a /*...*/ comment (missing '*/? longer
-                // than 16384?)" -- including upstream's unbalanced quote
+                // End of input inside the comment: the scan ends (token 0) and
+                // aagerror's comment note surfaces only if the parser rejects
+                // the EOF lookahead.
                 let rest = self.src.len() - body;
                 self.pos = body;
                 self.advance(rest);
-                Err(self.error_at(
-                    self.pos,
-                    &format!(
-                        "scanning a /*...*/ comment (missing '*/? longer than {YY_BUF_SIZE}?)"
-                    ),
-                ))
+                self.eof_detail = Some(format!(
+                    "scanning a /*...*/ comment (missing '*/? longer than {YY_BUF_SIZE}?)"
+                ));
+                Ok(())
             }
         }
     }
@@ -519,6 +542,7 @@ impl<'a> Lexer<'a> {
             // GRAPH_EOF_TOKEN [@]
             b'@' => {
                 self.pos += 1;
+                self.eof_sentinel = true;
                 Tok::Eof
             }
             // ["]  =>  <qstring>
@@ -748,7 +772,10 @@ impl<'a> Lexer<'a> {
                     self.sbuf.push(b'\n');
                     self.advance(1);
                 }
-                // end of input inside the string: aagerror's qstring case
+                // End of input inside the string.  flex ends the scan (token
+                // 0) rather than raising a scanner error: the parser then
+                // rejects the EOF lookahead and `aagerror` adds the note for
+                // the start condition it is still in (scan.l:164-171).
                 None => {
                     let mut detail = format!(
                         "scanning a quoted string (missing endquote? longer than {YY_BUF_SIZE}?)"
@@ -756,7 +783,8 @@ impl<'a> Lexer<'a> {
                     if let Some(extra) = string_starting('"', &self.sbuf) {
                         detail.push_str(&extra);
                     }
-                    return Err(self.error_at(self.pos, &detail));
+                    self.eof_detail = Some(detail);
+                    return Ok(Tok::Eof);
                 }
                 Some(_) => unreachable!("the run above consumes all other bytes"),
             }
@@ -804,7 +832,8 @@ impl<'a> Lexer<'a> {
                     self.sbuf.push(b'\n');
                     self.advance(1);
                 }
-                // aagerror's hstring case
+                // End of input inside the HTML string — same end-of-scan
+                // behaviour as the qstring case above.
                 None => {
                     let mut detail = format!(
                         "scanning a HTML string (missing '>'? bad nesting? longer than {YY_BUF_SIZE}?)"
@@ -812,7 +841,8 @@ impl<'a> Lexer<'a> {
                     if let Some(extra) = string_starting('<', &self.sbuf) {
                         detail.push_str(&extra);
                     }
-                    return Err(self.error_at(self.pos, &detail));
+                    self.eof_detail = Some(detail);
+                    return Ok(Tok::Eof);
                 }
                 Some(_) => unreachable!("the run above consumes all other bytes"),
             }

@@ -205,7 +205,7 @@ fn interclexp(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, subg: Graph
     let nodes: Vec<VNodeId> = {
         let sub = g.subgraph(&path);
         (0..g.iter_nodes().count())
-            .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
+            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
             .collect()
     };
     for n in nodes {
@@ -446,7 +446,7 @@ pub fn mark_clusters(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: 
     let nodes: Vec<VNodeId> = {
         let sub = g.subgraph(&path);
         (0..g.iter_nodes().count())
-            .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
+            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
             .collect()
     };
     for n in nodes {
@@ -461,7 +461,7 @@ pub fn mark_clusters(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: 
         let members: Vec<VNodeId> = {
             let clust = g.subgraph(&cpath);
             (0..g.iter_nodes().count())
-                .filter(|id| clust.nodes.contains_key(&g.node(*id).name))
+                .filter(|id| clust.nodes.contains_key(&g.node_key(*id)))
                 .collect()
         };
         for n in members {
@@ -546,7 +546,7 @@ pub fn build_skeleton(_ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi
     let members: Vec<VNodeId> = {
         let sub = g.subgraph(&cpath);
         (0..g.iter_nodes().count())
-            .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
+            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
             .collect()
     };
     for v in members {
@@ -616,7 +616,7 @@ pub fn mark_lowclusters(g: &mut Graph, st: &mut DotState, root: GraphIx) {
     let nodes: Vec<VNodeId> = {
         let sub = g.subgraph(&rpath);
         (0..g.iter_nodes().count())
-            .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
+            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
             .collect()
     };
     for n in nodes {
@@ -646,7 +646,7 @@ fn mark_lowcluster_basic(g: &mut Graph, st: &mut DotState, gi: GraphIx) {    for
     let nodes: Vec<VNodeId> = {
         let sub = g.subgraph(&path);
         (0..g.iter_nodes().count())
-            .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
+            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
             .collect()
     };
     for n in nodes {

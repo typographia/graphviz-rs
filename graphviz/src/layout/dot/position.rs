@@ -351,7 +351,7 @@ fn late_int_margin(g: &Graph, st: &DotState, gi: GraphIx) -> i32 {
 /// model-membership probe [`state::members_of`] uses, pointwise.
 fn agcontains(g: &Graph, st: &DotState, gi: GraphIx, n: VNodeId) -> bool {
     let sub = g.subgraph(&st.graph(gi).path);
-    sub.nodes.contains_key(&g.node(n).name)
+    sub.nodes.contains_key(&g.node_key(n))
 }
 
 // ---------------------------------------------------------------------------

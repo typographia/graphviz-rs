@@ -703,7 +703,7 @@ fn holds_edge(g: &Graph, path: &[usize], tail: &VNodeId, head: &VNodeId, key: &s
 /// `agcontains(GD_clust(par)[i], n)` — the membership probe.
 fn is_member(st: &DotState, g: &Graph, gi: GraphIx, id: VNodeId) -> bool {
     let path = st.graph(gi).path.clone();
-    g.subgraph(&path).nodes.contains_key(&g.node(id).name)
+    g.subgraph(&path).nodes.contains_key(&g.node_key(id))
 }
 
 /// `gi`'s arena index + path, and every descendant's (preorder) —

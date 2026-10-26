@@ -492,8 +492,8 @@ fn agcontains_node(st: &DotState, g: &Graph, gi: GraphIx, v: VNodeId) -> bool {
     // `dtsearch` probes by name without materializing it: the cdt Dict
     // hashes the borrowed `&str` (dtstrhash), so the model-owned name is
     // never copied per probe.
-    let name = g.node(v).name.as_str();
-    g.subgraph(&st.graph(gi).path).nodes.contains_key(name)
+    let name = g.node_key(v);
+    g.subgraph(&st.graph(gi).path).nodes.contains_key(&name)
 }
 
 /// `agcontains(g, e)` (obj.c:235-253) for an *edge*: the identity triple is

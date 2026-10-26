@@ -324,7 +324,15 @@ impl<'a> Parser<'a> {
         for w in self.lex.take_warnings() {
             self.warnings.push(w);
         }
-        match self.lex.next_tok() {
+        let tok = self.lex.next_tok();
+        // Warnings raised *while scanning* this token (`chkNum`) print before
+        // anything the parser says about it: C's `agwarningf` writes during
+        // the scan, so they precede the syntax error even when the error is
+        // raised on the token just read.
+        for w in self.lex.take_warnings() {
+            self.warnings.push(w);
+        }
+        match tok {
             Ok(tok) => {
                 self.cur = tok;
                 self.cur_start = self.lookahead_start();
@@ -363,6 +371,17 @@ impl<'a> Parser<'a> {
     /// instead of per token, because every error is raised on the current
     /// lookahead and the lexer has not moved past it.
     fn cur_col(&self) -> usize {
+        // At end of input the lookahead has no text and the scanner records
+        // no position for it, so the column is the scanner's own (one past
+        // the last character) — except for the at-sign sentinel, which is a
+        // real character with a recorded position of its own.
+        if matches!(self.cur, Tok::Eof) {
+            return if self.lex.eof_sentinel() {
+                self.lex.token_column()
+            } else {
+                self.lex.column()
+            };
+        }
         self.lex.token_column()
     }
 
@@ -371,6 +390,15 @@ impl<'a> Parser<'a> {
     /// the literal `@` sentinel — exactly the distinction C's `*yytext` test
     /// makes.
     fn lexeme(&self) -> &str {
+        // `yytext` is the text of the LAST flex pattern that matched, not the
+        // whole token: a quoted atom's closing `"` (and an HTML string's
+        // closing `>`) is its own rule, so C quotes just that character —
+        // `""` reports `near '"'`.
+        match self.cur {
+            Tok::Str(_) => return "\"",
+            Tok::Html(_) => return ">",
+            _ => {}
+        }
         // At end of input the scanner keeps the *previous* token's position
         // (`Lexer::scan` only records it when a token is produced), so recover
         // C's empty `yytext` by checking what the byte at that position is.
@@ -414,6 +442,19 @@ impl<'a> Parser<'a> {
 
     /// `aagerror("syntax error")`: the message quotes the lookahead's text.
     fn syntax_error(&self) -> ParseError {
+        // At end of input there is no text, and C's `aagerror` falls back to
+        // the note for the start condition the scanner is still in — an
+        // unterminated quoted string, HTML string or block comment.
+        if matches!(self.cur, Tok::Eof) {
+            if let Some(detail) = self.lex.eof_detail() {
+                return ParseError {
+                    line: self.lex.line(),
+                    col: self.cur_col(),
+                    msg: format!("syntax error in line {} {}", self.lex.line(), detail),
+                    kind: ErrorKind::Syntax,
+                };
+            }
+        }
         let near = self.lexeme();
         let msg = if near.is_empty() {
             format!("syntax error in line {}", self.lex.line())
@@ -486,10 +527,12 @@ impl<'a> Parser<'a> {
             Tok::Eof => Ok((None, self.src.len())),
             Tok::Id(ref s) if kw_eq(s, "strict") || kw_eq(s, "graph") || kw_eq(s, "digraph") => {
                 self.hdr()?;
-                let close = self.body()?;
-                self.advance()?;
                 // `graph : hdr body {freestack; endgraph;}`: endgraph calls
-                // aglexeof, so whatever follows the root `}` is swallowed.
+                // `aglexeof`, which unputs the `@` sentinel right after the
+                // root `}` — the parser then reads EOF and never scans the
+                // text that follows.  Reading ahead here would raise that
+                // text's warnings (`chkNum`) inside THIS graph's parse.
+                let close = self.body(true)?;
                 Ok((self.root.take(), self.resume_after(close)))
             }
             // `graph : error {graph_error;}`: the graph is discarded.
@@ -537,7 +580,7 @@ impl<'a> Parser<'a> {
             _ => return Err(self.syntax_error()),
         };
         let name = if self.at_atom() {
-            Some(self.atom()?)
+            Some(self.atom_html()?)
         } else {
             None
         };
@@ -546,16 +589,16 @@ impl<'a> Parser<'a> {
     }
 
     /// `startgraph`: `agopen` for the main graph and the root body push.
-    fn startgraph(&mut self, name: Option<String>, kind: GraphKind, strict: bool) {
+    fn startgraph(&mut self, name: Option<(String, bool)>, kind: GraphKind, strict: bool) {
         // agopen maps the (possibly absent) name: an absent one reserves an
         // anonymous id (inserted nowhere — id.c:125-129's `rv && str` guard),
         // a `%`-spelled one goes through the AGRAPH internal map; either way
         // the writer treats it as "no name" (write.c `is_anonymous`).
-        let name = match name {
-            Some(nm) => self.internal_name(IdKind::Graph, &nm),
-            None => self.fresh_identity(),
+        let (name, html) = match name {
+            Some((nm, html)) => (self.internal_name(IdKind::Graph, &nm), html),
+            None => (self.fresh_identity(), false),
         };
-        let mut g = Graph::new(kind, &name, strict);
+        let mut g = Graph::new_with_html(kind, &name, html, strict);
         g.parse_events.push(crate::cgraph::model::ParseEvent::GraphOpen);
         // gvContext() declares a *proto-graph* node default `label = "\N"`
         // (gvc.c: `agattr_text(NULL, AGNODE, "label", NODENAME_ESC)`), and
@@ -576,7 +619,12 @@ impl<'a> Parser<'a> {
 
     /// `body : '{' optstmtlist '}'`. Returns the byte offset of the closing
     /// `}` — the lookahead that ends the graph (see `resume_after`).
-    fn body(&mut self) -> Result<usize, ParseError> {
+    ///
+    /// `root` tells whether this is the main graph's body: `endgraph`'s
+    /// `aglexeof` stops the scanner at the root `}`, while a subgraph body
+    /// continues with the enclosing statement (so its caller needs the
+    /// lookahead shifted past the `}`).
+    fn body(&mut self, root: bool) -> Result<usize, ParseError> {
         if self.cur != Tok::LBrace {
             return Err(self.syntax_error());
         }
@@ -589,7 +637,9 @@ impl<'a> Parser<'a> {
             self.stmt()?;
         }
         let close = self.cur_start;
-        self.advance()?;
+        if !root {
+            self.advance()?;
+        }
         Ok(close)
     }
 
@@ -604,12 +654,12 @@ impl<'a> Parser<'a> {
             Tok::Id(ref s) if kw_eq(s, "subgraph") => self.compound(None)?,
             Tok::LBrace => self.compound(None)?,
             Tok::Id(ref s) if !is_keyword(s) => {
-                let name = self.atom()?;
-                self.compound(Some(name))?;
+                let (name, html) = self.atom_html()?;
+                self.compound(Some((name, html)))?;
             }
             Tok::Num(..) | Tok::Str(_) | Tok::Html(_) => {
-                let name = self.atom()?;
-                self.compound(Some(name))?;
+                let (name, html) = self.atom_html()?;
+                self.compound(Some((name, html)))?;
             }
             _ => return Err(self.syntax_error()),
         }
@@ -623,12 +673,12 @@ impl<'a> Parser<'a> {
     /// reached with the statement's first atom already shifted when the
     /// statement started with one (`graphattrdefs` and `nodelist` share that
     /// shift, and the `=` lookahead tells them apart).
-    fn compound(&mut self, first_atom: Option<String>) -> Result<(), ParseError> {
+    fn compound(&mut self, first_atom: Option<(String, bool)>) -> Result<(), ParseError> {
         if self.cur == Tok::Eq {
             // `attrstmt : graphattrdefs`: `id = id` sets a graph-kind default
             // at the current scope.
             let name = match first_atom {
-                Some(name) => name,
+                Some((name, _)) => name,
                 None => return Err(self.syntax_error()),
             };
             self.advance()?;
@@ -638,7 +688,7 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         let first = match first_atom {
-            Some(name) => Some(self.node_tail(name)?),
+            Some((name, html)) => Some(self.node_tail(name, html)?),
             None => None,
         };
         self.simple(first)?;
@@ -708,11 +758,11 @@ impl<'a> Parser<'a> {
 
     /// `node : atom [':' atom [':' atom]] {appendnode}`.
     fn node(&mut self) -> Result<NodeItem, ParseError> {
-        let name = self.atom()?;
-        self.node_tail(name)
+        let (name, html) = self.atom_html()?;
+        self.node_tail(name, html)
     }
 
-    fn node_tail(&mut self, name: String) -> Result<NodeItem, ParseError> {
+    fn node_tail(&mut self, name: String, html: bool) -> Result<NodeItem, ParseError> {
         let mut port = None;
         let mut sport = None;
         if self.cur == Tok::Colon {
@@ -732,7 +782,7 @@ impl<'a> Parser<'a> {
             let name = self.internal_name(IdKind::Node, &name);
             let path = self.path();
             let before = self.g().iter_nodes().count();
-            let id = self.g().add_node(&path, &name);
+            let id = self.g().add_node_html(&path, &name, html);
             if self.g().iter_nodes().count() > before {
                 self.g().parse_events.push(crate::cgraph::model::ParseEvent::Node(id));
             }
@@ -753,7 +803,7 @@ impl<'a> Parser<'a> {
         let name = if self.is_kw("subgraph") {
             self.advance()?;
             if self.at_atom() {
-                Some(self.atom()?)
+                Some(self.atom_html()?)
             } else {
                 None
             }
@@ -770,7 +820,7 @@ impl<'a> Parser<'a> {
             return Err(self.syntax_error_with("memory exhausted"));
         }
         self.opensubg(name)?;
-        self.body()?;
+        self.body(false)?;
         // closesubg(): pop, and hand the subgraph to the enclosing body for
         // the pending edge statement.
         let frame = self.stack.pop().expect("subgraph frame");
@@ -779,7 +829,7 @@ impl<'a> Parser<'a> {
     }
 
     /// `opensubg`: `agsubg(ctx->S->g, name, 1)` and the push.
-    fn opensubg(&mut self, name: Option<String>) -> Result<(), ParseError> {
+    fn opensubg(&mut self, name: Option<(String, bool)>) -> Result<(), ParseError> {
         let parent = self.path();
         // An anonymous subgraph reserves its own id (agmapnametoid with a NULL
         // name); a `%`-spelled name goes through the AGRAPH internal map (a
@@ -787,11 +837,11 @@ impl<'a> Parser<'a> {
         // hence to the same object under the same parent); a named one reuses
         // the object an earlier `subgraph name` opened, which the model does
         // by name.
-        let name = match name {
-            Some(nm) => self.internal_name(IdKind::Graph, &nm),
-            None => self.fresh_identity(),
+        let (name, html) = match name {
+            Some((nm, html)) => (self.internal_name(IdKind::Graph, &nm), html),
+            None => (self.fresh_identity(), false),
         };
-        let idx = self.g().open_subgraph(&parent, Some(&name));
+        let idx = self.g().open_subgraph_html(&parent, Some(&name), html);
         self.g().parse_events.push(crate::cgraph::model::ParseEvent::SubgraphOpen);
         let mut path = parent;
         path.push(idx);

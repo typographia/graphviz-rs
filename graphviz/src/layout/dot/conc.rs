@@ -240,7 +240,7 @@ fn agcontains(g: &Graph, st: &DotState, gi: GraphIx, n: VNodeId) -> bool {
         return false;
     }
     let sub = g.subgraph(&st.graph(gi).path);
-    sub.nodes.contains_key(&g.node(n).name)
+    sub.nodes.contains_key(&g.node_key(n))
 }
 
 /// `rebuild_vlists` (conc.c:137-200) — re-derive the cluster's rank windows

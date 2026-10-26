@@ -111,7 +111,7 @@ pub fn decompose(_ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, gi: GraphIx
     let nodes: Vec<VNodeId> = {
         let sub = g.subgraph(&path);
         (0..g.iter_nodes().count())
-            .filter(|id| sub.nodes.contains_key(&g.node(*id).name))
+            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
             .collect()
     };
     for n in nodes {

@@ -281,11 +281,11 @@ impl Structure {
 
 /// `agnameof(g)` of the model: `None` for compiler-local (`%`-prefixed)
 /// names, exactly like write.c's `is_anonymous` treatment.
-fn graph_name(g: &Graph) -> Option<&str> {
+fn graph_name(g: &Graph) -> Option<(&str, bool)> {
     if g.is_anonymous() {
         None
     } else {
-        Some(&g.name)
+        Some((&g.name, g.name_html))
     }
 }
 
@@ -496,7 +496,7 @@ impl<'a> Writer<'a> {
                 ""
             }
         };
-        let name: Option<&str> = graph_name(root.subgraph(&self.tree.graphs[g].path));
+        let name = graph_name(root.subgraph(&self.tree.graphs[g].path));
         let mut sep = " ";
         if name.is_none() {
             sep = "";
@@ -509,8 +509,8 @@ impl<'a> Writer<'a> {
             self.put(kind)?;
             self.put("graph ")?;
         }
-        if let Some(name) = name {
-            let canon = self.canonstr(name, false);
+        if let Some((name, html)) = name {
+            let canon = self.canonstr(name, html);
             self.put(&canon)?;
         }
         self.put(sep)?;
@@ -731,7 +731,8 @@ impl<'a> Writer<'a> {
     /// `write_nodename` (write.c:515-530).
     fn write_nodename(&mut self, n: NodeId) -> io::Result<()> {
         let root: &'a Graph = self.root;
-        let canon = self.canonstr(&root.node(n).name, false);
+        let node = root.node(n);
+        let canon = self.canonstr(&node.name, node.html);
         self.put(&canon)
     }
 

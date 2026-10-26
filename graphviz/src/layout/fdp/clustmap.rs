@@ -102,10 +102,9 @@ fn clust_node(
     // :730 — find-or-create in the ROOT
     let cn = g.add_node(&[], &name);
     // :733 — agsubnode(cg, cn, 1): into the cluster's own dict
-    g.subgraph_mut(cg).nodes.insert(&name, cn);
+    g.install_node(cg, cn);
     // :734 — agsubnode(clg, n, 1): the original is parked for deletion
-    let orig_name = g.node(n).name.clone();
-    g.subgraph_mut(clg).nodes.insert(&orig_name, n);
+    g.install_node(clg, n);
     originals.push(n);
     // SET_CLUST_NODE(cn) (macros.h:22) — the mark the scan skip, the
     // deriveGraph node loop, setClustNodes and the emit side all read
@@ -177,7 +176,7 @@ pub(crate) fn process_cluster_edges(
     let nodes: Vec<NodeId> = g
         .iter_nodes()
         .map(|(id, _)| id)
-        .filter(|id| g.subgraph(&[]).nodes.contains_key(&g.node(*id).name))
+        .filter(|id| g.subgraph(&[]).nodes.contains_key(&g.node_key(*id)))
         .collect();
     for n in nodes {
         if st.clust_node.get(n).copied().unwrap_or(false) {
