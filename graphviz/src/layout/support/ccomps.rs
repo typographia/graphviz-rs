@@ -494,6 +494,147 @@ pub struct CcComponent {
     pub members: Vec<NodeId>,
 }
 
+/// A component SUBGRAPH materialized in the model — C's `ccs[i]`
+/// (`agsubg(g, "_cc_<i>", 1)`, ccomps.c:471-479) after
+/// `unionNodes`/`graphviz_node_induce`/`subGInduce` have filled it.
+///
+/// The subgraph is a transient object: `doDot` deletes every one of them at
+/// dotinit.c:501-504, so it must never survive a layout run.  The pack wave
+/// builds it because `dotLayout(sg)` reads the component through it — its
+/// node list (`agfstnode`), its induced edge set (`agfstout`) and its
+/// projected cluster tree.
+#[derive(Clone, Debug)]
+pub struct ComponentView {
+    /// Path from the root graph to the component subgraph (C's `Agraph_t*`).
+    pub path: Vec<usize>,
+    /// The projected CLUSTERS in creation order: `(component cluster path,
+    /// original cluster path)` — C's `orig` record that `mapClust` reads
+    /// (ccomps.c:355-365).  Every projected cluster is listed, nested ones
+    /// included, because `copyCluster` recurses through the tree.
+    pub clusters: Vec<(Vec<usize>, Vec<usize>)>,
+}
+
+/// `projectG` (ccomps.c:368-392): project `subg` onto the component `comp`
+/// — the nodes of `subg` that the component holds, plus their induced
+/// edges (`graphviz_node_induce(proj, subg)`) and `subg`'s own attributes
+/// (`agcopyattr`).  A cluster with no members is still created when
+/// `in_cluster` (C keeps the empty skeleton so the nesting survives).
+/// Returns the projected path, or `None` (C's NULL).
+fn project_g(
+    g: &mut Graph,
+    subg: &[usize],
+    comp: &[usize],
+    in_cluster: bool,
+    map: &mut Vec<(Vec<usize>, Vec<usize>)>,
+) -> Option<Vec<usize>> {
+    let name = g.subgraph(subg).name.clone();
+    let mut proj: Option<Vec<usize>> = None;
+    let members: Vec<NodeId> = g
+        .iter_local_nodes(subg)
+        .map(|(id, _)| id)
+        .filter(|&id| {
+            let nm = &g.node(id).name;
+            g.subgraph(comp).nodes.contains_key(nm)
+        })
+        .collect();
+    if !members.is_empty() {
+        let i = g.open_subgraph(comp, Some(&name));
+        let mut path = comp.to_vec();
+        path.push(i);
+        for id in members {
+            let nm = g.node(id).name.clone();
+            g.subgraph_mut(&path).nodes.insert(&nm, id);
+        }
+        proj = Some(path);
+    } else if in_cluster {
+        let i = g.open_subgraph(comp, Some(&name));
+        let mut path = comp.to_vec();
+        path.push(i);
+        proj = Some(path);
+    }
+    if let Some(ref path) = proj {
+        let ordered: Vec<NodeId> = g.iter_local_nodes(path).map(|(id, _)| id).collect();
+        node_induce(g, path, &ordered, Some(subg));
+        g.copy_own_attrs(subg, path);
+        if is_cluster(g, path) {
+            map.push((path.clone(), subg.to_vec()));
+        }
+    }
+    proj
+}
+
+/// `subgInduce` (ccomps.c:394-410): walk `root`'s subgraph tree, projecting
+/// each onto `target` and recursing into the projection.  `skip` holds the
+/// component subgraphs already created (`GD_cc_subg`, :397 — the walk never
+/// projects a component into another component).
+fn subg_induce(
+    g: &mut Graph,
+    root: &[usize],
+    target: &[usize],
+    in_cluster: bool,
+    skip: &[usize],
+    map: &mut Vec<(Vec<usize>, Vec<usize>)>,
+) {
+    let children = g.subgraph(root).subgraphs.len();
+    for i in 0..children {
+        if root.is_empty() && skip.contains(&i) {
+            continue; // GD_cc_subg
+        }
+        let mut subg = root.to_vec();
+        subg.push(i);
+        if let Some(proj) = project_g(g, &subg, target, in_cluster, map) {
+            let in_cl = in_cluster || is_cluster(g, &subg);
+            subg_induce(g, &subg, &proj, in_cl, skip, map);
+        }
+    }
+}
+
+/// Materialize one `cccomps` component as the model subgraph C's
+/// `doDot` pack branch lays out: `agsubg(g, "_cc_<i>", 1)`, the member
+/// install (`unionNodes`, ccomps.c:322-335), `graphviz_node_induce(out,
+/// NULL)` (:476) and `subGInduce(g, out)` (:477).  `created` lists the
+/// component subgraph indices already opened (the `GD_cc_subg` skip set).
+///
+/// The member install order is `agfstnode(out)`'s: the subgraph's node list
+/// is AGSEQ-ordered, i.e. creation order (`NodeId`), NOT the walk order
+/// `CcComponent::members` records.
+pub fn build_component(
+    g: &mut Graph,
+    index: usize,
+    members: &[NodeId],
+    created: &[usize],
+) -> ComponentView {
+    let name = format!("_cc_{index}");
+    let sub = g.open_subgraph(&[], Some(&name));
+    let path = vec![sub];
+    let mut ordered = members.to_vec();
+    ordered.sort_unstable();
+    for &id in &ordered {
+        let nm = g.node(id).name.clone();
+        g.subgraph_mut(&path).nodes.insert(&nm, id);
+    }
+    node_induce(g, &path, &ordered, None);
+    let mut clusters = Vec::new();
+    // `GD_cc_subg(out) = 1` (ccomps.c:474) is set BEFORE the projection walk,
+    // so the component itself is skipped along with the earlier ones — a
+    // component never projects into itself.
+    let mut skip = created.to_vec();
+    skip.push(sub);
+    subg_induce(g, &[], &path, false, &skip, &mut clusters);
+    ComponentView { path, clusters }
+}
+
+/// `agdelete(g, ccs[i])` (dotinit.c:501-504): drop the component subgraphs.
+/// They are the root's LAST children in creation order, so removing them in
+/// descending index order keeps every earlier path valid.
+pub fn delete_components(g: &mut Graph, views: &[ComponentView]) {
+    let mut ixs: Vec<usize> = views.iter().map(|v| v.path[0]).collect();
+    ixs.sort_unstable();
+    for i in ixs.into_iter().rev() {
+        g.subgraphs.remove(i);
+    }
+}
+
 /// A node of the DERIVED graph (ccomps.c:218-299 `deriveGraph`): a top-level
 /// cluster stands for all of its members, every other node for itself.
 enum DNode {

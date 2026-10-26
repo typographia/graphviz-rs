@@ -1449,6 +1449,31 @@ impl Graph {
         }
     }
 
+    /// `agcopyattr(old, new)`'s GRAPH half (attr.c:213-232): copy every
+    /// value in `from`'s OWN dict onto `to`, keeping the HTML bit — C's
+    /// `agxset(newobj, sym, agxget(oldobj, sym))` per `agfstattr` entry.
+    /// `cccomps`' `projectG` (ccomps.c:378-380) is the live caller: a
+    /// projected cluster takes the original cluster's own attributes.  The
+    /// target keeps its own snapshot (`agsubg`'s `agmakeattrs`, model.rs
+    /// `open_subgraph`) for every name the source does not carry.
+    pub fn copy_own_attrs(&mut self, from: &[usize], to: &[usize]) {
+        let defs: Vec<(String, String, bool)> = self
+            .subgraph(from)
+            .attrs
+            .own
+            .iter()
+            .map(|d| (d.name.clone(), d.defval.clone(), d.html))
+            .collect();
+        let target = self.subgraph_mut(to);
+        for (name, val, html) in defs {
+            if html {
+                target.attrs.own.set_html(&name, &val);
+            } else {
+                target.attrs.own.set(&name, &val);
+            }
+        }
+    }
+
     /// `agget(n, name)`: the node's own value (seeded from the defaults in
     /// effect when it was created). `None` when the name is undeclared.
     pub fn node_attr(&self, id: NodeId, name: &str) -> Option<&str> {

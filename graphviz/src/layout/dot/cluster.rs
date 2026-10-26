@@ -214,7 +214,7 @@ fn interclexp(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, subg: Graph
         // agfstedge/agnxtedge over dot_root(subg) (cluster.c:160-162): the
         // out-edges in dict order, then the in-edges (self-loops only once,
         // as out-edges); the subg path only feeds the containment filter
-        for e in incident_edges(g, n) {
+        for e in incident_edges(st, g, n) {
             // agcontains(subg, e): the edge is installed in subg
             if subg_contains_edge(g, &path, e) {
                 continue;
@@ -305,30 +305,21 @@ fn mergeable_class2(st: &DotState, prev: Option<EdgeIx>, e: EdgeIx) -> bool {
     }
 }
 
-/// `agfstedge`/`agnxtedge` (edge.c:89-116) over the ROOT graph — C walks
-/// `dot_root(subg)`'s incident edges (cluster.c:160-162), not the subgraph's
-/// own edge images: the out-edges in `(head AGSEQ, edge AGSEQ)` order, then
-/// the in-edges (self loops excluded — they already appeared as out-edges).
-/// The root level holds every edge identity (`installedge` installs up the
-/// chain, model.rs), so `g.edges` indexes the arena directly and only the
-/// `agcontains(subg, e)` filter below decides membership.
-fn incident_edges(g: &Graph, n: VNodeId) -> Vec<EdgeIx> {
-    let mut out: Vec<EdgeIx> = g
-        .edges
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| e.tail == n)
-        .map(|(i, _)| i)
-        .collect();
-    out.sort_by_key(|&i| (g.edges[i].head, i));
-    let mut inn: Vec<EdgeIx> = g
-        .edges
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| e.head == n && e.tail != n)
-        .map(|(i, _)| i)
-        .collect();
-    inn.sort_by_key(|&i| (g.edges[i].tail, i));
+/// `agfstedge`/`agnxtedge` (edge.c:89-116) over `dot_root(subg)` — C walks
+/// THAT graph's incident edges (cluster.c:160-162), not the subgraph's own
+/// edge images and not the model root: the out-edges in `(head AGSEQ, edge
+/// AGSEQ)` order, then the in-edges (self loops excluded — they already
+/// appeared as out-edges).  For a plain run `dot_root` is the model root,
+/// so the walk is every root edge; for a packed component it is the
+/// component subgraph, so a root edge that the component did not induce
+/// (the collision case's `x->y` in the `{x}` component) is invisible here,
+/// exactly as in C.  The `agcontains(subg, e)` filter below still decides
+/// the CLUSTER's membership on top of that.
+fn incident_edges(st: &DotState, g: &Graph, n: VNodeId) -> Vec<EdgeIx> {
+    let gi = st.dot_root();
+    let mut out = state::graph_out_edges(st, g, gi, n);
+    let mut inn = state::graph_in_edges(st, g, gi, n);
+    inn.retain(|&e| st.edge[e].tail != n);
     out.extend(inn);
     out
 }

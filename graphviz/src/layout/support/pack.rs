@@ -1117,36 +1117,39 @@ fn compute_bb(st: &mut DotState, g: &Graph, gi: GraphIx, layout: &ModelLayout) {
         }
         // utils.c:662-684 — the out-edge splines and the set label records
         for e in state::graph_out_edges(st, g, gi, n) {
-            // the caller's emit rows carry ED_spl; an out-of-range row is
-            // the unrouted NULL (the twopi scratch layout is empty at
-            // pack time, exactly C's pack-time shape)
-            let Some(spl) = layout.splines.get(e).and_then(|s| s.as_ref()) else {
+            // ED_spl: the engine record (dot routes before packing, so
+            // `st.edge[e].spl` is live) or the caller's emit row (twopi's
+            // scratch layout is empty at pack time — the pack-time shape);
+            // both absent is C's unrouted NULL
+            let list = st
+                .edge
+                .get(e)
+                .and_then(|x| x.spl.as_ref())
+                .map(|s| &s.list)
+                .or_else(|| layout.splines.get(e).and_then(|s| s.as_ref()).map(|s| &s.list));
+            let Some(list) = list else {
                 continue; // utils.c:663-664 — ED_spl == 0
             };
-            for b in &spl.list {
+            for b in list {
                 for &p in &b.list {
                     expand_bp(&mut bb, p);
                 }
             }
-            // the four `set` records, in C's order: label, head, tail, xlabel
-            if let Some(Some(pos)) = layout.edge_label_pos.get(e) {
-                if let Some(l) = &st.edge[e].label {
-                    bb = add_label_bb(bb, *pos, l.dimen, false);
-                }
-            }
-            if let Some(Some(pos)) = layout.head_label_pos.get(e) {
-                if let Some(l) = &st.edge[e].head_label {
-                    bb = add_label_bb(bb, *pos, l.dimen, false);
-                }
-            }
-            if let Some(Some(pos)) = layout.tail_label_pos.get(e) {
-                if let Some(l) = &st.edge[e].tail_label {
-                    bb = add_label_bb(bb, *pos, l.dimen, false);
-                }
-            }
-            if let Some(Some(pos)) = layout.edge_xlabel_pos.get(e) {
-                if let Some(l) = &st.edge[e].xlabel {
-                    bb = add_label_bb(bb, *pos, l.dimen, false);
+            // the four `set` records, in C's order: label, head, tail,
+            // xlabel — the record's own pos when `set` (the dot pack
+            // branch, where `place_vnlabel` already ran), else the emit row
+            for (lab, row) in [
+                (&st.edge[e].label, &layout.edge_label_pos),
+                (&st.edge[e].head_label, &layout.head_label_pos),
+                (&st.edge[e].tail_label, &layout.tail_label_pos),
+                (&st.edge[e].xlabel, &layout.edge_xlabel_pos),
+            ] {
+                let pos = match lab {
+                    Some(l) if l.set => Some(l.pos),
+                    _ => row.get(e).copied().flatten(),
+                };
+                if let (Some(pos), Some(l)) = (pos, lab) {
+                    bb = add_label_bb(bb, pos, l.dimen, false);
                 }
             }
         }
@@ -1408,7 +1411,9 @@ fn shift_edge(layout: &mut ModelLayout, e: EdgeIx, dx: f64, dy: f64) {
         }
     }
 
-    let Some(spl) = &mut layout.splines[e] else {
+    // an out-of-range row is the caller's empty table (dot's pack branch
+    // shifts `st.edge` instead — see `shift_edge_state`)
+    let Some(spl) = layout.splines.get_mut(e).and_then(|s| s.as_mut()) else {
         return;
     };
 
@@ -1416,6 +1421,44 @@ fn shift_edge(layout: &mut ModelLayout, e: EdgeIx, dx: f64, dy: f64) {
     // `list` pointer is shared, so the point writes land in the record's
     // array; the sp/ep writes are made through the record directly.  Both
     // are the same in-place mutation here.
+    for bz in &mut spl.list {
+        for k in 0..bz.list.len() {
+            bz.list[k].0 += dx;
+            bz.list[k].1 += dy;
+        }
+        if bz.sflag != 0 {
+            bz.sp.0 += dx;
+            bz.sp.1 += dy;
+        }
+        if bz.eflag != 0 {
+            bz.ep.0 += dx;
+            bz.ep.1 += dy;
+        }
+    }
+}
+
+/// `shiftEdge`'s engine-record half — the dot pack branch, where `ED_spl`
+/// and the four label records are still the `DotState` rows (the emit rows
+/// are filled after `dotneato_postprocess`).  C's `shiftEdge` moves the one
+/// record it sees; here the same move is applied to the engine rows so both
+/// spellings stay in step.
+fn shift_edge_state(st: &mut DotState, e: EdgeIx, dx: f64, dy: f64) {
+    let edge = &mut st.edge[e];
+    for l in [
+        &mut edge.label,
+        &mut edge.xlabel,
+        &mut edge.head_label,
+        &mut edge.tail_label,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        l.pos.0 += dx;
+        l.pos.1 += dy;
+    }
+    let Some(spl) = &mut edge.spl else {
+        return;
+    };
     for bz in &mut spl.list {
         for k in 0..bz.list.len() {
             bz.list[k].0 += dx;
@@ -1494,6 +1537,7 @@ pub fn shift_graphs(
             if do_splines {
                 for e in state::graph_out_edges(st, g, eg, n) {
                     shift_edge(layout, e, dx, dy);
+                    shift_edge_state(st, e, dx, dy);
                 }
             }
         }

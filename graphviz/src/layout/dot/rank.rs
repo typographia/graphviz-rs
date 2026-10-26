@@ -463,7 +463,7 @@ fn rank_set_class(g: &Graph, st: &mut DotState, gi: GraphIx) -> u8 {
 /// name (`strncasecmp` — ASCII case-insensitive, a shorter name differs),
 /// or a true `cluster` attribute.
 fn is_a_cluster(st: &DotState, g: &Graph, gi: GraphIx) -> bool {
-    if gi == DOT_ROOT {
+    if st.is_main_root(gi) {
         return true; // g == g->root
     }
     let name = g.subgraph(&st.graph(gi).path).name.as_bytes();
@@ -999,14 +999,18 @@ fn xdelete_edge(g: &mut Graph, xst: &mut DotState, e: EdgeIx) {
 fn compile_nodes(g: &Graph, xg: &mut Graph, st: &mut DotState, xst: &mut DotState) {
     // build variables
     xst.last_node = None; // Last_node = NULL
-    for id in 0..st.n_real_nodes {
+    // `agfstnode(g)` — the LAYOUT graph's members, not the whole arena: a
+    // pack component's `dotLayout(sg)` compiles only its own nodes (the
+    // arena keeps every node so NodeIds stay global).
+    let members = state::members_of(st, g, DOT_ROOT);
+    for &id in &members {
         if find(st, id) == id {
             let name = g.node(id).name.clone();
             let xn = make_xnode(xg, xst, &name);
             st.node[id].rep = Some(xn);
         }
     }
-    for id in 0..st.n_real_nodes {
+    for &id in &members {
         if st.node[id].rep.is_none() {
             let r = find(st, id);
             let rep = st.node[r].rep;
@@ -1114,8 +1118,9 @@ fn compile_edges(
     xg: &mut Graph,
     xst: &mut DotState,
 ) -> Result<(), LayoutFailure> {
-    // build edge constraints
-    for n in 0..st.n_real_nodes {
+    // build edge constraints — `agfstnode(g)` over the layout graph
+    let members = state::members_of(st, g, DOT_ROOT);
+    for &n in &members {
         // C reads Xt once per node and its SWAP (rank.c:836) mutates the
         // local — subsequent edges of the same node see the swapped roles
         // (bug-for-bug, see the module docs).
@@ -1365,7 +1370,8 @@ fn readout_levels(st: &mut DotState, g: &Graph, xst: &DotState, ncc: i32) {
         }
         minrk = Some(v);
     }
-    for id in 0..st.n_real_nodes {
+    let members = state::members_of(st, g, DOT_ROOT);
+    for &id in &members {
         let leader = find(st, id);
         let xn = st.node[leader].rep.expect("ND_rep(find(n)) (rank.c:976)");
         st.node[id].rank = xst.node[xn].rank;
@@ -1385,7 +1391,7 @@ fn readout_levels(st: &mut DotState, g: &Graph, xst: &DotState, ncc: i32) {
         }
     }
     if let Some(mr) = &minrk {
-        for id in 0..st.n_real_nodes {
+        for &id in &members {
             st.node[id].rank -= mr[st.node[id].hops as usize];
         }
         /* Non-uniform shifting, so recompute maxrank/minrank of root graph */
@@ -1393,7 +1399,7 @@ fn readout_levels(st: &mut DotState, g: &Graph, xst: &DotState, ncc: i32) {
     } else if st.graph(DOT_ROOT).minrank > 0 {
         /* should never happen */
         let delta = st.graph(DOT_ROOT).minrank;
-        for id in 0..st.n_real_nodes {
+        for &id in &members {
             st.node[id].rank -= delta;
         }
         let (mut minr, mut maxr) = (st.graph(DOT_ROOT).minrank, st.graph(DOT_ROOT).maxrank);

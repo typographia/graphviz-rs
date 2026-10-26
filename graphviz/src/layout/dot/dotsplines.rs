@@ -791,7 +791,7 @@ fn dot_splines_(
     }
     if et == EDGETYPE_CURVED {
         reset_rw(st);
-        if st.graph(DOT_ROOT).has_labels & crate::cgraph::model::has_labels::EDGE_LABEL != 0 {
+        if st.root_has_labels & crate::cgraph::model::has_labels::EDGE_LABEL != 0 {
             ctx.diagnostics.record(
                 DiagLevel::Warn,
                 "edge labels with splines=curved not supported in dot - use xlabels\n",
@@ -809,7 +809,7 @@ fn dot_splines_(
         // virtual-node label pass and `edge_normalize` and lands on the port
         // label block.
         reset_rw(st);
-        if st.graph(DOT_ROOT).has_labels & crate::cgraph::model::has_labels::EDGE_LABEL != 0 {
+        if st.root_has_labels & crate::cgraph::model::has_labels::EDGE_LABEL != 0 {
             set_edge_label_pos(ctx, st, DOT_ROOT)?;
             // orthoEdges(g, true) then warns and drops to useLbls = false
             // (ortho.c:1198-1201)
@@ -1952,9 +1952,10 @@ fn clip_and_install_impl(
     // is `obj->root` (obj.c:187-196): the ROOT graph, not the node's
     // cluster.  [Corrected at T7a: the T6b reading took the cluster, whose
     // bb then grew by the spline points — visible the moment clusters attach
-    // geometry.]  `gi` is the graph dot_splines_ is routing (the root; the
-    // aux-graph recursion runs on its own DotState).
-    let bb_owner = gi;
+    // geometry.]  Under `dotLayout(sg)` that root is the MAIN graph, not the
+    // component being routed, so the accumulation lands on
+    // [`DotState::main_root_bb`] there (C's shared record; see that field).
+    let bb_is_root = st.is_main_root(gi);
     let mut orig = fe;
     while st.edge[orig].to_orig.is_some() && st.edge[orig].edge_type != NORMAL {
         orig = st.edge[orig].to_orig.expect("to_orig checked");
@@ -2046,6 +2047,12 @@ fn clip_and_install_impl(
     let penwidth = crate::layout::dot::compound::late_double_edge(g, orig, "penwidth", 1.0, 0.0);
     let arrowsize = crate::layout::dot::compound::late_double_edge(g, orig, "arrowsize", 1.0, 0.0);
 
+    // the box the routed control points grow: `GD_bb(agraphof(tn))`
+    let mut bb = if bb_is_root {
+        st.graph(gi).bb
+    } else {
+        st.main_root_bb
+    };
     let bez = crate::common::spline::clip_and_install(
         ps,
         &tail_shape,
@@ -2060,9 +2067,15 @@ fn clip_and_install_impl(
         penwidth,
         arrowsize,
         arrowsize,
-        &mut st.graph_mut(bb_owner).bb,
+        &mut bb,
         is_ortho,
     );
+
+    if bb_is_root {
+        st.graph_mut(gi).bb = bb;
+    } else {
+        st.main_root_bb = bb;
+    }
 
     // the install: `new_spline(fe, pn)` allocated the record; C writes
     // newspl->list[i - start] and then records `size = end - start + 4`
@@ -3604,7 +3617,7 @@ fn make_flat_edge(
     let vspace = if r > 0 {
         // dotsplines.c:1559-1562 — one rank further up when the root has
         // edge labels (their vnodes live there)
-        let prevr = if st.graph(DOT_ROOT).has_labels & crate::cgraph::model::has_labels::EDGE_LABEL
+        let prevr = if st.root_has_labels & crate::cgraph::model::has_labels::EDGE_LABEL
             != 0
         {
             r - 2
@@ -3706,7 +3719,7 @@ fn make_line_edge(
     let delr = (st.node[hn].rank - st.node[tn].rank).abs();
     if delr == 1
         || (delr == 2
-            && st.graph(DOT_ROOT).has_labels & crate::cgraph::model::has_labels::EDGE_LABEL != 0)
+            && st.root_has_labels & crate::cgraph::model::has_labels::EDGE_LABEL != 0)
     {
         return (0, hn);
     }
@@ -3826,42 +3839,52 @@ fn ortho_edges(
     sp: &SplineInfoTbl,
     gi: GraphIx,
 ) -> Result<(), LayoutFailure> {
-    let n_nodes = st.n_real_nodes;
-    let coords: Vec<Pt> = (0..n_nodes).map(|n| st.node[n].coord).collect();
-    let sizes: Vec<(f64, f64)> = (0..n_nodes)
-        .map(|n| (st.node[n].lw + st.node[n].rw, st.node[n].ht))
-        .collect();
-    let tails: Vec<usize> = g.edges.iter().map(|e| e.tail).collect();
-    let heads: Vec<usize> = g.edges.iter().map(|e| e.head).collect();
+    // mkMaze (maze.c:466) walks `agfstnode(g)` and orthoEdges' es walk
+    // (ortho.c:1245-1252) `agfstout` — both scoped to the LAYOUT graph, so a
+    // packed component's maze holds only that component's nodes and the
+    // gcell index of a node is its position in that walk, not its arena id.
+    let members = state::members_of(st, g, gi);
+    let mut node_ix = vec![usize::MAX; st.node.len()];
+    let mut coords: Vec<Pt> = Vec::with_capacity(members.len());
+    let mut sizes: Vec<(f64, f64)> = Vec::with_capacity(members.len());
+    for &n in &members {
+        node_ix[n] = coords.len();
+        coords.push(st.node[n].coord);
+        sizes.push((st.node[n].lw + st.node[n].rw, st.node[n].ht));
+    }
+    let tails: Vec<usize> = g.edges.iter().map(|e| node_ix[e.tail]).collect();
+    let heads: Vec<usize> = g.edges.iter().map(|e| node_ix[e.head]).collect();
+    // A non-member edge (never in `walk`) keeps a dummy point; only induced
+    // edges reach the router.
     let tail_pt: Vec<Pt> = g
         .edges
         .iter()
         .enumerate()
-        .map(|(i, e)| {
-            (
-                coords[e.tail].0 + st.edge[i].tail_port.p.0,
-                coords[e.tail].1 + st.edge[i].tail_port.p.1,
-            )
+        .map(|(i, e)| match node_ix[e.tail] {
+            usize::MAX => (0.0, 0.0),
+            t => (
+                coords[t].0 + st.edge[i].tail_port.p.0,
+                coords[t].1 + st.edge[i].tail_port.p.1,
+            ),
         })
         .collect();
     let head_pt: Vec<Pt> = g
         .edges
         .iter()
         .enumerate()
-        .map(|(i, e)| {
-            (
-                coords[e.head].0 + st.edge[i].head_port.p.0,
-                coords[e.head].1 + st.edge[i].head_port.p.1,
-            )
+        .map(|(i, e)| match node_ix[e.head] {
+            usize::MAX => (0.0, 0.0),
+            h => (
+                coords[h].0 + st.edge[i].head_port.p.0,
+                coords[h].1 + st.edge[i].head_port.p.1,
+            ),
         })
         .collect();
     // the es walk (ortho.c:1245-1252): agfstnode order, then agfstout
     let mut walk: Vec<usize> = Vec::with_capacity(g.edges.len());
-    for n in 0..n_nodes {
-        for (i, e) in g.edges.iter().enumerate() {
-            if e.tail == n {
-                walk.push(i);
-            }
+    for n in &members {
+        for i in state::graph_out_edges(st, g, gi, *n) {
+            walk.push(i);
         }
     }
     let input = crate::layout::support::ortho::OrthoInput {
@@ -3917,7 +3940,9 @@ fn make_straight_edges(
         if et == EDGETYPE_CURVED {
             // `bend(dumb, get_cycle_centroid(g, edge_list[0]))` — the centroid
             // is computed before the clip closure borrows `st` mutably
-            let nodes: Vec<usize> = (0..st.n_real_nodes).collect();
+            // `agfstnode(g)` of the LAYOUT graph (routespl.c:904's
+            // `find_all_cycles(g)`/`get_centroid(g)`)
+            let nodes: Vec<usize> = state::members_of(st, g, gi);
             let bb = st.graph(gi).bb;
             let centroid = crate::layout::support::cycles::cycle_centroid(
                 g,
@@ -4064,7 +4089,7 @@ fn make_regular_edge(
                 sl = straight_len(st, hn);
                 // dotsplines.c:1782-1787 — the straight-run threshold is one
                 // higher when the root carries edge labels
-                let thresh = if st.graph(DOT_ROOT).has_labels
+                let thresh = if st.root_has_labels
                     & crate::cgraph::model::has_labels::EDGE_LABEL
                     != 0
                 {

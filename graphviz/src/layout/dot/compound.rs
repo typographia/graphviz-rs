@@ -728,8 +728,8 @@ pub fn dot_compound_edges(
     st: &mut DotState,
 ) -> Result<(), LayoutFailure> {
     let clust_map = mk_clust_map(ctx, g, st);
-    for n in 0..st.n_real_nodes {
-        for e in state::root_out_edges(st, g, n) {
+    for n in state::members_of(st, g, DOT_ROOT) {
+        for e in state::graph_out_edges(st, g, DOT_ROOT, n) {
             make_compound_edge(ctx, g, st, &clust_map, e);
         }
     }

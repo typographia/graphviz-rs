@@ -563,7 +563,7 @@ fn make_lr_constraints(
     // 231-237): `GD_has_labels(g->root) & EDGE_LABEL` — the ROOT's bitmask;
     // `sep[0] = GD_nodesep(g); sep[1] = 5;` vs both nodesep.
     let sep: [i32; 2] =
-        if (st.graph(DOT_ROOT).has_labels & crate::cgraph::model::has_labels::EDGE_LABEL) != 0 {
+        if (st.root_has_labels & crate::cgraph::model::has_labels::EDGE_LABEL) != 0 {
             [nodesep_g, 5]
         } else {
             [nodesep_g, nodesep_g]

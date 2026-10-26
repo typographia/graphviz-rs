@@ -876,6 +876,30 @@ pub struct DotState {
     /// them.  A process static in C — one dot layout per state here, and
     /// graph_init resets it exactly where C does.
     pub edge_labels_done: bool,
+    /// `GD_has_labels(agroot(g))` — the ROOT graph's label bitmask.  C's
+    /// writers spell it `GD_has_labels(agraphof(n))` (utils.c:446),
+    /// `GD_has_labels(sg)` with `sg = agraphof(agtail(e))` (:521-544) and
+    /// `GD_has_labels(sg->root)` (input.c:840) — always the MAIN graph's
+    /// record, even when the layout runs on a component subgraph.  The
+    /// per-graph `GraphInfo::has_labels` stays the layout graph's own field
+    /// (`GD_has_labels(g)`, read only by `rank.c:176`), which is 0 for a
+    /// pack component — the C quirk that keeps `class2` from building
+    /// edge-label virtual nodes in the multi-component pack branch.  In the
+    /// unscoped run the two are the same value (see
+    /// [`DotState::note_labels`]).
+    pub root_has_labels: u8,
+    /// `GD_bb(agroot(g))` — the MAIN graph's bounding box as seen from a
+    /// component run.  `clip_and_install` grows `GD_bb(agraphof(agtail(e)))`
+    /// (splines.c:243/:310), and `agraphof` is the node's ROOT graph
+    /// (obj.c:187-196), never the layout graph: under `dotLayout(sg)` every
+    /// routed spline expands the MAIN root's box in the component's local
+    /// coordinates.  C shares that one record across components, so the
+    /// port accumulates here and [`super::dotinit::pack_layout`] folds the
+    /// result onto the merged root before packing — `packSubgraphs`'
+    /// `compute_bb` overwrites it when the pack succeeds, which is why only
+    /// the failed-pack paths (packmode=aspect) ever see these values.
+    /// Zero-initialized like C's `agbindrec` record.
+    pub main_root_bb: (Pt, Pt),
     /// The model-mutation bookkeeping the [`EdgeIndex`] frame reads:
     /// `model_epoch` is the wholesale bump (paths shifted), `model_gens` the
     /// per-`GraphIx` generation of each graph's own node dict/edge list.
@@ -923,6 +947,18 @@ impl DotState {
         self.model_epoch += 1;
     }
 
+    /// `GD_has_labels(agraphof(x)) |= bits` — the ROOT graph's label record,
+    /// which every init writer targets (see [`DotState::root_has_labels`]).
+    /// When the layout graph IS the root (`DOT_ROOT`'s path empty) the
+    /// per-graph field is kept in step, so `rank.c:176`'s `GD_has_labels(g)`
+    /// reads the same value there; a component run leaves its own field 0.
+    pub fn note_labels(&mut self, bits: u8) {
+        self.root_has_labels |= bits;
+        if self.graphs[DOT_ROOT].path.is_empty() {
+            self.graphs[DOT_ROOT].has_labels = self.root_has_labels;
+        }
+    }
+
     pub fn graph(&self, g: GraphIx) -> &GraphInfo {
         &self.graphs[g]
     }
@@ -934,6 +970,16 @@ impl DotState {
     /// `dot_root(p)` (dotinit.c:520-523).
     pub fn dot_root(&self) -> GraphIx {
         DOT_ROOT
+    }
+
+    /// `g == agroot(g)` — the graph IS the main graph, not one of its
+    /// subgraphs.  Distinct from `gi == DOT_ROOT` (`g == dot_root(g)`, the
+    /// LAYOUT root), which a pack component also satisfies: C's
+    /// `build_ranks` walks `GD_nlist` backward exactly for a graph that is
+    /// not the main root (mincross.c:1223-1225), so a component takes the
+    /// backward walk while the plain run does not.
+    pub fn is_main_root(&self, gi: GraphIx) -> bool {
+        self.graphs[gi].path.is_empty()
     }
 
     /// The edge whose label record C's pointer aliasing shares with `e`'s.
@@ -965,10 +1011,17 @@ impl DotState {
 /// `agfindgraphattr` NULL (never declared at the root) → default; empty value
 /// → default; `strtol`, `> INT_MAX` → default, `< min` → min.
 pub fn late_int_graph(g: &Graph, name: &str, dflt: i64, min: i64) -> i64 {
-    if g.attr_def(&[], AttrCat::Graph, name).is_none() {
+    late_int_graph_at(g, &[], name, dflt, min)
+}
+
+/// [`late_int_graph`] at a subgraph path (`late_int(subg, agfindgraphattr(subg,
+/// …), …)`, dotinit.c:297) — the pack component's own record inherits the
+/// main graph's declarations through the subgraph chain.
+pub fn late_int_graph_at(g: &Graph, path: &[usize], name: &str, dflt: i64, min: i64) -> i64 {
+    if g.attr_def(path, AttrCat::Graph, name).is_none() {
         return dflt;
     }
-    let raw = match g.attr(&[], AttrCat::Graph, name) {
+    let raw = match g.attr(path, AttrCat::Graph, name) {
         Some(raw) if !raw.is_empty() => raw,
         _ => return dflt,
     };
@@ -980,11 +1033,11 @@ pub fn late_int_graph(g: &Graph, name: &str, dflt: i64, min: i64) -> i64 {
 
 /// C `late_double(g, attr, dflt, min)` (utils.c:56-70) over a graph
 /// attribute.
-fn late_double_graph(g: &Graph, name: &str, dflt: f64, min: f64) -> f64 {
-    if g.attr_def(&[], AttrCat::Graph, name).is_none() {
+fn late_double_graph_at(g: &Graph, path: &[usize], name: &str, dflt: f64, min: f64) -> f64 {
+    if g.attr_def(path, AttrCat::Graph, name).is_none() {
         return dflt;
     }
-    let raw = match g.attr(&[], AttrCat::Graph, name) {
+    let raw = match g.attr(path, AttrCat::Graph, name) {
         Some(raw) if !raw.is_empty() => raw,
         _ => return dflt,
     };
@@ -1001,8 +1054,8 @@ fn late_double_graph(g: &Graph, name: &str, dflt: f64, min: f64) -> f64 {
 /// a trailing `!` returns `filled`.  `sscanf("%lf,%lf%c")` first, then —
 /// whenever the first form did not produce two positive values —
 /// `sscanf("%lf%c")` from the start.
-fn getdoubles2ptf(g: &Graph, name: &str) -> (Pt, bool) {
-    let Some(p) = g.attr(&[], AttrCat::Graph, name) else {
+fn getdoubles2ptf_at(g: &Graph, path: &[usize], name: &str) -> (Pt, bool) {
+    let Some(p) = g.attr(path, AttrCat::Graph, name) else {
         return ((0.0, 0.0), false);
     };
     let points = |x: f64| c_round(x * crate::common::shape::POINTS_PER_INCH) as f64;
@@ -1030,8 +1083,8 @@ fn getdoubles2ptf(g: &Graph, name: &str) -> (Pt, bool) {
 }
 
 /// `setRatio` (input.c:584-608): the `ratio` attribute's kind.
-fn set_ratio(g: &Graph, drawing: &mut Drawing) {
-    let Some(p) = g.attr(&[], AttrCat::Graph, "ratio") else {
+fn set_ratio_at(g: &Graph, path: &[usize], drawing: &mut Drawing) {
+    let Some(p) = g.attr(path, AttrCat::Graph, "ratio") else {
         return;
     };
     match p {
@@ -1082,28 +1135,50 @@ fn maptoken_clusterrank(p: Option<&str>) -> u8 {
 /// `GD_has_labels = GRAPH_LABEL`, `GD_label` and `GD_label_pos`
 /// (input.c:840/:843/:866-880) — is T7a's (labels).
 pub fn graph_init(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx) {
+    graph_init_at(g, st, ctx, &[], true);
+}
+
+/// `initSubg` (dotinit.c:343-360) — the record a pack COMPONENT's
+/// `dotLayout(sg)` starts from: a fresh `Agraphinfo_t` with only
+/// quantum/dpi copied into its `GD_drawing`, and `GD_rankdir2`,
+/// `GD_nodesep`, `GD_ranksep` (plus charset/fontnames, unused here) taken
+/// from the main graph.  No `do_graph_label`, no `Concentrate` re-read, no
+/// `CL_type`/`showboxes`/`exact_ranksep`/`has_labels` — the C quirk the
+/// multi-component pack branch inherits (rank.c:176's `GD_has_labels(g)`
+/// therefore reads 0 and `class2` builds no edge-label virtual nodes).
+pub fn component_init(g: &Graph, st: &mut DotState, path: &[usize]) {
+    graph_init_at(g, st, &mut LayoutCtx::default(), path, false);
+}
+
+fn graph_init_at(
+    g: &Graph,
+    st: &mut DotState,
+    ctx: &mut LayoutCtx,
+    path: &[usize],
+    is_root: bool,
+) {
     let points = |x: f64| c_round(x * crate::common::shape::POINTS_PER_INCH);
     // -- pure reads first (the model borrows end before the writes) --------
-    let quantum = late_double_graph(g, "quantum", 0.0, 0.0);
+    let quantum = late_double_graph_at(g, path, "quantum", 0.0, 0.0);
     let dpi = {
-        let resolution = late_double_graph(g, "resolution", 0.0, 0.0);
-        late_double_graph(g, "dpi", resolution, 0.0)
+        let resolution = late_double_graph_at(g, path, "resolution", 0.0, 0.0);
+        late_double_graph_at(g, path, "dpi", resolution, 0.0)
     };
     // rankdir (input.c:635-651): LR/BT/RL, else TB.  use_rankdir's doubled
     // encoding (`(rankdir << 2) | rankdir`) matters only to the neato family;
     // dot's effective rankdir is the low bits.
-    let rankdir = match g.attr(&[], AttrCat::Graph, "rankdir") {
+    let rankdir = match g.attr(path, AttrCat::Graph, "rankdir") {
         Some("LR") => 1u8,
         Some("BT") => 2,
         Some("RL") => 3,
         _ => 0,
     };
-    let nodesep = points(late_double_graph(g, "nodesep", 0.25, 0.02));
+    let nodesep = points(late_double_graph_at(g, path, "nodesep", 0.25, 0.02));
     // ranksep (input.c:657-668): `sscanf(p, "%lf", &xf) == 0` → default;
     // a *declared but empty* value makes sscanf return EOF (≠ 0), which in C
     // leaves `xf` indeterminate (uninitialized stack read — outside the ε=0
     // domain, like the Verbose traces); the port uses the default there too.
-    let ranksep_xf = match g.attr(&[], AttrCat::Graph, "ranksep") {
+    let ranksep_xf = match g.attr(path, AttrCat::Graph, "ranksep") {
         Some(p) if !p.is_empty() => {
             let mut xf = match crate::common::strconv::c_strtod(p) {
                 Some((v, _)) => v,
@@ -1117,19 +1192,19 @@ pub fn graph_init(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx) {
         _ => 0.5,
     };
     let exact_ranksep = g
-        .attr(&[], AttrCat::Graph, "ranksep")
+        .attr(path, AttrCat::Graph, "ranksep")
         .is_some_and(|p| p.contains("equally"));
-    let showboxes = late_int_graph(g, "showboxes", 0, 0).clamp(0, u8::MAX as i64) as u8;
+    let showboxes = late_int_graph_at(g, path, "showboxes", 0, 0).clamp(0, u8::MAX as i64) as u8;
     let mut drawing = Drawing {
         quantum,
         dpi,
         ..Drawing::default()
     };
-    set_ratio(g, &mut drawing);
-    let (size, filled) = getdoubles2ptf(g, "size");
+    set_ratio_at(g, path, &mut drawing);
+    let (size, filled) = getdoubles2ptf_at(g, path, "size");
     drawing.size = size;
     drawing.filled = filled;
-    let (page, _) = getdoubles2ptf(g, "page");
+    let (page, _) = getdoubles2ptf_at(g, path, "page");
     drawing.page = page;
     // C's `center`/`landscape` reads go through mapbool (utils.c:341-344,
     // `mapBool(p, false)`); the exact transcription lives in
@@ -1137,40 +1212,68 @@ pub fn graph_init(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx) {
     // [`crate::common::shape::mapbool`], whose unknown-value fallthrough is
     // `true` (a T5-flag for that transcription's own M0 callers; the two
     // transcriptions differ deliberately).
-    drawing.centered = super::dotinit::mapbool(g.attr(&[], AttrCat::Graph, "center").unwrap_or(""));
+    drawing.centered = super::dotinit::mapbool(g.attr(path, AttrCat::Graph, "center").unwrap_or(""));
     // rotate/orientation/landscape (input.c:690-696)
-    drawing.landscape = match g.attr(&[], AttrCat::Graph, "rotate") {
+    drawing.landscape = match g.attr(path, AttrCat::Graph, "rotate") {
         Some(p) => crate::common::shape::text::c_atoi(p) == 90,
-        None => match g.attr(&[], AttrCat::Graph, "orientation") {
+        None => match g.attr(path, AttrCat::Graph, "orientation") {
             Some(p) => matches!(p.as_bytes().first(), Some(b'l') | Some(b'L')),
             None => super::dotinit::mapbool(
-                g.attr(&[], AttrCat::Graph, "landscape").unwrap_or(""),
+                g.attr(path, AttrCat::Graph, "landscape").unwrap_or(""),
             ),
         },
     };
+    if !is_root {
+        // initSubg (dotinit.c:343-360): a pack component's fresh
+        // `Agraphinfo_t` takes ONLY quantum/dpi from the main drawing, plus
+        // the copied rankdir/nodesep/ranksep below.  Everything else is the
+        // zeroed record — so `ratio`/`size`/`page`/`rotate`/`center`
+        // are default (R_NONE, no size, upright, uncentered), `showboxes`
+        // 0, `exact_ranksep` false, `CL_type` LOCAL and `GD_label` NULL
+        // (no `do_graph_label` for a component: `graph_init` already ran
+        // for the main graph before `doDot`).
+        drawing = Drawing {
+            quantum,
+            dpi,
+            ..Drawing::default()
+        };
+    }
 
     // -- writes -------------------------------------------------------------
     let root = st.graph_mut(DOT_ROOT);
     // CL_type (input.c:604-605, 699): `maptoken(agget(g, "clusterrank"),
     // {"local","global","none"}, {LOCAL,GLOBAL,NOCLUST,LOCAL})` — an
     // undeclared or unknown value takes the table's trailing LOCAL.
-    root.cl_type = maptoken_clusterrank(g.attr(&[], AttrCat::Graph, "clusterrank"));
+    // CL_type is a PROCESS global in C (globals.h:61), set once by the main
+    // graph's graph_init; a component's fresh record does not reset it, so
+    // the component run re-derives the same value here (the attribute is
+    // inherited, so the read is the main graph's).
+    root.cl_type = maptoken_clusterrank(g.attr(path, AttrCat::Graph, "clusterrank"));
     // Concentrate (input.c:700-701): `p = agget(g, "concentrate");
     // Concentrate = mapbool(p);` — the process global the dot phases read
     // (class2.c:214/:269-271, position.c:132, postproc.c:104), here on ctx.
-    ctx.concentrate =
-        super::dotinit::mapbool(g.attr(&[], AttrCat::Graph, "concentrate").unwrap_or(""));
+    // A component run keeps the main graph's value: the global is set once,
+    // by the root's `graph_init`.
+    if is_root {
+        ctx.concentrate =
+            super::dotinit::mapbool(g.attr(path, AttrCat::Graph, "concentrate").unwrap_or(""));
+    }
     root.rankdir = rankdir;
     root.nodesep = nodesep;
     root.ranksep = points(ranksep_xf);
-    root.exact_ranksep = exact_ranksep;
-    root.showboxes = showboxes;
+    if is_root {
+        root.exact_ranksep = exact_ranksep;
+        root.showboxes = showboxes;
+    }
     root.drawing = drawing;
     st.edge_labels_done = false;
     // input.c:711 — `do_graph_label(g)`: the root graph's label record
     // (`GD_has_labels |= GRAPH_LABEL`, `GD_label`, `GD_label_pos`); the
-    // border half is the cluster tail, which the root skips.
-    do_graph_label(g, st, DOT_ROOT, &mut Default::default());
+    // border half is the cluster tail, which the root skips.  A component
+    // never gets one: initSubg leaves `GD_label` NULL.
+    if is_root {
+        do_graph_label(g, st, DOT_ROOT, &mut Default::default());
+    }
 }
 
 /// `do_graph_label` (input.c:826-903) — the graph/cluster label record: the
@@ -1187,7 +1290,7 @@ pub fn do_graph_label(g: &Graph, st: &mut DotState, gi: GraphIx, diag: &mut crat
         return;
     }
     // `agget` found a non-empty label
-    st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::GRAPH_LABEL;
+    st.note_labels(crate::cgraph::model::has_labels::GRAPH_LABEL);
     // input.c:852-857 — the font triple reads `sg`'s own attributes, not the
     // root's (a cluster [fontsize=8] label overrides the root default)
     let font = crate::common::shape::text::graph_font_at(g, &st.graph(gi).path);

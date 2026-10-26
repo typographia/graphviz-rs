@@ -79,6 +79,16 @@ const CL_OFFSET: i32 = 8;
 /// inside `gvLayoutJobs`, before the engine plugin call.  `ctx` receives
 /// graph_init's process-global write (`Concentrate`, input.c:700-701).
 pub fn dot_init_subg(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx) {
+    dot_init_subg_at(g, st, ctx, &[]);
+}
+
+/// [`dot_init_subg`] rooted at a subgraph — the pack branch's
+/// `dotLayout(sg)`.  `GD_dotroot(agroot(sg)) = sg` (dotinit.c:35-36) is what
+/// makes the component the layout root; the port spells that as
+/// `DOT_ROOT`'s path being `scope`, so every `st.graph(DOT_ROOT)` read
+/// addresses the component's record.  The record fill is
+/// [`state::component_init`] (`initSubg`), not `graph_init`.
+pub fn dot_init_subg_at(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx, scope: &[usize]) {
     fn visit(
         g: &Graph,
         path: &mut Vec<usize>,
@@ -99,8 +109,14 @@ pub fn dot_init_subg(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx) {
         }
         me
     }
-    visit(g, &mut Vec::new(), st, None);
-    state::graph_init(g, st, ctx);
+    // `dotLayout(sg)` binds `sg` and its own subtree, never the root's other
+    // children: start the walk at the scoped graph value.
+    visit(g.subgraph(scope), &mut scope.to_vec(), st, None);
+    if scope.is_empty() {
+        state::graph_init(g, st, ctx);
+    } else {
+        state::component_init(g, st, scope);
+    }
 }
 
 /// `dot_init_node` (dotinit.c:44-56): `common_init_node` +
@@ -185,13 +201,30 @@ fn dot_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx, diag: &mut Diagnostics
 /// `agfstout` edge loop (per tail in creation order, out-edges by
 /// `(head AGSEQ, edge AGSEQ)`).
 pub fn dot_init_node_edge(g: &mut Graph, st: &mut DotState, diag: &mut Diagnostics) {
+    dot_init_node_edge_at(g, st, diag, &[]);
+}
+
+/// [`dot_init_node_edge`] over a subgraph's node dict — C's
+/// `for (n = agfstnode(g); …)` plus `agfstout(g, n)` on the pack
+/// component.  The tables stay ARENA-sized (a component's nodes keep their
+/// global `NodeId`, so `st.node`/EdgeIx indexing is unchanged); only the
+/// initialization walks are scoped, and the component's induced edge set is
+/// what `graph_out_edges(DOT_ROOT, …)` resolves through the model dict
+/// (`node_induce` installed it).
+pub fn dot_init_node_edge_at(
+    g: &mut Graph,
+    st: &mut DotState,
+    diag: &mut Diagnostics,
+    scope: &[usize],
+) {
     let n = g.iter_nodes().count();
     st.node = vec![NodeInfo::default(); n];
     st.n_real_nodes = n;
     // the emit-surface projection table, sized per node (design §3.2's
     // `node_bb`/`ht`/`lw`/`rw` row)
     g.layout.node_geom = vec![None; n];
-    for id in 0..n {
+    let members: Vec<NodeId> = g.iter_local_nodes(scope).map(|(id, _)| id).collect();
+    for &id in &members {
         dot_init_node(g, st, id, diag);
     }
     // `common_init_edge`'s tail: `chkPort`'s warnings reach stderr inside the
@@ -212,8 +245,8 @@ pub fn dot_init_node_edge(g: &mut Graph, st: &mut DotState, diag: &mut Diagnosti
     // `agfstout`'s per-tail walk through the shared index (F3): one
     // bucket per tail instead of an all-edges filter per node — the same
     // indices in the same `(head AGSEQ, edge AGSEQ)` order.
-    for tail in 0..n {
-        for i in state::root_out_edges(st, g, tail) {
+    for &tail in &members {
+        for i in state::graph_out_edges(st, g, DOT_ROOT, tail) {
             dot_init_edge(g, st, i, diag);
         }
     }
@@ -252,7 +285,7 @@ fn common_init_node(
     if g.attr_def(&[], AttrCat::Node, "xlabel").is_some()
         && !g.node_attr(id, "xlabel").unwrap_or("").is_empty()
     {
-        st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::NODE_XLABEL;
+        st.note_labels(crate::cgraph::model::has_labels::NODE_XLABEL);
         let raw_x = g.node_attr(id, "xlabel").unwrap_or("").to_string();
         // `make_label(n, str, aghtmlstr(str), false, fi…)` (labels.c:110):
         // the plain arm runs `strdup_and_subst_obj0` + the entity fold +
@@ -606,7 +639,7 @@ fn common_init_edge(
         // initFontEdgeAttr (utils.c:518)
         let font = init_font_edge_attr();
         let l = make_edge_label_loud(g, e, &font, raw, None, "label", diag);
-        st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::EDGE_LABEL;
+        st.note_labels(crate::cgraph::model::has_labels::EDGE_LABEL);
         // ED_label_ontop(e) = mapbool(late_string(e, E_label_float, "false"))
         st.edge[i].label_ontop = mapbool_attr(g, i, "labelfloat", "false");
         label = Some(l);
@@ -617,7 +650,7 @@ fn common_init_edge(
     {
         // initFontEdgeAttr (utils.c:527) + the record (utils.c:524-530)
         let font = fi.get_or_insert_with(init_font_edge_attr);
-        st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::EDGE_XLABEL;
+        st.note_labels(crate::cgraph::model::has_labels::EDGE_XLABEL);
         let raw_x = e.attrs.get("xlabel").unwrap_or("");
         // utils.c:524-530 — compiled after ED_label is assigned, so `\L`
         // reads the main label's text when the edge carries one
@@ -637,7 +670,7 @@ fn common_init_edge(
     {
         // initFontLabelEdgeAttr (utils.c:534) + the record (utils.c:532-537)
         lfi = Some(init_font_label_edge_attr(&fi));
-        st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::HEAD_LABEL;
+        st.note_labels(crate::cgraph::model::has_labels::HEAD_LABEL);
         let raw_h = e.attrs.get("headlabel").unwrap_or("");
         st.edge[i].head_label = Some(make_edge_label_loud(
             g,
@@ -654,7 +687,7 @@ fn common_init_edge(
     {
         // initFontLabelEdgeAttr (utils.c:541) + the record (utils.c:538-543)
         let lfi = lfi.get_or_insert_with(|| init_font_label_edge_attr(&fi));
-        st.graph_mut(DOT_ROOT).has_labels |= crate::cgraph::model::has_labels::TAIL_LABEL;
+        st.note_labels(crate::cgraph::model::has_labels::TAIL_LABEL);
         let raw_t = e.attrs.get("taillabel").unwrap_or("");
         st.edge[i].tail_label = Some(make_edge_label_loud(
             g,
@@ -809,13 +842,16 @@ pub(crate) fn nonconstraint_edge(g: &Graph, i: EdgeIx) -> bool {
 /// (real values since `dot_rank` runs); `ND_order` attaches at T4's
 /// mincross.  The §6.6 oracle byte-pins for phase runs landed with T3
 /// (tests/rank_c.rs), closing the T2-R4 deferral.
-fn attach_phase_attrs(g: &mut Graph, st: &DotState, maxphase: i32) {
+fn attach_phase_attrs(g: &mut Graph, st: &DotState, scope: &[usize], maxphase: i32) {
     g.declare_attr(&[], AttrCat::Node, "rank");
     g.declare_attr(&[], AttrCat::Node, "order");
-    // `agfstnode(g)`: the root dict.  `realFillRanks`' fillers are live
-    // here (removeFill runs after dot_position, dotinit.c:331) — a user node
-    // removeFill deleted is not (phase 3 returns after it)
-    let live: Vec<NodeId> = g.iter_live_nodes().map(|(id, _)| id).collect();
+    // `for (n = agfstnode(g); ...)` with `g` the LAYOUT graph: the root's
+    // dict for a plain run, the component subgraph under `dotLayout(sg)`
+    // (dotinit.c:475) — so a packed component only stamps its own nodes.
+    // `realFillRanks`' fillers are live here (removeFill runs after
+    // dot_position, dotinit.c:331) — a user node removeFill deleted is not
+    // (phase 3 returns after it)
+    let live: Vec<NodeId> = g.iter_local_nodes(scope).map(|(id, _)| id).collect();
     for id in live {
         if maxphase >= 1 {
             let rank = st.node[id].rank;
@@ -893,19 +929,33 @@ fn edge_type(ctx: &mut LayoutCtx, s: &str, default: u16) -> u16 {
 /// `pub(crate)` so the engine's in-crate test modules can drive the whole
 /// pipeline; the production callers drop the state.
 pub(crate) fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<DotState, LayoutFailure> {
+    dot_layout_at(g, ctx, &[])
+}
+
+/// [`dot_layout`] with the layout root at a subgraph — C's `dotLayout(sg)`
+/// for one `cccomps` component (dotinit.c:475-482).  Every phase already
+/// addresses the layout graph through `st.graph(DOT_ROOT)` and the
+/// membership-scoped model walks, so the scope only has to pick the record
+/// set (`dot_init_subg_at`) and the node/edge init (`dot_init_node_edge_at`);
+/// the phases then see exactly the component's nodes and induced edges.
+pub(crate) fn dot_layout_at(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    scope: &[usize],
+) -> Result<DotState, LayoutFailure> {
     let mut st = DotState::new();
     // maxphase = late_int(g, agfindgraphattr(g, "phase"), -1, 1)
-    let maxphase = state::late_int_graph(g, "phase", -1, 1);
-    dot_init_subg(g, &mut st, ctx);
+    let maxphase = state::late_int_graph_at(g, scope, "phase", -1, 1);
+    dot_init_subg_at(g, &mut st, ctx, scope);
     set_edge_type(ctx, g, &mut st, EDGETYPE_SPLINE);
     super::aspect::set_aspect(ctx, g);
-    dot_init_node_edge(g, &mut st, &mut ctx.diagnostics);
+    dot_init_node_edge_at(g, &mut st, &mut ctx.diagnostics, scope);
 
     // GV_INFO("Starting phase 1 [dot_rank]") — the unported Verbose trace
     // (module docs).  The real dot_rank (dotinit.c:306):
     rank::dot_rank(ctx, g, &mut st)?;
     if maxphase == 1 {
-        attach_phase_attrs(g, &st, 1);
+        attach_phase_attrs(g, &st, scope, 1);
         return Ok(st);
     }
     // GV_INFO("Starting phase 2 [dot_mincross]") — dot_mincross
@@ -913,7 +963,7 @@ pub(crate) fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<DotState,
     // return rc;` — the port propagates the abort channel via `?`.
     super::mincross::dot_mincross(ctx, g, &mut st)?;
     if maxphase == 2 {
-        attach_phase_attrs(g, &st, 2);
+        attach_phase_attrs(g, &st, scope, 2);
         return Ok(st);
     }
     // GV_INFO("Starting phase 3 [dot_position]") — dot_position
@@ -933,7 +983,7 @@ pub(crate) fn dot_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<DotState,
     if maxphase == 3 {
         // dotinit.c:327-329 — `attach_phase_attrs(g, 2)` ("positions will
         // be attached on output") now that position has run.
-        attach_phase_attrs(g, &st, 2);
+        attach_phase_attrs(g, &st, scope, 2);
         return Ok(st);
     }
     // Then the NEW_RANK branch (dotinit.c:331-332) and dot_sameports
@@ -1038,12 +1088,12 @@ fn do_dot(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<DotState, LayoutFailure>
     // margin was given) and the graph is decomposed into "connected"
     // components, where nodes are joined by an edge OR by sharing a
     // top-level cluster (`cccomps`, ccomps.c:437-499).
-    let ncc = crate::layout::support::ccomps::cccomps(g, &mut |m| {
+    let comps = crate::layout::support::ccomps::cccomps(g, &mut |m| {
         // ccomps.c:267-273 — the cluster-collision line: printed verbatim at
         // raise time, rc unchanged (the reference renders on)
         ctx.diagnostics.record(DiagLevel::Raw, m);
-    })
-    .len();
+    });
+    let ncc = comps.len();
     // dotinit.c:466-472 / :488-493: ONE component, or a `ratio` adjustment in
     // play, runs the plain `dotLayout(g)` — byte-identical to the no-pack
     // path (the component subgraphs cccomps builds are deleted again at
@@ -1053,14 +1103,262 @@ fn do_dot(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<DotState, LayoutFailure>
     if ncc <= 1 || crate::render::plain::ratio_kind(g).is_some() {
         return dot_layout(g, ctx);
     }
-    // The refusal below is a P24 boundary, not a C path: print whatever the
-    // diagnostics channel is holding first, because C printed each record at
-    // raise time and the CLI's single drain only runs on the success path.
-    ctx.diagnostics.flush_stderr();
-    Err(LayoutFailure::UnimplementedFeature {
-        feature: "pack/packmode with multiple components and no ratio",
-        anchor: "dotinit.c:473-487",
-    })
+    // dotinit.c:473-487 — the multi-component pack: per-component
+    // `dotLayout(sg)`, then attachPos/packSubgraphs/resetCoord/
+    // copyClusterInfo, then the component-subgraph cleanup (:501-504).
+    pack_layout(g, ctx, &comps)
+}
+
+/// `doDot`'s pack branch (dotinit.c:473-504) — `ncc > 1` components and
+/// `ratio_kind == R_NONE`.
+///
+/// C lays each component out through its own `Agraphinfo_t`, so a component
+/// is a separate `dotLayout` run over the SAME node/edge records.  The port
+/// runs `dot_layout_at` per component (global `NodeId`s keep the arenas
+/// shared, exactly C's shared `node_t`s) and folds the rows back into one
+/// root state for `dotneato_postprocess`.  Packing then moves each
+/// component's nodes, splines and label positions; `resetCoord` writes the
+/// inches back to points and `copyClusterInfo` moves the projected clusters'
+/// boxes onto the originals.
+fn pack_layout(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+    comps: &[crate::layout::support::ccomps::CcComponent],
+) -> Result<DotState, LayoutFailure> {
+    use crate::layout::support::ccomps::{self, ComponentView};
+    use crate::layout::support::pack::{self, PackInfo, PackMode};
+
+    let ncc = comps.len();
+    // ---- the component subgraphs and their layouts (dotinit.c:475-482) ----
+    let mut views: Vec<ComponentView> = Vec::with_capacity(ncc);
+    for (i, c) in comps.iter().enumerate() {
+        let created: Vec<usize> = views.iter().map(|v: &ComponentView| v.path[0]).collect();
+        views.push(ccomps::build_component(g, i, &c.members, &created));
+    }
+    let mut comp_states = Vec::with_capacity(ncc);
+    for v in &views {
+        comp_states.push(dot_layout_at(g, ctx, &v.path)?);
+    }
+
+    // ---- the merged root state -------------------------------------------
+    // Built while the components are still in the model, so their GraphInfo
+    // entries (and their projected clusters') exist for the packer's
+    // membership walks; they are dropped again with the model subgraphs
+    // below, before anything else reads `st.graphs`.
+    let mut st = DotState::new();
+    dot_init_subg(g, &mut st, ctx);
+    // the first component entry — the components are the root's LAST
+    // children, so their records (and their clusters') are the arena's tail
+    let tree_end = st
+        .graphs
+        .iter()
+        .position(|x| x.path.len() == 1 && x.path[0] == views[0].path[0])
+        .expect("component records follow the root tree");
+    let n_nodes = g.iter_nodes().count();
+    st.n_real_nodes = n_nodes;
+    st.node = vec![state::NodeInfo::default(); n_nodes];
+    let n_edges = g.edges.len();
+    st.n_real_edges = n_edges;
+    st.edge = vec![state::EdgeInfo::default(); n_edges];
+    let mut comp_gis = Vec::with_capacity(ncc);
+    for (v, cs) in views.iter().zip(&comp_states) {
+        let gi = st
+            .graphs
+            .iter()
+            .position(|x| x.path == v.path)
+            .expect("component record");
+        comp_gis.push(gi);
+        for n in state::members_of(cs, g, DOT_ROOT) {
+            st.node[n] = cs.node[n].clone();
+            for e in state::graph_out_edges(cs, g, DOT_ROOT, n) {
+                st.edge[e] = cs.edge[e].clone();
+            }
+        }
+        // `agraphof` writes land on the MAIN graph's record (see
+        // `DotState::root_has_labels`), so the components' contributions
+        // accumulate on the root
+        st.root_has_labels |= cs.root_has_labels;
+        st.edge_labels_done |= cs.edge_labels_done;
+        // the component's own record set — its clusters, their boxes and
+        // labels — moves into the merged tree under the same paths, so the
+        // packer's `shiftGraph`/`compute_bb` walk them (C shares one record
+        // per graph; the port's component states are separate arenas)
+        merge_component_graphs(&mut st, cs, &v.path);
+    }
+
+    // C's main-graph `Agraphinfo_t` is ONE record shared by every component
+    // run: `clip_and_install` grows `GD_bb(agroot)` (splines.c:243/:310)
+    // through each component's routing, so the expansions accumulate on the
+    // merged root here, starting from the zero-initialized record.  A
+    // successful pack overwrites the box in `packSubgraphs`' `compute_bb`
+    // (pack.c:1116); a FAILED one (packmode=aspect, whose `putGraphs` returns
+    // NULL, pack.c:925-927) leaves exactly these values, as the reference
+    // does.
+    for cs in &comp_states {
+        let bb = st.graph(DOT_ROOT).bb;
+        let e = cs.main_root_bb;
+        st.graph_mut(DOT_ROOT).bb = (
+            (bb.0.0.min(e.0.0), bb.0.1.min(e.0.1)),
+            (bb.1.0.max(e.1.0), bb.1.1.max(e.1.1)),
+        );
+    }
+
+    // ---- attachPos (dotinit.c:358-369) -----------------------------------
+    // the pack library works in inches through `ND_pos`
+    for n in 0..n_nodes {
+        st.node[n].pos = Some((
+            st.node[n].coord.0 / crate::common::shape::POINTS_PER_INCH,
+            st.node[n].coord.1 / crate::common::shape::POINTS_PER_INCH,
+        ));
+    }
+
+    // ---- the pack (dotinit.c:483-486) ------------------------------------
+    // `Pack = getPack(g, -1, CL_OFFSET)` / `mode = getPackModeInfo(g, l_undef,
+    // &pinfo)` / `getPackInfo(g, l_node, CL_OFFSET, &pinfo)`, then the
+    // defaults the branch fills in (:475-480)
+    let pack_margin = get_pack(g, -1, CL_OFFSET);
+    let mut pinfo = PackInfo::default();
+    let mode = pack::get_pack_mode_info(&st, g, DOT_ROOT, PackMode::Undef, &mut pinfo);
+    pack::get_pack_info(&st, g, DOT_ROOT, PackMode::Node, CL_OFFSET, &mut pinfo);
+    pinfo.mode = if mode == PackMode::Undef {
+        PackMode::Graph
+    } else {
+        mode
+    };
+    pinfo.margin = if mode == PackMode::Undef {
+        pack_margin.max(0) as u32
+    } else {
+        (if pack_margin < 0 { CL_OFFSET } else { pack_margin }) as u32
+    };
+    pinfo.fixed = None;
+    pinfo.do_splines = true; // dotinit.c:474
+    let mut layout = crate::cgraph::model::Layout::default();
+    pack::pack_subgraphs(&mut st, g, &comp_gis, DOT_ROOT, &mut layout, &mut pinfo);
+
+    // ---- resetCoord (dotinit.c:377-388) ----------------------------------
+    for n in 0..n_nodes {
+        if let Some(p) = st.node[n].pos.take() {
+            st.node[n].coord = (
+                p.0 * crate::common::shape::POINTS_PER_INCH,
+                p.1 * crate::common::shape::POINTS_PER_INCH,
+            );
+        }
+    }
+
+    // ---- copyClusterInfo (dotinit.c:409-431) -----------------------------
+    copy_cluster_info(&mut st, &views);
+
+    // ---- the component-subgraph cleanup (dotinit.c:501-504) --------------
+    ccomps::delete_components(g, &views);
+    st.graphs.truncate(tree_end);
+    let children = st.graph(DOT_ROOT).children.clone();
+    st.graph_mut(DOT_ROOT).children = children.into_iter().filter(|&c| c < tree_end).collect();
+    st.touch_model_all();
+    Ok(st)
+}
+
+/// Fold one component state's GRAPH records (the component itself and its
+/// projected clusters) into the merged tree: bounding boxes, label records,
+/// label positions, border allowances and the child lists, all addressed by
+/// model path.  C has one `Agraphinfo_t` per graph shared by every run; the
+/// port's per-component `DotState` keeps its own, so the merge is what makes
+/// the packer's `shiftGraph`/`compute_bb` see the cluster geometry.
+fn merge_component_graphs(st: &mut DotState, cs: &DotState, root_path: &[usize]) {
+    let find = |st: &DotState, path: &[usize]| -> Option<GraphIx> {
+        st.graphs.iter().position(|x| x.path == path)
+    };
+    let Some(comp_gi) = find(cs, root_path) else {
+        return;
+    };
+    let mut subtree: Vec<GraphIx> = vec![comp_gi];
+    let mut i = 0;
+    while i < subtree.len() {
+        let kids = cs.graph(subtree[i]).children.clone();
+        subtree.extend(kids);
+        i += 1;
+    }
+    for cgi in subtree {
+        let src = cs.graph(cgi).clone();
+        let Some(dgi) = find(st, &src.path) else {
+            continue;
+        };
+        let clusters: Vec<GraphIx> = src
+            .clusters
+            .iter()
+            .filter_map(|&c| find(st, &cs.graph(c).path))
+            .collect();
+        let dst = st.graph_mut(dgi);
+        dst.bb = src.bb;
+        dst.label = src.label;
+        dst.label_pos = src.label_pos;
+        dst.border = src.border;
+        dst.n_cluster = clusters.len();
+        dst.clusters = clusters;
+    }
+}
+
+/// `copyClusterInfo` (dotinit.c:409-431) + `copyCluster` (:395-407): move
+/// every projected cluster's box, label position, border allowance and
+/// child list onto the ORIGINAL cluster, then give the root the flattened
+/// top-level list.  The projected clusters (already packed, so their boxes
+/// are in the drawing's frame) sit in the merged tree under the component;
+/// the originals are addressed by the projection's path pairs.
+fn copy_cluster_info(
+    st: &mut DotState,
+    views: &[crate::layout::support::ccomps::ComponentView],
+) {
+    let find = |st: &DotState, path: &[usize]| -> Option<GraphIx> {
+        st.graphs.iter().position(|x| x.path == path)
+    };
+    let mut top: Vec<GraphIx> = Vec::new();
+    for v in views {
+        // `mapClust`'s record, as the projection's path pairs
+        let orig_of = |p: &[usize]| -> Option<Vec<usize>> {
+            v.clusters
+                .iter()
+                .find(|(c, _)| c.as_slice() == p)
+                .map(|(_, o)| o.clone())
+        };
+        let Some(comp_gi) = find(st, &v.path) else {
+            continue;
+        };
+        // `for (j = 1; j <= GD_n_cluster(sg); j++)` — the component's
+        // top-level clusters, mapped to the originals
+        for j in 0..st.graph(comp_gi).n_cluster {
+            let cpath = st.graph(st.graph(comp_gi).clusters[j]).path.clone();
+            if let Some(ogi) = orig_of(&cpath).and_then(|op| find(st, &op)) {
+                top.push(ogi);
+            }
+        }
+        // the tree copy, every projected cluster (nested ones included)
+        for (comp_path, orig_path) in &v.clusters {
+            let (Some(cgi), Some(ogi)) = (find(st, comp_path), find(st, orig_path)) else {
+                continue;
+            };
+            let src = st.graph(cgi).clone();
+            let children: Vec<GraphIx> = src
+                .clusters
+                .iter()
+                .filter_map(|&c| {
+                    let cp = st.graph(c).path.clone();
+                    orig_of(&cp).and_then(|op| find(st, &op))
+                })
+                .collect();
+            // `copyCluster`'s record copy: bb, label position, border,
+            // the mapped child list, then the label transfer
+            let dst = st.graph_mut(ogi);
+            dst.bb = src.bb;
+            dst.label_pos = src.label_pos;
+            dst.border = src.border;
+            dst.n_cluster = children.len();
+            dst.clusters = children;
+            dst.label = src.label;
+        }
+    }
+    let n = top.len();
+    let root = st.graph_mut(DOT_ROOT);
+    root.n_cluster = n;
+    root.clusters = top;
 }
 
 /// `dot_layout` (dotinit.c:510-518): with nodes, `doDot`; then
@@ -1107,7 +1405,7 @@ fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), LayoutFailure>
     g.layout.tail_label_set = vec![false; n_edges];
     g.layout.edge_xlabel_pos = vec![None; n_edges];
     g.layout.bb = st.graph(DOT_ROOT).bb;
-    g.layout.has_labels = st.graph(DOT_ROOT).has_labels;
+    g.layout.has_labels = st.root_has_labels;
     // the `vertices`/`rects` attach inputs (module docs): the record's leaf
     // boxes the parse stored, and — only when the user *declared* `vertices`
     // (output.c:320 reads `N_vertices`, the declared sym) — the polygon

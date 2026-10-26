@@ -629,3 +629,82 @@ fn pack_gate_matches_the_reference() {
         }
     }
 }
+
+/// `doDot`'s MULTI-COMPONENT pack (dotinit.c:473-487): `ncc > 1` with
+/// `R_NONE` runs a full `dotLayout(sg)` per component and then
+/// attachPos/packSubgraphs/resetCoord/copyClusterInfo.  The shapes pin the
+/// seams the wave had to get right: the per-component record init
+/// (`initSubg`'s fresh `Agraphinfo_t` — no `size`/`page`/`showboxes`,
+/// `GD_has_labels` 0 so no edge-label vnodes), the layout-graph-scoped
+/// walks (`rank=same` order, ortho's maze), the shared-node double shift,
+/// `clip_and_install`'s growth of the MAIN root's box, the duplicate
+/// cluster projection (a node claimed by two non-nested clusters) and
+/// `translate_bb` walking `GD_clust` (duplicates included).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn pack_multi_components_match_the_reference() {
+    let cases = [
+        // the smallest pack: two isolated one-edge components
+        "digraph { pack=true; a->b; c->d; }\n",
+        // three components, uneven sizes
+        "digraph { pack=true; a->b; c->d; e->f; }\n",
+        "digraph { pack=true; a->b->c; x->y; }\n",
+        // isolated nodes join their own components
+        "digraph { pack=true; a; b; c->d; }\n",
+        "digraph { pack=true; a; b; c; }\n",
+        // edge labels: GD_has_labels(main) is set, but the component's own
+        // record is 0, so class2 builds no label vnodes in the pack branch
+        "digraph { pack=true; a->b [label=\"x\"]; c->d [label=\"y\"]; }\n",
+        // clusters project into every component that holds one of their
+        // nodes; nested clusters carry the tree copy
+        "digraph { pack=true; subgraph cluster_a { u; v; u->v; } a->b->c; }\n",
+        "digraph { pack=true; subgraph cluster_a { u; v; u->v; } subgraph cluster_b { x; y; x->y; } }\n",
+        "digraph { pack=true; subgraph cluster_o { subgraph cluster_i { m; n; } m->n; } a->b->c->d; }\n",
+        "digraph { pack=true; subgraph cluster_a { label=\"AA\"; u; v; u->v; } a->b->c; }\n",
+        // a node claimed by two non-nested clusters: the collision line, the
+        // duplicate projection (copyClusterInfo lists the cluster twice) and
+        // translate_bb's per-entry translation
+        "digraph { pack=true; subgraph cluster_a { x; } subgraph cluster_b { x; y; } x->y; }\n",
+        // the layout graph's own walks: rank=same ordering, LR rankdir, ortho
+        "digraph { pack=true; {rank=same; a; b;} a->c; b->c; x->y->z; }\n",
+        "digraph { rankdir=LR; pack=true; a->b; c->d; }\n",
+        "digraph { pack=true; splines=ortho; a->b; c->d; }\n",
+        // pack modes over several components
+        "digraph { pack=true; packmode=node; a->b; c->d; }\n",
+        "digraph { pack=true; packmode=graph; a->b; c->d; }\n",
+        "digraph { pack=true; packmode=cluster; a->b; c->d; }\n",
+        "digraph { pack=true; packmode=\"array\"; a->b; c->d; e->f; g->h; }\n",
+        // packmode=aspect: putGraphs returns NULL (pack.c:925-927), so
+        // packSubgraphs skips compute_bb and the main root keeps exactly
+        // the box clip_and_install grew on it
+        "digraph { pack=true; packmode=\"aspect\"; a->b; c->d; e->f; }\n",
+        // phase=1 stops each component after rank: only the component's own
+        // nodes get the rank attribute
+        "digraph { pack=true; phase=1; a->b; c->d; }\n",
+        // newrank / compound / concentrate over components
+        "digraph { newrank=true; pack=true; a->b; c->d; }\n",
+        "digraph { compound=true; pack=true; a->b; c->d; }\n",
+        "digraph { concentrate=true; pack=true; a->b; c->d; }\n",
+        // self loops and parallels
+        "digraph { pack=true; a->a; c->d; }\n",
+        "digraph { pack=true; a->b; a->b; c->d; }\n",
+    ];
+    for src in cases {
+        for fmt in ["-Tplain", "-Tdot", "-Tsvg", "-Tcanon", "-Tgv"] {
+            let label = format!("{fmt} {src:?}");
+            let expected = run_fmt(&oracle(), fmt, src);
+            let got = run_fmt(env!("CARGO_BIN_EXE_dot").as_ref(), fmt, src);
+            assert_eq!(got.0, expected.0, "exit code diverges for {label}");
+            assert_eq!(
+                String::from_utf8_lossy(&got.1),
+                String::from_utf8_lossy(&expected.1),
+                "stdout diverges for {label}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&got.2),
+                String::from_utf8_lossy(&expected.2),
+                "stderr diverges for {label}"
+            );
+        }
+    }
+}

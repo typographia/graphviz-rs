@@ -295,8 +295,13 @@ fn translate_bb(st: &mut DotState, gi: GraphIx, rankdir: i32, offset: Pt) {
     if let Some(l) = st.graph_mut(gi).label.as_mut() {
         l.pos = map_point(l.pos, rankdir, offset);
     }
-    let children = st.graph(gi).children.clone();
-    for c in children {
+    // `for (c = 1; c <= GD_n_cluster(g); c++) translate_bb(GD_clust(g)[c], ...)`
+    // (postproc.c:145-146) — the CLUSTER list, not the subgraph tree, and
+    // every entry of it: `copyClusterInfo` can leave the same original
+    // cluster listed once per component that projected it (the
+    // non-nested-cluster collision), and C translates each entry.
+    let clusters = st.graph(gi).clusters.clone();
+    for c in clusters {
         translate_bb(st, c, rankdir, offset);
     }
 }
@@ -393,7 +398,7 @@ fn getsplinepoints(st: &DotState, e: EdgeIx) -> bool {
 
 /// `addXLabels` (postproc.c:405-587).
 fn add_x_labels(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState) -> Result<(), LayoutFailureAlias> {
-    let has = st.graph(DOT_ROOT).has_labels;
+    let has = st.root_has_labels;
     let et = st.graph(DOT_ROOT).flags & (7 << 1);
     let mut n_nlbls = 0usize; // # of unset node xlabels
     let mut n_elbls = 0usize; // # of unset edge labels or xlabels

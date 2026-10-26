@@ -3007,7 +3007,7 @@ pub fn build_ranks(
     // input node order (mincross.c:1223-1225).  C walks ND_prev from the
     // chain's tail; a consistent doubly-linked chain makes that the
     // reversed ND_next order, which is what the port walks.
-    let walkbackwards = gi != DOT_ROOT; // g != agroot(g)
+    let walkbackwards = !st.is_main_root(gi); // g != agroot(g)
     let mut nlist: Vec<VNodeId> = Vec::new();
     let mut cur = st.graph(gi).nlist;
     while let Some(n) = cur {
