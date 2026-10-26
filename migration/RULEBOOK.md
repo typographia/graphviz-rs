@@ -2666,8 +2666,9 @@ ruling ID of the deciding conversation.
   second re-enters `stress_majorization_kD_mkernel`.
 
   `mode=ipsep` (IPSEPCOLA: `cluster_map`, the overlap constraints, the VPSC
-  post-pass) is now the ONLY DIGCOLA boundary: `LayoutFailure::UnimplementedFeature`
+  post-pass) was then the ONLY DIGCOLA boundary: `LayoutFailure::UnimplementedFeature`
   at `neatoinit.c:1119`, rc 1, empty stdout, the anchor on stderr.
+  (Superseded: the IPSEP WAVE entry below landed it.)
 
   Verified: `cargo test` 517 passed / 0 failed / 249 ignored, `--release`
   516 / 0 / 249, `-- --ignored` 249 / 0, clippy clean; corpus ten-engine
@@ -2679,6 +2680,103 @@ ruling ID of the deciding conversation.
   `hier_mode_matches_the_reference` (13 shapes x 6 formats) and
   `hier_mode_empty_block_crash_pin`; `pin9_boundaries_canon` now asserts
   `mode=hier` BYTES and keeps the `mode=ipsep` abort.
+
+- 2026-10-27 **IPSEP WAVE** - `mode=ipsep` (IPSEPCOLA) is no longer a
+  boundary: `stress_majorization_cola`
+  (constrained_majorization_ipsep.c:59-469) runs end to end and the port's
+  bytes match the reference on every allocator-stable shape.  New modules:
+  `constrained_majorization_ipsep.rs` (the majorization driver) and
+  `quad_prog_vpsc.rs` (`initCMajVPSC`, `constrained_majorization_vpsc`,
+  `generateNonoverlapConstraints`, `removeoverlaps`).  `vpsc.rs` - until now
+  the `overlap=vpsc` solver - gains the `IncVPSC` lifecycle (`cs`/`inactive`
+  across `satisfy()` calls, a public `Rect`/`Vpsc` surface) and the crash
+  anchors; `engine.rs`'s MODE_IPSEP arm builds
+  `IpsSepOptions { diredges, edge_gap, noverlap, gap, nsize, clusters }`,
+  with `cluster_map` and `ipsep_node_sizes` (`common_init_node`) new.
+
+  (a) **the variables outlive the solver.**  C builds a fresh `IncVPSC`
+  every time the constraint set changes (`newIncVPSC`) but the `Variable`
+  objects and their in/out lists persist for the whole run.  The port keeps
+  ONE `Vpsc` and re-seeds its block set (`new_inc`), which is what makes the
+  split order match.  `initCMajVPSC` must also end with `m = gm`
+  (quad_prog_vpsc.c:307-311): without the seed the first
+  `constrained_majorization_vpsc` call skips its initial `satisfyVPSC` and
+  every later block differs.
+  (b) **the previous pass's overlap links are dropped BEFORE this pass's
+  constraints are generated.**  C generates the new set into a fresh `csol`
+  array and only then deletes the old overlap constraints
+  (`deleteVPSC(e->vpsc)`, `for (i = e->gm; i < e->m; i++)
+  deleteConstraint(e->cs[i])`, quad_prog_vpsc.c:521-528), which never
+  touches `csol`.  The port keeps every constraint in one arena, so "the old
+  overlap set" is the id range that existed on entry: `clear_links_from(gm)`
+  must run before `generate_x`/`generate_y`, otherwise it also strips the new
+  constraints' links and leaves singletons `findMinLM` can never split (seed
+  29 panicked `Unsatisfied constraint`, geometry off by points).  With the
+  cleanup first, the block dumps match C call for call.
+  (c) **`nsizeScale` grows 0 -> 1.0 in 0.1 steps, and each growth restarts
+  the majorization loop.**  Only `noverlap == 1` grows it, and only after a
+  converged (or `maxi`-truncated) round; the growth resets `iterations = 0;
+  converged = false`.  Constraints are generated only once `nsizeScale >
+  0.001`, so the first round has none and each axis falls back to plain
+  conjugate gradient; `k == 0` grows x by 1.0001 so a horizontal resolution
+  is not read as a y overlap, and the transitive closure turns on at
+  `nsizeScale >= 0.5`.
+  (d) **`is_exactly_zero` is a BIT test.**  The line search's `beta` uses
+  `is_exactly_equal(denominator, 0.0) || is_exactly_equal(denominator,
+  -0.0)`; `denominator.to_bits() != 0 && != (-0.0f32).to_bits()`
+  reproduces it.  Everything in the chain is float32, including the 1.0001
+  growth and the `1/maxEdgeLen^2` cluster Laplacian entries.
+  (e) **`cluster_map` is COMPONENT-scoped, and it is a crash corner.**  C
+  indexes each cluster member by scanning `agfstnode(g)` - `g` is the
+  COMPONENT being laid out - and `bitarray_set` (neatoinit.c:230) asserts on
+  `ind == agnnodes(g)`.  A cluster that reaches outside the component
+  therefore aborts the reference, and EVERY multi-component graph that
+  carries a cluster is such a shape (`custom-nested-cluster.gv`,
+  `custom-pos-cluster.gv`, and a two-cluster probe).  The port stores
+  component-local indices (also what the VPSC variable set expects - root
+  ids would index the second component's variables past `n`) and raises the
+  loud named abort (rc 101, empty stdout) citing neatoinit.c:230 +
+  util/bitarray.h:81.  A multi-component graph with NO cluster lays out
+  normally.
+  (f) **the ROOT graph label's font notice precedes the nodes'.**  C's
+  `gvLayoutJobs` runs `graph_init` -> `do_graph_label` before the engine
+  (input.c:711), so `crazy.gv`'s `Helvetica-Oblique` notice comes before
+  `Helvetica-Outline`.  The port measured the root label only in the
+  postproc pass, which swapped those two lines under `-Kneato` in EVERY
+  mode; `note_graph_label_metrics` (already the nop path's) now runs at the
+  top of `neato_layout_inner`.
+  (g) **the crash pair.**  `IncVPSC::satisfy` throws
+  `std::runtime_error("Cycle Error!")` (solve_VPSC.cpp:190) and
+  `"Unsatisfied constraint: ..."` (:208); `satisfyVPSC` catches only
+  `const char*`, so both escape -> `terminate()` -> SIGABRT (rc 134).  The
+  port's asserts name both anchors (rc 101, empty stdout).
+
+  Verified: `cargo test` 517 / 0 / 252, `--release` 516 / 0 / 252,
+  `-- --ignored` 252 / 0, clippy clean.  Corpus `-Gmode=ipsep`: `-Tcanon`
+  97/100 + 3 CRASH_FOR_CRASH + 0, `-Tplain` 91/100 + 3 + 6 REF_NONDET,
+  `-Tsvg` 92/100 + 3 + 5 REF_NONDET - every plain/svg divergence is a
+  file whose reference bytes move under
+  `GLIBC_TUNABLES=glibc.malloc.tcache_count=0` (KW91, Latin1, biological,
+  clust4, ldbxtried, proc3d; the svg leg matches on Latin1).  The ten-engine sweep is unchanged at
+  4985/5000 + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0.  Probes: 12 hand shapes x
+  6 formats = 72/72; 40 random seeds x 6 = 237/240 (the three are the
+  REF_NONDET corner).  Pins: `ipsep_mode_matches_the_reference` (17 shapes x
+  6 formats), `ipsep_cycle_error_crash_pin`,
+  `ipsep_cluster_component_crash_pin`; `pin9_boundaries_canon` now asserts
+  the `mode=ipsep` BYTES.
+
+  REF_NONDET: `IncVPSC::splitBlocks` iterates `for (Block *b : bs)` over a
+  `std::set<Block*>` - POINTER order - and the merge appends new blocks to
+  the vector model, so how many blocks one pass examines depends on the
+  allocator.  Measured: with `GLIBC_TUNABLES=glibc.malloc.tcache_count=0`
+  the reference's own bytes change on random ipsep shapes (seeds 29/36/45,
+  the 8-node `diredgeconstraints=hier` shape) and on the six corpus files
+  above; the divergence point is a two-block `findMinLM` split order.  The
+  port's lazy `while i < order.len()` is one of the two legal reference
+  answers; a fixed-limit transcription was measured too (15 vs 13 bad legs
+  of 600) and is not universally better.  This corner is out of the byte
+  contract; the pins use shapes whose reference bytes are stable under the
+  perturbation.
 
 
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
