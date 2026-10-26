@@ -2593,6 +2593,94 @@ ruling ID of the deciding conversation.
   "is not implemented in this build").  Pin: `pack_multi_components_match_the_reference`
   (25 shapes x five devices).
 
+- 2026-10-27 **HIER-MODE WAVE** - `mode=hier` (DIGCOLA) is no
+  longer a boundary.  `stress_majorization_with_hierarchy`
+  (constrained_majorization.c:35-445) runs end to end: the dense stress loop
+  with the hierarchy-constrained y axis (`constrained_majorization_new_with_gaps`,
+  quad_prog_solve.c), the smart y init (`compute_y_coords`, opt_arrangement.c:
+  `construct_b` + a uniform-weight Laplacian + sparse CG seeded by
+  `init_vec_orth1`'s `n` rand() draws), the level partition
+  (`compute_hierarchy`, compute_hierarchy.c) and the 2-D x init
+  (`IMDS_given_dim`, smart_ini_x.c: `compute_apsp` x256, `uniLength`,
+  `CMDS_orthog`/`power_iteration_orthog` with `rand()%100` guesses, the
+  float32 `compute_Bij`, a balance vector, up to 200 dense-CG rounds).  New
+  modules: `compute_hierarchy.rs`, `constrained_majorization.rs`,
+  `opt_arrangement.rs`, `quad_prog_solve.rs`, `smart_ini_x.rs`; the sparse
+  trio `init_vec_orth1`/`right_mult_with_vector`/`conjugate_gradient`
+  (matrix_ops.c:250-274, conjgrad.c:23-85) and `quicksort_place(f)`
+  (kkutils.c:125-163) were unported only because their sole callers sat
+  behind this boundary, and landed with it.
+
+  (a) **float width is part of the contract.**  C's `int * float` product is
+  evaluated in FLOAT and only then widened: `Dij[i][j]*(-lap[i][j])` in
+  IMDS' balance vector and `-ewgts[j]*dist_list[j]` in the subspace stress
+  loop.  Computing either in `f64` moves the last spline digit (seed 13:
+  `0.498` vs `0.49801`); both sites now multiply `f32` and cast the product.
+  `vectors_inner_productf` sums float products into a `double`.
+  (b) **closest.c's heap is not a textbook heap.**  `parent(i)` is `i/2`
+  (closest.c:56), not `(i-1)/2` — BOTH the `greaterPriority(h,i,parent(i))`
+  test and the `i = parent(i)` descent.  The heap shape decides how many
+  `rand()%2` distance-tie draws `greaterPriority` burns (C: 59 draws inside
+  `closest_pairs2graph` for the n=12 probe, the port: 55 before the fix), and
+  with them the 1-D closest-pair graph, the `coords*L^T*coords^T` matrix and
+  the PCA direction's SIGN (port `+0.99659` vs C `-0.99610` — the same
+  eigenvector, a different iteration count).
+  (c) **`makeGraphData`'s `haveDir` arm ends with `acyclic`** (neatoinit.c:
+  884-886; `dfsCycle` :676-705).  A back edge `i->j` becomes `x` at `i`'s
+  slot and `-1` at `j`'s mirror slot, with `x = +1` for `mode=hier` and
+  `-1` for `mode=ipsep` (whose comment: an in-edge at both ends stops an
+  edge constraint from being generated).  Without it every cyclic digraph
+  diverges.  `haveDir` is `mode == MODE_HIER || mode == MODE_IPSEP`, so the
+  pass also runs on UNDIRECTED graphs (their `edists` are still ±1 from the
+  head/tail walk); only `dir=none` tags zero them, and then
+  `directionalityExist` stays false and the solver falls back to
+  `stress_majorization_kD_mkernel` (constrained_majorization.c:74-80) —
+  the port keeps that early-out and it is pinned.
+  (d) **`d_coords` starts at ZERO, never at `ND_pos`.**  neatoinit.c:1094-1098
+  is `gv_calloc(nv*dim)`; the `pos` values are read only by `initLayout`
+  (stress.c:131-162) in the NON-smart branch, while the smart paths write y
+  themselves and leave x at zero.  The port used to pre-fill `d_coords` from
+  the node view, which is invisible when both axes are overwritten and wrong
+  exactly where they are not: `mode=hier dim=3` leaves x untouched (the
+  `dim > 2` arm solves `d_coords[1..]` for 15 iterations and copies y into
+  z), so the reference emits one collapsed x for
+  `corpus/custom/custom-neato-dim3-z.gv` and the port emitted three.
+  (e) **the levels ride glibc qsort.**  `compute_hierarchy` sorts the y
+  values through `quicksort_place`/`quicksort_placef` = C's `gv_sort`
+  (sort.h:24-38), so the tie order is glibc's mergesort and it decides every
+  level boundary; the transcription is `common::glibc_qsort`.  Breaks happen
+  where a gap exceeds `MAX(abs_tol=1e-2, 0.1*span/(n-1))`, `num_levels`
+  counts STARTS, and 0 levels yields `levels = [n]` (the "no hierarchy"
+  fallback).
+  (f) **the empty-block corner is a crash-for-crash shape.**  C reads
+  `LIST_GET(&block, LIST_SIZE(&block) - 1)` (quad_prog_solve.c:365/:395) on
+  an EMPTY block, i.e. `gv_list_get_(block, SIZE_MAX)`, tripping the LIVE
+  bounds assert (util/list.c:211) and SIGABRTing.  It is reachable from real
+  input — `levelsgap=1` plus a `len=0.5` edge collapses the blocks; 10 of
+  200 random hier shapes hit it.  The port raises the loud named abort
+  (rc 101, empty stdout) citing `quad_prog_solve.c:365` + `util/list.c:211`.
+  (g) `compute_y_coords`/`compute_hierarchy` returning non-zero (the sparse
+  CG's `r_r == 0` arm records C's `agerrorf`) and the `num_levels < 1` arm
+  both leave the port where C leaves it: the first aborts the layout
+  (`iterations = -1` -> `rv < 0` -> "layout aborted", coords kept), the
+  second re-enters `stress_majorization_kD_mkernel`.
+
+  `mode=ipsep` (IPSEPCOLA: `cluster_map`, the overlap constraints, the VPSC
+  post-pass) is now the ONLY DIGCOLA boundary: `LayoutFailure::UnimplementedFeature`
+  at `neatoinit.c:1119`, rc 1, empty stdout, the anchor on stderr.
+
+  Verified: `cargo test` 517 passed / 0 failed / 249 ignored, `--release`
+  516 / 0 / 249, `-- --ignored` 249 / 0, clippy clean; corpus ten-engine
+  sweep unchanged at 4985/5000 + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0; a
+  `-Gmode=hier` pass over the same corpus 499/500 + 1 DEV-004 skip + 0 (the
+  one non-skip is the `dim=3` find above, now byte-identical).  Probes: 200
+  random shapes x 6 formats = 1200/1200 byte-identical, 54 crash legs shaped
+  (ref SIGABRT / port rc 101), 12 hand shapes x 6 formats = 72/72.  Pins:
+  `hier_mode_matches_the_reference` (13 shapes x 6 formats) and
+  `hier_mode_empty_block_crash_pin`; `pin9_boundaries_canon` now asserts
+  `mode=hier` BYTES and keeps the `mode=ipsep` abort.
+
+
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
 Ordered entry work, from the M0 ledger / final review:
