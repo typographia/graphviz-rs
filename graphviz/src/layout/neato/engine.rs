@@ -4,16 +4,16 @@
 //! the attribute resolutions (`neatoMode`/`neatoModel`/`checkStart`/
 //! `checkExp`/`initRegular`/`setSeed`).
 //!
-//! # The W5b boundary
+//! # The DIGCOLA modes
 //!
-//! `mode=hier`/`mode=ipsep` resolve LEGALLY (both spellings compile in this
-//! build), run the landed prologue (checkStart/checkExp/makeGraphData) and
-//! then raise `UnimplementedFeature{feature: "mode=hier / mode=ipsep
-//! (DIGCOLA constrained majorization)", anchor: "neatoinit.c:1117"}` —
-//! DEV-009 ABORT, exit 1, zero stdout.  The boundary sits at the
-//! MAJORIZATION dispatch, not at mode parse (W5bBoundary).  The W5c overlap
-//! solvers keep the W1 loud aborts in
-//! [`crate::layout::neato::adjust`].
+//! `mode=hier` (DIGCOLA) and `mode=ipsep` (IPSEPCOLA) both run end to
+//! end: the prologue (checkStart/checkExp/makeGraphData) plus
+//! `stress_majorization_with_hierarchy` and
+//! `stress_majorization_cola`.  The DEV-009 aborts that remain are
+//! the solvers' own crash corners (`Cycle Error!`,
+//! `Unsatisfied constraint`, the empty block, a cluster outside the
+//! component), each a loud named abort citing its C anchor.  The overlap
+//! solvers live in [`crate::layout::neato::adjust`].
 //!
 //! # RNG (W5RandDrawOrder / W5Drand48DrawOrder / W5Mt19937DrawOrder)
 //!
