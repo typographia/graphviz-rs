@@ -1868,7 +1868,7 @@ single-entry `gvlayout` plugin API:
 | DEV-004 | 2026-09-25 | `-Tplain` edge-label text after a non-ASCII first quoted char: C prints freed-buffer garbage (nondeterministic); the port prints the decoded text. Shape-matched, not byte-matched | T14b I-4, controller |
 | DEV-005 | 2026-09-25 | ~~Renderer-warning stderr on success paths asserts an *ordered subset* of C's stderr (charset/entity/label-count warnings unported)~~ — **CLOSED**: the font-metrics and character-width fallbacks, the unknown-arrow-type and charset notices and the exterior-label count summary all print C's text; 800 corpus engine×graph legs compare stderr + rc with 0 differences (2026-10-22) | T11 #9, closed post-M3 |
 | DEV-006 | 2026-09-26 | ~~`Error: bad label format` (unparseable record label): C exits 1 after rendering the full page; the port renders the identical page with exit 0~~ — **CLOSED 2026-10-22**: the port's `parse_reclbl` ignored C's `flag` (EOF is an error unless top-level, shapes.c:3423), so it accepted an unterminated group; the guard makes the layout-time agerrorf fire and the `\N` page byte-identical | T14b N-2, closed post-M3 |
-| DEV-007 | 2026-09-26 | First-token unterminated quote: C **silently accepts** (exit 0, zero bytes); the port fails loudly with the scanning error. The port is on the safe side of the divergence | Final review Minor-1 (README wording corrected) |
+| DEV-007 | 2026-09-26 | ``First-token unterminated quote: C **silently accepts** (exit 0, zero bytes); the port fails loudly with the scanning error`` - **CLOSED 2026-10-27 (LEXER-EOF WAVE)**: flex ends the scan at EOF inside a string or comment, so C's parser accepts the empty graph (exit 0, no bytes) and the note only appears when a body is still open and the parser rejects the EOF lookahead. The port does the same: `Lexer::eof_detail` carries aagerror's start-condition note and `Parser::syntax_error` prints it | Final review Minor-1; closed by the 2026-10-27 lexer/id sweep |
 | DEV-014 | 2026-10-23 | A node with `peripheries=0` drew its base periphery instead of the penwidth-expanded outline, so the shape was half a penwidth small (`rx="27"` where C prints `27.5` for a default 1pt pen).  C's `poly_init` computes `outp` (`peripheries < 1 -> 1`) and then *overwrites* the base vertices with the outline when `outp > peripheries` (shapes.c:254-296), so the zero-periphery node has only the outline to draw.  CLOSED 2026-10-23 (FILL-RESIDUE WAVE): the ellipse branch writes the outline at `sides * peripheries` (an existing slot when there is no periphery) instead of appending, matching the polygon branch.  Flat and gradient fills alike | GRADIENT WAVE discovery, controller |
 | DEV-015 | 2026-10-23 | The root graph's HTML label is placed and drawn, but two map/emit details differ: its §xlink:title§ keeps the raw table source where C replaces a table body's text with §<TABLE>§ (htmltable.c:1936-1938, the node path already does this), and the root anchor closes after the label instead of right after the canvas box (§emit_graph§'s §begin_anchor -> gvrender_box -> end_anchor§ precede every object).  Independent of fills (probed without a gradient).  CLOSED 2026-10-23 (MAP-DATA WAVE): the root label record's text (table body -> `<TABLE>`, HTML string -> source, plain -> substituted and entity-decoded) now feeds the map tooltip, and a `CloseGraphAnchor` marker in the emit prefix closes the anchor after the canvas box AND the label (emit.c:3664-3665) | GRADIENT WAVE discovery, controller |
 | DEV-016 | 2026-10-23 | An edge arrowhead filled with the pen color where C fills it with the edge's `fillcolor` (which defaults to the pen: `fillcolor = late_nnstring(e, E_fillcolor, color)`, emit.c:2412-2416); `a->b [fillcolor=red]` printed `fill="black"` instead of `fill="red"`, `style=filled` not required in C.  CLOSED 2026-10-23 (FILL-RESIDUE WAVE): the non-parallel arrow style takes `e.colors.fill`; the parallel-Bézier path already used the per-segment color, as C does | GRADIENT WAVE discovery, controller |
@@ -2778,6 +2778,83 @@ ruling ID of the deciding conversation.
   contract; the pins use shapes whose reference bytes are stable under the
   perturbation.
 
+
+- 2026-10-27 **LEXER/ID WAVE** - four lexer/parser divergences and the
+  HTML-identifier identity model.  (a) **flex ends the scan at EOF inside a
+  start condition.**  `scan_qstring`/`scan_hstring`/`skip_block_comment` used to
+  raise a scanner error at end of input; C's flex rules fall through to
+  `<*><<EOF>>` -> `yyterminate()`, so the scanner returns token 0 and the
+  PARSER decides: `"abc` alone is an empty graph (exit 0, zero bytes), while
+  `digraph G { "abc` makes the parser reject the EOF lookahead and
+  `aagerror` adds the start-condition note (`scanning a quoted string
+  (missing endquote? longer than 16384?)` + `String starting:"...`).
+  `Lexer::eof_detail` carries the note and `Parser::syntax_error` prints
+  it (scan.l:136-193, grammar.y:494-530).  (b) **`yytext` is the LAST matched
+  pattern, not the token.**  A qatom's closing `"` is its own rule
+  (`<qstring>["]`) and an hstring's closing `>` likewise, so `""abc` reports
+  `near '"'` and `<b>>` reports `near '>'`; `Parser::lexeme` now
+  returns the one-character delimiter for `Tok::Str`/`Tok::Html` instead
+  of the accumulated text.  (c) **`chkNum` runs during the scan**, so its
+  warning precedes a syntax error raised on the same token; `advance()`
+  drains the scanner's warning queue a second time after `next_tok()`
+  (scan.l:196-215, grammar.y:618-628).  (d) **`aglexeof`/`endgraph`**: the
+  parser unputs the `@` sentinel right after the root `}`, so the scanner
+  never reads past a closed graph - text after it belongs to the next
+  `agconcat` call and cannot raise warnings inside this parse
+  (`body(root: bool)` no longer advances past the root brace; subgraph
+  bodies still do).  The sentinel is a real consumed character with its
+  own position (`Lexer::eof_sentinel`), which `cur_col()` respects so
+  `near '@'` keeps the literal column.
+
+  (e) **HTML identifiers are distinct C objects.**  `agstrdup_internal`
+  keys the string table on (text, is_html) (refstr.c:340-412) and
+  `agmapnametoid` -> `idmap` re-dups by pointer (id.c:76-169), so `<b>` and
+  `"b"` get different IDs and are two nodes; `agstrcanon` writes an HTML
+  id back as `<b>` (write.c:209-213) and `write_plain` uses
+  `agstrcanon(agnameof(n))` (output.c:146-148).  The port's `Node`/`Graph`
+  carry `html: bool`, the model's node dict is keyed by a private-prefixed
+  `id_key` (`Graph::node_key`/`install_node`), every membership probe goes
+  through it (dot's class2/cluster/rank/position/decomp/conc/state,
+  mincross, neato state, fdp clustmap, ccomps), and the writers print the
+  bracketed form (`write.rs`'s `graph_name`/`write_nodename`, `plain.rs`'s
+  `canon_name`).
+
+  (f) **circo's derived graph is keyed by `agnameof` alone**, so an HTML id and
+  its plain spelling COLLIDE there even though they are two originals:
+  `agnode(dg, name, 1)` re-dups the raw text as a PLAIN string
+  (circularinit.c:108-113), and the second `makeDerivedNode` re-runs on the
+  existing node - `agbindrec` no-ops (rec.c:99-107), `ND_alg`/`ND_pos` are
+  reallocated (a fresh zeroed position) and `ORIGN` is OVERWRITTEN
+  (circularinit.c:76-83).  The derived node therefore represents the LAST
+  original of that name; `copyPosns` writes ORIGN only (:179-189) and the
+  earlier aliases keep their init (0,0).  `ccomps` returns node-only
+  subgraphs (pack/ccomps.c:172), so the component's edge set is rebuilt
+  from each member's ORIGN out-edges (:129-147) - a shadowed tail drops the
+  edge and the block falls apart.  `circomps` now models all of it
+  (`dn_of`/`by_name`, the per-tail induce, `DNode.orig` = the last
+  original), which fixes `-Kcirco` on `digraph { b; <b> }` (126x96 ->
+  the reference's 54x36) and on `digraph { <b>; b; c; b -> c }`.
+
+  `-Tplain` with an HTML-spelled name stays out of the byte gate: the
+  reference's label column substitutes `\N` with `agstrcanon` and then
+  prints a FREED buffer (three consecutive runs, three md5s; also changes
+  under `GLIBC_TUNABLES=glibc.malloc.tcache_count=0`) - the DEV-004
+  class.
+
+  Verified: `cargo test` 517 passed / 0 failed / 258 ignored,
+  `--release` 516 / 0 / 258, `-- --ignored` 258 / 0, clippy clean;
+  ten-engine corpus sweep unchanged at 4985/5000 + 5 CRASH_FOR_CRASH + 10
+  DEV-004 + 0; circo-only sweep 499/500 + 1 DEV-004 + 0.  Probes: 440 legs
+  (10 HTML shapes x 11 engines x canon/dot/gv/svg) all byte-identical; 550
+  legs (10 shapes x 11 engines x canon/dot/gv/svg/plain) identical except
+  63 `-Txdot` legs (that format is unimplemented in this build, rc 1)
+  and 12 `-Tplain` label columns (DEV-004).  Pins:
+  `parse_c::unterminated_input_matches_the_reference`,
+  `parse_c::quoted_atom_near_text_matches_the_reference`,
+  `parse_c::badly_delimited_number_warning_precedes_the_error`,
+  `parse_c::root_brace_stops_the_scan`,
+  `parse_c::html_identifiers_are_distinct_and_print_bracketed` and
+  `circo_c::html_and_plain_names_collapse_in_the_derived_graph`.
 
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
