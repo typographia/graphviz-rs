@@ -1272,7 +1272,7 @@ fn graph_init_at(
     // border half is the cluster tail, which the root skips.  A component
     // never gets one: initSubg leaves `GD_label` NULL.
     if is_root {
-        do_graph_label(g, st, DOT_ROOT, &mut Default::default());
+        do_graph_label(g, st, DOT_ROOT, &mut ctx.diagnostics);
     }
 }
 

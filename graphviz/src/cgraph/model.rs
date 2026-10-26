@@ -432,9 +432,12 @@ pub enum ParseEvent {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Charset {
     /// `CHAR_UTF8` (const.h:187) — the zero-initialized default.
-    /// TODO(port): BIG-5 character validation, htmllex.c:757 — the reference
-    /// build's expat validates BIG-5 text; the port treats [`Charset::Big5`]
-    /// like UTF-8 (see `common::shape::html::charset_to_str`).
+    /// The Big5 case needs no character validation of its own: expat is
+    /// created with `charsetToStr`, which spells it `"BIG-5"` while the
+    /// reference build registers `"Big5"`, so every HTML label answers
+    /// `unknown encoding` (htmllex.c:757; see
+    /// `common::shape::html::charset_to_str`).  Plain text is UTF-8 bytes
+    /// for both spellings (C only branches on CHAR_LATIN1).
     #[default]
     Utf8 = 0,
     /// `CHAR_LATIN1` (const.h:188).

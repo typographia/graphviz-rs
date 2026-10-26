@@ -1303,6 +1303,10 @@ struct Lexer<'a> {
     back: std::collections::VecDeque<Tok>,
     /// `charsetToStr(GD_charset(env->g))` — the expat encoding string.
     charset: &'static str,
+    /// expat's input buffer tail: an incomplete UTF-8 sequence at the end of
+    /// one XML_Parse chunk (isFinal=0) waits for the next chunk instead of
+    /// failing; only the artificial `</HTML>` (isFinal=1) rejects it.
+    utf8_pending: Vec<u8>,
 }
 
 impl<'a> Lexer<'a> {
@@ -1318,6 +1322,7 @@ impl<'a> Lexer<'a> {
             diag,
             back: std::collections::VecDeque::new(),
             charset,
+            utf8_pending: Vec::new(),
         }
     }
 
@@ -1427,6 +1432,19 @@ impl<'a> Lexer<'a> {
             let (span, direct): (Unit, Option<Tok>) = match self.mode {
                 0 => {
                     self.mode = 1;
+                    // expat's parser is created with `charsetToStr`, which
+                    // spells the Big5 case "BIG-5" (input.c:806-826); the
+                    // reference build's expat registers its builtin as
+                    // "Big5", so the FIRST XML_Parse fails with
+                    // XML_ERROR_UNKNOWN_ENCODING before any element is seen
+                    // (htmllex.c:757 + :1093-1102).  The context is the
+                    // synthetic <HTML> the feed just moved into place.
+                    if self.charset == "BIG-5" {
+                        self.prevtok =
+                            std::mem::replace(&mut self.currtok, Unit::Syn("<HTML>"));
+                        self.xml_error("unknown encoding");
+                        return Err(Fail);
+                    }
                     (Unit::Syn("<HTML>"), Some(Tok::Html))
                 }
                 1 => {
@@ -1452,6 +1470,15 @@ impl<'a> Lexer<'a> {
             // ...`)
             self.prevtok = std::mem::replace(&mut self.currtok, span.clone());
             if self.mode == 2 {
+                // the artificial close is the final XML_Parse (isFinal=1): a
+                // UTF-8 sequence still incomplete here is invalid, and expat
+                // reports it at THIS position with the tail as the previous
+                // token (ORACLE: `<HTML>Ã</HTML>`)
+                if !self.utf8_pending.is_empty() {
+                    self.utf8_pending.clear();
+                    self.xml_error("not well-formed (invalid token)");
+                    return Err(Fail);
+                }
                 // the artificial close went through expat like any unit
                 // (htmllex.c:1063-1075): an inner element still open is its
                 // "mismatched tag", and a root already closed by an explicit
@@ -1642,6 +1669,8 @@ impl<'a> Lexer<'a> {
     /// One `<…>` unit: XML validation, then the start/end callbacks.
     fn feed_tag(&mut self, start: usize, end: usize) -> P<Option<Tok>> {
         let b = &self.s[start..end];
+        // expat validates the whole unit's encoding before the grammar runs
+        self.validate_characters(b)?;
         let mut j = 1usize; // past '<'
         let end_tag = b.get(j) == Some(&b'/');
         if end_tag {
@@ -1925,7 +1954,7 @@ impl<'a> Lexer<'a> {
             }
             i += 1;
         }
-        self.validate_characters(fed);
+        self.validate_characters(fed)?;
         Ok(())
     }
 
@@ -1978,14 +2007,38 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
+    /// The bytes expat actually validates: the model stores one char per
+    /// input byte (the CLI's Latin-1 projection, P13), so `fed` - the UTF-8
+    /// encoding of those chars - projects back to the source bytes.  A raw
+    /// 0xFF therefore arrives as U+00FF (C3 BF) and must be checked as the
+    /// single byte 0xFF, not as valid UTF-8.  `None` when a char falls
+    /// outside the byte range (no parser-fed text can).
+    fn expat_bytes(fed: &[u8]) -> Option<Vec<u8>> {
+        let s = std::str::from_utf8(fed).ok()?;
+        s.chars().map(|c| u8::try_from(c as u32).ok()).collect()
+    }
+
     /// Character validity under the parser's encoding (htmllex.c:757): any
     /// byte is legal ISO-8859-1; UTF-8 sequences must be well-formed.
-    fn validate_characters(&mut self, fed: &[u8]) {
+    fn validate_characters(&mut self, fed: &[u8]) -> P<()> {
         if !utf8_parser(self.graph_charset()) {
-            return;
+            return Ok(());
         }
-        if std::str::from_utf8(fed).is_err() {
-            self.xml_error("not well-formed (invalid token)");
+        let Some(raw) = Self::expat_bytes(fed) else {
+            return Err(self.xml_fail("not well-formed (invalid token)"));
+        };
+        // expat carries an incomplete trailing sequence across XML_Parse
+        // calls (C feeds every unit with isFinal=0), so it waits for the next
+        // chunk; the artificial `</HTML>` is the final call.
+        let mut buf = std::mem::take(&mut self.utf8_pending);
+        buf.extend_from_slice(&raw);
+        match std::str::from_utf8(&buf) {
+            Ok(_) => Ok(()),
+            Err(e) if e.error_len().is_none() => {
+                self.utf8_pending = buf[e.valid_up_to()..].to_vec();
+                Ok(())
+            }
+            Err(_) => Err(self.xml_fail("not well-formed (invalid token)")),
         }
     }
 
@@ -2001,8 +2054,11 @@ impl<'a> Lexer<'a> {
             }
             i += 1;
         }
-        if utf8_parser(self.graph_charset()) && std::str::from_utf8(raw).is_err() {
-            self.xml_error("not well-formed (invalid token)");
+        if utf8_parser(self.graph_charset()) {
+            match Self::expat_bytes(raw) {
+                Some(bytes) if std::str::from_utf8(&bytes).is_ok() => {}
+                _ => return Err(self.xml_fail("not well-formed (invalid token)")),
+            }
         }
         Ok(())
     }

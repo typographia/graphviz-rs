@@ -203,3 +203,81 @@ fn html_diagnostics_are_raised_at_init() {
         }
     }
 }
+
+
+/// expat's encoding contract (htmllex.c:757, :1093-1102), pinned on raw
+/// BYTES: the CLI projects one char per input byte, so a non-UTF-8 byte in an
+/// HTML label must fail exactly as expat does.
+///
+/// * `charsetToStr` spells the Big5 case `"BIG-5"` (input.c:806-826) and the
+///   reference build's expat registers its builtin as `"Big5"`, so the FIRST
+///   `XML_Parse` answers `unknown encoding` before any element is seen.
+/// * Under UTF-8 expat validates every unit: invalid sequences (a lone 0xFF,
+///   an overlong C0 80, a lone continuation, a surrogate) are
+///   `not well-formed (invalid token)`.
+/// * An INCOMPLETE trailing sequence is carried across chunks (each unit is
+///   an `isFinal=0` call) and only rejected by the artificial `</HTML>`
+///   (`isFinal=1`), so the context reads `\xc3</HTML>`.
+/// * ISO-8859-1 accepts every byte.
+///
+/// `-Tplain` is excluded: its label column prints a freed buffer (DEV-004).
+#[test]
+fn expat_rejects_invalid_utf8_and_unknown_encodings() {
+    use std::io::Write as _;
+
+    fn run_bytes(dot: &std::path::Path, args: &[&str], src: &[u8]) -> std::process::Output {
+        let mut child = Command::new(dot)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn dot");
+        child
+            .stdin
+            .as_mut()
+            .expect("stdin")
+            .write_all(src)
+            .expect("write stdin");
+        child.wait_with_output().expect("wait")
+    }
+
+    let Some(dot) = oracle() else {
+        panic!("the reference build is required for this pin");
+    };
+    let cases: &[(&str, &[u8])] = &[
+        ("text", b"digraph{a [label=<\xff>]}\n"),
+        (
+            "attr",
+            b"digraph{a [label=<<TABLE HREF=\"\xff\"><TR><TD>x</TD></TR></TABLE>>]}\n",
+        ),
+        ("truncated", b"digraph{a [label=<\xc3>]}\n"),
+        ("overlong", b"digraph{a [label=<\xc0\x80>]}\n"),
+        ("lone-continuation", b"digraph{a [label=<\x80>]}\n"),
+        ("surrogate", b"digraph{a [label=<\xed\xa0\x80>]}\n"),
+        ("edge-label", b"digraph{a -> b [label=<\xff>]}\n"),
+        ("graph-label", b"digraph{label=<\xff>; a}\n"),
+        ("cluster-label", b"digraph{subgraph cluster_x {label=<\xff>; a}}\n"),
+        ("big5", b"digraph{charset=big5; a [label=<x>]}\n"),
+        ("big5-dash", b"digraph{charset=big-5; a [label=<x>]}\n"),
+        ("latin1-ok", b"digraph{charset=latin1; a [label=<\xff>]}\n"),
+        ("utf8-ok", b"digraph{a [label=<\xc3\xa9>]}\n"),
+        ("big5-no-html", b"digraph{charset=big5; a -> b}\n"),
+    ];
+    for (name, src) in cases {
+        for args in [&["-Tcanon"][..], &["-Tsvg"]] {
+            let ours = run_bytes(std::path::Path::new(env!("CARGO_BIN_EXE_dot")), args, src);
+            let theirs = run_bytes(&dot, args, src);
+            let label = format!("{name} {args:?}");
+            assert_eq!(
+                ours.status.code(),
+                theirs.status.code(),
+                "{label}: exit code (ours {:?} vs theirs {:?})",
+                String::from_utf8_lossy(&ours.stderr),
+                String::from_utf8_lossy(&theirs.stderr),
+            );
+            assert_eq!(ours.stdout, theirs.stdout, "{label}: stdout");
+            assert_eq!(ours.stderr, theirs.stderr, "{label}: stderr");
+        }
+    }
+}
