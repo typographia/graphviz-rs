@@ -2856,6 +2856,46 @@ ruling ID of the deciding conversation.
   `parse_c::html_identifiers_are_distinct_and_print_bracketed` and
   `circo_c::html_and_plain_names_collapse_in_the_derived_graph`.
 
+- 2026-10-27 **EXPAT-ENCODING WAVE** - the HTML label parser now enforces
+  expat's encoding contract.  (a) **The character check read the wrong
+  bytes.**  The model stores one char per input byte (P13), so
+  `text.as_bytes()` is the UTF-8 ENCODING of that projection: a raw 0xFF
+  arrived as U+00FF (C3 BF) and passed `from_utf8`.  `Lexer::expat_bytes`
+  projects back to the source bytes, and `validate_characters` runs on
+  every unit (`feed_text` AND `feed_tag`), so a lone 0xFF, an overlong
+  `C0 80`, a lone continuation and a surrogate all raise `not well-formed
+  (invalid token)` where expat does (htmllex.c:757, :1093-1102).
+  (b) **An incomplete tail is deferred, not rejected.**  C feeds every unit
+  with `isFinal=0`, so expat carries an incomplete trailing sequence into
+  the next chunk and only the artificial `</HTML>` (`isFinal=1`) rejects
+  it - the reported context is `\xc3</HTML>`, not `<HTML>\xc3`.
+  `Lexer::utf8_pending` holds the tail.
+  (c) **`charset=big5` is an encoding error.**  `charsetToStr` spells it
+  `"BIG-5"` (input.c:806-826) while the reference build's expat registers
+  its builtin as `"Big5"`, so the FIRST `XML_Parse` answers `unknown
+  encoding` before any element is seen.  A graph with no HTML label is
+  unaffected, and plain text keeps treating Big5 as UTF-8 bytes (C only
+  branches on CHAR_LATIN1).
+  (d) **The root graph label's error never reached the exit code.**
+  `graph_init_at` called `do_graph_label(g, st, DOT_ROOT, &mut
+  Default::default())`, so `HtmlDiag::error` was recorded into a throwaway
+  `Diagnostics`; it now passes `ctx.diagnostics`, like the cluster arm
+  (rank.c:246).  `digraph{label=<\xff>; a}` printed the error but exited 0
+  where C exits 1.
+
+  `-Tplain` stays out of the gate on these legs: a failed label prints a
+  freed buffer there (DEV-004; three runs, three md5s).
+
+  Verified: `cargo test` 518 passed / 0 failed / 258 ignored,
+  `--release` 517 / 0 / 258, `-- --ignored` 258 / 0, clippy clean;
+  ten-engine corpus sweep unchanged at 4985/5000 + 5 CRASH_FOR_CRASH + 10
+  DEV-004 + 0.  Probes: 72 byte-level legs (18 sources x canon/dot/svg/plain)
+  identical except the 10 `-Tplain` DEV-004 label columns; 15 diagnostic
+  ordering legs (root label error beside an unknown colour, a node label
+  error, an edge colour and a cluster label error) all byte-identical.  Pin:
+  `html_diag_c::expat_rejects_invalid_utf8_and_unknown_encodings` (14 byte
+  sources x canon/svg).
+
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
 Ordered entry work, from the M0 ledger / final review:
