@@ -30,10 +30,10 @@
 //! * `checkStart`/`setSeed` (neatoinit.c:941-991) — the solver-entry seed
 //!   sites (rng-contract.allium Cluster B); W5, with the clock corners as
 //!   deviation shapes (probe pins only, controller ruling 7).
-//! * The DIGCOLA `acyclic`/`dfsCycle` pre-pass (neatoinit.c:697-741) — only
-//!   reached under `mode=hier`/`mode=ipsep` (W5b); [`make_graph_data`]
-//!   carries the `edists` rows it would post-process.
 //! * The solver half of neatogen (stress/KK/SGD) — W5.
+//!
+//! The DIGCOLA `acyclic`/`dfsCycle` pre-pass (neatoinit.c:676-741) lives
+//! here: it is part of `makeGraphData`'s `haveDir` arm, not of the solvers.
 
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
 use crate::common::strconv::{c_strtod, c_strtol};
@@ -594,8 +594,8 @@ pub struct VtxData {
 /// Neighboring loops are skipped, multiedges collapse (weights ADD, lengths
 /// take the MAX), `edges[0] == i` per row, and the returned edge count is
 /// the undirected total (`ne /= 2`).  `mode`/`model` gate the optional rows
-/// exactly as C's `haveLen`/`haveWt`/`haveDir` do.  The DIGCOLA
-/// `acyclic` post-pass (haveDir) is W5b's — see the module docs.
+/// exactly as C's `haveLen`/`haveWt`/`haveDir` do, and `haveDir` ends with
+/// the `acyclic` pass (:884-886).
 pub fn make_graph_data(g: &Graph, st: &NeatoState, mode: i32, model: i32) -> (Vec<VtxData>, usize) {
     let nv = g.iter_nodes().count();
     // `haveLen`/`haveWt` (neatoinit.c:762-766): declared-attribute tests,
@@ -706,6 +706,9 @@ pub fn make_graph_data(g: &Graph, st: &NeatoState, mode: i32, model: i32) -> (Ve
         }
         row.edges[0] = i as i32; // graph[i].edges[0] = i (neatoinit.c:841)
         graph.push(row);
+    }
+    if have_dir {
+        acyclic(&mut graph, mode); // neatoinit.c:884-886
     }
     ne /= 2; // every edge is counted twice (neatoinit.c:859)
     (graph, ne)
@@ -1169,6 +1172,56 @@ pub fn make_graph_data_scoped(
         row.edges[0] = i as i32;
         graph.push(row);
     }
+    if have_dir {
+        acyclic(&mut graph, mode); // neatoinit.c:884-886
+    }
     ne /= 2;
     (graph, ne)
+}
+
+/// neatoinit.c:676-741 — `dfsCycle` + `acyclic`: break every cycle in the
+/// directed sparse graph by reversing its back edges, in place.  `ND_mark`/
+/// `ND_onstack` are two per-row flags here (the row index IS `ND_id`).  A
+/// back edge `i -> j` becomes `x` at `i`'s slot and `-1` at `j`'s mirror
+/// slot; `x` is +1 for `mode=hier` (a real in-edge) and -1 for
+/// `mode=ipsep`, whose comment says the -1 at both ends stops an edge
+/// constraint from being generated.
+fn acyclic(graph: &mut [VtxData], mode: i32) {
+    let n = graph.len();
+    let mut mark = vec![false; n];
+    let mut onstack = vec![false; n];
+    for i in 0..n {
+        if mark[i] {
+            continue;
+        }
+        dfs_cycle(graph, i, mode, &mut mark, &mut onstack);
+    }
+}
+
+/// neatoinit.c:676-705 — `dfsCycle` (the recursive walk `acyclic` drives).
+fn dfs_cycle(graph: &mut [VtxData], i: usize, mode: i32, mark: &mut [bool], onstack: &mut [bool]) {
+    let x: i8 = if mode == MODE_IPSEP { -1 } else { 1 };
+    mark[i] = true;
+    onstack[i] = true;
+    let mut e = 1usize;
+    while e < graph[i].edges.len() {
+        // an in-edge cannot close a cycle (neatoinit.c:688)
+        if graph[i].edists.as_ref().expect("haveDir")[e] == 1 {
+            e += 1;
+            continue;
+        }
+        let j = graph[i].edges[e] as usize;
+        if onstack[j] {
+            // back edge: reverse it
+            graph[i].edists.as_mut().expect("haveDir")[e] = x;
+            let f = (1..graph[j].edges.len())
+                .find(|&f| graph[j].edges[f] as usize == i)
+                .expect("dfsCycle: mirror edge");
+            graph[j].edists.as_mut().expect("haveDir")[f] = -1;
+        } else if !mark[j] {
+            dfs_cycle(graph, j, mode, mark, onstack);
+        }
+        e += 1;
+    }
+    onstack[i] = false;
 }

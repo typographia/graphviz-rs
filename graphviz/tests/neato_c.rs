@@ -374,24 +374,43 @@ fn pin8_pack_svg() {
 // PIN 9 — the boundary pins
 // ---------------------------------------------------------------------------
 
-/// mode=hier/ipsep: the port is the DEV-009 abort (anchor text, rc 1, zero
-/// stdout) while the reference RUNS the W5b solvers (rc 0) — the oracle leg
-/// asserts the reference's success so the deviation stays loud, never
-/// silent.  The W1 rulings 6/6b re-pinned through the live engine.
+/// mode=hier now RUNS (the HIER-MODE wave: the DIGCOLA chain is ported and
+/// byte-identical, see `tests/neato_hier_c.rs`); `mode=ipsep` is still the
+/// DEV-009 boundary abort (anchor text, rc 1, zero stdout) while the
+/// reference RUNS the W5b solver (rc 0) — the oracle leg asserts the
+/// reference's success so the deviation stays loud, never silent.  The W1
+/// rulings 6/6b re-pinned through the live engine.
 #[test]
 #[ignore = "oracle byte-pin (canon surface)"]
 fn pin9_boundaries_canon() {
-    for mode in ["hier", "ipsep"] {
-        let src = format!("graph{{ a -- b; b -- c; mode={mode} }}");
-        let expected = run(&oracle(), &["-Kneato", "-Tcanon"], &src);
-        assert_eq!(expected.code, Some(0), "the reference runs mode={mode}");
-        let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Kneato", "-Tcanon"], &src);
-        assert_eq!(got.code, Some(1), "the port aborts mode={mode}");
+    {
+        let src = "graph{ a -- b; b -- c; mode=hier }";
+        let expected = run(&oracle(), &["-Kneato", "-Tcanon"], src);
+        assert_eq!(expected.code, Some(0), "the reference runs mode=hier");
+        let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Kneato", "-Tcanon"], src);
+        assert_eq!(got.code, Some(0), "the port runs mode=hier");
+        assert_eq!(
+            String::from_utf8_lossy(&got.stdout),
+            String::from_utf8_lossy(&expected.stdout),
+            "mode=hier canon bytes"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&got.stderr),
+            String::from_utf8_lossy(&expected.stderr),
+            "mode=hier stderr"
+        );
+    }
+    {
+        let src = "graph{ a -- b; b -- c; mode=ipsep }";
+        let expected = run(&oracle(), &["-Kneato", "-Tcanon"], src);
+        assert_eq!(expected.code, Some(0), "the reference runs mode=ipsep");
+        let got = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Kneato", "-Tcanon"], src);
+        assert_eq!(got.code, Some(1), "the port aborts mode=ipsep");
         assert!(got.stdout.is_empty(), "zero stdout on the abort");
         let err = String::from_utf8_lossy(&got.stderr);
         assert!(
-            err.contains("mode=hier / mode=ipsep") && err.contains("neatoinit.c:1117"),
-            "the boundary text names W5b: {err}"
+            err.contains("mode=ipsep") && err.contains("neatoinit.c:1119"),
+            "the boundary text names IPSEPCOLA: {err}"
         );
     }
     // W1 ruling 6's cAdjust arm landed with W5c's constraint solver:

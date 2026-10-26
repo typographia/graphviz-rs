@@ -8,13 +8,13 @@
 //! are contiguous but nothing crosses rows in one accumulation), so the
 //! arithmetic order is identical.
 //!
-//! Not ported (dead in this build, delta inventory D): `init_vec_orth1`
-//! (matrix_ops.c:250-259, callerless), `right_mult_with_vector` (the sparse
-//! form, matrix_ops.c:261-274 — its only caller is the sparse CG below,
-//! itself callerless outside W5b), `conjugate_gradient` (conjgrad.c:23-85 —
-//! sole caller opt_arrangement.c:77, callerless in this build),
-//! `vectors_subtractionf`'s siblings that only the dead sparse path reads.
-//! `vectors_subtractionf` IS ported (the dense CG reads it).
+//! The sparse trio the DIGCOLA hierarchy path reads — `init_vec_orth1`
+//! (matrix_ops.c:250-259), `right_mult_with_vector` (matrix_ops.c:261-274)
+//! and `conjugate_gradient` (conjgrad.c:23-85) — lives beside the dense
+//! forms below; they were unported while their only callers
+//! (opt_arrangement.c:77, compute_hierarchy.c:66) sat behind the mode=hier
+//! boundary.  `init_vec_orth1` burns `n` rand() draws, so it takes the
+//! shared GlibcRand stream.
 
 use crate::common::rng::GlibcRand;
 use crate::layout::DiagLevel;
@@ -650,4 +650,119 @@ pub fn vectors_subtractionf(n: usize, vector1: &[f32], vector2: &[f32], result: 
     for i in 0..n {
         result[i] = vector1[i] - vector2[i];
     }
+}
+
+/// matrix_ops.c:435-442 — `vectors_additionf`.
+pub fn vectors_additionf(n: usize, vector1: &[f32], vector2: &[f32], result: &mut [f32]) {
+    for i in 0..n {
+        result[i] = vector1[i] + vector2[i];
+    }
+}
+
+/// matrix_ops.c:247-259 — `init_vec_orth1`: a random vector made orthogonal
+/// to 1 (mean 0).  Each call burns exactly `n` draws from the shared
+/// glibc rand() stream (`rand() % RANGE`, RANGE 500).
+pub fn init_vec_orth1(n: usize, vec: &mut [f64], rand: &mut GlibcRand) {
+    for slot in vec.iter_mut().take(n) {
+        *slot = (rand.rand() % 500) as f64;
+    }
+    orthog1(n, vec);
+}
+
+/// matrix_ops.c:261-274 — `right_mult_with_vector`: the SPARSE product
+/// `matrix * vector`, one row at a time, in the row's stored neighbor order
+/// (slot 0 included: the self entry carries the negative degree that
+/// `compute_y_coords` installs).
+pub fn right_mult_with_vector(
+    matrix: &[VtxData],
+    n: usize,
+    vector: &[f64],
+    result: &mut [f64],
+) {
+    for i in 0..n {
+        let row = &matrix[i];
+        let w = row.ewgts.as_ref().expect("right_mult_with_vector weights");
+        let mut res = 0.0f64;
+        for j in 0..row.edges.len() {
+            res += w[j] as f64 * vector[row.edges[j] as usize];
+        }
+        result[i] = res;
+    }
+}
+
+/// conjgrad.c:23-85 — `conjugate_gradient` (the SPARSE form).  Solves Ax=b
+/// with x and b orthogonalized against 1.  Returns 0 or 1 — never negative,
+/// so every C caller's `< 0` test is dead (the same shape as the dense
+/// twin); the `r_r == 0` arm records C's agerrorf.
+pub fn conjugate_gradient(
+    a: &[VtxData],
+    x: &mut [f64],
+    b: &[f64],
+    n: usize,
+    tol: f64,
+    max_iterations: usize,
+    diag: &mut crate::layout::Diagnostics,
+) -> usize {
+    let mut rv = 0usize;
+
+    let mut r = vec![0.0f64; n];
+    let mut p = vec![0.0f64; n];
+    let mut ap = vec![0.0f64; n];
+    let mut ax = vec![0.0f64; n];
+    let mut alphap = vec![0.0f64; n];
+
+    let mut orth_b = vec![0.0f64; n];
+    copy_vector(n, b, &mut orth_b);
+    orthog1(n, &mut orth_b);
+    orthog1(n, x);
+    right_mult_with_vector(a, n, x, &mut ax);
+    vectors_subtraction(n, &orth_b, &ax, &mut r);
+    copy_vector(n, &r, &mut p);
+    let mut r_r = vectors_inner_product(n, &r, &r);
+
+    let mut i = 0usize;
+    while i < max_iterations && max_abs(n, &r) > tol {
+        right_mult_with_vector(a, n, &p, &mut ap);
+        let p_ap = vectors_inner_product(n, &p, &ap);
+        if p_ap == 0.0 {
+            break;
+        }
+        let alpha = r_r / p_ap;
+
+        // derive new x:
+        for j in 0..n {
+            alphap[j] = p[j] * alpha;
+        }
+        for j in 0..n {
+            x[j] += alphap[j];
+        }
+
+        // compute values for next iteration:
+        if i + 1 < max_iterations {
+            // not last iteration
+            for j in 0..n {
+                ap[j] *= alpha;
+            }
+            for j in 0..n {
+                r[j] -= ap[j]; // fast residual
+            }
+
+            let r_r_new = vectors_inner_product(n, &r, &r);
+            if r_r == 0.0 {
+                diag.record(
+                    DiagLevel::Err,
+                    "conjugate_gradient: unexpected length 0 vector\n".to_string(),
+                );
+                rv = 1;
+                return rv;
+            }
+            let beta = r_r_new / r_r;
+            r_r = r_r_new;
+            for j in 0..n {
+                p[j] = beta * p[j] + r[j];
+            }
+        }
+        i += 1;
+    }
+    rv
 }

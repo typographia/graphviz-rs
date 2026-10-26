@@ -620,11 +620,13 @@ fn majorization(
     // prologue — W5bBoundary)
     let mut graph = make_graph_data_scoped(g, scope, st, layout_mode, model).0;
 
-    // :1113-1183 — the DIGCOLA dispatch arm is the W5b boundary
-    if layout_mode != MODE_MAJOR {
+    // :1113-1183 — the DIGCOLA dispatch.  `mode=hier` is live; `mode=ipsep`
+    // (the IPSEPCOLA half: cluster mapping, overlap constraints, the VPSC
+    // post-pass) is still the named boundary.
+    if layout_mode == MODE_IPSEP {
         return Err(LayoutFailure::UnimplementedFeature {
-            feature: "mode=hier / mode=ipsep (DIGCOLA constrained majorization)",
-            anchor: "neatoinit.c:1117",
+            feature: "mode=ipsep (IPSEPCOLA constrained majorization)",
+            anchor: "neatoinit.c:1119",
         });
     }
 
@@ -633,33 +635,53 @@ fn majorization(
     // too)
     let orig_pos: Vec<Vec<f64>> = pos_by_id.to_vec();
     let nodes = NodeView { pins: pins_by_id, pos: &orig_pos };
-    // the C solver's d_coords is AXIS-major (`coords[k][i]`, k = axis) —
-    // the engine's ND_pos view is node-major, so the call transposes
+    // the C solver's d_coords is AXIS-major (`coords[k][i]`, k = axis) and
+    // starts as `gv_calloc(nv*dim)` — ALL ZERO (neatoinit.c:1094-1098).  The
+    // `pos` values are only read by `initLayout` (stress.c:131-162) in the
+    // non-smart branch; the smart paths write y themselves and leave x at
+    // zero, which is observable for `mode=hier dim=3`.
     let mut d_coords: Vec<Vec<f64>> = vec![vec![0.0f64; n_g]; ndim];
-    for (i, row) in pos_by_id.iter().enumerate().take(n_g) {
-        for (k, v) in row.iter().enumerate().take(ndim) {
-            d_coords[k][i] = *v;
-        }
-    }
     if std::env::var("W5_DEBUG_SOLVER").is_ok() {
         for (i, row) in graph.iter().enumerate() {
             eprintln!("  vtx[{i}] edges={:?} ewgts={:?}", row.edges, row.ewgts);
         }
     }
-    let rv = stress_majorization_kd_mkernel(
-        &mut graph,
-        n_g,
-        &mut d_coords,
-        &nodes,
-        ndim,
-        opts,
-        model,
-        maxiter,
-        st.epsilon,
-        &mut streams.drand48,
-        &mut streams.rand,
-        &mut ctx.diagnostics,
-    );
+    // :1114-1183 — the DIGCOLA arm reads `levelsgap` off the graph; the
+    // `mode=hier` solver is C's `stress_majorization_with_hierarchy`, whose
+    // smart-init default (INIT_SELF) is what put OPT_SMART_INIT in `opts`.
+    let rv = if layout_mode == MODE_HIER {
+        let lgap = crate::layout::neato::state::late_double_graph(g, "levelsgap", 0.0, -f64::MAX);
+        crate::layout::neato::constrained_majorization::stress_majorization_with_hierarchy(
+            &mut graph,
+            n_g,
+            &mut d_coords,
+            &nodes,
+            ndim,
+            opts,
+            model,
+            maxiter,
+            lgap,
+            st.epsilon,
+            &mut streams.drand48,
+            &mut streams.rand,
+            &mut ctx.diagnostics,
+        )
+    } else {
+        stress_majorization_kd_mkernel(
+            &mut graph,
+            n_g,
+            &mut d_coords,
+            &nodes,
+            ndim,
+            opts,
+            model,
+            maxiter,
+            st.epsilon,
+            &mut streams.drand48,
+            &mut streams.rand,
+            &mut ctx.diagnostics,
+        )
+    };
 
     if std::env::var("W5_DEBUG_SOLVER").is_ok() {
         eprintln!("solver rv={rv} n={n_g} maxi={maxiter} eps={:e}", st.epsilon);

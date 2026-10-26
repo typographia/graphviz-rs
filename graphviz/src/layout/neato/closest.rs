@@ -116,9 +116,12 @@ fn insert(h: &mut PairHeap, edge: Pair, rng: &mut GlibcRand) {
     }
     h.heap_size += 1;
     h.data[i] = edge;
-    while i > 0 && greater_priority(h, i, (i - 1) / 2, rng) {
-        h.data.swap(i, (i - 1) / 2);
-        i = (i - 1) / 2;
+    // C's `parent(i)` is `i/2` (closest.c:56) — NOT the usual `(i-1)/2`;
+    // the heap's shape, and with it the number of rand() tie-breaks, depends
+    // on it.
+    while i > 0 && greater_priority(h, i, i / 2, rng) {
+        h.data.swap(i, i / 2);
+        i /= 2;
     }
 }
 

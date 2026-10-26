@@ -1,7 +1,13 @@
-//! `lib/neatogen/kkutils.c` — the all-pairs-shortest-path builders and the
-//! subset-model reweighting.  The quicksort family (`quicksort_place(f)`,
-//! kkutils.c:140-163) is D-for-W5 (callers are compute_hierarchy.c:77 and
-//! quad_prog_solve.c:81 — W5b/c) and is not ported.
+//! `lib/neatogen/kkutils.c` — the all-pairs-shortest-path builders, the
+//! subset-model reweighting and the index sort the DIGCOLA levels ride on.
+//!
+//! `quicksort_place(f)` (kkutils.c:140-163) is C's `gv_sort` over an index
+//! array with a value-carrying comparator — a plain `qsort` (sort.h:24-38),
+//! so it runs through the glibc transcription in `common::glibc_qsort`
+//! (`ELEMENT_SIZE` 8 is patchwork's; the mergesort path is the same for a
+//! 4-byte `int`).  The tie order decides `compute_hierarchy`'s `ordering`
+//! and therefore every level boundary, so the algorithm is not
+//! interchangeable with `sort_unstable`.
 
 use crate::layout::neato::kkdist::{bfs, ngdijkstra};
 use crate::layout::neato::state::VtxData;
@@ -129,4 +135,41 @@ pub fn compute_apsp_artificial_weights(graph: &mut [VtxData], n: usize) -> Vec<V
     let dij = compute_apsp_dijkstra(graph, n);
     restore_old_weights(graph, n, old_weights);
     dij
+}
+
+/// kkutils.c:125-139 — `fcmpf`: two indices compared by their `place` value.
+fn fcmpf(place: &[f32], a: &i32, b: &i32) -> i32 {
+    let d1 = place[*a as usize];
+    let d2 = place[*b as usize];
+    if d1 < d2 {
+        -1
+    } else if d1 > d2 {
+        1
+    } else {
+        0
+    }
+}
+
+/// kkutils.c:140-145 — `quicksort_placef`: sort `ordering[first..=last]` by
+/// the float `place` values (ascending, C's tie order).
+pub fn quicksort_placef(place: &[f32], ordering: &mut [i32], first: usize, last: usize) {
+    if first < last {
+        let slice = &mut ordering[first..=last];
+        crate::common::glibc_qsort::glibc_qsort(slice, |a, b| fcmpf(place, a, b));
+    }
+}
+
+/// kkutils.c:147-163 — `quicksort_place`: sort the whole `ordering` by the
+/// double `place` values.
+pub fn quicksort_place(place: &[f64], ordering: &mut [i32]) {
+    crate::common::glibc_qsort::glibc_qsort(ordering, |a, b| {
+        let (x, y) = (place[*a as usize], place[*b as usize]);
+        if x < y {
+            -1
+        } else if x > y {
+            1
+        } else {
+            0
+        }
+    });
 }

@@ -508,9 +508,11 @@ pub fn sparse_stress_subspace_majorization_kd(
                     let dist_ij = distance_kd(coords, dim, i, node);
                     if dist_ij > 1e-30 {
                         // skip zero distances
-                        // L_ij = -ewgts[j] * dist_list[j] / dist_ij
-                        let l_ij =
-                            -(ewgts[j] as f64) * (distances[i].edist[j - 1] as f64) / dist_ij;
+                        // L_ij = -ewgts[j] * dist_list[j] / dist_ij — the
+                        // float * int product is FLOAT in C, then divided by
+                        // the double distance
+                        let prod = -ewgts[j] * distances[i].edist[j - 1] as f32;
+                        let l_ij = prod as f64 / dist_ij;
                         degree -= l_ij;
                         b[i] += l_ij * coords[k][node];
                     }
