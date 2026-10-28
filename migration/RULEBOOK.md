@@ -3616,3 +3616,76 @@ Ordered entry work, from the M0 ledger / final review:
   `nop_viewport_transforms_the_page` (svg_c's
   `scale_and_viewport_fitting_is_a_boundary` now asserts the oracle's page
   instead of the refusal).
+
+- 2026-10-28 **STYLE / EDGE-GATE / POLYGON-RING WAVE** - the last
+  layout-family divergences driven by the style surface and the derived-graph
+  geometry.  `parse_style` (emit.c:4010-4070) + `style_token`
+  (emit.c:3974-3999) now follow C's token grammar exactly: whitespace is NOT
+  a delimiter (`is_style_delim` is only `(`, `)`, `,`, `\0`), so
+  `style="filled rounded"` is ONE unknown word that warns whole and fills
+  nothing; parenthesised text lands in the NUL-separated buffer but never in
+  the word list; the three malformed-list errors (`nesting not allowed in
+  style: %s`, `unmatched ')' in style: %s`, `unmatched '(' in style: %s`)
+  and the `truncating style '%s'` cap at FUNLIMIT-1 = 63 words are
+  reproduced verbatim.  A node's error prints TWICE - once from
+  `emit_node`'s own parse before the `invis` short-circuit (emit.c:1816-1821)
+  and once from `checkStyle`'s (shapes.c:476) - and the second one only
+  exists where C calls `stylenode`: `poly_gencode` (shapes.c:2953) and
+  `record_gencode`/`gen_fields` (:3882), never `point_gencode` (:3255) or
+  `epsf_gencode` (:4003).  The pen-word warning
+  (`gvrender_set_style: unsupported style %s - ignoring`, gvrender.c:481-518,
+  with `setlinewidth` walking past its NUL into the next buffer string and
+  `atof`-ing it) is gated the same way, and the whole edge-side style and
+  colour resolution now sits inside C's `ED_spl(e)` gates: the style warning
+  under `if (styles && ED_spl(e))` (emit.c:2725-2726) and `emit_edge_graphics`
+  entire body under `if (ED_spl(e))` (emit.c:2364), so an unrouted edge never
+  resolves `color`/`fillcolor`/`colorscheme` and never warns about an unknown
+  colour.  Beyond the style surface the wave closes five layout gaps:
+  `star`/`cylinder` now reach `poly_init`'s `pd->size_gen` arm
+  (shapes.c:2075-2078) in `-Tplain` and in the neato family, so their
+  bounding boxes stop being the plain ellipse box; twopi/circo's polyline arm
+  draws each equivalence-class MEMBER from its own `ED_path` instead of the
+  representative's (neatosplines.c:690-700); `State = GVSPLINES` is set only
+  at `spline_edges_`' tail (:775), so `splines=none` returns at :805 before
+  `translate_drawing`'s `map_edge` and the `lost %s %s edge` diagnostic
+  (postproc.c:98-106) never fires; `-Gname=value` writes the PROTO-graph dict
+  (input.c:190) and therefore reaches every derived graph as a default while
+  an in-source `graph [name=value]` only sets the root object's own value
+  (the only other route is `copyAttr`, layout.c:356-370) - circo's multi-CC
+  `adjustNodes(sg)` (adjust.c:999-1002, circularinit.c:213) reads the derived
+  dict, so `-Goverlap=prism` adjusts and warns there while the file's
+  `overlap=prism` does not, and its NULL `ND_shape` images reproduce the
+  reference's SIGSEGV crash-for-crash.  Two more, found by the closing fuzz:
+  `makeAddPoly`/`makePoly` read `poly->vertices[0..poly->sides]`
+  (poly.c:153/:225) - ring 0 of the periphery-major table, which carries an
+  EXTRA outline ring at `sides * peripheries` whenever `penwidth > 0`
+  (shapes.c:2168-2175), so taking the whole vector turned that outline into
+  eight more polygon sides and inflated the voronoi bbox (the legacy
+  `overlap=false` -> `adjustMode[1]` mapping, adjust.c:775-790, is AM_VOR in a
+  build without GTS+SFDP, so the polygon voronoi runs even for
+  `overlap=false`); and `setRatio` records the numeric target in
+  `GD_drawing->ratio` (input.c:586-590) which `_neato_set_aspect`'s R_VALUE
+  arm divides by (neatosplines.c:1062-1070) - fdp passed `ratio: None` and
+  silently kept the natural aspect.  The wave also lands the PORT-LABEL
+  WAVE's code (its rulebook row was already written): `common_init_edge`'s
+  four label records are built once by `init_edges` and ride
+  `RouterTables::edge_labels` into every neato-family PostState,
+  `head_lp`/`tail_lp` emit the RECORD's post-`gv_postprocess` pos
+  (output.c:387-396), `compute_bb` folds all three edge-label boxes
+  (utils.c:674-682), and `GD_has_labels`' HEAD/TAIL bits ride the records'
+  existence (utils.c:537-548); plus `Diagnostics::flush_stderr` now returns
+  the flushed max level with `flush_stderr_keep_level` re-recording it
+  count-only (C's `agerrors` never forgets a level), `fdp_layout_body`
+  reports its failure so the pre-layout attach surface (zero `ND_coord`,
+  init `width`/`height`, `bb="0,0,0,0"`) is emitted like C's, and fdp's
+  xLayout copy-back is unconditional (`moved` is removeOverlapWith's return
+  value, not a write-back gate - C's arms write `ND_pos` in place).
+  Verified: 4 500 fuzz legs (seeds 0-90 x 10 engines x 5 formats) byte
+  identical in stdout+stderr+rc, 0 bad; the targeted probes unchanged
+  (84 style legs, 280 attr, 1 040 overlap with 30 reference crashes, 336
+  margin, 60 failure, 640 in-source-attr, 40 `-G`-vs-file); corpus sweep
+  4 985/5 000 byte-identical + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0 failures;
+  `cargo test`, `cargo test --release`, `cargo test -- --ignored` and
+  `cargo clippy --all-targets` clean.  Pins:
+  `polygon_ring_zero_is_poly_sides`, `numeric_ratio_scales_the_box`, and
+  `portlabel_c.rs`'s three.
