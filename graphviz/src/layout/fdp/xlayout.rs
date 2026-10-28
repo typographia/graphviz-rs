@@ -439,12 +439,14 @@ fn remove_overlap_as_fdp(
             ctx.diagnostics.record(level, text);
         }
     }
-    // the copy-back (updateGraph, adjust.c:976-978)
-    if moved {
-        for (i, &n) in cv.members.iter().enumerate() {
-            dg.dn[n].pos[0] = positions[i].0;
-            dg.dn[n].pos[1] = positions[i].1;
-        }
+    // the copy-back: C's arms write ND_pos IN PLACE (vpscAdjust's own
+    // loop, cAdjust, scAdjust), so the rows must always take the solver's
+    // result; `moved` is only removeOverlapWith's return value, not a
+    // write-back gate
+    let _ = moved;
+    for (i, &n) in cv.members.iter().enumerate() {
+        dg.dn[n].pos[0] = positions[i].0;
+        dg.dn[n].pos[1] = positions[i].1;
     }
     let _ = st;
     Ok(())

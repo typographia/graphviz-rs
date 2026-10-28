@@ -370,26 +370,36 @@ fn build_pack_info(g: &Graph) -> crate::layout::support::pack::PackInfo {
     pinfo
 }
 
-/// `fdpLayout` (layout.c:1014-1033).
+/// `fdpLayout` (layout.c:1014-1033).  `Ok(false)` is C's non-zero return:
+/// the level failed (the two-non-comparable-clusters error is already on the
+/// diagnostic channel), so the caller returns WITHOUT setClustNodes,
+/// evalPositions or setBB — every coordinate keeps its zero default and the
+/// emitted graph carries bb="0,0,0,0", exactly like C's un-postprocessed model.
 pub(crate) fn fdp_layout_body(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
     st: &mut Fdp,
     streams: &mut ProcessStreams,
-) -> Result<(), LayoutFailure> {
+) -> Result<bool, LayoutFailure> {
     REAL_TAIL.with(|c| *c.borrow_mut() = g.edges.iter().map(|e| e.tail).collect());
     REAL_HEAD.with(|c| *c.borrow_mut() = g.edges.iter().map(|e| e.head).collect());
     let mut info = init_info(g, st);
     let mut counter: usize = 0;
     // :1019 — layout(g, &info, &counter); nonzero propagates out
-    do_layout(g, &[], &GraphRef::Root, &mut info, st, streams, ctx, &mut counter)?;
+    let r = do_layout(g, &[], &GraphRef::Root, &mut info, st, streams, ctx, &mut counter)?;
+    if r != 0 {
+        // the model is never post-processed: publish the zeroed pre-layout
+        // surface so the emitters read what C's still-default records hold
+        super::post::publish_failed_layout(g, st);
+        return Ok(false);
+    }
     // :1023 — setClustNodes(g)
     set_clust_nodes(g, st);
     // :1024 — evalPositions(g, g)
     eval_positions(g, &[], st);
     // :1030 — setBB(g)
     set_bb(g, st, &[]);
-    Ok(())
+    Ok(true)
 }
 
 /// `layout` (layout.c:800-923).
@@ -485,10 +495,45 @@ fn do_layout(
 
         // :852-856 — the overlap phase: `agnnodes(cg) >= 2`
         if cc[ci].members.len() >= 2 {
-            // :853-854 — normalize(cg): angleSet reads the `normalize`
-            // attr, which deriveGraph never copies to dg (only
-            // overlap/sep/K ride copyAttr) — the call is DEAD here; the
-            // port carries the shape with the anchor.
+            // :853-854 — `if (g == infop->rootg) normalize(cg)`.  The
+            // attribute IS visible on the derived component (C's dict is
+            // shared across the tree, so `angleSet` sees the root's
+            // `normalize`), so this translation+rotation is live.
+            if *gref == GraphRef::Root {
+                let nattr = dg
+                    .g
+                    .attr(&[], AttrCat::Graph, "normalize")
+                    .map(str::to_string);
+                if let Some(phi) = crate::layout::neato::adjust::angle_set(nattr.as_deref()) {
+                    let members = cc[ci].members.clone();
+                    let mut positions: Vec<Pt> = members
+                        .iter()
+                        .map(|&n| (dg.dn[n].pos[0], dg.dn[n].pos[1]))
+                        .collect();
+                    // the first member (creation order) with an out-edge,
+                    // taking its FIRST out-edge (adjust.c:739-742)
+                    let mut first_out_edge = None;
+                    'outer: for (i, &n) in members.iter().enumerate() {
+                        for &e in cc[ci].edges.iter() {
+                            let de = &dg.g.edges[e];
+                            if de.tail == n
+                                && let Some(j) = members.iter().position(|&m| m == de.head)
+                            {
+                                first_out_edge = Some((i, j));
+                                break 'outer;
+                            }
+                        }
+                    }
+                    crate::layout::neato::adjust::normalize(
+                        &mut positions,
+                        first_out_edge,
+                        phi,
+                    );
+                    for (i, &n) in members.iter().enumerate() {
+                        dg.dn[n].pos = [positions[i].0, positions[i].1];
+                    }
+                }
+            }
             // :855 — fdp_xLayout(cg, &xpms)
             super::xlayout::fdp_x_layout(&mut dg, ci, &cc[ci], &mut xpms, st, streams, ctx)?;
         }
@@ -575,9 +620,19 @@ fn derive_graph(
     super::cshadow::open_derived(n_clusters);
     let mut dg = DerivedGraph::new();
     // :394-400 — agopen + the zeroed gdata + GD_ndim
-    // :404-406 — copyAttr of overlap/sep/K (FIND-ONLY on both sides)
+    // :404-406 — `copyAttr(g, dg, …)` of overlap/sep/K: it reads the CURRENT
+    // level's own value (`agxget(g, ov)`) and sets it on the derived graph.
     for name in ["overlap", "sep", "K"] {
-        if let Some(v) = g.attr(&[], AttrCat::Graph, name) {
+        if let Some(v) = g.attr(path, AttrCat::Graph, name) {
+            dg.g.set_attr(&[], AttrCat::Graph, name, v);
+        }
+    }
+    // the names `copyAttr` does NOT copy reach the derived graph through its
+    // own dict, which `agopen` seeds from the proto-graph defaults — so a
+    // command-line `-G` value is visible and a `graph [name=value]`
+    // statement is not (adjust.c's `agget(dg, …)` reads).
+    for name in ["normalize", "scale", "esep", "voro_margin", "overlap_scaling"] {
+        if let Some(v) = g.proto_graph_attr(name) {
             dg.g.set_attr(&[], AttrCat::Graph, name, v);
         }
     }
@@ -899,8 +954,8 @@ fn final_cc(
     } else {
         // :115-121 — the EMPTY arm: the width/height attrs through
         // late_int(dflt POINTS(0.75)/POINTS(0.5), min 3) (PROBE P1)
-        let w = late_int_graph(g, "width", 54, 3);
-        let h = late_int_graph(g, "height", 36, 3);
+        let w = crate::layout::dot::state::late_int_graph_at(g, path, "width", 54, 3);
+        let h = crate::layout::dot::state::late_int_graph_at(g, path, "height", 36, 3);
         bb = ((0.0, 0.0), (w as f64, h as f64));
         is_empty = true;
     }
@@ -924,7 +979,7 @@ fn final_cc(
     let margin: f64 = if is_root || is_empty {
         0.0
     } else {
-        late_int_graph(g, "margin", CL_OFFSET as i64, 0) as f64
+        crate::layout::dot::state::late_int_graph_at(g, path, "margin", CL_OFFSET as i64, 0) as f64
     };
     let bottom_border = match rg {
         GraphRef::Root => 0.0,
@@ -1473,18 +1528,21 @@ pub(crate) fn neato_set_aspect_fdp(g: &mut Graph, st: &mut Fdp) -> Result<(), La
     // setRatio (input.c:578-598) + getdoubles2ptf (input.c:476-498) —
     // the reading is shared-engine-scope debt (ledger 48's AspectState
     // seam note); the arms run through the landed factors pass
-    let ratio_kind = match g.attr(&[], AttrCat::Graph, "ratio") {
-        Some("fill") => 1,
-        Some("expand") => 2,
+    // setRatio (input.c:578-598): the numeric arm records the target in
+    // GD_drawing->ratio as well as the kind — _neato_set_aspect's R_VALUE
+    // arm divides by it (neatosplines.c:1062-1070)
+    let (ratio_kind, ratio) = match g.attr(&[], AttrCat::Graph, "ratio") {
+        Some("fill") => (1, None),
+        Some("expand") => (2, None),
         Some(other) => match other
             .strip_prefix(|c: char| c == '=')
             .and_then(|r| crate::common::strconv::c_strtod(r))
             .or_else(|| crate::common::strconv::c_strtod(other))
         {
-            Some((r, _)) if r > 0.0 => 3,
-            _ => 0,
+            Some((r, _)) if r > 0.0 => (3, Some(r)),
+            _ => (0, None),
         },
-        None => 0,
+        None => (0, None),
     };
     let size = g.attr(&[], AttrCat::Graph, "size").and_then(|s| {
         let (x, used) = crate::common::strconv::c_strtod(s)?;
@@ -1503,7 +1561,7 @@ pub(crate) fn neato_set_aspect_fdp(g: &mut Graph, st: &mut Fdp) -> Result<(), La
     let mut st_aspect = AspectState {
         is_root: true,
         ratio_kind,
-        ratio: None,
+        ratio,
         size,
         flip: false,
         nop: 0,

@@ -840,6 +840,10 @@ fn read_input(input: &Input) -> Result<Vec<u8>, String> {
 /// (plan Task 11: 「属性在解析后注入」); C's timing is the proto-graph dict.
 fn apply_global_defs(g: &mut Graph, opts: &Options) {
     for (name, val) in &opts.graph_attrs {
+        // the proto-graph declaration: a derived graph's `agget` sees this
+        // and not the file's `graph [name=value]` (see
+        // `Graph::proto_graph_attr`)
+        g.cmd_graph_attrs.push((name.clone(), val.clone()));
         let old = g.attrs.graph.get(name).map(str::to_string);
         g.attrs.graph.set(name, val);
         // the graph's own slot is initialized from the dict when it opens

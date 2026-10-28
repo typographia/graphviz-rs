@@ -2677,11 +2677,11 @@ pub fn warn_unrecognized_ports(graph: &Graph) {
     }
 }
 
-/// [`warn_unrecognized_ports`] without the printing: the messages in order,
-/// without the `Warning: ` prefix or trailing newline (the CLI re-prefixed
-/// them through its P13 stderr writer when a nop failure defers them).
-pub(crate) fn collect_unrecognized_ports(graph: &Graph) -> Vec<String> {
-    let mut out = Vec::new();
+/// `agfstout`/`agnxtout`'s walk order (edge.c:388-402): per tail in
+/// creation order, out-edges by `(head AGSEQ, edge AGSEQ)`.  This is the
+/// order `common_init_edge` runs in, so a caller that must interleave its
+/// per-edge diagnostics with the port warnings walks with it.
+pub(crate) fn out_edge_walk(graph: &Graph) -> Vec<usize> {
     // `agfstout`/`agnxtout`: per tail, ascending (head AGSEQ, edge AGSEQ)
     let node_len = graph.iter_nodes().count();
     let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); node_len];
@@ -2691,38 +2691,62 @@ pub(crate) fn collect_unrecognized_ports(graph: &Graph) -> Vec<String> {
     for list in out_edges.iter_mut() {
         list.sort_by_key(|&i| (graph.edges[i].head, i));
     }
+    out_edges.into_iter().flatten().collect()
+}
 
-    // each endpoint's recognition, built on first use
-    let mut ids: Vec<Option<PortIds>> = (0..node_len).map(|_| None).collect();
-    for (id, _) in graph.iter_nodes() {
-        for &i in &out_edges[id] {
-            let e = &graph.edges[i];
-            for (attr, other) in [("tailport", e.tail), ("headport", e.head)] {
-                let raw = e.attrs.get(attr).unwrap_or("");
-                let (portname, compass, _) = chk_port(raw);
-                if portname.is_empty() {
-                    continue;
-                }
-                if ids[other].is_none() {
-                    ids[other] = Some(port_ids_of(graph, other));
-                }
-                let compass = compass.unwrap_or("_");
-                let node_name = &graph.node(other).name;
-                match ids[other]
-                    .as_ref()
-                    .expect("cached")
-                    .check(portname, compass)
-                {
-                    Verdict::Silent => {}
-                    Verdict::Unrecognized => {
-                        out.push(unrecognized_text(node_name, portname));
-                    }
-                    Verdict::CompassPoint => {
-                        out.push(compass_point_text(node_name, portname, compass));
-                    }
+/// The `portfn` recognition cache one walk keeps: C resolves the node's
+/// port function per `chkPort` call; the port re-derives the node's
+/// `PortIds` on first use (shapes.c:362's `unrecognized()` needs the same
+/// decision).  [`collect_unrecognized_ports`] is the whole-graph driver;
+/// `nodeinit::init_edges` drives [`Self::edge`] per edge so the warnings
+/// keep C's per-edge interleave with the label records.
+pub(crate) struct PortWalk {
+    ids: Vec<Option<PortIds>>,
+}
+
+impl PortWalk {
+    pub(crate) fn new(graph: &Graph) -> Self {
+        PortWalk {
+            ids: (0..graph.iter_nodes().count()).map(|_| None).collect(),
+        }
+    }
+
+    /// `chkPort`'s diagnostics for ONE edge: the tail's before the head's
+    /// (utils.c:556/:564), bare text (no prefix, no trailing newline).
+    pub(crate) fn edge(&mut self, graph: &Graph, edge: usize) -> Vec<String> {
+        let mut out = Vec::new();
+        let e = &graph.edges[edge];
+        for (attr, other) in [("tailport", e.tail), ("headport", e.head)] {
+            let raw = e.attrs.get(attr).unwrap_or("");
+            let (portname, compass, _) = chk_port(raw);
+            if portname.is_empty() {
+                continue;
+            }
+            if self.ids[other].is_none() {
+                self.ids[other] = Some(port_ids_of(graph, other));
+            }
+            let compass = compass.unwrap_or("_");
+            let node_name = &graph.node(other).name;
+            match self.ids[other].as_ref().expect("cached").check(portname, compass) {
+                Verdict::Silent => {}
+                Verdict::Unrecognized => out.push(unrecognized_text(node_name, portname)),
+                Verdict::CompassPoint => {
+                    out.push(compass_point_text(node_name, portname, compass));
                 }
             }
         }
+        out
+    }
+}
+
+/// [`warn_unrecognized_ports`] without the printing: the messages in order,
+/// without the `Warning: ` prefix or trailing newline (the CLI re-prefixed
+/// them through its P13 stderr writer when a nop failure defers them).
+pub(crate) fn collect_unrecognized_ports(graph: &Graph) -> Vec<String> {
+    let mut walk = PortWalk::new(graph);
+    let mut out = Vec::new();
+    for i in out_edge_walk(graph) {
+        out.extend(walk.edge(graph, i));
     }
     out
 }

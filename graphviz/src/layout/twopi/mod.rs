@@ -259,7 +259,7 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
         }
         // :116 / :135 — adjustNodes(sg) — the overlap family on the
         // component's nodes
-        adjust_component(g, &rows, &comp, &mut rad)?;
+        adjust_component(g, &rows, &comp, &mut rad, &mut diag)?;
         comp_views.push(comp);
         comp_nodes.push(members);
     }
@@ -384,6 +384,7 @@ fn adjust_component(
     rows: &Tables,
     comp: &Comp,
     rad: &mut [Radial],
+    diag: &mut crate::layout::Diagnostics,
 ) -> Result<(), LayoutFailure> {
     let read = |name: &str| g.attr(&[], AttrCat::Graph, name).map(str::to_string);
     let overlap = read("overlap");
@@ -446,6 +447,15 @@ fn adjust_component(
     let mut sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
     let moved = adjust::adjust_nodes(&nodes, &mut positions, overlap.as_deref(), &attr, &mut sink)?;
     let _ = moved;
+    // agwarningf prints at raise time; the channel keeps the same order
+    // (adjust.c:827-830's unsupported-prism notice)
+    for (level, text) in sink {
+        if text.is_empty() {
+            diag.record_count_only(level);
+        } else {
+            diag.record(level, text);
+        }
+    }
     for (pos, &n) in comp.nodes.iter().enumerate() {
         rad[n].pos = positions[pos];
     }
@@ -469,7 +479,8 @@ pub(crate) fn node_shape_of(
     match (row.shape_kind, &row.poly, &row.record) {
         (Some(init::ShapeKind::Record), _, Some(f)) => NodeShape::Record { b: f.b },
         (Some(init::ShapeKind::Poly), Some(p), _) if p.sides >= 3 => NodeShape::Polygon {
-            vertices: p.vertices.clone(),
+            // C reads poly->vertices[0..sides] — ring 0 (poly.c:153)
+            vertices: p.vertices[..p.sides].to_vec(),
             regular: p.regular,
             is_box_name: {
                 let name = text::late_nnstring_node(g, id, "shape", "ellipse");
@@ -584,7 +595,10 @@ pub(crate) fn build_post_state(
         // false and the post translate offset is the root bb's LL however
         // `rankdir=` is set (the patchwork shape)
         rankdir: 0,
-        state_gvsplines: true,
+        // `State = GVSPLINES` is `spline_edges_`'s tail (neatosplines.c:775),
+        // so `splines=none` returns at :805 before it and `map_edge` — with
+        // its `lost %s %s edge` diagnostic — never runs
+        state_gvsplines: edge_type_used != crate::layout::neato::state::EDGETYPE_NONE,
         // the process global `Concentrate` (input.c:700-701) — map_edge's
         // `lost %s %s edge` gate (postproc.c:104) reads it, so a
         // concentrate run with twin edges stays silent like C's

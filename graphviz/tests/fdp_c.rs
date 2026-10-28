@@ -557,3 +557,42 @@ fn multiedge_cluster_ports() {
     // malloc-order dependence is the wave report's documented class
     assert_same(&["-Kfdp", "-Tcanon"], src);
 }
+
+/// The overlap surface's POLYGON ring: `makeAddPoly` reads
+/// `poly->vertices[0..poly->sides]` (poly.c:153/:225) — ring 0 of the
+/// periphery-major table, which carries an extra outline ring at
+/// `sides * peripheries` whenever `penwidth > 0` (shapes.c:2168-2175).
+/// Taking the whole vector turns the outline into 8 extra polygon sides
+/// and inflates the voronoi bbox, moving every site.  Note the legacy
+/// mapping `overlap=false` -> `adjustMode[1]` (adjust.c:775-790): in a
+/// build without GTS+SFDP that is AM_VOR, so the voronoi adjust still
+/// runs and this pin exercises it without an `overlap=voronoi` spelling.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn polygon_ring_zero_is_poly_sides() {
+    for shape in ["octagon", "triangle", "hexagon", "diamond", "note"] {
+        let src = format!("digraph G {{ graph [overlap=false]; a [shape={}]; b; a->b }}\n", shape);
+        assert_same(&["-Kfdp", "-Tdot"], &src);
+        assert_same(&["-Kfdp", "-Tplain"], &src);
+    }
+}
+
+/// `ratio=<number>`: `setRatio` records the target in
+/// `GD_drawing->ratio` (input.c:586-590) and `_neato_set_aspect`'s R_VALUE
+/// arm divides the box by it (neatosplines.c:1062-1070).  Without the
+/// value the arm bails and the layout keeps its natural aspect.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn numeric_ratio_scales_the_box() {
+    let src = "graph G { graph [ratio=0.5]; a -- b; b -- c }\n";
+    assert_same(&["-Kfdp", "-Tplain"], src);
+    assert_same(&["-Kfdp", "-Tdot"], src);
+    let plain = String::from_utf8_lossy(
+        &run_ref(&["-Kfdp", "-Tplain"], src.as_bytes()).stdout,
+    )
+    .to_string();
+    assert!(
+        plain.starts_with("graph 1 3.6593 1.8296"),
+        "the R_VALUE arm must stretch x to the target aspect, got {plain:?}"
+    );
+}

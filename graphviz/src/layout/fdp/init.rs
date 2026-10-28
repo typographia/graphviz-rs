@@ -237,19 +237,21 @@ pub(crate) fn fdp_init_node_edge(
 
     // :104 — E_len = agattr_text(g, AGEDGE, "len", NULL) FIND-ONLY (the
     // late_double_edge read gates on the declaration itself)
-    // :105-109 — per node per OUT-edge in agfstout order: init_edge.
-    // The attrs are per root edge index; the walk order is irrelevant to
-    // the records it fills, and the raise order of the label errors is
-    // the creation order.
-    for ei in 0..ne {
+    // :105-109 — per node per OUT-edge in agfstout order: init_edge, then
+    // that edge's `chkPort` warnings (utils.c:556/:564).  Both run at graph
+    // init in C and print at raise time (agerror.c:86-125), so the label
+    // errors and the port warnings interleave per edge on stderr; the node
+    // loop's pending records are flushed first.
+    ctx.diagnostics.flush_stderr_keep_level();
+    let mut walk = crate::common::shape::PortWalk::new(g);
+    for ei in crate::common::shape::out_edge_walk(g) {
+        if ei >= ne {
+            continue;
+        }
         init_edge(g, ei, st, &mut ctx.diagnostics);
-    }
-    // `common_init_edge`'s `chkPort`/`portfn` half (utils.c:556/:564): the
-    // unrecognized-port warnings, raised per out-edge after the label
-    // records
-    for w in crate::common::shape::collect_unrecognized_ports(g) {
-        ctx.diagnostics
-            .record(crate::layout::DiagLevel::Warn, format!("{w}\n"));
+        for w in walk.edge(g, ei) {
+            crate::common::warn_stderr(&format!("{w}\n"));
+        }
     }
     // HAS_CLUST_EDGE (utils.c:1057-1062) — the record processClusterEdges
     // attached
@@ -298,7 +300,8 @@ fn init_node(g: &mut Graph, id: NodeId, ctx: &mut LayoutCtx, st: &Fdp) -> NodeRo
         } else if let Some(p) = &common.poly {
             if p.sides >= 3 {
                 NodeShape::Polygon {
-                    vertices: p.vertices.clone(),
+                    // C reads poly->vertices[0..sides] — ring 0 (poly.c:153)
+                    vertices: p.vertices[..p.sides].to_vec(),
                     regular: p.regular,
                     is_box_name: sname == "box",
                     is_polygon_name: sname == "polygon",

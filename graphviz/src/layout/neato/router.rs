@@ -139,6 +139,11 @@ pub struct RouterTables {
     /// (compassPort's rotations, closestSide's cvtPt), so the router must
     /// carry the graph's real rankdir like every C port call does.
     pub rankdir: u8,
+    /// `common_init_edge`'s four label records and the `GD_has_labels` bits,
+    /// per root edge — `neato_init_node_edge`'s edge half.  Empty on the
+    /// `build_silent` rebuilds (fdp already ran the init); the engines fill
+    /// it with [`Self::init_edge_records`].
+    pub edge_labels: Vec<crate::layout::support::nodeinit::EdgeLabelRecords>,
 }
 
 impl RouterTables {
@@ -237,7 +242,21 @@ impl RouterTables {
         let nodesep =
             (crate::common::shape::POINTS_PER_INCH * late_double_graph(g, "nodesep", 0.25, 0.02)
                 + 0.5) as i32 as f64;
-        RouterTables { nodes, ports, nodesep, rankdir }
+        RouterTables {
+            nodes,
+            ports,
+            nodesep,
+            rankdir,
+            edge_labels: Vec::new(),
+        }
+    }
+
+    /// `neato_init_node_edge`'s edge half (neatoinit.c:142-146):
+    /// `common_init_edge` per edge in C's `agfstout` walk — the four label
+    /// records, the `GD_has_labels` bits and the `chkPort` warnings, in that
+    /// per-edge interleave.  Runs once, before any routing.
+    pub fn init_edge_records(&mut self, g: &Graph, diag: &mut crate::layout::Diagnostics) {
+        self.edge_labels = crate::layout::support::nodeinit::init_edges(g, diag);
     }
 
     /// [`Self::build`] without the diagnostic channel.  fdp's

@@ -411,6 +411,14 @@ pub struct Graph {
     /// (layout.c:466-469/:634's pointer comparisons).  Engine-blind:
     /// the record is a fact of the parse; only fdp reads it.
     pub parse_events: Vec<ParseEvent>,
+    /// root only: the command line's `-Gname=value` declarations, in order.
+    /// C's `global_def` writes them into the proto-graph dict
+    /// (`agattr_text(NULL, AGRAPH, …)`, input.c:190), so a graph that opens
+    /// afterwards — a DERIVED graph included — inherits them as *defaults*,
+    /// while a `graph [name=value]` statement only sets the object's own
+    /// value.  `copyAttr` (fdpgen/layout.c:356-370) is the one place that
+    /// reads the root's own value into a derived graph.
+    pub cmd_graph_attrs: Vec<(String, String)>,
 }
 
 /// One parse-time allocation-order event (see [`Graph::parse_events`]).
@@ -835,12 +843,25 @@ impl Graph {
             graph_seq: 0,
             layout: Layout::default(),
             parse_events: Vec::new(),
+            cmd_graph_attrs: Vec::new(),
         }
     }
 
     /// True for an anonymous (compiler-local) subgraph name.
     pub fn is_anonymous(&self) -> bool {
         self.name.starts_with(LOCAL_NAME_PREFIX)
+    }
+
+    /// `agget(dg, name)` on a DERIVED graph: C's `agopen` seeds the new
+    /// root's dict from the proto-graph defaults, so a command-line
+    /// `-Gname=value` is visible there while a `graph [name=value]` statement
+    /// (which only sets the root object's own value) is not.
+    pub fn proto_graph_attr(&self, name: &str) -> Option<&str> {
+        self.cmd_graph_attrs
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
     }
 
     // -- structure ---------------------------------------------------------
@@ -931,6 +952,7 @@ impl Graph {
             anon_seq: 0,
             graph_seq: 0,
             layout: Layout::default(),
+            cmd_graph_attrs: Vec::new(),
         });
         parent_graph.subgraphs.len() - 1
     }

@@ -276,8 +276,12 @@ pub fn common_init_node(
                 );
             }
         }
-        let template = match shape::bind_shape(&shape_name) {
-            Some(shape::ShapeBind::Matched(_bound, template)) => template,
+        // `star`/`cylinder` carry a `poly_desc_t` (`p_star`/`p_cylinder`),
+        // so their `poly_init` runs the shape's size generator
+        // (shapes.c:2075-2078) and generates the star/cylinder vertices
+        let (template, desc) = match shape::bind_shape(&shape_name) {
+            Some(shape::ShapeBind::Matched(_bound, template)) => (template, shape::PolyDesc::None),
+            Some(shape::ShapeBind::GeometryOnly(_, template, desc)) => (template, desc),
             // C: `user_shape` — Shapes[0] plus the once-per-name warning
             // (shapes.c:3940-3967)
             Some(shape::ShapeBind::Unknown) => {
@@ -287,14 +291,15 @@ pub fn common_init_node(
                         format!("using box for unknown shape {shape_name}\n"),
                     );
                 }
-                shape::bind_box_template()
+                (shape::bind_box_template(), shape::PolyDesc::None)
             }
             // the callers bind a real shape name; the fallback keeps the
             // total function shape (the unknown-name arm never fires on a
             // bound name)
-            _ => shape::bind_box_template(),
+            _ => (shape::bind_box_template(), shape::PolyDesc::None),
         };
-        let (info, _space) = shape::poly_init(g, id, &template, &label, width, height);
+        let (info, _space) =
+            shape::poly_init_desc(g, id, &template, desc, &label, width, height);
         let outline = info.outline;
         (
             info.final_width,
@@ -336,11 +341,18 @@ pub fn common_init_edge_labels(
         name: edge_late_nnstring(g, ei, "fontname", "Times-Roman"),
         color: edge_late_nnstring(g, ei, "fontcolor", "black"),
     };
-    let label = edge_label_of(g, ei, "label", &font);
+    let label = edge_label_of(g, ei, "label", &font, None);
     // C gates on E_xlabel — the EDGE category's declared symbol
     // (utils.c:525); the xlabel is an edge attribute, not a node one.
     let xlabel = if g.attr_def(&[], AttrCat::Edge, "xlabel").is_some() {
-        edge_label_of(g, ei, "xlabel", &font)
+        // `\L` reads the main label text (labels.c:322-325)
+        edge_label_of(
+            g,
+            ei,
+            "xlabel",
+            &font,
+            label.as_ref().map(|l| l.text.as_str()),
+        )
     } else {
         None
     };
@@ -382,20 +394,29 @@ pub fn edge_has_label_record(g: &Graph, ei: usize, name: &str) -> bool {
             .is_some_and(|r| !r.is_empty())
 }
 
-fn edge_label_of(g: &Graph, ei: usize, name: &str, font: &text::FontInfo) -> Option<text::TextLabel> {
+fn edge_label_of(
+    g: &Graph,
+    ei: usize,
+    name: &str,
+    font: &text::FontInfo,
+    main: Option<&str>,
+) -> Option<text::TextLabel> {
     g.attr_def(&[], AttrCat::Edge, name)?;
     let raw = g.edges[ei].attrs.get(name).filter(|r| !r.is_empty())?;
     // make_label's html arm (labels.c:145-161): `aghtmlstr(str)` routes
     // through make_html_label for edge labels too — the same dispatch the
     // dot engine's class2 label uses ([`text::make_edge_label_named`])
     if g.edges[ei].attrs.is_html(name) {
-        let mut diag = shape::html::HtmlDiag::new(true);
+        // a RE-derivation: the authoritative build (the html bytes and the
+        // error count) is [`common_init_edge_records`] at init, so a second
+        // parse must not repeat its bytes (HtmlDiag`s quiet pass)
+        let mut diag = shape::html::HtmlDiag::new(false);
         Some(text::make_edge_label_named(
             g,
             &g.edges[ei],
             font,
             raw,
-            None,
+            main,
             name,
             &mut diag,
         ))
@@ -535,4 +556,47 @@ pub fn common_init_edge_records(
         }
     }
     (label, xlabel, head, tail, bits)
+}
+
+/// One edge's `common_init_edge` product (utils.c:509-568): the four label
+/// records the arms build and the `GD_has_labels` bits they fold.
+#[derive(Clone, Default)]
+pub struct EdgeLabelRecords {
+    pub label: Option<text::TextLabel>,
+    pub xlabel: Option<text::TextLabel>,
+    pub head: Option<text::TextLabel>,
+    pub tail: Option<text::TextLabel>,
+    pub bits: u8,
+}
+
+/// `common_init_edge` for every edge, in C's `agfstout` walk order, with the
+/// `chkPort` warnings raised per edge — after that edge's label records and
+/// before the next edge's (utils.c:509-568: the four label arms, then the
+/// two port attaches).
+///
+/// C runs this in `graph_init` / `neato_init_node_edge`, so an html label
+/// error prints before any layout diagnostic; the port warnings print at
+/// raise time too (agerror.c:86-125), which is what interleaves them with
+/// the label errors of the edges that follow.  The channel's pending
+/// records (the node loop's) are flushed first: C prints in raise order.
+pub fn init_edges(g: &Graph, diag: &mut Diagnostics) -> Vec<EdgeLabelRecords> {
+    let mut walk = crate::common::shape::PortWalk::new(g);
+    let mut out: Vec<EdgeLabelRecords> =
+        (0..g.edges.len()).map(|_| EdgeLabelRecords::default()).collect();
+    diag.flush_stderr_keep_level();
+    for ei in crate::common::shape::out_edge_walk(g) {
+        let (label, xlabel, head, tail, bits) = common_init_edge_records(g, ei, diag);
+        out[ei] = EdgeLabelRecords {
+            label,
+            xlabel,
+            head,
+            tail,
+            bits,
+        };
+        for text in walk.edge(g, ei) {
+            // C's formats end in `\n` (shapes.c:364, 2894-2896, 3747-3750)
+            crate::common::warn_stderr(&format!("{text}\n"));
+        }
+    }
+    out
 }

@@ -756,6 +756,17 @@ struct PolygonDesc {
     orientation: f64,
     distortion: f64,
     skew: f64,
+    /// `polygon->vertices`: the shape's `poly_desc_t` size generator
+    /// (shapes.c:2075-2078) — only `star` and `cylinder` carry one
+    size_gen: PolyGen,
+}
+
+/// Which `poly_desc_t` size generator a shape binds (shapes.c:80-91).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PolyGen {
+    None,
+    Star,
+    Cylinder,
 }
 
 const fn desc(
@@ -773,6 +784,22 @@ const fn desc(
         orientation,
         distortion,
         skew,
+        size_gen: PolyGen::None,
+    }
+}
+
+const fn desc_gen(
+    regular: bool,
+    peripheries: usize,
+    sides: usize,
+    orientation: f64,
+    distortion: f64,
+    skew: f64,
+    size_gen: PolyGen,
+) -> PolygonDesc {
+    PolygonDesc {
+        size_gen,
+        ..desc(regular, peripheries, sides, orientation, distortion, skew)
     }
 }
 
@@ -807,6 +834,10 @@ fn builtin_polygon(name: &str) -> PolygonDesc {
         "Mdiamond" => desc(false, 1, 4, 45.0, 0.0, 0.0),
         "Msquare" => desc(true, 1, 4, 0.0, 0.0, 0.0),
         "Mcircle" => desc(true, 1, 1, 0.0, 0.0, 0.0),
+        // `star_fns`/`cylinder_fns`: `p_star` (sides 10 + `star_gen`,
+        // shapes.c:158) and `p_cylinder` (sides 19 + `cylinder_gen`, :127)
+        "star" => desc_gen(false, 1, 10, 0.0, 0.0, 0.0, PolyGen::Star),
+        "cylinder" => desc_gen(false, 1, 19, 0.0, 0.0, 0.0, PolyGen::Cylinder),
         _ => desc(false, 1, 0, 0.0, 0.0, 0.0),
     }
 }
@@ -2053,6 +2084,18 @@ fn poly_init(n: &mut NodeGeom, attrs: &NodeAttrs) {
     let is_box = sides == 4 && (orientation % 90.0).abs() < 0.5 && distortion == 0.0 && skew == 0.0;
     if is_box {
         // for regular boxes the fit is exact (shapes.c:2061-2063)
+    } else if d.size_gen != PolyGen::None {
+        // `bb = pd->size_gen(bb)` (shapes.c:2075-2078)
+        bb = match d.size_gen {
+            PolyGen::Star => {
+                let s = crate::common::shape::star_size((bb.x, bb.y));
+                Pt::new(s.0, s.1)
+            }
+            _ => {
+                let s = crate::common::shape::cylinder_size((bb.x, bb.y));
+                Pt::new(s.0, s.1)
+            }
+        };
     } else {
         // the smallest ellipse containing bb, padded for the shape
         let temp = bb.y * SQRT2;
@@ -5457,7 +5500,10 @@ fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io
                 b: ((f.b_ll.x, f.b_ll.y), (f.b_ur.x, f.b_ur.y)),
             },
             (Some(ShapeInfo::Poly(p)), _) if p.sides >= 3 => NodeShape::Polygon {
-                vertices: p.vertices.iter().map(|v| (v.x, v.y)).collect(),
+                // C reads poly->vertices[0..sides] — ring 0 of the
+                // periphery-major table (poly.c:153/:225); the trailing
+                // outline ring must not become polygon sides
+                vertices: p.vertices[..p.sides].iter().map(|v| (v.x, v.y)).collect(),
                 regular: p.regular,
                 is_box_name: n.shape.name == "box",
                 is_polygon_name: n.shape.name == "polygon",

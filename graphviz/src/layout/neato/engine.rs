@@ -124,14 +124,8 @@ fn neato_layout_inner(
     // ports) — the common_init_node slice runs here, where C's
     // neato_init_node_edge runs it
     let mut router_tables = crate::layout::neato::router::RouterTables::build(g, &mut ctx.diagnostics);
-    // `common_init_edge`'s `chkPort`/`portfn` half (utils.c:556/:564): the
-    // unrecognized-port warnings, raised per out-edge after the label
-    // records (the same walk `collect_unrecognized_ports` replays)
-    for w in crate::common::shape::collect_unrecognized_ports(g) {
-        record_diag(ctx, DiagLevel::Warn, format!("{w}\n"));
-    }
-    // the ND_coord table (points, ROOT-indexed): neato_set_aspect's copy
-    let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map(|_| (0.0, 0.0)).collect();
+    // the node loop's `user_pos` errors print before the edge walk
+    // (neato_init_node_edge: the node loop, then the edge loop)
     for (name, raw) in bad_pos {
         record_diag(
             ctx,
@@ -139,6 +133,14 @@ fn neato_layout_inner(
             format!("node {name}, position {raw}, expected two doubles\n"),
         );
     }
+    // `neato_init_node_edge`'s edge half (neatoinit.c:142-146):
+    // `common_init_edge`'s four label records, the `GD_has_labels` bits and
+    // the `chkPort` warnings, in C's per-edge interleave — the warnings
+    // print at raise time, so they fall between the label errors exactly as
+    // in C (agerror.c:86-125)
+    router_tables.init_edge_records(g, &mut ctx.diagnostics);
+    // the ND_coord table (points, ROOT-indexed): neato_set_aspect's copy
+    let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map(|_| (0.0, 0.0)).collect();
 
     // :1365-1367 — the mode/model/adjust resolutions (ORDER AS WRITTEN)
     let layout_mode = neato_mode(g, ctx);
@@ -1622,12 +1624,11 @@ fn pack_path(
                         }
                     }
                 }
-                // C's compute_bb label arm (utils.c:669-671): a SET
-                // ED_label (the self-arc members') enters via addLabelBB
-                for (ei, pos) in outcomes[ci].label_pos.iter().enumerate() {
-                    if outcomes[ci].label_set[ei] {
-                        grow_bb_by_set_labels(g, ei, *pos, true, &mut bb);
-                    }
+                // C's compute_bb label arms (utils.c:669-682): a SET
+                // ED_label (the self-arc members') and the SET head/tail
+                // records makePortLabels placed enter via addLabelBB
+                for ei in 0..outcomes[ci].label_pos.len() {
+                    grow_bb_by_set_edge_labels(router_tables, &outcomes[ci], ei, &mut bb);
                 }
                 bb
             };
@@ -1737,10 +1738,8 @@ fn pack_path(
         // ED_label records — the self-arc members', shifted with the pack —
         // enter via addLabelBB
         for o in outcomes.iter() {
-            for (ei, pos) in o.label_pos.iter().enumerate() {
-                if o.label_set[ei] {
-                    grow_bb_by_set_labels(g, ei, *pos, true, &mut packed_bb);
-                }
+            for ei in 0..o.label_pos.len() {
+                grow_bb_by_set_edge_labels(router_tables, o, ei, &mut packed_bb);
             }
         }
         outcomes[0].splines = merged;
@@ -1773,10 +1772,8 @@ fn pack_path(
         let mut bb = bb;
         // C's compute_bb label arm (utils.c:669-671): a SET ED_label (the
         // self-arc members') enters via addLabelBB
-        for (ei, pos) in outcome.label_pos.iter().enumerate() {
-            if outcome.label_set[ei] {
-                grow_bb_by_set_labels(g, ei, *pos, true, &mut bb);
-            }
+        for ei in 0..outcome.label_pos.len() {
+            grow_bb_by_set_edge_labels(router_tables, &outcome, ei, &mut bb);
         }
         outcomes.push(GeometryOutcome {
             bb,
@@ -1958,13 +1955,9 @@ fn postprocess(
     if root_bb.1 .0 < root_bb.0 .0 {
         root_bb = ((0.0, 0.0), (0.0, 0.0));
     }
-    // the GD_has_labels bits ride the RECORDS' existence (utils.c:537-548)
-    if head_label_pos.iter().any(|p| p.is_some()) {
-        st_has_labels |= crate::cgraph::model::has_labels::HEAD_LABEL;
-    }
-    if tail_label_pos.iter().any(|p| p.is_some()) {
-        st_has_labels |= crate::cgraph::model::has_labels::TAIL_LABEL;
-    }
+    // the GD_has_labels HEAD/TAIL bits ride the RECORDS' existence
+    // (utils.c:537-548), folded by `init_edge_records` into the per-edge
+    // rows the PostState build below ORs in — not the placed positions
     // GD_has_labels |= NODE_XLABEL for every node record common_init_node
     // built (utils.c:443-447) — the addXLabels early-out gate reads it.
     if tables.nodes.iter().any(|n| n.xlabel.is_some()) {
@@ -2094,13 +2087,11 @@ fn postprocess(
         edges: (0..n_edges)
             .map(|i| {
                 let e = &g.edges[i];
-                // common_init_edge's label records (utils.c:519-543): the
-                // label/xlabel rows addXLabels collects
-                let (label, xlabel) =
-                    crate::layout::support::nodeinit::common_init_edge_labels(g, i);
-                    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-                        eprintln!("CIEL| edge={} label={:?} xlabel={:?}", i, label.as_ref().map(|l| &l.text), xlabel.as_ref().map(|l| &l.text));
-                    }
+                // `common_init_edge`'s four label records (utils.c:509-543),
+                // built ONCE at init ([RouterTables::init_edge_records]) — the
+                // html errors printed there, in C's order; here they are read
+                let rec = &tables.edge_labels[i];
+                st_has_labels |= rec.bits;
                 let mut ep = crate::layout::neato::postproc::EdgePost {
                     spl: splines[i].as_ref().map(|s| s.list.clone()),
                     tail_name: g.node(e.tail).name.clone(),
@@ -2109,8 +2100,7 @@ fn postprocess(
                     head_node: e.head,
                     ..crate::layout::neato::postproc::EdgePost::default()
                 };
-                if let Some(l) = label {
-                    st_has_labels |= crate::cgraph::model::has_labels::EDGE_LABEL;
+                if let Some(l) = &rec.label {
                     // a self-arc member's record arrives SET (the self fns'
                     // own label arm placed it during routing — C's
                     // ED_label(e)->set at splines.c:864/971/1042/1116), and
@@ -2123,22 +2113,46 @@ fn postprocess(
                         None => ((0.0, 0.0), false),
                     };
                     ep.label = Some(crate::layout::neato::postproc::LabelPost {
-                        text: l.text,
+                        text: l.text.clone(),
                         pos,
                         dimen: l.dimen,
                         set,
                     });
                 }
-                if let Some(xl) = xlabel {
-                    st_has_labels |= crate::cgraph::model::has_labels::EDGE_XLABEL;
-                    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-                        eprintln!("XLBIT| edge={} bit set has={:#x}", i, st_has_labels);
-                    }
+                if let Some(xl) = &rec.xlabel {
                     ep.xlabel = Some(crate::layout::neato::postproc::LabelPost {
-                        text: xl.text,
+                        text: xl.text.clone(),
                         pos: (0.0, 0.0),
                         dimen: xl.dimen,
                         set: false,
+                    });
+                }
+                // the {head,tail}label records: `makePortLabels` placed them
+                // only when labelangle/labeldistance is set; otherwise they
+                // stay unset for addXLabels' endpoint placement.  A record's
+                // pos is shifted with the pack whether or not it is set.
+                if let Some(h) = &rec.head {
+                    let (pos, set) = match head_label_pos.get(i).copied().flatten() {
+                        Some(p) => (p, head_label_set[i]),
+                        None => ((0.0, 0.0), false),
+                    };
+                    ep.head_label = Some(crate::layout::neato::postproc::LabelPost {
+                        text: h.text.clone(),
+                        pos,
+                        dimen: h.dimen,
+                        set,
+                    });
+                }
+                if let Some(t) = &rec.tail {
+                    let (pos, set) = match tail_label_pos.get(i).copied().flatten() {
+                        Some(p) => (p, tail_label_set[i]),
+                        None => ((0.0, 0.0), false),
+                    };
+                    ep.tail_label = Some(crate::layout::neato::postproc::LabelPost {
+                        text: t.text.clone(),
+                        pos,
+                        dimen: t.dimen,
+                        set,
                     });
                 }
                 ep
@@ -2291,13 +2305,22 @@ fn postprocess(
                 .map(|l| l.pos)
         })
         .collect();
-    // the port-label rows (output.c's `head_lp`/`tail_lp`): the placed
-    // `makePortLabels` points — a None row emits no attribute exactly like
-    // an unset record
-    g.layout.head_label_pos = head_label_pos;
-    g.layout.tail_label_pos = tail_label_pos;
-    g.layout.head_label_set = head_label_set;
-    g.layout.tail_label_set = tail_label_set;
+    // the port-label rows (output.c:387-396's `head_lp`/`tail_lp`): the
+    // RECORD's pos after `gv_postprocess` — `makePortLabels`' placed point
+    // or `addXLabels`' endpoint placement, mapped by the translate.  A None
+    // row (no record) emits no attribute.
+    g.layout.head_label_pos = (0..n_edges)
+        .map(|i| st.edges[i].head_label.as_ref().map(|l| l.pos))
+        .collect();
+    g.layout.head_label_set = (0..n_edges)
+        .map(|i| st.edges[i].head_label.as_ref().is_some_and(|l| l.set))
+        .collect();
+    g.layout.tail_label_pos = (0..n_edges)
+        .map(|i| st.edges[i].tail_label.as_ref().map(|l| l.pos))
+        .collect();
+    g.layout.tail_label_set = (0..n_edges)
+        .map(|i| st.edges[i].tail_label.as_ref().is_some_and(|l| l.set))
+        .collect();
     // the `rects`/`vertices` attach inputs — dot's dotinit.rs:1064-1130
     // pattern over the neato tables: the record leaf boxes node-relative
     // (output.c:213-224), the polygon row only under a DECLARED `vertices`
@@ -2493,27 +2516,41 @@ pub(crate) fn geometry_stage(
     })
 }
 
-/// The SET `ED_label` record's bb contribution (C's `compute_bb` label
-/// arm, utils.c:669-671): `addLabelBB(bb, ED_label(e), flip)` for a set
-/// record — the self-arc members' rows.  The record's dimen comes from the
-/// same init the PostState build runs.
-pub(crate) fn grow_bb_by_set_labels(
-    g: &Graph,
+/// `compute_bb`'s three edge-label arms (utils.c:674-682): the SET
+/// `ED_label`, `ED_head_label` and `ED_tail_label` boxes of one edge.  The
+/// record's dimen comes from the init rows; the pos from the routing
+/// outcome (`makePortLabels` or the self fns placed it) — an unset record
+/// contributes nothing, exactly like C's `&& ->set` guards.
+pub(crate) fn grow_bb_by_set_edge_labels(
+    tables: &crate::layout::neato::router::RouterTables,
+    outcome: &GeometryOutcome,
     ei: usize,
-    label_pos: Option<Pt>,
-    label_set: bool,
     bb: &mut (Pt, Pt),
 ) {
-    if !label_set && label_pos.is_none() {
-        return;
-    }
-    if let (Some(l), Some(pos)) = (
-        crate::layout::support::nodeinit::common_init_edge_labels(g, ei)
-            .0
-            .as_ref(),
-        label_pos,
-    ) {
-        *bb = crate::common::postproc::add_label_bb(*bb, pos, l.dimen, false);
+    let rec = &tables.edge_labels[ei];
+    for (set, pos, dimen) in [
+        (
+            outcome.label_set[ei],
+            outcome.label_pos[ei],
+            rec.label.as_ref().map(|l| l.dimen),
+        ),
+        (
+            outcome.head_label_set[ei],
+            outcome.head_label_pos[ei],
+            rec.head.as_ref().map(|l| l.dimen),
+        ),
+        (
+            outcome.tail_label_set[ei],
+            outcome.tail_label_pos[ei],
+            rec.tail.as_ref().map(|l| l.dimen),
+        ),
+    ] {
+        if !set {
+            continue;
+        }
+        if let (Some(pos), Some(dimen)) = (pos, dimen) {
+            *bb = crate::common::postproc::add_label_bb(*bb, pos, dimen, false);
+        }
     }
 }
 

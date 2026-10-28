@@ -178,7 +178,7 @@ impl Diagnostics {
     /// cleared channel keeps the drain from repeating them.  Count-only
     /// records print nothing; their levels are folded by the caller's own
     /// record when the exit code matters.
-    pub fn flush_stderr(&mut self) {
+    pub fn flush_stderr(&mut self) -> Option<DiagLevel> {
         for d in &self.records {
             if d.text.is_empty() {
                 continue;
@@ -191,7 +191,19 @@ impl Diagnostics {
                 DiagLevel::Raw => crate::common::raw_stderr(&d.text),
             }
         }
+        let max = self.max_level();
         self.records.clear();
+        max
+    }
+
+    /// [`Self::flush_stderr`] for a caller that keeps running afterwards:
+    /// the worst flushed level rides the channel as a count-only record so
+    /// the per-graph exit code still sees it (C's `agerrors` never forgets
+    /// a raised level; only the printed bytes are consumed).
+    pub fn flush_stderr_keep_level(&mut self) {
+        if let Some(level) = self.flush_stderr() {
+            self.record_count_only(level);
+        }
     }
 
     /// `agreseterrors()` (agerror.c:185-189): return the recorded maximum

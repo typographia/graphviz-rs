@@ -716,7 +716,7 @@ fn draw_pass(
                 bb,
                 out,
             );
-        } else if let Some(_line) = &paths[i] {
+        } else if paths[i].is_some() {
             // :657-680 — the vconfig arm; the HAVE_GTS block is dead
             // (overlap.c undef), so the plain per-member walk
             let cnt = if concentrate { 1 } else { count[i] };
@@ -740,7 +740,7 @@ fn draw_pass(
                             sink,
                         )?;
                     } else {
-                        make_polyline(g, rows, e0, _line, &mut ed_spl, bb, out);
+                        make_polyline(g, rows, e0, member_line, &mut ed_spl, bb, out);
                     }
                 }
                 match to_virt[e0] {

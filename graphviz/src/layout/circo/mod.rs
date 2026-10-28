@@ -301,7 +301,7 @@ pub fn circo_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
     // ---- circoLayout (circularinit.c:191-225) ----
     let n_nodes = g.iter_nodes().count();
     let mut pos: Vec<(f64, f64)> = vec![(0.0, 0.0); n_nodes];
-    circo_layout_components(g, &rows, &mut pos)?;
+    circo_layout_components(g, &rows, &mut pos, &mut diag)?;
 
     // ---- spline_edges (circularinit.c:234) — the shared driver ----
     let mut diag_sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
@@ -349,6 +349,7 @@ fn circo_layout_components(
     g: &Graph,
     rows: &Tables,
     pos: &mut [(f64, f64)],
+    diag: &mut crate::layout::Diagnostics,
 ) -> Result<(), LayoutFailure> {
     let (mut dg, comps) = circomps(g, rows);
 
@@ -374,13 +375,14 @@ fn circo_layout_components(
         for &dn in &view.members {
             pos[dg.nodes[dn as usize].orig] = dg.nodes[dn as usize].pos;
         }
-        adjust_originals(g, rows, pos)?;
+        adjust_originals(g, rows, pos, diag)?;
     } else {
         // :206-221 — getPackInfo on the ORIGINAL; per component
         // circularLayout + adjustNodes(sg) (the no-op mode — see the module
         // docs); packSubgraphs INSIDE the derived graph; then copyPosns.
         for view in &views {
             circular_layout(g, rows, &mut dg, view, &mut block_count, pos)?;
+            adjust_derived(g, &mut dg, view, diag)?;
         }
         pack::pack_subgraphs_circo(g, &mut dg, &views)?;
         for view in &views {
@@ -649,6 +651,116 @@ fn late_double_graph(g: &Graph, declared: bool, name: &str, dflt: f64, min: f64)
     }
 }
 
+/// `adjustNodes(sg)` (adjust.c:999-1002) on a DERIVED component — the
+/// multi-CC arm (circularinit.c:213).  The images carry `ND_lw/rw/ht`
+/// (makeDerivedNode, circularinit.c:79-81) but never `ND_width`/`ND_height`
+/// or `ND_shape`, so every size the adjust reads is ZERO and the
+/// `makeInfo` arm (voronoi / oscale / scale) dereferences the NULL shape
+/// name and dies (makeAddPoly, poly.c:189) — reproduced crash-for-crash.
+fn adjust_derived(
+    g: &Graph,
+    dg: &mut Derived,
+    view: &CompView,
+    diag: &mut crate::layout::Diagnostics,
+) -> Result<(), LayoutFailure> {
+    if view.members.len() < 2 {
+        return Ok(()); // adjust.c:903-904
+    }
+    // `agget(sg, …)` on a component of the DERIVED graph reads that graph's
+    // own dict, which `agopen` fills from the proto-graph defaults — so only
+    // a command-line `-Goverlap=…` reaches it, never the file's
+    // `graph [overlap=…]` (whose value lives on the root object)
+    let read = |name: &str| g.proto_graph_attr(name).map(str::to_string);
+    let overlap = read("overlap");
+    let mut sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
+    let am = adjust::get_adjust_mode(overlap.as_deref(), &mut sink);
+    for (level, text) in sink.drain(..) {
+        if text.is_empty() {
+            diag.record_count_only(level);
+        } else {
+            diag.record(level, text);
+        }
+    }
+    // adjust.c:944-946 — the makeInfo arm.  `ND_shape(dn)` is NULL (the
+    // derived image never copies it), so makeAddPoly's shape-name read
+    // faults; the reference exits SIGSEGV with no output.
+    // `am->mode <= AM_SCALE` and not NONE (adjust.c:914-915): only VOR and
+    // SCALE fall through to makeInfo — NSCALE is `> AM_SCALE` and takes the
+    // scAdjust arm
+    if matches!(am.mode, adjust::AdjustMode::Vor | adjust::AdjustMode::Scale) {
+        diag.flush_stderr();
+        panic!(
+            "circularinit.c:213 adjustNodes(sg) -> makeInfo -> makeAddPoly: the derived \
+             image has no ND_shape (poly.c:189); reference exits SIGSEGV, rc 139"
+        );
+    }
+    let mut nodes: Vec<adjust::AdjustNode> = Vec::with_capacity(view.members.len());
+    let mut positions: Vec<(f64, f64)> = Vec::with_capacity(view.members.len());
+    for &dn in &view.members {
+        let d = &dg.nodes[dn as usize];
+        nodes.push(adjust::AdjustNode {
+            pos: d.pos,
+            // ND_width/ND_height are never written on a derived image
+            width_in: 0.0,
+            height_in: 0.0,
+            shape: crate::layout::neato::poly::NodeShape::Round {
+                width_in: 0.0,
+                height_in: 0.0,
+                samplepoints: None,
+                regular: false,
+            },
+            is_cluster: false,
+            is_lnode: false,
+        });
+        positions.push(d.pos);
+    }
+    // normalize's reference edge (adjust.c:739-742): the first member with
+    // an out-edge, taking its FIRST out-edge
+    let mut first_out_edge = None;
+    'outer: for (i, &dn) in view.members.iter().enumerate() {
+        for &(_, head) in view.out_of(dn) {
+            if let Some(j) = view.members.iter().position(|&m| m == head) {
+                first_out_edge = Some((i, j));
+                break 'outer;
+            }
+        }
+    }
+    let (normalize, scale, sep, esep, voro) = (
+        read("normalize"),
+        read("scale"),
+        read("sep"),
+        read("esep"),
+        read("voro_margin"),
+    );
+    let has_edge = |a: usize, b: usize| {
+        let (na, nb) = (view.members[a], view.members[b]);
+        view.out_of(na).iter().any(|&(_, h)| h == nb)
+            || view.out_of(nb).iter().any(|&(_, h)| h == na)
+    };
+    let attr = adjust::AdjustAttrs {
+        normalize: normalize.as_deref(),
+        scale: scale.as_deref(),
+        sep: sep.as_deref(),
+        esep: esep.as_deref(),
+        voro_margin: voro.as_deref(),
+        first_out_edge,
+        has_edge: Some(&has_edge),
+    };
+    let mut sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
+    adjust::remove_overlap_with(&nodes, &mut positions, &am, &attr, &mut sink)?;
+    for (level, text) in sink {
+        if text.is_empty() {
+            diag.record_count_only(level);
+        } else {
+            diag.record(level, text);
+        }
+    }
+    for (i, &dn) in view.members.iter().enumerate() {
+        dg.nodes[dn as usize].pos = positions[i];
+    }
+    Ok(())
+}
+
 /// `adjustNodes(g)` (adjust.c:999-1002) on the ORIGINALS — the single-CC
 /// arm only (circularinit.c:204).  The multi-CC arm's `adjustNodes(sg)` is
 /// the proven no-op (the derived graph carries no attributes; module docs)
@@ -657,6 +769,7 @@ fn adjust_originals(
     g: &Graph,
     rows: &Tables,
     pos: &mut [(f64, f64)],
+    diag: &mut crate::layout::Diagnostics,
 ) -> Result<(), LayoutFailure> {
     let read = |name: &str| g.attr(&[], AttrCat::Graph, name).map(str::to_string);
     let overlap = read("overlap");
@@ -705,6 +818,16 @@ fn adjust_originals(
     let moved =
         adjust::adjust_nodes(&nodes, &mut positions, overlap.as_deref(), &attr, &mut sink)?;
     let _ = moved;
+    // agwarningf prints at raise time; the channel keeps the record in the
+    // same order (adjust.c:827-830's unsupported-prism notice is the only
+    // one this build can raise)
+    for (level, text) in sink {
+        if text.is_empty() {
+            diag.record_count_only(level);
+        } else {
+            diag.record(level, text);
+        }
+    }
     pos.copy_from_slice(&positions);
     Ok(())
 }

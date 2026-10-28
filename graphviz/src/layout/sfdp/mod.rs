@@ -51,7 +51,7 @@ use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::rng::{store_process_streams, take_process_streams, GlibcRand};
 use crate::layout::neato::adjust::{self, AdjustData};
 use crate::layout::neato::engine::{
-    compute_bb_at, edge_key_map, geometry_stage, get_pack_mode_info, grow_bb_by_set_labels,
+    compute_bb_at, edge_key_map, geometry_stage, get_pack_mode_info, grow_bb_by_set_edge_labels,
     run_adjust, scope_from_key_map, scope_from_path, GeometryOutcome, NodeInit,
 };
 use crate::layout::neato::postproc::{self as neato_post, EdgePost, NodePost, PostState};
@@ -100,7 +100,7 @@ fn remove_overlap_stub(ctx: &mut LayoutCtx) {
         // solver.  The port's channel is deferred to the CLI drain, so
         // flush it here first or the interleaving inverts (the failed-epsf
         // -Ksfdp leg: the warning must precede this line).
-        ctx.diagnostics.flush_stderr();
+        ctx.diagnostics.flush_stderr_keep_level();
         crate::common::err_stderr(
             "remove_overlap: Graphviz not built with triangulation library\n",
         );
@@ -461,8 +461,11 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
     let (ndim, _odim, edge_type) = sfdp_init_graph(g);
     g.layout.ndim = ndim;
     // :59 — sfdp_init_node_edge: the common_init_node/common_init_edge
-    // slice (the shape tables + the chkPort warnings)
+    // slice (the shape tables), then the edge walk's four label records,
+    // `GD_has_labels` bits and `chkPort` warnings (sfdpinit.c:42-44's
+    // `sfdp_init_edge` → `common_init_edge`)
     let mut tables = RouterTables::build(g, &mut ctx.diagnostics);
+    tables.init_edge_records(g, &mut ctx.diagnostics);
     let n_total = g.iter_nodes().count();
     // ND_pos per node — neato_init_node's calloc zeros, inches
     let mut pos: Vec<Vec<f64>> = vec![vec![0.0; ndim.max(2)]; n_total];
@@ -698,11 +701,10 @@ fn pack_subgraphs(
                     }
                 }
             }
-            // the set ED_label members' addLabelBB (utils.c:669-671)
-            for (ei, pos) in outcomes[ci].label_pos.iter().enumerate() {
-                if outcomes[ci].label_set[ei] {
-                    grow_bb_by_set_labels(g, ei, *pos, true, &mut bb);
-                }
+            // the SET ED_label/head/tail members' addLabelBB
+            // (utils.c:669-682)
+            for ei in 0..outcomes[ci].label_pos.len() {
+                grow_bb_by_set_edge_labels(tables, &outcomes[ci], ei, &mut bb);
             }
             bb
         };
@@ -773,10 +775,8 @@ fn pack_subgraphs(
         // sfdp never deletes a node, so the live mask stays empty (all live)
         crate::layout::neato::engine::compute_bb_engine(coords, &node_hw, &merged, &[], &[]);
     for o in outcomes.iter() {
-        for (ei, pos) in o.label_pos.iter().enumerate() {
-            if o.label_set[ei] {
-                grow_bb_by_set_labels(g, ei, *pos, true, &mut packed_bb);
-            }
+        for ei in 0..o.label_pos.len() {
+            grow_bb_by_set_edge_labels(tables, o, ei, &mut packed_bb);
         }
     }
     let first = outcomes.first_mut();
@@ -895,7 +895,10 @@ fn build_post_and_attach(
     let edges: Vec<EdgePost> = (0..n_edges)
         .map(|i| {
             let e = &g.edges[i];
-            let (label, xlabel) = crate::layout::support::nodeinit::common_init_edge_labels(g, i);
+            // `common_init_edge`'s four label records, built ONCE at init
+            // (`tables.init_edge_records`) — the html errors printed there
+            let rec = &tables.edge_labels[i];
+            st_has_labels |= rec.bits;
             let mut ep = EdgePost {
                 spl: merged.splines[i].as_ref().map(|s| s.list.clone()),
                 tail_name: g.node(e.tail).name.clone(),
@@ -904,8 +907,7 @@ fn build_post_and_attach(
                 head_node: e.head,
                 ..EdgePost::default()
             };
-            if let Some(l) = label {
-                st_has_labels |= crate::cgraph::model::has_labels::EDGE_LABEL;
+            if let Some(l) = &rec.label {
                 // the record's pos is a plain point (pack.c:974-982 shifts
                 // it whether or not it is set); `set` is the separate
                 // placement flag addXLabels reads
@@ -913,15 +915,46 @@ fn build_post_and_attach(
                     Some(p) => (p, merged.label_set[i]),
                     None => ((0.0, 0.0), false),
                 };
-                ep.label = Some(neato_post::LabelPost { text: l.text, pos, dimen: l.dimen, set });
+                ep.label = Some(neato_post::LabelPost {
+                    text: l.text.clone(),
+                    pos,
+                    dimen: l.dimen,
+                    set,
+                });
             }
-            if let Some(xl) = xlabel {
-                st_has_labels |= crate::cgraph::model::has_labels::EDGE_XLABEL;
+            if let Some(xl) = &rec.xlabel {
                 ep.xlabel = Some(neato_post::LabelPost {
-                    text: xl.text,
+                    text: xl.text.clone(),
                     pos: (0.0, 0.0),
                     dimen: xl.dimen,
                     set: false,
+                });
+            }
+            // the {head,tail}label records: `makePortLabels` placed them only
+            // under labelangle/labeldistance; otherwise addXLabels places
+            // them at the edge's endpoints
+            if let Some(h) = &rec.head {
+                let (pos, set) = match merged.head_label_pos.get(i).copied().flatten() {
+                    Some(p) => (p, merged.head_label_set[i]),
+                    None => ((0.0, 0.0), false),
+                };
+                ep.head_label = Some(neato_post::LabelPost {
+                    text: h.text.clone(),
+                    pos,
+                    dimen: h.dimen,
+                    set,
+                });
+            }
+            if let Some(t) = &rec.tail {
+                let (pos, set) = match merged.tail_label_pos.get(i).copied().flatten() {
+                    Some(p) => (p, merged.tail_label_set[i]),
+                    None => ((0.0, 0.0), false),
+                };
+                ep.tail_label = Some(neato_post::LabelPost {
+                    text: t.text.clone(),
+                    pos,
+                    dimen: t.dimen,
+                    set,
                 });
             }
             ep
@@ -955,13 +988,8 @@ fn build_post_and_attach(
             }
         },
     };
-    // the GD_has_labels bits ride the RECORDS' existence (utils.c:537-548)
-    if merged.head_label_pos.iter().any(|p| p.is_some()) {
-        st.has_labels |= crate::cgraph::model::has_labels::HEAD_LABEL;
-    }
-    if merged.tail_label_pos.iter().any(|p| p.is_some()) {
-        st.has_labels |= crate::cgraph::model::has_labels::TAIL_LABEL;
-    }
+    // the GD_has_labels HEAD/TAIL bits ride the RECORDS' existence
+    // (utils.c:537-548), folded by `init_edge_records` into the rows above
     let mut sink: neato_post::DiagSink = Vec::new();
     // :294 — dotneato_postprocess = gv_postprocess(g, 1)
     neato_post::gv_postprocess(&mut sink, &mut st, true);
@@ -1000,14 +1028,14 @@ fn build_post_and_attach(
             bb: st.graphs[0].bb,
         });
         g.layout.edge_label_pos[i] = st.edges[i].label.as_ref().map(|l| l.pos);
-        // the head/tail rows ride the MERGED router records (the neato
-        // attach's shape, engine.rs:2036-2039) — the PostState's
-        // head_label/tail_label rows are not the transport here
-        g.layout.head_label_pos[i] = merged.head_label_pos[i];
-        g.layout.tail_label_pos[i] = merged.tail_label_pos[i];
+        // output.c:387-396: `head_lp`/`tail_lp` from the RECORD's pos after
+        // `gv_postprocess` (makePortLabels' placed point or addXLabels'
+        // endpoint placement, mapped by the translate)
+        g.layout.head_label_pos[i] = st.edges[i].head_label.as_ref().map(|l| l.pos);
+        g.layout.tail_label_pos[i] = st.edges[i].tail_label.as_ref().map(|l| l.pos);
         g.layout.edge_label_set[i] = st.edges[i].label.as_ref().is_some_and(|l| l.set);
-        g.layout.head_label_set[i] = merged.head_label_set[i];
-        g.layout.tail_label_set[i] = merged.tail_label_set[i];
+        g.layout.head_label_set[i] = st.edges[i].head_label.as_ref().is_some_and(|l| l.set);
+        g.layout.tail_label_set[i] = st.edges[i].tail_label.as_ref().is_some_and(|l| l.set);
         g.layout.edge_xlabel_pos[i] = st.edges[i]
             .xlabel
             .as_ref()

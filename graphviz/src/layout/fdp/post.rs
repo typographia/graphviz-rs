@@ -303,6 +303,84 @@ fn attach(g: &mut Graph, st: &Fdp, post: crate::layout::neato::postproc::PostSta
     }
 }
 
+/// The pre-layout emit surface, published when `fdpLayout` fails (the
+/// two-non-comparable-clusters error aborts the level).  C's `attach_attrs`
+/// reads `ND_coord` — a field `neato_set_aspect` never copied `ND_pos` into,
+/// so it is still zero — and the `common_init_node` sizes; `rec_attach_bb`
+/// reads the never-set `GD_bb` of the root and every cluster.  The emitted
+/// graph therefore carries `pos="0,0"`, the init `height`/`width`, and
+/// `bb="0,0,0,0"` everywhere; a labeled graph still attaches its record's
+/// `lp`/`lwidth`/`lheight` (output.c:240-248 gates on the TEXT, not on
+/// placement), at the zero position.
+pub(crate) fn publish_failed_layout(g: &mut Graph, st: &Fdp) {
+    let n_nodes = st.pos.len();
+    g.layout.pos = vec![Some((0.0, 0.0)); n_nodes];
+    g.layout.node_geom = (0..n_nodes)
+        .map(|id| {
+            let (lw, rw, ht) = (st.lw[id], st.rw[id], st.ht[id]);
+            Some(crate::cgraph::model::NodeGeom {
+                bb: ((-lw, -ht / 2.0), (rw, ht / 2.0)),
+                ht,
+                lw,
+                rw,
+            })
+        })
+        .collect();
+    g.layout.polygon = (0..n_nodes)
+        .map(|id| {
+            st.poly
+                .get(id)
+                .and_then(|p| p.as_ref())
+                .map(|poly| crate::cgraph::model::PolyEmit {
+                    vertices: poly.vertices.clone(),
+                    sides: poly.sides,
+                    width: st.width[id],
+                    height: st.height[id],
+                })
+        })
+        .collect();
+    g.layout.record_rects = (0..n_nodes)
+        .map(|id| {
+            st.record.get(id).and_then(|f| f.as_ref()).map(|f| {
+                fn collect(
+                    f: &crate::common::shape::Field,
+                    out: &mut Vec<((f64, f64), (f64, f64))>,
+                ) {
+                    if f.n_flds == 0 {
+                        out.push(f.b);
+                    }
+                    for i in 0..f.n_flds {
+                        collect(&f.fld[i], out);
+                    }
+                }
+                let mut leaves: Vec<((f64, f64), (f64, f64))> = Vec::new();
+                collect(f, &mut leaves);
+                leaves
+            })
+        })
+        .collect();
+    g.layout.bb = ((0.0, 0.0), (0.0, 0.0));
+    // output.c:240 — the label rows ride the RECORD, not the placement
+    if let Some(l) = &st.root_label {
+        g.layout.root_label_pos = Some((0.0, 0.0));
+        g.layout.root_label_dimen = Some(l.dimen);
+    }
+    let mut paths: Vec<Vec<usize>> = Vec::new();
+    preorder_paths(st, &[], &mut paths);
+    g.layout.clusters = paths
+        .iter()
+        .map(|p| {
+            let label = st.clust_label.get(p).and_then(|(l, _)| l.as_ref());
+            crate::cgraph::model::ClusterGeom {
+                bb: ((0.0, 0.0), (0.0, 0.0)),
+                label_pos: label.map(|_| (0.0, 0.0)),
+                label_dimen: label.map(|l| l.dimen),
+            }
+        })
+        .collect();
+    g.layout.cluster_paths = paths;
+}
+
 /// The cluster paths in preorder (the attach's row order).
 fn preorder_paths(st: &Fdp, path: &[usize], paths: &mut Vec<Vec<usize>>) {
     for k in st.clust_list.get(path).into_iter().flatten() {

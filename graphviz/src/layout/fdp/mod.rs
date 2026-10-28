@@ -449,7 +449,7 @@ fn fdp_layout_inner(
     // no aspect, no splines, no post pass, and the saved PSinputscale
     // stays overwritten (PROBE P7: rc 1 via the agerr counter, canon
     // still emitted because gvLayout cannot see the failure).
-    if layout::fdp_layout_body(g, ctx, st, streams).is_err() {
+    if !layout::fdp_layout_body(g, ctx, st, streams)? {
         return Ok(());
     }
 

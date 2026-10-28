@@ -1384,13 +1384,10 @@ pub struct NodeStyle {
 impl NodeStyle {
     /// C: `checkStyle`'s flag extraction (`striped` only on boxes and `wedged`
     /// only on ellipses in C, applied by the caller through the template).
-    fn from_words(words: &[String]) -> NodeStyle {
+    fn from_words(words: &[StyleWord]) -> NodeStyle {
         let mut st = NodeStyle::default();
-        let mut i = 0;
-        while i < words.len() {
-            let w = words[i].as_str();
-            i += 1;
-            match w {
+        for w in words {
+            match w.text.as_str() {
                 "filled" => st.filled = true,
                 "rounded" => st.rounded = true,
                 "diagonals" => st.diagonals = true,
@@ -1405,13 +1402,16 @@ impl NodeStyle {
                 "dotted" => st.dotted = true,
                 "bold" => st.style_penwidth = Some(PENWIDTH_BOLD),
                 // gvrender_set_style (gvrender.c:501-505): `p` walks past the
-                // word's NUL into the NEXT array element, and that word's
-                // text is the `atof` operand — parse_style splits
-                // "setlinewidth(8)" into ["setlinewidth", "8"]
-                // (emit.c:4026-4042), so the width is the following word.
+                // word's NUL into the next string in `parse_style`'s buffer
+                // and reads it with `atof` — for `setlinewidth(8)` the
+                // buffer holds "8" right after "setlinewidth"
                 "setlinewidth" => {
-                    st.style_penwidth =
-                        Some(words.get(i).and_then(|n| text::c_atof(n)).unwrap_or(0.0));
+                    st.style_penwidth = Some(
+                        w.next
+                            .as_deref()
+                            .and_then(text::c_atof)
+                            .unwrap_or(0.0),
+                    );
                 }
                 _ => {}
             }
@@ -1501,33 +1501,84 @@ pub struct EdgeRt {
     pub eflag: u32,
 }
 
-/// C: `parse_style` (`style_token`'s grammar: whitespace and commas separate,
-/// parentheses group).
-fn parse_style(style: &str) -> Vec<String> {
-    let mut out = Vec::new();
+/// One entry of C's `parse_style` list (emit.c:4010-4070).  C stores the
+/// strings in a single NUL-separated buffer, so the text that follows a word
+/// sits right past its terminator and `gvrender_set_style`'s `setlinewidth`
+/// arm reads it with `while (*p) p++; p++; atof(p)` (gvrender.c:501-505).
+#[derive(Clone)]
+pub(crate) struct StyleWord {
+    pub text: String,
+    /// the next string appended to the buffer (`None` when the word is last)
+    pub next: Option<String>,
+}
+
+/// C: `parse_style` (emit.c:4010-4070) over `style_token`'s grammar
+/// (emit.c:3974-3999): whitespace and commas only *separate* tokens, so
+/// `style="filled rounded"` is ONE unknown word — it warns as a whole and
+/// fills nothing.  Parenthesised text lands in the buffer but never in the
+/// list.  Malformed input returns the empty list and the `agerrorf` text
+/// (emit.c:4032-4062); 63 words is the FUNLIMIT.
+fn parse_style(style: &str) -> (Vec<StyleWord>, Option<String>) {
     let b = style.as_bytes();
+    // every token in buffer order, parenthesised ones included
+    let mut appended: Vec<String> = Vec::new();
+    // (word text, its index in `appended`)
+    let mut words: Vec<(String, usize)> = Vec::new();
+    let mut in_parens = false;
     let mut i = 0;
+    let fail = |text: String| (Vec::new(), Some(text));
     while i < b.len() {
         while i < b.len() && (b[i].is_ascii_whitespace() || b[i] == b',') {
             i += 1;
         }
-        let start = i;
-        while i < b.len()
-            && !b[i].is_ascii_whitespace()
-            && b[i] != b','
-            && b[i] != b'('
-            && b[i] != b')'
-        {
-            i += 1;
+        if i >= b.len() {
+            break;
         }
-        if i > start {
-            out.push(style[start..i].to_string());
-        }
-        if i < b.len() && (b[i] == b'(' || b[i] == b')') {
-            i += 1;
+        match b[i] {
+            b'(' => {
+                if in_parens {
+                    return fail(format!("nesting not allowed in style: {style}\n"));
+                }
+                in_parens = true;
+                i += 1;
+            }
+            b')' => {
+                if !in_parens {
+                    return fail(format!("unmatched ')' in style: {style}\n"));
+                }
+                in_parens = false;
+                i += 1;
+            }
+            _ => {
+                let start = i;
+                while i < b.len() && b[i] != b',' && b[i] != b'(' && b[i] != b')' {
+                    i += 1;
+                }
+                let tok = style[start..i].to_string();
+                if !in_parens {
+                    if words.len() == 63 {
+                        crate::common::warn_stderr(&format!("truncating style '{style}'\n"));
+                        break;
+                    }
+                    words.push((tok.clone(), appended.len()));
+                }
+                appended.push(tok);
+            }
         }
     }
-    out
+    if in_parens {
+        return fail(format!("unmatched '(' in style: {style}\n"));
+    }
+    (
+        words
+            .into_iter()
+            .map(|(text, at)| StyleWord {
+                text,
+                next: appended.get(at + 1).cloned(),
+            })
+            .collect(),
+        None,
+    )
 }
 
 /// The `ColorScheme` in effect for a graph object
@@ -2023,7 +2074,7 @@ fn setup_node(
     let penwidth_attr =
         text::late_double_node(graph, id, "penwidth", shape::DEFAULT_NODE_PENWIDTH, 0.0);
 
-    let style_words = parse_style(graph.node_attr(id, "style").unwrap_or(""));
+    let (style_words, style_error) = parse_style(graph.node_attr(id, "style").unwrap_or(""));
     let mut style = NodeStyle::from_words(&style_words);
     if shape.name() == "Mrecord" {
         style.rounded = true;
@@ -2046,20 +2097,39 @@ fn setup_node(
     // checkStyle only sets the bit when it strips the word (shapes.c:503-513)
     style.striped &= is_box;
     style.wedged &= is_ellipse;
-    for word in &style_words {
-        let stripped = match word.as_str() {
-            "rounded" | "diagonals" | "radial" => true,
-            "striped" if is_box => true,
-            "wedged" if is_ellipse => true,
-            _ => false,
-        };
-        if stripped {
-            continue;
+    // emit_node parses the list itself before its `invis` short-circuit
+    // (emit.c:1816-1821), and `checkStyle` parses it again on the way to
+    // `gvrender_set_style` (shapes.c:476 via `stylenode`), so a malformed
+    // list reports twice.  `epsf_gencode` (shapes.c:4003) never calls
+    // `stylenode` and reports once.
+    if let Some(err) = &style_error {
+        crate::common::err_stderr(err);
+        *error_seen = true;
+        if !matches!(&shape, Shape::Epsf) {
+            crate::common::err_stderr(err);
         }
-        if !is_pen_style_word(word) {
-            crate::common::warn_stderr(&format!(
-                "gvrender_set_style: unsupported style {word} - ignoring\n"
-            ));
+    }
+    // only the shapes whose gencode calls `stylenode` reach
+    // `gvrender_set_style` — `poly_gencode` (shapes.c:2953) and
+    // `record_gencode` (:3882); `point_gencode` passes `point_style`
+    // (:3255) and `epsf_gencode` sets no style at all
+    if !style.invisible && !matches!(&shape, Shape::Epsf) && shape.name() != "point" {
+        for word in &style_words {
+            let stripped = match word.text.as_str() {
+                "rounded" | "diagonals" | "radial" => true,
+                "striped" if is_box => true,
+                "wedged" if is_ellipse => true,
+                _ => false,
+            };
+            if stripped {
+                continue;
+            }
+            if !is_pen_style_word(&word.text) {
+                crate::common::warn_stderr(&format!(
+                    "gvrender_set_style: unsupported style {} - ignoring\n",
+                    word.text
+                ));
+            }
         }
     }
     // setFill (shapes.c:2982-3000, :3889-3905): a color list becomes a
@@ -2191,12 +2261,28 @@ fn edge_continuation(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
     )
 }
 
+/// `ED_spl(e) != NULL` (types.h:545) — the gate `emit_begin_edge` puts on
+/// `gvrender_set_style` (emit.c:2725).  An engine that routes fills
+/// [`crate::cgraph::model::Layout::splines`]; patchwork routes nothing, so
+/// every edge reads NULL there and the style list never reaches the
+/// renderer.  The nop path routes render-side (the arcs and straight edges
+/// are built after this pass), so every nop edge has a spline.
+fn edge_has_splines(graph: &Graph, ei: usize) -> bool {
+    graph.layout.nop_level > 0
+        || graph
+            .layout
+            .splines
+            .get(ei)
+            .is_some_and(|s| s.is_some())
+}
+
 /// C: `common_init_edge`.  `loud` gates the html parse's diagnostics (see
 /// [`setup_node`]).
 fn setup_edge(
     graph: &Graph,
     e: &crate::cgraph::model::Edge,
     loud: bool,
+    has_spl: bool,
     error_seen: &mut bool,
 ) -> EdgeRt {
     // emit_begin_edge (emit.c:3068) sets the scheme from the edge's own
@@ -2418,20 +2504,36 @@ fn setup_edge(
     let head_label = exterior("headlabel");
     let tail_label = exterior("taillabel");
 
-    let style_words = parse_style(e.attrs.get("style").unwrap_or(""));
+    let (style_words, style_error) = parse_style(e.attrs.get("style").unwrap_or(""));
     let style = NodeStyle::from_words(&style_words);
+    // emit_edge parses the list itself before its `invis` short-circuit
+    // (emit.c:3055-3066): a malformed list reports once, and the empty list
+    // it returns can no longer spell `invis`
+    if let Some(err) = &style_error {
+        crate::common::err_stderr(err);
+        *error_seen = true;
+    }
     // emit_begin_edge hands the raw list to `gvrender_set_style`
     // (emit.c:2726) with no shape filtering, so every spelling it does not
     // know warns and is ignored.  `tapered` is known there and drawn by
-    // `taper()` below.
+    // `taper()` below.  The call itself is gated twice: `if (styles &&
+    // ED_spl(e))` (:2725) skips an edge with no routed spline — patchwork
+    // never routes, so it stays silent — and an `invis` list returns before
+    // `emit_begin_edge` (:3060-3066).
     let mut tapered = false;
     for word in &style_words {
-        if word == "tapered" {
+        if word.text == "tapered" {
             tapered = true;
-        } else if !is_pen_style_word(word) {
-            crate::common::warn_stderr(&format!(
-                "gvrender_set_style: unsupported style {word} - ignoring\n"
-            ));
+        }
+    }
+    if has_spl && !style.invisible {
+        for word in &style_words {
+            if word.text != "tapered" && !is_pen_style_word(&word.text) {
+                crate::common::warn_stderr(&format!(
+                    "gvrender_set_style: unsupported style {} - ignoring\n",
+                    word.text
+                ));
+            }
         }
     }
     let penwidth = attr("penwidth")
@@ -2463,9 +2565,13 @@ fn setup_edge(
     // draws one pen color per arc-length fraction ([`emit_multicolor_edges`]).
     // A failed list keeps C's DEFAULT_COLOR fallback through the parallel
     // draw (its raw `numc` still applies).
+    // The whole block sits inside `if (ED_spl(e))` (emit.c:2364): an edge
+    // with no routed spline draws nothing, so its color list is never
+    // resolved and an unknown color never warns — patchwork, which routes
+    // nothing, is silent on every edge.
     let numsemi = color_name.matches(';').count();
     let numc = color_name.matches(':').count();
-    let multicolor = numsemi > 0 && numc > 0;
+    let multicolor = has_spl && numsemi > 0 && numc > 0;
     let mut multicolor_fallback = false;
     let mut multi_segs: Option<Vec<ColorSeg>> = None;
     if multicolor {
@@ -2488,7 +2594,7 @@ fn setup_edge(
             ));
         }
     }
-    let stroke = if color_name.is_empty() || multicolor {
+    let stroke = if !has_spl || color_name.is_empty() || multicolor {
         to_paint(color::resolve(scheme, DEFAULT_COLOR))
     } else {
         to_paint(color::resolve(scheme, &color_name))
@@ -2496,7 +2602,7 @@ fn setup_edge(
     // a successful `multicolor` jumps to `done` (emit.c:2398-2401), so the
     // edge's own fillcolor is never resolved; the segmented draw carries its
     // own pen colors and paints no fill
-    let fill = if multi_segs.is_some() {
+    let fill = if !has_spl || multi_segs.is_some() {
         Paint::Str(DEFAULT_FILL.into())
     } else {
         match attr("fillcolor") {
@@ -2506,7 +2612,7 @@ fn setup_edge(
     };
     // emit.c:2381-2388 counts the `:` separators; each word resolves on its
     // own inside the parallel draw
-    let color_paints: Vec<Paint> = if color_name.is_empty() {
+    let color_paints: Vec<Paint> = if !has_spl || color_name.is_empty() {
         Vec::new()
     } else if multicolor {
         // a failed multicolor still takes the parallel draw with the raw
@@ -2798,7 +2904,8 @@ fn adjust_nop_positions(
         let shape = match &n.shape {
             Shape::Record { root, .. } => NodeShape::Record { b: root.b },
             Shape::Poly { info, .. } if info.sides >= 3 => NodeShape::Polygon {
-                vertices: info.vertices.clone(),
+                // C reads poly->vertices[0..sides] — ring 0 (poly.c:153)
+                vertices: info.vertices[..info.sides].to_vec(),
                 regular: info.regular,
                 is_box_name: raw_name == "box",
                 is_polygon_name: raw_name == "polygon",
@@ -3295,7 +3402,13 @@ fn setup_objects(
                 nodes[head] = Some(setup_node(graph, head, page_fill, warned, boundary, false, error_seen));
             }
             if edges[ei].is_none() {
-                edges[ei] = Some(setup_edge(graph, &graph.edges[ei], false, error_seen));
+                edges[ei] = Some(setup_edge(
+                    graph,
+                    &graph.edges[ei],
+                    false,
+                    edge_has_splines(graph, ei),
+                    error_seen,
+                ));
             }
         }
     }
@@ -3338,14 +3451,14 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
         Vec::new()
     };
     let cluster_paths: Vec<Vec<usize>> = clusters.iter().map(|(p, _)| p.clone()).collect();
-    let cluster_draws = cluster_draw_pass(graph, &cluster_paths);
-    let mut warned: Vec<String> = Vec::new();
-    let mut boundary: Option<String> = None;
     // the nop engine leg parsed (and printed for) every label and xlabel
     // already - `layout/nop.rs` runs C's `common_init_node` and
     // `common_init_edge` before `init_nop` - so this render-side re-parse
     // stays silent; the recorded error level came from the engine
     let mut error_seen = false;
+    let cluster_draws = cluster_draw_pass(graph, &cluster_paths, &mut error_seen);
+    let mut warned: Vec<String> = Vec::new();
+    let mut boundary: Option<String> = None;
     // the job's current fill when the node walk starts: `emit_background`
     // left it at the canvas color (emit.c:1522), or at DEFAULT_FILL when
     // there is no canvas box (a transparent background, emit.c:1497)
@@ -3870,13 +3983,13 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
     graph_label_font_diag(graph);
     // emit_view's cluster phase (emit.c:3513-3515): every cluster's style,
     // colors and label resolve before emit_graph walks the nodes and edges
-    let cluster_draws = cluster_draw_pass(graph, &graph.layout.cluster_paths);
-    let mut warned: Vec<String> = Vec::new();
-    let mut boundary: Option<String> = None;
     // the dot pipeline parsed (and printed for) every html label engine-side
     // (dotinit's make_node_label / common_init_edge); this render-side
     // re-parse stays silent
     let mut error_seen = false;
+    let cluster_draws = cluster_draw_pass(graph, &graph.layout.cluster_paths, &mut error_seen);
+    let mut warned: Vec<String> = Vec::new();
+    let mut boundary: Option<String> = None;
     // the job's current fill when the node walk starts: `emit_background`
     // left it at the canvas color (emit.c:1522), or at DEFAULT_FILL when
     // there is no canvas box (a transparent background, emit.c:1497)
@@ -4123,7 +4236,7 @@ struct ClusterDraw {
 /// C: emit_clusters's per-cluster resolution (emit.c:3777-3930) without the
 /// geometry: checkClusterStyle + gvrender_set_style, the colors and the label
 /// record, in C's order.
-fn cluster_draw(graph: &Graph, path: &[usize]) -> ClusterDraw {
+fn cluster_draw(graph: &Graph, path: &[usize], error_seen: &mut bool) -> ClusterDraw {
     let sg = graph.subgraph(path);
     let scheme = object_colorscheme(
         sg.attrs.own.get("colorscheme"),
@@ -4131,14 +4244,19 @@ fn cluster_draw(graph: &Graph, path: &[usize]) -> ClusterDraw {
     );
     // the style words (checkClusterStyle, emit.c:3735-3776): filled stays in
     // the renderer list, radial/striped/rounded are removed
-    let style_words = parse_style(sg.attrs.own.get("style").unwrap_or(""));
+    let (style_words, style_error) = parse_style(sg.attrs.own.get("style").unwrap_or(""));
+    // checkClusterStyle parses once, so a malformed list reports once
+    if let Some(err) = &style_error {
+        crate::common::err_stderr(err);
+        *error_seen = true;
+    }
     let mut filled = false;
     let mut radial = false;
     let mut striped = false;
     let mut rounded = false;
-    let mut pen_words: Vec<String> = Vec::new();
+    let mut pen_words: Vec<StyleWord> = Vec::new();
     for w in &style_words {
-        match w.as_str() {
+        match w.text.as_str() {
             "filled" => {
                 filled = true;
                 pen_words.push(w.clone());
@@ -4153,18 +4271,13 @@ fn cluster_draw(graph: &Graph, path: &[usize]) -> ClusterDraw {
         }
     }
     // gvrender_set_style (gvrender.c:483-516) over the filtered list, in
-    // order: setlinewidth consumes the next word as its width
-    let mut wi = 0;
-    while wi < pen_words.len() {
-        let word = pen_words[wi].as_str();
-        wi += 1;
-        if word == "setlinewidth" {
-            wi += 1;
-            continue;
-        }
-        if !is_pen_style_word(word) {
+    // order: `setlinewidth` reads the buffer text after it (its `next`),
+    // which is never a list entry of its own
+    for w in &pen_words {
+        if !is_pen_style_word(&w.text) {
             crate::common::warn_stderr(&format!(
-                "gvrender_set_style: unsupported style {word} - ignoring\n"
+                "gvrender_set_style: unsupported style {} - ignoring\n",
+                w.text
             ));
         }
     }
@@ -4288,22 +4401,27 @@ fn cluster_draw(graph: &Graph, path: &[usize]) -> ClusterDraw {
 
 /// emit_view's cluster phase (emit.c:3513-3515): every cluster resolves its
 /// style, colors and label before emit_graph walks the nodes and edges.
-fn cluster_draw_pass(graph: &Graph, paths: &[Vec<usize>]) -> Vec<ClusterDraw> {
+fn cluster_draw_pass(
+    graph: &Graph,
+    paths: &[Vec<usize>],
+    error_seen: &mut bool,
+) -> Vec<ClusterDraw> {
     fn walk(
         graph: &Graph,
         paths: &[Vec<usize>],
         children: &[Vec<usize>],
         slots: &[usize],
         draws: &mut [Option<ClusterDraw>],
+        error_seen: &mut bool,
     ) {
         for &i in slots {
-            draws[i] = Some(cluster_draw(graph, &paths[i]));
-            walk(graph, paths, children, &children[i + 1], draws);
+            draws[i] = Some(cluster_draw(graph, &paths[i], error_seen));
+            walk(graph, paths, children, &children[i + 1], draws, error_seen);
         }
     }
     let children = crate::render::plain::cluster_tree(paths);
     let mut draws: Vec<Option<ClusterDraw>> = (0..paths.len()).map(|_| None).collect();
-    walk(graph, paths, &children, &children[0], &mut draws);
+    walk(graph, paths, &children, &children[0], &mut draws, error_seen);
     draws
         .into_iter()
         .map(|d| d.expect("every cluster is planned"))
@@ -8565,9 +8683,12 @@ fn background_paint(graph: &Graph) -> Option<(Paint, Option<Gradient>)> {
         let _ = color::resolve(scheme, "transparent");
         Paint::Str("white".into())
     } else if let Some((c0, c1, frac)) = find_stop_color(&spec) {
+        // checkClusterStyle's flag read (emit.c:1508) — its return value is
+        // dropped here, so only the flags matter
         let radial = parse_style(graph.attr(&[], AttrCat::Graph, "style").unwrap_or(""))
+            .0
             .iter()
-            .any(|w| w == "radial");
+            .any(|w| w.text == "radial");
         let fill = to_paint(color::resolve(scheme, &c0));
         // gvrender_set_pencolor(job, "transparent") sits between the fill and
         // the second stop (emit.c:1506-1510): the warning order follows
