@@ -1491,6 +1491,11 @@ pub struct EdgeRt {
     /// fixed by the `dir` attribute and the graph's directedness
     pub taper_rad: crate::common::taper::RadFunc,
     pub style: NodeStyle,
+    /// the raw style words the renderer does not know (the ones
+    /// emit_begin_edge warns about, emit.c:2726).  emit_edge_graphics
+    /// re-applies the same list for a multi-Bezier edge whose arc carries an
+    /// arrow (emit.c:2677-2678), so those words warn a second time.
+    pub(crate) style_warn: Vec<String>,
     pub colors: ObjectColors,
     /// the edge's own `ColorScheme` (emit.c:3068)
     pub scheme: color::ColorScheme,
@@ -2536,6 +2541,16 @@ fn setup_edge(
             }
         }
     }
+    // the same word list emit_edge_graphics re-applies (:2677-2678)
+    let style_warn: Vec<String> = if has_spl && !style.invisible {
+        style_words
+            .iter()
+            .filter(|w| w.text != "tapered" && !is_pen_style_word(&w.text))
+            .map(|w| w.text.clone())
+            .collect()
+    } else {
+        Vec::new()
+    };
     let penwidth = attr("penwidth")
         .and_then(text::c_atof)
         .unwrap_or(PENWIDTH_NORMAL);
@@ -2649,6 +2664,7 @@ fn setup_edge(
             matches!(graph.kind, GraphKind::Digraph),
         ),
         style,
+        style_warn,
         colors: ObjectColors { fill, stroke },
         penwidth,
         penwidth_set,
@@ -8392,6 +8408,19 @@ fn emit_edge_prims(
                 spl.eflag,
                 &arrow_style,
             );
+        }
+        // emit.c:2677-2678 — arrow_gen resets the pen to the default style,
+        // so C re-applies the edge list for a multi-Bezier edge whose arc
+        // carries an arrow.  The prims here carry their own style, but the
+        // re-apply re-runs the unsupported-word warnings.
+        if e.spl.len() > 1 && (spl.sflag != 0 || spl.eflag != 0) {
+            for w in &e.style_warn {
+                crate::common::warn_stderr(&format!(
+                    "gvrender_set_style: unsupported style {} - ignoring
+",
+                    w
+                ));
+            }
         }
     }
     emit_edge_labels(&mut labels, e, ctx, st);

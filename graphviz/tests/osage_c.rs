@@ -413,3 +413,24 @@ fn label_positioning_matches_the_reference() {
     .expect("corpus file");
     assert_same(&["-Kosage", "-Tsvg"], &src);
 }
+
+/// `record_inside` grows the root field's box by `penwidth/2` on all four
+/// sides (shapes.c:3776-3787) and `shape_clip` binary-searches against it
+/// (splines.c:160-210), so the penwidth moves the edge endpoints AND the node
+/// spacing.  The osage clip read a hardcoded 1.0 before this pin.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn record_penwidth_grows_the_clip_box() {
+    for pw in ["0.5", "1", "1.5", "2", "2.6", "4"] {
+        let src = format!(
+            "digraph G {{ n1 [shape=record,penwidth={pw}]; n0; n2; n1 -> n0; n1 -> n2 }}\n"
+        );
+        assert_same(&["-Kosage", "-Tplain"], &src);
+        assert_same(&["-Kosage", "-Tdot"], &src);
+    }
+    // the poly ring table reads the same live attribute
+    for pw in ["0", "2.5"] {
+        let src = format!("digraph G {{ n1 [shape=octagon,penwidth={pw}]; n0; n1 -> n0 }}\n");
+        assert_same(&["-Kosage", "-Tplain"], &src);
+    }
+}

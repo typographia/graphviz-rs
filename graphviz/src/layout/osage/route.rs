@@ -402,8 +402,8 @@ fn install_ortho_spline(
     }
     let tail_row = &st.node[tail];
     let head_row = &st.node[head];
-    let tdims = node_dims(tail_row);
-    let hdims = node_dims(head_row);
+    let tdims = node_dims(g, tail, tail_row);
+    let hdims = node_dims(g, head, head_row);
     let tail_shape = end_shape(tail_row, &tdims);
     let head_shape = end_shape(head_row, &hdims);
     let penwidth = edge_late_double_attr(g, st, i, "penwidth", 1.0, 0.0);
@@ -990,8 +990,8 @@ fn install_spline(
     // (ortho.c:1278) and clips through this same function's ortho twin.
     let tail_row = &st.node[tail];
     let head_row = &st.node[head];
-    let tdims = node_dims(tail_row);
-    let hdims = node_dims(head_row);
+    let tdims = node_dims(g, tail, tail_row);
+    let hdims = node_dims(g, head, head_row);
     let tail_shape = end_shape(tail_row, &tdims);
     let head_shape = end_shape(head_row, &hdims);
     let penwidth = edge_late_double_attr(g, st, i, "penwidth", 1.0, 0.0);
@@ -1026,8 +1026,11 @@ fn install_spline(
     Ok(())
 }
 
-/// The clip's `NodeDims` view of a node row.
-fn node_dims(row: &super::NodeRow) -> shape::NodeDims {
+/// The clip's `NodeDims` view of a node row.  The penwidth is the live
+/// attribute read (`late_double(n, N_penwidth, DEFAULT_NODEPENWIDTH,
+/// MIN_NODEPENWIDTH)`, shapes.c:2474/:3780) — `poly_inside` and
+/// `record_inside` both grow the tested ring by half of it.
+fn node_dims(g: &Graph, id: NodeId, row: &super::NodeRow) -> shape::NodeDims {
     let outline = row.poly.as_ref().map(|p| p.outline).unwrap_or((
         row.width_in * shape::POINTS_PER_INCH,
         row.height_in * shape::POINTS_PER_INCH,
@@ -1040,7 +1043,7 @@ fn node_dims(row: &super::NodeRow) -> shape::NodeDims {
         lw: row.lw,
         rw: row.rw,
         ht: row.ht,
-        penwidth: 1.0,
+        penwidth: shape::node_penwidth(g, id),
         flipped: false,
     }
 }
@@ -1052,7 +1055,7 @@ fn end_shape<'a>(row: &'a super::NodeRow, dims: &'a shape::NodeDims) -> EndShape
         return EndShape::Poly(info, dims, 0);
     }
     if let Some(root) = &row.shape_field {
-        return EndShape::Record(root, 1.0, 0);
+        return EndShape::Record(root, dims.penwidth, 0);
     }
     if row.shape_name == "epsf" {
         return EndShape::Epsf(dims, 0);

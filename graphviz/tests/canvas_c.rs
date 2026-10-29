@@ -1664,3 +1664,28 @@ fn html_map_attributes_decode_entities() {
     );
 }
 
+
+/// `latin1ToUTF8` (utils.c:1260-1288) is the LABEL converter, not expat's
+/// ISO-8859-1 decoder: it translates `&entity;` through `htmlEntity` before
+/// widening, so a `tooltip`/`label` entity under `charset=latin1` reaches the
+/// renderer as one character (the pre-fix port emitted `a&amp;amp;b`).
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn latin1_label_converter_translates_entities() {
+    let cases = [
+        "digraph G { n1 [tooltip=\"a&amp;b\"] }",
+        "digraph G { graph [charset=latin1]; n1 [tooltip=\"a&amp;b\"] }",
+        "digraph G { graph [charset=utf-8]; n1 [tooltip=\"a&amp;b\"] }",
+        "digraph G { n1 [tooltip=\"a&b\"] }",
+        "digraph G { graph [charset=latin1]; n1 [label=\"&#233;\"] }",
+        "digraph G { n1 [label=\"&#233;\"] }",
+        "digraph G { graph [charset=latin1]; n1 [label=\"a&#38;b\"]; n1 -> n0 [label=\"&#233;\"] }",
+    ];
+    // SVG only: `-Tplain` prints the label text through a buffer C does not
+    // terminate, so a non-ASCII label under `charset=latin1` reads
+    // uninitialized memory there (two reference runs differ — outside the
+    // byte contract, the REF_NONDET class).
+    for src in cases {
+        pin_args(&["-Tsvg"], src);
+    }
+}

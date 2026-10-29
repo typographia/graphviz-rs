@@ -1619,7 +1619,7 @@ impl<'a> Lexer<'a> {
         // high byte becomes its two-byte encoding (the model's own
         // representation, so the measure path sees C's bytes)
         let fed = if self.charset == "ISO-8859-1" {
-            super::text::latin1_to_utf8(&fed)
+            super::text::expat_latin1_to_utf8(&fed)
         } else {
             fed
         };
@@ -1760,7 +1760,7 @@ impl<'a> Lexer<'a> {
                                     .map(|&c| if c == b'\n' || c == b'\t' { b' ' } else { c })
                                     .collect();
                                 if self.charset == "ISO-8859-1" {
-                                    super::text::latin1_to_utf8(&normalized)
+                                    super::text::expat_latin1_to_utf8(&normalized)
                                 } else {
                                     normalized
                                 }

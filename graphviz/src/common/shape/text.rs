@@ -424,9 +424,45 @@ pub fn preprocess_charset(graph: &Graph, s: &str) -> String {
         .collect()
 }
 
-/// C `latin1ToUTF8` (utils.c:1260-1288): each byte ≥ 0x80 becomes its
-/// two-byte UTF-8 encoding, entities untranslated.
+/// C latin1ToUTF8 (utils.c:1260-1288): each byte >= 0x80 becomes its
+/// UTF-8 encoding, and ampersand entities translate through htmlEntity (a
+/// failed reference keeps the bare ampersand).  C single-byte bound is 0x7F,
+/// so 0x7F itself takes the two-byte branch.
 pub(crate) fn latin1_to_utf8(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let mut v = u32::from(bytes[i]);
+        i += 1;
+        if v == u32::from(b'&') {
+            match html_entity(&bytes[i..]) {
+                Some((val, used)) => {
+                    v = val;
+                    i += used;
+                }
+                None => v = u32::from(b'&'),
+            }
+        }
+        if v < 0x7F {
+            out.push(v as u8);
+        } else if v < 0x07FF {
+            out.push(((v >> 6) | 0xC0) as u8);
+            out.push(((v & 0x3F) | 0x80) as u8);
+        } else {
+            out.push(((v >> 12) | 0xE0) as u8);
+            out.push((((v >> 6) & 0x3F) | 0x80) as u8);
+            out.push(((v & 0x3F) | 0x80) as u8);
+        }
+    }
+    out
+}
+
+/// expat's ISO-8859-1 decoder, NOT C's `latin1ToUTF8`: every byte >= 0x80
+/// widens to its two-byte UTF-8 form and character references are left for
+/// `decode_entities`/`decode_attr_entities` (expat resolves those itself).
+/// The HTML lexer feeds its raw source through this before the callbacks see
+/// it, so `&#233;` must stay a literal reference here.
+pub(crate) fn expat_latin1_to_utf8(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(bytes.len());
     for &b in bytes {
         if b < 0x80 {

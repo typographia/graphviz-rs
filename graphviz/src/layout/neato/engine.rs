@@ -1898,7 +1898,6 @@ fn postprocess(
     cluster_paths: &[Vec<usize>],
     pos_inches: &[Vec<f64>],
 ) -> Result<(), LayoutFailure> {
-    let _ = edge_type;
     let mut st_has_labels = g.layout.has_labels;
     let n_nodes = g.iter_nodes().count();
     let n_edges = g.edges.len();
@@ -2160,8 +2159,10 @@ fn postprocess(
             .collect(),
         rankdir: 0,
         // splineEdges' tail (`State = GVSPLINES`, neatosplines.c:767) —
-        // translate_drawing's edge-spline gate reads it
-        state_gvsplines: true,
+        // translate_drawing's edge-spline gate reads it.  spline_edges0
+        // returns at neatosplines.c:806 before splineEdges when the graph
+        // routes nothing (splines=none), leaving State at 0.
+        state_gvsplines: edge_type != crate::layout::neato::state::EDGETYPE_NONE,
         concentrate: crate::common::map_bool(
             g.attr(&[], AttrCat::Graph, "concentrate").unwrap_or_default(),
         ),
