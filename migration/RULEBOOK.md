@@ -3742,3 +3742,49 @@ Ordered entry work, from the M0 ledger / final review:
   `cargo clippy --all-targets` clean.  Pins:
   `record_penwidth_grows_the_clip_box`,
   `latin1_label_converter_translates_entities`.
+
+- 2026-10-29 **JSON OBJECT-MODEL WAVE** - `-Tjson0` and `-Tdot_json` enter the
+  byte contract (gvrender_core_json.c's `write_graph`, :342-705).  The two
+  formats share one serializer and differ only in when the attributes exist:
+  `json0`'s begin hook is `attach_attrs(job->gvc->g)` (:63) and its device
+  row is layout-REQUIRED (:773), so `Job::render` runs the same
+  `publish_nop_geometry` + `attach_attrs` pair the dot core does (minus
+  `attach_attrs_and_arrows`' tail); `dot_json` is `LAYOUT_NOT_REQUIRED`
+  (:778) and dumps the parse-time attributes only.  The byte rules, all
+  oracle-verified: the root writes `name`, `directed`, `strict`, its own
+  attributes, `_subgraph_cnt`, `objects`, `edges` in that order, with two
+  spaces per level and the closing `}\n`; `stoj` (:77-123) runs
+  `latin1ToUTF8` under a latin1 charset and escapes `"`, `\\`, `/`, `\b`,
+  `\f`, `\n`, `\r`, `\t`, passing every other byte through; `write_attrs`
+  (:342-362) walks each object's dict in NAME order and drops empty values
+  except `label` (so a node inherits `label="\\N"` and an explicit
+  `label=""` still prints); `agnxtattr` is the graph's declared table, and
+  cgraph's `attrwf` write-back means a node carries only the defaults in
+  effect when it was CREATED (`a; node [color=red]; b` gives `a` no color).
+  Gids (:626-650): `label_subgs` numbers every subgraph in preorder, root
+  excluded, so `_subgraph_cnt` is the recursive count and the first cluster
+  is 0; nodes get `sgcnt + creation index`; edges get `ecnt++` in NODE-major
+  order over `agfstout`, whose sequence tree sorts a node's out list by
+  (head node seq, edge seq) - so `a->c; b->c; a->b` prints edge gids
+  `0,2,1` while the array itself stays in AGSEQ order.  `write_subgs`
+  (:383-428) flattens the subgraph tree in preorder as SIBLINGS of one
+  `objects` array, each subgraph object carrying `name`, attrs, `_gvid`,
+  and then bare-id `subgraphs`/`nodes`/`edges` arrays; an all-cluster (or
+  empty) node set skips `nodes` and, at the top, closes the open `objects`
+  array.  Two port-specific findings: the model does not materialize
+  cluster synthetic nodes, so "all members are cluster nodes" reduces to
+  "no members"; and a subgraph's edge images are installed in node-major
+  order while C's sequence tree keeps creation order, so the writer sorts
+  the membership list by the ROOT edge index before printing.
+  `-Tjson` and `-Txdot_json` stay loud failures: they need the six XDot
+  attributes projected into operation arrays (`write_xdots`, :309-340),
+  which requires draw events that carry an object identity and a
+  `_draw_`/`_ldraw_`/`_hdraw_`/`_tdraw_` role - the Rich display list has
+  neither today.
+  Verified: 2 000 corpus legs (100 files x 10 engines x 2 formats)
+  byte-identical in stdout+stderr+rc, 0 bad, 2 reference crashes skipped;
+  `cargo test` 518 passed / 0 failed; `cargo clippy --all-targets` clean.
+  Pins: `json_c.rs`'s six (`object_model_matches_the_reference`,
+  `gvid_assignment_follows_the_sequence_trees`,
+  `subgraphs_flatten_in_preorder`, `attributes_escape_and_sort_like_stoj`,
+  `latin1_values_convert_before_escaping`, `json0_attaches_the_layout_rows`).
