@@ -1,6 +1,7 @@
 //! Render-path helpers shared by the output formats.
 
 pub mod fmt;
+pub mod json;
 pub mod plain;
 pub mod svg;
 

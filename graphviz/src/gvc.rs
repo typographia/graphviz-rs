@@ -179,6 +179,12 @@ pub enum Format {
     /// same page with the edge endpoints' `tailport`/`headport` appended
     /// (output.c:176-181).
     PlainExt,
+    /// `json0`: the cgraph object model with `attach_attrs`' layout
+    /// attributes (gvrender_core_json.c:63, :774).
+    Json0,
+    /// `dot_json`: the same model without layout (`LAYOUT_NOT_REQUIRED`,
+    /// gvrender_core_json.c:778).
+    DotJson,
     /// A recognized device whose renderer is not ported yet, carrying its
     /// spelling for the boundary diagnostic (`-Tps` names "ps").
     Other(&'static str),
@@ -200,14 +206,14 @@ impl Format {
             "cmap" => Some(Format::Other("cmap")),
             "cmapx" => Some(Format::Other("cmapx")),
             "cmapx_np" => Some(Format::Other("cmapx_np")),
-            "dot_json" => Some(Format::Other("dot_json")),
+            "dot_json" => Some(Format::DotJson),
             "eps" => Some(Format::Other("eps")),
             "fig" => Some(Format::Other("fig")),
             "imap" => Some(Format::Other("imap")),
             "imap_np" => Some(Format::Other("imap_np")),
             "ismap" => Some(Format::Other("ismap")),
             "json" => Some(Format::Other("json")),
-            "json0" => Some(Format::Other("json0")),
+            "json0" => Some(Format::Json0),
             "pic" => Some(Format::Other("pic")),
             "plain-ext" => Some(Format::PlainExt),
             "pov" => Some(Format::Other("pov")),
@@ -239,6 +245,8 @@ impl Format {
             Format::Svg => "svg",
             Format::Plain => "plain",
             Format::PlainExt => "plain-ext",
+            Format::Json0 => "json0",
+            Format::DotJson => "dot_json",
             Format::Other(name) => name,
         }
     }
@@ -383,6 +391,18 @@ impl Job {
             Format::PlainExt => {
                 write_raw(w, &self.emit_walk(g))?;
                 return self.plain_quiet(g, w, true);
+            }
+            Format::Json0 => {
+                // json0's begin hook is `attach_attrs(job->gvc->g)`
+                // (gvrender_core_json.c:63): the same publish+attach the dot
+                // core runs, minus attach_attrs_and_arrows' tail
+                crate::render::plain::publish_nop_geometry(g)?;
+                crate::render::plain::attach_attrs(g, self.y_invert);
+                return crate::render::json::render_json(g, w);
+            }
+            Format::DotJson => {
+                // LAYOUT_NOT_REQUIRED (gvrender_core_json.c:778): no attach
+                return crate::render::json::render_json(g, w);
             }
             Format::Other(_) => {
                 return Err(io::Error::other(format!(
