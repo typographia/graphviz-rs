@@ -3689,3 +3689,56 @@ Ordered entry work, from the M0 ledger / final review:
   `cargo clippy --all-targets` clean.  Pins:
   `polygon_ring_zero_is_poly_sides`, `numeric_ratio_scales_the_box`, and
   `portlabel_c.rs`'s three.
+
+- 2026-10-28 **CLIP-PENWIDTH / CHARSET-CONVERTER WAVE** - the fuzz-closing
+  follow-ups to the style/edge-gate wave.  Four behaviours, each found by a
+  fuzz seed and each pinned:
+  (1) `emit_edge_graphics` re-applies the edge style list for a multi-Bezier
+  edge whose arc carries an arrow (`ED_spl(e)->size > 1 && (bz.sflag ||
+  bz.eflag) && styles`, emit.c:2677-2678) because `arrow_gen` resets the pen
+  to the default before drawing each arrow (arrows.c:1157); the port's prims
+  carry their own style, so only the re-emitted WARNING is modelled -
+  `EdgeRt::style_warn` stores the words `emit_begin_edge` warns about and the
+  main Bezier loop replays them.  Only the dot engine reaches it: the neato
+  family's `ED_spl` holds one entry per edge (seed 96, `style=rounded` with
+  `concentrate`).
+  (2) `State = GVSPLINES` (`#define GVSPLINES 1`, const.h:164) is set only at
+  `spline_edges_`' tail (neatosplines.c:775), and `spline_edges0` returns at
+  :806 when `et == EDGETYPE_NONE` before `splineEdges` runs - so with
+  `splines=none` `State` stays 0, `translate_drawing`'s `if (State ==
+  GVSPLINES)` (postproc.c:167) never calls `map_edge`, and the `lost %s %s
+  edge` diagnostic (postproc.c:98-106) never prints (seed 98).
+  (3) `latin1ToUTF8` (utils.c:1260-1288) translates `&entity;` through
+  `htmlEntity` (keeping a bare `&` on failure) and uses the bound `v < 0x7F`
+  for the single-byte branch, `v < 0x07FF` for two bytes, else three.  The
+  port's version only widened bytes, so `tooltip="a&amp;b"` under
+  `charset=latin1` reached the renderer as `a&amp;amp;b` (seed 138).  The
+  HTML lexer's expat emulation needs the OLD body and NOT this one: expat's
+  ISO-8859-1 decoder widens every high byte and leaves character references
+  to `decode_entities`/`decode_attr_entities` (htmllex.c:1048-1091), so the
+  two converters are now separate functions - `latin1_to_utf8` (C's label
+  converter) and `expat_latin1_to_utf8` (the lexer's).  Sharing one function
+  turned `TOOLTIP="&#233;"` into a real `é` before the model's byte
+  projection, which re-narrowed it to a single 0xE9 byte.
+  (4) osage's end-shape clip read a hardcoded penwidth.  `record_inside`
+  grows the root field's box by `penwidth/2` on all four sides
+  (shapes.c:3776-3787) and `poly_inside` picks its ring with the same live
+  value (shapes.c:2474), both from `late_double(n, N_penwidth,
+  DEFAULT_NODEPENWIDTH, MIN_NODEPENWIDTH)`; `shape_clip`/`shape_clip0`
+  (splines.c:160-210) binary-search against that inside test, so the
+  attribute moves the edge endpoints and the node spacing.  osage's
+  `node_dims` set `penwidth: 1.0` and `end_shape` passed `1.0` into
+  `EndShape::Record`; both now read `shape::node_penwidth(g, id)` (seed 176,
+  `shape=record,penwidth=P` - only `P=1` matched before).
+  One reference behaviour stays outside the contract: `-Tplain` on a
+  non-ASCII label under `charset=latin1` prints an unterminated buffer in C
+  (two reference runs give different bytes), the same DEV-004 class the
+  corpus sweep already names for `Latin1.gv -Tplain`; the new charset pin
+  therefore drives `-Tsvg` only.
+  Verified: 9 000 fuzz legs (seeds 0-180 x 10 engines x 5 formats) byte
+  identical in stdout+stderr+rc, 0 bad; corpus sweep 4 985/5 000
+  byte-identical + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0 failures;
+  `cargo test`, `cargo test --release`, `cargo test -- --ignored` and
+  `cargo clippy --all-targets` clean.  Pins:
+  `record_penwidth_grows_the_clip_box`,
+  `latin1_label_converter_translates_entities`.
