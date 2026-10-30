@@ -465,7 +465,9 @@ impl Job {
             }
             Format::Other(_) => {
                 return Err(io::Error::other(format!(
-                    "output format \"{}\" is not implemented in this build (M0 renders canon, dot and gv)",
+                    "output format \"{}\" is not implemented in this build \
+                     (implemented: canon, dot, gv, svg, plain, plain-ext, json, \
+                     json0, dot_json, xdot, xdot_json, xdot1.2, xdot1.4)",
                     self.format.name()
                 )));
             }

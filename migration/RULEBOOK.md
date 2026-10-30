@@ -3852,3 +3852,6 @@ Ordered entry work, from the M0 ledger / final review:
   `clusters_keep_their_own_buffers`, `gradients_use_the_rhs_point_variant`,
   `html_labels_emit_text_runs`, `xdotversion_and_textflags`,
   `json_structures_the_draw_attributes`).
+  The two loud-boundary messages now name what the build implements: the
+  format refusal listed only "canon, dot and gv" and the layout refusal
+  "dot, nop and nop2", both stale since the M2/M3 waves.

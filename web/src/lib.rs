@@ -150,7 +150,8 @@ fn layout_error_text(e: &graphviz::gvc::LayoutFailure) -> String {
         }
         graphviz::gvc::LayoutFailure::Unimplemented(engine) => format!(
             "Error: layout engine \"{engine}\" is not implemented in this build \
-             (M0 implements dot, nop and nop2)\n"
+             (implemented: circo, dot, fdp, neato, nop, nop1, nop2, osage, \
+             patchwork, sfdp, twopi)\n"
         ),
         // same P24 message the CLI prints (RULEBOOK §0.5)
         graphviz::gvc::LayoutFailure::UnimplementedFeature { feature, anchor } => {

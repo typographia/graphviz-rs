@@ -909,7 +909,9 @@ fn stub_formats_fail_loudly() {
     let mine = run_dot(&["-Knop1", "-Tps"], b"digraph{a [pos=\"1,2\"]}");
     assert_eq!(
         String::from_utf8_lossy(&mine.stderr),
-        "Error: output format \"ps\" is not implemented in this build (M0 renders canon, dot and gv)\n"
+        "Error: output format \"ps\" is not implemented in this build \
+         (implemented: canon, dot, gv, svg, plain, plain-ext, json, json0, \
+         dot_json, xdot, xdot_json, xdot1.2, xdot1.4)\n"
     );
     // pos-less: the layout failure surfaces first and the svg render then
     // writes the degenerate page — byte-identical to C now that svg renders

@@ -274,7 +274,9 @@ fn formats_without_an_m0_renderer_fail_loudly() {
     assert_eq!(out.stdout, b"", "ps has no renderer in M0");
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "Error: output format \"ps\" is not implemented in this build (M0 renders canon, dot and gv)\n"
+        "Error: output format \"ps\" is not implemented in this build \
+         (implemented: canon, dot, gv, svg, plain, plain-ext, json, json0, \
+         dot_json, xdot, xdot_json, xdot1.2, xdot1.4)\n"
     );
 }
 

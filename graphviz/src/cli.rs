@@ -1067,7 +1067,9 @@ fn layout_and_render(
             // refuses to fake that output, reports like any layout failure
             // and writes nothing — so the `-o` slot is not consumed.
             eprintln!(
-                "Error: layout engine \"{engine}\" is not implemented in this build (M0 implements dot, nop and nop2)"
+                "Error: layout engine \"{engine}\" is not implemented in this build \
+                 (implemented: circo, dot, fdp, neato, nop, nop1, nop2, osage, \
+                 patchwork, sfdp, twopi)"
             );
             return true;
         }
