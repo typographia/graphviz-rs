@@ -910,9 +910,9 @@ fn stub_formats_fail_loudly() {
     assert_eq!(
         String::from_utf8_lossy(&mine.stderr),
         "Error: output format \"ps\" is not implemented in this build \
-         (implemented: canon, dot, gv, svg, plain, plain-ext, json, json0, \
-         dot_json, xdot, xdot_json, xdot1.2, xdot1.4, cmap, cmapx, cmapx_np, \
-         imap, imap_np, ismap)\n"
+         (implemented: canon, dot, gv, svg, svg_inline, plain, plain-ext, \
+         json, json0, dot_json, xdot, xdot_json, xdot1.2, xdot1.4, cmap, \
+         cmapx, cmapx_np, imap, imap_np, ismap)\n"
     );
     // pos-less: the layout failure surfaces first and the svg render then
     // writes the degenerate page — byte-identical to C now that svg renders

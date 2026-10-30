@@ -174,6 +174,11 @@ pub enum Format {
     Dot,
     Gv,
     Svg,
+    /// svg_inline: the svg engine without the standalone header
+    /// (emit_standalone_headers, gvrender_core_svg.c:61-63) - the XML
+    /// declaration, the stylesheet PI, the DOCTYPE and the two namespace
+    /// attributes are dropped, everything else is the svg page.
+    SvgInline,
     Plain,
     /// `plain-ext`: `write_plain(job, g, job, true)` (output.c:129) - the
     /// same page with the edge endpoints' `tailport`/`headport` appended
@@ -241,7 +246,7 @@ impl Format {
             "pov" => Some(Format::Other("pov")),
             "ps" => Some(Format::Other("ps")),
             "ps2" => Some(Format::Other("ps2")),
-            "svg_inline" => Some(Format::Other("svg_inline")),
+            "svg_inline" => Some(Format::SvgInline),
             "svgz" => Some(Format::Other("svgz")),
             "tk" => Some(Format::Other("tk")),
             "vt" => Some(Format::Other("vt")),
@@ -265,6 +270,7 @@ impl Format {
             Format::Dot => "dot",
             Format::Gv => "gv",
             Format::Svg => "svg",
+            Format::SvgInline => "svg_inline",
             Format::Plain => "plain",
             Format::PlainExt => "plain-ext",
             Format::Json0 => "json0",
@@ -384,11 +390,15 @@ impl Job {
         // the device's `knowncolors` table (gvrender_resolve_color,
         // gvrender.c:188-210): only the SVG device has one, and it changes
         // which names reach colorxlate (see `color::resolve`)
-        crate::rich::color::set_device_known_colors(matches!(self.format, Format::Svg));
+        crate::rich::color::set_device_known_colors(matches!(
+            self.format,
+            Format::Svg | Format::SvgInline
+        ));
         // the renderer's own `default_pad` (gvrender_core_svg.c:817 declares
         // 4 points; the dot/xdot/json family declares none, gvrender_core_dot.c:781)
         crate::rich::set_device_pad(match self.format {
             Format::Svg
+            | Format::SvgInline
             | Format::Dot
             | Format::Gv
             | Format::Canon
@@ -432,11 +442,12 @@ impl Job {
                 crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
                 write::Mode::Dot
             }
-            Format::Svg => {
+            Format::Svg | Format::SvgInline => {
                 // the render side's recorded-error bit (the html fatal arm's
                 // CONTINUE class) joins the layout records here so the CLI's
                 // single drain sees one channel (DEV-009)
-                let seen = crate::render::svg::render_svg(g, w)?;
+                let seen =
+                    crate::render::svg::render_svg(g, w, self.format == Format::SvgInline)?;
                 if seen {
                     self.diagnostics
                         .borrow_mut()
@@ -529,9 +540,10 @@ impl Job {
             Format::Other(_) => {
                 return Err(io::Error::other(format!(
                     "output format \"{}\" is not implemented in this build \
-                     (implemented: canon, dot, gv, svg, plain, plain-ext, json, \
-                     json0, dot_json, xdot, xdot_json, xdot1.2, xdot1.4, cmap, \
-                     cmapx, cmapx_np, imap, imap_np, ismap)",
+                     (implemented: canon, dot, gv, svg, svg_inline, plain, \
+                     plain-ext, json, json0, dot_json, xdot, xdot_json, \
+                     xdot1.2, xdot1.4, cmap, cmapx, cmapx_np, imap, imap_np, \
+                     ismap)",
                     self.format.name()
                 )));
             }

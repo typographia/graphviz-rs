@@ -275,9 +275,9 @@ fn formats_without_an_m0_renderer_fail_loudly() {
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
         "Error: output format \"ps\" is not implemented in this build \
-         (implemented: canon, dot, gv, svg, plain, plain-ext, json, json0, \
-         dot_json, xdot, xdot_json, xdot1.2, xdot1.4, cmap, cmapx, cmapx_np, \
-         imap, imap_np, ismap)\n"
+         (implemented: canon, dot, gv, svg, svg_inline, plain, plain-ext, \
+         json, json0, dot_json, xdot, xdot_json, xdot1.2, xdot1.4, cmap, \
+         cmapx, cmapx_np, imap, imap_np, ismap)\n"
     );
 }
 
