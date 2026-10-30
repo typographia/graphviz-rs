@@ -3855,3 +3855,72 @@ Ordered entry work, from the M0 ledger / final review:
   The two loud-boundary messages now name what the build implements: the
   format refusal listed only "canon, dot and gv" and the layout refusal
   "dot, nop and nop2", both stale since the M2/M3 waves.
+
+- 2026-10-31 **MAP DEVICE WAVE** — `-Tcmap`, `-Tcmapx`, `-Tcmapx_np`, `-Timap`,
+  `-Timap_np`, `-Tismap` enter the byte contract (plugin/core/gvrender_core_map.c,
+  278 lines).  The engine draws nothing: `map_begin_page`, `map_begin_anchor`
+  and `map_end_page` are its whole surface, and they print the clickable
+  region C keeps on `obj_state_t` (`url_map_shape`/`url_map_p`/`url_map_n`).
+  The display list carries it on `Prim::Anchor` as `MapArea { poly, rect,
+  last }` — the polygon-capable region and the rectangle a device without
+  polygon support falls back to — and `render/map.rs` walks the list.
+  Two device classes: `device_features_map` (cmap, cmapx, imap) declares
+  `GVRENDER_DOES_MAP_CIRCLE|GVRENDER_DOES_MAP_POLYGON`, so nodes map their
+  real outline and edges their offset spline; `device_features_map_nopoly`
+  (ismap, cmapx_np, imap_np) declares nothing, so `emit_begin_node` falls
+  back to the bounding rectangle and `emit_begin_edge` builds no area at all
+  (emit.c:2849-2873) — those devices print no edge region.  C keys the
+  OUTPUT on `job->render.id`, not on the device name, and the `_np` devices
+  share their twin's renderer id (`cmapx_np:map` -> FORMAT_CMAPX,
+  `imap_np:map` -> FORMAT_IMAP, gvrender_core_map.c:228-235): `cmapx_np`
+  prints `<area ... />` and `imap_np` prints the imap lines, only the
+  geometry differs.  Node geometry (`emit_begin_node`, emit.c:1668-1779):
+  `isRect(poly) && (peripheries || filled)` -> the bounding rectangle;
+  `peripheries == 0 && !filled` -> the label's own box (`P2RECT(coord, p,
+  ND_lw, ND_ht/2)`); `sides < 3 && skew == 0 && distortion == 0` -> a
+  `MAP_CIRCLE` when `poly->regular` (center plus `vertices[2*peripheries-1]`)
+  else `pEllipse(a, b, nump)`; otherwise the real vertices with
+  `offset = (peripheries-1)*sides`, decimated by `delta = sides/nump` when
+  `sides >= nump`.  `nump` is `samplepoints` (4..=60 accepted, else
+  `DFLT_SAMPLE` = 20, const.h:105).  `isRect` (emit.c:694-698) is the same
+  predicate as `checkStyle`'s `isBox`.  Edge geometry (`emit_begin_edge`,
+  :2849-2873): `w2 = fmax(penwidth/2, 2)`, `approx_bezier` splits each
+  Bezier until `check_control_points` (HW = 2.0), `mkSegPts`/`bisect`
+  offset the polyline both ways, and `map_bspline_poly` prints 50-segment
+  chunks (100 points) with the remainder flushed by `emit_end_edge`.
+  Clusters map `GD_bb(sg)`; an edge label maps its own box; an HTML
+  table/cell anchor maps the table's box (htmltable.c:404-411).
+  Emit order: every map device declares `EMIT_CLUSTERS_LAST`, whose walk is
+  a post-order (emit.c:3789-3791), so cluster regions print last and in
+  that order (`Prim::ClusterRank` records the rank; the svg pre-order stays
+  in the list).  A node's, a cluster's and a label's anchor open at the END
+  of their gencode (shapes.c:2935-2940, emit.c:3923-3932) while an edge's
+  opens up front (emit.c:2876-2878) — `MapArea::last` selects which side of
+  the children the region prints on.  Device details: the map devices'
+  `default_dpi` is 96 (`device_features_map`), so coordinates scale by 4/3
+  and `GVRENDER_Y_GOES_DOWN` flips `devscale.y` (`gvrender_ptf_A`,
+  gvrender.c:154-173) — a rectangle's `UR.y` therefore prints `-0`;
+  coordinates are `%.0f`; `href`/`id` go through `gv_xml_escape` with no
+  flags, `target`/`title` through `gvputs_xml` (dash/nbsp); ismap prints
+  `(null)` for a missing tooltip; `map_end_page` prints the page region from
+  `job->pageBox` when the root carries a URL/tooltip.  Two model fixes the
+  wave needed: `Layout::user_splines` keeps the attribute's own numbers
+  (`publish_nop_geometry` replaces `splines` with the emitted, translated
+  copy, and a second emit pass would translate twice — the nop2 `pos`
+  spline printed `81.33,36` against C's `54.33,18`), and
+  `Layout::geometry_published` keeps the emit walk from repeating the
+  routing-time arrow-name notice the publishing pass already printed
+  (splines.c:79): `-Knop1 -Tdot` printed it twice where C prints it once.
+  Verified: 360 hand legs (12 URL-bearing sources x 5 engines x 6 formats,
+  stdout + stderr + exit code) byte-identical; 6 594 corpus legs (100 files
+  x 11 engines x 6 formats) byte-identical, 0 bad, 6 legs where the
+  reference SIGSEGVs; 1 440 map-fuzz legs (60 seeds x 4 engines x 6 formats)
+  byte-identical; the five-format ten-engine sweep unchanged at 5 484/5 500
+  with 5 CRASH_FOR_CRASH and 11 DEV-004 skips, 0 failures; `cargo test`,
+  `cargo test --release -- --ignored` and `cargo clippy --all-targets`
+  clean.  Pins: `map_c.rs`'s seven (`node_shapes_map_like_emit_begin_node`,
+  `edges_map_their_spline_polygon`, `clusters_print_last_in_post_order`,
+  `html_anchors_map_their_boxes`, `the_page_region_uses_the_96dpi_transform`,
+  `attributes_escape_like_the_map_core`,
+  `routing_notices_print_once_per_device`) and `canon_fuzz.rs`'s
+  `generated_graphs_match_the_map_devices_byte_for_byte`.
