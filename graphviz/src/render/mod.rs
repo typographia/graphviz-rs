@@ -4,6 +4,7 @@ pub mod fmt;
 pub mod json;
 pub mod plain;
 pub mod svg;
+pub mod xdot;
 
 /// C: `init_job_viewport`'s size fitting (emit.c:3376-3386) — the zoom a
 /// `size` graph attribute would apply to a drawing whose page box measures

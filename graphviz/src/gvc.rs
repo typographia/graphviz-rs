@@ -185,6 +185,18 @@ pub enum Format {
     /// `dot_json`: the same model without layout (`LAYOUT_NOT_REQUIRED`,
     /// gvrender_core_json.c:778).
     DotJson,
+    /// `json`: the object model with the six XDot attributes structured
+    /// into operation arrays (gvrender_core_json.c:44-52, :702-703).
+    Json,
+    /// `xdot_json`: the same structuring, but `LAYOUT_NOT_REQUIRED` and with
+    /// no xdot generation — only pre-existing `_draw_` attributes parse.
+    XdotJson,
+    /// `xdot`: the dot core's draw-event engine at XDOTVERSION (1.7).
+    Xdot,
+    /// `xdot1.2`/`xdot1.4`: the same engine pinned to an older protocol
+    /// (gvrender_core_dot.c:341-347).
+    Xdot12,
+    Xdot14,
     /// A recognized device whose renderer is not ported yet, carrying its
     /// spelling for the boundary diagnostic (`-Tps` names "ps").
     Other(&'static str),
@@ -212,7 +224,7 @@ impl Format {
             "imap" => Some(Format::Other("imap")),
             "imap_np" => Some(Format::Other("imap_np")),
             "ismap" => Some(Format::Other("ismap")),
-            "json" => Some(Format::Other("json")),
+            "json" => Some(Format::Json),
             "json0" => Some(Format::Json0),
             "pic" => Some(Format::Other("pic")),
             "plain-ext" => Some(Format::PlainExt),
@@ -228,10 +240,10 @@ impl Format {
             "vt-6up" => Some(Format::Other("vt-6up")),
             "vt-8up" => Some(Format::Other("vt-8up")),
             "vt-8up2" => Some(Format::Other("vt-8up2")),
-            "xdot" => Some(Format::Other("xdot")),
-            "xdot1.2" => Some(Format::Other("xdot1.2")),
-            "xdot1.4" => Some(Format::Other("xdot1.4")),
-            "xdot_json" => Some(Format::Other("xdot_json")),
+            "xdot" => Some(Format::Xdot),
+            "xdot1.2" => Some(Format::Xdot12),
+            "xdot1.4" => Some(Format::Xdot14),
+            "xdot_json" => Some(Format::XdotJson),
             _ => None,
         }
     }
@@ -247,6 +259,11 @@ impl Format {
             Format::PlainExt => "plain-ext",
             Format::Json0 => "json0",
             Format::DotJson => "dot_json",
+            Format::Json => "json",
+            Format::XdotJson => "xdot_json",
+            Format::Xdot => "xdot",
+            Format::Xdot12 => "xdot1.2",
+            Format::Xdot14 => "xdot1.4",
             Format::Other(name) => name,
         }
     }
@@ -352,6 +369,17 @@ impl Job {
         // gvrender.c:188-210): only the SVG device has one, and it changes
         // which names reach colorxlate (see `color::resolve`)
         crate::rich::color::set_device_known_colors(matches!(self.format, Format::Svg));
+        // the renderer's own `default_pad` (gvrender_core_svg.c:817 declares
+        // 4 points; the dot/xdot/json family declares none, gvrender_core_dot.c:781)
+        crate::rich::set_device_pad(match self.format {
+            Format::Svg
+            | Format::Dot
+            | Format::Gv
+            | Format::Canon
+            | Format::Plain
+            | Format::PlainExt => crate::rich::DEFAULT_PAD,
+            _ => 0.0,
+        });
         let mode = match self.format {
             Format::Canon => write::Mode::Canon,
             // FORMAT_DOT's `dot_begin_graph` hook (gvrender_core_dot.c:404):
@@ -398,11 +426,42 @@ impl Job {
                 // core runs, minus attach_attrs_and_arrows' tail
                 crate::render::plain::publish_nop_geometry(g)?;
                 crate::render::plain::attach_attrs(g, self.y_invert);
-                return crate::render::json::render_json(g, w);
+                return crate::render::json::render_json(g, w, false);
             }
             Format::DotJson => {
                 // LAYOUT_NOT_REQUIRED (gvrender_core_json.c:778): no attach
-                return crate::render::json::render_json(g, w);
+                return crate::render::json::render_json(g, w, false);
+            }
+            Format::Json => {
+                // json_begin_graph re-renders through the xdot device
+                // (gvrender_core_json.c:44-52): layout, attach, then the
+                // draw buffers as attributes.  The re-render runs on a
+                // CLONED gvc before the json job's own emit pass, so every
+                // draw-time warning that `emit_once` does not cache fires
+                // twice; the clone's error counter is its own, so only the
+                // warnings double.
+                crate::render::plain::publish_nop_geometry(g)?;
+                self.json_clone_pass(g);
+                self.attach_xdot(g, None)?;
+                return crate::render::json::render_json(g, w, true);
+            }
+            Format::XdotJson => {
+                // no layout, no generation: only the input's own _draw_
+                // attributes reach the operation arrays
+                return crate::render::json::render_json(g, w, true);
+            }
+            Format::Xdot | Format::Xdot12 | Format::Xdot14 => {
+                // dot_begin_graph's xdot arm (gvrender_core_dot.c:415-425):
+                // attach_attrs_and_arrows, then the draw buffers
+                crate::render::plain::publish_nop_geometry(g)?;
+                let pinned = match self.format {
+                    Format::Xdot12 => Some(12),
+                    Format::Xdot14 => Some(14),
+                    _ => None,
+                };
+                let raw = self.attach_xdot(g, pinned)?;
+                write_raw(w, &raw)?;
+                return write::agwrite_mode(g, w, write::Mode::Dot);
             }
             Format::Other(_) => {
                 return Err(io::Error::other(format!(
@@ -438,6 +497,51 @@ impl Job {
         let out = crate::render::plain::render_plain(g, w, self.y_invert, ext);
         crate::common::spline::suppress_arrow_warnings(prev);
         out
+    }
+
+    /// The xdot device's emit walk (`-Txdot`, and `-Tjson`'s inner
+    /// `gvRender(gvc, g, "xdot", NULL)`, gvrender_core_json.c:44-52): build
+    /// the display list, render its draw buffers into the model's
+    /// `_draw_`-family attributes, and hand back the walk's raw
+    /// `fprintf` lines.
+    /// C: the `gvRender(gvc, g, "xdot", NULL)` `json_begin_graph` runs on a
+    /// cloned GVC (gvrender_core_json.c:45-50).  Its draw events are
+    /// discarded with the clone, but the warnings its gen codes raise are
+    /// not — and the clone's error counter never reaches the job, so only
+    /// `warn_stderr` output is repeated here.
+    fn json_clone_pass(&self, g: &Graph) {
+        if g.layout.nop_level == 0 {
+            let _ = crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot);
+        } else {
+            let _ = crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Dot, false);
+        }
+    }
+
+    fn attach_xdot(&self, g: &mut Graph, pinned: Option<u16>) -> io::Result<Vec<String>> {
+        let (version, version_s) = crate::render::xdot::version_for(g, pinned);
+        let rich = if g.layout.nop_level == 0 {
+            crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot)
+        } else {
+            crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Dot, false)
+        };
+        if rich.error_seen {
+            self.diagnostics
+                .borrow_mut()
+                .record_count_only(crate::layout::DiagLevel::Err);
+        }
+        let y_off = crate::render::xdot::y_off(g);
+        let paths = g.layout.cluster_paths.clone();
+        let draws =
+            crate::render::xdot::collect(&rich.prims, g, &paths, self.y_invert, y_off, version);
+        // The attach runs AFTER the walk here, unlike C's begin_graph hook:
+        // C's `attach_attrs_and_arrows` writes the `width`/`height`
+        // *attributes* (output.c:300-305) while `poly_gencode` scales by the
+        // separate `ND_width`/`ND_height` fields (shapes.c:2950-2951), so the
+        // write never feeds back into the shape.  The port reads those two
+        // from the attributes, so the walk has to see them as parsed.
+        crate::render::plain::attach_attrs(g, self.y_invert);
+        crate::render::xdot::attach(g, &paths, &draws, &version_s);
+        Ok(rich.raw_lines())
     }
 
     /// The `fprintf(job->output_file, …)` lines the walk produces (today

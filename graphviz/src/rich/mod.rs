@@ -129,11 +129,60 @@ impl Default for Paint {
     }
 }
 
+/// C: `emit_state_t` (gvcjob.h:173-176) — which xdot buffer the walk is
+/// filling.  `Prim::Role` switches the collector's current buffer; no other
+/// device sees these (C's xdot buffers belong to `gvrender_core_dot.c`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Role {
+    GDraw,
+    GLabel,
+    CDraw,
+    CLabel,
+    NDraw,
+    NLabel,
+    EDraw,
+    ELabel,
+    TDraw,
+    HDraw,
+    TLabel,
+    HLabel,
+}
+
+/// The graph object a `Prim::Group` paints, for the xdot collector
+/// (`-Txdot`/`-Tjson`).  `Cluster` indexes the flat preorder row the cluster
+/// pass emits (the same index `graph.subgraph(path)` resolves).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum XdotTarget {
+    Graph,
+    Cluster(usize),
+    Node(usize),
+    Edge(usize),
+}
+
 /// One display-list item, in graph coordinates (y up).
 #[derive(Clone, Debug)]
 pub enum Prim {
     /// A renderer comment (`gvrender_comment`).
     Comment(String),
+    /// A switch of the xdot draw buffer (C's `obj->emit_state`).  No bytes
+    /// for any device except the xdot collector.
+    Role(Role),
+    /// C: `gvrender_set_style` (`obj->rawstyle`) for the draws that follow
+    /// until the next switch — the html table's `defaultlinestyle`
+    /// (htmltable.c:780) and `doBorder`'s dashed/dotted words (:267-269).
+    /// No bytes for any device except the xdot collector.
+    RawStyle(Vec<String>),
+    /// The inputs of the node's `obj->rawstyle`: `checkStyle`'s
+    /// `isBox`/`isEllipse` tests (shapes.c:422-440) decide whether
+    /// `striped`/`wedged` were consumed by the shape, and `styled` is false
+    /// for the gencodes that install no filtered list at all
+    /// (`point_gencode` sets `point_style`, `epsf_gencode` sets nothing —
+    /// neither prints an `S` word).  No other device sees this marker.
+    NodeShape {
+        is_box: bool,
+        is_ellipse: bool,
+        styled: bool,
+    },
     /// `svg_ellipse`: `p0`/`p1` are the two values C prints (center and
     /// corner), so `rx`/`ry` come from the same subtraction.
     Ellipse {
@@ -175,6 +224,9 @@ pub enum Prim {
         font: Font,
         fontsize: f64,
         color: Paint,
+        /// `span->size.x` — the advance width the xdot `T` op prints and no
+        /// other device reads.
+        width: f64,
     },
     /// `svg_begin_node`/`svg_begin_edge`/… with its `<title>`.
     Group {
@@ -183,6 +235,8 @@ pub enum Prim {
         /// the object kind, then `agget(obj, "class")` when non-empty
         class: String,
         title: Option<String>,
+        /// the object this group paints (the xdot collector's current target)
+        xdot: XdotTarget,
         children: Vec<Prim>,
     },
     /// `emit_html_label`'s `allocObj`/`freeObj` (htmltable.c:676-731): the
@@ -1065,6 +1119,7 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim, st: &mut SvgState) {
             font,
             fontsize,
             color,
+            ..
         } => {
             out.extend_from_slice(b"<text xml:space=\"preserve\"");
             match just {
@@ -1134,11 +1189,13 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim, st: &mut SvgState) {
             escape_xml(out, text, true, true, true);
             out.extend_from_slice(b"</text>\n");
         }
+        Prim::Role(_) | Prim::NodeShape { .. } | Prim::RawStyle(_) => {}
         Prim::Group {
             id,
             class,
             title,
             children,
+            ..
         } => {
             out.extend_from_slice(b"<g id=\"");
             escape_xml(out, id, false, true, true);
@@ -4643,7 +4700,9 @@ fn emit_clusters_prims(
                 explicit_tooltip: ctooltip_attr.is_some(),
                 subst: &subst,
             };
+            children.push(Prim::Role(Role::CLabel));
             emit_plain_label(&mut children, &label, scheme, Some(&ctx));
+            children.push(Prim::Role(Role::CDraw));
         }
         // emit_clusters' anchor (emit.c:3799-3803, :3923-3932): it wraps the
         // box AND the label, opening inside the cluster's own group
@@ -4660,6 +4719,7 @@ fn emit_clusters_prims(
             id: cluster_id,
             class: group_class("cluster", attr("class")),
             title: Some(sg.name.clone()),
+            xdot: XdotTarget::Cluster(i),
             children,
         });
         // `emit_end_cluster(job)` runs BEFORE the sub-clusters (emit.c:3940-
@@ -5172,7 +5232,24 @@ fn init_job_pad(graph: &Graph) -> Pt {
         .attr(&[], AttrCat::Graph, "pad")
         .and_then(shape::sscanf_margin)
         .map(|(x, y)| (x * POINTS_PER_INCH, y * POINTS_PER_INCH))
-        .unwrap_or((DEFAULT_PAD, DEFAULT_PAD))
+        .unwrap_or_else(|| {
+            let pad = DEVICE_PAD.with(|c| c.get());
+            (pad, pad)
+        })
+}
+
+// C: `job->render.features->default_pad` — the renderer's own pad, which
+// `init_job_pad` (emit.c:3355-3370) falls back to when the graph carries no
+// `pad` attribute.  The svg core declares 4 points, the dot/xdot/json/plain
+// family none.  A thread-local like `LOADIMAGE_ENGINE`: one render job per
+// display-list build, so the caller stamps it at the job boundary.
+thread_local! {
+    static DEVICE_PAD: std::cell::Cell<f64> = const { std::cell::Cell::new(DEFAULT_PAD) };
+}
+
+/// Stamp the job's device pad (see [`DEVICE_PAD`]).
+pub fn set_device_pad(pad: f64) {
+    DEVICE_PAD.with(|c| c.set(pad));
 }
 
 /// C: `init_job_dpi` (emit.c:3334-3353) for the landed svg surface.  The
@@ -6565,7 +6642,23 @@ fn emit_node_prims(
     ctx: &HtmlAnchorCtx<'_>,
     target: ImageTarget,
 ) -> Vec<Prim> {
-    let mut out: Vec<Prim> = Vec::new();
+    // the marker the xdot collector filters this node's style words with
+    // (see `Prim::NodeShape`)
+    let (is_box, is_ellipse) = match n.shape.poly() {
+        Some(info) => (
+            info.sides == 4
+                && (info.orientation % 90.0).abs() < 0.5
+                && info.distortion == 0.0
+                && info.skew == 0.0,
+            info.sides <= 2,
+        ),
+        None => (false, false),
+    };
+    let mut out: Vec<Prim> = vec![Prim::NodeShape {
+        is_box,
+        is_ellipse,
+        styled: !matches!(n.shape, Shape::Epsf) && n.shape.name() != "point",
+    }];
     let mut label = n.label.clone();
     // ND_label(n)->pos = ND_coord(n)
     label.pos = n.coord;
@@ -6811,6 +6904,9 @@ fn emit_node_prims(
                     filled,
                 });
             }
+            // gen_fields runs with obj->emit_state == EMIT_NDRAW (emit.c:1657):
+            // the separators are draw ops, only the field labels switch to
+            // EMIT_NLABEL (labels.c:223-224 restores it per label)
             emit_fields(&mut out, root, n.coord, n);
             // record_gencode draws no main label; emit_node's external-label
             // draw still follows (emit.c:1826-1831 — it is outside codefn
@@ -6820,7 +6916,9 @@ fn emit_node_prims(
     }
     // point_gencode draws no label (shapes.c:3235-3324 has no emit_label)
     if !is_point {
+        out.push(Prim::Role(Role::NLabel));
         emit_plain_label(&mut out, &label, &n.scheme, Some(ctx));
+        out.push(Prim::Role(Role::NDraw));
     }
     out
 }
@@ -6831,7 +6929,9 @@ fn emit_node_xlabel(out: &mut Vec<Prim>, n: &NodeRt, ctx: &HtmlAnchorCtx<'_>) {
     if let Some(xl) = &n.xlabel
         && xl.set
     {
+        out.push(Prim::Role(Role::NLabel));
         emit_plain_label(out, xl, &n.scheme, Some(ctx));
+        out.push(Prim::Role(Role::NDraw));
     }
 }
 
@@ -6843,7 +6943,11 @@ fn emit_fields(out: &mut Vec<Prim>, f: &Field, coord: Pt, n: &NodeRt) {
             (f.b.0.0 + f.b.1.0) / 2.0 + coord.0,
             (f.b.0.1 + f.b.1.1) / 2.0 + coord.1,
         );
+        // emit_label (labels.c:217-273) switches to EMIT_NLABEL for the
+        // label and restores the previous state (EMIT_NDRAW here) after
+        out.push(Prim::Role(Role::NLabel));
         emit_plain_label(out, &label, &n.scheme, None);
+        out.push(Prim::Role(Role::NDraw));
     }
     let penwidth = n.style.drawn_penwidth(n.penwidth, n.penwidth_set);
     let pen = n.style.pen();
@@ -6919,6 +7023,7 @@ fn emit_plain_label(
                 font: span.font.clone(),
                 fontsize: span.font.size,
                 color: pencolor.clone(),
+                width: span.size.0,
             });
         }
         p_y -= span.size.1;
@@ -7139,6 +7244,8 @@ fn emit_html_label(
                 penwidth: PENWIDTH_NORMAL,
                 pen: Pen::Solid,
             };
+            // htmltable.c:780 — the table's own `defaultlinestyle`
+            out.push(Prim::RawStyle(vec!["solid".to_string()]));
             emit_html_tbl(out, t, pos, label, &mut pm, scheme, ctx);
         }
     }
@@ -7172,6 +7279,12 @@ fn do_border(
         Pen::Solid
     };
     pm.penwidth = f64::from(dp.border);
+    // the `gvrender_set_style` the xdot buffers record (htmltable.c:262-269)
+    out.push(Prim::RawStyle(vec![match pm.pen {
+        Pen::Dashed => "dashed".to_string(),
+        Pen::Dotted => "dotted".to_string(),
+        _ => "solid".to_string(),
+    }]));
     let style = Style {
         fill: Paint::Str(DEFAULT_FILL.into()),
         stroke: resolve_color_name(&color, scheme),
@@ -8015,6 +8128,7 @@ fn emit_html_txt(
                     fontsize: font.size,
                     font,
                     color: resolve_color_name(&color, scheme),
+                    width: item.size.0,
                 });
             }
             p_x += item.size.0;
@@ -8122,12 +8236,30 @@ fn emit_parallel_color_edges(out: &mut Vec<Prim>, e: &EdgeRt, penwidth: f64) {
         };
         if spl.sflag != 0 {
             let style = arrow_style_for(tailcolor);
-            arrow_prims(out, spl.sp, spl.list[0], e.arrowsize, penwidth, spl.sflag, &style);
+            arrow_prims(
+                out,
+                Role::TDraw,
+                spl.sp,
+                spl.list[0],
+                e.arrowsize,
+                penwidth,
+                spl.sflag,
+                &style,
+            );
         }
         if spl.eflag != 0 {
             let style = arrow_style_for(headcolor);
             let last = spl.list[spl.list.len() - 1];
-            arrow_prims(out, spl.ep, last, e.arrowsize, penwidth, spl.eflag, &style);
+            arrow_prims(
+                out,
+                Role::HDraw,
+                spl.ep,
+                last,
+                e.arrowsize,
+                penwidth,
+                spl.eflag,
+                &style,
+            );
         }
     }
 }
@@ -8263,14 +8395,32 @@ fn emit_multicolor_edges(out: &mut Vec<Prim>, e: &EdgeRt, segs: &[ColorSeg], pen
                 .unwrap_or(DEFAULT_COLOR);
             let p = paint_of(c);
             let style = Style::shape(p.clone(), p, penwidth, Pen::Solid);
-            arrow_prims(out, spl.sp, spl.list[0], e.arrowsize, penwidth, spl.sflag, &style);
+            arrow_prims(
+                out,
+                Role::TDraw,
+                spl.sp,
+                spl.list[0],
+                e.arrowsize,
+                penwidth,
+                spl.sflag,
+                &style,
+            );
         }
         if spl.eflag != 0 {
             let c = endcolor.as_deref().unwrap_or(DEFAULT_COLOR);
             let p = paint_of(c);
             let style = Style::shape(p.clone(), p, penwidth, Pen::Solid);
             let last = spl.list[spl.list.len() - 1];
-            arrow_prims(out, spl.ep, last, e.arrowsize, penwidth, spl.eflag, &style);
+            arrow_prims(
+                out,
+                Role::HDraw,
+                spl.ep,
+                last,
+                e.arrowsize,
+                penwidth,
+                spl.eflag,
+                &style,
+            );
         }
     }
 }
@@ -8329,6 +8479,7 @@ fn emit_edge_prims(
         if spl.sflag != 0 {
             arrow_prims(
                 &mut out,
+                Role::TDraw,
                 spl.sp,
                 spl.list[0],
                 e.arrowsize,
@@ -8341,6 +8492,7 @@ fn emit_edge_prims(
             let last = spl.list[spl.list.len() - 1];
             arrow_prims(
                 &mut out,
+                Role::HDraw,
                 spl.ep,
                 last,
                 e.arrowsize,
@@ -8389,6 +8541,7 @@ fn emit_edge_prims(
             // (arrows.c:1164-1166); the arrowsize scaling happens per type
             arrow_prims(
                 &mut out,
+                Role::TDraw,
                 spl.sp,
                 spl.list[0],
                 e.arrowsize,
@@ -8401,6 +8554,7 @@ fn emit_edge_prims(
             let last = spl.list[spl.list.len() - 1];
             arrow_prims(
                 &mut out,
+                Role::HDraw,
                 spl.ep,
                 last,
                 e.arrowsize,
@@ -8452,6 +8606,7 @@ fn emit_edge_labels(
             st.label_tooltip.clone(),
             st.label_target.clone(),
             st.label_url.is_some() || st.explicit_label_tooltip,
+            Role::ELabel,
         );
     }
     if let Some(label) = &e.xlabel
@@ -8467,6 +8622,7 @@ fn emit_edge_labels(
             st.label_tooltip.clone(),
             st.label_target.clone(),
             st.label_url.is_some() || st.explicit_label_tooltip,
+            Role::ELabel,
         );
     }
     if let Some(label) = &e.head_label
@@ -8482,6 +8638,7 @@ fn emit_edge_labels(
             st.head_tooltip.clone(),
             st.head_target.clone(),
             st.head_url.is_some() || st.explicit_head_tooltip,
+            Role::HLabel,
         );
     }
     if let Some(label) = &e.tail_label
@@ -8497,6 +8654,7 @@ fn emit_edge_labels(
             st.tail_tooltip.clone(),
             st.tail_target.clone(),
             st.tail_url.is_some() || st.explicit_tail_tooltip,
+            Role::TLabel,
         );
     }
 }
@@ -8516,9 +8674,12 @@ fn emit_edge_part(
     tooltip: Option<String>,
     target: Option<String>,
     fire: bool,
+    role: Role,
 ) {
     let mut prims = Vec::new();
+    prims.push(Prim::Role(role));
     emit_plain_label(&mut prims, label, scheme, Some(ctx));
+    prims.push(Prim::Role(Role::EDraw));
     if fire {
         prims = vec![Prim::Anchor {
             id: Some(part_id.to_string()),
@@ -8536,6 +8697,7 @@ fn emit_edge_part(
 /// color, the edge penwidth).
 fn arrow_prims(
     out: &mut Vec<Prim>,
+    role: Role,
     p: Pt,
     u: Pt,
     arrowsize: f64,
@@ -8543,6 +8705,8 @@ fn arrow_prims(
     flag: u32,
     arrow_style: &Style,
 ) {
+    // arrow_gen draws into EMIT_TDRAW/EMIT_HDRAW (emit.c:2669-2674)
+    out.push(Prim::Role(role));
     if std::env::var("W5_DEBUG_SOLVER").is_ok() {
         eprintln!("arw p=({:.4},{:.4}) u=({:.4},{:.4}) flag={}", p.0, p.1, u.0, u.1, flag);
         for op in spline::arrow_gen(p, u, arrowsize, penwidth, flag) {
@@ -8590,6 +8754,8 @@ fn arrow_prims(
             }),
         }
     }
+    // back to the edge's own spline buffer
+    out.push(Prim::Role(Role::EDraw));
 }
 
 /// `arrow_gen`'s direction vector: `u = u − p`, nudged by `EPSILON`
@@ -8931,7 +9097,9 @@ fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) -> 
         explicit_tooltip: gtooltip_attr.is_some(),
         subst: &subst,
     };
+    out.push(Prim::Role(Role::GLabel));
     emit_plain_label(out, &label, &scheme, Some(&ctx));
+    out.push(Prim::Role(Role::GDraw));
     // C: GD_label(g)->text — what initObjMapData hands the map data as the
     // default tooltip (emit.c:328, :184), and the \L replacement for every
     // later substitution on this object
@@ -9088,6 +9256,7 @@ fn emit_node(
         id: obj_id,
         class: group_class("node", attrs.get("class")),
         title: Some(graph.node(id).name.clone()),
+        xdot: XdotTarget::Node(id),
         children,
     });
 }
@@ -9181,6 +9350,7 @@ fn emit_edge(
         id: obj_id,
         class: group_class("edge", ge.attrs.get("class")),
         title: Some(title),
+        xdot: XdotTarget::Edge(index),
         children,
     });
 }

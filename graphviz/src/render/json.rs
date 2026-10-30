@@ -27,6 +27,9 @@ struct Json<'a> {
     out: &'a mut dyn Write,
     /// `sp->isLatin` — `GD_charset(g) == CHAR_LATIN1`.
     latin1: bool,
+    /// `sp->doXDot` — `-Tjson`/`-Txdot_json` structure the `_draw_` family
+    /// into operation arrays (:702-703).
+    xdot: bool,
 }
 
 impl Json<'_> {
@@ -121,6 +124,14 @@ fn subgraph_count(g: &Graph) -> usize {
     g.subgraphs.iter().map(|s| 1 + subgraph_count(s)).sum()
 }
 
+/// The six XDot attributes `isXDot` names (:331-336).
+fn is_xdot(name: &str) -> bool {
+    matches!(
+        name,
+        "_draw_" | "_ldraw_" | "_hdraw_" | "_tdraw_" | "_hldraw_" | "_tldraw_"
+    )
+}
+
 /// C `write_attrs` (:342-362): every declared attribute of the object, in
 /// dict (name) order.  An empty value is skipped unless the name is `label`.
 fn write_attrs(w: &mut Json<'_>, attrs: &AttrList, level: usize) -> io::Result<()> {
@@ -132,7 +143,11 @@ fn write_attrs(w: &mut Json<'_>, attrs: &AttrList, level: usize) -> io::Result<(
         w.indent(level)?;
         w.string(&d.name)?;
         w.raw(": ")?;
-        w.string(&d.defval)?;
+        if w.xdot && is_xdot(&d.name) {
+            write_xdots(w, &d.defval, level)?;
+        } else {
+            w.string(&d.defval)?;
+        }
     }
     Ok(())
 }
@@ -385,12 +400,216 @@ fn write_graph(
 }
 
 /// Renders the graph as Graphviz's JSON object model.
-pub fn render_json(g: &Graph, w: &mut dyn Write) -> io::Result<()> {
+///
+/// `do_xdot` is `-Tjson`/`-Txdot_json`'s `sp->doXDot`
+/// (gvrender_core_json.c:703): the six XDot attributes become operation
+/// arrays instead of strings.
+pub fn render_json(g: &Graph, w: &mut dyn Write, do_xdot: bool) -> io::Result<()> {
     let gids = Gids::new(g);
     let sgcnt = subgraph_count(g);
     let mut j = Json {
         out: w,
         latin1: html::charset_is_latin1(g),
+        xdot: do_xdot,
     };
     write_graph(g, true, 0, sgcnt, 0, &gids, &mut j)
+}
+
+/// C \`write_xdots\` (:309-340): the attribute's operations as an array.
+/// A value that parses to nothing warns and leaves the slot empty, exactly
+/// like the C writer (the caller has already printed \`"name": \`).
+fn write_xdots(w: &mut Json<'_>, val: &str, level: usize) -> io::Result<()> {
+    if val.is_empty() {
+        return Ok(());
+    }
+    let Some(ops) = crate::render::xdot::parse(val) else {
+        crate::common::warn_stderr(&format!("Could not parse xdot \"{val}\"\n"));
+        return Ok(());
+    };
+    w.raw("\n")?;
+    w.indent(level)?;
+    w.raw("[\n")?;
+    for (i, op) in ops.iter().enumerate() {
+        if i > 0 {
+            w.raw(",\n")?;
+        }
+        write_xdot(w, op, level + 1)?;
+    }
+    w.raw("\n")?;
+    w.indent(level)?;
+    w.raw("]")
+}
+
+/// C \`write_polyline\` (:151-162): \`"points": [[x,y],…]\` then a newline.
+fn write_points(w: &mut Json<'_>, pts: &[(f64, f64)]) -> io::Result<()> {
+    w.raw("\"points\": [")?;
+    let mut sep = "";
+    for (x, y) in pts {
+        w.raw(&format!("{sep}[{x:.3},{y:.3}]"))?;
+        sep = ",";
+    }
+    w.raw("]\n")
+}
+
+/// C \`write_stops\` (:164-176).
+fn write_stops(w: &mut Json<'_>, stops: &[(f64, String)]) -> io::Result<()> {
+    w.raw("\"stops\": [")?;
+    let mut sep = "";
+    for (frac, color) in stops {
+        w.raw(&format!("{sep}{{\"frac\": {frac:.3}, \"color\": "))?;
+        w.string(color)?;
+        w.raw("}")?;
+        sep = ",";
+    }
+    w.raw("]\n")
+}
+
+/// C \`write_xdot\` (:195-306).  \`level\` is the line the object's \`{\` sits
+/// on; the fields sit one level deeper.
+fn write_xdot(w: &mut Json<'_>, op: &crate::render::xdot::Op, level: usize) -> io::Result<()> {
+    use crate::render::xdot::{Op, XColor};
+    w.indent(level)?;
+    w.raw("{\n")?;
+    w.indent(level + 1)?;
+    match op {
+        Op::Ellipse { filled, rect } => {
+            w.raw(&format!(
+                "\"op\": \"{}\",\n",
+                if *filled { 'E' } else { 'e' }
+            ))?;
+            w.indent(level + 1)?;
+            w.raw(&format!(
+                "\"rect\": [{:.3},{:.3},{:.3},{:.3}]\n",
+                rect[0], rect[1], rect[2], rect[3]
+            ))?;
+        }
+        Op::Polygon { filled, pts } => {
+            w.raw(&format!(
+                "\"op\": \"{}\",\n",
+                if *filled { 'P' } else { 'p' }
+            ))?;
+            w.indent(level + 1)?;
+            write_points(w, pts)?;
+        }
+        // NB: C prints a filled bezier as 'B' and an unfilled one as 'b'
+        // — the reverse of the other shapes (gvrender_core_json.c:225-231)
+        Op::Bezier { filled, pts } => {
+            w.raw(&format!(
+                "\"op\": \"{}\",\n",
+                if *filled { 'B' } else { 'b' }
+            ))?;
+            w.indent(level + 1)?;
+            write_points(w, pts)?;
+        }
+        Op::Polyline { pts } => {
+            w.raw("\"op\": \"L\",\n")?;
+            w.indent(level + 1)?;
+            write_points(w, pts)?;
+        }
+        Op::Text {
+            pt,
+            align,
+            width,
+            text,
+        } => {
+            w.raw("\"op\": \"T\",\n")?;
+            w.indent(level + 1)?;
+            w.raw(&format!("\"pt\": [{:.3},{:.3}],\n", pt.0, pt.1))?;
+            w.indent(level + 1)?;
+            w.raw(&format!(
+                "\"align\": \"{}\",\n",
+                if *align < 0 {
+                    'l'
+                } else if *align == 0 {
+                    'c'
+                } else {
+                    'r'
+                }
+            ))?;
+            w.indent(level + 1)?;
+            w.raw(&format!("\"width\": {width:.3},\n"))?;
+            w.indent(level + 1)?;
+            w.raw("\"text\": ")?;
+            w.string(text)?;
+            w.raw("\n")?;
+        }
+        Op::Color { fill, color } => {
+            w.raw(&format!("\"op\": \"{}\",\n", if *fill { 'C' } else { 'c' }))?;
+            w.indent(level + 1)?;
+            match color {
+                XColor::None(s) => {
+                    w.raw("\"grad\": \"none\",\n")?;
+                    w.indent(level + 1)?;
+                    w.raw("\"color\": ")?;
+                    w.string(s)?;
+                    w.raw("\n")?;
+                }
+                XColor::Linear {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    stops,
+                } => {
+                    w.raw("\"grad\": \"linear\",\n")?;
+                    // C indents once after the "grad" line and then
+                    // write_linear_grad indents again before "p0"
+                    // (gvrender_core_json.c:267-269, :190) — the doubled
+                    // indent is C's own output
+                    w.indent(level + 1)?;
+                    w.indent(level + 1)?;
+                    w.raw(&format!("\"p0\": [{x0:.3},{y0:.3}],\n"))?;
+                    w.indent(level + 1)?;
+                    w.raw(&format!("\"p1\": [{x1:.3},{y1:.3}],\n"))?;
+                    w.indent(level + 1)?;
+                    write_stops(w, stops)?;
+                }
+                XColor::Radial {
+                    x0,
+                    y0,
+                    r0,
+                    x1,
+                    y1,
+                    r1,
+                    stops,
+                } => {
+                    w.raw("\"grad\": \"radial\",\n")?;
+                    // the same doubled indent as the linear arm
+                    // (gvrender_core_json.c:273-274, :180)
+                    w.indent(level + 1)?;
+                    w.indent(level + 1)?;
+                    w.raw(&format!("\"p0\": [{x0:.3},{y0:.3},{r0:.3}],\n"))?;
+                    w.indent(level + 1)?;
+                    w.raw(&format!("\"p1\": [{x1:.3},{y1:.3},{r1:.3}],\n"))?;
+                    w.indent(level + 1)?;
+                    write_stops(w, stops)?;
+                }
+            }
+        }
+        Op::Font { size, name } => {
+            w.raw("\"op\": \"F\",\n")?;
+            w.indent(level + 1)?;
+            w.raw(&format!("\"size\": {size:.3},\n"))?;
+            w.indent(level + 1)?;
+            w.raw("\"face\": ")?;
+            w.string(name)?;
+            w.raw("\n")?;
+        }
+        Op::Style(style) => {
+            w.raw("\"op\": \"S\",\n")?;
+            w.indent(level + 1)?;
+            w.raw("\"style\": ")?;
+            w.string(style)?;
+            w.raw("\n")?;
+        }
+        Op::FontChar(v) => {
+            w.raw("\"op\": \"t\",\n")?;
+            w.indent(level + 1)?;
+            w.raw(&format!("\"fontchar\": {v}\n"))?;
+        }
+        // C's \`case xd_image: break;\` writes no field at all
+        Op::Image { .. } => {}
+    }
+    w.indent(level)?;
+    w.raw("}")
 }
