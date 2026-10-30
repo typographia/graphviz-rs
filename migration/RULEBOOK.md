@@ -3788,3 +3788,67 @@ Ordered entry work, from the M0 ledger / final review:
   `gvid_assignment_follows_the_sequence_trees`,
   `subgraphs_flatten_in_preorder`, `attributes_escape_and_sort_like_stoj`,
   `latin1_values_convert_before_escaping`, `json0_attaches_the_layout_rows`).
+
+- 2026-10-30 **XDOT DRAW-EVENT WAVE** — `-Txdot`, `-Txdot1.2`, `-Txdot1.4`
+  and `-Tjson` enter the byte contract (plugin/core/gvrender_core_dot.c's
+  `xdot_*` engine and gvrender_core_json.c's `write_xdots`).  The display
+  list gained the draw state C keeps on `obj_state_t`: `Prim::Role`
+  switches the emit buffer (`emit_state_t`, gvcjob.h:173-176), `Prim::Group`
+  names the object it paints (`XdotTarget`), `Prim::NodeShape` carries
+  `checkStyle`'s `isBox`/`isEllipse` and the point/epsf "no filtered list"
+  bit, and `Prim::RawStyle` carries a `gvrender_set_style` that is not the
+  object's own list.  None of them write bytes for any other device.
+  Buffer rules, all oracle-verified: `xdot_end_*` stores a non-empty buffer
+  as its attribute and `safe_dcl` must declare the six names before
+  `agwrite` will print them (`xdot_begin_graph`); a labelled graph/cluster
+  sets `_ldraw_` even when the label drew nothing.  Op grammar:
+  `xdot_fmt_num` is `%.02f` then `agxbuf_trim_zeros` — which also turns a
+  leftover `-0` into `0` (agxbuf.h:419-433), the fdp cluster box's
+  `-3.9968e-15` case; `xdot_str_xbuf` is `%s%zu -%s `; colours are
+  `%s7 -#rrggbb ` / `%s9 -#rrggbbaa `; `E`/`e` is `x y w h`; `P`/`p`,
+  `L` and `b`/`B` are `op n x1 y1 ...` with the FILLED bezier as `b` and
+  the unfilled one as `B` (C's own note); `T x y align width n -text `;
+  `F size n -face `; `S n -style `; `t bits `; `I x y w h -name `;
+  `c `/`C ` plus the optional `2 frac color frac color` gradient form.
+  `xdot_style` prints `setlinewidth(...)` only when the penwidth moved by
+  `>= 0.0005`, then every `rawstyle` word except `filled`/`bold`/
+  `setlinewidth`.  Style filtering: `checkStyle` (shapes.c:465-523) strips
+  `rounded`/`diagonals`/`radial` always and `striped` only on a box,
+  `wedged` only on an ellipse — the leftover reaches `rawstyle` AND warns;
+  `point_gencode` installs `point_style` and `epsf_gencode` installs
+  nothing, so neither prints an `S` word; `checkClusterStyle` strips
+  `radial`/`striped`/`rounded` and the cluster box is drawn unfilled.
+  Records: `record_gencode` runs `gen_fields` with `emit_state ==
+  EMIT_NDRAW` (emit.c:1657), so the field SEPARATORS are `_draw_` ops while
+  each field label switches to `EMIT_NLABEL` for its text (labels.c:217-273
+  restores per label).  HTML labels: `emit_html_label` sets
+  `defaultlinestyle` (htmltable.c:780) and each `doBorder` sets its
+  dashed/dotted word (:262-269), so every table box is preceded by
+  `S 5 -solid` or the border's own word.  Gradients use
+  `get_gradient_points` with flags 2/3 — the RHS variant, unlike the svg
+  core's 0 (:538-595).  `xdotversion` is `1.7`, pinned by `-Txdot1.2`/
+  `-Txdot1.4` or by an attribute parsing above 10, and `textflags` prints
+  only from 1.5.  `-Tjson` = `json_begin_graph`'s `gvCloneGVC` +
+  `gvRender(gvc, g, "xdot", NULL)` (gvrender_core_json.c:44-52) followed by
+  the model dump with `sp->doXDot` (:703): `write_xdots` (:309-340) parses
+  each attribute into `ops`, an empty value prints nothing and an
+  unparseable one warns `Could not parse xdot "..."`; images emit no field;
+  and C's gradient arms indent twice before `p0` (:267-269 + :190).  The
+  clone render runs BEFORE the json job's own emit pass, so every
+  `gvrender_set_style` warning fires twice (colours do not: `emit_once`
+  caches them, gvrender.c:203), while the clone's error counter never
+  reaches the job.  `xdot_json` stays `LAYOUT_NOT_REQUIRED` and only
+  re-parses attributes already present.  Device pad: the dot/xdot/json
+  family declares `0.` (emit.c:3355-3370), so `rich::set_device_pad` is
+  stamped per format — the port's hardcoded 4 shifted every xdot bb.
+  Verified: 5 500 corpus legs (100 files x 11 engines x xdot/json/xdot1.2/
+  xdot1.4/json0) byte-identical in stdout+stderr+rc, 0 bad; the 5-format
+  ten-engine sweep stays 5 484/5 500 with 5 CRASH_FOR_CRASH and 11 DEV-004
+  skips, 0 failures (the `nop|plain|Latin1.gv` row joins DEV-004: five
+  reference runs, five md5s); `cargo test` 518 passed / 0 failed, the eight
+  new oracle pins in the ignored gate; `cargo test --release -- --ignored`
+  clean; `cargo clippy --all-targets` clean.  Pins: `xdot_c.rs`'s eight (`draw_events_match_the_reference`,
+  `style_words_follow_check_style`, `record_separators_land_in_draw`,
+  `clusters_keep_their_own_buffers`, `gradients_use_the_rhs_point_variant`,
+  `html_labels_emit_text_runs`, `xdotversion_and_textflags`,
+  `json_structures_the_draw_attributes`).
