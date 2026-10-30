@@ -6280,6 +6280,10 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
     // `rec_attach_bb` walks `GD_clust`: the cluster boxes are the declared
     // `bb` after `translateG`, and each label's `lp`/`lwidth`/`lheight` comes
     // from the `do_graph_label` record `place_graph_label` positioned
+    // the emit walk that follows this publish (DEV-013) routes the edges again
+    // for the display list; it must stay quiet about the arrow-name grammar,
+    // which C's single routing pass already reported
+    g.layout.geometry_published = true;
     g.layout.cluster_paths = model.clusters.iter().map(|(p, _)| p.clone()).collect();
     g.layout.clusters = model
         .clusters

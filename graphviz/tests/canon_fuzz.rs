@@ -329,3 +329,132 @@ fn generated_graphs_match_dot_tcanon_byte_for_byte() {
     );
     assert!(checked > 0, "no case survived the reference parser");
 }
+
+/// A graph whose objects carry the map attributes the devices read: `URL`,
+/// `tooltip`, `target`, labels, the shapes whose geometry differs per device
+/// (circle/ellipse/polygon/box/plaintext), clusters and penwidths.
+fn gen_map_graph(rng: &mut Rng) -> String {
+    let kind = rng.pick(&["digraph", "digraph", "graph"]);
+    let mut out = format!("{kind} {{\n");
+    if rng.below(10) < 6 {
+        out.push_str("  graph [URL=\"http://g/\"];\n");
+    }
+    if rng.below(10) < 4 {
+        out.push_str("  graph [tooltip=\"gt\", target=\"_top\"];\n");
+    }
+    if rng.below(10) < 5 {
+        out.push_str(&format!("  samplepoints={};\n", 4 + rng.below(20)));
+    }
+    let pool = ["a", "b", "c", "d", "e"];
+    let n_names = 2 + rng.below(4) as usize;
+    let names = rng.sample_strs(&pool, n_names);
+    let shapes = [
+        "box", "circle", "ellipse", "doublecircle", "polygon", "plaintext", "none",
+        "point", "octagon",
+    ];
+    for n in &names {
+        let mut attrs: Vec<String> = Vec::new();
+        if rng.below(10) < 7 {
+            attrs.push(format!("URL=\"http://n/{n}\""));
+        }
+        if rng.below(10) < 4 {
+            attrs.push(format!("tooltip=\"tip {n}\""));
+        }
+        if rng.below(10) < 3 {
+            attrs.push("target=\"_blank\"".to_string());
+        }
+        if rng.below(10) < 6 {
+            attrs.push(format!("shape={}", rng.pick(&shapes)));
+        }
+        if rng.below(10) < 3 {
+            attrs.push(format!("peripheries={}", rng.below(3)));
+        }
+        if rng.below(10) < 3 {
+            attrs.push("style=filled".to_string());
+        }
+        if rng.below(10) < 3 {
+            attrs.push(format!("label=\"L{n}\""));
+        }
+        if attrs.is_empty() {
+            out.push_str(&format!("  {n};\n"));
+        } else {
+            out.push_str(&format!("  {n} [{}];\n", attrs.join(", ")));
+        }
+    }
+    for _ in 0..(2 + rng.below(6)) {
+        let a = rng.pick(&names);
+        let b = rng.pick(&names);
+        let op = if *kind == "digraph" { "->" } else { "--" };
+        let mut attrs: Vec<String> = Vec::new();
+        if rng.below(10) < 7 {
+            attrs.push("URL=\"http://e/\"".to_string());
+        }
+        if rng.below(10) < 4 {
+            attrs.push("tooltip=\"et\"".to_string());
+        }
+        if rng.below(10) < 3 {
+            attrs.push(format!("penwidth={}", 1 + rng.below(4)));
+        }
+        if rng.below(10) < 3 {
+            attrs.push("label=\"el\"".to_string());
+        }
+        if rng.below(10) < 3 {
+            attrs.push(format!("arrowhead={}", rng.pick(&["normal", "vee", "dot", "none"])));
+        }
+        if attrs.is_empty() {
+            out.push_str(&format!("  {a} {op} {b};\n"));
+        } else {
+            out.push_str(&format!("  {a} {op} {b} [{}];\n", attrs.join(", ")));
+        }
+    }
+    if rng.below(10) < 4 {
+        out.push_str("  subgraph cluster_x {\n");
+        if rng.below(10) < 6 {
+            out.push_str("    URL=\"http://c/\"; tooltip=\"ct\";\n");
+        }
+        out.push_str(&format!("    {}", rng.pick(&names)));
+        out.push_str(";\n  }\n");
+    }
+    out.push_str("}\n");
+    out
+}
+
+/// Runs one binary with stdin and returns (stdout, stderr, exit code).
+fn run_bin(bin: &std::path::Path, args: &[&str], src: &str) -> (Vec<u8>, Vec<u8>, Option<i32>) {
+    let mut child = Command::new(bin)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn");
+    use std::io::Write;
+    child.stdin.as_mut().unwrap().write_all(src.as_bytes()).ok();
+    let out = child.wait_with_output().expect("wait");
+    (out.stdout, out.stderr, out.status.code())
+}
+
+#[test]
+#[ignore = "oracle differential fuzz; run in the wave gate"]
+fn generated_graphs_match_the_map_devices_byte_for_byte() {
+    let Some(dot) = oracle() else { return };
+    let mine = std::path::PathBuf::from(env!("CARGO_BIN_EXE_dot"));
+    let mut compared = 0usize;
+    for seed in 0..60u64 {
+        let src = gen_map_graph(&mut Rng::new(0x5EED_4A9D + seed));
+        for f in ["cmap", "cmapx", "cmapx_np", "imap", "imap_np", "ismap"] {
+            for e in ["dot", "neato", "fdp", "nop2"] {
+                let args = ["-K", e, &format!("-T{f}")];
+                let (mo, me, mc) = run_bin(&mine, &args, &src);
+                let (ro, re, rc) = run_bin(&dot, &args, &src);
+                assert_eq!(
+                    (String::from_utf8_lossy(&mo).to_string(), String::from_utf8_lossy(&me).to_string(), mc),
+                    (String::from_utf8_lossy(&ro).to_string(), String::from_utf8_lossy(&re).to_string(), rc),
+                    "map fuzz divergence: seed {seed} {args:?}\n{src}"
+                );
+                compared += 1;
+            }
+        }
+    }
+    assert!(compared > 0);
+}

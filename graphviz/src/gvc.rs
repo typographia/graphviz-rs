@@ -197,6 +197,16 @@ pub enum Format {
     /// (gvrender_core_dot.c:341-347).
     Xdot12,
     Xdot14,
+    /// The map devices (plugin/core/gvrender_core_map.c): they print the
+    /// clickable regions of the objects that carry a URL/tooltip, in emit
+    /// order.  `cmap`/`cmapx` wrap them in HTML, `imap`/`ismap` print
+    /// server-side map lines, and the `_np` devices drop polygon support.
+    Cmap,
+    Cmapx,
+    CmapxNp,
+    Imap,
+    ImapNp,
+    Ismap,
     /// A recognized device whose renderer is not ported yet, carrying its
     /// spelling for the boundary diagnostic (`-Tps` names "ps").
     Other(&'static str),
@@ -215,15 +225,15 @@ impl Format {
             "plain" => Some(Format::Plain),
             // the rest of the reference build's device list (probed via
             // `Format: "x" not recognized`), rendered by no M0 core yet
-            "cmap" => Some(Format::Other("cmap")),
-            "cmapx" => Some(Format::Other("cmapx")),
-            "cmapx_np" => Some(Format::Other("cmapx_np")),
+            "cmap" => Some(Format::Cmap),
+            "cmapx" => Some(Format::Cmapx),
+            "cmapx_np" => Some(Format::CmapxNp),
             "dot_json" => Some(Format::DotJson),
             "eps" => Some(Format::Other("eps")),
             "fig" => Some(Format::Other("fig")),
-            "imap" => Some(Format::Other("imap")),
-            "imap_np" => Some(Format::Other("imap_np")),
-            "ismap" => Some(Format::Other("ismap")),
+            "imap" => Some(Format::Imap),
+            "imap_np" => Some(Format::ImapNp),
+            "ismap" => Some(Format::Ismap),
             "json" => Some(Format::Json),
             "json0" => Some(Format::Json0),
             "pic" => Some(Format::Other("pic")),
@@ -264,6 +274,12 @@ impl Format {
             Format::Xdot => "xdot",
             Format::Xdot12 => "xdot1.2",
             Format::Xdot14 => "xdot1.4",
+            Format::Cmap => "cmap",
+            Format::Cmapx => "cmapx",
+            Format::CmapxNp => "cmapx_np",
+            Format::Imap => "imap",
+            Format::ImapNp => "imap_np",
+            Format::Ismap => "ismap",
             Format::Other(name) => name,
         }
     }
@@ -377,8 +393,25 @@ impl Job {
             | Format::Gv
             | Format::Canon
             | Format::Plain
-            | Format::PlainExt => crate::rich::DEFAULT_PAD,
+            | Format::PlainExt
+            | Format::Cmap
+            | Format::Cmapx
+            | Format::CmapxNp
+            | Format::Imap
+            | Format::ImapNp
+            | Format::Ismap => crate::rich::DEFAULT_PAD,
             _ => 0.0,
+        });
+        // the device's `default_dpi` (init_job_dpi, emit.c:3346-3347): 96 for
+        // the map devices, 72 for the rest
+        crate::rich::set_device_dpi(match self.format {
+            Format::Cmap
+            | Format::Cmapx
+            | Format::CmapxNp
+            | Format::Imap
+            | Format::ImapNp
+            | Format::Ismap => 96.0,
+            _ => crate::rich::DEFAULT_DPI,
         });
         let mode = match self.format {
             Format::Canon => write::Mode::Canon,
@@ -463,11 +496,42 @@ impl Job {
                 write_raw(w, &raw)?;
                 return write::agwrite_mode(g, w, write::Mode::Dot);
             }
+            Format::Cmap
+            | Format::Cmapx
+            | Format::CmapxNp
+            | Format::Imap
+            | Format::ImapNp
+            | Format::Ismap => {
+                // the map engines draw nothing: the emit walk still runs
+                // (its warnings and its geometry are the whole product), and
+                // every anchor's region prints in emit order
+                crate::render::plain::publish_nop_geometry(g)?;
+                let rich = if g.layout.nop_level == 0 {
+                    crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot)
+                } else {
+                    crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Dot, false)
+                };
+                if rich.error_seen {
+                    self.diagnostics
+                        .borrow_mut()
+                        .record_count_only(crate::layout::DiagLevel::Err);
+                }
+                let fmt = match self.format {
+                    Format::Cmap => crate::render::map::MapFormat::Cmap,
+                    Format::Cmapx => crate::render::map::MapFormat::Cmapx,
+                    Format::CmapxNp => crate::render::map::MapFormat::CmapxNp,
+                    Format::Imap => crate::render::map::MapFormat::Imap,
+                    Format::ImapNp => crate::render::map::MapFormat::ImapNp,
+                    _ => crate::render::map::MapFormat::Ismap,
+                };
+                return crate::render::map::render_map(g, &rich, fmt, w);
+            }
             Format::Other(_) => {
                 return Err(io::Error::other(format!(
                     "output format \"{}\" is not implemented in this build \
                      (implemented: canon, dot, gv, svg, plain, plain-ext, json, \
-                     json0, dot_json, xdot, xdot_json, xdot1.2, xdot1.4)",
+                     json0, dot_json, xdot, xdot_json, xdot1.2, xdot1.4, cmap, \
+                     cmapx, cmapx_np, imap, imap_np, ismap)",
                     self.format.name()
                 )));
             }

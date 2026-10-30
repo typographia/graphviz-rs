@@ -250,4 +250,8 @@ fn nop_init_edges(g: &mut Graph, diag: &mut crate::layout::Diagnostics) {
             }
         })
         .collect();
+    // the same values again, untranslated: the emit walk translates its own
+    // copy (see `Layout::user_splines`), and `publish_nop_geometry` later
+    // replaces `splines` with the emitted copy
+    g.layout.user_splines = g.layout.splines.clone();
 }

@@ -167,6 +167,12 @@ pub enum Prim {
     /// A switch of the xdot draw buffer (C's `obj->emit_state`).  No bytes
     /// for any device except the xdot collector.
     Role(Role),
+    /// The cluster's position in `emit_clusters`' `EMIT_CLUSTERS_LAST` walk
+    /// (emit.c:3789-3791 recurses into the sub-clusters BEFORE painting the
+    /// cluster, so that order is a post-order).  The display list keeps the
+    /// svg pre-order; the map devices sort the cluster groups by this rank.
+    /// No bytes for any device.
+    ClusterRank(usize),
     /// C: `gvrender_set_style` (`obj->rawstyle`) for the draws that follow
     /// until the next switch — the html table's `defaultlinestyle`
     /// (htmltable.c:780) and `doBorder`'s dashed/dotted words (:267-269).
@@ -260,8 +266,47 @@ pub enum Prim {
         href: Option<String>,
         tooltip: Option<String>,
         target: Option<String>,
+        /// the clickable region the map devices print (see [`MapArea`]) —
+        /// built by `emit_begin_node`/`emit_begin_edge`/`emit_clusters`; the
+        /// html table's inner anchors inherit a NULL map (htmltable.c:684-713
+        /// copies the object but not `url_map_*`), so they carry `None`.
+        map: Option<MapArea>,
         children: Vec<Prim>,
     },
+}
+
+/// C: `map_shape_t` (gvcjob.h) — the shape of a clickable region.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapShape {
+    Rectangle,
+    Circle,
+    Polygon,
+}
+
+/// C: `obj->url_map_shape` + `url_map_p`/`url_map_n`: one clickable region in
+/// graph units, before `gvrender_ptf_A` (emit.c:342-365, :640-664).
+#[derive(Clone, Debug)]
+pub struct MapGeom {
+    pub shape: MapShape,
+    pub points: Vec<Pt>,
+}
+
+/// The two regions C builds for one object: the polygon-capable one
+/// (`GVRENDER_DOES_MAP_POLYGON`: cmap, cmapx, imap) and the rectangle a device
+/// without polygon support falls back to (ismap, cmapx_np, imap_np).  `rect`
+/// is `None` for edges — `emit_begin_edge` only builds a map when polygons
+/// are supported (emit.c:2849-2873), so those devices print no edge area.
+#[derive(Clone, Debug)]
+pub struct MapArea {
+    pub poly: Vec<MapGeom>,
+    pub rect: Option<(Pt, Pt)>,
+    /// C opens a node's and a cluster's anchor at the END of their gencode
+    /// when the device sets `EMIT_CLUSTERS_LAST` (shapes.c:2935-2940,
+    /// emit.c:3923-3932) — every map device does — so their region prints
+    /// after anything the label's own anchors emitted.  An edge's anchor
+    /// opens up front (emit.c:2876-2878) and the html table's opens where
+    /// the table draws (htmltable.c:404-411), so those print first.
+    pub last: bool,
 }
 
 /// The page geometry the SVG header writes.
@@ -275,6 +320,10 @@ pub struct PageInfo {
     pub translation: Pt,
     /// `job->clip` — the background rectangle.
     pub clip: (Pt, Pt),
+    /// `job->pageBox` in graph units (setup_page, emit.c:1541-1545): the map
+    /// device's page region, printed at `map_end_page` when the root carries
+    /// a URL/tooltip.
+    pub page_box: (Pt, Pt),
     /// `job->zoom` — the `size` attribute's fit factor (init_job_viewport,
     /// emit.c:3376-3386); 1 when no scale applies.  The page is `view` =
     /// zoom × the graph-units page box; the geometry stays in graph units
@@ -569,7 +618,7 @@ fn push_model_bytes(out: &mut Vec<u8>, s: &str) {
 /// offsets), and a non-ASCII model char terminates the scan identically
 /// under either encoding, so the verdicts match the projected-byte form
 /// exactly.
-fn escape_xml(out: &mut Vec<u8>, s: &str, raw: bool, dash: bool, nbsp: bool) {
+pub(crate) fn escape_xml(out: &mut Vec<u8>, s: &str, raw: bool, dash: bool, nbsp: bool) {
     let mut previous = 0u8;
     for (i, ch) in s.char_indices() {
         debug_assert!(
@@ -1189,7 +1238,7 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim, st: &mut SvgState) {
             escape_xml(out, text, true, true, true);
             out.extend_from_slice(b"</text>\n");
         }
-        Prim::Role(_) | Prim::NodeShape { .. } | Prim::RawStyle(_) => {}
+        Prim::Role(_) | Prim::NodeShape { .. } | Prim::RawStyle(_) | Prim::ClusterRank(_) => {}
         Prim::Group {
             id,
             class,
@@ -1220,6 +1269,7 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim, st: &mut SvgState) {
             tooltip,
             target,
             children,
+            ..
         } => {
             // svg_begin_anchor (gvrender_core_svg.c:401-428)
             out.push(b'<');
@@ -3579,9 +3629,14 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     // `user_spline` tail below (the `lp`-driven label reposition) and the
     // translate still mutate the render-side copies, so both see the same
     // data as when this module owned the capture.
+    // the raw attribute numbers only: `publish_nop_geometry` replaces
+    // `Layout::splines` with the emitted, translated copy, and this pass does
+    // its own `neato_translate` — reading that copy back would translate the
+    // spline twice.  `Layout::user_splines` is `nop_init_edges`' own cache,
+    // filled exactly when C installs a user spline (Nop > 1 + a parsed `pos`)
     let user_spl: Vec<Option<Vec<spline::Bezier>>> = graph
         .layout
-        .splines
+        .user_splines
         .iter()
         .map(|s| {
             s.as_ref().map(|spl| {
@@ -3838,7 +3893,13 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
             }
         };
         if et_present {
-            run_splines(graph, &mut nodes, &mut edges, &mut bb);
+            run_splines(
+                graph,
+                &mut nodes,
+                &mut edges,
+                &mut bb,
+                !graph.layout.geometry_published,
+            );
             // `addEdgeLabels` (neatosplines.c:229/655, routespl.c:1038):
             // every edge that ends up with a spline places its port labels —
             // positions and `updateBB` only, so a post-pass matches C's
@@ -4546,6 +4607,7 @@ fn emit_clusters_prims(
     draws: &[ClusterDraw],
     geoms: &[crate::cgraph::model::ClusterGeom],
     cluster_children: &[Vec<usize>],
+    ranks: &[usize],
     slots: &[usize],
     out: &mut Vec<Prim>,
     boundary: &mut Option<String>,
@@ -4712,9 +4774,16 @@ fn emit_clusters_prims(
                 href: curl,
                 tooltip: ctooltip,
                 target: ctarget,
+                // emit_map_rect (emit.c:640-664) on GD_bb(sg), opened after
+                // the box and label under EMIT_CLUSTERS_LAST (:3923-3932)
+                map: Some(MapArea {
+                    last: true,
+                    ..map_rect_area(ll, ur)
+                }),
                 children,
             }];
         }
+        out.push(Prim::ClusterRank(ranks[i]));
         out.push(Prim::Group {
             id: cluster_id,
             class: group_class("cluster", attr("class")),
@@ -4731,6 +4800,7 @@ fn emit_clusters_prims(
             draws,
             geoms,
             cluster_children,
+            ranks,
             &cluster_children[i + 1],
             out,
             boundary,
@@ -4751,7 +4821,29 @@ fn emit_cluster_prefix(
     boundary: &mut Option<String>,
 ) {
     let children = crate::render::plain::cluster_tree(paths);
-    emit_clusters_prims(graph, paths, draws, geoms, &children, &children[0], out, boundary);
+    // emit_clusters' EMIT_CLUSTERS_LAST order is the tree's post-order
+    // (emit.c:3789-3791): a nested cluster paints before its parent
+    let mut ranks = vec![0usize; paths.len()];
+    let mut next = 0usize;
+    fn rank(children: &[Vec<usize>], slots: &[usize], ranks: &mut [usize], next: &mut usize) {
+        for &i in slots {
+            rank(children, &children[i + 1], ranks, next);
+            ranks[i] = *next;
+            *next += 1;
+        }
+    }
+    rank(&children, &children[0], &mut ranks, &mut next);
+    emit_clusters_prims(
+        graph,
+        paths,
+        draws,
+        geoms,
+        &children,
+        &ranks,
+        &children[0],
+        out,
+        boundary,
+    );
 }
 
 /// The `nodesep` the spline pass uses (`graph_init`'s `POINTS(nodesep)`).
@@ -4915,7 +5007,13 @@ fn compute_bb(
 }
 
 /// C: `spline_edges_`'s drawing pass for `EDGETYPE_LINE`.
-fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &mut (Pt, Pt)) {
+fn run_splines(
+    graph: &Graph,
+    nodes: &mut [NodeRt],
+    edges: &mut [EdgeRt],
+    bb: &mut (Pt, Pt),
+    warn_arrows: bool,
+) {
     let sep = nodesep(graph);
     // C's equivalence classes (`equivEdge`): edges over the same unordered
     // node pair share a leader — the first edge of the class in `agfstout`
@@ -5022,16 +5120,20 @@ fn run_splines(graph: &Graph, nodes: &mut [NodeRt], edges: &mut [EdgeRt], bb: &m
         // C's `clip_and_install` resolves `arrow_flags` per MEMBER
         // (arrows.c:218) and the name grammar warns there (splines.c:79) -
         // at routing time, before every render-time notice (DEV-028)
-        for &j in &members {
-            let e = &graph.edges[j];
-            let (_, w) = spline::arrow_flags_warned(
-                matches!(graph.kind, GraphKind::Digraph),
-                e.attrs.get("dir").filter(|v| !v.is_empty()),
-                e.attrs.get("arrowhead").filter(|v| !v.is_empty()),
-                e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
-            );
-            if let Some(w) = w {
-                crate::common::warn_stderr(&w);
+        // (a published geometry already routed these edges: the notice
+        // belongs to that pass)
+        if warn_arrows {
+            for &j in &members {
+                let e = &graph.edges[j];
+                let (_, w) = spline::arrow_flags_warned(
+                    matches!(graph.kind, GraphKind::Digraph),
+                    e.attrs.get("dir").filter(|v| !v.is_empty()),
+                    e.attrs.get("arrowhead").filter(|v| !v.is_empty()),
+                    e.attrs.get("arrowtail").filter(|v| !v.is_empty()),
+                );
+                if let Some(w) = w {
+                    crate::common::warn_stderr(&w);
+                }
             }
         }
         let drawn: Vec<spline::Bezier>;
@@ -5252,6 +5354,20 @@ pub fn set_device_pad(pad: f64) {
     DEVICE_PAD.with(|c| c.set(pad));
 }
 
+// C: `job->device.features->default_dpi` — `init_job_dpi`'s GVRENDER_PLUGIN
+// arm (emit.c:3346-3347).  The svg core declares {72, 72}
+// (gvrender_core_svg.c:820-822); the map devices declare {96, 96}
+// (gvrender_core_map.c:270-276), which is why their coordinates are scaled
+// by 4/3 and a 150x156.8pt page prints 200x209.
+thread_local! {
+    static DEVICE_DPI: std::cell::Cell<f64> = const { std::cell::Cell::new(DEFAULT_DPI) };
+}
+
+/// Stamp the job's device default dpi (see [`DEVICE_DPI`]).
+pub fn set_device_dpi(dpi: f64) {
+    DEVICE_DPI.with(|c| c.set(dpi));
+}
+
 /// C: `init_job_dpi` (emit.c:3334-3353) for the landed svg surface.  The
 /// read is `GD_drawing(g)->dpi = late_double(g, "dpi", late_double(g,
 /// "resolution", 0, 0), 0)` (input.c:704-709): a missing attr, an empty
@@ -5280,7 +5396,7 @@ fn init_job_dpi(graph: &Graph) -> f64 {
     if dpi > 0.0 {
         dpi
     } else {
-        DEFAULT_DPI
+        DEVICE_DPI.with(|c| c.get())
     }
 }
 
@@ -5524,6 +5640,10 @@ fn paginate_view(
         width,
         height,
         page_bb,
+        page_box: (
+            (-pad.0, -pad.1),
+            (page_size_graph.0 - pad.0, page_size_graph.1 - pad.1),
+        ),
         translation,
         clip,
         zoom,
@@ -6623,6 +6743,255 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: Style, st: PolyStyle, fi
     }
 }
 
+/// C: `emit_map_rect` (emit.c:640-664) — a rectangular region, the same on
+/// both device classes (a no-polygon device maps rectangles natively).
+fn map_rect_area(ll: Pt, ur: Pt) -> MapArea {
+    MapArea {
+        poly: vec![MapGeom {
+            shape: MapShape::Rectangle,
+            points: vec![ll, ur],
+        }],
+        rect: Some((ll, ur)),
+        last: false,
+    }
+}
+
+/// C: `isRect` (emit.c:694-698) — a polygon with the regular rectangle
+/// shape, so its map can use the node's bounding box.
+fn map_is_rect(p: &shape::PolyInfo) -> bool {
+    p.sides == 4 && (p.orientation % 90.0).abs() < 0.5 && p.distortion == 0.0 && p.skew == 0.0
+}
+
+/// C `atoi` for the `samplepoints` attribute: an optional sign then digits,
+/// stopping at the first non-digit (no error is possible).
+fn map_atoi(s: &str) -> i64 {
+    let b = s.as_bytes();
+    let mut i = 0;
+    while i < b.len() && (b[i] as char).is_ascii_whitespace() {
+        i += 1;
+    }
+    let mut sign = 1i64;
+    if i < b.len() && (b[i] == b'+' || b[i] == b'-') {
+        if b[i] == b'-' {
+            sign = -1;
+        }
+        i += 1;
+    }
+    let mut v = 0i64;
+    while i < b.len() && b[i].is_ascii_digit() {
+        v = v.saturating_mul(10).saturating_add(i64::from(b[i] - b'0'));
+        i += 1;
+    }
+    sign * v
+}
+
+/// C: `pEllipse` (emit.c:726-737) — `np` points on the ellipse with radii
+/// `a`/`b`, sampled counter-clockwise from angle 0.
+fn map_ellipse(a: f64, b: f64, np: usize) -> Vec<Pt> {
+    let deltheta = 2.0 * std::f64::consts::PI / np as f64;
+    let mut theta: f64 = 0.0;
+    let mut ps = Vec::with_capacity(np);
+    for _ in 0..np {
+        ps.push((a * theta.cos(), b * theta.sin()));
+        theta += deltheta;
+    }
+    ps
+}
+
+/// C: `emit_begin_node`'s map block (emit.c:1668-1779) — the clickable
+/// region of one node, built for a polygon-capable device plus the bounding
+/// box a device without polygon support falls back to.
+fn node_map_area(graph: &Graph, id: NodeId, n: &NodeRt) -> MapArea {
+    let coord = n.coord;
+    // the no-polygon fallback (emit.c:1764-1775) and the empty-periphery
+    // rectangle (emit.c:1706-1713) share these corners
+    let rect = (
+        (coord.0 - n.lw, coord.1 - n.ht / 2.0),
+        (coord.0 + n.rw, coord.1 + n.ht / 2.0),
+    );
+    let mut poly = MapGeom {
+        shape: MapShape::Rectangle,
+        points: vec![rect.0, rect.1],
+    };
+    let filled = n.style.filled;
+    if let Some(p) = n.shape.poly() {
+        let is_rect = map_is_rect(p) && (p.peripheries > 0 || filled);
+        if !is_rect {
+            let sides = if p.sides < 3 { 1 } else { p.sides };
+            let peripheries = if p.peripheries < 2 { 1 } else { p.peripheries };
+            let vertices = &p.vertices;
+            // samplepoints (emit.c:1697-1704): 4..=60 wins, anything else
+            // takes DFLT_SAMPLE
+            let nump_attr = graph
+                .node_attr(id, "samplepoints")
+                .map(map_atoi)
+                .unwrap_or(0);
+            let mut nump = if !(4..=60).contains(&nump_attr) {
+                20
+            } else {
+                nump_attr as usize
+            };
+            if p.peripheries == 0 && !filled {
+                // no outline and no fill: the label's own box
+                poly = MapGeom {
+                    shape: MapShape::Rectangle,
+                    points: vec![
+                        (coord.0 - n.lw, coord.1 - n.ht / 2.0),
+                        (coord.0 + n.lw, coord.1 + n.ht / 2.0),
+                    ],
+                };
+            } else if p.sides < 3 && p.skew == 0.0 && p.distortion == 0.0 {
+                let corner = vertices[2 * peripheries - 1];
+                if p.regular {
+                    poly = MapGeom {
+                        shape: MapShape::Circle,
+                        points: vec![coord, (coord.0 + corner.0, coord.1 + corner.1)],
+                    };
+                } else {
+                    let pts = map_ellipse(corner.0, corner.1, nump)
+                        .into_iter()
+                        .map(|q| (q.0 + coord.0, q.1 + coord.1))
+                        .collect();
+                    poly = MapGeom {
+                        shape: MapShape::Polygon,
+                        points: pts,
+                    };
+                }
+            } else {
+                let offset = (peripheries - 1) * p.sides;
+                let mut pts = Vec::new();
+                if p.sides >= nump {
+                    let delta = p.sides / nump;
+                    let mut i = 0;
+                    for _ in 0..nump {
+                        let v = vertices[i + offset];
+                        pts.push((coord.0 + v.0, coord.1 + v.1));
+                        i += delta;
+                    }
+                } else {
+                    nump = sides;
+                    for i in 0..nump {
+                        let v = vertices[i + offset];
+                        pts.push((coord.0 + v.0, coord.1 + v.1));
+                    }
+                }
+                poly = MapGeom {
+                    shape: MapShape::Polygon,
+                    points: pts,
+                };
+            }
+        }
+    }
+    MapArea {
+        poly: vec![poly],
+        rect: Some(rect),
+        // the anchor opens at the end of poly_gencode under
+        // EMIT_CLUSTERS_LAST (shapes.c:2935-2940)
+        last: true,
+    }
+}
+
+/// C: `mkSegPts` (emit.c:868-893) — the two points `w2` from `cur` on the
+/// bisector of `prv-cur` and `cur-nxt` (either neighbour may be absent).
+fn map_seg_pts(prv: Option<Pt>, cur: Pt, nxt: Option<Pt>, w2: f64) -> (Pt, Pt) {
+    let (pp, np) = match (prv, nxt) {
+        (Some(prv), Some(nxt)) => (prv, nxt),
+        (Some(prv), None) => (prv, (2.0 * (cur.0 - prv.0), 2.0 * (cur.1 - prv.1))),
+        (None, Some(nxt)) => ((2.0 * (cur.0 - nxt.0), 2.0 * (cur.1 - nxt.1)), nxt),
+        (None, None) => (cur, cur),
+    };
+    // C's bisect (emit.c:850-859): the angle of the bisector to the left of
+    // pp-cp-np
+    let theta = (np.1 - cur.1).atan2(np.0 - cur.0);
+    let phi = (pp.1 - cur.1).atan2(pp.0 - cur.0);
+    let mut ang = theta - phi;
+    if ang > 0.0 {
+        ang -= 2.0 * std::f64::consts::PI;
+    }
+    let bis = phi + ang / 2.0;
+    let del = (w2 * bis.cos(), w2 * bis.sin());
+    (
+        (cur.0 + del.0, cur.1 + del.1),
+        (cur.0 - del.0, cur.1 - del.1),
+    )
+}
+
+/// C: `approx_bezier` (emit.c:832-844) — recursively split `cp` until the
+/// control points are (nearly) collinear, appending the segment endpoints.
+fn map_approx_bezier(cp: &[Pt; 4], segs: &mut Vec<Pt>) {
+    if shape::bezier::check_control_points(cp) {
+        if segs.is_empty() {
+            segs.push(cp[0]);
+        }
+        segs.push(cp[3]);
+    } else {
+        let (left, right) = shape::bezier::bezier(cp, 0.5);
+        map_approx_bezier(&left, segs);
+        map_approx_bezier(&right, segs);
+    }
+}
+
+/// C: `map_output_bspline` + `map_bspline_poly` (emit.c:808-930) — the
+/// closed polygon(s) approximating one Bézier, offset `w2` to either side.
+/// A polygon holds at most 100 points (50 segments), so a long spline yields
+/// several; C prints the rest from `emit_end_edge` (emit.c:2941-2951).
+fn map_bspline_polys(spl: &[spline::Bezier], w2: f64) -> Vec<MapGeom> {
+    let mut out = Vec::new();
+    for bp in spl {
+        let nc = bp.list.len().saturating_sub(1) / 3;
+        let mut segs: Vec<Pt> = Vec::new();
+        for j in 0..nc {
+            let mut cp = [(0.0, 0.0); 4];
+            cp.copy_from_slice(&bp.list[3 * j..3 * j + 4]);
+            map_approx_bezier(&cp, &mut segs);
+        }
+        let mut pt1: Vec<Pt> = Vec::new();
+        let mut pt2: Vec<Pt> = Vec::new();
+        let mut cnt = 0usize;
+        for i in 0..segs.len() {
+            let prv = if i == 0 { None } else { Some(segs[i - 1]) };
+            let nxt = segs.get(i + 1).copied();
+            let (a, b) = map_seg_pts(prv, segs[i], nxt, w2);
+            if cnt < pt1.len() {
+                pt1[cnt] = a;
+                pt2[cnt] = b;
+            } else {
+                pt1.push(a);
+                pt2.push(b);
+            }
+            cnt += 1;
+            if i + 1 == segs.len() || cnt == 50 {
+                let mut pts: Vec<Pt> = Vec::with_capacity(2 * cnt);
+                pts.extend_from_slice(&pt1[..cnt]);
+                pts.extend(pt2[..cnt].iter().rev().copied());
+                out.push(MapGeom {
+                    shape: MapShape::Polygon,
+                    points: pts,
+                });
+                if i + 1 < segs.len() {
+                    pt1[0] = pt1[cnt - 1];
+                    pt2[0] = pt2[cnt - 1];
+                }
+                cnt = 1;
+            }
+        }
+    }
+    out
+}
+
+/// C: `emit_begin_edge`'s map block (emit.c:2849-2873) — the polygon around
+/// the spline, `fmax(penwidth/2, 2)` wide.  A device without polygon support
+/// gets nothing: C never builds a rectangle for an edge.
+fn edge_map_area(e: &EdgeRt) -> MapArea {
+    let w2 = (e.penwidth / 2.0).max(2.0);
+    MapArea {
+        poly: map_bspline_polys(&e.spl, w2),
+        rect: None,
+        // emit_begin_edge opens the anchor before the spline (emit.c:2876)
+        last: false,
+    }
+}
+
 /// The node's `xsize`/`ysize` factors (`poly_gencode`): C divides the same
 /// values, so the vertices land exactly on the emitted coordinates.
 fn node_scale(n: &NodeRt) -> (f64, f64) {
@@ -7197,7 +7566,6 @@ fn next_anchor_id() -> usize {
         v
     })
 }
-
 
 /// An attribute value counts as present only when non-empty (`url[0]`,
 /// `tooltip[0]`, `target[0]` — emit.c:179, :187, :193).
@@ -7828,6 +8196,9 @@ fn emit_html_tbl(
                 href: url,
                 tooltip,
                 target,
+                // initAnchor emits the box before the anchor opens
+                // (htmltable.c:404-410), so an invisible table still maps
+                map: Some(map_rect_area(pts.0, pts.1)),
                 children: Vec::new(),
             });
         }
@@ -7895,6 +8266,7 @@ fn emit_html_tbl(
             href: url,
             tooltip,
             target,
+            map: Some(map_rect_area(pts.0, pts.1)),
             children: tbl_prims,
         });
     } else {
@@ -7981,6 +8353,7 @@ fn emit_html_cell(
                 href: url,
                 tooltip,
                 target,
+                map: Some(map_rect_area(pts.0, pts.1)),
                 children: Vec::new(),
             });
         }
@@ -8039,6 +8412,7 @@ fn emit_html_cell(
             href: url,
             tooltip,
             target,
+            map: Some(map_rect_area(pts.0, pts.1)),
             children: cell_prims,
         });
     } else {
@@ -8053,7 +8427,9 @@ fn emit_html_cell(
 fn emit_html_img_assert(src: &Option<String>, pos: (f64, f64)) {
     let _ = pos;
     match src {
-        None => panic!("C invariant: htmltable.c:621 emit_html_img assert(cp->src) — <IMG> without SRC"),
+        None => {
+            panic!("C invariant: htmltable.c:621 emit_html_img assert(cp->src) — <IMG> without SRC")
+        }
         Some(s) if s.is_empty() => {
             panic!("C invariant: htmltable.c:621 emit_html_img assert(cp->src[0]) — <IMG SRC=\"\">")
         }
@@ -8231,9 +8607,8 @@ fn emit_parallel_color_edges(out: &mut Vec<Prim>, e: &EdgeRt, penwidth: f64) {
         }
         // the arrows (emit.c:2507-2527): the tail takes colors[1], the head
         // colors[0] — in C's own head/tail naming
-        let arrow_style_for = |paint: &Paint| {
-            Style::shape(paint.clone(), paint.clone(), penwidth, Pen::Solid)
-        };
+        let arrow_style_for =
+            |paint: &Paint| Style::shape(paint.clone(), paint.clone(), penwidth, Pen::Solid);
         if spl.sflag != 0 {
             let style = arrow_style_for(tailcolor);
             arrow_prims(
@@ -8681,11 +9056,34 @@ fn emit_edge_part(
     emit_plain_label(&mut prims, label, scheme, Some(ctx));
     prims.push(Prim::Role(Role::EDraw));
     if fire {
+        // map_label (emit.c:666-692): the label's own box, on either device
+        // class — an edge label keeps its rectangle even where the edge
+        // itself has no area (the `_np` devices)
+        let rect = (
+            (
+                label.pos.0 - label.dimen.0 / 2.0,
+                label.pos.1 - label.dimen.1 / 2.0,
+            ),
+            (
+                label.pos.0 + label.dimen.0 / 2.0,
+                label.pos.1 + label.dimen.1 / 2.0,
+            ),
+        );
         prims = vec![Prim::Anchor {
             id: Some(part_id.to_string()),
             href: url,
             tooltip,
             target,
+            map: Some(MapArea {
+                poly: vec![MapGeom {
+                    shape: MapShape::Rectangle,
+                    points: vec![rect.0, rect.1],
+                }],
+                rect: Some(rect),
+                // emit_edge_label opens the label anchor after emit_label
+                // under EMIT_CLUSTERS_LAST (emit.c:2916-2923)
+                last: true,
+            }),
             children: prims,
         }];
     }
@@ -9072,7 +9470,11 @@ fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) -> 
     let gurl = graph
         .attr(&[], AttrCat::Graph, "href")
         .filter(|v| !v.is_empty())
-        .or_else(|| graph.attr(&[], AttrCat::Graph, "URL").filter(|v| !v.is_empty()))
+        .or_else(|| {
+            graph
+                .attr(&[], AttrCat::Graph, "URL")
+                .filter(|v| !v.is_empty())
+        })
         .map(&subst);
     let gtarget = graph
         .attr(&[], AttrCat::Graph, "target")
@@ -9245,6 +9647,7 @@ fn emit_node(
             href: url,
             tooltip,
             target,
+            map: Some(node_map_area(graph, id, n)),
             children,
         }];
     }
@@ -9308,7 +9711,15 @@ fn emit_edge(
     }
     // the object-level map state (emit_begin_edge, emit.c:2765-2846) and the
     // html anchor context every label's html table inherits from
-    let subst = |v: &str| text::subst_obj_edge(graph, ge, v, e.label.as_ref().map(|l| l.text.as_str()), true);
+    let subst = |v: &str| {
+        text::subst_obj_edge(
+            graph,
+            ge,
+            v,
+            e.label.as_ref().map(|l| l.text.as_str()),
+            true,
+        )
+    };
     // getObjId (emit.c:219-223) + initMapData's `strdup_and_subst_obj`
     // (emit.c:176): the explicit `id` attribute IS the object id, else
     // `edge<AGSEQ>`; the substitution applies to the whole getObjId result
@@ -9342,6 +9753,7 @@ fn emit_edge(
             href: st.obj_url.clone(),
             tooltip: st.obj_tooltip.clone(),
             target: st.obj_target.clone(),
+            map: Some(edge_map_area(e)),
             children,
         }];
     }

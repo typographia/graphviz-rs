@@ -534,6 +534,21 @@ pub struct Layout {
     /// `pos_attr` precedent — the render pass translates its copies). T6
     /// adds the routed-spline producer.
     pub splines: Vec<Option<Spline>>,
+    /// The same user splines as [`Layout::splines`], kept in the attribute's
+    /// own (untranslated) numbers.  `publish_nop_geometry` overwrites
+    /// `splines` with the emitted, translated copy (the `pos` attribute the
+    /// dot writer prints), while the emit walk still has to translate its own
+    /// copy from the raw numbers (C reads `ED_spl` once, after
+    /// `neato_translate`); without this cache a second emit pass after the
+    /// publish translates twice.  Producer: `layout::nop`'s
+    /// `nop_init_edges`.
+    pub user_splines: Vec<Option<Spline>>,
+    /// True once [`crate::render::plain::publish_nop_geometry`] has routed and
+    /// published the nop geometry.  The emit walk that runs afterwards for the
+    /// diagnostics (DEV-013) routes the edges again from the raw attributes;
+    /// C routed once, so the walk must not repeat the routing-time arrow-name
+    /// notice (splines.c:79) - the published pass already printed it.
+    pub geometry_published: bool,
     /// `ED_label(e)->pos` (types.h:548) — the edge label's placed center,
     /// printed as the edge `lp` attribute whenever the label exists
     /// (output.c:377-381; unlike the xlabels, C does not gate this read on

@@ -100,7 +100,7 @@ fn pt_to_line2(a: Pt, b: Pt, p: Pt) -> f64 {
 /// points are (nearly) in line, so the box can just absorb them.  The
 /// `+ MIN_POSITIVE` guard C reaches for through its `ptToLine2` denominator
 /// is the `bot == 0` arm here (degenerate segment: all points coincide).
-fn check_control_points(cp: &[Pt; 4]) -> bool {
+pub(crate) fn check_control_points(cp: &[Pt; 4]) -> bool {
     const HW: f64 = 2.0; // emit.c:738 — maximum distance away from line, in points
     let dis1 = pt_to_line2(cp[0], cp[3], cp[1]);
     let dis2 = pt_to_line2(cp[0], cp[3], cp[2]);
