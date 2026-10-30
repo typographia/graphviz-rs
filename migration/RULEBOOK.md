@@ -3924,3 +3924,19 @@ Ordered entry work, from the M0 ledger / final review:
   `attributes_escape_like_the_map_core`,
   `routing_notices_print_once_per_device`) and `canon_fuzz.rs`'s
   `generated_graphs_match_the_map_devices_byte_for_byte`.
+
+- 2026-10-31 **SVG-INLINE DEVICE** — `-Tsvg_inline` enters the byte contract.
+  C runs it through the svg engine and keys the standalone header on
+  `job->render.id != FORMAT_SVG_INLINE` (`emit_standalone_headers`,
+  gvrender_core_svg.c:61-63): the XML declaration, the stylesheet PI and the
+  DOCTYPE (:225-234) and the `xmlns`/`xmlns:xlink` pair on the `<svg>` tag
+  (:271-279) are dropped; every other byte is the svg page.  The port threads
+  an `inline` flag through `to_svg_compat`/`write_svg` and registers the
+  device on the same renderer, the 4pt pad and the svg known-colours table.
+  `-Tsvgz` stays out: it is the same page through zlib's deflate, and the
+  port has no dependencies to reproduce zlib's exact compressed bytes.
+  Verified: 803 legs (73 files x 11 engines, stdout + stderr + rc)
+  byte-identical; the five-format ten-engine sweep unchanged at 5 484/5 500;
+  `cargo test`, `--release -- --ignored` and clippy clean.  Pin:
+  `svg_c::svg_inline_drops_only_the_standalone_header` (4 sources x 4
+  engines, plus the byte-level header identity against `-Tsvg`).
