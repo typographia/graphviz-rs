@@ -20,8 +20,17 @@ ENGINES=("$@")
 [ ${#ENGINES[@]} -eq 0 ] && ENGINES=(patchwork)
 MINE="${MINE:-$HERE/../target/debug/dot}"
 REF="${REF:-$HERE/ref-root/bin/dot}"
-FORMATS=(svg canon dot plain gv)
+# SWEEP_FORMATS overrides the five-format default (e.g. the tk/fig/pic/pov
+# wave: SWEEP_FORMATS="tk fig pic pov").
+FORMATS=(${SWEEP_FORMATS:-svg canon dot plain gv})
 LIST="${LIST:-$HERE/corpus.list}"
+
+# REF_NONDET: formats whose reference bytes change per run.  tk prints C's %p
+# of &AGTAG(obj) in every "-tags {flag<type>ptr}" list, so three consecutive
+# reference runs give three md5s; the port prints a stable synthetic address.
+# These legs are compared with every 0x… token masked and counted as named
+# passes, never as byte-identical.
+REF_NONDET_FORMATS=(tk)
 
 # DEV-004: (engine format corpus-basename) triples whose reference output is
 # nondeterministic — five consecutive reference runs, five different outputs.
@@ -46,7 +55,19 @@ CRASH_FOR_CRASH=(
     "twopi|dot|custom-twopi-single-node-root.gv"
     "twopi|plain|custom-twopi-single-node-root.gv"
     "twopi|gv|custom-twopi-single-node-root.gv"
+    "twopi|tk|custom-twopi-single-node-root.gv"
+    "twopi|fig|custom-twopi-single-node-root.gv"
+    "twopi|pic|custom-twopi-single-node-root.gv"
+    "twopi|pov|custom-twopi-single-node-root.gv"
 )
+
+is_ref_nondet_format() {
+    local f
+    for f in "${REF_NONDET_FORMATS[@]}"; do
+        [ "$1" = "$f" ] && return 0
+    done
+    return 1
+}
 
 is_nondeterministic() {
     local key="$1|$2|$3"
@@ -69,7 +90,7 @@ is_crash_for_crash() {
 [ -x "$MINE" ] || { echo "port binary $MINE not found (build first)" >&2; exit 2; }
 [ -x "$REF" ] || { echo "reference $REF not found (bash build-ref.sh)" >&2; exit 2; }
 
-total=0; ok=0; skipped=0; crashed=0; failed=0
+total=0; ok=0; skipped=0; crashed=0; failed=0; nondet=0
 failures=()
 while IFS= read -r src; do
     # corpus.list lines are relative to cross-validate/ — resolve against
@@ -104,6 +125,15 @@ while IFS= read -r src; do
             fi
             "$REF" -K"$E" -T"$f" "$src" > /tmp/sweep_ref.$$ 2>/tmp/sweep_ref_err.$$; r1=$?
             "$MINE" -K"$E" -T"$f" "$src" > /tmp/sweep_mine.$$ 2>/tmp/sweep_mine_err.$$; r2=$?
+            if is_ref_nondet_format "$f"; then
+                # mask the object pointers before the byte compare
+                sed -i 's/0x[0-9a-f]*/0xPTR/g' /tmp/sweep_ref.$$ /tmp/sweep_mine.$$
+                if [ "$r1" = "$r2" ] && cmp -s /tmp/sweep_ref.$$ /tmp/sweep_mine.$$; then
+                    nondet=$((nondet+1))
+                    echo "PASS  (REF_NONDET named shape: object pointers masked): -K$E -T$f $base"
+                    continue
+                fi
+            fi
             if [ "$r1" = "$r2" ] && cmp -s /tmp/sweep_ref.$$ /tmp/sweep_mine.$$; then
                 ok=$((ok+1))
             else
@@ -117,7 +147,7 @@ while IFS= read -r src; do
 done < "$LIST"
 rm -f /tmp/sweep_ref.$$ /tmp/sweep_mine.$$ /tmp/sweep_ref_err.$$ /tmp/sweep_mine_err.$$
 
-echo "sweep_formats: $ok/$total byte-identical, $crashed CRASH_FOR_CRASH named passes, $skipped DEV-004 skips, $failed failures"
+echo "sweep_formats: $ok/$total byte-identical, $nondet REF_NONDET named passes, $crashed CRASH_FOR_CRASH named passes, $skipped DEV-004 skips, $failed failures"
 if [ "$failed" -gt 0 ]; then
     printf '  FAIL %s\n' "${failures[@]}"
     exit 1

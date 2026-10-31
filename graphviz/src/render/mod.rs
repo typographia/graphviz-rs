@@ -1,11 +1,37 @@
 //! Render-path helpers shared by the output formats.
 
+pub mod devfmt;
+pub mod fig;
 pub mod fmt;
+pub mod pic;
+pub mod pov;
+pub mod tk;
 pub mod json;
 pub mod map;
 pub mod plain;
 pub mod svg;
 pub mod xdot;
+
+/// C: `Bezier(V, t, NULL, NULL)` (utils.c:175-198) — de Casteljau, the form
+/// the devices' Bézier subdivision reads.  The polynomial spelling
+/// `a·V0 + b·V1 + c·V2 + d·V3` is algebraically equal but rounds differently,
+/// and a subdivision point that lands on a `%.0f` tie can then round the other
+/// way (probed: a rounded diamond's leftmost point, fig).
+pub(crate) fn bezier_at(v: &[(f64, f64); 4], t: f64) -> (f64, f64) {
+    let mut vtemp = [[(0.0, 0.0); 4]; 4];
+    for j in 0..4 {
+        vtemp[0][j] = v[j];
+    }
+    for i in 1..4 {
+        for j in 0..=(3 - i) {
+            vtemp[i][j] = (
+                (1.0 - t) * vtemp[i - 1][j].0 + t * vtemp[i - 1][j + 1].0,
+                (1.0 - t) * vtemp[i - 1][j].1 + t * vtemp[i - 1][j + 1].1,
+            );
+        }
+    }
+    vtemp[3][0]
+}
 
 /// C: `init_job_viewport`'s size fitting (emit.c:3376-3386) — the zoom a
 /// `size` graph attribute would apply to a drawing whose page box measures

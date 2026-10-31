@@ -212,16 +212,149 @@ pub enum Format {
     Imap,
     ImapNp,
     Ismap,
+    /// tk: the Tk canvas command stream (gvrender_core_tk.c).
+    Tk,
+    /// fig: the xfig 3.2 stream (gvrender_core_fig.c).
+    Fig,
+    /// pic: the troff pic stream (gvrender_core_pic.c).
+    Pic,
+    /// pov: the POV-Ray scene (gvrender_core_pov.c).
+    Pov,
     /// A recognized device whose renderer is not ported yet, carrying its
     /// spelling for the boundary diagnostic (`-Tps` names "ps").
     Other(&'static str),
+}
+
+/// The reference build's installed *device* plugins, in plugin-config order
+/// (gvplugin.c:275-355): the plugin's `typestr` and the package that
+/// provides it.  `gvplugin_list` walks this table; `gvplugin_load` walks it
+/// and then loads the entry's dependency through the *render* api, which is
+/// why the six vt names are listed but never load — their `cairo` dependency
+/// names no installed renderer.
+pub const DEVICE_PLUGINS: &[(&str, &str)] = &[
+    ("canon:dot", "core"),
+    ("cmap:map", "core"),
+    ("cmapx:map", "core"),
+    ("cmapx_np:map", "core"),
+    ("dot:dot", "core"),
+    ("dot_json:json", "core"),
+    ("eps:ps", "core"),
+    ("fig:fig", "core"),
+    ("gv:dot", "core"),
+    ("imap:map", "core"),
+    ("imap_np:map", "core"),
+    ("ismap:map", "core"),
+    ("json:json", "core"),
+    ("json0:json", "core"),
+    ("pic:pic", "core"),
+    ("plain:dot", "core"),
+    ("plain-ext:dot", "core"),
+    ("pov:pov", "core"),
+    ("ps:ps", "core"),
+    ("ps2:ps", "core"),
+    ("svg:svg", "core"),
+    ("svg_inline:svg", "core"),
+    ("svgz:svg", "core"),
+    ("tk:tk", "core"),
+    ("vt:cairo", "vt"),
+    ("vt-24bit:cairo", "vt"),
+    ("vt-4up:cairo", "vt"),
+    ("vt-6up:cairo", "vt"),
+    ("vt-8up:cairo", "vt"),
+    ("vt-8up2:cairo", "vt"),
+    ("xdot:xdot", "core"),
+    ("xdot1.2:xdot", "core"),
+    ("xdot1.4:xdot", "core"),
+    ("xdot_json:json", "core"),
+];
+
+/// The render-plugin *types* the same build installs (the first component of
+/// each render typestr).  A device entry whose dependency is outside this set
+/// cannot load: gvplugin_load(API_device) loads the dependency through
+/// API_render, and the dependency names a renderer type.
+const RENDER_TYPES: &[&str] = &[
+    "dot", "map", "json", "ps", "fig", "pic", "pov", "svg", "tk", "xdot",
+];
+
+/// `gvplugin_load(gvc, API_device, name, NULL)` (gvplugin.c:262-355) reduced
+/// to its verdict.  `name` splits at the first and second `':'` into type,
+/// dependency and package; an entry matches when the type is equal, the
+/// dependency is equal whenever both sides name one, and the package matches
+/// when the caller names one.  The match must then load: its dependency has
+/// to be an installed renderer type.
+pub fn device_plugin_loadable(name: &str) -> bool {
+    let mut parts = name.splitn(3, ':');
+    let ty = parts.next().unwrap_or("");
+    let dep = parts.next();
+    let pkg = parts.next();
+    DEVICE_PLUGINS.iter().any(|(typestr, package)| {
+        let mut e = typestr.splitn(2, ':');
+        let ety = e.next().unwrap_or("");
+        let edep = e.next();
+        if ety != ty {
+            return false;
+        }
+        if let (Some(d), Some(ed)) = (dep, edep)
+            && d != ed
+        {
+            return false;
+        }
+        if let Some(p) = pkg
+            && p != *package
+        {
+            return false;
+        }
+        match edep {
+            Some(d) => RENDER_TYPES.contains(&d),
+            None => true,
+        }
+    })
+}
+
+/// `gvplugin_list(gvc, API_device, str)` (gvplugin.c:358-417): the `':'` arm
+/// lists the matching entries as `typestr:package` (a case-insensitive type
+/// compare, and no match falls through), the plain arm lists one instance of
+/// every type.
+pub fn plugin_list(name: &str) -> String {
+    let (ty, has_colon) = match name.find(':') {
+        Some(i) => (&name[..i], true),
+        None => (name, false),
+    };
+    let mut out = String::new();
+    let mut new = true;
+    if has_colon {
+        for (typestr, package) in DEVICE_PLUGINS {
+            let ety = typestr.split(':').next().unwrap_or("");
+            if ty.is_empty() || ty.eq_ignore_ascii_case(ety) {
+                out.push(' ');
+                out.push_str(typestr);
+                out.push(':');
+                out.push_str(package);
+                new = false;
+            }
+        }
+    }
+    if new {
+        let mut last: Option<&str> = None;
+        for (typestr, _) in DEVICE_PLUGINS {
+            let ety = typestr.split(':').next().unwrap_or("");
+            if last != Some(ety) {
+                out.push(' ');
+                out.push_str(ety);
+            }
+            last = Some(ety);
+        }
+    }
+    out
 }
 
 impl Format {
     /// The device names, mapped exactly like `gvrender_select` picks a core:
     /// `dot` and `gv` share the dot core (`gvrender_core_dot.c:470-472`),
     /// `canon` marks layout not required, everything else has its own core.
+    /// A fully qualified name (`svg:svg:core`) selects by its type.
     pub fn parse(name: &str) -> Option<Format> {
+        let name = name.split(':').next().unwrap_or(name);
         match name {
             "canon" => Some(Format::Canon),
             "dot" => Some(Format::Dot),
@@ -235,20 +368,20 @@ impl Format {
             "cmapx_np" => Some(Format::CmapxNp),
             "dot_json" => Some(Format::DotJson),
             "eps" => Some(Format::Other("eps")),
-            "fig" => Some(Format::Other("fig")),
+            "fig" => Some(Format::Fig),
             "imap" => Some(Format::Imap),
             "imap_np" => Some(Format::ImapNp),
             "ismap" => Some(Format::Ismap),
             "json" => Some(Format::Json),
             "json0" => Some(Format::Json0),
-            "pic" => Some(Format::Other("pic")),
+            "pic" => Some(Format::Pic),
             "plain-ext" => Some(Format::PlainExt),
-            "pov" => Some(Format::Other("pov")),
+            "pov" => Some(Format::Pov),
             "ps" => Some(Format::Other("ps")),
             "ps2" => Some(Format::Other("ps2")),
             "svg_inline" => Some(Format::SvgInline),
             "svgz" => Some(Format::Other("svgz")),
-            "tk" => Some(Format::Other("tk")),
+            "tk" => Some(Format::Tk),
             "vt" => Some(Format::Other("vt")),
             "vt-24bit" => Some(Format::Other("vt-24bit")),
             "vt-4up" => Some(Format::Other("vt-4up")),
@@ -286,6 +419,10 @@ impl Format {
             Format::Imap => "imap",
             Format::ImapNp => "imap_np",
             Format::Ismap => "ismap",
+            Format::Tk => "tk",
+            Format::Fig => "fig",
+            Format::Pic => "pic",
+            Format::Pov => "pov",
             Format::Other(name) => name,
         }
     }
@@ -390,10 +527,49 @@ impl Job {
         // the device's `knowncolors` table (gvrender_resolve_color,
         // gvrender.c:188-210): only the SVG device has one, and it changes
         // which names reach colorxlate (see `color::resolve`)
-        crate::rich::color::set_device_known_colors(matches!(
-            self.format,
-            Format::Svg | Format::SvgInline
-        ));
+        // the device's color half: its `knowncolors` table and the
+        // `color_type` its resolve_color hook sees (gvrender.c:188-210)
+        // (knowncolors, color_type, GVDEVICE_DOES_TRUECOLOR,
+        //  GVRENDER_NO_WHITE_BG) — the last two are the device/render flag
+        // words emit_background reads (emit.c:1489-1499)
+        let (known, kind, truecolor, no_white_bg) = match self.format {
+            Format::Svg | Format::SvgInline => (
+                Some(crate::rich::color::KNOWN_COLORS),
+                crate::rich::color::ColorKind::RgbaByte,
+                true,
+                false,
+            ),
+            Format::Fig => (
+                Some(crate::rich::color::FIG_KNOWN_COLORS),
+                crate::rich::color::ColorKind::RgbaByte,
+                false,
+                false,
+            ),
+            Format::Pov => (
+                Some(crate::rich::color::POV_KNOWN_COLORS),
+                crate::rich::color::ColorKind::RgbaByte,
+                true,
+                true,
+            ),
+            // tk keeps every name as text; pic converts to HSVA and prints
+            // no colour at all
+            Format::Tk => (
+                None,
+                crate::rich::color::ColorKind::String,
+                false,
+                true,
+            ),
+            Format::Pic => (
+                None,
+                crate::rich::color::ColorKind::HsvaDouble,
+                false,
+                false,
+            ),
+            _ => (None, crate::rich::color::ColorKind::RgbaByte, false, false),
+        };
+        crate::rich::color::set_device_colors(crate::rich::color::DeviceColors { known, kind });
+        crate::rich::color::set_device_truecolor(truecolor);
+        crate::rich::color::set_device_no_white_bg(no_white_bg);
         // the renderer's own `default_pad` (gvrender_core_svg.c:817 declares
         // 4 points; the dot/xdot/json family declares none, gvrender_core_dot.c:781)
         crate::rich::set_device_pad(match self.format {
@@ -409,7 +585,11 @@ impl Job {
             | Format::CmapxNp
             | Format::Imap
             | Format::ImapNp
-            | Format::Ismap => crate::rich::DEFAULT_PAD,
+            | Format::Ismap
+            | Format::Tk
+            | Format::Fig
+            | Format::Pic
+            | Format::Pov => crate::rich::DEFAULT_PAD,
             _ => 0.0,
         });
         // the device's `default_dpi` (init_job_dpi, emit.c:3346-3347): 96 for
@@ -420,7 +600,11 @@ impl Job {
             | Format::CmapxNp
             | Format::Imap
             | Format::ImapNp
-            | Format::Ismap => 96.0,
+            | Format::Ismap
+            | Format::Tk => 96.0,
+            // fig's odd default (gvrender_core_fig.c:404-406); pic and pov
+            // keep the 72 that every non-map core gets
+            Format::Fig => 1440.0,
             _ => crate::rich::DEFAULT_DPI,
         });
         let mode = match self.format {
@@ -536,6 +720,45 @@ impl Job {
                     _ => crate::render::map::MapFormat::Ismap,
                 };
                 return crate::render::map::render_map(g, &rich, fmt, w);
+            }
+            Format::Tk | Format::Fig | Format::Pic | Format::Pov => {
+                // the text devices draw from the same display list the
+                // svg core does: the walk runs for its diagnostics and its
+                // primitives, then the device's own writer serialises them
+                crate::render::plain::publish_nop_geometry(g)?;
+                let rich = if g.layout.nop_level == 0 {
+                    crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot)
+                } else {
+                    crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Dot, false)
+                };
+                if rich.error_seen {
+                    self.diagnostics
+                        .borrow_mut()
+                        .record_count_only(crate::layout::DiagLevel::Err);
+                }
+                // pic reports an unknown PostScript font as an agerrorf: the
+                // bytes still print, the exit code folds to 1
+                let device_error = match self.format {
+                    Format::Tk => {
+                        crate::render::tk::render_tk(g, &rich, w)?;
+                        false
+                    }
+                    Format::Fig => {
+                        crate::render::fig::render_fig(g, &rich, w)?;
+                        false
+                    }
+                    Format::Pic => crate::render::pic::render_pic(g, &rich, w)?,
+                    _ => {
+                        crate::render::pov::render_pov(g, &rich, w)?;
+                        false
+                    }
+                };
+                if device_error {
+                    self.diagnostics
+                        .borrow_mut()
+                        .record_count_only(crate::layout::DiagLevel::Err);
+                }
+                return Ok(());
             }
             Format::Other(_) => {
                 return Err(io::Error::other(format!(

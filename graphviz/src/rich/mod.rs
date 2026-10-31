@@ -233,6 +233,11 @@ pub enum Prim {
         /// `span->size.x` — the advance width the xdot `T` op prints and no
         /// other device reads.
         width: f64,
+        /// span->yoffset_centerline -- the value already added into pos;
+        /// the writers whose core does not add it (tk, fig, pic, pov)
+        /// subtract it again.  0.1 * fontsize for a plain label, a flat 1
+        /// for an html table item (htmltable.c:178-181).
+        yoffset_centerline: f64,
     },
     /// `svg_begin_node`/`svg_begin_edge`/… with its `<title>`.
     Group {
@@ -324,6 +329,10 @@ pub struct PageInfo {
     /// device's page region, printed at `map_end_page` when the root carries
     /// a URL/tooltip.
     pub page_box: (Pt, Pt),
+    /// `job->dpi` — the device's default dpi (init_job_dpi, emit.c:3336-3353).
+    /// `scale` is `zoom * dpi / 72`, so this stays available when the
+    /// zoom is 0 (a `viewport` override) and the ratio would not be.
+    pub dpi: f64,
     /// `job->zoom` — the `size` attribute's fit factor (init_job_viewport,
     /// emit.c:3376-3386); 1 when no scale applies.  The page is `view` =
     /// zoom × the graph-units page box; the geometry stays in graph units
@@ -334,12 +343,58 @@ pub struct PageInfo {
     /// `job->scale` — `zoom × dpi / 72` (emit.c:3672-3673); the svg core
     /// prints it twice inside `scale(%g %g)`.
     pub scale: f64,
+    /// `job->canvasBox.LL` (init_job_pagination, emit.c:1290) in graph
+    /// units — the margin plus any centering.  `setup_page`'s translate
+    /// reads it, and the arm it takes depends on `GVRENDER_Y_GOES_DOWN`:
+    /// `translation` is the Y-down form the SVG family uses, while a device
+    /// without the flag (pic, pov) gets `translation_for(false)`.
+    pub canvas_ll: Pt,
     /// `job->rotation` — 90 under `rotate=90`/`orientation=l`/`landscape`
     /// (the svg core prints `rotate(-job->rotation)`, swaps the page axes,
     /// and the translate takes the rotated branch `-clip.UR`; probed: a
     /// 62×116pt drawing prints a 116×62pt page and
     /// `rotate(-90) translate(-58 112)`).
     pub rotation: i32,
+}
+
+impl PageInfo {
+    /// `setup_page`'s translate for a device that does (or does not)
+    /// declare `GVRENDER_Y_GOES_DOWN` (emit.c:1566-1582).  `translation` is
+    /// the Y-down form; the other arm flips the y term from `-clip.UR` to
+    /// `-clip.LL` (and, rotated, x from `-clip.UR` to `-clip.LL`).
+    pub fn translation_for(&self, y_down: bool) -> Pt {
+        if y_down {
+            return self.translation;
+        }
+        // C's rotated branch (emit.c:1567-1573) tests the flag only on x:
+        // y stays at -clip.UR.y - canvasBox.LL.y / zoom, the same value the
+        // Y-down form carries.  The unrotated branch (emit.c:1576-1582)
+        // tests it only on y.
+        if self.rotation != 0 {
+            return (
+                self.canvas_ll.0 / self.zoom - self.clip.0 .0,
+                self.translation.1,
+            );
+        }
+        (
+            self.translation.0,
+            self.canvas_ll.1 / self.zoom - self.clip.0 .1,
+        )
+    }
+
+    /// `gvrender_ptf_A` (gvrender.c:154-173): the device transform a
+    /// renderer without `GVRENDER_DOES_TRANSFORM` sees.  `devscale` is
+    /// dpi/72 with y negated under `Y_GOES_DOWN`, and `zoom` scales both.
+    pub fn ptf(&self, p: Pt, y_down: bool) -> Pt {
+        let t = self.translation_for(y_down);
+        let dev = self.dpi / 72.0;
+        let sy = if y_down { -dev } else { dev };
+        if self.rotation != 0 {
+            (-(p.1 + t.1) * self.zoom * dev, (p.0 + t.0) * self.zoom * sy)
+        } else {
+            ((p.0 + t.0) * self.zoom * dev, (p.1 + t.1) * self.zoom * sy)
+        }
+    }
 }
 
 /// The renderer-ready projection of one laid-out graph.
@@ -561,7 +616,7 @@ impl RichResult {
 /// the stdio buffer).  The port transcribes all three regimes: fits, the
 /// INVARIANT abort with the C anchor (DEV-009 crash-for-crash class, rc
 /// 101 vs C's 134), and the dot-less 49-byte truncation.
-fn print_double_into(out: &mut Vec<u8>, v: f64) {
+pub(crate) fn print_double_into(out: &mut Vec<u8>, v: f64) {
     if v > -0.005 && v < 0.005 {
         out.push(b'0');
         return;
@@ -2382,14 +2437,26 @@ fn edge_continuation(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
     )
 }
 
+/// `init_nop`'s success gate (neatoinit.c:527-533): every non-cluster node
+/// carries a parsed `pos`.  On failure `init_nop` returns before
+/// `nop_init_edges`, so nothing is routed and `ED_spl` reads NULL.
+fn nop_layout_ok(graph: &Graph) -> bool {
+    graph.iter_nodes().all(|(id, node)| {
+        graph.layout.pos_attr.get(id).copied().flatten().is_some()
+            || node.name.as_bytes().starts_with(b"cluster")
+    })
+}
+
 /// `ED_spl(e) != NULL` (types.h:545) — the gate `emit_begin_edge` puts on
 /// `gvrender_set_style` (emit.c:2725).  An engine that routes fills
 /// [`crate::cgraph::model::Layout::splines`]; patchwork routes nothing, so
 /// every edge reads NULL there and the style list never reaches the
 /// renderer.  The nop path routes render-side (the arcs and straight edges
-/// are built after this pass), so every nop edge has a spline.
+/// are built after this pass), so every nop edge has a spline — unless
+/// `init_nop` failed, in which case the render still happens but no edge
+/// was ever routed (probed: `-Knop2` on a graph without `pos`).
 fn edge_has_splines(graph: &Graph, ei: usize) -> bool {
-    graph.layout.nop_level > 0
+    (graph.layout.nop_level > 0 && nop_layout_ok(graph))
         || graph
             .layout
             .splines
@@ -3568,10 +3635,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     // port reads the same condition off the model: a non-`cluster` node
     // without a parsed `pos` is exactly `init_nop`'s failure, and
     // `gvc::layout` reports it without touching the graph.
-    let layout_ok = graph.iter_nodes().all(|(id, node)| {
-        graph.layout.pos_attr.get(id).copied().flatten().is_some()
-            || node.name.as_bytes().starts_with(b"cluster")
-    });
+    let layout_ok = nop_layout_ok(graph);
     // `nop_init_graphs` (neatoinit.c:455-495): the clusters that declared a
     // `bb` register in `GD_clust` order.  Collected here because emit_view's
     // cluster phase (emit.c:3513-3515) resolves every cluster's style, colors
@@ -3595,7 +3659,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     // left it at the canvas color (emit.c:1522), or at DEFAULT_FILL when
     // there is no canvas box (a transparent background, emit.c:1497)
     let page_fill = match &bg {
-        Some((fill, _)) => fill.clone(),
+        Some((fill, _, _)) => fill.clone(),
         None => Paint::Str(DEFAULT_FILL.into()),
     };
     let (mut nodes, mut edges) =
@@ -4137,7 +4201,7 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
     // left it at the canvas color (emit.c:1522), or at DEFAULT_FILL when
     // there is no canvas box (a transparent background, emit.c:1497)
     let page_fill = match &bg {
-        Some((fill, _)) => fill.clone(),
+        Some((fill, _, _)) => fill.clone(),
         None => Paint::Str(DEFAULT_FILL.into()),
     };
     let (mut nodes, mut edges) =
@@ -4643,6 +4707,14 @@ fn emit_clusters_prims(
         let peripheries = d.peripheries;
         let style = d.style.clone();
         let pen_paint = || d.pen.clone().unwrap_or_else(|| Paint::Str("none".into()));
+        // gvrender.c:524-604 gates every drawing call on
+        // `job->obj->pen != PEN_NONE`, and gvrender_set_style maps `invis`
+        // to PEN_NONE (gvrender.c:497).  A node and an edge short-circuit
+        // before their group (emit.c:1816-1821, :3056-3064), so a cluster is
+        // the one object whose box and label are suppressed here — its group,
+        // its CDraw role and its map anchor still emit (emit.c:3799-3803,
+        // :3923-3932).
+        let invisible = style.pen == Pen::None;
         let mut children: Vec<Prim> = Vec::new();
         // C reads these through agget(sg, ...), which walks the subgraph's
         // inheritance chain to the root (emit.c:3837-3850)
@@ -4668,7 +4740,10 @@ fn emit_clusters_prims(
         let ur = geom.bb.1;
         // gvrender_box (gvrender.c): LL, UL, UR, LR
         let box_pts = vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)];
-        if rounded {
+        if invisible {
+            // gvrender_polygon / gvrender_ellipse / gvrender_polyline /
+            // gvrender_textspan all return early on PEN_NONE
+        } else if rounded {
             // emit.c:3867-3880 — doPerim || filled; the pen goes transparent
             // when only the fill draws.  AF is C's corner order
             // (LL, LR, UR, UL), not the box order.
@@ -4772,7 +4847,9 @@ fn emit_clusters_prims(
                 subst: &subst,
             };
             children.push(Prim::Role(Role::CLabel));
-            emit_plain_label(&mut children, &label, scheme, Some(&ctx));
+            if !invisible {
+                emit_plain_label(&mut children, &label, scheme, Some(&ctx));
+            }
             children.push(Prim::Role(Role::CDraw));
         }
         // emit_clusters' anchor (emit.c:3799-3803, :3923-3932): it wraps the
@@ -5654,7 +5731,9 @@ fn paginate_view(
             (page_size_graph.0 - pad.0, page_size_graph.1 - pad.1),
         ),
         translation,
+        canvas_ll: canvas_box_ll,
         clip,
+        dpi,
         zoom,
         scale,
         rotation,
@@ -7042,13 +7121,35 @@ fn emit_node_prims(
     label.pos = n.coord;
 
     let (xsize, ysize) = node_scale(n);
-    let penwidth = n.style.drawn_penwidth(n.penwidth, n.penwidth_set);
-    let pen = n.style.pen();
+    // point_gencode (shapes.c:3255-3261) never hands the node's style list to
+    // gvrender_set_style: it passes the fixed `point_style` (`["invis"]` or
+    // `["filled"]`), so `bold`, `setlinewidth` and `dashed` never reach the
+    // pen.  The penwidth attribute is applied right after, and
+    // push_obj_state's default (PENWIDTH_NORMAL) otherwise stands.
+    let is_point = n.shape.name() == "point";
+    let (penwidth, pen) = if is_point {
+        (
+            if n.penwidth_set {
+                n.penwidth
+            } else {
+                PENWIDTH_NORMAL
+            },
+            if n.style.invisible {
+                Pen::None
+            } else {
+                Pen::Solid
+            },
+        )
+    } else {
+        (
+            n.style.drawn_penwidth(n.penwidth, n.penwidth_set),
+            n.style.pen(),
+        )
+    };
     let mut stroke = n.colors.stroke.clone();
     // point_gencode (shapes.c:3284-3299): `filled = true` unconditionally,
     // the fill from `findFillDflt(n, "black")` (the builder stashed it in
     // the fill slot)
-    let is_point = n.shape.name() == "point";
     // poly_gencode (shapes.c:3000-3004): striped/wedged force `filled = 1`
     // even though the shape's own style has no `filled` word
     let mut filled = is_point || n.style.filled || n.style.striped || n.style.wedged;
@@ -7402,6 +7503,7 @@ fn emit_plain_label(
                 fontsize: span.font.size,
                 color: pencolor.clone(),
                 width: span.size.0,
+                yoffset_centerline: span.yoffset_centerline,
             });
         }
         p_y -= span.size.1;
@@ -8514,6 +8616,7 @@ fn emit_html_txt(
                     font,
                     color: resolve_color_name(&color, scheme),
                     width: item.size.0,
+                    yoffset_centerline: yoffset,
                 });
             }
             p_x += item.size.0;
@@ -9252,26 +9355,29 @@ fn spline_bb(spl: &spline::Bezier) -> (Pt, Pt) {
 /// resolution — and its unknown-color warnings — runs in `emit_page`'s order,
 /// before the graph label, the clusters and every node/edge.  `None` means
 /// the page paints nothing (a truecolor device with `bgcolor=transparent`).
-fn background_paint(graph: &Graph) -> Option<(Paint, Option<Gradient>)> {
+fn background_paint(graph: &Graph) -> Option<(Paint, Paint, Option<Gradient>)> {
     let scheme = colorscheme_of(graph);
     let scheme = &scheme;
     let bgcolor = graph
         .attr(&[], AttrCat::Graph, "bgcolor")
         .unwrap_or("")
         .to_string();
-    let spec = if bgcolor.is_empty() {
+    // emit_background's two flags (emit.c:1482-1499): `dfltColor` marks the
+    // assumed-white case, which a NO_WHITE_BG device does not paint at all.
+    let mut dflt = bgcolor.is_empty();
+    let mut spec = if dflt {
         "white".to_string()
     } else {
         bgcolor.clone()
     };
-    // truecolor device: a transparent background paints nothing.  A device
-    // without truecolor rewrites it to white and still resolves the
-    // `transparent` pen (emit.c:1489-1497), so the unknown-color warning
-    // fires there.
-    if spec == "transparent" {
-        if !color::device_has_known_colors() {
-            let _ = color::resolve(scheme, "transparent");
-        }
+    // a device without truecolor rewrites `transparent` to white (and paints)
+    if !color::device_truecolor() && spec == "transparent" {
+        spec = "white".to_string();
+        dflt = true;
+    }
+    if (color::device_truecolor() && spec == "transparent")
+        || (color::device_no_white_bg() && dflt)
+    {
         return None;
     }
     // emit_background's gradient arm (emit.c:1497-1519): the canvas box is
@@ -9279,11 +9385,16 @@ fn background_paint(graph: &Graph) -> Option<(Paint, Option<Gradient>)> {
     // `style=radial` on the graph selects the radial form
     // (checkClusterStyle, emit.c:1504).
     let mut gradient = None;
-    let fill = if bgcolor.is_empty() {
+    // gvrender_set_pencolor(job, "transparent") always follows the fill
+    // (emit.c:1507, :1522-1523); in the gradient arm it sits between the fill
+    // and the second stop, so the warning order follows.
+    let pen;
+    let fill = if dflt {
         // the default white fill is special-cased in resolveColor (no
-        // warning possible), but the pen still resolves (emit.c:1522-1523)
-        let _ = color::resolve(scheme, "transparent");
-        Paint::Str("white".into())
+        // warning possible), but the pen still resolves
+        let fill = to_paint(color::resolve(scheme, "white"));
+        pen = to_paint(color::resolve(scheme, "transparent"));
+        fill
     } else if let Some((c0, c1, frac)) = find_stop_color(&spec) {
         // checkClusterStyle's flag read (emit.c:1508) — its return value is
         // dropped here, so only the flags matter
@@ -9292,9 +9403,7 @@ fn background_paint(graph: &Graph) -> Option<(Paint, Option<Gradient>)> {
             .iter()
             .any(|w| w.text == "radial");
         let fill = to_paint(color::resolve(scheme, &c0));
-        // gvrender_set_pencolor(job, "transparent") sits between the fill and
-        // the second stop (emit.c:1506-1510): the warning order follows
-        let _ = color::resolve(scheme, "transparent");
+        pen = to_paint(color::resolve(scheme, "transparent"));
         gradient = Some(Gradient {
             radial,
             stop: to_paint(color::resolve(
@@ -9307,13 +9416,10 @@ fn background_paint(graph: &Graph) -> Option<(Paint, Option<Gradient>)> {
         fill
     } else {
         let fill = to_paint(color::resolve(scheme, &spec));
-        // the flat arm resolves the pen right after the fill (emit.c:1522-1523);
-        // the SVG Prim carries it as a literal, but the resolution — and its
-        // unknown-color warning — still happens
-        let _ = color::resolve(scheme, "transparent");
+        pen = to_paint(color::resolve(scheme, "transparent"));
         fill
     };
-    Some((fill, gradient))
+    Some((fill, pen, gradient))
 }
 
 /// `emit_label`'s pen resolution for the root graph label (emit.c:1892):
@@ -9336,15 +9442,15 @@ fn graph_label_font_diag(graph: &Graph) {
 fn emit_background(
     out: &mut Vec<Prim>,
     clip: (Pt, Pt),
-    bg: Option<(Paint, Option<Gradient>)>,
+    bg: Option<(Paint, Paint, Option<Gradient>)>,
 ) {
-    let Some((fill, gradient)) = bg else { return };
+    let Some((fill, pen, gradient)) = bg else { return };
     let (ll, ur) = clip;
     out.push(Prim::Polygon {
         pts: vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)],
         style: Style {
             gradient,
-            ..Style::shape(fill, Paint::Str("transparent".into()), PENWIDTH_NORMAL, Pen::Solid)
+            ..Style::shape(fill, pen, PENWIDTH_NORMAL, Pen::Solid)
         },
         filled: true,
     });
@@ -9525,7 +9631,7 @@ fn emit_prefixed(
     nodes: &[NodeRt],
     edges: &[EdgeRt],
     clip: (Pt, Pt),
-    bg: Option<(Paint, Option<Gradient>)>,
+    bg: Option<(Paint, Paint, Option<Gradient>)>,
     prefix: Vec<Prim>,
     target: ImageTarget,
 ) -> Vec<Prim> {

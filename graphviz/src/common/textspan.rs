@@ -46,6 +46,89 @@ pub struct TextSpan {
 
 // ------------------------------------------------------------- LUT 宽度估算
 
+
+/// C: `PostscriptAlias` (textspan.h:43-53) reduced to the fields the ported
+/// renderers read: `family` (tk's `-font` family) and `xfig_code` (fig's
+/// font index).  C fills it from `ps_font_equiv.h` through
+/// `translate_postscript_fontname` (textspan.c:57-71).
+#[derive(Clone, Copy, Debug)]
+pub struct PsAlias {
+    pub name: &'static str,
+    pub family: &'static str,
+    pub xfig_code: i32,
+}
+
+/// C: `postscript_alias[]` (`ps_font_equiv.h`), in the table's own
+/// `strcasecmp` order — the binary search below depends on it.
+pub static PS_ALIASES: &[PsAlias] = &[
+    PsAlias { name: "AvantGarde-Book", family: "URW Gothic L", xfig_code: 4 },
+    PsAlias { name: "AvantGarde-BookOblique", family: "URW Gothic L", xfig_code: 5 },
+    PsAlias { name: "AvantGarde-Demi", family: "URW Gothic L", xfig_code: 6 },
+    PsAlias { name: "AvantGarde-DemiOblique", family: "URW Gothic L", xfig_code: 7 },
+    PsAlias { name: "Bookman-Demi", family: "URW Bookman L", xfig_code: 10 },
+    PsAlias { name: "Bookman-DemiItalic", family: "URW Bookman L", xfig_code: 11 },
+    PsAlias { name: "Bookman-Light", family: "URW Bookman L", xfig_code: 8 },
+    PsAlias { name: "Bookman-LightItalic", family: "URW Bookman L", xfig_code: 9 },
+    PsAlias { name: "Courier", family: "Courier", xfig_code: 12 },
+    PsAlias { name: "Courier-Bold", family: "Courier", xfig_code: 14 },
+    PsAlias { name: "Courier-BoldOblique", family: "Courier", xfig_code: 15 },
+    PsAlias { name: "Courier-Oblique", family: "Courier", xfig_code: 13 },
+    PsAlias { name: "Helvetica", family: "Helvetica", xfig_code: 16 },
+    PsAlias { name: "Helvetica-Bold", family: "Helvetica", xfig_code: 18 },
+    PsAlias { name: "Helvetica-BoldOblique", family: "Helvetica", xfig_code: 19 },
+    PsAlias { name: "Helvetica-Narrow", family: "Helvetica", xfig_code: 20 },
+    PsAlias { name: "Helvetica-Narrow-Bold", family: "Helvetica", xfig_code: 22 },
+    PsAlias { name: "Helvetica-Narrow-BoldOblique", family: "Helvetica", xfig_code: 23 },
+    PsAlias { name: "Helvetica-Narrow-Oblique", family: "Helvetica", xfig_code: 21 },
+    PsAlias { name: "Helvetica-Oblique", family: "Helvetica", xfig_code: 17 },
+    PsAlias { name: "NewCenturySchlbk-Bold", family: "Century Schoolbook L", xfig_code: 26 },
+    PsAlias { name: "NewCenturySchlbk-BoldItalic", family: "Century Schoolbook L", xfig_code: 27 },
+    PsAlias { name: "NewCenturySchlbk-Italic", family: "Century Schoolbook L", xfig_code: 25 },
+    PsAlias { name: "NewCenturySchlbk-Roman", family: "Century Schoolbook L", xfig_code: 24 },
+    PsAlias { name: "Palatino-Bold", family: "Palatino Linotype", xfig_code: 30 },
+    PsAlias { name: "Palatino-BoldItalic", family: "Palatino Linotype", xfig_code: 31 },
+    PsAlias { name: "Palatino-Italic", family: "Palatino Linotype", xfig_code: 29 },
+    PsAlias { name: "Palatino-Roman", family: "Palatino Linotype", xfig_code: 28 },
+    PsAlias { name: "Symbol", family: "Symbol", xfig_code: 32 },
+    PsAlias { name: "Times-Bold", family: "Times", xfig_code: 2 },
+    PsAlias { name: "Times-BoldItalic", family: "Times", xfig_code: 3 },
+    PsAlias { name: "Times-Italic", family: "Times", xfig_code: 1 },
+    PsAlias { name: "Times-Roman", family: "Times", xfig_code: 0 },
+    PsAlias { name: "ZapfChancery-MediumItalic", family: "URW Chancery L", xfig_code: 33 },
+    PsAlias { name: "ZapfDingbats", family: "Dingbats", xfig_code: 34 },
+];
+
+/// C: `translate_postscript_fontname` (textspan.c:65-71): a `strcasecmp`
+/// `bsearch` of the font's name, `None` for a non-PostScript name.
+pub fn postscript_alias(name: &str) -> Option<&'static PsAlias> {
+    let mut lo = 0usize;
+    let mut hi = PS_ALIASES.len();
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        match alias_cmp(name, PS_ALIASES[mid].name) {
+            std::cmp::Ordering::Equal => return Some(&PS_ALIASES[mid]),
+            std::cmp::Ordering::Less => hi = mid,
+            std::cmp::Ordering::Greater => lo = mid + 1,
+        }
+    }
+    None
+}
+/// `strcasecmp` over the alias names (ASCII folding, like the C `bsearch`).
+fn alias_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    let n = ab.len().min(bb.len());
+    for i in 0..n {
+        match ab[i]
+            .to_ascii_lowercase()
+            .cmp(&bb[i].to_ascii_lowercase())
+        {
+            std::cmp::Ordering::Equal => {}
+            other => return other,
+        }
+    }
+    ab.len().cmp(&bb.len())
+}
+
 /// C: `font_name_equal_permissive` —— 忽略大小写以及除 ASCII 字母外的全部
 /// 字符。例如 "timesroman"、"Times-Roman"、"times ROMAN"、"times_roman"、
 /// "tim8esroman" 彼此相等,但与 "Times New Roman" 不相等。

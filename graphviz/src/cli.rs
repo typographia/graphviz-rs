@@ -757,18 +757,13 @@ fn eprint_raw(text: &str) {
     let _ = std::io::stderr().write_all(&buf);
 }
 
-/// `gvjobs_output_langname`: whether `format` names an installed device. M0
-/// has no plugin configuration, so the reference build's list stands in for
-/// the plugin lookup — and every name on it must resolve to a
-/// [`gvc::Format`] (`gvc::Format::parse` maps it, kept in sync by a
-/// `nop_c.rs` test).
+/// `gvjobs_output_langname` (gvjobs.c:63-84): whether `format` names an
+/// installed device plugin.  The reference build's device table is modelled in
+/// [`gvc::DEVICE_PLUGINS`], so this is the same lookup `gvplugin_load` runs —
+/// including its verdict: the six vt names are listed by `gvplugin_list` but
+/// their `cairo` dependency names no renderer, so they never load.
 fn is_known_device(format: &str) -> bool {
-    // `filter` drops the empty first segment the pinned leading space produces,
-    // so an empty `-T` value cannot match
-    REFERENCE_DEVICES
-        .split(' ')
-        .filter(|d| !d.is_empty())
-        .any(|d| d == format)
+    gvc::device_plugin_loadable(format)
 }
 
 /// One input to read: a named file, or the stdin stream (`input_filenames[0]
@@ -1224,7 +1219,13 @@ pub fn run(argv: Vec<String>) -> i32 {
             // also with a closed stdin) and before any later `-V`/`-?`/`-q0`
             // is looked at — with no `Error: ` prefix, and `GvExitOnUsage`
             // exits 1.
-            eprintln!("Format: \"{val}\" not recognized. Use one of:{REFERENCE_DEVICES}");
+            // gvc.c:90-96 prints `gvplugin_list(gvc, API_device, format)` — the
+            // plain list for a name without ':', the matching
+            // `typestr:package` entries otherwise
+            eprintln!(
+                "Format: \"{val}\" not recognized. Use one of:{}",
+                gvc::plugin_list(&val)
+            );
             return 1;
         }
         Some(Termination::Engine(val)) => {

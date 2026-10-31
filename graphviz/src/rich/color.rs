@@ -22,28 +22,86 @@
 use super::color_names::COLOR_LIB;
 use std::cell::Cell;
 
+/// C: `color_type_t` — what `colorxlate` writes into `gvcolor_t`
+/// (gvplugin_render.h).  The device's `render_features.color_type` picks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorKind {
+    /// `COLOR_STRING`: the name is kept as text and printed verbatim (tk).
+    String,
+    /// `RGBA_BYTE`: four bytes (fig, pov, svg, the dot family).
+    RgbaByte,
+    /// `HSVA_DOUBLE`: four doubles (pic).  No ported writer prints them, but
+    /// the conversion still decides whether the name is known.
+    HsvaDouble,
+}
+
+/// The device half of `gvrender_resolve_color` (gvrender.c:188-210): the
+/// `knowncolors` table and the renderer's `color_type`.
+#[derive(Clone, Copy, Debug)]
+pub struct DeviceColors {
+    /// `render_features.knowncolors`: a case-insensitive hit leaves the
+    /// color a `COLOR_STRING` carrying the caller's spelling.
+    pub known: Option<&'static [&'static str]>,
+    pub kind: ColorKind,
+}
+
 thread_local! {
-    /// Whether the device in use declares a `knowncolors` table
-    /// (`gvrender_resolve_color`, gvrender.c:188-210).  SVG does
-    /// (`svg_knowncolors`); the dot/canon/plain devices leave it NULL, so
-    /// every name goes through `colorxlate` there.  The difference is only
-    /// observable through the unknown-color warning: under a colorscheme that
-    /// cannot resolve a known name (e.g. `colorscheme=nosuchscheme` +
-    /// `transparent`) the NULL-list devices warn and the SVG device does not.
-    static DEVICE_KNOWN_COLORS: Cell<bool> = const { Cell::new(true) };
+    /// The device in use (see [`DeviceColors`]).  The default is the SVG
+    /// device, whose `svg_knowncolors` table and `RGBA_BYTE` type the port's
+    /// first renderer needed; every format sets its own before rendering.
+    static DEVICE_COLORS: Cell<DeviceColors> = const {
+        Cell::new(DeviceColors {
+            known: Some(KNOWN_COLORS),
+            kind: ColorKind::RgbaByte,
+        })
+    };
+    /// `GVDEVICE_DOES_TRUECOLOR` (emit.c:1489-1497).  SVG and pov set it; the
+    /// text devices do not, so `bgcolor=transparent` becomes white there.
+    static DEVICE_TRUECOLOR: Cell<bool> = const { Cell::new(true) };
+    /// `GVRENDER_NO_WHITE_BG` (emit.c:1498-1499): a device that assumes white
+    /// paper skips the default-white page rectangle (tk, pov).
+    static DEVICE_NO_WHITE_BG: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Selects the device half of [`resolve`]; returns the previous setting.
-pub fn set_device_known_colors(v: bool) -> bool {
-    DEVICE_KNOWN_COLORS.with(|c| c.replace(v))
+pub fn set_device_colors(spec: DeviceColors) -> DeviceColors {
+    DEVICE_COLORS.with(|c| c.replace(spec))
 }
 
-/// Whether the active device declares `knowncolors`.  For the devices this
-/// build renders (SVG vs dot/canon/plain/gv) this is also the
-/// `GVDEVICE_DOES_TRUECOLOR` bit — the SVG device has both, the others
-/// neither — which `emit_background` needs (emit.c:1489-1497).
+/// The compatibility spelling: `true` = the SVG device (its table,
+/// `RGBA_BYTE`), `false` = no table, `RGBA_BYTE`.
+pub fn set_device_known_colors(v: bool) -> bool {
+    let prev = set_device_colors(DeviceColors {
+        known: if v { Some(KNOWN_COLORS) } else { None },
+        kind: ColorKind::RgbaByte,
+    });
+    prev.known.is_some()
+}
+
+/// Sets `GVDEVICE_DOES_TRUECOLOR`; returns the previous setting.
+pub fn set_device_truecolor(v: bool) -> bool {
+    DEVICE_TRUECOLOR.with(|c| c.replace(v))
+}
+
+/// Whether the active device declares `knowncolors`.
 pub fn device_has_known_colors() -> bool {
-    DEVICE_KNOWN_COLORS.with(|c| c.get())
+    DEVICE_COLORS.with(|c| c.get().known.is_some())
+}
+
+/// `GVDEVICE_DOES_TRUECOLOR` — `emit_background`'s test (emit.c:1489-1497).
+pub fn device_truecolor() -> bool {
+    DEVICE_TRUECOLOR.with(|c| c.get())
+}
+
+/// Sets `GVRENDER_NO_WHITE_BG`; returns the previous setting.
+pub fn set_device_no_white_bg(v: bool) -> bool {
+    DEVICE_NO_WHITE_BG.with(|c| c.replace(v))
+}
+
+/// `GVRENDER_NO_WHITE_BG` — `emit_background`'s default-white test
+/// (emit.c:1498-1499).
+pub fn device_no_white_bg() -> bool {
+    DEVICE_NO_WHITE_BG.with(|c| c.get())
 }
 
 /// C: `gvcolor_t` reduced to the two types the SVG device can hold
@@ -76,14 +134,14 @@ fn c_strcasecmp(a: &str, b: &str) -> std::cmp::Ordering {
 }
 
 /// C: `gvrender_comparestr` — the `bsearch` comparator over `knowncolors`.
-fn known_color_index(name: &str) -> Option<usize> {
-    // C: `bsearch` over a sorted array; the list below is C's own order
-    // (LANG_C sorted), so a plain binary search with `strcasecmp` matches.
+fn known_color_index(list: &[&str], name: &str) -> Option<usize> {
+    // C: `bsearch` over a sorted array; every table below is in C's own
+    // order (LANG_C sorted), so a plain binary search with `strcasecmp` matches.
     let mut lo = 0usize;
-    let mut hi = KNOWN_COLORS.len();
+    let mut hi = list.len();
     while lo < hi {
         let mid = (lo + hi) / 2;
-        match c_strcasecmp(name, KNOWN_COLORS[mid]) {
+        match c_strcasecmp(name, list[mid]) {
             std::cmp::Ordering::Equal => return Some(mid),
             std::cmp::Ordering::Less => hi = mid,
             std::cmp::Ordering::Greater => lo = mid + 1,
@@ -371,18 +429,60 @@ fn hsv2rgb(h: f64, s: f64, v: f64) -> (f64, f64, f64) {
 /// against the device's known colors and `colorxlate`.
 pub fn resolve(scheme: &ColorScheme, name: &str) -> GvColor {
     let first = name.split(':').next().unwrap_or(name);
-    if DEVICE_KNOWN_COLORS.with(|c| c.get()) && known_color_index(first).is_some() {
+    let spec = DEVICE_COLORS.with(|c| c.get());
+    if let Some(list) = spec.known
+        && known_color_index(list, first).is_some()
+    {
         // a known name skips colorxlate: the stored string is the caller's
         // buffer, i.e. the full list and the user's case
         return GvColor::String(std::borrow::Cow::Owned(name.to_string()));
     }
     let (color, ok) = colorxlate(scheme, first);
+    // COLOR_STRING keeps the name: colorxlate's string arm writes nothing
+    // (colxlate.c:267-270), so the caller's text is what the renderer prints
+    let color = match spec.kind {
+        ColorKind::String => GvColor::String(std::borrow::Cow::Owned(name.to_string())),
+        ColorKind::RgbaByte | ColorKind::HsvaDouble => color,
+    };
     // the set-color diagnostic (gvrender.c:190-210), once per name
     if !ok && crate::common::once(&format!("color {first}")) {
         crate::common::warn_stderr(&format!("{first} is not a known color.\n"));
     }
     color
 }
+
+/// C: `fig_knowncolors` (gvrender_core_fig.c:365-368), LANG_C sorted — the
+/// xfig device's `knowncolors`.
+pub static FIG_KNOWN_COLORS: &[&str] = &[
+    "black", "blue", "cyan", "green", "magenta", "red", "white", "yellow",
+];
+
+/// C: `pov_knowncolors` (gvrender_core_pov.c:47-175, `POV_COLORS`), LANG_C
+/// sorted — the names `colors.inc` defines, kept as strings by the pov device.
+pub static POV_KNOWN_COLORS: &[&str] = &[
+    "aquamarine", "bakerschoc", "black", "blue", "blueviolet", "brass",
+    "brightgold", "bronze", "bronze2", "brown", "cadetblue", "clear",
+    "coolcopper", "copper", "coral", "cornflowerblue", "cyan", "darkbrown",
+    "darkgreen", "darkolivegreen", "darkorchid", "darkpurple", "darkslateblue",
+    "darkslategray", "darkslategrey", "darktan", "darkturquoise", "darkwood",
+    "dkgreencopper", "dustyrose", "feldspar", "firebrick", "flesh",
+    "forestgreen", "gold", "goldenrod", "gray05", "gray10", "gray15",
+    "gray20", "gray25", "gray30", "gray35", "gray40", "gray45", "gray50",
+    "gray55", "gray60", "gray65", "gray70", "gray75", "gray80", "gray85",
+    "gray90", "gray95", "green", "greencopper", "greenyellow", "huntersgreen",
+    "indianred", "khaki", "lightblue", "light_purple", "lightsteelblue",
+    "lightwood", "limegreen", "magenta", "mandarinorange", "maroon",
+    "mediumaquamarine", "mediumblue", "mediumforestgreen", "mediumgoldenrod",
+    "mediumorchid", "mediumseagreen", "mediumslateblue", "mediumspringgreen",
+    "mediumturquoise", "mediumvioletred", "mediumwood", "med_purple", "mica",
+    "midnightblue", "navy", "navyblue", "neonblue", "neonpink",
+    "newmidnightblue", "newtan", "oldgold", "orange", "orangered", "orchid",
+    "palegreen", "pink", "plum", "quartz", "red", "richblue", "salmon",
+    "scarlet", "seagreen", "semiSweetChoc", "sienna", "silver", "skyblue",
+    "slateblue", "spicypink", "springgreen", "steelblue", "summersky", "tan",
+    "thistle", "turquoise", "verydarkbrown", "very_light_purple", "violet",
+    "violetred", "wheat", "white", "yellow", "yellowgreen",
+];
 
 /// C: `svg_knowncolors` (`gvrender_core_svg.c:732-773`), LANG_C sorted — the
 /// SVG device's `knowncolors`.

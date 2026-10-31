@@ -511,6 +511,7 @@ impl Collector<'_> {
             fontsize,
             color,
             width,
+            ..
         } = prim
         else {
             return;

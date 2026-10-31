@@ -458,3 +458,186 @@ fn generated_graphs_match_the_map_devices_byte_for_byte() {
     }
     assert!(compared > 0);
 }
+
+/// A graph whose objects carry the paint vocabulary the tk/fig/pic/pov
+/// devices read: named colours, #rrggbb, HSV triples, gradient fills,
+/// transparent, pen widths, the dash/dot/bold/invis styles, font families
+/// (including one outside pic's troff table, which drives its error path),
+/// and the shapes whose outline differs per device.
+fn gen_paint_graph(rng: &mut Rng) -> String {
+    let kind = rng.pick(&["digraph", "digraph", "graph"]);
+    let mut out = format!("{kind} {{\n");
+    if rng.below(10) < 5 {
+        out.push_str(&format!(
+            "  graph [bgcolor={}];\n",
+            rng.pick(&[
+                "\"white\"",
+                "\"#e0e0ff\"",
+                "\"transparent\"",
+                "\"0.1 0.2 0.8\"",
+            ])
+        ));
+    }
+    if rng.below(10) < 4 {
+        out.push_str(&format!(
+            "  graph [label={}, fontsize={}];\n",
+            rng.pick(&["\"G\"", "\"a b\"", "\"x\\ny\""]),
+            8 + rng.below(10)
+        ));
+    }
+    if rng.below(10) < 4 {
+        out.push_str(&format!(
+            "  node [fontname={}, fontsize={}];\n",
+            rng.pick(&["\"Times-Roman\"", "\"Helvetica\"", "\"Courier\""]),
+            8 + rng.below(12)
+        ));
+    }
+    let pool = ["a", "b", "c", "d", "e"];
+    let n_names = 2 + rng.below(4) as usize;
+    let names = rng.sample_strs(&pool, n_names);
+    let shapes = [
+        "box", "ellipse", "circle", "diamond", "polygon", "point", "plaintext", "record",
+        "doublecircle", "none",
+    ];
+    let fills = [
+        "\"red\"", "\"blue\"", "\"#80c0ff\"", "\"0.3 0.6 0.9\"", "\"transparent\"",
+        "\"lightgrey\"", "\"yellow\"", "\"green\"", "\"red:blue\"",
+    ];
+    let pens = [
+        "\"black\"", "\"red\"", "\"#204080\"", "\"0.1 0.9 0.4\"", "\"transparent\"",
+        "\"lightgrey\"",
+    ];
+    let styles = [
+        "filled", "\"filled,rounded\"", "\"filled,dashed\"", "dashed", "dotted", "bold",
+        "invis", "\"setlinewidth(3)\"", "\"filled,radial\"",
+    ];
+    for n in &names {
+        let mut attrs: Vec<String> = vec![format!("shape={}", rng.pick(&shapes))];
+        if rng.below(10) < 8 {
+            attrs.push(format!("fillcolor={}", rng.pick(&fills)));
+        }
+        if rng.below(10) < 7 {
+            attrs.push(format!("color={}", rng.pick(&pens)));
+        }
+        if rng.below(10) < 6 {
+            attrs.push(format!("style={}", rng.pick(&styles)));
+        }
+        if rng.below(10) < 4 {
+            attrs.push(format!("penwidth={}", 1 + rng.below(4)));
+        }
+        if rng.below(10) < 3 {
+            attrs.push(format!("fontcolor={}", rng.pick(&pens)));
+        }
+        if rng.below(10) < 3 {
+            attrs.push(format!("fontname={}", rng.pick(&["\"Times-Roman\"", "\"NonTroff\""])));
+        }
+        match rng.below(10) {
+            0 => attrs.push("label=\"one\\ntwo\"".to_string()),
+            1 => attrs.push("label=\"left\\lright\\l\"".to_string()),
+            2 => attrs.push("label=\"\"".to_string()),
+            _ => {}
+        }
+        out.push_str(&format!("  {n} [{}];\n", attrs.join(", ")));
+    }
+    for _ in 0..(1 + rng.below(4)) {
+        let t = rng.pick(&names);
+        let h = rng.pick(&names);
+        let mut attrs: Vec<String> = Vec::new();
+        if rng.below(10) < 7 {
+            attrs.push(format!("color={}", rng.pick(&pens)));
+        }
+        if rng.below(10) < 5 {
+            attrs.push(format!("style={}", rng.pick(&styles)));
+        }
+        if rng.below(10) < 4 {
+            attrs.push(format!("penwidth={}", 1 + rng.below(3)));
+        }
+        if rng.below(10) < 4 {
+            attrs.push(format!("arrowhead={}", rng.pick(&["normal", "none", "vee", "dot"])));
+        }
+        if rng.below(10) < 3 {
+            attrs.push(format!("arrowsize={}", 1 + rng.below(3)));
+        }
+        if rng.below(10) < 3 {
+            attrs.push("label=\"e\"".to_string());
+        }
+        let op = if *kind == "graph" { "--" } else { "->" };
+        if attrs.is_empty() {
+            out.push_str(&format!("  {t} {op} {h};\n"));
+        } else {
+            out.push_str(&format!("  {t} {op} {h} [{}];\n", attrs.join(", ")));
+        }
+    }
+    if rng.below(10) < 5 {
+        let cname = rng.pick(&["cluster_x", "cluster_y"]);
+        let n_members = 1 + rng.below(2) as usize;
+        let members: Vec<&str> = rng.sample_strs(&names, n_members);
+        out.push_str(&format!(
+            "  subgraph {cname} {{ label={}; bgcolor={}; style={}; {} }}\n",
+            rng.pick(&["\"c\"", "\"\""]),
+            rng.pick(&["\"#ffeedd\"", "\"transparent\"", "\"lightblue\""]),
+            rng.pick(&["filled", "dashed", "invis"]),
+            members.join("; ")
+        ));
+    }
+    out.push_str("}\n");
+    out
+}
+
+/// Replaces every 0x-hex run with 0xPTR: tk's -tags carry %p of the drawing
+/// object, so the digits are addresses, not layout.
+fn mask_pointers(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'0' && i + 1 < bytes.len() && (bytes[i + 1] == b'x' || bytes[i + 1] == b'X') {
+            let mut j = i + 2;
+            while j < bytes.len() && (bytes[j] as char).is_ascii_hexdigit() {
+                j += 1;
+            }
+            if j > i + 2 {
+                out.push_str("0xPTR");
+                i = j;
+                continue;
+            }
+        }
+        out.push(bytes[i] as char);
+        i += 1;
+    }
+    out
+}
+
+#[test]
+#[ignore = "oracle differential fuzz; run in the wave gate"]
+fn generated_graphs_match_the_paint_devices_byte_for_byte() {
+    let Some(dot) = oracle() else { return };
+    let mine = std::path::PathBuf::from(env!("CARGO_BIN_EXE_dot"));
+    let mut compared = 0usize;
+    for seed in 0..60u64 {
+        let src = gen_paint_graph(&mut Rng::new(0x5EED_9A17 + seed));
+        for f in ["tk", "fig", "pic", "pov"] {
+          for e in ["dot", "neato", "fdp", "nop2"] {
+            let args = ["-K", e, &format!("-T{f}")];
+            let (mo, me, mc) = run_bin(&mine, &args, &src);
+            let (ro, re, rc) = run_bin(&dot, &args, &src);
+            let (mo, ro) = (
+                mask_pointers(&String::from_utf8_lossy(&mo)),
+                mask_pointers(&String::from_utf8_lossy(&ro)),
+            );
+            let (me, re) = (
+                String::from_utf8_lossy(&me).to_string(),
+                String::from_utf8_lossy(&re).to_string(),
+            );
+            assert_eq!(
+                (mo, me, mc),
+                (ro, re, rc),
+                "paint fuzz divergence: seed {seed} {args:?}\n{src}"
+            );
+            compared += 1;
+          }
+        }
+    }
+    eprintln!("paint fuzz: {compared} device comparisons byte-exact");
+    assert!(compared > 0);
+}
