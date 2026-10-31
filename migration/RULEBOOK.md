@@ -3940,3 +3940,106 @@ Ordered entry work, from the M0 ledger / final review:
   `cargo test`, `--release -- --ignored` and clippy clean.  Pin:
   `svg_c::svg_inline_drops_only_the_standalone_header` (4 sources x 4
   engines, plus the byte-level header identity against `-Tsvg`).
+
+- 2026-10-31 **TK / FIG / PIC / POV DEVICES + THE `vt*` PLUGIN TRAP** — the
+  last four output cores enter the byte contract, and the device registry
+  learns to reproduce `gvplugin_load`'s failure modes.
+  *Plugin semantics* (`gvplugin.c:262-417`): a device name splits at `:` into
+  type / dependency / package.  `gvplugin_list` has two arms — with a `:` it
+  prints the `typestr:package` of every matching entry (case-insensitive type
+  compare, duplicates skipped, falling through to the plain arm when nothing
+  matched); without one it prints one instance of every type, in plugin-config
+  order.  `gvplugin_load` resolves the name and then loads the *dependency*
+  through `API_render`: `vt` and its five siblings declare `cairo`, which is
+  not an installed render type, so the six names are listed by
+  `gvplugin_list` yet never load — `Format: "vt" not recognized. Use one of:
+  <full list>`, and for any name containing `:`,
+  `Format: "vt:cairo" not recognized. Use one of: vt:cairo:vt`.  A
+  fully-qualified `svg:svg:core` / `json:json:core` / `fig:fig:core` does
+  load and render (probed byte counts), while `Svg:svg:core`,
+  `svg:SVG:core` and `svg:svg:CORE` do not (type compare is
+  case-insensitive, the package compare is not).  The port models this with
+  `DEVICE_PLUGINS` (34 entries, plugin-config order),
+  `device_plugin_loadable` and `plugin_list`; `Format::parse` now takes the
+  text before the first `:`, so `-Tfig:fig:core` renders fig.
+  *Object-state contract*: `emit_background` (emit.c:1476-1524) leaves the
+  page `pencolor` at the resolved `transparent` (rgba 255,255,255,254) and
+  `fillcolor` at the resolved background; every node/edge/cluster
+  `push_obj_state` inherits them (emit.c:108-130), so an unfilled shape's
+  displayed pen/fill in fig and pov is the *inherited page* pair.
+  `span->yoffset_centerline` (0.1 × fontsize for a plain span,
+  htmltable.c:178-181 flat 1 for a non-simple table) is added only by the
+  svg/ps/dot cores: tk, fig, pic and pov subtract it from `Prim::Text.pos`
+  before placing the text.  The model stores one `char` per input byte, so
+  `devfmt::push_latin1` writes one byte per `char` and `puts_nonascii`
+  iterates `chars()` (`%03o` of the sign-extended byte), which is what keeps
+  a non-ASCII label from being re-encoded as UTF-8.
+  *tk*: `GVRENDER_Y_GOES_DOWN | GVRENDER_NO_WHITE_BG`, `COLOR_STRING` (the
+  fourth colour slot is the index into `color_lst`), `-tags {<flag><type>0x%p}`
+  carries the object's address → REF_NONDET: the port prints a synthetic
+  stable address and the sweep masks `0x[0-9a-f]*` before comparing.
+  *fig*: `EMIT_COLORS | GVRENDER_Y_GOES_DOWN`, pad 4, dpi 1440,
+  `RGBA_BYTE`, known colours `{black,blue,cyan,green,magenta,red,white,yellow}`.
+  The `emit_colors` pre-pass prints `0 <idx> #rrggbb` for every colour the
+  draw will name, so a draw-time `COLOR_STRING` for a non-`figcolor` name
+  (lightgrey, the transparent placeholders) resolves through `colorxlate` to
+  a slot ≥ 32.  `Depth` is 1 in a node, 0 in an edge, 2 otherwise;
+  `fig_bezier` uses a literal `fill_color = 0` for an open spline;
+  `fig_textspan`'s `length` is `strlen(span->str)`.  The `# Title:` line
+  prints `agnameof(obj->u.g)` verbatim (`%1` for an anonymous graph), and
+  `comment` prints before `#FIG 3.2`.
+  *pic*: `HSVA_DOUBLE`, pad 4, dpi 72, no y-down, and **no** `TRANSPARENT`
+  colour list at all — so the `.PS` preamble takes the "10th Edition" arm
+  (`boxrad > 1.0 && dashwid > 0.075`) and `setfillval Y fillval = Y`.  A
+  font outside its troff table goes through `agerrorf`, i.e.
+  `Error: dot pic plugin: <name> is not a troff font` with no `Warning:`
+  prefix.
+  *pov*: `GVDEVICE_DOES_TRUECOLOR | GVRENDER_NO_WHITE_BG |
+  GVRENDER_DOES_TRANSFORM | DOES_LAYERS | DOES_MAP_*`, pad 4, dpi 72,
+  `RGBA_BYTE`.  `layerz` starts at 0, clusters stay at −2, edges sit at −5
+  for their duration, text at −9, ellipse −6, bezier −4, polygon −2,
+  polyline −6.  `pov_color_as_str` renames `red`/`green`/`blue` to
+  `Red`/`Green`/`Blue` and prints `RGB_TRANSPARENT` / `RGB` / `RGB255`
+  per the known-colour table; the `TRANSPARENT` list is present, so the sky
+  block uses `color_map { [0.05 …] }`.
+  *Four general rules the fuzz forced out*: (1) `gvrender_polygon`,
+  `gvrender_ellipse`, `gvrender_beziercurve`, `gvrender_polyline` and
+  `gvrender_textspan` all return early on `job->obj->pen == PEN_NONE`
+  (gvrender.c:520-604, :414-427), and `gvrender_set_style` maps `invis` to
+  `PEN_NONE` (:497).  A node and an edge short-circuit before their group, so
+  the *cluster* is the one object whose box and label vanish under
+  `style=invis` while its group, its `CDraw` role and its map anchor still
+  emit.  (2) `point_gencode` (shapes.c:3255-3261) never hands the node's
+  style list to `gvrender_set_style` — it passes the fixed `point_style`
+  (`["invis"]` or `["filled"]`), so `bold`, `setlinewidth` and `dashed`
+  never reach a `shape=point` pen; only the `penwidth` attribute does, and
+  otherwise `push_obj_state`'s 1.0 stands.  (3) `Bezier` (utils.c:175-198) is
+  de Casteljau, not the polynomial `a·V0 + b·V1 + c·V2 + d·V3`: the two are
+  algebraically equal but round differently, and a subdivision point that
+  lands on a `%.0f` tie then rounds the other way (probed: a rounded
+  diamond's leftmost point, `192` against `193`).  (4) `ED_spl(e) != NULL`
+  is what gates `emit_begin_edge`'s `gvrender_set_style` (:2725): the nop
+  path routes render-side, so every nop edge has a spline — unless
+  `init_nop` failed (a non-cluster node without `pos`), in which case
+  nothing was routed and the style list never reaches the renderer
+  (`nop_layout_ok`).
+  Also: `setup_page`'s rotated branch tests `GVRENDER_Y_GOES_DOWN` only on x
+  and the unrotated branch only on y (emit.c:1566-1582) — C's rotated y has no
+  flag test — so `translation_for(y_down)` flips only the flag-tested term.
+  fig's `%.0f` sites must print the raw double (the `fmt` module reproduces
+  glibc's half-to-even), not `f64::round`, which is half-away-from-zero.
+  Verified: hand legs for all four formats byte-identical (tk after masking
+  `0x…`); the 100-file corpus 100/100 byte-identical per format for fig, pic
+  and pov and 100/100 for tk after masking; the four-format sweep (100 files ×
+  4 formats × 10 engines) 300/400 byte-identical + 100 REF_NONDET named
+  passes per engine, `-Ktwopi` 297/400 + 99 REF_NONDET + 4 CRASH_FOR_CRASH,
+  0 failures; the five-format ten-engine sweep unchanged at 499/500 with the
+  one DEV-004 skip; the new paint fuzz
+  (`generated_graphs_match_the_paint_devices_byte_for_byte`, 60 seeds × 4
+  formats × 4 engines = 960 legs, stdout + stderr + exit code) byte-identical;
+  `cargo test`, `cargo test --release -- --ignored` and
+  `cargo clippy --all-targets` clean.  `sweep_formats.sh` gained
+  `SWEEP_FORMATS`, the `REF_NONDET_FORMATS` mask and the four twopi crash
+  rows.  Still out: `ps`/`ps2`/`eps`/`svgz`, and the runtime plugin
+  registry unification.
+
