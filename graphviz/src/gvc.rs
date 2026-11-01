@@ -328,26 +328,6 @@ pub fn device_plugin_loadable(name: &str) -> bool {
     })
 }
 
-/// C's `parse_layers` (emit.c:1035-1080): the `layers` attribute split on
-/// every character of `layersep` (default `":."`).  `None` when the
-/// attribute is absent — one implicit layer.  `Some(0)` means the string
-/// tokenised to nothing, and C then emits no page at all (`firstlayer` sets
-/// `layerNum = 1`, `validlayer` compares `1 <= 0`).
-///
-/// The port does not implement the layer machinery (`firstlayer`/`nextlayer`,
-/// `node_in_layer`, `gvrender_begin_layer`), so a count other than one is a
-/// loud boundary rather than a silently different page.
-pub fn layer_count(g: &Graph) -> Option<usize> {
-    let raw = g.attr(&[], crate::cgraph::model::AttrCat::Graph, "layers")?;
-    let sep = g
-        .attr(&[], crate::cgraph::model::AttrCat::Graph, "layersep")
-        .unwrap_or(":.");
-    Some(
-        raw.split(|c: char| sep.contains(c))
-            .filter(|t| !t.is_empty())
-            .count(),
-    )
-}
 /// `gvplugin_list(gvc, API_device, str)` (gvplugin.c:358-417): the `':'` arm
 /// lists the matching entries as `typestr:package` (a case-insensitive type
 /// compare, and no match falls through), the plain arm lists one instance of
@@ -657,6 +637,19 @@ impl Job {
             Format::Fig => 1440.0,
             _ => crate::rich::DEFAULT_DPI,
         });
+        // gvRenderJobs' init_layering (emit.c:4218): the `layers` token list
+        // and `layerselect` resolution, whose warnings precede the pagedir
+        // one.  The pipeline re-reads the same attributes without warning.
+        crate::rich::layers::Layers::announce(g);
+        // GVDEVICE_DOES_LAYERS: only the svg family and pov declare it
+        // (gvrender_core_svg.c:817,824; gvrender_core_pov.c:735).  The rest
+        // warn and print one page (firstlayer, emit.c:1138-1165).
+        crate::rich::set_device_layers(matches!(
+            self.format,
+            Format::Svg | Format::SvgInline | Format::Svgz | Format::Pov
+        ));
+        // job->output_langname — the name firstlayer's warning prints
+        crate::rich::set_output_langname(self.format.name());
         let mode = match self.format {
             Format::Canon => write::Mode::Canon,
             // FORMAT_DOT's `dot_begin_graph` hook (gvrender_core_dot.c:404):
@@ -704,10 +697,14 @@ impl Job {
                 // core runs, minus attach_attrs_and_arrows' tail
                 crate::render::plain::publish_nop_geometry(g)?;
                 crate::render::plain::attach_attrs(g, self.y_invert);
+                // the device walks its layers even though the dump is the
+                // model, so firstlayer's warning still prints
+                crate::rich::announce_layer_support(g);
                 return crate::render::json::render_json(g, w, false);
             }
             Format::DotJson => {
                 // LAYOUT_NOT_REQUIRED (gvrender_core_json.c:778): no attach
+                crate::rich::announce_layer_support(g);
                 return crate::render::json::render_json(g, w, false);
             }
             Format::Json => {
@@ -719,13 +716,22 @@ impl Job {
                 // twice; the clone's error counter is its own, so only the
                 // warnings double.
                 crate::render::plain::publish_nop_geometry(g)?;
+                // json_begin_graph's re-render is an xdot job, so its
+                // firstlayer warning names "xdot"; the json job's own emit
+                // pass then names "json" (gvrender_core_json.c:44-52)
+                // the clone is its own GVC, so init_layering runs a second
+                // time before either job renders (emit.c:4218)
+                crate::rich::layers::Layers::announce(g);
+                crate::rich::set_output_langname("xdot");
                 self.json_clone_pass(g);
+                crate::rich::set_output_langname("json");
                 self.attach_xdot(g, None)?;
                 return crate::render::json::render_json(g, w, true);
             }
             Format::XdotJson => {
                 // no layout, no generation: only the input's own _draw_
                 // attributes reach the operation arrays
+                crate::rich::announce_layer_support(g);
                 return crate::render::json::render_json(g, w, true);
             }
             Format::Xdot | Format::Xdot12 | Format::Xdot14 => {

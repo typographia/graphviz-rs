@@ -78,11 +78,16 @@ pub fn render_pic(graph: &Graph, rich: &RichResult, w: &mut dyn io::Write) -> io
         p.comment(c);
     }
     p.begin_graph(graph);
-    p.begin_page();
-    for prim in &rich.prims {
-        p.prim(prim);
+    // `layers=""` tokenises to zero layers, so `validlayer` is false for
+    // every layer number and C emits no page at all (emit.c:1150-1153) —
+    // only the graph's own header and footer reach the file
+    if !rich.layers.is_empty() {
+        p.begin_page();
+        for prim in &rich.prims {
+            p.prim(prim);
+        }
+        p.end_page();
     }
-    p.end_page();
     p.end_graph();
     w.write_all(&p.out)?;
     Ok(p.error)

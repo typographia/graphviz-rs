@@ -323,6 +323,12 @@ pub fn render_map(
     format: MapFormat,
     w: &mut dyn io::Write,
 ) -> io::Result<()> {
+    // `layers=""` tokenises to zero layers, so `validlayer` is false for
+    // every layer number and C emits no page — and the map block is written
+    // per page (map_begin_page/map_end_page), so the file stays empty
+    if rich.layers.is_empty() {
+        return Ok(());
+    }
     let ctx = Ctx {
         format,
         page: &rich.page,

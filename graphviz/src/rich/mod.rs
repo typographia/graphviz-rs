@@ -25,6 +25,7 @@
 
 pub mod color;
 pub mod color_names;
+pub mod layers;
 pub mod spline;
 
 // M1 T1.5 (design §4): the shape/port/label-measure stack, the HTML-like
@@ -397,6 +398,24 @@ impl PageInfo {
     }
 }
 
+/// One layer's page: what `emit_page` builds inside a single
+/// `gvrender_begin_layer`/`gvrender_end_layer` pair (emit.c:3711-3718).
+///
+/// Only devices with `GVDEVICE_DOES_LAYERS` ever see more than one; every
+/// other format renders `RichResult::prims` alone, exactly as C does after
+/// `firstlayer` collapses the walk to one page.
+#[derive(Clone, Debug)]
+pub struct LayerPage {
+    /// `layerIDs[layerNum]` — the `<g id="…" class="layer">` name
+    pub id: String,
+    /// `job->layerNum`, 1-based
+    pub num: usize,
+    /// the page group's id: `getObjId(root)` with `layerPagePrefix` in front
+    /// on every layer past the first (`b_graph0`)
+    pub graph_id: String,
+    pub prims: Vec<Prim>,
+}
+
 /// The renderer-ready projection of one laid-out graph.
 pub struct RichResult {
     pub page: PageInfo,
@@ -425,6 +444,13 @@ pub struct RichResult {
     /// `class="graph"` (svg_print_id_class, gvrender_core_svg.c:98-114)
     pub graph_class: Option<String>,
     pub prims: Vec<Prim>,
+    /// Every layer's page, in walk order.  One entry for an ordinary job; two
+    /// or more only when the device declares `GVDEVICE_DOES_LAYERS`; empty
+    /// when `layers` tokenises to nothing and C emits no page at all.
+    pub layers: Vec<LayerPage>,
+    /// `job->numLayers` — the `n` in pov's `begin_layer: <id>, i/n` and the
+    /// bound the object filters compare against.
+    pub layer_total: usize,
 }
 
 impl RichResult {
@@ -526,9 +552,42 @@ impl RichResult {
                 b"\" xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n",
             );
         }
-        // svg_begin_page
+        // gvrender_begin_layer/end_layer (emit.c:3711-3718): a device with
+        // GVDEVICE_DOES_LAYERS wraps each page in
+        // `<g id="<layer>" class="layer">` when it walks more than one
+        // (svg_begin_layer, gvrender_core_svg.c:290-305)
+        let multi = self.layers.len() > 1;
+        for layer in &self.layers {
+            if multi {
+                out.extend_from_slice(b"<g id=\"");
+                escape_xml(out, &layer.id, false, true, true);
+                out.extend_from_slice(b"\" class=\"layer\">\n");
+            }
+            // svg_begin_node's `idx` (gvrender_core_svg.c:355-364): on a
+            // layer past the first every node group's id gains `_<layer>` on
+            // top of the layerPagePrefix it already carries.  The FIRST layer
+            // never gets it, even when the device wraps it.
+            let idx = (layer.num > 1).then_some(layer.id.as_str());
+            self.write_page(out, &layer.graph_id, &layer.prims, idx);
+            if multi {
+                out.extend_from_slice(b"</g>\n");
+            }
+        }
+        out.extend_from_slice(b"</svg>\n");
+    }
+
+    /// `emit_begin_page` + the page's objects + `emit_end_page`
+    /// (emit.c:3595-3665): one `<g class="graph">` group, closed before the
+    /// next layer opens.
+    fn write_page(
+        &self,
+        out: &mut Vec<u8>,
+        graph_id: &str,
+        prims: &[Prim],
+        layer_idx: Option<&str>,
+    ) {
         out.extend_from_slice(b"<g id=\"");
-        escape_xml(out, &self.graph_id, false, true, true);
+        escape_xml(out, graph_id, false, true, true);
         out.extend_from_slice(b"\" class=\"graph");
         if let Some(cls) = &self.graph_class {
             out.push(b' ');
@@ -551,9 +610,12 @@ impl RichResult {
         if let Some(comment) = &self.comment {
             write_comment(out, comment);
         }
-        if let Some((id, href, tooltip, target)) = &self.graph_map {
+        // gvrender_begin_anchor uses `obj->id`, i.e. the PAGE's id — on a
+        // layer past the first that is the prefixed `b_graph0`, so the
+        // anchor reads `a_b_graph0` (emit.c:3607-3612, :3648-3665)
+        if let Some((_, href, tooltip, target)) = &self.graph_map {
             out.extend_from_slice(b"<g id=\"a_");
-            escape_xml(out, id, false, true, true);
+            escape_xml(out, graph_id, false, true, true);
             out.extend_from_slice(b"\"><a");
             if let Some(href) = href.as_deref().filter(|h| !h.is_empty()) {
                 out.extend_from_slice(b" xlink:href=\"");
@@ -575,11 +637,12 @@ impl RichResult {
         // C's gradient counters are file-scope statics; the thread-local
         // mirror continues them across graphs exactly as the reference does
         let mut st = SvgState {
-            obj_id: Some(self.graph_id.clone()),
+            obj_id: Some(graph_id.to_string()),
             rotation: self.page.rotation,
+            layer_idx: layer_idx.map(str::to_string),
             ..SvgState::default()
         };
-        for prim in &self.prims {
+        for prim in prims {
             // emit_graph's anchor closes after the background AND the root
             // graph label (emit.c:3664-3665); the marker rides the prefix
             if matches!(prim, Prim::CloseGraphAnchor) {
@@ -591,7 +654,7 @@ impl RichResult {
             // every top-level primitive draws inside `<g id="graph0">`
             write_prim(out, prim, &mut st);
         }
-        out.extend_from_slice(b"</g>\n</svg>\n");
+        out.extend_from_slice(b"</g>\n");
     }
 }
 
@@ -808,6 +871,11 @@ struct SvgState {
     /// `job->rotation` — the image writer's rotated branch
     /// (gvloadimage_core.c:68-79) is the only primitive that reads it
     rotation: i32,
+    /// `job->layerNum > 1` — `svg_begin_node`'s `idx`
+    /// (gvrender_core_svg.c:355-364): a node's `<g id>` gains `_<layer>`
+    /// on every layer past the first.  Only nodes: `svg_begin_edge` and
+    /// `svg_begin_cluster` pass NULL.
+    layer_idx: Option<String>,
 }
 
 impl SvgState {
@@ -1312,6 +1380,11 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim, st: &mut SvgState) {
         } => {
             out.extend_from_slice(b"<g id=\"");
             escape_xml(out, id, false, true, true);
+            // svg_begin_node's idx (gvrender_core_svg.c:355-364): nodes only
+            if (class == "node" || class.starts_with("node ")) && st.layer_idx.is_some() {
+                out.push(b'_');
+                escape_xml(out, st.layer_idx.as_deref().unwrap_or(""), false, true, true);
+            }
             out.extend_from_slice(b"\" class=\"");
             out.extend_from_slice(class.as_bytes());
             out.extend_from_slice(b"\">\n");
@@ -3620,9 +3693,17 @@ fn setup_objects(
 pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool) -> RichResult {
     // a new render job: job->loadimage.engine starts empty
     reset_loadimage_engine();
+    // gvRenderJobs -> init_layering (emit.c:4218) runs once per graph, before
+    // any job: the `layers` token list, `layerselect`, and the layersep
+    // conflict warning all come from here
+    let layers = layers::Layers::parse(graph);
     // gvRenderJobs runs init_job_pagination (emit.c:4294) before the emit
     // walk, so the pagedir warning precedes every emit-time warning
     warn_pagedir_ignored(graph);
+    // firstlayer (emit.c:1125-1148): GVDEVICE_DOES_LAYERS decides whether the
+    // walk visits one page per layer; a device without the bit warns and
+    // collapses to a single page
+    let plan = layers::plan(&layers, device_layers(), &output_langname());
     // emit_page resolves the background before any object (emit.c:3648-3653)
     let bg = background_paint(graph);
     // ... then draws the root label, whose fontcolor resolves before
@@ -4079,13 +4160,16 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     // (emit.c:3657) and then `emit_view`'s clusters, which C lays down before
     // the nodes and edges (emit.c:3513-3515).  The root anchor opened in the
     // page header closes after both (emit.c:3664-3665).
-    let mut prefix: Vec<Prim> = Vec::new();
+    let mut base_prefix: Vec<Prim> = Vec::new();
     let root_label_text = if let Some((pos, dimen)) = glabel {
-        graph_label_prims(graph, pos, dimen, &mut prefix)
+        graph_label_prims(graph, pos, dimen, &mut base_prefix)
     } else {
         None
     };
-    prefix.push(Prim::CloseGraphAnchor);
+    base_prefix.push(Prim::CloseGraphAnchor);
+    // getObjId on the root: the page group's id on the first layer, and the
+    // stem every later layer prefixes with its own name
+    let root_id = root_obj_id(graph, root_label_text.as_deref());
     let cluster_geoms: Vec<crate::cgraph::model::ClusterGeom> = clusters
         .iter()
         .enumerate()
@@ -4101,15 +4185,26 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
             }
         })
         .collect();
-    emit_cluster_prefix(
+    let layer_pages = emit_layer_pages(
         graph,
+        &nodes,
+        &edges,
+        &page,
+        bg,
+        &base_prefix,
         &cluster_paths,
         &cluster_draws,
         &cluster_geoms,
-        &mut prefix,
+        target,
         &mut boundary,
+        &layers,
+        &plan,
+        &root_id,
     );
-    let prims = emit_prefixed(graph, &nodes, &edges, page.clip, bg, prefix, target);
+    let prims = layer_pages
+        .first()
+        .map(|p| p.prims.clone())
+        .unwrap_or_default();
 
     // initObjMapData on the root graph (emit.c:320-341): the anchor rides
     // href/URL, tooltip, target — every value substituted as a graph object
@@ -4161,12 +4256,17 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
         boundary,
         error_seen,
         graph_map,
-        graph_id: root_obj_id(graph, root_label_text.as_deref()),
+        graph_id: layer_pages
+            .first()
+            .map(|p| p.graph_id.clone())
+            .unwrap_or_else(|| root_id.clone()),
         graph_class: graph
             .attr(&[], AttrCat::Graph, "class")
             .filter(|v| !v.is_empty())
             .map(str::to_string),
         prims,
+        layers: layer_pages,
+        layer_total: plan.num,
     }
 }
 
@@ -4181,9 +4281,17 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
 pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
     // a new render job: job->loadimage.engine starts empty
     reset_loadimage_engine();
+    // gvRenderJobs -> init_layering (emit.c:4218) runs once per graph, before
+    // any job: the `layers` token list, `layerselect`, and the layersep
+    // conflict warning all come from here
+    let layers = layers::Layers::parse(graph);
     // gvRenderJobs runs init_job_pagination (emit.c:4294) before the emit
     // walk, so the pagedir warning precedes every emit-time warning
     warn_pagedir_ignored(graph);
+    // firstlayer (emit.c:1125-1148): GVDEVICE_DOES_LAYERS decides whether the
+    // walk visits one page per layer; a device without the bit warns and
+    // collapses to a single page
+    let plan = layers::plan(&layers, device_layers(), &output_langname());
     // emit_page resolves the background before any object (emit.c:3648-3653)
     let bg = background_paint(graph);
     // ... then draws the root label, whose fontcolor resolves before
@@ -4305,23 +4413,20 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
     // then the cluster groups (emit.c:3653-3665 draws GD_label right after
     // the background and ends the anchor before emit_view, whose clusters
     // precede the nodes, emit.c:3513-3515).
-    let mut prefix: Vec<Prim> = Vec::new();
+    let mut base_prefix: Vec<Prim> = Vec::new();
     let root_label_text = if let (Some(pos), Some(dimen)) =
         (graph.layout.root_label_pos, graph.layout.root_label_dimen)
     {
-        graph_label_prims(graph, pos, dimen, &mut prefix)
+        graph_label_prims(graph, pos, dimen, &mut base_prefix)
     } else {
         None
     };
-    prefix.push(Prim::CloseGraphAnchor);
-    emit_cluster_prefix(
-        graph,
-        &graph.layout.cluster_paths,
-        &cluster_draws,
-        &graph.layout.clusters,
-        &mut prefix,
-        &mut boundary,
-    );
+    base_prefix.push(Prim::CloseGraphAnchor);
+    // getObjId on the root: the page group's id on the first layer, and the
+    // stem every later layer prefixes with its own name
+    let root_id = root_obj_id(graph, root_label_text.as_deref());
+    // the cluster pass itself runs inside emit_layer_pages, once per layer
+    // (emit.c:3513-3515 is inside emit_view, i.e. inside the layer loop)
 
     // init_job_viewport's `viewport` (emit.c:3394-3416) — the same override
     // the nop pipeline applies.
@@ -4392,7 +4497,26 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
         }
     };
 
-    let prims = emit_prefixed(graph, &nodes, &edges, page.clip, bg, prefix, target);
+    let layer_pages = emit_layer_pages(
+        graph,
+        &nodes,
+        &edges,
+        &page,
+        bg,
+        &base_prefix,
+        &graph.layout.cluster_paths,
+        &cluster_draws,
+        &graph.layout.clusters,
+        target,
+        &mut boundary,
+        &layers,
+        &plan,
+        &root_id,
+    );
+    let prims = layer_pages
+        .first()
+        .map(|p| p.prims.clone())
+        .unwrap_or_default();
 
     RichResult {
         page,
@@ -4415,12 +4539,17 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
         boundary,
         error_seen,
         graph_map,
-        graph_id: root_obj_id(graph, root_label_text.as_deref()),
+        graph_id: layer_pages
+            .first()
+            .map(|p| p.graph_id.clone())
+            .unwrap_or_else(|| root_id.clone()),
         graph_class: graph
             .attr(&[], AttrCat::Graph, "class")
             .filter(|v| !v.is_empty())
             .map(str::to_string),
         prims,
+        layers: layer_pages,
+        layer_total: plan.num,
     }
 }
 
@@ -4686,9 +4815,21 @@ fn emit_clusters_prims(
     slots: &[usize],
     out: &mut Vec<Prim>,
     boundary: &mut Option<String>,
+    layer: Option<&layers::LayerSel<'_>>,
 ) {
+    // layerPagePrefix (emit.c:196-205), as for nodes and edges
+    let pfx = layer
+        .and_then(layers::LayerSel::id_prefix)
+        .unwrap_or_default();
     for &i in slots {
         let path = &paths[i];
+        // emit.c:3792 — `emit_clusters` skips an out-of-layer cluster AND its
+        // whole subtree (the recursion sits below this check)
+        if let Some(s) = layer
+            && !layers::clust_in_layer(graph, path, s)
+        {
+            continue;
+        }
         // the emitted cluster id is `clust<AGSEQ>` (getObjId, emit.c:229-247)
         // — the subgraph's *creation* sequence per main graph, stamped by the
         // model at `agopen1` (graph.c:82-83).  A non-cluster subgraph created
@@ -4838,7 +4979,7 @@ fn emit_clusters_prims(
         let raw_cluster_id = attr("id")
             .map(str::to_string)
             .unwrap_or_else(|| prefixed_obj_id(graph, "clust", my_seq));
-        let cluster_id = subst(&raw_cluster_id);
+        let cluster_id = subst(&format!("{pfx}{raw_cluster_id}"));
         if let Some(label) = &clabel {
             let ctx = HtmlAnchorCtx {
                 obj_id: &cluster_id,
@@ -4892,6 +5033,7 @@ fn emit_clusters_prims(
             &cluster_children[i + 1],
             out,
             boundary,
+            layer,
         );
     }
 }
@@ -4907,6 +5049,7 @@ fn emit_cluster_prefix(
     geoms: &[crate::cgraph::model::ClusterGeom],
     out: &mut Vec<Prim>,
     boundary: &mut Option<String>,
+    layer: Option<&layers::LayerSel<'_>>,
 ) {
     let children = crate::render::plain::cluster_tree(paths);
     // emit_clusters' EMIT_CLUSTERS_LAST order is the tree's post-order
@@ -4931,6 +5074,7 @@ fn emit_cluster_prefix(
         &children[0],
         out,
         boundary,
+        layer,
     );
 }
 
@@ -5454,6 +5598,51 @@ thread_local! {
 /// Stamp the job's device default dpi (see [`DEVICE_DPI`]).
 pub fn set_device_dpi(dpi: f64) {
     DEVICE_DPI.with(|c| c.set(dpi));
+}
+
+// C: `GVDEVICE_DOES_LAYERS` in the device's `gvdevice_features_t.flags` —
+// `firstlayer` (emit.c:1138-1165) only walks one page per layer when the
+// device declares it.  svg, svgz, svg_inline (gvrender_core_svg.c:817,824)
+// and pov (gvrender_core_pov.c:735) do; every other core leaves the bit off.
+thread_local! {
+    static DEVICE_LAYERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Stamp the job's `GVDEVICE_DOES_LAYERS` bit (see [`DEVICE_LAYERS`]).
+pub fn set_device_layers(does_layers: bool) {
+    DEVICE_LAYERS.with(|c| c.set(does_layers));
+}
+
+/// The job's device layer bit, for [`layers::plan`].
+pub fn device_layers() -> bool {
+    DEVICE_LAYERS.with(|c| c.get())
+}
+
+// C: `job->output_langname` — the name `firstlayer`'s warning prints
+// ("layers not supported in %s output").  It is the `-T` name, except that
+// `-Tjson` renders through a cloned xdot job first and therefore warns
+// twice, "xdot" then "json" (gvrender_core_json.c:44-52).
+thread_local! {
+    static OUTPUT_LANGNAME: std::cell::RefCell<String> =
+        const { std::cell::RefCell::new(String::new()) };
+}
+
+/// Stamp the job's output language name (see [`OUTPUT_LANGNAME`]).
+pub fn set_output_langname(name: &str) {
+    OUTPUT_LANGNAME.with(|c| *c.borrow_mut() = name.to_string());
+}
+
+/// The job's output language name.
+pub fn output_langname() -> String {
+    OUTPUT_LANGNAME.with(|c| c.borrow().clone())
+}
+
+/// `firstlayer`'s device warning for the writers that never run the emit
+/// walk: json0, dot_json and xdot_json dump the model directly, but C's
+/// device still walks the layers and therefore still warns.
+pub fn announce_layer_support(graph: &Graph) {
+    let layers = layers::Layers::parse(graph);
+    let _ = layers::plan(&layers, device_layers(), &output_langname());
 }
 
 /// C: `init_job_dpi` (emit.c:3334-3353) for the landed svg surface.  The
@@ -9651,8 +9840,14 @@ fn emit_prefixed(
     bg: Option<(Paint, Paint, Option<Gradient>)>,
     prefix: Vec<Prim>,
     target: ImageTarget,
+    layer: Option<&layers::LayerSel<'_>>,
 ) -> Vec<Prim> {
     let mut out: Vec<Prim> = Vec::new();
+    // layerPagePrefix (emit.c:196-205): the id prefix every object on a page
+    // past the first carries
+    let pfx = layer
+        .and_then(layers::LayerSel::id_prefix)
+        .unwrap_or_default();
     emit_background(&mut out, clip, bg);
     out.extend(prefix);
     // C: `agfstout`/`agnxtout` walk `g->e_seq`, a Dttree on `agedgeseqcmpf`
@@ -9683,29 +9878,105 @@ fn emit_prefixed(
     };
     // C's ids are `AGSEQ`: the creation order of each object kind, 1-based
     // (`getObjId`)
+    // emit.c:1807 — `emit_node` draws only when the node is on this page's
+    // layer as well as inside the box
+    let node_on_layer =
+        |id: NodeId| layer.is_none_or(|s| layers::node_in_layer(graph, id, s));
+    // emit.c:3039 — `edge_in_box(e, job->clip) && edge_in_layer(job, e)`
+    let edge_on_layer = |ei: usize| layer.is_none_or(|s| layers::edge_in_layer(graph, ei, s));
     for id in 0..nodes.len() {
         if live[id] && !drawn[id] && node_in_box(&nodes[id]) {
             drawn[id] = true;
-            emit_node(&mut out, graph, nodes, id, id + 1, target);
+            if node_on_layer(id) {
+                emit_node(&mut out, graph, nodes, id, id + 1, target, &pfx);
+            }
         }
         for &ei in &out_edges[id] {
             let ge = &graph.edges[ei];
             let head = ge.head;
             if live[head] && !drawn[head] && node_in_box(&nodes[head]) {
                 drawn[head] = true;
-                emit_node(&mut out, graph, nodes, head, head + 1, target);
+                if node_on_layer(head) {
+                    emit_node(&mut out, graph, nodes, head, head + 1, target, &pfx);
+                }
             }
             // C: `edge_in_box(e, job->clip)` (emit.c:2686) — the spline's bb or
             // an (unplaced counts too) label's box must overlap the page
-            if !edge_in_box(&edges[ei], clip) {
+            if !edge_in_box(&edges[ei], clip) || !edge_on_layer(ei) {
                 continue;
             }
             let title = edge_title(graph, ge);
             let comment = edge_comment(graph, ge);
-            emit_edge(&mut out, graph, edges, ei, ei + 1, title, comment);
+            emit_edge(&mut out, graph, edges, ei, ei + 1, title, comment, &pfx);
         }
     }
     out
+}
+
+/// `emit_graph`'s layer loop (emit.c:3711-3718): one page per selected
+/// layer, each with its own background, root label, clusters and objects.
+///
+/// The layer filter is the only difference between the pages — geometry,
+/// pagination and the page header are computed once and shared, exactly as in
+/// C, where `setup_page` reads the same `job` for every layer.
+#[allow(clippy::too_many_arguments)]
+fn emit_layer_pages(
+    graph: &Graph,
+    nodes: &[NodeRt],
+    edges: &[EdgeRt],
+    page: &PageInfo,
+    bg: Option<(Paint, Paint, Option<Gradient>)>,
+    base_prefix: &[Prim],
+    cluster_paths: &[Vec<usize>],
+    cluster_draws: &[ClusterDraw],
+    cluster_geoms: &[crate::cgraph::model::ClusterGeom],
+    target: ImageTarget,
+    boundary: &mut Option<String>,
+    layers: &layers::Layers,
+    plan: &layers::Plan,
+    root_id: &str,
+) -> Vec<LayerPage> {
+    let mut pages = Vec::with_capacity(plan.order.len());
+    for &num in &plan.order {
+        let sel = layers::LayerSel {
+            layers,
+            num: plan.num,
+            layer_num: num,
+        };
+        let mut prefix = base_prefix.to_vec();
+        emit_cluster_prefix(
+            graph,
+            cluster_paths,
+            cluster_draws,
+            cluster_geoms,
+            &mut prefix,
+            boundary,
+            Some(&sel),
+        );
+        let prims = emit_prefixed(
+            graph,
+            nodes,
+            edges,
+            page.clip,
+            bg.clone(),
+            prefix,
+            target,
+            Some(&sel),
+        );
+        // emit_begin_page's NotFirstPage arm (emit.c:3589, :3607-3612): the
+        // page object's id carries layerPagePrefix too
+        let graph_id = format!("{}{root_id}", sel.id_prefix().unwrap_or_default());
+        pages.push(LayerPage {
+            // C's `layerIDs` is NULL without a `layers` attribute; the name
+            // is only read for a device that wraps pages, so an empty slot is
+            // never printed
+            id: layers.ids.get(num).cloned().unwrap_or_default(),
+            num,
+            graph_id,
+            prims,
+        });
+    }
+    pages
 }
 
 /// C: `emit_node` — the comment, the invis short-circuit, then the group.
@@ -9716,6 +9987,7 @@ fn emit_node(
     id: NodeId,
     seq: usize,
     image_target: ImageTarget,
+    pfx: &str,
 ) {
     let n = &nodes[id];
     out.push(Prim::Comment(graph.node(id).name.clone()));
@@ -9737,7 +10009,9 @@ fn emit_node(
         .filter(|v| !v.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| prefixed_obj_id(graph, "node", seq));
-    let obj_id = subst(&raw_id);
+    // layerPagePrefix runs BEFORE getObjId and the substitution covers the
+    // whole spelling (emit.c:196-205, :176)
+    let obj_id = subst(&format!("{pfx}{raw_id}"));
     // initObjMapData + emit_begin_node's anchor gate (emit.c:327-340,
     // :356-361): url from `href` (then `URL`), tooltip from `tooltip` else
     // the label text, target from `target` — the anchor fires on the url or
@@ -9834,6 +10108,7 @@ fn emit_edge(
     _seq: usize,
     title: String,
     comment: String,
+    pfx: &str,
 ) {
     let e = &edges[index];
     let ge = &graph.edges[index];
@@ -9861,7 +10136,7 @@ fn emit_edge(
         .filter(|v| !v.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| prefixed_obj_id(graph, "edge", index + 1));
-    let obj_id = subst(&raw_id);
+    let obj_id = subst(&format!("{pfx}{raw_id}"));
     let st = edge_map_state(graph, e, ge);
     // the whole-edge map state is what allocObj hands the html draws of the
     // four labels (emit_edge_label emit.c:2916-2922 mutates nothing)

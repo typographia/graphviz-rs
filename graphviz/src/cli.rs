@@ -1032,22 +1032,6 @@ fn layout_and_render(
     // the -L flags wrote `fdp_parms` during C's arg parse (args.c:150-198
     // setFDPAttr/fdp_extra_args — a process global the engine reads); the
     // port threads the parsed copy here, before the engine call
-    // Graph layers are the one emit-side feature the port does not carry:
-    // `firstlayer`/`nextlayer` (emit.c:1109-1168) walk one page per layer,
-    // `node_in_layer`/`edge_in_layer` filter the objects, and
-    // `gvrender_begin_layer` wraps each page in its `<g class="layer">`.
-    // A `layers` attribute that tokenises to anything but one layer (zero
-    // tokens emits no page at all in C) is a loud boundary (RULEBOOK §0.5).
-    if let Some(count) = gvc::layer_count(g)
-        && count != 1
-    {
-        eprintln!(
-            "Error: graph layers are not implemented in this build \
-             (emit.c:1109-1168 firstlayer/nextlayer, gvrender_begin_layer)"
-        );
-        return true;
-    }
-
     crate::layout::fdp::set_fdp_parms(opts.fdp.clone());
     let job = gvc::Job {
         engine,

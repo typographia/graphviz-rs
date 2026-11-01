@@ -49,11 +49,29 @@ pub fn render_pov(graph: &Graph, rich: &RichResult, w: &mut dyn io::Write) -> io
         p.comment(c);
     }
     p.begin_graph(&graph.name);
-    p.out.extend_from_slice(b"//*** begin_page\n");
-    for prim in &rich.prims {
-        p.prim(prim);
+    // emit.c:3711-3718 — one page per selected layer; pov_begin_layer
+    // (:434-439) prints the banner and re-seeds `layerz` to
+    // `layerNum * -10`, which is the only thing that moves the z axis
+    let multi = rich.layers.len() > 1;
+    for layer in &rich.layers {
+        if multi {
+            p.out.extend_from_slice(b"//*** begin_layer: ");
+            devfmt::push_latin1(&mut p.out, &layer.id);
+            p.out.extend_from_slice(
+                format!(", {}/{}\n", layer.num, rich.layer_total).as_bytes(),
+            );
+            p.layerz = layer.num as i32 * -10;
+        }
+        p.out.extend_from_slice(b"//*** begin_page\n");
+        for prim in &layer.prims {
+            p.prim(prim);
+        }
+        p.out.extend_from_slice(b"//*** end_page\n");
+        if multi {
+            p.out.extend_from_slice(b"//*** end_layer\n");
+        }
     }
-    p.out.extend_from_slice(b"//*** end_page\n//*** end_graph\n");
+    p.out.extend_from_slice(b"//*** end_graph\n");
     w.write_all(&p.out)
 }
 
