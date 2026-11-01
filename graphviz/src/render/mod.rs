@@ -10,6 +10,8 @@ pub mod json;
 pub mod map;
 pub mod plain;
 pub mod svg;
+#[cfg(feature = "svgz")]
+pub mod svgz;
 pub mod xdot;
 
 /// C: `Bezier(V, t, NULL, NULL)` (utils.c:175-198) — de Casteljau, the form
@@ -56,6 +58,17 @@ pub fn size_zoom(size: Option<&str>, drawing: (f64, f64)) -> Option<f64> {
     } else {
         None
     }
+}
+
+/// C: `init_job_viewport`'s `size` read (emit.c:3376-3382) — the user's
+/// drawing size in points, or `None` unless both axes pass the `> 0.001`
+/// gate that guards the whole block.  A graph with `size` and a degenerate
+/// job box (the dot core's pad is 0, so an empty layout measures 0×0) takes
+/// the user's size as the *view*, which is how `-Txdot`'s background
+/// polygon reaches the page box instead of collapsing to the origin.
+pub fn size_points(size: Option<&str>) -> Option<(f64, f64)> {
+    let (size, _) = getdoubles2ptf(size?)?;
+    (size.0 > 0.001 && size.1 > 0.001).then_some(size)
 }
 
 /// The resolved viewport override: the view size, the zoom and the focus.

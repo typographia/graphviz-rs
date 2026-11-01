@@ -652,3 +652,43 @@ fn record_bad_compass_warns_in_plain() {
     );
     assert_eq!(ours.stdout, theirs.stdout, "{source}");
 }
+
+/// `job->zoom` is `init_job_viewport`'s `size` fit over `job->bb`, and
+/// `job->bb` is the graph box grown by `job->pad` (emit.c:3371-3372).  The
+/// dot core's `default_pad` is 0, so a graph that never sets `pad` hides the
+/// term; with `pad` set the fit has to include it, and the `graph` line
+/// reports the result.
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn the_size_fit_reads_the_padded_job_box() {
+    let Some(dot) = oracle() else { return };
+    for source in [
+        "digraph G { size=\"1,1\"; a -> b }\n",
+        "digraph G { pad=0.5; margin=\"0,0\"; size=\"1,1\"; a -> b }\n",
+        "digraph G { pad=1; size=\"2,2\"; a -> b }\n",
+        "digraph G { pad=\"0.2,0.4\"; size=\"1,2\"; a -> b }\n",
+        "digraph G { pad=0.3; a -> b }\n",
+    ] {
+        for args in [
+            ["-Tplain"],
+            ["-Tdot"],
+            ["-Tsvg"],
+            ["-Tcanon"],
+            ["-Tcmapx"],
+        ] {
+            let ours = run_dot(&args, source.as_bytes());
+            let theirs = run_ref(&dot, &args, source.as_bytes());
+            assert_eq!(code(&ours), code(&theirs), "{args:?} {source}");
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stdout),
+                String::from_utf8_lossy(&theirs.stdout),
+                "{args:?} {source}"
+            );
+            assert_eq!(
+                String::from_utf8_lossy(&ours.stderr),
+                String::from_utf8_lossy(&theirs.stderr),
+                "{args:?} {source}"
+            );
+        }
+    }
+}

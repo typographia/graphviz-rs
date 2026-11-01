@@ -4072,6 +4072,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
         graph_centered(graph),
         init_job_dpi(graph),
         viewport,
+        crate::render::size_points(graph.attr(&[], AttrCat::Graph, "size")),
     );
 
     // emit_graph's prefix: the root graph label right after the background
@@ -4359,6 +4360,7 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
         graph_centered(graph),
         init_job_dpi(graph),
         viewport,
+        crate::render::size_points(graph.attr(&[], AttrCat::Graph, "size")),
     );
 
     // initObjMapData on the root graph (emit.c:320-341): the anchor rides
@@ -5415,7 +5417,7 @@ fn init_job_margin(graph: &Graph) -> Pt {
 /// `job->pad = job->render.features->default_pad` = 4.0
 /// (gvrender_core_svg.c:811); `DEFAULT_GRAPH_PAD` (const.h:96) is the same
 /// 4 on the non-plugin arm C never reaches for svg.
-fn init_job_pad(graph: &Graph) -> Pt {
+pub(crate) fn init_job_pad(graph: &Graph) -> Pt {
     graph
         .attr(&[], AttrCat::Graph, "pad")
         .and_then(shape::sscanf_margin)
@@ -5541,6 +5543,7 @@ fn paginate(bb: &(Pt, Pt)) -> PageInfo {
         false,
         DEFAULT_DPI,
         None,
+        None,
     )
 }
 
@@ -5557,6 +5560,7 @@ fn paginate_zoom(bb: &(Pt, Pt), zoom: f64) -> PageInfo {
         SVG_DEFAULT_MARGIN,
         false,
         DEFAULT_DPI,
+        None,
         None,
     )
 }
@@ -5578,12 +5582,25 @@ fn paginate_view(
     centered: bool,
     dpi: f64,
     viewport: Option<crate::render::ViewportOverride>,
+    size: Option<(f64, f64)>,
 ) -> PageInfo {
     let job_bb = (
         (bb.0.0 - pad.0, bb.0.1 - pad.1),
         (bb.1.0 + pad.0, bb.1.1 + pad.1),
     );
     let sz = (job_bb.1.0 - job_bb.0.0, job_bb.1.1 - job_bb.0.1);
+    // init_job_viewport (emit.c:3378-3382): a degenerate axis of the job box
+    // takes the user's `size` as the *view* length.  The dot core's pad is 0,
+    // so a drawing with no layout (nop) measures 0x0 and the substitution is
+    // what gives its page box a size -- without it the background polygon
+    // collapses to the origin.
+    let sz = match size {
+        Some(size) => (
+            if sz.0 <= 0.001 { size.0 } else { sz.0 },
+            if sz.1 <= 0.001 { size.1 } else { sz.1 },
+        ),
+        None => sz,
+    };
 
     // init_job_viewport (emit.c:3356-3416): the default view is the padded
     // span scaled by the `size` fit and the focus the *unpadded* bb`s center;

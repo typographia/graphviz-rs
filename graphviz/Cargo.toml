@@ -1,6 +1,6 @@
 [package]
 name = "graphviz-rs"
-version = "1.0.0"
+version = "1.1.0"
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
@@ -17,6 +17,25 @@ repository = "https://gitlab.com/graphviz/graphviz"
 version = "16.1.0"
 tag = "16.1.0"
 commit = "e41c710710be080ad37af1b51c6e2f8beffa9ee5"
+
+[dependencies]
+# The one runtime dependency: `-Tsvgz`'s deflate stream.  C gets it from
+# zlib (`HAVE_LIBZ`, gvdevice.c:170-186); the port reuses flate2 instead.
+# `rust_backend` is miniz_oxide — pure Rust, no C toolchain, builds for
+# wasm32, which the `web` member needs.
+flate2 = { version = "1.1", optional = true, default-features = false, features = [
+    "rust_backend",
+] }
+
+[features]
+default = ["svgz"]
+# The compressed svg device (gvrender_core_svg.c:823-840 + gvdevice.c's
+# GVDEVICE_COMPRESSED_FORMAT writer).  On by default because the reference
+# build links zlib, so `svgz` sits in `gvplugin_list`'s output and in the
+# `Format: "…" not recognized` list.  `--no-default-features` reproduces a
+# `--without-libz` build: the device disappears from both lists and
+# `-Tsvgz` is rejected exactly as C rejects it.
+svgz = ["dep:flate2"]
 
 [lib]
 name = "graphviz"

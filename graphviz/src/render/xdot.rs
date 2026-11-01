@@ -56,7 +56,10 @@ fn fmt_num(v: f64) -> String {
 /// C `xdot_str_xbuf` (:83-86): `%s%zu -%s `.
 fn push_str(out: &mut String, prefix: &str, s: &str) {
     out.push_str(prefix);
-    out.push_str(&s.len().to_string());
+    // C's `strlen(s)` counts the bytes of a Latin-1 string, i.e. one per
+    // character of the model; `s.len()` would count UTF-8 bytes and double
+    // every non-ASCII label's length field.
+    out.push_str(&s.chars().count().to_string());
     out.push_str(" -");
     out.push_str(s);
     out.push(' ');
@@ -948,6 +951,10 @@ fn scan_polyline(s: &[u8], mut i: usize) -> Option<(Vec<(f64, f64)>, usize)> {
 
 /// `parseString` (:103-143): a length, ` -`, then the text (escape prefixes
 /// are not counted).
+///
+/// The length is C's `strlen` of the model string, i.e. one per *model
+/// character*; `s` is the Latin-1 projection (see [`parse`]) so counting
+/// bytes here counts model characters, exactly like C.
 fn scan_string(s: &[u8], mut i: usize) -> Option<(String, usize)> {
     let (n, j) = scan_int(s, i)?;
     i = j;
@@ -975,7 +982,9 @@ fn scan_string(s: &[u8], mut i: usize) -> Option<(String, usize)> {
         }
         j += 1;
     }
-    Some((String::from_utf8_lossy(&out).into_owned(), j))
+    // The bytes are the model's Latin-1 projection, not UTF-8: rebuild the
+    // byte-as-char convention the rest of the renderer expects.
+    Some((out.iter().map(|&b| b as char).collect(), j))
 }
 
 /// `parseXDotColor` (:925-946) plus `linGradient`/`radGradient`
@@ -1115,7 +1124,8 @@ fn scan_op(s: &[u8], mut i: usize) -> Option<(Op, usize)> {
         }
         b'c' | b'C' => {
             let (cs, j) = scan_string(s, i)?;
-            let (color, _) = scan_color(cs.as_bytes(), 0)?;
+            let color_bytes = crate::common::shape::text::project_latin1(&cs);
+            let (color, _) = scan_color(&color_bytes, 0)?;
             Some((
                 Op::Color {
                     fill: kind == b'C',
@@ -1164,8 +1174,14 @@ fn scan_op(s: &[u8], mut i: usize) -> Option<(Op, usize)> {
 
 /// `parseXDot` (:336-390): parse until end or error; a parse error keeps the
 /// ops already read, an empty list is a failure.
+///
+/// C walks the attribute with `char *`, one byte per model character.  A
+/// Rust `&str` would encode every character above 0x7F as two or three UTF-8
+/// bytes, so `parseString`'s character count would eat only a third of the
+/// text; project to Latin-1 first so the byte walk matches C's.
 pub fn parse(s: &str) -> Option<Vec<Op>> {
-    let b = s.as_bytes();
+    let projected = crate::common::shape::text::project_latin1(s);
+    let b = &projected[..];
     let mut i = 0usize;
     let mut ops = Vec::new();
     loop {

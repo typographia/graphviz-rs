@@ -848,3 +848,39 @@ fn plugin_graph_matches_the_reference_canon() {
     assert_eq!(out2, want);
 }
 
+
+/// Graph layers (`layers`/`layerselect`) are the one emit-side feature the
+/// port does not carry.  A string that tokenises to exactly one layer is
+/// indistinguishable from no attribute and renders normally; zero tokens
+/// (C emits no page at all) and two or more are the loud boundary.
+#[test]
+fn graph_layers_fail_loudly() {
+    let dir = std::env::temp_dir().join("gvrs_layers");
+    std::fs::create_dir_all(&dir).unwrap();
+    let body = "digraph G { layers=\"%s\"; a -> b }\n";
+    for (layers, ok) in [
+        ("a", true),
+        ("a,b", true),
+        ("", false),
+        ("a:b", false),
+        ("a:b:c", false),
+    ] {
+        let path = dir.join(format!("l{}.gv", layers.len()));
+        std::fs::write(&path, body.replace("%s", layers)).unwrap();
+        let (out, err, code) = run_dot(&["-Tsvg", path.to_str().unwrap()]);
+        if ok {
+            assert_eq!(code, Some(0), "layers={layers:?} err={err}");
+            assert!(out.starts_with("<?xml"), "layers={layers:?}");
+        } else {
+            assert_eq!(code, Some(1), "layers={layers:?}");
+            assert_eq!(out, "", "layers={layers:?} must write no stdout");
+            assert_eq!(
+                err,
+                "Error: graph layers are not implemented in this build \
+                 (emit.c:1109-1168 firstlayer/nextlayer, gvrender_begin_layer)\n",
+                "layers={layers:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

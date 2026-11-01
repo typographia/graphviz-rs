@@ -5903,15 +5903,21 @@ fn apply_job_zoom(g: &Graph, model: &mut Model) {
     // the C's sz = job->bb.UR − job->bb.LL — the SPAN, not the UR: the
     // root graph label's postproc space drives bb.LL.y negative (crazy's
     // multi-line label −266.4pt) and the size-fit reads the span
-    if let Some(z) = crate::render::size_zoom(
-        g.attr(&[], AttrCat::Graph, "size"),
-        (model.bb_ur.x - model.bb_ll.x, model.bb_ur.y - model.bb_ll.y),
-    ) {
+    //
+    // `job->bb` is the graph box grown by `job->pad` (emit.c:3371-3372), and
+    // `pad` is the graph's own attribute when it sets one — the dot core's
+    // zero default only hides it on graphs that never mention `pad`.
+    let pad = crate::rich::init_job_pad(g);
+    let span = (
+        model.bb_ur.x - model.bb_ll.x + 2.0 * pad.0,
+        model.bb_ur.y - model.bb_ll.y + 2.0 * pad.1,
+    );
+    if let Some(z) = crate::render::size_zoom(g.attr(&[], AttrCat::Graph, "size"), span) {
         model.zoom = z;
     }
     if let Some((_, zoom, _)) = crate::render::viewport_override(
         g.attr(&[], AttrCat::Graph, "viewport"),
-        (model.bb_ur.x - model.bb_ll.x, model.bb_ur.y - model.bb_ll.y),
+        span,
         model.zoom,
         (0.0, 0.0),
         None,

@@ -230,3 +230,42 @@ fn json_structures_the_draw_attributes() {
         }
     }
 }
+
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn non_ascii_text_spans_count_model_characters() {
+    // The model holds one `char` per input byte, so C's `strlen` on a UTF-8
+    // label counts bytes.  `parseString` (xdot.c:112-143) reads that many
+    // *characters*, and `stoj` re-emits them; walking a Rust `&str` by byte
+    // instead truncates the text to a third of its length.
+    for src in [
+        "digraph G { a [label=\"\u{4e0b}\u{99c4}\u{914d}\u{5217}\"] }\n",
+        "digraph G { a -> b [label=\"\u{65b0}\u{4e0b}\u{99c4}\u{914d}\u{5217}\"] }\n",
+        "digraph G { label=\"\u{4e0b}\u{99c4}\u{914d}\u{5217}\u{306e}\u{6d3e}\u{751f}\u{56f3}\" }\n",
+        "digraph G { a [label=\"caf\u{e9}\"] }\n",
+    ] {
+        for f in ["-Txdot", "-Txdot1.4", "-Tjson", "-Tjson0"] {
+            assert_same(&["-Kdot", f], src);
+        }
+    }
+}
+
+#[test]
+#[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
+fn a_degenerate_drawing_takes_the_user_size_as_its_page() {
+    // init_job_viewport (emit.c:3378-3382): when a job box axis is 0 the
+    // user's `size` replaces it *before* the view is scaled.  The dot core's
+    // pad is 0, so a nop run with no layout measures 0x0 and the background
+    // polygon reaches the page box (+-252 for size="7,7") instead of
+    // collapsing to the origin.
+    for src in [
+        "digraph G { size=\"7,7\"; }\n",
+        "digraph G { size=\"7,7\"; a -> b; }\n",
+        "digraph G { size=\"2,3\"; a [pos=\"0,0\"] }\n",
+    ] {
+        for e in ["nop", "nop1", "nop2"] {
+            assert_same(&["-K", e, "-Txdot"], src);
+            assert_same(&["-K", e, "-Tjson"], src);
+        }
+    }
+}

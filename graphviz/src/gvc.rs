@@ -220,6 +220,11 @@ pub enum Format {
     Pic,
     /// pov: the POV-Ray scene (gvrender_core_pov.c).
     Pov,
+    /// svgz: the svg core's page inside a gzip container.  It is a *device*,
+    /// not a renderer — `svgz:svg` names the svg render plugin as its
+    /// dependency (gvrender_core_svg.c:823-840) — so the page is byte-for-byte
+    /// the `-Tsvg` page and only the stream around it differs.
+    Svgz,
     /// A recognized device whose renderer is not ported yet, carrying its
     /// spelling for the boundary diagnostic (`-Tps` names "ps").
     Other(&'static str),
@@ -282,12 +287,24 @@ const RENDER_TYPES: &[&str] = &[
 /// dependency is equal whenever both sides name one, and the package matches
 /// when the caller names one.  The match must then load: its dependency has
 /// to be an installed renderer type.
+/// `#ifdef HAVE_LIBZ` around the `svgz:svg` device entry
+/// (gvrender_core_svg.c:838-840): a build without zlib never registers it, so
+/// neither `gvplugin_list` nor the `not recognized` hint can name it.  The
+/// feature is on by default because the reference links zlib;
+/// `--no-default-features` reproduces a `--without-libz` build.
+fn device_installed(typestr: &str) -> bool {
+    cfg!(feature = "svgz") || !typestr.starts_with("svgz:")
+}
+
 pub fn device_plugin_loadable(name: &str) -> bool {
     let mut parts = name.splitn(3, ':');
     let ty = parts.next().unwrap_or("");
     let dep = parts.next();
     let pkg = parts.next();
     DEVICE_PLUGINS.iter().any(|(typestr, package)| {
+        if !device_installed(typestr) {
+            return false;
+        }
         let mut e = typestr.splitn(2, ':');
         let ety = e.next().unwrap_or("");
         let edep = e.next();
@@ -311,6 +328,26 @@ pub fn device_plugin_loadable(name: &str) -> bool {
     })
 }
 
+/// C's `parse_layers` (emit.c:1035-1080): the `layers` attribute split on
+/// every character of `layersep` (default `":."`).  `None` when the
+/// attribute is absent — one implicit layer.  `Some(0)` means the string
+/// tokenised to nothing, and C then emits no page at all (`firstlayer` sets
+/// `layerNum = 1`, `validlayer` compares `1 <= 0`).
+///
+/// The port does not implement the layer machinery (`firstlayer`/`nextlayer`,
+/// `node_in_layer`, `gvrender_begin_layer`), so a count other than one is a
+/// loud boundary rather than a silently different page.
+pub fn layer_count(g: &Graph) -> Option<usize> {
+    let raw = g.attr(&[], crate::cgraph::model::AttrCat::Graph, "layers")?;
+    let sep = g
+        .attr(&[], crate::cgraph::model::AttrCat::Graph, "layersep")
+        .unwrap_or(":.");
+    Some(
+        raw.split(|c: char| sep.contains(c))
+            .filter(|t| !t.is_empty())
+            .count(),
+    )
+}
 /// `gvplugin_list(gvc, API_device, str)` (gvplugin.c:358-417): the `':'` arm
 /// lists the matching entries as `typestr:package` (a case-insensitive type
 /// compare, and no match falls through), the plain arm lists one instance of
@@ -324,6 +361,9 @@ pub fn plugin_list(name: &str) -> String {
     let mut new = true;
     if has_colon {
         for (typestr, package) in DEVICE_PLUGINS {
+            if !device_installed(typestr) {
+                continue;
+            }
             let ety = typestr.split(':').next().unwrap_or("");
             if ty.is_empty() || ty.eq_ignore_ascii_case(ety) {
                 out.push(' ');
@@ -337,6 +377,9 @@ pub fn plugin_list(name: &str) -> String {
     if new {
         let mut last: Option<&str> = None;
         for (typestr, _) in DEVICE_PLUGINS {
+            if !device_installed(typestr) {
+                continue;
+            }
             let ety = typestr.split(':').next().unwrap_or("");
             if last != Some(ety) {
                 out.push(' ');
@@ -380,7 +423,10 @@ impl Format {
             "ps" => Some(Format::Other("ps")),
             "ps2" => Some(Format::Other("ps2")),
             "svg_inline" => Some(Format::SvgInline),
-            "svgz" => Some(Format::Other("svgz")),
+            // `#ifdef HAVE_LIBZ`: without the feature the device is never
+            // registered, so the name is not recognized at all.
+            "svgz" if cfg!(feature = "svgz") => Some(Format::Svgz),
+            "svgz" => None,
             "tk" => Some(Format::Tk),
             "vt" => Some(Format::Other("vt")),
             "vt-24bit" => Some(Format::Other("vt-24bit")),
@@ -423,6 +469,7 @@ impl Format {
             Format::Fig => "fig",
             Format::Pic => "pic",
             Format::Pov => "pov",
+            Format::Svgz => "svgz",
             Format::Other(name) => name,
         }
     }
@@ -533,7 +580,9 @@ impl Job {
         //  GVRENDER_NO_WHITE_BG) — the last two are the device/render flag
         // words emit_background reads (emit.c:1489-1499)
         let (known, kind, truecolor, no_white_bg) = match self.format {
-            Format::Svg | Format::SvgInline => (
+            // svgz runs the svg core's engine and render features, so it
+            // resolves colours through the same table
+            Format::Svg | Format::SvgInline | Format::Svgz => (
                 Some(crate::rich::color::KNOWN_COLORS),
                 crate::rich::color::ColorKind::RgbaByte,
                 true,
@@ -572,14 +621,15 @@ impl Job {
         crate::rich::color::set_device_no_white_bg(no_white_bg);
         // the renderer's own `default_pad` (gvrender_core_svg.c:817 declares
         // 4 points; the dot/xdot/json family declares none, gvrender_core_dot.c:781)
+        // Only the cores whose `gvrender_features_t` declares a pad get one:
+        // svg 4 (gvrender_core_svg.c:810), map 4 (:241), tk 4 (:351),
+        // fig 4 (:489), pic 4 (:474), pov 4 (:744).  The dot core declares
+        // 0 (gvrender_core_dot.c:734) and plain/canon share it, as does json
+        // (:744) - so those formats pad nothing unless the graph says `pad`.
         crate::rich::set_device_pad(match self.format {
             Format::Svg
             | Format::SvgInline
-            | Format::Dot
-            | Format::Gv
-            | Format::Canon
-            | Format::Plain
-            | Format::PlainExt
+            | Format::Svgz
             | Format::Cmap
             | Format::Cmapx
             | Format::CmapxNp
@@ -626,7 +676,7 @@ impl Job {
                 crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
                 write::Mode::Dot
             }
-            Format::Svg | Format::SvgInline => {
+            Format::Svg | Format::SvgInline | Format::Svgz => {
                 // the render side's recorded-error bit (the html fatal arm's
                 // CONTINUE class) joins the layout records here so the CLI's
                 // single drain sees one channel (DEV-009)

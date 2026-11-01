@@ -641,3 +641,60 @@ fn generated_graphs_match_the_paint_devices_byte_for_byte() {
     eprintln!("paint fuzz: {compared} device comparisons byte-exact");
     assert!(compared > 0);
 }
+
+/// svgz is a *device*, not a renderer: the page bytes are exactly the
+/// `-Tsvg` page and only the gzip container around them differs.  The
+/// deflate *body* is not reproducible (flate2's encoder picks different
+/// matches than zlib at memLevel 9), so the comparison is the 10-byte
+/// header, the CRC-32 + length trailer and the decompressed payload —
+/// the same three parts `sweep_formats.sh` checks under REF_EQUIV.
+#[cfg(feature = "svgz")]
+#[test]
+#[ignore = "oracle differential fuzz; run in the wave gate"]
+fn generated_graphs_match_the_svgz_device() {
+    let Some(dot) = oracle() else { return };
+    let mine = std::path::PathBuf::from(env!("CARGO_BIN_EXE_dot"));
+    let mut compared = 0usize;
+    for seed in 0..60u64 {
+        let src = gen_paint_graph(&mut Rng::new(0x5EED_5C17 + seed));
+        for e in ["dot", "neato", "fdp", "nop2"] {
+            let args = ["-K", e, "-Tsvgz"];
+            let (mo, me, mc) = run_bin(&mine, &args, &src);
+            let (ro, re, rc) = run_bin(&dot, &args, &src);
+            assert_eq!(mc, rc, "svgz rc: seed {seed} {args:?}\n{src}");
+            assert_eq!(
+                String::from_utf8_lossy(&me),
+                String::from_utf8_lossy(&re),
+                "svgz stderr: seed {seed} {args:?}\n{src}"
+            );
+            assert_eq!(&mo[..10], &ro[..10], "svgz header: seed {seed} {e}");
+            if rc != Some(0) {
+                continue;
+            }
+            assert_eq!(
+                &mo[mo.len() - 8..],
+                &ro[ro.len() - 8..],
+                "svgz trailer: seed {seed} {e}"
+            );
+            let (mp, rp) = (deflate_payload(&mo), deflate_payload(&ro));
+            assert_eq!(
+                String::from_utf8_lossy(&mp),
+                String::from_utf8_lossy(&rp),
+                "svgz payload: seed {seed} {e}\n{src}"
+            );
+            compared += 1;
+        }
+    }
+    eprintln!("svgz fuzz: {compared} container comparisons");
+    assert!(compared > 0);
+}
+
+#[cfg(feature = "svgz")]
+fn deflate_payload(b: &[u8]) -> Vec<u8> {
+    use std::io::Read as _;
+    let mut out = Vec::new();
+    flate2::read::GzDecoder::new(b)
+        .read_to_end(&mut out)
+        .expect("decompress");
+    out
+}

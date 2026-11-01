@@ -47,6 +47,7 @@
 //!   non-root graph) are not produced.
 
 use std::io::Read;
+use std::io;
 use std::io::Write;
 
 use crate::VERSION;
@@ -270,7 +271,14 @@ fn usage_error(argv0: &str, message: &str) -> String {
 /// prefix (`lib/cgraph/agerror.c:112`). `flag` is `None` for a bare `-`,
 /// where upstream reports `argv[i][1] == '\0'`.
 fn unrecognized_option_error(argv0: &str, flag: Option<char>) -> String {
-    let c = flag.map(|c| c.to_string()).unwrap_or_default();
+    let Some(c) = flag else {
+        // a bare `-` reaches the switch with `c = argv[i][1] == '\0'`, so
+        // `agerrorf`'s `%c` writes a NUL into the message buffer and every
+        // byte after it — the rest of the text and both newlines — is
+        // truncated away.  C therefore prints "Error: dot: option -" and the
+        // usage on the same line (probed, od-verified).
+        return usage_error(argv0, &format!("Error: {CMD_NAME}: option -"));
+    };
     usage_error(
         argv0,
         &format!("Error: {CMD_NAME}: option -{c} unrecognized\n\n"),
@@ -845,37 +853,40 @@ fn apply_global_defs(g: &mut Graph, opts: &Options) {
         if g.attrs.own.get(name).is_none() {
             g.attrs.own.set(name, val);
         }
-        if let Some(old) = old {
-            for path in g.all_graph_paths() {
-                let sub = g.subgraph_mut(&path);
-                if sub.attrs.own.get(name) == Some(old.as_str()) {
-                    sub.attrs.own.set(name, val);
-                }
+        // the same chain applies to subgraphs: an unset `own` slot reads the
+        // root's default, so `-Glabel=x` labels every cluster too
+        for path in g.all_graph_paths() {
+            let sub = g.subgraph_mut(&path);
+            let cur = sub.attrs.own.get(name).map(str::to_string);
+            if cur.is_none() || cur == old {
+                sub.attrs.own.set(name, val);
             }
         }
     }
+    // C's dicts chain to the default dict, so an object that never assigned
+    // `name` reads the new default the moment `-N`/`-E` sets it.  The port's
+    // `Attrs::get` reads the object's own list only, so the value has to be
+    // written through: to every object still holding the *old* default, and to
+    // every object that has none at all (`-Npenwidth=3`, `-Elabel=x` — the
+    // attributes the renderers read straight off the object).
     for (name, val) in &opts.node_attrs {
         let old = g.attrs.node.get(name).map(str::to_string);
         g.attrs.node.set(name, val);
-        if let Some(old) = old {
-            // creation seeds a node's slots from the dict in scope
-            // (`addattr`): re-seed the ones still holding the old default
-            let ids: Vec<NodeId> = g.iter_nodes().map(|(id, _)| id).collect();
-            for id in ids {
-                if g.node(id).attrs.get(name) == Some(old.as_str()) {
-                    g.node_mut(id).attrs.set(name, val);
-                }
+        let ids: Vec<NodeId> = g.iter_nodes().map(|(id, _)| id).collect();
+        for id in ids {
+            let cur = g.node(id).attrs.get(name).map(str::to_string);
+            if cur.is_none() || cur == old {
+                g.node_mut(id).attrs.set(name, val);
             }
         }
     }
     for (name, val) in &opts.edge_attrs {
         let old = g.attrs.edge.get(name).map(str::to_string);
         g.attrs.edge.set(name, val);
-        if let Some(old) = old {
-            for i in 0..g.edges.len() {
-                if g.edges[i].attrs.get(name) == Some(old.as_str()) {
-                    g.edges[i].attrs.set(name, val);
-                }
+        for i in 0..g.edges.len() {
+            let cur = g.edges[i].attrs.get(name).map(str::to_string);
+            if cur.is_none() || cur == old {
+                g.edges[i].attrs.set(name, val);
             }
         }
     }
@@ -940,6 +951,44 @@ fn auto_output_filename(input: Option<&str>, graph_index: usize, format: &str) -
     name
 }
 
+/// `gvRender` with the device's write discipline applied.
+///
+/// `-Tsvgz` is a *device* (gvrender_core_svg.c:823-840), not a renderer:
+/// `gvdevice_initialize` (gvdevice.c:160-186) opens the stream by writing the
+/// 10-byte gzip header before the renderer emits anything, and
+/// `gvdevice_finalize` (:341-386) appends the CRC-32 and the length once the
+/// job is done.  C finalizes a job per graph, so each graph is its own gzip
+/// member and a multi-graph input is a concatenation — hence the writer lives
+/// here, per graph, and not around the whole run.  The trailer is written even
+/// when the render reported an error: the finalize hook runs unconditionally
+/// once the job began, and the bytes already written are a valid member.
+#[cfg(feature = "svgz")]
+fn render_job(
+    job: &crate::gvc::Job,
+    g: &mut Graph,
+    sink: &mut dyn Write,
+) -> io::Result<()> {
+    if job.format == crate::gvc::Format::Svgz {
+        let mut gz = crate::render::svgz::GzWriter::new(sink)?;
+        let rendered = job.render(g, &mut gz);
+        match gz.finish() {
+            Ok(()) => rendered,
+            Err(e) => Err(e),
+        }
+    } else {
+        job.render(g, sink)
+    }
+}
+
+#[cfg(not(feature = "svgz"))]
+fn render_job(
+    job: &crate::gvc::Job,
+    g: &mut Graph,
+    sink: &mut dyn Write,
+) -> io::Result<()> {
+    job.render(g, sink)
+}
+
 /// Lays out and renders one parsed graph the way C's job does: into `-o`'s
 /// file — once, see [`OutTarget`] — or stdout. A file that cannot be opened
 /// reports per job (gvdevice.c:135) and leaves the graph unwritten. Returns
@@ -983,6 +1032,22 @@ fn layout_and_render(
     // the -L flags wrote `fdp_parms` during C's arg parse (args.c:150-198
     // setFDPAttr/fdp_extra_args — a process global the engine reads); the
     // port threads the parsed copy here, before the engine call
+    // Graph layers are the one emit-side feature the port does not carry:
+    // `firstlayer`/`nextlayer` (emit.c:1109-1168) walk one page per layer,
+    // `node_in_layer`/`edge_in_layer` filter the objects, and
+    // `gvrender_begin_layer` wraps each page in its `<g class="layer">`.
+    // A `layers` attribute that tokenises to anything but one layer (zero
+    // tokens emits no page at all in C) is a loud boundary (RULEBOOK §0.5).
+    if let Some(count) = gvc::layer_count(g)
+        && count != 1
+    {
+        eprintln!(
+            "Error: graph layers are not implemented in this build \
+             (emit.c:1109-1168 firstlayer/nextlayer, gvrender_begin_layer)"
+        );
+        return true;
+    }
+
     crate::layout::fdp::set_fdp_parms(opts.fdp.clone());
     let job = gvc::Job {
         engine,
@@ -1136,11 +1201,7 @@ fn layout_and_render(
     } else {
         &mut stdout
     };
-    // A stub renderer's boundary report counts like a render error (exit 1);
-    // the `-o` file above was already created and the slot consumed — where
-    // C's render would have written bytes, the file stays empty until Tasks
-    // 14/15 fill the renderers in.
-    let rendered = job.render(g, sink);
+    let rendered = render_job(&job, g, sink);
     // the render side's own records (the html fatal arm's level rides the
     // same sink through `Job::render`)
     {
