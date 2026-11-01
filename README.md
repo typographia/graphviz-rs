@@ -35,7 +35,7 @@ Release battery (`1.1.0`):
 | `sweep_formats.sh` dot, 24 formats × 100 files | 2 201 / 2 400 byte-identical + 100 REF_NONDET + 95 REF_EQUIV + 2 REF_TRUNCATED + 2 DEV-004, **0 failures** |
 | `sweep_formats.sh` 10 engines × 5 formats | 4 985 / 5 000 + 5 crash-for-crash + 10 DEV-004, 0 failures |
 | `sweep_formats.sh` tk/fig/pic/pov | 300 / 400 + 100 REF_NONDET, 0 failures |
-| tests | 521 debug + 305 `--ignored` + 8 web, clippy clean, wasm builds, `--no-default-features` builds |
+| tests | 524 debug (516 crate + 8 web) + 306 `--ignored`, clippy clean, wasm builds, `--no-default-features` builds |
 
 Release battery (`1.0.0`):
 
@@ -279,8 +279,13 @@ on the degenerate page and the port matches that page byte for byte.
 behind (C opens the file before rendering; exit 1, error on stderr). `-O`, `-c` and `-P` are
 implemented: `-O` writes `<input>.<fmt>` (`.n` for the n-th graph of one
 input, `noname.gv` for stdin, the `-o` name ignored), `-P` renders the plugin
-graph instead of the inputs (`'<internal>'` as the input name), and `-c` is
-the reference's own no-op in this static build.
+graph instead of the inputs (`'<internal>'` as the input name), and `-c`
+stops before the flag loop: C runs `gvconfig()` and `graphviz_exit(0)` at
+input.c:246-250, before `-T`/`-K`/`-V`/`-?` are examined and before any input
+is opened, so the run prints nothing (only the 46-byte `-v` banner) and exits
+0 whatever else is on the line — even an unknown flag or a bad `-T`. In this
+static build `gvconfig` writes no configuration file, so there is nothing to
+emit.
 
 **Diagnostics (DEV-005).** The M1-era stderr subset is closed: the
 font-metrics fallback, the character-width fallback (C's doubled

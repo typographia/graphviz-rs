@@ -4218,3 +4218,44 @@ Ordered entry work, from the M0 ledger / final review:
   rows.  Still out: `ps`/`ps2`/`eps`/`svgz`, and the runtime plugin
   registry unification.
 
+- 2026-11-01 **CONFIG FLAG (`-c`) + THE TODO AUDIT** — the last open CLI
+  surface, and the close-out of the residual ledger.
+  *`-c` is an early exit, not a no-op.*  `config_extra_args` (args.c:81-119)
+  only records `gvc->common.config` (any argument whose `arg[1]` is `c`,
+  wherever it sits); the effect lives in `dotneato_args_initialize`, which
+  runs `gvconfig(gvc, true); graphviz_exit(0);` (input.c:246-250) **before**
+  its flag loop.  So a `-c` run ends before `-T`/`-K`/`-V`/`-?` are
+  examined and before any input is opened: `dot -c -Tbogus`, `dot -c -Z`,
+  `dot -c -V`, `dot -c -?`, `dot -c missing.gv` and `-Tbogus -c` are all
+  rc 0 with empty stdout and stderr, and `dot -c -Tsvg t.gv` writes no page.
+  The static build's `gvconfig` writes no configuration file, so the only
+  bytes `-c` can emit are the 46-byte `-v` banner, printed above the check
+  (input.c:239-243).  `cli::run` now calls `config_pre_pass` right after
+  that banner and returns 0, so the flag loop, its `-L`/`-q` warnings and the
+  input list are never reached; the `'c'` arm in `scan_args` stays only so
+  the flag is not an unknown option (and `parse_args` still accepts it for
+  the in-process tests).  The previous port rendered the input and the README
+  called the flag "the reference's own no-op in this static build" — both
+  wrong, both corrected.
+  Verified: 15 argv shapes byte-identical on rc + stdout + stderr, plus a
+  rendered-bytes control; `tests/cli_c.rs` pins them behind the oracle
+  (`#[ignore]`).  `-vc` is untouched — it is verbose, not config, and still
+  prints only the banner (the plugin-registry dump is DEV-002, unchanged).
+  *Residual ledger closed (#18).*  `fdp g027` (svg/dot/plain) and
+  `fdp -Tdot g047` stay REF_NONDET: `deriveGraph`'s edge direction
+  (layout.c:466-469) and `genPorts`' walk (:634) compare `node_t*`, so the
+  reference's geometry depends on the allocator.  The post-gate wave
+  (`docs/specs/2026-10-21-residual-wave-report.md` §2) tried modelling
+  `agclose(dg)`'s eight dict-chunk frees: it fixes `g047` and breaks `g092`
+  (three legs), and no chunk count (0/2/4/6/8) satisfies both, so the shadow
+  keeps its pre-wave shape (4/5 120).  README already declares the class and
+  names the reproduction (`cross-validate/ref_nondet_probe.sh`); the ledger
+  is closed as a bounded **reference** defect, not port work.
+  *Audit of the remaining task list*: #6 (xdot json draw events), #7
+  (float→text law), #15 (`-Knop2 -Tplain` edge `pos`), #16 (dot ortho),
+  #17 (twopi curved), #19 (nop cluster drawing/labels) and #21 (json output +
+  the static plugin table) were each re-probed against the reference and
+  closed.  The port's task list is empty apart from this wave.
+  Gates: `cargo test` **524 passed / 0 failed / 306 ignored** (516 + 8 web),
+  `cargo test --release -- --ignored` **306 / 0**, `cargo clippy
+  --all-targets` clean.
