@@ -20,11 +20,13 @@ the C build exposes except the three PostScript cores: `canon`, `cmap`,
 `ismap`, `json`, `json0`, `pic`, `plain`, `plain-ext`, `pov`, `svg`,
 `svg_inline`, `svgz`, `tk`, `vt`, `vt-24bit`, `vt-4up`, `vt-6up`, `vt-8up`,
 `vt-8up2`, `xdot`, `xdot1.2`, `xdot1.4` and `xdot_json`. The corpus runs at
-ε = 0. Two boundaries are declared rather than faked: the `ps`, `ps2` and
-`eps` render cores (`Error: output format "ps" is not implemented in this
-build`) and graph layers (`layers`/`layerselect` with more than one layer).
-Both exit 1 with zero stdout bytes and a message naming the feature and its
-C anchor, never a silently different page.
+ε = 0. Graph layers are carried too: `layers`/`layerselect`/`layer` are an
+emit-side filter, so svg, svg_inline, svgz and pov walk one page per layer and
+every other device warns `layers not supported in <lang> output` and prints a
+single page, exactly as C does. One boundary is declared rather than faked:
+the `ps`, `ps2` and `eps` render cores answer `Error: output format "ps" is
+not implemented in this build` and exit 1 with zero stdout bytes, never a
+silently different page.
 
 Release battery (`1.1.0`):
 
@@ -33,7 +35,7 @@ Release battery (`1.1.0`):
 | `sweep_formats.sh` dot, 24 formats × 100 files | 2 201 / 2 400 byte-identical + 100 REF_NONDET + 95 REF_EQUIV + 2 REF_TRUNCATED + 2 DEV-004, **0 failures** |
 | `sweep_formats.sh` 10 engines × 5 formats | 4 985 / 5 000 + 5 crash-for-crash + 10 DEV-004, 0 failures |
 | `sweep_formats.sh` tk/fig/pic/pov | 300 / 400 + 100 REF_NONDET, 0 failures |
-| tests | 521 debug + 296 `--ignored` + 8 web, clippy clean, wasm builds, `--no-default-features` builds |
+| tests | 521 debug + 305 `--ignored` + 8 web, clippy clean, wasm builds, `--no-default-features` builds |
 
 Release battery (`1.0.0`):
 
@@ -163,14 +165,6 @@ but needs a C toolchain and so cannot build the wasm member.
 **PostScript.** `ps`, `ps2` and `eps` are the three render cores the port
 does not carry (excluded by instruction). They are registered formats, so
 the failure is a named message and exit 1, never a different page.
-
-**Graph layers.** `layers`/`layerselect` are not carried either: C walks one
-page per layer (`firstlayer`/`nextlayer`, emit.c:1109-1168), filters the
-objects with `node_in_layer`/`edge_in_layer` and wraps each page in
-`gvrender_begin_layer`. A `layers` value that tokenises to exactly one layer
-renders normally (it is indistinguishable from the attribute being absent);
-zero tokens (C emits no page at all) and two or more fail loudly with
-`Error: graph layers are not implemented in this build`.
 
 **`-v`'s plugin registry dump.** C's `-v` lists the loaded plugin table
 (`Using layout: …`, `Demand loading of plugins is disabled.` and the five

@@ -2982,19 +2982,9 @@ ruling ID of the deciding conversation.
   pic (:474) and pov (:744); dot (:734) and json (:744) declare 0, and
   plain/canon share the dot core's.  Nothing read the table until the plain
   zoom did, which is why the corpus never caught it.
-  **Graph layers stay a loud boundary.**  `layers`/`layerselect` are the one
-  emit-side feature the port does not carry: `firstlayer`/`nextlayer`
-  (emit.c:1109-1168) walk one page per layer, `node_in_layer`/
-  `edge_in_layer` filter the objects, `gvrender_begin_layer` wraps each page
-  (`<g id="L" class="layer">` in svg) and `layerPagePrefix` prefixes every
-  object id with `"<layer>_"` after the first.  `gvc::layer_count` mirrors
-  `parse_layers` (emit.c:1035-1080: split on every `layersep` character,
-  default `":."`), so one token renders normally (indistinguishable from
-  the attribute being absent) while zero tokens (C emits no page at all,
-  `validlayer` is false for every layer number) and two or more print
-  `Error: graph layers are not implemented in this build (emit.c:1109-1168
-  firstlayer/nextlayer, gvrender_begin_layer)` and exit 1 with zero stdout.
-  Pin: `cli::graph_layers_fail_loudly`.
+  **Graph layers** were a loud boundary for one revision only — see the
+  LAYERS WAVE entry below, which replaces that stub with the real emit-side
+  implementation.
 
   Verified: `cargo test` 521 passed / 0 failed / 296 ignored,
   `--release -- --ignored` 296 / 0, clippy clean.  All-format sweep
@@ -3007,6 +2997,79 @@ ruling ID of the deciding conversation.
   `svgz_c::*` (container, per-graph members, `-o` first-member rule, the
   finalize cap) and `canon_fuzz::generated_graphs_match_the_svgz_device`
   (60 seeds x 4 engines, container compared).
+
+
+- 2026-11-01 **LAYERS WAVE** - graph layers are an emit-side filter, not a
+  layout input, so no engine changes: the placement is computed once and
+  `layers`/`layerselect`/`layer` only decide which objects each output page
+  draws and how the page is wrapped.  The port now carries the whole
+  machinery; the previous revision's loud boundary was wrong twice over (C
+  succeeds with a warning on eight of the eleven formats, and really emits
+  layer pages on four).
+  **Parsing.**  `rich::layers::Layers` mirrors `init_layering`
+  (emit.c:1093-1117).  `parse_layers` (:1039-1076) splits `layers` on every
+  character of `layersep` — a *set*, default `":\t "` (const.h:82) — with
+  strtok semantics, so "a b", "a:b" and "a\tb" all give two layers and
+  consecutive separators collapse; `layers=""` gives zero.  A character
+  shared by `layersep` and `layerlistsep` (default ",") drops the list
+  separator with `The character '%c' appears in both the layersep and
+  layerlistsep attributes - layerlistsep ignored.`.  `layerselect`
+  (:957-1031) is a comma-separated list of names, natural numbers, `all` or
+  `from-to` ranges; a range with one unknown end still counts (`n0 >= 0 ||
+  n1 >= 0`) and the -1 then widens it, and a specification that matches
+  nothing warns `The layerselect attribute "%s" does not match any layer
+  specifed by the layers attribute - ignored.` (C's typo) and is dropped.
+  **The walk.**  `firstlayer`/`validlayer`/`nextlayer` (:1125-1168) with the
+  device bit `GVDEVICE_DOES_LAYERS`: svg, svg_inline, svgz
+  (gvrender_core_svg.c:817,824) and pov (gvrender_core_pov.c:735) declare it
+  and walk one page per selected layer; every other core warns `layers not
+  supported in <output_langname> output` and collapses `job->numLayers` to
+  1, so every object passes the filter and the page carries no prefix.  A
+  `layerselect` with exactly one entry is the exception: C takes the
+  `layerlist` branch, does NOT warn and does NOT reset `numLayers`, so the
+  object filter and the id prefix still apply (probed with `-Txdot`: only
+  that layer's `_draw_` attributes attach).  `job->numLayers` and the
+  `layerIDs` list are also what pov prints as `i/n`.
+  **The filter.**  `node_in_layer` (:1585-1601): an object's own `layer`
+  wins; a node with none follows its incident edges (drawn when any edge has
+  no `layer` or names this one), and an isolated node is drawn everywhere.
+  `edge_in_layer` (:1604-1618) and `clust_in_layer` (:1621-1635) are the
+  mirror images, and an out-of-layer cluster takes its whole subtree with it
+  because `emit_clusters` recurses *below* the check (:3792).
+  **Ids and wrappers.**  `layerPagePrefix` (:196-205) prepends
+  `"<layer>_"` to every object id on a page past the first — nodes, edges,
+  clusters and the page's own `graph0` (`b_graph0`), and the root anchor
+  therefore reads `a_b_graph0`.  svg's `begin_layer`/`end_layer`
+  (gvrender_core_svg.c:290-305) wrap each page in `<g id="<layer>"
+  class="layer">`, and `svg_begin_node`'s `idx` (:355-364) appends
+  `_<layer>` to *node* ids only (edges and clusters pass NULL); the first
+  layer never gets it.  pov prints `//*** begin_layer: <id>, i/n` and
+  re-seeds its static `layerz` to `layerNum * -10` (:434-439), which is the
+  whole z axis of the scene; `//*** end_layer` closes.
+  **Zero layers** emit no page at all: `validlayer` is false for every
+  number, so svg writes header + `</svg>`, pov header + `end_graph`, the map
+  devices nothing (their block is per page) and pic only its troff header
+  and footer.
+  **Warning order.**  C runs `init_layering` once per GVC, before
+  `init_job_pagination`, so the `layerselect` warning precedes the pagedir
+  one and the "not supported" one.  `-Tjson` owns two GVCs — the cloned
+  xdot job and the json job — and therefore prints the `layerselect`
+  warning twice, then `xdot`, then `json` (gvrender_core_json.c:44-52);
+  `rich::layers::Layers::announce` is called once per GVC in
+  `Job::render` and once more in the json arm.  json0/dot_json/xdot_json
+  never run the emit walk but the device still walks its layers, so
+  `rich::announce_layer_support` fires the warning for them.
+  Verified against the reference: a 16-case × 23-format matrix (368 legs)
+  and a 7-spelling × 8-selection × 5-format sweep (280 legs), all
+  byte-identical, plus ten engines × 4 formats on a three-layer graph.
+  Pins: `layers_c::*` (8 oracle tests including
+  `every_layer_spelling_matches_the_reference`) and
+  `cli::graph_layers_wrap_one_page_each`.
+  Gates: `cargo test` 521 passed / 0 failed / 305 ignored,
+  `--release -- --ignored` 305 / 0, clippy clean; all-format sweep
+  2201/2400 + 100 REF_NONDET + 95 REF_EQUIV + 2 REF_TRUNCATED + 2 DEV-004,
+  0 failures; ten-engine five-format sweep 4985/5000 + 5 CRASH_FOR_CRASH +
+  10 DEV-004, 0 failures.
 
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
