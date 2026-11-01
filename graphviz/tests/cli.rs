@@ -347,6 +347,62 @@ fn version_after_dash_dash_is_a_file() {
     assert_eq!(code, Some(2));
 }
 
+/// `-c` is not a flag-loop side effect: `dotneato_args_initialize` runs
+/// `gvconfig(gvc, true); graphviz_exit(0);` (input.c:246-250) before the loop,
+/// so nothing else on the command line is examined.  This static build's
+/// `gvconfig` writes no configuration, so every spelling is silent with rc 0
+/// (probed on the oracle: 0 bytes on both streams).
+#[test]
+fn config_flag_exits_before_the_flag_loop() {
+    for args in [
+        &["-c"][..],
+        &["-c", "-Tbogus"][..],
+        &["-c", "-V"][..],
+        &["-c", "-Z"][..],
+        &["-c", "-Kbogus"][..],
+        &["-c", "-?"][..],
+        &["-c", "-P"][..],
+        &["-c", "missing.gv"][..],
+        &["-Z", "-c"][..],
+        &["-Tbogus", "-c"][..],
+        &["-cfoo"][..],
+    ] {
+        let (out, err, code) = run_dot(args);
+        assert_eq!(code, Some(0), "{args:?}");
+        assert!(out.is_empty(), "{args:?}: {out}");
+        assert!(err.is_empty(), "{args:?}: {err}");
+    }
+}
+
+/// The `-v` banner is printed before the config check (input.c:239-243), so
+/// `-c -v` is the one `-c` spelling that emits anything: those 46 bytes.
+#[test]
+fn config_flag_keeps_the_verbose_banner() {
+    let (out, err, code) = run_dot(&["-c", "-v"]);
+    assert!(out.is_empty());
+    assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\n");
+    assert_eq!(code, Some(0));
+}
+
+/// `-c` stops before `gvNextInputGraph`, so a readable input is never opened
+/// and never rendered — the file exists, yet stdout stays empty.
+#[test]
+fn config_flag_does_not_read_its_input() {
+    let dir = std::env::temp_dir().join(format!("gv-rs-c-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("t.gv");
+    std::fs::write(&input, "digraph{a->b}\n").unwrap();
+
+    let (out, err, code) = run_dot(&["-c", "-Tsvg", input.to_str().unwrap()]);
+    assert!(out.is_empty(), "-c renders nothing");
+    assert!(err.is_empty(), "-c reports nothing");
+    assert_eq!(code, Some(0));
+    assert!(!dir.join("t.gv.svg").exists(), "-c writes no file");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn question_mark_prints_usage_to_stdout_and_exits_zero() {
     // input.c:272-274 → dotneato_usage(argv0, 0): usage goes to stdout and

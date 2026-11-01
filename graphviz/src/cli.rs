@@ -19,7 +19,8 @@
 //!   argument (`-v` consumes its whole argument here too, mirroring the
 //!   config pre-pass that removes it from argv);
 //! - the brief fixes the `Options` fields, so flags whose upstream effect has
-//!   no field yet (`-q`, `-y`, `-s`, `-l`, `-P`, `-O`, `-c`, `--filepath=`)
+//!   no field yet (`-q`, `-s`, `-l`, `--filepath=`; `-c` is not a field but
+//!   an early exit — see `config_pre_pass`)
 //!   are recognized and consumed — keeping argument positions faithful —
 //!   while their effects land with the tasks that own them.  W1 adds the two
 //!   engine-owned reads: `-x` → `Options::reduce` (upstream `Reduce`) and the
@@ -618,10 +619,10 @@ fn apply_flags(
                 return Ok(None);
             }
             'c' => {
-                // `-c` (args.c:100-102) sets `gvc->common.config`; the pinned
-                // build is static (DEMAND_LOADING=0), so configuration writes
-                // nothing and the run continues normally — probed: `dot -c`
-                // exits 0 silently and `dot -c -Tcanon t.gv` renders t.gv.
+                // `-c` (args.c:100-102) sets `gvc->common.config`, but the
+                // effect is not a flag loop side effect: `run` exits through
+                // [`config_pre_pass`] before this loop is even reached, so the
+                // arm only keeps `-c` from reading as an unknown option here.
                 return Ok(None);
             }
             _ => Err(unrecognized_option_error(argv0, Some(c))),
@@ -659,6 +660,28 @@ fn verbose_pre_pass(args: &[String]) -> bool {
         .take_while(|a| a.as_str() != "--")
         .filter(|a| a.strip_prefix('-').is_some_and(|b| b.starts_with('v')))
         .fold(false, |_, a| verbose_of_v_body(&a[2..]))
+}
+
+/// `config_extra_args`' `-c` case (`lib/common/args.c:100-102`):
+/// ```c
+/// case 'c':
+///     gvc->common.config = true;
+///     break;
+/// ```
+/// C reads only `arg[1]`, so every `-c…` spelling sets the flag, wherever it
+/// sits in argv.  `dotneato_args_initialize` then runs
+/// `gvconfig(gvc, true); graphviz_exit(0);` *before* its own flag loop
+/// (input.c:246-250) — so nothing else is looked at, not an unknown flag, not
+/// a bad `-T`/`-K`, not even `-V`, and no input is opened (probed:
+/// `dot -c -Tbogus`, `dot -c -Z` and `dot -c missing.gv` are all rc 0 with
+/// empty stdout/stderr).  The pinned build is static (DEMAND_LOADING=0), so
+/// `gvconfig` writes nothing either: the only bytes `-c` can emit are the
+/// 46-byte `-v` banner, printed just above this check (input.c:239-243).
+fn config_pre_pass(args: &[String]) -> bool {
+    args.iter()
+        .skip(1) // C starts at argv[1]; argv[0] is the program name
+        .take_while(|a| a.as_str() != "--")
+        .any(|a| a.as_bytes().starts_with(b"-c"))
 }
 
 /// Walks argv (without `argv[0]`) exactly once, in order, like upstream's
@@ -1236,6 +1259,16 @@ pub fn run(argv: Vec<String>) -> i32 {
     if verbose_pre_pass(&argv) {
         eprintln!("{}", version_banner());
     }
+
+    // `-c` (args.c:100-102) is answered before the flag loop runs: C calls
+    // `gvconfig(gvc, true)` and `graphviz_exit(0)` at input.c:246-250, i.e.
+    // before `-T`/`-K`/`-V`/`-?` are examined and before any input is
+    // opened.  In this static build `gvconfig` writes nothing, so the run is
+    // over here — no warnings, no usage, no output, exit 0.
+    if config_pre_pass(&argv) {
+        return 0;
+    }
+
     for warning in &warnings {
         eprint!("{warning}");
     }
