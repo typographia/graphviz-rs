@@ -12,9 +12,28 @@ $ cargo run -p graphviz-rs --bin dot -- -V
 dot - graphviz version 16.1.0
 ```
 
-Status: **1.0.0 (2026-10-22)** — all eight layout engines ported: `dot`,
-`neato`, `fdp`, `sfdp`, `twopi`, `circo`, `osage` and `patchwork`, plus
-the `nop`/`nop1`/`nop2` reference engines. The corpus runs at ε = 0.
+Status: **1.1.0 (2026-11-01) — port complete.** All eight layout engines
+(`dot`, `neato`, `fdp`, `sfdp`, `twopi`, `circo`, `osage`, `patchwork`) plus
+the `nop`/`nop1`/`nop2` reference engines, and every render/device format
+the C build exposes except the three PostScript cores: `canon`, `cmap`,
+`cmapx`, `cmapx_np`, `dot`, `dot_json`, `fig`, `gv`, `imap`, `imap_np`,
+`ismap`, `json`, `json0`, `pic`, `plain`, `plain-ext`, `pov`, `svg`,
+`svg_inline`, `svgz`, `tk`, `vt`, `vt-24bit`, `vt-4up`, `vt-6up`, `vt-8up`,
+`vt-8up2`, `xdot`, `xdot1.2`, `xdot1.4` and `xdot_json`. The corpus runs at
+ε = 0. Two boundaries are declared rather than faked: the `ps`, `ps2` and
+`eps` render cores (`Error: output format "ps" is not implemented in this
+build`) and graph layers (`layers`/`layerselect` with more than one layer).
+Both exit 1 with zero stdout bytes and a message naming the feature and its
+C anchor, never a silently different page.
+
+Release battery (`1.1.0`):
+
+| gate | result |
+|---|---|
+| `sweep_formats.sh` dot, 24 formats × 100 files | 2 201 / 2 400 byte-identical + 100 REF_NONDET + 95 REF_EQUIV + 2 REF_TRUNCATED + 2 DEV-004, **0 failures** |
+| `sweep_formats.sh` 10 engines × 5 formats | 4 985 / 5 000 + 5 crash-for-crash + 10 DEV-004, 0 failures |
+| `sweep_formats.sh` tk/fig/pic/pov | 300 / 400 + 100 REF_NONDET, 0 failures |
+| tests | 521 debug + 296 `--ignored` + 8 web, clippy clean, wasm builds, `--no-default-features` builds |
 
 Release battery (`1.0.0`):
 
@@ -130,6 +149,36 @@ The contract is byte-exact output. These are the only known places where the
 port is not byte-identical; everything else either matches or fails loudly
 (exit 1, zero stdout, a message naming the feature and its C anchor). The
 gate report carries the evidence.
+
+**`-Tsvgz`'s deflate body.** `svgz` is a *device*: the 10-byte gzip header,
+the CRC-32 + length trailer and the decompressed payload are the `-Tsvg`
+page byte for byte, and those three parts match the reference on every
+corpus leg (the sweep's REF_EQUIV class). The *compressed* bytes are not
+reproducible: C deflates at zlib's `MAX_MEM_LEVEL` = 9 while the pure-Rust
+encoders pin 8, and `lit_bufsize = 1 << (mem_level + 6)` moves the block
+boundaries (a C probe of one body diverges at byte 5 653 at 8 and matches
+exactly at 9). Chunking does not matter. Linking `libz-sys` would close it
+but needs a C toolchain and so cannot build the wasm member.
+
+**PostScript.** `ps`, `ps2` and `eps` are the three render cores the port
+does not carry (excluded by instruction). They are registered formats, so
+the failure is a named message and exit 1, never a different page.
+
+**Graph layers.** `layers`/`layerselect` are not carried either: C walks one
+page per layer (`firstlayer`/`nextlayer`, emit.c:1109-1168), filters the
+objects with `node_in_layer`/`edge_in_layer` and wraps each page in
+`gvrender_begin_layer`. A `layers` value that tokenises to exactly one layer
+renders normally (it is indistinguishable from the attribute being absent);
+zero tokens (C emits no page at all) and two or more fail loudly with
+`Error: graph layers are not implemented in this build`.
+
+**`-v`'s plugin registry dump.** C's `-v` lists the loaded plugin table
+(`Using layout: …`, `Demand loading of plugins is disabled.` and the five
+`render`/`layout`/`textlayout`/`device`/`loadimage` rows). The port prints
+the version banner and nothing else: there is no plugin registry to dump —
+formats, engines and image loaders are compiled in and named by the
+`-T`/`-K` errors instead. `-V` is byte-identical; `-?`/`--help` differ only
+in the program path.
 
 **Spline kinds.** All four are ported and byte-identical over the corpus:
 `splines=curved` (800 legs, 8 engines), `splines=ortho` (1 000 legs, dot and

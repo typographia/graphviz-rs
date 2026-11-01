@@ -2896,6 +2896,118 @@ ruling ID of the deciding conversation.
   `html_diag_c::expat_rejects_invalid_utf8_and_unknown_encodings` (14 byte
   sources x canon/svg).
 
+
+- 2026-11-01 **SVGZ DEVICE + FORMAT AUDIT WAVE** - `-Tsvgz` is a *device*,
+  not a renderer: `gvrender_core_svg.c:823-840` registers `svgz:svg` with
+  the svg plugin as its dependency (behind `HAVE_LIBZ`), so the bytes are
+  the `-Tsvg` page wrapped in a gzip container and `svg_engine`,
+  `render_features_svg`, the pad (4) and the 148-name known-colour table
+  are shared verbatim.  `device_features_svgz` is
+  `DOES_TRUECOLOR|DOES_LAYERS|BINARY_FORMAT|COMPRESSED_FORMAT`, dpi 72.
+  The port adds its first runtime dependency behind an optional feature:
+  `flate2` with `rust_backend` (miniz_oxide), default-on as `svgz`, so
+  `--no-default-features` removes `svgz` from the
+  `Format: "..." not recognized` list exactly like a `--without-libz` C
+  build.  `render/svgz.rs`'s `GzWriter` reproduces the container by hand:
+  the fixed 10-byte header (`1f 8b 08 00 00000000 00 03`; `OS_CODE` 0x03 on
+  Unix, mtime zeroed so the header is reproducible), raw deflate, then the
+  CRC-32 and `total_in` as the little-endian trailer.
+  **The 117-byte buffer.**  `gvwrite` sizes its output buffer from
+  `deflateBound(z, len)` of the largest single write (gvdevice.c:189-192);
+  every data-dependent svg string goes through a per-character escaper or
+  a per-number printer, so the longest literal write is 109 bytes and the
+  buffer is `deflateBound(109)+1 = 117` - probed constant across the
+  corpus, all ten engines, a 500-char label and a 300-char URL.
+  **The 101-round cap.**  `while ((ret = deflate(z, Z_FINISH)) == Z_OK &&
+  (cnt++ <= 100))` over that 117-byte buffer truncates any page whose
+  remaining deflate output exceeds 101x117 = 11817 bytes: the member stops
+  at `10 + 11817 = 11827` and the run exits 1 with
+  `Error: deflation finish problem 0 cnt=102`.  This is a routine corpus
+  condition, not a corner case (`NaN.gv`, `polypoly.gv`, `arrows.gv`,
+  `awilliams.gv`, a 300-node graph).  `GzWriter::finish` models it
+  literally: same offset, same message, no trailer.
+  **The body is not reproducible.**  C passes `MAX_MEM_LEVEL` = 9;
+  flate2's C backend hardcodes 8, and `lit_bufsize = 1 << (mem_level + 6)`
+  moves the block boundaries - a C probe of one 7189-byte body diverges at
+  byte 5653 at 8 and matches the reference exactly at 9.  zlib-rs and
+  miniz_oxide choose different matches regardless, and zlib-rs's mem_level
+  is only reachable through its private `c_api`.  Chunking does *not*
+  matter (probed at 1, 4, 16, 109 and one-shot sizes: all five agree).  So
+  the sweep compares the header, the trailer and the decompressed payload
+  under a new REF_EQUIV class, and a member truncated at the same offset
+  is a REF_TRUNCATED named pass.  A `libz-sys` feature was tried,
+  verified and dropped: it needs a C toolchain (not wasm-compatible) and
+  flate2's C backend still pins memLevel 8.  A job is one member, so a
+  two-graph input is two concatenated members and `-o` keeps only the
+  first.
+  **`-G`/`-N`/`-E` chain through the default dict.**  C sets the *default*
+  dict, and an object that never assigned the name reads the new default
+  through the chain; the port's `Attrs::get` reads the object's own list
+  only, so `apply_global_defs` now writes the value through to every
+  object slot that is empty *or* still holds the old default - including
+  every subgraph's `own` slot (`-Glabel=x` labels every cluster).
+  **A bare `-` truncates its own message.**  `c = argv[i][1]` is `\0`, so
+  `agerrorf("%s: option -%c unrecognized\n\n", ...)` writes a NUL and the
+  rest (both newlines included) is cut: C prints
+  `Error: dot: option -Usage: ...` on one line (od-verified).
+  **xdot/json length projection.**  `strlen` counts the bytes of the
+  Latin-1 string, i.e. one per *model character*: `xdot::push_str` now uses
+  `s.chars().count()`, and `xdot::parse` projects the attribute to
+  Latin-1 before the byte walk so `parseString`'s count (`n` characters)
+  stops at the right place - walking a Rust `&str` by byte truncated every
+  non-ASCII `-Tjson` text to a third of its length.  `scan_string` rebuilds
+  the byte-as-char convention instead of `from_utf8_lossy`.
+  **A degenerate drawing takes the user's `size` as its page.**
+  `init_job_viewport` (emit.c:3378-3382) replaces a 0 axis of the job box
+  with `GD_drawing(g)->size` *before* scaling the view; the dot core's pad
+  is 0, so a nop run with no layout measures 0x0 and
+  `size="7,7"` makes the background polygon +-252 instead of collapsing to
+  the origin (`paginate_view` now takes the parsed size; the svg core's
+  pad 4 never reaches the branch, which is why `-Tsvg` was already right).
+  `plain-ext` joins the DEV-004 list: it is the `-Tplain` writer, so all
+  eleven engines print a freed label buffer there (five runs, five md5s).
+  `ps`, `ps2` and `eps` stay out of scope by instruction - the port answers
+  `Error: output format "ps" is not implemented in this build` and exits 1.
+
+  **The `size` fit reads the padded job box, and the device-pad table was
+  wrong.**  `init_job_viewport` measures `job->bb` = the graph box grown by
+  `job->pad` (emit.c:3371-3372).  The plain writer's `apply_job_zoom` used
+  the bare bb, which is invisible whenever the graph sets no `pad` (the dot
+  core's `default_pad` is 0) but wrong as soon as it does: `pad=0.5;
+  size="1,1"` printed `graph 0.66667` against the reference's `graph 0.4`.
+  Fixing that exposed the second half: `set_device_pad` handed
+  `DEFAULT_PAD` (4) to `dot`/`gv`/`canon`/`plain`/`plain-ext` as well as to
+  the cores that really declare it.  C's `gvrender_features_t` says 4 only
+  for svg (gvrender_core_svg.c:810), map (:241), tk (:351), fig (:489),
+  pic (:474) and pov (:744); dot (:734) and json (:744) declare 0, and
+  plain/canon share the dot core's.  Nothing read the table until the plain
+  zoom did, which is why the corpus never caught it.
+  **Graph layers stay a loud boundary.**  `layers`/`layerselect` are the one
+  emit-side feature the port does not carry: `firstlayer`/`nextlayer`
+  (emit.c:1109-1168) walk one page per layer, `node_in_layer`/
+  `edge_in_layer` filter the objects, `gvrender_begin_layer` wraps each page
+  (`<g id="L" class="layer">` in svg) and `layerPagePrefix` prefixes every
+  object id with `"<layer>_"` after the first.  `gvc::layer_count` mirrors
+  `parse_layers` (emit.c:1035-1080: split on every `layersep` character,
+  default `":."`), so one token renders normally (indistinguishable from
+  the attribute being absent) while zero tokens (C emits no page at all,
+  `validlayer` is false for every layer number) and two or more print
+  `Error: graph layers are not implemented in this build (emit.c:1109-1168
+  firstlayer/nextlayer, gvrender_begin_layer)` and exit 1 with zero stdout.
+  Pin: `cli::graph_layers_fail_loudly`.
+
+  Verified: `cargo test` 521 passed / 0 failed / 296 ignored,
+  `--release -- --ignored` 296 / 0, clippy clean.  All-format sweep
+  (24 formats x 100 files, dot): 2201/2400 byte-identical + 100 REF_NONDET
+  + 95 REF_EQUIV + 2 REF_TRUNCATED + 2 DEV-004 + **0 failures**; ten-engine
+  five-format sweep 4985/5000 + 5 CRASH_FOR_CRASH + 10 DEV-004 + 0;
+  four-device sweep (tk/fig/pic/pov) 300/400 + 100 REF_NONDET + 0.  Pins:
+  `xdot_c::non_ascii_text_spans_count_model_characters`,
+  `xdot_c::a_degenerate_drawing_takes_the_user_size_as_its_page`,
+  `svgz_c::*` (container, per-graph members, `-o` first-member rule, the
+  finalize cap) and `canon_fuzz::generated_graphs_match_the_svgz_device`
+  (60 seeds x 4 engines, container compared).
+
 ## 10. M1 entry backlog (parked at M0 close, with C anchors where they exist)
 
 Ordered entry work, from the M0 ledger / final review:
