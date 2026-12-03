@@ -91,6 +91,24 @@ Zero runtime dependencies beyond the workspace; the C oracle harnesses under
 `cross-validate/c_harness/` are compiled on the fly by the tests when a C
 compiler is available.
 
+### Performance lint & profiling toolbox
+
+The shared [`coreseekdev/rust-perf-lint`](https://github.com/coreseekdev/rust-perf-lint)
+toolbox is mounted as the `tools/rust-perf-lint` submodule (fetch it with
+`git submodule update --init` — every cargo command needs the checkout,
+because the optional `alloc-stats` dependency resolves into it). The gate and
+recipes live in [docs/PERF-TOOLBOX.md](docs/PERF-TOOLBOX.md); the short form:
+
+```bash
+bash judge/gates/perf-lint.sh --mode report --tier all --skip-clippy   # audit
+bash judge/gates/perf-lint.sh --mode enforce --tier strict --skip-clippy \
+     --baseline perf-lint-baseline.json                                # ratchet gate (ci.sh leg 5, CI)
+bash tools/rust-perf-lint/scripts/flamegraph.sh -o profile-out/cpu \
+     -- target/perf/dot -Tsvg -o /dev/null bench.gv                    # CPU flamegraph
+cargo build -p graphviz-rs --features alloc-stats --profile perf
+DOT_ALLOC_STATS=1 target/perf/dot -Tsvg -o /dev/null bench.gv          # allocation ledger
+```
+
 ## Cross-validation (the oracle)
 
 `cross-validate/` builds and drives a pinned C reference — 16.1.0 at commit

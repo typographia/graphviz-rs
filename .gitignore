@@ -24,3 +24,7 @@ web/pkg
 # RNG probe outputs (regenerable; graphviz/tests/rng_c.rs rebuilds the
 # committed probe source on the fly)
 cross-validate/c_harness/rng_probe.txt
+
+# Profiling outputs from the rust-perf-lint toolbox (flamegraph.sh /
+# perf-compare.sh -o profile-out/...), regenerable evidence, never committed
+profile-out/

@@ -1,0 +1,28 @@
+# graphviz-rs High-Performance Rust Lint Configuration
+# Consumed by tools/rust-perf-lint (submodule: coreseekdev/rust-perf-lint).
+
+[tiers]
+strict = [
+    # The whole engine: cgraph model + lexer/parser, all layout engines,
+    # renderers and the rich SVG page model — one hot path, one tier.
+    # Current-state findings are frozen in perf-lint-baseline.json (ratchet:
+    # new violations fail the gate; paying debt down auto-passes).
+    "graphviz",
+]
+relaxed = [
+    # Thin wasm-bindgen boundary; still bans leak/LinkedList/dbg! + clippy::perf.
+    "web",
+]
+# Scope integrity：workspace 内不在上两层的一切 member 必须显式列在这里。
+excluded = []
+
+[clippy]
+strict_packages = [
+    "graphviz-rs",
+]
+relaxed_packages = [
+    "graphviz-rs-web",
+]
+
+[rules]
+inline_always_max_lines = 25

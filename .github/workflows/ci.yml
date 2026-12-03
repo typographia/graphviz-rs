@@ -17,7 +17,12 @@ jobs:
     name: test (linux)
     runs-on: ubuntu-latest
     steps:
+      # Submodules are required for EVERY cargo command in the workspace:
+      # graphviz's optional alloc-probe path dep resolves into
+      # tools/rust-perf-lint even when the feature is off.
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -33,12 +38,21 @@ jobs:
         run: cargo test -p graphviz-rs-web
       - name: clippy
         run: cargo clippy --all-targets -- -D warnings
+      # L2 perf-lint ratchet gate (tools/rust-perf-lint): new AST violations
+      # or suppressions beyond perf-lint-baseline.json fail the job.  L1
+      # strict clippy stays report-only until its burndown wave (the
+      # --skip-clippy leg above already covers -D warnings at workspace
+      # level); see docs/PERF-TOOLBOX.md.
+      - name: perf-lint gate
+        run: bash judge/gates/perf-lint.sh --mode enforce --tier strict --skip-clippy --baseline perf-lint-baseline.json
 
   wasm:
     name: wasm32 build + size budget
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown

@@ -1,0 +1,175 @@
+{
+  "counts": {
+    "graphviz/src/cdt.rs": {
+      "PERF001": 1
+    },
+    "graphviz/src/cgraph/lexer.rs": {
+      "PERF012": 2
+    },
+    "graphviz/src/cli.rs": {
+      "PERF012": 12
+    },
+    "graphviz/src/common/label_index.rs": {
+      "PERF009": 2
+    },
+    "graphviz/src/common/shape/html.rs": {
+      "PERF012": 7
+    },
+    "graphviz/src/common/shape/mod.rs": {
+      "PERF007": 1,
+      "PERF012": 2
+    },
+    "graphviz/src/common/shape/text.rs": {
+      "PERF012": 2
+    },
+    "graphviz/src/common/spline.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/common/usershape.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/layout/circo/blockpath.rs": {
+      "PERF007": 3
+    },
+    "graphviz/src/layout/circo/mod.rs": {
+      "PERF007": 4,
+      "PERF008": 1,
+      "PERF012": 1
+    },
+    "graphviz/src/layout/dot/cluster.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/layout/dot/compound.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/layout/dot/conc.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/layout/dot/mincross.rs": {
+      "PERF012": 2
+    },
+    "graphviz/src/layout/dot/ns.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/layout/dot/position.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/layout/dot/postproc.rs": {
+      "PERF012": 4
+    },
+    "graphviz/src/layout/fdp/clusteredges.rs": {
+      "PERF007": 1,
+      "PERF012": 2
+    },
+    "graphviz/src/layout/fdp/clustmap.rs": {
+      "PERF006": 3,
+      "PERF007": 5,
+      "PERF012": 1
+    },
+    "graphviz/src/layout/fdp/comp.rs": {
+      "PERF007": 1,
+      "PERF012": 2
+    },
+    "graphviz/src/layout/fdp/init.rs": {
+      "PERF012": 2
+    },
+    "graphviz/src/layout/fdp/layout.rs": {
+      "PERF007": 9,
+      "PERF012": 1
+    },
+    "graphviz/src/layout/fdp/mod.rs": {
+      "PERF007": 5
+    },
+    "graphviz/src/layout/fdp/tlayout.rs": {
+      "PERF007": 3
+    },
+    "graphviz/src/layout/neato/adjust.rs": {
+      "PERF012": 1,
+      "PERF017": 1
+    },
+    "graphviz/src/layout/neato/constraint.rs": {
+      "PERF012": 2
+    },
+    "graphviz/src/layout/neato/engine.rs": {
+      "PERF007": 4,
+      "PERF012": 3
+    },
+    "graphviz/src/layout/neato/postproc.rs": {
+      "PERF012": 7
+    },
+    "graphviz/src/layout/neato/splines.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/layout/neato/state.rs": {
+      "PERF012": 4,
+      "PERF017": 1
+    },
+    "graphviz/src/layout/neato/stress.rs": {
+      "PERF012": 2
+    },
+    "graphviz/src/layout/nop.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/layout/osage/route.rs": {
+      "PERF009": 1
+    },
+    "graphviz/src/layout/patchwork/tree.rs": {
+      "PERF009": 1
+    },
+    "graphviz/src/layout/sfdp/mod.rs": {
+      "PERF007": 3
+    },
+    "graphviz/src/layout/support/ccomps.rs": {
+      "PERF007": 1,
+      "PERF012": 1
+    },
+    "graphviz/src/layout/support/cycles.rs": {
+      "PERF009": 1
+    },
+    "graphviz/src/layout/support/nodeinit.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/layout/support/pack.rs": {
+      "PERF012": 2
+    },
+    "graphviz/src/layout/support/routespl.rs": {
+      "PERF012": 3
+    },
+    "graphviz/src/layout/twopi/mod.rs": {
+      "PERF007": 1,
+      "PERF008": 1,
+      "PERF012": 1
+    },
+    "graphviz/src/plugins/mod.rs": {
+      "PERF012": 19
+    },
+    "graphviz/src/render/devfmt.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/render/fig.rs": {
+      "PERF012": 3
+    },
+    "graphviz/src/render/json.rs": {
+      "PERF007": 1,
+      "PERF012": 5
+    },
+    "graphviz/src/render/map.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/render/pic.rs": {
+      "PERF012": 3
+    },
+    "graphviz/src/render/plain.rs": {
+      "PERF012": 14
+    },
+    "graphviz/src/render/pov.rs": {
+      "PERF012": 1
+    },
+    "graphviz/src/render/xdot.rs": {
+      "PERF012": 2
+    },
+    "graphviz/src/rich/mod.rs": {
+      "PERF012": 15
+    }
+  }
+}

@@ -12,6 +12,8 @@
 # Env:   FORCE=1          regenerate goldens even if present
 #        SKIP_REF_BUILD=1 assume ref-root/bin/dot works (offline)
 #        SKIP_WASM=1      skip the wasm leg (no wasm32 target installed)
+#        SKIP_PERF_LINT=1 skip the perf-lint ratchet gate (needs the
+#                         tools/rust-perf-lint submodule initialized)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
@@ -78,6 +80,20 @@ else
   else
     log "wasm-pack not installed — skipping the packed artifact"
   fi
+fi
+
+# ---------------------------------------------------------------- 5. perf-lint gate
+if [ -n "${SKIP_PERF_LINT:-}" ]; then
+  log "SKIP_PERF_LINT=1 — perf-lint gate skipped"
+else
+  # L2 AST ratchet (tools/rust-perf-lint submodule): new violations or
+  # suppressions beyond perf-lint-baseline.json fail.  L1 strict clippy
+  # stays report-only until its burndown wave; the existing clippy leg
+  # above already enforces -D warnings at workspace level.
+  # The policy guard compares policy files against the merge-base; the
+  # first introduction of a policy file is a feature, not drift.
+  log "perf-lint gate (L2 enforce, strict ratchet)"
+  bash "$HERE/../judge/gates/perf-lint.sh" --mode enforce --tier strict --skip-clippy --baseline "$ROOT/perf-lint-baseline.json"
 fi
 
 log "done"

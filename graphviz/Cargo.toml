@@ -26,6 +26,11 @@ commit = "e41c710710be080ad37af1b51c6e2f8beffa9ee5"
 flate2 = { version = "1.1", optional = true, default-features = false, features = [
     "rust_backend",
 ] }
+# Profiling-only counting allocator (alloc-stats feature, never default):
+# opt-in allocation accounting for the `dot` binary via the shared
+# rust-perf-lint toolbox submodule.  Same opt-in shape as `svgz`/flate2 —
+# zero effect on default and wasm builds; see docs/PERF-TOOLBOX.md.
+alloc-probe = { path = "../tools/rust-perf-lint/crates/alloc-probe", optional = true }
 
 [features]
 default = ["svgz"]
@@ -36,6 +41,11 @@ default = ["svgz"]
 # `--without-libz` build: the device disappears from both lists and
 # `-Tsvgz` is rejected exactly as C rejects it.
 svgz = ["dep:flate2"]
+# Opt-in allocation accounting for the `dot` binary (counting global
+# allocator from the shared toolbox; see src/bin/dot.rs).  Profiling-only:
+# never in default features, so shipped lib/wasm artifacts are untouched.
+# Set DOT_ALLOC_STATS=1 at run time for the one-line exit ledger.
+alloc-stats = ["dep:alloc-probe"]
 
 [lib]
 name = "graphviz"
