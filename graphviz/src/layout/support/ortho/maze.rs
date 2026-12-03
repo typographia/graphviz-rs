@@ -698,7 +698,7 @@ pub(crate) struct Channel {
 pub(crate) struct ChanItem {
     /// `chanItem.v` — the dict's key; the Oset leaf carries the same value,
     /// so reads go through the tree (kept for the C record's shape).
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     pub v: f64,
     pub chans: ChanSet,
 }

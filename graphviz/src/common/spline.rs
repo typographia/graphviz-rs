@@ -1145,7 +1145,6 @@ pub struct BezierEnds {
 /// C: `arrowStartClip` (arrows.c:313-337) — trim the spline's tail to the
 /// arrow length, writing the trimmed window back into `ps` and the record's
 /// `sflag`/`sp`.
-#[allow(clippy::too_many_arguments)]
 pub fn arrow_start_clip(
     penwidth: f64,
     arrowsize: f64,
@@ -1175,7 +1174,6 @@ pub fn arrow_start_clip(
 }
 
 /// C: `arrowEndClip` (arrows.c:285-312) — the head-end twin.
-#[allow(clippy::too_many_arguments)]
 pub fn arrow_end_clip(
     penwidth: f64,
     arrowsize: f64,
@@ -1217,7 +1215,6 @@ fn shape_clip0(inside: &dyn Fn(Pt) -> bool, coord: Pt, curve: &mut [Pt; 4], left
 /// install and the reversed-flat node swap around it — this fn's `tail_*`/
 /// `head_*` arguments are the (possibly swapped) clip sides, and its
 /// `sflag0`/`eflag0` the post-`arrow_clip` resolution.
-#[allow(clippy::too_many_arguments)] // C's parameter list, transcribed
 pub fn clip_and_install(
     ps: &[Pt],
     tail_shape: &EndShape<'_>,
@@ -1631,7 +1628,6 @@ fn self_bottom(arcs: &mut [SelfArc], cnt: usize, sizex: f64, stepy: f64, clip: &
 /// the axis-aligned polyline shrinks the ARROW (not the spline) to fit the
 /// last segment at either end.  The two arrow lengths read the same edge
 /// attributes `arrow_length(e, flag)` does (the penwidth/arrowsize pair).
-#[allow(clippy::too_many_arguments)]
 pub fn arrow_ortho_clip(
     penwidth: f64,
     arrowsize: f64,

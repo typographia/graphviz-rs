@@ -483,11 +483,10 @@ pub(crate) struct StartOut {
     pub init: InitKind,
     /// the clock corner fired (the deterministic-writeback deviation) —
     /// read by the oracle pins' shape record
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     pub time_seeded: bool,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_start(
     g: &mut Graph,
     scope: &Scope,
@@ -524,7 +523,6 @@ pub(crate) fn check_start(
 /// The solvers index by ND_id (the per-component creation-order id); the
 /// engine mirrors the positions into `pos_by_id` (nlist order) for the call
 /// and writes them back per node afterwards.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn neato_layout_component(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -532,7 +530,7 @@ pub(crate) fn neato_layout_component(
     scope: Scope,
     layout_mode: i32,
     model: i32,
-    #[allow(unused_variables)] // the W5b dispatch arm's adjust view (dead under the boundary)
+    #[allow(unused_variables, reason = "the W5b dispatch arm's adjust view (dead under the boundary)")]
     am: &AdjustData,
     ndim: usize,
     st0: &mut NodeInit,
@@ -595,7 +593,6 @@ fn atoi(s: &str) -> i32 {
 }
 
 /// `majorization` (neatoinit.c:1076-1201).
-#[allow(clippy::too_many_arguments)]
 fn majorization(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -606,12 +603,12 @@ fn majorization(
     maxiter: i32,
     ndim: usize,
     n_g: usize,
-    #[allow(unused_variables)] // the AGSEQ corners' walk lives in the model helpers
+    #[allow(unused_variables, reason = "the AGSEQ corners' walk lives in the model helpers")]
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
     pins_by_id: &mut [u8],
     am: &AdjustData,
-    #[allow(unused_variables)] // initRegular writes the solver view; st0 carries z
+    #[allow(unused_variables, reason = "initRegular writes the solver view; st0 carries z")]
     st0: &mut NodeInit,
     st: &mut NeatoState,
 ) -> Result<(), LayoutFailure> {
@@ -761,7 +758,6 @@ fn majorization(
 /// `kkNeato` (neatoinit.c:1241-1270): the four model tables (with the
 /// circuit three-pair fallback), then initial_positions → diffeq_model →
 /// solve_model.
-#[allow(clippy::too_many_arguments)]
 fn kk_neato(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -844,7 +840,6 @@ fn kk_neato(
 
 /// `initial_positions`' engine shape (stuff.c:318-339): the re-seeded
 /// checkStart, the ONCE warning, the randompos loop.
-#[allow(clippy::too_many_arguments)]
 fn kk_initial_positions(
     g: &mut Graph,
     scope: &Scope,
@@ -1035,7 +1030,6 @@ fn st0_ndim(g: &Graph) -> usize {
 }
 
 /// `sgd` (sgd.c:139-255) — the MODE_SGD dispatch.
-#[allow(clippy::too_many_arguments)]
 fn sgd_layout(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -1044,7 +1038,7 @@ fn sgd_layout(
     model: i32,
     maxiter: i32,
     n_g: usize,
-    #[allow(unused_variables)] // the CSR walk goes through the scope
+    #[allow(unused_variables, reason = "the CSR walk goes through the scope")]
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
     pins_by_id: &mut [u8],
@@ -1161,11 +1155,10 @@ fn samplepoints_attr(g: &Graph, id: usize) -> Option<i64> {
 /// The `pos_by_id` index rebuild per walk is O(n²) over the scope — the
 /// solver path's own positions ride the same rows, so the shape mirrors C's
 /// ND_pos indirection; PERF(port): a per-scope id table if this ever shows.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn run_adjust(
     g: &Graph,
     scope: &Scope,
-    #[allow(unused_variables)] // the solver state's ED_dist/Epsilon ride the rows
+    #[allow(unused_variables, reason = "the solver state's ED_dist/Epsilon ride the rows")]
     st: &NeatoState,
     am: &AdjustData,
     pos_by_id: &mut [Vec<f64>],
@@ -1380,7 +1373,7 @@ fn add_cluster(g: &Graph, clusters: &mut Vec<Vec<usize>>) {
 /// (wired by the svg increment's caller).
 /// (ND_coord ± xsize/2), routed splines, labels, clusters.  Returns
 /// `(LL, UR)`.
-#[allow(dead_code)] // the W5 svg increment's caller
+#[allow(dead_code, reason = "the W5 svg increment's caller")]
 pub(crate) fn compute_bb_engine(
     coords: &[crate::layout::neato::splines::Pt],
     node_hw: &[(f64, f64)],
@@ -1443,7 +1436,7 @@ pub(crate) fn compute_bb_engine(
 /// geometry surfaces stop at the aspect pass.
 /// the origin by the bb's LL (PS2INCH), shift the cluster bbs, then
 /// spline_edges0(g, true).
-#[allow(dead_code)] // the W5 svg increment's caller
+#[allow(dead_code, reason = "the W5 svg increment's caller")]
 fn spline_edges(
     coords: &mut [crate::layout::neato::splines::Pt],
     bb: &mut (crate::layout::neato::splines::Pt, crate::layout::neato::splines::Pt),
@@ -1463,8 +1456,8 @@ fn spline_edges(
 }
 
 /// `doEdges` (neatoinit.c:1335-1339): compute_bb then spline_edges0(g, true).
-#[allow(dead_code)] // the W5 svg increment's caller
-fn do_edges(coords: &mut [crate::layout::neato::splines::Pt], #[allow(unused_variables)] bb: &mut (crate::layout::neato::splines::Pt, crate::layout::neato::splines::Pt)) {
+#[allow(dead_code, reason = "the W5 svg increment's caller")]
+fn do_edges(coords: &mut [crate::layout::neato::splines::Pt], #[allow(unused_variables, reason = "C parity: the binding exists in C's control flow")] bb: &mut (crate::layout::neato::splines::Pt, crate::layout::neato::splines::Pt)) {
     // compute_bb(g) ran at the caller (the bb is in); spline_edges0's aspect
     // pass copies ND_pos → ND_coord at POINTS_PER_INCH
     for c in coords.iter_mut() {
@@ -1473,14 +1466,13 @@ fn do_edges(coords: &mut [crate::layout::neato::splines::Pt], #[allow(unused_var
 }
 
 /// `PS2INCH` (geom.h:64).
-#[allow(dead_code)] // the W5 svg increment's caller
+#[allow(dead_code, reason = "the W5 svg increment's caller")]
 fn ps2inch(v: f64) -> f64 {
     v / crate::common::shape::POINTS_PER_INCH
 }
 
 /// The per-component driver `neatoLayout` + `removeOverlapWith` (the C
 /// caller's :1393-1394/:1411-1412/:1431-1432 sequence).
-#[allow(clippy::too_many_arguments)]
 fn layout_and_adjust(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -1507,8 +1499,6 @@ fn layout_and_adjust(
 }
 
 /// The Pack >= 0 path (neatoinit.c:1380-1429).
-#[allow(clippy::too_many_arguments)]
-#[allow(clippy::type_complexity)]
 fn pack_path(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -1810,8 +1800,6 @@ fn pack_path(
 }
 
 /// The Pack < 0 path (neatoinit.c:1430-1436).
-#[allow(clippy::too_many_arguments)]
-#[allow(clippy::type_complexity)]
 fn single_path(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -1885,7 +1873,6 @@ pub(crate) fn scope_from_key_map(
 /// engine's tables.  The canon surface observes nothing here (the canonical
 /// writer attaches no geometry); the svg/plain surfaces consume the attach
 /// rows this builds.
-#[allow(clippy::too_many_arguments)]
 fn postprocess(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
@@ -1906,7 +1893,7 @@ fn postprocess(
     // the root's edges)
     let mut splines: Vec<Option<crate::cgraph::model::Spline>> =
         (0..n_edges).map(|_| None).collect();
-    #[allow(unused_assignments)]
+    #[allow(unused_assignments, reason = "C parity: the store is kept from C's control flow")]
     let mut root_bb: ((f64, f64), (f64, f64)) = ((0.0, 0.0), (0.0, 0.0));
     // merge every component's splines (root edge indexed — the components
     // partition the root's edges); the Reduce deletions shrink the root
@@ -2428,7 +2415,6 @@ pub(crate) struct GeometryOutcome {
 /// ratio/translate machinery (a no-op without a `ratio` attr — the port's
 /// ratio wiring rides the follow-up iteration with the size parse); the
 /// router then runs on those coords.  Returns the spline-grown bb.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn geometry_stage(
     g: &mut Graph,
     scope: &Scope,

@@ -77,7 +77,7 @@
 
 // The entry point is complete but UNWIRED at T7 (module docs): the dead-code
 // analysis cannot see the dotinit.c:339 caller, so the module opts out.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "module transcribed from C; unwired shapes kept for parity")]
 
 use crate::cgraph::model::{Bezier, Boxf, Graph};
 use crate::common::shape::bezier::bezier as bezier_split;

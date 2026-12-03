@@ -18,7 +18,6 @@
 //! `grid->R` on the FINER one (:279), which the solve loop reads as
 //! `P = grid->P; grid = grid->prev` (spring_electrical.c:1148-1155).
 
-#![allow(dead_code)] // the landed-ahead module allowance, dropped at the wave close
 
 use super::sparse::Matrix;
 use crate::common::rng::GlibcRand;

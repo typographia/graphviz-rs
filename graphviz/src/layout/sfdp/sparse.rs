@@ -18,7 +18,7 @@
 //! coarsening matcher's candidate order, byte-load-bearing
 //! (sfdp.allium MakeMatrixStage/SymmetrizeMatrixStage).
 
-#![allow(dead_code)]
+#![allow(dead_code, reason = "module transcribed from C; unwired shapes kept for parity")]
 
 /// SparseMatrix.h:46 — `MATRIX_TYPE_REAL` / `MATRIX_TYPE_PATTERN` (the
 /// INTEGER arm exists in C but no sfdp path constructs it).

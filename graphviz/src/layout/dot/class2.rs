@@ -7,7 +7,7 @@
 
 // The phase entry points are complete but UNWIRED at T2 (module docs): the
 // dead-code analysis cannot see the T3/T4 callers, so the module opts out.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "module transcribed from C; unwired shapes kept for parity")]
 use std::borrow::Cow;
 
 use crate::cgraph::model::Graph;

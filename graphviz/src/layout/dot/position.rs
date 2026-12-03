@@ -118,7 +118,7 @@
 
 // The phase entry is complete but UNWIRED (module docs): the dead-code
 // analysis cannot see the T5-integration caller, so the module opts out.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "module transcribed from C; unwired shapes kept for parity")]
 
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::layout::dot::cluster;
@@ -1558,9 +1558,9 @@ fn expand_leaves(st: &mut DotState, gi: GraphIx) {
             // sides of the subtraction — `d` is identically 0, so the
             // ports_eq/fast_edge body below is dead code in C 16.1.0.
             // Reproduced bug-for-bug (RULEBOOK §2, deterministic).  The
-            // allow is that deliberation, not an oversight (clippy::eq_op
+            // expectation is that deliberation, not an oversight (clippy::eq_op
             // is deny-by-default; RULEBOOK §10.7's allow-with-reason class).
-            #[allow(clippy::eq_op)]
+            #[expect(clippy::eq_op, reason = "d == d reproduces C 16.1.0's dead ports_eq body")]
             let d = st.node[st.edge[e].head].rank - st.node[st.edge[e].head].rank;
             if d == 0 {
                 i += 1;

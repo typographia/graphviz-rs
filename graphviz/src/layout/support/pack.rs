@@ -134,7 +134,7 @@
 // The module is complete but UNWIRED at T7 (module docs): the dead-code
 // analysis cannot see the doDot pack branch (dotinit.c:441-487), so it opts
 // out.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "module transcribed from C; unwired shapes kept for parity")]
 
 use crate::cgraph::model::{AttrCat, Boxf, Graph, Layout as ModelLayout, Pt, Spline};
 use crate::common::shape::POINTS_PER_INCH;
@@ -438,7 +438,6 @@ fn fill_line(p: Pt, q: Pt, ps: &mut PointSet) {
 /// otherwise the polyline through the spline's control points and anchors.
 /// The C signature's two edge reads (`ED_spl(e)`, `coord(aghead(e))`) are
 /// the `spl`/`head_coord` parameters (module docs).
-#[allow(clippy::too_many_arguments)] // C's parameter list, transcribed
 fn fill_edge(
     spl: Option<&Spline>,
     head_coord: Pt,
@@ -544,7 +543,6 @@ fn nd_ysize(st: &DotState, n: usize) -> f64 {
 /// (C's only return; the nonzero arm at pack.c:845 is unreachable — C's
 /// `genPoly` always returns 0 — so the port's signature mirrors the int
 /// contract).
-#[allow(clippy::too_many_arguments)] // C's parameter list, transcribed
 fn gen_poly(
     st: &mut DotState,
     g: &Graph,

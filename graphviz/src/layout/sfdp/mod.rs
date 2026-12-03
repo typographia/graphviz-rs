@@ -424,7 +424,6 @@ fn sfdp_layout_scoped(
 
 /// `sfdp_layout` (sfdpinit.c:226-295) — the engine entry behind
 /// [`LayoutEngine`](crate::layout::LayoutEngine).
-#[allow(clippy::too_many_lines)]
 pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     // graph_init's Concentrate slice (input.c:700-701) — the post pass's
     // lost-edge gate reads it (the twopi twin).

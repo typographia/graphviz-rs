@@ -415,7 +415,6 @@ fn getintrsxi(objs: &[Obj], lbls: &[XLabel], op: usize, cp: usize) -> i32 {
 }
 
 /// C: `recordointrsx` — keep the maximally overlapping object in the slot.
-#[allow(clippy::too_many_arguments)]
 fn record_ointrsx(
     objs: &[Obj],
     lbls: &mut [XLabel],
@@ -455,7 +454,6 @@ fn record_ointrsx(
 }
 
 /// C: `recordlintrsx`.
-#[allow(clippy::too_many_arguments)]
 fn record_lintrsx(
     objs: &[Obj],
     lbls: &mut [XLabel],

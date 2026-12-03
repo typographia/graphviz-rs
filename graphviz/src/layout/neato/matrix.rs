@@ -77,7 +77,7 @@ pub fn power_iteration(
             break;
         }
         iteration = 0;
-        #[allow(unused_assignments)]
+        #[allow(unused_assignments, reason = "C parity: the store is kept from C's control flow")]
         let mut last_len = 0.0f64;
         loop {
             iteration += 1;
@@ -479,7 +479,6 @@ pub fn invert_sqrt_vec(n: usize, vec: &mut [f32]) {
 /// `r_r == 0` check is truthy and live — SubspaceLoopRule/Ruling 4: the
 /// failure really aborts via the caller's `iterations = -1`).  The
 /// `agerrorf` text rides `diag` in C's order.
-#[allow(clippy::too_many_arguments)]
 pub fn conjugate_gradient_f(
     a: &[Vec<f32>],
     x: &mut [f64],

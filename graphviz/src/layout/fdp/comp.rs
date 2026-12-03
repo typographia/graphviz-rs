@@ -171,13 +171,13 @@ fn node_induce(dg: &DerivedGraph, comp: &mut Component) {
 
 /// P_SET is read by the callers (initPositions' hasPos); keep the import
 /// honest.
-#[allow(unused)]
+#[allow(unused, reason = "C parity: kept from C's transcription")]
 fn _pin_ints() -> (u8, u8) {
     (P_SET, P_PIN)
 }
 
 /// The LayoutFailure import rides the abort class docs.
-#[allow(unused)]
+#[allow(unused, reason = "C parity: kept from C's transcription")]
 fn _f() -> Option<LayoutFailure> {
     None
 }

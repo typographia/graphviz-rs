@@ -485,7 +485,6 @@ fn port_box(rows: &Tables, id: usize) -> (Pt, Pt) {
 
 /// `spline_edges_` (neatosplines.c:566-741) — the obstacle build, the
 /// path-finding pass and the drawing pass.
-#[allow(clippy::too_many_lines)]
 fn spline_edges_(
     g: &Graph,
     rows: &mut Tables,
@@ -672,7 +671,6 @@ fn spline_edges_(
 }
 
 /// The drawing pass (:641-673).
-#[allow(clippy::too_many_arguments)]
 fn draw_pass(
     g: &Graph,
     rows: &mut Tables,
@@ -811,7 +809,6 @@ fn nodesep_of(g: &Graph) -> i64 {
 /// `makeSelfArcs` (neatosplines.c:202-226): one self-arc routes alone; a
 /// chain routes as one list; then per edge the label `updateBB` +
 /// `makePortLabels`.
-#[allow(clippy::too_many_arguments)]
 fn make_self_arcs(
     g: &Graph,
     rows: &mut Tables,
@@ -837,7 +834,6 @@ fn make_self_arcs(
 }
 
 /// The shared install + label folds (:211-214 / :217-224).
-#[allow(clippy::too_many_arguments)]
 fn install_self_arcs(
     g: &Graph,
     rows: &mut Tables,
@@ -1140,7 +1136,6 @@ fn add_pt(a: Pt, b: Pt) -> Pt {
 /// `makeStraightEdge` (routespl.c:952-968) → `makeStraightEdges`
 /// (:971-1048): the chain fan through [`make_straight_edges`], each
 /// member's clip + `addEdgeLabels`.
-#[allow(clippy::too_many_arguments)]
 fn make_straight_edge(
     g: &Graph,
     rows: &mut Tables,
@@ -1240,7 +1235,6 @@ fn make_straight_edge(
 }
 
 /// `makeSpline` (neatosplines.c:541-567).
-#[allow(clippy::too_many_arguments)]
 fn make_spline(
     g: &Graph,
     rows: &mut Tables,

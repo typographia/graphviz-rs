@@ -67,7 +67,7 @@ pub struct NodeView<'a> {
 
 /// stress.c:44-74 — `compute_stressf` (the Verbose final trace's stress;
 /// double arithmetic over the float coords).
-#[allow(dead_code)]
+#[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
 fn compute_stressf(coords: &[Vec<f32>], lap: &[f32], dim: usize, n: usize, exp: i32) -> f64 {
     // compute the overall stress
     let mut sum = 0.0f64;
@@ -265,7 +265,6 @@ pub fn solve_circuit(n_g: usize, gm: &mut [Vec<f64>], gm_inv: &mut [Vec<f64>]) -
 /// smart-ini initializer + 50-iteration subspace solver.  Negative return =
 /// the CG failure (the "layout aborted" class).  Consumes the process
 /// `rand()` stream (pivots + power_iteration guesses).
-#[allow(clippy::too_many_arguments)]
 pub fn sparse_stress_subspace_majorization_kd(
     graph: &mut [VtxData],
     n: usize,
@@ -687,7 +686,6 @@ pub fn compute_apsp_artificial_weights_packed(graph: &mut [VtxData], n: usize) -
 
 /// stress.c:782-1116 — `stress_majorization_kD_mkernel`, the dense solver.
 /// Returns the iteration count, or -1 on the (dead) dense CG failure.
-#[allow(clippy::too_many_arguments)]
 pub fn stress_majorization_kd_mkernel(
     graph: &mut [VtxData],
     n: usize,

@@ -156,7 +156,7 @@ impl Comp {
     /// `agfstedge(g, n)`/`agnxtedge(g, ep, n)` over the component
     /// (edge.c:89-115): the (neighbor position, root edge index) pairs in
     /// order — out-edges, then in-edges, loops as out-edges only.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     pub fn undirected_edges(&self, at: usize) -> &[(usize, usize)] {
         &self.adj[at]
     }

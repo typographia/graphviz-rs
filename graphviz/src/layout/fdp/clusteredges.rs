@@ -63,7 +63,6 @@ fn make_clust_obs(
 /// clusteredges.c:104-121 — `addGraphObjs`: the nodes whose PARENT is g
 /// (minus the excluded ends and the cluster stand-ins) and the level's
 /// clusters (minus the excluded ones).
-#[allow(clippy::too_many_arguments)]
 fn add_graph_objs(
     g: &Graph,
     path: &[usize],
@@ -114,7 +113,6 @@ fn add_graph_objs(
 
 /// clusteredges.c:129-142 — `raiseLevel`: barrier objects for the deeper
 /// side up to the common level; `gp` comes back as the last cluster.
-#[allow(clippy::too_many_arguments)]
 fn raise_level(
     g: &Graph,
     list: &mut Vec<crate::layout::support::pathplan::PPoly>,
@@ -145,7 +143,6 @@ fn raise_level(
 /// by the recursion level's node loop (PARENT(n) = g runs BEFORE the
 /// IS_CLUST_NODE skip, layout.c:435-437) — probed via addGraphObjs'
 /// arguments at the P11 crash.
-#[allow(clippy::too_many_arguments)]
 fn object_list(
     g: &Graph,
     ei: usize,
@@ -208,7 +205,6 @@ fn object_list(
 }
 
 /// `compoundEdges` (clusteredges.c:207-270).  Returns C's rv.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn compound_edges(
     g: &mut Graph,
     st: &mut Fdp,

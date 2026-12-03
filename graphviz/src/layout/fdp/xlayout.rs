@@ -87,7 +87,6 @@ fn xinit_params(members: &[usize], xpms: &XParams) -> f64 {
 
 /// `doRep` (xlayout.c:122-149) — the same rand() coincidence loop; the
 /// Mlimit zero comes AFTER the computation (:136-137, byte-equal order).
-#[allow(clippy::too_many_arguments)]
 fn do_rep(
     dg: &mut DerivedGraph,
     st: &Fdp,
@@ -126,7 +125,6 @@ fn do_rep(
 }
 
 /// `applyRep` (xlayout.c:154-158).
-#[allow(clippy::too_many_arguments)]
 fn apply_rep(
     dg: &mut DerivedGraph,
     st: &Fdp,
@@ -185,7 +183,6 @@ thread_local! {
 }
 
 /// `adjust` (xlayout.c:191-234) — returns the overlap count (0 = no move).
-#[allow(clippy::too_many_arguments)]
 fn adjust(
     dg: &mut DerivedGraph,
     cv: &super::tlayout::CompView,

@@ -85,6 +85,11 @@ neg_multiply = "allow"
 # verbatim; `type_complexity` fires on the C struct-shaped locals.
 too_many_arguments = "allow"
 type_complexity = "allow"
+# C's long function bodies are transcribed verbatim (RULEBOOK §4 keeps
+# source-level diffing mechanical); the length is upstream's shape.
+too_many_lines = "allow"
+# C's short parameter/variable names (a, b, c, …) survive verbatim.
+many_single_char_names = "allow"
 # `f64 as f64`-style casts mirror C's explicit conversions at the same sites.
 unnecessary_cast = "allow"
 # C's `!(a < b)` spellings and `-1 *` products come from the source.

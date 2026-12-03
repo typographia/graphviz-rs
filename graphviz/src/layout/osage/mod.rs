@@ -52,7 +52,7 @@ const DFLT_MARGIN: i32 = 4;
 /// cluster tree, the box, the label and the pack state.
 pub(crate) struct GraphRow {
     /// the model path (root = `[]`).
-    #[allow(dead_code)] // the arena is preorder; the attach emits paths
+    #[allow(dead_code, reason = "the arena is preorder; the attach emits paths")]
     path: Vec<usize>,
     /// `GD_clust(g)[1..=n]` in discovery order — `GD_n_cluster(g)` is its
     /// length (mkClusters' list minus the `[0]` NULL placeholder).
@@ -126,7 +126,7 @@ pub(crate) struct EdgeRow {
     head_label: Option<text::TextLabel>,
     tail_label: Option<text::TextLabel>,
     /// `ED_label_ontop(e)` — written at init, never read on the neato path.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     label_ontop: bool,
     /// `ED_tail_port(e)`/`ED_head_port(e)` — `chkPort` at init, then
     /// `resolvePorts` at spline time (the dyna arms).

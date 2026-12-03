@@ -103,7 +103,6 @@ pub(crate) fn block_graph(dg: &Derived, view: &CompView, blocks: &mut [Block], s
 
 /// `layout_block` (blockpath.c:569-629) — lay one block out on its circle;
 /// returns the circle list.
-#[allow(clippy::too_many_lines)]
 pub(crate) fn layout_block(
     dg: &mut Derived,
     view: &CompView,
@@ -601,7 +600,6 @@ fn measure_distance(
 }
 
 /// `find_longest_path` (blockpath.c:263-318).
-#[allow(clippy::too_many_lines)]
 fn find_longest_path(dg: &mut Derived, members: &[u32], tree: &ScopeAdj) -> Vec<u32> {
     // :270-276 — the single-node tree returns [n] with ONPATH set
     if members.len() == 1 {
@@ -704,7 +702,6 @@ fn insert_nodelist(list: &mut Vec<u32>, cn: u32, neighbor: u32, pos: i32) {
 }
 
 /// `place_node` (blockpath.c:510-555).
-#[allow(clippy::too_many_lines)]
 fn place_node(dg: &mut Derived, scope: &ScopeAdj, n: u32, list: &mut Vec<u32>) {
     let mut neighbors: Vec<u32> = Vec::new();
     // :516-519 — agfstout THEN

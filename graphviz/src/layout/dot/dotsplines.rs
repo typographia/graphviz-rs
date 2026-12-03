@@ -144,7 +144,7 @@
 // The phase entry is complete and wired in this branch (module docs): the
 // dead-code analysis still cannot see the dotinit.c:334 caller through the
 // sequencer's late binding, so the module opts out.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "module transcribed from C; unwired shapes kept for parity")]
 
 use std::cmp::Ordering;
 
@@ -1288,7 +1288,6 @@ fn routesplinesterm(st: &mut DotState) {
 /// (checkpath's clamps) and `pp->boxes` (the flip and the `limitBoxes`
 /// reclaim) in place; the callers' `recover_slack` and the next segment
 /// read them, so the port writes all three back.
-#[allow(clippy::too_many_arguments)]
 fn route_splines(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -1348,7 +1347,6 @@ fn conc_slope(st: &DotState, n: VNodeId) -> f64 {
 /// `record_path` (shapes.c:3793-3829) is the record field scan; `point`/
 /// `epsf` shapes and virtual nodes have `pboxfn == NULL`.  Returns the
 /// mask (0 = C's false, the else branch runs).
-#[allow(clippy::too_many_arguments)]
 fn pbox_fn(
     st: &DotState,
     g: &Graph,
@@ -1375,7 +1373,6 @@ fn pbox_fn(
 /// a match leaves C's `endp->boxn` stale (unreachable: a defined record
 /// port resolves to its own field), where the port's empty Vec panics
 /// loudly downstream (DEV-009's loud translation).
-#[allow(clippy::too_many_arguments)]
 fn record_path(
     st: &DotState,
     g: &Graph,
@@ -1450,7 +1447,6 @@ fn flip_rec_boxf(b: BoxF, p: Pt) -> BoxF {
 }
 
 /// `beginpath` (splines.c:376-571) — set up boxes near the tail node.
-#[allow(clippy::too_many_arguments)]
 fn beginpath(
     _ctx: &mut LayoutCtx,
     g: &Graph,
@@ -1670,7 +1666,6 @@ fn beginpath(
 }
 
 /// `endpath` (splines.c:573-769) — the head-end twin.
-#[allow(clippy::too_many_arguments)]
 fn endpath(
     _ctx: &mut LayoutCtx,
     g: &Graph,
@@ -1895,7 +1890,6 @@ fn endpath(
 /// (splines.c:64-98), the promoted pure clip (common::spline, the rich
 /// router's one implementation) and the `GD_bb` accumulation through
 /// `update_bb_bz` (bridge constraints iv).
-#[allow(clippy::too_many_arguments)]
 fn clip_and_install(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -1911,7 +1905,6 @@ fn clip_and_install(
 
 /// The ortho variant (`sinfo.isOrtho = true`, ortho.c:1278): `arrow_clip`
 /// takes the `arrowOrthoClip` arm (splines.c:88-97).
-#[allow(clippy::too_many_arguments)]
 fn clip_and_install_ortho(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -1925,7 +1918,6 @@ fn clip_and_install_ortho(
     clip_and_install_impl(ctx, g, st, sp, gi, fe, hn, ps, true, true)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn clip_and_install_impl(
     _ctx: &mut LayoutCtx,
     g: &Graph,
@@ -2127,7 +2119,6 @@ fn arrow_flags_of(g: &Graph, st: &DotState, e: EdgeIx) -> (u32, u32) {
 
 /// `makeSelfEdge` (splines.c:1162-1200) — pick the self-arc router from the
 /// leader's port sides.
-#[allow(clippy::too_many_arguments)]
 fn make_self_edge(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -2194,7 +2185,6 @@ fn convert_sides_to_points(tail_side: u8, head_side: u8) -> i32 {
 }
 
 /// `selfBottom` (splines.c:807-875).
-#[allow(clippy::too_many_arguments)]
 fn self_bottom(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -2260,7 +2250,6 @@ fn self_bottom(
 }
 
 /// `selfTop` (splines.c:877-982).
-#[allow(clippy::too_many_arguments)]
 fn self_top(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -2342,7 +2331,6 @@ fn self_top(
 }
 
 /// `selfRight` (splines.c:984-1053).
-#[allow(clippy::too_many_arguments)]
 fn self_right(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -2406,7 +2394,6 @@ fn self_right(
 }
 
 /// `selfLeft` (splines.c:1055-1128).
-#[allow(clippy::too_many_arguments)]
 fn self_left(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -2608,7 +2595,6 @@ fn edgelblcmpfn(st: &DotState, e0: EdgeIx, e1: EdgeIx) -> Ordering {
 /// `makeSimpleFlatLabels` (dotsplines.c:951-1080) — the second-simplest
 /// adjacent-flat case: labels stacked alternately below/above the direct
 /// line, each routed around the ones before it.
-#[allow(clippy::too_many_arguments)]
 fn make_simple_flat_labels(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -3062,7 +3048,6 @@ fn st_node_record_label(
 /// rerun: clone the flat-edge pair into a fresh model graph, run the whole
 /// dot pipeline on it in a 90°-rotated frame, and transform the routed
 /// splines back onto the original edges.
-#[allow(clippy::too_many_arguments)]
 fn make_flat_adj_edges_aux(
     ctx: &mut LayoutCtx,
     g: &mut Graph,
@@ -3298,7 +3283,6 @@ fn make_flat_adj_edges_aux(
 // -- flat-edge box machinery (dotsplines.c:1290-1622) -------------------------
 
 /// `makeFlatEnd` (dotsplines.c:1290-1303).
-#[allow(clippy::too_many_arguments)]
 fn make_flat_end(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -3330,7 +3314,6 @@ fn make_flat_end(
 }
 
 /// `makeBottomFlatEnd` (dotsplines.c:1305-1319).
-#[allow(clippy::too_many_arguments)]
 fn make_bottom_flat_end(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -3363,7 +3346,6 @@ fn make_bottom_flat_end(
 
 /// `make_flat_labeled_edge` (dotsplines.c:1321-1423) — one labeled flat edge
 /// between non-adjacent nodes.
-#[allow(clippy::too_many_arguments)]
 fn make_flat_labeled_edge(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -3481,7 +3463,6 @@ fn make_flat_labeled_edge(
 
 /// `make_flat_bottom_edges` (dotsplines.c:1425-1497) — flat edges whose
 /// ports put the route along the bottom.
-#[allow(clippy::too_many_arguments)]
 fn make_flat_bottom_edges(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -3554,7 +3535,6 @@ fn make_flat_bottom_edges(
 }
 
 /// `make_flat_edge` (dotsplines.c:1509-1622).
-#[allow(clippy::too_many_arguments)]
 fn make_flat_edge(
     ctx: &mut LayoutCtx,
     g: &mut Graph,
@@ -3903,7 +3883,6 @@ fn ortho_edges(
 /// (dotsplines.c:388-394).  The lone-edge/Concentrate branch bends the two
 /// control points toward the shortest cycle's centroid; the fan spreads
 /// parallel edges by `nodesep`.
-#[allow(clippy::too_many_arguments)]
 fn make_straight_edges(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -3984,7 +3963,6 @@ fn make_straight_edges(
 }
 
 /// `make_regular_edge` (dotsplines.c:1707-1917).
-#[allow(clippy::too_many_arguments)]
 fn make_regular_edge(
     ctx: &mut LayoutCtx,
     g: &Graph,
@@ -4036,7 +4014,7 @@ fn make_regular_edge(
     // compute the spline points for the edge — C's function-scope
     // `tn`/`hn` (dotsplines.c:1709): makeLineEdge sets only `hn`; the box
     // machinery assigns both
-    #[allow(unused_assignments)] // C leaves `tn` uninitialized on the makeLineEdge path
+    #[allow(unused_assignments, reason = "C leaves `tn` uninitialized on the makeLineEdge path")]
     let mut tn: VNodeId;
     let mut hn: VNodeId;
     let mut line_done = false;
@@ -4263,7 +4241,6 @@ fn make_regular_edge(
 // -- regular-edge helpers (dotsplines.c:1921-2118) ----------------------------
 
 /// `completeregularpath` (dotsplines.c:1921-1953).
-#[allow(clippy::too_many_arguments)]
 fn completeregularpath(
     ctx: &mut LayoutCtx,
     g: &Graph,

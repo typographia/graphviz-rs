@@ -109,7 +109,6 @@ pub(crate) struct Smoother {
 
 /// `StressMajorizationSmoother2_new` (post_process.c:109-308) — the 1- and
 /// 2-hop stress system.
-#[allow(clippy::too_many_lines)]
 pub(crate) fn stress_smoother2_new(
     a: &Matrix,
     dim: usize,
@@ -261,7 +260,6 @@ fn distance_cropped_pow04(x: &[f64], dim: usize, i: usize, k: usize) -> f64 {
 
 /// `StressMajorizationSmoother_smooth` (post_process.c:579-727) — the
 /// outer stress iteration over the CG solver.  Returns C's `diff`.
-#[allow(clippy::too_many_lines)]
 pub(crate) fn stress_smoother_smooth(
     sm: &mut Smoother,
     dim: usize,

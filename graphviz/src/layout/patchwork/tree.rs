@@ -181,7 +181,6 @@ fn mk_tree_node(arena: &mut Vec<TreeNode>, id: NodeId, area: f64) -> usize {
 /// order (C's `n_seq` is a Dttree ordered by AGSEQ, node.c:43-56/:283-291 —
 /// global creation order, which [`Graph::iter_local_nodes`] reproduces).
 /// `sparent` is C's `SPARENT(n)` claim store.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn mk_tree(
     g: &Graph,
     arena: &mut Vec<TreeNode>,
@@ -325,7 +324,6 @@ fn layout_tree_rec(arena: &mut Vec<TreeNode>, ti: usize) -> Result<(), LayoutFai
 /// children FIRST then write `GD_bb`; leaves write the node's coordinate,
 /// the gv_nodesize pair and run `finishNode`, collecting each node's
 /// [`NodeInit`].
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn walk_tree(
     g: &mut Graph,
     arena: &[TreeNode],

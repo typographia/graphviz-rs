@@ -38,7 +38,7 @@ pub(crate) struct CircState {
     /// `graphCopyCount` (circular.h:20) — names the `_clone_%d` graphs,
     /// internal to the derived graph; the port advances it (the C shape)
     /// but never reads it.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     pub graph_copy_count: i32,
     pub spanning_tree_count: i32,
     pub min_dist: f64,
@@ -112,7 +112,6 @@ pub(crate) fn create_one_block(g: &Graph, dg: &mut Derived, view: &CompView) -> 
 /// `createBlocktree` (blocktree.c:143-179) — `find_blocks` + the min-VAL
 /// assembly.  Returns all blocks and the root's index (the blocklist's
 /// first entry).
-#[allow(clippy::too_many_lines)]
 pub(crate) fn create_blocktree(
     g: &Graph,
     dg: &mut Derived,
@@ -195,7 +194,6 @@ pub(crate) fn create_blocktree(
 
 /// `dfs` (blocktree.c:59-111) — the verbatim walk.  `stk` is the estack,
 /// `blocks` the block arena, `bl` the blocklist.
-#[allow(clippy::too_many_lines)]
 fn dfs(
     dg: &mut Derived,
     view: &CompView,

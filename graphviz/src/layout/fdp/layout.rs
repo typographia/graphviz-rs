@@ -43,7 +43,7 @@ pub(crate) struct XParams {
 /// layout_info (layout.c:54-61) — `rootg`/`G_width`/`G_height`/`gid` are
 /// the record's own fields (the port's reads inline them at init_info /
 /// finalCC; they stay for the record's transcription completeness).
-#[allow(dead_code)]
+#[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
 pub(crate) struct LayoutInfo {
     /// `rootg` — the graph passed to fdp_layout.
     pub rootg: GraphRef,
@@ -403,7 +403,6 @@ pub(crate) fn fdp_layout_body(
 }
 
 /// `layout` (layout.c:800-923).
-#[allow(clippy::too_many_arguments)]
 fn do_layout(
     g: &mut Graph,
     path: &[usize],

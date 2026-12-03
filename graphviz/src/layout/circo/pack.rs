@@ -111,7 +111,7 @@ pub(crate) fn pack_subgraphs_circo(
 }
 
 /// The failure type import silencer (the pack call is infallible today).
-#[allow(unused)]
+#[allow(unused, reason = "C parity: kept from C's transcription")]
 fn _lift(e: LayoutFailure) -> LayoutFailure {
     e
 }

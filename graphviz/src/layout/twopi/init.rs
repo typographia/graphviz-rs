@@ -63,7 +63,7 @@ pub(crate) struct NodeRow {
     /// spline stage never reads it — the model row
     /// `Layout::node_xlabel_pos` carries the emit surface).
     pub xlabel: Option<text::TextLabel>,
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     pub xlabel_set: bool,
     /// `ND_shape_info(n)` for SH_POLY/SH_POINT.
     pub poly: Option<PolyInfo>,
@@ -72,7 +72,7 @@ pub(crate) struct NodeRow {
     pub shape_kind: Option<ShapeKind>,
     /// `ND_showboxes(n)` — nothing in this pipeline reads it; the store
     /// is C's.
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     pub showboxes: u8,
     /// `ND_has_port(n)` — set when an endpoint names this node in a
     /// tailport/headport (utils.c:552-556/:560-564).
@@ -90,13 +90,13 @@ pub(crate) struct NodeRow {
 pub(crate) struct EdgeRow {
     /// `ED_label(e)` + its `set` bit (the routers set it, splines.c).
     pub label: Option<text::TextLabel>,
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     pub label_set: bool,
     /// `ED_label_ontop(e)` — `mapbool(late_string(e, E_label_float,
     /// "false"))` (utils.c:517).
     pub label_ontop: bool,
     pub xlabel: Option<text::TextLabel>,
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     pub xlabel_set: bool,
     pub head_label: Option<text::TextLabel>,
     pub head_label_set: bool,
@@ -121,7 +121,6 @@ pub(crate) struct Tables {
 /// node, into `rows`.  Mirrors the dot engine's (dotinit.rs
 /// `common_init_node`): the html/plain/record `make_label` split, the
 /// xlabel record, the shape `initfn` sizing.
-#[allow(clippy::too_many_lines)]
 fn common_init_node(
     g: &Graph,
     id: NodeId,

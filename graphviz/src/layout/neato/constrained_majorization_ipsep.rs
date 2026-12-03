@@ -35,7 +35,6 @@ use crate::layout::Diagnostics;
 const LOCAL_CONSTR_MAJOR_ITERATIONS: i32 = 1000;
 
 /// `stress_majorization_cola` (constrained_majorization_ipsep.c:59-469).
-#[allow(clippy::too_many_arguments)]
 pub fn stress_majorization_cola(
     graph: &mut [VtxData],
     n: usize,

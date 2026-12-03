@@ -644,7 +644,6 @@ pub fn version_for(graph: &Graph, pinned: Option<u16>) -> (u16, String) {
 }
 
 /// Render the walk's buffers.
-#[allow(clippy::too_many_arguments)]
 pub fn collect(
     prims: &[Prim],
     graph: &Graph,

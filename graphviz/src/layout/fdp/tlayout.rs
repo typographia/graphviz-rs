@@ -221,7 +221,6 @@ use super::layout::disp_pair;
 
 /// tlayout.c:190-211 — `doRep`: the rand() coincidence jitter, the
 /// Mlimit zero, the useNew cube, the port-pair ×10, the DISP signs.
-#[allow(clippy::too_many_arguments)]
 fn do_rep(
     dg: &mut DerivedGraph,
     st: &Fdp,

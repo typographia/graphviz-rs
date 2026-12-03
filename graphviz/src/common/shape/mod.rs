@@ -1145,7 +1145,7 @@ fn poly_init_inner(
     }
 
     let mut vertices: Vec<(f64, f64)> = Vec::new();
-    #[allow(unused_assignments)]
+    #[allow(unused_assignments, reason = "C parity: the store is kept from C's control flow")]
     let mut outline_bb = bb;
     if sides < 3 {
         // ellipses
@@ -2401,7 +2401,6 @@ pub fn chk_port(value: &str) -> (&str, Option<&str>, &str) {
 ///
 /// Returns the `port` WITHOUT `chkPort`'s `pt.name` write (utils.c:493-503
 /// names the port from the attribute text after the caller's own split).
-#[allow(clippy::too_many_arguments)] // C's node-record read set, transcribed
 pub fn resolve_node_port(
     g: &crate::cgraph::model::Graph,
     id: crate::cgraph::model::NodeId,

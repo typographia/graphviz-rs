@@ -5721,7 +5721,7 @@ fn warn_pagedir_ignored(graph: &Graph) {
 }
 
 /// C: `init_job_viewport` + `init_job_pagination` + `setup_page`.
-#[allow(dead_code)] // the zoom-1 entry; both wired pipelines use paginate_zoom
+#[allow(dead_code, reason = "the zoom-1 entry; both wired pipelines use paginate_zoom")]
 fn paginate(bb: &(Pt, Pt)) -> PageInfo {
     paginate_view(
         bb,
@@ -5739,7 +5739,7 @@ fn paginate(bb: &(Pt, Pt)) -> PageInfo {
 /// [`paginate`] under a `size`-driven zoom: the page box is `view` (zoom ×
 /// the graph-units box, rounded per axis), the clip/translation stay in
 /// graph units (init_job_viewport + init_page, emit.c:3349-3607).
-#[allow(dead_code)] // the no-rotation entry; the wired pipelines pass rotation
+#[allow(dead_code, reason = "the no-rotation entry; the wired pipelines pass rotation")]
 fn paginate_zoom(bb: &(Pt, Pt), zoom: f64) -> PageInfo {
     paginate_view(
         bb,
@@ -6019,7 +6019,7 @@ fn mid_y(af: &[Pt]) -> f64 {
 /// C: `Mcircle_hack` (shapes.c:547-564) — the two horizontal chords Mcircle
 /// draws across its ellipse (the x from x² + y² = 1, y at ±0.75 * ht/2).
 /// C's spelling is kept for the port↔source diff.
-#[allow(non_snake_case)]
+#[allow(non_snake_case, reason = "C identifier spelled verbatim")]
 fn Mcircle_hack(out: &mut Vec<Prim>, n: &NodeRt, style: Style) {
     let y = 0.7500;
     let x = 0.6614; // x^2 + y^2 = 1.0
@@ -9356,7 +9356,6 @@ fn emit_edge_labels(
 /// caller; `emit_label` runs inside the part anchor when `(url || explicit)`
 /// opened one (the port wraps the label prims in an [`Prim::Anchor`]
 /// instead).
-#[allow(clippy::too_many_arguments)]
 fn emit_edge_part(
     out: &mut Vec<Prim>,
     label: &TextLabel,
@@ -9476,7 +9475,7 @@ fn arrow_prims(
 
 /// `arrow_gen`'s direction vector: `u = u − p`, nudged by `EPSILON`
 /// (arrows.c:26) and scaled to `ARROW_LENGTH · arrowsize`.
-#[allow(dead_code)] // the T7a arrow rewrite took the callers; kept for the M0 pins
+#[allow(dead_code, reason = "the T7a arrow rewrite took the callers; kept for the M0 pins")]
 fn unit(p: Pt, u: Pt, arrowsize: f64) -> Pt {
     let mut du = (u.0 - p.0, u.1 - p.1);
     let eps = spline::ARROW_EPSILON;
@@ -9796,11 +9795,11 @@ fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) -> 
                 .attr(&[], AttrCat::Graph, "URL")
                 .filter(|v| !v.is_empty())
         })
-        .map(&subst);
+        .map(subst);
     let gtarget = graph
         .attr(&[], AttrCat::Graph, "target")
         .filter(|v| !v.is_empty())
-        .map(&subst);
+        .map(subst);
     let gtooltip_attr = graph
         .attr(&[], AttrCat::Graph, "tooltip")
         .filter(|v| !v.is_empty());
@@ -9810,7 +9809,7 @@ fn graph_label_prims(graph: &Graph, pos: Pt, dimen: Pt, out: &mut Vec<Prim>) -> 
     let gobj_id = graph
         .attr(&[], AttrCat::Graph, "id")
         .filter(|v| !v.is_empty())
-        .map(&subst)
+        .map(subst)
         .unwrap_or_else(|| "graph0".to_string());
     let ctx = HtmlAnchorCtx {
         obj_id: &gobj_id,
@@ -9919,7 +9918,6 @@ fn emit_prefixed(
 /// The layer filter is the only difference between the pages — geometry,
 /// pagination and the page header are computed once and shared, exactly as in
 /// C, where `setup_page` reads the same `job` for every layer.
-#[allow(clippy::too_many_arguments)]
 fn emit_layer_pages(
     graph: &Graph,
     nodes: &[NodeRt],
@@ -10099,7 +10097,6 @@ fn edge_comment(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
 }
 
 /// C: `emit_edge` — the `tail->head` comment, then the group.
-#[allow(clippy::too_many_arguments)]
 fn emit_edge(
     out: &mut Vec<Prim>,
     graph: &Graph,

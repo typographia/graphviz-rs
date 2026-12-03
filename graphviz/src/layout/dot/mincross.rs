@@ -126,7 +126,7 @@
 // The phase entry points are complete but UNWIRED at T4 (module docs): the
 // dead-code analysis cannot see the integration callers, so the module opts
 // out.
-#![allow(dead_code)]
+#![allow(dead_code, reason = "module transcribed from C; unwired shapes kept for parity")]
 
 use std::borrow::Cow;
 
@@ -859,7 +859,7 @@ pub fn dot_mincross(
     // :402); the port's documented deviation skips cleanup2 on abort
     // (module docs), so every read below sees the `true` — the shape is
     // kept for the C mirror.
-    #[allow(unused_assignments)]
+    #[allow(unused_assignments, reason = "C parity: the store is kept from C's control flow")]
     let mut has_set_vlists = false;
 
     let mut nc: i64 = 0;

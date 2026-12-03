@@ -136,7 +136,6 @@ fn blk_parent(dg: &Derived, blocks: &[Block], sn: u32) -> Option<u32> {
 }
 
 /// `position` (circpos.c:307-390).
-#[allow(clippy::too_many_lines)]
 fn position(
     dg: &mut Derived,
     blocks: &mut [Block],
@@ -291,7 +290,6 @@ fn set_info_pair(a: &mut PosInfo, b: &mut PosInfo, delta: f64) {
 }
 
 /// `positionChildren` (circpos.c:214-297).
-#[allow(clippy::too_many_lines)]
 fn position_children(
     dg: &mut Derived,
     blocks: &mut [Block],
@@ -394,7 +392,6 @@ fn position_children(
 }
 
 /// `getRotation` (circpos.c:50-113).
-#[allow(clippy::too_many_lines)]
 fn get_rotation(dg: &Derived, blocks: &[Block], sn: u32, x: f64, y: f64, theta: f64) -> f64 {
     let b = &blocks[sn as usize];
     // :59-65 — the parent_pos arm, ONE wrap-add; C's `theta += M_PI -

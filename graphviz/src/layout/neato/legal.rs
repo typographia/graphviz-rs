@@ -136,7 +136,6 @@ fn online(l: usize, m: usize, i: i32, verts: &[Vertex], polys: &[Polygon]) -> i3
 /// `intpoint` (legal.c:148-213): the detected intersection point of sides
 /// `l` and `m`, by the `cond` classification (3 = proper crossing, 2 = a
 /// common segment, 1 = a vertex of `m` on `l`).
-#[allow(clippy::many_single_char_names)]
 fn intpoint(
     l: usize,
     m: usize,

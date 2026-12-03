@@ -138,13 +138,13 @@ pub(super) fn pack_subgraphs_twopi(
 }
 
 /// `agnnodes(g)` over the root, the pack spec's `members_of` walk.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
 fn members_of_component(st: &DotState, g: &Graph, gi: GraphIx) -> Vec<VNodeId> {
     state::members_of(st, g, gi)
 }
 
 /// The `overlap` attribute read the adjust pass needs (adjust.c:1000).
-#[allow(dead_code)]
+#[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
 fn overlap_of(g: &Graph) -> Option<String> {
     g.attr(&[], AttrCat::Graph, "overlap").map(str::to_string)
 }

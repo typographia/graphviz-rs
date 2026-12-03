@@ -42,7 +42,6 @@ pub fn convert_sides_to_points(tail_side: u8, head_side: u8) -> i32 {
 }
 
 /// C: `selfLeft` (splines.c:1055-1133) — the arc mirrored to the node's left.
-#[allow(clippy::too_many_arguments)]
 pub fn self_left(
     coord: Pt,
     lw: f64,
@@ -115,7 +114,6 @@ pub fn self_left(
 }
 
 /// C: `selfTop` (splines.c:877-983) — the arc over the node's top.
-#[allow(clippy::too_many_arguments)]
 pub fn self_top(
     coord: Pt,
     lw: f64,
@@ -202,7 +200,6 @@ pub fn self_top(
 }
 
 /// C: `selfBottom` (splines.c:807-876) — the arc under the node's bottom.
-#[allow(clippy::too_many_arguments)]
 pub fn self_bottom(
     coord: Pt,
     ht: f64,
@@ -395,7 +392,6 @@ pub fn make_self_edge(
 /// C: `selfRight` (splines.c:984-1053) — a self-loop on the node's right
 /// (the no-ports case).  Returns one bezier per parallel edge plus each
 /// member's label position, if any.
-#[allow(clippy::too_many_arguments)]
 pub fn self_right(
     coord: Pt,
     rw: f64,
@@ -405,7 +401,7 @@ pub fn self_right(
     // each member's own `arrow_flags(e)` pair, in chain order — C's
     // `clip_and_install` resolves them per member, not per chain
     flags: &[(u32, u32)],
-    #[allow(unused_variables)] cnt: usize,
+    #[allow(unused_variables, reason = "C parity: the binding exists in C's control flow")] cnt: usize,
     stepx: f64,
     penwidth: f64,
     arrowsize: f64,

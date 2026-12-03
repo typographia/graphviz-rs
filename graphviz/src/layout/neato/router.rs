@@ -372,7 +372,6 @@ pub struct RouteOutcome {
 /// view).  `coords` is the engine's ND_coord table (points, ROOT-indexed —
 /// neato_set_aspect filled it before this runs); `bb` enters as
 /// `compute_bb`'s result and leaves as the spline-grown GD_bb.
-#[allow(clippy::too_many_arguments)]
 pub fn spline_edges_engine(
     g: &Graph,
     scope: &Scope,
@@ -457,7 +456,6 @@ pub fn spline_edges_engine(
 }
 
 /// The LINE arm (splineEdges' body + spline_edges_' no-obstacle path).
-#[allow(clippy::too_many_arguments)]
 fn spline_edges_line(
     g: &Graph,
     scope: &Scope,
@@ -513,7 +511,6 @@ fn spline_edges_line(
 /// `addEdgeLabels` only; every other edge rides makeStraightEdge.  The LINE
 /// arm and the ORTHO fallback share this pass — they differ only in
 /// `use_edges` (C's `Nop > 1 || the ortho attach ran`).
-#[allow(clippy::too_many_arguments)]
 fn draw_straight_pass(
     g: &Graph,
     scope: &Scope,
@@ -721,7 +718,6 @@ fn circumscribed_corner(a: f64, b: f64, i: usize, nsides: usize) -> Pt {
 /// `makeObstacle` (neatosplines.c:311-482) — the node's CW obstacle polygon
 /// at `coord` with the margin applied; `None` is C's unsupported-shape arm
 /// (the node then carries `ND_lim = POLYID_NONE`).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn make_obstacle(
     g: &Graph,
     n: usize,
@@ -898,7 +894,6 @@ pub(crate) fn get_path(
 /// spline hugging the obstacles; the result rides the member's own
 /// clip_and_install.  C's failure arm is `agerrorf` + return — the edge
 /// carries no spline and the emit skips it.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn make_spline(
     g: &Graph,
     tables: &RouterTables,
@@ -982,7 +977,6 @@ pub(crate) fn make_spline(
 
 /// `makePolyline` (neatosplines.c:510-523): the routed polyline tripled and
 /// clipped (no spline fitting).
-#[allow(clippy::too_many_arguments)]
 fn make_poly_line(
     g: &Graph,
     tables: &RouterTables,
@@ -1036,7 +1030,6 @@ fn make_poly_line(
 /// `attachOrthoEdges`' install half (ortho.c:1117-1118): clip_and_install
 /// through the ORTHO `splineInfo` (`ignoreSwap = true`, `isOrtho = true` —
 /// the arrowOrthoClip arm).
-#[allow(clippy::too_many_arguments)]
 fn install_ortho_spline(
     g: &Graph,
     tables: &RouterTables,
@@ -1079,7 +1072,6 @@ fn install_ortho_spline(
 /// the legality gate, the visibility path pass, the spline-drawing pass.
 /// HAVE_GTS is undefined in the reference build, so the makeMultiSpline
 /// branch vanishes — every non-self edge rides the count loop.
-#[allow(clippy::too_many_arguments)]
 fn spline_edges_obstacle(
     g: &Graph,
     scope: &Scope,
@@ -1507,7 +1499,6 @@ pub(crate) struct SelfArcLabels<'a> {
 /// set pos+set for every member with a label record) and
 /// `makePortLabels(e)`.  `labels` carries the `ED_label` rows out to the
 /// engine (None on the callers that don't collect them).
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn self_arcs(
     g: &Graph,
     tables: &RouterTables,
@@ -1644,7 +1635,6 @@ fn member_arrow_flags(g: &Graph, ei: usize, directed: bool) -> (u32, u32) {
 /// `clip_and_install` for one member edge (splines.c:242-330 over the neato
 /// tables): the member's own ends, its own flags (the swap test is the
 /// constrained-port one), the penwidth/arrowsize attrs, and the bb growth.
-#[allow(clippy::too_many_arguments)]
 fn clip_member(
     g: &Graph,
     tables: &RouterTables,

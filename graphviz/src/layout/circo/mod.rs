@@ -125,7 +125,7 @@ impl DNode {
 /// VISITED_F (circular.h:98).
 pub(crate) const VISITED_F: u8 = 1 << 0;
 /// ONSTACK_F (circular.h:99) — DEAD, never set by any code path.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
 pub(crate) const ONSTACK_F: u8 = 1 << 2;
 /// PARENT_F (circular.h:100, `ISPARENT`).
 pub(crate) const PARENT_F: u8 = 1 << 3;
@@ -249,7 +249,6 @@ impl CompView {
 
 /// `circo_layout` (circularinit.c:227-236) — the engine entry behind
 /// [`LayoutEngine`].
-#[allow(clippy::too_many_lines)]
 pub fn circo_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     // graph_init's Concentrate slice (input.c:700-701) — the post pass's
     // `lost %s %s edge` gate; set before the engine like the rest of

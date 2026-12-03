@@ -565,7 +565,6 @@ fn constrain(
 /// One `constrainX`/`constrainY` call: `constrainX` re-inserts the items
 /// into a fresh `Dtobag` keyed by the axis coordinate, so the order is
 /// rebuilt from the axis's CURRENT positions.
-#[allow(clippy::too_many_arguments)]
 fn run_axis(
     items: &mut Vec<Item>,
     axis: u8,

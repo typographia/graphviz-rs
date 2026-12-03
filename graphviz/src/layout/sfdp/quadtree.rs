@@ -15,7 +15,6 @@
 //! `force[id]` — the id never changes — so the port reads/writes
 //! `force[id]` directly.
 
-#![allow(dead_code)] // the landed-ahead module allowance, dropped at the wave close
 
 use super::sparse::{distance_cropped, point_distance};
 
@@ -427,7 +426,6 @@ impl QuadTree {
     /// NULL child still bumps `counts` (oracle: sdh's first call is
     /// counts=29 ref vs 21 with the check-first order).  The port returns
     /// early on absent slots but must count them.
-    #[allow(clippy::too_many_arguments)]
     fn get_supernodes_internal(
         &self,
         qi: i32,
@@ -550,7 +548,6 @@ impl QuadTree {
 
 /// The `qt1 == qt2` split arm of `QuadTree_repulsive_force_interact`
 /// (QuadTree.c:207-214): the (i, j ≥ i) upper-triangle child pairs.
-#[allow(clippy::too_many_arguments)]
 fn interact_pair(
     tree: &QuadTree,
     i1: i32,
@@ -568,7 +565,6 @@ fn interact_pair(
 
 /// `QuadTree_repulsive_force_interact` (QuadTree.c:131-242).  `same` is
 /// C's `qt1 == qt2` pointer equality.
-#[allow(clippy::too_many_arguments)]
 fn interact(
     tree: &QuadTree,
     q1: i32,

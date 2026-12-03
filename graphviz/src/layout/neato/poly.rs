@@ -124,7 +124,7 @@ pub fn make_add_poly(
     let verts: Vec<Pt>;
     // `mut` mirrors C's `size_t sides` being reassigned in the Polygon
     // sides<3 arm (genRound overwrites it); clippy can't see the arm shape
-    #[allow(unused_mut)]
+    #[allow(unused_mut, reason = "C parity: mutability mirrors C's shape")]
     let mut sides;
     if is_cluster {
         sides = 4;
@@ -215,7 +215,7 @@ pub fn make_poly(
     let verts: Vec<Pt>;
     // `mut` mirrors C's `size_t sides` being reassigned in the Polygon
     // sides<3 arm (genRound overwrites it); clippy can't see the arm shape
-    #[allow(unused_mut)]
+    #[allow(unused_mut, reason = "C parity: mutability mirrors C's shape")]
     let mut sides;
     if is_cluster {
         sides = 4;
@@ -268,7 +268,7 @@ pub fn make_poly(
 
     // `mut` is the inflatePts target (poly.c:177-183 skips it at margin 1);
     // clippy's copy-propagation cannot see the C gate
-    #[allow(unused_mut)]
+    #[allow(unused_mut, reason = "C parity: mutability mirrors C's shape")]
     let mut verts = verts;
     if xmargin != 1.0 || ymargin != 1.0 {
         // inflatePts (poly.c:66-74)

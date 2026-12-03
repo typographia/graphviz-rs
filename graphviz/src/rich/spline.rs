@@ -335,7 +335,6 @@ pub fn edge_midpoint(spl: &Bezier) -> Pt {
 /// C: `makeStraightEdges` — `e_cnt` parallel edges over one straight line.
 /// `specs` carries each member's endpoints (which may be reversed relative to
 /// the leader's, `equivEdge` classes unordered pairs), ports and shapes.
-#[allow(clippy::too_many_arguments)]
 pub fn make_straight_edges(
     tail_coord: Pt,
     head_coord: Pt,
@@ -343,7 +342,7 @@ pub fn make_straight_edges(
     _leader_head_port: &crate::common::shape::Port,
     nodesep: f64,
     penwidth: f64,
-    #[allow(unused_variables)] arrowsize: f64,
+    #[allow(unused_variables, reason = "C parity: the binding exists in C's control flow")] arrowsize: f64,
     specs: &[(
         Pt,
         Pt,
@@ -506,7 +505,6 @@ pub enum ArrowOp {
 
 /// C: `arrow_type_crow0` (arrows.c:659-791) — the 8-point crow / 7-point vee
 /// polygon.
-#[allow(clippy::many_single_char_names)]
 pub fn arrow_type_crow0(
     mut p: Pt,
     u: Pt,
@@ -799,7 +797,6 @@ pub fn arrow_type_dot(mut p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, Vec<Ar
 }
 
 /// C: `arrow_type_curve` (arrows.c:1054-1118).
-#[allow(clippy::many_single_char_names)]
 pub fn arrow_type_curve(mut p: Pt, u: Pt, penwidth: f64, flag: u32) -> (Pt, Vec<ArrowOp>) {
     let arrowwidth = if penwidth > 4.0 { 0.5 * penwidth / 4.0 } else { 0.5 };
     // C captures the polyline start BEFORE the tip shift (arrows.c:1069:

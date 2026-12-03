@@ -339,7 +339,7 @@ pub fn diffeq_model(
 }
 
 /// stuff.c:390-412 — `total_e` (Verbose-only; kept for the shape).
-#[allow(dead_code)]
+#[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
 fn total_e(tab: &KkTables, n_g: usize, ndim: usize, pos: &[Vec<f64>]) -> f64 {
     let mut e = 0.0f64; // 2*energy
     for i in 0..n_g.saturating_sub(1) {

@@ -77,7 +77,6 @@ pub fn routesplinesterm(st: &mut DotState) {
 }
 
 /// `routesplines` (routespl.c:598-600).
-#[allow(clippy::too_many_arguments)]
 pub fn routesplines(
     ctx: &mut LayoutCtx,
     st: &mut DotState,
@@ -91,7 +90,6 @@ pub fn routesplines(
 }
 
 /// `routepolylines` (routespl.c:602-604).
-#[allow(clippy::too_many_arguments)]
 pub fn routepolylines(
     ctx: &mut LayoutCtx,
     st: &mut DotState,
@@ -116,7 +114,6 @@ fn edge_node_name(st: &DotState, g: &Graph, v: VNodeId) -> String {
 }
 
 /// `routesplines_` (routespl.c:294-596).
-#[allow(clippy::too_many_arguments)]
 fn routesplines_(
     ctx: &mut LayoutCtx,
     st: &mut DotState,

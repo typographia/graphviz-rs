@@ -50,7 +50,6 @@ use init::Tables;
 
 /// `twopi_layout` (twopiinit.c:71-153) — the engine entry behind
 /// [`LayoutEngine`].
-#[allow(clippy::too_many_lines)]
 pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     // graph_init's Concentrate slice (input.c:700-701): `p = agget(g,
     // "concentrate"); Concentrate = mapbool(p);` — the process global the

@@ -24,7 +24,7 @@ use crate::layout::neato::state::{
 
 /// sgd.c:17-26 — `calculate_stress` (the Verbose per-iteration trace; the
 /// gate is outside the oracle surface, the arithmetic kept for shape).
-#[allow(dead_code)]
+#[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
 fn calculate_stress(pos: &[f64], terms: &[SgdTerm]) -> f64 {
     let mut stress = 0.0f64;
     for t in terms {
@@ -133,7 +133,6 @@ fn extract_adjacency(input: &AdjacencyInput, model: i32) -> GraphSgd {
 /// sgd.c:139-255 — `sgd`.  `MaxIter` is a FIXED count here; `Epsilon` is the
 /// minimum step size (scan_graph_mode's .01).  `positions` is ND_pos (the
 /// rows are read for the initial copy and written back x/y ONLY).
-#[allow(clippy::too_many_arguments)]
 pub fn sgd(
     st: &mut NeatoState,
     input: &AdjacencyInput,

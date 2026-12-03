@@ -214,7 +214,6 @@ pub(crate) fn process_cluster_edges(
 
 /// utils.c:846-908 — `checkCompound`.  Returns 1 when a cluster edge was
 /// created (the num_cl_edges sum).
-#[allow(clippy::too_many_arguments)]
 fn check_compound(
     g: &mut Graph,
     ei: usize,

@@ -390,7 +390,7 @@ fn preorder_paths(st: &Fdp, path: &[usize], paths: &mut Vec<Vec<usize>>) {
 }
 
 /// The unused-import keepers (the file's shape rides the twopi twin).
-#[allow(unused)]
+#[allow(unused, reason = "C parity: kept from C's transcription")]
 fn _keepers(g: &Graph) -> Option<AttrCat> {
     let _ = g.attr(&[], AttrCat::Graph, "label");
     let _ = GraphRef::Root;

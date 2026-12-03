@@ -70,7 +70,7 @@ pub(crate) struct Ctrl {
     pub tscheme: i32,
     // dead-by-build: consumed only by the remove_overlap stub's arguments
     // (overlap.c:598 (void) initial_scaling) — recorded for the shape
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     pub initial_scaling: f64,
     pub rotation: f64,
     pub edge_labeling_scheme: i32,
@@ -104,7 +104,7 @@ pub(crate) fn ctrl_new() -> Ctrl {
 /// are the LANDED unported channel (the W5 ruling-5 class, ledger #33
 /// debt): neato/twopi/circo record no verbose fprintf either; the anchor
 /// stands for the optimization phase.
-#[allow(dead_code)]
+#[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
 pub(crate) fn ctrl_print_anchor(ctrl: &Ctrl) {
     let _ = ctrl;
 }
@@ -512,8 +512,7 @@ fn spring_electrical_embedding_slow(
 /// `spring_electrical_embedding` (spring_electrical.c:513-678) — the
 /// NORMAL kernel (the default): brute-force repulsion below
 /// `quadtree_size` 45, `QuadTree_get_supernodes` above.
-#[allow(clippy::too_many_lines)]
-#[allow(unused_assignments)] // nsuper_avg/counts_avg reset per iteration (C :565-566)
+#[allow(unused_assignments, reason = "nsuper_avg/counts_avg reset per iteration (C :565-566)")]
 fn spring_electrical_embedding(
     dim: usize,
     a0: &Matrix,
@@ -982,8 +981,8 @@ fn pcp_rotate(n: usize, dim: usize, x: &mut [f64]) {
 /// centroid.  The radian is the TRUNCATED `3.14159/180` (:933), a
 /// load-bearing constant, NOT M_PI/180.
 // the truncated 3.14159/180 is LOAD-BEARING (C :933 spells the literal —
-// NOT M_PI/180), so the approx_constant lint is silenced at the anchor
-#[allow(clippy::approx_constant)]
+// NOT M_PI/180), so the approx_constant expectation anchors that deliberation
+#[expect(clippy::approx_constant, reason = "C :933 spells the truncated 3.14159/180 literal, not M_PI/180")]
 fn rotate(n: usize, dim: usize, x: &mut [f64], angle: f64) {
     debug_assert_eq!(dim, 2);
     let radian = 3.14159 / 180.0;

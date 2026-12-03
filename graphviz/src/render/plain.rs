@@ -80,7 +80,8 @@
 #![allow(
     clippy::while_let_loop,
     clippy::unnecessary_wraps,
-    clippy::needless_range_loop
+    clippy::needless_range_loop,
+    reason = "renderer transcribes C control flow literally (parse_reclbl / makeStraightEdges loops, miter bisector offsets)"
 )]
 
 use std::io;
@@ -884,7 +885,7 @@ struct PolyInfo {
     peripheries: usize,
     sides: usize,
     /// `poly->option.fixedshape` (`fixedsize=shape`); affects only rendering
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     fixedshape: bool,
     /// poly->regular (shapes.c:1953 template || regular; point_init hard-sets
     /// it, shapes.c:3170).  The overlap adjustment reads it for the CIRCLE
@@ -1063,7 +1064,6 @@ fn make_label(
 
 /// `make_label` (labels.c:121-190) with the object's main-label text the
 /// `\L` escape reads (`strdup_and_subst_obj0`'s `l_str`).
-#[allow(clippy::too_many_arguments)]
 fn make_label_l(
     raw: &str,
     html: bool,
@@ -1265,7 +1265,6 @@ impl<'a> HtmlParser<'a> {
     }
 
     /// `<TAG ...>`: returns (name, self-closing, attributes).
-    #[allow(clippy::type_complexity)]
     fn parse_tag(&self, pos: &mut usize) -> Option<(String, bool, Vec<(String, String)>)> {
         let mut i = *pos;
         if self.peek(i) != Some('<') || self.peek(i + 1) == Some('/') {
@@ -2450,7 +2449,6 @@ impl RecordParser {
         self.chars.get(self.pos).copied()
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn parse_reclbl(
         &mut self,
         lr: bool,
@@ -2690,7 +2688,6 @@ impl RecordParser {
 
 /// The `if (mode & HASTEXT)` tail of the field-closing arm: trim one
 /// trailing space and make the field's label.
-#[allow(clippy::too_many_arguments)]
 fn close_field_text(
     buf: &mut FieldBuf,
     graph: &str,
@@ -3079,7 +3076,6 @@ fn bezier(v: &[Pt; 4], t: f64, left: Option<&mut [Pt; 4]>, right: Option<&mut [P
     const DEGREE: usize = 3;
     let mut vtemp = [[Pt::default(); 4]; 4];
     // utils.c:1017-1019 copies the control points element by element
-    #[allow(clippy::manual_memcpy)]
     for j in 0..=DEGREE {
         vtemp[0][j] = v[j];
     }
@@ -3412,7 +3408,6 @@ fn clip_and_install(
     }
     // `arrow_clip` (splines.c:97-135): swapEnds and splineMerge are false in
     // the neato path; the flags resolve here, at clip time
-    #[allow(clippy::collapsible_if)]
     let (sflag, eflag) = arrow_flags(g, eidx);
     if sflag != 0 {
         let slen = arrow_length(sflag, e.penwidth, e.arrowsize);
@@ -3620,7 +3615,6 @@ fn convert_sides_to_points(tail_side: u8, head_side: u8) -> i32 {
 }
 
 /// `selfLeft` (splines.c:1055-1133).
-#[allow(clippy::too_many_arguments)]
 fn self_left(
     g: &Graph,
     nodes: &[NodeGeom],
@@ -3682,7 +3676,6 @@ fn self_left(
 }
 
 /// `selfTop` (splines.c:877-983).
-#[allow(clippy::too_many_arguments)]
 fn self_top(
     g: &Graph,
     nodes: &[NodeGeom],
@@ -3759,7 +3752,6 @@ fn self_top(
 }
 
 /// `selfBottom` (splines.c:807-876).
-#[allow(clippy::too_many_arguments)]
 fn self_bottom(
     g: &Graph,
     nodes: &[NodeGeom],
@@ -4343,7 +4335,6 @@ fn closest_side(n: &NodeGeom, other: &NodeGeom, oldport: &Port) -> Option<&'stat
     let mut mind = 0.0f64;
     for i in 0..4usize {
         // indexed by the side bit position, exactly like C's BOTTOM_IX walk
-        #[allow(clippy::needless_range_loop)]
         if sides & (1 << i) == 0 {
             continue;
         }

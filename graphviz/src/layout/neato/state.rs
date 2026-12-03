@@ -257,7 +257,7 @@ pub enum UserPos {
     Parsed {
         pos: [f64; 2],
         z: f64,
-        #[allow(dead_code)] // W5's pin store producer; nop drops it today
+        #[allow(dead_code, reason = "W5's pin store producer; nop drops it today")]
         pin: u8,
     },
     /// The unparseable-value `agerrorf` (neatoinit.c:135-137):
@@ -922,7 +922,6 @@ pub struct ScanOut {
     pub kk: Option<KkTables>,
 }
 
-#[allow(clippy::too_many_arguments)]
 pub fn scan_graph_mode_scoped(
     g: &mut Graph,
     scope: &mut Scope,

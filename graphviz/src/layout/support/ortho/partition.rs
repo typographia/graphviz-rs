@@ -124,7 +124,7 @@ struct MonChain {
     prev: i32,
     /// C's `marked` — written by no path in this build (the field rides the
     /// struct for the C record's shape).
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     marked: i32,
 }
 
@@ -359,7 +359,6 @@ fn make_new_monotone_poly(
 /// partition.c:305-566 — `traverse_polygon`, the recursion over the
 /// trapezoid DAG (the port transcribes the C's branch-for-branch shape; the
 /// `visited` bitarray rides a `Vec<bool>`).
-#[allow(clippy::too_many_arguments)]
 fn traverse_polygon(
     ms: &mut MonoState,
     vert: &mut [VertexChain],

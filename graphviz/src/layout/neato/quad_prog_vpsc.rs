@@ -113,7 +113,6 @@ fn assign_digcola_levels(
 }
 
 /// `initCMajVPSC` (quad_prog_vpsc.c:196-322).
-#[allow(clippy::too_many_arguments)]
 pub fn init_cmaj_vpsc(
     n: usize,
     packed_mat: Option<&[f32]>,

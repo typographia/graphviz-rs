@@ -66,7 +66,7 @@ pub(crate) struct GraphTree {
 
 impl GraphTree {
     /// `GD_n_cluster(g)` per level (patchworkinit.c:64).
-    #[allow(dead_code)]
+    #[allow(dead_code, reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs")]
     pub(crate) fn n_cluster(&self, gi: usize) -> usize {
         self.children[gi].len()
     }

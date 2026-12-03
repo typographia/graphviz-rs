@@ -35,7 +35,6 @@ const LEVELS_SEP_TOL: f64 = 1e-1;
 
 /// constrained_majorization.c:35-445 — `stress_majorization_with_hierarchy`.
 /// Returns C's `iterations` (or -1 on the dead CG failure).
-#[allow(clippy::too_many_arguments)]
 pub fn stress_majorization_with_hierarchy(
     graph: &mut [VtxData],
     n: usize,
