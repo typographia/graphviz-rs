@@ -40,13 +40,27 @@ bash judge/gates/perf-lint.sh --mode enforce --tier strict --skip-clippy \
   `<RULE>-SUPPRESSED` 伪条目进报告与基线，喷豁免本身就是可计数的回归。
   本仓库当前零豁免；若日后需要，再引入 `perf-lint-suppressions.json` 索引
   （gate 自动检测并在 enforce 时交叉审计）。
-- **L1 strict clippy 为何先 report-only**：strict 配置（禁 std HashMap/`Rc`/
-  `RefCell`、`result_large_err`=64 等）在现状上新增 ~450 条 denial。其中
-  std HashMap 的使用是 RULEBOOK §1 明文裁定（输出序不可见路径用 `cdt::Dict`，
-  其余路径 std HashMap 合法），属于"规则允许的现状"——待专项整改波次清零后再
-  升级 enforce。现有 `cargo clippy --all-targets -- -D warnings` 腿**不受影响**
+- **L1 strict clippy 为何先 report-only**：strict 配置在现状上的完整债务以
+  `judge/lint-census.sh` 普查为准（2026-12-03，1276 条——此前粗估 ~450 漏掉了
+  restriction 类 lint，它们需要显式 `-W` 才浮现）：
+
+  | lint | 条数 | 说明 |
+  |---|---|---|
+  | `suboptimal_flops` | 644 | C 转写的算术原样保留（RULEBOOK §0.1 bug-for-bug），多为此 lint 的误报面 |
+  | `disallowed_types` | 213 | 模型层 `Rc` 共享（RULEBOOK §2 明文设计）+ std HashMap（§1 裁定合法的路径） |
+  | `allow_attributes(_without_reason)` | 379 | graphviz 自带 `[lints.clippy]` allow 表 + 行内 allow——`expect(reason)` 风格迁移面 |
+  | `result_large_err` | 171 | `LayoutFailure` 等大错误枚举（需装箱或阈值裁定） |
+  | 其余（assigning_clones 37、trivially_copy_pass_by_ref 26、format_push_string 20、disallowed_methods 20 等） | ~69 | 真正的逐条整改面 |
+
+  三大块（flops/allow/disallowed）本质是**策略形状**而非性能缺陷——整改波次先做
+  策略裁定（该 lint 是否豁免于本移植的保真约束），再逐条清剩余小类，最后升级
+  enforce。现有 `cargo clippy --all-targets -- -D warnings` 腿**不受影响**
   （gate 用 `CLIPPY_CONF_DIR` 指向 submodule 配置，与裸 clippy 完全隔离；这也是
   本仓库**不放**根 `clippy.toml` 的原因——它会把阈值泄漏进裸 clippy 腿）。
+
+  ```bash
+  bash judge/lint-census.sh   # 旗标/包名均从 submodule + perf-lint.toml 提取，无本地副本可漂移
+  ```
 
 ## 2. CPU 火焰图（L5）
 
