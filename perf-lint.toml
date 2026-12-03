@@ -23,6 +23,33 @@ strict_packages = [
 relaxed_packages = [
     "graphviz-rs-web",
 ]
+# Host-level false-positive rulings (policy; edits here are audited by the
+# gate's policy-drift guard). Only lints whose PREMISE conflicts with this
+# port's documented design — genuine hygiene asks stay in the census
+# (judge/lint-census.sh, see docs/PERF-TOOLBOX.md §1).
+strict_excluded_lints = [
+    # suboptimal_flops suggests mul_add/FMA rewrites — "more accurately" means
+    # DIFFERENT float results. Byte-exactness (RULEBOOK §0.2: float text and
+    # arithmetic transcribed bug-for-bug per §0.1) forbids every fix this lint
+    # offers; 546/1276 census findings were pure noise of this shape.
+    "clippy::suboptimal_flops",
+    # disallowed_types bans std HashMap/HashSet/RefCell unconditionally. This
+    # port's rulings are path-dependent and already enforced where they belong:
+    # output-order paths must use cdt::Dict (RULEBOOK §1) and std HashMap
+    # elsewhere is sanctioned; the RefCell sites were exhaustively inventoried
+    # and priced in the T11 six-dimension audit (dimension 3, verdict
+    # "Nothing to remove"). Double coverage by the ratcheted AST layer
+    # (PERF006/PERF007) makes this lint's residual value negative here.
+    "clippy::disallowed_types",
+    # allow_attributes bans the allow mechanism itself in favor of #[expect].
+    # The port's sanctioned mechanism is the documented [lints.clippy] table in
+    # graphviz/Cargo.toml (the D1 hygiene pass; reasons live per-lint in the
+    # table comments) — Cargo tables cannot carry reason strings, so the lint
+    # fights the design rather than improving it. allow_attributes_without_reason
+    # stays ACTIVE below it: bare allows in source still owe a reason, and the
+    # allow→#[expect(reason)] migration remains census-tracked work.
+    "clippy::allow_attributes",
+]
 
 [rules]
 inline_always_max_lines = 25

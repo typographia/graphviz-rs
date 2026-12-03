@@ -8,10 +8,11 @@
 # "总计: N" is the number of distinct (code, file, line, message) rows.
 #
 # This is the L1 burndown baseline tracker: the strict profile's present-state
-# census is recorded in docs/PERF-TOOLBOX.md §1 (1276 as of 2026-12-03 —
-# RULEBOOK-sanctioned shapes included).  The wave that clears them upgrades
-# the gate to full enforce; re-run this before/after each burndown batch to
-# track progress toward clippy-zero.
+# census (after the host's perf-lint.toml exclusion rulings) is recorded in
+# docs/PERF-TOOLBOX.md §1 (396 distinct as of 2026-12-03, down from 1276
+# pre-exclusion).  The wave that clears them upgrades the gate to full
+# enforce; re-run this before/after each burndown batch to track progress
+# toward clippy-zero.
 #
 # Flag list and package set are extracted from the pinned submodule and
 # perf-lint.toml (no local copy to drift):
@@ -33,15 +34,44 @@ fi
 # parse the tool name as " clippy" → E0602 ×35).  The gate's own array
 # literal gets this for free via word splitting; a line-based mapfile does
 # not — hence the space→newline split.
-mapfile -t FLAGS < <(sed -n '/^CLIPPY_STRICT_FLAGS=(/,/^)/p' "$SUBMODULE/scripts/perf-lint.sh" \
+mapfile -t RAWFLAGS < <(sed -n '/^CLIPPY_STRICT_FLAGS=(/,/^)/p' "$SUBMODULE/scripts/perf-lint.sh" \
     | grep -oE -- '-D clippy::[a-z_]+' \
     | sed 's/^-D /-W /' \
     | tr ' ' '\n' \
     | grep -v '^$')
-if [[ ${#FLAGS[@]} -eq 0 ]]; then
+if [[ ${#RAWFLAGS[@]} -eq 0 ]]; then
     echo "error: could not extract CLIPPY_STRICT_FLAGS from $SUBMODULE/scripts/perf-lint.sh" >&2
     exit 2
 fi
+
+# Apply the host's false-positive rulings (perf-lint.toml
+# [clippy] strict_excluded_lints) so the census surface equals the gate
+# surface. An excluded lint becomes `-A <lint>` rather than being dropped:
+# clippy's disallowed_types/methods/macros are AUTO-ENABLED warn-level by
+# their clippy.toml config tables regardless of command-line flags — only an
+# explicit allow outranks the table-driven enablement.
+mapfile -t EXCLUDED < <(cargo run -q --manifest-path "$SUBMODULE/Cargo.toml" -p perf-lint -- \
+    --workspace "$PWD" --config "$PWD/perf-lint.toml" \
+    --print-clippy-excluded-lints strict)
+FLAGS=()
+i=0
+while (( i < ${#RAWFLAGS[@]} - 1 )); do
+    d="${RAWFLAGS[i]}"; lint="${RAWFLAGS[i + 1]}"; i=$((i + 2))
+    drop=0
+    for e in ${EXCLUDED[@]+"${EXCLUDED[@]}"}; do
+        [[ -n "$e" && "$lint" == "$e" ]] && drop=1
+    done
+    if [[ $drop -eq 1 ]]; then
+        FLAGS+=("-A" "$lint")
+    else
+        FLAGS+=("$d" "$lint")
+    fi
+done
+if [[ ${#FLAGS[@]} -eq 0 ]]; then
+    echo "error: empty strict flag list after exclusions" >&2
+    exit 2
+fi
+echo "=== census: strict flags applied: $(( ${#FLAGS[@]} / 2 )), excluded (as -A): ${#EXCLUDED[@]}"
 
 mapfile -t PKGS < <(cargo run -q --manifest-path "$SUBMODULE/Cargo.toml" -p perf-lint -- \
     --workspace "$PWD" --config "$PWD/perf-lint.toml" --print-clippy-packages strict)
@@ -69,6 +99,6 @@ done
 
 sort "$RAW" | uniq -c | sort -rn > "$OUT"
 cat "$OUT"
-echo "总计: $(grep -c '^' "$OUT")"
-echo "---- by lint ----"
-cut -f1 "$RAW" | sort | uniq -c | sort -rn
+echo "总计(去重): $(grep -c '^' "$OUT")"
+echo "---- by lint (distinct rows) ----"
+sort -u "$RAW" | cut -f1 | sort | uniq -c | sort -rn

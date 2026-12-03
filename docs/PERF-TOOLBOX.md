@@ -40,27 +40,35 @@ bash judge/gates/perf-lint.sh --mode enforce --tier strict --skip-clippy \
   `<RULE>-SUPPRESSED` 伪条目进报告与基线，喷豁免本身就是可计数的回归。
   本仓库当前零豁免；若日后需要，再引入 `perf-lint-suppressions.json` 索引
   （gate 自动检测并在 enforce 时交叉审计）。
-- **L1 strict clippy 为何先 report-only**：strict 配置在现状上的完整债务以
-  `judge/lint-census.sh` 普查为准（2026-12-03，1276 条——此前粗估 ~450 漏掉了
-  restriction 类 lint，它们需要显式 `-W` 才浮现）：
+- **L1 strict clippy：误报走排除（检测基线），真债走普查**。 Census 原始面
+  1276 条（去重；raw 发射 1619），其中三类属"lint 前提与本仓设计冲突"的误报，
+  已通过 `perf-lint.toml` 的 `[clippy] strict_excluded_lints` 从检测面移除
+  （上游 13292d6 配置化：exclusions 是策略文件，受 gate 的 policy-drift 守卫
+  审计；clippy.toml 表自动启用的 lint 由 gate 以 `-A` 显式压制）：
 
-  | lint | 条数 | 说明 |
+  | 排除的 lint | 去重数 | 裁定依据 |
   |---|---|---|
-  | `suboptimal_flops` | 644 | C 转写的算术原样保留（RULEBOOK §0.1 bug-for-bug），多为此 lint 的误报面 |
-  | `disallowed_types` | 213 | 模型层 `Rc` 共享（RULEBOOK §2 明文设计）+ std HashMap（§1 裁定合法的路径） |
-  | `allow_attributes(_without_reason)` | 379 | graphviz 自带 `[lints.clippy]` allow 表 + 行内 allow——`expect(reason)` 风格迁移面 |
-  | `result_large_err` | 171 | `LayoutFailure` 等大错误枚举（需装箱或阈值裁定） |
-  | 其余（assigning_clones 37、trivially_copy_pass_by_ref 26、format_push_string 20、disallowed_methods 20 等） | ~69 | 真正的逐条整改面 |
+  | `suboptimal_flops` | 546 | mul_add/FMA 建议会**改变浮点结果**（"更准确"=不同字节）——字节等价红线（RULEBOOK §0.1/§0.2）下每条修复建议都不可采纳 |
+  | `disallowed_types` | 150 | RefCell×146 已被 T11 六维审计的维度3完备盘点并定价（结论 "Nothing to remove"）；HashMap/HashSet 是 RULEBOOK §1 裁定（输出序路径用 cdt::Dict，其余合法）且 AST 层 PERF006/007 棘轮已覆盖 |
+  | `allow_attributes` | 184 | 本仓的豁免机制是 graphviz/Cargo.toml 的 `[lints.clippy]` 表（D1 卫生波次，逐 lint 注释理由）——Cargo 表无法携带 reason 字符串，该 lint 与设计冲突。其下位的 `without_reason` **保留**（见下表） |
 
-  三大块（flops/allow/disallowed）本质是**策略形状**而非性能缺陷——整改波次先做
-  策略裁定（该 lint 是否豁免于本移植的保真约束），再逐条清剩余小类，最后升级
-  enforce。现有 `cargo clippy --all-targets -- -D warnings` 腿**不受影响**
-  （gate 用 `CLIPPY_CONF_DIR` 指向 submodule 配置，与裸 clippy 完全隔离；这也是
-  本仓库**不放**根 `clippy.toml` 的原因——它会把阈值泄漏进裸 clippy 腿）。
+  排除后的普查（`bash judge/lint-census.sh`，2026-12-03，**396 条去重**）——这
+  是 L1 整改波次的真实工作清单，逐条可修或可 `#[expect(reason)]`：
 
-  ```bash
-  bash judge/lint-census.sh   # 旗标/包名均从 submodule + perf-lint.toml 提取，无本地副本可漂移
-  ```
+  | lint | 去重数 | 首要整改面 |
+  |---|---|---|
+  | `allow_attributes_without_reason` | 195 | 行内裸 allow → `#[expect(reason)]` 迁移（允许机制保留，理由必须上字符串） |
+  | `disallowed_macros` | 47 | eprintln×42 + eprint×5——stderr 是 C 等价产物（RULEBOOK §1），逐站 `expect(reason = "C stderr parity")`；热循环内 stderr 已由 AST PERF012 棘轮 |
+  | `assigning_clones` | 37 | 换 `clone_from` 复用堆容量 |
+  | `format_push_string` | 20 | `write!` 直写 |
+  | `disallowed_methods` | 20 | **Box::leak×2 是真发现**（circo/twopi 的泄漏式字符串）；env::var×18 逐站 expect（C 的环境读取面） |
+  | 其余 13 类 | 72 | needless_pass_by_value 15、trivially_copy_pass_by_ref 14、manual_memcpy 10、needless_collect 9、redundant_clone 7 等 |
+  | `result_large_err` | 1 | 唯一站点 layout/mod.rs:278——装箱或 `expect(reason)` 二选一 |
+
+  现有 `cargo clippy --all-targets -- -D warnings` 腿**不受影响**（gate 用
+  `CLIPPY_CONF_DIR` 指向 submodule 配置，与裸 clippy 完全隔离；这也是本仓库
+  **不放**根 `clippy.toml` 的原因——它会把阈值泄漏进裸 clippy 腿）。普查清零后
+  将 `--skip-clippy` 升级为全 enforce。
 
 ## 2. CPU 火焰图（L5）
 
