@@ -246,6 +246,14 @@ fn strerror_text(e: &std::io::Error) -> String {
 /// the root graph's `imagepath` attr (input.c:626-630); with no list a
 /// relative name passes through unchanged (`*filename == PATH_SEPARATOR ||
 /// LIST_IS_EMPTY(&dirs)`, utils.c:296-299).
+#[allow(
+    unfulfilled_lint_expectations,
+    reason = "strict disallowed-methods table is only active under CLIPPY_CONF_DIR"
+)]
+#[expect(
+    clippy::disallowed_methods,
+    reason = "C utils.c:268 SERVER_NAME CGI file-loading guard (cold shapefile path)"
+)]
 pub(crate) fn safefile(g: &Graph, filename: &str, warnings: &mut Vec<String>) -> Option<String> {
     // utils.c:268-269 — `if (!filename || !filename[0]) return NULL;` runs
     // BEFORE the server check, so an absent/empty shapefile never raises the

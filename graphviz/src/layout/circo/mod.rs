@@ -794,15 +794,17 @@ fn adjust_originals(
             let e = &g.edges[i];
             (e.tail, e.head)
         });
-    let leak = |v: Option<String>| -> Option<&'static str> {
-        v.map(|s| &*Box::leak(s.into_boxed_str()))
-    };
+    let normalize = read("normalize");
+    let scale = read("scale");
+    let sep = read("sep");
+    let esep = read("esep");
+    let voro_margin = read("voro_margin");
     let attr = AdjustAttrs {
-        normalize: leak(read("normalize")),
-        scale: leak(read("scale")),
-        sep: leak(read("sep")),
-        esep: leak(read("esep")),
-        voro_margin: leak(read("voro_margin")),
+        normalize: normalize.as_deref(),
+        scale: scale.as_deref(),
+        sep: sep.as_deref(),
+        esep: esep.as_deref(),
+        voro_margin: voro_margin.as_deref(),
         first_out_edge,
         // `agfindedge(g, p->np, nxp->np)` (constraint.c:242); row = node id
         // here, and an undirected graph matches either direction

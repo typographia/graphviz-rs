@@ -23,8 +23,6 @@
 //! `render_svg` never serializes from `&Graph` directly — the two-layer flow
 //! Graph → `RichResult` → bytes is the point of this module.
 
-#![allow(clippy::disallowed_macros, reason = "svg anchor diagnostics warnings, C warn_stderr parity")]
-
 pub mod color;
 pub mod color_names;
 pub mod layers;
@@ -9425,24 +9423,6 @@ fn arrow_prims(
 ) {
     // arrow_gen draws into EMIT_TDRAW/EMIT_HDRAW (emit.c:2669-2674)
     out.push(Prim::Role(role));
-    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-        eprintln!("arw p=({:.4},{:.4}) u=({:.4},{:.4}) flag={}", p.0, p.1, u.0, u.1, flag);
-        for op in spline::arrow_gen(p, u, arrowsize, penwidth, flag) {
-            match op {
-                spline::ArrowOp::Polygon(pts, _) => {
-                    for pt in &pts {
-                        eprintln!("arwout| poly ({:.4},{:.4})", pt.0, pt.1);
-                    }
-                }
-                spline::ArrowOp::Polyline(pts) => {
-                    for pt in &pts {
-                        eprintln!("arwout| line ({:.4},{:.4})", pt.0, pt.1);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
     for op in spline::arrow_gen(p, u, arrowsize, penwidth, flag) {
         match op {
             spline::ArrowOp::Polygon(pts, filled) => out.push(Prim::Polygon {

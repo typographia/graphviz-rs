@@ -15,8 +15,6 @@
 //! belongs to exactly one component on the pack path, so the scope walks
 //! only ever read.
 
-#![allow(clippy::disallowed_macros, reason = "verbose (-v) tracing is C-parity output, transcribed verbatim")]
-
 use crate::cgraph::model::{AttrCat, Graph, Spline};
 use crate::layout::support::pathplan::{
     in_poly, make_polyline as pp_make_polyline, pobsopen, pobspath, proutespline, PPoly,
@@ -1381,13 +1379,7 @@ fn make_port_labels(
         }
     };
     if !((la_decl && eff("labelangle", true)) || (ld_decl && eff("labeldistance", true))) {
-        if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-            eprintln!("MPL| edge={} gate FAIL la_decl={} ld_decl={}", ei, la_decl, ld_decl);
-        }
         return (None, false, None, false);
-    }
-    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-        eprintln!("MPL| edge={} gate OK", ei);
     }
 
     let ge = &g.edges[ei];
@@ -1446,9 +1438,6 @@ fn make_port_labels(
     let mut head_pos = None;
     let mut head_set = false;
     if let Some(raw) = ge.attrs.get("headlabel").filter(|v| !v.is_empty()) {
-        if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-            eprintln!("MPL| head raw={:?}", raw);
-        }
         let mut label = make_edge_label_named(g, ge, &lfi, raw, main_text.as_deref(), "headlabel", &mut quiet);
         if let Some(pos) = place(true) {
             label.pos = pos;
@@ -1463,9 +1452,6 @@ fn make_port_labels(
     let mut tail_pos = None;
     let mut tail_set = false;
     if let Some(raw) = ge.attrs.get("taillabel").filter(|v| !v.is_empty()) {
-        if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-            eprintln!("MPL| tail raw={:?}", raw);
-        }
         let mut label = make_edge_label_named(g, ge, &lfi, raw, main_text.as_deref(), "taillabel", &mut quiet);
         if let Some(pos) = place(false) {
             label.pos = pos;

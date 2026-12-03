@@ -47,7 +47,14 @@
 //!   warnings (charset, font metrics, port resolution, `layout` set on a
 //!   non-root graph) are not produced.
 
-#![allow(clippy::disallowed_macros, reason = "C's stderr text is the product: usage, errors and warnings exit verbatim (RULEBOOK §1 error model)")]
+#![allow(
+    unfulfilled_lint_expectations,
+    reason = "strict disallowed-macros table is only active under CLIPPY_CONF_DIR"
+)]
+#![expect(
+    clippy::disallowed_macros,
+    reason = "C's stderr text is the product: usage, errors and warnings exit verbatim (RULEBOOK §1 error model)"
+)]
 
 use std::io::Read;
 use std::io;

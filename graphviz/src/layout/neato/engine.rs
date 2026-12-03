@@ -41,8 +41,6 @@
 //! the ledger #37 A6 class (the reference's silent rc 139 is the missing
 //! byte oracle).
 
-#![allow(clippy::disallowed_macros, reason = "verbose (-v) tracing is C-parity output, transcribed verbatim")]
-
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::rng::{GlibcRand, Lcg48};
 use crate::common::strconv::c_strtol;
@@ -639,11 +637,6 @@ fn majorization(
     // non-smart branch; the smart paths write y themselves and leave x at
     // zero, which is observable for `mode=hier dim=3`.
     let mut d_coords: Vec<Vec<f64>> = vec![vec![0.0f64; n_g]; ndim];
-    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-        for (i, row) in graph.iter().enumerate() {
-            eprintln!("  vtx[{i}] edges={:?} ewgts={:?}", row.edges, row.ewgts);
-        }
-    }
     // :1114-1183 — the DIGCOLA arm reads `levelsgap` off the graph; the
     // `mode=hier` solver is C's `stress_majorization_with_hierarchy`, whose
     // smart-init default (INIT_SELF) is what put OPT_SMART_INIT in `opts`.
@@ -736,12 +729,6 @@ fn majorization(
         )
     };
 
-    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-        eprintln!("solver rv={rv} n={n_g} maxi={maxiter} eps={:e}", st.epsilon);
-        for (k, row) in d_coords.iter().enumerate().take(ndim) {
-            eprintln!("  out d_coords[{k}]: {:?}", row);
-        }
-    }
     // :1188-1196 — rv < 0 records "layout aborted" (CONTINUE class) and the
     // coords hold whatever the aborted solver left; otherwise the store-back
     // (`ND_pos(v)[i] = coords[i][ND_id(v)]`) transposes into the node view
@@ -2228,17 +2215,8 @@ fn postprocess(
             st.has_labels = st_has_labels;
         }
     }
-    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-        eprintln!("pre-post: bb={:?}", root_bb);
-        eprintln!("pre-post node0={:?} node1={:?}", st.nodes[0].coord, st.nodes[1].coord);
-        if let Some(sp) = &st.edges[0].spl { eprintln!("pre-post spl0={:?}", sp[0]); }
-    }
     let mut sink: crate::layout::neato::postproc::DiagSink = Vec::new();
     crate::layout::neato::postproc::gv_postprocess(&mut sink, &mut st, allow_translation);
-    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-        eprintln!("post-post node0={:?}", st.nodes[0].coord);
-        if let Some(sp) = &st.edges[0].spl { eprintln!("post-post spl0={:?}", sp[0]); }
-    }
     for (level, text) in sink {
         record_diag(ctx, level, text);
     }
@@ -2679,9 +2657,6 @@ pub(crate) fn neato_set_aspect_engine(
     // scale — ND_pos(n) *= (xf, yf) — is the caller's coords table, and
     // scaleBB (neatosplines.c:915-918) scales the graph bb by the same
     // factors — GD_bb rides the caller's bb in/out
-    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-        eprintln!("ASPECT| xf={:.6} yf={:.6} bb_in=({:.4},{:.4})-({:.4},{:.4})", xf, yf, bb.0.0, bb.0.1, bb.1.0, bb.1.1);
-    }
     for c in coords.iter_mut() {
         c.0 *= xf;
         c.1 *= yf;

@@ -33,7 +33,6 @@
     },
     "graphviz/src/layout/circo/mod.rs": {
       "PERF007": 4,
-      "PERF008": 1,
       "PERF012": 1
     },
     "graphviz/src/layout/dot/cluster.rs": {
@@ -92,10 +91,10 @@
     },
     "graphviz/src/layout/neato/engine.rs": {
       "PERF007": 4,
-      "PERF012": 3
+      "PERF012": 1
     },
     "graphviz/src/layout/neato/postproc.rs": {
-      "PERF012": 7
+      "PERF012": 4
     },
     "graphviz/src/layout/neato/splines.rs": {
       "PERF012": 1
@@ -104,16 +103,10 @@
       "PERF012": 4,
       "PERF017": 1
     },
-    "graphviz/src/layout/neato/stress.rs": {
-      "PERF012": 2
-    },
     "graphviz/src/layout/nop.rs": {
       "PERF012": 1
     },
     "graphviz/src/layout/osage/route.rs": {
-      "PERF009": 1
-    },
-    "graphviz/src/layout/patchwork/tree.rs": {
       "PERF009": 1
     },
     "graphviz/src/layout/sfdp/mod.rs": {
@@ -129,15 +122,11 @@
     "graphviz/src/layout/support/nodeinit.rs": {
       "PERF012": 1
     },
-    "graphviz/src/layout/support/pack.rs": {
-      "PERF012": 2
-    },
     "graphviz/src/layout/support/routespl.rs": {
       "PERF012": 3
     },
     "graphviz/src/layout/twopi/mod.rs": {
       "PERF007": 1,
-      "PERF008": 1,
       "PERF012": 1
     },
     "graphviz/src/plugins/mod.rs": {
@@ -147,29 +136,26 @@
       "PERF012": 1
     },
     "graphviz/src/render/fig.rs": {
-      "PERF012": 3
+      "PERF012": 2
     },
     "graphviz/src/render/json.rs": {
       "PERF007": 1,
       "PERF012": 5
     },
-    "graphviz/src/render/map.rs": {
-      "PERF012": 1
-    },
     "graphviz/src/render/pic.rs": {
       "PERF012": 3
     },
     "graphviz/src/render/plain.rs": {
-      "PERF012": 14
+      "PERF012": 8
     },
     "graphviz/src/render/pov.rs": {
       "PERF012": 1
     },
     "graphviz/src/render/xdot.rs": {
-      "PERF012": 2
+      "PERF012": 1
     },
     "graphviz/src/rich/mod.rs": {
-      "PERF012": 15
+      "PERF012": 13
     }
   }
 }

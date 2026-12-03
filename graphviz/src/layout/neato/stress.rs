@@ -31,8 +31,6 @@
 //! order, an FMA-contraction-enabling rewrite) must re-run
 //! `cross-validate/c_harness/degtype_probe.sh` and the corpus byte gates.
 
-#![allow(clippy::disallowed_macros, reason = "verbose (-v) tracing is C-parity output, transcribed verbatim")]
-
 use crate::common::rng::{GlibcRand, Lcg48};
 use crate::layout::neato::kkdist::{bfs, dijkstra_f, ngdijkstra};
 use crate::layout::neato::embed::embed_graph;
@@ -794,13 +792,6 @@ pub fn stress_majorization_kd_mkernel(
         return 0;
     }
 
-    if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-        eprintln!("mkernel: n={n} dim={dim} opts={opts:#b} model={model} maxi={maxi} smart={smart_ini}");
-        for (r, row) in graph.iter().take(n).enumerate() {
-            eprintln!("  vtx[{r}]: edges={:?} ewgts={:?}", row.edges, row.ewgts);
-        }
-        eprintln!("  Dij[:6]: {:?}", &dij[..dij.len().min(6)]);
-    }
     // coords is float** — the explicit (float) casts (stress.c:916-923)
     let mut fcoords: Vec<Vec<f32>> = vec![vec![0.0f32; n]; dim];
     for i in 0..dim {
@@ -946,9 +937,6 @@ pub fn stress_majorization_kd_mkernel(
         let diff = old_stress - new_stress;
         let change = diff.abs();
         converged = change / old_stress < epsilon || new_stress < epsilon;
-        if std::env::var("W5_DEBUG_SOLVER").is_ok() {
-            eprintln!("mkr it={} new_stress={:.6} converged={}", iterations, new_stress, converged);
-        }
         old_stress = new_stress;
 
         for k in 0..dim {

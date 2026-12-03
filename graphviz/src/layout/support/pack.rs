@@ -136,8 +136,6 @@
 // out.
 #![allow(dead_code, reason = "module transcribed from C; unwired shapes kept for parity")]
 
-#![allow(clippy::disallowed_macros, reason = "verbose (-v) tracing is C-parity output, transcribed verbatim")]
-
 use crate::cgraph::model::{AttrCat, Boxf, Graph, Layout as ModelLayout, Pt, Spline};
 use crate::common::shape::POINTS_PER_INCH;
 use crate::common::postproc::add_label_bb;
@@ -1912,14 +1910,6 @@ pub fn poly_graphs_nodes(
 
     let mut ps = PointSet::new();
     let mut places = vec![(0.0, 0.0); ng];
-    let trace = std::env::var("W5_DEBUG_PACK").is_ok();
-    if trace {
-        eprintln!("PACK| ng={ng} step={step_size} margin={}", pinfo.margin);
-        for (i, inf) in infos.iter().enumerate() {
-            eprintln!("PACK| info[{i}] idx={} perim={} nc={} bb=({:?})", inf.index, inf.perim, inf.cells.len(), bbs[i]);
-        }
-        eprintln!("PACK| order={order:?}");
-    }
     match fixed {
         Some(fixed) => {
             // the reproduced pack.c:860-870 inconsistency (the poly_graphs
@@ -1942,11 +1932,6 @@ pub fn poly_graphs_nodes(
                 let place = place_graph(i, &infos[si], &mut ps, step_size, pinfo.margin, &bbs);
                 places[infos[si].index] = place;
             }
-        }
-    }
-    if trace {
-        for (i, p) in places.iter().enumerate() {
-            eprintln!("PACK| places[{i}] = {:?}", p);
         }
     }
 
