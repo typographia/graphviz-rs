@@ -243,7 +243,7 @@ pub(crate) fn mk_tree(
 /// `nodecmp` (patchwork.c:137-147) verbatim — descending by the computed
 /// area, 0 on ties (NaN keys take the equal arm on both sides).  The SORT
 /// itself is glibc qsort ([`glibc_qsort`], allium ruling 1).
-fn nodecmp(arena: &Vec<TreeNode>) -> impl Fn(&usize, &usize) -> i32 + '_ {
+fn nodecmp(arena: &[TreeNode]) -> impl Fn(&usize, &usize) -> i32 + '_ {
     move |x, y| {
         let (a, b) = (&arena[*x].area, &arena[*y].area);
         if a < b {

@@ -83,7 +83,7 @@ pub fn routesplines(
     g: &Graph,
     pp_start: &mut Port,
     pp_end: &mut Port,
-    boxes: &mut Vec<BoxF>,
+    boxes: &mut [BoxF],
     data: Option<EdgeIx>,
 ) -> Vec<Pt> {
     routesplines_(ctx, st, g, pp_start, pp_end, boxes, data, false)
@@ -96,7 +96,7 @@ pub fn routepolylines(
     g: &Graph,
     pp_start: &mut Port,
     pp_end: &mut Port,
-    boxes: &mut Vec<BoxF>,
+    boxes: &mut [BoxF],
     data: Option<EdgeIx>,
 ) -> Vec<Pt> {
     routesplines_(ctx, st, g, pp_start, pp_end, boxes, data, true)
@@ -120,7 +120,7 @@ fn routesplines_(
     g: &Graph,
     pp_start: &mut Port,
     pp_end: &mut Port,
-    boxes: &mut Vec<BoxF>,
+    boxes: &mut [BoxF],
     data: Option<EdgeIx>,
     polyline: bool,
 ) -> Vec<Pt> {
@@ -314,7 +314,7 @@ fn routesplines_(
     };
 
     let pn = spl.len();
-    let ps = spl.clone();
+    let ps = spl;
 
     // does the spline go straight left/right?  straight up/down?  If so the
     // limitBoxes loop would not converge, but the outcome is trivial

@@ -677,7 +677,7 @@ fn append_nodelist(list: &mut Vec<u32>, one: usize, n: u32) {
 
 /// `realignNodelist` (nodelist.c:38-45): rotate left by `np` pop-front/
 /// push-back steps (the LIVE assert `np < LIST_SIZE`).
-pub(crate) fn realign_nodelist(list: &mut Vec<u32>, np: usize) {
+pub(crate) fn realign_nodelist(list: &mut [u32], np: usize) {
     assert!(
         np < list.len(),
         "nodelist.c:39 realignNodelist's live assert: np < LIST_SIZE"

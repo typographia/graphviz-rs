@@ -1089,12 +1089,7 @@ fn layout_and_render(
             }
             drop(sink);
         }
-        Err(LayoutFailure::Nop {
-            port_warnings,
-            no_pos,
-            pre,
-            ..
-        }) => {
+        Err(LayoutFailure::Nop(nop)) => {
             // C's raise order on the failing nop path: per node the
             // `common_init_node` records then that node's `user_pos` error
             // (`pre` — both halves of `neato_init_node_edge`'s node loop,
@@ -1103,7 +1098,7 @@ fn layout_and_render(
             // across two lines (`agerr(AGPREV, …)` appends without a new
             // `Error: ` prefix)
             use crate::layout::DiagLevel;
-            for (level, text) in &pre {
+            for (level, text) in &nop.pre {
                 if text.is_empty() {
                     continue;
                 }
@@ -1113,10 +1108,10 @@ fn layout_and_render(
                     DiagLevel::Raw => eprint_raw(text),
                 }
             }
-            for text in port_warnings {
+            for text in nop.port_warnings {
                 eprint_raw(&format!("Warning: {text}\n"));
             }
-            if let Some((node, graph)) = &no_pos {
+            if let Some((node, graph)) = &nop.no_pos {
                 eprint_raw(&format!(
                     "Error: node {node} in graph {graph} has no position\n"
                 ));

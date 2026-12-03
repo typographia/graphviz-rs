@@ -140,7 +140,6 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
     let comps = ccomps::ccomps(g, &[], None, &mut marks);
     let ncc = comps.len();
     // per-component state the dispatch threads
-    let mut comp_views: Vec<Comp> = Vec::with_capacity(ncc);
     let mut comp_nodes: Vec<Vec<NodeId>> = Vec::with_capacity(ncc);
     if ncc > 1 {
         // :119-121 — getPackInfo(g, l_node, CL_OFFSET, &pinfo);
@@ -259,7 +258,6 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
         // :116 / :135 — adjustNodes(sg) — the overlap family on the
         // component's nodes
         adjust_component(g, &rows, &comp, &mut rad, &mut diag)?;
-        comp_views.push(comp);
         comp_nodes.push(members);
     }
     for (level, text) in diag_sink.drain(..) {

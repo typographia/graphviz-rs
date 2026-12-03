@@ -1297,8 +1297,8 @@ fn real_head(el: usize) -> NodeId {
 }
 
 thread_local! {
-    static REAL_TAIL: std::cell::RefCell<Vec<NodeId>> = std::cell::RefCell::new(Vec::new());
-    static REAL_HEAD: std::cell::RefCell<Vec<NodeId>> = std::cell::RefCell::new(Vec::new());
+    static REAL_TAIL: std::cell::RefCell<Vec<NodeId>> = const { std::cell::RefCell::new(Vec::new()) };
+    static REAL_HEAD: std::cell::RefCell<Vec<NodeId>> = const { std::cell::RefCell::new(Vec::new()) };
     /// the current `layout()` recursion depth tag (the do_layout entry
     /// bumps it; the guard restores it on the way out)
     static LEVEL_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };

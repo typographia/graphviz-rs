@@ -53,23 +53,22 @@ bash judge/gates/perf-lint.sh --mode enforce --tier strict --skip-clippy \
   | `allow_attributes` | 184 | 本仓的豁免机制是 graphviz/Cargo.toml 的 `[lints.clippy]` 表（D1 卫生波次，逐 lint 注释理由）——Cargo 表无法携带 reason 字符串，该 lint 与设计冲突。其下位的 `without_reason` **保留**（见下表） |
 
   排除后的普查（`bash judge/lint-census.sh`）——L1 整改波次的真实工作清单。
-  波次一（allow 卫生）清掉 `allow_attributes_without_reason` 195 → 0；波次二
-  （机械转换）清掉 `disallowed_macros` 47（7 个诊断/verbose 模块的模块级
-  `#![allow(disallowed_macros, reason)]`——stderr 文本与 `-v` 追踪是 C 等价产物，
-  模块外 dbg! 防线保留）、`assigning_clones` 37（`clone_from` 复用容量；mincross
-  的 split-borrow 站点重构为单 `&mut` 行借用的真实 clone_from）、
-  `format_push_string` 20（`write!`/`writeln!` 直写，字节等价）、
-  `needless_borrows` 3（master 既有）。现余 **93 条去重**：
+  波次一清掉 `allow_attributes_without_reason` 195 → 0；波次二清掉
+  `disallowed_macros` 47、`assigning_clones` 37、`format_push_string` 20、
+  `needless_borrows` 3；波次三清掉 `result_large_err` 1（`LayoutFailure::Nop`
+  载荷装箱，一次解决 ~170 处返回点并同步削减 1 条 `large_enum_variant`）、
+  `missing_const_for_thread_local` 6、`redundant_clone` 7、`ptr_arg` 4（含连带
+  2 处 routespl 切片化）、`collection_is_never_read` 2（移除 `spring_electrical`
+  中每轮白拷贝的 `xold` 与 `twopi` 中只写不读的 `comp_views`）。现余 **72 条去重**：
 
   | lint | 去重数 | 首要整改面 |
   |---|---|---|
-  | `disallowed_methods` | 20 | **Box::leak×2 是真发现**（circo/twopi 的泄漏式字符串）；env::var×18 逐站 expect（C 的环境读取面） |
+  | `disallowed_methods` | 20 | **Box::leak×2 是真发现**（circo/twopi 的泄漏式字符串）；env::var×18 逐站 allow/expect（C 的环境读取面） |
   | `needless_pass_by_value` | 15 | 签名收 `&T`（机械，逐站确认调用面） |
   | `trivially_copy_pass_by_ref` | 14 | ≤16B `Copy` 类型按值走寄存器 |
   | `manual_memcpy` | 11 | 循环 → `copy_from_slice`（输出字节等价） |
   | `needless_collect` | 9 | 中间集合 → 迭代器链 |
-  | `redundant_clone` | 7 | 删多余 `.clone()` |
-  | 其余 6 类 | 16 | missing_const_for_thread_local 6、ptr_arg 4、large_enum_variant 4、collection_is_never_read 2、result_large_err 1（layout/mod.rs:278）|
+  | `large_enum_variant` | 3 | 大变体装箱瘦身 |
 
   现有 `cargo clippy --all-targets -- -D warnings` 腿**不受影响**（gate 用
   `CLIPPY_CONF_DIR` 指向 submodule 配置，与裸 clippy 完全隔离；这也是本仓库

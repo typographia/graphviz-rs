@@ -261,9 +261,11 @@ pub struct LayoutCtx {
 /// importing `gvc` (design §5, "engines don't import gvc"); `gvc`
 /// re-exports the type, so the historical `gvc::LayoutFailure` paths
 /// (cli.rs, the tests, the wasm binding) keep resolving.
+/// The nop path's diagnostic payload, boxed behind
+/// [`LayoutFailure::Nop`] so the enum stays small for every other arm.
 #[derive(Clone, Debug, PartialEq)]
-pub enum LayoutFailure {
-    /// The nop path's failure (`neato_layout` → `init_nop`). `bad_pos` holds
+pub struct NopDiagnostics {
+    /// `bad_pos` holds
     /// one `(node, pos)` pair per unparseable non-empty `pos` value, in node
     /// creation order (the `user_pos` call, neatoinit.c:140) — these print even
     /// when every node is otherwise exempt from the position check (probed: a
@@ -275,21 +277,27 @@ pub enum LayoutFailure {
     /// initialization's `chkPort` diagnostics (neatoinit.c:142-145, texts
     /// without the `Warning: ` prefix) — C prints them *between* the two:
     /// `user_pos` runs first, the edge walk second, `init_nop`'s scan last.
-    Nop {
-        bad_pos: Vec<(String, String)>,
-        port_warnings: Vec<String>,
-        no_pos: Option<(String, String)>,
-        /// the per-node records that raise *before* the failure surfaces:
-        /// `neato_init_node_edge`'s node loop interleaves each
-        /// `common_init_node`'s shape diagnostics with that node's
-        /// `user_pos` error (neatoinit.c:128-138), all of it ahead of the
-        /// edge walk's `port_warnings` and `init_nop`'s scan — C prints
-        /// through `agerr` at raise time, so the order is the byte law.
-        /// Texts carry their own trailing newline, without the
-        /// `Error: `/`Warning: ` prefix; count-only records ride as empty
-        /// texts (the CLI prints nothing for them).
-        pre: Vec<(crate::layout::DiagLevel, String)>,
-    },
+    pub bad_pos: Vec<(String, String)>,
+    pub port_warnings: Vec<String>,
+    pub no_pos: Option<(String, String)>,
+    /// the per-node records that raise *before* the failure surfaces:
+    /// `neato_init_node_edge`'s node loop interleaves each
+    /// `common_init_node`'s shape diagnostics with that node's
+    /// `user_pos` error (neatoinit.c:128-138), all of it ahead of the
+    /// edge walk's `port_warnings` and `init_nop`'s scan — C prints
+    /// through `agerr` at raise time, so the order is the byte law.
+    /// Texts carry their own trailing newline, without the
+    /// `Error: `/`Warning: ` prefix; count-only records ride as empty
+    /// texts (the CLI prints nothing for them).
+    pub pre: Vec<(crate::layout::DiagLevel, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum LayoutFailure {
+    /// The nop path's failure (`neato_layout` → `init_nop`); the payload
+    /// carries the raise-order diagnostics verbatim (see
+    /// [`NopDiagnostics`]).
+    Nop(Box<NopDiagnostics>),
     /// A whole engine whose layout this build has not ported (documented
     /// boundary; upstream runs a real layout here — probed `-Kneato
     /// -Tcanon` succeeds). The payload is the engine's canonical spelling

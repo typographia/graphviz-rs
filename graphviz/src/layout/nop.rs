@@ -141,12 +141,14 @@ pub(crate) fn nop(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Resul
         // ones whose `pos` parsed. The cache stands for `ND_coord` downstream
         // (rich + plain both read it), so drop the parsed values here.
         g.layout.pos_attr = vec![None; node_len];
-        return Err(LayoutFailure::Nop {
-            bad_pos,
-            port_warnings,
-            no_pos,
-            pre,
-        });
+        return Err(LayoutFailure::Nop(Box::new(
+            crate::layout::NopDiagnostics {
+                bad_pos,
+                port_warnings,
+                no_pos,
+                pre,
+            },
+        )));
     }
     // C's port-warning formats end in `\n` (shapes.c:364, 2894-2896); they
     // print after every node's records and before the render — flushed into

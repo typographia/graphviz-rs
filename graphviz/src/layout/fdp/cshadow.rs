@@ -153,7 +153,7 @@ impl Shadow {
 thread_local! {
     static SHADOW: std::cell::RefCell<Shadow> = std::cell::RefCell::new(Shadow::new());
     /// per parsed-node identity (NodeId order): the creation chunk.
-    static NODE_CHUNKS: std::cell::RefCell<Vec<u64>> = std::cell::RefCell::new(Vec::new());
+    static NODE_CHUNKS: std::cell::RefCell<Vec<u64>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 fn with_shadow(f: impl FnOnce(&mut Shadow) -> u64) -> u64 {

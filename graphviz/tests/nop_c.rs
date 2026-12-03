@@ -610,7 +610,7 @@ fn pos_parsing_follows_sscanf() {
         let mut g = parse_dot(src).expect("parse");
         let err = layout(&mut g, Engine::Nop1).expect_err("expected two doubles");
         match err {
-            LayoutFailure::Nop { bad_pos, .. } => bad_pos,
+            LayoutFailure::Nop(nop) => nop.bad_pos.clone(),
             other => panic!("unexpected failure: {other:?}"),
         }
     };
@@ -664,14 +664,12 @@ fn nop_failure_diagnostics_in_c_order() {
     let mut g = parse_dot("digraph{a [pos=\"x\"] b [pos=\"y\"] c d [pos=\"5,6\"] cluster_e}")
         .expect("parse");
     match layout(&mut g, Engine::Nop1) {
-        Err(LayoutFailure::Nop {
-            bad_pos, no_pos, ..
-        }) => {
+        Err(LayoutFailure::Nop(nop)) => {
             assert_eq!(
-                bad_pos,
+                nop.bad_pos,
                 vec![("a".into(), "x".into()), ("b".into(), "y".into())]
             );
-            assert_eq!(no_pos, Some(("a".into(), "%1".into())));
+            assert_eq!(nop.no_pos, Some(("a".into(), "%1".into())));
         }
         other => panic!("expected a nop failure, got {other:?}"),
     }
@@ -680,11 +678,9 @@ fn nop_failure_diagnostics_in_c_order() {
     // node is the one reported
     let mut g = parse_dot("digraph{cluster_a [pos=\"x\"] b [pos=\"5,6\"] c}").expect("parse");
     match layout(&mut g, Engine::Nop1) {
-        Err(LayoutFailure::Nop {
-            bad_pos, no_pos, ..
-        }) => {
-            assert_eq!(bad_pos, vec![("cluster_a".into(), "x".into())]);
-            assert_eq!(no_pos, Some(("c".into(), "%1".into())));
+        Err(LayoutFailure::Nop(nop)) => {
+            assert_eq!(nop.bad_pos, vec![("cluster_a".into(), "x".into())]);
+            assert_eq!(nop.no_pos, Some(("c".into(), "%1".into())));
         }
         other => panic!("expected a nop failure, got {other:?}"),
     }
@@ -692,21 +688,18 @@ fn nop_failure_diagnostics_in_c_order() {
     // a named graph reports its name, an anonymous one its internal `%1`
     let mut g = parse_dot("graph x {a}").expect("parse");
     match layout(&mut g, Engine::Nop2) {
-        Err(LayoutFailure::Nop {
-            no_pos: Some((_, graph)),
-            ..
-        }) => assert_eq!(graph, "x"),
+        Err(LayoutFailure::Nop(nop)) if nop.no_pos.is_some() => {
+            assert_eq!(nop.no_pos.as_ref().unwrap().1, "x")
+        }
         other => panic!("expected a nop failure, got {other:?}"),
     }
 
     // a malformed pos on a cluster-named node is the *only* diagnostic
     let mut g = parse_dot("digraph{cluster_a [pos=\"x\"] b [pos=\"1,2\"]}").expect("parse");
     match layout(&mut g, Engine::Nop1) {
-        Err(LayoutFailure::Nop {
-            bad_pos, no_pos, ..
-        }) => {
-            assert_eq!(bad_pos, vec![("cluster_a".into(), "x".into())]);
-            assert_eq!(no_pos, None);
+        Err(LayoutFailure::Nop(nop)) => {
+            assert_eq!(nop.bad_pos, vec![("cluster_a".into(), "x".into())]);
+            assert_eq!(nop.no_pos, None);
         }
         other => panic!("expected a nop failure, got {other:?}"),
     }

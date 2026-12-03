@@ -566,7 +566,7 @@ fn constrain(
 /// into a fresh `Dtobag` keyed by the axis coordinate, so the order is
 /// rebuilt from the axis's CURRENT positions.
 fn run_axis(
-    items: &mut Vec<Item>,
+    items: &mut [Item],
     axis: u8,
     kind: Intersect,
     ortho: bool,

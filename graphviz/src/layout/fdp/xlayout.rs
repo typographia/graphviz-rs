@@ -173,13 +173,13 @@ thread_local! {
     /// xlayout.c:35-41 — `static xparams xParams = {60, 0.0, 0.3, 1.5, 0}`:
     /// the FILE static (its C row persists across components and across
     /// runs of one process — a positive -LC sticks).
-    static X_PARAMS: std::cell::RefCell<XParams> = std::cell::RefCell::new(XParams {
+    static X_PARAMS: std::cell::RefCell<XParams> = const { std::cell::RefCell::new(XParams {
         num_iters: 60,
         t0: 0.0,
         k: 0.3,
         c: 1.5,
         loopcnt: 0,
-    });
+    }) };
 }
 
 /// `adjust` (xlayout.c:191-234) — returns the overlap count (0 = no move).

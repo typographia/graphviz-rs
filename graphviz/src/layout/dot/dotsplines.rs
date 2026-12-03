@@ -2853,7 +2853,7 @@ fn make_flat_adj_edges(
             // The per-node reader (sameport.rs pattern), NOT the
             // graph-level declared default.
             Some(
-                crate::common::shape::text::late_nnstring_node(g, v, "shape", "ellipse").clone(),
+                crate::common::shape::text::late_nnstring_node(g, v, "shape", "ellipse"),
             )
         } else {
             None // virtual nodes carry no shape (SH_NONE)

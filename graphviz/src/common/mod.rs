@@ -164,14 +164,14 @@ pub(crate) fn graph_once(key: &str) -> bool {
 
 thread_local! {
     static GRAPH_ONCE: std::cell::RefCell<std::collections::BTreeSet<String>> =
-        std::cell::RefCell::new(std::collections::BTreeSet::new());
+        const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
 }
 
 pub(crate) fn once(key: &str) -> bool {
     use std::cell::RefCell;
     thread_local! {
         static SEEN: RefCell<std::collections::BTreeSet<String>> =
-            RefCell::new(std::collections::BTreeSet::new());
+            const { RefCell::new(std::collections::BTreeSet::new()) };
     }
     SEEN.with(|seen| seen.borrow_mut().insert(key.to_string()))
 }

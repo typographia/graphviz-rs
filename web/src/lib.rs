@@ -99,7 +99,7 @@ pub fn native_convert(text: &str, format: &str) -> Result<String, String> {
             match e {
                 // the nop failure still renders in C (partial output, exit 1);
                 // the wasm contract reports it instead
-                LayoutFailure::Nop { .. }
+                LayoutFailure::Nop(_)
                 | LayoutFailure::Unimplemented(_)
                 | LayoutFailure::UnimplementedFeature { .. }
                 | LayoutFailure::Aborted { .. } => {
@@ -126,21 +126,16 @@ pub fn native_convert(text: &str, format: &str) -> Result<String, String> {
 /// The layout failure as text, mirroring the CLI's stderr lines.
 fn layout_error_text(e: &graphviz::gvc::LayoutFailure) -> String {
     match e {
-        graphviz::gvc::LayoutFailure::Nop {
-            bad_pos,
-            port_warnings: _,
-            no_pos,
-            pre: _,
-        } => {
+        graphviz::gvc::LayoutFailure::Nop(nop) => {
             let mut text = String::new();
-            for (node, pos) in bad_pos {
+            for (node, pos) in &nop.bad_pos {
                 text.push_str(&format!(
                     "Error: node {node}, position {pos}, expected two doubles\n"
                 ));
             }
             // `port_warnings` (the CLI's `Warning: node …, port …` lines) are
             // deliberately not part of the error text — see the convert docs
-            if let Some((node, graph)) = no_pos {
+            if let Some((node, graph)) = &nop.no_pos {
                 text.push_str(&format!(
                     "Error: node {node} in graph {graph} has no position\n\
                      as required by the -n flag\n"

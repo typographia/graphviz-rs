@@ -2913,7 +2913,7 @@ fn setup_edge(
         head_label,
         tail_label,
         spl: Vec::new(),
-        color_raw: color_name.clone(),
+        color_raw: color_name,
         color_paints,
         parallel_numc: numc,
         multi_segs,
@@ -4232,7 +4232,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
         // getObjId on the root: the explicit `id` attribute, else graph0
         let graph_id = root_obj_id(graph, root_label_text.as_deref());
         if url.is_some() || tooltip_attr.is_some() {
-            Some((graph_id.clone(), url, tooltip, target))
+            Some((graph_id, url, tooltip, target))
         } else {
             None
         }
@@ -4494,7 +4494,7 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
         // getObjId on the root: the explicit `id` attribute, else graph0
         let graph_id = root_obj_id(graph, root_label_text.as_deref());
         if url.is_some() || tooltip_attr.is_some() {
-            Some((graph_id.clone(), url, tooltip, target))
+            Some((graph_id, url, tooltip, target))
         } else {
             None
         }
@@ -9576,7 +9576,7 @@ fn background_paint(graph: &Graph) -> Option<(Paint, Paint, Option<Gradient>)> {
     let mut spec = if dflt {
         "white".to_string()
     } else {
-        bgcolor.clone()
+        bgcolor
     };
     // a device without truecolor rewrites `transparent` to white (and paints)
     if !color::device_truecolor() && spec == "transparent" {
@@ -10159,7 +10159,7 @@ fn emit_edge(
             id: Some(obj_id.clone()),
             href: st.obj_url.clone(),
             tooltip: st.obj_tooltip.clone(),
-            target: st.obj_target.clone(),
+            target: st.obj_target,
             map: Some(edge_map_area(e)),
             children,
         }];

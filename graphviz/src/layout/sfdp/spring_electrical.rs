@@ -733,7 +733,6 @@ pub(crate) fn spring_electrical_spring_embedding(
     let crk = C.powf((2.0 - p) / 3.0) / k;
 
     let mut f = vec![0.0f64; dim];
-    let mut xold = vec![0.0f64; dim * n];
     let mut qt: Option<QuadTree> = None;
     let mut center: Vec<f64> = Vec::new();
     let mut supernode_wgts: Vec<f64> = Vec::new();
@@ -742,7 +741,6 @@ pub(crate) fn spring_electrical_spring_embedding(
     let mut fnorm = 0.0f64;
     loop {
         iter += 1;
-        xold.copy_from_slice(&x[..dim * n]);
         let fnorm0 = fnorm;
         fnorm = 0.0;
 
