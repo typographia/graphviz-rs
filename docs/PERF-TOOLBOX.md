@@ -53,22 +53,23 @@ bash judge/gates/perf-lint.sh --mode enforce --tier strict --skip-clippy \
   | `allow_attributes` | 184 | 本仓的豁免机制是 graphviz/Cargo.toml 的 `[lints.clippy]` 表（D1 卫生波次，逐 lint 注释理由）——Cargo 表无法携带 reason 字符串，该 lint 与设计冲突。其下位的 `without_reason` **保留**（见下表） |
 
   排除后的普查（`bash judge/lint-census.sh`）——L1 整改波次的真实工作清单。
-  **2026-12-03 波次一（allow 卫生）已清账**：`allow_attributes_without_reason`
-  195 → **0**（108 个表覆盖死属性删除；16 条尾注注释逐字转正为 reason；36 条类级
-  reason；8 处模块级内层 reason；4 处 `allow` → `expect(reason)`——eq_op 复现 C
-  死码、approx_constant 截断字面量两个自过期站点；两个 landed-ahead 模块的
-  `#![expect(dead_code)]` 罚钩立即兑现（模块已无死码）→ 属性直接退场）。顺手修掉
-  master 既有的 3 处 `needless_borrows`，裸 clippy 门禁首次本地全绿。现余
-  **199 条去重**：
+  波次一（allow 卫生）清掉 `allow_attributes_without_reason` 195 → 0；波次二
+  （机械转换）清掉 `disallowed_macros` 47（7 个诊断/verbose 模块的模块级
+  `#![allow(disallowed_macros, reason)]`——stderr 文本与 `-v` 追踪是 C 等价产物，
+  模块外 dbg! 防线保留）、`assigning_clones` 37（`clone_from` 复用容量；mincross
+  的 split-borrow 站点重构为单 `&mut` 行借用的真实 clone_from）、
+  `format_push_string` 20（`write!`/`writeln!` 直写，字节等价）、
+  `needless_borrows` 3（master 既有）。现余 **93 条去重**：
 
   | lint | 去重数 | 首要整改面 |
   |---|---|---|
-  | `disallowed_macros` | 47 | eprintln×42 + eprint×5——stderr 是 C 等价产物（RULEBOOK §1），逐站 `expect(reason = "C stderr parity")`；热循环内 stderr 已由 AST PERF012 棘轮 |
-  | `assigning_clones` | 37 | 换 `clone_from` 复用堆容量 |
-  | `format_push_string` | 20 | `write!` 直写 |
   | `disallowed_methods` | 20 | **Box::leak×2 是真发现**（circo/twopi 的泄漏式字符串）；env::var×18 逐站 expect（C 的环境读取面） |
-  | 其余 12 类 | 75 | needless_pass_by_value 15、trivially_copy_pass_by_ref 14、manual_memcpy 11、needless_collect 9、redundant_clone 7 等 |
-  | `result_large_err` | 1 | 唯一站点 layout/mod.rs:278——装箱或 `expect(reason)` 二选一 |
+  | `needless_pass_by_value` | 15 | 签名收 `&T`（机械，逐站确认调用面） |
+  | `trivially_copy_pass_by_ref` | 14 | ≤16B `Copy` 类型按值走寄存器 |
+  | `manual_memcpy` | 11 | 循环 → `copy_from_slice`（输出字节等价） |
+  | `needless_collect` | 9 | 中间集合 → 迭代器链 |
+  | `redundant_clone` | 7 | 删多余 `.clone()` |
+  | 其余 6 类 | 16 | missing_const_for_thread_local 6、ptr_arg 4、large_enum_variant 4、collection_is_never_read 2、result_large_err 1（layout/mod.rs:278）|
 
   现有 `cargo clippy --all-targets -- -D warnings` 腿**不受影响**（gate 用
   `CLIPPY_CONF_DIR` 指向 submodule 配置，与裸 clippy 完全隔离；这也是本仓库

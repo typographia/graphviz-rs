@@ -186,7 +186,7 @@ pub fn init_cmaj_vpsc(
     if gm > 0 {
         vpsc.new_inc(solver_n, gcs.clone());
         m = gm;
-        cs = gcs.clone();
+        cs.clone_from(&gcs);
     }
 
     let a = packed_mat.map(|p| unpack_matrix(p, n));
@@ -435,7 +435,7 @@ pub fn generate_nonoverlap_constraints(
     let mut cs = e.gcs.clone();
     cs.extend(csol);
     e.m = cs.len();
-    e.cs = cs.clone();
+    e.cs.clone_from(&cs);
     e.vpsc.new_inc(e.solver_n, cs);
 }
 

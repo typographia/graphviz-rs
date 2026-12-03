@@ -2537,7 +2537,7 @@ fn getsplinepoints(ctx: &mut LayoutCtx, st: &mut DotState, g: &Graph, e: EdgeIx)
         match st.edge[le].to_orig {
             Some(o) => {
                 le = o;
-                spl = st.edge[le].spl.clone();
+                spl.clone_from(&st.edge[le].spl);
             }
             None => break,
         }
@@ -2853,8 +2853,7 @@ fn make_flat_adj_edges(
             // The per-node reader (sameport.rs pattern), NOT the
             // graph-level declared default.
             Some(
-                crate::common::shape::text::late_nnstring_node(g, v, "shape", "ellipse")
-                    .to_string(),
+                crate::common::shape::text::late_nnstring_node(g, v, "shape", "ellipse").clone(),
             )
         } else {
             None // virtual nodes carry no shape (SH_NONE)

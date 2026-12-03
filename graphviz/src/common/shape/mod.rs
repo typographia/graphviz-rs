@@ -2868,7 +2868,7 @@ pub fn resolve_port(
     };
     // shapes.c:4325 — `rv.name = oldport->name` (the name pointer transfers;
     // all other fields are regenerated)
-    p.name = port.name.clone();
+    p.name.clone_from(&port.name);
     p
 }
 

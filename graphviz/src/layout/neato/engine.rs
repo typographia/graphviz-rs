@@ -41,6 +41,8 @@
 //! the ledger #37 A6 class (the reference's silent rc 139 is the missing
 //! byte oracle).
 
+#![allow(clippy::disallowed_macros, reason = "verbose (-v) tracing is C-parity output, transcribed verbatim")]
+
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::rng::{GlibcRand, Lcg48};
 use crate::common::strconv::c_strtol;
@@ -579,7 +581,7 @@ pub(crate) fn neato_layout_component(
 
     // write the positions back per node
     for (i, &n) in nlist.iter().enumerate() {
-        st0.pos[n] = pos_by_id[i].clone();
+        st0.pos[n].clone_from(&pos_by_id[i]);
     }
     Ok(())
 }
@@ -1493,7 +1495,7 @@ fn layout_and_adjust(
     let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map(|&n| st0.pos[n].clone()).collect();
     run_adjust(g, &scope, &st, am, &mut pos_by_id, &nlist, ctx, tables)?;
     for (i, &n) in nlist.iter().enumerate() {
-        st0.pos[n] = pos_by_id[i].clone();
+        st0.pos[n].clone_from(&pos_by_id[i]);
     }
     Ok(())
 }
@@ -1568,7 +1570,7 @@ fn pack_path(
                 // the components partition the root's edges: only a routed
                 // spline claims its slot (the postprocess merge's guard)
                 if ei < merged.len() && merged[ei].is_none() {
-                    merged[ei] = spl.clone();
+                    merged[ei].clone_from(&spl);
                 }
             }
         }
@@ -1910,7 +1912,7 @@ fn postprocess(
     for outcome in all_outcomes.iter().chain(outcome.iter()) {
         for (ei, spl) in outcome.splines.iter().enumerate() {
             if ei < splines.len() && splines[ei].is_none() {
-                splines[ei] = spl.clone();
+                splines[ei].clone_from(&spl);
             }
         }
         for (ei, pos) in outcome.head_label_pos.iter().enumerate() {

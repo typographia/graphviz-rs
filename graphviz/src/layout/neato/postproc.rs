@@ -30,6 +30,8 @@
 //! and every bb/object primitive it needs are already shared here and in
 //! [`crate::common::xlabel`].
 
+#![allow(clippy::disallowed_macros, reason = "verbose (-v) tracing is C-parity output, transcribed verbatim")]
+
 use crate::cgraph::model::{Bezier, Graph};
 use crate::common::postproc::{
     self, place_flip_graph_label_pos, place_graph_label_pos, place_root_label_pos, Pt,

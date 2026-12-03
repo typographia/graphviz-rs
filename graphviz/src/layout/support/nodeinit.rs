@@ -149,7 +149,7 @@ pub fn common_init_node(
                 // text; htmltable.c:1936-1938 then replaces a TABLE body's
                 // text with the literal `<TABLE>`.  The record arm re-parses
                 // this text, so it must be the raw label.
-                label.text = raw_label.clone();
+                label.text.clone_from(&raw_label);
                 if matches!(label.html_label, Some(shape::html::Label::Tbl(_))) {
                     label.text = "<TABLE>".to_string();
                 }
@@ -160,7 +160,7 @@ pub fn common_init_node(
             None => {
                 // the rv==3 fatal arm: raw text, html off, zero spans
                 label.html = false;
-                label.text = raw_label.clone();
+                label.text.clone_from(&raw_label);
                 html_diag.prev(&format!("in label of node {}\n", g.node(id).name));
             }
         }

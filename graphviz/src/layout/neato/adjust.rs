@@ -800,7 +800,7 @@ fn run_voronoi(geom: &VoronoiGeom, infos: &mut [InfoRow], order: &[usize]) {
         voronoi(&mut st, &mut next_one);
     }
     for (i, info) in infos.iter_mut().enumerate() {
-        info.verts = st.infos[i].verts.clone();
+        info.verts.clone_from(&st.infos[i].verts);
     }
 }
 

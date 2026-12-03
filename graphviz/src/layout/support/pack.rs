@@ -136,6 +136,8 @@
 // out.
 #![allow(dead_code, reason = "module transcribed from C; unwired shapes kept for parity")]
 
+#![allow(clippy::disallowed_macros, reason = "verbose (-v) tracing is C-parity output, transcribed verbatim")]
+
 use crate::cgraph::model::{AttrCat, Boxf, Graph, Layout as ModelLayout, Pt, Spline};
 use crate::common::shape::POINTS_PER_INCH;
 use crate::common::postproc::add_label_bb;

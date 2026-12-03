@@ -333,7 +333,7 @@ fn rebuild_vlists(
         if alias.len() < n {
             alias.resize(n, usize::MAX);
         }
-        st.graph_mut(gi).rank[r].av = alias.clone();
+        st.graph_mut(gi).rank[r].av.clone_from(&alias);
         st.graph_mut(gi).rank[r].v = alias;
         let mut maxi: i32 = -1;
         for i in 0..n {

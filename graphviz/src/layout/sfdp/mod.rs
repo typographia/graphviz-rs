@@ -664,7 +664,7 @@ fn pack_subgraphs(
     for outcome in outcomes.iter() {
         for (ei, spl) in outcome.splines.iter().enumerate() {
             if ei < merged.len() && merged[ei].is_none() {
-                merged[ei] = spl.clone();
+                merged[ei].clone_from(&spl);
             }
         }
     }
@@ -807,7 +807,7 @@ fn merge_outcomes(g: &Graph, outcomes: &[GeometryOutcome]) -> Merged {
     for outcome in outcomes {
         for (ei, spl) in outcome.splines.iter().enumerate() {
             if ei < splines.len() && splines[ei].is_none() {
-                splines[ei] = spl.clone();
+                splines[ei].clone_from(&spl);
             }
         }
         for (ei, pos) in outcome.head_label_pos.iter().enumerate() {

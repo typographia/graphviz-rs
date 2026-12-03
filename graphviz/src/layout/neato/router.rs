@@ -15,6 +15,8 @@
 //! belongs to exactly one component on the pack path, so the scope walks
 //! only ever read.
 
+#![allow(clippy::disallowed_macros, reason = "verbose (-v) tracing is C-parity output, transcribed verbatim")]
+
 use crate::cgraph::model::{AttrCat, Graph, Spline};
 use crate::layout::support::pathplan::{
     in_poly, make_polyline as pp_make_polyline, pobsopen, pobspath, proutespline, PPoly,

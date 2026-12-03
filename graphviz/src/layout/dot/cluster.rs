@@ -375,7 +375,7 @@ fn merge_ranks(st: &mut DotState, subg: GraphIx) {
         {
             let start = ipos.max(0) as usize;
             let window: Vec<VNodeId> = st.graph(root).rank[ri].v[start..start + d as usize].to_vec();
-            st.graph_mut(subg).rank[ri].v = window.clone();
+            st.graph_mut(subg).rank[ri].v.clone_from(&window);
             st.graph_mut(subg).rank[ri].av = window;
         }
         st.graph_mut(root).rank[ri].valid = false;

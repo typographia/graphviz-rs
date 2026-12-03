@@ -31,6 +31,8 @@
 //! order, an FMA-contraction-enabling rewrite) must re-run
 //! `cross-validate/c_harness/degtype_probe.sh` and the corpus byte gates.
 
+#![allow(clippy::disallowed_macros, reason = "verbose (-v) tracing is C-parity output, transcribed verbatim")]
+
 use crate::common::rng::{GlibcRand, Lcg48};
 use crate::layout::neato::kkdist::{bfs, dijkstra_f, ngdijkstra};
 use crate::layout::neato::embed::embed_graph;

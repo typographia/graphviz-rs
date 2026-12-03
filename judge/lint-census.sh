@@ -88,11 +88,16 @@ OUT="${TMPDIR:-/tmp}/lint-census.txt"
 : > "$RAW"
 for pkg in "${PKGS[@]}"; do
     echo "=== census: clippy (strict profile) $pkg"
+    # unfulfilled_lint_expectations filtered: census runs -A clippy::all, so
+    # #[expect]s for lints outside the strict flag list report unfulfilled —
+    # census-mechanics noise, not host-code findings (the bare-clippy CI gate
+    # is the context that validates those expectations).
     CLIPPY_CONF_DIR="$PWD/$SUBMODULE/config/strict" \
         cargo clippy -p "$pkg" --lib --no-deps --message-format=json -- "${FLAGS[@]}" 2>/dev/null \
         | jq -r 'select(.reason == "compiler-message")
             | .message // empty
             | select(.level == "warning")
+            | select(.code.code != "unfulfilled_lint_expectations")
             | [.code.code // "adhoc", .spans[0].file_name // "?", .spans[0].line_start // 0, (.message | gsub("\n"; " "))]
             | @tsv' >> "$RAW"
 done

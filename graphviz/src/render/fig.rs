@@ -20,6 +20,7 @@ use crate::render::devfmt;
 use crate::render::fmt::fmt_f;
 use crate::common::shape::Pt;
 use crate::rich::{PageInfo, Paint, Pen, Prim, RichResult, Style, XdotTarget, color};
+use std::fmt::Write;
 
 /// C: figcolor[] -- the xfig palette in index order (:114-116).
 const FIGCOLOR: [&str; 8] = [
@@ -447,11 +448,11 @@ impl Fig<'_> {
         let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, true)).collect();
         let mut buf = String::new();
         let mut count = 0usize;
-        buf.push_str(&format!(
+        let _ = write!(buf,
             " {} {}",
             fmt_f(pts[0].0, 0),
             fmt_f(pts[0].1, 0)
-        ));
+        );
         count += 1;
         let mut v = [pts[0]; 4];
         let mut i = 0usize;
@@ -463,11 +464,11 @@ impl Fig<'_> {
             for step in 1..=6 {
                 count += 1;
                 let pf = bezier_point(&v, step as f64 / 6.0);
-                buf.push_str(&format!(
+                let _ = write!(buf,
                     " {} {}",
                     fmt_f(pf.0, 0),
                     fmt_f(pf.1, 0)
-                ));
+                );
             }
             i += 3;
         }

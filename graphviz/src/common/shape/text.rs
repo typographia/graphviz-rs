@@ -380,7 +380,7 @@ pub fn make_plain_label(
     // the converted bytes are the label text: held as one char per byte so
     // every downstream projection (measure, write) is the identity
     let text = text.iter().map(|&b| b as char).collect::<String>();
-    out.text = text.clone();
+    out.text.clone_from(&text);
     make_simple_label(font, &text, &mut out);
     out
 }
@@ -1446,7 +1446,7 @@ pub fn make_edge_label_named(
         main,
     ));
     let text = converted.iter().map(|&b| b as char).collect::<String>();
-    out.text = text.clone();
+    out.text.clone_from(&text);
     make_simple_label(font, &text, &mut out);
     out
 }
@@ -1638,7 +1638,7 @@ pub fn make_graph_label_at(
     let substituted = subst_obj_graph_name(&sg.name, raw);
     let converted = html_entity_utf8(&substituted);
     let text = converted.iter().map(|&b| b as char).collect::<String>();
-    out.text = text.clone();
+    out.text.clone_from(&text);
     make_simple_label(font, &text, &mut out);
     out
 }

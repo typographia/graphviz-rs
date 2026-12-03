@@ -375,7 +375,7 @@ fn undo_compound_emit(g: &mut Graph, ei: usize) {
     g.edges[ce].attrs = attrs;
     // the drawing records transfer (ED_spl, ED_label, the label LPs)
     let spl = g.layout.splines.get(ei).cloned().flatten();
-    let lp = g.layout.edge_label_pos.get(ei).cloned().flatten();
+    let lp = g.layout.edge_label_pos.get(ei).copied().flatten();
     let lpset = g.layout.edge_label_set.get(ei).copied();
     if g.layout.splines.len() > ce {
         g.layout.splines[ce] = spl;

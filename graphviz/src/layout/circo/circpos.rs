@@ -109,7 +109,7 @@ fn do_block(
     }
     // :408-410 — layout this block; the circle list IS the return
     let longest_path = blockpath::layout_block(dg, view, blocks, sn, min_dist, state, rows);
-    blocks[sn as usize].circle_list = longest_path.clone();
+    blocks[sn as usize].circle_list.clone_from(&longest_path);
     let length = longest_path.len();
     // :413-414 — attach children
     if child_count > 0 {

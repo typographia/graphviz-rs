@@ -89,6 +89,7 @@ use std::io;
 use crate::cgraph::model::{AttrCat, Graph, GraphKind, NodeId};
 use crate::common::textspan::{HTML_BF, HTML_IF, LINESPACING, estimate_text_width_1pt};
 use crate::render::fmt::fmt_g;
+use std::fmt::Write;
 
 const POINTS_PER_INCH: f64 = 72.0;
 /// const.h:251 — whitespace in points around labels and between peripheries.
@@ -6357,13 +6358,13 @@ pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
                 let mut buf = String::new();
                 for b in &rects {
                     // `%.5g,%.5g,%.5g,%.5g ` per leaf, the trailing space popped
-                    buf.push_str(&format!(
+                    let _ = write!(buf,
                         "{},{},{},{} ",
                         fmt_g(b.0.0 + x, 5),
                         fmt_g(y_dir(b.0.1 + y), 5),
                         fmt_g(b.1.0 + x, 5),
                         fmt_g(y_dir(b.1.1 + y), 5)
-                    ));
+                    );
                 }
                 buf.pop();
                 g.set_node_attr(id, "rects", &buf);
@@ -6395,18 +6396,18 @@ pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
                 }
                 if poly.sides >= 3 {
                     let v = poly.vertices.get(i).copied().unwrap_or((0.0, 0.0));
-                    buf.push_str(&format!(
+                    let _ = write!(buf,
                         "{} {}",
                         fmt_g(ps2inch(v.0), 5),
                         fmt_g(ps2inch(y_dir(v.1)), 5)
-                    ));
+                    );
                 } else {
                     let ang = i as f64 / sides_out as f64 * std::f64::consts::PI * 2.0;
-                    buf.push_str(&format!(
+                    let _ = write!(buf,
                         "{} {}",
                         fmt_g(poly.width / 2.0 * ang.cos(), 5),
                         fmt_g(poly.height / 2.0 * ang.sin(), 5)
-                    ));
+                    );
                 }
             }
             let _ = (x, y);
@@ -6427,24 +6428,24 @@ pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
                     buf.push(';');
                 }
                 if bz.sflag != 0 {
-                    buf.push_str(&format!(
+                    let _ = write!(buf,
                         "s,{},{} ",
                         fmt_g(bz.sp.0, 5),
                         fmt_g(y_dir(bz.sp.1), 5)
-                    ));
+                    );
                 }
                 if bz.eflag != 0 {
-                    buf.push_str(&format!(
+                    let _ = write!(buf,
                         "e,{},{} ",
                         fmt_g(bz.ep.0, 5),
                         fmt_g(y_dir(bz.ep.1), 5)
-                    ));
+                    );
                 }
                 for (j, p) in bz.list.iter().enumerate() {
                     if j > 0 {
                         buf.push(' ');
                     }
-                    buf.push_str(&format!("{},{}", fmt_g(p.0, 5), fmt_g(y_dir(p.1), 5)));
+                    let _ = write!(buf, "{},{}", fmt_g(p.0, 5), fmt_g(y_dir(p.1), 5));
                 }
             }
             g.set_edge_attr(&[], e, "pos", &buf);

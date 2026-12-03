@@ -965,8 +965,8 @@ impl Vpsc {
                 if use_neighbour_lists {
                     let left = left_neighbours(&scan, at, &cx, rs, v);
                     let right = right_neighbours(&scan, at, &cx, rs, v);
-                    left_neigh[v] = left.clone();
-                    right_neigh[v] = right.clone();
+                    left_neigh[v].clone_from(&left);
+                    right_neigh[v].clone_from(&right);
                     for &u in &left {
                         ord_insert(&mut right_neigh[u], &cx, v);
                     }

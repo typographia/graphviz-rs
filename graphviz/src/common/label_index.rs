@@ -221,7 +221,7 @@ impl Default for RtSplit {
 impl RtSplit {
     /// `GetBranches` (split.q.c:68-88).
     fn get_branches(&mut self, n: &mut Node, b: Branch) {
-        self.branch_buf = n.branch.clone();
+        self.branch_buf.clone_from(&n.branch);
         self.branch_buf.push(b);
         let mut cover = self.branch_buf[0].rect;
         for i in 1..=NODECARD {

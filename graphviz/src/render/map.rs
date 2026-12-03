@@ -20,6 +20,7 @@ use std::io;
 
 use crate::cgraph::model::Graph;
 use crate::rich::{MapGeom, MapShape, Prim, RichResult};
+use std::fmt::Write;
 
 /// The six map device names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -140,25 +141,29 @@ impl Ctx<'_> {
             MapFormat::Imap => {
                 let Some(url) = url else { return };
                 match geom.shape {
-                    MapShape::Rectangle => out.push_str(&format!(
-                        "rect {} {},{} {},{}\n",
+                    MapShape::Rectangle => {
+                        let _ = writeln!(out,
+                        "rect {} {},{} {},{}",
                         url,
                         f0(pts[0].0),
                         f0(pts[1].1),
                         f0(pts[1].0),
                         f0(pts[0].1)
-                    )),
-                    MapShape::Circle => out.push_str(&format!(
-                        "circle {} {},{},{}\n",
+                    );
+                    }
+                    MapShape::Circle => {
+                        let _ = writeln!(out,
+                        "circle {} {},{},{}",
                         url,
                         f0(pts[0].0),
                         f0(pts[0].1),
                         f0(pts[1].0 - pts[0].0)
-                    )),
+                    );
+                    }
                     MapShape::Polygon => {
-                        out.push_str(&format!("poly {url}"));
+                        let _ = write!(out, "poly {url}");
                         for p in &pts {
-                            out.push_str(&format!(" {},{}", f0(p.0), f0(p.1)));
+                            let _ = write!(out, " {},{}", f0(p.0), f0(p.1));
                         }
                         out.push('\n');
                     }
@@ -170,15 +175,15 @@ impl Ctx<'_> {
                 if geom.shape != MapShape::Rectangle {
                     return;
                 }
-                out.push_str(&format!(
-                    "rectangle ({},{}) ({},{}) {} {}\n",
+                let _ = writeln!(out,
+                    "rectangle ({},{}) ({},{}) {} {}",
                     f0(pts[0].0),
                     f0(pts[1].1),
                     f0(pts[1].0),
                     f0(pts[0].1),
                     url,
                     tooltip.unwrap_or("(null)")
-                ));
+                );
             }
             MapFormat::Cmap | MapFormat::Cmapx | MapFormat::CmapxNp | MapFormat::ImapNp => {
                 out.push_str("<area shape=\"");

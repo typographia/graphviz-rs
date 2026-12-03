@@ -23,6 +23,8 @@
 //! `render_svg` never serializes from `&Graph` directly — the two-layer flow
 //! Graph → `RichResult` → bytes is the point of this module.
 
+#![allow(clippy::disallowed_macros, reason = "svg anchor diagnostics warnings, C warn_stderr parity")]
+
 pub mod color;
 pub mod color_names;
 pub mod layers;
@@ -32,6 +34,7 @@ pub mod spline;
 // table module and the xlabel solver live in `common` now — rich consumes
 // them from there for emit.  The `shape`/`text`/`html`/`xlabel`/`Pt` names
 // below keep this module's call sites path-identical to the pre-move code.
+
 use crate::common::shape::{self, Pt, html, text};
 use crate::common::warn_stderr;
 use crate::common::xlabel;
@@ -2116,7 +2119,7 @@ fn setup_node(
                 // labels.c:150-151 keeps the raw string as the text;
                 // htmltable.c:1936-1938 then replaces a table body's text
                 // with the literal `<TABLE>` (image-map titles, any later `\L`)
-                label.text = raw_label.clone();
+                label.text.clone_from(&raw_label);
                 if matches!(label.html_label, Some(html::Label::Tbl(_))) {
                     label.text = "<TABLE>".to_string();
                 }
@@ -2129,7 +2132,7 @@ fn setup_node(
             }
             None => {
                 label.html = false;
-                label.text = raw_label.clone();
+                label.text.clone_from(&raw_label);
                 diag.prev(&format!("in label of node {}\n", graph.node(id).name));
             }
         }
@@ -2620,7 +2623,7 @@ fn setup_edge(
                 // labels.c:146 keeps the raw string as the text;
                 // htmltable.c:1936-1938 then replaces a table body's text
                 // with the literal `<TABLE>` (image-map titles, any later `\L`)
-                lp.text = label_raw.clone();
+                lp.text.clone_from(&label_raw);
                 if matches!(lp.html_label, Some(html::Label::Tbl(_))) {
                     lp.text = "<TABLE>".to_string();
                 }
@@ -2635,7 +2638,7 @@ fn setup_edge(
                 // the rv==3 fatal arm (htmltable.c:1886-1890): raw text, html
                 // off, zero spans — nothing drawn
                 lp.html = false;
-                lp.text = label_raw.clone();
+                lp.text.clone_from(&label_raw);
                 diag.prev(&edge_continuation(graph, e));
                 *error_seen = true;
                 Some(lp)
@@ -2699,7 +2702,7 @@ fn setup_edge(
                     lp.html = true;
                     lp.html_label = Some(parsed);
                     lp.dimen = dimen;
-                    lp.text = xlabel_raw.clone();
+                    lp.text.clone_from(&xlabel_raw);
                     if matches!(lp.html_label, Some(html::Label::Tbl(_))) {
                         lp.text = "<TABLE>".to_string();
                     }
@@ -2710,7 +2713,7 @@ fn setup_edge(
                 }
                 None => {
                     lp.html = false;
-                    lp.text = xlabel_raw.clone();
+                    lp.text.clone_from(&xlabel_raw);
                     quiet.prev(&edge_continuation(graph, e));
                     lp
                 }

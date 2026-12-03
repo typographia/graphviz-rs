@@ -1909,7 +1909,7 @@ pub fn rec_reset_vlists(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx
             let win = st.graph(DOT_ROOT).rank[r].v
                 [u_order as usize..=(w_order as usize)]
                 .to_vec();
-            st.graph_mut(gi).rank[r].av = win.clone();
+            st.graph_mut(gi).rank[r].av.clone_from(&win);
             st.graph_mut(gi).rank[r].v = win;
         }
     }
@@ -2865,7 +2865,10 @@ pub fn allocate_ranks(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx) 
         st.graph_mut(gi).rank[ri].an = an; // .an = .n = cn[r] + 1
         st.graph_mut(gi).rank[ri].n = an;
         st.graph_mut(gi).rank[ri].v = vec![NULLV; cn[ri as usize] as usize + 1];
-        st.graph_mut(gi).rank[ri].av = st.graph(gi).rank[ri].v.clone(); // av = v
+        // av = v: one &mut borrow covers both fields, so clone_from reuses av's
+        // buffer instead of dropping it on every re-rank (C: rank[ri].av = rank[ri].v).
+        let row = &mut st.graph_mut(gi).rank[ri];
+        row.av.clone_from(&row.v);
     }
 }
 

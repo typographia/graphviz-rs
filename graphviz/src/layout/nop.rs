@@ -90,7 +90,7 @@ pub(crate) fn nop(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Resul
         }
         index += 1;
     }
-    g.layout.pos_attr = pos.clone();
+    g.layout.pos_attr.clone_from(&pos);
 
     state::add_z(g, ndim, &z_points);
 

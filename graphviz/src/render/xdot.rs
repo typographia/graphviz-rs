@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::rich::color::{self, ColorScheme, GvColor};
 use crate::rich::{Paint, Prim, Role, Style, XdotTarget};
+use std::fmt::Write;
 
 /// One object's buffer key.
 type Key = (XdotTarget, Role);
@@ -69,15 +70,15 @@ fn push_str(out: &mut String, prefix: &str, s: &str) {
 /// a translucent one eight.
 fn push_color(out: &mut String, prefix: &str, rgba: [u8; 4]) {
     if rgba[3] == 0xFF {
-        out.push_str(&format!(
+        let _ = write!(out,
             "{prefix}7 -#{:02x}{:02x}{:02x} ",
             rgba[0], rgba[1], rgba[2]
-        ));
+        );
     } else {
-        out.push_str(&format!(
+        let _ = write!(out,
             "{prefix}9 -#{:02x}{:02x}{:02x}{:02x} ",
             rgba[0], rgba[1], rgba[2], rgba[3]
-        ));
+        );
     }
 }
 
@@ -373,7 +374,7 @@ impl Collector<'_> {
             xb.push('[');
             for p in gp {
                 let y = self.ydir(p.1);
-                xb.push_str(&format!("{} {} ", fmt_num(p.0), fmt_num(y)));
+                let _ = write!(xb, "{} {} ", fmt_num(p.0), fmt_num(y));
             }
         } else {
             let gp = gradient_points(pts, 0.0, true);
@@ -392,11 +393,11 @@ impl Collector<'_> {
             let r1 = r2 / 4.0;
             xb.push('(');
             let y = self.ydir(c1.1);
-            xb.push_str(&format!("{} {} ", fmt_num(c1.0), fmt_num(y)));
-            xb.push_str(&format!("{} ", fmt_num(r1)));
+            let _ = write!(xb, "{} {} ", fmt_num(c1.0), fmt_num(y));
+            let _ = write!(xb, "{} ", fmt_num(r1));
             let y = self.ydir(c2.1);
-            xb.push_str(&format!("{} {} ", fmt_num(c2.0), fmt_num(y)));
-            xb.push_str(&format!("{} ", fmt_num(r2)));
+            let _ = write!(xb, "{} {} ", fmt_num(c2.0), fmt_num(y));
+            let _ = write!(xb, "{} ", fmt_num(r2));
         }
         xb.push_str("2 ");
         let stops: [(f64, &Paint); 2] = if g.frac > 0.0 {

@@ -193,10 +193,10 @@ impl Parser {
     fn push_font(&mut self, mut f: FontSpec) {
         if let Some(cur) = self.fontstack.last() {
             if f.name.is_none() {
-                f.name = cur.name.clone();
+                f.name.clone_from(&cur.name);
             }
             if f.color.is_none() {
-                f.color = cur.color.clone();
+                f.color.clone_from(&cur.color);
             }
             if f.size < 0.0 {
                 f.size = cur.size;
@@ -2841,7 +2841,7 @@ fn measure_item(item: &mut Item, env: &Env) -> (f64, f64, f64, f64, f64) {
         }
         None => {
             tf.size = env.size;
-            tf.name = env.name.clone();
+            tf.name.clone_from(&env.name);
             tf.flags = 0;
         }
     }
