@@ -529,15 +529,9 @@ fn derived_ccomps(dg: &Derived) -> Vec<DComponent> {
         let mut members: Vec<u32> = Vec::new();
         while let Some(v) = stack.pop() {
             members.push(v);
-            let outs: Vec<u32> = out[v as usize]
-                .iter()
-                .map(|&e| dg.edges[e as usize].head)
-                .collect();
-            let ins: Vec<u32> = inn[v as usize]
-                .iter()
-                .map(|&e| dg.edges[e as usize].tail)
-                .collect();
-            for other in outs.into_iter().chain(ins) {
+            let outs = out[v as usize].iter().map(|&e| dg.edges[e as usize].head);
+            let ins = inn[v as usize].iter().map(|&e| dg.edges[e as usize].tail);
+            for other in outs.chain(ins) {
                 if !marked[other as usize] {
                     marked[other as usize] = true;
                     stack.push(other);

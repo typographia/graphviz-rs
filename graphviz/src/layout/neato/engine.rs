@@ -1332,8 +1332,8 @@ fn cluster_map(g: &Graph, scope: &Scope) -> crate::layout::neato::quad_prog_vpsc
 /// values it needs through the same `common_init_node` call (the once-per-
 /// font notices keep their single print).
 fn ipsep_node_sizes(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Vec<(f64, f64)> {
-    let ids: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
-    ids.into_iter()
+    let n = g.iter_nodes().count();
+    (0..n)
         .map(|id| {
             let init = crate::layout::support::nodeinit::common_init_node(g, id, diag, None);
             (init.poly_w, init.poly_h)

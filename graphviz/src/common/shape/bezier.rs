@@ -21,9 +21,7 @@ use super::Pt;
 /// C: `Bezier` (utils.c, Glassner) — evaluate and split at `t`.
 pub fn bezier(v: &[Pt; 4], t: f64) -> ([Pt; 4], [Pt; 4]) {
     let mut vtemp = [[(0.0, 0.0); 4]; 4];
-    for j in 0..4 {
-        vtemp[0][j] = v[j];
-    }
+    vtemp[0].copy_from_slice(&v[..4]);
     for i in 1..4 {
         for j in 0..4 - i {
             vtemp[i][j] = (

@@ -189,7 +189,7 @@ pub fn hilbert_candidate_order(
             let r = objplpmks(*pos, *sz, *lsz);
             idx.insert(crate::common::label_index::LRect { b: r.b }, *i);
         }
-        return Ok(CandidateSource::Index(idx));
+        return Ok(CandidateSource::Index(Box::new(idx)));
     }
 
     // the ≤64 single-leaf scan: key descending, oldest duplicate first —
@@ -208,7 +208,7 @@ pub enum CandidateSource {
     Order(Vec<usize>),
     /// the real label R-tree (`xlspdxload`'s `xlp->spdx`); per-probe
     /// `RTreeSearch` provides the order
-    Index(crate::common::label_index::LabelIndex),
+    Index(Box<crate::common::label_index::LabelIndex>),
 }
 
 /// W3's name for the same abstraction (the render/plain.rs consumer's

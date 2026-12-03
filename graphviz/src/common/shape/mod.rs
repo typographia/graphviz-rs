@@ -2571,11 +2571,11 @@ enum PortIds {
     /// an HTML-like table label: a `PORT` id on the table or any cell
     /// (`None`: not a table, or not parseable — `html_port` returns NULL and
     /// `poly_port` falls to the compass branch, shapes.c:2889-2917)
-    HtmlTable(Option<self::html::Tbl>),
+    HtmlTable(Option<Box<self::html::Tbl>>),
     /// every other non-record shape: the portname is the compass spelling
     Compass,
     /// a record: the portname must be one of the parsed field ids
-    Record(Field),
+    Record(Box<Field>),
 }
 
 /// The per-port outcome of the shape's `portfn` + `compassPort`'s `rv`.
@@ -2635,7 +2635,7 @@ impl PortIds {
 fn port_ids_of(graph: &Graph, id: NodeId) -> PortIds {
     let shape_name = late_nnstring_node(graph, id, "shape", "ellipse");
     if bind_shape(&shape_name).is_none() {
-        return PortIds::Record(record_field_tree(graph, id));
+        return PortIds::Record(Box::new(record_field_tree(graph, id)));
     }
     // `poly_port`'s first branch needs an HTML-like label
     let raw_label = graph.node_attr(id, "label").unwrap_or("");
@@ -2648,7 +2648,7 @@ fn port_ids_of(graph: &Graph, id: NodeId) -> PortIds {
         return PortIds::HtmlTable(
             self::html::parse(raw_label, self::html::charset_to_str(graph), &mut quiet)
                 .and_then(|label| match label {
-                    self::html::Label::Tbl(tbl) => Some(*tbl),
+                    self::html::Label::Tbl(tbl) => Some(tbl),
                     self::html::Label::Txt(_) => None,
                     // a whole-label `<IMG …>` has no C production; the label
                     // parse would have failed before any port ran

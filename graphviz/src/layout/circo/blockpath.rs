@@ -279,21 +279,6 @@ impl CloneWork {
             .chain(self.inn[k as usize].iter().copied())
     }
 
-    /// `agfindedge(g, n1, n2)` — the undirected probe (edge.c's
-    /// find-both-ways); the derived family is simple, so at most one.
-    fn find_edge(&self, a: u32, b: u32) -> Option<u32> {
-        self.out[a as usize]
-            .iter()
-            .find(|&&(_, other)| other == b)
-            .map(|&(e, _)| e)
-            .or_else(|| {
-                self.inn[a as usize]
-                    .iter()
-                    .find(|&&(_, other)| other == b)
-                    .map(|&(e, _)| e)
-            })
-    }
-
     /// the fill edge — `agedge(g, tp, hp, NULL, 1)` + the DEGREE bumps
     /// (blockpath.c:146-148/:155-157/:166-170).  The adjacency inserts at
     /// the sorted position (the new edge's AGSEQ is the largest so far,
@@ -367,13 +352,13 @@ fn remove_pair_edges(
             .pop()
             .expect("the degree list holds every live node until its own round");
         // :197-202 — remove all adjacent nodes (they have to be reinserted)
-        for (_, adj) in g.fst_edge(currnode).collect::<Vec<_>>() {
+        for (_, adj) in g.fst_edge(currnode) {
             list_remove(&mut dl, adj);
         }
         // :204
         find_pair_edges(dg, &mut g, currnode, &mut skel_deleted);
         // :206-213 — the reinsertion with the degree decrements
-        for (_, adj) in g.fst_edge(currnode).collect::<Vec<_>>() {
+        for &(_, adj) in g.out[currnode as usize].iter().chain(&g.inn[currnode as usize]) {
             g.deg[adj as usize] -= 1;
             dl.push(adj);
         }
@@ -432,16 +417,30 @@ fn find_pair_edges(
     let mut neighbors_with: Vec<u32> = Vec::new();
     let mut neighbors_without: Vec<u32> = Vec::new();
 
-    // :110 — for each edge at n (agfstedge order)
-    for (e, n1) in g.fst_edge(k).collect::<Vec<_>>() {
+    // :110 — for each edge at n (agfstedge order). Split-borrow `out`/`inn`
+    // from `orige` so both walks stay allocation-free while `orige` is updated.
+    let out = &g.out;
+    let inn = &g.inn;
+    let orige = &mut g.orige;
+    for &(e, n1) in out[k as usize].iter().chain(&inn[k as usize]) {
         let mut has_pair_edge = false;
         // :115 — the inner walk over the OTHER edges at n
-        for (ep, n2) in g.fst_edge(k).collect::<Vec<_>>() {
+        for &(ep, n2) in out[k as usize].iter().chain(&inn[k as usize]) {
             if ep == e {
                 continue;
             }
             // :121 — ex = agfindedge(g, n1, n2)
-            if let Some(ex) = g.find_edge(n1, n2) {
+            let ex = out[n1 as usize]
+                .iter()
+                .find(|&&(_, other)| other == n2)
+                .map(|&(id, _)| id)
+                .or_else(|| {
+                    inn[n1 as usize]
+                        .iter()
+                        .find(|&&(_, other)| other == n2)
+                        .map(|&(id, _)| id)
+                });
+            if let Some(ex) = ex {
                 has_pair_edge = true;
                 // :124 — the count-once guard: each unordered pair is
                 // visited in both orientations and exactly one satisfies
@@ -451,9 +450,9 @@ fn find_pair_edges(
                 if n1 < n2 {
                     edge_cnt += 1;
                     // :126-129 — delete only once
-                    if let Some(oe) = g.orige[ex as usize] {
+                    if let Some(oe) = orige[ex as usize] {
                         skel_deleted.insert(oe);
-                        g.orige[ex as usize] = None;
+                        orige[ex as usize] = None;
                     }
                 }
             }
@@ -544,7 +543,7 @@ fn spanning_tree(
 /// neighbor gets the tree edge + TPARENT + recursion.
 fn dfs_span(dg: &mut Derived, skel: &ScopeAdj, n: u32, tree_edges: &mut Vec<u32>) {
     dg.nodes[n as usize].flags |= VISITED_F;
-    for (e, neighbor) in skel.fst_edge(n).collect::<Vec<_>>() {
+    for (e, neighbor) in skel.fst_edge(n) {
         if dg.nodes[neighbor as usize].flags & VISITED_F == 0 {
             tree_edges.push(e);
             dg.nodes[neighbor as usize].tparent = Some(n);
@@ -776,7 +775,7 @@ fn count_all_crossings(dg: &mut Derived, scope: &ScopeAdj, block_edges: &[u32], 
     // :400 — per list item IN LIST ORDER
     for &n in list {
         // :403-418 — the open walk + removals
-        for (e, _) in scope.fst_edge(n).collect::<Vec<_>>() {
+        for (e, _) in scope.fst_edge(n) {
             if dg.edges[e as usize].order > 0 {
                 // :408-415 — count the open edges with greater order whose
                 // neither endpoint is n
@@ -801,7 +800,7 @@ fn count_all_crossings(dg: &mut Derived, scope: &ScopeAdj, block_edges: &[u32], 
             }
         }
         // :420-426 — the fresh edges enter the open set
-        for (e, _) in scope.fst_edge(n).collect::<Vec<_>>() {
+        for (e, _) in scope.fst_edge(n) {
             if dg.edges[e as usize].order == 0 {
                 dg.edges[e as usize].order = order;
                 open.insert(e);

@@ -304,9 +304,7 @@ pub fn vectors_scalar_mult(n: usize, vector: &[f64], alpha: f64, result: &mut [f
 
 /// matrix_ops.c:318-322 — `copy_vector`.
 pub fn copy_vector(n: usize, source: &[f64], dest: &mut [f64]) {
-    for i in 0..n {
-        dest[i] = source[i];
-    }
+    dest[..n].copy_from_slice(&source[..n]);
 }
 
 /// matrix_ops.c:324-333 — `vectors_inner_product` (double).
@@ -408,9 +406,7 @@ pub fn vectors_mult_additionf(n: usize, vector1: &mut [f32], alpha: f32, vector2
 
 /// matrix_ops.c:452-457 — `copy_vectorf`.
 pub fn copy_vectorf(n: usize, source: &[f32], dest: &mut [f32]) {
-    for i in 0..n {
-        dest[i] = source[i];
-    }
+    dest[..n].copy_from_slice(&source[..n]);
 }
 
 /// matrix_ops.c:459-468 — `vectors_inner_productf`: float*float products (no

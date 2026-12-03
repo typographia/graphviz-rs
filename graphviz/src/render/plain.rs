@@ -549,6 +549,15 @@ fn make_simple_label(lbl: &mut Label) {
 }
 
 
+struct EdgeObjRef {
+    graph: String,
+    tail: String,
+    head: String,
+    tail_port: String,
+    head_port: String,
+    directed: bool,
+}
+
 /// The object a label is made for — the pieces `strdup_and_subst_obj0`
 /// substitutes from (labels.c:483-516).
 enum ObjRef {
@@ -560,14 +569,7 @@ enum ObjRef {
         graph: String,
         name: String,
     },
-    Edge {
-        graph: String,
-        tail: String,
-        head: String,
-        tail_port: String,
-        head_port: String,
-        directed: bool,
-    },
+    Edge(Box<EdgeObjRef>),
 }
 
 impl ObjRef {
@@ -576,7 +578,8 @@ impl ObjRef {
     fn graph_name(&self) -> &str {
         match self {
             ObjRef::Graph { name } => name,
-            ObjRef::Node { graph, .. } | ObjRef::Edge { graph, .. } => graph,
+            ObjRef::Node { graph, .. } => graph,
+            ObjRef::Edge(e) => &e.graph,
         }
     }
 }
@@ -612,45 +615,38 @@ fn substitute(esc: char, obj: &ObjRef, l_text: Option<&str>) -> Option<String> {
         'G' => match obj {
             ObjRef::Graph { name } => name.clone(),
             ObjRef::Node { graph, .. } => graph.clone(),
-            ObjRef::Edge { graph, .. } => graph.clone(),
+            ObjRef::Edge(e) => e.graph.clone(),
         },
         'E' => match obj {
-            ObjRef::Edge {
-                tail,
-                head,
-                tail_port,
-                head_port,
-                directed,
-                ..
-            } => {
-                let arrow = if *directed { "->" } else { "--" };
-                let tp = if tail_port.is_empty() {
+            ObjRef::Edge(e) => {
+                let arrow = if e.directed { "->" } else { "--" };
+                let tp = if e.tail_port.is_empty() {
                     String::new()
                 } else {
-                    format!(":{tail_port}")
+                    format!(":{}", e.tail_port)
                 };
-                let hp = if head_port.is_empty() {
+                let hp = if e.head_port.is_empty() {
                     String::new()
                 } else {
-                    format!(":{head_port}")
+                    format!(":{}", e.head_port)
                 };
-                format!("{tail}{tp}{arrow}{head}{hp}")
+                format!("{}{tp}{arrow}{}{hp}", e.tail, e.head)
             }
             // labels.c:531-540: guarded by `isEdge`, so a node label gets
             // nothing at all
             ObjRef::Graph { .. } | ObjRef::Node { .. } => String::new(),
         },
         'T' => match obj {
-            ObjRef::Edge { tail, .. } => tail.clone(),
+            ObjRef::Edge(e) => e.tail.clone(),
             ObjRef::Graph { .. } | ObjRef::Node { .. } => "\\T".to_string(),
         },
         'H' => match obj {
-            ObjRef::Edge { head, .. } => head.clone(),
+            ObjRef::Edge(e) => e.head.clone(),
             ObjRef::Graph { .. } | ObjRef::Node { .. } => "\\H".to_string(),
         },
         'N' => match obj {
             ObjRef::Node { name, .. } => name.clone(),
-            ObjRef::Graph { .. } | ObjRef::Edge { .. } => "\\N".to_string(),
+            ObjRef::Graph { .. } | ObjRef::Edge(_) => "\\N".to_string(),
         },
         'L' => l_text.unwrap_or("\\L").to_string(),
         // escBackslash=0 falls through to `agxbprint("\\%c", c)`, so `\\`
@@ -1099,14 +1095,9 @@ fn make_label_l(
                 lbl.html = false;
                 lbl.text = match obj {
                     ObjRef::Graph { name } | ObjRef::Node { name, .. } => name.clone(),
-                    ObjRef::Edge {
-                        tail,
-                        head,
-                        directed,
-                        ..
-                    } => {
-                        let arrow = if *directed { "->" } else { "--" };
-                        format!("{tail}{arrow}{head}")
+                    ObjRef::Edge(e) => {
+                        let arrow = if e.directed { "->" } else { "--" };
+                        format!("{}{arrow}{}", e.tail, e.head)
                     }
                 };
                 make_simple_label(&mut lbl);
@@ -3077,9 +3068,7 @@ fn bezier(v: &[Pt; 4], t: f64, left: Option<&mut [Pt; 4]>, right: Option<&mut [P
     const DEGREE: usize = 3;
     let mut vtemp = [[Pt::default(); 4]; 4];
     // utils.c:1017-1019 copies the control points element by element
-    for j in 0..=DEGREE {
-        vtemp[0][j] = v[j];
-    }
+    vtemp[0][..=DEGREE].copy_from_slice(&v[..=DEGREE]);
     for i in 1..=DEGREE {
         for j in 0..=(DEGREE - i) {
             vtemp[i][j] = Pt::new(
@@ -5120,7 +5109,7 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str, latin1: 
             _ => v,
         }
     }
-    let obj = ObjRef::Edge {
+    let obj = ObjRef::Edge(Box::new(EdgeObjRef {
         graph: pick(alias, graph_name).to_string(),
         tail: pick(alias, &nodes[tail].name).to_string(),
         head: pick(alias, &nodes[head].name).to_string(),
@@ -5131,7 +5120,7 @@ fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom], graph_name: &str, latin1: 
         tail_port: String::new(),
         head_port: String::new(),
         directed,
-    };
+    }));
     let mk = |raw: &str, html: bool| {
         make_label(
             raw, html, false, fontsize, &fontname, &fontcolor, &obj, latin1,

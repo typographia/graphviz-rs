@@ -6231,9 +6231,7 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: Style, st: PolyStyle, fi
                 b[3].0 + (b[3].0 - b[4].0) / 3.0,
                 b[3].1 + (b[3].1 - b[4].1) / 3.0,
             );
-            for seg in 4..sides + 2 {
-                d[seg] = af[seg - 2];
-            }
+            d[4..sides + 2].copy_from_slice(&af[2..sides]);
             out.push(Prim::Polygon {
                 pts: d,
                 style: style.clone(),
@@ -6256,9 +6254,7 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: Style, st: PolyStyle, fi
             d[2] = (af[0].0 - 2.0 * (af[0].0 - b[1].0), d[1].1);
             d[3] = (af[0].0 - 2.25 * (af[0].0 - b[1].0), b[3].1);
             d[4] = b[3];
-            for seg in 4..sides + 3 {
-                d[seg] = af[seg - 3];
-            }
+            d[4..sides + 3].copy_from_slice(&af[1..sides]);
             out.push(Prim::Polygon {
                 pts: d,
                 style: style.clone(),
@@ -8962,9 +8958,7 @@ fn emit_parallel_color_edges(out: &mut Vec<Prim>, e: &EdgeRt, penwidth: f64) {
 /// the left and right control polygons.
 fn bezier_split(v: &[Pt], t: f64) -> ([Pt; 4], [Pt; 4]) {
     let mut vt = [[(0.0f64, 0.0f64); 4]; 4];
-    for j in 0..4 {
-        vt[0][j] = v[j];
-    }
+    vt[0].copy_from_slice(&v[..4]);
     for i in 1..4 {
         for j in 0..(4 - i) {
             vt[i][j] = (

@@ -3254,9 +3254,7 @@ fn make_flat_adj_edges_aux(
             newspl.ep = ep_pt;
             for (i, cp) in cps.iter().enumerate() {
                 let base = i * 3;
-                for k in 0..writes[i] {
-                    newspl.list[base + k] = cp[k];
-                }
+                newspl.list[base..base + writes[i]].copy_from_slice(&cp[..writes[i]]);
             }
         }
         for cp in &cps {

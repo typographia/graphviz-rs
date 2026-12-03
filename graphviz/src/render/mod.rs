@@ -21,9 +21,7 @@ pub mod xdot;
 /// way (probed: a rounded diamond's leftmost point, fig).
 pub(crate) fn bezier_at(v: &[(f64, f64); 4], t: f64) -> (f64, f64) {
     let mut vtemp = [[(0.0, 0.0); 4]; 4];
-    for j in 0..4 {
-        vtemp[0][j] = v[j];
-    }
+    vtemp[0].copy_from_slice(&v[..4]);
     for i in 1..4 {
         for j in 0..=(3 - i) {
             vtemp[i][j] = (

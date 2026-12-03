@@ -334,9 +334,7 @@ linethick = 0; oldlinethick = linethick\n\
         let mut i = 0usize;
         while i + 3 < pts.len() {
             v[0] = v[3];
-            for j in 1..=3 {
-                v[j] = pts[i + j];
-            }
+            v[1..=3].copy_from_slice(&pts[i + 1..=i + 3]);
             for step in 1..=6 {
                 let pf = bezier_point(&v, step as f64 / 6.0);
                 self.out.extend_from_slice(
