@@ -14,7 +14,7 @@
 //! into operation arrays (`write_xdots`, :309-340); that projection needs the
 //! render-side draw events and is not part of this module yet.
 
-use std::collections::HashMap;
+use crate::common::fxhash::FxHashMap;
 use std::io::{self, Write};
 
 use crate::cgraph::model::{AttrList, Edge, Graph, GraphKind, Node, NodeId};
@@ -80,7 +80,7 @@ struct Gids {
     /// `(tail, head, key)`).
     edge: Vec<usize>,
     /// root edge index by logical edge identity
-    by_key: HashMap<(NodeId, NodeId, String), usize>,
+    by_key: FxHashMap<(NodeId, NodeId, String), usize>,
 }
 
 impl Gids {
@@ -96,7 +96,7 @@ impl Gids {
             node[*id] = sgcnt + i;
         }
         let mut edge = vec![0usize; g.edges.len()];
-        let mut by_key = HashMap::new();
+        let mut by_key = FxHashMap::default();
         for (i, e) in g.edges.iter().enumerate() {
             by_key.insert((e.tail, e.head, e.key.clone()), i);
         }

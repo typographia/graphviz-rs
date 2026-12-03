@@ -379,8 +379,8 @@ fn equiv_edges(g: &Graph, st: &Fdp) -> (Vec<i32>, Vec<Option<usize>>) {
     let n = g.edges.len();
     let mut count = vec![0i32; n];
     let mut to_virt: Vec<Option<usize>> = vec![None; n];
-    let mut map: std::collections::HashMap<(crate::cgraph::model::NodeId, crate::cgraph::model::NodeId), usize> =
-        std::collections::HashMap::new();
+    let mut map: crate::common::fxhash::FxHashMap<(crate::cgraph::model::NodeId, crate::cgraph::model::NodeId), usize> =
+        crate::common::fxhash::FxHashMap::default();
     for i in 0..n {
         if st.nop > 1 && g.layout.splines.get(i).map(|s| s.is_some()).unwrap_or(false) {
             // its own equivalence class

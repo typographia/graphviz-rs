@@ -710,8 +710,8 @@ fn find_shortest_cycle_with_edge<'a>(
     st: &Osage,
     e: usize,
     min_size: usize,
-) -> Option<&'a Vec<usize>> {
-    let mut shortest: Option<&Vec<usize>> = None;
+) -> Option<&'a [usize]> {
+    let mut shortest: Option<&'a [usize]> = None;
     for cycle in cycles {
         let cycle_len = cycle.len();
         if cycle_len < min_size {
@@ -719,7 +719,7 @@ fn find_shortest_cycle_with_edge<'a>(
         }
         if shortest.is_none() || shortest.expect("checked").len() > cycle_len {
             if cycle_contains_edge(st, cycle, e) {
-                shortest = Some(cycle);
+                shortest = Some(cycle.as_slice());
             }
         }
     }

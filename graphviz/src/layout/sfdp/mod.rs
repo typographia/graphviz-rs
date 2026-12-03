@@ -190,7 +190,7 @@ fn make_matrix(
     // the row index of each member — the `position` scan hoisted out of the
     // edge loop (the members slice is immutable here, so the map is
     // value-identical to the per-edge scan it replaces)
-    let row_of: std::collections::HashMap<usize, usize> =
+    let row_of: crate::common::fxhash::FxHashMap<usize, usize> =
         members.iter().enumerate().map(|(i, &m)| (m, i)).collect();
     // :557 — agfindedgeattr(g, "weight"): FIND-ONLY
     let weight_declared = g.attr_def(&[], AttrCat::Edge, "weight").is_some();
@@ -390,7 +390,7 @@ fn sfdp_layout_scoped(
     // n` in arena order, stable-sorted by (head, edge index) — the exact
     // key list `out_edges` sorts on.
     let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); n];
-    let row_of: std::collections::HashMap<usize, usize> =
+    let row_of: crate::common::fxhash::FxHashMap<usize, usize> =
         members.iter().enumerate().map(|(i, &m)| (m, i)).collect();
     for &e in &scope.root_edges {
         let tail = g.edges[e].tail;
@@ -715,7 +715,7 @@ fn pack_subgraphs(
         for (ci, (comp, place)) in comps.iter().zip(places.iter()).enumerate() {
             let scope = scope_from_key_map(g, &comp.path, &by_key);
             let members = scope.nodes(g);
-            let member_set: std::collections::HashSet<usize> = members.iter().copied().collect();
+            let member_set: crate::common::fxhash::FxHashSet<usize> = members.iter().copied().collect();
             for &n in &members {
                 coords[n].0 += place.0;
                 coords[n].1 += place.1;

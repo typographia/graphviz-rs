@@ -236,10 +236,7 @@ pub fn set_edge_type(g: &Graph, default_value: u16) -> u16 {
 
 /// C `strcasecmp` == 0 over ASCII.
 fn eq_ignore_ascii_case(s: &str, spelling: &str) -> bool {
-    s.len() == spelling.len()
-        && s.bytes()
-            .zip(spelling.bytes())
-            .all(|(a, b)| a.to_ascii_lowercase() == b)
+    s.eq_ignore_ascii_case(spelling)
 }
 
 /// `user_pos`'s outcome (neatoinit.c:76-140).

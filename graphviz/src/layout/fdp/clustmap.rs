@@ -28,19 +28,19 @@ pub(crate) fn is_a_cluster(g: &Graph, path: &[usize]) -> bool {
 pub(crate) fn mk_clust_map(
     g: &Graph,
     path: &[usize],
-    map: &mut std::collections::HashMap<String, Vec<usize>>,
+    map: &mut crate::cdt::Dict<Vec<usize>>,
     st: &Fdp,
     ctx: &mut LayoutCtx,
 ) {
     for cl in st.clust_list.get(path).into_iter().flatten() {
-        let s = g.subgraph(cl).name.clone();
-        if map.contains_key(&s) {
+        let s = g.subgraph(cl).name.as_str();
+        if map.contains_key(s) {
             ctx.diagnostics.record(
                 DiagLevel::Warn,
                 format!("Two clusters named {s} - the second will be ignored\n"),
             );
         } else {
-            map.insert(s.clone(), cl.clone());
+            map.insert(s, cl.clone());
         }
         mk_clust_map(g, cl, map, st, ctx);
     }
@@ -49,13 +49,13 @@ pub(crate) fn mk_clust_map(
 /// utils.c:823-828 — `mapc`: an endpoint whose NAME starts "cluster"
 /// (case-sensitive, util/startswith.h:15) names a cluster.
 fn mapc(
-    cmap: &std::collections::HashMap<String, Vec<usize>>,
+    cmap: &crate::cdt::Dict<Vec<usize>>,
     g: &Graph,
     n: NodeId,
 ) -> Option<Vec<usize>> {
-    let name = g.node(n).name.clone();
+    let name = g.node(n).name.as_str();
     if name.starts_with("cluster") {
-        cmap.get(&name).cloned()
+        cmap.get(name).cloned()
     } else {
         None
     }
@@ -159,12 +159,12 @@ pub(crate) fn process_cluster_edges(
     // subgraph's eight, then the frees (utils.c:942-963's order)
     super::cshadow::process_cluster_edges();
     // :939 — cmap = mkClustMap(g)
-    let mut cmap = std::collections::HashMap::new();
+    let mut cmap = crate::cdt::Dict::new();
     mk_clust_map(g, &[], &mut cmap, st, ctx);
 
     // :942 — the (t,h) → clone-(t,h) map
-    let mut map: std::collections::HashMap<(NodeId, NodeId), (NodeId, NodeId)> =
-        std::collections::HashMap::new();
+    let mut map: crate::common::fxhash::FxHashMap<(NodeId, NodeId), (NodeId, NodeId)> =
+        crate::common::fxhash::FxHashMap::default();
     // :943 — clg = agsubg(g, "__clusternodes", 1)
     let clgi = g.open_subgraph(&[], Some("__clusternodes"));
     let clg = vec![clgi];
@@ -218,8 +218,8 @@ fn check_compound(
     g: &mut Graph,
     ei: usize,
     clg: &[usize],
-    map: &mut std::collections::HashMap<(NodeId, NodeId), (NodeId, NodeId)>,
-    cmap: &std::collections::HashMap<String, Vec<usize>>,
+    map: &mut crate::common::fxhash::FxHashMap<(NodeId, NodeId), (NodeId, NodeId)>,
+    cmap: &crate::cdt::Dict<Vec<usize>>,
     index_counter: &mut i32,
     originals: &mut Vec<NodeId>,
     st: &mut Fdp,

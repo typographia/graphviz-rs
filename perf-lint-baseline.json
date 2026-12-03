@@ -9,14 +9,10 @@
     "graphviz/src/cli.rs": {
       "PERF012": 12
     },
-    "graphviz/src/common/label_index.rs": {
-      "PERF009": 2
-    },
     "graphviz/src/common/shape/html.rs": {
       "PERF012": 7
     },
     "graphviz/src/common/shape/mod.rs": {
-      "PERF007": 1,
       "PERF012": 2
     },
     "graphviz/src/common/shape/text.rs": {
@@ -28,11 +24,7 @@
     "graphviz/src/common/usershape.rs": {
       "PERF012": 1
     },
-    "graphviz/src/layout/circo/blockpath.rs": {
-      "PERF007": 3
-    },
     "graphviz/src/layout/circo/mod.rs": {
-      "PERF007": 4,
       "PERF012": 1
     },
     "graphviz/src/layout/dot/cluster.rs": {
@@ -57,40 +49,27 @@
       "PERF012": 4
     },
     "graphviz/src/layout/fdp/clusteredges.rs": {
-      "PERF007": 1,
       "PERF012": 2
     },
     "graphviz/src/layout/fdp/clustmap.rs": {
-      "PERF006": 3,
-      "PERF007": 5,
       "PERF012": 1
     },
     "graphviz/src/layout/fdp/comp.rs": {
-      "PERF007": 1,
       "PERF012": 2
     },
     "graphviz/src/layout/fdp/init.rs": {
       "PERF012": 2
     },
     "graphviz/src/layout/fdp/layout.rs": {
-      "PERF007": 9,
       "PERF012": 1
     },
-    "graphviz/src/layout/fdp/mod.rs": {
-      "PERF007": 5
-    },
-    "graphviz/src/layout/fdp/tlayout.rs": {
-      "PERF007": 3
-    },
     "graphviz/src/layout/neato/adjust.rs": {
-      "PERF012": 1,
-      "PERF017": 1
+      "PERF012": 1
     },
     "graphviz/src/layout/neato/constraint.rs": {
       "PERF012": 2
     },
     "graphviz/src/layout/neato/engine.rs": {
-      "PERF007": 4,
       "PERF012": 1
     },
     "graphviz/src/layout/neato/postproc.rs": {
@@ -100,24 +79,13 @@
       "PERF012": 1
     },
     "graphviz/src/layout/neato/state.rs": {
-      "PERF012": 4,
-      "PERF017": 1
+      "PERF012": 4
     },
     "graphviz/src/layout/nop.rs": {
       "PERF012": 1
     },
-    "graphviz/src/layout/osage/route.rs": {
-      "PERF009": 1
-    },
-    "graphviz/src/layout/sfdp/mod.rs": {
-      "PERF007": 3
-    },
     "graphviz/src/layout/support/ccomps.rs": {
-      "PERF007": 1,
       "PERF012": 1
-    },
-    "graphviz/src/layout/support/cycles.rs": {
-      "PERF009": 1
     },
     "graphviz/src/layout/support/nodeinit.rs": {
       "PERF012": 1
@@ -126,7 +94,6 @@
       "PERF012": 3
     },
     "graphviz/src/layout/twopi/mod.rs": {
-      "PERF007": 1,
       "PERF012": 1
     },
     "graphviz/src/plugins/mod.rs": {
@@ -139,7 +106,6 @@
       "PERF012": 2
     },
     "graphviz/src/render/json.rs": {
-      "PERF007": 1,
       "PERF012": 5
     },
     "graphviz/src/render/pic.rs": {

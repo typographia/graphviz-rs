@@ -353,7 +353,7 @@ impl RtSplit {
 /// The owned-`self` form of `AddBranch` (node.c:140-166): the first empty
 /// slot, or the split (returning the new node).  The reloaded branches all
 /// fit (`MethodZero`'s min-fill invariant), so the re-insert never splits.
-fn add_branch(rtp: &mut RtSplit, n: &mut Box<Node>, b: Branch) -> Option<Box<Node>> {
+fn add_branch(rtp: &mut RtSplit, n: &mut Node, b: Branch) -> Option<Box<Node>> {
     if n.count < NODECARD {
         for slot in n.branch.iter_mut() {
             if !slot.occupied() {
@@ -441,7 +441,7 @@ impl LabelIndex {
         &mut self,
         rect: LRect,
         data: usize,
-        n: &mut Box<Node>,
+        n: &mut Node,
         level: i32,
     ) -> Option<Box<Node>> {
         if n.level > level {

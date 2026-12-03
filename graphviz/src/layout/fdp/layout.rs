@@ -249,10 +249,10 @@ pub(crate) fn fdp_init_graph(
     st.ndim = dim.min(10) as usize;
     g.layout.ndim = st.ndim;
     // :1009 — mkClusters
-    let mut cl: std::collections::HashMap<Vec<usize>, Vec<Vec<usize>>> =
-        std::collections::HashMap::new();
-    let mut gdata: std::collections::HashMap<Vec<usize>, GData> =
-        std::collections::HashMap::new();
+    let mut cl: crate::common::fxhash::FxHashMap<Vec<usize>, Vec<Vec<usize>>> =
+        crate::common::fxhash::FxHashMap::default();
+    let mut gdata: crate::common::fxhash::FxHashMap<Vec<usize>, GData> =
+        crate::common::fxhash::FxHashMap::default();
     mk_clusters(g, &[], None, &mut cl, &mut gdata);
     st.clust_list = cl;
     st.clust = gdata;
@@ -283,8 +283,8 @@ fn mk_clusters(
     g: &Graph,
     path: &[usize],
     pclist: Option<&mut Vec<Vec<usize>>>,
-    cl: &mut std::collections::HashMap<Vec<usize>, Vec<Vec<usize>>>,
-    gdata: &mut std::collections::HashMap<Vec<usize>, GData>,
+    cl: &mut crate::common::fxhash::FxHashMap<Vec<usize>, Vec<Vec<usize>>>,
+    gdata: &mut crate::common::fxhash::FxHashMap<Vec<usize>, GData>,
 ) {
     match pclist {
         Some(list) => mk_clusters_walk(g, path, list, cl, gdata),
@@ -306,8 +306,8 @@ fn mk_clusters_walk(
     g: &Graph,
     path: &[usize],
     list: &mut Vec<Vec<usize>>,
-    cl: &mut std::collections::HashMap<Vec<usize>, Vec<Vec<usize>>>,
-    gdata: &mut std::collections::HashMap<Vec<usize>, GData>,
+    cl: &mut crate::common::fxhash::FxHashMap<Vec<usize>, Vec<Vec<usize>>>,
+    gdata: &mut crate::common::fxhash::FxHashMap<Vec<usize>, GData>,
 ) {
     for i in 0..g.subgraph(path).subgraphs.len() {
         let mut sub = path.to_vec();
@@ -442,7 +442,7 @@ fn do_layout(
     // the ports agdelete removed from the derived graph: C's agclose
     // walk no longer sees them, so freeDerivedGraph must not free them
     // a second time
-    let mut deleted_ports: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut deleted_ports: crate::common::fxhash::FxHashSet<usize> = crate::common::fxhash::FxHashSet::default();
     // :828-857 — per component
     for ci in 0..cc.len() {
         let members = cc[ci].members.clone();
@@ -484,7 +484,7 @@ fn do_layout(
             }
         }
         if !delete.is_empty() {
-            let dead: std::collections::HashSet<usize> = delete.into_iter().collect();
+            let dead: crate::common::fxhash::FxHashSet<usize> = delete.into_iter().collect();
             let ci_mut = &mut cc[ci];
             ci_mut.members.retain(|m| !dead.contains(m));
             // the induced edges die with their endpoints (the port recomputes
@@ -1336,7 +1336,7 @@ fn put_graphs(
     use crate::layout::support::pack::{poly_graphs_nodes, NodePackGraph, PackInfo};
     // the derived node's coords in POINTS (compute_bb's domain)
     let coord = |n: usize| (72.0 * dg.dn[n].pos[0], 72.0 * dg.dn[n].pos[1]);
-    let member: std::collections::HashSet<usize> =
+    let member: crate::common::fxhash::FxHashSet<usize> =
         cc.iter().flat_map(|c| c.members.iter().copied()).collect();
     let mut graphs: Vec<NodePackGraph> = cc
         .iter()

@@ -193,14 +193,14 @@ fn init_params(members: &[usize], p: &mut TParm, xpms: &mut XParams) -> bool {
 /// member's out-edges (derived edge idx, agfstout order, component-only).
 pub(crate) struct CompView {
     pub members: Vec<usize>,
-    pub out: std::collections::HashMap<usize, Vec<usize>>,
+    pub out: crate::common::fxhash::FxHashMap<usize, Vec<usize>>,
 }
 
 impl CompView {
     pub fn build(dg: &DerivedGraph, members: &[usize]) -> Self {
-        let set: std::collections::HashSet<usize> = members.iter().copied().collect();
-        let mut out: std::collections::HashMap<usize, Vec<usize>> =
-            std::collections::HashMap::new();
+        let set: crate::common::fxhash::FxHashSet<usize> = members.iter().copied().collect();
+        let mut out: crate::common::fxhash::FxHashMap<usize, Vec<usize>> =
+            crate::common::fxhash::FxHashMap::default();
         for &n in members {
             let mut v: Vec<usize> = dg
                 .out_edges(n)

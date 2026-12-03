@@ -158,7 +158,7 @@ pub(crate) struct Derived {
 /// `agedge(dg, t, h, NULL, 1)` (circularinit.c:120): the undirected
 /// find-both-ways probe, then create.  Self-loops never reach here
 /// (`dt != dh` gates them).
-fn dedge_find_or_create(dg: &mut Derived, pair: &mut std::collections::HashMap<(u32, u32), u32>, t: u32, h: u32) -> u32 {
+fn dedge_find_or_create(dg: &mut Derived, pair: &mut crate::common::fxhash::FxHashMap<(u32, u32), u32>, t: u32, h: u32) -> u32 {
     if let Some(&e) = pair.get(&(t, h)) {
         return e;
     }
@@ -415,7 +415,7 @@ fn circomps(g: &Graph, rows: &Tables) -> (Derived, Vec<DComponent>) {
     // earlier aliases keep their init position (0,0) — \`copyPosns\` writes
     // ORIGN only (:179-189).
     let mut dn_of: Vec<u32> = vec![0; n];
-    let mut by_name: std::collections::HashMap<&str, u32> = std::collections::HashMap::new();
+    let mut by_name: crate::common::fxhash::FxHashMap<&str, u32> = crate::common::fxhash::FxHashMap::default();
     let mut nodes: Vec<DNode> = Vec::new();
     for (v, node) in g.iter_nodes() {
         let (lw, rw, ht) = (rows.nodes[v].lw, rows.nodes[v].rw, rows.nodes[v].ht);
@@ -447,7 +447,7 @@ fn circomps(g: &Graph, rows: &Tables) -> (Derived, Vec<DComponent>) {
     // pass 2 (:115-123): per node per out-edge in the per-tail walk —
     // \`dt != dh\` gates BOTH the original's true self-loops and the derived
     // self-loops a name collision creates (\`b -> <b>\`)
-    let mut pair: std::collections::HashMap<(u32, u32), u32> = std::collections::HashMap::new();
+    let mut pair: crate::common::fxhash::FxHashMap<(u32, u32), u32> = crate::common::fxhash::FxHashMap::default();
     for list in &by_tail {
         for &i in list {
             let e = &g.edges[i];
@@ -539,7 +539,7 @@ fn derived_ccomps(dg: &Derived) -> Vec<DComponent> {
             }
         }
         members.sort_unstable();
-        let set: std::collections::HashSet<u32> = members.iter().copied().collect();
+        let set: crate::common::fxhash::FxHashSet<u32> = members.iter().copied().collect();
         let edges = (0..dg.edges.len() as u32)
             .filter(|&e| {
                 let de = &dg.edges[e as usize];

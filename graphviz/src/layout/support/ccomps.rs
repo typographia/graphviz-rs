@@ -719,7 +719,7 @@ pub fn cccomps(g: &Graph, warn: &mut impl FnMut(String)) -> Vec<CcComponent> {
     // `for (n = agfstnode(g); ...) for (e = agfstout(g, n); ...)`: an
     // undirected dg edge per (tail, head) class; `hd > tl` only picks the
     // stored direction, the graph is strict-undirected (ccomps.c:288-298)
-    let mut pair_seen: std::collections::HashSet<(usize, usize)> = std::collections::HashSet::new();
+    let mut pair_seen: crate::common::fxhash::FxHashSet<(usize, usize)> = crate::common::fxhash::FxHashSet::default();
     let mut dedges: Vec<(usize, usize)> = Vec::new();
     for (id, _) in g.iter_nodes() {
         let mut out: Vec<usize> = (0..g.subgraph(&[]).edges.len())

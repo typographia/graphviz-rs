@@ -158,7 +158,7 @@ pub(crate) fn find_ccomp(dg: &mut DerivedGraph, counter: &mut usize) -> (Vec<Com
 /// the per-level walks read.
 fn node_induce(dg: &DerivedGraph, comp: &mut Component) {
     comp.edges.clear();
-    let set: std::collections::HashSet<usize> = comp.members.iter().copied().collect();
+    let set: crate::common::fxhash::FxHashSet<usize> = comp.members.iter().copied().collect();
     for &n in comp.members.iter() {
         for e in dg.out_edges(n) {
             let he = dg.g.edges[e].head;

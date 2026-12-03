@@ -100,15 +100,15 @@ fn find_shortest_cycle_with_edge(
     start: usize,
     end: usize,
     min_size: usize,
-) -> Option<&Vec<usize>> {
-    let mut shortest: Option<&Vec<usize>> = None;
+) -> Option<&[usize]> {
+    let mut shortest: Option<&[usize]> = None;
     for cycle in cycles {
         if cycle.len() < min_size {
             continue;
         }
         if shortest.is_none() || shortest.unwrap().len() > cycle.len() {
             if cycle_contains_edge(cycle, start, end) {
-                shortest = Some(cycle);
+                shortest = Some(cycle.as_slice());
             }
         }
     }

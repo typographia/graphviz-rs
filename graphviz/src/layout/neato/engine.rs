@@ -1161,7 +1161,7 @@ pub(crate) fn run_adjust(
     // node, three times over) to a single walk is value-identical by
     // construction (the T9-C1/ledger #34 cache class).
     let order = scope.nodes(g);
-    let id_of: std::collections::HashMap<usize, usize> =
+    let id_of: crate::common::fxhash::FxHashMap<usize, usize> =
         order.iter().enumerate().map(|(i, &n)| (n, i)).collect();
     let nodes_rows: Vec<AdjustNode> = nlist
         .iter()
@@ -1832,9 +1832,9 @@ pub(crate) fn scope_from_path(g: &Graph, path: &[usize]) -> Scope {
 /// resolve many component scopes against the same root.  The map is a pure
 /// lookup structure — never iterated — so the choice of map is
 /// unobservable; a hash map keeps each per-component resolve linear.
-pub(crate) fn edge_key_map(g: &Graph) -> std::collections::HashMap<(usize, usize, &str), usize> {
-    let mut by_key: std::collections::HashMap<(usize, usize, &str), usize> =
-        std::collections::HashMap::with_capacity(g.edges.len());
+pub(crate) fn edge_key_map(g: &Graph) -> crate::common::fxhash::FxHashMap<(usize, usize, &str), usize> {
+    let mut by_key: crate::common::fxhash::FxHashMap<(usize, usize, &str), usize> =
+        crate::common::fxhash::FxHashMap::with_capacity_and_hasher(g.edges.len(), Default::default());
     for (i, e) in g.edges.iter().enumerate() {
         by_key.insert((e.tail, e.head, e.key.as_str()), i);
     }
@@ -1845,7 +1845,7 @@ pub(crate) fn edge_key_map(g: &Graph) -> std::collections::HashMap<(usize, usize
 pub(crate) fn scope_from_key_map(
     g: &Graph,
     path: &[usize],
-    by_key: &std::collections::HashMap<(usize, usize, &str), usize>,
+    by_key: &crate::common::fxhash::FxHashMap<(usize, usize, &str), usize>,
 ) -> Scope {
     if path.is_empty() {
         return Scope::root(g);

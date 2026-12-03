@@ -142,10 +142,7 @@ const ADJUST_MODE: &[Row] = &[
 
 /// C `strcasecmp` == 0 over ASCII.
 fn eq_ci(s: &str, spelling: &str) -> bool {
-    s.len() == spelling.len()
-        && s.bytes()
-            .zip(spelling.bytes())
-            .all(|(a, b)| a.to_ascii_lowercase() == b)
+    s.eq_ignore_ascii_case(spelling)
 }
 
 /// `mapBool` (utils.c:325-339, the exact-default reader — the port's

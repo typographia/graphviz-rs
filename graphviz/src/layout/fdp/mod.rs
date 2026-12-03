@@ -200,7 +200,7 @@ pub(crate) struct Fdp {
     /// the `ED_compound` clone keys (tail, head, key) — the port's stand-in
     /// for the per-edge mark while the ED rows do not exist yet (applied in
     /// fdp_init_node_edge; read back by the emit-side undo).
-    pub pending_compound: std::collections::HashSet<(usize, usize, String)>,
+    pub pending_compound: crate::common::fxhash::FxHashSet<(usize, usize, String)>,
     /// `IS_CLUST_NODE(n)` (macros.h:23).
     pub clust_node: Vec<bool>,
     /// `PARENT(n)` (fdp.h:66 — ND_clust): the smallest containing
@@ -227,10 +227,10 @@ pub(crate) struct Fdp {
     /// `BB(root)` — the root gdata's box (inches).
     pub root_bb: ((f64, f64), (f64, f64)),
     /// per-cluster `gdata` rows keyed by the cluster's subgraph path.
-    pub clust: std::collections::HashMap<Vec<usize>, GData>,
+    pub clust: crate::common::fxhash::FxHashMap<Vec<usize>, GData>,
     /// `GD_n_cluster`/`GD_clust` per graph path: the child cluster paths
     /// in discovery order (C's array index 0 is the NULL filler).
-    pub clust_list: std::collections::HashMap<Vec<usize>, Vec<Vec<usize>>>,
+    pub clust_list: crate::common::fxhash::FxHashMap<Vec<usize>, Vec<Vec<usize>>>,
     /// `GD_label(root)` — the pre-engine graph_init slice's record
     /// (input.c:709); clusters' records ride [`GData`-adjacent rows below].
     pub root_label: Option<crate::layout::neato::postproc::LabelPost>,
@@ -240,10 +240,10 @@ pub(crate) struct Fdp {
     pub has_labels: u8,
     /// `GD_label(sg)`/`GD_label_pos(sg)` per cluster path — deriveGraph's
     /// do_graph_label (layout.c:413).
-    pub clust_label: std::collections::HashMap<Vec<usize>, (Option<crate::layout::neato::postproc::LabelPost>, u8)>,
+    pub clust_label: crate::common::fxhash::FxHashMap<Vec<usize>, (Option<crate::layout::neato::postproc::LabelPost>, u8)>,
     /// `GD_border(sg)` per cluster path — do_graph_label's cluster arm
     /// (input.c:877-893).  Index order BOTTOM/RIGHT/TOP/LEFT.
-    pub border: std::collections::HashMap<Vec<usize>, [(f64, f64); 4]>,
+    pub border: crate::common::fxhash::FxHashMap<Vec<usize>, [(f64, f64); 4]>,
     /// the `edgeType` resolution (layout.c:1004's setEdgeType).
     pub edge_type: u16,
     /// `Ndim` (layout.c:1007 — MIN(GD_ndim, MAXDIM)).
@@ -289,7 +289,7 @@ impl Fdp {
             edge_tail_label: Vec::new(),
             edge_label_ontop: Vec::new(),
             cl_edge_count: 0,
-            pending_compound: std::collections::HashSet::new(),
+            pending_compound: crate::common::fxhash::FxHashSet::default(),
             clust_node: Vec::new(),
             parent: Vec::new(),
             dnode: Vec::new(),
@@ -299,13 +299,13 @@ impl Fdp {
             edge_compound: Vec::new(),
             has_clust_edge: None,
             root_bb: ((0.0, 0.0), (0.0, 0.0)),
-            clust: std::collections::HashMap::new(),
-            clust_list: std::collections::HashMap::new(),
+            clust: crate::common::fxhash::FxHashMap::default(),
+            clust_list: crate::common::fxhash::FxHashMap::default(),
             root_label: None,
             root_label_pos: 0,
             has_labels: 0,
-            clust_label: std::collections::HashMap::new(),
-            border: std::collections::HashMap::new(),
+            clust_label: crate::common::fxhash::FxHashMap::default(),
+            border: crate::common::fxhash::FxHashMap::default(),
             edge_type: crate::common::spline::EDGETYPE_NONE,
             ndim: 2,
             k_spring: 0.3,

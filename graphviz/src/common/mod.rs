@@ -12,6 +12,7 @@
 
 pub mod cluster;
 pub mod ellipse;
+pub mod fxhash;
 pub mod taper;
 pub mod usershape;
 pub mod epsf;

@@ -329,7 +329,7 @@ fn remove_pair_edges(
     block_edges: &[u32],
 ) -> Vec<u32> {
     // the skeleton's deletions, keyed by DERIVED edge id (the ORIGE value)
-    let mut skel_deleted: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    let mut skel_deleted: crate::common::fxhash::FxHashSet<u32> = crate::common::fxhash::FxHashSet::default();
     // :189 — `outg = clone_graph(ing, &g, state)` — the clone subgraph
     // (the skeleton) + the xclone; :190 — nodeCount = agnnodes(g)
     let mut g = CloneWork::new(dg, members, block_edges);
@@ -408,7 +408,7 @@ fn find_pair_edges(
     dg: &Derived,
     g: &mut CloneWork,
     k: u32,
-    skel_deleted: &mut std::collections::HashSet<u32>,
+    skel_deleted: &mut crate::common::fxhash::FxHashSet<u32>,
 ) {
     let _ = dg;
     let mut edge_cnt = 0i32;
@@ -771,7 +771,7 @@ fn count_all_crossings(dg: &mut Derived, scope: &ScopeAdj, block_edges: &[u32], 
     }
     let mut crossings = 0i32;
     let mut order: i32 = 1;
-    let mut open: std::collections::HashSet<u32> = std::collections::HashSet::new();
+    let mut open: crate::common::fxhash::FxHashSet<u32> = crate::common::fxhash::FxHashSet::default();
     // :400 — per list item IN LIST ORDER
     for &n in list {
         // :403-418 — the open walk + removals

@@ -167,7 +167,7 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
         // (graphviz_node_induce's per-member agfstout walk), but keyed by
         // ROOT arena index — the `weight` gate reads the root edge's
         // attributes (circle.c:120-128)
-        let member_set: std::collections::HashSet<NodeId> = members.iter().copied().collect();
+        let member_set: crate::common::fxhash::FxHashSet<NodeId> = members.iter().copied().collect();
         let induced: Vec<(usize, NodeId, NodeId)> = if ncc > 1 {
             // the per-member agfstout walk at O(N+E): one sweep buckets the
             // root edges by tail in arena order, then each member consumes

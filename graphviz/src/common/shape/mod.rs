@@ -195,12 +195,12 @@ pub enum PolyDesc {
 /// list across graphs.
 pub fn user_shape_first_bind(name: &str) -> bool {
     use std::cell::RefCell;
-    use std::collections::HashSet;
+    use crate::common::fxhash::FxHashSet;
     if name == "custom" {
         return false; // the Lib/custom arm binds silently (shapes.c:3958)
     }
     thread_local! {
-        static USER_SHAPES: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+        static USER_SHAPES: RefCell<FxHashSet<String>> = RefCell::new(FxHashSet::default());
     }
     USER_SHAPES.with(|s| s.borrow_mut().insert(name.to_string()))
 }
