@@ -86,14 +86,12 @@ fi
 if [ -n "${SKIP_PERF_LINT:-}" ]; then
   log "SKIP_PERF_LINT=1 — perf-lint gate skipped"
 else
-  # L2 AST ratchet (tools/rust-perf-lint submodule): new violations or
-  # suppressions beyond perf-lint-baseline.json fail.  L1 strict clippy
-  # stays report-only until its burndown wave; the existing clippy leg
-  # above already enforces -D warnings at workspace level.
-  # The policy guard compares policy files against the merge-base; the
-  # first introduction of a policy file is a feature, not drift.
-  log "perf-lint gate (L2 enforce, strict ratchet)"
-  bash "$HERE/../judge/gates/perf-lint.sh" --mode enforce --tier strict --skip-clippy --baseline "$ROOT/perf-lint-baseline.json"
+  # Full L1 + L2 + L3 ratchet gate (tools/rust-perf-lint submodule):
+  # strict Clippy on graphviz-rs (with host exclusions in perf-lint.toml),
+  # relaxed Clippy on graphviz-rs-web, and L2 AST ratchet against
+  # perf-lint-baseline.json.
+  log "perf-lint gate (L1+L2+L3 enforce, all tiers)"
+  bash "$HERE/../judge/gates/perf-lint.sh" --mode enforce --tier all --baseline "$ROOT/perf-lint-baseline.json"
 fi
 
 log "done"

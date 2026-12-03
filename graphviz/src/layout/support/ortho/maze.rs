@@ -728,7 +728,7 @@ impl OsetKey for ChanLeaf {
 }
 
 /// `chancmpid` (ortho.c:250-262) — containment-equality.
-pub(crate) fn chancmpid(a: &(f64, f64), b: &(f64, f64)) -> i32 {
+pub(crate) fn chancmpid(a: (f64, f64), b: (f64, f64)) -> i32 {
     if a.0 > b.0 {
         if a.1 <= b.1 {
             return 0;
@@ -758,16 +758,16 @@ impl ChanSet {
         let key = chan.p;
         let ix = self.arena.len();
         self.arena.push(chan);
-        let cmp = |a: &(f64, f64), b: &(f64, f64)| chancmpid(a, b);
+        let cmp = |a: &(f64, f64), b: &(f64, f64)| chancmpid(*a, *b);
         if self.tree.insert(ChanLeaf { key, ix }, &cmp).is_err() {
             self.arena.pop(); // dtinsert returned the existing — free the new
         }
     }
 
     /// `dtmatch(chani->chans, &seg->p)` — the channel's arena index.
-    pub(crate) fn match_(&mut self, key: &(f64, f64)) -> Option<usize> {
-        let cmp = |a: &(f64, f64), b: &(f64, f64)| chancmpid(a, b);
-        self.tree.match_(key, &cmp)
+    pub(crate) fn match_(&mut self, key: (f64, f64)) -> Option<usize> {
+        let cmp = |a: &(f64, f64), b: &(f64, f64)| chancmpid(*a, *b);
+        self.tree.match_(&key, &cmp)
     }
 
 }
@@ -797,7 +797,7 @@ impl OsetKey for ItemLeaf {
 
 /// `dcmpid` (ortho.c:264-268) — the C `fcmp` sign comparison (NOT the
 /// epsilon one).
-fn dcmpid(a: &f64, b: &f64) -> i32 {
+fn dcmpid(a: f64, b: f64) -> i32 {
     if a < b {
         -1
     } else if a > b {
@@ -817,7 +817,7 @@ impl ChanDict {
 
     /// `addChan` (ortho.c:288-302).
     pub(crate) fn add_chan(&mut self, chan: Channel, j: f64) {
-        let cmp = |a: &f64, b: &f64| dcmpid(a, b);
+        let cmp = |a: &f64, b: &f64| dcmpid(*a, *b);
         // `dtmatch` returns the item's arena slot directly
         let item_ix = match self.tree.match_(&j, &cmp) {
             Some(item_ix) => item_ix,
@@ -848,14 +848,14 @@ impl ChanDict {
         coord: f64,
         p: (f64, f64),
     ) -> Result<(usize, usize), &'static str> {
-        let cmp = |a: &f64, b: &f64| dcmpid(a, b);
+        let cmp = |a: &f64, b: &f64| dcmpid(*a, *b);
         // ortho.c:388-390: `assert(chani)` then `assert(cp)` - the Err
         // carries the C expression whose assert fails (the reference
         // aborts on it)
         let Some(item_ix) = self.tree.match_(&coord, &cmp) else {
             return Err("chani");
         };
-        match self.arena[item_ix].chans.match_(&p) {
+        match self.arena[item_ix].chans.match_(p) {
             Some(ci) => Ok((item_ix, ci)),
             None => Err("cp"),
         }
@@ -1097,7 +1097,7 @@ impl PointDict {
     fn new(vert: bool) -> Self {
         PointDict { vert, entries: Vec::new() }
     }
-    fn cmp(&self, a: &Pt, b: &Pt) -> std::cmp::Ordering {
+    fn cmp(&self, a: Pt, b: Pt) -> std::cmp::Ordering {
         let dfp = |f1: f64, f2: f64| -> std::cmp::Ordering {
             let d = f1 - f2;
             if d < -partition::C_EPS {
@@ -1122,12 +1122,12 @@ impl PointDict {
     /// `dtmatch` — probe.
     fn get(&self, p: Pt) -> Option<usize> {
         self.entries
-            .binary_search_by(|(q, _)| self.cmp(q, &p))
+            .binary_search_by(|(q, _)| self.cmp(*q, p))
             .ok()
             .map(|at| self.entries[at].1)
     }
     fn insert(&mut self, p: Pt, np: usize) {
-        match self.entries.binary_search_by(|(q, _)| self.cmp(q, &p)) {
+        match self.entries.binary_search_by(|(q, _)| self.cmp(*q, p)) {
             Ok(_) => {}
             Err(at) => self.entries.insert(at, (p, np)),
         }
@@ -1136,7 +1136,7 @@ impl PointDict {
     /// stays under the limit (maze.c:390-411) — the in-order successor walk.
     fn scan(&self, from: Pt, limit: impl Fn(&Pt) -> bool) -> Vec<usize> {
         let mut out = Vec::new();
-        let Ok(mut at) = self.entries.binary_search_by(|(q, _)| self.cmp(q, &from)) else {
+        let Ok(mut at) = self.entries.binary_search_by(|(q, _)| self.cmp(*q, from)) else {
             return out;
         };
         while at < self.entries.len() {
@@ -1468,13 +1468,13 @@ mod oset_diff {
                 } else {
                     let v: f64 = line[2..].parse().expect("key");
                     if line.starts_with('i') {
-                        let new = t.insert(DLeaf(v, keys.len()), &|a, b| dcmpid(a, b)).is_ok();
+                        let new = t.insert(DLeaf(v, keys.len()), &|a, b| dcmpid(*a, *b)).is_ok();
                         if new {
                             keys.push(v);
                         }
                         out.push_str(if new { "insert new\n" } else { "insert dup\n" });
                     } else {
-                        out.push_str(if t.match_(&v, &|a, b| dcmpid(a, b)).is_some() {
+                        out.push_str(if t.match_(&v, &|a, b| dcmpid(*a, *b)).is_some() {
                             "match hit\n"
                         } else {
                             "match miss\n"
@@ -1501,13 +1501,13 @@ mod oset_diff {
                         it.next().expect("p2").parse::<f64>().expect("p2"),
                     );
                     if line.starts_with('i') {
-                        let new = t.insert(PLeaf(v, keys.len()), &|a, b| chancmpid(a, b)).is_ok();
+                        let new = t.insert(PLeaf(v, keys.len()), &|a, b| chancmpid(*a, *b)).is_ok();
                         if new {
                             keys.push(v);
                         }
                         out.push_str(if new { "insert new\n" } else { "insert dup\n" });
                     } else {
-                        out.push_str(if t.match_(&v, &|a, b| chancmpid(a, b)).is_some() {
+                        out.push_str(if t.match_(&v, &|a, b| chancmpid(*a, *b)).is_some() {
                             "match hit\n"
                         } else {
                             "match miss\n"

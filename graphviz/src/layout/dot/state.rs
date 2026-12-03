@@ -1919,13 +1919,13 @@ type GroupRows = Vec<(u32, u32, u32, u32)>;
 
 /// Group `rows` by their first field into [`EdgeLists`] holding the third
 /// (the root index).  A counting sort keeps the rows' order inside a group.
-fn group_by_tail(rows: GroupRows) -> EdgeLists {
+fn group_by_tail(rows: &[(u32, u32, u32, u32)]) -> EdgeLists {
     let mut maxk = 0u32;
-    for row in &rows {
+    for row in rows {
         maxk = maxk.max(row.0);
     }
     let mut starts = vec![0u32; maxk as usize + 2];
-    for row in &rows {
+    for row in rows {
         starts[row.0 as usize + 1] += 1;
     }
     for k in 1..starts.len() {
@@ -1933,7 +1933,7 @@ fn group_by_tail(rows: GroupRows) -> EdgeLists {
     }
     let mut flat = vec![0u32; rows.len()];
     let mut cursor = starts.clone();
-    for row in &rows {
+    for row in rows {
         flat[cursor[row.0 as usize] as usize] = row.2;
         cursor[row.0 as usize] += 1;
     }
@@ -1984,8 +1984,8 @@ fn build_sub_index(st: &DotState, g: &Graph, gi: GraphIx, pairs: &PairIndex) -> 
     out.sort_unstable();
     inn.sort_unstable();
     SubIndex {
-        out: group_by_tail(out),
-        inn: group_by_tail(inn),
+        out: group_by_tail(&out),
+        inn: group_by_tail(&inn),
         members,
     }
 }

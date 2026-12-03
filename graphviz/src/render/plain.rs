@@ -1234,7 +1234,7 @@ fn parse_html_label(text: &str) -> HtmlLabel {
                 return HtmlLabel::None;
             };
             pos = tagpos;
-            let Some(tbl) = p.parse_table(&mut pos, attrs) else {
+            let Some(tbl) = p.parse_table(&mut pos, &attrs) else {
                 return HtmlLabel::None;
             };
             return HtmlLabel::Tbl(Box::new(tbl));
@@ -1505,9 +1505,9 @@ impl<'a> HtmlParser<'a> {
     }
 
     /// `<TABLE ...>` bodies.
-    fn parse_table(&self, pos: &mut usize, attrs: Vec<(String, String)>) -> Option<HtmlTbl> {
+    fn parse_table(&self, pos: &mut usize, attrs: &[(String, String)]) -> Option<HtmlTbl> {
         let mut tbl = HtmlTbl {
-            data: html_data_from_attrs(&attrs),
+            data: html_data_from_attrs(attrs),
             rows: Vec::new(),
             cellborder: attrs
                 .iter()
@@ -1585,7 +1585,7 @@ impl<'a> HtmlParser<'a> {
                 return None;
             }
             *pos = tagpos;
-            let cell = self.parse_cell(pos, attrs, selfclosing)?;
+            let cell = self.parse_cell(pos, &attrs, selfclosing)?;
             row.push(cell);
         }
     }
@@ -1593,12 +1593,12 @@ impl<'a> HtmlParser<'a> {
     fn parse_cell(
         &self,
         pos: &mut usize,
-        attrs: Vec<(String, String)>,
+        attrs: &[(String, String)],
         selfclosing: bool,
     ) -> Option<HtmlCell> {
         let mut colspan = 1usize;
         let mut rowspan = 1usize;
-        for (k, v) in &attrs {
+        for (k, v) in attrs {
             match k.as_str() {
                 "colspan" => colspan = strtod_prefix(v).unwrap_or(1.0).max(1.0) as usize,
                 "rowspan" => rowspan = strtod_prefix(v).unwrap_or(1.0).max(1.0) as usize,
@@ -1631,7 +1631,7 @@ impl<'a> HtmlParser<'a> {
                 let mut tagpos = *pos;
                 let (_, _, attrs) = self.parse_tag(&mut tagpos)?;
                 *pos = tagpos;
-                let tbl = self.parse_table(pos, attrs)?;
+                let tbl = self.parse_table(pos, &attrs)?;
                 self.skip_close(pos, "td");
                 return Some(HtmlChild::Tbl(Box::new(tbl)));
             }

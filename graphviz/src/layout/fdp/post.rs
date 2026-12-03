@@ -176,7 +176,7 @@ pub(crate) fn gv_postprocess_fdp(
     }
 
     // ---- the attach ----
-    attach(g, st, post);
+    attach(g, st, &post);
     Ok(())
 }
 
@@ -204,7 +204,7 @@ fn preorder_clusters(
 }
 
 /// The emit-surface attach (the twopi pattern).
-fn attach(g: &mut Graph, st: &Fdp, post: crate::layout::neato::postproc::PostState) {
+fn attach(g: &mut Graph, st: &Fdp, post: &crate::layout::neato::postproc::PostState) {
     let n_nodes = post.nodes.len();
     let n_edges = post.edges.len();
     g.layout.pos = vec![None; n_nodes];

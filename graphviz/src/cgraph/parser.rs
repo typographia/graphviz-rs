@@ -688,7 +688,7 @@ impl<'a> Parser<'a> {
             return Ok(());
         }
         let first = match first_atom {
-            Some((name, html)) => Some(self.node_tail(name, html)?),
+            Some((name, html)) => Some(self.node_tail(&name, html)?),
             None => None,
         };
         self.simple(first)?;
@@ -759,10 +759,10 @@ impl<'a> Parser<'a> {
     /// `node : atom [':' atom [':' atom]] {appendnode}`.
     fn node(&mut self) -> Result<NodeItem, ParseError> {
         let (name, html) = self.atom_html()?;
-        self.node_tail(name, html)
+        self.node_tail(&name, html)
     }
 
-    fn node_tail(&mut self, name: String, html: bool) -> Result<NodeItem, ParseError> {
+    fn node_tail(&mut self, name: &str, html: bool) -> Result<NodeItem, ParseError> {
         let mut port = None;
         let mut sport = None;
         if self.cur == Tok::Colon {
@@ -779,7 +779,7 @@ impl<'a> Parser<'a> {
         // drawn odd id (which is what agnameof prints after the
         // end-of-parse clear).
         let id = {
-            let name = self.internal_name(IdKind::Node, &name);
+            let name = self.internal_name(IdKind::Node, name);
             let path = self.path();
             let before = self.g().iter_nodes().count();
             let id = self.g().add_node_html(&path, &name, html);
@@ -938,13 +938,13 @@ impl<'a> Parser<'a> {
             macroname = Some(name);
         }
         self.attrlist_required()?;
-        self.attrstmt_action(cat, macroname);
+        self.attrstmt_action(cat, macroname.as_deref());
         Ok(())
     }
 
     /// `attrstmt`'s action: warn about macros, declare the names, then publish
     /// each value as the default of the current (sub)graph.
-    fn attrstmt_action(&mut self, cat: AttrCat, macroname: Option<String>) {
+    fn attrstmt_action(&mut self, cat: AttrCat, macroname: Option<&str>) {
         if macroname.is_some() {
             // nomacros(): agwarningf("attribute macros not implemented") — no
             // trailing newline in the C format string.

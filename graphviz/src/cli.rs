@@ -1245,7 +1245,7 @@ fn layout_and_render(
 }
 
 /// Runs the `dot` CLI over `argv` (including `argv[0]`) and returns the exit code.
-pub fn run(argv: Vec<String>) -> i32 {
+pub fn run(argv: &[String]) -> i32 {
     // one invocation = one process: the neato family's process RNG streams
     // start at C's process-start state
     crate::common::rng::reset_process_streams();

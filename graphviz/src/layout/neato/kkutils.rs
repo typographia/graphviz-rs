@@ -138,9 +138,9 @@ pub fn compute_apsp_artificial_weights(graph: &mut [VtxData], n: usize) -> Vec<V
 }
 
 /// kkutils.c:125-139 — `fcmpf`: two indices compared by their `place` value.
-fn fcmpf(place: &[f32], a: &i32, b: &i32) -> i32 {
-    let d1 = place[*a as usize];
-    let d2 = place[*b as usize];
+fn fcmpf(place: &[f32], a: i32, b: i32) -> i32 {
+    let d1 = place[a as usize];
+    let d2 = place[b as usize];
     if d1 < d2 {
         -1
     } else if d1 > d2 {
@@ -155,7 +155,7 @@ fn fcmpf(place: &[f32], a: &i32, b: &i32) -> i32 {
 pub fn quicksort_placef(place: &[f32], ordering: &mut [i32], first: usize, last: usize) {
     if first < last {
         let slice = &mut ordering[first..=last];
-        crate::common::glibc_qsort::glibc_qsort(slice, |a, b| fcmpf(place, a, b));
+        crate::common::glibc_qsort::glibc_qsort(slice, |&a, &b| fcmpf(place, a, b));
     }
 }
 

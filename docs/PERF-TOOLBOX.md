@@ -9,7 +9,7 @@
 
 | 层 | 组件 | 在 graphviz-rs 的角色 |
 |---|---|---|
-| L1 | `config/{strict,relaxed}/clippy.toml` + 严格 clippy 旗标 | **report-only**（见下"分级与门禁强度"） |
+| L1 | `config/{strict,relaxed}/clippy.toml` + 严格/宽松 clippy 旗标 | **enforce（0 债务）**——经 `perf-lint.toml` 3 项策略排除后全量清零，CI 与 `ci.sh` 已切为全 enforce |
 | L2 | `tools/perf-lint`（syn AST 检查器，PERF001–019） | **enforce + 棘轮基线** —— CI 与 ci.sh 的门禁 |
 | L4 | `scripts/type-size-audit.sh` | 手动/夜间审计 |
 | L5 | `scripts/flamegraph.sh` + `scripts/perf-compare.sh` + `crates/alloc-probe` + `docs/PROFILING.md` | 剖析（本文件的 §2–§4） |
@@ -24,18 +24,19 @@ bash judge/gates/perf-lint.sh --self-test
 # 审计模式（摸底/复查；strict + relaxed 两层全扫，跳过 L1 clippy）
 bash judge/gates/perf-lint.sh --mode report --tier all --skip-clippy
 
-# 强门禁：任何新违例/新豁免即失败（现有 195 条冻结在基线里）
-bash judge/gates/perf-lint.sh --mode enforce --tier strict --skip-clippy \
+# 强门禁：L1（strict/relaxed Clippy）+ L2（AST 棘轮，172 条冻结基线）+ L3 自检全开
+bash judge/gates/perf-lint.sh --mode enforce --tier all \
      --baseline perf-lint-baseline.json
 ```
 
 - **分级**：`graphviz` 归 strict（整条引擎就是热路径），`web` 归 relaxed（wasm-bindgen
   薄边界，0 违例）——见根目录 `perf-lint.toml`。scope integrity 要求 workspace 每个
   member 都显式归类，新增 crate 不归类会直接 exit 2。
-- **棘轮基线**：`perf-lint-baseline.json` 冻结接入时的 195 条现状
-  （PERF012×140、PERF007×42、PERF009×5、PERF006×3、PERF008×2、PERF017×2、
-  PERF001×1）。此后**新增**违例或豁免 → gate 失败；**只还不增**（计数单调下降）
-  自动放行。整改波次按规则批量清债即可，基线跟着 `--write-baseline` 刷新。
+- **棘轮基线**：`perf-lint-baseline.json` 当前冻结 **172 条** L2 AST 现状（接入时
+  195 条 → 波次 4a 清除 `Box::leak`×2 与 `W5_DEBUG_*` 遗留探针后单调下调至 172：
+  PERF008 2→0、PERF012 140→120、PERF009 5→4）。此后**新增**违例或豁免 → gate 失败；
+  **只还不增**（计数单调下降）自动放行。整改波次按规则批量清债即可，基线跟着
+  `--write-baseline` 刷新。
 - **豁免**：行内 `// perf-lint:expect(RULE, reason = "...")` 记账不隐藏——以
   `<RULE>-SUPPRESSED` 伪条目进报告与基线，喷豁免本身就是可计数的回归。
   本仓库当前零豁免；若日后需要，再引入 `perf-lint-suppressions.json` 索引
@@ -52,28 +53,19 @@ bash judge/gates/perf-lint.sh --mode enforce --tier strict --skip-clippy \
   | `disallowed_types` | 150 | RefCell×146 已被 T11 六维审计的维度3完备盘点并定价（结论 "Nothing to remove"）；HashMap/HashSet 是 RULEBOOK §1 裁定（输出序路径用 cdt::Dict，其余合法）且 AST 层 PERF006/007 棘轮已覆盖 |
   | `allow_attributes` | 184 | 本仓的豁免机制是 graphviz/Cargo.toml 的 `[lints.clippy]` 表（D1 卫生波次，逐 lint 注释理由）——Cargo 表无法携带 reason 字符串，该 lint 与设计冲突。其下位的 `without_reason` **保留**（见下表） |
 
-  排除后的普查（`bash judge/lint-census.sh`）——L1 整改波次的真实工作清单。
-  波次一清掉 `allow_attributes_without_reason` 195 → 0；波次二清掉
-  `disallowed_macros` 47、`assigning_clones` 37、`format_push_string` 20、
-  `needless_borrows` 3；波次三清掉 `result_large_err` 1（`LayoutFailure::Nop`
-  载荷装箱，一次解决 ~170 处返回点并同步削减 1 条 `large_enum_variant`）、
-  `missing_const_for_thread_local` 6、`redundant_clone` 7、`ptr_arg` 4（含连带
-  2 处 routespl 切片化）、`collection_is_never_read` 2（移除 `spring_electrical`
-  中每轮白拷贝的 `xold` 与 `twopi` 中只写不读的 `comp_views`）。现余 **72 条去重**：
-
-  | lint | 去重数 | 首要整改面 |
-  |---|---|---|
-  | `disallowed_methods` | 20 | **Box::leak×2 是真发现**（circo/twopi 的泄漏式字符串）；env::var×18 逐站 allow/expect（C 的环境读取面） |
-  | `needless_pass_by_value` | 15 | 签名收 `&T`（机械，逐站确认调用面） |
-  | `trivially_copy_pass_by_ref` | 14 | ≤16B `Copy` 类型按值走寄存器 |
-  | `manual_memcpy` | 11 | 循环 → `copy_from_slice`（输出字节等价） |
-  | `needless_collect` | 9 | 中间集合 → 迭代器链 |
-  | `large_enum_variant` | 3 | 大变体装箱瘦身 |
+  排除后的普查（`bash judge/lint-census.sh`）已于 2026-12-03 **五波清零**（1276 →
+  396 → 199 → 93 → 72 → 52 → 29 → **0**），CI 与 `cross-validate/ci.sh` 已正式
+  升级为不带 `--skip-clippy` 的全量 `--tier all` 强门禁：
+  - 波次一：`allow_attributes_without_reason` 195 → 0（删 127 死属性、60 处 reason 转正/补全、4 处 expect、2 处已失效 landed-ahead 模块允许退场）
+  - 波次二：`disallowed_macros` 47、`assigning_clones` 37、`format_push_string` 20 清零
+  - 波次三：`result_large_err` 171 发射点（装箱 `LayoutFailure::Nop`）、`missing_const_for_thread_local` 6、`redundant_clone` 7、`ptr_arg` 4+2、`collection_is_never_read` 2（删死分配 `xold`/`comp_views`）清零
+  - 波次四a：根除 `circo`/`twopi` 2 处真实 `Box::leak`、清理 17 处遗留 `W5_DEBUG_*` 探针并撤回 6 个模块级放行（仅 `cli.rs` 与 `safefile` 保留 `#[expect]`），同步将 L2 基线单调下调 195 → 172
+  - 波次四b：装箱 3 个大枚举（`PortIds` 320→16B、`CandidateSource` 224→32B、`ObjRef` 128→56B）、消除 9 处循环/BFS `needless_collect`、11 处 `copy_from_slice`
+  - 波次五：`trivially_copy_pass_by_ref` 14、`needless_pass_by_value` 15（含 `layout_and_adjust` 消 3 次 `Scope::clone`）与 `web` 2 处 `format_push_string` 清零
 
   现有 `cargo clippy --all-targets -- -D warnings` 腿**不受影响**（gate 用
   `CLIPPY_CONF_DIR` 指向 submodule 配置，与裸 clippy 完全隔离；这也是本仓库
-  **不放**根 `clippy.toml` 的原因——它会把阈值泄漏进裸 clippy 腿）。普查清零后
-  将 `--skip-clippy` 升级为全 enforce。
+  **不放**根 `clippy.toml` 的原因——它会把阈值泄漏进裸 clippy 腿）。
 
 ## 2. CPU 火焰图（L5）
 

@@ -100,9 +100,9 @@ because the optional `alloc-stats` dependency resolves into it). The gate and
 recipes live in [docs/PERF-TOOLBOX.md](docs/PERF-TOOLBOX.md); the short form:
 
 ```bash
-bash judge/gates/perf-lint.sh --mode report --tier all --skip-clippy   # audit
-bash judge/gates/perf-lint.sh --mode enforce --tier strict --skip-clippy \
-     --baseline perf-lint-baseline.json                                # ratchet gate (ci.sh leg 5, CI)
+bash judge/gates/perf-lint.sh --mode report --tier all                 # audit (L1+L2+L3)
+bash judge/gates/perf-lint.sh --mode enforce --tier all \
+     --baseline perf-lint-baseline.json                                # full L1+L2+L3 gate (ci.sh leg 5, CI)
 bash tools/rust-perf-lint/scripts/flamegraph.sh -o profile-out/cpu \
      -- target/perf/dot -Tsvg -o /dev/null bench.gv                    # CPU flamegraph
 cargo build -p graphviz-rs --features alloc-stats --profile perf

@@ -38,13 +38,12 @@ jobs:
         run: cargo test -p graphviz-rs-web
       - name: clippy
         run: cargo clippy --all-targets -- -D warnings
-      # L2 perf-lint ratchet gate (tools/rust-perf-lint): new AST violations
-      # or suppressions beyond perf-lint-baseline.json fail the job.  L1
-      # strict clippy stays report-only until its burndown wave (the
-      # --skip-clippy leg above already covers -D warnings at workspace
-      # level); see docs/PERF-TOOLBOX.md.
+      # L1 + L2 + L3 perf-lint ratchet gate (tools/rust-perf-lint): enforces
+      # strict Clippy on graphviz-rs (after host exclusions in perf-lint.toml),
+      # relaxed Clippy on graphviz-rs-web, and L2 AST ratchet against
+      # perf-lint-baseline.json.  See docs/PERF-TOOLBOX.md.
       - name: perf-lint gate
-        run: bash judge/gates/perf-lint.sh --mode enforce --tier strict --skip-clippy --baseline perf-lint-baseline.json
+        run: bash judge/gates/perf-lint.sh --mode enforce --tier all --baseline perf-lint-baseline.json
 
   wasm:
     name: wasm32 build + size budget

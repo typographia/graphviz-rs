@@ -232,7 +232,7 @@ struct PointSet {
 /// `cmppair` (pointset.c:24-38) — x then y, no tolerance.  The cell values
 /// are integer-valued doubles (rounded/CVAL'd), so NaN never reaches the
 /// comparator; the `<`/`>` arms are transcribed directly.
-fn cmppair(a: &Pt, b: &Pt) -> std::cmp::Ordering {
+fn cmppair(a: Pt, b: Pt) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     if a.0 > b.0 {
         return Ordering::Greater;
@@ -257,7 +257,7 @@ impl PointSet {
 
     /// `dtsearch` position (binary, by `cmppair`).
     fn position(&self, pt: Pt) -> Result<usize, usize> {
-        self.pts.binary_search_by(|probe| cmppair(probe, &pt))
+        self.pts.binary_search_by(|&probe| cmppair(probe, pt))
     }
 
     /// `insertPS` (pointset.c:60-69): a duplicate keeps the stored entry

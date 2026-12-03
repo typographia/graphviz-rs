@@ -191,7 +191,7 @@ fn neato_layout_inner(
 
     // :1437 — gv_postprocess(g, !noTranslate); :1439 — PSinputscale restored
     // (the global is unchanged in the port — the engine never writes it)
-    postprocess(g, ctx, !no_translate, edge_type, single_outcome, &coords, &router_tables, &outcomes, &cluster_paths, &pos_inches)?;
+    postprocess(g, ctx, !no_translate, edge_type, single_outcome.as_ref(), &coords, &router_tables, &outcomes, &cluster_paths, &pos_inches)?;
     let _ = &outcomes;
     Ok(())
 }
@@ -1466,7 +1466,7 @@ fn layout_and_adjust(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
     streams: &mut ProcessStreams,
-    scope: Scope,
+    scope: &Scope,
     layout_mode: i32,
     model: i32,
     am: &AdjustData,
@@ -1480,7 +1480,7 @@ fn layout_and_adjust(
     // adjust family; the ND_id view is rebuilt for the walk
     let nlist = scope.nodes(g);
     let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map(|&n| st0.pos[n].clone()).collect();
-    run_adjust(g, &scope, &st, am, &mut pos_by_id, &nlist, ctx, tables)?;
+    run_adjust(g, scope, &st, am, &mut pos_by_id, &nlist, ctx, tables)?;
     for (i, &n) in nlist.iter().enumerate() {
         st0.pos[n].clone_from(&pos_by_id[i]);
     }
@@ -1526,7 +1526,7 @@ fn pack_path(
             crate::layout::support::ccomps::node_induce(g, &comp.path, &comp.members, None);
             let scope = scope_from_path(g, &comp.path);
             // :1393-1394 — neatoLayout(g, gc, …) + removeOverlapWith(gc, &am)
-            layout_and_adjust(g, ctx, streams, scope.clone(), layout_mode, model, am, ndim, &mut st0, router_tables)?;
+            layout_and_adjust(g, ctx, streams, &scope, layout_mode, model, am, ndim, &mut st0, router_tables)?;
             // :1395 — setEdgeType(gc, EDGETYPE_LINE) — a SECOND store on the
             // component (the entry's ran on the root; C re-runs it here per
             // component, same args, same result)
@@ -1730,7 +1730,7 @@ fn pack_path(
     } else {
         // :1410-1415 — the whole graph, once, WITHOUT packing
         let root_scope = Scope::root(g);
-        layout_and_adjust(g, ctx, streams, root_scope.clone(), layout_mode, model, am, ndim, &mut st0, router_tables)?;
+        layout_and_adjust(g, ctx, streams, &root_scope, layout_mode, model, am, ndim, &mut st0, router_tables)?;
         let outcome = geometry_stage(g, &root_scope, &mut router_tables, &mut coords, no_translate, edge_type, &mut st0, &mut ctx.diagnostics)?;
         // :1415 — compute_bb(g) (utils.c:633-691) over the routed geometry,
         // REPLACING the router's grown box: C rebuilds GD_bb from the node
@@ -1805,7 +1805,7 @@ fn single_path(
     outcomes: &mut Vec<crate::layout::neato::engine::GeometryOutcome>,
 ) -> Result<(), LayoutFailure> {
     let scope = Scope::root(g);
-    layout_and_adjust(g, ctx, streams, scope.clone(), layout_mode, model, am, ndim, &mut st0, router_tables)?;
+    layout_and_adjust(g, ctx, streams, &scope, layout_mode, model, am, ndim, &mut st0, router_tables)?;
     // :1433 — addZ(g); the solver wrote ND_pos, so the z harvest reads the
     // positions' third axis (addZ's own read)
     sync_z(&mut st0);
@@ -1867,7 +1867,7 @@ fn postprocess(
     ctx: &mut LayoutCtx,
     allow_translation: bool,
     edge_type: u16,
-    outcome: Option<GeometryOutcome>,
+    outcome: Option<&GeometryOutcome>,
     coords: &[Pt],
     tables: &crate::layout::neato::router::RouterTables,
     all_outcomes: &[GeometryOutcome],
@@ -1896,7 +1896,7 @@ fn postprocess(
     let mut tail_label_set: Vec<bool> = vec![false; n_edges];
     let mut label_pos: Vec<Option<Pt>> = (0..n_edges).map(|_| None).collect();
     let mut label_set: Vec<bool> = vec![false; n_edges];
-    for outcome in all_outcomes.iter().chain(outcome.iter()) {
+    for outcome in all_outcomes.iter().chain(outcome) {
         for (ei, spl) in outcome.splines.iter().enumerate() {
             if ei < splines.len() && splines[ei].is_none() {
                 splines[ei].clone_from(&spl);

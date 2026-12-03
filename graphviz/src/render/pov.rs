@@ -76,7 +76,7 @@ pub fn render_pov(graph: &Graph, rich: &RichResult, w: &mut dyn io::Write) -> io
 }
 
 /// POV_COLOR_RGB: the four components as rgb<...> plus the transparency.
-fn rgb(c: &[u8; 4], transparency: f64) -> String {
+fn rgb(c: [u8; 4], transparency: f64) -> String {
     format!(
         "rgb<{}, {}, {}> transmit {}",
         f93(c[0] as f64 / 256.0),
@@ -218,8 +218,8 @@ right x * image_width / image_height\n         angle {}\n}}\n",
                 };
                 format!("{name} transmit {}", fmt_f(transparency, 3))
             }
-            (Paint::Rgba(c), _) => rgb(c, transparency),
-            (_, Some(color::GvColor::Rgba(c))) => rgb(&c, transparency),
+            (Paint::Rgba(c), _) => rgb(*c, transparency),
+            (_, Some(color::GvColor::Rgba(c))) => rgb(c, transparency),
             (Paint::Str(s), None) => format!("{s} transmit {}", fmt_f(transparency, 3)),
         };
         format!("pigment {{ color {c} }}\n")

@@ -611,7 +611,7 @@ fn draw_straight_pass(
                     to_virt,
                     concentrate,
                     splines,
-                    Some(SelfArcLabels {
+                    Some(&SelfArcLabels {
                         label_pos,
                         label_set,
                         head_label_pos,
@@ -1284,7 +1284,7 @@ fn spline_edges_obstacle(
                     &to_virt,
                     concentrate,
                     splines,
-                    Some(SelfArcLabels {
+                    Some(&SelfArcLabels {
                         label_pos: &label_pos,
                         label_set: &label_set,
                         head_label_pos: &head_label_pos,
@@ -1497,7 +1497,7 @@ pub(crate) fn self_arcs(
     to_virt: &[Option<usize>],
     concentrate: bool,
     splines: &std::cell::RefCell<Vec<Option<Spline>>>,
-    labels: Option<SelfArcLabels<'_>>,
+    labels: Option<&SelfArcLabels<'_>>,
 ) {
     // the chain: the members whose leader is ei (including ei), in ED_to_virt
     // order — C's `edges[i] = e; e = ED_to_virt(e)` walk
@@ -1580,7 +1580,7 @@ pub(crate) fn self_arcs(
         if let Some(pos) = arcs[k].label_pos {
             if let Some(l) = crate::layout::support::nodeinit::common_init_edge_labels(g, m).0 {
                 *bb = crate::common::postproc::add_label_bb(*bb, pos, l.dimen, false);
-                if let Some(labels) = &labels {
+                if let Some(labels) = labels {
                     labels.label_pos.borrow_mut()[m] = Some(pos);
                     labels.label_set.borrow_mut()[m] = true;
                 }
@@ -1588,7 +1588,7 @@ pub(crate) fn self_arcs(
         }
         // makePortLabels(e) — the {head,tail}label half (labelangle/
         // labeldistance gated); the routed spline is the one just installed
-        if let Some(labels) = &labels {
+        if let Some(labels) = labels {
             if let Some(spl) = splines.borrow().get(m).and_then(|s| s.as_ref()) {
                 let routed = Spline { list: spl.list.clone(), bb: ((0.0, 0.0), (0.0, 0.0)) };
                 let (hp, hs, tp2, ts) = make_port_labels(g, m, &routed, bb);

@@ -4191,7 +4191,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
         &nodes,
         &edges,
         &page,
-        bg,
+        bg.as_ref(),
         &base_prefix,
         &cluster_paths,
         &cluster_draws,
@@ -4503,7 +4503,7 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
         &nodes,
         &edges,
         &page,
-        bg,
+        bg.as_ref(),
         &base_prefix,
         &graph.layout.cluster_paths,
         &cluster_draws,
@@ -4904,7 +4904,7 @@ fn emit_clusters_prims(
                 round_corners(
                     &mut children,
                     &af,
-                    rstyle,
+                    &rstyle,
                     PolyStyle {
                         rounded: true,
                         ..Default::default()
@@ -6162,9 +6162,8 @@ fn mk_pts(b: ((f64, f64), (f64, f64)), border: u8) -> [Pt; 4] {
 /// diagonals, the Bézier-rounded perimeter, or one of the `option.shape`
 /// figures.  `style` is the object state the primitives draw with (fill,
 /// pen color, penwidth, pen); `af` is the polygon's vertex ring.
-fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: Style, st: PolyStyle, filled: bool) {
+fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, filled: bool) {
     let sides = af.len();
-    let style = &style;
     // C's dispatch priority (shapes.c:722-732): diagonals, then a shape
     // mode, then rounded — a `style=rounded` on a shape-mode template keeps
     // the shape's own outline.
@@ -7502,7 +7501,7 @@ fn emit_node_prims(
                         style: shape_style(),
                     });
                 } else if special_corners(poly_style) {
-                    round_corners(&mut out, &pts, shape_style(), poly_style, filled);
+                    round_corners(&mut out, &pts, &shape_style(), poly_style, filled);
                 } else {
                     out.push(Prim::Polygon {
                         pts,
@@ -7578,7 +7577,7 @@ fn emit_node_prims(
             // goes through round_corners on the box's four corners
             if special_corners(poly_style) {
                 let af = [ll, (ur.0, ll.1), ur, (ll.0, ur.1)];
-                round_corners(&mut out, &af, style, poly_style, filled);
+                round_corners(&mut out, &af, &style, poly_style, filled);
             } else {
                 out.push(Prim::Polygon {
                     pts: vec![ll, (ll.0, ur.1), ur, (ur.0, ll.1)],
@@ -7978,7 +7977,7 @@ fn do_border(
         round_corners(
             out,
             &mk_pts(b, dp.border),
-            style,
+            &style,
             PolyStyle {
                 rounded: true,
                 ..PolyStyle::default()
@@ -8539,7 +8538,7 @@ fn emit_html_tbl(
             round_corners(
                 tbl_out,
                 &mk_pts(pts, tbl.data.border),
-                style,
+                &style,
                 PolyStyle {
                     rounded: true,
                     ..PolyStyle::default()
@@ -8691,7 +8690,7 @@ fn emit_html_cell(
             round_corners(
                 cell_out,
                 &mk_pts(pts, cell.data.border),
-                style,
+                &style,
                 PolyStyle {
                     rounded: true,
                     ..PolyStyle::default()
@@ -9900,7 +9899,7 @@ fn emit_layer_pages(
     nodes: &[NodeRt],
     edges: &[EdgeRt],
     page: &PageInfo,
-    bg: Option<(Paint, Paint, Option<Gradient>)>,
+    bg: Option<&(Paint, Paint, Option<Gradient>)>,
     base_prefix: &[Prim],
     cluster_paths: &[Vec<usize>],
     cluster_draws: &[ClusterDraw],
@@ -9933,7 +9932,7 @@ fn emit_layer_pages(
             nodes,
             edges,
             page.clip,
-            bg.clone(),
+            bg.cloned(),
             prefix,
             target,
             Some(&sel),

@@ -609,7 +609,7 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
     // :294 — dotneato_postprocess(g) = gv_postprocess(g, 1): ALWAYS, on
     // the empty graph too
     let merged = merge_outcomes(g, &outcomes);
-    build_post_and_attach(g, ctx, merged, edge_type, &tables, &coords, root_label)?;
+    build_post_and_attach(g, ctx, &merged, edge_type, &tables, &coords, root_label)?;
     Ok(())
 }
 
@@ -865,7 +865,7 @@ struct Merged {
 fn build_post_and_attach(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
-    merged: Merged,
+    merged: &Merged,
     edge_type: u16,
     tables: &RouterTables,
     coords: &[Pt],

@@ -27,6 +27,6 @@ pub const VERSION: &str = "16.1.0";
 pub const BUILD_DATE: &str = "20260904.0139";
 
 /// CLI entry point; returns the process exit code.
-pub fn run(argv: Vec<String>) -> i32 {
+pub fn run(argv: &[String]) -> i32 {
     cli::run(argv)
 }

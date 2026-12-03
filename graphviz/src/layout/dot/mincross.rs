@@ -961,7 +961,7 @@ fn do_ordering_node(
     // distinct chain edges of distinct originals (one fast edge per
     // original per node), so the keys are distinct and the unstable
     // qsort's tie behavior is unobservable (report order_analysis).
-    sortlist.sort_by(|a, b| edgeidcmpf(st, a, b));
+    sortlist.sort_by(|&a, &b| edgeidcmpf(st, a, b));
     for k in 1..sortlist.len() {
         let f = sortlist[k];
         let e = sortlist[k - 1];
@@ -2649,8 +2649,8 @@ fn ncross(mcc: &mut Mcc, st: &mut DotState) -> i64 {
 
 /// `ordercmpf` (mincross.c:1561-1571) — the qsort comparator of
 /// `medians` (mincross.c:1645).
-fn ordercmpf(i0: &i32, i1: &i32) -> std::cmp::Ordering {
-    i0.cmp(i1)
+fn ordercmpf(i0: i32, i1: i32) -> std::cmp::Ordering {
+    i0.cmp(&i1)
 }
 
 // `nodeposcmpf` (mincross.c:1671-1681, restore_best's qsort comparator on
@@ -2662,8 +2662,8 @@ fn ordercmpf(i0: &i32, i1: &i32) -> std::cmp::Ordering {
 /// `do_ordering_node` (mincross.c:466), on AGSEQ.  Fast edges inherit the
 /// original's AGSEQ (fastgr.c:143), so the port compares
 /// `seq_of = to_orig.unwrap_or(e)`.
-fn edgeidcmpf(st: &DotState, e0: &EdgeIx, e1: &EdgeIx) -> std::cmp::Ordering {
-    seq_of(st, *e0).cmp(&seq_of(st, *e1))
+fn edgeidcmpf(st: &DotState, e0: EdgeIx, e1: EdgeIx) -> std::cmp::Ordering {
+    seq_of(st, e0).cmp(&seq_of(st, e1))
 }
 
 /// `flat_mval` (mincross.c:1582-1609): calculate an mval for nodes with no
@@ -2764,7 +2764,7 @@ fn medians(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx, r0: i32, r1: i32) -> b
                 // qsort(list, j, sizeof(int), ordercmpf) — ordercmpf
                 // (mincross.c:1561) on ints; equal keys are
                 // indistinguishable, so the unstable sort is faithful
-                mcc.ti_list[..j].sort_unstable_by(ordercmpf);
+                mcc.ti_list[..j].sort_unstable_by(|&a, &b| ordercmpf(a, b));
                 if j % 2 == 1 {
                     *Mcc::mval(st, n0) = mcc.ti_list[j / 2] as f64;
                 } else {
@@ -3137,8 +3137,8 @@ mod gate_tests {
     /// that shape, hence this direct pin.
     #[test]
     fn ordercmpf_sorts_ascending() {
-        assert_eq!(ordercmpf(&1, &2), Ordering::Less);
-        assert_eq!(ordercmpf(&2, &1), Ordering::Greater);
-        assert_eq!(ordercmpf(&2, &2), Ordering::Equal);
+        assert_eq!(ordercmpf(1, 2), Ordering::Less);
+        assert_eq!(ordercmpf(2, 1), Ordering::Greater);
+        assert_eq!(ordercmpf(2, 2), Ordering::Equal);
     }
 }

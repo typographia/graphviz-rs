@@ -84,10 +84,10 @@ fn d2i(v: f64) -> i32 {
 
 /// `distX`/`distY` (constraint.c:69-77): the average box extent, C integer
 /// division.
-fn dist_x(a: &Box4, b: &Box4) -> i32 {
+fn dist_x(a: Box4, b: Box4) -> i32 {
     ((a.2 - a.0) + (b.2 - b.0)) / 2
 }
-fn dist_y(a: &Box4, b: &Box4) -> i32 {
+fn dist_y(a: Box4, b: Box4) -> i32 {
     ((a.3 - a.1) + (b.3 - b.1)) / 2
 }
 
@@ -107,11 +107,11 @@ fn intersect_x0(p: &Item, q: &Item) -> bool {
     if p.bb.3 < q.bb.1 {
         return true; // but the boxes don't really overlap
     }
-    let ydelta = dist_y(&p.bb, &q.bb) - (q.pos.1 - p.pos.1);
+    let ydelta = dist_y(p.bb, q.bb) - (q.pos.1 - p.pos.1);
     let xdelta = if q.pos.0 >= p.pos.0 {
-        dist_x(&p.bb, &q.bb) - (q.pos.0 - p.pos.0)
+        dist_x(p.bb, q.bb) - (q.pos.0 - p.pos.0)
     } else {
-        dist_x(&p.bb, &q.bb) - (p.pos.0 - q.pos.0)
+        dist_x(p.bb, q.bb) - (p.pos.0 - q.pos.0)
     };
     ydelta <= xdelta
 }
@@ -124,11 +124,11 @@ fn intersect_y0(p: &Item, q: &Item) -> bool {
     if p.bb.2 < q.bb.0 {
         return true; // but the boxes don't really overlap
     }
-    let xdelta = dist_x(&p.bb, &q.bb) - (q.pos.0 - p.pos.0);
+    let xdelta = dist_x(p.bb, q.bb) - (q.pos.0 - p.pos.0);
     let ydelta = if q.pos.1 >= p.pos.1 {
-        dist_y(&p.bb, &q.bb) - (q.pos.1 - p.pos.1)
+        dist_y(p.bb, q.bb) - (q.pos.1 - p.pos.1)
     } else {
-        dist_y(&p.bb, &q.bb) - (p.pos.1 - q.pos.1)
+        dist_y(p.bb, q.bb) - (p.pos.1 - q.pos.1)
     };
     xdelta <= ydelta
 }
@@ -151,7 +151,7 @@ fn intersects(kind: Intersect, p: &Item, q: &Item) -> bool {
 }
 
 /// `OVERLAP` (geom.h:48): the inclusive box test.
-fn overlaps_pair(a: &Box4, b: &Box4) -> bool {
+fn overlaps_pair(a: Box4, b: Box4) -> bool {
     a.2 >= b.0 && b.2 >= a.0 && a.3 >= b.1 && b.3 >= a.1
 }
 
@@ -159,7 +159,7 @@ fn overlaps_pair(a: &Box4, b: &Box4) -> bool {
 fn any_overlap(items: &[Item]) -> bool {
     for i in 0..items.len().saturating_sub(1) {
         for j in i + 1..items.len() {
-            if overlaps_pair(&items[i].bb, &items[j].bb) {
+            if overlaps_pair(items[i].bb, items[j].bb) {
                 return true;
             }
         }
@@ -447,7 +447,7 @@ fn mk_constraint_g(
     items: &[Item],
     order: &[usize],
     kind: Intersect,
-    dist: fn(&Box4, &Box4) -> i32,
+    dist: fn(Box4, Box4) -> i32,
 ) -> (CGraph, Vec<usize>) {
     let mut cg = CGraph::new();
     let mut cnode = vec![0usize; items.len()];
@@ -481,7 +481,7 @@ fn mk_constraint_g(
                 continue;
             }
             if intersects(kind, &items[i], &items[j]) {
-                deltas.push((i, j, dist(&items[i].bb, &items[j].bb)));
+                deltas.push((i, j, dist(items[i].bb, items[j].bb)));
             }
         }
     }
@@ -501,7 +501,7 @@ fn mk_nconstraint_g(
     items: &[Item],
     order: &[usize],
     kind: Intersect,
-    dist: fn(&Box4, &Box4) -> i32,
+    dist: fn(Box4, Box4) -> i32,
     has_edge: &dyn Fn(usize, usize) -> bool,
 ) -> (CGraph, Vec<usize>) {
     let mut cg = CGraph::new();
@@ -512,7 +512,7 @@ fn mk_nconstraint_g(
     for (pos, &i) in order.iter().enumerate() {
         for &j in &order[pos + 1..] {
             if intersects(kind, &items[i], &items[j]) {
-                let delta = dist(&items[i].bb, &items[j].bb);
+                let delta = dist(items[i].bb, items[j].bb);
                 let e = cg.edge(cnode[i], cnode[j]);
                 cg.st.edge[e].minlen = delta;
                 cg.st.edge[e].weight = 1;
@@ -532,7 +532,7 @@ fn constrain(
     items: &mut [Item],
     order: &[usize],
     kind: Intersect,
-    dist: fn(&Box4, &Box4) -> i32,
+    dist: fn(Box4, Box4) -> i32,
     ortho: bool,
     axis: u8, // 0 = x, 1 = y
     has_edge: &dyn Fn(usize, usize) -> bool,

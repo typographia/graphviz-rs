@@ -825,11 +825,11 @@ fn make_self_arcs(
         // (:209-214) — makeSelfEdge(edges1, 1, …): the CONCENTRATE arm
         // collapses the chain to its LEADER (the twins keep no splines)
         let (beziers, positions) = self_edge_dispatch(g, rows, &chain[..1], nodesep, bb);
-        install_self_arcs(g, rows, &chain[..1], beziers, positions, ed_spl, bb, out);
+        install_self_arcs(g, rows, &chain[..1], &beziers, &positions, ed_spl, bb, out);
     } else {
         // (:215-224) — makeSelfEdge(edges, cnt, …) over the whole chain
         let (beziers, positions) = self_edge_dispatch(g, rows, chain, nodesep, bb);
-        install_self_arcs(g, rows, chain, beziers, positions, ed_spl, bb, out);
+        install_self_arcs(g, rows, chain, &beziers, &positions, ed_spl, bb, out);
     }
 }
 
@@ -838,8 +838,8 @@ fn install_self_arcs(
     g: &Graph,
     rows: &mut Tables,
     chain: &[usize],
-    beziers: Vec<Bezier>,
-    positions: Vec<Option<Pt>>,
+    beziers: &[Bezier],
+    positions: &[Option<Pt>],
     ed_spl: &mut [Option<Bezier>],
     bb: &mut (Pt, Pt),
     out: &mut SplineOut,

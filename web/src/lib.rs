@@ -9,6 +9,7 @@
 //! requirement (compile for `wasm32-unknown-unknown` + native tests over the
 //! same function; `wasm-bindgen-test` stays optional).
 
+use std::fmt::Write;
 use wasm_bindgen::prelude::*;
 
 /// Returns the ported Graphviz version.
@@ -129,17 +130,19 @@ fn layout_error_text(e: &graphviz::gvc::LayoutFailure) -> String {
         graphviz::gvc::LayoutFailure::Nop(nop) => {
             let mut text = String::new();
             for (node, pos) in &nop.bad_pos {
-                text.push_str(&format!(
-                    "Error: node {node}, position {pos}, expected two doubles\n"
-                ));
+                let _ = writeln!(
+                    text,
+                    "Error: node {node}, position {pos}, expected two doubles"
+                );
             }
             // `port_warnings` (the CLI's `Warning: node …, port …` lines) are
             // deliberately not part of the error text — see the convert docs
             if let Some((node, graph)) = &nop.no_pos {
-                text.push_str(&format!(
+                let _ = writeln!(
+                    text,
                     "Error: node {node} in graph {graph} has no position\n\
-                     as required by the -n flag\n"
-                ));
+                     as required by the -n flag"
+                );
             }
             text
         }

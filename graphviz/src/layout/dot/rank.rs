@@ -681,7 +681,7 @@ fn install_edge_up(g: &mut Graph, st: &mut DotState, gi: GraphIx, edge: EdgeIx) 
     let mut cur = gi;
     loop {
         let path = st.graph(cur).path.clone();
-        if holds_edge(g, &path, &tail, &head, &key) {
+        if holds_edge(g, &path, tail, head, &key) {
             return;
         }
         st.touch_model(cur); // the enumeration index
@@ -693,11 +693,11 @@ fn install_edge_up(g: &mut Graph, st: &mut DotState, gi: GraphIx, edge: EdgeIx) 
     }
 }
 
-fn holds_edge(g: &Graph, path: &[usize], tail: &VNodeId, head: &VNodeId, key: &str) -> bool {
+fn holds_edge(g: &Graph, path: &[usize], tail: VNodeId, head: VNodeId, key: &str) -> bool {
     g.subgraph(path)
         .edges
         .iter()
-        .any(|e| e.tail == *tail && e.head == *head && e.key == key)
+        .any(|e| e.tail == tail && e.head == head && e.key == key)
 }
 
 /// `agcontains(GD_clust(par)[i], n)` — the membership probe.

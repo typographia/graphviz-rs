@@ -127,10 +127,10 @@ fn insert(h: &mut PairHeap, edge: Pair, rng: &mut GlibcRand) {
 
 /// closest.c:139-151 — the gv_sort comparator (8-byte `size_t` elements
 /// ordered by the `place` doubles; ties 0).
-fn cmp(x: &usize, y: &usize, place: &[f64]) -> i32 {
-    if place[*x] < place[*y] {
+fn cmp(x: usize, y: usize, place: &[f64]) -> i32 {
+    if place[x] < place[y] {
         -1
-    } else if place[*x] > place[*y] {
+    } else if place[x] > place[y] {
         1
     } else {
         0
@@ -152,7 +152,7 @@ fn find_closest_pairs(
 
     // Order the nodes according to their place — THE W5 qsort site
     let mut ordering: Vec<usize> = (0..n).collect();
-    glibc_qsort::glibc_qsort(&mut ordering, |x: &usize, y: &usize| cmp(x, y, place));
+    glibc_qsort::glibc_qsort(&mut ordering, |&x: &usize, &y: &usize| cmp(x, y, place));
     let mut inv_ordering = vec![0usize; n];
     for i in 0..n {
         inv_ordering[ordering[i]] = i;

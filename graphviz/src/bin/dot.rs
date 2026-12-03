@@ -10,7 +10,8 @@
 static GLOBAL: alloc_probe::CountingAlloc = alloc_probe::CountingAlloc;
 
 fn main() {
-    let code = graphviz::run(std::env::args().collect());
+    let args: Vec<String> = std::env::args().collect();
+    let code = graphviz::run(&args);
     #[cfg(feature = "alloc-stats")]
     alloc_probe::print_stats_if_env("DOT_ALLOC_STATS");
     std::process::exit(code);
