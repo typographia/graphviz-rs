@@ -52,17 +52,22 @@ bash judge/gates/perf-lint.sh --mode enforce --tier strict --skip-clippy \
   | `disallowed_types` | 150 | RefCell×146 已被 T11 六维审计的维度3完备盘点并定价（结论 "Nothing to remove"）；HashMap/HashSet 是 RULEBOOK §1 裁定（输出序路径用 cdt::Dict，其余合法）且 AST 层 PERF006/007 棘轮已覆盖 |
   | `allow_attributes` | 184 | 本仓的豁免机制是 graphviz/Cargo.toml 的 `[lints.clippy]` 表（D1 卫生波次，逐 lint 注释理由）——Cargo 表无法携带 reason 字符串，该 lint 与设计冲突。其下位的 `without_reason` **保留**（见下表） |
 
-  排除后的普查（`bash judge/lint-census.sh`，2026-12-03，**396 条去重**）——这
-  是 L1 整改波次的真实工作清单，逐条可修或可 `#[expect(reason)]`：
+  排除后的普查（`bash judge/lint-census.sh`）——L1 整改波次的真实工作清单。
+  **2026-12-03 波次一（allow 卫生）已清账**：`allow_attributes_without_reason`
+  195 → **0**（108 个表覆盖死属性删除；16 条尾注注释逐字转正为 reason；36 条类级
+  reason；8 处模块级内层 reason；4 处 `allow` → `expect(reason)`——eq_op 复现 C
+  死码、approx_constant 截断字面量两个自过期站点；两个 landed-ahead 模块的
+  `#![expect(dead_code)]` 罚钩立即兑现（模块已无死码）→ 属性直接退场）。顺手修掉
+  master 既有的 3 处 `needless_borrows`，裸 clippy 门禁首次本地全绿。现余
+  **199 条去重**：
 
   | lint | 去重数 | 首要整改面 |
   |---|---|---|
-  | `allow_attributes_without_reason` | 195 | 行内裸 allow → `#[expect(reason)]` 迁移（允许机制保留，理由必须上字符串） |
   | `disallowed_macros` | 47 | eprintln×42 + eprint×5——stderr 是 C 等价产物（RULEBOOK §1），逐站 `expect(reason = "C stderr parity")`；热循环内 stderr 已由 AST PERF012 棘轮 |
   | `assigning_clones` | 37 | 换 `clone_from` 复用堆容量 |
   | `format_push_string` | 20 | `write!` 直写 |
   | `disallowed_methods` | 20 | **Box::leak×2 是真发现**（circo/twopi 的泄漏式字符串）；env::var×18 逐站 expect（C 的环境读取面） |
-  | 其余 13 类 | 72 | needless_pass_by_value 15、trivially_copy_pass_by_ref 14、manual_memcpy 10、needless_collect 9、redundant_clone 7 等 |
+  | 其余 12 类 | 75 | needless_pass_by_value 15、trivially_copy_pass_by_ref 14、manual_memcpy 11、needless_collect 9、redundant_clone 7 等 |
   | `result_large_err` | 1 | 唯一站点 layout/mod.rs:278——装箱或 `expect(reason)` 二选一 |
 
   现有 `cargo clippy --all-targets -- -D warnings` 腿**不受影响**（gate 用
