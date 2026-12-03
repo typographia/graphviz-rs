@@ -1273,8 +1273,11 @@ pub fn run(argv: &[String]) -> i32 {
         return 0;
     }
 
-    for warning in &warnings {
-        eprint!("{warning}");
+    if !warnings.is_empty() {
+        let mut err = io::stderr().lock();
+        for warning in &warnings {
+            let _ = write!(err, "{warning}");
+        }
     }
 
     let (opts, termination) = match scanned {
@@ -1374,7 +1377,7 @@ pub fn run(argv: &[String]) -> i32 {
         let bytes = match read_input(input) {
             Ok(bytes) => bytes,
             Err(err) => {
-                eprintln!("Error: {CMD_NAME}: can't open {name}: {err}");
+                let _ = writeln!(io::stderr().lock(), "Error: {CMD_NAME}: can't open {name}: {err}");
                 graphviz_errors += 1;
                 max_err = max_err.max(AGERR);
                 continue;
@@ -1411,7 +1414,7 @@ pub fn run(argv: &[String]) -> i32 {
                             // stderr writing), while `e.msg` quotes input
                             // lexemes (the Latin-1 projection, which must go
                             // back out one byte per char)
-                            eprint!("Error: {name}: ");
+                            let _ = write!(io::stderr().lock(), "Error: {name}: ");
                             eprint_raw(&format!("{}\n", e.msg));
                             max_err = max_err.max(AGERR);
                         }

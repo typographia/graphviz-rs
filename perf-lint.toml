@@ -53,3 +53,18 @@ strict_excluded_lints = [
 
 [rules]
 inline_always_max_lines = 25
+# Cold diagnostic/warning/error sinks exempt from PERF012 (loop-hot format!
+# check): these only fire on malformed inputs or C-parity stderr paths, never
+# in normal layout/render iterations. Audited policy list.
+extra_cold_callees = [
+    "warn",
+    "raw_warn",
+    "warn_stderr",
+    "prev_stderr",
+    "err_stderr",
+    "record",
+    "record_prev",
+    "record_diag",
+    "eprint_raw",
+    "fail",
+]

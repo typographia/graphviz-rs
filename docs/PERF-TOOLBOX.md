@@ -32,11 +32,7 @@ bash judge/gates/perf-lint.sh --mode enforce --tier all \
 - **分级**：`graphviz` 归 strict（整条引擎就是热路径），`web` 归 relaxed（wasm-bindgen
   薄边界，0 违例）——见根目录 `perf-lint.toml`。scope integrity 要求 workspace 每个
   member 都显式归类，新增 crate 不归类会直接 exit 2。
-- **棘轮基线**：`perf-lint-baseline.json` 当前冻结 **172 条** L2 AST 现状（接入时
-  195 条 → 波次 4a 清除 `Box::leak`×2 与 `W5_DEBUG_*` 遗留探针后单调下调至 172：
-  PERF008 2→0、PERF012 140→120、PERF009 5→4）。此后**新增**违例或豁免 → gate 失败；
-  **只还不增**（计数单调下降）自动放行。整改波次按规则批量清债即可，基线跟着
-  `--write-baseline` 刷新。
+- **棘轮基线**：`perf-lint-baseline.json` 当前仅冻结 **1 条** L2 AST 现状（`graphviz/src/cdt.rs:60` 的 `Slot.key: Box<str>` `PERF001`；接入时 195 条 → 波次 4a 清除 `Box::leak`×2 与 `W5_DEBUG_*` 探针降至 172 → 波次 L2-1/2 引入零依赖 `common::fxhash` + `cdt::Dict` 清零 `PERF006/007/009/017` 降至 121 → 波次 L2-3 清除 49 处热循环 `format!`、配置冷诊断 sink 与 15 处 `#[cold]`/`stderr().lock()` 清零全部 `PERF012` 140→0 降至 **1**）。此后**新增**任何违例或豁免 → gate 失败；**只还不增**（计数单调下降）自动放行。
 - **豁免**：行内 `// perf-lint:expect(RULE, reason = "...")` 记账不隐藏——以
   `<RULE>-SUPPRESSED` 伪条目进报告与基线，喷豁免本身就是可计数的回归。
   本仓库当前零豁免；若日后需要，再引入 `perf-lint-suppressions.json` 索引

@@ -82,10 +82,7 @@ pub(crate) fn nop(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Resul
             }
             UserPos::Error { name, raw } => {
                 bad_pos.push((name.clone(), raw.clone()));
-                pre.push((
-                    crate::layout::DiagLevel::Err,
-                    format!("node {name}, position {raw}, expected two doubles\n"),
-                ));
+                push_bad_pos_err(&mut pre, &name, &raw);
             }
         }
         index += 1;
@@ -256,4 +253,12 @@ fn nop_init_edges(g: &mut Graph, diag: &mut crate::layout::Diagnostics) {
     // copy (see `Layout::user_splines`), and `publish_nop_geometry` later
     // replaces `splines` with the emitted copy
     g.layout.user_splines = g.layout.splines.clone();
+}
+
+#[cold]
+fn push_bad_pos_err(pre: &mut Vec<(crate::layout::DiagLevel, String)>, name: &str, raw: &str) {
+    pre.push((
+        crate::layout::DiagLevel::Err,
+        format!("node {name}, position {raw}, expected two doubles\n"),
+    ));
 }

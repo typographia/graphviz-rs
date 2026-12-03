@@ -238,12 +238,7 @@ pub fn spline_edges_inner(
             // addEdgeLabels(e) — W5's port-label wiring
             if st.nop == 3 && st.spline_len(e) > 0 {
                 if st.spline_len(e) > 1 {
-                    diag.push((
-                        DiagLevel::Warn,
-                        format!(
-                            "edge {name} -> {head} : set more than one spline. First used, other dropped.\n"
-                        ),
-                    ));
+                    push_multi_spline_warn(diag, &name, &head);
                 }
                 st.reuse_first_bezier(e);
             }
@@ -690,4 +685,12 @@ pub fn neato_set_aspect_factors(st: &mut AspectState) -> AspectOutcome {
     }
     scale_bb(st, 0, xf, yf);
     AspectOutcome { moved: true, factors: Some((xf, yf)) }
+}
+
+#[cold]
+fn push_multi_spline_warn(diag: &mut Vec<(DiagLevel, String)>, name: &str, head: &str) {
+    diag.push((
+        DiagLevel::Warn,
+        format!("edge {name} -> {head} : set more than one spline. First used, other dropped.\n"),
+    ));
 }

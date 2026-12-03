@@ -624,7 +624,7 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
                     postproc::add_x_label(l.dimen, &mut objs, &mut lbls, true, seed, flip);
                     slot_owner.push((0, e));
                 } else {
-                    diag.push((DiagLevel::Warn, format!("no position for edge with label {}\n", l.text)));
+                    push_no_pos_warn(diag, "label", &l.text);
                     continue;
                 }
             }
@@ -641,7 +641,7 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
                     postproc::add_x_label(l.dimen, &mut objs, &mut lbls, true, seed, flip);
                     slot_owner.push((1, e));
                 } else {
-                    diag.push((DiagLevel::Warn, format!("no position for edge with tail label {}\n", l.text)));
+                    push_no_pos_warn(diag, "tail label", &l.text);
                     continue;
                 }
             }
@@ -658,7 +658,7 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
                     postproc::add_x_label(l.dimen, &mut objs, &mut lbls, true, seed, flip);
                     slot_owner.push((2, e));
                 } else {
-                    diag.push((DiagLevel::Warn, format!("no position for edge with head label {}\n", l.text)));
+                    push_no_pos_warn(diag, "head label", &l.text);
                     continue;
                 }
             }
@@ -675,7 +675,7 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
                     postproc::add_x_label(l.dimen, &mut objs, &mut lbls, true, seed, flip);
                     slot_owner.push((3, e));
                 } else {
-                    diag.push((DiagLevel::Warn, format!("no position for edge with xlabel {}\n", l.text)));
+                    push_no_pos_warn(diag, "xlabel", &l.text);
                     continue;
                 }
             }
@@ -792,4 +792,9 @@ pub fn do_graph_label(g: &Graph, st: &mut PostState, diag: &mut DiagSink) {
         set: false,
     });
     st.graphs[0].label_pos = label_pos;
+}
+
+#[cold]
+fn push_no_pos_warn(diag: &mut DiagSink, kind: &str, text: &str) {
+    diag.push((DiagLevel::Warn, format!("no position for edge with {kind} {text}\n")));
 }

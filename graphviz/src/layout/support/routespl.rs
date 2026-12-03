@@ -193,11 +193,13 @@ fn routesplines_(
                 polypoints[pi] = (boxes[bi].ll.0, boxes[bi].ll.1);
                 pi += 1;
             } else if !(prev == -1 && next == -1) {
-                let text = format!(
-                    "in routesplines, illegal values of prev {} and next {}, line {}\n",
-                    prev, next, 378
+                ctx.diagnostics.record(
+                    DiagLevel::Err,
+                    format!(
+                        "in routesplines, illegal values of prev {} and next {}, line {}\n",
+                        prev, next, 378
+                    ),
                 );
-                ctx.diagnostics.record(DiagLevel::Err, text);
                 return Vec::new();
             }
         }
@@ -243,11 +245,13 @@ fn routesplines_(
                 polypoints[pi] = (boxes[bi].ll.0, boxes[bi].ll.1);
                 pi += 1;
             } else {
-                let text = format!(
-                    "in routesplines, illegal values of prev {} and next {}, line {}\n",
-                    prev, next, 412
+                ctx.diagnostics.record(
+                    DiagLevel::Err,
+                    format!(
+                        "in routesplines, illegal values of prev {} and next {}, line {}\n",
+                        prev, next, 412
+                    ),
                 );
-                ctx.diagnostics.record(DiagLevel::Err, text);
                 // for correctness sake, it's best to just stop
                 return Vec::new();
             }

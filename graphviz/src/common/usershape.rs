@@ -154,7 +154,7 @@ fn jpeg_size(bytes: &[u8], name: &str, us: &mut Size, warnings: &mut Vec<String>
     let mut pos = 0usize;
     loop {
         let Some(marker) = msb(bytes, pos, 1) else {
-            warnings.push(format!("Parsing of \"{name}\" failed\n"));
+            push_parse_failed(warnings, name);
             return;
         };
         pos += 1;
@@ -489,6 +489,11 @@ pub fn gvusershape_size(g: &Graph, name: Option<&str>) -> (f64, f64) {
     };
     let conv = |v: i32| (v as f64 * 72.0 / dpi) as i32 as f64;
     (conv(w), conv(h))
+}
+
+#[cold]
+fn push_parse_failed(warnings: &mut Vec<String>, name: &str) {
+    warnings.push(format!("Parsing of \"{name}\" failed\n"));
 }
 
 #[cfg(test)]

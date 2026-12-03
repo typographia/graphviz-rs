@@ -178,7 +178,7 @@ pub fn arrow_match_name_warned(name: &str) -> (u32, Option<String>) {
             // C: warn + `return` — the accumulated slots survive
             return (
                 flag,
-                (!quiet).then(|| format!("Arrow type \"{rest}\" unknown - ignoring\n")),
+                (!quiet).then(|| unknown_arrow_msg(rest)),
             );
         }
         if f == ARR_TYPE_GAP && i == 3 {
@@ -1743,4 +1743,9 @@ pub fn arrow_ortho_clip(
         spl.sflag = sflag;
         spl.sp = p;
     }
+}
+
+#[cold]
+fn unknown_arrow_msg(rest: &str) -> String {
+    format!("Arrow type \"{rest}\" unknown - ignoring\n")
 }

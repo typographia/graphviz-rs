@@ -777,13 +777,11 @@ impl<'a> Lexer<'a> {
                 // rejects the EOF lookahead and `aagerror` adds the note for
                 // the start condition it is still in (scan.l:164-171).
                 None => {
-                    let mut detail = format!(
-                        "scanning a quoted string (missing endquote? longer than {YY_BUF_SIZE}?)"
-                    );
-                    if let Some(extra) = string_starting('"', &self.sbuf) {
-                        detail.push_str(&extra);
-                    }
-                    self.eof_detail = Some(detail);
+                    self.eof_detail = Some(eof_string_detail(
+                        '"',
+                        "quoted string (missing endquote?",
+                        &self.sbuf,
+                    ));
                     return Ok(Tok::Eof);
                 }
                 Some(_) => unreachable!("the run above consumes all other bytes"),
@@ -835,13 +833,11 @@ impl<'a> Lexer<'a> {
                 // End of input inside the HTML string — same end-of-scan
                 // behaviour as the qstring case above.
                 None => {
-                    let mut detail = format!(
-                        "scanning a HTML string (missing '>'? bad nesting? longer than {YY_BUF_SIZE}?)"
-                    );
-                    if let Some(extra) = string_starting('<', &self.sbuf) {
-                        detail.push_str(&extra);
-                    }
-                    self.eof_detail = Some(detail);
+                    self.eof_detail = Some(eof_string_detail(
+                        '<',
+                        "HTML string (missing '>'? bad nesting?",
+                        &self.sbuf,
+                    ));
                     return Ok(Tok::Eof);
                 }
                 Some(_) => unreachable!("the run above consumes all other bytes"),
@@ -915,4 +911,13 @@ fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack
         .windows(needle.len())
         .position(|window| window == needle)
+}
+
+#[cold]
+fn eof_string_detail(quote: char, desc: &str, sbuf: &[u8]) -> String {
+    let mut detail = format!("scanning a {desc} longer than {YY_BUF_SIZE}?)");
+    if let Some(extra) = string_starting(quote, sbuf) {
+        detail.push_str(&extra);
+    }
+    detail
 }
