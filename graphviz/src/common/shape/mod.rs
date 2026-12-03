@@ -283,8 +283,12 @@ pub(crate) fn safefile(g: &Graph, filename: &str, warnings: &mut Vec<String>) ->
     // findPath (utils.c:250-263) — the first `dir/filename` join that
     // satisfies access(R_OK); an empty dir token joins as `/filename`, C's
     // `%.*s%c%s` with a zero-width dir
+    let mut joined = String::new();
     for d in dirs {
-        let joined = format!("{d}/{filename}");
+        joined.clear();
+        joined.push_str(d);
+        joined.push('/');
+        joined.push_str(filename);
         if std::fs::File::open(&joined).is_ok() {
             return Some(joined);
         }

@@ -8,6 +8,7 @@
 //! creation order, and the layout engines see that order too.
 
 use crate::cgraph::model::{AttrCat, EdgeSlot, Graph, GraphKind, NodeId};
+use std::fmt::Write;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Api {
@@ -92,8 +93,11 @@ pub(crate) fn plugin_graph() -> Graph {
     g.set_attr(&[], AttrCat::Graph, "ranksep", "2.5");
     g.set_attr(&[], AttrCat::Graph, "label", "Plugins");
 
+    let mut name_buf = String::new();
     for (pkg, apis) in registry::PACKAGES {
-        let sg = g.open_subgraph(&[], Some(&format!("cluster_{pkg}")));
+        name_buf.clear();
+        let _ = write!(name_buf, "cluster_{pkg}");
+        let sg = g.open_subgraph(&[], Some(&name_buf));
         let sg_path = vec![sg];
         g.set_attr(&sg_path, AttrCat::Graph, "label", pkg);
 
@@ -106,7 +110,9 @@ pub(crate) fn plugin_graph() -> Graph {
         let mut neededge_device = false;
 
         for api in API_ORDER {
-            let ssg = g.open_subgraph(&sg_path, Some(&format!("{pkg}_{}", api_name(api))));
+            name_buf.clear();
+            let _ = write!(name_buf, "{pkg}_{}", api_name(api));
+            let ssg = g.open_subgraph(&sg_path, Some(&name_buf));
             let ssg_path = vec![sg, ssg];
             g.set_attr(&ssg_path, AttrCat::Graph, "rank", "same");
 
@@ -130,7 +136,9 @@ pub(crate) fn plugin_graph() -> Graph {
                 match api {
                     Api::Device => {
                         let (q, lq) = alias(q0);
-                        let n = g.add_node(&ssg_path, &format!("{pkg}_device_{q}"));
+                        name_buf.clear();
+                        let _ = write!(name_buf, "{pkg}_device_{q}");
+                        let n = g.add_node(&ssg_path, &name_buf);
                         set_node(&mut g, n, "label", lq);
                         set_node(&mut g, n, "width", "1.0");
                         set_node(&mut g, n, "shape", "box");
@@ -141,25 +149,33 @@ pub(crate) fn plugin_graph() -> Graph {
                     }
                     Api::LoadImage => {
                         let (q, lq) = alias(q0);
-                        let n = g.add_node(&ssg_path, &format!("{pkg}_loadimage_{q}"));
+                        name_buf.clear();
+                        let _ = write!(name_buf, "{pkg}_loadimage_{q}");
+                        let n = g.add_node(&ssg_path, &name_buf);
                         set_node(&mut g, n, "label", lq);
                         set_node(&mut g, n, "width", "1.0");
                         set_node(&mut g, n, "shape", "box");
                         loadimage_n = Some(n);
                     }
                     Api::Render => {
-                        let n = g.add_node(&ssg_path, &format!("render_{q0}"));
+                        name_buf.clear();
+                        let _ = write!(name_buf, "render_{q0}");
+                        let n = g.add_node(&ssg_path, &name_buf);
                         set_node(&mut g, n, "label", q0);
                         renderer_n = Some(n);
                     }
                     Api::TextLayout => {
-                        let n = g.add_node(&ssg_path, &format!("textlayout_{q0}"));
+                        name_buf.clear();
+                        let _ = write!(name_buf, "textlayout_{q0}");
+                        let n = g.add_node(&ssg_path, &name_buf);
                         set_node(&mut g, n, "shape", "invtriangle");
                         set_node(&mut g, n, "label", "T");
                         textlayout_n = Some(n);
                     }
                     Api::Layout => {
-                        let n = g.add_node(&ssg_path, &format!("layout_{q0}"));
+                        name_buf.clear();
+                        let _ = write!(name_buf, "layout_{q0}");
+                        let n = g.add_node(&ssg_path, &name_buf);
                         set_node(&mut g, n, "shape", "hexagon");
                         set_node(&mut g, n, "label", q0);
                         layout_n = Some(n);
@@ -170,13 +186,17 @@ pub(crate) fn plugin_graph() -> Graph {
             // the per-api invisible placeholders (gvplugin.c:612-670)
             if api == Api::LoadImage && loadimage_n.is_none() {
                 neededge_loadimage = true;
-                let n = g.add_node(&ssg_path, &format!("{pkg}_loadimage_invis"));
+                name_buf.clear();
+                let _ = write!(name_buf, "{pkg}_loadimage_invis");
+                let n = g.add_node(&ssg_path, &name_buf);
                 set_node(&mut g, n, "style", "invis");
                 set_node(&mut g, n, "label", "");
                 set_node(&mut g, n, "width", "1.0");
                 loadimage_n = Some(n);
 
-                let src = g.add_node(&[], &format!("{pkg}_loadimage_invis_src"));
+                name_buf.clear();
+                let _ = write!(name_buf, "{pkg}_loadimage_invis_src");
+                let src = g.add_node(&[], &name_buf);
                 set_node(&mut g, src, "style", "invis");
                 set_node(&mut g, src, "label", "");
                 invis_edge(&mut g, &[], src, n);
@@ -184,14 +204,18 @@ pub(crate) fn plugin_graph() -> Graph {
             if api == Api::Render && renderer_n.is_none() {
                 neededge_loadimage = true;
                 neededge_device = true;
-                let n = g.add_node(&ssg_path, &format!("{pkg}_render_invis"));
+                name_buf.clear();
+                let _ = write!(name_buf, "{pkg}_render_invis");
+                let n = g.add_node(&ssg_path, &name_buf);
                 set_node(&mut g, n, "style", "invis");
                 set_node(&mut g, n, "label", "");
                 renderer_n = Some(n);
             }
             if api == Api::Device && device_n.is_none() {
                 neededge_device = true;
-                let n = g.add_node(&ssg_path, &format!("{pkg}_device_invis"));
+                name_buf.clear();
+                let _ = write!(name_buf, "{pkg}_device_invis");
+                let n = g.add_node(&ssg_path, &name_buf);
                 set_node(&mut g, n, "style", "invis");
                 set_node(&mut g, n, "label", "");
                 set_node(&mut g, n, "width", "1.0");
@@ -243,11 +267,15 @@ pub(crate) fn plugin_graph() -> Graph {
                 let (q, lq) = alias(q0);
                 match api {
                     Api::Device => {
-                        let n = g.add_node(&[], &format!("{pkg}_device_{q}"));
-                        let m = match g.lookup_node(&of_path, &format!("output_{q}")) {
+                        name_buf.clear();
+                        let _ = write!(name_buf, "{pkg}_device_{q}");
+                        let n = g.add_node(&[], &name_buf);
+                        name_buf.clear();
+                        let _ = write!(name_buf, "output_{q}");
+                        let m = match g.lookup_node(&of_path, &name_buf) {
                             Some(id) => id,
                             None => {
-                                let id = g.add_node(&of_path, &format!("output_{q}"));
+                                let id = g.add_node(&of_path, &name_buf);
                                 set_node(&mut g, id, "label", lq);
                                 set_node(&mut g, id, "shape", "note");
                                 id
@@ -257,18 +285,24 @@ pub(crate) fn plugin_graph() -> Graph {
                             g.add_edge(&[], n, m, None);
                         }
                         if !p.is_empty() {
-                            let r = g.add_node(&[], &format!("render_{p}"));
+                            name_buf.clear();
+                            let _ = write!(name_buf, "render_{p}");
+                            let r = g.add_node(&[], &name_buf);
                             if g.find_edge(&[], r, n, None).is_none() {
                                 g.add_edge(&[], r, n, None);
                             }
                         }
                     }
                     Api::LoadImage => {
-                        let n = g.add_node(&[], &format!("{pkg}_loadimage_{q}"));
-                        let m = match g.lookup_node(&[], &format!("input_{q}")) {
+                        name_buf.clear();
+                        let _ = write!(name_buf, "{pkg}_loadimage_{q}");
+                        let n = g.add_node(&[], &name_buf);
+                        name_buf.clear();
+                        let _ = write!(name_buf, "input_{q}");
+                        let m = match g.lookup_node(&[], &name_buf) {
                             Some(id) => id,
                             None => {
-                                let id = g.add_node(&[], &format!("input_{q}"));
+                                let id = g.add_node(&[], &name_buf);
                                 set_node(&mut g, id, "label", lq);
                                 set_node(&mut g, id, "shape", "note");
                                 id
@@ -278,7 +312,9 @@ pub(crate) fn plugin_graph() -> Graph {
                             g.add_edge(&[], m, n, None);
                         }
                         if !p.is_empty() {
-                            let r = g.add_node(&[], &format!("render_{p}"));
+                            name_buf.clear();
+                            let _ = write!(name_buf, "render_{p}");
+                            let r = g.add_node(&[], &name_buf);
                             if g.find_edge(&[], n, r, None).is_none() {
                                 g.add_edge(&[], n, r, None);
                             }

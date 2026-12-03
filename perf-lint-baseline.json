@@ -10,10 +10,10 @@
       "PERF012": 12
     },
     "graphviz/src/common/shape/html.rs": {
-      "PERF012": 7
+      "PERF012": 6
     },
     "graphviz/src/common/shape/mod.rs": {
-      "PERF012": 2
+      "PERF012": 1
     },
     "graphviz/src/common/shape/text.rs": {
       "PERF012": 2
@@ -37,7 +37,7 @@
       "PERF012": 1
     },
     "graphviz/src/layout/dot/mincross.rs": {
-      "PERF012": 2
+      "PERF012": 1
     },
     "graphviz/src/layout/dot/ns.rs": {
       "PERF012": 1
@@ -54,9 +54,6 @@
     "graphviz/src/layout/fdp/clustmap.rs": {
       "PERF012": 1
     },
-    "graphviz/src/layout/fdp/comp.rs": {
-      "PERF012": 2
-    },
     "graphviz/src/layout/fdp/init.rs": {
       "PERF012": 2
     },
@@ -65,9 +62,6 @@
     },
     "graphviz/src/layout/neato/adjust.rs": {
       "PERF012": 1
-    },
-    "graphviz/src/layout/neato/constraint.rs": {
-      "PERF012": 2
     },
     "graphviz/src/layout/neato/engine.rs": {
       "PERF012": 1
@@ -96,32 +90,8 @@
     "graphviz/src/layout/twopi/mod.rs": {
       "PERF012": 1
     },
-    "graphviz/src/plugins/mod.rs": {
-      "PERF012": 19
-    },
-    "graphviz/src/render/devfmt.rs": {
-      "PERF012": 1
-    },
-    "graphviz/src/render/fig.rs": {
-      "PERF012": 2
-    },
-    "graphviz/src/render/json.rs": {
-      "PERF012": 5
-    },
-    "graphviz/src/render/pic.rs": {
-      "PERF012": 3
-    },
-    "graphviz/src/render/plain.rs": {
-      "PERF012": 8
-    },
-    "graphviz/src/render/pov.rs": {
-      "PERF012": 1
-    },
-    "graphviz/src/render/xdot.rs": {
-      "PERF012": 1
-    },
     "graphviz/src/rich/mod.rs": {
-      "PERF012": 13
+      "PERF012": 11
     }
   }
 }

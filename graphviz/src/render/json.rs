@@ -265,7 +265,7 @@ fn write_nodes(
             let (_, n) = g.iter_nodes().find(|(i, _)| i == id).expect("member node");
             write_node(n, gids.node[*id], inner, w)?;
         } else {
-            w.raw(&format!("{}", gids.node[*id]))?;
+            write!(w.out, "{}", gids.node[*id])?;
         }
     }
     w.raw("\n")?;
@@ -300,7 +300,7 @@ fn write_edges(g: &Graph, top: bool, level: usize, gids: &Gids, w: &mut Json<'_>
         if top {
             write_edge(e, gid, gids.node[e.tail], gids.node[e.head], inner, w)?;
         } else {
-            w.raw(&format!("{gid}"))?;
+            write!(w.out, "{gid}")?;
         }
     }
     w.raw("\n")?;
@@ -378,7 +378,7 @@ fn write_graph(
             if top {
                 write_subg(sg, sgid, sgcnt, level + 2, gids, w)?;
             } else {
-                w.raw(&format!("{sgid}"))?;
+                write!(w.out, "{sgid}")?;
             }
         }
         if !top {
@@ -445,7 +445,7 @@ fn write_points(w: &mut Json<'_>, pts: &[(f64, f64)]) -> io::Result<()> {
     w.raw("\"points\": [")?;
     let mut sep = "";
     for (x, y) in pts {
-        w.raw(&format!("{sep}[{x:.3},{y:.3}]"))?;
+        write!(w.out, "{sep}[{x:.3},{y:.3}]")?;
         sep = ",";
     }
     w.raw("]\n")
@@ -456,7 +456,7 @@ fn write_stops(w: &mut Json<'_>, stops: &[(f64, String)]) -> io::Result<()> {
     w.raw("\"stops\": [")?;
     let mut sep = "";
     for (frac, color) in stops {
-        w.raw(&format!("{sep}{{\"frac\": {frac:.3}, \"color\": "))?;
+        write!(w.out, "{sep}{{\"frac\": {frac:.3}, \"color\": ")?;
         w.string(color)?;
         w.raw("}")?;
         sep = ",";

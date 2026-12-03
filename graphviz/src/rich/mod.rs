@@ -4980,7 +4980,10 @@ fn emit_clusters_prims(
         let raw_cluster_id = attr("id")
             .map(str::to_string)
             .unwrap_or_else(|| prefixed_obj_id(graph, "clust", my_seq));
-        let cluster_id = subst(&format!("{pfx}{raw_cluster_id}"));
+        let mut cluster_id_buf = String::with_capacity(pfx.len() + raw_cluster_id.len());
+        cluster_id_buf.push_str(&pfx);
+        cluster_id_buf.push_str(&raw_cluster_id);
+        let cluster_id = subst(&cluster_id_buf);
         if let Some(label) = &clabel {
             let ctx = HtmlAnchorCtx {
                 obj_id: &cluster_id,
@@ -9939,7 +9942,8 @@ fn emit_layer_pages(
         );
         // emit_begin_page's NotFirstPage arm (emit.c:3589, :3607-3612): the
         // page object's id carries layerPagePrefix too
-        let graph_id = format!("{}{root_id}", sel.id_prefix().unwrap_or_default());
+        let mut graph_id = sel.id_prefix().unwrap_or_default();
+        graph_id.push_str(&root_id);
         pages.push(LayerPage {
             // C's `layerIDs` is NULL without a `layers` attribute; the name
             // is only read for a device that wraps pages, so an empty slot is

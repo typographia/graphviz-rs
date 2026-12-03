@@ -1651,7 +1651,7 @@ impl<'a> Lexer<'a> {
                     if (2..=8).contains(&size)
                         && let Some(v) = super::text::entity_value(&self.s[after..semi])
                     {
-                        out.extend_from_slice(format!("&#{};", v).as_bytes());
+                        let _ = std::io::Write::write_fmt(&mut out, format_args!("&#{v};"));
                         t = semi + 1;
                         continue;
                     }

@@ -104,7 +104,6 @@ pub(crate) fn find_ccomp(dg: &mut DerivedGraph, counter: &mut usize) -> (Vec<Com
         }
         if first.is_none() {
             // :96-99 — "cc%s_%zu" (the same first component)
-            let _ = format!("cc{}_{}", dg.g.name, c_cnt + *counter);
             c_cnt += 1;
             first = Some(comps.len());
             comps.push(Component::default());
@@ -127,7 +126,6 @@ pub(crate) fn find_ccomp(dg: &mut DerivedGraph, counter: &mut usize) -> (Vec<Com
         if marks.get(dg.dn[n].id as usize) {
             continue;
         }
-        let _ = format!("cc{}+{}", dg.g.name, c_cnt + *counter);
         c_cnt += 1;
         let mut members = Vec::new();
         dfs(dg, n, &mut members, &mut marks);

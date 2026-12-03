@@ -281,9 +281,7 @@ impl Fig<'_> {
 
     fn ptarray(&mut self, pts: &[Pt], close: bool) {
         for p in pts {
-            self.out.extend_from_slice(
-                format!(" {} {}", fmt_f(p.0, 0), fmt_f(p.1, 0)).as_bytes(),
-            );
+            let _ = std::io::Write::write_fmt(&mut self.out, format_args!(" {} {}", fmt_f(p.0, 0), fmt_f(p.1, 0)));
         }
         if close {
             self.out.extend_from_slice(
@@ -490,7 +488,7 @@ impl Fig<'_> {
         self.out.push(b'\n');
         for i in 0..count {
             let flag = if i % (count - 1) != 0 { 1 } else { 0 };
-            self.out.extend_from_slice(format!(" {flag}").as_bytes());
+            let _ = std::io::Write::write_fmt(&mut self.out, format_args!(" {flag}"));
         }
         self.out.push(b'\n');
     }

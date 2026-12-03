@@ -454,13 +454,16 @@ fn mk_constraint_g(
     let mut prev: Option<usize> = None;
     let mut oldval: Option<i32> = None;
     let mut n = 0usize;
+    let mut name_buf = String::new();
     for &i in order {
         if oldval != Some(items[i].val) {
             oldval = Some(items[i].val);
             // `agnode(cg, agnameof(p->np), 1)` — only the name's
             // uniqueness is observable (a strict graph merges equal names),
             // so the item index serves
-            n = cg.node(&format!("c{i}"));
+            name_buf.clear();
+            let _ = std::fmt::Write::write_fmt(&mut name_buf, format_args!("c{i}"));
+            n = cg.node(&name_buf);
             if let Some(p) = prev {
                 let e = cg.edge(p, n);
                 cg.st.edge[e].minlen = SCALE;
@@ -506,8 +509,11 @@ fn mk_nconstraint_g(
 ) -> (CGraph, Vec<usize>) {
     let mut cg = CGraph::new();
     let mut cnode = vec![0usize; items.len()];
+    let mut name_buf = String::new();
     for &i in order {
-        cnode[i] = cg.node(&format!("c{i}"));
+        name_buf.clear();
+        let _ = std::fmt::Write::write_fmt(&mut name_buf, format_args!("c{i}"));
+        cnode[i] = cg.node(&name_buf);
     }
     for (pos, &i) in order.iter().enumerate() {
         for &j in &order[pos + 1..] {

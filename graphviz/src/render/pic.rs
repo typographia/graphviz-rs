@@ -337,9 +337,7 @@ linethick = 0; oldlinethick = linethick\n\
             v[1..=3].copy_from_slice(&pts[i + 1..=i + 3]);
             for step in 1..=6 {
                 let pf = bezier_point(&v, step as f64 / 6.0);
-                self.out.extend_from_slice(
-                    format!("; spline to ({}, {})", fmt_f(pf.0, 0), fmt_f(pf.1, 0)).as_bytes(),
-                );
+                let _ = std::io::Write::write_fmt(&mut self.out, format_args!("; spline to ({}, {})", fmt_f(pf.0, 0), fmt_f(pf.1, 0)));
             }
             i += 3;
         }
@@ -351,13 +349,9 @@ linethick = 0; oldlinethick = linethick\n\
         let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, false)).collect();
         for (i, p) in pts.iter().enumerate() {
             if i == 0 {
-                self.out.extend_from_slice(
-                    format!("move to ({}, {})", fmt_f(p.0, 0), fmt_f(p.1, 0)).as_bytes(),
-                );
+                let _ = std::io::Write::write_fmt(&mut self.out, format_args!("move to ({}, {})", fmt_f(p.0, 0), fmt_f(p.1, 0)));
             } else {
-                self.out.extend_from_slice(
-                    format!("; line to ({}, {})", fmt_f(p.0, 0), fmt_f(p.1, 0)).as_bytes(),
-                );
+                let _ = std::io::Write::write_fmt(&mut self.out, format_args!("; line to ({}, {})", fmt_f(p.0, 0), fmt_f(p.1, 0)));
             }
         }
         if close {

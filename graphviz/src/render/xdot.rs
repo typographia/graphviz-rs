@@ -405,8 +405,10 @@ impl Collector<'_> {
         } else {
             [(0.0, &style.fill), (1.0, &g.stop)]
         };
+        let mut f = String::new();
         for (frac, p) in stops {
-            let mut f = format!("{frac:.3}");
+            f.clear();
+            let _ = write!(f, "{frac:.3}");
             while f.ends_with('0') {
                 f.pop();
             }

@@ -57,9 +57,7 @@ pub fn render_pov(graph: &Graph, rich: &RichResult, w: &mut dyn io::Write) -> io
         if multi {
             p.out.extend_from_slice(b"//*** begin_layer: ");
             devfmt::push_latin1(&mut p.out, &layer.id);
-            p.out.extend_from_slice(
-                format!(", {}/{}\n", layer.num, rich.layer_total).as_bytes(),
-            );
+            let _ = std::io::Write::write_fmt(&mut p.out, format_args!(", {}/{}\n", layer.num, rich.layer_total));
             p.layerz = layer.num as i32 * -10;
         }
         p.out.extend_from_slice(b"//*** begin_page\n");

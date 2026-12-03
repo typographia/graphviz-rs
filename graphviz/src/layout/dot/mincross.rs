@@ -1998,12 +1998,14 @@ fn real_fill_ranks(
             }
         }
     }
+    let mut name = String::new();
     for i in st.graph(gi).minrank..=st.graph(gi).maxrank {
         if !ranks[i as usize] {
             // mincross.c:987-999
             let sgi = *sg.get_or_insert_with(|| new_rank_subgraph(g, st));
             let sg_path = st.graph(sgi).path.clone();
-            let name = format!("{FILLER_NAME_PREFIX}{fill_seq}");
+            name.clear();
+            let _ = std::fmt::Write::write_fmt(&mut name, format_args!("{FILLER_NAME_PREFIX}{fill_seq}"));
             *fill_seq += 1;
             let id = g.add_node(&sg_path, &name); // agnode(sg, NULL, 1)
             debug_assert_eq!(id, st.node.len(), "arena index == NodeId");

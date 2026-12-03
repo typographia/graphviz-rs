@@ -6327,16 +6327,21 @@ pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
 
     // -- the nodes (output.c:294-345) ---------------------------------------
     let n_nodes = g.layout.pos.len();
+    let mut attr_buf = String::new();
     for id in 0..n_nodes {
         if let Some((x, y)) = g.layout.pos[id] {
-            g.set_node_attr(id, "pos", &format!("{},{}", fmt_g(x, 5), fmt_g(y_dir(y), 5)));
+            attr_buf.clear();
+            let _ = write!(attr_buf, "{},{}", fmt_g(x, 5), fmt_g(y_dir(y), 5));
+            g.set_node_attr(id, "pos", &attr_buf);
         }
         if let Some(geom) = g.layout.node_geom[id] {
-            g.set_node_attr(id, "height", &format!("{}", fmt_g(ps2inch(geom.ht), 5)));
-            g.set_node_attr(id, "width", &format!("{}", fmt_g(ps2inch(geom.lw + geom.rw), 5)));
+            g.set_node_attr(id, "height", &fmt_g(ps2inch(geom.ht), 5));
+            g.set_node_attr(id, "width", &fmt_g(ps2inch(geom.lw + geom.rw), 5));
         }
         if let Some(pos) = g.layout.node_xlabel_pos.get(id).copied().flatten() {
-            g.set_node_attr(id, "xlp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+            attr_buf.clear();
+            let _ = write!(attr_buf, "{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5));
+            g.set_node_attr(id, "xlp", &attr_buf);
         }
         // output.c:316 — `strcmp(ND_shape(n)->name, "record") == 0`
         let shape_name = late_nnstring(g.node_attr(id, "shape"), "ellipse");
@@ -6444,16 +6449,24 @@ pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
         // makeSpline) keeps its unset ED_label and gets no lp/head_lp/tail_lp
         if g.layout.splines.get(e).is_some_and(|s| s.is_some()) {
             if let Some(pos) = g.layout.edge_label_pos.get(e).copied().flatten() {
-                g.set_edge_attr(&[], e, "lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+                attr_buf.clear();
+                let _ = write!(attr_buf, "{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5));
+                g.set_edge_attr(&[], e, "lp", &attr_buf);
             }
             if let Some(pos) = g.layout.edge_xlabel_pos.get(e).copied().flatten() {
-                g.set_edge_attr(&[], e, "xlp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+                attr_buf.clear();
+                let _ = write!(attr_buf, "{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5));
+                g.set_edge_attr(&[], e, "xlp", &attr_buf);
             }
             if let Some(pos) = g.layout.head_label_pos.get(e).copied().flatten() {
-                g.set_edge_attr(&[], e, "head_lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+                attr_buf.clear();
+                let _ = write!(attr_buf, "{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5));
+                g.set_edge_attr(&[], e, "head_lp", &attr_buf);
             }
             if let Some(pos) = g.layout.tail_label_pos.get(e).copied().flatten() {
-                g.set_edge_attr(&[], e, "tail_lp", &format!("{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5)));
+                attr_buf.clear();
+                let _ = write!(attr_buf, "{},{}", fmt_g(pos.0, 5), fmt_g(y_dir(pos.1), 5));
+                g.set_edge_attr(&[], e, "tail_lp", &attr_buf);
             }
         }
     }

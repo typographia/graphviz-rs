@@ -92,7 +92,7 @@ pub fn puts_nonascii(out: &mut Vec<u8>, s: &str) {
         } else if b < 0x80 {
             out.push(b);
         } else {
-            out.extend_from_slice(format!("{:o}", (b as i8 as i32) as u32).as_bytes());
+            let _ = std::io::Write::write_fmt(out, format_args!("{:o}", (b as i8 as i32) as u32));
         }
     }
 }
