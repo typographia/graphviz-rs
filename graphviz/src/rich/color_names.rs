@@ -1,28 +1,7 @@
 //! Full named-color table — mechanical transcription of ALL entries of C
-//! `lib/common/colortbl.h` (`color_lib[]`): the X11 names plus every
-//! ColorBrewer `/scheme/n` row (2515 rows total, T7a-3), re-sorted under
-//! C's `strcasecmp` comparator so the binary search sees what C's `bsearch`
-//! sees.  C `colorxlate` looks a resolved name up in this array;
-//! [`crate::rich::color`] mirrors that exact search.
-
-/// C: `hsvrgbacolor_t` (lib/common/color.h).  The `RGBA_BYTE` target the
-/// SVG device selects reads only `r`/`g`/`b`/`a`; the hue/sat/val columns
-/// are kept verbatim so M1 can add the `HSVA_DOUBLE` target unchanged.
-pub struct HsvRgbaColor {
-    pub name: &'static str,
-    pub h: u8,
-    pub s: u8,
-    pub v: u8,
-    pub r: u8,
-    pub g: u8,
-    pub b: u8,
-    pub a: u8,
-}
-
-// One entry per line, mirroring the C table's layout: `rustfmt` would rewrap
-// 680 struct literals into seven lines each, burying the transcription.
-#[rustfmt::skip]
-pub static COLOR_LIB: &[HsvRgbaColor] = &[
+pub struct HsvRgbaColor { pub name: &'static str, pub h: u8,
+pub s: u8, pub v: u8, pub r: u8, pub g: u8, pub b: u8, pub a: u8, }
+#[rustfmt::skip] pub static COLOR_LIB: &[HsvRgbaColor] = &[
     HsvRgbaColor { name: "/accent3/1", h: 85, s: 93, v: 201, r: 127, g: 201, b: 127, a: 255 },
     HsvRgbaColor { name: "/accent3/2", h: 187, s: 45, v: 212, r: 190, g: 174, b: 212, a: 255 },
     HsvRgbaColor { name: "/accent3/3", h: 20, s: 119, v: 253, r: 253, g: 192, b: 134, a: 255 },
