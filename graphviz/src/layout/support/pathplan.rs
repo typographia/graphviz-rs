@@ -26,13 +26,17 @@ let ccw2 = i32::from(ccw(pa, pb, pd) == ISCCW);
 let ccw3 = i32::from(ccw(pc, pd, pa) == ISCCW);
 let ccw4 = i32::from(ccw(pc, pd, pb) == ISCCW);
 (ccw1 ^ ccw2) != 0 && (ccw3 ^ ccw4) != 0 }
-pub fn isdiagonal(i: usize, ip2: usize, pointn: usize, indexer: &dyn Fn(usize) -> Pt) -> bool {
+fn isdiagonal_pts(i: usize, ip2: usize, pts: &[Pt]) -> bool {
+let pointn = pts.len();
 let ip1 = (i + 1) % pointn; let im1 = (i + pointn - 1) % pointn;
-let res = if ccw(indexer(im1), indexer(i), indexer(ip1)) == ISCCW { ccw(indexer(i), indexer(ip2), indexer(im1)) == ISCCW && ccw(indexer(ip2), indexer(i), indexer(ip1)) == ISCCW } else { ccw(indexer(i), indexer(ip2), indexer(ip1)) == ISCW };
+let res = if ccw(pts[im1], pts[i], pts[ip1]) == ISCCW { ccw(pts[i], pts[ip2], pts[im1]) == ISCCW && ccw(pts[ip2], pts[i], pts[ip1]) == ISCCW } else { ccw(pts[i], pts[ip2], pts[ip1]) == ISCW };
 if !res { return false; } for j in 0..pointn {
 let jp1 = (j + 1) % pointn;
-if !(j == i || jp1 == i || j == ip2 || jp1 == ip2) && intersects(indexer(i), indexer(ip2), indexer(j), indexer(jp1)) {
+if !(j == i || jp1 == i || j == ip2 || jp1 == ip2) && intersects(pts[i], pts[ip2], pts[j], pts[jp1]) {
 return false; } } true }
+pub fn isdiagonal(i: usize, ip2: usize, pointn: usize, indexer: &dyn Fn(usize) -> Pt) -> bool {
+let pts: Vec<Pt> = (0..pointn).map(|k| indexer(k)).collect();
+isdiagonal_pts(i, ip2, &pts) }
 pub fn ptriangulate(polygon: &[Pt], fnv: &mut dyn FnMut([Pt; 3])) -> i32 {
 let pointn = polygon.len();
 let mut pointp: Vec<Pt> = polygon.to_vec();
@@ -43,7 +47,7 @@ let pointn = pointp.len();
     debug_assert!(pointn >= 3, "triang.c:60 assert(pointn >= 3)");
 if pointn > 3 { let mut i = 0; while i < pointn {
 let ip1 = (i + 1) % pointn; let ip2 = (i + 2) % pointn;
-if isdiagonal(i, ip2, pointn, &|k| pointp[k]) {
+if isdiagonal_pts(i, ip2, pointp) {
 let a = [pointp[i], pointp[ip1], pointp[ip2]]; fnv(a);
 let kept: Vec<Pt> = pointp.iter().enumerate().filter(|&(k, _)| k != ip1).map(|(_, &p)| p).collect();
 *pointp = kept; return triangulate_poly(pointp, fnv); } i += 1; }
@@ -179,7 +183,7 @@ ops } const EPSILON1: f64 = 1e-3; const EPSILON2: f64 = 1e-6;
 fn distsq(a: Pt, b: Pt) -> f64 {
 ((a.0 - b.0) * (a.0 - b.0)) + ((a.1 - b.1) * (a.1 - b.1)) }
 #[derive(Default)] pub struct RouteScratch { ops: Vec<Pt>,
-opl: usize, tnas: Vec<Tna>, } impl RouteScratch {
+opl: usize, tnas: Vec<Tna>, memo: Vec<Solve3Line>, } impl RouteScratch {
 fn growops(&mut self, newopn: usize) -> i32 {
 if newopn <= self.ops.len() { return 0; }
 self.ops.resize(newopn, (0.0, 0.0)); 0 } }
@@ -251,7 +255,7 @@ sps[1].0 = pa.0 + a * va.0 / 3.0; sps[1].1 = pa.1 + a * va.1 / 3.0;
 sps[2].0 = pb.0 - a * vb.0 / 3.0; sps[2].1 = pb.1 - a * vb.1 / 3.0;
 sps[3] = pb;
 if first && dist_n(&sps) < (inps_len_dist(inps) - EPSILON1) {
-return 0; } first = false; if splineisinside(edges, &sps) {
+return 0; } first = false; if splineisinside(edges, &sps, &mut ops.memo) {
 if ops.growops(ops.opl + 4) < 0 { return -1; } for pi in 1..4 {
 ops.ops[ops.opl] = sps[pi]; ops.opl += 1; } return 1; }
 if a < 0.005 { if forceflag != 0 { if ops.growops(ops.opl + 4) < 0 {
@@ -260,10 +264,10 @@ ops.opl += 1; } return 1; } break; } if a > 0.01 { a /= 2.0;
 } else { a = 0.0; } } 0 } fn inps_len_dist(inps: &[Pt]) -> f64 {
 let mut rv = 0.0; for i in 1..inps.len() {
 rv += (inps[i].0 - inps[i - 1].0).hypot(inps[i].1 - inps[i - 1].1);
-} rv } fn splineisinside(edges: &[PEdge], sps: &[Pt; 4]) -> bool {
+} rv } fn splineisinside(edges: &[PEdge], sps: &[Pt; 4], memo: &mut Vec<Solve3Line>) -> bool {
 let mut roots = [0.0f64; 4]; for edge in edges {
 let lps = [edge.a, edge.b];
-let rootn = splineintersectsline(sps, &lps, &mut roots);
+let rootn = splineintersectsline(sps, &lps, &mut roots, memo);
 if rootn == 4 { continue; } for rooti in 0..rootn as usize {
 if roots[rooti] < EPSILON2 || roots[rooti] > 1.0 - EPSILON2 {
 continue; } let t = roots[rooti]; let td = t * t * t;
@@ -273,15 +277,15 @@ let ta = (1.0 - t) * (1.0 - t) * (1.0 - t);
 let ip = (ta * sps[0].0 + tb * sps[1].0 + tc * sps[2].0 + td * sps[3].0, ta * sps[0].1 + tb * sps[1].1 + tc * sps[2].1 + td * sps[3].1);
 if distsq(ip, lps[0]) < EPSILON1 || distsq(ip, lps[1]) < EPSILON1 {
 continue; } return false; } } true }
-fn splineintersectsline(sps: &[Pt; 4], lps: &[Pt; 2], roots: &mut [f64; 4]) -> i32 {
+fn splineintersectsline(sps: &[Pt; 4], lps: &[Pt; 2], roots: &mut [f64; 4], memo: &mut Vec<Solve3Line>) -> i32 {
 let mut scoeff = [0.0f64; 4];
 let xcoeff = [lps[0].0, lps[1].0 - lps[0].0];
 let ycoeff = [lps[0].1, lps[1].1 - lps[0].1]; let mut rootn = 0i32;
 if xcoeff[1] == 0.0 { if ycoeff[1] == 0.0 {
 points2coeff(sps[0].0, sps[1].0, sps[2].0, sps[3].0, &mut scoeff);
-scoeff[0] -= xcoeff[0]; let (xrootn, xroots) = solve3(&scoeff);
+scoeff[0] -= xcoeff[0]; let (xrootn, xroots) = solve3_memo(&scoeff, memo);
 points2coeff(sps[0].1, sps[1].1, sps[2].1, sps[3].1, &mut scoeff);
-scoeff[0] -= ycoeff[0]; let (yrootn, yroots) = solve3(&scoeff);
+scoeff[0] -= ycoeff[0]; let (yrootn, yroots) = solve3_memo(&scoeff, memo);
 if xrootn == 4 { if yrootn == 4 { return 4; }
 for j in 0..yrootn as usize { addroot(yroots[j], roots, &mut rootn);
 } } else if yrootn == 4 { for i in 0..xrootn as usize {
@@ -290,7 +294,7 @@ for i in 0..xrootn as usize { for j in 0..yrootn as usize {
 if xroots[i] == yroots[j] { addroot(xroots[i], roots, &mut rootn); }
 } } } rootn } else {
 points2coeff(sps[0].0, sps[1].0, sps[2].0, sps[3].0, &mut scoeff);
-scoeff[0] -= xcoeff[0]; let (xrootn, xroots) = solve3(&scoeff);
+scoeff[0] -= xcoeff[0]; let (xrootn, xroots) = solve3_memo(&scoeff, memo);
 if xrootn == 4 { return 4; } for i in 0..xrootn as usize {
 let tv = xroots[i]; if (0.0..=1.0).contains(&tv) {
 points2coeff(sps[0].1, sps[1].1, sps[2].1, sps[3].1, &mut scoeff);
@@ -300,7 +304,7 @@ if (0.0..=1.0).contains(&sv) { addroot(tv, roots, &mut rootn); } } }
 rootn } } else { let rat = ycoeff[1] / xcoeff[1];
 points2coeff(sps[0].1 - rat * sps[0].0, sps[1].1 - rat * sps[1].0, sps[2].1 - rat * sps[2].0, sps[3].1 - rat * sps[3].0, &mut scoeff);
 scoeff[0] += rat * xcoeff[0] - ycoeff[0];
-let (xrootn, xroots) = solve3(&scoeff); if xrootn == 4 { return 4; }
+let (xrootn, xroots) = solve3_memo(&scoeff, memo); if xrootn == 4 { return 4; }
 for i in 0..xrootn as usize { let tv = xroots[i];
 if (0.0..=1.0).contains(&tv) {
 points2coeff(sps[0].0, sps[1].0, sps[2].0, sps[3].0, &mut scoeff);
@@ -335,6 +339,9 @@ static MEMO: std::cell::RefCell<Vec<Solve3Line>> = std::cell::RefCell::new(
 std::iter::repeat_with(|| Solve3Line { valid: false, key: [0; 4],
 rootn: 0, roots: [0.0; 3], }) .take(1 << SOLVE3_MEMO_BITS)
 .collect(), ); } pub fn solve3(coeff: &[f64]) -> (i32, [f64; 3]) {
+MEMO.with(|m| solve3_memo(coeff, &mut m.borrow_mut())) }
+fn solve3_memo(coeff: &[f64], memo: &mut Vec<Solve3Line>) -> (i32, [f64; 3]) {
+if memo.is_empty() { memo.resize_with(1 << SOLVE3_MEMO_BITS, || Solve3Line { valid: false, key: [0; 4], rootn: 0, roots: [0.0; 3] }); }
 let k0 = coeff[0].to_bits(); let k1 = coeff[1].to_bits();
 let k2 = coeff[2].to_bits(); let k3 = coeff[3].to_bits();
 let mut h = k0 ^ k1 ^ k2 ^ k3;
@@ -342,12 +349,11 @@ h = (h ^ (h >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
 h = (h ^ (h >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
 h ^= h >> 31;
 let idx = (h & ((1 << SOLVE3_MEMO_BITS) - 1)) as usize;
-MEMO.with(|m| { let mut m = m.borrow_mut(); let line = &mut m[idx];
-if line.valid && line.key == [k0, k1, k2, k3] {
-return (line.rootn, line.roots); }
+let line = &mut memo[idx];
+if line.valid && line.key == [k0, k1, k2, k3] { return (line.rootn, line.roots); }
 let (rootn, roots) = solve3_cold(coeff); line.valid = true;
 line.key = [k0, k1, k2, k3]; line.rootn = rootn; line.roots = roots;
-(rootn, roots) }) }
+(rootn, roots) }
 fn solve3_cold(coeff: &[f64]) -> (i32, [f64; 3]) {
 let (a, b, c, d) = (coeff[3], coeff[2], coeff[1], coeff[0]);
 let mut roots = [0.0f64; 3]; if aeq0(a) { return solve2(coeff); }
@@ -463,19 +469,19 @@ while let Some(p) = pnlp { ops[i] = pp_of(p); if i == 0 { break; }
 i -= 1; pnlp = links.get(p); } Ok(ops) }
 fn triangulate_slots(diag: &mut Diagnostics, tris: &mut Vec<Triangle>, point_count: usize, coords: &dyn Fn(usize) -> Pt) -> i32 {
 let mut points: Vec<usize> = (0..point_count).collect();
-triangulate_slots_rec(diag, tris, &mut points, coords) }
-fn triangulate_slots_rec(diag: &mut Diagnostics, tris: &mut Vec<Triangle>, points: &mut Vec<usize>, coords: &dyn Fn(usize) -> Pt) -> i32 {
+let mut pts: Vec<Pt> = (0..point_count).map(|k| coords(k)).collect();
+triangulate_slots_rec(diag, tris, &mut points, &mut pts) }
+fn triangulate_slots_rec(diag: &mut Diagnostics, tris: &mut Vec<Triangle>, points: &mut Vec<usize>, pts: &mut Vec<Pt>) -> i32 {
 let point_count = points.len(); if point_count > 3 {
 let mut pnli = 0usize; while pnli < point_count {
 let pnlip1 = (pnli + 1) % point_count;
 let pnlip2 = (pnli + 2) % point_count;
-let indexer = |k: usize| coords(points[k]);
-if isdiagonal(pnli, pnlip2, point_count, &indexer) {
+if isdiagonal_pts(pnli, pnlip2, pts) {
 if loadtriangle(tris, Pnl::Poly(points[pnli]), Pnl::Poly(points[pnlip1]), Pnl::Poly(points[pnlip2])) != 0 {
 return -1; } let mut j = pnlip1; while j < point_count - 1 {
-points[j] = points[j + 1]; j += 1; }
-points.truncate(point_count - 1);
-return triangulate_slots_rec(diag, tris, points, coords); }
+points[j] = points[j + 1]; pts[j] = pts[j + 1]; j += 1; }
+points.truncate(point_count - 1); pts.truncate(point_count - 1);
+return triangulate_slots_rec(diag, tris, points, pts); }
 pnli += 1; }
         prerror(diag, 333, "triangulation failed");
 0
@@ -505,7 +511,7 @@ dq.lpnlpi += 1; dq.pnlps[dq.lpnlpi] = Some(pnlp); } }
 fn splitdq(dq: &mut Deque, side: i32, index: usize) {
 if side == DQ_FRONT { dq.lpnlpi = index; } else { dq.fpnlpi = index;
 } }
-fn finddqsplit(dq: &Deque, pp_of: &dyn Fn(Pnl) -> Pt, pnlp: Pnl) -> usize {
+fn finddqsplit<F: Fn(Pnl) -> Pt>(dq: &Deque, pp_of: &F, pnlp: Pnl) -> usize {
 let mut index = dq.fpnlpi; while index < dq.apex {
         let a = pp_of(dq.pnlps[index + 1].expect("dq slot"));
         let b = pp_of(dq.pnlps[index].expect("dq slot"));
@@ -515,7 +521,7 @@ let mut index = dq.lpnlpi; while index > dq.apex {
         let b = pp_of(dq.pnlps[index].expect("dq slot"));
 if ccw(a, b, pp_of(pnlp)) == ISCW { return index; } index -= 1; }
 dq.apex }
-fn pointintri(tris: &[Triangle], trii: usize, pp_of: &dyn Fn(Pnl) -> Pt, pp: Pt) -> bool {
+fn pointintri<F: Fn(Pnl) -> Pt>(tris: &[Triangle], trii: usize, pp_of: &F, pp: Pt) -> bool {
 let mut sum = 0; for ei in 0..3 { let e = tris[trii].e[ei];
 if ccw(pp_of(e.pnl0p), pp_of(e.pnl1p), pp) != ISCW { sum += 1; } }
 sum == 3 || sum == 0 } #[cfg(test)] mod tests { use super::*;

@@ -9,8 +9,13 @@ length(st, e) - st.edge[e].minlen }
 fn seq(a: i32, b: i32, c: i32) -> bool { a <= b && b <= c }
 fn tree_edge(st: &DotState, e: EdgeIx) -> bool {
 st.edge[e].tree_index >= 0 } const SEARCHSIZE: i32 = 30;
+#[derive(Clone, Copy)] struct DfsState { v: VNodeId, par: EdgeIx, lim: i32,
+tree_out_i: u32, tree_in_i: u32, }
+#[derive(Default)] struct NsNode { tree_out: Vec<EdgeIx>, tree_in: Vec<EdgeIx>,
+par: Option<EdgeIx>, low: i32, lim: i32, }
 pub struct NetworkSimplex { pub g: GraphIx, tree_edge: Vec<EdgeIx>,
-s_i: usize, n_edges: usize, n_nodes: usize, search_size: i32, }
+s_i: usize, n_edges: usize, n_nodes: usize, search_size: i32,
+stack: Vec<DfsState>, nodes: Vec<NsNode>, }
 fn add_tree_edge(ctx: &mut LayoutCtx, st: &mut DotState, ns: &mut NetworkSimplex, e: EdgeIx) -> i32 {
 if tree_edge(st, e) {
         ctx.diagnostics.record(DiagLevel::Err, "add_tree_edge: missing tree edge\n");
@@ -18,38 +23,38 @@ return -1; }
     debug_assert!(ns.tree_edge.len() <= i32::MAX as usize, "ns.c:63");
 st.edge[e].tree_index = ns.tree_edge.len() as i32;
 ns.tree_edge.push(e); let mut n = st.edge[e].tail;
-st.node[n].mark = 1; st.node[n].tree_out.push(e);
-if st.node[n].out.len() < st.node[n].tree_out.len() {
+st.node[n].mark = 1; ns.nodes[n].tree_out.push(e);
+if st.node[n].out.len() < ns.nodes[n].tree_out.len() {
         ctx.diagnostics.record(DiagLevel::Err, "add_tree_edge: empty outedge list\n");
 return -1; } n = st.edge[e].head; st.node[n].mark = 1;
-st.node[n].tree_in.push(e);
-if st.node[n].inn.len() < st.node[n].tree_in.len() {
+ns.nodes[n].tree_in.push(e);
+if st.node[n].inn.len() < ns.nodes[n].tree_in.len() {
         ctx.diagnostics.record(DiagLevel::Err, "add_tree_edge: empty inedge list\n");
 return -1; } 0 }
-fn invalidate_path(ctx: &mut LayoutCtx, st: &mut DotState, lca: VNodeId, to_node: VNodeId) {
-let mut to_node = to_node; loop { if st.node[to_node].low == -1 {
-break; } st.node[to_node].low = -1; let par = st.node[to_node].par;
+fn invalidate_path(ctx: &mut LayoutCtx, st: &DotState, nodes: &mut [NsNode], lca: VNodeId, to_node: VNodeId) {
+let mut to_node = to_node; loop { if nodes[to_node].low == -1 {
+break; } nodes[to_node].low = -1; let par = nodes[to_node].par;
 let Some(e) = par else { break; };
-if st.node[to_node].lim >= st.node[lca].lim { if to_node != lca {
+if nodes[to_node].lim >= nodes[lca].lim { if to_node != lca {
                 ctx.diagnostics.record(DiagLevel::Err, "invalidate_path: skipped over LCA\n");
 } break; }
-to_node = if st.node[st.edge[e].tail].lim > st.node[st.edge[e].head].lim { st.edge[e].tail } else { st.edge[e].head };
+to_node = if nodes[st.edge[e].tail].lim > nodes[st.edge[e].head].lim { st.edge[e].tail } else { st.edge[e].head };
 } }
 fn exchange_tree_edges(st: &mut DotState, ns: &mut NetworkSimplex, e: EdgeIx, f: EdgeIx) {
 st.edge[f].tree_index = st.edge[e].tree_index;
     debug_assert!(st.edge[e].tree_index >= 0, "ns.c:117");
 ns.tree_edge[st.edge[e].tree_index as usize] = f;
 st.edge[e].tree_index = -1; let mut n = st.edge[e].tail;
-let i = st.node[n].tree_out.len() - 1; let mut j = 0; while j <= i {
-if st.node[n].tree_out[j] == e { break; } j += 1; }
-st.node[n].tree_out[j] = st.node[n].tree_out[i];
-st.node[n].tree_out.truncate(i); n = st.edge[e].head;
-let i = st.node[n].tree_in.len() - 1; let mut j = 0; while j <= i {
-if st.node[n].tree_in[j] == e { break; } j += 1; }
-st.node[n].tree_in[j] = st.node[n].tree_in[i];
-st.node[n].tree_in.truncate(i); let n = st.edge[f].tail;
-st.node[n].tree_out.push(f); let n = st.edge[f].head;
-st.node[n].tree_in.push(f); }
+let i = ns.nodes[n].tree_out.len() - 1; let mut j = 0; while j <= i {
+if ns.nodes[n].tree_out[j] == e { break; } j += 1; }
+ns.nodes[n].tree_out[j] = ns.nodes[n].tree_out[i];
+ns.nodes[n].tree_out.truncate(i); n = st.edge[e].head;
+let i = ns.nodes[n].tree_in.len() - 1; let mut j = 0; while j <= i {
+if ns.nodes[n].tree_in[j] == e { break; } j += 1; }
+ns.nodes[n].tree_in[j] = ns.nodes[n].tree_in[i];
+ns.nodes[n].tree_in.truncate(i); let n = st.edge[f].tail;
+ns.nodes[n].tree_out.push(f); let n = st.edge[f].head;
+ns.nodes[n].tree_in.push(f); }
 fn init_rank(ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, ns: &mut NetworkSimplex) {
 let mut q: Vec<VNodeId> = Vec::with_capacity(ns.n_nodes);
 let mut head = 0usize; let mut ctr = 0usize;
@@ -82,37 +87,37 @@ if st.edge[f].cutvalue < 0 { if let Some(r) = rv {
 if st.edge[r].cutvalue > st.edge[f].cutvalue { rv = Some(f); }
 } else { rv = Some(f); } cnt += 1; if cnt >= ns.search_size {
 return rv; } } ns.s_i += 1; } } rv }
-fn dfs_enter_outedge(st: &DotState, v: VNodeId, low: i32, lim: i32) -> Option<EdgeIx> {
+fn dfs_enter_outedge(st: &DotState, nodes: &[NsNode], v: VNodeId, low: i32, lim: i32) -> Option<EdgeIx> {
 let mut enter: Option<EdgeIx> = None; let mut best_slack = i32::MAX;
 let mut todo: Vec<VNodeId> = vec![v]; while !todo.is_empty() {
 let v = todo.pop().unwrap(); for &e in &st.node[v].out {
 if !tree_edge(st, e) { let h = st.edge[e].head;
-if !seq(low, st.node[h].lim, lim) { let s = slack(st, e);
+if !seq(low, nodes[h].lim, lim) { let s = slack(st, e);
 if s < best_slack || enter.is_none() { enter = Some(e);
 best_slack = s; } } } else { let h = st.edge[e].head;
-if st.node[h].lim < st.node[v].lim { todo.push(h); } } }
-for &e in &st.node[v].tree_in { if best_slack <= 0 { break; }
-let t = st.edge[e].tail; if st.node[t].lim < st.node[v].lim {
+if nodes[h].lim < nodes[v].lim { todo.push(h); } } }
+for &e in &nodes[v].tree_in { if best_slack <= 0 { break; }
+let t = st.edge[e].tail; if nodes[t].lim < nodes[v].lim {
 todo.push(t); } } } enter }
-fn dfs_enter_inedge(st: &DotState, v: VNodeId, low: i32, lim: i32) -> Option<EdgeIx> {
+fn dfs_enter_inedge(st: &DotState, nodes: &[NsNode], v: VNodeId, low: i32, lim: i32) -> Option<EdgeIx> {
 let mut enter: Option<EdgeIx> = None; let mut best_slack = i32::MAX;
 let mut todo: Vec<VNodeId> = vec![v]; while !todo.is_empty() {
 let v = todo.pop().unwrap(); for &e in &st.node[v].inn {
 if !tree_edge(st, e) { let t = st.edge[e].tail;
-if !seq(low, st.node[t].lim, lim) { let s = slack(st, e);
+if !seq(low, nodes[t].lim, lim) { let s = slack(st, e);
 if s < best_slack || enter.is_none() { enter = Some(e);
 best_slack = s; } } } else { let t = st.edge[e].tail;
-if st.node[t].lim < st.node[v].lim { todo.push(t); } } }
-for &e in &st.node[v].tree_out { if best_slack <= 0 { break; }
-let h = st.edge[e].head; if st.node[h].lim < st.node[v].lim {
+if nodes[t].lim < nodes[v].lim { todo.push(t); } } }
+for &e in &nodes[v].tree_out { if best_slack <= 0 { break; }
+let h = st.edge[e].head; if nodes[h].lim < nodes[v].lim {
 todo.push(h); } } } enter }
-fn enter_edge(st: &DotState, e: EdgeIx) -> Option<EdgeIx> {
-let (v, outsearch) = if st.node[st.edge[e].tail].lim < st.node[st.edge[e].head].lim { (st.edge[e].tail, false) } else { (st.edge[e].head, true) };
-if outsearch { dfs_enter_outedge(st, v, st.node[v].low, st.node[v].lim) } else { dfs_enter_inedge(st, v, st.node[v].low, st.node[v].lim) }
+fn enter_edge(st: &DotState, nodes: &[NsNode], e: EdgeIx) -> Option<EdgeIx> {
+let (v, outsearch) = if nodes[st.edge[e].tail].lim < nodes[st.edge[e].head].lim { (st.edge[e].tail, false) } else { (st.edge[e].head, true) };
+if outsearch { dfs_enter_outedge(st, nodes, v, nodes[v].low, nodes[v].lim) } else { dfs_enter_inedge(st, nodes, v, nodes[v].low, nodes[v].lim) }
 }
 fn init_cutvalues(ctx: &mut LayoutCtx, st: &mut DotState, ns: &mut NetworkSimplex) -> Result<(), LayoutFailure> {
     let root = st.graph(ns.g).nlist.expect("GD_nlist (ns.c:301)");
-dfs_range_init(st, root); dfs_cutval(ctx, st, root, None) }
+dfs_range_init(st, &mut ns.nodes, &mut ns.stack, root); dfs_cutval(ctx, st, &mut ns.nodes, root, None) }
 type SubtreeIx = usize; #[derive(Clone, Copy)] struct Subtree {
 rep: VNodeId, size: i32, heap_index: usize, par: Option<SubtreeIx>,
 } fn on_heap(tree: &Subtree) -> bool { tree.heap_index != usize::MAX
@@ -239,23 +244,23 @@ let rv = tree[0]; subtrees[rv].heap_index = usize::MAX;
 let last = tree[*heap_size - 1]; tree[0] = last;
 subtrees[last].heap_index = 0; tree[*heap_size - 1] = rv;
 *heap_size -= 1; st_heapify(tree, subtrees, *heap_size, 0); rv }
-fn tree_adjust(st: &mut DotState, v: VNodeId, from: Option<VNodeId>, delta: i32) {
-st.node[v].rank += delta; let tin_len = st.node[v].tree_in.len();
-for i in 0..tin_len { let e = st.node[v].tree_in[i];
+fn tree_adjust(st: &mut DotState, nodes: &[NsNode], v: VNodeId, from: Option<VNodeId>, delta: i32) {
+st.node[v].rank += delta; let tin_len = nodes[v].tree_in.len();
+for i in 0..tin_len { let e = nodes[v].tree_in[i];
 let w = st.edge[e].tail; if Some(w) != from {
-tree_adjust(st, w, Some(v), delta); } }
-let tout_len = st.node[v].tree_out.len(); for i in 0..tout_len {
-let e = st.node[v].tree_out[i]; let w = st.edge[e].head;
-if Some(w) != from { tree_adjust(st, w, Some(v), delta); } } }
+tree_adjust(st, nodes, w, Some(v), delta); } }
+let tout_len = nodes[v].tree_out.len(); for i in 0..tout_len {
+let e = nodes[v].tree_out[i]; let w = st.edge[e].head;
+if Some(w) != from { tree_adjust(st, nodes, w, Some(v), delta); } } }
 fn merge_trees(ctx: &mut LayoutCtx, st: &mut DotState, ns: &mut NetworkSimplex, subtrees: &mut [Subtree], e: EdgeIx) -> Option<SubtreeIx> {
     debug_assert!(!tree_edge(st, e), "ns.c:596");
 let (et, eh) = (st.edge[e].tail, st.edge[e].head);
 let t0 = st_set_find(st, subtrees, et);
 let t1 = st_set_find(st, subtrees, eh); if !on_heap(&subtrees[t0]) {
 let delta = slack(st, e); if delta != 0 {
-tree_adjust(st, subtrees[t0].rep, None, delta); } } else {
+tree_adjust(st, &ns.nodes, subtrees[t0].rep, None, delta); } } else {
 let delta = -slack(st, e); if delta != 0 {
-tree_adjust(st, subtrees[t1].rep, None, delta); } }
+tree_adjust(st, &ns.nodes, subtrees[t1].rep, None, delta); } }
 if add_tree_edge(ctx, st, ns, e) != 0 { return None; }
 Some(st_set_union(st, subtrees, t0, t1)) }
 fn feasible_tree(ctx: &mut LayoutCtx, st: &mut DotState, ns: &mut NetworkSimplex) -> Result<i32, LayoutFailure> {
@@ -280,40 +285,40 @@ st_heapify(&mut tree, &mut subtrees, heap_size, at); } }
 if error != 0 { return Ok(error); }
     debug_assert!(ns.tree_edge.len() == ns.n_nodes - 1, "ns.c:669 assert(LIST_SIZE(&ctx->Tree_edge) == ctx->N_nodes - 1)");
 init_cutvalues(ctx, st, ns)?; Ok(0) }
-fn treeupdate(st: &mut DotState, mut v: VNodeId, w: VNodeId, cutvalue: i32, dir: bool) -> VNodeId {
-while !seq(st.node[v].low, st.node[w].lim, st.node[v].lim) {
-        let e = st.node[v].par.expect("ND_par(v) (ns.c:677)");
+fn treeupdate(st: &mut DotState, nodes: &[NsNode], mut v: VNodeId, w: VNodeId, cutvalue: i32, dir: bool) -> VNodeId {
+while !seq(nodes[v].low, nodes[w].lim, nodes[v].lim) {
+        let e = nodes[v].par.expect("ND_par(v) (ns.c:677)");
 let d = if st.edge[e].tail == v { dir } else { !dir }; if d {
 st.edge[e].cutvalue += cutvalue; } else {
 st.edge[e].cutvalue -= cutvalue; }
-v = if st.node[st.edge[e].tail].lim > st.node[st.edge[e].head].lim { st.edge[e].tail } else { st.edge[e].head };
-} v } fn rerank(st: &mut DotState, v: VNodeId, delta: i32) {
-st.node[v].rank -= delta; let tout_len = st.node[v].tree_out.len();
-for i in 0..tout_len { let e = st.node[v].tree_out[i];
-if Some(e) != st.node[v].par { let h = st.edge[e].head;
-rerank(st, h, delta); } } let tin_len = st.node[v].tree_in.len();
-for i in 0..tin_len { let e = st.node[v].tree_in[i];
-if Some(e) != st.node[v].par { let t = st.edge[e].tail;
-rerank(st, t, delta); } } }
+v = if nodes[st.edge[e].tail].lim > nodes[st.edge[e].head].lim { st.edge[e].tail } else { st.edge[e].head };
+} v } fn rerank(st: &mut DotState, nodes: &[NsNode], v: VNodeId, delta: i32) {
+st.node[v].rank -= delta; let tout_len = nodes[v].tree_out.len();
+for i in 0..tout_len { let e = nodes[v].tree_out[i];
+if Some(e) != nodes[v].par { let h = st.edge[e].head;
+rerank(st, nodes, h, delta); } } let tin_len = nodes[v].tree_in.len();
+for i in 0..tin_len { let e = nodes[v].tree_in[i];
+if Some(e) != nodes[v].par { let t = st.edge[e].tail;
+rerank(st, nodes, t, delta); } } }
 fn update(ctx: &mut LayoutCtx, st: &mut DotState, ns: &mut NetworkSimplex, e: EdgeIx, f: EdgeIx) -> Result<i32, LayoutFailure> {
 let delta = slack(st, f); if delta > 0 { let et = st.edge[e].tail;
 let eh = st.edge[e].head;
-let s = st.node[et].tree_in.len() + st.node[et].tree_out.len();
-if s == 1 { rerank(st, et, delta); } else {
-let s = st.node[eh].tree_in.len() + st.node[eh].tree_out.len();
-if s == 1 { rerank(st, eh, -delta);
-} else if st.node[et].lim < st.node[eh].lim { rerank(st, et, delta);
-} else { rerank(st, eh, -delta); } } }
+let s = ns.nodes[et].tree_in.len() + ns.nodes[et].tree_out.len();
+if s == 1 { rerank(st, &ns.nodes, et, delta); } else {
+let s = ns.nodes[eh].tree_in.len() + ns.nodes[eh].tree_out.len();
+if s == 1 { rerank(st, &ns.nodes, eh, -delta);
+} else if ns.nodes[et].lim < ns.nodes[eh].lim { rerank(st, &ns.nodes, et, delta);
+} else { rerank(st, &ns.nodes, eh, -delta); } } }
 let cutvalue = st.edge[e].cutvalue;
 let (ft, fh) = (st.edge[f].tail, st.edge[f].head);
-let lca = treeupdate(st, ft, fh, cutvalue, true);
-if treeupdate(st, fh, ft, cutvalue, false) != lca {
+let lca = treeupdate(st, &ns.nodes, ft, fh, cutvalue, true);
+if treeupdate(st, &ns.nodes, fh, ft, cutvalue, false) != lca {
         ctx.diagnostics.record(DiagLevel::Err, "update: mismatched lca in treeupdates\n");
-return Ok(2); } let lca_low = st.node[lca].low;
-invalidate_path(ctx, st, lca, fh);
-invalidate_path(ctx, st, lca, ft); st.edge[f].cutvalue = -cutvalue;
+return Ok(2); } let lca_low = ns.nodes[lca].low;
+invalidate_path(ctx, st, &mut ns.nodes, lca, fh);
+invalidate_path(ctx, st, &mut ns.nodes, lca, ft); st.edge[f].cutvalue = -cutvalue;
 st.edge[e].cutvalue = 0; exchange_tree_edges(st, ns, e, f);
-let par = st.node[lca].par; dfs_range(st, lca, par, lca_low); Ok(0)
+let par = ns.nodes[lca].par; dfs_range(st, &mut ns.nodes, &mut ns.stack, lca, par, lca_low); Ok(0)
 }
 fn scan_and_normalize(st: &mut DotState, ns: &NetworkSimplex) -> i32 {
 let mut minrank = i32::MAX; let mut maxrank = i32::MIN;
@@ -326,15 +331,15 @@ st.node[v].rank -= minrank; n = st.node[v].next; } maxrank - minrank
 } fn reset_lists(ns: &mut NetworkSimplex) { ns.tree_edge.clear(); }
 fn free_tree_list(st: &mut DotState, ns: &mut NetworkSimplex, g: GraphIx) {
 let mut n = st.graph(g).nlist; while let Some(v) = n {
-st.node[v].tree_in.clear(); st.node[v].tree_out.clear();
+ns.nodes[v].tree_in.clear(); ns.nodes[v].tree_out.clear();
 st.node[v].mark = 0; n = st.node[v].next; } reset_lists(ns); }
 fn lr_balance(st: &mut DotState, ns: &mut NetworkSimplex) {
 for &e in &ns.tree_edge { if st.edge[e].cutvalue == 0 {
-let Some(f) = enter_edge(st, e) else { continue; };
+let Some(f) = enter_edge(st, &ns.nodes, e) else { continue; };
 let delta = slack(st, f); if delta <= 1 { continue; }
 let (et, eh) = (st.edge[e].tail, st.edge[e].head);
-if st.node[et].lim < st.node[eh].lim { rerank(st, et, delta / 2);
-} else { rerank(st, eh, -delta / 2); } } } let g = ns.g;
+if ns.nodes[et].lim < ns.nodes[eh].lim { rerank(st, &ns.nodes, et, delta / 2);
+} else { rerank(st, &ns.nodes, eh, -delta / 2); } } } let g = ns.g;
 free_tree_list(st, ns, g); }
 fn decreasingrankcmpf(st: &DotState, n0: VNodeId, n1: VNodeId) -> std::cmp::Ordering {
 use std::cmp::Ordering; let r0 = st.node[n0].rank;
@@ -379,7 +384,7 @@ let mut i = low + 1; while i <= high {
 if nrank[i as usize] < nrank[choice as usize] { choice = i; }
 i += 1; } nrank[st.node[n].rank as usize] -= 1;
 nrank[choice as usize] += 1; st.node[n].rank = choice; }
-st.node[n].tree_in.clear(); st.node[n].tree_out.clear();
+ns.nodes[n].tree_in.clear(); ns.nodes[n].tree_out.clear();
 st.node[n].mark = 0; } }
 fn init_graph(st: &mut DotState, ns: &mut NetworkSimplex, g: GraphIx) -> bool {
 ns.tree_edge = Vec::new(); let mut n = st.graph(g).nlist;
@@ -393,47 +398,51 @@ st.node[v].priority += 1; st.edge[e].cutvalue = 0;
 st.edge[e].tree_index = -1;
 if st.node[st.edge[e].head].rank - st.node[st.edge[e].tail].rank < st.edge[e].minlen {
 feasible = false; } } let out_len = st.node[v].out.len();
-st.node[v].tree_in = Vec::with_capacity(inn_len + 1);
-st.node[v].tree_out = Vec::with_capacity(out_len + 1);
+ns.nodes[v].tree_in = Vec::with_capacity(inn_len + 1);
+ns.nodes[v].tree_out = Vec::with_capacity(out_len + 1);
 n = st.node[v].next; } feasible }
 pub fn rank2(ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, gi: GraphIx, balance: i32, maxiter: i32, search_size: i32) -> Result<i32, LayoutFailure> {
 let mut iter = 0;
-let mut ns = NetworkSimplex { g: gi, tree_edge: Vec::new(), s_i: 0, n_edges: 0, n_nodes: 0, search_size: 0 };
+let mut ns = NetworkSimplex { g: gi, tree_edge: Vec::new(), s_i: 0, n_edges: 0, n_nodes: 0, search_size: 0, stack: Vec::new(), nodes: { let mut v = Vec::new(); v.resize_with(st.node.len(), NsNode::default); v } };
 let feasible = init_graph(st, &mut ns, gi); if !feasible {
 init_rank(ctx, g, st, &mut ns); }
 ns.search_size = if search_size >= 0 { search_size } else { SEARCHSIZE };
 { let err = feasible_tree(ctx, st, &mut ns)?; if err != 0 {
-free_tree_list(st, &mut ns, gi); return Ok(err); } }
-if maxiter <= 0 { free_tree_list(st, &mut ns, gi); return Ok(0); }
+sync_low(st, &ns); free_tree_list(st, &mut ns, gi); return Ok(err); } }
+if maxiter <= 0 { sync_low(st, &ns); free_tree_list(st, &mut ns, gi); return Ok(0); }
 while let Some(e) = leave_edge(st, &mut ns) {
-        let f = enter_edge(st, e).expect("enter_edge (ns.c:990)");
+        let f = enter_edge(st, &ns.nodes, e).expect("enter_edge (ns.c:990)");
 let err = update(ctx, st, &mut ns, e, f)?; if err != 0 {
-free_tree_list(st, &mut ns, gi); return Ok(err); } iter += 1;
+sync_low(st, &ns); free_tree_list(st, &mut ns, gi); return Ok(err); } iter += 1;
 if iter >= maxiter { break; } } match balance { 1 => {
 tb_balance(g, st, &mut ns); reset_lists(&mut ns); } 2 => {
 lr_balance(st, &mut ns); } _ => {
 let _ = scan_and_normalize(st, &ns); let gix = ns.g;
-free_tree_list(st, &mut ns, gix); } } Ok(0) }
+free_tree_list(st, &mut ns, gix); } } sync_low(st, &ns); Ok(0) }
+fn sync_low(st: &mut DotState, ns: &NetworkSimplex) {
+let head = st.graph(ns.g).nlist; let mut n = head;
+while let Some(v) = n { let next = st.node[v].next;
+st.node[v].low = ns.nodes[v].low; n = next; } }
 pub fn rank(ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, gi: GraphIx, balance: i32, maxiter: i32) -> Result<i32, LayoutFailure> {
     let s = g.attr(&st.graph(gi).path, AttrCat::Graph, "searchsize");
 let search_size = match s {
 Some(s) => crate::common::shape::text::c_atoi(s),
 None => SEARCHSIZE, };
 rank2(ctx, g, st, gi, balance, maxiter, search_size) }
-fn x_cutval(_ctx: &mut LayoutCtx, st: &mut DotState, f: EdgeIx) -> Result<(), LayoutFailure> {
-let (v, dir) = if st.node[st.edge[f].tail].par == Some(f) { (st.edge[f].tail, 1) } else { (st.edge[f].head, -1) };
+fn x_cutval(_ctx: &mut LayoutCtx, st: &mut DotState, nodes: &[NsNode], f: EdgeIx) -> Result<(), LayoutFailure> {
+let (v, dir) = if nodes[st.edge[f].tail].par == Some(f) { (st.edge[f].tail, 1) } else { (st.edge[f].head, -1) };
 let mut sum = 0i32; for &e in &st.node[v].out {
-match sum.checked_add(x_val(st, e, v, dir)) { Some(s) => sum = s,
+match sum.checked_add(x_val(st, nodes, e, v, dir)) { Some(s) => sum = s,
 None => {
                 return Err(LayoutFailure::Aborted { message: Cow::Borrowed("overflow when computing edge weight sum\n"), anchor: "ns.c:1061" });
 } } } for &e in &st.node[v].inn {
-match sum.checked_add(x_val(st, e, v, dir)) { Some(s) => sum = s,
+match sum.checked_add(x_val(st, nodes, e, v, dir)) { Some(s) => sum = s,
 None => {
                 return Err(LayoutFailure::Aborted { message: Cow::Borrowed("overflow when computing edge weight sum\n"), anchor: "ns.c:1066" });
 } } } st.edge[f].cutvalue = sum; Ok(()) }
-fn x_val(st: &DotState, e: EdgeIx, v: VNodeId, dir: i32) -> i32 {
+fn x_val(st: &DotState, nodes: &[NsNode], e: EdgeIx, v: VNodeId, dir: i32) -> i32 {
 let other = if st.edge[e].tail == v { st.edge[e].head } else { st.edge[e].tail };
-let (f, mut rv) = if !seq(st.node[v].low, st.node[other].lim, st.node[v].lim) {
+let (f, mut rv) = if !seq(nodes[v].low, nodes[other].lim, nodes[v].lim) {
 (1, st.edge[e].weight) } else {
 let base = if tree_edge(st, e) { st.edge[e].cutvalue } else { 0 };
 (0, base - st.edge[e].weight) }; let mut d = if dir > 0 {
@@ -441,10 +450,10 @@ if st.edge[e].head == v { 1 } else { -1 }
 } else if st.edge[e].tail == v { 1 } else { -1 }; if f != 0 {
 d = -d; } if d < 0 { rv = -rv; } rv } struct CutvalState {
 v: VNodeId, par: Option<EdgeIx>, out_i: usize, in_i: usize, }
-fn dfs_cutval(ctx: &mut LayoutCtx, st: &mut DotState, v: VNodeId, par: Option<EdgeIx>) -> Result<(), LayoutFailure> {
+fn dfs_cutval(ctx: &mut LayoutCtx, st: &mut DotState, nodes: &mut [NsNode], v: VNodeId, par: Option<EdgeIx>) -> Result<(), LayoutFailure> {
 let mut todo: Vec<CutvalState> = vec![CutvalState { v, par, out_i: 0, in_i: 0 }];
 while !todo.is_empty() { let mut updated = false; let branch = {
-let top = todo.last().unwrap(); let list = &st.node[top.v].tree_out;
+let top = todo.last().unwrap(); let list = &nodes[top.v].tree_out;
 let mut i = top.out_i; let mut b = None; while i < list.len() {
 let e = list[i]; if Some(e) != top.par { b = Some((e, i)); break; }
 i += 1; } todo.last_mut().unwrap().out_i = i; b };
@@ -452,7 +461,7 @@ if let Some((e, i)) = branch { let h = st.edge[e].head;
 todo.last_mut().unwrap().out_i = i + 1;
 todo.push(CutvalState { v: h, par: Some(e), out_i: 0, in_i: 0 });
 updated = true; } if updated { continue; } let branch = {
-let top = todo.last().unwrap(); let list = &st.node[top.v].tree_in;
+let top = todo.last().unwrap(); let list = &nodes[top.v].tree_in;
 let mut i = top.in_i; let mut b = None; while i < list.len() {
 let e = list[i]; if Some(e) != top.par { b = Some((e, i)); break; }
 i += 1; } todo.last_mut().unwrap().in_i = i; b };
@@ -461,64 +470,66 @@ todo.last_mut().unwrap().in_i = i + 1;
 todo.push(CutvalState { v: t, par: Some(e), out_i: 0, in_i: 0 });
 updated = true; } if updated { continue; }
 let top = todo.pop().unwrap(); if let Some(par) = top.par {
-x_cutval(ctx, st, par)?; } } Ok(()) } #[derive(Clone, Copy)]
-struct DfsState { v: VNodeId, par: Option<EdgeIx>, lim: i32,
-tree_out_i: usize, tree_in_i: usize, }
-fn dfs_range_init(st: &mut DotState, v: VNodeId) -> i32 {
-let mut lim = 0; st.node[v].par = None; st.node[v].low = 1;
-let mut todo: Vec<DfsState> = vec![DfsState { v, par: None, lim: 1, tree_out_i: 0, tree_in_i: 0 }];
-while !todo.is_empty() { let mut pushed_new = false; let branch = {
-let s = todo.last().unwrap(); let list = &st.node[s.v].tree_out;
-let mut i = s.tree_out_i; let mut b = None; while i < list.len() {
-let e = list[i]; i += 1; if Some(e) != s.par { b = Some((e, i));
-break; } } todo.last_mut().unwrap().tree_out_i = i; b };
+x_cutval(ctx, st, nodes, par)?; } } Ok(()) } fn dfs_range_init(st: &mut DotState, nodes: &mut [NsNode], stack: &mut Vec<DfsState>, v: VNodeId) -> i32 {
+nodes[v].par = None; nodes[v].low = 1;
+stack.clear();
+let mut cur = DfsState { v, par: usize::MAX, lim: 1, tree_out_i: 0, tree_in_i: 0 };
+loop {
+let mut branch = None;
+{ let list = &nodes[cur.v].tree_out; let mut i = cur.tree_out_i as usize;
+while i < list.len() { let e = list[i]; i += 1;
+if e != cur.par { branch = Some((e, i)); break; } }
+cur.tree_out_i = i as u32; }
 if let Some((e, _)) = branch { let n = st.edge[e].head;
-let s_lim = todo.last().unwrap().lim; st.node[n].par = Some(e);
-st.node[n].low = s_lim;
-todo.push(DfsState { v: n, par: Some(e), lim: s_lim, tree_out_i: 0, tree_in_i: 0 });
-pushed_new = true; } if pushed_new { continue; } let branch = {
-let s = todo.last().unwrap(); let list = &st.node[s.v].tree_in;
-let mut i = s.tree_in_i; let mut b = None; while i < list.len() {
-let e = list[i]; i += 1; if Some(e) != s.par { b = Some((e, i));
-break; } } todo.last_mut().unwrap().tree_in_i = i; b };
+let s_lim = cur.lim; nodes[n].par = Some(e); nodes[n].low = s_lim;
+stack.push(cur);
+cur = DfsState { v: n, par: e, lim: s_lim, tree_out_i: 0, tree_in_i: 0 };
+continue; }
+let mut branch = None;
+{ let list = &nodes[cur.v].tree_in; let mut i = cur.tree_in_i as usize;
+while i < list.len() { let e = list[i]; i += 1;
+if e != cur.par { branch = Some((e, i)); break; } }
+cur.tree_in_i = i as u32; }
 if let Some((e, _)) = branch { let n = st.edge[e].tail;
-let s_lim = todo.last().unwrap().lim; st.node[n].par = Some(e);
-st.node[n].low = s_lim;
-todo.push(DfsState { v: n, par: Some(e), lim: s_lim, tree_out_i: 0, tree_in_i: 0 });
-pushed_new = true; } if pushed_new { continue; }
-let s = todo.pop().unwrap(); st.node[s.v].lim = s.lim; lim = s.lim;
-if let Some(parent) = todo.last_mut() { parent.lim = lim + 1; } }
-lim + 1 }
-fn dfs_range(st: &mut DotState, v: VNodeId, par: Option<EdgeIx>, low: i32) -> i32 {
-let mut lim = 0; if st.node[v].par == par && st.node[v].low == low {
-return st.node[v].lim + 1; } st.node[v].par = par;
-st.node[v].low = low;
-let mut todo: Vec<DfsState> = vec![DfsState { v, par, lim: low, tree_out_i: 0, tree_in_i: 0 }];
-while !todo.is_empty() { let mut processed_child = false;
-let branch = { let s = todo.last().unwrap();
-let list = &st.node[s.v].tree_out; let mut i = s.tree_out_i;
-let mut b = None; while i < list.len() { let e = list[i]; i += 1;
-if Some(e) != s.par { b = Some((e, i)); break; } }
-todo.last_mut().unwrap().tree_out_i = i; b };
+let s_lim = cur.lim; nodes[n].par = Some(e); nodes[n].low = s_lim;
+stack.push(cur);
+cur = DfsState { v: n, par: e, lim: s_lim, tree_out_i: 0, tree_in_i: 0 };
+continue; }
+let child_lim = cur.lim; nodes[cur.v].lim = child_lim;
+if let Some(mut parent) = stack.pop() { parent.lim = child_lim + 1; cur = parent;
+} else { return child_lim + 1; } } }
+fn dfs_range(st: &mut DotState, nodes: &mut [NsNode], stack: &mut Vec<DfsState>, v: VNodeId, par: Option<EdgeIx>, low: i32) -> i32 {
+if nodes[v].par == par && nodes[v].low == low {
+return nodes[v].lim + 1; } nodes[v].par = par;
+nodes[v].low = low; stack.clear();
+let mut cur = DfsState { v, par: par.unwrap_or(usize::MAX), lim: low, tree_out_i: 0, tree_in_i: 0 };
+loop {
+let mut branch = None;
+{ let list = &nodes[cur.v].tree_out; let mut i = cur.tree_out_i as usize;
+while i < list.len() { let e = list[i]; i += 1;
+if e != cur.par { branch = Some((e, i)); break; } }
+cur.tree_out_i = i as u32; }
 if let Some((e, _)) = branch { let n = st.edge[e].head;
-let s_lim = todo.last().unwrap().lim;
-if st.node[n].par == Some(e) && st.node[n].low == s_lim {
-todo.last_mut().unwrap().lim = st.node[n].lim + 1; } else {
-st.node[n].par = Some(e); st.node[n].low = s_lim;
-todo.push(DfsState { v: n, par: Some(e), lim: s_lim, tree_out_i: 0, tree_in_i: 0 });
-} processed_child = true; } if processed_child { continue; }
-let branch = { let s = todo.last().unwrap();
-let list = &st.node[s.v].tree_in; let mut i = s.tree_in_i;
-let mut b = None; while i < list.len() { let e = list[i]; i += 1;
-if Some(e) != s.par { b = Some((e, i)); break; } }
-todo.last_mut().unwrap().tree_in_i = i; b };
+let s_lim = cur.lim;
+if nodes[n].par == Some(e) && nodes[n].low == s_lim {
+cur.lim = nodes[n].lim + 1; } else {
+nodes[n].par = Some(e); nodes[n].low = s_lim;
+stack.push(cur);
+cur = DfsState { v: n, par: e, lim: s_lim, tree_out_i: 0, tree_in_i: 0 }; }
+continue; }
+let mut branch = None;
+{ let list = &nodes[cur.v].tree_in; let mut i = cur.tree_in_i as usize;
+while i < list.len() { let e = list[i]; i += 1;
+if e != cur.par { branch = Some((e, i)); break; } }
+cur.tree_in_i = i as u32; }
 if let Some((e, _)) = branch { let n = st.edge[e].tail;
-let s_lim = todo.last().unwrap().lim;
-if st.node[n].par == Some(e) && st.node[n].low == s_lim {
-todo.last_mut().unwrap().lim = st.node[n].lim + 1; } else {
-st.node[n].par = Some(e); st.node[n].low = s_lim;
-todo.push(DfsState { v: n, par: Some(e), lim: s_lim, tree_out_i: 0, tree_in_i: 0 });
-} processed_child = true; } if processed_child { continue; }
-let s = todo.pop().unwrap(); st.node[s.v].lim = s.lim; lim = s.lim;
-if let Some(parent) = todo.last_mut() { parent.lim = lim + 1; } }
-lim + 1 }
+let s_lim = cur.lim;
+if nodes[n].par == Some(e) && nodes[n].low == s_lim {
+cur.lim = nodes[n].lim + 1; } else {
+nodes[n].par = Some(e); nodes[n].low = s_lim;
+stack.push(cur);
+cur = DfsState { v: n, par: e, lim: s_lim, tree_out_i: 0, tree_in_i: 0 }; }
+continue; }
+let child_lim = cur.lim; nodes[cur.v].lim = child_lim;
+if let Some(mut parent) = stack.pop() { parent.lim = child_lim + 1; cur = parent;
+} else { return child_lim + 1; } } }
