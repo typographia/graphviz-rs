@@ -16,6 +16,8 @@ pub(crate) const SMOOTHING_STRESS_MAJORIZATION_GRAPH_DIST: i32 = 1;
 pub(crate) const SMOOTHING_STRESS_MAJORIZATION_AVG_DIST: i32 = 2;
 pub(crate) const SMOOTHING_STRESS_MAJORIZATION_POWER_DIST: i32 = 3;
 pub(crate) const SMOOTHING_SPRING: i32 = 4;
+pub(crate) const SMOOTHING_TRIANGLE: i32 = 5;
+pub(crate) const SMOOTHING_RNG: i32 = 6;
 pub(crate) const ERROR_NOT_SQUARE_MATRIX: i32 = -100;
 #[derive(Clone, Copy, Debug)] pub(crate) struct Ctrl { pub p: f64,
 pub k: f64, pub multilevels: i32, pub max_qtree_level: i32,
@@ -301,7 +303,7 @@ for i in 0..n {
 let x0 = x[dim * i] * axis[0] + x[dim * i + 1] * axis[1];
 let x1 = -x[dim * i] * axis[1] + x[dim * i + 1] * axis[0];
 x[dim * i] = x0; x[dim * i + 1] = x1; } }
-pub(crate) fn multilevel_spring_electrical_embedding(dim: usize, a0: &Matrix, ctrl: &mut Ctrl, x: &mut [f64], flag: &mut i32, rng: &mut GlibcRand, diag: &mut LayoutCtx) {
+pub(crate) fn multilevel_spring_electrical_embedding(dim: usize, a0: &Matrix, ctrl: &mut Ctrl, x: &mut [f64], label_sizes: Option<&[f64]>, flag: &mut i32, rng: &mut GlibcRand, _diag: &mut LayoutCtx) {
 let ctrl0 = *ctrl; let n = a0.n as usize; *flag = 0;
 if n == 0 || dim == 0 { return; } let mut probe = a0.clone();
 let is_sym = probe.is_symmetric(false);
@@ -329,7 +331,7 @@ ctrl.adaptive_cooling = false; ctrl.step = 0.1; cur = next; }
 super::postprocess::post_process_smoothing(dim, a, ctrl, x, rng);
 if dim == 2 { pcp_rotate(n, dim, x); } if ctrl.rotation != 0.0 {
 rotate(n, dim, x, ctrl.rotation); }
-super::remove_overlap_stub(diag); *ctrl = ctrl0; }
+crate::layout::neato::overlap::remove_overlap(dim, &*a, x, label_sizes, ctrl.overlap, ctrl.initial_scaling, ctrl.do_shrinking, rng); *ctrl = ctrl0; }
 fn solve_at(dim: usize, grid: &Level, ctrl: &mut Ctrl, x: &mut [f64], flag: &mut i32, rng: &mut GlibcRand) {
 if ctrl.tscheme == QUAD_TREE_NONE {
 spring_electrical_embedding_slow(dim, &grid.a, ctrl, x, flag, rng);

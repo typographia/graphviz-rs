@@ -216,7 +216,6 @@ let mut sortlist: Vec<EdgeIx> = Vec::new(); if outflag {
 for &e in &st.node[n].out { if !betweenclust(st, e) {
 sortlist.push(e); } } } else { for &e in &st.node[n].inn {
 if !betweenclust(st, e) { sortlist.push(e); } } }
-if sortlist.len() <= 1 { return; }
 sortlist.sort_by(|&a, &b| edgeidcmpf(st, a, b));
 for k in 1..sortlist.len() { let f = sortlist[k];
 let e = sortlist[k - 1];
@@ -715,7 +714,7 @@ if st.graph(gi).rank[ri].n == 0 { continue; } let base_order = {
 let v0 = mcc.v_get(st, gi, r, 0); st.node[v0].order };
 for i in 0..st.graph(gi).rank[ri].n {
 let v = mcc.v_get(st, gi, r, i); st.node[v].mark = 0; }
-let mut temprank: Vec<VNodeId> = Vec::new();
+let mut temprank: Vec<VNodeId> = Vec::new(); let mut valid_rank = true;
 for i in 0..st.graph(gi).rank[ri].n {
 let v = if st.graph(gi).flip() { mcc.v_get(st, gi, r, i) } else { mcc.v_get(st, gi, r, st.graph(gi).rank[ri].n - i - 1) };
 let mut local_in_cnt = 0usize; let mut local_out_cnt = 0usize;
@@ -725,8 +724,9 @@ if constraining_flat_edge(g, st, gi, flat_e) { local_in_cnt += 1; }
 if constraining_flat_edge(g, st, gi, flat_e) { local_out_cnt += 1; }
 } if local_in_cnt == 0 && local_out_cnt == 0 { temprank.push(v);
 } else if st.node[v].mark == 0 && local_in_cnt == 0 {
-postorder(mcc, g, st, gi, v, &mut temprank, r); } }
-if !temprank.is_empty() { if !st.graph(gi).flip() {
+postorder(mcc, g, st, gi, v, &mut temprank, r);
+} else { valid_rank = false; break; } }
+if valid_rank && !temprank.is_empty() { if !st.graph(gi).flip() {
 temprank.reverse(); } let n = st.graph(gi).rank[ri].n;
 for i in 0..n { let v = temprank[i as usize];
 mcc.v_set(st, gi, r, i, v); st.node[v].order = i + base_order; }

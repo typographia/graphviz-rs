@@ -44,8 +44,8 @@ digraph G {
 				style=invis,
 				width=1.0];
 		}
-		vt_render_invis -> "vt_device_vt-8up2"	[style=invis];
 		vt_loadimage_invis -> vt_render_invis	[style=invis];
+		vt_render_invis -> "vt_device_vt-8up2"	[style=invis];
 	}
 	subgraph cluster_core {
 		graph [label=core];
@@ -181,23 +181,22 @@ digraph G {
 				width=1.0];
 		}
 		render_dot -> core_device_canon;
-		render_dot -> core_device_gv;
-		render_dot -> core_device_plain;
-		render_dot -> "core_device_plain-ext";
-		render_fig -> core_device_fig;
-		render_json -> core_device_dot_json;
-		render_json -> core_device_json;
-		render_json -> core_device_json0;
-		render_json -> core_device_xdot_json;
 		render_map -> core_device_cmap;
 		render_map -> core_device_cmapx;
 		render_map -> core_device_cmapx_np;
+		render_dot -> core_device_gv;
+		render_json -> core_device_dot_json;
+		render_ps -> core_device_eps;
+		render_fig -> core_device_fig;
 		render_map -> core_device_imap;
 		render_map -> core_device_imap_np;
 		render_map -> core_device_ismap;
+		render_json -> core_device_json;
+		render_json -> core_device_json0;
 		render_pic -> core_device_pic;
+		render_dot -> core_device_plain;
+		render_dot -> "core_device_plain-ext";
 		render_pov -> core_device_pov;
-		render_ps -> core_device_eps;
 		render_ps -> core_device_ps;
 		render_ps -> core_device_ps2;
 		render_svg -> core_device_svg;
@@ -207,35 +206,36 @@ digraph G {
 		render_xdot -> core_device_xdot;
 		render_xdot -> "core_device_xdot1.2";
 		render_xdot -> "core_device_xdot1.4";
+		render_json -> core_device_xdot_json;
 		"core_loadimage_(lib)" -> render_ps;
+		core_loadimage_eps -> render_xdot;
 		core_loadimage_eps -> render_dot;
 		core_loadimage_eps -> render_map;
 		core_loadimage_eps -> render_ps;
-		core_loadimage_eps -> render_xdot;
-		core_loadimage_gif -> render_dot;
-		core_loadimage_gif -> render_fig;
-		core_loadimage_gif -> render_map;
-		core_loadimage_gif -> render_svg;
 		core_loadimage_gif -> render_tk;
 		core_loadimage_gif -> render_xdot;
-		core_loadimage_jpg -> render_dot;
-		core_loadimage_jpg -> render_fig;
-		core_loadimage_jpg -> render_map;
-		core_loadimage_jpg -> render_svg;
+		core_loadimage_gif -> render_dot;
+		core_loadimage_gif -> render_map;
+		core_loadimage_gif -> render_fig;
+		core_loadimage_gif -> render_svg;
 		core_loadimage_jpg -> render_xdot;
-		core_loadimage_png -> render_dot;
-		core_loadimage_png -> render_fig;
-		core_loadimage_png -> render_map;
-		core_loadimage_png -> render_svg;
+		core_loadimage_jpg -> render_dot;
+		core_loadimage_jpg -> render_map;
+		core_loadimage_jpg -> render_fig;
+		core_loadimage_jpg -> render_svg;
 		core_loadimage_png -> render_xdot;
+		core_loadimage_png -> render_dot;
+		core_loadimage_png -> render_map;
+		core_loadimage_png -> render_fig;
+		core_loadimage_png -> render_svg;
+		core_loadimage_ps -> render_xdot;
 		core_loadimage_ps -> render_dot;
 		core_loadimage_ps -> render_map;
 		core_loadimage_ps -> render_ps;
-		core_loadimage_ps -> render_xdot;
-		core_loadimage_svg -> render_dot;
-		core_loadimage_svg -> render_map;
 		core_loadimage_svg -> render_svg;
 		core_loadimage_svg -> render_xdot;
+		core_loadimage_svg -> render_dot;
+		core_loadimage_svg -> render_map;
 	}
 	subgraph cluster_neato_layout {
 		graph [label=neato_layout];
@@ -282,8 +282,8 @@ digraph G {
 				style=invis,
 				width=1.0];
 		}
-		neato_layout_render_invis -> neato_layout_device_invis	[style=invis];
 		neato_layout_loadimage_invis -> neato_layout_render_invis	[style=invis];
+		neato_layout_render_invis -> neato_layout_device_invis	[style=invis];
 		neato_layout_loadimage_invis -> layout_twopi	[style=invis];
 	}
 	subgraph cluster_dot_layout {
@@ -313,8 +313,8 @@ digraph G {
 				style=invis,
 				width=1.0];
 		}
-		dot_layout_render_invis -> dot_layout_device_invis	[style=invis];
 		dot_layout_loadimage_invis -> dot_layout_render_invis	[style=invis];
+		dot_layout_render_invis -> dot_layout_device_invis	[style=invis];
 		dot_layout_loadimage_invis -> layout_dot	[style=invis];
 	}
 	subgraph output_formats {
@@ -386,15 +386,41 @@ digraph G {
 		output_xdot_json	[label=xdot_json,
 			shape=note];
 	}
-	vt_device_vt -> output_vt;
-	"vt_device_vt-24bit" -> "output_vt-24bit";
-	"vt_device_vt-4up" -> "output_vt-4up";
-	"vt_device_vt-6up" -> "output_vt-6up";
-	"vt_device_vt-8up" -> "output_vt-8up";
-	"vt_device_vt-8up2" -> "output_vt-8up2";
 	vt_loadimage_invis_src	[label="",
 		style=invis];
+	neato_layout_loadimage_invis_src	[label="",
+		style=invis];
+	dot_layout_loadimage_invis_src	[label="",
+		style=invis];
+	"input_(lib)"	[label="(lib)",
+		shape=note];
+	input_eps	[label=eps,
+		shape=note];
+	input_gif	[label=gif,
+		shape=note];
+	input_jpg	[label="jpeg\njpe\njpg",
+		shape=note];
+	input_png	[label=png,
+		shape=note];
+	input_ps	[label=ps,
+		shape=note];
+	input_svg	[label=svg,
+		shape=note];
 	vt_loadimage_invis_src -> vt_loadimage_invis	[style=invis];
+	neato_layout_loadimage_invis_src -> neato_layout_loadimage_invis	[style=invis];
+	dot_layout_loadimage_invis_src -> dot_layout_loadimage_invis	[style=invis];
+	vt_device_vt -> output_vt;
+	render_cairo -> vt_device_vt;
+	"vt_device_vt-24bit" -> "output_vt-24bit";
+	render_cairo -> "vt_device_vt-24bit";
+	"vt_device_vt-4up" -> "output_vt-4up";
+	render_cairo -> "vt_device_vt-4up";
+	"vt_device_vt-6up" -> "output_vt-6up";
+	render_cairo -> "vt_device_vt-6up";
+	"vt_device_vt-8up" -> "output_vt-8up";
+	render_cairo -> "vt_device_vt-8up";
+	"vt_device_vt-8up2" -> "output_vt-8up2";
+	render_cairo -> "vt_device_vt-8up2";
 	core_device_canon -> output_canon;
 	core_device_cmap -> output_cmap;
 	core_device_cmapx -> output_cmapx;
@@ -422,40 +448,14 @@ digraph G {
 	"core_device_xdot1.2" -> "output_xdot1.2";
 	"core_device_xdot1.4" -> "output_xdot1.4";
 	core_device_xdot_json -> output_xdot_json;
-	core_loadimage_gif -> render_vrml;
-	core_loadimage_jpg -> render_vrml;
-	core_loadimage_png -> render_vrml;
-	neato_layout_loadimage_invis_src	[label="",
-		style=invis];
-	neato_layout_loadimage_invis_src -> neato_layout_loadimage_invis	[style=invis];
-	dot_layout_loadimage_invis_src	[label="",
-		style=invis];
-	dot_layout_loadimage_invis_src -> dot_layout_loadimage_invis	[style=invis];
-	render_cairo -> vt_device_vt;
-	render_cairo -> "vt_device_vt-24bit";
-	render_cairo -> "vt_device_vt-4up";
-	render_cairo -> "vt_device_vt-6up";
-	render_cairo -> "vt_device_vt-8up";
-	render_cairo -> "vt_device_vt-8up2";
-	"input_(lib)"	[label="(lib)",
-		shape=note];
 	"input_(lib)" -> "core_loadimage_(lib)";
-	input_eps	[label=eps,
-		shape=note];
 	input_eps -> core_loadimage_eps;
-	input_gif	[label=gif,
-		shape=note];
 	input_gif -> core_loadimage_gif;
-	input_jpg	[label="jpeg\njpe\njpg",
-		shape=note];
+	core_loadimage_gif -> render_vrml;
 	input_jpg -> core_loadimage_jpg;
-	input_png	[label=png,
-		shape=note];
+	core_loadimage_jpg -> render_vrml;
 	input_png -> core_loadimage_png;
-	input_ps	[label=ps,
-		shape=note];
+	core_loadimage_png -> render_vrml;
 	input_ps -> core_loadimage_ps;
-	input_svg	[label=svg,
-		shape=note];
 	input_svg -> core_loadimage_svg;
 }

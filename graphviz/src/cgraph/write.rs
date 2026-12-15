@@ -16,7 +16,7 @@ let digits = &s[..s.bytes().take_while(u8::is_ascii_digit).count()];
 if let Ok(len) = digits.parse::<usize>()
 && (len == 0 || len >= MIN_OUTPUTLINE) && len <= i32::MAX as usize {
 max_outputline = len; } }
-let mut wr = Writer { root: g, out: w, tree: Structure::build(g), level: 0, max_outputline, node_last: vec![0; g.iter_nodes().count()], edge_last: vec![0; g.edges.len()], node_attrsf: vec![false; g.iter_nodes().count()], edge_attrsf: vec![false; g.edges.len()], tailport: false, headport: false };
+let mut wr = Writer { root: g, out: w, tree: Structure::build(g), level: 0, max_outputline, node_last: vec![0; g.iter_nodes().count()], edges_done: vec![false; g.edges.len()], node_attrsf: vec![false; g.iter_nodes().count()], edge_attrsf: vec![false; g.edges.len()], tailport: false, headport: false };
 wr.write_hdr(0, true)?; wr.write_body(0)?; wr.write_trl() }
 struct GInfo { path: Vec<usize>, parent: Option<usize>,
 children: Vec<usize>, preorder: u64, member: Vec<bool>,
@@ -62,7 +62,7 @@ return false; }
 } #[derive(Clone, Copy)] enum Obj { Node(NodeId), Edge(usize), }
 struct Writer<'a> { root: &'a Graph, out: &'a mut dyn io::Write,
 tree: Structure, level: usize, max_outputline: usize,
-node_last: Vec<u64>, edge_last: Vec<u64>, node_attrsf: Vec<bool>,
+node_last: Vec<u64>, edges_done: Vec<bool>, node_attrsf: Vec<bool>,
 edge_attrsf: Vec<bool>, tailport: bool, headport: bool, }
 impl<'a> Writer<'a> { fn put(&mut self, s: &str) -> io::Result<()> {
 if s.is_ascii() { self.out.write_all(s.as_bytes()) } else {
@@ -176,6 +176,7 @@ self.indent()?; }
 self.write_subgs(g)?; let edges = self.visible_edges(g);
 let mut has_edge = vec![false; self.node_last.len()];
 for &(t, h, _) in &edges { has_edge[t] = true; has_edge[h] = true; }
+let mut pending: Vec<usize> = Vec::new();
 for n in self.tree.graphs[g].member_ids() {
 if self.write_node_test(g, n, &has_edge) { self.write_node(g, n)?; }
 let mut prev = n; let start = edges.partition_point(|e| e.0 < n);
@@ -183,8 +184,10 @@ let end = edges.partition_point(|e| e.0 <= n);
 for &(t, h, i) in &edges[start..end] { let _ = t;
 if prev != h && self.write_node_test(g, h, &has_edge) {
 self.write_node(g, h)?; prev = h; }
-if self.edge_last[i] < self.tree.graphs[g].preorder {
-self.write_edge(g, i)?; } } } Ok(()) }
+if !self.edges_done[i] { pending.push(i); } } }
+pending.sort_unstable();
+for i in pending { if !self.edges_done[i] {
+self.write_edge(g, i)?; self.edges_done[i] = true; } } Ok(()) }
 fn write_subgs(&mut self, g: usize) -> io::Result<()> {
 for i in 0..self.tree.graphs[g].children.len() {
 let child = self.tree.graphs[g].children[i];
@@ -236,8 +239,7 @@ self.put(arrow)?; self.write_nodename(h)?;
 self.write_port(i, false)?; if !self.edge_attrsf[i] {
 self.write_nondefault_attrs(Obj::Edge(i), g)?; } else {
 self.write_edge_name(i, true)?; }
-self.edge_last[i] = self.tree.graphs[g].preorder;
-        self.put(";\n")
+self.put(";\n")
 }
 fn write_edge_name(&mut self, i: usize, terminate: bool) -> io::Result<bool> {
 let root: &'a Graph = self.root; let key = &root.edges[i].key;

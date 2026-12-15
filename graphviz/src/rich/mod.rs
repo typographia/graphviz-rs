@@ -1069,9 +1069,23 @@ if e.tail == i { first_out_edge = Some((i, e.head)); break 'outer; }
 } }
 let read = |name: &str| graph.attr(&[], AttrCat::Graph, name).map(str::to_string);
     let (normalize, scale, sep, esep, voro_margin) = (read("normalize"), read("scale"), read("sep"), read("esep"), read("voro_margin"));
-let attr = AdjustAttrs { normalize: normalize.as_deref(), scale: scale.as_deref(), sep: sep.as_deref(), esep: esep.as_deref(), voro_margin: voro_margin.as_deref(), first_out_edge, has_edge: Some(&|a: usize, b: usize| graph.find_edge(&[], a, b, None).is_some() || (matches!(graph.kind, GraphKind::Graph) && graph.find_edge(&[], b, a, None).is_some())) };
+let mut prism_edges: Vec<(usize, usize, f64)> = Vec::new();
+if nodes.len() >= 2 {
+let n = nodes.len();
+let mut by_tail: Vec<Vec<usize>> = vec![Vec::new(); n];
+for (i, e) in graph.edges.iter().enumerate() { if e.tail < n { by_tail[e.tail].push(i); } }
+for list in by_tail.iter_mut() { list.sort_by_key(|&i| (graph.edges[i].head, i)); }
+for (row, list) in by_tail.iter().enumerate() {
+for &i in list {
+let head = graph.edges[i].head;
+if head < n { prism_edges.push((row, head, adjust::prism_edge_weight(graph, i))); }
+}
+}
+}
+let overlap_shrink = adjust::map_bool(graph.attr(&[], AttrCat::Graph, "overlap_shrink").unwrap_or(""), true);
+let attr = AdjustAttrs { normalize: normalize.as_deref(), scale: scale.as_deref(), sep: sep.as_deref(), esep: esep.as_deref(), voro_margin: voro_margin.as_deref(), first_out_edge, has_edge: Some(&|a: usize, b: usize| graph.find_edge(&[], a, b, None).is_some() || (matches!(graph.kind, GraphKind::Graph) && graph.find_edge(&[], b, a, None).is_some())), prism: Some(adjust::PrismInput { edges: &prism_edges, overlap_shrink }) };
 let mut diag: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
-    let moved = adjust::adjust_nodes(&rows, pos, read("overlap").as_deref(), &attr, &mut diag).map_err(|f| match f {
+    let moved = adjust::adjust_nodes_scaled(graph, &rows, pos, read("overlap").as_deref(), &attr, &mut diag).map_err(|f| match f {
 crate::layout::LayoutFailure::UnimplementedFeature { feature, anchor } => {
             format!("{feature} is not implemented in this build ({anchor})")
 }

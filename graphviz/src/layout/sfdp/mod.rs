@@ -14,15 +14,7 @@ use crate::layout::support::ccomps::{self, MarkStore};
 use crate::layout::support::pack::{NodePackGraph, PackInfo};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 use spring_electrical::Ctrl; type Pt = (f64, f64);
-const CL_OFFSET: i32 = 8; thread_local! {
-static OVERLAP_STUB_FIRED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-} pub fn reset_overlap_stub() {
-OVERLAP_STUB_FIRED.with(|f| f.set(false)); }
-fn remove_overlap_stub(ctx: &mut LayoutCtx) {
-let fired = OVERLAP_STUB_FIRED.with(|f| f.replace(true));
-if !fired { ctx.diagnostics.flush_stderr_keep_level();
-        crate::common::err_stderr("remove_overlap: Graphviz not built with triangulation library\n");
-ctx.diagnostics.record_count_only(DiagLevel::Err); } }
+const CL_OFFSET: i32 = 8;
 fn late_int_attr(g: &Graph, name: &str, dflt: i32, min: i32) -> i32 {
 if g.attr_def(&[], AttrCat::Graph, name).is_none() { return dflt; }
     let p = g.attr(&[], AttrCat::Graph, name).unwrap_or("");
@@ -59,12 +51,12 @@ crate::common::strconv::c_strtod(raw).filter(|(_, used)| *used >= 1).map(|(v, _)
 } else { 1.0 }; val.push(v); } }
 Matrix::from_coordinate_arrays(&irn, &jcn, &val, nnodes, nnodes as i32)
 } fn late_smooth(g: &Graph, dflt: i32) -> i32 {
-use spring_electrical::{SMOOTHING_NONE, SMOOTHING_SPRING, SMOOTHING_STRESS_MAJORIZATION_AVG_DIST, SMOOTHING_STRESS_MAJORIZATION_GRAPH_DIST, SMOOTHING_STRESS_MAJORIZATION_POWER_DIST};
+use spring_electrical::{SMOOTHING_NONE, SMOOTHING_RNG, SMOOTHING_SPRING, SMOOTHING_STRESS_MAJORIZATION_AVG_DIST, SMOOTHING_STRESS_MAJORIZATION_GRAPH_DIST, SMOOTHING_STRESS_MAJORIZATION_POWER_DIST, SMOOTHING_TRIANGLE};
     let Some(s) = g.attr(&[], AttrCat::Graph, "smoothing") else {
 return dflt; }; let b = s.as_bytes();
 if b.first().is_some_and(|c| c.is_ascii_digit()) {
 let v = crate::common::strconv::c_strtol(s).unwrap_or(0);
-if v <= SMOOTHING_SPRING as i64 { v as i32 } else { dflt }
+if v <= SMOOTHING_RNG as i64 { v as i32 } else { dflt }
 } else if b.first().is_some_and(u8::is_ascii_alphabetic) {
         if s.eq_ignore_ascii_case("avg_dist") {
 SMOOTHING_STRESS_MAJORIZATION_AVG_DIST
@@ -74,8 +66,12 @@ SMOOTHING_STRESS_MAJORIZATION_GRAPH_DIST
 SMOOTHING_NONE
         } else if s.eq_ignore_ascii_case("power_dist") {
 SMOOTHING_STRESS_MAJORIZATION_POWER_DIST
+        } else if s.eq_ignore_ascii_case("rng") {
+SMOOTHING_RNG
         } else if s.eq_ignore_ascii_case("spring") {
-SMOOTHING_SPRING } else { dflt } } else { dflt } }
+SMOOTHING_SPRING
+        } else if s.eq_ignore_ascii_case("triangle") {
+SMOOTHING_TRIANGLE } else { dflt } } else { dflt } }
 fn late_quadtree_scheme(g: &Graph, dflt: i32) -> i32 {
 use spring_electrical::{QUAD_TREE_FAST, QUAD_TREE_NONE, QUAD_TREE_NORMAL};
     let Some(s) = g.attr(&[], AttrCat::Graph, "quadtree") else {
@@ -119,7 +115,7 @@ return true; } if p.as_bytes()[0].is_ascii_digit() {
 let digits = &p[..p.bytes().take_while(u8::is_ascii_digit).count()];
 return digits.parse::<i64>().map(|v| v != 0).unwrap_or(true); } dflt
 }
-fn sfdp_layout_scoped(g: &mut Graph, scope: &Scope, ctrl: &mut Ctrl, ndim: usize, pos: &mut [Vec<f64>], rand: &mut GlibcRand, ctx: &mut LayoutCtx) {
+fn sfdp_layout_scoped(g: &mut Graph, scope: &Scope, ctrl: &mut Ctrl, ndim: usize, pos: &mut [Vec<f64>], rand: &mut GlibcRand, tables: &RouterTables, pad: Pt, ctx: &mut LayoutCtx) {
 let members = scope.nodes(g); let n = members.len();
 let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); n];
 let row_of: crate::common::fxhash::FxHashMap<usize, usize> = members.iter().enumerate().map(|(i, &m)| (m, i)).collect();
@@ -128,8 +124,12 @@ if let Some(&row) = row_of.get(&tail) { out_edges[row].push(e); } }
 for row in out_edges.iter_mut() {
 row.sort_unstable_by_key(|&e| (g.edges[e].head, e)); }
 let a = make_matrix(g, &members, &out_edges);
+let sizes: Vec<f64> = if ctrl.overlap >= 0 { let mut s = Vec::with_capacity(n * ndim);
+for &node in &members { let d = &tables.nodes[node].dims; s.push(d.width * 0.5 + pad.0); s.push(d.height * 0.5 + pad.1); }
+s } else { Vec::new() };
+let label_sizes = if ctrl.overlap >= 0 { Some(sizes.as_slice()) } else { None };
 let mut x = vec![0.0f64; ndim * n]; let mut flag = 0i32;
-spring_electrical::multilevel_spring_electrical_embedding(ndim, &a, ctrl, &mut x, &mut flag, rand, ctx);
+spring_electrical::multilevel_spring_electrical_embedding(ndim, &a, ctrl, &mut x, label_sizes, &mut flag, rand, ctx);
 for (i, &node) in members.iter().enumerate() { for k in 0..ndim {
 pos[node][k] = x[ndim * i + k]; } } }
 pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -151,7 +151,7 @@ let mut tables = RouterTables::build(g, &mut ctx.diagnostics);
 tables.init_edge_records(g, &mut ctx.diagnostics);
 let n_total = g.iter_nodes().count();
 let mut pos: Vec<Vec<f64>> = vec![vec![0.0; ndim.max(2)]; n_total];
-let do_adjust = ndim == 2;
+let mut do_adjust = ndim == 2;
 let (drand48, mut rand) = take_process_streams();
 let non_empty = g.iter_nodes().next().is_some();
 let mut outcomes: Vec<GeometryOutcome> = Vec::new();
@@ -159,19 +159,24 @@ let mut coords: Vec<Pt> = vec![(0.0, 0.0); n_total]; if non_empty {
 let mut ctrl = spring_electrical::ctrl_new();
 tune_control(g, &mut ctrl, ctx);
 let mut sink: Vec<(DiagLevel, String)> = Vec::new();
-        let am: AdjustData = adjust::graph_adjust_mode(g.attr(&[], AttrCat::Graph, "overlap").filter(|v| !v.is_empty()), None, &mut sink);
+        let am: AdjustData = adjust::graph_adjust_mode(g, g.attr(&[], AttrCat::Graph, "overlap"), Some("prism0"), &mut sink);
 for (level, text) in sink { if text.is_empty() {
 ctx.diagnostics.record_count_only(level); } else { match level {
 DiagLevel::Warn => crate::common::warn_stderr(&text),
 DiagLevel::Err => crate::common::err_stderr(&text),
 DiagLevel::Raw => crate::common::raw_stderr(&text), }
 ctx.diagnostics.record_count_only(level); } }
-let _pad: Pt = (adjust::DFLT_MARGIN / crate::common::shape::POINTS_PER_INCH as f64, adjust::DFLT_MARGIN / crate::common::shape::POINTS_PER_INCH as f64);
-ctrl.overlap = -1; let mut marks = MarkStore::new();
+let mut pad: Pt = (adjust::DFLT_MARGIN / crate::common::shape::POINTS_PER_INCH as f64, adjust::DFLT_MARGIN / crate::common::shape::POINTS_PER_INCH as f64);
+if am.mode == adjust::AdjustMode::Prism && do_adjust {
+do_adjust = false; ctrl.overlap = am.value; ctrl.initial_scaling = am.scaling;
+let sep = adjust::sep_factor(g.attr(&[], AttrCat::Graph, "sep"), g.attr(&[], AttrCat::Graph, "esep"));
+if sep.do_add { pad = (sep.x / crate::common::shape::POINTS_PER_INCH as f64, sep.y / crate::common::shape::POINTS_PER_INCH as f64); }
+} else { ctrl.overlap = -1; }
+let mut marks = MarkStore::new();
 let comps = ccomps::ccomps(g, &[], None, &mut marks);
 let ncc = comps.len(); if ncc <= 1 { let scope = Scope::root(g);
-sfdp_layout_scoped(g, &scope, &mut ctrl, ndim, &mut pos, &mut rand, ctx);
-if do_adjust { adjust_unit(g, &scope, &am, &mut pos, &tables, ctx)?;
+sfdp_layout_scoped(g, &scope, &mut ctrl, ndim, &mut pos, &mut rand, &tables, pad, ctx);
+if do_adjust { adjust_unit(g, &scope, &am, &mut pos, &tables, &mut rand, ctx)?;
 }
 let mut nodeinit = NodeInit { pos, z: Vec::new(), pins: Vec::new() };
 let outcome = geometry_stage(g, &scope, &mut tables, &mut coords, false, edge_type, &mut nodeinit, &mut ctx.diagnostics)?;
@@ -183,8 +188,8 @@ pinfo.do_splines = true; for cc in &comps { let members = {
 let mut m = cc.members.clone(); m.sort_unstable(); m };
 ccomps::node_induce(g, &cc.path, &members, None);
 let scope = scope_from_path(g, &cc.path);
-sfdp_layout_scoped(g, &scope, &mut ctrl, ndim, &mut pos, &mut rand, ctx);
-if do_adjust { adjust_unit(g, &scope, &am, &mut pos, &tables, ctx)?;
+sfdp_layout_scoped(g, &scope, &mut ctrl, ndim, &mut pos, &mut rand, &tables, pad, ctx);
+if do_adjust { adjust_unit(g, &scope, &am, &mut pos, &tables, &mut rand, ctx)?;
 } let _ = state::set_edge_type(g, EDGETYPE_LINE);
 let mut nodeinit = NodeInit { pos: pos.clone(), z: Vec::new(), pins: Vec::new() };
 let outcome = geometry_stage(g, &scope, &mut tables, &mut coords, false, edge_type, &mut nodeinit, &mut ctx.diagnostics)?;
@@ -201,11 +206,11 @@ Ok(()) } fn get_pack_sfdp(g: &Graph, dflt: i32) -> i32 {
 return dflt; };
 crate::layout::support::pack::get_pack_from_attr(Some(p), dflt, dflt)
 }
-fn adjust_unit(g: &Graph, scope: &Scope, am: &AdjustData, pos: &mut [Vec<f64>], tables: &RouterTables, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+fn adjust_unit(g: &Graph, scope: &Scope, am: &AdjustData, pos: &mut [Vec<f64>], tables: &RouterTables, rand: &mut crate::common::rng::GlibcRand, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
 let nlist = scope.nodes(g);
 let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map(|&n| pos[n].clone()).collect();
 let st = state::NeatoState::default();
-run_adjust(g, scope, &st, am, &mut pos_by_id, &nlist, ctx, tables)?;
+run_adjust(g, scope, &st, am, &mut pos_by_id, &nlist, ctx, tables, rand)?;
 for (i, &n) in nlist.iter().enumerate() {
 pos[n][0] = pos_by_id[i][0]; pos[n][1] = pos_by_id[i][1]; } Ok(()) }
 fn pack_subgraphs(g: &Graph, comps: &[ccomps::Component], tables: &RouterTables, coords: &mut [Pt], pinfo: &mut PackInfo, outcomes: &mut [GeometryOutcome]) {

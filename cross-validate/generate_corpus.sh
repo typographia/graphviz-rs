@@ -38,8 +38,8 @@ LIST="$HERE/corpus.list"
 META="$GOLDEN/_meta.txt"
 REF="$REF_ROOT/bin/dot"
 
-# 语料来源:钉在 16.1.0 的构建 worktree(与参考二进制同一棵源码树)。
-GV_SRC="${GV_C_REF:-$HOME/src.svg/graphviz-16.1.0}"
+# 语料来源:钉在 16.1.3 的构建 worktree(与参考二进制同一棵源码树)。
+GV_SRC="${GV_C_REF:-$HOME/src.svg/graphviz-16.1.3}"
 if [ ! -d "$GV_SRC/graphs" ]; then
   GV_SRC="${GV_C:-$HOME/src.svg/graphviz}"  # 兜底:共享克隆(内容应一致)
 fi
@@ -102,7 +102,7 @@ if [ "$GOLDEN_ONLY" -eq 0 ]; then
   find "$CORPUS" -maxdepth 1 -name '*.gv' -type f -delete
 
   # 上游语料平铺拷入(basename 无冲突,已用 sort/uniq 验证)。
-  # 16.1.0 源树没有 graphs/large(旧版才有,内容为独立 tarball),缺失时跳过。
+  # 16.1.3 源树没有 graphs/large(旧版才有,内容为独立 tarball),缺失时跳过。
   for sub in directed undirected large; do
     if [ -d "$GV_SRC/graphs/$sub" ]; then
       cp "$GV_SRC/graphs/$sub/"*.gv "$CORPUS/"
@@ -158,7 +158,7 @@ gen() {
 if [ "$ENGINES" -eq 0 ]; then
   {
     echo "# golden/_meta.txt — 由 cross-validate/generate_corpus.sh 生成,勿手编"
-    echo "anchor: graphviz 16.1.0 @ e41c710710be080ad37af1b51c6e2f8beffa9ee5"
+    echo "anchor: graphviz 16.1.3 @ 31c6e755eec2dab1fdc048e9ba6b03be920b8e7a"
     echo "ref-version: $("$REF" -V 2>&1)"
     echo "corpus: $N_CORPUS"
     echo

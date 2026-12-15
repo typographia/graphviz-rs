@@ -136,14 +136,14 @@ assert!(o.verbose); } #[test] fn verbose_with_level() {
     assert_eq!(o.edge_attrs, [("size".to_string(), "2".to_string())]);
 } #[test] fn version_flag_matches_c() {
     let (_, err, _) = run_dot(&["-V"]);
-    assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\n");
+    assert_eq!(err, "dot - graphviz version 16.1.3 (20261206.1658)\n");
 } #[test] fn version_flag_exits_zero() {
     let (_, _, code) = run_dot(&["-V"]);
 assert_eq!(code, Some(0)); } #[test]
 fn version_prefix_and_long_forms() {
     for flag in ["-Vfoo", "--version"] {
 let (out, err, code) = run_dot(&[flag]);
-        assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\n", "{flag}");
+        assert_eq!(err, "dot - graphviz version 16.1.3 (20261206.1658)\n", "{flag}");
         assert!(out.is_empty(), "{flag}");
         assert_eq!(code, Some(0), "{flag}");
 } } #[test] fn version_after_dash_dash_is_a_file() {
@@ -160,7 +160,7 @@ let (out, err, code) = run_dot(args);
 } } #[test] fn config_flag_keeps_the_verbose_banner() {
     let (out, err, code) = run_dot(&["-c", "-v"]);
 assert!(out.is_empty());
-    assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\n");
+    assert_eq!(err, "dot - graphviz version 16.1.3 (20261206.1658)\n");
 assert_eq!(code, Some(0)); } #[test]
 fn config_flag_does_not_read_its_input() {
     let dir = std::env::temp_dir().join(format!("gv-rs-c-{}", std::process::id()));
@@ -205,7 +205,7 @@ assert_eq!(out.status.code(), Some(0));
 assert!(out.stderr.is_empty()); } #[test]
 fn verbose_prints_version_banner_like_upstream() {
     let (out, err, code) = run_dot(&["-v", "-Tcanon"]);
-    assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\n");
+    assert_eq!(err, "dot - graphviz version 16.1.3 (20261206.1658)\n");
 assert!(out.is_empty()); assert_eq!(code, Some(0)); } #[test]
 fn verbose_level_zero_prints_no_banner() {
     assert!(!parsed(&["-v0"]).verbose);
@@ -216,12 +216,12 @@ fn verbose_level_zero_prints_no_banner() {
 assert!(out.is_empty()); assert_eq!(code, Some(0)); } #[test]
 fn verbose_plus_version_prints_banner_twice_like_upstream() {
     let (_, err, code) = run_dot(&["-V", "-v"]);
-    assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\ndot - graphviz version 16.1.0 (20260904.0139)\n");
+    assert_eq!(err, "dot - graphviz version 16.1.3 (20261206.1658)\ndot - graphviz version 16.1.3 (20261206.1658)\n");
 assert_eq!(code, Some(0)); } #[test]
 fn verbose_swallows_the_rest_of_its_argument_like_c() {
     for arg in ["-verbose", "-vfoo", "-vZ", "-v2x"] {
 let (out, err, code) = run_dot(&[arg]);
-        assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\n", "{arg}");
+        assert_eq!(err, "dot - graphviz version 16.1.3 (20261206.1658)\n", "{arg}");
         assert!(out.is_empty(), "{arg}");
         assert_eq!(code, Some(0), "{arg}");
 }
@@ -241,13 +241,13 @@ let (_, err, code) = run_dot(&[arg]);
         assert_eq!(code, Some(0), "{arg}");
 } } #[test] fn quiet_warning_ordering_matches_c() {
     let (_, err, code) = run_dot(&["-v", "-q0"]);
-    assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\nInvalid parameter \"0\" for -q flag - ignored\n");
+    assert_eq!(err, "dot - graphviz version 16.1.3 (20261206.1658)\nInvalid parameter \"0\" for -q flag - ignored\n");
 assert_eq!(code, Some(0));
     let (_, err, code) = run_dot(&["-q0", "-V"]);
-    assert_eq!(err, "Invalid parameter \"0\" for -q flag - ignored\ndot - graphviz version 16.1.0 (20260904.0139)\n");
+    assert_eq!(err, "Invalid parameter \"0\" for -q flag - ignored\ndot - graphviz version 16.1.3 (20261206.1658)\n");
 assert_eq!(code, Some(0));
     let (_, err, code) = run_dot(&["-V", "-q0"]);
-    assert_eq!(err, "dot - graphviz version 16.1.0 (20260904.0139)\n");
+    assert_eq!(err, "dot - graphviz version 16.1.3 (20261206.1658)\n");
 assert_eq!(code, Some(0)); } #[test]
 fn quiet_warning_precedes_a_later_error_like_c() {
     let exe = env!("CARGO_BIN_EXE_dot");
@@ -324,7 +324,7 @@ fn glayout_unknown_engine_reports_the_layout_type_and_writes_nothing() {
     child.stdin.take().unwrap().write_all(b"digraph {}").unwrap();
 let out = child.wait_with_output().unwrap();
 assert!(out.stdout.is_empty());
-    assert_eq!(String::from_utf8_lossy(&out.stderr), concat!("Error: Layout type: \"bogus\" not recognized. Use one of: ", "circo dot fdp neato nop nop1 nop2 osage patchwork sfdp twopi\n", "Error: Layout was not done.  Missing layout plugins? \n"));
+    assert_eq!(String::from_utf8_lossy(&out.stderr), concat!("Error: Layout type: \"bogus\" not recognized. Use one of: ", "circo dot fdp neato nop nop1 nop2 osage patchwork sfdp twopi\n"));
 assert_eq!(out.status.code(), Some(1)); } #[test]
 fn auto_output_filename_matches_upstream() {
     let dir = std::env::temp_dir().join(format!("gv-rs-o-{}", std::process::id()));

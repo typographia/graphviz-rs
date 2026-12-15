@@ -3,7 +3,7 @@ use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::rng::RkState;
 use crate::common::rng::{GlibcRand, Lcg48};
 use crate::common::strconv::c_strtol;
-use crate::layout::neato::adjust::{AdjustAttrs, AdjustData, AdjustMode, AdjustNode, DFLT_MARGIN, graph_adjust_mode, remove_overlap_with, sep_factor};
+use crate::layout::neato::adjust::{AdjustAttrs, AdjustData, AdjustMode, AdjustNode, DFLT_MARGIN, graph_adjust_mode, sep_factor};
 use crate::layout::neato::kk::{self, KkTables};
 use crate::layout::neato::state::{self, InitKind, MODE_HIER, MODE_IPSEP, MODE_KK, MODE_MAJOR, MODE_SGD, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope, graph_name, is_fixed, make_graph_data_scoped, scan_graph_mode_scoped, scope_graph_display_name};
 use crate::layout::neato::stress::{NodeView, OPT_SMART_INIT, stress_majorization_kd_mkernel};
@@ -36,7 +36,7 @@ for (name, raw) in bad_pos {
 let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map(|_| (0.0, 0.0)).collect();
 let layout_mode = neato_mode(g, ctx);
 let mut sink: Vec<(DiagLevel, String)> = Vec::new();
-    let am = graph_adjust_mode(g.attr(&[], AttrCat::Graph, "overlap").filter(|v| !v.is_empty()), None, &mut sink);
+    let am = graph_adjust_mode(g, g.attr(&[], AttrCat::Graph, "overlap"), None, &mut sink);
 for (level, text) in sink { record_diag(ctx, level, text); }
 let model = neato_model(g, ctx);
 let mut pinfo = crate::layout::support::pack::PackInfo::default();
@@ -329,9 +329,21 @@ crate::layout::neato::poly::NodeShape::Round { width_in: info.dims.width, height
 } fn samplepoints_attr(g: &Graph, id: usize) -> Option<i64> {
     g.node_attr(id, "samplepoints").map(|v| atoi(v) as i64)
 }
-pub(crate) fn run_adjust(g: &Graph, scope: &Scope, #[allow(unused_variables, reason = "the solver state's ED_dist/Epsilon ride the rows")] st: &NeatoState, am: &AdjustData, pos_by_id: &mut [Vec<f64>], nlist: &[usize], ctx: &mut LayoutCtx, tables: &crate::layout::neato::router::RouterTables) -> Result<bool, LayoutFailure> {
+pub(crate) fn run_adjust(g: &Graph, scope: &Scope, #[allow(unused_variables, reason = "the solver state's ED_dist/Epsilon ride the rows")] st: &NeatoState, am: &AdjustData, pos_by_id: &mut [Vec<f64>], nlist: &[usize], ctx: &mut LayoutCtx, tables: &crate::layout::neato::router::RouterTables, rng: &mut GlibcRand) -> Result<bool, LayoutFailure> {
 let order = scope.nodes(g);
 let id_of: crate::common::fxhash::FxHashMap<usize, usize> = order.iter().enumerate().map(|(i, &n)| (n, i)).collect();
+let mut prism_edges: Vec<(usize, usize, f64)> = Vec::new();
+if am.mode == AdjustMode::Prism {
+for (row, &n) in order.iter().enumerate() {
+for e in scope.out_edges(g, n) {
+let head = g.edges[e].head;
+if let Some(&hr) = id_of.get(&head) {
+prism_edges.push((row, hr, crate::layout::neato::adjust::prism_edge_weight(g, e)));
+}
+}
+}
+}
+let overlap_shrink = crate::layout::neato::adjust::map_bool(g.attr(&scope.path, AttrCat::Graph, "overlap_shrink").unwrap_or(""), true);
 let nodes_rows: Vec<AdjustNode> = nlist .iter() .map(|&n| {
 let id = id_of[&n];
 AdjustNode { pos: (pos_by_id[id][0], pos_by_id[id][1]), width_in: tables.nodes[n].dims.width, height_in: tables.nodes[n].dims.height, shape: engine_node_shape(g, n, &tables.nodes[n]), is_cluster: false, is_lnode: false }
@@ -349,8 +361,8 @@ let e = *scope.out_edges(g, n).first()?;
 Some((i, h)) }), has_edge: Some(&|a: usize, b: usize| {
 let (na, nb) = (nlist[a], nlist[b]);
 g.find_edge(&[], na, nb, None).is_some() || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph) && g.find_edge(&[], nb, na, None).is_some())
-}), }; let mut sink: Vec<(DiagLevel, String)> = Vec::new();
-let ret = remove_overlap_with(&nodes_rows, &mut positions, am, &attr, &mut sink)?;
+}), prism: Some(crate::layout::neato::adjust::PrismInput { edges: &prism_edges, overlap_shrink }), }; let mut sink: Vec<(DiagLevel, String)> = Vec::new();
+let ret = crate::layout::neato::adjust::remove_overlap_with_rng(&nodes_rows, &mut positions, am, &attr, rng, &mut sink)?;
 for (level, text) in sink { record_diag(ctx, level, text); }
 for (i, &n) in nlist.iter().enumerate() { let id = id_of[&n];
 pos_by_id[id][0] = positions[i].0;
@@ -430,7 +442,7 @@ let mut st = NeatoState::default();
 neato_layout_component(g, ctx, streams, scope.clone(), layout_mode, model, am, ndim, st0, &mut st)?;
 let nlist = scope.nodes(g);
 let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map(|&n| st0.pos[n].clone()).collect();
-run_adjust(g, scope, &st, am, &mut pos_by_id, &nlist, ctx, tables)?;
+run_adjust(g, scope, &st, am, &mut pos_by_id, &nlist, ctx, tables, &mut streams.rand)?;
 for (i, &n) in nlist.iter().enumerate() {
 st0.pos[n].clone_from(&pos_by_id[i]); } Ok(()) } fn pack_path(
 g: &mut Graph, ctx: &mut LayoutCtx, streams: &mut ProcessStreams,

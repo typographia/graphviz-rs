@@ -209,9 +209,20 @@ let has_edge = |a: usize, b: usize| {
 let (na, nb) = (view.members[a], view.members[b]);
 view.out_of(na).iter().any(|&(_, h)| h == nb) || view.out_of(nb).iter().any(|&(_, h)| h == na)
 };
-let attr = adjust::AdjustAttrs { normalize: normalize.as_deref(), scale: scale.as_deref(), sep: sep.as_deref(), esep: esep.as_deref(), voro_margin: voro.as_deref(), first_out_edge, has_edge: Some(&has_edge) };
+let mut prism_edges: Vec<(usize, usize, f64)> = Vec::new();
+if view.members.len() >= 2 {
+let row_of: crate::common::fxhash::FxHashMap<u32, usize> = view.members.iter().enumerate().map(|(i, &m)| (m, i)).collect();
+for (row, &dn) in view.members.iter().enumerate() {
+for &(_, head) in view.out_of(dn) {
+if let Some(&hr) = row_of.get(&head) { prism_edges.push((row, hr, 1.0)); }
+}
+}
+}
+let overlap_shrink = adjust::map_bool(g.attr(&[], AttrCat::Graph, "overlap_shrink").unwrap_or(""), true);
+let attr = adjust::AdjustAttrs { normalize: normalize.as_deref(), scale: scale.as_deref(), sep: sep.as_deref(), esep: esep.as_deref(), voro_margin: voro.as_deref(), first_out_edge, has_edge: Some(&has_edge), prism: Some(adjust::PrismInput { edges: &prism_edges, overlap_shrink }) };
 let mut sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
-adjust::remove_overlap_with(&nodes, &mut positions, &am, &attr, &mut sink)?;
+let mut rng = crate::common::rng::GlibcRand::default();
+adjust::remove_overlap_with_rng(&nodes, &mut positions, &am, &attr, &mut rng, &mut sink)?;
 for (level, text) in sink { if text.is_empty() {
 diag.record_count_only(level); } else { diag.record(level, text); }
 } for (i, &dn) in view.members.iter().enumerate() {
@@ -231,10 +242,25 @@ let e = &g.edges[i]; (e.tail, e.head) });
     let sep = read("sep");
     let esep = read("esep");
     let voro_margin = read("voro_margin");
-let attr = AdjustAttrs { normalize: normalize.as_deref(), scale: scale.as_deref(), sep: sep.as_deref(), esep: esep.as_deref(), voro_margin: voro_margin.as_deref(), first_out_edge, has_edge: Some(&|a: usize, b: usize| g.find_edge(&[], a, b, None).is_some() || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph) && g.find_edge(&[], b, a, None).is_some())) };
+let mut prism_edges: Vec<(usize, usize, f64)> = Vec::new();
+if nodes.len() >= 2 {
+let mut by_tail: Vec<Vec<usize>> = vec![Vec::new(); n];
+for (i, e) in g.edges.iter().enumerate() { if e.tail < n { by_tail[e.tail].push(i); } }
+for list in by_tail.iter_mut() { list.sort_by_key(|&i| (g.edges[i].head, i)); }
+for (row, list) in by_tail.iter().enumerate() {
+for &i in list {
+let head = g.edges[i].head;
+if head < n { prism_edges.push((row, head, adjust::prism_edge_weight(g, i))); }
+}
+}
+}
+let overlap_shrink = adjust::map_bool(g.attr(&[], AttrCat::Graph, "overlap_shrink").unwrap_or(""), true);
+let attr = AdjustAttrs { normalize: normalize.as_deref(), scale: scale.as_deref(), sep: sep.as_deref(), esep: esep.as_deref(), voro_margin: voro_margin.as_deref(), first_out_edge, has_edge: Some(&|a: usize, b: usize| g.find_edge(&[], a, b, None).is_some() || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph) && g.find_edge(&[], b, a, None).is_some())), prism: Some(adjust::PrismInput { edges: &prism_edges, overlap_shrink }) };
 let mut sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
 let mut positions: Vec<(f64, f64)> = pos.to_vec();
-let moved = adjust::adjust_nodes(&nodes, &mut positions, overlap.as_deref(), &attr, &mut sink)?;
+let mut rng = crate::common::rng::GlibcRand::default();
+let am = adjust::get_adjust_mode_scaled(g, overlap.as_deref(), &mut sink);
+let moved = adjust::remove_overlap_with_rng(&nodes, &mut positions, &am, &attr, &mut rng, &mut sink)?;
 let _ = moved; for (level, text) in sink { if text.is_empty() {
 diag.record_count_only(level); } else { diag.record(level, text); }
 } pos.copy_from_slice(&positions); Ok(()) }

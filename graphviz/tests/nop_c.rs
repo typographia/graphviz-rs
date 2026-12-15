@@ -148,8 +148,7 @@ let Some(dot) = oracle() else { return };
         assert_eq!(code(&mine), 1, "{input:?}");
         assert!(mine.stdout.is_empty(), "{input:?}");
 assert_eq!( String::from_utf8_lossy(&mine.stderr), format!(
-                "Error: Layout type: \"{engine}\" not recognized. Use one of: circo dot fdp neato nop nop1 nop2 osage patchwork sfdp twopi\n\
-                 Error: Layout was not done.  Missing layout plugins? \n"
+                "Error: Layout type: \"{engine}\" not recognized. Use one of: circo dot fdp neato nop nop1 nop2 osage patchwork sfdp twopi\n"
 ),
             "{input:?}"
 );
@@ -184,9 +183,10 @@ let _ = std::fs::remove_file(&file);
     let mine = run_dot(&["-Knop1", "-Tcanon", "-o", path], input);
     let theirs = run_ref(&dot, &["-Knop1", "-Tcanon", "-o", path], input);
 assert_eq!(code(&mine), 1); assert_eq!(mine.stderr, theirs.stderr);
-    let written = std::fs::read(&file).expect("-o file written by the failed graph");
-    assert_eq!(String::from_utf8_lossy(&written), "digraph {\n\tnode [label=\"\\N\"];\n\ta;\n}\n");
-    assert_eq!(String::from_utf8_lossy(&mine.stdout), "digraph {\n\tnode [label=\"\\N\"];\n\tb\t[pos=\"1,2\"];\n}\n");
+    let written = std::fs::read(&file).expect("-o file written by the later graph");
+    assert_eq!(String::from_utf8_lossy(&written), "digraph {\n\tnode [label=\"\\N\"];\n\tb\t[pos=\"1,2\"];\n}\n");
+    assert_eq!(mine.stdout, theirs.stdout, "failed first graph emits nothing on stdout");
+    assert!(mine.stdout.is_empty());
 let _ = std::fs::remove_file(&file); } #[test]
 fn unimplemented_engines_fail_honestly() {
     let neato = run_dot(&["-Kneato", "-Tcanon"], b"digraph{a}");

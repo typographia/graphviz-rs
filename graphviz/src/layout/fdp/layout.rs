@@ -226,7 +226,7 @@ let e = &g.subgraph(path).edges[li];
 let root_e = map_local_edge(g, path, li);
             let hd = st.dnode[e.head].expect("both ends live in this level");
 if hd == tl { continue; }
-let (ta, ha) = (dg.dn[tl].addr, dg.dn[hd].addr);
+let (ta, ha) = (dg.dn[tl].id as u64, dg.dn[hd].id as u64);
 let (de, _fresh) = dg.agedge_ordered(tl, hd, ta, ha);
 dg.de_dist[de] = st.edge_dist[root_e];
 dg.de_factor[de] = st.edge_factor[root_e]; dg.dn[hd].wdeg += 1;
@@ -239,7 +239,7 @@ let Some(m) = st.dnode[pp.n] else { continue; };
 let pname = port_name(&graph_name(g, path), st, pp);
 let dn = dg.mk_derive_node(&pname); sz += 1; dg.dn[dn].id = id;
 id += 1;
-let (de, _fresh) = dg.agedge_ordered(m, dn, dg.dn[m].addr, dg.dn[dn].addr);
+let (de, _fresh) = dg.agedge_ordered(m, dn, dg.dn[m].id as u64, dg.dn[dn].id as u64);
 dg.de_dist[de] = st.edge_dist[pp.e];
 dg.de_factor[de] = st.edge_factor[pp.e]; dg.de_real[de].push(pp.e);
 dg.de_count[de] += 1; dg.dn[dn].wdeg += 1; dg.dn[m].wdeg += 1;
@@ -386,7 +386,7 @@ let e = er.e; let cnt = dg.de_count[e] as usize;
 let other = if dg.g.edges[e].head == n { dg.g.edges[e].tail } else { dg.g.edges[e].head };
 let mut delta = ((bnd - er.alpha) / cnt as f64).min(ANG);
 let mut angle = er.alpha;
-let (mut i, inc): (usize, i64) = if dg.dn[n].addr < dg.dn[other].addr {
+let (mut i, inc): (usize, i64) = if dg.dn[n].id < dg.dn[other].id {
 (idx, 1) } else { let i = idx + cnt - 1;
 angle += delta * (cnt as f64 - 1.0); delta = -delta; (i, -1) };
 if pp.len() < idx + cnt {

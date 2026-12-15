@@ -81,7 +81,7 @@ assert_eq!(code(&out), 1);
     assert_eq!(String::from_utf8_lossy(&out.stderr), format!("Invalid parameter \"0\" for -q flag - ignored\n{expected}"), "the earlier -q warning still precedes the error");
     let out = run_dot(&["-v", "-Tbogus"], b"");
 assert_eq!(code(&out), 1);
-    assert_eq!(String::from_utf8_lossy(&out.stderr), format!("dot - graphviz version 16.1.0 (20260904.0139)\n{expected}"));
+    assert_eq!(String::from_utf8_lossy(&out.stderr), format!("dot - graphviz version 16.1.3 (20261206.1658)\n{expected}"));
 } #[test] fn formats_without_an_m0_renderer_fail_loudly() {
     let out = run_dot(&["-Tps"], b"digraph{a->b}");
 assert_eq!(code(&out), 1);
@@ -277,7 +277,7 @@ assert_eq!( String::from_utf8_lossy(&out.stderr),
         assert_eq!(code(&out), 0, "{arg}");
 }
     let out = run_dot(&["-v2x", "-Tcanon"], b"digraph{a->b}");
-    assert_eq!(String::from_utf8_lossy(&out.stderr), "dot - graphviz version 16.1.0 (20260904.0139)\n");
+    assert_eq!(String::from_utf8_lossy(&out.stderr), "dot - graphviz version 16.1.3 (20261206.1658)\n");
 } #[test] fn every_graph_of_an_input_renders_like_c() {
     let out = run_dot(&["-Tcanon"], b"digraph{a->b}\n\ndigraph{c->d}\n");
 assert_eq!(code(&out), 0);

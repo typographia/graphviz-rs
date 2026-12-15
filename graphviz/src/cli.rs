@@ -295,7 +295,6 @@ let mut reported = false;
 Some(name) => match Engine::parse(name) { Some(engine) => engine,
 None => {
                 eprintln!("Error: Layout type: \"{name}\" not recognized. Use one of:{LAYOUT_PLUGIN_LIST}");
-                eprintln!("Error: Layout was not done.  Missing layout plugins? ");
 return true; } },
         None => Engine::parse(opts.engine.as_deref().unwrap_or("dot")).expect("validated -K"),
 }; crate::layout::fdp::set_fdp_parms(opts.fdp.clone());
@@ -307,8 +306,11 @@ if d.text.is_empty() { continue; } match d.level {
                     DiagLevel::Err => eprint_raw(&format!("Error: {}", d.text)),
                     DiagLevel::Warn => eprint_raw(&format!("Warning: {}", d.text)),
 DiagLevel::Raw => eprint_raw(&d.text), } }
-if sink.reset() == Some(DiagLevel::Err) { reported = true; }
-drop(sink); } Err(LayoutFailure::Nop(nop)) => {
+let had_err = sink.reset() == Some(DiagLevel::Err);
+if had_err { reported = true; }
+drop(sink);
+if had_err { return true; }
+} Err(LayoutFailure::Nop(nop)) => {
 use crate::layout::DiagLevel; for (level, text) in &nop.pre {
 if text.is_empty() { continue; } match level {
                     DiagLevel::Err => eprint_raw(&format!("Error: {text}")),
@@ -319,7 +321,9 @@ for text in nop.port_warnings {
 } if let Some((node, graph)) = &nop.no_pos {
                 eprint_raw(&format!("Error: node {node} in graph {graph} has no position\n"));
                 eprint_raw("as required by the -n flag\n");
-} job.diagnostics.borrow_mut().reset(); reported = true; }
+} job.diagnostics.borrow_mut().reset(); reported = true;
+let _ = reported;
+return true; }
 Err(LayoutFailure::Unimplemented(engine)) => { eprintln!(
                 "Error: layout engine \"{engine}\" is not implemented in this build \
                  (implemented: circo, dot, fdp, neato, nop, nop1, nop2, osage, \
@@ -359,7 +363,7 @@ reported = true; } if to_file { out.file = None;
 out.diverted = true; } reported }
 pub fn run(argv: &[String]) -> i32 {
 crate::common::rng::reset_process_streams();
-crate::layout::sfdp::reset_overlap_stub();
+
 let argv0 = argv.first().map(String::as_str);
 let mut warnings = Vec::new();
 let scanned = scan_args(&argv, &mut warnings);

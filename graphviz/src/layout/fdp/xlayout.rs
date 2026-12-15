@@ -110,9 +110,9 @@ let t = crate::common::strconv::c_strtol(&ovlp[..ci_pos]).unwrap_or(0) as i32;
 (t.max(0), ovlp[ci_pos + 1..].to_string()) } _ => (0, ovlp.clone()),
 }; let _ = ci;
 if tries != 0 && x_layout(dg, &cv, st, streams, xpms, tries, ctx) == 0 {
-return Ok(()); } remove_overlap_as_fdp(dg, &cv, &rest, st, ctx)?;
+return Ok(()); } remove_overlap_as_fdp(dg, &cv, &rest, st, streams, ctx)?;
 Ok(()) }
-fn remove_overlap_as_fdp(dg: &mut DerivedGraph, cv: &super::tlayout::CompView, rest: &str, st: &mut Fdp, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+fn remove_overlap_as_fdp(dg: &mut DerivedGraph, cv: &super::tlayout::CompView, rest: &str, st: &mut Fdp, streams: &mut ProcessStreams, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
 use crate::layout::neato::adjust::{self, AdjustAttrs, AdjustNode};
 let mut nodes: Vec<AdjustNode> = Vec::with_capacity(cv.members.len());
 let mut positions: Vec<Pt> = Vec::with_capacity(cv.members.len());
@@ -135,15 +135,29 @@ for e in cv.out.get(&n).into_iter().flatten() {
 let head = dg.g.edges[*e].head;
 if let (Some(hp), Some(tp)) = (cv.members.iter().position(|&m| m == head), cv.members.iter().position(|&m| m == n)) {
 let _ = tp; first_out_edge = Some((pos, hp)); break 'outer; } } }
+let mut prism_edges: Vec<(usize, usize, f64)> = Vec::new();
+if cv.members.len() >= 2 {
+let row_of: crate::common::fxhash::FxHashMap<usize, usize> = cv.members.iter().enumerate().map(|(i, &m)| (m, i)).collect();
+for (row, &n) in cv.members.iter().enumerate() {
+for &e in cv.out.get(&n).into_iter().flatten() {
+let head = dg.g.edges[e].head;
+if let Some(&hr) = row_of.get(&head) {
+prism_edges.push((row, hr, adjust::prism_edge_weight(&dg.g, e)));
+}
+}
+}
+}
+let overlap_shrink = adjust::map_bool(dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "overlap_shrink").unwrap_or(""), true);
 let attr = AdjustAttrs { normalize: normalize.as_deref(),
 scale: scale.as_deref(), sep: sep.as_deref(), esep: esep.as_deref(),
 voro_margin: voro.as_deref(), first_out_edge,
 has_edge: Some(&|a: usize, b: usize| {
 let (na, nb) = (cv.members[a], cv.members[b]);
 dg.g.find_edge(&[], na, nb, None).is_some() || (matches!(dg.g.kind, crate::cgraph::model::GraphKind::Graph) && dg.g.find_edge(&[], nb, na, None).is_some())
-}), };
+}),
+prism: Some(adjust::PrismInput { edges: &prism_edges, overlap_shrink }), };
 let mut diag: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
-let moved = adjust::remove_overlap_as(nodes.as_slice(), positions.as_mut_slice(), Some(rest), &attr, &mut diag)?;
+let moved = adjust::remove_overlap_as_rng(nodes.as_slice(), positions.as_mut_slice(), Some(rest), &attr, &mut streams.rand, &mut diag)?;
 for (level, text) in diag { if text.is_empty() {
 ctx.diagnostics.record_count_only(level); } else {
 ctx.diagnostics.record(level, text); } } let _ = moved;

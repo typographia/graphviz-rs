@@ -354,13 +354,42 @@ let mut paths: Vec<Option<Vec<Pt>>> = (0..n_edges).map(|_| None).collect();
 for &n in &nodes { for ei in scope.out_edges(g, n) {
 paths[ei] = Some(get_path(g, tables, coords, ei, &lim, vc)); } }
 let (count, to_virt, _leader_of) = equiv_edges(g, scope, tables);
+let mut multi_router: Option<crate::layout::neato::multispline::Router> = None;
 for &n in &nodes { for ei in scope.out_edges(g, n) {
 if count[ei] == 0 { continue; }
 let (tail, head) = (g.edges[ei].tail, g.edges[ei].head);
 if tail == head {
 self_arcs(g, tables, coords, bb, ei, directed, &to_virt, concentrate, splines, Some(&SelfArcLabels { label_pos: &label_pos, label_set: &label_set, head_label_pos: &head_label_pos, tail_label_pos: &tail_label_pos, head_label_set: &head_label_set, tail_label_set: &tail_label_set }));
-continue; } let cnt = if concentrate { 1 } else { count[ei] };
+continue; }
 let chain = chain_of(ei, &to_virt);
+let boundary_port = tables.ports[ei].0.side != 0 || tables.ports[ei].1.side != 0;
+if count[ei] > 1 || boundary_port {
+let handled = {
+let mut finish = |member: usize, pts: &[Pt], flip: bool| {
+let mut pts_v = pts.to_vec();
+if flip { pts_v.reverse(); }
+let bez = clip_member(g, tables, coords, member, &pts_v, directed, bb);
+let routed = Spline { list: vec![bez.clone()], bb: ((0.0, 0.0), (0.0, 0.0)) };
+let (hp, hs, tp2, ts) = make_port_labels(g, member, &routed, bb);
+head_label_pos.borrow_mut()[member] = hp;
+tail_label_pos.borrow_mut()[member] = tp2;
+head_label_set.borrow_mut()[member] = hs;
+tail_label_set.borrow_mut()[member] = ts;
+splines.borrow_mut()[member] = Some(Spline { list: vec![bez], bb: ((0.0, 0.0), (0.0, 0.0)) });
+};
+let path = paths[ei].as_ref().expect("vconfig ran");
+if path.len() == 2 && !boundary_port {
+crate::layout::neato::multispline::route_straight_chain(&chain, g, &tables.ports, tables.nodesep, coords, edge_type, concentrate, &mut finish);
+true
+} else {
+let rtr = multi_router.get_or_insert_with(|| crate::layout::neato::multispline::mk_router(&obs));
+let mut warn = |text: String| diag.record(crate::layout::DiagLevel::Warn, text);
+crate::layout::neato::multispline::make_multi_spline(g, &tables.ports, tables.nodesep, coords, ei, &chain, path, &lim, rtr, edge_type == spline::EDGETYPE_PLINE, concentrate, &mut warn, &mut finish)
+}
+};
+if handled { continue; }
+}
+let cnt = if concentrate { 1 } else { count[ei] };
 for &e0 in chain.iter().take(cnt as usize) {
                 let path = paths[e0].as_ref().expect("vconfig ran");
 if edge_type == spline::EDGETYPE_SPLINE {

@@ -189,9 +189,10 @@ let am = get_adjust_mode(None, &mut diag);
     let am = get_adjust_mode(Some(""), &mut diag);
 assert_eq!(am.mode, graphviz::layout::neato::adjust::AdjustMode::None);
     let am = get_adjust_mode(Some("false"), &mut diag);
-assert_eq!(am.mode, graphviz::layout::neato::adjust::AdjustMode::Vor);
+assert_eq!(am.mode, graphviz::layout::neato::adjust::AdjustMode::Prism);
+assert_eq!(am.value, 1000);
     let am = get_adjust_mode(Some("no"), &mut diag);
-assert_eq!(am.mode, graphviz::layout::neato::adjust::AdjustMode::Vor);
+assert_eq!(am.mode, graphviz::layout::neato::adjust::AdjustMode::Prism);
     let am = get_adjust_mode(Some("true"), &mut diag);
 assert_eq!(am.mode, graphviz::layout::neato::adjust::AdjustMode::None);
 for (spelling, want) in [
@@ -209,11 +210,11 @@ for (spelling, want) in [
         assert_eq!(am.mode, want, "{spelling}");
 }
     let am = get_adjust_mode(Some("prism0"), &mut diag);
-assert_eq!(am.mode, graphviz::layout::neato::adjust::AdjustMode::Vor);
-    assert_eq!(diag.iter().last().map(|(_, t)| t.as_str()), Some("Overlap value \"prism\" unsupported - ignored\n"));
+assert_eq!(am.mode, graphviz::layout::neato::adjust::AdjustMode::Prism);
+assert_eq!(am.value, 0);
 diag.clear();
     let am = get_adjust_mode(Some("banana"), &mut diag);
-assert_eq!(am.mode, graphviz::layout::neato::adjust::AdjustMode::Vor);
+assert_eq!(am.mode, graphviz::layout::neato::adjust::AdjustMode::Prism);
     assert_eq!(diag.iter().last().map(|(_, t)| t.as_str()), Some("Unrecognized overlap value \"banana\" - using false\n"));
 diag.clear();
     let am = get_adjust_mode(Some("1"), &mut diag);

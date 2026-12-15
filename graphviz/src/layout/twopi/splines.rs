@@ -173,11 +173,14 @@ let arrowsize = edge_arrowsize(g, ei);
 let b = clip_and_install(ps, &tail_shape, &head_shape, rows.nodes[e.tail].coord, rows.nodes[e.head].coord, &tail_port, &head_port, sflag, eflag, penwidth, penwidth, arrowsize, arrowsize, bb, true);
 attached[ei] = Some(b); } } use_edges = true; } }
 let nodesep = nodesep_of(g);
-draw_pass(g, rows, count, to_virt, &paths, &obs, et, use_edges, attached, concentrate, nodesep, bb, out, sink)
+draw_pass(g, rows, count, to_virt, &paths, &obs, &lim, et, use_edges, attached, concentrate, nodesep, bb, out, sink)
 }
-fn draw_pass(g: &Graph, rows: &mut Tables, count: &[i32], to_virt: &[Option<usize>], paths: &[Option<Vec<Pt>>], obs: &[PPoly], et: u16, use_edges: bool, attached: Vec<Option<Bezier>>, concentrate: bool, nodesep: i64, bb: &mut (Pt, Pt), out: &mut SplineOut, sink: &mut Vec<(DiagLevel, String)>) -> Result<(), LayoutFailure> {
+fn draw_pass(g: &Graph, rows: &mut Tables, count: &[i32], to_virt: &[Option<usize>], paths: &[Option<Vec<Pt>>], obs: &[PPoly], lim: &[i32], et: u16, use_edges: bool, attached: Vec<Option<Bezier>>, concentrate: bool, nodesep: i64, bb: &mut (Pt, Pt), out: &mut SplineOut, sink: &mut Vec<(DiagLevel, String)>) -> Result<(), LayoutFailure> {
 let mut ed_spl: Vec<Option<Bezier>> = attached;
 let mut scratch = RouteScratch::default();
+let ports: Vec<(shape::Port, shape::Port)> = rows.edges.iter().map(|e| (e.tail_port.clone(), e.head_port.clone())).collect();
+let node_coords: Vec<Pt> = rows.nodes.iter().map(|n| n.coord).collect();
+let mut multi_router: Option<crate::layout::neato::multispline::Router> = None;
 for i in super::per_tail_edge_walk(g) { let e = &g.edges[i];
 let n = e.tail; if use_edges && ed_spl[i].is_some() {
 make_port_labels(g, rows, i, &ed_spl, bb, out);
@@ -185,6 +188,38 @@ make_port_labels(g, rows, i, &ed_spl, bb, out);
 let chain = chain_of(i, to_virt);
 make_self_arcs(g, rows, &chain, nodesep, count[i], concentrate, &mut ed_spl, bb, out);
 } else if paths[i].is_some() {
+let boundary_port = rows.edges[i].tail_port.side != 0 || rows.edges[i].head_port.side != 0;
+if count[i] > 1 || boundary_port {
+let chain = chain_of(i, to_virt);
+let path = paths[i].as_ref().expect("path some");
+let handled = {
+let mut finish = |member: usize, pts: &[Pt], flip: bool| {
+let mut pts_v = pts.to_vec();
+if flip { pts_v.reverse(); }
+let ei = &g.edges[member];
+let (sflag, eflag) = arrow_flags_of(g, member);
+let tail_data = end_shape_data(g, ei.tail, rows);
+let head_data = end_shape_data(g, ei.head, rows);
+let tail_shape = end_shape(g, ei.tail, &tail_data);
+let head_shape = end_shape(g, ei.head, &head_data);
+let penwidth = edge_penwidth(g, member);
+let arrowsize = edge_arrowsize(g, member);
+let b = clip_and_install(&pts_v, &tail_shape, &head_shape, rows.nodes[ei.tail].coord, rows.nodes[ei.head].coord, &ports[member].0, &ports[member].1, sflag, eflag, penwidth, penwidth, arrowsize, arrowsize, bb, false);
+ed_spl[member] = Some(b.clone());
+out.spl[member] = Some(Spline { list: vec![b], bb: *bb });
+make_port_labels(g, rows, member, &ed_spl, bb, out);
+};
+if path.len() == 2 && !boundary_port {
+crate::layout::neato::multispline::route_straight_chain(&chain, g, &ports, nodesep as f64, &node_coords, et, concentrate, &mut finish);
+true
+} else {
+let rtr = multi_router.get_or_insert_with(|| crate::layout::neato::multispline::mk_router(obs));
+let mut warn = |text: String| sink.push((DiagLevel::Warn, text));
+crate::layout::neato::multispline::make_multi_spline(g, &ports, nodesep as f64, &node_coords, i, &chain, path, lim, rtr, et == EDGETYPE_PLINE, concentrate, &mut warn, &mut finish)
+}
+};
+if handled { continue; }
+}
 let cnt = if concentrate { 1 } else { count[i] }; let mut e0 = i;
 for _ in 0..cnt { let member_line = paths[e0].clone();
 if let Some(member_line) = &member_line { if et == EDGETYPE_SPLINE {

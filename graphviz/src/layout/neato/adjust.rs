@@ -1,6 +1,7 @@
 //! The overlap-adjustment family — `lib/neatogen/adjust.c` as THIS build
 use crate::layout::neato::poly::{NodeShape, Poly, make_add_poly, make_poly, poly_overlap};
 use crate::layout::neato::voronoi::{Site, VoronoiGeom, Vstate, voronoi};
+use crate::common::rng::GlibcRand;
 pub(crate) type Pt = (f64, f64); pub const DFLT_MARGIN: f64 = 4.0;
 const SEPFACT: f64 = 0.8; const INCR: f64 = 0.05;
 fn iszero(d: f64) -> bool { d.abs() < 0.000000001 }
@@ -20,6 +21,7 @@ pub is_lnode: bool, } struct Row { mode: AdjustMode,
 attrib: &'static str, print: Option<&'static str>, }
 const ADJUST_MODE: &[Row] = &[
     Row { mode: AdjustMode::None, attrib: "", print: Some("none") },
+    Row { mode: AdjustMode::Prism, attrib: "prism", print: Some("prism") },
     Row { mode: AdjustMode::Vor, attrib: "voronoi", print: Some("Voronoi") },
     Row { mode: AdjustMode::NScale, attrib: "scale", print: Some("scaling") },
     Row { mode: AdjustMode::Compress, attrib: "compress", print: Some("compress") },
@@ -35,10 +37,9 @@ const ADJUST_MODE: &[Row] = &[
     Row { mode: AdjustMode::POrthoYx, attrib: "portho_yx", print: Some("pseudo-orthogonal constraints") },
     Row { mode: AdjustMode::POrthoxy, attrib: "porthoxy", print: Some("xy pseudo-orthogonal constraints") },
     Row { mode: AdjustMode::POrthoyx, attrib: "porthoyx", print: Some("yx pseudo-orthogonal constraints") },
-    Row { mode: AdjustMode::Prism, attrib: "prism", print: None },
 ]; fn eq_ci(s: &str, spelling: &str) -> bool {
 s.eq_ignore_ascii_case(spelling) }
-fn map_bool(p: &str, dflt: bool) -> bool { if p.is_empty() {
+pub(crate) fn map_bool(p: &str, dflt: bool) -> bool { if p.is_empty() {
 return dflt; }
     if eq_ci(p, "false") || eq_ci(p, "no") {
 return false; }
@@ -47,35 +48,50 @@ return true; } if p.as_bytes()[0].is_ascii_digit() {
 let digits = &p[..p.bytes().take_while(u8::is_ascii_digit).count()];
 return digits.parse::<i64>().map(|v| v != 0).unwrap_or(true); } dflt
 }
-pub fn get_adjust_mode(s: Option<&str>, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> AdjustData {
+fn parse_prism_value(suffix: &str) -> i32 {
+let b = suffix.as_bytes(); let mut i = 0usize;
+while i < b.len() && (b[i] as char).is_ascii_whitespace() { i += 1; }
+let mut neg = false;
+if i < b.len() && (b[i] == b'+' || b[i] == b'-') { neg = b[i] == b'-'; i += 1; }
+let mut val: i64 = 0; let mut any = false;
+while i < b.len() && b[i].is_ascii_digit() {
+any = true; val = val.saturating_mul(10).saturating_add((b[i] - b'0') as i64); i += 1; }
+if !any { return 1000; }
+if neg { val = -val; }
+if val < 0 { 1000 } else if val > i32::MAX as i64 { i32::MAX } else { val as i32 } }
+fn set_prism_values(suffix: &str, scaling: f64, dp: &mut AdjustData) {
+dp.value = parse_prism_value(suffix); dp.scaling = scaling; }
+fn adjust_mode_inner(s: Option<&str>, scaling: f64, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> AdjustData {
 let mut dp = AdjustData::default();
 let warn = |diag: &mut Vec<(crate::layout::DiagLevel, String)>, text: String| {
 diag.push((crate::layout::DiagLevel::Warn, text)); };
 let Some(s) = s else { dp.mode = ADJUST_MODE[0].mode;
-        dp.print = ADJUST_MODE[0].print.expect("none");
-return dp; }; if s.is_empty() { dp.mode = ADJUST_MODE[0].mode;
-        dp.print = ADJUST_MODE[0].print.expect("none");
-} else { let mut i = 1usize;
+dp.print = ADJUST_MODE[0].print.expect("none"); return dp; };
+if s.is_empty() { dp.mode = ADJUST_MODE[0].mode;
+dp.print = ADJUST_MODE[0].print.expect("none"); return dp; }
+let mut i = 1usize; let mut matched = false;
 while i < ADJUST_MODE.len() && !ADJUST_MODE[i].attrib.is_empty() {
 let ap = &ADJUST_MODE[i]; let mut matches = eq_ci(s, ap.attrib);
 matches |= ap.mode == AdjustMode::Prism && s.len() >= ap.attrib.len() && s[..ap.attrib.len()].eq_ignore_ascii_case(ap.attrib);
-if matches { if ap.print.is_none() {
-                    warn(diag, format!("Overlap value \"{}\" unsupported - ignored\n", ap.attrib));
-} let bound = if ap.print.is_none() { &ADJUST_MODE[1] } else { ap };
-dp.mode = bound.mode;
-                dp.print = bound.print.unwrap_or("");
-break; } i += 1; }
-if i >= ADJUST_MODE.len() || ADJUST_MODE[i].attrib.is_empty() {
+if matches { if ap.print.is_none() { warn(diag, format!("Overlap value \"{}\" unsupported - ignored\n", ap.attrib)); }
+dp.mode = ap.mode; dp.print = ap.print.unwrap_or("");
+if ap.mode == AdjustMode::Prism { set_prism_values(&s[ap.attrib.len()..], scaling, &mut dp); }
+matched = true; break; } i += 1; }
+if !matched {
 let mut v = map_bool(s, false);
 let unmappable = v != map_bool(s, true); if unmappable {
-                warn(diag, format!("Unrecognized overlap value \"{s}\" - using false\n"));
-v = false; } if v { dp.mode = ADJUST_MODE[0].mode;
-                dp.print = ADJUST_MODE[0].print.expect("none");
-} else { dp.mode = ADJUST_MODE[1].mode;
-                dp.print = ADJUST_MODE[1].print.expect("Voronoi");
-} } } dp }
-pub fn graph_adjust_mode(overlap_attr: Option<&str>, dflt: Option<&str>, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> AdjustData {
-get_adjust_mode(overlap_attr.or(dflt), diag) }
+warn(diag, format!("Unrecognized overlap value \"{s}\" - using false\n")); v = false; }
+if v { dp.mode = ADJUST_MODE[0].mode; dp.print = ADJUST_MODE[0].print.expect("none");
+} else { dp.mode = ADJUST_MODE[1].mode; dp.print = ADJUST_MODE[1].print.expect("prism");
+if dp.mode == AdjustMode::Prism { set_prism_values("", scaling, &mut dp); } } } dp }
+fn overlap_scaling_attr(g: &crate::cgraph::model::Graph) -> f64 {
+crate::layout::neato::state::late_double_graph(g, "overlap_scaling", -4.0, -1.0e10) }
+pub fn get_adjust_mode(s: Option<&str>, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> AdjustData {
+adjust_mode_inner(s, -4.0, diag) }
+pub fn get_adjust_mode_scaled(g: &crate::cgraph::model::Graph, s: Option<&str>, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> AdjustData {
+adjust_mode_inner(s, overlap_scaling_attr(g), diag) }
+pub fn graph_adjust_mode(g: &crate::cgraph::model::Graph, overlap_attr: Option<&str>, dflt: Option<&str>, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> AdjustData {
+adjust_mode_inner(overlap_attr.or(dflt), overlap_scaling_attr(g), diag) }
 pub fn angle_set(normalize: Option<&str>) -> Option<f64> {
 let a = normalize?; if a.is_empty() { return None; }
 let parsed = crate::common::strconv::c_strtod(a);
@@ -339,7 +355,29 @@ let c = compute_scale(&aarr); s = (c, c); } else {
 s = compute_scale_xy(&mut aarr); } }
 for (i, p) in nlist.iter().enumerate() {
 positions[i] = (s.0 * p.pos.0, s.1 * p.pos.1); } true }
+#[derive(Clone, Copy, Default)]
+pub struct PrismInput<'a> { pub edges: &'a [(usize, usize, f64)], pub overlap_shrink: bool }
+pub(crate) fn prism_edge_weight(g: &crate::cgraph::model::Graph, e: usize) -> f64 {
+if g.attr_def(&[], crate::cgraph::model::AttrCat::Edge, "weight").is_none() { return 1.0; }
+let raw = g.edge_attr(&[], e, "weight").unwrap_or("");
+crate::common::strconv::c_strtod(raw).filter(|&(_, used)| used >= 1).map(|(v, _)| v).unwrap_or(1.0)
+}
+pub fn prism_adjust(nodes: &[AdjustNode], positions: &mut [Pt], am: &AdjustData, attr: &AdjustAttrs<'_>, edges: &[(usize, usize, f64)], overlap_shrink: bool, rng: &mut GlibcRand) {
+let n = nodes.len(); if n == 0 { return; }
+let sep = sep_factor(attr.sep, attr.esep);
+let (px, py) = if sep.do_add { (ps2inch(sep.x), ps2inch(sep.y)) } else { (ps2inch(DFLT_MARGIN), ps2inch(DFLT_MARGIN)) };
+let mut sizes = Vec::with_capacity(n * 2);
+for node in nodes { sizes.push(node.width_in * 0.5 + px); sizes.push(node.height_in * 0.5 + py); }
+let mut pos = Vec::with_capacity(n * 2);
+for p in positions.iter() { pos.push(p.0); pos.push(p.1); }
+crate::layout::neato::overlap::prism_adjust(n, edges, &sizes, &mut pos, am.value, am.scaling, overlap_shrink, rng);
+for i in 0..n { positions[i] = (pos[i * 2], pos[i * 2 + 1]); }
+}
 pub fn remove_overlap_with(nodes: &[AdjustNode], positions: &mut [Pt], am: &AdjustData, attr: &AdjustAttrs<'_>, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> Result<bool, crate::layout::LayoutFailure> {
+let mut rng = GlibcRand::default();
+remove_overlap_with_rng(nodes, positions, am, attr, &mut rng, diag)
+}
+pub fn remove_overlap_with_rng(nodes: &[AdjustNode], positions: &mut [Pt], am: &AdjustData, attr: &AdjustAttrs<'_>, rng: &mut GlibcRand, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> Result<bool, crate::layout::LayoutFailure> {
 if nodes.len() < 2 { return Ok(false); } let mut nret = 0;
 if let Some(phi) = angle_set(attr.normalize) {
 if normalize(positions, attr.first_out_edge, phi) { nret += 1; } }
@@ -369,7 +407,9 @@ diag.push((d.level, d.text.clone())); } false }
 AdjustMode::Vpsc => {
 super::vpsc::vpsc_adjust(nodes, positions, &sep_factor(attr.sep, attr.esep));
 false } AdjustMode::Ipsep => { return Ok(nret != 0); }
-AdjustMode::Prism => { return Ok(nret != 0); }
+AdjustMode::Prism => {
+if let Some(p) = attr.prism { prism_adjust(nodes, positions, am, attr, p.edges, p.overlap_shrink, rng); }
+return Ok(nret != 0); }
 AdjustMode::None | AdjustMode::Vor | AdjustMode::Scale => {
                 unreachable!("the > AM_SCALE gate excludes these")
 } }; return Ok(nret != 0 || ret); }
@@ -380,15 +420,29 @@ geom.geominit(); chk_bound_box(&mut geom, &infos, attr.voro_margin);
 let ret = if am.mode == AdjustMode::Scale { s_adjust(&mut infos) } else { v_adjust(&mut geom, &mut infos) };
 if ret { update_graph(&infos, positions); } Ok(ret || nret != 0) }
 pub fn remove_overlap_as(nodes: &[AdjustNode], positions: &mut [Pt], flag: Option<&str>, attr: &AdjustAttrs<'_>, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> Result<bool, crate::layout::LayoutFailure> {
+let mut rng = GlibcRand::default();
+remove_overlap_as_rng(nodes, positions, flag, attr, &mut rng, diag)
+}
+pub fn remove_overlap_as_rng(nodes: &[AdjustNode], positions: &mut [Pt], flag: Option<&str>, attr: &AdjustAttrs<'_>, rng: &mut GlibcRand, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> Result<bool, crate::layout::LayoutFailure> {
 if nodes.len() < 2 { return Ok(false); }
 let am = get_adjust_mode(flag, diag);
-remove_overlap_with(nodes, positions, &am, attr, diag) }
+remove_overlap_with_rng(nodes, positions, &am, attr, rng, diag) }
 pub fn adjust_nodes(nodes: &[AdjustNode], positions: &mut [Pt], overlap: Option<&str>, attr: &AdjustAttrs, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> Result<bool, crate::layout::LayoutFailure> {
-let _ = diag;
-remove_overlap_as(nodes, positions, overlap, attr, diag) }
+let mut rng = GlibcRand::default();
+adjust_nodes_rng(nodes, positions, overlap, attr, &mut rng, diag)
+}
+pub fn adjust_nodes_scaled(g: &crate::cgraph::model::Graph, nodes: &[AdjustNode], positions: &mut [Pt], overlap: Option<&str>, attr: &AdjustAttrs, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> Result<bool, crate::layout::LayoutFailure> {
+if nodes.len() < 2 { return Ok(false); }
+let am = get_adjust_mode_scaled(g, overlap, diag);
+let mut rng = GlibcRand::default();
+remove_overlap_with_rng(nodes, positions, &am, attr, &mut rng, diag)
+}
+pub fn adjust_nodes_rng(nodes: &[AdjustNode], positions: &mut [Pt], overlap: Option<&str>, attr: &AdjustAttrs, rng: &mut GlibcRand, diag: &mut Vec<(crate::layout::DiagLevel, String)>) -> Result<bool, crate::layout::LayoutFailure> {
+remove_overlap_as_rng(nodes, positions, overlap, attr, rng, diag) }
 #[derive(Clone, Default)] pub struct AdjustAttrs<'a> {
 pub normalize: Option<&'a str>, pub scale: Option<&'a str>,
 pub sep: Option<&'a str>, pub esep: Option<&'a str>,
 pub voro_margin: Option<&'a str>,
 pub first_out_edge: Option<(usize, usize)>,
-pub has_edge: Option<&'a dyn Fn(usize, usize) -> bool>, }
+pub has_edge: Option<&'a dyn Fn(usize, usize) -> bool>,
+pub prism: Option<PrismInput<'a>>, }

@@ -1,6 +1,6 @@
 # graphviz-rs
 
-A pure-Rust port of [Graphviz](https://gitlab.com/graphviz/graphviz) **16.1.0**
+A pure-Rust port of [Graphviz](https://gitlab.com/graphviz/graphviz) **16.1.3**
 with a byte-compatibility contract: where M0 renders, the bytes match a
 pinned C reference build exactly. The C source is the behavioral oracle; any
 unported feature fails loudly rather than rendering something silently
@@ -9,7 +9,7 @@ different.
 ```console
 $ cargo run -p graphviz-rs --bin dot -- -Kgraph -Tsvg graph.gv
 $ cargo run -p graphviz-rs --bin dot -- -V
-dot - graphviz version 16.1.0
+dot - graphviz version 16.1.3
 ```
 
 Status: **1.1.0 (2026-11-01) — port complete.** All eight layout engines
@@ -111,9 +111,11 @@ DOT_ALLOC_STATS=1 target/perf/dot -Tsvg -o /dev/null bench.gv          # allocat
 
 ## Cross-validation (the oracle)
 
-`cross-validate/` builds and drives a pinned C reference — 16.1.0 at commit
-`e41c710`, configured without pango so text metrics use the estimator the port
-transcribes. `cross-validate/SETUP.md` records the exact configuration.
+`cross-validate/` builds and drives a pinned C reference — 16.1.3 at commit
+`31c6e75`, configured without pango so text metrics use the estimator the port
+transcribes, and with GTS (`libgts-dev`) enabled so sfdp's prism overlap mode,
+triangular smoothing and the GTS multi-edge router match upstream.
+`cross-validate/SETUP.md` records the exact configuration.
 
 ```bash
 bash cross-validate/build-ref.sh        # C reference -> cross-validate/ref-root/
@@ -147,9 +149,8 @@ needs its own justification and the list may only shrink (spec §7).
   output projects the characters back, so byte streams round-trip. Text
   metrics count characters of that projection, matching C's byte-oriented
   estimator.
-* The `-V` banner intentionally omits the reference build's date stamp; the
-  SVG header comment pins the reference's `16.1.0 (20260904.0139)` so the
-  pages stay byte-identical.
+* The `-V` banner and SVG header comment pin the reference's
+  `16.1.3 (20261206.1658)` so both stay byte-identical.
 
 ## Acceptance (2026-10-20)
 

@@ -267,7 +267,7 @@ let Some(dot) = oracle() else { return };
 assert_eq!(code(&theirs), 1); assert_eq!(code(&ours), 1);
 assert_eq!(ours.stderr, theirs.stderr);
 assert_eq!(ours.stdout, theirs.stdout);
-    assert!(ours.stdout.windows(b"<g id=\"edge1\" class=\"edge\">".len()).any(|w| w == b"<g id=\"edge1\" class=\"edge\">"));
+    assert!(ours.stdout.is_empty(), "16.1.3 skips rendering when layout fails");
 } #[test] fn epsf_shapes_size_and_draw() {
 let Some(dot) = oracle() else { return };
     let dir = std::env::temp_dir().join(format!("graphviz-epsf-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock").as_nanos()));
@@ -520,8 +520,7 @@ if let Some(dot) = oracle() {
     let tiny = b"digraph{size=\"0.05,0.05\"; a; b [pos=\"100,0\"]}";
     let ours = run_dot(&["-Knop1", "-Tsvg"], tiny);
 assert_eq!(code(&ours), 1);
-    assert!(!ours.stdout.is_empty(), "the failed-layout page still renders");
-    assert!(String::from_utf8_lossy(&ours.stdout).contains("scale(0.5 0.5)"), "the degenerate page scales: {:?}", String::from_utf8_lossy(&ours.stdout));
+    assert!(ours.stdout.is_empty(), "16.1.3 skips rendering when layout fails");
 if let Some(dot) = oracle() {
         let theirs = run_ref(&dot, &["-Knop1", "-Tsvg"], tiny);
         assert_eq!(String::from_utf8_lossy(&ours.stdout), String::from_utf8_lossy(&theirs.stdout), "tiny-size bytes");

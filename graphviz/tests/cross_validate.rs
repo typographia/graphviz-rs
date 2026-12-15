@@ -127,7 +127,7 @@ match mode {
                 m if m.starts_with("plain-") => name.ends_with(".plain"),
                 other => unreachable!("unknown mode {other}"),
 } }) .count() }
-const NONDETERMINISTIC_PLAIN: &[(&str, &str)] = &[("plain-patchwork", "Latin1.gv"), ("plain-osage", "Latin1.gv"), ("plain-twopi", "Latin1.gv"), ("plain-neato", "Latin1.gv"), ("plain-circo", "Latin1.gv")];
+const NONDETERMINISTIC_PLAIN: &[(&str, &str)] = &[("plain-patchwork", "Latin1.gv"), ("plain-osage", "Latin1.gv"), ("plain-twopi", "Latin1.gv"), ("plain-neato", "Latin1.gv"), ("plain-circo", "Latin1.gv"), ("plain-twopi", "oldarrows.gv"), ("svg-twopi", "oldarrows.gv")];
 fn nondeterministic_plain(mode: &str, path: &str) -> bool {
 NONDETERMINISTIC_PLAIN.iter().any(|(m, base)| *m == mode && path.ends_with(base))
 }

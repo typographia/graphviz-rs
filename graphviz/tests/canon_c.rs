@@ -94,7 +94,7 @@ fn anonymous_irrelevant_subgraphs_are_spliced_into_the_parent() {
     assert_canon("digraph{a->b:por:t1}", "digraph {\n\tnode [label=\"\\N\"];\n\ta -> b:por:t1;\n}\n");
     assert_canon("digraph{edge[tailport=x] a->b}", concat!("digraph {\n", "\tnode [label=\"\\N\"];\n", "\tedge [tailport=x];\n", "\ta:x -> b;\n", "}\n",));
 } #[test] fn out_edges_are_sorted_by_head_creation_order() {
-    assert_canon("digraph{a->c;a->b;a->a}", concat!("digraph {\n", "\tnode [label=\"\\N\"];\n", "\ta -> a;\n", "\ta -> c;\n", "\ta -> b;\n", "}\n",));
+    assert_canon("digraph{a->c;a->b;a->a}", concat!("digraph {\n", "\tnode [label=\"\\N\"];\n", "\ta -> c;\n", "\ta -> b;\n", "\ta -> a;\n", "}\n",));
 } #[test] fn default_section_skip_rules() {
     assert_canon("digraph{ node [color=\"\"] }", concat!("digraph {\n", "\tnode [color=\"\",\n", "\t\tlabel=\"\\N\"\n", "\t];\n", "}\n",));
     assert_canon("digraph{ edge [tailport=\"\"] subgraph s { edge [tailport=\"\"] a->b } }", concat!("digraph {\n", "\tnode [label=\"\\N\"];\n", "\tedge [tailport=\"\"];\n", "\tsubgraph s {\n", "\t\ta -> b;\n", "\t}\n", "}\n",));

@@ -1855,16 +1855,33 @@ if e.tail == n.id { first_out_edge = Some((pos, e.head));
 break 'outer; } } }
 let read = |name: &str| g.attr(&[], AttrCat::Graph, name).map(str::to_string);
     let (normalize, scale, sep, esep, voro_margin) = (read("normalize"), read("scale"), read("sep"), read("esep"), read("voro_margin"));
+let row_of: crate::common::fxhash::FxHashMap<usize, usize> = nodes.iter().enumerate().map(|(i, n)| (n.id, i)).collect();
+let mut prism_edges: Vec<(usize, usize, f64)> = Vec::new();
+let mut by_tail: Vec<Vec<usize>> = vec![Vec::new(); nodes.len().max(1)];
+for (i, e) in g.edges.iter().enumerate() {
+if let Some(&row) = row_of.get(&e.tail) {
+if row < by_tail.len() { by_tail[row].push(i); }
+}
+}
+for list in by_tail.iter_mut() { list.sort_by_key(|&i| (g.edges[i].head, i)); }
+for (row, list) in by_tail.iter().enumerate() {
+for &i in list {
+if let Some(&hr) = row_of.get(&g.edges[i].head) {
+prism_edges.push((row, hr, adjust::prism_edge_weight(g, i)));
+}
+}
+}
+let overlap_shrink = adjust::map_bool(g.attr(&[], AttrCat::Graph, "overlap_shrink").unwrap_or(""), true);
 let attr = AdjustAttrs { normalize: normalize.as_deref(),
 scale: scale.as_deref(), sep: sep.as_deref(), esep: esep.as_deref(),
 voro_margin: voro_margin.as_deref(), first_out_edge,
 has_edge: Some(&|a: usize, b: usize| {
 let (na, nb) = (nodes[a].id, nodes[b].id);
 g.find_edge(&[], na, nb, None).is_some() || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph) && g.find_edge(&[], nb, na, None).is_some())
-}), };
+}), prism: Some(adjust::PrismInput { edges: &prism_edges, overlap_shrink }), };
     let overlap = read("overlap");
 let mut diag: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
-let moved = adjust::adjust_nodes(&rows, &mut positions, overlap.as_deref(), &attr, &mut diag).map_err(|f| match f {
+let moved = adjust::adjust_nodes_scaled(g, &rows, &mut positions, overlap.as_deref(), &attr, &mut diag).map_err(|f| match f {
         crate::layout::LayoutFailure::UnimplementedFeature { feature, anchor } => io::Error::other(format!("{feature} is not implemented in this build ({anchor})")),
         other => io::Error::other(format!("{other:?}")),
 })?; for (level, text) in diag { match level {

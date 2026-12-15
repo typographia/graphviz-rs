@@ -128,15 +128,33 @@ first_out_edge = Some((pos, comp.adj[pos][e].0)); break 'outer; } }
     let sep = read("sep");
     let esep = read("esep");
     let voro_margin = read("voro_margin");
+let mut prism_edges: Vec<(usize, usize, f64)> = Vec::new();
+if comp.nodes.len() >= 2 {
+let mut by_tail: Vec<Vec<usize>> = vec![Vec::new(); g.iter_nodes().count()];
+for (i, e) in g.edges.iter().enumerate() { if e.tail < by_tail.len() { by_tail[e.tail].push(i); } }
+for list in by_tail.iter_mut() { list.sort_by_key(|&i| (g.edges[i].head, i)); }
+for (row, &n) in comp.nodes.iter().enumerate() {
+for &i in by_tail.get(n).into_iter().flatten() {
+let head = g.edges[i].head;
+if let Some(hr) = comp.idx_opt(head) {
+prism_edges.push((row, hr, adjust::prism_edge_weight(g, i)));
+}
+}
+}
+}
+let overlap_shrink = adjust::map_bool(g.attr(&[], AttrCat::Graph, "overlap_shrink").unwrap_or(""), true);
 let attr = AdjustAttrs { normalize: normalize.as_deref(),
 scale: scale.as_deref(), sep: sep.as_deref(), esep: esep.as_deref(),
 voro_margin: voro_margin.as_deref(), first_out_edge,
 has_edge: Some(&|a: usize, b: usize| {
 let (na, nb) = (comp.nodes[a], comp.nodes[b]);
 g.find_edge(&[], na, nb, None).is_some() || (matches!(g.kind, crate::cgraph::model::GraphKind::Graph) && g.find_edge(&[], nb, na, None).is_some())
-}), };
+}),
+prism: Some(adjust::PrismInput { edges: &prism_edges, overlap_shrink }), };
 let mut sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
-let moved = adjust::adjust_nodes(&nodes, &mut positions, overlap.as_deref(), &attr, &mut sink)?;
+let mut rng = crate::common::rng::GlibcRand::default();
+let am = adjust::get_adjust_mode_scaled(g, overlap.as_deref(), &mut sink);
+let moved = adjust::remove_overlap_with_rng(&nodes, &mut positions, &am, &attr, &mut rng, &mut sink)?;
 let _ = moved; for (level, text) in sink { if text.is_empty() {
 diag.record_count_only(level); } else { diag.record(level, text); }
 } for (pos, &n) in comp.nodes.iter().enumerate() {

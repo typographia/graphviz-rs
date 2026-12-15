@@ -24,7 +24,7 @@
 #                                          # per-file OK/DRIFT, exit != 0 on
 #                                          # any drift
 #
-# Prerequisite for --golden-only: cross-validate/ref-root/bin/dot (16.1.0).
+# Prerequisite for --golden-only: cross-validate/ref-root/bin/dot (16.1.3).
 # --check resolves our binary from target/perf/dot then target/release/dot
 # (override with DOT_RS=/path/to/dot).
 #
@@ -105,7 +105,7 @@ gen_golden() {
   done
   {
     echo "# corpus-perf/golden/_meta.txt — by cross-validate/generate_corpus_perf.sh"
-    echo "anchor: graphviz 16.1.0 @ e41c710710be080ad37af1b51c6e2f8beffa9ee5"
+    echo "anchor: graphviz 16.1.3 @ 31c6e755eec2dab1fdc048e9ba6b03be920b8e7a"
     echo "ref-version: $("$REF" -V 2>&1)"
     echo "flags: -Tsvg + -Tcanon (post-M1 lane; no nop variants)"
     echo "corpus: $n"
