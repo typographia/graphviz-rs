@@ -151,15 +151,15 @@ state::agseq(st, e0).cmp(&state::agseq(st, e1)) }
 fn set_edge_label_pos(_ctx: &mut LayoutCtx, st: &mut DotState, gi: GraphIx) -> Result<(), LayoutFailure> {
 let mut n = st.graph(gi).nlist; while let Some(cur) = n {
 n = st.node[cur].next; if st.node[cur].node_type == VIRTUAL {
-let mut l: Option<Label> = None;
+let mut l: Option<Box<Label>> = None;
 if let Some(fe) = st.node[cur].alg { let owner = st.label_owner(fe);
                 debug_assert!(st.edge[owner].label.is_some(), "dotsplines.c:208 assert(ED_label(fe))");
 let coord = st.node[cur].coord;
                 let label = st.edge[owner].label.as_mut().expect("dotsplines.c:208 assert(ED_label(fe))");
 label.pos = coord; label.set = true;
-l = st.edge[owner].label.clone();
+l.clone_from(&st.edge[owner].label);
 } else if st.node[cur].label.is_some() { place_vnlabel(st, gi, cur);
-l = st.node[cur].label.clone(); } if let Some(l) = &l {
+l.clone_from(&st.node[cur].label); } if let Some(l) = &l {
 update_bb(st, gi, l); } } } Ok(()) }
 pub fn dot_splines(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: GraphIx) -> Result<i32, LayoutFailure> {
 dot_splines_(ctx, g, st, gi, true) }
@@ -1548,8 +1548,8 @@ assert_eq!((t.p, h.p), ((7.0, 8.0), (9.0, 10.0))); } #[test]
 fn label_pointer_identity() { let mut st = two_node_state();
 assert!(!label_ptr_ne(&st, 0, 0));
 assert_eq!(label_ptr_cmp(&st, 0, 0), Ordering::Equal);
-st.edge[0].label = Some(Label::default());
-st.edge.push(state::EdgeInfo { tail: 0, head: 1, label: Some(Label::default()), ..state::EdgeInfo::default() });
+st.edge[0].label = Some(Box::new(Label::default()));
+st.edge.push(state::EdgeInfo { tail: 0, head: 1, label: Some(Box::new(Label::default())), ..state::EdgeInfo::default() });
 assert!(!label_ptr_ne(&st, 0, 0));
 assert_eq!(label_ptr_cmp(&st, 0, 0), Ordering::Equal);
 assert!(label_ptr_ne(&st, 0, 1));

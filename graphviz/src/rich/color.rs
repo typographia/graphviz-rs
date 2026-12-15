@@ -1,5 +1,5 @@
 //! Color resolution — port of `lib/common/colxlate.c` (`colorxlate`,
-use super::color_names::COLOR_LIB; use std::cell::Cell;
+use super::color_names::{COLOR_COUNT, color_name, color_rgba}; use std::cell::Cell;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum ColorKind {
 String, RgbaByte, HsvaDouble, } #[derive(Clone, Copy, Debug)]
 pub struct DeviceColors {
@@ -39,9 +39,9 @@ std::cmp::Ordering::Equal => return Some(mid),
 std::cmp::Ordering::Less => hi = mid,
 std::cmp::Ordering::Greater => lo = mid + 1, } } None }
 fn color_lib_index(name: &str) -> Option<usize> {
-let mut lo = 0usize; let mut hi = COLOR_LIB.len(); while lo < hi {
+let mut lo = 0usize; let mut hi = COLOR_COUNT; while lo < hi {
 let mid = (lo + hi) / 2;
-match c_strcasecmp(name, COLOR_LIB[mid].name) {
+match c_strcasecmp(name, color_name(mid)) {
 std::cmp::Ordering::Equal => return Some(mid),
 std::cmp::Ordering::Less => hi = mid,
 std::cmp::Ordering::Greater => lo = mid + 1, } } None }
@@ -99,8 +99,8 @@ debug_assert!((0.0..=255.0).contains(&(x * 255.0)));
 (x * 255.0) as u8 };
 return (GvColor::Rgba([byte(r), byte(g), byte(b), byte(a)]), true);
 } let canon = resolve_color(scheme, p);
-if let Some(i) = color_lib_index(&canon) { let c = &COLOR_LIB[i];
-return (GvColor::Rgba([c.r, c.g, c.b, c.a]), true); }
+if let Some(i) = color_lib_index(&canon) { let [r, g, b, a] = color_rgba(i);
+return (GvColor::Rgba([r, g, b, a]), true); }
 (GvColor::Rgba([0, 0, 0, 255]), false) }
 fn scan_hsv(p: &str) -> Option<[f64; 4]> {
     let canon = p.replace(',', " ");

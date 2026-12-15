@@ -17,7 +17,7 @@ pub use crate::common::spline::{EDGETYPE_COMPOUND, EDGETYPE_CURVED, EDGETYPE_LIN
 pub const NEW_RANK: u16 = 1 << 4; pub const DOT_ROOT: GraphIx = 0;
 pub type VNodeId = usize; pub type EdgeIx = usize;
 pub type GraphIx = usize; pub type Label = TextLabel;
-pub fn label_ptr_eq(a: &Option<Label>, b: &Option<Label>) -> bool {
+pub fn label_ptr_eq(a: &Option<Box<Label>>, b: &Option<Box<Label>>) -> bool {
 a.is_none() && b.is_none() } pub type Pt = (f64, f64);
 pub type EdgePort = Port; #[derive(Clone, Default)]
 pub struct AdjMatrix { pub nrows: usize, pub ncols: usize,
@@ -77,7 +77,7 @@ pub has_flat_edges: bool, pub has_labels: u8, pub label_pos: u8,
 pub flags: u16, pub nodesep: i32, pub ranksep: i32,
 pub exact_ranksep: bool, pub showboxes: u8, pub rankdir: u8,
 pub drawing: Drawing, pub bb: crate::cgraph::model::Boxf,
-pub label: Option<Label>, pub border: [Pt; 4], } impl GraphInfo {
+pub label: Option<Box<Label>>, pub border: [Pt; 4], } impl GraphInfo {
 pub fn flip(&self) -> bool { self.rankdir & 1 != 0 } }
 #[derive(Clone, Default)] pub struct NodeInfo { pub rank: i32,
 pub order: i32, pub mark: usize, pub onstack: bool,
@@ -86,11 +86,10 @@ pub clust: Option<GraphIx>, pub set: Option<VNodeId>,
 pub rep: Option<VNodeId>, pub hops: i32,
 pub uf_parent: Option<VNodeId>, pub uf_size: i32,
 pub next: Option<VNodeId>, pub prev: Option<VNodeId>, pub lw: f64,
-pub rw: f64, pub ht: f64, pub label: Option<Label>,
-pub xlabel: Option<Label>, pub out: Vec<EdgeIx>,
-pub inn: Vec<EdgeIx>, pub tree_in: Vec<EdgeIx>,
-pub tree_out: Vec<EdgeIx>, pub subtree: Option<usize>,
-pub par: Option<EdgeIx>, pub low: i32, pub lim: i32,
+pub rw: f64, pub ht: f64, pub label: Option<Box<Label>>,
+pub xlabel: Option<Box<Label>>, pub out: Vec<EdgeIx>,
+pub inn: Vec<EdgeIx>, pub subtree: Option<usize>,
+pub low: i32,
 pub priority: i32, pub flat_out: Vec<EdgeIx>,
 pub flat_in: Vec<EdgeIx>, pub other: Vec<EdgeIx>,
 pub flat_out_list: bool, pub coord: Pt, pub pos: Option<Pt>,
@@ -106,9 +105,9 @@ pub bb: (Pt, Pt), } #[derive(Clone)] pub struct EdgeInfo {
 pub tail: VNodeId, pub head: VNodeId, pub weight: i32,
 pub xpenalty: i32, pub count: i32, pub minlen: i32,
 pub cutvalue: i32, pub tree_index: i32, pub showboxes: u8,
-pub label: Option<Label>, pub label_alias: Option<EdgeIx>,
-pub xlabel: Option<Label>, pub head_label: Option<Label>,
-pub tail_label: Option<Label>, pub label_ontop: bool,
+pub label: Option<Box<Label>>, pub label_alias: Option<EdgeIx>,
+pub xlabel: Option<Box<Label>>, pub head_label: Option<Box<Label>>,
+pub tail_label: Option<Box<Label>>, pub label_ontop: bool,
 pub edge_type: u8, pub conc_opp_flag: bool,
 pub to_virt: Option<EdgeIx>, pub adjacent: bool, pub dist: f64,
 pub to_orig: Option<EdgeIx>, pub tail_port: EdgePort,
@@ -241,7 +240,7 @@ let mut html_diag = crate::common::shape::html::HtmlDiag::new(true);
 let label = crate::common::shape::text::make_graph_label_at(g, &st.graph(gi).path, &str, &font, &mut html_diag);
 if html_diag.error {
 diag.record_count_only(crate::layout::DiagLevel::Err); }
-st.graph_mut(gi).label = Some(label);
+st.graph_mut(gi).label = Some(Box::new(label));
     let labelloc = g.attr(&st.graph(gi).path, AttrCat::Graph, "labelloc").unwrap_or("");
 let pos_flag = if gi != DOT_ROOT {
         if labelloc.starts_with('b') { 0u8 } else { 1 }

@@ -183,5 +183,5 @@ st.edge.push(state::EdgeInfo::default());
 st.edge.push(state::EdgeInfo::default());
 assert!(downcandidate(&st, 0)); assert!(upcandidate(&st, 0));
 assert!(!downcandidate(&st, 1));
-st.node[0].label = Some(crate::layout::dot::state::Label::default());
+st.node[0].label = Some(Box::new(crate::layout::dot::state::Label::default()));
 assert!(!downcandidate(&st, 0)); } }

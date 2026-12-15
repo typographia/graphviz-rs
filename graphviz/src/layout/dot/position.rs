@@ -12,7 +12,7 @@ const LEFT_IX: usize = 3; const USHRT_MAX: f64 = 65535.0;
 #[derive(Clone, Copy, Default)] struct BoxF { ll: Pt, ur: Pt, }
 #[derive(Clone, Default)] struct GraphFacts { ln: Option<VNodeId>,
 rn: Option<VNodeId>, ht1: f64, ht2: f64, border: [Pt; 4], bb: BoxF,
-label: Option<Label>, } struct PosTables {
+label: Option<Box<Label>>, } struct PosTables {
 save_out: Vec<Vec<EdgeIx>>, save_in: Vec<Vec<EdgeIx>>,
 facts: Vec<GraphFacts>, } impl PosTables {
 fn new(st: &DotState) -> PosTables {

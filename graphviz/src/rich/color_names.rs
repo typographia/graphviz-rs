@@ -1,2520 +1,914 @@
-//! Full named-color table — mechanical transcription of ALL entries of C
+//! Full named-color table — compact transcription of ALL entries of C
 pub struct HsvRgbaColor { pub name: &'static str, pub h: u8,
 pub s: u8, pub v: u8, pub r: u8, pub g: u8, pub b: u8, pub a: u8, }
-#[rustfmt::skip] pub static COLOR_LIB: &[HsvRgbaColor] = &[
-    HsvRgbaColor { name: "/accent3/1", h: 85, s: 93, v: 201, r: 127, g: 201, b: 127, a: 255 },
-    HsvRgbaColor { name: "/accent3/2", h: 187, s: 45, v: 212, r: 190, g: 174, b: 212, a: 255 },
-    HsvRgbaColor { name: "/accent3/3", h: 20, s: 119, v: 253, r: 253, g: 192, b: 134, a: 255 },
-    HsvRgbaColor { name: "/accent4/1", h: 85, s: 93, v: 201, r: 127, g: 201, b: 127, a: 255 },
-    HsvRgbaColor { name: "/accent4/2", h: 187, s: 45, v: 212, r: 190, g: 174, b: 212, a: 255 },
-    HsvRgbaColor { name: "/accent4/3", h: 20, s: 119, v: 253, r: 253, g: 192, b: 134, a: 255 },
-    HsvRgbaColor { name: "/accent4/4", h: 42, s: 102, v: 255, r: 255, g: 255, b: 153, a: 255 },
-    HsvRgbaColor { name: "/accent5/1", h: 85, s: 93, v: 201, r: 127, g: 201, b: 127, a: 255 },
-    HsvRgbaColor { name: "/accent5/2", h: 187, s: 45, v: 212, r: 190, g: 174, b: 212, a: 255 },
-    HsvRgbaColor { name: "/accent5/3", h: 20, s: 119, v: 253, r: 253, g: 192, b: 134, a: 255 },
-    HsvRgbaColor { name: "/accent5/4", h: 42, s: 102, v: 255, r: 255, g: 255, b: 153, a: 255 },
-    HsvRgbaColor { name: "/accent5/5", h: 151, s: 173, v: 176, r: 56, g: 108, b: 176, a: 255 },
-    HsvRgbaColor { name: "/accent6/1", h: 85, s: 93, v: 201, r: 127, g: 201, b: 127, a: 255 },
-    HsvRgbaColor { name: "/accent6/2", h: 187, s: 45, v: 212, r: 190, g: 174, b: 212, a: 255 },
-    HsvRgbaColor { name: "/accent6/3", h: 20, s: 119, v: 253, r: 253, g: 192, b: 134, a: 255 },
-    HsvRgbaColor { name: "/accent6/4", h: 42, s: 102, v: 255, r: 255, g: 255, b: 153, a: 255 },
-    HsvRgbaColor { name: "/accent6/5", h: 151, s: 173, v: 176, r: 56, g: 108, b: 176, a: 255 },
-    HsvRgbaColor { name: "/accent6/6", h: 232, s: 252, v: 240, r: 240, g: 2, b: 127, a: 255 },
-    HsvRgbaColor { name: "/accent7/1", h: 85, s: 93, v: 201, r: 127, g: 201, b: 127, a: 255 },
-    HsvRgbaColor { name: "/accent7/2", h: 187, s: 45, v: 212, r: 190, g: 174, b: 212, a: 255 },
-    HsvRgbaColor { name: "/accent7/3", h: 20, s: 119, v: 253, r: 253, g: 192, b: 134, a: 255 },
-    HsvRgbaColor { name: "/accent7/4", h: 42, s: 102, v: 255, r: 255, g: 255, b: 153, a: 255 },
-    HsvRgbaColor { name: "/accent7/5", h: 151, s: 173, v: 176, r: 56, g: 108, b: 176, a: 255 },
-    HsvRgbaColor { name: "/accent7/6", h: 232, s: 252, v: 240, r: 240, g: 2, b: 127, a: 255 },
-    HsvRgbaColor { name: "/accent7/7", h: 17, s: 224, v: 191, r: 191, g: 91, b: 23, a: 255 },
-    HsvRgbaColor { name: "/accent8/1", h: 85, s: 93, v: 201, r: 127, g: 201, b: 127, a: 255 },
-    HsvRgbaColor { name: "/accent8/2", h: 187, s: 45, v: 212, r: 190, g: 174, b: 212, a: 255 },
-    HsvRgbaColor { name: "/accent8/3", h: 20, s: 119, v: 253, r: 253, g: 192, b: 134, a: 255 },
-    HsvRgbaColor { name: "/accent8/4", h: 42, s: 102, v: 255, r: 255, g: 255, b: 153, a: 255 },
-    HsvRgbaColor { name: "/accent8/5", h: 151, s: 173, v: 176, r: 56, g: 108, b: 176, a: 255 },
-    HsvRgbaColor { name: "/accent8/6", h: 232, s: 252, v: 240, r: 240, g: 2, b: 127, a: 255 },
-    HsvRgbaColor { name: "/accent8/7", h: 17, s: 224, v: 191, r: 191, g: 91, b: 23, a: 255 },
-    HsvRgbaColor { name: "/accent8/8", h: 0, s: 0, v: 102, r: 102, g: 102, b: 102, a: 255 },
-    HsvRgbaColor { name: "/blues3/1", h: 147, s: 25, v: 247, r: 222, g: 235, b: 247, a: 255 },
-    HsvRgbaColor { name: "/blues3/2", h: 142, s: 75, v: 225, r: 158, g: 202, b: 225, a: 255 },
-    HsvRgbaColor { name: "/blues3/3", h: 145, s: 188, v: 189, r: 49, g: 130, b: 189, a: 255 },
-    HsvRgbaColor { name: "/blues4/1", h: 159, s: 16, v: 255, r: 239, g: 243, b: 255, a: 255 },
-    HsvRgbaColor { name: "/blues4/2", h: 143, s: 46, v: 231, r: 189, g: 215, b: 231, a: 255 },
-    HsvRgbaColor { name: "/blues4/3", h: 143, s: 127, v: 214, r: 107, g: 174, b: 214, a: 255 },
-    HsvRgbaColor { name: "/blues4/4", h: 147, s: 208, v: 181, r: 33, g: 113, b: 181, a: 255 },
-    HsvRgbaColor { name: "/blues5/1", h: 159, s: 16, v: 255, r: 239, g: 243, b: 255, a: 255 },
-    HsvRgbaColor { name: "/blues5/2", h: 143, s: 46, v: 231, r: 189, g: 215, b: 231, a: 255 },
-    HsvRgbaColor { name: "/blues5/3", h: 143, s: 127, v: 214, r: 107, g: 174, b: 214, a: 255 },
-    HsvRgbaColor { name: "/blues5/4", h: 145, s: 188, v: 189, r: 49, g: 130, b: 189, a: 255 },
-    HsvRgbaColor { name: "/blues5/5", h: 149, s: 241, v: 156, r: 8, g: 81, b: 156, a: 255 },
-    HsvRgbaColor { name: "/blues6/1", h: 159, s: 16, v: 255, r: 239, g: 243, b: 255, a: 255 },
-    HsvRgbaColor { name: "/blues6/2", h: 148, s: 43, v: 239, r: 198, g: 219, b: 239, a: 255 },
-    HsvRgbaColor { name: "/blues6/3", h: 142, s: 75, v: 225, r: 158, g: 202, b: 225, a: 255 },
-    HsvRgbaColor { name: "/blues6/4", h: 143, s: 127, v: 214, r: 107, g: 174, b: 214, a: 255 },
-    HsvRgbaColor { name: "/blues6/5", h: 145, s: 188, v: 189, r: 49, g: 130, b: 189, a: 255 },
-    HsvRgbaColor { name: "/blues6/6", h: 149, s: 241, v: 156, r: 8, g: 81, b: 156, a: 255 },
-    HsvRgbaColor { name: "/blues7/1", h: 159, s: 16, v: 255, r: 239, g: 243, b: 255, a: 255 },
-    HsvRgbaColor { name: "/blues7/2", h: 148, s: 43, v: 239, r: 198, g: 219, b: 239, a: 255 },
-    HsvRgbaColor { name: "/blues7/3", h: 142, s: 75, v: 225, r: 158, g: 202, b: 225, a: 255 },
-    HsvRgbaColor { name: "/blues7/4", h: 143, s: 127, v: 214, r: 107, g: 174, b: 214, a: 255 },
-    HsvRgbaColor { name: "/blues7/5", h: 144, s: 169, v: 198, r: 66, g: 146, b: 198, a: 255 },
-    HsvRgbaColor { name: "/blues7/6", h: 147, s: 208, v: 181, r: 33, g: 113, b: 181, a: 255 },
-    HsvRgbaColor { name: "/blues7/7", h: 151, s: 241, v: 148, r: 8, g: 69, b: 148, a: 255 },
-    HsvRgbaColor { name: "/blues8/1", h: 148, s: 8, v: 255, r: 247, g: 251, b: 255, a: 255 },
-    HsvRgbaColor { name: "/blues8/2", h: 147, s: 25, v: 247, r: 222, g: 235, b: 247, a: 255 },
-    HsvRgbaColor { name: "/blues8/3", h: 148, s: 43, v: 239, r: 198, g: 219, b: 239, a: 255 },
-    HsvRgbaColor { name: "/blues8/4", h: 142, s: 75, v: 225, r: 158, g: 202, b: 225, a: 255 },
-    HsvRgbaColor { name: "/blues8/5", h: 143, s: 127, v: 214, r: 107, g: 174, b: 214, a: 255 },
-    HsvRgbaColor { name: "/blues8/6", h: 144, s: 169, v: 198, r: 66, g: 146, b: 198, a: 255 },
-    HsvRgbaColor { name: "/blues8/7", h: 147, s: 208, v: 181, r: 33, g: 113, b: 181, a: 255 },
-    HsvRgbaColor { name: "/blues8/8", h: 151, s: 241, v: 148, r: 8, g: 69, b: 148, a: 255 },
-    HsvRgbaColor { name: "/blues9/1", h: 148, s: 8, v: 255, r: 247, g: 251, b: 255, a: 255 },
-    HsvRgbaColor { name: "/blues9/2", h: 147, s: 25, v: 247, r: 222, g: 235, b: 247, a: 255 },
-    HsvRgbaColor { name: "/blues9/3", h: 148, s: 43, v: 239, r: 198, g: 219, b: 239, a: 255 },
-    HsvRgbaColor { name: "/blues9/4", h: 142, s: 75, v: 225, r: 158, g: 202, b: 225, a: 255 },
-    HsvRgbaColor { name: "/blues9/5", h: 143, s: 127, v: 214, r: 107, g: 174, b: 214, a: 255 },
-    HsvRgbaColor { name: "/blues9/6", h: 144, s: 169, v: 198, r: 66, g: 146, b: 198, a: 255 },
-    HsvRgbaColor { name: "/blues9/7", h: 147, s: 208, v: 181, r: 33, g: 113, b: 181, a: 255 },
-    HsvRgbaColor { name: "/blues9/8", h: 149, s: 241, v: 156, r: 8, g: 81, b: 156, a: 255 },
-    HsvRgbaColor { name: "/blues9/9", h: 152, s: 235, v: 107, r: 8, g: 48, b: 107, a: 255 },
-    HsvRgbaColor { name: "/brbg10/1", h: 23, s: 239, v: 84, r: 84, g: 48, b: 5, a: 255 },
-    HsvRgbaColor { name: "/brbg10/10", h: 119, s: 255, v: 60, r: 0, g: 60, b: 48, a: 255 },
-    HsvRgbaColor { name: "/brbg10/2", h: 23, s: 236, v: 140, r: 140, g: 81, b: 10, a: 255 },
-    HsvRgbaColor { name: "/brbg10/3", h: 24, s: 194, v: 191, r: 191, g: 129, b: 45, a: 255 },
-    HsvRgbaColor { name: "/brbg10/4", h: 29, s: 112, v: 223, r: 223, g: 194, b: 125, a: 255 },
-    HsvRgbaColor { name: "/brbg10/5", h: 30, s: 52, v: 246, r: 246, g: 232, b: 195, a: 255 },
-    HsvRgbaColor { name: "/brbg10/6", h: 121, s: 38, v: 234, r: 199, g: 234, b: 229, a: 255 },
-    HsvRgbaColor { name: "/brbg10/7", h: 120, s: 95, v: 205, r: 128, g: 205, b: 193, a: 255 },
-    HsvRgbaColor { name: "/brbg10/8", h: 124, s: 165, v: 151, r: 53, g: 151, b: 143, a: 255 },
-    HsvRgbaColor { name: "/brbg10/9", h: 124, s: 252, v: 102, r: 1, g: 102, b: 94, a: 255 },
-    HsvRgbaColor { name: "/brbg11/1", h: 23, s: 239, v: 84, r: 84, g: 48, b: 5, a: 255 },
-    HsvRgbaColor { name: "/brbg11/10", h: 124, s: 252, v: 102, r: 1, g: 102, b: 94, a: 255 },
-    HsvRgbaColor { name: "/brbg11/11", h: 119, s: 255, v: 60, r: 0, g: 60, b: 48, a: 255 },
-    HsvRgbaColor { name: "/brbg11/2", h: 23, s: 236, v: 140, r: 140, g: 81, b: 10, a: 255 },
-    HsvRgbaColor { name: "/brbg11/3", h: 24, s: 194, v: 191, r: 191, g: 129, b: 45, a: 255 },
-    HsvRgbaColor { name: "/brbg11/4", h: 29, s: 112, v: 223, r: 223, g: 194, b: 125, a: 255 },
-    HsvRgbaColor { name: "/brbg11/5", h: 30, s: 52, v: 246, r: 246, g: 232, b: 195, a: 255 },
-    HsvRgbaColor { name: "/brbg11/6", h: 0, s: 0, v: 245, r: 245, g: 245, b: 245, a: 255 },
-    HsvRgbaColor { name: "/brbg11/7", h: 121, s: 38, v: 234, r: 199, g: 234, b: 229, a: 255 },
-    HsvRgbaColor { name: "/brbg11/8", h: 120, s: 95, v: 205, r: 128, g: 205, b: 193, a: 255 },
-    HsvRgbaColor { name: "/brbg11/9", h: 124, s: 165, v: 151, r: 53, g: 151, b: 143, a: 255 },
-    HsvRgbaColor { name: "/brbg3/1", h: 28, s: 135, v: 216, r: 216, g: 179, b: 101, a: 255 },
-    HsvRgbaColor { name: "/brbg3/2", h: 0, s: 0, v: 245, r: 245, g: 245, b: 245, a: 255 },
-    HsvRgbaColor { name: "/brbg3/3", h: 123, s: 127, v: 180, r: 90, g: 180, b: 172, a: 255 },
-    HsvRgbaColor { name: "/brbg4/1", h: 21, s: 215, v: 166, r: 166, g: 97, b: 26, a: 255 },
-    HsvRgbaColor { name: "/brbg4/2", h: 29, s: 112, v: 223, r: 223, g: 194, b: 125, a: 255 },
-    HsvRgbaColor { name: "/brbg4/3", h: 120, s: 95, v: 205, r: 128, g: 205, b: 193, a: 255 },
-    HsvRgbaColor { name: "/brbg4/4", h: 121, s: 253, v: 133, r: 1, g: 133, b: 113, a: 255 },
-    HsvRgbaColor { name: "/brbg5/1", h: 21, s: 215, v: 166, r: 166, g: 97, b: 26, a: 255 },
-    HsvRgbaColor { name: "/brbg5/2", h: 29, s: 112, v: 223, r: 223, g: 194, b: 125, a: 255 },
-    HsvRgbaColor { name: "/brbg5/3", h: 0, s: 0, v: 245, r: 245, g: 245, b: 245, a: 255 },
-    HsvRgbaColor { name: "/brbg5/4", h: 120, s: 95, v: 205, r: 128, g: 205, b: 193, a: 255 },
-    HsvRgbaColor { name: "/brbg5/5", h: 121, s: 253, v: 133, r: 1, g: 133, b: 113, a: 255 },
-    HsvRgbaColor { name: "/brbg6/1", h: 23, s: 236, v: 140, r: 140, g: 81, b: 10, a: 255 },
-    HsvRgbaColor { name: "/brbg6/2", h: 28, s: 135, v: 216, r: 216, g: 179, b: 101, a: 255 },
-    HsvRgbaColor { name: "/brbg6/3", h: 30, s: 52, v: 246, r: 246, g: 232, b: 195, a: 255 },
-    HsvRgbaColor { name: "/brbg6/4", h: 121, s: 38, v: 234, r: 199, g: 234, b: 229, a: 255 },
-    HsvRgbaColor { name: "/brbg6/5", h: 123, s: 127, v: 180, r: 90, g: 180, b: 172, a: 255 },
-    HsvRgbaColor { name: "/brbg6/6", h: 124, s: 252, v: 102, r: 1, g: 102, b: 94, a: 255 },
-    HsvRgbaColor { name: "/brbg7/1", h: 23, s: 236, v: 140, r: 140, g: 81, b: 10, a: 255 },
-    HsvRgbaColor { name: "/brbg7/2", h: 28, s: 135, v: 216, r: 216, g: 179, b: 101, a: 255 },
-    HsvRgbaColor { name: "/brbg7/3", h: 30, s: 52, v: 246, r: 246, g: 232, b: 195, a: 255 },
-    HsvRgbaColor { name: "/brbg7/4", h: 0, s: 0, v: 245, r: 245, g: 245, b: 245, a: 255 },
-    HsvRgbaColor { name: "/brbg7/5", h: 121, s: 38, v: 234, r: 199, g: 234, b: 229, a: 255 },
-    HsvRgbaColor { name: "/brbg7/6", h: 123, s: 127, v: 180, r: 90, g: 180, b: 172, a: 255 },
-    HsvRgbaColor { name: "/brbg7/7", h: 124, s: 252, v: 102, r: 1, g: 102, b: 94, a: 255 },
-    HsvRgbaColor { name: "/brbg8/1", h: 23, s: 236, v: 140, r: 140, g: 81, b: 10, a: 255 },
-    HsvRgbaColor { name: "/brbg8/2", h: 24, s: 194, v: 191, r: 191, g: 129, b: 45, a: 255 },
-    HsvRgbaColor { name: "/brbg8/3", h: 29, s: 112, v: 223, r: 223, g: 194, b: 125, a: 255 },
-    HsvRgbaColor { name: "/brbg8/4", h: 30, s: 52, v: 246, r: 246, g: 232, b: 195, a: 255 },
-    HsvRgbaColor { name: "/brbg8/5", h: 121, s: 38, v: 234, r: 199, g: 234, b: 229, a: 255 },
-    HsvRgbaColor { name: "/brbg8/6", h: 120, s: 95, v: 205, r: 128, g: 205, b: 193, a: 255 },
-    HsvRgbaColor { name: "/brbg8/7", h: 124, s: 165, v: 151, r: 53, g: 151, b: 143, a: 255 },
-    HsvRgbaColor { name: "/brbg8/8", h: 124, s: 252, v: 102, r: 1, g: 102, b: 94, a: 255 },
-    HsvRgbaColor { name: "/brbg9/1", h: 23, s: 236, v: 140, r: 140, g: 81, b: 10, a: 255 },
-    HsvRgbaColor { name: "/brbg9/2", h: 24, s: 194, v: 191, r: 191, g: 129, b: 45, a: 255 },
-    HsvRgbaColor { name: "/brbg9/3", h: 29, s: 112, v: 223, r: 223, g: 194, b: 125, a: 255 },
-    HsvRgbaColor { name: "/brbg9/4", h: 30, s: 52, v: 246, r: 246, g: 232, b: 195, a: 255 },
-    HsvRgbaColor { name: "/brbg9/5", h: 0, s: 0, v: 245, r: 245, g: 245, b: 245, a: 255 },
-    HsvRgbaColor { name: "/brbg9/6", h: 121, s: 38, v: 234, r: 199, g: 234, b: 229, a: 255 },
-    HsvRgbaColor { name: "/brbg9/7", h: 120, s: 95, v: 205, r: 128, g: 205, b: 193, a: 255 },
-    HsvRgbaColor { name: "/brbg9/8", h: 124, s: 165, v: 151, r: 53, g: 151, b: 143, a: 255 },
-    HsvRgbaColor { name: "/brbg9/9", h: 124, s: 252, v: 102, r: 1, g: 102, b: 94, a: 255 },
-    HsvRgbaColor { name: "/bugn3/1", h: 135, s: 20, v: 249, r: 229, g: 245, b: 249, a: 255 },
-    HsvRgbaColor { name: "/bugn3/2", h: 117, s: 74, v: 216, r: 153, g: 216, b: 201, a: 255 },
-    HsvRgbaColor { name: "/bugn3/3", h: 103, s: 185, v: 162, r: 44, g: 162, b: 95, a: 255 },
-    HsvRgbaColor { name: "/bugn4/1", h: 136, s: 14, v: 251, r: 237, g: 248, b: 251, a: 255 },
-    HsvRgbaColor { name: "/bugn4/2", h: 127, s: 54, v: 226, r: 178, g: 226, b: 226, a: 255 },
-    HsvRgbaColor { name: "/bugn4/3", h: 113, s: 120, v: 194, r: 102, g: 194, b: 164, a: 255 },
-    HsvRgbaColor { name: "/bugn4/4", h: 98, s: 190, v: 139, r: 35, g: 139, b: 69, a: 255 },
-    HsvRgbaColor { name: "/bugn5/1", h: 136, s: 14, v: 251, r: 237, g: 248, b: 251, a: 255 },
-    HsvRgbaColor { name: "/bugn5/2", h: 127, s: 54, v: 226, r: 178, g: 226, b: 226, a: 255 },
-    HsvRgbaColor { name: "/bugn5/3", h: 113, s: 120, v: 194, r: 102, g: 194, b: 164, a: 255 },
-    HsvRgbaColor { name: "/bugn5/4", h: 103, s: 185, v: 162, r: 44, g: 162, b: 95, a: 255 },
-    HsvRgbaColor { name: "/bugn5/5", h: 102, s: 255, v: 109, r: 0, g: 109, b: 44, a: 255 },
-    HsvRgbaColor { name: "/bugn6/1", h: 136, s: 14, v: 251, r: 237, g: 248, b: 251, a: 255 },
-    HsvRgbaColor { name: "/bugn6/2", h: 119, s: 34, v: 236, r: 204, g: 236, b: 230, a: 255 },
-    HsvRgbaColor { name: "/bugn6/3", h: 117, s: 74, v: 216, r: 153, g: 216, b: 201, a: 255 },
-    HsvRgbaColor { name: "/bugn6/4", h: 113, s: 120, v: 194, r: 102, g: 194, b: 164, a: 255 },
-    HsvRgbaColor { name: "/bugn6/5", h: 103, s: 185, v: 162, r: 44, g: 162, b: 95, a: 255 },
-    HsvRgbaColor { name: "/bugn6/6", h: 102, s: 255, v: 109, r: 0, g: 109, b: 44, a: 255 },
-    HsvRgbaColor { name: "/bugn7/1", h: 136, s: 14, v: 251, r: 237, g: 248, b: 251, a: 255 },
-    HsvRgbaColor { name: "/bugn7/2", h: 119, s: 34, v: 236, r: 204, g: 236, b: 230, a: 255 },
-    HsvRgbaColor { name: "/bugn7/3", h: 117, s: 74, v: 216, r: 153, g: 216, b: 201, a: 255 },
-    HsvRgbaColor { name: "/bugn7/4", h: 113, s: 120, v: 194, r: 102, g: 194, b: 164, a: 255 },
-    HsvRgbaColor { name: "/bugn7/5", h: 105, s: 159, v: 174, r: 65, g: 174, b: 118, a: 255 },
-    HsvRgbaColor { name: "/bugn7/6", h: 98, s: 190, v: 139, r: 35, g: 139, b: 69, a: 255 },
-    HsvRgbaColor { name: "/bugn7/7", h: 102, s: 255, v: 88, r: 0, g: 88, b: 36, a: 255 },
-    HsvRgbaColor { name: "/bugn8/1", h: 134, s: 6, v: 253, r: 247, g: 252, b: 253, a: 255 },
-    HsvRgbaColor { name: "/bugn8/2", h: 135, s: 20, v: 249, r: 229, g: 245, b: 249, a: 255 },
-    HsvRgbaColor { name: "/bugn8/3", h: 119, s: 34, v: 236, r: 204, g: 236, b: 230, a: 255 },
-    HsvRgbaColor { name: "/bugn8/4", h: 117, s: 74, v: 216, r: 153, g: 216, b: 201, a: 255 },
-    HsvRgbaColor { name: "/bugn8/5", h: 113, s: 120, v: 194, r: 102, g: 194, b: 164, a: 255 },
-    HsvRgbaColor { name: "/bugn8/6", h: 105, s: 159, v: 174, r: 65, g: 174, b: 118, a: 255 },
-    HsvRgbaColor { name: "/bugn8/7", h: 98, s: 190, v: 139, r: 35, g: 139, b: 69, a: 255 },
-    HsvRgbaColor { name: "/bugn8/8", h: 102, s: 255, v: 88, r: 0, g: 88, b: 36, a: 255 },
-    HsvRgbaColor { name: "/bugn9/1", h: 134, s: 6, v: 253, r: 247, g: 252, b: 253, a: 255 },
-    HsvRgbaColor { name: "/bugn9/2", h: 135, s: 20, v: 249, r: 229, g: 245, b: 249, a: 255 },
-    HsvRgbaColor { name: "/bugn9/3", h: 119, s: 34, v: 236, r: 204, g: 236, b: 230, a: 255 },
-    HsvRgbaColor { name: "/bugn9/4", h: 117, s: 74, v: 216, r: 153, g: 216, b: 201, a: 255 },
-    HsvRgbaColor { name: "/bugn9/5", h: 113, s: 120, v: 194, r: 102, g: 194, b: 164, a: 255 },
-    HsvRgbaColor { name: "/bugn9/6", h: 105, s: 159, v: 174, r: 65, g: 174, b: 118, a: 255 },
-    HsvRgbaColor { name: "/bugn9/7", h: 98, s: 190, v: 139, r: 35, g: 139, b: 69, a: 255 },
-    HsvRgbaColor { name: "/bugn9/8", h: 102, s: 255, v: 109, r: 0, g: 109, b: 44, a: 255 },
-    HsvRgbaColor { name: "/bugn9/9", h: 101, s: 255, v: 68, r: 0, g: 68, b: 27, a: 255 },
-    HsvRgbaColor { name: "/bupu3/1", h: 144, s: 20, v: 244, r: 224, g: 236, b: 244, a: 255 },
-    HsvRgbaColor { name: "/bupu3/2", h: 148, s: 70, v: 218, r: 158, g: 188, b: 218, a: 255 },
-    HsvRgbaColor { name: "/bupu3/3", h: 196, s: 123, v: 167, r: 136, g: 86, b: 167, a: 255 },
-    HsvRgbaColor { name: "/bupu4/1", h: 136, s: 14, v: 251, r: 237, g: 248, b: 251, a: 255 },
-    HsvRgbaColor { name: "/bupu4/2", h: 146, s: 53, v: 227, r: 179, g: 205, b: 227, a: 255 },
-    HsvRgbaColor { name: "/bupu4/3", h: 162, s: 74, v: 198, r: 140, g: 150, b: 198, a: 255 },
-    HsvRgbaColor { name: "/bupu4/4", h: 202, s: 149, v: 157, r: 136, g: 65, b: 157, a: 255 },
-    HsvRgbaColor { name: "/bupu5/1", h: 136, s: 14, v: 251, r: 237, g: 248, b: 251, a: 255 },
-    HsvRgbaColor { name: "/bupu5/2", h: 146, s: 53, v: 227, r: 179, g: 205, b: 227, a: 255 },
-    HsvRgbaColor { name: "/bupu5/3", h: 162, s: 74, v: 198, r: 140, g: 150, b: 198, a: 255 },
-    HsvRgbaColor { name: "/bupu5/4", h: 196, s: 123, v: 167, r: 136, g: 86, b: 167, a: 255 },
-    HsvRgbaColor { name: "/bupu5/5", h: 214, s: 225, v: 129, r: 129, g: 15, b: 124, a: 255 },
-    HsvRgbaColor { name: "/bupu6/1", h: 136, s: 14, v: 251, r: 237, g: 248, b: 251, a: 255 },
-    HsvRgbaColor { name: "/bupu6/2", h: 148, s: 43, v: 230, r: 191, g: 211, b: 230, a: 255 },
-    HsvRgbaColor { name: "/bupu6/3", h: 148, s: 70, v: 218, r: 158, g: 188, b: 218, a: 255 },
-    HsvRgbaColor { name: "/bupu6/4", h: 162, s: 74, v: 198, r: 140, g: 150, b: 198, a: 255 },
-    HsvRgbaColor { name: "/bupu6/5", h: 196, s: 123, v: 167, r: 136, g: 86, b: 167, a: 255 },
-    HsvRgbaColor { name: "/bupu6/6", h: 214, s: 225, v: 129, r: 129, g: 15, b: 124, a: 255 },
-    HsvRgbaColor { name: "/bupu7/1", h: 136, s: 14, v: 251, r: 237, g: 248, b: 251, a: 255 },
-    HsvRgbaColor { name: "/bupu7/2", h: 148, s: 43, v: 230, r: 191, g: 211, b: 230, a: 255 },
-    HsvRgbaColor { name: "/bupu7/3", h: 148, s: 70, v: 218, r: 158, g: 188, b: 218, a: 255 },
-    HsvRgbaColor { name: "/bupu7/4", h: 162, s: 74, v: 198, r: 140, g: 150, b: 198, a: 255 },
-    HsvRgbaColor { name: "/bupu7/5", h: 190, s: 100, v: 177, r: 140, g: 107, b: 177, a: 255 },
-    HsvRgbaColor { name: "/bupu7/6", h: 202, s: 149, v: 157, r: 136, g: 65, b: 157, a: 255 },
-    HsvRgbaColor { name: "/bupu7/7", h: 213, s: 252, v: 110, r: 110, g: 1, b: 107, a: 255 },
-    HsvRgbaColor { name: "/bupu8/1", h: 134, s: 6, v: 253, r: 247, g: 252, b: 253, a: 255 },
-    HsvRgbaColor { name: "/bupu8/2", h: 144, s: 20, v: 244, r: 224, g: 236, b: 244, a: 255 },
-    HsvRgbaColor { name: "/bupu8/3", h: 148, s: 43, v: 230, r: 191, g: 211, b: 230, a: 255 },
-    HsvRgbaColor { name: "/bupu8/4", h: 148, s: 70, v: 218, r: 158, g: 188, b: 218, a: 255 },
-    HsvRgbaColor { name: "/bupu8/5", h: 162, s: 74, v: 198, r: 140, g: 150, b: 198, a: 255 },
-    HsvRgbaColor { name: "/bupu8/6", h: 190, s: 100, v: 177, r: 140, g: 107, b: 177, a: 255 },
-    HsvRgbaColor { name: "/bupu8/7", h: 202, s: 149, v: 157, r: 136, g: 65, b: 157, a: 255 },
-    HsvRgbaColor { name: "/bupu8/8", h: 213, s: 252, v: 110, r: 110, g: 1, b: 107, a: 255 },
-    HsvRgbaColor { name: "/bupu9/1", h: 134, s: 6, v: 253, r: 247, g: 252, b: 253, a: 255 },
-    HsvRgbaColor { name: "/bupu9/2", h: 144, s: 20, v: 244, r: 224, g: 236, b: 244, a: 255 },
-    HsvRgbaColor { name: "/bupu9/3", h: 148, s: 43, v: 230, r: 191, g: 211, b: 230, a: 255 },
-    HsvRgbaColor { name: "/bupu9/4", h: 148, s: 70, v: 218, r: 158, g: 188, b: 218, a: 255 },
-    HsvRgbaColor { name: "/bupu9/5", h: 162, s: 74, v: 198, r: 140, g: 150, b: 198, a: 255 },
-    HsvRgbaColor { name: "/bupu9/6", h: 190, s: 100, v: 177, r: 140, g: 107, b: 177, a: 255 },
-    HsvRgbaColor { name: "/bupu9/7", h: 202, s: 149, v: 157, r: 136, g: 65, b: 157, a: 255 },
-    HsvRgbaColor { name: "/bupu9/8", h: 214, s: 225, v: 129, r: 129, g: 15, b: 124, a: 255 },
-    HsvRgbaColor { name: "/bupu9/9", h: 213, s: 255, v: 77, r: 77, g: 0, b: 75, a: 255 },
-    HsvRgbaColor { name: "/dark23/1", h: 114, s: 211, v: 158, r: 27, g: 158, b: 119, a: 255 },
-    HsvRgbaColor { name: "/dark23/2", h: 18, s: 252, v: 217, r: 217, g: 95, b: 2, a: 255 },
-    HsvRgbaColor { name: "/dark23/3", h: 173, s: 95, v: 179, r: 117, g: 112, b: 179, a: 255 },
-    HsvRgbaColor { name: "/dark24/1", h: 114, s: 211, v: 158, r: 27, g: 158, b: 119, a: 255 },
-    HsvRgbaColor { name: "/dark24/2", h: 18, s: 252, v: 217, r: 217, g: 95, b: 2, a: 255 },
-    HsvRgbaColor { name: "/dark24/3", h: 173, s: 95, v: 179, r: 117, g: 112, b: 179, a: 255 },
-    HsvRgbaColor { name: "/dark24/4", h: 233, s: 209, v: 231, r: 231, g: 41, b: 138, a: 255 },
-    HsvRgbaColor { name: "/dark25/1", h: 114, s: 211, v: 158, r: 27, g: 158, b: 119, a: 255 },
-    HsvRgbaColor { name: "/dark25/2", h: 18, s: 252, v: 217, r: 217, g: 95, b: 2, a: 255 },
-    HsvRgbaColor { name: "/dark25/3", h: 173, s: 95, v: 179, r: 117, g: 112, b: 179, a: 255 },
-    HsvRgbaColor { name: "/dark25/4", h: 233, s: 209, v: 231, r: 231, g: 41, b: 138, a: 255 },
-    HsvRgbaColor { name: "/dark25/5", h: 62, s: 208, v: 166, r: 102, g: 166, b: 30, a: 255 },
-    HsvRgbaColor { name: "/dark26/1", h: 114, s: 211, v: 158, r: 27, g: 158, b: 119, a: 255 },
-    HsvRgbaColor { name: "/dark26/2", h: 18, s: 252, v: 217, r: 217, g: 95, b: 2, a: 255 },
-    HsvRgbaColor { name: "/dark26/3", h: 173, s: 95, v: 179, r: 117, g: 112, b: 179, a: 255 },
-    HsvRgbaColor { name: "/dark26/4", h: 233, s: 209, v: 231, r: 231, g: 41, b: 138, a: 255 },
-    HsvRgbaColor { name: "/dark26/5", h: 62, s: 208, v: 166, r: 102, g: 166, b: 30, a: 255 },
-    HsvRgbaColor { name: "/dark26/6", h: 31, s: 252, v: 230, r: 230, g: 171, b: 2, a: 255 },
-    HsvRgbaColor { name: "/dark27/1", h: 114, s: 211, v: 158, r: 27, g: 158, b: 119, a: 255 },
-    HsvRgbaColor { name: "/dark27/2", h: 18, s: 252, v: 217, r: 217, g: 95, b: 2, a: 255 },
-    HsvRgbaColor { name: "/dark27/3", h: 173, s: 95, v: 179, r: 117, g: 112, b: 179, a: 255 },
-    HsvRgbaColor { name: "/dark27/4", h: 233, s: 209, v: 231, r: 231, g: 41, b: 138, a: 255 },
-    HsvRgbaColor { name: "/dark27/5", h: 62, s: 208, v: 166, r: 102, g: 166, b: 30, a: 255 },
-    HsvRgbaColor { name: "/dark27/6", h: 31, s: 252, v: 230, r: 230, g: 171, b: 2, a: 255 },
-    HsvRgbaColor { name: "/dark27/7", h: 27, s: 210, v: 166, r: 166, g: 118, b: 29, a: 255 },
-    HsvRgbaColor { name: "/dark28/1", h: 114, s: 211, v: 158, r: 27, g: 158, b: 119, a: 255 },
-    HsvRgbaColor { name: "/dark28/2", h: 18, s: 252, v: 217, r: 217, g: 95, b: 2, a: 255 },
-    HsvRgbaColor { name: "/dark28/3", h: 173, s: 95, v: 179, r: 117, g: 112, b: 179, a: 255 },
-    HsvRgbaColor { name: "/dark28/4", h: 233, s: 209, v: 231, r: 231, g: 41, b: 138, a: 255 },
-    HsvRgbaColor { name: "/dark28/5", h: 62, s: 208, v: 166, r: 102, g: 166, b: 30, a: 255 },
-    HsvRgbaColor { name: "/dark28/6", h: 31, s: 252, v: 230, r: 230, g: 171, b: 2, a: 255 },
-    HsvRgbaColor { name: "/dark28/7", h: 27, s: 210, v: 166, r: 166, g: 118, b: 29, a: 255 },
-    HsvRgbaColor { name: "/dark28/8", h: 0, s: 0, v: 102, r: 102, g: 102, b: 102, a: 255 },
-    HsvRgbaColor { name: "/gnbu3/1", h: 76, s: 25, v: 243, r: 224, g: 243, b: 219, a: 255 },
-    HsvRgbaColor { name: "/gnbu3/2", h: 95, s: 61, v: 221, r: 168, g: 221, b: 181, a: 255 },
-    HsvRgbaColor { name: "/gnbu3/3", h: 140, s: 170, v: 202, r: 67, g: 162, b: 202, a: 255 },
-    HsvRgbaColor { name: "/gnbu4/1", h: 65, s: 17, v: 249, r: 240, g: 249, b: 232, a: 255 },
-    HsvRgbaColor { name: "/gnbu4/2", h: 87, s: 46, v: 228, r: 186, g: 228, b: 188, a: 255 },
-    HsvRgbaColor { name: "/gnbu4/3", h: 123, s: 101, v: 204, r: 123, g: 204, b: 196, a: 255 },
-    HsvRgbaColor { name: "/gnbu4/4", h: 141, s: 197, v: 190, r: 43, g: 140, b: 190, a: 255 },
-    HsvRgbaColor { name: "/gnbu5/1", h: 65, s: 17, v: 249, r: 240, g: 249, b: 232, a: 255 },
-    HsvRgbaColor { name: "/gnbu5/2", h: 87, s: 46, v: 228, r: 186, g: 228, b: 188, a: 255 },
-    HsvRgbaColor { name: "/gnbu5/3", h: 123, s: 101, v: 204, r: 123, g: 204, b: 196, a: 255 },
-    HsvRgbaColor { name: "/gnbu5/4", h: 140, s: 170, v: 202, r: 67, g: 162, b: 202, a: 255 },
-    HsvRgbaColor { name: "/gnbu5/5", h: 145, s: 243, v: 172, r: 8, g: 104, b: 172, a: 255 },
-    HsvRgbaColor { name: "/gnbu6/1", h: 65, s: 17, v: 249, r: 240, g: 249, b: 232, a: 255 },
-    HsvRgbaColor { name: "/gnbu6/2", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/gnbu6/3", h: 95, s: 61, v: 221, r: 168, g: 221, b: 181, a: 255 },
-    HsvRgbaColor { name: "/gnbu6/4", h: 123, s: 101, v: 204, r: 123, g: 204, b: 196, a: 255 },
-    HsvRgbaColor { name: "/gnbu6/5", h: 140, s: 170, v: 202, r: 67, g: 162, b: 202, a: 255 },
-    HsvRgbaColor { name: "/gnbu6/6", h: 145, s: 243, v: 172, r: 8, g: 104, b: 172, a: 255 },
-    HsvRgbaColor { name: "/gnbu7/1", h: 65, s: 17, v: 249, r: 240, g: 249, b: 232, a: 255 },
-    HsvRgbaColor { name: "/gnbu7/2", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/gnbu7/3", h: 95, s: 61, v: 221, r: 168, g: 221, b: 181, a: 255 },
-    HsvRgbaColor { name: "/gnbu7/4", h: 123, s: 101, v: 204, r: 123, g: 204, b: 196, a: 255 },
-    HsvRgbaColor { name: "/gnbu7/5", h: 137, s: 160, v: 211, r: 78, g: 179, b: 211, a: 255 },
-    HsvRgbaColor { name: "/gnbu7/6", h: 141, s: 197, v: 190, r: 43, g: 140, b: 190, a: 255 },
-    HsvRgbaColor { name: "/gnbu7/7", h: 147, s: 242, v: 158, r: 8, g: 88, b: 158, a: 255 },
-    HsvRgbaColor { name: "/gnbu8/1", h: 60, s: 12, v: 252, r: 247, g: 252, b: 240, a: 255 },
-    HsvRgbaColor { name: "/gnbu8/2", h: 76, s: 25, v: 243, r: 224, g: 243, b: 219, a: 255 },
-    HsvRgbaColor { name: "/gnbu8/3", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/gnbu8/4", h: 95, s: 61, v: 221, r: 168, g: 221, b: 181, a: 255 },
-    HsvRgbaColor { name: "/gnbu8/5", h: 123, s: 101, v: 204, r: 123, g: 204, b: 196, a: 255 },
-    HsvRgbaColor { name: "/gnbu8/6", h: 137, s: 160, v: 211, r: 78, g: 179, b: 211, a: 255 },
-    HsvRgbaColor { name: "/gnbu8/7", h: 141, s: 197, v: 190, r: 43, g: 140, b: 190, a: 255 },
-    HsvRgbaColor { name: "/gnbu8/8", h: 147, s: 242, v: 158, r: 8, g: 88, b: 158, a: 255 },
-    HsvRgbaColor { name: "/gnbu9/1", h: 60, s: 12, v: 252, r: 247, g: 252, b: 240, a: 255 },
-    HsvRgbaColor { name: "/gnbu9/2", h: 76, s: 25, v: 243, r: 224, g: 243, b: 219, a: 255 },
-    HsvRgbaColor { name: "/gnbu9/3", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/gnbu9/4", h: 95, s: 61, v: 221, r: 168, g: 221, b: 181, a: 255 },
-    HsvRgbaColor { name: "/gnbu9/5", h: 123, s: 101, v: 204, r: 123, g: 204, b: 196, a: 255 },
-    HsvRgbaColor { name: "/gnbu9/6", h: 137, s: 160, v: 211, r: 78, g: 179, b: 211, a: 255 },
-    HsvRgbaColor { name: "/gnbu9/7", h: 141, s: 197, v: 190, r: 43, g: 140, b: 190, a: 255 },
-    HsvRgbaColor { name: "/gnbu9/8", h: 145, s: 243, v: 172, r: 8, g: 104, b: 172, a: 255 },
-    HsvRgbaColor { name: "/gnbu9/9", h: 150, s: 239, v: 129, r: 8, g: 64, b: 129, a: 255 },
-    HsvRgbaColor { name: "/greens3/1", h: 74, s: 21, v: 245, r: 229, g: 245, b: 224, a: 255 },
-    HsvRgbaColor { name: "/greens3/2", h: 80, s: 72, v: 217, r: 161, g: 217, b: 155, a: 255 },
-    HsvRgbaColor { name: "/greens3/3", h: 98, s: 178, v: 163, r: 49, g: 163, b: 84, a: 255 },
-    HsvRgbaColor { name: "/greens4/1", h: 73, s: 15, v: 248, r: 237, g: 248, b: 233, a: 255 },
-    HsvRgbaColor { name: "/greens4/2", h: 78, s: 54, v: 228, r: 186, g: 228, b: 179, a: 255 },
-    HsvRgbaColor { name: "/greens4/3", h: 86, s: 104, v: 196, r: 116, g: 196, b: 118, a: 255 },
-    HsvRgbaColor { name: "/greens4/4", h: 98, s: 190, v: 139, r: 35, g: 139, b: 69, a: 255 },
-    HsvRgbaColor { name: "/greens5/1", h: 73, s: 15, v: 248, r: 237, g: 248, b: 233, a: 255 },
-    HsvRgbaColor { name: "/greens5/2", h: 78, s: 54, v: 228, r: 186, g: 228, b: 179, a: 255 },
-    HsvRgbaColor { name: "/greens5/3", h: 86, s: 104, v: 196, r: 116, g: 196, b: 118, a: 255 },
-    HsvRgbaColor { name: "/greens5/4", h: 98, s: 178, v: 163, r: 49, g: 163, b: 84, a: 255 },
-    HsvRgbaColor { name: "/greens5/5", h: 102, s: 255, v: 109, r: 0, g: 109, b: 44, a: 255 },
-    HsvRgbaColor { name: "/greens6/1", h: 73, s: 15, v: 248, r: 237, g: 248, b: 233, a: 255 },
-    HsvRgbaColor { name: "/greens6/2", h: 77, s: 44, v: 233, r: 199, g: 233, b: 192, a: 255 },
-    HsvRgbaColor { name: "/greens6/3", h: 80, s: 72, v: 217, r: 161, g: 217, b: 155, a: 255 },
-    HsvRgbaColor { name: "/greens6/4", h: 86, s: 104, v: 196, r: 116, g: 196, b: 118, a: 255 },
-    HsvRgbaColor { name: "/greens6/5", h: 98, s: 178, v: 163, r: 49, g: 163, b: 84, a: 255 },
-    HsvRgbaColor { name: "/greens6/6", h: 102, s: 255, v: 109, r: 0, g: 109, b: 44, a: 255 },
-    HsvRgbaColor { name: "/greens7/1", h: 73, s: 15, v: 248, r: 237, g: 248, b: 233, a: 255 },
-    HsvRgbaColor { name: "/greens7/2", h: 77, s: 44, v: 233, r: 199, g: 233, b: 192, a: 255 },
-    HsvRgbaColor { name: "/greens7/3", h: 80, s: 72, v: 217, r: 161, g: 217, b: 155, a: 255 },
-    HsvRgbaColor { name: "/greens7/4", h: 86, s: 104, v: 196, r: 116, g: 196, b: 118, a: 255 },
-    HsvRgbaColor { name: "/greens7/5", h: 96, s: 158, v: 171, r: 65, g: 171, b: 93, a: 255 },
-    HsvRgbaColor { name: "/greens7/6", h: 98, s: 190, v: 139, r: 35, g: 139, b: 69, a: 255 },
-    HsvRgbaColor { name: "/greens7/7", h: 108, s: 255, v: 90, r: 0, g: 90, b: 50, a: 255 },
-    HsvRgbaColor { name: "/greens8/1", h: 72, s: 7, v: 252, r: 247, g: 252, b: 245, a: 255 },
-    HsvRgbaColor { name: "/greens8/2", h: 74, s: 21, v: 245, r: 229, g: 245, b: 224, a: 255 },
-    HsvRgbaColor { name: "/greens8/3", h: 77, s: 44, v: 233, r: 199, g: 233, b: 192, a: 255 },
-    HsvRgbaColor { name: "/greens8/4", h: 80, s: 72, v: 217, r: 161, g: 217, b: 155, a: 255 },
-    HsvRgbaColor { name: "/greens8/5", h: 86, s: 104, v: 196, r: 116, g: 196, b: 118, a: 255 },
-    HsvRgbaColor { name: "/greens8/6", h: 96, s: 158, v: 171, r: 65, g: 171, b: 93, a: 255 },
-    HsvRgbaColor { name: "/greens8/7", h: 98, s: 190, v: 139, r: 35, g: 139, b: 69, a: 255 },
-    HsvRgbaColor { name: "/greens8/8", h: 108, s: 255, v: 90, r: 0, g: 90, b: 50, a: 255 },
-    HsvRgbaColor { name: "/greens9/1", h: 72, s: 7, v: 252, r: 247, g: 252, b: 245, a: 255 },
-    HsvRgbaColor { name: "/greens9/2", h: 74, s: 21, v: 245, r: 229, g: 245, b: 224, a: 255 },
-    HsvRgbaColor { name: "/greens9/3", h: 77, s: 44, v: 233, r: 199, g: 233, b: 192, a: 255 },
-    HsvRgbaColor { name: "/greens9/4", h: 80, s: 72, v: 217, r: 161, g: 217, b: 155, a: 255 },
-    HsvRgbaColor { name: "/greens9/5", h: 86, s: 104, v: 196, r: 116, g: 196, b: 118, a: 255 },
-    HsvRgbaColor { name: "/greens9/6", h: 96, s: 158, v: 171, r: 65, g: 171, b: 93, a: 255 },
-    HsvRgbaColor { name: "/greens9/7", h: 98, s: 190, v: 139, r: 35, g: 139, b: 69, a: 255 },
-    HsvRgbaColor { name: "/greens9/8", h: 102, s: 255, v: 109, r: 0, g: 109, b: 44, a: 255 },
-    HsvRgbaColor { name: "/greens9/9", h: 101, s: 255, v: 68, r: 0, g: 68, b: 27, a: 255 },
-    HsvRgbaColor { name: "/greys3/1", h: 0, s: 0, v: 240, r: 240, g: 240, b: 240, a: 255 },
-    HsvRgbaColor { name: "/greys3/2", h: 0, s: 0, v: 189, r: 189, g: 189, b: 189, a: 255 },
-    HsvRgbaColor { name: "/greys3/3", h: 0, s: 0, v: 99, r: 99, g: 99, b: 99, a: 255 },
-    HsvRgbaColor { name: "/greys4/1", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/greys4/2", h: 0, s: 0, v: 204, r: 204, g: 204, b: 204, a: 255 },
-    HsvRgbaColor { name: "/greys4/3", h: 0, s: 0, v: 150, r: 150, g: 150, b: 150, a: 255 },
-    HsvRgbaColor { name: "/greys4/4", h: 0, s: 0, v: 82, r: 82, g: 82, b: 82, a: 255 },
-    HsvRgbaColor { name: "/greys5/1", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/greys5/2", h: 0, s: 0, v: 204, r: 204, g: 204, b: 204, a: 255 },
-    HsvRgbaColor { name: "/greys5/3", h: 0, s: 0, v: 150, r: 150, g: 150, b: 150, a: 255 },
-    HsvRgbaColor { name: "/greys5/4", h: 0, s: 0, v: 99, r: 99, g: 99, b: 99, a: 255 },
-    HsvRgbaColor { name: "/greys5/5", h: 0, s: 0, v: 37, r: 37, g: 37, b: 37, a: 255 },
-    HsvRgbaColor { name: "/greys6/1", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/greys6/2", h: 0, s: 0, v: 217, r: 217, g: 217, b: 217, a: 255 },
-    HsvRgbaColor { name: "/greys6/3", h: 0, s: 0, v: 189, r: 189, g: 189, b: 189, a: 255 },
-    HsvRgbaColor { name: "/greys6/4", h: 0, s: 0, v: 150, r: 150, g: 150, b: 150, a: 255 },
-    HsvRgbaColor { name: "/greys6/5", h: 0, s: 0, v: 99, r: 99, g: 99, b: 99, a: 255 },
-    HsvRgbaColor { name: "/greys6/6", h: 0, s: 0, v: 37, r: 37, g: 37, b: 37, a: 255 },
-    HsvRgbaColor { name: "/greys7/1", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/greys7/2", h: 0, s: 0, v: 217, r: 217, g: 217, b: 217, a: 255 },
-    HsvRgbaColor { name: "/greys7/3", h: 0, s: 0, v: 189, r: 189, g: 189, b: 189, a: 255 },
-    HsvRgbaColor { name: "/greys7/4", h: 0, s: 0, v: 150, r: 150, g: 150, b: 150, a: 255 },
-    HsvRgbaColor { name: "/greys7/5", h: 0, s: 0, v: 115, r: 115, g: 115, b: 115, a: 255 },
-    HsvRgbaColor { name: "/greys7/6", h: 0, s: 0, v: 82, r: 82, g: 82, b: 82, a: 255 },
-    HsvRgbaColor { name: "/greys7/7", h: 0, s: 0, v: 37, r: 37, g: 37, b: 37, a: 255 },
-    HsvRgbaColor { name: "/greys8/1", h: 0, s: 0, v: 255, r: 255, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "/greys8/2", h: 0, s: 0, v: 240, r: 240, g: 240, b: 240, a: 255 },
-    HsvRgbaColor { name: "/greys8/3", h: 0, s: 0, v: 217, r: 217, g: 217, b: 217, a: 255 },
-    HsvRgbaColor { name: "/greys8/4", h: 0, s: 0, v: 189, r: 189, g: 189, b: 189, a: 255 },
-    HsvRgbaColor { name: "/greys8/5", h: 0, s: 0, v: 150, r: 150, g: 150, b: 150, a: 255 },
-    HsvRgbaColor { name: "/greys8/6", h: 0, s: 0, v: 115, r: 115, g: 115, b: 115, a: 255 },
-    HsvRgbaColor { name: "/greys8/7", h: 0, s: 0, v: 82, r: 82, g: 82, b: 82, a: 255 },
-    HsvRgbaColor { name: "/greys8/8", h: 0, s: 0, v: 37, r: 37, g: 37, b: 37, a: 255 },
-    HsvRgbaColor { name: "/greys9/1", h: 0, s: 0, v: 255, r: 255, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "/greys9/2", h: 0, s: 0, v: 240, r: 240, g: 240, b: 240, a: 255 },
-    HsvRgbaColor { name: "/greys9/3", h: 0, s: 0, v: 217, r: 217, g: 217, b: 217, a: 255 },
-    HsvRgbaColor { name: "/greys9/4", h: 0, s: 0, v: 189, r: 189, g: 189, b: 189, a: 255 },
-    HsvRgbaColor { name: "/greys9/5", h: 0, s: 0, v: 150, r: 150, g: 150, b: 150, a: 255 },
-    HsvRgbaColor { name: "/greys9/6", h: 0, s: 0, v: 115, r: 115, g: 115, b: 115, a: 255 },
-    HsvRgbaColor { name: "/greys9/7", h: 0, s: 0, v: 82, r: 82, g: 82, b: 82, a: 255 },
-    HsvRgbaColor { name: "/greys9/8", h: 0, s: 0, v: 37, r: 37, g: 37, b: 37, a: 255 },
-    HsvRgbaColor { name: "/greys9/9", h: 0, s: 0, v: 0, r: 0, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "/oranges3/1", h: 21, s: 48, v: 254, r: 254, g: 230, b: 206, a: 255 },
-    HsvRgbaColor { name: "/oranges3/2", h: 19, s: 147, v: 253, r: 253, g: 174, b: 107, a: 255 },
-    HsvRgbaColor { name: "/oranges3/3", h: 14, s: 240, v: 230, r: 230, g: 85, b: 13, a: 255 },
-    HsvRgbaColor { name: "/oranges4/1", h: 19, s: 32, v: 254, r: 254, g: 237, b: 222, a: 255 },
-    HsvRgbaColor { name: "/oranges4/2", h: 20, s: 120, v: 253, r: 253, g: 190, b: 133, a: 255 },
-    HsvRgbaColor { name: "/oranges4/3", h: 17, s: 194, v: 253, r: 253, g: 141, b: 60, a: 255 },
-    HsvRgbaColor { name: "/oranges4/4", h: 13, s: 253, v: 217, r: 217, g: 71, b: 1, a: 255 },
-    HsvRgbaColor { name: "/oranges5/1", h: 19, s: 32, v: 254, r: 254, g: 237, b: 222, a: 255 },
-    HsvRgbaColor { name: "/oranges5/2", h: 20, s: 120, v: 253, r: 253, g: 190, b: 133, a: 255 },
-    HsvRgbaColor { name: "/oranges5/3", h: 17, s: 194, v: 253, r: 253, g: 141, b: 60, a: 255 },
-    HsvRgbaColor { name: "/oranges5/4", h: 14, s: 240, v: 230, r: 230, g: 85, b: 13, a: 255 },
-    HsvRgbaColor { name: "/oranges5/5", h: 13, s: 250, v: 166, r: 166, g: 54, b: 3, a: 255 },
-    HsvRgbaColor { name: "/oranges6/1", h: 19, s: 32, v: 254, r: 254, g: 237, b: 222, a: 255 },
-    HsvRgbaColor { name: "/oranges6/2", h: 21, s: 91, v: 253, r: 253, g: 208, b: 162, a: 255 },
-    HsvRgbaColor { name: "/oranges6/3", h: 19, s: 147, v: 253, r: 253, g: 174, b: 107, a: 255 },
-    HsvRgbaColor { name: "/oranges6/4", h: 17, s: 194, v: 253, r: 253, g: 141, b: 60, a: 255 },
-    HsvRgbaColor { name: "/oranges6/5", h: 14, s: 240, v: 230, r: 230, g: 85, b: 13, a: 255 },
-    HsvRgbaColor { name: "/oranges6/6", h: 13, s: 250, v: 166, r: 166, g: 54, b: 3, a: 255 },
-    HsvRgbaColor { name: "/oranges7/1", h: 19, s: 32, v: 254, r: 254, g: 237, b: 222, a: 255 },
-    HsvRgbaColor { name: "/oranges7/2", h: 21, s: 91, v: 253, r: 253, g: 208, b: 162, a: 255 },
-    HsvRgbaColor { name: "/oranges7/3", h: 19, s: 147, v: 253, r: 253, g: 174, b: 107, a: 255 },
-    HsvRgbaColor { name: "/oranges7/4", h: 17, s: 194, v: 253, r: 253, g: 141, b: 60, a: 255 },
-    HsvRgbaColor { name: "/oranges7/5", h: 16, s: 234, v: 241, r: 241, g: 105, b: 19, a: 255 },
-    HsvRgbaColor { name: "/oranges7/6", h: 13, s: 253, v: 217, r: 217, g: 72, b: 1, a: 255 },
-    HsvRgbaColor { name: "/oranges7/7", h: 12, s: 247, v: 140, r: 140, g: 45, b: 4, a: 255 },
-    HsvRgbaColor { name: "/oranges8/1", h: 21, s: 20, v: 255, r: 255, g: 245, b: 235, a: 255 },
-    HsvRgbaColor { name: "/oranges8/2", h: 21, s: 48, v: 254, r: 254, g: 230, b: 206, a: 255 },
-    HsvRgbaColor { name: "/oranges8/3", h: 21, s: 91, v: 253, r: 253, g: 208, b: 162, a: 255 },
-    HsvRgbaColor { name: "/oranges8/4", h: 19, s: 147, v: 253, r: 253, g: 174, b: 107, a: 255 },
-    HsvRgbaColor { name: "/oranges8/5", h: 17, s: 194, v: 253, r: 253, g: 141, b: 60, a: 255 },
-    HsvRgbaColor { name: "/oranges8/6", h: 16, s: 234, v: 241, r: 241, g: 105, b: 19, a: 255 },
-    HsvRgbaColor { name: "/oranges8/7", h: 13, s: 253, v: 217, r: 217, g: 72, b: 1, a: 255 },
-    HsvRgbaColor { name: "/oranges8/8", h: 12, s: 247, v: 140, r: 140, g: 45, b: 4, a: 255 },
-    HsvRgbaColor { name: "/oranges9/1", h: 21, s: 20, v: 255, r: 255, g: 245, b: 235, a: 255 },
-    HsvRgbaColor { name: "/oranges9/2", h: 21, s: 48, v: 254, r: 254, g: 230, b: 206, a: 255 },
-    HsvRgbaColor { name: "/oranges9/3", h: 21, s: 91, v: 253, r: 253, g: 208, b: 162, a: 255 },
-    HsvRgbaColor { name: "/oranges9/4", h: 19, s: 147, v: 253, r: 253, g: 174, b: 107, a: 255 },
-    HsvRgbaColor { name: "/oranges9/5", h: 17, s: 194, v: 253, r: 253, g: 141, b: 60, a: 255 },
-    HsvRgbaColor { name: "/oranges9/6", h: 16, s: 234, v: 241, r: 241, g: 105, b: 19, a: 255 },
-    HsvRgbaColor { name: "/oranges9/7", h: 13, s: 253, v: 217, r: 217, g: 72, b: 1, a: 255 },
-    HsvRgbaColor { name: "/oranges9/8", h: 13, s: 250, v: 166, r: 166, g: 54, b: 3, a: 255 },
-    HsvRgbaColor { name: "/oranges9/9", h: 12, s: 246, v: 127, r: 127, g: 39, b: 4, a: 255 },
-    HsvRgbaColor { name: "/orrd3/1", h: 25, s: 54, v: 254, r: 254, g: 232, b: 200, a: 255 },
-    HsvRgbaColor { name: "/orrd3/2", h: 19, s: 121, v: 253, r: 253, g: 187, b: 132, a: 255 },
-    HsvRgbaColor { name: "/orrd3/3", h: 5, s: 197, v: 227, r: 227, g: 74, b: 51, a: 255 },
-    HsvRgbaColor { name: "/orrd4/1", h: 26, s: 37, v: 254, r: 254, g: 240, b: 217, a: 255 },
-    HsvRgbaColor { name: "/orrd4/2", h: 24, s: 115, v: 253, r: 253, g: 204, b: 138, a: 255 },
-    HsvRgbaColor { name: "/orrd4/3", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/orrd4/4", h: 3, s: 218, v: 215, r: 215, g: 48, b: 31, a: 255 },
-    HsvRgbaColor { name: "/orrd5/1", h: 26, s: 37, v: 254, r: 254, g: 240, b: 217, a: 255 },
-    HsvRgbaColor { name: "/orrd5/2", h: 24, s: 115, v: 253, r: 253, g: 204, b: 138, a: 255 },
-    HsvRgbaColor { name: "/orrd5/3", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/orrd5/4", h: 5, s: 197, v: 227, r: 227, g: 74, b: 51, a: 255 },
-    HsvRgbaColor { name: "/orrd5/5", h: 0, s: 255, v: 179, r: 179, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "/orrd6/1", h: 26, s: 37, v: 254, r: 254, g: 240, b: 217, a: 255 },
-    HsvRgbaColor { name: "/orrd6/2", h: 24, s: 95, v: 253, r: 253, g: 212, b: 158, a: 255 },
-    HsvRgbaColor { name: "/orrd6/3", h: 19, s: 121, v: 253, r: 253, g: 187, b: 132, a: 255 },
-    HsvRgbaColor { name: "/orrd6/4", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/orrd6/5", h: 5, s: 197, v: 227, r: 227, g: 74, b: 51, a: 255 },
-    HsvRgbaColor { name: "/orrd6/6", h: 0, s: 255, v: 179, r: 179, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "/orrd7/1", h: 26, s: 37, v: 254, r: 254, g: 240, b: 217, a: 255 },
-    HsvRgbaColor { name: "/orrd7/2", h: 24, s: 95, v: 253, r: 253, g: 212, b: 158, a: 255 },
-    HsvRgbaColor { name: "/orrd7/3", h: 19, s: 121, v: 253, r: 253, g: 187, b: 132, a: 255 },
-    HsvRgbaColor { name: "/orrd7/4", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/orrd7/5", h: 7, s: 178, v: 239, r: 239, g: 101, b: 72, a: 255 },
-    HsvRgbaColor { name: "/orrd7/6", h: 3, s: 218, v: 215, r: 215, g: 48, b: 31, a: 255 },
-    HsvRgbaColor { name: "/orrd7/7", h: 0, s: 255, v: 153, r: 153, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "/orrd8/1", h: 24, s: 18, v: 255, r: 255, g: 247, b: 236, a: 255 },
-    HsvRgbaColor { name: "/orrd8/2", h: 25, s: 54, v: 254, r: 254, g: 232, b: 200, a: 255 },
-    HsvRgbaColor { name: "/orrd8/3", h: 24, s: 95, v: 253, r: 253, g: 212, b: 158, a: 255 },
-    HsvRgbaColor { name: "/orrd8/4", h: 19, s: 121, v: 253, r: 253, g: 187, b: 132, a: 255 },
-    HsvRgbaColor { name: "/orrd8/5", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/orrd8/6", h: 7, s: 178, v: 239, r: 239, g: 101, b: 72, a: 255 },
-    HsvRgbaColor { name: "/orrd8/7", h: 3, s: 218, v: 215, r: 215, g: 48, b: 31, a: 255 },
-    HsvRgbaColor { name: "/orrd8/8", h: 0, s: 255, v: 153, r: 153, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "/orrd9/1", h: 24, s: 18, v: 255, r: 255, g: 247, b: 236, a: 255 },
-    HsvRgbaColor { name: "/orrd9/2", h: 25, s: 54, v: 254, r: 254, g: 232, b: 200, a: 255 },
-    HsvRgbaColor { name: "/orrd9/3", h: 24, s: 95, v: 253, r: 253, g: 212, b: 158, a: 255 },
-    HsvRgbaColor { name: "/orrd9/4", h: 19, s: 121, v: 253, r: 253, g: 187, b: 132, a: 255 },
-    HsvRgbaColor { name: "/orrd9/5", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/orrd9/6", h: 7, s: 178, v: 239, r: 239, g: 101, b: 72, a: 255 },
-    HsvRgbaColor { name: "/orrd9/7", h: 3, s: 218, v: 215, r: 215, g: 48, b: 31, a: 255 },
-    HsvRgbaColor { name: "/orrd9/8", h: 0, s: 255, v: 179, r: 179, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "/orrd9/9", h: 0, s: 255, v: 127, r: 127, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "/paired10/1", h: 142, s: 68, v: 227, r: 166, g: 206, b: 227, a: 255 },
-    HsvRgbaColor { name: "/paired10/10", h: 190, s: 153, v: 154, r: 106, g: 61, b: 154, a: 255 },
-    HsvRgbaColor { name: "/paired10/2", h: 144, s: 211, v: 180, r: 31, g: 120, b: 180, a: 255 },
-    HsvRgbaColor { name: "/paired10/3", h: 65, s: 97, v: 223, r: 178, g: 223, b: 138, a: 255 },
-    HsvRgbaColor { name: "/paired10/4", h: 82, s: 184, v: 160, r: 51, g: 160, b: 44, a: 255 },
-    HsvRgbaColor { name: "/paired10/5", h: 0, s: 99, v: 251, r: 251, g: 154, b: 153, a: 255 },
-    HsvRgbaColor { name: "/paired10/6", h: 254, s: 225, v: 227, r: 227, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/paired10/7", h: 23, s: 143, v: 253, r: 253, g: 191, b: 111, a: 255 },
-    HsvRgbaColor { name: "/paired10/8", h: 21, s: 255, v: 255, r: 255, g: 127, b: 0, a: 255 },
-    HsvRgbaColor { name: "/paired10/9", h: 198, s: 42, v: 214, r: 202, g: 178, b: 214, a: 255 },
-    HsvRgbaColor { name: "/paired11/1", h: 142, s: 68, v: 227, r: 166, g: 206, b: 227, a: 255 },
-    HsvRgbaColor { name: "/paired11/10", h: 190, s: 153, v: 154, r: 106, g: 61, b: 154, a: 255 },
-    HsvRgbaColor { name: "/paired11/11", h: 42, s: 102, v: 255, r: 255, g: 255, b: 153, a: 255 },
-    HsvRgbaColor { name: "/paired11/2", h: 144, s: 211, v: 180, r: 31, g: 120, b: 180, a: 255 },
-    HsvRgbaColor { name: "/paired11/3", h: 65, s: 97, v: 223, r: 178, g: 223, b: 138, a: 255 },
-    HsvRgbaColor { name: "/paired11/4", h: 82, s: 184, v: 160, r: 51, g: 160, b: 44, a: 255 },
-    HsvRgbaColor { name: "/paired11/5", h: 0, s: 99, v: 251, r: 251, g: 154, b: 153, a: 255 },
-    HsvRgbaColor { name: "/paired11/6", h: 254, s: 225, v: 227, r: 227, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/paired11/7", h: 23, s: 143, v: 253, r: 253, g: 191, b: 111, a: 255 },
-    HsvRgbaColor { name: "/paired11/8", h: 21, s: 255, v: 255, r: 255, g: 127, b: 0, a: 255 },
-    HsvRgbaColor { name: "/paired11/9", h: 198, s: 42, v: 214, r: 202, g: 178, b: 214, a: 255 },
-    HsvRgbaColor { name: "/paired12/1", h: 142, s: 68, v: 227, r: 166, g: 206, b: 227, a: 255 },
-    HsvRgbaColor { name: "/paired12/10", h: 190, s: 153, v: 154, r: 106, g: 61, b: 154, a: 255 },
-    HsvRgbaColor { name: "/paired12/11", h: 42, s: 102, v: 255, r: 255, g: 255, b: 153, a: 255 },
-    HsvRgbaColor { name: "/paired12/12", h: 15, s: 197, v: 177, r: 177, g: 89, b: 40, a: 255 },
-    HsvRgbaColor { name: "/paired12/2", h: 144, s: 211, v: 180, r: 31, g: 120, b: 180, a: 255 },
-    HsvRgbaColor { name: "/paired12/3", h: 65, s: 97, v: 223, r: 178, g: 223, b: 138, a: 255 },
-    HsvRgbaColor { name: "/paired12/4", h: 82, s: 184, v: 160, r: 51, g: 160, b: 44, a: 255 },
-    HsvRgbaColor { name: "/paired12/5", h: 0, s: 99, v: 251, r: 251, g: 154, b: 153, a: 255 },
-    HsvRgbaColor { name: "/paired12/6", h: 254, s: 225, v: 227, r: 227, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/paired12/7", h: 23, s: 143, v: 253, r: 253, g: 191, b: 111, a: 255 },
-    HsvRgbaColor { name: "/paired12/8", h: 21, s: 255, v: 255, r: 255, g: 127, b: 0, a: 255 },
-    HsvRgbaColor { name: "/paired12/9", h: 198, s: 42, v: 214, r: 202, g: 178, b: 214, a: 255 },
-    HsvRgbaColor { name: "/paired3/1", h: 142, s: 68, v: 227, r: 166, g: 206, b: 227, a: 255 },
-    HsvRgbaColor { name: "/paired3/2", h: 144, s: 211, v: 180, r: 31, g: 120, b: 180, a: 255 },
-    HsvRgbaColor { name: "/paired3/3", h: 65, s: 97, v: 223, r: 178, g: 223, b: 138, a: 255 },
-    HsvRgbaColor { name: "/paired4/1", h: 142, s: 68, v: 227, r: 166, g: 206, b: 227, a: 255 },
-    HsvRgbaColor { name: "/paired4/2", h: 144, s: 211, v: 180, r: 31, g: 120, b: 180, a: 255 },
-    HsvRgbaColor { name: "/paired4/3", h: 65, s: 97, v: 223, r: 178, g: 223, b: 138, a: 255 },
-    HsvRgbaColor { name: "/paired4/4", h: 82, s: 184, v: 160, r: 51, g: 160, b: 44, a: 255 },
-    HsvRgbaColor { name: "/paired5/1", h: 142, s: 68, v: 227, r: 166, g: 206, b: 227, a: 255 },
-    HsvRgbaColor { name: "/paired5/2", h: 144, s: 211, v: 180, r: 31, g: 120, b: 180, a: 255 },
-    HsvRgbaColor { name: "/paired5/3", h: 65, s: 97, v: 223, r: 178, g: 223, b: 138, a: 255 },
-    HsvRgbaColor { name: "/paired5/4", h: 82, s: 184, v: 160, r: 51, g: 160, b: 44, a: 255 },
-    HsvRgbaColor { name: "/paired5/5", h: 0, s: 99, v: 251, r: 251, g: 154, b: 153, a: 255 },
-    HsvRgbaColor { name: "/paired6/1", h: 142, s: 68, v: 227, r: 166, g: 206, b: 227, a: 255 },
-    HsvRgbaColor { name: "/paired6/2", h: 144, s: 211, v: 180, r: 31, g: 120, b: 180, a: 255 },
-    HsvRgbaColor { name: "/paired6/3", h: 65, s: 97, v: 223, r: 178, g: 223, b: 138, a: 255 },
-    HsvRgbaColor { name: "/paired6/4", h: 82, s: 184, v: 160, r: 51, g: 160, b: 44, a: 255 },
-    HsvRgbaColor { name: "/paired6/5", h: 0, s: 99, v: 251, r: 251, g: 154, b: 153, a: 255 },
-    HsvRgbaColor { name: "/paired6/6", h: 254, s: 225, v: 227, r: 227, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/paired7/1", h: 142, s: 68, v: 227, r: 166, g: 206, b: 227, a: 255 },
-    HsvRgbaColor { name: "/paired7/2", h: 144, s: 211, v: 180, r: 31, g: 120, b: 180, a: 255 },
-    HsvRgbaColor { name: "/paired7/3", h: 65, s: 97, v: 223, r: 178, g: 223, b: 138, a: 255 },
-    HsvRgbaColor { name: "/paired7/4", h: 82, s: 184, v: 160, r: 51, g: 160, b: 44, a: 255 },
-    HsvRgbaColor { name: "/paired7/5", h: 0, s: 99, v: 251, r: 251, g: 154, b: 153, a: 255 },
-    HsvRgbaColor { name: "/paired7/6", h: 254, s: 225, v: 227, r: 227, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/paired7/7", h: 23, s: 143, v: 253, r: 253, g: 191, b: 111, a: 255 },
-    HsvRgbaColor { name: "/paired8/1", h: 142, s: 68, v: 227, r: 166, g: 206, b: 227, a: 255 },
-    HsvRgbaColor { name: "/paired8/2", h: 144, s: 211, v: 180, r: 31, g: 120, b: 180, a: 255 },
-    HsvRgbaColor { name: "/paired8/3", h: 65, s: 97, v: 223, r: 178, g: 223, b: 138, a: 255 },
-    HsvRgbaColor { name: "/paired8/4", h: 82, s: 184, v: 160, r: 51, g: 160, b: 44, a: 255 },
-    HsvRgbaColor { name: "/paired8/5", h: 0, s: 99, v: 251, r: 251, g: 154, b: 153, a: 255 },
-    HsvRgbaColor { name: "/paired8/6", h: 254, s: 225, v: 227, r: 227, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/paired8/7", h: 23, s: 143, v: 253, r: 253, g: 191, b: 111, a: 255 },
-    HsvRgbaColor { name: "/paired8/8", h: 21, s: 255, v: 255, r: 255, g: 127, b: 0, a: 255 },
-    HsvRgbaColor { name: "/paired9/1", h: 142, s: 68, v: 227, r: 166, g: 206, b: 227, a: 255 },
-    HsvRgbaColor { name: "/paired9/2", h: 144, s: 211, v: 180, r: 31, g: 120, b: 180, a: 255 },
-    HsvRgbaColor { name: "/paired9/3", h: 65, s: 97, v: 223, r: 178, g: 223, b: 138, a: 255 },
-    HsvRgbaColor { name: "/paired9/4", h: 82, s: 184, v: 160, r: 51, g: 160, b: 44, a: 255 },
-    HsvRgbaColor { name: "/paired9/5", h: 0, s: 99, v: 251, r: 251, g: 154, b: 153, a: 255 },
-    HsvRgbaColor { name: "/paired9/6", h: 254, s: 225, v: 227, r: 227, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/paired9/7", h: 23, s: 143, v: 253, r: 253, g: 191, b: 111, a: 255 },
-    HsvRgbaColor { name: "/paired9/8", h: 21, s: 255, v: 255, r: 255, g: 127, b: 0, a: 255 },
-    HsvRgbaColor { name: "/paired9/9", h: 198, s: 42, v: 214, r: 202, g: 178, b: 214, a: 255 },
-    HsvRgbaColor { name: "/pastel13/1", h: 3, s: 78, v: 251, r: 251, g: 180, b: 174, a: 255 },
-    HsvRgbaColor { name: "/pastel13/2", h: 146, s: 53, v: 227, r: 179, g: 205, b: 227, a: 255 },
-    HsvRgbaColor { name: "/pastel13/3", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/pastel14/1", h: 3, s: 78, v: 251, r: 251, g: 180, b: 174, a: 255 },
-    HsvRgbaColor { name: "/pastel14/2", h: 146, s: 53, v: 227, r: 179, g: 205, b: 227, a: 255 },
-    HsvRgbaColor { name: "/pastel14/3", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/pastel14/4", h: 202, s: 27, v: 228, r: 222, g: 203, b: 228, a: 255 },
-    HsvRgbaColor { name: "/pastel15/1", h: 3, s: 78, v: 251, r: 251, g: 180, b: 174, a: 255 },
-    HsvRgbaColor { name: "/pastel15/2", h: 146, s: 53, v: 227, r: 179, g: 205, b: 227, a: 255 },
-    HsvRgbaColor { name: "/pastel15/3", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/pastel15/4", h: 202, s: 27, v: 228, r: 222, g: 203, b: 228, a: 255 },
-    HsvRgbaColor { name: "/pastel15/5", h: 24, s: 88, v: 254, r: 254, g: 217, b: 166, a: 255 },
-    HsvRgbaColor { name: "/pastel16/1", h: 3, s: 78, v: 251, r: 251, g: 180, b: 174, a: 255 },
-    HsvRgbaColor { name: "/pastel16/2", h: 146, s: 53, v: 227, r: 179, g: 205, b: 227, a: 255 },
-    HsvRgbaColor { name: "/pastel16/3", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/pastel16/4", h: 202, s: 27, v: 228, r: 222, g: 203, b: 228, a: 255 },
-    HsvRgbaColor { name: "/pastel16/5", h: 24, s: 88, v: 254, r: 254, g: 217, b: 166, a: 255 },
-    HsvRgbaColor { name: "/pastel16/6", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/pastel17/1", h: 3, s: 78, v: 251, r: 251, g: 180, b: 174, a: 255 },
-    HsvRgbaColor { name: "/pastel17/2", h: 146, s: 53, v: 227, r: 179, g: 205, b: 227, a: 255 },
-    HsvRgbaColor { name: "/pastel17/3", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/pastel17/4", h: 202, s: 27, v: 228, r: 222, g: 203, b: 228, a: 255 },
-    HsvRgbaColor { name: "/pastel17/5", h: 24, s: 88, v: 254, r: 254, g: 217, b: 166, a: 255 },
-    HsvRgbaColor { name: "/pastel17/6", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/pastel17/7", h: 28, s: 44, v: 229, r: 229, g: 216, b: 189, a: 255 },
-    HsvRgbaColor { name: "/pastel18/1", h: 3, s: 78, v: 251, r: 251, g: 180, b: 174, a: 255 },
-    HsvRgbaColor { name: "/pastel18/2", h: 146, s: 53, v: 227, r: 179, g: 205, b: 227, a: 255 },
-    HsvRgbaColor { name: "/pastel18/3", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/pastel18/4", h: 202, s: 27, v: 228, r: 222, g: 203, b: 228, a: 255 },
-    HsvRgbaColor { name: "/pastel18/5", h: 24, s: 88, v: 254, r: 254, g: 217, b: 166, a: 255 },
-    HsvRgbaColor { name: "/pastel18/6", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/pastel18/7", h: 28, s: 44, v: 229, r: 229, g: 216, b: 189, a: 255 },
-    HsvRgbaColor { name: "/pastel18/8", h: 233, s: 35, v: 253, r: 253, g: 218, b: 236, a: 255 },
-    HsvRgbaColor { name: "/pastel19/1", h: 3, s: 78, v: 251, r: 251, g: 180, b: 174, a: 255 },
-    HsvRgbaColor { name: "/pastel19/2", h: 146, s: 53, v: 227, r: 179, g: 205, b: 227, a: 255 },
-    HsvRgbaColor { name: "/pastel19/3", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/pastel19/4", h: 202, s: 27, v: 228, r: 222, g: 203, b: 228, a: 255 },
-    HsvRgbaColor { name: "/pastel19/5", h: 24, s: 88, v: 254, r: 254, g: 217, b: 166, a: 255 },
-    HsvRgbaColor { name: "/pastel19/6", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/pastel19/7", h: 28, s: 44, v: 229, r: 229, g: 216, b: 189, a: 255 },
-    HsvRgbaColor { name: "/pastel19/8", h: 233, s: 35, v: 253, r: 253, g: 218, b: 236, a: 255 },
-    HsvRgbaColor { name: "/pastel19/9", h: 0, s: 0, v: 242, r: 242, g: 242, b: 242, a: 255 },
-    HsvRgbaColor { name: "/pastel23/1", h: 108, s: 53, v: 226, r: 179, g: 226, b: 205, a: 255 },
-    HsvRgbaColor { name: "/pastel23/2", h: 17, s: 81, v: 253, r: 253, g: 205, b: 172, a: 255 },
-    HsvRgbaColor { name: "/pastel23/3", h: 155, s: 31, v: 232, r: 203, g: 213, b: 232, a: 255 },
-    HsvRgbaColor { name: "/pastel24/1", h: 108, s: 53, v: 226, r: 179, g: 226, b: 205, a: 255 },
-    HsvRgbaColor { name: "/pastel24/2", h: 17, s: 81, v: 253, r: 253, g: 205, b: 172, a: 255 },
-    HsvRgbaColor { name: "/pastel24/3", h: 155, s: 31, v: 232, r: 203, g: 213, b: 232, a: 255 },
-    HsvRgbaColor { name: "/pastel24/4", h: 228, s: 43, v: 244, r: 244, g: 202, b: 228, a: 255 },
-    HsvRgbaColor { name: "/pastel25/1", h: 108, s: 53, v: 226, r: 179, g: 226, b: 205, a: 255 },
-    HsvRgbaColor { name: "/pastel25/2", h: 17, s: 81, v: 253, r: 253, g: 205, b: 172, a: 255 },
-    HsvRgbaColor { name: "/pastel25/3", h: 155, s: 31, v: 232, r: 203, g: 213, b: 232, a: 255 },
-    HsvRgbaColor { name: "/pastel25/4", h: 228, s: 43, v: 244, r: 244, g: 202, b: 228, a: 255 },
-    HsvRgbaColor { name: "/pastel25/5", h: 56, s: 45, v: 245, r: 230, g: 245, b: 201, a: 255 },
-    HsvRgbaColor { name: "/pastel26/1", h: 108, s: 53, v: 226, r: 179, g: 226, b: 205, a: 255 },
-    HsvRgbaColor { name: "/pastel26/2", h: 17, s: 81, v: 253, r: 253, g: 205, b: 172, a: 255 },
-    HsvRgbaColor { name: "/pastel26/3", h: 155, s: 31, v: 232, r: 203, g: 213, b: 232, a: 255 },
-    HsvRgbaColor { name: "/pastel26/4", h: 228, s: 43, v: 244, r: 244, g: 202, b: 228, a: 255 },
-    HsvRgbaColor { name: "/pastel26/5", h: 56, s: 45, v: 245, r: 230, g: 245, b: 201, a: 255 },
-    HsvRgbaColor { name: "/pastel26/6", h: 35, s: 81, v: 255, r: 255, g: 242, b: 174, a: 255 },
-    HsvRgbaColor { name: "/pastel27/1", h: 108, s: 53, v: 226, r: 179, g: 226, b: 205, a: 255 },
-    HsvRgbaColor { name: "/pastel27/2", h: 17, s: 81, v: 253, r: 253, g: 205, b: 172, a: 255 },
-    HsvRgbaColor { name: "/pastel27/3", h: 155, s: 31, v: 232, r: 203, g: 213, b: 232, a: 255 },
-    HsvRgbaColor { name: "/pastel27/4", h: 228, s: 43, v: 244, r: 244, g: 202, b: 228, a: 255 },
-    HsvRgbaColor { name: "/pastel27/5", h: 56, s: 45, v: 245, r: 230, g: 245, b: 201, a: 255 },
-    HsvRgbaColor { name: "/pastel27/6", h: 35, s: 81, v: 255, r: 255, g: 242, b: 174, a: 255 },
-    HsvRgbaColor { name: "/pastel27/7", h: 25, s: 39, v: 241, r: 241, g: 226, b: 204, a: 255 },
-    HsvRgbaColor { name: "/pastel28/1", h: 108, s: 53, v: 226, r: 179, g: 226, b: 205, a: 255 },
-    HsvRgbaColor { name: "/pastel28/2", h: 17, s: 81, v: 253, r: 253, g: 205, b: 172, a: 255 },
-    HsvRgbaColor { name: "/pastel28/3", h: 155, s: 31, v: 232, r: 203, g: 213, b: 232, a: 255 },
-    HsvRgbaColor { name: "/pastel28/4", h: 228, s: 43, v: 244, r: 244, g: 202, b: 228, a: 255 },
-    HsvRgbaColor { name: "/pastel28/5", h: 56, s: 45, v: 245, r: 230, g: 245, b: 201, a: 255 },
-    HsvRgbaColor { name: "/pastel28/6", h: 35, s: 81, v: 255, r: 255, g: 242, b: 174, a: 255 },
-    HsvRgbaColor { name: "/pastel28/7", h: 25, s: 39, v: 241, r: 241, g: 226, b: 204, a: 255 },
-    HsvRgbaColor { name: "/pastel28/8", h: 0, s: 0, v: 204, r: 204, g: 204, b: 204, a: 255 },
-    HsvRgbaColor { name: "/piyg10/1", h: 230, s: 253, v: 142, r: 142, g: 1, b: 82, a: 255 },
-    HsvRgbaColor { name: "/piyg10/10", h: 77, s: 191, v: 100, r: 39, g: 100, b: 25, a: 255 },
-    HsvRgbaColor { name: "/piyg10/2", h: 230, s: 220, v: 197, r: 197, g: 27, b: 125, a: 255 },
-    HsvRgbaColor { name: "/piyg10/3", h: 232, s: 118, v: 222, r: 222, g: 119, b: 174, a: 255 },
-    HsvRgbaColor { name: "/piyg10/4", h: 229, s: 62, v: 241, r: 241, g: 182, b: 218, a: 255 },
-    HsvRgbaColor { name: "/piyg10/5", h: 233, s: 29, v: 253, r: 253, g: 224, b: 239, a: 255 },
-    HsvRgbaColor { name: "/piyg10/6", h: 59, s: 38, v: 245, r: 230, g: 245, b: 208, a: 255 },
-    HsvRgbaColor { name: "/piyg10/7", h: 61, s: 103, v: 225, r: 184, g: 225, b: 134, a: 255 },
-    HsvRgbaColor { name: "/piyg10/8", h: 63, s: 166, v: 188, r: 127, g: 188, b: 65, a: 255 },
-    HsvRgbaColor { name: "/piyg10/9", h: 68, s: 197, v: 146, r: 77, g: 146, b: 33, a: 255 },
-    HsvRgbaColor { name: "/piyg11/1", h: 230, s: 253, v: 142, r: 142, g: 1, b: 82, a: 255 },
-    HsvRgbaColor { name: "/piyg11/10", h: 68, s: 197, v: 146, r: 77, g: 146, b: 33, a: 255 },
-    HsvRgbaColor { name: "/piyg11/11", h: 77, s: 191, v: 100, r: 39, g: 100, b: 25, a: 255 },
-    HsvRgbaColor { name: "/piyg11/2", h: 230, s: 220, v: 197, r: 197, g: 27, b: 125, a: 255 },
-    HsvRgbaColor { name: "/piyg11/3", h: 232, s: 118, v: 222, r: 222, g: 119, b: 174, a: 255 },
-    HsvRgbaColor { name: "/piyg11/4", h: 229, s: 62, v: 241, r: 241, g: 182, b: 218, a: 255 },
-    HsvRgbaColor { name: "/piyg11/5", h: 233, s: 29, v: 253, r: 253, g: 224, b: 239, a: 255 },
-    HsvRgbaColor { name: "/piyg11/6", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/piyg11/7", h: 59, s: 38, v: 245, r: 230, g: 245, b: 208, a: 255 },
-    HsvRgbaColor { name: "/piyg11/8", h: 61, s: 103, v: 225, r: 184, g: 225, b: 134, a: 255 },
-    HsvRgbaColor { name: "/piyg11/9", h: 63, s: 166, v: 188, r: 127, g: 188, b: 65, a: 255 },
-    HsvRgbaColor { name: "/piyg3/1", h: 231, s: 76, v: 233, r: 233, g: 163, b: 201, a: 255 },
-    HsvRgbaColor { name: "/piyg3/2", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/piyg3/3", h: 63, s: 129, v: 215, r: 161, g: 215, b: 106, a: 255 },
-    HsvRgbaColor { name: "/piyg4/1", h: 228, s: 220, v: 208, r: 208, g: 28, b: 139, a: 255 },
-    HsvRgbaColor { name: "/piyg4/2", h: 229, s: 62, v: 241, r: 241, g: 182, b: 218, a: 255 },
-    HsvRgbaColor { name: "/piyg4/3", h: 61, s: 103, v: 225, r: 184, g: 225, b: 134, a: 255 },
-    HsvRgbaColor { name: "/piyg4/4", h: 72, s: 198, v: 172, r: 77, g: 172, b: 38, a: 255 },
-    HsvRgbaColor { name: "/piyg5/1", h: 228, s: 220, v: 208, r: 208, g: 28, b: 139, a: 255 },
-    HsvRgbaColor { name: "/piyg5/2", h: 229, s: 62, v: 241, r: 241, g: 182, b: 218, a: 255 },
-    HsvRgbaColor { name: "/piyg5/3", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/piyg5/4", h: 61, s: 103, v: 225, r: 184, g: 225, b: 134, a: 255 },
-    HsvRgbaColor { name: "/piyg5/5", h: 72, s: 198, v: 172, r: 77, g: 172, b: 38, a: 255 },
-    HsvRgbaColor { name: "/piyg6/1", h: 230, s: 220, v: 197, r: 197, g: 27, b: 125, a: 255 },
-    HsvRgbaColor { name: "/piyg6/2", h: 231, s: 76, v: 233, r: 233, g: 163, b: 201, a: 255 },
-    HsvRgbaColor { name: "/piyg6/3", h: 233, s: 29, v: 253, r: 253, g: 224, b: 239, a: 255 },
-    HsvRgbaColor { name: "/piyg6/4", h: 59, s: 38, v: 245, r: 230, g: 245, b: 208, a: 255 },
-    HsvRgbaColor { name: "/piyg6/5", h: 63, s: 129, v: 215, r: 161, g: 215, b: 106, a: 255 },
-    HsvRgbaColor { name: "/piyg6/6", h: 68, s: 197, v: 146, r: 77, g: 146, b: 33, a: 255 },
-    HsvRgbaColor { name: "/piyg7/1", h: 230, s: 220, v: 197, r: 197, g: 27, b: 125, a: 255 },
-    HsvRgbaColor { name: "/piyg7/2", h: 231, s: 76, v: 233, r: 233, g: 163, b: 201, a: 255 },
-    HsvRgbaColor { name: "/piyg7/3", h: 233, s: 29, v: 253, r: 253, g: 224, b: 239, a: 255 },
-    HsvRgbaColor { name: "/piyg7/4", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/piyg7/5", h: 59, s: 38, v: 245, r: 230, g: 245, b: 208, a: 255 },
-    HsvRgbaColor { name: "/piyg7/6", h: 63, s: 129, v: 215, r: 161, g: 215, b: 106, a: 255 },
-    HsvRgbaColor { name: "/piyg7/7", h: 68, s: 197, v: 146, r: 77, g: 146, b: 33, a: 255 },
-    HsvRgbaColor { name: "/piyg8/1", h: 230, s: 220, v: 197, r: 197, g: 27, b: 125, a: 255 },
-    HsvRgbaColor { name: "/piyg8/2", h: 232, s: 118, v: 222, r: 222, g: 119, b: 174, a: 255 },
-    HsvRgbaColor { name: "/piyg8/3", h: 229, s: 62, v: 241, r: 241, g: 182, b: 218, a: 255 },
-    HsvRgbaColor { name: "/piyg8/4", h: 233, s: 29, v: 253, r: 253, g: 224, b: 239, a: 255 },
-    HsvRgbaColor { name: "/piyg8/5", h: 59, s: 38, v: 245, r: 230, g: 245, b: 208, a: 255 },
-    HsvRgbaColor { name: "/piyg8/6", h: 61, s: 103, v: 225, r: 184, g: 225, b: 134, a: 255 },
-    HsvRgbaColor { name: "/piyg8/7", h: 63, s: 166, v: 188, r: 127, g: 188, b: 65, a: 255 },
-    HsvRgbaColor { name: "/piyg8/8", h: 68, s: 197, v: 146, r: 77, g: 146, b: 33, a: 255 },
-    HsvRgbaColor { name: "/piyg9/1", h: 230, s: 220, v: 197, r: 197, g: 27, b: 125, a: 255 },
-    HsvRgbaColor { name: "/piyg9/2", h: 232, s: 118, v: 222, r: 222, g: 119, b: 174, a: 255 },
-    HsvRgbaColor { name: "/piyg9/3", h: 229, s: 62, v: 241, r: 241, g: 182, b: 218, a: 255 },
-    HsvRgbaColor { name: "/piyg9/4", h: 233, s: 29, v: 253, r: 253, g: 224, b: 239, a: 255 },
-    HsvRgbaColor { name: "/piyg9/5", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/piyg9/6", h: 59, s: 38, v: 245, r: 230, g: 245, b: 208, a: 255 },
-    HsvRgbaColor { name: "/piyg9/7", h: 61, s: 103, v: 225, r: 184, g: 225, b: 134, a: 255 },
-    HsvRgbaColor { name: "/piyg9/8", h: 63, s: 166, v: 188, r: 127, g: 188, b: 65, a: 255 },
-    HsvRgbaColor { name: "/piyg9/9", h: 68, s: 197, v: 146, r: 77, g: 146, b: 33, a: 255 },
-    HsvRgbaColor { name: "/prgn10/1", h: 206, s: 255, v: 75, r: 64, g: 0, b: 75, a: 255 },
-    HsvRgbaColor { name: "/prgn10/10", h: 101, s: 255, v: 68, r: 0, g: 68, b: 27, a: 255 },
-    HsvRgbaColor { name: "/prgn10/2", h: 206, s: 173, v: 131, r: 118, g: 42, b: 131, a: 255 },
-    HsvRgbaColor { name: "/prgn10/3", h: 199, s: 87, v: 171, r: 153, g: 112, b: 171, a: 255 },
-    HsvRgbaColor { name: "/prgn10/4", h: 199, s: 51, v: 207, r: 194, g: 165, b: 207, a: 255 },
-    HsvRgbaColor { name: "/prgn10/5", h: 210, s: 21, v: 232, r: 231, g: 212, b: 232, a: 255 },
-    HsvRgbaColor { name: "/prgn10/6", h: 76, s: 30, v: 240, r: 217, g: 240, b: 211, a: 255 },
-    HsvRgbaColor { name: "/prgn10/7", h: 80, s: 68, v: 219, r: 166, g: 219, b: 160, a: 255 },
-    HsvRgbaColor { name: "/prgn10/8", h: 88, s: 123, v: 174, r: 90, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/prgn10/9", h: 97, s: 197, v: 120, r: 27, g: 120, b: 55, a: 255 },
-    HsvRgbaColor { name: "/prgn11/1", h: 206, s: 255, v: 75, r: 64, g: 0, b: 75, a: 255 },
-    HsvRgbaColor { name: "/prgn11/10", h: 97, s: 197, v: 120, r: 27, g: 120, b: 55, a: 255 },
-    HsvRgbaColor { name: "/prgn11/11", h: 101, s: 255, v: 68, r: 0, g: 68, b: 27, a: 255 },
-    HsvRgbaColor { name: "/prgn11/2", h: 206, s: 173, v: 131, r: 118, g: 42, b: 131, a: 255 },
-    HsvRgbaColor { name: "/prgn11/3", h: 199, s: 87, v: 171, r: 153, g: 112, b: 171, a: 255 },
-    HsvRgbaColor { name: "/prgn11/4", h: 199, s: 51, v: 207, r: 194, g: 165, b: 207, a: 255 },
-    HsvRgbaColor { name: "/prgn11/5", h: 210, s: 21, v: 232, r: 231, g: 212, b: 232, a: 255 },
-    HsvRgbaColor { name: "/prgn11/6", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/prgn11/7", h: 76, s: 30, v: 240, r: 217, g: 240, b: 211, a: 255 },
-    HsvRgbaColor { name: "/prgn11/8", h: 80, s: 68, v: 219, r: 166, g: 219, b: 160, a: 255 },
-    HsvRgbaColor { name: "/prgn11/9", h: 88, s: 123, v: 174, r: 90, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/prgn3/1", h: 196, s: 70, v: 195, r: 175, g: 141, b: 195, a: 255 },
-    HsvRgbaColor { name: "/prgn3/2", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/prgn3/3", h: 82, s: 90, v: 191, r: 127, g: 191, b: 123, a: 255 },
-    HsvRgbaColor { name: "/prgn4/1", h: 201, s: 168, v: 148, r: 123, g: 50, b: 148, a: 255 },
-    HsvRgbaColor { name: "/prgn4/2", h: 199, s: 51, v: 207, r: 194, g: 165, b: 207, a: 255 },
-    HsvRgbaColor { name: "/prgn4/3", h: 80, s: 68, v: 219, r: 166, g: 219, b: 160, a: 255 },
-    HsvRgbaColor { name: "/prgn4/4", h: 102, s: 255, v: 136, r: 0, g: 136, b: 55, a: 255 },
-    HsvRgbaColor { name: "/prgn5/1", h: 201, s: 168, v: 148, r: 123, g: 50, b: 148, a: 255 },
-    HsvRgbaColor { name: "/prgn5/2", h: 199, s: 51, v: 207, r: 194, g: 165, b: 207, a: 255 },
-    HsvRgbaColor { name: "/prgn5/3", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/prgn5/4", h: 80, s: 68, v: 219, r: 166, g: 219, b: 160, a: 255 },
-    HsvRgbaColor { name: "/prgn5/5", h: 102, s: 255, v: 136, r: 0, g: 136, b: 55, a: 255 },
-    HsvRgbaColor { name: "/prgn6/1", h: 206, s: 173, v: 131, r: 118, g: 42, b: 131, a: 255 },
-    HsvRgbaColor { name: "/prgn6/2", h: 196, s: 70, v: 195, r: 175, g: 141, b: 195, a: 255 },
-    HsvRgbaColor { name: "/prgn6/3", h: 210, s: 21, v: 232, r: 231, g: 212, b: 232, a: 255 },
-    HsvRgbaColor { name: "/prgn6/4", h: 76, s: 30, v: 240, r: 217, g: 240, b: 211, a: 255 },
-    HsvRgbaColor { name: "/prgn6/5", h: 82, s: 90, v: 191, r: 127, g: 191, b: 123, a: 255 },
-    HsvRgbaColor { name: "/prgn6/6", h: 97, s: 197, v: 120, r: 27, g: 120, b: 55, a: 255 },
-    HsvRgbaColor { name: "/prgn7/1", h: 206, s: 173, v: 131, r: 118, g: 42, b: 131, a: 255 },
-    HsvRgbaColor { name: "/prgn7/2", h: 196, s: 70, v: 195, r: 175, g: 141, b: 195, a: 255 },
-    HsvRgbaColor { name: "/prgn7/3", h: 210, s: 21, v: 232, r: 231, g: 212, b: 232, a: 255 },
-    HsvRgbaColor { name: "/prgn7/4", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/prgn7/5", h: 76, s: 30, v: 240, r: 217, g: 240, b: 211, a: 255 },
-    HsvRgbaColor { name: "/prgn7/6", h: 82, s: 90, v: 191, r: 127, g: 191, b: 123, a: 255 },
-    HsvRgbaColor { name: "/prgn7/7", h: 97, s: 197, v: 120, r: 27, g: 120, b: 55, a: 255 },
-    HsvRgbaColor { name: "/prgn8/1", h: 206, s: 173, v: 131, r: 118, g: 42, b: 131, a: 255 },
-    HsvRgbaColor { name: "/prgn8/2", h: 199, s: 87, v: 171, r: 153, g: 112, b: 171, a: 255 },
-    HsvRgbaColor { name: "/prgn8/3", h: 199, s: 51, v: 207, r: 194, g: 165, b: 207, a: 255 },
-    HsvRgbaColor { name: "/prgn8/4", h: 210, s: 21, v: 232, r: 231, g: 212, b: 232, a: 255 },
-    HsvRgbaColor { name: "/prgn8/5", h: 76, s: 30, v: 240, r: 217, g: 240, b: 211, a: 255 },
-    HsvRgbaColor { name: "/prgn8/6", h: 80, s: 68, v: 219, r: 166, g: 219, b: 160, a: 255 },
-    HsvRgbaColor { name: "/prgn8/7", h: 88, s: 123, v: 174, r: 90, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/prgn8/8", h: 97, s: 197, v: 120, r: 27, g: 120, b: 55, a: 255 },
-    HsvRgbaColor { name: "/prgn9/1", h: 206, s: 173, v: 131, r: 118, g: 42, b: 131, a: 255 },
-    HsvRgbaColor { name: "/prgn9/2", h: 199, s: 87, v: 171, r: 153, g: 112, b: 171, a: 255 },
-    HsvRgbaColor { name: "/prgn9/3", h: 199, s: 51, v: 207, r: 194, g: 165, b: 207, a: 255 },
-    HsvRgbaColor { name: "/prgn9/4", h: 210, s: 21, v: 232, r: 231, g: 212, b: 232, a: 255 },
-    HsvRgbaColor { name: "/prgn9/5", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/prgn9/6", h: 76, s: 30, v: 240, r: 217, g: 240, b: 211, a: 255 },
-    HsvRgbaColor { name: "/prgn9/7", h: 80, s: 68, v: 219, r: 166, g: 219, b: 160, a: 255 },
-    HsvRgbaColor { name: "/prgn9/8", h: 88, s: 123, v: 174, r: 90, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/prgn9/9", h: 97, s: 197, v: 120, r: 27, g: 120, b: 55, a: 255 },
-    HsvRgbaColor { name: "/pubu3/1", h: 189, s: 11, v: 242, r: 236, g: 231, b: 242, a: 255 },
-    HsvRgbaColor { name: "/pubu3/2", h: 151, s: 61, v: 219, r: 166, g: 189, b: 219, a: 255 },
-    HsvRgbaColor { name: "/pubu3/3", h: 141, s: 197, v: 190, r: 43, g: 140, b: 190, a: 255 },
-    HsvRgbaColor { name: "/pubu4/1", h: 185, s: 8, v: 246, r: 241, g: 238, b: 246, a: 255 },
-    HsvRgbaColor { name: "/pubu4/2", h: 155, s: 40, v: 225, r: 189, g: 201, b: 225, a: 255 },
-    HsvRgbaColor { name: "/pubu4/3", h: 145, s: 112, v: 207, r: 116, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/pubu4/4", h: 143, s: 247, v: 176, r: 5, g: 112, b: 176, a: 255 },
-    HsvRgbaColor { name: "/pubu5/1", h: 185, s: 8, v: 246, r: 241, g: 238, b: 246, a: 255 },
-    HsvRgbaColor { name: "/pubu5/2", h: 155, s: 40, v: 225, r: 189, g: 201, b: 225, a: 255 },
-    HsvRgbaColor { name: "/pubu5/3", h: 145, s: 112, v: 207, r: 116, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/pubu5/4", h: 141, s: 197, v: 190, r: 43, g: 140, b: 190, a: 255 },
-    HsvRgbaColor { name: "/pubu5/5", h: 143, s: 247, v: 141, r: 4, g: 90, b: 141, a: 255 },
-    HsvRgbaColor { name: "/pubu6/1", h: 185, s: 8, v: 246, r: 241, g: 238, b: 246, a: 255 },
-    HsvRgbaColor { name: "/pubu6/2", h: 168, s: 24, v: 230, r: 208, g: 209, b: 230, a: 255 },
-    HsvRgbaColor { name: "/pubu6/3", h: 151, s: 61, v: 219, r: 166, g: 189, b: 219, a: 255 },
-    HsvRgbaColor { name: "/pubu6/4", h: 145, s: 112, v: 207, r: 116, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/pubu6/5", h: 141, s: 197, v: 190, r: 43, g: 140, b: 190, a: 255 },
-    HsvRgbaColor { name: "/pubu6/6", h: 143, s: 247, v: 141, r: 4, g: 90, b: 141, a: 255 },
-    HsvRgbaColor { name: "/pubu7/1", h: 185, s: 8, v: 246, r: 241, g: 238, b: 246, a: 255 },
-    HsvRgbaColor { name: "/pubu7/2", h: 168, s: 24, v: 230, r: 208, g: 209, b: 230, a: 255 },
-    HsvRgbaColor { name: "/pubu7/3", h: 151, s: 61, v: 219, r: 166, g: 189, b: 219, a: 255 },
-    HsvRgbaColor { name: "/pubu7/4", h: 145, s: 112, v: 207, r: 116, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/pubu7/5", h: 142, s: 183, v: 192, r: 54, g: 144, b: 192, a: 255 },
-    HsvRgbaColor { name: "/pubu7/6", h: 143, s: 247, v: 176, r: 5, g: 112, b: 176, a: 255 },
-    HsvRgbaColor { name: "/pubu7/7", h: 143, s: 248, v: 123, r: 3, g: 78, b: 123, a: 255 },
-    HsvRgbaColor { name: "/pubu8/1", h: 233, s: 8, v: 255, r: 255, g: 247, b: 251, a: 255 },
-    HsvRgbaColor { name: "/pubu8/2", h: 189, s: 11, v: 242, r: 236, g: 231, b: 242, a: 255 },
-    HsvRgbaColor { name: "/pubu8/3", h: 168, s: 24, v: 230, r: 208, g: 209, b: 230, a: 255 },
-    HsvRgbaColor { name: "/pubu8/4", h: 151, s: 61, v: 219, r: 166, g: 189, b: 219, a: 255 },
-    HsvRgbaColor { name: "/pubu8/5", h: 145, s: 112, v: 207, r: 116, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/pubu8/6", h: 142, s: 183, v: 192, r: 54, g: 144, b: 192, a: 255 },
-    HsvRgbaColor { name: "/pubu8/7", h: 143, s: 247, v: 176, r: 5, g: 112, b: 176, a: 255 },
-    HsvRgbaColor { name: "/pubu8/8", h: 143, s: 248, v: 123, r: 3, g: 78, b: 123, a: 255 },
-    HsvRgbaColor { name: "/pubu9/1", h: 233, s: 8, v: 255, r: 255, g: 247, b: 251, a: 255 },
-    HsvRgbaColor { name: "/pubu9/2", h: 189, s: 11, v: 242, r: 236, g: 231, b: 242, a: 255 },
-    HsvRgbaColor { name: "/pubu9/3", h: 168, s: 24, v: 230, r: 208, g: 209, b: 230, a: 255 },
-    HsvRgbaColor { name: "/pubu9/4", h: 151, s: 61, v: 219, r: 166, g: 189, b: 219, a: 255 },
-    HsvRgbaColor { name: "/pubu9/5", h: 145, s: 112, v: 207, r: 116, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/pubu9/6", h: 142, s: 183, v: 192, r: 54, g: 144, b: 192, a: 255 },
-    HsvRgbaColor { name: "/pubu9/7", h: 143, s: 247, v: 176, r: 5, g: 112, b: 176, a: 255 },
-    HsvRgbaColor { name: "/pubu9/8", h: 143, s: 247, v: 141, r: 4, g: 90, b: 141, a: 255 },
-    HsvRgbaColor { name: "/pubu9/9", h: 143, s: 249, v: 88, r: 2, g: 56, b: 88, a: 255 },
-    HsvRgbaColor { name: "/pubugn3/1", h: 200, s: 14, v: 240, r: 236, g: 226, b: 240, a: 255 },
-    HsvRgbaColor { name: "/pubugn3/2", h: 151, s: 61, v: 219, r: 166, g: 189, b: 219, a: 255 },
-    HsvRgbaColor { name: "/pubugn3/3", h: 130, s: 208, v: 153, r: 28, g: 144, b: 153, a: 255 },
-    HsvRgbaColor { name: "/pubugn4/1", h: 207, s: 8, v: 247, r: 246, g: 239, b: 247, a: 255 },
-    HsvRgbaColor { name: "/pubugn4/2", h: 155, s: 40, v: 225, r: 189, g: 201, b: 225, a: 255 },
-    HsvRgbaColor { name: "/pubugn4/3", h: 143, s: 128, v: 207, r: 103, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/pubugn4/4", h: 130, s: 251, v: 138, r: 2, g: 129, b: 138, a: 255 },
-    HsvRgbaColor { name: "/pubugn5/1", h: 207, s: 8, v: 247, r: 246, g: 239, b: 247, a: 255 },
-    HsvRgbaColor { name: "/pubugn5/2", h: 155, s: 40, v: 225, r: 189, g: 201, b: 225, a: 255 },
-    HsvRgbaColor { name: "/pubugn5/3", h: 143, s: 128, v: 207, r: 103, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/pubugn5/4", h: 130, s: 208, v: 153, r: 28, g: 144, b: 153, a: 255 },
-    HsvRgbaColor { name: "/pubugn5/5", h: 119, s: 252, v: 108, r: 1, g: 108, b: 89, a: 255 },
-    HsvRgbaColor { name: "/pubugn6/1", h: 207, s: 8, v: 247, r: 246, g: 239, b: 247, a: 255 },
-    HsvRgbaColor { name: "/pubugn6/2", h: 168, s: 24, v: 230, r: 208, g: 209, b: 230, a: 255 },
-    HsvRgbaColor { name: "/pubugn6/3", h: 151, s: 61, v: 219, r: 166, g: 189, b: 219, a: 255 },
-    HsvRgbaColor { name: "/pubugn6/4", h: 143, s: 128, v: 207, r: 103, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/pubugn6/5", h: 130, s: 208, v: 153, r: 28, g: 144, b: 153, a: 255 },
-    HsvRgbaColor { name: "/pubugn6/6", h: 119, s: 252, v: 108, r: 1, g: 108, b: 89, a: 255 },
-    HsvRgbaColor { name: "/pubugn7/1", h: 207, s: 8, v: 247, r: 246, g: 239, b: 247, a: 255 },
-    HsvRgbaColor { name: "/pubugn7/2", h: 168, s: 24, v: 230, r: 208, g: 209, b: 230, a: 255 },
-    HsvRgbaColor { name: "/pubugn7/3", h: 151, s: 61, v: 219, r: 166, g: 189, b: 219, a: 255 },
-    HsvRgbaColor { name: "/pubugn7/4", h: 143, s: 128, v: 207, r: 103, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/pubugn7/5", h: 142, s: 183, v: 192, r: 54, g: 144, b: 192, a: 255 },
-    HsvRgbaColor { name: "/pubugn7/6", h: 130, s: 251, v: 138, r: 2, g: 129, b: 138, a: 255 },
-    HsvRgbaColor { name: "/pubugn7/7", h: 118, s: 252, v: 100, r: 1, g: 100, b: 80, a: 255 },
-    HsvRgbaColor { name: "/pubugn8/1", h: 233, s: 8, v: 255, r: 255, g: 247, b: 251, a: 255 },
-    HsvRgbaColor { name: "/pubugn8/2", h: 200, s: 14, v: 240, r: 236, g: 226, b: 240, a: 255 },
-    HsvRgbaColor { name: "/pubugn8/3", h: 168, s: 24, v: 230, r: 208, g: 209, b: 230, a: 255 },
-    HsvRgbaColor { name: "/pubugn8/4", h: 151, s: 61, v: 219, r: 166, g: 189, b: 219, a: 255 },
-    HsvRgbaColor { name: "/pubugn8/5", h: 143, s: 128, v: 207, r: 103, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/pubugn8/6", h: 142, s: 183, v: 192, r: 54, g: 144, b: 192, a: 255 },
-    HsvRgbaColor { name: "/pubugn8/7", h: 130, s: 251, v: 138, r: 2, g: 129, b: 138, a: 255 },
-    HsvRgbaColor { name: "/pubugn8/8", h: 118, s: 252, v: 100, r: 1, g: 100, b: 80, a: 255 },
-    HsvRgbaColor { name: "/pubugn9/1", h: 233, s: 8, v: 255, r: 255, g: 247, b: 251, a: 255 },
-    HsvRgbaColor { name: "/pubugn9/2", h: 200, s: 14, v: 240, r: 236, g: 226, b: 240, a: 255 },
-    HsvRgbaColor { name: "/pubugn9/3", h: 168, s: 24, v: 230, r: 208, g: 209, b: 230, a: 255 },
-    HsvRgbaColor { name: "/pubugn9/4", h: 151, s: 61, v: 219, r: 166, g: 189, b: 219, a: 255 },
-    HsvRgbaColor { name: "/pubugn9/5", h: 143, s: 128, v: 207, r: 103, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/pubugn9/6", h: 142, s: 183, v: 192, r: 54, g: 144, b: 192, a: 255 },
-    HsvRgbaColor { name: "/pubugn9/7", h: 130, s: 251, v: 138, r: 2, g: 129, b: 138, a: 255 },
-    HsvRgbaColor { name: "/pubugn9/8", h: 119, s: 252, v: 108, r: 1, g: 108, b: 89, a: 255 },
-    HsvRgbaColor { name: "/pubugn9/9", h: 117, s: 251, v: 70, r: 1, g: 70, b: 54, a: 255 },
-    HsvRgbaColor { name: "/puor10/1", h: 18, s: 238, v: 127, r: 127, g: 59, b: 8, a: 255 },
-    HsvRgbaColor { name: "/puor10/10", h: 195, s: 255, v: 75, r: 45, g: 0, b: 75, a: 255 },
-    HsvRgbaColor { name: "/puor10/2", h: 20, s: 246, v: 179, r: 179, g: 88, b: 6, a: 255 },
-    HsvRgbaColor { name: "/puor10/3", h: 22, s: 232, v: 224, r: 224, g: 130, b: 20, a: 255 },
-    HsvRgbaColor { name: "/puor10/4", h: 23, s: 155, v: 253, r: 253, g: 184, b: 99, a: 255 },
-    HsvRgbaColor { name: "/puor10/5", h: 24, s: 72, v: 254, r: 254, g: 224, b: 182, a: 255 },
-    HsvRgbaColor { name: "/puor10/6", h: 165, s: 20, v: 235, r: 216, g: 218, b: 235, a: 255 },
-    HsvRgbaColor { name: "/puor10/7", h: 177, s: 47, v: 210, r: 178, g: 171, b: 210, a: 255 },
-    HsvRgbaColor { name: "/puor10/8", h: 179, s: 84, v: 172, r: 128, g: 115, b: 172, a: 255 },
-    HsvRgbaColor { name: "/puor10/9", h: 189, s: 181, v: 136, r: 84, g: 39, b: 136, a: 255 },
-    HsvRgbaColor { name: "/puor11/1", h: 18, s: 238, v: 127, r: 127, g: 59, b: 8, a: 255 },
-    HsvRgbaColor { name: "/puor11/10", h: 189, s: 181, v: 136, r: 84, g: 39, b: 136, a: 255 },
-    HsvRgbaColor { name: "/puor11/11", h: 195, s: 255, v: 75, r: 45, g: 0, b: 75, a: 255 },
-    HsvRgbaColor { name: "/puor11/2", h: 20, s: 246, v: 179, r: 179, g: 88, b: 6, a: 255 },
-    HsvRgbaColor { name: "/puor11/3", h: 22, s: 232, v: 224, r: 224, g: 130, b: 20, a: 255 },
-    HsvRgbaColor { name: "/puor11/4", h: 23, s: 155, v: 253, r: 253, g: 184, b: 99, a: 255 },
-    HsvRgbaColor { name: "/puor11/5", h: 24, s: 72, v: 254, r: 254, g: 224, b: 182, a: 255 },
-    HsvRgbaColor { name: "/puor11/6", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/puor11/7", h: 165, s: 20, v: 235, r: 216, g: 218, b: 235, a: 255 },
-    HsvRgbaColor { name: "/puor11/8", h: 177, s: 47, v: 210, r: 178, g: 171, b: 210, a: 255 },
-    HsvRgbaColor { name: "/puor11/9", h: 179, s: 84, v: 172, r: 128, g: 115, b: 172, a: 255 },
-    HsvRgbaColor { name: "/puor3/1", h: 23, s: 187, v: 241, r: 241, g: 163, b: 64, a: 255 },
-    HsvRgbaColor { name: "/puor3/2", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/puor3/3", h: 178, s: 69, v: 195, r: 153, g: 142, b: 195, a: 255 },
-    HsvRgbaColor { name: "/puor4/1", h: 17, s: 253, v: 230, r: 230, g: 97, b: 1, a: 255 },
-    HsvRgbaColor { name: "/puor4/2", h: 23, s: 155, v: 253, r: 253, g: 184, b: 99, a: 255 },
-    HsvRgbaColor { name: "/puor4/3", h: 177, s: 47, v: 210, r: 178, g: 171, b: 210, a: 255 },
-    HsvRgbaColor { name: "/puor4/4", h: 185, s: 155, v: 153, r: 94, g: 60, b: 153, a: 255 },
-    HsvRgbaColor { name: "/puor5/1", h: 17, s: 253, v: 230, r: 230, g: 97, b: 1, a: 255 },
-    HsvRgbaColor { name: "/puor5/2", h: 23, s: 155, v: 253, r: 253, g: 184, b: 99, a: 255 },
-    HsvRgbaColor { name: "/puor5/3", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/puor5/4", h: 177, s: 47, v: 210, r: 178, g: 171, b: 210, a: 255 },
-    HsvRgbaColor { name: "/puor5/5", h: 185, s: 155, v: 153, r: 94, g: 60, b: 153, a: 255 },
-    HsvRgbaColor { name: "/puor6/1", h: 20, s: 246, v: 179, r: 179, g: 88, b: 6, a: 255 },
-    HsvRgbaColor { name: "/puor6/2", h: 23, s: 187, v: 241, r: 241, g: 163, b: 64, a: 255 },
-    HsvRgbaColor { name: "/puor6/3", h: 24, s: 72, v: 254, r: 254, g: 224, b: 182, a: 255 },
-    HsvRgbaColor { name: "/puor6/4", h: 165, s: 20, v: 235, r: 216, g: 218, b: 235, a: 255 },
-    HsvRgbaColor { name: "/puor6/5", h: 178, s: 69, v: 195, r: 153, g: 142, b: 195, a: 255 },
-    HsvRgbaColor { name: "/puor6/6", h: 189, s: 181, v: 136, r: 84, g: 39, b: 136, a: 255 },
-    HsvRgbaColor { name: "/puor7/1", h: 20, s: 246, v: 179, r: 179, g: 88, b: 6, a: 255 },
-    HsvRgbaColor { name: "/puor7/2", h: 23, s: 187, v: 241, r: 241, g: 163, b: 64, a: 255 },
-    HsvRgbaColor { name: "/puor7/3", h: 24, s: 72, v: 254, r: 254, g: 224, b: 182, a: 255 },
-    HsvRgbaColor { name: "/puor7/4", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/puor7/5", h: 165, s: 20, v: 235, r: 216, g: 218, b: 235, a: 255 },
-    HsvRgbaColor { name: "/puor7/6", h: 178, s: 69, v: 195, r: 153, g: 142, b: 195, a: 255 },
-    HsvRgbaColor { name: "/puor7/7", h: 189, s: 181, v: 136, r: 84, g: 39, b: 136, a: 255 },
-    HsvRgbaColor { name: "/puor8/1", h: 20, s: 246, v: 179, r: 179, g: 88, b: 6, a: 255 },
-    HsvRgbaColor { name: "/puor8/2", h: 22, s: 232, v: 224, r: 224, g: 130, b: 20, a: 255 },
-    HsvRgbaColor { name: "/puor8/3", h: 23, s: 155, v: 253, r: 253, g: 184, b: 99, a: 255 },
-    HsvRgbaColor { name: "/puor8/4", h: 24, s: 72, v: 254, r: 254, g: 224, b: 182, a: 255 },
-    HsvRgbaColor { name: "/puor8/5", h: 165, s: 20, v: 235, r: 216, g: 218, b: 235, a: 255 },
-    HsvRgbaColor { name: "/puor8/6", h: 177, s: 47, v: 210, r: 178, g: 171, b: 210, a: 255 },
-    HsvRgbaColor { name: "/puor8/7", h: 179, s: 84, v: 172, r: 128, g: 115, b: 172, a: 255 },
-    HsvRgbaColor { name: "/puor8/8", h: 189, s: 181, v: 136, r: 84, g: 39, b: 136, a: 255 },
-    HsvRgbaColor { name: "/puor9/1", h: 20, s: 246, v: 179, r: 179, g: 88, b: 6, a: 255 },
-    HsvRgbaColor { name: "/puor9/2", h: 22, s: 232, v: 224, r: 224, g: 130, b: 20, a: 255 },
-    HsvRgbaColor { name: "/puor9/3", h: 23, s: 155, v: 253, r: 253, g: 184, b: 99, a: 255 },
-    HsvRgbaColor { name: "/puor9/4", h: 24, s: 72, v: 254, r: 254, g: 224, b: 182, a: 255 },
-    HsvRgbaColor { name: "/puor9/5", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/puor9/6", h: 165, s: 20, v: 235, r: 216, g: 218, b: 235, a: 255 },
-    HsvRgbaColor { name: "/puor9/7", h: 177, s: 47, v: 210, r: 178, g: 171, b: 210, a: 255 },
-    HsvRgbaColor { name: "/puor9/8", h: 179, s: 84, v: 172, r: 128, g: 115, b: 172, a: 255 },
-    HsvRgbaColor { name: "/puor9/9", h: 189, s: 181, v: 136, r: 84, g: 39, b: 136, a: 255 },
-    HsvRgbaColor { name: "/purd3/1", h: 188, s: 14, v: 239, r: 231, g: 225, b: 239, a: 255 },
-    HsvRgbaColor { name: "/purd3/2", h: 214, s: 67, v: 201, r: 201, g: 148, b: 199, a: 255 },
-    HsvRgbaColor { name: "/purd3/3", h: 234, s: 222, v: 221, r: 221, g: 28, b: 119, a: 255 },
-    HsvRgbaColor { name: "/purd4/1", h: 185, s: 8, v: 246, r: 241, g: 238, b: 246, a: 255 },
-    HsvRgbaColor { name: "/purd4/2", h: 211, s: 41, v: 216, r: 215, g: 181, b: 216, a: 255 },
-    HsvRgbaColor { name: "/purd4/3", h: 228, s: 139, v: 223, r: 223, g: 101, b: 176, a: 255 },
-    HsvRgbaColor { name: "/purd4/4", h: 239, s: 232, v: 206, r: 206, g: 18, b: 86, a: 255 },
-    HsvRgbaColor { name: "/purd5/1", h: 185, s: 8, v: 246, r: 241, g: 238, b: 246, a: 255 },
-    HsvRgbaColor { name: "/purd5/2", h: 211, s: 41, v: 216, r: 215, g: 181, b: 216, a: 255 },
-    HsvRgbaColor { name: "/purd5/3", h: 228, s: 139, v: 223, r: 223, g: 101, b: 176, a: 255 },
-    HsvRgbaColor { name: "/purd5/4", h: 234, s: 222, v: 221, r: 221, g: 28, b: 119, a: 255 },
-    HsvRgbaColor { name: "/purd5/5", h: 236, s: 255, v: 152, r: 152, g: 0, b: 67, a: 255 },
-    HsvRgbaColor { name: "/purd6/1", h: 185, s: 8, v: 246, r: 241, g: 238, b: 246, a: 255 },
-    HsvRgbaColor { name: "/purd6/2", h: 204, s: 38, v: 218, r: 212, g: 185, b: 218, a: 255 },
-    HsvRgbaColor { name: "/purd6/3", h: 214, s: 67, v: 201, r: 201, g: 148, b: 199, a: 255 },
-    HsvRgbaColor { name: "/purd6/4", h: 228, s: 139, v: 223, r: 223, g: 101, b: 176, a: 255 },
-    HsvRgbaColor { name: "/purd6/5", h: 234, s: 222, v: 221, r: 221, g: 28, b: 119, a: 255 },
-    HsvRgbaColor { name: "/purd6/6", h: 236, s: 255, v: 152, r: 152, g: 0, b: 67, a: 255 },
-    HsvRgbaColor { name: "/purd7/1", h: 185, s: 8, v: 246, r: 241, g: 238, b: 246, a: 255 },
-    HsvRgbaColor { name: "/purd7/2", h: 204, s: 38, v: 218, r: 212, g: 185, b: 218, a: 255 },
-    HsvRgbaColor { name: "/purd7/3", h: 214, s: 67, v: 201, r: 201, g: 148, b: 199, a: 255 },
-    HsvRgbaColor { name: "/purd7/4", h: 228, s: 139, v: 223, r: 223, g: 101, b: 176, a: 255 },
-    HsvRgbaColor { name: "/purd7/5", h: 233, s: 209, v: 231, r: 231, g: 41, b: 138, a: 255 },
-    HsvRgbaColor { name: "/purd7/6", h: 239, s: 232, v: 206, r: 206, g: 18, b: 86, a: 255 },
-    HsvRgbaColor { name: "/purd7/7", h: 236, s: 255, v: 145, r: 145, g: 0, b: 63, a: 255 },
-    HsvRgbaColor { name: "/purd8/1", h: 195, s: 5, v: 249, r: 247, g: 244, b: 249, a: 255 },
-    HsvRgbaColor { name: "/purd8/2", h: 188, s: 14, v: 239, r: 231, g: 225, b: 239, a: 255 },
-    HsvRgbaColor { name: "/purd8/3", h: 204, s: 38, v: 218, r: 212, g: 185, b: 218, a: 255 },
-    HsvRgbaColor { name: "/purd8/4", h: 214, s: 67, v: 201, r: 201, g: 148, b: 199, a: 255 },
-    HsvRgbaColor { name: "/purd8/5", h: 228, s: 139, v: 223, r: 223, g: 101, b: 176, a: 255 },
-    HsvRgbaColor { name: "/purd8/6", h: 233, s: 209, v: 231, r: 231, g: 41, b: 138, a: 255 },
-    HsvRgbaColor { name: "/purd8/7", h: 239, s: 232, v: 206, r: 206, g: 18, b: 86, a: 255 },
-    HsvRgbaColor { name: "/purd8/8", h: 236, s: 255, v: 145, r: 145, g: 0, b: 63, a: 255 },
-    HsvRgbaColor { name: "/purd9/1", h: 195, s: 5, v: 249, r: 247, g: 244, b: 249, a: 255 },
-    HsvRgbaColor { name: "/purd9/2", h: 188, s: 14, v: 239, r: 231, g: 225, b: 239, a: 255 },
-    HsvRgbaColor { name: "/purd9/3", h: 204, s: 38, v: 218, r: 212, g: 185, b: 218, a: 255 },
-    HsvRgbaColor { name: "/purd9/4", h: 214, s: 67, v: 201, r: 201, g: 148, b: 199, a: 255 },
-    HsvRgbaColor { name: "/purd9/5", h: 228, s: 139, v: 223, r: 223, g: 101, b: 176, a: 255 },
-    HsvRgbaColor { name: "/purd9/6", h: 233, s: 209, v: 231, r: 231, g: 41, b: 138, a: 255 },
-    HsvRgbaColor { name: "/purd9/7", h: 239, s: 232, v: 206, r: 206, g: 18, b: 86, a: 255 },
-    HsvRgbaColor { name: "/purd9/8", h: 236, s: 255, v: 152, r: 152, g: 0, b: 67, a: 255 },
-    HsvRgbaColor { name: "/purd9/9", h: 242, s: 255, v: 103, r: 103, g: 0, b: 31, a: 255 },
-    HsvRgbaColor { name: "/purples3/1", h: 180, s: 8, v: 245, r: 239, g: 237, b: 245, a: 255 },
-    HsvRgbaColor { name: "/purples3/2", h: 168, s: 37, v: 220, r: 188, g: 189, b: 220, a: 255 },
-    HsvRgbaColor { name: "/purples3/3", h: 176, s: 100, v: 177, r: 117, g: 107, b: 177, a: 255 },
-    HsvRgbaColor { name: "/purples4/1", h: 182, s: 7, v: 247, r: 242, g: 240, b: 247, a: 255 },
-    HsvRgbaColor { name: "/purples4/2", h: 173, s: 28, v: 226, r: 203, g: 201, b: 226, a: 255 },
-    HsvRgbaColor { name: "/purples4/3", h: 173, s: 58, v: 200, r: 158, g: 154, b: 200, a: 255 },
-    HsvRgbaColor { name: "/purples4/4", h: 182, s: 128, v: 163, r: 106, g: 81, b: 163, a: 255 },
-    HsvRgbaColor { name: "/purples5/1", h: 182, s: 7, v: 247, r: 242, g: 240, b: 247, a: 255 },
-    HsvRgbaColor { name: "/purples5/2", h: 173, s: 28, v: 226, r: 203, g: 201, b: 226, a: 255 },
-    HsvRgbaColor { name: "/purples5/3", h: 173, s: 58, v: 200, r: 158, g: 154, b: 200, a: 255 },
-    HsvRgbaColor { name: "/purples5/4", h: 176, s: 100, v: 177, r: 117, g: 107, b: 177, a: 255 },
-    HsvRgbaColor { name: "/purples5/5", h: 188, s: 185, v: 143, r: 84, g: 39, b: 143, a: 255 },
-    HsvRgbaColor { name: "/purples6/1", h: 182, s: 7, v: 247, r: 242, g: 240, b: 247, a: 255 },
-    HsvRgbaColor { name: "/purples6/2", h: 170, s: 18, v: 235, r: 218, g: 218, b: 235, a: 255 },
-    HsvRgbaColor { name: "/purples6/3", h: 168, s: 37, v: 220, r: 188, g: 189, b: 220, a: 255 },
-    HsvRgbaColor { name: "/purples6/4", h: 173, s: 58, v: 200, r: 158, g: 154, b: 200, a: 255 },
-    HsvRgbaColor { name: "/purples6/5", h: 176, s: 100, v: 177, r: 117, g: 107, b: 177, a: 255 },
-    HsvRgbaColor { name: "/purples6/6", h: 188, s: 185, v: 143, r: 84, g: 39, b: 143, a: 255 },
-    HsvRgbaColor { name: "/purples7/1", h: 182, s: 7, v: 247, r: 242, g: 240, b: 247, a: 255 },
-    HsvRgbaColor { name: "/purples7/2", h: 170, s: 18, v: 235, r: 218, g: 218, b: 235, a: 255 },
-    HsvRgbaColor { name: "/purples7/3", h: 168, s: 37, v: 220, r: 188, g: 189, b: 220, a: 255 },
-    HsvRgbaColor { name: "/purples7/4", h: 173, s: 58, v: 200, r: 158, g: 154, b: 200, a: 255 },
-    HsvRgbaColor { name: "/purples7/5", h: 172, s: 83, v: 186, r: 128, g: 125, b: 186, a: 255 },
-    HsvRgbaColor { name: "/purples7/6", h: 182, s: 128, v: 163, r: 106, g: 81, b: 163, a: 255 },
-    HsvRgbaColor { name: "/purples7/7", h: 190, s: 216, v: 134, r: 74, g: 20, b: 134, a: 255 },
-    HsvRgbaColor { name: "/purples8/1", h: 191, s: 2, v: 253, r: 252, g: 251, b: 253, a: 255 },
-    HsvRgbaColor { name: "/purples8/2", h: 180, s: 8, v: 245, r: 239, g: 237, b: 245, a: 255 },
-    HsvRgbaColor { name: "/purples8/3", h: 170, s: 18, v: 235, r: 218, g: 218, b: 235, a: 255 },
-    HsvRgbaColor { name: "/purples8/4", h: 168, s: 37, v: 220, r: 188, g: 189, b: 220, a: 255 },
-    HsvRgbaColor { name: "/purples8/5", h: 173, s: 58, v: 200, r: 158, g: 154, b: 200, a: 255 },
-    HsvRgbaColor { name: "/purples8/6", h: 172, s: 83, v: 186, r: 128, g: 125, b: 186, a: 255 },
-    HsvRgbaColor { name: "/purples8/7", h: 182, s: 128, v: 163, r: 106, g: 81, b: 163, a: 255 },
-    HsvRgbaColor { name: "/purples8/8", h: 190, s: 216, v: 134, r: 74, g: 20, b: 134, a: 255 },
-    HsvRgbaColor { name: "/purples9/1", h: 191, s: 2, v: 253, r: 252, g: 251, b: 253, a: 255 },
-    HsvRgbaColor { name: "/purples9/2", h: 180, s: 8, v: 245, r: 239, g: 237, b: 245, a: 255 },
-    HsvRgbaColor { name: "/purples9/3", h: 170, s: 18, v: 235, r: 218, g: 218, b: 235, a: 255 },
-    HsvRgbaColor { name: "/purples9/4", h: 168, s: 37, v: 220, r: 188, g: 189, b: 220, a: 255 },
-    HsvRgbaColor { name: "/purples9/5", h: 173, s: 58, v: 200, r: 158, g: 154, b: 200, a: 255 },
-    HsvRgbaColor { name: "/purples9/6", h: 172, s: 83, v: 186, r: 128, g: 125, b: 186, a: 255 },
-    HsvRgbaColor { name: "/purples9/7", h: 182, s: 128, v: 163, r: 106, g: 81, b: 163, a: 255 },
-    HsvRgbaColor { name: "/purples9/8", h: 188, s: 185, v: 143, r: 84, g: 39, b: 143, a: 255 },
-    HsvRgbaColor { name: "/purples9/9", h: 191, s: 255, v: 125, r: 63, g: 0, b: 125, a: 255 },
-    HsvRgbaColor { name: "/rdbu10/1", h: 242, s: 255, v: 103, r: 103, g: 0, b: 31, a: 255 },
-    HsvRgbaColor { name: "/rdbu10/10", h: 150, s: 241, v: 97, r: 5, g: 48, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdbu10/2", h: 249, s: 220, v: 178, r: 178, g: 24, b: 43, a: 255 },
-    HsvRgbaColor { name: "/rdbu10/3", h: 5, s: 163, v: 214, r: 214, g: 96, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdbu10/4", h: 13, s: 119, v: 244, r: 244, g: 165, b: 130, a: 255 },
-    HsvRgbaColor { name: "/rdbu10/5", h: 15, s: 54, v: 253, r: 253, g: 219, b: 199, a: 255 },
-    HsvRgbaColor { name: "/rdbu10/6", h: 142, s: 32, v: 240, r: 209, g: 229, b: 240, a: 255 },
-    HsvRgbaColor { name: "/rdbu10/7", h: 141, s: 87, v: 222, r: 146, g: 197, b: 222, a: 255 },
-    HsvRgbaColor { name: "/rdbu10/8", h: 143, s: 167, v: 195, r: 67, g: 147, b: 195, a: 255 },
-    HsvRgbaColor { name: "/rdbu10/9", h: 148, s: 206, v: 172, r: 33, g: 102, b: 172, a: 255 },
-    HsvRgbaColor { name: "/rdbu11/1", h: 242, s: 255, v: 103, r: 103, g: 0, b: 31, a: 255 },
-    HsvRgbaColor { name: "/rdbu11/10", h: 148, s: 206, v: 172, r: 33, g: 102, b: 172, a: 255 },
-    HsvRgbaColor { name: "/rdbu11/11", h: 150, s: 241, v: 97, r: 5, g: 48, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdbu11/2", h: 249, s: 220, v: 178, r: 178, g: 24, b: 43, a: 255 },
-    HsvRgbaColor { name: "/rdbu11/3", h: 5, s: 163, v: 214, r: 214, g: 96, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdbu11/4", h: 13, s: 119, v: 244, r: 244, g: 165, b: 130, a: 255 },
-    HsvRgbaColor { name: "/rdbu11/5", h: 15, s: 54, v: 253, r: 253, g: 219, b: 199, a: 255 },
-    HsvRgbaColor { name: "/rdbu11/6", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/rdbu11/7", h: 142, s: 32, v: 240, r: 209, g: 229, b: 240, a: 255 },
-    HsvRgbaColor { name: "/rdbu11/8", h: 141, s: 87, v: 222, r: 146, g: 197, b: 222, a: 255 },
-    HsvRgbaColor { name: "/rdbu11/9", h: 143, s: 167, v: 195, r: 67, g: 147, b: 195, a: 255 },
-    HsvRgbaColor { name: "/rdbu3/1", h: 12, s: 150, v: 239, r: 239, g: 138, b: 98, a: 255 },
-    HsvRgbaColor { name: "/rdbu3/2", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/rdbu3/3", h: 143, s: 128, v: 207, r: 103, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/rdbu4/1", h: 248, s: 255, v: 202, r: 202, g: 0, b: 32, a: 255 },
-    HsvRgbaColor { name: "/rdbu4/2", h: 13, s: 119, v: 244, r: 244, g: 165, b: 130, a: 255 },
-    HsvRgbaColor { name: "/rdbu4/3", h: 141, s: 87, v: 222, r: 146, g: 197, b: 222, a: 255 },
-    HsvRgbaColor { name: "/rdbu4/4", h: 143, s: 247, v: 176, r: 5, g: 113, b: 176, a: 255 },
-    HsvRgbaColor { name: "/rdbu5/1", h: 248, s: 255, v: 202, r: 202, g: 0, b: 32, a: 255 },
-    HsvRgbaColor { name: "/rdbu5/2", h: 13, s: 119, v: 244, r: 244, g: 165, b: 130, a: 255 },
-    HsvRgbaColor { name: "/rdbu5/3", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/rdbu5/4", h: 141, s: 87, v: 222, r: 146, g: 197, b: 222, a: 255 },
-    HsvRgbaColor { name: "/rdbu5/5", h: 143, s: 247, v: 176, r: 5, g: 113, b: 176, a: 255 },
-    HsvRgbaColor { name: "/rdbu6/1", h: 249, s: 220, v: 178, r: 178, g: 24, b: 43, a: 255 },
-    HsvRgbaColor { name: "/rdbu6/2", h: 12, s: 150, v: 239, r: 239, g: 138, b: 98, a: 255 },
-    HsvRgbaColor { name: "/rdbu6/3", h: 15, s: 54, v: 253, r: 253, g: 219, b: 199, a: 255 },
-    HsvRgbaColor { name: "/rdbu6/4", h: 142, s: 32, v: 240, r: 209, g: 229, b: 240, a: 255 },
-    HsvRgbaColor { name: "/rdbu6/5", h: 143, s: 128, v: 207, r: 103, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/rdbu6/6", h: 148, s: 206, v: 172, r: 33, g: 102, b: 172, a: 255 },
-    HsvRgbaColor { name: "/rdbu7/1", h: 249, s: 220, v: 178, r: 178, g: 24, b: 43, a: 255 },
-    HsvRgbaColor { name: "/rdbu7/2", h: 12, s: 150, v: 239, r: 239, g: 138, b: 98, a: 255 },
-    HsvRgbaColor { name: "/rdbu7/3", h: 15, s: 54, v: 253, r: 253, g: 219, b: 199, a: 255 },
-    HsvRgbaColor { name: "/rdbu7/4", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/rdbu7/5", h: 142, s: 32, v: 240, r: 209, g: 229, b: 240, a: 255 },
-    HsvRgbaColor { name: "/rdbu7/6", h: 143, s: 128, v: 207, r: 103, g: 169, b: 207, a: 255 },
-    HsvRgbaColor { name: "/rdbu7/7", h: 148, s: 206, v: 172, r: 33, g: 102, b: 172, a: 255 },
-    HsvRgbaColor { name: "/rdbu8/1", h: 249, s: 220, v: 178, r: 178, g: 24, b: 43, a: 255 },
-    HsvRgbaColor { name: "/rdbu8/2", h: 5, s: 163, v: 214, r: 214, g: 96, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdbu8/3", h: 13, s: 119, v: 244, r: 244, g: 165, b: 130, a: 255 },
-    HsvRgbaColor { name: "/rdbu8/4", h: 15, s: 54, v: 253, r: 253, g: 219, b: 199, a: 255 },
-    HsvRgbaColor { name: "/rdbu8/5", h: 142, s: 32, v: 240, r: 209, g: 229, b: 240, a: 255 },
-    HsvRgbaColor { name: "/rdbu8/6", h: 141, s: 87, v: 222, r: 146, g: 197, b: 222, a: 255 },
-    HsvRgbaColor { name: "/rdbu8/7", h: 143, s: 167, v: 195, r: 67, g: 147, b: 195, a: 255 },
-    HsvRgbaColor { name: "/rdbu8/8", h: 148, s: 206, v: 172, r: 33, g: 102, b: 172, a: 255 },
-    HsvRgbaColor { name: "/rdbu9/1", h: 249, s: 220, v: 178, r: 178, g: 24, b: 43, a: 255 },
-    HsvRgbaColor { name: "/rdbu9/2", h: 5, s: 163, v: 214, r: 214, g: 96, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdbu9/3", h: 13, s: 119, v: 244, r: 244, g: 165, b: 130, a: 255 },
-    HsvRgbaColor { name: "/rdbu9/4", h: 15, s: 54, v: 253, r: 253, g: 219, b: 199, a: 255 },
-    HsvRgbaColor { name: "/rdbu9/5", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "/rdbu9/6", h: 142, s: 32, v: 240, r: 209, g: 229, b: 240, a: 255 },
-    HsvRgbaColor { name: "/rdbu9/7", h: 141, s: 87, v: 222, r: 146, g: 197, b: 222, a: 255 },
-    HsvRgbaColor { name: "/rdbu9/8", h: 143, s: 167, v: 195, r: 67, g: 147, b: 195, a: 255 },
-    HsvRgbaColor { name: "/rdbu9/9", h: 148, s: 206, v: 172, r: 33, g: 102, b: 172, a: 255 },
-    HsvRgbaColor { name: "/rdgy10/1", h: 242, s: 255, v: 103, r: 103, g: 0, b: 31, a: 255 },
-    HsvRgbaColor { name: "/rdgy10/10", h: 0, s: 0, v: 26, r: 26, g: 26, b: 26, a: 255 },
-    HsvRgbaColor { name: "/rdgy10/2", h: 249, s: 220, v: 178, r: 178, g: 24, b: 43, a: 255 },
-    HsvRgbaColor { name: "/rdgy10/3", h: 5, s: 163, v: 214, r: 214, g: 96, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdgy10/4", h: 13, s: 119, v: 244, r: 244, g: 165, b: 130, a: 255 },
-    HsvRgbaColor { name: "/rdgy10/5", h: 15, s: 54, v: 253, r: 253, g: 219, b: 199, a: 255 },
-    HsvRgbaColor { name: "/rdgy10/6", h: 0, s: 0, v: 224, r: 224, g: 224, b: 224, a: 255 },
-    HsvRgbaColor { name: "/rdgy10/7", h: 0, s: 0, v: 186, r: 186, g: 186, b: 186, a: 255 },
-    HsvRgbaColor { name: "/rdgy10/8", h: 0, s: 0, v: 135, r: 135, g: 135, b: 135, a: 255 },
-    HsvRgbaColor { name: "/rdgy10/9", h: 0, s: 0, v: 77, r: 77, g: 77, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdgy11/1", h: 242, s: 255, v: 103, r: 103, g: 0, b: 31, a: 255 },
-    HsvRgbaColor { name: "/rdgy11/10", h: 0, s: 0, v: 77, r: 77, g: 77, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdgy11/11", h: 0, s: 0, v: 26, r: 26, g: 26, b: 26, a: 255 },
-    HsvRgbaColor { name: "/rdgy11/2", h: 249, s: 220, v: 178, r: 178, g: 24, b: 43, a: 255 },
-    HsvRgbaColor { name: "/rdgy11/3", h: 5, s: 163, v: 214, r: 214, g: 96, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdgy11/4", h: 13, s: 119, v: 244, r: 244, g: 165, b: 130, a: 255 },
-    HsvRgbaColor { name: "/rdgy11/5", h: 15, s: 54, v: 253, r: 253, g: 219, b: 199, a: 255 },
-    HsvRgbaColor { name: "/rdgy11/6", h: 0, s: 0, v: 255, r: 255, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "/rdgy11/7", h: 0, s: 0, v: 224, r: 224, g: 224, b: 224, a: 255 },
-    HsvRgbaColor { name: "/rdgy11/8", h: 0, s: 0, v: 186, r: 186, g: 186, b: 186, a: 255 },
-    HsvRgbaColor { name: "/rdgy11/9", h: 0, s: 0, v: 135, r: 135, g: 135, b: 135, a: 255 },
-    HsvRgbaColor { name: "/rdgy3/1", h: 12, s: 150, v: 239, r: 239, g: 138, b: 98, a: 255 },
-    HsvRgbaColor { name: "/rdgy3/2", h: 0, s: 0, v: 255, r: 255, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "/rdgy3/3", h: 0, s: 0, v: 153, r: 153, g: 153, b: 153, a: 255 },
-    HsvRgbaColor { name: "/rdgy4/1", h: 248, s: 255, v: 202, r: 202, g: 0, b: 32, a: 255 },
-    HsvRgbaColor { name: "/rdgy4/2", h: 13, s: 119, v: 244, r: 244, g: 165, b: 130, a: 255 },
-    HsvRgbaColor { name: "/rdgy4/3", h: 0, s: 0, v: 186, r: 186, g: 186, b: 186, a: 255 },
-    HsvRgbaColor { name: "/rdgy4/4", h: 0, s: 0, v: 64, r: 64, g: 64, b: 64, a: 255 },
-    HsvRgbaColor { name: "/rdgy5/1", h: 248, s: 255, v: 202, r: 202, g: 0, b: 32, a: 255 },
-    HsvRgbaColor { name: "/rdgy5/2", h: 13, s: 119, v: 244, r: 244, g: 165, b: 130, a: 255 },
-    HsvRgbaColor { name: "/rdgy5/3", h: 0, s: 0, v: 255, r: 255, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "/rdgy5/4", h: 0, s: 0, v: 186, r: 186, g: 186, b: 186, a: 255 },
-    HsvRgbaColor { name: "/rdgy5/5", h: 0, s: 0, v: 64, r: 64, g: 64, b: 64, a: 255 },
-    HsvRgbaColor { name: "/rdgy6/1", h: 249, s: 220, v: 178, r: 178, g: 24, b: 43, a: 255 },
-    HsvRgbaColor { name: "/rdgy6/2", h: 12, s: 150, v: 239, r: 239, g: 138, b: 98, a: 255 },
-    HsvRgbaColor { name: "/rdgy6/3", h: 15, s: 54, v: 253, r: 253, g: 219, b: 199, a: 255 },
-    HsvRgbaColor { name: "/rdgy6/4", h: 0, s: 0, v: 224, r: 224, g: 224, b: 224, a: 255 },
-    HsvRgbaColor { name: "/rdgy6/5", h: 0, s: 0, v: 153, r: 153, g: 153, b: 153, a: 255 },
-    HsvRgbaColor { name: "/rdgy6/6", h: 0, s: 0, v: 77, r: 77, g: 77, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdgy7/1", h: 249, s: 220, v: 178, r: 178, g: 24, b: 43, a: 255 },
-    HsvRgbaColor { name: "/rdgy7/2", h: 12, s: 150, v: 239, r: 239, g: 138, b: 98, a: 255 },
-    HsvRgbaColor { name: "/rdgy7/3", h: 15, s: 54, v: 253, r: 253, g: 219, b: 199, a: 255 },
-    HsvRgbaColor { name: "/rdgy7/4", h: 0, s: 0, v: 255, r: 255, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "/rdgy7/5", h: 0, s: 0, v: 224, r: 224, g: 224, b: 224, a: 255 },
-    HsvRgbaColor { name: "/rdgy7/6", h: 0, s: 0, v: 153, r: 153, g: 153, b: 153, a: 255 },
-    HsvRgbaColor { name: "/rdgy7/7", h: 0, s: 0, v: 77, r: 77, g: 77, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdgy8/1", h: 249, s: 220, v: 178, r: 178, g: 24, b: 43, a: 255 },
-    HsvRgbaColor { name: "/rdgy8/2", h: 5, s: 163, v: 214, r: 214, g: 96, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdgy8/3", h: 13, s: 119, v: 244, r: 244, g: 165, b: 130, a: 255 },
-    HsvRgbaColor { name: "/rdgy8/4", h: 15, s: 54, v: 253, r: 253, g: 219, b: 199, a: 255 },
-    HsvRgbaColor { name: "/rdgy8/5", h: 0, s: 0, v: 224, r: 224, g: 224, b: 224, a: 255 },
-    HsvRgbaColor { name: "/rdgy8/6", h: 0, s: 0, v: 186, r: 186, g: 186, b: 186, a: 255 },
-    HsvRgbaColor { name: "/rdgy8/7", h: 0, s: 0, v: 135, r: 135, g: 135, b: 135, a: 255 },
-    HsvRgbaColor { name: "/rdgy8/8", h: 0, s: 0, v: 77, r: 77, g: 77, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdgy9/1", h: 249, s: 220, v: 178, r: 178, g: 24, b: 43, a: 255 },
-    HsvRgbaColor { name: "/rdgy9/2", h: 5, s: 163, v: 214, r: 214, g: 96, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdgy9/3", h: 13, s: 119, v: 244, r: 244, g: 165, b: 130, a: 255 },
-    HsvRgbaColor { name: "/rdgy9/4", h: 15, s: 54, v: 253, r: 253, g: 219, b: 199, a: 255 },
-    HsvRgbaColor { name: "/rdgy9/5", h: 0, s: 0, v: 255, r: 255, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "/rdgy9/6", h: 0, s: 0, v: 224, r: 224, g: 224, b: 224, a: 255 },
-    HsvRgbaColor { name: "/rdgy9/7", h: 0, s: 0, v: 186, r: 186, g: 186, b: 186, a: 255 },
-    HsvRgbaColor { name: "/rdgy9/8", h: 0, s: 0, v: 135, r: 135, g: 135, b: 135, a: 255 },
-    HsvRgbaColor { name: "/rdgy9/9", h: 0, s: 0, v: 77, r: 77, g: 77, b: 77, a: 255 },
-    HsvRgbaColor { name: "/rdpu3/1", h: 3, s: 32, v: 253, r: 253, g: 224, b: 221, a: 255 },
-    HsvRgbaColor { name: "/rdpu3/2", h: 244, s: 92, v: 250, r: 250, g: 159, b: 181, a: 255 },
-    HsvRgbaColor { name: "/rdpu3/3", h: 227, s: 220, v: 197, r: 197, g: 27, b: 138, a: 255 },
-    HsvRgbaColor { name: "/rdpu4/1", h: 13, s: 28, v: 254, r: 254, g: 235, b: 226, a: 255 },
-    HsvRgbaColor { name: "/rdpu4/2", h: 252, s: 72, v: 251, r: 251, g: 180, b: 185, a: 255 },
-    HsvRgbaColor { name: "/rdpu4/3", h: 238, s: 147, v: 247, r: 247, g: 104, b: 161, a: 255 },
-    HsvRgbaColor { name: "/rdpu4/4", h: 224, s: 253, v: 174, r: 174, g: 1, b: 126, a: 255 },
-    HsvRgbaColor { name: "/rdpu5/1", h: 13, s: 28, v: 254, r: 254, g: 235, b: 226, a: 255 },
-    HsvRgbaColor { name: "/rdpu5/2", h: 252, s: 72, v: 251, r: 251, g: 180, b: 185, a: 255 },
-    HsvRgbaColor { name: "/rdpu5/3", h: 238, s: 147, v: 247, r: 247, g: 104, b: 161, a: 255 },
-    HsvRgbaColor { name: "/rdpu5/4", h: 227, s: 220, v: 197, r: 197, g: 27, b: 138, a: 255 },
-    HsvRgbaColor { name: "/rdpu5/5", h: 213, s: 252, v: 122, r: 122, g: 1, b: 119, a: 255 },
-    HsvRgbaColor { name: "/rdpu6/1", h: 13, s: 28, v: 254, r: 254, g: 235, b: 226, a: 255 },
-    HsvRgbaColor { name: "/rdpu6/2", h: 3, s: 60, v: 252, r: 252, g: 197, b: 192, a: 255 },
-    HsvRgbaColor { name: "/rdpu6/3", h: 244, s: 92, v: 250, r: 250, g: 159, b: 181, a: 255 },
-    HsvRgbaColor { name: "/rdpu6/4", h: 238, s: 147, v: 247, r: 247, g: 104, b: 161, a: 255 },
-    HsvRgbaColor { name: "/rdpu6/5", h: 227, s: 220, v: 197, r: 197, g: 27, b: 138, a: 255 },
-    HsvRgbaColor { name: "/rdpu6/6", h: 213, s: 252, v: 122, r: 122, g: 1, b: 119, a: 255 },
-    HsvRgbaColor { name: "/rdpu7/1", h: 13, s: 28, v: 254, r: 254, g: 235, b: 226, a: 255 },
-    HsvRgbaColor { name: "/rdpu7/2", h: 3, s: 60, v: 252, r: 252, g: 197, b: 192, a: 255 },
-    HsvRgbaColor { name: "/rdpu7/3", h: 244, s: 92, v: 250, r: 250, g: 159, b: 181, a: 255 },
-    HsvRgbaColor { name: "/rdpu7/4", h: 238, s: 147, v: 247, r: 247, g: 104, b: 161, a: 255 },
-    HsvRgbaColor { name: "/rdpu7/5", h: 230, s: 195, v: 221, r: 221, g: 52, b: 151, a: 255 },
-    HsvRgbaColor { name: "/rdpu7/6", h: 224, s: 253, v: 174, r: 174, g: 1, b: 126, a: 255 },
-    HsvRgbaColor { name: "/rdpu7/7", h: 213, s: 252, v: 122, r: 122, g: 1, b: 119, a: 255 },
-    HsvRgbaColor { name: "/rdpu8/1", h: 14, s: 12, v: 255, r: 255, g: 247, b: 243, a: 255 },
-    HsvRgbaColor { name: "/rdpu8/2", h: 3, s: 32, v: 253, r: 253, g: 224, b: 221, a: 255 },
-    HsvRgbaColor { name: "/rdpu8/3", h: 3, s: 60, v: 252, r: 252, g: 197, b: 192, a: 255 },
-    HsvRgbaColor { name: "/rdpu8/4", h: 244, s: 92, v: 250, r: 250, g: 159, b: 181, a: 255 },
-    HsvRgbaColor { name: "/rdpu8/5", h: 238, s: 147, v: 247, r: 247, g: 104, b: 161, a: 255 },
-    HsvRgbaColor { name: "/rdpu8/6", h: 230, s: 195, v: 221, r: 221, g: 52, b: 151, a: 255 },
-    HsvRgbaColor { name: "/rdpu8/7", h: 224, s: 253, v: 174, r: 174, g: 1, b: 126, a: 255 },
-    HsvRgbaColor { name: "/rdpu8/8", h: 213, s: 252, v: 122, r: 122, g: 1, b: 119, a: 255 },
-    HsvRgbaColor { name: "/rdpu9/1", h: 14, s: 12, v: 255, r: 255, g: 247, b: 243, a: 255 },
-    HsvRgbaColor { name: "/rdpu9/2", h: 3, s: 32, v: 253, r: 253, g: 224, b: 221, a: 255 },
-    HsvRgbaColor { name: "/rdpu9/3", h: 3, s: 60, v: 252, r: 252, g: 197, b: 192, a: 255 },
-    HsvRgbaColor { name: "/rdpu9/4", h: 244, s: 92, v: 250, r: 250, g: 159, b: 181, a: 255 },
-    HsvRgbaColor { name: "/rdpu9/5", h: 238, s: 147, v: 247, r: 247, g: 104, b: 161, a: 255 },
-    HsvRgbaColor { name: "/rdpu9/6", h: 230, s: 195, v: 221, r: 221, g: 52, b: 151, a: 255 },
-    HsvRgbaColor { name: "/rdpu9/7", h: 224, s: 253, v: 174, r: 174, g: 1, b: 126, a: 255 },
-    HsvRgbaColor { name: "/rdpu9/8", h: 213, s: 252, v: 122, r: 122, g: 1, b: 119, a: 255 },
-    HsvRgbaColor { name: "/rdpu9/9", h: 199, s: 255, v: 106, r: 73, g: 0, b: 106, a: 255 },
-    HsvRgbaColor { name: "/rdylbu10/1", h: 245, s: 255, v: 165, r: 165, g: 0, b: 38, a: 255 },
-    HsvRgbaColor { name: "/rdylbu10/10", h: 167, s: 171, v: 149, r: 49, g: 54, b: 149, a: 255 },
-    HsvRgbaColor { name: "/rdylbu10/2", h: 2, s: 208, v: 215, r: 215, g: 48, b: 39, a: 255 },
-    HsvRgbaColor { name: "/rdylbu10/3", h: 10, s: 184, v: 244, r: 244, g: 109, b: 67, a: 255 },
-    HsvRgbaColor { name: "/rdylbu10/4", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdylbu10/5", h: 30, s: 110, v: 254, r: 254, g: 224, b: 144, a: 255 },
-    HsvRgbaColor { name: "/rdylbu10/6", h: 136, s: 24, v: 248, r: 224, g: 243, b: 248, a: 255 },
-    HsvRgbaColor { name: "/rdylbu10/7", h: 138, s: 67, v: 233, r: 171, g: 217, b: 233, a: 255 },
-    HsvRgbaColor { name: "/rdylbu10/8", h: 143, s: 113, v: 209, r: 116, g: 173, b: 209, a: 255 },
-    HsvRgbaColor { name: "/rdylbu10/9", h: 151, s: 157, v: 180, r: 69, g: 117, b: 180, a: 255 },
-    HsvRgbaColor { name: "/rdylbu11/1", h: 245, s: 255, v: 165, r: 165, g: 0, b: 38, a: 255 },
-    HsvRgbaColor { name: "/rdylbu11/10", h: 151, s: 157, v: 180, r: 69, g: 117, b: 180, a: 255 },
-    HsvRgbaColor { name: "/rdylbu11/11", h: 167, s: 171, v: 149, r: 49, g: 54, b: 149, a: 255 },
-    HsvRgbaColor { name: "/rdylbu11/2", h: 2, s: 208, v: 215, r: 215, g: 48, b: 39, a: 255 },
-    HsvRgbaColor { name: "/rdylbu11/3", h: 10, s: 184, v: 244, r: 244, g: 109, b: 67, a: 255 },
-    HsvRgbaColor { name: "/rdylbu11/4", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdylbu11/5", h: 30, s: 110, v: 254, r: 254, g: 224, b: 144, a: 255 },
-    HsvRgbaColor { name: "/rdylbu11/6", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/rdylbu11/7", h: 136, s: 24, v: 248, r: 224, g: 243, b: 248, a: 255 },
-    HsvRgbaColor { name: "/rdylbu11/8", h: 138, s: 67, v: 233, r: 171, g: 217, b: 233, a: 255 },
-    HsvRgbaColor { name: "/rdylbu11/9", h: 143, s: 113, v: 209, r: 116, g: 173, b: 209, a: 255 },
-    HsvRgbaColor { name: "/rdylbu3/1", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/rdylbu3/2", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/rdylbu3/3", h: 143, s: 86, v: 219, r: 145, g: 191, b: 219, a: 255 },
-    HsvRgbaColor { name: "/rdylbu4/1", h: 254, s: 225, v: 215, r: 215, g: 25, b: 28, a: 255 },
-    HsvRgbaColor { name: "/rdylbu4/2", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdylbu4/3", h: 138, s: 67, v: 233, r: 171, g: 217, b: 233, a: 255 },
-    HsvRgbaColor { name: "/rdylbu4/4", h: 145, s: 193, v: 182, r: 44, g: 123, b: 182, a: 255 },
-    HsvRgbaColor { name: "/rdylbu5/1", h: 254, s: 225, v: 215, r: 215, g: 25, b: 28, a: 255 },
-    HsvRgbaColor { name: "/rdylbu5/2", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdylbu5/3", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/rdylbu5/4", h: 138, s: 67, v: 233, r: 171, g: 217, b: 233, a: 255 },
-    HsvRgbaColor { name: "/rdylbu5/5", h: 145, s: 193, v: 182, r: 44, g: 123, b: 182, a: 255 },
-    HsvRgbaColor { name: "/rdylbu6/1", h: 2, s: 208, v: 215, r: 215, g: 48, b: 39, a: 255 },
-    HsvRgbaColor { name: "/rdylbu6/2", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/rdylbu6/3", h: 30, s: 110, v: 254, r: 254, g: 224, b: 144, a: 255 },
-    HsvRgbaColor { name: "/rdylbu6/4", h: 136, s: 24, v: 248, r: 224, g: 243, b: 248, a: 255 },
-    HsvRgbaColor { name: "/rdylbu6/5", h: 143, s: 86, v: 219, r: 145, g: 191, b: 219, a: 255 },
-    HsvRgbaColor { name: "/rdylbu6/6", h: 151, s: 157, v: 180, r: 69, g: 117, b: 180, a: 255 },
-    HsvRgbaColor { name: "/rdylbu7/1", h: 2, s: 208, v: 215, r: 215, g: 48, b: 39, a: 255 },
-    HsvRgbaColor { name: "/rdylbu7/2", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/rdylbu7/3", h: 30, s: 110, v: 254, r: 254, g: 224, b: 144, a: 255 },
-    HsvRgbaColor { name: "/rdylbu7/4", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/rdylbu7/5", h: 136, s: 24, v: 248, r: 224, g: 243, b: 248, a: 255 },
-    HsvRgbaColor { name: "/rdylbu7/6", h: 143, s: 86, v: 219, r: 145, g: 191, b: 219, a: 255 },
-    HsvRgbaColor { name: "/rdylbu7/7", h: 151, s: 157, v: 180, r: 69, g: 117, b: 180, a: 255 },
-    HsvRgbaColor { name: "/rdylbu8/1", h: 2, s: 208, v: 215, r: 215, g: 48, b: 39, a: 255 },
-    HsvRgbaColor { name: "/rdylbu8/2", h: 10, s: 184, v: 244, r: 244, g: 109, b: 67, a: 255 },
-    HsvRgbaColor { name: "/rdylbu8/3", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdylbu8/4", h: 30, s: 110, v: 254, r: 254, g: 224, b: 144, a: 255 },
-    HsvRgbaColor { name: "/rdylbu8/5", h: 136, s: 24, v: 248, r: 224, g: 243, b: 248, a: 255 },
-    HsvRgbaColor { name: "/rdylbu8/6", h: 138, s: 67, v: 233, r: 171, g: 217, b: 233, a: 255 },
-    HsvRgbaColor { name: "/rdylbu8/7", h: 143, s: 113, v: 209, r: 116, g: 173, b: 209, a: 255 },
-    HsvRgbaColor { name: "/rdylbu8/8", h: 151, s: 157, v: 180, r: 69, g: 117, b: 180, a: 255 },
-    HsvRgbaColor { name: "/rdylbu9/1", h: 2, s: 208, v: 215, r: 215, g: 48, b: 39, a: 255 },
-    HsvRgbaColor { name: "/rdylbu9/2", h: 10, s: 184, v: 244, r: 244, g: 109, b: 67, a: 255 },
-    HsvRgbaColor { name: "/rdylbu9/3", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdylbu9/4", h: 30, s: 110, v: 254, r: 254, g: 224, b: 144, a: 255 },
-    HsvRgbaColor { name: "/rdylbu9/5", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/rdylbu9/6", h: 136, s: 24, v: 248, r: 224, g: 243, b: 248, a: 255 },
-    HsvRgbaColor { name: "/rdylbu9/7", h: 138, s: 67, v: 233, r: 171, g: 217, b: 233, a: 255 },
-    HsvRgbaColor { name: "/rdylbu9/8", h: 143, s: 113, v: 209, r: 116, g: 173, b: 209, a: 255 },
-    HsvRgbaColor { name: "/rdylbu9/9", h: 151, s: 157, v: 180, r: 69, g: 117, b: 180, a: 255 },
-    HsvRgbaColor { name: "/rdylgn10/1", h: 245, s: 255, v: 165, r: 165, g: 0, b: 38, a: 255 },
-    HsvRgbaColor { name: "/rdylgn10/10", h: 107, s: 255, v: 104, r: 0, g: 104, b: 55, a: 255 },
-    HsvRgbaColor { name: "/rdylgn10/2", h: 2, s: 208, v: 215, r: 215, g: 48, b: 39, a: 255 },
-    HsvRgbaColor { name: "/rdylgn10/3", h: 10, s: 184, v: 244, r: 244, g: 109, b: 67, a: 255 },
-    HsvRgbaColor { name: "/rdylgn10/4", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdylgn10/5", h: 31, s: 115, v: 254, r: 254, g: 224, b: 139, a: 255 },
-    HsvRgbaColor { name: "/rdylgn10/6", h: 51, s: 106, v: 239, r: 217, g: 239, b: 139, a: 255 },
-    HsvRgbaColor { name: "/rdylgn10/7", h: 62, s: 130, v: 217, r: 166, g: 217, b: 106, a: 255 },
-    HsvRgbaColor { name: "/rdylgn10/8", h: 83, s: 121, v: 189, r: 102, g: 189, b: 99, a: 255 },
-    HsvRgbaColor { name: "/rdylgn10/9", h: 103, s: 211, v: 152, r: 26, g: 152, b: 80, a: 255 },
-    HsvRgbaColor { name: "/rdylgn11/1", h: 245, s: 255, v: 165, r: 165, g: 0, b: 38, a: 255 },
-    HsvRgbaColor { name: "/rdylgn11/10", h: 103, s: 211, v: 152, r: 26, g: 152, b: 80, a: 255 },
-    HsvRgbaColor { name: "/rdylgn11/11", h: 107, s: 255, v: 104, r: 0, g: 104, b: 55, a: 255 },
-    HsvRgbaColor { name: "/rdylgn11/2", h: 2, s: 208, v: 215, r: 215, g: 48, b: 39, a: 255 },
-    HsvRgbaColor { name: "/rdylgn11/3", h: 10, s: 184, v: 244, r: 244, g: 109, b: 67, a: 255 },
-    HsvRgbaColor { name: "/rdylgn11/4", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdylgn11/5", h: 31, s: 115, v: 254, r: 254, g: 224, b: 139, a: 255 },
-    HsvRgbaColor { name: "/rdylgn11/6", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/rdylgn11/7", h: 51, s: 106, v: 239, r: 217, g: 239, b: 139, a: 255 },
-    HsvRgbaColor { name: "/rdylgn11/8", h: 62, s: 130, v: 217, r: 166, g: 217, b: 106, a: 255 },
-    HsvRgbaColor { name: "/rdylgn11/9", h: 83, s: 121, v: 189, r: 102, g: 189, b: 99, a: 255 },
-    HsvRgbaColor { name: "/rdylgn3/1", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/rdylgn3/2", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/rdylgn3/3", h: 66, s: 136, v: 207, r: 145, g: 207, b: 96, a: 255 },
-    HsvRgbaColor { name: "/rdylgn4/1", h: 254, s: 225, v: 215, r: 215, g: 25, b: 28, a: 255 },
-    HsvRgbaColor { name: "/rdylgn4/2", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdylgn4/3", h: 62, s: 130, v: 217, r: 166, g: 217, b: 106, a: 255 },
-    HsvRgbaColor { name: "/rdylgn4/4", h: 98, s: 210, v: 150, r: 26, g: 150, b: 65, a: 255 },
-    HsvRgbaColor { name: "/rdylgn5/1", h: 254, s: 225, v: 215, r: 215, g: 25, b: 28, a: 255 },
-    HsvRgbaColor { name: "/rdylgn5/2", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdylgn5/3", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/rdylgn5/4", h: 62, s: 130, v: 217, r: 166, g: 217, b: 106, a: 255 },
-    HsvRgbaColor { name: "/rdylgn5/5", h: 98, s: 210, v: 150, r: 26, g: 150, b: 65, a: 255 },
-    HsvRgbaColor { name: "/rdylgn6/1", h: 2, s: 208, v: 215, r: 215, g: 48, b: 39, a: 255 },
-    HsvRgbaColor { name: "/rdylgn6/2", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/rdylgn6/3", h: 31, s: 115, v: 254, r: 254, g: 224, b: 139, a: 255 },
-    HsvRgbaColor { name: "/rdylgn6/4", h: 51, s: 106, v: 239, r: 217, g: 239, b: 139, a: 255 },
-    HsvRgbaColor { name: "/rdylgn6/5", h: 66, s: 136, v: 207, r: 145, g: 207, b: 96, a: 255 },
-    HsvRgbaColor { name: "/rdylgn6/6", h: 103, s: 211, v: 152, r: 26, g: 152, b: 80, a: 255 },
-    HsvRgbaColor { name: "/rdylgn7/1", h: 2, s: 208, v: 215, r: 215, g: 48, b: 39, a: 255 },
-    HsvRgbaColor { name: "/rdylgn7/2", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/rdylgn7/3", h: 31, s: 115, v: 254, r: 254, g: 224, b: 139, a: 255 },
-    HsvRgbaColor { name: "/rdylgn7/4", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/rdylgn7/5", h: 51, s: 106, v: 239, r: 217, g: 239, b: 139, a: 255 },
-    HsvRgbaColor { name: "/rdylgn7/6", h: 66, s: 136, v: 207, r: 145, g: 207, b: 96, a: 255 },
-    HsvRgbaColor { name: "/rdylgn7/7", h: 103, s: 211, v: 152, r: 26, g: 152, b: 80, a: 255 },
-    HsvRgbaColor { name: "/rdylgn8/1", h: 2, s: 208, v: 215, r: 215, g: 48, b: 39, a: 255 },
-    HsvRgbaColor { name: "/rdylgn8/2", h: 10, s: 184, v: 244, r: 244, g: 109, b: 67, a: 255 },
-    HsvRgbaColor { name: "/rdylgn8/3", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdylgn8/4", h: 31, s: 115, v: 254, r: 254, g: 224, b: 139, a: 255 },
-    HsvRgbaColor { name: "/rdylgn8/5", h: 51, s: 106, v: 239, r: 217, g: 239, b: 139, a: 255 },
-    HsvRgbaColor { name: "/rdylgn8/6", h: 62, s: 130, v: 217, r: 166, g: 217, b: 106, a: 255 },
-    HsvRgbaColor { name: "/rdylgn8/7", h: 83, s: 121, v: 189, r: 102, g: 189, b: 99, a: 255 },
-    HsvRgbaColor { name: "/rdylgn8/8", h: 103, s: 211, v: 152, r: 26, g: 152, b: 80, a: 255 },
-    HsvRgbaColor { name: "/rdylgn9/1", h: 2, s: 208, v: 215, r: 215, g: 48, b: 39, a: 255 },
-    HsvRgbaColor { name: "/rdylgn9/2", h: 10, s: 184, v: 244, r: 244, g: 109, b: 67, a: 255 },
-    HsvRgbaColor { name: "/rdylgn9/3", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/rdylgn9/4", h: 31, s: 115, v: 254, r: 254, g: 224, b: 139, a: 255 },
-    HsvRgbaColor { name: "/rdylgn9/5", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/rdylgn9/6", h: 51, s: 106, v: 239, r: 217, g: 239, b: 139, a: 255 },
-    HsvRgbaColor { name: "/rdylgn9/7", h: 62, s: 130, v: 217, r: 166, g: 217, b: 106, a: 255 },
-    HsvRgbaColor { name: "/rdylgn9/8", h: 83, s: 121, v: 189, r: 102, g: 189, b: 99, a: 255 },
-    HsvRgbaColor { name: "/rdylgn9/9", h: 103, s: 211, v: 152, r: 26, g: 152, b: 80, a: 255 },
-    HsvRgbaColor { name: "/reds3/1", h: 13, s: 44, v: 254, r: 254, g: 224, b: 210, a: 255 },
-    HsvRgbaColor { name: "/reds3/2", h: 9, s: 139, v: 252, r: 252, g: 146, b: 114, a: 255 },
-    HsvRgbaColor { name: "/reds3/3", h: 1, s: 211, v: 222, r: 222, g: 45, b: 38, a: 255 },
-    HsvRgbaColor { name: "/reds4/1", h: 13, s: 37, v: 254, r: 254, g: 229, b: 217, a: 255 },
-    HsvRgbaColor { name: "/reds4/2", h: 11, s: 108, v: 252, r: 252, g: 174, b: 145, a: 255 },
-    HsvRgbaColor { name: "/reds4/3", h: 7, s: 179, v: 251, r: 251, g: 106, b: 74, a: 255 },
-    HsvRgbaColor { name: "/reds4/4", h: 253, s: 224, v: 203, r: 203, g: 24, b: 29, a: 255 },
-    HsvRgbaColor { name: "/reds5/1", h: 13, s: 37, v: 254, r: 254, g: 229, b: 217, a: 255 },
-    HsvRgbaColor { name: "/reds5/2", h: 11, s: 108, v: 252, r: 252, g: 174, b: 145, a: 255 },
-    HsvRgbaColor { name: "/reds5/3", h: 7, s: 179, v: 251, r: 251, g: 106, b: 74, a: 255 },
-    HsvRgbaColor { name: "/reds5/4", h: 1, s: 211, v: 222, r: 222, g: 45, b: 38, a: 255 },
-    HsvRgbaColor { name: "/reds5/5", h: 253, s: 231, v: 165, r: 165, g: 15, b: 21, a: 255 },
-    HsvRgbaColor { name: "/reds6/1", h: 13, s: 37, v: 254, r: 254, g: 229, b: 217, a: 255 },
-    HsvRgbaColor { name: "/reds6/2", h: 12, s: 92, v: 252, r: 252, g: 187, b: 161, a: 255 },
-    HsvRgbaColor { name: "/reds6/3", h: 9, s: 139, v: 252, r: 252, g: 146, b: 114, a: 255 },
-    HsvRgbaColor { name: "/reds6/4", h: 7, s: 179, v: 251, r: 251, g: 106, b: 74, a: 255 },
-    HsvRgbaColor { name: "/reds6/5", h: 1, s: 211, v: 222, r: 222, g: 45, b: 38, a: 255 },
-    HsvRgbaColor { name: "/reds6/6", h: 253, s: 231, v: 165, r: 165, g: 15, b: 21, a: 255 },
-    HsvRgbaColor { name: "/reds7/1", h: 13, s: 37, v: 254, r: 254, g: 229, b: 217, a: 255 },
-    HsvRgbaColor { name: "/reds7/2", h: 12, s: 92, v: 252, r: 252, g: 187, b: 161, a: 255 },
-    HsvRgbaColor { name: "/reds7/3", h: 9, s: 139, v: 252, r: 252, g: 146, b: 114, a: 255 },
-    HsvRgbaColor { name: "/reds7/4", h: 7, s: 179, v: 251, r: 251, g: 106, b: 74, a: 255 },
-    HsvRgbaColor { name: "/reds7/5", h: 3, s: 208, v: 239, r: 239, g: 59, b: 44, a: 255 },
-    HsvRgbaColor { name: "/reds7/6", h: 253, s: 224, v: 203, r: 203, g: 24, b: 29, a: 255 },
-    HsvRgbaColor { name: "/reds7/7", h: 251, s: 255, v: 153, r: 153, g: 0, b: 13, a: 255 },
-    HsvRgbaColor { name: "/reds8/1", h: 14, s: 15, v: 255, r: 255, g: 245, b: 240, a: 255 },
-    HsvRgbaColor { name: "/reds8/2", h: 13, s: 44, v: 254, r: 254, g: 224, b: 210, a: 255 },
-    HsvRgbaColor { name: "/reds8/3", h: 12, s: 92, v: 252, r: 252, g: 187, b: 161, a: 255 },
-    HsvRgbaColor { name: "/reds8/4", h: 9, s: 139, v: 252, r: 252, g: 146, b: 114, a: 255 },
-    HsvRgbaColor { name: "/reds8/5", h: 7, s: 179, v: 251, r: 251, g: 106, b: 74, a: 255 },
-    HsvRgbaColor { name: "/reds8/6", h: 3, s: 208, v: 239, r: 239, g: 59, b: 44, a: 255 },
-    HsvRgbaColor { name: "/reds8/7", h: 253, s: 224, v: 203, r: 203, g: 24, b: 29, a: 255 },
-    HsvRgbaColor { name: "/reds8/8", h: 251, s: 255, v: 153, r: 153, g: 0, b: 13, a: 255 },
-    HsvRgbaColor { name: "/reds9/1", h: 14, s: 15, v: 255, r: 255, g: 245, b: 240, a: 255 },
-    HsvRgbaColor { name: "/reds9/2", h: 13, s: 44, v: 254, r: 254, g: 224, b: 210, a: 255 },
-    HsvRgbaColor { name: "/reds9/3", h: 12, s: 92, v: 252, r: 252, g: 187, b: 161, a: 255 },
-    HsvRgbaColor { name: "/reds9/4", h: 9, s: 139, v: 252, r: 252, g: 146, b: 114, a: 255 },
-    HsvRgbaColor { name: "/reds9/5", h: 7, s: 179, v: 251, r: 251, g: 106, b: 74, a: 255 },
-    HsvRgbaColor { name: "/reds9/6", h: 3, s: 208, v: 239, r: 239, g: 59, b: 44, a: 255 },
-    HsvRgbaColor { name: "/reds9/7", h: 253, s: 224, v: 203, r: 203, g: 24, b: 29, a: 255 },
-    HsvRgbaColor { name: "/reds9/8", h: 253, s: 231, v: 165, r: 165, g: 15, b: 21, a: 255 },
-    HsvRgbaColor { name: "/reds9/9", h: 249, s: 255, v: 103, r: 103, g: 0, b: 13, a: 255 },
-    HsvRgbaColor { name: "/set13/1", h: 254, s: 225, v: 228, r: 228, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/set13/2", h: 146, s: 178, v: 184, r: 55, g: 126, b: 184, a: 255 },
-    HsvRgbaColor { name: "/set13/3", h: 83, s: 147, v: 175, r: 77, g: 175, b: 74, a: 255 },
-    HsvRgbaColor { name: "/set14/1", h: 254, s: 225, v: 228, r: 228, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/set14/2", h: 146, s: 178, v: 184, r: 55, g: 126, b: 184, a: 255 },
-    HsvRgbaColor { name: "/set14/3", h: 83, s: 147, v: 175, r: 77, g: 175, b: 74, a: 255 },
-    HsvRgbaColor { name: "/set14/4", h: 207, s: 132, v: 163, r: 152, g: 78, b: 163, a: 255 },
-    HsvRgbaColor { name: "/set15/1", h: 254, s: 225, v: 228, r: 228, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/set15/2", h: 146, s: 178, v: 184, r: 55, g: 126, b: 184, a: 255 },
-    HsvRgbaColor { name: "/set15/3", h: 83, s: 147, v: 175, r: 77, g: 175, b: 74, a: 255 },
-    HsvRgbaColor { name: "/set15/4", h: 207, s: 132, v: 163, r: 152, g: 78, b: 163, a: 255 },
-    HsvRgbaColor { name: "/set15/5", h: 21, s: 255, v: 255, r: 255, g: 127, b: 0, a: 255 },
-    HsvRgbaColor { name: "/set16/1", h: 254, s: 225, v: 228, r: 228, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/set16/2", h: 146, s: 178, v: 184, r: 55, g: 126, b: 184, a: 255 },
-    HsvRgbaColor { name: "/set16/3", h: 83, s: 147, v: 175, r: 77, g: 175, b: 74, a: 255 },
-    HsvRgbaColor { name: "/set16/4", h: 207, s: 132, v: 163, r: 152, g: 78, b: 163, a: 255 },
-    HsvRgbaColor { name: "/set16/5", h: 21, s: 255, v: 255, r: 255, g: 127, b: 0, a: 255 },
-    HsvRgbaColor { name: "/set16/6", h: 42, s: 204, v: 255, r: 255, g: 255, b: 51, a: 255 },
-    HsvRgbaColor { name: "/set17/1", h: 254, s: 225, v: 228, r: 228, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/set17/2", h: 146, s: 178, v: 184, r: 55, g: 126, b: 184, a: 255 },
-    HsvRgbaColor { name: "/set17/3", h: 83, s: 147, v: 175, r: 77, g: 175, b: 74, a: 255 },
-    HsvRgbaColor { name: "/set17/4", h: 207, s: 132, v: 163, r: 152, g: 78, b: 163, a: 255 },
-    HsvRgbaColor { name: "/set17/5", h: 21, s: 255, v: 255, r: 255, g: 127, b: 0, a: 255 },
-    HsvRgbaColor { name: "/set17/6", h: 42, s: 204, v: 255, r: 255, g: 255, b: 51, a: 255 },
-    HsvRgbaColor { name: "/set17/7", h: 15, s: 193, v: 166, r: 166, g: 86, b: 40, a: 255 },
-    HsvRgbaColor { name: "/set18/1", h: 254, s: 225, v: 228, r: 228, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/set18/2", h: 146, s: 178, v: 184, r: 55, g: 126, b: 184, a: 255 },
-    HsvRgbaColor { name: "/set18/3", h: 83, s: 147, v: 175, r: 77, g: 175, b: 74, a: 255 },
-    HsvRgbaColor { name: "/set18/4", h: 207, s: 132, v: 163, r: 152, g: 78, b: 163, a: 255 },
-    HsvRgbaColor { name: "/set18/5", h: 21, s: 255, v: 255, r: 255, g: 127, b: 0, a: 255 },
-    HsvRgbaColor { name: "/set18/6", h: 42, s: 204, v: 255, r: 255, g: 255, b: 51, a: 255 },
-    HsvRgbaColor { name: "/set18/7", h: 15, s: 193, v: 166, r: 166, g: 86, b: 40, a: 255 },
-    HsvRgbaColor { name: "/set18/8", h: 232, s: 121, v: 247, r: 247, g: 129, b: 191, a: 255 },
-    HsvRgbaColor { name: "/set19/1", h: 254, s: 225, v: 228, r: 228, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/set19/2", h: 146, s: 178, v: 184, r: 55, g: 126, b: 184, a: 255 },
-    HsvRgbaColor { name: "/set19/3", h: 83, s: 147, v: 175, r: 77, g: 175, b: 74, a: 255 },
-    HsvRgbaColor { name: "/set19/4", h: 207, s: 132, v: 163, r: 152, g: 78, b: 163, a: 255 },
-    HsvRgbaColor { name: "/set19/5", h: 21, s: 255, v: 255, r: 255, g: 127, b: 0, a: 255 },
-    HsvRgbaColor { name: "/set19/6", h: 42, s: 204, v: 255, r: 255, g: 255, b: 51, a: 255 },
-    HsvRgbaColor { name: "/set19/7", h: 15, s: 193, v: 166, r: 166, g: 86, b: 40, a: 255 },
-    HsvRgbaColor { name: "/set19/8", h: 232, s: 121, v: 247, r: 247, g: 129, b: 191, a: 255 },
-    HsvRgbaColor { name: "/set19/9", h: 0, s: 0, v: 153, r: 153, g: 153, b: 153, a: 255 },
-    HsvRgbaColor { name: "/set23/1", h: 114, s: 120, v: 194, r: 102, g: 194, b: 165, a: 255 },
-    HsvRgbaColor { name: "/set23/2", h: 11, s: 155, v: 252, r: 252, g: 141, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set23/3", h: 156, s: 77, v: 203, r: 141, g: 160, b: 203, a: 255 },
-    HsvRgbaColor { name: "/set24/1", h: 114, s: 120, v: 194, r: 102, g: 194, b: 165, a: 255 },
-    HsvRgbaColor { name: "/set24/2", h: 11, s: 155, v: 252, r: 252, g: 141, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set24/3", h: 156, s: 77, v: 203, r: 141, g: 160, b: 203, a: 255 },
-    HsvRgbaColor { name: "/set24/4", h: 228, s: 102, v: 231, r: 231, g: 138, b: 195, a: 255 },
-    HsvRgbaColor { name: "/set25/1", h: 114, s: 120, v: 194, r: 102, g: 194, b: 165, a: 255 },
-    HsvRgbaColor { name: "/set25/2", h: 11, s: 155, v: 252, r: 252, g: 141, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set25/3", h: 156, s: 77, v: 203, r: 141, g: 160, b: 203, a: 255 },
-    HsvRgbaColor { name: "/set25/4", h: 228, s: 102, v: 231, r: 231, g: 138, b: 195, a: 255 },
-    HsvRgbaColor { name: "/set25/5", h: 58, s: 155, v: 216, r: 166, g: 216, b: 84, a: 255 },
-    HsvRgbaColor { name: "/set26/1", h: 114, s: 120, v: 194, r: 102, g: 194, b: 165, a: 255 },
-    HsvRgbaColor { name: "/set26/2", h: 11, s: 155, v: 252, r: 252, g: 141, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set26/3", h: 156, s: 77, v: 203, r: 141, g: 160, b: 203, a: 255 },
-    HsvRgbaColor { name: "/set26/4", h: 228, s: 102, v: 231, r: 231, g: 138, b: 195, a: 255 },
-    HsvRgbaColor { name: "/set26/5", h: 58, s: 155, v: 216, r: 166, g: 216, b: 84, a: 255 },
-    HsvRgbaColor { name: "/set26/6", h: 34, s: 208, v: 255, r: 255, g: 217, b: 47, a: 255 },
-    HsvRgbaColor { name: "/set27/1", h: 114, s: 120, v: 194, r: 102, g: 194, b: 165, a: 255 },
-    HsvRgbaColor { name: "/set27/2", h: 11, s: 155, v: 252, r: 252, g: 141, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set27/3", h: 156, s: 77, v: 203, r: 141, g: 160, b: 203, a: 255 },
-    HsvRgbaColor { name: "/set27/4", h: 228, s: 102, v: 231, r: 231, g: 138, b: 195, a: 255 },
-    HsvRgbaColor { name: "/set27/5", h: 58, s: 155, v: 216, r: 166, g: 216, b: 84, a: 255 },
-    HsvRgbaColor { name: "/set27/6", h: 34, s: 208, v: 255, r: 255, g: 217, b: 47, a: 255 },
-    HsvRgbaColor { name: "/set27/7", h: 25, s: 90, v: 229, r: 229, g: 196, b: 148, a: 255 },
-    HsvRgbaColor { name: "/set28/1", h: 114, s: 120, v: 194, r: 102, g: 194, b: 165, a: 255 },
-    HsvRgbaColor { name: "/set28/2", h: 11, s: 155, v: 252, r: 252, g: 141, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set28/3", h: 156, s: 77, v: 203, r: 141, g: 160, b: 203, a: 255 },
-    HsvRgbaColor { name: "/set28/4", h: 228, s: 102, v: 231, r: 231, g: 138, b: 195, a: 255 },
-    HsvRgbaColor { name: "/set28/5", h: 58, s: 155, v: 216, r: 166, g: 216, b: 84, a: 255 },
-    HsvRgbaColor { name: "/set28/6", h: 34, s: 208, v: 255, r: 255, g: 217, b: 47, a: 255 },
-    HsvRgbaColor { name: "/set28/7", h: 25, s: 90, v: 229, r: 229, g: 196, b: 148, a: 255 },
-    HsvRgbaColor { name: "/set28/8", h: 0, s: 0, v: 179, r: 179, g: 179, b: 179, a: 255 },
-    HsvRgbaColor { name: "/set310/1", h: 120, s: 84, v: 211, r: 141, g: 211, b: 199, a: 255 },
-    HsvRgbaColor { name: "/set310/10", h: 211, s: 82, v: 189, r: 188, g: 128, b: 189, a: 255 },
-    HsvRgbaColor { name: "/set310/2", h: 42, s: 76, v: 255, r: 255, g: 255, b: 179, a: 255 },
-    HsvRgbaColor { name: "/set310/3", h: 175, s: 37, v: 218, r: 190, g: 186, b: 218, a: 255 },
-    HsvRgbaColor { name: "/set310/4", h: 4, s: 139, v: 251, r: 251, g: 128, b: 114, a: 255 },
-    HsvRgbaColor { name: "/set310/5", h: 144, s: 100, v: 211, r: 128, g: 177, b: 211, a: 255 },
-    HsvRgbaColor { name: "/set310/6", h: 22, s: 156, v: 253, r: 253, g: 180, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set310/7", h: 58, s: 134, v: 222, r: 179, g: 222, b: 105, a: 255 },
-    HsvRgbaColor { name: "/set310/8", h: 233, s: 47, v: 252, r: 252, g: 205, b: 229, a: 255 },
-    HsvRgbaColor { name: "/set310/9", h: 0, s: 0, v: 217, r: 217, g: 217, b: 217, a: 255 },
-    HsvRgbaColor { name: "/set311/1", h: 120, s: 84, v: 211, r: 141, g: 211, b: 199, a: 255 },
-    HsvRgbaColor { name: "/set311/10", h: 211, s: 82, v: 189, r: 188, g: 128, b: 189, a: 255 },
-    HsvRgbaColor { name: "/set311/11", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/set311/2", h: 42, s: 76, v: 255, r: 255, g: 255, b: 179, a: 255 },
-    HsvRgbaColor { name: "/set311/3", h: 175, s: 37, v: 218, r: 190, g: 186, b: 218, a: 255 },
-    HsvRgbaColor { name: "/set311/4", h: 4, s: 139, v: 251, r: 251, g: 128, b: 114, a: 255 },
-    HsvRgbaColor { name: "/set311/5", h: 144, s: 100, v: 211, r: 128, g: 177, b: 211, a: 255 },
-    HsvRgbaColor { name: "/set311/6", h: 22, s: 156, v: 253, r: 253, g: 180, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set311/7", h: 58, s: 134, v: 222, r: 179, g: 222, b: 105, a: 255 },
-    HsvRgbaColor { name: "/set311/8", h: 233, s: 47, v: 252, r: 252, g: 205, b: 229, a: 255 },
-    HsvRgbaColor { name: "/set311/9", h: 0, s: 0, v: 217, r: 217, g: 217, b: 217, a: 255 },
-    HsvRgbaColor { name: "/set312/1", h: 120, s: 84, v: 211, r: 141, g: 211, b: 199, a: 255 },
-    HsvRgbaColor { name: "/set312/10", h: 211, s: 82, v: 189, r: 188, g: 128, b: 189, a: 255 },
-    HsvRgbaColor { name: "/set312/11", h: 77, s: 41, v: 235, r: 204, g: 235, b: 197, a: 255 },
-    HsvRgbaColor { name: "/set312/12", h: 37, s: 144, v: 255, r: 255, g: 237, b: 111, a: 255 },
-    HsvRgbaColor { name: "/set312/2", h: 42, s: 76, v: 255, r: 255, g: 255, b: 179, a: 255 },
-    HsvRgbaColor { name: "/set312/3", h: 175, s: 37, v: 218, r: 190, g: 186, b: 218, a: 255 },
-    HsvRgbaColor { name: "/set312/4", h: 4, s: 139, v: 251, r: 251, g: 128, b: 114, a: 255 },
-    HsvRgbaColor { name: "/set312/5", h: 144, s: 100, v: 211, r: 128, g: 177, b: 211, a: 255 },
-    HsvRgbaColor { name: "/set312/6", h: 22, s: 156, v: 253, r: 253, g: 180, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set312/7", h: 58, s: 134, v: 222, r: 179, g: 222, b: 105, a: 255 },
-    HsvRgbaColor { name: "/set312/8", h: 233, s: 47, v: 252, r: 252, g: 205, b: 229, a: 255 },
-    HsvRgbaColor { name: "/set312/9", h: 0, s: 0, v: 217, r: 217, g: 217, b: 217, a: 255 },
-    HsvRgbaColor { name: "/set33/1", h: 120, s: 84, v: 211, r: 141, g: 211, b: 199, a: 255 },
-    HsvRgbaColor { name: "/set33/2", h: 42, s: 76, v: 255, r: 255, g: 255, b: 179, a: 255 },
-    HsvRgbaColor { name: "/set33/3", h: 175, s: 37, v: 218, r: 190, g: 186, b: 218, a: 255 },
-    HsvRgbaColor { name: "/set34/1", h: 120, s: 84, v: 211, r: 141, g: 211, b: 199, a: 255 },
-    HsvRgbaColor { name: "/set34/2", h: 42, s: 76, v: 255, r: 255, g: 255, b: 179, a: 255 },
-    HsvRgbaColor { name: "/set34/3", h: 175, s: 37, v: 218, r: 190, g: 186, b: 218, a: 255 },
-    HsvRgbaColor { name: "/set34/4", h: 4, s: 139, v: 251, r: 251, g: 128, b: 114, a: 255 },
-    HsvRgbaColor { name: "/set35/1", h: 120, s: 84, v: 211, r: 141, g: 211, b: 199, a: 255 },
-    HsvRgbaColor { name: "/set35/2", h: 42, s: 76, v: 255, r: 255, g: 255, b: 179, a: 255 },
-    HsvRgbaColor { name: "/set35/3", h: 175, s: 37, v: 218, r: 190, g: 186, b: 218, a: 255 },
-    HsvRgbaColor { name: "/set35/4", h: 4, s: 139, v: 251, r: 251, g: 128, b: 114, a: 255 },
-    HsvRgbaColor { name: "/set35/5", h: 144, s: 100, v: 211, r: 128, g: 177, b: 211, a: 255 },
-    HsvRgbaColor { name: "/set36/1", h: 120, s: 84, v: 211, r: 141, g: 211, b: 199, a: 255 },
-    HsvRgbaColor { name: "/set36/2", h: 42, s: 76, v: 255, r: 255, g: 255, b: 179, a: 255 },
-    HsvRgbaColor { name: "/set36/3", h: 175, s: 37, v: 218, r: 190, g: 186, b: 218, a: 255 },
-    HsvRgbaColor { name: "/set36/4", h: 4, s: 139, v: 251, r: 251, g: 128, b: 114, a: 255 },
-    HsvRgbaColor { name: "/set36/5", h: 144, s: 100, v: 211, r: 128, g: 177, b: 211, a: 255 },
-    HsvRgbaColor { name: "/set36/6", h: 22, s: 156, v: 253, r: 253, g: 180, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set37/1", h: 120, s: 84, v: 211, r: 141, g: 211, b: 199, a: 255 },
-    HsvRgbaColor { name: "/set37/2", h: 42, s: 76, v: 255, r: 255, g: 255, b: 179, a: 255 },
-    HsvRgbaColor { name: "/set37/3", h: 175, s: 37, v: 218, r: 190, g: 186, b: 218, a: 255 },
-    HsvRgbaColor { name: "/set37/4", h: 4, s: 139, v: 251, r: 251, g: 128, b: 114, a: 255 },
-    HsvRgbaColor { name: "/set37/5", h: 144, s: 100, v: 211, r: 128, g: 177, b: 211, a: 255 },
-    HsvRgbaColor { name: "/set37/6", h: 22, s: 156, v: 253, r: 253, g: 180, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set37/7", h: 58, s: 134, v: 222, r: 179, g: 222, b: 105, a: 255 },
-    HsvRgbaColor { name: "/set38/1", h: 120, s: 84, v: 211, r: 141, g: 211, b: 199, a: 255 },
-    HsvRgbaColor { name: "/set38/2", h: 42, s: 76, v: 255, r: 255, g: 255, b: 179, a: 255 },
-    HsvRgbaColor { name: "/set38/3", h: 175, s: 37, v: 218, r: 190, g: 186, b: 218, a: 255 },
-    HsvRgbaColor { name: "/set38/4", h: 4, s: 139, v: 251, r: 251, g: 128, b: 114, a: 255 },
-    HsvRgbaColor { name: "/set38/5", h: 144, s: 100, v: 211, r: 128, g: 177, b: 211, a: 255 },
-    HsvRgbaColor { name: "/set38/6", h: 22, s: 156, v: 253, r: 253, g: 180, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set38/7", h: 58, s: 134, v: 222, r: 179, g: 222, b: 105, a: 255 },
-    HsvRgbaColor { name: "/set38/8", h: 233, s: 47, v: 252, r: 252, g: 205, b: 229, a: 255 },
-    HsvRgbaColor { name: "/set39/1", h: 120, s: 84, v: 211, r: 141, g: 211, b: 199, a: 255 },
-    HsvRgbaColor { name: "/set39/2", h: 42, s: 76, v: 255, r: 255, g: 255, b: 179, a: 255 },
-    HsvRgbaColor { name: "/set39/3", h: 175, s: 37, v: 218, r: 190, g: 186, b: 218, a: 255 },
-    HsvRgbaColor { name: "/set39/4", h: 4, s: 139, v: 251, r: 251, g: 128, b: 114, a: 255 },
-    HsvRgbaColor { name: "/set39/5", h: 144, s: 100, v: 211, r: 128, g: 177, b: 211, a: 255 },
-    HsvRgbaColor { name: "/set39/6", h: 22, s: 156, v: 253, r: 253, g: 180, b: 98, a: 255 },
-    HsvRgbaColor { name: "/set39/7", h: 58, s: 134, v: 222, r: 179, g: 222, b: 105, a: 255 },
-    HsvRgbaColor { name: "/set39/8", h: 233, s: 47, v: 252, r: 252, g: 205, b: 229, a: 255 },
-    HsvRgbaColor { name: "/set39/9", h: 0, s: 0, v: 217, r: 217, g: 217, b: 217, a: 255 },
-    HsvRgbaColor { name: "/spectral10/1", h: 237, s: 253, v: 158, r: 158, g: 1, b: 66, a: 255 },
-    HsvRgbaColor { name: "/spectral10/10", h: 177, s: 130, v: 162, r: 94, g: 79, b: 162, a: 255 },
-    HsvRgbaColor { name: "/spectral10/2", h: 250, s: 180, v: 213, r: 213, g: 62, b: 79, a: 255 },
-    HsvRgbaColor { name: "/spectral10/3", h: 10, s: 184, v: 244, r: 244, g: 109, b: 67, a: 255 },
-    HsvRgbaColor { name: "/spectral10/4", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/spectral10/5", h: 31, s: 115, v: 254, r: 254, g: 224, b: 139, a: 255 },
-    HsvRgbaColor { name: "/spectral10/6", h: 49, s: 96, v: 245, r: 230, g: 245, b: 152, a: 255 },
-    HsvRgbaColor { name: "/spectral10/7", h: 79, s: 65, v: 221, r: 171, g: 221, b: 164, a: 255 },
-    HsvRgbaColor { name: "/spectral10/8", h: 114, s: 120, v: 194, r: 102, g: 194, b: 165, a: 255 },
-    HsvRgbaColor { name: "/spectral10/9", h: 143, s: 187, v: 189, r: 50, g: 136, b: 189, a: 255 },
-    HsvRgbaColor { name: "/spectral11/1", h: 237, s: 253, v: 158, r: 158, g: 1, b: 66, a: 255 },
-    HsvRgbaColor { name: "/spectral11/10", h: 143, s: 187, v: 189, r: 50, g: 136, b: 189, a: 255 },
-    HsvRgbaColor { name: "/spectral11/11", h: 177, s: 130, v: 162, r: 94, g: 79, b: 162, a: 255 },
-    HsvRgbaColor { name: "/spectral11/2", h: 250, s: 180, v: 213, r: 213, g: 62, b: 79, a: 255 },
-    HsvRgbaColor { name: "/spectral11/3", h: 10, s: 184, v: 244, r: 244, g: 109, b: 67, a: 255 },
-    HsvRgbaColor { name: "/spectral11/4", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/spectral11/5", h: 31, s: 115, v: 254, r: 254, g: 224, b: 139, a: 255 },
-    HsvRgbaColor { name: "/spectral11/6", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/spectral11/7", h: 49, s: 96, v: 245, r: 230, g: 245, b: 152, a: 255 },
-    HsvRgbaColor { name: "/spectral11/8", h: 79, s: 65, v: 221, r: 171, g: 221, b: 164, a: 255 },
-    HsvRgbaColor { name: "/spectral11/9", h: 114, s: 120, v: 194, r: 102, g: 194, b: 165, a: 255 },
-    HsvRgbaColor { name: "/spectral3/1", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/spectral3/2", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/spectral3/3", h: 81, s: 77, v: 213, r: 153, g: 213, b: 148, a: 255 },
-    HsvRgbaColor { name: "/spectral4/1", h: 254, s: 225, v: 215, r: 215, g: 25, b: 28, a: 255 },
-    HsvRgbaColor { name: "/spectral4/2", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/spectral4/3", h: 79, s: 65, v: 221, r: 171, g: 221, b: 164, a: 255 },
-    HsvRgbaColor { name: "/spectral4/4", h: 143, s: 196, v: 186, r: 43, g: 131, b: 186, a: 255 },
-    HsvRgbaColor { name: "/spectral5/1", h: 254, s: 225, v: 215, r: 215, g: 25, b: 28, a: 255 },
-    HsvRgbaColor { name: "/spectral5/2", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/spectral5/3", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/spectral5/4", h: 79, s: 65, v: 221, r: 171, g: 221, b: 164, a: 255 },
-    HsvRgbaColor { name: "/spectral5/5", h: 143, s: 196, v: 186, r: 43, g: 131, b: 186, a: 255 },
-    HsvRgbaColor { name: "/spectral6/1", h: 250, s: 180, v: 213, r: 213, g: 62, b: 79, a: 255 },
-    HsvRgbaColor { name: "/spectral6/2", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/spectral6/3", h: 31, s: 115, v: 254, r: 254, g: 224, b: 139, a: 255 },
-    HsvRgbaColor { name: "/spectral6/4", h: 49, s: 96, v: 245, r: 230, g: 245, b: 152, a: 255 },
-    HsvRgbaColor { name: "/spectral6/5", h: 81, s: 77, v: 213, r: 153, g: 213, b: 148, a: 255 },
-    HsvRgbaColor { name: "/spectral6/6", h: 143, s: 187, v: 189, r: 50, g: 136, b: 189, a: 255 },
-    HsvRgbaColor { name: "/spectral7/1", h: 250, s: 180, v: 213, r: 213, g: 62, b: 79, a: 255 },
-    HsvRgbaColor { name: "/spectral7/2", h: 13, s: 164, v: 252, r: 252, g: 141, b: 89, a: 255 },
-    HsvRgbaColor { name: "/spectral7/3", h: 31, s: 115, v: 254, r: 254, g: 224, b: 139, a: 255 },
-    HsvRgbaColor { name: "/spectral7/4", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/spectral7/5", h: 49, s: 96, v: 245, r: 230, g: 245, b: 152, a: 255 },
-    HsvRgbaColor { name: "/spectral7/6", h: 81, s: 77, v: 213, r: 153, g: 213, b: 148, a: 255 },
-    HsvRgbaColor { name: "/spectral7/7", h: 143, s: 187, v: 189, r: 50, g: 136, b: 189, a: 255 },
-    HsvRgbaColor { name: "/spectral8/1", h: 250, s: 180, v: 213, r: 213, g: 62, b: 79, a: 255 },
-    HsvRgbaColor { name: "/spectral8/2", h: 10, s: 184, v: 244, r: 244, g: 109, b: 67, a: 255 },
-    HsvRgbaColor { name: "/spectral8/3", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/spectral8/4", h: 31, s: 115, v: 254, r: 254, g: 224, b: 139, a: 255 },
-    HsvRgbaColor { name: "/spectral8/5", h: 49, s: 96, v: 245, r: 230, g: 245, b: 152, a: 255 },
-    HsvRgbaColor { name: "/spectral8/6", h: 79, s: 65, v: 221, r: 171, g: 221, b: 164, a: 255 },
-    HsvRgbaColor { name: "/spectral8/7", h: 114, s: 120, v: 194, r: 102, g: 194, b: 165, a: 255 },
-    HsvRgbaColor { name: "/spectral8/8", h: 143, s: 187, v: 189, r: 50, g: 136, b: 189, a: 255 },
-    HsvRgbaColor { name: "/spectral9/1", h: 250, s: 180, v: 213, r: 213, g: 62, b: 79, a: 255 },
-    HsvRgbaColor { name: "/spectral9/2", h: 10, s: 184, v: 244, r: 244, g: 109, b: 67, a: 255 },
-    HsvRgbaColor { name: "/spectral9/3", h: 20, s: 157, v: 253, r: 253, g: 174, b: 97, a: 255 },
-    HsvRgbaColor { name: "/spectral9/4", h: 31, s: 115, v: 254, r: 254, g: 224, b: 139, a: 255 },
-    HsvRgbaColor { name: "/spectral9/5", h: 42, s: 64, v: 255, r: 255, g: 255, b: 191, a: 255 },
-    HsvRgbaColor { name: "/spectral9/6", h: 49, s: 96, v: 245, r: 230, g: 245, b: 152, a: 255 },
-    HsvRgbaColor { name: "/spectral9/7", h: 79, s: 65, v: 221, r: 171, g: 221, b: 164, a: 255 },
-    HsvRgbaColor { name: "/spectral9/8", h: 114, s: 120, v: 194, r: 102, g: 194, b: 165, a: 255 },
-    HsvRgbaColor { name: "/spectral9/9", h: 143, s: 187, v: 189, r: 50, g: 136, b: 189, a: 255 },
-    HsvRgbaColor { name: "/svg/aliceblue", h: 147, s: 15, v: 255, r: 240, g: 248, b: 255, a: 255 },
-    HsvRgbaColor { name: "/svg/antiquewhite", h: 24, s: 35, v: 250, r: 250, g: 235, b: 215, a: 255 },
-    HsvRgbaColor { name: "/svg/aqua", h: 127, s: 255, v: 255, r: 0, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "/svg/aquamarine", h: 113, s: 128, v: 255, r: 127, g: 255, b: 212, a: 255 },
-    HsvRgbaColor { name: "/svg/azure", h: 127, s: 15, v: 255, r: 240, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "/svg/beige", h: 42, s: 26, v: 245, r: 245, g: 245, b: 220, a: 255 },
-    HsvRgbaColor { name: "/svg/bisque", h: 23, s: 58, v: 255, r: 255, g: 228, b: 196, a: 255 },
-    HsvRgbaColor { name: "/svg/black", h: 0, s: 0, v: 0, r: 0, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/blanchedalmond", h: 25, s: 49, v: 255, r: 255, g: 235, b: 205, a: 255 },
-    HsvRgbaColor { name: "/svg/blue", h: 170, s: 255, v: 255, r: 0, g: 0, b: 255, a: 255 },
-    HsvRgbaColor { name: "/svg/blueviolet", h: 192, s: 206, v: 226, r: 138, g: 43, b: 226, a: 255 },
-    HsvRgbaColor { name: "/svg/brown", h: 0, s: 190, v: 165, r: 165, g: 42, b: 42, a: 255 },
-    HsvRgbaColor { name: "/svg/burlywood", h: 23, s: 99, v: 222, r: 222, g: 184, b: 135, a: 255 },
-    HsvRgbaColor { name: "/svg/cadetblue", h: 128, s: 103, v: 160, r: 95, g: 158, b: 160, a: 255 },
-    HsvRgbaColor { name: "/svg/chartreuse", h: 63, s: 255, v: 255, r: 127, g: 255, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/chocolate", h: 17, s: 218, v: 210, r: 210, g: 105, b: 30, a: 255 },
-    HsvRgbaColor { name: "/svg/coral", h: 11, s: 175, v: 255, r: 255, g: 127, b: 80, a: 255 },
-    HsvRgbaColor { name: "/svg/cornflowerblue", h: 154, s: 147, v: 237, r: 100, g: 149, b: 237, a: 255 },
-    HsvRgbaColor { name: "/svg/cornsilk", h: 33, s: 34, v: 255, r: 255, g: 248, b: 220, a: 255 },
-    HsvRgbaColor { name: "/svg/crimson", h: 246, s: 231, v: 220, r: 220, g: 20, b: 60, a: 255 },
-    HsvRgbaColor { name: "/svg/cyan", h: 127, s: 255, v: 255, r: 0, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "/svg/darkblue", h: 170, s: 255, v: 139, r: 0, g: 0, b: 139, a: 255 },
-    HsvRgbaColor { name: "/svg/darkcyan", h: 127, s: 255, v: 139, r: 0, g: 139, b: 139, a: 255 },
-    HsvRgbaColor { name: "/svg/darkgoldenrod", h: 30, s: 239, v: 184, r: 184, g: 134, b: 11, a: 255 },
-    HsvRgbaColor { name: "/svg/darkgray", h: 0, s: 0, v: 169, r: 169, g: 169, b: 169, a: 255 },
-    HsvRgbaColor { name: "/svg/darkgreen", h: 85, s: 255, v: 100, r: 0, g: 100, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/darkgrey", h: 0, s: 0, v: 169, r: 169, g: 169, b: 169, a: 255 },
-    HsvRgbaColor { name: "/svg/darkkhaki", h: 39, s: 110, v: 189, r: 189, g: 183, b: 107, a: 255 },
-    HsvRgbaColor { name: "/svg/darkmagenta", h: 212, s: 255, v: 139, r: 139, g: 0, b: 139, a: 255 },
-    HsvRgbaColor { name: "/svg/darkolivegreen", h: 58, s: 142, v: 107, r: 85, g: 107, b: 47, a: 255 },
-    HsvRgbaColor { name: "/svg/darkorange", h: 23, s: 255, v: 255, r: 255, g: 140, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/darkorchid", h: 198, s: 192, v: 204, r: 153, g: 50, b: 204, a: 255 },
-    HsvRgbaColor { name: "/svg/darkred", h: 0, s: 255, v: 139, r: 139, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/darksalmon", h: 10, s: 121, v: 233, r: 233, g: 150, b: 122, a: 255 },
-    HsvRgbaColor { name: "/svg/darkseagreen", h: 85, s: 61, v: 188, r: 143, g: 188, b: 143, a: 255 },
-    HsvRgbaColor { name: "/svg/darkslateblue", h: 175, s: 143, v: 139, r: 72, g: 61, b: 139, a: 255 },
-    HsvRgbaColor { name: "/svg/darkslategray", h: 127, s: 103, v: 79, r: 47, g: 79, b: 79, a: 255 },
-    HsvRgbaColor { name: "/svg/darkslategrey", h: 127, s: 103, v: 79, r: 47, g: 79, b: 79, a: 255 },
-    HsvRgbaColor { name: "/svg/darkturquoise", h: 128, s: 255, v: 209, r: 0, g: 206, b: 209, a: 255 },
-    HsvRgbaColor { name: "/svg/darkviolet", h: 199, s: 255, v: 211, r: 148, g: 0, b: 211, a: 255 },
-    HsvRgbaColor { name: "/svg/deeppink", h: 232, s: 235, v: 255, r: 255, g: 20, b: 147, a: 255 },
-    HsvRgbaColor { name: "/svg/deepskyblue", h: 138, s: 255, v: 255, r: 0, g: 191, b: 255, a: 255 },
-    HsvRgbaColor { name: "/svg/dimgray", h: 0, s: 0, v: 105, r: 105, g: 105, b: 105, a: 255 },
-    HsvRgbaColor { name: "/svg/dimgrey", h: 0, s: 0, v: 105, r: 105, g: 105, b: 105, a: 255 },
-    HsvRgbaColor { name: "/svg/dodgerblue", h: 148, s: 225, v: 255, r: 30, g: 144, b: 255, a: 255 },
-    HsvRgbaColor { name: "/svg/firebrick", h: 0, s: 206, v: 178, r: 178, g: 34, b: 34, a: 255 },
-    HsvRgbaColor { name: "/svg/floralwhite", h: 28, s: 15, v: 255, r: 255, g: 250, b: 240, a: 255 },
-    HsvRgbaColor { name: "/svg/forestgreen", h: 85, s: 192, v: 139, r: 34, g: 139, b: 34, a: 255 },
-    HsvRgbaColor { name: "/svg/fuchsia", h: 212, s: 255, v: 255, r: 255, g: 0, b: 255, a: 255 },
-    HsvRgbaColor { name: "/svg/gainsboro", h: 0, s: 0, v: 220, r: 220, g: 220, b: 220, a: 255 },
-    HsvRgbaColor { name: "/svg/ghostwhite", h: 170, s: 7, v: 255, r: 248, g: 248, b: 255, a: 255 },
-    HsvRgbaColor { name: "/svg/gold", h: 35, s: 255, v: 255, r: 255, g: 215, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/goldenrod", h: 30, s: 217, v: 218, r: 218, g: 165, b: 32, a: 255 },
-    HsvRgbaColor { name: "/svg/gray", h: 0, s: 0, v: 128, r: 128, g: 128, b: 128, a: 255 },
-    HsvRgbaColor { name: "/svg/green", h: 85, s: 255, v: 128, r: 0, g: 128, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/greenyellow", h: 59, s: 208, v: 255, r: 173, g: 255, b: 47, a: 255 },
-    HsvRgbaColor { name: "/svg/grey", h: 0, s: 0, v: 128, r: 128, g: 128, b: 128, a: 255 },
-    HsvRgbaColor { name: "/svg/honeydew", h: 85, s: 15, v: 255, r: 240, g: 255, b: 240, a: 255 },
-    HsvRgbaColor { name: "/svg/hotpink", h: 233, s: 150, v: 255, r: 255, g: 105, b: 180, a: 255 },
-    HsvRgbaColor { name: "/svg/indianred", h: 0, s: 140, v: 205, r: 205, g: 92, b: 92, a: 255 },
-    HsvRgbaColor { name: "/svg/indigo", h: 194, s: 255, v: 130, r: 75, g: 0, b: 130, a: 255 },
-    HsvRgbaColor { name: "/svg/ivory", h: 42, s: 15, v: 255, r: 255, g: 255, b: 240, a: 255 },
-    HsvRgbaColor { name: "/svg/khaki", h: 38, s: 106, v: 240, r: 240, g: 230, b: 140, a: 255 },
-    HsvRgbaColor { name: "/svg/lavender", h: 170, s: 20, v: 250, r: 230, g: 230, b: 250, a: 255 },
-    HsvRgbaColor { name: "/svg/lavenderblush", h: 240, s: 15, v: 255, r: 255, g: 240, b: 245, a: 255 },
-    HsvRgbaColor { name: "/svg/lawngreen", h: 64, s: 255, v: 252, r: 124, g: 252, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/lemonchiffon", h: 38, s: 49, v: 255, r: 255, g: 250, b: 205, a: 255 },
-    HsvRgbaColor { name: "/svg/lightblue", h: 137, s: 63, v: 230, r: 173, g: 216, b: 230, a: 255 },
-    HsvRgbaColor { name: "/svg/lightcoral", h: 0, s: 119, v: 240, r: 240, g: 128, b: 128, a: 255 },
-    HsvRgbaColor { name: "/svg/lightcyan", h: 127, s: 31, v: 255, r: 224, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "/svg/lightgoldenrodyellow", h: 42, s: 40, v: 250, r: 250, g: 250, b: 210, a: 255 },
-    HsvRgbaColor { name: "/svg/lightgray", h: 0, s: 0, v: 211, r: 211, g: 211, b: 211, a: 255 },
-    HsvRgbaColor { name: "/svg/lightgreen", h: 85, s: 100, v: 238, r: 144, g: 238, b: 144, a: 255 },
-    HsvRgbaColor { name: "/svg/lightgrey", h: 0, s: 0, v: 211, r: 211, g: 211, b: 211, a: 255 },
-    HsvRgbaColor { name: "/svg/lightpink", h: 248, s: 73, v: 255, r: 255, g: 182, b: 193, a: 255 },
-    HsvRgbaColor { name: "/svg/lightsalmon", h: 12, s: 132, v: 255, r: 255, g: 160, b: 122, a: 255 },
-    HsvRgbaColor { name: "/svg/lightseagreen", h: 125, s: 209, v: 178, r: 32, g: 178, b: 170, a: 255 },
-    HsvRgbaColor { name: "/svg/lightskyblue", h: 143, s: 117, v: 250, r: 135, g: 206, b: 250, a: 255 },
-    HsvRgbaColor { name: "/svg/lightslategray", h: 148, s: 56, v: 153, r: 119, g: 136, b: 153, a: 255 },
-    HsvRgbaColor { name: "/svg/lightslategrey", h: 148, s: 56, v: 153, r: 119, g: 136, b: 153, a: 255 },
-    HsvRgbaColor { name: "/svg/lightsteelblue", h: 151, s: 52, v: 222, r: 176, g: 196, b: 222, a: 255 },
-    HsvRgbaColor { name: "/svg/lightyellow", h: 42, s: 31, v: 255, r: 255, g: 255, b: 224, a: 255 },
-    HsvRgbaColor { name: "/svg/lime", h: 85, s: 255, v: 255, r: 0, g: 255, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/limegreen", h: 85, s: 192, v: 205, r: 50, g: 205, b: 50, a: 255 },
-    HsvRgbaColor { name: "/svg/linen", h: 21, s: 20, v: 250, r: 250, g: 240, b: 230, a: 255 },
-    HsvRgbaColor { name: "/svg/magenta", h: 212, s: 255, v: 255, r: 255, g: 0, b: 255, a: 255 },
-    HsvRgbaColor { name: "/svg/maroon", h: 0, s: 255, v: 128, r: 128, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/mediumaquamarine", h: 113, s: 128, v: 205, r: 102, g: 205, b: 170, a: 255 },
-    HsvRgbaColor { name: "/svg/mediumblue", h: 170, s: 255, v: 205, r: 0, g: 0, b: 205, a: 255 },
-    HsvRgbaColor { name: "/svg/mediumorchid", h: 204, s: 152, v: 211, r: 186, g: 85, b: 211, a: 255 },
-    HsvRgbaColor { name: "/svg/mediumpurple", h: 183, s: 124, v: 219, r: 147, g: 112, b: 219, a: 255 },
-    HsvRgbaColor { name: "/svg/mediumseagreen", h: 103, s: 169, v: 179, r: 60, g: 179, b: 113, a: 255 },
-    HsvRgbaColor { name: "/svg/mediumslateblue", h: 176, s: 143, v: 238, r: 123, g: 104, b: 238, a: 255 },
-    HsvRgbaColor { name: "/svg/mediumspringgreen", h: 111, s: 255, v: 250, r: 0, g: 250, b: 154, a: 255 },
-    HsvRgbaColor { name: "/svg/mediumturquoise", h: 125, s: 167, v: 209, r: 72, g: 209, b: 204, a: 255 },
-    HsvRgbaColor { name: "/svg/mediumvioletred", h: 228, s: 228, v: 199, r: 199, g: 21, b: 133, a: 255 },
-    HsvRgbaColor { name: "/svg/midnightblue", h: 170, s: 198, v: 112, r: 25, g: 25, b: 112, a: 255 },
-    HsvRgbaColor { name: "/svg/mintcream", h: 106, s: 9, v: 255, r: 245, g: 255, b: 250, a: 255 },
-    HsvRgbaColor { name: "/svg/mistyrose", h: 4, s: 30, v: 255, r: 255, g: 228, b: 225, a: 255 },
-    HsvRgbaColor { name: "/svg/moccasin", h: 26, s: 73, v: 255, r: 255, g: 228, b: 181, a: 255 },
-    HsvRgbaColor { name: "/svg/navajowhite", h: 25, s: 81, v: 255, r: 255, g: 222, b: 173, a: 255 },
-    HsvRgbaColor { name: "/svg/navy", h: 170, s: 255, v: 128, r: 0, g: 0, b: 128, a: 255 },
-    HsvRgbaColor { name: "/svg/oldlace", h: 27, s: 23, v: 253, r: 253, g: 245, b: 230, a: 255 },
-    HsvRgbaColor { name: "/svg/olive", h: 42, s: 255, v: 128, r: 128, g: 128, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/olivedrab", h: 56, s: 192, v: 142, r: 107, g: 142, b: 35, a: 255 },
-    HsvRgbaColor { name: "/svg/orange", h: 27, s: 255, v: 255, r: 255, g: 165, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/orangered", h: 11, s: 255, v: 255, r: 255, g: 69, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/orchid", h: 214, s: 123, v: 218, r: 218, g: 112, b: 214, a: 255 },
-    HsvRgbaColor { name: "/svg/palegoldenrod", h: 38, s: 72, v: 238, r: 238, g: 232, b: 170, a: 255 },
-    HsvRgbaColor { name: "/svg/palegreen", h: 85, s: 100, v: 251, r: 152, g: 251, b: 152, a: 255 },
-    HsvRgbaColor { name: "/svg/paleturquoise", h: 127, s: 67, v: 238, r: 175, g: 238, b: 238, a: 255 },
-    HsvRgbaColor { name: "/svg/palevioletred", h: 241, s: 124, v: 219, r: 219, g: 112, b: 147, a: 255 },
-    HsvRgbaColor { name: "/svg/papayawhip", h: 26, s: 41, v: 255, r: 255, g: 239, b: 213, a: 255 },
-    HsvRgbaColor { name: "/svg/peachpuff", h: 20, s: 70, v: 255, r: 255, g: 218, b: 185, a: 255 },
-    HsvRgbaColor { name: "/svg/peru", h: 20, s: 176, v: 205, r: 205, g: 133, b: 63, a: 255 },
-    HsvRgbaColor { name: "/svg/pink", h: 247, s: 63, v: 255, r: 255, g: 192, b: 203, a: 255 },
-    HsvRgbaColor { name: "/svg/plum", h: 212, s: 70, v: 221, r: 221, g: 160, b: 221, a: 255 },
-    HsvRgbaColor { name: "/svg/powderblue", h: 132, s: 59, v: 230, r: 176, g: 224, b: 230, a: 255 },
-    HsvRgbaColor { name: "/svg/purple", h: 212, s: 255, v: 128, r: 128, g: 0, b: 128, a: 255 },
-    HsvRgbaColor { name: "/svg/red", h: 0, s: 255, v: 255, r: 255, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/rosybrown", h: 0, s: 61, v: 188, r: 188, g: 143, b: 143, a: 255 },
-    HsvRgbaColor { name: "/svg/royalblue", h: 159, s: 181, v: 225, r: 65, g: 105, b: 225, a: 255 },
-    HsvRgbaColor { name: "/svg/saddlebrown", h: 17, s: 220, v: 139, r: 139, g: 69, b: 19, a: 255 },
-    HsvRgbaColor { name: "/svg/salmon", h: 4, s: 138, v: 250, r: 250, g: 128, b: 114, a: 255 },
-    HsvRgbaColor { name: "/svg/sandybrown", h: 19, s: 154, v: 244, r: 244, g: 164, b: 96, a: 255 },
-    HsvRgbaColor { name: "/svg/seagreen", h: 103, s: 170, v: 139, r: 46, g: 139, b: 87, a: 255 },
-    HsvRgbaColor { name: "/svg/seashell", h: 17, s: 16, v: 255, r: 255, g: 245, b: 238, a: 255 },
-    HsvRgbaColor { name: "/svg/sienna", h: 13, s: 183, v: 160, r: 160, g: 82, b: 45, a: 255 },
-    HsvRgbaColor { name: "/svg/silver", h: 0, s: 0, v: 192, r: 192, g: 192, b: 192, a: 255 },
-    HsvRgbaColor { name: "/svg/skyblue", h: 139, s: 108, v: 235, r: 135, g: 206, b: 235, a: 255 },
-    HsvRgbaColor { name: "/svg/slateblue", h: 175, s: 143, v: 205, r: 106, g: 90, b: 205, a: 255 },
-    HsvRgbaColor { name: "/svg/slategray", h: 148, s: 56, v: 144, r: 112, g: 128, b: 144, a: 255 },
-    HsvRgbaColor { name: "/svg/slategrey", h: 148, s: 56, v: 144, r: 112, g: 128, b: 144, a: 255 },
-    HsvRgbaColor { name: "/svg/snow", h: 0, s: 5, v: 255, r: 255, g: 250, b: 250, a: 255 },
-    HsvRgbaColor { name: "/svg/springgreen", h: 106, s: 255, v: 255, r: 0, g: 255, b: 127, a: 255 },
-    HsvRgbaColor { name: "/svg/steelblue", h: 146, s: 155, v: 180, r: 70, g: 130, b: 180, a: 255 },
-    HsvRgbaColor { name: "/svg/tan", h: 24, s: 84, v: 210, r: 210, g: 180, b: 140, a: 255 },
-    HsvRgbaColor { name: "/svg/teal", h: 127, s: 255, v: 128, r: 0, g: 128, b: 128, a: 255 },
-    HsvRgbaColor { name: "/svg/thistle", h: 212, s: 29, v: 216, r: 216, g: 191, b: 216, a: 255 },
-    HsvRgbaColor { name: "/svg/tomato", h: 6, s: 184, v: 255, r: 255, g: 99, b: 71, a: 255 },
-    HsvRgbaColor { name: "/svg/turquoise", h: 123, s: 182, v: 224, r: 64, g: 224, b: 208, a: 255 },
-    HsvRgbaColor { name: "/svg/violet", h: 212, s: 115, v: 238, r: 238, g: 130, b: 238, a: 255 },
-    HsvRgbaColor { name: "/svg/wheat", h: 27, s: 68, v: 245, r: 245, g: 222, b: 179, a: 255 },
-    HsvRgbaColor { name: "/svg/white", h: 0, s: 0, v: 255, r: 255, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "/svg/whitesmoke", h: 0, s: 0, v: 245, r: 245, g: 245, b: 245, a: 255 },
-    HsvRgbaColor { name: "/svg/yellow", h: 42, s: 255, v: 255, r: 255, g: 255, b: 0, a: 255 },
-    HsvRgbaColor { name: "/svg/yellowgreen", h: 56, s: 192, v: 205, r: 154, g: 205, b: 50, a: 255 },
-    HsvRgbaColor { name: "/ylgn3/1", h: 45, s: 67, v: 252, r: 247, g: 252, b: 185, a: 255 },
-    HsvRgbaColor { name: "/ylgn3/2", h: 68, s: 91, v: 221, r: 173, g: 221, b: 142, a: 255 },
-    HsvRgbaColor { name: "/ylgn3/3", h: 98, s: 178, v: 163, r: 49, g: 163, b: 84, a: 255 },
-    HsvRgbaColor { name: "/ylgn4/1", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/ylgn4/2", h: 62, s: 85, v: 230, r: 194, g: 230, b: 153, a: 255 },
-    HsvRgbaColor { name: "/ylgn4/3", h: 85, s: 100, v: 198, r: 120, g: 198, b: 121, a: 255 },
-    HsvRgbaColor { name: "/ylgn4/4", h: 99, s: 187, v: 132, r: 35, g: 132, b: 67, a: 255 },
-    HsvRgbaColor { name: "/ylgn5/1", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/ylgn5/2", h: 62, s: 85, v: 230, r: 194, g: 230, b: 153, a: 255 },
-    HsvRgbaColor { name: "/ylgn5/3", h: 85, s: 100, v: 198, r: 120, g: 198, b: 121, a: 255 },
-    HsvRgbaColor { name: "/ylgn5/4", h: 98, s: 178, v: 163, r: 49, g: 163, b: 84, a: 255 },
-    HsvRgbaColor { name: "/ylgn5/5", h: 107, s: 255, v: 104, r: 0, g: 104, b: 55, a: 255 },
-    HsvRgbaColor { name: "/ylgn6/1", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/ylgn6/2", h: 55, s: 81, v: 240, r: 217, g: 240, b: 163, a: 255 },
-    HsvRgbaColor { name: "/ylgn6/3", h: 68, s: 91, v: 221, r: 173, g: 221, b: 142, a: 255 },
-    HsvRgbaColor { name: "/ylgn6/4", h: 85, s: 100, v: 198, r: 120, g: 198, b: 121, a: 255 },
-    HsvRgbaColor { name: "/ylgn6/5", h: 98, s: 178, v: 163, r: 49, g: 163, b: 84, a: 255 },
-    HsvRgbaColor { name: "/ylgn6/6", h: 107, s: 255, v: 104, r: 0, g: 104, b: 55, a: 255 },
-    HsvRgbaColor { name: "/ylgn7/1", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/ylgn7/2", h: 55, s: 81, v: 240, r: 217, g: 240, b: 163, a: 255 },
-    HsvRgbaColor { name: "/ylgn7/3", h: 68, s: 91, v: 221, r: 173, g: 221, b: 142, a: 255 },
-    HsvRgbaColor { name: "/ylgn7/4", h: 85, s: 100, v: 198, r: 120, g: 198, b: 121, a: 255 },
-    HsvRgbaColor { name: "/ylgn7/5", h: 96, s: 158, v: 171, r: 65, g: 171, b: 93, a: 255 },
-    HsvRgbaColor { name: "/ylgn7/6", h: 99, s: 187, v: 132, r: 35, g: 132, b: 67, a: 255 },
-    HsvRgbaColor { name: "/ylgn7/7", h: 108, s: 255, v: 90, r: 0, g: 90, b: 50, a: 255 },
-    HsvRgbaColor { name: "/ylgn8/1", h: 42, s: 25, v: 255, r: 255, g: 255, b: 229, a: 255 },
-    HsvRgbaColor { name: "/ylgn8/2", h: 45, s: 67, v: 252, r: 247, g: 252, b: 185, a: 255 },
-    HsvRgbaColor { name: "/ylgn8/3", h: 55, s: 81, v: 240, r: 217, g: 240, b: 163, a: 255 },
-    HsvRgbaColor { name: "/ylgn8/4", h: 68, s: 91, v: 221, r: 173, g: 221, b: 142, a: 255 },
-    HsvRgbaColor { name: "/ylgn8/5", h: 85, s: 100, v: 198, r: 120, g: 198, b: 121, a: 255 },
-    HsvRgbaColor { name: "/ylgn8/6", h: 96, s: 158, v: 171, r: 65, g: 171, b: 93, a: 255 },
-    HsvRgbaColor { name: "/ylgn8/7", h: 99, s: 187, v: 132, r: 35, g: 132, b: 67, a: 255 },
-    HsvRgbaColor { name: "/ylgn8/8", h: 108, s: 255, v: 90, r: 0, g: 90, b: 50, a: 255 },
-    HsvRgbaColor { name: "/ylgn9/1", h: 42, s: 25, v: 255, r: 255, g: 255, b: 229, a: 255 },
-    HsvRgbaColor { name: "/ylgn9/2", h: 45, s: 67, v: 252, r: 247, g: 252, b: 185, a: 255 },
-    HsvRgbaColor { name: "/ylgn9/3", h: 55, s: 81, v: 240, r: 217, g: 240, b: 163, a: 255 },
-    HsvRgbaColor { name: "/ylgn9/4", h: 68, s: 91, v: 221, r: 173, g: 221, b: 142, a: 255 },
-    HsvRgbaColor { name: "/ylgn9/5", h: 85, s: 100, v: 198, r: 120, g: 198, b: 121, a: 255 },
-    HsvRgbaColor { name: "/ylgn9/6", h: 96, s: 158, v: 171, r: 65, g: 171, b: 93, a: 255 },
-    HsvRgbaColor { name: "/ylgn9/7", h: 99, s: 187, v: 132, r: 35, g: 132, b: 67, a: 255 },
-    HsvRgbaColor { name: "/ylgn9/8", h: 107, s: 255, v: 104, r: 0, g: 104, b: 55, a: 255 },
-    HsvRgbaColor { name: "/ylgn9/9", h: 110, s: 255, v: 69, r: 0, g: 69, b: 41, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu3/1", h: 49, s: 73, v: 248, r: 237, g: 248, b: 177, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu3/2", h: 117, s: 97, v: 205, r: 127, g: 205, b: 187, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu3/3", h: 144, s: 194, v: 184, r: 44, g: 127, b: 184, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu4/1", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu4/2", h: 99, s: 66, v: 218, r: 161, g: 218, b: 180, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu4/3", h: 132, s: 170, v: 196, r: 65, g: 182, b: 196, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu4/4", h: 150, s: 203, v: 168, r: 34, g: 94, b: 168, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu5/1", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu5/2", h: 99, s: 66, v: 218, r: 161, g: 218, b: 180, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu5/3", h: 132, s: 170, v: 196, r: 65, g: 182, b: 196, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu5/4", h: 144, s: 194, v: 184, r: 44, g: 127, b: 184, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu5/5", h: 164, s: 191, v: 148, r: 37, g: 52, b: 148, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu6/1", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu6/2", h: 69, s: 58, v: 233, r: 199, g: 233, b: 180, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu6/3", h: 117, s: 97, v: 205, r: 127, g: 205, b: 187, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu6/4", h: 132, s: 170, v: 196, r: 65, g: 182, b: 196, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu6/5", h: 144, s: 194, v: 184, r: 44, g: 127, b: 184, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu6/6", h: 164, s: 191, v: 148, r: 37, g: 52, b: 148, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu7/1", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu7/2", h: 69, s: 58, v: 233, r: 199, g: 233, b: 180, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu7/3", h: 117, s: 97, v: 205, r: 127, g: 205, b: 187, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu7/4", h: 132, s: 170, v: 196, r: 65, g: 182, b: 196, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu7/5", h: 139, s: 216, v: 192, r: 29, g: 145, b: 192, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu7/6", h: 150, s: 203, v: 168, r: 34, g: 94, b: 168, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu7/7", h: 158, s: 231, v: 132, r: 12, g: 44, b: 132, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu8/1", h: 42, s: 38, v: 255, r: 255, g: 255, b: 217, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu8/2", h: 49, s: 73, v: 248, r: 237, g: 248, b: 177, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu8/3", h: 69, s: 58, v: 233, r: 199, g: 233, b: 180, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu8/4", h: 117, s: 97, v: 205, r: 127, g: 205, b: 187, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu8/5", h: 132, s: 170, v: 196, r: 65, g: 182, b: 196, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu8/6", h: 139, s: 216, v: 192, r: 29, g: 145, b: 192, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu8/7", h: 150, s: 203, v: 168, r: 34, g: 94, b: 168, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu8/8", h: 158, s: 231, v: 132, r: 12, g: 44, b: 132, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu9/1", h: 42, s: 38, v: 255, r: 255, g: 255, b: 217, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu9/2", h: 49, s: 73, v: 248, r: 237, g: 248, b: 177, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu9/3", h: 69, s: 58, v: 233, r: 199, g: 233, b: 180, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu9/4", h: 117, s: 97, v: 205, r: 127, g: 205, b: 187, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu9/5", h: 132, s: 170, v: 196, r: 65, g: 182, b: 196, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu9/6", h: 139, s: 216, v: 192, r: 29, g: 145, b: 192, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu9/7", h: 150, s: 203, v: 168, r: 34, g: 94, b: 168, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu9/8", h: 164, s: 191, v: 148, r: 37, g: 52, b: 148, a: 255 },
-    HsvRgbaColor { name: "/ylgnbu9/9", h: 158, s: 231, v: 88, r: 8, g: 29, b: 88, a: 255 },
-    HsvRgbaColor { name: "/ylorbr3/1", h: 37, s: 66, v: 255, r: 255, g: 247, b: 188, a: 255 },
-    HsvRgbaColor { name: "/ylorbr3/2", h: 28, s: 175, v: 254, r: 254, g: 196, b: 79, a: 255 },
-    HsvRgbaColor { name: "/ylorbr3/3", h: 16, s: 238, v: 217, r: 217, g: 95, b: 14, a: 255 },
-    HsvRgbaColor { name: "/ylorbr4/1", h: 42, s: 42, v: 255, r: 255, g: 255, b: 212, a: 255 },
-    HsvRgbaColor { name: "/ylorbr4/2", h: 28, s: 112, v: 254, r: 254, g: 217, b: 142, a: 255 },
-    HsvRgbaColor { name: "/ylorbr4/3", h: 22, s: 213, v: 254, r: 254, g: 153, b: 41, a: 255 },
-    HsvRgbaColor { name: "/ylorbr4/4", h: 15, s: 252, v: 204, r: 204, g: 76, b: 2, a: 255 },
-    HsvRgbaColor { name: "/ylorbr5/1", h: 42, s: 42, v: 255, r: 255, g: 255, b: 212, a: 255 },
-    HsvRgbaColor { name: "/ylorbr5/2", h: 28, s: 112, v: 254, r: 254, g: 217, b: 142, a: 255 },
-    HsvRgbaColor { name: "/ylorbr5/3", h: 22, s: 213, v: 254, r: 254, g: 153, b: 41, a: 255 },
-    HsvRgbaColor { name: "/ylorbr5/4", h: 16, s: 238, v: 217, r: 217, g: 95, b: 14, a: 255 },
-    HsvRgbaColor { name: "/ylorbr5/5", h: 13, s: 248, v: 153, r: 153, g: 52, b: 4, a: 255 },
-    HsvRgbaColor { name: "/ylorbr6/1", h: 42, s: 42, v: 255, r: 255, g: 255, b: 212, a: 255 },
-    HsvRgbaColor { name: "/ylorbr6/2", h: 31, s: 109, v: 254, r: 254, g: 227, b: 145, a: 255 },
-    HsvRgbaColor { name: "/ylorbr6/3", h: 28, s: 175, v: 254, r: 254, g: 196, b: 79, a: 255 },
-    HsvRgbaColor { name: "/ylorbr6/4", h: 22, s: 213, v: 254, r: 254, g: 153, b: 41, a: 255 },
-    HsvRgbaColor { name: "/ylorbr6/5", h: 16, s: 238, v: 217, r: 217, g: 95, b: 14, a: 255 },
-    HsvRgbaColor { name: "/ylorbr6/6", h: 13, s: 248, v: 153, r: 153, g: 52, b: 4, a: 255 },
-    HsvRgbaColor { name: "/ylorbr7/1", h: 42, s: 42, v: 255, r: 255, g: 255, b: 212, a: 255 },
-    HsvRgbaColor { name: "/ylorbr7/2", h: 31, s: 109, v: 254, r: 254, g: 227, b: 145, a: 255 },
-    HsvRgbaColor { name: "/ylorbr7/3", h: 28, s: 175, v: 254, r: 254, g: 196, b: 79, a: 255 },
-    HsvRgbaColor { name: "/ylorbr7/4", h: 22, s: 213, v: 254, r: 254, g: 153, b: 41, a: 255 },
-    HsvRgbaColor { name: "/ylorbr7/5", h: 18, s: 233, v: 236, r: 236, g: 112, b: 20, a: 255 },
-    HsvRgbaColor { name: "/ylorbr7/6", h: 15, s: 252, v: 204, r: 204, g: 76, b: 2, a: 255 },
-    HsvRgbaColor { name: "/ylorbr7/7", h: 12, s: 247, v: 140, r: 140, g: 45, b: 4, a: 255 },
-    HsvRgbaColor { name: "/ylorbr8/1", h: 42, s: 25, v: 255, r: 255, g: 255, b: 229, a: 255 },
-    HsvRgbaColor { name: "/ylorbr8/2", h: 37, s: 66, v: 255, r: 255, g: 247, b: 188, a: 255 },
-    HsvRgbaColor { name: "/ylorbr8/3", h: 31, s: 109, v: 254, r: 254, g: 227, b: 145, a: 255 },
-    HsvRgbaColor { name: "/ylorbr8/4", h: 28, s: 175, v: 254, r: 254, g: 196, b: 79, a: 255 },
-    HsvRgbaColor { name: "/ylorbr8/5", h: 22, s: 213, v: 254, r: 254, g: 153, b: 41, a: 255 },
-    HsvRgbaColor { name: "/ylorbr8/6", h: 18, s: 233, v: 236, r: 236, g: 112, b: 20, a: 255 },
-    HsvRgbaColor { name: "/ylorbr8/7", h: 15, s: 252, v: 204, r: 204, g: 76, b: 2, a: 255 },
-    HsvRgbaColor { name: "/ylorbr8/8", h: 12, s: 247, v: 140, r: 140, g: 45, b: 4, a: 255 },
-    HsvRgbaColor { name: "/ylorbr9/1", h: 42, s: 25, v: 255, r: 255, g: 255, b: 229, a: 255 },
-    HsvRgbaColor { name: "/ylorbr9/2", h: 37, s: 66, v: 255, r: 255, g: 247, b: 188, a: 255 },
-    HsvRgbaColor { name: "/ylorbr9/3", h: 31, s: 109, v: 254, r: 254, g: 227, b: 145, a: 255 },
-    HsvRgbaColor { name: "/ylorbr9/4", h: 28, s: 175, v: 254, r: 254, g: 196, b: 79, a: 255 },
-    HsvRgbaColor { name: "/ylorbr9/5", h: 22, s: 213, v: 254, r: 254, g: 153, b: 41, a: 255 },
-    HsvRgbaColor { name: "/ylorbr9/6", h: 18, s: 233, v: 236, r: 236, g: 112, b: 20, a: 255 },
-    HsvRgbaColor { name: "/ylorbr9/7", h: 15, s: 252, v: 204, r: 204, g: 76, b: 2, a: 255 },
-    HsvRgbaColor { name: "/ylorbr9/8", h: 13, s: 248, v: 153, r: 153, g: 52, b: 4, a: 255 },
-    HsvRgbaColor { name: "/ylorbr9/9", h: 13, s: 240, v: 102, r: 102, g: 37, b: 6, a: 255 },
-    HsvRgbaColor { name: "/ylorrd3/1", h: 34, s: 95, v: 255, r: 255, g: 237, b: 160, a: 255 },
-    HsvRgbaColor { name: "/ylorrd3/2", h: 24, s: 178, v: 254, r: 254, g: 178, b: 76, a: 255 },
-    HsvRgbaColor { name: "/ylorrd3/3", h: 5, s: 221, v: 240, r: 240, g: 59, b: 32, a: 255 },
-    HsvRgbaColor { name: "/ylorrd4/1", h: 42, s: 77, v: 255, r: 255, g: 255, b: 178, a: 255 },
-    HsvRgbaColor { name: "/ylorrd4/2", h: 29, s: 162, v: 254, r: 254, g: 204, b: 92, a: 255 },
-    HsvRgbaColor { name: "/ylorrd4/3", h: 17, s: 194, v: 253, r: 253, g: 141, b: 60, a: 255 },
-    HsvRgbaColor { name: "/ylorrd4/4", h: 254, s: 225, v: 227, r: 227, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/ylorrd5/1", h: 42, s: 77, v: 255, r: 255, g: 255, b: 178, a: 255 },
-    HsvRgbaColor { name: "/ylorrd5/2", h: 29, s: 162, v: 254, r: 254, g: 204, b: 92, a: 255 },
-    HsvRgbaColor { name: "/ylorrd5/3", h: 17, s: 194, v: 253, r: 253, g: 141, b: 60, a: 255 },
-    HsvRgbaColor { name: "/ylorrd5/4", h: 5, s: 221, v: 240, r: 240, g: 59, b: 32, a: 255 },
-    HsvRgbaColor { name: "/ylorrd5/5", h: 246, s: 255, v: 189, r: 189, g: 0, b: 38, a: 255 },
-    HsvRgbaColor { name: "/ylorrd6/1", h: 42, s: 77, v: 255, r: 255, g: 255, b: 178, a: 255 },
-    HsvRgbaColor { name: "/ylorrd6/2", h: 30, s: 136, v: 254, r: 254, g: 217, b: 118, a: 255 },
-    HsvRgbaColor { name: "/ylorrd6/3", h: 24, s: 178, v: 254, r: 254, g: 178, b: 76, a: 255 },
-    HsvRgbaColor { name: "/ylorrd6/4", h: 17, s: 194, v: 253, r: 253, g: 141, b: 60, a: 255 },
-    HsvRgbaColor { name: "/ylorrd6/5", h: 5, s: 221, v: 240, r: 240, g: 59, b: 32, a: 255 },
-    HsvRgbaColor { name: "/ylorrd6/6", h: 246, s: 255, v: 189, r: 189, g: 0, b: 38, a: 255 },
-    HsvRgbaColor { name: "/ylorrd7/1", h: 42, s: 77, v: 255, r: 255, g: 255, b: 178, a: 255 },
-    HsvRgbaColor { name: "/ylorrd7/2", h: 30, s: 136, v: 254, r: 254, g: 217, b: 118, a: 255 },
-    HsvRgbaColor { name: "/ylorrd7/3", h: 24, s: 178, v: 254, r: 254, g: 178, b: 76, a: 255 },
-    HsvRgbaColor { name: "/ylorrd7/4", h: 17, s: 194, v: 253, r: 253, g: 141, b: 60, a: 255 },
-    HsvRgbaColor { name: "/ylorrd7/5", h: 7, s: 212, v: 252, r: 252, g: 78, b: 42, a: 255 },
-    HsvRgbaColor { name: "/ylorrd7/6", h: 254, s: 225, v: 227, r: 227, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/ylorrd7/7", h: 245, s: 255, v: 177, r: 177, g: 0, b: 38, a: 255 },
-    HsvRgbaColor { name: "/ylorrd8/1", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/ylorrd8/2", h: 34, s: 95, v: 255, r: 255, g: 237, b: 160, a: 255 },
-    HsvRgbaColor { name: "/ylorrd8/3", h: 30, s: 136, v: 254, r: 254, g: 217, b: 118, a: 255 },
-    HsvRgbaColor { name: "/ylorrd8/4", h: 24, s: 178, v: 254, r: 254, g: 178, b: 76, a: 255 },
-    HsvRgbaColor { name: "/ylorrd8/5", h: 17, s: 194, v: 253, r: 253, g: 141, b: 60, a: 255 },
-    HsvRgbaColor { name: "/ylorrd8/6", h: 7, s: 212, v: 252, r: 252, g: 78, b: 42, a: 255 },
-    HsvRgbaColor { name: "/ylorrd8/7", h: 254, s: 225, v: 227, r: 227, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/ylorrd8/8", h: 245, s: 255, v: 177, r: 177, g: 0, b: 38, a: 255 },
-    HsvRgbaColor { name: "/ylorrd9/1", h: 42, s: 50, v: 255, r: 255, g: 255, b: 204, a: 255 },
-    HsvRgbaColor { name: "/ylorrd9/2", h: 34, s: 95, v: 255, r: 255, g: 237, b: 160, a: 255 },
-    HsvRgbaColor { name: "/ylorrd9/3", h: 30, s: 136, v: 254, r: 254, g: 217, b: 118, a: 255 },
-    HsvRgbaColor { name: "/ylorrd9/4", h: 24, s: 178, v: 254, r: 254, g: 178, b: 76, a: 255 },
-    HsvRgbaColor { name: "/ylorrd9/5", h: 17, s: 194, v: 253, r: 253, g: 141, b: 60, a: 255 },
-    HsvRgbaColor { name: "/ylorrd9/6", h: 7, s: 212, v: 252, r: 252, g: 78, b: 42, a: 255 },
-    HsvRgbaColor { name: "/ylorrd9/7", h: 254, s: 225, v: 227, r: 227, g: 26, b: 28, a: 255 },
-    HsvRgbaColor { name: "/ylorrd9/8", h: 246, s: 255, v: 189, r: 189, g: 0, b: 38, a: 255 },
-    HsvRgbaColor { name: "/ylorrd9/9", h: 242, s: 255, v: 128, r: 128, g: 0, b: 38, a: 255 },
-    HsvRgbaColor { name: "aliceblue", h: 147, s: 15, v: 255, r: 240, g: 248, b: 255, a: 255 },
-    HsvRgbaColor { name: "antiquewhite", h: 24, s: 35, v: 250, r: 250, g: 235, b: 215, a: 255 },
-    HsvRgbaColor { name: "antiquewhite1", h: 23, s: 36, v: 255, r: 255, g: 239, b: 219, a: 255 },
-    HsvRgbaColor { name: "antiquewhite2", h: 23, s: 36, v: 238, r: 238, g: 223, b: 204, a: 255 },
-    HsvRgbaColor { name: "antiquewhite3", h: 23, s: 36, v: 205, r: 205, g: 192, b: 176, a: 255 },
-    HsvRgbaColor { name: "antiquewhite4", h: 24, s: 34, v: 139, r: 139, g: 131, b: 120, a: 255 },
-    HsvRgbaColor { name: "aqua", h: 127, s: 255, v: 255, r: 0, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "aquamarine", h: 113, s: 128, v: 255, r: 127, g: 255, b: 212, a: 255 },
-    HsvRgbaColor { name: "aquamarine1", h: 113, s: 128, v: 255, r: 127, g: 255, b: 212, a: 255 },
-    HsvRgbaColor { name: "aquamarine2", h: 113, s: 128, v: 238, r: 118, g: 238, b: 198, a: 255 },
-    HsvRgbaColor { name: "aquamarine3", h: 113, s: 128, v: 205, r: 102, g: 205, b: 170, a: 255 },
-    HsvRgbaColor { name: "aquamarine4", h: 113, s: 128, v: 139, r: 69, g: 139, b: 116, a: 255 },
-    HsvRgbaColor { name: "azure", h: 127, s: 15, v: 255, r: 240, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "azure1", h: 127, s: 15, v: 255, r: 240, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "azure2", h: 127, s: 15, v: 238, r: 224, g: 238, b: 238, a: 255 },
-    HsvRgbaColor { name: "azure3", h: 127, s: 14, v: 205, r: 193, g: 205, b: 205, a: 255 },
-    HsvRgbaColor { name: "azure4", h: 127, s: 14, v: 139, r: 131, g: 139, b: 139, a: 255 },
-    HsvRgbaColor { name: "beige", h: 42, s: 26, v: 245, r: 245, g: 245, b: 220, a: 255 },
-    HsvRgbaColor { name: "bisque", h: 23, s: 58, v: 255, r: 255, g: 228, b: 196, a: 255 },
-    HsvRgbaColor { name: "bisque1", h: 23, s: 58, v: 255, r: 255, g: 228, b: 196, a: 255 },
-    HsvRgbaColor { name: "bisque2", h: 23, s: 58, v: 238, r: 238, g: 213, b: 183, a: 255 },
-    HsvRgbaColor { name: "bisque3", h: 22, s: 58, v: 205, r: 205, g: 183, b: 158, a: 255 },
-    HsvRgbaColor { name: "bisque4", h: 23, s: 58, v: 139, r: 139, g: 125, b: 107, a: 255 },
-    HsvRgbaColor { name: "black", h: 0, s: 0, v: 0, r: 0, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "blanchedalmond", h: 25, s: 49, v: 255, r: 255, g: 235, b: 205, a: 255 },
-    HsvRgbaColor { name: "blue", h: 170, s: 255, v: 255, r: 0, g: 0, b: 255, a: 255 },
-    HsvRgbaColor { name: "blue1", h: 170, s: 255, v: 255, r: 0, g: 0, b: 255, a: 255 },
-    HsvRgbaColor { name: "blue2", h: 170, s: 255, v: 238, r: 0, g: 0, b: 238, a: 255 },
-    HsvRgbaColor { name: "blue3", h: 170, s: 255, v: 205, r: 0, g: 0, b: 205, a: 255 },
-    HsvRgbaColor { name: "blue4", h: 170, s: 255, v: 139, r: 0, g: 0, b: 139, a: 255 },
-    HsvRgbaColor { name: "blueviolet", h: 192, s: 206, v: 226, r: 138, g: 43, b: 226, a: 255 },
-    HsvRgbaColor { name: "brown", h: 0, s: 190, v: 165, r: 165, g: 42, b: 42, a: 255 },
-    HsvRgbaColor { name: "brown1", h: 0, s: 191, v: 255, r: 255, g: 64, b: 64, a: 255 },
-    HsvRgbaColor { name: "brown2", h: 0, s: 191, v: 238, r: 238, g: 59, b: 59, a: 255 },
-    HsvRgbaColor { name: "brown3", h: 0, s: 191, v: 205, r: 205, g: 51, b: 51, a: 255 },
-    HsvRgbaColor { name: "brown4", h: 0, s: 190, v: 139, r: 139, g: 35, b: 35, a: 255 },
-    HsvRgbaColor { name: "burlywood", h: 23, s: 99, v: 222, r: 222, g: 184, b: 135, a: 255 },
-    HsvRgbaColor { name: "burlywood1", h: 23, s: 100, v: 255, r: 255, g: 211, b: 155, a: 255 },
-    HsvRgbaColor { name: "burlywood2", h: 23, s: 99, v: 238, r: 238, g: 197, b: 145, a: 255 },
-    HsvRgbaColor { name: "burlywood3", h: 23, s: 99, v: 205, r: 205, g: 170, b: 125, a: 255 },
-    HsvRgbaColor { name: "burlywood4", h: 23, s: 99, v: 139, r: 139, g: 115, b: 85, a: 255 },
-    HsvRgbaColor { name: "cadetblue", h: 128, s: 103, v: 160, r: 95, g: 158, b: 160, a: 255 },
-    HsvRgbaColor { name: "cadetblue1", h: 131, s: 103, v: 255, r: 152, g: 245, b: 255, a: 255 },
-    HsvRgbaColor { name: "cadetblue2", h: 131, s: 102, v: 238, r: 142, g: 229, b: 238, a: 255 },
-    HsvRgbaColor { name: "cadetblue3", h: 131, s: 103, v: 205, r: 122, g: 197, b: 205, a: 255 },
-    HsvRgbaColor { name: "cadetblue4", h: 131, s: 102, v: 139, r: 83, g: 134, b: 139, a: 255 },
-    HsvRgbaColor { name: "chartreuse", h: 63, s: 255, v: 255, r: 127, g: 255, b: 0, a: 255 },
-    HsvRgbaColor { name: "chartreuse1", h: 63, s: 255, v: 255, r: 127, g: 255, b: 0, a: 255 },
-    HsvRgbaColor { name: "chartreuse2", h: 63, s: 255, v: 238, r: 118, g: 238, b: 0, a: 255 },
-    HsvRgbaColor { name: "chartreuse3", h: 63, s: 255, v: 205, r: 102, g: 205, b: 0, a: 255 },
-    HsvRgbaColor { name: "chartreuse4", h: 63, s: 255, v: 139, r: 69, g: 139, b: 0, a: 255 },
-    HsvRgbaColor { name: "chocolate", h: 17, s: 218, v: 210, r: 210, g: 105, b: 30, a: 255 },
-    HsvRgbaColor { name: "chocolate1", h: 17, s: 219, v: 255, r: 255, g: 127, b: 36, a: 255 },
-    HsvRgbaColor { name: "chocolate2", h: 17, s: 219, v: 238, r: 238, g: 118, b: 33, a: 255 },
-    HsvRgbaColor { name: "chocolate3", h: 17, s: 218, v: 205, r: 205, g: 102, b: 29, a: 255 },
-    HsvRgbaColor { name: "chocolate4", h: 17, s: 220, v: 139, r: 139, g: 69, b: 19, a: 255 },
-    HsvRgbaColor { name: "coral", h: 11, s: 175, v: 255, r: 255, g: 127, b: 80, a: 255 },
-    HsvRgbaColor { name: "coral1", h: 7, s: 169, v: 255, r: 255, g: 114, b: 86, a: 255 },
-    HsvRgbaColor { name: "coral2", h: 6, s: 169, v: 238, r: 238, g: 106, b: 80, a: 255 },
-    HsvRgbaColor { name: "coral3", h: 6, s: 169, v: 205, r: 205, g: 91, b: 69, a: 255 },
-    HsvRgbaColor { name: "coral4", h: 6, s: 168, v: 139, r: 139, g: 62, b: 47, a: 255 },
-    HsvRgbaColor { name: "cornflowerblue", h: 154, s: 147, v: 237, r: 100, g: 149, b: 237, a: 255 },
-    HsvRgbaColor { name: "cornsilk", h: 33, s: 34, v: 255, r: 255, g: 248, b: 220, a: 255 },
-    HsvRgbaColor { name: "cornsilk1", h: 33, s: 34, v: 255, r: 255, g: 248, b: 220, a: 255 },
-    HsvRgbaColor { name: "cornsilk2", h: 34, s: 35, v: 238, r: 238, g: 232, b: 205, a: 255 },
-    HsvRgbaColor { name: "cornsilk3", h: 34, s: 34, v: 205, r: 205, g: 200, b: 177, a: 255 },
-    HsvRgbaColor { name: "cornsilk4", h: 35, s: 34, v: 139, r: 139, g: 136, b: 120, a: 255 },
-    HsvRgbaColor { name: "crimson", h: 246, s: 231, v: 220, r: 220, g: 20, b: 60, a: 255 },
-    HsvRgbaColor { name: "cyan", h: 127, s: 255, v: 255, r: 0, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "cyan1", h: 127, s: 255, v: 255, r: 0, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "cyan2", h: 127, s: 255, v: 238, r: 0, g: 238, b: 238, a: 255 },
-    HsvRgbaColor { name: "cyan3", h: 127, s: 255, v: 205, r: 0, g: 205, b: 205, a: 255 },
-    HsvRgbaColor { name: "cyan4", h: 127, s: 255, v: 139, r: 0, g: 139, b: 139, a: 255 },
-    HsvRgbaColor { name: "darkblue", h: 170, s: 255, v: 139, r: 0, g: 0, b: 139, a: 255 },
-    HsvRgbaColor { name: "darkcyan", h: 127, s: 255, v: 139, r: 0, g: 139, b: 139, a: 255 },
-    HsvRgbaColor { name: "darkgoldenrod", h: 30, s: 239, v: 184, r: 184, g: 134, b: 11, a: 255 },
-    HsvRgbaColor { name: "darkgoldenrod1", h: 30, s: 240, v: 255, r: 255, g: 185, b: 15, a: 255 },
-    HsvRgbaColor { name: "darkgoldenrod2", h: 30, s: 240, v: 238, r: 238, g: 173, b: 14, a: 255 },
-    HsvRgbaColor { name: "darkgoldenrod3", h: 30, s: 240, v: 205, r: 205, g: 149, b: 12, a: 255 },
-    HsvRgbaColor { name: "darkgoldenrod4", h: 30, s: 240, v: 139, r: 139, g: 101, b: 8, a: 255 },
-    HsvRgbaColor { name: "darkgray", h: 0, s: 0, v: 169, r: 169, g: 169, b: 169, a: 255 },
-    HsvRgbaColor { name: "darkgreen", h: 85, s: 255, v: 100, r: 0, g: 100, b: 0, a: 255 },
-    HsvRgbaColor { name: "darkgrey", h: 0, s: 0, v: 169, r: 169, g: 169, b: 169, a: 255 },
-    HsvRgbaColor { name: "darkkhaki", h: 39, s: 110, v: 189, r: 189, g: 183, b: 107, a: 255 },
-    HsvRgbaColor { name: "darkmagenta", h: 212, s: 255, v: 139, r: 139, g: 0, b: 139, a: 255 },
-    HsvRgbaColor { name: "darkolivegreen", h: 58, s: 142, v: 107, r: 85, g: 107, b: 47, a: 255 },
-    HsvRgbaColor { name: "darkolivegreen1", h: 58, s: 143, v: 255, r: 202, g: 255, b: 112, a: 255 },
-    HsvRgbaColor { name: "darkolivegreen2", h: 58, s: 143, v: 238, r: 188, g: 238, b: 104, a: 255 },
-    HsvRgbaColor { name: "darkolivegreen3", h: 58, s: 143, v: 205, r: 162, g: 205, b: 90, a: 255 },
-    HsvRgbaColor { name: "darkolivegreen4", h: 58, s: 143, v: 139, r: 110, g: 139, b: 61, a: 255 },
-    HsvRgbaColor { name: "darkorange", h: 23, s: 255, v: 255, r: 255, g: 140, b: 0, a: 255 },
-    HsvRgbaColor { name: "darkorange1", h: 21, s: 255, v: 255, r: 255, g: 127, b: 0, a: 255 },
-    HsvRgbaColor { name: "darkorange2", h: 21, s: 255, v: 238, r: 238, g: 118, b: 0, a: 255 },
-    HsvRgbaColor { name: "darkorange3", h: 21, s: 255, v: 205, r: 205, g: 102, b: 0, a: 255 },
-    HsvRgbaColor { name: "darkorange4", h: 21, s: 255, v: 139, r: 139, g: 69, b: 0, a: 255 },
-    HsvRgbaColor { name: "darkorchid", h: 198, s: 192, v: 204, r: 153, g: 50, b: 204, a: 255 },
-    HsvRgbaColor { name: "darkorchid1", h: 198, s: 193, v: 255, r: 191, g: 62, b: 255, a: 255 },
-    HsvRgbaColor { name: "darkorchid2", h: 198, s: 192, v: 238, r: 178, g: 58, b: 238, a: 255 },
-    HsvRgbaColor { name: "darkorchid3", h: 198, s: 192, v: 205, r: 154, g: 50, b: 205, a: 255 },
-    HsvRgbaColor { name: "darkorchid4", h: 198, s: 192, v: 139, r: 104, g: 34, b: 139, a: 255 },
-    HsvRgbaColor { name: "darkred", h: 0, s: 255, v: 139, r: 139, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "darksalmon", h: 10, s: 121, v: 233, r: 233, g: 150, b: 122, a: 255 },
-    HsvRgbaColor { name: "darkseagreen", h: 85, s: 61, v: 188, r: 143, g: 188, b: 143, a: 255 },
-    HsvRgbaColor { name: "darkseagreen1", h: 85, s: 62, v: 255, r: 193, g: 255, b: 193, a: 255 },
-    HsvRgbaColor { name: "darkseagreen2", h: 85, s: 62, v: 238, r: 180, g: 238, b: 180, a: 255 },
-    HsvRgbaColor { name: "darkseagreen3", h: 85, s: 62, v: 205, r: 155, g: 205, b: 155, a: 255 },
-    HsvRgbaColor { name: "darkseagreen4", h: 85, s: 62, v: 139, r: 105, g: 139, b: 105, a: 255 },
-    HsvRgbaColor { name: "darkslateblue", h: 175, s: 143, v: 139, r: 72, g: 61, b: 139, a: 255 },
-    HsvRgbaColor { name: "darkslategray", h: 127, s: 103, v: 79, r: 47, g: 79, b: 79, a: 255 },
-    HsvRgbaColor { name: "darkslategray1", h: 127, s: 104, v: 255, r: 151, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "darkslategray2", h: 127, s: 103, v: 238, r: 141, g: 238, b: 238, a: 255 },
-    HsvRgbaColor { name: "darkslategray3", h: 127, s: 104, v: 205, r: 121, g: 205, b: 205, a: 255 },
-    HsvRgbaColor { name: "darkslategray4", h: 127, s: 104, v: 139, r: 82, g: 139, b: 139, a: 255 },
-    HsvRgbaColor { name: "darkslategrey", h: 127, s: 103, v: 79, r: 47, g: 79, b: 79, a: 255 },
-    HsvRgbaColor { name: "darkturquoise", h: 128, s: 255, v: 209, r: 0, g: 206, b: 209, a: 255 },
-    HsvRgbaColor { name: "darkviolet", h: 199, s: 255, v: 211, r: 148, g: 0, b: 211, a: 255 },
-    HsvRgbaColor { name: "deeppink", h: 232, s: 235, v: 255, r: 255, g: 20, b: 147, a: 255 },
-    HsvRgbaColor { name: "deeppink1", h: 232, s: 235, v: 255, r: 255, g: 20, b: 147, a: 255 },
-    HsvRgbaColor { name: "deeppink2", h: 232, s: 235, v: 238, r: 238, g: 18, b: 137, a: 255 },
-    HsvRgbaColor { name: "deeppink3", h: 232, s: 235, v: 205, r: 205, g: 16, b: 118, a: 255 },
-    HsvRgbaColor { name: "deeppink4", h: 231, s: 236, v: 139, r: 139, g: 10, b: 80, a: 255 },
-    HsvRgbaColor { name: "deepskyblue", h: 138, s: 255, v: 255, r: 0, g: 191, b: 255, a: 255 },
-    HsvRgbaColor { name: "deepskyblue1", h: 138, s: 255, v: 255, r: 0, g: 191, b: 255, a: 255 },
-    HsvRgbaColor { name: "deepskyblue2", h: 138, s: 255, v: 238, r: 0, g: 178, b: 238, a: 255 },
-    HsvRgbaColor { name: "deepskyblue3", h: 138, s: 255, v: 205, r: 0, g: 154, b: 205, a: 255 },
-    HsvRgbaColor { name: "deepskyblue4", h: 138, s: 255, v: 139, r: 0, g: 104, b: 139, a: 255 },
-    HsvRgbaColor { name: "dimgray", h: 0, s: 0, v: 105, r: 105, g: 105, b: 105, a: 255 },
-    HsvRgbaColor { name: "dimgrey", h: 0, s: 0, v: 105, r: 105, g: 105, b: 105, a: 255 },
-    HsvRgbaColor { name: "dodgerblue", h: 148, s: 225, v: 255, r: 30, g: 144, b: 255, a: 255 },
-    HsvRgbaColor { name: "dodgerblue1", h: 148, s: 225, v: 255, r: 30, g: 144, b: 255, a: 255 },
-    HsvRgbaColor { name: "dodgerblue2", h: 148, s: 225, v: 238, r: 28, g: 134, b: 238, a: 255 },
-    HsvRgbaColor { name: "dodgerblue3", h: 148, s: 225, v: 205, r: 24, g: 116, b: 205, a: 255 },
-    HsvRgbaColor { name: "dodgerblue4", h: 148, s: 225, v: 139, r: 16, g: 78, b: 139, a: 255 },
-    HsvRgbaColor { name: "firebrick", h: 0, s: 206, v: 178, r: 178, g: 34, b: 34, a: 255 },
-    HsvRgbaColor { name: "firebrick1", h: 0, s: 207, v: 255, r: 255, g: 48, b: 48, a: 255 },
-    HsvRgbaColor { name: "firebrick2", h: 0, s: 207, v: 238, r: 238, g: 44, b: 44, a: 255 },
-    HsvRgbaColor { name: "firebrick3", h: 0, s: 207, v: 205, r: 205, g: 38, b: 38, a: 255 },
-    HsvRgbaColor { name: "firebrick4", h: 0, s: 207, v: 139, r: 139, g: 26, b: 26, a: 255 },
-    HsvRgbaColor { name: "floralwhite", h: 28, s: 15, v: 255, r: 255, g: 250, b: 240, a: 255 },
-    HsvRgbaColor { name: "forestgreen", h: 85, s: 192, v: 139, r: 34, g: 139, b: 34, a: 255 },
-    HsvRgbaColor { name: "fuchsia", h: 212, s: 255, v: 255, r: 255, g: 0, b: 255, a: 255 },
-    HsvRgbaColor { name: "gainsboro", h: 0, s: 0, v: 220, r: 220, g: 220, b: 220, a: 255 },
-    HsvRgbaColor { name: "ghostwhite", h: 170, s: 7, v: 255, r: 248, g: 248, b: 255, a: 255 },
-    HsvRgbaColor { name: "gold", h: 35, s: 255, v: 255, r: 255, g: 215, b: 0, a: 255 },
-    HsvRgbaColor { name: "gold1", h: 35, s: 255, v: 255, r: 255, g: 215, b: 0, a: 255 },
-    HsvRgbaColor { name: "gold2", h: 35, s: 255, v: 238, r: 238, g: 201, b: 0, a: 255 },
-    HsvRgbaColor { name: "gold3", h: 35, s: 255, v: 205, r: 205, g: 173, b: 0, a: 255 },
-    HsvRgbaColor { name: "gold4", h: 35, s: 255, v: 139, r: 139, g: 117, b: 0, a: 255 },
-    HsvRgbaColor { name: "goldenrod", h: 30, s: 217, v: 218, r: 218, g: 165, b: 32, a: 255 },
-    HsvRgbaColor { name: "goldenrod1", h: 30, s: 218, v: 255, r: 255, g: 193, b: 37, a: 255 },
-    HsvRgbaColor { name: "goldenrod2", h: 30, s: 218, v: 238, r: 238, g: 180, b: 34, a: 255 },
-    HsvRgbaColor { name: "goldenrod3", h: 30, s: 218, v: 205, r: 205, g: 155, b: 29, a: 255 },
-    HsvRgbaColor { name: "goldenrod4", h: 30, s: 218, v: 139, r: 139, g: 105, b: 20, a: 255 },
-    HsvRgbaColor { name: "gray", h: 0, s: 0, v: 192, r: 192, g: 192, b: 192, a: 255 },
-    HsvRgbaColor { name: "gray0", h: 0, s: 0, v: 0, r: 0, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "gray1", h: 0, s: 0, v: 3, r: 3, g: 3, b: 3, a: 255 },
-    HsvRgbaColor { name: "gray10", h: 0, s: 0, v: 26, r: 26, g: 26, b: 26, a: 255 },
-    HsvRgbaColor { name: "gray100", h: 0, s: 0, v: 255, r: 255, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "gray11", h: 0, s: 0, v: 28, r: 28, g: 28, b: 28, a: 255 },
-    HsvRgbaColor { name: "gray12", h: 0, s: 0, v: 31, r: 31, g: 31, b: 31, a: 255 },
-    HsvRgbaColor { name: "gray13", h: 0, s: 0, v: 33, r: 33, g: 33, b: 33, a: 255 },
-    HsvRgbaColor { name: "gray14", h: 0, s: 0, v: 36, r: 36, g: 36, b: 36, a: 255 },
-    HsvRgbaColor { name: "gray15", h: 0, s: 0, v: 38, r: 38, g: 38, b: 38, a: 255 },
-    HsvRgbaColor { name: "gray16", h: 0, s: 0, v: 41, r: 41, g: 41, b: 41, a: 255 },
-    HsvRgbaColor { name: "gray17", h: 0, s: 0, v: 43, r: 43, g: 43, b: 43, a: 255 },
-    HsvRgbaColor { name: "gray18", h: 0, s: 0, v: 46, r: 46, g: 46, b: 46, a: 255 },
-    HsvRgbaColor { name: "gray19", h: 0, s: 0, v: 48, r: 48, g: 48, b: 48, a: 255 },
-    HsvRgbaColor { name: "gray2", h: 0, s: 0, v: 5, r: 5, g: 5, b: 5, a: 255 },
-    HsvRgbaColor { name: "gray20", h: 0, s: 0, v: 51, r: 51, g: 51, b: 51, a: 255 },
-    HsvRgbaColor { name: "gray21", h: 0, s: 0, v: 54, r: 54, g: 54, b: 54, a: 255 },
-    HsvRgbaColor { name: "gray22", h: 0, s: 0, v: 56, r: 56, g: 56, b: 56, a: 255 },
-    HsvRgbaColor { name: "gray23", h: 0, s: 0, v: 59, r: 59, g: 59, b: 59, a: 255 },
-    HsvRgbaColor { name: "gray24", h: 0, s: 0, v: 61, r: 61, g: 61, b: 61, a: 255 },
-    HsvRgbaColor { name: "gray25", h: 0, s: 0, v: 64, r: 64, g: 64, b: 64, a: 255 },
-    HsvRgbaColor { name: "gray26", h: 0, s: 0, v: 66, r: 66, g: 66, b: 66, a: 255 },
-    HsvRgbaColor { name: "gray27", h: 0, s: 0, v: 69, r: 69, g: 69, b: 69, a: 255 },
-    HsvRgbaColor { name: "gray28", h: 0, s: 0, v: 71, r: 71, g: 71, b: 71, a: 255 },
-    HsvRgbaColor { name: "gray29", h: 0, s: 0, v: 74, r: 74, g: 74, b: 74, a: 255 },
-    HsvRgbaColor { name: "gray3", h: 0, s: 0, v: 8, r: 8, g: 8, b: 8, a: 255 },
-    HsvRgbaColor { name: "gray30", h: 0, s: 0, v: 77, r: 77, g: 77, b: 77, a: 255 },
-    HsvRgbaColor { name: "gray31", h: 0, s: 0, v: 79, r: 79, g: 79, b: 79, a: 255 },
-    HsvRgbaColor { name: "gray32", h: 0, s: 0, v: 82, r: 82, g: 82, b: 82, a: 255 },
-    HsvRgbaColor { name: "gray33", h: 0, s: 0, v: 84, r: 84, g: 84, b: 84, a: 255 },
-    HsvRgbaColor { name: "gray34", h: 0, s: 0, v: 87, r: 87, g: 87, b: 87, a: 255 },
-    HsvRgbaColor { name: "gray35", h: 0, s: 0, v: 89, r: 89, g: 89, b: 89, a: 255 },
-    HsvRgbaColor { name: "gray36", h: 0, s: 0, v: 92, r: 92, g: 92, b: 92, a: 255 },
-    HsvRgbaColor { name: "gray37", h: 0, s: 0, v: 94, r: 94, g: 94, b: 94, a: 255 },
-    HsvRgbaColor { name: "gray38", h: 0, s: 0, v: 97, r: 97, g: 97, b: 97, a: 255 },
-    HsvRgbaColor { name: "gray39", h: 0, s: 0, v: 99, r: 99, g: 99, b: 99, a: 255 },
-    HsvRgbaColor { name: "gray4", h: 0, s: 0, v: 10, r: 10, g: 10, b: 10, a: 255 },
-    HsvRgbaColor { name: "gray40", h: 0, s: 0, v: 102, r: 102, g: 102, b: 102, a: 255 },
-    HsvRgbaColor { name: "gray41", h: 0, s: 0, v: 105, r: 105, g: 105, b: 105, a: 255 },
-    HsvRgbaColor { name: "gray42", h: 0, s: 0, v: 107, r: 107, g: 107, b: 107, a: 255 },
-    HsvRgbaColor { name: "gray43", h: 0, s: 0, v: 110, r: 110, g: 110, b: 110, a: 255 },
-    HsvRgbaColor { name: "gray44", h: 0, s: 0, v: 112, r: 112, g: 112, b: 112, a: 255 },
-    HsvRgbaColor { name: "gray45", h: 0, s: 0, v: 115, r: 115, g: 115, b: 115, a: 255 },
-    HsvRgbaColor { name: "gray46", h: 0, s: 0, v: 117, r: 117, g: 117, b: 117, a: 255 },
-    HsvRgbaColor { name: "gray47", h: 0, s: 0, v: 120, r: 120, g: 120, b: 120, a: 255 },
-    HsvRgbaColor { name: "gray48", h: 0, s: 0, v: 122, r: 122, g: 122, b: 122, a: 255 },
-    HsvRgbaColor { name: "gray49", h: 0, s: 0, v: 125, r: 125, g: 125, b: 125, a: 255 },
-    HsvRgbaColor { name: "gray5", h: 0, s: 0, v: 13, r: 13, g: 13, b: 13, a: 255 },
-    HsvRgbaColor { name: "gray50", h: 0, s: 0, v: 127, r: 127, g: 127, b: 127, a: 255 },
-    HsvRgbaColor { name: "gray51", h: 0, s: 0, v: 130, r: 130, g: 130, b: 130, a: 255 },
-    HsvRgbaColor { name: "gray52", h: 0, s: 0, v: 133, r: 133, g: 133, b: 133, a: 255 },
-    HsvRgbaColor { name: "gray53", h: 0, s: 0, v: 135, r: 135, g: 135, b: 135, a: 255 },
-    HsvRgbaColor { name: "gray54", h: 0, s: 0, v: 138, r: 138, g: 138, b: 138, a: 255 },
-    HsvRgbaColor { name: "gray55", h: 0, s: 0, v: 140, r: 140, g: 140, b: 140, a: 255 },
-    HsvRgbaColor { name: "gray56", h: 0, s: 0, v: 143, r: 143, g: 143, b: 143, a: 255 },
-    HsvRgbaColor { name: "gray57", h: 0, s: 0, v: 145, r: 145, g: 145, b: 145, a: 255 },
-    HsvRgbaColor { name: "gray58", h: 0, s: 0, v: 148, r: 148, g: 148, b: 148, a: 255 },
-    HsvRgbaColor { name: "gray59", h: 0, s: 0, v: 150, r: 150, g: 150, b: 150, a: 255 },
-    HsvRgbaColor { name: "gray6", h: 0, s: 0, v: 15, r: 15, g: 15, b: 15, a: 255 },
-    HsvRgbaColor { name: "gray60", h: 0, s: 0, v: 153, r: 153, g: 153, b: 153, a: 255 },
-    HsvRgbaColor { name: "gray61", h: 0, s: 0, v: 156, r: 156, g: 156, b: 156, a: 255 },
-    HsvRgbaColor { name: "gray62", h: 0, s: 0, v: 158, r: 158, g: 158, b: 158, a: 255 },
-    HsvRgbaColor { name: "gray63", h: 0, s: 0, v: 161, r: 161, g: 161, b: 161, a: 255 },
-    HsvRgbaColor { name: "gray64", h: 0, s: 0, v: 163, r: 163, g: 163, b: 163, a: 255 },
-    HsvRgbaColor { name: "gray65", h: 0, s: 0, v: 166, r: 166, g: 166, b: 166, a: 255 },
-    HsvRgbaColor { name: "gray66", h: 0, s: 0, v: 168, r: 168, g: 168, b: 168, a: 255 },
-    HsvRgbaColor { name: "gray67", h: 0, s: 0, v: 171, r: 171, g: 171, b: 171, a: 255 },
-    HsvRgbaColor { name: "gray68", h: 0, s: 0, v: 173, r: 173, g: 173, b: 173, a: 255 },
-    HsvRgbaColor { name: "gray69", h: 0, s: 0, v: 176, r: 176, g: 176, b: 176, a: 255 },
-    HsvRgbaColor { name: "gray7", h: 0, s: 0, v: 18, r: 18, g: 18, b: 18, a: 255 },
-    HsvRgbaColor { name: "gray70", h: 0, s: 0, v: 179, r: 179, g: 179, b: 179, a: 255 },
-    HsvRgbaColor { name: "gray71", h: 0, s: 0, v: 181, r: 181, g: 181, b: 181, a: 255 },
-    HsvRgbaColor { name: "gray72", h: 0, s: 0, v: 184, r: 184, g: 184, b: 184, a: 255 },
-    HsvRgbaColor { name: "gray73", h: 0, s: 0, v: 186, r: 186, g: 186, b: 186, a: 255 },
-    HsvRgbaColor { name: "gray74", h: 0, s: 0, v: 189, r: 189, g: 189, b: 189, a: 255 },
-    HsvRgbaColor { name: "gray75", h: 0, s: 0, v: 191, r: 191, g: 191, b: 191, a: 255 },
-    HsvRgbaColor { name: "gray76", h: 0, s: 0, v: 194, r: 194, g: 194, b: 194, a: 255 },
-    HsvRgbaColor { name: "gray77", h: 0, s: 0, v: 196, r: 196, g: 196, b: 196, a: 255 },
-    HsvRgbaColor { name: "gray78", h: 0, s: 0, v: 199, r: 199, g: 199, b: 199, a: 255 },
-    HsvRgbaColor { name: "gray79", h: 0, s: 0, v: 201, r: 201, g: 201, b: 201, a: 255 },
-    HsvRgbaColor { name: "gray8", h: 0, s: 0, v: 20, r: 20, g: 20, b: 20, a: 255 },
-    HsvRgbaColor { name: "gray80", h: 0, s: 0, v: 204, r: 204, g: 204, b: 204, a: 255 },
-    HsvRgbaColor { name: "gray81", h: 0, s: 0, v: 207, r: 207, g: 207, b: 207, a: 255 },
-    HsvRgbaColor { name: "gray82", h: 0, s: 0, v: 209, r: 209, g: 209, b: 209, a: 255 },
-    HsvRgbaColor { name: "gray83", h: 0, s: 0, v: 212, r: 212, g: 212, b: 212, a: 255 },
-    HsvRgbaColor { name: "gray84", h: 0, s: 0, v: 214, r: 214, g: 214, b: 214, a: 255 },
-    HsvRgbaColor { name: "gray85", h: 0, s: 0, v: 217, r: 217, g: 217, b: 217, a: 255 },
-    HsvRgbaColor { name: "gray86", h: 0, s: 0, v: 219, r: 219, g: 219, b: 219, a: 255 },
-    HsvRgbaColor { name: "gray87", h: 0, s: 0, v: 222, r: 222, g: 222, b: 222, a: 255 },
-    HsvRgbaColor { name: "gray88", h: 0, s: 0, v: 224, r: 224, g: 224, b: 224, a: 255 },
-    HsvRgbaColor { name: "gray89", h: 0, s: 0, v: 227, r: 227, g: 227, b: 227, a: 255 },
-    HsvRgbaColor { name: "gray9", h: 0, s: 0, v: 23, r: 23, g: 23, b: 23, a: 255 },
-    HsvRgbaColor { name: "gray90", h: 0, s: 0, v: 229, r: 229, g: 229, b: 229, a: 255 },
-    HsvRgbaColor { name: "gray91", h: 0, s: 0, v: 232, r: 232, g: 232, b: 232, a: 255 },
-    HsvRgbaColor { name: "gray92", h: 0, s: 0, v: 235, r: 235, g: 235, b: 235, a: 255 },
-    HsvRgbaColor { name: "gray93", h: 0, s: 0, v: 237, r: 237, g: 237, b: 237, a: 255 },
-    HsvRgbaColor { name: "gray94", h: 0, s: 0, v: 240, r: 240, g: 240, b: 240, a: 255 },
-    HsvRgbaColor { name: "gray95", h: 0, s: 0, v: 242, r: 242, g: 242, b: 242, a: 255 },
-    HsvRgbaColor { name: "gray96", h: 0, s: 0, v: 245, r: 245, g: 245, b: 245, a: 255 },
-    HsvRgbaColor { name: "gray97", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "gray98", h: 0, s: 0, v: 250, r: 250, g: 250, b: 250, a: 255 },
-    HsvRgbaColor { name: "gray99", h: 0, s: 0, v: 252, r: 252, g: 252, b: 252, a: 255 },
-    HsvRgbaColor { name: "green", h: 85, s: 255, v: 255, r: 0, g: 255, b: 0, a: 255 },
-    HsvRgbaColor { name: "green1", h: 85, s: 255, v: 255, r: 0, g: 255, b: 0, a: 255 },
-    HsvRgbaColor { name: "green2", h: 85, s: 255, v: 238, r: 0, g: 238, b: 0, a: 255 },
-    HsvRgbaColor { name: "green3", h: 85, s: 255, v: 205, r: 0, g: 205, b: 0, a: 255 },
-    HsvRgbaColor { name: "green4", h: 85, s: 255, v: 139, r: 0, g: 139, b: 0, a: 255 },
-    HsvRgbaColor { name: "greenyellow", h: 59, s: 208, v: 255, r: 173, g: 255, b: 47, a: 255 },
-    HsvRgbaColor { name: "grey", h: 0, s: 0, v: 192, r: 192, g: 192, b: 192, a: 255 },
-    HsvRgbaColor { name: "grey0", h: 0, s: 0, v: 0, r: 0, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "grey1", h: 0, s: 0, v: 3, r: 3, g: 3, b: 3, a: 255 },
-    HsvRgbaColor { name: "grey10", h: 0, s: 0, v: 26, r: 26, g: 26, b: 26, a: 255 },
-    HsvRgbaColor { name: "grey100", h: 0, s: 0, v: 255, r: 255, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "grey11", h: 0, s: 0, v: 28, r: 28, g: 28, b: 28, a: 255 },
-    HsvRgbaColor { name: "grey12", h: 0, s: 0, v: 31, r: 31, g: 31, b: 31, a: 255 },
-    HsvRgbaColor { name: "grey13", h: 0, s: 0, v: 33, r: 33, g: 33, b: 33, a: 255 },
-    HsvRgbaColor { name: "grey14", h: 0, s: 0, v: 36, r: 36, g: 36, b: 36, a: 255 },
-    HsvRgbaColor { name: "grey15", h: 0, s: 0, v: 38, r: 38, g: 38, b: 38, a: 255 },
-    HsvRgbaColor { name: "grey16", h: 0, s: 0, v: 41, r: 41, g: 41, b: 41, a: 255 },
-    HsvRgbaColor { name: "grey17", h: 0, s: 0, v: 43, r: 43, g: 43, b: 43, a: 255 },
-    HsvRgbaColor { name: "grey18", h: 0, s: 0, v: 46, r: 46, g: 46, b: 46, a: 255 },
-    HsvRgbaColor { name: "grey19", h: 0, s: 0, v: 48, r: 48, g: 48, b: 48, a: 255 },
-    HsvRgbaColor { name: "grey2", h: 0, s: 0, v: 5, r: 5, g: 5, b: 5, a: 255 },
-    HsvRgbaColor { name: "grey20", h: 0, s: 0, v: 51, r: 51, g: 51, b: 51, a: 255 },
-    HsvRgbaColor { name: "grey21", h: 0, s: 0, v: 54, r: 54, g: 54, b: 54, a: 255 },
-    HsvRgbaColor { name: "grey22", h: 0, s: 0, v: 56, r: 56, g: 56, b: 56, a: 255 },
-    HsvRgbaColor { name: "grey23", h: 0, s: 0, v: 59, r: 59, g: 59, b: 59, a: 255 },
-    HsvRgbaColor { name: "grey24", h: 0, s: 0, v: 61, r: 61, g: 61, b: 61, a: 255 },
-    HsvRgbaColor { name: "grey25", h: 0, s: 0, v: 64, r: 64, g: 64, b: 64, a: 255 },
-    HsvRgbaColor { name: "grey26", h: 0, s: 0, v: 66, r: 66, g: 66, b: 66, a: 255 },
-    HsvRgbaColor { name: "grey27", h: 0, s: 0, v: 69, r: 69, g: 69, b: 69, a: 255 },
-    HsvRgbaColor { name: "grey28", h: 0, s: 0, v: 71, r: 71, g: 71, b: 71, a: 255 },
-    HsvRgbaColor { name: "grey29", h: 0, s: 0, v: 74, r: 74, g: 74, b: 74, a: 255 },
-    HsvRgbaColor { name: "grey3", h: 0, s: 0, v: 8, r: 8, g: 8, b: 8, a: 255 },
-    HsvRgbaColor { name: "grey30", h: 0, s: 0, v: 77, r: 77, g: 77, b: 77, a: 255 },
-    HsvRgbaColor { name: "grey31", h: 0, s: 0, v: 79, r: 79, g: 79, b: 79, a: 255 },
-    HsvRgbaColor { name: "grey32", h: 0, s: 0, v: 82, r: 82, g: 82, b: 82, a: 255 },
-    HsvRgbaColor { name: "grey33", h: 0, s: 0, v: 84, r: 84, g: 84, b: 84, a: 255 },
-    HsvRgbaColor { name: "grey34", h: 0, s: 0, v: 87, r: 87, g: 87, b: 87, a: 255 },
-    HsvRgbaColor { name: "grey35", h: 0, s: 0, v: 89, r: 89, g: 89, b: 89, a: 255 },
-    HsvRgbaColor { name: "grey36", h: 0, s: 0, v: 92, r: 92, g: 92, b: 92, a: 255 },
-    HsvRgbaColor { name: "grey37", h: 0, s: 0, v: 94, r: 94, g: 94, b: 94, a: 255 },
-    HsvRgbaColor { name: "grey38", h: 0, s: 0, v: 97, r: 97, g: 97, b: 97, a: 255 },
-    HsvRgbaColor { name: "grey39", h: 0, s: 0, v: 99, r: 99, g: 99, b: 99, a: 255 },
-    HsvRgbaColor { name: "grey4", h: 0, s: 0, v: 10, r: 10, g: 10, b: 10, a: 255 },
-    HsvRgbaColor { name: "grey40", h: 0, s: 0, v: 102, r: 102, g: 102, b: 102, a: 255 },
-    HsvRgbaColor { name: "grey41", h: 0, s: 0, v: 105, r: 105, g: 105, b: 105, a: 255 },
-    HsvRgbaColor { name: "grey42", h: 0, s: 0, v: 107, r: 107, g: 107, b: 107, a: 255 },
-    HsvRgbaColor { name: "grey43", h: 0, s: 0, v: 110, r: 110, g: 110, b: 110, a: 255 },
-    HsvRgbaColor { name: "grey44", h: 0, s: 0, v: 112, r: 112, g: 112, b: 112, a: 255 },
-    HsvRgbaColor { name: "grey45", h: 0, s: 0, v: 115, r: 115, g: 115, b: 115, a: 255 },
-    HsvRgbaColor { name: "grey46", h: 0, s: 0, v: 117, r: 117, g: 117, b: 117, a: 255 },
-    HsvRgbaColor { name: "grey47", h: 0, s: 0, v: 120, r: 120, g: 120, b: 120, a: 255 },
-    HsvRgbaColor { name: "grey48", h: 0, s: 0, v: 122, r: 122, g: 122, b: 122, a: 255 },
-    HsvRgbaColor { name: "grey49", h: 0, s: 0, v: 125, r: 125, g: 125, b: 125, a: 255 },
-    HsvRgbaColor { name: "grey5", h: 0, s: 0, v: 13, r: 13, g: 13, b: 13, a: 255 },
-    HsvRgbaColor { name: "grey50", h: 0, s: 0, v: 127, r: 127, g: 127, b: 127, a: 255 },
-    HsvRgbaColor { name: "grey51", h: 0, s: 0, v: 130, r: 130, g: 130, b: 130, a: 255 },
-    HsvRgbaColor { name: "grey52", h: 0, s: 0, v: 133, r: 133, g: 133, b: 133, a: 255 },
-    HsvRgbaColor { name: "grey53", h: 0, s: 0, v: 135, r: 135, g: 135, b: 135, a: 255 },
-    HsvRgbaColor { name: "grey54", h: 0, s: 0, v: 138, r: 138, g: 138, b: 138, a: 255 },
-    HsvRgbaColor { name: "grey55", h: 0, s: 0, v: 140, r: 140, g: 140, b: 140, a: 255 },
-    HsvRgbaColor { name: "grey56", h: 0, s: 0, v: 143, r: 143, g: 143, b: 143, a: 255 },
-    HsvRgbaColor { name: "grey57", h: 0, s: 0, v: 145, r: 145, g: 145, b: 145, a: 255 },
-    HsvRgbaColor { name: "grey58", h: 0, s: 0, v: 148, r: 148, g: 148, b: 148, a: 255 },
-    HsvRgbaColor { name: "grey59", h: 0, s: 0, v: 150, r: 150, g: 150, b: 150, a: 255 },
-    HsvRgbaColor { name: "grey6", h: 0, s: 0, v: 15, r: 15, g: 15, b: 15, a: 255 },
-    HsvRgbaColor { name: "grey60", h: 0, s: 0, v: 153, r: 153, g: 153, b: 153, a: 255 },
-    HsvRgbaColor { name: "grey61", h: 0, s: 0, v: 156, r: 156, g: 156, b: 156, a: 255 },
-    HsvRgbaColor { name: "grey62", h: 0, s: 0, v: 158, r: 158, g: 158, b: 158, a: 255 },
-    HsvRgbaColor { name: "grey63", h: 0, s: 0, v: 161, r: 161, g: 161, b: 161, a: 255 },
-    HsvRgbaColor { name: "grey64", h: 0, s: 0, v: 163, r: 163, g: 163, b: 163, a: 255 },
-    HsvRgbaColor { name: "grey65", h: 0, s: 0, v: 166, r: 166, g: 166, b: 166, a: 255 },
-    HsvRgbaColor { name: "grey66", h: 0, s: 0, v: 168, r: 168, g: 168, b: 168, a: 255 },
-    HsvRgbaColor { name: "grey67", h: 0, s: 0, v: 171, r: 171, g: 171, b: 171, a: 255 },
-    HsvRgbaColor { name: "grey68", h: 0, s: 0, v: 173, r: 173, g: 173, b: 173, a: 255 },
-    HsvRgbaColor { name: "grey69", h: 0, s: 0, v: 176, r: 176, g: 176, b: 176, a: 255 },
-    HsvRgbaColor { name: "grey7", h: 0, s: 0, v: 18, r: 18, g: 18, b: 18, a: 255 },
-    HsvRgbaColor { name: "grey70", h: 0, s: 0, v: 179, r: 179, g: 179, b: 179, a: 255 },
-    HsvRgbaColor { name: "grey71", h: 0, s: 0, v: 181, r: 181, g: 181, b: 181, a: 255 },
-    HsvRgbaColor { name: "grey72", h: 0, s: 0, v: 184, r: 184, g: 184, b: 184, a: 255 },
-    HsvRgbaColor { name: "grey73", h: 0, s: 0, v: 186, r: 186, g: 186, b: 186, a: 255 },
-    HsvRgbaColor { name: "grey74", h: 0, s: 0, v: 189, r: 189, g: 189, b: 189, a: 255 },
-    HsvRgbaColor { name: "grey75", h: 0, s: 0, v: 191, r: 191, g: 191, b: 191, a: 255 },
-    HsvRgbaColor { name: "grey76", h: 0, s: 0, v: 194, r: 194, g: 194, b: 194, a: 255 },
-    HsvRgbaColor { name: "grey77", h: 0, s: 0, v: 196, r: 196, g: 196, b: 196, a: 255 },
-    HsvRgbaColor { name: "grey78", h: 0, s: 0, v: 199, r: 199, g: 199, b: 199, a: 255 },
-    HsvRgbaColor { name: "grey79", h: 0, s: 0, v: 201, r: 201, g: 201, b: 201, a: 255 },
-    HsvRgbaColor { name: "grey8", h: 0, s: 0, v: 20, r: 20, g: 20, b: 20, a: 255 },
-    HsvRgbaColor { name: "grey80", h: 0, s: 0, v: 204, r: 204, g: 204, b: 204, a: 255 },
-    HsvRgbaColor { name: "grey81", h: 0, s: 0, v: 207, r: 207, g: 207, b: 207, a: 255 },
-    HsvRgbaColor { name: "grey82", h: 0, s: 0, v: 209, r: 209, g: 209, b: 209, a: 255 },
-    HsvRgbaColor { name: "grey83", h: 0, s: 0, v: 212, r: 212, g: 212, b: 212, a: 255 },
-    HsvRgbaColor { name: "grey84", h: 0, s: 0, v: 214, r: 214, g: 214, b: 214, a: 255 },
-    HsvRgbaColor { name: "grey85", h: 0, s: 0, v: 217, r: 217, g: 217, b: 217, a: 255 },
-    HsvRgbaColor { name: "grey86", h: 0, s: 0, v: 219, r: 219, g: 219, b: 219, a: 255 },
-    HsvRgbaColor { name: "grey87", h: 0, s: 0, v: 222, r: 222, g: 222, b: 222, a: 255 },
-    HsvRgbaColor { name: "grey88", h: 0, s: 0, v: 224, r: 224, g: 224, b: 224, a: 255 },
-    HsvRgbaColor { name: "grey89", h: 0, s: 0, v: 227, r: 227, g: 227, b: 227, a: 255 },
-    HsvRgbaColor { name: "grey9", h: 0, s: 0, v: 23, r: 23, g: 23, b: 23, a: 255 },
-    HsvRgbaColor { name: "grey90", h: 0, s: 0, v: 229, r: 229, g: 229, b: 229, a: 255 },
-    HsvRgbaColor { name: "grey91", h: 0, s: 0, v: 232, r: 232, g: 232, b: 232, a: 255 },
-    HsvRgbaColor { name: "grey92", h: 0, s: 0, v: 235, r: 235, g: 235, b: 235, a: 255 },
-    HsvRgbaColor { name: "grey93", h: 0, s: 0, v: 237, r: 237, g: 237, b: 237, a: 255 },
-    HsvRgbaColor { name: "grey94", h: 0, s: 0, v: 240, r: 240, g: 240, b: 240, a: 255 },
-    HsvRgbaColor { name: "grey95", h: 0, s: 0, v: 242, r: 242, g: 242, b: 242, a: 255 },
-    HsvRgbaColor { name: "grey96", h: 0, s: 0, v: 245, r: 245, g: 245, b: 245, a: 255 },
-    HsvRgbaColor { name: "grey97", h: 0, s: 0, v: 247, r: 247, g: 247, b: 247, a: 255 },
-    HsvRgbaColor { name: "grey98", h: 0, s: 0, v: 250, r: 250, g: 250, b: 250, a: 255 },
-    HsvRgbaColor { name: "grey99", h: 0, s: 0, v: 252, r: 252, g: 252, b: 252, a: 255 },
-    HsvRgbaColor { name: "honeydew", h: 85, s: 15, v: 255, r: 240, g: 255, b: 240, a: 255 },
-    HsvRgbaColor { name: "honeydew1", h: 85, s: 15, v: 255, r: 240, g: 255, b: 240, a: 255 },
-    HsvRgbaColor { name: "honeydew2", h: 85, s: 15, v: 238, r: 224, g: 238, b: 224, a: 255 },
-    HsvRgbaColor { name: "honeydew3", h: 85, s: 14, v: 205, r: 193, g: 205, b: 193, a: 255 },
-    HsvRgbaColor { name: "honeydew4", h: 85, s: 14, v: 139, r: 131, g: 139, b: 131, a: 255 },
-    HsvRgbaColor { name: "hotpink", h: 233, s: 150, v: 255, r: 255, g: 105, b: 180, a: 255 },
-    HsvRgbaColor { name: "hotpink1", h: 234, s: 145, v: 255, r: 255, g: 110, b: 180, a: 255 },
-    HsvRgbaColor { name: "hotpink2", h: 235, s: 141, v: 238, r: 238, g: 106, b: 167, a: 255 },
-    HsvRgbaColor { name: "hotpink3", h: 236, s: 135, v: 205, r: 205, g: 96, b: 144, a: 255 },
-    HsvRgbaColor { name: "hotpink4", h: 234, s: 148, v: 139, r: 139, g: 58, b: 98, a: 255 },
-    HsvRgbaColor { name: "indianred", h: 0, s: 140, v: 205, r: 205, g: 92, b: 92, a: 255 },
-    HsvRgbaColor { name: "indianred1", h: 0, s: 148, v: 255, r: 255, g: 106, b: 106, a: 255 },
-    HsvRgbaColor { name: "indianred2", h: 0, s: 148, v: 238, r: 238, g: 99, b: 99, a: 255 },
-    HsvRgbaColor { name: "indianred3", h: 0, s: 149, v: 205, r: 205, g: 85, b: 85, a: 255 },
-    HsvRgbaColor { name: "indianred4", h: 0, s: 148, v: 139, r: 139, g: 58, b: 58, a: 255 },
-    HsvRgbaColor { name: "indigo", h: 194, s: 255, v: 130, r: 75, g: 0, b: 130, a: 255 },
-    HsvRgbaColor { name: "invis", h: 42, s: 0, v: 255, r: 255, g: 255, b: 254, a: 0 },
-    HsvRgbaColor { name: "ivory", h: 42, s: 15, v: 255, r: 255, g: 255, b: 240, a: 255 },
-    HsvRgbaColor { name: "ivory1", h: 42, s: 15, v: 255, r: 255, g: 255, b: 240, a: 255 },
-    HsvRgbaColor { name: "ivory2", h: 42, s: 15, v: 238, r: 238, g: 238, b: 224, a: 255 },
-    HsvRgbaColor { name: "ivory3", h: 42, s: 14, v: 205, r: 205, g: 205, b: 193, a: 255 },
-    HsvRgbaColor { name: "ivory4", h: 42, s: 14, v: 139, r: 139, g: 139, b: 131, a: 255 },
-    HsvRgbaColor { name: "khaki", h: 38, s: 106, v: 240, r: 240, g: 230, b: 140, a: 255 },
-    HsvRgbaColor { name: "khaki1", h: 39, s: 112, v: 255, r: 255, g: 246, b: 143, a: 255 },
-    HsvRgbaColor { name: "khaki2", h: 39, s: 112, v: 238, r: 238, g: 230, b: 133, a: 255 },
-    HsvRgbaColor { name: "khaki3", h: 39, s: 111, v: 205, r: 205, g: 198, b: 115, a: 255 },
-    HsvRgbaColor { name: "khaki4", h: 39, s: 111, v: 139, r: 139, g: 134, b: 78, a: 255 },
-    HsvRgbaColor { name: "lavender", h: 170, s: 20, v: 250, r: 230, g: 230, b: 250, a: 255 },
-    HsvRgbaColor { name: "lavenderblush", h: 240, s: 15, v: 255, r: 255, g: 240, b: 245, a: 255 },
-    HsvRgbaColor { name: "lavenderblush1", h: 240, s: 15, v: 255, r: 255, g: 240, b: 245, a: 255 },
-    HsvRgbaColor { name: "lavenderblush2", h: 239, s: 15, v: 238, r: 238, g: 224, b: 229, a: 255 },
-    HsvRgbaColor { name: "lavenderblush3", h: 240, s: 14, v: 205, r: 205, g: 193, b: 197, a: 255 },
-    HsvRgbaColor { name: "lavenderblush4", h: 239, s: 14, v: 139, r: 139, g: 131, b: 134, a: 255 },
-    HsvRgbaColor { name: "lawngreen", h: 64, s: 255, v: 252, r: 124, g: 252, b: 0, a: 255 },
-    HsvRgbaColor { name: "lemonchiffon", h: 38, s: 49, v: 255, r: 255, g: 250, b: 205, a: 255 },
-    HsvRgbaColor { name: "lemonchiffon1", h: 38, s: 49, v: 255, r: 255, g: 250, b: 205, a: 255 },
-    HsvRgbaColor { name: "lemonchiffon2", h: 37, s: 50, v: 238, r: 238, g: 233, b: 191, a: 255 },
-    HsvRgbaColor { name: "lemonchiffon3", h: 38, s: 49, v: 205, r: 205, g: 201, b: 165, a: 255 },
-    HsvRgbaColor { name: "lemonchiffon4", h: 39, s: 49, v: 139, r: 139, g: 137, b: 112, a: 255 },
-    HsvRgbaColor { name: "lightblue", h: 137, s: 63, v: 230, r: 173, g: 216, b: 230, a: 255 },
-    HsvRgbaColor { name: "lightblue1", h: 138, s: 64, v: 255, r: 191, g: 239, b: 255, a: 255 },
-    HsvRgbaColor { name: "lightblue2", h: 138, s: 64, v: 238, r: 178, g: 223, b: 238, a: 255 },
-    HsvRgbaColor { name: "lightblue3", h: 138, s: 63, v: 205, r: 154, g: 192, b: 205, a: 255 },
-    HsvRgbaColor { name: "lightblue4", h: 137, s: 64, v: 139, r: 104, g: 131, b: 139, a: 255 },
-    HsvRgbaColor { name: "lightcoral", h: 0, s: 119, v: 240, r: 240, g: 128, b: 128, a: 255 },
-    HsvRgbaColor { name: "lightcyan", h: 127, s: 31, v: 255, r: 224, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "lightcyan1", h: 127, s: 31, v: 255, r: 224, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "lightcyan2", h: 127, s: 31, v: 238, r: 209, g: 238, b: 238, a: 255 },
-    HsvRgbaColor { name: "lightcyan3", h: 127, s: 31, v: 205, r: 180, g: 205, b: 205, a: 255 },
-    HsvRgbaColor { name: "lightcyan4", h: 127, s: 31, v: 139, r: 122, g: 139, b: 139, a: 255 },
-    HsvRgbaColor { name: "lightgoldenrod", h: 35, s: 115, v: 238, r: 238, g: 221, b: 130, a: 255 },
-    HsvRgbaColor { name: "lightgoldenrod1", h: 35, s: 116, v: 255, r: 255, g: 236, b: 139, a: 255 },
-    HsvRgbaColor { name: "lightgoldenrod2", h: 35, s: 115, v: 238, r: 238, g: 220, b: 130, a: 255 },
-    HsvRgbaColor { name: "lightgoldenrod3", h: 35, s: 115, v: 205, r: 205, g: 190, b: 112, a: 255 },
-    HsvRgbaColor { name: "lightgoldenrod4", h: 35, s: 115, v: 139, r: 139, g: 129, b: 76, a: 255 },
-    HsvRgbaColor { name: "lightgoldenrodyellow", h: 42, s: 40, v: 250, r: 250, g: 250, b: 210, a: 255 },
-    HsvRgbaColor { name: "lightgray", h: 0, s: 0, v: 211, r: 211, g: 211, b: 211, a: 255 },
-    HsvRgbaColor { name: "lightgreen", h: 85, s: 100, v: 238, r: 144, g: 238, b: 144, a: 255 },
-    HsvRgbaColor { name: "lightgrey", h: 0, s: 0, v: 211, r: 211, g: 211, b: 211, a: 255 },
-    HsvRgbaColor { name: "lightpink", h: 248, s: 73, v: 255, r: 255, g: 182, b: 193, a: 255 },
-    HsvRgbaColor { name: "lightpink1", h: 249, s: 81, v: 255, r: 255, g: 174, b: 185, a: 255 },
-    HsvRgbaColor { name: "lightpink2", h: 248, s: 81, v: 238, r: 238, g: 162, b: 173, a: 255 },
-    HsvRgbaColor { name: "lightpink3", h: 249, s: 80, v: 205, r: 205, g: 140, b: 149, a: 255 },
-    HsvRgbaColor { name: "lightpink4", h: 249, s: 80, v: 139, r: 139, g: 95, b: 101, a: 255 },
-    HsvRgbaColor { name: "lightsalmon", h: 12, s: 132, v: 255, r: 255, g: 160, b: 122, a: 255 },
-    HsvRgbaColor { name: "lightsalmon1", h: 12, s: 132, v: 255, r: 255, g: 160, b: 122, a: 255 },
-    HsvRgbaColor { name: "lightsalmon2", h: 11, s: 132, v: 238, r: 238, g: 149, b: 114, a: 255 },
-    HsvRgbaColor { name: "lightsalmon3", h: 12, s: 133, v: 205, r: 205, g: 129, b: 98, a: 255 },
-    HsvRgbaColor { name: "lightsalmon4", h: 12, s: 133, v: 139, r: 139, g: 87, b: 66, a: 255 },
-    HsvRgbaColor { name: "lightseagreen", h: 125, s: 209, v: 178, r: 32, g: 178, b: 170, a: 255 },
-    HsvRgbaColor { name: "lightskyblue", h: 143, s: 117, v: 250, r: 135, g: 206, b: 250, a: 255 },
-    HsvRgbaColor { name: "lightskyblue1", h: 143, s: 79, v: 255, r: 176, g: 226, b: 255, a: 255 },
-    HsvRgbaColor { name: "lightskyblue2", h: 143, s: 79, v: 238, r: 164, g: 211, b: 238, a: 255 },
-    HsvRgbaColor { name: "lightskyblue3", h: 142, s: 79, v: 205, r: 141, g: 182, b: 205, a: 255 },
-    HsvRgbaColor { name: "lightskyblue4", h: 143, s: 78, v: 139, r: 96, g: 123, b: 139, a: 255 },
-    HsvRgbaColor { name: "lightslateblue", h: 175, s: 143, v: 255, r: 132, g: 112, b: 255, a: 255 },
-    HsvRgbaColor { name: "lightslategray", h: 148, s: 56, v: 153, r: 119, g: 136, b: 153, a: 255 },
-    HsvRgbaColor { name: "lightslategrey", h: 148, s: 56, v: 153, r: 119, g: 136, b: 153, a: 255 },
-    HsvRgbaColor { name: "lightsteelblue", h: 151, s: 52, v: 222, r: 176, g: 196, b: 222, a: 255 },
-    HsvRgbaColor { name: "lightsteelblue1", h: 151, s: 53, v: 255, r: 202, g: 225, b: 255, a: 255 },
-    HsvRgbaColor { name: "lightsteelblue2", h: 151, s: 53, v: 238, r: 188, g: 210, b: 238, a: 255 },
-    HsvRgbaColor { name: "lightsteelblue3", h: 151, s: 53, v: 205, r: 162, g: 181, b: 205, a: 255 },
-    HsvRgbaColor { name: "lightsteelblue4", h: 150, s: 53, v: 139, r: 110, g: 123, b: 139, a: 255 },
-    HsvRgbaColor { name: "lightyellow", h: 42, s: 31, v: 255, r: 255, g: 255, b: 224, a: 255 },
-    HsvRgbaColor { name: "lightyellow1", h: 42, s: 31, v: 255, r: 255, g: 255, b: 224, a: 255 },
-    HsvRgbaColor { name: "lightyellow2", h: 42, s: 31, v: 238, r: 238, g: 238, b: 209, a: 255 },
-    HsvRgbaColor { name: "lightyellow3", h: 42, s: 31, v: 205, r: 205, g: 205, b: 180, a: 255 },
-    HsvRgbaColor { name: "lightyellow4", h: 42, s: 31, v: 139, r: 139, g: 139, b: 122, a: 255 },
-    HsvRgbaColor { name: "lime", h: 85, s: 255, v: 255, r: 0, g: 255, b: 0, a: 255 },
-    HsvRgbaColor { name: "limegreen", h: 85, s: 192, v: 205, r: 50, g: 205, b: 50, a: 255 },
-    HsvRgbaColor { name: "linen", h: 21, s: 20, v: 250, r: 250, g: 240, b: 230, a: 255 },
-    HsvRgbaColor { name: "magenta", h: 212, s: 255, v: 255, r: 255, g: 0, b: 255, a: 255 },
-    HsvRgbaColor { name: "magenta1", h: 212, s: 255, v: 255, r: 255, g: 0, b: 255, a: 255 },
-    HsvRgbaColor { name: "magenta2", h: 212, s: 255, v: 238, r: 238, g: 0, b: 238, a: 255 },
-    HsvRgbaColor { name: "magenta3", h: 212, s: 255, v: 205, r: 205, g: 0, b: 205, a: 255 },
-    HsvRgbaColor { name: "magenta4", h: 212, s: 255, v: 139, r: 139, g: 0, b: 139, a: 255 },
-    HsvRgbaColor { name: "maroon", h: 239, s: 185, v: 176, r: 176, g: 48, b: 96, a: 255 },
-    HsvRgbaColor { name: "maroon1", h: 228, s: 203, v: 255, r: 255, g: 52, b: 179, a: 255 },
-    HsvRgbaColor { name: "maroon2", h: 228, s: 203, v: 238, r: 238, g: 48, b: 167, a: 255 },
-    HsvRgbaColor { name: "maroon3", h: 228, s: 204, v: 205, r: 205, g: 41, b: 144, a: 255 },
-    HsvRgbaColor { name: "maroon4", h: 228, s: 203, v: 139, r: 139, g: 28, b: 98, a: 255 },
-    HsvRgbaColor { name: "mediumaquamarine", h: 113, s: 128, v: 205, r: 102, g: 205, b: 170, a: 255 },
-    HsvRgbaColor { name: "mediumblue", h: 170, s: 255, v: 205, r: 0, g: 0, b: 205, a: 255 },
-    HsvRgbaColor { name: "mediumorchid", h: 204, s: 152, v: 211, r: 186, g: 85, b: 211, a: 255 },
-    HsvRgbaColor { name: "mediumorchid1", h: 203, s: 153, v: 255, r: 224, g: 102, b: 255, a: 255 },
-    HsvRgbaColor { name: "mediumorchid2", h: 203, s: 153, v: 238, r: 209, g: 95, b: 238, a: 255 },
-    HsvRgbaColor { name: "mediumorchid3", h: 203, s: 153, v: 205, r: 180, g: 82, b: 205, a: 255 },
-    HsvRgbaColor { name: "mediumorchid4", h: 203, s: 154, v: 139, r: 122, g: 55, b: 139, a: 255 },
-    HsvRgbaColor { name: "mediumpurple", h: 183, s: 124, v: 219, r: 147, g: 112, b: 219, a: 255 },
-    HsvRgbaColor { name: "mediumpurple1", h: 183, s: 125, v: 255, r: 171, g: 130, b: 255, a: 255 },
-    HsvRgbaColor { name: "mediumpurple2", h: 183, s: 125, v: 238, r: 159, g: 121, b: 238, a: 255 },
-    HsvRgbaColor { name: "mediumpurple3", h: 183, s: 125, v: 205, r: 137, g: 104, b: 205, a: 255 },
-    HsvRgbaColor { name: "mediumpurple4", h: 183, s: 124, v: 139, r: 93, g: 71, b: 139, a: 255 },
-    HsvRgbaColor { name: "mediumseagreen", h: 103, s: 169, v: 179, r: 60, g: 179, b: 113, a: 255 },
-    HsvRgbaColor { name: "mediumslateblue", h: 176, s: 143, v: 238, r: 123, g: 104, b: 238, a: 255 },
-    HsvRgbaColor { name: "mediumspringgreen", h: 111, s: 255, v: 250, r: 0, g: 250, b: 154, a: 255 },
-    HsvRgbaColor { name: "mediumturquoise", h: 125, s: 167, v: 209, r: 72, g: 209, b: 204, a: 255 },
-    HsvRgbaColor { name: "mediumvioletred", h: 228, s: 228, v: 199, r: 199, g: 21, b: 133, a: 255 },
-    HsvRgbaColor { name: "midnightblue", h: 170, s: 198, v: 112, r: 25, g: 25, b: 112, a: 255 },
-    HsvRgbaColor { name: "mintcream", h: 106, s: 9, v: 255, r: 245, g: 255, b: 250, a: 255 },
-    HsvRgbaColor { name: "mistyrose", h: 4, s: 30, v: 255, r: 255, g: 228, b: 225, a: 255 },
-    HsvRgbaColor { name: "mistyrose1", h: 4, s: 30, v: 255, r: 255, g: 228, b: 225, a: 255 },
-    HsvRgbaColor { name: "mistyrose2", h: 4, s: 30, v: 238, r: 238, g: 213, b: 210, a: 255 },
-    HsvRgbaColor { name: "mistyrose3", h: 3, s: 29, v: 205, r: 205, g: 183, b: 181, a: 255 },
-    HsvRgbaColor { name: "mistyrose4", h: 5, s: 29, v: 139, r: 139, g: 125, b: 123, a: 255 },
-    HsvRgbaColor { name: "moccasin", h: 26, s: 73, v: 255, r: 255, g: 228, b: 181, a: 255 },
-    HsvRgbaColor { name: "navajowhite", h: 25, s: 81, v: 255, r: 255, g: 222, b: 173, a: 255 },
-    HsvRgbaColor { name: "navajowhite1", h: 25, s: 81, v: 255, r: 255, g: 222, b: 173, a: 255 },
-    HsvRgbaColor { name: "navajowhite2", h: 25, s: 82, v: 238, r: 238, g: 207, b: 161, a: 255 },
-    HsvRgbaColor { name: "navajowhite3", h: 25, s: 82, v: 205, r: 205, g: 179, b: 139, a: 255 },
-    HsvRgbaColor { name: "navajowhite4", h: 25, s: 82, v: 139, r: 139, g: 121, b: 94, a: 255 },
-    HsvRgbaColor { name: "navy", h: 170, s: 255, v: 128, r: 0, g: 0, b: 128, a: 255 },
-    HsvRgbaColor { name: "navyblue", h: 170, s: 255, v: 128, r: 0, g: 0, b: 128, a: 255 },
-    HsvRgbaColor { name: "none", h: 42, s: 0, v: 255, r: 255, g: 255, b: 254, a: 0 },
-    HsvRgbaColor { name: "oldlace", h: 27, s: 23, v: 253, r: 253, g: 245, b: 230, a: 255 },
-    HsvRgbaColor { name: "olive", h: 42, s: 255, v: 128, r: 128, g: 128, b: 0, a: 255 },
-    HsvRgbaColor { name: "olivedrab", h: 56, s: 192, v: 142, r: 107, g: 142, b: 35, a: 255 },
-    HsvRgbaColor { name: "olivedrab1", h: 56, s: 193, v: 255, r: 192, g: 255, b: 62, a: 255 },
-    HsvRgbaColor { name: "olivedrab2", h: 56, s: 192, v: 238, r: 179, g: 238, b: 58, a: 255 },
-    HsvRgbaColor { name: "olivedrab3", h: 56, s: 192, v: 205, r: 154, g: 205, b: 50, a: 255 },
-    HsvRgbaColor { name: "olivedrab4", h: 56, s: 192, v: 139, r: 105, g: 139, b: 34, a: 255 },
-    HsvRgbaColor { name: "orange", h: 27, s: 255, v: 255, r: 255, g: 165, b: 0, a: 255 },
-    HsvRgbaColor { name: "orange1", h: 27, s: 255, v: 255, r: 255, g: 165, b: 0, a: 255 },
-    HsvRgbaColor { name: "orange2", h: 27, s: 255, v: 238, r: 238, g: 154, b: 0, a: 255 },
-    HsvRgbaColor { name: "orange3", h: 27, s: 255, v: 205, r: 205, g: 133, b: 0, a: 255 },
-    HsvRgbaColor { name: "orange4", h: 27, s: 255, v: 139, r: 139, g: 90, b: 0, a: 255 },
-    HsvRgbaColor { name: "orangered", h: 11, s: 255, v: 255, r: 255, g: 69, b: 0, a: 255 },
-    HsvRgbaColor { name: "orangered1", h: 11, s: 255, v: 255, r: 255, g: 69, b: 0, a: 255 },
-    HsvRgbaColor { name: "orangered2", h: 11, s: 255, v: 238, r: 238, g: 64, b: 0, a: 255 },
-    HsvRgbaColor { name: "orangered3", h: 11, s: 255, v: 205, r: 205, g: 55, b: 0, a: 255 },
-    HsvRgbaColor { name: "orangered4", h: 11, s: 255, v: 139, r: 139, g: 37, b: 0, a: 255 },
-    HsvRgbaColor { name: "orchid", h: 214, s: 123, v: 218, r: 218, g: 112, b: 214, a: 255 },
-    HsvRgbaColor { name: "orchid1", h: 214, s: 124, v: 255, r: 255, g: 131, b: 250, a: 255 },
-    HsvRgbaColor { name: "orchid2", h: 214, s: 124, v: 238, r: 238, g: 122, b: 233, a: 255 },
-    HsvRgbaColor { name: "orchid3", h: 214, s: 124, v: 205, r: 205, g: 105, b: 201, a: 255 },
-    HsvRgbaColor { name: "orchid4", h: 213, s: 124, v: 139, r: 139, g: 71, b: 137, a: 255 },
-    HsvRgbaColor { name: "palegoldenrod", h: 38, s: 72, v: 238, r: 238, g: 232, b: 170, a: 255 },
-    HsvRgbaColor { name: "palegreen", h: 85, s: 100, v: 251, r: 152, g: 251, b: 152, a: 255 },
-    HsvRgbaColor { name: "palegreen1", h: 85, s: 101, v: 255, r: 154, g: 255, b: 154, a: 255 },
-    HsvRgbaColor { name: "palegreen2", h: 85, s: 100, v: 238, r: 144, g: 238, b: 144, a: 255 },
-    HsvRgbaColor { name: "palegreen3", h: 85, s: 100, v: 205, r: 124, g: 205, b: 124, a: 255 },
-    HsvRgbaColor { name: "palegreen4", h: 85, s: 100, v: 139, r: 84, g: 139, b: 84, a: 255 },
-    HsvRgbaColor { name: "paleturquoise", h: 127, s: 67, v: 238, r: 175, g: 238, b: 238, a: 255 },
-    HsvRgbaColor { name: "paleturquoise1", h: 127, s: 68, v: 255, r: 187, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "paleturquoise2", h: 127, s: 68, v: 238, r: 174, g: 238, b: 238, a: 255 },
-    HsvRgbaColor { name: "paleturquoise3", h: 127, s: 68, v: 205, r: 150, g: 205, b: 205, a: 255 },
-    HsvRgbaColor { name: "paleturquoise4", h: 127, s: 67, v: 139, r: 102, g: 139, b: 139, a: 255 },
-    HsvRgbaColor { name: "palevioletred", h: 241, s: 124, v: 219, r: 219, g: 112, b: 147, a: 255 },
-    HsvRgbaColor { name: "palevioletred1", h: 241, s: 125, v: 255, r: 255, g: 130, b: 171, a: 255 },
-    HsvRgbaColor { name: "palevioletred2", h: 241, s: 125, v: 238, r: 238, g: 121, b: 159, a: 255 },
-    HsvRgbaColor { name: "palevioletred3", h: 241, s: 125, v: 205, r: 205, g: 104, b: 137, a: 255 },
-    HsvRgbaColor { name: "palevioletred4", h: 241, s: 124, v: 139, r: 139, g: 71, b: 93, a: 255 },
-    HsvRgbaColor { name: "papayawhip", h: 26, s: 41, v: 255, r: 255, g: 239, b: 213, a: 255 },
-    HsvRgbaColor { name: "peachpuff", h: 20, s: 70, v: 255, r: 255, g: 218, b: 185, a: 255 },
-    HsvRgbaColor { name: "peachpuff1", h: 20, s: 70, v: 255, r: 255, g: 218, b: 185, a: 255 },
-    HsvRgbaColor { name: "peachpuff2", h: 19, s: 69, v: 238, r: 238, g: 203, b: 173, a: 255 },
-    HsvRgbaColor { name: "peachpuff3", h: 19, s: 69, v: 205, r: 205, g: 175, b: 149, a: 255 },
-    HsvRgbaColor { name: "peachpuff4", h: 20, s: 69, v: 139, r: 139, g: 119, b: 101, a: 255 },
-    HsvRgbaColor { name: "peru", h: 20, s: 176, v: 205, r: 205, g: 133, b: 63, a: 255 },
-    HsvRgbaColor { name: "pink", h: 247, s: 63, v: 255, r: 255, g: 192, b: 203, a: 255 },
-    HsvRgbaColor { name: "pink1", h: 245, s: 73, v: 255, r: 255, g: 181, b: 197, a: 255 },
-    HsvRgbaColor { name: "pink2", h: 245, s: 73, v: 238, r: 238, g: 169, b: 184, a: 255 },
-    HsvRgbaColor { name: "pink3", h: 245, s: 74, v: 205, r: 205, g: 145, b: 158, a: 255 },
-    HsvRgbaColor { name: "pink4", h: 245, s: 73, v: 139, r: 139, g: 99, b: 108, a: 255 },
-    HsvRgbaColor { name: "plum", h: 212, s: 70, v: 221, r: 221, g: 160, b: 221, a: 255 },
-    HsvRgbaColor { name: "plum1", h: 212, s: 68, v: 255, r: 255, g: 187, b: 255, a: 255 },
-    HsvRgbaColor { name: "plum2", h: 212, s: 68, v: 238, r: 238, g: 174, b: 238, a: 255 },
-    HsvRgbaColor { name: "plum3", h: 212, s: 68, v: 205, r: 205, g: 150, b: 205, a: 255 },
-    HsvRgbaColor { name: "plum4", h: 212, s: 67, v: 139, r: 139, g: 102, b: 139, a: 255 },
-    HsvRgbaColor { name: "powderblue", h: 132, s: 59, v: 230, r: 176, g: 224, b: 230, a: 255 },
-    HsvRgbaColor { name: "purple", h: 196, s: 221, v: 240, r: 160, g: 32, b: 240, a: 255 },
-    HsvRgbaColor { name: "purple1", h: 191, s: 207, v: 255, r: 155, g: 48, b: 255, a: 255 },
-    HsvRgbaColor { name: "purple2", h: 192, s: 207, v: 238, r: 145, g: 44, b: 238, a: 255 },
-    HsvRgbaColor { name: "purple3", h: 192, s: 207, v: 205, r: 125, g: 38, b: 205, a: 255 },
-    HsvRgbaColor { name: "purple4", h: 192, s: 207, v: 139, r: 85, g: 26, b: 139, a: 255 },
-    HsvRgbaColor { name: "rebeccapurple", h: 191, s: 170, v: 153, r: 102, g: 51, b: 153, a: 255 },
-    HsvRgbaColor { name: "red", h: 0, s: 255, v: 255, r: 255, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "red1", h: 0, s: 255, v: 255, r: 255, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "red2", h: 0, s: 255, v: 238, r: 238, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "red3", h: 0, s: 255, v: 205, r: 205, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "red4", h: 0, s: 255, v: 139, r: 139, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "rosybrown", h: 0, s: 61, v: 188, r: 188, g: 143, b: 143, a: 255 },
-    HsvRgbaColor { name: "rosybrown1", h: 0, s: 62, v: 255, r: 255, g: 193, b: 193, a: 255 },
-    HsvRgbaColor { name: "rosybrown2", h: 0, s: 62, v: 238, r: 238, g: 180, b: 180, a: 255 },
-    HsvRgbaColor { name: "rosybrown3", h: 0, s: 62, v: 205, r: 205, g: 155, b: 155, a: 255 },
-    HsvRgbaColor { name: "rosybrown4", h: 0, s: 62, v: 139, r: 139, g: 105, b: 105, a: 255 },
-    HsvRgbaColor { name: "royalblue", h: 159, s: 181, v: 225, r: 65, g: 105, b: 225, a: 255 },
-    HsvRgbaColor { name: "royalblue1", h: 159, s: 183, v: 255, r: 72, g: 118, b: 255, a: 255 },
-    HsvRgbaColor { name: "royalblue2", h: 159, s: 183, v: 238, r: 67, g: 110, b: 238, a: 255 },
-    HsvRgbaColor { name: "royalblue3", h: 159, s: 182, v: 205, r: 58, g: 95, b: 205, a: 255 },
-    HsvRgbaColor { name: "royalblue4", h: 159, s: 183, v: 139, r: 39, g: 64, b: 139, a: 255 },
-    HsvRgbaColor { name: "saddlebrown", h: 17, s: 220, v: 139, r: 139, g: 69, b: 19, a: 255 },
-    HsvRgbaColor { name: "salmon", h: 4, s: 138, v: 250, r: 250, g: 128, b: 114, a: 255 },
-    HsvRgbaColor { name: "salmon1", h: 9, s: 150, v: 255, r: 255, g: 140, b: 105, a: 255 },
-    HsvRgbaColor { name: "salmon2", h: 9, s: 150, v: 238, r: 238, g: 130, b: 98, a: 255 },
-    HsvRgbaColor { name: "salmon3", h: 9, s: 150, v: 205, r: 205, g: 112, b: 84, a: 255 },
-    HsvRgbaColor { name: "salmon4", h: 9, s: 150, v: 139, r: 139, g: 76, b: 57, a: 255 },
-    HsvRgbaColor { name: "sandybrown", h: 19, s: 154, v: 244, r: 244, g: 164, b: 96, a: 255 },
-    HsvRgbaColor { name: "seagreen", h: 103, s: 170, v: 139, r: 46, g: 139, b: 87, a: 255 },
-    HsvRgbaColor { name: "seagreen1", h: 103, s: 171, v: 255, r: 84, g: 255, b: 159, a: 255 },
-    HsvRgbaColor { name: "seagreen2", h: 103, s: 171, v: 238, r: 78, g: 238, b: 148, a: 255 },
-    HsvRgbaColor { name: "seagreen3", h: 103, s: 171, v: 205, r: 67, g: 205, b: 128, a: 255 },
-    HsvRgbaColor { name: "seagreen4", h: 103, s: 170, v: 139, r: 46, g: 139, b: 87, a: 255 },
-    HsvRgbaColor { name: "seashell", h: 17, s: 16, v: 255, r: 255, g: 245, b: 238, a: 255 },
-    HsvRgbaColor { name: "seashell1", h: 17, s: 16, v: 255, r: 255, g: 245, b: 238, a: 255 },
-    HsvRgbaColor { name: "seashell2", h: 18, s: 17, v: 238, r: 238, g: 229, b: 222, a: 255 },
-    HsvRgbaColor { name: "seashell3", h: 18, s: 17, v: 205, r: 205, g: 197, b: 191, a: 255 },
-    HsvRgbaColor { name: "seashell4", h: 18, s: 16, v: 139, r: 139, g: 134, b: 130, a: 255 },
-    HsvRgbaColor { name: "sienna", h: 13, s: 183, v: 160, r: 160, g: 82, b: 45, a: 255 },
-    HsvRgbaColor { name: "sienna1", h: 13, s: 184, v: 255, r: 255, g: 130, b: 71, a: 255 },
-    HsvRgbaColor { name: "sienna2", h: 13, s: 184, v: 238, r: 238, g: 121, b: 66, a: 255 },
-    HsvRgbaColor { name: "sienna3", h: 13, s: 184, v: 205, r: 205, g: 104, b: 57, a: 255 },
-    HsvRgbaColor { name: "sienna4", h: 13, s: 185, v: 139, r: 139, g: 71, b: 38, a: 255 },
-    HsvRgbaColor { name: "silver", h: 0, s: 0, v: 192, r: 192, g: 192, b: 192, a: 255 },
-    HsvRgbaColor { name: "skyblue", h: 139, s: 108, v: 235, r: 135, g: 206, b: 235, a: 255 },
-    HsvRgbaColor { name: "skyblue1", h: 144, s: 120, v: 255, r: 135, g: 206, b: 255, a: 255 },
-    HsvRgbaColor { name: "skyblue2", h: 144, s: 120, v: 238, r: 126, g: 192, b: 238, a: 255 },
-    HsvRgbaColor { name: "skyblue3", h: 144, s: 120, v: 205, r: 108, g: 166, b: 205, a: 255 },
-    HsvRgbaColor { name: "skyblue4", h: 145, s: 119, v: 139, r: 74, g: 112, b: 139, a: 255 },
-    HsvRgbaColor { name: "slateblue", h: 175, s: 143, v: 205, r: 106, g: 90, b: 205, a: 255 },
-    HsvRgbaColor { name: "slateblue1", h: 175, s: 144, v: 255, r: 131, g: 111, b: 255, a: 255 },
-    HsvRgbaColor { name: "slateblue2", h: 175, s: 144, v: 238, r: 122, g: 103, b: 238, a: 255 },
-    HsvRgbaColor { name: "slateblue3", h: 175, s: 144, v: 205, r: 105, g: 89, b: 205, a: 255 },
-    HsvRgbaColor { name: "slateblue4", h: 175, s: 144, v: 139, r: 71, g: 60, b: 139, a: 255 },
-    HsvRgbaColor { name: "slategray", h: 148, s: 56, v: 144, r: 112, g: 128, b: 144, a: 255 },
-    HsvRgbaColor { name: "slategray1", h: 149, s: 56, v: 255, r: 198, g: 226, b: 255, a: 255 },
-    HsvRgbaColor { name: "slategray2", h: 149, s: 56, v: 238, r: 185, g: 211, b: 238, a: 255 },
-    HsvRgbaColor { name: "slategray3", h: 148, s: 57, v: 205, r: 159, g: 182, b: 205, a: 255 },
-    HsvRgbaColor { name: "slategray4", h: 149, s: 56, v: 139, r: 108, g: 123, b: 139, a: 255 },
-    HsvRgbaColor { name: "slategrey", h: 148, s: 56, v: 144, r: 112, g: 128, b: 144, a: 255 },
-    HsvRgbaColor { name: "snow", h: 0, s: 5, v: 255, r: 255, g: 250, b: 250, a: 255 },
-    HsvRgbaColor { name: "snow1", h: 0, s: 5, v: 255, r: 255, g: 250, b: 250, a: 255 },
-    HsvRgbaColor { name: "snow2", h: 0, s: 5, v: 238, r: 238, g: 233, b: 233, a: 255 },
-    HsvRgbaColor { name: "snow3", h: 0, s: 4, v: 205, r: 205, g: 201, b: 201, a: 255 },
-    HsvRgbaColor { name: "snow4", h: 0, s: 3, v: 139, r: 139, g: 137, b: 137, a: 255 },
-    HsvRgbaColor { name: "springgreen", h: 106, s: 255, v: 255, r: 0, g: 255, b: 127, a: 255 },
-    HsvRgbaColor { name: "springgreen1", h: 106, s: 255, v: 255, r: 0, g: 255, b: 127, a: 255 },
-    HsvRgbaColor { name: "springgreen2", h: 106, s: 255, v: 238, r: 0, g: 238, b: 118, a: 255 },
-    HsvRgbaColor { name: "springgreen3", h: 106, s: 255, v: 205, r: 0, g: 205, b: 102, a: 255 },
-    HsvRgbaColor { name: "springgreen4", h: 106, s: 255, v: 139, r: 0, g: 139, b: 69, a: 255 },
-    HsvRgbaColor { name: "steelblue", h: 146, s: 155, v: 180, r: 70, g: 130, b: 180, a: 255 },
-    HsvRgbaColor { name: "steelblue1", h: 146, s: 156, v: 255, r: 99, g: 184, b: 255, a: 255 },
-    HsvRgbaColor { name: "steelblue2", h: 146, s: 156, v: 238, r: 92, g: 172, b: 238, a: 255 },
-    HsvRgbaColor { name: "steelblue3", h: 146, s: 156, v: 205, r: 79, g: 148, b: 205, a: 255 },
-    HsvRgbaColor { name: "steelblue4", h: 147, s: 155, v: 139, r: 54, g: 100, b: 139, a: 255 },
-    HsvRgbaColor { name: "tan", h: 24, s: 84, v: 210, r: 210, g: 180, b: 140, a: 255 },
-    HsvRgbaColor { name: "tan1", h: 20, s: 176, v: 255, r: 255, g: 165, b: 79, a: 255 },
-    HsvRgbaColor { name: "tan2", h: 20, s: 176, v: 238, r: 238, g: 154, b: 73, a: 255 },
-    HsvRgbaColor { name: "tan3", h: 20, s: 176, v: 205, r: 205, g: 133, b: 63, a: 255 },
-    HsvRgbaColor { name: "tan4", h: 20, s: 176, v: 139, r: 139, g: 90, b: 43, a: 255 },
-    HsvRgbaColor { name: "teal", h: 127, s: 255, v: 128, r: 0, g: 128, b: 128, a: 255 },
-    HsvRgbaColor { name: "thistle", h: 212, s: 29, v: 216, r: 216, g: 191, b: 216, a: 255 },
-    HsvRgbaColor { name: "thistle1", h: 212, s: 30, v: 255, r: 255, g: 225, b: 255, a: 255 },
-    HsvRgbaColor { name: "thistle2", h: 212, s: 30, v: 238, r: 238, g: 210, b: 238, a: 255 },
-    HsvRgbaColor { name: "thistle3", h: 212, s: 29, v: 205, r: 205, g: 181, b: 205, a: 255 },
-    HsvRgbaColor { name: "thistle4", h: 212, s: 29, v: 139, r: 139, g: 123, b: 139, a: 255 },
-    HsvRgbaColor { name: "tomato", h: 6, s: 184, v: 255, r: 255, g: 99, b: 71, a: 255 },
-    HsvRgbaColor { name: "tomato1", h: 6, s: 184, v: 255, r: 255, g: 99, b: 71, a: 255 },
-    HsvRgbaColor { name: "tomato2", h: 6, s: 184, v: 238, r: 238, g: 92, b: 66, a: 255 },
-    HsvRgbaColor { name: "tomato3", h: 6, s: 184, v: 205, r: 205, g: 79, b: 57, a: 255 },
-    HsvRgbaColor { name: "tomato4", h: 6, s: 185, v: 139, r: 139, g: 54, b: 38, a: 255 },
-    HsvRgbaColor { name: "transparent", h: 42, s: 0, v: 255, r: 255, g: 255, b: 254, a: 0 },
-    HsvRgbaColor { name: "turquoise", h: 123, s: 182, v: 224, r: 64, g: 224, b: 208, a: 255 },
-    HsvRgbaColor { name: "turquoise1", h: 129, s: 255, v: 255, r: 0, g: 245, b: 255, a: 255 },
-    HsvRgbaColor { name: "turquoise2", h: 129, s: 255, v: 238, r: 0, g: 229, b: 238, a: 255 },
-    HsvRgbaColor { name: "turquoise3", h: 129, s: 255, v: 205, r: 0, g: 197, b: 205, a: 255 },
-    HsvRgbaColor { name: "turquoise4", h: 129, s: 255, v: 139, r: 0, g: 134, b: 139, a: 255 },
-    HsvRgbaColor { name: "violet", h: 212, s: 115, v: 238, r: 238, g: 130, b: 238, a: 255 },
-    HsvRgbaColor { name: "violetred", h: 227, s: 215, v: 208, r: 208, g: 32, b: 144, a: 255 },
-    HsvRgbaColor { name: "violetred1", h: 235, s: 193, v: 255, r: 255, g: 62, b: 150, a: 255 },
-    HsvRgbaColor { name: "violetred2", h: 235, s: 192, v: 238, r: 238, g: 58, b: 140, a: 255 },
-    HsvRgbaColor { name: "violetred3", h: 235, s: 192, v: 205, r: 205, g: 50, b: 120, a: 255 },
-    HsvRgbaColor { name: "violetred4", h: 235, s: 192, v: 139, r: 139, g: 34, b: 82, a: 255 },
-    HsvRgbaColor { name: "webgray", h: 0, s: 0, v: 128, r: 128, g: 128, b: 128, a: 255 },
-    HsvRgbaColor { name: "webgreen", h: 85, s: 255, v: 128, r: 0, g: 128, b: 0, a: 255 },
-    HsvRgbaColor { name: "webgrey", h: 0, s: 0, v: 128, r: 128, g: 128, b: 128, a: 255 },
-    HsvRgbaColor { name: "webmaroon", h: 0, s: 255, v: 128, r: 128, g: 0, b: 0, a: 255 },
-    HsvRgbaColor { name: "webpurple", h: 212, s: 255, v: 128, r: 128, g: 0, b: 128, a: 255 },
-    HsvRgbaColor { name: "wheat", h: 27, s: 68, v: 245, r: 245, g: 222, b: 179, a: 255 },
-    HsvRgbaColor { name: "wheat1", h: 27, s: 69, v: 255, r: 255, g: 231, b: 186, a: 255 },
-    HsvRgbaColor { name: "wheat2", h: 27, s: 68, v: 238, r: 238, g: 216, b: 174, a: 255 },
-    HsvRgbaColor { name: "wheat3", h: 27, s: 68, v: 205, r: 205, g: 186, b: 150, a: 255 },
-    HsvRgbaColor { name: "wheat4", h: 27, s: 67, v: 139, r: 139, g: 126, b: 102, a: 255 },
-    HsvRgbaColor { name: "white", h: 0, s: 0, v: 255, r: 255, g: 255, b: 255, a: 255 },
-    HsvRgbaColor { name: "whitesmoke", h: 0, s: 0, v: 245, r: 245, g: 245, b: 245, a: 255 },
-    HsvRgbaColor { name: "x11gray", h: 0, s: 0, v: 190, r: 190, g: 190, b: 190, a: 255 },
-    HsvRgbaColor { name: "x11green", h: 85, s: 255, v: 255, r: 0, g: 255, b: 0, a: 255 },
-    HsvRgbaColor { name: "x11grey", h: 0, s: 0, v: 190, r: 190, g: 190, b: 190, a: 255 },
-    HsvRgbaColor { name: "x11maroon", h: 239, s: 185, v: 176, r: 176, g: 48, b: 96, a: 255 },
-    HsvRgbaColor { name: "x11purple", h: 196, s: 221, v: 240, r: 160, g: 32, b: 240, a: 255 },
-    HsvRgbaColor { name: "yellow", h: 42, s: 255, v: 255, r: 255, g: 255, b: 0, a: 255 },
-    HsvRgbaColor { name: "yellow1", h: 42, s: 255, v: 255, r: 255, g: 255, b: 0, a: 255 },
-    HsvRgbaColor { name: "yellow2", h: 42, s: 255, v: 238, r: 238, g: 238, b: 0, a: 255 },
-    HsvRgbaColor { name: "yellow3", h: 42, s: 255, v: 205, r: 205, g: 205, b: 0, a: 255 },
-    HsvRgbaColor { name: "yellow4", h: 42, s: 255, v: 139, r: 139, g: 139, b: 0, a: 255 },
-    HsvRgbaColor { name: "yellowgreen", h: 56, s: 192, v: 205, r: 154, g: 205, b: 50, a: 255 },
-];
+pub const COLOR_COUNT: usize = 2515;
+static COLOR_NAMES: &str = "/accent3/1|/accent3/2|/accent3/3|/accent4/1|/accent4/2|/accent4/3|/a\
+ccent4/4|/accent5/1|/accent5/2|/accent5/3|/accent5/4|/accent5/5|/acc\
+ent6/1|/accent6/2|/accent6/3|/accent6/4|/accent6/5|/accent6/6|/accen\
+t7/1|/accent7/2|/accent7/3|/accent7/4|/accent7/5|/accent7/6|/accent7\
+/7|/accent8/1|/accent8/2|/accent8/3|/accent8/4|/accent8/5|/accent8/6\
+|/accent8/7|/accent8/8|/blues3/1|/blues3/2|/blues3/3|/blues4/1|/blue\
+s4/2|/blues4/3|/blues4/4|/blues5/1|/blues5/2|/blues5/3|/blues5/4|/bl\
+ues5/5|/blues6/1|/blues6/2|/blues6/3|/blues6/4|/blues6/5|/blues6/6|/\
+blues7/1|/blues7/2|/blues7/3|/blues7/4|/blues7/5|/blues7/6|/blues7/7\
+|/blues8/1|/blues8/2|/blues8/3|/blues8/4|/blues8/5|/blues8/6|/blues8\
+/7|/blues8/8|/blues9/1|/blues9/2|/blues9/3|/blues9/4|/blues9/5|/blue\
+s9/6|/blues9/7|/blues9/8|/blues9/9|/brbg10/1|/brbg10/10|/brbg10/2|/b\
+rbg10/3|/brbg10/4|/brbg10/5|/brbg10/6|/brbg10/7|/brbg10/8|/brbg10/9|\
+/brbg11/1|/brbg11/10|/brbg11/11|/brbg11/2|/brbg11/3|/brbg11/4|/brbg1\
+1/5|/brbg11/6|/brbg11/7|/brbg11/8|/brbg11/9|/brbg3/1|/brbg3/2|/brbg3\
+/3|/brbg4/1|/brbg4/2|/brbg4/3|/brbg4/4|/brbg5/1|/brbg5/2|/brbg5/3|/b\
+rbg5/4|/brbg5/5|/brbg6/1|/brbg6/2|/brbg6/3|/brbg6/4|/brbg6/5|/brbg6/\
+6|/brbg7/1|/brbg7/2|/brbg7/3|/brbg7/4|/brbg7/5|/brbg7/6|/brbg7/7|/br\
+bg8/1|/brbg8/2|/brbg8/3|/brbg8/4|/brbg8/5|/brbg8/6|/brbg8/7|/brbg8/8\
+|/brbg9/1|/brbg9/2|/brbg9/3|/brbg9/4|/brbg9/5|/brbg9/6|/brbg9/7|/brb\
+g9/8|/brbg9/9|/bugn3/1|/bugn3/2|/bugn3/3|/bugn4/1|/bugn4/2|/bugn4/3|\
+/bugn4/4|/bugn5/1|/bugn5/2|/bugn5/3|/bugn5/4|/bugn5/5|/bugn6/1|/bugn\
+6/2|/bugn6/3|/bugn6/4|/bugn6/5|/bugn6/6|/bugn7/1|/bugn7/2|/bugn7/3|/\
+bugn7/4|/bugn7/5|/bugn7/6|/bugn7/7|/bugn8/1|/bugn8/2|/bugn8/3|/bugn8\
+/4|/bugn8/5|/bugn8/6|/bugn8/7|/bugn8/8|/bugn9/1|/bugn9/2|/bugn9/3|/b\
+ugn9/4|/bugn9/5|/bugn9/6|/bugn9/7|/bugn9/8|/bugn9/9|/bupu3/1|/bupu3/\
+2|/bupu3/3|/bupu4/1|/bupu4/2|/bupu4/3|/bupu4/4|/bupu5/1|/bupu5/2|/bu\
+pu5/3|/bupu5/4|/bupu5/5|/bupu6/1|/bupu6/2|/bupu6/3|/bupu6/4|/bupu6/5\
+|/bupu6/6|/bupu7/1|/bupu7/2|/bupu7/3|/bupu7/4|/bupu7/5|/bupu7/6|/bup\
+u7/7|/bupu8/1|/bupu8/2|/bupu8/3|/bupu8/4|/bupu8/5|/bupu8/6|/bupu8/7|\
+/bupu8/8|/bupu9/1|/bupu9/2|/bupu9/3|/bupu9/4|/bupu9/5|/bupu9/6|/bupu\
+9/7|/bupu9/8|/bupu9/9|/dark23/1|/dark23/2|/dark23/3|/dark24/1|/dark2\
+4/2|/dark24/3|/dark24/4|/dark25/1|/dark25/2|/dark25/3|/dark25/4|/dar\
+k25/5|/dark26/1|/dark26/2|/dark26/3|/dark26/4|/dark26/5|/dark26/6|/d\
+ark27/1|/dark27/2|/dark27/3|/dark27/4|/dark27/5|/dark27/6|/dark27/7|\
+/dark28/1|/dark28/2|/dark28/3|/dark28/4|/dark28/5|/dark28/6|/dark28/\
+7|/dark28/8|/gnbu3/1|/gnbu3/2|/gnbu3/3|/gnbu4/1|/gnbu4/2|/gnbu4/3|/g\
+nbu4/4|/gnbu5/1|/gnbu5/2|/gnbu5/3|/gnbu5/4|/gnbu5/5|/gnbu6/1|/gnbu6/\
+2|/gnbu6/3|/gnbu6/4|/gnbu6/5|/gnbu6/6|/gnbu7/1|/gnbu7/2|/gnbu7/3|/gn\
+bu7/4|/gnbu7/5|/gnbu7/6|/gnbu7/7|/gnbu8/1|/gnbu8/2|/gnbu8/3|/gnbu8/4\
+|/gnbu8/5|/gnbu8/6|/gnbu8/7|/gnbu8/8|/gnbu9/1|/gnbu9/2|/gnbu9/3|/gnb\
+u9/4|/gnbu9/5|/gnbu9/6|/gnbu9/7|/gnbu9/8|/gnbu9/9|/greens3/1|/greens\
+3/2|/greens3/3|/greens4/1|/greens4/2|/greens4/3|/greens4/4|/greens5/\
+1|/greens5/2|/greens5/3|/greens5/4|/greens5/5|/greens6/1|/greens6/2|\
+/greens6/3|/greens6/4|/greens6/5|/greens6/6|/greens7/1|/greens7/2|/g\
+reens7/3|/greens7/4|/greens7/5|/greens7/6|/greens7/7|/greens8/1|/gre\
+ens8/2|/greens8/3|/greens8/4|/greens8/5|/greens8/6|/greens8/7|/green\
+s8/8|/greens9/1|/greens9/2|/greens9/3|/greens9/4|/greens9/5|/greens9\
+/6|/greens9/7|/greens9/8|/greens9/9|/greys3/1|/greys3/2|/greys3/3|/g\
+reys4/1|/greys4/2|/greys4/3|/greys4/4|/greys5/1|/greys5/2|/greys5/3|\
+/greys5/4|/greys5/5|/greys6/1|/greys6/2|/greys6/3|/greys6/4|/greys6/\
+5|/greys6/6|/greys7/1|/greys7/2|/greys7/3|/greys7/4|/greys7/5|/greys\
+7/6|/greys7/7|/greys8/1|/greys8/2|/greys8/3|/greys8/4|/greys8/5|/gre\
+ys8/6|/greys8/7|/greys8/8|/greys9/1|/greys9/2|/greys9/3|/greys9/4|/g\
+reys9/5|/greys9/6|/greys9/7|/greys9/8|/greys9/9|/oranges3/1|/oranges\
+3/2|/oranges3/3|/oranges4/1|/oranges4/2|/oranges4/3|/oranges4/4|/ora\
+nges5/1|/oranges5/2|/oranges5/3|/oranges5/4|/oranges5/5|/oranges6/1|\
+/oranges6/2|/oranges6/3|/oranges6/4|/oranges6/5|/oranges6/6|/oranges\
+7/1|/oranges7/2|/oranges7/3|/oranges7/4|/oranges7/5|/oranges7/6|/ora\
+nges7/7|/oranges8/1|/oranges8/2|/oranges8/3|/oranges8/4|/oranges8/5|\
+/oranges8/6|/oranges8/7|/oranges8/8|/oranges9/1|/oranges9/2|/oranges\
+9/3|/oranges9/4|/oranges9/5|/oranges9/6|/oranges9/7|/oranges9/8|/ora\
+nges9/9|/orrd3/1|/orrd3/2|/orrd3/3|/orrd4/1|/orrd4/2|/orrd4/3|/orrd4\
+/4|/orrd5/1|/orrd5/2|/orrd5/3|/orrd5/4|/orrd5/5|/orrd6/1|/orrd6/2|/o\
+rrd6/3|/orrd6/4|/orrd6/5|/orrd6/6|/orrd7/1|/orrd7/2|/orrd7/3|/orrd7/\
+4|/orrd7/5|/orrd7/6|/orrd7/7|/orrd8/1|/orrd8/2|/orrd8/3|/orrd8/4|/or\
+rd8/5|/orrd8/6|/orrd8/7|/orrd8/8|/orrd9/1|/orrd9/2|/orrd9/3|/orrd9/4\
+|/orrd9/5|/orrd9/6|/orrd9/7|/orrd9/8|/orrd9/9|/paired10/1|/paired10/\
+10|/paired10/2|/paired10/3|/paired10/4|/paired10/5|/paired10/6|/pair\
+ed10/7|/paired10/8|/paired10/9|/paired11/1|/paired11/10|/paired11/11\
+|/paired11/2|/paired11/3|/paired11/4|/paired11/5|/paired11/6|/paired\
+11/7|/paired11/8|/paired11/9|/paired12/1|/paired12/10|/paired12/11|/\
+paired12/12|/paired12/2|/paired12/3|/paired12/4|/paired12/5|/paired1\
+2/6|/paired12/7|/paired12/8|/paired12/9|/paired3/1|/paired3/2|/paire\
+d3/3|/paired4/1|/paired4/2|/paired4/3|/paired4/4|/paired5/1|/paired5\
+/2|/paired5/3|/paired5/4|/paired5/5|/paired6/1|/paired6/2|/paired6/3\
+|/paired6/4|/paired6/5|/paired6/6|/paired7/1|/paired7/2|/paired7/3|/\
+paired7/4|/paired7/5|/paired7/6|/paired7/7|/paired8/1|/paired8/2|/pa\
+ired8/3|/paired8/4|/paired8/5|/paired8/6|/paired8/7|/paired8/8|/pair\
+ed9/1|/paired9/2|/paired9/3|/paired9/4|/paired9/5|/paired9/6|/paired\
+9/7|/paired9/8|/paired9/9|/pastel13/1|/pastel13/2|/pastel13/3|/paste\
+l14/1|/pastel14/2|/pastel14/3|/pastel14/4|/pastel15/1|/pastel15/2|/p\
+astel15/3|/pastel15/4|/pastel15/5|/pastel16/1|/pastel16/2|/pastel16/\
+3|/pastel16/4|/pastel16/5|/pastel16/6|/pastel17/1|/pastel17/2|/paste\
+l17/3|/pastel17/4|/pastel17/5|/pastel17/6|/pastel17/7|/pastel18/1|/p\
+astel18/2|/pastel18/3|/pastel18/4|/pastel18/5|/pastel18/6|/pastel18/\
+7|/pastel18/8|/pastel19/1|/pastel19/2|/pastel19/3|/pastel19/4|/paste\
+l19/5|/pastel19/6|/pastel19/7|/pastel19/8|/pastel19/9|/pastel23/1|/p\
+astel23/2|/pastel23/3|/pastel24/1|/pastel24/2|/pastel24/3|/pastel24/\
+4|/pastel25/1|/pastel25/2|/pastel25/3|/pastel25/4|/pastel25/5|/paste\
+l26/1|/pastel26/2|/pastel26/3|/pastel26/4|/pastel26/5|/pastel26/6|/p\
+astel27/1|/pastel27/2|/pastel27/3|/pastel27/4|/pastel27/5|/pastel27/\
+6|/pastel27/7|/pastel28/1|/pastel28/2|/pastel28/3|/pastel28/4|/paste\
+l28/5|/pastel28/6|/pastel28/7|/pastel28/8|/piyg10/1|/piyg10/10|/piyg\
+10/2|/piyg10/3|/piyg10/4|/piyg10/5|/piyg10/6|/piyg10/7|/piyg10/8|/pi\
+yg10/9|/piyg11/1|/piyg11/10|/piyg11/11|/piyg11/2|/piyg11/3|/piyg11/4\
+|/piyg11/5|/piyg11/6|/piyg11/7|/piyg11/8|/piyg11/9|/piyg3/1|/piyg3/2\
+|/piyg3/3|/piyg4/1|/piyg4/2|/piyg4/3|/piyg4/4|/piyg5/1|/piyg5/2|/piy\
+g5/3|/piyg5/4|/piyg5/5|/piyg6/1|/piyg6/2|/piyg6/3|/piyg6/4|/piyg6/5|\
+/piyg6/6|/piyg7/1|/piyg7/2|/piyg7/3|/piyg7/4|/piyg7/5|/piyg7/6|/piyg\
+7/7|/piyg8/1|/piyg8/2|/piyg8/3|/piyg8/4|/piyg8/5|/piyg8/6|/piyg8/7|/\
+piyg8/8|/piyg9/1|/piyg9/2|/piyg9/3|/piyg9/4|/piyg9/5|/piyg9/6|/piyg9\
+/7|/piyg9/8|/piyg9/9|/prgn10/1|/prgn10/10|/prgn10/2|/prgn10/3|/prgn1\
+0/4|/prgn10/5|/prgn10/6|/prgn10/7|/prgn10/8|/prgn10/9|/prgn11/1|/prg\
+n11/10|/prgn11/11|/prgn11/2|/prgn11/3|/prgn11/4|/prgn11/5|/prgn11/6|\
+/prgn11/7|/prgn11/8|/prgn11/9|/prgn3/1|/prgn3/2|/prgn3/3|/prgn4/1|/p\
+rgn4/2|/prgn4/3|/prgn4/4|/prgn5/1|/prgn5/2|/prgn5/3|/prgn5/4|/prgn5/\
+5|/prgn6/1|/prgn6/2|/prgn6/3|/prgn6/4|/prgn6/5|/prgn6/6|/prgn7/1|/pr\
+gn7/2|/prgn7/3|/prgn7/4|/prgn7/5|/prgn7/6|/prgn7/7|/prgn8/1|/prgn8/2\
+|/prgn8/3|/prgn8/4|/prgn8/5|/prgn8/6|/prgn8/7|/prgn8/8|/prgn9/1|/prg\
+n9/2|/prgn9/3|/prgn9/4|/prgn9/5|/prgn9/6|/prgn9/7|/prgn9/8|/prgn9/9|\
+/pubu3/1|/pubu3/2|/pubu3/3|/pubu4/1|/pubu4/2|/pubu4/3|/pubu4/4|/pubu\
+5/1|/pubu5/2|/pubu5/3|/pubu5/4|/pubu5/5|/pubu6/1|/pubu6/2|/pubu6/3|/\
+pubu6/4|/pubu6/5|/pubu6/6|/pubu7/1|/pubu7/2|/pubu7/3|/pubu7/4|/pubu7\
+/5|/pubu7/6|/pubu7/7|/pubu8/1|/pubu8/2|/pubu8/3|/pubu8/4|/pubu8/5|/p\
+ubu8/6|/pubu8/7|/pubu8/8|/pubu9/1|/pubu9/2|/pubu9/3|/pubu9/4|/pubu9/\
+5|/pubu9/6|/pubu9/7|/pubu9/8|/pubu9/9|/pubugn3/1|/pubugn3/2|/pubugn3\
+/3|/pubugn4/1|/pubugn4/2|/pubugn4/3|/pubugn4/4|/pubugn5/1|/pubugn5/2\
+|/pubugn5/3|/pubugn5/4|/pubugn5/5|/pubugn6/1|/pubugn6/2|/pubugn6/3|/\
+pubugn6/4|/pubugn6/5|/pubugn6/6|/pubugn7/1|/pubugn7/2|/pubugn7/3|/pu\
+bugn7/4|/pubugn7/5|/pubugn7/6|/pubugn7/7|/pubugn8/1|/pubugn8/2|/pubu\
+gn8/3|/pubugn8/4|/pubugn8/5|/pubugn8/6|/pubugn8/7|/pubugn8/8|/pubugn\
+9/1|/pubugn9/2|/pubugn9/3|/pubugn9/4|/pubugn9/5|/pubugn9/6|/pubugn9/\
+7|/pubugn9/8|/pubugn9/9|/puor10/1|/puor10/10|/puor10/2|/puor10/3|/pu\
+or10/4|/puor10/5|/puor10/6|/puor10/7|/puor10/8|/puor10/9|/puor11/1|/\
+puor11/10|/puor11/11|/puor11/2|/puor11/3|/puor11/4|/puor11/5|/puor11\
+/6|/puor11/7|/puor11/8|/puor11/9|/puor3/1|/puor3/2|/puor3/3|/puor4/1\
+|/puor4/2|/puor4/3|/puor4/4|/puor5/1|/puor5/2|/puor5/3|/puor5/4|/puo\
+r5/5|/puor6/1|/puor6/2|/puor6/3|/puor6/4|/puor6/5|/puor6/6|/puor7/1|\
+/puor7/2|/puor7/3|/puor7/4|/puor7/5|/puor7/6|/puor7/7|/puor8/1|/puor\
+8/2|/puor8/3|/puor8/4|/puor8/5|/puor8/6|/puor8/7|/puor8/8|/puor9/1|/\
+puor9/2|/puor9/3|/puor9/4|/puor9/5|/puor9/6|/puor9/7|/puor9/8|/puor9\
+/9|/purd3/1|/purd3/2|/purd3/3|/purd4/1|/purd4/2|/purd4/3|/purd4/4|/p\
+urd5/1|/purd5/2|/purd5/3|/purd5/4|/purd5/5|/purd6/1|/purd6/2|/purd6/\
+3|/purd6/4|/purd6/5|/purd6/6|/purd7/1|/purd7/2|/purd7/3|/purd7/4|/pu\
+rd7/5|/purd7/6|/purd7/7|/purd8/1|/purd8/2|/purd8/3|/purd8/4|/purd8/5\
+|/purd8/6|/purd8/7|/purd8/8|/purd9/1|/purd9/2|/purd9/3|/purd9/4|/pur\
+d9/5|/purd9/6|/purd9/7|/purd9/8|/purd9/9|/purples3/1|/purples3/2|/pu\
+rples3/3|/purples4/1|/purples4/2|/purples4/3|/purples4/4|/purples5/1\
+|/purples5/2|/purples5/3|/purples5/4|/purples5/5|/purples6/1|/purple\
+s6/2|/purples6/3|/purples6/4|/purples6/5|/purples6/6|/purples7/1|/pu\
+rples7/2|/purples7/3|/purples7/4|/purples7/5|/purples7/6|/purples7/7\
+|/purples8/1|/purples8/2|/purples8/3|/purples8/4|/purples8/5|/purple\
+s8/6|/purples8/7|/purples8/8|/purples9/1|/purples9/2|/purples9/3|/pu\
+rples9/4|/purples9/5|/purples9/6|/purples9/7|/purples9/8|/purples9/9\
+|/rdbu10/1|/rdbu10/10|/rdbu10/2|/rdbu10/3|/rdbu10/4|/rdbu10/5|/rdbu1\
+0/6|/rdbu10/7|/rdbu10/8|/rdbu10/9|/rdbu11/1|/rdbu11/10|/rdbu11/11|/r\
+dbu11/2|/rdbu11/3|/rdbu11/4|/rdbu11/5|/rdbu11/6|/rdbu11/7|/rdbu11/8|\
+/rdbu11/9|/rdbu3/1|/rdbu3/2|/rdbu3/3|/rdbu4/1|/rdbu4/2|/rdbu4/3|/rdb\
+u4/4|/rdbu5/1|/rdbu5/2|/rdbu5/3|/rdbu5/4|/rdbu5/5|/rdbu6/1|/rdbu6/2|\
+/rdbu6/3|/rdbu6/4|/rdbu6/5|/rdbu6/6|/rdbu7/1|/rdbu7/2|/rdbu7/3|/rdbu\
+7/4|/rdbu7/5|/rdbu7/6|/rdbu7/7|/rdbu8/1|/rdbu8/2|/rdbu8/3|/rdbu8/4|/\
+rdbu8/5|/rdbu8/6|/rdbu8/7|/rdbu8/8|/rdbu9/1|/rdbu9/2|/rdbu9/3|/rdbu9\
+/4|/rdbu9/5|/rdbu9/6|/rdbu9/7|/rdbu9/8|/rdbu9/9|/rdgy10/1|/rdgy10/10\
+|/rdgy10/2|/rdgy10/3|/rdgy10/4|/rdgy10/5|/rdgy10/6|/rdgy10/7|/rdgy10\
+/8|/rdgy10/9|/rdgy11/1|/rdgy11/10|/rdgy11/11|/rdgy11/2|/rdgy11/3|/rd\
+gy11/4|/rdgy11/5|/rdgy11/6|/rdgy11/7|/rdgy11/8|/rdgy11/9|/rdgy3/1|/r\
+dgy3/2|/rdgy3/3|/rdgy4/1|/rdgy4/2|/rdgy4/3|/rdgy4/4|/rdgy5/1|/rdgy5/\
+2|/rdgy5/3|/rdgy5/4|/rdgy5/5|/rdgy6/1|/rdgy6/2|/rdgy6/3|/rdgy6/4|/rd\
+gy6/5|/rdgy6/6|/rdgy7/1|/rdgy7/2|/rdgy7/3|/rdgy7/4|/rdgy7/5|/rdgy7/6\
+|/rdgy7/7|/rdgy8/1|/rdgy8/2|/rdgy8/3|/rdgy8/4|/rdgy8/5|/rdgy8/6|/rdg\
+y8/7|/rdgy8/8|/rdgy9/1|/rdgy9/2|/rdgy9/3|/rdgy9/4|/rdgy9/5|/rdgy9/6|\
+/rdgy9/7|/rdgy9/8|/rdgy9/9|/rdpu3/1|/rdpu3/2|/rdpu3/3|/rdpu4/1|/rdpu\
+4/2|/rdpu4/3|/rdpu4/4|/rdpu5/1|/rdpu5/2|/rdpu5/3|/rdpu5/4|/rdpu5/5|/\
+rdpu6/1|/rdpu6/2|/rdpu6/3|/rdpu6/4|/rdpu6/5|/rdpu6/6|/rdpu7/1|/rdpu7\
+/2|/rdpu7/3|/rdpu7/4|/rdpu7/5|/rdpu7/6|/rdpu7/7|/rdpu8/1|/rdpu8/2|/r\
+dpu8/3|/rdpu8/4|/rdpu8/5|/rdpu8/6|/rdpu8/7|/rdpu8/8|/rdpu9/1|/rdpu9/\
+2|/rdpu9/3|/rdpu9/4|/rdpu9/5|/rdpu9/6|/rdpu9/7|/rdpu9/8|/rdpu9/9|/rd\
+ylbu10/1|/rdylbu10/10|/rdylbu10/2|/rdylbu10/3|/rdylbu10/4|/rdylbu10/\
+5|/rdylbu10/6|/rdylbu10/7|/rdylbu10/8|/rdylbu10/9|/rdylbu11/1|/rdylb\
+u11/10|/rdylbu11/11|/rdylbu11/2|/rdylbu11/3|/rdylbu11/4|/rdylbu11/5|\
+/rdylbu11/6|/rdylbu11/7|/rdylbu11/8|/rdylbu11/9|/rdylbu3/1|/rdylbu3/\
+2|/rdylbu3/3|/rdylbu4/1|/rdylbu4/2|/rdylbu4/3|/rdylbu4/4|/rdylbu5/1|\
+/rdylbu5/2|/rdylbu5/3|/rdylbu5/4|/rdylbu5/5|/rdylbu6/1|/rdylbu6/2|/r\
+dylbu6/3|/rdylbu6/4|/rdylbu6/5|/rdylbu6/6|/rdylbu7/1|/rdylbu7/2|/rdy\
+lbu7/3|/rdylbu7/4|/rdylbu7/5|/rdylbu7/6|/rdylbu7/7|/rdylbu8/1|/rdylb\
+u8/2|/rdylbu8/3|/rdylbu8/4|/rdylbu8/5|/rdylbu8/6|/rdylbu8/7|/rdylbu8\
+/8|/rdylbu9/1|/rdylbu9/2|/rdylbu9/3|/rdylbu9/4|/rdylbu9/5|/rdylbu9/6\
+|/rdylbu9/7|/rdylbu9/8|/rdylbu9/9|/rdylgn10/1|/rdylgn10/10|/rdylgn10\
+/2|/rdylgn10/3|/rdylgn10/4|/rdylgn10/5|/rdylgn10/6|/rdylgn10/7|/rdyl\
+gn10/8|/rdylgn10/9|/rdylgn11/1|/rdylgn11/10|/rdylgn11/11|/rdylgn11/2\
+|/rdylgn11/3|/rdylgn11/4|/rdylgn11/5|/rdylgn11/6|/rdylgn11/7|/rdylgn\
+11/8|/rdylgn11/9|/rdylgn3/1|/rdylgn3/2|/rdylgn3/3|/rdylgn4/1|/rdylgn\
+4/2|/rdylgn4/3|/rdylgn4/4|/rdylgn5/1|/rdylgn5/2|/rdylgn5/3|/rdylgn5/\
+4|/rdylgn5/5|/rdylgn6/1|/rdylgn6/2|/rdylgn6/3|/rdylgn6/4|/rdylgn6/5|\
+/rdylgn6/6|/rdylgn7/1|/rdylgn7/2|/rdylgn7/3|/rdylgn7/4|/rdylgn7/5|/r\
+dylgn7/6|/rdylgn7/7|/rdylgn8/1|/rdylgn8/2|/rdylgn8/3|/rdylgn8/4|/rdy\
+lgn8/5|/rdylgn8/6|/rdylgn8/7|/rdylgn8/8|/rdylgn9/1|/rdylgn9/2|/rdylg\
+n9/3|/rdylgn9/4|/rdylgn9/5|/rdylgn9/6|/rdylgn9/7|/rdylgn9/8|/rdylgn9\
+/9|/reds3/1|/reds3/2|/reds3/3|/reds4/1|/reds4/2|/reds4/3|/reds4/4|/r\
+eds5/1|/reds5/2|/reds5/3|/reds5/4|/reds5/5|/reds6/1|/reds6/2|/reds6/\
+3|/reds6/4|/reds6/5|/reds6/6|/reds7/1|/reds7/2|/reds7/3|/reds7/4|/re\
+ds7/5|/reds7/6|/reds7/7|/reds8/1|/reds8/2|/reds8/3|/reds8/4|/reds8/5\
+|/reds8/6|/reds8/7|/reds8/8|/reds9/1|/reds9/2|/reds9/3|/reds9/4|/red\
+s9/5|/reds9/6|/reds9/7|/reds9/8|/reds9/9|/set13/1|/set13/2|/set13/3|\
+/set14/1|/set14/2|/set14/3|/set14/4|/set15/1|/set15/2|/set15/3|/set1\
+5/4|/set15/5|/set16/1|/set16/2|/set16/3|/set16/4|/set16/5|/set16/6|/\
+set17/1|/set17/2|/set17/3|/set17/4|/set17/5|/set17/6|/set17/7|/set18\
+/1|/set18/2|/set18/3|/set18/4|/set18/5|/set18/6|/set18/7|/set18/8|/s\
+et19/1|/set19/2|/set19/3|/set19/4|/set19/5|/set19/6|/set19/7|/set19/\
+8|/set19/9|/set23/1|/set23/2|/set23/3|/set24/1|/set24/2|/set24/3|/se\
+t24/4|/set25/1|/set25/2|/set25/3|/set25/4|/set25/5|/set26/1|/set26/2\
+|/set26/3|/set26/4|/set26/5|/set26/6|/set27/1|/set27/2|/set27/3|/set\
+27/4|/set27/5|/set27/6|/set27/7|/set28/1|/set28/2|/set28/3|/set28/4|\
+/set28/5|/set28/6|/set28/7|/set28/8|/set310/1|/set310/10|/set310/2|/\
+set310/3|/set310/4|/set310/5|/set310/6|/set310/7|/set310/8|/set310/9\
+|/set311/1|/set311/10|/set311/11|/set311/2|/set311/3|/set311/4|/set3\
+11/5|/set311/6|/set311/7|/set311/8|/set311/9|/set312/1|/set312/10|/s\
+et312/11|/set312/12|/set312/2|/set312/3|/set312/4|/set312/5|/set312/\
+6|/set312/7|/set312/8|/set312/9|/set33/1|/set33/2|/set33/3|/set34/1|\
+/set34/2|/set34/3|/set34/4|/set35/1|/set35/2|/set35/3|/set35/4|/set3\
+5/5|/set36/1|/set36/2|/set36/3|/set36/4|/set36/5|/set36/6|/set37/1|/\
+set37/2|/set37/3|/set37/4|/set37/5|/set37/6|/set37/7|/set38/1|/set38\
+/2|/set38/3|/set38/4|/set38/5|/set38/6|/set38/7|/set38/8|/set39/1|/s\
+et39/2|/set39/3|/set39/4|/set39/5|/set39/6|/set39/7|/set39/8|/set39/\
+9|/spectral10/1|/spectral10/10|/spectral10/2|/spectral10/3|/spectral\
+10/4|/spectral10/5|/spectral10/6|/spectral10/7|/spectral10/8|/spectr\
+al10/9|/spectral11/1|/spectral11/10|/spectral11/11|/spectral11/2|/sp\
+ectral11/3|/spectral11/4|/spectral11/5|/spectral11/6|/spectral11/7|/\
+spectral11/8|/spectral11/9|/spectral3/1|/spectral3/2|/spectral3/3|/s\
+pectral4/1|/spectral4/2|/spectral4/3|/spectral4/4|/spectral5/1|/spec\
+tral5/2|/spectral5/3|/spectral5/4|/spectral5/5|/spectral6/1|/spectra\
+l6/2|/spectral6/3|/spectral6/4|/spectral6/5|/spectral6/6|/spectral7/\
+1|/spectral7/2|/spectral7/3|/spectral7/4|/spectral7/5|/spectral7/6|/\
+spectral7/7|/spectral8/1|/spectral8/2|/spectral8/3|/spectral8/4|/spe\
+ctral8/5|/spectral8/6|/spectral8/7|/spectral8/8|/spectral9/1|/spectr\
+al9/2|/spectral9/3|/spectral9/4|/spectral9/5|/spectral9/6|/spectral9\
+/7|/spectral9/8|/spectral9/9|/svg/aliceblue|/svg/antiquewhite|/svg/a\
+qua|/svg/aquamarine|/svg/azure|/svg/beige|/svg/bisque|/svg/black|/sv\
+g/blanchedalmond|/svg/blue|/svg/blueviolet|/svg/brown|/svg/burlywood\
+|/svg/cadetblue|/svg/chartreuse|/svg/chocolate|/svg/coral|/svg/cornf\
+lowerblue|/svg/cornsilk|/svg/crimson|/svg/cyan|/svg/darkblue|/svg/da\
+rkcyan|/svg/darkgoldenrod|/svg/darkgray|/svg/darkgreen|/svg/darkgrey\
+|/svg/darkkhaki|/svg/darkmagenta|/svg/darkolivegreen|/svg/darkorange\
+|/svg/darkorchid|/svg/darkred|/svg/darksalmon|/svg/darkseagreen|/svg\
+/darkslateblue|/svg/darkslategray|/svg/darkslategrey|/svg/darkturquo\
+ise|/svg/darkviolet|/svg/deeppink|/svg/deepskyblue|/svg/dimgray|/svg\
+/dimgrey|/svg/dodgerblue|/svg/firebrick|/svg/floralwhite|/svg/forest\
+green|/svg/fuchsia|/svg/gainsboro|/svg/ghostwhite|/svg/gold|/svg/gol\
+denrod|/svg/gray|/svg/green|/svg/greenyellow|/svg/grey|/svg/honeydew\
+|/svg/hotpink|/svg/indianred|/svg/indigo|/svg/ivory|/svg/khaki|/svg/\
+lavender|/svg/lavenderblush|/svg/lawngreen|/svg/lemonchiffon|/svg/li\
+ghtblue|/svg/lightcoral|/svg/lightcyan|/svg/lightgoldenrodyellow|/sv\
+g/lightgray|/svg/lightgreen|/svg/lightgrey|/svg/lightpink|/svg/light\
+salmon|/svg/lightseagreen|/svg/lightskyblue|/svg/lightslategray|/svg\
+/lightslategrey|/svg/lightsteelblue|/svg/lightyellow|/svg/lime|/svg/\
+limegreen|/svg/linen|/svg/magenta|/svg/maroon|/svg/mediumaquamarine|\
+/svg/mediumblue|/svg/mediumorchid|/svg/mediumpurple|/svg/mediumseagr\
+een|/svg/mediumslateblue|/svg/mediumspringgreen|/svg/mediumturquoise\
+|/svg/mediumvioletred|/svg/midnightblue|/svg/mintcream|/svg/mistyros\
+e|/svg/moccasin|/svg/navajowhite|/svg/navy|/svg/oldlace|/svg/olive|/\
+svg/olivedrab|/svg/orange|/svg/orangered|/svg/orchid|/svg/palegolden\
+rod|/svg/palegreen|/svg/paleturquoise|/svg/palevioletred|/svg/papaya\
+whip|/svg/peachpuff|/svg/peru|/svg/pink|/svg/plum|/svg/powderblue|/s\
+vg/purple|/svg/red|/svg/rosybrown|/svg/royalblue|/svg/saddlebrown|/s\
+vg/salmon|/svg/sandybrown|/svg/seagreen|/svg/seashell|/svg/sienna|/s\
+vg/silver|/svg/skyblue|/svg/slateblue|/svg/slategray|/svg/slategrey|\
+/svg/snow|/svg/springgreen|/svg/steelblue|/svg/tan|/svg/teal|/svg/th\
+istle|/svg/tomato|/svg/turquoise|/svg/violet|/svg/wheat|/svg/white|/\
+svg/whitesmoke|/svg/yellow|/svg/yellowgreen|/ylgn3/1|/ylgn3/2|/ylgn3\
+/3|/ylgn4/1|/ylgn4/2|/ylgn4/3|/ylgn4/4|/ylgn5/1|/ylgn5/2|/ylgn5/3|/y\
+lgn5/4|/ylgn5/5|/ylgn6/1|/ylgn6/2|/ylgn6/3|/ylgn6/4|/ylgn6/5|/ylgn6/\
+6|/ylgn7/1|/ylgn7/2|/ylgn7/3|/ylgn7/4|/ylgn7/5|/ylgn7/6|/ylgn7/7|/yl\
+gn8/1|/ylgn8/2|/ylgn8/3|/ylgn8/4|/ylgn8/5|/ylgn8/6|/ylgn8/7|/ylgn8/8\
+|/ylgn9/1|/ylgn9/2|/ylgn9/3|/ylgn9/4|/ylgn9/5|/ylgn9/6|/ylgn9/7|/ylg\
+n9/8|/ylgn9/9|/ylgnbu3/1|/ylgnbu3/2|/ylgnbu3/3|/ylgnbu4/1|/ylgnbu4/2\
+|/ylgnbu4/3|/ylgnbu4/4|/ylgnbu5/1|/ylgnbu5/2|/ylgnbu5/3|/ylgnbu5/4|/\
+ylgnbu5/5|/ylgnbu6/1|/ylgnbu6/2|/ylgnbu6/3|/ylgnbu6/4|/ylgnbu6/5|/yl\
+gnbu6/6|/ylgnbu7/1|/ylgnbu7/2|/ylgnbu7/3|/ylgnbu7/4|/ylgnbu7/5|/ylgn\
+bu7/6|/ylgnbu7/7|/ylgnbu8/1|/ylgnbu8/2|/ylgnbu8/3|/ylgnbu8/4|/ylgnbu\
+8/5|/ylgnbu8/6|/ylgnbu8/7|/ylgnbu8/8|/ylgnbu9/1|/ylgnbu9/2|/ylgnbu9/\
+3|/ylgnbu9/4|/ylgnbu9/5|/ylgnbu9/6|/ylgnbu9/7|/ylgnbu9/8|/ylgnbu9/9|\
+/ylorbr3/1|/ylorbr3/2|/ylorbr3/3|/ylorbr4/1|/ylorbr4/2|/ylorbr4/3|/y\
+lorbr4/4|/ylorbr5/1|/ylorbr5/2|/ylorbr5/3|/ylorbr5/4|/ylorbr5/5|/ylo\
+rbr6/1|/ylorbr6/2|/ylorbr6/3|/ylorbr6/4|/ylorbr6/5|/ylorbr6/6|/ylorb\
+r7/1|/ylorbr7/2|/ylorbr7/3|/ylorbr7/4|/ylorbr7/5|/ylorbr7/6|/ylorbr7\
+/7|/ylorbr8/1|/ylorbr8/2|/ylorbr8/3|/ylorbr8/4|/ylorbr8/5|/ylorbr8/6\
+|/ylorbr8/7|/ylorbr8/8|/ylorbr9/1|/ylorbr9/2|/ylorbr9/3|/ylorbr9/4|/\
+ylorbr9/5|/ylorbr9/6|/ylorbr9/7|/ylorbr9/8|/ylorbr9/9|/ylorrd3/1|/yl\
+orrd3/2|/ylorrd3/3|/ylorrd4/1|/ylorrd4/2|/ylorrd4/3|/ylorrd4/4|/ylor\
+rd5/1|/ylorrd5/2|/ylorrd5/3|/ylorrd5/4|/ylorrd5/5|/ylorrd6/1|/ylorrd\
+6/2|/ylorrd6/3|/ylorrd6/4|/ylorrd6/5|/ylorrd6/6|/ylorrd7/1|/ylorrd7/\
+2|/ylorrd7/3|/ylorrd7/4|/ylorrd7/5|/ylorrd7/6|/ylorrd7/7|/ylorrd8/1|\
+/ylorrd8/2|/ylorrd8/3|/ylorrd8/4|/ylorrd8/5|/ylorrd8/6|/ylorrd8/7|/y\
+lorrd8/8|/ylorrd9/1|/ylorrd9/2|/ylorrd9/3|/ylorrd9/4|/ylorrd9/5|/ylo\
+rrd9/6|/ylorrd9/7|/ylorrd9/8|/ylorrd9/9|aliceblue|antiquewhite|antiq\
+uewhite1|antiquewhite2|antiquewhite3|antiquewhite4|aqua|aquamarine|a\
+quamarine1|aquamarine2|aquamarine3|aquamarine4|azure|azure1|azure2|a\
+zure3|azure4|beige|bisque|bisque1|bisque2|bisque3|bisque4|black|blan\
+chedalmond|blue|blue1|blue2|blue3|blue4|blueviolet|brown|brown1|brow\
+n2|brown3|brown4|burlywood|burlywood1|burlywood2|burlywood3|burlywoo\
+d4|cadetblue|cadetblue1|cadetblue2|cadetblue3|cadetblue4|chartreuse|\
+chartreuse1|chartreuse2|chartreuse3|chartreuse4|chocolate|chocolate1\
+|chocolate2|chocolate3|chocolate4|coral|coral1|coral2|coral3|coral4|\
+cornflowerblue|cornsilk|cornsilk1|cornsilk2|cornsilk3|cornsilk4|crim\
+son|cyan|cyan1|cyan2|cyan3|cyan4|darkblue|darkcyan|darkgoldenrod|dar\
+kgoldenrod1|darkgoldenrod2|darkgoldenrod3|darkgoldenrod4|darkgray|da\
+rkgreen|darkgrey|darkkhaki|darkmagenta|darkolivegreen|darkolivegreen\
+1|darkolivegreen2|darkolivegreen3|darkolivegreen4|darkorange|darkora\
+nge1|darkorange2|darkorange3|darkorange4|darkorchid|darkorchid1|dark\
+orchid2|darkorchid3|darkorchid4|darkred|darksalmon|darkseagreen|dark\
+seagreen1|darkseagreen2|darkseagreen3|darkseagreen4|darkslateblue|da\
+rkslategray|darkslategray1|darkslategray2|darkslategray3|darkslategr\
+ay4|darkslategrey|darkturquoise|darkviolet|deeppink|deeppink1|deeppi\
+nk2|deeppink3|deeppink4|deepskyblue|deepskyblue1|deepskyblue2|deepsk\
+yblue3|deepskyblue4|dimgray|dimgrey|dodgerblue|dodgerblue1|dodgerblu\
+e2|dodgerblue3|dodgerblue4|firebrick|firebrick1|firebrick2|firebrick\
+3|firebrick4|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|go\
+ld|gold1|gold2|gold3|gold4|goldenrod|goldenrod1|goldenrod2|goldenrod\
+3|goldenrod4|gray|gray0|gray1|gray10|gray100|gray11|gray12|gray13|gr\
+ay14|gray15|gray16|gray17|gray18|gray19|gray2|gray20|gray21|gray22|g\
+ray23|gray24|gray25|gray26|gray27|gray28|gray29|gray3|gray30|gray31|\
+gray32|gray33|gray34|gray35|gray36|gray37|gray38|gray39|gray4|gray40\
+|gray41|gray42|gray43|gray44|gray45|gray46|gray47|gray48|gray49|gray\
+5|gray50|gray51|gray52|gray53|gray54|gray55|gray56|gray57|gray58|gra\
+y59|gray6|gray60|gray61|gray62|gray63|gray64|gray65|gray66|gray67|gr\
+ay68|gray69|gray7|gray70|gray71|gray72|gray73|gray74|gray75|gray76|g\
+ray77|gray78|gray79|gray8|gray80|gray81|gray82|gray83|gray84|gray85|\
+gray86|gray87|gray88|gray89|gray9|gray90|gray91|gray92|gray93|gray94\
+|gray95|gray96|gray97|gray98|gray99|green|green1|green2|green3|green\
+4|greenyellow|grey|grey0|grey1|grey10|grey100|grey11|grey12|grey13|g\
+rey14|grey15|grey16|grey17|grey18|grey19|grey2|grey20|grey21|grey22|\
+grey23|grey24|grey25|grey26|grey27|grey28|grey29|grey3|grey30|grey31\
+|grey32|grey33|grey34|grey35|grey36|grey37|grey38|grey39|grey4|grey4\
+0|grey41|grey42|grey43|grey44|grey45|grey46|grey47|grey48|grey49|gre\
+y5|grey50|grey51|grey52|grey53|grey54|grey55|grey56|grey57|grey58|gr\
+ey59|grey6|grey60|grey61|grey62|grey63|grey64|grey65|grey66|grey67|g\
+rey68|grey69|grey7|grey70|grey71|grey72|grey73|grey74|grey75|grey76|\
+grey77|grey78|grey79|grey8|grey80|grey81|grey82|grey83|grey84|grey85\
+|grey86|grey87|grey88|grey89|grey9|grey90|grey91|grey92|grey93|grey9\
+4|grey95|grey96|grey97|grey98|grey99|honeydew|honeydew1|honeydew2|ho\
+neydew3|honeydew4|hotpink|hotpink1|hotpink2|hotpink3|hotpink4|indian\
+red|indianred1|indianred2|indianred3|indianred4|indigo|invis|ivory|i\
+vory1|ivory2|ivory3|ivory4|khaki|khaki1|khaki2|khaki3|khaki4|lavende\
+r|lavenderblush|lavenderblush1|lavenderblush2|lavenderblush3|lavende\
+rblush4|lawngreen|lemonchiffon|lemonchiffon1|lemonchiffon2|lemonchif\
+fon3|lemonchiffon4|lightblue|lightblue1|lightblue2|lightblue3|lightb\
+lue4|lightcoral|lightcyan|lightcyan1|lightcyan2|lightcyan3|lightcyan\
+4|lightgoldenrod|lightgoldenrod1|lightgoldenrod2|lightgoldenrod3|lig\
+htgoldenrod4|lightgoldenrodyellow|lightgray|lightgreen|lightgrey|lig\
+htpink|lightpink1|lightpink2|lightpink3|lightpink4|lightsalmon|light\
+salmon1|lightsalmon2|lightsalmon3|lightsalmon4|lightseagreen|lightsk\
+yblue|lightskyblue1|lightskyblue2|lightskyblue3|lightskyblue4|lights\
+lateblue|lightslategray|lightslategrey|lightsteelblue|lightsteelblue\
+1|lightsteelblue2|lightsteelblue3|lightsteelblue4|lightyellow|lighty\
+ellow1|lightyellow2|lightyellow3|lightyellow4|lime|limegreen|linen|m\
+agenta|magenta1|magenta2|magenta3|magenta4|maroon|maroon1|maroon2|ma\
+roon3|maroon4|mediumaquamarine|mediumblue|mediumorchid|mediumorchid1\
+|mediumorchid2|mediumorchid3|mediumorchid4|mediumpurple|mediumpurple\
+1|mediumpurple2|mediumpurple3|mediumpurple4|mediumseagreen|mediumsla\
+teblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblu\
+e|mintcream|mistyrose|mistyrose1|mistyrose2|mistyrose3|mistyrose4|mo\
+ccasin|navajowhite|navajowhite1|navajowhite2|navajowhite3|navajowhit\
+e4|navy|navyblue|none|oldlace|olive|olivedrab|olivedrab1|olivedrab2|\
+olivedrab3|olivedrab4|orange|orange1|orange2|orange3|orange4|oranger\
+ed|orangered1|orangered2|orangered3|orangered4|orchid|orchid1|orchid\
+2|orchid3|orchid4|palegoldenrod|palegreen|palegreen1|palegreen2|pale\
+green3|palegreen4|paleturquoise|paleturquoise1|paleturquoise2|paletu\
+rquoise3|paleturquoise4|palevioletred|palevioletred1|palevioletred2|\
+palevioletred3|palevioletred4|papayawhip|peachpuff|peachpuff1|peachp\
+uff2|peachpuff3|peachpuff4|peru|pink|pink1|pink2|pink3|pink4|plum|pl\
+um1|plum2|plum3|plum4|powderblue|purple|purple1|purple2|purple3|purp\
+le4|rebeccapurple|red|red1|red2|red3|red4|rosybrown|rosybrown1|rosyb\
+rown2|rosybrown3|rosybrown4|royalblue|royalblue1|royalblue2|royalblu\
+e3|royalblue4|saddlebrown|salmon|salmon1|salmon2|salmon3|salmon4|san\
+dybrown|seagreen|seagreen1|seagreen2|seagreen3|seagreen4|seashell|se\
+ashell1|seashell2|seashell3|seashell4|sienna|sienna1|sienna2|sienna3\
+|sienna4|silver|skyblue|skyblue1|skyblue2|skyblue3|skyblue4|slateblu\
+e|slateblue1|slateblue2|slateblue3|slateblue4|slategray|slategray1|s\
+lategray2|slategray3|slategray4|slategrey|snow|snow1|snow2|snow3|sno\
+w4|springgreen|springgreen1|springgreen2|springgreen3|springgreen4|s\
+teelblue|steelblue1|steelblue2|steelblue3|steelblue4|tan|tan1|tan2|t\
+an3|tan4|teal|thistle|thistle1|thistle2|thistle3|thistle4|tomato|tom\
+ato1|tomato2|tomato3|tomato4|transparent|turquoise|turquoise1|turquo\
+ise2|turquoise3|turquoise4|violet|violetred|violetred1|violetred2|vi\
+oletred3|violetred4|webgray|webgreen|webgrey|webmaroon|webpurple|whe\
+at|wheat1|wheat2|wheat3|wheat4|white|whitesmoke|x11gray|x11green|x11\
+grey|x11maroon|x11purple|yellow|yellow1|yellow2|yellow3|yellow4|yell\
+owgreen|";
+static COLOR_RGBA_HEX: &str = "555dc97fc97fffbb2dd4beaed4ff1477fdfdc086ff555dc97fc97fffbb2dd4beaed4\
+ff1477fdfdc086ff2a66ffffff99ff555dc97fc97fffbb2dd4beaed4ff1477fdfdc0\
+86ff2a66ffffff99ff97adb0386cb0ff555dc97fc97fffbb2dd4beaed4ff1477fdfd\
+c086ff2a66ffffff99ff97adb0386cb0ffe8fcf0f0027fff555dc97fc97fffbb2dd4\
+beaed4ff1477fdfdc086ff2a66ffffff99ff97adb0386cb0ffe8fcf0f0027fff11e0\
+bfbf5b17ff555dc97fc97fffbb2dd4beaed4ff1477fdfdc086ff2a66ffffff99ff97\
+adb0386cb0ffe8fcf0f0027fff11e0bfbf5b17ff000066666666ff9319f7deebf7ff\
+8e4be19ecae1ff91bcbd3182bdff9f10ffeff3ffff8f2ee7bdd7e7ff8f7fd66baed6\
+ff93d0b52171b5ff9f10ffeff3ffff8f2ee7bdd7e7ff8f7fd66baed6ff91bcbd3182\
+bdff95f19c08519cff9f10ffeff3ffff942befc6dbefff8e4be19ecae1ff8f7fd66b\
+aed6ff91bcbd3182bdff95f19c08519cff9f10ffeff3ffff942befc6dbefff8e4be1\
+9ecae1ff8f7fd66baed6ff90a9c64292c6ff93d0b52171b5ff97f194084594ff9408\
+fff7fbffff9319f7deebf7ff942befc6dbefff8e4be19ecae1ff8f7fd66baed6ff90\
+a9c64292c6ff93d0b52171b5ff97f194084594ff9408fff7fbffff9319f7deebf7ff\
+942befc6dbefff8e4be19ecae1ff8f7fd66baed6ff90a9c64292c6ff93d0b52171b5\
+ff95f19c08519cff98eb6b08306bff17ef54543005ff77ff3c003c30ff17ec8c8c51\
+0aff18c2bfbf812dff1d70dfdfc27dff1e34f6f6e8c3ff7926eac7eae5ff785fcd80\
+cdc1ff7ca59735978fff7cfc6601665eff17ef54543005ff7cfc6601665eff77ff3c\
+003c30ff17ec8c8c510aff18c2bfbf812dff1d70dfdfc27dff1e34f6f6e8c3ff0000\
+f5f5f5f5ff7926eac7eae5ff785fcd80cdc1ff7ca59735978fff1c87d8d8b365ff00\
+00f5f5f5f5ff7b7fb45ab4acff15d7a6a6611aff1d70dfdfc27dff785fcd80cdc1ff\
+79fd85018571ff15d7a6a6611aff1d70dfdfc27dff0000f5f5f5f5ff785fcd80cdc1\
+ff79fd85018571ff17ec8c8c510aff1c87d8d8b365ff1e34f6f6e8c3ff7926eac7ea\
+e5ff7b7fb45ab4acff7cfc6601665eff17ec8c8c510aff1c87d8d8b365ff1e34f6f6\
+e8c3ff0000f5f5f5f5ff7926eac7eae5ff7b7fb45ab4acff7cfc6601665eff17ec8c\
+8c510aff18c2bfbf812dff1d70dfdfc27dff1e34f6f6e8c3ff7926eac7eae5ff785f\
+cd80cdc1ff7ca59735978fff7cfc6601665eff17ec8c8c510aff18c2bfbf812dff1d\
+70dfdfc27dff1e34f6f6e8c3ff0000f5f5f5f5ff7926eac7eae5ff785fcd80cdc1ff\
+7ca59735978fff7cfc6601665eff8714f9e5f5f9ff754ad899d8c9ff67b9a22ca25f\
+ff880efbedf8fbff7f36e2b2e2e2ff7178c266c2a4ff62be8b238b45ff880efbedf8\
+fbff7f36e2b2e2e2ff7178c266c2a4ff67b9a22ca25fff66ff6d006d2cff880efbed\
+f8fbff7722ecccece6ff754ad899d8c9ff7178c266c2a4ff67b9a22ca25fff66ff6d\
+006d2cff880efbedf8fbff7722ecccece6ff754ad899d8c9ff7178c266c2a4ff699f\
+ae41ae76ff62be8b238b45ff66ff58005824ff8606fdf7fcfdff8714f9e5f5f9ff77\
+22ecccece6ff754ad899d8c9ff7178c266c2a4ff699fae41ae76ff62be8b238b45ff\
+66ff58005824ff8606fdf7fcfdff8714f9e5f5f9ff7722ecccece6ff754ad899d8c9\
+ff7178c266c2a4ff699fae41ae76ff62be8b238b45ff66ff6d006d2cff65ff440044\
+1bff9014f4e0ecf4ff9446da9ebcdaffc47ba78856a7ff880efbedf8fbff9235e3b3\
+cde3ffa24ac68c96c6ffca959d88419dff880efbedf8fbff9235e3b3cde3ffa24ac6\
+8c96c6ffc47ba78856a7ffd6e181810f7cff880efbedf8fbff942be6bfd3e6ff9446\
+da9ebcdaffa24ac68c96c6ffc47ba78856a7ffd6e181810f7cff880efbedf8fbff94\
+2be6bfd3e6ff9446da9ebcdaffa24ac68c96c6ffbe64b18c6bb1ffca959d88419dff\
+d5fc6e6e016bff8606fdf7fcfdff9014f4e0ecf4ff942be6bfd3e6ff9446da9ebcda\
+ffa24ac68c96c6ffbe64b18c6bb1ffca959d88419dffd5fc6e6e016bff8606fdf7fc\
+fdff9014f4e0ecf4ff942be6bfd3e6ff9446da9ebcdaffa24ac68c96c6ffbe64b18c\
+6bb1ffca959d88419dffd6e181810f7cffd5ff4d4d004bff72d39e1b9e77ff12fcd9\
+d95f02ffad5fb37570b3ff72d39e1b9e77ff12fcd9d95f02ffad5fb37570b3ffe9d1\
+e7e7298aff72d39e1b9e77ff12fcd9d95f02ffad5fb37570b3ffe9d1e7e7298aff3e\
+d0a666a61eff72d39e1b9e77ff12fcd9d95f02ffad5fb37570b3ffe9d1e7e7298aff\
+3ed0a666a61eff1ffce6e6ab02ff72d39e1b9e77ff12fcd9d95f02ffad5fb37570b3\
+ffe9d1e7e7298aff3ed0a666a61eff1ffce6e6ab02ff1bd2a6a6761dff72d39e1b9e\
+77ff12fcd9d95f02ffad5fb37570b3ffe9d1e7e7298aff3ed0a666a61eff1ffce6e6\
+ab02ff1bd2a6a6761dff000066666666ff4c19f3e0f3dbff5f3ddda8ddb5ff8caaca\
+43a2caff4111f9f0f9e8ff572ee4bae4bcff7b65cc7bccc4ff8dc5be2b8cbeff4111\
+f9f0f9e8ff572ee4bae4bcff7b65cc7bccc4ff8caaca43a2caff91f3ac0868acff41\
+11f9f0f9e8ff4d29ebccebc5ff5f3ddda8ddb5ff7b65cc7bccc4ff8caaca43a2caff\
+91f3ac0868acff4111f9f0f9e8ff4d29ebccebc5ff5f3ddda8ddb5ff7b65cc7bccc4\
+ff89a0d34eb3d3ff8dc5be2b8cbeff93f29e08589eff3c0cfcf7fcf0ff4c19f3e0f3\
+dbff4d29ebccebc5ff5f3ddda8ddb5ff7b65cc7bccc4ff89a0d34eb3d3ff8dc5be2b\
+8cbeff93f29e08589eff3c0cfcf7fcf0ff4c19f3e0f3dbff4d29ebccebc5ff5f3ddd\
+a8ddb5ff7b65cc7bccc4ff89a0d34eb3d3ff8dc5be2b8cbeff91f3ac0868acff96ef\
+81084081ff4a15f5e5f5e0ff5048d9a1d99bff62b2a331a354ff490ff8edf8e9ff4e\
+36e4bae4b3ff5668c474c476ff62be8b238b45ff490ff8edf8e9ff4e36e4bae4b3ff\
+5668c474c476ff62b2a331a354ff66ff6d006d2cff490ff8edf8e9ff4d2ce9c7e9c0\
+ff5048d9a1d99bff5668c474c476ff62b2a331a354ff66ff6d006d2cff490ff8edf8\
+e9ff4d2ce9c7e9c0ff5048d9a1d99bff5668c474c476ff609eab41ab5dff62be8b23\
+8b45ff6cff5a005a32ff4807fcf7fcf5ff4a15f5e5f5e0ff4d2ce9c7e9c0ff5048d9\
+a1d99bff5668c474c476ff609eab41ab5dff62be8b238b45ff6cff5a005a32ff4807\
+fcf7fcf5ff4a15f5e5f5e0ff4d2ce9c7e9c0ff5048d9a1d99bff5668c474c476ff60\
+9eab41ab5dff62be8b238b45ff66ff6d006d2cff65ff4400441bff0000f0f0f0f0ff\
+0000bdbdbdbdff000063636363ff0000f7f7f7f7ff0000ccccccccff000096969696\
+ff000052525252ff0000f7f7f7f7ff0000ccccccccff000096969696ff0000636363\
+63ff000025252525ff0000f7f7f7f7ff0000d9d9d9d9ff0000bdbdbdbdff00009696\
+9696ff000063636363ff000025252525ff0000f7f7f7f7ff0000d9d9d9d9ff0000bd\
+bdbdbdff000096969696ff000073737373ff000052525252ff000025252525ff0000\
+ffffffffff0000f0f0f0f0ff0000d9d9d9d9ff0000bdbdbdbdff000096969696ff00\
+0073737373ff000052525252ff000025252525ff0000ffffffffff0000f0f0f0f0ff\
+0000d9d9d9d9ff0000bdbdbdbdff000096969696ff000073737373ff000052525252\
+ff000025252525ff000000000000ff1530fefee6ceff1393fdfdae6bff0ef0e6e655\
+0dff1320fefeeddeff1478fdfdbe85ff11c2fdfd8d3cff0dfdd9d94701ff1320fefe\
+eddeff1478fdfdbe85ff11c2fdfd8d3cff0ef0e6e6550dff0dfaa6a63603ff1320fe\
+feeddeff155bfdfdd0a2ff1393fdfdae6bff11c2fdfd8d3cff0ef0e6e6550dff0dfa\
+a6a63603ff1320fefeeddeff155bfdfdd0a2ff1393fdfdae6bff11c2fdfd8d3cff10\
+eaf1f16913ff0dfdd9d94801ff0cf78c8c2d04ff1514fffff5ebff1530fefee6ceff\
+155bfdfdd0a2ff1393fdfdae6bff11c2fdfd8d3cff10eaf1f16913ff0dfdd9d94801\
+ff0cf78c8c2d04ff1514fffff5ebff1530fefee6ceff155bfdfdd0a2ff1393fdfdae\
+6bff11c2fdfd8d3cff10eaf1f16913ff0dfdd9d94801ff0dfaa6a63603ff0cf67f7f\
+2704ff1936fefee8c8ff1379fdfdbb84ff05c5e3e34a33ff1a25fefef0d9ff1873fd\
+fdcc8aff0da4fcfc8d59ff03dad7d7301fff1a25fefef0d9ff1873fdfdcc8aff0da4\
+fcfc8d59ff05c5e3e34a33ff00ffb3b30000ff1a25fefef0d9ff185ffdfdd49eff13\
+79fdfdbb84ff0da4fcfc8d59ff05c5e3e34a33ff00ffb3b30000ff1a25fefef0d9ff\
+185ffdfdd49eff1379fdfdbb84ff0da4fcfc8d59ff07b2efef6548ff03dad7d7301f\
+ff00ff99990000ff1812fffff7ecff1936fefee8c8ff185ffdfdd49eff1379fdfdbb\
+84ff0da4fcfc8d59ff07b2efef6548ff03dad7d7301fff00ff99990000ff1812ffff\
+f7ecff1936fefee8c8ff185ffdfdd49eff1379fdfdbb84ff0da4fcfc8d59ff07b2ef\
+ef6548ff03dad7d7301fff00ffb3b30000ff00ff7f7f0000ff8e44e3a6cee3ffbe99\
+9a6a3d9aff90d3b41f78b4ff4161dfb2df8aff52b8a033a02cff0063fbfb9a99fffe\
+e1e3e31a1cff178ffdfdbf6fff15ffffff7f00ffc62ad6cab2d6ff8e44e3a6cee3ff\
+be999a6a3d9aff2a66ffffff99ff90d3b41f78b4ff4161dfb2df8aff52b8a033a02c\
+ff0063fbfb9a99fffee1e3e31a1cff178ffdfdbf6fff15ffffff7f00ffc62ad6cab2\
+d6ff8e44e3a6cee3ffbe999a6a3d9aff2a66ffffff99ff0fc5b1b15928ff90d3b41f\
+78b4ff4161dfb2df8aff52b8a033a02cff0063fbfb9a99fffee1e3e31a1cff178ffd\
+fdbf6fff15ffffff7f00ffc62ad6cab2d6ff8e44e3a6cee3ff90d3b41f78b4ff4161\
+dfb2df8aff8e44e3a6cee3ff90d3b41f78b4ff4161dfb2df8aff52b8a033a02cff8e\
+44e3a6cee3ff90d3b41f78b4ff4161dfb2df8aff52b8a033a02cff0063fbfb9a99ff\
+8e44e3a6cee3ff90d3b41f78b4ff4161dfb2df8aff52b8a033a02cff0063fbfb9a99\
+fffee1e3e31a1cff8e44e3a6cee3ff90d3b41f78b4ff4161dfb2df8aff52b8a033a0\
+2cff0063fbfb9a99fffee1e3e31a1cff178ffdfdbf6fff8e44e3a6cee3ff90d3b41f\
+78b4ff4161dfb2df8aff52b8a033a02cff0063fbfb9a99fffee1e3e31a1cff178ffd\
+fdbf6fff15ffffff7f00ff8e44e3a6cee3ff90d3b41f78b4ff4161dfb2df8aff52b8\
+a033a02cff0063fbfb9a99fffee1e3e31a1cff178ffdfdbf6fff15ffffff7f00ffc6\
+2ad6cab2d6ff034efbfbb4aeff9235e3b3cde3ff4d29ebccebc5ff034efbfbb4aeff\
+9235e3b3cde3ff4d29ebccebc5ffca1be4decbe4ff034efbfbb4aeff9235e3b3cde3\
+ff4d29ebccebc5ffca1be4decbe4ff1858fefed9a6ff034efbfbb4aeff9235e3b3cd\
+e3ff4d29ebccebc5ffca1be4decbe4ff1858fefed9a6ff2a32ffffffccff034efbfb\
+b4aeff9235e3b3cde3ff4d29ebccebc5ffca1be4decbe4ff1858fefed9a6ff2a32ff\
+ffffccff1c2ce5e5d8bdff034efbfbb4aeff9235e3b3cde3ff4d29ebccebc5ffca1b\
+e4decbe4ff1858fefed9a6ff2a32ffffffccff1c2ce5e5d8bdffe923fdfddaecff03\
+4efbfbb4aeff9235e3b3cde3ff4d29ebccebc5ffca1be4decbe4ff1858fefed9a6ff\
+2a32ffffffccff1c2ce5e5d8bdffe923fdfddaecff0000f2f2f2f2ff6c35e2b3e2cd\
+ff1151fdfdcdacff9b1fe8cbd5e8ff6c35e2b3e2cdff1151fdfdcdacff9b1fe8cbd5\
+e8ffe42bf4f4cae4ff6c35e2b3e2cdff1151fdfdcdacff9b1fe8cbd5e8ffe42bf4f4\
+cae4ff382df5e6f5c9ff6c35e2b3e2cdff1151fdfdcdacff9b1fe8cbd5e8ffe42bf4\
+f4cae4ff382df5e6f5c9ff2351fffff2aeff6c35e2b3e2cdff1151fdfdcdacff9b1f\
+e8cbd5e8ffe42bf4f4cae4ff382df5e6f5c9ff2351fffff2aeff1927f1f1e2ccff6c\
+35e2b3e2cdff1151fdfdcdacff9b1fe8cbd5e8ffe42bf4f4cae4ff382df5e6f5c9ff\
+2351fffff2aeff1927f1f1e2ccff0000ccccccccffe6fd8e8e0152ff4dbf64276419\
+ffe6dcc5c51b7dffe876dede77aeffe53ef1f1b6daffe91dfdfde0efff3b26f5e6f5\
+d0ff3d67e1b8e186ff3fa6bc7fbc41ff44c5924d9221ffe6fd8e8e0152ff44c5924d\
+9221ff4dbf64276419ffe6dcc5c51b7dffe876dede77aeffe53ef1f1b6daffe91dfd\
+fde0efff0000f7f7f7f7ff3b26f5e6f5d0ff3d67e1b8e186ff3fa6bc7fbc41ffe74c\
+e9e9a3c9ff0000f7f7f7f7ff3f81d7a1d76affe4dcd0d01c8bffe53ef1f1b6daff3d\
+67e1b8e186ff48c6ac4dac26ffe4dcd0d01c8bffe53ef1f1b6daff0000f7f7f7f7ff\
+3d67e1b8e186ff48c6ac4dac26ffe6dcc5c51b7dffe74ce9e9a3c9ffe91dfdfde0ef\
+ff3b26f5e6f5d0ff3f81d7a1d76aff44c5924d9221ffe6dcc5c51b7dffe74ce9e9a3\
+c9ffe91dfdfde0efff0000f7f7f7f7ff3b26f5e6f5d0ff3f81d7a1d76aff44c5924d\
+9221ffe6dcc5c51b7dffe876dede77aeffe53ef1f1b6daffe91dfdfde0efff3b26f5\
+e6f5d0ff3d67e1b8e186ff3fa6bc7fbc41ff44c5924d9221ffe6dcc5c51b7dffe876\
+dede77aeffe53ef1f1b6daffe91dfdfde0efff0000f7f7f7f7ff3b26f5e6f5d0ff3d\
+67e1b8e186ff3fa6bc7fbc41ff44c5924d9221ffceff4b40004bff65ff4400441bff\
+cead83762a83ffc757ab9970abffc733cfc2a5cfffd215e8e7d4e8ff4c1ef0d9f0d3\
+ff5044dba6dba0ff587bae5aae61ff61c5781b7837ffceff4b40004bff61c5781b78\
+37ff65ff4400441bffcead83762a83ffc757ab9970abffc733cfc2a5cfffd215e8e7\
+d4e8ff0000f7f7f7f7ff4c1ef0d9f0d3ff5044dba6dba0ff587bae5aae61ffc446c3\
+af8dc3ff0000f7f7f7f7ff525abf7fbf7bffc9a8947b3294ffc733cfc2a5cfff5044\
+dba6dba0ff66ff88008837ffc9a8947b3294ffc733cfc2a5cfff0000f7f7f7f7ff50\
+44dba6dba0ff66ff88008837ffcead83762a83ffc446c3af8dc3ffd215e8e7d4e8ff\
+4c1ef0d9f0d3ff525abf7fbf7bff61c5781b7837ffcead83762a83ffc446c3af8dc3\
+ffd215e8e7d4e8ff0000f7f7f7f7ff4c1ef0d9f0d3ff525abf7fbf7bff61c5781b78\
+37ffcead83762a83ffc757ab9970abffc733cfc2a5cfffd215e8e7d4e8ff4c1ef0d9\
+f0d3ff5044dba6dba0ff587bae5aae61ff61c5781b7837ffcead83762a83ffc757ab\
+9970abffc733cfc2a5cfffd215e8e7d4e8ff0000f7f7f7f7ff4c1ef0d9f0d3ff5044\
+dba6dba0ff587bae5aae61ff61c5781b7837ffbd0bf2ece7f2ff973ddba6bddbff8d\
+c5be2b8cbeffb908f6f1eef6ff9b28e1bdc9e1ff9170cf74a9cfff8ff7b00570b0ff\
+b908f6f1eef6ff9b28e1bdc9e1ff9170cf74a9cfff8dc5be2b8cbeff8ff78d045a8d\
+ffb908f6f1eef6ffa818e6d0d1e6ff973ddba6bddbff9170cf74a9cfff8dc5be2b8c\
+beff8ff78d045a8dffb908f6f1eef6ffa818e6d0d1e6ff973ddba6bddbff9170cf74\
+a9cfff8eb7c03690c0ff8ff7b00570b0ff8ff87b034e7bffe908fffff7fbffbd0bf2\
+ece7f2ffa818e6d0d1e6ff973ddba6bddbff9170cf74a9cfff8eb7c03690c0ff8ff7\
+b00570b0ff8ff87b034e7bffe908fffff7fbffbd0bf2ece7f2ffa818e6d0d1e6ff97\
+3ddba6bddbff9170cf74a9cfff8eb7c03690c0ff8ff7b00570b0ff8ff78d045a8dff\
+8ff958023858ffc80ef0ece2f0ff973ddba6bddbff82d0991c9099ffcf08f7f6eff7\
+ff9b28e1bdc9e1ff8f80cf67a9cfff82fb8a02818affcf08f7f6eff7ff9b28e1bdc9\
+e1ff8f80cf67a9cfff82d0991c9099ff77fc6c016c59ffcf08f7f6eff7ffa818e6d0\
+d1e6ff973ddba6bddbff8f80cf67a9cfff82d0991c9099ff77fc6c016c59ffcf08f7\
+f6eff7ffa818e6d0d1e6ff973ddba6bddbff8f80cf67a9cfff8eb7c03690c0ff82fb\
+8a02818aff76fc64016450ffe908fffff7fbffc80ef0ece2f0ffa818e6d0d1e6ff97\
+3ddba6bddbff8f80cf67a9cfff8eb7c03690c0ff82fb8a02818aff76fc64016450ff\
+e908fffff7fbffc80ef0ece2f0ffa818e6d0d1e6ff973ddba6bddbff8f80cf67a9cf\
+ff8eb7c03690c0ff82fb8a02818aff77fc6c016c59ff75fb46014636ff12ee7f7f3b\
+08ffc3ff4b2d004bff14f6b3b35806ff16e8e0e08214ff179bfdfdb863ff1848fefe\
+e0b6ffa514ebd8daebffb12fd2b2abd2ffb354ac8073acffbdb588542788ff12ee7f\
+7f3b08ffbdb588542788ffc3ff4b2d004bff14f6b3b35806ff16e8e0e08214ff179b\
+fdfdb863ff1848fefee0b6ff0000f7f7f7f7ffa514ebd8daebffb12fd2b2abd2ffb3\
+54ac8073acff17bbf1f1a340ff0000f7f7f7f7ffb245c3998ec3ff11fde6e66101ff\
+179bfdfdb863ffb12fd2b2abd2ffb99b995e3c99ff11fde6e66101ff179bfdfdb863\
+ff0000f7f7f7f7ffb12fd2b2abd2ffb99b995e3c99ff14f6b3b35806ff17bbf1f1a3\
+40ff1848fefee0b6ffa514ebd8daebffb245c3998ec3ffbdb588542788ff14f6b3b3\
+5806ff17bbf1f1a340ff1848fefee0b6ff0000f7f7f7f7ffa514ebd8daebffb245c3\
+998ec3ffbdb588542788ff14f6b3b35806ff16e8e0e08214ff179bfdfdb863ff1848\
+fefee0b6ffa514ebd8daebffb12fd2b2abd2ffb354ac8073acffbdb588542788ff14\
+f6b3b35806ff16e8e0e08214ff179bfdfdb863ff1848fefee0b6ff0000f7f7f7f7ff\
+a514ebd8daebffb12fd2b2abd2ffb354ac8073acffbdb588542788ffbc0eefe7e1ef\
+ffd643c9c994c7ffeadedddd1c77ffb908f6f1eef6ffd329d8d7b5d8ffe48bdfdf65\
+b0ffefe8cece1256ffb908f6f1eef6ffd329d8d7b5d8ffe48bdfdf65b0ffeadedddd\
+1c77ffecff98980043ffb908f6f1eef6ffcc26dad4b9daffd643c9c994c7ffe48bdf\
+df65b0ffeadedddd1c77ffecff98980043ffb908f6f1eef6ffcc26dad4b9daffd643\
+c9c994c7ffe48bdfdf65b0ffe9d1e7e7298affefe8cece1256ffecff9191003fffc3\
+05f9f7f4f9ffbc0eefe7e1efffcc26dad4b9daffd643c9c994c7ffe48bdfdf65b0ff\
+e9d1e7e7298affefe8cece1256ffecff9191003fffc305f9f7f4f9ffbc0eefe7e1ef\
+ffcc26dad4b9daffd643c9c994c7ffe48bdfdf65b0ffe9d1e7e7298affefe8cece12\
+56ffecff98980043fff2ff6767001fffb408f5efedf5ffa825dcbcbddcffb064b175\
+6bb1ffb607f7f2f0f7ffad1ce2cbc9e2ffad3ac89e9ac8ffb680a36a51a3ffb607f7\
+f2f0f7ffad1ce2cbc9e2ffad3ac89e9ac8ffb064b1756bb1ffbcb98f54278fffb607\
+f7f2f0f7ffaa12ebdadaebffa825dcbcbddcffad3ac89e9ac8ffb064b1756bb1ffbc\
+b98f54278fffb607f7f2f0f7ffaa12ebdadaebffa825dcbcbddcffad3ac89e9ac8ff\
+ac53ba807dbaffb680a36a51a3ffbed8864a1486ffbf02fdfcfbfdffb408f5efedf5\
+ffaa12ebdadaebffa825dcbcbddcffad3ac89e9ac8ffac53ba807dbaffb680a36a51\
+a3ffbed8864a1486ffbf02fdfcfbfdffb408f5efedf5ffaa12ebdadaebffa825dcbc\
+bddcffad3ac89e9ac8ffac53ba807dbaffb680a36a51a3ffbcb98f54278fffbfff7d\
+3f007dfff2ff6767001fff96f161053061fff9dcb2b2182bff05a3d6d6604dff0d77\
+f4f4a582ff0f36fdfddbc7ff8e20f0d1e5f0ff8d57de92c5deff8fa7c34393c3ff94\
+ceac2166acfff2ff6767001fff94ceac2166acff96f161053061fff9dcb2b2182bff\
+05a3d6d6604dff0d77f4f4a582ff0f36fdfddbc7ff0000f7f7f7f7ff8e20f0d1e5f0\
+ff8d57de92c5deff8fa7c34393c3ff0c96efef8a62ff0000f7f7f7f7ff8f80cf67a9\
+cffff8ffcaca0020ff0d77f4f4a582ff8d57de92c5deff8ff7b00571b0fff8ffcaca\
+0020ff0d77f4f4a582ff0000f7f7f7f7ff8d57de92c5deff8ff7b00571b0fff9dcb2\
+b2182bff0c96efef8a62ff0f36fdfddbc7ff8e20f0d1e5f0ff8f80cf67a9cfff94ce\
+ac2166acfff9dcb2b2182bff0c96efef8a62ff0f36fdfddbc7ff0000f7f7f7f7ff8e\
+20f0d1e5f0ff8f80cf67a9cfff94ceac2166acfff9dcb2b2182bff05a3d6d6604dff\
+0d77f4f4a582ff0f36fdfddbc7ff8e20f0d1e5f0ff8d57de92c5deff8fa7c34393c3\
+ff94ceac2166acfff9dcb2b2182bff05a3d6d6604dff0d77f4f4a582ff0f36fdfddb\
+c7ff0000f7f7f7f7ff8e20f0d1e5f0ff8d57de92c5deff8fa7c34393c3ff94ceac21\
+66acfff2ff6767001fff00001a1a1a1afff9dcb2b2182bff05a3d6d6604dff0d77f4\
+f4a582ff0f36fdfddbc7ff0000e0e0e0e0ff0000babababaff000087878787ff0000\
+4d4d4d4dfff2ff6767001fff00004d4d4d4dff00001a1a1a1afff9dcb2b2182bff05\
+a3d6d6604dff0d77f4f4a582ff0f36fdfddbc7ff0000ffffffffff0000e0e0e0e0ff\
+0000babababaff000087878787ff0c96efef8a62ff0000ffffffffff000099999999\
+fff8ffcaca0020ff0d77f4f4a582ff0000babababaff000040404040fff8ffcaca00\
+20ff0d77f4f4a582ff0000ffffffffff0000babababaff000040404040fff9dcb2b2\
+182bff0c96efef8a62ff0f36fdfddbc7ff0000e0e0e0e0ff000099999999ff00004d\
+4d4d4dfff9dcb2b2182bff0c96efef8a62ff0f36fdfddbc7ff0000ffffffffff0000\
+e0e0e0e0ff000099999999ff00004d4d4d4dfff9dcb2b2182bff05a3d6d6604dff0d\
+77f4f4a582ff0f36fdfddbc7ff0000e0e0e0e0ff0000babababaff000087878787ff\
+00004d4d4d4dfff9dcb2b2182bff05a3d6d6604dff0d77f4f4a582ff0f36fdfddbc7\
+ff0000ffffffffff0000e0e0e0e0ff0000babababaff000087878787ff00004d4d4d\
+4dff0320fdfde0ddfff45cfafa9fb5ffe3dcc5c51b8aff0d1cfefeebe2fffc48fbfb\
+b4b9ffee93f7f768a1ffe0fdaeae017eff0d1cfefeebe2fffc48fbfbb4b9ffee93f7\
+f768a1ffe3dcc5c51b8affd5fc7a7a0177ff0d1cfefeebe2ff033cfcfcc5c0fff45c\
+fafa9fb5ffee93f7f768a1ffe3dcc5c51b8affd5fc7a7a0177ff0d1cfefeebe2ff03\
+3cfcfcc5c0fff45cfafa9fb5ffee93f7f768a1ffe6c3dddd3497ffe0fdaeae017eff\
+d5fc7a7a0177ff0e0cfffff7f3ff0320fdfde0ddff033cfcfcc5c0fff45cfafa9fb5\
+ffee93f7f768a1ffe6c3dddd3497ffe0fdaeae017effd5fc7a7a0177ff0e0cfffff7\
+f3ff0320fdfde0ddff033cfcfcc5c0fff45cfafa9fb5ffee93f7f768a1ffe6c3dddd\
+3497ffe0fdaeae017effd5fc7a7a0177ffc7ff6a49006afff5ffa5a50026ffa7ab95\
+313695ff02d0d7d73027ff0ab8f4f46d43ff149dfdfdae61ff1e6efefee090ff8818\
+f8e0f3f8ff8a43e9abd9e9ff8f71d174add1ff979db44575b4fff5ffa5a50026ff97\
+9db44575b4ffa7ab95313695ff02d0d7d73027ff0ab8f4f46d43ff149dfdfdae61ff\
+1e6efefee090ff2a40ffffffbfff8818f8e0f3f8ff8a43e9abd9e9ff8f71d174add1\
+ff0da4fcfc8d59ff2a40ffffffbfff8f56db91bfdbfffee1d7d7191cff149dfdfdae\
+61ff8a43e9abd9e9ff91c1b62c7bb6fffee1d7d7191cff149dfdfdae61ff2a40ffff\
+ffbfff8a43e9abd9e9ff91c1b62c7bb6ff02d0d7d73027ff0da4fcfc8d59ff1e6efe\
+fee090ff8818f8e0f3f8ff8f56db91bfdbff979db44575b4ff02d0d7d73027ff0da4\
+fcfc8d59ff1e6efefee090ff2a40ffffffbfff8818f8e0f3f8ff8f56db91bfdbff97\
+9db44575b4ff02d0d7d73027ff0ab8f4f46d43ff149dfdfdae61ff1e6efefee090ff\
+8818f8e0f3f8ff8a43e9abd9e9ff8f71d174add1ff979db44575b4ff02d0d7d73027\
+ff0ab8f4f46d43ff149dfdfdae61ff1e6efefee090ff2a40ffffffbfff8818f8e0f3\
+f8ff8a43e9abd9e9ff8f71d174add1ff979db44575b4fff5ffa5a50026ff6bff6800\
+6837ff02d0d7d73027ff0ab8f4f46d43ff149dfdfdae61ff1f73fefee08bff336aef\
+d9ef8bff3e82d9a6d96aff5379bd66bd63ff67d3981a9850fff5ffa5a50026ff67d3\
+981a9850ff6bff68006837ff02d0d7d73027ff0ab8f4f46d43ff149dfdfdae61ff1f\
+73fefee08bff2a40ffffffbfff336aefd9ef8bff3e82d9a6d96aff5379bd66bd63ff\
+0da4fcfc8d59ff2a40ffffffbfff4288cf91cf60fffee1d7d7191cff149dfdfdae61\
+ff3e82d9a6d96aff62d2961a9641fffee1d7d7191cff149dfdfdae61ff2a40ffffff\
+bfff3e82d9a6d96aff62d2961a9641ff02d0d7d73027ff0da4fcfc8d59ff1f73fefe\
+e08bff336aefd9ef8bff4288cf91cf60ff67d3981a9850ff02d0d7d73027ff0da4fc\
+fc8d59ff1f73fefee08bff2a40ffffffbfff336aefd9ef8bff4288cf91cf60ff67d3\
+981a9850ff02d0d7d73027ff0ab8f4f46d43ff149dfdfdae61ff1f73fefee08bff33\
+6aefd9ef8bff3e82d9a6d96aff5379bd66bd63ff67d3981a9850ff02d0d7d73027ff\
+0ab8f4f46d43ff149dfdfdae61ff1f73fefee08bff2a40ffffffbfff336aefd9ef8b\
+ff3e82d9a6d96aff5379bd66bd63ff67d3981a9850ff0d2cfefee0d2ff098bfcfc92\
+72ff01d3dede2d26ff0d25fefee5d9ff0b6cfcfcae91ff07b3fbfb6a4afffde0cbcb\
+181dff0d25fefee5d9ff0b6cfcfcae91ff07b3fbfb6a4aff01d3dede2d26fffde7a5\
+a50f15ff0d25fefee5d9ff0c5cfcfcbba1ff098bfcfc9272ff07b3fbfb6a4aff01d3\
+dede2d26fffde7a5a50f15ff0d25fefee5d9ff0c5cfcfcbba1ff098bfcfc9272ff07\
+b3fbfb6a4aff03d0efef3b2cfffde0cbcb181dfffbff9999000dff0e0ffffff5f0ff\
+0d2cfefee0d2ff0c5cfcfcbba1ff098bfcfc9272ff07b3fbfb6a4aff03d0efef3b2c\
+fffde0cbcb181dfffbff9999000dff0e0ffffff5f0ff0d2cfefee0d2ff0c5cfcfcbb\
+a1ff098bfcfc9272ff07b3fbfb6a4aff03d0efef3b2cfffde0cbcb181dfffde7a5a5\
+0f15fff9ff6767000dfffee1e4e41a1cff92b2b8377eb8ff5393af4daf4afffee1e4\
+e41a1cff92b2b8377eb8ff5393af4daf4affcf84a3984ea3fffee1e4e41a1cff92b2\
+b8377eb8ff5393af4daf4affcf84a3984ea3ff15ffffff7f00fffee1e4e41a1cff92\
+b2b8377eb8ff5393af4daf4affcf84a3984ea3ff15ffffff7f00ff2accffffff33ff\
+fee1e4e41a1cff92b2b8377eb8ff5393af4daf4affcf84a3984ea3ff15ffffff7f00\
+ff2accffffff33ff0fc1a6a65628fffee1e4e41a1cff92b2b8377eb8ff5393af4daf\
+4affcf84a3984ea3ff15ffffff7f00ff2accffffff33ff0fc1a6a65628ffe879f7f7\
+81bffffee1e4e41a1cff92b2b8377eb8ff5393af4daf4affcf84a3984ea3ff15ffff\
+ff7f00ff2accffffff33ff0fc1a6a65628ffe879f7f781bfff000099999999ff7278\
+c266c2a5ff0b9bfcfc8d62ff9c4dcb8da0cbff7278c266c2a5ff0b9bfcfc8d62ff9c\
+4dcb8da0cbffe466e7e78ac3ff7278c266c2a5ff0b9bfcfc8d62ff9c4dcb8da0cbff\
+e466e7e78ac3ff3a9bd8a6d854ff7278c266c2a5ff0b9bfcfc8d62ff9c4dcb8da0cb\
+ffe466e7e78ac3ff3a9bd8a6d854ff22d0ffffd92fff7278c266c2a5ff0b9bfcfc8d\
+62ff9c4dcb8da0cbffe466e7e78ac3ff3a9bd8a6d854ff22d0ffffd92fff195ae5e5\
+c494ff7278c266c2a5ff0b9bfcfc8d62ff9c4dcb8da0cbffe466e7e78ac3ff3a9bd8\
+a6d854ff22d0ffffd92fff195ae5e5c494ff0000b3b3b3b3ff7854d38dd3c7ffd352\
+bdbc80bdff2a4cffffffb3ffaf25dabebadaff048bfbfb8072ff9064d380b1d3ff16\
+9cfdfdb462ff3a86deb3de69ffe92ffcfccde5ff0000d9d9d9d9ff7854d38dd3c7ff\
+d352bdbc80bdff4d29ebccebc5ff2a4cffffffb3ffaf25dabebadaff048bfbfb8072\
+ff9064d380b1d3ff169cfdfdb462ff3a86deb3de69ffe92ffcfccde5ff0000d9d9d9\
+d9ff7854d38dd3c7ffd352bdbc80bdff4d29ebccebc5ff2590ffffed6fff2a4cffff\
+ffb3ffaf25dabebadaff048bfbfb8072ff9064d380b1d3ff169cfdfdb462ff3a86de\
+b3de69ffe92ffcfccde5ff0000d9d9d9d9ff7854d38dd3c7ff2a4cffffffb3ffaf25\
+dabebadaff7854d38dd3c7ff2a4cffffffb3ffaf25dabebadaff048bfbfb8072ff78\
+54d38dd3c7ff2a4cffffffb3ffaf25dabebadaff048bfbfb8072ff9064d380b1d3ff\
+7854d38dd3c7ff2a4cffffffb3ffaf25dabebadaff048bfbfb8072ff9064d380b1d3\
+ff169cfdfdb462ff7854d38dd3c7ff2a4cffffffb3ffaf25dabebadaff048bfbfb80\
+72ff9064d380b1d3ff169cfdfdb462ff3a86deb3de69ff7854d38dd3c7ff2a4cffff\
+ffb3ffaf25dabebadaff048bfbfb8072ff9064d380b1d3ff169cfdfdb462ff3a86de\
+b3de69ffe92ffcfccde5ff7854d38dd3c7ff2a4cffffffb3ffaf25dabebadaff048b\
+fbfb8072ff9064d380b1d3ff169cfdfdb462ff3a86deb3de69ffe92ffcfccde5ff00\
+00d9d9d9d9ffedfd9e9e0142ffb182a25e4fa2fffab4d5d53e4fff0ab8f4f46d43ff\
+149dfdfdae61ff1f73fefee08bff3160f5e6f598ff4f41ddabdda4ff7278c266c2a5\
+ff8fbbbd3288bdffedfd9e9e0142ff8fbbbd3288bdffb182a25e4fa2fffab4d5d53e\
+4fff0ab8f4f46d43ff149dfdfdae61ff1f73fefee08bff2a40ffffffbfff3160f5e6\
+f598ff4f41ddabdda4ff7278c266c2a5ff0da4fcfc8d59ff2a40ffffffbfff514dd5\
+99d594fffee1d7d7191cff149dfdfdae61ff4f41ddabdda4ff8fc4ba2b83bafffee1\
+d7d7191cff149dfdfdae61ff2a40ffffffbfff4f41ddabdda4ff8fc4ba2b83bafffa\
+b4d5d53e4fff0da4fcfc8d59ff1f73fefee08bff3160f5e6f598ff514dd599d594ff\
+8fbbbd3288bdfffab4d5d53e4fff0da4fcfc8d59ff1f73fefee08bff2a40ffffffbf\
+ff3160f5e6f598ff514dd599d594ff8fbbbd3288bdfffab4d5d53e4fff0ab8f4f46d\
+43ff149dfdfdae61ff1f73fefee08bff3160f5e6f598ff4f41ddabdda4ff7278c266\
+c2a5ff8fbbbd3288bdfffab4d5d53e4fff0ab8f4f46d43ff149dfdfdae61ff1f73fe\
+fee08bff2a40ffffffbfff3160f5e6f598ff4f41ddabdda4ff7278c266c2a5ff8fbb\
+bd3288bdff930ffff0f8ffff1823fafaebd7ff7fffff00ffffff7180ff7fffd4ff7f\
+0ffff0ffffff2a1af5f5f5dcff173affffe4c4ff000000000000ff1931ffffebcdff\
+aaffff0000ffffc0cee28a2be2ff00bea5a52a2aff1763dedeb887ff8067a05f9ea0\
+ff3fffff7fff00ff11dad2d2691eff0bafffff7f50ff9a93ed6495edff2122fffff8\
+dcfff6e7dcdc143cff7fffff00ffffffaaff8b00008bff7fff8b008b8bff1eefb8b8\
+860bff0000a9a9a9a9ff55ff64006400ff0000a9a9a9a9ff276ebdbdb76bffd4ff8b\
+8b008bff3a8e6b556b2fff17ffffff8c00ffc6c0cc9932ccff00ff8b8b0000ff0a79\
+e9e9967aff553dbc8fbc8fffaf8f8b483d8bff7f674f2f4f4fff7f674f2f4f4fff80\
+ffd100ced1ffc7ffd39400d3ffe8ebffff1493ff8affff00bfffff000069696969ff\
+000069696969ff94e1ff1e90ffff00ceb2b22222ff1c0ffffffaf0ff55c08b228b22\
+ffd4ffffff00ffff0000dcdcdcdcffaa07fff8f8ffff23ffffffd700ff1ed9dadaa5\
+20ff000080808080ff55ff80008000ff3bd0ffadff2fff000080808080ff550ffff0\
+fff0ffe996ffff69b4ff008ccdcd5c5cffc2ff824b0082ff2a0ffffffff0ff266af0\
+f0e68cffaa14fae6e6fafff00ffffff0f5ff40fffc7cfc00ff2631fffffacdff893f\
+e6add8e6ff0077f0f08080ff7f1fffe0ffffff2a28fafafad2ff0000d3d3d3d3ff55\
+64ee90ee90ff0000d3d3d3d3fff849ffffb6c1ff0c84ffffa07aff7dd1b220b2aaff\
+8f75fa87cefaff943899778899ff943899778899ff9734deb0c4deff2a1fffffffe0\
+ff55ffff00ff00ff55c0cd32cd32ff1514fafaf0e6ffd4ffffff00ffff00ff808000\
+00ff7180cd66cdaaffaaffcd0000cdffcc98d3ba55d3ffb77cdb9370dbff67a9b33c\
+b371ffb08fee7b68eeff6ffffa00fa9aff7da7d148d1ccffe4e4c7c71585ffaac670\
+191970ff6a09fff5fffaff041effffe4e1ff1a49ffffe4b5ff1951ffffdeadffaaff\
+80000080ff1b17fdfdf5e6ff2aff80808000ff38c08e6b8e23ff1bffffffa500ff0b\
+ffffff4500ffd67bdada70d6ff2648eeeee8aaff5564fb98fb98ff7f43eeafeeeeff\
+f17cdbdb7093ff1a29ffffefd5ff1446ffffdab9ff14b0cdcd853ffff73fffffc0cb\
+ffd446dddda0ddff843be6b0e0e6ffd4ff80800080ff00ffffff0000ff003dbcbc8f\
+8fff9fb5e14169e1ff11dc8b8b4513ff048afafa8072ff139af4f4a460ff67aa8b2e\
+8b57ff1110fffff5eeff0db7a0a0522dff0000c0c0c0c0ff8b6ceb87ceebffaf8fcd\
+6a5acdff943890708090ff943890708090ff0005fffffafaff6affff00ff7fff929b\
+b44682b4ff1854d2d2b48cff7fff80008080ffd41dd8d8bfd8ff06b8ffff6347ff7b\
+b6e040e0d0ffd473eeee82eeff1b44f5f5deb3ff0000ffffffffff0000f5f5f5f5ff\
+2affffffff00ff38c0cd9acd32ff2d43fcf7fcb9ff445bddaddd8eff62b2a331a354\
+ff2a32ffffffccff3e55e6c2e699ff5564c678c679ff63bb84238443ff2a32ffffff\
+ccff3e55e6c2e699ff5564c678c679ff62b2a331a354ff6bff68006837ff2a32ffff\
+ffccff3751f0d9f0a3ff445bddaddd8eff5564c678c679ff62b2a331a354ff6bff68\
+006837ff2a32ffffffccff3751f0d9f0a3ff445bddaddd8eff5564c678c679ff609e\
+ab41ab5dff63bb84238443ff6cff5a005a32ff2a19ffffffe5ff2d43fcf7fcb9ff37\
+51f0d9f0a3ff445bddaddd8eff5564c678c679ff609eab41ab5dff63bb84238443ff\
+6cff5a005a32ff2a19ffffffe5ff2d43fcf7fcb9ff3751f0d9f0a3ff445bddaddd8e\
+ff5564c678c679ff609eab41ab5dff63bb84238443ff6bff68006837ff6eff450045\
+29ff3149f8edf8b1ff7561cd7fcdbbff90c2b82c7fb8ff2a32ffffffccff6342daa1\
+dab4ff84aac441b6c4ff96cba8225ea8ff2a32ffffffccff6342daa1dab4ff84aac4\
+41b6c4ff90c2b82c7fb8ffa4bf94253494ff2a32ffffffccff453ae9c7e9b4ff7561\
+cd7fcdbbff84aac441b6c4ff90c2b82c7fb8ffa4bf94253494ff2a32ffffffccff45\
+3ae9c7e9b4ff7561cd7fcdbbff84aac441b6c4ff8bd8c01d91c0ff96cba8225ea8ff\
+9ee7840c2c84ff2a26ffffffd9ff3149f8edf8b1ff453ae9c7e9b4ff7561cd7fcdbb\
+ff84aac441b6c4ff8bd8c01d91c0ff96cba8225ea8ff9ee7840c2c84ff2a26ffffff\
+d9ff3149f8edf8b1ff453ae9c7e9b4ff7561cd7fcdbbff84aac441b6c4ff8bd8c01d\
+91c0ff96cba8225ea8ffa4bf94253494ff9ee758081d58ff2542fffff7bcff1caffe\
+fec44fff10eed9d95f0eff2a2affffffd4ff1c70fefed98eff16d5fefe9929ff0ffc\
+cccc4c02ff2a2affffffd4ff1c70fefed98eff16d5fefe9929ff10eed9d95f0eff0d\
+f899993404ff2a2affffffd4ff1f6dfefee391ff1caffefec44fff16d5fefe9929ff\
+10eed9d95f0eff0df899993404ff2a2affffffd4ff1f6dfefee391ff1caffefec44f\
+ff16d5fefe9929ff12e9ecec7014ff0ffccccc4c02ff0cf78c8c2d04ff2a19ffffff\
+e5ff2542fffff7bcff1f6dfefee391ff1caffefec44fff16d5fefe9929ff12e9ecec\
+7014ff0ffccccc4c02ff0cf78c8c2d04ff2a19ffffffe5ff2542fffff7bcff1f6dfe\
+fee391ff1caffefec44fff16d5fefe9929ff12e9ecec7014ff0ffccccc4c02ff0df8\
+99993404ff0df066662506ff225fffffeda0ff18b2fefeb24cff05ddf0f03b20ff2a\
+4dffffffb2ff1da2fefecc5cff11c2fdfd8d3cfffee1e3e31a1cff2a4dffffffb2ff\
+1da2fefecc5cff11c2fdfd8d3cff05ddf0f03b20fff6ffbdbd0026ff2a4dffffffb2\
+ff1e88fefed976ff18b2fefeb24cff11c2fdfd8d3cff05ddf0f03b20fff6ffbdbd00\
+26ff2a4dffffffb2ff1e88fefed976ff18b2fefeb24cff11c2fdfd8d3cff07d4fcfc\
+4e2afffee1e3e31a1cfff5ffb1b10026ff2a32ffffffccff225fffffeda0ff1e88fe\
+fed976ff18b2fefeb24cff11c2fdfd8d3cff07d4fcfc4e2afffee1e3e31a1cfff5ff\
+b1b10026ff2a32ffffffccff225fffffeda0ff1e88fefed976ff18b2fefeb24cff11\
+c2fdfd8d3cff07d4fcfc4e2afffee1e3e31a1cfff6ffbdbd0026fff2ff80800026ff\
+930ffff0f8ffff1823fafaebd7ff1724ffffefdbff1724eeeedfccff1724cdcdc0b0\
+ff18228b8b8378ff7fffff00ffffff7180ff7fffd4ff7180ff7fffd4ff7180ee76ee\
+c6ff7180cd66cdaaff71808b458b74ff7f0ffff0ffffff7f0ffff0ffffff7f0feee0\
+eeeeff7f0ecdc1cdcdff7f0e8b838b8bff2a1af5f5f5dcff173affffe4c4ff173aff\
+ffe4c4ff173aeeeed5b7ff163acdcdb79eff173a8b8b7d6bff000000000000ff1931\
+ffffebcdffaaffff0000ffffaaffff0000ffffaaffee0000eeffaaffcd0000cdffaa\
+ff8b00008bffc0cee28a2be2ff00bea5a52a2aff00bfffff4040ff00bfeeee3b3bff\
+00bfcdcd3333ff00be8b8b2323ff1763dedeb887ff1764ffffd39bff1763eeeec591\
+ff1763cdcdaa7dff17638b8b7355ff8067a05f9ea0ff8367ff98f5ffff8366ee8ee5\
+eeff8367cd7ac5cdff83668b53868bff3fffff7fff00ff3fffff7fff00ff3fffee76\
+ee00ff3fffcd66cd00ff3fff8b458b00ff11dad2d2691eff11dbffff7f24ff11dbee\
+ee7621ff11dacdcd661dff11dc8b8b4513ff0bafffff7f50ff07a9ffff7256ff06a9\
+eeee6a50ff06a9cdcd5b45ff06a88b8b3e2fff9a93ed6495edff2122fffff8dcff21\
+22fffff8dcff2223eeeee8cdff2222cdcdc8b1ff23228b8b8878fff6e7dcdc143cff\
+7fffff00ffffff7fffff00ffffff7fffee00eeeeff7fffcd00cdcdff7fff8b008b8b\
+ffaaff8b00008bff7fff8b008b8bff1eefb8b8860bff1ef0ffffb90fff1ef0eeeead\
+0eff1ef0cdcd950cff1ef08b8b6508ff0000a9a9a9a9ff55ff64006400ff0000a9a9\
+a9a9ff276ebdbdb76bffd4ff8b8b008bff3a8e6b556b2fff3a8fffcaff70ff3a8fee\
+bcee68ff3a8fcda2cd5aff3a8f8b6e8b3dff17ffffff8c00ff15ffffff7f00ff15ff\
+eeee7600ff15ffcdcd6600ff15ff8b8b4500ffc6c0cc9932ccffc6c1ffbf3effffc6\
+c0eeb23aeeffc6c0cd9a32cdffc6c08b68228bff00ff8b8b0000ff0a79e9e9967aff\
+553dbc8fbc8fff553effc1ffc1ff553eeeb4eeb4ff553ecd9bcd9bff553e8b698b69\
+ffaf8f8b483d8bff7f674f2f4f4fff7f68ff97ffffff7f67ee8deeeeff7f68cd79cd\
+cdff7f688b528b8bff7f674f2f4f4fff80ffd100ced1ffc7ffd39400d3ffe8ebffff\
+1493ffe8ebffff1493ffe8ebeeee1289ffe8ebcdcd1076ffe7ec8b8b0a50ff8affff\
+00bfffff8affff00bfffff8affee00b2eeff8affcd009acdff8aff8b00688bff0000\
+69696969ff000069696969ff94e1ff1e90ffff94e1ff1e90ffff94e1ee1c86eeff94\
+e1cd1874cdff94e18b104e8bff00ceb2b22222ff00cfffff3030ff00cfeeee2c2cff\
+00cfcdcd2626ff00cf8b8b1a1aff1c0ffffffaf0ff55c08b228b22ffd4ffffff00ff\
+ff0000dcdcdcdcffaa07fff8f8ffff23ffffffd700ff23ffffffd700ff23ffeeeec9\
+00ff23ffcdcdad00ff23ff8b8b7500ff1ed9dadaa520ff1edaffffc125ff1edaeeee\
+b422ff1edacdcd9b1dff1eda8b8b6914ff0000c0c0c0c0ff000000000000ff000003\
+030303ff00001a1a1a1aff0000ffffffffff00001c1c1c1cff00001f1f1f1fff0000\
+21212121ff000024242424ff000026262626ff000029292929ff00002b2b2b2bff00\
+002e2e2e2eff000030303030ff000005050505ff000033333333ff000036363636ff\
+000038383838ff00003b3b3b3bff00003d3d3d3dff000040404040ff000042424242\
+ff000045454545ff000047474747ff00004a4a4a4aff000008080808ff00004d4d4d\
+4dff00004f4f4f4fff000052525252ff000054545454ff000057575757ff00005959\
+5959ff00005c5c5c5cff00005e5e5e5eff000061616161ff000063636363ff00000a\
+0a0a0aff000066666666ff000069696969ff00006b6b6b6bff00006e6e6e6eff0000\
+70707070ff000073737373ff000075757575ff000078787878ff00007a7a7a7aff00\
+007d7d7d7dff00000d0d0d0dff00007f7f7f7fff000082828282ff000085858585ff\
+000087878787ff00008a8a8a8aff00008c8c8c8cff00008f8f8f8fff000091919191\
+ff000094949494ff000096969696ff00000f0f0f0fff000099999999ff00009c9c9c\
+9cff00009e9e9e9eff0000a1a1a1a1ff0000a3a3a3a3ff0000a6a6a6a6ff0000a8a8\
+a8a8ff0000ababababff0000adadadadff0000b0b0b0b0ff000012121212ff0000b3\
+b3b3b3ff0000b5b5b5b5ff0000b8b8b8b8ff0000babababaff0000bdbdbdbdff0000\
+bfbfbfbfff0000c2c2c2c2ff0000c4c4c4c4ff0000c7c7c7c7ff0000c9c9c9c9ff00\
+0014141414ff0000ccccccccff0000cfcfcfcfff0000d1d1d1d1ff0000d4d4d4d4ff\
+0000d6d6d6d6ff0000d9d9d9d9ff0000dbdbdbdbff0000dedededeff0000e0e0e0e0\
+ff0000e3e3e3e3ff000017171717ff0000e5e5e5e5ff0000e8e8e8e8ff0000ebebeb\
+ebff0000ededededff0000f0f0f0f0ff0000f2f2f2f2ff0000f5f5f5f5ff0000f7f7\
+f7f7ff0000fafafafaff0000fcfcfcfcff55ffff00ff00ff55ffff00ff00ff55ffee\
+00ee00ff55ffcd00cd00ff55ff8b008b00ff3bd0ffadff2fff0000c0c0c0c0ff0000\
+00000000ff000003030303ff00001a1a1a1aff0000ffffffffff00001c1c1c1cff00\
+001f1f1f1fff000021212121ff000024242424ff000026262626ff000029292929ff\
+00002b2b2b2bff00002e2e2e2eff000030303030ff000005050505ff000033333333\
+ff000036363636ff000038383838ff00003b3b3b3bff00003d3d3d3dff0000404040\
+40ff000042424242ff000045454545ff000047474747ff00004a4a4a4aff00000808\
+0808ff00004d4d4d4dff00004f4f4f4fff000052525252ff000054545454ff000057\
+575757ff000059595959ff00005c5c5c5cff00005e5e5e5eff000061616161ff0000\
+63636363ff00000a0a0a0aff000066666666ff000069696969ff00006b6b6b6bff00\
+006e6e6e6eff000070707070ff000073737373ff000075757575ff000078787878ff\
+00007a7a7a7aff00007d7d7d7dff00000d0d0d0dff00007f7f7f7fff000082828282\
+ff000085858585ff000087878787ff00008a8a8a8aff00008c8c8c8cff00008f8f8f\
+8fff000091919191ff000094949494ff000096969696ff00000f0f0f0fff00009999\
+9999ff00009c9c9c9cff00009e9e9e9eff0000a1a1a1a1ff0000a3a3a3a3ff0000a6\
+a6a6a6ff0000a8a8a8a8ff0000ababababff0000adadadadff0000b0b0b0b0ff0000\
+12121212ff0000b3b3b3b3ff0000b5b5b5b5ff0000b8b8b8b8ff0000babababaff00\
+00bdbdbdbdff0000bfbfbfbfff0000c2c2c2c2ff0000c4c4c4c4ff0000c7c7c7c7ff\
+0000c9c9c9c9ff000014141414ff0000ccccccccff0000cfcfcfcfff0000d1d1d1d1\
+ff0000d4d4d4d4ff0000d6d6d6d6ff0000d9d9d9d9ff0000dbdbdbdbff0000dedede\
+deff0000e0e0e0e0ff0000e3e3e3e3ff000017171717ff0000e5e5e5e5ff0000e8e8\
+e8e8ff0000ebebebebff0000ededededff0000f0f0f0f0ff0000f2f2f2f2ff0000f5\
+f5f5f5ff0000f7f7f7f7ff0000fafafafaff0000fcfcfcfcff550ffff0fff0ff550f\
+fff0fff0ff550feee0eee0ff550ecdc1cdc1ff550e8b838b83ffe996ffff69b4ffea\
+91ffff6eb4ffeb8deeee6aa7ffec87cdcd6090ffea948b8b3a62ff008ccdcd5c5cff\
+0094ffff6a6aff0094eeee6363ff0095cdcd5555ff00948b8b3a3affc2ff824b0082\
+ff2a00fffffffe002a0ffffffff0ff2a0ffffffff0ff2a0feeeeeee0ff2a0ecdcdcd\
+c1ff2a0e8b8b8b83ff266af0f0e68cff2770fffff68fff2770eeeee685ff276fcdcd\
+c673ff276f8b8b864effaa14fae6e6fafff00ffffff0f5fff00ffffff0f5ffef0fee\
+eee0e5fff00ecdcdc1c5ffef0e8b8b8386ff40fffc7cfc00ff2631fffffacdff2631\
+fffffacdff2532eeeee9bfff2631cdcdc9a5ff27318b8b8970ff893fe6add8e6ff8a\
+40ffbfefffff8a40eeb2dfeeff8a3fcd9ac0cdff89408b68838bff0077f0f08080ff\
+7f1fffe0ffffff7f1fffe0ffffff7f1feed1eeeeff7f1fcdb4cdcdff7f1f8b7a8b8b\
+ff2373eeeedd82ff2374ffffec8bff2373eeeedc82ff2373cdcdbe70ff23738b8b81\
+4cff2a28fafafad2ff0000d3d3d3d3ff5564ee90ee90ff0000d3d3d3d3fff849ffff\
+b6c1fff951ffffaeb9fff851eeeea2adfff950cdcd8c95fff9508b8b5f65ff0c84ff\
+ffa07aff0c84ffffa07aff0b84eeee9572ff0c85cdcd8162ff0c858b8b5742ff7dd1\
+b220b2aaff8f75fa87cefaff8f4fffb0e2ffff8f4feea4d3eeff8e4fcd8db6cdff8f\
+4e8b607b8bffaf8fff8470ffff943899778899ff943899778899ff9734deb0c4deff\
+9735ffcae1ffff9735eebcd2eeff9735cda2b5cdff96358b6e7b8bff2a1fffffffe0\
+ff2a1fffffffe0ff2a1feeeeeed1ff2a1fcdcdcdb4ff2a1f8b8b8b7aff55ffff00ff\
+00ff55c0cd32cd32ff1514fafaf0e6ffd4ffffff00ffffd4ffffff00ffffd4ffeeee\
+00eeffd4ffcdcd00cdffd4ff8b8b008bffefb9b0b03060ffe4cbffff34b3ffe4cbee\
+ee30a7ffe4cccdcd2990ffe4cb8b8b1c62ff7180cd66cdaaffaaffcd0000cdffcc98\
+d3ba55d3ffcb99ffe066ffffcb99eed15feeffcb99cdb452cdffcb9a8b7a378bffb7\
+7cdb9370dbffb77dffab82ffffb77dee9f79eeffb77dcd8968cdffb77c8b5d478bff\
+67a9b33cb371ffb08fee7b68eeff6ffffa00fa9aff7da7d148d1ccffe4e4c7c71585\
+ffaac670191970ff6a09fff5fffaff041effffe4e1ff041effffe4e1ff041eeeeed5\
+d2ff031dcdcdb7b5ff051d8b8b7d7bff1a49ffffe4b5ff1951ffffdeadff1951ffff\
+deadff1952eeeecfa1ff1952cdcdb38bff19528b8b795effaaff80000080ffaaff80\
+000080ff2a00fffffffe001b17fdfdf5e6ff2aff80808000ff38c08e6b8e23ff38c1\
+ffc0ff3eff38c0eeb3ee3aff38c0cd9acd32ff38c08b698b22ff1bffffffa500ff1b\
+ffffffa500ff1bffeeee9a00ff1bffcdcd8500ff1bff8b8b5a00ff0bffffff4500ff\
+0bffffff4500ff0bffeeee4000ff0bffcdcd3700ff0bff8b8b2500ffd67bdada70d6\
+ffd67cffff83faffd67ceeee7ae9ffd67ccdcd69c9ffd57c8b8b4789ff2648eeeee8\
+aaff5564fb98fb98ff5565ff9aff9aff5564ee90ee90ff5564cd7ccd7cff55648b54\
+8b54ff7f43eeafeeeeff7f44ffbbffffff7f44eeaeeeeeff7f44cd96cdcdff7f438b\
+668b8bfff17cdbdb7093fff17dffff82abfff17deeee799ffff17dcdcd6889fff17c\
+8b8b475dff1a29ffffefd5ff1446ffffdab9ff1446ffffdab9ff1345eeeecbadff13\
+45cdcdaf95ff14458b8b7765ff14b0cdcd853ffff73fffffc0cbfff549ffffb5c5ff\
+f549eeeea9b8fff54acdcd919efff5498b8b636cffd446dddda0ddffd444ffffbbff\
+ffd444eeeeaeeeffd444cdcd96cdffd4438b8b668bff843be6b0e0e6ffc4ddf0a020\
+f0ffbfcfff9b30ffffc0cfee912ceeffc0cfcd7d26cdffc0cf8b551a8bffbfaa9966\
+3399ff00ffffff0000ff00ffffff0000ff00ffeeee0000ff00ffcdcd0000ff00ff8b\
+8b0000ff003dbcbc8f8fff003effffc1c1ff003eeeeeb4b4ff003ecdcd9b9bff003e\
+8b8b6969ff9fb5e14169e1ff9fb7ff4876ffff9fb7ee436eeeff9fb6cd3a5fcdff9f\
+b78b27408bff11dc8b8b4513ff048afafa8072ff0996ffff8c69ff0996eeee8262ff\
+0996cdcd7054ff09968b8b4c39ff139af4f4a460ff67aa8b2e8b57ff67abff54ff9f\
+ff67abee4eee94ff67abcd43cd80ff67aa8b2e8b57ff1110fffff5eeff1110fffff5\
+eeff1211eeeee5deff1211cdcdc5bfff12108b8b8682ff0db7a0a0522dff0db8ffff\
+8247ff0db8eeee7942ff0db8cdcd6839ff0db98b8b4726ff0000c0c0c0c0ff8b6ceb\
+87ceebff9078ff87ceffff9078ee7ec0eeff9078cd6ca6cdff91778b4a708bffaf8f\
+cd6a5acdffaf90ff836fffffaf90ee7a67eeffaf90cd6959cdffaf908b473c8bff94\
+3890708090ff9538ffc6e2ffff9538eeb9d3eeff9439cd9fb6cdff95388b6c7b8bff\
+943890708090ff0005fffffafaff0005fffffafaff0005eeeee9e9ff0004cdcdc9c9\
+ff00038b8b8989ff6affff00ff7fff6affff00ff7fff6affee00ee76ff6affcd00cd\
+66ff6aff8b008b45ff929bb44682b4ff929cff63b8ffff929cee5caceeff929ccd4f\
+94cdff939b8b36648bff1854d2d2b48cff14b0ffffa54fff14b0eeee9a49ff14b0cd\
+cd853fff14b08b8b5a2bff7fff80008080ffd41dd8d8bfd8ffd41effffe1ffffd41e\
+eeeed2eeffd41dcdcdb5cdffd41d8b8b7b8bff06b8ffff6347ff06b8ffff6347ff06\
+b8eeee5c42ff06b8cdcd4f39ff06b98b8b3626ff2a00fffffffe007bb6e040e0d0ff\
+81ffff00f5ffff81ffee00e5eeff81ffcd00c5cdff81ff8b00868bffd473eeee82ee\
+ffe3d7d0d02090ffebc1ffff3e96ffebc0eeee3a8cffebc0cdcd3278ffebc08b8b22\
+52ff000080808080ff55ff80008000ff000080808080ff00ff80800000ffd4ff8080\
+0080ff1b44f5f5deb3ff1b45ffffe7baff1b44eeeed8aeff1b44cdcdba96ff1b438b\
+8b7e66ff0000ffffffffff0000f5f5f5f5ff0000bebebebeff55ffff00ff00ff0000\
+bebebebeffefb9b0b03060ffc4ddf0a020f0ff2affffffff00ff2affffffff00ff2a\
+ffeeeeee00ff2affcdcdcd00ff2aff8b8b8b00ff38c0cd9acd32ff";
+fn hex_digit(b: u8) -> u8 { match b {
+b'0'..=b'9' => b - b'0', b'a'..=b'f' => b - b'a' + 10, _ => 0 } }
+pub fn color_name(i: usize) -> &'static str {
+static OFF: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+let off = OFF.get_or_init(|| { let mut v = Vec::with_capacity(COLOR_COUNT + 1);
+v.push(0u32); let bytes = COLOR_NAMES.as_bytes();
+for (i, &b) in bytes.iter().enumerate() { if b == b'|' { v.push((i + 1) as u32); } } v });
+let a = off[i] as usize; let b = off[i + 1] as usize - 1;
+&COLOR_NAMES[a..b] }
+pub fn color_rgba(i: usize) -> [u8; 4] {
+let h = COLOR_RGBA_HEX.as_bytes(); let p = i * 14;
+let byte = |k: usize| (hex_digit(h[p + k]) << 4) | hex_digit(h[p + k + 1]);
+[byte(6), byte(8), byte(10), byte(12)] }

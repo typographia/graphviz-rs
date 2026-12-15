@@ -20,7 +20,7 @@ state::component_init(g, st, scope); } }
 fn dot_init_node(g: &mut Graph, st: &mut DotState, id: NodeId, diag: &mut Diagnostics) {
 let (label, width, height) = common_init_node(g, st, id, diag);
 let (lw, rw, ht) = if st.graph(DOT_ROOT).flip() { shape::gv_nodesize(height, width) } else { shape::gv_nodesize(width, height) };
-let node = &mut st.node[id]; node.label = label; node.lw = lw;
+let node = &mut st.node[id]; node.label = label.map(Box::new); node.lw = lw;
 node.rw = rw; node.ht = ht; node.width_in = width;
 node.height_in = height; node.uf_size = 1;
 node.flat_out_list = true; node.other_list = true;
@@ -28,7 +28,7 @@ let geom = crate::cgraph::model::NodeGeom { bb: ((0.0 - lw, 0.0 - ht / 2.0), (rw
 g.layout.node_geom[id] = Some(geom); }
 fn dot_init_edge(g: &Graph, st: &mut DotState, i: EdgeIx, diag: &mut Diagnostics) {
 let label = common_init_edge(g, st, i, diag);
-let e = &mut st.edge[i]; e.label = label;
+let e = &mut st.edge[i]; e.label = label.map(Box::new);
     e.weight = late_int_edge(g, i, "weight", 1, 0) as i32;
     let tailgroup = text::late_string_node(g, g.edges[i].tail, "group", "");
     let headgroup = text::late_string_node(g, g.edges[i].head, "group", "");
@@ -62,7 +62,7 @@ let mut label = make_node_label(g, id, &font, &raw_label, shape_name, &mut html_
     if g.attr_def(&[], AttrCat::Node, "xlabel").is_some() && !g.node_attr(id, "xlabel").unwrap_or("").is_empty() {
 st.note_labels(crate::cgraph::model::has_labels::NODE_XLABEL);
         let raw_x = g.node_attr(id, "xlabel").unwrap_or("").to_string();
-st.node[id].xlabel = Some(text::make_node_xlabel(g, id, &font, &raw_x, Some(&label.text), &mut html_diag));
+st.node[id].xlabel = Some(Box::new(text::make_node_xlabel(g, id, &font, &raw_x, Some(&label.text), &mut html_diag)));
 } if html_diag.error { diag.record_count_only(DiagLevel::Err); }
     let width = text::late_double_node(g, id, "width", shape::DEFAULT_NODE_WIDTH, shape::MIN_NODE_WIDTH);
     let height = text::late_double_node(g, id, "height", shape::DEFAULT_NODE_HEIGHT, shape::MIN_NODE_HEIGHT);
@@ -144,7 +144,7 @@ let label = text::make_edge_label_named(g, e, font, raw, main, attr, &mut html_d
 if html_diag.error { diag.record_count_only(DiagLevel::Err); } label
 }
 fn chk_port_value(g: &Graph, st: &DotState, id: NodeId, raw: &str) -> shape::Port {
-shape::resolve_node_port(g, id, raw, st.graph(DOT_ROOT).rankdir, st.graph(DOT_ROOT).flip(), st.node[id].lw, st.node[id].rw, st.node[id].ht, st.node[id].shape_field.as_ref(), st.node[id].label.as_ref())
+shape::resolve_node_port(g, id, raw, st.graph(DOT_ROOT).rankdir, st.graph(DOT_ROOT).flip(), st.node[id].lw, st.node[id].rw, st.node[id].ht, st.node[id].shape_field.as_ref(), st.node[id].label.as_deref())
 } fn no_clip(g: &Graph, i: EdgeIx, name: &str) -> bool {
 if g.attr_def(&[], AttrCat::Edge, name).is_some() {
         let raw = g.edges[i].attrs.get(name).unwrap_or("");
@@ -174,19 +174,19 @@ label = Some(l); fi = Some(font); }
 let font = fi.get_or_insert_with(init_font_edge_attr);
 st.note_labels(crate::cgraph::model::has_labels::EDGE_XLABEL);
         let raw_x = e.attrs.get("xlabel").unwrap_or("");
-        st.edge[i].xlabel = Some(make_edge_label_loud(g, e, font, raw_x, label.as_ref().map(|l| l.text.as_str()), "xlabel", diag));
+        st.edge[i].xlabel = Some(Box::new(make_edge_label_loud(g, e, font, raw_x, label.as_ref().map(|l| l.text.as_str()), "xlabel", diag)));
 }
     if g.attr_def(&[], AttrCat::Edge, "headlabel").is_some() && !e.attrs.get("headlabel").unwrap_or("").is_empty() {
 lfi = Some(init_font_label_edge_attr(&fi));
 st.note_labels(crate::cgraph::model::has_labels::HEAD_LABEL);
         let raw_h = e.attrs.get("headlabel").unwrap_or("");
-        st.edge[i].head_label = Some(make_edge_label_loud(g, e, lfi.as_ref().unwrap(), raw_h, label.as_ref().map(|l| l.text.as_str()), "headlabel", diag));
+        st.edge[i].head_label = Some(Box::new(make_edge_label_loud(g, e, lfi.as_ref().unwrap(), raw_h, label.as_ref().map(|l| l.text.as_str()), "headlabel", diag)));
 }
     if g.attr_def(&[], AttrCat::Edge, "taillabel").is_some() && !e.attrs.get("taillabel").unwrap_or("").is_empty() {
 let lfi = lfi.get_or_insert_with(|| init_font_label_edge_attr(&fi));
 st.note_labels(crate::cgraph::model::has_labels::TAIL_LABEL);
         let raw_t = e.attrs.get("taillabel").unwrap_or("");
-        st.edge[i].tail_label = Some(make_edge_label_loud(g, e, lfi, raw_t, label.as_ref().map(|l| l.text.as_str()), "taillabel", diag));
+        st.edge[i].tail_label = Some(Box::new(make_edge_label_loud(g, e, lfi, raw_t, label.as_ref().map(|l| l.text.as_str()), "taillabel", diag)));
 }
     for (attr, is_tail) in [("tailport", true), ("headport", false)] {
         let str: &str = g.edges[i].attrs.get(attr).unwrap_or("");

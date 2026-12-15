@@ -13,10 +13,10 @@ struct Win { storage: GraphIx, base: i32, } pub struct Mcc {
 min_quit: i32, max_iter: i32, root: GraphIx, global_min_rank: i32,
 global_max_rank: i32, te_list: Vec<EdgeIx>, ti_list: Vec<i32>,
 re_mincross: bool, vwin: Vec<Vec<Win>>, count: Vec<i32>,
-row: Vec<VNodeId>, row_mvals: Vec<f64>, row_clusts: Vec<bool>, bit: Vec<i64>,
+row: Vec<VNodeId>, row_mvals: Vec<f64>, row_meta: Vec<RowMeta>, bit: Vec<i64>,
 best: Vec<(i32, VNodeId)>, xt: Xt, }
 impl Default for Mcc { fn default() -> Mcc {
-Mcc { min_quit: 0, max_iter: 0, root: DOT_ROOT, global_min_rank: 0, global_max_rank: 0, te_list: Vec::new(), ti_list: Vec::new(), re_mincross: false, vwin: Vec::new(), count: Vec::new(), row: Vec::new(), row_mvals: Vec::new(), row_clusts: Vec::new(), bit: Vec::new(), best: Vec::new(), xt: Xt::default() }
+Mcc { min_quit: 0, max_iter: 0, root: DOT_ROOT, global_min_rank: 0, global_max_rank: 0, te_list: Vec::new(), ti_list: Vec::new(), re_mincross: false, vwin: Vec::new(), count: Vec::new(), row: Vec::new(), row_mvals: Vec::new(), row_meta: Vec::new(), bit: Vec::new(), best: Vec::new(), xt: Xt::default() }
 } } impl Mcc {
 fn v_get(&self, st: &DotState, g: GraphIx, r: i32, i: i32) -> VNodeId {
 let w = self.vwin[g][(r - st.graph(g).rank.base()) as usize];
@@ -89,9 +89,12 @@ return true; }
     mapbool(g.attr(&st.graph(gi).path, AttrCat::Graph, "cluster").unwrap_or(""))
 }
 fn agcontains_node(st: &DotState, g: &Graph, gi: GraphIx, v: VNodeId) -> bool {
-if v >= g.n_nodes() { return false; } let name = g.node_key(v);
+if v >= g.n_nodes() { return false; }
+if st.graph(gi).path.is_empty() { return true; }
+let name = g.node_key(v);
 g.subgraph(&st.graph(gi).path).nodes.contains_key(&name) }
 fn agcontains_edge(st: &DotState, g: &Graph, gi: GraphIx, e: EdgeIx) -> bool {
+if st.graph(gi).path.is_empty() && e < g.edges.len() { return true; }
 let sub = g.subgraph(&st.graph(gi).path); let re = &g.edges[e];
 sub.edges.iter().any(|s| s.tail == re.tail && s.head == re.head && s.key == re.key)
 } struct LabelNode { x: i32, lo: i32, hi: i32, np: VNodeId,
@@ -278,7 +281,18 @@ let m = st.graph(gi).rank[st.node[v].rank].flat.as_ref();
 let Some(m) = m else { return false; };
 let (v, w) = if st.graph(gi).flip() { (w, v) } else { (v, w) };
 m.get(st.node[v].low.max(0) as usize, st.node[w].low.max(0) as usize)
-} #[derive(Clone, Copy)] struct Triple { order: i32, xpen: i32,
+} #[derive(Clone, Copy, Default)] struct RowMeta { clust: Option<GraphIx>,
+low: i32, clvirt: bool, }
+#[inline(always)]
+fn l2r_fast(re_mincross: bool, lm: RowMeta, rm: RowMeta, flat: Option<&AdjMatrix>, flip: bool) -> bool {
+if !re_mincross {
+if lm.clust != rm.clust && lm.clust.is_some() && rm.clust.is_some() {
+if lm.clvirt || rm.clvirt { return false; } return true; }
+} else if lm.clust != rm.clust { return true; }
+let Some(m) = flat else { return false; };
+let (lv, rv) = if flip { (rm.low, lm.low) } else { (lm.low, rm.low) };
+m.get(lv.max(0) as usize, rv.max(0) as usize) }
+#[derive(Clone, Copy)] struct Triple { order: i32, xpen: i32,
 port: f64, suf: i64, }
 fn cmp_triple(a: &Triple, b: &Triple) -> std::cmp::Ordering {
 a.order.cmp(&b.order).then_with(|| a.port.total_cmp(&b.port)) }
@@ -291,52 +305,71 @@ s.swap(j - 1, j); j -= 1; } } } else { s.sort_unstable_by(cmp_triple); } }
 fn finish_suffix(s: &mut [Triple]) {
 let mut acc: i64 = 0;
 for t in s.iter_mut().rev() { acc += t.xpen as i64; t.suf = acc; } }
+#[derive(Clone, Copy, Default)] struct CEdge { to: VNodeId, port: f64, xpen: i32, }
+#[derive(Clone, Copy, Default)] struct CAdj { tag: u32, io: u32, il: u32, oo: u32, ol: u32, }
 #[derive(Default)] struct Xt { on: Vec<bool>, off_in: Vec<u32>,
-off_out: Vec<u32>, inn: Vec<Triple>, out: Vec<Triple>, slow: bool, }
+off_out: Vec<u32>, inn: Vec<Triple>, out: Vec<Triple>, slow: bool,
+adj_gen: u32, adj: Vec<CAdj>, c_in: Vec<CEdge>, c_out: Vec<CEdge>,
+meta: Vec<RowMeta>, }
 impl Xt { #[inline]
 fn on(&self, gi: GraphIx) -> bool {
 self.on.get(gi).copied().unwrap_or(false) }
 fn store(&mut self, gi: GraphIx, on: bool) {
 if self.on.len() <= gi { self.on.resize(gi + 1, false); }
 self.on[gi] = on; }
+fn reset_adj(&mut self) {
+self.adj_gen = self.adj_gen.wrapping_add(1);
+if self.adj_gen == 0 { for a in self.adj.iter_mut() { a.tag = 0; } self.adj_gen = 1; }
+self.c_in.clear(); self.c_out.clear(); }
+fn ensure_adj(&mut self, st: &DotState, u: VNodeId) -> CAdj {
+let cur_gen = self.adj_gen;
+if self.adj.len() <= u { self.adj.resize(u + 1, CAdj::default()); }
+let a = self.adj[u];
+if a.tag == cur_gen && cur_gen != 0 { return a; }
+let io = self.c_in.len() as u32; let oo = self.c_out.len() as u32;
+for &e in &st.node[u].inn { let t = st.edge[e].tail;
+self.c_in.push(CEdge { to: t, port: st.edge[e].tail_port.p.0, xpen: st.edge[e].xpenalty }); }
+let il = self.c_in.len() as u32 - io;
+for &e in &st.node[u].out { let h = st.edge[e].head;
+self.c_out.push(CEdge { to: h, port: st.edge[e].head_port.p.0, xpen: st.edge[e].xpenalty }); }
+let ol = self.c_out.len() as u32 - oo;
+let c = CAdj { tag: cur_gen, io, il, oo, ol };
+self.adj[u] = c; c }
 fn build(&mut self, st: &DotState, w: Win, gi: GraphIx, r: i32, n: i32) {
 self.off_in.clear(); self.off_in.push(0); self.off_out.clear();
 self.off_out.push(0); self.inn.clear(); self.out.clear(); self.slow = false;
+self.meta.clear();
 let row = &st.graphs[w.storage].rank[r].v[w.base as usize..(w.base + n) as usize];
 for (i, &u) in row.iter().enumerate() {
 let order_pin = if w.storage == gi { i as i32 } else { w.base + i as i32 };
 debug_assert_eq!(st.node[u].order, order_pin, "F-1 snapshot: ND_order == the phase's reorder pin");
-let inn = &st.node[u].inn; let in_start = self.inn.len();
-if inn.len() == 1 {
-let e = inn[0]; let t = st.edge[e].tail;
-debug_assert_ne!(st.node[t].rank, r, "F-1: tabled in-edge endpoint outside rank r (exchange-safety, mincross.c:624-634)");
-let port = st.edge[e].tail_port.p.0; let xpen = st.edge[e].xpenalty;
+let nd = &st.node[u];
+self.meta.push(RowMeta { clust: nd.clust, low: nd.low,
+clvirt: nd.ranktype == CLUSTER && nd.node_type == VIRTUAL });
+let a = self.ensure_adj(st, u);
+let in_start = self.inn.len();
+if a.il == 1 {
+let ce = self.c_in[a.io as usize]; let port = ce.port; let xpen = ce.xpen;
 if port.is_nan() || xpen.unsigned_abs() > 46340 { self.slow = true; }
-self.inn.push(Triple { order: st.node[t].order, xpen, port, suf: xpen as i64 });
-} else if inn.len() > 1 {
-for &e in inn { let t = st.edge[e].tail;
-debug_assert_ne!(st.node[t].rank, r, "F-1: tabled in-edge endpoint outside rank r (exchange-safety, mincross.c:624-634)");
-let port = st.edge[e].tail_port.p.0; let xpen = st.edge[e].xpenalty;
+self.inn.push(Triple { order: st.node[ce.to].order, xpen, port, suf: xpen as i64 });
+} else if a.il > 1 {
+for j in a.io as usize..(a.io + a.il) as usize { let ce = self.c_in[j];
+let port = ce.port; let xpen = ce.xpen;
 if port.is_nan() || xpen.unsigned_abs() > 46340 { self.slow = true; }
-self.inn.push(Triple { order: st.node[t].order, xpen, port, suf: 0 });
-} sort_triples(&mut self.inn[in_start..]);
-finish_suffix(&mut self.inn[in_start..]); }
+self.inn.push(Triple { order: st.node[ce.to].order, xpen, port, suf: 0 }); }
+sort_triples(&mut self.inn[in_start..]); finish_suffix(&mut self.inn[in_start..]); }
 self.off_in.push(self.inn.len() as u32);
-let out = &st.node[u].out; let out_start = self.out.len();
-if out.len() == 1 {
-let e = out[0]; let h = st.edge[e].head;
-debug_assert_ne!(st.node[h].rank, r, "F-1: tabled out-edge endpoint outside rank r (exchange-safety, mincross.c:624-634)");
-let port = st.edge[e].head_port.p.0; let xpen = st.edge[e].xpenalty;
+let out_start = self.out.len();
+if a.ol == 1 {
+let ce = self.c_out[a.oo as usize]; let port = ce.port; let xpen = ce.xpen;
 if port.is_nan() || xpen.unsigned_abs() > 46340 { self.slow = true; }
-self.out.push(Triple { order: st.node[h].order, xpen, port, suf: xpen as i64 });
-} else if out.len() > 1 {
-for &e in out { let h = st.edge[e].head;
-debug_assert_ne!(st.node[h].rank, r, "F-1: tabled out-edge endpoint outside rank r (exchange-safety, mincross.c:624-634)");
-let port = st.edge[e].head_port.p.0; let xpen = st.edge[e].xpenalty;
+self.out.push(Triple { order: st.node[ce.to].order, xpen, port, suf: xpen as i64 });
+} else if a.ol > 1 {
+for j in a.oo as usize..(a.oo + a.ol) as usize { let ce = self.c_out[j];
+let port = ce.port; let xpen = ce.xpen;
 if port.is_nan() || xpen.unsigned_abs() > 46340 { self.slow = true; }
-self.out.push(Triple { order: st.node[h].order, xpen, port, suf: 0 });
-} sort_triples(&mut self.out[out_start..]);
-finish_suffix(&mut self.out[out_start..]); }
+self.out.push(Triple { order: st.node[ce.to].order, xpen, port, suf: 0 }); }
+sort_triples(&mut self.out[out_start..]); finish_suffix(&mut self.out[out_start..]); }
 self.off_out.push(self.out.len() as u32); } } #[inline]
 fn in_range(&self, s: usize) -> &[Triple] {
 &self.inn[self.off_in[s] as usize..self.off_in[s + 1] as usize] }
@@ -413,7 +446,9 @@ let mut left = if n > 0 { mcc.v_get(st, gi, r, 0) } else { NULLV };
 let mut lslot = 0usize; for i in 0..n.max(0) - 1 { let i = i as i32;
 let right = mcc.v_get(st, gi, r, i + 1); let rslot = i as usize + 1;
         debug_assert!(st.node[left].order < st.node[right].order, "mincross.c:645 assert(ND_order(v) < ND_order(w))");
-if left2right(mcc, g, st, gi, left, right) { left = right;
+let l2r = { let flat = st.graph(gi).rank[r].flat.as_ref();
+l2r_fast(mcc.re_mincross, xt.meta[lslot], xt.meta[rslot], flat, st.graph(gi).flip()) };
+if l2r { left = right;
 lslot = rslot; continue; } let mut c0: i64 = 0; let mut c1: i64 = 0;
 if r > 0 { let (x0, x1) = cross_slices(xt.in_range(lslot), xt.in_range(rslot));
 c0 += x0; c1 += x1; }
@@ -440,6 +475,7 @@ if st.graph(gi).rank[r].candidate {
 delta += if mcc.xt.on(gi) { transpose_step_xt(mcc, g, st, gi, r, reverse) } else { transpose_step(mcc, g, st, gi, r, reverse) };
 } } if delta < 1 { break; } } }
 fn mincross(mcc: &mut Mcc, ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: GraphIx, startpass: i32) -> Result<i64, LayoutFailure> {
+mcc.xt.reset_adj();
 let endpass = 2; let mut maxthispass;
 let (mut cur_cross, mut best_cross) = if startpass > 1 {
 let c = ncross(mcc, st); save_best(mcc, st, gi); (c, c) } else {
@@ -447,7 +483,7 @@ let c = ncross(mcc, st); save_best(mcc, st, gi); (c, c) } else {
 if pass <= 1 { maxthispass = 4.min(mcc.max_iter);
 if gi == DOT_ROOT { build_ranks(mcc, g, st, gi, pass)?; }
 if pass == 0 { flat_breakcycles(mcc, ctx, g, st, gi); }
-flat_reorder(mcc, ctx, g, st, gi); cur_cross = ncross(mcc, st);
+flat_reorder(mcc, ctx, g, st, gi); mcc.xt.reset_adj(); cur_cross = ncross(mcc, st);
 if cur_cross <= best_cross { save_best(mcc, st, gi);
 best_cross = cur_cross; } } else { maxthispass = mcc.max_iter;
 if cur_cross > best_cross { restore_best(mcc, st, gi); }
@@ -530,6 +566,7 @@ fn is_a_normal_node_of(g: &Graph, st: &DotState, gi: GraphIx, v: VNodeId) -> boo
 st.node[v].node_type == NORMAL && agcontains_node(st, g, gi, v) }
 fn is_a_vnode_of_an_edge_of(g: &Graph, st: &DotState, gi: GraphIx, v: VNodeId) -> bool {
 if st.node[v].node_type == VIRTUAL && st.node[v].inn.len() == 1 && st.node[v].out.len() == 1 {
+if st.graph(gi).path.is_empty() { return true; }
 let mut e = st.node[v].out[0];
 while st.edge[e].edge_type != NORMAL {
             e = st.edge[e].to_orig.expect("mincross.c:891 ED_to_orig chain reaches a NORMAL edge");
@@ -703,7 +740,7 @@ if wrong {
                         debug_assert!(!constraining_flat_edge(g, st, gi, e), "mincross.c:1387 assert(!constraining_flat_edge(g, e))");
 delete_flat_edge(st, e); flat_rev(mcc, ctx, g, st, gi, e); } else {
 j += 1; } } } } st.graph_mut(mcc.root).rank[ri].valid = false; } }
-fn reorder(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, reverse: bool, hasfixed: bool) {
+fn reorder(mcc: &mut Mcc, _g: &Graph, st: &mut DotState, gi: GraphIx, r: i32, reverse: bool, hasfixed: bool) {
 let mut changed = 0usize; let n = st.graph(gi).rank[r].n;
 let mut ep = n; let w = mcc.win(st, gi, r);
 let row_storage = w.storage; let row_base = w.base;
@@ -711,27 +748,30 @@ mcc.row.clear();
 mcc.row.extend_from_slice(&st.graphs[row_storage].rank[r].v[row_base as usize..(row_base + n.max(0)) as usize]);
 let mut mvals = std::mem::take(&mut mcc.row_mvals);
 mvals.clear(); mvals.extend(mcc.row.iter().map(|&v| st.node[v].mval));
-let mut clusts = std::mem::take(&mut mcc.row_clusts);
-clusts.clear(); clusts.extend(mcc.row.iter().map(|&v| st.node[v].clust.is_some()));
+let mut meta = std::mem::take(&mut mcc.row_meta);
+meta.clear(); meta.extend(mcc.row.iter().map(|&v| { let nd = &st.node[v];
+RowMeta { clust: nd.clust, low: nd.low,
+clvirt: nd.ranktype == CLUSTER && nd.node_type == VIRTUAL } }));
+let re_mincross = mcc.re_mincross;
+let flip = st.graph(gi).flip();
+let flat = st.graph(gi).rank[r].flat.as_ref();
 let mut nelt = n - 1; while nelt >= 0 { let mut lp = 0i32; let mut pass_changed = false;
 while lp < ep { while lp < ep && mvals[lp as usize] < 0.0 { lp += 1; }
 if lp >= ep { break; } let mut sawclust = false;
 let mut muststay = false; let mut rp = lp + 1; while rp < ep {
-if sawclust && clusts[rp as usize] { rp += 1; continue;
-} let lp_node = mcc.row[lp as usize];
-let rp_node = mcc.row[rp as usize];
-if left2right(mcc, g, st, gi, lp_node, rp_node) { muststay = true;
+if sawclust && meta[rp as usize].clust.is_some() { rp += 1; continue;
+} if l2r_fast(re_mincross, meta[lp as usize], meta[rp as usize], flat, flip) { muststay = true;
 break; } if mvals[rp as usize] >= 0.0 { break; }
-if clusts[rp as usize] { sawclust = true; } rp += 1; }
+if meta[rp as usize].clust.is_some() { sawclust = true; } rp += 1; }
 if rp >= ep { break; } if !muststay {
 let p1 = mvals[lp as usize]; let p2 = mvals[rp as usize];
 if p1 > p2 || (p1 >= p2 && reverse) {
 mcc.row.swap(lp as usize, rp as usize); mvals.swap(lp as usize, rp as usize);
-clusts.swap(lp as usize, rp as usize);
+meta.swap(lp as usize, rp as usize);
 changed += 1; pass_changed = true; } } lp = rp; }
 if !pass_changed { break; }
 if !hasfixed && !reverse { ep -= 1; } nelt -= 1; } mcc.row_mvals = mvals;
-mcc.row_clusts = clusts;
+mcc.row_meta = meta;
 if changed > 0 {
 for i in 0..n.max(0) as usize { let node = mcc.row[i];
 let ord = if row_storage == gi { i as i32 } else { row_base + i as i32 };
