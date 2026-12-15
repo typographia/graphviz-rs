@@ -278,9 +278,18 @@ let Some(m) = m else { return false; };
 let (v, w) = if st.graph(gi).flip() { (w, v) } else { (v, w) };
 m.get(st.node[v].low.max(0) as usize, st.node[w].low.max(0) as usize)
 } #[derive(Clone, Copy)] struct Triple { order: i32, xpen: i32,
-port: f64, } #[derive(Default)] struct Xt { on: Vec<bool>,
-off_in: Vec<u32>, off_out: Vec<u32>, inn: Vec<Triple>,
-out: Vec<Triple>, } impl Xt { #[inline]
+port: f64, }
+fn cmp_triple(a: &Triple, b: &Triple) -> std::cmp::Ordering {
+a.order.cmp(&b.order).then_with(|| a.port.total_cmp(&b.port)) }
+fn push_suffix(slice: &[Triple], suf: &mut Vec<i64>) {
+let base = suf.len(); suf.resize(base + slice.len(), 0);
+let mut acc: i64 = 0;
+for i in (0..slice.len()).rev() {
+acc += slice[i].xpen as i64; suf[base + i] = acc; } }
+#[derive(Default)] struct Xt { on: Vec<bool>, off_in: Vec<u32>,
+off_out: Vec<u32>, inn: Vec<Triple>, out: Vec<Triple>,
+in_suf: Vec<i64>, out_suf: Vec<i64>, slow: bool, }
+impl Xt { #[inline]
 fn on(&self, gi: GraphIx) -> bool {
 self.on.get(gi).copied().unwrap_or(false) }
 fn store(&mut self, gi: GraphIx, on: bool) {
@@ -289,18 +298,33 @@ self.on[gi] = on; }
 fn build(&mut self, st: &DotState, w: Win, gi: GraphIx, r: i32, n: i32) {
 self.off_in.clear(); self.off_in.push(0); self.off_out.clear();
 self.off_out.push(0); self.inn.clear(); self.out.clear();
+self.in_suf.clear(); self.out_suf.clear(); self.slow = false;
 let row = &st.graphs[w.storage].rank[r].v[w.base as usize..(w.base + n) as usize];
 for (i, &u) in row.iter().enumerate() {
 let order_pin = if w.storage == gi { i as i32 } else { w.base + i as i32 };
-            debug_assert_eq!(st.node[u].order, order_pin, "F-1 snapshot: ND_order == the phase's reorder pin");
+debug_assert_eq!(st.node[u].order, order_pin, "F-1 snapshot: ND_order == the phase's reorder pin");
+let in_start = self.inn.len();
 for &e in &st.node[u].inn { let t = st.edge[e].tail;
-                debug_assert_ne!(st.node[t].rank, r, "F-1: tabled in-edge endpoint outside rank r (exchange-safety, mincross.c:624-634)");
-self.inn.push(Triple { order: st.node[t].order, xpen: st.edge[e].xpenalty, port: st.edge[e].tail_port.p.0 });
-} self.off_in.push(self.inn.len() as u32);
+debug_assert_ne!(st.node[t].rank, r, "F-1: tabled in-edge endpoint outside rank r (exchange-safety, mincross.c:624-634)");
+let port = st.edge[e].tail_port.p.0 + 0.0;
+let xpen = st.edge[e].xpenalty;
+if !port.is_finite() || xpen.unsigned_abs() > 46340 { self.slow = true; }
+self.inn.push(Triple { order: st.node[t].order, xpen, port });
+} let in_end = self.inn.len();
+self.inn[in_start..in_end].sort_unstable_by(cmp_triple);
+push_suffix(&self.inn[in_start..in_end], &mut self.in_suf);
+self.off_in.push(in_end as u32);
+let out_start = self.out.len();
 for &e in &st.node[u].out { let h = st.edge[e].head;
-                debug_assert_ne!(st.node[h].rank, r, "F-1: tabled out-edge endpoint outside rank r (exchange-safety, mincross.c:624-634)");
-self.out.push(Triple { order: st.node[h].order, xpen: st.edge[e].xpenalty, port: st.edge[e].head_port.p.0 });
-} self.off_out.push(self.out.len() as u32); } } #[inline]
+debug_assert_ne!(st.node[h].rank, r, "F-1: tabled out-edge endpoint outside rank r (exchange-safety, mincross.c:624-634)");
+let port = st.edge[e].head_port.p.0 + 0.0;
+let xpen = st.edge[e].xpenalty;
+if !port.is_finite() || xpen.unsigned_abs() > 46340 { self.slow = true; }
+self.out.push(Triple { order: st.node[h].order, xpen, port });
+} let out_end = self.out.len();
+self.out[out_start..out_end].sort_unstable_by(cmp_triple);
+push_suffix(&self.out[out_start..out_end], &mut self.out_suf);
+self.off_out.push(out_end as u32); } } #[inline]
 fn in_range(&self, s: usize) -> &[Triple] {
 &self.inn[self.off_in[s] as usize..self.off_in[s + 1] as usize] }
 #[inline] fn out_range(&self, s: usize) -> &[Triple] {
@@ -322,15 +346,31 @@ let t = st.node[st.edge[e1].head].order - inv;
 if t > 0 || (t == 0 && st.edge[e1].head_port.p.0 > st.edge[e2].head_port.p.0) {
 cross += st.edge[e1].xpenalty * cnt; } } } cross }
 fn in_cross_xt(xt: &Xt, vs: usize, ws: usize) -> i64 {
-let mut cross: i64 = 0; for e2 in xt.in_range(ws) {
-let cnt = e2.xpen; let inv = e2.order; for e1 in xt.in_range(vs) {
-let t = e1.order - inv; if t > 0 || (t == 0 && e1.port > e2.port) {
-cross += (e1.xpen * cnt) as i64; } } } cross }
+let a = xt.in_range(vs); let b = xt.in_range(ws);
+if xt.slow { let mut cross: i64 = 0;
+for e2 in b { let cnt = e2.xpen; let inv = e2.order;
+for e1 in a { let t = e1.order - inv;
+if t > 0 || (t == 0 && e1.port > e2.port) {
+cross += (e1.xpen * cnt) as i64; } } } return cross; }
+let a0 = xt.off_in[vs] as usize; let mut p = 0usize;
+let mut cross: i64 = 0;
+for e2 in b {
+while p < a.len() && !(a[p].order > e2.order || (a[p].order == e2.order && a[p].port > e2.port)) { p += 1; }
+if p < a.len() { cross += xt.in_suf[a0 + p] * (e2.xpen as i64); } }
+cross }
 fn out_cross_xt(xt: &Xt, vs: usize, ws: usize) -> i32 {
-let mut cross: i32 = 0; for e2 in xt.out_range(ws) {
-let cnt = e2.xpen; let inv = e2.order; for e1 in xt.out_range(vs) {
-let t = e1.order - inv; if t > 0 || (t == 0 && e1.port > e2.port) {
-cross += e1.xpen * cnt; } } } cross }
+let a = xt.out_range(vs); let b = xt.out_range(ws);
+if xt.slow { let mut cross: i32 = 0;
+for e2 in b { let cnt = e2.xpen; let inv = e2.order;
+for e1 in a { let t = e1.order - inv;
+if t > 0 || (t == 0 && e1.port > e2.port) {
+cross += e1.xpen * cnt; } } } return cross; }
+let a0 = xt.off_out[vs] as usize; let mut p = 0usize;
+let mut cross: i64 = 0;
+for e2 in b {
+while p < a.len() && !(a[p].order > e2.order || (a[p].order == e2.order && a[p].port > e2.port)) { p += 1; }
+if p < a.len() { cross += xt.out_suf[a0 + p] * (e2.xpen as i64); } }
+cross as i32 }
 fn exchange(mcc: &mut Mcc, st: &mut DotState, v: VNodeId, w: VNodeId) {
 let r = st.node[v].rank; let vi = st.node[v].order;
 let wi = st.node[w].order; st.node[v].order = wi;

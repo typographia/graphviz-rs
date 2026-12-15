@@ -137,7 +137,7 @@ run_check() {
       echo "  $base: DRIFT(canon)"
       ok=0
     fi
-    [ "$ok" -eq 1 ] && echo "  $base: OK"
+    if [ "$ok" -eq 1 ]; then echo "  $base: OK"; else fail=$((fail + 1)); fi
     rm -f "/tmp/corpus-perf-check-$base.err"
   done
   if [ "$fail" -gt 0 ]; then
