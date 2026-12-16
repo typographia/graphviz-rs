@@ -36,6 +36,8 @@ jobs:
         run: cargo test -p graphviz-rs --release
       - name: web binding (native path)
         run: cargo test -p graphviz-rs-web
+      - name: python gv compatibility
+        run: python3 acceptance/python/test_gv.py
       - name: clippy
         run: cargo clippy --all-targets -- -D warnings
       # L1 + L2 + L3 perf-lint ratchet gate (tools/rust-perf-lint): enforces

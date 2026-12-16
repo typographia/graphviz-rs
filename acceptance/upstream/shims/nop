@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Graphviz ``nop`` tool compatibility shim (pretty-print DOT via graphviz-rs).
+
+Supports the upstream tool's interface: ``nop [-p?] [files...]`` where ``-p``
+checks input validity only and ``-?`` prints usage.  Output is our canonical
+DOT writer (-Tcanon), matching Graphviz agwrite's canonical pretty-print role.
+"""
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+USAGE = """Usage: nop [-p?] <files>
+  -p - check for valid DOT
+  -? - print usage
+If no files are specified, stdin is used
+"""
+
+
+def main() -> int:
+    check_only = False
+    files = []
+    for arg in sys.argv[1:]:
+        if arg in ("-?", "-h", "--help"):
+            print(USAGE, end="")
+            return 0
+        if arg == "-p":
+            check_only = True
+            continue
+        if arg.startswith("-") and arg != "-":
+            sys.stderr.write(f"nop: option -{arg[1:]} unrecognized\n{USAGE}")
+            return 1
+        files.append(arg)
+    dot = os.environ.get("GV_DOT")
+    if not dot:
+        root = Path(__file__).resolve().parents[3]
+        dot = str(root / "target" / "release" / "dot")
+    args = [dot, "-Tcanon"] + (files or [])
+    p = subprocess.run(args, input=None if files else sys.stdin.read(), text=True,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    if p.stderr:
+        sys.stderr.write(p.stderr)
+    if p.returncode == 0 and not check_only:
+        sys.stdout.write(p.stdout)
+    return p.returncode
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
