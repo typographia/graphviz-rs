@@ -625,7 +625,9 @@ fn dot_splines_(
                 let down = row_first(r + 1);
                 let sizey;
                 if r == maxr || down.is_none() {
-                    if let Some(up) = up {
+                    if r > 0
+                        && let Some(up) = up
+                    {
                         sizey = st.node[up].coord.1 - st.node[n].coord.1;
                     } else {
                         sizey = st.node[n].ht;

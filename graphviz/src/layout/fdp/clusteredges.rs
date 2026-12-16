@@ -399,6 +399,35 @@ fn equiv_edges(g: &Graph, st: &Fdp) -> (Vec<i32>, Vec<Option<usize>>) {
     }
     (count, to_virt)
 }
+fn apply_cluster_node_shapes(
+    tables: &mut crate::layout::neato::router::RouterTables,
+    g: &Graph,
+    st: &Fdp,
+) {
+    for (n, _) in g.iter_nodes() {
+        if !st.clust_node.get(n).copied().unwrap_or(false) {
+            continue;
+        }
+        let penwidth = tables.nodes[n].penwidth;
+        let info = &mut tables.nodes[n];
+        info.poly.clone_from(&st.poly[n]);
+        info.lw = st.lw[n];
+        info.rw = st.rw[n];
+        info.ht = st.ht[n];
+        info.dims.width = st.width[n];
+        info.dims.height = st.height[n];
+        info.dims.outline_width = st.width[n] + penwidth;
+        info.dims.outline_height = st.height[n] + penwidth;
+        info.dims.lw = info.lw;
+        info.dims.rw = info.rw;
+        info.dims.ht = info.ht;
+        info.outline = (
+            info.dims.outline_width * crate::common::shape::POINTS_PER_INCH,
+            info.dims.outline_height * crate::common::shape::POINTS_PER_INCH,
+        );
+        info.is_box = true;
+    }
+}
 pub(crate) fn spline_edges_compound(
     g: &mut Graph,
     st: &mut Fdp,
@@ -408,7 +437,8 @@ pub(crate) fn spline_edges_compound(
     let sep = g.attr(&[], AttrCat::Graph, "sep").map(str::to_string);
     let esep = g.attr(&[], AttrCat::Graph, "esep").map(str::to_string);
     let margin = crate::layout::neato::adjust::esep_factor(sep.as_deref(), esep.as_deref());
-    let tables = crate::layout::neato::router::RouterTables::build_silent(g);
+    let mut tables = crate::layout::neato::router::RouterTables::build_silent(g);
+    apply_cluster_node_shapes(&mut tables, g, st);
     let mut coords: Vec<Pt> = g
         .layout
         .pos
@@ -447,13 +477,14 @@ pub(crate) fn spline_edges_compound(
 }
 pub(crate) fn spline_edges1(
     g: &mut Graph,
-    _st: &mut Fdp,
+    st: &mut Fdp,
     ctx: &mut LayoutCtx,
     et: u16,
     _streams: &mut ProcessStreams,
 ) -> Result<(), LayoutFailure> {
     let scope = crate::layout::neato::state::Scope::root(g);
     let mut tables = crate::layout::neato::router::RouterTables::build_silent(g);
+    apply_cluster_node_shapes(&mut tables, g, st);
     let mut coords: Vec<Pt> = g
         .layout
         .pos
