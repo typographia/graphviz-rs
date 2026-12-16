@@ -34,12 +34,7 @@ pub(crate) fn mk_clust_map(
     }
 }
 fn mapc(cmap: &crate::cdt::Dict<Vec<usize>>, g: &Graph, n: NodeId) -> Option<Vec<usize>> {
-    let name = g.node(n).name.as_str();
-    if name.starts_with("cluster") {
-        cmap.get(name).cloned()
-    } else {
-        None
-    }
+    cmap.get(g.node(n).name.as_str()).cloned()
 }
 fn agcontains(g: &Graph, container: &[usize], obj: &Obj) -> bool {
     match obj {

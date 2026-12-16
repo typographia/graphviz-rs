@@ -1137,12 +1137,12 @@ pub fn pshortestpath(diag: &mut Diagnostics, polyp: &[Pt], eps: [Pt; 2]) -> Resu
         trii += 1;
     }
     if trii == tris.len() {
-        prerror(diag, 193, "destination point not in any triangle");
+        prerror(diag, 194, "destination point not in any triangle");
         return Err(());
     }
     let ltrii = trii;
     if !marktripath(&mut tris, ftrii, ltrii) {
-        prerror(diag, 203, "cannot find triangle path");
+        prerror(diag, 205, "cannot find triangle path");
         return Ok(vec![eps[0], eps[1]]);
     }
     if ftrii == ltrii {
@@ -1282,7 +1282,7 @@ fn triangulate_slots_rec(
             }
             pnli += 1;
         }
-        prerror(diag, 333, "triangulation failed");
+        prerror(diag, 338, "triangulation failed");
         0
     } else if loadtriangle(
         tris,

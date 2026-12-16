@@ -170,8 +170,8 @@ pub struct MapArea {
 }
 #[derive(Clone, Debug)]
 pub struct PageInfo {
-    pub width: i64,
-    pub height: i64,
+    pub width: u32,
+    pub height: u32,
     pub page_bb: ((i64, i64), (i64, i64)),
     pub translation: Pt,
     pub clip: (Pt, Pt),
@@ -279,9 +279,9 @@ impl RichResult {
         }
         out.extend_from_slice(b" Pages: 1 -->\n");
         out.extend_from_slice(b"<svg width=\"");
-        out.extend_from_slice(self.page.width.to_string().as_bytes());
+        out.extend_from_slice((self.page.width as i32).to_string().as_bytes());
         out.extend_from_slice(b"pt\" height=\"");
-        out.extend_from_slice(self.page.height.to_string().as_bytes());
+        out.extend_from_slice((self.page.height as i32).to_string().as_bytes());
         out.extend_from_slice(b"pt\"\n viewBox=\"");
         for (i, v) in [
             self.page.page_bb.0.0,
@@ -4437,8 +4437,8 @@ fn paginate_view(
         f64::max(f64::max(0.0, -2.0 * margin.1), image_size_page.1),
     );
     let (width, height) = (
-        round_up((page_size.0 + 2.0 * margin.0) * dpi / POINTS_PER_INCH),
-        round_up((page_size.1 + 2.0 * margin.1) * dpi / POINTS_PER_INCH),
+        d2u_round((page_size.0 + 2.0 * margin.0) * dpi / POINTS_PER_INCH),
+        d2u_round((page_size.1 + 2.0 * margin.1) * dpi / POINTS_PER_INCH),
     );
     let centering = if centered {
         (
@@ -4470,12 +4470,12 @@ fn paginate_view(
     let page_size_graph = div_pt(image_size, zoom);
     let mut page_bb = (
         (
-            round_up(canvas_box_ll.0 * dpi / POINTS_PER_INCH),
-            round_up(canvas_box_ll.1 * dpi / POINTS_PER_INCH),
+            d2i_round(canvas_box_ll.0 * dpi / POINTS_PER_INCH) as i64,
+            d2i_round(canvas_box_ll.1 * dpi / POINTS_PER_INCH) as i64,
         ),
         (
-            round_up(canvas_box_ur_page.0 * dpi / POINTS_PER_INCH),
-            round_up(canvas_box_ur_page.1 * dpi / POINTS_PER_INCH),
+            d2i_round(canvas_box_ur_page.0 * dpi / POINTS_PER_INCH) as i64,
+            d2i_round(canvas_box_ur_page.1 * dpi / POINTS_PER_INCH) as i64,
         ),
     );
     let canvas_box_ll = if rotation != 0 {
@@ -4519,12 +4519,26 @@ fn paginate_view(
         rotation,
     }
 }
-fn round_up(v: f64) -> i64 {
-    let f = if v >= 0.0 { v + 0.5 } else { v - 0.5 };
-    if f.is_nan() || f >= 2_147_483_648.0 || f < -2_147_483_649.0 {
-        i32::MIN as i64
+fn d2i_round(v: f64) -> i32 {
+    let r = v.round();
+    if r > i32::MAX as f64 {
+        i32::MAX
+    } else if r < i32::MIN as f64 {
+        i32::MIN
+    } else if r.is_nan() {
+        i32::MIN
     } else {
-        f.trunc() as i32 as i64
+        r as i32
+    }
+}
+fn d2u_round(v: f64) -> u32 {
+    let r = v.round();
+    if r > u32::MAX as f64 {
+        u32::MAX
+    } else if r < 0.0 || r.is_nan() {
+        0
+    } else {
+        r as u32
     }
 }
 fn add_pt(a: Pt, b: Pt) -> Pt {
@@ -8315,5 +8329,28 @@ mod spline_bb_tests {
         let close = |a: f64, b: f64| (a - b).abs() < 1e-6;
         assert!(close(bb.0.0, 0.0) && close(bb.0.1, -5.0), "{bb:?}");
         assert!(close(bb.1.0, 45.0) && close(bb.1.1, 15.0), "{bb:?}");
+    }
+}
+#[cfg(test)]
+mod pagination_clamp_tests {
+    use super::{d2i_round, d2u_round};
+    #[test]
+    fn d2i_matches_c_clamping_and_nan_cast() {
+        assert_eq!(d2i_round(f64::INFINITY), i32::MAX);
+        assert_eq!(d2i_round(f64::NEG_INFINITY), i32::MIN);
+        assert_eq!(d2i_round(f64::NAN), i32::MIN);
+        assert_eq!(d2i_round(1.0e300), i32::MAX);
+        assert_eq!(d2i_round(-1.0e300), i32::MIN);
+        assert_eq!(d2i_round(0.5), 1);
+        assert_eq!(d2i_round(-0.5), -1);
+    }
+    #[test]
+    fn d2u_matches_c_clamping_and_nan_cast() {
+        assert_eq!(d2u_round(f64::INFINITY), u32::MAX);
+        assert_eq!(d2u_round(f64::NEG_INFINITY), 0);
+        assert_eq!(d2u_round(f64::NAN), 0);
+        assert_eq!(d2u_round(1.0e300), u32::MAX);
+        assert_eq!(d2u_round(-0.5), 0);
+        assert_eq!(d2u_round(2.5), 3);
     }
 }
