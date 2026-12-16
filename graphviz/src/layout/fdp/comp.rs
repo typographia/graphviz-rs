@@ -45,7 +45,14 @@ fn dfs(dg: &DerivedGraph, n: usize, out: &mut Vec<usize>, marks: &mut BitArray) 
 pub(crate) fn find_ccomp(dg: &mut DerivedGraph, counter: &mut usize) -> (Vec<Component>, bool) {
     let mut c_cnt: usize = 0;
     let mut pinflag = false;
-    let mut marks = BitArray::new(dg.dn.len());
+    let ndn = dg
+        .dn
+        .iter()
+        .map(|d| d.id as usize + 1)
+        .max()
+        .unwrap_or(0)
+        .max(dg.dn.len());
+    let mut marks = BitArray::new(ndn);
     let mut comps: Vec<Component> = Vec::new();
     let mut first: Option<usize> = None;
     if !dg.ports.is_empty() {

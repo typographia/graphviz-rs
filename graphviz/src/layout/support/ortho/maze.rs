@@ -257,6 +257,7 @@ pub(crate) struct Sgraph {
     pub nodes: Vec<Snode>,
     pub edges: Vec<Sedge>,
     pub(crate) live_nodes: usize,
+    pub(crate) nedges: usize,
     save_nnodes: usize,
     save_nedges: usize,
 }
@@ -273,6 +274,7 @@ pub(crate) fn create_sgraph(nnodes: usize) -> Sgraph {
         nodes: vec![Snode::default(); nnodes],
         edges: Vec::new(),
         live_nodes: 0,
+        nedges: 0,
         save_nnodes: 0,
         save_nedges: 0,
     }
@@ -312,21 +314,25 @@ pub(crate) fn adj_get(g: &Sgraph, v: usize, y: usize) -> usize {
     }
 }
 pub(crate) fn create_sedge(g: &mut Sgraph, v1: usize, v2: usize, wt: f64) -> usize {
-    let idx = g.edges.len();
+    let idx = g.nedges;
+    g.nedges += 1;
+    if idx >= g.edges.len() {
+        g.edges.resize(idx + 1, Sedge::default());
+    }
     let (i1, i2) = (g.nodes[v1].index, g.nodes[v2].index);
-    g.edges.push(Sedge {
+    g.edges[idx] = Sedge {
         v1: i1,
         v2: i2,
         weight: wt,
         cnt: 0,
-    });
+    };
     add_edge_to_node(g, v1, idx);
     add_edge_to_node(g, v2, idx);
     idx
 }
 pub(crate) fn gsave(g: &mut Sgraph) {
     g.save_nnodes = g.live_nodes;
-    g.save_nedges = g.edges.len();
+    g.save_nedges = g.nedges;
     for np in g.nodes.iter_mut().take(g.save_nnodes) {
         np.save_n_adj = np.n_adj;
     }
@@ -334,7 +340,7 @@ pub(crate) fn gsave(g: &mut Sgraph) {
 pub(crate) fn reset(g: &mut Sgraph) {
     let (nn, ne) = (g.save_nnodes, g.save_nedges);
     g.live_nodes = nn;
-    g.edges.truncate(ne);
+    g.nedges = ne;
     for (i, np) in g.nodes.iter_mut().enumerate() {
         if i < nn {
             np.n_adj = np.save_n_adj;
@@ -345,6 +351,8 @@ pub(crate) fn reset(g: &mut Sgraph) {
 }
 pub(crate) fn init_sedges(g: &mut Sgraph, maxdeg: usize) {
     let nn = g.live_nodes;
+    g.edges = vec![Sedge::default(); 3 * nn + maxdeg];
+    g.nedges = 0;
     for (i, np) in g.nodes.iter_mut().enumerate() {
         let cap = if i < nn { 6 } else { maxdeg };
         np.adj_edge_list = vec![0; cap];

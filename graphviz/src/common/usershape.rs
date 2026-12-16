@@ -193,6 +193,7 @@ struct Attr<'a> {
 }
 fn find_attribute(s: &str, from: usize) -> Option<Attr<'_>> {
     let b = s.as_bytes();
+    let space = |c: u8| matches!(c, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C);
     let mut i = from;
     while i < b.len() {
         if b[i].is_ascii_lowercase() {
@@ -202,18 +203,28 @@ fn find_attribute(s: &str, from: usize) -> Option<Attr<'_>> {
                 i += 1;
             }
             let key_end = i;
-            if b.get(i) == Some(&b'=') && b.get(i + 1) == Some(&b'"') {
-                i += 2;
-                let val_start = i;
-                while i < b.len() && b[i] != b'"' {
+            while i < b.len() && space(b[i]) {
+                i += 1;
+            }
+            if b.get(i) == Some(&b'=') {
+                i += 1;
+                while i < b.len() && space(b[i]) {
                     i += 1;
                 }
-                if b.get(i) == Some(&b'"') {
-                    return Some(Attr {
-                        key: &s[key_start..key_end],
-                        value: &s[val_start..i],
-                        end: i + 1,
-                    });
+                if let Some(&quote @ (b'"' | b'\'')) = b.get(i) {
+                    i += 1;
+                    let val_start = i;
+                    while i < b.len() && b[i] != quote {
+                        i += 1;
+                    }
+                    if b.get(i) == Some(&quote) {
+                        return Some(Attr {
+                            key: &s[key_start..key_end],
+                            value: &s[val_start..i],
+                            end: i + 1,
+                        });
+                    }
+                    return None;
                 }
             }
         } else {
@@ -399,12 +410,20 @@ fn drawing_dpi(g: &Graph) -> f64 {
     late("dpi", late("resolution", 0.0))
 }
 pub fn gvusershape_size(g: &Graph, name: Option<&str>) -> (f64, f64) {
+    gvusershape_size_with_warnings(g, name).0
+}
+pub fn gvusershape_size_with_warnings(
+    g: &Graph,
+    name: Option<&str>,
+) -> ((f64, f64), Option<Kind>, Vec<String>) {
     let Some(name) = name.filter(|n| !n.is_empty()) else {
-        return (-1.0, -1.0);
+        return ((-1.0, -1.0), None, Vec::new());
     };
     let probe = crate::common::shape::probe_usershape(g, Some(name));
+    let warnings = probe.warnings;
+    let kind = probe.kind;
     let Some((w, h, file_dpi)) = probe.size else {
-        return (-1.0, -1.0);
+        return ((-1.0, -1.0), kind, warnings);
     };
     let dpi = if file_dpi != 0 {
         file_dpi as f64
@@ -413,7 +432,7 @@ pub fn gvusershape_size(g: &Graph, name: Option<&str>) -> (f64, f64) {
         if d >= 1.0 { d } else { 96.0 }
     };
     let conv = |v: i32| (v as f64 * 72.0 / dpi) as i32 as f64;
-    (conv(w), conv(h))
+    ((conv(w), conv(h)), kind, warnings)
 }
 #[cold]
 fn push_parse_failed(warnings: &mut Vec<String>, name: &str) {

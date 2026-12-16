@@ -1509,6 +1509,7 @@ fn setup_node(
                     name: font.name.clone(),
                     color: font.color.clone(),
                     subst: html::SubstCtx::node(&graph.name, &graph.node(id).name),
+                    graph,
                 };
                 let dimen = match &mut parsed {
                     html::Label::Txt(t) => {
@@ -1525,7 +1526,7 @@ fn setup_node(
                             ),
                         )
                     }
-                    html::Label::Img(src) => html::size_image_cell(src, &env),
+                    html::Label::Img(img) => html::size_image_cell(img, &env),
                 };
                 label.html = true;
                 label.html_label = Some(parsed);
@@ -1897,6 +1898,7 @@ fn setup_edge(
                         &graph.node(e.head).name,
                         matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
                     ),
+                    graph,
                 };
                 let dimen = match &mut parsed {
                     html::Label::Txt(t) => {
@@ -1910,7 +1912,7 @@ fn setup_edge(
                             html::get_pen_color(e.attrs.get("pencolor"), e.attrs.get("color")),
                         )
                     }
-                    html::Label::Img(src) => html::size_image_cell(src, &env),
+                    html::Label::Img(img) => html::size_image_cell(img, &env),
                 };
                 lp.html = true;
                 lp.html_label = Some(parsed);
@@ -1962,6 +1964,7 @@ fn setup_edge(
                             &graph.node(e.head).name,
                             matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
                         ),
+                        graph,
                     };
                     let dimen = match &mut parsed {
                         html::Label::Txt(t) => {
@@ -1975,7 +1978,7 @@ fn setup_edge(
                                 html::get_pen_color(e.attrs.get("pencolor"), e.attrs.get("color")),
                             )
                         }
-                        html::Label::Img(src) => html::size_image_cell(src, &env),
+                        html::Label::Img(img) => html::size_image_cell(img, &env),
                     };
                     lp.html = true;
                     lp.html_label = Some(parsed);
@@ -6036,7 +6039,7 @@ fn emit_plain_label(
 fn height_of_lbl(parsed: &html::Label) -> f64 {
     match parsed {
         html::Label::Tbl(t) => t.data.b.1.1 - t.data.b.0.1,
-        html::Label::Img(_) => 0.0,
+        html::Label::Img(img) => img.b.1.1 - img.b.0.1,
         html::Label::Txt(t) => t.b.1.1 - t.b.0.1,
     }
 }
@@ -6162,7 +6165,7 @@ fn emit_html_label(
     }
     match parsed {
         html::Label::Txt(t) => emit_html_txt(out, t, label, pos, scheme),
-        html::Label::Img(src) => emit_html_img_assert(src, pos),
+        html::Label::Img(img) => emit_html_img(out, img, pos),
         html::Label::Tbl(t) => {
             let mut pm = HtmlPen {
                 penwidth: PENWIDTH_NORMAL,
@@ -6839,7 +6842,7 @@ fn emit_html_cell(
             emit_html_tbl(cell_out, t, pos, label, pm, scheme, child_ctx.as_ref())
         }
         html::Label::Txt(t) => emit_html_txt(cell_out, t, label, pos, scheme),
-        html::Label::Img(src) => emit_html_img_assert(src, pos),
+        html::Label::Img(img) => emit_html_img(cell_out, img, pos),
     }
     if let Some((id, url, tooltip, target)) = anchor {
         out.push(Prim::Anchor {
@@ -6854,17 +6857,56 @@ fn emit_html_cell(
         out.append(&mut cell_prims);
     }
 }
-fn emit_html_img_assert(src: &Option<String>, pos: (f64, f64)) {
-    let _ = pos;
-    match src {
-        None => {
-            panic!("C invariant: htmltable.c:621 emit_html_img assert(cp->src) — <IMG> without SRC")
-        }
-        Some(s) if s.is_empty() => {
-            panic!("C invariant: htmltable.c:621 emit_html_img assert(cp->src[0]) — <IMG SRC=\"\">")
-        }
-        Some(_) => {}
+fn emit_html_img(out: &mut Vec<Prim>, img: &html::Image, pos: (f64, f64)) {
+    let Some(name) = img.src.as_deref().filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let Some(kind) = img.kind else {
+        return;
+    };
+    if img.w <= 0.0 && img.h <= 0.0 {
+        return;
     }
+    let mut ll = (img.b.0.0 + pos.0, img.b.0.1 + pos.1);
+    let mut ur = (img.b.1.0 + pos.0, img.b.1.1 + pos.1);
+    let pw = ur.0 - ll.0;
+    let ph = ur.1 - ll.1;
+    let mut iw = img.w;
+    let mut ih = img.h;
+    let scalex = pw / iw;
+    let scaley = ph / ih;
+    match image_scale(&img.effective_scale) {
+        ImageScale::True => {
+            if scalex < scaley {
+                iw *= scalex;
+                ih *= scalex;
+            } else {
+                iw *= scaley;
+                ih *= scaley;
+            }
+        }
+        ImageScale::Width => iw *= scalex,
+        ImageScale::Height => ih *= scaley,
+        ImageScale::Both => {
+            iw *= scalex;
+            ih *= scaley;
+        }
+        ImageScale::False => {}
+    }
+    if iw < pw {
+        ll.0 += (pw - iw) / 2.0;
+        ur.0 -= (pw - iw) / 2.0;
+    }
+    if ih < ph {
+        ll.1 += (ph - ih) / 2.0;
+        ur.1 -= (ph - ih) / 2.0;
+    }
+    let _ = kind;
+    out.push(Prim::Image {
+        name: name.to_string(),
+        ll,
+        ur,
+    });
 }
 fn emit_html_txt(
     out: &mut Vec<Prim>,
@@ -7590,6 +7632,262 @@ fn emit_background(
         filled: true,
     });
 }
+fn xdot_paint(graph: &Graph, s: &str) -> Paint {
+    let scheme = colorscheme_of(graph);
+    to_paint(color::resolve(&scheme, s))
+}
+fn xdot_color_value(
+    graph: &Graph,
+    c: &crate::render::xdot::XColor,
+) -> (Paint, Option<Gradient>, bool) {
+    match c {
+        crate::render::xdot::XColor::None(s) => (xdot_paint(graph, s), None, false),
+        crate::render::xdot::XColor::Linear {
+            x0,
+            y0,
+            x1,
+            y1,
+            stops,
+            ..
+        } => {
+            let first = stops
+                .first()
+                .map(|(_, c)| xdot_paint(graph, c))
+                .unwrap_or_else(|| Paint::Str(DEFAULT_COLOR.into()));
+            let second = stops
+                .get(1)
+                .map(|(_, c)| xdot_paint(graph, c))
+                .unwrap_or_else(|| Paint::Str(DEFAULT_COLOR.into()));
+            let frac = stops.get(1).map(|(f, _)| *f).unwrap_or(0.0);
+            let angle = (180.0 * (y1 - y0).atan2(x1 - x0) / std::f64::consts::PI) as i32;
+            (
+                first,
+                Some(Gradient {
+                    radial: false,
+                    stop: second,
+                    angle,
+                    frac,
+                }),
+                true,
+            )
+        }
+        crate::render::xdot::XColor::Radial {
+            x0,
+            y0,
+            r0,
+            x1,
+            y1,
+            stops,
+            ..
+        } => {
+            let first = stops
+                .first()
+                .map(|(_, c)| xdot_paint(graph, c))
+                .unwrap_or_else(|| Paint::Str(DEFAULT_COLOR.into()));
+            let second = stops
+                .get(1)
+                .map(|(_, c)| xdot_paint(graph, c))
+                .unwrap_or_else(|| Paint::Str(DEFAULT_COLOR.into()));
+            let frac = stops.get(1).map(|(f, _)| *f).unwrap_or(0.0);
+            let angle = if *x1 == *x0 && *y1 == *y0 {
+                0
+            } else if *r0 == 0.0 {
+                0
+            } else {
+                let v = ((x0 - x1) / r0).clamp(-1.0, 1.0);
+                (180.0 * v.acos() / std::f64::consts::PI) as i32
+            };
+            (
+                first,
+                Some(Gradient {
+                    radial: true,
+                    stop: second,
+                    angle,
+                    frac,
+                }),
+                true,
+            )
+        }
+    }
+}
+fn emit_xdot_background(
+    graph: &Graph,
+    out: &mut Vec<Prim>,
+    bg: Option<&(Paint, Paint, Option<Gradient>)>,
+) {
+    let attr = graph
+        .attr(&[], AttrCat::Graph, "_background")
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            graph
+                .attr(&[], AttrCat::Graph, "_draw_")
+                .filter(|s| !s.is_empty())
+        });
+    let Some(attr) = attr else { return };
+    let Some(ops) = crate::render::xdot::parse(attr) else {
+        return;
+    };
+    let (mut fill, mut stroke) = match bg {
+        Some((f, p, _)) => (f.clone(), p.clone()),
+        None => (
+            Paint::Str(DEFAULT_FILL.into()),
+            Paint::Str(DEFAULT_COLOR.into()),
+        ),
+    };
+    let mut gradient: Option<Gradient> = None;
+    let mut filled_gradient = false;
+    let mut penwidth = PENWIDTH_NORMAL;
+    let mut pen = Pen::Solid;
+    let mut font = Font {
+        name: "Times".to_string(),
+        size: 14.0,
+        flags: 0,
+    };
+    let mut image_warn = true;
+    for op in &ops {
+        use crate::render::xdot::Op;
+        match op {
+            Op::Ellipse { filled, rect } => {
+                let style = Style {
+                    fill: fill.clone(),
+                    stroke: stroke.clone(),
+                    penwidth,
+                    pen,
+                    gradient: if *filled && filled_gradient {
+                        gradient.clone()
+                    } else {
+                        None
+                    },
+                };
+                out.push(Prim::Ellipse {
+                    p0: (rect[0] - rect[2], rect[1] - rect[3]),
+                    p1: (rect[0] + rect[2], rect[1] + rect[3]),
+                    style,
+                    filled: *filled,
+                });
+            }
+            Op::Polygon { filled, pts } => {
+                let style = Style {
+                    fill: fill.clone(),
+                    stroke: stroke.clone(),
+                    penwidth,
+                    pen,
+                    gradient: if *filled && filled_gradient {
+                        gradient.clone()
+                    } else {
+                        None
+                    },
+                };
+                if pts.len() >= 2 {
+                    out.push(Prim::Polygon {
+                        pts: pts.clone(),
+                        style,
+                        filled: *filled,
+                    });
+                }
+            }
+            Op::Bezier { filled, pts } => {
+                let style = Style {
+                    fill: fill.clone(),
+                    stroke: stroke.clone(),
+                    penwidth,
+                    pen,
+                    gradient: if *filled && filled_gradient {
+                        gradient.clone()
+                    } else {
+                        None
+                    },
+                };
+                if pts.len() >= 4 {
+                    out.push(Prim::Path {
+                        pts: pts.clone(),
+                        style,
+                        filled: *filled,
+                    });
+                }
+            }
+            Op::Polyline { pts } => {
+                if pts.len() >= 2 {
+                    out.push(Prim::Polyline {
+                        pts: pts.clone(),
+                        style: Style {
+                            fill: fill.clone(),
+                            stroke: stroke.clone(),
+                            penwidth,
+                            pen,
+                            gradient: None,
+                        },
+                    });
+                }
+            }
+            Op::Text {
+                pt,
+                align,
+                width,
+                text,
+            } => {
+                let just = if *align < 0 {
+                    'l'
+                } else if *align > 0 {
+                    'r'
+                } else {
+                    'n'
+                };
+                out.push(Prim::Text {
+                    pos: *pt,
+                    just,
+                    text: text.clone(),
+                    font: font.clone(),
+                    fontsize: font.size,
+                    color: stroke.clone(),
+                    width: *width,
+                    yoffset_centerline: 0.0,
+                });
+            }
+            Op::Color {
+                fill: is_fill,
+                color,
+            } => {
+                let (paint, grad, is_grad) = xdot_color_value(graph, color);
+                if *is_fill {
+                    fill = paint;
+                    gradient = grad;
+                    filled_gradient = is_grad;
+                } else if is_grad {
+                    warn_stderr("gradient pen colors not yet supported.\n");
+                } else {
+                    stroke = paint;
+                    gradient = None;
+                    filled_gradient = false;
+                }
+            }
+            Op::Style(style) => {
+                pen = Pen::Solid;
+                for w in parse_style(style).0 {
+                    match w.text.as_str() {
+                        "dashed" => pen = Pen::Dashed,
+                        "dotted" => pen = Pen::Dotted,
+                        "invis" | "invisible" => pen = Pen::None,
+                        "solid" => pen = Pen::Solid,
+                        "bold" => penwidth = PENWIDTH_BOLD,
+                        _ => {}
+                    }
+                }
+            }
+            Op::Font { size, name } => {
+                font.size = *size;
+                font.name.clone_from(name);
+            }
+            Op::FontChar(_) => {}
+            Op::Image { .. } => {
+                if image_warn {
+                    warn_stderr("Images unsupported in \"background\" attribute\n");
+                    image_warn = false;
+                }
+            }
+        }
+    }
+}
 fn interpret_crnl(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut chars = s.chars();
@@ -7724,7 +8022,7 @@ fn emit_prefixed(
     nodes: &[NodeRt],
     edges: &[EdgeRt],
     clip: (Pt, Pt),
-    bg: Option<(Paint, Paint, Option<Gradient>)>,
+    bg: Option<&(Paint, Paint, Option<Gradient>)>,
     prefix: Vec<Prim>,
     target: ImageTarget,
     layer: Option<&layers::LayerSel<'_>>,
@@ -7733,7 +8031,8 @@ fn emit_prefixed(
     let pfx = layer
         .and_then(layers::LayerSel::id_prefix)
         .unwrap_or_default();
-    emit_background(&mut out, clip, bg);
+    emit_background(&mut out, clip, bg.cloned());
+    emit_xdot_background(graph, &mut out, bg);
     out.extend(prefix);
     let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); nodes.len()];
     for (ei, ge) in graph.edges.iter().enumerate() {
@@ -7817,7 +8116,7 @@ fn emit_layer_pages(
             nodes,
             edges,
             page.clip,
-            bg.cloned(),
+            bg,
             prefix,
             target,
             Some(&sel),

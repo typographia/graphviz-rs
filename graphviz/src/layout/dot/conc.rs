@@ -192,8 +192,12 @@ fn rebuild_vlists(
             }
             let head_e = st.edge[e].head;
             while st.node[st.edge[rep].head].rank < st.node[head_e].rank {
-                infuse(st, gi, st.edge[rep].head);
-                rep = st.node[st.edge[rep].head].out[0];
+                let rep_head = st.edge[rep].head;
+                infuse(st, gi, rep_head);
+                match st.node[rep_head].out.first().copied() {
+                    Some(next) => rep = next,
+                    None => break,
+                }
             }
         }
     }
@@ -231,7 +235,6 @@ fn rebuild_vlists(
         if alias.len() < n {
             alias.resize(n, usize::MAX);
         }
-        st.graph_mut(gi).rank[r].av.clone_from(&alias);
         st.graph_mut(gi).rank[r].v = alias;
         let mut maxi: i32 = -1;
         for i in 0..n {

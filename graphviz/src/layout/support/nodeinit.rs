@@ -78,6 +78,7 @@ pub fn common_init_node(
                     name: font.name.clone(),
                     color: font.color.clone(),
                     subst: shape::html::SubstCtx::node(&g.name, &g.node(id).name),
+                    graph: g,
                 };
                 let dimen = match &mut parsed {
                     shape::html::Label::Txt(t) => {
@@ -94,7 +95,7 @@ pub fn common_init_node(
                             ),
                         )
                     }
-                    shape::html::Label::Img(_) => (0.0, 0.0),
+                    shape::html::Label::Img(img) => shape::html::size_image_cell(img, &env),
                 };
                 label.html = true;
                 label.html_label = Some(parsed);

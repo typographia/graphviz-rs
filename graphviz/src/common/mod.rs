@@ -45,16 +45,37 @@ pub(crate) fn err_stderr(text: &str) {
 pub(crate) fn prev_stderr(text: &str) {
     raw_stderr(text);
 }
+fn stderr_sanitized(text: &str, out: &mut Vec<u8>) {
+    for b in shape::text::project_latin1(text) {
+        if (b < 0x20 && !matches!(b, b'\t' | b'\n' | 0x0b | 0x0c | b'\r')) || b == 0x7f {
+            out.push(b'\\');
+            out.push(b'0' + ((b >> 6) & 7));
+            out.push(b'0' + ((b >> 3) & 7));
+            out.push(b'0' + (b & 7));
+        } else {
+            out.push(b);
+        }
+    }
+}
 fn prefixed_stderr(prefix: &[u8], text: &str) {
     use std::io::Write as _;
     let mut buf = Vec::with_capacity(prefix.len() + text.len());
     buf.extend_from_slice(prefix);
-    buf.extend_from_slice(&shape::text::project_latin1(text));
+    stderr_sanitized(text, &mut buf);
     let _ = std::io::stderr().write_all(&buf);
 }
 pub(crate) fn raw_stderr(text: &str) {
     use std::io::Write as _;
-    let _ = std::io::stderr().write_all(&shape::text::project_latin1(text));
+    let mut buf = Vec::with_capacity(text.len());
+    stderr_sanitized(text, &mut buf);
+    let _ = std::io::stderr().write_all(&buf);
+}
+thread_local! { static FILEPATH: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; }
+pub(crate) fn set_filepath(path: Option<&str>) {
+    FILEPATH.with(|p| *p.borrow_mut() = path.map(str::to_string));
+}
+pub(crate) fn filepath() -> Option<String> {
+    FILEPATH.with(|p| p.borrow().clone())
 }
 pub(crate) fn c_unreachable(file: &str, line: u32) -> ! {
     use std::io::Write as _;

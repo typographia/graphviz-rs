@@ -217,6 +217,7 @@ pub fn make_html_or_plain_label(
         name: font.name.clone(),
         color: font.color.clone(),
         subst: super::html::SubstCtx::node(&graph.name, &graph.node(id).name),
+        graph,
     };
     if let Some(l) = l_str {
         env.subst.l_str = l.to_string();
@@ -236,7 +237,7 @@ pub fn make_html_or_plain_label(
                 ),
             )
         }
-        super::html::Label::Img(_) => (0.0, 0.0),
+        super::html::Label::Img(img) => super::html::size_image_cell(img, &env),
     };
     out.html = true;
     out.html_label = Some(parsed);
@@ -1072,6 +1073,7 @@ pub fn make_edge_label_named(
                 &graph.node(e.head).name,
                 matches!(graph.kind, crate::cgraph::model::GraphKind::Digraph),
             ),
+            graph,
         };
         match super::html::parse(raw, super::html::charset_to_str(graph), diag) {
             Some(mut parsed) => {
@@ -1090,7 +1092,7 @@ pub fn make_edge_label_named(
                             ),
                         )
                     }
-                    super::html::Label::Img(_) => (0.0, 0.0),
+                    super::html::Label::Img(img) => super::html::size_image_cell(img, &env),
                 };
                 out.html_label = Some(parsed);
                 out.dimen = dimen;
@@ -1256,6 +1258,7 @@ pub fn make_graph_label_at(
                     name: font.name.clone(),
                     color: font.color.clone(),
                     subst: super::html::SubstCtx::graph(&sg.name),
+                    graph,
                 };
                 let dimen = match &mut parsed {
                     super::html::Label::Txt(t) => {

@@ -11,16 +11,11 @@ const HRB: usize = 1;
 const SLB: usize = 2;
 const SRB: usize = 3;
 fn make_vn_slot(st: &mut DotState, gi: GraphIx, r: i32, pos: i32) -> VNodeId {
-    debug_assert_eq!(
-        st.graph(gi).rank[r].av,
-        st.graph(gi).rank[r].v,
-        "flat.c:25 assert(GD_rank(g)[r].av == GD_rank(g)[r].v)"
-    );
     let vn = virtual_node(st, gi);
-    let (shifted, av) = {
+    let shifted = {
         let rk = &mut st.graph_mut(gi).rank[r];
         rk.v.insert(pos as usize, vn);
-        (rk.v[pos as usize + 1..].to_vec(), rk.v.clone())
+        rk.v[pos as usize + 1..].to_vec()
     };
     for v in shifted {
         if v != usize::MAX {
@@ -31,7 +26,7 @@ fn make_vn_slot(st: &mut DotState, gi: GraphIx, r: i32, pos: i32) -> VNodeId {
     st.node[vn].rank = r;
     let rk = &mut st.graph_mut(gi).rank[r];
     rk.n += 1;
-    rk.av = av;
+    rk.an += 1;
     vn
 }
 fn findlr(st: &DotState, u: VNodeId, v: VNodeId) -> (i32, i32) {

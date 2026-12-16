@@ -1,5 +1,6 @@
 //! HTML-like labels — port of the parts of `lib/common/htmltable.c` (and the
 use super::Pt;
+use crate::cgraph::model::Graph;
 use crate::common::textspan::{Font, textspan_size_from_bytes};
 pub const UNSET_ALIGN: u8 = 0;
 const DEFAULT_BORDER: u8 = 1;
@@ -56,7 +57,17 @@ pub struct Data {
 pub enum Label {
     Tbl(Box<Tbl>),
     Txt(Box<Txt>),
-    Img(Option<String>),
+    Img(Box<Image>),
+}
+#[derive(Clone, Debug, Default)]
+pub struct Image {
+    pub src: Option<String>,
+    pub scale: Option<String>,
+    pub effective_scale: String,
+    pub b: (Pt, Pt),
+    pub w: f64,
+    pub h: f64,
+    pub kind: Option<crate::common::usershape::Kind>,
 }
 #[derive(Clone, Debug)]
 pub struct Txt {
@@ -636,8 +647,17 @@ fn parse_cell_body(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
                 TextEnd::AtClose => None,
             },
         },
-        Head::Img => parse_image(lx),
-        Head::Text | Head::Br => match parse_text(p, lx)? {
+        Head::Img => parse_image(lx, false),
+        Head::Text => match lx.probe_image_after_text() {
+            Ok(true) => parse_image(lx, true),
+            Ok(false) => match parse_text(p, lx)? {
+                TextEnd::Closed(txt) => Some(Label::Txt(Box::new(txt))),
+                TextEnd::AtTable => parse_fonttable(p, lx),
+                TextEnd::AtClose => None,
+            },
+            Err(_) => None,
+        },
+        Head::Br => match parse_text(p, lx)? {
             TextEnd::Closed(txt) => Some(Label::Txt(Box::new(txt))),
             TextEnd::AtTable => parse_fonttable(p, lx),
             TextEnd::AtClose => None,
@@ -646,77 +666,74 @@ fn parse_cell_body(p: &mut Parser, lx: &mut Lexer<'_>) -> Option<Label> {
         _ => None,
     }
 }
-fn parse_image(lx: &mut Lexer<'_>) -> Option<Label> {
-    match lx.next() {
-        Ok(Tok::Img(src)) => Some(Label::Img(src)),
-        Ok(Tok::ImgStart(src)) => match lx.next() {
-            Ok(Tok::EndImg) => Some(Label::Img(src)),
-            _ => None,
-        },
-        _ => None,
+fn parse_image(lx: &mut Lexer<'_>, leading: bool) -> Option<Label> {
+    if leading {
+        loop {
+            let is_text = matches!(lx.peek(), Ok(Tok::Text(_)));
+            if !is_text {
+                break;
+            }
+            let Tok::Text(s) = lx.next().ok()? else {
+                return None;
+            };
+            if non_space(&s) {
+                lx.grammar_error("Syntax error: non-space string used before <IMG>");
+                return None;
+            }
+        }
     }
+    let img = match lx.next() {
+        Ok(Tok::Img(img)) => img,
+        Ok(Tok::ImgStart(img)) => match lx.next() {
+            Ok(Tok::EndImg) => img,
+            _ => return None,
+        },
+        _ => return None,
+    };
+    loop {
+        let is_text = matches!(lx.peek(), Ok(Tok::Text(_)));
+        if !is_text {
+            break;
+        }
+        let Tok::Text(s) = lx.next().ok()? else {
+            return None;
+        };
+        if non_space(&s) {
+            lx.grammar_error("Syntax error: non-space string used after <IMG>");
+            return None;
+        }
+    }
+    Some(Label::Img(Box::new(img)))
 }
-pub fn size_image_cell(img: &Option<String>, env: &Env) -> Pt {
-    let _ = env;
-    let src = img.as_deref().unwrap_or("");
+pub fn size_image_cell(img: &mut Image, env: &Env<'_>) -> Pt {
+    let src = img.src.as_deref().unwrap_or("");
     if src.is_empty() {
         crate::common::err_stderr(&format!(
             "No or improper image file=\"{}\"\n",
-            if img.is_none() { "(null)" } else { "" }
+            if img.src.is_none() { "(null)" } else { "" }
         ));
         return (0.0, 0.0);
     }
-    match std::fs::File::open(src) {
-        Err(e) => {
-            crate::common::warn_stderr(&format!(
-                "{} while opening {}\n",
-                std::io::Error::from_raw_os_error(e.raw_os_error().unwrap_or(0)),
-                src
-            ));
-            crate::common::err_stderr(&format!("No or improper image file=\"{src}\"\n"));
-            (0.0, 0.0)
-        }
-        Ok(mut f) => {
-            use std::io::Read as _;
-            let mut magic = [0u8; 8];
-            let n = f.read(&mut magic).unwrap_or(0);
-            if image_format_recognized(&magic[..n]) {
-                unimplemented_feature(
-                    "usershape embedding for <IMG> in an HTML-like label",
-                    "htmltable.c:599-624 + gvusershape.c (shapes.c:3058-3078)",
-                );
-            }
-            crate::common::warn_stderr(&format!(
-                "\"{src}\" was not found as a file or as a shape library member\n"
-            ));
-            crate::common::err_stderr(&format!("No or improper image file=\"{src}\"\n"));
-            (0.0, 0.0)
-        }
+    let ((w, h), kind, warnings) =
+        crate::common::usershape::gvusershape_size_with_warnings(env.graph, Some(src));
+    for warning in warnings {
+        crate::common::warn_stderr(&warning);
     }
-}
-fn image_format_recognized(magic: &[u8]) -> bool {
-    if magic.len() < 4 {
-        return false;
+    if w == -1.0 && h == -1.0 {
+        crate::common::err_stderr(&format!("No or improper image file=\"{src}\"\n"));
+        return (0.0, 0.0);
     }
-    let head = &magic[..4];
-    if head == b"GIF8"
-        || head == b"\x89PNG"
-        || head == b"%!PS"
-        || head == b"%PDF"
-        || head == b"BM\0\0"
-    {
-        return true;
-    }
-    if magic[0] == 0xff && magic[1] == 0xd8 && magic[2] == 0xff {
-        return true;
-    }
-    magic.starts_with(b"<?xml") || magic.starts_with(b"<!--")
-}
-fn unimplemented_feature(feature: &str, anchor: &str) -> ! {
-    crate::common::err_stderr(&format!(
-        "{feature} is not implemented in this build ({anchor})\n"
-    ));
-    std::process::exit(1);
+    img.effective_scale = img
+        .scale
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or("false")
+        .to_string();
+    img.kind = kind;
+    img.w = w;
+    img.h = h;
+    img.b = ((0.0, 0.0), (w, h));
+    (w, h)
 }
 fn find_col(
     ps: &std::collections::BTreeSet<(u16, u16)>,
@@ -783,8 +800,8 @@ enum Tok {
     Vr,
     VrStart,
     EndVr,
-    Img(Option<String>),
-    ImgStart(Option<String>),
+    Img(Image),
+    ImgStart(Image),
     EndImg,
     Eof,
 }
@@ -898,6 +915,21 @@ impl<'a> Lexer<'a> {
         let second = Head::of(self.peek()?);
         self.back.push_front(wrapped);
         Ok(second)
+    }
+    fn probe_image_after_text(&mut self) -> P<bool> {
+        let mut popped: Vec<Tok> = Vec::new();
+        let result = loop {
+            let is_text = matches!(self.peek()?, Tok::Text(_));
+            if is_text {
+                popped.push(self.next()?);
+                continue;
+            }
+            break matches!(self.peek()?, Tok::Img(_) | Tok::ImgStart(_));
+        };
+        for tok in popped.into_iter().rev() {
+            self.back.push_front(tok);
+        }
+        Ok(result)
     }
     fn line_at(&self, pos: usize) -> usize {
         1 + self.s[..pos].iter().filter(|&&c| c == b'\n').count()
@@ -1643,16 +1675,16 @@ fn font_attrs(attrs: &[(String, String)], diag: &mut HtmlDiag) -> FontSpec {
     }
     f
 }
-fn img_attrs(attrs: &[(String, String)], diag: &mut HtmlDiag) -> Option<String> {
-    let mut src = None;
+fn img_attrs(attrs: &[(String, String)], diag: &mut HtmlDiag) -> Image {
+    let mut img = Image::default();
     for (k, v) in attrs {
         match k.to_ascii_lowercase().as_str() {
-            "src" => src = Some(v.clone()),
-            "scale" => {}
+            "src" => img.src = Some(v.clone()),
+            "scale" => img.scale = Some(v.clone()),
             _ => do_attrs_warn(diag, k, "<IMG>"),
         }
     }
-    src
+    img
 }
 fn do_attrs_warn(diag: &mut HtmlDiag, name: &str, elem: &str) {
     diag.warn(&format!("Illegal attribute {name} in {elem} - ignored\n"));
@@ -1880,11 +1912,12 @@ fn style(d: &mut Data, v: &str, diag: &mut HtmlDiag) {
     }
 }
 #[derive(Clone)]
-pub struct Env {
+pub struct Env<'a> {
     pub size: f64,
     pub name: String,
     pub color: String,
     pub subst: SubstCtx,
+    pub graph: &'a Graph,
 }
 #[derive(Clone, Default)]
 pub struct SubstCtx {
@@ -1971,7 +2004,7 @@ pub fn strdup_and_subst_obj(s: &str, ctx: &SubstCtx) -> String {
     }
     out
 }
-pub fn size_html_txt(txt: &mut Txt, env: &Env) {
+pub fn size_html_txt(txt: &mut Txt, env: &Env<'_>) {
     for span in &mut txt.spans {
         for item in &mut span.items {
             item.text = strdup_and_subst_obj(&item.text, &env.subst);
@@ -2060,7 +2093,7 @@ pub fn size_html_txt(txt: &mut Txt, env: &Env) {
         txt.b.1.1 = ysize;
     }
 }
-fn measure_item(item: &mut Item, env: &Env) -> (f64, f64, f64, f64, f64) {
+fn measure_item(item: &mut Item, env: &Env<'_>) -> (f64, f64, f64, f64, f64) {
     let mut tf = Font {
         name: String::new(),
         size: 0.0,
@@ -2090,7 +2123,7 @@ fn measure_item(item: &mut Item, env: &Env) -> (f64, f64, f64, f64, f64) {
         sz.yoffset_layout,
     )
 }
-pub fn size_html_tbl(tbl: &mut Tbl, env: &Env) {
+pub fn size_html_tbl(tbl: &mut Tbl, env: &Env<'_>) {
     for i in 0..tbl.cells.len() {
         let pad = if tbl.cells[i].data.flags & PAD_SET == 0 {
             if tbl.data.flags & PAD_SET != 0 {
@@ -2115,7 +2148,7 @@ pub fn size_html_tbl(tbl: &mut Tbl, env: &Env) {
         tbl.cells[i].data.pad = pad;
         tbl.cells[i].data.border = border;
         let child_sz = match &mut tbl.cells[i].child {
-            Label::Img(src) => size_image_cell(src, env),
+            Label::Img(img) => size_image_cell(img, env),
             Label::Tbl(t) => {
                 size_html_tbl(t, env);
                 t.data.b.1
@@ -2352,7 +2385,26 @@ fn pos_html_cell(cell: &mut Cell, pos: (Pt, Pt), sides: u8, parent_pen: Option<&
         ),
     );
     match &mut cell.child {
-        Label::Img(_) => {}
+        Label::Img(img) => {
+            let oldsz = (img.b.1.0 - img.b.0.0, img.b.1.1 - img.b.0.1);
+            let delx = cbox.1.0 - cbox.0.0 - oldsz.0;
+            if delx > 0.0 {
+                match cell.data.flags & HALIGN_MASK {
+                    HALIGN_LEFT => cbox.1.0 -= delx,
+                    HALIGN_RIGHT => cbox.0.0 += delx,
+                    _ => {}
+                }
+            }
+            let dely = cbox.1.1 - cbox.0.1 - oldsz.1;
+            if dely > 0.0 {
+                match cell.data.flags & VALIGN_MASK {
+                    VALIGN_BOTTOM => cbox.1.1 -= dely,
+                    VALIGN_TOP => cbox.0.1 += dely,
+                    _ => {}
+                }
+            }
+            img.b = cbox;
+        }
         Label::Tbl(t) => {
             let pen = cell.data.pencolor.clone();
             pos_html_tbl(t, cbox, sides, pen.as_deref());

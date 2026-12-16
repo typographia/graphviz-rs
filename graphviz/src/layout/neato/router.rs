@@ -585,6 +585,9 @@ pub(crate) fn make_obstacle(
     }
     let poly = info.poly.as_ref()?;
     let (sides, verts, is_poly): (usize, Vec<Pt>, bool);
+    // C keeps a separate local `margin` that is only populated for the
+    // non-orthogonal poly branch; the orthogonal branch leaves it {0,0}.
+    let mut poly_margin = (0.0f64, 0.0f64);
     if is_ortho {
         is_poly = true;
         sides = 4;
@@ -627,6 +630,7 @@ pub(crate) fn make_obstacle(
         let outline_periphery = poly.peripheries + extra;
         let offset = outline_periphery.saturating_sub(1) * sides;
         verts = poly.vertices[offset..offset + sides].to_vec();
+        poly_margin = (margin.x, margin.y);
     } else {
         is_poly = false;
         sides = 8;
@@ -638,21 +642,21 @@ pub(crate) fn make_obstacle(
             if margin.do_add {
                 if sides == 4 {
                     let s = match j {
-                        0 => (margin.x, margin.y),
-                        1 => (-margin.x, margin.y),
-                        2 => (-margin.x, -margin.y),
-                        _ => (margin.x, -margin.y),
+                        0 => (poly_margin.0, poly_margin.1),
+                        1 => (-poly_margin.0, poly_margin.1),
+                        2 => (-poly_margin.0, -poly_margin.1),
+                        _ => (poly_margin.0, -poly_margin.1),
                     };
                     (verts[j].0 + s.0, verts[j].1 + s.1)
                 } else {
                     let h = verts[j].0.hypot(verts[j].1);
                     (
-                        verts[j].0 * (1.0 + margin.x / h),
-                        verts[j].1 * (1.0 + margin.y / h),
+                        verts[j].0 * (1.0 + poly_margin.0 / h),
+                        verts[j].1 * (1.0 + poly_margin.1 / h),
                     )
                 }
             } else {
-                (verts[j].0 * margin.x, verts[j].1 * margin.y)
+                (verts[j].0 * poly_margin.0, verts[j].1 * poly_margin.1)
             }
         } else {
             let m = if margin.do_add {

@@ -347,11 +347,7 @@ fn make_compound_edge(
                             g.edge_attr(&[], e, "lhead").unwrap_or(""),
                         ),
                     );
-                } else if !in_box(bez_sp, bb) {
-                    debug_assert!(
-                        bez_sflag != 0,
-                        "compound.c:324 assert(bez->sflag): must be arrowhead on tail"
-                    );
+                } else if bez_sflag != 0 && !in_box(bez_sp, bb) {
                     let p = box_intersectf(ctx, pts[0], bez_sp, bb);
                     pts[3] = p;
                     pts[1] = mid_pointf(p, bez_sp);
@@ -373,10 +369,9 @@ fn make_compound_edge(
                     }
                     endi += 3;
                 }
-                if endi == size - 1 {
-                    debug_assert!(bez_eflag != 0, "compound.c:342 assert(bez->eflag)");
+                if endi == size - 1 && bez_eflag != 0 {
                     nbez.ep = box_intersectf(ctx, bez_ep, pts[endi], bb);
-                } else {
+                } else if endi != size - 1 {
                     if bez_eflag != 0 {
                         let (pen, asz) = arrow_measures(g, e);
                         endi =

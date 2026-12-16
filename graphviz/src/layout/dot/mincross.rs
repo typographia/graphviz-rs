@@ -1345,10 +1345,6 @@ fn merge2(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
         let ri = r;
         let an = st.graph(gi).rank[ri].an;
         st.graph_mut(gi).rank[ri].n = an;
-        {
-            let cur = st.graph(gi).rank[ri].v.clone();
-            st.graph_mut(gi).rank[ri].av = cur;
-        }
         mcc.vwin[gi][(ri - st.graph(gi).rank.base()) as usize].base = 0;
         for i in 0..an {
             let v = st.graph(gi).rank[ri].v[i as usize];
@@ -1463,7 +1459,11 @@ fn furthestnode(mcc: &Mcc, g: &Graph, st: &DotState, gi: GraphIx, v: VNodeId, di
 pub fn save_vlist(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
     if !st.graph(gi).rankleader.is_empty() {
         for r in st.graph(gi).minrank..=st.graph(gi).maxrank {
-            let v0 = mcc.v_get(st, gi, r, 0);
+            let v0 = if st.graph(gi).rank[r].v.is_empty() {
+                NULLV
+            } else {
+                mcc.v_get(st, gi, r, 0)
+            };
             st.graph_mut(gi).rankleader[r as usize] = if v0 == NULLV { None } else { Some(v0) };
         }
     }
@@ -1499,7 +1499,6 @@ pub fn rec_reset_vlists(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx
             };
             st.graph_mut(gi).rank[r].n = w_order - u_order + 1;
             let win = st.graph(DOT_ROOT).rank[r].v[u_order as usize..=(w_order as usize)].to_vec();
-            st.graph_mut(gi).rank[r].av.clone_from(&win);
             st.graph_mut(gi).rank[r].v = win;
         }
     }
@@ -2305,8 +2304,6 @@ pub fn allocate_ranks(mcc: &mut Mcc, g: &Graph, st: &mut DotState, gi: GraphIx) 
         st.graph_mut(gi).rank[ri].an = an;
         st.graph_mut(gi).rank[ri].n = an;
         st.graph_mut(gi).rank[ri].v = vec![NULLV; cn[ri as usize] as usize + 1];
-        let row = &mut st.graph_mut(gi).rank[ri];
-        row.av.clone_from(&row.v);
     }
 }
 fn agnameof_graph<'a>(g: &'a Graph, st: &DotState, gi: GraphIx) -> &'a str {

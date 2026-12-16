@@ -157,6 +157,26 @@ pub(crate) fn safefile(g: &Graph, filename: &str, warnings: &mut Vec<String>) ->
         }
         return None;
     }
+    if let Some(pathlist) = crate::common::filepath() {
+        let dirs: Vec<&str> = pathlist.split(':').collect();
+        let mut base = filename;
+        for sep in ['/', '\\', ':'] {
+            if let Some(p) = base.rfind(sep) {
+                base = &base[p + 1..];
+            }
+        }
+        let mut joined = String::new();
+        for d in dirs {
+            joined.clear();
+            joined.push_str(d);
+            joined.push('/');
+            joined.push_str(base);
+            if std::fs::File::open(&joined).is_ok() {
+                return Some(joined);
+            }
+        }
+        return None;
+    }
     let dirs: Vec<&str> = g
         .attr(&[], AttrCat::Graph, "imagepath")
         .filter(|p| !p.is_empty())

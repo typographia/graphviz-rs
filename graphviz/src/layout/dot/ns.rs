@@ -4,10 +4,12 @@ use crate::layout::dot::state::{DotState, EdgeIx, GraphIx, NORMAL, VNodeId};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 use std::borrow::Cow;
 fn length(st: &DotState, e: EdgeIx) -> i32 {
-    st.node[st.edge[e].head].rank - st.node[st.edge[e].tail].rank
+    st.node[st.edge[e].head]
+        .rank
+        .wrapping_sub(st.node[st.edge[e].tail].rank)
 }
 fn slack(st: &DotState, e: EdgeIx) -> i32 {
-    length(st, e) - st.edge[e].minlen
+    length(st, e).wrapping_sub(st.edge[e].minlen)
 }
 fn seq(a: i32, b: i32, c: i32) -> bool {
     a <= b && b <= c
@@ -160,7 +162,9 @@ fn init_rank(ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, ns: &mut Network
         for i in 0..inn_len {
             let e = st.node[v].inn[i];
             let t = st.edge[e].tail;
-            st.node[v].rank = st.node[v].rank.max(st.node[t].rank + st.edge[e].minlen);
+            st.node[v].rank = st.node[v]
+                .rank
+                .max(st.node[t].rank.wrapping_add(st.edge[e].minlen));
         }
         let out_len = st.node[v].out.len();
         for i in 0..out_len {
@@ -249,7 +253,10 @@ fn dfs_enter_outedge(
             if ed.tree_index < 0 {
                 let h = ed.head;
                 if !seq(low, nodes[h].lim, lim) {
-                    let s = st.node[ed.head].rank - st.node[ed.tail].rank - ed.minlen;
+                    let s = st.node[ed.head]
+                        .rank
+                        .wrapping_sub(st.node[ed.tail].rank)
+                        .wrapping_sub(ed.minlen);
                     if s < best_slack || enter.is_none() {
                         enter = Some(e);
                         best_slack = s;
@@ -294,7 +301,10 @@ fn dfs_enter_inedge(
             if ed.tree_index < 0 {
                 let t = ed.tail;
                 if !seq(low, nodes[t].lim, lim) {
-                    let s = st.node[ed.head].rank - st.node[ed.tail].rank - ed.minlen;
+                    let s = st.node[ed.head]
+                        .rank
+                        .wrapping_sub(st.node[ed.tail].rank)
+                        .wrapping_sub(ed.minlen);
                     if s < best_slack || enter.is_none() {
                         enter = Some(e);
                         best_slack = s;
@@ -731,7 +741,7 @@ fn st_extract_min(
     rv
 }
 fn tree_adjust(st: &mut DotState, nodes: &[NsNode], v: VNodeId, from: Option<VNodeId>, delta: i32) {
-    st.node[v].rank += delta;
+    st.node[v].rank = st.node[v].rank.wrapping_add(delta);
     let tin_len = nodes[v].tree_in.len();
     for i in 0..tin_len {
         let e = nodes[v].tree_in[i];
@@ -766,7 +776,7 @@ fn merge_trees(
             tree_adjust(st, &ns.nodes, subtrees[t0].rep, None, delta);
         }
     } else {
-        let delta = -slack(st, e);
+        let delta = slack(st, e).wrapping_neg();
         if delta != 0 {
             tree_adjust(st, &ns.nodes, subtrees[t1].rep, None, delta);
         }
@@ -845,9 +855,9 @@ fn treeupdate(
         let e = nodes[v].par.expect("ND_par(v) (ns.c:677)");
         let d = if st.edge[e].tail == v { dir } else { !dir };
         if d {
-            st.edge[e].cutvalue += cutvalue;
+            st.edge[e].cutvalue = st.edge[e].cutvalue.wrapping_add(cutvalue);
         } else {
-            st.edge[e].cutvalue -= cutvalue;
+            st.edge[e].cutvalue = st.edge[e].cutvalue.wrapping_sub(cutvalue);
         }
         v = if nodes[st.edge[e].tail].lim > nodes[st.edge[e].head].lim {
             st.edge[e].tail
@@ -863,7 +873,7 @@ fn rerank(st: &mut DotState, nodes: &[NsNode], stack: &mut Vec<VNodeId>, v: VNod
     stack.clear();
     stack.push(v);
     while let Some(u) = stack.pop() {
-        st.node[u].rank -= delta;
+        st.node[u].rank = st.node[u].rank.wrapping_sub(delta);
         let par = nodes[u].par;
         for &e in &nodes[u].tree_out {
             if Some(e) != par {
@@ -894,11 +904,11 @@ fn update(
         } else {
             let s = ns.nodes[eh].tree_in.len() + ns.nodes[eh].tree_out.len();
             if s == 1 {
-                rerank(st, &ns.nodes, &mut ns.scratch, eh, -delta);
+                rerank(st, &ns.nodes, &mut ns.scratch, eh, delta.wrapping_neg());
             } else if ns.nodes[et].lim < ns.nodes[eh].lim {
                 rerank(st, &ns.nodes, &mut ns.scratch, et, delta);
             } else {
-                rerank(st, &ns.nodes, &mut ns.scratch, eh, -delta);
+                rerank(st, &ns.nodes, &mut ns.scratch, eh, delta.wrapping_neg());
             }
         }
     }
@@ -913,7 +923,7 @@ fn update(
     let lca_low = ns.nodes[lca].low;
     invalidate_path(ctx, st, &mut ns.nodes, lca, fh);
     invalidate_path(ctx, st, &mut ns.nodes, lca, ft);
-    st.edge[f].cutvalue = -cutvalue;
+    st.edge[f].cutvalue = cutvalue.wrapping_neg();
     st.edge[e].cutvalue = 0;
     exchange_tree_edges(st, ns, e, f);
     let par = ns.nodes[lca].par;
@@ -933,10 +943,10 @@ fn scan_and_normalize(st: &mut DotState, ns: &NetworkSimplex) -> i32 {
     }
     let mut n = st.graph(ns.g).nlist;
     while let Some(v) = n {
-        st.node[v].rank -= minrank;
+        st.node[v].rank = st.node[v].rank.wrapping_sub(minrank);
         n = st.node[v].next;
     }
-    maxrank - minrank
+    maxrank.wrapping_sub(minrank)
 }
 fn reset_lists(ns: &mut NetworkSimplex) {
     ns.tree_edge.clear();
@@ -1034,21 +1044,29 @@ fn tb_balance(g: &Graph, st: &mut DotState, ns: &mut NetworkSimplex) {
         if st.node[n].node_type != NORMAL {
             continue;
         }
-        let mut inweight = 0;
-        let mut outweight = 0;
+        let mut inweight: i32 = 0;
+        let mut outweight: i32 = 0;
         let mut low = 0;
         let mut high = maxrank;
         let inn_len = st.node[n].inn.len();
         for i in 0..inn_len {
             let e = st.node[n].inn[i];
-            inweight += st.edge[e].weight;
-            low = low.max(st.node[st.edge[e].tail].rank + st.edge[e].minlen);
+            inweight = inweight.wrapping_add(st.edge[e].weight);
+            low = low.max(
+                st.node[st.edge[e].tail]
+                    .rank
+                    .wrapping_add(st.edge[e].minlen),
+            );
         }
         let out_len = st.node[n].out.len();
         for i in 0..out_len {
             let e = st.node[n].out[i];
-            outweight += st.edge[e].weight;
-            high = high.min(st.node[st.edge[e].head].rank - st.edge[e].minlen);
+            outweight = outweight.wrapping_add(st.edge[e].weight);
+            high = high.min(
+                st.node[st.edge[e].head]
+                    .rank
+                    .wrapping_sub(st.edge[e].minlen),
+            );
         }
         if low < 0 {
             low = 0;
@@ -1095,7 +1113,11 @@ fn init_graph(st: &mut DotState, ns: &mut NetworkSimplex, g: GraphIx) -> bool {
             st.node[v].priority += 1;
             st.edge[e].cutvalue = 0;
             st.edge[e].tree_index = -1;
-            if st.node[st.edge[e].head].rank - st.node[st.edge[e].tail].rank < st.edge[e].minlen {
+            if st.node[st.edge[e].head]
+                .rank
+                .wrapping_sub(st.node[st.edge[e].tail].rank)
+                < st.edge[e].minlen
+            {
                 feasible = false;
             }
         }
@@ -1258,7 +1280,7 @@ fn x_val(st: &DotState, nodes: &[NsNode], e: EdgeIx, v: VNodeId, dir: i32) -> i3
         } else {
             0
         };
-        (0, base - st.edge[e].weight)
+        (0, base.wrapping_sub(st.edge[e].weight))
     };
     let mut d = if dir > 0 {
         if st.edge[e].head == v { 1 } else { -1 }

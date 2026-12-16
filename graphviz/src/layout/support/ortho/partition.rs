@@ -94,9 +94,8 @@ struct MonChain {
 #[derive(Clone, Debug, Default)]
 struct VertexChain {
     pt: Pt,
-    vnext: [i32; 4],
-    vpos: [i32; 4],
-    nextfree: i32,
+    /// Port of C's `LIST(vertex_t) vertex`: each entry is `(next, pos)`.
+    vertex: Vec<(i32, i32)>,
 }
 fn dot(v0: Pt, v1: Pt) -> f64 {
     v0.0 * v1.0 + v0.1 * v1.1
@@ -131,11 +130,19 @@ struct MonoState {
 impl MonoState {
     fn new_chain_element(&mut self) -> usize {
         self.chain_idx += 1;
-        self.chain_idx as usize
+        let i = self.chain_idx as usize;
+        if i >= self.chain.len() {
+            self.chain.resize(i + 1, MonChain::default());
+        }
+        i
     }
     fn newmon(&mut self) -> usize {
         self.mon_idx += 1;
-        self.mon_idx
+        let i = self.mon_idx;
+        if i >= self.mon.len() {
+            self.mon.resize(i + 1, 0);
+        }
+        i
     }
 }
 fn convert(bb: ((f64, f64), (f64, f64)), flip: bool, ccw: bool, pts: &mut [Pt; 4]) {
@@ -219,11 +226,11 @@ fn get_vertex_positions(vert: &[VertexChain], v0: usize, v1: usize) -> (usize, u
     let vp1 = &vert[v1];
     let mut angle = -4.0f64;
     let mut tp = 0usize;
-    for i in 0..4 {
-        if vp0.vnext[i] <= 0 {
+    for (i, &(next, _)) in vp0.vertex.iter().enumerate() {
+        if next <= 0 {
             continue;
         }
-        let temp = get_angle(vp0.pt, vert[vp0.vnext[i] as usize].pt, vp1.pt);
+        let temp = get_angle(vp0.pt, vert[next as usize].pt, vp1.pt);
         if temp > angle {
             angle = temp;
             tp = i;
@@ -231,11 +238,11 @@ fn get_vertex_positions(vert: &[VertexChain], v0: usize, v1: usize) -> (usize, u
     }
     let mut angle = -4.0f64;
     let mut tq = 0usize;
-    for i in 0..4 {
-        if vp1.vnext[i] <= 0 {
+    for (i, &(next, _)) in vp1.vertex.iter().enumerate() {
+        if next <= 0 {
             continue;
         }
-        let temp = get_angle(vp1.pt, vert[vp1.vnext[i] as usize].pt, vp0.pt);
+        let temp = get_angle(vp1.pt, vert[next as usize].pt, vp0.pt);
         if temp > angle {
             angle = temp;
             tq = i;
@@ -252,8 +259,14 @@ fn make_new_monotone_poly(
 ) -> usize {
     let mnew = ms.newmon();
     let (ip, iq) = get_vertex_positions(vert, v0, v1);
-    let p = vert[v0].vpos[ip] as usize;
-    let q = vert[v1].vpos[iq] as usize;
+    if ip == 0 && vert[v0].vertex.is_empty() {
+        vert[v0].vertex.push((0, 0));
+    }
+    if iq == 0 && vert[v1].vertex.is_empty() {
+        vert[v1].vertex.push((0, 0));
+    }
+    let p = vert[v0].vertex[ip].1 as usize;
+    let q = vert[v1].vertex[iq].1 as usize;
     let i = ms.new_chain_element();
     let j = ms.new_chain_element();
     ms.chain[i].vnum = v0 as i32;
@@ -269,15 +282,10 @@ fn make_new_monotone_poly(
     chain[qprev as usize].next = j as i32;
     chain[p].next = q as i32;
     chain[q].prev = p as i32;
-    let nf0 = vert[v0].nextfree as usize;
-    let nf1 = vert[v1].nextfree as usize;
-    vert[v0].vnext[ip] = v1 as i32;
-    vert[v0].vpos[nf0] = i as i32;
-    vert[v0].vnext[nf0] = chain[chain[i].next as usize].vnum;
-    vert[v1].vpos[nf1] = j as i32;
-    vert[v1].vnext[nf1] = v0 as i32;
-    vert[v0].nextfree += 1;
-    vert[v1].nextfree += 1;
+    vert[v0].vertex[ip].0 = v1 as i32;
+    let next_vnum = chain[chain[i].next as usize].vnum;
+    vert[v0].vertex.push((next_vnum, i as i32));
+    vert[v1].vertex.push((v0 as i32, j as i32));
     ms.mon[mcur] = p;
     ms.mon[mnew] = i;
     mnew
@@ -672,9 +680,7 @@ fn monotonate_trapezoids(
             marked: 0,
         };
         vert[i].pt = seg[i].v0;
-        vert[i].vnext[0] = seg[i].next;
-        vert[i].vpos[0] = i as i32;
-        vert[i].nextfree = 1;
+        vert[i].vertex = vec![(seg[i].next, i as i32)];
     }
     ms.chain_idx = nsegs as i32;
     ms.mon_idx = 0;

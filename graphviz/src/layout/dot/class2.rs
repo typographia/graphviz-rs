@@ -169,7 +169,7 @@ pub(crate) fn merge_chain(st: &mut DotState, g: GraphIx, e: EdgeIx, f: EdgeIx, u
             st.edge[r].count += st.edge[e].count;
         }
         st.edge[r].xpenalty += st.edge[e].xpenalty;
-        st.edge[r].weight += st.edge[e].weight;
+        st.edge[r].weight = st.edge[r].weight.wrapping_add(st.edge[e].weight);
         if st.node[st.edge[r].head].rank == lastrank {
             break;
         }

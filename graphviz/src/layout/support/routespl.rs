@@ -437,6 +437,13 @@ fn checkpath(
         i += 1;
     }
     let boxn = i;
+    if boxn == 0 {
+        ctx.diagnostics.record(
+            DiagLevel::Err,
+            "in checkpath, all bounding boxes are below threshold\n",
+        );
+        return true;
+    }
     if boxes[0].ll.0 > boxes[0].ur.0 || boxes[0].ll.1 > boxes[0].ur.1 {
         ctx.diagnostics.record(
             DiagLevel::Err,

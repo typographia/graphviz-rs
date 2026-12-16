@@ -840,14 +840,19 @@ fn scan_string(s: &[u8], mut i: usize) -> Option<(String, usize)> {
     let start = i;
     let mut out: Vec<u8> = Vec::new();
     let mut accounted: i64 = 0;
+    let mut escaping = false;
     let mut j = start;
     while accounted < n {
         if j >= s.len() {
             return None;
         }
-        out.push(s[j]);
-        if s[j] != b'\\' || (j > start && s[j - 1] == b'\\') {
+        let b = s[j];
+        out.push(b);
+        if escaping || b != b'\\' {
+            escaping = false;
             accounted += 1;
+        } else {
+            escaping = true;
         }
         j += 1;
     }

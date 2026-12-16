@@ -27,12 +27,10 @@ fn make_slots(st: &mut DotState, root: GraphIx, r: i32, pos: i32, d: i32) {
             let order = i + d - 1;
             st.node[v].order = order;
             st.graph_mut(root).rank[r].v[order as usize] = v;
-            st.graph_mut(root).rank[r].av[order as usize] = v;
         }
         let start = (rank_n + d - 1).max(0);
         for i in start..rank_n {
             st.graph_mut(root).rank[r].v[i as usize] = usize::MAX;
-            st.graph_mut(root).rank[r].av[i as usize] = usize::MAX;
         }
     } else {
         let mut i = rank_n - 1;
@@ -41,12 +39,10 @@ fn make_slots(st: &mut DotState, root: GraphIx, r: i32, pos: i32, d: i32) {
             let order = i + d - 1;
             st.node[v].order = order;
             st.graph_mut(root).rank[r].v[order as usize] = v;
-            st.graph_mut(root).rank[r].av[order as usize] = v;
             i -= 1;
         }
         for i in (pos + 1)..(pos + d) {
             st.graph_mut(root).rank[r].v[i as usize] = usize::MAX;
-            st.graph_mut(root).rank[r].av[i as usize] = usize::MAX;
         }
     }
     st.graph_mut(root).rank[r].n += d - 1;
@@ -288,7 +284,6 @@ fn merge_ranks(st: &mut DotState, subg: GraphIx) {
         for i in 0..d {
             let v = st.graph(subg).rank[ri].v[i as usize];
             st.graph_mut(root).rank[ri].v[pos.max(0) as usize] = v;
-            st.graph_mut(root).rank[ri].av[pos.max(0) as usize] = v;
             st.node[v].order = pos;
             pos += 1;
             state::delete_fast_node(st, subg, v);
@@ -299,7 +294,6 @@ fn merge_ranks(st: &mut DotState, subg: GraphIx) {
             let window: Vec<VNodeId> =
                 st.graph(root).rank[ri].v[start..start + d as usize].to_vec();
             st.graph_mut(subg).rank[ri].v.clone_from(&window);
-            st.graph_mut(subg).rank[ri].av = window;
         }
         st.graph_mut(root).rank[ri].valid = false;
         r += 1;
@@ -335,7 +329,7 @@ pub fn expand_cluster(
 ) -> Result<(), crate::layout::LayoutFailure> {
     class2::class2(ctx, g, st, subg)?;
     let head = st.graph(subg).nlist;
-    st.graph_mut(subg).comp = vec![Some(head.expect("GD_nlist(subg)"))];
+    st.graph_mut(subg).comp = vec![head];
     st.graph_mut(subg).comp_head = None;
     super::mincross::allocate_ranks(mcc, g, st, subg);
     super::mincross::build_ranks(mcc, g, st, subg, 0)?;

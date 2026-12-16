@@ -612,20 +612,30 @@ fn dot_splines_(
             } else if st.edge[e0].tail == st.edge[e0].head {
                 let n = st.edge[e0].tail;
                 let r = st.node[n].rank;
+                let minr = st.graph(gi).minrank;
+                let maxr = st.graph(gi).maxrank;
+                let row_first = |rr: i32| -> Option<VNodeId> {
+                    if rr < minr || rr > maxr {
+                        return None;
+                    }
+                    let v = st.graph(gi).rank[rr].v.first().copied();
+                    v.filter(|&x| x != usize::MAX)
+                };
+                let up = row_first(r - 1);
+                let down = row_first(r + 1);
                 let sizey;
-                if r == st.graph(gi).maxrank {
-                    if r > 0 {
-                        let up = st.graph(gi).rank[r - 1].v[0];
+                if r == maxr || down.is_none() {
+                    if let Some(up) = up {
                         sizey = st.node[up].coord.1 - st.node[n].coord.1;
                     } else {
                         sizey = st.node[n].ht;
                     }
-                } else if r == st.graph(gi).minrank {
-                    let down = st.graph(gi).rank[r + 1].v[0];
+                } else if r == minr || up.is_none() {
+                    let down = down.expect("down checked above");
                     sizey = st.node[n].coord.1 - st.node[down].coord.1;
                 } else {
-                    let up = st.graph(gi).rank[r - 1].v[0];
-                    let down = st.graph(gi).rank[r + 1].v[0];
+                    let up = up.expect("up checked above");
+                    let down = down.expect("down checked above");
                     let upy = st.node[up].coord.1 - st.node[n].coord.1;
                     let dwny = st.node[n].coord.1 - st.node[down].coord.1;
                     sizey = upy.min(dwny);
@@ -926,12 +936,20 @@ fn conc_slope(st: &DotState, n: VNodeId) -> f64 {
         s_out += st.node[st.edge[e].head].coord.0;
         cnt_out += 1;
     }
-    let x1 = st.node[n].coord.0 - s_in / cnt_in as f64;
-    let y1 = st.node[n].coord.1 - st.node[st.edge[st.node[n].inn[0]].tail].coord.1;
-    let m_in = y1.atan2(x1);
-    let x2 = s_out / cnt_out as f64 - st.node[n].coord.0;
-    let y2 = st.node[st.edge[st.node[n].out[0]].head].coord.1 - st.node[n].coord.1;
-    let m_out = y2.atan2(x2);
+    let m_in = if cnt_in > 0 {
+        let x1 = st.node[n].coord.0 - s_in / cnt_in as f64;
+        let y1 = st.node[n].coord.1 - st.node[st.edge[st.node[n].inn[0]].tail].coord.1;
+        y1.atan2(x1)
+    } else {
+        st.node[n].coord.1.atan2(st.node[n].coord.0)
+    };
+    let m_out = if cnt_out > 0 {
+        let x2 = s_out / cnt_out as f64 - st.node[n].coord.0;
+        let y2 = st.node[st.edge[st.node[n].out[0]].head].coord.1 - st.node[n].coord.1;
+        y2.atan2(x2)
+    } else {
+        (-st.node[n].coord.1).atan2(-st.node[n].coord.0)
+    };
     (m_in + m_out) / 2.0
 }
 fn pbox_fn(
@@ -3345,23 +3363,17 @@ fn make_regular_edge(
                     sl -= 2;
                 }
             }
-            if !smode || si {
+            let next_out = st.node[hn].out.first().copied();
+            if (!smode || si) && next_out.is_some() {
                 si = false;
-                boxes.push(maximal_bbox(
-                    st,
-                    gi,
-                    &*sp,
-                    hn,
-                    Some(e),
-                    Some(st.node[hn].out[0]),
-                ));
-                e = st.node[hn].out[0];
+                boxes.push(maximal_bbox(st, gi, &*sp, hn, Some(e), next_out));
+                e = next_out.expect("checked");
                 tn = st.edge[e].tail;
                 hn = st.edge[e].head;
                 continue;
             }
             let mut hend = PathEnd {
-                nb: maximal_bbox(st, gi, &*sp, hn, Some(e), Some(st.node[hn].out[0])),
+                nb: maximal_bbox(st, gi, &*sp, hn, Some(e), next_out),
                 ..PathEnd::default()
             };
             endpath(
@@ -3401,8 +3413,13 @@ fn make_regular_edge(
             for pt in &ps {
                 pointfs.push(*pt);
             }
-            e = straight_path(st, st.node[hn].out[0], sl, &mut pointfs);
+            let straight_e = st.node[hn].out.first().copied();
+            let e_next = straight_e.map(|next| straight_path(st, next, sl, &mut pointfs));
             recover_slack(st, segfirst, p);
+            let Some(e_next) = e_next else {
+                return Ok(());
+            };
+            e = e_next;
             segfirst = e;
             tn = st.edge[e].tail;
             hn = st.edge[e].head;
@@ -3575,7 +3592,9 @@ fn makeregularend(b: BoxF, side: i32, y: f64) -> BoxF {
     }
 }
 fn adjustregularpath(p: &mut Path, fb: usize, lb: usize) {
-    for i in (fb - 1)..lb.wrapping_add(1) {
+    let end = lb.wrapping_add(1);
+    let mut i = fb.wrapping_sub(1);
+    while i < end && i < p.boxes.len() {
         let bp1 = &mut p.boxes[i];
         if i.wrapping_sub(fb) % 2 == 0 {
             if bp1.ll.0 >= bp1.ur.0 {
@@ -3588,6 +3607,7 @@ fn adjustregularpath(p: &mut Path, fb: usize, lb: usize) {
             bp1.ll.0 = x - HALFMINW;
             bp1.ur.0 = x + HALFMINW;
         }
+        i = i.wrapping_add(1);
     }
     let nbox = p.boxes.len();
     for i in 0..nbox.saturating_sub(1) {
@@ -3625,7 +3645,7 @@ fn rank_box(st: &mut DotState, gi: GraphIx, sp: &mut SplineInfoTbl, r: i32) -> B
 fn straight_len(st: &DotState, n: VNodeId) -> i32 {
     let mut cnt = 0;
     let mut v = n;
-    loop {
+    while !st.node[v].out.is_empty() {
         v = st.edge[st.node[v].out[0]].head;
         if st.node[v].node_type != VIRTUAL {
             break;
@@ -3667,6 +3687,9 @@ fn recover_slack(st: &mut DotState, e: EdgeIx, p: &Path) {
             break;
         }
         if p.boxes[b].ur.1 < st.node[vn].coord.1 {
+            if st.node[vn].out.is_empty() {
+                break;
+            }
             vn = st.edge[st.node[vn].out[0]].head;
             continue;
         }
@@ -3686,6 +3709,9 @@ fn recover_slack(st: &mut DotState, e: EdgeIx, p: &Path) {
                 (p.boxes[b].ll.0 + p.boxes[b].ur.0) / 2.0,
                 p.boxes[b].ur.0,
             );
+        }
+        if st.node[vn].out.is_empty() {
+            break;
         }
         vn = st.edge[st.node[vn].out[0]].head;
     }
@@ -3760,7 +3786,7 @@ fn real_cluster(st: &DotState, gi: GraphIx, n: VNodeId) -> Option<GraphIx> {
 }
 fn cl_bound(st: &DotState, gi: GraphIx, n: VNodeId, adj: VNodeId) -> Option<GraphIx> {
     let mut rv: Option<GraphIx> = None;
-    let (tcl, hcl) = if st.node[n].node_type == NORMAL {
+    let (tcl, hcl) = if st.node[n].node_type == NORMAL || st.node[n].out.is_empty() {
         (st.node[n].clust, st.node[n].clust)
     } else {
         let orig = st.edge[st.node[n].out[0]]
@@ -3779,7 +3805,7 @@ fn cl_bound(st: &DotState, gi: GraphIx, n: VNodeId, adj: VNodeId) -> Option<Grap
         if differs(cl) {
             rv = cl;
         }
-    } else {
+    } else if !st.node[adj].out.is_empty() {
         let orig = st.edge[st.node[adj].out[0]]
             .to_orig
             .expect("cl_bound: vnode out-edge orig");

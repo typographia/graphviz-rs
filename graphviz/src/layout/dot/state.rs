@@ -80,7 +80,6 @@ pub struct RankInfo {
     pub n: i32,
     pub v: Vec<VNodeId>,
     pub an: i32,
-    pub av: Vec<VNodeId>,
     pub ht1: f64,
     pub ht2: f64,
     pub pht1: f64,
@@ -826,7 +825,7 @@ fn basic_merge(st: &mut DotState, e: EdgeIx, rep: EdgeIx) {
     while let Some(r) = rep {
         st.edge[r].count += st.edge[e].count;
         st.edge[r].xpenalty += st.edge[e].xpenalty;
-        st.edge[r].weight += st.edge[e].weight;
+        st.edge[r].weight = st.edge[r].weight.saturating_add(st.edge[e].weight);
         rep = st.edge[r].to_virt;
     }
 }

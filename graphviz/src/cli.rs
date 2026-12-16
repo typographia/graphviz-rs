@@ -70,6 +70,7 @@ pub struct Options {
     pub outfile: Option<String>,
     pub auto_outfile: bool,
     pub files: Vec<String>,
+    pub filepath: Option<String>,
     pub plugin_graph: bool,
     pub verbose: bool,
     pub reduce: bool,
@@ -88,6 +89,7 @@ impl Default for Options {
             outfile: None,
             auto_outfile: false,
             files: Vec::new(),
+            filepath: None,
             plugin_graph: false,
             verbose: false,
             reduce: false,
@@ -435,7 +437,8 @@ fn scan_args(
         if arg.starts_with("-?") || arg == "--help" {
             return Ok((opts, Some(Termination::Help)));
         }
-        if arg.starts_with("--filepath=") {
+        if let Some(path) = arg.strip_prefix("--filepath=") {
+            opts.filepath = Some(path.to_string());
             i += 1;
             continue;
         }
@@ -461,20 +464,7 @@ pub const REFERENCE_DEVICES: &str = concat!(
     " vt vt-24bit vt-4up vt-6up vt-8up vt-8up2 xdot xdot1.2 xdot1.4 xdot_json",
 );
 fn eprint_raw(text: &str) {
-    use std::io::Write as _;
-    if text.is_ascii() {
-        eprint!("{text}");
-        return;
-    }
-    let mut buf = Vec::with_capacity(text.len());
-    for c in text.chars() {
-        debug_assert!(
-            c as u32 <= 0xFF,
-            "model holds a char above U+00FF: non-Latin-1 projection"
-        );
-        buf.push(c as u8);
-    }
-    let _ = std::io::stderr().write_all(&buf);
+    crate::common::raw_stderr(text);
 }
 fn is_known_device(format: &str) -> bool {
     gvc::device_plugin_loadable(format)
@@ -763,6 +753,17 @@ fn layout_and_render(
     reported
 }
 pub fn run(argv: &[String]) -> i32 {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "C utils.c GV_FILE_PATH refusal is a one-shot CLI process-boundary check"
+    )]
+    let file_path_set = std::env::var_os("GV_FILE_PATH").is_some();
+    if file_path_set {
+        crate::common::raw_stderr(
+            "$GV_FILE_PATH environment variable set; exiting\n\nThis sandboxing mechanism is no longer supported\n",
+        );
+        return EXIT_USAGE;
+    }
     crate::common::rng::reset_process_streams();
 
     let argv0 = argv.first().map(String::as_str);
@@ -787,6 +788,7 @@ pub fn run(argv: &[String]) -> i32 {
             return EXIT_USAGE;
         }
     };
+    crate::common::set_filepath(opts.filepath.as_deref());
     match termination {
         Some(Termination::Version) => {
             eprintln!("{}", version_banner());

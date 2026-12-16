@@ -282,6 +282,9 @@ fn make_lr_constraints(
     let maxrank = st.graph(gi).maxrank;
     for i in minrank..=maxrank {
         let rank_i = st.graph(gi).rank[i].clone();
+        if rank_i.v.first().is_none_or(|&v| v == usize::MAX) {
+            continue;
+        }
         st.node[rank_i.v[0]].rank = 0;
         let mut last = 0.0f64;
         let nodesep = sep[(i & 1) as usize];
@@ -1074,7 +1077,6 @@ fn make_leafslots(st: &mut DotState, gi: GraphIx) {
         let rank = &mut st.graph_mut(gi).rank[r];
         rank.n = j;
         rank.v.clone_from(&new_v);
-        rank.av = new_v;
     }
 }
 fn expand_leaves(st: &mut DotState, gi: GraphIx) {
