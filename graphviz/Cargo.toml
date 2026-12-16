@@ -54,6 +54,10 @@ name = "graphviz"
 name = "dot"
 path = "src/bin/dot.rs"
 
+[[bin]]
+name = "gvgen"
+path = "src/bin/gvgen.rs"
+
 # Part D1 of the T8 hygiene pass (RULEBOOK §7.5's allow-with-reason): the
 # clippy families this transcription carries by design.  The port transcribes
 # C's control flow bug-for-bug (RULEBOOK §0.1/§2), so C's *spelling* survives
