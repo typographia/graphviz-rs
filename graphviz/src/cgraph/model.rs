@@ -1,372 +1,114 @@
 //! The cgraph object model: graphs, subgraphs, nodes, edges and attributes.
-use crate::cdt::Dict; use std::cell::RefCell;
-pub const LOCAL_NAME_PREFIX: char = '%';
-#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum GraphKind {
-Digraph, Graph, } pub type NodeId = usize; #[derive(Clone)]
-pub struct Node { pub name: String, pub html: bool,
-pub attrs: AttrList, } #[derive(Clone)] pub struct Edge {
-pub tail: NodeId, pub head: NodeId, pub key: String,
-pub attrs: AttrList, } impl Edge { pub fn is_named(&self) -> bool {
-!self.key.starts_with(LOCAL_NAME_PREFIX) }
-pub fn name(&self) -> Option<&str> {
-if self.is_named() { Some(&self.key) } else { None } } }
-#[derive(Clone)] pub struct AttrDef { pub name: String,
-pub defval: String, pub print: bool, pub html: bool, }
-#[derive(Clone, Default)] pub struct AttrList { defs: Vec<AttrDef>,
-} impl AttrList { fn position(&self, name: &str) -> Option<usize> {
-self.defs.binary_search_by(|d| d.name.as_str().cmp(name)).ok() }
-pub fn get(&self, name: &str) -> Option<&str> {
-let i = self.position(name)?; Some(self.defs[i].defval.as_str()) }
-pub fn def(&self, name: &str) -> Option<&AttrDef> {
-let i = self.position(name)?; Some(&self.defs[i]) }
-pub fn set(&mut self, name: &str, val: &str) {
-self.set_with_html(name, val, false); }
-pub fn set_html(&mut self, name: &str, val: &str) {
-self.set_with_html(name, val, true); }
-fn def_mut(&mut self, name: &str) -> Option<&mut AttrDef> {
-let i = self.position(name)?; Some(&mut self.defs[i]) }
-fn set_with_html(&mut self, name: &str, val: &str, html: bool) {
-match self.defs.binary_search_by(|d| d.name.as_str().cmp(name)) {
-Ok(i) => { self.defs[i].defval = val.to_string();
-self.defs[i].html = html; }
-Err(i) => self.defs.insert(i, AttrDef { name: name.to_string(), defval: val.to_string(), print: false, html }),
-} } pub fn is_html(&self, name: &str) -> bool {
-self.position(name).is_some_and(|i| self.defs[i].html) }
-fn mark_print(&mut self, name: &str, print: bool) {
-if let Ok(i) = self.defs.binary_search_by(|d| d.name.as_str().cmp(name)) {
-self.defs[i].print = print; } } pub fn len(&self) -> usize {
-self.defs.len() } pub fn is_empty(&self) -> bool {
-self.defs.is_empty() }
-pub fn iter(&self) -> impl Iterator<Item = &AttrDef> {
-self.defs.iter() } } #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AttrCat { Graph, Node, Edge, } #[derive(Default)]
-struct EdgeProbe { by_pair: Dict<Vec<u32>>, valid: bool, }
-fn edge_pair_key_into(buf: &mut [u8; 44], tail: NodeId, head: NodeId) -> &str {
-let mut at = 0; for value in [tail, head] { let mut tmp = [0u8; 20];
-let mut len = 0; let mut n = value; loop {
-            tmp[len] = b'0' + (n % 10) as u8;
-len += 1; n /= 10; if n == 0 { break; } } for i in (0..len).rev() {
-buf[at] = tmp[i]; at += 1; } buf[at] = 1; at += 1; } at -= 1;
-debug_assert!(buf[..at].iter().all(|&b| b.is_ascii_digit() || b == 1));
-    std::str::from_utf8(&buf[..at]).expect("probe key is ASCII")
-} #[derive(Clone, Default)] pub struct AttrLists {
-pub graph: AttrList, pub node: AttrList, pub edge: AttrList,
-pub own: AttrList, } impl AttrLists {
-fn table(&self, cat: AttrCat) -> &AttrList { match cat {
-AttrCat::Graph => &self.graph, AttrCat::Node => &self.node,
-AttrCat::Edge => &self.edge, } }
-fn table_mut(&mut self, cat: AttrCat) -> &mut AttrList { match cat {
-AttrCat::Graph => &mut self.graph, AttrCat::Node => &mut self.node,
-AttrCat::Edge => &mut self.edge, } } }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum EdgeSlot {
-Existing(usize), New(usize), Refused, } pub struct Graph {
-pub kind: GraphKind, pub name: String, pub name_html: bool,
-pub strict: bool, pub nodes: Dict<NodeId>, pub edges: Vec<Edge>,
-pub subgraphs: Vec<Graph>, pub seq: u64, pub attrs: AttrLists,
-edge_probe: RefCell<EdgeProbe>, node_table: Vec<Node>,
-anon_seq: u64, graph_seq: u64, pub layout: Layout,
-pub parse_events: Vec<ParseEvent>,
-pub cmd_graph_attrs: Vec<(String, String)>, }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum ParseEvent {
-GraphOpen, SubgraphOpen, Node(NodeId), }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Charset { #[default] Utf8 = 0, Latin1 = 1, Big5 = 2, }
-impl Charset { pub fn to_str(self) -> &'static str { match self {
-            Charset::Utf8 => "UTF-8",
-            Charset::Latin1 => "ISO-8859-1",
-            Charset::Big5 => "BIG-5",
-} } } #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Layout { pub pos_attr: Vec<Option<[f64; 2]>>,
-pub pos: Vec<Option<Pt>>, pub ndim: usize, pub nop_level: u8,
-pub splines: Vec<Option<Spline>>,
-pub user_splines: Vec<Option<Spline>>, pub geometry_published: bool,
-pub edge_label_pos: Vec<Option<Pt>>, pub edge_label_set: Vec<bool>,
-pub head_label_set: Vec<bool>, pub tail_label_set: Vec<bool>,
-pub head_label_pos: Vec<Option<Pt>>,
-pub tail_label_pos: Vec<Option<Pt>>,
-pub node_xlabel_pos: Vec<Option<Pt>>,
-pub edge_xlabel_pos: Vec<Option<Pt>>, pub bb: Boxf,
-pub clusters: Vec<ClusterGeom>, pub root_label_pos: Option<Pt>,
-pub root_label_dimen: Option<Pt>, pub cluster_label_side: u8,
-pub has_labels: u8, pub node_geom: Vec<Option<NodeGeom>>,
-pub record_rects: Vec<Option<Vec<Boxf>>>,
-pub polygon: Vec<Option<PolyEmit>>,
-pub cluster_paths: Vec<Vec<usize>>, pub charset: Charset,
-pub state_gvsplines: bool, pub clust_node: Vec<bool>,
-pub has_clust_edge: bool, pub clust_compound: Vec<bool>, }
-#[derive(Clone, Debug, Default, PartialEq)] pub struct PolyEmit {
-pub vertices: Vec<Pt>, pub sides: usize, pub width: f64,
-pub height: f64, } pub type Pt = (f64, f64);
-pub type Boxf = (Pt, Pt);
-#[derive(Clone, Debug, Default, PartialEq)] pub struct Spline {
-pub list: Vec<Bezier>, pub bb: Boxf, }
-#[derive(Clone, Debug, Default, PartialEq)] pub struct Bezier {
-pub list: Vec<Pt>, pub sflag: u32, pub eflag: u32, pub sp: Pt,
-pub ep: Pt, } #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ClusterGeom { pub bb: Boxf, pub label_pos: Option<Pt>,
-pub label_dimen: Option<Pt>, }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct NodeGeom { pub bb: Boxf, pub ht: f64, pub lw: f64,
-pub rw: f64, } pub mod has_labels {
-pub const EDGE_LABEL: u8 = 1 << 0;
-pub const HEAD_LABEL: u8 = 1 << 1;
-pub const TAIL_LABEL: u8 = 1 << 2;
-pub const GRAPH_LABEL: u8 = 1 << 3;
-pub const NODE_XLABEL: u8 = 1 << 4;
-pub const EDGE_XLABEL: u8 = 1 << 5; }
-fn id_key(name: &str, html: bool) -> std::borrow::Cow<'_, str> {
-    if html { std::borrow::Cow::Owned(format!("\u{E000}{name}")) } else { std::borrow::Cow::Borrowed(name) }
-} impl Graph {
-pub fn new(kind: GraphKind, name: &str, strict: bool) -> Self {
-Graph::new_with_html(kind, name, false, strict) }
-pub fn new_with_html(kind: GraphKind, name: &str, name_html: bool, strict: bool) -> Self {
+use crate::cdt::Dict; use std::cell::RefCell; pub const LOCAL_NAME_PREFIX: char = '%'; #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum GraphKind { Digraph, Graph, } pub type NodeId = usize; #[derive(Clone)]
+pub struct Node { pub name: String, pub html: bool, pub attrs: AttrList, } #[derive(Clone)] pub struct Edge { pub tail: NodeId, pub head: NodeId, pub key: String,
+pub attrs: AttrList, } impl Edge { pub fn is_named(&self) -> bool { !self.key.starts_with(LOCAL_NAME_PREFIX) } pub fn name(&self) -> Option<&str> { if self.is_named() { Some(&self.key) } else { None } } }
+#[derive(Clone)] pub struct AttrDef { pub name: String, pub defval: String, pub print: bool, pub html: bool, } #[derive(Clone, Default)] pub struct AttrList { defs: Vec<AttrDef>,
+} impl AttrList { fn position(&self, name: &str) -> Option<usize> { self.defs.binary_search_by(|d| d.name.as_str().cmp(name)).ok() } pub fn get(&self, name: &str) -> Option<&str> {
+let i = self.position(name)?; Some(self.defs[i].defval.as_str()) } pub fn def(&self, name: &str) -> Option<&AttrDef> { let i = self.position(name)?; Some(&self.defs[i]) } pub fn set(&mut self, name: &str, val: &str) {
+self.set_with_html(name, val, false); } pub fn set_html(&mut self, name: &str, val: &str) { self.set_with_html(name, val, true); } fn def_mut(&mut self, name: &str) -> Option<&mut AttrDef> {
+let i = self.position(name)?; Some(&mut self.defs[i]) } fn set_with_html(&mut self, name: &str, val: &str, html: bool) { match self.defs.binary_search_by(|d| d.name.as_str().cmp(name)) {
+Ok(i) => { self.defs[i].defval = val.to_string(); self.defs[i].html = html; } Err(i) => self.defs.insert(i, AttrDef { name: name.to_string(), defval: val.to_string(), print: false, html }),
+} } pub fn is_html(&self, name: &str) -> bool { self.position(name).is_some_and(|i| self.defs[i].html) } fn mark_print(&mut self, name: &str, print: bool) {
+if let Ok(i) = self.defs.binary_search_by(|d| d.name.as_str().cmp(name)) { self.defs[i].print = print; } } pub fn len(&self) -> usize { self.defs.len() } pub fn is_empty(&self) -> bool { self.defs.is_empty() }
+pub fn iter(&self) -> impl Iterator<Item = &AttrDef> { self.defs.iter() } } #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum AttrCat { Graph, Node, Edge, } #[derive(Default)]
+struct EdgeProbe { by_pair: Dict<Vec<u32>>, valid: bool, } fn edge_pair_key_into(buf: &mut [u8; 44], tail: NodeId, head: NodeId) -> &str { let mut at = 0; for value in [tail, head] { let mut tmp = [0u8; 20];
+let mut len = 0; let mut n = value; loop { tmp[len] = b'0' + (n % 10) as u8; len += 1; n /= 10; if n == 0 { break; } } for i in (0..len).rev() { buf[at] = tmp[i]; at += 1; } buf[at] = 1; at += 1; } at -= 1;
+debug_assert!(buf[..at].iter().all(|&b| b.is_ascii_digit() || b == 1)); std::str::from_utf8(&buf[..at]).expect("probe key is ASCII") } #[derive(Clone, Default)] pub struct AttrLists {
+pub graph: AttrList, pub node: AttrList, pub edge: AttrList, pub own: AttrList, } impl AttrLists { fn table(&self, cat: AttrCat) -> &AttrList { match cat { AttrCat::Graph => &self.graph, AttrCat::Node => &self.node,
+AttrCat::Edge => &self.edge, } } fn table_mut(&mut self, cat: AttrCat) -> &mut AttrList { match cat { AttrCat::Graph => &mut self.graph, AttrCat::Node => &mut self.node, AttrCat::Edge => &mut self.edge, } } }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum EdgeSlot { Existing(usize), New(usize), Refused, } pub struct Graph { pub kind: GraphKind, pub name: String, pub name_html: bool,
+pub strict: bool, pub nodes: Dict<NodeId>, pub edges: Vec<Edge>, pub subgraphs: Vec<Graph>, pub seq: u64, pub attrs: AttrLists, edge_probe: RefCell<EdgeProbe>, node_table: Vec<Node>,
+anon_seq: u64, graph_seq: u64, pub layout: Layout, pub parse_events: Vec<ParseEvent>, pub cmd_graph_attrs: Vec<(String, String)>, } #[derive(Clone, Copy, Debug, PartialEq, Eq)] pub enum ParseEvent {
+GraphOpen, SubgraphOpen, Node(NodeId), } #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)] pub enum Charset { #[default] Utf8 = 0, Latin1 = 1, Big5 = 2, }
+impl Charset { pub fn to_str(self) -> &'static str { match self { Charset::Utf8 => "UTF-8", Charset::Latin1 => "ISO-8859-1", Charset::Big5 => "BIG-5", } } } #[derive(Clone, Debug, Default, PartialEq)]
+pub struct Layout { pub pos_attr: Vec<Option<[f64; 2]>>, pub pos: Vec<Option<Pt>>, pub ndim: usize, pub nop_level: u8, pub splines: Vec<Option<Spline>>,
+pub user_splines: Vec<Option<Spline>>, pub geometry_published: bool, pub edge_label_pos: Vec<Option<Pt>>, pub edge_label_set: Vec<bool>, pub head_label_set: Vec<bool>, pub tail_label_set: Vec<bool>,
+pub head_label_pos: Vec<Option<Pt>>, pub tail_label_pos: Vec<Option<Pt>>, pub node_xlabel_pos: Vec<Option<Pt>>, pub edge_xlabel_pos: Vec<Option<Pt>>, pub bb: Boxf,
+pub clusters: Vec<ClusterGeom>, pub root_label_pos: Option<Pt>, pub root_label_dimen: Option<Pt>, pub cluster_label_side: u8, pub has_labels: u8, pub node_geom: Vec<Option<NodeGeom>>,
+pub record_rects: Vec<Option<Vec<Boxf>>>, pub polygon: Vec<Option<PolyEmit>>, pub cluster_paths: Vec<Vec<usize>>, pub charset: Charset, pub state_gvsplines: bool, pub clust_node: Vec<bool>,
+pub has_clust_edge: bool, pub clust_compound: Vec<bool>, } #[derive(Clone, Debug, Default, PartialEq)] pub struct PolyEmit { pub vertices: Vec<Pt>, pub sides: usize, pub width: f64,
+pub height: f64, } pub type Pt = (f64, f64); pub type Boxf = (Pt, Pt); #[derive(Clone, Debug, Default, PartialEq)] pub struct Spline { pub list: Vec<Bezier>, pub bb: Boxf, }
+#[derive(Clone, Debug, Default, PartialEq)] pub struct Bezier { pub list: Vec<Pt>, pub sflag: u32, pub eflag: u32, pub sp: Pt, pub ep: Pt, } #[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClusterGeom { pub bb: Boxf, pub label_pos: Option<Pt>, pub label_dimen: Option<Pt>, } #[derive(Clone, Copy, Debug, Default, PartialEq)] pub struct NodeGeom { pub bb: Boxf, pub ht: f64, pub lw: f64,
+pub rw: f64, } pub mod has_labels { pub const EDGE_LABEL: u8 = 1 << 0; pub const HEAD_LABEL: u8 = 1 << 1; pub const TAIL_LABEL: u8 = 1 << 2; pub const GRAPH_LABEL: u8 = 1 << 3; pub const NODE_XLABEL: u8 = 1 << 4;
+pub const EDGE_XLABEL: u8 = 1 << 5; } fn id_key(name: &str, html: bool) -> std::borrow::Cow<'_, str> { if html { std::borrow::Cow::Owned(format!("\u{E000}{name}")) } else { std::borrow::Cow::Borrowed(name) }
+} impl Graph { pub fn new(kind: GraphKind, name: &str, strict: bool) -> Self { Graph::new_with_html(kind, name, false, strict) } pub fn new_with_html(kind: GraphKind, name: &str, name_html: bool, strict: bool) -> Self {
 Graph { kind, name: name.to_string(), name_html, strict, nodes: Dict::new(), edges: Vec::new(), subgraphs: Vec::new(), seq: 0, attrs: AttrLists::default(), edge_probe: RefCell::new(EdgeProbe::default()), node_table: Vec::new(), anon_seq: 0, graph_seq: 0, layout: Layout::default(), parse_events: Vec::new(), cmd_graph_attrs: Vec::new() }
-} pub fn is_anonymous(&self) -> bool {
-self.name.starts_with(LOCAL_NAME_PREFIX) }
-pub fn proto_graph_attr(&self, name: &str) -> Option<&str> {
-self.cmd_graph_attrs.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
-} pub fn subgraph(&self, path: &[usize]) -> &Graph {
-let mut g = self; for i in path {
-g = g.subgraphs.get(*i).unwrap_or_else(|| {
-                panic!("no subgraph at index {i} of path {path:?}");
-}); } g }
-pub fn subgraph_mut(&mut self, path: &[usize]) -> &mut Graph {
-let mut g = self; for i in path {
-g = g.subgraphs.get_mut(*i).unwrap_or_else(|| {
-                panic!("no subgraph at index {i} of path {path:?}");
-}); } g }
-pub fn open_subgraph(&mut self, parent: &[usize], name: Option<&str>) -> usize {
-self.open_subgraph_html(parent, name, false) }
-pub fn open_subgraph_html(&mut self, parent: &[usize], name: Option<&str>, name_html: bool) -> usize {
-if let Some(nm) = name
-&& let Some(i) = self.subgraph(parent).subgraphs.iter().position(|s| s.name == nm && s.name_html == name_html)
-{ return i; } let name = match name { Some(nm) => nm.to_string(),
-None => self.fresh_anon_name(), };
-let snapshot = self.default_attrs_html(parent, AttrCat::Graph);
-let mut attrs = AttrLists::default(); for (n, v, html) in snapshot {
-attrs.own.set_with_html(n, v, html); }
-let inherited = self.subgraph(parent); let kind = inherited.kind;
-let strict = inherited.strict; self.graph_seq += 1;
-let seq = self.graph_seq;
-let parent_graph = self.subgraph_mut(parent);
+} pub fn is_anonymous(&self) -> bool { self.name.starts_with(LOCAL_NAME_PREFIX) } pub fn proto_graph_attr(&self, name: &str) -> Option<&str> {
+self.cmd_graph_attrs.iter().rev().find(|(n, _)| n == name).map(|(_, v)| v.as_str()) } pub fn subgraph(&self, path: &[usize]) -> &Graph { let mut g = self; for i in path { g = g.subgraphs.get(*i).unwrap_or_else(|| {
+panic!("no subgraph at index {i} of path {path:?}"); }); } g } pub fn subgraph_mut(&mut self, path: &[usize]) -> &mut Graph { let mut g = self; for i in path { g = g.subgraphs.get_mut(*i).unwrap_or_else(|| {
+panic!("no subgraph at index {i} of path {path:?}"); }); } g } pub fn open_subgraph(&mut self, parent: &[usize], name: Option<&str>) -> usize { self.open_subgraph_html(parent, name, false) }
+pub fn open_subgraph_html(&mut self, parent: &[usize], name: Option<&str>, name_html: bool) -> usize { if let Some(nm) = name
+&& let Some(i) = self.subgraph(parent).subgraphs.iter().position(|s| s.name == nm && s.name_html == name_html) { return i; } let name = match name { Some(nm) => nm.to_string(), None => self.fresh_anon_name(), };
+let snapshot = self.default_attrs_html(parent, AttrCat::Graph); let mut attrs = AttrLists::default(); for (n, v, html) in snapshot { attrs.own.set_with_html(n, v, html); }
+let inherited = self.subgraph(parent); let kind = inherited.kind; let strict = inherited.strict; self.graph_seq += 1; let seq = self.graph_seq; let parent_graph = self.subgraph_mut(parent);
 parent_graph.subgraphs.push(Graph { kind, name, name_html, strict, nodes: Dict::new(), edges: Vec::new(), parse_events: Vec::new(), subgraphs: Vec::new(), seq, attrs, edge_probe: RefCell::new(EdgeProbe::default()), node_table: Vec::new(), anon_seq: 0, graph_seq: 0, layout: Layout::default(), cmd_graph_attrs: Vec::new() });
-parent_graph.subgraphs.len() - 1 }
-pub fn node(&self, id: NodeId) -> &Node { &self.node_table[id] }
-pub fn node_mut(&mut self, id: NodeId) -> &mut Node {
-&mut self.node_table[id] }
-pub fn iter_nodes(&self) -> impl Iterator<Item = (NodeId, &Node)> {
-self.node_table.iter().enumerate() }
-pub fn iter_live_nodes(&self) -> impl Iterator<Item = (NodeId, &Node)> {
-self.node_table.iter().enumerate().filter(|(_, n)| self.nodes.contains_key(&id_key(&n.name, n.html)))
-} pub fn node_live(&self) -> Vec<bool> {
-let mut live = vec![false; self.node_table.len()];
-for (id, _) in self.iter_live_nodes() { live[id] = true; } live }
-pub fn n_nodes(&self) -> usize { self.node_table.len() }
-pub fn truncate_nodes(&mut self, n: usize) {
-debug_assert!(n <= self.node_table.len());
-self.node_table.truncate(n); }
-pub fn delete_node_everywhere(&mut self, id: NodeId) {
-let name = self.node_table[id].name.clone();
-self.del_node_rec(&mut Vec::new(), &name, id); }
-fn del_node_rec(&mut self, path: &mut Vec<usize>, name: &str, id: NodeId) {
-{ let level = self.subgraph_mut(path); level.nodes.remove(name);
-level.edges.retain(|e| e.tail != id && e.head != id);
-self.edge_probe.borrow_mut().valid = false; }
-for i in 0..self.subgraph(path).subgraphs.len() { path.push(i);
-self.del_node_rec(path, name, id); path.pop(); } }
-pub fn delete_subgraph_at(&mut self, path: &[usize]) {
-        debug_assert!(!path.is_empty(), "the root is not deletable");
-let (parent, last) = path.split_at(path.len() - 1);
-self.subgraph_mut(parent).subgraphs.remove(last[0]); }
-pub fn iter_local_nodes(&self, path: &[usize]) -> impl Iterator<Item = (NodeId, &Node)> + '_ {
-let scope = self.subgraph(path);
-self.node_table.iter().enumerate().filter(move |(_, n)| scope.nodes.contains_key(&id_key(&n.name, n.html)))
-} pub fn node_key(&self, id: NodeId) -> std::borrow::Cow<'_, str> {
-let n = &self.node_table[id]; id_key(&n.name, n.html) }
-pub fn install_node(&mut self, path: &[usize], id: NodeId) {
-let key = self.node_key(id).into_owned();
-self.subgraph_mut(path).nodes.insert(&key, id); }
-pub fn lookup_node(&mut self, path: &[usize], name: &str) -> Option<NodeId> {
-self.lookup_node_html(path, name, false) }
-pub fn lookup_node_html(&mut self, path: &[usize], name: &str, html: bool) -> Option<NodeId> {
-let key = id_key(name, html);
-if let Some(id) = self.subgraph_mut(path).nodes.get_mtf(&key) {
-return Some(*id); } for depth in (0..path.len()).rev() {
-if let Some(id) = self.subgraph_mut(&path[..depth]).nodes.get_mtf(&key) {
-let id = *id; for d in (depth + 1..=path.len()).rev() {
-self.subgraph_mut(&path[..d]).nodes.insert(&key, id); }
-return Some(id); } } None }
-pub fn add_node(&mut self, path: &[usize], name: &str) -> NodeId {
-self.add_node_html(path, name, false) }
-pub fn add_node_html(&mut self, path: &[usize], name: &str, html: bool) -> NodeId {
-if let Some(id) = self.lookup_node_html(path, name, html) {
-return id; } let key = id_key(name, html);
-let mut node = Node { name: name.to_string(), html, attrs: AttrList::default() };
-for (n, v, html) in self.default_attrs_html(path, AttrCat::Node) {
-node.attrs.set_with_html(n, v, html); }
-let id = self.node_table.len(); self.node_table.push(node);
-for depth in (0..=path.len()).rev() {
-self.subgraph_mut(&path[..depth]).nodes.insert(&key, id); } id }
-pub fn find_edge(&self, path: &[usize], tail: NodeId, head: NodeId, key: Option<&str>) -> Option<usize> {
-self.subgraph(path).edge_position(tail, head, key) }
-fn edge_position(&self, tail: NodeId, head: NodeId, key: Option<&str>) -> Option<usize> {
-let mut kbuf = [0u8; 44];
-let k = edge_pair_key_into(&mut kbuf, tail, head);
-let mut probe = self.edge_probe.borrow_mut(); if !probe.valid {
-probe.by_pair = Dict::new(); let mut pkbuf = [0u8; 44];
-for (i, e) in self.edges.iter().enumerate() {
-let pk = edge_pair_key_into(&mut pkbuf, e.tail, e.head);
-match probe.by_pair.get_mtf(&pk) { Some(g) => g.push(i as u32),
-None => { probe.by_pair.insert(&pk, vec![i as u32]); } } }
-probe.valid = true; } let group = probe.by_pair.get(&k)?;
-match key {
-Some(key) => group.iter().find(|&&p| self.edges[p as usize].key == key).map(|&p| p as usize),
-None => group.first().map(|&p| p as usize), } }
-pub fn push_edge(&mut self, edge: Edge) { self.edges.push(edge);
-let pos = self.edges.len() - 1;
-let (tail, head) = (self.edges[pos].tail, self.edges[pos].head);
-let mut probe = self.edge_probe.borrow_mut(); if !probe.valid {
-return; } let mut kbuf = [0u8; 44];
-let k = edge_pair_key_into(&mut kbuf, tail, head);
-match probe.by_pair.get_mtf(&k) { Some(g) => g.push(pos as u32),
-None => { probe.by_pair.insert(&k, vec![pos as u32]); } } }
-pub fn retain_edges(&mut self, mut f: impl FnMut(&Edge) -> bool) {
-self.edges.retain(|e| f(e));
-let mut probe = self.edge_probe.borrow_mut(); probe.valid = false;
-probe.by_pair = Dict::new(); }
-pub fn add_edge(&mut self, path: &[usize], tail: NodeId, head: NodeId, key: Option<&str>) -> EdgeSlot {
-let strict = self.strict;
-let undirected = matches!(self.kind, GraphKind::Graph);
-if key.is_some() || strict {
-if let Some(i) = self.find_edge(path, tail, head, key) {
-return EdgeSlot::Existing(i); }
-if undirected && let Some(i) = self.find_edge(path, head, tail, key) {
-return EdgeSlot::Existing(i); }
-if let Some(i) = self.find_edge(&[], tail, head, key) {
-let edge = self.edges[i].clone();
-return EdgeSlot::Existing(self.install_edge_up(path, edge)); }
-if undirected && let Some(i) = self.find_edge(&[], head, tail, key) {
-let edge = self.edges[i].clone();
-return EdgeSlot::Existing(self.install_edge_up(path, edge)); } }
-if strict && self.find_edge(path, tail, head, None).is_some() {
-return EdgeSlot::Refused; } let key_owned = match key {
-Some(k) => k.to_string(), None => self.fresh_anon_name(), };
-let mut edge = Edge { tail, head, key: key_owned, attrs: AttrList::default() };
-for (n, v, html) in self.default_attrs_html(path, AttrCat::Edge) {
-edge.attrs.set_with_html(n, v, html); }
-EdgeSlot::New(self.install_edge_up(path, edge)) }
-fn install_edge_up(&mut self, path: &[usize], edge: Edge) -> usize {
-let depth = path.len();
-let (tail, head, key) = (edge.tail, edge.head, edge.key.clone());
-let g = self.subgraph_mut(path);
-if let Some(i) = g.edge_position(tail, head, Some(&key)) { return i;
-} g.push_edge(edge);
-let installed = self.subgraph(path).edges.len() - 1;
-for d in (0..depth).rev() {
-let image = self.subgraph(path).edges[installed].clone();
-let g = self.subgraph_mut(&path[..d]);
-if g.edge_position(tail, head, Some(&key)).is_some() { break; }
-g.push_edge(image); }
-        self.subgraph(path).edge_position(tail, head, Some(&key)).expect("edge was just installed at the target graph")
-}
-pub fn set_attr(&mut self, path: &[usize], cat: AttrCat, name: &str, val: &str) {
-self.set_attr_html(path, cat, name, val, false); }
-pub fn set_attr_html(&mut self, path: &[usize], cat: AttrCat, name: &str, val: &str, html: bool) -> bool {
-self.set_attr_inner(path, cat, name, val, html, true) }
-pub fn xset_attr(&mut self, path: &[usize], cat: AttrCat, name: &str, val: &str) {
-self.subgraph_mut(path).attrs.own.set_with_html(name, val, false);
-if matches!(cat, AttrCat::Graph) {
-let dict = &mut self.subgraph_mut(path).attrs.graph;
-match dict.def_mut(name) { Some(d) => d.defval = val.to_string(),
-None => dict.set_with_html(name, val, false), } } let _ = cat; }
-pub fn declare_attr(&mut self, path: &[usize], cat: AttrCat, name: &str) {
-if self.attr_def(path, cat, name).is_some() { return; }
-        self.set_attr_inner(path, cat, name, "", false, false);
-}
-fn set_attr_inner(&mut self, path: &[usize], cat: AttrCat, name: &str, val: &str, html: bool, mark_print: bool) -> bool {
-let at_root = path.is_empty(); let mut update_local = false;
-if self.subgraph(path).attrs.table(cat).def(name).is_some() {
-update_local = true;
-self.subgraph_mut(path).attrs.table_mut(cat).set_with_html(name, val, html);
-if matches!(cat, AttrCat::Graph) {
-let n_subs = self.subgraph(path).subgraphs.len();
-for i in 0..n_subs { let mut child = path.to_vec(); child.push(i);
-let pinned = self.attr(&child, AttrCat::Graph, name).unwrap_or_default().to_string();
-let pinned_html = self.subgraph(&child).attrs.own.is_html(name);
-let c = self.subgraph_mut(&child);
-if c.attrs.graph.def(name).is_none() {
-c.attrs.graph.set_with_html(name, &pinned, pinned_html); } } }
-} else if self.attr_def(path, cat, name).is_some() {
-self.subgraph_mut(path).attrs.table_mut(cat).set_with_html(name, val, html);
-} else { self.attrs.table_mut(cat).set_with_html(name, val, html);
-match cat { AttrCat::Graph => { for sub in self.all_graph_paths() {
-self.subgraph_mut(&sub).attrs.own.set_with_html(name, val, html); }
-} AttrCat::Node => { for i in 0..self.node_table.len() {
-self.node_table[i].attrs.set_with_html(name, val, html); } }
-AttrCat::Edge => { for sub in self.all_graph_paths() {
-for i in 0..self.subgraph(&sub).edges.len() {
-self.subgraph_mut(&sub).edges[i].attrs.set_with_html(name, val, html);
-} } } } if matches!(cat, AttrCat::Graph) && !path.is_empty() {
-self.subgraph_mut(path).attrs.graph.set_with_html(name, val, html);
-} } if matches!(cat, AttrCat::Graph) {
-self.subgraph_mut(path).attrs.own.set_with_html(name, val, html); }
-if mark_print && at_root {
-self.attrs.table_mut(cat).mark_print(name, true); } update_local }
-pub fn attr_def(&self, path: &[usize], cat: AttrCat, name: &str) -> Option<&AttrDef> {
-for depth in (0..=path.len()).rev() {
-if let Some(d) = self.subgraph(&path[..depth]).attrs.table(cat).def(name) {
-return Some(d); } } None }
-pub fn default_attrs(&self, path: &[usize], cat: AttrCat) -> Vec<(&str, &str)> {
-self.default_attrs_html(path, cat).into_iter().map(|(n, v, _)| (n, v)).collect()
-}
-fn default_attrs_html(&self, path: &[usize], cat: AttrCat) -> Vec<(&str, &str, bool)> {
-let mut merged: Vec<(&str, &str, bool)> = Vec::new();
-for depth in 0..=path.len() {
-for d in self.subgraph(&path[..depth]).attrs.table(cat).iter() {
-match merged.iter_mut().find(|(n, _, _)| *n == d.name.as_str()) {
-Some(slot) => { slot.1 = d.defval.as_str(); slot.2 = d.html; }
-None => merged.push((d.name.as_str(), d.defval.as_str(), d.html)), }
-} } merged.sort_by(|a, b| a.0.cmp(b.0)); merged }
-pub fn attr(&self, path: &[usize], cat: AttrCat, name: &str) -> Option<&str> {
-match cat { AttrCat::Graph => {
-if let Some(v) = self.subgraph(path).attrs.own.get(name) {
-return Some(v); }
-self.attr_def(path, cat, name).map(|d| d.defval.as_str()) }
-AttrCat::Node | AttrCat::Edge => self.attr_def(path, cat, name).map(|d| d.defval.as_str()),
-} } pub fn copy_own_attrs(&mut self, from: &[usize], to: &[usize]) {
-let defs: Vec<(String, String, bool)> = self.subgraph(from).attrs.own.iter().map(|d| (d.name.clone(), d.defval.clone(), d.html)).collect();
-let target = self.subgraph_mut(to); for (name, val, html) in defs {
-if html { target.attrs.own.set_html(&name, &val); } else {
-target.attrs.own.set(&name, &val); } } }
-pub fn node_attr(&self, id: NodeId, name: &str) -> Option<&str> {
-self.node_table[id].attrs.get(name) }
-pub fn set_node_attr(&mut self, id: NodeId, name: &str, val: &str) -> bool {
-self.set_node_attr_html(id, name, val, false) }
-pub fn set_node_attr_html(&mut self, id: NodeId, name: &str, val: &str, html: bool) -> bool {
-if self.attrs.node.def(name).is_none() { return false; }
-let node = &mut self.node_table[id]; if html {
-node.attrs.set_html(name, val); } else { node.attrs.set(name, val);
-} true }
-pub fn edge_attr(&self, path: &[usize], idx: usize, name: &str) -> Option<&str> {
-self.subgraph(path).edges[idx].attrs.get(name) }
-pub fn set_edge_attr(&mut self, path: &[usize], idx: usize, name: &str, val: &str) -> bool {
-self.set_edge_attr_html(path, idx, name, val, false) }
-pub fn set_edge_attr_html(&mut self, path: &[usize], idx: usize, name: &str, val: &str, html: bool) -> bool {
-if self.attrs.edge.def(name).is_none() { return false; }
-let (tail, head, key) = { let e = &self.subgraph(path).edges[idx];
-(e.tail, e.head, e.key.clone()) };
-self.set_edge_attr_rec(tail, head, &key, name, val, html); true }
-fn set_edge_attr_rec(&mut self, tail: NodeId, head: NodeId, key: &str, name: &str, val: &str, html: bool) {
-if let Some(i) = self.edge_position(tail, head, Some(key)) {
-if html { self.edges[i].attrs.set_html(name, val); } else {
-self.edges[i].attrs.set(name, val); } }
-for i in 0..self.subgraphs.len() {
-self.subgraphs[i].set_edge_attr_rec(tail, head, key, name, val, html);
-} } fn fresh_anon_name(&mut self) -> String { self.anon_seq += 1;
-        format!("{LOCAL_NAME_PREFIX}{}", self.anon_seq)
-} pub fn all_graph_paths(&self) -> Vec<Vec<usize>> {
-fn walk(g: &Graph, prefix: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
-out.push(prefix.clone());
-for (i, s) in g.subgraphs.iter().enumerate() { prefix.push(i);
-walk(s, prefix, out); prefix.pop(); } } let mut out = Vec::new();
-walk(self, &mut Vec::new(), &mut out); out } }
+parent_graph.subgraphs.len() - 1 } pub fn node(&self, id: NodeId) -> &Node { &self.node_table[id] } pub fn node_mut(&mut self, id: NodeId) -> &mut Node { &mut self.node_table[id] }
+pub fn iter_nodes(&self) -> impl Iterator<Item = (NodeId, &Node)> { self.node_table.iter().enumerate() } pub fn iter_live_nodes(&self) -> impl Iterator<Item = (NodeId, &Node)> {
+self.node_table.iter().enumerate().filter(|(_, n)| self.nodes.contains_key(&id_key(&n.name, n.html))) } pub fn node_live(&self) -> Vec<bool> { let mut live = vec![false; self.node_table.len()];
+for (id, _) in self.iter_live_nodes() { live[id] = true; } live } pub fn n_nodes(&self) -> usize { self.node_table.len() } pub fn truncate_nodes(&mut self, n: usize) { debug_assert!(n <= self.node_table.len());
+self.node_table.truncate(n); } pub fn delete_node_everywhere(&mut self, id: NodeId) { let name = self.node_table[id].name.clone(); self.del_node_rec(&mut Vec::new(), &name, id); }
+fn del_node_rec(&mut self, path: &mut Vec<usize>, name: &str, id: NodeId) { { let level = self.subgraph_mut(path); level.nodes.remove(name); level.edges.retain(|e| e.tail != id && e.head != id);
+self.edge_probe.borrow_mut().valid = false; } for i in 0..self.subgraph(path).subgraphs.len() { path.push(i); self.del_node_rec(path, name, id); path.pop(); } } pub fn delete_subgraph_at(&mut self, path: &[usize]) {
+debug_assert!(!path.is_empty(), "the root is not deletable"); let (parent, last) = path.split_at(path.len() - 1); self.subgraph_mut(parent).subgraphs.remove(last[0]); }
+pub fn iter_local_nodes(&self, path: &[usize]) -> impl Iterator<Item = (NodeId, &Node)> + '_ { let scope = self.subgraph(path);
+self.node_table.iter().enumerate().filter(move |(_, n)| scope.nodes.contains_key(&id_key(&n.name, n.html))) } pub fn node_key(&self, id: NodeId) -> std::borrow::Cow<'_, str> {
+let n = &self.node_table[id]; id_key(&n.name, n.html) } pub fn install_node(&mut self, path: &[usize], id: NodeId) { let key = self.node_key(id).into_owned(); self.subgraph_mut(path).nodes.insert(&key, id); }
+pub fn lookup_node(&mut self, path: &[usize], name: &str) -> Option<NodeId> { self.lookup_node_html(path, name, false) } pub fn lookup_node_html(&mut self, path: &[usize], name: &str, html: bool) -> Option<NodeId> {
+let key = id_key(name, html); if let Some(id) = self.subgraph_mut(path).nodes.get_mtf(&key) { return Some(*id); } for depth in (0..path.len()).rev() {
+if let Some(id) = self.subgraph_mut(&path[..depth]).nodes.get_mtf(&key) { let id = *id; for d in (depth + 1..=path.len()).rev() { self.subgraph_mut(&path[..d]).nodes.insert(&key, id); } return Some(id); } } None }
+pub fn add_node(&mut self, path: &[usize], name: &str) -> NodeId { self.add_node_html(path, name, false) } pub fn add_node_html(&mut self, path: &[usize], name: &str, html: bool) -> NodeId {
+if let Some(id) = self.lookup_node_html(path, name, html) { return id; } let key = id_key(name, html); let mut node = Node { name: name.to_string(), html, attrs: AttrList::default() };
+for (n, v, html) in self.default_attrs_html(path, AttrCat::Node) { node.attrs.set_with_html(n, v, html); } let id = self.node_table.len(); self.node_table.push(node); for depth in (0..=path.len()).rev() {
+self.subgraph_mut(&path[..depth]).nodes.insert(&key, id); } id } pub fn find_edge(&self, path: &[usize], tail: NodeId, head: NodeId, key: Option<&str>) -> Option<usize> {
+self.subgraph(path).edge_position(tail, head, key) } fn edge_position(&self, tail: NodeId, head: NodeId, key: Option<&str>) -> Option<usize> { let mut kbuf = [0u8; 44]; let k = edge_pair_key_into(&mut kbuf, tail, head);
+let mut probe = self.edge_probe.borrow_mut(); if !probe.valid { probe.by_pair = Dict::new(); let mut pkbuf = [0u8; 44]; for (i, e) in self.edges.iter().enumerate() {
+let pk = edge_pair_key_into(&mut pkbuf, e.tail, e.head); match probe.by_pair.get_mtf(&pk) { Some(g) => g.push(i as u32), None => { probe.by_pair.insert(&pk, vec![i as u32]); } } }
+probe.valid = true; } let group = probe.by_pair.get(&k)?; match key { Some(key) => group.iter().find(|&&p| self.edges[p as usize].key == key).map(|&p| p as usize), None => group.first().map(|&p| p as usize), } }
+pub fn push_edge(&mut self, edge: Edge) { self.edges.push(edge); let pos = self.edges.len() - 1; let (tail, head) = (self.edges[pos].tail, self.edges[pos].head);
+let mut probe = self.edge_probe.borrow_mut(); if !probe.valid { return; } let mut kbuf = [0u8; 44]; let k = edge_pair_key_into(&mut kbuf, tail, head); match probe.by_pair.get_mtf(&k) { Some(g) => g.push(pos as u32),
+None => { probe.by_pair.insert(&k, vec![pos as u32]); } } } pub fn retain_edges(&mut self, mut f: impl FnMut(&Edge) -> bool) { self.edges.retain(|e| f(e));
+let mut probe = self.edge_probe.borrow_mut(); probe.valid = false; probe.by_pair = Dict::new(); } pub fn add_edge(&mut self, path: &[usize], tail: NodeId, head: NodeId, key: Option<&str>) -> EdgeSlot {
+let strict = self.strict; let undirected = matches!(self.kind, GraphKind::Graph); if key.is_some() || strict { if let Some(i) = self.find_edge(path, tail, head, key) { return EdgeSlot::Existing(i); }
+if undirected && let Some(i) = self.find_edge(path, head, tail, key) { return EdgeSlot::Existing(i); } if let Some(i) = self.find_edge(&[], tail, head, key) { let edge = self.edges[i].clone();
+return EdgeSlot::Existing(self.install_edge_up(path, edge)); } if undirected && let Some(i) = self.find_edge(&[], head, tail, key) { let edge = self.edges[i].clone();
+return EdgeSlot::Existing(self.install_edge_up(path, edge)); } } if strict && self.find_edge(path, tail, head, None).is_some() { return EdgeSlot::Refused; } let key_owned = match key {
+Some(k) => k.to_string(), None => self.fresh_anon_name(), }; let mut edge = Edge { tail, head, key: key_owned, attrs: AttrList::default() }; for (n, v, html) in self.default_attrs_html(path, AttrCat::Edge) {
+edge.attrs.set_with_html(n, v, html); } EdgeSlot::New(self.install_edge_up(path, edge)) } fn install_edge_up(&mut self, path: &[usize], edge: Edge) -> usize { let depth = path.len();
+let (tail, head, key) = (edge.tail, edge.head, edge.key.clone()); let g = self.subgraph_mut(path); if let Some(i) = g.edge_position(tail, head, Some(&key)) { return i; } g.push_edge(edge);
+let installed = self.subgraph(path).edges.len() - 1; for d in (0..depth).rev() { let image = self.subgraph(path).edges[installed].clone(); let g = self.subgraph_mut(&path[..d]);
+if g.edge_position(tail, head, Some(&key)).is_some() { break; } g.push_edge(image); } self.subgraph(path).edge_position(tail, head, Some(&key)).expect("edge was just installed at the target graph") }
+pub fn set_attr(&mut self, path: &[usize], cat: AttrCat, name: &str, val: &str) { self.set_attr_html(path, cat, name, val, false); }
+pub fn set_attr_html(&mut self, path: &[usize], cat: AttrCat, name: &str, val: &str, html: bool) -> bool { self.set_attr_inner(path, cat, name, val, html, true) }
+pub fn xset_attr(&mut self, path: &[usize], cat: AttrCat, name: &str, val: &str) { self.subgraph_mut(path).attrs.own.set_with_html(name, val, false); if matches!(cat, AttrCat::Graph) {
+let dict = &mut self.subgraph_mut(path).attrs.graph; match dict.def_mut(name) { Some(d) => d.defval = val.to_string(), None => dict.set_with_html(name, val, false), } } let _ = cat; }
+pub fn declare_attr(&mut self, path: &[usize], cat: AttrCat, name: &str) { if self.attr_def(path, cat, name).is_some() { return; } self.set_attr_inner(path, cat, name, "", false, false); }
+fn set_attr_inner(&mut self, path: &[usize], cat: AttrCat, name: &str, val: &str, html: bool, mark_print: bool) -> bool { let at_root = path.is_empty(); let mut update_local = false;
+if self.subgraph(path).attrs.table(cat).def(name).is_some() { update_local = true; self.subgraph_mut(path).attrs.table_mut(cat).set_with_html(name, val, html); if matches!(cat, AttrCat::Graph) {
+let n_subs = self.subgraph(path).subgraphs.len(); for i in 0..n_subs { let mut child = path.to_vec(); child.push(i); let pinned = self.attr(&child, AttrCat::Graph, name).unwrap_or_default().to_string();
+let pinned_html = self.subgraph(&child).attrs.own.is_html(name); let c = self.subgraph_mut(&child); if c.attrs.graph.def(name).is_none() { c.attrs.graph.set_with_html(name, &pinned, pinned_html); } } }
+} else if self.attr_def(path, cat, name).is_some() { self.subgraph_mut(path).attrs.table_mut(cat).set_with_html(name, val, html); } else { self.attrs.table_mut(cat).set_with_html(name, val, html);
+match cat { AttrCat::Graph => { for sub in self.all_graph_paths() { self.subgraph_mut(&sub).attrs.own.set_with_html(name, val, html); } } AttrCat::Node => { for i in 0..self.node_table.len() {
+self.node_table[i].attrs.set_with_html(name, val, html); } } AttrCat::Edge => { for sub in self.all_graph_paths() { for i in 0..self.subgraph(&sub).edges.len() {
+self.subgraph_mut(&sub).edges[i].attrs.set_with_html(name, val, html); } } } } if matches!(cat, AttrCat::Graph) && !path.is_empty() { self.subgraph_mut(path).attrs.graph.set_with_html(name, val, html);
+} } if matches!(cat, AttrCat::Graph) { self.subgraph_mut(path).attrs.own.set_with_html(name, val, html); } if mark_print && at_root { self.attrs.table_mut(cat).mark_print(name, true); } update_local }
+pub fn attr_def(&self, path: &[usize], cat: AttrCat, name: &str) -> Option<&AttrDef> { for depth in (0..=path.len()).rev() { if let Some(d) = self.subgraph(&path[..depth]).attrs.table(cat).def(name) {
+return Some(d); } } None } pub fn default_attrs(&self, path: &[usize], cat: AttrCat) -> Vec<(&str, &str)> { self.default_attrs_html(path, cat).into_iter().map(|(n, v, _)| (n, v)).collect() }
+fn default_attrs_html(&self, path: &[usize], cat: AttrCat) -> Vec<(&str, &str, bool)> { let mut merged: Vec<(&str, &str, bool)> = Vec::new(); for depth in 0..=path.len() {
+for d in self.subgraph(&path[..depth]).attrs.table(cat).iter() { match merged.iter_mut().find(|(n, _, _)| *n == d.name.as_str()) { Some(slot) => { slot.1 = d.defval.as_str(); slot.2 = d.html; }
+None => merged.push((d.name.as_str(), d.defval.as_str(), d.html)), } } } merged.sort_by(|a, b| a.0.cmp(b.0)); merged } pub fn attr(&self, path: &[usize], cat: AttrCat, name: &str) -> Option<&str> {
+match cat { AttrCat::Graph => { if let Some(v) = self.subgraph(path).attrs.own.get(name) { return Some(v); } self.attr_def(path, cat, name).map(|d| d.defval.as_str()) }
+AttrCat::Node | AttrCat::Edge => self.attr_def(path, cat, name).map(|d| d.defval.as_str()), } } pub fn copy_own_attrs(&mut self, from: &[usize], to: &[usize]) {
+let defs: Vec<(String, String, bool)> = self.subgraph(from).attrs.own.iter().map(|d| (d.name.clone(), d.defval.clone(), d.html)).collect(); let target = self.subgraph_mut(to); for (name, val, html) in defs {
+if html { target.attrs.own.set_html(&name, &val); } else { target.attrs.own.set(&name, &val); } } } pub fn node_attr(&self, id: NodeId, name: &str) -> Option<&str> { self.node_table[id].attrs.get(name) }
+pub fn set_node_attr(&mut self, id: NodeId, name: &str, val: &str) -> bool { self.set_node_attr_html(id, name, val, false) } pub fn set_node_attr_html(&mut self, id: NodeId, name: &str, val: &str, html: bool) -> bool {
+if self.attrs.node.def(name).is_none() { return false; } let node = &mut self.node_table[id]; if html { node.attrs.set_html(name, val); } else { node.attrs.set(name, val); } true }
+pub fn edge_attr(&self, path: &[usize], idx: usize, name: &str) -> Option<&str> { self.subgraph(path).edges[idx].attrs.get(name) }
+pub fn set_edge_attr(&mut self, path: &[usize], idx: usize, name: &str, val: &str) -> bool { self.set_edge_attr_html(path, idx, name, val, false) }
+pub fn set_edge_attr_html(&mut self, path: &[usize], idx: usize, name: &str, val: &str, html: bool) -> bool { if self.attrs.edge.def(name).is_none() { return false; }
+let (tail, head, key) = { let e = &self.subgraph(path).edges[idx]; (e.tail, e.head, e.key.clone()) }; self.set_edge_attr_rec(tail, head, &key, name, val, html); true }
+fn set_edge_attr_rec(&mut self, tail: NodeId, head: NodeId, key: &str, name: &str, val: &str, html: bool) { if let Some(i) = self.edge_position(tail, head, Some(key)) {
+if html { self.edges[i].attrs.set_html(name, val); } else { self.edges[i].attrs.set(name, val); } } for i in 0..self.subgraphs.len() { self.subgraphs[i].set_edge_attr_rec(tail, head, key, name, val, html);
+} } fn fresh_anon_name(&mut self) -> String { self.anon_seq += 1; format!("{LOCAL_NAME_PREFIX}{}", self.anon_seq) } pub fn all_graph_paths(&self) -> Vec<Vec<usize>> {
+fn walk(g: &Graph, prefix: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) { out.push(prefix.clone()); for (i, s) in g.subgraphs.iter().enumerate() { prefix.push(i);
+walk(s, prefix, out); prefix.pop(); } } let mut out = Vec::new(); walk(self, &mut Vec::new(), &mut out); out } }

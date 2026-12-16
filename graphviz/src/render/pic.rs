@@ -1,87 +1,24 @@
 //! -Tpic -- port of plugin/core/gvrender_core_pic.c.
-use std::io; use crate::cgraph::model::Graph;
-use crate::common::shape::Pt; use crate::common::textspan::Font;
-use crate::render::devfmt; use crate::render::fmt::fmt_f;
-use crate::rich::{PageInfo, Prim, RichResult};
-const FONTTAB: &[(&str, &str)] = &[
-    ("AvantGarde-Demi", "AB"),
-    ("AvantGarde-BookOblique", "AI"),
-    ("AvantGarde-Book", "AR"),
-    ("AvantGarde-DemiOblique", "AX"),
-    ("Times-Bold", "B "),
-    ("Times-BoldItalic", "BI"),
-    ("Courier-Bold", "CB"),
-    ("Courier", "CO"),
-    ("Courier-BoldOblique", "CX"),
-    ("Helvetica", "H "),
-    ("Helvetica-Bold", "HB"),
-    ("Helvetica-Oblique", "HI"),
-    ("Helvetica-BoldOblique", "HX"),
-    ("Helvetica-Narrow-Bold", "Hb"),
-    ("Helvetica-Narrow-Oblique", "Hi"),
-    ("Helvetica-Narrow", "Hr"),
-    ("Helvetica-Narrow-BoldOblique", "Hx"),
-    ("Times-Italic", "I "),
-    ("Bookman-Demi", "KB"),
-    ("Bookman-LightItalic", "KI"),
-    ("Bookman-Light", "KR"),
-    ("Bookman-DemiItalic", "KX"),
-    ("NewCenturySchlbk-Bold", "NB"),
-    ("NewCenturySchlbk-Italic", "NI"),
-    ("NewCenturySchlbk-Roman", "NR"),
-    ("NewCenturySchlbk-BoldItalic", "NX"),
-    ("Palatino-Roman", "PA"),
-    ("Palatino-Bold", "PB"),
-    ("Palatino-Italic", "PI"),
-    ("Palatino-BoldItalic", "PX"),
-    ("Times-Roman", "R "),
-    ("Symbol", "S "),
-    ("ZapfDingbats", "ZD"),
-]; struct Pic<'a> { out: Vec<u8>, page: &'a PageInfo,
-cached_name: Option<String>, cached_size: Option<f64>, error: bool,
-}
-pub fn render_pic(graph: &Graph, rich: &RichResult, w: &mut dyn io::Write) -> io::Result<bool> {
-if let Some(why) = &rich.boundary {
-return Err(io::Error::other(why.clone())); }
-let mut p = Pic { out: Vec::new(), page: &rich.page, cached_name: None, cached_size: None, error: false };
-if let Some(c) = &rich.comment { p.comment(c); }
-p.begin_graph(graph); if !rich.layers.is_empty() { p.begin_page();
-for prim in &rich.prims { p.prim(prim); } p.end_page(); }
-p.end_graph(); w.write_all(&p.out)?; Ok(p.error) } impl Pic<'_> {
-fn comment(&mut self, s: &str) {
-        self.out.extend_from_slice(b"#  ");
-devfmt::push_latin1(&mut self.out, s);
-        self.out.push(b'\n');
-} fn begin_graph(&mut self, graph: &Graph) {
-        self.out.extend_from_slice(b".\\\"  Creator: graphviz version ");
-self.out.extend_from_slice(crate::VERSION.as_bytes());
-        self.out.extend_from_slice(b" (");
-self.out.extend_from_slice(crate::BUILD_DATE.as_bytes());
-        self.out.extend_from_slice(b")\n.\\\"  Title: ");
-devfmt::push_latin1(&mut self.out, &graph.name);
-        self.out.extend_from_slice(b"\n.\\\"  save point size and font\n.nr .S \\n(.s\n.nr DF \\n(.f\n");
-} fn end_graph(&mut self) {
-        self.out.extend_from_slice(b".\\\"  restore point size and font\n.ps \\n(.S\n.ft \\n(DF\n");
-} fn fontscale(&self) -> f64 { let pbr = self.page.page_bb;
-let mut height = devfmt::ps2inch((pbr.1.1 - pbr.0.1) as f64);
-let mut width = devfmt::ps2inch((pbr.1.0 - pbr.0.0) as f64);
-if self.page.rotation == 90 {
-std::mem::swap(&mut width, &mut height); }
-let fontscale = if width > 0.0 { let mut f = width.log10();
-f += 3.0 - (f as i32) as f64; f } else { 3.0 };
-10f64.powf(fontscale) } fn begin_page(&mut self) {
-if self.page.rotation != 0 && self.page.rotation != 90 {
-            crate::common::warn_stderr("dot pic plugin: rotation unsupported\n");
-} let pbr = self.page.page_bb;
-let mut height = devfmt::ps2inch((pbr.1.1 - pbr.0.1) as f64);
-let mut width = devfmt::ps2inch((pbr.1.0 - pbr.0.0) as f64);
-if self.page.rotation == 90 {
-std::mem::swap(&mut width, &mut height); }
-let fontscale = self.fontscale();
-        self.out.extend_from_slice(format!(".PS {} {}\n", fmt_f(width, 5), fmt_f(height, 5)).as_bytes());
-        self.out.extend_from_slice(b"#  to change drawing size, multiply the width and height on the .PS line above and the number on the two lines below (rounded to the nearest integer) by a scale factor\n");
-        self.out.extend_from_slice(format!(".nr SF {}\nscalethickness = {}\n", fmt_f(fontscale, 0), fmt_f(fontscale, 0)).as_bytes());
-self.out.extend_from_slice(
+use std::io; use crate::cgraph::model::Graph; use crate::common::shape::Pt; use crate::common::textspan::Font; use crate::render::devfmt; use crate::render::fmt::fmt_f; use crate::rich::{PageInfo, Prim, RichResult};
+const FONTTAB: &[(&str, &str)] = &[ ("AvantGarde-Demi", "AB"), ("AvantGarde-BookOblique", "AI"), ("AvantGarde-Book", "AR"), ("AvantGarde-DemiOblique", "AX"), ("Times-Bold", "B "), ("Times-BoldItalic", "BI"),
+("Courier-Bold", "CB"), ("Courier", "CO"), ("Courier-BoldOblique", "CX"), ("Helvetica", "H "), ("Helvetica-Bold", "HB"), ("Helvetica-Oblique", "HI"), ("Helvetica-BoldOblique", "HX"), ("Helvetica-Narrow-Bold", "Hb"),
+("Helvetica-Narrow-Oblique", "Hi"), ("Helvetica-Narrow", "Hr"), ("Helvetica-Narrow-BoldOblique", "Hx"), ("Times-Italic", "I "), ("Bookman-Demi", "KB"), ("Bookman-LightItalic", "KI"), ("Bookman-Light", "KR"),
+("Bookman-DemiItalic", "KX"), ("NewCenturySchlbk-Bold", "NB"), ("NewCenturySchlbk-Italic", "NI"), ("NewCenturySchlbk-Roman", "NR"), ("NewCenturySchlbk-BoldItalic", "NX"), ("Palatino-Roman", "PA"),
+("Palatino-Bold", "PB"), ("Palatino-Italic", "PI"), ("Palatino-BoldItalic", "PX"), ("Times-Roman", "R "), ("Symbol", "S "), ("ZapfDingbats", "ZD"), ]; struct Pic<'a> { out: Vec<u8>, page: &'a PageInfo,
+cached_name: Option<String>, cached_size: Option<f64>, error: bool, } pub fn render_pic(graph: &Graph, rich: &RichResult, w: &mut dyn io::Write) -> io::Result<bool> { if let Some(why) = &rich.boundary {
+return Err(io::Error::other(why.clone())); } let mut p = Pic { out: Vec::new(), page: &rich.page, cached_name: None, cached_size: None, error: false }; if let Some(c) = &rich.comment { p.comment(c); }
+p.begin_graph(graph); if !rich.layers.is_empty() { p.begin_page(); for prim in &rich.prims { p.prim(prim); } p.end_page(); } p.end_graph(); w.write_all(&p.out)?; Ok(p.error) } impl Pic<'_> {
+fn comment(&mut self, s: &str) { self.out.extend_from_slice(b"#  "); devfmt::push_latin1(&mut self.out, s); self.out.push(b'\n'); } fn begin_graph(&mut self, graph: &Graph) {
+self.out.extend_from_slice(b".\\\"  Creator: graphviz version "); self.out.extend_from_slice(crate::VERSION.as_bytes()); self.out.extend_from_slice(b" ("); self.out.extend_from_slice(crate::BUILD_DATE.as_bytes());
+self.out.extend_from_slice(b")\n.\\\"  Title: "); devfmt::push_latin1(&mut self.out, &graph.name); self.out.extend_from_slice(b"\n.\\\"  save point size and font\n.nr .S \\n(.s\n.nr DF \\n(.f\n");
+} fn end_graph(&mut self) { self.out.extend_from_slice(b".\\\"  restore point size and font\n.ps \\n(.S\n.ft \\n(DF\n"); } fn fontscale(&self) -> f64 { let pbr = self.page.page_bb;
+let mut height = devfmt::ps2inch((pbr.1.1 - pbr.0.1) as f64); let mut width = devfmt::ps2inch((pbr.1.0 - pbr.0.0) as f64); if self.page.rotation == 90 { std::mem::swap(&mut width, &mut height); }
+let fontscale = if width > 0.0 { let mut f = width.log10(); f += 3.0 - (f as i32) as f64; f } else { 3.0 }; 10f64.powf(fontscale) } fn begin_page(&mut self) { if self.page.rotation != 0 && self.page.rotation != 90 {
+crate::common::warn_stderr("dot pic plugin: rotation unsupported\n"); } let pbr = self.page.page_bb; let mut height = devfmt::ps2inch((pbr.1.1 - pbr.0.1) as f64);
+let mut width = devfmt::ps2inch((pbr.1.0 - pbr.0.0) as f64); if self.page.rotation == 90 { std::mem::swap(&mut width, &mut height); } let fontscale = self.fontscale();
+self.out.extend_from_slice(format!(".PS {} {}\n", fmt_f(width, 5), fmt_f(height, 5)).as_bytes());
+self.out.extend_from_slice(b"#  to change drawing size, multiply the width and height on the .PS line above and the number on the two lines below (rounded to the nearest integer) by a scale factor\n");
+self.out.extend_from_slice(format!(".nr SF {}\nscalethickness = {}\n", fmt_f(fontscale, 0), fmt_f(fontscale, 0)).as_bytes()); self.out.extend_from_slice(
             b"#  don't change anything below this line in this drawing\n\
 #  non-fatal run-time pic version determination, version 2\n\
 boxrad=2.0 #  will be reset to 0.0 by gpic only\n\
@@ -122,70 +59,24 @@ linethick = 0; oldlinethick = linethick\n\
 #  .PS w/o args causes GNU pic to scale drawing to fit 8.5x11 paper; DWB does not\n\
 #  maxpsht and maxpswid have no meaning in DWB 2.0, set page boundaries in gpic and in 10th Edition\n\
 #  maxpsht and maxpswid are predefined to 11.0 and 8.5 in gpic\n",
-);
-        self.out.extend_from_slice(format!("maxpsht = {}\nmaxpswid = {}\n", fmt_f(height, 6), fmt_f(width, 6)).as_bytes());
-        self.out.extend_from_slice(b"Dot: [\ndefine attrs0 % %; define unfilled % %; define rounded % %; define diagonals % %\n");
-} fn end_page(&mut self) {
-        self.out.extend_from_slice(b"]\n.PE\n");
-} fn fontname(&mut self, name: &str) -> String {
-if let Some((_, code)) = FONTTAB.iter().find(|(n, _)| *n == name) {
-return (*code).to_string(); } self.error = true;
-        crate::common::err_stderr(&format!("dot pic plugin: {name} is not a troff font\n"));
-        match name.rfind('-') {
-Some(i) => self.fontname(&name[..i]),
-            None => "R".to_string(),
-} } fn prim(&mut self, prim: &Prim) { match prim {
-Prim::Group { children, .. } | Prim::Anchor { children, .. } => {
-for c in children { self.prim(c); } }
-Prim::Comment(s) => self.comment(s),
-Prim::Ellipse { p0, p1, filled, .. } => self.ellipse(*p0, *p1, *filled),
-Prim::Polygon { pts, .. } => self.ptarray(pts, true),
-Prim::Polyline { pts, .. } => self.ptarray(pts, false),
-Prim::Path { pts, .. } => self.bezier(pts),
-Prim::Text { pos, just, text, font, width, yoffset_centerline, .. } => self.textspan(*pos, *just, text, font, *width, *yoffset_centerline),
-_ => {} } }
-fn textspan(&mut self, pos: Pt, just: char, text: &str, font: &Font, width: f64, yoffset_centerline: f64) {
-let mut p = self.page.ptf((pos.0, pos.1 - yoffset_centerline), false);
-match just {
-            'l' => {}
-            'r' => p.0 -= width,
-_ => p.0 -= width / 2.0, } p.1 += font.size / (3.0 * 72.0);
-p.0 += width / (2.0 * 72.0);
-if self.cached_name.as_deref() != Some(font.name.as_str()) {
-let code = self.fontname(&font.name);
-            self.out.extend_from_slice(format!(".ft {code}\n").as_bytes());
-self.cached_name = Some(font.name.clone()); }
-let sz = font.size.max(1.0);
-if self.cached_size.is_none_or(|s| (sz - s).abs() > 0.5) {
-let fontscale = self.fontscale();
-            self.out.extend_from_slice(format!(".ps {}*\\n(SFu/{}u\n", fmt_f(sz, 0), fmt_f(fontscale, 0)).as_bytes());
-self.cached_size = Some(sz); }
-        self.out.push(b'"');
-devfmt::puts_nonascii(&mut self.out, text);
-        self.out.extend_from_slice(format!("\" at ({},{});\n", fmt_f(p.0, 5), fmt_f(p.1, 5)).as_bytes());
-} fn ellipse(&mut self, p0: Pt, p1: Pt, filled: bool) {
-let a0 = self.page.ptf(p0, false);
-let a1 = self.page.ptf(p1, false);
-        self.out.extend_from_slice(format!("ellipse attrs0 {}wid {} ht {} at ({},{});\n", if filled { "fill " } else { "" }, fmt_f(devfmt::ps2inch(2.0 * (a1.0 - a0.0)), 5), fmt_f(devfmt::ps2inch(2.0 * (a1.1 - a0.1)), 5), fmt_f(devfmt::ps2inch(a0.0), 5), fmt_f(devfmt::ps2inch(a0.1), 5)).as_bytes());
-} fn bezier(&mut self, pts: &[Pt]) {
-let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, false)).collect();
-        self.out.extend_from_slice(format!("move to ({}, {})", fmt_f(pts[0].0, 0), fmt_f(pts[0].1, 0)).as_bytes());
-let mut v = [pts[0]; 4]; let mut i = 0usize;
-while i + 3 < pts.len() { v[0] = v[3];
-v[1..=3].copy_from_slice(&pts[i + 1..=i + 3]); for step in 1..=6 {
-let pf = bezier_point(&v, step as f64 / 6.0);
-                let _ = std::io::Write::write_fmt(&mut self.out, format_args!("; spline to ({}, {})", fmt_f(pf.0, 0), fmt_f(pf.1, 0)));
-} i += 3; }
-        self.out.push(b'\n');
-} fn ptarray(&mut self, pts: &[Pt], close: bool) {
-let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, false)).collect();
-for (i, p) in pts.iter().enumerate() { if i == 0 {
-                let _ = std::io::Write::write_fmt(&mut self.out, format_args!("move to ({}, {})", fmt_f(p.0, 0), fmt_f(p.1, 0)));
-} else {
-                let _ = std::io::Write::write_fmt(&mut self.out, format_args!("; line to ({}, {})", fmt_f(p.0, 0), fmt_f(p.1, 0)));
-} } if close {
-            self.out.extend_from_slice(format!("; line to ({}, {})", fmt_f(pts[0].0, 0), fmt_f(pts[0].1, 0)).as_bytes());
-}
-        self.out.push(b'\n');
-} } fn bezier_point(v: &[Pt; 4], t: f64) -> Pt {
-crate::render::bezier_at(v, t) }
+); self.out.extend_from_slice(format!("maxpsht = {}\nmaxpswid = {}\n", fmt_f(height, 6), fmt_f(width, 6)).as_bytes());
+self.out.extend_from_slice(b"Dot: [\ndefine attrs0 % %; define unfilled % %; define rounded % %; define diagonals % %\n"); } fn end_page(&mut self) { self.out.extend_from_slice(b"]\n.PE\n");
+} fn fontname(&mut self, name: &str) -> String { if let Some((_, code)) = FONTTAB.iter().find(|(n, _)| *n == name) { return (*code).to_string(); } self.error = true;
+crate::common::err_stderr(&format!("dot pic plugin: {name} is not a troff font\n")); match name.rfind('-') { Some(i) => self.fontname(&name[..i]), None => "R".to_string(),
+} } fn prim(&mut self, prim: &Prim) { match prim { Prim::Group { children, .. } | Prim::Anchor { children, .. } => { for c in children { self.prim(c); } } Prim::Comment(s) => self.comment(s),
+Prim::Ellipse { p0, p1, filled, .. } => self.ellipse(*p0, *p1, *filled), Prim::Polygon { pts, .. } => self.ptarray(pts, true), Prim::Polyline { pts, .. } => self.ptarray(pts, false),
+Prim::Path { pts, .. } => self.bezier(pts), Prim::Text { pos, just, text, font, width, yoffset_centerline, .. } => self.textspan(*pos, *just, text, font, *width, *yoffset_centerline), _ => {} } }
+fn textspan(&mut self, pos: Pt, just: char, text: &str, font: &Font, width: f64, yoffset_centerline: f64) { let mut p = self.page.ptf((pos.0, pos.1 - yoffset_centerline), false); match just { 'l' => {}
+'r' => p.0 -= width, _ => p.0 -= width / 2.0, } p.1 += font.size / (3.0 * 72.0); p.0 += width / (2.0 * 72.0); if self.cached_name.as_deref() != Some(font.name.as_str()) { let code = self.fontname(&font.name);
+self.out.extend_from_slice(format!(".ft {code}\n").as_bytes()); self.cached_name = Some(font.name.clone()); } let sz = font.size.max(1.0); if self.cached_size.is_none_or(|s| (sz - s).abs() > 0.5) {
+let fontscale = self.fontscale(); self.out.extend_from_slice(format!(".ps {}*\\n(SFu/{}u\n", fmt_f(sz, 0), fmt_f(fontscale, 0)).as_bytes()); self.cached_size = Some(sz); } self.out.push(b'"');
+devfmt::puts_nonascii(&mut self.out, text); self.out.extend_from_slice(format!("\" at ({},{});\n", fmt_f(p.0, 5), fmt_f(p.1, 5)).as_bytes()); } fn ellipse(&mut self, p0: Pt, p1: Pt, filled: bool) {
+let a0 = self.page.ptf(p0, false); let a1 = self.page.ptf(p1, false);
+self.out.extend_from_slice(format!("ellipse attrs0 {}wid {} ht {} at ({},{});\n", if filled { "fill " } else { "" }, fmt_f(devfmt::ps2inch(2.0 * (a1.0 - a0.0)), 5), fmt_f(devfmt::ps2inch(2.0 * (a1.1 - a0.1)), 5), fmt_f(devfmt::ps2inch(a0.0), 5), fmt_f(devfmt::ps2inch(a0.1), 5)).as_bytes());
+} fn bezier(&mut self, pts: &[Pt]) { let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, false)).collect(); self.out.extend_from_slice(format!("move to ({}, {})", fmt_f(pts[0].0, 0), fmt_f(pts[0].1, 0)).as_bytes());
+let mut v = [pts[0]; 4]; let mut i = 0usize; while i + 3 < pts.len() { v[0] = v[3]; v[1..=3].copy_from_slice(&pts[i + 1..=i + 3]); for step in 1..=6 { let pf = bezier_point(&v, step as f64 / 6.0);
+let _ = std::io::Write::write_fmt(&mut self.out, format_args!("; spline to ({}, {})", fmt_f(pf.0, 0), fmt_f(pf.1, 0))); } i += 3; } self.out.push(b'\n'); } fn ptarray(&mut self, pts: &[Pt], close: bool) {
+let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, false)).collect(); for (i, p) in pts.iter().enumerate() { if i == 0 {
+let _ = std::io::Write::write_fmt(&mut self.out, format_args!("move to ({}, {})", fmt_f(p.0, 0), fmt_f(p.1, 0))); } else {
+let _ = std::io::Write::write_fmt(&mut self.out, format_args!("; line to ({}, {})", fmt_f(p.0, 0), fmt_f(p.1, 0))); } } if close {
+self.out.extend_from_slice(format!("; line to ({}, {})", fmt_f(pts[0].0, 0), fmt_f(pts[0].1, 0)).as_bytes()); } self.out.push(b'\n'); } } fn bezier_point(v: &[Pt; 4], t: f64) -> Pt { crate::render::bezier_at(v, t) }
