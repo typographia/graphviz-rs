@@ -42,8 +42,8 @@ ENGINE_TOOLS = frozenset(
 # is not part of this port (future work may implement it on top of rtcl).
 BLOCKED_TOOLS = frozenset(
     """
-    tclsh gvpr gvmap gvmap.sh gv2gml gml2gv dot2gxl gxl2dot gxl2gv edgepaint
-    gvedit ccomps acyclic gvcolor gvgen gvpack mm2gv sccmap tred unflatten gc
+    tclsh gvmap gvmap.sh gv2gml gml2gv dot2gxl gxl2dot gxl2gv edgepaint
+    gvedit ccomps acyclic gvcolor gvpack mm2gv sccmap tred unflatten gc
     cluster dijkstra prune dot_builtins
     """.split()
 )
@@ -55,10 +55,6 @@ _BASELINE: dict[str, str] = {}
 # Graphviz command-line tools, shellcheck on upstream scripts).  These are
 # explicitly not-applicable rather than behavior failures of graphviz-rs.
 _NOT_APPLICABLE_PREFIXES = {
-    "tests/test_regression.py::test_2185_2": "gvpr tool not provided",
-    "tests/test_regression.py::test_2185_3": "gvpr tool not provided",
-    "tests/test_regression.py::test_2185_4": "gvpr tool not provided",
-    "tests/test_regression.py::test_2185_5": "gvpr tool not provided",
     "tests/test_regression.py::test_2331": "C plugin ABI/library test (no C ABI in port)",
     "tests/test_regression.py::test_2648": "C plugin ABI/library test (no C ABI in port)",
     "tests/test_regression.py::test_2404": "upstream gvmap.sh shellcheck lint",
@@ -158,10 +154,6 @@ def pytest_configure(config) -> None:  # noqa: ARG001 - pytest hook signature
     gvtest.compile_c = skip_c_api
     if hasattr(gvtest, "run_c"):
         gvtest.run_c = skip_c_api
-    if hasattr(gvtest, "gvpr"):
-        gvtest.gvpr = lambda *_a, **_k: pytest.skip(
-            "gvpr is not provided by graphviz-rs"
-        )
 
     for name in ("run", "run_raw"):
         if not hasattr(gvtest, name):

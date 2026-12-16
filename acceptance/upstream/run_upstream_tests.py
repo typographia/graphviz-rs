@@ -58,6 +58,10 @@ def main() -> int:
         ),
     )
     ap.add_argument("--dot", default=os.environ.get("GV_DOT", str(REPO / "target/release/dot")))
+    ap.add_argument(
+        "--gvgen",
+        default=os.environ.get("GV_GVGEN", str(REPO / "target/release/gvgen")),
+    )
     ap.add_argument("--baseline", default=str(HERE / "baseline.json"))
     ap.add_argument("--update-baseline", action="store_true")
     ap.add_argument("--write-report", default="")
@@ -86,6 +90,25 @@ def main() -> int:
         # Graphviz's `nop` executable is a pretty-printer, not a layout binary.
         shutil.copy2(HERE / "shims" / "nop", bindir / "nop")
         os.chmod(bindir / "nop", 0o755)
+        gvgen = Path(args.gvgen)
+        if gvgen.exists():
+            (bindir / "gvgen").symlink_to(gvgen.resolve())
+        else:
+            print(f"warning: gvgen binary not found at {gvgen}", file=sys.stderr)
+        # Python gvpr compatibility implementation (no binary build needed).
+        gvpr_py = REPO / "acceptance" / "python" / "gvpr.py"
+        if gvpr_py.exists():
+            import shlex
+            wrapper = bindir / "gvpr"
+            wrapper.write_text(
+                "#!/bin/sh\nexec "
+                + shlex.quote(args.python)
+                + " "
+                + shlex.quote(str(gvpr_py))
+                + ' "$@"\n',
+                encoding="utf-8",
+            )
+            os.chmod(wrapper, 0o755)
 
         result_path = td / "results.json"
         env = os.environ.copy()

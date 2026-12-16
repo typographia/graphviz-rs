@@ -5,8 +5,9 @@ pipeline in `../cross-validate/`.
 
 1. **Upstream pytest acceptance** (`upstream/`) — adapts the pinned Graphviz
    16.1.3 Python regression suite to `graphviz-rs` (unmodified upstream tests,
-   compatibility `nop` shim, engine argv[0] wrappers, explicit scope skips,
-   frozen `baseline.json`, generated `BASELINE.md`).  Run:
+   compatibility `nop` shim, engine argv[0] wrappers, `gvgen` Rust tool,
+   `gvpr` Python compatibility tool, explicit scope skips, frozen
+   `baseline.json`, generated `BASELINE.md`).  Run:
    `python3 acceptance/upstream/run_upstream_tests.py --python <venv-python>`.
    Tcl tests are explicit skips; see `tcl/README.md` for the planned
    `coreseekdev/rtcl` reuse.

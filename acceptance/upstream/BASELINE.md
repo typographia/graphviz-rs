@@ -2,7 +2,7 @@
 
 - upstream: /home/nzinfo/src.svg/graphviz-16.1.3 (16.1.3)
 - command: `python -m pytest -q -m 'not slow' tests/test_regression.py tests/test_misc.py tests/test_tools.py tests/test_examples.py tests/test_c_utils.py`
-- outcome: passed=251, known_failures=44, new_failures=0, skipped=2360, xfailed=52, xpassed=1
+- outcome: passed=2382, known_failures=45, new_failures=0, skipped=227, xfailed=53, xpassed=1
 - plugin scope skips: unsupported formats/tools, C ABI/plugin tests, Tcl (`tclsh` blocked; see ../tcl/README.md), and allocator-sensitive byte oracles
 - python gv compatibility (upstream tclpkg/gv/test.py): OK
 
@@ -44,6 +44,7 @@ REF_NONDET: C fdp derived-node edge ordering and IncVPSC splitBlocks depend on g
 - `tests/test_regression.py::test_2821[2821_0.dot]` — usershape/<IMG> embedding is an explicit unimplemented loud boundary
 - `tests/test_regression.py::test_2821[2821_1.dot]` — HTML-like label parser rejects whitespace around <IMG .../>; upstream issue 2821 whitespace acceptance gap
 - `tests/test_regression.py::test_2821[2821_2.dot]` — HTML-like label parser rejects whitespace around <IMG .../>; upstream issue 2821 whitespace acceptance gap
+- `tests/test_regression.py::test_2835` — upstream strict xfail (issue 2835); graphviz-rs clone keeps cluster attrs scoped to the subgraph, so pytest reports strict XPASS
 - `tests/test_regression.py::test_2884` — SVG _background replay on a gradient bgcolor does not emit the background fill polygon
 - `tests/test_regression.py::test_827` — runtime panic in dot conc (conc.rs index 0 on empty list) on upstream b15.gv fixture
 - `tests/test_regression.py::test_MR_5107[5107_1.svg]` — SVG user image intrinsic width/height parsing not implemented

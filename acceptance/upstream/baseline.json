@@ -41,6 +41,7 @@
     "tests/test_regression.py::test_2821[2821_0.dot]": "usershape/<IMG> embedding is an explicit unimplemented loud boundary",
     "tests/test_regression.py::test_2821[2821_1.dot]": "HTML-like label parser rejects whitespace around <IMG .../>; upstream issue 2821 whitespace acceptance gap",
     "tests/test_regression.py::test_2821[2821_2.dot]": "HTML-like label parser rejects whitespace around <IMG .../>; upstream issue 2821 whitespace acceptance gap",
+    "tests/test_regression.py::test_2835": "upstream strict xfail (issue 2835); graphviz-rs clone keeps cluster attrs scoped to the subgraph, so pytest reports strict XPASS",
     "tests/test_regression.py::test_2884": "SVG _background replay on a gradient bgcolor does not emit the background fill polygon",
     "tests/test_regression.py::test_827": "runtime panic in dot conc (conc.rs index 0 on empty list) on upstream b15.gv fixture",
     "tests/test_regression.py::test_MR_5107[5107_1.svg]": "SVG user image intrinsic width/height parsing not implemented",
