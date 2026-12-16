@@ -4526,17 +4526,15 @@ mod tests {
             let st = crate::layout::dot::dotinit::dot_layout(&mut g, &mut ctx)
                 .unwrap_or_else(|e| panic!("{src}: layout failed: {e:?}"));
             let mut port_spl: Vec<(u32, u32, Pt, Pt, Vec<Pt>)> = Vec::new();
-            for n in 0..st.n_real_nodes {
-                for e in state::root_out_edges(&st, &g, n) {
-                    if st.edge[e].edge_type == IGNORED {
-                        continue;
-                    }
-                    let Some(spl) = &st.edge[e].spl else {
-                        continue;
-                    };
-                    for bez in &spl.list {
-                        port_spl.push((bez.sflag, bez.eflag, bez.sp, bez.ep, bez.list.clone()));
-                    }
+            for e in 0..st.n_real_edges {
+                if st.edge[e].edge_type == IGNORED {
+                    continue;
+                }
+                let Some(spl) = &st.edge[e].spl else {
+                    continue;
+                };
+                for bez in &spl.list {
+                    port_spl.push((bez.sflag, bez.eflag, bez.sp, bez.ep, bez.list.clone()));
                 }
             }
             assert_eq!(
@@ -4715,36 +4713,34 @@ mod tests {
             );
         }
         let mut port_pos: Vec<String> = Vec::new();
-        for n in 0..st.n_real_nodes {
-            for e in state::root_out_edges(&st, &g, n) {
-                if st.edge[e].edge_type == IGNORED {
-                    continue;
+        for e in 0..st.n_real_edges {
+            if st.edge[e].edge_type == IGNORED {
+                continue;
+            }
+            let Some(spl) = &st.edge[e].spl else { continue };
+            for bez in &spl.list {
+                let mut out = String::new();
+                if bez.sflag != 0 {
+                    out.push_str(&format!(
+                        "s,{},{} ",
+                        fmt_g(bez.sp.0 + dx, 5),
+                        fmt_g(bez.sp.1 + dy, 5)
+                    ));
                 }
-                let Some(spl) = &st.edge[e].spl else { continue };
-                for bez in &spl.list {
-                    let mut out = String::new();
-                    if bez.sflag != 0 {
-                        out.push_str(&format!(
-                            "s,{},{} ",
-                            fmt_g(bez.sp.0 + dx, 5),
-                            fmt_g(bez.sp.1 + dy, 5)
-                        ));
-                    }
-                    if bez.eflag != 0 {
-                        out.push_str(&format!(
-                            "e,{},{} ",
-                            fmt_g(bez.ep.0 + dx, 5),
-                            fmt_g(bez.ep.1 + dy, 5)
-                        ));
-                    }
-                    for (j, p) in bez.list.iter().enumerate() {
-                        if j > 0 {
-                            out.push(' ');
-                        }
-                        out.push_str(&format!("{},{}", fmt_g(p.0 + dx, 5), fmt_g(p.1 + dy, 5)));
-                    }
-                    port_pos.push(out);
+                if bez.eflag != 0 {
+                    out.push_str(&format!(
+                        "e,{},{} ",
+                        fmt_g(bez.ep.0 + dx, 5),
+                        fmt_g(bez.ep.1 + dy, 5)
+                    ));
                 }
+                for (j, p) in bez.list.iter().enumerate() {
+                    if j > 0 {
+                        out.push(' ');
+                    }
+                    out.push_str(&format!("{},{}", fmt_g(p.0 + dx, 5), fmt_g(p.1 + dy, 5)));
+                }
+                port_pos.push(out);
             }
         }
         if port_pos.len() != c_pos.len() {
