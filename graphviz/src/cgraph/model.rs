@@ -361,6 +361,18 @@ impl Graph {
         {
             return i;
         }
+        self.create_subgraph(parent, name, name_html)
+    }
+
+    /// Append a named subgraph without scanning existing siblings for a
+    /// duplicate name.  Callers that know the name is fresh (for example
+    /// ccomps' generated `_cc_N` subgraphs) use this to stay linear in the
+    /// number of components.
+    pub fn append_subgraph(&mut self, parent: &[usize], name: &str) -> usize {
+        self.create_subgraph(parent, Some(name), false)
+    }
+
+    fn create_subgraph(&mut self, parent: &[usize], name: Option<&str>, name_html: bool) -> usize {
         let name = match name {
             Some(nm) => nm.to_string(),
             None => self.fresh_anon_name(),

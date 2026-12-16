@@ -62,6 +62,20 @@ def main() -> int:
         "--gvgen",
         default=os.environ.get("GV_GVGEN", str(REPO / "target/release/gvgen")),
     )
+    ap.add_argument(
+        "--ccomps",
+        default=os.environ.get("GV_CCOMPS", str(REPO / "target/release/ccomps")),
+    )
+    ap.add_argument(
+        "--edgepaint",
+        default=os.environ.get(
+            "GV_EDGEPAINT", str(REPO / "target/release/edgepaint")
+        ),
+    )
+    ap.add_argument(
+        "--gvmap",
+        default=os.environ.get("GV_GVMAP", str(REPO / "target/release/gvmap")),
+    )
     ap.add_argument("--baseline", default=str(HERE / "baseline.json"))
     ap.add_argument("--update-baseline", action="store_true")
     ap.add_argument("--write-report", default="")
@@ -95,6 +109,19 @@ def main() -> int:
             (bindir / "gvgen").symlink_to(gvgen.resolve())
         else:
             print(f"warning: gvgen binary not found at {gvgen}", file=sys.stderr)
+        for tool, path in (
+            ("ccomps", args.ccomps),
+            ("edgepaint", args.edgepaint),
+            ("gvmap", args.gvmap),
+        ):
+            tool_path = Path(path)
+            if tool_path.exists():
+                (bindir / tool).symlink_to(tool_path.resolve())
+            else:
+                print(
+                    f"warning: {tool} binary not found at {tool_path}",
+                    file=sys.stderr,
+                )
         # Python gvpr compatibility implementation (no binary build needed).
         gvpr_py = REPO / "acceptance" / "python" / "gvpr.py"
         if gvpr_py.exists():

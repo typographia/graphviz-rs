@@ -78,8 +78,7 @@ struct Opts {
 }
 
 fn usage(cmd: &str, to_stderr: bool) -> ! {
-    let text = USAGE.replace('%', "%");
-    let text = text.replacen("%s", cmd, 1);
+    let text = USAGE.replacen("%s", cmd, 1);
     if to_stderr {
         eprint!("{text}");
         std::process::exit(1);

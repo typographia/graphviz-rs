@@ -2,7 +2,7 @@
 
 - upstream: /home/nzinfo/src.svg/graphviz-16.1.3 (16.1.3)
 - command: `python -m pytest -q -m 'not slow' tests/test_regression.py tests/test_misc.py tests/test_tools.py tests/test_examples.py tests/test_c_utils.py`
-- outcome: passed=2382, known_failures=45, new_failures=0, skipped=227, xfailed=53, xpassed=1
+- outcome: passed=2402, known_failures=45, new_failures=0, skipped=207, xfailed=53, xpassed=1
 - plugin scope skips: unsupported formats/tools, C ABI/plugin tests, Tcl (`tclsh` blocked; see ../tcl/README.md), and allocator-sensitive byte oracles
 - python gv compatibility (upstream tclpkg/gv/test.py): OK
 

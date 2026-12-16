@@ -42,8 +42,8 @@ ENGINE_TOOLS = frozenset(
 # is not part of this port (future work may implement it on top of rtcl).
 BLOCKED_TOOLS = frozenset(
     """
-    tclsh gvmap gvmap.sh gv2gml gml2gv dot2gxl gxl2dot gxl2gv edgepaint
-    gvedit ccomps acyclic gvcolor gvpack mm2gv sccmap tred unflatten gc
+    tclsh gvmap.sh gv2gml gml2gv dot2gxl gxl2dot gxl2gv
+    gvedit acyclic gvcolor gvpack mm2gv sccmap tred unflatten gc
     cluster dijkstra prune dot_builtins
     """.split()
 )
@@ -61,7 +61,6 @@ _NOT_APPLICABLE_PREFIXES = {
     "tests/test_regression.py::test_2857_1": "cluster tool not provided",
     "tests/test_regression.py::test_2857_2": "cluster tool not provided",
     "tests/test_regression.py::test_2857_3": "cluster tool not provided",
-    "tests/test_regression.py::test_2857_4": "edgepaint tool not provided",
     "tests/test_tools.py::test_sandbox_basic": "dot_sandbox tool not provided",
     "tests/test_tools.py::test_sandbox_noop": "dot_sandbox tool not provided",
     "tests/test_tools.py::test_sandbox_render": "dot_sandbox tool not provided",
