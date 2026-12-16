@@ -1,5 +1,15 @@
 //! Full named-color table — compact transcription of ALL entries of C
-pub struct HsvRgbaColor { pub name: &'static str, pub h: u8, pub s: u8, pub v: u8, pub r: u8, pub g: u8, pub b: u8, pub a: u8, } pub const COLOR_COUNT: usize = 2515;
+pub struct HsvRgbaColor {
+    pub name: &'static str,
+    pub h: u8,
+    pub s: u8,
+    pub v: u8,
+    pub r: u8,
+    pub g: u8,
+    pub b: u8,
+    pub a: u8,
+}
+pub const COLOR_COUNT: usize = 2515;
 static COLOR_NAMES: &str = "/accent3/1|/accent3/2|/accent3/3|/accent4/1|/accent4/2|/accent4/3|/a\
 ccent4/4|/accent5/1|/accent5/2|/accent5/3|/accent5/4|/accent5/5|/acc\
 ent6/1|/accent6/2|/accent6/3|/accent6/4|/accent6/5|/accent6/6|/accen\
@@ -897,7 +907,33 @@ ffe3d7d0d02090ffebc1ffff3e96ffebc0eeee3a8cffebc0cdcd3278ffebc08b8b22\
 8b7e66ff0000ffffffffff0000f5f5f5f5ff0000bebebebeff55ffff00ff00ff0000\
 bebebebeffefb9b0b03060ffc4ddf0a020f0ff2affffffff00ff2affffffff00ff2a\
 ffeeeeee00ff2affcdcdcd00ff2aff8b8b8b00ff38c0cd9acd32ff";
-fn hex_digit(b: u8) -> u8 { match b { b'0'..=b'9' => b - b'0', b'a'..=b'f' => b - b'a' + 10, _ => 0 } } pub fn color_name(i: usize) -> &'static str {
-static OFF: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new(); let off = OFF.get_or_init(|| { let mut v = Vec::with_capacity(COLOR_COUNT + 1); v.push(0u32); let bytes = COLOR_NAMES.as_bytes();
-for (i, &b) in bytes.iter().enumerate() { if b == b'|' { v.push((i + 1) as u32); } } v }); let a = off[i] as usize; let b = off[i + 1] as usize - 1; &COLOR_NAMES[a..b] } pub fn color_rgba(i: usize) -> [u8; 4] {
-let h = COLOR_RGBA_HEX.as_bytes(); let p = i * 14; let byte = |k: usize| (hex_digit(h[p + k]) << 4) | hex_digit(h[p + k + 1]); [byte(6), byte(8), byte(10), byte(12)] }
+fn hex_digit(b: u8) -> u8 {
+    match b {
+        b'0'..=b'9' => b - b'0',
+        b'a'..=b'f' => b - b'a' + 10,
+        _ => 0,
+    }
+}
+pub fn color_name(i: usize) -> &'static str {
+    static OFF: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    let off = OFF.get_or_init(|| {
+        let mut v = Vec::with_capacity(COLOR_COUNT + 1);
+        v.push(0u32);
+        let bytes = COLOR_NAMES.as_bytes();
+        for (i, &b) in bytes.iter().enumerate() {
+            if b == b'|' {
+                v.push((i + 1) as u32);
+            }
+        }
+        v
+    });
+    let a = off[i] as usize;
+    let b = off[i + 1] as usize - 1;
+    &COLOR_NAMES[a..b]
+}
+pub fn color_rgba(i: usize) -> [u8; 4] {
+    let h = COLOR_RGBA_HEX.as_bytes();
+    let p = i * 14;
+    let byte = |k: usize| (hex_digit(h[p + k]) << 4) | hex_digit(h[p + k + 1]);
+    [byte(6), byte(8), byte(10), byte(12)]
+}

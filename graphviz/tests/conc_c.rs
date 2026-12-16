@@ -1,5 +1,6 @@
 //! Pin for the 2026-10-20 production-gate finding: a concentrated cluster
-use std::io::Write as _; use std::process::{Command, Stdio};
+use std::io::Write as _;
+use std::process::{Command, Stdio};
 const INPUT: &str = r#"digraph G28 {
   nodesep=0.58; margin=0.68; concentrate=true;
   subgraph cluster_0 { label="c0"; color=black;
@@ -23,7 +24,27 @@ const INPUT: &str = r#"digraph G28 {
   n3 -> n5 [constraint=false];
 }
 "#;
-#[test] fn concentrated_cluster_ports_do_not_index_out_of_bounds() {
-let mut child = Command::new(env!("CARGO_BIN_EXE_dot")).args(["-Kdot", "-Tsvg"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().expect("spawn dot");
-child.stdin.as_mut().expect("stdin").write_all(INPUT.as_bytes()).expect("write input"); let out = child.wait_with_output().expect("wait");
-assert_eq!(out.status.code(), Some(0), "the reference renders this graph (rc 0); stderr: {}", String::from_utf8_lossy(&out.stderr)); assert!(out.stdout.starts_with(b"<?xml"), "a full SVG is written"); }
+#[test]
+fn concentrated_cluster_ports_do_not_index_out_of_bounds() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Kdot", "-Tsvg"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn dot");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(INPUT.as_bytes())
+        .expect("write input");
+    let out = child.wait_with_output().expect("wait");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "the reference renders this graph (rc 0); stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(out.stdout.starts_with(b"<?xml"), "a full SVG is written");
+}

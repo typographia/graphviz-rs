@@ -1,59 +1,427 @@
 //! xlayout.c — the overlap-expansion phase: the static `xParams`
-use super::layout::{Component, DerivedGraph, XParams}; use super::{Fdp, ProcessStreams}; use crate::layout::{LayoutCtx, LayoutFailure}; type Pt = (f64, f64); const DFLT_OVERLAP: &str = "9:prism";
-fn wd2(dg: &DerivedGraph, n: usize, marg: &crate::layout::neato::adjust::Expand) -> f64 { if marg.do_add { dg.dn[n].width / 2.0 + marg.x } else { dg.dn[n].width * marg.x / 2.0 } }
-fn ht2(dg: &DerivedGraph, n: usize, marg: &crate::layout::neato::adjust::Expand) -> f64 { if marg.do_add { dg.dn[n].height / 2.0 + marg.y } else { dg.dn[n].height * marg.y / 2.0 } }
-fn rad(dg: &DerivedGraph, n: usize, marg: &crate::layout::neato::adjust::Expand) -> f64 { wd2(dg, n, marg).hypot(ht2(dg, n, marg)) } fn cool(x: &XParams, t: i32) -> f64 {
-x.t0 * (x.num_iters - t) as f64 / x.num_iters as f64 } fn overlap(dg: &DerivedGraph, p: usize, q: usize, marg: &crate::layout::neato::adjust::Expand) -> bool { let xdelta = (dg.dn[q].pos[0] - dg.dn[p].pos[0]).abs();
-let ydelta = (dg.dn[q].pos[1] - dg.dn[p].pos[1]).abs(); xdelta <= wd2(dg, p, marg) + wd2(dg, q, marg) && ydelta <= ht2(dg, p, marg) + ht2(dg, q, marg) }
-fn cnt_overlaps(dg: &DerivedGraph, members: &[usize], marg: &crate::layout::neato::adjust::Expand) -> i32 { let mut cnt = 0i32; for (i, &p) in members.iter().enumerate() {
-for &q in members.iter().skip(i + 1) { if overlap(dg, p, q, marg) { cnt += 1; } } } cnt } fn xinit_params(members: &[usize], xpms: &XParams) -> f64 { X_PARAMS.with(|c| { let mut x = c.borrow_mut(); x.k = xpms.k;
-x.num_iters = xpms.num_iters; x.t0 = xpms.t0; x.loopcnt = xpms.loopcnt; if xpms.c > 0.0 { x.c = xpms.c; } let k2 = x.k * x.k; if x.t0 == 0.0 { x.t0 = x.k * (members.len() as f64).sqrt() / 5.0; } k2 }) }
-fn do_rep(dg: &mut DerivedGraph, st: &Fdp, streams: &mut ProcessStreams, p: usize, q: usize, mut xdelta: f64, mut ydelta: f64, mut dist: f64, x_ov: f64, x_nonov: f64, marg: &crate::layout::neato::adjust::Expand) -> bool {
-while !(dist > 0.0) { xdelta = 5.0 - (streams.rand.rand() % 10) as f64; ydelta = 5.0 - (streams.rand.rand() % 10) as f64; dist = xdelta.hypot(ydelta); } let ov = overlap(dg, p, q, marg);
-let mut force = if ov { x_ov / (dist * dist) } else { x_nonov / (dist * dist) }; if dist > st.parms.mlimit { force = 0.0; } let (dp_, dq_) = super::layout::disp_pair(dg, p, q);
-dq_[0] += xdelta * force; dq_[1] += ydelta * force; dp_[0] -= xdelta * force; dp_[1] -= ydelta * force; ov }
-fn apply_rep(dg: &mut DerivedGraph, st: &Fdp, streams: &mut ProcessStreams, p: usize, q: usize, x_ov: f64, x_nonov: f64, marg: &crate::layout::neato::adjust::Expand) -> bool {
-let xdelta = dg.dn[q].pos[0] - dg.dn[p].pos[0]; let ydelta = dg.dn[q].pos[1] - dg.dn[p].pos[1]; do_rep(dg, st, streams, p, q, xdelta, ydelta, xdelta.hypot(ydelta), x_ov, x_nonov, marg) }
-fn apply_attr(dg: &mut DerivedGraph, streams: &mut ProcessStreams, p: usize, q: usize, marg: &crate::layout::neato::adjust::Expand) { if overlap(dg, p, q, marg) { return; } let xdelta = dg.dn[q].pos[0] - dg.dn[p].pos[0];
-let ydelta = dg.dn[q].pos[1] - dg.dn[p].pos[1]; let dist = xdelta.hypot(ydelta); let din = rad(dg, p, marg) + rad(dg, q, marg); let dout = dist - din; let x_k = X_PARAMS.with(|c| c.borrow().k);
-let force = dout * dout / ((x_k + din) * dist); let (dp_, dq_) = super::layout::disp_pair(dg, p, q); dq_[0] -= xdelta * force; dq_[1] -= ydelta * force;
-dp_[0] += xdelta * force; dp_[1] += ydelta * force; let _ = streams; } thread_local! { static X_PARAMS: std::cell::RefCell<XParams> = const { std::cell::RefCell::new(XParams {
+use super::layout::{Component, DerivedGraph, XParams};
+use super::{Fdp, ProcessStreams};
+use crate::layout::{LayoutCtx, LayoutFailure};
+type Pt = (f64, f64);
+const DFLT_OVERLAP: &str = "9:prism";
+fn wd2(dg: &DerivedGraph, n: usize, marg: &crate::layout::neato::adjust::Expand) -> f64 {
+    if marg.do_add {
+        dg.dn[n].width / 2.0 + marg.x
+    } else {
+        dg.dn[n].width * marg.x / 2.0
+    }
+}
+fn ht2(dg: &DerivedGraph, n: usize, marg: &crate::layout::neato::adjust::Expand) -> f64 {
+    if marg.do_add {
+        dg.dn[n].height / 2.0 + marg.y
+    } else {
+        dg.dn[n].height * marg.y / 2.0
+    }
+}
+fn rad(dg: &DerivedGraph, n: usize, marg: &crate::layout::neato::adjust::Expand) -> f64 {
+    wd2(dg, n, marg).hypot(ht2(dg, n, marg))
+}
+fn cool(x: &XParams, t: i32) -> f64 {
+    x.t0 * (x.num_iters - t) as f64 / x.num_iters as f64
+}
+fn overlap(
+    dg: &DerivedGraph,
+    p: usize,
+    q: usize,
+    marg: &crate::layout::neato::adjust::Expand,
+) -> bool {
+    let xdelta = (dg.dn[q].pos[0] - dg.dn[p].pos[0]).abs();
+    let ydelta = (dg.dn[q].pos[1] - dg.dn[p].pos[1]).abs();
+    xdelta <= wd2(dg, p, marg) + wd2(dg, q, marg) && ydelta <= ht2(dg, p, marg) + ht2(dg, q, marg)
+}
+fn cnt_overlaps(
+    dg: &DerivedGraph,
+    members: &[usize],
+    marg: &crate::layout::neato::adjust::Expand,
+) -> i32 {
+    let mut cnt = 0i32;
+    for (i, &p) in members.iter().enumerate() {
+        for &q in members.iter().skip(i + 1) {
+            if overlap(dg, p, q, marg) {
+                cnt += 1;
+            }
+        }
+    }
+    cnt
+}
+fn xinit_params(members: &[usize], xpms: &XParams) -> f64 {
+    X_PARAMS.with(|c| {
+        let mut x = c.borrow_mut();
+        x.k = xpms.k;
+        x.num_iters = xpms.num_iters;
+        x.t0 = xpms.t0;
+        x.loopcnt = xpms.loopcnt;
+        if xpms.c > 0.0 {
+            x.c = xpms.c;
+        }
+        let k2 = x.k * x.k;
+        if x.t0 == 0.0 {
+            x.t0 = x.k * (members.len() as f64).sqrt() / 5.0;
+        }
+        k2
+    })
+}
+fn do_rep(
+    dg: &mut DerivedGraph,
+    st: &Fdp,
+    streams: &mut ProcessStreams,
+    p: usize,
+    q: usize,
+    mut xdelta: f64,
+    mut ydelta: f64,
+    mut dist: f64,
+    x_ov: f64,
+    x_nonov: f64,
+    marg: &crate::layout::neato::adjust::Expand,
+) -> bool {
+    while !(dist > 0.0) {
+        xdelta = 5.0 - (streams.rand.rand() % 10) as f64;
+        ydelta = 5.0 - (streams.rand.rand() % 10) as f64;
+        dist = xdelta.hypot(ydelta);
+    }
+    let ov = overlap(dg, p, q, marg);
+    let mut force = if ov {
+        x_ov / (dist * dist)
+    } else {
+        x_nonov / (dist * dist)
+    };
+    if dist > st.parms.mlimit {
+        force = 0.0;
+    }
+    let (dp_, dq_) = super::layout::disp_pair(dg, p, q);
+    dq_[0] += xdelta * force;
+    dq_[1] += ydelta * force;
+    dp_[0] -= xdelta * force;
+    dp_[1] -= ydelta * force;
+    ov
+}
+fn apply_rep(
+    dg: &mut DerivedGraph,
+    st: &Fdp,
+    streams: &mut ProcessStreams,
+    p: usize,
+    q: usize,
+    x_ov: f64,
+    x_nonov: f64,
+    marg: &crate::layout::neato::adjust::Expand,
+) -> bool {
+    let xdelta = dg.dn[q].pos[0] - dg.dn[p].pos[0];
+    let ydelta = dg.dn[q].pos[1] - dg.dn[p].pos[1];
+    do_rep(
+        dg,
+        st,
+        streams,
+        p,
+        q,
+        xdelta,
+        ydelta,
+        xdelta.hypot(ydelta),
+        x_ov,
+        x_nonov,
+        marg,
+    )
+}
+fn apply_attr(
+    dg: &mut DerivedGraph,
+    streams: &mut ProcessStreams,
+    p: usize,
+    q: usize,
+    marg: &crate::layout::neato::adjust::Expand,
+) {
+    if overlap(dg, p, q, marg) {
+        return;
+    }
+    let xdelta = dg.dn[q].pos[0] - dg.dn[p].pos[0];
+    let ydelta = dg.dn[q].pos[1] - dg.dn[p].pos[1];
+    let dist = xdelta.hypot(ydelta);
+    let din = rad(dg, p, marg) + rad(dg, q, marg);
+    let dout = dist - din;
+    let x_k = X_PARAMS.with(|c| c.borrow().k);
+    let force = dout * dout / ((x_k + din) * dist);
+    let (dp_, dq_) = super::layout::disp_pair(dg, p, q);
+    dq_[0] -= xdelta * force;
+    dq_[1] -= ydelta * force;
+    dp_[0] += xdelta * force;
+    dp_[1] += ydelta * force;
+    let _ = streams;
+}
+thread_local! { static X_PARAMS: std::cell::RefCell<XParams> = const { std::cell::RefCell::new(XParams {
 num_iters: 60, t0: 0.0, k: 0.3, c: 1.5, loopcnt: 0, }) }; }
-fn adjust(dg: &mut DerivedGraph, cv: &super::tlayout::CompView, st: &Fdp, streams: &mut ProcessStreams, temp: f64, x_ov: f64, x_nonov: f64, marg: &crate::layout::neato::adjust::Expand) -> i32 {
-let mut overlaps = 0i32; for &n in cv.members.iter() { dg.dn[n].disp = [0.0, 0.0]; } for (idx, &n) in cv.members.iter().enumerate() { for &n1 in cv.members.iter().skip(idx + 1) {
-let ov = apply_rep(dg, st, streams, n, n1, x_ov, x_nonov, marg); overlaps += ov as i32; } for &e in cv.out.get(&n).into_iter().flatten() { let head = dg.g.edges[e].head;
-apply_attr(dg, streams, n, head, marg); } } if overlaps == 0 { return 0; } let temp2 = temp * temp; for &n in cv.members.iter() { if dg.dn[n].pinned == super::P_PIN { continue; }
-let d0 = dg.dn[n].disp[0]; let d1 = dg.dn[n].disp[1]; let len2 = d0 * d0 + d1 * d1; if len2 < temp2 { dg.dn[n].pos[0] += d0; dg.dn[n].pos[1] += d1; } else { let len = len2.sqrt(); dg.dn[n].pos[0] += d0 * temp / len;
-dg.dn[n].pos[1] += d1 * temp / len; } } overlaps } fn x_layout(dg: &mut DerivedGraph, cv: &super::tlayout::CompView, st: &mut Fdp, streams: &mut ProcessStreams, pxpms: &XParams, tries: i32, ctx: &mut LayoutCtx) -> i32 {
-let nnodes = cv.members.len() as i32; let nedges = cv.out.values().map(|v| v.len()).sum::<usize>() as i32; let sep_attr = dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "sep").map(str::to_string);
-let esep_attr = dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "esep").map(str::to_string); let mut marg = crate::layout::neato::adjust::sep_factor(sep_attr.as_deref(), esep_attr.as_deref());
-if marg.do_add { marg.x = ps2inch(marg.x); marg.y = ps2inch(marg.y); } let marg = marg; let mut ov = cnt_overlaps(dg, cv.members.as_slice(), &marg); if ov == 0 { return 0; } let mut xpms = *pxpms; let k0 = xpms.k;
-let mut try_i = 0; let _ = try_i; while ov != 0 && try_i < tries { let k2 = xinit_params(cv.members.as_slice(), &xpms); let x_c = X_PARAMS.with(|c| c.borrow().c); let x_ov = x_c * k2;
-let x_nonov = nedges as f64 * x_ov * 2.0 / (nnodes * (nnodes - 1)) as f64; let (x_loopcnt, x_num_iters, x_t0) = X_PARAMS.with(|c| { let x = c.borrow(); (x.loopcnt, x.num_iters, x.t0) }); for i in 0..x_loopcnt {
-let temp = cool(&XParams { num_iters: x_num_iters, t0: x_t0, k: 0.0, c: 0.0, loopcnt: 0 }, i); if temp <= 0.0 { break; } ov = adjust(dg, cv, st, streams, temp, x_ov, x_nonov, &marg);
-if ov == 0 { break; } } xpms.k += k0; try_i += 1; } let _ = ctx; ov } fn ps2inch(v: f64) -> f64 { v / crate::common::shape::POINTS_PER_INCH }
-pub(crate) fn fdp_x_layout(dg: &mut DerivedGraph, ci: usize, comp: &Component, xpms: &mut XParams, st: &mut Fdp, streams: &mut ProcessStreams, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-let cv = super::tlayout::CompView::build(dg, comp.members.as_slice()); let attr = dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "overlap").map(str::to_string); let ovlp: String = match attr.as_deref() {
-Some(v) if !v.is_empty() => v.to_string(), _ => DFLT_OVERLAP.to_string(), }; let bytes = ovlp.as_bytes(); let colon = ovlp.find(':'); let (tries, rest): (i32, String) = match colon {
-Some(ci_pos) if ci_pos == 0 || bytes.first().is_some_and(|b| b.is_ascii_digit()) => { let t = crate::common::strconv::c_strtol(&ovlp[..ci_pos]).unwrap_or(0) as i32;
-(t.max(0), ovlp[ci_pos + 1..].to_string()) } _ => (0, ovlp.clone()), }; let _ = ci; if tries != 0 && x_layout(dg, &cv, st, streams, xpms, tries, ctx) == 0 {
-return Ok(()); } remove_overlap_as_fdp(dg, &cv, &rest, st, streams, ctx)?; Ok(()) }
-fn remove_overlap_as_fdp(dg: &mut DerivedGraph, cv: &super::tlayout::CompView, rest: &str, st: &mut Fdp, streams: &mut ProcessStreams, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-use crate::layout::neato::adjust::{self, AdjustAttrs, AdjustNode}; let mut nodes: Vec<AdjustNode> = Vec::with_capacity(cv.members.len()); let mut positions: Vec<Pt> = Vec::with_capacity(cv.members.len());
-for &n in cv.members.iter() { let is_cluster = dg.dn[n].clust.is_some(); let shape = match dg.dn[n].anode { Some(orig) => st.node_shape[orig].clone(),
-None => crate::layout::neato::poly::NodeShape::Round { width_in: 0.0, height_in: 0.0, samplepoints: None, regular: false }, };
-nodes.push(AdjustNode { pos: (dg.dn[n].pos[0], dg.dn[n].pos[1]), width_in: dg.dn[n].width, height_in: dg.dn[n].height, shape, is_cluster, is_lnode: false }); positions.push((dg.dn[n].pos[0], dg.dn[n].pos[1])); }
-let normalize = dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "normalize").map(str::to_string); let scale = dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "scale").map(str::to_string);
-let sep = dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "sep").map(str::to_string); let esep = dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "esep").map(str::to_string);
-let voro = dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "voro_margin").map(str::to_string); let mut first_out_edge = None; 'outer: for (pos, &n) in cv.members.iter().enumerate() {
-for e in cv.out.get(&n).into_iter().flatten() { let head = dg.g.edges[*e].head; if let (Some(hp), Some(tp)) = (cv.members.iter().position(|&m| m == head), cv.members.iter().position(|&m| m == n)) {
-let _ = tp; first_out_edge = Some((pos, hp)); break 'outer; } } } let mut prism_edges: Vec<(usize, usize, f64)> = Vec::new(); if cv.members.len() >= 2 {
-let row_of: crate::common::fxhash::FxHashMap<usize, usize> = cv.members.iter().enumerate().map(|(i, &m)| (m, i)).collect(); for (row, &n) in cv.members.iter().enumerate() {
-for &e in cv.out.get(&n).into_iter().flatten() { let head = dg.g.edges[e].head; if let Some(&hr) = row_of.get(&head) { prism_edges.push((row, hr, adjust::prism_edge_weight(&dg.g, e))); } } } }
-let overlap_shrink = adjust::map_bool(dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "overlap_shrink").unwrap_or(""), true); let attr = AdjustAttrs { normalize: normalize.as_deref(),
-scale: scale.as_deref(), sep: sep.as_deref(), esep: esep.as_deref(), voro_margin: voro.as_deref(), first_out_edge, has_edge: Some(&|a: usize, b: usize| { let (na, nb) = (cv.members[a], cv.members[b]);
-dg.g.find_edge(&[], na, nb, None).is_some() || (matches!(dg.g.kind, crate::cgraph::model::GraphKind::Graph) && dg.g.find_edge(&[], nb, na, None).is_some()) }),
-prism: Some(adjust::PrismInput { edges: &prism_edges, overlap_shrink }), }; let mut diag: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
-let moved = adjust::remove_overlap_as_rng(nodes.as_slice(), positions.as_mut_slice(), Some(rest), &attr, &mut streams.rand, &mut diag)?; for (level, text) in diag { if text.is_empty() {
-ctx.diagnostics.record_count_only(level); } else { ctx.diagnostics.record(level, text); } } let _ = moved; for (i, &n) in cv.members.iter().enumerate() {
-dg.dn[n].pos[0] = positions[i].0; dg.dn[n].pos[1] = positions[i].1; } let _ = st; Ok(()) }
+fn adjust(
+    dg: &mut DerivedGraph,
+    cv: &super::tlayout::CompView,
+    st: &Fdp,
+    streams: &mut ProcessStreams,
+    temp: f64,
+    x_ov: f64,
+    x_nonov: f64,
+    marg: &crate::layout::neato::adjust::Expand,
+) -> i32 {
+    let mut overlaps = 0i32;
+    for &n in cv.members.iter() {
+        dg.dn[n].disp = [0.0, 0.0];
+    }
+    for (idx, &n) in cv.members.iter().enumerate() {
+        for &n1 in cv.members.iter().skip(idx + 1) {
+            let ov = apply_rep(dg, st, streams, n, n1, x_ov, x_nonov, marg);
+            overlaps += ov as i32;
+        }
+        for &e in cv.out.get(&n).into_iter().flatten() {
+            let head = dg.g.edges[e].head;
+            apply_attr(dg, streams, n, head, marg);
+        }
+    }
+    if overlaps == 0 {
+        return 0;
+    }
+    let temp2 = temp * temp;
+    for &n in cv.members.iter() {
+        if dg.dn[n].pinned == super::P_PIN {
+            continue;
+        }
+        let d0 = dg.dn[n].disp[0];
+        let d1 = dg.dn[n].disp[1];
+        let len2 = d0 * d0 + d1 * d1;
+        if len2 < temp2 {
+            dg.dn[n].pos[0] += d0;
+            dg.dn[n].pos[1] += d1;
+        } else {
+            let len = len2.sqrt();
+            dg.dn[n].pos[0] += d0 * temp / len;
+            dg.dn[n].pos[1] += d1 * temp / len;
+        }
+    }
+    overlaps
+}
+fn x_layout(
+    dg: &mut DerivedGraph,
+    cv: &super::tlayout::CompView,
+    st: &mut Fdp,
+    streams: &mut ProcessStreams,
+    pxpms: &XParams,
+    tries: i32,
+    ctx: &mut LayoutCtx,
+) -> i32 {
+    let nnodes = cv.members.len() as i32;
+    let nedges = cv.out.values().map(|v| v.len()).sum::<usize>() as i32;
+    let sep_attr =
+        dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "sep")
+            .map(str::to_string);
+    let esep_attr =
+        dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "esep")
+            .map(str::to_string);
+    let mut marg =
+        crate::layout::neato::adjust::sep_factor(sep_attr.as_deref(), esep_attr.as_deref());
+    if marg.do_add {
+        marg.x = ps2inch(marg.x);
+        marg.y = ps2inch(marg.y);
+    }
+    let marg = marg;
+    let mut ov = cnt_overlaps(dg, cv.members.as_slice(), &marg);
+    if ov == 0 {
+        return 0;
+    }
+    let mut xpms = *pxpms;
+    let k0 = xpms.k;
+    let mut try_i = 0;
+    let _ = try_i;
+    while ov != 0 && try_i < tries {
+        let k2 = xinit_params(cv.members.as_slice(), &xpms);
+        let x_c = X_PARAMS.with(|c| c.borrow().c);
+        let x_ov = x_c * k2;
+        let x_nonov = nedges as f64 * x_ov * 2.0 / (nnodes * (nnodes - 1)) as f64;
+        let (x_loopcnt, x_num_iters, x_t0) = X_PARAMS.with(|c| {
+            let x = c.borrow();
+            (x.loopcnt, x.num_iters, x.t0)
+        });
+        for i in 0..x_loopcnt {
+            let temp = cool(
+                &XParams {
+                    num_iters: x_num_iters,
+                    t0: x_t0,
+                    k: 0.0,
+                    c: 0.0,
+                    loopcnt: 0,
+                },
+                i,
+            );
+            if temp <= 0.0 {
+                break;
+            }
+            ov = adjust(dg, cv, st, streams, temp, x_ov, x_nonov, &marg);
+            if ov == 0 {
+                break;
+            }
+        }
+        xpms.k += k0;
+        try_i += 1;
+    }
+    let _ = ctx;
+    ov
+}
+fn ps2inch(v: f64) -> f64 {
+    v / crate::common::shape::POINTS_PER_INCH
+}
+pub(crate) fn fdp_x_layout(
+    dg: &mut DerivedGraph,
+    ci: usize,
+    comp: &Component,
+    xpms: &mut XParams,
+    st: &mut Fdp,
+    streams: &mut ProcessStreams,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    let cv = super::tlayout::CompView::build(dg, comp.members.as_slice());
+    let attr =
+        dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "overlap")
+            .map(str::to_string);
+    let ovlp: String = match attr.as_deref() {
+        Some(v) if !v.is_empty() => v.to_string(),
+        _ => DFLT_OVERLAP.to_string(),
+    };
+    let bytes = ovlp.as_bytes();
+    let colon = ovlp.find(':');
+    let (tries, rest): (i32, String) = match colon {
+        Some(ci_pos) if ci_pos == 0 || bytes.first().is_some_and(|b| b.is_ascii_digit()) => {
+            let t = crate::common::strconv::c_strtol(&ovlp[..ci_pos]).unwrap_or(0) as i32;
+            (t.max(0), ovlp[ci_pos + 1..].to_string())
+        }
+        _ => (0, ovlp.clone()),
+    };
+    let _ = ci;
+    if tries != 0 && x_layout(dg, &cv, st, streams, xpms, tries, ctx) == 0 {
+        return Ok(());
+    }
+    remove_overlap_as_fdp(dg, &cv, &rest, st, streams, ctx)?;
+    Ok(())
+}
+fn remove_overlap_as_fdp(
+    dg: &mut DerivedGraph,
+    cv: &super::tlayout::CompView,
+    rest: &str,
+    st: &mut Fdp,
+    streams: &mut ProcessStreams,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    use crate::layout::neato::adjust::{self, AdjustAttrs, AdjustNode};
+    let mut nodes: Vec<AdjustNode> = Vec::with_capacity(cv.members.len());
+    let mut positions: Vec<Pt> = Vec::with_capacity(cv.members.len());
+    for &n in cv.members.iter() {
+        let is_cluster = dg.dn[n].clust.is_some();
+        let shape = match dg.dn[n].anode {
+            Some(orig) => st.node_shape[orig].clone(),
+            None => crate::layout::neato::poly::NodeShape::Round {
+                width_in: 0.0,
+                height_in: 0.0,
+                samplepoints: None,
+                regular: false,
+            },
+        };
+        nodes.push(AdjustNode {
+            pos: (dg.dn[n].pos[0], dg.dn[n].pos[1]),
+            width_in: dg.dn[n].width,
+            height_in: dg.dn[n].height,
+            shape,
+            is_cluster,
+            is_lnode: false,
+        });
+        positions.push((dg.dn[n].pos[0], dg.dn[n].pos[1]));
+    }
+    let normalize =
+        dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "normalize")
+            .map(str::to_string);
+    let scale =
+        dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "scale")
+            .map(str::to_string);
+    let sep =
+        dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "sep")
+            .map(str::to_string);
+    let esep =
+        dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "esep")
+            .map(str::to_string);
+    let voro =
+        dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "voro_margin")
+            .map(str::to_string);
+    let mut first_out_edge = None;
+    'outer: for (pos, &n) in cv.members.iter().enumerate() {
+        for e in cv.out.get(&n).into_iter().flatten() {
+            let head = dg.g.edges[*e].head;
+            if let (Some(hp), Some(tp)) = (
+                cv.members.iter().position(|&m| m == head),
+                cv.members.iter().position(|&m| m == n),
+            ) {
+                let _ = tp;
+                first_out_edge = Some((pos, hp));
+                break 'outer;
+            }
+        }
+    }
+    let mut prism_edges: Vec<(usize, usize, f64)> = Vec::new();
+    if cv.members.len() >= 2 {
+        let row_of: crate::common::fxhash::FxHashMap<usize, usize> = cv
+            .members
+            .iter()
+            .enumerate()
+            .map(|(i, &m)| (m, i))
+            .collect();
+        for (row, &n) in cv.members.iter().enumerate() {
+            for &e in cv.out.get(&n).into_iter().flatten() {
+                let head = dg.g.edges[e].head;
+                if let Some(&hr) = row_of.get(&head) {
+                    prism_edges.push((row, hr, adjust::prism_edge_weight(&dg.g, e)));
+                }
+            }
+        }
+    }
+    let overlap_shrink = adjust::map_bool(
+        dg.g.attr(&[], crate::cgraph::model::AttrCat::Graph, "overlap_shrink")
+            .unwrap_or(""),
+        true,
+    );
+    let attr = AdjustAttrs {
+        normalize: normalize.as_deref(),
+        scale: scale.as_deref(),
+        sep: sep.as_deref(),
+        esep: esep.as_deref(),
+        voro_margin: voro.as_deref(),
+        first_out_edge,
+        has_edge: Some(&|a: usize, b: usize| {
+            let (na, nb) = (cv.members[a], cv.members[b]);
+            dg.g.find_edge(&[], na, nb, None).is_some()
+                || (matches!(dg.g.kind, crate::cgraph::model::GraphKind::Graph)
+                    && dg.g.find_edge(&[], nb, na, None).is_some())
+        }),
+        prism: Some(adjust::PrismInput {
+            edges: &prism_edges,
+            overlap_shrink,
+        }),
+    };
+    let mut diag: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
+    let moved = adjust::remove_overlap_as_rng(
+        nodes.as_slice(),
+        positions.as_mut_slice(),
+        Some(rest),
+        &attr,
+        &mut streams.rand,
+        &mut diag,
+    )?;
+    for (level, text) in diag {
+        if text.is_empty() {
+            ctx.diagnostics.record_count_only(level);
+        } else {
+            ctx.diagnostics.record(level, text);
+        }
+    }
+    let _ = moved;
+    for (i, &n) in cv.members.iter().enumerate() {
+        dg.dn[n].pos[0] = positions[i].0;
+        dg.dn[n].pos[1] = positions[i].1;
+    }
+    let _ = st;
+    Ok(())
+}
