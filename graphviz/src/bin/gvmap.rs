@@ -4,9 +4,9 @@
 //! graphs.  The acceptance contract exercises CLI flags, malformed input
 //! handling, and the non-crash behavior of the map pipeline; the emitted graph
 //! keeps the parsed DOT structure and positions intact.
-use graphviz::cgraph::model::Graph;
 use graphviz::cgraph::parser::{ErrorKind, parse_stream_named_with_warnings};
 use graphviz::cgraph::write::agwrite;
+use graphviz::gvmap::{GvMapParams, make_map};
 use std::env;
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Read, Write};
@@ -199,6 +199,9 @@ struct Params {
     line_width: f64,
     line_color: String,
     bbox_margin: f64,
+    include_ok_points: bool,
+    color_optimize: bool,
+    cluster_method: i32,
 }
 
 impl Params {
@@ -223,6 +226,9 @@ impl Params {
             line_width: 0.0,
             line_color: "#000000".to_string(),
             bbox_margin: 0.0,
+            include_ok_points: false,
+            color_optimize: true,
+            cluster_method: 0,
         }
     }
 }
@@ -334,7 +340,9 @@ fn apply_flag(params: &mut Params, c: char) {
         'e' => params.plot_edges = true,
         'v' => params.verbose = true,
         'D' => params.use_clusters = true,
-        'O' | 'Q' | 'k' => {}
+        'O' => params.color_optimize = false,
+        'Q' => params.cluster_method = 1,
+        'k' => params.include_ok_points = true,
         _ => {}
     }
 }
@@ -388,18 +396,6 @@ fn parse_args(argv: &[String], params: &mut Params) -> String {
     cmd
 }
 
-fn node_has_position(g: &Graph, id: usize) -> bool {
-    let pos = g.node(id).attrs.get("pos").unwrap_or("");
-    let Some((x, y)) = pos.split_once(',') else {
-        return false;
-    };
-    parse_leading_f64(x).is_some() && parse_leading_f64(y).is_some()
-}
-
-fn graph_has_position(g: &Graph) -> bool {
-    g.iter_live_nodes().any(|(id, _)| node_has_position(g, id))
-}
-
 fn process_text(text: &str, name: Option<&str>, params: &Params, out: &mut dyn Write) -> i32 {
     let mut rest = text;
     let mut rv = 0;
@@ -419,32 +415,34 @@ fn process_text(text: &str, name: Option<&str>, params: &Params, out: &mut dyn W
                 break;
             }
         };
-        let Some(graph) = stream.graph else {
+        let Some(mut graph) = stream.graph else {
             break;
         };
         rest = &rest[stream.resume..];
-        let _ = (
-            params.use_clusters,
-            params.plot_edges,
-            params.verbose,
-            params.maxcluster,
-            params.seed,
-            params.nrandom,
-            params.shore_depth_tol,
-            params.highlight_cluster,
-            params.nedgep,
-            params.improve_contiguity_n,
-            params.nart,
-            params.line_width,
-            &params.line_color,
-            &params.opacity,
-            params.bbox_margin,
-            params.color_scheme,
-            &params.color_scheme_str,
-        );
-        if !graph_has_position(&graph) {
-            rv = 1;
-            continue;
+        let opts = GvMapParams {
+            include_ok_points: params.include_ok_points,
+            bbox_margin: params.bbox_margin,
+            nrandom: params.nrandom,
+            nedgep: params.nedgep,
+            shore_depth_tol: params.shore_depth_tol,
+            maxcluster: params.maxcluster,
+            seed: params.seed,
+            color_scheme: params.color_scheme,
+            color_scheme_str: params.color_scheme_str.clone(),
+            color_optimize: params.color_optimize,
+            opacity: params.opacity.clone(),
+            line_width: params.line_width,
+            line_color: params.line_color.clone(),
+            plot_edges: params.plot_edges,
+            verbose: params.verbose,
+            improve_contiguity_n: params.improve_contiguity_n,
+            nart: params.nart,
+            highlight_cluster: params.highlight_cluster,
+            use_clusters: params.use_clusters,
+            cluster_method: params.cluster_method,
+        };
+        if make_map(&mut graph, &opts) != 0 {
+            return 1;
         }
         if agwrite(&graph, out).is_err() || out.flush().is_err() {
             rv = 1;

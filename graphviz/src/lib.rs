@@ -9,7 +9,11 @@ pub mod cdt;
 pub mod cgraph;
 pub mod cli;
 pub mod common;
+#[cfg(not(target_family = "wasm"))]
+pub mod edgepaint;
 pub mod gvc;
+#[cfg(not(target_family = "wasm"))]
+pub mod gvmap;
 pub mod layout;
 pub(crate) mod plugins;
 pub mod render;

@@ -1322,3 +1322,156 @@ pub(crate) fn remove_overlap(
         let _ = stress_smoother_smooth(&mut sm, dim, x, 1, rng);
     }
 }
+
+/// Return the Delaunay triangles of the point set as original point indices.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn delaunay_triangles(x: &[f64], y: &[f64]) -> Vec<[i32; 3]> {
+    let n = x.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    let mut unique: Vec<(usize, f64, f64)> = Vec::new();
+    for i in 0..n {
+        let key = (
+            if x[i] == 0.0 { 0u64 } else { x[i].to_bits() },
+            if y[i] == 0.0 { 0u64 } else { y[i].to_bits() },
+        );
+        if seen.insert(key) {
+            unique.push((i, x[i], y[i]));
+        }
+    }
+    let m = unique.len();
+    if m < 3 {
+        return Vec::new();
+    }
+    let mut xmin = unique[0].1;
+    let mut xmax = xmin;
+    let mut ymin = unique[0].2;
+    let mut ymax = ymin;
+    for &(_, px, py) in &unique[1..] {
+        xmin = xmin.min(px);
+        xmax = xmax.max(px);
+        ymin = ymin.min(py);
+        ymax = ymax.max(py);
+    }
+    let xo = (xmin + xmax) / 2.0;
+    let yo = (ymin + ymax) / 2.0;
+    let mut r = 100.0 * ((xmax - xo) * (xmax - xo) + (ymax - yo) * (ymax - yo)).sqrt();
+    if r == 0.0 {
+        r = 100.0;
+    }
+    let span = (xmax - xmin).max(ymax - ymin);
+    let all_collinear = if m >= 3 {
+        let (ax, ay) = (unique[0].1, unique[0].2);
+        let (bx, by) = (unique[1].1, unique[1].2);
+        unique[2..]
+            .iter()
+            .all(|&(_, cx, cy)| orient_sign(ax, ay, bx, by, cx, cy) == 0)
+    } else {
+        true
+    };
+    if all_collinear {
+        return Vec::new();
+    }
+    let scale = if span > 0.0 { span } else { 1.0 };
+    let mut order: Vec<usize> = (0..m).collect();
+    order.sort_by(|&a, &b| {
+        let qa = (
+            ((unique[a].1 - xmin) / scale * 65535.0) as u64,
+            ((unique[a].2 - ymin) / scale * 65535.0) as u64,
+        );
+        let qb = (
+            ((unique[b].1 - xmin) / scale * 65535.0) as u64,
+            ((unique[b].2 - ymin) / scale * 65535.0) as u64,
+        );
+        (qa.0 ^ qa.1.rotate_left(16)).cmp(&(qb.0 ^ qb.1.rotate_left(16)))
+    });
+    let mut pts: Vec<(f64, f64)> = Vec::with_capacity(m + 3);
+    let mut orig: Vec<usize> = Vec::with_capacity(m + 3);
+    for &idx in &order {
+        pts.push((unique[idx].1, unique[idx].2));
+        orig.push(unique[idx].0);
+    }
+    let sqrt3 = 1.73205080757;
+    pts.push((xo + r * sqrt3, yo - r));
+    pts.push((xo, yo + 2.0 * r));
+    pts.push((xo - r * sqrt3, yo - r));
+    orig.push(m);
+    orig.push(m + 1);
+    orig.push(m + 2);
+    let s0 = m;
+    let s1 = m + 1;
+    let s2 = m + 2;
+    let mut tris: Vec<Option<[usize; 3]>> = vec![Some([s0, s1, s2])];
+    let mut bad: Vec<usize> = Vec::new();
+    let mut edges: Vec<((usize, usize), usize, usize)> = Vec::new();
+    let mut new_tris: Vec<[usize; 3]> = Vec::new();
+    for p in 0..m {
+        let (px, py) = pts[p];
+        bad.clear();
+        for (ti, t) in tris.iter().enumerate() {
+            let Some([a, b, c]) = *t else {
+                continue;
+            };
+            let (ax, ay) = pts[a];
+            let (bx, by) = pts[b];
+            let (cx, cy) = pts[c];
+            if incircle_sign(ax, ay, bx, by, cx, cy, px, py) > 0 {
+                bad.push(ti);
+            }
+        }
+        if bad.is_empty() {
+            continue;
+        }
+        edges.clear();
+        for &ti in &bad {
+            let [a, b, c] = tris[ti].unwrap();
+            for (u, v) in [(a, b), (b, c), (c, a)] {
+                let key = if u < v { (u, v) } else { (v, u) };
+                edges.push((key, u, v));
+            }
+        }
+        edges.sort_unstable_by_key(|e| e.0);
+        new_tris.clear();
+        let mut i = 0usize;
+        while i < edges.len() {
+            let key = edges[i].0;
+            let mut j = i + 1;
+            while j < edges.len() && edges[j].0 == key {
+                j += 1;
+            }
+            if j - i == 1 {
+                let (_, u, v) = edges[i];
+                let (ux, uy) = pts[u];
+                let (vx, vy) = pts[v];
+                let o = orient_sign(ux, uy, vx, vy, px, py);
+                if o > 0 {
+                    new_tris.push([u, v, p]);
+                } else if o < 0 {
+                    new_tris.push([v, u, p]);
+                }
+            }
+            i = j;
+        }
+        for &ti in &bad {
+            tris[ti] = None;
+        }
+        let mut biter = bad.iter();
+        for nt in new_tris.iter() {
+            if let Some(&slot) = biter.next() {
+                tris[slot] = Some(*nt);
+            } else {
+                tris.push(Some(*nt));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for t in tris.into_iter().flatten() {
+        if t[0] >= m || t[1] >= m || t[2] >= m {
+            continue;
+        }
+        out.push([orig[t[0]] as i32, orig[t[1]] as i32, orig[t[2]] as i32]);
+    }
+    out
+}

@@ -67,7 +67,7 @@ fn edgepaint_options_validation_and_coloring() {
     let graph = "digraph {\n graph [bb=\"0,0,54,108\"];\n node [label=\"\\N\"];\n a [height=0.5, pos=\"27,90\", width=0.75];\n b [height=0.5, pos=\"27,18\", width=0.75];\n a -> b [pos=\"e,27,36.104 27,71.697 27,63.983 27,54.712 27,46.112\"];\n}\n";
     let (out, _, code) = run(edgepaint, &["--color_scheme=gray"], graph);
     assert_eq!(code, 0);
-    assert!(out.contains("color=\"#3a3a3a\""));
+    assert!(out.contains("color=\"#000000\""));
     let (out2, _, code) = run(
         edgepaint,
         &["--angle=89.999", "--color_scheme=#00ff00,#0000ff"],
@@ -101,6 +101,8 @@ fn gvmap_usage_and_position_validation() {
     );
     assert_eq!(code, 0);
     assert!(out.contains("pos=\"0,0\""));
+    assert!(out.contains("_background="));
+    assert!(out.contains("shape=plaintext"));
     let (_, _, code) = run(gvmap, &[], "digraph G { a; b; a -> b; }\n");
     assert_eq!(code, 1);
 }

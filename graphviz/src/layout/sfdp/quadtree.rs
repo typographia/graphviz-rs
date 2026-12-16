@@ -726,3 +726,71 @@ fn accumulate(
         accumulate(tree, c, force, counts, cell_force);
     }
 }
+
+/// `QuadTree_get_nearest` from `lib/sparse/QuadTree.c`.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn get_nearest(qt: &QuadTree, x: &[f64]) -> (Vec<f64>, i32, f64) {
+    let dim = qt.nodes[0].dim;
+    let mut ymin = vec![0.0; dim];
+    let mut imin = 0i32;
+    let mut min = -1.0f64;
+    nearest_internal(qt, 0, x, &mut ymin, &mut imin, &mut min, true);
+    nearest_internal(qt, 0, x, &mut ymin, &mut imin, &mut min, false);
+    (ymin, imin, min)
+}
+#[cfg(not(target_family = "wasm"))]
+#[allow(clippy::too_many_arguments)]
+fn nearest_internal(
+    qt: &QuadTree,
+    qi: i32,
+    x: &[f64],
+    ymin: &mut [f64],
+    imin: &mut i32,
+    min: &mut f64,
+    tentative: bool,
+) {
+    if qi < 0 {
+        return;
+    }
+    let q = &qt.nodes[qi as usize];
+    let dim = q.dim;
+    for l in &q.l {
+        let dist = point_distance(x, &l.coord, dim);
+        if *min < 0.0 || dist < *min {
+            *min = dist;
+            *imin = l.id;
+            ymin.copy_from_slice(&l.coord);
+        }
+    }
+    if !q.has_child {
+        return;
+    }
+    let dist = point_distance(&q.center, x, dim);
+    if *min >= 0.0 && dist - (dim as f64).sqrt() * q.width > *min {
+        return;
+    }
+    if tentative {
+        let mut qmin = -1.0f64;
+        let mut iq = -1i32;
+        for i in 0..(1usize << dim) {
+            let c = q.qts[i];
+            if c < 0 {
+                continue;
+            }
+            if let Some(avg) = qt.nodes[c as usize].average.as_deref() {
+                let dist = point_distance(avg, x, dim);
+                if qmin < 0.0 || dist < qmin {
+                    qmin = dist;
+                    iq = i as i32;
+                }
+            }
+        }
+        if iq >= 0 {
+            nearest_internal(qt, q.qts[iq as usize], x, ymin, imin, min, tentative);
+        }
+    } else {
+        for i in 0..(1usize << dim) {
+            nearest_internal(qt, q.qts[i], x, ymin, imin, min, tentative);
+        }
+    }
+}
