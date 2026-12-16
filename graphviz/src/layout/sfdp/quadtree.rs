@@ -739,7 +739,10 @@ pub(crate) fn get_nearest(qt: &QuadTree, x: &[f64]) -> (Vec<f64>, i32, f64) {
     (ymin, imin, min)
 }
 #[cfg(not(target_family = "wasm"))]
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "port of upstream QuadTree_get_nearest recursive helper signature"
+)]
 fn nearest_internal(
     qt: &QuadTree,
     qi: i32,

@@ -133,10 +133,11 @@ pub(crate) fn mk_router(obs: &[PPoly]) -> Router {
     let mut obsi: Vec<usize> = Vec::with_capacity(obs.len() + 1);
     let mut ix = 4usize;
     for o in obs {
+        let start = ix;
         obsi.push(ix);
         let pn = o.ps.len();
         for j in 0..pn {
-            segs.push((ix, if j + 1 < pn { ix + 1 } else { ix }));
+            segs.push((ix, if j + 1 < pn { ix + 1 } else { start }));
             pts.push(o.ps[j]);
             ix += 1;
         }

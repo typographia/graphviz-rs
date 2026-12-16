@@ -11,6 +11,7 @@ pub mod cli;
 pub mod common;
 #[cfg(not(target_family = "wasm"))]
 pub mod edgepaint;
+mod gts;
 pub mod gvc;
 #[cfg(not(target_family = "wasm"))]
 pub mod gvmap;

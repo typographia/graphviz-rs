@@ -10,15 +10,17 @@ pub(crate) const GRP_RANDOM: i32 = -2;
 pub(crate) const GRP_BBOX: i32 = -3;
 #[cold]
 fn warn_multiple_cluster(node: &str) {
-    eprintln!("Warning: node {node} appears in multiple clusters.");
+    crate::common::warn_stderr(&format!("node {node} appears in multiple clusters.\n"));
 }
 #[cold]
 fn warn_negative_cluster() {
-    eprintln!("WARNING: ignoring \"cluster\" attributes due to negative value");
+    crate::common::raw_stderr("WARNING: ignoring \"cluster\" attributes due to negative value\n");
 }
 #[cold]
 fn warn_missing_pos(index: usize) {
-    eprintln!("WARNING: pos field missing for node {index}, set to origin");
+    crate::common::raw_stderr(&format!(
+        "WARNING: pos field missing for node {index}, set to origin\n"
+    ));
 }
 pub(crate) fn hex2int(h: u8) -> u32 {
     if h.is_ascii_digit() {

@@ -10,7 +10,6 @@
   ],
   "known_failures": {
     "tests/test_regression.py::test_1879": "usershape/<IMG> embedding is an explicit unimplemented loud boundary; image file is present and cwd handling is correct",
-    "tests/test_regression.py::test_2168_2": "fdp runtime panic/exit 101 on upstream issue 2168 fixture",
     "tests/test_regression.py::test_2168_5": "fdp missing warning when bounding boxes of nodes touch (fallback straight-line path)",
     "tests/test_regression.py::test_2179": "pinned C reference 16.1.3 (no-pango build) emits the same double-prefixed warning; upstream test assumes different font metrics/config",
     "tests/test_regression.py::test_2179_1": "pinned C reference 16.1.3 (no-pango build) emits the same double-prefixed warning; upstream test assumes different font metrics/config",

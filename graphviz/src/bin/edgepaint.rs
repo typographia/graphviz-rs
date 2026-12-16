@@ -388,7 +388,7 @@ fn clarify(g: &mut Graph, params: &Params) -> Result<(), ()> {
     }
     graphviz::edgepaint::edge_distinct_coloring(
         &params.color_scheme,
-        &params.lightness,
+        params.lightness,
         g,
         params.angle,
         params.accuracy,

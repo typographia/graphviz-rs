@@ -131,7 +131,7 @@ pub(crate) fn lab2rgb_real_01(color: &mut [f64]) {
     color[2] = rgb.b / 255.0;
 }
 /// Return the LAB gamut points for the inclusive lightness range `[l1, l2]`.
-pub(crate) fn lab_gamut(lightness: &[i32; 2]) -> Vec<f64> {
+pub(crate) fn lab_gamut(lightness: [i32; 2]) -> Vec<f64> {
     let mut l1 = lightness[0];
     let mut l2 = lightness[1];
     if l1 < 0 {
@@ -161,7 +161,7 @@ pub(crate) fn lab_gamut(lightness: &[i32; 2]) -> Vec<f64> {
     }
     points
 }
-pub(crate) fn lab_gamut_quadtree(lightness: &[i32; 2], max_qtree_level: i32) -> Option<QuadTree> {
+pub(crate) fn lab_gamut_quadtree(lightness: [i32; 2], max_qtree_level: i32) -> Option<QuadTree> {
     let points = lab_gamut(lightness);
     if points.is_empty() {
         return None;

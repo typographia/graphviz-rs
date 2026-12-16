@@ -69,7 +69,10 @@ impl Rng {
         }
     }
 }
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "port of upstream node_distinct_coloring_internal2 parameter list"
+)]
 fn node_distinct_coloring_internal2(
     scheme: i32,
     mut qt: Option<&mut QuadTree>,
@@ -225,7 +228,10 @@ fn node_distinct_coloring_internal2(
     }
     (color_diff, color_diff_sum)
 }
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "port of upstream node_distinct_coloring_internal parameter list"
+)]
 fn node_distinct_coloring_internal(
     scheme: i32,
     qt: &mut Option<QuadTree>,
@@ -343,7 +349,7 @@ pub fn known_color_scheme(name: &str) -> bool {
 /// Port of `lib/edgepaint/node_distinct_coloring.c:node_distinct_coloring`.
 pub fn node_distinct_coloring(
     color_scheme: &str,
-    lightness: &[i32; 2],
+    lightness: [i32; 2],
     weighted_q: bool,
     a: &Matrix,
     accuracy: f64,
@@ -505,7 +511,7 @@ fn attach_edge_colors(g: &mut Graph, dim: usize, colors: &[f64]) {
 )]
 pub fn edge_distinct_coloring(
     color_scheme: &str,
-    lightness: &[i32; 2],
+    lightness: [i32; 2],
     g: &mut Graph,
     angle: f64,
     accuracy: f64,

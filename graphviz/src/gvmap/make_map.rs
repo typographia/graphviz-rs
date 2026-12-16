@@ -26,7 +26,7 @@ pub(crate) struct Triangle {
     pub vertices: [i32; 3],
     pub center: [f64; 2],
 }
-fn normal(v: &[f64; 2]) -> [f64; 2] {
+fn normal(v: [f64; 2]) -> [f64; 2] {
     if v[0] == 0.0 {
         [1.0, 0.0]
     } else {
@@ -38,8 +38,8 @@ fn triangle_center(x: &[f64], y: &[f64], z: &[f64]) -> [f64; 2] {
     let ymz = [y[0] - z[0], y[1] - z[1]];
     let xy = [0.5 * (x[0] + y[0]), 0.5 * (x[1] + y[1])];
     let yz = [0.5 * (y[0] + z[0]), 0.5 * (y[1] + z[1])];
-    let nyz = normal(&ymz);
-    let _ = normal(&ymx);
+    let nyz = normal(ymz);
+    let _ = normal(ymx);
     let bot = nyz[0] * (x[0] - y[0]) + nyz[1] * (x[1] - y[1]);
     if bot == 0.0 {
         return xy;
@@ -412,9 +412,7 @@ fn get_polygons(
     e: &Matrix,
 ) -> MapGeometry {
     let mut groups = vec![0i32; n + nrandom];
-    for i in 0..n {
-        groups[i] = grouping[i];
-    }
+    groups[..n].copy_from_slice(&grouping[..n]);
     let xr_and_bbox_start = n + nrandom - 4;
     for i in n..xr_and_bbox_start {
         groups[i] = GRP_RANDOM;
@@ -929,7 +927,10 @@ fn dot_polygon(
         let _ = write!(out, " {:.6} {:.6}", xp[i], yp[i]);
     }
 }
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "port of upstream plot_dot_polygons parameter list"
+)]
 fn plot_dot_polygons(
     out: &mut String,
     line_width: f64,
@@ -982,7 +983,10 @@ fn plot_dot_polygons(
     }
     let _ = &mut first;
 }
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "port of upstream plot_dot_map parameter list"
+)]
 pub(crate) fn plot_dot_map(
     g: &mut Graph,
     geom: &MapGeometry,
@@ -1074,7 +1078,9 @@ pub fn make_map(g: &mut Graph, opts: &GvMapParams) -> i32 {
     if highlight != 0 {
         let found = grouping.iter().take(n).any(|&v| v == highlight);
         if !found {
-            eprintln!("Highlighted cluster {highlight} not found - ignored");
+            crate::common::raw_stderr(&format!(
+                "Highlighted cluster {highlight} not found - ignored\n"
+            ));
             highlight = 0;
         }
     }
@@ -1188,10 +1194,10 @@ pub fn make_map(g: &mut Graph, opts: &GvMapParams) -> i32 {
             return -1;
         }
     }
-    imported.clusters = grouping.clone();
-    imported.rgb_r = rgb_r.clone();
-    imported.rgb_g = rgb_g.clone();
-    imported.rgb_b = rgb_b.clone();
+    imported.clusters.clone_from(&grouping);
+    imported.rgb_r.clone_from(&rgb_r);
+    imported.rgb_g.clone_from(&rgb_g);
+    imported.rgb_b.clone_from(&rgb_b);
     dot_set_cluster_color(g, &imported);
     let rgb = match (&rgb_r, &rgb_g, &rgb_b) {
         (Some(r), Some(gg), Some(b)) => Some((r.as_slice(), gg.as_slice(), b.as_slice())),

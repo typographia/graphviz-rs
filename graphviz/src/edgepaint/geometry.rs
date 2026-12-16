@@ -1,7 +1,7 @@
 //! `lib/edgepaint/intersection.c` and the spline intersection helper of
 //! `lib/edgepaint/edge_distinct_coloring.c`.
 const MACHINEACC: f64 = 1.0e-16;
-fn cross(u: &[f64; 2], v: &[f64; 2]) -> f64 {
+fn cross(u: [f64; 2], v: [f64; 2]) -> f64 {
     u[0] * v[1] - u[1] * v[0]
 }
 fn point_dist(p: &[f64], q: &[f64]) -> f64 {
@@ -60,7 +60,7 @@ pub(crate) fn intersection_angle(p1: &[f64], p2: &[f64], q1: &[f64], q2: &[f64])
         snorm += s[i] * s[i];
     }
     snorm = snorm.sqrt();
-    let b = cross(&r, &s);
+    let b = cross(r, s);
     let epsilon = (1.0f64 / 180.0).sin();
     let close = 0.01;
     let line_dist_close =
@@ -74,8 +74,8 @@ pub(crate) fn intersection_angle(p1: &[f64], p2: &[f64], q1: &[f64], q2: &[f64])
     for i in 0..2 {
         qp[i] = q1[i] - p1[i];
     }
-    let t = cross(&qp, &s) / b;
-    let u = cross(&qp, &r) / b;
+    let t = cross(qp, s) / b;
+    let u = cross(qp, r) / b;
     if (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) || line_dist_close {
         let mut rs = 0.0;
         if rnorm * snorm < MACHINEACC {

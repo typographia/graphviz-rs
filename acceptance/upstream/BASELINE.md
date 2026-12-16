@@ -2,7 +2,7 @@
 
 - upstream: /home/nzinfo/src.svg/graphviz-16.1.3 (16.1.3)
 - command: `python -m pytest -q -m 'not slow' tests/test_regression.py tests/test_misc.py tests/test_tools.py tests/test_examples.py tests/test_c_utils.py`
-- outcome: passed=2402, known_failures=45, new_failures=0, skipped=207, xfailed=53, xpassed=1
+- outcome: passed=2403, known_failures=44, new_failures=0, skipped=207, xfailed=52, xpassed=1
 - plugin scope skips: unsupported formats/tools, C ABI/plugin tests, Tcl (`tclsh` blocked; see ../tcl/README.md), and allocator-sensitive byte oracles
 - python gv compatibility (upstream tclpkg/gv/test.py): OK
 
@@ -13,7 +13,6 @@ REF_NONDET: C fdp derived-node edge ordering and IncVPSC splitBlocks depend on g
 ## Known failures (explicit baseline)
 
 - `tests/test_regression.py::test_1879` — usershape/<IMG> embedding is an explicit unimplemented loud boundary; image file is present and cwd handling is correct
-- `tests/test_regression.py::test_2168_2` — fdp runtime panic/exit 101 on upstream issue 2168 fixture
 - `tests/test_regression.py::test_2168_5` — fdp missing warning when bounding boxes of nodes touch (fallback straight-line path)
 - `tests/test_regression.py::test_2179` — pinned C reference 16.1.3 (no-pango build) emits the same double-prefixed warning; upstream test assumes different font metrics/config
 - `tests/test_regression.py::test_2179_1` — pinned C reference 16.1.3 (no-pango build) emits the same double-prefixed warning; upstream test assumes different font metrics/config

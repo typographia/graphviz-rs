@@ -24,10 +24,10 @@ pub(crate) fn power_method(a: &Matrix, n: i32, random_seed: i32, rng: &mut Rng) 
     if res > 0.0 {
         res = 1.0 / res;
     }
-    for i in 0..n {
-        u[i] *= res;
-        eigv[i] = u[i];
+    for value in u.iter_mut() {
+        *value *= res;
     }
+    eigv[..n].copy_from_slice(&u[..n]);
     let maxit = 100i32;
     let tolerance = 0.00001f64;
     let mut iter = 0i32;
@@ -37,9 +37,7 @@ pub(crate) fn power_method(a: &Matrix, n: i32, random_seed: i32, rng: &mut Rng) 
         if unorm > 0.0 {
             unorm = 1.0 / unorm;
         } else {
-            for i in 0..n {
-                vv[i] = u[i];
-            }
+            vv[..n].copy_from_slice(&u[..n]);
             unorm = vector_product(n, &vv, &vv).sqrt();
             if unorm > 0.0 {
                 unorm = 1.0 / unorm;
@@ -196,7 +194,7 @@ pub(crate) fn map_palette_optimal_coloring(
     print!("{}", dist.export_mm_string());
     let _ = std::io::Write::flush(&mut std::io::stdout());
     let lightness = [0, 100];
-    let colors = node_distinct_coloring(color_scheme, &lightness, true, &dist, 0.01, -10)
+    let colors = node_distinct_coloring(color_scheme, lightness, true, &dist, 0.01, -10)
         .map(|(_, c)| c)
         .unwrap_or_default();
     let mut rgb_r = Some(vec![0.0f32; n + 1]);
