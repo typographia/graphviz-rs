@@ -441,27 +441,31 @@ let n = st.graph(gi).rank[r].n;
 let mut xt = std::mem::take(&mut mcc.xt); if n > 1 {
 let w = mcc.win(st, gi, r); xt.build(st, w, gi, r, n); }
 if xt.slow { mcc.xt = xt; return transpose_step(mcc, g, st, gi, r, reverse); }
-let mut left = if n > 0 { mcc.v_get(st, gi, r, 0) } else { NULLV };
+let w = mcc.win(st, gi, r); let storage = w.storage; let base = w.base as usize;
+let gmin = st.graph(gi).minrank; let gmax = st.graph(gi).maxrank;
+let next_nonempty = st.graph(gi).rank[r + 1].n > 0; let flip = st.graph(gi).flip();
+let re_mincross = mcc.re_mincross;
+let mut left = if n > 0 { st.graphs[storage].rank[r].v[base] } else { NULLV };
 let mut lslot = 0usize; for i in 0..n.max(0) - 1 { let i = i as i32;
-let right = mcc.v_get(st, gi, r, i + 1); let rslot = i as usize + 1;
+let right = st.graphs[storage].rank[r].v[base + i as usize + 1]; let rslot = i as usize + 1;
         debug_assert!(st.node[left].order < st.node[right].order, "mincross.c:645 assert(ND_order(v) < ND_order(w))");
 let l2r = { let flat = st.graph(gi).rank[r].flat.as_ref();
-l2r_fast(mcc.re_mincross, xt.meta[lslot], xt.meta[rslot], flat, st.graph(gi).flip()) };
+l2r_fast(re_mincross, xt.meta[lslot], xt.meta[rslot], flat, flip) };
 if l2r { left = right;
 lslot = rslot; continue; } let mut c0: i64 = 0; let mut c1: i64 = 0;
 if r > 0 { let (x0, x1) = cross_slices(xt.in_range(lslot), xt.in_range(rslot));
 c0 += x0; c1 += x1; }
-if st.graph(gi).rank[r + 1].n > 0 {
+if next_nonempty {
 let (o0, o1) = cross_slices(xt.out_range(lslot), xt.out_range(rslot));
 c0 += o0 as i32 as i64; c1 += o1 as i32 as i64; }
 if c1 < c0 || (c0 > 0 && reverse && c1 == c0) {
 exchange(mcc, st, left, right); rv += c0 - c1;
 st.graph_mut(mcc.root).rank[r].valid = false;
 st.graph_mut(gi).rank[r].candidate = true;
-if r > st.graph(gi).minrank {
+if r > gmin {
 st.graph_mut(mcc.root).rank[r - 1].valid = false;
 st.graph_mut(gi).rank[r - 1].candidate = true; }
-if r < st.graph(gi).maxrank {
+if r < gmax {
 st.graph_mut(mcc.root).rank[r + 1].valid = false;
 st.graph_mut(gi).rank[r + 1].candidate = true; } } else {
 left = right; lslot = rslot; } } mcc.xt = xt; rv }

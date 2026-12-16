@@ -419,9 +419,7 @@ let pnll = loaded.len(); let pp_of = |p: Pnl| -> Pt { match p {
 Pnl::Poly(i) => polyp[loaded[i]], Pnl::Ep(i) => eps[i], } };
 let coord_of_record = |record: usize| -> Pt { polyp[loaded[record]] };
 if triangulate_slots(diag, &mut tris, pnll, &coord_of_record) != 0 {
-return Err(()); } for trii in 0..tris.len() {
-for trij in trii + 1..tris.len() {
-connecttris(&mut tris, trii, trij); } } let mut trii = 0usize;
+return Err(()); } connect_tris_all(&mut tris); let mut trii = 0usize;
 while trii < tris.len() && !pointintri(&tris, trii, &pp_of, eps[0]) {
 trii += 1; } if trii == tris.len() {
         prerror(diag, 182, "source point not in any triangle");
@@ -496,6 +494,30 @@ let (e1, e2) = (tris[tri1].e[ei], tris[tri2].e[ej]);
 if (e1.pnl0p == e2.pnl0p && e1.pnl1p == e2.pnl1p) || (e1.pnl0p == e2.pnl1p && e1.pnl1p == e2.pnl0p) {
 tris[tri1].e[ei].right_index = tri2;
 tris[tri2].e[ej].right_index = tri1; } } } }
+fn pnl_key(p: Pnl) -> (u8, usize) { match p {
+Pnl::Poly(i) => (0, i), Pnl::Ep(i) => (1, i), } }
+fn tri_edge_key(a: Pnl, b: Pnl) -> ((u8, usize), (u8, usize)) {
+let ka = pnl_key(a); let kb = pnl_key(b);
+if ka <= kb { (ka, kb) } else { (kb, ka) } }
+fn connect_tris_all(tris: &mut [Triangle]) {
+let mut edges: Vec<(((u8, usize), (u8, usize)), usize, usize)> = Vec::with_capacity(tris.len() * 3);
+for (ti, tri) in tris.iter().enumerate() { for (ei, e) in tri.e.iter().enumerate() {
+edges.push((tri_edge_key(e.pnl0p, e.pnl1p), ti, ei)); } }
+edges.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+let mut start = 0usize; let mut fallback = false;
+while start < edges.len() {
+let mut end = start + 1;
+while end < edges.len() && edges[end].0 == edges[start].0 { end += 1; }
+let n = end - start;
+if n == 2 {
+let (t1, e1) = (edges[start].1, edges[start].2);
+let (t2, e2) = (edges[start + 1].1, edges[start + 1].2);
+if t1 != t2 { tris[t1].e[e1].right_index = t2;
+tris[t2].e[e2].right_index = t1; }
+} else if n > 2 { fallback = true; break; }
+start = end; }
+if fallback { for trii in 0..tris.len() {
+for trij in trii + 1..tris.len() { connecttris(tris, trii, trij); } } } }
 fn marktripath(tris: &mut [Triangle], trii: usize, trij: usize) -> bool {
 if tris[trii].mark != 0 { return false; } tris[trii].mark = 1;
 if trii == trij { return true; } for ei in 0..3 {

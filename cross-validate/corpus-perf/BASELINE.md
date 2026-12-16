@@ -951,3 +951,35 @@ Gate column: **ratio_perf** (`--profile perf` build vs the C reference); `ratio_
 | perf-mixed-m|626.946|825.668|1461.936|0.43|0.56 |
 | perf-wideflat-m|583.936|825.029|727.748|0.80|1.13 |
 | **TOTAL** | **6733.516** | **10445.084** | **14741.720** | **0.46** | **0.71** |
+
+---
+
+## Run 2026-12-16T02:45:13Z (engine=dot)
+
+| item | value |
+|---|---|
+| CPU | AMD Ryzen AI 9 H 365 w/ Radeon 880M |
+| cores | 20 |
+| governor | powersave (noise source — min-of-5 interleaved is the mitigation) |
+| kernel | 7.0.0-48-generic |
+| taskset cores | 2,3 |
+| engine | dot |
+| date | 2026-12-16T02:45:13Z |
+| timing note | single-file spread up to ~40% under powersave was observed; the ~10% acceptance applies to TOTALS only. kernel.perf_event_paranoid=1 (>=2 blocks `perf record/stat`; re-apply `sudo sysctl -w kernel.perf_event_paranoid=1` after reboot). |
+
+| file | ours_perf_ms (min) | ours_rel_ms (min) | ref_ms (min) | ratio_perf (gate) | ratio_rel |
+|---|---|---|---|---|---|
+| perf-clusters-l|1562.139|2661.534|2853.599|0.55|0.93 |
+| perf-clusters-m|425.325|712.563|725.201|0.59|0.98 |
+| perf-clusters-xs|31.120|45.259|44.027|0.71|1.03 |
+| perf-crossings-l|422.638|588.240|3125.412|0.14|0.19 |
+| perf-crossings-m|267.936|361.624|1736.543|0.15|0.21 |
+| perf-crossings-xs|14.831|16.651|15.816|0.94|1.05 |
+| perf-htmltables-m|561.744|767.430|1106.204|0.51|0.69 |
+| perf-layered-l|1128.531|1734.596|2891.868|0.39|0.60 |
+| perf-layered-m|874.983|1443.254|1889.830|0.46|0.76 |
+| perf-layered-s|479.416|762.678|930.584|0.52|0.82 |
+| perf-layered-xs|63.297|102.694|82.921|0.76|1.24 |
+| perf-mixed-m|613.950|827.996|2072.486|0.30|0.40 |
+| perf-wideflat-m|646.776|912.209|838.408|0.77|1.09 |
+| **TOTAL** | **7092.686** | **10936.728** | **18312.899** | **0.39** | **0.60** |

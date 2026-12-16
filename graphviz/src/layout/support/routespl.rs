@@ -75,6 +75,7 @@ b.ur.1 = -1.0 * b.ll.1; b.ll.1 = -v; }
 for p in polypoints.iter_mut().take(pi) { p.1 *= -1.0; } }
 for b in boxes.iter_mut().take(boxn) { b.ll.0 = INITIAL_LLX;
 b.ur.0 = INITIAL_URX; }
+let box_order = make_box_order(boxes, boxn);
 let poly: Vec<Pt> = polypoints[..pi].to_vec();
 let eps = [pp_start.p, pp_end.p];
 let pl = match pathplan::pshortestpath(&mut ctx.diagnostics, &poly, eps) {
@@ -100,7 +101,7 @@ for b in boxes.iter_mut().take(boxn) { b.ll.0 = ps[0].0;
 b.ur.0 = ps[0].0; } unbounded = false; } }
 let mut delta = INIT_DELTA; let mut loopcnt = 0;
 while unbounded && loopcnt < LOOP_TRIES {
-limit_boxes(boxes, boxn, &ps, delta); let mut bi = 0usize;
+limit_boxes_ord(boxes, boxn, &ps, delta, Some(&box_order)); let mut bi = 0usize;
 while bi < boxn {
 if boxes[bi].ll.0 == INITIAL_LLX || boxes[bi].ur.0 == INITIAL_URX {
 delta *= 2.0; break; } bi += 1; } if bi == boxn { unbounded = false;
@@ -108,9 +109,25 @@ delta *= 2.0; break; } bi += 1; } if bi == boxn { unbounded = false;
 let name = |v: VNodeId| edge_node_name(st, g, v);
         ctx.diagnostics.record(DiagLevel::Warn, format!("Unable to reclaim box space in spline routing for edge \"{}\" -> \"{}\". Something is probably seriously wrong.\n", name(st.edge[realedge].tail), name(st.edge[realedge].head)));
 let polyspl = pathplan::make_polyline(&pl);
-limit_boxes(boxes, boxn, &polyspl, INIT_DELTA); } ps }
-fn limit_boxes(boxes: &mut [BoxF], boxn: usize, pps: &[Pt], delta: f64) {
+limit_boxes_ord(boxes, boxn, &polyspl, INIT_DELTA, Some(&box_order)); } ps }
+struct BoxOrder { order: Vec<u32>, monotonic: bool, }
+fn make_box_order(boxes: &[BoxF], boxn: usize) -> BoxOrder {
+let mut order: Vec<u32> = (0..boxn as u32).collect();
+let mut monotonic = boxn >= 8;
+if monotonic { for b in boxes.iter().take(boxn) {
+if !b.ll.1.is_finite() || !b.ur.1.is_finite() { monotonic = false; break; } } }
+if monotonic {
+order.sort_unstable_by(|&a, &b| boxes[a as usize].ll.1.total_cmp(&boxes[b as usize].ll.1));
+let mut prev = f64::NEG_INFINITY;
+for &bi in &order { let ur = boxes[bi as usize].ur.1;
+if ur < prev { monotonic = false; break; } prev = ur; } }
+BoxOrder { order, monotonic } }
+#[cfg(test)] fn limit_boxes(boxes: &mut [BoxF], boxn: usize, pps: &[Pt], delta: f64) {
+let ord = make_box_order(boxes, boxn);
+limit_boxes_ord(boxes, boxn, pps, delta, Some(&ord)); }
+fn limit_boxes_ord(boxes: &mut [BoxF], boxn: usize, pps: &[Pt], delta: f64, ord: Option<&BoxOrder>) {
 let num_div = delta * boxn as f64; let mut splinepi = 0usize;
+let order = ord.filter(|o| o.monotonic).map(|o| o.order.as_slice());
 while splinepi + 3 < pps.len() { let mut si = 0.0f64;
 while si <= num_div { let t = si / num_div;
 let mut sp = [pps[splinepi], pps[splinepi + 1], pps[splinepi + 2], pps[splinepi + 3]];
@@ -125,10 +142,17 @@ sp[0].1 += t * (sp[1].1 - sp[0].1);
 sp[1].0 += t * (sp[2].0 - sp[1].0);
 sp[1].1 += t * (sp[2].1 - sp[1].1);
 sp[0].0 += t * (sp[1].0 - sp[0].0);
-sp[0].1 += t * (sp[1].1 - sp[0].1); for bi in 0..boxn {
+sp[0].1 += t * (sp[1].1 - sp[0].1);
+if let Some(order) = order {
+let y = sp[0].1; let x = sp[0].0;
+let lo = order.partition_point(|&bi| !(y <= boxes[bi as usize].ur.1 + FUDGE));
+let hi = order.partition_point(|&bi| y >= boxes[bi as usize].ll.1 - FUDGE);
+if lo < hi { for &bi in &order[lo..hi] { let b = &mut boxes[bi as usize];
+b.ll.0 = b.ll.0.min(x); b.ur.0 = b.ur.0.max(x); } }
+} else { for bi in 0..boxn {
 if sp[0].1 <= boxes[bi].ur.1 + FUDGE && sp[0].1 >= boxes[bi].ll.1 - FUDGE {
 boxes[bi].ll.0 = boxes[bi].ll.0.min(sp[0].0);
-boxes[bi].ur.0 = boxes[bi].ur.0.max(sp[0].0); } } si += 1.0; }
+boxes[bi].ur.0 = boxes[bi].ur.0.max(sp[0].0); } } } si += 1.0; }
 splinepi += 3; } }
 fn overlap(i0: f64, i1: f64, j0: f64, j1: f64) -> f64 {
 if i1 <= j0 { return 0.0; } if i0 >= j1 { return 0.0; }

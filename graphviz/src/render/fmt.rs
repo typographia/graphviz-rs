@@ -150,7 +150,9 @@ let fb = frac_part.as_bytes();
 rest_nonzero || (tie_digit & 1) == 1 });
 let mut q = int_part.to_owned(); if round_up { q = inc_decimal(&q);
 } assemble_into(out, neg, q.as_bytes(), prec); }
+const POW5: [u128; 21] = [1, 5, 25, 125, 625, 3125, 15625, 78125, 390625, 1953125, 9765625, 48828125, 244140625, 1220703125, 6103515625, 30517578125, 152587890625, 762939453125, 3814697265625, 19073486328125, 95367431640625];
 fn pow5_mul(m: u64, prec: usize) -> Option<u128> {
+if prec < POW5.len() { return Some(m as u128 * POW5[prec]); }
 let mut acc = m as u128; for _ in 0..prec {
 acc = acc.checked_mul(5)?; } Some(acc) }
 fn digits_from(mut n: u64) -> Vec<u8> {
