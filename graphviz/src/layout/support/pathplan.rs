@@ -604,6 +604,10 @@ fn reallyroutespline(
             maxi = i as i32;
         }
     }
+    // route.c:157: a route with no interior point to split cannot be fitted.
+    if maxi < 0 {
+        return -1;
+    }
     let spliti = maxi as usize;
     let splitv1 = normv(sub(inps[spliti], inps[spliti - 1]));
     let splitv2 = normv(sub(inps[spliti + 1], inps[spliti]));

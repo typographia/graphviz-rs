@@ -402,12 +402,25 @@ fn config_pre_pass(args: &[String]) -> bool {
         .take_while(|a| a.as_str() != "--")
         .any(|a| a.as_bytes().starts_with(b"-c"))
 }
+// Graphviz installs its engine commands (neato/fdp/...) as the same binary
+// reached through different argv[0] names.  Mirror that for compatibility
+// wrappers while an explicit -K or the graph's layout attribute still wins.
+fn argv0_default_engine(argv0: &str) -> Option<&'static str> {
+    let base = std::path::Path::new(argv0).file_name()?.to_str()?;
+    if base == "dot" {
+        return None;
+    }
+    crate::gvc::Engine::parse(base).map(crate::gvc::Engine::name)
+}
 fn scan_args(
     argv: &[String],
     warnings: &mut Vec<String>,
 ) -> Result<(Options, Option<Termination>), String> {
     let mut opts = Options::default();
     let argv0 = argv.first().map(String::as_str).unwrap_or(CMD_NAME);
+    if let Some(engine) = argv0_default_engine(argv0) {
+        opts.engine = Some(engine.to_string());
+    }
     let args: &[String] = if argv.is_empty() { &[] } else { &argv[1..] };
     let mut i = 0;
     while i < args.len() {

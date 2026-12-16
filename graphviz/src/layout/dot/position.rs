@@ -828,8 +828,12 @@ fn set_ycoords(g: &Graph, st: &mut DotState, t: &mut PosTables, gi: GraphIx) {
         let delta = d0.max(d1);
         if st.graph(gi).rank[ri].n > 0 {
             let v0 = st.graph(gi).rank[ri].v[0];
-            let y1 = st.node[st.graph(gi).rank[ri + 1].v[0]].coord.1;
-            st.node[v0].coord.1 = y1 + delta;
+            let above = st.graph(gi).rank[ri + 1].v[0];
+            // position.c:822 guards against an empty rank above (NULL v[0]).
+            if above != usize::MAX {
+                let y1 = st.node[above].coord.1;
+                st.node[v0].coord.1 = y1 + delta;
+            }
         }
         maxht = maxht.max(delta);
     }
