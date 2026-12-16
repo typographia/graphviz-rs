@@ -184,34 +184,24 @@ fn vspace_rank_underflow_is_a_loud_defined_abort() {
 }
 #[test]
 #[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
-fn flat_limits_rank_underflow_is_a_loud_defined_abort() {
+fn flat_limits_rank_underflow_matches_reference() {
     const SEEDS: [&str; 2] = [
         "strict digraph {\n  rankdir=BT\n  b [label=\"L\"];\n  d -> c;\n  b -> b [color=red];\n  c -> b [headlabel=\"h\"];\n  d -> c [label=\"x\",constraint=false,color=red];\n  c -> e [color=red,style=dotted];\n  e -> e;\n  c -> d [constraint=false,style=dashed];\n  d -> c;\n  b -> b;\n  {rank=same; c; e}\n}\n",
         "digraph {\n  rankdir=TB\n  ranksep=0.72\n  c -> b;\n  b -> b;\n  c -> a [label=\"tail\",headlabel=\"h\"];\n  b -> b [style=dashed,taillabel=\"t\"];\n  b -> c [label=\"x\"];\n  a -> c [style=bold];\n  {rank=min; a; b; c}\n}\n",
     ];
     for src in SEEDS {
         let r = run(&oracle(), &["-Tplain"], src);
-        assert!(
-            r.signaled && r.stdout.is_empty() && r.stderr.is_empty(),
-            "the reference is expected to segfault silently on the flat_limits shape \
-             (signaled={}, stdout={} bytes, stderr={:?})",
-            r.signaled,
-            r.stdout.len(),
-            String::from_utf8_lossy(&r.stderr),
-        );
         let p = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Tplain"], src);
         assert_eq!(
             p.code,
-            Some(101),
-            "the port must abort at the named site (stderr: {:?})",
+            r.code,
+            "exit code differs from the 16.1.3 reference (stderr: {:?} vs {:?})",
             String::from_utf8_lossy(&p.stderr),
+            String::from_utf8_lossy(&r.stderr),
         );
-        assert!(p.stdout.is_empty(), "an abort writes no stdout");
-        let err = String::from_utf8_lossy(&p.stderr);
-        assert!(
-            err.contains("flat.c:110"),
-            "the abort must name the C UB anchor (stderr: {err:?})"
-        );
+        assert_eq!(p.code, Some(0), "16.1.3 no longer aborts on flat_limits");
+        assert_eq!(p.stdout, r.stdout, "flat_limits stdout");
+        assert_eq!(p.stderr, r.stderr, "flat_limits stderr");
     }
 }
 #[test]

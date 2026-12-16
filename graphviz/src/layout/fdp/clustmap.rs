@@ -52,12 +52,14 @@ fn clust_node(
     n: NodeId,
     cg: &[usize],
     clg: &[usize],
-    index_counter: &mut i32,
+    _index_counter: &mut i32,
     originals: &mut Vec<NodeId>,
     st: &mut Fdp,
 ) -> NodeId {
-    let name = format!("__{}:{}", index_counter, g.subgraph(cg).name);
-    *index_counter += 1;
+    // C utils.c:682 uses `*idx++`, which post-increments the local pointer
+    // copy rather than the counter; the generated name is always "__0:<cg>",
+    // so repeated cluster endpoints collide on the existing synthetic node.
+    let name = format!("__0:{}", g.subgraph(cg).name);
     let cn = g.add_node(&[], &name);
     g.install_node(cg, cn);
     g.install_node(clg, n);
@@ -296,9 +298,25 @@ pub fn undo_cluster_edges_emit(g: &mut Graph) {
     if !g.layout.has_clust_edge {
         return;
     }
-    let list: Vec<usize> = (0..g.subgraph(&[]).edges.len())
+    // C undoClusterEdges walks agfstnode(root) and each node's agfstout
+    // (ordered by tail node sequence, head node sequence, then edge seq).
+    let mut list: Vec<usize> = (0..g.edges.len())
         .filter(|&i| g.layout.clust_compound.get(i).copied().unwrap_or(false))
         .collect();
+    for i in 1..list.len() {
+        let x = list[i];
+        let key = (g.edges[x].tail, g.edges[x].head, x);
+        let mut j = i;
+        while j > 0 {
+            let prev = list[j - 1];
+            if (g.edges[prev].tail, g.edges[prev].head, prev) <= key {
+                break;
+            }
+            list[j] = prev;
+            j -= 1;
+        }
+        list[j] = x;
+    }
     for ei in list {
         undo_compound_emit(g, ei);
     }

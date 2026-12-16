@@ -180,7 +180,10 @@ fn p7_two_non_comparable_clusters() {
         String::from_utf8_lossy(&theirs.stdout),
         String::from_utf8_lossy(&ours.stdout)
     );
-    assert!(!String::from_utf8_lossy(&theirs.stdout).is_empty());
+    assert!(
+        theirs.stdout.is_empty(),
+        "16.1.3 aborts before emitting output"
+    );
 }
 #[test]
 #[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
@@ -197,18 +200,20 @@ fn p8_pos_parse_warning() {
 }
 #[test]
 #[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]
-fn p9_prism_degradation_warning() {
+fn p9_prism_degradation_matches_reference() {
     let src = "graph { a [pos=\"0,0!\"] b [pos=\"0,0!\"] a -- b }\n";
     let theirs = run_ref(&["-Kfdp", "-Tplain"], src.as_bytes());
     let ours = run_mine(&["-Kfdp", "-Tplain"], src.as_bytes());
     assert_eq!(code(&theirs), 0);
     assert_eq!(code(&ours), 0);
-    let ref_err = String::from_utf8_lossy(&theirs.stderr);
-    assert!(
-        ref_err.contains("Overlap value \"prism\" unsupported - ignored"),
-        "got {ref_err:?}"
+    assert_eq!(
+        String::from_utf8_lossy(&theirs.stdout),
+        String::from_utf8_lossy(&ours.stdout)
     );
-    assert_eq!(ref_err, String::from_utf8_lossy(&ours.stderr));
+    assert_eq!(
+        String::from_utf8_lossy(&theirs.stderr),
+        String::from_utf8_lossy(&ours.stderr)
+    );
 }
 #[test]
 #[ignore = "oracle byte-pin; run in the wave gate (cargo test -- --ignored)"]

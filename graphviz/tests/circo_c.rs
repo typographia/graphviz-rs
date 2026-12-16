@@ -202,33 +202,25 @@ fn html_and_plain_names_collapse_in_the_derived_graph() {
 }
 #[test]
 #[ignore = "oracle documentation pin; run in the wave gate (cargo test -- --ignored)"]
-fn wideflat_heap_corruption_is_reference_only() {
+fn wideflat_is_memory_safe_and_succeeds() {
     let theirs = run_ref(
         &["-Kcirco", "-Tsvg"],
         include_str!("../../cross-validate/corpus-perf/perf-wideflat-m.gv").as_bytes(),
     );
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt as _;
-        assert_eq!(
-            theirs.status.code(),
-            None,
-            "the reference is expected to die by signal on this fixture"
-        );
-        assert_eq!(
-            theirs.status.signal(),
-            Some(6),
-            "the reference is expected to SIGABRT via glibc heap-corruption detection"
-        );
-    }
+    assert_eq!(
+        theirs.status.code(),
+        Some(0),
+        "16.1.3 no longer corrupts the heap on this fixture"
+    );
     let ours = run_in(
         Command::new(env!("CARGO_BIN_EXE_dot")),
         &["-Kcirco", "-Tsvg"],
         include_str!("../../cross-validate/corpus-perf/perf-wideflat-m.gv").as_bytes(),
     );
+    assert_eq!(ours.status.code(), Some(0));
     let err = String::from_utf8_lossy(&ours.stderr);
     assert!(
         !err.contains("double free or corruption"),
-        "the port must stay memory-safe where C corrupts the heap"
+        "the port must stay memory-safe"
     );
 }

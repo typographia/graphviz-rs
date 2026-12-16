@@ -249,17 +249,21 @@ fn size_scaling_is_a_boundary_but_a_fitting_size_renders() {
     let failing = b"digraph{size=\"1,1\"; a; b [pos=\"100,0\"]}";
     let ours = run_dot(&["-Knop1", "-Tplain"], failing);
     assert_eq!(code(&ours), 1);
-    assert!(
-        String::from_utf8_lossy(&ours.stdout).starts_with("graph 1 0 0"),
-        "the degenerate page keeps zoom 1"
+    let Some(dot) = oracle() else {
+        panic!("oracle-required pin: build cross-validate/ref-root (RULEBOOK \u{a7}7.6)")
+    };
+    let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], failing);
+    assert_eq!(code(&theirs), 1);
+    assert_eq!(
+        String::from_utf8_lossy(&ours.stdout),
+        String::from_utf8_lossy(&theirs.stdout),
+        "degenerate size fixture"
     );
-    if let Some(dot) = oracle() {
-        let theirs = run_ref(&dot, &["-Knop1", "-Tplain"], failing);
-        assert_eq!(
-            String::from_utf8_lossy(&ours.stdout),
-            String::from_utf8_lossy(&theirs.stdout)
-        );
-    }
+    assert_eq!(
+        String::from_utf8_lossy(&ours.stderr),
+        String::from_utf8_lossy(&theirs.stderr),
+        "degenerate size stderr"
+    );
 }
 #[test]
 fn entity_labels_match_the_reference_in_plain() {
