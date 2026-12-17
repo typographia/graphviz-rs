@@ -158,7 +158,7 @@ pub(crate) fn safefile(g: &Graph, filename: &str, warnings: &mut Vec<String>) ->
         return None;
     }
     if let Some(pathlist) = crate::common::filepath() {
-        let dirs: Vec<&str> = pathlist.split(':').collect();
+        let dirs: Vec<&str> = pathlist.split(':').collect_vec();
         let mut base = filename;
         for sep in ['/', '\\', ':'] {
             if let Some(p) = base.rfind(sep) {
@@ -180,7 +180,7 @@ pub(crate) fn safefile(g: &Graph, filename: &str, warnings: &mut Vec<String>) ->
     let dirs: Vec<&str> = g
         .attr(&[], AttrCat::Graph, "imagepath")
         .filter(|p| !p.is_empty())
-        .map(|p| p.split(':').collect())
+        .map(|p| p.split(':').collect_vec())
         .unwrap_or_default();
     if filename.starts_with('/') || dirs.is_empty() {
         return Some(filename.to_string());
@@ -2145,9 +2145,9 @@ pub(crate) fn out_edge_walk(graph: &Graph) -> Vec<usize> {
         out_edges[e.tail].push(i);
     }
     for list in out_edges.iter_mut() {
-        list.sort_by_key(|&i| (graph.edges[i].head, i));
+        crate::common::sort::sort_by_key(&mut *list, &mut |&i| (graph.edges[i].head, i));
     }
-    out_edges.into_iter().flatten().collect()
+    out_edges.into_iter().flatten_collect()
 }
 pub(crate) struct PortWalk {
     ids: Vec<Option<PortIds>>,
@@ -2155,7 +2155,7 @@ pub(crate) struct PortWalk {
 impl PortWalk {
     pub(crate) fn new(graph: &Graph) -> Self {
         PortWalk {
-            ids: (0..graph.iter_nodes().count()).map(|_| None).collect(),
+            ids: (0..graph.iter_nodes().count()).map_collect(|_| None),
         }
     }
     pub(crate) fn edge(&mut self, graph: &Graph, edge: usize) -> Vec<String> {
@@ -2519,3 +2519,4 @@ pub fn cylinder_vertices(bb: Pt) -> Vec<Pt> {
     v[18] = v[0];
     v
 }
+use crate::common::iter::IteratorExt as _;

@@ -517,7 +517,7 @@ fn apply_global_defs(g: &mut Graph, opts: &Options) {
     for (name, val) in &opts.node_attrs {
         let old = g.attrs.node.get(name).map(str::to_string);
         g.attrs.node.set(name, val);
-        let ids: Vec<NodeId> = g.iter_nodes().map(|(id, _)| id).collect();
+        let ids: Vec<NodeId> = g.iter_nodes().map_collect(|(id, _)| id);
         for id in ids {
             let cur = g.node(id).attrs.get(name).map(str::to_string);
             if cur.is_none() || cur == old {
@@ -815,7 +815,7 @@ pub fn run(argv: &[String]) -> i32 {
     let inputs: Vec<Input> = if opts.files.is_empty() {
         vec![Input::Stdin]
     } else {
-        opts.files.iter().map(|f| Input::File(f.clone())).collect()
+        opts.files.iter().map_collect(|f| Input::File(f.clone()))
     };
     let mut graphviz_errors: i32 = 0;
     let mut max_err: i32 = 0;
@@ -855,7 +855,7 @@ pub fn run(argv: &[String]) -> i32 {
                 continue;
             }
         };
-        let src: String = bytes.iter().map(|&b| b as char).collect();
+        let src: String = bytes.iter().map_collect_string(|&b| b as char);
         let mut rest = src.as_str();
         loop {
             let mut graph_warnings = Vec::new();
@@ -894,3 +894,4 @@ pub fn run(argv: &[String]) -> i32 {
     }
     rc.max(graphviz_errors.saturating_add(max_err))
 }
+use crate::common::iter::IteratorExt as _;

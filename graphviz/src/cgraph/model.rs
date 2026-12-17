@@ -765,8 +765,7 @@ impl Graph {
     pub fn default_attrs(&self, path: &[usize], cat: AttrCat) -> Vec<(&str, &str)> {
         self.default_attrs_html(path, cat)
             .into_iter()
-            .map(|(n, v, _)| (n, v))
-            .collect()
+            .map_collect(|(n, v, _)| (n, v))
     }
     fn default_attrs_html(&self, path: &[usize], cat: AttrCat) -> Vec<(&str, &str, bool)> {
         let mut merged: Vec<(&str, &str, bool)> = Vec::new();
@@ -781,7 +780,7 @@ impl Graph {
                 }
             }
         }
-        merged.sort_by(|a, b| a.0.cmp(b.0));
+        crate::common::sort::sort_by(&mut merged, &mut |a, b| a.0.cmp(b.0));
         merged
     }
     pub fn attr(&self, path: &[usize], cat: AttrCat, name: &str) -> Option<&str> {
@@ -803,8 +802,7 @@ impl Graph {
             .attrs
             .own
             .iter()
-            .map(|d| (d.name.clone(), d.defval.clone(), d.html))
-            .collect();
+            .map_collect(|d| (d.name.clone(), d.defval.clone(), d.html));
         let target = self.subgraph_mut(to);
         for (name, val, html) in defs {
             if html {
@@ -894,3 +892,4 @@ impl Graph {
         out
     }
 }
+use crate::common::iter::IteratorExt as _;

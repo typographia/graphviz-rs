@@ -552,8 +552,10 @@ fn scomp(a: Pt, b: Pt) -> std::cmp::Ordering {
         .then(a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal))
 }
 fn sort_sites(infos: &[InfoRow]) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..infos.len()).collect();
-    order.sort_by(|&a, &b| scomp(infos[a].site.coord, infos[b].site.coord));
+    let mut order: Vec<usize> = (0..infos.len()).collect_vec();
+    crate::common::sort::sort_by(&mut order, &mut |&a, &b| {
+        scomp(infos[a].site.coord, infos[b].site.coord)
+    });
     order
 }
 fn rm_equality(infos: &mut [InfoRow], order: &[usize]) {
@@ -743,12 +745,11 @@ fn run_voronoi(geom: &VoronoiGeom, infos: &mut [InfoRow], order: &[usize]) {
     st.geom = geom.clone();
     st.infos = infos
         .iter()
-        .map(|i| crate::layout::neato::voronoi::Info {
+        .map_collect(|i| crate::layout::neato::voronoi::Info {
             site: i.site,
             overlaps: i.overlaps,
             verts: Vec::new(),
-        })
-        .collect();
+        });
     for &i in order {
         st.sites.push(Site {
             coord: infos[i].site.coord,
@@ -906,7 +907,7 @@ fn compute_scale_xy(aarr: &mut [Pt]) -> Pt {
     let m = aarr.len();
     aarr[0] = (1.0, f64::INFINITY);
     if m > 1 {
-        aarr[1..].sort_by(|a, b| sortf(*a, *b));
+        crate::common::sort::sort_by(&mut aarr[1..], &mut |a, b| sortf(*a, *b));
     }
     let mut barr = vec![(0.0f64, 0.0f64); m];
     barr[m - 1] = (aarr[m - 1].0, 1.0);
@@ -1232,3 +1233,4 @@ pub struct AdjustAttrs<'a> {
     pub has_edge: Option<&'a dyn Fn(usize, usize) -> bool>,
     pub prism: Option<PrismInput<'a>>,
 }
+use crate::common::iter::IteratorExt as _;

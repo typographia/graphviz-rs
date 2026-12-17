@@ -59,7 +59,7 @@ pub(crate) fn power_method(a: &Matrix, n: i32, random_seed: i32, rng: &mut Rng) 
     eigv
 }
 pub(crate) fn vector_ordering(n: usize, v: &[f64]) -> Vec<usize> {
-    let mut p: Vec<usize> = (0..n).collect();
+    let mut p: Vec<usize> = (0..n).collect_vec();
     glibc_qsort(&mut p, |&s1, &s2| {
         if v[s1] > v[s2] {
             1
@@ -216,3 +216,4 @@ pub(crate) fn map_palette_optimal_coloring(
     }
     (rgb_r, rgb_g, rgb_b)
 }
+use crate::common::iter::IteratorExt as _;

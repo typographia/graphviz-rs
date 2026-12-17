@@ -4,6 +4,7 @@
     reason = "module transcribed from C; unwired shapes kept for parity"
 )]
 use crate::cgraph::model::{AttrCat, Graph};
+use crate::common::iter::IteratorExt as _;
 use crate::layout::dot::cluster;
 use crate::layout::dot::ns;
 use crate::layout::dot::rank::scale_clamp;
@@ -44,13 +45,11 @@ impl PosTables {
         PosTables {
             save_out: vec![Vec::new(); st.node.len()],
             save_in: vec![Vec::new(); st.node.len()],
-            facts: (0..st.graphs.len())
-                .map(|gi| GraphFacts {
-                    border: st.graph(gi).border,
-                    label: st.graph(gi).label.clone(),
-                    ..GraphFacts::default()
-                })
-                .collect(),
+            facts: (0..st.graphs.len()).map_collect(|gi| GraphFacts {
+                border: st.graph(gi).border,
+                label: st.graph(gi).label.clone(),
+                ..GraphFacts::default()
+            }),
         }
     }
     fn save_out_of(&self, v: VNodeId) -> &[EdgeIx] {

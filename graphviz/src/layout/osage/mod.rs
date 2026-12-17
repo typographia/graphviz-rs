@@ -179,9 +179,9 @@ fn cluster_init_graph(
         });
     }
     shape::warn_unrecognized_ports(g);
-    let mut walk: Vec<usize> = (0..g.edges.len()).collect();
-    walk.sort_unstable_by_key(|&i| (g.edges[i].head, i));
-    let mut rows: Vec<Option<EdgeRow>> = (0..g.edges.len()).map(|_| None).collect();
+    let mut walk: Vec<usize> = (0..g.edges.len()).collect_vec();
+    crate::common::sort::sort_by_key(&mut walk, &mut |&i| (g.edges[i].head, i));
+    let mut rows: Vec<Option<EdgeRow>> = (0..g.edges.len()).map_collect(|_| None);
     for &i in &walk {
         rows[i] = Some(common_init_edge(g, st, i, ctx)?);
     }
@@ -827,7 +827,7 @@ pub(crate) fn out_edge_walk(st: &Osage) -> Vec<Vec<usize>> {
         out[st.edge[i].tail].push(i);
     }
     for list in &mut out {
-        list.sort_unstable_by_key(|&i| (st.edge[i].head, i));
+        crate::common::sort::sort_by_key(&mut *list, &mut |&i| (st.edge[i].head, i));
     }
     out
 }
@@ -894,66 +894,56 @@ fn build_post_state(g: &Graph, st: &Osage, state_gvsplines: bool) -> PostState {
     let n_nodes = g.iter_nodes().count();
     PostState {
         live: Vec::new(),
-        graphs: st
-            .graphs
-            .iter()
-            .map(|row| GraphPost {
-                children: row.children.clone(),
-                bb: row.bb,
-                label: row.label.clone(),
-                label_pos: row.label_pos,
-                border: row.border,
-            })
-            .collect(),
-        nodes: (0..n_nodes)
-            .map(|id| NodePost {
-                coord: st.node[id].coord,
-                xlabel: st.node[id].xlabel.as_ref().map(|l| LabelPost {
-                    text: l.text.clone(),
-                    pos: l.pos,
-                    dimen: l.dimen,
-                    set: l.set,
-                }),
-                width_in: st.node[id].width_in,
-                height_in: st.node[id].height_in,
-            })
-            .collect(),
-        edges: st
-            .edge
-            .iter()
-            .map(|row| EdgePost {
-                spl: row.spl.as_ref().map(|s| s.list.clone()),
-                label: row.label.as_ref().map(|l| LabelPost {
-                    text: l.text.clone(),
-                    pos: l.pos,
-                    dimen: l.dimen,
-                    set: l.set,
-                }),
-                xlabel: row.xlabel.as_ref().map(|l| LabelPost {
-                    text: l.text.clone(),
-                    pos: l.pos,
-                    dimen: l.dimen,
-                    set: l.set,
-                }),
-                head_label: row.head_label.as_ref().map(|l| LabelPost {
-                    text: l.text.clone(),
-                    pos: l.pos,
-                    dimen: l.dimen,
-                    set: l.set,
-                }),
-                tail_label: row.tail_label.as_ref().map(|l| LabelPost {
-                    text: l.text.clone(),
-                    pos: l.pos,
-                    dimen: l.dimen,
-                    set: l.set,
-                }),
-                tail_name: g.node(row.tail).name.clone(),
-                head_name: g.node(row.head).name.clone(),
-                tail_node: row.tail,
-                head_node: row.head,
-                ignored: false,
-            })
-            .collect(),
+        graphs: st.graphs.iter().map_collect(|row| GraphPost {
+            children: row.children.clone(),
+            bb: row.bb,
+            label: row.label.clone(),
+            label_pos: row.label_pos,
+            border: row.border,
+        }),
+        nodes: (0..n_nodes).map_collect(|id| NodePost {
+            coord: st.node[id].coord,
+            xlabel: st.node[id].xlabel.as_ref().map(|l| LabelPost {
+                text: l.text.clone(),
+                pos: l.pos,
+                dimen: l.dimen,
+                set: l.set,
+            }),
+            width_in: st.node[id].width_in,
+            height_in: st.node[id].height_in,
+        }),
+        edges: st.edge.iter().map_collect(|row| EdgePost {
+            spl: row.spl.as_ref().map(|s| s.list.clone()),
+            label: row.label.as_ref().map(|l| LabelPost {
+                text: l.text.clone(),
+                pos: l.pos,
+                dimen: l.dimen,
+                set: l.set,
+            }),
+            xlabel: row.xlabel.as_ref().map(|l| LabelPost {
+                text: l.text.clone(),
+                pos: l.pos,
+                dimen: l.dimen,
+                set: l.set,
+            }),
+            head_label: row.head_label.as_ref().map(|l| LabelPost {
+                text: l.text.clone(),
+                pos: l.pos,
+                dimen: l.dimen,
+                set: l.set,
+            }),
+            tail_label: row.tail_label.as_ref().map(|l| LabelPost {
+                text: l.text.clone(),
+                pos: l.pos,
+                dimen: l.dimen,
+                set: l.set,
+            }),
+            tail_name: g.node(row.tail).name.clone(),
+            head_name: g.node(row.head).name.clone(),
+            tail_node: row.tail,
+            head_node: row.head,
+            ignored: false,
+        }),
         rankdir: 0,
         state_gvsplines,
         concentrate: st.concentrate,
@@ -991,16 +981,15 @@ fn attach_rows(g: &mut Graph, st: &Osage, post: &PostState) -> Result<(), Layout
     g.layout.edge_xlabel_pos = vec![None; n_edges];
     g.layout.bb = post.graphs[0].bb;
     g.layout.has_labels = post.has_labels;
-    g.layout.cluster_paths = st.graphs[1..].iter().map(|r| r.path.clone()).collect();
+    g.layout.cluster_paths = st.graphs[1..].iter().map_collect(|r| r.path.clone());
     g.layout.clusters = st.graphs[1..]
         .iter()
         .zip(post.graphs[1..].iter())
-        .map(|(_row, posted)| ClusterGeom {
+        .map_collect(|(_row, posted)| ClusterGeom {
             bb: posted.bb,
             label_pos: posted.label.as_ref().map(|l| l.pos),
             label_dimen: posted.label.as_ref().map(|l| l.dimen),
-        })
-        .collect();
+        });
     if st.graphs[0]
         .label
         .as_ref()
@@ -1197,3 +1186,4 @@ impl Osage {
         }
     }
 }
+use crate::common::iter::IteratorExt as _;

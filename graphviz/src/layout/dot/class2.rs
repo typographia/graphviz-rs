@@ -334,13 +334,11 @@ impl Walk {
             .edges
             .iter()
             .enumerate()
-            .map(|(i, e)| (e.tail as u32, e.head as u32, i as u32))
-            .collect();
-        identity.sort_unstable();
+            .map_collect(|(i, e)| (e.tail as u32, e.head as u32, i as u32));
+        crate::common::sort::sort(&mut identity);
         let sub = g.subgraph(path);
-        let nodes: Vec<VNodeId> = (0..node_len)
-            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
-            .collect();
+        let nodes: Vec<VNodeId> =
+            (0..node_len).filter_collect(|id| sub.nodes.contains_key(&g.node_key(*id)));
         let mut out = vec![Vec::new(); node_len];
         for e in &sub.edges {
             let pair = (e.tail as u32, e.head as u32);
@@ -354,7 +352,7 @@ impl Walk {
             }
         }
         for list in out.iter_mut() {
-            list.sort_by_key(|&i| (g.edges[i].head, i));
+            crate::common::sort::sort_by_key(&mut *list, &mut |&i| (g.edges[i].head, i));
         }
         Walk { nodes, out }
     }
@@ -365,3 +363,4 @@ impl Walk {
         &self.out[tail]
     }
 }
+use crate::common::iter::IteratorExt as _;

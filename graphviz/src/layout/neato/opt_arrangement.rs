@@ -30,7 +30,7 @@ pub fn compute_y_coords(
     let mut b = vec![0.0f64; n];
     construct_b(graph, n, &mut b);
     init_vec_orth1(n, y_coords, rand);
-    let saved: Vec<Option<Vec<f32>>> = graph.iter().map(|row| row.ewgts.clone()).collect();
+    let saved: Vec<Option<Vec<f32>>> = graph.iter().map_collect(|row| row.ewgts.clone());
     for row in graph.iter_mut().take(n) {
         let len = row.edges.len();
         let mut uniform = vec![1.0f32; len];
@@ -44,3 +44,4 @@ pub fn compute_y_coords(
     let _ = rv;
     false
 }
+use crate::common::iter::IteratorExt as _;

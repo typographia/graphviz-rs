@@ -129,19 +129,17 @@ pub fn stress_majorization_cola(
         count += step;
         step -= 1;
     }
-    let mut coords: Vec<Vec<f32>> = (0..dim)
-        .map(|i| {
-            (0..n)
-                .map(|j| {
-                    if j < orig_n {
-                        d_coords[i][j] as f32
-                    } else {
-                        0.0
-                    }
-                })
-                .collect()
-        })
-        .collect();
+    let mut coords: Vec<Vec<f32>> = (0..dim).map_collect(|i| {
+        (0..n)
+            .map(|j| {
+                if j < orig_n {
+                    d_coords[i][j] as f32
+                } else {
+                    0.0
+                }
+            })
+            .collect_vec()
+    });
     let constant_term = (n * (n - 1) / 2) as f32;
     let mut b: Vec<Vec<f32>> = vec![vec![0.0f32; n]; dim];
     let mut tmp_coords = vec![0.0f32; n];
@@ -276,3 +274,4 @@ pub fn stress_majorization_cola(
     }
     iterations
 }
+use crate::common::iter::IteratorExt as _;

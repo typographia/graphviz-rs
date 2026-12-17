@@ -506,8 +506,8 @@ pub(crate) fn twopi_init_node_edge(
     let n_nodes = g.iter_nodes().count();
     let mut rows = Tables {
         has_labels: 0,
-        nodes: (0..n_nodes).map(|_| NodeRow::default()).collect(),
-        edges: (0..g.edges.len()).map(|_| EdgeRow::default()).collect(),
+        nodes: (0..n_nodes).map_collect(|_| NodeRow::default()),
+        edges: (0..g.edges.len()).map_collect(|_| EdgeRow::default()),
     };
     for id in 0..n_nodes {
         common_init_node(g, id, &mut rows, diag)?;
@@ -559,3 +559,4 @@ impl Default for EdgeRow {
         }
     }
 }
+use crate::common::iter::IteratorExt as _;

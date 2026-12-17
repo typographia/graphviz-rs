@@ -4,12 +4,15 @@ pub mod ellipse;
 pub mod epsf;
 pub mod fxhash;
 pub mod glibc_qsort;
+pub mod iter;
 pub mod label_index;
 pub mod math;
+pub mod ordered;
 pub mod postproc;
 pub mod rng;
 pub mod selfarc;
 pub mod shape;
+pub mod sort;
 pub mod spline;
 pub mod strconv;
 pub mod taper;
@@ -118,9 +121,9 @@ pub(crate) fn graph_once(key: &str) -> bool {
     GRAPH_ONCE.with(|seen| seen.borrow_mut().insert(key.to_string()))
 }
 thread_local! {
-static GRAPH_ONCE: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) }; }
+static GRAPH_ONCE: std::cell::RefCell<crate::common::ordered::OrderedSet<String>> = const { std::cell::RefCell::new(crate::common::ordered::OrderedSet::new()) }; }
 pub(crate) fn once(key: &str) -> bool {
     use std::cell::RefCell;
-    thread_local! { static SEEN: RefCell<std::collections::BTreeSet<String>> = const { RefCell::new(std::collections::BTreeSet::new()) }; }
+    thread_local! { static SEEN: RefCell<crate::common::ordered::OrderedSet<String>> = const { RefCell::new(crate::common::ordered::OrderedSet::new()) }; }
     SEEN.with(|seen| seen.borrow_mut().insert(key.to_string()))
 }

@@ -4,13 +4,13 @@ pub(crate) struct Cell {
     pub nodes: Vec<usize>,
 }
 pub(crate) struct Grid {
-    cells: std::collections::BTreeMap<(i32, i32), Cell>,
+    cells: crate::common::ordered::OrderedMap<(i32, i32), Cell>,
     nodes: Vec<usize>,
 }
 impl Grid {
     pub fn new(nnodes: usize) -> Self {
         Grid {
-            cells: std::collections::BTreeMap::new(),
+            cells: crate::common::ordered::OrderedMap::new(),
             nodes: Vec::with_capacity(nnodes),
         }
     }
@@ -26,8 +26,7 @@ impl Grid {
     pub fn snapshot(&self) -> Vec<((i32, i32), Vec<usize>)> {
         self.cells
             .iter()
-            .map(|(k, c)| (*k, c.nodes.clone()))
-            .collect()
+            .map_collect(|(k, c)| (*k, c.nodes.clone()))
     }
     pub fn find(&self, i: i32, j: i32) -> Option<&Cell> {
         self.cells.get(&(i, j))
@@ -36,3 +35,4 @@ impl Grid {
         drop(self);
     }
 }
+use crate::common::iter::IteratorExt as _;

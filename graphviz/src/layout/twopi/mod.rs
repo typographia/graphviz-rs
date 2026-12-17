@@ -59,7 +59,7 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
     let rootattr_declared = g.attr_def(&[], AttrCat::Node, "root").is_some();
     let set_local_root = rootattr_declared;
     let node_len = g.iter_nodes().count();
-    let mut rad: Vec<Radial> = (0..node_len).map(|_| Radial::default()).collect();
+    let mut rad: Vec<Radial> = (0..node_len).map_collect(|_| Radial::default());
     let mut marks = MarkStore::new();
     let mut diag_sink: Vec<(crate::layout::DiagLevel, String)> = Vec::new();
     let comps = ccomps::ccomps(g, &[], None, &mut marks);
@@ -68,7 +68,7 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
     if ncc > 1 {}
     for cc in &comps {
         let mut members = cc.members.clone();
-        members.sort_unstable();
+        crate::common::sort::sort(&mut members);
         if ncc > 1 {
             ccomps::node_induce(g, &cc.path.clone(), &members, None);
         }
@@ -92,8 +92,7 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
             g.edges
                 .iter()
                 .enumerate()
-                .map(|(i, e)| (i, e.tail, e.head))
-                .collect()
+                .map_collect(|(i, e)| (i, e.tail, e.head))
         };
         let comp = Comp::new(&members, &induced);
         let lctr: Option<NodeId> = match ctr {
@@ -150,8 +149,8 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
         pack_components(g, &rows, &comp_nodes, &comps, &mut rad)?;
     }
     let splines = splines::spline_edges(g, &mut rows, &mut rad, edge_type, &mut diag_sink)?;
-    let mut cc_ixs: Vec<usize> = comps.iter().map(|c| c.path[0]).collect();
-    cc_ixs.sort_unstable();
+    let mut cc_ixs: Vec<usize> = comps.iter().map_collect(|c| c.path[0]);
+    crate::common::sort::sort(&mut cc_ixs);
     for i in cc_ixs.into_iter().rev() {
         g.subgraphs.remove(i);
     }
@@ -197,9 +196,9 @@ pub(crate) fn per_tail_edge_walk(g: &Graph) -> Vec<usize> {
         by_tail[e.tail].push(i);
     }
     for list in by_tail.iter_mut() {
-        list.sort_by_key(|&i| (g.edges[i].head, i));
+        crate::common::sort::sort_by_key(&mut *list, &mut |&i| (g.edges[i].head, i));
     }
-    by_tail.into_iter().flatten().collect()
+    by_tail.into_iter().flatten_collect()
 }
 fn find_root_node(g: &Graph, comp: &Comp) -> Option<NodeId> {
     for &n in comp.nodes.iter() {
@@ -257,7 +256,7 @@ fn adjust_component(
             }
         }
         for list in by_tail.iter_mut() {
-            list.sort_by_key(|&i| (g.edges[i].head, i));
+            crate::common::sort::sort_by_key(&mut *list, &mut |&i| (g.edges[i].head, i));
         }
         for (row, &n) in comp.nodes.iter().enumerate() {
             for &i in by_tail.get(n).into_iter().flatten() {
@@ -381,30 +380,28 @@ pub(crate) fn build_post_state(
             height_in: r.height_in,
         });
     }
-    let edges: Vec<EdgePost> = (0..n_edges)
-        .map(|i| {
-            let e = &g.edges[i];
-            let r = &rows.edges[i];
-            let to_lp = |l: &crate::common::shape::text::TextLabel| neato_post::LabelPost {
-                text: l.text.clone(),
-                pos: l.pos,
-                dimen: l.dimen,
-                set: l.set,
-            };
-            EdgePost {
-                spl: spl.spl[i].as_ref().map(|s| s.list.clone()),
-                label: r.label.as_ref().map(to_lp),
-                xlabel: r.xlabel.as_ref().map(to_lp),
-                head_label: r.head_label.as_ref().map(to_lp),
-                tail_label: r.tail_label.as_ref().map(to_lp),
-                tail_name: g.node(e.tail).name.clone(),
-                head_name: g.node(e.head).name.clone(),
-                tail_node: e.tail,
-                head_node: e.head,
-                ..EdgePost::default()
-            }
-        })
-        .collect();
+    let edges: Vec<EdgePost> = (0..n_edges).map_collect(|i| {
+        let e = &g.edges[i];
+        let r = &rows.edges[i];
+        let to_lp = |l: &crate::common::shape::text::TextLabel| neato_post::LabelPost {
+            text: l.text.clone(),
+            pos: l.pos,
+            dimen: l.dimen,
+            set: l.set,
+        };
+        EdgePost {
+            spl: spl.spl[i].as_ref().map(|s| s.list.clone()),
+            label: r.label.as_ref().map(to_lp),
+            xlabel: r.xlabel.as_ref().map(to_lp),
+            head_label: r.head_label.as_ref().map(to_lp),
+            tail_label: r.tail_label.as_ref().map(to_lp),
+            tail_name: g.node(e.tail).name.clone(),
+            head_name: g.node(e.head).name.clone(),
+            tail_node: e.tail,
+            head_node: e.head,
+            ..EdgePost::default()
+        }
+    });
     let st = PostState {
         live: Vec::new(),
         graphs: vec![neato_post::GraphPost {
@@ -523,3 +520,4 @@ pub(crate) struct RootLabel {
     pub(crate) label_pos: u8,
     pub(crate) has_labels_bit: u8,
 }
+use crate::common::iter::IteratorExt as _;

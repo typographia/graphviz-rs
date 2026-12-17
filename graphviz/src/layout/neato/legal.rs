@@ -228,8 +228,10 @@ fn gt(a: Pt, b: Pt) -> std::cmp::Ordering {
 }
 fn find_ints(verts: &mut [Vertex], polys: &mut [Polygon]) -> i32 {
     let nverts = verts.len();
-    let mut pvertex: Vec<usize> = (0..nverts).collect();
-    pvertex.sort_by(|&a, &b| gt(verts[a].pos, verts[b].pos).then(a.cmp(&b)));
+    let mut pvertex: Vec<usize> = (0..nverts).collect_vec();
+    crate::common::sort::sort_by(&mut pvertex, &mut |&a, &b| {
+        gt(verts[a].pos, verts[b].pos).then(a.cmp(&b))
+    });
     let mut all: Vec<usize> = Vec::new();
     let mut found = 0i32;
     'outer: for i in 0..nverts {
@@ -325,3 +327,4 @@ pub fn plegal_arrangement(polys: &[&[Pt]]) -> bool {
     }
     found == 0
 }
+use crate::common::iter::IteratorExt as _;

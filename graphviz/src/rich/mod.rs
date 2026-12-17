@@ -1318,13 +1318,10 @@ fn parse_style(style: &str) -> (Vec<StyleWord>, Option<String>) {
         return fail(format!("unmatched '(' in style: {style}\n"));
     }
     (
-        words
-            .into_iter()
-            .map(|(text, at)| StyleWord {
-                text,
-                next: appended.get(at + 1).cloned(),
-            })
-            .collect(),
+        words.into_iter().map_collect(|(text, at)| StyleWord {
+            text,
+            next: appended.get(at + 1).cloned(),
+        }),
         None,
     )
 }
@@ -2066,8 +2063,7 @@ fn setup_edge(
         style_words
             .iter()
             .filter(|w| w.text != "tapered" && !is_pen_style_word(&w.text))
-            .map(|w| w.text.clone())
-            .collect()
+            .map_collect(|w| w.text.clone())
     } else {
         Vec::new()
     };
@@ -2129,8 +2125,7 @@ fn setup_edge(
     } else {
         color_name
             .split(':')
-            .map(|w| to_paint(color::resolve(scheme, w)))
-            .collect()
+            .map_collect(|w| to_paint(color::resolve(scheme, w)))
     };
     EdgeRt {
         scheme: scheme.clone(),
@@ -2418,7 +2413,7 @@ fn adjust_nop_positions(
             }
         }
         for list in by_tail.iter_mut() {
-            list.sort_by_key(|&i| (graph.edges[i].head, i));
+            crate::common::sort::sort_by_key(&mut *list, &mut |&i| (graph.edges[i].head, i));
         }
         for (row, list) in by_tail.iter().enumerate() {
             for &i in list {
@@ -2638,7 +2633,7 @@ fn place_nop_xlabels(
         out_edges_of[e.tail].push(ei);
     }
     for list in out_edges_of.iter_mut() {
-        list.sort_by_key(|&ei| (edges[ei].head, ei));
+        crate::common::sort::sort_by_key(&mut *list, &mut |&ei| (edges[ei].head, ei));
     }
     let mut objs: Vec<Obj> = Vec::new();
     let mut xls: Vec<XLabel> = Vec::new();
@@ -2716,7 +2711,7 @@ fn place_nop_xlabels(
     if xls.is_empty() {
         return Ok(());
     }
-    let paths: Vec<Vec<usize>> = clusters.iter().map(|(p, _)| p.clone()).collect();
+    let paths: Vec<Vec<usize>> = clusters.iter().map_collect(|(p, _)| p.clone());
     for i in crate::render::plain::cluster_postorder(&paths) {
         let Some(l) = cluster_labels[i].as_ref().filter(|l| l.set) else {
             continue;
@@ -2729,13 +2724,10 @@ fn place_nop_xlabels(
             lbl: None,
         });
     }
-    let items: Vec<((f64, f64), (f64, f64), (f64, f64))> = objs
-        .iter()
-        .map(|o| {
-            let lsz = o.lbl.map(|l| xls[l].sz).unwrap_or_default();
-            (o.pos, o.sz, lsz)
-        })
-        .collect();
+    let items: Vec<((f64, f64), (f64, f64), (f64, f64))> = objs.iter().map_collect(|o| {
+        let lsz = o.lbl.map(|l| xls[l].sz).unwrap_or_default();
+        (o.pos, o.sz, lsz)
+    });
     let candidate_order = xlabel::hilbert_candidate_order(&items, obj_bb)?;
     let force = late_bool(graph, "forcelabels", true);
     xlabel::place_labels(&mut objs, &mut xls, &candidate_order, force);
@@ -2802,14 +2794,14 @@ fn setup_objects(
     error_seen: &mut bool,
 ) -> (Vec<NodeRt>, Vec<EdgeRt>) {
     let n_nodes = graph.iter_nodes().count();
-    let mut nodes: Vec<Option<NodeRt>> = (0..n_nodes).map(|_| None).collect();
-    let mut edges: Vec<Option<EdgeRt>> = graph.edges.iter().map(|_| None).collect();
+    let mut nodes: Vec<Option<NodeRt>> = (0..n_nodes).map_collect(|_| None);
+    let mut edges: Vec<Option<EdgeRt>> = graph.edges.iter().map_collect(|_| None);
     let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); n_nodes];
     for (ei, e) in graph.edges.iter().enumerate() {
         out_edges[e.tail].push(ei);
     }
     for list in out_edges.iter_mut() {
-        list.sort_by_key(|&ei| (graph.edges[ei].head, ei));
+        crate::common::sort::sort_by_key(&mut *list, &mut |&ei| (graph.edges[ei].head, ei));
     }
     for id in 0..n_nodes {
         if nodes[id].is_none() {
@@ -2838,12 +2830,10 @@ fn setup_objects(
     (
         nodes
             .into_iter()
-            .map(|n| n.expect("every node is set up"))
-            .collect(),
+            .map_collect(|n| n.expect("every node is set up")),
         edges
             .into_iter()
-            .map(|e| e.expect("every edge is set up"))
-            .collect(),
+            .map_collect(|e| e.expect("every edge is set up")),
     )
 }
 pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool) -> RichResult {
@@ -2859,7 +2849,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     } else {
         Vec::new()
     };
-    let cluster_paths: Vec<Vec<usize>> = clusters.iter().map(|(p, _)| p.clone()).collect();
+    let cluster_paths: Vec<Vec<usize>> = clusters.iter().map_collect(|(p, _)| p.clone());
     let mut error_seen = false;
     let cluster_draws = cluster_draw_pass(graph, &cluster_paths, &mut error_seen);
     let mut warned: Vec<String> = Vec::new();
@@ -2882,17 +2872,13 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
         edges[i].head_port = port_of(&nodes[e.head], headport);
     }
     const P_SIN: f64 = 72.0;
-    let mut pos: Vec<(f64, f64)> = (0..nodes.len())
-        .map(|i| match graph.layout.pos_attr.get(i).copied().flatten() {
+    let mut pos: Vec<(f64, f64)> =
+        (0..nodes.len()).map_collect(|i| match graph.layout.pos_attr.get(i).copied().flatten() {
             Some([x, y]) => (x / P_SIN, y / P_SIN),
             None => (0.0, 0.0),
-        })
-        .collect();
-    let user_spl: Vec<Option<Vec<spline::Bezier>>> = graph
-        .layout
-        .user_splines
-        .iter()
-        .map(|s| {
+        });
+    let user_spl: Vec<Option<Vec<spline::Bezier>>> =
+        graph.layout.user_splines.iter().map_collect(|s| {
             s.as_ref().map(|spl| {
                 spl.list
                     .iter()
@@ -2903,10 +2889,9 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
                         sp: b.sp,
                         ep: b.ep,
                     })
-                    .collect()
+                    .collect_vec()
             })
-        })
-        .collect();
+        });
     fn set_label(ge: &crate::cgraph::model::Edge, name: &str, l: Option<&mut TextLabel>) {
         let Some(l) = l else { return };
         if let Some(v) = ge.attrs.get(name)
@@ -2937,8 +2922,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     }
     let mut cluster_labels: Vec<Option<GraphLabel>> = clusters
         .iter()
-        .map(|(path, _)| make_cluster_label(graph, path))
-        .collect();
+        .map_collect(|(path, _)| make_cluster_label(graph, path));
     for (i, (path, _)) in clusters.iter().enumerate() {
         let Some(l) = cluster_labels[i].as_mut() else {
             continue;
@@ -2987,7 +2971,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     if did_adjust && let Some(gl) = root_label.as_mut() {
         gl.set = false;
     }
-    let cluster_boxes: Vec<((f64, f64), (f64, f64))> = clusters.iter().map(|(_, bb)| *bb).collect();
+    let cluster_boxes: Vec<((f64, f64), (f64, f64))> = clusters.iter().map_collect(|(_, bb)| *bb);
     let mut bb = compute_bb(
         graph,
         &nodes,
@@ -3160,10 +3144,8 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
     };
     base_prefix.push(Prim::CloseGraphAnchor);
     let root_id = root_obj_id(graph, root_label_text.as_deref());
-    let cluster_geoms: Vec<crate::cgraph::model::ClusterGeom> = clusters
-        .iter()
-        .enumerate()
-        .map(|(i, (_, bb))| {
+    let cluster_geoms: Vec<crate::cgraph::model::ClusterGeom> =
+        clusters.iter().enumerate().map_collect(|(i, (_, bb))| {
             let label = cluster_labels[i]
                 .as_ref()
                 .filter(|l| l.set)
@@ -3173,8 +3155,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
                 label_pos: label.map(|(p, _)| p),
                 label_dimen: label.map(|(_, d)| d),
             }
-        })
-        .collect();
+        });
     let layer_pages = emit_layer_pages(
         graph,
         &nodes,
@@ -3317,17 +3298,13 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
             e.xlabel = None;
         }
         if let Some(spl) = graph.layout.splines.get(ei).and_then(|s| s.as_ref()) {
-            e.spl = spl
-                .list
-                .iter()
-                .map(|b| spline::Bezier {
-                    list: b.list.clone(),
-                    sflag: b.sflag,
-                    eflag: b.eflag,
-                    sp: b.sp,
-                    ep: b.ep,
-                })
-                .collect();
+            e.spl = spl.list.iter().map_collect(|b| spline::Bezier {
+                list: b.list.clone(),
+                sflag: b.sflag,
+                eflag: b.eflag,
+                sp: b.sp,
+                ep: b.ep,
+            });
         }
         if let Some(pos) = graph.layout.edge_label_pos.get(ei).copied().flatten()
             && let Some(l) = e.label.as_mut()
@@ -3662,7 +3639,7 @@ fn cluster_draw_pass(
         }
     }
     let children = crate::render::plain::cluster_tree(paths);
-    let mut draws: Vec<Option<ClusterDraw>> = (0..paths.len()).map(|_| None).collect();
+    let mut draws: Vec<Option<ClusterDraw>> = (0..paths.len()).map_collect(|_| None);
     walk(
         graph,
         paths,
@@ -3673,8 +3650,7 @@ fn cluster_draw_pass(
     );
     draws
         .into_iter()
-        .map(|d| d.expect("every cluster is planned"))
-        .collect()
+        .map_collect(|d| d.expect("every cluster is planned"))
 }
 fn striped_segs(clrs: &str, scheme: &color::ColorScheme) -> (Vec<(f64, Paint, bool)>, i32) {
     let (segs, rv) = parse_segs(clrs);
@@ -4053,8 +4029,10 @@ fn run_splines(
 ) {
     let sep = nodesep(graph);
     let n_edges = edges.len();
-    let mut dict_order: Vec<usize> = (0..n_edges).collect();
-    dict_order.sort_by_key(|&ei| (edges[ei].tail, edges[ei].head, ei));
+    let mut dict_order: Vec<usize> = (0..n_edges).collect_vec();
+    crate::common::sort::sort_by_key(&mut dict_order, &mut |&ei| {
+        (edges[ei].tail, edges[ei].head, ei)
+    });
     let mut class_of = vec![usize::MAX; n_edges];
     let mut class_leader: Vec<usize> = Vec::new();
     let mut class_size: Vec<usize> = Vec::new();
@@ -4127,10 +4105,9 @@ fn run_splines(
         let mut followers: Vec<usize> = dict_order
             .iter()
             .copied()
-            .filter(|&j| j != i && class_of[j] == class_of[i])
-            .collect();
+            .filter_collect(|&j| j != i && class_of[j] == class_of[i]);
         followers.reverse();
-        let members: Vec<usize> = std::iter::once(i).chain(followers).collect();
+        let members: Vec<usize> = std::iter::once(i).chain(followers).collect_vec();
         if warn_arrows {
             for &j in &members {
                 let e = &graph.edges[j];
@@ -4150,12 +4127,10 @@ fn run_splines(
         if tail == head {
             let label_sizes: Vec<Option<(f64, f64)>> = members
                 .iter()
-                .map(|&j| edges[j].label.as_ref().map(|l| l.dimen))
-                .collect();
+                .map_collect(|&j| edges[j].label.as_ref().map(|l| l.dimen));
             let member_flags: Vec<(u32, u32)> = members
                 .iter()
-                .map(|&j| (edges[j].sflag, edges[j].eflag))
-                .collect();
+                .map_collect(|&j| (edges[j].sflag, edges[j].eflag));
             let params = spline::SelfArcParams {
                 coord: tail_coord,
                 lw: nodes[tail].lw,
@@ -4184,24 +4159,21 @@ fn run_splines(
                 u32,
                 u32,
                 f64,
-            )> = members
-                .iter()
-                .map(|&j| {
-                    let m_tail = edges[j].tail;
-                    let m_head = edges[j].head;
-                    (
-                        nodes[m_tail].coord,
-                        nodes[m_head].coord,
-                        &edges[j].tail_port,
-                        &edges[j].head_port,
-                        end_shape(&nodes[m_tail]),
-                        end_shape(&nodes[m_head]),
-                        edges[j].sflag,
-                        edges[j].eflag,
-                        edges[j].arrowsize,
-                    )
-                })
-                .collect();
+            )> = members.iter().map_collect(|&j| {
+                let m_tail = edges[j].tail;
+                let m_head = edges[j].head;
+                (
+                    nodes[m_tail].coord,
+                    nodes[m_head].coord,
+                    &edges[j].tail_port,
+                    &edges[j].head_port,
+                    end_shape(&nodes[m_tail]),
+                    end_shape(&nodes[m_head]),
+                    edges[j].sflag,
+                    edges[j].eflag,
+                    edges[j].arrowsize,
+                )
+            });
             drawn = spline::make_straight_edges(
                 tail_coord,
                 head_coord,
@@ -4692,7 +4664,6 @@ fn mk_pts(b: ((f64, f64), (f64, f64)), border: u8) -> [Pt; 4] {
     [ll, (ur.0, ll.1), ur, (ll.0, ur.1)]
 }
 fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, filled: bool) {
-    let sides = af.len();
     if st.diagonals {
         diagonals_draw(out, af, style, st, filled);
         return;
@@ -4709,18 +4680,27 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
         cylinder_draw(out, af, style, filled);
         return;
     }
-    let b = alloc_interpolation_points(af, st, false);
+    let Ok(af): Result<[Pt; 4], _> = <[Pt; 4]>::try_from(af) else {
+        unreachable!("special shape polygon requires four corners")
+    };
+    let sides = 4usize;
+    let bvec = alloc_interpolation_points(&af, st, false);
+    let b: [Pt; 15] = match bvec.try_into() {
+        Ok(b) => b,
+        Err(_) => unreachable!("special shape interpolation has 15 points"),
+    };
+    let (mx, my) = (mid_x(&af), mid_y(&af));
     let mut c: Vec<Pt>;
     match st.shape {
         shape::SHAPE_DOGEAR => {
-            let mut d: Vec<Pt> = vec![(0.0, 0.0); sides + 1];
+            let mut d = [(0.0, 0.0); 5];
             for (seg, slot) in d.iter_mut().enumerate().take(sides).skip(1) {
                 *slot = af[seg];
             }
             d[0] = b[3 * (sides - 1) + 4];
             d[sides] = b[3 * (sides - 1) + 2];
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
@@ -4741,7 +4721,7 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             });
         }
         shape::SHAPE_TAB => {
-            let mut d = vec![(0.0, 0.0); sides + 2];
+            let mut d = [(0.0, 0.0); 6];
             d[0] = af[0];
             d[1] = b[2];
             d[2] = (
@@ -4754,7 +4734,7 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             );
             d[4..sides + 2].copy_from_slice(&af[2..sides]);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
@@ -4764,7 +4744,7 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             });
         }
         shape::SHAPE_FOLDER => {
-            let mut d = vec![(0.0, 0.0); sides + 3];
+            let mut d = [(0.0, 0.0); 7];
             d[0] = af[0];
             d[1] = (
                 af[0].0 - (af[0].0 - b[1].0) / 4.0,
@@ -4775,14 +4755,14 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             d[4] = b[3];
             d[4..sides + 3].copy_from_slice(&af[1..sides]);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
         }
         shape::SHAPE_BOX3D => {
             debug_assert_eq!(sides, 4);
-            let mut d = vec![(0.0, 0.0); sides + 2];
+            let mut d = [(0.0, 0.0); 6];
             d[0] = af[0];
             d[1] = b[2];
             d[2] = b[4];
@@ -4790,7 +4770,7 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             d[4] = b[8];
             d[5] = b[10];
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
@@ -4815,7 +4795,7 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
         }
         shape::SHAPE_COMPONENT => {
             debug_assert_eq!(sides, 4);
-            let mut d = vec![(0.0, 0.0); sides + 8];
+            let mut d = [(0.0, 0.0); 12];
             d[0] = af[0];
             d[1] = af[1];
             d[2] = (b[3].0 + (b[4].0 - b[3].0), b[3].1 + (b[4].1 - b[3].1));
@@ -4829,7 +4809,7 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             d[10] = af[2];
             d[11] = af[3];
             out.push(Prim::Polygon {
-                pts: d.clone(),
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
@@ -4857,340 +4837,307 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             });
         }
         shape::SHAPE_PROMOTER => {
-            let mut d = vec![(0.0, 0.0); sides + 5];
+            let mut d = [(0.0, 0.0); 9];
             d[0] = (
-                mid_x(af) + (af[0].0 - af[1].0) / 8.0,
-                mid_y(af) + (b[3].1 - b[4].1) * 3.0 / 2.0,
+                mx + (af[0].0 - af[1].0) / 8.0,
+                my + (b[3].1 - b[4].1) * 3.0 / 2.0,
             );
-            d[1] = (mid_x(af) - (af[0].0 - af[1].0) / 4.0, d[0].1);
-            d[2] = (d[1].0, mid_y(af));
-            d[3] = (d[2].0 + (b[2].0 - b[3].0) / 2.0, mid_y(af));
-            d[4] = (d[3].0, mid_y(af) + (b[3].1 - b[4].1));
+            d[1] = (mx - (af[0].0 - af[1].0) / 4.0, d[0].1);
+            d[2] = (d[1].0, my);
+            d[3] = (d[2].0 + (b[2].0 - b[3].0) / 2.0, my);
+            d[4] = (d[3].0, my + (b[3].1 - b[4].1));
             d[5] = (d[0].0, d[4].1);
             d[6] = (d[0].0, d[4].1 - (b[3].1 - b[4].1) / 4.0);
             d[7] = (d[6].0 + (b[2].0 - b[3].0), d[6].1 + (b[3].1 - b[4].1) / 2.0);
             d[8] = (d[0].0, d[0].1 + (b[3].1 - b[4].1) / 4.0);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             out.push(Prim::Polyline {
                 pts: vec![
-                    (af[1].0, mid_y(af)),
+                    (af[1].0, my),
                     (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
                 ],
                 style: style.clone(),
             });
         }
         shape::SHAPE_CDS => {
-            let mut d = vec![(0.0, 0.0); sides + 1];
+            let mut d = [(0.0, 0.0); 5];
             d[0] = (b[1].0, b[1].1 - (b[3].1 - b[4].1) / 2.0);
             d[1] = (b[3].0, b[3].1 - (b[3].1 - b[4].1) / 2.0);
             d[2] = (af[2].0, af[2].1 + (b[3].1 - b[4].1) / 2.0);
             d[3] = (b[1].0, af[2].1 + (b[3].1 - b[4].1) / 2.0);
             d[4] = (af[0].0, af[0].1 - (af[0].1 - af[3].1) / 2.0);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
         }
         shape::SHAPE_TERMINATOR => {
-            let mut d = vec![(0.0, 0.0); sides + 4];
-            d[0] = (mid_x(af) + (b[2].0 - b[3].0) / 4.0, mid_y(af));
+            let mut d = [(0.0, 0.0); 8];
+            d[0] = (mx + (b[2].0 - b[3].0) / 4.0, my);
             d[1] = (d[0].0, d[0].1 + (b[3].1 - b[4].1) / 2.0);
             d[2] = (d[1].0 + (b[2].0 - b[3].0) / 2.0, d[1].1);
             d[3] = (d[2].0, d[2].1 + (b[3].1 - b[4].1) / 2.0);
-            d[4] = (mid_x(af) - (b[2].0 - b[3].0) * 3.0 / 4.0, d[3].1);
+            d[4] = (mx - (b[2].0 - b[3].0) * 3.0 / 4.0, d[3].1);
             d[5] = (d[4].0, d[2].1);
-            d[6] = (mid_x(af) - (b[2].0 - b[3].0) / 4.0, d[1].1);
+            d[6] = (mx - (b[2].0 - b[3].0) / 4.0, d[1].1);
             d[7] = (d[6].0, d[0].1);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             out.push(Prim::Polyline {
                 pts: vec![
-                    (af[1].0, mid_y(af)),
+                    (af[1].0, my),
                     (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
                 ],
                 style: style.clone(),
             });
         }
         shape::SHAPE_UTR => {
-            let mut d = vec![(0.0, 0.0); sides + 2];
-            d[0] = (mid_x(af) + (b[2].0 - b[3].0) * 3.0 / 4.0, mid_y(af));
+            let mut d = [(0.0, 0.0); 6];
+            d[0] = (mx + (b[2].0 - b[3].0) * 3.0 / 4.0, my);
             d[1] = (d[0].0, d[0].1 + (b[3].1 - b[4].1) / 4.0);
             d[2] = (
-                mid_x(af) + (b[2].0 - b[3].0) / 4.0,
+                mx + (b[2].0 - b[3].0) / 4.0,
                 d[1].1 + (b[3].1 - b[4].1) / 2.0,
             );
-            d[3] = (mid_x(af) - (b[2].0 - b[3].0) / 4.0, d[2].1);
-            d[4] = (mid_x(af) - (b[2].0 - b[3].0) * 3.0 / 4.0, d[1].1);
+            d[3] = (mx - (b[2].0 - b[3].0) / 4.0, d[2].1);
+            d[4] = (mx - (b[2].0 - b[3].0) * 3.0 / 4.0, d[1].1);
             d[5] = (d[4].0, d[0].1);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             out.push(Prim::Polyline {
                 pts: vec![
-                    (af[1].0, mid_y(af)),
+                    (af[1].0, my),
                     (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
                 ],
                 style: style.clone(),
             });
         }
         shape::SHAPE_PRIMERSITE => {
-            let mut d = vec![(0.0, 0.0); sides + 1];
-            d[0] = (
-                mid_x(af) + (b[2].0 - b[3].0),
-                mid_y(af) + (b[3].1 - b[4].1) / 4.0,
-            );
+            let mut d = [(0.0, 0.0); 5];
+            d[0] = (mx + (b[2].0 - b[3].0), my + (b[3].1 - b[4].1) / 4.0);
             d[1] = (d[0].0 - (b[2].0 - b[3].0), d[0].1 + (b[3].1 - b[4].1));
             d[2] = (d[1].0, d[0].1 + (b[3].1 - b[4].1) / 2.0);
-            d[3] = (mid_x(af) - (af[0].0 - af[1].0) / 4.0, d[2].1);
+            d[3] = (mx - (af[0].0 - af[1].0) / 4.0, d[2].1);
             d[4] = (d[3].0, d[0].1);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             out.push(Prim::Polyline {
                 pts: vec![
-                    (af[1].0, mid_y(af)),
+                    (af[1].0, my),
                     (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
                 ],
                 style: style.clone(),
             });
         }
         shape::SHAPE_RESTRICTIONSITE => {
-            let mut d = vec![(0.0, 0.0); sides + 4];
+            let mut d = [(0.0, 0.0); 8];
             d[0] = (
-                mid_x(af) + (af[0].0 - af[1].0) / 8.0 + (b[2].0 - b[3].0) / 2.0,
-                mid_y(af) + (b[3].1 - b[4].1) / 4.0,
+                mx + (af[0].0 - af[1].0) / 8.0 + (b[2].0 - b[3].0) / 2.0,
+                my + (b[3].1 - b[4].1) / 4.0,
             );
-            d[1] = (mid_x(af) - (af[0].0 - af[1].0) / 8.0, d[0].1);
+            d[1] = (mx - (af[0].0 - af[1].0) / 8.0, d[0].1);
             d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
             d[3] = (d[2].0 - (b[2].0 - b[3].0) / 2.0, d[2].1);
-            d[4] = (d[3].0, mid_y(af) - (b[3].1 - b[4].1) / 4.0);
+            d[4] = (d[3].0, my - (b[3].1 - b[4].1) / 4.0);
             d[5] = (d[0].0 - (b[2].0 - b[3].0) / 2.0, d[4].1);
             d[6] = (d[5].0, d[5].1 - (b[3].1 - b[4].1) / 2.0);
             d[7] = (d[0].0, d[6].1);
             out.push(Prim::Polygon {
-                pts: d.clone(),
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             out.push(Prim::Polyline {
-                pts: vec![
-                    (af[1].0, mid_y(af)),
-                    (d[4].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
-                ],
+                pts: vec![(af[1].0, my), (d[4].0, af[2].1 + (af[0].1 - af[3].1) / 2.0)],
                 style: style.clone(),
             });
             out.push(Prim::Polyline {
-                pts: vec![
-                    (d[7].0, mid_y(af)),
-                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
-                ],
+                pts: vec![(d[7].0, my), (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0)],
                 style: style.clone(),
             });
         }
         shape::SHAPE_FIVEPOVERHANG => {
-            let mut d = vec![(0.0, 0.0); sides];
-            d[0] = (af[1].0, mid_y(af) + (b[3].1 - b[4].1) / 8.0);
+            let mut d = [(0.0, 0.0); 4];
+            d[0] = (af[1].0, my + (b[3].1 - b[4].1) / 8.0);
             d[1] = (d[0].0 + 2.0 * (b[2].0 - b[3].0), d[0].1);
             d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
             d[3] = (d[0].0, d[2].1);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
-            let mut d = vec![(0.0, 0.0); sides];
+            let mut d = [(0.0, 0.0); 4];
             d[0] = (
                 af[1].0 + (b[2].0 - b[3].0),
-                mid_y(af) - (b[3].1 - b[4].1) * 5.0 / 8.0,
+                my - (b[3].1 - b[4].1) * 5.0 / 8.0,
             );
             d[1] = (d[0].0 + (b[2].0 - b[3].0), d[0].1);
             d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
             d[3] = (d[0].0, d[2].1);
             let d1x = d[1].0;
             out.push(Prim::Polygon {
-                pts: d.clone(),
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             out.push(Prim::Polyline {
-                pts: vec![
-                    (d1x, mid_y(af)),
-                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
-                ],
+                pts: vec![(d1x, my), (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0)],
                 style: style.clone(),
             });
         }
         shape::SHAPE_THREEPOVERHANG => {
-            let mut d = vec![(0.0, 0.0); sides];
-            d[0] = (af[0].0, mid_y(af) + (b[3].1 - b[4].1) / 8.0);
+            let mut d = [(0.0, 0.0); 4];
+            d[0] = (af[0].0, my + (b[3].1 - b[4].1) / 8.0);
             d[1] = (d[0].0, d[0].1 + (b[3].1 - b[4].1) / 2.0);
             d[2] = (d[1].0 - 2.0 * (b[3].1 - b[4].1), d[1].1);
             d[3] = (d[2].0, d[0].1);
             let d3x = d[3].0;
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
-            let mut d = vec![(0.0, 0.0); sides];
+            let mut d = [(0.0, 0.0); 4];
             d[0] = (
                 af[0].0 - (b[2].0 - b[3].0),
-                mid_y(af) - (b[3].1 - b[4].1) * 5.0 / 8.0,
+                my - (b[3].1 - b[4].1) * 5.0 / 8.0,
             );
             d[1] = (d[0].0, d[0].1 + (b[3].1 - b[4].1) / 2.0);
             d[2] = (d[1].0 - (b[3].1 - b[4].1), d[1].1);
             d[3] = (d[2].0, d[0].1);
             out.push(Prim::Polygon {
-                pts: d.clone(),
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             out.push(Prim::Polyline {
-                pts: vec![
-                    (af[1].0, mid_y(af)),
-                    (d3x, af[2].1 + (af[0].1 - af[3].1) / 2.0),
-                ],
+                pts: vec![(af[1].0, my), (d3x, af[2].1 + (af[0].1 - af[3].1) / 2.0)],
                 style: style.clone(),
             });
         }
         shape::SHAPE_NOVERHANG => {
-            let mut d = vec![(0.0, 0.0); sides];
+            let mut d = [(0.0, 0.0); 4];
             d[0] = (
-                mid_x(af) - (b[2].0 - b[3].0) * 9.0 / 8.0,
-                mid_y(af) + (b[3].1 - b[4].1) / 8.0,
+                mx - (b[2].0 - b[3].0) * 9.0 / 8.0,
+                my + (b[3].1 - b[4].1) / 8.0,
             );
             d[1] = (d[0].0 + (b[2].0 - b[3].0), d[0].1);
             d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
             d[3] = (d[0].0, d[2].1);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
-            let mut d = vec![(0.0, 0.0); sides];
+            let mut d = [(0.0, 0.0); 4];
             d[0] = (
-                mid_x(af) - (b[2].0 - b[3].0) * 9.0 / 8.0,
-                mid_y(af) - (b[3].1 - b[4].1) * 5.0 / 8.0,
+                mx - (b[2].0 - b[3].0) * 9.0 / 8.0,
+                my - (b[3].1 - b[4].1) * 5.0 / 8.0,
             );
             d[1] = (d[0].0 + (b[2].0 - b[3].0), d[0].1);
             d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
             d[3] = (d[0].0, d[2].1);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
-            let mut d = vec![(0.0, 0.0); sides];
+            let mut d = [(0.0, 0.0); 4];
             d[0] = (
-                mid_x(af) + (b[2].0 - b[3].0) / 8.0,
-                mid_y(af) - (b[3].1 - b[4].1) * 5.0 / 8.0,
+                mx + (b[2].0 - b[3].0) / 8.0,
+                my - (b[3].1 - b[4].1) * 5.0 / 8.0,
             );
             d[1] = (d[0].0 + (b[2].0 - b[3].0), d[0].1);
             d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
             d[3] = (d[0].0, d[2].1);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
-            let mut d = vec![(0.0, 0.0); sides];
-            d[0] = (
-                mid_x(af) + (b[2].0 - b[3].0) / 8.0,
-                mid_y(af) + (b[3].1 - b[4].1) / 8.0,
-            );
+            let mut d = [(0.0, 0.0); 4];
+            d[0] = (mx + (b[2].0 - b[3].0) / 8.0, my + (b[3].1 - b[4].1) / 8.0);
             d[1] = (d[0].0 + (b[2].0 - b[3].0), d[0].1);
             d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
             d[3] = (d[0].0, d[2].1);
             let d1x = d[1].0;
             out.push(Prim::Polygon {
-                pts: d.clone(),
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             out.push(Prim::Polyline {
-                pts: vec![
-                    (d1x, mid_y(af)),
-                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
-                ],
+                pts: vec![(d1x, my), (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0)],
                 style: style.clone(),
             });
             out.push(Prim::Polyline {
                 pts: vec![
-                    (mid_x(af) - (b[2].0 - b[3].0) * 9.0 / 8.0, mid_y(af)),
+                    (mx - (b[2].0 - b[3].0) * 9.0 / 8.0, my),
                     (af[1].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
                 ],
                 style: style.clone(),
             });
         }
         shape::SHAPE_ASSEMBLY => {
-            let mut d = vec![(0.0, 0.0); sides];
-            d[0] = (
-                mid_x(af) - (b[2].0 - b[3].0),
-                mid_y(af) + (b[3].1 - b[4].1) / 8.0,
-            );
+            let mut d = [(0.0, 0.0); 4];
+            d[0] = (mx - (b[2].0 - b[3].0), my + (b[3].1 - b[4].1) / 8.0);
             d[1] = (d[0].0 + 2.0 * (b[2].0 - b[3].0), d[0].1);
             d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
             d[3] = (d[0].0, d[2].1);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
-            let mut d = vec![(0.0, 0.0); sides];
-            d[0] = (
-                mid_x(af) - (b[2].0 - b[3].0),
-                mid_y(af) - (b[3].1 - b[4].1) * 5.0 / 8.0,
-            );
+            let mut d = [(0.0, 0.0); 4];
+            d[0] = (mx - (b[2].0 - b[3].0), my - (b[3].1 - b[4].1) * 5.0 / 8.0);
             d[1] = (d[0].0 + 2.0 * (b[2].0 - b[3].0), d[0].1);
             d[2] = (d[1].0, d[1].1 + (b[3].1 - b[4].1) / 2.0);
             d[3] = (d[0].0, d[2].1);
             let d1x = d[1].0;
             out.push(Prim::Polygon {
-                pts: d.clone(),
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             out.push(Prim::Polyline {
-                pts: vec![
-                    (d1x, mid_y(af)),
-                    (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
-                ],
+                pts: vec![(d1x, my), (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0)],
                 style: style.clone(),
             });
             out.push(Prim::Polyline {
-                pts: vec![
-                    (af[1].0, mid_y(af)),
-                    (d[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
-                ],
+                pts: vec![(af[1].0, my), (d[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0)],
                 style: style.clone(),
             });
         }
         shape::SHAPE_SIGNATURE => {
-            let mut d = vec![(0.0, 0.0); sides];
+            let mut d = [(0.0, 0.0); 4];
             d[0] = (af[0].0, b[1].1 - (b[3].1 - b[4].1) / 2.0);
             d[1] = (b[3].0, b[3].1 - (b[3].1 - b[4].1) / 2.0);
             d[2] = (af[2].0, af[2].1 + (b[3].1 - b[4].1) / 2.0);
             d[3] = (af[0].0, af[2].1 + (b[3].1 - b[4].1) / 2.0);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             let c0 = (
                 af[1].0 + (b[2].0 - b[3].0) / 4.0,
-                mid_y(af) + (b[3].1 - b[4].1) / 8.0,
+                my + (b[3].1 - b[4].1) / 8.0,
             );
             out.push(Prim::Polyline {
                 pts: vec![
@@ -5204,7 +5151,7 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             });
             let c0 = (
                 af[1].0 + (b[2].0 - b[3].0) / 4.0,
-                mid_y(af) - (b[3].1 - b[4].1) / 8.0,
+                my - (b[3].1 - b[4].1) / 8.0,
             );
             out.push(Prim::Polyline {
                 pts: vec![
@@ -5231,39 +5178,36 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             });
         }
         shape::SHAPE_INSULATOR => {
-            let mut d = vec![(0.0, 0.0); sides];
-            d[0] = (
-                mid_x(af) + (b[2].0 - b[3].0) / 2.0,
-                mid_y(af) + (b[2].0 - b[3].0) / 2.0,
-            );
-            d[1] = (d[0].0, mid_y(af) - (b[2].0 - b[3].0) / 2.0);
-            d[2] = (mid_x(af) - (b[2].0 - b[3].0) / 2.0, d[1].1);
+            let mut d = [(0.0, 0.0); 4];
+            d[0] = (mx + (b[2].0 - b[3].0) / 2.0, my + (b[2].0 - b[3].0) / 2.0);
+            d[1] = (d[0].0, my - (b[2].0 - b[3].0) / 2.0);
+            d[2] = (mx - (b[2].0 - b[3].0) / 2.0, d[1].1);
             d[3] = (d[2].0, d[0].1);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             let c = vec![
                 (
-                    mid_x(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
-                    mid_y(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    mx + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    my + (b[2].0 - b[3].0) * 3.0 / 4.0,
                 ),
                 (
-                    mid_x(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
-                    mid_y(af) - (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    mx + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    my - (b[2].0 - b[3].0) * 3.0 / 4.0,
                 ),
                 (
-                    mid_x(af) - (b[2].0 - b[3].0) * 3.0 / 4.0,
-                    mid_y(af) - (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    mx - (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    my - (b[2].0 - b[3].0) * 3.0 / 4.0,
                 ),
                 (
-                    mid_x(af) - (b[2].0 - b[3].0) * 3.0 / 4.0,
-                    mid_y(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    mx - (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    my + (b[2].0 - b[3].0) * 3.0 / 4.0,
                 ),
                 (
-                    mid_x(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
-                    mid_y(af) + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    mx + (b[2].0 - b[3].0) * 3.0 / 4.0,
+                    my + (b[2].0 - b[3].0) * 3.0 / 4.0,
                 ),
             ];
             out.push(Prim::Polyline {
@@ -5272,16 +5216,16 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             });
             out.push(Prim::Polyline {
                 pts: vec![
-                    (mid_x(af) + (b[2].0 - b[3].0) * 3.0 / 4.0, mid_y(af)),
+                    (mx + (b[2].0 - b[3].0) * 3.0 / 4.0, my),
                     (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
                 ],
                 style: style.clone(),
             });
             out.push(Prim::Polyline {
                 pts: vec![
-                    (af[1].0, mid_y(af)),
+                    (af[1].0, my),
                     (
-                        mid_x(af) - (b[2].0 - b[3].0) * 3.0 / 4.0,
+                        mx - (b[2].0 - b[3].0) * 3.0 / 4.0,
                         af[2].1 + (af[0].1 - af[3].1) / 2.0,
                     ),
                 ],
@@ -5289,11 +5233,8 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             });
         }
         shape::SHAPE_RIBOSITE | shape::SHAPE_PROTEASESITE => {
-            let mut d = vec![(0.0, 0.0); sides + 12];
-            d[0] = (
-                mid_x(af) + (b[2].0 - b[3].0) / 4.0,
-                mid_y(af) + (b[3].1 - b[4].1) / 2.0,
-            );
+            let mut d = [(0.0, 0.0); 16];
+            d[0] = (mx + (b[2].0 - b[3].0) / 4.0, my + (b[3].1 - b[4].1) / 2.0);
             d[1] = (d[0].0, d[0].1 + (b[3].1 - b[4].1) / 8.0);
             d[2] = (
                 d[0].0 - (b[2].0 - b[3].0) / 8.0,
@@ -5302,7 +5243,7 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             d[3] = (d[0].0, d[2].1 + (b[3].1 - b[4].1) / 8.0);
             d[4] = (d[0].0, d[3].1 + (b[3].1 - b[4].1) / 8.0);
             d[5] = (d[2].0, d[4].1);
-            d[6] = (mid_x(af), d[3].1);
+            d[6] = (mx, d[3].1);
             d[7] = (d[6].0 - (b[2].0 - b[3].0) / 8.0, d[5].1);
             d[8] = (d[7].0 - (b[2].0 - b[3].0) / 8.0, d[7].1);
             d[9] = (d[8].0, d[3].1);
@@ -5314,48 +5255,42 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             d[15] = (d[2].0, d[0].1);
             let d14 = d[14];
             out.push(Prim::Polygon {
-                pts: d.clone(),
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             if st.shape == shape::SHAPE_RIBOSITE {
                 out.push(Prim::Polyline {
-                    pts: vec![
-                        (d[14].0, mid_y(af)),
-                        (d[14].0, mid_y(af) + (b[3].1 - b[4].1) / 8.0),
-                    ],
+                    pts: vec![(d[14].0, my), (d[14].0, my + (b[3].1 - b[4].1) / 8.0)],
                     style: style.clone(),
                 });
                 out.push(Prim::Polyline {
                     pts: vec![
-                        (d14.0, mid_y(af) + (b[3].1 - b[4].1) / 4.0),
+                        (d14.0, my + (b[3].1 - b[4].1) / 4.0),
                         (
                             d14.0,
-                            mid_y(af) + (b[3].1 - b[4].1) / 4.0 + (b[3].1 - b[4].1) / 8.0,
+                            my + (b[3].1 - b[4].1) / 4.0 + (b[3].1 - b[4].1) / 8.0,
                         ),
                     ],
                     style: style.clone(),
                 });
             } else {
                 out.push(Prim::Polyline {
-                    pts: vec![d[14], (d[14].0, mid_y(af))],
+                    pts: vec![d[14], (d[14].0, my)],
                     style: style.clone(),
                 });
             }
             out.push(Prim::Polyline {
                 pts: vec![
-                    (af[1].0, mid_y(af)),
+                    (af[1].0, my),
                     (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
                 ],
                 style: style.clone(),
             });
         }
         shape::SHAPE_RNASTAB | shape::SHAPE_PROTEINSTAB => {
-            let mut d = vec![(0.0, 0.0); sides + 4];
-            d[0] = (
-                mid_x(af) + (b[2].0 - b[3].0) / 8.0,
-                mid_y(af) + (b[3].1 - b[4].1) / 2.0,
-            );
+            let mut d = [(0.0, 0.0); 8];
+            d[0] = (mx + (b[2].0 - b[3].0) / 8.0, my + (b[3].1 - b[4].1) / 2.0);
             d[1] = (
                 d[0].0 + (b[2].0 - b[3].0) / 8.0,
                 d[0].1 + (b[3].1 - b[4].1) / 8.0,
@@ -5368,44 +5303,38 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             d[7] = (d[4].0, d[0].1);
             let d0y = d[0].1;
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
             if st.shape == shape::SHAPE_RNASTAB {
                 out.push(Prim::Polyline {
-                    pts: vec![
-                        (mid_x(af), mid_y(af)),
-                        (mid_x(af), mid_y(af) + (b[3].1 - b[4].1) / 8.0),
-                    ],
+                    pts: vec![(mx, my), (mx, my + (b[3].1 - b[4].1) / 8.0)],
                     style: style.clone(),
                 });
                 out.push(Prim::Polyline {
                     pts: vec![
-                        (mid_x(af), mid_y(af) + (b[3].1 - b[4].1) / 4.0),
-                        (
-                            mid_x(af),
-                            mid_y(af) + (b[3].1 - b[4].1) / 4.0 + (b[3].1 - b[4].1) / 8.0,
-                        ),
+                        (mx, my + (b[3].1 - b[4].1) / 4.0),
+                        (mx, my + (b[3].1 - b[4].1) / 4.0 + (b[3].1 - b[4].1) / 8.0),
                     ],
                     style: style.clone(),
                 });
             } else {
                 out.push(Prim::Polyline {
-                    pts: vec![(mid_x(af), d0y), (mid_x(af), mid_y(af))],
+                    pts: vec![(mx, d0y), (mx, my)],
                     style: style.clone(),
                 });
             }
             out.push(Prim::Polyline {
                 pts: vec![
-                    (af[1].0, mid_y(af)),
+                    (af[1].0, my),
                     (af[0].0, af[2].1 + (af[0].1 - af[3].1) / 2.0),
                 ],
                 style: style.clone(),
             });
         }
         shape::SHAPE_RPROMOTER => {
-            let mut d = vec![(0.0, 0.0); sides + 5];
+            let mut d = [(0.0, 0.0); 9];
             d[0] = (
                 b[1].0 - (b[2].0 - b[3].0) / 2.0,
                 b[1].1 - (b[3].1 - b[4].1) / 2.0,
@@ -5425,13 +5354,13 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             d[7] = (af[0].0, af[0].1 - (af[0].1 - af[3].1) / 2.0);
             d[8] = (b[1].0 - (b[2].0 - b[3].0) / 2.0, af[0].1);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
         }
         shape::SHAPE_RARROW => {
-            let mut d = vec![(0.0, 0.0); sides + 3];
+            let mut d = [(0.0, 0.0); 7];
             d[0] = (
                 b[1].0 - (b[2].0 - b[3].0) / 2.0,
                 b[1].1 - (b[3].1 - b[4].1) / 2.0,
@@ -5446,13 +5375,13 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             d[5] = (af[0].0, af[0].1 - (af[0].1 - af[3].1) / 2.0);
             d[6] = (b[1].0 - (b[2].0 - b[3].0) / 2.0, af[0].1);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
         }
         shape::SHAPE_LARROW => {
-            let mut d = vec![(0.0, 0.0); sides + 3];
+            let mut d = [(0.0, 0.0); 7];
             d[0] = (af[0].0, af[0].1 - (b[3].1 - b[4].1) / 2.0);
             d[1] = (
                 b[2].0 + (b[2].0 - b[3].0) / 2.0,
@@ -5467,13 +5396,13 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             );
             d[6] = (af[0].0, af[3].1 + (b[3].1 - b[4].1) / 2.0);
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
         }
         shape::SHAPE_LPROMOTER => {
-            let mut d = vec![(0.0, 0.0); sides + 5];
+            let mut d = [(0.0, 0.0); 9];
             d[0] = (af[0].0, af[0].1 - (b[3].1 - b[4].1) / 2.0);
             d[1] = (
                 b[2].0 + (b[2].0 - b[3].0) / 2.0,
@@ -5493,7 +5422,7 @@ fn round_corners(out: &mut Vec<Prim>, af: &[Pt], style: &Style, st: PolyStyle, f
             d[7] = (b[1].0 - (b[2].0 - b[3].0) / 2.0, af[3].1);
             d[8] = af[3];
             out.push(Prim::Polygon {
-                pts: d,
+                pts: d.to_vec(),
                 style: style.clone(),
                 filled,
             });
@@ -5588,8 +5517,7 @@ fn node_map_area(graph: &Graph, id: NodeId, n: &NodeRt) -> MapArea {
                 } else {
                     let pts = map_ellipse(corner.0, corner.1, nump)
                         .into_iter()
-                        .map(|q| (q.0 + coord.0, q.1 + coord.1))
-                        .collect();
+                        .map_collect(|q| (q.0 + coord.0, q.1 + coord.1));
                     poly = MapGeom {
                         shape: MapShape::Polygon,
                         points: pts,
@@ -5802,16 +5730,14 @@ fn emit_node_prims(
         Shape::Poly { info, .. } => {
             let sides = info.sides;
             for j in 0..peripheries {
-                let pts: Vec<Pt> = (0..sides)
-                    .map(|i| {
-                        let v = info
-                            .vertices
-                            .get(i + j * sides)
-                            .copied()
-                            .unwrap_or((0.0, 0.0));
-                        (v.0 * xsize + n.coord.0, v.1 * ysize + n.coord.1)
-                    })
-                    .collect();
+                let pts: Vec<Pt> = (0..sides).map_collect(|i| {
+                    let v = info
+                        .vertices
+                        .get(i + j * sides)
+                        .copied()
+                        .unwrap_or((0.0, 0.0));
+                    (v.0 * xsize + n.coord.0, v.1 * ysize + n.coord.1)
+                });
                 if sides <= 2 {
                     let p0 = ((pts[0].0 + pts[1].0) / 2.0, (pts[0].1 + pts[1].1) / 2.0);
                     let p1 = pts[1];
@@ -5900,12 +5826,10 @@ fn emit_node_prims(
                 }
                 let engine = LOADIMAGE_ENGINE.with(|c| c.get());
                 if sized && engine == Some(LoadImageEngine::Svg) {
-                    let pts: Vec<Pt> = (0..sides)
-                        .map(|i| {
-                            let v = info.vertices.get(i).copied().unwrap_or((0.0, 0.0));
-                            (v.0 * xsize + n.coord.0, v.1 * ysize + n.coord.1)
-                        })
-                        .collect();
+                    let pts: Vec<Pt> = (0..sides).map_collect(|i| {
+                        let v = info.vertices.get(i).copied().unwrap_or((0.0, 0.0));
+                        (v.0 * xsize + n.coord.0, v.1 * ysize + n.coord.1)
+                    });
                     let (mut ll, mut ur) = (pts[0], pts[0]);
                     for p in &pts[1..] {
                         ll.0 = ll.0.min(p.0);
@@ -8053,7 +7977,7 @@ fn emit_prefixed(
         out_edges[ge.tail].push(ei);
     }
     for list in out_edges.iter_mut() {
-        list.sort_by_key(|&ei| (graph.edges[ei].head, ei));
+        crate::common::sort::sort_by_key(&mut *list, &mut |&ei| (graph.edges[ei].head, ei));
     }
     let mut drawn = vec![false; nodes.len()];
     let live = graph.node_live();
@@ -8354,3 +8278,4 @@ mod pagination_clamp_tests {
         assert_eq!(d2u_round(2.5), 3);
     }
 }
+use crate::common::iter::IteratorExt as _;

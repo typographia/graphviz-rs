@@ -13,9 +13,9 @@
 //! iteration order follows heap addresses and is ASLR-dependent (the C
 //! reference produces different triangle orders across runs on larger
 //! inputs). This port iterates faces deterministically in face-creation
-//! order (`BTreeSet<FaceId>`), keeping GTS's algorithm and list semantics
+//! order (`OrderedSet<FaceId>`), keeping GTS's algorithm and list semantics
 //! deterministic without changing geometry.
-use std::collections::BTreeSet;
+use crate::common::ordered::OrderedSet;
 
 use crate::layout::neato::overlap::{incircle_sign, orient_sign};
 
@@ -57,7 +57,7 @@ pub(super) struct Tri {
 
 pub(super) struct Surface {
     /// Deterministic stand-in for `GHashTable *faces` (see module docs).
-    pub faces: BTreeSet<TId>,
+    pub faces: OrderedSet<TId>,
     /// Mirrors `s->keep_faces` guards used by GTS foreach helpers.
     pub keep_faces: bool,
 }
@@ -163,7 +163,7 @@ impl Gts {
     pub(super) fn surface_new(&mut self) -> SId {
         let id = self.surfaces.len();
         self.surfaces.push(Surface {
-            faces: BTreeSet::new(),
+            faces: OrderedSet::new(),
             keep_faces: false,
         });
         id
@@ -264,7 +264,7 @@ impl Gts {
     pub(super) fn destroy_surface(&mut self, s: SId) {
         // surface_destroy -> gts_surface_foreach_face(destroy_foreach_face)
         self.surfaces[s].keep_faces = true;
-        let faces: Vec<TId> = self.surfaces[s].faces.iter().copied().collect();
+        let faces: Vec<TId> = self.surfaces[s].faces.iter().copied_collect();
         for f in faces {
             remove_first(&mut self.tris[f].surfaces, &s);
             if !self.tris[f].destroyed
@@ -444,7 +444,7 @@ impl Gts {
     // --- Surface iteration helpers ---
 
     pub(super) fn faces_in_order(&self, s: SId) -> Vec<TId> {
-        self.surfaces[s].faces.iter().copied().collect()
+        self.surfaces[s].faces.iter().copied_collect()
     }
 
     /// `gts_face_foreach_neighbor`: faces adjacent across e1, e2, e3, in
@@ -474,7 +474,7 @@ impl Gts {
     /// `gts_surface_foreach_edge`: face order, and within each face e1, e2,
     /// e3, emitting each edge on first encounter.
     pub(super) fn edges_in_order(&self, s: SId) -> Vec<EId> {
-        let mut seen: BTreeSet<EId> = BTreeSet::new();
+        let mut seen: OrderedSet<EId> = OrderedSet::new();
         let mut out = Vec::new();
         for f in self.faces_in_order(s) {
             let tri = &self.tris[f];
@@ -1098,3 +1098,4 @@ impl Gts {
         }
     }
 }
+use crate::common::iter::IteratorExt as _;

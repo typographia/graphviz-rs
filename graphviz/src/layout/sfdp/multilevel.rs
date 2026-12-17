@@ -30,7 +30,7 @@ pub(crate) fn gv_permutation(rng: &mut GlibcRand, bound: usize) -> Vec<usize> {
     if bound == 0 {
         return Vec::new();
     }
-    let mut p: Vec<usize> = (0..bound).collect();
+    let mut p: Vec<usize> = (0..bound).collect_vec();
     let mut i = bound - 1;
     while i > 0 {
         let j = gv_random(rng, i + 1);
@@ -46,7 +46,7 @@ fn maximal_independent_edge_set(a: &Matrix, rng: &mut GlibcRand) -> (Vec<i32>, V
     let mut cluster = vec![0i32; m];
     let mut clusterp = vec![0i32; m + 1];
     const MATCHED: usize = usize::MAX;
-    let mut matched: Vec<usize> = (0..m).collect();
+    let mut matched: Vec<usize> = (0..m).collect_vec();
     let (super_nodes, superp, nsuper) = a.decompose_to_supervariables();
     let mut ncluster: usize = 0;
     let mut nz: usize = 0;
@@ -200,3 +200,4 @@ pub(crate) fn multilevel_new(a0: &Matrix, maxlevel: i32, rng: &mut GlibcRand) ->
     }
     ladder
 }
+use crate::common::iter::IteratorExt as _;

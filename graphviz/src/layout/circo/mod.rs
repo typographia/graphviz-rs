@@ -112,10 +112,10 @@ impl CompView {
             inn[de.head as usize].push((e, de.tail));
         }
         for l in out.iter_mut() {
-            l.sort_unstable_by_key(|&(e, other)| (other, e));
+            crate::common::sort::sort_by_key(&mut *l, &mut |&(e, other)| (other, e));
         }
         for l in inn.iter_mut() {
-            l.sort_unstable_by_key(|&(e, other)| (other, e));
+            crate::common::sort::sort_by_key(&mut *l, &mut |&(e, other)| (other, e));
         }
         CompView { members, out, inn }
     }
@@ -127,7 +127,7 @@ impl CompView {
             .iter()
             .copied()
             .chain(self.inn[n as usize].iter().copied())
-            .collect()
+            .collect_vec()
     }
 }
 pub fn circo_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -202,8 +202,7 @@ fn circo_layout_components(
     let ncc = comps.len();
     let views: Vec<CompView> = comps
         .iter()
-        .map(|c| CompView::new(c.members.clone(), &dg, &c.edges))
-        .collect();
+        .map_collect(|c| CompView::new(c.members.clone(), &dg, &c.edges));
     let mut block_count: i32 = 0;
     if ncc == 1 {
         let view = &views[0];
@@ -254,7 +253,7 @@ fn circomps(g: &Graph, rows: &Tables) -> (Derived, Vec<DComponent>) {
         by_tail[e.tail].push(i);
     }
     for list in by_tail.iter_mut() {
-        list.sort_by_key(|&i| (g.edges[i].head, i));
+        crate::common::sort::sort_by_key(&mut *list, &mut |&i| (g.edges[i].head, i));
     }
     let mut pair: crate::common::fxhash::FxHashMap<(u32, u32), u32> =
         crate::common::fxhash::FxHashMap::default();
@@ -288,7 +287,7 @@ fn circomps(g: &Graph, rows: &Tables) -> (Derived, Vec<DComponent>) {
                 }
             }
         }
-        edges.sort_unstable();
+        crate::common::sort::sort(&mut edges);
         comp.edges = edges;
     }
     (dg, comps)
@@ -302,10 +301,10 @@ fn derived_ccomps(dg: &Derived) -> Vec<DComponent> {
         inn[e.head as usize].push(i as u32);
     }
     for l in out.iter_mut() {
-        l.sort_unstable_by_key(|&e| (dg.edges[e as usize].head, e));
+        crate::common::sort::sort_by_key(&mut *l, &mut |&e| (dg.edges[e as usize].head, e));
     }
     for l in inn.iter_mut() {
-        l.sort_unstable_by_key(|&e| (dg.edges[e as usize].tail, e));
+        crate::common::sort::sort_by_key(&mut *l, &mut |&e| (dg.edges[e as usize].tail, e));
     }
     let mut marked = vec![false; n];
     let mut comps: Vec<DComponent> = Vec::new();
@@ -327,14 +326,12 @@ fn derived_ccomps(dg: &Derived) -> Vec<DComponent> {
                 }
             }
         }
-        members.sort_unstable();
+        crate::common::sort::sort(&mut members);
         let set: crate::common::fxhash::FxHashSet<u32> = members.iter().copied().collect();
-        let edges = (0..dg.edges.len() as u32)
-            .filter(|&e| {
-                let de = &dg.edges[e as usize];
-                set.contains(&de.tail) && set.contains(&de.head)
-            })
-            .collect();
+        let edges = (0..dg.edges.len() as u32).filter_collect(|&e| {
+            let de = &dg.edges[e as usize];
+            set.contains(&de.tail) && set.contains(&de.head)
+        });
         comps.push(DComponent { members, edges });
     }
     comps
@@ -553,7 +550,7 @@ fn adjust_originals(
             }
         }
         for list in by_tail.iter_mut() {
-            list.sort_by_key(|&i| (g.edges[i].head, i));
+            crate::common::sort::sort_by_key(&mut *list, &mut |&i| (g.edges[i].head, i));
         }
         for (row, list) in by_tail.iter().enumerate() {
             for &i in list {
@@ -609,3 +606,4 @@ fn node_shape_of(
 ) -> crate::layout::neato::poly::NodeShape {
     crate::layout::twopi::node_shape_of(g, id, row)
 }
+use crate::common::iter::IteratorExt as _;

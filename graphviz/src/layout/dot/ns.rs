@@ -1031,9 +1031,9 @@ fn tb_balance(g: &Graph, st: &mut DotState, ns: &mut NetworkSimplex) {
         n = st.node[v].next;
     }
     if adj > 1 {
-        tree_node.sort_by(|&a, &b| decreasingrankcmpf(st, a, b));
+        crate::common::sort::sort_by(&mut tree_node, &mut |&a, &b| decreasingrankcmpf(st, a, b));
     } else {
-        tree_node.sort_by(|&a, &b| increasingrankcmpf(st, a, b));
+        crate::common::sort::sort_by(&mut tree_node, &mut |&a, &b| increasingrankcmpf(st, a, b));
     }
     for &v in &tree_node {
         if st.node[v].node_type == NORMAL {

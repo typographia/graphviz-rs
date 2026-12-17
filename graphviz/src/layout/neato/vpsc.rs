@@ -260,16 +260,14 @@ pub struct Vpsc {
 impl Vpsc {
     pub(crate) fn new(n: usize) -> Vpsc {
         Vpsc {
-            vars: (0..n)
-                .map(|_| Var {
-                    desired: 1.0,
-                    weight: 1.0,
-                    offset: 0.0,
-                    block: usize::MAX,
-                    ins: Vec::new(),
-                    outs: Vec::new(),
-                })
-                .collect(),
+            vars: (0..n).map_collect(|_| Var {
+                desired: 1.0,
+                weight: 1.0,
+                offset: 0.0,
+                block: usize::MAX,
+                ins: Vec::new(),
+                outs: Vec::new(),
+            }),
             cons: Vec::new(),
             blocks: Vec::new(),
             order: Vec::new(),
@@ -756,7 +754,7 @@ impl Vpsc {
             }
         }
         self.init_blocks(&bb, k);
-        let vars: Vec<usize> = (0..n).collect();
+        let vars: Vec<usize> = (0..n).collect_vec();
         if k == 0 {
             self.generate_x(&bb, &vars, use_neighbour_lists)
         } else {
@@ -993,10 +991,10 @@ pub fn vpsc_adjust(nodes: &[AdjustNode], positions: &mut [(f64, f64)], margin: &
         return;
     }
     let mut coords: [Vec<f32>; 2] = [
-        positions.iter().map(|p| p.0 as f32).collect(),
-        positions.iter().map(|p| p.1 as f32).collect(),
+        positions.iter().map_collect(|p| p.0 as f32),
+        positions.iter().map_collect(|p| p.1 as f32),
     ];
-    let nsize: Vec<(f64, f64)> = nodes.iter().map(|r| (r.width_in, r.height_in)).collect();
+    let nsize: Vec<(f64, f64)> = nodes.iter().map_collect(|r| (r.width_in, r.height_in));
     let gap = if margin.do_add {
         (2.0 * ps2inch(margin.x), 2.0 * ps2inch(margin.y))
     } else {
@@ -1018,3 +1016,4 @@ pub fn vpsc_adjust(nodes: &[AdjustNode], positions: &mut [(f64, f64)], margin: &
         positions[i] = (coords[0][i] as f64, coords[1][i] as f64);
     }
 }
+use crate::common::iter::IteratorExt as _;

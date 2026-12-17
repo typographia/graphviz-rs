@@ -43,23 +43,19 @@ pub(super) fn pack_subgraphs_twopi(
     let n_nodes = g.iter_nodes().count();
     st.n_real_nodes = n_nodes;
     st.n_real_edges = g.edges.len();
-    st.edge = (0..g.edges.len())
-        .map(|i| crate::layout::dot::state::EdgeInfo {
-            head: g.edges[i].head,
-            tail: g.edges[i].tail,
-            ..Default::default()
-        })
-        .collect();
-    st.node = (0..n_nodes)
-        .map(|n| NodeInfo {
-            pos: Some(rad[n].pos),
-            coord: (rad[n].pos.0 * 72.0, rad[n].pos.1 * 72.0),
-            lw: rows.nodes[n].lw,
-            rw: rows.nodes[n].rw,
-            ht: rows.nodes[n].ht,
-            ..NodeInfo::default()
-        })
-        .collect();
+    st.edge = (0..g.edges.len()).map_collect(|i| crate::layout::dot::state::EdgeInfo {
+        head: g.edges[i].head,
+        tail: g.edges[i].tail,
+        ..Default::default()
+    });
+    st.node = (0..n_nodes).map_collect(|n| NodeInfo {
+        pos: Some(rad[n].pos),
+        coord: (rad[n].pos.0 * 72.0, rad[n].pos.1 * 72.0),
+        lw: rows.nodes[n].lw,
+        rw: rows.nodes[n].rw,
+        ht: rows.nodes[n].ht,
+        ..NodeInfo::default()
+    });
     let mut layout = crate::cgraph::model::Layout::default();
     let mut pinfo = get_pack_info_twopi(g, &st);
     let ret = pack::pack_subgraphs(&mut st, g, &gis, DOT_ROOT, &mut layout, &mut pinfo);
@@ -91,3 +87,4 @@ fn members_of_component(st: &DotState, g: &Graph, gi: GraphIx) -> Vec<VNodeId> {
 fn overlap_of(g: &Graph) -> Option<String> {
     g.attr(&[], AttrCat::Graph, "overlap").map(str::to_string)
 }
+use crate::common::iter::IteratorExt as _;

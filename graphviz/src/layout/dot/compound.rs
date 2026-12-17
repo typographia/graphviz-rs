@@ -503,6 +503,8 @@ pub fn dot_compound_edges(
     Ok(())
 }
 #[cfg(test)]
+use crate::common::iter::IteratorExt as _;
+#[cfg(test)]
 mod tests {
     use super::*;
     fn bb(llx: f64, lly: f64, urx: f64, ury: f64) -> Boxf {
@@ -564,7 +566,7 @@ mod tests {
         ]
         .concat();
         ctx.diagnostics.record(DiagLevel::Err, text);
-        let recorded: Vec<String> = ctx.diagnostics.iter().map(|d| d.text.clone()).collect();
+        let recorded: Vec<String> = ctx.diagnostics.iter().map_collect(|d| d.text.clone());
         assert_eq!(
             recorded,
             vec![

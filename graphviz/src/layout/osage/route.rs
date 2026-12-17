@@ -172,7 +172,7 @@ fn spline_edges_(
         }
     }
     let npoly = obs.len();
-    let obs_refs: Vec<&PPoly> = obs.iter().collect();
+    let obs_refs: Vec<&PPoly> = obs.iter().collect_vec();
     let legal = if npoly > 0 {
         plegal_arrangement(&obs_refs)
     } else {
@@ -191,37 +191,39 @@ fn spline_edges_(
                     .to_string(),
             );
         } else {
-            ctx.diagnostics.record(DiagLevel::Warn, format!("some nodes with margin ({:.02},{:.02}) touch - falling back to straight line edges\n", st.margin.x, st.margin.y));
+            ctx.diagnostics.record(
+                DiagLevel::Warn,
+                format!(
+                    "some nodes with margin ({},{}) touch - falling back to straight line edges\n",
+                    crate::render::fmt::fmt_f(st.margin.x, 2),
+                    crate::render::fmt::fmt_f(st.margin.y, 2)
+                ),
+            );
         }
     }
     let mut use_edges = false;
     let mut ortho: Option<crate::layout::support::ortho::OrthoRoutes> = None;
     if vconfig.is_none() && legal && edgetype == EDGETYPE_ORTHO {
-        let coords: Vec<Pt> = (0..st.node.len()).map(|id| st.node[id].coord).collect();
-        let sizes: Vec<(f64, f64)> = (0..st.node.len())
-            .map(|id| (nd_xsize(st, id), nd_ysize(st, id)))
-            .collect();
-        let tails: Vec<usize> = (0..st.edge.len()).map(|i| st.edge[i].tail).collect();
-        let heads: Vec<usize> = (0..st.edge.len()).map(|i| st.edge[i].head).collect();
-        let tail_pt: Vec<Pt> = (0..st.edge.len())
-            .map(|i| {
-                let tail = st.edge[i].tail;
-                (
-                    st.node[tail].coord.0 + st.edge[i].tail_port.p.0,
-                    st.node[tail].coord.1 + st.edge[i].tail_port.p.1,
-                )
-            })
-            .collect();
-        let head_pt: Vec<Pt> = (0..st.edge.len())
-            .map(|i| {
-                let head = st.edge[i].head;
-                (
-                    st.node[head].coord.0 + st.edge[i].head_port.p.0,
-                    st.node[head].coord.1 + st.edge[i].head_port.p.1,
-                )
-            })
-            .collect();
-        let edges: Vec<usize> = out_edge_walk(st).into_iter().flatten().collect();
+        let coords: Vec<Pt> = (0..st.node.len()).map_collect(|id| st.node[id].coord);
+        let sizes: Vec<(f64, f64)> =
+            (0..st.node.len()).map_collect(|id| (nd_xsize(st, id), nd_ysize(st, id)));
+        let tails: Vec<usize> = (0..st.edge.len()).map_collect(|i| st.edge[i].tail);
+        let heads: Vec<usize> = (0..st.edge.len()).map_collect(|i| st.edge[i].head);
+        let tail_pt: Vec<Pt> = (0..st.edge.len()).map_collect(|i| {
+            let tail = st.edge[i].tail;
+            (
+                st.node[tail].coord.0 + st.edge[i].tail_port.p.0,
+                st.node[tail].coord.1 + st.edge[i].tail_port.p.1,
+            )
+        });
+        let head_pt: Vec<Pt> = (0..st.edge.len()).map_collect(|i| {
+            let head = st.edge[i].head;
+            (
+                st.node[head].coord.0 + st.edge[i].head_port.p.0,
+                st.node[head].coord.1 + st.edge[i].head_port.p.1,
+            )
+        });
+        let edges: Vec<usize> = out_edge_walk(st).into_iter().flatten_collect();
         let input = crate::layout::support::ortho::OrthoInput {
             coords: &coords,
             sizes: &sizes,
@@ -649,32 +651,29 @@ fn make_self_arcs(
             None => break,
         }
     }
-    let mut arcs: Vec<spline::SelfArc> = chain
-        .iter()
-        .map(|&k| {
-            let n = st.edge[k].tail;
-            let row = &st.node[n];
-            spline::SelfArc {
-                tp: (
-                    row.coord.0 + st.edge[k].tail_port.p.0,
-                    row.coord.1 + st.edge[k].tail_port.p.1,
-                ),
-                hp: (
-                    row.coord.0 + st.edge[k].head_port.p.0,
-                    row.coord.1 + st.edge[k].head_port.p.1,
-                ),
-                np: row.coord,
-                lw: row.lw,
-                rw: row.rw,
-                ht: row.ht,
-                tail_side: st.edge[k].tail_port.side,
-                head_side: st.edge[k].head_port.side,
-                flip: false,
-                label_dimen: st.edge[k].label.as_ref().map(|l| l.dimen),
-                label_pos: None,
-            }
-        })
-        .collect();
+    let mut arcs: Vec<spline::SelfArc> = chain.iter().map_collect(|&k| {
+        let n = st.edge[k].tail;
+        let row = &st.node[n];
+        spline::SelfArc {
+            tp: (
+                row.coord.0 + st.edge[k].tail_port.p.0,
+                row.coord.1 + st.edge[k].tail_port.p.1,
+            ),
+            hp: (
+                row.coord.0 + st.edge[k].head_port.p.0,
+                row.coord.1 + st.edge[k].head_port.p.1,
+            ),
+            np: row.coord,
+            lw: row.lw,
+            rw: row.rw,
+            ht: row.ht,
+            tail_side: st.edge[k].tail_port.side,
+            head_side: st.edge[k].head_port.side,
+            flip: false,
+            label_dimen: st.edge[k].label.as_ref().map(|l| l.dimen),
+            label_pos: None,
+        }
+    });
     let nodesep = st.nodesep;
     let mut failure: Option<LayoutFailure> = None;
     {
@@ -1315,7 +1314,7 @@ fn vertex_gt(a: &Vertex, b: &Vertex) -> std::cmp::Ordering {
 }
 fn find_ints(verts: &mut [Vertex], polys: &[Polygon]) -> i32 {
     let nvertices = verts.len();
-    let mut pvertex: Vec<usize> = (0..nvertices).collect();
+    let mut pvertex: Vec<usize> = (0..nvertices).collect_vec();
     glibc_qsort(&mut pvertex, |&a, &b| {
         match vertex_gt(&verts[a], &verts[b]) {
             std::cmp::Ordering::Greater => 1,
@@ -1426,8 +1425,8 @@ fn neato_set_aspect(st: &mut Osage) {
         nop: 0,
         bb: st.graphs[0].bb,
         root_label: None,
-        clusters: arena.iter().map(|(c, _)| c.clone()).collect(),
-        pos: st.node.iter().map(|n| n.pos).collect(),
+        clusters: arena.iter().map_collect(|(c, _)| c.clone()),
+        pos: st.node.iter().map_collect(|n| n.pos),
         xlabels: Vec::new(),
         edges: Vec::new(),
         factors: None,
@@ -1447,3 +1446,4 @@ fn neato_set_aspect(st: &mut Osage) {
     }
     let _ = outcome.moved;
 }
+use crate::common::iter::IteratorExt as _;

@@ -302,7 +302,7 @@ fn parse_args(argv: &[String], params: &mut Params) -> String {
             i += 1;
             continue;
         }
-        let chars: Vec<char> = arg.chars().collect();
+        let chars: Vec<char> = arg.chars().collect_vec();
         let mut j = 1usize;
         while j < chars.len() {
             let c = chars[j];
@@ -313,7 +313,7 @@ fn parse_args(argv: &[String], params: &mut Params) -> String {
                 }
                 '?' => usage(&cmd, 0),
                 'o' | 'a' | 'c' | 'r' | 'l' | 's' => {
-                    let rest: String = chars[j + 1..].iter().collect();
+                    let rest: String = chars[j + 1..].iter().copied().collect_string();
                     let value = if !rest.is_empty() {
                         rest
                     } else if i + 1 < argv.len() {
@@ -351,7 +351,7 @@ fn check_loops_or_multiedges(g: &Graph) -> bool {
         };
         seen.push(pair);
     }
-    seen.sort_unstable();
+    graphviz::common::sort::sort(&mut seen);
     seen.windows(2).any(|w| w[0] == w[1])
 }
 
@@ -441,7 +441,7 @@ fn read_input(path: Option<&str>) -> Result<String, io::Error> {
             io::stdin().read_to_end(&mut bytes)?;
         }
     }
-    Ok(bytes.iter().map(|&b| b as char).collect())
+    Ok(bytes.iter().map_collect_string(|&b| b as char))
 }
 
 enum Target {
@@ -466,7 +466,7 @@ impl Write for Target {
 }
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = env::args().collect();
+    let argv: Vec<String> = env::args().collect_vec();
     let mut params = Params::new();
     let cmd = parse_args(&argv, &mut params);
     let _ = (
@@ -508,3 +508,4 @@ fn main() -> ExitCode {
     }
     ExitCode::from((rv & 0xff) as u8)
 }
+use graphviz::common::iter::IteratorExt as _;

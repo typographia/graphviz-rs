@@ -434,9 +434,8 @@ pub struct EdgeLabelRecords {
 }
 pub fn init_edges(g: &Graph, diag: &mut Diagnostics) -> Vec<EdgeLabelRecords> {
     let mut walk = crate::common::shape::PortWalk::new(g);
-    let mut out: Vec<EdgeLabelRecords> = (0..g.edges.len())
-        .map(|_| EdgeLabelRecords::default())
-        .collect();
+    let mut out: Vec<EdgeLabelRecords> =
+        (0..g.edges.len()).map_collect(|_| EdgeLabelRecords::default());
     diag.flush_stderr_keep_level();
     for ei in crate::common::shape::out_edge_walk(g) {
         let (label, xlabel, head, tail, bits) = common_init_edge_records(g, ei, diag);
@@ -453,3 +452,4 @@ pub fn init_edges(g: &Graph, diag: &mut Diagnostics) -> Vec<EdgeLabelRecords> {
     }
     out
 }
+use crate::common::iter::IteratorExt as _;

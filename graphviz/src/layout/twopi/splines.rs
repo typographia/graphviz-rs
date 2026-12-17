@@ -33,7 +33,7 @@ pub(crate) fn spline_edges(
     edge_type: u16,
     sink: &mut Vec<(DiagLevel, String)>,
 ) -> Result<SplineOut, LayoutFailure> {
-    let mut pos: Vec<Pt> = rad.iter().map(|r| *r.pos_ref()).collect();
+    let mut pos: Vec<Pt> = rad.iter().map_collect(|r| *r.pos_ref());
     let out = spline_edges_pos(g, rows, &mut pos, edge_type, sink)?;
     for (r, p) in rad.iter_mut().zip(pos.iter()) {
         *r.pos_mut() = *p;
@@ -361,8 +361,8 @@ fn spline_edges_(
             }
         }
         if !obs.is_empty() {
-            let refs: Vec<&PPoly> = obs.iter().collect();
-            legal = plegal_arrangement(&refs.iter().map(|o| o.ps.as_slice()).collect::<Vec<_>>());
+            let refs: Vec<&PPoly> = obs.iter().collect_vec();
+            legal = plegal_arrangement(&refs.iter().map_collect(|o| o.ps.as_slice()));
             if legal {
                 if et != EDGETYPE_ORTHO {
                     vconfig = pathplan::pobsopen(&refs);
@@ -370,7 +370,14 @@ fn spline_edges_(
             } else if et == EDGETYPE_ORTHO {
                 sink.push((DiagLevel::Warn, "the bounding boxes of some nodes touch - falling back to straight line edges\n".to_string()));
             } else {
-                sink.push((DiagLevel::Warn, format!("some nodes with margin ({:.02},{:.02}) touch - falling back to straight line edges\n", margin.x, margin.y)));
+                sink.push((
+                    DiagLevel::Warn,
+                    format!(
+                        "some nodes with margin ({},{}) touch - falling back to straight line edges\n",
+                        crate::render::fmt::fmt_f(margin.x, 2),
+                        crate::render::fmt::fmt_f(margin.y, 2)
+                    ),
+                ));
             }
         }
     }
@@ -391,34 +398,23 @@ fn spline_edges_(
     let mut use_edges = use_edges;
     if vconfig.is_none() && legal && et == EDGETYPE_ORTHO {
         let n_nodes = rows.nodes.len();
-        let coords: Vec<Pt> = (0..n_nodes).map(|n| rows.nodes[n].coord).collect();
-        let sizes: Vec<(f64, f64)> = (0..n_nodes)
-            .map(|n| (rows.nodes[n].lw + rows.nodes[n].rw, rows.nodes[n].ht))
-            .collect();
-        let tails: Vec<usize> = g.edges.iter().map(|e| e.tail).collect();
-        let heads: Vec<usize> = g.edges.iter().map(|e| e.head).collect();
-        let tail_pt: Vec<Pt> = g
-            .edges
-            .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                (
-                    rows.nodes[e.tail].coord.0 + rows.edges[i].tail_port.p.0,
-                    rows.nodes[e.tail].coord.1 + rows.edges[i].tail_port.p.1,
-                )
-            })
-            .collect();
-        let head_pt: Vec<Pt> = g
-            .edges
-            .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                (
-                    rows.nodes[e.head].coord.0 + rows.edges[i].head_port.p.0,
-                    rows.nodes[e.head].coord.1 + rows.edges[i].head_port.p.1,
-                )
-            })
-            .collect();
+        let coords: Vec<Pt> = (0..n_nodes).map_collect(|n| rows.nodes[n].coord);
+        let sizes: Vec<(f64, f64)> =
+            (0..n_nodes).map_collect(|n| (rows.nodes[n].lw + rows.nodes[n].rw, rows.nodes[n].ht));
+        let tails: Vec<usize> = g.edges.iter().map_collect(|e| e.tail);
+        let heads: Vec<usize> = g.edges.iter().map_collect(|e| e.head);
+        let tail_pt: Vec<Pt> = g.edges.iter().enumerate().map_collect(|(i, e)| {
+            (
+                rows.nodes[e.tail].coord.0 + rows.edges[i].tail_port.p.0,
+                rows.nodes[e.tail].coord.1 + rows.edges[i].tail_port.p.1,
+            )
+        });
+        let head_pt: Vec<Pt> = g.edges.iter().enumerate().map_collect(|(i, e)| {
+            (
+                rows.nodes[e.head].coord.0 + rows.edges[i].head_port.p.0,
+                rows.nodes[e.head].coord.1 + rows.edges[i].head_port.p.1,
+            )
+        });
         let walk = super::per_tail_edge_walk(g);
         let input = crate::layout::support::ortho::OrthoInput {
             coords: &coords,
@@ -507,9 +503,8 @@ fn draw_pass(
     let ports: Vec<(shape::Port, shape::Port)> = rows
         .edges
         .iter()
-        .map(|e| (e.tail_port.clone(), e.head_port.clone()))
-        .collect();
-    let node_coords: Vec<Pt> = rows.nodes.iter().map(|n| n.coord).collect();
+        .map_collect(|e| (e.tail_port.clone(), e.head_port.clone()));
+    let node_coords: Vec<Pt> = rows.nodes.iter().map_collect(|n| n.coord);
     let mut multi_router: Option<crate::layout::neato::multispline::Router> = None;
     for i in super::per_tail_edge_walk(g) {
         let e = &g.edges[i];
@@ -746,15 +741,14 @@ fn self_edge_dispatch(
     let row = &rows.nodes[e.tail];
     let tail_port = rows.edges[leader].tail_port.clone();
     let head_port = rows.edges[leader].head_port.clone();
-    let member_flags: Vec<(u32, u32)> = chain.iter().map(|&i| arrow_flags_of(g, i)).collect();
+    let member_flags: Vec<(u32, u32)> = chain.iter().map_collect(|&i| arrow_flags_of(g, i));
     let penwidth = edge_penwidth(g, leader);
     let arrowsize = edge_arrowsize(g, leader);
     let shape_data = end_shape_data(g, e.tail, rows);
     let shape = end_shape(g, e.tail, &shape_data);
     let label_sizes: Vec<Option<(f64, f64)>> = chain
         .iter()
-        .map(|&i| rows.edges[i].label.as_ref().map(|l| l.dimen))
-        .collect();
+        .map_collect(|&i| rows.edges[i].label.as_ref().map(|l| l.dimen));
     let params = SelfArcParams {
         coord: rows.nodes[e.tail].coord,
         lw: row.lw,
@@ -959,33 +953,30 @@ fn make_straight_edge(
     out: &mut SplineOut,
 ) {
     let router = RouterState {
-        edges: chain
-            .iter()
-            .map(|&i| {
-                let ei = &g.edges[i];
-                RouteEdge {
-                    idx: i,
-                    tail_coord: rows.nodes[ei.tail].coord,
-                    head_coord: rows.nodes[ei.head].coord,
-                    tail_port: rows.edges[i].tail_port.p,
-                    head_port: rows.edges[i].head_port.p,
-                    count: 1,
-                    to_virt: None,
-                    same_direction: ei.head == g.edges[chain[0]].head,
-                    tail_name: String::new(),
-                    head_name: String::new(),
-                }
-            })
-            .collect(),
+        edges: chain.iter().map_collect(|&i| {
+            let ei = &g.edges[i];
+            RouteEdge {
+                idx: i,
+                tail_coord: rows.nodes[ei.tail].coord,
+                head_coord: rows.nodes[ei.head].coord,
+                tail_port: rows.edges[i].tail_port.p,
+                head_port: rows.edges[i].head_port.p,
+                count: 1,
+                to_virt: None,
+                same_direction: ei.head == g.edges[chain[0]].head,
+                tail_name: String::new(),
+                head_name: String::new(),
+            }
+        }),
         nodesep: nodesep as f64,
         nop: 0,
         concentrate,
         state_gvsplines: false,
         edge_type: et,
     };
-    let slots: Vec<usize> = (0..router.edges.len()).collect();
+    let slots: Vec<usize> = (0..router.edges.len()).collect_vec();
     let curved_centroid = if et == EDGETYPE_CURVED && (chain.len() == 1 || concentrate) {
-        let nodes: Vec<usize> = (0..rows.nodes.len()).collect();
+        let nodes: Vec<usize> = (0..rows.nodes.len()).collect_vec();
         Some(crate::layout::support::cycles::cycle_centroid(
             g,
             &nodes,
@@ -1334,3 +1325,4 @@ fn circumscribed_polygon_corner_about_ellipse(a: f64, b: f64, i: usize, nsides: 
     let m1 = ellipse_tangent_slope(a, b, p1);
     line_intersection((p0, m0), (p1, m1))
 }
+use crate::common::iter::IteratorExt as _;

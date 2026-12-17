@@ -98,19 +98,17 @@ pub fn dot_init_node_edge_at(
     st.node = vec![NodeInfo::default(); n];
     st.n_real_nodes = n;
     g.layout.node_geom = vec![None; n];
-    let members: Vec<NodeId> = g.iter_local_nodes(scope).map(|(id, _)| id).collect();
+    let members: Vec<NodeId> = g.iter_local_nodes(scope).map_collect(|(id, _)| id);
     for &id in &members {
         dot_init_node(g, st, id, diag);
     }
     shape::warn_unrecognized_ports(g);
     let e_n = g.edges.len();
-    st.edge = (0..e_n)
-        .map(|i| EdgeInfo {
-            tail: g.edges[i].tail,
-            head: g.edges[i].head,
-            ..EdgeInfo::default()
-        })
-        .collect();
+    st.edge = (0..e_n).map_collect(|i| EdgeInfo {
+        tail: g.edges[i].tail,
+        head: g.edges[i].head,
+        ..EdgeInfo::default()
+    });
     st.n_real_edges = e_n;
     for &tail in &members {
         for i in state::graph_out_edges(st, g, DOT_ROOT, tail) {
@@ -557,7 +555,7 @@ pub(crate) fn nonconstraint_edge(g: &Graph, i: EdgeIx) -> bool {
 fn attach_phase_attrs(g: &mut Graph, st: &DotState, scope: &[usize], maxphase: i32) {
     g.declare_attr(&[], AttrCat::Node, "rank");
     g.declare_attr(&[], AttrCat::Node, "order");
-    let live: Vec<NodeId> = g.iter_local_nodes(scope).map(|(id, _)| id).collect();
+    let live: Vec<NodeId> = g.iter_local_nodes(scope).map_collect(|(id, _)| id);
     for id in live {
         if maxphase >= 1 {
             let rank = st.node[id].rank;
@@ -723,7 +721,7 @@ fn pack_layout(
     let ncc = comps.len();
     let mut views: Vec<ComponentView> = Vec::with_capacity(ncc);
     for (i, c) in comps.iter().enumerate() {
-        let created: Vec<usize> = views.iter().map(|v: &ComponentView| v.path[0]).collect();
+        let created: Vec<usize> = views.iter().map_collect(|v: &ComponentView| v.path[0]);
         views.push(ccomps::build_component(g, i, &c.members, &created));
     }
     let mut comp_states = Vec::with_capacity(ncc);
@@ -809,7 +807,7 @@ fn pack_layout(
     ccomps::delete_components(g, &views);
     st.graphs.truncate(tree_end);
     let children = st.graph(DOT_ROOT).children.clone();
-    st.graph_mut(DOT_ROOT).children = children.into_iter().filter(|&c| c < tree_end).collect();
+    st.graph_mut(DOT_ROOT).children = children.into_iter().filter_collect(|&c| c < tree_end);
     st.touch_model_all();
     Ok(st)
 }
@@ -835,8 +833,7 @@ fn merge_component_graphs(st: &mut DotState, cs: &DotState, root_path: &[usize])
         let clusters: Vec<GraphIx> = src
             .clusters
             .iter()
-            .filter_map(|&c| find(st, &cs.graph(c).path))
-            .collect();
+            .filter_map_collect(|&c| find(st, &cs.graph(c).path));
         let dst = st.graph_mut(dgi);
         dst.bb = src.bb;
         dst.label = src.label;
@@ -872,14 +869,10 @@ fn copy_cluster_info(st: &mut DotState, views: &[crate::layout::support::ccomps:
                 continue;
             };
             let src = st.graph(cgi).clone();
-            let children: Vec<GraphIx> = src
-                .clusters
-                .iter()
-                .filter_map(|&c| {
-                    let cp = st.graph(c).path.clone();
-                    orig_of(&cp).and_then(|op| find(st, &op))
-                })
-                .collect();
+            let children: Vec<GraphIx> = src.clusters.iter().filter_map_collect(|&c| {
+                let cp = st.graph(c).path.clone();
+                orig_of(&cp).and_then(|op| find(st, &op))
+            });
             let dst = st.graph_mut(ogi);
             dst.bb = src.bb;
             dst.label_pos = src.label_pos;
@@ -1041,17 +1034,13 @@ fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), LayoutFailure>
     for e in 0..n_edges {
         if let Some(spl) = &st.edge[e].spl {
             g.layout.splines[e] = Some(Spline {
-                list: spl
-                    .list
-                    .iter()
-                    .map(|b| Bezier {
-                        list: b.list.clone(),
-                        sflag: b.sflag,
-                        eflag: b.eflag,
-                        sp: b.sp,
-                        ep: b.ep,
-                    })
-                    .collect(),
+                list: spl.list.iter().map_collect(|b| Bezier {
+                    list: b.list.clone(),
+                    sflag: b.sflag,
+                    eflag: b.eflag,
+                    sp: b.sp,
+                    ep: b.ep,
+                }),
                 bb: spl.bb,
             });
         }
@@ -1080,18 +1069,15 @@ fn attach_layout_rows(g: &mut Graph, st: &DotState) -> Result<(), LayoutFailure>
     }
     let mut order: Vec<GraphIx> = Vec::new();
     collect_clusters(st, DOT_ROOT, &mut order);
-    g.layout.clusters = order
-        .iter()
-        .map(|&c| {
-            let label = st.graph(c).label.as_ref().filter(|l| !l.text.is_empty());
-            crate::cgraph::model::ClusterGeom {
-                bb: st.graph(c).bb,
-                label_pos: label.map(|l| l.pos),
-                label_dimen: label.map(|l| l.dimen),
-            }
-        })
-        .collect();
-    g.layout.cluster_paths = order.iter().map(|&c| st.graph(c).path.clone()).collect();
+    g.layout.clusters = order.iter().map_collect(|&c| {
+        let label = st.graph(c).label.as_ref().filter(|l| !l.text.is_empty());
+        crate::cgraph::model::ClusterGeom {
+            bb: st.graph(c).bb,
+            label_pos: label.map(|l| l.pos),
+            label_dimen: label.map(|l| l.dimen),
+        }
+    });
+    g.layout.cluster_paths = order.iter().map_collect(|&c| st.graph(c).path.clone());
     g.layout.cluster_label_side = st.graph(DOT_ROOT).label_pos;
     Ok(())
 }
@@ -1116,9 +1102,7 @@ fn remove_fill(g: &mut Graph, st: &mut DotState) -> Result<(), LayoutFailure> {
     };
     let members: Vec<NodeId> = {
         let sub = g.subgraph(&path);
-        (0..g.n_nodes())
-            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
-            .collect()
+        (0..g.n_nodes()).filter_collect(|id| sub.nodes.contains_key(&g.node_key(*id)))
     };
     if members
         .iter()
@@ -1158,9 +1142,9 @@ fn remove_fill(g: &mut Graph, st: &mut DotState) -> Result<(), LayoutFailure> {
         .children
         .iter()
         .copied()
-        .filter(|&c| st.graphs[c].path.first() != Some(&usize::MAX))
-        .collect();
+        .filter_collect(|&c| st.graphs[c].path.first() != Some(&usize::MAX));
     st.graph_mut(DOT_ROOT).children = live;
     st.touch_model_all();
     Ok(())
 }
+use crate::common::iter::IteratorExt as _;

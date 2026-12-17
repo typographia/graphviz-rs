@@ -487,7 +487,7 @@ fn populate_component(
 ) -> Vec<Option<NodeId>> {
     let mut map = vec![None; src.n_nodes()];
     let mut ordered = comp.members.clone();
-    ordered.sort_unstable();
+    graphviz::common::sort::sort(&mut ordered);
     ordered.dedup();
     let member = node_members(src, &ordered);
     for &old_id in &ordered {
@@ -533,7 +533,7 @@ fn connected_components(g: &Graph) -> Vec<Component> {
             }
         }
     }
-    let order: Vec<NodeId> = g.iter_live_nodes().map(|(id, _)| id).collect();
+    let order: Vec<NodeId> = g.iter_live_nodes().map_collect(|(id, _)| id);
     let mut seen = vec![false; n];
     let mut comps: Vec<Component> = Vec::new();
     let mut comp_id = vec![usize::MAX; n];
@@ -553,7 +553,7 @@ fn connected_components(g: &Graph) -> Vec<Component> {
                 }
             }
         }
-        members.sort_unstable();
+        graphviz::common::sort::sort(&mut members);
         let cid = comps.len();
         for &id in &members {
             comp_id[id] = cid;
@@ -579,15 +579,12 @@ fn cluster_components(g: &Graph) -> Vec<Component> {
     let mut warnings = Vec::new();
     let members_list: Vec<Vec<NodeId>> = {
         let mut warn = |text: String| warnings.push(text);
-        cccomps(g, &mut warn)
-            .into_iter()
-            .map(|c| {
-                let mut members = c.members;
-                members.sort_unstable();
-                members.dedup();
-                members
-            })
-            .collect()
+        cccomps(g, &mut warn).into_iter().map_collect(|c| {
+            let mut members = c.members;
+            graphviz::common::sort::sort(&mut members);
+            members.dedup();
+            members
+        })
     };
     for text in &warnings {
         warning_message(text);
@@ -716,8 +713,10 @@ fn process_graph(
     *total_edges += g.edges.len();
 
     if opts.sorted {
-        let mut order: Vec<usize> = (0..c_cnt).collect();
-        order.sort_by(|&a, &b| comps[b].members.len().cmp(&comps[a].members.len()));
+        let mut order: Vec<usize> = (0..c_cnt).collect_vec();
+        graphviz::common::sort::sort_by(&mut order, &mut |&a, &b| {
+            comps[b].members.len().cmp(&comps[a].members.len())
+        });
         let mut selected: Vec<usize> = Vec::new();
         if opts.sort_index < 0 {
             selected.extend(order.iter().copied());
@@ -858,11 +857,11 @@ fn process_text(text: &str, file_name: Option<&str>, opts: &Opts, output: &mut O
 fn read_stdin() -> Result<String, io::Error> {
     let mut bytes = Vec::new();
     io::stdin().read_to_end(&mut bytes)?;
-    Ok(bytes.iter().map(|&b| b as char).collect())
+    Ok(bytes.iter().map_collect_string(|&b| b as char))
 }
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = env::args().collect();
+    let argv: Vec<String> = env::args().collect_vec();
     let opts = parse_args(&argv[1..]);
     let mut output = Output::new(opts.outfile.clone());
     let mut rc = 0i32;
@@ -878,7 +877,7 @@ fn main() -> ExitCode {
         for name in &opts.files {
             match fs::read(name) {
                 Ok(bytes) => {
-                    let text: String = bytes.iter().map(|&b| b as char).collect();
+                    let text: String = bytes.iter().map_collect_string(|&b| b as char);
                     rc += process_text(&text, Some(name), &opts, &mut output);
                 }
                 Err(err) => {
@@ -890,3 +889,4 @@ fn main() -> ExitCode {
     }
     ExitCode::from((rc & 0xff) as u8)
 }
+use graphviz::common::iter::IteratorExt as _;

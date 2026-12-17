@@ -984,7 +984,7 @@ fn parse_args(cmd: &str, args: &[String], opts: &mut Opts) -> Option<GraphType> 
             i += 1;
             continue;
         }
-        let chars: Vec<char> = arg.chars().skip(1).collect();
+        let chars: Vec<char> = arg.chars().skip(1).collect_vec();
         let mut ci = 0usize;
         while ci < chars.len() {
             let c = chars[ci];
@@ -994,7 +994,7 @@ fn parse_args(cmd: &str, args: &[String], opts: &mut Opts) -> Option<GraphType> 
             let needs = opt_takes_arg(c);
             let val = if needs {
                 if ci + 1 < chars.len() {
-                    let rest: String = chars[ci + 1..].iter().collect();
+                    let rest: String = chars[ci + 1..].iter().copied().collect_string();
                     ci = chars.len();
                     rest
                 } else if i + 1 < args.len() {
@@ -1162,7 +1162,7 @@ fn parse_args(cmd: &str, args: &[String], opts: &mut Opts) -> Option<GraphType> 
 }
 
 fn run() -> i32 {
-    let args: Vec<String> = env::args().collect();
+    let args: Vec<String> = env::args().collect_vec();
     let cmd = args.first().map(String::as_str).unwrap_or("gvgen");
     let mut opts = Opts {
         cnt: 1,
@@ -1274,3 +1274,4 @@ fn run() -> i32 {
 fn main() -> ExitCode {
     ExitCode::from(run() as u8)
 }
+use graphviz::common::iter::IteratorExt as _;

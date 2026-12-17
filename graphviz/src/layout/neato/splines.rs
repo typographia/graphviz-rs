@@ -112,10 +112,8 @@ pub fn spline_edges_inner(
     route: &mut dyn FnMut(&mut RouterState, &[usize]),
 ) {
     let use_edges = st.nop > 1;
-    let reps: Vec<usize> = (0..st.edges.len())
-        .filter(|&i| st.edges[i].count != 0)
-        .collect();
-    let routed: Vec<usize> = (0..st.edges.len()).collect();
+    let reps: Vec<usize> = (0..st.edges.len()).filter_collect(|&i| st.edges[i].count != 0);
+    let routed: Vec<usize> = (0..st.edges.len()).collect_vec();
     let _ = routed;
     for &e in &reps {
         let head = st.edges[e].head_name.clone();
@@ -188,8 +186,9 @@ pub fn warn_margin_touch(
     diag.push((
         DiagLevel::Warn,
         format!(
-            "some nodes with margin ({:.02},{:.02}) touch - falling back to straight line edges\n",
-            pmargin.x, pmargin.y
+            "some nodes with margin ({},{}) touch - falling back to straight line edges\n",
+            crate::render::fmt::fmt_f(pmargin.x, 2),
+            crate::render::fmt::fmt_f(pmargin.y, 2)
         ),
     ));
 }
@@ -537,3 +536,4 @@ fn push_multi_spline_warn(diag: &mut Vec<(DiagLevel, String)>, name: &str, head:
         format!("edge {name} -> {head} : set more than one spline. First used, other dropped.\n"),
     ));
 }
+use crate::common::iter::IteratorExt as _;

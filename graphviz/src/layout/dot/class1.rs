@@ -44,14 +44,11 @@ fn interclust1(
 pub fn class1(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: GraphIx) {
     cluster::mark_clusters(ctx, g, st, gi);
     let tails = state::members_of(st, g, gi);
-    let edges: Vec<(VNodeId, EdgeIx)> = tails
-        .iter()
-        .flat_map(|&t| {
-            state::graph_out_edges(st, g, gi, t)
-                .into_iter()
-                .map(move |e| (t, e))
-        })
-        .collect();
+    let edges: Vec<(VNodeId, EdgeIx)> = tails.iter().flat_map_collect(|&t| {
+        state::graph_out_edges(st, g, gi, t)
+            .into_iter()
+            .map(move |e| (t, e))
+    });
     for (tail, i) in edges {
         if st.edge[i].to_virt.is_some() {
             continue;
@@ -75,3 +72,4 @@ pub fn class1(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: GraphIx
         }
     }
 }
+use crate::common::iter::IteratorExt as _;

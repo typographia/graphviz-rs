@@ -91,9 +91,11 @@ pub(crate) fn plugin_graph() -> Graph {
                 .filter(|(a, _)| *a == api)
                 .flat_map(|(_, t)| t.iter().copied())
                 .enumerate()
-                .collect();
-            keyed.sort_by(|a, b| plugin_type(a.1).cmp(plugin_type(b.1)).then(b.0.cmp(&a.0)));
-            let typestrs: Vec<&str> = keyed.into_iter().map(|(_, t)| t).collect();
+                .collect_vec();
+            crate::common::sort::sort_by(&mut keyed, &mut |a, b| {
+                plugin_type(a.1).cmp(plugin_type(b.1)).then(b.0.cmp(&a.0))
+            });
+            let typestrs: Vec<&str> = keyed.into_iter().map_collect(|(_, t)| t);
             for ts in &typestrs {
                 let (q0, _p) = match ts.split_once(':') {
                     Some((q, p)) => (q, p),
@@ -205,9 +207,11 @@ pub(crate) fn plugin_graph() -> Graph {
                 .filter(|(a, _)| *a == api)
                 .flat_map(|(_, t)| t.iter().copied())
                 .enumerate()
-                .collect();
-            keyed.sort_by(|a, b| plugin_type(a.1).cmp(plugin_type(b.1)).then(b.0.cmp(&a.0)));
-            let typestrs: Vec<&str> = keyed.into_iter().map(|(_, t)| t).collect();
+                .collect_vec();
+            crate::common::sort::sort_by(&mut keyed, &mut |a, b| {
+                plugin_type(a.1).cmp(plugin_type(b.1)).then(b.0.cmp(&a.0))
+            });
+            let typestrs: Vec<&str> = keyed.into_iter().map_collect(|(_, t)| t);
             for ts in &typestrs {
                 let (q0, p) = match ts.split_once(':') {
                     Some((q, p)) => (q, p),
@@ -276,3 +280,4 @@ pub(crate) fn plugin_graph() -> Graph {
     }
     g
 }
+use crate::common::iter::IteratorExt as _;

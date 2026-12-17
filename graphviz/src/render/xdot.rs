@@ -1,14 +1,14 @@
 //! The xdot draw buffers and their reader: `plugin/core/gvrender_core_dot.c`'s
 use crate::cgraph::model::{AttrCat, Graph};
+use crate::common::ordered::{OrderedMap, OrderedSet};
 use crate::rich::color::{self, ColorScheme, GvColor};
 use crate::rich::{Paint, Prim, Role, Style, XdotTarget};
-use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 type Key = (XdotTarget, Role);
 #[derive(Default)]
 pub struct Draws {
-    ops: BTreeMap<Key, String>,
-    entered: BTreeSet<Key>,
+    ops: OrderedMap<Key, String>,
+    entered: OrderedSet<Key>,
 }
 impl Draws {
     pub fn get(&self, target: XdotTarget, role: Role) -> Option<&str> {
@@ -16,7 +16,7 @@ impl Draws {
     }
 }
 fn fmt_num(v: f64) -> String {
-    let mut s = format!("{v:.2}");
+    let mut s = crate::render::fmt::fmt_f(v, 2);
     if s.contains('.') {
         while s.ends_with('0') {
             s.pop();
@@ -64,7 +64,10 @@ fn rgba_of(p: &Paint) -> [u8; 4] {
 fn style_ops(out: &mut String, style: &Style, penwidth: &mut f64, words: &[String]) {
     if (style.penwidth - *penwidth).abs() >= 0.0005 {
         *penwidth = style.penwidth;
-        let mut w = format!("setlinewidth({:.3}", style.penwidth);
+        let mut w = format!(
+            "setlinewidth({}",
+            crate::render::fmt::fmt_f(style.penwidth, 3)
+        );
         while w.ends_with('0') {
             w.pop();
         }
@@ -205,8 +208,8 @@ struct Collector<'a> {
     role: Role,
     node_shape: (bool, bool, bool),
     raw: Option<Vec<String>>,
-    penwidth: BTreeMap<Key, f64>,
-    textflags: BTreeMap<Key, u32>,
+    penwidth: OrderedMap<Key, f64>,
+    textflags: OrderedMap<Key, u32>,
     draws: Draws,
 }
 impl Collector<'_> {
@@ -329,7 +332,7 @@ impl Collector<'_> {
         let mut f = String::new();
         for (frac, p) in stops {
             f.clear();
-            let _ = write!(f, "{frac:.3}");
+            f.push_str(&crate::render::fmt::fmt_f(frac, 3));
             while f.ends_with('0') {
                 f.pop();
             }
@@ -567,8 +570,8 @@ pub fn collect(
         role: Role::GDraw,
         node_shape: (false, false, true),
         raw: None,
-        penwidth: BTreeMap::new(),
-        textflags: BTreeMap::new(),
+        penwidth: OrderedMap::new(),
+        textflags: OrderedMap::new(),
         draws: Draws::default(),
     };
     c.walk(prims);
@@ -609,7 +612,7 @@ pub fn attach(graph: &mut Graph, paths: &[Vec<usize>], draws: &Draws, version_s:
     }
     let v = version_s.to_string();
     graph.xset_attr(&[], AttrCat::Graph, "xdotversion", &v);
-    let node_ids: Vec<_> = graph.iter_nodes().map(|(id, _)| id).collect();
+    let node_ids: Vec<_> = graph.iter_nodes().map_collect(|(id, _)| id);
     for id in node_ids {
         let mut sets: Vec<(&'static str, String)> = Vec::new();
         if let Some(s) = draws
@@ -856,7 +859,7 @@ fn scan_string(s: &[u8], mut i: usize) -> Option<(String, usize)> {
         }
         j += 1;
     }
-    Some((out.iter().map(|&b| b as char).collect(), j))
+    Some((out.iter().map_collect_string(|&b| b as char), j))
 }
 fn scan_color(s: &[u8], i: usize) -> Option<(XColor, usize)> {
     if i >= s.len() {
@@ -1059,3 +1062,4 @@ pub fn parse(s: &str) -> Option<Vec<Op>> {
 pub fn y_off(graph: &Graph) -> f64 {
     graph.layout.bb.0.1 + graph.layout.bb.1.1
 }
+use crate::common::iter::IteratorExt as _;

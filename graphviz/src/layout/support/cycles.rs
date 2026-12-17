@@ -97,9 +97,9 @@ pub(crate) fn cycle_centroid(
         out[e.tail].push(i);
     }
     for list in out.iter_mut() {
-        list.sort_unstable_by_key(|&i| (g.edges[i].head, i));
+        crate::common::sort::sort_by_key(&mut *list, &mut |&i| (g.edges[i].head, i));
     }
-    let heads: Vec<usize> = g.edges.iter().map(|e| e.head).collect();
+    let heads: Vec<usize> = g.edges.iter().map_collect(|e| e.head);
     let cycles = find_all_cycles(&out, &heads, nodes);
     let e = &g.edges[ei];
     let Some(cycle) = find_shortest_cycle_with_edge(&cycles, e.tail, e.head, 3) else {
@@ -114,3 +114,4 @@ pub(crate) fn cycle_centroid(
     let cnt = cycle.len() as f64;
     (sum.0 / cnt, sum.1 / cnt)
 }
+use crate::common::iter::IteratorExt as _;

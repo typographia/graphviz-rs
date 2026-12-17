@@ -231,12 +231,10 @@ pub fn fdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailur
         .subgraph(&[])
         .edges
         .iter()
-        .map(|e| (e.tail, e.head, e.key.clone()))
-        .collect();
+        .map_collect(|e| (e.tail, e.head, e.key.clone()));
     g.layout.clust_compound = edges
         .iter()
-        .map(|k| st.pending_compound.contains(k))
-        .collect();
+        .map_collect(|k| st.pending_compound.contains(k));
     let n = g.iter_nodes().map(|(id, _)| id).max().unwrap_or(0) + 1;
     if g.layout.clust_node.len() < n {
         g.layout.clust_node.resize(n, false);
@@ -306,3 +304,4 @@ pub(crate) fn drain(sink: Vec<(DiagLevel, String)>, ctx: &mut LayoutCtx) {
         }
     }
 }
+use crate::common::iter::IteratorExt as _;

@@ -156,7 +156,7 @@ pub fn sgd(
     let eta_min = st.epsilon / w_max as f64;
     let lambda = (eta_max / eta_min).ln() / (maxiter as f64 - 1.0);
     let mut pos = vec![0.0f64; 2 * n];
-    let unfixed: Vec<bool> = (0..n).map(|i| !fixed[i]).collect();
+    let unfixed: Vec<bool> = (0..n).map_collect(|i| !fixed[i]);
     for i in 0..n {
         pos[2 * i] = positions[i][0];
         pos[2 * i + 1] = positions[i][1];
@@ -191,3 +191,4 @@ pub fn sgd(
 fn rk_seed_zero(rstate: &mut RkState) {
     *rstate = RkState::new(0);
 }
+use crate::common::iter::IteratorExt as _;

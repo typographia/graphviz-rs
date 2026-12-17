@@ -152,7 +152,7 @@ fn cleanup1(g: &Graph, st: &mut DotState, gi: GraphIx) {
             }
         }
     }
-    to_free.sort_by(|&a, &b| edge_ptr_cmp(a, b));
+    crate::common::sort::sort_by(&mut to_free, &mut |&a, &b| edge_ptr_cmp(a, b));
     let mut previous: Option<EdgeIx> = None;
     for &current in &to_free {
         if Some(current) != previous {
@@ -834,9 +834,8 @@ fn weak(
 ) -> Result<(), LayoutFailure> {
     let mut in_edges: Vec<(VNodeId, EdgeIx)> = (0..xg.edges.len())
         .filter(|&i| xg.edges[i].head == t)
-        .map(|i| (xg.edges[i].tail, i))
-        .collect();
-    in_edges.sort_by_key(|&(tail, i)| (tail, i));
+        .map_collect(|i| (xg.edges[i].tail, i));
+    crate::common::sort::sort_by_key(&mut in_edges, &mut |&(tail, i)| (tail, i));
     for (v, _) in in_edges {
         let f = xg_first_out(xg, v);
         if let Some(f) = f {
@@ -857,10 +856,8 @@ fn weak(
     Ok(())
 }
 fn xg_first_out(g: &Graph, v: VNodeId) -> Option<EdgeIx> {
-    let mut list: Vec<EdgeIx> = (0..g.edges.len())
-        .filter(|&i| g.edges[i].tail == v)
-        .collect();
-    list.sort_by_key(|&i| (g.edges[i].head, i));
+    let mut list: Vec<EdgeIx> = (0..g.edges.len()).filter_collect(|&i| g.edges[i].tail == v);
+    crate::common::sort::sort_by_key(&mut list, &mut |&i| (g.edges[i].head, i));
     list.first().copied()
 }
 fn compile_edges(
@@ -976,9 +973,8 @@ fn dfs(xg: &mut Graph, xst: &mut DotState, v: VNodeId) {
         .iter()
         .enumerate()
         .filter(|(_, e)| e.tail == v)
-        .map(|(i, e)| (e.head, i))
-        .collect();
-    out.sort_unstable();
+        .map_collect(|(i, e)| (e.head, i));
+    crate::common::sort::sort(&mut out);
     for (h, _) in out {
         let Some(e) = xfind(xg, v, h) else {
             continue;
@@ -1008,17 +1004,15 @@ fn dfscc(g: &Graph, xst: &mut DotState, n: VNodeId, cc: i32) {
         xst.node[n].hops = cc;
         let mut out: Vec<VNodeId> = (0..g.edges.len())
             .filter(|&i| g.edges[i].tail == n)
-            .map(|i| g.edges[i].head)
-            .collect();
-        out.sort_unstable();
+            .map_collect(|i| g.edges[i].head);
+        crate::common::sort::sort(&mut out);
         for w in out {
             dfscc(g, xst, w, cc);
         }
         let mut inn: Vec<VNodeId> = (0..g.edges.len())
             .filter(|&i| g.edges[i].head == n)
-            .map(|i| g.edges[i].tail)
-            .collect();
-        inn.sort_unstable();
+            .map_collect(|i| g.edges[i].tail);
+        crate::common::sort::sort(&mut inn);
         for w in inn {
             dfscc(g, xst, w, cc);
         }
@@ -1052,8 +1046,8 @@ fn connect_components(g: &mut Graph, xst: &mut DotState) -> i32 {
     cc
 }
 fn add_fast_edges(g: &Graph, xst: &mut DotState) {
-    let mut order: Vec<EdgeIx> = (0..g.edges.len()).collect();
-    order.sort_unstable_by_key(|&i| (g.edges[i].tail, g.edges[i].head, i));
+    let mut order: Vec<EdgeIx> = (0..g.edges.len()).collect_vec();
+    crate::common::sort::sort_by_key(&mut order, &mut |&i| (g.edges[i].tail, g.edges[i].head, i));
     let mut cursor = 0usize;
     for n in 0..xst.node.len() {
         while cursor < order.len() && g.edges[order[cursor]].tail == n {
@@ -1166,3 +1160,4 @@ fn dot2_rank(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState) -> Result<()
     readout_levels(st, g, &xst, ncc);
     Ok(())
 }
+use crate::common::iter::IteratorExt as _;

@@ -77,9 +77,7 @@ pub fn decompose(_ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, gi: GraphIx
     let path = st.graph(gi).path.clone();
     let nodes: Vec<VNodeId> = {
         let sub = g.subgraph(&path);
-        (0..g.iter_nodes().count())
-            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
-            .collect()
+        (0..g.iter_nodes().count()).filter_collect(|id| sub.nodes.contains_key(&g.node_key(*id)))
     };
     for n in nodes {
         let mut v = n;
@@ -100,3 +98,4 @@ pub fn decompose(_ctx: &mut LayoutCtx, g: &Graph, st: &mut DotState, gi: GraphIx
         }
     }
 }
+use crate::common::iter::IteratorExt as _;

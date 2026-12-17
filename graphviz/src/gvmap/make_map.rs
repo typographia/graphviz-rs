@@ -53,8 +53,8 @@ fn matrix_add_entry(a: &mut CoordMatrix, i: i32, j: i32, val: i32) {
     a.add_int(hi, lo, val);
 }
 fn get_tri(n: usize, dim: usize, x: &[f64]) -> Option<(usize, Vec<Triangle>, Matrix)> {
-    let xs: Vec<f64> = (0..n).map(|i| x[i * dim]).collect();
-    let ys: Vec<f64> = (0..n).map(|i| x[i * dim + 1]).collect();
+    let xs: Vec<f64> = (0..n).map_collect(|i| x[i * dim]);
+    let ys: Vec<f64> = (0..n).map_collect(|i| x[i * dim + 1]);
     let tris = delaunay_triangles(&xs, &ys);
     if tris.is_empty() {
         return None;
@@ -1220,3 +1220,4 @@ pub fn make_map(g: &mut Graph, opts: &GvMapParams) -> i32 {
     let _ = opts.verbose;
     0
 }
+use crate::common::iter::IteratorExt as _;

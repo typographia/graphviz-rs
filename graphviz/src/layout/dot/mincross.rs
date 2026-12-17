@@ -4,6 +4,7 @@
     reason = "module transcribed from C; unwired shapes kept for parity"
 )]
 use crate::cgraph::model::{AttrCat, Graph};
+use crate::common::iter::IteratorExt as _;
 use crate::layout::dot::class2;
 use crate::layout::dot::cluster;
 use crate::layout::dot::decomp;
@@ -100,20 +101,15 @@ impl Mcc {
     }
     pub fn with_identity_windows(st: &DotState) -> Mcc {
         let mut mcc = Mcc::default();
-        mcc.vwin = st
-            .graphs
-            .iter()
-            .enumerate()
-            .map(|(gi, gd)| {
-                vec![
-                    Win {
-                        storage: gi,
-                        base: 0
-                    };
-                    gd.rank.n_rows()
-                ]
-            })
-            .collect();
+        mcc.vwin = st.graphs.iter().enumerate().map_collect(|(gi, gd)| {
+            vec![
+                Win {
+                    storage: gi,
+                    base: 0
+                };
+                gd.rank.n_rows()
+            ]
+        });
         mcc
     }
 }
@@ -427,7 +423,7 @@ fn fix_label_order(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx, r: i32, lg: &m
                 sz_before,
                 "mincross.c:277 assert(LIST_SIZE(&arr) == sz_before)"
             );
-            indices[..arr.len()].sort_unstable();
+            crate::common::sort::sort(&mut indices[..arr.len()]);
             for (i, &np) in arr.iter().enumerate() {
                 st.node[np].order = indices[i];
                 mcc.v_set(st, gi, r, indices[i], np);
@@ -569,7 +565,7 @@ fn do_ordering_node(
             }
         }
     }
-    sortlist.sort_by(|&a, &b| edgeidcmpf(st, a, b));
+    crate::common::sort::sort_by(&mut sortlist, &mut |&a, &b| edgeidcmpf(st, a, b));
     for k in 1..sortlist.len() {
         let f = sortlist[k];
         let e = sortlist[k - 1];
@@ -759,22 +755,84 @@ fn cmp_triple(a: &Triple, b: &Triple) -> std::cmp::Ordering {
         .cmp(&b.order)
         .then_with(|| a.port.total_cmp(&b.port))
 }
-fn sort_triples(s: &mut [Triple]) {
+fn insertion_sort_triples(items: &mut [Triple]) {
     use std::cmp::Ordering;
+    for i in 1..items.len() {
+        let value = items[i];
+        let mut j = i;
+        while j > 0 {
+            let prev = &items[j - 1];
+            if cmp_triple(prev, &value) != Ordering::Greater {
+                break;
+            }
+            items[j] = *prev;
+            j -= 1;
+        }
+        items[j] = value;
+    }
+}
+// Crossing minimization sorts the same rank slices on every pass; keep the
+// stable merge concrete (inlined `cmp_triple`) and reuse one scratch buffer per
+// Xt build so hot sorts do not allocate or pay an erased comparator per compare.
+fn sort_triples(s: &mut [Triple], scratch: &mut Vec<Triple>) {
+    const INSERTION_MAX: usize = 16;
     let n = s.len();
     if n < 2 {
         return;
     }
-    if n <= 8 {
-        for i in 1..n {
-            let mut j = i;
-            while j > 0 && cmp_triple(&s[j - 1], &s[j]) == Ordering::Greater {
-                s.swap(j - 1, j);
-                j -= 1;
+    if n <= INSERTION_MAX {
+        insertion_sort_triples(s);
+        return;
+    }
+    scratch.clear();
+    scratch.extend_from_slice(s);
+    for chunk in scratch.chunks_mut(INSERTION_MAX) {
+        insertion_sort_triples(chunk);
+    }
+    let in_items = {
+        let mut src: &mut [Triple] = &mut scratch[..];
+        let mut dst: &mut [Triple] = s;
+        let mut width = INSERTION_MAX;
+        let mut in_items = false;
+        while width < n {
+            let mut start = 0usize;
+            while start < n {
+                let mid = (start + width).min(n);
+                let end = (start + 2 * width).min(n);
+                if mid == end {
+                    dst[start..end].copy_from_slice(&src[start..end]);
+                    start = end;
+                    continue;
+                }
+                let left = &src[start..mid];
+                let right = &src[mid..end];
+                let out = &mut dst[start..end];
+                let (mut i, mut j, mut k) = (0usize, 0usize, 0usize);
+                while i < left.len() && j < right.len() {
+                    if cmp_triple(&left[i], &right[j]) != std::cmp::Ordering::Greater {
+                        out[k] = left[i];
+                        i += 1;
+                    } else {
+                        out[k] = right[j];
+                        j += 1;
+                    }
+                    k += 1;
+                }
+                if i < left.len() {
+                    out[k..].copy_from_slice(&left[i..]);
+                } else if j < right.len() {
+                    out[k..].copy_from_slice(&right[j..]);
+                }
+                start = end;
             }
+            std::mem::swap(&mut src, &mut dst);
+            in_items = !in_items;
+            width = width.saturating_mul(2);
         }
-    } else {
-        s.sort_unstable_by(cmp_triple);
+        in_items
+    };
+    if !in_items {
+        s.copy_from_slice(&scratch[..n]);
     }
 }
 fn finish_suffix(s: &mut [Triple]) {
@@ -805,6 +863,7 @@ struct Xt {
     off_out: Vec<u32>,
     inn: Vec<Triple>,
     out: Vec<Triple>,
+    sort_scratch: Vec<Triple>,
     slow: bool,
     adj_gen: u32,
     adj: Vec<CAdj>,
@@ -929,7 +988,7 @@ impl Xt {
                         suf: 0,
                     });
                 }
-                sort_triples(&mut self.inn[in_start..]);
+                sort_triples(&mut self.inn[in_start..], &mut self.sort_scratch);
                 finish_suffix(&mut self.inn[in_start..]);
             }
             self.off_in.push(self.inn.len() as u32);
@@ -962,7 +1021,7 @@ impl Xt {
                         suf: 0,
                     });
                 }
-                sort_triples(&mut self.out[out_start..]);
+                sort_triples(&mut self.out[out_start..], &mut self.sort_scratch);
                 finish_suffix(&mut self.out[out_start..]);
             }
             self.off_out.push(self.out.len() as u32);
@@ -1303,7 +1362,7 @@ fn restore_best(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx) {
                 .iter()
                 .map(|&v| (st.node[v].order, v)),
         );
-        mcc.best.sort_unstable_by_key(|&(key, _)| key);
+        crate::common::sort::sort_by_key(&mut mcc.best, &mut |&(key, _)| key);
         for (i, &(_, v)) in mcc.best.iter().enumerate() {
             st.graphs[w.storage].rank[r].v[w.base as usize + i] = v;
         }
@@ -2225,7 +2284,7 @@ fn medians(mcc: &mut Mcc, st: &mut DotState, gi: GraphIx, r0: i32, r1: i32) -> b
             1 => *Mcc::mval(st, n0) = mcc.ti_list[0] as f64,
             2 => *Mcc::mval(st, n0) = ((mcc.ti_list[0] + mcc.ti_list[1]) / 2) as f64,
             _ => {
-                mcc.ti_list[..j].sort_unstable_by(|&a, &b| ordercmpf(a, b));
+                crate::common::sort::sort_by(&mut mcc.ti_list[..j], &mut |&a, &b| ordercmpf(a, b));
                 if j % 2 == 1 {
                     *Mcc::mval(st, n0) = mcc.ti_list[j / 2] as f64;
                 } else {

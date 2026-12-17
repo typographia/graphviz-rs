@@ -374,7 +374,7 @@ impl Fig<'_> {
         };
         let sub_type = if filled { 5 } else { 4 };
         let area_fill = if filled { 20 } else { -1 };
-        let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, true)).collect();
+        let pts: Vec<Pt> = pts.iter().map_collect(|p| self.page.ptf(*p, true));
         let mut buf = String::new();
         let mut count = 0usize;
         let _ = write!(buf, " {} {}", fmt_f(pts[0].0, 0), fmt_f(pts[0].1, 0));
@@ -424,7 +424,7 @@ impl Fig<'_> {
         } else {
             self.fill
         };
-        let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, true)).collect();
+        let pts: Vec<Pt> = pts.iter().map_collect(|p| self.page.ptf(*p, true));
         self.out.extend_from_slice(
             format!(
                 "2 3 {} {} {} {} {} 0 {} {} 0 0 0 0 0 {}\n",
@@ -445,7 +445,7 @@ impl Fig<'_> {
         let (line_style, style_val) = self.line_style(style.pen);
         let thickness = style.penwidth.round();
         let pen_color = self.set_color_paint(&style.stroke, false);
-        let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, true)).collect();
+        let pts: Vec<Pt> = pts.iter().map_collect(|p| self.page.ptf(*p, true));
         self.out.extend_from_slice(
             format!(
                 "2 1 {} {} {} 0 {} 0 0 {} 0 0 0 0 0 {}\n",
@@ -464,3 +464,4 @@ impl Fig<'_> {
 fn bezier_point(v: &[Pt; 4], t: f64) -> Pt {
     crate::render::bezier_at(v, t)
 }
+use crate::common::iter::IteratorExt as _;

@@ -617,7 +617,7 @@ fn assign_track_no(chans: &mut ChanDict, segs: &mut [Segment]) {
                 let g = chan.g.as_mut().expect("graph");
                 g.top_sort();
                 let ids = chan.seg_list.clone();
-                let orders: Vec<usize> = (0..ids.len()).map(|k| g.order(k) + 1).collect();
+                let orders: Vec<usize> = (0..ids.len()).map_collect(|k| g.order(k) + 1);
                 (ids, orders)
             };
             for (k, &id) in ids.iter().enumerate() {
@@ -1141,7 +1141,7 @@ pub(crate) fn ortho_routes(input: &OrthoInput) -> Option<OrthoRoutes> {
     if assign_tracks(&mut mp, &mut routes.segs) != 0 {
         return Some(OrthoRoutes {
             poly: vec![None; es.len()],
-            edge_of: es.iter().map(|ep| ep.e).collect(),
+            edge_of: es.iter().map_collect(|ep| ep.e),
         });
     }
     let mut poly: Vec<Option<Vec<Pt>>> = Vec::with_capacity(es.len());
@@ -1159,6 +1159,7 @@ pub(crate) fn ortho_routes(input: &OrthoInput) -> Option<OrthoRoutes> {
     }
     Some(OrthoRoutes {
         poly,
-        edge_of: es.iter().map(|ep| ep.e).collect(),
+        edge_of: es.iter().map_collect(|ep| ep.e),
     })
 }
+use crate::common::iter::IteratorExt as _;

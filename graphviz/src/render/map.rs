@@ -34,7 +34,7 @@ fn ptf(p: (f64, f64), page: &crate::rich::PageInfo, scale: f64) -> (f64, f64) {
     }
 }
 fn f0(v: f64) -> String {
-    format!("{v:.0}")
+    crate::render::fmt::fmt_f(v, 0)
 }
 fn url_escape(s: &str) -> String {
     let mut out = Vec::new();
@@ -65,8 +65,7 @@ fn coords(shape: MapShape, pts: &[(f64, f64)]) -> String {
         ),
         MapShape::Polygon => pts
             .iter()
-            .map(|p| format!("{},{}", f0(p.0), f0(p.1)))
-            .collect::<Vec<_>>()
+            .map_collect(|p| format!("{},{}", f0(p.0), f0(p.1)))
             .join(","),
     }
 }
@@ -88,8 +87,7 @@ impl Ctx<'_> {
         let pts: Vec<(f64, f64)> = geom
             .points
             .iter()
-            .map(|p| ptf(*p, self.page, self.scale))
-            .collect();
+            .map_collect(|p| ptf(*p, self.page, self.scale));
         let url = url.filter(|u| !u.is_empty());
         match self.format.render_id() {
             MapFormat::Imap => {
@@ -253,7 +251,7 @@ fn walk(prims: &[Prim], ctx: &Ctx<'_>, out: &mut String) {
             _ => walk_one(p, ctx, out),
         }
     }
-    clusters.sort_by_key(|(r, _)| *r);
+    crate::common::sort::sort_by_key(&mut clusters, &mut |(r, _)| *r);
     for (_, p) in clusters {
         walk_one(p, ctx, out);
     }
@@ -326,3 +324,4 @@ pub fn render_map(
     }
     w.write_all(out.as_bytes())
 }
+use crate::common::iter::IteratorExt as _;

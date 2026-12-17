@@ -235,8 +235,7 @@ pub fn flat_edges(st: &mut DotState, g: &Graph, gi: GraphIx) -> Result<bool, Lay
             .v
             .iter()
             .take(st.graph(gi).rank[0].n.max(0) as usize)
-            .copied()
-            .collect();
+            .copied_collect();
         for v in rank0 {
             for e in st.node[v].flat_in.clone() {
                 if st.edge[e].label.is_some() && !st.edge[e].adjacent {
@@ -315,3 +314,4 @@ pub fn flat_edges(st: &mut DotState, g: &Graph, gi: GraphIx) -> Result<bool, Lay
     }
     Ok(reset)
 }
+use crate::common::iter::IteratorExt as _;

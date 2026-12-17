@@ -66,9 +66,7 @@ impl Layers {
         layers
     }
     fn parse_select(&self, spec: &str, warn: bool) -> Option<Vec<usize>> {
-        let list: Vec<usize> = (1..=self.num)
-            .filter(|&i| self.selected_layer(i, spec))
-            .collect();
+        let list: Vec<usize> = (1..=self.num).filter_collect(|&i| self.selected_layer(i, spec));
         if list.is_empty() {
             if warn {
                 crate::common::warn_stderr(&format!(
@@ -231,7 +229,7 @@ pub fn plan(layers: &Layers, has_layers: bool, lang: &str) -> Plan {
                 warn_unsupported(lang);
                 num = 1;
             }
-            (1..=num).collect()
+            (1..=num).collect_vec()
         }
     };
     Plan { num, order }
@@ -239,3 +237,4 @@ pub fn plan(layers: &Layers, has_layers: bool, lang: &str) -> Plan {
 fn warn_unsupported(lang: &str) {
     crate::common::warn_stderr(&format!("layers not supported in {lang} output\n"));
 }
+use crate::common::iter::IteratorExt as _;

@@ -4,6 +4,7 @@
     reason = "module transcribed from C; unwired shapes kept for parity"
 )]
 use crate::cgraph::model::{AttrCat, Graph};
+use crate::common::iter::IteratorExt as _;
 use crate::layout::dot::cluster::mark_lowclusters;
 use crate::layout::dot::state::{
     self, BoxF, DOT_ROOT, DotState, EDGETYPE_CURVED, EDGETYPE_LINE, EDGETYPE_NONE, EDGETYPE_ORTHO,
@@ -552,7 +553,7 @@ fn dot_splines_(
                 }
             }
         }
-        edges.sort_by(|&a, &b| edgecmp(st, a, b));
+        crate::common::sort::sort_by(&mut edges, &mut |&a, &b| edgecmp(st, a, b));
         let mut path = Path {
             boxes: Vec::with_capacity(n_nodes.max(0) as usize + 20 * 2 * NSUB),
             ..Path::default()
@@ -2089,7 +2090,7 @@ fn make_simple_flat_labels(
     let mut lminx = 0.0f64;
     let mut lmaxx = 0.0f64;
     let mut earray: Vec<EdgeIx> = edges.to_vec();
-    earray.sort_by(|&a, &b| edgelblcmpfn(st, a, b));
+    crate::common::sort::sort_by(&mut earray, &mut |&a, &b| edgelblcmpfn(st, a, b));
     let tp = (
         st.node[tn].coord.0 + st.edge[e].tail_port.p.0,
         st.node[tn].coord.1 + st.edge[e].tail_port.p.1,
@@ -3134,32 +3135,30 @@ fn ortho_edges(
         coords.push(st.node[n].coord);
         sizes.push((st.node[n].lw + st.node[n].rw, st.node[n].ht));
     }
-    let tails: Vec<usize> = g.edges.iter().map(|e| node_ix[e.tail]).collect();
-    let heads: Vec<usize> = g.edges.iter().map(|e| node_ix[e.head]).collect();
+    let tails: Vec<usize> = g.edges.iter().map_collect(|e| node_ix[e.tail]);
+    let heads: Vec<usize> = g.edges.iter().map_collect(|e| node_ix[e.head]);
     let tail_pt: Vec<Pt> = g
         .edges
         .iter()
         .enumerate()
-        .map(|(i, e)| match node_ix[e.tail] {
+        .map_collect(|(i, e)| match node_ix[e.tail] {
             usize::MAX => (0.0, 0.0),
             t => (
                 coords[t].0 + st.edge[i].tail_port.p.0,
                 coords[t].1 + st.edge[i].tail_port.p.1,
             ),
-        })
-        .collect();
+        });
     let head_pt: Vec<Pt> = g
         .edges
         .iter()
         .enumerate()
-        .map(|(i, e)| match node_ix[e.head] {
+        .map_collect(|(i, e)| match node_ix[e.head] {
             usize::MAX => (0.0, 0.0),
             h => (
                 coords[h].0 + st.edge[i].head_port.p.0,
                 coords[h].1 + st.edge[i].head_port.p.1,
             ),
-        })
-        .collect();
+        });
     let mut walk: Vec<usize> = Vec::with_capacity(g.edges.len());
     for n in &members {
         for i in state::graph_out_edges(st, g, gi, *n) {

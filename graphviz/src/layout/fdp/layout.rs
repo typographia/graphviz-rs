@@ -86,21 +86,19 @@ impl DerivedGraph {
         self.dn[n].anode.is_none() && self.dn[n].clust.is_none()
     }
     pub fn nodes(&self) -> Vec<usize> {
-        (0..self.dn.len()).collect()
+        (0..self.dn.len()).collect_vec()
     }
     pub fn out_edges(&self, n: usize) -> Vec<usize> {
-        let mut v: Vec<usize> = (0..self.g.edges.len())
-            .filter(|&i| self.g.edges[i].tail == n)
-            .collect();
-        v.sort_by_key(|&i| (self.g.edges[i].head, i));
+        let mut v: Vec<usize> =
+            (0..self.g.edges.len()).filter_collect(|&i| self.g.edges[i].tail == n);
+        crate::common::sort::sort_by_key(&mut v, &mut |&i| (self.g.edges[i].head, i));
         v
     }
     pub fn edges_of(&self, n: usize) -> Vec<usize> {
         let mut v = self.out_edges(n);
         let mut ins: Vec<usize> = (0..self.g.edges.len())
-            .filter(|&i| self.g.edges[i].head == n && self.g.edges[i].tail != n)
-            .collect();
-        ins.sort_by_key(|&i| (self.g.edges[i].tail, i));
+            .filter_collect(|&i| self.g.edges[i].head == n && self.g.edges[i].tail != n);
+        crate::common::sort::sort_by_key(&mut ins, &mut |&i| (self.g.edges[i].tail, i));
         v.extend(ins);
         v
     }
@@ -266,8 +264,8 @@ pub(crate) fn fdp_layout_body(
     st: &mut Fdp,
     streams: &mut ProcessStreams,
 ) -> Result<bool, LayoutFailure> {
-    REAL_TAIL.with(|c| *c.borrow_mut() = g.edges.iter().map(|e| e.tail).collect());
-    REAL_HEAD.with(|c| *c.borrow_mut() = g.edges.iter().map(|e| e.head).collect());
+    REAL_TAIL.with(|c| *c.borrow_mut() = g.edges.iter().map_collect(|e| e.tail));
+    REAL_HEAD.with(|c| *c.borrow_mut() = g.edges.iter().map_collect(|e| e.head));
     let mut info = init_info(g, st);
     let mut counter: usize = 0;
     let r = do_layout(
@@ -359,8 +357,7 @@ fn do_layout(
                     let members = cc[ci].members.clone();
                     let mut positions: Vec<Pt> = members
                         .iter()
-                        .map(|&n| (dg.dn[n].pos[0], dg.dn[n].pos[1]))
-                        .collect();
+                        .map_collect(|&n| (dg.dn[n].pos[0], dg.dn[n].pos[1]));
                     let mut first_out_edge = None;
                     'outer: for (i, &n) in members.iter().enumerate() {
                         for &e in cc[ci].edges.iter() {
@@ -392,14 +389,14 @@ fn do_layout(
             None
         };
         info.pack.fixed = bp;
-        dg.cc_bb = cc.iter().map(|c| compute_bb_component(&dg, c)).collect();
+        dg.cc_bb = cc.iter().map_collect(|c| compute_bb_component(&dg, c));
         super::cshadow::put_graphs();
         pts = put_graphs(&dg, &cc, &info.pack);
         info.pack.fixed = None;
     } else {
         pts = None;
         let bb = cc.first().map(|c| compute_bb_component(&dg, c));
-        dg.cc_bb = bb.into_iter().collect();
+        dg.cc_bb = bb.into_iter().collect_vec();
     }
     final_cc(&mut dg, &cc, pts.as_deref(), gref, info, st, path, g);
     for dn_id in dg.nodes() {
@@ -420,8 +417,7 @@ fn do_layout(
         .nodes()
         .into_iter()
         .filter(|n| !deleted_ports.contains(n))
-        .map(|n| dg.dn[n].addr)
-        .collect();
+        .map_collect(|n| dg.dn[n].addr);
     super::cshadow::free_derive_nodes(&addrs);
     Ok(0)
 }
@@ -488,7 +484,7 @@ fn derive_graph(
             dg.dn[dn].pos[1] = (fix_bb.0.1 + fix_bb.1.1) / 2.0;
         }
     }
-    let locals: Vec<NodeId> = g.iter_local_nodes(path).map(|(n, _)| n).collect();
+    let locals: Vec<NodeId> = g.iter_local_nodes(path).map_collect(|(n, _)| n);
     let node_locals: Vec<NodeId> = locals.clone();
     for n in node_locals {
         if st.dnode[n].is_none() {
@@ -528,9 +524,8 @@ fn derive_graph(
     for n in edge_locals.iter() {
         let tl_opt = st.dnode[*n];
         let mut out: Vec<usize> = (0..g.subgraph(path).edges.len())
-            .filter(|&i| g.subgraph(path).edges[i].tail == *n)
-            .collect();
-        out.sort_by_key(|&i| {
+            .filter_collect(|&i| g.subgraph(path).edges[i].tail == *n);
+        crate::common::sort::sort_by_key(&mut out, &mut |&i| {
             let e = &g.subgraph(path).edges[i];
             (e.head, i)
         });
@@ -801,7 +796,7 @@ fn set_cluster_bb(g: &mut Graph, st: &Fdp, path: &[usize], pts: Boxf) {
     let _ = st;
 }
 fn set_clust_nodes(g: &mut Graph, st: &mut Fdp) {
-    let nodes: Vec<NodeId> = g.iter_nodes().map(|(id, _)| id).collect();
+    let nodes: Vec<NodeId> = g.iter_nodes().map_collect(|(id, _)| id);
     for n in nodes {
         if !st.clust_node.get(n).copied().unwrap_or(false) {
             continue;
@@ -1020,37 +1015,34 @@ fn put_graphs(
     let coord = |n: usize| (72.0 * dg.dn[n].pos[0], 72.0 * dg.dn[n].pos[1]);
     let member: crate::common::fxhash::FxHashSet<usize> =
         cc.iter().flat_map(|c| c.members.iter().copied()).collect();
-    let mut graphs: Vec<NodePackGraph> = cc
-        .iter()
-        .map(|c| {
-            let bb = compute_bb_component(dg, c);
-            let nodes: Vec<((f64, f64), f64, f64)> = c
-                .members
-                .iter()
-                .map(|&n| (coord(n), dg.dn[n].lw + dg.dn[n].rw, dg.dn[n].ht))
-                .collect();
-            let mut out: Vec<Vec<(Option<crate::cgraph::model::Spline>, Pt)>> =
-                Vec::with_capacity(c.members.len());
-            for &n in c.members.iter() {
-                let v: Vec<(Option<crate::cgraph::model::Spline>, Pt)> = dg
-                    .out_edges(n)
-                    .into_iter()
-                    .filter(|&e| member.contains(&dg.g.edges[e].head))
-                    .map(|e| (None, coord(dg.g.edges[e].head)))
-                    .collect();
-                out.push(v);
-            }
-            let n_out = nodes.len();
-            NodePackGraph {
-                bb,
-                nodes,
-                out_edges: {
-                    let _ = n_out;
-                    out
-                },
-            }
-        })
-        .collect();
+    let mut graphs: Vec<NodePackGraph> = cc.iter().map_collect(|c| {
+        let bb = compute_bb_component(dg, c);
+        let nodes: Vec<((f64, f64), f64, f64)> = c
+            .members
+            .iter()
+            .map(|&n| (coord(n), dg.dn[n].lw + dg.dn[n].rw, dg.dn[n].ht))
+            .collect_vec();
+        let mut out: Vec<Vec<(Option<crate::cgraph::model::Spline>, Pt)>> =
+            Vec::with_capacity(c.members.len());
+        for &n in c.members.iter() {
+            let v: Vec<(Option<crate::cgraph::model::Spline>, Pt)> = dg
+                .out_edges(n)
+                .into_iter()
+                .filter(|&e| member.contains(&dg.g.edges[e].head))
+                .map(|e| (None, coord(dg.g.edges[e].head)))
+                .collect_vec();
+            out.push(v);
+        }
+        let n_out = nodes.len();
+        NodePackGraph {
+            bb,
+            nodes,
+            out_edges: {
+                let _ = n_out;
+                out
+            },
+        }
+    });
     let mut pinfo = PackInfo {
         aspect: pinfo.aspect,
         sz: pinfo.sz,
@@ -1203,7 +1195,7 @@ pub(crate) fn neato_set_aspect_fdp(g: &mut Graph, st: &mut Fdp) -> Result<(), La
             .get(&Vec::new())
             .into_iter()
             .flatten()
-            .map(|path| {
+            .map_collect(|path| {
                 let bb = st.bb(path);
                 crate::layout::neato::splines::AspectCluster {
                     bb: (
@@ -1219,16 +1211,13 @@ pub(crate) fn neato_set_aspect_fdp(g: &mut Graph, st: &mut Fdp) -> Result<(), La
                     label_pos: None,
                     children: Vec::new(),
                 }
-            })
-            .collect(),
-        pos: (0..n)
-            .map(|i| {
-                (
-                    st.pos.get(i).map(|p| p[0]).unwrap_or(0.0),
-                    st.pos.get(i).map(|p| p[1]).unwrap_or(0.0),
-                )
-            })
-            .collect(),
+            }),
+        pos: (0..n).map_collect(|i| {
+            (
+                st.pos.get(i).map(|p| p[0]).unwrap_or(0.0),
+                st.pos.get(i).map(|p| p[1]).unwrap_or(0.0),
+            )
+        }),
         xlabels: Vec::new(),
         edges: Vec::new(),
         factors: None,
@@ -1282,3 +1271,4 @@ pub(crate) fn neato_set_aspect_fdp(g: &mut Graph, st: &mut Fdp) -> Result<(), La
     g.layout.pos = pos;
     Ok(())
 }
+use crate::common::iter::IteratorExt as _;

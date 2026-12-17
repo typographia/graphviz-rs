@@ -1,5 +1,6 @@
 //! The dot engine's private working tables — the port's `ND_`/`ED_`/`GD_`
 use crate::cgraph::model::{AttrCat, Graph};
+use crate::common::iter::IteratorExt as _;
 use crate::common::shape::Port;
 use crate::common::shape::text::TextLabel;
 use crate::layout::{DiagLevel, LayoutCtx};
@@ -852,8 +853,8 @@ fn large_minlen(ctx: &mut LayoutCtx, l: f64) -> f64 {
     ctx.diagnostics.record(
         DiagLevel::Err,
         format!(
-            "Edge length {:.6} larger than maximum {} allowed.\nCheck for overwide node(s).\n",
-            l,
+            "Edge length {} larger than maximum {} allowed.\nCheck for overwide node(s).\n",
+            crate::render::fmt::fmt_f(l, 6),
             i32::MAX
         ),
     );
@@ -972,9 +973,8 @@ fn build_pair_index(g: &Graph) -> PairIndex {
         .edges
         .iter()
         .enumerate()
-        .map(|(i, e)| (e.tail as u32, e.head as u32, i as u32))
-        .collect();
-    entries.sort_unstable();
+        .map_collect(|(i, e)| (e.tail as u32, e.head as u32, i as u32));
+    crate::common::sort::sort(&mut entries);
     PairIndex { entries }
 }
 type GroupRows = Vec<(u32, u32, u32, u32)>;
@@ -1001,8 +1001,8 @@ fn group_by_tail(rows: &[(u32, u32, u32, u32)]) -> EdgeLists {
 fn build_sub_index(st: &DotState, g: &Graph, gi: GraphIx, pairs: &PairIndex) -> SubIndex {
     let path = st.graph(gi).path.clone();
     let sub = g.subgraph(&path);
-    let mut members: Vec<u32> = sub.nodes.iter().map(|(_, &id)| id as u32).collect();
-    members.sort_unstable();
+    let mut members: Vec<u32> = sub.nodes.iter().map_collect(|(_, &id)| id as u32);
+    crate::common::sort::sort(&mut members);
     let mut out: GroupRows = Vec::with_capacity(sub.edges.len());
     let mut inn: GroupRows = Vec::with_capacity(sub.edges.len());
     for (j, e) in sub.edges.iter().enumerate() {
@@ -1020,8 +1020,8 @@ fn build_sub_index(st: &DotState, g: &Graph, gi: GraphIx, pairs: &PairIndex) -> 
         out.push((e.tail as u32, root_head, i, j));
         inn.push((e.head as u32, root_tail, i, j));
     }
-    out.sort_unstable();
-    inn.sort_unstable();
+    crate::common::sort::sort(&mut out);
+    crate::common::sort::sort(&mut inn);
     SubIndex {
         out: group_by_tail(&out),
         inn: group_by_tail(&inn),
@@ -1034,8 +1034,7 @@ pub fn members_of(st: &DotState, g: &Graph, gi: GraphIx) -> Vec<VNodeId> {
     idx.sub(st, g, gi)
         .members
         .iter()
-        .map(|&id| id as VNodeId)
-        .collect()
+        .map_collect(|&id| id as VNodeId)
 }
 pub fn root_out_edges(st: &DotState, g: &Graph, n: VNodeId) -> Vec<EdgeIx> {
     graph_out_edges(st, g, DOT_ROOT, n)
@@ -1047,8 +1046,7 @@ pub fn graph_out_edges(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec
         .out
         .list(n)
         .iter()
-        .map(|&e| e as EdgeIx)
-        .collect()
+        .map_collect(|&e| e as EdgeIx)
 }
 pub fn graph_in_edges(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
     let mut idx = st.edge_index.borrow_mut();
@@ -1057,8 +1055,7 @@ pub fn graph_in_edges(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<
         .inn
         .list(n)
         .iter()
-        .map(|&e| e as EdgeIx)
-        .collect()
+        .map_collect(|&e| e as EdgeIx)
 }
 #[cfg(test)]
 mod tests {
@@ -1068,16 +1065,13 @@ mod tests {
         use super::*;
         pub fn members(st: &DotState, g: &Graph, gi: GraphIx) -> Vec<VNodeId> {
             let sub = g.subgraph(&st.graph(gi).path);
-            (0..g.n_nodes())
-                .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
-                .collect()
+            (0..g.n_nodes()).filter_collect(|id| sub.nodes.contains_key(&g.node_key(*id)))
         }
         fn identity(g: &Graph) -> Vec<(VNodeId, VNodeId, &str, EdgeIx)> {
             g.edges
                 .iter()
                 .enumerate()
-                .map(|(i, e)| (e.tail, e.head, e.key.as_str(), i))
-                .collect()
+                .map_collect(|(i, e)| (e.tail, e.head, e.key.as_str(), i))
         }
         pub fn out(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
             let sub = g.subgraph(&st.graph(gi).path);
@@ -1086,14 +1080,13 @@ mod tests {
                 .edges
                 .iter()
                 .filter(|e| e.tail == n)
-                .filter_map(|e| {
+                .filter_map_collect(|e| {
                     identity
                         .iter()
                         .find(|(t, h, k, _)| *t == e.tail && *h == e.head && *k == e.key)
                         .map(|(_, _, _, i)| *i)
-                })
-                .collect();
-            list.sort_by_key(|&i| (g.edges[i].head, i));
+                });
+            crate::common::sort::sort_by_key(&mut list, &mut |&i| (g.edges[i].head, i));
             list
         }
         pub fn inn(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
@@ -1103,14 +1096,13 @@ mod tests {
                 .edges
                 .iter()
                 .filter(|e| e.head == n)
-                .filter_map(|e| {
+                .filter_map_collect(|e| {
                     identity
                         .iter()
                         .find(|(t, h, k, _)| *t == e.tail && *h == e.head && *k == e.key)
                         .map(|(_, _, _, i)| *i)
-                })
-                .collect();
-            list.sort_by_key(|&i| (g.edges[i].tail, i));
+                });
+            crate::common::sort::sort_by_key(&mut list, &mut |&i| (g.edges[i].tail, i));
             list
         }
     }

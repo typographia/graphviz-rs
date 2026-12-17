@@ -1,12 +1,12 @@
 //! `lib/neatogen/overlap.c` (GTS/SFDP branch) plus the exact 2-D
 //! orientation/incircle predicates used by the GTS Delaunay port.
+use crate::common::ordered::OrderedSet;
 use crate::common::rng::GlibcRand;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use crate::gts::delaunay_triangles;
 pub(crate) use crate::gts::mk_surface;
 use crate::layout::sfdp::postprocess::{Smoother, stress_smoother_smooth};
 use crate::layout::sfdp::sparse::{Matrix, distance};
-use std::collections::BTreeSet;
 const MACHINEACC: f64 = 1.0e-16;
 #[derive(Clone, Copy)]
 struct ScanPoint {
@@ -255,8 +255,8 @@ pub(crate) fn call_tri(m: usize, x: &[f64]) -> Matrix {
     let mut jcn: Vec<i32> = Vec::new();
     let mut val: Vec<f64> = Vec::new();
     if m > 2 {
-        let xs: Vec<f64> = (0..m).map(|i| x[i * 2]).collect();
-        let ys: Vec<f64> = (0..m).map(|i| x[i * 2 + 1]).collect();
+        let xs: Vec<f64> = (0..m).map_collect(|i| x[i * 2]);
+        let ys: Vec<f64> = (0..m).map_collect(|i| x[i * 2 + 1]);
         for (a, b) in crate::gts::delaunay_edges(&xs, &ys) {
             irn.push(a);
             jcn.push(b);
@@ -282,8 +282,8 @@ pub(crate) fn call_tri(m: usize, x: &[f64]) -> Matrix {
     out
 }
 pub(crate) fn call_tri2(m: usize, dim: usize, xx: &[f64]) -> Matrix {
-    let xs: Vec<f64> = (0..m).map(|i| xx[i * dim]).collect();
-    let ys: Vec<f64> = (0..m).map(|i| xx[i * dim + 1]).collect();
+    let xs: Vec<f64> = (0..m).map_collect(|i| xx[i * dim]);
+    let ys: Vec<f64> = (0..m).map_collect(|i| xx[i * dim + 1]);
     let adj = crate::gts::ug_graph(&xs, &ys);
     let mut irn: Vec<i32> = Vec::new();
     let mut jcn: Vec<i32> = Vec::new();
@@ -328,7 +328,7 @@ fn get_overlap_graph(
             status: 1,
         });
     }
-    pts.sort_by(|a, b| {
+    crate::common::sort::sort_by(&mut pts, &mut |a, b| {
         if a.x > b.x {
             std::cmp::Ordering::Greater
         } else if a.x < b.x {
@@ -347,7 +347,7 @@ fn get_overlap_graph(
         y_open[i] = x[i * dim + 1] - width[i * dim + 1];
         y_close[i] = x[i * dim + 1] + width[i * dim + 1];
     }
-    let mut tree: BTreeSet<ScanKey> = BTreeSet::new();
+    let mut tree: OrderedSet<ScanKey> = OrderedSet::new();
     let mut irn: Vec<i32> = Vec::new();
     let mut jcn: Vec<i32> = Vec::new();
     let mut val: Vec<f64> = Vec::new();
@@ -361,7 +361,7 @@ fn get_overlap_graph(
             let bsta = y_open[k];
             let bsto = y_close[k];
             let ck = ScanKey::new(y_close[k], k as i32);
-            let preds: Vec<ScanKey> = tree.range(..ck).rev().copied().collect();
+            let preds: Vec<ScanKey> = tree.before(&ck).rev().copied_collect();
             for pk in preds {
                 let neighbor = (pk.node as usize) % n;
                 if neighbor != k {
@@ -677,3 +677,4 @@ pub(crate) fn remove_overlap(
         let _ = stress_smoother_smooth(&mut sm, dim, x, 1, rng);
     }
 }
+use crate::common::iter::IteratorExt as _;

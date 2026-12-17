@@ -57,9 +57,7 @@ struct GInfo {
 }
 impl GInfo {
     fn member_ids(&self) -> Vec<NodeId> {
-        (0..self.member.len())
-            .filter(|id| self.member[*id])
-            .collect()
+        (0..self.member.len()).filter_collect(|id| self.member[*id])
     }
 }
 struct Structure {
@@ -68,13 +66,16 @@ struct Structure {
 impl Structure {
     fn build(root: &Graph) -> Structure {
         let node_len = root.iter_nodes().count();
-        let mut identity: Vec<(NodeId, NodeId, String, usize)> = root
+        let identity: Vec<(NodeId, NodeId, String, usize)> = root
             .edges
             .iter()
             .enumerate()
-            .map(|(i, e)| (e.tail, e.head, e.key.clone(), i))
-            .collect();
-        identity.sort_by(|a, b| (&a.0, &a.1, &a.2).cmp(&(&b.0, &b.1, &b.2)));
+            .map_collect(|(i, e)| (e.tail, e.head, e.key.clone(), i));
+        let mut order: Vec<usize> = (0..identity.len()).collect_vec();
+        crate::common::sort::sort_by(&mut order, &mut |&a, &b| {
+            let (x, y) = (&identity[a], &identity[b]);
+            (&x.0, &x.1, &x.2).cmp(&(&y.0, &y.1, &y.2))
+        });
         fn visit(
             g: &Graph,
             path: &mut Vec<usize>,
@@ -111,13 +112,14 @@ impl Structure {
             let mut edges = Vec::with_capacity(g.edges.len());
             for e in &g.edges {
                 let key = (&e.tail, &e.head, e.key.as_str());
-                if let Ok(p) = identity
-                    .binary_search_by(|probe| (&probe.0, &probe.1, probe.2.as_str()).cmp(&key))
-                {
-                    edges.push(identity[p].3);
+                if let Ok(p) = order.binary_search_by(|&idx| {
+                    let probe = &identity[idx];
+                    (&probe.0, &probe.1, probe.2.as_str()).cmp(&key)
+                }) {
+                    edges.push(identity[order[p]].3);
                 }
             }
-            edges.sort_unstable();
+            crate::common::sort::sort(&mut edges);
             info.edges = edges;
         }
         let mut st = Structure { graphs };
@@ -200,7 +202,7 @@ impl<'a> Writer<'a> {
         self.agstrcanon_plain(arg)
     }
     fn agstrcanon_plain(&self, arg: &str) -> String {
-        let chars: Vec<char> = arg.chars().collect();
+        let chars: Vec<char> = arg.chars().collect_vec();
         if chars.is_empty() {
             return "\"\"".to_string();
         }
@@ -350,7 +352,7 @@ impl<'a> Writer<'a> {
         let path = self.tree.graphs[g].path.clone();
         let defs: Vec<&AttrDef> = Self::table(&root.subgraph(&path).attrs, cat)
             .iter()
-            .collect();
+            .collect_vec();
         let mut cnt = 0usize;
         for sym in defs {
             if sym.defval.is_empty() && !sym.print {
@@ -418,7 +420,7 @@ impl<'a> Writer<'a> {
                 }
             }
         }
-        pending.sort_unstable();
+        crate::common::sort::sort(&mut pending);
         for i in pending {
             if !self.edges_done[i] {
                 self.write_edge(g, i)?;
@@ -471,7 +473,7 @@ impl<'a> Writer<'a> {
                 out.push((e.tail, e.head, *i));
             }
         }
-        out.sort_unstable_by_key(|(t, h, i)| (*t, *h, *i));
+        crate::common::sort::sort_by_key(&mut out, &mut |(t, h, i)| (*t, *h, *i));
         out
     }
     fn write_node_test(&self, g: usize, n: NodeId, has_edge: &[bool]) -> bool {
@@ -621,7 +623,7 @@ impl<'a> Writer<'a> {
                 }
             }
         }
-        merged.sort_by(|a, b| a.name.cmp(&b.name));
+        crate::common::sort::sort_by(&mut merged, &mut |a, b| a.name.cmp(&b.name));
         merged
     }
     fn write_port(&mut self, i: usize, tail: bool) -> io::Result<()> {
@@ -660,3 +662,4 @@ impl<'a> Writer<'a> {
         Ok(())
     }
 }
+use crate::common::iter::IteratorExt as _;

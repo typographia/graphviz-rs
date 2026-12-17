@@ -105,7 +105,7 @@ pub(crate) fn import_coord_clusters_from_dot(
     clustering_scheme: i32,
     use_clusters: bool,
 ) -> Imported {
-    let nodes: Vec<NodeId> = g.iter_live_nodes().map(|(id, _)| id).collect();
+    let nodes: Vec<NodeId> = g.iter_live_nodes().map_collect(|(id, _)| id);
     let n = nodes.len();
     let mut node_index: Vec<Option<usize>> = vec![None; g.n_nodes()];
     for (i, &id) in nodes.iter().enumerate() {
@@ -358,3 +358,4 @@ pub(crate) fn dot_set_cluster_color(g: &mut Graph, imported: &Imported) {
         g.node_mut(id).attrs.set("clustercolor", &colors[i]);
     }
 }
+use crate::common::iter::IteratorExt as _;

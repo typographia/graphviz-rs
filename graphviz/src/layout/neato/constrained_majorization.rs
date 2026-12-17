@@ -178,8 +178,7 @@ pub fn stress_majorization_with_hierarchy(
     }
     let mut coords: Vec<Vec<f32>> = d_coords[..dim]
         .iter()
-        .map(|row| row[..n].iter().map(|&v| v as f32).collect())
-        .collect();
+        .map_collect(|row| row[..n].iter().map(|&v| v as f32).collect_vec());
     let constant_term = (n * (n - 1) / 2) as f64;
     let lap_length = n + n * (n - 1) / 2;
     let mut lap2 = dij;
@@ -300,3 +299,4 @@ pub fn stress_majorization_with_hierarchy(
     }
     iterations
 }
+use crate::common::iter::IteratorExt as _;

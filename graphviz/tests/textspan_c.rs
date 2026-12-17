@@ -26,13 +26,24 @@ fn table_checksum() -> (u64, usize, usize) {
             h ^= (units_per_em >> (8 * k)) & 0xff;
             h = h.wrapping_mul(PRIME);
         }
-        for arr in [
+        for (variant, arr) in [
             &f.widths_regular,
             &f.widths_bold,
             &f.widths_italic,
             &f.widths_bold_italic,
-        ] {
-            for &w in arr.iter() {
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // The stored slices are trimmed views of C's 128-entry width
+            // tables; reconstruct the logical table with -1 outside the range.
+            let base = usize::from(f.width_base[variant]);
+            for i in 0..128usize {
+                let w = if i >= base && i - base < arr.len() {
+                    arr[i - base]
+                } else {
+                    -1i16
+                };
                 let v = w as u16;
                 h ^= u64::from(v & 0xff);
                 h = h.wrapping_mul(PRIME);

@@ -28,7 +28,7 @@ pub fn compute_hierarchy(
             y
         }
     };
-    let mut ordering: Vec<i32> = (0..n as i32).collect();
+    let mut ordering: Vec<i32> = (0..n as i32).collect_vec();
     quicksort_place(&y, &mut ordering);
     let hierarchy_span = y[ordering[n - 1] as usize] - y[ordering[0] as usize];
     let relative = relative_tol * hierarchy_span / (n as f64 - 1.0);
@@ -55,3 +55,4 @@ pub fn compute_hierarchy(
         num_levels,
     })
 }
+use crate::common::iter::IteratorExt as _;

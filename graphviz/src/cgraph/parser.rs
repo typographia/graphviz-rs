@@ -590,8 +590,7 @@ impl<'a> Parser<'a> {
             .attrlist
             .iter()
             .filter(|a| a.bound)
-            .map(|a| (a.name.clone(), a.value.clone(), a.html))
-            .collect();
+            .map_collect(|a| (a.name.clone(), a.value.clone(), a.html));
         for (name, value, html) in attrs {
             self.set_default(cat, &name, &value, html);
         }
@@ -605,8 +604,7 @@ impl<'a> Parser<'a> {
             .attrlist
             .iter()
             .filter(|a| !(matches!(cat, AttrCat::Edge) && a.name == "key"))
-            .map(|a| a.name.clone())
-            .collect();
+            .map_collect(|a| a.name.clone());
         for name in &names {
             self.declare_attr(cat, name);
         }
@@ -677,8 +675,7 @@ impl<'a> Parser<'a> {
             .attrlist
             .iter()
             .filter(|a| a.bound)
-            .map(|a| (a.name.clone(), a.value.clone(), a.html))
-            .collect();
+            .map_collect(|a| (a.name.clone(), a.value.clone(), a.html));
         let nodes = std::mem::take(&mut self.stack.last_mut().unwrap().nodelist);
         for item in &nodes {
             for (name, value, html) in &attrs {
@@ -706,7 +703,7 @@ impl<'a> Parser<'a> {
             match &edgelist[i] {
                 EdgeItem::Subg(spath) => {
                     let tails: Vec<NodeId> =
-                        self.g().iter_local_nodes(spath).map(|(id, _)| id).collect();
+                        self.g().iter_local_nodes(spath).map_collect(|(id, _)| id);
                     for t in tails {
                         self.edgerhs(t, None, &edgelist[i + 1], key.as_deref());
                     }
@@ -731,8 +728,7 @@ impl<'a> Parser<'a> {
     fn edgerhs(&mut self, t: NodeId, tport: Option<&str>, hlist: &EdgeItem, key: Option<&str>) {
         match hlist {
             EdgeItem::Subg(spath) => {
-                let heads: Vec<NodeId> =
-                    self.g().iter_local_nodes(spath).map(|(id, _)| id).collect();
+                let heads: Vec<NodeId> = self.g().iter_local_nodes(spath).map_collect(|(id, _)| id);
                 for h in heads {
                     self.newedge(t, tport, h, None, key);
                 }
@@ -779,8 +775,7 @@ impl<'a> Parser<'a> {
             .attrlist
             .iter()
             .filter(|a| a.bound)
-            .map(|a| (a.name.clone(), a.value.clone(), a.html))
-            .collect();
+            .map_collect(|a| (a.name.clone(), a.value.clone(), a.html));
         for (name, value, html) in attrs {
             self.g().set_edge_attr_html(&path, idx, &name, &value, html);
         }
@@ -867,3 +862,4 @@ const KEYWORDS: [&str; 6] = ["graph", "digraph", "node", "edge", "strict", "subg
 fn kw_eq(text: &str, kw: &str) -> bool {
     text.eq_ignore_ascii_case(kw)
 }
+use crate::common::iter::IteratorExt as _;

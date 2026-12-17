@@ -17,8 +17,7 @@ pub fn embed_graph(
             graph
                 .iter()
                 .take(n)
-                .map(|r| r.ewgts.clone().expect("row ewgts"))
-                .collect::<Vec<_>>()
+                .map_collect(|r| r.ewgts.clone().expect("row ewgts"))
         } else {
             Vec::new()
         })
@@ -141,3 +140,4 @@ pub fn iterative_pca_1d(
     new_direction.copy_from_slice(&eigs[0]);
     result
 }
+use crate::common::iter::IteratorExt as _;

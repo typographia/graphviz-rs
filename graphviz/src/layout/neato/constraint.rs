@@ -1,5 +1,6 @@
 //! `constraint.c` — `cAdjust`, the orthogonal / pseudo-orthogonal overlap
 use crate::cgraph::model::{EdgeSlot, Graph, GraphKind};
+use crate::common::iter::IteratorExt as _;
 use crate::layout::dot::state::{DotState, EdgeInfo, GraphInfo, NodeInfo};
 use crate::layout::neato::adjust::{AdjustNode, Expand};
 const SCALE: i32 = 10;
@@ -492,15 +493,11 @@ pub fn c_adjust(
     has_edge: &dyn Fn(usize, usize) -> bool,
     ctx: &mut crate::layout::LayoutCtx,
 ) {
-    let mut items: Vec<Item> = rows
-        .iter()
-        .enumerate()
-        .map(|(i, row)| {
-            let mut it = init_item(row, positions[i], margin);
-            it.node = i;
-            it
-        })
-        .collect();
+    let mut items: Vec<Item> = rows.iter().enumerate().map_collect(|(i, row)| {
+        let mut it = init_item(row, positions[i], margin);
+        it.node = i;
+        it
+    });
     if !any_overlap(&items) {
         return;
     }

@@ -1,5 +1,6 @@
 //! `lib/common/routespl.c` (1042 lines) — the box-path router: `routesplines`
 use crate::cgraph::model::{Graph, Pt};
+use crate::common::iter::IteratorExt as _;
 use crate::common::shape::Port;
 use crate::layout::dot::state::{BoxF, DotState, EdgeIx, VNodeId};
 use crate::layout::support::pathplan::{self, PEdge};
@@ -228,12 +229,10 @@ fn routesplines_(
     let spl: Vec<Pt> = if polyline {
         pathplan::make_polyline(&pl)
     } else {
-        let edges: Vec<PEdge> = (0..poly.len())
-            .map(|i| PEdge {
-                a: poly[i],
-                b: poly[(i + 1) % poly.len()],
-            })
-            .collect();
+        let edges: Vec<PEdge> = (0..poly.len()).map_collect(|i| PEdge {
+            a: poly[i],
+            b: poly[(i + 1) % poly.len()],
+        });
         let mut evs = [(0.0f64, 0.0f64); 2];
         if pp_start.constrained {
             evs[0] = (pp_start.theta.cos(), pp_start.theta.sin());
@@ -309,7 +308,7 @@ struct BoxOrder {
     monotonic: bool,
 }
 fn make_box_order(boxes: &[BoxF], boxn: usize) -> BoxOrder {
-    let mut order: Vec<u32> = (0..boxn as u32).collect();
+    let mut order: Vec<u32> = (0..boxn as u32).collect_vec();
     let mut monotonic = boxn >= 8;
     if monotonic {
         for b in boxes.iter().take(boxn) {
@@ -320,7 +319,9 @@ fn make_box_order(boxes: &[BoxF], boxn: usize) -> BoxOrder {
         }
     }
     if monotonic {
-        order.sort_unstable_by(|&a, &b| boxes[a as usize].ll.1.total_cmp(&boxes[b as usize].ll.1));
+        crate::common::sort::sort_by(&mut order, &mut |&a, &b| {
+            boxes[a as usize].ll.1.total_cmp(&boxes[b as usize].ll.1)
+        });
         let mut prev = f64::NEG_INFINITY;
         for &bi in &order {
             let ur = boxes[bi as usize].ur.1;
@@ -592,12 +593,10 @@ pub fn simple_spline_route(
     let spl = if polyline {
         pathplan::make_polyline(&pl)
     } else {
-        let edges: Vec<PEdge> = (0..poly.len())
-            .map(|i| PEdge {
-                a: poly[i],
-                b: poly[(i + 1) % poly.len()],
-            })
-            .collect();
+        let edges: Vec<PEdge> = (0..poly.len()).map_collect(|i| PEdge {
+            a: poly[i],
+            b: poly[(i + 1) % poly.len()],
+        });
         let mut scratch = pathplan::RouteScratch::default();
         match pathplan::proutespline(&edges, &pl, [(0.0, 0.0); 2], &mut scratch) {
             Ok(spl) => spl,
@@ -700,7 +699,7 @@ mod tests {
         let mut end = Port::center();
         let mut ctx = LayoutCtx::default();
         assert!(checkpath(1, &mut boxes, &mut start, &mut end, &mut ctx));
-        let recorded: Vec<String> = ctx.diagnostics.iter().map(|d| d.text.clone()).collect();
+        let recorded: Vec<String> = ctx.diagnostics.iter().map_collect(|d| d.text.clone());
         assert_eq!(
             recorded,
             vec!["in checkpath, box 0 has LL coord > UR coord\n".to_string()]

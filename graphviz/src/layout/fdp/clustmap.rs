@@ -111,16 +111,14 @@ pub(crate) fn process_cluster_edges(
     let nodes: Vec<NodeId> = g
         .iter_nodes()
         .map(|(id, _)| id)
-        .filter(|id| g.subgraph(&[]).nodes.contains_key(&g.node_key(*id)))
-        .collect();
+        .filter_collect(|id| g.subgraph(&[]).nodes.contains_key(&g.node_key(*id)));
     for n in nodes {
         if st.clust_node.get(n).copied().unwrap_or(false) {
             continue;
         }
-        let mut out: Vec<usize> = (0..g.subgraph(&[]).edges.len())
-            .filter(|&i| g.edges[i].tail == n)
-            .collect();
-        out.sort_by_key(|&i| (g.edges[i].head, i));
+        let mut out: Vec<usize> =
+            (0..g.subgraph(&[]).edges.len()).filter_collect(|&i| g.edges[i].tail == n);
+        crate::common::sort::sort_by_key(&mut out, &mut |&i| (g.edges[i].head, i));
         for ei in out {
             check_compound(
                 g,
@@ -256,8 +254,7 @@ fn map_n_emit(g: &mut Graph, n: NodeId) -> NodeId {
     let defs: Vec<(String, String)> = g
         .default_attrs(&[], AttrCat::Node)
         .into_iter()
-        .map(|(a, b)| (a.to_string(), b.to_string()))
-        .collect();
+        .map_collect(|(a, b)| (a.to_string(), b.to_string()));
     for (a, d) in defs {
         if g.node(nn).attrs.get(&a).is_some_and(|v| v == d) {
             continue;
@@ -301,8 +298,7 @@ pub fn undo_cluster_edges_emit(g: &mut Graph) {
     // C undoClusterEdges walks agfstnode(root) and each node's agfstout
     // (ordered by tail node sequence, head node sequence, then edge seq).
     let mut list: Vec<usize> = (0..g.edges.len())
-        .filter(|&i| g.layout.clust_compound.get(i).copied().unwrap_or(false))
-        .collect();
+        .filter_collect(|&i| g.layout.clust_compound.get(i).copied().unwrap_or(false));
     for i in 1..list.len() {
         let x = list[i];
         let key = (g.edges[x].tail, g.edges[x].head, x);
@@ -321,8 +317,7 @@ pub fn undo_cluster_edges_emit(g: &mut Graph) {
         undo_compound_emit(g, ei);
     }
     let doomed: Vec<NodeId> = (0..g.iter_nodes().map(|(id, _)| id).max().unwrap_or(0) + 1)
-        .filter(|id| g.layout.clust_node.get(*id).copied().unwrap_or(false))
-        .collect();
+        .filter_collect(|id| g.layout.clust_node.get(*id).copied().unwrap_or(false));
     for n in doomed {
         let nm = g.node(n).name.as_str();
         if nm.starts_with("__") && nm.contains(':') {
@@ -331,3 +326,4 @@ pub fn undo_cluster_edges_emit(g: &mut Graph) {
     }
     g.layout.has_clust_edge = false;
 }
+use crate::common::iter::IteratorExt as _;

@@ -8,9 +8,10 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # Release wasm artifact budget (bytes).  1.0.0 ships 2,127,484; the ceiling
-  # is deliberately loose so a dependency bump cannot silently double it.
-  WASM_BUDGET: "2621440"
+  # Release wasm artifact budget (bytes).  The shipped full-engine build must
+  # stay below 2,000,000 bytes; every layout engine and format stays compiled
+  # in (no trimmed/subset builds).
+  WASM_BUDGET: "2000000"
 
 jobs:
   test:

@@ -471,16 +471,13 @@ fn add_x_labels(
             crate::layout::dot::dotinit::mapbool(&value)
         }
     };
-    let items: Vec<(Pt, Pt, Pt)> = objs
-        .iter()
-        .map(|o| {
-            let lsz = match o.lbl {
-                Some(l) => lbls[l].sz,
-                None => (0.0, 0.0),
-            };
-            (o.pos, o.sz, lsz)
-        })
-        .collect();
+    let items: Vec<(Pt, Pt, Pt)> = objs.iter().map_collect(|o| {
+        let lsz = match o.lbl {
+            Some(l) => lbls[l].sz,
+            None => (0.0, 0.0),
+        };
+        (o.pos, o.sz, lsz)
+    });
     let candidate_order = xlabel::hilbert_candidate_order(&items, placer_bb).map_err(|e| {
         crate::layout::LayoutFailure::Aborted {
             message: std::borrow::Cow::Owned(e.to_string()),
@@ -671,3 +668,4 @@ fn late_double_edge(g: &Graph, e: usize, name: &str, dflt: f64, min: f64) -> f64
         _ => dflt,
     }
 }
+use crate::common::iter::IteratorExt as _;

@@ -338,10 +338,9 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
                 n_nlbls += 1;
             }
         }
-        let mut out: Vec<usize> = (0..st.edges.len())
-            .filter(|&e| st.edges[e].tail_node == id)
-            .collect();
-        out.sort_by_key(|&e| (st.edges[e].head_node, e));
+        let mut out: Vec<usize> =
+            (0..st.edges.len()).filter_collect(|&e| st.edges[e].tail_node == id);
+        crate::common::sort::sort_by_key(&mut out, &mut |&e| (st.edges[e].head_node, e));
         for e in out {
             if let Some(l) = &st.edges[e].xlabel {
                 if l.set {
@@ -410,10 +409,9 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
                 slot_owner.push((4, id));
             }
         }
-        let mut out: Vec<usize> = (0..st.edges.len())
-            .filter(|&e| st.edges[e].tail_node == id)
-            .collect();
-        out.sort_by_key(|&e| (st.edges[e].head_node, e));
+        let mut out: Vec<usize> =
+            (0..st.edges.len()).filter_collect(|&e| st.edges[e].tail_node == id);
+        crate::common::sort::sort_by_key(&mut out, &mut |&e| (st.edges[e].head_node, e));
         for e in out {
             if let Some(l) = st.edges[e].label.clone() {
                 if l.set {
@@ -505,16 +503,13 @@ fn add_xlabels(diag: &mut DiagSink, st: &mut PostState) {
         placer_bb = add_cluster_obj(st, 0, placer_bb, &mut objs);
     }
     let force = st.force;
-    let items: Vec<(Pt, Pt, Pt)> = objs
-        .iter()
-        .map(|o| {
-            let lsz = match o.lbl {
-                Some(l) => lbls[l].sz,
-                None => (0.0, 0.0),
-            };
-            (o.pos, o.sz, lsz)
-        })
-        .collect();
+    let items: Vec<(Pt, Pt, Pt)> = objs.iter().map_collect(|o| {
+        let lsz = match o.lbl {
+            Some(l) => lbls[l].sz,
+            None => (0.0, 0.0),
+        };
+        (o.pos, o.sz, lsz)
+    });
     let candidate_order = match crate::common::xlabel::hilbert_candidate_order(&items, placer_bb) {
         Ok(o) => o,
         Err(e) => {
@@ -598,3 +593,4 @@ fn push_no_pos_warn(diag: &mut DiagSink, kind: &str, text: &str) {
         format!("no position for edge with {kind} {text}\n"),
     ));
 }
+use crate::common::iter::IteratorExt as _;

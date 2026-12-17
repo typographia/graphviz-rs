@@ -4,6 +4,7 @@
     reason = "module transcribed from C; unwired shapes kept for parity"
 )]
 use crate::cgraph::model::{AttrCat, Boxf, Graph, Layout as ModelLayout, Pt, Spline};
+use crate::common::iter::IteratorExt as _;
 use crate::common::postproc::add_label_bb;
 use crate::common::shape::POINTS_PER_INCH;
 use crate::layout::dot::state::{self, DotState, EdgeIx, GraphIx, VNodeId, c_round};
@@ -289,7 +290,7 @@ fn gen_poly(
     let dy = center.1 - st.graph(gi).bb.0.1.round();
     if pinfo.mode == PackMode::Clust {
         let nodes = state::members_of(st, g, gi);
-        let alg_backup: Vec<Option<EdgeIx>> = nodes.iter().map(|&n| st.node[n].alg).collect();
+        let alg_backup: Vec<Option<EdgeIx>> = nodes.iter().map_collect(|&n| st.node[n].alg);
         for &n in &nodes {
             st.node[n].alg = None;
         }
@@ -606,18 +607,16 @@ fn array_rects(gs: &[Boxf], pinfo: &PackInfo) -> Option<Vec<Pt>> {
     }
     let mut widths = vec![0.0f64; nc + 1];
     let mut heights = vec![0.0f64; nr + 1];
-    let info: Vec<AInfo> = (0..ng)
-        .map(|i| AInfo {
-            width: gs[i].1.0 - gs[i].0.0 + pinfo.margin as f64,
-            height: gs[i].1.1 - gs[i].0.1 + pinfo.margin as f64,
-            index: i,
-        })
-        .collect();
-    let mut sinfo: Vec<usize> = (0..ng).collect();
+    let info: Vec<AInfo> = (0..ng).map_collect(|i| AInfo {
+        width: gs[i].1.0 - gs[i].0.0 + pinfo.margin as f64,
+        height: gs[i].1.1 - gs[i].0.1 + pinfo.margin as f64,
+        index: i,
+    });
+    let mut sinfo: Vec<usize> = (0..ng).collect_vec();
     if let Some(vals) = &pinfo.vals {
-        sinfo.sort_by(|&a, &b| ucmpf(&info[a], &info[b], vals));
+        crate::common::sort::sort_by(&mut sinfo, &mut |&a, &b| ucmpf(&info[a], &info[b], vals));
     } else if pinfo.flags & PK_INPUT_ORDER == 0 {
-        sinfo.sort_by(|&a, &b| acmpf(&info[a], &info[b]));
+        crate::common::sort::sort_by(&mut sinfo, &mut |&a, &b| acmpf(&info[a], &info[b]));
     }
     let mut r = 0usize;
     let mut c = 0usize;
@@ -679,8 +678,8 @@ fn poly_rects(gs: &[Boxf], pinfo: &PackInfo) -> Option<Vec<Pt>> {
         gen_box(gbb, &mut info, step_size, pinfo.margin, (0.0, 0.0));
         infos.push(info);
     }
-    let mut order: Vec<usize> = (0..ng).collect();
-    order.sort_by(|&a, &b| cmpf(&infos[a], &infos[b]));
+    let mut order: Vec<usize> = (0..ng).collect_vec();
+    crate::common::sort::sort_by(&mut order, &mut |&a, &b| cmpf(&infos[a], &infos[b]));
     let mut ps = PointSet::new();
     let mut places = vec![(0.0, 0.0); ng];
     for (i, &si) in order.iter().enumerate() {
@@ -818,7 +817,7 @@ fn poly_graphs(
             fixed_cnt += 1;
         }
     }
-    let bbs: Vec<Boxf> = gis.iter().map(|&gi| st.graph(gi).bb).collect();
+    let bbs: Vec<Boxf> = gis.iter().map_collect(|&gi| st.graph(gi).bb);
     let step_size = compute_step(ng, &bbs, pinfo.margin);
     if step_size <= 0 {
         return None;
@@ -844,8 +843,8 @@ fn poly_graphs(
         }
         infos.push(info);
     }
-    let mut order: Vec<usize> = (0..ng).collect();
-    order.sort_by(|&a, &b| cmpf(&infos[a], &infos[b]));
+    let mut order: Vec<usize> = (0..ng).collect_vec();
+    crate::common::sort::sort_by(&mut order, &mut |&a, &b| cmpf(&infos[a], &infos[b]));
     let mut ps = PointSet::new();
     let mut places = vec![(0.0, 0.0); ng];
     match fixed {
@@ -1340,7 +1339,7 @@ pub fn poly_graphs_nodes(graphs: &mut [NodePackGraph], pinfo: &mut PackInfo) -> 
             fixed_cnt += 1;
         }
     }
-    let bbs: Vec<Boxf> = graphs.iter().map(|g0| g0.bb).collect();
+    let bbs: Vec<Boxf> = graphs.iter().map_collect(|g0| g0.bb);
     let step_size = compute_step(ng, &bbs, pinfo.margin);
     if step_size <= 0 {
         return None;
@@ -1359,8 +1358,8 @@ pub fn poly_graphs_nodes(graphs: &mut [NodePackGraph], pinfo: &mut PackInfo) -> 
         gen_poly_nodes(i, graphs, &mut info, step_size, pinfo, center);
         infos.push(info);
     }
-    let mut order: Vec<usize> = (0..ng).collect();
-    order.sort_by(|&a, &b| cmpf(&infos[a], &infos[b]));
+    let mut order: Vec<usize> = (0..ng).collect_vec();
+    crate::common::sort::sort_by(&mut order, &mut |&a, &b| cmpf(&infos[a], &infos[b]));
     let mut ps = PointSet::new();
     let mut places = vec![(0.0, 0.0); ng];
     match fixed {

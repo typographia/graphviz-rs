@@ -229,8 +229,7 @@ pub fn sparse_stress_subspace_majorization_kd(
             graph
                 .iter()
                 .take(n)
-                .map(|r| r.ewgts.clone().expect("row ewgts"))
-                .collect::<Vec<_>>()
+                .map_collect(|r| r.ewgts.clone().expect("row ewgts"))
         } else {
             Vec::new()
         })
@@ -488,8 +487,7 @@ pub fn compute_apsp_artificial_weights_packed(graph: &mut [VtxData], n: usize) -
         graph
             .iter()
             .take(n)
-            .map(|r| r.ewgts.clone().expect("row ewgts"))
-            .collect()
+            .map_collect(|r| r.ewgts.clone().expect("row ewgts"))
     } else {
         Vec::new()
     };
@@ -778,3 +776,4 @@ pub fn stress_majorization_kd_mkernel(
     }
     iterations
 }
+use crate::common::iter::IteratorExt as _;

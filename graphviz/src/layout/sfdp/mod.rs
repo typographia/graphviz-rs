@@ -249,7 +249,7 @@ fn sfdp_layout_scoped(
         }
     }
     for row in out_edges.iter_mut() {
-        row.sort_unstable_by_key(|&e| (g.edges[e].head, e));
+        crate::common::sort::sort_by_key(&mut *row, &mut |&e| (g.edges[e].head, e));
     }
     let a = make_matrix(g, &members, &out_edges);
     let sizes: Vec<f64> = if ctrl.overlap >= 0 {
@@ -403,7 +403,7 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
             for cc in &comps {
                 let members = {
                     let mut m = cc.members.clone();
-                    m.sort_unstable();
+                    crate::common::sort::sort(&mut m);
                     m
                 };
                 ccomps::node_induce(g, &cc.path, &members, None);
@@ -434,8 +434,8 @@ pub fn sfdp_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailu
             }
             pack_subgraphs(g, &comps, &tables, &mut coords, &mut pinfo, &mut outcomes);
         }
-        let mut cc_ixs: Vec<usize> = comps.iter().map(|c| c.path[0]).collect();
-        cc_ixs.sort_unstable();
+        let mut cc_ixs: Vec<usize> = comps.iter().map_collect(|c| c.path[0]);
+        crate::common::sort::sort(&mut cc_ixs);
         for i in cc_ixs.into_iter().rev() {
             g.subgraphs.remove(i);
         }
@@ -461,7 +461,7 @@ fn adjust_unit(
     ctx: &mut LayoutCtx,
 ) -> Result<(), LayoutFailure> {
     let nlist = scope.nodes(g);
-    let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map(|&n| pos[n].clone()).collect();
+    let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map_collect(|&n| pos[n].clone());
     let st = state::NeatoState::default();
     run_adjust(g, scope, &st, am, &mut pos_by_id, &nlist, ctx, tables, rand)?;
     for (i, &n) in nlist.iter().enumerate() {
@@ -480,7 +480,7 @@ fn pack_subgraphs(
 ) {
     let by_key = edge_key_map(g);
     let mut merged: Vec<Option<crate::cgraph::model::Spline>> =
-        (0..g.edges.len()).map(|_| None).collect();
+        (0..g.edges.len()).map_collect(|_| None);
     for outcome in outcomes.iter() {
         for (ei, spl) in outcome.splines.iter().enumerate() {
             if ei < merged.len() && merged[ei].is_none() {
@@ -562,8 +562,7 @@ fn pack_subgraphs(
                             bez.list = bez
                                 .list
                                 .iter()
-                                .map(|p| (p.0 + place.0, p.1 + place.1))
-                                .collect();
+                                .map_collect(|p| (p.0 + place.0, p.1 + place.1));
                             bez.sp.0 += place.0;
                             bez.sp.1 += place.1;
                             bez.ep.0 += place.0;
@@ -574,12 +573,10 @@ fn pack_subgraphs(
             }
         }
     }
-    let node_hw: Vec<(f64, f64)> = (0..coords.len())
-        .map(|n| {
-            let info = &tables.nodes[n];
-            (info.lw + info.rw, info.ht)
-        })
-        .collect();
+    let node_hw: Vec<(f64, f64)> = (0..coords.len()).map_collect(|n| {
+        let info = &tables.nodes[n];
+        (info.lw + info.rw, info.ht)
+    });
     let mut packed_bb =
         crate::layout::neato::engine::compute_bb_engine(coords, &node_hw, &merged, &[], &[]);
     for o in outcomes.iter() {
@@ -600,13 +597,12 @@ fn pack_subgraphs(
 type Pt2 = ((f64, f64), (f64, f64));
 fn merge_outcomes(g: &Graph, outcomes: &[GeometryOutcome]) -> Merged {
     let n_edges = g.edges.len();
-    let mut splines: Vec<Option<crate::cgraph::model::Spline>> =
-        (0..n_edges).map(|_| None).collect();
-    let mut head_label_pos: Vec<Option<Pt>> = (0..n_edges).map(|_| None).collect();
-    let mut tail_label_pos: Vec<Option<Pt>> = (0..n_edges).map(|_| None).collect();
+    let mut splines: Vec<Option<crate::cgraph::model::Spline>> = (0..n_edges).map_collect(|_| None);
+    let mut head_label_pos: Vec<Option<Pt>> = (0..n_edges).map_collect(|_| None);
+    let mut tail_label_pos: Vec<Option<Pt>> = (0..n_edges).map_collect(|_| None);
     let mut head_label_set = vec![false; n_edges];
     let mut tail_label_set = vec![false; n_edges];
-    let mut label_pos: Vec<Option<Pt>> = (0..n_edges).map(|_| None).collect();
+    let mut label_pos: Vec<Option<Pt>> = (0..n_edges).map_collect(|_| None);
     let mut label_set = vec![false; n_edges];
     let mut bb: Pt2 = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
     for outcome in outcomes {
@@ -677,82 +673,78 @@ fn build_post_and_attach(
     if tables.nodes.iter().any(|n| n.xlabel.is_some()) {
         st_has_labels |= crate::cgraph::model::has_labels::NODE_XLABEL;
     }
-    let nodes: Vec<NodePost> = (0..n_nodes)
-        .map(|id| NodePost {
-            coord: coords.get(id).copied().unwrap_or((0.0, 0.0)),
-            xlabel: tables.nodes[id]
-                .xlabel
-                .as_ref()
-                .map(|xl| neato_post::LabelPost {
-                    text: xl.text.clone(),
-                    pos: (0.0, 0.0),
-                    dimen: xl.dimen,
-                    set: false,
-                }),
-            width_in: tables.nodes[id].dims.width,
-            height_in: tables.nodes[id].dims.height,
-        })
-        .collect();
-    let edges: Vec<EdgePost> = (0..n_edges)
-        .map(|i| {
-            let e = &g.edges[i];
-            let rec = &tables.edge_labels[i];
-            st_has_labels |= rec.bits;
-            let mut ep = EdgePost {
-                spl: merged.splines[i].as_ref().map(|s| s.list.clone()),
-                tail_name: g.node(e.tail).name.clone(),
-                head_name: g.node(e.head).name.clone(),
-                tail_node: e.tail,
-                head_node: e.head,
-                ..EdgePost::default()
+    let nodes: Vec<NodePost> = (0..n_nodes).map_collect(|id| NodePost {
+        coord: coords.get(id).copied().unwrap_or((0.0, 0.0)),
+        xlabel: tables.nodes[id]
+            .xlabel
+            .as_ref()
+            .map(|xl| neato_post::LabelPost {
+                text: xl.text.clone(),
+                pos: (0.0, 0.0),
+                dimen: xl.dimen,
+                set: false,
+            }),
+        width_in: tables.nodes[id].dims.width,
+        height_in: tables.nodes[id].dims.height,
+    });
+    let edges: Vec<EdgePost> = (0..n_edges).map_collect(|i| {
+        let e = &g.edges[i];
+        let rec = &tables.edge_labels[i];
+        st_has_labels |= rec.bits;
+        let mut ep = EdgePost {
+            spl: merged.splines[i].as_ref().map(|s| s.list.clone()),
+            tail_name: g.node(e.tail).name.clone(),
+            head_name: g.node(e.head).name.clone(),
+            tail_node: e.tail,
+            head_node: e.head,
+            ..EdgePost::default()
+        };
+        if let Some(l) = &rec.label {
+            let (pos, set) = match merged.label_pos.get(i).copied().flatten() {
+                Some(p) => (p, merged.label_set[i]),
+                None => ((0.0, 0.0), false),
             };
-            if let Some(l) = &rec.label {
-                let (pos, set) = match merged.label_pos.get(i).copied().flatten() {
-                    Some(p) => (p, merged.label_set[i]),
-                    None => ((0.0, 0.0), false),
-                };
-                ep.label = Some(neato_post::LabelPost {
-                    text: l.text.clone(),
-                    pos,
-                    dimen: l.dimen,
-                    set,
-                });
-            }
-            if let Some(xl) = &rec.xlabel {
-                ep.xlabel = Some(neato_post::LabelPost {
-                    text: xl.text.clone(),
-                    pos: (0.0, 0.0),
-                    dimen: xl.dimen,
-                    set: false,
-                });
-            }
-            if let Some(h) = &rec.head {
-                let (pos, set) = match merged.head_label_pos.get(i).copied().flatten() {
-                    Some(p) => (p, merged.head_label_set[i]),
-                    None => ((0.0, 0.0), false),
-                };
-                ep.head_label = Some(neato_post::LabelPost {
-                    text: h.text.clone(),
-                    pos,
-                    dimen: h.dimen,
-                    set,
-                });
-            }
-            if let Some(t) = &rec.tail {
-                let (pos, set) = match merged.tail_label_pos.get(i).copied().flatten() {
-                    Some(p) => (p, merged.tail_label_set[i]),
-                    None => ((0.0, 0.0), false),
-                };
-                ep.tail_label = Some(neato_post::LabelPost {
-                    text: t.text.clone(),
-                    pos,
-                    dimen: t.dimen,
-                    set,
-                });
-            }
-            ep
-        })
-        .collect();
+            ep.label = Some(neato_post::LabelPost {
+                text: l.text.clone(),
+                pos,
+                dimen: l.dimen,
+                set,
+            });
+        }
+        if let Some(xl) = &rec.xlabel {
+            ep.xlabel = Some(neato_post::LabelPost {
+                text: xl.text.clone(),
+                pos: (0.0, 0.0),
+                dimen: xl.dimen,
+                set: false,
+            });
+        }
+        if let Some(h) = &rec.head {
+            let (pos, set) = match merged.head_label_pos.get(i).copied().flatten() {
+                Some(p) => (p, merged.head_label_set[i]),
+                None => ((0.0, 0.0), false),
+            };
+            ep.head_label = Some(neato_post::LabelPost {
+                text: h.text.clone(),
+                pos,
+                dimen: h.dimen,
+                set,
+            });
+        }
+        if let Some(t) = &rec.tail {
+            let (pos, set) = match merged.tail_label_pos.get(i).copied().flatten() {
+                Some(p) => (p, merged.tail_label_set[i]),
+                None => ((0.0, 0.0), false),
+            };
+            ep.tail_label = Some(neato_post::LabelPost {
+                text: t.text.clone(),
+                pos,
+                dimen: t.dimen,
+                set,
+            });
+        }
+        ep
+    });
     let mut st = PostState {
         live: Vec::new(),
         graphs: vec![neato_post::GraphPost {
@@ -883,3 +875,4 @@ fn build_post_and_attach(
     }
     Ok(())
 }
+use crate::common::iter::IteratorExt as _;

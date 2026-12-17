@@ -291,7 +291,7 @@ fn set_argument(cmd: &str, params: &mut Params, c: char, optarg: &str) {
         'c' => {
             if let Some(rest) = optarg.strip_prefix("_opacity=") {
                 if rest.chars().count() >= 2 {
-                    params.opacity = rest.chars().take(2).collect();
+                    params.opacity = rest.chars().take(2).collect_string();
                 } else {
                     invalid_c_option(cmd, optarg);
                 }
@@ -363,7 +363,7 @@ fn parse_args(argv: &[String], params: &mut Params) -> String {
             i += 1;
             continue;
         }
-        let chars: Vec<char> = arg.chars().collect();
+        let chars: Vec<char> = arg.chars().collect_vec();
         let mut j = 1usize;
         while j < chars.len() {
             let c = chars[j];
@@ -374,7 +374,7 @@ fn parse_args(argv: &[String], params: &mut Params) -> String {
                     j += 1;
                 }
                 'o' | 'm' | 's' | 'r' | 'c' | 'C' | 'b' | 't' | 'a' | 'h' | 'z' | 'd' => {
-                    let rest: String = chars[j + 1..].iter().collect();
+                    let rest: String = chars[j + 1..].iter().copied().collect_string();
                     let optarg = if !rest.is_empty() {
                         rest
                     } else if i + 1 < argv.len() {
@@ -459,7 +459,7 @@ fn read_input(path: Option<&str>) -> Result<String, io::Error> {
             io::stdin().read_to_end(&mut bytes)?;
         }
     }
-    Ok(bytes.iter().map(|&b| b as char).collect())
+    Ok(bytes.iter().map_collect_string(|&b| b as char))
 }
 
 enum Target {
@@ -484,7 +484,7 @@ impl Write for Target {
 }
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = env::args().collect();
+    let argv: Vec<String> = env::args().collect_vec();
     let mut params = Params::new();
     let cmd = parse_args(&argv, &mut params);
     let mut target = match params.outfile.take() {
@@ -516,3 +516,4 @@ fn main() -> ExitCode {
     }
     ExitCode::from((rv & 0xff) as u8)
 }
+use graphviz::common::iter::IteratorExt as _;

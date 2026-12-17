@@ -1,5 +1,6 @@
 //! `lib/ortho/maze.c` + its three support files (`sgraph.c`, `rawgraph.c`,
 use super::partition::{self, Pt};
+use crate::common::iter::IteratorExt as _;
 use crate::common::rng::Lcg48;
 pub(crate) trait OsetKey {
     type Key: Clone;
@@ -942,7 +943,7 @@ fn mk_maze_graph(mp: &mut Maze, bb: ((f64, f64), (f64, f64))) {
             sg.nodes[np].cells[1] = Some(i);
             sides[M_BOTTOM] = Some(np);
         }
-        mp.cells[i].sides = sides.into_iter().collect();
+        mp.cells[i].sides = sides.into_iter().collect_vec();
     }
     let mut maxdeg = 0usize;
     for i in 0..ngcells {
@@ -1059,16 +1060,13 @@ pub(crate) fn mk_maze(coords: &[Pt], sizes: &[(f64, f64)], rng: &mut Lcg48) -> O
         (bb.0.0 - MARGIN, bb.0.1 - MARGIN),
         (bb.1.0 + MARGIN, bb.1.1 + MARGIN),
     );
-    let gcell_bbs: Vec<((f64, f64), (f64, f64))> = mp.gcells.iter().map(|c| c.bb).collect();
+    let gcell_bbs: Vec<((f64, f64), (f64, f64))> = mp.gcells.iter().map_collect(|c| c.bb);
     let rects = partition::partition(&gcell_bbs, bb, rng)?;
-    mp.cells = rects
-        .into_iter()
-        .map(|r| Cell {
-            flags: 0,
-            bb: r,
-            ..Cell::default()
-        })
-        .collect();
+    mp.cells = rects.into_iter().map_collect(|r| Cell {
+        flags: 0,
+        bb: r,
+        ..Cell::default()
+    });
     mk_maze_graph(&mut mp, bb);
     Some(mp)
 }
@@ -1241,8 +1239,8 @@ mod oset_diff {
                     .zip(want.lines())
                     .position(|(a, b)| a != b)
                     .expect("lengths equal in the fixture pairing");
-                let g: Vec<&str> = got.lines().collect();
-                let w: Vec<&str> = want.lines().collect();
+                let g: Vec<&str> = got.lines().collect_vec();
+                let w: Vec<&str> = want.lines().collect_vec();
                 panic!(
                     "Oset shape diverged from lib/cdt dttree.o ({}): dump line {}\n  got  {}\n  want {}\n  last op: {}",
                     name,

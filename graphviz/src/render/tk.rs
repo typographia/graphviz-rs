@@ -180,7 +180,8 @@ impl Ctx<'_> {
         self.out.push(b'"');
         self.out.extend_from_slice(family.as_bytes());
         self.out.extend_from_slice(b"\" ");
-        self.out.extend_from_slice(format!("{size:.0}").as_bytes());
+        self.out
+            .extend_from_slice(crate::render::fmt::fmt_f(size, 0).as_bytes());
         self.out.push(b'}');
         match just {
             'l' => self.out.extend_from_slice(b" -anchor w"),
@@ -209,7 +210,7 @@ impl Ctx<'_> {
         self.out.push(b'\n');
     }
     fn polygon(&mut self, pts: &[Pt], style: &Style, filled: bool) {
-        let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, true)).collect();
+        let pts: Vec<Pt> = pts.iter().map_collect(|p| self.page.ptf(*p, true));
         self.out.extend_from_slice(b"$c create polygon ");
         self.out
             .extend_from_slice(devfmt::point_list(&pts).as_bytes());
@@ -224,7 +225,7 @@ impl Ctx<'_> {
         self.out.push(b'\n');
     }
     fn bezier(&mut self, pts: &[Pt], style: &Style) {
-        let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, true)).collect();
+        let pts: Vec<Pt> = pts.iter().map_collect(|p| self.page.ptf(*p, true));
         self.out.extend_from_slice(b"$c create line ");
         self.out
             .extend_from_slice(devfmt::point_list(&pts).as_bytes());
@@ -238,7 +239,7 @@ impl Ctx<'_> {
         self.out.push(b'\n');
     }
     fn polyline(&mut self, pts: &[Pt], style: &Style) {
-        let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, true)).collect();
+        let pts: Vec<Pt> = pts.iter().map_collect(|p| self.page.ptf(*p, true));
         self.out.extend_from_slice(b"$c create line ");
         self.out
             .extend_from_slice(devfmt::point_list(&pts).as_bytes());
@@ -257,3 +258,4 @@ fn object_ptr(target: XdotTarget) -> u64 {
         XdotTarget::Edge(i) => 0x4000_0000_0000 + 0x160 * i as u64,
     }
 }
+use crate::common::iter::IteratorExt as _;

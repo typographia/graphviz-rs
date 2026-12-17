@@ -110,7 +110,7 @@ fn find_closest_pairs(
     };
     let mut left = vec![0usize; n];
     let mut right = vec![0usize; n];
-    let mut ordering: Vec<usize> = (0..n).collect();
+    let mut ordering: Vec<usize> = (0..n).collect_vec();
     glibc_qsort::glibc_qsort(&mut ordering, |&x: &usize, &y: &usize| cmp(x, y, place));
     let mut inv_ordering = vec![0usize; n];
     for i in 0..n {
@@ -185,13 +185,11 @@ fn construct_graph(n: usize, edges_stack: &mut Vec<Pair>) -> Vec<VtxData> {
         degrees[pair.left] += 1;
         degrees[pair.right] += 1;
     }
-    let mut new_graph: Vec<VtxData> = (0..n)
-        .map(|i| VtxData {
-            edges: vec![i as i32],
-            ewgts: Some(vec![0.0f32]),
-            ..VtxData::default()
-        })
-        .collect();
+    let mut new_graph: Vec<VtxData> = (0..n).map_collect(|i| VtxData {
+        edges: vec![i as i32],
+        ewgts: Some(vec![0.0f32]),
+        ..VtxData::default()
+    });
     let _ = &degrees;
     while let Some(pair) = edges_stack.pop() {
         add_edge(&mut new_graph, pair.left, pair.right);
@@ -208,3 +206,4 @@ pub fn closest_pairs2graph(
     find_closest_pairs(place, n, num_pairs, &mut pairs_stack, rng);
     construct_graph(n, &mut pairs_stack)
 }
+use crate::common::iter::IteratorExt as _;

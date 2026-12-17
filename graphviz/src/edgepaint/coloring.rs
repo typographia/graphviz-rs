@@ -422,7 +422,7 @@ pub fn node_distinct_coloring(
     Ok((cdim, colors))
 }
 fn live_nodes(g: &Graph) -> Vec<NodeId> {
-    g.iter_live_nodes().map(|(id, _)| id).collect()
+    g.iter_live_nodes().map_collect(|(id, _)| id)
 }
 fn node_positions(g: &Graph) -> Result<(Vec<NodeId>, Vec<Option<usize>>, Vec<f64>), ()> {
     let has_pos = g.attrs.node.def("pos").is_some();
@@ -607,3 +607,4 @@ pub fn edge_distinct_coloring(
     attach_edge_colors(g, cdim, &colors);
     Ok(())
 }
+use crate::common::iter::IteratorExt as _;

@@ -204,8 +204,7 @@ pub fn make_poly(
                 if vertices.len() >= 3 {
                     verts = vertices
                         .iter()
-                        .map(|p| (ps2inch(p.0), ps2inch(p.1)))
-                        .collect();
+                        .map_collect(|p| (ps2inch(p.0), ps2inch(p.1)));
                 } else {
                     let (gv, _gs) = gen_round(width_in, height_in, 0.0, 0.0, *samplepoints);
                     verts = gv;
@@ -309,7 +308,7 @@ fn edges_intersect(p: &[Pt], q: &[Pt]) -> bool {
 }
 fn in_poly(vertex: &[Pt], q: Pt) -> bool {
     let n = vertex.len();
-    let tp3: Vec<Pt> = vertex.iter().map(|v| (v.0 - q.0, v.1 - q.1)).collect();
+    let tp3: Vec<Pt> = vertex.iter().map_collect(|v| (v.0 - q.0, v.1 - q.1));
     let mut crossings = 0.0f64;
     for i in 0..n {
         let i1 = (i + n - 1) % n;
@@ -339,7 +338,7 @@ fn in_box(p: Pt, o: Pt, c: Pt) -> bool {
     p.0 <= c.0 && p.0 >= o.0 && p.1 <= c.1 && p.1 >= o.1
 }
 fn trans_copy(inp: &[Pt], off: Pt) -> Vec<Pt> {
-    inp.iter().map(|v| (v.0 + off.0, v.1 + off.1)).collect()
+    inp.iter().map_collect(|v| (v.0 + off.0, v.1 + off.1))
 }
 pub fn poly_overlap(p: Pt, pp: &Poly, q: Pt, qp: &Poly) -> bool {
     let op = (p.0 + pp.origin.0, p.1 + pp.origin.1);
@@ -366,3 +365,4 @@ pub fn poly_overlap(p: Pt, pp: &Poly, q: Pt, qp: &Poly) -> bool {
         || (in_box(tp1[0], oq, cq) && in_poly(&tp2, tp1[0]))
         || (in_box(tp2[0], op, cp) && in_poly(&tp1, tp2[0]))
 }
+use crate::common::iter::IteratorExt as _;

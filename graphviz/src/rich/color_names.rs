@@ -1,4 +1,10 @@
 //! Full named-color table — compact transcription of ALL entries of C
+//!
+//! `color_names.bin` front-codes the sorted 2,515-name list as
+//! `(prefix_len, suffix_len, suffix)` records relative to the previous name;
+//! `color_rgba.bin` stores the matching packed RGB[A] quads.  Decoding the
+//! names once from these compact tables avoids carrying both a multi-megabyte
+//! hex transcription and the B-tree/offset machinery in the wasm image.
 pub struct HsvRgbaColor {
     pub name: &'static str,
     pub h: u8,
@@ -10,930 +16,132 @@ pub struct HsvRgbaColor {
     pub a: u8,
 }
 pub const COLOR_COUNT: usize = 2515;
-static COLOR_NAMES: &str = "/accent3/1|/accent3/2|/accent3/3|/accent4/1|/accent4/2|/accent4/3|/a\
-ccent4/4|/accent5/1|/accent5/2|/accent5/3|/accent5/4|/accent5/5|/acc\
-ent6/1|/accent6/2|/accent6/3|/accent6/4|/accent6/5|/accent6/6|/accen\
-t7/1|/accent7/2|/accent7/3|/accent7/4|/accent7/5|/accent7/6|/accent7\
-/7|/accent8/1|/accent8/2|/accent8/3|/accent8/4|/accent8/5|/accent8/6\
-|/accent8/7|/accent8/8|/blues3/1|/blues3/2|/blues3/3|/blues4/1|/blue\
-s4/2|/blues4/3|/blues4/4|/blues5/1|/blues5/2|/blues5/3|/blues5/4|/bl\
-ues5/5|/blues6/1|/blues6/2|/blues6/3|/blues6/4|/blues6/5|/blues6/6|/\
-blues7/1|/blues7/2|/blues7/3|/blues7/4|/blues7/5|/blues7/6|/blues7/7\
-|/blues8/1|/blues8/2|/blues8/3|/blues8/4|/blues8/5|/blues8/6|/blues8\
-/7|/blues8/8|/blues9/1|/blues9/2|/blues9/3|/blues9/4|/blues9/5|/blue\
-s9/6|/blues9/7|/blues9/8|/blues9/9|/brbg10/1|/brbg10/10|/brbg10/2|/b\
-rbg10/3|/brbg10/4|/brbg10/5|/brbg10/6|/brbg10/7|/brbg10/8|/brbg10/9|\
-/brbg11/1|/brbg11/10|/brbg11/11|/brbg11/2|/brbg11/3|/brbg11/4|/brbg1\
-1/5|/brbg11/6|/brbg11/7|/brbg11/8|/brbg11/9|/brbg3/1|/brbg3/2|/brbg3\
-/3|/brbg4/1|/brbg4/2|/brbg4/3|/brbg4/4|/brbg5/1|/brbg5/2|/brbg5/3|/b\
-rbg5/4|/brbg5/5|/brbg6/1|/brbg6/2|/brbg6/3|/brbg6/4|/brbg6/5|/brbg6/\
-6|/brbg7/1|/brbg7/2|/brbg7/3|/brbg7/4|/brbg7/5|/brbg7/6|/brbg7/7|/br\
-bg8/1|/brbg8/2|/brbg8/3|/brbg8/4|/brbg8/5|/brbg8/6|/brbg8/7|/brbg8/8\
-|/brbg9/1|/brbg9/2|/brbg9/3|/brbg9/4|/brbg9/5|/brbg9/6|/brbg9/7|/brb\
-g9/8|/brbg9/9|/bugn3/1|/bugn3/2|/bugn3/3|/bugn4/1|/bugn4/2|/bugn4/3|\
-/bugn4/4|/bugn5/1|/bugn5/2|/bugn5/3|/bugn5/4|/bugn5/5|/bugn6/1|/bugn\
-6/2|/bugn6/3|/bugn6/4|/bugn6/5|/bugn6/6|/bugn7/1|/bugn7/2|/bugn7/3|/\
-bugn7/4|/bugn7/5|/bugn7/6|/bugn7/7|/bugn8/1|/bugn8/2|/bugn8/3|/bugn8\
-/4|/bugn8/5|/bugn8/6|/bugn8/7|/bugn8/8|/bugn9/1|/bugn9/2|/bugn9/3|/b\
-ugn9/4|/bugn9/5|/bugn9/6|/bugn9/7|/bugn9/8|/bugn9/9|/bupu3/1|/bupu3/\
-2|/bupu3/3|/bupu4/1|/bupu4/2|/bupu4/3|/bupu4/4|/bupu5/1|/bupu5/2|/bu\
-pu5/3|/bupu5/4|/bupu5/5|/bupu6/1|/bupu6/2|/bupu6/3|/bupu6/4|/bupu6/5\
-|/bupu6/6|/bupu7/1|/bupu7/2|/bupu7/3|/bupu7/4|/bupu7/5|/bupu7/6|/bup\
-u7/7|/bupu8/1|/bupu8/2|/bupu8/3|/bupu8/4|/bupu8/5|/bupu8/6|/bupu8/7|\
-/bupu8/8|/bupu9/1|/bupu9/2|/bupu9/3|/bupu9/4|/bupu9/5|/bupu9/6|/bupu\
-9/7|/bupu9/8|/bupu9/9|/dark23/1|/dark23/2|/dark23/3|/dark24/1|/dark2\
-4/2|/dark24/3|/dark24/4|/dark25/1|/dark25/2|/dark25/3|/dark25/4|/dar\
-k25/5|/dark26/1|/dark26/2|/dark26/3|/dark26/4|/dark26/5|/dark26/6|/d\
-ark27/1|/dark27/2|/dark27/3|/dark27/4|/dark27/5|/dark27/6|/dark27/7|\
-/dark28/1|/dark28/2|/dark28/3|/dark28/4|/dark28/5|/dark28/6|/dark28/\
-7|/dark28/8|/gnbu3/1|/gnbu3/2|/gnbu3/3|/gnbu4/1|/gnbu4/2|/gnbu4/3|/g\
-nbu4/4|/gnbu5/1|/gnbu5/2|/gnbu5/3|/gnbu5/4|/gnbu5/5|/gnbu6/1|/gnbu6/\
-2|/gnbu6/3|/gnbu6/4|/gnbu6/5|/gnbu6/6|/gnbu7/1|/gnbu7/2|/gnbu7/3|/gn\
-bu7/4|/gnbu7/5|/gnbu7/6|/gnbu7/7|/gnbu8/1|/gnbu8/2|/gnbu8/3|/gnbu8/4\
-|/gnbu8/5|/gnbu8/6|/gnbu8/7|/gnbu8/8|/gnbu9/1|/gnbu9/2|/gnbu9/3|/gnb\
-u9/4|/gnbu9/5|/gnbu9/6|/gnbu9/7|/gnbu9/8|/gnbu9/9|/greens3/1|/greens\
-3/2|/greens3/3|/greens4/1|/greens4/2|/greens4/3|/greens4/4|/greens5/\
-1|/greens5/2|/greens5/3|/greens5/4|/greens5/5|/greens6/1|/greens6/2|\
-/greens6/3|/greens6/4|/greens6/5|/greens6/6|/greens7/1|/greens7/2|/g\
-reens7/3|/greens7/4|/greens7/5|/greens7/6|/greens7/7|/greens8/1|/gre\
-ens8/2|/greens8/3|/greens8/4|/greens8/5|/greens8/6|/greens8/7|/green\
-s8/8|/greens9/1|/greens9/2|/greens9/3|/greens9/4|/greens9/5|/greens9\
-/6|/greens9/7|/greens9/8|/greens9/9|/greys3/1|/greys3/2|/greys3/3|/g\
-reys4/1|/greys4/2|/greys4/3|/greys4/4|/greys5/1|/greys5/2|/greys5/3|\
-/greys5/4|/greys5/5|/greys6/1|/greys6/2|/greys6/3|/greys6/4|/greys6/\
-5|/greys6/6|/greys7/1|/greys7/2|/greys7/3|/greys7/4|/greys7/5|/greys\
-7/6|/greys7/7|/greys8/1|/greys8/2|/greys8/3|/greys8/4|/greys8/5|/gre\
-ys8/6|/greys8/7|/greys8/8|/greys9/1|/greys9/2|/greys9/3|/greys9/4|/g\
-reys9/5|/greys9/6|/greys9/7|/greys9/8|/greys9/9|/oranges3/1|/oranges\
-3/2|/oranges3/3|/oranges4/1|/oranges4/2|/oranges4/3|/oranges4/4|/ora\
-nges5/1|/oranges5/2|/oranges5/3|/oranges5/4|/oranges5/5|/oranges6/1|\
-/oranges6/2|/oranges6/3|/oranges6/4|/oranges6/5|/oranges6/6|/oranges\
-7/1|/oranges7/2|/oranges7/3|/oranges7/4|/oranges7/5|/oranges7/6|/ora\
-nges7/7|/oranges8/1|/oranges8/2|/oranges8/3|/oranges8/4|/oranges8/5|\
-/oranges8/6|/oranges8/7|/oranges8/8|/oranges9/1|/oranges9/2|/oranges\
-9/3|/oranges9/4|/oranges9/5|/oranges9/6|/oranges9/7|/oranges9/8|/ora\
-nges9/9|/orrd3/1|/orrd3/2|/orrd3/3|/orrd4/1|/orrd4/2|/orrd4/3|/orrd4\
-/4|/orrd5/1|/orrd5/2|/orrd5/3|/orrd5/4|/orrd5/5|/orrd6/1|/orrd6/2|/o\
-rrd6/3|/orrd6/4|/orrd6/5|/orrd6/6|/orrd7/1|/orrd7/2|/orrd7/3|/orrd7/\
-4|/orrd7/5|/orrd7/6|/orrd7/7|/orrd8/1|/orrd8/2|/orrd8/3|/orrd8/4|/or\
-rd8/5|/orrd8/6|/orrd8/7|/orrd8/8|/orrd9/1|/orrd9/2|/orrd9/3|/orrd9/4\
-|/orrd9/5|/orrd9/6|/orrd9/7|/orrd9/8|/orrd9/9|/paired10/1|/paired10/\
-10|/paired10/2|/paired10/3|/paired10/4|/paired10/5|/paired10/6|/pair\
-ed10/7|/paired10/8|/paired10/9|/paired11/1|/paired11/10|/paired11/11\
-|/paired11/2|/paired11/3|/paired11/4|/paired11/5|/paired11/6|/paired\
-11/7|/paired11/8|/paired11/9|/paired12/1|/paired12/10|/paired12/11|/\
-paired12/12|/paired12/2|/paired12/3|/paired12/4|/paired12/5|/paired1\
-2/6|/paired12/7|/paired12/8|/paired12/9|/paired3/1|/paired3/2|/paire\
-d3/3|/paired4/1|/paired4/2|/paired4/3|/paired4/4|/paired5/1|/paired5\
-/2|/paired5/3|/paired5/4|/paired5/5|/paired6/1|/paired6/2|/paired6/3\
-|/paired6/4|/paired6/5|/paired6/6|/paired7/1|/paired7/2|/paired7/3|/\
-paired7/4|/paired7/5|/paired7/6|/paired7/7|/paired8/1|/paired8/2|/pa\
-ired8/3|/paired8/4|/paired8/5|/paired8/6|/paired8/7|/paired8/8|/pair\
-ed9/1|/paired9/2|/paired9/3|/paired9/4|/paired9/5|/paired9/6|/paired\
-9/7|/paired9/8|/paired9/9|/pastel13/1|/pastel13/2|/pastel13/3|/paste\
-l14/1|/pastel14/2|/pastel14/3|/pastel14/4|/pastel15/1|/pastel15/2|/p\
-astel15/3|/pastel15/4|/pastel15/5|/pastel16/1|/pastel16/2|/pastel16/\
-3|/pastel16/4|/pastel16/5|/pastel16/6|/pastel17/1|/pastel17/2|/paste\
-l17/3|/pastel17/4|/pastel17/5|/pastel17/6|/pastel17/7|/pastel18/1|/p\
-astel18/2|/pastel18/3|/pastel18/4|/pastel18/5|/pastel18/6|/pastel18/\
-7|/pastel18/8|/pastel19/1|/pastel19/2|/pastel19/3|/pastel19/4|/paste\
-l19/5|/pastel19/6|/pastel19/7|/pastel19/8|/pastel19/9|/pastel23/1|/p\
-astel23/2|/pastel23/3|/pastel24/1|/pastel24/2|/pastel24/3|/pastel24/\
-4|/pastel25/1|/pastel25/2|/pastel25/3|/pastel25/4|/pastel25/5|/paste\
-l26/1|/pastel26/2|/pastel26/3|/pastel26/4|/pastel26/5|/pastel26/6|/p\
-astel27/1|/pastel27/2|/pastel27/3|/pastel27/4|/pastel27/5|/pastel27/\
-6|/pastel27/7|/pastel28/1|/pastel28/2|/pastel28/3|/pastel28/4|/paste\
-l28/5|/pastel28/6|/pastel28/7|/pastel28/8|/piyg10/1|/piyg10/10|/piyg\
-10/2|/piyg10/3|/piyg10/4|/piyg10/5|/piyg10/6|/piyg10/7|/piyg10/8|/pi\
-yg10/9|/piyg11/1|/piyg11/10|/piyg11/11|/piyg11/2|/piyg11/3|/piyg11/4\
-|/piyg11/5|/piyg11/6|/piyg11/7|/piyg11/8|/piyg11/9|/piyg3/1|/piyg3/2\
-|/piyg3/3|/piyg4/1|/piyg4/2|/piyg4/3|/piyg4/4|/piyg5/1|/piyg5/2|/piy\
-g5/3|/piyg5/4|/piyg5/5|/piyg6/1|/piyg6/2|/piyg6/3|/piyg6/4|/piyg6/5|\
-/piyg6/6|/piyg7/1|/piyg7/2|/piyg7/3|/piyg7/4|/piyg7/5|/piyg7/6|/piyg\
-7/7|/piyg8/1|/piyg8/2|/piyg8/3|/piyg8/4|/piyg8/5|/piyg8/6|/piyg8/7|/\
-piyg8/8|/piyg9/1|/piyg9/2|/piyg9/3|/piyg9/4|/piyg9/5|/piyg9/6|/piyg9\
-/7|/piyg9/8|/piyg9/9|/prgn10/1|/prgn10/10|/prgn10/2|/prgn10/3|/prgn1\
-0/4|/prgn10/5|/prgn10/6|/prgn10/7|/prgn10/8|/prgn10/9|/prgn11/1|/prg\
-n11/10|/prgn11/11|/prgn11/2|/prgn11/3|/prgn11/4|/prgn11/5|/prgn11/6|\
-/prgn11/7|/prgn11/8|/prgn11/9|/prgn3/1|/prgn3/2|/prgn3/3|/prgn4/1|/p\
-rgn4/2|/prgn4/3|/prgn4/4|/prgn5/1|/prgn5/2|/prgn5/3|/prgn5/4|/prgn5/\
-5|/prgn6/1|/prgn6/2|/prgn6/3|/prgn6/4|/prgn6/5|/prgn6/6|/prgn7/1|/pr\
-gn7/2|/prgn7/3|/prgn7/4|/prgn7/5|/prgn7/6|/prgn7/7|/prgn8/1|/prgn8/2\
-|/prgn8/3|/prgn8/4|/prgn8/5|/prgn8/6|/prgn8/7|/prgn8/8|/prgn9/1|/prg\
-n9/2|/prgn9/3|/prgn9/4|/prgn9/5|/prgn9/6|/prgn9/7|/prgn9/8|/prgn9/9|\
-/pubu3/1|/pubu3/2|/pubu3/3|/pubu4/1|/pubu4/2|/pubu4/3|/pubu4/4|/pubu\
-5/1|/pubu5/2|/pubu5/3|/pubu5/4|/pubu5/5|/pubu6/1|/pubu6/2|/pubu6/3|/\
-pubu6/4|/pubu6/5|/pubu6/6|/pubu7/1|/pubu7/2|/pubu7/3|/pubu7/4|/pubu7\
-/5|/pubu7/6|/pubu7/7|/pubu8/1|/pubu8/2|/pubu8/3|/pubu8/4|/pubu8/5|/p\
-ubu8/6|/pubu8/7|/pubu8/8|/pubu9/1|/pubu9/2|/pubu9/3|/pubu9/4|/pubu9/\
-5|/pubu9/6|/pubu9/7|/pubu9/8|/pubu9/9|/pubugn3/1|/pubugn3/2|/pubugn3\
-/3|/pubugn4/1|/pubugn4/2|/pubugn4/3|/pubugn4/4|/pubugn5/1|/pubugn5/2\
-|/pubugn5/3|/pubugn5/4|/pubugn5/5|/pubugn6/1|/pubugn6/2|/pubugn6/3|/\
-pubugn6/4|/pubugn6/5|/pubugn6/6|/pubugn7/1|/pubugn7/2|/pubugn7/3|/pu\
-bugn7/4|/pubugn7/5|/pubugn7/6|/pubugn7/7|/pubugn8/1|/pubugn8/2|/pubu\
-gn8/3|/pubugn8/4|/pubugn8/5|/pubugn8/6|/pubugn8/7|/pubugn8/8|/pubugn\
-9/1|/pubugn9/2|/pubugn9/3|/pubugn9/4|/pubugn9/5|/pubugn9/6|/pubugn9/\
-7|/pubugn9/8|/pubugn9/9|/puor10/1|/puor10/10|/puor10/2|/puor10/3|/pu\
-or10/4|/puor10/5|/puor10/6|/puor10/7|/puor10/8|/puor10/9|/puor11/1|/\
-puor11/10|/puor11/11|/puor11/2|/puor11/3|/puor11/4|/puor11/5|/puor11\
-/6|/puor11/7|/puor11/8|/puor11/9|/puor3/1|/puor3/2|/puor3/3|/puor4/1\
-|/puor4/2|/puor4/3|/puor4/4|/puor5/1|/puor5/2|/puor5/3|/puor5/4|/puo\
-r5/5|/puor6/1|/puor6/2|/puor6/3|/puor6/4|/puor6/5|/puor6/6|/puor7/1|\
-/puor7/2|/puor7/3|/puor7/4|/puor7/5|/puor7/6|/puor7/7|/puor8/1|/puor\
-8/2|/puor8/3|/puor8/4|/puor8/5|/puor8/6|/puor8/7|/puor8/8|/puor9/1|/\
-puor9/2|/puor9/3|/puor9/4|/puor9/5|/puor9/6|/puor9/7|/puor9/8|/puor9\
-/9|/purd3/1|/purd3/2|/purd3/3|/purd4/1|/purd4/2|/purd4/3|/purd4/4|/p\
-urd5/1|/purd5/2|/purd5/3|/purd5/4|/purd5/5|/purd6/1|/purd6/2|/purd6/\
-3|/purd6/4|/purd6/5|/purd6/6|/purd7/1|/purd7/2|/purd7/3|/purd7/4|/pu\
-rd7/5|/purd7/6|/purd7/7|/purd8/1|/purd8/2|/purd8/3|/purd8/4|/purd8/5\
-|/purd8/6|/purd8/7|/purd8/8|/purd9/1|/purd9/2|/purd9/3|/purd9/4|/pur\
-d9/5|/purd9/6|/purd9/7|/purd9/8|/purd9/9|/purples3/1|/purples3/2|/pu\
-rples3/3|/purples4/1|/purples4/2|/purples4/3|/purples4/4|/purples5/1\
-|/purples5/2|/purples5/3|/purples5/4|/purples5/5|/purples6/1|/purple\
-s6/2|/purples6/3|/purples6/4|/purples6/5|/purples6/6|/purples7/1|/pu\
-rples7/2|/purples7/3|/purples7/4|/purples7/5|/purples7/6|/purples7/7\
-|/purples8/1|/purples8/2|/purples8/3|/purples8/4|/purples8/5|/purple\
-s8/6|/purples8/7|/purples8/8|/purples9/1|/purples9/2|/purples9/3|/pu\
-rples9/4|/purples9/5|/purples9/6|/purples9/7|/purples9/8|/purples9/9\
-|/rdbu10/1|/rdbu10/10|/rdbu10/2|/rdbu10/3|/rdbu10/4|/rdbu10/5|/rdbu1\
-0/6|/rdbu10/7|/rdbu10/8|/rdbu10/9|/rdbu11/1|/rdbu11/10|/rdbu11/11|/r\
-dbu11/2|/rdbu11/3|/rdbu11/4|/rdbu11/5|/rdbu11/6|/rdbu11/7|/rdbu11/8|\
-/rdbu11/9|/rdbu3/1|/rdbu3/2|/rdbu3/3|/rdbu4/1|/rdbu4/2|/rdbu4/3|/rdb\
-u4/4|/rdbu5/1|/rdbu5/2|/rdbu5/3|/rdbu5/4|/rdbu5/5|/rdbu6/1|/rdbu6/2|\
-/rdbu6/3|/rdbu6/4|/rdbu6/5|/rdbu6/6|/rdbu7/1|/rdbu7/2|/rdbu7/3|/rdbu\
-7/4|/rdbu7/5|/rdbu7/6|/rdbu7/7|/rdbu8/1|/rdbu8/2|/rdbu8/3|/rdbu8/4|/\
-rdbu8/5|/rdbu8/6|/rdbu8/7|/rdbu8/8|/rdbu9/1|/rdbu9/2|/rdbu9/3|/rdbu9\
-/4|/rdbu9/5|/rdbu9/6|/rdbu9/7|/rdbu9/8|/rdbu9/9|/rdgy10/1|/rdgy10/10\
-|/rdgy10/2|/rdgy10/3|/rdgy10/4|/rdgy10/5|/rdgy10/6|/rdgy10/7|/rdgy10\
-/8|/rdgy10/9|/rdgy11/1|/rdgy11/10|/rdgy11/11|/rdgy11/2|/rdgy11/3|/rd\
-gy11/4|/rdgy11/5|/rdgy11/6|/rdgy11/7|/rdgy11/8|/rdgy11/9|/rdgy3/1|/r\
-dgy3/2|/rdgy3/3|/rdgy4/1|/rdgy4/2|/rdgy4/3|/rdgy4/4|/rdgy5/1|/rdgy5/\
-2|/rdgy5/3|/rdgy5/4|/rdgy5/5|/rdgy6/1|/rdgy6/2|/rdgy6/3|/rdgy6/4|/rd\
-gy6/5|/rdgy6/6|/rdgy7/1|/rdgy7/2|/rdgy7/3|/rdgy7/4|/rdgy7/5|/rdgy7/6\
-|/rdgy7/7|/rdgy8/1|/rdgy8/2|/rdgy8/3|/rdgy8/4|/rdgy8/5|/rdgy8/6|/rdg\
-y8/7|/rdgy8/8|/rdgy9/1|/rdgy9/2|/rdgy9/3|/rdgy9/4|/rdgy9/5|/rdgy9/6|\
-/rdgy9/7|/rdgy9/8|/rdgy9/9|/rdpu3/1|/rdpu3/2|/rdpu3/3|/rdpu4/1|/rdpu\
-4/2|/rdpu4/3|/rdpu4/4|/rdpu5/1|/rdpu5/2|/rdpu5/3|/rdpu5/4|/rdpu5/5|/\
-rdpu6/1|/rdpu6/2|/rdpu6/3|/rdpu6/4|/rdpu6/5|/rdpu6/6|/rdpu7/1|/rdpu7\
-/2|/rdpu7/3|/rdpu7/4|/rdpu7/5|/rdpu7/6|/rdpu7/7|/rdpu8/1|/rdpu8/2|/r\
-dpu8/3|/rdpu8/4|/rdpu8/5|/rdpu8/6|/rdpu8/7|/rdpu8/8|/rdpu9/1|/rdpu9/\
-2|/rdpu9/3|/rdpu9/4|/rdpu9/5|/rdpu9/6|/rdpu9/7|/rdpu9/8|/rdpu9/9|/rd\
-ylbu10/1|/rdylbu10/10|/rdylbu10/2|/rdylbu10/3|/rdylbu10/4|/rdylbu10/\
-5|/rdylbu10/6|/rdylbu10/7|/rdylbu10/8|/rdylbu10/9|/rdylbu11/1|/rdylb\
-u11/10|/rdylbu11/11|/rdylbu11/2|/rdylbu11/3|/rdylbu11/4|/rdylbu11/5|\
-/rdylbu11/6|/rdylbu11/7|/rdylbu11/8|/rdylbu11/9|/rdylbu3/1|/rdylbu3/\
-2|/rdylbu3/3|/rdylbu4/1|/rdylbu4/2|/rdylbu4/3|/rdylbu4/4|/rdylbu5/1|\
-/rdylbu5/2|/rdylbu5/3|/rdylbu5/4|/rdylbu5/5|/rdylbu6/1|/rdylbu6/2|/r\
-dylbu6/3|/rdylbu6/4|/rdylbu6/5|/rdylbu6/6|/rdylbu7/1|/rdylbu7/2|/rdy\
-lbu7/3|/rdylbu7/4|/rdylbu7/5|/rdylbu7/6|/rdylbu7/7|/rdylbu8/1|/rdylb\
-u8/2|/rdylbu8/3|/rdylbu8/4|/rdylbu8/5|/rdylbu8/6|/rdylbu8/7|/rdylbu8\
-/8|/rdylbu9/1|/rdylbu9/2|/rdylbu9/3|/rdylbu9/4|/rdylbu9/5|/rdylbu9/6\
-|/rdylbu9/7|/rdylbu9/8|/rdylbu9/9|/rdylgn10/1|/rdylgn10/10|/rdylgn10\
-/2|/rdylgn10/3|/rdylgn10/4|/rdylgn10/5|/rdylgn10/6|/rdylgn10/7|/rdyl\
-gn10/8|/rdylgn10/9|/rdylgn11/1|/rdylgn11/10|/rdylgn11/11|/rdylgn11/2\
-|/rdylgn11/3|/rdylgn11/4|/rdylgn11/5|/rdylgn11/6|/rdylgn11/7|/rdylgn\
-11/8|/rdylgn11/9|/rdylgn3/1|/rdylgn3/2|/rdylgn3/3|/rdylgn4/1|/rdylgn\
-4/2|/rdylgn4/3|/rdylgn4/4|/rdylgn5/1|/rdylgn5/2|/rdylgn5/3|/rdylgn5/\
-4|/rdylgn5/5|/rdylgn6/1|/rdylgn6/2|/rdylgn6/3|/rdylgn6/4|/rdylgn6/5|\
-/rdylgn6/6|/rdylgn7/1|/rdylgn7/2|/rdylgn7/3|/rdylgn7/4|/rdylgn7/5|/r\
-dylgn7/6|/rdylgn7/7|/rdylgn8/1|/rdylgn8/2|/rdylgn8/3|/rdylgn8/4|/rdy\
-lgn8/5|/rdylgn8/6|/rdylgn8/7|/rdylgn8/8|/rdylgn9/1|/rdylgn9/2|/rdylg\
-n9/3|/rdylgn9/4|/rdylgn9/5|/rdylgn9/6|/rdylgn9/7|/rdylgn9/8|/rdylgn9\
-/9|/reds3/1|/reds3/2|/reds3/3|/reds4/1|/reds4/2|/reds4/3|/reds4/4|/r\
-eds5/1|/reds5/2|/reds5/3|/reds5/4|/reds5/5|/reds6/1|/reds6/2|/reds6/\
-3|/reds6/4|/reds6/5|/reds6/6|/reds7/1|/reds7/2|/reds7/3|/reds7/4|/re\
-ds7/5|/reds7/6|/reds7/7|/reds8/1|/reds8/2|/reds8/3|/reds8/4|/reds8/5\
-|/reds8/6|/reds8/7|/reds8/8|/reds9/1|/reds9/2|/reds9/3|/reds9/4|/red\
-s9/5|/reds9/6|/reds9/7|/reds9/8|/reds9/9|/set13/1|/set13/2|/set13/3|\
-/set14/1|/set14/2|/set14/3|/set14/4|/set15/1|/set15/2|/set15/3|/set1\
-5/4|/set15/5|/set16/1|/set16/2|/set16/3|/set16/4|/set16/5|/set16/6|/\
-set17/1|/set17/2|/set17/3|/set17/4|/set17/5|/set17/6|/set17/7|/set18\
-/1|/set18/2|/set18/3|/set18/4|/set18/5|/set18/6|/set18/7|/set18/8|/s\
-et19/1|/set19/2|/set19/3|/set19/4|/set19/5|/set19/6|/set19/7|/set19/\
-8|/set19/9|/set23/1|/set23/2|/set23/3|/set24/1|/set24/2|/set24/3|/se\
-t24/4|/set25/1|/set25/2|/set25/3|/set25/4|/set25/5|/set26/1|/set26/2\
-|/set26/3|/set26/4|/set26/5|/set26/6|/set27/1|/set27/2|/set27/3|/set\
-27/4|/set27/5|/set27/6|/set27/7|/set28/1|/set28/2|/set28/3|/set28/4|\
-/set28/5|/set28/6|/set28/7|/set28/8|/set310/1|/set310/10|/set310/2|/\
-set310/3|/set310/4|/set310/5|/set310/6|/set310/7|/set310/8|/set310/9\
-|/set311/1|/set311/10|/set311/11|/set311/2|/set311/3|/set311/4|/set3\
-11/5|/set311/6|/set311/7|/set311/8|/set311/9|/set312/1|/set312/10|/s\
-et312/11|/set312/12|/set312/2|/set312/3|/set312/4|/set312/5|/set312/\
-6|/set312/7|/set312/8|/set312/9|/set33/1|/set33/2|/set33/3|/set34/1|\
-/set34/2|/set34/3|/set34/4|/set35/1|/set35/2|/set35/3|/set35/4|/set3\
-5/5|/set36/1|/set36/2|/set36/3|/set36/4|/set36/5|/set36/6|/set37/1|/\
-set37/2|/set37/3|/set37/4|/set37/5|/set37/6|/set37/7|/set38/1|/set38\
-/2|/set38/3|/set38/4|/set38/5|/set38/6|/set38/7|/set38/8|/set39/1|/s\
-et39/2|/set39/3|/set39/4|/set39/5|/set39/6|/set39/7|/set39/8|/set39/\
-9|/spectral10/1|/spectral10/10|/spectral10/2|/spectral10/3|/spectral\
-10/4|/spectral10/5|/spectral10/6|/spectral10/7|/spectral10/8|/spectr\
-al10/9|/spectral11/1|/spectral11/10|/spectral11/11|/spectral11/2|/sp\
-ectral11/3|/spectral11/4|/spectral11/5|/spectral11/6|/spectral11/7|/\
-spectral11/8|/spectral11/9|/spectral3/1|/spectral3/2|/spectral3/3|/s\
-pectral4/1|/spectral4/2|/spectral4/3|/spectral4/4|/spectral5/1|/spec\
-tral5/2|/spectral5/3|/spectral5/4|/spectral5/5|/spectral6/1|/spectra\
-l6/2|/spectral6/3|/spectral6/4|/spectral6/5|/spectral6/6|/spectral7/\
-1|/spectral7/2|/spectral7/3|/spectral7/4|/spectral7/5|/spectral7/6|/\
-spectral7/7|/spectral8/1|/spectral8/2|/spectral8/3|/spectral8/4|/spe\
-ctral8/5|/spectral8/6|/spectral8/7|/spectral8/8|/spectral9/1|/spectr\
-al9/2|/spectral9/3|/spectral9/4|/spectral9/5|/spectral9/6|/spectral9\
-/7|/spectral9/8|/spectral9/9|/svg/aliceblue|/svg/antiquewhite|/svg/a\
-qua|/svg/aquamarine|/svg/azure|/svg/beige|/svg/bisque|/svg/black|/sv\
-g/blanchedalmond|/svg/blue|/svg/blueviolet|/svg/brown|/svg/burlywood\
-|/svg/cadetblue|/svg/chartreuse|/svg/chocolate|/svg/coral|/svg/cornf\
-lowerblue|/svg/cornsilk|/svg/crimson|/svg/cyan|/svg/darkblue|/svg/da\
-rkcyan|/svg/darkgoldenrod|/svg/darkgray|/svg/darkgreen|/svg/darkgrey\
-|/svg/darkkhaki|/svg/darkmagenta|/svg/darkolivegreen|/svg/darkorange\
-|/svg/darkorchid|/svg/darkred|/svg/darksalmon|/svg/darkseagreen|/svg\
-/darkslateblue|/svg/darkslategray|/svg/darkslategrey|/svg/darkturquo\
-ise|/svg/darkviolet|/svg/deeppink|/svg/deepskyblue|/svg/dimgray|/svg\
-/dimgrey|/svg/dodgerblue|/svg/firebrick|/svg/floralwhite|/svg/forest\
-green|/svg/fuchsia|/svg/gainsboro|/svg/ghostwhite|/svg/gold|/svg/gol\
-denrod|/svg/gray|/svg/green|/svg/greenyellow|/svg/grey|/svg/honeydew\
-|/svg/hotpink|/svg/indianred|/svg/indigo|/svg/ivory|/svg/khaki|/svg/\
-lavender|/svg/lavenderblush|/svg/lawngreen|/svg/lemonchiffon|/svg/li\
-ghtblue|/svg/lightcoral|/svg/lightcyan|/svg/lightgoldenrodyellow|/sv\
-g/lightgray|/svg/lightgreen|/svg/lightgrey|/svg/lightpink|/svg/light\
-salmon|/svg/lightseagreen|/svg/lightskyblue|/svg/lightslategray|/svg\
-/lightslategrey|/svg/lightsteelblue|/svg/lightyellow|/svg/lime|/svg/\
-limegreen|/svg/linen|/svg/magenta|/svg/maroon|/svg/mediumaquamarine|\
-/svg/mediumblue|/svg/mediumorchid|/svg/mediumpurple|/svg/mediumseagr\
-een|/svg/mediumslateblue|/svg/mediumspringgreen|/svg/mediumturquoise\
-|/svg/mediumvioletred|/svg/midnightblue|/svg/mintcream|/svg/mistyros\
-e|/svg/moccasin|/svg/navajowhite|/svg/navy|/svg/oldlace|/svg/olive|/\
-svg/olivedrab|/svg/orange|/svg/orangered|/svg/orchid|/svg/palegolden\
-rod|/svg/palegreen|/svg/paleturquoise|/svg/palevioletred|/svg/papaya\
-whip|/svg/peachpuff|/svg/peru|/svg/pink|/svg/plum|/svg/powderblue|/s\
-vg/purple|/svg/red|/svg/rosybrown|/svg/royalblue|/svg/saddlebrown|/s\
-vg/salmon|/svg/sandybrown|/svg/seagreen|/svg/seashell|/svg/sienna|/s\
-vg/silver|/svg/skyblue|/svg/slateblue|/svg/slategray|/svg/slategrey|\
-/svg/snow|/svg/springgreen|/svg/steelblue|/svg/tan|/svg/teal|/svg/th\
-istle|/svg/tomato|/svg/turquoise|/svg/violet|/svg/wheat|/svg/white|/\
-svg/whitesmoke|/svg/yellow|/svg/yellowgreen|/ylgn3/1|/ylgn3/2|/ylgn3\
-/3|/ylgn4/1|/ylgn4/2|/ylgn4/3|/ylgn4/4|/ylgn5/1|/ylgn5/2|/ylgn5/3|/y\
-lgn5/4|/ylgn5/5|/ylgn6/1|/ylgn6/2|/ylgn6/3|/ylgn6/4|/ylgn6/5|/ylgn6/\
-6|/ylgn7/1|/ylgn7/2|/ylgn7/3|/ylgn7/4|/ylgn7/5|/ylgn7/6|/ylgn7/7|/yl\
-gn8/1|/ylgn8/2|/ylgn8/3|/ylgn8/4|/ylgn8/5|/ylgn8/6|/ylgn8/7|/ylgn8/8\
-|/ylgn9/1|/ylgn9/2|/ylgn9/3|/ylgn9/4|/ylgn9/5|/ylgn9/6|/ylgn9/7|/ylg\
-n9/8|/ylgn9/9|/ylgnbu3/1|/ylgnbu3/2|/ylgnbu3/3|/ylgnbu4/1|/ylgnbu4/2\
-|/ylgnbu4/3|/ylgnbu4/4|/ylgnbu5/1|/ylgnbu5/2|/ylgnbu5/3|/ylgnbu5/4|/\
-ylgnbu5/5|/ylgnbu6/1|/ylgnbu6/2|/ylgnbu6/3|/ylgnbu6/4|/ylgnbu6/5|/yl\
-gnbu6/6|/ylgnbu7/1|/ylgnbu7/2|/ylgnbu7/3|/ylgnbu7/4|/ylgnbu7/5|/ylgn\
-bu7/6|/ylgnbu7/7|/ylgnbu8/1|/ylgnbu8/2|/ylgnbu8/3|/ylgnbu8/4|/ylgnbu\
-8/5|/ylgnbu8/6|/ylgnbu8/7|/ylgnbu8/8|/ylgnbu9/1|/ylgnbu9/2|/ylgnbu9/\
-3|/ylgnbu9/4|/ylgnbu9/5|/ylgnbu9/6|/ylgnbu9/7|/ylgnbu9/8|/ylgnbu9/9|\
-/ylorbr3/1|/ylorbr3/2|/ylorbr3/3|/ylorbr4/1|/ylorbr4/2|/ylorbr4/3|/y\
-lorbr4/4|/ylorbr5/1|/ylorbr5/2|/ylorbr5/3|/ylorbr5/4|/ylorbr5/5|/ylo\
-rbr6/1|/ylorbr6/2|/ylorbr6/3|/ylorbr6/4|/ylorbr6/5|/ylorbr6/6|/ylorb\
-r7/1|/ylorbr7/2|/ylorbr7/3|/ylorbr7/4|/ylorbr7/5|/ylorbr7/6|/ylorbr7\
-/7|/ylorbr8/1|/ylorbr8/2|/ylorbr8/3|/ylorbr8/4|/ylorbr8/5|/ylorbr8/6\
-|/ylorbr8/7|/ylorbr8/8|/ylorbr9/1|/ylorbr9/2|/ylorbr9/3|/ylorbr9/4|/\
-ylorbr9/5|/ylorbr9/6|/ylorbr9/7|/ylorbr9/8|/ylorbr9/9|/ylorrd3/1|/yl\
-orrd3/2|/ylorrd3/3|/ylorrd4/1|/ylorrd4/2|/ylorrd4/3|/ylorrd4/4|/ylor\
-rd5/1|/ylorrd5/2|/ylorrd5/3|/ylorrd5/4|/ylorrd5/5|/ylorrd6/1|/ylorrd\
-6/2|/ylorrd6/3|/ylorrd6/4|/ylorrd6/5|/ylorrd6/6|/ylorrd7/1|/ylorrd7/\
-2|/ylorrd7/3|/ylorrd7/4|/ylorrd7/5|/ylorrd7/6|/ylorrd7/7|/ylorrd8/1|\
-/ylorrd8/2|/ylorrd8/3|/ylorrd8/4|/ylorrd8/5|/ylorrd8/6|/ylorrd8/7|/y\
-lorrd8/8|/ylorrd9/1|/ylorrd9/2|/ylorrd9/3|/ylorrd9/4|/ylorrd9/5|/ylo\
-rrd9/6|/ylorrd9/7|/ylorrd9/8|/ylorrd9/9|aliceblue|antiquewhite|antiq\
-uewhite1|antiquewhite2|antiquewhite3|antiquewhite4|aqua|aquamarine|a\
-quamarine1|aquamarine2|aquamarine3|aquamarine4|azure|azure1|azure2|a\
-zure3|azure4|beige|bisque|bisque1|bisque2|bisque3|bisque4|black|blan\
-chedalmond|blue|blue1|blue2|blue3|blue4|blueviolet|brown|brown1|brow\
-n2|brown3|brown4|burlywood|burlywood1|burlywood2|burlywood3|burlywoo\
-d4|cadetblue|cadetblue1|cadetblue2|cadetblue3|cadetblue4|chartreuse|\
-chartreuse1|chartreuse2|chartreuse3|chartreuse4|chocolate|chocolate1\
-|chocolate2|chocolate3|chocolate4|coral|coral1|coral2|coral3|coral4|\
-cornflowerblue|cornsilk|cornsilk1|cornsilk2|cornsilk3|cornsilk4|crim\
-son|cyan|cyan1|cyan2|cyan3|cyan4|darkblue|darkcyan|darkgoldenrod|dar\
-kgoldenrod1|darkgoldenrod2|darkgoldenrod3|darkgoldenrod4|darkgray|da\
-rkgreen|darkgrey|darkkhaki|darkmagenta|darkolivegreen|darkolivegreen\
-1|darkolivegreen2|darkolivegreen3|darkolivegreen4|darkorange|darkora\
-nge1|darkorange2|darkorange3|darkorange4|darkorchid|darkorchid1|dark\
-orchid2|darkorchid3|darkorchid4|darkred|darksalmon|darkseagreen|dark\
-seagreen1|darkseagreen2|darkseagreen3|darkseagreen4|darkslateblue|da\
-rkslategray|darkslategray1|darkslategray2|darkslategray3|darkslategr\
-ay4|darkslategrey|darkturquoise|darkviolet|deeppink|deeppink1|deeppi\
-nk2|deeppink3|deeppink4|deepskyblue|deepskyblue1|deepskyblue2|deepsk\
-yblue3|deepskyblue4|dimgray|dimgrey|dodgerblue|dodgerblue1|dodgerblu\
-e2|dodgerblue3|dodgerblue4|firebrick|firebrick1|firebrick2|firebrick\
-3|firebrick4|floralwhite|forestgreen|fuchsia|gainsboro|ghostwhite|go\
-ld|gold1|gold2|gold3|gold4|goldenrod|goldenrod1|goldenrod2|goldenrod\
-3|goldenrod4|gray|gray0|gray1|gray10|gray100|gray11|gray12|gray13|gr\
-ay14|gray15|gray16|gray17|gray18|gray19|gray2|gray20|gray21|gray22|g\
-ray23|gray24|gray25|gray26|gray27|gray28|gray29|gray3|gray30|gray31|\
-gray32|gray33|gray34|gray35|gray36|gray37|gray38|gray39|gray4|gray40\
-|gray41|gray42|gray43|gray44|gray45|gray46|gray47|gray48|gray49|gray\
-5|gray50|gray51|gray52|gray53|gray54|gray55|gray56|gray57|gray58|gra\
-y59|gray6|gray60|gray61|gray62|gray63|gray64|gray65|gray66|gray67|gr\
-ay68|gray69|gray7|gray70|gray71|gray72|gray73|gray74|gray75|gray76|g\
-ray77|gray78|gray79|gray8|gray80|gray81|gray82|gray83|gray84|gray85|\
-gray86|gray87|gray88|gray89|gray9|gray90|gray91|gray92|gray93|gray94\
-|gray95|gray96|gray97|gray98|gray99|green|green1|green2|green3|green\
-4|greenyellow|grey|grey0|grey1|grey10|grey100|grey11|grey12|grey13|g\
-rey14|grey15|grey16|grey17|grey18|grey19|grey2|grey20|grey21|grey22|\
-grey23|grey24|grey25|grey26|grey27|grey28|grey29|grey3|grey30|grey31\
-|grey32|grey33|grey34|grey35|grey36|grey37|grey38|grey39|grey4|grey4\
-0|grey41|grey42|grey43|grey44|grey45|grey46|grey47|grey48|grey49|gre\
-y5|grey50|grey51|grey52|grey53|grey54|grey55|grey56|grey57|grey58|gr\
-ey59|grey6|grey60|grey61|grey62|grey63|grey64|grey65|grey66|grey67|g\
-rey68|grey69|grey7|grey70|grey71|grey72|grey73|grey74|grey75|grey76|\
-grey77|grey78|grey79|grey8|grey80|grey81|grey82|grey83|grey84|grey85\
-|grey86|grey87|grey88|grey89|grey9|grey90|grey91|grey92|grey93|grey9\
-4|grey95|grey96|grey97|grey98|grey99|honeydew|honeydew1|honeydew2|ho\
-neydew3|honeydew4|hotpink|hotpink1|hotpink2|hotpink3|hotpink4|indian\
-red|indianred1|indianred2|indianred3|indianred4|indigo|invis|ivory|i\
-vory1|ivory2|ivory3|ivory4|khaki|khaki1|khaki2|khaki3|khaki4|lavende\
-r|lavenderblush|lavenderblush1|lavenderblush2|lavenderblush3|lavende\
-rblush4|lawngreen|lemonchiffon|lemonchiffon1|lemonchiffon2|lemonchif\
-fon3|lemonchiffon4|lightblue|lightblue1|lightblue2|lightblue3|lightb\
-lue4|lightcoral|lightcyan|lightcyan1|lightcyan2|lightcyan3|lightcyan\
-4|lightgoldenrod|lightgoldenrod1|lightgoldenrod2|lightgoldenrod3|lig\
-htgoldenrod4|lightgoldenrodyellow|lightgray|lightgreen|lightgrey|lig\
-htpink|lightpink1|lightpink2|lightpink3|lightpink4|lightsalmon|light\
-salmon1|lightsalmon2|lightsalmon3|lightsalmon4|lightseagreen|lightsk\
-yblue|lightskyblue1|lightskyblue2|lightskyblue3|lightskyblue4|lights\
-lateblue|lightslategray|lightslategrey|lightsteelblue|lightsteelblue\
-1|lightsteelblue2|lightsteelblue3|lightsteelblue4|lightyellow|lighty\
-ellow1|lightyellow2|lightyellow3|lightyellow4|lime|limegreen|linen|m\
-agenta|magenta1|magenta2|magenta3|magenta4|maroon|maroon1|maroon2|ma\
-roon3|maroon4|mediumaquamarine|mediumblue|mediumorchid|mediumorchid1\
-|mediumorchid2|mediumorchid3|mediumorchid4|mediumpurple|mediumpurple\
-1|mediumpurple2|mediumpurple3|mediumpurple4|mediumseagreen|mediumsla\
-teblue|mediumspringgreen|mediumturquoise|mediumvioletred|midnightblu\
-e|mintcream|mistyrose|mistyrose1|mistyrose2|mistyrose3|mistyrose4|mo\
-ccasin|navajowhite|navajowhite1|navajowhite2|navajowhite3|navajowhit\
-e4|navy|navyblue|none|oldlace|olive|olivedrab|olivedrab1|olivedrab2|\
-olivedrab3|olivedrab4|orange|orange1|orange2|orange3|orange4|oranger\
-ed|orangered1|orangered2|orangered3|orangered4|orchid|orchid1|orchid\
-2|orchid3|orchid4|palegoldenrod|palegreen|palegreen1|palegreen2|pale\
-green3|palegreen4|paleturquoise|paleturquoise1|paleturquoise2|paletu\
-rquoise3|paleturquoise4|palevioletred|palevioletred1|palevioletred2|\
-palevioletred3|palevioletred4|papayawhip|peachpuff|peachpuff1|peachp\
-uff2|peachpuff3|peachpuff4|peru|pink|pink1|pink2|pink3|pink4|plum|pl\
-um1|plum2|plum3|plum4|powderblue|purple|purple1|purple2|purple3|purp\
-le4|rebeccapurple|red|red1|red2|red3|red4|rosybrown|rosybrown1|rosyb\
-rown2|rosybrown3|rosybrown4|royalblue|royalblue1|royalblue2|royalblu\
-e3|royalblue4|saddlebrown|salmon|salmon1|salmon2|salmon3|salmon4|san\
-dybrown|seagreen|seagreen1|seagreen2|seagreen3|seagreen4|seashell|se\
-ashell1|seashell2|seashell3|seashell4|sienna|sienna1|sienna2|sienna3\
-|sienna4|silver|skyblue|skyblue1|skyblue2|skyblue3|skyblue4|slateblu\
-e|slateblue1|slateblue2|slateblue3|slateblue4|slategray|slategray1|s\
-lategray2|slategray3|slategray4|slategrey|snow|snow1|snow2|snow3|sno\
-w4|springgreen|springgreen1|springgreen2|springgreen3|springgreen4|s\
-teelblue|steelblue1|steelblue2|steelblue3|steelblue4|tan|tan1|tan2|t\
-an3|tan4|teal|thistle|thistle1|thistle2|thistle3|thistle4|tomato|tom\
-ato1|tomato2|tomato3|tomato4|transparent|turquoise|turquoise1|turquo\
-ise2|turquoise3|turquoise4|violet|violetred|violetred1|violetred2|vi\
-oletred3|violetred4|webgray|webgreen|webgrey|webmaroon|webpurple|whe\
-at|wheat1|wheat2|wheat3|wheat4|white|whitesmoke|x11gray|x11green|x11\
-grey|x11maroon|x11purple|yellow|yellow1|yellow2|yellow3|yellow4|yell\
-owgreen|";
-static COLOR_RGBA_HEX: &str = "555dc97fc97fffbb2dd4beaed4ff1477fdfdc086ff555dc97fc97fffbb2dd4beaed4\
-ff1477fdfdc086ff2a66ffffff99ff555dc97fc97fffbb2dd4beaed4ff1477fdfdc0\
-86ff2a66ffffff99ff97adb0386cb0ff555dc97fc97fffbb2dd4beaed4ff1477fdfd\
-c086ff2a66ffffff99ff97adb0386cb0ffe8fcf0f0027fff555dc97fc97fffbb2dd4\
-beaed4ff1477fdfdc086ff2a66ffffff99ff97adb0386cb0ffe8fcf0f0027fff11e0\
-bfbf5b17ff555dc97fc97fffbb2dd4beaed4ff1477fdfdc086ff2a66ffffff99ff97\
-adb0386cb0ffe8fcf0f0027fff11e0bfbf5b17ff000066666666ff9319f7deebf7ff\
-8e4be19ecae1ff91bcbd3182bdff9f10ffeff3ffff8f2ee7bdd7e7ff8f7fd66baed6\
-ff93d0b52171b5ff9f10ffeff3ffff8f2ee7bdd7e7ff8f7fd66baed6ff91bcbd3182\
-bdff95f19c08519cff9f10ffeff3ffff942befc6dbefff8e4be19ecae1ff8f7fd66b\
-aed6ff91bcbd3182bdff95f19c08519cff9f10ffeff3ffff942befc6dbefff8e4be1\
-9ecae1ff8f7fd66baed6ff90a9c64292c6ff93d0b52171b5ff97f194084594ff9408\
-fff7fbffff9319f7deebf7ff942befc6dbefff8e4be19ecae1ff8f7fd66baed6ff90\
-a9c64292c6ff93d0b52171b5ff97f194084594ff9408fff7fbffff9319f7deebf7ff\
-942befc6dbefff8e4be19ecae1ff8f7fd66baed6ff90a9c64292c6ff93d0b52171b5\
-ff95f19c08519cff98eb6b08306bff17ef54543005ff77ff3c003c30ff17ec8c8c51\
-0aff18c2bfbf812dff1d70dfdfc27dff1e34f6f6e8c3ff7926eac7eae5ff785fcd80\
-cdc1ff7ca59735978fff7cfc6601665eff17ef54543005ff7cfc6601665eff77ff3c\
-003c30ff17ec8c8c510aff18c2bfbf812dff1d70dfdfc27dff1e34f6f6e8c3ff0000\
-f5f5f5f5ff7926eac7eae5ff785fcd80cdc1ff7ca59735978fff1c87d8d8b365ff00\
-00f5f5f5f5ff7b7fb45ab4acff15d7a6a6611aff1d70dfdfc27dff785fcd80cdc1ff\
-79fd85018571ff15d7a6a6611aff1d70dfdfc27dff0000f5f5f5f5ff785fcd80cdc1\
-ff79fd85018571ff17ec8c8c510aff1c87d8d8b365ff1e34f6f6e8c3ff7926eac7ea\
-e5ff7b7fb45ab4acff7cfc6601665eff17ec8c8c510aff1c87d8d8b365ff1e34f6f6\
-e8c3ff0000f5f5f5f5ff7926eac7eae5ff7b7fb45ab4acff7cfc6601665eff17ec8c\
-8c510aff18c2bfbf812dff1d70dfdfc27dff1e34f6f6e8c3ff7926eac7eae5ff785f\
-cd80cdc1ff7ca59735978fff7cfc6601665eff17ec8c8c510aff18c2bfbf812dff1d\
-70dfdfc27dff1e34f6f6e8c3ff0000f5f5f5f5ff7926eac7eae5ff785fcd80cdc1ff\
-7ca59735978fff7cfc6601665eff8714f9e5f5f9ff754ad899d8c9ff67b9a22ca25f\
-ff880efbedf8fbff7f36e2b2e2e2ff7178c266c2a4ff62be8b238b45ff880efbedf8\
-fbff7f36e2b2e2e2ff7178c266c2a4ff67b9a22ca25fff66ff6d006d2cff880efbed\
-f8fbff7722ecccece6ff754ad899d8c9ff7178c266c2a4ff67b9a22ca25fff66ff6d\
-006d2cff880efbedf8fbff7722ecccece6ff754ad899d8c9ff7178c266c2a4ff699f\
-ae41ae76ff62be8b238b45ff66ff58005824ff8606fdf7fcfdff8714f9e5f5f9ff77\
-22ecccece6ff754ad899d8c9ff7178c266c2a4ff699fae41ae76ff62be8b238b45ff\
-66ff58005824ff8606fdf7fcfdff8714f9e5f5f9ff7722ecccece6ff754ad899d8c9\
-ff7178c266c2a4ff699fae41ae76ff62be8b238b45ff66ff6d006d2cff65ff440044\
-1bff9014f4e0ecf4ff9446da9ebcdaffc47ba78856a7ff880efbedf8fbff9235e3b3\
-cde3ffa24ac68c96c6ffca959d88419dff880efbedf8fbff9235e3b3cde3ffa24ac6\
-8c96c6ffc47ba78856a7ffd6e181810f7cff880efbedf8fbff942be6bfd3e6ff9446\
-da9ebcdaffa24ac68c96c6ffc47ba78856a7ffd6e181810f7cff880efbedf8fbff94\
-2be6bfd3e6ff9446da9ebcdaffa24ac68c96c6ffbe64b18c6bb1ffca959d88419dff\
-d5fc6e6e016bff8606fdf7fcfdff9014f4e0ecf4ff942be6bfd3e6ff9446da9ebcda\
-ffa24ac68c96c6ffbe64b18c6bb1ffca959d88419dffd5fc6e6e016bff8606fdf7fc\
-fdff9014f4e0ecf4ff942be6bfd3e6ff9446da9ebcdaffa24ac68c96c6ffbe64b18c\
-6bb1ffca959d88419dffd6e181810f7cffd5ff4d4d004bff72d39e1b9e77ff12fcd9\
-d95f02ffad5fb37570b3ff72d39e1b9e77ff12fcd9d95f02ffad5fb37570b3ffe9d1\
-e7e7298aff72d39e1b9e77ff12fcd9d95f02ffad5fb37570b3ffe9d1e7e7298aff3e\
-d0a666a61eff72d39e1b9e77ff12fcd9d95f02ffad5fb37570b3ffe9d1e7e7298aff\
-3ed0a666a61eff1ffce6e6ab02ff72d39e1b9e77ff12fcd9d95f02ffad5fb37570b3\
-ffe9d1e7e7298aff3ed0a666a61eff1ffce6e6ab02ff1bd2a6a6761dff72d39e1b9e\
-77ff12fcd9d95f02ffad5fb37570b3ffe9d1e7e7298aff3ed0a666a61eff1ffce6e6\
-ab02ff1bd2a6a6761dff000066666666ff4c19f3e0f3dbff5f3ddda8ddb5ff8caaca\
-43a2caff4111f9f0f9e8ff572ee4bae4bcff7b65cc7bccc4ff8dc5be2b8cbeff4111\
-f9f0f9e8ff572ee4bae4bcff7b65cc7bccc4ff8caaca43a2caff91f3ac0868acff41\
-11f9f0f9e8ff4d29ebccebc5ff5f3ddda8ddb5ff7b65cc7bccc4ff8caaca43a2caff\
-91f3ac0868acff4111f9f0f9e8ff4d29ebccebc5ff5f3ddda8ddb5ff7b65cc7bccc4\
-ff89a0d34eb3d3ff8dc5be2b8cbeff93f29e08589eff3c0cfcf7fcf0ff4c19f3e0f3\
-dbff4d29ebccebc5ff5f3ddda8ddb5ff7b65cc7bccc4ff89a0d34eb3d3ff8dc5be2b\
-8cbeff93f29e08589eff3c0cfcf7fcf0ff4c19f3e0f3dbff4d29ebccebc5ff5f3ddd\
-a8ddb5ff7b65cc7bccc4ff89a0d34eb3d3ff8dc5be2b8cbeff91f3ac0868acff96ef\
-81084081ff4a15f5e5f5e0ff5048d9a1d99bff62b2a331a354ff490ff8edf8e9ff4e\
-36e4bae4b3ff5668c474c476ff62be8b238b45ff490ff8edf8e9ff4e36e4bae4b3ff\
-5668c474c476ff62b2a331a354ff66ff6d006d2cff490ff8edf8e9ff4d2ce9c7e9c0\
-ff5048d9a1d99bff5668c474c476ff62b2a331a354ff66ff6d006d2cff490ff8edf8\
-e9ff4d2ce9c7e9c0ff5048d9a1d99bff5668c474c476ff609eab41ab5dff62be8b23\
-8b45ff6cff5a005a32ff4807fcf7fcf5ff4a15f5e5f5e0ff4d2ce9c7e9c0ff5048d9\
-a1d99bff5668c474c476ff609eab41ab5dff62be8b238b45ff6cff5a005a32ff4807\
-fcf7fcf5ff4a15f5e5f5e0ff4d2ce9c7e9c0ff5048d9a1d99bff5668c474c476ff60\
-9eab41ab5dff62be8b238b45ff66ff6d006d2cff65ff4400441bff0000f0f0f0f0ff\
-0000bdbdbdbdff000063636363ff0000f7f7f7f7ff0000ccccccccff000096969696\
-ff000052525252ff0000f7f7f7f7ff0000ccccccccff000096969696ff0000636363\
-63ff000025252525ff0000f7f7f7f7ff0000d9d9d9d9ff0000bdbdbdbdff00009696\
-9696ff000063636363ff000025252525ff0000f7f7f7f7ff0000d9d9d9d9ff0000bd\
-bdbdbdff000096969696ff000073737373ff000052525252ff000025252525ff0000\
-ffffffffff0000f0f0f0f0ff0000d9d9d9d9ff0000bdbdbdbdff000096969696ff00\
-0073737373ff000052525252ff000025252525ff0000ffffffffff0000f0f0f0f0ff\
-0000d9d9d9d9ff0000bdbdbdbdff000096969696ff000073737373ff000052525252\
-ff000025252525ff000000000000ff1530fefee6ceff1393fdfdae6bff0ef0e6e655\
-0dff1320fefeeddeff1478fdfdbe85ff11c2fdfd8d3cff0dfdd9d94701ff1320fefe\
-eddeff1478fdfdbe85ff11c2fdfd8d3cff0ef0e6e6550dff0dfaa6a63603ff1320fe\
-feeddeff155bfdfdd0a2ff1393fdfdae6bff11c2fdfd8d3cff0ef0e6e6550dff0dfa\
-a6a63603ff1320fefeeddeff155bfdfdd0a2ff1393fdfdae6bff11c2fdfd8d3cff10\
-eaf1f16913ff0dfdd9d94801ff0cf78c8c2d04ff1514fffff5ebff1530fefee6ceff\
-155bfdfdd0a2ff1393fdfdae6bff11c2fdfd8d3cff10eaf1f16913ff0dfdd9d94801\
-ff0cf78c8c2d04ff1514fffff5ebff1530fefee6ceff155bfdfdd0a2ff1393fdfdae\
-6bff11c2fdfd8d3cff10eaf1f16913ff0dfdd9d94801ff0dfaa6a63603ff0cf67f7f\
-2704ff1936fefee8c8ff1379fdfdbb84ff05c5e3e34a33ff1a25fefef0d9ff1873fd\
-fdcc8aff0da4fcfc8d59ff03dad7d7301fff1a25fefef0d9ff1873fdfdcc8aff0da4\
-fcfc8d59ff05c5e3e34a33ff00ffb3b30000ff1a25fefef0d9ff185ffdfdd49eff13\
-79fdfdbb84ff0da4fcfc8d59ff05c5e3e34a33ff00ffb3b30000ff1a25fefef0d9ff\
-185ffdfdd49eff1379fdfdbb84ff0da4fcfc8d59ff07b2efef6548ff03dad7d7301f\
-ff00ff99990000ff1812fffff7ecff1936fefee8c8ff185ffdfdd49eff1379fdfdbb\
-84ff0da4fcfc8d59ff07b2efef6548ff03dad7d7301fff00ff99990000ff1812ffff\
-f7ecff1936fefee8c8ff185ffdfdd49eff1379fdfdbb84ff0da4fcfc8d59ff07b2ef\
-ef6548ff03dad7d7301fff00ffb3b30000ff00ff7f7f0000ff8e44e3a6cee3ffbe99\
-9a6a3d9aff90d3b41f78b4ff4161dfb2df8aff52b8a033a02cff0063fbfb9a99fffe\
-e1e3e31a1cff178ffdfdbf6fff15ffffff7f00ffc62ad6cab2d6ff8e44e3a6cee3ff\
-be999a6a3d9aff2a66ffffff99ff90d3b41f78b4ff4161dfb2df8aff52b8a033a02c\
-ff0063fbfb9a99fffee1e3e31a1cff178ffdfdbf6fff15ffffff7f00ffc62ad6cab2\
-d6ff8e44e3a6cee3ffbe999a6a3d9aff2a66ffffff99ff0fc5b1b15928ff90d3b41f\
-78b4ff4161dfb2df8aff52b8a033a02cff0063fbfb9a99fffee1e3e31a1cff178ffd\
-fdbf6fff15ffffff7f00ffc62ad6cab2d6ff8e44e3a6cee3ff90d3b41f78b4ff4161\
-dfb2df8aff8e44e3a6cee3ff90d3b41f78b4ff4161dfb2df8aff52b8a033a02cff8e\
-44e3a6cee3ff90d3b41f78b4ff4161dfb2df8aff52b8a033a02cff0063fbfb9a99ff\
-8e44e3a6cee3ff90d3b41f78b4ff4161dfb2df8aff52b8a033a02cff0063fbfb9a99\
-fffee1e3e31a1cff8e44e3a6cee3ff90d3b41f78b4ff4161dfb2df8aff52b8a033a0\
-2cff0063fbfb9a99fffee1e3e31a1cff178ffdfdbf6fff8e44e3a6cee3ff90d3b41f\
-78b4ff4161dfb2df8aff52b8a033a02cff0063fbfb9a99fffee1e3e31a1cff178ffd\
-fdbf6fff15ffffff7f00ff8e44e3a6cee3ff90d3b41f78b4ff4161dfb2df8aff52b8\
-a033a02cff0063fbfb9a99fffee1e3e31a1cff178ffdfdbf6fff15ffffff7f00ffc6\
-2ad6cab2d6ff034efbfbb4aeff9235e3b3cde3ff4d29ebccebc5ff034efbfbb4aeff\
-9235e3b3cde3ff4d29ebccebc5ffca1be4decbe4ff034efbfbb4aeff9235e3b3cde3\
-ff4d29ebccebc5ffca1be4decbe4ff1858fefed9a6ff034efbfbb4aeff9235e3b3cd\
-e3ff4d29ebccebc5ffca1be4decbe4ff1858fefed9a6ff2a32ffffffccff034efbfb\
-b4aeff9235e3b3cde3ff4d29ebccebc5ffca1be4decbe4ff1858fefed9a6ff2a32ff\
-ffffccff1c2ce5e5d8bdff034efbfbb4aeff9235e3b3cde3ff4d29ebccebc5ffca1b\
-e4decbe4ff1858fefed9a6ff2a32ffffffccff1c2ce5e5d8bdffe923fdfddaecff03\
-4efbfbb4aeff9235e3b3cde3ff4d29ebccebc5ffca1be4decbe4ff1858fefed9a6ff\
-2a32ffffffccff1c2ce5e5d8bdffe923fdfddaecff0000f2f2f2f2ff6c35e2b3e2cd\
-ff1151fdfdcdacff9b1fe8cbd5e8ff6c35e2b3e2cdff1151fdfdcdacff9b1fe8cbd5\
-e8ffe42bf4f4cae4ff6c35e2b3e2cdff1151fdfdcdacff9b1fe8cbd5e8ffe42bf4f4\
-cae4ff382df5e6f5c9ff6c35e2b3e2cdff1151fdfdcdacff9b1fe8cbd5e8ffe42bf4\
-f4cae4ff382df5e6f5c9ff2351fffff2aeff6c35e2b3e2cdff1151fdfdcdacff9b1f\
-e8cbd5e8ffe42bf4f4cae4ff382df5e6f5c9ff2351fffff2aeff1927f1f1e2ccff6c\
-35e2b3e2cdff1151fdfdcdacff9b1fe8cbd5e8ffe42bf4f4cae4ff382df5e6f5c9ff\
-2351fffff2aeff1927f1f1e2ccff0000ccccccccffe6fd8e8e0152ff4dbf64276419\
-ffe6dcc5c51b7dffe876dede77aeffe53ef1f1b6daffe91dfdfde0efff3b26f5e6f5\
-d0ff3d67e1b8e186ff3fa6bc7fbc41ff44c5924d9221ffe6fd8e8e0152ff44c5924d\
-9221ff4dbf64276419ffe6dcc5c51b7dffe876dede77aeffe53ef1f1b6daffe91dfd\
-fde0efff0000f7f7f7f7ff3b26f5e6f5d0ff3d67e1b8e186ff3fa6bc7fbc41ffe74c\
-e9e9a3c9ff0000f7f7f7f7ff3f81d7a1d76affe4dcd0d01c8bffe53ef1f1b6daff3d\
-67e1b8e186ff48c6ac4dac26ffe4dcd0d01c8bffe53ef1f1b6daff0000f7f7f7f7ff\
-3d67e1b8e186ff48c6ac4dac26ffe6dcc5c51b7dffe74ce9e9a3c9ffe91dfdfde0ef\
-ff3b26f5e6f5d0ff3f81d7a1d76aff44c5924d9221ffe6dcc5c51b7dffe74ce9e9a3\
-c9ffe91dfdfde0efff0000f7f7f7f7ff3b26f5e6f5d0ff3f81d7a1d76aff44c5924d\
-9221ffe6dcc5c51b7dffe876dede77aeffe53ef1f1b6daffe91dfdfde0efff3b26f5\
-e6f5d0ff3d67e1b8e186ff3fa6bc7fbc41ff44c5924d9221ffe6dcc5c51b7dffe876\
-dede77aeffe53ef1f1b6daffe91dfdfde0efff0000f7f7f7f7ff3b26f5e6f5d0ff3d\
-67e1b8e186ff3fa6bc7fbc41ff44c5924d9221ffceff4b40004bff65ff4400441bff\
-cead83762a83ffc757ab9970abffc733cfc2a5cfffd215e8e7d4e8ff4c1ef0d9f0d3\
-ff5044dba6dba0ff587bae5aae61ff61c5781b7837ffceff4b40004bff61c5781b78\
-37ff65ff4400441bffcead83762a83ffc757ab9970abffc733cfc2a5cfffd215e8e7\
-d4e8ff0000f7f7f7f7ff4c1ef0d9f0d3ff5044dba6dba0ff587bae5aae61ffc446c3\
-af8dc3ff0000f7f7f7f7ff525abf7fbf7bffc9a8947b3294ffc733cfc2a5cfff5044\
-dba6dba0ff66ff88008837ffc9a8947b3294ffc733cfc2a5cfff0000f7f7f7f7ff50\
-44dba6dba0ff66ff88008837ffcead83762a83ffc446c3af8dc3ffd215e8e7d4e8ff\
-4c1ef0d9f0d3ff525abf7fbf7bff61c5781b7837ffcead83762a83ffc446c3af8dc3\
-ffd215e8e7d4e8ff0000f7f7f7f7ff4c1ef0d9f0d3ff525abf7fbf7bff61c5781b78\
-37ffcead83762a83ffc757ab9970abffc733cfc2a5cfffd215e8e7d4e8ff4c1ef0d9\
-f0d3ff5044dba6dba0ff587bae5aae61ff61c5781b7837ffcead83762a83ffc757ab\
-9970abffc733cfc2a5cfffd215e8e7d4e8ff0000f7f7f7f7ff4c1ef0d9f0d3ff5044\
-dba6dba0ff587bae5aae61ff61c5781b7837ffbd0bf2ece7f2ff973ddba6bddbff8d\
-c5be2b8cbeffb908f6f1eef6ff9b28e1bdc9e1ff9170cf74a9cfff8ff7b00570b0ff\
-b908f6f1eef6ff9b28e1bdc9e1ff9170cf74a9cfff8dc5be2b8cbeff8ff78d045a8d\
-ffb908f6f1eef6ffa818e6d0d1e6ff973ddba6bddbff9170cf74a9cfff8dc5be2b8c\
-beff8ff78d045a8dffb908f6f1eef6ffa818e6d0d1e6ff973ddba6bddbff9170cf74\
-a9cfff8eb7c03690c0ff8ff7b00570b0ff8ff87b034e7bffe908fffff7fbffbd0bf2\
-ece7f2ffa818e6d0d1e6ff973ddba6bddbff9170cf74a9cfff8eb7c03690c0ff8ff7\
-b00570b0ff8ff87b034e7bffe908fffff7fbffbd0bf2ece7f2ffa818e6d0d1e6ff97\
-3ddba6bddbff9170cf74a9cfff8eb7c03690c0ff8ff7b00570b0ff8ff78d045a8dff\
-8ff958023858ffc80ef0ece2f0ff973ddba6bddbff82d0991c9099ffcf08f7f6eff7\
-ff9b28e1bdc9e1ff8f80cf67a9cfff82fb8a02818affcf08f7f6eff7ff9b28e1bdc9\
-e1ff8f80cf67a9cfff82d0991c9099ff77fc6c016c59ffcf08f7f6eff7ffa818e6d0\
-d1e6ff973ddba6bddbff8f80cf67a9cfff82d0991c9099ff77fc6c016c59ffcf08f7\
-f6eff7ffa818e6d0d1e6ff973ddba6bddbff8f80cf67a9cfff8eb7c03690c0ff82fb\
-8a02818aff76fc64016450ffe908fffff7fbffc80ef0ece2f0ffa818e6d0d1e6ff97\
-3ddba6bddbff8f80cf67a9cfff8eb7c03690c0ff82fb8a02818aff76fc64016450ff\
-e908fffff7fbffc80ef0ece2f0ffa818e6d0d1e6ff973ddba6bddbff8f80cf67a9cf\
-ff8eb7c03690c0ff82fb8a02818aff77fc6c016c59ff75fb46014636ff12ee7f7f3b\
-08ffc3ff4b2d004bff14f6b3b35806ff16e8e0e08214ff179bfdfdb863ff1848fefe\
-e0b6ffa514ebd8daebffb12fd2b2abd2ffb354ac8073acffbdb588542788ff12ee7f\
-7f3b08ffbdb588542788ffc3ff4b2d004bff14f6b3b35806ff16e8e0e08214ff179b\
-fdfdb863ff1848fefee0b6ff0000f7f7f7f7ffa514ebd8daebffb12fd2b2abd2ffb3\
-54ac8073acff17bbf1f1a340ff0000f7f7f7f7ffb245c3998ec3ff11fde6e66101ff\
-179bfdfdb863ffb12fd2b2abd2ffb99b995e3c99ff11fde6e66101ff179bfdfdb863\
-ff0000f7f7f7f7ffb12fd2b2abd2ffb99b995e3c99ff14f6b3b35806ff17bbf1f1a3\
-40ff1848fefee0b6ffa514ebd8daebffb245c3998ec3ffbdb588542788ff14f6b3b3\
-5806ff17bbf1f1a340ff1848fefee0b6ff0000f7f7f7f7ffa514ebd8daebffb245c3\
-998ec3ffbdb588542788ff14f6b3b35806ff16e8e0e08214ff179bfdfdb863ff1848\
-fefee0b6ffa514ebd8daebffb12fd2b2abd2ffb354ac8073acffbdb588542788ff14\
-f6b3b35806ff16e8e0e08214ff179bfdfdb863ff1848fefee0b6ff0000f7f7f7f7ff\
-a514ebd8daebffb12fd2b2abd2ffb354ac8073acffbdb588542788ffbc0eefe7e1ef\
-ffd643c9c994c7ffeadedddd1c77ffb908f6f1eef6ffd329d8d7b5d8ffe48bdfdf65\
-b0ffefe8cece1256ffb908f6f1eef6ffd329d8d7b5d8ffe48bdfdf65b0ffeadedddd\
-1c77ffecff98980043ffb908f6f1eef6ffcc26dad4b9daffd643c9c994c7ffe48bdf\
-df65b0ffeadedddd1c77ffecff98980043ffb908f6f1eef6ffcc26dad4b9daffd643\
-c9c994c7ffe48bdfdf65b0ffe9d1e7e7298affefe8cece1256ffecff9191003fffc3\
-05f9f7f4f9ffbc0eefe7e1efffcc26dad4b9daffd643c9c994c7ffe48bdfdf65b0ff\
-e9d1e7e7298affefe8cece1256ffecff9191003fffc305f9f7f4f9ffbc0eefe7e1ef\
-ffcc26dad4b9daffd643c9c994c7ffe48bdfdf65b0ffe9d1e7e7298affefe8cece12\
-56ffecff98980043fff2ff6767001fffb408f5efedf5ffa825dcbcbddcffb064b175\
-6bb1ffb607f7f2f0f7ffad1ce2cbc9e2ffad3ac89e9ac8ffb680a36a51a3ffb607f7\
-f2f0f7ffad1ce2cbc9e2ffad3ac89e9ac8ffb064b1756bb1ffbcb98f54278fffb607\
-f7f2f0f7ffaa12ebdadaebffa825dcbcbddcffad3ac89e9ac8ffb064b1756bb1ffbc\
-b98f54278fffb607f7f2f0f7ffaa12ebdadaebffa825dcbcbddcffad3ac89e9ac8ff\
-ac53ba807dbaffb680a36a51a3ffbed8864a1486ffbf02fdfcfbfdffb408f5efedf5\
-ffaa12ebdadaebffa825dcbcbddcffad3ac89e9ac8ffac53ba807dbaffb680a36a51\
-a3ffbed8864a1486ffbf02fdfcfbfdffb408f5efedf5ffaa12ebdadaebffa825dcbc\
-bddcffad3ac89e9ac8ffac53ba807dbaffb680a36a51a3ffbcb98f54278fffbfff7d\
-3f007dfff2ff6767001fff96f161053061fff9dcb2b2182bff05a3d6d6604dff0d77\
-f4f4a582ff0f36fdfddbc7ff8e20f0d1e5f0ff8d57de92c5deff8fa7c34393c3ff94\
-ceac2166acfff2ff6767001fff94ceac2166acff96f161053061fff9dcb2b2182bff\
-05a3d6d6604dff0d77f4f4a582ff0f36fdfddbc7ff0000f7f7f7f7ff8e20f0d1e5f0\
-ff8d57de92c5deff8fa7c34393c3ff0c96efef8a62ff0000f7f7f7f7ff8f80cf67a9\
-cffff8ffcaca0020ff0d77f4f4a582ff8d57de92c5deff8ff7b00571b0fff8ffcaca\
-0020ff0d77f4f4a582ff0000f7f7f7f7ff8d57de92c5deff8ff7b00571b0fff9dcb2\
-b2182bff0c96efef8a62ff0f36fdfddbc7ff8e20f0d1e5f0ff8f80cf67a9cfff94ce\
-ac2166acfff9dcb2b2182bff0c96efef8a62ff0f36fdfddbc7ff0000f7f7f7f7ff8e\
-20f0d1e5f0ff8f80cf67a9cfff94ceac2166acfff9dcb2b2182bff05a3d6d6604dff\
-0d77f4f4a582ff0f36fdfddbc7ff8e20f0d1e5f0ff8d57de92c5deff8fa7c34393c3\
-ff94ceac2166acfff9dcb2b2182bff05a3d6d6604dff0d77f4f4a582ff0f36fdfddb\
-c7ff0000f7f7f7f7ff8e20f0d1e5f0ff8d57de92c5deff8fa7c34393c3ff94ceac21\
-66acfff2ff6767001fff00001a1a1a1afff9dcb2b2182bff05a3d6d6604dff0d77f4\
-f4a582ff0f36fdfddbc7ff0000e0e0e0e0ff0000babababaff000087878787ff0000\
-4d4d4d4dfff2ff6767001fff00004d4d4d4dff00001a1a1a1afff9dcb2b2182bff05\
-a3d6d6604dff0d77f4f4a582ff0f36fdfddbc7ff0000ffffffffff0000e0e0e0e0ff\
-0000babababaff000087878787ff0c96efef8a62ff0000ffffffffff000099999999\
-fff8ffcaca0020ff0d77f4f4a582ff0000babababaff000040404040fff8ffcaca00\
-20ff0d77f4f4a582ff0000ffffffffff0000babababaff000040404040fff9dcb2b2\
-182bff0c96efef8a62ff0f36fdfddbc7ff0000e0e0e0e0ff000099999999ff00004d\
-4d4d4dfff9dcb2b2182bff0c96efef8a62ff0f36fdfddbc7ff0000ffffffffff0000\
-e0e0e0e0ff000099999999ff00004d4d4d4dfff9dcb2b2182bff05a3d6d6604dff0d\
-77f4f4a582ff0f36fdfddbc7ff0000e0e0e0e0ff0000babababaff000087878787ff\
-00004d4d4d4dfff9dcb2b2182bff05a3d6d6604dff0d77f4f4a582ff0f36fdfddbc7\
-ff0000ffffffffff0000e0e0e0e0ff0000babababaff000087878787ff00004d4d4d\
-4dff0320fdfde0ddfff45cfafa9fb5ffe3dcc5c51b8aff0d1cfefeebe2fffc48fbfb\
-b4b9ffee93f7f768a1ffe0fdaeae017eff0d1cfefeebe2fffc48fbfbb4b9ffee93f7\
-f768a1ffe3dcc5c51b8affd5fc7a7a0177ff0d1cfefeebe2ff033cfcfcc5c0fff45c\
-fafa9fb5ffee93f7f768a1ffe3dcc5c51b8affd5fc7a7a0177ff0d1cfefeebe2ff03\
-3cfcfcc5c0fff45cfafa9fb5ffee93f7f768a1ffe6c3dddd3497ffe0fdaeae017eff\
-d5fc7a7a0177ff0e0cfffff7f3ff0320fdfde0ddff033cfcfcc5c0fff45cfafa9fb5\
-ffee93f7f768a1ffe6c3dddd3497ffe0fdaeae017effd5fc7a7a0177ff0e0cfffff7\
-f3ff0320fdfde0ddff033cfcfcc5c0fff45cfafa9fb5ffee93f7f768a1ffe6c3dddd\
-3497ffe0fdaeae017effd5fc7a7a0177ffc7ff6a49006afff5ffa5a50026ffa7ab95\
-313695ff02d0d7d73027ff0ab8f4f46d43ff149dfdfdae61ff1e6efefee090ff8818\
-f8e0f3f8ff8a43e9abd9e9ff8f71d174add1ff979db44575b4fff5ffa5a50026ff97\
-9db44575b4ffa7ab95313695ff02d0d7d73027ff0ab8f4f46d43ff149dfdfdae61ff\
-1e6efefee090ff2a40ffffffbfff8818f8e0f3f8ff8a43e9abd9e9ff8f71d174add1\
-ff0da4fcfc8d59ff2a40ffffffbfff8f56db91bfdbfffee1d7d7191cff149dfdfdae\
-61ff8a43e9abd9e9ff91c1b62c7bb6fffee1d7d7191cff149dfdfdae61ff2a40ffff\
-ffbfff8a43e9abd9e9ff91c1b62c7bb6ff02d0d7d73027ff0da4fcfc8d59ff1e6efe\
-fee090ff8818f8e0f3f8ff8f56db91bfdbff979db44575b4ff02d0d7d73027ff0da4\
-fcfc8d59ff1e6efefee090ff2a40ffffffbfff8818f8e0f3f8ff8f56db91bfdbff97\
-9db44575b4ff02d0d7d73027ff0ab8f4f46d43ff149dfdfdae61ff1e6efefee090ff\
-8818f8e0f3f8ff8a43e9abd9e9ff8f71d174add1ff979db44575b4ff02d0d7d73027\
-ff0ab8f4f46d43ff149dfdfdae61ff1e6efefee090ff2a40ffffffbfff8818f8e0f3\
-f8ff8a43e9abd9e9ff8f71d174add1ff979db44575b4fff5ffa5a50026ff6bff6800\
-6837ff02d0d7d73027ff0ab8f4f46d43ff149dfdfdae61ff1f73fefee08bff336aef\
-d9ef8bff3e82d9a6d96aff5379bd66bd63ff67d3981a9850fff5ffa5a50026ff67d3\
-981a9850ff6bff68006837ff02d0d7d73027ff0ab8f4f46d43ff149dfdfdae61ff1f\
-73fefee08bff2a40ffffffbfff336aefd9ef8bff3e82d9a6d96aff5379bd66bd63ff\
-0da4fcfc8d59ff2a40ffffffbfff4288cf91cf60fffee1d7d7191cff149dfdfdae61\
-ff3e82d9a6d96aff62d2961a9641fffee1d7d7191cff149dfdfdae61ff2a40ffffff\
-bfff3e82d9a6d96aff62d2961a9641ff02d0d7d73027ff0da4fcfc8d59ff1f73fefe\
-e08bff336aefd9ef8bff4288cf91cf60ff67d3981a9850ff02d0d7d73027ff0da4fc\
-fc8d59ff1f73fefee08bff2a40ffffffbfff336aefd9ef8bff4288cf91cf60ff67d3\
-981a9850ff02d0d7d73027ff0ab8f4f46d43ff149dfdfdae61ff1f73fefee08bff33\
-6aefd9ef8bff3e82d9a6d96aff5379bd66bd63ff67d3981a9850ff02d0d7d73027ff\
-0ab8f4f46d43ff149dfdfdae61ff1f73fefee08bff2a40ffffffbfff336aefd9ef8b\
-ff3e82d9a6d96aff5379bd66bd63ff67d3981a9850ff0d2cfefee0d2ff098bfcfc92\
-72ff01d3dede2d26ff0d25fefee5d9ff0b6cfcfcae91ff07b3fbfb6a4afffde0cbcb\
-181dff0d25fefee5d9ff0b6cfcfcae91ff07b3fbfb6a4aff01d3dede2d26fffde7a5\
-a50f15ff0d25fefee5d9ff0c5cfcfcbba1ff098bfcfc9272ff07b3fbfb6a4aff01d3\
-dede2d26fffde7a5a50f15ff0d25fefee5d9ff0c5cfcfcbba1ff098bfcfc9272ff07\
-b3fbfb6a4aff03d0efef3b2cfffde0cbcb181dfffbff9999000dff0e0ffffff5f0ff\
-0d2cfefee0d2ff0c5cfcfcbba1ff098bfcfc9272ff07b3fbfb6a4aff03d0efef3b2c\
-fffde0cbcb181dfffbff9999000dff0e0ffffff5f0ff0d2cfefee0d2ff0c5cfcfcbb\
-a1ff098bfcfc9272ff07b3fbfb6a4aff03d0efef3b2cfffde0cbcb181dfffde7a5a5\
-0f15fff9ff6767000dfffee1e4e41a1cff92b2b8377eb8ff5393af4daf4afffee1e4\
-e41a1cff92b2b8377eb8ff5393af4daf4affcf84a3984ea3fffee1e4e41a1cff92b2\
-b8377eb8ff5393af4daf4affcf84a3984ea3ff15ffffff7f00fffee1e4e41a1cff92\
-b2b8377eb8ff5393af4daf4affcf84a3984ea3ff15ffffff7f00ff2accffffff33ff\
-fee1e4e41a1cff92b2b8377eb8ff5393af4daf4affcf84a3984ea3ff15ffffff7f00\
-ff2accffffff33ff0fc1a6a65628fffee1e4e41a1cff92b2b8377eb8ff5393af4daf\
-4affcf84a3984ea3ff15ffffff7f00ff2accffffff33ff0fc1a6a65628ffe879f7f7\
-81bffffee1e4e41a1cff92b2b8377eb8ff5393af4daf4affcf84a3984ea3ff15ffff\
-ff7f00ff2accffffff33ff0fc1a6a65628ffe879f7f781bfff000099999999ff7278\
-c266c2a5ff0b9bfcfc8d62ff9c4dcb8da0cbff7278c266c2a5ff0b9bfcfc8d62ff9c\
-4dcb8da0cbffe466e7e78ac3ff7278c266c2a5ff0b9bfcfc8d62ff9c4dcb8da0cbff\
-e466e7e78ac3ff3a9bd8a6d854ff7278c266c2a5ff0b9bfcfc8d62ff9c4dcb8da0cb\
-ffe466e7e78ac3ff3a9bd8a6d854ff22d0ffffd92fff7278c266c2a5ff0b9bfcfc8d\
-62ff9c4dcb8da0cbffe466e7e78ac3ff3a9bd8a6d854ff22d0ffffd92fff195ae5e5\
-c494ff7278c266c2a5ff0b9bfcfc8d62ff9c4dcb8da0cbffe466e7e78ac3ff3a9bd8\
-a6d854ff22d0ffffd92fff195ae5e5c494ff0000b3b3b3b3ff7854d38dd3c7ffd352\
-bdbc80bdff2a4cffffffb3ffaf25dabebadaff048bfbfb8072ff9064d380b1d3ff16\
-9cfdfdb462ff3a86deb3de69ffe92ffcfccde5ff0000d9d9d9d9ff7854d38dd3c7ff\
-d352bdbc80bdff4d29ebccebc5ff2a4cffffffb3ffaf25dabebadaff048bfbfb8072\
-ff9064d380b1d3ff169cfdfdb462ff3a86deb3de69ffe92ffcfccde5ff0000d9d9d9\
-d9ff7854d38dd3c7ffd352bdbc80bdff4d29ebccebc5ff2590ffffed6fff2a4cffff\
-ffb3ffaf25dabebadaff048bfbfb8072ff9064d380b1d3ff169cfdfdb462ff3a86de\
-b3de69ffe92ffcfccde5ff0000d9d9d9d9ff7854d38dd3c7ff2a4cffffffb3ffaf25\
-dabebadaff7854d38dd3c7ff2a4cffffffb3ffaf25dabebadaff048bfbfb8072ff78\
-54d38dd3c7ff2a4cffffffb3ffaf25dabebadaff048bfbfb8072ff9064d380b1d3ff\
-7854d38dd3c7ff2a4cffffffb3ffaf25dabebadaff048bfbfb8072ff9064d380b1d3\
-ff169cfdfdb462ff7854d38dd3c7ff2a4cffffffb3ffaf25dabebadaff048bfbfb80\
-72ff9064d380b1d3ff169cfdfdb462ff3a86deb3de69ff7854d38dd3c7ff2a4cffff\
-ffb3ffaf25dabebadaff048bfbfb8072ff9064d380b1d3ff169cfdfdb462ff3a86de\
-b3de69ffe92ffcfccde5ff7854d38dd3c7ff2a4cffffffb3ffaf25dabebadaff048b\
-fbfb8072ff9064d380b1d3ff169cfdfdb462ff3a86deb3de69ffe92ffcfccde5ff00\
-00d9d9d9d9ffedfd9e9e0142ffb182a25e4fa2fffab4d5d53e4fff0ab8f4f46d43ff\
-149dfdfdae61ff1f73fefee08bff3160f5e6f598ff4f41ddabdda4ff7278c266c2a5\
-ff8fbbbd3288bdffedfd9e9e0142ff8fbbbd3288bdffb182a25e4fa2fffab4d5d53e\
-4fff0ab8f4f46d43ff149dfdfdae61ff1f73fefee08bff2a40ffffffbfff3160f5e6\
-f598ff4f41ddabdda4ff7278c266c2a5ff0da4fcfc8d59ff2a40ffffffbfff514dd5\
-99d594fffee1d7d7191cff149dfdfdae61ff4f41ddabdda4ff8fc4ba2b83bafffee1\
-d7d7191cff149dfdfdae61ff2a40ffffffbfff4f41ddabdda4ff8fc4ba2b83bafffa\
-b4d5d53e4fff0da4fcfc8d59ff1f73fefee08bff3160f5e6f598ff514dd599d594ff\
-8fbbbd3288bdfffab4d5d53e4fff0da4fcfc8d59ff1f73fefee08bff2a40ffffffbf\
-ff3160f5e6f598ff514dd599d594ff8fbbbd3288bdfffab4d5d53e4fff0ab8f4f46d\
-43ff149dfdfdae61ff1f73fefee08bff3160f5e6f598ff4f41ddabdda4ff7278c266\
-c2a5ff8fbbbd3288bdfffab4d5d53e4fff0ab8f4f46d43ff149dfdfdae61ff1f73fe\
-fee08bff2a40ffffffbfff3160f5e6f598ff4f41ddabdda4ff7278c266c2a5ff8fbb\
-bd3288bdff930ffff0f8ffff1823fafaebd7ff7fffff00ffffff7180ff7fffd4ff7f\
-0ffff0ffffff2a1af5f5f5dcff173affffe4c4ff000000000000ff1931ffffebcdff\
-aaffff0000ffffc0cee28a2be2ff00bea5a52a2aff1763dedeb887ff8067a05f9ea0\
-ff3fffff7fff00ff11dad2d2691eff0bafffff7f50ff9a93ed6495edff2122fffff8\
-dcfff6e7dcdc143cff7fffff00ffffffaaff8b00008bff7fff8b008b8bff1eefb8b8\
-860bff0000a9a9a9a9ff55ff64006400ff0000a9a9a9a9ff276ebdbdb76bffd4ff8b\
-8b008bff3a8e6b556b2fff17ffffff8c00ffc6c0cc9932ccff00ff8b8b0000ff0a79\
-e9e9967aff553dbc8fbc8fffaf8f8b483d8bff7f674f2f4f4fff7f674f2f4f4fff80\
-ffd100ced1ffc7ffd39400d3ffe8ebffff1493ff8affff00bfffff000069696969ff\
-000069696969ff94e1ff1e90ffff00ceb2b22222ff1c0ffffffaf0ff55c08b228b22\
-ffd4ffffff00ffff0000dcdcdcdcffaa07fff8f8ffff23ffffffd700ff1ed9dadaa5\
-20ff000080808080ff55ff80008000ff3bd0ffadff2fff000080808080ff550ffff0\
-fff0ffe996ffff69b4ff008ccdcd5c5cffc2ff824b0082ff2a0ffffffff0ff266af0\
-f0e68cffaa14fae6e6fafff00ffffff0f5ff40fffc7cfc00ff2631fffffacdff893f\
-e6add8e6ff0077f0f08080ff7f1fffe0ffffff2a28fafafad2ff0000d3d3d3d3ff55\
-64ee90ee90ff0000d3d3d3d3fff849ffffb6c1ff0c84ffffa07aff7dd1b220b2aaff\
-8f75fa87cefaff943899778899ff943899778899ff9734deb0c4deff2a1fffffffe0\
-ff55ffff00ff00ff55c0cd32cd32ff1514fafaf0e6ffd4ffffff00ffff00ff808000\
-00ff7180cd66cdaaffaaffcd0000cdffcc98d3ba55d3ffb77cdb9370dbff67a9b33c\
-b371ffb08fee7b68eeff6ffffa00fa9aff7da7d148d1ccffe4e4c7c71585ffaac670\
-191970ff6a09fff5fffaff041effffe4e1ff1a49ffffe4b5ff1951ffffdeadffaaff\
-80000080ff1b17fdfdf5e6ff2aff80808000ff38c08e6b8e23ff1bffffffa500ff0b\
-ffffff4500ffd67bdada70d6ff2648eeeee8aaff5564fb98fb98ff7f43eeafeeeeff\
-f17cdbdb7093ff1a29ffffefd5ff1446ffffdab9ff14b0cdcd853ffff73fffffc0cb\
-ffd446dddda0ddff843be6b0e0e6ffd4ff80800080ff00ffffff0000ff003dbcbc8f\
-8fff9fb5e14169e1ff11dc8b8b4513ff048afafa8072ff139af4f4a460ff67aa8b2e\
-8b57ff1110fffff5eeff0db7a0a0522dff0000c0c0c0c0ff8b6ceb87ceebffaf8fcd\
-6a5acdff943890708090ff943890708090ff0005fffffafaff6affff00ff7fff929b\
-b44682b4ff1854d2d2b48cff7fff80008080ffd41dd8d8bfd8ff06b8ffff6347ff7b\
-b6e040e0d0ffd473eeee82eeff1b44f5f5deb3ff0000ffffffffff0000f5f5f5f5ff\
-2affffffff00ff38c0cd9acd32ff2d43fcf7fcb9ff445bddaddd8eff62b2a331a354\
-ff2a32ffffffccff3e55e6c2e699ff5564c678c679ff63bb84238443ff2a32ffffff\
-ccff3e55e6c2e699ff5564c678c679ff62b2a331a354ff6bff68006837ff2a32ffff\
-ffccff3751f0d9f0a3ff445bddaddd8eff5564c678c679ff62b2a331a354ff6bff68\
-006837ff2a32ffffffccff3751f0d9f0a3ff445bddaddd8eff5564c678c679ff609e\
-ab41ab5dff63bb84238443ff6cff5a005a32ff2a19ffffffe5ff2d43fcf7fcb9ff37\
-51f0d9f0a3ff445bddaddd8eff5564c678c679ff609eab41ab5dff63bb84238443ff\
-6cff5a005a32ff2a19ffffffe5ff2d43fcf7fcb9ff3751f0d9f0a3ff445bddaddd8e\
-ff5564c678c679ff609eab41ab5dff63bb84238443ff6bff68006837ff6eff450045\
-29ff3149f8edf8b1ff7561cd7fcdbbff90c2b82c7fb8ff2a32ffffffccff6342daa1\
-dab4ff84aac441b6c4ff96cba8225ea8ff2a32ffffffccff6342daa1dab4ff84aac4\
-41b6c4ff90c2b82c7fb8ffa4bf94253494ff2a32ffffffccff453ae9c7e9b4ff7561\
-cd7fcdbbff84aac441b6c4ff90c2b82c7fb8ffa4bf94253494ff2a32ffffffccff45\
-3ae9c7e9b4ff7561cd7fcdbbff84aac441b6c4ff8bd8c01d91c0ff96cba8225ea8ff\
-9ee7840c2c84ff2a26ffffffd9ff3149f8edf8b1ff453ae9c7e9b4ff7561cd7fcdbb\
-ff84aac441b6c4ff8bd8c01d91c0ff96cba8225ea8ff9ee7840c2c84ff2a26ffffff\
-d9ff3149f8edf8b1ff453ae9c7e9b4ff7561cd7fcdbbff84aac441b6c4ff8bd8c01d\
-91c0ff96cba8225ea8ffa4bf94253494ff9ee758081d58ff2542fffff7bcff1caffe\
-fec44fff10eed9d95f0eff2a2affffffd4ff1c70fefed98eff16d5fefe9929ff0ffc\
-cccc4c02ff2a2affffffd4ff1c70fefed98eff16d5fefe9929ff10eed9d95f0eff0d\
-f899993404ff2a2affffffd4ff1f6dfefee391ff1caffefec44fff16d5fefe9929ff\
-10eed9d95f0eff0df899993404ff2a2affffffd4ff1f6dfefee391ff1caffefec44f\
-ff16d5fefe9929ff12e9ecec7014ff0ffccccc4c02ff0cf78c8c2d04ff2a19ffffff\
-e5ff2542fffff7bcff1f6dfefee391ff1caffefec44fff16d5fefe9929ff12e9ecec\
-7014ff0ffccccc4c02ff0cf78c8c2d04ff2a19ffffffe5ff2542fffff7bcff1f6dfe\
-fee391ff1caffefec44fff16d5fefe9929ff12e9ecec7014ff0ffccccc4c02ff0df8\
-99993404ff0df066662506ff225fffffeda0ff18b2fefeb24cff05ddf0f03b20ff2a\
-4dffffffb2ff1da2fefecc5cff11c2fdfd8d3cfffee1e3e31a1cff2a4dffffffb2ff\
-1da2fefecc5cff11c2fdfd8d3cff05ddf0f03b20fff6ffbdbd0026ff2a4dffffffb2\
-ff1e88fefed976ff18b2fefeb24cff11c2fdfd8d3cff05ddf0f03b20fff6ffbdbd00\
-26ff2a4dffffffb2ff1e88fefed976ff18b2fefeb24cff11c2fdfd8d3cff07d4fcfc\
-4e2afffee1e3e31a1cfff5ffb1b10026ff2a32ffffffccff225fffffeda0ff1e88fe\
-fed976ff18b2fefeb24cff11c2fdfd8d3cff07d4fcfc4e2afffee1e3e31a1cfff5ff\
-b1b10026ff2a32ffffffccff225fffffeda0ff1e88fefed976ff18b2fefeb24cff11\
-c2fdfd8d3cff07d4fcfc4e2afffee1e3e31a1cfff6ffbdbd0026fff2ff80800026ff\
-930ffff0f8ffff1823fafaebd7ff1724ffffefdbff1724eeeedfccff1724cdcdc0b0\
-ff18228b8b8378ff7fffff00ffffff7180ff7fffd4ff7180ff7fffd4ff7180ee76ee\
-c6ff7180cd66cdaaff71808b458b74ff7f0ffff0ffffff7f0ffff0ffffff7f0feee0\
-eeeeff7f0ecdc1cdcdff7f0e8b838b8bff2a1af5f5f5dcff173affffe4c4ff173aff\
-ffe4c4ff173aeeeed5b7ff163acdcdb79eff173a8b8b7d6bff000000000000ff1931\
-ffffebcdffaaffff0000ffffaaffff0000ffffaaffee0000eeffaaffcd0000cdffaa\
-ff8b00008bffc0cee28a2be2ff00bea5a52a2aff00bfffff4040ff00bfeeee3b3bff\
-00bfcdcd3333ff00be8b8b2323ff1763dedeb887ff1764ffffd39bff1763eeeec591\
-ff1763cdcdaa7dff17638b8b7355ff8067a05f9ea0ff8367ff98f5ffff8366ee8ee5\
-eeff8367cd7ac5cdff83668b53868bff3fffff7fff00ff3fffff7fff00ff3fffee76\
-ee00ff3fffcd66cd00ff3fff8b458b00ff11dad2d2691eff11dbffff7f24ff11dbee\
-ee7621ff11dacdcd661dff11dc8b8b4513ff0bafffff7f50ff07a9ffff7256ff06a9\
-eeee6a50ff06a9cdcd5b45ff06a88b8b3e2fff9a93ed6495edff2122fffff8dcff21\
-22fffff8dcff2223eeeee8cdff2222cdcdc8b1ff23228b8b8878fff6e7dcdc143cff\
-7fffff00ffffff7fffff00ffffff7fffee00eeeeff7fffcd00cdcdff7fff8b008b8b\
-ffaaff8b00008bff7fff8b008b8bff1eefb8b8860bff1ef0ffffb90fff1ef0eeeead\
-0eff1ef0cdcd950cff1ef08b8b6508ff0000a9a9a9a9ff55ff64006400ff0000a9a9\
-a9a9ff276ebdbdb76bffd4ff8b8b008bff3a8e6b556b2fff3a8fffcaff70ff3a8fee\
-bcee68ff3a8fcda2cd5aff3a8f8b6e8b3dff17ffffff8c00ff15ffffff7f00ff15ff\
-eeee7600ff15ffcdcd6600ff15ff8b8b4500ffc6c0cc9932ccffc6c1ffbf3effffc6\
-c0eeb23aeeffc6c0cd9a32cdffc6c08b68228bff00ff8b8b0000ff0a79e9e9967aff\
-553dbc8fbc8fff553effc1ffc1ff553eeeb4eeb4ff553ecd9bcd9bff553e8b698b69\
-ffaf8f8b483d8bff7f674f2f4f4fff7f68ff97ffffff7f67ee8deeeeff7f68cd79cd\
-cdff7f688b528b8bff7f674f2f4f4fff80ffd100ced1ffc7ffd39400d3ffe8ebffff\
-1493ffe8ebffff1493ffe8ebeeee1289ffe8ebcdcd1076ffe7ec8b8b0a50ff8affff\
-00bfffff8affff00bfffff8affee00b2eeff8affcd009acdff8aff8b00688bff0000\
-69696969ff000069696969ff94e1ff1e90ffff94e1ff1e90ffff94e1ee1c86eeff94\
-e1cd1874cdff94e18b104e8bff00ceb2b22222ff00cfffff3030ff00cfeeee2c2cff\
-00cfcdcd2626ff00cf8b8b1a1aff1c0ffffffaf0ff55c08b228b22ffd4ffffff00ff\
-ff0000dcdcdcdcffaa07fff8f8ffff23ffffffd700ff23ffffffd700ff23ffeeeec9\
-00ff23ffcdcdad00ff23ff8b8b7500ff1ed9dadaa520ff1edaffffc125ff1edaeeee\
-b422ff1edacdcd9b1dff1eda8b8b6914ff0000c0c0c0c0ff000000000000ff000003\
-030303ff00001a1a1a1aff0000ffffffffff00001c1c1c1cff00001f1f1f1fff0000\
-21212121ff000024242424ff000026262626ff000029292929ff00002b2b2b2bff00\
-002e2e2e2eff000030303030ff000005050505ff000033333333ff000036363636ff\
-000038383838ff00003b3b3b3bff00003d3d3d3dff000040404040ff000042424242\
-ff000045454545ff000047474747ff00004a4a4a4aff000008080808ff00004d4d4d\
-4dff00004f4f4f4fff000052525252ff000054545454ff000057575757ff00005959\
-5959ff00005c5c5c5cff00005e5e5e5eff000061616161ff000063636363ff00000a\
-0a0a0aff000066666666ff000069696969ff00006b6b6b6bff00006e6e6e6eff0000\
-70707070ff000073737373ff000075757575ff000078787878ff00007a7a7a7aff00\
-007d7d7d7dff00000d0d0d0dff00007f7f7f7fff000082828282ff000085858585ff\
-000087878787ff00008a8a8a8aff00008c8c8c8cff00008f8f8f8fff000091919191\
-ff000094949494ff000096969696ff00000f0f0f0fff000099999999ff00009c9c9c\
-9cff00009e9e9e9eff0000a1a1a1a1ff0000a3a3a3a3ff0000a6a6a6a6ff0000a8a8\
-a8a8ff0000ababababff0000adadadadff0000b0b0b0b0ff000012121212ff0000b3\
-b3b3b3ff0000b5b5b5b5ff0000b8b8b8b8ff0000babababaff0000bdbdbdbdff0000\
-bfbfbfbfff0000c2c2c2c2ff0000c4c4c4c4ff0000c7c7c7c7ff0000c9c9c9c9ff00\
-0014141414ff0000ccccccccff0000cfcfcfcfff0000d1d1d1d1ff0000d4d4d4d4ff\
-0000d6d6d6d6ff0000d9d9d9d9ff0000dbdbdbdbff0000dedededeff0000e0e0e0e0\
-ff0000e3e3e3e3ff000017171717ff0000e5e5e5e5ff0000e8e8e8e8ff0000ebebeb\
-ebff0000ededededff0000f0f0f0f0ff0000f2f2f2f2ff0000f5f5f5f5ff0000f7f7\
-f7f7ff0000fafafafaff0000fcfcfcfcff55ffff00ff00ff55ffff00ff00ff55ffee\
-00ee00ff55ffcd00cd00ff55ff8b008b00ff3bd0ffadff2fff0000c0c0c0c0ff0000\
-00000000ff000003030303ff00001a1a1a1aff0000ffffffffff00001c1c1c1cff00\
-001f1f1f1fff000021212121ff000024242424ff000026262626ff000029292929ff\
-00002b2b2b2bff00002e2e2e2eff000030303030ff000005050505ff000033333333\
-ff000036363636ff000038383838ff00003b3b3b3bff00003d3d3d3dff0000404040\
-40ff000042424242ff000045454545ff000047474747ff00004a4a4a4aff00000808\
-0808ff00004d4d4d4dff00004f4f4f4fff000052525252ff000054545454ff000057\
-575757ff000059595959ff00005c5c5c5cff00005e5e5e5eff000061616161ff0000\
-63636363ff00000a0a0a0aff000066666666ff000069696969ff00006b6b6b6bff00\
-006e6e6e6eff000070707070ff000073737373ff000075757575ff000078787878ff\
-00007a7a7a7aff00007d7d7d7dff00000d0d0d0dff00007f7f7f7fff000082828282\
-ff000085858585ff000087878787ff00008a8a8a8aff00008c8c8c8cff00008f8f8f\
-8fff000091919191ff000094949494ff000096969696ff00000f0f0f0fff00009999\
-9999ff00009c9c9c9cff00009e9e9e9eff0000a1a1a1a1ff0000a3a3a3a3ff0000a6\
-a6a6a6ff0000a8a8a8a8ff0000ababababff0000adadadadff0000b0b0b0b0ff0000\
-12121212ff0000b3b3b3b3ff0000b5b5b5b5ff0000b8b8b8b8ff0000babababaff00\
-00bdbdbdbdff0000bfbfbfbfff0000c2c2c2c2ff0000c4c4c4c4ff0000c7c7c7c7ff\
-0000c9c9c9c9ff000014141414ff0000ccccccccff0000cfcfcfcfff0000d1d1d1d1\
-ff0000d4d4d4d4ff0000d6d6d6d6ff0000d9d9d9d9ff0000dbdbdbdbff0000dedede\
-deff0000e0e0e0e0ff0000e3e3e3e3ff000017171717ff0000e5e5e5e5ff0000e8e8\
-e8e8ff0000ebebebebff0000ededededff0000f0f0f0f0ff0000f2f2f2f2ff0000f5\
-f5f5f5ff0000f7f7f7f7ff0000fafafafaff0000fcfcfcfcff550ffff0fff0ff550f\
-fff0fff0ff550feee0eee0ff550ecdc1cdc1ff550e8b838b83ffe996ffff69b4ffea\
-91ffff6eb4ffeb8deeee6aa7ffec87cdcd6090ffea948b8b3a62ff008ccdcd5c5cff\
-0094ffff6a6aff0094eeee6363ff0095cdcd5555ff00948b8b3a3affc2ff824b0082\
-ff2a00fffffffe002a0ffffffff0ff2a0ffffffff0ff2a0feeeeeee0ff2a0ecdcdcd\
-c1ff2a0e8b8b8b83ff266af0f0e68cff2770fffff68fff2770eeeee685ff276fcdcd\
-c673ff276f8b8b864effaa14fae6e6fafff00ffffff0f5fff00ffffff0f5ffef0fee\
-eee0e5fff00ecdcdc1c5ffef0e8b8b8386ff40fffc7cfc00ff2631fffffacdff2631\
-fffffacdff2532eeeee9bfff2631cdcdc9a5ff27318b8b8970ff893fe6add8e6ff8a\
-40ffbfefffff8a40eeb2dfeeff8a3fcd9ac0cdff89408b68838bff0077f0f08080ff\
-7f1fffe0ffffff7f1fffe0ffffff7f1feed1eeeeff7f1fcdb4cdcdff7f1f8b7a8b8b\
-ff2373eeeedd82ff2374ffffec8bff2373eeeedc82ff2373cdcdbe70ff23738b8b81\
-4cff2a28fafafad2ff0000d3d3d3d3ff5564ee90ee90ff0000d3d3d3d3fff849ffff\
-b6c1fff951ffffaeb9fff851eeeea2adfff950cdcd8c95fff9508b8b5f65ff0c84ff\
-ffa07aff0c84ffffa07aff0b84eeee9572ff0c85cdcd8162ff0c858b8b5742ff7dd1\
-b220b2aaff8f75fa87cefaff8f4fffb0e2ffff8f4feea4d3eeff8e4fcd8db6cdff8f\
-4e8b607b8bffaf8fff8470ffff943899778899ff943899778899ff9734deb0c4deff\
-9735ffcae1ffff9735eebcd2eeff9735cda2b5cdff96358b6e7b8bff2a1fffffffe0\
-ff2a1fffffffe0ff2a1feeeeeed1ff2a1fcdcdcdb4ff2a1f8b8b8b7aff55ffff00ff\
-00ff55c0cd32cd32ff1514fafaf0e6ffd4ffffff00ffffd4ffffff00ffffd4ffeeee\
-00eeffd4ffcdcd00cdffd4ff8b8b008bffefb9b0b03060ffe4cbffff34b3ffe4cbee\
-ee30a7ffe4cccdcd2990ffe4cb8b8b1c62ff7180cd66cdaaffaaffcd0000cdffcc98\
-d3ba55d3ffcb99ffe066ffffcb99eed15feeffcb99cdb452cdffcb9a8b7a378bffb7\
-7cdb9370dbffb77dffab82ffffb77dee9f79eeffb77dcd8968cdffb77c8b5d478bff\
-67a9b33cb371ffb08fee7b68eeff6ffffa00fa9aff7da7d148d1ccffe4e4c7c71585\
-ffaac670191970ff6a09fff5fffaff041effffe4e1ff041effffe4e1ff041eeeeed5\
-d2ff031dcdcdb7b5ff051d8b8b7d7bff1a49ffffe4b5ff1951ffffdeadff1951ffff\
-deadff1952eeeecfa1ff1952cdcdb38bff19528b8b795effaaff80000080ffaaff80\
-000080ff2a00fffffffe001b17fdfdf5e6ff2aff80808000ff38c08e6b8e23ff38c1\
-ffc0ff3eff38c0eeb3ee3aff38c0cd9acd32ff38c08b698b22ff1bffffffa500ff1b\
-ffffffa500ff1bffeeee9a00ff1bffcdcd8500ff1bff8b8b5a00ff0bffffff4500ff\
-0bffffff4500ff0bffeeee4000ff0bffcdcd3700ff0bff8b8b2500ffd67bdada70d6\
-ffd67cffff83faffd67ceeee7ae9ffd67ccdcd69c9ffd57c8b8b4789ff2648eeeee8\
-aaff5564fb98fb98ff5565ff9aff9aff5564ee90ee90ff5564cd7ccd7cff55648b54\
-8b54ff7f43eeafeeeeff7f44ffbbffffff7f44eeaeeeeeff7f44cd96cdcdff7f438b\
-668b8bfff17cdbdb7093fff17dffff82abfff17deeee799ffff17dcdcd6889fff17c\
-8b8b475dff1a29ffffefd5ff1446ffffdab9ff1446ffffdab9ff1345eeeecbadff13\
-45cdcdaf95ff14458b8b7765ff14b0cdcd853ffff73fffffc0cbfff549ffffb5c5ff\
-f549eeeea9b8fff54acdcd919efff5498b8b636cffd446dddda0ddffd444ffffbbff\
-ffd444eeeeaeeeffd444cdcd96cdffd4438b8b668bff843be6b0e0e6ffc4ddf0a020\
-f0ffbfcfff9b30ffffc0cfee912ceeffc0cfcd7d26cdffc0cf8b551a8bffbfaa9966\
-3399ff00ffffff0000ff00ffffff0000ff00ffeeee0000ff00ffcdcd0000ff00ff8b\
-8b0000ff003dbcbc8f8fff003effffc1c1ff003eeeeeb4b4ff003ecdcd9b9bff003e\
-8b8b6969ff9fb5e14169e1ff9fb7ff4876ffff9fb7ee436eeeff9fb6cd3a5fcdff9f\
-b78b27408bff11dc8b8b4513ff048afafa8072ff0996ffff8c69ff0996eeee8262ff\
-0996cdcd7054ff09968b8b4c39ff139af4f4a460ff67aa8b2e8b57ff67abff54ff9f\
-ff67abee4eee94ff67abcd43cd80ff67aa8b2e8b57ff1110fffff5eeff1110fffff5\
-eeff1211eeeee5deff1211cdcdc5bfff12108b8b8682ff0db7a0a0522dff0db8ffff\
-8247ff0db8eeee7942ff0db8cdcd6839ff0db98b8b4726ff0000c0c0c0c0ff8b6ceb\
-87ceebff9078ff87ceffff9078ee7ec0eeff9078cd6ca6cdff91778b4a708bffaf8f\
-cd6a5acdffaf90ff836fffffaf90ee7a67eeffaf90cd6959cdffaf908b473c8bff94\
-3890708090ff9538ffc6e2ffff9538eeb9d3eeff9439cd9fb6cdff95388b6c7b8bff\
-943890708090ff0005fffffafaff0005fffffafaff0005eeeee9e9ff0004cdcdc9c9\
-ff00038b8b8989ff6affff00ff7fff6affff00ff7fff6affee00ee76ff6affcd00cd\
-66ff6aff8b008b45ff929bb44682b4ff929cff63b8ffff929cee5caceeff929ccd4f\
-94cdff939b8b36648bff1854d2d2b48cff14b0ffffa54fff14b0eeee9a49ff14b0cd\
-cd853fff14b08b8b5a2bff7fff80008080ffd41dd8d8bfd8ffd41effffe1ffffd41e\
-eeeed2eeffd41dcdcdb5cdffd41d8b8b7b8bff06b8ffff6347ff06b8ffff6347ff06\
-b8eeee5c42ff06b8cdcd4f39ff06b98b8b3626ff2a00fffffffe007bb6e040e0d0ff\
-81ffff00f5ffff81ffee00e5eeff81ffcd00c5cdff81ff8b00868bffd473eeee82ee\
-ffe3d7d0d02090ffebc1ffff3e96ffebc0eeee3a8cffebc0cdcd3278ffebc08b8b22\
-52ff000080808080ff55ff80008000ff000080808080ff00ff80800000ffd4ff8080\
-0080ff1b44f5f5deb3ff1b45ffffe7baff1b44eeeed8aeff1b44cdcdba96ff1b438b\
-8b7e66ff0000ffffffffff0000f5f5f5f5ff0000bebebebeff55ffff00ff00ff0000\
-bebebebeffefb9b0b03060ffc4ddf0a020f0ff2affffffff00ff2affffffff00ff2a\
-ffeeeeee00ff2affcdcdcd00ff2aff8b8b8b00ff38c0cd9acd32ff";
-fn hex_digit(b: u8) -> u8 {
-    match b {
-        b'0'..=b'9' => b - b'0',
-        b'a'..=b'f' => b - b'a' + 10,
-        _ => 0,
+static COLOR_NAMES_DATA: &[u8] = include_bytes!("color_names.bin");
+static COLOR_RGBA_DATA: &[u8] = include_bytes!("color_rgba.bin");
+struct ColorTables {
+    names: Vec<String>,
+    known: Vec<String>,
+}
+static COLOR_TABLES: std::sync::LazyLock<ColorTables> = std::sync::LazyLock::new(|| {
+    let data = COLOR_NAMES_DATA;
+    let bases_len = u16::from_le_bytes([data[0], data[1]]) as usize;
+    let unit_count = u16::from_le_bytes([data[2], data[3]]) as usize;
+    let known_count = u16::from_le_bytes([data[4], data[5]]) as usize;
+    let other_count = u16::from_le_bytes([data[6], data[7]]) as usize;
+    let mut p = 8usize;
+    let bases = &data[p..p + bases_len];
+    p += bases_len;
+    let counts = &data[p..p + unit_count];
+    p += unit_count;
+    let known = decode_prefix(&data, &mut p, known_count);
+    let other = decode_prefix(&data, &mut p, other_count);
+    let mut names: Vec<String> = Vec::with_capacity(COLOR_COUNT);
+    let mut count_idx = 0usize;
+    for base in bases.split(|&b| b == b'|') {
+        let count = counts[count_idx] as usize;
+        count_idx += 1;
+        if base == b"svg" {
+            for k in &known {
+                let mut s = String::with_capacity(k.len() + 5);
+                s.push_str("/svg/");
+                s.push_str(k);
+                names.push(s);
+            }
+            continue;
+        }
+        let base = std::str::from_utf8(base).unwrap_or("");
+        for idx in brew_index_order(count) {
+            let mut s = String::with_capacity(base.len() + 4);
+            s.push('/');
+            s.push_str(base);
+            s.push('/');
+            push_dec(&mut s, *idx);
+            names.push(s);
+        }
+    }
+    names.extend(other);
+    ColorTables { names, known }
+});
+fn decode_prefix(data: &[u8], p: &mut usize, count: usize) -> Vec<String> {
+    let mut out: Vec<String> = Vec::with_capacity(count);
+    let mut cur = String::new();
+    for _ in 0..count {
+        let prefix = data[*p] as usize;
+        let len = data[*p + 1] as usize;
+        *p += 2;
+        cur.truncate(prefix);
+        for &b in &data[*p..*p + len] {
+            cur.push(b as char);
+        }
+        *p += len;
+        out.push(cur.clone());
+    }
+    out
+}
+fn brew_index_order(count: usize) -> &'static [u8] {
+    const ORDER: [&[u8]; 13] = [
+        &[],
+        &[1],
+        &[1, 2],
+        &[1, 2, 3],
+        &[1, 2, 3, 4],
+        &[1, 2, 3, 4, 5],
+        &[1, 2, 3, 4, 5, 6],
+        &[1, 2, 3, 4, 5, 6, 7],
+        &[1, 2, 3, 4, 5, 6, 7, 8],
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9],
+        &[1, 10, 2, 3, 4, 5, 6, 7, 8, 9],
+        &[1, 10, 11, 2, 3, 4, 5, 6, 7, 8, 9],
+        &[1, 10, 11, 12, 2, 3, 4, 5, 6, 7, 8, 9],
+    ];
+    ORDER.get(count).copied().unwrap_or(&[])
+}
+fn push_dec(out: &mut String, n: u8) {
+    if n >= 10 {
+        out.push((b'0' + n / 10) as char);
+        out.push((b'0' + n % 10) as char);
+    } else {
+        out.push((b'0' + n) as char);
     }
 }
 pub fn color_name(i: usize) -> &'static str {
-    static OFF: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
-    let off = OFF.get_or_init(|| {
-        let mut v = Vec::with_capacity(COLOR_COUNT + 1);
-        v.push(0u32);
-        let bytes = COLOR_NAMES.as_bytes();
-        for (i, &b) in bytes.iter().enumerate() {
-            if b == b'|' {
-                v.push((i + 1) as u32);
-            }
+    COLOR_TABLES.names[i].as_str()
+}
+fn cmp_ci(a: &str, b: &str) -> std::cmp::Ordering {
+    let (ab, bb) = (a.as_bytes(), b.as_bytes());
+    let n = ab.len().min(bb.len());
+    for i in 0..n {
+        let (x, y) = (ab[i].to_ascii_lowercase(), bb[i].to_ascii_lowercase());
+        if x != y {
+            return x.cmp(&y);
         }
-        v
-    });
-    let a = off[i] as usize;
-    let b = off[i + 1] as usize - 1;
-    &COLOR_NAMES[a..b]
+    }
+    ab.len().cmp(&bb.len())
+}
+pub fn svg_known(name: &str) -> bool {
+    if name.eq_ignore_ascii_case("transparent") {
+        return true;
+    }
+    let known = &COLOR_TABLES.known;
+    let mut lo = 0usize;
+    let mut hi = known.len();
+    while lo < hi {
+        let mid = (lo + hi) / 2;
+        match cmp_ci(name, &known[mid]) {
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Less => hi = mid,
+            std::cmp::Ordering::Greater => lo = mid + 1,
+        }
+    }
+    false
 }
 pub fn color_rgba(i: usize) -> [u8; 4] {
-    let h = COLOR_RGBA_HEX.as_bytes();
-    let p = i * 14;
-    let byte = |k: usize| (hex_digit(h[p + k]) << 4) | hex_digit(h[p + k + 1]);
-    [byte(6), byte(8), byte(10), byte(12)]
+    let p = i * 3;
+    let bit = (COLOR_RGBA_DATA[COLOR_COUNT * 3 + (i >> 3)] >> (i & 7)) & 1;
+    [
+        COLOR_RGBA_DATA[p],
+        COLOR_RGBA_DATA[p + 1],
+        COLOR_RGBA_DATA[p + 2],
+        if bit != 0 { 0 } else { 255 },
+    ]
 }

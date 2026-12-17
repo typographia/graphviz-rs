@@ -168,7 +168,7 @@ fn dfs(
                     if dg.nodes[u as usize].block.is_none() && blocks[b as usize].size() > 1 {
                         add_node(dg, &mut blocks[b as usize], b, u);
                     }
-                    blocks[b as usize].members.sort_unstable();
+                    crate::common::sort::sort(&mut blocks[b as usize].members);
                     if is_root && dg.nodes[u as usize].block == Some(b) {
                         bl.insert(0, b);
                     } else {

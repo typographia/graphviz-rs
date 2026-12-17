@@ -273,14 +273,14 @@ pub(crate) fn modularity_clustering(
     let deepest = *path.last().unwrap();
     let nclusters = deepest.n as i32;
     let modularity = deepest.modularity;
-    let mut u: Vec<f64> = deepest.matching.iter().map(|&v| v as f64).collect();
+    let mut u: Vec<f64> = deepest.matching.iter().map_collect(|&v| v as f64);
     for idx in (0..path.len() - 1).rev() {
         let p = path[idx].p.as_ref().expect("parent prolongation");
         let mut v = vec![0.0f64; p.m];
         p.multiply_vector(&u, &mut v);
         u = v;
     }
-    let assignment: Vec<i32> = u.iter().map(|&v| v as i32).collect();
+    let assignment: Vec<i32> = u.iter().map_collect(|&v| v as i32);
     (nclusters, assignment, modularity)
 }
 struct MqGrid {
@@ -566,13 +566,14 @@ pub(crate) fn mq_clustering(a0: &Matrix, maxcluster: i32) -> (i32, Vec<i32>, f64
     let deepest = *path.last().unwrap();
     let nclusters = deepest.n as i32;
     let mq = deepest.mq;
-    let mut u: Vec<f64> = deepest.matching.iter().map(|&v| v as f64).collect();
+    let mut u: Vec<f64> = deepest.matching.iter().map_collect(|&v| v as f64);
     for idx in (0..path.len() - 1).rev() {
         let p = path[idx].p.as_ref().expect("parent prolongation");
         let mut v = vec![0.0f64; p.m];
         p.multiply_vector(&u, &mut v);
         u = v;
     }
-    let assignment: Vec<i32> = u.iter().map(|&v| v as i32).collect();
+    let assignment: Vec<i32> = u.iter().map_collect(|&v| v as i32);
     (nclusters, assignment, mq)
 }
+use crate::common::iter::IteratorExt as _;

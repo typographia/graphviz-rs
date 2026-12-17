@@ -125,9 +125,9 @@ pub fn patchwork_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layout
         size: [side, side],
     };
     tree::layout_tree(&mut arena)?;
-    let mut geo: Vec<NodeGeo> = (0..n_nodes).map(|_| NodeGeo::new()).collect();
+    let mut geo: Vec<NodeGeo> = (0..n_nodes).map_collect(|_| NodeGeo::new());
     let mut bbs: Vec<Option<Boxf>> = vec![None; graphs.paths.len()];
-    let mut inits: Vec<Option<tree::NodeInit>> = (0..n_nodes).map(|_| None).collect();
+    let mut inits: Vec<Option<tree::NodeInit>> = (0..n_nodes).map_collect(|_| None);
     tree::walk_tree(
         g,
         &arena,
@@ -191,45 +191,38 @@ fn build_post_state(
             .paths
             .iter()
             .enumerate()
-            .map(|(gi, _)| GraphPost {
+            .map_collect(|(gi, _)| GraphPost {
                 children: graphs.children[gi].clone(),
                 bb: bbs[gi].unwrap_or_default(),
                 label: None,
                 label_pos: 0,
                 border: [(0.0, 0.0); 4],
-            })
-            .collect(),
-        nodes: (0..n_nodes)
-            .map(|id| NodePost {
-                coord: geo[id].coord,
-                xlabel: inits[id]
-                    .as_ref()
-                    .and_then(|ini| ini.xlabel.as_ref())
-                    .map(|xl| LabelPost {
-                        text: xl.text.clone(),
-                        pos: xl.pos,
-                        dimen: xl.dimen,
-                        set: false,
-                    }),
-                width_in: inits[id].as_ref().map(|i| i.poly_w).unwrap_or(0.0),
-                height_in: inits[id].as_ref().map(|i| i.poly_h).unwrap_or(0.0),
-            })
-            .collect(),
-        edges: g
-            .edges
-            .iter()
-            .map(|e| {
-                let (tail, head) = (e.tail, e.head);
-                EdgePost {
-                    spl: None,
-                    tail_name: g.node(tail).name.clone(),
-                    head_name: g.node(head).name.clone(),
-                    tail_node: tail,
-                    head_node: head,
-                    ..EdgePost::default()
-                }
-            })
-            .collect(),
+            }),
+        nodes: (0..n_nodes).map_collect(|id| NodePost {
+            coord: geo[id].coord,
+            xlabel: inits[id]
+                .as_ref()
+                .and_then(|ini| ini.xlabel.as_ref())
+                .map(|xl| LabelPost {
+                    text: xl.text.clone(),
+                    pos: xl.pos,
+                    dimen: xl.dimen,
+                    set: false,
+                }),
+            width_in: inits[id].as_ref().map(|i| i.poly_w).unwrap_or(0.0),
+            height_in: inits[id].as_ref().map(|i| i.poly_h).unwrap_or(0.0),
+        }),
+        edges: g.edges.iter().map_collect(|e| {
+            let (tail, head) = (e.tail, e.head);
+            EdgePost {
+                spl: None,
+                tail_name: g.node(tail).name.clone(),
+                head_name: g.node(head).name.clone(),
+                tail_node: tail,
+                head_node: head,
+                ..EdgePost::default()
+            }
+        }),
         rankdir: 0,
         state_gvsplines: false,
         concentrate: false,
@@ -273,13 +266,11 @@ fn attach_rows(
     g.layout.bb = st.graphs[0].bb;
     g.layout.has_labels = st.has_labels;
     g.layout.cluster_paths = graphs.paths[1..].to_vec();
-    g.layout.clusters = (1..st.graphs.len())
-        .map(|gi| crate::cgraph::model::ClusterGeom {
-            bb: st.graphs[gi].bb,
-            label_pos: st.graphs[gi].label.as_ref().map(|l| l.pos),
-            label_dimen: st.graphs[gi].label.as_ref().map(|l| l.dimen),
-        })
-        .collect();
+    g.layout.clusters = (1..st.graphs.len()).map_collect(|gi| crate::cgraph::model::ClusterGeom {
+        bb: st.graphs[gi].bb,
+        label_pos: st.graphs[gi].label.as_ref().map(|l| l.pos),
+        label_dimen: st.graphs[gi].label.as_ref().map(|l| l.dimen),
+    });
     if let Some(l) = &st.graphs[0].label {
         g.layout.root_label_pos = Some(l.pos);
         g.layout.root_label_dimen = Some(l.dimen);
@@ -314,3 +305,4 @@ fn attach_rows(
     }
     Ok(())
 }
+use crate::common::iter::IteratorExt as _;

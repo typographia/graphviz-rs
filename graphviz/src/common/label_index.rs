@@ -94,7 +94,7 @@ impl Node {
         Node {
             count: 0,
             level: -1,
-            branch: (0..NODECARD).map(|_| Branch::init()).collect(),
+            branch: (0..NODECARD).map_collect(|_| Branch::init()),
         }
     }
     fn cover(&self) -> LRect {
@@ -408,3 +408,4 @@ fn search_node(n: &Node, rect: &LRect, out: &mut Vec<usize>) {
         }
     }
 }
+use crate::common::iter::IteratorExt as _;

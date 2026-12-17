@@ -101,7 +101,7 @@ pub(crate) fn find_ccomp(dg: &mut DerivedGraph, counter: &mut usize) -> (Vec<Com
     *counter += c_cnt;
     let mut c2 = c_cnt;
     for c in comps.iter_mut() {
-        c.members.sort_unstable();
+        crate::common::sort::sort(&mut c.members);
         c2 -= 1;
     }
     if c2 != 0 {

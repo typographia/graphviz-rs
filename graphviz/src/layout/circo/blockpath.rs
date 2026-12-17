@@ -18,10 +18,10 @@ impl ScopeAdj {
             inn[de.head as usize].push((e, de.tail));
         }
         for l in out.iter_mut() {
-            l.sort_unstable_by_key(|&(e, other)| (other, e));
+            crate::common::sort::sort_by_key(&mut *l, &mut |&(e, other)| (other, e));
         }
         for l in inn.iter_mut() {
-            l.sort_unstable_by_key(|&(e, other)| (other, e));
+            crate::common::sort::sort_by_key(&mut *l, &mut |&(e, other)| (other, e));
         }
         ScopeAdj { out, inn }
     }
@@ -151,10 +151,10 @@ impl CloneWork {
             inn[h as usize].push((i as u32, t));
         }
         for l in out.iter_mut() {
-            l.sort_unstable_by_key(|&(e, other)| (other, e));
+            crate::common::sort::sort_by_key(&mut *l, &mut |&(e, other)| (other, e));
         }
         for l in inn.iter_mut() {
-            l.sort_unstable_by_key(|&(e, other)| (other, e));
+            crate::common::sort::sort_by_key(&mut *l, &mut |&(e, other)| (other, e));
         }
         CloneWork {
             deg,
@@ -192,7 +192,7 @@ impl CloneWork {
             .iter()
             .map(|&(e, h)| (e, h, true))
             .chain(self.inn[k as usize].iter().map(|&(e, t)| (e, t, false)))
-            .collect();
+            .collect_vec();
         for (e, other, is_out) in incident {
             if is_out {
                 self.out[k as usize].clear();
@@ -209,7 +209,7 @@ fn remove_pair_edges(dg: &mut Derived, members: &[u32], block_edges: &[u32]) -> 
         crate::common::fxhash::FxHashSet::default();
     let mut g = CloneWork::new(dg, members, block_edges);
     let node_count = members.len() as i32;
-    let mut dl: Vec<u32> = (0..members.len() as u32).collect();
+    let mut dl: Vec<u32> = (0..members.len() as u32).collect_vec();
     sort_deglist(&mut dl, &g.deg);
     let mut counter = 0;
     while counter < node_count - 3 {
@@ -234,8 +234,7 @@ fn remove_pair_edges(dg: &mut Derived, members: &[u32], block_edges: &[u32]) -> 
     block_edges
         .iter()
         .copied()
-        .filter(|e| !skel_deleted.contains(e))
-        .collect()
+        .filter_collect(|e| !skel_deleted.contains(e))
 }
 fn sort_deglist(dl: &mut [u32], deg: &[i32]) {
     glibc_qsort::glibc_qsort(dl, |a: &u32, b: &u32| {
@@ -536,7 +535,7 @@ fn count_all_crossings(
     for &n in list {
         for (e, _) in scope.fst_edge(n) {
             if dg.edges[e as usize].order > 0 {
-                for &ep in open.iter().copied().collect::<Vec<u32>>().iter() {
+                for &ep in open.iter().copied_collect().iter() {
                     let epd = &dg.edges[ep as usize];
                     if epd.order > dg.edges[e as usize].order && epd.head != n && epd.tail != n {
                         crossings += 1;
@@ -565,7 +564,7 @@ fn reduce(
     let mut crossings = *cnt;
     let mut list = list;
     for &curnode in members {
-        let edges: Vec<u32> = scope.fst_edge(curnode).map(|(e, _)| e).collect();
+        let edges: Vec<u32> = scope.fst_edge(curnode).map_collect(|(e, _)| e);
         for e in edges {
             let ed = &dg.edges[e as usize];
             let neighbor = if ed.tail == curnode { ed.head } else { ed.tail };
@@ -610,3 +609,4 @@ fn reduce_edge_crossings(
     }
     list
 }
+use crate::common::iter::IteratorExt as _;

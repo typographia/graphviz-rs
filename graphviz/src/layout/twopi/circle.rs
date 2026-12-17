@@ -1,5 +1,7 @@
 //! The twopi radial math — `lib/twopigen/circle.c` (343 lines) behind the
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
+#[cfg(test)]
+use crate::common::iter::IteratorExt as _;
 use crate::common::strconv::c_strtod;
 use crate::layout::{DiagLevel, LayoutFailure};
 pub(crate) const UNSET: f64 = 10.00;
@@ -50,11 +52,11 @@ impl Comp {
         let mut adj: Vec<Vec<(usize, usize)>> = Vec::with_capacity(n);
         for i in 0..n {
             let mut row: Vec<(usize, usize)> = Vec::new();
-            out[i].sort_by_key(|a| (a.2, a.1));
+            crate::common::sort::sort_by_key(&mut out[i], &mut |a| (a.2, a.1));
             for &(_, seq, hi) in &out[i] {
                 row.push((hi, seq));
             }
-            inn[i].sort_by_key(|a| (a.2, a.1));
+            crate::common::sort::sort_by_key(&mut inn[i], &mut |a| (a.2, a.1));
             for &(_, seq, ti) in &inn[i] {
                 row.push((ti, seq));
             }
@@ -397,17 +399,14 @@ mod tests {
         let mut g =
             crate::cgraph::parser::parse_dot("graph { a -- b -- c -- d; x -- y -- z -- x }")
                 .unwrap();
-        let nodes: Vec<NodeId> = (0..7).collect();
+        let nodes: Vec<NodeId> = (0..7).collect_vec();
         let edges: Vec<(usize, NodeId, NodeId)> = g
             .edges
             .iter()
             .enumerate()
-            .map(|(i, e)| (i, e.tail, e.head))
-            .collect();
+            .map_collect(|(i, e)| (i, e.tail, e.head));
         let comp = Comp::new(&nodes, &edges);
-        let mut rad: Vec<Radial> = (0..g.iter_nodes().count())
-            .map(|_| Radial::default())
-            .collect();
+        let mut rad: Vec<Radial> = (0..g.iter_nodes().count()).map_collect(|_| Radial::default());
         init_layout(&comp, &mut rad);
         find_center_node(&comp, &mut rad);
         let mut id = |n: &str| g.lookup_node(&[], n).unwrap();

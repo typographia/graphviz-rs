@@ -278,7 +278,7 @@ linethick = 0; oldlinethick = linethick\n\
         );
     }
     fn bezier(&mut self, pts: &[Pt]) {
-        let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, false)).collect();
+        let pts: Vec<Pt> = pts.iter().map_collect(|p| self.page.ptf(*p, false));
         self.out.extend_from_slice(
             format!("move to ({}, {})", fmt_f(pts[0].0, 0), fmt_f(pts[0].1, 0)).as_bytes(),
         );
@@ -299,7 +299,7 @@ linethick = 0; oldlinethick = linethick\n\
         self.out.push(b'\n');
     }
     fn ptarray(&mut self, pts: &[Pt], close: bool) {
-        let pts: Vec<Pt> = pts.iter().map(|p| self.page.ptf(*p, false)).collect();
+        let pts: Vec<Pt> = pts.iter().map_collect(|p| self.page.ptf(*p, false));
         for (i, p) in pts.iter().enumerate() {
             if i == 0 {
                 let _ = std::io::Write::write_fmt(
@@ -324,3 +324,4 @@ linethick = 0; oldlinethick = linethick\n\
 fn bezier_point(v: &[Pt; 4], t: f64) -> Pt {
     crate::render::bezier_at(v, t)
 }
+use crate::common::iter::IteratorExt as _;

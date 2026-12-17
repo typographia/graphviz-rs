@@ -165,7 +165,7 @@ fn layout_tree_rec(arena: &mut Vec<TreeNode>, ti: usize) -> Result<(), LayoutFai
     debug_assert_eq!(order.len(), nc);
     let cmp = nodecmp(arena);
     glibc_qsort(&mut order, cmp);
-    let areas_sorted: Vec<f64> = order.iter().map(|&ix| arena[ix].area).collect();
+    let areas_sorted: Vec<f64> = order.iter().map_collect(|&ix| arena[ix].area);
     let h = arena[ti].r.size[1];
     let w = arena[ti].r.size[0];
     let delta = h - w;
@@ -396,3 +396,4 @@ fn common_init_node_state(
         poly: vertices_declared.then_some(info),
     })
 }
+use crate::common::iter::IteratorExt as _;

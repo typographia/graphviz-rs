@@ -317,19 +317,19 @@ impl Job {
     pub fn render(&self, g: &mut Graph, w: &mut dyn io::Write) -> io::Result<()> {
         let (known, kind, truecolor, no_white_bg) = match self.format {
             Format::Svg | Format::SvgInline | Format::Svgz => (
-                Some(crate::rich::color::KNOWN_COLORS),
+                Some(crate::rich::color::KnownColors::Svg),
                 crate::rich::color::ColorKind::RgbaByte,
                 true,
                 false,
             ),
             Format::Fig => (
-                Some(crate::rich::color::FIG_KNOWN_COLORS),
+                Some(crate::rich::color::KnownColors::Fig),
                 crate::rich::color::ColorKind::RgbaByte,
                 false,
                 false,
             ),
             Format::Pov => (
-                Some(crate::rich::color::POV_KNOWN_COLORS),
+                Some(crate::rich::color::KnownColors::Pov),
                 crate::rich::color::ColorKind::RgbaByte,
                 true,
                 true,

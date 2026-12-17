@@ -86,8 +86,7 @@ pub fn compute_apsp_artificial_weights(graph: &mut [VtxData], n: usize) -> Vec<V
             graph
                 .iter()
                 .take(n)
-                .map(|r| r.ewgts.clone().expect("row ewgts"))
-                .collect()
+                .map_collect(|r| r.ewgts.clone().expect("row ewgts"))
         })
         .unwrap_or_default();
     let old_weights = if saved.is_empty() {
@@ -129,3 +128,4 @@ pub fn quicksort_place(place: &[f64], ordering: &mut [i32]) {
         }
     });
 }
+use crate::common::iter::IteratorExt as _;

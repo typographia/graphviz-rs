@@ -283,18 +283,17 @@ fn get_metrics_for_font_variant(
     family_metrics: &'static FontFamilyMetrics,
     bold: bool,
     italic: bool,
-) -> &'static [i16; 128] {
-    if bold && italic {
-        &family_metrics.widths_bold_italic
-    } else if bold {
-        &family_metrics.widths_bold
-    } else if italic {
-        &family_metrics.widths_italic
-    } else {
-        &family_metrics.widths_regular
-    }
+) -> (&'static [i16], usize) {
+    let idx = usize::from(bold) + 2 * usize::from(italic);
+    let widths = match (bold, italic) {
+        (true, true) => family_metrics.widths_bold_italic,
+        (true, false) => family_metrics.widths_bold,
+        (false, true) => family_metrics.widths_italic,
+        (false, false) => family_metrics.widths_regular,
+    };
+    (widths, usize::from(family_metrics.width_base[idx]))
 }
-fn estimate_character_width_canonical(variant_metrics: &[i16; 128], character: u32) -> u16 {
+fn estimate_character_width_canonical(variant_metrics: (&[i16], usize), character: u32) -> u16 {
     let character = if character >= 128 {
         if crate::common::once("width-non-ascii") {
             crate::common::warn_stderr(&format!(
@@ -305,7 +304,13 @@ fn estimate_character_width_canonical(variant_metrics: &[i16; 128], character: u
     } else {
         character
     };
-    let width = variant_metrics[usize::try_from(character).expect("character < 128")];
+    let (metrics, base) = variant_metrics;
+    let idx = usize::try_from(character).expect("character < 128");
+    let width = if idx >= base && idx - base < metrics.len() {
+        metrics[idx - base]
+    } else {
+        -1
+    };
     if width == -1 {
         if crate::common::once("width-ascii") {
             crate::common::warn_stderr(&format!(

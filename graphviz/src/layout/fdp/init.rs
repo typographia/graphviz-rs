@@ -117,7 +117,7 @@ pub(crate) fn fdp_init_node_edge(
     st.label = Vec::new();
     st.shape_name = Vec::new();
     st.node_shape = Vec::new();
-    let ids: Vec<NodeId> = g.iter_nodes().map(|(id, _)| id).collect();
+    let ids: Vec<NodeId> = g.iter_nodes().map_collect(|(id, _)| id);
     let mut rows: Vec<(NodeId, NodeRow)> = Vec::new();
     let graph_font = g
         .attr(&[], AttrCat::Graph, "fontname")
@@ -261,3 +261,4 @@ fn init_node(g: &mut Graph, id: NodeId, ctx: &mut LayoutCtx, st: &Fdp) -> NodeRo
         shape_name: g.node(id).attrs.get("shape").unwrap_or("").to_string(),
     }
 }
+use crate::common::iter::IteratorExt as _;

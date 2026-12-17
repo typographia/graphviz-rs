@@ -149,7 +149,7 @@ fn scan(
 ) -> Vec<Component> {
     let mut components: Vec<Component> = Vec::new();
     let pfx = prefix(pfx);
-    let nodes: Vec<NodeId> = g.iter_local_nodes(gi).map(|(id, _)| id).collect();
+    let nodes: Vec<NodeId> = g.iter_local_nodes(gi).map_collect(|(id, _)| id);
     let idx = WalkIndex::build(g, gi);
     if let Some(is_pinned) = pin {
         for &n in &nodes {
@@ -225,13 +225,10 @@ pub fn node_induce(
     }
     let mut count = 0usize;
     for &n in members {
-        let outs: Vec<(NodeId, String)> = ei[off[n]..off[n + 1]]
-            .iter()
-            .map(|&i| {
-                let e = &g.subgraph(edgeset).edges[i];
-                (e.head, e.key.clone())
-            })
-            .collect();
+        let outs: Vec<(NodeId, String)> = ei[off[n]..off[n + 1]].iter().map_collect(|&i| {
+            let e = &g.subgraph(edgeset).edges[i];
+            (e.head, e.key.clone())
+        });
         for (head, key) in outs {
             let head_key = g.node_key(head);
             if !g.subgraph(target).nodes.contains_key(&head_key) {
@@ -267,11 +264,10 @@ fn project_g(
     let members: Vec<NodeId> = g
         .iter_local_nodes(subg)
         .map(|(id, _)| id)
-        .filter(|&id| {
+        .filter_collect(|&id| {
             let nm = g.node_key(id);
             g.subgraph(comp).nodes.contains_key(&nm)
-        })
-        .collect();
+        });
     if !members.is_empty() {
         let i = g.open_subgraph(comp, Some(&name));
         let mut path = comp.to_vec();
@@ -287,7 +283,7 @@ fn project_g(
         proj = Some(path);
     }
     if let Some(ref path) = proj {
-        let ordered: Vec<NodeId> = g.iter_local_nodes(path).map(|(id, _)| id).collect();
+        let ordered: Vec<NodeId> = g.iter_local_nodes(path).map_collect(|(id, _)| id);
         node_induce(g, path, &ordered, Some(subg));
         g.copy_own_attrs(subg, path);
         if is_cluster(g, path) {
@@ -327,7 +323,7 @@ pub fn build_component(
     let sub = g.open_subgraph(&[], Some(&name));
     let path = vec![sub];
     let mut ordered = members.to_vec();
-    ordered.sort_unstable();
+    crate::common::sort::sort(&mut ordered);
     for &id in &ordered {
         g.install_node(&path, id);
     }
@@ -339,8 +335,8 @@ pub fn build_component(
     ComponentView { path, clusters }
 }
 pub fn delete_components(g: &mut Graph, views: &[ComponentView]) {
-    let mut ixs: Vec<usize> = views.iter().map(|v| v.path[0]).collect();
-    ixs.sort_unstable();
+    let mut ixs: Vec<usize> = views.iter().map_collect(|v| v.path[0]);
+    crate::common::sort::sort(&mut ixs);
     for i in ixs.into_iter().rev() {
         g.subgraphs.remove(i);
     }
@@ -410,9 +406,8 @@ pub fn cccomps(g: &Graph, warn: &mut impl FnMut(String)) -> Vec<CcComponent> {
     let mut dedges: Vec<(usize, usize)> = Vec::new();
     for (id, _) in g.iter_nodes() {
         let mut out: Vec<usize> = (0..g.subgraph(&[]).edges.len())
-            .filter(|&e| g.subgraph(&[]).edges[e].tail == id)
-            .collect();
-        out.sort_by_key(|&e| (g.subgraph(&[]).edges[e].head, e));
+            .filter_collect(|&e| g.subgraph(&[]).edges[e].tail == id);
+        crate::common::sort::sort_by_key(&mut out, &mut |&e| (g.subgraph(&[]).edges[e].head, e));
         for e in out {
             let hd = owner[g.subgraph(&[]).edges[e].head].expect("every node is derived");
             let tl = owner[id].expect("every node is derived");
@@ -431,7 +426,7 @@ pub fn cccomps(g: &Graph, warn: &mut impl FnMut(String)) -> Vec<CcComponent> {
         adj[b].push((a, ei));
     }
     for list in adj.iter_mut() {
-        list.sort_unstable_by_key(|&(other, e)| (other, e));
+        crate::common::sort::sort_by_key(&mut *list, &mut |&(other, e)| (other, e));
     }
     let mut marked = vec![false; dnodes.len()];
     let mut comps: Vec<CcComponent> = Vec::new();
@@ -464,3 +459,4 @@ pub fn cccomps(g: &Graph, warn: &mut impl FnMut(String)) -> Vec<CcComponent> {
     }
     comps
 }
+use crate::common::iter::IteratorExt as _;

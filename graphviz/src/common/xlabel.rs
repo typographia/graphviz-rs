@@ -72,26 +72,25 @@ pub fn hilbert_candidate_order(
     bb: ((f64, f64), (f64, f64)),
 ) -> std::io::Result<CandidateSource> {
     let order = xlhorder(((bb.0.0, bb.0.1), (bb.1.0, bb.1.1)));
-    let mut keyed: Vec<(u32, usize)> = items
-        .iter()
-        .map(|(pos, sz, lsz)| {
-            let r = objplpmks(*pos, *sz, *lsz);
-            let x = r.b[0] + (r.b[2] - r.b[0]) / 2.0;
-            let y = r.b[1] + (r.b[3] - r.b[1]) / 2.0;
-            if !(x >= i32::MIN as f64 && x <= i32::MAX as f64) {
-                xl_center_int_range_abort("x", "xlabels.c:513");
-            }
-            if !(y >= i32::MIN as f64 && y <= i32::MAX as f64) {
-                xl_center_int_range_abort("y", "xlabels.c:514");
-            }
-            (hd_hil_s_from_xy((x as i32, y as i32), order), 0usize)
-        })
-        .collect();
+    let mut keyed: Vec<(u32, usize)> = items.iter().map_collect(|(pos, sz, lsz)| {
+        let r = objplpmks(*pos, *sz, *lsz);
+        let x = r.b[0] + (r.b[2] - r.b[0]) / 2.0;
+        let y = r.b[1] + (r.b[3] - r.b[1]) / 2.0;
+        if !(x >= i32::MIN as f64 && x <= i32::MAX as f64) {
+            xl_center_int_range_abort("x", "xlabels.c:513");
+        }
+        if !(y >= i32::MIN as f64 && y <= i32::MAX as f64) {
+            xl_center_int_range_abort("y", "xlabels.c:514");
+        }
+        (hd_hil_s_from_xy((x as i32, y as i32), order), 0usize)
+    });
     for (i, entry) in keyed.iter_mut().enumerate() {
         entry.1 = i;
     }
     let mut insert_order = keyed.clone();
-    insert_order.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
+    crate::common::sort::sort_by(&mut insert_order, &mut |a, b| {
+        a.0.cmp(&b.0).then(b.1.cmp(&a.1))
+    });
     const NODECARD: usize = 64;
     if items.len() > NODECARD {
         let mut idx = crate::common::label_index::LabelIndex::new();
@@ -102,9 +101,9 @@ pub fn hilbert_candidate_order(
         }
         return Ok(CandidateSource::Index(Box::new(idx)));
     }
-    keyed.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+    crate::common::sort::sort_by(&mut keyed, &mut |a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
     Ok(CandidateSource::Order(
-        keyed.into_iter().map(|(_, i)| i).collect(),
+        keyed.into_iter().map_collect(|(_, i)| i),
     ))
 }
 pub enum CandidateSource {
@@ -195,7 +194,9 @@ fn xlintersections(
                     candidates.push(i);
                 }
             }
-            candidates.sort_by_key(|&i| order.iter().position(|&c| c == i).expect("candidate"));
+            crate::common::sort::sort_by_key(&mut candidates, &mut |&i| {
+                order.iter().position(|&c| c == i).expect("candidate")
+            });
             candidates
         }
         CandidateSource::Index(idx) => idx.search(&crate::common::label_index::LRect { b: rect.b }),
@@ -499,3 +500,4 @@ pub fn place_labels(
     }
     r
 }
+use crate::common::iter::IteratorExt as _;

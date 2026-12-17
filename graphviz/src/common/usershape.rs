@@ -1,5 +1,6 @@
 //! `gvusershape.c`'s size half: the `imagetype` sniff refines to a format
 use crate::cgraph::model::{AttrCat, Graph};
+use crate::common::iter::IteratorExt as _;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Png,
@@ -179,7 +180,7 @@ fn scan_len(value: &str) -> Option<f64> {
         .chars()
         .take(2)
         .take_while(|c| !c.is_ascii_whitespace())
-        .collect();
+        .collect_string();
     if unit.is_empty() {
         Some(svg_units_convert(n, "pt"))
     } else {
@@ -322,7 +323,7 @@ fn ps_size(bytes: &[u8], us: &mut Size) {
             .split_ascii_whitespace()
             .take(4)
             .map_while(|t| t.parse::<i32>().ok())
-            .collect();
+            .collect_vec();
         if nums.len() == 4 {
             us.w = nums[2] - nums[0];
             us.h = nums[3] - nums[1];

@@ -1,5 +1,6 @@
 //! `lib/pathplan` — the polygon router stack behind `dot`'s spline routing
 use crate::cgraph::model::Pt;
+use crate::common::iter::IteratorExt as _;
 use crate::layout::{DiagLevel, Diagnostics};
 fn prerror(diag: &mut Diagnostics, line: u32, msg: &str) {
     diag.record(
@@ -81,7 +82,7 @@ fn isdiagonal_pts(i: usize, ip2: usize, pts: &[Pt]) -> bool {
     true
 }
 pub fn isdiagonal(i: usize, ip2: usize, pointn: usize, indexer: &dyn Fn(usize) -> Pt) -> bool {
-    let pts: Vec<Pt> = (0..pointn).map(|k| indexer(k)).collect();
+    let pts: Vec<Pt> = (0..pointn).map_collect(|k| indexer(k));
     isdiagonal_pts(i, ip2, &pts)
 }
 pub fn ptriangulate(polygon: &[Pt], fnv: &mut dyn FnMut([Pt; 3])) -> i32 {
@@ -108,8 +109,7 @@ fn triangulate_poly(pointp: &mut Vec<Pt>, fnv: &mut dyn FnMut([Pt; 3])) -> i32 {
                     .iter()
                     .enumerate()
                     .filter(|&(k, _)| k != ip1)
-                    .map(|(_, &p)| p)
-                    .collect();
+                    .map_collect(|(_, &p)| p);
                 *pointp = kept;
                 return triangulate_poly(pointp, fnv);
             }
@@ -429,7 +429,7 @@ pub fn make_path(
         .map(|k| conf.row(k))
         .chain(std::iter::once(qvis))
         .chain(std::iter::once(pvis))
-        .collect();
+        .collect_vec();
     shortest_path(vn + 1, vn, vn + 2, &rows)
 }
 pub fn pobsopen(obs: &[&PPoly]) -> Option<VConfig> {
@@ -917,7 +917,7 @@ struct Solve3Line {
 }
 const SOLVE3_MEMO_BITS: u32 = 14;
 thread_local! { static MEMO: std::cell::RefCell<Vec<Solve3Line>> = std::cell::RefCell::new(
-std::iter::repeat_with(|| Solve3Line { valid: false, key: [0; 4], rootn: 0, roots: [0.0; 3], }) .take(1 << SOLVE3_MEMO_BITS) .collect(), ); }
+std::iter::repeat_with(|| Solve3Line { valid: false, key: [0; 4], rootn: 0, roots: [0.0; 3], }) .take(1 << SOLVE3_MEMO_BITS) .collect_vec(), ); }
 pub fn solve3(coeff: &[f64]) -> (i32, [f64; 3]) {
     MEMO.with(|m| solve3_memo(coeff, &mut m.borrow_mut()))
 }
@@ -1094,9 +1094,9 @@ pub fn pshortestpath(diag: &mut Diagnostics, polyp: &[Pt], eps: [Pt; 2]) -> Resu
     let p3 = polyp[(minpi + 1) % pn];
     let reversed = (p1.0 == p2.0 && p2.0 == p3.0 && p3.1 > p2.1) || ccw(p1, p2, p3) != ISCCW;
     let order: Vec<usize> = if reversed {
-        (0..pn).rev().collect()
+        (0..pn).rev().collect_vec()
     } else {
-        (0..pn).collect()
+        (0..pn).collect_vec()
     };
     let mut loaded: Vec<usize> = Vec::with_capacity(pn);
     for &pi in &order {
@@ -1244,8 +1244,8 @@ fn triangulate_slots(
     point_count: usize,
     coords: &dyn Fn(usize) -> Pt,
 ) -> i32 {
-    let mut points: Vec<usize> = (0..point_count).collect();
-    let mut pts: Vec<Pt> = (0..point_count).map(|k| coords(k)).collect();
+    let mut points: Vec<usize> = (0..point_count).collect_vec();
+    let mut pts: Vec<Pt> = (0..point_count).map_collect(|k| coords(k));
     triangulate_slots_rec(diag, tris, &mut points, &mut pts)
 }
 fn triangulate_slots_rec(
@@ -1354,7 +1354,9 @@ fn connect_tris_all(tris: &mut [Triangle]) {
             edges.push((tri_edge_key(e.pnl0p, e.pnl1p), ti, ei));
         }
     }
-    edges.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+    crate::common::sort::sort_by(&mut edges, &mut |a, b| {
+        a.0.cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2))
+    });
     let mut start = 0usize;
     let mut fallback = false;
     while start < edges.len() {
@@ -1574,7 +1576,7 @@ mod tests {
         let sq = [(0.0, 0.0), (0.0, 10.0), (10.0, 10.0), (10.0, 0.0)];
         let mut diag = Diagnostics::default();
         assert!(pshortestpath(&mut diag, &sq, [(20.0, 20.0), (1.0, 1.0)]).is_err());
-        let texts: Vec<&str> = diag.iter().map(|d| d.text.as_str()).collect();
+        let texts: Vec<&str> = diag.iter().map_collect(|d| d.text.as_str());
         assert_eq!(
             texts,
             vec!["lib/pathplan/shortest.c:182: source point not in any triangle\n"]

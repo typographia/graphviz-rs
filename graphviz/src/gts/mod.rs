@@ -12,6 +12,8 @@ pub(crate) use graphviz::{delaunay_edges, mk_surface, ug_graph};
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
+    use crate::common::iter::IteratorExt as _;
+
     use super::*;
 
     fn canon(a: i32, b: i32, c: i32) -> [i32; 3] {
@@ -31,18 +33,16 @@ mod tests {
         let ys = [0.0, 0.0, 2.0, 3.0, 2.0, 1.0];
         let mut tris: Vec<[i32; 3]> = delaunay_triangles(&xs, &ys)
             .into_iter()
-            .map(|t| canon(t[0], t[1], t[2]))
-            .collect();
-        tris.sort();
+            .map_collect(|t| canon(t[0], t[1], t[2]));
+        crate::common::sort::sort(&mut tris);
         assert_eq!(
             tris,
             vec![[0, 1, 5], [0, 3, 4], [0, 5, 3], [1, 2, 5], [2, 3, 5]]
         );
         let mut edges: Vec<(i32, i32)> = delaunay_edges(&xs, &ys)
             .into_iter()
-            .map(|(a, b)| if a < b { (a, b) } else { (b, a) })
-            .collect();
-        edges.sort();
+            .map_collect(|(a, b)| if a < b { (a, b) } else { (b, a) });
+        crate::common::sort::sort(&mut edges);
         assert_eq!(
             edges,
             vec![
@@ -75,15 +75,14 @@ mod tests {
             (7, 4),
         ];
         let (faces, neigh) = mk_surface(&xs, &ys, &segs);
-        let ct: Vec<[i32; 3]> = faces.iter().map(|t| canon(t[0], t[1], t[2])).collect();
+        let ct: Vec<[i32; 3]> = faces.iter().map_collect(|t| canon(t[0], t[1], t[2]));
         let mut rows: Vec<([i32; 3], Vec<[i32; 3]>)> = Vec::new();
         for (i, face) in ct.iter().enumerate() {
             let mut ns: Vec<[i32; 3]> = neigh[i]
                 .iter()
                 .filter(|&&j| j >= 0)
-                .map(|&j| ct[j as usize])
-                .collect();
-            ns.sort();
+                .map_collect(|&j| ct[j as usize]);
+            crate::common::sort::sort(&mut ns);
             rows.push((*face, ns));
         }
         rows.sort();

@@ -60,7 +60,7 @@ fn neato_layout_inner(
         );
     }
     router_tables.init_edge_records(g, &mut ctx.diagnostics);
-    let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map(|_| (0.0, 0.0)).collect();
+    let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map_collect(|_| (0.0, 0.0));
     let layout_mode = neato_mode(g, ctx);
     let mut sink: Vec<(DiagLevel, String)> = Vec::new();
     let am = graph_adjust_mode(g, g.attr(&[], AttrCat::Graph, "overlap"), None, &mut sink);
@@ -423,8 +423,8 @@ pub(crate) fn neato_layout_component(
     if n_g < 2 || maxiter < 0 {
         return Ok(());
     }
-    let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map(|&n| st0.pos[n].clone()).collect();
-    let mut pins_by_id: Vec<u8> = nlist.iter().map(|&n| st0.pins[n]).collect();
+    let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map_collect(|&n| st0.pos[n].clone());
+    let mut pins_by_id: Vec<u8> = nlist.iter().map_collect(|&n| st0.pins[n]);
     match layout_mode {
         MODE_KK => kk_neato(
             g,
@@ -823,27 +823,22 @@ fn edist_walk<'a>(
         let nodes = scope.nodes(g);
         nodes
             .iter()
-            .map(|&n| nodes.iter().position(|&x| x == n).expect("node in scope"))
-            .collect()
+            .map_collect(|&n| nodes.iter().position(|&x| x == n).expect("node in scope"))
     };
     move |v: usize| {
         let nodes = scope.nodes(g);
         let Some(&n) = nodes.get(v) else {
             return Vec::new();
         };
-        scope
-            .edges_of(g, n)
-            .into_iter()
-            .filter_map(|ei| {
-                let e = &g.edges[ei];
-                if e.tail == e.head {
-                    return None;
-                }
-                let other = if e.tail == n { e.head } else { e.tail };
-                let pos = nodes.iter().position(|&x| x == other)?;
-                Some((ids[pos], st.edge_dist.get(ei).copied().unwrap_or(1.0)))
-            })
-            .collect()
+        scope.edges_of(g, n).into_iter().filter_map_collect(|ei| {
+            let e = &g.edges[ei];
+            if e.tail == e.head {
+                return None;
+            }
+            let other = if e.tail == n { e.head } else { e.tail };
+            let pos = nodes.iter().position(|&x| x == other)?;
+            Some((ids[pos], st.edge_dist.get(ei).copied().unwrap_or(1.0)))
+        })
     }
 }
 fn directed_edge_factor(
@@ -893,7 +888,7 @@ fn sgd_layout(
         rows.push(row);
     }
     let input = crate::layout::neato::sgd::AdjacencyInput { rows };
-    let fixed: Vec<bool> = pins_by_id.iter().map(|&p| is_fixed(p)).collect();
+    let fixed: Vec<bool> = pins_by_id.iter().map_collect(|&p| is_fixed(p));
     let ndim = st0_ndim(g);
     kk_initial_positions(g, scope, n_g, ndim, pos_by_id, pins_by_id, streams, ctx);
     let mut rstate = RkState::new(0);
@@ -987,27 +982,21 @@ pub(crate) fn run_adjust(
             .unwrap_or(""),
         true,
     );
-    let nodes_rows: Vec<AdjustNode> = nlist
-        .iter()
-        .map(|&n| {
-            let id = id_of[&n];
-            AdjustNode {
-                pos: (pos_by_id[id][0], pos_by_id[id][1]),
-                width_in: tables.nodes[n].dims.width,
-                height_in: tables.nodes[n].dims.height,
-                shape: engine_node_shape(g, n, &tables.nodes[n]),
-                is_cluster: false,
-                is_lnode: false,
-            }
-        })
-        .collect();
-    let mut positions: Vec<(f64, f64)> = nlist
-        .iter()
-        .map(|&n| {
-            let id = id_of[&n];
-            (pos_by_id[id][0], pos_by_id[id][1])
-        })
-        .collect();
+    let nodes_rows: Vec<AdjustNode> = nlist.iter().map_collect(|&n| {
+        let id = id_of[&n];
+        AdjustNode {
+            pos: (pos_by_id[id][0], pos_by_id[id][1]),
+            width_in: tables.nodes[n].dims.width,
+            height_in: tables.nodes[n].dims.height,
+            shape: engine_node_shape(g, n, &tables.nodes[n]),
+            is_cluster: false,
+            is_lnode: false,
+        }
+    });
+    let mut positions: Vec<(f64, f64)> = nlist.iter().map_collect(|&n| {
+        let id = id_of[&n];
+        (pos_by_id[id][0], pos_by_id[id][1])
+    });
     let attr = AdjustAttrs {
         normalize: g
             .attr(&[], AttrCat::Graph, "normalize")
@@ -1084,7 +1073,7 @@ fn cluster_map(g: &Graph, scope: &Scope) -> crate::layout::neato::quad_prog_vpsc
     use crate::layout::neato::quad_prog_vpsc::ClusterData;
     let nodes = scope.nodes(g);
     let n = nodes.len();
-    let id_of: std::collections::BTreeMap<usize, usize> =
+    let id_of: crate::common::ordered::OrderedMap<usize, usize> =
         nodes.iter().enumerate().map(|(i, &id)| (id, i)).collect();
     let mut assigned = vec![false; n];
     let mut clusters: Vec<Vec<usize>> = Vec::new();
@@ -1095,18 +1084,15 @@ fn cluster_map(g: &Graph, scope: &Scope) -> crate::layout::neato::quad_prog_vpsc
         if !is_a_cluster(g, &path) {
             continue;
         }
-        let members: Vec<usize> = g
-            .iter_local_nodes(&path)
-            .map(|(id, _)| {
-                *id_of.get(&id).unwrap_or_else(|| {
-                    panic!(concat!(
-                        "neato: cluster_map: bitarray_set: out of bounds access ",
-                        "(neatoinit.c:230; util/bitarray.h:81) — a cluster node is ",
-                        "not in this component; the reference build SIGABRTs here"
-                    ))
-                })
+        let members: Vec<usize> = g.iter_local_nodes(&path).map_collect(|(id, _)| {
+            *id_of.get(&id).unwrap_or_else(|| {
+                panic!(concat!(
+                    "neato: cluster_map: bitarray_set: out of bounds access ",
+                    "(neatoinit.c:230; util/bitarray.h:81) — a cluster node is ",
+                    "not in this component; the reference build SIGABRTs here"
+                ))
             })
-            .collect();
+        });
         nvars += members.len();
         clustersizes.push(members.len());
         for &m in &members {
@@ -1119,7 +1105,7 @@ fn cluster_map(g: &Graph, scope: &Scope) -> crate::layout::neato::quad_prog_vpsc
             "neato: cluster_map: Assertion 'cdata.ntoplevel == agnnodes_z(g) - cdata.nvars' failed (neatoinit.c:241; a node is claimed by two clusters — the reference build SIGABRTs here)"
         );
     }
-    let toplevel: Vec<usize> = (0..n).filter(|&i| !assigned[i]).collect();
+    let toplevel: Vec<usize> = (0..n).filter_collect(|&i| !assigned[i]);
     let nclusters = clusters.len();
     ClusterData {
         nvars,
@@ -1133,12 +1119,10 @@ fn cluster_map(g: &Graph, scope: &Scope) -> crate::layout::neato::quad_prog_vpsc
 }
 fn ipsep_node_sizes(g: &mut Graph, diag: &mut crate::layout::Diagnostics) -> Vec<(f64, f64)> {
     let n = g.iter_nodes().count();
-    (0..n)
-        .map(|id| {
-            let init = crate::layout::support::nodeinit::common_init_node(g, id, diag, None);
-            (init.poly_w, init.poly_h)
-        })
-        .collect()
+    (0..n).map_collect(|id| {
+        let init = crate::layout::support::nodeinit::common_init_node(g, id, diag, None);
+        (init.poly_w, init.poly_h)
+    })
 }
 fn add_cluster(g: &Graph, clusters: &mut Vec<Vec<usize>>) {
     clusters.clear();
@@ -1273,7 +1257,7 @@ fn layout_and_adjust(
         &mut st,
     )?;
     let nlist = scope.nodes(g);
-    let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map(|&n| st0.pos[n].clone()).collect();
+    let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map_collect(|&n| st0.pos[n].clone());
     run_adjust(
         g,
         scope,
@@ -1353,7 +1337,7 @@ fn pack_path(
         pinfo.margin = pack as u32;
         pinfo.do_splines = true;
         let mut merged: Vec<Option<crate::cgraph::model::Spline>> =
-            (0..g.edges.len()).map(|_| None).collect();
+            (0..g.edges.len()).map_collect(|_| None);
         for outcome in outcomes.iter() {
             for (ei, spl) in outcome.splines.iter().enumerate() {
                 if ei < merged.len() && merged[ei].is_none() {
@@ -1437,8 +1421,7 @@ fn pack_path(
                                 bez.list = bez
                                     .list
                                     .iter()
-                                    .map(|p| (p.0 + place.0, p.1 + place.1))
-                                    .collect();
+                                    .map_collect(|p| (p.0 + place.0, p.1 + place.1));
                                 bez.sp.0 += place.0;
                                 bez.sp.1 += place.1;
                                 bez.ep.0 += place.0;
@@ -1449,20 +1432,16 @@ fn pack_path(
                 }
             }
         }
-        let node_hw: Vec<(f64, f64)> = (0..coords.len())
-            .map(|n| {
-                let info = &router_tables.nodes[n];
-                (info.lw + info.rw, info.ht)
-            })
-            .collect();
-        let inch_coords: Vec<Pt> = (0..coords.len())
-            .map(|n| {
-                (
-                    crate::common::shape::POINTS_PER_INCH as f64 * st0.pos[n][0],
-                    crate::common::shape::POINTS_PER_INCH as f64 * st0.pos[n][1],
-                )
-            })
-            .collect();
+        let node_hw: Vec<(f64, f64)> = (0..coords.len()).map_collect(|n| {
+            let info = &router_tables.nodes[n];
+            (info.lw + info.rw, info.ht)
+        });
+        let inch_coords: Vec<Pt> = (0..coords.len()).map_collect(|n| {
+            (
+                crate::common::shape::POINTS_PER_INCH as f64 * st0.pos[n][0],
+                crate::common::shape::POINTS_PER_INCH as f64 * st0.pos[n][1],
+            )
+        });
         let mut packed_bb = compute_bb_engine(&inch_coords, &node_hw, &merged, &[], &g.node_live());
         for o in outcomes.iter() {
             for ei in 0..o.label_pos.len() {
@@ -1499,12 +1478,10 @@ fn pack_path(
             &mut st0,
             &mut ctx.diagnostics,
         )?;
-        let node_hw: Vec<(f64, f64)> = (0..coords.len())
-            .map(|n| {
-                let info = &router_tables.nodes[n];
-                (info.lw + info.rw, info.ht)
-            })
-            .collect();
+        let node_hw: Vec<(f64, f64)> = (0..coords.len()).map_collect(|n| {
+            let info = &router_tables.nodes[n];
+            (info.lw + info.rw, info.ht)
+        });
         let bb = compute_bb_engine(&coords, &node_hw, &outcome.splines, &[], &g.node_live());
         let mut bb = bb;
         for ei in 0..outcome.label_pos.len() {
@@ -1514,7 +1491,7 @@ fn pack_path(
     }
     sync_z(&mut st0);
     add_z_engine(g, ndim, &st0);
-    let mut paths: Vec<Vec<usize>> = components.iter().map(|c| c.path.clone()).collect();
+    let mut paths: Vec<Vec<usize>> = components.iter().map_collect(|c| c.path.clone());
     paths.reverse();
     for p in paths {
         if p.len() == 1 {
@@ -1601,8 +1578,7 @@ pub(crate) fn scope_from_key_map(
         .subgraph(path)
         .edges
         .iter()
-        .filter_map(|e| by_key.get(&(e.tail, e.head, e.key.as_str())).copied())
-        .collect();
+        .filter_map_collect(|e| by_key.get(&(e.tail, e.head, e.key.as_str())).copied());
     Scope {
         path: path.to_vec(),
         root_edges,
@@ -1623,19 +1599,18 @@ fn postprocess(
     let mut st_has_labels = g.layout.has_labels;
     let n_nodes = g.iter_nodes().count();
     let n_edges = g.edges.len();
-    let mut splines: Vec<Option<crate::cgraph::model::Spline>> =
-        (0..n_edges).map(|_| None).collect();
+    let mut splines: Vec<Option<crate::cgraph::model::Spline>> = (0..n_edges).map_collect(|_| None);
     #[allow(
         unused_assignments,
         reason = "C parity: the store is kept from C's control flow"
     )]
     let mut root_bb: ((f64, f64), (f64, f64)) = ((0.0, 0.0), (0.0, 0.0));
     root_bb = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
-    let mut head_label_pos: Vec<Option<Pt>> = (0..n_edges).map(|_| None).collect();
-    let mut tail_label_pos: Vec<Option<Pt>> = (0..n_edges).map(|_| None).collect();
+    let mut head_label_pos: Vec<Option<Pt>> = (0..n_edges).map_collect(|_| None);
+    let mut tail_label_pos: Vec<Option<Pt>> = (0..n_edges).map_collect(|_| None);
     let mut head_label_set: Vec<bool> = vec![false; n_edges];
     let mut tail_label_set: Vec<bool> = vec![false; n_edges];
-    let mut label_pos: Vec<Option<Pt>> = (0..n_edges).map(|_| None).collect();
+    let mut label_pos: Vec<Option<Pt>> = (0..n_edges).map_collect(|_| None);
     let mut label_set: Vec<bool> = vec![false; n_edges];
     for outcome in all_outcomes.iter().chain(outcome) {
         for (ei, spl) in outcome.splines.iter().enumerate() {
@@ -1693,58 +1668,53 @@ fn postprocess(
     }
     let _root = preorder(g, &mut Vec::new(), &mut paths, &mut children);
     debug_assert_eq!(_root, 0);
-    let cluster_slots: Vec<(usize, (Pt, Pt))> = cluster_paths
-        .iter()
-        .map(|path| {
-            let slot = paths
-                .iter()
-                .position(|p| p == path)
-                .unwrap_or_else(|| panic!("addCluster path {path:?} missing from the preorder"));
-            let scope = scope_from_path(g, path);
-            let members = scope.nodes(g);
-            let mut bb: (Pt, Pt) = if members.is_empty() {
-                ((0.0, 0.0), (0.0, 0.0))
+    let cluster_slots: Vec<(usize, (Pt, Pt))> = cluster_paths.iter().map_collect(|path| {
+        let slot = paths
+            .iter()
+            .position(|p| p == path)
+            .unwrap_or_else(|| panic!("addCluster path {path:?} missing from the preorder"));
+        let scope = scope_from_path(g, path);
+        let members = scope.nodes(g);
+        let mut bb: (Pt, Pt) = if members.is_empty() {
+            ((0.0, 0.0), (0.0, 0.0))
+        } else {
+            ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN))
+        };
+        for &n in &members {
+            let info = &tables.nodes[n];
+            let xsize = info.lw + info.rw;
+            let c = if pos_inches.is_empty() {
+                coords[n]
             } else {
-                ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN))
+                (
+                    crate::common::shape::POINTS_PER_INCH as f64 * pos_inches[n][0],
+                    crate::common::shape::POINTS_PER_INCH as f64 * pos_inches[n][1],
+                )
             };
-            for &n in &members {
-                let info = &tables.nodes[n];
-                let xsize = info.lw + info.rw;
-                let c = if pos_inches.is_empty() {
-                    coords[n]
-                } else {
-                    (
-                        crate::common::shape::POINTS_PER_INCH as f64 * pos_inches[n][0],
-                        crate::common::shape::POINTS_PER_INCH as f64 * pos_inches[n][1],
-                    )
-                };
-                bb.0.0 = bb.0.0.min(c.0 - xsize / 2.0);
-                bb.0.1 = bb.0.1.min(c.1 - info.ht / 2.0);
-                bb.1.0 = bb.1.0.max(c.0 + xsize / 2.0);
-                bb.1.1 = bb.1.1.max(c.1 + info.ht / 2.0);
-            }
-            for &n in &members {
-                for ei in scope.out_edges(g, n) {
-                    if let Some(sp) = &splines[ei] {
-                        for bez in &sp.list {
-                            for p in &bez.list {
-                                bb.0.0 = bb.0.0.min(p.0);
-                                bb.0.1 = bb.0.1.min(p.1);
-                                bb.1.0 = bb.1.0.max(p.0);
-                                bb.1.1 = bb.1.1.max(p.1);
-                            }
+            bb.0.0 = bb.0.0.min(c.0 - xsize / 2.0);
+            bb.0.1 = bb.0.1.min(c.1 - info.ht / 2.0);
+            bb.1.0 = bb.1.0.max(c.0 + xsize / 2.0);
+            bb.1.1 = bb.1.1.max(c.1 + info.ht / 2.0);
+        }
+        for &n in &members {
+            for ei in scope.out_edges(g, n) {
+                if let Some(sp) = &splines[ei] {
+                    for bez in &sp.list {
+                        for p in &bez.list {
+                            bb.0.0 = bb.0.0.min(p.0);
+                            bb.0.1 = bb.0.1.min(p.1);
+                            bb.1.0 = bb.1.0.max(p.0);
+                            bb.1.1 = bb.1.1.max(p.1);
                         }
                     }
                 }
             }
-            (slot, bb)
-        })
-        .collect();
+        }
+        (slot, bb)
+    });
     let st = crate::layout::neato::postproc::PostState {
-        graphs: paths
-            .iter()
-            .enumerate()
-            .map(|(gi, _)| crate::layout::neato::postproc::GraphPost {
+        graphs: paths.iter().enumerate().map_collect(|(gi, _)| {
+            crate::layout::neato::postproc::GraphPost {
                 children: Vec::new(),
                 bb: if gi == 0 {
                     root_bb
@@ -1757,83 +1727,79 @@ fn postprocess(
                 label: None,
                 label_pos: 0,
                 border: [(0.0, 0.0); 4],
-            })
-            .collect(),
-        nodes: (0..n_nodes)
-            .map(|id| crate::layout::neato::postproc::NodePost {
-                coord: coords.get(id).copied().unwrap_or((0.0, 0.0)),
-                xlabel: tables.nodes[id].xlabel.as_ref().map(|xl| {
-                    crate::layout::neato::postproc::LabelPost {
-                        text: xl.text.clone(),
-                        pos: (0.0, 0.0),
-                        dimen: xl.dimen,
-                        set: false,
-                    }
-                }),
-                width_in: tables.nodes[id].dims.width,
-                height_in: tables.nodes[id].dims.height,
-            })
-            .collect(),
-        edges: (0..n_edges)
-            .map(|i| {
-                let e = &g.edges[i];
-                let rec = &tables.edge_labels[i];
-                st_has_labels |= rec.bits;
-                let mut ep = crate::layout::neato::postproc::EdgePost {
-                    spl: splines[i].as_ref().map(|s| s.list.clone()),
-                    tail_name: g.node(e.tail).name.clone(),
-                    head_name: g.node(e.head).name.clone(),
-                    tail_node: e.tail,
-                    head_node: e.head,
-                    ..crate::layout::neato::postproc::EdgePost::default()
+            }
+        }),
+        nodes: (0..n_nodes).map_collect(|id| crate::layout::neato::postproc::NodePost {
+            coord: coords.get(id).copied().unwrap_or((0.0, 0.0)),
+            xlabel: tables.nodes[id].xlabel.as_ref().map(|xl| {
+                crate::layout::neato::postproc::LabelPost {
+                    text: xl.text.clone(),
+                    pos: (0.0, 0.0),
+                    dimen: xl.dimen,
+                    set: false,
+                }
+            }),
+            width_in: tables.nodes[id].dims.width,
+            height_in: tables.nodes[id].dims.height,
+        }),
+        edges: (0..n_edges).map_collect(|i| {
+            let e = &g.edges[i];
+            let rec = &tables.edge_labels[i];
+            st_has_labels |= rec.bits;
+            let mut ep = crate::layout::neato::postproc::EdgePost {
+                spl: splines[i].as_ref().map(|s| s.list.clone()),
+                tail_name: g.node(e.tail).name.clone(),
+                head_name: g.node(e.head).name.clone(),
+                tail_node: e.tail,
+                head_node: e.head,
+                ..crate::layout::neato::postproc::EdgePost::default()
+            };
+            if let Some(l) = &rec.label {
+                let (pos, set) = match label_pos.get(i).copied().flatten() {
+                    Some(p) => (p, label_set[i]),
+                    None => ((0.0, 0.0), false),
                 };
-                if let Some(l) = &rec.label {
-                    let (pos, set) = match label_pos.get(i).copied().flatten() {
-                        Some(p) => (p, label_set[i]),
-                        None => ((0.0, 0.0), false),
-                    };
-                    ep.label = Some(crate::layout::neato::postproc::LabelPost {
-                        text: l.text.clone(),
-                        pos,
-                        dimen: l.dimen,
-                        set,
-                    });
-                }
-                if let Some(xl) = &rec.xlabel {
-                    ep.xlabel = Some(crate::layout::neato::postproc::LabelPost {
-                        text: xl.text.clone(),
-                        pos: (0.0, 0.0),
-                        dimen: xl.dimen,
-                        set: false,
-                    });
-                }
-                if let Some(h) = &rec.head {
-                    let (pos, set) = match head_label_pos.get(i).copied().flatten() {
-                        Some(p) => (p, head_label_set[i]),
-                        None => ((0.0, 0.0), false),
-                    };
-                    ep.head_label = Some(crate::layout::neato::postproc::LabelPost {
-                        text: h.text.clone(),
-                        pos,
-                        dimen: h.dimen,
-                        set,
-                    });
-                }
-                if let Some(t) = &rec.tail {
-                    let (pos, set) = match tail_label_pos.get(i).copied().flatten() {
-                        Some(p) => (p, tail_label_set[i]),
-                        None => ((0.0, 0.0), false),
-                    };
-                    ep.tail_label = Some(crate::layout::neato::postproc::LabelPost {
-                        text: t.text.clone(),
-                        pos,
-                        dimen: t.dimen,
-                        set,
-                    });
-                }
-                ep
-            })
-            .collect(),
+                ep.label = Some(crate::layout::neato::postproc::LabelPost {
+                    text: l.text.clone(),
+                    pos,
+                    dimen: l.dimen,
+                    set,
+                });
+            }
+            if let Some(xl) = &rec.xlabel {
+                ep.xlabel = Some(crate::layout::neato::postproc::LabelPost {
+                    text: xl.text.clone(),
+                    pos: (0.0, 0.0),
+                    dimen: xl.dimen,
+                    set: false,
+                });
+            }
+            if let Some(h) = &rec.head {
+                let (pos, set) = match head_label_pos.get(i).copied().flatten() {
+                    Some(p) => (p, head_label_set[i]),
+                    None => ((0.0, 0.0), false),
+                };
+                ep.head_label = Some(crate::layout::neato::postproc::LabelPost {
+                    text: h.text.clone(),
+                    pos,
+                    dimen: h.dimen,
+                    set,
+                });
+            }
+            if let Some(t) = &rec.tail {
+                let (pos, set) = match tail_label_pos.get(i).copied().flatten() {
+                    Some(p) => (p, tail_label_set[i]),
+                    None => ((0.0, 0.0), false),
+                };
+                ep.tail_label = Some(crate::layout::neato::postproc::LabelPost {
+                    text: t.text.clone(),
+                    pos,
+                    dimen: t.dimen,
+                    set,
+                });
+            }
+            ep
+        }),
         rankdir: 0,
         state_gvsplines: edge_type != crate::layout::neato::state::EDGETYPE_NONE,
         concentrate: crate::common::map_bool(
@@ -1923,68 +1889,55 @@ fn postprocess(
     for (level, text) in sink {
         record_diag(ctx, level, text);
     }
-    g.layout.pos = (0..n_nodes).map(|id| Some(st.nodes[id].coord)).collect();
-    g.layout.node_xlabel_pos = (0..n_nodes)
-        .map(|id| {
-            st.nodes[id]
-                .xlabel
-                .as_ref()
-                .filter(|l| l.set)
-                .map(|l| l.pos)
-        })
-        .collect();
-    g.layout.node_geom = (0..n_nodes)
-        .map(|id| {
-            let info = &tables.nodes[id];
-            Some(crate::cgraph::model::NodeGeom {
-                bb: (
-                    (
-                        st.nodes[id].coord.0 - info.lw,
-                        st.nodes[id].coord.1 - info.ht / 2.0,
-                    ),
-                    (
-                        st.nodes[id].coord.0 + info.rw,
-                        st.nodes[id].coord.1 + info.ht / 2.0,
-                    ),
+    g.layout.pos = (0..n_nodes).map_collect(|id| Some(st.nodes[id].coord));
+    g.layout.node_xlabel_pos = (0..n_nodes).map_collect(|id| {
+        st.nodes[id]
+            .xlabel
+            .as_ref()
+            .filter(|l| l.set)
+            .map(|l| l.pos)
+    });
+    g.layout.node_geom = (0..n_nodes).map_collect(|id| {
+        let info = &tables.nodes[id];
+        Some(crate::cgraph::model::NodeGeom {
+            bb: (
+                (
+                    st.nodes[id].coord.0 - info.lw,
+                    st.nodes[id].coord.1 - info.ht / 2.0,
                 ),
-                ht: info.ht,
-                lw: info.lw,
-                rw: info.rw,
+                (
+                    st.nodes[id].coord.0 + info.rw,
+                    st.nodes[id].coord.1 + info.ht / 2.0,
+                ),
+            ),
+            ht: info.ht,
+            lw: info.lw,
+            rw: info.rw,
+        })
+    });
+    g.layout.splines = (0..n_edges).map_collect(|i| {
+        st.edges[i]
+            .spl
+            .as_ref()
+            .map(|list| crate::cgraph::model::Spline {
+                list: list.clone(),
+                bb: ((0.0, 0.0), (0.0, 0.0)),
             })
-        })
-        .collect();
-    g.layout.splines = (0..n_edges)
-        .map(|i| {
-            st.edges[i]
-                .spl
-                .as_ref()
-                .map(|list| crate::cgraph::model::Spline {
-                    list: list.clone(),
-                    bb: ((0.0, 0.0), (0.0, 0.0)),
-                })
-        })
-        .collect();
-    g.layout.edge_label_pos = (0..n_edges)
-        .map(|i| st.edges[i].label.as_ref().map(|l| l.pos))
-        .collect();
-    g.layout.edge_label_set = (0..n_edges)
-        .map(|i| st.edges[i].label.as_ref().is_some_and(|l| l.set))
-        .collect();
-    g.layout.edge_xlabel_pos = (0..n_edges)
-        .map(|i| st.edges[i].xlabel.as_ref().filter(|l| l.set).map(|l| l.pos))
-        .collect();
-    g.layout.head_label_pos = (0..n_edges)
-        .map(|i| st.edges[i].head_label.as_ref().map(|l| l.pos))
-        .collect();
-    g.layout.head_label_set = (0..n_edges)
-        .map(|i| st.edges[i].head_label.as_ref().is_some_and(|l| l.set))
-        .collect();
-    g.layout.tail_label_pos = (0..n_edges)
-        .map(|i| st.edges[i].tail_label.as_ref().map(|l| l.pos))
-        .collect();
-    g.layout.tail_label_set = (0..n_edges)
-        .map(|i| st.edges[i].tail_label.as_ref().is_some_and(|l| l.set))
-        .collect();
+    });
+    g.layout.edge_label_pos =
+        (0..n_edges).map_collect(|i| st.edges[i].label.as_ref().map(|l| l.pos));
+    g.layout.edge_label_set =
+        (0..n_edges).map_collect(|i| st.edges[i].label.as_ref().is_some_and(|l| l.set));
+    g.layout.edge_xlabel_pos =
+        (0..n_edges).map_collect(|i| st.edges[i].xlabel.as_ref().filter(|l| l.set).map(|l| l.pos));
+    g.layout.head_label_pos =
+        (0..n_edges).map_collect(|i| st.edges[i].head_label.as_ref().map(|l| l.pos));
+    g.layout.head_label_set =
+        (0..n_edges).map_collect(|i| st.edges[i].head_label.as_ref().is_some_and(|l| l.set));
+    g.layout.tail_label_pos =
+        (0..n_edges).map_collect(|i| st.edges[i].tail_label.as_ref().map(|l| l.pos));
+    g.layout.tail_label_set =
+        (0..n_edges).map_collect(|i| st.edges[i].tail_label.as_ref().is_some_and(|l| l.set));
     let vertices_declared = g.attr_def(&[], AttrCat::Node, "vertices").is_some();
     g.layout.record_rects = vec![None; n_nodes];
     g.layout.polygon = vec![None; n_nodes];
@@ -2036,19 +1989,15 @@ fn postprocess(
         g.layout.root_label_dimen = Some(l.dimen);
     }
     g.layout.cluster_paths = cluster_paths.to_vec();
-    g.layout.clusters = cluster_paths
-        .iter()
-        .enumerate()
-        .map(|(i, _)| {
-            let slot = cluster_slots[i].0;
-            let placed = st.graphs[slot].label.as_ref().filter(|l| l.set);
-            crate::cgraph::model::ClusterGeom {
-                bb: st.graphs[slot].bb,
-                label_pos: placed.map(|l| l.pos),
-                label_dimen: placed.map(|l| l.dimen),
-            }
-        })
-        .collect();
+    g.layout.clusters = cluster_paths.iter().enumerate().map_collect(|(i, _)| {
+        let slot = cluster_slots[i].0;
+        let placed = st.graphs[slot].label.as_ref().filter(|l| l.set);
+        crate::cgraph::model::ClusterGeom {
+            bb: st.graphs[slot].bb,
+            label_pos: placed.map(|l| l.pos),
+            label_dimen: placed.map(|l| l.dimen),
+        }
+    });
     g.layout.has_labels = st.has_labels;
     Ok(())
 }
@@ -2281,3 +2230,4 @@ pub(crate) fn neato_set_aspect_engine(
     bb.1.1 *= yf;
     true
 }
+use crate::common::iter::IteratorExt as _;

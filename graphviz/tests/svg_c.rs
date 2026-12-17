@@ -811,7 +811,7 @@ fn utf8_label_survives_the_round_trip() {
 }
 #[test]
 fn entity_table_is_the_full_transcription() {
-    let table = graphviz::common::shape::text::ENTITIES;
+    let table = &*graphviz::common::shape::text::ENTITIES;
     assert_eq!(table.len(), 252, "entities.h carries 252 entries");
     for pair in table.windows(2) {
         assert!(

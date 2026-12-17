@@ -1,7 +1,7 @@
 //! Graphviz `lib/neatogen/delaunay.c` wrappers over the GTS port:
 //! `tri()`, `delaunay_tri()`, `get_triangles()`, `mkSurface()`,
 //! `delaunay_triangulation()` and `UG_graph()`.
-use std::collections::BTreeMap;
+use crate::common::ordered::OrderedMap;
 
 use super::core::{Gts, SId, TId, VId};
 use crate::common::glibc_qsort::glibc_qsort;
@@ -15,7 +15,7 @@ fn collinear_fallback(x: &[f64], y: &[f64]) -> Vec<(i32, i32)> {
     if n < 2 {
         return Vec::new();
     }
-    let mut vs: Vec<i32> = (0..n as i32).collect();
+    let mut vs: Vec<i32> = (0..n as i32).collect_vec();
     let by_y = x[0] == x[1];
     let vals = if by_y { y } else { x };
     glibc_qsort(&mut vs, |a, b| {
@@ -46,9 +46,7 @@ fn tri(x: &[f64], y: &[f64], segs: &[(usize, usize)]) -> Option<(Gts, SId)> {
         return None;
     }
     let mut g = Gts::new();
-    let vertices: Vec<VId> = (0..npt)
-        .map(|i| g.vertex_new(x[i], y[i], i as i32))
-        .collect();
+    let vertices: Vec<VId> = (0..npt).map_collect(|i| g.vertex_new(x[i], y[i], i as i32));
 
     // Constraint edges are created before the vertices are inserted.
     let mut constraint_edges = Vec::with_capacity(segs.len());
@@ -140,8 +138,7 @@ pub(crate) fn delaunay_edges(x: &[f64], y: &[f64]) -> Vec<(i32, i32)> {
     let edges = g.edges_in_order(surface);
     let mut out: Vec<(i32, i32)> = edges
         .iter()
-        .map(|&e| (vertex_idx(&g, g.edges[e].v1), vertex_idx(&g, g.edges[e].v2)))
-        .collect();
+        .map_collect(|&e| (vertex_idx(&g, g.edges[e].v1), vertex_idx(&g, g.edges[e].v2)));
     if out.is_empty() {
         out = collinear_fallback(x, y);
     }
@@ -179,7 +176,7 @@ pub(crate) fn mk_surface(
         return (Vec::new(), Vec::new());
     };
     let face_order = g.faces_in_order(surface);
-    let mut index: BTreeMap<TId, i32> = BTreeMap::new();
+    let mut index: OrderedMap<TId, i32> = OrderedMap::new();
     for (i, &f) in face_order.iter().enumerate() {
         index.insert(f, i as i32);
     }
@@ -232,10 +229,10 @@ pub(crate) fn ug_graph(x: &[f64], y: &[f64]) -> Vec<Vec<usize>> {
         return vec![vec![0, 1], vec![1, 0]];
     }
     let Some((mut g, surface)) = tri(x, y, &[]) else {
-        return (0..n).map(|i| vec![i]).collect();
+        return (0..n).map_collect(|i| vec![i]);
     };
     let order = g.edges_in_order(surface);
-    let mut adj: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
+    let mut adj: Vec<Vec<usize>> = (0..n).map_collect(|i| vec![i]);
     for &e in &order {
         let a = vertex_idx(&g, g.edges[e].v1);
         let b = vertex_idx(&g, g.edges[e].v2);
@@ -283,3 +280,4 @@ pub(crate) fn ug_graph(x: &[f64], y: &[f64]) -> Vec<Vec<usize>> {
     }
     adj
 }
+use crate::common::iter::IteratorExt as _;

@@ -53,15 +53,15 @@ fn assign_digcola_levels(
 ) -> Vec<Vec<usize>> {
     let mut levels: Vec<Vec<usize>> = Vec::with_capacity(num_divisions + 1);
     let first = level_inds.first().map_or(n, |&v| v as usize);
-    levels.push((0..first).map(|i| ordering[i] as usize).collect());
+    levels.push((0..first).map_collect(|i| ordering[i] as usize));
     for i in 1..num_divisions {
         let start = level_inds[i - 1] as usize;
         let stop = level_inds[i] as usize;
-        levels.push((start..stop).map(|j| ordering[j] as usize).collect());
+        levels.push((start..stop).map_collect(|j| ordering[j] as usize));
     }
     if num_divisions > 0 {
         let start = level_inds[num_divisions - 1] as usize;
-        levels.push((start..n).map(|i| ordering[i] as usize).collect());
+        levels.push((start..n).map_collect(|i| ordering[i] as usize));
     }
     levels
 }
@@ -344,7 +344,7 @@ pub fn generate_nonoverlap_constraints(
         }
         csol
     } else {
-        let vars: Vec<usize> = (0..n).collect();
+        let vars: Vec<usize> = (0..n).collect_vec();
         if k == 0 {
             e.vpsc.generate_x(&bb, &vars, transitive_closure)
         } else {
@@ -376,3 +376,4 @@ pub fn remove_overlaps(
         coords[1][i] = e.vpsc.pos(i) as f32;
     }
 }
+use crate::common::iter::IteratorExt as _;

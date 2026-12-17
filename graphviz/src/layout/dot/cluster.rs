@@ -179,9 +179,7 @@ fn interclexp(
     let path = st.graph(subg).path.clone();
     let nodes: Vec<VNodeId> = {
         let sub = g.subgraph(&path);
-        (0..g.iter_nodes().count())
-            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
-            .collect()
+        (0..g.iter_nodes().count()).filter_collect(|id| sub.nodes.contains_key(&g.node_key(*id)))
     };
     for n in nodes {
         let mut prev: Option<EdgeIx> = None;
@@ -342,9 +340,7 @@ pub fn mark_clusters(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: 
     let path = st.graph(gi).path.clone();
     let nodes: Vec<VNodeId> = {
         let sub = g.subgraph(&path);
-        (0..g.iter_nodes().count())
-            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
-            .collect()
+        (0..g.iter_nodes().count()).filter_collect(|id| sub.nodes.contains_key(&g.node_key(*id)))
     };
     for n in nodes {
         if st.node[n].ranktype == CLUSTER {
@@ -357,8 +353,7 @@ pub fn mark_clusters(ctx: &mut LayoutCtx, g: &mut Graph, st: &mut DotState, gi: 
         let members: Vec<VNodeId> = {
             let clust = g.subgraph(&cpath);
             (0..g.iter_nodes().count())
-                .filter(|id| clust.nodes.contains_key(&g.node_key(*id)))
-                .collect()
+                .filter_collect(|id| clust.nodes.contains_key(&g.node_key(*id)))
         };
         for n in members {
             if st.node[n].ranktype != NORMAL {
@@ -430,9 +425,7 @@ pub fn build_skeleton(
     let cpath = st.graph(subg).path.clone();
     let members: Vec<VNodeId> = {
         let sub = g.subgraph(&cpath);
-        (0..g.iter_nodes().count())
-            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
-            .collect()
+        (0..g.iter_nodes().count()).filter_collect(|id| sub.nodes.contains_key(&g.node_key(*id)))
     };
     for v in members {
         let rank = st.node[v].rank.max(0) as usize;
@@ -492,9 +485,7 @@ pub fn mark_lowclusters(g: &mut Graph, st: &mut DotState, root: GraphIx) {
     let rpath = st.graph(root).path.clone();
     let nodes: Vec<VNodeId> = {
         let sub = g.subgraph(&rpath);
-        (0..g.iter_nodes().count())
-            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
-            .collect()
+        (0..g.iter_nodes().count()).filter_collect(|id| sub.nodes.contains_key(&g.node_key(*id)))
     };
     for n in nodes {
         st.node[n].clust = None;
@@ -519,9 +510,7 @@ fn mark_lowcluster_basic(g: &mut Graph, st: &mut DotState, gi: GraphIx) {
     let path = st.graph(gi).path.clone();
     let nodes: Vec<VNodeId> = {
         let sub = g.subgraph(&path);
-        (0..g.iter_nodes().count())
-            .filter(|id| sub.nodes.contains_key(&g.node_key(*id)))
-            .collect()
+        (0..g.iter_nodes().count()).filter_collect(|id| sub.nodes.contains_key(&g.node_key(*id)))
     };
     for n in nodes {
         if st.node[n].clust.is_none() {
@@ -545,3 +534,4 @@ fn mark_lowcluster_basic(g: &mut Graph, st: &mut DotState, gi: GraphIx) {
 fn per_tail_edges(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<EdgeIx> {
     state::graph_out_edges(st, g, gi, n)
 }
+use crate::common::iter::IteratorExt as _;

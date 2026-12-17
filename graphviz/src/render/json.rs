@@ -13,6 +13,9 @@ impl Json<'_> {
     fn raw(&mut self, s: &str) -> io::Result<()> {
         self.out.write_all(s.as_bytes())
     }
+    fn raw_fmt(&mut self, args: std::fmt::Arguments<'_>) -> io::Result<()> {
+        self.out.write_fmt(args)
+    }
     fn indent(&mut self, level: usize) -> io::Result<()> {
         for _ in 0..level {
             self.raw("  ")?;
@@ -51,7 +54,7 @@ struct Gids {
 impl Gids {
     fn new(g: &Graph) -> Gids {
         let sgcnt = subgraph_count(g);
-        let live: Vec<NodeId> = g.iter_live_nodes().map(|(id, _)| id).collect();
+        let live: Vec<NodeId> = g.iter_live_nodes().map_collect(|(id, _)| id);
         let mut node = vec![usize::MAX; g.iter_nodes().count()];
         for (i, id) in live.iter().enumerate() {
             node[*id] = sgcnt + i;
@@ -63,10 +66,9 @@ impl Gids {
         }
         let mut next = 0usize;
         for id in &live {
-            let mut outs: Vec<usize> = (0..g.edges.len())
-                .filter(|&i| g.edges[i].tail == *id)
-                .collect();
-            outs.sort_by_key(|&i| (node[g.edges[i].head], i));
+            let mut outs: Vec<usize> =
+                (0..g.edges.len()).filter_collect(|&i| g.edges[i].tail == *id);
+            crate::common::sort::sort_by_key(&mut outs, &mut |&i| (node[g.edges[i].head], i));
             for i in outs {
                 edge[i] = next;
                 next += 1;
@@ -128,7 +130,7 @@ fn write_node(n: &Node, gid: usize, level: usize, w: &mut Json<'_>) -> io::Resul
     w.indent(level)?;
     w.raw("{\n")?;
     w.indent(level + 1)?;
-    w.raw(&format!("\"_gvid\": {gid}"))?;
+    w.raw_fmt(format_args!("\"_gvid\": {gid}"))?;
     w.raw(",\n")?;
     w.indent(level + 1)?;
     w.raw("\"name\": ")?;
@@ -149,21 +151,21 @@ fn write_edge(
     w.indent(level)?;
     w.raw("{\n")?;
     w.indent(level + 1)?;
-    w.raw(&format!("\"_gvid\": {gid}"))?;
+    w.raw_fmt(format_args!("\"_gvid\": {gid}"))?;
     w.raw(",\n")?;
     w.indent(level + 1)?;
-    w.raw(&format!("\"tail\": {tail}"))?;
+    w.raw_fmt(format_args!("\"tail\": {tail}"))?;
     w.raw(",\n")?;
     w.indent(level + 1)?;
-    w.raw(&format!("\"head\": {head}"))?;
+    w.raw_fmt(format_args!("\"head\": {head}"))?;
     write_attrs(w, &e.attrs, level + 1)?;
     w.raw("\n")?;
     w.indent(level)?;
     w.raw("}")
 }
 fn member_nodes(g: &Graph) -> Vec<NodeId> {
-    let mut ids: Vec<NodeId> = g.nodes.iter().map(|(_, id)| *id).collect();
-    ids.sort_unstable();
+    let mut ids: Vec<NodeId> = g.nodes.iter().map_collect(|(_, id)| *id);
+    crate::common::sort::sort(&mut ids);
     ids
 }
 fn write_nodes(
@@ -230,8 +232,8 @@ fn write_edges(
         w.indent(level + 1)?;
     }
     let inner = level + 1;
-    let mut order: Vec<(usize, &Edge)> = g.edges.iter().map(|e| (gids.edge_of(e), e)).collect();
-    order.sort_by_key(|(i, _)| *i);
+    let mut order: Vec<(usize, &Edge)> = g.edges.iter().map_collect(|e| (gids.edge_of(e), e));
+    crate::common::sort::sort_by_key(&mut order, &mut |(i, _)| *i);
     let mut sep = "";
     for (idx, e) in order {
         w.raw(sep)?;
@@ -285,9 +287,9 @@ fn write_graph(
     w.raw(",\n")?;
     w.indent(level + 1)?;
     if top {
-        w.raw(&format!("\"_subgraph_cnt\": {sgcnt}"))?;
+        w.raw_fmt(format_args!("\"_subgraph_cnt\": {sgcnt}"))?;
     } else {
-        w.raw(&format!("\"_gvid\": {gid}"))?;
+        w.raw_fmt(format_args!("\"_gvid\": {gid}"))?;
     }
     let has_subgs = !g.subgraphs.is_empty();
     if has_subgs {
@@ -357,7 +359,12 @@ fn write_points(w: &mut Json<'_>, pts: &[(f64, f64)]) -> io::Result<()> {
     w.raw("\"points\": [")?;
     let mut sep = "";
     for (x, y) in pts {
-        write!(w.out, "{sep}[{x:.3},{y:.3}]")?;
+        write!(
+            w.out,
+            "{sep}[{},{}]",
+            crate::render::fmt::fmt_f(*x, 3),
+            crate::render::fmt::fmt_f(*y, 3)
+        )?;
         sep = ",";
     }
     w.raw("]\n")
@@ -366,7 +373,11 @@ fn write_stops(w: &mut Json<'_>, stops: &[(f64, String)]) -> io::Result<()> {
     w.raw("\"stops\": [")?;
     let mut sep = "";
     for (frac, color) in stops {
-        write!(w.out, "{sep}{{\"frac\": {frac:.3}, \"color\": ")?;
+        write!(
+            w.out,
+            "{sep}{{\"frac\": {}, \"color\": ",
+            crate::render::fmt::fmt_f(*frac, 3)
+        )?;
         w.string(color)?;
         w.raw("}")?;
         sep = ",";
@@ -380,18 +391,21 @@ fn write_xdot(w: &mut Json<'_>, op: &crate::render::xdot::Op, level: usize) -> i
     w.indent(level + 1)?;
     match op {
         Op::Ellipse { filled, rect } => {
-            w.raw(&format!(
+            w.raw_fmt(format_args!(
                 "\"op\": \"{}\",\n",
                 if *filled { 'E' } else { 'e' }
             ))?;
             w.indent(level + 1)?;
-            w.raw(&format!(
-                "\"rect\": [{:.3},{:.3},{:.3},{:.3}]\n",
-                rect[0], rect[1], rect[2], rect[3]
+            w.raw_fmt(format_args!(
+                "\"rect\": [{},{},{},{}]\n",
+                crate::render::fmt::fmt_f(rect[0], 3),
+                crate::render::fmt::fmt_f(rect[1], 3),
+                crate::render::fmt::fmt_f(rect[2], 3),
+                crate::render::fmt::fmt_f(rect[3], 3)
             ))?;
         }
         Op::Polygon { filled, pts } => {
-            w.raw(&format!(
+            w.raw_fmt(format_args!(
                 "\"op\": \"{}\",\n",
                 if *filled { 'P' } else { 'p' }
             ))?;
@@ -399,7 +413,7 @@ fn write_xdot(w: &mut Json<'_>, op: &crate::render::xdot::Op, level: usize) -> i
             write_points(w, pts)?;
         }
         Op::Bezier { filled, pts } => {
-            w.raw(&format!(
+            w.raw_fmt(format_args!(
                 "\"op\": \"{}\",\n",
                 if *filled { 'B' } else { 'b' }
             ))?;
@@ -419,9 +433,13 @@ fn write_xdot(w: &mut Json<'_>, op: &crate::render::xdot::Op, level: usize) -> i
         } => {
             w.raw("\"op\": \"T\",\n")?;
             w.indent(level + 1)?;
-            w.raw(&format!("\"pt\": [{:.3},{:.3}],\n", pt.0, pt.1))?;
+            w.raw_fmt(format_args!(
+                "\"pt\": [{},{}],\n",
+                crate::render::fmt::fmt_f(pt.0, 3),
+                crate::render::fmt::fmt_f(pt.1, 3)
+            ))?;
             w.indent(level + 1)?;
-            w.raw(&format!(
+            w.raw_fmt(format_args!(
                 "\"align\": \"{}\",\n",
                 if *align < 0 {
                     'l'
@@ -432,14 +450,20 @@ fn write_xdot(w: &mut Json<'_>, op: &crate::render::xdot::Op, level: usize) -> i
                 }
             ))?;
             w.indent(level + 1)?;
-            w.raw(&format!("\"width\": {width:.3},\n"))?;
+            w.raw_fmt(format_args!(
+                "\"width\": {},\n",
+                crate::render::fmt::fmt_f(*width, 3)
+            ))?;
             w.indent(level + 1)?;
             w.raw("\"text\": ")?;
             w.string(text)?;
             w.raw("\n")?;
         }
         Op::Color { fill, color } => {
-            w.raw(&format!("\"op\": \"{}\",\n", if *fill { 'C' } else { 'c' }))?;
+            w.raw_fmt(format_args!(
+                "\"op\": \"{}\",\n",
+                if *fill { 'C' } else { 'c' }
+            ))?;
             w.indent(level + 1)?;
             match color {
                 XColor::None(s) => {
@@ -459,9 +483,17 @@ fn write_xdot(w: &mut Json<'_>, op: &crate::render::xdot::Op, level: usize) -> i
                     w.raw("\"grad\": \"linear\",\n")?;
                     w.indent(level + 1)?;
                     w.indent(level + 1)?;
-                    w.raw(&format!("\"p0\": [{x0:.3},{y0:.3}],\n"))?;
+                    w.raw_fmt(format_args!(
+                        "\"p0\": [{},{}],\n",
+                        crate::render::fmt::fmt_f(*x0, 3),
+                        crate::render::fmt::fmt_f(*y0, 3)
+                    ))?;
                     w.indent(level + 1)?;
-                    w.raw(&format!("\"p1\": [{x1:.3},{y1:.3}],\n"))?;
+                    w.raw_fmt(format_args!(
+                        "\"p1\": [{},{}],\n",
+                        crate::render::fmt::fmt_f(*x1, 3),
+                        crate::render::fmt::fmt_f(*y1, 3)
+                    ))?;
                     w.indent(level + 1)?;
                     write_stops(w, stops)?;
                 }
@@ -477,9 +509,19 @@ fn write_xdot(w: &mut Json<'_>, op: &crate::render::xdot::Op, level: usize) -> i
                     w.raw("\"grad\": \"radial\",\n")?;
                     w.indent(level + 1)?;
                     w.indent(level + 1)?;
-                    w.raw(&format!("\"p0\": [{x0:.3},{y0:.3},{r0:.3}],\n"))?;
+                    w.raw_fmt(format_args!(
+                        "\"p0\": [{},{},{}],\n",
+                        crate::render::fmt::fmt_f(*x0, 3),
+                        crate::render::fmt::fmt_f(*y0, 3),
+                        crate::render::fmt::fmt_f(*r0, 3)
+                    ))?;
                     w.indent(level + 1)?;
-                    w.raw(&format!("\"p1\": [{x1:.3},{y1:.3},{r1:.3}],\n"))?;
+                    w.raw_fmt(format_args!(
+                        "\"p1\": [{},{},{}],\n",
+                        crate::render::fmt::fmt_f(*x1, 3),
+                        crate::render::fmt::fmt_f(*y1, 3),
+                        crate::render::fmt::fmt_f(*r1, 3)
+                    ))?;
                     w.indent(level + 1)?;
                     write_stops(w, stops)?;
                 }
@@ -488,7 +530,10 @@ fn write_xdot(w: &mut Json<'_>, op: &crate::render::xdot::Op, level: usize) -> i
         Op::Font { size, name } => {
             w.raw("\"op\": \"F\",\n")?;
             w.indent(level + 1)?;
-            w.raw(&format!("\"size\": {size:.3},\n"))?;
+            w.raw_fmt(format_args!(
+                "\"size\": {},\n",
+                crate::render::fmt::fmt_f(*size, 3)
+            ))?;
             w.indent(level + 1)?;
             w.raw("\"face\": ")?;
             w.string(name)?;
@@ -504,10 +549,11 @@ fn write_xdot(w: &mut Json<'_>, op: &crate::render::xdot::Op, level: usize) -> i
         Op::FontChar(v) => {
             w.raw("\"op\": \"t\",\n")?;
             w.indent(level + 1)?;
-            w.raw(&format!("\"fontchar\": {v}\n"))?;
+            w.raw_fmt(format_args!("\"fontchar\": {v}\n"))?;
         }
         Op::Image { .. } => {}
     }
     w.indent(level)?;
     w.raw("}")
 }
+use crate::common::iter::IteratorExt as _;

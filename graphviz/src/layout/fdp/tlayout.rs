@@ -149,9 +149,8 @@ impl CompView {
             let mut v: Vec<usize> = dg
                 .out_edges(n)
                 .into_iter()
-                .filter(|&e| set.contains(&dg.g.edges[e].head))
-                .collect();
-            v.sort_by_key(|&e| (dg.g.edges[e].head, e));
+                .filter_collect(|&e| set.contains(&dg.g.edges[e].head));
+            crate::common::sort::sort_by_key(&mut v, &mut |&e| (dg.g.edges[e].head, e));
             out.insert(n, v);
         }
         CompView {
@@ -555,3 +554,4 @@ pub(crate) fn fdp_t_layout(
         reset_params(&mut st.t);
     }
 }
+use crate::common::iter::IteratorExt as _;

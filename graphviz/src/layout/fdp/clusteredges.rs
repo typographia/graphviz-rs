@@ -233,10 +233,8 @@ pub(crate) fn compound_edges(
 ) -> Result<i32, LayoutFailure> {
     let mut rv = 0i32;
     for n in 0..g.iter_nodes().count() {
-        let mut out: Vec<usize> = (0..g.edges.len())
-            .filter(|&i| g.edges[i].tail == n)
-            .collect();
-        out.sort_by_key(|&i| (g.edges[i].head, i));
+        let mut out: Vec<usize> = (0..g.edges.len()).filter_collect(|&i| g.edges[i].tail == n);
+        crate::common::sort::sort_by_key(&mut out, &mut |&i| (g.edges[i].head, i));
         for ei in out {
             let head = g.edges[ei].head;
             let cnt = count.get(ei).copied().unwrap_or(0);
@@ -261,9 +259,10 @@ pub(crate) fn compound_edges(
                 if objl.is_empty() {
                     list_front_bounds_abort();
                 }
-                let slices: Vec<&[Pt]> = objl.iter().map(|o| o.ps.as_slice()).collect();
+                let slices: Vec<&[Pt]> = objl.iter().map_collect(|o| o.ps.as_slice());
                 if crate::layout::neato::legal::plegal_arrangement(&slices) {
-                    let refs: Vec<&crate::layout::support::pathplan::PPoly> = objl.iter().collect();
+                    let refs: Vec<&crate::layout::support::pathplan::PPoly> =
+                        objl.iter().collect_vec();
                     let Some(vconfig) = crate::layout::support::pathplan::pobsopen(&refs) else {
                         ctx.diagnostics.record(DiagLevel::Warn, "compoundEdges: could not construct obstacles - falling back to straight line edges\n".to_string());
                         rv = 1;
@@ -305,13 +304,17 @@ pub(crate) fn compound_edges(
                         );
                         if pack as f64 <= pm.x || pack as f64 <= pm.y {
                             ctx.diagnostics.record_prev(&format!(
-                                "pack value {pack} is smaller than esep ({:.3},{:.3})\n",
-                                pm.x, pm.y
+                                "pack value {pack} is smaller than esep ({},{})\n",
+                                crate::render::fmt::fmt_f(pm.x, 3),
+                                crate::render::fmt::fmt_f(pm.y, 3)
                             ));
                         } else if margin.0 <= pm.x || margin.1 <= pm.y {
                             ctx.diagnostics.record_prev(&format!(
-                                "sep value ({:.3},{:.3}) is smaller than esep ({:.3},{:.3})\n",
-                                margin.0, margin.1, pm.x, pm.y
+                                "sep value ({},{}) is smaller than esep ({},{})\n",
+                                crate::render::fmt::fmt_f(margin.0, 3),
+                                crate::render::fmt::fmt_f(margin.1, 3),
+                                crate::render::fmt::fmt_f(pm.x, 3),
+                                crate::render::fmt::fmt_f(pm.y, 3)
                             ));
                         }
                         rv = 1;
@@ -439,12 +442,7 @@ pub(crate) fn spline_edges_compound(
     let margin = crate::layout::neato::adjust::esep_factor(sep.as_deref(), esep.as_deref());
     let mut tables = crate::layout::neato::router::RouterTables::build_silent(g);
     apply_cluster_node_shapes(&mut tables, g, st);
-    let mut coords: Vec<Pt> = g
-        .layout
-        .pos
-        .iter()
-        .map(|p| p.unwrap_or((0.0, 0.0)))
-        .collect();
+    let mut coords: Vec<Pt> = g.layout.pos.iter().map_collect(|p| p.unwrap_or((0.0, 0.0)));
     let (count, to_virt) = equiv_edges(g, st);
     let splines = std::cell::RefCell::new(vec![None; g.edges.len()]);
     let mut bb = g.layout.bb;
@@ -485,12 +483,7 @@ pub(crate) fn spline_edges1(
     let scope = crate::layout::neato::state::Scope::root(g);
     let mut tables = crate::layout::neato::router::RouterTables::build_silent(g);
     apply_cluster_node_shapes(&mut tables, g, st);
-    let mut coords: Vec<Pt> = g
-        .layout
-        .pos
-        .iter()
-        .map(|p| p.unwrap_or((0.0, 0.0)))
-        .collect();
+    let mut coords: Vec<Pt> = g.layout.pos.iter().map_collect(|p| p.unwrap_or((0.0, 0.0)));
     let mut bb = g.layout.bb;
     let outcome = crate::layout::neato::router::spline_edges_engine(
         g,
@@ -519,3 +512,4 @@ pub(crate) fn spline_edges1(
     g.layout.state_gvsplines = true;
     Ok(())
 }
+use crate::common::iter::IteratorExt as _;

@@ -1,5 +1,6 @@
 //! The neato family's edge router — `splineEdges`/`spline_edges_`
 use crate::cgraph::model::{AttrCat, Graph, Spline};
+use crate::common::iter::IteratorExt as _;
 use crate::common::shape::{self, Port, text};
 use crate::common::spline::{self, EndShape};
 use crate::layout::neato::splines::{RouteEdge, RouterState, make_straight_edges};
@@ -254,17 +255,17 @@ pub fn spline_edges_engine(
     }
     let n_edges = g.edges.len();
     let splines: std::cell::RefCell<Vec<Option<Spline>>> =
-        std::cell::RefCell::new((0..n_edges).map(|_| None).collect());
+        std::cell::RefCell::new((0..n_edges).map_collect(|_| None));
     let head_label_pos: std::cell::RefCell<Vec<Option<Pt>>> =
-        std::cell::RefCell::new((0..n_edges).map(|_| None).collect());
+        std::cell::RefCell::new((0..n_edges).map_collect(|_| None));
     let tail_label_pos: std::cell::RefCell<Vec<Option<Pt>>> =
-        std::cell::RefCell::new((0..n_edges).map(|_| None).collect());
+        std::cell::RefCell::new((0..n_edges).map_collect(|_| None));
     let head_label_set: std::cell::RefCell<Vec<bool>> =
         std::cell::RefCell::new(vec![false; n_edges]);
     let tail_label_set: std::cell::RefCell<Vec<bool>> =
         std::cell::RefCell::new(vec![false; n_edges]);
     let label_pos: std::cell::RefCell<Vec<Option<Pt>>> =
-        std::cell::RefCell::new((0..n_edges).map(|_| None).collect());
+        std::cell::RefCell::new((0..n_edges).map_collect(|_| None));
     let label_set: std::cell::RefCell<Vec<bool>> = std::cell::RefCell::new(vec![false; n_edges]);
     if edge_type >= spline::EDGETYPE_PLINE {
         return spline_edges_obstacle(
@@ -316,9 +317,9 @@ fn spline_edges_line(
     resolve_ports(g, scope, tables, coords);
     let (count, to_virt, leader_of) = equiv_edges(g, scope, tables);
     let head_label_pos: std::cell::RefCell<Vec<Option<Pt>>> =
-        std::cell::RefCell::new((0..g.edges.len()).map(|_| None).collect());
+        std::cell::RefCell::new((0..g.edges.len()).map_collect(|_| None));
     let tail_label_pos: std::cell::RefCell<Vec<Option<Pt>>> =
-        std::cell::RefCell::new((0..g.edges.len()).map(|_| None).collect());
+        std::cell::RefCell::new((0..g.edges.len()).map_collect(|_| None));
     let head_label_set: std::cell::RefCell<Vec<bool>> =
         std::cell::RefCell::new(vec![false; g.edges.len()]);
     let tail_label_set: std::cell::RefCell<Vec<bool>> =
@@ -407,7 +408,7 @@ fn draw_straight_pass(
         state_gvsplines: false,
         edge_type,
     };
-    let row_of: std::collections::BTreeMap<usize, usize> =
+    let row_of: crate::common::ordered::OrderedMap<usize, usize> =
         arena.iter().enumerate().map(|(r, &ei)| (ei, r)).collect();
     for &n in &nodes {
         for ei in scope.out_edges(g, n) {
@@ -448,7 +449,7 @@ fn draw_straight_pass(
                 );
             } else {
                 let chain_rows: Vec<usize> =
-                    chain_of(ei, to_virt).iter().map(|&m| row_of[&m]).collect();
+                    chain_of(ei, to_virt).iter().map_collect(|&m| row_of[&m]);
                 let centroid_bb = if scope.path.is_empty() {
                     *bb
                 } else {
@@ -905,12 +906,12 @@ fn spline_edges_obstacle(
             obs.push(o);
         }
     }
-    let slices: Vec<&[Pt]> = obs.iter().map(|o| o.ps.as_slice()).collect();
+    let slices: Vec<&[Pt]> = obs.iter().map_collect(|o| o.ps.as_slice());
     let legal = crate::layout::neato::legal::plegal_arrangement(&slices);
     let mut vconfig = None;
     if legal {
         if edge_type != spline::EDGETYPE_ORTHO {
-            let refs: Vec<&PPoly> = obs.iter().collect();
+            let refs: Vec<&PPoly> = obs.iter().collect_vec();
             vconfig = pobsopen(&refs);
         }
     } else if is_ortho {
@@ -920,49 +921,43 @@ fn spline_edges_obstacle(
                 .to_string(),
         );
     } else {
-        diag.record(crate::layout::DiagLevel::Warn, format!("some nodes with margin ({:.2},{:.2}) touch - falling back to straight line edges\n", margin.x, margin.y));
+        diag.record(
+            crate::layout::DiagLevel::Warn,
+            format!(
+                "some nodes with margin ({},{}) touch - falling back to straight line edges\n",
+                crate::render::fmt::fmt_f(margin.x, 2),
+                crate::render::fmt::fmt_f(margin.y, 2)
+            ),
+        );
     }
     let mut use_edges = false;
     if vconfig.is_none() && legal && is_ortho {
-        let local: std::collections::BTreeMap<usize, usize> =
+        let local: crate::common::ordered::OrderedMap<usize, usize> =
             nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
-        let oc: Vec<Pt> = nodes.iter().map(|&n| coords[n]).collect();
+        let oc: Vec<Pt> = nodes.iter().map_collect(|&n| coords[n]);
         let sizes: Vec<(f64, f64)> = nodes
             .iter()
-            .map(|&n| (tables.nodes[n].lw + tables.nodes[n].rw, tables.nodes[n].ht))
-            .collect();
+            .map_collect(|&n| (tables.nodes[n].lw + tables.nodes[n].rw, tables.nodes[n].ht));
         let tails: Vec<usize> = g
             .edges
             .iter()
-            .map(|e| local.get(&e.tail).copied().unwrap_or(0))
-            .collect();
+            .map_collect(|e| local.get(&e.tail).copied().unwrap_or(0));
         let heads: Vec<usize> = g
             .edges
             .iter()
-            .map(|e| local.get(&e.head).copied().unwrap_or(0))
-            .collect();
-        let tail_pt: Vec<Pt> = g
-            .edges
-            .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                (
-                    coords[e.tail].0 + tables.ports[i].0.p.0,
-                    coords[e.tail].1 + tables.ports[i].0.p.1,
-                )
-            })
-            .collect();
-        let head_pt: Vec<Pt> = g
-            .edges
-            .iter()
-            .enumerate()
-            .map(|(i, e)| {
-                (
-                    coords[e.head].0 + tables.ports[i].1.p.0,
-                    coords[e.head].1 + tables.ports[i].1.p.1,
-                )
-            })
-            .collect();
+            .map_collect(|e| local.get(&e.head).copied().unwrap_or(0));
+        let tail_pt: Vec<Pt> = g.edges.iter().enumerate().map_collect(|(i, e)| {
+            (
+                coords[e.tail].0 + tables.ports[i].0.p.0,
+                coords[e.tail].1 + tables.ports[i].0.p.1,
+            )
+        });
+        let head_pt: Vec<Pt> = g.edges.iter().enumerate().map_collect(|(i, e)| {
+            (
+                coords[e.head].0 + tables.ports[i].1.p.0,
+                coords[e.head].1 + tables.ports[i].1.p.1,
+            )
+        });
         let mut walk: Vec<usize> = Vec::new();
         for &n in &nodes {
             walk.extend(scope.out_edges(g, n));
@@ -1026,7 +1021,7 @@ fn spline_edges_obstacle(
         );
     };
     let n_edges = g.edges.len();
-    let mut paths: Vec<Option<Vec<Pt>>> = (0..n_edges).map(|_| None).collect();
+    let mut paths: Vec<Option<Vec<Pt>>> = (0..n_edges).map_collect(|_| None);
     for &n in &nodes {
         for ei in scope.out_edges(g, n) {
             paths[ei] = Some(get_path(g, tables, coords, ei, &lim, vc));
@@ -1339,28 +1334,25 @@ pub(crate) fn self_arcs(
     let tail = g.edges[ei].tail;
     let info = &tables.nodes[tail];
     let np = coords[tail];
-    let mut arcs: Vec<spline::SelfArc> = members
-        .iter()
-        .map(|&m| {
-            let (tp, hp) = &tables.ports[m];
-            let label_dimen = crate::layout::support::nodeinit::common_init_edge_labels(g, m)
-                .0
-                .map(|l| l.dimen);
-            spline::SelfArc {
-                tp: (tp.p.0 + np.0, tp.p.1 + np.1),
-                hp: (hp.p.0 + np.0, hp.p.1 + np.1),
-                np,
-                lw: info.lw,
-                rw: info.rw,
-                ht: info.ht,
-                tail_side: tp.side,
-                head_side: hp.side,
-                flip: false,
-                label_dimen,
-                label_pos: None,
-            }
-        })
-        .collect();
+    let mut arcs: Vec<spline::SelfArc> = members.iter().map_collect(|&m| {
+        let (tp, hp) = &tables.ports[m];
+        let label_dimen = crate::layout::support::nodeinit::common_init_edge_labels(g, m)
+            .0
+            .map(|l| l.dimen);
+        spline::SelfArc {
+            tp: (tp.p.0 + np.0, tp.p.1 + np.1),
+            hp: (hp.p.0 + np.0, hp.p.1 + np.1),
+            np,
+            lw: info.lw,
+            rw: info.rw,
+            ht: info.ht,
+            tail_side: tp.side,
+            head_side: hp.side,
+            flip: false,
+            label_dimen,
+            label_pos: None,
+        }
+    });
     let stepx = tables.nodesep;
     let mut clip = |i: usize, pts: [Pt; 7]| {
         let m = members[i];
@@ -1497,8 +1489,8 @@ fn equiv_edges(
     let mut count = vec![0i32; n_edges];
     let mut to_virt: Vec<Option<usize>> = vec![None; n_edges];
     let mut leader_of: Vec<Option<usize>> = vec![None; n_edges];
-    let mut buckets: std::collections::BTreeMap<(usize, usize), Vec<(EdgeKey, usize)>> =
-        std::collections::BTreeMap::new();
+    let mut buckets: crate::common::ordered::OrderedMap<(usize, usize), Vec<(EdgeKey, usize)>> =
+        crate::common::ordered::OrderedMap::new();
     let nodes = scope.nodes(g);
     for &n in &nodes {
         for ei in scope.out_edges(g, n) {

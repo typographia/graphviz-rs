@@ -257,7 +257,7 @@ pub(crate) fn add_z(g: &mut Graph, ndim: usize, z_points: &[f64]) {
     if ndim < 3 || g.attr_def(&[], AttrCat::Node, "z").is_none() {
         return;
     }
-    let ids: Vec<usize> = g.iter_nodes().map(|(id, _)| id).collect();
+    let ids: Vec<usize> = g.iter_nodes().map_collect(|(id, _)| id);
     for id in ids {
         let z = crate::common::shape::POINTS_PER_INCH * z_points[id];
         g.node_mut(id)
@@ -333,7 +333,11 @@ pub fn scan_graph_mode(
             if err == 2 {
                 let raw = g.edges[ei].attrs.get("len").unwrap_or("");
                 diag.record(DiagLevel::Warn, format!("bad edge len \"{raw}\""));
-                diag.record_prev(&format!(" in {} - setting to {dfltlen:.02}\n", g.name));
+                diag.record_prev(&format!(
+                    " in {} - setting to {}\n",
+                    g.name,
+                    crate::render::fmt::fmt_f(dfltlen, 2)
+                ));
                 len = dfltlen;
             } else if err == 1 {
                 len = dfltlen;
@@ -391,7 +395,8 @@ pub fn make_graph_data(g: &Graph, st: &NeatoState, mode: i32, model: i32) -> (Ve
         have_wt = false;
     }
     let have_dir = mode == MODE_HIER || mode == MODE_IPSEP;
-    let mut pm: std::collections::BTreeMap<(i32, i32), usize> = std::collections::BTreeMap::new();
+    let mut pm: crate::common::ordered::OrderedMap<(i32, i32), usize> =
+        crate::common::ordered::OrderedMap::new();
     let mut graph: Vec<VtxData> = Vec::with_capacity(nv);
     let mut ne = 0usize;
     for (i, node_id) in g.iter_nodes().map(|(id, _)| id).enumerate() {
@@ -504,16 +509,16 @@ impl Scope {
     pub fn root(g: &Graph) -> Scope {
         Scope {
             path: Vec::new(),
-            root_edges: (0..g.edges.len()).collect(),
+            root_edges: (0..g.edges.len()).collect_vec(),
         }
     }
     pub fn refresh(&mut self, g: &Graph) {
         if self.path.is_empty() {
-            self.root_edges = (0..g.edges.len()).collect();
+            self.root_edges = (0..g.edges.len()).collect_vec();
             return;
         }
-        let mut by_key: std::collections::BTreeMap<(usize, usize, &str), usize> =
-            std::collections::BTreeMap::new();
+        let mut by_key: crate::common::ordered::OrderedMap<(usize, usize, &str), usize> =
+            crate::common::ordered::OrderedMap::new();
         for (i, e) in g.edges.iter().enumerate() {
             by_key.insert((e.tail, e.head, e.key.as_str()), i);
         }
@@ -521,20 +526,18 @@ impl Scope {
             .subgraph(&self.path)
             .edges
             .iter()
-            .filter_map(|e| by_key.get(&(e.tail, e.head, e.key.as_str())).copied())
-            .collect();
+            .filter_map_collect(|e| by_key.get(&(e.tail, e.head, e.key.as_str())).copied());
     }
     pub fn nodes(&self, g: &Graph) -> Vec<NodeId> {
-        g.iter_local_nodes(&self.path).map(|(id, _)| id).collect()
+        g.iter_local_nodes(&self.path).map_collect(|(id, _)| id)
     }
     pub fn out_edges(&self, g: &Graph, n: NodeId) -> Vec<usize> {
         let mut v: Vec<usize> = self
             .root_edges
             .iter()
             .copied()
-            .filter(|&e| g.edges[e].tail == n)
-            .collect();
-        v.sort_unstable_by_key(|&e| (g.edges[e].head, e));
+            .filter_collect(|&e| g.edges[e].tail == n);
+        crate::common::sort::sort_by_key(&mut v, &mut |&e| (g.edges[e].head, e));
         v
     }
     pub fn in_edges(&self, g: &Graph, n: NodeId) -> Vec<usize> {
@@ -542,9 +545,8 @@ impl Scope {
             .root_edges
             .iter()
             .copied()
-            .filter(|&e| g.edges[e].head == n && g.edges[e].tail != n)
-            .collect();
-        v.sort_unstable_by_key(|&e| (g.edges[e].tail, e));
+            .filter_collect(|&e| g.edges[e].head == n && g.edges[e].tail != n);
+        crate::common::sort::sort_by_key(&mut v, &mut |&e| (g.edges[e].tail, e));
         v
     }
     pub fn edges_of(&self, g: &Graph, n: NodeId) -> Vec<usize> {
@@ -681,8 +683,9 @@ pub fn scan_graph_mode_scoped(
                 let raw = g.edges[ei].attrs.get("len").unwrap_or("");
                 diag.record(DiagLevel::Warn, format!("bad edge len \"{raw}\""));
                 diag.record_prev(&format!(
-                    " in {} - setting to {dfltlen:.02}\n",
-                    scope_graph_display_name(g, scope)
+                    " in {} - setting to {}\n",
+                    scope_graph_display_name(g, scope),
+                    crate::render::fmt::fmt_f(dfltlen, 2)
                 ));
                 len = dfltlen;
             } else if err == 1 {
@@ -739,7 +742,7 @@ pub fn make_graph_data_scoped(
     model: i32,
 ) -> (Vec<VtxData>, usize) {
     let nodes = scope.nodes(g);
-    let id_of: std::collections::BTreeMap<usize, usize> =
+    let id_of: crate::common::ordered::OrderedMap<usize, usize> =
         nodes.iter().enumerate().map(|(i, &n)| (n, i)).collect();
     let nv = nodes.len();
     let have_len: bool;
@@ -752,7 +755,8 @@ pub fn make_graph_data_scoped(
         have_wt = false;
     }
     let have_dir = mode == MODE_HIER || mode == MODE_IPSEP;
-    let mut pm: std::collections::BTreeMap<(i32, i32), usize> = std::collections::BTreeMap::new();
+    let mut pm: crate::common::ordered::OrderedMap<(i32, i32), usize> =
+        crate::common::ordered::OrderedMap::new();
     let mut graph: Vec<VtxData> = Vec::with_capacity(nv);
     let mut ne = 0usize;
     for (i, &node_id) in nodes.iter().enumerate() {
@@ -862,3 +866,4 @@ fn dfs_cycle(graph: &mut [VtxData], i: usize, mode: i32, mark: &mut [bool], onst
     }
     onstack[i] = false;
 }
+use crate::common::iter::IteratorExt as _;

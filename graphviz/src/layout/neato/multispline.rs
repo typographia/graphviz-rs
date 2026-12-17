@@ -24,7 +24,7 @@ struct TGraph {
 pub(crate) struct Router {
     ps: Vec<Pt>,
     obs: Vec<usize>,
-    trimap: std::collections::BTreeMap<(usize, usize), usize>,
+    trimap: crate::common::ordered::OrderedMap<(usize, usize), usize>,
     tn: usize,
     tg: TGraph,
 }
@@ -143,10 +143,10 @@ pub(crate) fn mk_router(obs: &[PPoly]) -> Router {
         }
     }
     obsi.push(ix);
-    let xs: Vec<f64> = pts.iter().map(|p| p.0).collect();
-    let ys: Vec<f64> = pts.iter().map(|p| p.1).collect();
+    let xs: Vec<f64> = pts.iter().map_collect(|p| p.0);
+    let ys: Vec<f64> = pts.iter().map_collect(|p| p.1);
     let (faces, neigh) = mk_surface(&xs, &ys, &segs);
-    let mut trimap = std::collections::BTreeMap::new();
+    let mut trimap = crate::common::ordered::OrderedMap::new();
     for (ti, f) in faces.iter().enumerate() {
         for k in 0..3 {
             let a = f[k];
@@ -288,7 +288,7 @@ fn edge_to_seg(tg: &TGraph, i: usize, j: usize) -> (i32, i32) {
     }
     panic!("router edgeToSeg assert failed");
 }
-fn map_tri(vmap: &std::collections::BTreeMap<i32, i32>, tp: &mut [(i32, i32)]) {
+fn map_tri(vmap: &crate::common::ordered::OrderedMap<i32, i32>, tp: &mut [(i32, i32)]) {
     for v in tp.iter_mut() {
         *v = (vmap[&v.0], vmap[&v.1]);
     }
@@ -392,7 +392,8 @@ fn mk_poly(rtr: &Router, dad: &[i32], s: usize, t: usize, p_s: Pt, p_t: Pt) -> (
     add_tri_front(&mut side2[c2l - 1].ts, -2, side1[c1l - 1].v);
     let cnt1 = c1l;
     let cnt2 = c2l;
-    let mut vmap: std::collections::BTreeMap<i32, i32> = std::collections::BTreeMap::new();
+    let mut vmap: crate::common::ordered::OrderedMap<i32, i32> =
+        crate::common::ordered::OrderedMap::new();
     vmap.insert(-1, 0);
     vmap.insert(-2, (cnt1 + 1) as i32);
     let mut pts: Vec<Pt> = Vec::with_capacity(nt + 4);
@@ -697,12 +698,10 @@ fn genroute(
     }
     let mult = chain.len();
     if mult == 1 || concentrate {
-        let medges: Vec<PEdge> = (0..trip.poly.len())
-            .map(|j| PEdge {
-                a: trip.poly[j],
-                b: trip.poly[(j + 1) % trip.poly.len()],
-            })
-            .collect();
+        let medges: Vec<PEdge> = (0..trip.poly.len()).map_collect(|j| PEdge {
+            a: trip.poly[j],
+            b: trip.poly[(j + 1) % trip.poly.len()],
+        });
         twist_path(&trip.poly, t, &mut pl);
         let res = pathplan::proutespline(
             &medges,
@@ -746,12 +745,10 @@ fn genroute(
             let spl: Vec<Pt> = if do_polyline {
                 pathplan::make_polyline(&mmpl)
             } else {
-                let medges: Vec<PEdge> = (0..poly.len())
-                    .map(|j| PEdge {
-                        a: poly[j],
-                        b: poly[(j + 1) % poly.len()],
-                    })
-                    .collect();
+                let medges: Vec<PEdge> = (0..poly.len()).map_collect(|j| PEdge {
+                    a: poly[j],
+                    b: poly[(j + 1) % poly.len()],
+                });
                 twist_path(&poly, n_pl - 1, &mut mmpl);
                 match pathplan::proutespline(
                     &medges,
@@ -791,7 +788,7 @@ pub(crate) fn make_multi_spline(
     let t_id = rtr.tn;
     let h_id = rtr.tn + 1;
     let ecnt = rtr.tg.edges.len();
-    let orig: Vec<usize> = rtr.tg.nodes.iter().map(|n| n.edges.len()).collect();
+    let orig: Vec<usize> = rtr.tg.nodes.iter().map_collect(|n| n.edges.len());
     add_endpoint(rtr, t_p, lim[g.edges[ei].tail], t_id, ports[ei].0.side);
     add_endpoint(rtr, h_p, lim[g.edges[ei].head], h_id, ports[ei].1.side);
     let sp = tri_path(&rtr.tg, rtr.tn + 2, h_id as i32, t_id as i32);
@@ -893,3 +890,4 @@ pub(crate) fn route_straight_chain(
     }
     let _ = (g.edges[e0].tail, g.edges[e0].head);
 }
+use crate::common::iter::IteratorExt as _;

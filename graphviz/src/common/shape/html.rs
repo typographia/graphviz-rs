@@ -494,8 +494,8 @@ fn parse_table(
     let mut row: Vec<Cell> = Vec::new();
     let mut row_index = 0u16;
     let mut have_row = false;
-    let mut occupied = std::collections::BTreeSet::new();
-    let mut ruled_rows = std::collections::BTreeSet::new();
+    let mut occupied = crate::common::ordered::OrderedSet::new();
+    let mut ruled_rows = crate::common::ordered::OrderedSet::new();
     let mut after_hr = false;
     loop {
         match lx.next() {
@@ -736,7 +736,7 @@ pub fn size_image_cell(img: &mut Image, env: &Env<'_>) -> Pt {
     (w, h)
 }
 fn find_col(
-    ps: &std::collections::BTreeSet<(u16, u16)>,
+    ps: &crate::common::ordered::OrderedSet<(u16, u16)>,
     row: u16,
     mut col: u16,
     colspan: u16,
@@ -758,7 +758,7 @@ fn find_col(
 }
 fn finish_row(
     tbl: &mut Tbl,
-    ps: &mut std::collections::BTreeSet<(u16, u16)>,
+    ps: &mut crate::common::ordered::OrderedSet<(u16, u16)>,
     mut row: Vec<Cell>,
     r: u16,
 ) {
@@ -1109,7 +1109,7 @@ impl<'a> Lexer<'a> {
         } else {
             fed
         };
-        let kept: Vec<u8> = fed.iter().copied().filter(|&c| c >= b' ').collect();
+        let kept: Vec<u8> = fed.iter().copied().filter_collect(|&c| c >= b' ');
         if kept.is_empty() {
             return Ok(None);
         }
@@ -1221,10 +1221,9 @@ impl<'a> Lexer<'a> {
                                 let raw = b[v0..j].to_vec();
                                 j += 1;
                                 self.validate_attr_value(&raw)?;
-                                let normalized: Vec<u8> = raw
-                                    .iter()
-                                    .map(|&c| if c == b'\n' || c == b'\t' { b' ' } else { c })
-                                    .collect();
+                                let normalized: Vec<u8> = raw.iter().map_collect(|&c| {
+                                    if c == b'\n' || c == b'\t' { b' ' } else { c }
+                                });
                                 if self.charset == "ISO-8859-1" {
                                     super::text::expat_latin1_to_utf8(&normalized)
                                 } else {
@@ -1432,7 +1431,11 @@ impl<'a> Lexer<'a> {
     }
     fn expat_bytes(fed: &[u8]) -> Option<Vec<u8>> {
         let s = std::str::from_utf8(fed).ok()?;
-        s.chars().map(|c| u8::try_from(c as u32).ok()).collect()
+        let mut out = Vec::with_capacity(s.len());
+        for c in s.chars() {
+            out.push(u8::try_from(c as u32).ok()?);
+        }
+        Some(out)
     }
     fn validate_characters(&mut self, fed: &[u8]) -> P<()> {
         if !utf8_parser(self.graph_charset()) {
@@ -2316,46 +2319,42 @@ pub fn pos_html_tbl(tbl: &mut Tbl, pos: (Pt, Pt), sides: u8, parent_pen: Option<
         tbl.heights[i] = y;
         y -= dely + tbl.data.space as f64;
     }
-    let boxes: Vec<((Pt, Pt), u8)> = tbl
-        .cells
-        .iter()
-        .map(|cell| {
-            let (col, colspan, row, rowspan) = (
-                cell.col as usize,
-                cell.colspan as usize,
-                cell.row as usize,
-                cell.rowspan as usize,
-            );
-            let mut mask = 0u8;
-            if sides != 0 {
-                if col == 0 {
-                    mask |= super::SIDE_LEFT;
-                }
-                if row == 0 {
-                    mask |= super::SIDE_TOP;
-                }
-                if col + colspan == tbl.column_count {
-                    mask |= super::SIDE_RIGHT;
-                }
-                if row + rowspan == tbl.row_count {
-                    mask |= super::SIDE_BOTTOM;
-                }
+    let boxes: Vec<((Pt, Pt), u8)> = tbl.cells.iter().map_collect(|cell| {
+        let (col, colspan, row, rowspan) = (
+            cell.col as usize,
+            cell.colspan as usize,
+            cell.row as usize,
+            cell.rowspan as usize,
+        );
+        let mut mask = 0u8;
+        if sides != 0 {
+            if col == 0 {
+                mask |= super::SIDE_LEFT;
             }
+            if row == 0 {
+                mask |= super::SIDE_TOP;
+            }
+            if col + colspan == tbl.column_count {
+                mask |= super::SIDE_RIGHT;
+            }
+            if row + rowspan == tbl.row_count {
+                mask |= super::SIDE_BOTTOM;
+            }
+        }
+        (
             (
                 (
-                    (
-                        tbl.widths[col],
-                        tbl.heights[row + rowspan] + tbl.data.space as f64,
-                    ),
-                    (
-                        tbl.widths[col + colspan] - tbl.data.space as f64,
-                        tbl.heights[row],
-                    ),
+                    tbl.widths[col],
+                    tbl.heights[row + rowspan] + tbl.data.space as f64,
                 ),
-                mask,
-            )
-        })
-        .collect();
+                (
+                    tbl.widths[col + colspan] - tbl.data.space as f64,
+                    tbl.heights[row],
+                ),
+            ),
+            mask,
+        )
+    });
     let pen = tbl.data.pencolor.clone();
     for (i, (cbox, mask)) in boxes.into_iter().enumerate() {
         pos_html_cell(&mut tbl.cells[i], cbox, mask, pen.as_deref());
@@ -2504,3 +2503,4 @@ pub fn html_port(tbl: &Tbl, portname: &str) -> Option<((Pt, Pt), u8)> {
     let d = port_to_tbl(tbl, portname)?;
     Some((d.b, d.sides))
 }
+use crate::common::iter::IteratorExt as _;

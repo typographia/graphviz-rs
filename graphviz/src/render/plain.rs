@@ -6,14 +6,11 @@
     reason = "renderer transcribes C control flow literally (parse_reclbl / makeStraightEdges loops, miter bisector offsets)"
 )]
 use crate::cgraph::model::{AttrCat, Graph, GraphKind, NodeId};
-use crate::common::textspan::{HTML_BF, HTML_IF, LINESPACING, estimate_text_width_1pt};
 use crate::render::fmt::fmt_g;
 use std::fmt::Write;
 use std::io;
 const POINTS_PER_INCH: f64 = 72.0;
 const GAP: f64 = 4.0;
-const SQRT2: f64 = std::f64::consts::SQRT_2;
-const PI: f64 = std::f64::consts::PI;
 const DEFAULT_COLOR: &str = "black";
 const DEFAULT_FILL: &str = "lightgrey";
 const DEFAULT_NODEWIDTH: f64 = 0.75;
@@ -25,14 +22,7 @@ const MIN_FONTSIZE: f64 = 1.0;
 const DEFAULT_FONTNAME: &str = "Times-Roman";
 const DEFAULT_NODESHAPE: &str = "ellipse";
 const DEFAULT_NODEPENWIDTH: f64 = 1.0;
-const MIN_NODEPENWIDTH: f64 = 0.0;
-const DEF_POINT: f64 = 0.05;
-const MIN_POINT: f64 = 0.0003;
-const DEFAULT_BORDER: f64 = 1.0;
-const DEFAULT_CELLPADDING: f64 = 2.0;
-const DEFAULT_CELLSPACING: f64 = 2.0;
 const MILLIPOINT: f64 = 0.001;
-const HW: f64 = 2.0;
 const DEFAULT_NODESEP: f64 = 0.25;
 const MIN_NODESEP: f64 = 0.02;
 const IN_MAX: f64 = 2147483647.0;
@@ -139,45 +129,6 @@ fn late_double(value: Option<&str>, default: f64, minimum: f64) -> f64 {
         None => default,
     }
 }
-fn strtol_prefix(s: &str) -> Option<i64> {
-    let bytes = s.as_bytes();
-    let start = bytes
-        .iter()
-        .position(|b| !matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0B | 0x0C))
-        .unwrap_or(bytes.len());
-    let (negative, digits_at) = match bytes.get(start) {
-        Some(b'-') => (true, start + 1),
-        Some(b'+') => (false, start + 1),
-        _ => (false, start),
-    };
-    let count = bytes[digits_at..]
-        .iter()
-        .take_while(|b| b.is_ascii_digit())
-        .count();
-    if count == 0 {
-        return None;
-    }
-    let mut acc: i64 = 0;
-    for b in &bytes[digits_at..digits_at + count] {
-        acc = if negative {
-            acc.saturating_mul(10).saturating_sub(i64::from(b - b'0'))
-        } else {
-            acc.saturating_mul(10).saturating_add(i64::from(b - b'0'))
-        };
-    }
-    Some(acc)
-}
-fn late_int(value: Option<&str>, default: i64, minimum: i64) -> i64 {
-    let Some(raw) = value else { return default };
-    if raw.is_empty() {
-        return default;
-    }
-    match strtol_prefix(raw) {
-        Some(v) if v < minimum => minimum,
-        Some(v) => v,
-        None => default,
-    }
-}
 fn late_nnstring<'a>(value: Option<&'a str>, default: &'a str) -> &'a str {
     match value {
         Some(v) if !v.is_empty() => v,
@@ -195,7 +146,7 @@ fn agstrcanon(arg: &str) -> String {
     if arg.is_empty() {
         return "\"\"".to_string();
     }
-    let chars: Vec<char> = arg.chars().collect();
+    let chars: Vec<char> = arg.chars().collect_vec();
     let mut out = String::with_capacity(arg.len() + 2);
     out.push('"');
     let mut needs_quotes = false;
@@ -283,186 +234,56 @@ fn printint(v: usize) -> String {
 #[derive(Clone, Debug)]
 struct Label {
     text: String,
-    html: bool,
-    fontname: String,
-    fontsize: f64,
-    fontcolor: String,
     dimen: Pt,
-    space: Pt,
     pos: Pt,
     set: bool,
-    valign: char,
 }
-impl Label {
-    fn new(fontname: &str, fontsize: f64, fontcolor: &str) -> Label {
-        Label {
-            text: String::new(),
-            html: false,
-            fontname: fontname.to_string(),
-            fontsize,
-            fontcolor: fontcolor.to_string(),
-            dimen: Pt::default(),
-            space: Pt::default(),
-            pos: Pt::default(),
-            set: false,
-            valign: 'c',
-        }
+fn label_from_text(t: crate::common::shape::text::TextLabel) -> Label {
+    Label {
+        text: t.text,
+        dimen: Pt::new(t.dimen.0, t.dimen.1),
+        pos: Pt::new(t.pos.0, t.pos.1),
+        set: t.set,
     }
 }
-fn text_width_1pt(fontname: &str, text: &str, bold: bool, italic: bool) -> f64 {
-    let space = estimate_text_width_1pt(fontname, " ", bold, italic);
-    let mut total = 0.0;
-    for c in text.chars() {
-        if c.is_ascii() && c != '\0' {
-            total += estimate_text_width_1pt(fontname, &c.to_string(), bold, italic);
+fn font_info(
+    fontsize: f64,
+    fontname: &str,
+    fontcolor: &str,
+) -> crate::common::shape::text::FontInfo {
+    crate::common::shape::text::FontInfo {
+        size: fontsize,
+        name: fontname.to_string(),
+        color: fontcolor.to_string(),
+    }
+}
+fn make_graph_like_label(
+    g: &Graph,
+    path: &[usize],
+    raw: &str,
+    font: &crate::common::shape::text::FontInfo,
+    latin1: bool,
+) -> Label {
+    use crate::common::shape::{html, text};
+    let sg = g.subgraph(path);
+    let is_html = sg.attrs.own.is_html("label")
+        || g.attr_def(path, AttrCat::Graph, "label")
+            .is_some_and(|d| d.html);
+    let tl = if is_html {
+        let mut quiet = html::HtmlDiag::new(false);
+        let tl = text::make_graph_label_at(g, path, raw, font, &mut quiet);
+        if tl.html {
+            tl
         } else {
-            total += space;
+            text::make_simple_text_label(font, &sg.name)
         }
-    }
-    total
-}
-fn textspan_size(fontname: &str, text: &str, fontsize: f64, flags: u32) -> (Pt, f64, f64) {
-    let bold = flags & HTML_BF != 0;
-    let italic = flags & HTML_IF != 0;
-    let width = fontsize * text_width_1pt(fontname, text, bold, italic);
-    (
-        Pt::new(width, fontsize * LINESPACING),
-        fontsize,
-        0.1 * fontsize,
-    )
-}
-fn make_simple_label(lbl: &mut Label) {
-    lbl.dimen = Pt::default();
-    if lbl.text.is_empty() {
-        lbl.space = lbl.dimen;
-        return;
-    }
-    let chars: Vec<char> = lbl.text.chars().collect();
-    let mut line: Vec<char> = Vec::new();
-    let mut i = 0usize;
-    let store = |line: &[char], lbl: &mut Label| {
-        let text: String = line.iter().collect();
-        if !text.is_empty() {
-            let (size, _, _) = textspan_size(&lbl.fontname, &text, lbl.fontsize, 0);
-            lbl.dimen.x = lbl.dimen.x.max(size.x);
-            lbl.dimen.y += size.y;
-        } else {
-            let y = (lbl.fontsize * LINESPACING) as i32;
-            lbl.dimen.y += f64::from(y);
-        }
+    } else {
+        let sub = text::subst_obj_graph(&sg.name, None, raw, false);
+        let conv = text::convert_charset_with(&sg.name, latin1, &sub);
+        let text = conv.iter().map_collect_string(|&b| b as char);
+        text::make_simple_text_label(font, &text)
     };
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '\\' {
-            match chars.get(i + 1) {
-                Some('n') | Some('l') | Some('r') => {
-                    store(&line, lbl);
-                    line.clear();
-                }
-                Some(&t) => line.push(t),
-                None => {}
-            }
-            if i + 1 < chars.len() {
-                i += 1;
-            }
-            i += 1;
-            continue;
-        }
-        if c == '\n' {
-            store(&line, lbl);
-            line.clear();
-            i += 1;
-            continue;
-        }
-        line.push(c);
-        i += 1;
-    }
-    if !line.is_empty() {
-        store(&line, lbl);
-    }
-    lbl.space = lbl.dimen;
-}
-struct EdgeObjRef {
-    graph: String,
-    tail: String,
-    head: String,
-    tail_port: String,
-    head_port: String,
-    directed: bool,
-}
-enum ObjRef {
-    Graph { name: String },
-    Node { graph: String, name: String },
-    Edge(Box<EdgeObjRef>),
-}
-impl ObjRef {
-    fn graph_name(&self) -> &str {
-        match self {
-            ObjRef::Graph { name } => name,
-            ObjRef::Node { graph, .. } => graph,
-            ObjRef::Edge(e) => &e.graph,
-        }
-    }
-}
-fn strdup_and_subst_obj0(text: &str, obj: &ObjRef, l_text: Option<&str>) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0usize;
-    while i < chars.len() {
-        let c = chars[i];
-        if c == '\\' && i + 1 < chars.len() {
-            let next = chars[i + 1];
-            if let Some(s) = substitute(next, obj, l_text) {
-                out.push_str(&s);
-                i += 2;
-                continue;
-            }
-        }
-        out.push(c);
-        i += 1;
-    }
-    out
-}
-fn substitute(esc: char, obj: &ObjRef, l_text: Option<&str>) -> Option<String> {
-    Some(match esc {
-        'G' => match obj {
-            ObjRef::Graph { name } => name.clone(),
-            ObjRef::Node { graph, .. } => graph.clone(),
-            ObjRef::Edge(e) => e.graph.clone(),
-        },
-        'E' => match obj {
-            ObjRef::Edge(e) => {
-                let arrow = if e.directed { "->" } else { "--" };
-                let tp = if e.tail_port.is_empty() {
-                    String::new()
-                } else {
-                    format!(":{}", e.tail_port)
-                };
-                let hp = if e.head_port.is_empty() {
-                    String::new()
-                } else {
-                    format!(":{}", e.head_port)
-                };
-                format!("{}{tp}{arrow}{}{hp}", e.tail, e.head)
-            }
-            ObjRef::Graph { .. } | ObjRef::Node { .. } => String::new(),
-        },
-        'T' => match obj {
-            ObjRef::Edge(e) => e.tail.clone(),
-            ObjRef::Graph { .. } | ObjRef::Node { .. } => "\\T".to_string(),
-        },
-        'H' => match obj {
-            ObjRef::Edge(e) => e.head.clone(),
-            ObjRef::Graph { .. } | ObjRef::Node { .. } => "\\H".to_string(),
-        },
-        'N' => match obj {
-            ObjRef::Node { name, .. } => name.clone(),
-            ObjRef::Graph { .. } | ObjRef::Edge(_) => "\\N".to_string(),
-        },
-        'L' => l_text.unwrap_or("\\L").to_string(),
-        '\\' => "\\\\".to_string(),
-        other => format!("\\{other}"),
-    })
+    label_from_text(tl)
 }
 fn make_graph_label(g: &Graph, latin1: bool) -> Option<(Label, u8)> {
     const LABEL_AT_TOP: u8 = 1;
@@ -481,13 +302,8 @@ fn make_graph_label(g: &Graph, latin1: bool) -> Option<(Label, u8)> {
         late_nnstring(g.attr(&[], AttrCat::Graph, "fontname"), DEFAULT_FONTNAME).to_string();
     let fontcolor =
         late_nnstring(g.attr(&[], AttrCat::Graph, "fontcolor"), DEFAULT_COLOR).to_string();
-    let html = g.subgraph(&[]).attrs.own.is_html("label");
-    let obj = ObjRef::Graph {
-        name: g.name.clone(),
-    };
-    let label = make_label(
-        raw, html, false, fontsize, &fontname, &fontcolor, &obj, latin1,
-    );
+    let font = font_info(fontsize, &fontname, &fontcolor);
+    let label = make_graph_like_label(g, &[], raw, &font, latin1);
     let mut bits = match g.attr(&[], AttrCat::Graph, "labelloc") {
         Some(p) if p.starts_with('t') => LABEL_AT_TOP,
         _ => 0,
@@ -511,20 +327,7 @@ fn make_cluster_label(g: &Graph, path: &[usize], latin1: bool) -> Option<(Label,
         return None;
     }
     let font = crate::common::shape::text::graph_font_at(g, path);
-    let html = sg.attrs.own.is_html("label");
-    let obj = ObjRef::Graph {
-        name: sg.name.clone(),
-    };
-    let label = make_label(
-        raw,
-        html,
-        false,
-        font.size,
-        &font.name,
-        &font.color,
-        &obj,
-        latin1,
-    );
+    let label = make_graph_like_label(g, path, raw, &font, latin1);
     let mut bits = match sg.attrs.own.get("labelloc") {
         Some(p) if p.starts_with('b') => 0,
         _ => LABEL_AT_TOP,
@@ -538,90 +341,6 @@ fn make_cluster_label(g: &Graph, path: &[usize], latin1: bool) -> Option<(Label,
     }
     Some((label, bits))
 }
-#[derive(Clone, Copy, Debug)]
-struct PolygonDesc {
-    regular: bool,
-    peripheries: usize,
-    sides: usize,
-    orientation: f64,
-    distortion: f64,
-    skew: f64,
-    size_gen: PolyGen,
-}
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum PolyGen {
-    None,
-    Star,
-    Cylinder,
-}
-const fn desc(
-    regular: bool,
-    peripheries: usize,
-    sides: usize,
-    orientation: f64,
-    distortion: f64,
-    skew: f64,
-) -> PolygonDesc {
-    PolygonDesc {
-        regular,
-        peripheries,
-        sides,
-        orientation,
-        distortion,
-        skew,
-        size_gen: PolyGen::None,
-    }
-}
-const fn desc_gen(
-    regular: bool,
-    peripheries: usize,
-    sides: usize,
-    orientation: f64,
-    distortion: f64,
-    skew: f64,
-    size_gen: PolyGen,
-) -> PolygonDesc {
-    PolygonDesc {
-        size_gen,
-        ..desc(regular, peripheries, sides, orientation, distortion, skew)
-    }
-}
-fn builtin_polygon(name: &str) -> PolygonDesc {
-    match name {
-        "box" | "rect" | "rectangle" => desc(false, 1, 4, 0.0, 0.0, 0.0),
-        "polygon" => desc(false, 1, 0, 0.0, 0.0, 0.0),
-        "plaintext" | "none" | "plain" => desc(false, 0, 4, 0.0, 0.0, 0.0),
-        "ellipse" | "oval" => desc(false, 1, 1, 0.0, 0.0, 0.0),
-        "circle" => desc(true, 1, 1, 0.0, 0.0, 0.0),
-        "point" => desc(true, 1, 1, 0.0, 0.0, 0.0),
-        "egg" => desc(false, 1, 1, 0.0, -0.3, 0.0),
-        "triangle" => desc(false, 1, 3, 0.0, 0.0, 0.0),
-        "square" => desc(true, 1, 4, 0.0, 0.0, 0.0),
-        "diamond" => desc(false, 1, 4, 45.0, 0.0, 0.0),
-        "trapezium" => desc(false, 1, 4, 0.0, -0.4, 0.0),
-        "parallelogram" => desc(false, 1, 4, 0.0, 0.0, 0.6),
-        "house" => desc(false, 1, 5, 0.0, -0.64, 0.0),
-        "pentagon" => desc(false, 1, 5, 0.0, 0.0, 0.0),
-        "hexagon" => desc(false, 1, 6, 0.0, 0.0, 0.0),
-        "septagon" => desc(false, 1, 7, 0.0, 0.0, 0.0),
-        "octagon" => desc(false, 1, 8, 0.0, 0.0, 0.0),
-        "invtriangle" => desc(false, 1, 3, 180.0, 0.0, 0.0),
-        "invtrapezium" => desc(false, 1, 4, 180.0, -0.4, 0.0),
-        "invhouse" => desc(false, 1, 5, 180.0, -0.64, 0.0),
-        "doublecircle" => desc(true, 2, 1, 0.0, 0.0, 0.0),
-        "doubleoctagon" => desc(false, 2, 8, 0.0, 0.0, 0.0),
-        "tripleoctagon" => desc(false, 3, 8, 0.0, 0.0, 0.0),
-        "Mdiamond" => desc(false, 1, 4, 45.0, 0.0, 0.0),
-        "Msquare" => desc(true, 1, 4, 0.0, 0.0, 0.0),
-        "Mcircle" => desc(true, 1, 1, 0.0, 0.0, 0.0),
-        "star" => desc_gen(false, 1, 10, 0.0, 0.0, 0.0, PolyGen::Star),
-        "cylinder" => desc_gen(false, 1, 19, 0.0, 0.0, 0.0, PolyGen::Cylinder),
-        _ => desc(false, 1, 0, 0.0, 0.0, 0.0),
-    }
-}
-fn is_plain_shape(name: &str) -> bool {
-    name == "plain"
-}
 #[derive(Clone, Copy, PartialEq)]
 enum ShapeKind {
     Poly,
@@ -632,47 +351,11 @@ enum ShapeKind {
 struct Shape {
     name: String,
     kind: ShapeKind,
-    desc: PolygonDesc,
-}
-fn bind_shape(name: &str) -> Shape {
-    let (kind, desc) = match name {
-        "record" | "Mrecord" => (ShapeKind::Record, builtin_polygon("polygon")),
-        "epsf" => (ShapeKind::Epsf, builtin_polygon("polygon")),
-        "point" => (ShapeKind::Point, builtin_polygon("point")),
-        other => (ShapeKind::Poly, builtin_polygon(other)),
-    };
-    Shape {
-        name: name.to_string(),
-        kind,
-        desc,
-    }
-}
-struct PolyInfo {
-    peripheries: usize,
-    sides: usize,
-    #[allow(
-        dead_code,
-        reason = "C parity: transcribed entry kept unwired; upstream anchor in the item docs"
-    )]
-    fixedshape: bool,
-    regular: bool,
-    vertices: Vec<Pt>,
-}
-struct Field {
-    n_flds: usize,
-    fld: Vec<Field>,
-    lp: Option<Label>,
-    id: Option<String>,
-    lr: bool,
-    size: Pt,
-    b_ll: Pt,
-    b_ur: Pt,
-    sides: u8,
 }
 enum ShapeInfo {
-    Poly(PolyInfo),
-    Record(Box<Field>),
-    Point(PolyInfo),
+    Poly(crate::common::shape::PolyInfo),
+    Record(Box<crate::common::shape::Field>),
+    Point(crate::common::shape::PolyInfo),
 }
 struct NodeGeom {
     id: NodeId,
@@ -759,1666 +442,6 @@ struct Model {
     zoom: f64,
     node_live: Vec<bool>,
 }
-fn make_label(
-    raw: &str,
-    html: bool,
-    is_record: bool,
-    fontsize: f64,
-    fontname: &str,
-    fontcolor: &str,
-    obj: &ObjRef,
-    latin1: bool,
-) -> Label {
-    make_label_l(
-        raw, html, is_record, fontsize, fontname, fontcolor, obj, latin1, None,
-    )
-}
-fn make_label_l(
-    raw: &str,
-    html: bool,
-    is_record: bool,
-    fontsize: f64,
-    fontname: &str,
-    fontcolor: &str,
-    obj: &ObjRef,
-    latin1: bool,
-    l_text: Option<&str>,
-) -> Label {
-    let html = html && !raw.is_empty();
-    let mut lbl = Label::new(fontname, fontsize, fontcolor);
-    lbl.html = html;
-    if is_record {
-        lbl.text = raw.to_string();
-        return lbl;
-    }
-    if html {
-        lbl.text = raw.to_string();
-        match make_html_label(&mut lbl) {
-            Some(HtmlForm::Table) => lbl.text = "<TABLE>".to_string(),
-            Some(HtmlForm::Text) => {}
-            None => {
-                lbl.html = false;
-                lbl.text = match obj {
-                    ObjRef::Graph { name } | ObjRef::Node { name, .. } => name.clone(),
-                    ObjRef::Edge(e) => {
-                        let arrow = if e.directed { "->" } else { "--" };
-                        format!("{}{arrow}{}", e.tail, e.head)
-                    }
-                };
-                make_simple_label(&mut lbl);
-            }
-        }
-        return lbl;
-    }
-    lbl.text = strdup_and_subst_obj0(raw, obj, l_text);
-    lbl.text =
-        crate::common::shape::text::convert_charset_with(&obj.graph_name(), latin1, &lbl.text)
-            .iter()
-            .map(|&b| b as char)
-            .collect();
-    make_simple_label(&mut lbl);
-    lbl
-}
-enum HtmlForm {
-    Text,
-    Table,
-}
-fn make_html_label(lbl: &mut Label) -> Option<HtmlForm> {
-    match parse_html_label(&lbl.text) {
-        HtmlLabel::Txt(spans) => {
-            let (w, h) = size_html_txt(&spans, lbl.fontsize, &lbl.fontname);
-            lbl.dimen = Pt::new(w, h);
-            Some(HtmlForm::Text)
-        }
-        HtmlLabel::Tbl(mut tbl) => {
-            size_html_tbl(&mut tbl, lbl.fontsize, &lbl.fontname);
-            lbl.dimen = html_tbl_dimension(&tbl);
-            Some(HtmlForm::Table)
-        }
-        HtmlLabel::None => None,
-    }
-}
-const HTML_UL_FLAG: u32 = 1 << 2;
-const HTML_SUP_FLAG: u32 = 1 << 3;
-const HTML_SUB_FLAG: u32 = 1 << 4;
-const HTML_S_FLAG: u32 = 1 << 5;
-const HTML_OL_FLAG: u32 = 1 << 6;
-struct HtmlItem {
-    text: String,
-    font: Option<HtmlFont>,
-}
-#[derive(Default, Clone)]
-struct HtmlFont {
-    flags: u32,
-    size: f64,
-    name: Option<String>,
-}
-struct HtmlSpan {
-    items: Vec<HtmlItem>,
-}
-#[derive(Default, Clone)]
-struct HtmlData {
-    pad: Option<f64>,
-    border: Option<f64>,
-    space: Option<f64>,
-    width: f64,
-    height: f64,
-}
-struct HtmlCell {
-    data: HtmlData,
-    child: HtmlChild,
-    colspan: usize,
-    rowspan: usize,
-    box_ur: Pt,
-}
-enum HtmlChild {
-    Txt(Vec<HtmlSpan>),
-    Tbl(Box<HtmlTbl>),
-}
-struct HtmlTbl {
-    data: HtmlData,
-    rows: Vec<Vec<HtmlCell>>,
-    cellborder: Option<f64>,
-    column_count: usize,
-    row_count: usize,
-    widths: Vec<f64>,
-    heights: Vec<f64>,
-}
-enum HtmlLabel {
-    None,
-    Txt(Vec<HtmlSpan>),
-    Tbl(Box<HtmlTbl>),
-}
-fn parse_html_label(text: &str) -> HtmlLabel {
-    let chars: Vec<char> = text.chars().collect();
-    let p = HtmlParser { chars: &chars };
-    let mut pos = 0usize;
-    while matches!(p.peek(pos), Some(c) if c.is_ascii_whitespace()) {
-        pos += 1;
-    }
-    if p.peek(pos) == Some('<') {
-        let mut probe = pos;
-        if let Some((tag, _, _)) = p.parse_tag(&mut probe)
-            && tag == "table"
-        {
-            let mut tagpos = pos;
-            let Some((_, _, attrs)) = p.parse_tag(&mut tagpos) else {
-                return HtmlLabel::None;
-            };
-            pos = tagpos;
-            let Some(tbl) = p.parse_table(&mut pos, &attrs) else {
-                return HtmlLabel::None;
-            };
-            return HtmlLabel::Tbl(Box::new(tbl));
-        }
-    }
-    let mut fonts = vec![HtmlFont::default()];
-    match p.parse_spans(&mut pos, &mut fonts, false) {
-        Some(spans) => HtmlLabel::Txt(spans),
-        None => HtmlLabel::None,
-    }
-}
-struct HtmlParser<'a> {
-    chars: &'a [char],
-}
-impl<'a> HtmlParser<'a> {
-    fn peek(&self, pos: usize) -> Option<char> {
-        self.chars.get(pos).copied()
-    }
-    fn parse_tag(&self, pos: &mut usize) -> Option<(String, bool, Vec<(String, String)>)> {
-        let mut i = *pos;
-        if self.peek(i) != Some('<') || self.peek(i + 1) == Some('/') {
-            return None;
-        }
-        i += 1;
-        let mut name = String::new();
-        while let Some(c) = self.peek(i) {
-            if c.is_ascii_alphanumeric() {
-                name.push(c.to_ascii_lowercase());
-                i += 1;
-            } else {
-                break;
-            }
-        }
-        if name.is_empty() {
-            return None;
-        }
-        let mut attrs = Vec::new();
-        loop {
-            while matches!(self.peek(i), Some(c) if c.is_ascii_whitespace()) {
-                i += 1;
-            }
-            match self.peek(i) {
-                Some('>') => {
-                    *pos = i + 1;
-                    return Some((name, false, attrs));
-                }
-                Some('/') if self.peek(i + 1) == Some('>') => {
-                    *pos = i + 2;
-                    return Some((name, true, attrs));
-                }
-                Some(_) => {
-                    let mut attr = String::new();
-                    while let Some(c) = self.peek(i) {
-                        if c.is_ascii_alphanumeric() || c == '-' {
-                            attr.push(c.to_ascii_lowercase());
-                            i += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    let mut value = String::new();
-                    while matches!(self.peek(i), Some(c) if c.is_ascii_whitespace()) {
-                        i += 1;
-                    }
-                    if self.peek(i) == Some('=') {
-                        i += 1;
-                        while matches!(self.peek(i), Some(c) if c.is_ascii_whitespace()) {
-                            i += 1;
-                        }
-                        let quote = self.peek(i);
-                        if matches!(quote, Some('"') | Some('\'')) {
-                            i += 1;
-                            while let Some(c) = self.peek(i) {
-                                if Some(c) == quote {
-                                    i += 1;
-                                    break;
-                                }
-                                value.push(c);
-                                i += 1;
-                            }
-                        } else {
-                            while let Some(c) = self.peek(i) {
-                                if c.is_ascii_whitespace() || c == '>' {
-                                    break;
-                                }
-                                value.push(c);
-                                i += 1;
-                            }
-                        }
-                    }
-                    if attr.is_empty() {
-                        i += 1;
-                    } else {
-                        attrs.push((attr, value));
-                    }
-                }
-                None => return None,
-            }
-        }
-    }
-    fn skip_close(&self, pos: &mut usize, tag: &str) -> bool {
-        let mut i = *pos;
-        if self.peek(i) != Some('<') || self.peek(i + 1) != Some('/') {
-            return false;
-        }
-        i += 2;
-        let mut name = String::new();
-        while let Some(c) = self.peek(i) {
-            if c.is_ascii_alphanumeric() {
-                name.push(c.to_ascii_lowercase());
-                i += 1;
-            } else {
-                break;
-            }
-        }
-        while matches!(self.peek(i), Some(c) if c.is_ascii_whitespace()) {
-            i += 1;
-        }
-        if name != tag || self.peek(i) != Some('>') {
-            return false;
-        }
-        *pos = i + 1;
-        true
-    }
-    fn read_text(&self, pos: &mut usize, out: &mut String) {
-        while let Some(c) = self.peek(*pos) {
-            if c == '<' {
-                break;
-            }
-            if c == '&'
-                && let Some((v, used)) =
-                    crate::common::shape::text::html_entity_chars(&self.chars[*pos + 1..])
-            {
-                if v == 0 {
-                    out.push('&');
-                } else {
-                    crate::common::shape::text::push_code_point_xml(out, v);
-                }
-                *pos += 1 + used;
-                continue;
-            }
-            out.push(c);
-            *pos += 1;
-        }
-    }
-    fn parse_spans(
-        &self,
-        pos: &mut usize,
-        fonts: &mut Vec<HtmlFont>,
-        in_cell: bool,
-    ) -> Option<Vec<HtmlSpan>> {
-        let mut spans: Vec<HtmlSpan> = Vec::new();
-        let mut current = HtmlSpan { items: Vec::new() };
-        let mut text = String::new();
-        fn flush(fonts: &[HtmlFont], text: &mut String, current: &mut HtmlSpan) {
-            if !text.is_empty() {
-                let st = fonts.last().cloned().unwrap_or_default();
-                let font = if st.flags != 0 || st.size != 0.0 || st.name.is_some() {
-                    Some(st)
-                } else {
-                    None
-                };
-                current.items.push(HtmlItem {
-                    text: std::mem::take(text),
-                    font,
-                });
-            }
-        }
-        loop {
-            let Some(c) = self.peek(*pos) else {
-                break;
-            };
-            if c == '<' {
-                if self.peek(*pos + 1) == Some('/') {
-                    let mut i = *pos + 2;
-                    let mut name = String::new();
-                    while let Some(ch) = self.peek(i) {
-                        if ch.is_ascii_alphanumeric() {
-                            name.push(ch.to_ascii_lowercase());
-                            i += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    if self.peek(i) != Some('>') {
-                        return None;
-                    }
-                    if name == "br" {
-                        flush(fonts, &mut text, &mut current);
-                        spans.push(std::mem::replace(
-                            &mut current,
-                            HtmlSpan { items: Vec::new() },
-                        ));
-                        *pos = i + 1;
-                        continue;
-                    }
-                    if is_font_tag(&name) && fonts.len() > 1 {
-                        flush(fonts, &mut text, &mut current);
-                        fonts.pop();
-                        *pos = i + 1;
-                        continue;
-                    }
-                    if (in_cell && (name == "td" || name == "tr" || name == "table"))
-                        || (!in_cell && name == "table")
-                    {
-                        break;
-                    }
-                    return None;
-                }
-                let mut tagpos = *pos;
-                let (tag, selfclosing, attrs) = self.parse_tag(&mut tagpos)?;
-                if tag == "br" {
-                    flush(fonts, &mut text, &mut current);
-                    spans.push(std::mem::replace(
-                        &mut current,
-                        HtmlSpan { items: Vec::new() },
-                    ));
-                    *pos = tagpos;
-                    continue;
-                }
-                if let Some(flag) = font_flag_of(&tag) {
-                    flush(fonts, &mut text, &mut current);
-                    let mut st = fonts.last().cloned().unwrap_or_default();
-                    st.flags |= flag;
-                    fonts.push(st);
-                    *pos = tagpos;
-                    if selfclosing {
-                        fonts.pop();
-                    }
-                    continue;
-                }
-                if tag == "font" {
-                    flush(fonts, &mut text, &mut current);
-                    let mut st = fonts.last().cloned().unwrap_or_default();
-                    for (k, v) in &attrs {
-                        match k.as_str() {
-                            "point-size" | "fontsize" => st.size = strtod_prefix(v).unwrap_or(0.0),
-                            "fontname" | "face" => st.name = Some(v.clone()),
-                            _ => {}
-                        }
-                    }
-                    fonts.push(st);
-                    *pos = tagpos;
-                    if selfclosing {
-                        fonts.pop();
-                    }
-                    continue;
-                }
-                return None;
-            }
-            self.read_text(pos, &mut text);
-        }
-        flush(fonts, &mut text, &mut current);
-        spans.push(current);
-        Some(spans)
-    }
-    fn parse_table(&self, pos: &mut usize, attrs: &[(String, String)]) -> Option<HtmlTbl> {
-        let mut tbl = HtmlTbl {
-            data: html_data_from_attrs(attrs),
-            rows: Vec::new(),
-            cellborder: attrs
-                .iter()
-                .find(|(k, _)| k == "cellborder")
-                .and_then(|(_, v)| strtod_prefix(v)),
-            column_count: 0,
-            row_count: 0,
-            widths: Vec::new(),
-            heights: Vec::new(),
-        };
-        loop {
-            while matches!(self.peek(*pos), Some(c) if c.is_ascii_whitespace()) {
-                *pos += 1;
-            }
-            match self.peek(*pos) {
-                Some('<') if self.peek(*pos + 1) == Some('/') => {
-                    let mut i = *pos + 2;
-                    let mut name = String::new();
-                    while let Some(ch) = self.peek(i) {
-                        if ch.is_ascii_alphanumeric() {
-                            name.push(ch.to_ascii_lowercase());
-                            i += 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    if name == "table" && self.peek(i) == Some('>') {
-                        *pos = i + 1;
-                        return Some(tbl);
-                    }
-                    return None;
-                }
-                Some('<') => {
-                    let mut tagpos = *pos;
-                    let (tag, _, attrs) = self.parse_tag(&mut tagpos)?;
-                    if tag != "tr" {
-                        return None;
-                    }
-                    let _ = &attrs;
-                    *pos = tagpos;
-                    let row = self.parse_row(pos)?;
-                    tbl.rows.push(row);
-                }
-                _ => return None,
-            }
-        }
-    }
-    fn parse_row(&self, pos: &mut usize) -> Option<Vec<HtmlCell>> {
-        let mut row = Vec::new();
-        loop {
-            while matches!(self.peek(*pos), Some(c) if c.is_ascii_whitespace()) {
-                *pos += 1;
-            }
-            if self.peek(*pos) == Some('<') && self.peek(*pos + 1) == Some('/') {
-                let mut i = *pos + 2;
-                let mut name = String::new();
-                while let Some(ch) = self.peek(i) {
-                    if ch.is_ascii_alphanumeric() {
-                        name.push(ch.to_ascii_lowercase());
-                        i += 1;
-                    } else {
-                        break;
-                    }
-                }
-                if name == "tr" && self.peek(i) == Some('>') {
-                    *pos = i + 1;
-                    return Some(row);
-                }
-                return None;
-            }
-            let mut tagpos = *pos;
-            let (tag, selfclosing, attrs) = self.parse_tag(&mut tagpos)?;
-            if tag != "td" {
-                return None;
-            }
-            *pos = tagpos;
-            let cell = self.parse_cell(pos, &attrs, selfclosing)?;
-            row.push(cell);
-        }
-    }
-    fn parse_cell(
-        &self,
-        pos: &mut usize,
-        attrs: &[(String, String)],
-        selfclosing: bool,
-    ) -> Option<HtmlCell> {
-        let mut colspan = 1usize;
-        let mut rowspan = 1usize;
-        for (k, v) in attrs {
-            match k.as_str() {
-                "colspan" => colspan = strtod_prefix(v).unwrap_or(1.0).max(1.0) as usize,
-                "rowspan" => rowspan = strtod_prefix(v).unwrap_or(1.0).max(1.0) as usize,
-                _ => {}
-            }
-        }
-        let child = if selfclosing {
-            HtmlChild::Txt(Vec::new())
-        } else {
-            self.parse_cell_content(pos)?
-        };
-        Some(HtmlCell {
-            data: html_data_from_attrs(&attrs),
-            child,
-            colspan,
-            rowspan,
-            box_ur: Pt::default(),
-        })
-    }
-    fn parse_cell_content(&self, pos: &mut usize) -> Option<HtmlChild> {
-        while matches!(self.peek(*pos), Some(c) if c.is_ascii_whitespace()) {
-            *pos += 1;
-        }
-        if self.peek(*pos) == Some('<') && self.peek(*pos + 1) != Some('/') {
-            let mut probe = *pos;
-            if let Some((tag, _, _)) = self.parse_tag(&mut probe)
-                && tag == "table"
-            {
-                let mut tagpos = *pos;
-                let (_, _, attrs) = self.parse_tag(&mut tagpos)?;
-                *pos = tagpos;
-                let tbl = self.parse_table(pos, &attrs)?;
-                self.skip_close(pos, "td");
-                return Some(HtmlChild::Tbl(Box::new(tbl)));
-            }
-        }
-        let mut fonts = vec![HtmlFont::default()];
-        let spans = self.parse_spans(pos, &mut fonts, true)?;
-        self.skip_close(pos, "td");
-        Some(HtmlChild::Txt(spans))
-    }
-}
-fn font_flag_of(tag: &str) -> Option<u32> {
-    match tag {
-        "b" | "strong" => Some(HTML_BF),
-        "i" | "em" => Some(HTML_IF),
-        "u" => Some(HTML_UL_FLAG),
-        "s" | "strike" | "del" => Some(HTML_S_FLAG),
-        "o" => Some(HTML_OL_FLAG),
-        "sub" => Some(HTML_SUB_FLAG),
-        "sup" => Some(HTML_SUP_FLAG),
-        _ => None,
-    }
-}
-fn is_font_tag(name: &str) -> bool {
-    font_flag_of(name).is_some() || name == "font"
-}
-fn html_data_from_attrs(attrs: &[(String, String)]) -> HtmlData {
-    let mut data = HtmlData::default();
-    for (k, v) in attrs {
-        match k.as_str() {
-            "cellpadding" => data.pad = strtod_prefix(v),
-            "border" => data.border = strtod_prefix(v),
-            "cellspacing" => data.space = strtod_prefix(v),
-            "width" => data.width = strtod_prefix(v).unwrap_or(0.0),
-            "height" => data.height = strtod_prefix(v).unwrap_or(0.0),
-            _ => {}
-        }
-    }
-    data
-}
-fn size_html_txt(spans: &[HtmlSpan], env_size: f64, env_name: &str) -> (f64, f64) {
-    let mut simple = true;
-    let mut prev_fsize = -1.0;
-    let mut prev_fname: Option<&str> = None;
-    for span in spans {
-        if span.items.len() != 1 {
-            simple = false;
-            break;
-        }
-        let item = &span.items[0];
-        let (size, name) = match &item.font {
-            Some(f) => {
-                if f.flags != 0 {
-                    simple = false;
-                    break;
-                }
-                (
-                    if f.size > 0.0 { f.size } else { env_size },
-                    f.name.as_deref().unwrap_or(env_name),
-                )
-            }
-            None => (env_size, env_name),
-        };
-        if prev_fsize < 0.0 {
-            prev_fsize = size;
-        } else if size != prev_fsize {
-            simple = false;
-            break;
-        }
-        match prev_fname {
-            None => prev_fname = Some(name),
-            Some(p) if p != name => {
-                simple = false;
-                break;
-            }
-            _ => {}
-        }
-    }
-    let mut xsize = 0.0f64;
-    let mut ysize = 0.0f64;
-    let mut curbline = 0.0f64;
-    let mut mxysize_single = 0.0f64;
-    for (i, span) in spans.iter().enumerate() {
-        let mut width = 0.0f64;
-        let mut mxfsize = 0.0f64;
-        let mut mxysize = 0.0f64;
-        let mut maxoffset = 0.0f64;
-        let mut maxlayout = 0.0f64;
-        for item in &span.items {
-            let (fsize, fname, flags) = match &item.font {
-                Some(f) => (
-                    if f.size > 0.0 { f.size } else { env_size },
-                    f.name.as_deref().unwrap_or(env_name),
-                    f.flags,
-                ),
-                None => (env_size, env_name, 0),
-            };
-            let (size, yoffset_layout, yoffset_centerline) =
-                textspan_size(fname, &item.text, fsize, flags);
-            width += size.x;
-            mxfsize = mxfsize.max(fsize);
-            mxysize = mxysize.max(size.y);
-            maxoffset = maxoffset.max(yoffset_centerline);
-            maxlayout = maxlayout.max(yoffset_layout);
-        }
-        let lsize = if simple { mxysize } else { mxfsize };
-        let lfsize = if simple {
-            if i == 0 {
-                maxlayout + maxoffset
-            } else {
-                mxysize
-            }
-        } else if i == 0 {
-            mxfsize - maxoffset
-        } else {
-            mxfsize + ysize - curbline - maxoffset
-        };
-        curbline += lfsize;
-        xsize = xsize.max(width);
-        ysize += lsize;
-        mxysize_single = mxysize;
-    }
-    let height = if spans.len() == 1 {
-        mxysize_single
-    } else {
-        ysize
-    };
-    (xsize, height)
-}
-fn size_html_cell(
-    cell: &mut HtmlCell,
-    parent_pad: Option<f64>,
-    parent_border: Option<f64>,
-    parent_cellborder: Option<f64>,
-    env_size: f64,
-    env_name: &str,
-) {
-    let pad = cell.data.pad.or(parent_pad).unwrap_or(DEFAULT_CELLPADDING);
-    let border = cell
-        .data
-        .border
-        .or(parent_cellborder)
-        .or(parent_border)
-        .unwrap_or(DEFAULT_BORDER);
-    let child_sz = match &mut cell.child {
-        HtmlChild::Tbl(t) => {
-            size_html_tbl(t, env_size, env_name);
-            html_tbl_dimension(t)
-        }
-        HtmlChild::Txt(spans) => {
-            let (w, h) = size_html_txt(spans, env_size, env_name);
-            Pt::new(w, h)
-        }
-    };
-    let margin = 2.0 * (pad + border);
-    cell.box_ur = Pt::new(
-        (child_sz.x + margin).max(cell.data.width),
-        (child_sz.y + margin).max(cell.data.height),
-    );
-}
-fn size_html_tbl(tbl: &mut HtmlTbl, env_size: f64, env_name: &str) {
-    let parent_pad = tbl.data.pad;
-    let parent_border = tbl.data.border;
-    let parent_cellborder = tbl.cellborder;
-    for row in tbl.rows.iter_mut() {
-        for cell in row.iter_mut() {
-            size_html_cell(
-                cell,
-                parent_pad,
-                parent_border,
-                parent_cellborder,
-                env_size,
-                env_name,
-            );
-        }
-    }
-    let mut occupied: Vec<Vec<bool>> = Vec::new();
-    let mut cells: Vec<(usize, usize, usize, usize, Pt)> = Vec::new();
-    let mut n_cols = 0usize;
-    let mut n_rows = 0usize;
-    for (r, row) in tbl.rows.iter().enumerate() {
-        let mut c = 0usize;
-        for cell in row {
-            let end = cell.colspan.saturating_sub(1);
-            loop {
-                let lastc = c + end;
-                let mut conflict = None;
-                for cc in (c..=lastc).rev() {
-                    if occupied
-                        .get(r)
-                        .and_then(|row| row.get(cc))
-                        .copied()
-                        .unwrap_or(false)
-                    {
-                        conflict = Some(cc);
-                        break;
-                    }
-                }
-                match conflict {
-                    Some(cc) => c = cc + 1,
-                    None => break,
-                }
-            }
-            for j in c..c + cell.colspan {
-                for i in r..r + cell.rowspan {
-                    while occupied.len() <= i {
-                        occupied.push(Vec::new());
-                    }
-                    let orow = &mut occupied[i];
-                    while orow.len() <= j {
-                        orow.push(false);
-                    }
-                    orow[j] = true;
-                }
-            }
-            cells.push((r, c, cell.colspan, cell.rowspan, cell.box_ur));
-            c += cell.colspan;
-            n_cols = n_cols.max(c);
-            n_rows = n_rows.max(r + cell.rowspan);
-        }
-    }
-    tbl.column_count = n_cols;
-    tbl.row_count = n_rows;
-    let space = tbl.data.space.unwrap_or(DEFAULT_CELLSPACING);
-    tbl.widths = vec![0.0; n_cols.max(1)];
-    for (_, col, colspan, _, box_ur) in &cells {
-        if *colspan > 1 {
-            continue;
-        }
-        tbl.widths[*col] = tbl.widths[*col].max(box_ur.x);
-    }
-    for (_, col, colspan, _, box_ur) in &cells {
-        if *colspan == 1 {
-            continue;
-        }
-        let span_width: f64 = (0..*colspan).map(|j| tbl.widths[col + j]).sum();
-        let spacing = (*colspan - 1) as f64 * space;
-        if span_width + spacing < box_ur.x {
-            let widen_by = (box_ur.x - spacing - span_width) / *colspan as f64;
-            for j in 0..*colspan {
-                tbl.widths[col + j] += widen_by;
-            }
-        }
-    }
-    for (_, col, colspan, _, box_ur) in &cells {
-        let _ = (col, colspan, box_ur);
-        let _min_width: f64 = (0..*colspan).map(|j| tbl.widths[col + j]).sum();
-        let _spacing = (*colspan - 1) as f64 * space;
-    }
-    tbl.heights = vec![0.0; n_rows.max(1)];
-    for (row, _, _, rowspan, box_ur) in &cells {
-        if *rowspan > 1 {
-            continue;
-        }
-        tbl.heights[*row] = tbl.heights[*row].max(box_ur.y);
-    }
-    for (row, _, _, rowspan, box_ur) in &cells {
-        if *rowspan == 1 {
-            continue;
-        }
-        let span_height: f64 = (0..*rowspan).map(|j| tbl.heights[row + j]).sum();
-        let spacing = (*rowspan - 1) as f64 * space;
-        if span_height + spacing < box_ur.y {
-            let heighten_by = (box_ur.y - spacing - span_height) / *rowspan as f64;
-            for j in 0..*rowspan {
-                tbl.heights[row + j] += heighten_by;
-            }
-        }
-    }
-    for (row, _, _, rowspan, box_ur) in &cells {
-        let _ = (row, rowspan, box_ur);
-        let _min_height: f64 = (0..*rowspan).map(|j| tbl.heights[row + j]).sum();
-        let _spacing = (*rowspan - 1) as f64 * space;
-    }
-}
-fn html_tbl_dimension(tbl: &HtmlTbl) -> Pt {
-    let space = tbl.data.space.unwrap_or(DEFAULT_CELLSPACING);
-    let border = tbl.data.border.unwrap_or(DEFAULT_BORDER);
-    let mut wd = (tbl.column_count as f64 + 1.0) * space + 2.0 * border;
-    let mut ht = (tbl.row_count as f64 + 1.0) * space + 2.0 * border;
-    for i in 0..tbl.column_count {
-        wd += tbl.widths[i];
-    }
-    for i in 0..tbl.row_count {
-        ht += tbl.heights[i];
-    }
-    Pt::new(wd.max(tbl.data.width), ht.max(tbl.data.height))
-}
-struct NodeAttrs<'a> {
-    g: &'a Graph,
-    id: NodeId,
-}
-impl<'a> NodeAttrs<'a> {
-    fn get(&self, name: &str) -> Option<&str> {
-        self.g.node_attr(self.id, name)
-    }
-}
-fn usershape_imagesize(attrs: &NodeAttrs) -> Pt {
-    let raw = late_nnstring(attrs.get("shape"), DEFAULT_NODESHAPE);
-    let shape_name = crate::common::shape::effective_shape_name(attrs.g, attrs.id, raw);
-    let usershape = shape_name == "custom";
-    let sfile = if usershape {
-        attrs.get("shapefile")
-    } else {
-        match attrs.get("image") {
-            Some(img) if !img.is_empty() => Some(img),
-            _ => return Pt::default(),
-        }
-    };
-    let (w, h) = crate::common::usershape::gvusershape_size(attrs.g, sfile);
-    if w == -1.0 && h == -1.0 {
-        Pt::default()
-    } else {
-        Pt::new(w + 2.0, h + 2.0)
-    }
-}
-fn quant(v: f64, q: f64) -> f64 {
-    let r = (v / q + 0.5).floor() * q;
-    if r < 0.0 { 0.0 } else { r }
-}
-fn poly_init(n: &mut NodeGeom, attrs: &NodeAttrs) {
-    let d = n.shape.desc;
-    let is_plain = is_plain_shape(&n.shape.name);
-    let regular = d.regular || mapbool(attrs.get("regular").unwrap_or_default());
-    let mut peripheries = d.peripheries;
-    let mut sides = d.sides;
-    let mut orientation = d.orientation;
-    let mut skew = d.skew;
-    let mut distortion = d.distortion;
-    let (mut width, mut height) = if is_plain {
-        (0.0, 0.0)
-    } else if regular {
-        let w = inch2ps(late_double(attrs.get("width"), 0.0, MIN_NODEWIDTH));
-        let h = inch2ps(late_double(attrs.get("height"), 0.0, MIN_NODEHEIGHT));
-        let sz = w.max(h);
-        if sz > 0.0 {
-            (sz, sz)
-        } else {
-            let w = inch2ps(n.width);
-            let h = inch2ps(n.height);
-            let m = w.min(h);
-            (m, m)
-        }
-    } else {
-        (inch2ps(n.width), inch2ps(n.height))
-    };
-    peripheries = late_int(attrs.get("peripheries"), peripheries as i64, 0) as usize;
-    orientation += late_double(attrs.get("orientation"), 0.0, -360.0);
-    if sides == 0 {
-        skew = late_double(attrs.get("skew"), 0.0, -100.0);
-        sides = late_int(attrs.get("sides"), 4, 0) as usize;
-        distortion = late_double(attrs.get("distortion"), 0.0, -100.0);
-    }
-    let mut dimen = n.label.dimen;
-    if (dimen.x > 0.0 || dimen.y > 0.0) && !is_plain {
-        let margin = attrs.get("margin").unwrap_or_default();
-        if margin.is_empty() {
-            dimen.x += 4.0 * GAP;
-            dimen.y += 2.0 * GAP;
-        } else {
-            let mut it = margin.split(',');
-            let mx = strtod_prefix(it.next().unwrap_or("")).unwrap_or(0.0);
-            let my = it.next().and_then(strtod_prefix);
-            let mx = mx.max(0.0);
-            let my = my.unwrap_or(mx).max(0.0);
-            dimen.x += 2.0 * inch2ps(mx);
-            dimen.y += 2.0 * inch2ps(my);
-        }
-    }
-    let spacex = dimen.x - n.label.dimen.x;
-    let quantum = late_double(attrs.get("quantum"), 0.0, 0.0);
-    if quantum > 0.0 {
-        let q = inch2ps(quantum);
-        dimen.x = quant(dimen.x, q);
-        dimen.y = quant(dimen.y, q);
-    }
-    let imagesize = usershape_imagesize(attrs);
-    let mut bb = Pt::new(dimen.x.max(imagesize.x), dimen.y.max(imagesize.y));
-    if sides <= 2 && (distortion != 0.0 || skew != 0.0) {
-        sides = 120;
-    }
-    let labelloc = attrs.get("labelloc").unwrap_or_default();
-    match labelloc.as_bytes().first() {
-        Some(&b't') | Some(&b'b') => n.label.valign = labelloc.as_bytes()[0] as char,
-        _ => n.label.valign = 'c',
-    }
-    let is_box = sides == 4 && (orientation % 90.0).abs() < 0.5 && distortion == 0.0 && skew == 0.0;
-    if is_box {
-    } else if d.size_gen != PolyGen::None {
-        bb = match d.size_gen {
-            PolyGen::Star => {
-                let s = crate::common::shape::star_size((bb.x, bb.y));
-                Pt::new(s.0, s.1)
-            }
-            _ => {
-                let s = crate::common::shape::cylinder_size((bb.x, bb.y));
-                Pt::new(s.0, s.1)
-            }
-        };
-    } else {
-        let temp = bb.y * SQRT2;
-        if height > temp && n.label.valign == 'c' {
-            bb.x *= (1.0 / (1.0 - (bb.y / height) * (bb.y / height))).sqrt();
-        } else {
-            bb.x *= SQRT2;
-            bb.y = temp;
-        }
-        if sides > 2 {
-            let temp = (PI / sides as f64).cos();
-            bb.x /= temp;
-            bb.y /= temp;
-        }
-    }
-    let fixed_raw = attrs.get("fixedsize").unwrap_or("false").to_string();
-    let fixedshape = fixed_raw == "shape";
-    let fixed = mapbool(&fixed_raw);
-    if fixedshape || fixed {
-        bb = Pt::new(width, height);
-    } else {
-        width = width.max(bb.x);
-        height = height.max(bb.y);
-        bb.x = width;
-        bb.y = height;
-    }
-    if regular {
-        width = bb.x.max(bb.y);
-        height = width;
-        bb.x = width;
-        bb.y = height;
-    }
-    if !mapbool(attrs.get("nojustify").unwrap_or("false")) {
-        if is_box {
-            n.label.space.x = dimen.x.max(bb.x) - spacex;
-        } else if dimen.y < bb.y {
-            let temp = bb.x * (1.0 - (dimen.y * dimen.y) / (bb.y * bb.y)).sqrt();
-            n.label.space.x = dimen.x.max(temp) - spacex;
-        } else {
-            n.label.space.x = dimen.x - spacex;
-        }
-    } else {
-        n.label.space.x = dimen.x - spacex;
-    }
-    let penwidth = late_double(
-        attrs.get("penwidth"),
-        DEFAULT_NODEPENWIDTH,
-        MIN_NODEPENWIDTH,
-    );
-    n.penwidth = penwidth;
-    let mut outp = peripheries;
-    if peripheries < 1 {
-        outp = 1;
-    }
-    if peripheries >= 1 && penwidth > 0.0 {
-        outp += 1;
-    }
-    if sides < 3 {
-        sides = 2;
-        let p = Pt::new(bb.x / 2.0, bb.y / 2.0);
-        let mut vertices = Vec::with_capacity(outp * sides);
-        vertices.push(Pt::new(-p.x, -p.y));
-        vertices.push(p);
-        if peripheries > 1 {
-            let mut pp = p;
-            for _ in 1..peripheries {
-                pp.x += GAP;
-                pp.y += GAP;
-                vertices.push(Pt::new(-pp.x, -pp.y));
-                vertices.push(pp);
-            }
-            bb.x = 2.0 * pp.x;
-            bb.y = 2.0 * pp.y;
-        }
-        let mut outline_bb = bb;
-        if outp > peripheries {
-            let mut pp = if peripheries > 1 {
-                let last = vertices[vertices.len() - 1];
-                Pt::new(last.x.abs(), last.y.abs())
-            } else {
-                p
-            };
-            pp.x += penwidth / 2.0;
-            pp.y += penwidth / 2.0;
-            vertices.push(Pt::new(-pp.x, -pp.y));
-            vertices.push(pp);
-            outline_bb = Pt::new(2.0 * pp.x, 2.0 * pp.y);
-        }
-        if fixedshape {
-            n.width = ps2inch(dimen.x.max(bb.x));
-            n.height = ps2inch(dimen.y.max(bb.y));
-            n.outline_width = ps2inch(dimen.x.max(outline_bb.x));
-            n.outline_height = ps2inch(dimen.y.max(outline_bb.y));
-        } else {
-            n.width = ps2inch(bb.x);
-            n.height = ps2inch(bb.y);
-            n.outline_width = ps2inch(outline_bb.x);
-            n.outline_height = ps2inch(outline_bb.y);
-        }
-        n.info = Some(ShapeInfo::Poly(PolyInfo {
-            peripheries,
-            sides,
-            fixedshape,
-            regular,
-            vertices,
-        }));
-        return;
-    }
-    let mut vertices: Vec<Pt> = vec![Pt::default(); outp * sides];
-    let mut xmax = 0.0f64;
-    let mut ymax = 0.0f64;
-    {
-        let sectorangle = 2.0 * PI / sides as f64;
-        let sidelength = (sectorangle / 2.0).sin();
-        let skewsum = distortion.abs() + skew.abs();
-        let skewdist = (skewsum * skewsum + 1.0).sqrt();
-        let gdistortion = distortion * SQRT2 / (sectorangle / 2.0).cos();
-        let gskew = skew / 2.0;
-        let mut angle = (sectorangle - PI) / 2.0;
-        let sinx = angle.sin();
-        let cosx = angle.cos();
-        let mut r = Pt::new(0.5 * cosx, 0.5 * sinx);
-        angle += (PI - sectorangle) / 2.0;
-        for i in 0..sides {
-            angle += sectorangle;
-            let sinx = angle.sin();
-            let cosx = angle.cos();
-            r.x += sidelength * cosx;
-            r.y += sidelength * sinx;
-            let mut p = Pt::new(r.x * (skewdist + r.y * gdistortion) + r.y * gskew, r.y);
-            let alpha = orientation.to_radians() + p.y.atan2(p.x);
-            let sinx = alpha.sin();
-            let cosx = alpha.cos();
-            let h = (p.x * p.x + p.y * p.y).sqrt();
-            p.x = h;
-            p.y = h;
-            p.x *= cosx;
-            p.y *= sinx;
-            p.x *= bb.x;
-            p.y *= bb.y;
-            xmax = xmax.max(p.x.abs());
-            ymax = ymax.max(p.y.abs());
-            vertices[i] = p;
-            if is_box {
-                vertices[1] = Pt::new(-p.x, p.y);
-                vertices[2] = Pt::new(-p.x, -p.y);
-                vertices[3] = Pt::new(p.x, -p.y);
-                break;
-            }
-        }
-    }
-    xmax *= 2.0;
-    ymax *= 2.0;
-    bb = Pt::new(width.max(xmax), height.max(ymax));
-    let mut outline_bb = bb;
-    let scalex = bb.x / xmax;
-    let scaley = bb.y / ymax;
-    for v in vertices.iter_mut().take(sides) {
-        v.x *= scalex;
-        v.y *= scaley;
-    }
-    if outp > 1 {
-        let r0 = vertices[0];
-        let mut q = r0;
-        for j in 1..sides {
-            q = vertices[(sides - j) % sides];
-            if q != r0 {
-                break;
-            }
-        }
-        let mut beta = (r0.y - q.y).atan2(r0.x - q.x);
-        let mut q_prev = q;
-        let mut cosx = 0.0;
-        let mut sinx = 0.0;
-        for i in 0..sides {
-            let mut q = vertices[i];
-            if q != q_prev {
-                let mut rr = q;
-                for j in 1..sides {
-                    rr = vertices[(i + j) % sides];
-                    if rr != q {
-                        break;
-                    }
-                }
-                let alpha = beta;
-                beta = (rr.y - q.y).atan2(rr.x - q.x);
-                let gamma = (alpha + PI - beta) / 2.0;
-                let temp = GAP / gamma.sin();
-                sinx = (alpha - gamma).sin() * temp;
-                cosx = (alpha - gamma).cos() * temp;
-            }
-            q_prev = q;
-            for j in 1..peripheries {
-                q.x += cosx;
-                q.y += sinx;
-                vertices[i + j * sides] = q;
-            }
-            if outp > peripheries {
-                q.x += cosx * penwidth / 2.0 / GAP;
-                q.y += sinx * penwidth / 2.0 / GAP;
-                vertices[i + peripheries * sides] = q;
-            }
-        }
-        for i in 0..sides {
-            let p = vertices[i + (peripheries - 1) * sides];
-            bb.x = bb.x.max(2.0 * p.x.abs());
-            bb.y = bb.y.max(2.0 * p.y.abs());
-            let q = vertices[i + (outp - 1) * sides];
-            outline_bb.x = outline_bb.x.max(2.0 * q.x.abs());
-            outline_bb.y = outline_bb.y.max(2.0 * q.y.abs());
-        }
-    }
-    if fixedshape {
-        n.width = ps2inch(dimen.x.max(bb.x));
-        n.height = ps2inch(dimen.y.max(bb.y));
-        n.outline_width = ps2inch(dimen.x.max(outline_bb.x));
-        n.outline_height = ps2inch(dimen.y.max(outline_bb.y));
-    } else {
-        n.width = ps2inch(bb.x);
-        n.height = ps2inch(bb.y);
-        n.outline_width = ps2inch(outline_bb.x);
-        n.outline_height = ps2inch(outline_bb.y);
-    }
-    n.info = Some(ShapeInfo::Poly(PolyInfo {
-        peripheries,
-        sides,
-        fixedshape,
-        regular,
-        vertices,
-    }));
-}
-fn point_init(n: &mut NodeGeom, attrs: &NodeAttrs) {
-    let peripheries0 = n.shape.desc.peripheries;
-    let w = late_double(attrs.get("width"), f64::MAX, MIN_NODEWIDTH);
-    let h = late_double(attrs.get("height"), f64::MAX, MIN_NODEHEIGHT);
-    if w == f64::MAX && h == f64::MAX {
-        n.width = DEF_POINT;
-        n.height = DEF_POINT;
-    } else {
-        let mut w = w.min(h);
-        if w > 0.0 {
-            w = w.max(MIN_POINT);
-        }
-        n.width = w;
-        n.height = w;
-    }
-    let mut sz = inch2ps(n.width);
-    let peripheries = late_int(attrs.get("peripheries"), peripheries0 as i64, 0) as usize;
-    let mut outp = if peripheries < 1 { 1 } else { peripheries };
-    let penwidth = late_double(
-        attrs.get("penwidth"),
-        DEFAULT_NODEPENWIDTH,
-        MIN_NODEPENWIDTH,
-    );
-    if peripheries >= 1 && penwidth > 0.0 {
-        outp += 1;
-    }
-    let sides = 2usize;
-    let mut vertices = Vec::with_capacity(outp * sides);
-    let p = sz / 2.0;
-    vertices.push(Pt::new(-p, -p));
-    vertices.push(Pt::new(p, p));
-    let mut pp = Pt::new(p, p);
-    if peripheries > 1 {
-        for _ in 1..peripheries {
-            pp.x += GAP;
-            pp.y += GAP;
-            vertices.push(Pt::new(-pp.x, -pp.y));
-            vertices.push(pp);
-        }
-        sz = 2.0 * pp.x;
-    }
-    if peripheries >= 1 && penwidth > 0.0 && outp > peripheries {
-        pp.x += penwidth / 2.0;
-        pp.y += penwidth / 2.0;
-        vertices.push(Pt::new(-pp.x, -pp.y));
-        vertices.push(pp);
-    }
-    let sz_outline = 2.0 * pp.x;
-    n.width = ps2inch(sz);
-    n.height = ps2inch(sz);
-    n.outline_width = ps2inch(sz_outline);
-    n.outline_height = ps2inch(sz_outline);
-    n.penwidth = penwidth;
-    n.info = Some(ShapeInfo::Point(PolyInfo {
-        peripheries,
-        sides: 2,
-        fixedshape: false,
-        regular: true,
-        vertices,
-    }));
-}
-const HASTEXT: u32 = 1;
-const HASPORT: u32 = 2;
-const HASTABLE: u32 = 4;
-const INTEXT: u32 = 8;
-const INPORT: u32 = 16;
-fn is_ctrl(c: char) -> bool {
-    matches!(c, '{' | '}' | '|' | '<' | '>')
-}
-struct RecordParser {
-    chars: Vec<char>,
-    pos: usize,
-}
-struct FieldBuf {
-    text: Vec<char>,
-    port: Vec<char>,
-    hstsp: usize,
-    hspsp: usize,
-}
-impl FieldBuf {
-    fn new() -> FieldBuf {
-        FieldBuf {
-            text: Vec::new(),
-            port: Vec::new(),
-            hstsp: 0,
-            hspsp: 0,
-        }
-    }
-}
-impl RecordParser {
-    fn cur(&self) -> Option<char> {
-        self.chars.get(self.pos).copied()
-    }
-    fn parse_reclbl(
-        &mut self,
-        lr: bool,
-        flag: bool,
-        graph: &str,
-        name: &str,
-        fontname: &str,
-        fontsize: f64,
-        fontcolor: &str,
-        latin1: bool,
-    ) -> Option<Field> {
-        let mut rv = Field {
-            n_flds: 0,
-            fld: Vec::new(),
-            lp: None,
-            id: None,
-            lr,
-            size: Pt::default(),
-            b_ll: Pt::default(),
-            b_ur: Pt::default(),
-            sides: 0,
-        };
-        let mut cnt = 0i32;
-        let mut maxf = 1usize;
-        let mut i = self.pos;
-        while let Some(&c) = self.chars.get(i) {
-            if c == '\\' {
-                i += 1;
-                if let Some(&nx) = self.chars.get(i)
-                    && (nx == '{' || nx == '}' || nx == '|' || nx == '\\')
-                {
-                    i += 1;
-                    continue;
-                }
-            }
-            match c {
-                '{' => cnt += 1,
-                '}' => cnt -= 1,
-                '|' if cnt == 0 => maxf += 1,
-                _ => {}
-            }
-            if cnt < 0 {
-                break;
-            }
-            i += 1;
-        }
-        rv.fld = Vec::with_capacity(maxf);
-        let mut mode = 0u32;
-        let mut fi = 0usize;
-        let mut buf = FieldBuf::new();
-        let mut tmpport: Option<String> = None;
-        let mut ishardspace = false;
-        let mut wflag = true;
-        while wflag {
-            match self.cur() {
-                None => {
-                    if !flag || (mode & INPORT) != 0 {
-                        return None;
-                    }
-                    if (mode & HASTABLE) == 0 {
-                        rv.fld.push(Field {
-                            n_flds: 0,
-                            fld: Vec::new(),
-                            lp: None,
-                            id: None,
-                            lr: true,
-                            size: Pt::default(),
-                            b_ll: Pt::default(),
-                            b_ur: Pt::default(),
-                            sides: 0,
-                        });
-                        let idx = fi;
-                        fi += 1;
-                        if let Some(p) = tmpport.take() {
-                            rv.fld[idx].id = Some(p);
-                        }
-                        if (mode & (HASTEXT | HASTABLE)) == 0 {
-                            mode |= HASTEXT;
-                            buf.text.push(' ');
-                        }
-                        if (mode & HASTEXT) != 0 {
-                            let lp = close_field_text(
-                                &mut buf, graph, name, fontname, fontsize, fontcolor, latin1,
-                            );
-                            rv.fld[idx].lp = Some(lp);
-                        }
-                    }
-                    wflag = false;
-                }
-                Some(c) if (c as u32) < ' ' as u32 => {
-                    self.pos += 1;
-                }
-                Some('<') => {
-                    if (mode & (HASTABLE | HASPORT)) != 0 {
-                        return None;
-                    }
-                    mode |= HASPORT | INPORT;
-                    self.pos += 1;
-                    buf.port.clear();
-                    buf.hspsp = 0;
-                }
-                Some('>') => {
-                    if (mode & INPORT) == 0 {
-                        return None;
-                    }
-                    let len = buf.port.len();
-                    if len > 1 && buf.port[len - 1] == ' ' && len - 1 != buf.hspsp {
-                        buf.port.pop();
-                    }
-                    tmpport = Some(buf.port.iter().collect());
-                    mode &= !INPORT;
-                    self.pos += 1;
-                }
-                Some('{') => {
-                    self.pos += 1;
-                    if mode != 0 || self.cur().is_none() {
-                        return None;
-                    }
-                    mode = HASTABLE;
-                    let sub = self.parse_reclbl(
-                        !lr, false, graph, name, fontname, fontsize, fontcolor, latin1,
-                    )?;
-                    rv.fld.push(sub);
-                    fi += 1;
-                }
-                Some('}') | Some('|') => {
-                    if (mode & INPORT) != 0 {
-                        return None;
-                    }
-                    if (mode & HASTABLE) == 0 {
-                        rv.fld.push(Field {
-                            n_flds: 0,
-                            fld: Vec::new(),
-                            lp: None,
-                            id: None,
-                            lr: true,
-                            size: Pt::default(),
-                            b_ll: Pt::default(),
-                            b_ur: Pt::default(),
-                            sides: 0,
-                        });
-                        let idx = fi;
-                        fi += 1;
-                        if let Some(p) = tmpport.take() {
-                            rv.fld[idx].id = Some(p);
-                        }
-                        if (mode & (HASTEXT | HASTABLE)) == 0 {
-                            mode |= HASTEXT;
-                            buf.text.push(' ');
-                        }
-                        if (mode & HASTEXT) != 0 {
-                            let lp = close_field_text(
-                                &mut buf, graph, name, fontname, fontsize, fontcolor, latin1,
-                            );
-                            rv.fld[idx].lp = Some(lp);
-                        }
-                    }
-                    if self.cur() == Some('}') {
-                        self.pos += 1;
-                        rv.n_flds = fi;
-                        return Some(rv);
-                    }
-                    mode = 0;
-                    self.pos += 1;
-                }
-                Some('\\') => {
-                    if let Some(next) = self.chars.get(self.pos + 1).copied() {
-                        if is_ctrl(next) {
-                        } else if next == ' ' {
-                            ishardspace = true;
-                        } else {
-                            buf.text.push('\\');
-                            mode |= INTEXT | HASTEXT;
-                        }
-                        self.pos += 1;
-                    }
-                    if self.dotext(&mut buf, &mut mode, ishardspace) {
-                        return None;
-                    }
-                }
-                Some(_) => {
-                    if self.dotext(&mut buf, &mut mode, ishardspace) {
-                        return None;
-                    }
-                }
-            }
-        }
-        rv.n_flds = fi;
-        Some(rv)
-    }
-    fn dotext(&mut self, buf: &mut FieldBuf, mode: &mut u32, ishardspace: bool) -> bool {
-        let Some(c) = self.cur() else {
-            return false;
-        };
-        if (*mode & HASTABLE) != 0 && c != ' ' {
-            return true;
-        }
-        if (*mode & (INTEXT | INPORT)) == 0 && c != ' ' {
-            *mode |= INTEXT | HASTEXT;
-        }
-        if (*mode & INTEXT) != 0 {
-            let prev_space = buf.text.last() == Some(&' ');
-            if !(c == ' ' && !ishardspace && prev_space) {
-                buf.text.push(c);
-                if ishardspace {
-                    buf.hstsp = buf.text.len() - 1;
-                }
-            }
-        } else if (*mode & INPORT) != 0 {
-            let prev_space = buf.port.last() == Some(&' ');
-            if !(c == ' ' && !ishardspace && prev_space) {
-                buf.port.push(c);
-                if ishardspace {
-                    buf.hspsp = buf.port.len() - 1;
-                }
-            }
-        }
-        self.pos += 1;
-        while let Some(b) = self.cur() {
-            if (b as u32 & 0xC0) == 0x80 && b as u32 >= 0x80 {
-                buf.text.push(b);
-                self.pos += 1;
-            } else {
-                break;
-            }
-        }
-        false
-    }
-}
-fn close_field_text(
-    buf: &mut FieldBuf,
-    graph: &str,
-    name: &str,
-    fontname: &str,
-    fontsize: f64,
-    fontcolor: &str,
-    latin1: bool,
-) -> Label {
-    let len = buf.text.len();
-    if len > 1 && buf.text[len - 1] == ' ' && len - 1 != buf.hstsp {
-        buf.text.pop();
-    }
-    let t: String = buf.text.iter().collect();
-    buf.text.clear();
-    buf.hstsp = 0;
-    make_label(
-        &t,
-        false,
-        false,
-        fontsize,
-        fontname,
-        fontcolor,
-        &ObjRef::Node {
-            graph: graph.to_string(),
-            name: name.to_string(),
-        },
-        latin1,
-    )
-}
-fn record_init(n: &mut NodeGeom, attrs: &NodeAttrs, rankdir: u8, latin1: bool) -> io::Result<()> {
-    let flip = rankdir & 1 == 0;
-    let parse = |text: &str| {
-        let mut parser = RecordParser {
-            chars: text.chars().collect(),
-            pos: 0,
-        };
-        parser.parse_reclbl(
-            flip,
-            true,
-            "",
-            &n.name,
-            &n.label.fontname,
-            n.label.fontsize,
-            &n.label.fontcolor,
-            latin1,
-        )
-    };
-    let info = match parse(&n.label.text) {
-        Some(info) => info,
-        None => match parse("\\N") {
-            Some(info) => info,
-            None => {
-                return Err(io::Error::other(format!(
-                    "bad label format {}",
-                    n.label.text
-                )));
-            }
-        },
-    };
-    finish_record(n, info, attrs);
-    Ok(())
-}
-fn finish_record(n: &mut NodeGeom, mut info: Field, attrs: &NodeAttrs) {
-    size_reclbl(&mut info, attrs);
-    let mut sz = Pt::new(inch2ps(n.width), inch2ps(n.height));
-    let fixed = mapbool(attrs.get("fixedsize").unwrap_or("false"));
-    if !fixed {
-        sz.x = sz.x.max(info.size.x);
-        sz.y = sz.y.max(info.size.y);
-    }
-    let nojustify = mapbool(attrs.get("nojustify").unwrap_or("false"));
-    resize_reclbl(&mut info, sz, nojustify);
-    pos_reclbl(&mut info, Pt::new(-sz.x / 2.0, sz.y / 2.0), 0b1111);
-    n.width = ps2inch(info.size.x);
-    n.height = ps2inch(info.size.y + 1.0);
-    n.outline_width = n.width;
-    n.outline_height = n.height;
-    n.info = Some(ShapeInfo::Record(Box::new(info)));
-}
-fn size_reclbl(f: &mut Field, attrs: &NodeAttrs) -> Pt {
-    let d = if let Some(lp) = f.lp.as_mut() {
-        let mut dimen = lp.dimen;
-        if dimen.x > 0.0 || dimen.y > 0.0 {
-            let margin = attrs.get("margin").unwrap_or_default();
-            if margin.is_empty() {
-                dimen.x += 4.0 * GAP;
-                dimen.y += 2.0 * GAP;
-            } else {
-                let mut it = margin.split(',');
-                let mx = strtod_prefix(it.next().unwrap_or("")).unwrap_or(0.0);
-                let my = it.next().and_then(strtod_prefix);
-                dimen.x += 2.0 * inch2ps(mx);
-                dimen.y += 2.0 * inch2ps(my.unwrap_or(mx));
-            }
-        }
-        dimen
-    } else {
-        let mut d = Pt::default();
-        for i in 0..f.fld.len() {
-            let d0 = size_reclbl(&mut f.fld[i], attrs);
-            if f.lr {
-                d.x += d0.x;
-                d.y = d.y.max(d0.y);
-            } else {
-                d.y += d0.y;
-                d.x = d.x.max(d0.x);
-            }
-        }
-        d
-    };
-    f.size = d;
-    d
-}
-fn resize_reclbl(f: &mut Field, sz: Pt, nojustify: bool) {
-    let d = sz.sub(f.size);
-    f.size = sz;
-    if let Some(lp) = f.lp.as_mut().filter(|_| !nojustify) {
-        lp.space.x += d.x;
-        lp.space.y += d.y;
-    }
-    if !f.fld.is_empty() {
-        let inc = if f.lr {
-            d.x / f.n_flds as f64
-        } else {
-            d.y / f.n_flds as f64
-        };
-        for i in 0..f.n_flds {
-            let amt = (((i + 1) as f64 * inc) as i32 - ((i as f64) * inc) as i32) as f64;
-            let newsz = if f.lr {
-                Pt::new(f.fld[i].size.x + amt, sz.y)
-            } else {
-                Pt::new(sz.x, f.fld[i].size.y + amt)
-            };
-            resize_reclbl(&mut f.fld[i], newsz, nojustify);
-        }
-    }
-}
-fn pos_reclbl(f: &mut Field, ul: Pt, sides: u8) {
-    f.sides = sides;
-    f.b_ll = Pt::new(ul.x, ul.y - f.size.y);
-    f.b_ur = Pt::new(ul.x + f.size.x, ul.y);
-    let last = f.n_flds as i64 - 1;
-    let mut ul = ul;
-    for i in 0..f.n_flds {
-        let mask;
-        if sides != 0 {
-            if f.lr {
-                if i as i64 == 0 {
-                    mask = if i as i64 == last {
-                        TOP | BOTTOM | LEFT | RIGHT
-                    } else {
-                        TOP | BOTTOM | LEFT
-                    };
-                } else if i as i64 == last {
-                    mask = TOP | BOTTOM | RIGHT;
-                } else {
-                    mask = TOP | BOTTOM;
-                }
-            } else if i as i64 == 0 {
-                mask = if i as i64 == last {
-                    TOP | BOTTOM | LEFT | RIGHT
-                } else {
-                    TOP | RIGHT | LEFT
-                };
-            } else if i as i64 == last {
-                mask = LEFT | BOTTOM | RIGHT;
-            } else {
-                mask = LEFT | RIGHT;
-            }
-        } else {
-            mask = 0;
-        }
-        let child = &mut f.fld[i];
-        pos_reclbl(child, ul, sides & mask);
-        if f.lr {
-            ul.x += f.fld[i].size.x;
-        } else {
-            ul.y -= f.fld[i].size.y;
-        }
-    }
-}
 fn same_side(p0: Pt, p1: Pt, l0: Pt, l1: Pt) -> bool {
     let a = -(l1.y - l0.y);
     let b = l1.x - l0.x;
@@ -2451,13 +474,13 @@ fn poly_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
                 let ring = &vertices[(peris - 1) * sides..peris * sides];
                 let mut bb = (ring[0], ring[0]);
                 for &v in &ring[1..] {
-                    bb.0.x = bb.0.x.min(v.x);
-                    bb.0.y = bb.0.y.min(v.y);
-                    bb.1.x = bb.1.x.max(v.x);
-                    bb.1.y = bb.1.y.max(v.y);
+                    bb.0.0 = bb.0.0.min(v.0);
+                    bb.0.1 = bb.0.1.min(v.1);
+                    bb.1.0 = bb.1.0.max(v.0);
+                    bb.1.1 = bb.1.1.max(v.1);
                 }
-                let w = bb.1.x - bb.0.x;
-                let h = bb.1.y - bb.0.y;
+                let w = bb.1.0 - bb.0.0;
+                let h = bb.1.1 - bb.0.1;
                 let (xsize, ysize) = (w, h);
                 (w, h, w, h, xsize, ysize)
             } else {
@@ -2504,8 +527,10 @@ fn poly_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
     let origin = Pt::new(0.0, 0.0);
     let mut i = ctx.last % sides;
     let mut i1 = (i + 1) % sides;
-    let q = vertices[i + o];
-    let r = vertices[i1 + o];
+    let v = vertices[i + o];
+    let q = Pt::new(v.0, v.1);
+    let v = vertices[i1 + o];
+    let r = Pt::new(v.0, v.1);
     if !same_side(p, origin, q, r) {
         return false;
     }
@@ -2522,8 +547,10 @@ fn poly_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
             i1 = i;
             i = (i + sides - 1) % sides;
         }
-        let q = vertices[i + o];
-        let r = vertices[i1 + o];
+        let v = vertices[i + o];
+        let q = Pt::new(v.0, v.1);
+        let v = vertices[i1 + o];
+        let r = Pt::new(v.0, v.1);
         if !same_side(p, origin, q, r) {
             ctx.last = i;
             return false;
@@ -2548,16 +575,16 @@ fn point_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
         }
         ctx.lastn = Some(n.id);
     }
-    let radius = poly.vertices[ctx.outp + 1].x;
+    let radius = poly.vertices[ctx.outp + 1].0;
     if p.x.abs() > radius || p.y.abs() > radius {
         return false;
     }
     p.x.hypot(p.y) <= radius
 }
-fn record_inside(field: &Field, n: &NodeGeom, p: Pt) -> bool {
+fn record_inside(field: &crate::common::shape::Field, n: &NodeGeom, p: Pt) -> bool {
     let ext = n.penwidth / 2.0;
-    let ll = Pt::new(field.b_ll.x - ext, field.b_ll.y - ext);
-    let ur = Pt::new(field.b_ur.x + ext, field.b_ur.y + ext);
+    let ll = Pt::new(field.b.0.0 - ext, field.b.0.1 - ext);
+    let ur = Pt::new(field.b.1.0 + ext, field.b.1.1 + ext);
     p.x > ll.x && p.x < ur.x && p.y > ll.y && p.y < ur.y
 }
 fn node_inside(ctx: &mut InsideCtx, n: &NodeGeom, p: Pt) -> bool {
@@ -2634,26 +661,6 @@ fn bezier_clip(sp: &mut [Pt; 4], left_inside: bool, inside: &mut dyn FnMut(Pt) -
         *sp = seg;
     }
 }
-fn shape_clip0(
-    ctx: &mut InsideCtx,
-    inside: &mut dyn FnMut(&mut InsideCtx, Pt) -> bool,
-    n: &NodeGeom,
-    curve: &mut [Pt; 4],
-    left_inside: bool,
-) {
-    let coord = n.coord;
-    let mut c = [
-        curve[0].sub(coord),
-        curve[1].sub(coord),
-        curve[2].sub(coord),
-        curve[3].sub(coord),
-    ];
-    let mut wrapped = |p: Pt| inside(ctx, p);
-    bezier_clip(&mut c, left_inside, &mut wrapped);
-    for i in 0..4 {
-        curve[i] = c[i].add(coord);
-    }
-}
 fn arrow_flags(g: &Graph, eidx: usize) -> (u32, u32) {
     let attr = |name: &str| {
         let v = late_nnstring(g.edge_attr(&[], eidx, name), "");
@@ -2673,109 +680,6 @@ fn arrow_flags(g: &Graph, eidx: usize) -> (u32, u32) {
         crate::common::warn_stderr(w);
     }
     (sflag, eflag)
-}
-fn arrow_length(flag: u32, penwidth: f64, arrowsize: f64) -> f64 {
-    crate::common::spline::arrow_length(penwidth, arrowsize, flag)
-}
-fn arrow_end_clip(
-    ps: &mut [Pt],
-    mut endp: usize,
-    startp: usize,
-    elen: f64,
-    bez: &mut Bez,
-) -> usize {
-    bez.eflag = true;
-    bez.ep = ps[endp + 3];
-    if endp > startp && ps[endp].dist(ps[endp + 3]) < elen {
-        endp -= 3;
-    }
-    let mut sp = [Pt::default(); 4];
-    sp[3] = ps[endp];
-    sp[2] = ps[endp + 1];
-    sp[1] = ps[endp + 2];
-    sp[0] = bez.ep;
-    if elen > 0.0 {
-        let tip = sp[0];
-        let mut inside = |p: Pt| p.dist(tip) <= elen;
-        bezier_clip(&mut sp, true, &mut inside);
-    }
-    ps[endp] = sp[3];
-    ps[endp + 1] = sp[2];
-    ps[endp + 2] = sp[1];
-    ps[endp + 3] = sp[0];
-    endp
-}
-fn arrow_start_clip(
-    ps: &mut [Pt],
-    mut startp: usize,
-    endp: usize,
-    slen: f64,
-    bez: &mut Bez,
-) -> usize {
-    bez.sflag = true;
-    bez.sp = ps[startp];
-    if endp > startp && ps[startp].dist(ps[startp + 3]) < slen {
-        startp += 3;
-    }
-    let mut sp = [Pt::default(); 4];
-    sp[0] = ps[startp + 3];
-    sp[1] = ps[startp + 2];
-    sp[2] = ps[startp + 1];
-    sp[3] = bez.sp;
-    if slen > 0.0 {
-        let tip = sp[3];
-        let mut inside = |p: Pt| p.dist(tip) <= slen;
-        bezier_clip(&mut sp, false, &mut inside);
-    }
-    ps[startp + 3] = sp[0];
-    ps[startp + 2] = sp[1];
-    ps[startp + 1] = sp[2];
-    ps[startp] = sp[3];
-    startp
-}
-fn pt_to_line2(a: Pt, b: Pt, p: Pt) -> f64 {
-    const SMALL: f64 = 0.0000000001;
-    let dx = b.x - a.x;
-    let dy = b.y - a.y;
-    let mut a2 = (p.y - a.y) * dx - (p.x - a.x) * dy;
-    a2 *= a2;
-    if a2 < SMALL {
-        return 0.0;
-    }
-    a2 / (dx * dx + dy * dy)
-}
-fn check_control_points(cp: &[Pt; 4]) -> bool {
-    let dis1 = pt_to_line2(cp[0], cp[3], cp[1]);
-    let dis2 = pt_to_line2(cp[0], cp[3], cp[2]);
-    dis1 < HW * HW && dis2 < HW * HW
-}
-fn update_bb_bz(bb: &mut (Pt, Pt), cp: &[Pt; 4]) {
-    let outside = cp
-        .iter()
-        .any(|p| p.x > bb.1.x || p.x < bb.0.x || p.y > bb.1.y || p.y < bb.0.y);
-    if !outside {
-        return;
-    }
-    if check_control_points(cp) {
-        for p in cp {
-            if p.x > bb.1.x {
-                bb.1.x = p.x;
-            } else if p.x < bb.0.x {
-                bb.0.x = p.x;
-            }
-            if p.y > bb.1.y {
-                bb.1.y = p.y;
-            } else if p.y < bb.0.y {
-                bb.0.y = p.y;
-            }
-        }
-    } else {
-        let mut left = [Pt::default(); 4];
-        let mut right = [Pt::default(); 4];
-        bezier(cp, 0.5, Some(&mut left), Some(&mut right));
-        update_bb_bz(bb, &left);
-        update_bb_bz(bb, &right);
-    }
 }
 fn add_label_bb(bb: &mut (Pt, Pt), pos: Pt, dimen: Pt) {
     let min = pos.x - dimen.x / 2.0;
@@ -2798,6 +702,56 @@ fn add_label_bb(bb: &mut (Pt, Pt), pos: Pt, dimen: Pt) {
 fn update_bb(bb: &mut (Pt, Pt), lp: &Label) {
     add_label_bb(bb, lp.pos, lp.dimen);
 }
+fn spline_port(p: &Port) -> crate::common::shape::Port {
+    crate::common::shape::Port {
+        p: (p.p.x, p.p.y),
+        theta: -1.0,
+        bp: p.bp.map(|(ll, ur)| ((ll.x, ll.y), (ur.x, ur.y))),
+        side: p.side,
+        clip: p.clip,
+        defined: p.defined,
+        dyna: p.dyna,
+        constrained: false,
+        order: 0,
+        name: if p.name.is_empty() {
+            None
+        } else {
+            Some(p.name.clone())
+        },
+    }
+}
+fn node_dims(n: &NodeGeom) -> crate::common::shape::NodeDims {
+    crate::common::shape::NodeDims {
+        width: n.width,
+        height: n.height,
+        outline_width: n.outline_width,
+        outline_height: n.outline_height,
+        lw: n.lw,
+        rw: n.rw,
+        ht: n.ht,
+        penwidth: n.penwidth,
+        flipped: false,
+    }
+}
+fn end_shape<'a>(
+    n: &'a NodeGeom,
+    dims: &'a crate::common::shape::NodeDims,
+) -> crate::common::spline::EndShape<'a> {
+    use crate::common::spline::EndShape;
+    match n.shape.kind {
+        ShapeKind::Poly | ShapeKind::Point => match n.info.as_ref() {
+            Some(ShapeInfo::Poly(poly)) | Some(ShapeInfo::Point(poly)) => {
+                EndShape::Poly(poly, dims, 0)
+            }
+            _ => EndShape::None,
+        },
+        ShapeKind::Record => match n.info.as_ref() {
+            Some(ShapeInfo::Record(field)) => EndShape::Record(field, n.penwidth, 0),
+            _ => EndShape::None,
+        },
+        ShapeKind::Epsf => EndShape::Epsf(dims, 0),
+    }
+}
 fn clip_and_install(
     g: &Graph,
     nodes: &[NodeGeom],
@@ -2807,89 +761,44 @@ fn clip_and_install(
     bb: &mut (Pt, Pt),
 ) -> io::Result<()> {
     let e = &edges[eidx];
-    let pn = ps.len();
-    let (tail, head) = (e.tail, e.head);
-    let clip_tail = e.tail_port.clip;
-    let clip_head = e.head_port.clip;
-    let mut bez = Bez {
-        list: vec![Pt::default(); pn],
-        sflag: false,
-        eflag: false,
-        sp: Pt::default(),
-        ep: Pt::default(),
-    };
-    let mut start = 0usize;
-    if clip_tail {
-        let tn = &nodes[tail];
-        let mut ctx = InsideCtx::default();
-        let mut inside = |c: &mut InsideCtx, p: Pt| node_inside(c, tn, p);
-        while start + 4 < pn {
-            let p2 = ps[start + 3].sub(nodes[tail].coord);
-            if !inside(&mut ctx, p2) {
-                break;
-            }
-            start += 3;
-        }
-        let mut seg: [Pt; 4] = ps[start..start + 4].try_into().unwrap();
-        shape_clip0(&mut ctx, &mut inside, tn, &mut seg, true);
-        ps[start..start + 4].copy_from_slice(&seg);
-    }
-    if clip_head {
-        let hn = &nodes[head];
-        let mut ctx = InsideCtx::default();
-        let mut inside = |c: &mut InsideCtx, p: Pt| node_inside(c, hn, p);
-        let mut end = pn - 4;
-        while end > 0 {
-            let p2 = ps[end].sub(nodes[head].coord);
-            if !inside(&mut ctx, p2) {
-                break;
-            }
-            end -= 3;
-        }
-        let mut seg: [Pt; 4] = ps[end..end + 4].try_into().unwrap();
-        shape_clip0(&mut ctx, &mut inside, hn, &mut seg, false);
-        ps[end..end + 4].copy_from_slice(&seg);
-    }
-    while start + 4 < pn && ps[start].dist(ps[start + 3]) < MILLIPOINT {
-        start += 3;
-    }
-    let mut end = pn.saturating_sub(4);
-    while end > 0 && ps[end].dist(ps[end + 3]) < MILLIPOINT {
-        end -= 3;
-    }
+    let tail = &nodes[e.tail];
+    let head = &nodes[e.head];
+    let tail_dims = node_dims(tail);
+    let head_dims = node_dims(head);
+    let tail_shape = end_shape(tail, &tail_dims);
+    let head_shape = end_shape(head, &head_dims);
+    let tail_port = spline_port(&e.tail_port);
+    let head_port = spline_port(&e.head_port);
     let (sflag, eflag) = arrow_flags(g, eidx);
-    if sflag != 0 {
-        let slen = arrow_length(sflag, e.penwidth, e.arrowsize);
-        start = arrow_start_clip(ps, start, end, slen, &mut bez);
-    }
-    if eflag != 0 {
-        let elen = arrow_length(eflag, e.penwidth, e.arrowsize);
-        end = arrow_end_clip(ps, end, start, elen, &mut bez);
-    }
-    let mut list = Vec::with_capacity(end - start + 4);
-    let mut i = start;
-    while i < end + 4 {
-        let cp0 = ps[i];
-        list.push(cp0);
-        i += 1;
-        if i >= end + 4 {
-            break;
-        }
-        let cp1 = ps[i];
-        list.push(cp1);
-        i += 1;
-        if i >= end + 4 {
-            break;
-        }
-        let cp2 = ps[i];
-        list.push(cp2);
-        i += 1;
-        let cp3 = ps[i];
-        update_bb_bz(bb, &[cp0, cp1, cp2, cp3]);
-    }
+    let points: Vec<(f64, f64)> = ps.iter().map_collect(|p| (p.x, p.y));
+    let mut common_bb = ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y));
+    let bz = crate::common::spline::clip_and_install(
+        &points,
+        &tail_shape,
+        &head_shape,
+        (tail.coord.x, tail.coord.y),
+        (head.coord.x, head.coord.y),
+        &tail_port,
+        &head_port,
+        sflag,
+        eflag,
+        e.penwidth,
+        e.penwidth,
+        e.arrowsize,
+        e.arrowsize,
+        &mut common_bb,
+        false,
+    );
+    bb.0 = Pt::new(common_bb.0.0, common_bb.0.1);
+    bb.1 = Pt::new(common_bb.1.0, common_bb.1.1);
     let e = &mut edges[eidx];
-    bez.list = list;
-    e.spl = Some(vec![bez]);
+    e.spl = Some(vec![Bez {
+        list: bz.list.iter().map_collect(|&(x, y)| Pt::new(x, y)),
+        sflag: bz.sflag != 0,
+        eflag: bz.eflag != 0,
+        sp: Pt::new(bz.sp.0, bz.sp.1),
+        ep: Pt::new(bz.ep.0, bz.ep.1),
+    }]);
     Ok(())
 }
 fn nodesep(g: &Graph) -> f64 {
@@ -3440,16 +1349,16 @@ fn hilbert_candidate_order(
         crate::common::shape::Pt,
         crate::common::shape::Pt,
         crate::common::shape::Pt,
-    )> = objs
-        .iter()
-        .map(|o| {
-            let lsz = o.lbl.map(|l| xls[l].sz).unwrap_or_default();
-            ((o.pos.x, o.pos.y), (o.sz.x, o.sz.y), (lsz.x, lsz.y))
-        })
-        .collect();
+    )> = objs.iter().map_collect(|o| {
+        let lsz = o.lbl.map(|l| xls[l].sz).unwrap_or_default();
+        ((o.pos.x, o.pos.y), (o.sz.x, o.sz.y), (lsz.x, lsz.y))
+    });
     crate::common::xlabel::hilbert_candidate_order(&items, ((bb.0.x, bb.0.y), (bb.1.x, bb.1.y)))
 }
-fn map_rec_port<'a>(f: &'a Field, id: &str) -> Option<&'a Field> {
+fn map_rec_port<'a>(
+    f: &'a crate::common::shape::Field,
+    id: &str,
+) -> Option<&'a crate::common::shape::Field> {
     if f.id.as_deref() == Some(id) {
         return Some(f);
     }
@@ -3585,21 +1494,34 @@ fn maxv_of(ll: Pt, ur: Pt) -> f64 {
     let _ = ll;
     ur.x.max(ur.y) * 4.0
 }
-fn record_port(field: &Field, portname: &str, compass: Option<&str>) -> (Port, bool) {
+fn record_port(
+    field: &crate::common::shape::Field,
+    portname: &str,
+    compass: Option<&str>,
+) -> (Port, bool) {
     if portname.is_empty() {
         return (Port::default(), false);
     }
     match map_rec_port(field, portname) {
         None => compass_port(
-            Some((field.b_ll, field.b_ur)),
+            Some((
+                Pt::new(field.b.0.0, field.b.0.1),
+                Pt::new(field.b.1.0, field.b.1.1),
+            )),
             (Pt::default(), Pt::default()),
             portname,
             field.sides,
             None,
-            maxv_of(field.b_ll, field.b_ur),
+            maxv_of(
+                Pt::new(field.b.0.0, field.b.0.1),
+                Pt::new(field.b.1.0, field.b.1.1),
+            ),
         ),
         Some(subf) => compass_port(
-            Some((subf.b_ll, subf.b_ur)),
+            Some((
+                Pt::new(subf.b.0.0, subf.b.0.1),
+                Pt::new(subf.b.1.0, subf.b.1.1),
+            )),
             (Pt::default(), Pt::default()),
             compass.unwrap_or("_"),
             subf.sides,
@@ -3798,8 +1720,7 @@ fn compute_bb(
 fn collect_cluster_rows(g: &Graph) -> Vec<(Vec<usize>, (Pt, Pt))> {
     crate::common::cluster::registered(g)
         .into_iter()
-        .map(|(p, (ll, ur))| (p, (Pt::new(ll.0, ll.1), Pt::new(ur.0, ur.1))))
-        .collect()
+        .map_collect(|(p, (ll, ur))| (p, (Pt::new(ll.0, ll.1), Pt::new(ur.0, ur.1))))
 }
 pub(crate) fn cluster_tree(paths: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); paths.len() + 1];
@@ -3834,8 +1755,8 @@ fn equivalence_classes(edges: &[EdgeGeom]) -> Vec<Vec<usize>> {
     type EquivKey = (usize, u64, u64, usize, u64, u64);
     let mut classes: Vec<(EquivKey, Vec<usize>)> = Vec::new();
     let mut singles: Vec<usize> = Vec::new();
-    let mut walk: Vec<usize> = (0..edges.len()).collect();
-    walk.sort_by_key(|&i| {
+    let mut walk: Vec<usize> = (0..edges.len()).collect_vec();
+    crate::common::sort::sort_by_key(&mut walk, &mut |&i| {
         let e = &edges[i];
         (e.tail, e.head, e.index)
     });
@@ -3865,7 +1786,7 @@ fn equivalence_classes(edges: &[EdgeGeom]) -> Vec<Vec<usize>> {
         .into_iter()
         .map(|(_, members)| members)
         .chain(singles.into_iter().map(|i| vec![i]))
-        .collect()
+        .collect_vec()
 }
 fn spline_edges(
     g: &Graph,
@@ -3895,8 +1816,8 @@ fn spline_edges(
         }
         chain
     };
-    let mut walk: Vec<usize> = (0..edges.len()).collect();
-    walk.sort_by_key(|&i| {
+    let mut walk: Vec<usize> = (0..edges.len()).collect_vec();
+    crate::common::sort::sort_by_key(&mut walk, &mut |&i| {
         let e = &edges[i];
         (e.tail, e.head, e.index)
     });
@@ -3929,8 +1850,8 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
         return Ok(());
     }
     let have_edge = |e: &EdgeGeom| et_present && e.spl.is_some();
-    let mut walk: Vec<usize> = (0..model.edges.len()).collect();
-    walk.sort_by_key(|&i| {
+    let mut walk: Vec<usize> = (0..model.edges.len()).collect_vec();
+    crate::common::sort::sort_by_key(&mut walk, &mut |&i| {
         let e = &model.edges[i];
         (e.tail, e.head, e.index)
     });
@@ -4024,7 +1945,7 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
         return Ok(());
     }
     let candidate_order = hilbert_candidate_order(&objs, &xls, obj_bb)?;
-    let paths: Vec<Vec<usize>> = model.clusters.iter().map(|(p, _)| p.clone()).collect();
+    let paths: Vec<Vec<usize>> = model.clusters.iter().map_collect(|(p, _)| p.clone());
     for i in cluster_postorder(&paths) {
         let Some((l, _)) = model.cluster_labels[i].as_ref().filter(|(l, _)| l.set) else {
             continue;
@@ -4041,22 +1962,18 @@ fn add_xlabels(model: &mut Model, g: &Graph, et_present: bool) -> io::Result<()>
         g.attr(&[], AttrCat::Graph, "forcelabels"),
         "true",
     ));
-    let mut solver_objs: Vec<crate::common::xlabel::Obj> = objs
-        .iter()
-        .map(|o| crate::common::xlabel::Obj {
+    let mut solver_objs: Vec<crate::common::xlabel::Obj> =
+        objs.iter().map_collect(|o| crate::common::xlabel::Obj {
             pos: (o.pos.x, o.pos.y),
             sz: (o.sz.x, o.sz.y),
             lbl: o.lbl,
-        })
-        .collect();
-    let mut solver_lbls: Vec<crate::common::xlabel::XLabel> = xls
-        .iter()
-        .map(|l| crate::common::xlabel::XLabel {
+        });
+    let mut solver_lbls: Vec<crate::common::xlabel::XLabel> =
+        xls.iter().map_collect(|l| crate::common::xlabel::XLabel {
             pos: (l.pos.x, l.pos.y),
             sz: (l.sz.x, l.sz.y),
             set: l.set,
-        })
-        .collect();
+        });
     crate::common::xlabel::place_labels(
         &mut solver_objs,
         &mut solver_lbls,
@@ -4162,54 +2079,130 @@ fn gv_postprocess(
     model.glabel = Some((p, label.dimen));
     Ok(())
 }
-fn init_node(
-    g: &Graph,
-    id: NodeId,
-    graph_name: &str,
-    rankdir: u8,
-    latin1: bool,
-) -> io::Result<NodeGeom> {
+fn init_node(g: &Graph, id: NodeId) -> io::Result<NodeGeom> {
+    use crate::common::shape::{self, ShapeBind, html, text};
     let node = g.node(id);
-    let width = late_double(g.node_attr(id, "width"), DEFAULT_NODEWIDTH, MIN_NODEWIDTH);
-    let height = late_double(
+    let mut width = late_double(g.node_attr(id, "width"), DEFAULT_NODEWIDTH, MIN_NODEWIDTH);
+    let mut height = late_double(
         g.node_attr(id, "height"),
         DEFAULT_NODEHEIGHT,
         MIN_NODEHEIGHT,
     );
-    let shape_name = late_nnstring(g.node_attr(id, "shape"), DEFAULT_NODESHAPE).to_string();
-    let shape_name = crate::common::shape::effective_shape_name(g, id, &shape_name).to_string();
-    let shape = bind_shape(&shape_name);
+    let raw_shape = late_nnstring(g.node_attr(id, "shape"), DEFAULT_NODESHAPE);
+    let shape_name = shape::effective_shape_name(g, id, &raw_shape).to_string();
     let fontsize = late_double(g.node_attr(id, "fontsize"), DEFAULT_FONTSIZE, MIN_FONTSIZE);
     let fontname = late_nnstring(g.node_attr(id, "fontname"), DEFAULT_FONTNAME).to_string();
     let fontcolor = late_nnstring(g.node_attr(id, "fontcolor"), DEFAULT_COLOR).to_string();
+    let font = font_info(fontsize, &fontname, &fontcolor);
     let raw = g.node_attr(id, "label").unwrap_or("\\N");
-    let html = node.attrs.is_html("label");
-    let alias = crate::common::shape::text::clobber_alias([graph_name, node.name.as_str(), ""]);
-    fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
-        match alias {
-            Some(w) if v.starts_with('%') => w,
-            _ => v,
+    let html_attr = node.attrs.is_html("label");
+    let is_record = shape_name == "record" || shape_name == "Mrecord";
+    let mut tlabel = if is_record {
+        text::TextLabel {
+            text: raw.to_string(),
+            fontsize,
+            fontname,
+            fontcolor,
+            html: html_attr && !raw.is_empty(),
+            ..text::TextLabel::default()
         }
-    }
-    let obj = ObjRef::Node {
-        graph: pick(alias, graph_name).to_string(),
-        name: pick(alias, &node.name).to_string(),
+    } else if html_attr && !raw.is_empty() {
+        let mut quiet = html::HtmlDiag::new(false);
+        let tl = text::make_html_or_plain_label(g, id, &font, raw, true, None, &mut quiet);
+        if tl.html {
+            tl
+        } else {
+            text::make_simple_text_label(&font, &node.name)
+        }
+    } else {
+        text::make_plain_label(g, id, &font, raw, true, None)
     };
-    let label = make_label(
-        raw,
-        html,
-        shape.kind == ShapeKind::Record,
-        fontsize,
-        &fontname,
-        &fontcolor,
-        &obj,
-        latin1,
-    );
-    let label_html = label.html;
-    let mut label = label;
+    let label_html = tlabel.html;
     if label_html {
-        label.text = raw.to_string();
+        tlabel.text = raw.to_string();
     }
+    let mut outline_width = width;
+    let mut outline_height = height;
+    let mut info = None;
+    let kind = match if is_record {
+        None
+    } else {
+        shape::bind_shape(&shape_name)
+    } {
+        None => {
+            let (w, h, root, _bad) = shape::init_record(g, id, &tlabel, &tlabel.text);
+            width = w;
+            height = h;
+            outline_width = width;
+            outline_height = height;
+            info = Some(ShapeInfo::Record(Box::new(root)));
+            ShapeKind::Record
+        }
+        Some(ShapeBind::Epsf) => {
+            if let Some((_, (w, h))) = crate::common::epsf::quiet(g, id) {
+                width = w / 72.0;
+                height = h / 72.0;
+            }
+            ShapeKind::Epsf
+        }
+        Some(ShapeBind::GeometryOnly("point", ..)) => {
+            let poly = shape::point_init(g, id);
+            width = poly.final_width;
+            height = poly.final_height;
+            outline_width = poly.outline.0 / 72.0;
+            outline_height = poly.outline.1 / 72.0;
+            info = Some(ShapeInfo::Point(poly));
+            ShapeKind::Point
+        }
+        Some(ShapeBind::GeometryOnly(name @ ("star" | "cylinder"), template, desc)) => {
+            let (poly, space) =
+                shape::poly_init_desc_quiet(g, id, &template, desc, &tlabel, width, height);
+            let _ = name;
+            tlabel.space = space;
+            width = poly.final_width;
+            height = poly.final_height;
+            outline_width = poly.outline.0 / 72.0;
+            outline_height = poly.outline.1 / 72.0;
+            info = Some(ShapeInfo::Poly(poly));
+            ShapeKind::Poly
+        }
+        Some(ShapeBind::GeometryOnly(..)) => {
+            let template = shape::bind_box_template();
+            let (poly, space) = shape::poly_init_quiet(g, id, &template, &tlabel, width, height);
+            tlabel.space = space;
+            width = poly.final_width;
+            height = poly.final_height;
+            outline_width = poly.outline.0 / 72.0;
+            outline_height = poly.outline.1 / 72.0;
+            info = Some(ShapeInfo::Poly(poly));
+            ShapeKind::Poly
+        }
+        Some(ShapeBind::Matched(_, template)) => {
+            let (poly, space) = shape::poly_init_quiet(g, id, &template, &tlabel, width, height);
+            tlabel.space = space;
+            width = poly.final_width;
+            height = poly.final_height;
+            outline_width = poly.outline.0 / 72.0;
+            outline_height = poly.outline.1 / 72.0;
+            info = Some(ShapeInfo::Poly(poly));
+            ShapeKind::Poly
+        }
+        Some(ShapeBind::Unknown) => {
+            let template = match shape::bind_shape("polygon") {
+                Some(ShapeBind::Matched(_, template)) => template,
+                _ => shape::bind_box_template(),
+            };
+            let (poly, space) = shape::poly_init_quiet(g, id, &template, &tlabel, width, height);
+            tlabel.space = space;
+            width = poly.final_width;
+            height = poly.final_height;
+            outline_width = poly.outline.0 / 72.0;
+            outline_height = poly.outline.1 / 72.0;
+            info = Some(ShapeInfo::Poly(poly));
+            ShapeKind::Poly
+        }
+    };
+    let w = inch2ps(width);
     let mut n = NodeGeom {
         id,
         name: node.name.clone(),
@@ -4218,61 +2211,42 @@ fn init_node(
         coord: Pt::default(),
         width,
         height,
-        outline_width: width,
-        outline_height: height,
-        lw: 0.0,
-        rw: 0.0,
-        ht: 0.0,
-        label,
+        outline_width,
+        outline_height,
+        lw: w / 2.0,
+        rw: w / 2.0,
+        ht: inch2ps(height),
+        label: label_from_text(tlabel),
         label_html,
         xlabel: None,
-        shape,
-        info: None,
-        penwidth: DEFAULT_NODEPENWIDTH,
+        shape: Shape {
+            name: shape_name,
+            kind,
+        },
+        info,
+        penwidth: if matches!(kind, ShapeKind::Poly | ShapeKind::Point) {
+            shape::node_penwidth(g, id)
+        } else {
+            DEFAULT_NODEPENWIDTH
+        },
         style: String::new(),
         pencolor: String::new(),
         fillcolor: String::new(),
     };
-    let attrs = NodeAttrs { g, id };
-    match n.shape.kind {
-        ShapeKind::Poly => poly_init(&mut n, &attrs),
-        ShapeKind::Record => record_init(&mut n, &attrs, rankdir, latin1)?,
-        ShapeKind::Point => point_init(&mut n, &attrs),
-        ShapeKind::Epsf => {
-            if let Some((_, (w, h))) = crate::common::epsf::quiet(g, id) {
-                n.width = w / 72.0;
-                n.height = h / 72.0;
-            }
-        }
-    }
-    let w = inch2ps(n.width);
-    n.lw = w / 2.0;
-    n.rw = w / 2.0;
-    n.ht = inch2ps(n.height);
     if let Some(xl) = g.node_attr(id, "xlabel").filter(|s| !s.is_empty()) {
-        let html = node.attrs.is_html("xlabel");
-        let l = make_label_l(
-            xl,
-            html,
-            false,
-            fontsize,
-            &fontname,
-            &fontcolor,
-            &obj,
-            latin1,
-            Some(n.label.text.as_str()),
-        );
-        n.xlabel = Some(l);
+        let mut quiet = html::HtmlDiag::new(false);
+        let tl = text::make_node_xlabel(g, id, &font, xl, Some(&n.label.text), &mut quiet);
+        let l = if node.attrs.is_html("xlabel") && !tl.html {
+            text::make_simple_text_label(&font, &node.name)
+        } else {
+            tl
+        };
+        n.xlabel = Some(label_from_text(l));
     }
     Ok(n)
 }
-fn init_edge(
-    g: &Graph,
-    i: usize,
-    nodes: &[NodeGeom],
-    graph_name: &str,
-    latin1: bool,
-) -> io::Result<EdgeGeom> {
+fn init_edge(g: &Graph, i: usize, nodes: &[NodeGeom]) -> io::Result<EdgeGeom> {
+    use crate::common::shape::{html, text};
     let e = &g.subgraph(&[]).edges[i];
     let (tail, head) = (e.tail, e.head);
     let directed = g.kind == GraphKind::Digraph;
@@ -4287,71 +2261,42 @@ fn init_edge(
     );
     let fontname = late_nnstring(g.edge_attr(&[], i, "fontname"), DEFAULT_FONTNAME).to_string();
     let fontcolor = late_nnstring(g.edge_attr(&[], i, "fontcolor"), DEFAULT_COLOR).to_string();
-    let alias = crate::common::shape::text::clobber_alias([
-        graph_name,
-        nodes[tail].name.as_str(),
-        nodes[head].name.as_str(),
-    ]);
-    fn pick<'a>(alias: Option<&'a str>, v: &'a str) -> &'a str {
-        match alias {
-            Some(w) if v.starts_with('%') => w,
-            _ => v,
-        }
-    }
-    let obj = ObjRef::Edge(Box::new(EdgeObjRef {
-        graph: pick(alias, graph_name).to_string(),
-        tail: pick(alias, &nodes[tail].name).to_string(),
-        head: pick(alias, &nodes[head].name).to_string(),
-        tail_port: String::new(),
-        head_port: String::new(),
-        directed,
-    }));
-    let mk = |raw: &str, html: bool| {
-        make_label(
-            raw, html, false, fontsize, &fontname, &fontcolor, &obj, latin1,
-        )
+    let font = font_info(fontsize, &fontname, &fontcolor);
+    let mk = |raw: &str,
+              attr: &str,
+              font: &crate::common::shape::text::FontInfo,
+              main: Option<&str>|
+     -> Label {
+        let mut quiet = html::HtmlDiag::new(false);
+        let tl = text::make_edge_label_named(g, e, font, raw, main, attr, &mut quiet);
+        let tl = if e.attrs.is_html(attr) && !raw.is_empty() && !tl.html {
+            let arrow = if directed { "->" } else { "--" };
+            let name = format!("{}{arrow}{}", nodes[tail].name, nodes[head].name);
+            text::make_simple_text_label(font, &name)
+        } else {
+            tl
+        };
+        label_from_text(tl)
     };
     let label = match g.edge_attr(&[], i, "label") {
-        Some(raw) if !raw.is_empty() => Some(mk(raw, e.attrs.is_html("label"))),
+        Some(raw) if !raw.is_empty() => Some(mk(raw, "label", &font, None)),
         _ => None,
     };
     let l_text = label.as_ref().map(|l| l.text.as_str());
     let xlabel = match g.edge_attr(&[], i, "xlabel") {
-        Some(raw) if !raw.is_empty() => Some(make_label_l(
-            raw,
-            e.attrs.is_html("xlabel"),
-            false,
-            fontsize,
-            &fontname,
-            &fontcolor,
-            &obj,
-            latin1,
-            l_text,
-        )),
+        Some(raw) if !raw.is_empty() => Some(mk(raw, "xlabel", &font, l_text)),
         _ => None,
     };
     let lfontsize = late_double(g.edge_attr(&[], i, "labelfontsize"), fontsize, MIN_FONTSIZE);
     let lfontname = late_nnstring(g.edge_attr(&[], i, "labelfontname"), &fontname).to_string();
     let lfontcolor = late_nnstring(g.edge_attr(&[], i, "labelfontcolor"), &fontcolor).to_string();
-    let mk_l = |raw: &str, html: bool| {
-        make_label_l(
-            raw,
-            html,
-            false,
-            lfontsize,
-            &lfontname,
-            &lfontcolor,
-            &obj,
-            latin1,
-            l_text,
-        )
-    };
+    let lfont = font_info(lfontsize, &lfontname, &lfontcolor);
     let head_label = match g.edge_attr(&[], i, "headlabel") {
-        Some(raw) if !raw.is_empty() => Some(mk_l(raw, e.attrs.is_html("headlabel"))),
+        Some(raw) if !raw.is_empty() => Some(mk(raw, "headlabel", &lfont, l_text)),
         _ => None,
     };
     let tail_label = match g.edge_attr(&[], i, "taillabel") {
-        Some(raw) if !raw.is_empty() => Some(mk_l(raw, e.attrs.is_html("taillabel"))),
+        Some(raw) if !raw.is_empty() => Some(mk(raw, "taillabel", &lfont, l_text)),
         _ => None,
     };
     let (mut tail_port, _) = node_port(&nodes[tail], tname, tcompass);
@@ -4583,9 +2528,8 @@ fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io
     let mut rows: Vec<AdjustNode> = Vec::with_capacity(nodes.len());
     let mut positions: Vec<(f64, f64)> = Vec::with_capacity(nodes.len());
     for n in nodes.iter() {
-        let attrs = NodeAttrs { g, id: n.id };
-        let samplepoints = attrs
-            .get("samplepoints")
+        let samplepoints = g
+            .node_attr(n.id, "samplepoints")
             .and_then(crate::common::strconv::c_strtol)
             .map(|v| v as i64);
         let round = |regular: bool| NodeShape::Round {
@@ -4595,11 +2539,9 @@ fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io
             regular,
         };
         let shape = match (&n.info, n.shape.kind) {
-            (Some(ShapeInfo::Record(f)), _) => NodeShape::Record {
-                b: ((f.b_ll.x, f.b_ll.y), (f.b_ur.x, f.b_ur.y)),
-            },
+            (Some(ShapeInfo::Record(f)), _) => NodeShape::Record { b: f.b },
             (Some(ShapeInfo::Poly(p)), _) if p.sides >= 3 => NodeShape::Polygon {
-                vertices: p.vertices[..p.sides].iter().map(|v| (v.x, v.y)).collect(),
+                vertices: p.vertices[..p.sides].to_vec(),
                 regular: p.regular,
                 is_box_name: n.shape.name == "box",
                 is_polygon_name: n.shape.name == "polygon",
@@ -4648,7 +2590,7 @@ fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io
         }
     }
     for list in by_tail.iter_mut() {
-        list.sort_by_key(|&i| (g.edges[i].head, i));
+        crate::common::sort::sort_by_key(&mut *list, &mut |&i| (g.edges[i].head, i));
     }
     for (row, list) in by_tail.iter().enumerate() {
         for &i in list {
@@ -4708,7 +2650,6 @@ fn adjust_nop_nodes(g: &Graph, nodes: &mut [NodeGeom], edges: &[EdgeGeom]) -> io
     Ok(moved)
 }
 fn build(g: &Graph) -> io::Result<Model> {
-    let graph_name = g.name.clone();
     let latin1 = crate::common::shape::html::charset_is_latin1(g);
     let mut glabel = make_graph_label(g, latin1);
     if let Some((label, _)) = glabel.as_mut()
@@ -4726,11 +2667,11 @@ fn build(g: &Graph) -> io::Result<Model> {
     };
     let mut nodes = Vec::new();
     for (id, _) in g.iter_nodes() {
-        nodes.push(init_node(g, id, &graph_name, rankdir, latin1)?);
+        nodes.push(init_node(g, id)?);
     }
     let mut edges = Vec::new();
     for i in 0..g.subgraph(&[]).edges.len() {
-        edges.push(init_edge(g, i, &nodes, &graph_name, latin1)?);
+        edges.push(init_edge(g, i, &nodes)?);
     }
     let mut model = Model {
         nodes,
@@ -4758,24 +2699,19 @@ fn build(g: &Graph) -> io::Result<Model> {
                 e.label = None;
             }
             if let Some(spl) = g.layout.splines.get(i).and_then(|s| s.as_ref()) {
-                e.spl = Some(
-                    spl.list
-                        .iter()
-                        .map(|b| Bez {
-                            list: b.list.iter().map(|p| Pt { x: p.0, y: p.1 }).collect(),
-                            sflag: b.sflag != 0,
-                            eflag: b.eflag != 0,
-                            sp: Pt {
-                                x: b.sp.0,
-                                y: b.sp.1,
-                            },
-                            ep: Pt {
-                                x: b.ep.0,
-                                y: b.ep.1,
-                            },
-                        })
-                        .collect(),
-                );
+                e.spl = Some(spl.list.iter().map_collect(|b| Bez {
+                    list: b.list.iter().map(|p| Pt { x: p.0, y: p.1 }).collect_vec(),
+                    sflag: b.sflag != 0,
+                    eflag: b.eflag != 0,
+                    sp: Pt {
+                        x: b.sp.0,
+                        y: b.sp.1,
+                    },
+                    ep: Pt {
+                        x: b.ep.0,
+                        y: b.ep.1,
+                    },
+                }));
             }
             if let Some((x, y)) = g.layout.edge_label_pos.get(i).copied().flatten()
                 && let Some(l) = e.label.as_mut()
@@ -4813,8 +2749,7 @@ fn build(g: &Graph) -> io::Result<Model> {
     model.cluster_labels = model
         .clusters
         .iter()
-        .map(|(path, _)| make_cluster_label(g, path, latin1))
-        .collect();
+        .map_collect(|(path, _)| make_cluster_label(g, path, latin1));
     for (i, (path, _)) in model.clusters.iter().enumerate() {
         let Some((label, _)) = model.cluster_labels[i].as_mut() else {
             continue;
@@ -4826,23 +2761,18 @@ fn build(g: &Graph) -> io::Result<Model> {
             label.set = true;
         }
     }
-    let clusters: Vec<(Pt, Pt)> = model.clusters.iter().map(|(_, bb)| *bb).collect();
+    let clusters: Vec<(Pt, Pt)> = model.clusters.iter().map_collect(|(_, bb)| *bb);
     for (i, e) in model.edges.iter_mut().enumerate() {
         let Some(spl) = g.layout.splines.get(i).and_then(|s| s.as_ref()) else {
             continue;
         };
-        e.spl = Some(
-            spl.list
-                .iter()
-                .map(|b| Bez {
-                    list: b.list.iter().map(|p| Pt::new(p.0, p.1)).collect(),
-                    sflag: b.sflag != 0,
-                    eflag: b.eflag != 0,
-                    sp: Pt::new(b.sp.0, b.sp.1),
-                    ep: Pt::new(b.ep.0, b.ep.1),
-                })
-                .collect(),
-        );
+        e.spl = Some(spl.list.iter().map_collect(|b| Bez {
+            list: b.list.iter().map(|p| Pt::new(p.0, p.1)).collect_vec(),
+            sflag: b.sflag != 0,
+            eflag: b.eflag != 0,
+            sp: Pt::new(b.sp.0, b.sp.1),
+            ep: Pt::new(b.ep.0, b.ep.1),
+        }));
         set_label(g, i, "lp", e.label.as_mut());
         set_label(g, i, "xlp", e.xlabel.as_mut());
         set_label(g, i, "head_lp", e.head_label.as_mut());
@@ -4886,8 +2816,7 @@ fn build(g: &Graph) -> io::Result<Model> {
         let ports: Vec<(Port, Port)> = model
             .edges
             .iter()
-            .map(|e| (e.tail_port.clone(), e.head_port.clone()))
-            .collect();
+            .map_collect(|e| (e.tail_port.clone(), e.head_port.clone()));
         for (i, e) in model.edges.iter_mut().enumerate() {
             if e.tail_port.dyna {
                 let (tn, hn) = (e.tail, e.head);
@@ -4972,8 +2901,8 @@ fn write_plain(
         put(w, &n.fillcolor)?;
         put(w, "\n")?;
     }
-    let mut walk: Vec<usize> = (0..model.edges.len()).collect();
-    walk.sort_by_key(|&i| {
+    let mut walk: Vec<usize> = (0..model.edges.len()).collect_vec();
+    crate::common::sort::sort_by_key(&mut walk, &mut |&i| {
         let e = &model.edges[i];
         (e.tail, e.head, e.index)
     });
@@ -5072,118 +3001,91 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
     g.layout.pos = model
         .nodes
         .iter()
-        .map(|n| Some((n.coord.x, n.coord.y)))
-        .collect();
-    g.layout.node_geom = model
-        .nodes
-        .iter()
-        .map(|n| {
-            Some(m::NodeGeom {
-                bb: (
-                    (n.coord.x - n.lw, n.coord.y - n.ht / 2.0),
-                    (n.coord.x + n.rw, n.coord.y + n.ht / 2.0),
-                ),
-                ht: n.ht,
-                lw: n.lw,
-                rw: n.rw,
-            })
+        .map_collect(|n| Some((n.coord.x, n.coord.y)));
+    g.layout.node_geom = model.nodes.iter().map_collect(|n| {
+        Some(m::NodeGeom {
+            bb: (
+                (n.coord.x - n.lw, n.coord.y - n.ht / 2.0),
+                (n.coord.x + n.rw, n.coord.y + n.ht / 2.0),
+            ),
+            ht: n.ht,
+            lw: n.lw,
+            rw: n.rw,
         })
-        .collect();
+    });
     g.layout.bb = (
         (model.bb_ll.x, model.bb_ll.y),
         (model.bb_ur.x, model.bb_ur.y),
     );
-    g.layout.splines = model
-        .edges
-        .iter()
-        .map(|e| {
-            e.spl.as_ref().map(|spl| m::Spline {
-                list: spl
-                    .iter()
-                    .map(|b| m::Bezier {
-                        list: b.list.iter().map(|p| (p.x, p.y)).collect(),
-                        sflag: b.sflag as u32,
-                        eflag: b.eflag as u32,
-                        sp: (b.sp.x, b.sp.y),
-                        ep: (b.ep.x, b.ep.y),
-                    })
-                    .collect(),
-                bb: ((0.0, 0.0), (0.0, 0.0)),
-            })
+    g.layout.splines = model.edges.iter().map_collect(|e| {
+        e.spl.as_ref().map(|spl| m::Spline {
+            list: spl
+                .iter()
+                .map(|b| m::Bezier {
+                    list: b.list.iter().map(|p| (p.x, p.y)).collect_vec(),
+                    sflag: b.sflag as u32,
+                    eflag: b.eflag as u32,
+                    sp: (b.sp.x, b.sp.y),
+                    ep: (b.ep.x, b.ep.y),
+                })
+                .collect_vec(),
+            bb: ((0.0, 0.0), (0.0, 0.0)),
         })
-        .collect();
+    });
     g.layout.edge_label_pos = model
         .edges
         .iter()
-        .map(|e| e.label.as_ref().map(|l| (l.pos.x, l.pos.y)))
-        .collect();
+        .map_collect(|e| e.label.as_ref().map(|l| (l.pos.x, l.pos.y)));
     g.layout.edge_label_set = model
         .edges
         .iter()
-        .map(|e| e.label.as_ref().is_some_and(|l| l.set))
-        .collect();
+        .map_collect(|e| e.label.as_ref().is_some_and(|l| l.set));
     g.layout.head_label_pos = model
         .edges
         .iter()
-        .map(|e| e.head_label.as_ref().map(|l| (l.pos.x, l.pos.y)))
-        .collect();
+        .map_collect(|e| e.head_label.as_ref().map(|l| (l.pos.x, l.pos.y)));
     g.layout.head_label_set = model
         .edges
         .iter()
-        .map(|e| e.head_label.as_ref().is_some_and(|l| l.set))
-        .collect();
+        .map_collect(|e| e.head_label.as_ref().is_some_and(|l| l.set));
     g.layout.tail_label_pos = model
         .edges
         .iter()
-        .map(|e| e.tail_label.as_ref().map(|l| (l.pos.x, l.pos.y)))
-        .collect();
+        .map_collect(|e| e.tail_label.as_ref().map(|l| (l.pos.x, l.pos.y)));
     g.layout.tail_label_set = model
         .edges
         .iter()
-        .map(|e| e.tail_label.as_ref().is_some_and(|l| l.set))
-        .collect();
-    g.layout.edge_xlabel_pos = model
-        .edges
-        .iter()
-        .map(|e| {
-            e.xlabel
-                .as_ref()
-                .filter(|l| l.set)
-                .map(|l| (l.pos.x, l.pos.y))
-        })
-        .collect();
-    g.layout.node_xlabel_pos = model
-        .nodes
-        .iter()
-        .map(|n| {
-            n.xlabel
-                .as_ref()
-                .filter(|l| l.set)
-                .map(|l| (l.pos.x, l.pos.y))
-        })
-        .collect();
+        .map_collect(|e| e.tail_label.as_ref().is_some_and(|l| l.set));
+    g.layout.edge_xlabel_pos = model.edges.iter().map_collect(|e| {
+        e.xlabel
+            .as_ref()
+            .filter(|l| l.set)
+            .map(|l| (l.pos.x, l.pos.y))
+    });
+    g.layout.node_xlabel_pos = model.nodes.iter().map_collect(|n| {
+        n.xlabel
+            .as_ref()
+            .filter(|l| l.set)
+            .map(|l| (l.pos.x, l.pos.y))
+    });
     g.layout.root_label_pos = model.glabel.map(|(pos, _)| (pos.x, pos.y));
     g.layout.root_label_dimen = model.glabel.map(|(_, dimen)| (dimen.x, dimen.y));
-    g.layout.record_rects = model
-        .nodes
-        .iter()
-        .map(|n| match &n.info {
-            Some(ShapeInfo::Record(f)) => {
-                fn collect(f: &Field, out: &mut Vec<m::Boxf>) {
-                    if f.n_flds == 0 {
-                        out.push(((f.b_ll.x, f.b_ll.y), (f.b_ur.x, f.b_ur.y)));
-                    }
-                    for i in 0..f.n_flds {
-                        collect(&f.fld[i], out);
-                    }
+    g.layout.record_rects = model.nodes.iter().map_collect(|n| match &n.info {
+        Some(ShapeInfo::Record(f)) => {
+            fn collect(f: &crate::common::shape::Field, out: &mut Vec<m::Boxf>) {
+                if f.n_flds == 0 {
+                    out.push((f.b.0, f.b.1));
                 }
-                let mut leaves = Vec::new();
-                collect(f, &mut leaves);
-                Some(leaves)
+                for i in 0..f.n_flds {
+                    collect(&f.fld[i], out);
+                }
             }
-            _ => None,
-        })
-        .collect();
+            let mut leaves = Vec::new();
+            collect(f, &mut leaves);
+            Some(leaves)
+        }
+        _ => None,
+    });
     let mut has = g.layout.has_labels;
     for n in &model.nodes {
         if n.xlabel.is_some() {
@@ -5209,12 +3111,12 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
     }
     g.layout.has_labels = has;
     g.layout.geometry_published = true;
-    g.layout.cluster_paths = model.clusters.iter().map(|(p, _)| p.clone()).collect();
+    g.layout.cluster_paths = model.clusters.iter().map_collect(|(p, _)| p.clone());
     g.layout.clusters = model
         .clusters
         .iter()
         .enumerate()
-        .map(|(i, (_, bb))| {
+        .map_collect(|(i, (_, bb))| {
             let label = model.cluster_labels[i]
                 .as_ref()
                 .filter(|(l, _)| l.set)
@@ -5224,8 +3126,7 @@ pub fn publish_nop_geometry(g: &mut Graph) -> io::Result<()> {
                 label_pos: label.map(|(p, _)| (p.x, p.y)),
                 label_dimen: label.map(|(_, d)| (d.x, d.y)),
             }
-        })
-        .collect();
+        });
     Ok(())
 }
 pub fn attach_attrs(g: &mut Graph, y_invert: bool) {
@@ -5467,3 +3368,4 @@ fn attach_bb(
         attach_bb(g, &path, cluster_children, y_dir);
     }
 }
+use crate::common::iter::IteratorExt as _;
