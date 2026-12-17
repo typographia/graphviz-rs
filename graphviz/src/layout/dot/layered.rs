@@ -565,9 +565,15 @@ fn ortho_route(
     let e1 = (t.p.0 + tn.0 * stub, t.p.1 + tn.1 * stub);
     let mut pts = vec![s.p, s1];
     if same_node {
-        let ox = if sn.0 != 0.0 { sn.0 * 20.0 } else { 20.0 };
-        pts.push((s1.0 + ox, s1.1));
-        pts.push((s1.0 + ox, e1.1));
+        // Rectangle loop in the (normal, perpendicular) basis: out 20 along
+        // the normal, across 20 perpendicular, back to the stub, into E.
+        let (px, py) = (-sn.1, sn.0);
+        let p1 = (s1.0 + sn.0 * 20.0, s1.1 + sn.1 * 20.0);
+        let p2 = (p1.0 + px * 20.0, p1.1 + py * 20.0);
+        let p3 = (s1.0 + px * 20.0, s1.1 + py * 20.0);
+        pts.push(p1);
+        pts.push(p2);
+        pts.push(p3);
         pts.push(e1);
     } else if let Some(mid) = ortho_bfs(s1, e1, boxes) {
         // Breadth-first obstacle-avoiding path on the Hanan grid.

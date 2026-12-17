@@ -691,3 +691,149 @@ fn layered_orthogonal_routing_avoids_other_nodes() {
         );
     }
 }
+
+#[cfg(feature = "layout-layered")]
+fn ortho_polyline(g: &graphviz::cgraph::model::Graph, ei: usize) -> Vec<(f64, f64)> {
+    let spl = g.layout.splines[ei].as_ref().expect("spline");
+    let list = &spl.list[0].list;
+    let mut verts = vec![list[0]];
+    for p in list.iter().skip(3).step_by(3) {
+        verts.push(*p);
+    }
+    verts
+}
+
+#[cfg(feature = "layout-layered")]
+fn segment_hits_box(
+    p: (f64, f64),
+    q: (f64, f64),
+    bb: ((f64, f64), (f64, f64)),
+    margin: f64,
+) -> bool {
+    let (x0, y0) = (bb.0.0 - margin, bb.0.1 - margin);
+    let (x1, y1) = (bb.1.0 + margin, bb.1.1 + margin);
+    let horizontal = (p.1 - q.1).abs() < 1e-6;
+    let vertical = (p.0 - q.0).abs() < 1e-6;
+    if horizontal {
+        p.1 > y0 && p.1 < y1 && p.0.max(q.0) > x0 && p.0.min(q.0) < x1
+    } else if vertical {
+        p.0 > x0 && p.0 < x1 && p.1.max(q.1) > y0 && p.1.min(q.1) < y1
+    } else {
+        false
+    }
+}
+
+#[cfg(feature = "layout-layered")]
+#[test]
+fn layered_bfs_routing_detours_around_several_obstacles() {
+    // a -> b -> c -> d -> e chain with an a -> e shortcut: the shortcut
+    // must pass all three intermediate boxes and stay axis-aligned.
+    let g = layered_run(
+        "digraph L { a -> b; b -> c; c -> d; d -> e; a -> e }",
+        Engine::Layered,
+    );
+    let verts = ortho_polyline(&g, 4);
+    for w in verts.windows(2) {
+        let (p, q) = (w[0], w[1]);
+        assert!(
+            (p.0 - q.0).abs() < 1e-6 || (p.1 - q.1).abs() < 1e-6,
+            "segment {p:?} -> {q:?} is not orthogonal"
+        );
+    }
+    let mut bends = 0usize;
+    for w in verts.windows(2) {
+        let h = (w[0].1 - w[1].1).abs() < 1e-6;
+        if w.len() == 2 {
+            let _ = h;
+        }
+    }
+    for w in verts.windows(3) {
+        let same_dir =
+            |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-6 && (a.1 - b.1).abs() < 1e-6;
+        let d1 = ((w[1].0 - w[0].0).signum(), (w[1].1 - w[0].1).signum());
+        let d2 = ((w[2].0 - w[1].0).signum(), (w[2].1 - w[1].1).signum());
+        if !same_dir(d1, d2) {
+            bends += 1;
+        }
+    }
+    assert!(
+        bends >= 2,
+        "shortcut must bend around middle nodes: {verts:?}"
+    );
+    for node in 1..=3 {
+        let bb = g.layout.node_geom[node].unwrap().bb;
+        for w in verts.windows(2) {
+            assert!(
+                !segment_hits_box(w[0], w[1], bb, 4.0),
+                "shortcut segment {:?} -> {:?} hits node {node} {bb:?}",
+                w[0],
+                w[1]
+            );
+        }
+    }
+    // Deterministic: same layout on a fresh parse gives identical splines.
+    let g2 = layered_run(
+        "digraph L { a -> b; b -> c; c -> d; d -> e; a -> e }",
+        Engine::Layered,
+    );
+    assert_eq!(g.layout.splines, g2.layout.splines);
+}
+
+#[cfg(feature = "layout-layered")]
+#[test]
+fn layered_bfs_routing_detours_past_side_obstacle_and_self_loops() {
+    // Diamond with a diagonal shortcut a -> d: b and c sit side by side on
+    // the middle layer; the shortcut goes between or around them, never
+    // through either box.
+    let src = "digraph L { a -> b; a -> c; b -> d; c -> d; a -> d; d -> d }";
+    let g = layered_run(src, Engine::Layered);
+    let verts = ortho_polyline(&g, 4);
+    for w in verts.windows(2) {
+        assert!(
+            (w[0].0 - w[1].0).abs() < 1e-6 || (w[0].1 - w[1].1).abs() < 1e-6,
+            "shortcut segment {:?} -> {:?} not orthogonal",
+            w[0],
+            w[1]
+        );
+        for node in 1..=2 {
+            let bb = g.layout.node_geom[node].unwrap().bb;
+            assert!(
+                !segment_hits_box(w[0], w[1], bb, 4.0),
+                "shortcut segment {:?} -> {:?} hits node {node}",
+                w[0],
+                w[1]
+            );
+        }
+    }
+    // Orthogonal self loop on d: axis aligned, closed back onto d, and
+    // outside the other node boxes.
+    let dbox = g.layout.node_geom[3].unwrap().bb;
+    let loop_verts = ortho_polyline(&g, 5);
+    assert!(
+        loop_verts.len() >= 4,
+        "self loop needs a rectangle path: {loop_verts:?}"
+    );
+    assert!(
+        (loop_verts[0].0 - loop_verts[loop_verts.len() - 1].0).abs() < 1e-6
+            && (loop_verts[0].1 - loop_verts[loop_verts.len() - 1].1).abs() < 1e-6,
+        "self loop must start and end at the same anchor: {loop_verts:?}"
+    );
+    for w in loop_verts.windows(2) {
+        assert!(
+            (w[0].0 - w[1].0).abs() < 1e-6 || (w[0].1 - w[1].1).abs() < 1e-6,
+            "self loop segment {:?} -> {:?} not orthogonal",
+            w[0],
+            w[1]
+        );
+        for node in 0..=2 {
+            let bb = g.layout.node_geom[node].unwrap().bb;
+            assert!(
+                !segment_hits_box(w[0], w[1], bb, 4.0),
+                "self loop segment {:?} -> {:?} hits node {node}",
+                w[0],
+                w[1]
+            );
+        }
+    }
+    let _ = dbox;
+}
