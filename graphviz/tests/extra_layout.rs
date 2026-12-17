@@ -5,13 +5,15 @@ use drawing_ir::schema_gen;
 #[cfg(any(
     feature = "layout-force",
     feature = "layout-tree",
-    feature = "layout-structured"
+    feature = "layout-structured",
+    feature = "layout-layered"
 ))]
 use graphviz::cgraph::parser::parse_dot;
 #[cfg(any(
     feature = "layout-force",
     feature = "layout-tree",
-    feature = "layout-structured"
+    feature = "layout-structured",
+    feature = "layout-layered"
 ))]
 use graphviz::gvc;
 use graphviz::gvc::Engine;
@@ -445,4 +447,59 @@ fn sequence_engine_places_actors_and_stacks_messages() {
     let mut g2 = parse_dot(source).expect("parse");
     gvc::layout(&mut g2, Engine::Sequence).expect("layout");
     assert_eq!(g.layout.pos, g2.layout.pos);
+}
+
+#[cfg(feature = "layout-layered")]
+#[test]
+fn layered_engine_maps_direction_and_spacing() {
+    let run = |source: &str| {
+        let mut g = parse_dot(source).expect("parse");
+        gvc::layout(&mut g, Engine::Layered).expect("layered layout");
+        let mut out = Vec::new();
+        for (id, node) in g.iter_nodes() {
+            let p = g.layout.pos[id].expect("placed");
+            out.push((node.name.clone(), p.0, p.1));
+        }
+        out
+    };
+    let at = |p: &[(String, f64, f64)], n: &str| p.iter().find(|x| x.0 == n).expect("node").clone();
+    // Default TB diamond: a above b/c above d.
+    let tb = run("digraph L { a -> b; a -> c; b -> d; c -> d }");
+    assert!(at(&tb, "a").2 > at(&tb, "b").2);
+    assert_eq!(at(&tb, "b").2, at(&tb, "c").2);
+    assert_ne!(at(&tb, "b").1, at(&tb, "c").1);
+    // Direction LR puts depth along x.
+    let lr = run("digraph L { direction=LR; a -> b; a -> c; b -> d; c -> d }");
+    assert!(at(&lr, "a").1 < at(&lr, "b").1);
+    assert!(at(&lr, "b").1 < at(&lr, "d").1);
+    // Spacing options change the layout.
+    let wide = run(
+        "digraph L { spacing_node_node=160; spacing_layer_layer=120; a -> b; a -> c; b -> d; c -> d }",
+    );
+    assert_ne!(tb, wide, "spacing options must affect the layered layout");
+    let span = |p: &[(String, f64, f64)]| at(p, "a").2 - at(p, "d").2;
+    assert!(
+        span(&wide) > span(&tb),
+        "larger layer spacing increases the rank span"
+    );
+    // The registry only exposes the options milestone 1 implements.
+    let alg = schema_gen::algorithm("layered").expect("registered");
+    let names: Vec<&str> = alg.options.iter().map(|o| o.name).collect();
+    assert_eq!(
+        names,
+        [
+            "direction",
+            "spacing_node_node",
+            "spacing_layer_layer",
+            "spacing_edge_node"
+        ]
+    );
+    assert_eq!(alg.provider, "layout-layered");
+    // Invalid direction is rejected.
+    let mut bad = parse_dot("digraph L { direction=XX; a -> b }").unwrap();
+    let msg = match gvc::layout(&mut bad, Engine::Layered).expect_err("bad direction") {
+        gvc::LayoutFailure::Aborted { message, .. } => message.to_string(),
+        other => format!("{other:?}"),
+    };
+    assert!(msg.contains("not one of TB, BT, LR, RL"), "{msg}");
 }

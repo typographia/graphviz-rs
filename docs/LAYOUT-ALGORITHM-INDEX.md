@@ -32,7 +32,7 @@ graphviz-rs 移植所对应的参考版本。
 | dagre（别名 sugiyama） | layered | 未实现（参考 dagre 3.1.1） | 开放 |
 | forceatlas2（别名 fa2）、linlog | force | graphviz-rs `layout-force`（已实现） | 封闭 |
 | tree | tree | graphviz-rs `layout-tree`（已实现） | 封闭 |
-| layered | layered | graphviz-rs `layout-layered`（待补） | 封闭 |
+| layered | layered | graphviz-rs `layout-layered`（里程碑 1：direction 与三种间距映射到 dot 分层管线；端口约束和正交路由待做） | 封闭 |
 | grid | grid | graphviz-rs `layout-structured`（已实现，移植自 d2 原仓库 `d2layouts/d2grid`） | 封闭 |
 | sequence | sequence | graphviz-rs `layout-structured`（已实现，移植自 d2 原仓库 `d2layouts/d2sequence` 的演员与消息子集） | 封闭 |
 

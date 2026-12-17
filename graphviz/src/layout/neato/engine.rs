@@ -64,6 +64,12 @@ pub(crate) fn grid_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layo
     streams.store();
     r
 }
+/// Layered engine (ELK-style): milestone 1 maps direction and spacing onto
+/// the dot layered pipeline; implemented in the dot module.
+#[cfg(feature = "layout-layered")]
+pub(crate) fn layered_engine(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    crate::layout::dot::dotinit::layered_layout(g, ctx)
+}
 /// Sequence engine: actors left to right, messages stacked downward
 /// (d2 `d2sequence` subset); routes are supplied to the geometry stage.
 #[cfg(feature = "layout-structured")]

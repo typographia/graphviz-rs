@@ -27,6 +27,8 @@ pub enum Engine {
     Grid,
     #[cfg(feature = "layout-structured")]
     Sequence,
+    #[cfg(feature = "layout-layered")]
+    Layered,
 }
 impl Engine {
     pub fn parse(name: &str) -> Option<Engine> {
@@ -51,6 +53,8 @@ impl Engine {
             "grid" => Some(Engine::Grid),
             #[cfg(feature = "layout-structured")]
             "sequence" => Some(Engine::Sequence),
+            #[cfg(feature = "layout-layered")]
+            "layered" => Some(Engine::Layered),
             _ => None,
         }
     }
@@ -76,6 +80,8 @@ impl Engine {
             Engine::Grid => "grid",
             #[cfg(feature = "layout-structured")]
             Engine::Sequence => "sequence",
+            #[cfg(feature = "layout-layered")]
+            Engine::Layered => "layered",
         }
     }
     pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
@@ -102,6 +108,8 @@ impl Engine {
             Engine::Grid => Some(&GRID_PLUGIN),
             #[cfg(feature = "layout-structured")]
             Engine::Sequence => Some(&SEQUENCE_PLUGIN),
+            #[cfg(feature = "layout-layered")]
+            Engine::Layered => Some(&LAYERED_PLUGIN),
             Engine::Neato => {
                 #[cfg(feature = "layout-neato")]
                 {
@@ -825,6 +833,8 @@ struct TreeEngine;
 struct GridEngine;
 #[cfg(feature = "layout-structured")]
 struct SequenceEngine;
+#[cfg(feature = "layout-layered")]
+struct LayeredEngine;
 #[cfg(feature = "layout-dot")]
 static DOT_PLUGIN: DotEngine = DotEngine;
 static NOP1_PLUGIN: NopEngine = NopEngine(1);
@@ -849,6 +859,8 @@ static TREE_PLUGIN: TreeEngine = TreeEngine;
 static GRID_PLUGIN: GridEngine = GridEngine;
 #[cfg(feature = "layout-structured")]
 static SEQUENCE_PLUGIN: SequenceEngine = SequenceEngine;
+#[cfg(feature = "layout-layered")]
+static LAYERED_PLUGIN: LayeredEngine = LayeredEngine;
 #[cfg(feature = "layout-twopi")]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 #[cfg(feature = "layout-circo")]
@@ -920,6 +932,13 @@ impl LayoutEngine for GridEngine {
 impl LayoutEngine for SequenceEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::sequence_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-layered")]
+impl LayoutEngine for LayeredEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::layered_engine(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }

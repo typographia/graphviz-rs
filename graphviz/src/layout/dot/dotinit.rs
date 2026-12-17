@@ -872,6 +872,41 @@ fn copy_cluster_info(st: &mut DotState, views: &[crate::layout::support::ccomps:
     root.n_cluster = n;
     root.clusters = top;
 }
+/// The layered engine (ELK-style layered layout), milestone 1: maps the
+/// layered options onto the dot layered pipeline.  Only direction and the
+/// three spacings are implemented; the registry rejects other options.
+#[cfg(feature = "layout-layered")]
+pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    use crate::cgraph::model::AttrCat as AC;
+    let set_if_absent = |g: &mut Graph, name: &str, val: String| {
+        if g.attr(&[], AC::Graph, name).is_none() {
+            g.set_attr(&[], AC::Graph, name, &val);
+        }
+    };
+    let direction = g
+        .attr(&[], AC::Graph, "direction")
+        .unwrap_or("TB")
+        .to_ascii_uppercase();
+    if !matches!(direction.as_str(), "TB" | "BT" | "LR" | "RL") {
+        return Err(LayoutFailure::Aborted {
+            message: format!("layered direction '{direction}' is not one of TB, BT, LR, RL").into(),
+            anchor: "layout/layered",
+        });
+    }
+    set_if_absent(g, "rankdir", direction);
+    let pt = crate::common::shape::POINTS_PER_INCH;
+    for (option, dot_attr, dflt) in [
+        ("spacing_node_node", "nodesep", 20.0),
+        ("spacing_layer_layer", "ranksep", 40.0),
+        ("spacing_edge_node", "esep", 15.0),
+    ] {
+        let value = crate::common::strconv::c_strtod(g.attr(&[], AC::Graph, option).unwrap_or(""))
+            .map(|(v, _)| v)
+            .unwrap_or(dflt);
+        set_if_absent(g, dot_attr, format!("{}", value / pt));
+    }
+    dot_layout_entry(g, ctx)
+}
 pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut st = DotState::new();
     if state::agnnodes(g) > 0 {

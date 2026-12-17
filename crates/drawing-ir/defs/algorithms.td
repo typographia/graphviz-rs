@@ -238,20 +238,13 @@ def TreeAlgorithm : Algorithm<"tree", "tree", [],
 
 def LayeredAlgorithm : Algorithm<"layered", "layered", [],
     [(opt "direction", "str", "TB"),
-     (opt "cycle_breaking", "str", "greedy"),
-     (opt "layering", "str", "longest_path"),
-     (opt "crossing_minimization", "str", "barycenter"),
-     (opt "node_placement", "str", "brandes_koepf"),
-     (opt "model_order", "bool", "true"),
      (opt "spacing_node_node", "f64", "20.0"),
      (opt "spacing_layer_layer", "f64", "40.0"),
-     (opt "spacing_edge_node", "f64", "15.0"),
-     (opt "port_constraints", "str", "free"),
-     (opt "edge_routing", "str", "orthogonal")],
-    ["clusters", "ports", "edge_labels"],
-    ["layered", "ortho_routing", "port_anchors"],
+     (opt "spacing_edge_node", "f64", "15.0")],
+    ["clusters", "edge_labels"],
+    ["layered"],
     "layout-layered", 0> {
-  let summary = "ELK-style layered layout with model order, port constraints and orthogonal routing";
+  let summary = "ELK-style layered layout; milestone 1 maps direction and spacing onto the dot layered pipeline (ports and orthogonal routing not implemented yet)";
 }
 
 def GridAlgorithm : Algorithm<"grid", "grid", [],
