@@ -29,6 +29,10 @@ pub enum Engine {
     Sequence,
     #[cfg(feature = "layout-layered")]
     Layered,
+    #[cfg(feature = "layout-elk-layered")]
+    ElkLayered,
+    #[cfg(feature = "layout-dagre")]
+    Dagre,
 }
 impl Engine {
     pub fn parse(name: &str) -> Option<Engine> {
@@ -55,6 +59,10 @@ impl Engine {
             "sequence" => Some(Engine::Sequence),
             #[cfg(feature = "layout-layered")]
             "layered" => Some(Engine::Layered),
+            #[cfg(feature = "layout-elk-layered")]
+            "elk-layered" => Some(Engine::ElkLayered),
+            #[cfg(feature = "layout-dagre")]
+            "dagre" => Some(Engine::Dagre),
             _ => None,
         }
     }
@@ -82,6 +90,10 @@ impl Engine {
             Engine::Sequence => "sequence",
             #[cfg(feature = "layout-layered")]
             Engine::Layered => "layered",
+            #[cfg(feature = "layout-elk-layered")]
+            Engine::ElkLayered => "elk-layered",
+            #[cfg(feature = "layout-dagre")]
+            Engine::Dagre => "dagre",
         }
     }
     pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
@@ -110,6 +122,10 @@ impl Engine {
             Engine::Sequence => Some(&SEQUENCE_PLUGIN),
             #[cfg(feature = "layout-layered")]
             Engine::Layered => Some(&LAYERED_PLUGIN),
+            #[cfg(feature = "layout-elk-layered")]
+            Engine::ElkLayered => Some(&ELK_LAYERED_PLUGIN),
+            #[cfg(feature = "layout-dagre")]
+            Engine::Dagre => Some(&DAGRE_PLUGIN),
             Engine::Neato => {
                 #[cfg(feature = "layout-neato")]
                 {
@@ -835,6 +851,10 @@ struct GridEngine;
 struct SequenceEngine;
 #[cfg(feature = "layout-layered")]
 struct LayeredEngine;
+#[cfg(feature = "layout-elk-layered")]
+struct ElkLayeredEngine;
+#[cfg(feature = "layout-dagre")]
+struct DagreEngine;
 #[cfg(feature = "layout-dot")]
 static DOT_PLUGIN: DotEngine = DotEngine;
 static NOP1_PLUGIN: NopEngine = NopEngine(1);
@@ -861,6 +881,10 @@ static GRID_PLUGIN: GridEngine = GridEngine;
 static SEQUENCE_PLUGIN: SequenceEngine = SequenceEngine;
 #[cfg(feature = "layout-layered")]
 static LAYERED_PLUGIN: LayeredEngine = LayeredEngine;
+#[cfg(feature = "layout-elk-layered")]
+static ELK_LAYERED_PLUGIN: ElkLayeredEngine = ElkLayeredEngine;
+#[cfg(feature = "layout-dagre")]
+static DAGRE_PLUGIN: DagreEngine = DagreEngine;
 #[cfg(feature = "layout-twopi")]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 #[cfg(feature = "layout-circo")]
@@ -939,6 +963,20 @@ impl LayoutEngine for SequenceEngine {
 impl LayoutEngine for LayeredEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::layered_engine(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-layered")]
+impl LayoutEngine for ElkLayeredEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::dot::dotinit::elk_layered_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-dagre")]
+impl LayoutEngine for DagreEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::dot::dotinit::dagre_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
