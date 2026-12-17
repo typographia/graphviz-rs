@@ -105,3 +105,16 @@ def PaperDrawInstallType : Type<"paperdraw.install">;
 def PaperDrawReferenceType : Type<"paperdraw.reference">;
 def PaperDrawPreferenceType : Type<"paperdraw.preference">;
 def PaperDrawLaTeXSourceType : Type<"paperdraw.latex_source">;
+
+// Unified pipeline IR (frontend-agnostic lowering contract).
+def PipelineDocumentType : Type<"pipeline.document">;
+def PipelineStageType : Type<"pipeline.stage">;
+def PipelineArtifactType : Type<"pipeline.artifact">;
+def PipelineLayerStackType : Type<"pipeline.layer_stack">;
+
+// Layer management IR (stack/tree/order/compositing/inheritance).
+def LayerStackType : Type<"layer.stack">;
+def LayerGroupType : Type<"layer.group">;
+def LayerItemType : Type<"layer.item">;
+def LayerRefType : Type<"layer.ref">;
+def LayerOrderType : Type<"layer.order">;

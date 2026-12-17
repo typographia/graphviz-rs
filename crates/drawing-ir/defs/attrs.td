@@ -117,3 +117,21 @@ def PaperDrawArtistVariantAttr : Attr<"paperdraw_artist_variant"> { let summary 
 def PaperDrawProofreadAttr : Attr<"paperdraw_proofread"> { let summary = "fact/technical proofread findings and fixes"; }
 def PaperDrawInstallAttr : Attr<"paperdraw_install"> { let summary = "LaTeX install target/source file/figure environment"; }
 def PaperDrawLaTeXSourceAttr : Attr<"paperdraw_latex_source"> { let summary = "LaTeX paper/source excerpt and figure environment metadata"; }
+
+// Unified pipeline attributes.
+def PipelineStageAttr : Attr<"pipeline_stage"> { let summary = "pipeline stage: parse/normalize/lower/layout/layerize/materialize/render/package"; }
+def FrontendAttr : Attr<"frontend"> { let summary = "source frontend id and language aliases"; }
+def LoweringRuleAttr : Attr<"lowering_rule"> { let summary = "named lowering/rewrite rule and source/target dialect"; }
+def PipelineOptionsAttr : Attr<"pipeline_options"> { let summary = "pipeline options: deterministic ordering, diagnostics policy, cache/profile"; }
+def StageProvenanceAttr : Attr<"stage_provenance"> { let summary = "stage provenance: input artifact, command, tool version"; }
+
+// Layer management attributes.
+def LayerStackAttr : Attr<"layer_stack"> { let summary = "layer stack order and defaults"; }
+def LayerGroupAttr : Attr<"layer_group"> { let summary = "layer group/tree metadata"; }
+def LayerItemAttr : Attr<"layer_item"> { let summary = "layer item binding to DrawIR/diagram element"; }
+def LayerRefAttr : Attr<"layer_ref"> { let summary = "shared layer reference/instance"; }
+def BlendAttr : Attr<"blend"> { let summary = "blend mode/opacity/isolation"; }
+def LayerVisibilityAttr : Attr<"layer_visibility"> { let summary = "visible/hidden/locked/printable/exportable flags"; }
+def CompositingAttr : Attr<"compositing"> { let summary = "clip/alpha/mask/composite mode and stacking context"; }
+def LayerInheritanceAttr : Attr<"layer_inheritance"> { let summary = "inherited transform/style/visibility/clip policy"; }
+def LayerOrderAttr : Attr<"layer_order"> { let summary = "explicit ordering constraint (before/after/inside/z)"; }

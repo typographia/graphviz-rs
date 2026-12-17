@@ -1,8 +1,9 @@
 # Drawing IR 覆盖论证与验证
 
-> 结论：`crates/drawing-ir` 的 TableGen 方言（`plan/diagram/layout/draw/pptx/sysml/opm`，
-> 66 ops / 69 named types / 89 named attrs）可以编码当前本地生态中各类 text2graph /
-> 建模 / PPT 绘图的**全部语义内容**。本文件给出逐类映射论证与自动化验证入口；
+> 结论：`crates/drawing-ir` 的 TableGen 方言（`plan/diagram/layout/draw/pptx/sysml/opm/
+> penrose/paperdraw/pipeline/layer`，98 ops / 95 named types / 122 named attrs）可以编码
+> 当前本地生态中各类 text2graph / 建模 / PPT 绘图的**全部语义内容**，以及统一流水线
+> 与图层管理本身。本文件给出逐类映射论证与自动化验证入口；
 > 验证测试见 `crates/drawing-ir/tests/coverage.rs` 与 `tests/roundtrip.rs`。
 
 ## 1. 验证方法与契约
@@ -20,7 +21,7 @@
 
 | 测试 | 范围 |
 |---|---|
-| `roundtrip.rs: tablegen_schema_registry_is_generated` | generated schema 有 66 ops；关键 dialect/type/attr 可查 |
+| `roundtrip.rs: tablegen_schema_registry_is_generated` | generated schema 有 98 ops；关键 dialect/type/attr 可查 |
 | `coverage.rs: graphviz_dot_content_is_encodable` | DOT/cgraph 全部绘图要素 |
 | `coverage.rs: mermaid_all_23_kinds_are_encodable` | Mermaid 23 种图型逐一编码验证 |
 | `coverage.rs: plantuml_all_supported_kinds_are_encodable` | PlantUML FEATURES.md 全部行（含明确不支持项）逐一编码验证 |
@@ -28,6 +29,9 @@
 | `coverage.rs: sysml2_kerml_modeling_content_is_encodable` | SysML v2/KerML（SysMD）12 类建模 op + 9 种 view |
 | `coverage.rs: opm_designer_content_is_encodable` | OPM 设计器（`~/src.opm`）thing/state/link/opd/opl 全套语义 |
 | `coverage.rs: ppt_master_drawingml_content_is_encodable` | mix PlanIR + DrawIR + PPTX/DrawingML package 全套 |
+| `coverage.rs: penrose_content_is_encodable` | Penrose Domain/Substance/Style/optimize/shape/label/render 全套 |
+| `coverage.rs: paperdraw_content_is_encodable` | PaperDraw preference/plan/figure/table/reference/artist/proofread/install 全套 |
+| `coverage.rs: unified_pipeline_and_layers_are_encodable` | 统一流水线全链（document→normalize→lower→layout→layerize→materialize→render→package）+ 图层 stack/group/item/ref/order |
 
 运行：
 
@@ -178,13 +182,16 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 - coverage-ppt-drawingml.allium：ppt-master PlanDeck/PlanTheme/PlanBinding、canvas/EMU 契约、
   DrawText text_flow、DrawShape/Path/Image/Effect、native table/chart/formula/sidecar、
   PPTX package metadata/fidelity 七级。
+- coverage-pipeline-layers.allium：统一流水线阶段契约（document/normalize/lower/layout/
+  layerize/materialize/render/package + artifact）、确定性选项、图层 stack/group/item/
+  ref/order 的可见性/继承/混合/z-order 契约、图层与 DrawIR 图元的引用正交性。
 
 验证命令（本地 allium CLI 已安装；CI/脚本无该工具时跳过并打印提示）：
 
     allium check crates/drawing-ir/specs
     allium analyse crates/drawing-ir/specs
 
-当前 5 份规格 allium check 与 allium analyse 均为 diagnostics=[] / findings=[]（exit 0）。
+当前 6 份规格 allium check 与 allium analyse 均为 diagnostics=[] / findings=[]（exit 0）。
 
 
 ## 10. Penrose 与 PaperDraw（新增参考范围）
@@ -222,3 +229,37 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 | install into LaTeX paper | `paperdraw.install` + `PaperDrawInstallAttr` |
 
 测试：`coverage.rs: penrose_content_is_encodable`、`coverage.rs: paperdraw_content_is_encodable`。
+
+## 11. 统一流水线与图层管理（新 IR 关注点）
+
+各前端是方言，但统一管线不是方言的堆叠：`pipeline` 方言把"前端 → 规范化 → 转写 →
+布局 → 图层 → 组装 → 渲染 → 打包"钉成显式阶段契约；`layer` 方言把图层管理从
+DrawIR 中拆出，供 render 后端与编辑器共享。
+
+### pipeline 方言
+
+| 流水线要素 | IR 编码 |
+|---|---|
+| 前端声明（id/aliases）、deterministic、diagnostics fail-closed、provenance | `pipeline.document`（frontend/options/provenance + stages region） |
+| 阶段表达（stage kind + body region） | `pipeline.stage`（Terminator） |
+| 阶段产物（artifact_kind/payload/provenance） | `pipeline.artifact`（Pure） |
+| 规范化：前端原始文档 → DiagramIR | `pipeline.normalize`（source: pipeline.document/diagram.*，rule=dot-to-diagram 等） |
+| dialect 转写（diagram/layout/draw/pptx 间显式 pass） | `pipeline.lower`（source 允许 artifact/diagram/layout/draw 全部类型） |
+| 引擎布局（engine/engine_version/options/rankdir 等） | `pipeline.layout`（Geometry trait） |
+| 图层划分（stack order/default visibility） | `pipeline.layerize` → `pipeline.layer_stack` |
+| SceneIR 组装 | `pipeline.materialize` → `draw.scene`（source 允许 artifact/layer_stack/layer.*/layout.*） |
+| 渲染（renderer/format/fidelity） | `pipeline.render`（Effectful）→ `pipeline.artifact` |
+| 打包（pptx 等 package_kind） | `pipeline.package`（Effectful）→ `pipeline.artifact` |
+
+### layer 方言
+
+| 图层要素 | IR 编码 |
+|---|---|
+| 图层堆叠（order、visible/locked/printable/exportable 默认值、isolation、继承规则） | `layer.stack`（owner operand + stack/defaults/compositing/inheritance + body region） |
+| 图层分组（kind、expanded、blend/compositing、z） | `layer.group`（parent operand） |
+| 图元归属（引用 draw./layout./diagram. 图元，不拥有绘制语义） | `layer.item`（parent + item operand + binding/visibility/blend/compositing/inheritance/transform/clip/z） |
+| 共享图层跨页实例化 | `layer.ref`（ref target/instance） |
+| 重排（before/after/z） | `layer.order`（Effectful） |
+
+测试：`coverage.rs: unified_pipeline_and_layers_are_encodable` 全链构造 + verify +
+canonical 文本 roundtrip + bitcode roundtrip + semantic hash。

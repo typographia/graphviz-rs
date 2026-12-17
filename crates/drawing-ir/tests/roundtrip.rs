@@ -98,7 +98,7 @@ fn demo_document() -> Module {
 #[test]
 fn tablegen_schema_registry_is_generated() {
     assert_eq!(schema_gen::SCHEMA_VERSION, 1);
-    assert_eq!(schema_gen::OPS.len(), 83);
+    assert_eq!(schema_gen::OPS.len(), 98);
     for name in [
         "plan.deck",
         "diagram.node",

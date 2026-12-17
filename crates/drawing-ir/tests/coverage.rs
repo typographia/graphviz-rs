@@ -2359,3 +2359,273 @@ fn paperdraw_content_is_encodable() {
     let _ = (prefs, reference, artist, proof);
     check("paperdraw", b.module());
 }
+
+#[test]
+fn unified_pipeline_and_layers_are_encodable() {
+    for op_name in [
+        "pipeline.document",
+        "pipeline.stage",
+        "pipeline.artifact",
+        "pipeline.normalize",
+        "pipeline.lower",
+        "pipeline.layout",
+        "pipeline.layerize",
+        "pipeline.materialize",
+        "pipeline.render",
+        "pipeline.package",
+        "layer.stack",
+        "layer.group",
+        "layer.item",
+        "layer.ref",
+        "layer.order",
+    ] {
+        assert!(schema_gen::lookup(op_name).is_some(), "missing {op_name}");
+    }
+    let mut b = B::new();
+    let doc = b.emit(
+        Operation::new("pipeline.document")
+            .with_attr("id", Attr::str("pipeline-1"))
+            .with_attr(
+                "frontend",
+                vd(&[
+                    ("id", Attr::str("dot")),
+                    (
+                        "aliases",
+                        Attr::Array(vec![Attr::str("gv"), Attr::str("graphviz")]),
+                    ),
+                ]),
+            )
+            .with_attr(
+                "options",
+                vd(&[
+                    ("deterministic", Attr::bool(true)),
+                    ("diagnostics", Attr::str("fail-closed")),
+                ]),
+            )
+            .with_attr(
+                "provenance",
+                vd(&[
+                    ("input", Attr::str("graph.gv")),
+                    ("tool", Attr::str("drawing-ir 0.1")),
+                ]),
+            )
+            .with_region(vec![]),
+        "pipeline.document",
+    );
+    let normalized = b.emit(
+        Operation::new("pipeline.normalize")
+            .with_operand(doc, Type::new("pipeline.document"))
+            .with_attr("id", Attr::str("normalized"))
+            .with_attr("frontend", vd(&[("id", Attr::str("dot"))]))
+            .with_attr(
+                "rule",
+                vd(&[
+                    ("name", Attr::str("dot-to-diagram")),
+                    ("source", Attr::str("dot")),
+                    ("target", Attr::str("diagram")),
+                ]),
+            )
+            .with_attr("options", vd(&[("deterministic", Attr::bool(true))])),
+        "pipeline.artifact",
+    );
+    let lowered = b.emit(
+        Operation::new("pipeline.lower")
+            .with_operand(normalized, Type::new("pipeline.artifact"))
+            .with_attr("id", Attr::str("lowered"))
+            .with_attr(
+                "rule",
+                vd(&[
+                    ("name", Attr::str("diagram-to-layout")),
+                    ("source", Attr::str("diagram")),
+                    ("target", Attr::str("layout")),
+                ]),
+            )
+            .with_attr("options", vd(&[("deterministic", Attr::bool(true))])),
+        "pipeline.artifact",
+    );
+    let laid_out = b.emit(
+        Operation::new("pipeline.layout")
+            .with_operand(lowered, Type::new("pipeline.artifact"))
+            .with_attr("id", Attr::str("laid-out"))
+            .with_attr("engine", Attr::str("dot"))
+            .with_attr("engine_version", Attr::str("16.1.3"))
+            .with_attr("options", vd(&[("rankdir", Attr::str("TB"))]))
+            .with_attr(
+                "pipeline_options",
+                vd(&[("deterministic", Attr::bool(true))]),
+            ),
+        "pipeline.artifact",
+    );
+    let layerized = b.emit(
+        Operation::new("pipeline.layerize")
+            .with_operand(laid_out, Type::new("pipeline.artifact"))
+            .with_attr("id", Attr::str("layerized"))
+            .with_attr(
+                "stack",
+                vd(&[
+                    ("order", Attr::str("background,diagram,annotation")),
+                    ("default_visibility", Attr::str("visible")),
+                ]),
+            )
+            .with_attr("options", vd(&[("deterministic", Attr::bool(true))])),
+        "pipeline.layer_stack",
+    );
+    let _stack = b.emit(
+        Operation::new("layer.stack")
+            .with_attr("id", Attr::str("layers"))
+            .with_attr(
+                "stack",
+                vd(&[("order", Attr::str("background,diagram,annotation"))]),
+            )
+            .with_attr(
+                "defaults",
+                vd(&[
+                    ("visible", Attr::bool(true)),
+                    ("locked", Attr::bool(false)),
+                    ("printable", Attr::bool(true)),
+                    ("exportable", Attr::bool(true)),
+                ]),
+            )
+            .with_attr("compositing", vd(&[("isolation", Attr::bool(false))]))
+            .with_attr(
+                "inheritance",
+                vd(&[
+                    ("transform", Attr::str("page")),
+                    ("style", Attr::str("page")),
+                    ("clip", Attr::str("page")),
+                ]),
+            )
+            .with_region(vec![]),
+        "layer.stack",
+    );
+    let group = b.emit(
+        Operation::new("layer.group")
+            .with_attr("id", Attr::str("layer-diagram"))
+            .with_attr("name", Attr::str("Diagram"))
+            .with_attr("kind", Attr::str("content"))
+            .with_attr("group", vd(&[("expanded", Attr::bool(true))]))
+            .with_attr(
+                "visibility",
+                vd(&[("visible", Attr::bool(true)), ("locked", Attr::bool(false))]),
+            )
+            .with_attr(
+                "blend",
+                vd(&[("mode", Attr::str("normal")), ("opacity", Attr::float(1.0))]),
+            )
+            .with_attr(
+                "compositing",
+                vd(&[("clip", Attr::str("page")), ("mask", Attr::str("none"))]),
+            )
+            .with_attr(
+                "inheritance",
+                vd(&[
+                    ("transform", Attr::str("page")),
+                    ("style", Attr::str("theme")),
+                ]),
+            )
+            .with_attr("z", Attr::int(1))
+            .with_region(vec![]),
+        "layer.group",
+    );
+    let shape = b.emit(
+        Operation::new("draw.shape")
+            .with_attr("id", Attr::str("pipeline-shape"))
+            .with_attr(
+                "geometry",
+                vd(&[
+                    ("shape", Attr::str("box")),
+                    ("x", Attr::float(10.0)),
+                    ("y", Attr::float(20.0)),
+                    ("width", Attr::float(54.0)),
+                    ("height", Attr::float(36.0)),
+                ]),
+            ),
+        "draw.shape",
+    );
+    let _item = b.emit(
+        Operation::new("layer.item")
+            .with_operand(group, Type::new("layer.group"))
+            .with_attr("id", Attr::str("item-shape"))
+            .with_operand(shape, Type::new("draw.shape"))
+            .with_attr(
+                "binding",
+                vd(&[
+                    ("element", Attr::str("pipeline-shape")),
+                    ("kind", Attr::str("draw.shape")),
+                ]),
+            )
+            .with_attr(
+                "visibility",
+                vd(&[
+                    ("visible", Attr::bool(true)),
+                    ("printable", Attr::bool(true)),
+                ]),
+            )
+            .with_attr(
+                "blend",
+                vd(&[("mode", Attr::str("normal")), ("opacity", Attr::float(1.0))]),
+            )
+            .with_attr("compositing", vd(&[("clip", Attr::str("none"))]))
+            .with_attr(
+                "inheritance",
+                vd(&[
+                    ("transform", Attr::str("group")),
+                    ("style", Attr::str("group")),
+                ]),
+            )
+            .with_attr("z", Attr::int(2)),
+        "layer.item",
+    );
+    let _ref = b.emit(
+        Operation::new("layer.ref")
+            .with_attr("id", Attr::str("shared-grid"))
+            .with_attr(
+                "ref",
+                vd(&[
+                    ("target", Attr::str("grid-layer")),
+                    ("instance", Attr::str("page-1")),
+                ]),
+            )
+            .with_attr("visibility", vd(&[("visible", Attr::bool(true))])),
+        "layer.ref",
+    );
+    let _order = b.emit(
+        Operation::new("layer.order")
+            .with_attr("id", Attr::str("order-1"))
+            .with_attr(
+                "order",
+                vd(&[
+                    ("kind", Attr::str("before")),
+                    ("target", Attr::str("annotation")),
+                    ("z", Attr::int(3)),
+                ]),
+            ),
+        "layer.order",
+    );
+    let scene = b.emit(
+        Operation::new("pipeline.materialize")
+            .with_operand(layerized, Type::new("pipeline.layer_stack"))
+            .with_attr("id", Attr::str("materialized"))
+            .with_attr("options", vd(&[("deterministic", Attr::bool(true))])),
+        "draw.scene",
+    );
+    let rendered = b.emit(
+        Operation::new("pipeline.render")
+            .with_operand(scene, Type::new("draw.scene"))
+            .with_attr("id", Attr::str("rendered"))
+            .with_attr("renderer", Attr::str("svg"))
+            .with_attr("format", Attr::str("svg"))
+            .with_attr("fidelity", vd(&[("level", Attr::str("NativeStable"))]))
+            .with_attr("options", vd(&[("deterministic", Attr::bool(true))])),
+        "pipeline.artifact",
+    );
+    b.emit(
+        Operation::new("pipeline.package")
+            .with_operand(rendered, Type::new("pipeline.artifact"))
+            .with_attr("id", Attr::str("packaged"))
+            .with_attr("package_kind", Attr::str("pptx"))
+            .with_attr("options", vd(&[("deterministic", Attr::bool(true))])),
+        "pipeline.artifact",
+    );
+    check("pipeline-layers", b.module());
+}

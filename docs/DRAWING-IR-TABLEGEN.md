@@ -28,8 +28,8 @@ crates/drawing-ir/
   defs/
     ir.td             # 入口（include 所有定义）
     base.td           # ODS-like 基类：Op/Dialect/Type/Attr/Variadic/Optional/AnyOf/ListAttr...
-    dialects.td       # plan / diagram / layout / draw / pptx / sysml / opm
-    types.td          # 43 个值类型（含匿名约束）
+    dialects.td       # plan / diagram / layout / draw / pptx / sysml / opm / penrose / paperdraw / pipeline / layer
+    types.td          # 95 个 named types（含匿名约束）
     attrs.td          # primitive + structured drawing/PPT attributes
     plan.td           # PlanIR ops（deck/slide/theme/resource/binding）
     diagram.td        # DiagramIR/GraphIR（document/page/node/edge/cluster/text/chart/table/formula/board/ui/extension）
@@ -40,6 +40,8 @@ crates/drawing-ir/
     opm.td            # OPM（thing/state/link/opd/opl）
     penrose.td        # Penrose（domain/substance/style/program/shape/label/render）
     paperdraw.td      # PaperDraw（plan/figure/table/artist/proofread/install/reference/preference/latex_source）
+    pipeline.td       # 统一绘图流水线（document/stage/artifact/normalize/lower/layout/layerize/materialize/render/package）
+    layer.td          # 图层管理 IR（stack/group/item/ref/order：visibility/compositing/inheritance/z）
   src/
     schema_gen.rs     # 生成器产物（提交）
     model.rs          # Module/Operation/Region/Type/Attr/Span（零依赖）
@@ -48,6 +50,7 @@ crates/drawing-ir/
     bitcode.rs        # LLVM-bitstream 风格二进制容器 encoder/decoder
     lib.rs
   tests/roundtrip.rs  # schema / 文本 roundtrip / bitcode roundtrip / verifier / 分层示例
+  tests/coverage.rs   # 各前端语义内容可编码性（含统一 pipeline/layer 链）
 
 tools/ir-tblgen/
   src/main.rs         # 调 llvm-tblgen --dump-json -> 解析记录 -> 生成 Rust schema
@@ -65,8 +68,8 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
   --out crates/drawing-ir/src/schema_gen.rs --check
 ```
 
-当前生成规模：**83 ops / 86 named types / 108 named attrs**，schema hash
-`0xca1cdb74`（改写 `.td` 后 hash 与生成物都会更新）。
+当前生成规模：**98 ops / 95 named types / 122 named attrs**，schema hash
+`0xf24d04c0`（改写 `.td` 后 hash 与生成物都会更新）。
 
 ## 3. 方言与 lowering 契约
 
@@ -77,13 +80,29 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
 | `layout` | 引擎几何输出（节点坐标/shape、Bezier 样条、cluster bbox、标签锚点、页面/画布） | 只回传几何，不依赖 render；能力协商与诊断 | render 接收 `draw` 前由 lowering 转成绘制图元 |
 | `draw` | 后端中立绘制 IR / SceneIR（text line/run/frame、shape/path/paint/transform/image/connector、metadata） | 只接收 laid-out IR；semantic metadata 与视觉分离；text_flow 显式 | SVG/DrawingML/fig/pic/pov 等后端 |
 | `pptx` | DrawingML/PPTX package 语义（master/layout/placeholder、native chart/table/formula sidecar、fallback hash、notes/motion） | package 结构声明而非外观推断；未映射能力 fail-closed | DrawingML backend / PPTX package writer |
+| `pipeline` | 统一绘图流水线（frontend-agnostic lowering contract）：`document`（前端声明）→ `normalize`（规范化为 DiagramIR）→ `lower`（dialect 转写）→ `layout`（引擎几何）→ `layerize`（图层划分）→ `materialize`（SceneIR 组装）→ `render` → `package`；另有 `stage`/`artifact` 表达阶段与产物 | 只钉住阶段边界、产物类型与确定性选项；不绕过/复制任何具体 dialect 的语义；全链 deterministic 选项显式 | 所有前端与后端的统一编排层 |
+| `layer` | 图层管理 IR（stack/group/item/ref/order）：可见性、锁定、blend/compositing、transform/clip/style 继承、z-order、共享图层引用 | 与 DrawIR 图元正交：图层引用图元（operand）而不拥有绘制语义；继承/混合规则显式声明 | render 后端与编辑器的图层操作 |
 
 示例 lowering 链（见 `tests/roundtrip.rs` 的 `demo_document`）：
+
+```
+pipeline.document（声明前端：dot/mermaid/plantuml/d2/penrose/paperdraw/...）
+  --(pipeline.normalize)--> pipeline.artifact（承载 DiagramIR）
+  --(pipeline.lower)-->     pipeline.artifact（dialect 转写）
+  --(pipeline.layout)-->    pipeline.artifact（LayoutIR 几何）
+  --(pipeline.layerize)-->  pipeline.layer_stack（LayerIR）
+  --(pipeline.materialize)--> draw.scene（组装图层 + 图元）
+  --(pipeline.render)-->    pipeline.artifact（SVG/DOT/... 字节）
+  --(pipeline.package)-->   pipeline.artifact（pptx 等包）
+```
+
+层内 lowering 仍按 dialect 显式转写：
 
 ```
 diagram.node/diagram.edge
   --(engine layout)--> layout.node/layout.edge（只带几何 attrs/Bezier）
   --(draw lowering)--> draw.shape/draw.text/...（仅绘制图元 + metadata）
+  --(layer lowering)--> layer.stack/group/item（图层归属/可见性/混合）
   --(pptx lowering)--> pptx.slide/pptx.native_object/...（package 层）
 ```
 

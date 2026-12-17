@@ -5,3 +5,5 @@ def DrawDialect : Dialect<"draw">;
 def PptxDialect : Dialect<"pptx">;
 def SysmlDialect : Dialect<"sysml">;
 def OpmDialect : Dialect<"opm">;
+def PipelineDialect : Dialect<"pipeline">;
+def LayerDialect : Dialect<"layer">;

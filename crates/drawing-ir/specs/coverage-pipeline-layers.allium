@@ -1,0 +1,134 @@
+-- allium: 3
+-- Unified pipeline and layer-management IR coverage
+-- Purpose: the frontend-agnostic pipeline stages and the layer management
+--          concerns (stack/group/item/ref/order) are formally covered IR
+--          contracts, independent of every source dialect.
+-- Sources: crates/drawing-ir/defs/pipeline.td, crates/drawing-ir/defs/layer.td,
+--          crates/drawing-ir/tests/coverage.rs
+--          (unified_pipeline_and_layers_are_encodable)
+-- Executed by: bash judge/gates/ir-schema.sh (allium check + cargo test -p drawing-ir)
+
+enum Dialect {
+    pipeline | layer
+}
+
+entity PipelineCoverage {
+    case_name: String
+    source_ref: String
+    dialect: Dialect
+    ir_ops: String
+    ir_attrs: String
+    schema_valid: Boolean
+    text_roundtrip: Boolean
+    bitcode_roundtrip: Boolean
+    deterministic: Boolean
+    test_ref: String
+}
+
+given {
+    coverage: PipelineCoverage
+}
+
+rule PipelineDocumentDeclaresFrontend {
+    when: coverage.case_name = "pipeline:document"
+    requires: coverage.source_ref = "pipeline.td PipelineDocumentOp"
+    ensures: coverage.dialect = pipeline
+    ensures: coverage.ir_ops = "pipeline.document with stages region"
+    ensures: coverage.ir_attrs = "frontend id/aliases, options deterministic/diagnostics fail-closed, provenance input/tool"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:unified_pipeline_and_layers_are_encodable"
+}
+
+rule PipelineStagesAreExplicit {
+    when: coverage.case_name = "pipeline:stages"
+    requires: coverage.source_ref = "pipeline.td normalize/lower/layout/layerize/materialize/render/package"
+    ensures: coverage.dialect = pipeline
+    ensures: coverage.ir_ops = "document -> normalize -> lower -> layout -> layerize -> materialize -> render -> package"
+    ensures: coverage.ir_attrs = "lowering rule source/target, engine/engine_version, renderer/format/fidelity, package_kind"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:unified_pipeline_and_layers_are_encodable"
+}
+
+rule PipelineArtifactsCarryTypedIR {
+    when: coverage.case_name = "pipeline:artifacts"
+    requires: coverage.source_ref = "pipeline.td PipelineArtifactOp + stage result types pipeline.artifact/layer_stack/draw.scene"
+    ensures: coverage.dialect = pipeline
+    ensures: coverage.ir_ops = "pipeline.artifact as typed carrier for diagram/layout/layer/draw/render outputs"
+    ensures: coverage.ir_attrs = "artifact_kind, PayloadAttr, ProvenanceAttr"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:unified_pipeline_and_layers_are_encodable"
+}
+
+rule PipelineDoesNotBypassDialects {
+    when: coverage.case_name = "pipeline:no_bypass"
+    requires: coverage.source_ref = "pipeline.td module comment: never bypass the normalized IR layers"
+    ensures: coverage.dialect = pipeline
+    ensures: coverage.ir_ops = "stage ops pin boundaries only; all drawing semantics stay in diagram/layout/draw/pptx ops"
+    ensures: coverage.ir_attrs = "deterministic option present on every stage; diagnostics fail-closed"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:unified_pipeline_and_layers_are_encodable"
+}
+
+rule LayerStackDeclaresOrderAndDefaults {
+    when: coverage.case_name = "layer:stack"
+    requires: coverage.source_ref = "layer.td LayerStackOp"
+    ensures: coverage.dialect = layer
+    ensures: coverage.ir_ops = "layer.stack with owner operand and body region"
+    ensures: coverage.ir_attrs = "stack order background/diagram/annotation, defaults visible/locked/printable/exportable, compositing isolation, inheritance transform/style/clip"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:unified_pipeline_and_layers_are_encodable"
+}
+
+rule LayerItemsReferenceDrawPrimitives {
+    when: coverage.case_name = "layer:item"
+    requires: coverage.source_ref = "layer.td LayerItemOp: item operand AnyOf draw./layout./diagram. types"
+    ensures: coverage.dialect = layer
+    ensures: coverage.ir_ops = "layer.group (parent) -> layer.item (parent + item operand referencing draw.shape)"
+    ensures: coverage.ir_attrs = "binding element/kind, visibility, blend, compositing, inheritance, z"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:unified_pipeline_and_layers_are_encodable"
+}
+
+rule LayerRefsAndOrderingAreCovered {
+    when: coverage.case_name = "layer:ref_order"
+    requires: coverage.source_ref = "layer.td LayerRefOp + LayerOrderOp"
+    ensures: coverage.dialect = layer
+    ensures: coverage.ir_ops = "layer.ref (shared layer instance) + layer.order (before/after/z)"
+    ensures: coverage.ir_attrs = "ref target/instance, order kind/target/z"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:unified_pipeline_and_layers_are_encodable"
+}
+
+rule LayerizeAndMaterializeBridgeLayers {
+    when: coverage.case_name = "layer:bridge"
+    requires: coverage.source_ref = "pipeline.td PipelineLayerizeOp + PipelineMaterializeOp"
+    ensures: coverage.dialect = pipeline
+    ensures: coverage.ir_ops = "pipeline.layerize -> pipeline.layer_stack -> pipeline.materialize -> draw.scene"
+    ensures: coverage.ir_attrs = "stack order/default visibility on layerize; deterministic option on materialize"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:unified_pipeline_and_layers_are_encodable"
+}

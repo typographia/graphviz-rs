@@ -40,7 +40,7 @@ text / markup 前端          DiagramIR / GraphIR（语义绘图 IR）
 4. **同构 (isomorphism)**：不同 text2graph 前端共享语义 IR；不同布局引擎共享几何 IR；不同输出后端共享 `DrawIR`；PPT DrawingML 既是 render 后端也是（lossy）前端。
 5. **确定性/错误为值/无 panic**：沿用 `layout-core` contract 测试族的性质（有限性、确定性、非法输入、能力协商、无 panic）与 diagram-port 的错误行/列结构化输出。
 
-## 2. 四层 IR
+## 2. IR 层次
 
 ### 2.1 PlanIR（可选，仅演示/文档规划类输入）
 
@@ -126,6 +126,27 @@ render 后端的统一输入，与解析/布局引擎完全解耦：
     删除 metadata 不改变画面；group/`use` 展开不复制宿主语义 metadata；
   - 稳定 `id` 与确定性编号；源 `element_id` 保留供 trace/反向链接。
 
+### 2.5 统一流水线 IR 与图层管理 IR（TableGen 方言，已落地）
+
+各前端方言（DOT/Mermaid/PlantUML/D2/Penrose/PaperDraw/SysML/OPM）**统一经
+`pipeline` 方言编排**，避免"各自都是方言描述、失去统一管线用途"：
+
+- `pipeline.document`：声明前端与选项（deterministic、diagnostics fail-closed、provenance）；
+- `pipeline.normalize → lower → layout → layerize → materialize → render → package`：
+  钉住 `DiagramIR → LayoutIR → LayerIR → DrawIR/SceneIR → 目标产物` 的阶段边界；
+  每阶段产出 `pipeline.artifact`（承载对应 dialect 的 IR）；
+- 流水线 op 只声明阶段边界/产物类型/确定性选项，不复制具体 dialect 语义，
+  允许在同一 `Module` 上按需裁剪阶段（例如跳过 `layerize` 直达 `materialize`）。
+
+图层管理是独立的 IR 关注点（`layer` 方言），与 DrawIR 图元正交：
+
+- `layer.stack / group / item / ref / order`：堆叠结构、可见性/锁定/可打印/可导出、
+  blend/compositing（isolation/clip/mask）、transform/style/clip 继承、z-order；
+- `layer.item` 通过 operand **引用** DrawIR/LayoutIR/DiagramIR 图元而不拥有其绘制语义，
+  删除/重排图层不改变图元本身；`layer.ref` 支持共享图层跨页实例化；
+- render 后端与编辑器以 LayerIR 为图层操作的统一入口，SVG（`data-pptx-layer`）、
+  DrawingML、编辑器 UI 共享同一套图层语义。
+
 ## 3. render 后端契约
 
 ```rust
@@ -201,4 +222,4 @@ Phase 1 已落地编译期边界；当前内部仍以 `Graph + Layout` 交互。
    `DiagramIR`；新增 DrawingML renderer 走同一 `DrawIR`/SceneIR。
 
 
-全量覆盖论证与自动化测试见 [docs/IR-COVERAGE.md](IR-COVERAGE.md)：覆盖 Graphviz DOT、Mermaid 23 图型、PlantUML 全支持面、D2、SysML v2/KerML（SysMD）、OPM 设计器与 PPT Master/DrawingML。
+全量覆盖论证与自动化测试见 [docs/IR-COVERAGE.md](IR-COVERAGE.md)：覆盖 Graphviz DOT、Mermaid 23 图型、PlantUML 全支持面、D2、SysML v2/KerML（SysMD）、OPM 设计器、PPT Master/DrawingML、Penrose、PaperDraw，以及统一 `pipeline` 流水线与 `layer` 图层 IR 本身。
