@@ -67,6 +67,9 @@ pub const MODE_ELK_RANDOM: i32 = 12;
 pub const MODE_ELK_SPORE_OVERLAP: i32 = 13;
 pub const MODE_ELK_SPORE_COMPACTION: i32 = 14;
 pub const MODE_ELK_RECTANGLE_PACKING: i32 = 15;
+pub const MODE_ELK_FORCE: i32 = 16;
+pub const MODE_ELK_RADIAL: i32 = 17;
+pub const MODE_ELK_MRTREE: i32 = 18;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitKind {
     Self_,

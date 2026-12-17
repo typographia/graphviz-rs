@@ -38,6 +38,9 @@ pub(crate) fn solve(
     pins_by_id: &mut [u8],
     streams: &mut ProcessStreams,
 ) -> Result<(), LayoutFailure> {
+    if layout_mode == state::MODE_ELK_FORCE {
+        return elk_force(g, maxiter, n_g, nlist, pos_by_id, pins_by_id);
+    }
     if layout_mode != state::MODE_FORCEATLAS2 && layout_mode != state::MODE_LINLOG {
         return Ok(());
     }
@@ -170,6 +173,152 @@ pub(crate) fn solve(
             }
             if !pos_by_id[i][1].is_finite() {
                 pos_by_id[i][1] = 0.0;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// First present graph attribute among `names`, parsed as a non-negative
+/// double like the neato `late_double` attributes.
+fn first_late_double(g: &Graph, names: &[&str], dflt: f64, min: f64) -> f64 {
+    for name in names {
+        if g.attr_def(&[], crate::cgraph::model::AttrCat::Graph, name)
+            .is_some()
+        {
+            return state::late_double_graph(g, name, dflt, min);
+        }
+    }
+    dflt
+}
+
+/// Deterministic Fruchterman-Reingold (elk.force).  Initial positions are a
+/// phyllotaxis spiral (no RNG), pair repulsion is `k^2 / d`, edge attraction
+/// is `d^2 / k`, and displacement is capped by a linearly cooling
+/// temperature.  Pinned nodes stay fixed; the result is recentered.
+fn elk_force(
+    g: &Graph,
+    maxiter: i32,
+    n_g: usize,
+    nlist: &[usize],
+    pos_by_id: &mut [Vec<f64>],
+    pins_by_id: &[u8],
+) -> Result<(), LayoutFailure> {
+    if n_g == 0 {
+        return Ok(());
+    }
+    let spacing_pt = first_late_double(g, &["spacing", "elk.spacing.nodeNode"], 72.0, 0.0);
+    let k = (spacing_pt / crate::common::shape::POINTS_PER_INCH).max(0.05);
+    let golden = std::f64::consts::PI * (3.0 - 5.0_f64.sqrt());
+    for i in 0..n_g {
+        if pins_by_id.get(i).copied().unwrap_or(0) > 0 {
+            continue;
+        }
+        let angle = i as f64 * golden;
+        let radius = k * ((i + 1) as f64).sqrt();
+        pos_by_id[i][0] = radius * angle.cos();
+        pos_by_id[i][1] = radius * angle.sin();
+    }
+    let mut index = std::collections::HashMap::with_capacity(n_g);
+    for (i, &n) in nlist.iter().enumerate() {
+        index.insert(n, i);
+    }
+    let mut edges: Vec<(usize, usize)> = Vec::new();
+    for e in &g.edges {
+        if let (Some(&a), Some(&b)) = (index.get(&e.tail), index.get(&e.head))
+            && a != b
+        {
+            edges.push((a, b));
+        }
+    }
+    let iterations = maxiter.clamp(0, 100_000) as usize;
+    let base_temp = k * (n_g as f64).sqrt().max(1.0) * 0.5;
+    let mut disp = vec![[0.0f64; 2]; n_g];
+    for it in 0..iterations {
+        for d in disp.iter_mut() {
+            *d = [0.0; 2];
+        }
+        for i in 0..n_g {
+            for j in (i + 1)..n_g {
+                let mut dx = pos_by_id[i][0] - pos_by_id[j][0];
+                let mut dy = pos_by_id[i][1] - pos_by_id[j][1];
+                let mut d2 = dx * dx + dy * dy;
+                if d2 < MIN_DIST * MIN_DIST {
+                    let angle = (i as f64 * 0.754_877_666
+                        + j as f64 * 0.569_840_290
+                        + it as f64 * 0.414_213_562)
+                        * std::f64::consts::TAU;
+                    dx = MIN_DIST * angle.cos();
+                    dy = MIN_DIST * angle.sin();
+                    d2 = dx * dx + dy * dy;
+                }
+                let d = d2.sqrt();
+                let ux = dx / d;
+                let uy = dy / d;
+                let f = k * k / d;
+                disp[i][0] += f * ux;
+                disp[i][1] += f * uy;
+                disp[j][0] -= f * ux;
+                disp[j][1] -= f * uy;
+            }
+        }
+        for &(a, b) in &edges {
+            let dx = pos_by_id[a][0] - pos_by_id[b][0];
+            let dy = pos_by_id[a][1] - pos_by_id[b][1];
+            let d = (dx * dx + dy * dy).sqrt();
+            let (ux, uy) = if d < MIN_DIST {
+                let angle = (a as f64 * 0.754_877_666
+                    + b as f64 * 0.569_840_290
+                    + it as f64 * 0.414_213_562)
+                    * std::f64::consts::TAU;
+                (angle.cos(), angle.sin())
+            } else {
+                (dx / d, dy / d)
+            };
+            let f = d.max(MIN_DIST) * d.max(MIN_DIST) / k;
+            disp[a][0] -= f * ux;
+            disp[a][1] -= f * uy;
+            disp[b][0] += f * ux;
+            disp[b][1] += f * uy;
+        }
+        let cool = if iterations > 1 {
+            1.0 - it as f64 / iterations as f64
+        } else {
+            1.0
+        };
+        let temp = base_temp * cool.max(0.0);
+        for i in 0..n_g {
+            if pins_by_id.get(i).copied().unwrap_or(0) > 0 {
+                continue;
+            }
+            let dx = disp[i][0];
+            let dy = disp[i][1];
+            let mag = (dx * dx + dy * dy).sqrt();
+            if mag > 1e-12 {
+                let step = mag.min(temp);
+                pos_by_id[i][0] += dx / mag * step;
+                pos_by_id[i][1] += dy / mag * step;
+            }
+            if !pos_by_id[i][0].is_finite() {
+                pos_by_id[i][0] = 0.0;
+            }
+            if !pos_by_id[i][1].is_finite() {
+                pos_by_id[i][1] = 0.0;
+            }
+        }
+    }
+    if pins_by_id.iter().all(|&p| p == 0) {
+        let n = n_g as f64;
+        let cx = (0..n_g).map(|i| pos_by_id[i][0]).sum::<f64>() / n;
+        let cy = (0..n_g).map(|i| pos_by_id[i][1]).sum::<f64>() / n;
+        for row in pos_by_id.iter_mut().take(n_g) {
+            row[0] -= cx;
+            row[1] -= cy;
+            if !row[0].is_finite() {
+                row[0] = 0.0;
+            }
+            if !row[1].is_finite() {
+                row[1] = 0.0;
             }
         }
     }

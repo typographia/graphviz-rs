@@ -45,6 +45,14 @@ pub enum Engine {
     ElkSporeCompaction,
     #[cfg(feature = "layout-elk-pack")]
     ElkRectanglePacking,
+    #[cfg(feature = "layout-elk-graph")]
+    ElkForce,
+    #[cfg(feature = "layout-elk-graph")]
+    ElkStress,
+    #[cfg(feature = "layout-elk-graph")]
+    ElkRadial,
+    #[cfg(feature = "layout-elk-graph")]
+    ElkMrTree,
 }
 impl Engine {
     pub fn parse(name: &str) -> Option<Engine> {
@@ -87,6 +95,14 @@ impl Engine {
             "elk-spore-compaction" => Some(Engine::ElkSporeCompaction),
             #[cfg(feature = "layout-elk-pack")]
             "elk-rectangle-packing" => Some(Engine::ElkRectanglePacking),
+            #[cfg(feature = "layout-elk-graph")]
+            "elk-force" => Some(Engine::ElkForce),
+            #[cfg(feature = "layout-elk-graph")]
+            "elk-stress" => Some(Engine::ElkStress),
+            #[cfg(feature = "layout-elk-graph")]
+            "elk-radial" => Some(Engine::ElkRadial),
+            #[cfg(feature = "layout-elk-graph")]
+            "elk-mrtree" => Some(Engine::ElkMrTree),
             _ => None,
         }
     }
@@ -130,6 +146,14 @@ impl Engine {
             Engine::ElkSporeCompaction => "elk-spore-compaction",
             #[cfg(feature = "layout-elk-pack")]
             Engine::ElkRectanglePacking => "elk-rectangle-packing",
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkForce => "elk-force",
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkStress => "elk-stress",
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkRadial => "elk-radial",
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkMrTree => "elk-mrtree",
         }
     }
     pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
@@ -174,6 +198,14 @@ impl Engine {
             Engine::ElkSporeCompaction => Some(&ELK_SPORE_COMPACTION_PLUGIN),
             #[cfg(feature = "layout-elk-pack")]
             Engine::ElkRectanglePacking => Some(&ELK_RECTANGLE_PACKING_PLUGIN),
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkForce => Some(&ELK_FORCE_PLUGIN),
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkStress => Some(&ELK_STRESS_PLUGIN),
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkRadial => Some(&ELK_RADIAL_PLUGIN),
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkMrTree => Some(&ELK_MRTREE_PLUGIN),
             Engine::Neato => {
                 #[cfg(feature = "layout-neato")]
                 {
@@ -915,6 +947,14 @@ struct ElkSporeOverlapEngine;
 struct ElkSporeCompactionEngine;
 #[cfg(feature = "layout-elk-pack")]
 struct ElkRectanglePackingEngine;
+#[cfg(feature = "layout-elk-graph")]
+struct ElkForceEngine;
+#[cfg(feature = "layout-elk-graph")]
+struct ElkStressEngine;
+#[cfg(feature = "layout-elk-graph")]
+struct ElkRadialEngine;
+#[cfg(feature = "layout-elk-graph")]
+struct ElkMrTreeEngine;
 #[cfg(feature = "layout-dot")]
 static DOT_PLUGIN: DotEngine = DotEngine;
 static NOP1_PLUGIN: NopEngine = NopEngine(1);
@@ -957,6 +997,14 @@ static ELK_SPORE_OVERLAP_PLUGIN: ElkSporeOverlapEngine = ElkSporeOverlapEngine;
 static ELK_SPORE_COMPACTION_PLUGIN: ElkSporeCompactionEngine = ElkSporeCompactionEngine;
 #[cfg(feature = "layout-elk-pack")]
 static ELK_RECTANGLE_PACKING_PLUGIN: ElkRectanglePackingEngine = ElkRectanglePackingEngine;
+#[cfg(feature = "layout-elk-graph")]
+static ELK_FORCE_PLUGIN: ElkForceEngine = ElkForceEngine;
+#[cfg(feature = "layout-elk-graph")]
+static ELK_STRESS_PLUGIN: ElkStressEngine = ElkStressEngine;
+#[cfg(feature = "layout-elk-graph")]
+static ELK_RADIAL_PLUGIN: ElkRadialEngine = ElkRadialEngine;
+#[cfg(feature = "layout-elk-graph")]
+static ELK_MRTREE_PLUGIN: ElkMrTreeEngine = ElkMrTreeEngine;
 #[cfg(feature = "layout-twopi")]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 #[cfg(feature = "layout-circo")]
@@ -1091,6 +1139,34 @@ impl LayoutEngine for ElkSporeCompactionEngine {
 impl LayoutEngine for ElkRectanglePackingEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::elk_rectangle_packing_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-graph")]
+impl LayoutEngine for ElkForceEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_force_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-graph")]
+impl LayoutEngine for ElkStressEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_stress_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-graph")]
+impl LayoutEngine for ElkRadialEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_radial_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-graph")]
+impl LayoutEngine for ElkMrTreeEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_mrtree_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
