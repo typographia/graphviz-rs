@@ -24,6 +24,7 @@ pub mod postproc;
 pub mod quad_prog_solve;
 pub mod quad_prog_vpsc;
 pub mod router;
+pub mod sequence;
 pub mod sgd;
 pub mod smart_ini_x;
 pub mod solve;

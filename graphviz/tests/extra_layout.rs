@@ -383,3 +383,66 @@ fn grid_engine_dynamic_rows_choose_cuts_and_errors_are_reported() {
     assert_eq!(sep(tight), 54.0 + 10.0);
     assert_eq!(sep(wide), 54.0 + 80.0);
 }
+
+#[cfg(feature = "layout-structured")]
+#[test]
+fn sequence_engine_places_actors_and_stacks_messages() {
+    let source = "digraph S { a; b; c; a -> b [label=\"m1\"]; b -> c [label=\"m2\"]; a -> a [label=\"self\"] }";
+    let mut g = parse_dot(source).expect("parse");
+    gvc::layout(&mut g, Engine::Sequence).expect("layout");
+    let at = |name: &str| {
+        let id = (0..g.iter_nodes().count())
+            .find(|&id| g.node(id).name == name)
+            .expect("node");
+        g.layout.pos[id].expect("placed")
+    };
+    let (a, b, c) = (at("a"), at("b"), at("c"));
+    // Actors share one row, input order left to right, at least 150pt apart.
+    assert_eq!(a.1, b.1);
+    assert_eq!(b.1, c.1);
+    assert!(a.0 < b.0 && b.0 < c.0);
+    assert!(b.0 - a.0 >= 150.0 - 1e-6);
+    assert!(c.0 - b.0 >= 150.0 - 1e-6);
+    // Message splines are supplied: first edge a->b is a horizontal segment
+    // below the actors, second b->c below it, label placed at its midpoint.
+    let splines = &g.layout.splines;
+    let ends = |ei: usize| {
+        let s = splines[ei].as_ref().expect("supplied spline");
+        let list = &s.list[0].list;
+        assert!(list.len() % 3 == 1, "cubic spline point count");
+        let first = list[0];
+        let mut last = first;
+        for (i, p) in list.iter().enumerate() {
+            if i % 3 == 0 && i > 0 {
+                last = *p;
+            }
+        }
+        (first, last, list.clone())
+    };
+    let (_, _, e0) = ends(0);
+    let (f1, l1, _) = ends(1);
+    assert!(e0[0].1 < a.1, "first message below actors");
+    assert_eq!(e0[0].1, e0[e0.len() - 1].1, "a->b is horizontal");
+    assert!(
+        f1.1 < e0[0].1 && l1.1 == f1.1,
+        "second message below the first"
+    );
+    assert!(f1.0 < l1.0, "b->c runs left to right");
+    // The self message is a loop to the right of actor a.
+    let (fs, ls, full) = ends(2);
+    assert_eq!(fs.0, ls.0, "self loop returns to the actor centre");
+    assert!(
+        full.iter().any(|p| p.0 >= fs.0 + 80.0 - 1e-6),
+        "loop travels right"
+    );
+    assert!(fs.1 < a.1);
+    // Edge labels are set and placed at route midpoints.
+    assert!(g.layout.edge_label_set[1]);
+    let lp = g.layout.edge_label_pos[1].expect("label pos");
+    assert!((lp.1 - f1.1).abs() < 1e-6);
+    assert!((lp.0 - (f1.0 + l1.0) / 2.0).abs() < 1e-6);
+    // Deterministic.
+    let mut g2 = parse_dot(source).expect("parse");
+    gvc::layout(&mut g2, Engine::Sequence).expect("layout");
+    assert_eq!(g.layout.pos, g2.layout.pos);
+}

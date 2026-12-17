@@ -33,10 +33,6 @@ pub(crate) struct SuppliedRoutes {
 thread_local! {
     static SUPPLIED_ROUTES: RefCell<Option<SuppliedRoutes>> = const { RefCell::new(None) };
 }
-#[allow(
-    dead_code,
-    reason = "engines hand routes to geometry_stage; first user is the sequence engine"
-)]
 pub(crate) fn supply_routes(routes: SuppliedRoutes) {
     SUPPLIED_ROUTES.with(|slot| *slot.borrow_mut() = Some(routes));
 }
