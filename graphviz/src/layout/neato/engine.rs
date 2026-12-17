@@ -7,11 +7,12 @@ use crate::layout::neato::adjust::{
     AdjustAttrs, AdjustData, AdjustMode, AdjustNode, DFLT_MARGIN, graph_adjust_mode, sep_factor,
 };
 use crate::layout::neato::force;
+use crate::layout::neato::grid;
 use crate::layout::neato::kk::{self, KkTables};
 use crate::layout::neato::state::{
-    self, InitKind, MODE_FORCEATLAS2, MODE_HIER, MODE_IPSEP, MODE_KK, MODE_LINLOG, MODE_MAJOR,
-    MODE_SGD, MODE_TREE, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState,
-    Scope, graph_name, is_fixed, make_graph_data_scoped, scan_graph_mode_scoped,
+    self, InitKind, MODE_FORCEATLAS2, MODE_GRID, MODE_HIER, MODE_IPSEP, MODE_KK, MODE_LINLOG,
+    MODE_MAJOR, MODE_SGD, MODE_TREE, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET,
+    NeatoState, Scope, graph_name, is_fixed, make_graph_data_scoped, scan_graph_mode_scoped,
     scope_graph_display_name,
 };
 use crate::layout::neato::stress::{NodeView, OPT_SMART_INIT, stress_majorization_kd_mkernel};
@@ -48,6 +49,19 @@ pub(crate) fn forceatlas2_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
 #[cfg(feature = "layout-force")]
 pub(crate) fn linlog_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     force_layout(g, ctx, MODE_LINLOG)
+}
+/// Grid engine: children are placed in a grid (d2 `d2grid` semantics).
+#[cfg(feature = "layout-structured")]
+pub(crate) fn grid_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    // Grid cells are separated by the configured gaps already.
+    let overlap_default = match g.attr(&[], AttrCat::Graph, "overlap") {
+        Some(_) => None,
+        None => Some("true"),
+    };
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_GRID), overlap_default);
+    streams.store();
+    r
 }
 /// Tidy tree engine (Buchheim-Juenger-Leipert): requires a tree input.
 #[cfg(feature = "layout-tree")]
@@ -123,7 +137,9 @@ fn neato_layout_inner(
     let pmode = get_pack_mode_info(g, &mut pinfo);
     let mut pack = get_pack(g);
     if pmode == crate::layout::support::pack::PackMode::Undef {
-        if pack < 0 && layout_mode != MODE_KK {
+        // Grid layout arranges the graph's children as one grid; splitting
+        // into connected components (and packing them) would break it.
+        if pack < 0 && layout_mode != MODE_KK && layout_mode != MODE_GRID {
             pack = CL_OFFSET;
         }
         pinfo.mode = crate::layout::support::pack::PackMode::Node;
@@ -464,7 +480,7 @@ pub(crate) fn neato_layout_component(
             MODE_MAJOR => state::DFLT_ITERATIONS,
             MODE_SGD => 30,
             MODE_FORCEATLAS2 | MODE_LINLOG => late_int_graph(g, "iterations", 300, 0),
-            MODE_TREE => 1,
+            MODE_TREE | MODE_GRID => 1,
             _ => 100 * g.iter_local_nodes(&scope.path).count() as i32,
         },
     };
@@ -473,7 +489,7 @@ pub(crate) fn neato_layout_component(
     let n_g = scan.n_v;
     let nlist = scan.nlist;
     st.edge_dist = scan.edge_dist;
-    if n_g < 2 || maxiter < 0 {
+    if maxiter < 0 || (n_g < 2 && !matches!(layout_mode, MODE_TREE | MODE_GRID)) {
         return Ok(());
     }
     let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map_collect(|&n| st0.pos[n].clone());
@@ -508,6 +524,7 @@ pub(crate) fn neato_layout_component(
             st,
         )?,
         MODE_TREE => tree::tidy_tree(g, &scope, &nlist, &mut pos_by_id)?,
+        MODE_GRID => grid::grid_solve(g, &scope, &nlist, &mut pos_by_id)?,
         MODE_FORCEATLAS2 | MODE_LINLOG => force::solve(
             g,
             ctx,

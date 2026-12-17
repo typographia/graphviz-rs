@@ -33,7 +33,8 @@ graphviz-rs 移植所对应的参考版本。
 | forceatlas2（别名 fa2）、linlog | force | graphviz-rs `layout-force`（已实现） | 封闭 |
 | tree | tree | graphviz-rs `layout-tree`（已实现） | 封闭 |
 | layered | layered | graphviz-rs `layout-layered`（待补） | 封闭 |
-| grid、sequence | grid、sequence | graphviz-rs `layout-structured`（待补，参考 d2 原仓库） | 封闭 |
+| grid | grid | graphviz-rs `layout-structured`（已实现，移植自 d2 原仓库 `d2layouts/d2grid`） | 封闭 |
+| sequence | sequence | graphviz-rs `layout-structured`（待补，参考 d2 原仓库 `d2layouts/d2sequence`） | 封闭 |
 
 封闭指 `open = 0`：引擎实际会读的参数才登记，多写一个参数 verifier 就拒绝，避免上层写了引擎不认识的选项。开放是 graphviz、ELK、dagre 这类本身属性繁多的引擎。
 

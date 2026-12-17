@@ -2,9 +2,17 @@
 //! algorithm registry (`drawing_ir::schema_gen::ALGORITHMS`) and the compiled
 //! engines must agree.
 use drawing_ir::schema_gen;
-#[cfg(feature = "layout-force")]
+#[cfg(any(
+    feature = "layout-force",
+    feature = "layout-tree",
+    feature = "layout-structured"
+))]
 use graphviz::cgraph::parser::parse_dot;
-#[cfg(feature = "layout-force")]
+#[cfg(any(
+    feature = "layout-force",
+    feature = "layout-tree",
+    feature = "layout-structured"
+))]
 use graphviz::gvc;
 use graphviz::gvc::Engine;
 
@@ -251,4 +259,127 @@ fn tree_engine_lays_out_tidy_and_rejects_non_trees() {
     let mut bad_dir = parse_dot("digraph D { direction=XX; a -> b }").unwrap();
     let msg = failure_message(gvc::layout(&mut bad_dir, Engine::Tree).expect_err("bad direction"));
     assert!(msg.contains("not one of TB, BT, LR, RL"), "{msg}");
+}
+
+#[cfg(feature = "layout-structured")]
+fn grid_positions(source: &str) -> Vec<(String, f64, f64)> {
+    let mut g = parse_dot(source).expect("parse");
+    gvc::layout(&mut g, Engine::Grid).expect("grid layout");
+    let mut out = Vec::new();
+    for (id, node) in g.iter_nodes() {
+        let p = g.layout.pos[id].expect("placed");
+        out.push((node.name.clone(), p.0, p.1));
+    }
+    out
+}
+
+#[cfg(feature = "layout-structured")]
+#[test]
+fn grid_engine_evenly_places_rows_and_columns() {
+    let pos = grid_positions("digraph G { \"grid-rows\"=2; \"grid-columns\"=3; a; b; c; d; e; f }");
+    let at = |n: &str| pos.iter().find(|p| p.0 == n).expect("node").clone();
+    let (a, b, c, d, e, f) = (at("a"), at("b"), at("c"), at("d"), at("e"), at("f"));
+    // Row-directed: a b c in the first row, d e f in the second.
+    assert_eq!(a.2, b.2);
+    assert_eq!(b.2, c.2);
+    assert_eq!(d.2, e.2);
+    assert_eq!(e.2, f.2);
+    assert!(a.2 > d.2, "first row is above the second (y up)");
+    assert!(a.1 < b.1 && b.1 < c.1);
+    assert_eq!(a.1 + (b.1 - a.1), b.1);
+    assert_eq!(d.1 + (e.1 - d.1), e.1);
+    // Columns align; spacing is width (54pt) + default gap 40pt.
+    assert_eq!(a.1, d.1);
+    assert!(
+        (b.1 - a.1 - 94.0).abs() < 1e-6,
+        "column pitch {}",
+        b.1 - a.1
+    );
+    assert!((a.2 - d.2 - 76.0).abs() < 1e-6, "row pitch {}", a.2 - d.2);
+
+    // More objects than cells grow the grid (2x3 + g,h => 3 rows, 3 columns).
+    let grown =
+        grid_positions("digraph G { \"grid-rows\"=2; \"grid-columns\"=3; a; b; c; d; e; f; g; h }");
+    let ys: std::collections::BTreeSet<i64> = grown
+        .iter()
+        .map(|p| (p.2 * 1000.0).round() as i64)
+        .collect();
+    assert_eq!(ys.len(), 3, "8 objects in a 3-column grid need 3 rows");
+}
+
+#[cfg(feature = "layout-structured")]
+#[test]
+fn grid_engine_dynamic_rows_choose_cuts_and_errors_are_reported() {
+    // Five objects, two rows: the search splits them into two rows and the
+    // shorter row's leftover width becomes extra gap.
+    let pos = grid_positions(
+        "digraph G { \"grid-rows\"=2; a [width=1.5]; b; c [width=2]; d; e [width=1.25] }",
+    );
+    let ys: std::collections::BTreeSet<i64> =
+        pos.iter().map(|p| (p.2 * 1000.0).round() as i64).collect();
+    assert_eq!(ys.len(), 2, "two rows");
+    // Within a row neighbouring boxes are separated by at least the base
+    // 40pt gap (leftover width is distributed into the gaps).
+    let width = |name: &str| match name {
+        "a" => 1.5 * 72.0,
+        "c" => 2.0 * 72.0,
+        "e" => 1.25 * 72.0,
+        _ => 0.75 * 72.0,
+    };
+    for row_y in ys {
+        let mut row: Vec<(f64, f64)> = pos
+            .iter()
+            .filter(|p| (p.2 * 1000.0).round() as i64 == row_y)
+            .map(|p| (p.1, width(&p.0)))
+            .collect();
+        row.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        for w in row.windows(2) {
+            let need = (w[0].1 + w[1].1) / 2.0 + 40.0 - 1e-6;
+            assert!(w[1].0 - w[0].0 >= need, "row {row_y}: {row:?} need {need}");
+        }
+    }
+    // Column-directed: grid-columns only.
+    let cols = grid_positions("digraph G { \"grid-columns\"=3; a; b; c; d; e }");
+    let xs: std::collections::BTreeSet<i64> =
+        cols.iter().map(|p| (p.1 * 1000.0).round() as i64).collect();
+    assert_eq!(xs.len(), 3, "three columns");
+
+    fn failure_message(e: gvc::LayoutFailure) -> String {
+        match e {
+            gvc::LayoutFailure::Aborted { message, .. } => message.to_string(),
+            other => format!("{other:?}"),
+        }
+    }
+    for (source, expected) in [
+        (
+            "digraph G { \"grid-rows\"=0; a; b }",
+            "invalid grid-rows \"0\"",
+        ),
+        (
+            "digraph G { \"grid-rows\"=x; a; b }",
+            "invalid grid-rows \"x\"",
+        ),
+        (
+            "digraph G { \"grid-rows\"=101; a }",
+            "grid-rows 101 exceeds the maximum of 100",
+        ),
+        (
+            "digraph G { a; b }",
+            "grid layout requires grid-rows or grid-columns",
+        ),
+    ] {
+        let mut g = parse_dot(source).unwrap();
+        let msg = failure_message(gvc::layout(&mut g, Engine::Grid).expect_err("rejected"));
+        assert!(msg.contains(expected), "{msg} !~ {expected}");
+    }
+    // The gap option changes spacing.
+    let tight = grid_positions("digraph G { \"grid-rows\"=1; gap=10; a; b }");
+    let wide = grid_positions("digraph G { \"grid-rows\"=1; gap=80; a; b }");
+    let sep = |p: Vec<(String, f64, f64)>| {
+        let a = p.iter().find(|x| x.0 == "a").unwrap().1;
+        let b = p.iter().find(|x| x.0 == "b").unwrap().1;
+        (b - a).abs()
+    };
+    assert_eq!(sep(tight), 54.0 + 10.0);
+    assert_eq!(sep(wide), 54.0 + 80.0);
 }

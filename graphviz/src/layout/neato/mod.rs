@@ -9,6 +9,7 @@ pub mod constraint;
 pub mod embed;
 pub mod engine;
 pub mod force;
+pub mod grid;
 pub mod kk;
 pub mod kkdist;
 pub mod kkutils;

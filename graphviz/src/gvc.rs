@@ -23,6 +23,8 @@ pub enum Engine {
     LinLog,
     #[cfg(feature = "layout-tree")]
     Tree,
+    #[cfg(feature = "layout-structured")]
+    Grid,
 }
 impl Engine {
     pub fn parse(name: &str) -> Option<Engine> {
@@ -43,6 +45,8 @@ impl Engine {
             "linlog" => Some(Engine::LinLog),
             #[cfg(feature = "layout-tree")]
             "tree" => Some(Engine::Tree),
+            #[cfg(feature = "layout-structured")]
+            "grid" => Some(Engine::Grid),
             _ => None,
         }
     }
@@ -64,6 +68,8 @@ impl Engine {
             Engine::LinLog => "linlog",
             #[cfg(feature = "layout-tree")]
             Engine::Tree => "tree",
+            #[cfg(feature = "layout-structured")]
+            Engine::Grid => "grid",
         }
     }
     pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
@@ -86,6 +92,8 @@ impl Engine {
             Engine::LinLog => Some(&LINLOG_PLUGIN),
             #[cfg(feature = "layout-tree")]
             Engine::Tree => Some(&TREE_PLUGIN),
+            #[cfg(feature = "layout-structured")]
+            Engine::Grid => Some(&GRID_PLUGIN),
             Engine::Neato => {
                 #[cfg(feature = "layout-neato")]
                 {
@@ -805,6 +813,8 @@ struct ForceAtlas2Engine;
 struct LinLogEngine;
 #[cfg(feature = "layout-tree")]
 struct TreeEngine;
+#[cfg(feature = "layout-structured")]
+struct GridEngine;
 #[cfg(feature = "layout-dot")]
 static DOT_PLUGIN: DotEngine = DotEngine;
 static NOP1_PLUGIN: NopEngine = NopEngine(1);
@@ -825,6 +835,8 @@ static FORCEATLAS2_PLUGIN: ForceAtlas2Engine = ForceAtlas2Engine;
 static LINLOG_PLUGIN: LinLogEngine = LinLogEngine;
 #[cfg(feature = "layout-tree")]
 static TREE_PLUGIN: TreeEngine = TreeEngine;
+#[cfg(feature = "layout-structured")]
+static GRID_PLUGIN: GridEngine = GridEngine;
 #[cfg(feature = "layout-twopi")]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 #[cfg(feature = "layout-circo")]
@@ -882,6 +894,13 @@ impl LayoutEngine for LinLogEngine {
 impl LayoutEngine for TreeEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::tree_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-structured")]
+impl LayoutEngine for GridEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::grid_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
