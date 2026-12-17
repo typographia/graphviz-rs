@@ -2925,3 +2925,144 @@ fn draw_ops_carry_layer_attribution() {
         "expected layer attr kind error in {errs:?}"
     );
 }
+
+/// Ownership policy for layer references: primitives reference layers by id
+/// (weak symbol refs in LayerAttr, no SSA operand edge), layers reference
+/// primitives by operand (layer.item use-def). The Module stays a flat arena
+/// with one-directional edges and no ownership cycles on the Rust side.
+#[test]
+fn layer_references_are_id_based() {
+    // Schema-level: no draw.* op may consume a layer.* operand type; the only
+    // layer -> primitive SSA edge is layer.item.
+    for op in schema_gen::OPS {
+        if op.dialect == "draw" {
+            for port in op.operands {
+                for t in port.types {
+                    assert!(
+                        !t.starts_with("layer."),
+                        "{} consumes layer operand type {t}",
+                        op.name
+                    );
+                }
+            }
+        }
+    }
+    let item = schema_gen::lookup("layer.item").expect("layer.item in schema");
+    assert!(
+        item.operands
+            .iter()
+            .any(|p| p.types.iter().any(|t| t.starts_with("draw."))),
+        "layer.item must be the layer->primitive operand edge"
+    );
+
+    // Weak-ref integrity: every stack/group id referenced by LayerAttr must
+    // resolve to an op id in the same module.
+    fn layer_targets(module: &Module) -> Vec<String> {
+        let mut out = Vec::new();
+        for op in &module.ops {
+            if let Some(Attr::Dict(d)) = op.attrs.get("layer") {
+                for key in ["stack", "group"] {
+                    if let Some(Attr::Str(s)) = d.get(key) {
+                        out.push(s.clone());
+                    }
+                }
+            }
+        }
+        out
+    }
+    fn op_ids(module: &Module) -> Vec<String> {
+        module
+            .ops
+            .iter()
+            .filter_map(|op| match op.attrs.get("id") {
+                Some(Attr::Str(s)) => Some(s.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+    fn dangling_refs(module: &Module) -> Vec<String> {
+        let ids = op_ids(module);
+        layer_targets(module)
+            .into_iter()
+            .filter(|t| !ids.contains(t))
+            .collect()
+    }
+
+    let mut b = B::new();
+    let _stack = b.emit(
+        Operation::new("layer.stack")
+            .with_attr("id", Attr::str("page-layers"))
+            .with_attr("stack", vd(&[("order", Attr::str("base"))]))
+            .with_region(vec![]),
+        "layer.stack",
+    );
+    let _group = b.emit(
+        Operation::new("layer.group")
+            .with_attr("id", Attr::str("layer-content"))
+            .with_attr("name", Attr::str("Content"))
+            .with_region(vec![]),
+        "layer.group",
+    );
+    let _shape = b.emit(
+        Operation::new("draw.shape")
+            .with_attr("id", Attr::str("shape-1"))
+            .with_attr(
+                "layer",
+                vd(&[
+                    ("stack", Attr::str("page-layers")),
+                    ("group", Attr::str("layer-content")),
+                    ("role", Attr::str("content")),
+                ]),
+            )
+            .with_attr(
+                "geometry",
+                vd(&[
+                    ("preset", Attr::str("rect")),
+                    ("x", Attr::float(0.0)),
+                    ("y", Attr::float(0.0)),
+                    ("width", Attr::float(1.0)),
+                    ("height", Attr::float(1.0)),
+                ]),
+            ),
+        "draw.shape",
+    );
+    let ops = b.ops;
+    let module = Module::new(ops.clone());
+    verify_module(&module).expect("module verifies");
+    assert!(
+        dangling_refs(&module).is_empty(),
+        "well-formed module must have no dangling layer refs"
+    );
+
+    // A dangling layer id is still schema-valid (verifier does no symbol
+    // resolution) - the id-integrity check is the layer tree's own contract.
+    let dangling = Operation::new("draw.shape")
+        .with_attr("id", Attr::str("shape-2"))
+        .with_attr(
+            "layer",
+            vd(&[
+                ("stack", Attr::str("page-layers")),
+                ("group", Attr::str("layer-missing")),
+            ]),
+        )
+        .with_attr(
+            "geometry",
+            vd(&[
+                ("preset", Attr::str("rect")),
+                ("x", Attr::float(0.0)),
+                ("y", Attr::float(0.0)),
+                ("width", Attr::float(1.0)),
+                ("height", Attr::float(1.0)),
+            ]),
+        )
+        .with_result(3, Type::new("draw.shape"));
+    let module = Module::new(vec![ops, vec![dangling]].concat());
+    verify_module(&module).expect("schema still accepts the shape");
+    // The id-integrity check is the layer tree's own contract: it detects the
+    // dangling ref that the schema verifier (no symbol resolution) accepts.
+    assert_eq!(
+        dangling_refs(&module),
+        vec!["layer-missing".to_string()],
+        "dangling ref must be detectable by id resolution"
+    );
+}

@@ -263,9 +263,10 @@ DrawIR 中拆出，供 render 后端与编辑器共享。
 | 图元归属（引用 draw./layout./diagram. 图元，不拥有绘制语义） | `layer.item`（parent + item operand + binding/visibility/blend/compositing/inheritance/transform/clip/z） |
 | 共享图层跨页实例化 | `layer.ref`（ref target/instance） |
 | 重排（before/after/z） | `layer.order`（Effectful） |
-| 绘制操作按图层区分（uniform layer attribution） | 全部绘制图元 `draw.shape/path/text/image/connector/table/chart/formula/media/group` 统一携带 `layer` attr（`LayerAttr`：stack/group/role/z，引用 LayerIR 的 stack/group id）；render 后端按 `layer` attr 分组渲染操作，`layer.item` operand 绑定保留为反向链接；裸标量归属被 verifier 拒绝 |
+| 绘制操作按图层区分（uniform layer attribution） | 全部绘制图元 `draw.shape/path/text/image/connector/table/chart/formula/media/group` 统一携带 `layer` attr；**引用方向固定**：图元 → 图层用 **id 弱引用**（`LayerAttr.stack/group` 引用 LayerIR 的 op id，不产生 SSA operand 边），图层 → 图元用 operand（`layer.item` use-def）；Module 保持扁平 arena、单向边、Rust 侧无所有权环；悬挂 id 由图层树自身的 id 完整性检查负责（schema verifier 不做符号解析）；render 后端按 `layer` attr 分组渲染操作 |
 
 测试：`coverage.rs: unified_pipeline_and_layers_are_encodable` 全链构造 + verify +
 canonical 文本 roundtrip + bitcode roundtrip + semantic hash；
 `coverage.rs: pipeline_layer_fail_closed_cases_are_rejected` 负面用例；
-`coverage.rs: draw_ops_carry_layer_attribution` 全部绘制图元的统一图层归属。
+`coverage.rs: draw_ops_carry_layer_attribution` 全部绘制图元的统一图层归属；
+`coverage.rs: layer_references_are_id_based` 图层引用方向与 id 完整性。

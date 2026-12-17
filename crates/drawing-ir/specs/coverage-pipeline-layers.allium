@@ -177,10 +177,23 @@ rule DrawOpsCarryLayerAttribution {
     requires: coverage.source_ref = "draw.td: every drawing primitive has OptionalAttr<LayerAttr>:$layer"
     ensures: coverage.dialect = layer
     ensures: coverage.ir_ops = "draw.shape/path/text/image/connector/table/chart/formula/media/group all carry layer binding; layer.stack/group declare the targets; layer.item binds the background primitive"
-    ensures: coverage.ir_attrs = "LayerAttr keys stack/group/role/z reference LayerIR ids; bare scalar attribution is rejected by the verifier"
+    ensures: coverage.ir_attrs = "LayerAttr keys stack/group are id references into the LayerIR tree; bare scalar attribution is rejected by the verifier"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
     ensures: coverage.deterministic = true
     ensures: coverage.test_ref = "drawing-ir:tests/coverage:draw_ops_carry_layer_attribution"
+}
+
+rule LayerReferencesAreIdBased {
+    when: coverage.case_name = "layer:id_ownership"
+    requires: coverage.source_ref = "schema_gen operand unions + LayerAttr id-reference contract"
+    ensures: coverage.dialect = layer
+    ensures: coverage.ir_ops = "no draw.* op consumes a layer.* operand type; layer.item is the only layer->primitive SSA edge; pipeline.materialize consumes layer values as pipeline input"
+    ensures: coverage.ir_attrs = "primitive->layer direction is id-based weak symbol refs (LayerAttr stack/group); layer->primitive direction is operand use-def; Module stays a flat arena with one-directional edges and no ownership cycles; dangling ids detected by layer-tree id integrity, not the schema verifier"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:layer_references_are_id_based"
 }

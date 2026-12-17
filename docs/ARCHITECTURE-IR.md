@@ -144,10 +144,12 @@ render 后端的统一输入，与解析/布局引擎完全解耦：
   blend/compositing（isolation/clip/mask）、transform/style/clip 继承、z-order；
 - `layer.item` 通过 operand **引用** DrawIR/LayoutIR/DiagramIR 图元而不拥有其绘制语义，
   删除/重排图层不改变图元本身；`layer.ref` 支持共享图层跨页实例化；
-- 反向地，每个绘制图元统一携带可选 `layer` 归属（`LayerAttr`：stack/group/role/z，
-  引用 LayerIR 的 stack/group id），render 后端据此把绘制操作按图层分组（SVG
-  `data-pptx-layer`、DrawingML 图层、编辑器图层面板共享同一语义），operand 绑定
-  （`layer.item`）保留为结构反向链接；
+- 反向地，每个绘制图元统一携带可选 `layer` 归属（`LayerAttr`：`stack`/`group`
+  键为 **id 弱引用**，指向 LayerIR 的 op id；`role` 为无图层树时的软回退）。
+  **引用方向固定**：图元 → 图层走 id（不产生 SSA operand 边），图层 → 图元走
+  operand（`layer.item` use-def）——Module 保持扁平 arena、单向边，Rust 侧无
+  所有权环；render 后端（SVG `data-pptx-layer`、DrawingML 图层、编辑器图层面板）
+  据此把绘制操作按图层分组；悬挂 id 由图层树的 id 完整性检查负责；
 - render 后端与编辑器以 LayerIR 为图层操作的统一入口，SVG（`data-pptx-layer`）、
   DrawingML、编辑器 UI 共享同一套图层语义。
 
