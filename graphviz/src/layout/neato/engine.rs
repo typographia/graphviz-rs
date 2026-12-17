@@ -121,6 +121,8 @@ fn neato_layout_inner(
     }
     router_tables.init_edge_records(g, &mut ctx.diagnostics);
     let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map_collect(|_| (0.0, 0.0));
+    // A stale hand-off from an aborted previous layout must not leak in.
+    let _ = crate::layout::take_supplied_routes();
     let layout_mode = forced_mode.unwrap_or_else(|| neato_mode(g, ctx));
     let mut sink: Vec<(DiagLevel, String)> = Vec::new();
     let am = graph_adjust_mode(
@@ -2116,12 +2118,15 @@ pub(crate) fn geometry_stage(
             crate::common::shape::POINTS_PER_INCH * positions.pos[n][1],
         );
     }
+    let supplied = crate::layout::take_supplied_routes();
     let mut bb = compute_bb_at(&nodes, tables, coords);
+    let mut translate = (0.0, 0.0);
     if !no_translate {
         let (ox, oy) = (
             bb.0.0 / crate::common::shape::POINTS_PER_INCH as f64,
             bb.0.1 / crate::common::shape::POINTS_PER_INCH as f64,
         );
+        translate = (bb.0.0, bb.0.1);
         for &n in &nodes {
             positions.pos[n][0] -= ox;
             positions.pos[n][1] -= oy;
@@ -2138,8 +2143,15 @@ pub(crate) fn geometry_stage(
         bb.1.0 -= ox;
         bb.1.1 -= oy;
     }
-    let _moved = neato_set_aspect_engine(g, scope, tables, coords, &mut bb);
-    let outcome = crate::layout::neato::router::spline_edges_engine(
+    let aspect_changed = neato_set_aspect_engine(g, scope, tables, coords, &mut bb);
+    if aspect_changed && supplied.is_some() {
+        return Err(LayoutFailure::Aborted {
+            message: "supplied edge routes cannot be combined with ratio/size aspect scaling"
+                .into(),
+            anchor: "layout/supplied-routes",
+        });
+    }
+    let mut outcome = crate::layout::neato::router::spline_edges_engine(
         g,
         scope,
         tables,
@@ -2150,6 +2162,50 @@ pub(crate) fn geometry_stage(
         concentrate,
         diag,
     );
+    if let Some(sup) = supplied {
+        let mk = |p: (f64, f64)| (p.0 - translate.0, p.1 - translate.1);
+        for (ei, spl) in sup.splines.into_iter().enumerate() {
+            if ei >= outcome.splines.len() {
+                break;
+            }
+            let Some(mut spline) = spl else { continue };
+            let mut lo = (f64::MAX, f64::MAX);
+            let mut hi = (f64::MIN, f64::MIN);
+            for bz in &mut spline.list {
+                for pt in &mut bz.list {
+                    *pt = mk(*pt);
+                    lo = (lo.0.min(pt.0), lo.1.min(pt.1));
+                    hi = (hi.0.max(pt.0), hi.1.max(pt.1));
+                }
+            }
+            if lo.0 <= hi.0 {
+                spline.bb = (lo, hi);
+                let obb = &mut outcome.bb;
+                obb.0.0 = obb.0.0.min(lo.0);
+                obb.0.1 = obb.0.1.min(lo.1);
+                obb.1.0 = obb.1.0.max(hi.0);
+                obb.1.1 = obb.1.1.max(hi.1);
+            }
+            outcome.splines[ei] = Some(spline);
+        }
+        for (ei, pos) in sup.edge_label_pos.into_iter().enumerate() {
+            if ei >= outcome.label_pos.len() {
+                break;
+            }
+            let Some(pos) = pos else { continue };
+            let pos = mk(pos);
+            outcome.label_pos[ei] = Some(pos);
+            outcome.label_set[ei] = sup.edge_label_set.get(ei).copied().unwrap_or(true);
+            if let Some(dimen) = tables
+                .edge_labels
+                .get(ei)
+                .and_then(|r| r.label.as_ref())
+                .map(|l| l.dimen)
+            {
+                outcome.bb = crate::common::postproc::add_label_bb(outcome.bb, pos, dimen, false);
+            }
+        }
+    }
     Ok(GeometryOutcome {
         bb: outcome.bb,
         splines: outcome.splines,

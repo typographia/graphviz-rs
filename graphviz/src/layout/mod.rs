@@ -18,6 +18,32 @@ pub(crate) mod subgraph;
 pub mod support;
 #[cfg(feature = "layout-twopi")]
 pub(crate) mod twopi;
+/// Precomputed edge geometry an engine hands to the neato scaffold's
+/// `geometry_stage` so it does not route those edges itself.
+///
+/// Coordinates are in points, in the same space as `pos * POINTS_PER_INCH`
+/// before the geometry stage's translation; supplied splines and label
+/// positions are translated together with the node positions.  Aspect
+/// scaling (`ratio`/`size`) is rejected while routes are supplied.
+pub(crate) struct SuppliedRoutes {
+    pub splines: Vec<Option<crate::cgraph::model::Spline>>,
+    pub edge_label_pos: Vec<Option<(f64, f64)>>,
+    pub edge_label_set: Vec<bool>,
+}
+thread_local! {
+    static SUPPLIED_ROUTES: RefCell<Option<SuppliedRoutes>> = const { RefCell::new(None) };
+}
+#[allow(
+    dead_code,
+    reason = "engines hand routes to geometry_stage; first user is the sequence engine"
+)]
+pub(crate) fn supply_routes(routes: SuppliedRoutes) {
+    SUPPLIED_ROUTES.with(|slot| *slot.borrow_mut() = Some(routes));
+}
+pub(crate) fn take_supplied_routes() -> Option<SuppliedRoutes> {
+    SUPPLIED_ROUTES.with(|slot| slot.borrow_mut().take())
+}
+
 /// Shared dot boolean-attribute parser (also used by neato and dot state).
 pub(crate) fn mapbool(s: &str) -> bool {
     if s.is_empty() {
@@ -37,6 +63,7 @@ pub(crate) fn mapbool(s: &str) -> bool {
 }
 use crate::cgraph::model::Graph;
 use std::borrow::Cow;
+use std::cell::RefCell;
 pub trait LayoutEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure>;
     fn cleanup(&self, g: &mut Graph);
