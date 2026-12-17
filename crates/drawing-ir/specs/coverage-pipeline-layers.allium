@@ -197,3 +197,16 @@ rule LayerReferencesAreIdBased {
     ensures: coverage.deterministic = true
     ensures: coverage.test_ref = "drawing-ir:tests/coverage:layer_references_are_id_based"
 }
+
+rule StageSourcesAreSharedTypeGroups {
+    when: coverage.case_name = "pipeline:type_groups"
+    requires: coverage.source_ref = "types.td TypeGroup + pipeline.td per-stage source groups"
+    ensures: coverage.dialect = pipeline
+    ensures: coverage.ir_ops = "each stage accepts one named type group built from DiagramContentTypes/LayoutContentTypes/DrawContentTypes/LayerContentTypes/PptxPackageTypes; package reuses the render set"
+    ensures: coverage.ir_attrs = "no stage re-enumerates type members by hand, so stage contracts cannot drift (layout accepts what lower accepts)"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:unified_pipeline_and_layers_are_encodable"
+}

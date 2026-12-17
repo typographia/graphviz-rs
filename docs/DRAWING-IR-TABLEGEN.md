@@ -28,9 +28,11 @@ crates/drawing-ir/
   defs/
     ir.td             # 入口（include 所有定义）
     base.td           # ODS-like 基类：Op/Dialect/Type/Attr/Variadic/Optional/AnyOf/ListAttr...
+                       #   + StructAttr（键 schema）/EnumAttr（枚举）
+    types.td          # 值类型 + TypeGroup（按语义家族命名的类型组，端口引用组而非逐个枚举）
     dialects.td       # plan / diagram / layout / draw / pptx / sysml / opm / penrose / paperdraw / pipeline / layer
-    types.td          # 95 个 named types（含匿名约束）
     attrs.td          # primitive + structured drawing/PPT attributes
+                       #   + 共享参数片段 Fragment（arg_id/arg_provenance/arg_parent_id/…，op 用 !con 组合）
     plan.td           # PlanIR ops（deck/slide/theme/resource/binding）
     diagram.td        # DiagramIR/GraphIR（document/page/node/edge/cluster/text/chart/table/formula/board/ui/extension）
     layout.td         # LayoutIR（graph/node/edge/cluster/page/diagnostic）
@@ -68,8 +70,8 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
   --out crates/drawing-ir/src/schema_gen.rs --check
 ```
 
-当前生成规模：**98 ops / 95 named types / 122 named attrs**，schema hash
-`0xf24d04c0`（改写 `.td` 后 hash 与生成物都会更新）。
+当前生成规模：**98 ops / 95 named types / 126 named attrs**，schema hash
+`0x9d730352`（改写 `.td` 后 hash 与生成物都会更新）。
 
 ## 3. 方言与 lowering 契约
 
@@ -106,9 +108,32 @@ diagram.node/diagram.edge
   --(pptx lowering)--> pptx.slide/pptx.native_object/...（package 层）
 ```
 
-所有 op 的 operand/result/region/attr 约束通过生成的
-`schema_gen::OpInfo` 供 verifier 校验；未知 op/非法类型/缺必需属性/
-未知属性（除非 `discardable.*`）/region 数量不符均报错。
+所有 op 的 operand/result/region/attr 约束通过生成的 `schema_gen::OpInfo` 供
+verifier 校验。verifier 是 fail-closed 的：
+
+- **按位置的端口约束**：第 i 个实际类型必须满足第 i 个 schema 端口，而不是
+  落在所有端口的并集里；
+- **SSA 顺序与作用域**：定义必须先于使用；值只在所在 block 及其嵌套 region
+  可见，region 内的定义不会外泄；SSA id 全模块唯一；
+- **属性**：未知 op、缺必需属性、未知属性（除非 `discardable.*`）、region 数量、
+  非有限浮点（递归到数组/字典内部）均报错；
+- **键 schema**：`StructAttr` 声明了键的结构化属性必须是字典，只允许声明的键，
+  必需键必须存在，键值种类必须匹配（键也可用 `EnumAttr` 命名，如
+  `fidelity.level`）；`open = 1` 的结构体允许额外键；
+- **枚举**：封闭的 `EnumAttr` 拒绝未声明的值，开放枚举只记录已知值；
+- **op 级 verifier**：声明了 `hasVerifier` 的 op（当前 27 个携带 id 引用的 op）
+  会运行额外检查：id 引用不能指向 op 自身；`diagram.edge` 的 operand 与
+  `source_id`/`target_id` 两套表示必须指向同一元素。
+
+### 3.1 公共部分如何抽取
+
+| 重复模式 | 抽取方式 |
+|---|---|
+| 每个 op 重复书写 `id`/`provenance`/`metadata`/`z`/`layer` 等属性 | `attrs.td` 的 `Fragment<dag>`（`arg_id`、`arg_provenance`、`arg_parent_id` …），op 用 `!con(arg_id.args, (ins …), arg_provenance.args)` 组合（88 个 op、242 处引用） |
+| 端口逐个枚举类型成员 | `types.td` 的 `TypeGroup`：`DiagramContentTypes`、`LayoutContentTypes`、`DrawContentTypes`、`LayerContentTypes` 等；pipeline 每个阶段的 source 是一个类型组，不再有七份各自漂移的手写列表 |
+| 结构化属性只有名字 | `StructAttr` 键 schema，由生成器输出 `KeyInfo` 并被 verifier 执行 |
+| 字符串充当枚举 | `EnumAttr`（封闭或开放） |
+| 容器层级用 operand 回边 | 统一为 `*_id` 弱引用片段（`arg_page_id`/`arg_parent_id`/`arg_owner_id`/`arg_document_id`） |
 
 ## 4. 统一 IR 与既有项目对齐
 
@@ -146,7 +171,9 @@ module {
 }
 ```
 
-- 字符串/数值/类型/数组/dict attr 确定格式；dict 按 key 排序；
+- 字符串/数值/类型/数组/dict/bytes attr 确定格式；dict 按 key 排序；
+- `Attr::Bytes` 原样承载非 UTF-8 字节（DOT 标签/ID 在 Graphviz 中是任意字节），
+  文本形式为 `bytes"<小写十六进制>"`，与 `Str` 永不相等；字符串字面量必须是合法 UTF-8；
 - 浮点 IEEE bit 语义由 verifier 拒绝非有限值，打印采用 round-trip 最短表示；
 - `semantic_hash` 基于 canonical 文本 FNV-1a，不含 source span（span 仅
   存在于内存/二进制，不参与结构等价）。
@@ -155,8 +182,9 @@ module {
 
 借鉴 LLVM bitstream 与 dendro `dendro.bc` 的容器原则（**不是 LLVM IR**）：
 
-- magic：`DR C0 DE`（`0x44 0x52 0xC0 0xDE`），`FORMAT_VERSION = 1`，
-  `VersionPolicy { current, min_read }` fail-closed 版本检查；
+- magic：`DR C0 DE`（`0x44 0x52 0xC0 0xDE`），`FORMAT_VERSION = 2`（v2 增加
+  `bytes` 属性 tag 9；`VersionPolicy { current: 2, min_read: 1 }`，v1 数据仍可读），
+  未知版本 fail-closed；
 - root block id 8；LLVM 风格 `ENTER_SUBBLOCK` / `END_BLOCK` /
   `UNABBREV_RECORD` 编码，VBR6 操作数，32-bit 对齐，block 长度回填；
 - 确定性记录流：

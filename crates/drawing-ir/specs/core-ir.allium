@@ -61,8 +61,8 @@ rule InvalidIrIsRejected {
     when: coverage.case_name = "core:rejects_invalid"
     requires: coverage.source_ref = "crates/drawing-ir/src/verify.rs"
     ensures: coverage.dialect = diagram
-    ensures: coverage.ir_ops = "verify_module/encode reject"
-    ensures: coverage.ir_attrs = "unknown op, missing attr, dangling operand, non-finite float"
+    ensures: coverage.ir_ops = "verify_module/encode reject; unverified IR never encodes"
+    ensures: coverage.ir_attrs = "unknown op, missing attr, dangling operand, recursive non-finite float"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
@@ -90,4 +90,64 @@ rule ContainerReferencesAreIdBased {
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
     ensures: coverage.test_ref = "drawing-ir:tests/coverage:child_parent_references_are_id_based"
+}
+
+rule PortConstraintsArePositional {
+    when: coverage.case_name = "core:positional_ports"
+    requires: coverage.source_ref = "crates/drawing-ir/src/verify.rs check_ports"
+    ensures: coverage.dialect = diagram
+    ensures: coverage.ir_ops = "the i-th actual operand/result type must satisfy the i-th schema port; union membership alone is rejected"
+    ensures: coverage.ir_attrs = "layout.edge rejects a lone layout.node in its source slot"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:verifier_checks_port_types_positionally"
+}
+
+rule DefinitionsPrecedeUsesAndRespectRegions {
+    when: coverage.case_name = "core:ssa_order"
+    requires: coverage.source_ref = "crates/drawing-ir/src/verify.rs verify_block"
+    ensures: coverage.dialect = layout
+    ensures: coverage.ir_ops = "a use must be preceded by its definition and live in the same or an enclosing region; SSA ids are unique module-wide"
+    ensures: coverage.ir_attrs = "use-before-def and region-escape operands are rejected; outer values stay visible inside regions"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:verifier_enforces_definition_before_use"
+}
+
+rule KeySchemasAndEnumsAreEnforced {
+    when: coverage.case_name = "core:attr_schemas"
+    requires: coverage.source_ref = "defs/base.td StructAttr + EnumAttr, schema_gen::attr_type, verify.rs check_struct/check_enum"
+    ensures: coverage.dialect = pipeline
+    ensures: coverage.ir_ops = "structured attrs with a declared key schema must be dictionaries of declared keys with required keys present; closed enums reject undeclared values"
+    ensures: coverage.ir_attrs = "pipeline_options keys deterministic/diagnostics, frontend, lowering_rule, layer/blend/compositing, fidelity.level enum, media_kind, structure_mode, package_kind open"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:structured_attrs_enforce_their_key_schema"
+}
+
+rule OpLevelVerifiersGuardIdReferences {
+    when: coverage.case_name = "core:op_verifiers"
+    requires: coverage.source_ref = "defs/*.td hasVerifier + verify.rs verify_op_hooks"
+    ensures: coverage.dialect = diagram
+    ensures: coverage.ir_ops = "ops carrying id references declare hasVerifier; an id reference never targets its own op; diagram.edge operand and source_id/target_id agree"
+    ensures: coverage.ir_attrs = "hasVerifier declared exactly on ops with *_id attrs; attrs without key schema may only decrease in number (ratchet)"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:op_verifiers_reject_self_reference_and_endpoint_disagreement"
+}
+
+rule RawBytesSurviveRoundTrips {
+    when: coverage.case_name = "core:bytes"
+    requires: coverage.source_ref = "crates/drawing-ir/src/{model,text,bitcode}.rs Attr::Bytes"
+    ensures: coverage.dialect = draw
+    ensures: coverage.ir_ops = "draw.image embedded bytes survive text and bitcode round trips unchanged"
+    ensures: coverage.ir_attrs = "bytes<lowercase hex> text form, bitcode tag 9, FORMAT_VERSION 2 with min_read 1, never equal to Str"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:bytes_attr_roundtrips_and_stays_distinct_from_str"
 }

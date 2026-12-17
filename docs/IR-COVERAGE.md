@@ -1,7 +1,7 @@
 # Drawing IR 覆盖论证与验证
 
 > 结论：`crates/drawing-ir` 的 TableGen 方言（`plan/diagram/layout/draw/pptx/sysml/opm/
-> penrose/paperdraw/pipeline/layer`，98 ops / 95 named types / 122 named attrs）可以编码
+> penrose/paperdraw/pipeline/layer`，98 ops / 95 named types / 126 named attrs）可以编码
 > 当前本地生态中各类 text2graph / 建模 / PPT 绘图的**全部语义内容**，以及统一流水线
 > 与图层管理本身。本文件给出逐类映射论证与自动化验证入口；
 > 验证测试见 `crates/drawing-ir/tests/coverage.rs` 与 `tests/roundtrip.rs`。
@@ -11,8 +11,9 @@
 每个覆盖样例都走同一条闭合验证链：
 
 1. 构造 IR `Module`（全部通过 schema 定义的类型/属性/operand 表达）；
-2. `verify_module`：检查未知 op、SSA value 定义/类型、operand/result 数量与类型约束、
-   必需属性、未知属性（除 `discardable.*`）、二元/结构化属性值、region 数量；
+2. `verify_module`：检查未知 op、SSA value 定义顺序与 region 作用域、按位置的
+   operand/result 类型约束、必需属性、未知属性（除 `discardable.*`）、属性值种类、
+   结构化属性的键 schema、枚举值、递归的非有限浮点、region 数量，以及 op 级 verifier；
 3. `print_generic` -> `parse_generic` -> 再 verify，断言 canonical 文本 round-trip；
 4. `encode_bitcode` -> `decode_bitcode`，断言结构完全相等（LLVM-bitstream 风格容器）；
 5. `semantic_hash` 对文本与解码结果一致。
@@ -22,6 +23,15 @@
 | 测试 | 范围 |
 |---|---|
 | `roundtrip.rs: tablegen_schema_registry_is_generated` | generated schema 有 98 ops；关键 dialect/type/attr 可查 |
+| `roundtrip.rs: verifier_checks_port_types_positionally` | 端口约束按位置检查（并集成员不够） |
+| `roundtrip.rs: verifier_enforces_definition_before_use` | 定义先于使用 |
+| `roundtrip.rs: verifier_scopes_values_to_enclosing_regions` | region 内定义不外泄 |
+| `roundtrip.rs: verifier_rejects_nested_non_finite_floats` | 数组/字典内的 NaN/Inf |
+| `roundtrip.rs: bytes_attr_roundtrips_and_stays_distinct_from_str` | `Attr::Bytes` 文本/bitcode roundtrip，与 Str 严格区分 |
+| `roundtrip.rs: structured_attrs_enforce_their_key_schema` | 键 schema：未声明键、缺必需键、键值种类、开放结构体、枚举键 |
+| `roundtrip.rs: enum_attrs_reject_undeclared_values` | 封闭/开放枚举 |
+| `roundtrip.rs: op_verifiers_reject_self_reference_and_endpoint_disagreement` | op 级 verifier：自引用、edge 两套端点表示一致性 |
+| `roundtrip.rs: verifier_declarations_are_consistent_and_key_schemas_ratchet` | hasVerifier 声明一致性；未声明键 schema 的结构化属性数量只能减少 |
 | `coverage.rs: graphviz_dot_content_is_encodable` | DOT/cgraph 全部绘图要素 |
 | `coverage.rs: mermaid_all_23_kinds_are_encodable` | Mermaid 23 种图型逐一编码验证 |
 | `coverage.rs: plantuml_all_supported_kinds_are_encodable` | PlantUML FEATURES.md 全部行（含明确不支持项）逐一编码验证 |
@@ -161,6 +171,9 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 - 新类型/属性必须先加 `.td` 定义并重新生成 `schema_gen.rs`；`--check` 门禁防止 drift；
 - 语言私有/未知扩展只能通过已声明的结构化 `PayloadAttr/body` 或 `discardable.*` 携带，
   不允许绕过 schema 的任意字段；
+- **键 schema 覆盖度**：126 个命名属性中 23 个声明了键 schema 或枚举值（pipeline/layer
+  契约、fidelity、共享几何 point/size/box/canvas），其余 97 个结构化属性仍是宽松字典；
+  棘轮测试保证这个数字只能减少，新增 schema 时把上限调低；
 - **所有权方向策略**：容器层级（child → parent/page/document/owner）一律用
   `*_id` 字符串弱引用表达，禁止 operand 回边；关系/数据依赖（edge 的
   source/target 与 tail/head、layout/pipeline 的 `source` operand）保留 operand

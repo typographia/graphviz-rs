@@ -38,7 +38,10 @@ text / markup 前端          DiagramIR / GraphIR（语义绘图 IR）
 2. **engine 只回传几何**：`DiagramIR` + `EngineOptions` → `LayoutIR`；不接触 render/格式/主题解析。
 3. **render 只接收 laid-out IR**：`DrawIR`/`SceneIR` 或 `LayoutIR` → 目标字节/包；不依赖 parser/engine 内部类型。
 4. **同构 (isomorphism)**：不同 text2graph 前端共享语义 IR；不同布局引擎共享几何 IR；不同输出后端共享 `DrawIR`；PPT DrawingML 既是 render 后端也是（lossy）前端。
-5. **确定性/错误为值/无 panic**：沿用 `layout-core` contract 测试族的性质（有限性、确定性、非法输入、能力协商、无 panic）与 diagram-port 的错误行/列结构化输出。
+5. **verifier fail-closed**：端口按位置检查、定义先于使用且受 region 作用域约束、结构化属性
+   按从 TableGen 生成的键 schema 逐键校验、枚举拒绝未声明值、携带 id 引用的 op 运行 op 级
+   检查；未通过 verify 的 IR 不能编码。
+6. **确定性/错误为值/无 panic**：沿用 `layout-core` contract 测试族的性质（有限性、确定性、非法输入、能力协商、无 panic）与 diagram-port 的错误行/列结构化输出。
 
 ## 2. IR 层次
 
