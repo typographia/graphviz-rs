@@ -5,6 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 cargo test -p drawing-ir
+cargo run -q -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td --out crates/drawing-ir/src/schema_gen.rs --check
 if command -v llvm-tblgen >/dev/null 2>&1; then
   cargo run -p drawing-ir-tblgen -- \
     --td crates/drawing-ir/defs/ir.td \
@@ -15,6 +16,13 @@ fi
 if command -v allium >/dev/null 2>&1; then
   allium check crates/drawing-ir/specs
   allium analyse crates/drawing-ir/specs
+  OPM_SPECS="${SRC_OPM_SPECS:-../../src.opm/specs}"
+  if [ -d "$OPM_SPECS" ]; then
+    allium check "$OPM_SPECS"
+    allium analyse "$OPM_SPECS"
+  else
+    echo "ir-schema: $OPM_SPECS not found; skipping src.opm Allium specs"
+  fi
 else
   echo "ir-schema: allium CLI not found; skipping Allium spec check"
 fi
