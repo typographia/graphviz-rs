@@ -6,6 +6,7 @@ pub mod constrained_majorization;
 pub mod constrained_majorization_ipsep;
 pub mod constraint;
 pub mod embed;
+#[cfg(not(target_family = "wasm"))]
 pub mod engine;
 pub mod kk;
 pub mod kkdist;

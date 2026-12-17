@@ -71,6 +71,7 @@ pub(crate) fn raw_stderr(text: &str) {
     let _ = std::io::stderr().write_all(&buf);
 }
 thread_local! { static FILEPATH: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) }; }
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn set_filepath(path: Option<&str>) {
     FILEPATH.with(|p| *p.borrow_mut() = path.map(str::to_string));
 }
@@ -111,6 +112,7 @@ pub fn take_max_error() -> bool {
     RENDER_ERROR.with(|e| e.replace(false))
 }
 thread_local! { static RENDER_ERROR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn begin_graph_epoch() {
     GRAPH_ONCE.with(|seen| seen.borrow_mut().clear());
 }

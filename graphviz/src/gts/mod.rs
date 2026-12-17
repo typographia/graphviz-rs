@@ -8,7 +8,9 @@ mod graphviz;
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use graphviz::delaunay_triangles;
-pub(crate) use graphviz::{delaunay_edges, mk_surface, ug_graph};
+#[cfg(not(target_family = "wasm"))]
+pub(crate) use graphviz::ug_graph;
+pub(crate) use graphviz::{delaunay_edges, mk_surface};
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {

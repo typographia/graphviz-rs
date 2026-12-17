@@ -204,6 +204,7 @@ pub(crate) fn mk_surface(
     (faces, neigh)
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn remove_edge(graph: &mut [Vec<usize>], source: usize, dest: usize) {
     let mut i = 1usize;
     while i < graph[source].len() {
@@ -220,6 +221,7 @@ fn remove_edge(graph: &mut [Vec<usize>], source: usize, dest: usize) {
 }
 
 /// Graphviz `UG_graph()` (using GTS `delaunay_triangulation()` edges).
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn ug_graph(x: &[f64], y: &[f64]) -> Vec<Vec<usize>> {
     let n = x.len();
     if n == 0 {

@@ -125,7 +125,9 @@ bash cross-validate/ci.sh               # the whole CI chain, cached
 
 `ci.sh` chains the cached reference build, golden regeneration, the full test
 suite (debug + release + web), and the wasm builds with their artifact sizes
-logged (the M3 milestone sets the size budget; no threshold is enforced yet).
+enforced against the 2,000,000-byte release budget.  The wasm/web build
+compiles only the dot/nop engines and canon/dot/gv/svg/plain devices its API
+exposes; the native build retains every engine and output format.
 
 ### The ε baseline
 

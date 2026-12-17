@@ -57,11 +57,11 @@ else
   log "wasm build (wasm32-unknown-unknown)"
   (cd "$ROOT" && cargo build -p graphviz-rs-web --target wasm32-unknown-unknown)
   (cd "$ROOT" && cargo build -p graphviz-rs-web --release --target wasm32-unknown-unknown)
-  log "wasm artifact sizes (budget: WASM_BUDGET, default 2 621 440 bytes)"
+  log "wasm artifact sizes (budget: WASM_BUDGET, default 2 000 000 bytes)"
   find "$ROOT/target/wasm32-unknown-unknown" -name '*.wasm' -printf '%10s  %p\n' | sort -k2
   # The release wasm is the shipped artifact; the debug build is not bounded
   # (it carries DWARF).  1.0.0 ships 2 127 484 bytes.
-  WASM_BUDGET="${WASM_BUDGET:-2621440}"
+  WASM_BUDGET="${WASM_BUDGET:-2000000}"
   WASM_REL="$ROOT/target/wasm32-unknown-unknown/release/graphviz_rs_web.wasm"
   if [ -f "$WASM_REL" ]; then
     WASM_SIZE="$(stat -c %s "$WASM_REL")"

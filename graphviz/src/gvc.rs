@@ -48,18 +48,49 @@ impl Engine {
             Engine::Nop2 => "nop2",
         }
     }
-    fn plugin(self) -> &'static dyn LayoutEngine {
+    fn plugin(self) -> Option<&'static dyn LayoutEngine> {
         match self {
-            Engine::Dot => &DOT_PLUGIN,
-            Engine::Nop1 => &NOP1_PLUGIN,
-            Engine::Nop2 => &NOP2_PLUGIN,
-            Engine::Neato => &NEATO_PLUGIN,
-            Engine::Fdp => &FDP_PLUGIN,
-            Engine::Sfdp => &SFDP_PLUGIN,
-            Engine::Twopi => &TWOPI_PLUGIN,
-            Engine::Circo => &CIRCO_PLUGIN,
-            Engine::Osage => &OSAGE_PLUGIN,
-            Engine::Patchwork => &PATCHWORK_PLUGIN,
+            Engine::Dot => Some(&DOT_PLUGIN),
+            Engine::Nop1 => Some(&NOP1_PLUGIN),
+            Engine::Nop2 => Some(&NOP2_PLUGIN),
+            #[cfg(not(target_family = "wasm"))]
+            Engine::Neato => Some(&NEATO_PLUGIN),
+            #[cfg(not(target_family = "wasm"))]
+            Engine::Fdp => Some(&FDP_PLUGIN),
+            #[cfg(not(target_family = "wasm"))]
+            Engine::Sfdp => Some(&SFDP_PLUGIN),
+            #[cfg(not(target_family = "wasm"))]
+            Engine::Twopi => Some(&TWOPI_PLUGIN),
+            #[cfg(not(target_family = "wasm"))]
+            Engine::Circo => Some(&CIRCO_PLUGIN),
+            #[cfg(not(target_family = "wasm"))]
+            Engine::Osage => Some(&OSAGE_PLUGIN),
+            #[cfg(not(target_family = "wasm"))]
+            Engine::Patchwork => Some(&PATCHWORK_PLUGIN),
+            // The wasm/web component exposes only the dot and nop engines;
+            // the other match arms are compiled out so LTO can discard
+            // their layout implementations.
+            #[cfg(target_family = "wasm")]
+            Engine::Neato
+            | Engine::Fdp
+            | Engine::Sfdp
+            | Engine::Twopi
+            | Engine::Circo
+            | Engine::Osage
+            | Engine::Patchwork => None,
+        }
+    }
+    fn layout_graph(self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        if self != Engine::Dot {
+            g.layout.nop_level = match self {
+                Engine::Nop1 => 1,
+                Engine::Nop2 => 2,
+                _ => 0,
+            };
+        }
+        match self.plugin() {
+            Some(plugin) => plugin.layout(g, ctx),
+            None => Err(LayoutFailure::Unimplemented(self.name())),
         }
     }
 }
@@ -298,19 +329,12 @@ pub struct Job {
 impl Job {
     pub fn layout(&self, g: &mut Graph) -> Result<(), LayoutFailure> {
         g.layout.charset = crate::common::shape::html::find_charset(g);
-        if self.engine != Engine::Dot {
-            g.layout.nop_level = match self.engine {
-                Engine::Nop1 => 1,
-                Engine::Nop2 => 2,
-                _ => 0,
-            };
-        }
         let mut ctx = LayoutCtx::default();
         ctx.concentrate = crate::common::map_bool(
             g.attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
                 .unwrap_or_default(),
         );
-        let result = self.engine.plugin().layout(g, &mut ctx);
+        let result = self.engine.layout_graph(g, &mut ctx);
         *self.diagnostics.borrow_mut() = std::mem::take(&mut ctx.diagnostics);
         result
     }
@@ -322,19 +346,23 @@ impl Job {
                 true,
                 false,
             ),
+            #[cfg(not(target_family = "wasm"))]
             Format::Fig => (
                 Some(crate::rich::color::FIG_KNOWN_COLORS),
                 crate::rich::color::ColorKind::RgbaByte,
                 false,
                 false,
             ),
+            #[cfg(not(target_family = "wasm"))]
             Format::Pov => (
                 Some(crate::rich::color::POV_KNOWN_COLORS),
                 crate::rich::color::ColorKind::RgbaByte,
                 true,
                 true,
             ),
+            #[cfg(not(target_family = "wasm"))]
             Format::Tk => (None, crate::rich::color::ColorKind::String, false, true),
+            #[cfg(not(target_family = "wasm"))]
             Format::Pic => (
                 None,
                 crate::rich::color::ColorKind::HsvaDouble,
@@ -347,10 +375,9 @@ impl Job {
         crate::rich::color::set_device_truecolor(truecolor);
         crate::rich::color::set_device_no_white_bg(no_white_bg);
         crate::rich::set_device_pad(match self.format {
-            Format::Svg
-            | Format::SvgInline
-            | Format::Svgz
-            | Format::Cmap
+            Format::Svg | Format::SvgInline | Format::Svgz => crate::rich::DEFAULT_PAD,
+            #[cfg(not(target_family = "wasm"))]
+            Format::Cmap
             | Format::Cmapx
             | Format::CmapxNp
             | Format::Imap
@@ -363,6 +390,7 @@ impl Job {
             _ => 0.0,
         });
         crate::rich::set_device_dpi(match self.format {
+            #[cfg(not(target_family = "wasm"))]
             Format::Cmap
             | Format::Cmapx
             | Format::CmapxNp
@@ -370,6 +398,7 @@ impl Job {
             | Format::ImapNp
             | Format::Ismap
             | Format::Tk => 96.0,
+            #[cfg(not(target_family = "wasm"))]
             Format::Fig => 1440.0,
             _ => crate::rich::DEFAULT_DPI,
         });
@@ -385,7 +414,7 @@ impl Job {
                 let published = crate::render::plain::publish_nop_geometry(g);
                 published?;
                 crate::render::plain::attach_attrs(g, self.y_invert);
-                crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
+                crate::common::cluster::undo_cluster_edges_emit(g);
                 write::Mode::Dot
             }
             Format::Svg | Format::SvgInline | Format::Svgz => {
@@ -401,20 +430,24 @@ impl Job {
                 write_raw(w, &self.emit_walk(g))?;
                 return self.plain_quiet(g, w, false);
             }
+            #[cfg(not(target_family = "wasm"))]
             Format::PlainExt => {
                 write_raw(w, &self.emit_walk(g))?;
                 return self.plain_quiet(g, w, true);
             }
+            #[cfg(not(target_family = "wasm"))]
             Format::Json0 => {
                 crate::render::plain::publish_nop_geometry(g)?;
                 crate::render::plain::attach_attrs(g, self.y_invert);
                 crate::rich::announce_layer_support(g);
                 return crate::render::json::render_json(g, w, false);
             }
+            #[cfg(not(target_family = "wasm"))]
             Format::DotJson => {
                 crate::rich::announce_layer_support(g);
                 return crate::render::json::render_json(g, w, false);
             }
+            #[cfg(not(target_family = "wasm"))]
             Format::Json => {
                 crate::render::plain::publish_nop_geometry(g)?;
                 crate::rich::layers::Layers::announce(g);
@@ -424,10 +457,12 @@ impl Job {
                 self.attach_xdot(g, None)?;
                 return crate::render::json::render_json(g, w, true);
             }
+            #[cfg(not(target_family = "wasm"))]
             Format::XdotJson => {
                 crate::rich::announce_layer_support(g);
                 return crate::render::json::render_json(g, w, true);
             }
+            #[cfg(not(target_family = "wasm"))]
             Format::Xdot | Format::Xdot12 | Format::Xdot14 => {
                 crate::render::plain::publish_nop_geometry(g)?;
                 let pinned = match self.format {
@@ -439,6 +474,7 @@ impl Job {
                 write_raw(w, &raw)?;
                 return write::agwrite_mode(g, w, write::Mode::Dot);
             }
+            #[cfg(not(target_family = "wasm"))]
             Format::Cmap
             | Format::Cmapx
             | Format::CmapxNp
@@ -466,6 +502,7 @@ impl Job {
                 };
                 return crate::render::map::render_map(g, &rich, fmt, w);
             }
+            #[cfg(not(target_family = "wasm"))]
             Format::Tk | Format::Fig | Format::Pic | Format::Pov => {
                 crate::render::plain::publish_nop_geometry(g)?;
                 let rich = if g.layout.nop_level == 0 {
@@ -500,18 +537,11 @@ impl Job {
                 }
                 return Ok(());
             }
-            Format::Other(_) => {
-                return Err(io::Error::other(format!(
-                    "output format \"{}\" is not implemented in this build \
-                     (implemented: canon, dot, gv, svg, svg_inline, plain, \
-                     plain-ext, json, json0, dot_json, xdot, xdot_json, \
-                     xdot1.2, xdot1.4, cmap, cmapx, cmapx_np, imap, imap_np, \
-                     ismap)",
-                    self.format.name()
-                )));
-            }
+            Format::Other(_) => return Err(format_not_implemented(&self.format)),
+            #[cfg(target_family = "wasm")]
+            _ => return Err(format_not_implemented(&self.format)),
         };
-        crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
+        crate::common::cluster::undo_cluster_edges_emit(g);
         write_raw(w, &self.emit_walk(g))?;
         write::agwrite_mode(g, w, mode)
     }
@@ -521,6 +551,7 @@ impl Job {
         crate::common::spline::suppress_arrow_warnings(prev);
         out
     }
+    #[cfg(not(target_family = "wasm"))]
     fn json_clone_pass(&self, g: &Graph) {
         if g.layout.nop_level == 0 {
             let _ = crate::rich::from_graph_post_dot(g, crate::rich::ImageTarget::Dot);
@@ -528,6 +559,7 @@ impl Job {
             let _ = crate::rich::from_graph_post_nop(g, crate::rich::ImageTarget::Dot, false);
         }
     }
+    #[cfg(not(target_family = "wasm"))]
     fn attach_xdot(&self, g: &mut Graph, pinned: Option<u16>) -> io::Result<Vec<String>> {
         let (version, version_s) = crate::render::xdot::version_for(g, pinned);
         let rich = if g.layout.nop_level == 0 {
@@ -566,6 +598,19 @@ impl Job {
         rich.raw_lines()
     }
 }
+fn format_not_implemented(format: &Format) -> io::Error {
+    #[cfg(target_family = "wasm")]
+    const IMPLEMENTED: &str = "canon, dot, gv, svg, svg_inline, plain";
+    #[cfg(not(target_family = "wasm"))]
+    const IMPLEMENTED: &str = "canon, dot, gv, svg, svg_inline, plain, plain-ext, json, \
+         json0, dot_json, xdot, xdot_json, xdot1.2, xdot1.4, cmap, cmapx, \
+         cmapx_np, imap, imap_np, ismap";
+    io::Error::other(format!(
+        "output format \"{}\" is not implemented in this build (implemented: {})",
+        format.name(),
+        IMPLEMENTED
+    ))
+}
 fn write_raw(w: &mut dyn io::Write, lines: &[String]) -> io::Result<()> {
     for line in lines {
         w.write_all(line.as_bytes())?;
@@ -574,22 +619,36 @@ fn write_raw(w: &mut dyn io::Write, lines: &[String]) -> io::Result<()> {
 }
 struct DotEngine;
 struct NopEngine(u8);
+#[cfg(not(target_family = "wasm"))]
 struct NeatoEngine;
+#[cfg(not(target_family = "wasm"))]
 struct PatchworkEngine;
+#[cfg(not(target_family = "wasm"))]
 struct OsageEngine;
+#[cfg(not(target_family = "wasm"))]
 struct TwopiEngine;
+#[cfg(not(target_family = "wasm"))]
 struct CircoEngine;
+#[cfg(not(target_family = "wasm"))]
 struct FdpEngine;
+#[cfg(not(target_family = "wasm"))]
 struct SfdpEngine;
 static DOT_PLUGIN: DotEngine = DotEngine;
 static NOP1_PLUGIN: NopEngine = NopEngine(1);
 static NOP2_PLUGIN: NopEngine = NopEngine(2);
+#[cfg(not(target_family = "wasm"))]
 static PATCHWORK_PLUGIN: PatchworkEngine = PatchworkEngine;
+#[cfg(not(target_family = "wasm"))]
 static OSAGE_PLUGIN: OsageEngine = OsageEngine;
+#[cfg(not(target_family = "wasm"))]
 static NEATO_PLUGIN: NeatoEngine = NeatoEngine;
+#[cfg(not(target_family = "wasm"))]
 static FDP_PLUGIN: FdpEngine = FdpEngine;
+#[cfg(not(target_family = "wasm"))]
 static SFDP_PLUGIN: SfdpEngine = SfdpEngine;
+#[cfg(not(target_family = "wasm"))]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
+#[cfg(not(target_family = "wasm"))]
 static CIRCO_PLUGIN: CircoEngine = CircoEngine;
 impl LayoutEngine for DotEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
@@ -604,42 +663,49 @@ impl LayoutEngine for NopEngine {
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(not(target_family = "wasm"))]
 impl LayoutEngine for NeatoEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::neato_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(not(target_family = "wasm"))]
 impl LayoutEngine for PatchworkEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::patchwork::patchwork_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(not(target_family = "wasm"))]
 impl LayoutEngine for OsageEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::osage::osage_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(not(target_family = "wasm"))]
 impl LayoutEngine for FdpEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::fdp::fdp_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(not(target_family = "wasm"))]
 impl LayoutEngine for TwopiEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::twopi::twopi_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(not(target_family = "wasm"))]
 impl LayoutEngine for CircoEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::circo::circo_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(not(target_family = "wasm"))]
 impl LayoutEngine for SfdpEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::sfdp::sfdp_layout(g, ctx)
@@ -648,29 +714,10 @@ impl LayoutEngine for SfdpEngine {
 }
 pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
     g.layout.charset = crate::common::shape::html::find_charset(g);
-    if engine != Engine::Dot {
-        g.layout.nop_level = match engine {
-            Engine::Nop1 => 1,
-            Engine::Nop2 => 2,
-            _ => 0,
-        };
-    }
     let mut ctx = LayoutCtx::default();
     ctx.concentrate = crate::common::map_bool(
         g.attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
             .unwrap_or_default(),
     );
-    let plugin: &dyn LayoutEngine = match engine {
-        Engine::Dot => &DOT_PLUGIN,
-        Engine::Nop1 => &NOP1_PLUGIN,
-        Engine::Nop2 => &NOP2_PLUGIN,
-        Engine::Patchwork => &PATCHWORK_PLUGIN,
-        Engine::Osage => &OSAGE_PLUGIN,
-        Engine::Twopi => &TWOPI_PLUGIN,
-        Engine::Neato => &NEATO_PLUGIN,
-        Engine::Circo => &CIRCO_PLUGIN,
-        Engine::Fdp => &FDP_PLUGIN,
-        Engine::Sfdp => &SFDP_PLUGIN,
-    };
-    plugin.layout(g, &mut ctx)
+    engine.layout_graph(g, &mut ctx)
 }

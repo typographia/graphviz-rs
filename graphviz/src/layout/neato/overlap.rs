@@ -4,7 +4,7 @@ use crate::common::rng::GlibcRand;
 #[cfg(not(target_family = "wasm"))]
 pub(crate) use crate::gts::delaunay_triangles;
 pub(crate) use crate::gts::mk_surface;
-use crate::layout::sfdp::postprocess::{Smoother, stress_smoother_smooth};
+use crate::layout::sfdp::smoother::{Smoother, stress_smoother_smooth};
 use crate::layout::sfdp::sparse::{Matrix, distance};
 use std::collections::BTreeSet;
 const MACHINEACC: f64 = 1.0e-16;
@@ -281,6 +281,7 @@ pub(crate) fn call_tri(m: usize, x: &[f64]) -> Matrix {
     }
     out
 }
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn call_tri2(m: usize, dim: usize, xx: &[f64]) -> Matrix {
     let xs: Vec<f64> = (0..m).map(|i| xx[i * dim]).collect();
     let ys: Vec<f64> = (0..m).map(|i| xx[i * dim + 1]).collect();

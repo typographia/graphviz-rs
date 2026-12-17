@@ -1,17 +1,27 @@
 //! Render-path helpers shared by the output formats.
+//! The wasm/web build exposes canon, dot/gv, svg and plain; the other output
+//! devices are native-only.
+#[cfg(not(target_family = "wasm"))]
 pub mod devfmt;
+#[cfg(not(target_family = "wasm"))]
 pub mod fig;
 pub mod fmt;
+#[cfg(not(target_family = "wasm"))]
 pub mod json;
+#[cfg(not(target_family = "wasm"))]
 pub mod map;
+#[cfg(not(target_family = "wasm"))]
 pub mod pic;
 pub mod plain;
+#[cfg(not(target_family = "wasm"))]
 pub mod pov;
 pub mod svg;
-#[cfg(feature = "svgz")]
+#[cfg(all(feature = "svgz", not(target_family = "wasm")))]
 pub mod svgz;
+#[cfg(not(target_family = "wasm"))]
 pub mod tk;
 pub mod xdot;
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn bezier_at(v: &[(f64, f64); 4], t: f64) -> (f64, f64) {
     let mut vtemp = [[(0.0, 0.0); 4]; 4];
     vtemp[0].copy_from_slice(&v[..4]);
