@@ -894,6 +894,42 @@ pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), L
         });
     }
     set_if_absent(g, "rankdir", direction);
+    // port_constraints: free (default) or fixed_side.  fixed_side requires
+    // every edge endpoint to name a port side (compass point, optionally
+    // preceded by a record field); missing or malformed ports abort.
+    let port_mode = g
+        .attr(&[], AC::Graph, "port_constraints")
+        .unwrap_or("free")
+        .to_ascii_lowercase();
+    if !matches!(port_mode.as_str(), "free" | "fixed_side") {
+        return Err(LayoutFailure::Aborted {
+            message: format!(
+                "layered port_constraints '{port_mode}' is not one of free, fixed_side"
+            )
+            .into(),
+            anchor: "layout/layered",
+        });
+    }
+    if port_mode == "fixed_side" {
+        const SIDES: [&str; 8] = ["n", "ne", "e", "se", "s", "sw", "w", "nw"];
+        for (ei, e) in g.edges.iter().enumerate() {
+            for attr in ["tailport", "headport"] {
+                let raw = e.attrs.get(attr).unwrap_or("");
+                let side = raw.rsplit(':').next().unwrap_or("");
+                if raw.is_empty() || !SIDES.contains(&side.to_ascii_lowercase().as_str()) {
+                    let tail = g.node(e.tail).name.clone();
+                    let head = g.node(e.head).name.clone();
+                    return Err(LayoutFailure::Aborted {
+                        message: format!(
+                            "layered fixed_side: edge {ei} ({tail} -> {head}) needs a valid {attr} (compass side), got '{raw}'"
+                        )
+                        .into(),
+                        anchor: "layout/layered",
+                    });
+                }
+            }
+        }
+    }
     let pt = crate::common::shape::POINTS_PER_INCH;
     for (option, dot_attr, dflt) in [
         ("spacing_node_node", "nodesep", 20.0),

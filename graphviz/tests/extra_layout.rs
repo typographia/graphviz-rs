@@ -491,7 +491,8 @@ fn layered_engine_maps_direction_and_spacing() {
             "direction",
             "spacing_node_node",
             "spacing_layer_layer",
-            "spacing_edge_node"
+            "spacing_edge_node",
+            "port_constraints"
         ]
     );
     assert_eq!(alg.provider, "layout-layered");
@@ -502,4 +503,35 @@ fn layered_engine_maps_direction_and_spacing() {
         other => format!("{other:?}"),
     };
     assert!(msg.contains("not one of TB, BT, LR, RL"), "{msg}");
+}
+
+#[cfg(feature = "layout-layered")]
+#[test]
+fn layered_port_constraints_fixed_side_requires_edge_sides() {
+    let mut ok =
+        parse_dot("digraph L { port_constraints=fixed_side; a -> b [tailport=ne, headport=sw] }")
+            .unwrap();
+    gvc::layout(&mut ok, Engine::Layered).expect("named sides accepted");
+    let mut field = parse_dot(
+        r#"digraph L { port_constraints=fixed_side; a -> b [tailport="f0:n", headport="f1:s"] }"#,
+    )
+    .unwrap();
+    gvc::layout(&mut field, Engine::Layered).expect("record field + side accepted");
+    let msg = |source: &str| {
+        let mut g = parse_dot(source).unwrap();
+        match gvc::layout(&mut g, Engine::Layered).expect_err("rejected") {
+            gvc::LayoutFailure::Aborted { message, .. } => message.to_string(),
+            other => format!("{other:?}"),
+        }
+    };
+    let missing = msg("digraph L { port_constraints=fixed_side; a -> b }");
+    assert!(missing.contains("needs a valid tailport"), "{missing}");
+    let bogus =
+        msg("digraph L { port_constraints=fixed_side; a -> b [tailport=n, headport=sideways] }");
+    assert!(bogus.contains("needs a valid headport"), "{bogus}");
+    let mode = msg("digraph L { port_constraints=fixed_order; a -> b }");
+    assert!(mode.contains("not one of free, fixed_side"), "{mode}");
+    // free keeps ports optional.
+    let mut free = parse_dot("digraph L { a -> b }").unwrap();
+    gvc::layout(&mut free, Engine::Layered).expect("free ports optional");
 }
