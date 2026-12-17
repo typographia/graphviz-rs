@@ -1,20 +1,13 @@
 //! The engine contract (RULEBOOK §6, Ruling P25): one pluggable trait every
-//! The wasm/web build compiles only the engines its API exposes (dot and
-//! nop); the remaining layout engines are native-only.
-#[cfg(not(target_family = "wasm"))]
 pub(crate) mod circo;
 pub mod dot;
-#[cfg(not(target_family = "wasm"))]
 pub(crate) mod fdp;
 pub mod neato;
 pub mod nop;
-#[cfg(not(target_family = "wasm"))]
 pub(crate) mod osage;
-#[cfg(not(target_family = "wasm"))]
 pub(crate) mod patchwork;
 pub(crate) mod sfdp;
 pub mod support;
-#[cfg(not(target_family = "wasm"))]
 pub(crate) mod twopi;
 use crate::cgraph::model::Graph;
 use std::borrow::Cow;

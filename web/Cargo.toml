@@ -15,9 +15,7 @@ categories = ["wasm", "visualization"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-# The web API exposes only canon, dot, gv, svg (nop1/nop2) and plain, so it
-# opts out of the native CLI's svgz/flate2 default device.
-graphviz-rs = { path = "../graphviz", default-features = false }
+graphviz-rs = { path = "../graphviz" }
 wasm-bindgen = "0.2"
 
 [package.metadata.wasm-pack.profile.release]

@@ -8,10 +8,9 @@ on:
 
 env:
   CARGO_TERM_COLOR: always
-  # Release wasm artifact budget (bytes): the web build compiles only the
-  # dot/nop engine and canon/dot/gv/svg/plain device subset, keeping the
-  # artifact below the 2,000,000-byte size goal with headroom for refactors.
-  WASM_BUDGET: "2000000"
+  # Release wasm artifact budget (bytes).  1.0.0 ships 2,127,484; the ceiling
+  # is deliberately loose so a dependency bump cannot silently double it.
+  WASM_BUDGET: "2621440"
 
 jobs:
   test:

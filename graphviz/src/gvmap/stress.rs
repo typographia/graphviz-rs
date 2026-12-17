@@ -1,7 +1,7 @@
 //! `lib/sfdpgen/stress_model.c` — sparse stress-model smoothing used by
 //! gvmap's contiguity improvement.
 use crate::edgepaint::Rng;
-use crate::layout::sfdp::smoother::{Smoother, stress_smoother_smooth};
+use crate::layout::sfdp::postprocess::{Smoother, stress_smoother_smooth};
 use crate::layout::sfdp::sparse::{MatType, Matrix};
 fn distance(x: &[f64], dim: usize, i: usize, j: usize) -> f64 {
     let mut d = 0.0;
