@@ -6,15 +6,17 @@ use crate::common::strconv::c_strtol;
 use crate::layout::neato::adjust::{
     AdjustAttrs, AdjustData, AdjustMode, AdjustNode, DFLT_MARGIN, graph_adjust_mode, sep_factor,
 };
+use crate::layout::neato::elk_pack;
 use crate::layout::neato::force;
 use crate::layout::neato::grid;
 use crate::layout::neato::kk::{self, KkTables};
 use crate::layout::neato::sequence;
 use crate::layout::neato::state::{
-    self, InitKind, MODE_FORCEATLAS2, MODE_GRID, MODE_HIER, MODE_IPSEP, MODE_KK, MODE_LINLOG,
-    MODE_MAJOR, MODE_SEQUENCE, MODE_SGD, MODE_TREE, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH,
-    MODEL_SUBSET, NeatoState, Scope, graph_name, is_fixed, make_graph_data_scoped,
-    scan_graph_mode_scoped, scope_graph_display_name,
+    self, InitKind, MODE_ELK_BOX, MODE_ELK_FIXED, MODE_ELK_RANDOM, MODE_ELK_RECTANGLE_PACKING,
+    MODE_ELK_SPORE_COMPACTION, MODE_ELK_SPORE_OVERLAP, MODE_FORCEATLAS2, MODE_GRID, MODE_HIER,
+    MODE_IPSEP, MODE_KK, MODE_LINLOG, MODE_MAJOR, MODE_SEQUENCE, MODE_SGD, MODE_TREE,
+    MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope, graph_name,
+    is_fixed, make_graph_data_scoped, scan_graph_mode_scoped, scope_graph_display_name,
 };
 use crate::layout::neato::stress::{NodeView, OPT_SMART_INIT, stress_majorization_kd_mkernel};
 use crate::layout::neato::tree;
@@ -63,6 +65,53 @@ pub(crate) fn grid_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layo
     let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_GRID), overlap_default);
     streams.store();
     r
+}
+/// ELK packing engines (box, fixed, random, SPOrE overlap/compaction,
+/// rectangle packing): deterministic placement in the neato scaffold without
+/// component splitting.
+#[cfg(feature = "layout-elk-pack")]
+fn elk_pack_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), LayoutFailure> {
+    let overlap_default = match g.attr(&[], AttrCat::Graph, "overlap") {
+        Some(_) => None,
+        None => Some("true"),
+    };
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(mode), overlap_default);
+    streams.store();
+    r
+}
+#[cfg(feature = "layout-elk-pack")]
+pub(crate) fn elk_box_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    elk_pack_layout(g, ctx, MODE_ELK_BOX)
+}
+#[cfg(feature = "layout-elk-pack")]
+pub(crate) fn elk_fixed_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    elk_pack_layout(g, ctx, MODE_ELK_FIXED)
+}
+#[cfg(feature = "layout-elk-pack")]
+pub(crate) fn elk_random_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    elk_pack_layout(g, ctx, MODE_ELK_RANDOM)
+}
+#[cfg(feature = "layout-elk-pack")]
+pub(crate) fn elk_spore_overlap_layout(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    elk_pack_layout(g, ctx, MODE_ELK_SPORE_OVERLAP)
+}
+#[cfg(feature = "layout-elk-pack")]
+pub(crate) fn elk_spore_compaction_layout(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    elk_pack_layout(g, ctx, MODE_ELK_SPORE_COMPACTION)
+}
+#[cfg(feature = "layout-elk-pack")]
+pub(crate) fn elk_rectangle_packing_layout(
+    g: &mut Graph,
+    ctx: &mut LayoutCtx,
+) -> Result<(), LayoutFailure> {
+    elk_pack_layout(g, ctx, MODE_ELK_RECTANGLE_PACKING)
 }
 /// Layered engine (ELK-style): milestone 1 maps direction and spacing onto
 /// the dot layered pipeline; implemented in the dot module.
@@ -164,8 +213,17 @@ fn neato_layout_inner(
         // into connected components (and packing them) would break it.
         if pack < 0
             && layout_mode != MODE_KK
-            && layout_mode != MODE_GRID
-            && layout_mode != MODE_SEQUENCE
+            && !matches!(
+                layout_mode,
+                MODE_GRID
+                    | MODE_SEQUENCE
+                    | MODE_ELK_BOX
+                    | MODE_ELK_FIXED
+                    | MODE_ELK_RANDOM
+                    | MODE_ELK_SPORE_OVERLAP
+                    | MODE_ELK_SPORE_COMPACTION
+                    | MODE_ELK_RECTANGLE_PACKING
+            )
         {
             pack = CL_OFFSET;
         }
@@ -508,7 +566,15 @@ pub(crate) fn neato_layout_component(
             MODE_MAJOR => state::DFLT_ITERATIONS,
             MODE_SGD => 30,
             MODE_FORCEATLAS2 | MODE_LINLOG => late_int_graph(g, "iterations", 300, 0),
-            MODE_TREE | MODE_GRID | MODE_SEQUENCE => 1,
+            MODE_TREE
+            | MODE_GRID
+            | MODE_SEQUENCE
+            | MODE_ELK_BOX
+            | MODE_ELK_FIXED
+            | MODE_ELK_RANDOM
+            | MODE_ELK_SPORE_OVERLAP
+            | MODE_ELK_SPORE_COMPACTION
+            | MODE_ELK_RECTANGLE_PACKING => 1,
             _ => 100 * g.iter_local_nodes(&scope.path).count() as i32,
         },
     };
@@ -517,7 +583,21 @@ pub(crate) fn neato_layout_component(
     let n_g = scan.n_v;
     let nlist = scan.nlist;
     st.edge_dist = scan.edge_dist;
-    if maxiter < 0 || (n_g < 2 && !matches!(layout_mode, MODE_TREE | MODE_GRID | MODE_SEQUENCE)) {
+    if maxiter < 0
+        || (n_g < 2
+            && !matches!(
+                layout_mode,
+                MODE_TREE
+                    | MODE_GRID
+                    | MODE_SEQUENCE
+                    | MODE_ELK_BOX
+                    | MODE_ELK_FIXED
+                    | MODE_ELK_RANDOM
+                    | MODE_ELK_SPORE_OVERLAP
+                    | MODE_ELK_SPORE_COMPACTION
+                    | MODE_ELK_RECTANGLE_PACKING
+            ))
+    {
         return Ok(());
     }
     let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map_collect(|&n| st0.pos[n].clone());
@@ -554,6 +634,14 @@ pub(crate) fn neato_layout_component(
         MODE_TREE => tree::tidy_tree(g, &scope, &nlist, &mut pos_by_id)?,
         MODE_GRID => grid::grid_solve(g, &scope, &nlist, &mut pos_by_id)?,
         MODE_SEQUENCE => sequence::sequence_solve(g, tables, &nlist, &mut pos_by_id)?,
+        MODE_ELK_BOX
+        | MODE_ELK_FIXED
+        | MODE_ELK_RANDOM
+        | MODE_ELK_SPORE_OVERLAP
+        | MODE_ELK_SPORE_COMPACTION
+        | MODE_ELK_RECTANGLE_PACKING => {
+            elk_pack::solve(g, &scope, layout_mode, &nlist, &mut pos_by_id)?
+        }
         MODE_FORCEATLAS2 | MODE_LINLOG => force::solve(
             g,
             ctx,

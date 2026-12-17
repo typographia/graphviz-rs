@@ -6,6 +6,7 @@ pub mod compute_hierarchy;
 pub mod constrained_majorization;
 pub mod constrained_majorization_ipsep;
 pub mod constraint;
+pub mod elk_pack;
 pub mod embed;
 pub mod engine;
 pub mod force;
