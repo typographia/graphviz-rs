@@ -133,7 +133,7 @@ rule AttrKindsAreClassified {
     requires: coverage.source_ref = "defs/*.td EnumAttr/StructAttr/Attr, schema_gen::ATTRS shape, tests/roundtrip.rs opaque list"
     ensures: coverage.dialect = pipeline
     ensures: coverage.ir_ops = "every named attr kind is exactly one of a primitive, a reviewed opaque kind, a declared Enum or a declared Struct"
-    ensures: coverage.ir_attrs = "43 closed structs, 36 open structs, 7 closed enums, 18 open enums, 30 deliberately opaque structured attrs; closed enums declare values, StructAttrs declare keys"
+    ensures: coverage.ir_attrs = "43 closed structs, 36 open structs, 7 closed enums, 18 open enums, 24 deliberately opaque structured attrs; closed enums declare values, StructAttrs declare keys"
     ensures: coverage.schema_valid = true
     ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:verifier_declarations_are_consistent_and_every_attr_is_classified"
 }

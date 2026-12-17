@@ -172,15 +172,15 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 - 新类型/属性必须先加 `.td` 定义并重新生成 `schema_gen.rs`；`--check` 门禁防止 drift；
 - 语言私有/未知扩展只能通过已声明的结构化 `PayloadAttr/body` 或 `discardable.*` 携带，
   不允许绕过 schema 的任意字段；
-- **键 schema 覆盖度**：140 个命名属性全部归类：43 个封闭结构体（字段集由 IR 规范固定，
+- **键 schema 覆盖度**：134 个命名属性全部归类：43 个封闭结构体（字段集由 IR 规范固定，
   如 pipeline/layer 契约、fidelity、共享几何 point/size/box、penrose/paperdraw 记录）、
   36 个开放结构体（已知键有类型，未知键允许，如 geometry/style/payload/metadata）、
   25 个枚举（7 个封闭：`fidelity_level`、`media_kind`、`structure_mode`、`direction`、
   `visibility`、`spline_kind`、`opm.thing.kind`；其余 18 个是前端可扩展的开放词汇）。
-  剩下 30 个结构化属性（`category`、`state`、
+  剩下 24 个结构化属性（`category`、`state`、
   `color`、`requirement` 等）是**有意保持 opaque**：测试只把它们当作普通字符串使用，
   没有任何字典形态的用法可据以声明 schema。`verifier_declarations_are_consistent_and_every_attr_is_classified`
-  用具名清单钉住这 30 个，新增属性必须进入 schema 或显式加入清单。封闭/开放的取舍规则：
+  用具名清单钉住这 24 个，新增属性必须进入 schema 或显式加入清单。封闭/开放的取舍规则：
   字段集由 IR 规范固定才封闭，会随前端扩展的一律开放，避免把单一测试取样的键集误当成完整契约；
 - **所有权方向策略**：容器层级（child → parent/page/document/owner）一律用
   `*_id` 字符串弱引用表达，禁止 operand 回边；关系/数据依赖（edge 的

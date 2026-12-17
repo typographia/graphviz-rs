@@ -12,7 +12,6 @@ def SizeAttr : StructAttr<"size", [(key "width", "f64", 1), (key "height", "f64"
 def BoxAttr : StructAttr<"box", [(key "x", "f64", 1), (key "y", "f64", 1), (key "w", "f64", 1), (key "h", "f64", 1)]> { let summary = "axis-aligned bounding box (x, y, w, h)"; }
 def TransformAttr : StructAttr<"transform", [(key "mirror", "bool", 0), (key "rotate", "f64", 0)], open = 1> { let summary = "affine transform (translate/rotate/scale/mirror)"; }
 def CanvasAttr : StructAttr<"canvas", [(key "emu_per_px", "i64", 0), (key "height", "f64", 1), (key "unit", "str", 1), (key "viewBox", "str", 0), (key "width", "f64", 1)], open = 1> { let summary = "viewBox + physical size + unit (px/pt/emu); open: frontends may add viewBox/page attributes"; }
-def ColorAttr : Attr<"color"> { let summary = "color token or RGBA"; }
 def FillAttr : StructAttr<"fill", [(key "kind", "str", 0), (key "stops", "list", 0)], open = 1> { let summary = "solid/gradient/pattern fill"; }
 def StrokeAttr : StructAttr<"stroke", [(key "color", "str", 0), (key "width", "f64", 0)], open = 1> { let summary = "stroke paint/width/dash/cap/join/arrows"; }
 def FontAttr : StructAttr<"font", [(key "fallback", "str", 0), (key "family", "str", 0)], open = 1> { let summary = "font stack/roles/sizes/fallback"; }
@@ -25,7 +24,6 @@ def MetadataAttr : StructAttr<"metadata", [(key "URL", "str", 0), (key "bbox", "
 def ProvenanceAttr : StructAttr<"provenance", [(key "file", "str", 0), (key "line", "i64", 0), (key "col", "i64", 0), (key "frontend", "str", 0), (key "input", "str", 0), (key "command", "str", 0), (key "tool", "str", 0)], open = 1> { let summary = "where a value came from: source file/line/col and frontend id for parsed content; input artifact, command and tool version for pipeline stages (open: dialects may add keys)"; }
 def BindingAttr : StructAttr<"binding", [(key "kind", "str", 0), (key "required", "bool", 0), (key "target", "str", 0)]> { let summary = "PlanIR binding kind/target/required"; }
 def RelationshipsAttr : StructAttr<"relationships", [(key "order", "str", 0), (key "parent", "str", 0), (key "satisfy", "str", 0), (key "verify", "str", 0)], open = 1> { let summary = "semantic relationships: order/link/parent/membership/contrast/overlap"; }
-def ImageResourceAttr : Attr<"image_resource"> { let summary = "image resource row: path/dimensions/purpose/type/crop/acquire/status"; }
 def ThemeAttr : StructAttr<"theme", [(key "colors", "str", 0), (key "roles", "str", 0)], open = 1> { let summary = "theme color roles + typography/spacing anchors"; }
 def TypographyAttr : StructAttr<"typography", [(key "body", "str", 0), (key "roles", "str", 0), (key "title", "str", 0)], open = 1> { let summary = "font stack + size hierarchy anchors"; }
 def CropPolicyAttr : StructAttr<"crop_policy", [(key "policy", "str", 1)]> { let summary = "adaptive | no-crop"; }
@@ -38,7 +36,6 @@ def MotionAttr : StructAttr<"motion", [(key "autoplay", "bool", 0), (key "durati
 def NativeDataRefAttr : StructAttr<"native_data_ref", [(key "kind", "str", 0), (key "sidecar", "str", 0)]> { let summary = "chart/table/formula sidecar data reference"; }
 def FallbackHashAttr : StructAttr<"fallback_hash", [(key "sha256", "str", 1)]> { let summary = "canonical sha256 of the visible fallback subtree"; }
 def ConstraintAttr : StructAttr<"constraint", [(key "constraint", "str", 0), (key "minlen", "i64", 0), (key "overlap", "str", 0), (key "rank", "str", 0), (key "splines", "str", 0), (key "weight", "i64", 0)], open = 1> { let summary = "layout constraints (rank/constraint/weight/align/pin)"; }
-def DiagnosticAttr : Attr<"diagnostic"> { let summary = "diagnostic level/message/anchor"; }
 def LayoutOptionsAttr : StructAttr<"layout_options", [(key "nodesep", "f64", 0), (key "overlap", "str", 0), (key "rankdir", "str", 0), (key "ranksep", "f64", 0), (key "splines", "str", 0)], open = 1> { let summary = "engine options common denominator + engine_specific map"; }
 def SplineKindAttr : EnumAttr<"spline_kind", ["line", "polyline", "curved", "ortho", "spline"]> { let summary = "line/polyline/curved/ortho routing kind"; }
 
@@ -60,10 +57,8 @@ def TextKindAttr : EnumAttr<"text_kind", ["json", "yaml", "ebnf", "regex", "creo
 def EffectAttr : StructAttr<"effect", [(key "blur", "str", 0), (key "reflection", "str", 0), (key "shadow", "str", 0), (key "text_bake", "str", 0)], open = 1> { let summary = "shadow/glow/reflection/blur/filter/mask effects + BakeRequired policy"; }
 def HyperlinkAttr : StructAttr<"hyperlink", [(key "target", "str", 1), (key "text", "str", 0)], open = 1> { let summary = "hyperlink target (slide ref or URI) + label/anchor"; }
 def ClipAttr : StructAttr<"clip", [(key "bounds", "str", 0), (key "shape", "str", 0)]> { let summary = "clip path/region and shape clip"; }
-def GradientAttr : Attr<"gradient"> { let summary = "linear/radial gradient stops/angle/focus"; }
 def PatternAttr : StructAttr<"pattern", [(key "kind", "str", 1)]> { let summary = "pattern/hatch/tile fill"; }
 def LayerAttr : StructAttr<"layer", [(key "stack", "str", 0), (key "group", "str", 0), (key "role", "str", 0), (key "z", "i64", 0)]> { let summary = "per-primitive layer attribution; stack/group are id references into the LayerIR tree (weak symbol refs, no SSA operand edge); role is a soft fallback when no LayerIR tree exists"; }
-def UpgradeAttr : Attr<"upgrade"> { let summary = "typography/font upgrade reference (non-binding stack replacement)"; }
 def NoteAttr : Attr<"note"> { let summary = "speaker/annotator note and positioning"; }
 def CategoryAttr : Attr<"category"> { let summary = "category/classifier/section/group label"; }
 def TimingAttr : Attr<"timing"> { let summary = "timing diagram lanes/intervals/values/messages"; }
@@ -91,7 +86,6 @@ def ViewAttr : StructAttr<"view", [(key "filters", "list", 0), (key "kind", "str
 def ConnectionAttr : StructAttr<"connection", [(key "flow", "str", 0), (key "kind", "str", 0)], open = 1> { let summary = "connection/interface/flow/allocation endpoints, ports and payload"; }
 def StateMachineAttr : StructAttr<"state_machine", [(key "final", "str", 0), (key "initial", "str", 0), (key "owner", "str", 0)], open = 1> { let summary = "state machine/transition entry/do/exit/trigger/guard/effect"; }
 
-def OpmKindAttr : Attr<"opm_kind"> { let summary = "OPM thing/link kind (object/process; structural/procedural link)"; }
 def OpmAttributesAttr : Attr<"opm_attributes"> { let summary = "OPM essence/affiliation/perseverance/valueType/statesOpen/duration"; }
 def OpmStateMarkerAttr : Attr<"opm_state_marker"> { let summary = "OPM state markers (initial/final/default/successive/partial)"; }
 def OpmLinkModifiersAttr : StructAttr<"opm_link_modifiers", [(key "probability", "str", 0)], open = 1> { let summary = "OPM link modifiers (card/label/blabel/prob/where/path/cond/evt/not/bi/logic/duration)"; }

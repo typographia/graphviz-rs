@@ -610,17 +610,12 @@ fn verifier_declarations_are_consistent_and_every_attr_is_classified() {
         "architecture",
         "category",
         "class_member",
-        "color",
-        "diagnostic",
         "ebnf",
         "entity",
         "gitgraph",
-        "gradient",
-        "image_resource",
         "journey",
         "note",
         "opm_attributes",
-        "opm_kind",
         "opm_sentence",
         "opm_state_marker",
         "packet",
@@ -634,7 +629,6 @@ fn verifier_declarations_are_consistent_and_every_attr_is_classified() {
         "text_run",
         "timeline",
         "timing",
-        "upgrade",
     ];
     let mut unclassified = Vec::new();
     let mut schema_count = 0;
