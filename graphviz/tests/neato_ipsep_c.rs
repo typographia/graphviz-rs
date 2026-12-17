@@ -124,7 +124,7 @@ fn ipsep_cycle_error_crash_pin() {
         ref_err.contains("Cycle Error!"),
         "the reference's throw text, got {ref_err:?}"
     );
-    assert_eq!(ours.code, Some(101), "the port's named abort");
+    assert_eq!(ours.code, Some(1), "the port's named error");
     assert!(ours.stdout.is_empty(), "zero stdout on the abort");
     let err = String::from_utf8_lossy(&ours.stderr);
     assert!(
@@ -157,7 +157,7 @@ fn ipsep_cluster_component_crash_pin() {
             ref_err.contains("bitarray_set") && ref_err.contains("out of bounds access"),
             "the reference's assert text, got {ref_err:?}"
         );
-        assert_eq!(ours.code, Some(101), "the port's named abort for {src:?}");
+        assert_eq!(ours.code, Some(1), "the port's named error for {src:?}");
         assert!(
             ours.stdout.is_empty(),
             "zero stdout on the abort for {src:?}"

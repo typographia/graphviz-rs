@@ -238,8 +238,8 @@ fn p10_name_collision_crash_pin() {
     );
     assert_eq!(
         code(&ours),
-        101,
-        "the sanctioned rc-101 abort, got {}",
+        1,
+        "the port reports an error, got {}",
         code(&ours)
     );
     assert!(ours.stdout.is_empty(), "zero stdout on the abort");
@@ -263,7 +263,7 @@ fn p11_compound_ports_crash_pin() {
         ref_err.contains("gv_list_get_: Assertion `index < list.size"),
         "the live assert text, got {ref_err:?}"
     );
-    assert_eq!(code(&ours), 101, "the sanctioned rc-101 abort");
+    assert_eq!(code(&ours), 1, "the port reports an error");
     assert!(ours.stdout.is_empty(), "zero stdout on the abort");
     let our_err = String::from_utf8_lossy(&ours.stderr);
     assert!(

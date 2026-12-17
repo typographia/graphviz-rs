@@ -94,14 +94,14 @@ bash cross-validate/generate_corpus.sh  # generate corpus goldens -> cross-valid
 bash cross-validate/ci.sh               # full cached CI chain
 ```
 
-The unified runner sweeps the committed `corpus.list` through all five M0 modes (canon, dot, svg-nop1, svg-nop2, plain) against the reference. `canon`/`dot`/`plain` are compared byte-for-byte; SVG uses a structural comparator where structure tokens must match exactly and numeric slots tolerate ε. **The corpus runs at ε = 0**, and the deviation whitelist (`cross-validate/whitelist.toml`) is frozen empty: known divergences are either fixed or classified as reference defects (REF_NONDET / REF_EQUIV / crash-for-crash / DEV-004).
+The unified runner sweeps the committed `corpus.list` through all five M0 modes (canon, dot, svg-nop1, svg-nop2, plain) against the reference. `canon`/`dot`/`plain` are compared byte-for-byte; SVG uses a structural comparator where structure tokens must match exactly and numeric slots tolerate ε. **The corpus runs at ε = 0**, and the deviation whitelist (`cross-validate/whitelist.toml`) is frozen empty: known divergences are either fixed or classified as reference defects (REF_NONDET / REF_EQUIV / REF_CRASH_REPORTED / DEV-004).
 
 Release 1.1.0 battery summary:
 
 | Gate | Result |
 |---|---|
 | `sweep_formats.sh` dot, 24 formats × 100 files | 2,201 byte-identical + 100 REF_NONDET + 95 REF_EQUIV + 2 REF_TRUNCATED + 2 DEV-004, 0 failures |
-| `sweep_formats.sh` 10 engines × 5 formats | 4,985 / 5,000 + 5 crash-for-crash + 10 DEV-004, 0 failures |
+| `sweep_formats.sh` 10 engines × 5 formats | 4,985 / 5,000 + 5 reference-crash errors + 10 DEV-004, 0 failures |
 | `sweep_formats.sh` tk/fig/pic/pov | 300 / 400 + 100 REF_NONDET, 0 failures |
 | Tests | 524 debug (516 crate + 8 web) + 306 `--ignored`, clippy clean, wasm builds, `--no-default-features` builds |
 
@@ -127,10 +127,10 @@ Everything not listed here is byte-identical or fails loudly with a named error 
 - **PostScript**: `ps`, `ps2`, `eps` are registered formats but their render cores are not ported; they fail with `Error: output format "..." is not implemented in this build (...)`, exit 1 and zero stdout. With `-o file`, an empty `file` is left behind because C opens the output before rendering.
 - **`vt*` devices**: `vt`, `vt-24bit`, `vt-4up`, `vt-6up`, `vt-8up`, `vt-8up2` appear in the plugin list (and therefore in unknown-format messages), but their declared `cairo` renderer dependency is not an installed render type, so `-Tvt*` is rejected with `Format: "vt" not recognized...`. This mirrors the reference's `gvplugin_load` failure, not a missing port.
 - **`-v` verbose output**: the port prints the version banner only; C also dumps the loaded plugin registry (`Using layout: ...`, `Demand loading of plugins is disabled.` and the five plugin-category rows). Engines, formats and loaders are compiled in, so there is no runtime registry to dump. `-V` is byte-identical. `-?`/`--help` print C's usage block to stdout, differing only in the argv[0] program path.
-- **Reference crashes (CRASH_FOR_CRASH)**: where the reference dies silently by SIGSEGV (e.g. `twopi` on a single-node root graph), the port exits loudly with rc 101, empty stdout and a named abort message on stderr. These legs are compared by shape and counted as named passes, never byte-identical.
+- **Reference crashes are reported as errors (deliberate divergence)**: inputs where the reference C build dies by SIGSEGV/SIGABRT (undefined behavior or a live `assert`) are not crash-matched. graphviz-rs converts them into a normal error: exit 1, zero stdout, and a clean `Error: ...` line on stderr naming the C anchor, with no Rust panic output and no signal death. Examples: `twopi` with `root="x"` on a single-node graph, `osage -Gpackmode=aspect`, `patchwork` area overflow, `dot` `vspace` rank underflow, neato IPSEP cycle/cluster failures, fdp cluster-name/compound-port assertions, and `margin` values that overflow C's `gv_trim_zeros` buffer. These legs are tracked separately by the sweep as `REF_CRASH_REPORTED`, never as byte-identical output. See [docs/REFERENCE_CRASHES.md](docs/REFERENCE_CRASHES.md) for the full list.
 - **Allocator-dependent reference output (REF_NONDET)**: `tk` prints raw `%p` pointers in `-tags` (the sweep masks `0x...` tokens against the port's stable synthetic addresses); C `fdp` derives edges in pointer order and `IncVPSC::splitBlocks` iterates a pointer-ordered `std::set`, so changing malloc behavior (`GLIBC_TUNABLES`) moves the reference's own bytes. These legs are named passes, not port failures.
 - **Freed-memory reference output (DEV-004)**: for `-Tplain`/`-Tplain-ext` on `Latin1.gv` (a non-ASCII first quoted label), C prints freed-buffer garbage with a different result on every run; the port prints decoded text. Tracked as named DEV-004 skips.
-- **Global `-Glayout=` override**: injecting `-Glayout=...` on a graph whose subgraphs carry `layout=` attributes makes the port print `Warning: layout attribute is invalid except on the root graph` twice where the reference prints it once (see `graphviz/tests/nop_c.rs`). stdout is identical.
+- **Global `-Glayout=` override**: injecting `-Glayout=...` on a graph whose subgraphs carry `layout=` attributes makes the port print `Warning: layout attribute is invalid except on the root graph` twice where the reference prints it once (see `graphviz/tests/nop_c.rs`). stdout is identical. (Subgraph `layout=` never selects a layout engine in Graphviz or the port; only the root graph `layout` attribute, `-K`, or the executable name does.)
 
 Detailed probe counts and reports live under `docs/` and in the git history.
 

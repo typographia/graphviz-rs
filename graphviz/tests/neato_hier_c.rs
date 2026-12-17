@@ -116,7 +116,7 @@ fn hier_mode_empty_block_crash_pin() {
         ref_err.contains("gv_list_get_: Assertion `index < list.size"),
         "the live assert text, got {ref_err:?}"
     );
-    assert_eq!(ours.code, Some(101), "the sanctioned rc-101 abort");
+    assert_eq!(ours.code, Some(1), "the port reports a normal error");
     assert!(ours.stdout.is_empty(), "zero stdout on the abort");
     let our_err = String::from_utf8_lossy(&ours.stderr);
     assert!(

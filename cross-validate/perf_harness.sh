@@ -94,10 +94,9 @@ else
     ours_rc=0; "$HERE/../target/perf/dot" -K"$ENGINE" -Tsvg -o /dev/null "$f" >/dev/null 2>&1 || ours_rc=$?
     ref_rc=0;  taskset -c "$CORES" "$REF" -K"$ENGINE" -Tsvg -o /dev/null "$f" >/dev/null 2>&1 || ref_rc=$?
     if [ "$ours_rc" = "$ref_rc" ]; then continue; fi
-    # CRASH_FOR_CRASH parity (the sweep's named shape, A6/ruling-2 class):
-    # the reference dies silently (SIGABRT/SIGSEGV) at a C-side defect while
-    # the port takes the documented LOUD abort (rc 101) — both with empty
-    # stdout.  Anything else is a hard error.
+    # REF_CRASH_REPORTED (the sweep's named shape): the reference dies
+    # silently (SIGABRT/SIGSEGV) at a C-side defect while the port reports a
+    # normal error (rc 1) with empty stdout.  Anything else is a hard error.
     if [ "$ref_rc" -eq 134 ] || [ "$ref_rc" -eq 139 ]; then
       ref_out="$PERF/.pc_ref.$$"; ours_out="$PERF/.pc_ours.$$"
       taskset -c "$CORES" "$REF" -K"$ENGINE" -Tsvg -o "$ref_out" "$f" >/dev/null 2>&1 || true
@@ -105,8 +104,8 @@ else
       ro=$( [ -s "$ref_out" ] && echo nonempty || echo empty)
       oo=$( [ -s "$ours_out" ] && echo nonempty || echo empty)
       rm -f "$ref_out" "$ours_out"
-      if [ "$ro" = "empty" ] && [ "$oo" = "empty" ] && [ "$ours_rc" -eq 101 ]; then
-        echo "PASS  (CRASH_FOR_CRASH named shape: ref rc $ref_rc silent / port rc 101 loud): $(basename "$f")"
+      if [ "$ro" = "empty" ] && [ "$oo" = "empty" ] && [ "$ours_rc" -eq 1 ]; then
+        echo "PASS  (REF_CRASH_REPORTED named shape: ref rc $ref_rc silent / port rc 1 Error): $(basename "$f")"
         continue
       fi
     fi

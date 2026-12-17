@@ -752,7 +752,30 @@ fn layout_and_render(
     }
     reported
 }
+fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
+    if let Some(s) = payload.downcast_ref::<&str>() {
+        (*s).to_string()
+    } else if let Some(s) = payload.downcast_ref::<String>() {
+        s.clone()
+    } else {
+        "internal error".to_string()
+    }
+}
 pub fn run(argv: &[String]) -> i32 {
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_inner(argv)));
+    std::panic::set_hook(previous);
+    match result {
+        Ok(code) => code,
+        Err(payload) => {
+            let message = panic_message(payload.as_ref());
+            eprintln!("Error: {}", message.trim_end_matches('\n'));
+            1
+        }
+    }
+}
+fn run_inner(argv: &[String]) -> i32 {
     #[expect(
         clippy::disallowed_methods,
         reason = "C utils.c GV_FILE_PATH refusal is a one-shot CLI process-boundary check"

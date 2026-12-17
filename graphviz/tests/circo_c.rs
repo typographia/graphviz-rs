@@ -169,8 +169,8 @@ fn xlabel_center_int_range_gate_perf_mixed_m() {
     );
     assert_eq!(
         ours.status.code(),
-        Some(101),
-        "the port names the abort instead of reaching the layout"
+        Some(1),
+        "the port reports an error instead of reaching the layout"
     );
     let err = String::from_utf8_lossy(&ours.stderr);
     assert!(

@@ -171,8 +171,8 @@ fn vspace_rank_underflow_is_a_loud_defined_abort() {
     let p = run(env!("CARGO_BIN_EXE_dot").as_ref(), &["-Tplain"], SRC);
     assert_eq!(
         p.code,
-        Some(101),
-        "the port must abort at the named site (stderr: {:?})",
+        Some(1),
+        "the port must report an error at the named site (stderr: {:?})",
         String::from_utf8_lossy(&p.stderr),
     );
     assert!(p.stdout.is_empty(), "an abort writes no stdout");

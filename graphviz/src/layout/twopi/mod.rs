@@ -128,10 +128,19 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
                         crate::common::warn_stderr(&d.text);
                     }
                 }
-                panic!(
-                    "twopiinit.c:{} agxset(c, rootattr, \"1\") on the NULL circleLayout return (single-node component, no local root; reference exits SIGSEGV, rc 139)",
-                    if ncc == 1 { "112" } else { "134" }
-                );
+                let anchor = if ncc == 1 {
+                    "twopiinit.c:112"
+                } else {
+                    "twopiinit.c:134"
+                };
+                return Err(LayoutFailure::Aborted {
+                    message: std::borrow::Cow::Owned(format!(
+                        "twopi: cannot mark a root in a single-node component because circleLayout returned NULL ({} agxset(c, rootattr, \"1\") on NULL; reference would crash)
+",
+                        anchor
+                    )),
+                    anchor,
+                });
             };
             let _ = g.set_node_attr(cn, "root", "1");
         }
@@ -166,9 +175,13 @@ pub fn twopi_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFail
                     crate::common::warn_stderr(&d.text);
                 }
             }
-            panic!(
-                "twopiinit.c:151 + id.c:145 agnameof(ctr) on the NULL center (setRoot with every component single-node and no resolvable root; reference exits SIGSEGV, rc 139)"
-            );
+            return Err(LayoutFailure::Aborted {
+                message: std::borrow::Cow::Borrowed(
+                    "twopi: root node could not be resolved and the layout center is NULL (twopiinit.c:151 + id.c:145; reference would crash)
+",
+                ),
+                anchor: "twopiinit.c:151 + id.c:145",
+            });
         };
         let name = g.node(c).name.clone();
         g.set_attr(&[], AttrCat::Graph, "root", &name);

@@ -173,8 +173,8 @@ fn margin_huge_mid_fraction_is_a_loud_defined_abort() {
         );
         assert_eq!(
             got.code,
-            Some(101),
-            "port should abort loudly for {src:?}, got {:?}",
+            Some(1),
+            "port should report an error for {src:?}, got {:?}",
             got.code
         );
         assert_eq!(got.stdout.len(), 0, "port stdout must be empty for {src:?}");

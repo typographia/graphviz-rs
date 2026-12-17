@@ -120,11 +120,11 @@ fn single_node_root_crash_pin() {
         code(&theirs),
         139,
         "the reference stopped segfaulting on the single-node root; \
-         the crash-for-crash pin needs re-triaging"
+         the reference-crash pin needs re-triaging"
     );
     assert!(String::from_utf8_lossy(&theirs.stdout).is_empty());
     let ours = run_mine(&["-Ktwopi", "-Tcanon"], src.as_bytes());
-    assert_eq!(code(&ours), 101, "the port must abort loudly (rc 101)");
+    assert_eq!(code(&ours), 1, "the port reports an error (rc 1)");
     let err = String::from_utf8_lossy(&ours.stderr);
     assert!(
         err.contains("twopiinit.c:151") && err.contains("id.c:145"),
@@ -142,7 +142,7 @@ fn single_node_component_agxset_crash_pin() {
     let theirs = run_ref(&["-Ktwopi", "-Tcanon"], src.as_bytes());
     assert_eq!(code(&theirs), 139);
     let ours = run_mine(&["-Ktwopi", "-Tcanon"], src.as_bytes());
-    assert_eq!(code(&ours), 101);
+    assert_eq!(code(&ours), 1);
     let err = String::from_utf8_lossy(&ours.stderr);
     assert!(err.contains("twopiinit.c:112"), "{err}");
 }

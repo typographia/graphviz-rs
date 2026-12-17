@@ -70,7 +70,7 @@ fn packmode_aspect_is_a_loud_defined_abort() {
         "the reference's crash emits no stdout bytes"
     );
     let ours = run_mine(&["-Kosage", "-Tcanon", "-Gpackmode=aspect"], src.as_bytes());
-    assert_eq!(code(&ours), 101, "the port aborts loudly (rc 101)");
+    assert_eq!(code(&ours), 1, "the port reports an error (rc 1)");
     assert!(ours.stdout.is_empty(), "zero stdout on the abort");
     let err = String::from_utf8_lossy(&ours.stderr);
     assert!(

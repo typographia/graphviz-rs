@@ -81,16 +81,9 @@ pub(crate) fn filepath() -> Option<String> {
     FILEPATH.with(|p| p.borrow().clone())
 }
 pub(crate) fn c_unreachable(file: &str, line: u32) -> ! {
-    use std::io::Write as _;
-    let _ = std::io::stdout().flush();
-    let _ = writeln!(
-        std::io::stderr(),
-        "{file}:{line}: claimed unreachable code was reached"
-    );
-    std::process::abort()
+    panic!("{file}:{line}: claimed unreachable code was reached")
 }
 pub(crate) fn c_assert_fail(file: &str, line: u32, func: &str, expr: &str) -> ! {
-    use std::io::Write as _;
     let prog = std::env::args_os()
         .next()
         .map(|a| {
@@ -100,12 +93,7 @@ pub(crate) fn c_assert_fail(file: &str, line: u32, func: &str, expr: &str) -> ! 
                 .unwrap_or_else(|| "dot".to_string())
         })
         .unwrap_or_else(|| "dot".to_string());
-    let _ = std::io::stdout().flush();
-    let _ = writeln!(
-        std::io::stderr(),
-        "{prog}: {file}:{line}: {func}: Assertion `{expr}' failed."
-    );
-    std::process::abort()
+    panic!("{prog}: {file}:{line}: {func}: Assertion `{expr}' failed.")
 }
 pub fn bump_max_error() {
     RENDER_ERROR.with(|e| e.set(true));
