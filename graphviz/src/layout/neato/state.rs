@@ -58,6 +58,7 @@ pub const MODE_IPSEP: i32 = 3;
 pub const MODE_SGD: i32 = 4;
 pub const MODE_FORCEATLAS2: i32 = 5;
 pub const MODE_LINLOG: i32 = 6;
+pub const MODE_TREE: i32 = 7;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitKind {
     Self_,

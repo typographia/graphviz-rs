@@ -10,10 +10,12 @@ use crate::layout::neato::force;
 use crate::layout::neato::kk::{self, KkTables};
 use crate::layout::neato::state::{
     self, InitKind, MODE_FORCEATLAS2, MODE_HIER, MODE_IPSEP, MODE_KK, MODE_LINLOG, MODE_MAJOR,
-    MODE_SGD, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope,
-    graph_name, is_fixed, make_graph_data_scoped, scan_graph_mode_scoped, scope_graph_display_name,
+    MODE_SGD, MODE_TREE, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState,
+    Scope, graph_name, is_fixed, make_graph_data_scoped, scan_graph_mode_scoped,
+    scope_graph_display_name,
 };
 use crate::layout::neato::stress::{NodeView, OPT_SMART_INIT, stress_majorization_kd_mkernel};
+use crate::layout::neato::tree;
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
 type Pt = (f64, f64);
 const CC_PFX: &str = "_neato_cc";
@@ -33,7 +35,7 @@ impl ProcessStreams {
 }
 pub(crate) fn neato_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, None);
+    let r = neato_layout_inner(g, ctx, &mut streams, None, None);
     streams.store();
     r
 }
@@ -47,19 +49,34 @@ pub(crate) fn forceatlas2_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(
 pub(crate) fn linlog_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     force_layout(g, ctx, MODE_LINLOG)
 }
+/// Tidy tree engine (Buchheim-Juenger-Leipert): requires a tree input.
+#[cfg(feature = "layout-tree")]
+pub(crate) fn tree_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    // The tidy placement already separates subtrees by their contours;
+    // graphviz's `overlap=true` means no adjustment, so that is the default.
+    let overlap_default = match g.attr(&[], AttrCat::Graph, "overlap") {
+        Some(_) => None,
+        None => Some("true"),
+    };
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_TREE), overlap_default);
+    streams.store();
+    r
+}
 #[cfg(feature = "layout-force")]
 fn force_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), LayoutFailure> {
     // `prevent_overlap` is the registry option; overlap=false turns off the
     // engine's post-layout overlap removal, matching the neato `overlap`
     // attribute the rest of the scaffold reads.
-    if let Some(v) = g.attr(&[], AttrCat::Graph, "prevent_overlap")
-        && !crate::common::map_bool(v)
-        && g.attr(&[], AttrCat::Graph, "overlap").is_none()
-    {
-        g.set_attr(&[], AttrCat::Graph, "overlap", "false");
-    }
+    // `prevent_overlap` defaults to true, which is graphviz's `overlap=false`
+    // (run overlap removal); an explicit `overlap` graph attribute wins.
+    let prevent_overlap = match g.attr(&[], AttrCat::Graph, "prevent_overlap") {
+        Some(v) => crate::common::map_bool(v),
+        None => true,
+    };
+    let overlap_default = if prevent_overlap { "false" } else { "true" };
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(mode));
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(mode), Some(overlap_default));
     streams.store();
     r
 }
@@ -68,6 +85,7 @@ fn neato_layout_inner(
     ctx: &mut LayoutCtx,
     streams: &mut ProcessStreams,
     forced_mode: Option<i32>,
+    overlap_default: Option<&'static str>,
 ) -> Result<(), LayoutFailure> {
     crate::common::shape::text::note_graph_label_metrics(g);
     let no_translate = match g.attr(&[], AttrCat::Graph, "notranslate") {
@@ -91,7 +109,12 @@ fn neato_layout_inner(
     let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map_collect(|_| (0.0, 0.0));
     let layout_mode = forced_mode.unwrap_or_else(|| neato_mode(g, ctx));
     let mut sink: Vec<(DiagLevel, String)> = Vec::new();
-    let am = graph_adjust_mode(g, g.attr(&[], AttrCat::Graph, "overlap"), None, &mut sink);
+    let am = graph_adjust_mode(
+        g,
+        g.attr(&[], AttrCat::Graph, "overlap"),
+        overlap_default,
+        &mut sink,
+    );
     for (level, text) in sink {
         record_diag(ctx, level, text);
     }
@@ -441,6 +464,7 @@ pub(crate) fn neato_layout_component(
             MODE_MAJOR => state::DFLT_ITERATIONS,
             MODE_SGD => 30,
             MODE_FORCEATLAS2 | MODE_LINLOG => late_int_graph(g, "iterations", 300, 0),
+            MODE_TREE => 1,
             _ => 100 * g.iter_local_nodes(&scope.path).count() as i32,
         },
     };
@@ -483,6 +507,7 @@ pub(crate) fn neato_layout_component(
             &mut pins_by_id,
             st,
         )?,
+        MODE_TREE => tree::tidy_tree(g, &scope, &nlist, &mut pos_by_id)?,
         MODE_FORCEATLAS2 | MODE_LINLOG => force::solve(
             g,
             ctx,

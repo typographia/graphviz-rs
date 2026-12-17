@@ -233,7 +233,7 @@ def TreeAlgorithm : Algorithm<"tree", "tree", [],
     ["tree_input"],
     ["tree"],
     "layout-tree", 0> {
-  let summary = "tidy tree layout (Buchheim-Juenger-Leipert linear-time drawing); input must be a tree";
+  let summary = "tidy tree layout (subtree contours, variable node sizes); input must be a tree per component";
 }
 
 def LayeredAlgorithm : Algorithm<"layered", "layered", [],

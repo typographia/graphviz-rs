@@ -143,3 +143,112 @@ fn force_options_change_the_layout_and_bad_iterations_are_empty() {
     let scaled = run("scaling_ratio=8.0;");
     assert_ne!(base, scaled);
 }
+
+#[cfg(feature = "layout-tree")]
+#[test]
+fn tree_engine_lays_out_tidy_and_rejects_non_trees() {
+    let positions = |source: &str, engine: Engine| {
+        let mut g = parse_dot(source).expect("parse");
+        gvc::layout(&mut g, engine).expect("layout");
+        let mut out: Vec<(String, f64, f64, f64, f64)> = Vec::new();
+        for (id, node) in g.iter_nodes() {
+            let p = g.layout.pos[id].expect("placed");
+            out.push((
+                node.name.clone(),
+                p.0,
+                p.1,
+                g.node_attr(id, "width")
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .unwrap_or(0.75),
+                g.node_attr(id, "height")
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .unwrap_or(0.5),
+            ));
+        }
+        out
+    };
+
+    let bin = "digraph T { r -> a; r -> b; a -> c; a -> d; b -> e; b -> f }";
+    let pos = positions(bin, Engine::Tree);
+    let get = |name: &str| pos.iter().find(|p| p.0 == name).expect("node").clone();
+    let (c, d, e, f) = (get("c"), get("d"), get("e"), get("f"));
+    let (a, b, r) = (get("a"), get("b"), get("r"));
+    // Same depth shares one y; depth increases downward for TB.
+    assert_eq!(c.2, d.2);
+    assert_eq!(d.2, e.2);
+    assert_eq!(e.2, f.2);
+    assert!(r.2 > a.2 && a.2 > c.2);
+    assert_eq!(a.2, b.2);
+    // Positions are in points; leaves are separated by width (0.75in) +
+    // default sibling gap (20pt).
+    let min_sep = 0.75 * 72.0 + 20.0 - 1e-9;
+    assert!(
+        d.1 - c.1 >= min_sep,
+        "siblings overlap: {} < {min_sep}",
+        d.1 - c.1
+    );
+    assert!(e.1 - d.1 >= min_sep);
+    assert!(f.1 - e.1 >= min_sep);
+    // Parents are centered over their children's extent.
+    assert!(((a.1 - c.1) - (d.1 - a.1)).abs() < 1e-9, "a not centered");
+    assert!(((b.1 - e.1) - (f.1 - b.1)).abs() < 1e-9, "b not centered");
+    assert!(
+        ((r.1 - a.1) - (b.1 - r.1)).abs() < 1e-9,
+        "root not centered"
+    );
+
+    // Deterministic.
+    let again = positions(bin, Engine::Tree);
+    assert_eq!(pos, again);
+
+    // Directions: LR puts depth along x.
+    let lr = positions(
+        "digraph T { direction=LR; r -> a; r -> b; a -> c }",
+        Engine::Tree,
+    );
+    let lr_get = |name: &str| lr.iter().find(|p| p.0 == name).expect("node").clone();
+    assert!(lr_get("c").1 > lr_get("a").1 && lr_get("a").1 > lr_get("r").1);
+    assert_ne!(
+        lr_get("a").2,
+        lr_get("b").2,
+        "siblings spread along y in LR"
+    );
+
+    // Explicit root attribute.
+    let rooted = positions("digraph T { root=c; r -> a; a -> c }", Engine::Tree);
+    assert!(
+        rooted.iter().find(|p| p.0 == "c").unwrap().2
+            > rooted.iter().find(|p| p.0 == "r").unwrap().2
+    );
+
+    // Non-tree inputs are rejected with an explicit reason.
+    fn failure_message(e: gvc::LayoutFailure) -> String {
+        match e {
+            gvc::LayoutFailure::Aborted { message, .. } => message.to_string(),
+            other => format!("{other:?}"),
+        }
+    }
+    let mut cyc = parse_dot("digraph C { a -> b; b -> c; c -> a }").unwrap();
+    let msg =
+        failure_message(gvc::layout(&mut cyc, Engine::Tree).expect_err("cycle must be rejected"));
+    assert!(msg.contains("tree layout requires a tree input"), "{msg}");
+    // A disconnected forest is a tree per component: each component is laid
+    // out tidy and the components are packed without overlapping.
+    let forest = positions("digraph F { a -> b; c -> d }", Engine::Tree);
+    let f_get = |name: &str| forest.iter().find(|p| p.0 == name).expect("node").clone();
+    assert!(f_get("a").2 > f_get("b").2);
+    assert!(f_get("c").2 > f_get("d").2);
+    assert!(
+        (f_get("c").1 - f_get("a").1).abs() >= min_sep,
+        "components must not overlap"
+    );
+    // A diamond is a DAG but not a tree (a node has two parents).
+    let mut diamond = parse_dot("digraph D { a -> b; a -> c; b -> d; c -> d }").unwrap();
+    let msg = failure_message(
+        gvc::layout(&mut diamond, Engine::Tree).expect_err("diamond is not a tree"),
+    );
+    assert!(msg.contains("tree layout requires a tree input"), "{msg}");
+    let mut bad_dir = parse_dot("digraph D { direction=XX; a -> b }").unwrap();
+    let msg = failure_message(gvc::layout(&mut bad_dir, Engine::Tree).expect_err("bad direction"));
+    assert!(msg.contains("not one of TB, BT, LR, RL"), "{msg}");
+}

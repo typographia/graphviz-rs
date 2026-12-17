@@ -31,7 +31,7 @@ graphviz-rs 移植所对应的参考版本。
 | elk.layered、elk.force、elk.stress、elk.radial、elk.mrtree、elk.box、elk.fixed、elk.random、elk.spore-overlap、elk.spore-compaction、elk.rectangle-packing | 各自类别 | 未实现（参考 elkjs 0.12.0） | 开放 |
 | dagre（别名 sugiyama） | layered | 未实现（参考 dagre 3.1.1） | 开放 |
 | forceatlas2（别名 fa2）、linlog | force | graphviz-rs `layout-force`（已实现） | 封闭 |
-| tree | tree | graphviz-rs `layout-tree`（待补） | 封闭 |
+| tree | tree | graphviz-rs `layout-tree`（已实现） | 封闭 |
 | layered | layered | graphviz-rs `layout-layered`（待补） | 封闭 |
 | grid、sequence | grid、sequence | graphviz-rs `layout-structured`（待补，参考 d2 原仓库） | 封闭 |
 

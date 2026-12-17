@@ -29,5 +29,6 @@ pub mod solve;
 pub mod splines;
 pub mod state;
 pub mod stress;
+pub mod tree;
 pub mod voronoi;
 pub mod vpsc;
