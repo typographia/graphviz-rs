@@ -17,6 +17,7 @@ graphviz-rs 移植所对应的参考版本。
 | d2 | `~/src.note/cardnote/.refer-src/d2` | d2lang/d2 | Go | dagre、ELK（默认）、Tala、grid、sequence、near | 图语言及其布局适配层 |
 | layout-rs | `~/src.svg/layout` | nadavrot/layout 0.1.2 | Rust | 分层布局，带 BK 对齐 | DOT 解析加 SVG 输出的小型库 |
 | layout-core | `~/src.diagram-port/layout-core` | 本地仓库，无远端 | Rust | 无算法，只有接口 | d2-rs 与 dot2rust 共用的布局 IR、`LayoutEngine` trait 和契约测试 |
+| TALA | d2 参考仓内嵌：`~/src.note/cardnote/.refer-src/d2/d2layouts/d2talalayout`（上游 https://github.com/terrastruct/TALA ，介绍 https://d2lang.com/tour/tala/ 与 https://d2lang.com/blog/tala-is-open-source/） | terrastruct/TALA（已开源；d2 2026-09-20 快照内嵌完整引擎） | Go | 分层布局 + 装箱 + 可见图路由 + 标签放置，多随机种子择优（`tala-seeds`） | D2 的 TALA 布局引擎；约 420 个 Go 文件、10.8 万行（含测试），分 hierarchy、placement、packing、routing、labeling、quality 等内部包 |
 
 `d2` 在 `~/src.diagram-port/reference/d2` 另有一份检出。其余仓库只此一份。
 
@@ -29,6 +30,7 @@ graphviz-rs 移植所对应的参考版本。
 | dot、neato、fdp、sfdp、twopi、circo、osage、patchwork | layered、stress、force、multiscale、radial、circular、packing、treemap | graphviz-rs 对应 `layout-*` feature | 开放 |
 | nop1（别名 nop）、nop2 | routing | `core` | 开放 |
 | elk.layered、elk.force、elk.stress、elk.radial、elk.mrtree、elk.box、elk.fixed、elk.random、elk.spore-overlap、elk.spore-compaction、elk.rectangle-packing | 各自类别 | 未实现（参考 elkjs 0.12.0） | 开放 |
+| tala | layered | 未实现（参考 terrastruct/TALA，d2 原仓内嵌 `d2layouts/d2talalayout`） | 开放 |
 | dagre（别名 sugiyama） | layered | 未实现（参考 dagre 3.1.1） | 开放 |
 | forceatlas2（别名 fa2）、linlog | force | graphviz-rs `layout-force`（已实现） | 封闭 |
 | tree | tree | graphviz-rs `layout-tree`（已实现） | 封闭 |

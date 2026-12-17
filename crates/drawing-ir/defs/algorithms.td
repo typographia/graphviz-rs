@@ -201,6 +201,18 @@ def DagreAlgorithm : Algorithm<"dagre", "layered", ["sugiyama"],
   let summary = "dagre hierarchical layout (Sugiyama pipeline)";
 }
 
+// ---- TALA (terrastruct/TALA, open-sourced; vendored in d2 refer-src under
+// d2layouts/d2talalayout).  Reference entry only: not implemented yet.
+// Stages: hierarchy/ranking, placement, packing, visibility-graph routing,
+// labeling, multi-seed selection (tala-seeds).
+def TalaAlgorithm : Algorithm<"tala", "layered", [],
+    [(opt "tala-seeds", "str", "1,2,3")],
+    ["clusters", "ports", "edge_labels"],
+    ["layered", "ortho_routing", "label_placement"],
+    "", 1> {
+  let summary = "TALA (terrastruct/TALA): D2 layered layout engine with hierarchy ranking, placement, packing, visibility-graph routing, labeling and deterministic multi-seed selection; reference only, not implemented in graphviz-rs yet";
+}
+
 // ---- New algorithms implemented by graphviz-rs --------------------------
 // Closed option sets: these are exactly the options the engine reads.
 
