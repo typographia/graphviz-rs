@@ -6,11 +6,12 @@ use crate::common::strconv::c_strtol;
 use crate::layout::neato::adjust::{
     AdjustAttrs, AdjustData, AdjustMode, AdjustNode, DFLT_MARGIN, graph_adjust_mode, sep_factor,
 };
+use crate::layout::neato::force;
 use crate::layout::neato::kk::{self, KkTables};
 use crate::layout::neato::state::{
-    self, InitKind, MODE_HIER, MODE_IPSEP, MODE_KK, MODE_MAJOR, MODE_SGD, MODEL_CIRCUIT, MODEL_MDS,
-    MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope, graph_name, is_fixed, make_graph_data_scoped,
-    scan_graph_mode_scoped, scope_graph_display_name,
+    self, InitKind, MODE_FORCEATLAS2, MODE_HIER, MODE_IPSEP, MODE_KK, MODE_LINLOG, MODE_MAJOR,
+    MODE_SGD, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope,
+    graph_name, is_fixed, make_graph_data_scoped, scan_graph_mode_scoped, scope_graph_display_name,
 };
 use crate::layout::neato::stress::{NodeView, OPT_SMART_INIT, stress_majorization_kd_mkernel};
 use crate::layout::{DiagLevel, LayoutCtx, LayoutFailure};
@@ -18,7 +19,7 @@ type Pt = (f64, f64);
 const CC_PFX: &str = "_neato_cc";
 const CL_OFFSET: i32 = 8;
 pub(crate) struct ProcessStreams {
-    drand48: Lcg48,
+    pub(crate) drand48: Lcg48,
     rand: GlibcRand,
 }
 impl ProcessStreams {
@@ -32,7 +33,30 @@ impl ProcessStreams {
 }
 pub(crate) fn neato_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams);
+    let r = neato_layout_inner(g, ctx, &mut streams, None);
+    streams.store();
+    r
+}
+/// ForceAtlas2 engine: the neato scaffold with the ForceAtlas2 force model.
+pub(crate) fn forceatlas2_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    force_layout(g, ctx, MODE_FORCEATLAS2)
+}
+/// LinLog engine: the neato scaffold with the LinLog force model.
+pub(crate) fn linlog_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    force_layout(g, ctx, MODE_LINLOG)
+}
+fn force_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), LayoutFailure> {
+    // `prevent_overlap` is the registry option; overlap=false turns off the
+    // engine's post-layout overlap removal, matching the neato `overlap`
+    // attribute the rest of the scaffold reads.
+    if let Some(v) = g.attr(&[], AttrCat::Graph, "prevent_overlap")
+        && !crate::common::map_bool(v)
+        && g.attr(&[], AttrCat::Graph, "overlap").is_none()
+    {
+        g.set_attr(&[], AttrCat::Graph, "overlap", "false");
+    }
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(mode));
     streams.store();
     r
 }
@@ -40,6 +64,7 @@ fn neato_layout_inner(
     g: &mut Graph,
     ctx: &mut LayoutCtx,
     streams: &mut ProcessStreams,
+    forced_mode: Option<i32>,
 ) -> Result<(), LayoutFailure> {
     crate::common::shape::text::note_graph_label_metrics(g);
     let no_translate = match g.attr(&[], AttrCat::Graph, "notranslate") {
@@ -61,7 +86,7 @@ fn neato_layout_inner(
     }
     router_tables.init_edge_records(g, &mut ctx.diagnostics);
     let mut coords: Vec<Pt> = (0..g.iter_nodes().count()).map_collect(|_| (0.0, 0.0));
-    let layout_mode = neato_mode(g, ctx);
+    let layout_mode = forced_mode.unwrap_or_else(|| neato_mode(g, ctx));
     let mut sink: Vec<(DiagLevel, String)> = Vec::new();
     let am = graph_adjust_mode(g, g.attr(&[], AttrCat::Graph, "overlap"), None, &mut sink);
     for (level, text) in sink {
@@ -412,6 +437,7 @@ pub(crate) fn neato_layout_component(
         None => match layout_mode {
             MODE_MAJOR => state::DFLT_ITERATIONS,
             MODE_SGD => 30,
+            MODE_FORCEATLAS2 | MODE_LINLOG => late_int_graph(g, "iterations", 300, 0),
             _ => 100 * g.iter_local_nodes(&scope.path).count() as i32,
         },
     };
@@ -453,6 +479,18 @@ pub(crate) fn neato_layout_component(
             &mut pos_by_id,
             &mut pins_by_id,
             st,
+        )?,
+        MODE_FORCEATLAS2 | MODE_LINLOG => force::solve(
+            g,
+            ctx,
+            &scope,
+            layout_mode,
+            maxiter,
+            n_g,
+            &nlist,
+            &mut pos_by_id,
+            &mut pins_by_id,
+            streams,
         )?,
         _ => majorization(
             g,

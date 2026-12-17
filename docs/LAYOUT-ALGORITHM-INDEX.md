@@ -30,14 +30,16 @@ graphviz-rs 移植所对应的参考版本。
 | nop1（别名 nop）、nop2 | routing | `core` | 开放 |
 | elk.layered、elk.force、elk.stress、elk.radial、elk.mrtree、elk.box、elk.fixed、elk.random、elk.spore-overlap、elk.spore-compaction、elk.rectangle-packing | 各自类别 | 未实现（参考 elkjs 0.12.0） | 开放 |
 | dagre（别名 sugiyama） | layered | 未实现（参考 dagre 3.1.1） | 开放 |
-| forceatlas2（别名 fa2）、linlog | force | 待补 | 封闭 |
-| tree | tree | 待补 | 封闭 |
-| layered | layered | 待补 | 封闭 |
-| grid、sequence | grid、sequence | 待补（参考 d2 原仓库） | 封闭 |
+| forceatlas2（别名 fa2）、linlog | force | graphviz-rs `layout-force`（已实现） | 封闭 |
+| tree | tree | graphviz-rs `layout-tree`（待补） | 封闭 |
+| layered | layered | graphviz-rs `layout-layered`（待补） | 封闭 |
+| grid、sequence | grid、sequence | graphviz-rs `layout-structured`（待补，参考 d2 原仓库） | 封闭 |
 
 封闭指 `open = 0`：引擎实际会读的参数才登记，多写一个参数 verifier 就拒绝，避免上层写了引擎不认识的选项。开放是 graphviz、ELK、dagre 这类本身属性繁多的引擎。
 
 别名的用途是工具层查询（`schema_gen::algorithm("fa2")`），IR 里的 `engine` 值必须是规范名。
+
+graphviz-rs 新增的引擎都放在默认关闭的 feature 后面，不进 `full`，保证引擎列表输出与参考 Graphviz 逐字节一致。`graphviz/tests/extra_layout.rs` 检查两边一致：编进当前构建的引擎名必须出现在注册表里，注册表里 `provider` 非空的算法必须对应 Cargo.toml 里声明的 feature。
 
 ## 3. 常用布局算法
 

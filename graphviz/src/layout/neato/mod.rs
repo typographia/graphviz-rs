@@ -8,6 +8,7 @@ pub mod constrained_majorization_ipsep;
 pub mod constraint;
 pub mod embed;
 pub mod engine;
+pub mod force;
 pub mod kk;
 pub mod kkdist;
 pub mod kkutils;

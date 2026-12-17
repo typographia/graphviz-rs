@@ -17,6 +17,10 @@ pub enum Engine {
     Patchwork,
     Nop1,
     Nop2,
+    #[cfg(feature = "layout-force")]
+    ForceAtlas2,
+    #[cfg(feature = "layout-force")]
+    LinLog,
 }
 impl Engine {
     pub fn parse(name: &str) -> Option<Engine> {
@@ -31,6 +35,10 @@ impl Engine {
             "patchwork" => Some(Engine::Patchwork),
             "nop" | "nop1" => Some(Engine::Nop1),
             "nop2" => Some(Engine::Nop2),
+            #[cfg(feature = "layout-force")]
+            "forceatlas2" => Some(Engine::ForceAtlas2),
+            #[cfg(feature = "layout-force")]
+            "linlog" => Some(Engine::LinLog),
             _ => None,
         }
     }
@@ -46,6 +54,10 @@ impl Engine {
             Engine::Patchwork => "patchwork",
             Engine::Nop1 => "nop1",
             Engine::Nop2 => "nop2",
+            #[cfg(feature = "layout-force")]
+            Engine::ForceAtlas2 => "forceatlas2",
+            #[cfg(feature = "layout-force")]
+            Engine::LinLog => "linlog",
         }
     }
     pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
@@ -62,6 +74,10 @@ impl Engine {
             }
             Engine::Nop1 => Some(&NOP1_PLUGIN),
             Engine::Nop2 => Some(&NOP2_PLUGIN),
+            #[cfg(feature = "layout-force")]
+            Engine::ForceAtlas2 => Some(&FORCEATLAS2_PLUGIN),
+            #[cfg(feature = "layout-force")]
+            Engine::LinLog => Some(&LINLOG_PLUGIN),
             Engine::Neato => {
                 #[cfg(feature = "layout-neato")]
                 {
@@ -775,6 +791,10 @@ struct CircoEngine;
 struct FdpEngine;
 #[cfg(feature = "layout-sfdp")]
 struct SfdpEngine;
+#[cfg(feature = "layout-force")]
+struct ForceAtlas2Engine;
+#[cfg(feature = "layout-force")]
+struct LinLogEngine;
 #[cfg(feature = "layout-dot")]
 static DOT_PLUGIN: DotEngine = DotEngine;
 static NOP1_PLUGIN: NopEngine = NopEngine(1);
@@ -789,6 +809,10 @@ static NEATO_PLUGIN: NeatoEngine = NeatoEngine;
 static FDP_PLUGIN: FdpEngine = FdpEngine;
 #[cfg(feature = "layout-sfdp")]
 static SFDP_PLUGIN: SfdpEngine = SfdpEngine;
+#[cfg(feature = "layout-force")]
+static FORCEATLAS2_PLUGIN: ForceAtlas2Engine = ForceAtlas2Engine;
+#[cfg(feature = "layout-force")]
+static LINLOG_PLUGIN: LinLogEngine = LinLogEngine;
 #[cfg(feature = "layout-twopi")]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 #[cfg(feature = "layout-circo")]
@@ -825,6 +849,20 @@ impl LayoutEngine for PatchworkEngine {
 impl LayoutEngine for OsageEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::osage::osage_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-force")]
+impl LayoutEngine for ForceAtlas2Engine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::forceatlas2_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-force")]
+impl LayoutEngine for LinLogEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::linlog_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
