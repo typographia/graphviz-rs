@@ -48,7 +48,7 @@ impl Engine {
             Engine::Nop2 => "nop2",
         }
     }
-    fn plugin(self) -> &'static dyn LayoutEngine {
+    pub(crate) fn plugin(self) -> &'static dyn LayoutEngine {
         match self {
             Engine::Dot => &DOT_PLUGIN,
             Engine::Nop1 => &NOP1_PLUGIN,
@@ -294,23 +294,31 @@ pub struct Job {
     pub format: Format,
     pub diagnostics: RefCell<Diagnostics>,
     pub y_invert: bool,
+    pub subgraph_layouts: bool,
+}
+pub(crate) fn plugin_for(engine: Engine) -> &'static dyn LayoutEngine {
+    engine.plugin()
 }
 impl Job {
     pub fn layout(&self, g: &mut Graph) -> Result<(), LayoutFailure> {
-        g.layout.charset = crate::common::shape::html::find_charset(g);
-        if self.engine != Engine::Dot {
-            g.layout.nop_level = match self.engine {
-                Engine::Nop1 => 1,
-                Engine::Nop2 => 2,
-                _ => 0,
-            };
-        }
         let mut ctx = LayoutCtx::default();
-        ctx.concentrate = crate::common::map_bool(
-            g.attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
-                .unwrap_or_default(),
-        );
-        let result = self.engine.plugin().layout(g, &mut ctx);
+        let result = if self.subgraph_layouts {
+            crate::layout::subgraph::layout_with_overrides(g, self.engine, &mut ctx)
+        } else {
+            g.layout.charset = crate::common::shape::html::find_charset(g);
+            if self.engine != Engine::Dot {
+                g.layout.nop_level = match self.engine {
+                    Engine::Nop1 => 1,
+                    Engine::Nop2 => 2,
+                    _ => 0,
+                };
+            }
+            ctx.concentrate = crate::common::map_bool(
+                g.attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
+                    .unwrap_or_default(),
+            );
+            self.engine.plugin().layout(g, &mut ctx)
+        };
         *self.diagnostics.borrow_mut() = std::mem::take(&mut ctx.diagnostics);
         result
     }
@@ -645,6 +653,17 @@ impl LayoutEngine for SfdpEngine {
         crate::layout::sfdp::sfdp_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
+}
+pub fn layout_with_options(
+    g: &mut Graph,
+    engine: Engine,
+    subgraph_layouts: bool,
+) -> Result<(), LayoutFailure> {
+    if subgraph_layouts {
+        let mut ctx = LayoutCtx::default();
+        return crate::layout::subgraph::layout_with_overrides(g, engine, &mut ctx);
+    }
+    layout(g, engine)
 }
 pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
     g.layout.charset = crate::common::shape::html::find_charset(g);

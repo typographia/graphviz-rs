@@ -21,6 +21,42 @@ pub mod render;
 pub mod rich;
 pub const VERSION: &str = "16.1.3";
 pub const BUILD_DATE: &str = "20261206.1658";
+/// Options declared when constructing a [`Graphviz`] instance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GraphvizOptions {
+    /// Enable per-subgraph layout engine selection (`subgraph { layout=... }`).
+    /// Off by default to preserve reference Graphviz 16.1.3 behaviour.
+    pub subgraph_layouts: bool,
+}
+/// A Graphviz instance carrying explicit initialization options.
+pub struct Graphviz {
+    options: GraphvizOptions,
+}
+impl Graphviz {
+    /// Create an instance.  The caller must explicitly declare whether the
+    /// optional per-subgraph layout feature is enabled.
+    pub fn new(subgraph_layouts: bool) -> Graphviz {
+        Graphviz {
+            options: GraphvizOptions { subgraph_layouts },
+        }
+    }
+    pub fn with_options(options: GraphvizOptions) -> Graphviz {
+        Graphviz { options }
+    }
+    pub fn options(&self) -> GraphvizOptions {
+        self.options
+    }
+    pub fn run(&self, argv: &[String]) -> i32 {
+        cli::run_with_options(argv, self.options.subgraph_layouts)
+    }
+    pub fn layout(
+        &self,
+        g: &mut cgraph::model::Graph,
+        engine: gvc::Engine,
+    ) -> Result<(), gvc::LayoutFailure> {
+        gvc::layout_with_options(g, engine, self.options.subgraph_layouts)
+    }
+}
 pub fn run(argv: &[String]) -> i32 {
     cli::run(argv)
 }

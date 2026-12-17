@@ -206,6 +206,7 @@ fn run_mine_with(engine: Engine, src: &str) -> Vec<u8> {
         format: graphviz::gvc::Format::Canon,
         diagnostics: std::cell::RefCell::new(Default::default()),
         y_invert: false,
+        subgraph_layouts: false,
     };
     job.layout(&mut g).expect("layout should succeed");
     let mut out = Vec::new();

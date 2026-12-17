@@ -6,7 +6,7 @@
 #      unless --golden-only is forced; pass FORCE=1 to regenerate)
 #   3. the full test suite, debug and release
 #   4. the wasm build (wasm32-unknown-unknown, debug + release) and the wasm
-#      artifact sizes checked against the 2,000,000-byte release budget
+#      artifact sizes checked against the 2,300,000-byte release budget
 #
 # Usage: bash cross-validate/ci.sh
 # Env:   FORCE=1          regenerate goldens even if present
@@ -60,8 +60,9 @@ else
   log "wasm artifact sizes (budget: WASM_BUDGET, default 2 000 000 bytes)"
   find "$ROOT/target/wasm32-unknown-unknown" -name '*.wasm' -printf '%10s  %p\n' | sort -k2
   # The release wasm is the shipped artifact; the debug build is not bounded
-  # (it carries DWARF).  The full-engine release build must stay under 2 MB.
-  WASM_BUDGET="${WASM_BUDGET:-2000000}"
+  # (it carries DWARF).  Release budget: 2.3 MB (2 MB baseline plus the
+  # optional per-subgraph layout feature exemption).
+  WASM_BUDGET="${WASM_BUDGET:-2300000}"
   WASM_REL="$ROOT/target/wasm32-unknown-unknown/release/graphviz_rs_web.wasm"
   if [ -f "$WASM_REL" ]; then
     WASM_SIZE="$(stat -c %s "$WASM_REL")"

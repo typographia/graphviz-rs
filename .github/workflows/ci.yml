@@ -9,9 +9,10 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # Release wasm artifact budget (bytes).  The shipped full-engine build must
-  # stay below 2,000,000 bytes; every layout engine and format stays compiled
-  # in (no trimmed/subset builds).
-  WASM_BUDGET: "2000000"
+  # stay below 2,300,000 bytes (2,000,000 baseline plus the 300,000 exemption
+  # for the optional runtime per-subgraph layout feature); every layout engine
+  # and format stays compiled in (no trimmed/subset builds).
+  WASM_BUDGET: "2300000"
 
 jobs:
   test:

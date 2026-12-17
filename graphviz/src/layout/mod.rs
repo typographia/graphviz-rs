@@ -7,6 +7,7 @@ pub mod nop;
 pub(crate) mod osage;
 pub(crate) mod patchwork;
 pub(crate) mod sfdp;
+pub(crate) mod subgraph;
 pub mod support;
 pub(crate) mod twopi;
 use crate::cgraph::model::Graph;

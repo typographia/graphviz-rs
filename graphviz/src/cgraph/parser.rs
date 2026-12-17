@@ -57,13 +57,21 @@ pub fn parse_stream_named_with_warnings(
     file_name: Option<&str>,
     warnings: &mut Vec<String>,
 ) -> Result<StreamGraph, ParseError> {
+    parse_stream_named_with_warnings_opts(input, file_name, warnings, false)
+}
+pub fn parse_stream_named_with_warnings_opts(
+    input: &str,
+    file_name: Option<&str>,
+    warnings: &mut Vec<String>,
+    allow_subgraph_layouts: bool,
+) -> Result<StreamGraph, ParseError> {
     #[cfg(not(target_family = "wasm"))]
     {
         std::thread::scope(|s| {
             std::thread::Builder::new()
                 .stack_size(64 * 1024 * 1024)
                 .spawn_scoped(s, move || {
-                    let mut parser = Parser::new(input, warnings);
+                    let mut parser = Parser::new(input, warnings, allow_subgraph_layouts);
                     if let Some(name) = file_name {
                         parser.lex.set_file_name(name);
                     }
@@ -77,7 +85,7 @@ pub fn parse_stream_named_with_warnings(
     }
     #[cfg(target_family = "wasm")]
     {
-        let mut parser = Parser::new(input, warnings);
+        let mut parser = Parser::new(input, warnings, allow_subgraph_layouts);
         if let Some(name) = file_name {
             parser.lex.set_file_name(name);
         }
@@ -120,6 +128,7 @@ struct Parser<'a> {
     counter: u64,
     internal: Vec<(IdKind, String, String)>,
     warnings: &'a mut Vec<String>,
+    subgraph_layouts: bool,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum IdKind {
@@ -128,7 +137,7 @@ enum IdKind {
     Edge,
 }
 impl<'a> Parser<'a> {
-    fn new(input: &'a str, warnings: &'a mut Vec<String>) -> Self {
+    fn new(input: &'a str, warnings: &'a mut Vec<String>, subgraph_layouts: bool) -> Self {
         let mut line_starts = vec![0usize];
         for (i, b) in input.bytes().enumerate() {
             if b == b'\n' {
@@ -146,6 +155,7 @@ impl<'a> Parser<'a> {
             counter: 0,
             internal: Vec::new(),
             warnings,
+            subgraph_layouts,
         }
     }
     fn advance(&mut self) -> Result<(), ParseError> {
@@ -605,7 +615,15 @@ impl<'a> Parser<'a> {
             .iter()
             .filter(|a| !(matches!(cat, AttrCat::Edge) && a.name == "key"))
             .map_collect(|a| a.name.clone());
+        let path = self.path();
         for name in &names {
+            if self.subgraph_layouts
+                && matches!(cat, AttrCat::Graph)
+                && name == "layout"
+                && !path.is_empty()
+            {
+                continue;
+            }
             self.declare_attr(cat, name);
         }
         for a in self.stack.last_mut().unwrap().attrlist.iter_mut() {
@@ -621,6 +639,14 @@ impl<'a> Parser<'a> {
     }
     fn set_default(&mut self, cat: AttrCat, name: &str, value: &str, html: bool) {
         let path = self.path();
+        if self.subgraph_layouts
+            && matches!(cat, AttrCat::Graph)
+            && name == "layout"
+            && !path.is_empty()
+        {
+            self.g().set_local_graph_attr(&path, name, value, html);
+            return;
+        }
         let update_local = self.g().set_attr_html(&path, cat, name, value, html);
         if update_local && matches!(cat, AttrCat::Graph) && name == "layout" && !path.is_empty() {
             self.warn("layout attribute is invalid except on the root graph\n");

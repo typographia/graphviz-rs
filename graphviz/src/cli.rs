@@ -9,7 +9,7 @@
 )]
 use crate::VERSION;
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
-use crate::cgraph::parser::{ErrorKind, parse_stream_named_with_warnings};
+use crate::cgraph::parser::{ErrorKind, parse_stream_named_with_warnings_opts};
 use crate::gvc::{self, Engine, LAYOUT_PLUGIN_LIST, LayoutFailure};
 use std::io;
 use std::io::Read;
@@ -595,6 +595,7 @@ fn layout_and_render(
     out: &mut OutTarget,
     input_name: Option<&str>,
     graph_index: usize,
+    subgraph_layouts: bool,
 ) -> bool {
     let mut reported = false;
     let engine = match g.attr(&[], AttrCat::Graph, "layout") {
@@ -615,6 +616,7 @@ fn layout_and_render(
         format: gvc::Format::parse(&opts.format).expect("validated -T"),
         diagnostics: Default::default(),
         y_invert: opts.y_invert,
+        subgraph_layouts,
     };
     match job.layout(g) {
         Ok(()) => {
@@ -762,9 +764,31 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> String {
     }
 }
 pub fn run(argv: &[String]) -> i32 {
+    run_with_options(argv, false)
+}
+pub fn run_with_options(argv: &[String], subgraph_layouts: bool) -> i32 {
+    let mut args = argv.to_vec();
+    let mut enabled = subgraph_layouts;
+    if let Some(pos) = args.iter().position(|a| a == "--subgraph-layouts") {
+        args.remove(pos);
+        enabled = true;
+    }
+    if !enabled
+        && std::env::var("GRAPHVIZ_RS_SUBGRAPH_LAYOUTS")
+            .map(|v| {
+                matches!(
+                    v.as_str(),
+                    "1" | "true" | "TRUE" | "yes" | "YES" | "on" | "ON"
+                )
+            })
+            .unwrap_or(false)
+    {
+        enabled = true;
+    }
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(|_| {}));
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_inner(argv)));
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_inner(&args, enabled)));
     std::panic::set_hook(previous);
     match result {
         Ok(code) => code,
@@ -775,7 +799,7 @@ pub fn run(argv: &[String]) -> i32 {
         }
     }
 }
-fn run_inner(argv: &[String]) -> i32 {
+fn run_inner(argv: &[String], subgraph_layouts: bool) -> i32 {
     #[expect(
         clippy::disallowed_methods,
         reason = "C utils.c GV_FILE_PATH refusal is a one-shot CLI process-boundary check"
@@ -847,7 +871,14 @@ fn run_inner(argv: &[String]) -> i32 {
     if opts.plugin_graph {
         let mut graph = crate::plugins::plugin_graph();
         apply_global_defs(&mut graph, &opts);
-        if layout_and_render(&mut graph, &opts, &mut out, Some("'<internal>'"), 0) {
+        if layout_and_render(
+            &mut graph,
+            &opts,
+            &mut out,
+            Some("'<internal>'"),
+            0,
+            subgraph_layouts,
+        ) {
             max_err = max_err.max(AGERR);
         }
         if crate::common::take_max_error() {
@@ -882,7 +913,12 @@ fn run_inner(argv: &[String]) -> i32 {
         let mut rest = src.as_str();
         loop {
             let mut graph_warnings = Vec::new();
-            let parsed = parse_stream_named_with_warnings(rest, Some(name), &mut graph_warnings);
+            let parsed = parse_stream_named_with_warnings_opts(
+                rest,
+                Some(name),
+                &mut graph_warnings,
+                subgraph_layouts,
+            );
             for w in &graph_warnings {
                 eprint_raw(&format!("Warning: {w}"));
             }
@@ -904,7 +940,14 @@ fn run_inner(argv: &[String]) -> i32 {
             rest = &rest[stream.resume..];
             crate::common::begin_graph_epoch();
             apply_global_defs(&mut graph, &opts);
-            if layout_and_render(&mut graph, &opts, &mut out, input_name, graph_index) {
+            if layout_and_render(
+                &mut graph,
+                &opts,
+                &mut out,
+                input_name,
+                graph_index,
+                subgraph_layouts,
+            ) {
                 max_err = max_err.max(AGERR);
             }
             graph_index += 1;

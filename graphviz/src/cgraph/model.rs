@@ -168,6 +168,11 @@ pub enum EdgeSlot {
     New(usize),
     Refused,
 }
+pub struct ExtractedGraph {
+    pub graph: Graph,
+    pub node_map: Vec<NodeId>,
+    pub edge_map: Vec<usize>,
+}
 pub struct Graph {
     pub kind: GraphKind,
     pub name: String,
@@ -877,6 +882,104 @@ impl Graph {
     fn fresh_anon_name(&mut self) -> String {
         self.anon_seq += 1;
         format!("{LOCAL_NAME_PREFIX}{}", self.anon_seq)
+    }
+    pub fn set_local_graph_attr(&mut self, path: &[usize], name: &str, val: &str, html: bool) {
+        let g = self.subgraph_mut(path);
+        g.attrs.graph.set_with_html(name, val, html);
+        g.attrs.own.set_with_html(name, val, html);
+    }
+    pub fn extract_subgraph(&self, path: &[usize]) -> ExtractedGraph {
+        let src = self.subgraph(path);
+        let members: Vec<NodeId> = self.iter_local_nodes(path).map(|(id, _)| id).collect();
+        let mut orig_to_local: Vec<Option<NodeId>> = vec![None; self.node_table.len()];
+        for (li, &oid) in members.iter().enumerate() {
+            orig_to_local[oid] = Some(li);
+        }
+        let mut out = Graph::new_with_html(self.kind, &src.name, src.name_html, self.strict);
+        out.attrs = src.attrs.clone();
+        out.seq = src.seq;
+        out.cmd_graph_attrs = src.cmd_graph_attrs.clone();
+        out.node_table = members
+            .iter()
+            .map(|&oid| self.node_table[oid].clone())
+            .collect();
+        for (li, &oid) in members.iter().enumerate() {
+            let key = self.node_key(oid).into_owned();
+            out.nodes.insert(&key, li);
+        }
+        let mut edge_map: Vec<usize> = Vec::new();
+        for (ei, e) in self.edges.iter().enumerate() {
+            let (Some(lt), Some(lh)) = (orig_to_local[e.tail], orig_to_local[e.head]) else {
+                continue;
+            };
+            let mut ne = e.clone();
+            ne.tail = lt;
+            ne.head = lh;
+            out.edges.push(ne);
+            edge_map.push(ei);
+        }
+        fn copy_children(
+            src_parent: &Graph,
+            dst_parent: &mut Graph,
+            orig_root: &Graph,
+            orig_to_local: &[Option<NodeId>],
+            out_edges: &[(NodeId, NodeId, String, usize)],
+        ) {
+            for src_sub in &src_parent.subgraphs {
+                let mut dst = Graph::new_with_html(
+                    src_sub.kind,
+                    &src_sub.name,
+                    src_sub.name_html,
+                    src_sub.strict,
+                );
+                dst.attrs = src_sub.attrs.clone();
+                dst.seq = src_sub.seq;
+                dst.cmd_graph_attrs = src_sub.cmd_graph_attrs.clone();
+                for (key, &oid) in src_sub.nodes.iter() {
+                    if let Some(Some(local)) = orig_to_local.get(oid) {
+                        dst.nodes.insert(key, *local);
+                    }
+                }
+                for e in &src_sub.edges {
+                    let (Some(lt), Some(lh)) = (
+                        orig_to_local.get(e.tail).copied().flatten(),
+                        orig_to_local.get(e.head).copied().flatten(),
+                    ) else {
+                        continue;
+                    };
+                    if let Some(&(_, _, _, local_ei)) = out_edges
+                        .iter()
+                        .find(|(t, h, k, _)| *t == e.tail && *h == e.head && *k == e.key)
+                    {
+                        let _ = orig_root;
+                        let src_e = &orig_root.edges[local_ei];
+                        let mut ne = src_e.clone();
+                        ne.tail = lt;
+                        ne.head = lh;
+                        dst.edges.push(ne);
+                    }
+                }
+                copy_children(src_sub, &mut dst, orig_root, orig_to_local, out_edges);
+                dst_parent.subgraphs.push(dst);
+            }
+        }
+        let out_edge_meta: Vec<(NodeId, NodeId, String, usize)> = self
+            .edges
+            .iter()
+            .enumerate()
+            .filter_map(|(ei, e)| {
+                let lt = orig_to_local[e.tail]?;
+                let lh = orig_to_local[e.head]?;
+                let _ = (lt, lh);
+                Some((e.tail, e.head, e.key.clone(), ei))
+            })
+            .collect();
+        copy_children(src, &mut out, self, &orig_to_local, &out_edge_meta);
+        ExtractedGraph {
+            graph: out,
+            node_map: members,
+            edge_map,
+        }
     }
     pub fn all_graph_paths(&self) -> Vec<Vec<usize>> {
         fn walk(g: &Graph, prefix: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
