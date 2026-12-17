@@ -3056,7 +3056,7 @@ fn layer_references_are_id_based() {
             ]),
         )
         .with_result(3, Type::new("draw.shape"));
-    let module = Module::new(vec![ops, vec![dangling]].concat());
+    let module = Module::new([ops, vec![dangling]].concat());
     verify_module(&module).expect("schema still accepts the shape");
     // The id-integrity check is the layer tree's own contract: it detects the
     // dangling ref that the schema verifier (no symbol resolution) accepts.
