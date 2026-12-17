@@ -9,12 +9,13 @@ use crate::layout::neato::adjust::{
 use crate::layout::neato::force;
 use crate::layout::neato::grid;
 use crate::layout::neato::kk::{self, KkTables};
+use crate::layout::neato::radial;
 use crate::layout::neato::sequence;
 use crate::layout::neato::state::{
-    self, InitKind, MODE_FORCEATLAS2, MODE_GRID, MODE_HIER, MODE_IPSEP, MODE_KK, MODE_LINLOG,
-    MODE_MAJOR, MODE_SEQUENCE, MODE_SGD, MODE_TREE, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH,
-    MODEL_SUBSET, NeatoState, Scope, graph_name, is_fixed, make_graph_data_scoped,
-    scan_graph_mode_scoped, scope_graph_display_name,
+    self, InitKind, MODE_ELK_FORCE, MODE_ELK_MRTREE, MODE_ELK_RADIAL, MODE_FORCEATLAS2, MODE_GRID,
+    MODE_HIER, MODE_IPSEP, MODE_KK, MODE_LINLOG, MODE_MAJOR, MODE_SEQUENCE, MODE_SGD, MODE_TREE,
+    MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope, graph_name,
+    is_fixed, make_graph_data_scoped, scan_graph_mode_scoped, scope_graph_display_name,
 };
 use crate::layout::neato::stress::{NodeView, OPT_SMART_INIT, stress_majorization_kd_mkernel};
 use crate::layout::neato::tree;
@@ -81,6 +82,35 @@ pub(crate) fn sequence_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), 
     };
     let mut streams = ProcessStreams::take();
     let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_SEQUENCE), overlap_default);
+    streams.store();
+    r
+}
+/// Deterministic Fruchterman-Reingold force layout (elk.force).
+#[cfg(feature = "layout-elk-graph")]
+pub(crate) fn elk_force_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    elk_graph_layout(g, ctx, MODE_ELK_FORCE)
+}
+/// Stress majorization layout (elk.stress) on the neato MODE_MAJOR path.
+#[cfg(feature = "layout-elk-graph")]
+pub(crate) fn elk_stress_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    elk_graph_layout(g, ctx, MODE_MAJOR)
+}
+/// Radial BFS-ring layout around a root (elk.radial).
+#[cfg(feature = "layout-elk-graph")]
+pub(crate) fn elk_radial_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    elk_graph_layout(g, ctx, MODE_ELK_RADIAL)
+}
+/// Multi-rooted forest tidy layout (elk.mrtree).
+#[cfg(feature = "layout-elk-graph")]
+pub(crate) fn elk_mrtree_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    elk_graph_layout(g, ctx, MODE_ELK_MRTREE)
+}
+#[cfg(feature = "layout-elk-graph")]
+fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), LayoutFailure> {
+    // The elk graph engines compute complete finite geometry themselves:
+    // graphviz's overlap=true freezes those positions (no overlap adjust).
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(mode), Some("true"));
     streams.store();
     r
 }
@@ -166,6 +196,7 @@ fn neato_layout_inner(
             && layout_mode != MODE_KK
             && layout_mode != MODE_GRID
             && layout_mode != MODE_SEQUENCE
+            && layout_mode != MODE_ELK_MRTREE
         {
             pack = CL_OFFSET;
         }
@@ -505,10 +536,25 @@ pub(crate) fn neato_layout_component(
     let maxiter = match g.attr(&[], AttrCat::Graph, "maxiter") {
         Some(s) => atoi(&s),
         None => match layout_mode {
-            MODE_MAJOR => state::DFLT_ITERATIONS,
+            MODE_MAJOR => {
+                if g.attr_def(&[], AttrCat::Graph, "elk.stress.iterations")
+                    .is_some()
+                {
+                    late_int_graph(g, "elk.stress.iterations", state::DFLT_ITERATIONS, 0)
+                } else {
+                    state::DFLT_ITERATIONS
+                }
+            }
             MODE_SGD => 30,
             MODE_FORCEATLAS2 | MODE_LINLOG => late_int_graph(g, "iterations", 300, 0),
-            MODE_TREE | MODE_GRID | MODE_SEQUENCE => 1,
+            MODE_ELK_FORCE => {
+                if g.attr_def(&[], AttrCat::Graph, "iterations").is_some() {
+                    late_int_graph(g, "iterations", 300, 0)
+                } else {
+                    late_int_graph(g, "elk.force.iterations", 300, 0)
+                }
+            }
+            MODE_TREE | MODE_GRID | MODE_SEQUENCE | MODE_ELK_RADIAL | MODE_ELK_MRTREE => 1,
             _ => 100 * g.iter_local_nodes(&scope.path).count() as i32,
         },
     };
@@ -517,7 +563,13 @@ pub(crate) fn neato_layout_component(
     let n_g = scan.n_v;
     let nlist = scan.nlist;
     st.edge_dist = scan.edge_dist;
-    if maxiter < 0 || (n_g < 2 && !matches!(layout_mode, MODE_TREE | MODE_GRID | MODE_SEQUENCE)) {
+    if maxiter < 0
+        || (n_g < 2
+            && !matches!(
+                layout_mode,
+                MODE_TREE | MODE_GRID | MODE_SEQUENCE | MODE_ELK_RADIAL | MODE_ELK_MRTREE
+            ))
+    {
         return Ok(());
     }
     let mut pos_by_id: Vec<Vec<f64>> = nlist.iter().map_collect(|&n| st0.pos[n].clone());
@@ -554,7 +606,9 @@ pub(crate) fn neato_layout_component(
         MODE_TREE => tree::tidy_tree(g, &scope, &nlist, &mut pos_by_id)?,
         MODE_GRID => grid::grid_solve(g, &scope, &nlist, &mut pos_by_id)?,
         MODE_SEQUENCE => sequence::sequence_solve(g, tables, &nlist, &mut pos_by_id)?,
-        MODE_FORCEATLAS2 | MODE_LINLOG => force::solve(
+        MODE_ELK_RADIAL => radial::radial_layout(g, &scope, &nlist, &mut pos_by_id)?,
+        MODE_ELK_MRTREE => tree::elk_mrtree(g, &scope, &nlist, &mut pos_by_id)?,
+        MODE_FORCEATLAS2 | MODE_LINLOG | MODE_ELK_FORCE => force::solve(
             g,
             ctx,
             &scope,

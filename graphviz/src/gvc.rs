@@ -29,6 +29,14 @@ pub enum Engine {
     Sequence,
     #[cfg(feature = "layout-layered")]
     Layered,
+    #[cfg(feature = "layout-elk-graph")]
+    ElkForce,
+    #[cfg(feature = "layout-elk-graph")]
+    ElkStress,
+    #[cfg(feature = "layout-elk-graph")]
+    ElkRadial,
+    #[cfg(feature = "layout-elk-graph")]
+    ElkMrTree,
 }
 impl Engine {
     pub fn parse(name: &str) -> Option<Engine> {
@@ -55,6 +63,14 @@ impl Engine {
             "sequence" => Some(Engine::Sequence),
             #[cfg(feature = "layout-layered")]
             "layered" => Some(Engine::Layered),
+            #[cfg(feature = "layout-elk-graph")]
+            "elk-force" => Some(Engine::ElkForce),
+            #[cfg(feature = "layout-elk-graph")]
+            "elk-stress" => Some(Engine::ElkStress),
+            #[cfg(feature = "layout-elk-graph")]
+            "elk-radial" => Some(Engine::ElkRadial),
+            #[cfg(feature = "layout-elk-graph")]
+            "elk-mrtree" => Some(Engine::ElkMrTree),
             _ => None,
         }
     }
@@ -82,6 +98,14 @@ impl Engine {
             Engine::Sequence => "sequence",
             #[cfg(feature = "layout-layered")]
             Engine::Layered => "layered",
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkForce => "elk-force",
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkStress => "elk-stress",
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkRadial => "elk-radial",
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkMrTree => "elk-mrtree",
         }
     }
     pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
@@ -110,6 +134,14 @@ impl Engine {
             Engine::Sequence => Some(&SEQUENCE_PLUGIN),
             #[cfg(feature = "layout-layered")]
             Engine::Layered => Some(&LAYERED_PLUGIN),
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkForce => Some(&ELK_FORCE_PLUGIN),
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkStress => Some(&ELK_STRESS_PLUGIN),
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkRadial => Some(&ELK_RADIAL_PLUGIN),
+            #[cfg(feature = "layout-elk-graph")]
+            Engine::ElkMrTree => Some(&ELK_MRTREE_PLUGIN),
             Engine::Neato => {
                 #[cfg(feature = "layout-neato")]
                 {
@@ -835,6 +867,14 @@ struct GridEngine;
 struct SequenceEngine;
 #[cfg(feature = "layout-layered")]
 struct LayeredEngine;
+#[cfg(feature = "layout-elk-graph")]
+struct ElkForceEngine;
+#[cfg(feature = "layout-elk-graph")]
+struct ElkStressEngine;
+#[cfg(feature = "layout-elk-graph")]
+struct ElkRadialEngine;
+#[cfg(feature = "layout-elk-graph")]
+struct ElkMrTreeEngine;
 #[cfg(feature = "layout-dot")]
 static DOT_PLUGIN: DotEngine = DotEngine;
 static NOP1_PLUGIN: NopEngine = NopEngine(1);
@@ -861,6 +901,14 @@ static GRID_PLUGIN: GridEngine = GridEngine;
 static SEQUENCE_PLUGIN: SequenceEngine = SequenceEngine;
 #[cfg(feature = "layout-layered")]
 static LAYERED_PLUGIN: LayeredEngine = LayeredEngine;
+#[cfg(feature = "layout-elk-graph")]
+static ELK_FORCE_PLUGIN: ElkForceEngine = ElkForceEngine;
+#[cfg(feature = "layout-elk-graph")]
+static ELK_STRESS_PLUGIN: ElkStressEngine = ElkStressEngine;
+#[cfg(feature = "layout-elk-graph")]
+static ELK_RADIAL_PLUGIN: ElkRadialEngine = ElkRadialEngine;
+#[cfg(feature = "layout-elk-graph")]
+static ELK_MRTREE_PLUGIN: ElkMrTreeEngine = ElkMrTreeEngine;
 #[cfg(feature = "layout-twopi")]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 #[cfg(feature = "layout-circo")]
@@ -939,6 +987,34 @@ impl LayoutEngine for SequenceEngine {
 impl LayoutEngine for LayeredEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::layered_engine(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-graph")]
+impl LayoutEngine for ElkForceEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_force_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-graph")]
+impl LayoutEngine for ElkStressEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_stress_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-graph")]
+impl LayoutEngine for ElkRadialEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_radial_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-graph")]
+impl LayoutEngine for ElkMrTreeEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_mrtree_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }

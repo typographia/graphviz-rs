@@ -24,7 +24,7 @@ use crate::common::shape;
 use crate::common::shape::text;
 use crate::layout::LayoutFailure;
 use crate::layout::neato::state::{self, Scope};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 fn fail(reason: &str) -> LayoutFailure {
     LayoutFailure::Aborted {
@@ -160,8 +160,12 @@ struct Contour {
 /// Bottom-up tidy placement: returns each node's offset relative to its
 /// parent's centre.
 fn tidy_offsets(tree: &Tree, sibling_gap: f64, subtree_gap: f64) -> Vec<f64> {
+    tidy_offsets_for_root(tree, tree.root, sibling_gap, subtree_gap)
+}
+
+fn tidy_offsets_for_root(tree: &Tree, root: usize, sibling_gap: f64, subtree_gap: f64) -> Vec<f64> {
     let n = tree.children.len();
-    let mut order = vec![tree.root];
+    let mut order = vec![root];
     let mut i = 0;
     while i < order.len() {
         let v = order[i];
@@ -298,6 +302,268 @@ pub(crate) fn tidy_tree(
             "LR" => (depth, spread),
             "RL" => (-depth, spread),
             _ => (spread, -depth),
+        };
+        pos_by_id[v][0] = x;
+        pos_by_id[v][1] = y;
+    }
+    Ok(())
+}
+
+fn elk_fail(reason: &str) -> LayoutFailure {
+    LayoutFailure::Aborted {
+        message: format!("elk mrtree requires a tree input: {reason}").into(),
+        anchor: "layout/elk-mrtree",
+    }
+}
+
+fn first_elk_double(g: &Graph, names: &[&str], dflt: f64, min: f64) -> f64 {
+    for name in names {
+        if g.attr_def(&[], AttrCat::Graph, name).is_some() {
+            return state::late_double_graph(g, name, dflt, min);
+        }
+    }
+    dflt
+}
+
+/// Multi-rooted tree layout (elk.mrtree): every connected component must be
+/// a tree (no self loops, parallel edges, cycles or extra edges).  Each
+/// component is laid out tidy with the shared contour placement; component
+/// roots sit at the same depth band, side by side along the spread axis, and
+/// the whole forest is centered.
+pub(crate) fn elk_mrtree(
+    g: &Graph,
+    _scope: &Scope,
+    nlist: &[usize],
+    pos_by_id: &mut [Vec<f64>],
+) -> Result<(), LayoutFailure> {
+    let n = nlist.len();
+    if n == 0 {
+        return Ok(());
+    }
+    let raw_direction = g
+        .attr(&[], AttrCat::Graph, "direction")
+        .unwrap_or("DOWN")
+        .to_ascii_uppercase();
+    let direction = match raw_direction.as_str() {
+        "TB" | "DOWN" => "TB",
+        "BT" | "UP" => "BT",
+        "LR" | "RIGHT" => "LR",
+        "RL" | "LEFT" => "RL",
+        _ => {
+            return Err(LayoutFailure::Aborted {
+                message: format!(
+                    "elk mrtree direction '{raw_direction}' is not one of DOWN, UP, LEFT, RIGHT, TB, BT, LR, RL"
+                )
+                .into(),
+                anchor: "layout/elk-mrtree",
+            });
+        }
+    };
+    let vertical = matches!(direction, "TB" | "BT");
+    let pt = shape::POINTS_PER_INCH;
+    let layer_gap = first_elk_double(
+        g,
+        &[
+            "layer_gap",
+            "elk.spacing.nodeNodeBetweenLayers",
+            "spacing_layer_layer",
+        ],
+        40.0,
+        0.0,
+    ) / pt;
+    let sibling_gap = first_elk_double(
+        g,
+        &["sibling_gap", "elk.spacing.nodeNode", "spacing_node_node"],
+        20.0,
+        0.0,
+    ) / pt;
+    let subtree_gap = first_elk_double(
+        g,
+        &["subtree_gap", "elk.spacing.nodeNode", "spacing_node_node"],
+        20.0,
+        0.0,
+    ) / pt;
+
+    let mut index: HashMap<usize, usize> = HashMap::with_capacity(n);
+    for (i, &id) in nlist.iter().enumerate() {
+        index.insert(id, i);
+    }
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut indeg = vec![0usize; n];
+    let mut seen_pairs: HashSet<(usize, usize)> = HashSet::new();
+    for e in &g.edges {
+        let (Some(&a), Some(&b)) = (index.get(&e.tail), index.get(&e.head)) else {
+            continue;
+        };
+        if a == b {
+            return Err(elk_fail("self loop"));
+        }
+        let key = if a < b { (a, b) } else { (b, a) };
+        if !seen_pairs.insert(key) {
+            return Err(elk_fail("extra edges (parallel edge)"));
+        }
+        adj[a].push(b);
+        adj[b].push(a);
+        indeg[b] += 1;
+    }
+    let requested_root = match g.attr(&[], AttrCat::Graph, "root") {
+        Some(name) if !name.is_empty() => {
+            let id = nlist
+                .iter()
+                .copied()
+                .find(|&id| g.node(id).name == name)
+                .ok_or_else(|| elk_fail("root is not in the graph"))?;
+            Some(index[&id])
+        }
+        _ => None,
+    };
+
+    let mut visited = vec![false; n];
+    let mut components: Vec<(Vec<usize>, usize)> = Vec::new();
+    for start in 0..n {
+        if visited[start] {
+            continue;
+        }
+        let mut comp_nodes = Vec::new();
+        let mut stack = vec![start];
+        visited[start] = true;
+        while let Some(v) = stack.pop() {
+            comp_nodes.push(v);
+            for &w in &adj[v] {
+                if !visited[w] {
+                    visited[w] = true;
+                    stack.push(w);
+                }
+            }
+        }
+        comp_nodes.sort_unstable();
+        let edge_count: usize = comp_nodes.iter().map(|&v| adj[v].len()).sum::<usize>() / 2;
+        if edge_count > comp_nodes.len() - 1 {
+            return Err(elk_fail(&format!(
+                "graph contains a cycle or extra edges ({} nodes, {edge_count} edges)",
+                comp_nodes.len()
+            )));
+        }
+        if edge_count < comp_nodes.len() - 1 {
+            return Err(elk_fail("extra edges (disconnected component)"));
+        }
+        let root = if let Some(r) = requested_root
+            && comp_nodes.contains(&r)
+        {
+            r
+        } else if g.kind == GraphKind::Digraph {
+            comp_nodes
+                .iter()
+                .copied()
+                .find(|&v| indeg[v] == 0)
+                .unwrap_or(comp_nodes[0])
+        } else {
+            comp_nodes[0]
+        };
+        components.push((comp_nodes, root));
+    }
+
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut depth = vec![usize::MAX; n];
+    let mut parent: Vec<Option<usize>> = vec![None; n];
+    for (comp_nodes, root) in &components {
+        depth[*root] = 0;
+        let mut order = vec![*root];
+        let mut head = 0usize;
+        while head < order.len() {
+            let v = order[head];
+            head += 1;
+            for &w in &adj[v] {
+                if Some(w) == parent[v] {
+                    continue;
+                }
+                if depth[w] != usize::MAX {
+                    return Err(elk_fail("graph contains a cycle"));
+                }
+                parent[w] = Some(v);
+                depth[w] = depth[v] + 1;
+                children[v].push(w);
+                order.push(w);
+            }
+        }
+        if order.len() != comp_nodes.len() {
+            return Err(elk_fail("extra edges"));
+        }
+    }
+
+    let extent: Vec<f64> = nlist.iter().map(|&id| extent_of(g, id, vertical)).collect();
+    let band: Vec<f64> = nlist
+        .iter()
+        .map(|&id| extent_of(g, id, !vertical))
+        .collect();
+    let forest = Tree {
+        children,
+        depth: depth.clone(),
+        extent: extent.clone(),
+        band: band.clone(),
+        root: components[0].1,
+    };
+    let mut spread_rel = vec![0.0f64; n];
+    let mut bounds: Vec<(f64, f64)> = Vec::with_capacity(components.len());
+    for (comp_nodes, root) in &components {
+        let rel = tidy_offsets_for_root(&forest, *root, sibling_gap, subtree_gap);
+        let mut order = vec![*root];
+        let mut head = 0usize;
+        while head < order.len() {
+            let v = order[head];
+            head += 1;
+            for &c in &forest.children[v] {
+                spread_rel[c] = spread_rel[v] + rel[c];
+                order.push(c);
+            }
+        }
+        let mut min_s = f64::INFINITY;
+        let mut max_s = f64::NEG_INFINITY;
+        for &v in comp_nodes {
+            min_s = min_s.min(spread_rel[v] - extent[v] / 2.0);
+            max_s = max_s.max(spread_rel[v] + extent[v] / 2.0);
+        }
+        bounds.push((min_s, max_s));
+    }
+    let mut bases = Vec::with_capacity(components.len());
+    let mut cursor = 0.0f64;
+    for &(min_s, max_s) in &bounds {
+        let base = cursor - min_s;
+        bases.push(base);
+        cursor = base + max_s + subtree_gap;
+    }
+    let mut placed_spread = vec![0.0f64; n];
+    let mut global_min = f64::INFINITY;
+    let mut global_max = f64::NEG_INFINITY;
+    for (ci, (comp_nodes, _)) in components.iter().enumerate() {
+        for &v in comp_nodes {
+            let s = spread_rel[v] + bases[ci];
+            placed_spread[v] = s;
+            global_min = global_min.min(s - extent[v] / 2.0);
+            global_max = global_max.max(s + extent[v] / 2.0);
+        }
+    }
+    let center = (global_min + global_max) / 2.0;
+    let max_depth = depth.iter().copied().max().unwrap_or(0);
+    let mut band_max = vec![0.0f64; max_depth + 1];
+    for v in 0..n {
+        let d = depth[v];
+        band_max[d] = band_max[d].max(band[v]);
+    }
+    let mut band_start = vec![0.0f64; max_depth + 1];
+    for d in 1..=max_depth {
+        band_start[d] = band_start[d - 1] + band_max[d - 1] + layer_gap;
+    }
+    let depth_total = band_start[max_depth] + band_max[max_depth];
+    for v in 0..n {
+        let d = depth[v];
+        let depth_pos = band_start[d] + band_max[d] / 2.0 - depth_total / 2.0;
+        let spread = placed_spread[v] - center;
+        let (x, y) = match direction {
+            "BT" => (spread, depth_pos),
+            "LR" => (depth_pos, spread),
+            "RL" => (-depth_pos, spread),
+            _ => (spread, -depth_pos),
         };
         pos_by_id[v][0] = x;
         pos_by_id[v][1] = y;

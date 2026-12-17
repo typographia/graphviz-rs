@@ -132,24 +132,33 @@ def ElkLayeredAlgorithm : Algorithm<"elk.layered", "layered", ["elk-layered"],
 }
 
 def ElkForceAlgorithm : Algorithm<"elk.force", "force", [],
-    [(opt "elk.direction", "str", "UNDEFINED")], [], ["force"], "", 1> {
-  let summary = "ELK force layout (Fruchterman-Reingold based)";
+    [(opt "elk.direction", "str", "UNDEFINED"),
+     (opt "elk.spacing.nodeNode", "f64", "72.0"),
+     (opt "elk.force.iterations", "i64", "300")], [], ["force"],
+    "layout-elk-graph", 1> {
+  let summary = "ELK force layout: deterministic Fruchterman-Reingold";
 }
 
 def ElkStressAlgorithm : Algorithm<"elk.stress", "stress", [],
-    [(opt "elk.direction", "str", "UNDEFINED")], [], ["stress"], "", 1> {
-  let summary = "ELK stress minimization layout";
+    [(opt "elk.direction", "str", "UNDEFINED"),
+     (opt "elk.spacing.nodeNode", "f64", "72.0")], [], ["stress"],
+    "layout-elk-graph", 1> {
+  let summary = "ELK stress minimization layout on the stress-majorization path";
 }
 
 def ElkRadialAlgorithm : Algorithm<"elk.radial", "radial", [],
-    [(opt "elk.direction", "str", "UNDEFINED")], [], ["radial"], "", 1> {
-  let summary = "ELK radial layout";
+    [(opt "elk.direction", "str", "UNDEFINED"),
+     (opt "elk.spacing.nodeNode", "f64", "72.0")], [], ["radial"],
+    "layout-elk-graph", 1> {
+  let summary = "ELK radial layout: BFS depth rings with evenly spaced angles";
 }
 
 def ElkMrTreeAlgorithm : Algorithm<"elk.mrtree", "tree", [],
-    [(opt "elk.direction", "str", "DOWN")],
-    ["tree_input"], ["tree"], "", 1> {
-  let summary = "ELK multi-rooted tree layout";
+    [(opt "elk.direction", "str", "DOWN"),
+     (opt "elk.spacing.nodeNode", "f64", "20.0"),
+     (opt "elk.spacing.nodeNodeBetweenLayers", "f64", "40.0")],
+    ["tree_input"], ["tree"], "layout-elk-graph", 1> {
+  let summary = "ELK multi-rooted tree layout: forest of trees, roots side by side";
 }
 
 def ElkBoxAlgorithm : Algorithm<"elk.box", "packing", [],

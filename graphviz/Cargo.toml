@@ -55,6 +55,7 @@ layout-force = ["layout-neato"]
 layout-tree = ["layout-neato"]
 layout-structured = ["layout-neato"]
 layout-layered = ["layout-dot"]
+layout-elk-graph = ["layout-neato"]
 # Optional extra renderers (fig/pic/pov/tk/map/xdot/json); core keeps
 # canon/dot/gv/plain/svg and the rich SVG pipeline.
 render-extra = []
