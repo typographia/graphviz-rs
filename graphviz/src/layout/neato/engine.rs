@@ -38,13 +38,16 @@ pub(crate) fn neato_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Lay
     r
 }
 /// ForceAtlas2 engine: the neato scaffold with the ForceAtlas2 force model.
+#[cfg(feature = "layout-force")]
 pub(crate) fn forceatlas2_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     force_layout(g, ctx, MODE_FORCEATLAS2)
 }
 /// LinLog engine: the neato scaffold with the LinLog force model.
+#[cfg(feature = "layout-force")]
 pub(crate) fn linlog_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     force_layout(g, ctx, MODE_LINLOG)
 }
+#[cfg(feature = "layout-force")]
 fn force_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(), LayoutFailure> {
     // `prevent_overlap` is the registry option; overlap=false turns off the
     // engine's post-layout overlap removal, matching the neato `overlap`
