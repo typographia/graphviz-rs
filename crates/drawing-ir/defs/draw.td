@@ -25,6 +25,7 @@ def DrawGroupOp : Op<DrawDialect, "group", [Scene]> {
                        OptionalAttr<TransformAttr>:$transform,
                        OptionalAttr<ClipAttr>:$clip,
                        OptionalAttr<I64Attr>:$z,
+                       OptionalAttr<LayerAttr>:$layer,
                        OptionalAttr<MetadataAttr>:$metadata);
   let regions = (region AnyRegion:$body);
   let results = (outs DrawGroupType:$result);
@@ -54,6 +55,7 @@ def DrawPathOp : Op<DrawDialect, "path", [Scene]> {
                        OptionalAttr<StrokeAttr>:$stroke,
                        OptionalAttr<TransformAttr>:$transform,
                        OptionalAttr<I64Attr>:$z,
+                       OptionalAttr<LayerAttr>:$layer,
                        OptionalAttr<MetadataAttr>:$metadata,
                        OptionalAttr<FidelityAttr>:$fidelity);
   let results = (outs DrawPathType:$result);
@@ -88,6 +90,7 @@ def DrawImageOp : Op<DrawDialect, "image", [Scene]> {
                        OptionalAttr<StrAttr>:$image_fit,
                        OptionalAttr<StrAttr>:$image_scale,
                        OptionalAttr<I64Attr>:$z,
+                       OptionalAttr<LayerAttr>:$layer,
                        OptionalAttr<MetadataAttr>:$metadata,
                        OptionalAttr<FidelityAttr>:$fidelity);
   let results = (outs DrawImageType:$result);
@@ -100,6 +103,7 @@ def DrawConnectorOp : Op<DrawDialect, "connector", [Scene]> {
                        OptionalAttr<PointAttr>:$target_anchor,
                        OptionalAttr<StrAttr>:$arrows,
                        OptionalAttr<StrokeAttr>:$stroke,
+                       OptionalAttr<LayerAttr>:$layer,
                        OptionalAttr<MetadataAttr>:$metadata);
   let results = (outs DrawConnectorType:$result);
 }
@@ -118,6 +122,7 @@ def DrawTableOp : Op<DrawDialect, "table", [Scene]> {
                        OptionalAttr<ClipAttr>:$clip,
                        OptionalAttr<StrAttr>:$style,
                        OptionalAttr<I64Attr>:$z,
+                       OptionalAttr<LayerAttr>:$layer,
                        OptionalAttr<MetadataAttr>:$metadata,
                        OptionalAttr<FidelityAttr>:$fidelity);
   let results = (outs DrawTableType:$result);
@@ -130,6 +135,7 @@ def DrawChartOp : Op<DrawDialect, "chart", [Scene]> {
                        OptionalAttr<TransformAttr>:$transform,
                        OptionalAttr<EffectAttr>:$effect,
                        OptionalAttr<I64Attr>:$z,
+                       OptionalAttr<LayerAttr>:$layer,
                        OptionalAttr<MetadataAttr>:$metadata,
                        OptionalAttr<NativeDataRefAttr>:$native_data_ref,
                        OptionalAttr<FallbackHashAttr>:$fallback_hash,
@@ -143,6 +149,7 @@ def DrawFormulaOp : Op<DrawDialect, "formula", [Scene]> {
                        BoxAttr:$bbox,
                        OptionalAttr<TransformAttr>:$transform,
                        OptionalAttr<I64Attr>:$z,
+                       OptionalAttr<LayerAttr>:$layer,
                        OptionalAttr<MetadataAttr>:$metadata,
                        OptionalAttr<FidelityAttr>:$fidelity);
   let results = (outs DrawFormulaType:$result);
@@ -157,6 +164,7 @@ def DrawMediaOp : Op<DrawDialect, "media", [Scene]> {
                        OptionalAttr<StrAttr>:$poster,
                        OptionalAttr<MotionAttr>:$timing,
                        OptionalAttr<I64Attr>:$z,
+                       OptionalAttr<LayerAttr>:$layer,
                        OptionalAttr<MetadataAttr>:$metadata);
   let results = (outs DrawMediaType:$result);
 }

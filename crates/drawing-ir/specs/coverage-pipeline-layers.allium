@@ -171,3 +171,16 @@ rule LayerOperandUnionsAreFailClosed {
     ensures: coverage.deterministic = true
     ensures: coverage.test_ref = "drawing-ir:tests/coverage:pipeline_layer_fail_closed_cases_are_rejected"
 }
+
+rule DrawOpsCarryLayerAttribution {
+    when: coverage.case_name = "layer:draw_attribution"
+    requires: coverage.source_ref = "draw.td: every drawing primitive has OptionalAttr<LayerAttr>:$layer"
+    ensures: coverage.dialect = layer
+    ensures: coverage.ir_ops = "draw.shape/path/text/image/connector/table/chart/formula/media/group all carry layer binding; layer.stack/group declare the targets; layer.item binds the background primitive"
+    ensures: coverage.ir_attrs = "LayerAttr keys stack/group/role/z reference LayerIR ids; bare scalar attribution is rejected by the verifier"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:draw_ops_carry_layer_attribution"
+}

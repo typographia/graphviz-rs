@@ -34,7 +34,7 @@ crates/drawing-ir/
     plan.td           # PlanIR ops（deck/slide/theme/resource/binding）
     diagram.td        # DiagramIR/GraphIR（document/page/node/edge/cluster/text/chart/table/formula/board/ui/extension）
     layout.td         # LayoutIR（graph/node/edge/cluster/page/diagnostic）
-    draw.td           # DrawIR/SceneIR（scene/page/group/shape/path/text/image/connector/metadata）
+    draw.td           # DrawIR/SceneIR（scene/page/group/shape/path/text/image/connector/table/chart/formula/media/metadata；全部图元统一 `layer` 归属）
     pptx.td           # PPTX/DrawingML package（deck/slide/master/layout/placeholder/native_object/notes/motion/hyperlink/transition/media/theme）
     sysml.td          # SysML v2/KerML modeling
     opm.td            # OPM（thing/state/link/opd/opl）

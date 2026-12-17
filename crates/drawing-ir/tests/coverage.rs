@@ -2769,3 +2769,159 @@ fn pipeline_layer_fail_closed_cases_are_rejected() {
     // negative cases isolate the violation.
     verify_module(&Module::new(vec![doc().with_region(vec![])])).expect("valid document verifies");
 }
+/// Every drawing primitive carries a uniform `layer` attribution so render
+/// backends can group drawing operations by layer without re-deriving
+/// ownership from layer.item operands alone.
+#[test]
+fn draw_ops_carry_layer_attribution() {
+    fn layer(stack: &str, group: &str, role: &str, z: i64) -> Attr {
+        vd(&[
+            ("stack", Attr::str(stack)),
+            ("group", Attr::str(group)),
+            ("role", Attr::str(role)),
+            ("z", Attr::int(z)),
+        ])
+    }
+    fn bbox() -> Attr {
+        vd(&[
+            ("x", Attr::float(0.0)),
+            ("y", Attr::float(0.0)),
+            ("w", Attr::float(10.0)),
+            ("h", Attr::float(10.0)),
+        ])
+    }
+    // Minimal required attrs per drawing primitive (beyond id).
+    fn required(name: &str) -> Vec<(&'static str, Attr)> {
+        match name {
+            "draw.shape" => vec![(
+                "geometry",
+                vd(&[
+                    ("preset", Attr::str("rect")),
+                    ("x", Attr::float(0.0)),
+                    ("y", Attr::float(0.0)),
+                    ("width", Attr::float(10.0)),
+                    ("height", Attr::float(10.0)),
+                ]),
+            )],
+            "draw.path" => vec![("d", Attr::str("M0 0L10 10"))],
+            "draw.text" => vec![(
+                "text_layout",
+                vd(&[("lines", Attr::Array(vec![Attr::str("t")]))]),
+            )],
+            "draw.image" => vec![("source", Attr::str("img.png")), ("bbox", bbox())],
+            "draw.table" => vec![
+                (
+                    "table",
+                    vd(&[("columns", Attr::Array(vec![Attr::str("A")]))]),
+                ),
+                ("bbox", bbox()),
+            ],
+            "draw.chart" => vec![
+                ("chart", vd(&[("kind", Attr::str("bar"))])),
+                ("bbox", bbox()),
+            ],
+            "draw.formula" => vec![
+                ("formula", vd(&[("source", Attr::str("E=mc^2"))])),
+                ("bbox", bbox()),
+            ],
+            "draw.media" => vec![
+                ("media_kind", Attr::str("audio")),
+                ("source", Attr::str("a.mp3")),
+                ("bbox", bbox()),
+            ],
+            _ => vec![],
+        }
+    }
+
+    let mut b = B::new();
+    let _stack = b.emit(
+        Operation::new("layer.stack")
+            .with_attr("id", Attr::str("page-layers"))
+            .with_attr(
+                "stack",
+                vd(&[("order", Attr::str("background,content,annotation"))]),
+            )
+            .with_region(vec![]),
+        "layer.stack",
+    );
+    let bg = b.emit(
+        Operation::new("layer.group")
+            .with_attr("id", Attr::str("layer-background"))
+            .with_attr("name", Attr::str("Background"))
+            .with_region(vec![]),
+        "layer.group",
+    );
+    let _ann = b.emit(
+        Operation::new("layer.group")
+            .with_attr("id", Attr::str("layer-annotation"))
+            .with_attr("name", Attr::str("Annotation"))
+            .with_region(vec![]),
+        "layer.group",
+    );
+    let _item = b.emit(
+        Operation::new("layer.item")
+            .with_operand(bg, Type::new("layer.group"))
+            .with_attr("id", Attr::str("item-bg"))
+            .with_attr(
+                "binding",
+                vd(&[
+                    ("element", Attr::str("draw.shape-bg")),
+                    ("kind", Attr::str("draw.shape")),
+                ]),
+            ),
+        "layer.item",
+    );
+    let layers = [
+        layer("page-layers", "layer-background", "background", 0),
+        layer("page-layers", "layer-annotation", "annotation", 9),
+    ];
+    for (name, ty) in [
+        ("draw.shape", "draw.shape"),
+        ("draw.path", "draw.path"),
+        ("draw.text", "draw.text"),
+        ("draw.image", "draw.image"),
+        ("draw.connector", "draw.connector"),
+        ("draw.table", "draw.table"),
+        ("draw.chart", "draw.chart"),
+        ("draw.formula", "draw.formula"),
+        ("draw.media", "draw.media"),
+        ("draw.group", "draw.group"),
+    ] {
+        for (i, layer_attr) in layers.iter().enumerate() {
+            let mut op = Operation::new(name)
+                .with_attr("id", Attr::str(format!("{name}-{i}")))
+                .with_attr("layer", layer_attr.clone());
+            for (k, v) in required(name) {
+                op = op.with_attr(k, v);
+            }
+            if name == "draw.group" {
+                op = op.with_region(vec![]);
+            }
+            b.emit(op, ty);
+        }
+    }
+    check("draw-layer-attribution", b.module());
+
+    // Negative: layer attribution must be a structured value, not a bare int.
+    let bad = Operation::new("draw.shape")
+        .with_attr("id", Attr::str("bad"))
+        .with_attr("layer", Attr::int(3))
+        .with_attr(
+            "geometry",
+            vd(&[
+                ("preset", Attr::str("rect")),
+                ("x", Attr::float(0.0)),
+                ("y", Attr::float(0.0)),
+                ("width", Attr::float(1.0)),
+                ("height", Attr::float(1.0)),
+            ]),
+        )
+        .with_result(0, Type::new("draw.shape"));
+    let errs =
+        verify_module(&Module::new(vec![bad])).expect_err("bare int layer attr must be rejected");
+    assert!(
+        errs.iter()
+            .any(|e| e.message.contains("attribute 'layer' expects")),
+        "expected layer attr kind error in {errs:?}"
+    );
+}
