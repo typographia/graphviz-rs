@@ -155,33 +155,41 @@ def ElkMrTreeAlgorithm : Algorithm<"elk.mrtree", "tree", [],
 }
 
 def ElkBoxAlgorithm : Algorithm<"elk.box", "packing", [],
-    [], [], ["packing"], "", 1> {
-  let summary = "ELK boxes layout";
+    [(opt "elk.spacing.nodeNode", "f64", "20.0"),
+     (opt "elk.aspectRatio", "f64", "1.0")],
+    [], ["packing"], "layout-elk-pack", 1> {
+  let summary = "ELK box packing: shelf rows wrapped near-square in input order";
 }
 
 def ElkFixedAlgorithm : Algorithm<"elk.fixed", "packing", [],
-    [], [], ["packing"], "", 1> {
-  let summary = "ELK fixed positions layout";
+    [], [], ["packing"], "layout-elk-pack", 1> {
+  let summary = "ELK fixed layout: keeps each node's pos attribute (0 when missing)";
 }
 
 def ElkRandomAlgorithm : Algorithm<"elk.random", "packing", [],
-    [], [], ["packing"], "", 1> {
-  let summary = "ELK random placement";
+    [(opt "elk.randomSeed", "i64", "1"),
+     (opt "elk.spacing.nodeNode", "f64", "20.0")],
+    [], ["packing"], "layout-elk-pack", 1> {
+  let summary = "ELK random placement: deterministic LCG scatter over a square";
 }
 
 def ElkSporeOverlapAlgorithm : Algorithm<"elk.spore-overlap", "packing", [],
-    [], [], ["packing"], "", 1> {
-  let summary = "ELK SPOrE overlap removal";
+    [(opt "elk.spacing.nodeNode", "f64", "20.0")],
+    [], ["packing"], "layout-elk-pack", 1> {
+  let summary = "ELK SPOrE overlap removal: iterative axis separation from pos or grid";
 }
 
 def ElkSporeCompactionAlgorithm : Algorithm<"elk.spore-compaction", "packing", [],
-    [], [], ["packing"], "", 1> {
-  let summary = "ELK SPOrE compaction";
+    [(opt "elk.spacing.nodeNode", "f64", "20.0")],
+    [], ["packing"], "layout-elk-pack", 1> {
+  let summary = "ELK SPOrE compaction: pull toward centroid preserving non-overlap";
 }
 
 def ElkRectanglePackingAlgorithm : Algorithm<"elk.rectangle-packing", "packing", [],
-    [], [], ["packing"], "", 1> {
-  let summary = "ELK rectangle packing of disconnected components";
+    [(opt "elk.spacing.nodeNode", "f64", "20.0"),
+     (opt "elk.aspectRatio", "f64", "1.0")],
+    [], ["packing"], "layout-elk-pack", 1> {
+  let summary = "ELK rectangle packing: shelf pack sorted by height into a near-square";
 }
 
 // ---- dagre (reference: dagrejs/dagre 3.1.1) ----------------------------

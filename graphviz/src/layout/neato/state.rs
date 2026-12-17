@@ -61,6 +61,12 @@ pub const MODE_LINLOG: i32 = 6;
 pub const MODE_TREE: i32 = 7;
 pub const MODE_GRID: i32 = 8;
 pub const MODE_SEQUENCE: i32 = 9;
+pub const MODE_ELK_BOX: i32 = 10;
+pub const MODE_ELK_FIXED: i32 = 11;
+pub const MODE_ELK_RANDOM: i32 = 12;
+pub const MODE_ELK_SPORE_OVERLAP: i32 = 13;
+pub const MODE_ELK_SPORE_COMPACTION: i32 = 14;
+pub const MODE_ELK_RECTANGLE_PACKING: i32 = 15;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitKind {
     Self_,

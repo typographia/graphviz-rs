@@ -33,6 +33,18 @@ pub enum Engine {
     ElkLayered,
     #[cfg(feature = "layout-dagre")]
     Dagre,
+    #[cfg(feature = "layout-elk-pack")]
+    ElkBox,
+    #[cfg(feature = "layout-elk-pack")]
+    ElkFixed,
+    #[cfg(feature = "layout-elk-pack")]
+    ElkRandom,
+    #[cfg(feature = "layout-elk-pack")]
+    ElkSporeOverlap,
+    #[cfg(feature = "layout-elk-pack")]
+    ElkSporeCompaction,
+    #[cfg(feature = "layout-elk-pack")]
+    ElkRectanglePacking,
 }
 impl Engine {
     pub fn parse(name: &str) -> Option<Engine> {
@@ -63,6 +75,18 @@ impl Engine {
             "elk-layered" => Some(Engine::ElkLayered),
             #[cfg(feature = "layout-dagre")]
             "dagre" => Some(Engine::Dagre),
+            #[cfg(feature = "layout-elk-pack")]
+            "elk-box" => Some(Engine::ElkBox),
+            #[cfg(feature = "layout-elk-pack")]
+            "elk-fixed" => Some(Engine::ElkFixed),
+            #[cfg(feature = "layout-elk-pack")]
+            "elk-random" => Some(Engine::ElkRandom),
+            #[cfg(feature = "layout-elk-pack")]
+            "elk-spore-overlap" => Some(Engine::ElkSporeOverlap),
+            #[cfg(feature = "layout-elk-pack")]
+            "elk-spore-compaction" => Some(Engine::ElkSporeCompaction),
+            #[cfg(feature = "layout-elk-pack")]
+            "elk-rectangle-packing" => Some(Engine::ElkRectanglePacking),
             _ => None,
         }
     }
@@ -94,6 +118,18 @@ impl Engine {
             Engine::ElkLayered => "elk-layered",
             #[cfg(feature = "layout-dagre")]
             Engine::Dagre => "dagre",
+            #[cfg(feature = "layout-elk-pack")]
+            Engine::ElkBox => "elk-box",
+            #[cfg(feature = "layout-elk-pack")]
+            Engine::ElkFixed => "elk-fixed",
+            #[cfg(feature = "layout-elk-pack")]
+            Engine::ElkRandom => "elk-random",
+            #[cfg(feature = "layout-elk-pack")]
+            Engine::ElkSporeOverlap => "elk-spore-overlap",
+            #[cfg(feature = "layout-elk-pack")]
+            Engine::ElkSporeCompaction => "elk-spore-compaction",
+            #[cfg(feature = "layout-elk-pack")]
+            Engine::ElkRectanglePacking => "elk-rectangle-packing",
         }
     }
     pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
@@ -126,6 +162,18 @@ impl Engine {
             Engine::ElkLayered => Some(&ELK_LAYERED_PLUGIN),
             #[cfg(feature = "layout-dagre")]
             Engine::Dagre => Some(&DAGRE_PLUGIN),
+            #[cfg(feature = "layout-elk-pack")]
+            Engine::ElkBox => Some(&ELK_BOX_PLUGIN),
+            #[cfg(feature = "layout-elk-pack")]
+            Engine::ElkFixed => Some(&ELK_FIXED_PLUGIN),
+            #[cfg(feature = "layout-elk-pack")]
+            Engine::ElkRandom => Some(&ELK_RANDOM_PLUGIN),
+            #[cfg(feature = "layout-elk-pack")]
+            Engine::ElkSporeOverlap => Some(&ELK_SPORE_OVERLAP_PLUGIN),
+            #[cfg(feature = "layout-elk-pack")]
+            Engine::ElkSporeCompaction => Some(&ELK_SPORE_COMPACTION_PLUGIN),
+            #[cfg(feature = "layout-elk-pack")]
+            Engine::ElkRectanglePacking => Some(&ELK_RECTANGLE_PACKING_PLUGIN),
             Engine::Neato => {
                 #[cfg(feature = "layout-neato")]
                 {
@@ -855,6 +903,18 @@ struct LayeredEngine;
 struct ElkLayeredEngine;
 #[cfg(feature = "layout-dagre")]
 struct DagreEngine;
+#[cfg(feature = "layout-elk-pack")]
+struct ElkBoxEngine;
+#[cfg(feature = "layout-elk-pack")]
+struct ElkFixedEngine;
+#[cfg(feature = "layout-elk-pack")]
+struct ElkRandomEngine;
+#[cfg(feature = "layout-elk-pack")]
+struct ElkSporeOverlapEngine;
+#[cfg(feature = "layout-elk-pack")]
+struct ElkSporeCompactionEngine;
+#[cfg(feature = "layout-elk-pack")]
+struct ElkRectanglePackingEngine;
 #[cfg(feature = "layout-dot")]
 static DOT_PLUGIN: DotEngine = DotEngine;
 static NOP1_PLUGIN: NopEngine = NopEngine(1);
@@ -885,6 +945,18 @@ static LAYERED_PLUGIN: LayeredEngine = LayeredEngine;
 static ELK_LAYERED_PLUGIN: ElkLayeredEngine = ElkLayeredEngine;
 #[cfg(feature = "layout-dagre")]
 static DAGRE_PLUGIN: DagreEngine = DagreEngine;
+#[cfg(feature = "layout-elk-pack")]
+static ELK_BOX_PLUGIN: ElkBoxEngine = ElkBoxEngine;
+#[cfg(feature = "layout-elk-pack")]
+static ELK_FIXED_PLUGIN: ElkFixedEngine = ElkFixedEngine;
+#[cfg(feature = "layout-elk-pack")]
+static ELK_RANDOM_PLUGIN: ElkRandomEngine = ElkRandomEngine;
+#[cfg(feature = "layout-elk-pack")]
+static ELK_SPORE_OVERLAP_PLUGIN: ElkSporeOverlapEngine = ElkSporeOverlapEngine;
+#[cfg(feature = "layout-elk-pack")]
+static ELK_SPORE_COMPACTION_PLUGIN: ElkSporeCompactionEngine = ElkSporeCompactionEngine;
+#[cfg(feature = "layout-elk-pack")]
+static ELK_RECTANGLE_PACKING_PLUGIN: ElkRectanglePackingEngine = ElkRectanglePackingEngine;
 #[cfg(feature = "layout-twopi")]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 #[cfg(feature = "layout-circo")]
@@ -977,6 +1049,48 @@ impl LayoutEngine for ElkLayeredEngine {
 impl LayoutEngine for DagreEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::dot::dotinit::dagre_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-pack")]
+impl LayoutEngine for ElkBoxEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_box_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-pack")]
+impl LayoutEngine for ElkFixedEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_fixed_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-pack")]
+impl LayoutEngine for ElkRandomEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_random_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-pack")]
+impl LayoutEngine for ElkSporeOverlapEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_spore_overlap_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-pack")]
+impl LayoutEngine for ElkSporeCompactionEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_spore_compaction_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-elk-pack")]
+impl LayoutEngine for ElkRectanglePackingEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::elk_rectangle_packing_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
