@@ -70,8 +70,8 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
   --out crates/drawing-ir/src/schema_gen.rs --check
 ```
 
-当前生成规模：**98 ops / 95 named types / 134 named attrs**，schema hash
-`0x0eada340`（改写 `.td` 后 hash 与生成物都会更新）。
+当前生成规模：**98 ops / 95 named types / 135 named attrs**，schema hash
+`0x870bfaf8`（改写 `.td` 后 hash 与生成物都会更新）。
 
 ## 3. 方言与 lowering 契约
 
@@ -122,6 +122,7 @@ verifier 校验。verifier 是 fail-closed 的：
   `fidelity.level`、`spline.kind`）；`open = 1` 的结构体允许额外键，但已声明的
   键仍然校验种类；
 - **枚举**：封闭的 `EnumAttr` 拒绝未声明的值，开放枚举只记录已知值；
+- **布局算法注册表**：`layout.graph.engine` 和 `pipeline.layout.engine` 是 `AlgorithmAttr`，只接受 `defs/algorithms.td` 里登记过的算法名（枚举值由生成器从注册表填出，别名只在工具查询时解析，不是 IR 值）；选项按被引用算法的参数表校验：已声明的参数检查类型，未声明的参数对封闭算法报错、对开放算法（graphviz/ELK/dagre 这类属性繁多但语义开放的引擎）放行；
 - **三态形状**：每个命名属性恰好是 `Opaque`（普通 `Attr`，只校验基础种类）、
   `Enum` 或 `Struct` 之一。`EnumAttr`/`StructAttr` 即使没有声明任何值/键也是
   严格的，不会退回宽松字典；
@@ -137,6 +138,7 @@ verifier 校验。verifier 是 fail-closed 的：
 | 端口逐个枚举类型成员 | `types.td` 的 `TypeGroup`：`DiagramContentTypes`、`LayoutContentTypes`、`DrawContentTypes`、`LayerContentTypes` 等；pipeline 每个阶段的 source 是一个类型组，不再有七份各自漂移的手写列表 |
 | 结构化属性只有名字 | `StructAttr` 键 schema，由生成器输出 `KeyInfo` 并被 verifier 执行；字段集由 IR 规范固定的记录用封闭结构体（43 个），字段会随前端扩展的用开放结构体（36 个，已知键仍有类型） |
 | 字符串充当枚举 | `EnumAttr`（封闭或开放）：共享词汇（`direction`、`visibility`、`spline_kind`、`text_kind`…）与逐 op 的 `*kind`（`diagram.document.kind`、`opm.thing.kind`、`sysml.view.view_kind`…）都在各自 dialect 的 `.td` 里命名；词汇由标准固定的封闭，由前端扩展的开放 |
+| 引擎名和参数散落各处 | `Algorithm` 注册表（`defs/algorithms.td`）+ `AlgorithmRefAttr`：一条记录写清类别、别名、参数表（名/类型/默认值）、需要和提供的能力、由哪个 graphviz-rs feature 实现；IR 枚举值、verifier 参数校验和 `schema_gen::algorithm()` 都从它生成 |
 | 容器层级用 operand 回边 | 统一为 `*_id` 弱引用片段（`arg_page_id`/`arg_parent_id`/`arg_owner_id`/`arg_document_id`） |
 
 ## 4. 统一 IR 与既有项目对齐

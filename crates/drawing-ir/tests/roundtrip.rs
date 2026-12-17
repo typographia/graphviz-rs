@@ -673,3 +673,124 @@ fn verifier_declarations_are_consistent_and_every_attr_is_classified() {
         "only {schema_count} attr kinds declare an enum or struct schema"
     );
 }
+
+/// Layout algorithms are declared once in defs/algorithms.td: the IR engine
+/// attr only accepts registered names, and options are checked against the
+/// referenced algorithm's option table (closed algorithms reject unknown
+/// options, open ones document them).
+#[test]
+fn layout_algorithms_are_registered_and_options_checked() {
+    assert!(schema_gen::ALGORITHMS.len() >= 26);
+    let dot = schema_gen::algorithm("dot").expect("dot registered");
+    assert_eq!(dot.family, "layered");
+    assert_eq!(dot.provider, "layout-dot");
+    assert!(dot.open);
+    // Aliases resolve for tooling lookups, not as IR values.
+    assert_eq!(
+        schema_gen::algorithm("fa2").map(|a| a.name),
+        Some("forceatlas2")
+    );
+    assert_eq!(
+        schema_gen::algorithm("sugiyama").map(|a| a.name),
+        Some("dagre")
+    );
+    assert!(schema_gen::algorithm("portfolio").is_none());
+    let fa2 = schema_gen::algorithm("forceatlas2").expect("forceatlas2 registered");
+    assert_eq!(fa2.family, "force");
+    assert!(!fa2.open);
+    assert!(fa2.options.iter().any(|o| o.name == "scaling_ratio"));
+    for name in [
+        "dot",
+        "neato",
+        "fdp",
+        "sfdp",
+        "twopi",
+        "circo",
+        "osage",
+        "patchwork",
+        "nop1",
+        "nop2",
+        "elk.layered",
+        "dagre",
+        "forceatlas2",
+        "linlog",
+        "tree",
+        "layered",
+        "grid",
+        "sequence",
+    ] {
+        assert!(
+            schema_gen::ALGORITHM_NAMES.contains(&name),
+            "{name} missing from registry"
+        );
+    }
+
+    let layout = |engine: &str, options: Vec<(&'static str, Attr)>| {
+        Operation::new("layout.graph")
+            .with_attr("engine", Attr::str(engine))
+            .with_attr("engine_version", Attr::str("16.1.3"))
+            .with_attr("options", Attr::dict(options))
+            .with_region(vec![])
+            .with_result(0, Type::new("layout.graph"))
+    };
+    verify_module(&Module::new(vec![layout(
+        "forceatlas2",
+        vec![("gravity", Attr::float(0.5)), ("iterations", Attr::int(50))],
+    )]))
+    .expect("closed algorithm accepts its declared options");
+
+    rejected(
+        &Module::new(vec![layout("portfolio", vec![])]),
+        "attribute 'engine' value 'portfolio' is not a declared algorithm",
+    );
+    // Aliases are not IR values; only canonical names are.
+    rejected(
+        &Module::new(vec![layout("fa2", vec![])]),
+        "attribute 'engine' value 'fa2' is not a declared algorithm",
+    );
+    rejected(
+        &Module::new(vec![layout("forceatlas2", vec![("bogus", Attr::int(1))])]),
+        "algorithm 'forceatlas2' has no option 'bogus' (declared: iterations, gravity, scaling_ratio, prevent_overlap)",
+    );
+    rejected(
+        &Module::new(vec![layout(
+            "forceatlas2",
+            vec![("iterations", Attr::str("300"))],
+        )]),
+        "algorithm 'forceatlas2' option 'iterations' expects i64, got Str(\"300\")",
+    );
+    // Open algorithms (graphviz / ELK / dagre) accept options beyond the
+    // documented ones.
+    verify_module(&Module::new(vec![layout(
+        "dot",
+        vec![("weight_of_everything", Attr::int(7))],
+    )]))
+    .expect("open algorithm accepts undeclared options");
+    // ELK's dotted option names pass through the open layout_options struct
+    // only because layout_options is itself open.
+    verify_module(&Module::new(vec![layout(
+        "elk.layered",
+        vec![("elk.spacing.nodeNode", Attr::float(10.0))],
+    )]))
+    .expect("ELK option names are accepted");
+
+    // pipeline.layout names the same registry.
+    let pipe = |engine: &str, options: Vec<(&'static str, Attr)>| {
+        Operation::new("pipeline.layout")
+            .with_attr("id", Attr::str("laid-out"))
+            .with_attr("engine", Attr::str(engine))
+            .with_attr("engine_version", Attr::str("0.1.0"))
+            .with_attr("options", Attr::dict(options))
+            .with_attr(
+                "pipeline_options",
+                Attr::dict([("deterministic", Attr::bool(true))]),
+            )
+            .with_result(0, Type::new("pipeline.artifact"))
+    };
+    verify_module(&Module::new(vec![pipe("tree", vec![])]))
+        .expect("closed algorithm without options verifies");
+    rejected(
+        &Module::new(vec![pipe("tree", vec![("layer_gap", Attr::int(40))])]),
+        "algorithm 'tree' option 'layer_gap' expects f64, got Int(40)",
+    );
+}

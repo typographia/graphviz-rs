@@ -20,7 +20,26 @@ graphviz-rs 移植所对应的参考版本。
 
 `d2` 在 `~/src.diagram-port/reference/d2` 另有一份检出。其余仓库只此一份。
 
-## 2. 常用布局算法
+## 2. IR 算法注册表
+
+`crates/drawing-ir/defs/algorithms.td` 是 IR 里布局算法的唯一名单。`layout.graph.engine` 和 `pipeline.layout.engine` 只接受登记的规范名，`options` 按被引用算法的参数表校验。
+
+| 注册名 | 类别 | 实现（`provider`） | 选项校验 |
+|---|---|---|---|
+| dot、neato、fdp、sfdp、twopi、circo、osage、patchwork | layered、stress、force、multiscale、radial、circular、packing、treemap | graphviz-rs 对应 `layout-*` feature | 开放 |
+| nop1（别名 nop）、nop2 | routing | `core` | 开放 |
+| elk.layered、elk.force、elk.stress、elk.radial、elk.mrtree、elk.box、elk.fixed、elk.random、elk.spore-overlap、elk.spore-compaction、elk.rectangle-packing | 各自类别 | 未实现（参考 elkjs 0.12.0） | 开放 |
+| dagre（别名 sugiyama） | layered | 未实现（参考 dagre 3.1.1） | 开放 |
+| forceatlas2（别名 fa2）、linlog | force | 待补 | 封闭 |
+| tree | tree | 待补 | 封闭 |
+| layered | layered | 待补 | 封闭 |
+| grid、sequence | grid、sequence | 待补（参考 d2 原仓库） | 封闭 |
+
+封闭指 `open = 0`：引擎实际会读的参数才登记，多写一个参数 verifier 就拒绝，避免上层写了引擎不认识的选项。开放是 graphviz、ELK、dagre 这类本身属性繁多的引擎。
+
+别名的用途是工具层查询（`schema_gen::algorithm("fa2")`），IR 里的 `engine` 值必须是规范名。
+
+## 3. 常用布局算法
 
 按类别列出常用算法，最后一列是本机仓库里已有的实现。标“无”的算法，
 本机索引里的仓库都没有实现。
@@ -43,7 +62,7 @@ graphviz-rs 移植所对应的参考版本。
 - **分层布局是同一套框架**：dot、dagre、ELK Layered 都是 Sugiyama 框架，区别在每一步用的策略不同，例如破环用贪心还是 DFS，分层用网络单纯形还是最长路径。
 - **neato 不只有 Kamada–Kawai**：它有多种模式，应力优化是默认模式。
 
-## 3. Graphviz 的能力基准
+## 4. Graphviz 的能力基准
 
 - **引擎**：
   - dot：分层布局。
@@ -60,7 +79,7 @@ graphviz-rs 移植所对应的参考版本。
 - **约束**：rank=same/min/max/source/sink，`minlen`、`weight`、`constraint`，cluster 分组与 pack 组装。
 - **渲染**：大量形状、样式、箭头、配色方案，多种输出格式。
 
-## 4. 能力对比
+## 5. 能力对比
 
 | 能力 | Graphviz | dagre / dagro | ELK（elkjs、elk-go） | layout-rs | layout-core |
 |---|---|---|---|---|---|
@@ -83,7 +102,7 @@ graphviz-rs 移植所对应的参考版本。
 | 不连通分量处理 | pack | 无专门处理 | 有 compaction | 无 | 无 |
 | 渲染输出 | 多种格式 | 无 | 无 | SVG | 无 |
 
-## 5. 各仓库相对 Graphviz 需要补全的部分
+## 6. 各仓库相对 Graphviz 需要补全的部分
 
 **dagre**
 
@@ -134,7 +153,7 @@ graphviz-rs 移植所对应的参考版本。
 - `EngineOptions` 只有 rankdir、nodesep、edgesep、ranksep，其余全部塞进 `engine_specific`。
 - `LayoutResult` 只记录节点位置、边点列和一个标签位置，表达不了正交路由、端口锚点或多标签。
 
-## 6. 反过来，Graphviz 缺少而它们有的
+## 7. 反过来，Graphviz 缺少而它们有的
 
 - **端口约束**：ELK 可以固定端口所在的边和位置，并围绕端口路由。Graphviz 的端口只能指定在节点的某个方向或 record 的某个字段上，不能约束端口在边上的位置。
 - **正交路由**：ELK 的正交路由比 Graphviz 的 ortho 选项可控性更强，分层间距、边与节点的间距都可以单独设置。
@@ -143,7 +162,7 @@ graphviz-rs 移植所对应的参考版本。
 - **其他布局**：装箱、重叠移除、位置固定这些，Graphviz 没有对应引擎。
 - **体量**：dagre 和 layout-rs 体量小，适合嵌入。
 
-## 7. 对本机这一套仓库的含义
+## 8. 对本机这一套仓库的含义
 
 - graphviz-rs 已经有全部 8 个引擎，能力上覆盖了第 4 节里除 ELK 端口约束、model order、装箱和重叠移除之外的所有项。
 - dagre、dagro、layout-rs 三者都只实现分层布局，彼此的能力接近，差距主要在 cluster 和 record 标签的有无。

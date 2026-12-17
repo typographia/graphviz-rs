@@ -128,6 +128,16 @@ rule KeySchemasAndEnumsAreEnforced {
     ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:structured_attrs_enforce_their_key_schema"
 }
 
+rule AlgorithmsAreRegistered {
+    when: coverage.case_name = "core:algorithm_registry"
+    requires: coverage.source_ref = "defs/base.td Algorithm + AlgorithmRefAttr, defs/algorithms.td, schema_gen::ALGORITHMS, verify.rs check_algorithm_options"
+    ensures: coverage.dialect = layout
+    ensures: coverage.ir_ops = "layout.graph.engine and pipeline.layout.engine only accept canonical names registered in defs/algorithms.td; aliases resolve in schema_gen::algorithm but are not IR values"
+    ensures: coverage.ir_attrs = "options are checked against the referenced algorithm: declared options type-checked, undeclared rejected for closed algorithms and accepted for open ones; each Algorithm record declares family, options, requires/provides and the implementing provider feature"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:layout_algorithms_are_registered_and_options_checked"
+}
+
 rule AttrKindsAreClassified {
     when: coverage.case_name = "core:attr_classification"
     requires: coverage.source_ref = "defs/*.td EnumAttr/StructAttr/Attr, schema_gen::ATTRS shape, tests/roundtrip.rs opaque list"

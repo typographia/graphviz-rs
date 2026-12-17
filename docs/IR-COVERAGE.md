@@ -32,6 +32,7 @@
 | `roundtrip.rs: enum_attrs_reject_undeclared_values` | 封闭/开放枚举 |
 | `roundtrip.rs: op_verifiers_reject_self_reference_and_endpoint_disagreement` | op 级 verifier：自引用、edge 两套端点表示一致性 |
 | `roundtrip.rs: open_structs_type_known_keys_and_per_op_kinds_are_enums` | 开放结构体校验已知键的类型并接受未知键；逐 op `*kind` 枚举的封闭/开放行为；必需键 |
+| `roundtrip.rs: layout_algorithms_are_registered_and_options_checked` | 布局算法注册表：engine 只接受登记名（别名可查不可作 IR 值）；选项按算法参数表校验，封闭算法拒绝未知选项和类型错误，开放算法放行；`layout.graph` 和 `pipeline.layout` 共用同一注册表 |
 | `roundtrip.rs: verifier_declarations_are_consistent_and_every_attr_is_classified` | hasVerifier 声明一致性；每个命名属性恰好是基础类型、已复核的 opaque 或带 schema 的 Enum/Struct |
 | `coverage.rs: graphviz_dot_content_is_encodable` | DOT/cgraph 全部绘图要素 |
 | `coverage.rs: mermaid_all_23_kinds_are_encodable` | Mermaid 23 种图型逐一编码验证 |
@@ -172,7 +173,7 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 - 新类型/属性必须先加 `.td` 定义并重新生成 `schema_gen.rs`；`--check` 门禁防止 drift；
 - 语言私有/未知扩展只能通过已声明的结构化 `PayloadAttr/body` 或 `discardable.*` 携带，
   不允许绕过 schema 的任意字段；
-- **键 schema 覆盖度**：134 个命名属性全部归类：43 个封闭结构体（字段集由 IR 规范固定，
+- **键 schema 覆盖度**：135 个命名属性全部归类：43 个封闭结构体（字段集由 IR 规范固定，
   如 pipeline/layer 契约、fidelity、共享几何 point/size/box、penrose/paperdraw 记录）、
   36 个开放结构体（已知键有类型，未知键允许，如 geometry/style/payload/metadata）、
   25 个枚举（7 个封闭：`fidelity_level`、`media_kind`、`structure_mode`、`direction`、
@@ -182,6 +183,7 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
   没有任何字典形态的用法可据以声明 schema。`verifier_declarations_are_consistent_and_every_attr_is_classified`
   用具名清单钉住这 24 个，新增属性必须进入 schema 或显式加入清单。封闭/开放的取舍规则：
   字段集由 IR 规范固定才封闭，会随前端扩展的一律开放，避免把单一测试取样的键集误当成完整契约；
+- **布局算法注册**：`defs/algorithms.td` 共登记 28 个算法（graphviz 10、ELK 11、dagre 1，加上新增的 forceatlas2、linlog、tree、layered、grid、sequence）；`provider` 指出 graphviz-rs 里的实现 feature，目前除 nop 为 `core`、graphviz 引擎为 `layout-*` 外，新增算法随第二阶段逐个补齐。`layout.graph`/`pipeline.layout` 的 `engine` 只能是登记过的规范名；选项按算法参数表校验（封闭算法拒绝未知选项，开放算法放行）；
 - **所有权方向策略**：容器层级（child → parent/page/document/owner）一律用
   `*_id` 字符串弱引用表达，禁止 operand 回边；关系/数据依赖（edge 的
   source/target 与 tail/head、layout/pipeline 的 `source` operand）保留 operand

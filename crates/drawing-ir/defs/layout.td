@@ -3,7 +3,7 @@
 
 def LayoutGraphOp : Op<LayoutDialect, "graph", [Geometry]> {
   let arguments = (ins Optional<DiagramPageType>:$source,
-                       StrAttr:$engine,
+                       AlgorithmAttr:$engine,
                        StrAttr:$engine_version,
                        LayoutOptionsAttr:$options,
                        OptionalAttr<SizeAttr>:$graph_size,

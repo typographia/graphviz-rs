@@ -73,6 +73,34 @@ class StructAttr<string name, list<dag> keys = [], bit open = 0> : Attr<name> {
 }
 def key;
 
+// Layout algorithm registry entry (defs/algorithms.td).  `family` groups
+// algorithms by technique; `options` is a list of `(opt "name", kind, default)`
+// dags using the same kind vocabulary as StructAttr keys; `requires` /
+// `provides` name graph capabilities the algorithm consumes / produces;
+// `provider` is the graphviz-rs feature that implements it ("core" for
+// always-built engines, "" = registered but not implemented).  Closed
+// algorithms reject options they do not declare.
+class Algorithm<string name, string family, list<string> aliases = [],
+                list<dag> options = [], list<string> requires = [],
+                list<string> provides = [], string provider = "", bit open = 0> {
+  string algName = name;
+  string algFamily = family;
+  string summary = "";
+  list<string> aliasNames = aliases;
+  list<dag> optionSchema = options;
+  list<string> requiresCaps = requires;
+  list<string> providesCaps = provides;
+  string providerFeature = provider;
+  bit openWorld = open;
+}
+def opt;
+
+// Reference to a registered algorithm.  The generator fills the value list
+// with every registered Algorithm name, so there is one source of truth.
+class AlgorithmRefAttr<string name> : Attr<name> {
+  bit algorithmRef = 1;
+}
+
 // Traits encode lowering/ownership semantics; emitted into OpInfo.
 def Pure : Trait<"Pure">;
 def Effectful : Trait<"Effectful">;

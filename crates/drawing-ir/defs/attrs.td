@@ -121,6 +121,7 @@ def PipelineStageAttr : Attr<"pipeline_stage"> { let summary = "pipeline stage: 
 def FrontendAttr : StructAttr<"frontend", [(key "id", "str", 1), (key "aliases", "list", 0)]> { let summary = "frontend id and aliases"; }
 def LoweringRuleAttr : StructAttr<"lowering_rule", [(key "name", "str", 1), (key "source", "str", 1), (key "target", "str", 1)]> { let summary = "named lowering pass with source and target dialects"; }
 def PipelineOptionsAttr : StructAttr<"pipeline_options", [(key "deterministic", "bool", 1), (key "diagnostics", "str", 0)]> { let summary = "pipeline stage options: deterministic is mandatory, diagnostics policy (fail-closed)"; }
+def AlgorithmAttr : AlgorithmRefAttr<"algorithm"> { let summary = "layout algorithm name registered in defs/algorithms.td (closed set, aliases accepted by schema_gen::algorithm)"; }
 def BytesAttr : Attr<"bytes"> { let summary = "raw bytes payload (non-UTF-8 text, embedded media, opaque body); canonical text form bytes\"..\" (lowercase hex)"; }
 
 // Layer management attributes.

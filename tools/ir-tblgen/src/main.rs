@@ -190,12 +190,187 @@ struct AttrType {
     keys: Vec<(String, String, bool)>,
 }
 
+struct Opt {
+    name: String,
+    kind: String,
+    default: String,
+}
+
+struct Algorithm {
+    name: String,
+    family: String,
+    aliases: Vec<String>,
+    summary: String,
+    provider: String,
+    open: bool,
+    options: Vec<Opt>,
+    requires: Vec<String>,
+    provides: Vec<String>,
+}
+
 struct Schema {
     ops: Vec<Op>,
     types: Vec<(String, String)>,
     attrs: Vec<AttrType>,
+    algorithms: Vec<Algorithm>,
     dialects: Vec<String>,
     source_hash: u32,
+}
+
+const ALGORITHM_FAMILIES: &[&str] = &[
+    "layered",
+    "stress",
+    "force",
+    "multiscale",
+    "radial",
+    "circular",
+    "tree",
+    "treemap",
+    "packing",
+    "routing",
+    "grid",
+    "sequence",
+];
+
+const OPTION_KINDS: &[&str] = &["str", "i64", "f64", "bool", "bytes", "list", "dict", "any"];
+
+fn dag_operand_strings(dag: &Value, what: &str) -> Result<Vec<Option<String>>, String> {
+    let args = dag
+        .get("args")
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("{what}: dag has no args"))?;
+    let mut fields = Vec::new();
+    for pair in args {
+        let v = pair
+            .as_array()
+            .and_then(|p| p.first())
+            .ok_or_else(|| format!("{what}: dag arg is not a pair"))?;
+        fields.push(match v {
+            Value::String(s) => Some(s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            Value::Bool(b) => Some(b.to_string()),
+            Value::Object(o) => o
+                .get("value")
+                .or_else(|| o.get("printable"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            _ => None,
+        });
+    }
+    Ok(fields)
+}
+
+fn parse_algorithms(root: &Map<String, Value>) -> Result<Vec<Algorithm>, String> {
+    let names = |class: &str| -> Result<Vec<String>, String> {
+        let list = root
+            .get("!instanceof")
+            .and_then(Value::as_object)
+            .and_then(|m| m.get(class))
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("missing !instanceof.{class}"))?;
+        list.iter()
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("!instanceof.{class} contains non-string"))
+            })
+            .collect()
+    };
+    let mut out: Vec<Algorithm> = Vec::new();
+    let mut seen: Vec<(String, String)> = Vec::new(); // (name-or-alias, owner)
+    for rec_name in names("Algorithm")? {
+        let rec = record(root, &rec_name)?;
+        let name = string_field(rec, "algName")?;
+        let family = string_field(rec, "algFamily")?;
+        if !ALGORITHM_FAMILIES.contains(&family.as_str()) {
+            return Err(format!(
+                "algorithm {name}: family '{family}' is not one of {}",
+                ALGORITHM_FAMILIES.join(", ")
+            ));
+        }
+        let str_list = |field: &str| -> Result<Vec<String>, String> {
+            match rec.get(field) {
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .map(|v| {
+                        v.as_str()
+                            .map(str::to_string)
+                            .ok_or_else(|| format!("algorithm {name}: {field} contains non-string"))
+                    })
+                    .collect(),
+                None => Ok(Vec::new()),
+                _ => Err(format!("algorithm {name}: {field} is not a list")),
+            }
+        };
+        let aliases = str_list("aliasNames")?;
+        let requires = str_list("requiresCaps")?;
+        let provides = str_list("providesCaps")?;
+        let mut options = Vec::new();
+        if let Some(list) = rec.get("optionSchema").and_then(Value::as_array) {
+            for dag in list {
+                let fields = dag_operand_strings(dag, &format!("algorithm {name}: optionSchema"))?;
+                if fields.len() != 3 {
+                    return Err(format!(
+                        "algorithm {name}: options are (opt \"name\", kind, default), got {fields:?}"
+                    ));
+                }
+                let oname = fields[0]
+                    .clone()
+                    .ok_or_else(|| format!("algorithm {name}: option has no name"))?;
+                let kind = fields[1]
+                    .clone()
+                    .ok_or_else(|| format!("algorithm {name}: option '{oname}' has no kind"))?;
+                let default = fields[2].clone().unwrap_or_default();
+                if !OPTION_KINDS.contains(&kind.as_str()) {
+                    return Err(format!(
+                        "algorithm {name}: option '{oname}' kind '{kind}' is not one of {}",
+                        OPTION_KINDS.join(", ")
+                    ));
+                }
+                if options.iter().any(|o: &Opt| o.name == oname) {
+                    return Err(format!("algorithm {name}: duplicate option '{oname}'"));
+                }
+                options.push(Opt {
+                    name: oname,
+                    kind,
+                    default,
+                });
+            }
+        }
+        for key in std::iter::once(&name).chain(aliases.iter()) {
+            if let Some((_, owner)) = seen.iter().find(|(k, _)| k == key) {
+                return Err(format!(
+                    "algorithm {name}: name or alias '{key}' already used by algorithm {owner}"
+                ));
+            }
+            seen.push((key.clone(), name.clone()));
+        }
+        out.push(Algorithm {
+            name,
+            family,
+            aliases,
+            summary: rec
+                .get("summary")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            provider: rec
+                .get("providerFeature")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_string(),
+            open: match rec.get("openWorld") {
+                Some(Value::Bool(b)) => *b,
+                Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+                _ => false,
+            },
+            options,
+            requires,
+            provides,
+        });
+    }
+    out.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(out)
 }
 
 fn parse_schema(json: &str) -> Result<Schema, String> {
@@ -253,6 +428,7 @@ fn parse_schema(json: &str) -> Result<Schema, String> {
         types.push((tn.to_string(), summary));
     }
     types.sort();
+    let algorithms = parse_algorithms(root)?;
     let mut attrs = Vec::new();
     for name in names("Attr")? {
         let rec = record(root, &name)?;
@@ -331,12 +507,21 @@ fn parse_schema(json: &str) -> Result<Schema, String> {
                 keys.push((name, kind, required));
             }
         }
-        let shape = if rec.contains_key("enumValues") {
-            Some("Enum")
+        let alg_ref = match rec.get("algorithmRef") {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+            _ => false,
+        };
+        let (shape, values) = if alg_ref {
+            // AlgorithmRefAttr: values are all registered algorithm names.
+            let all = algorithms.iter().map(|a| a.name.clone()).collect();
+            (Some("Enum"), all)
+        } else if rec.contains_key("enumValues") {
+            (Some("Enum"), values)
         } else if rec.contains_key("keySchema") {
-            Some("Struct")
+            (Some("Struct"), values)
         } else {
-            None
+            (None, values)
         };
         attrs.push(AttrType {
             name: an.to_string(),
@@ -358,6 +543,7 @@ fn parse_schema(json: &str) -> Result<Schema, String> {
         ops,
         types,
         attrs,
+        algorithms,
         dialects,
         source_hash: fnv1a(json.as_bytes()),
     })
@@ -729,6 +915,31 @@ pub enum Shape {
 
 #[rustfmt::skip]
 #[derive(Debug, Clone, Copy)]
+pub struct OptInfo {
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub default: &'static str,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
+pub struct AlgorithmInfo {
+    pub name: &'static str,
+    pub family: &'static str,
+    pub aliases: &'static [&'static str],
+    pub summary: &'static str,
+    /// graphviz-rs feature implementing this algorithm; "core" for always
+    /// compiled engines, "" for registered reference algorithms.
+    pub provider: &'static str,
+    /// Open algorithms accept undeclared options.
+    pub open: bool,
+    pub options: &'static [OptInfo],
+    pub requires: &'static [&'static str],
+    pub provides: &'static [&'static str],
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
 pub struct AttrTypeInfo {
     pub name: &'static str,
     pub summary: &'static str,
@@ -802,6 +1013,63 @@ pub struct AttrTypeInfo {
         );
     }
     out.push_str("];\n\n");
+    let slist = |items: &[String]| items.iter().map(|v| rstr(v)).collect::<Vec<_>>().join(", ");
+    for a in &schema.algorithms {
+        if a.options.is_empty() {
+            continue;
+        }
+        let _ = writeln!(
+            out,
+            "#[rustfmt::skip]\nstatic ALG_{}_OPTIONS: &[OptInfo] = &[",
+            ident(&a.name)
+        );
+        for o in &a.options {
+            let _ = writeln!(
+                out,
+                "    OptInfo {{ name: {}, kind: {}, default: {} }},",
+                rstr(&o.name),
+                rstr(&o.kind),
+                rstr(&o.default)
+            );
+        }
+        out.push_str("];\n");
+    }
+    out.push_str("\n#[rustfmt::skip]\npub static ALGORITHMS: &[AlgorithmInfo] = &[\n");
+    for a in &schema.algorithms {
+        let options = if a.options.is_empty() {
+            "&[]".to_string()
+        } else {
+            format!("ALG_{}_OPTIONS", ident(&a.name))
+        };
+        let _ = writeln!(
+            out,
+            "    AlgorithmInfo {{ name: {}, family: {}, aliases: &[{}], summary: {}, provider: {}, open: {}, options: {}, requires: &[{}], provides: &[{}] }},",
+            rstr(&a.name),
+            rstr(&a.family),
+            slist(&a.aliases),
+            rstr(&a.summary),
+            rstr(&a.provider),
+            a.open,
+            options,
+            slist(&a.requires),
+            slist(&a.provides)
+        );
+    }
+    out.push_str("];\n");
+    out.push_str("\n#[rustfmt::skip]\npub fn algorithm(name: &str) -> Option<&'static AlgorithmInfo> {\n    ALGORITHMS.iter().find(|a| a.name == name || a.aliases.contains(&name))\n}\n");
+    out.push_str("\n#[rustfmt::skip]\npub static ALGORITHM_NAMES: &[&str] = &[");
+    let _ = write!(
+        out,
+        "{}",
+        schema
+            .algorithms
+            .iter()
+            .map(|a| rstr(&a.name))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    out.push_str("];\n");
+    out.push('\n');
     for op in &schema.ops {
         let id = ident(&op.name);
         out.push_str("#[rustfmt::skip]\n");

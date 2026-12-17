@@ -1,0 +1,274 @@
+// Layout algorithm registry.  Every algorithm that may appear in
+// `layout.graph.engine` / `pipeline.layout.engine` or select options for
+// `layout_options` is declared here once; the IR enum, the verifier and the
+// per-algorithm option schema are generated from these records.
+//
+// `provider` is the graphviz-rs feature implementing the algorithm ("core"
+// = always compiled, "" = registered reference algorithm, not implemented
+// by graphviz-rs yet).  `open = 1` algorithms accept undeclared options
+// (graphviz / ELK engines carry hundreds of DOT/ELK attributes); closed ones
+// reject anything not listed so an option the engine ignores cannot pass.
+
+// ---- Graphviz engines (implemented in graphviz-rs) ----------------------
+
+def DotAlgorithm : Algorithm<"dot", "layered", ["hierarchical"],
+    [(opt "rankdir", "str", "TB"),
+     (opt "nodesep", "f64", "0.25"),
+     (opt "ranksep", "f64", "0.5"),
+     (opt "splines", "str", "spline"),
+     (opt "concentrate", "bool", "false"),
+     (opt "compound", "bool", "true"),
+     (opt "newrank", "bool", "false"),
+     (opt "ordering", "str", "")],
+    ["clusters", "ports", "edge_labels", "rank_constraints"],
+    ["layered", "curve_routing", "ortho_routing"],
+    "layout-dot", 1> {
+  let summary = "Sugiyama hierarchical layout; graphviz dot engine";
+}
+
+def NeatoAlgorithm : Algorithm<"neato", "stress", [],
+    [(opt "mode", "str", "major"),
+     (opt "overlap", "str", "true"),
+     (opt "overlap_scaling", "f64", "-4.0"),
+     (opt "splines", "str", "true"),
+     (opt "start", "str", "")],
+    ["clusters"],
+    ["stress", "curve_routing"],
+    "layout-neato", 1> {
+  let summary = "stress majorization / Kamada-Kawai spring layout; graphviz neato engine";
+}
+
+def FdpAlgorithm : Algorithm<"fdp", "force", [],
+    [(opt "maxiter", "i64", "600"),
+     (opt "K", "f64", "0.3"),
+     (opt "start", "str", ""),
+     (opt "splines", "str", "true")],
+    ["clusters"],
+    ["force", "curve_routing"],
+    "layout-fdp", 1> {
+  let summary = "Fruchterman-Reingold force-directed layout; graphviz fdp engine";
+}
+
+def SfdpAlgorithm : Algorithm<"sfdp", "multiscale", [],
+    [(opt "maxiter", "i64", "1000"),
+     (opt "K", "f64", "0.3"),
+     (opt "repulsiveforce", "f64", "1.0"),
+     (opt "smoothing", "str", "avg_dist"),
+     (opt "overlap_scaling", "f64", "-4.0"),
+     (opt "overlap_shrink", "bool", "true"),
+     (opt "quad_method", "str", "4"),
+     (opt "ngrid", "i64", "0")],
+    [],
+    ["multiscale", "curve_routing"],
+    "layout-sfdp", 1> {
+  let summary = "multiscale force-directed layout for large graphs; graphviz sfdp engine";
+}
+
+def TwopiAlgorithm : Algorithm<"twopi", "radial", [],
+    [(opt "root", "str", ""),
+     (opt "ranksep", "f64", "1.0"),
+     (opt "overlap", "str", "true")],
+    [],
+    ["radial", "curve_routing"],
+    "layout-twopi", 1> {
+  let summary = "radial layout around a root node; graphviz twopi engine";
+}
+
+def CircoAlgorithm : Algorithm<"circo", "circular", [],
+    [(opt "mindist", "f64", "1.0"),
+     (opt "overlap", "str", "true")],
+    [],
+    ["circular"],
+    "layout-circo", 1> {
+  let summary = "circular layout for biconnected components; graphviz circo engine";
+}
+
+def OsageAlgorithm : Algorithm<"osage", "packing", [],
+    [(opt "packmode", "str", "array"),
+     (opt "pack", "f64", "8.0"),
+     (opt "overlap", "str", "true"),
+     (opt "overlap_scaling", "f64", "-4.0")],
+    ["clusters"],
+    ["packing"],
+    "layout-osage", 1> {
+  let summary = "recursive cluster layout packed into a grid; graphviz osage engine";
+}
+
+def PatchworkAlgorithm : Algorithm<"patchwork", "treemap", [],
+    [],
+    [],
+    ["treemap"],
+    "layout-patchwork", 1> {
+  let summary = "squarified treemap of disconnected components; graphviz patchwork engine";
+}
+
+def Nop1Algorithm : Algorithm<"nop1", "routing", ["nop"],
+    [(opt "splines", "str", "spline")],
+    [],
+    ["routing"],
+    "core", 1> {
+  let summary = "no placement; routes edges through the given coordinates";
+}
+
+def Nop2Algorithm : Algorithm<"nop2", "routing", [],
+    [],
+    [],
+    ["routing"],
+    "core", 1> {
+  let summary = "no placement and no routing; checks positions only";
+}
+
+// ---- Eclipse Layout Kernel (reference: elkjs 0.12.0, not implemented) ----
+
+def ElkLayeredAlgorithm : Algorithm<"elk.layered", "layered", ["elk-layered"],
+    [(opt "elk.direction", "str", "DOWN"),
+     (opt "elk.edgeRouting", "str", "ORTHOGONAL"),
+     (opt "elk.spacing.nodeNode", "f64", "20.0"),
+     (opt "elk.layered.spacing.nodeNodeBetweenLayers", "f64", "20.0")],
+    ["clusters", "ports", "edge_labels", "rank_constraints"],
+    ["layered", "ortho_routing", "port_anchors"],
+    "", 1> {
+  let summary = "ELK layered algorithm with ports, port constraints and orthogonal routing";
+}
+
+def ElkForceAlgorithm : Algorithm<"elk.force", "force", [],
+    [(opt "elk.direction", "str", "UNDEFINED")], [], ["force"], "", 1> {
+  let summary = "ELK force layout (Fruchterman-Reingold based)";
+}
+
+def ElkStressAlgorithm : Algorithm<"elk.stress", "stress", [],
+    [(opt "elk.direction", "str", "UNDEFINED")], [], ["stress"], "", 1> {
+  let summary = "ELK stress minimization layout";
+}
+
+def ElkRadialAlgorithm : Algorithm<"elk.radial", "radial", [],
+    [(opt "elk.direction", "str", "UNDEFINED")], [], ["radial"], "", 1> {
+  let summary = "ELK radial layout";
+}
+
+def ElkMrTreeAlgorithm : Algorithm<"elk.mrtree", "tree", [],
+    [(opt "elk.direction", "str", "DOWN")],
+    ["tree_input"], ["tree"], "", 1> {
+  let summary = "ELK multi-rooted tree layout";
+}
+
+def ElkBoxAlgorithm : Algorithm<"elk.box", "packing", [],
+    [], [], ["packing"], "", 1> {
+  let summary = "ELK boxes layout";
+}
+
+def ElkFixedAlgorithm : Algorithm<"elk.fixed", "packing", [],
+    [], [], ["packing"], "", 1> {
+  let summary = "ELK fixed positions layout";
+}
+
+def ElkRandomAlgorithm : Algorithm<"elk.random", "packing", [],
+    [], [], ["packing"], "", 1> {
+  let summary = "ELK random placement";
+}
+
+def ElkSporeOverlapAlgorithm : Algorithm<"elk.spore-overlap", "packing", [],
+    [], [], ["packing"], "", 1> {
+  let summary = "ELK SPOrE overlap removal";
+}
+
+def ElkSporeCompactionAlgorithm : Algorithm<"elk.spore-compaction", "packing", [],
+    [], [], ["packing"], "", 1> {
+  let summary = "ELK SPOrE compaction";
+}
+
+def ElkRectanglePackingAlgorithm : Algorithm<"elk.rectangle-packing", "packing", [],
+    [], [], ["packing"], "", 1> {
+  let summary = "ELK rectangle packing of disconnected components";
+}
+
+// ---- dagre (reference: dagrejs/dagre 3.1.1, not implemented) ------------
+
+def DagreAlgorithm : Algorithm<"dagre", "layered", ["sugiyama"],
+    [(opt "rankdir", "str", "TB"),
+     (opt "align", "str", "TB"),
+     (opt "ranker", "str", "network-simplex"),
+     (opt "acyclicer", "str", "greedy"),
+     (opt "nodesep", "f64", "50.0"),
+     (opt "edgesep", "f64", "20.0"),
+     (opt "ranksep", "f64", "50.0"),
+     (opt "marginx", "f64", "0.0"),
+     (opt "marginy", "f64", "0.0"),
+     (opt "rankalign", "str", "center")],
+    ["clusters", "edge_labels"],
+    ["layered"],
+    "", 1> {
+  let summary = "dagre hierarchical layout (Sugiyama pipeline)";
+}
+
+// ---- New algorithms implemented by graphviz-rs --------------------------
+// Closed option sets: these are exactly the options the engine reads.
+
+def ForceAtlas2Algorithm : Algorithm<"forceatlas2", "force", ["fa2"],
+    [(opt "iterations", "i64", "300"),
+     (opt "gravity", "f64", "1.0"),
+     (opt "scaling_ratio", "f64", "2.0"),
+     (opt "prevent_overlap", "bool", "true")],
+    [],
+    ["force"],
+    "layout-force", 0> {
+  let summary = "ForceAtlas2 force-directed layout (gravity + scaling ratio + overlap removal)";
+}
+
+def LinLogAlgorithm : Algorithm<"linlog", "force", [],
+    [(opt "iterations", "i64", "300"),
+     (opt "gravity", "f64", "1.0"),
+     (opt "prevent_overlap", "bool", "true")],
+    [],
+    ["force"],
+    "layout-force", 0> {
+  let summary = "LinLog layout: linear attraction, logarithmic repulsion";
+}
+
+def TreeAlgorithm : Algorithm<"tree", "tree", [],
+    [(opt "direction", "str", "TB"),
+     (opt "layer_gap", "f64", "40.0"),
+     (opt "sibling_gap", "f64", "20.0"),
+     (opt "subtree_gap", "f64", "20.0")],
+    ["tree_input"],
+    ["tree"],
+    "layout-tree", 0> {
+  let summary = "tidy tree layout (Buchheim-Juenger-Leipert linear-time drawing); input must be a tree";
+}
+
+def LayeredAlgorithm : Algorithm<"layered", "layered", [],
+    [(opt "direction", "str", "TB"),
+     (opt "cycle_breaking", "str", "greedy"),
+     (opt "layering", "str", "longest_path"),
+     (opt "crossing_minimization", "str", "barycenter"),
+     (opt "node_placement", "str", "brandes_koepf"),
+     (opt "model_order", "bool", "true"),
+     (opt "spacing_node_node", "f64", "20.0"),
+     (opt "spacing_layer_layer", "f64", "40.0"),
+     (opt "spacing_edge_node", "f64", "15.0"),
+     (opt "port_constraints", "str", "free"),
+     (opt "edge_routing", "str", "orthogonal")],
+    ["clusters", "ports", "edge_labels"],
+    ["layered", "ortho_routing", "port_anchors"],
+    "layout-layered", 0> {
+  let summary = "ELK-style layered layout with model order, port constraints and orthogonal routing";
+}
+
+def GridAlgorithm : Algorithm<"grid", "grid", [],
+    [(opt "rows", "i64", "0"),
+     (opt "columns", "i64", "0"),
+     (opt "gap", "f64", "20.0")],
+    ["clusters"],
+    ["grid"],
+    "layout-structured", 0> {
+  let summary = "2D grid placement of cells (d2 grid layout)";
+}
+
+def SequenceAlgorithm : Algorithm<"sequence", "sequence", [],
+    [(opt "actor_gap", "f64", "60.0"),
+     (opt "message_gap", "f64", "20.0")],
+    ["ports", "edge_labels"],
+    ["sequence"],
+    "layout-structured", 0> {
+  let summary = "sequence diagram layout: lifelines left to right, messages down (d2 sequence layout)";
+}

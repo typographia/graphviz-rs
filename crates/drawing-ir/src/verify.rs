@@ -128,6 +128,7 @@ fn verify_op(op: &Operation, scope: &Scope) -> Result<(), Vec<VerifyError>> {
             check_attr_value(key, value, spec, &mut errors);
         }
     }
+    check_algorithm_options(op, info, &mut errors);
     // regions: only counts required here (single-block regions); region ops
     // are checked by the caller walk.
     let min_regions = info
@@ -360,6 +361,67 @@ fn check_key_value(
         )));
     }
     check_finite(&format!("{attr}.{key}"), value, errors);
+}
+
+/// Ops that name a layout algorithm (`engine`, an AlgorithmRefAttr) and
+/// carry an `options` dict validate the options against that algorithm's
+/// declared option table: declared options are type-checked, undeclared
+/// options are rejected unless the algorithm is open (`open = 1`).
+/// The engine value itself and the dict shape are already checked by the
+/// enum/struct attr checks; nothing is reported twice here.
+fn check_algorithm_options(op: &Operation, info: &OpInfo, errors: &mut Vec<VerifyError>) {
+    let names_algorithm = info
+        .attrs
+        .iter()
+        .any(|a| a.kind == "algorithm" && a.name == "engine")
+        && info.attrs.iter().any(|a| a.name == "options");
+    if !names_algorithm {
+        return;
+    }
+    let (Some(Attr::Str(engine)), Some(Attr::Dict(map))) =
+        (op.attrs.get("engine"), op.attrs.get("options"))
+    else {
+        return;
+    };
+    let Some(alg) = schema_gen::algorithm(engine) else {
+        return;
+    };
+    let declared = alg
+        .options
+        .iter()
+        .map(|o| o.name)
+        .collect::<Vec<_>>()
+        .join(", ");
+    for (k, v) in map {
+        match alg.options.iter().find(|o| o.name == k.as_str()) {
+            Some(o) => {
+                if !option_kind_ok(o.kind, v) {
+                    errors.push(err(&format!(
+                        "algorithm '{}' option '{k}' expects {}, got {v:?}",
+                        alg.name, o.kind
+                    )));
+                }
+            }
+            None if alg.open => {}
+            None => errors.push(err(&format!(
+                "algorithm '{}' has no option '{k}' (declared: {declared})",
+                alg.name
+            ))),
+        }
+    }
+}
+
+fn option_kind_ok(kind: &str, value: &Attr) -> bool {
+    match kind {
+        "str" => matches!(value, Attr::Str(_)),
+        "i64" => matches!(value, Attr::Int(_)),
+        "f64" => matches!(value, Attr::Float(_)),
+        "bool" => matches!(value, Attr::Bool(_)),
+        "bytes" => matches!(value, Attr::Bytes(_)),
+        "list" => matches!(value, Attr::Array(_)),
+        "dict" => matches!(value, Attr::Dict(_)),
+        _ => true,
+    }
 }
 
 /// Op-level verifiers run for ops declared with `hasVerifier = 1`.

@@ -67,7 +67,7 @@ def PipelineLayoutOp : Op<PipelineDialect, "layout", [Geometry]> {
   let arguments = !con(
                        (ins Optional<AnyOf<PipelineLayoutSourceTypes.types>>:$source),
                        arg_id.args,
-                       (ins StrAttr:$engine,
+                       (ins AlgorithmAttr:$engine,
                             StrAttr:$engine_version,
                             LayoutOptionsAttr:$options,
                             PipelineOptionsAttr:$pipeline_options),
