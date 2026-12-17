@@ -1,0 +1,81 @@
+-- allium: 3
+-- Drawing IR core contract
+-- Purpose: schema, verification, canonical text, LLVM-bitstream serialization and semantic hash are the formal coverage contract.
+-- Sources: crates/drawing-ir/defs/*.td, crates/drawing-ir/src/{schema_gen,verify,text,bitcode}.rs,
+--          crates/drawing-ir/tests/{coverage,roundtrip}.rs
+-- Executed by: bash judge/gates/ir-schema.sh (allium check + cargo test -p drawing-ir)
+
+enum Dialect {
+    plan | diagram | layout | draw | pptx | sysml | opm
+}
+
+entity IrCoverage {
+    case_name: String
+    source_ref: String
+    dialect: Dialect
+    ir_ops: String
+    ir_attrs: String
+    schema_valid: Boolean
+    text_roundtrip: Boolean
+    bitcode_roundtrip: Boolean
+    test_ref: String
+}
+
+given {
+    coverage: IrCoverage
+}
+rule GeneratedSchemaIsAuthoritative {
+    when: coverage.case_name = "core:schema"
+    requires: coverage.source_ref = "llvm-tblgen dump-json to src/schema_gen.rs"
+    ensures: coverage.dialect = diagram
+    ensures: coverage.ir_ops = "schema_gen::OPS/lookup/verify_module"
+    ensures: coverage.ir_attrs = "schema_gen::OpInfo/PortInfo/AttrInfo/RegionInfo"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:tablegen_schema_registry_is_generated"
+}
+rule CanonicalTextRoundTrips {
+    when: coverage.case_name = "core:canonical_text"
+    requires: coverage.source_ref = "crates/drawing-ir/src/text.rs"
+    ensures: coverage.dialect = diagram
+    ensures: coverage.ir_ops = "print_generic/parse_generic"
+    ensures: coverage.ir_attrs = "Type/Attr structured values"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:demo_lowers_through_diagram_layout_draw_pptx"
+}
+rule BitcodeRoundTrips {
+    when: coverage.case_name = "core:bitcode"
+    requires: coverage.source_ref = "crates/drawing-ir/src/bitcode.rs"
+    ensures: coverage.dialect = draw
+    ensures: coverage.ir_ops = "LLVM-bitstream root block/records/VBR"
+    ensures: coverage.ir_attrs = "magic DR C0 DE, FORMAT_VERSION, span, semantic hash"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:llvm_bitstream_style_roundtrip"
+}
+rule InvalidIrIsRejected {
+    when: coverage.case_name = "core:rejects_invalid"
+    requires: coverage.source_ref = "crates/drawing-ir/src/verify.rs"
+    ensures: coverage.dialect = diagram
+    ensures: coverage.ir_ops = "verify_module/encode reject"
+    ensures: coverage.ir_attrs = "unknown op, missing attr, dangling operand, non-finite float"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:verifier_rejects_unknown_ops_and_missing_attrs"
+}
+rule LoweringChainIsExpressible {
+    when: coverage.case_name = "core:lowering_chain"
+    requires: coverage.source_ref = "crates/drawing-ir/tests/roundtrip.rs"
+    ensures: coverage.dialect = pptx
+    ensures: coverage.ir_ops = "diagram.node/edge -> layout.node/edge -> draw.shape -> pptx.slide"
+    ensures: coverage.ir_attrs = "provenance/schema attrs + source operands"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:demo_lowers_through_diagram_layout_draw_pptx"
+}

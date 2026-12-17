@@ -1,0 +1,162 @@
+-- allium: 3
+-- SysML v2/KerML (SysMD) coverage
+-- Purpose: SysMD-supported packages/items/parts/ports/interfaces/connections/attributes/calculations/expressions/requirements/constraints/states and views are encoded by sysml ops.
+-- Sources: crates/drawing-ir/defs/*.td, crates/drawing-ir/src/{schema_gen,verify,text,bitcode}.rs,
+--          crates/drawing-ir/tests/{coverage,roundtrip}.rs
+-- Executed by: bash judge/gates/ir-schema.sh (allium check + cargo test -p drawing-ir)
+
+enum Dialect {
+    plan | diagram | layout | draw | pptx | sysml | opm
+}
+
+entity IrCoverage {
+    case_name: String
+    source_ref: String
+    dialect: Dialect
+    ir_ops: String
+    ir_attrs: String
+    schema_valid: Boolean
+    text_roundtrip: Boolean
+    bitcode_roundtrip: Boolean
+    test_ref: String
+}
+
+given {
+    coverage: IrCoverage
+}
+rule SysmlPackageAndMembership {
+    when: coverage.case_name = "sysml:package"
+    requires: coverage.source_ref = "src.note/SysMD/README.md + install/3-SysMLv2Tutorial"
+    ensures: coverage.dialect = sysml
+    ensures: coverage.ir_ops = "sysml.package/definition/usage"
+    ensures: coverage.ir_attrs = "qualified_name, visibility, imports, body, multiplicity, specializes, redefines, subsets"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:sysml2_kerml_modeling_content_is_encodable"
+}
+rule SysmlFeaturesPortsAndConnections {
+    when: coverage.case_name = "sysml:ports"
+    requires: coverage.source_ref = "src.note/SysMD/src/main/kotlin + SysML v2 library"
+    ensures: coverage.dialect = sysml
+    ensures: coverage.ir_ops = "sysml.feature/port/connection"
+    ensures: coverage.ir_attrs = "direction, type_ref, is_conjugated, multiplicity, source_port, target_port, interface_def, connection"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:sysml2_kerml_modeling_content_is_encodable"
+}
+rule SysmlRequirementsConstraintsAndCalculations {
+    when: coverage.case_name = "sysml:requirements"
+    requires: coverage.source_ref = "src.note/SysMD/install/2-SysMD-Examples/Example-Amplifier.md"
+    ensures: coverage.dialect = sysml
+    ensures: coverage.ir_ops = "sysml.requirement/constraint/calculation"
+    ensures: coverage.ir_attrs = "req_id, text, risk, verify_method, rationale, relationships, expression, unit, range, inputs, result"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:sysml2_kerml_modeling_content_is_encodable"
+}
+rule SysmlStatesAndTransitions {
+    when: coverage.case_name = "sysml:states"
+    requires: coverage.source_ref = "src.note/SysMD/install/3-SysMLv2Tutorial/sysml.md"
+    ensures: coverage.dialect = sysml
+    ensures: coverage.ir_ops = "sysml.state/transition"
+    ensures: coverage.ir_attrs = "kind, entry, do_action, exit, state_machine, source/target, trigger, guard, effect"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:sysml2_kerml_modeling_content_is_encodable"
+}
+rule SysmlViewMatrix {
+    when: coverage.case_name = "sysml:views"
+    requires: coverage.source_ref = "src.note/SysMD/src/main/kotlin/ui/diagram + SysML v2 views"
+    ensures: coverage.dialect = sysml
+    ensures: coverage.ir_ops = "sysml.view"
+    ensures: coverage.ir_attrs = "view_kind BDD/IBD/state/activity/requirement/parametric/sequence/use_case/timing, frame, exposes, projection"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:sysml2_kerml_modeling_content_is_encodable"
+}
+-- allium: 3
+-- OPM/SysML joint designer coverage
+-- Purpose: OPM constructs in src.opm (ISO 19450; OPMIR core/opm/sysml/view/expr) can be encoded with opm and sysml sharing one semantic model.
+-- Sources: crates/drawing-ir/defs/*.td, crates/drawing-ir/src/{schema_gen,verify,text,bitcode}.rs,
+--          crates/drawing-ir/tests/{coverage,roundtrip}.rs
+-- Executed by: bash judge/gates/ir-schema.sh (allium check + cargo test -p drawing-ir)
+
+enum Dialect {
+    plan | diagram | layout | draw | pptx | sysml | opm
+}
+
+entity IrCoverage {
+    case_name: String
+    source_ref: String
+    dialect: Dialect
+    ir_ops: String
+    ir_attrs: String
+    schema_valid: Boolean
+    text_roundtrip: Boolean
+    bitcode_roundtrip: Boolean
+    test_ref: String
+}
+
+given {
+    coverage: IrCoverage
+}
+rule OpmThingsAndAttributes {
+    when: coverage.case_name = "opm:things"
+    requires: coverage.source_ref = "src.opm/src/ir/types.ts + docs/opm-advanced"
+    ensures: coverage.dialect = opm
+    ensures: coverage.ir_ops = "opm.thing"
+    ensures: coverage.ir_attrs = "object/process kind, essence, affiliation, perseverance, value_type, states_open, duration, body, provenance"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:opm_designer_content_is_encodable"
+}
+rule OpmStatesAndMarkers {
+    when: coverage.case_name = "opm:states"
+    requires: coverage.source_ref = "src.opm/src/ir/types.ts + src.opm/src/model"
+    ensures: coverage.dialect = opm
+    ensures: coverage.ir_ops = "opm.state"
+    ensures: coverage.ir_attrs = "owner, ordinal, markers initial/final/default/successive/partial, duration, value"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:opm_designer_content_is_encodable"
+}
+rule OpmStructuralAndProceduralLinks {
+    when: coverage.case_name = "opm:links"
+    requires: coverage.source_ref = "src.opm/docs/sysml2-opm-tool/mapping-design.md"
+    ensures: coverage.dialect = opm
+    ensures: coverage.ir_ops = "opm.link"
+    ensures: coverage.ir_attrs = "kind, source/target, source_state/target_state, cardinality, label/blabel, prob, where, path, cond/evt/not/bi/logic, duration, tag, modifiers"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:opm_designer_content_is_encodable"
+}
+rule OpmOpdAndOplProjection {
+    when: coverage.case_name = "opm:views"
+    requires: coverage.source_ref = "src.opm/src/ir + src.opm/docs/sysml2-opm-tool/m10-ir-p0-spec.md"
+    ensures: coverage.dialect = opm
+    ensures: coverage.ir_ops = "opm.opd/opl"
+    ensures: coverage.ir_attrs = "root_view, parent_opd, visible, zoom in-zoom/unfold/fold, layout, sentence/source/projection"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:opm_designer_content_is_encodable"
+}
+rule OpmSysmlSharedModelAndLowering {
+    when: coverage.case_name = "opm:sysml_joint"
+    requires: coverage.source_ref = "src.opm/docs/sysml2-opm-tool/mapping-design.md + m15-p2-sysml-lowering-spec.md"
+    ensures: coverage.dialect = sysml
+    ensures: coverage.ir_ops = "opm + sysml in one Module"
+    ensures: coverage.ir_attrs = "shared id/name references, language-private payload/discardable metadata, bidirectional projection"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:opm_designer_content_is_encodable"
+}

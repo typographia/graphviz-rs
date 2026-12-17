@@ -1,0 +1,92 @@
+-- allium: 3
+-- Graphviz DOT coverage argument
+-- Purpose: every Graphviz 16.1.3 DOT/cgraph drawing feature can be encoded into DiagramIR/LayoutIR/DrawIR ops with schema-valid attributes.
+-- Sources: crates/drawing-ir/defs/*.td, crates/drawing-ir/src/{schema_gen,verify,text,bitcode}.rs,
+--          crates/drawing-ir/tests/{coverage,roundtrip}.rs
+-- Executed by: bash judge/gates/ir-schema.sh (allium check + cargo test -p drawing-ir)
+
+enum Dialect {
+    plan | diagram | layout | draw | pptx | sysml | opm
+}
+
+entity IrCoverage {
+    case_name: String
+    source_ref: String
+    dialect: Dialect
+    ir_ops: String
+    ir_attrs: String
+    schema_valid: Boolean
+    text_roundtrip: Boolean
+    bitcode_roundtrip: Boolean
+    test_ref: String
+}
+
+given {
+    coverage: IrCoverage
+}
+rule DotDocumentAndCanvas {
+    when: coverage.case_name = "graphviz:document"
+    requires: coverage.source_ref = "graphviz/src/cgraph/model.rs + parser.rs"
+    ensures: coverage.dialect = diagram
+    ensures: coverage.ir_ops = "diagram.document/page"
+    ensures: coverage.ir_attrs = "kind, source_frontend, canvas, provenance, body"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:graphviz_dot_content_is_encodable"
+}
+rule DotClustersAndSubgraphs {
+    when: coverage.case_name = "graphviz:cluster"
+    requires: coverage.source_ref = "graphviz/src/layout/dot/cluster.rs"
+    ensures: coverage.dialect = diagram
+    ensures: coverage.ir_ops = "diagram.cluster"
+    ensures: coverage.ir_attrs = "id, parent/operand, label, cluster_kind, cluster_edge, geometry_hint, style, body"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:graphviz_dot_content_is_encodable"
+}
+rule DotNodesLabelsAndShapes {
+    when: coverage.case_name = "graphviz:nodes"
+    requires: coverage.source_ref = "graphviz/src/layout/dot/shape"
+    ensures: coverage.dialect = diagram
+    ensures: coverage.ir_ops = "diagram.node"
+    ensures: coverage.ir_attrs = "id, label HTML/record, shape, ports/compass, geometry, record_fields, gradient, style, metadata href/tooltip"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:graphviz_dot_content_is_encodable"
+}
+rule DotEdgesConstraintsAndPorts {
+    when: coverage.case_name = "graphviz:edges"
+    requires: coverage.source_ref = "graphviz/src/layout/dot/dotsplines.rs + rank.rs"
+    ensures: coverage.dialect = diagram
+    ensures: coverage.ir_ops = "diagram.edge"
+    ensures: coverage.ir_attrs = "source_port, target_port, constraints rank/weight/minlen/constraint, style, edge_kind, relation_kind, body"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:graphviz_dot_content_is_encodable"
+}
+rule DotLayoutGeometryAndSplines {
+    when: coverage.case_name = "graphviz:layout"
+    requires: coverage.source_ref = "graphviz/src/gvc.rs + render/plain.rs"
+    ensures: coverage.dialect = layout
+    ensures: coverage.ir_ops = "layout.graph/node/edge/cluster/page"
+    ensures: coverage.ir_attrs = "engine/version/options, x/y/width/height, bbox, geometry record_rects/polygon, spline Beziers/sflag/eflag/sp/ep, routing_kind, label/head/tail/xlabel pos, viewport/zoom/rotation"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:graphviz_dot_content_is_encodable"
+}
+rule DotFormatsProjectToDrawIR {
+    when: coverage.case_name = "graphviz:formats"
+    requires: coverage.source_ref = "graphviz/src/gvc.rs DEVICE_PLUGINS"
+    ensures: coverage.dialect = draw
+    ensures: coverage.ir_ops = "draw.scene/page/shape/path/text/connector/metadata"
+    ensures: coverage.ir_attrs = "format projection, metadata href/URL/tooltip, fidelity"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:graphviz_dot_content_is_encodable"
+}

@@ -159,3 +159,29 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 - 覆盖测试证明的是**可编码性 + IR 契约**（schema/verifier/序列化），不是各前端 parser 已完成；
   新前端（Mermaid/PlantUML/D2/SysML/OPM/DrawingML 导入）只需产出上述 op/attrs，
   engine/render 不需要了解输入语言。
+
+
+## 9. Allium 形式化论证（skill allium v3）
+
+上述覆盖矩阵同时用 Allium 行为规格分别建模论证，位于 crates/drawing-ir/specs/：
+
+- core-ir.allium：schema 生成权威性、verify 契约、canonical text roundtrip、
+  LLVM-bitstream roundtrip、非法 IR fail-closed、diagram -> layout -> draw -> pptx lowering。
+- coverage-graphviz.allium：Graphviz DOT 文档/画布、cluster、节点与 HTML/record label、
+  边/端口/约束、几何与 Bezier spline、格式投影到 DrawIR。
+- coverage-markdown-diagrams.allium：Mermaid 全部 23 图型逐条 rule、PlantUML FEATURES.md
+  全部行逐条 rule、D2 board/container/shape/connection/image/markdown。
+- coverage-sysml-opm.allium：SysMD SysML v2/KerML（package/definition/usage/feature/port/
+  connection/requirement/constraint/calculation/state/transition/view）与 src.opm OPM
+  （thing/state/link/opd/opl + 与 sysml 共享模型/双向投影）；src.opm 的 STATUS 显示
+  M1-M28、1841 测试，是 OPM + SysML2 联合设计 Web 应用（原型/实现比“做了一半”更完整）。
+- coverage-ppt-drawingml.allium：ppt-master PlanDeck/PlanTheme/PlanBinding、canvas/EMU 契约、
+  DrawText text_flow、DrawShape/Path/Image/Effect、native table/chart/formula/sidecar、
+  PPTX package metadata/fidelity 七级。
+
+验证命令（本地 allium CLI 已安装；CI/脚本无该工具时跳过并打印提示）：
+
+    allium check crates/drawing-ir/specs
+    allium analyse crates/drawing-ir/specs
+
+当前 5 份规格 allium check 与 allium analyse 均为 diagnostics=[] / findings=[]（exit 0）。

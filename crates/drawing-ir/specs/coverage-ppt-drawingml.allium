@@ -1,0 +1,92 @@
+-- allium: 3
+-- PPT Master / DrawingML coverage
+-- Purpose: ppt-master design_spec/spec_lock planning, canonical SVG/DrawIR primitives, DrawingML fidelity and PPTX package semantics are all encoded.
+-- Sources: crates/drawing-ir/defs/*.td, crates/drawing-ir/src/{schema_gen,verify,text,bitcode}.rs,
+--          crates/drawing-ir/tests/{coverage,roundtrip}.rs
+-- Executed by: bash judge/gates/ir-schema.sh (allium check + cargo test -p drawing-ir)
+
+enum Dialect {
+    plan | diagram | layout | draw | pptx | sysml | opm
+}
+
+entity IrCoverage {
+    case_name: String
+    source_ref: String
+    dialect: Dialect
+    ir_ops: String
+    ir_attrs: String
+    schema_valid: Boolean
+    text_roundtrip: Boolean
+    bitcode_roundtrip: Boolean
+    test_ref: String
+}
+
+given {
+    coverage: IrCoverage
+}
+rule PlanDeckThemeAndBindings {
+    when: coverage.case_name = "ppt:plan"
+    requires: coverage.source_ref = "src.note/ppt-master-planning-ir-spec.md"
+    ensures: coverage.dialect = plan
+    ensures: coverage.ir_ops = "plan.deck/theme/slide/resource/binding"
+    ensures: coverage.ir_attrs = "title, canvas, page_count, binding kind/required/target, image resource crop/acquire/status, relationships, motion_suggestion"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:ppt_master_drawingml_content_is_encodable"
+}
+rule CanvasAndEmuContract {
+    when: coverage.case_name = "ppt:canvas"
+    requires: coverage.source_ref = "src.note/ppt-master/skills/ppt-master/references/canvas-formats.md"
+    ensures: coverage.dialect = pptx
+    ensures: coverage.ir_ops = "pptx.deck + draw.scene"
+    ensures: coverage.ir_attrs = "canvas width/height/unit, viewBox, slide_width_emu/slide_height_emu, emu_per_px 9525"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:ppt_master_drawingml_content_is_encodable"
+}
+rule DrawTextRunsAndFrames {
+    when: coverage.case_name = "ppt:text"
+    requires: coverage.source_ref = "src.note/ppt-master-svg-analysis.md section 4.1 text tspan flattener"
+    ensures: coverage.dialect = draw
+    ensures: coverage.ir_ops = "draw.text"
+    ensures: coverage.ir_attrs = "text_layout lines/runs, text_flow preserve/reflow/split, font stack/fallback, underline/strike, hyperlink, fidelity"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:ppt_master_drawingml_content_is_encodable"
+}
+rule DrawShapesPathsImagesEffects {
+    when: coverage.case_name = "ppt:shapes"
+    requires: coverage.source_ref = "src.note/ppt-master/skills/ppt-master/references/svg-effects.md"
+    ensures: coverage.dialect = draw
+    ensures: coverage.ir_ops = "draw.shape/path/image/connector/media/group"
+    ensures: coverage.ir_attrs = "geometry preset/custom, transform, clip, fill gradient, stroke, pattern, effect shadow/glow/reflection/blur BakeRequired, crop adaptive/no-crop, image_fit/scale, poster/timing"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:ppt_master_drawingml_content_is_encodable"
+}
+rule NativeTablesChartsFormulasAndSidecar {
+    when: coverage.case_name = "ppt:native"
+    requires: coverage.source_ref = "src.note/ppt-master/skills/ppt-master/references/shared-standards-core.md"
+    ensures: coverage.dialect = draw
+    ensures: coverage.ir_ops = "draw.table/chart/formula + pptx.native_object"
+    ensures: coverage.ir_attrs = "table columns/rows/header, chart categories/series, formula LaTeX/OMML, data_ref sidecar, fallback_hash, replace_with_opt_in"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:ppt_master_drawingml_content_is_encodable"
+}
+rule PackageStructureMetadataAndFidelity {
+    when: coverage.case_name = "ppt:package"
+    requires: coverage.source_ref = "src.note/ppt-master/skills/ppt-master/references/semantic-svg.md + powerpoint-svg-mapping.md"
+    ensures: coverage.dialect = pptx
+    ensures: coverage.ir_ops = "pptx.master/layout/placeholder/slide/theme/hyperlink/transition/media/notes/motion"
+    ensures: coverage.ir_attrs = "structure_mode flat/structured/baseline/preserve, data-pptx metadata, 7 fidelity labels NativeStable..Unsupported, notes/hyperlink/motion"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:ppt_master_drawingml_content_is_encodable"
+}
