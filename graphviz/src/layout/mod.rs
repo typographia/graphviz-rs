@@ -1,15 +1,40 @@
 //! The engine contract (RULEBOOK §6, Ruling P25): one pluggable trait every
+#[cfg(feature = "layout-circo")]
 pub(crate) mod circo;
 pub mod dot;
+#[cfg(feature = "layout-fdp")]
 pub(crate) mod fdp;
+// neato + sfdp shared machinery is used by nop/render (adjust/poly/state),
+// so it stays in the core base for Phase 1; the neato/sfdp *plugins* are
+// still gated by their features in gvc.rs.
 pub mod neato;
 pub mod nop;
+#[cfg(feature = "layout-osage")]
 pub(crate) mod osage;
+#[cfg(feature = "layout-patchwork")]
 pub(crate) mod patchwork;
 pub(crate) mod sfdp;
 pub(crate) mod subgraph;
 pub mod support;
+#[cfg(feature = "layout-twopi")]
 pub(crate) mod twopi;
+/// Shared dot boolean-attribute parser (also used by neato and dot state).
+pub(crate) fn mapbool(s: &str) -> bool {
+    if s.is_empty() {
+        return false;
+    }
+    if s.eq_ignore_ascii_case("false") || s.eq_ignore_ascii_case("no") {
+        return false;
+    }
+    if s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("yes") {
+        return true;
+    }
+    if s.as_bytes()[0].is_ascii_digit() {
+        let digits = &s[..s.bytes().take_while(u8::is_ascii_digit).count()];
+        return digits.parse::<i64>().map(|v| v != 0).unwrap_or(true);
+    }
+    false
+}
 use crate::cgraph::model::Graph;
 use std::borrow::Cow;
 pub trait LayoutEngine {

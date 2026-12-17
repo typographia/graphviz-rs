@@ -10,7 +10,7 @@
 use crate::VERSION;
 use crate::cgraph::model::{AttrCat, Graph, NodeId};
 use crate::cgraph::parser::{ErrorKind, parse_stream_named_with_warnings_opts};
-use crate::gvc::{self, Engine, LAYOUT_PLUGIN_LIST, LayoutFailure};
+use crate::gvc::{self, Engine, LayoutFailure};
 use std::io;
 use std::io::Read;
 use std::io::Write;
@@ -603,13 +603,15 @@ fn layout_and_render(
             Some(engine) => engine,
             None => {
                 eprintln!(
-                    "Error: Layout type: \"{name}\" not recognized. Use one of:{LAYOUT_PLUGIN_LIST}"
+                    "Error: Layout type: \"{name}\" not recognized. Use one of:{}",
+                    gvc::layout_plugin_list()
                 );
                 return true;
             }
         },
         None => Engine::parse(opts.engine.as_deref().unwrap_or("dot")).expect("validated -K"),
     };
+    #[cfg(feature = "layout-fdp")]
     crate::layout::fdp::set_fdp_parms(opts.fdp.clone());
     let job = gvc::Job {
         engine,
@@ -669,9 +671,8 @@ fn layout_and_render(
         }
         Err(LayoutFailure::Unimplemented(engine)) => {
             eprintln!(
-                "Error: layout engine \"{engine}\" is not implemented in this build \
-                 (implemented: circo, dot, fdp, neato, nop, nop1, nop2, osage, \
-                 patchwork, sfdp, twopi)"
+                "Error: layout engine \"{engine}\" is not implemented in this build (implemented: {})",
+                gvc::implemented_engines()
             );
             return true;
         }
@@ -854,7 +855,7 @@ fn run_inner(argv: &[String], subgraph_layouts: bool) -> i32 {
         }
         Some(Termination::Engine(val)) => {
             eprintln!("There is no layout engine support for \"{val}\"");
-            eprintln!(" Use one of:{LAYOUT_PLUGIN_LIST}");
+            eprintln!(" Use one of:{}", gvc::layout_plugin_list());
             return 1;
         }
         None => {}

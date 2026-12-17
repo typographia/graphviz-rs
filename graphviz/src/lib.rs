@@ -9,11 +9,11 @@ pub mod cdt;
 pub mod cgraph;
 pub mod cli;
 pub mod common;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(not(target_family = "wasm"), feature = "tool-edgepaint"))]
 pub mod edgepaint;
 mod gts;
 pub mod gvc;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(all(not(target_family = "wasm"), feature = "tool-gvmap"))]
 pub mod gvmap;
 pub mod layout;
 pub(crate) mod plugins;

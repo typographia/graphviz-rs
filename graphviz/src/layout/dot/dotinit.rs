@@ -527,22 +527,7 @@ fn mapbool_attr(g: &Graph, i: EdgeIx, name: &str, dflt: &str) -> bool {
     };
     mapbool(raw)
 }
-pub(crate) fn mapbool(s: &str) -> bool {
-    if s.is_empty() {
-        return false;
-    }
-    if s.eq_ignore_ascii_case("false") || s.eq_ignore_ascii_case("no") {
-        return false;
-    }
-    if s.eq_ignore_ascii_case("true") || s.eq_ignore_ascii_case("yes") {
-        return true;
-    }
-    if s.as_bytes()[0].is_ascii_digit() {
-        let digits = &s[..s.bytes().take_while(u8::is_ascii_digit).count()];
-        return digits.parse::<i64>().map(|v| v != 0).unwrap_or(true);
-    }
-    false
-}
+pub(crate) use crate::layout::mapbool;
 pub(crate) fn nonconstraint_edge(g: &Graph, i: EdgeIx) -> bool {
     if g.attr_def(&[], AttrCat::Edge, "constraint").is_some() {
         let constr = g.edges[i].attrs.get("constraint").unwrap_or("");

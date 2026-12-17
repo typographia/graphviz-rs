@@ -33,7 +33,43 @@ flate2 = { version = "1.1", optional = true, default-features = false, features 
 alloc-probe = { path = "../tools/rust-perf-lint/crates/alloc-probe", optional = true }
 
 [features]
-default = ["svgz"]
+default = ["full"]
+# From-scratch feature split.  `core` is the always-available parser/model/gvc
+# + nop + base render surface (deliberately no layout engine, not even dot yet;
+# dot can be merged into core later if it becomes the mandatory default).
+core = []
+# Layout engines are independent opt-ins.  Shared dot::state / support stay in
+# core; engines with shared implementation modules depend on layout-neato.
+layout-dot = []
+layout-neato = []
+layout-fdp = ["layout-neato"]
+layout-sfdp = ["layout-neato"]
+layout-twopi = ["layout-neato"]
+layout-circo = ["layout-neato", "layout-twopi"]
+layout-osage = ["layout-neato"]
+layout-patchwork = ["layout-neato"]
+# Optional extra renderers (fig/pic/pov/tk/map/xdot/json); core keeps
+# canon/dot/gv/plain/svg and the rich SVG pipeline.
+render-extra = []
+# CLI tools shipped alongside dot; none is needed by the library/wasm core.
+tool-gvgen = []
+tool-ccomps = []
+tool-edgepaint = []
+tool-gvmap = []
+tools = ["tool-gvgen", "tool-ccomps", "tool-edgepaint", "tool-gvmap"]
+full = [
+    "svgz",
+    "layout-dot",
+    "layout-neato",
+    "layout-fdp",
+    "layout-sfdp",
+    "layout-twopi",
+    "layout-circo",
+    "layout-osage",
+    "layout-patchwork",
+    "render-extra",
+    "tools",
+]
 # The compressed svg device (gvrender_core_svg.c:823-840 + gvdevice.c's
 # GVDEVICE_COMPRESSED_FORMAT writer).  On by default because the reference
 # build links zlib, so `svgz` sits in `gvplugin_list`'s output and in the
@@ -57,18 +93,22 @@ path = "src/bin/dot.rs"
 [[bin]]
 name = "gvgen"
 path = "src/bin/gvgen.rs"
+required-features = ["tool-gvgen"]
 
 [[bin]]
 name = "ccomps"
 path = "src/bin/ccomps.rs"
+required-features = ["tool-ccomps"]
 
 [[bin]]
 name = "edgepaint"
 path = "src/bin/edgepaint.rs"
+required-features = ["tool-edgepaint"]
 
 [[bin]]
 name = "gvmap"
 path = "src/bin/gvmap.rs"
+required-features = ["tool-gvmap"]
 
 # Part D1 of the T8 hygiene pass (RULEBOOK §7.5's allow-with-reason): the
 # clippy families this transcription carries by design.  The port transcribes

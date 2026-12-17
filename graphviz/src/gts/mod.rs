@@ -1,3 +1,7 @@
+#![cfg_attr(
+    not(all(feature = "layout-neato", feature = "tool-gvmap")),
+    allow(dead_code, unused_imports)
+)]
 //! Pure-Rust port of the GTS triangulation core and Graphviz's GTS-backed
 //! Delaunay wrappers (`lib/neatogen/delaunay.c`).
 //!

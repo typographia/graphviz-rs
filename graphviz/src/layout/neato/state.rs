@@ -238,7 +238,7 @@ fn mapbool_pin(g: &Graph, id: NodeId) -> bool {
         return false;
     }
     let raw = g.node(id).attrs.get("pin").unwrap_or("");
-    crate::layout::dot::dotinit::mapbool(raw)
+    crate::layout::mapbool(raw)
 }
 pub(crate) fn sscanf_doubles(s: &str, count: usize) -> Option<Vec<f64>> {
     let mut values = Vec::with_capacity(count);

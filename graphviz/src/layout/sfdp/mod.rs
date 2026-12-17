@@ -1,3 +1,4 @@
+#![cfg_attr(not(feature = "layout-sfdp"), allow(dead_code, unused_imports))]
 //! The sfdp layout engine (M2 W8) — `lib/sfdpgen` behind the P25
 pub(crate) mod multilevel;
 pub(crate) mod postprocess;

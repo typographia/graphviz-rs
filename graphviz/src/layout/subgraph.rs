@@ -22,7 +22,10 @@ pub(crate) fn layout_with_overrides(
         plans.push((path.clone(), sub_engine, g.extract_subgraph(&path)));
     }
     prepare_engine(g, engine, ctx);
-    plugin_for(engine).layout(g, ctx)?;
+    let Some(plugin) = plugin_for(engine) else {
+        return Err(LayoutFailure::Unimplemented(engine.name()));
+    };
+    plugin.layout(g, ctx)?;
     for (path, sub_engine, mut extracted) in plans {
         let mut sub_ctx = LayoutCtx::default();
         layout_with_overrides(&mut extracted.graph, sub_engine, &mut sub_ctx)?;
@@ -83,7 +86,7 @@ fn collect_overrides(
                     return Err(LayoutFailure::Aborted {
                         message: Cow::Owned(format!(
                             "Layout type: \"{raw}\" not recognized. Use one of:{}\n",
-                            crate::gvc::LAYOUT_PLUGIN_LIST
+                            crate::gvc::layout_plugin_list()
                         )),
                         anchor: "subgraph layout",
                     });

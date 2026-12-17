@@ -1,3 +1,4 @@
+#![cfg_attr(not(feature = "tool-gvmap"), allow(dead_code))]
 //! `lib/sparse/QuadTree.c` — the Barnes-Hutt tree the sfdp solvers consume
 use super::sparse::{distance_cropped, point_distance};
 const MACHINEACC: f64 = 1.0e-16;

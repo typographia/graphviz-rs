@@ -495,15 +495,12 @@ fn graph_init_at(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx, path: &[usiz
     drawing.filled = filled;
     let (page, _) = getdoubles2ptf_at(g, path, "page");
     drawing.page = page;
-    drawing.centered =
-        super::dotinit::mapbool(g.attr(path, AttrCat::Graph, "center").unwrap_or(""));
+    drawing.centered = crate::layout::mapbool(g.attr(path, AttrCat::Graph, "center").unwrap_or(""));
     drawing.landscape = match g.attr(path, AttrCat::Graph, "rotate") {
         Some(p) => crate::common::shape::text::c_atoi(p) == 90,
         None => match g.attr(path, AttrCat::Graph, "orientation") {
             Some(p) => matches!(p.as_bytes().first(), Some(b'l') | Some(b'L')),
-            None => {
-                super::dotinit::mapbool(g.attr(path, AttrCat::Graph, "landscape").unwrap_or(""))
-            }
+            None => crate::layout::mapbool(g.attr(path, AttrCat::Graph, "landscape").unwrap_or("")),
         },
     };
     if !is_root {
@@ -517,7 +514,7 @@ fn graph_init_at(g: &Graph, st: &mut DotState, ctx: &mut LayoutCtx, path: &[usiz
     root.cl_type = maptoken_clusterrank(g.attr(path, AttrCat::Graph, "clusterrank"));
     if is_root {
         ctx.concentrate =
-            super::dotinit::mapbool(g.attr(path, AttrCat::Graph, "concentrate").unwrap_or(""));
+            crate::layout::mapbool(g.attr(path, AttrCat::Graph, "concentrate").unwrap_or(""));
     }
     root.rankdir = rankdir;
     root.nodesep = nodesep;
@@ -1057,7 +1054,7 @@ pub fn graph_in_edges(st: &DotState, g: &Graph, gi: GraphIx, n: VNodeId) -> Vec<
         .iter()
         .map_collect(|&e| e as EdgeIx)
 }
-#[cfg(test)]
+#[cfg(all(test, feature = "layout-dot"))]
 mod tests {
     use super::*;
     use crate::cgraph::parser::parse_dot;

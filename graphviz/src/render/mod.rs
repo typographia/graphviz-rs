@@ -1,17 +1,23 @@
 //! Render-path helpers shared by the output formats.
 pub mod devfmt;
+#[cfg(feature = "render-extra")]
 pub mod fig;
 pub mod fmt;
 pub mod json;
+#[cfg(feature = "render-extra")]
 pub mod map;
+#[cfg(feature = "render-extra")]
 pub mod pic;
 pub mod plain;
+#[cfg(feature = "render-extra")]
 pub mod pov;
 pub mod svg;
 #[cfg(feature = "svgz")]
 pub mod svgz;
+#[cfg(feature = "render-extra")]
 pub mod tk;
 pub mod xdot;
+#[cfg_attr(not(feature = "render-extra"), allow(dead_code))]
 pub(crate) fn bezier_at(v: &[(f64, f64); 4], t: f64) -> (f64, f64) {
     let mut vtemp = [[(0.0, 0.0); 4]; 4];
     vtemp[0].copy_from_slice(&v[..4]);

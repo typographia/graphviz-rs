@@ -1,3 +1,4 @@
+#![cfg_attr(not(feature = "layout-neato"), allow(dead_code, unused_imports))]
 //! The neato family's shared machinery — `lib/neatogen`'s init half, the
 pub mod adjust;
 pub mod closest;

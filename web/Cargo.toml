@@ -15,8 +15,23 @@ categories = ["wasm", "visualization"]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-graphviz-rs = { path = "../graphviz" }
+graphviz-rs = { path = "../graphviz", default-features = false }
 wasm-bindgen = "0.2"
+
+[features]
+default = ["full"]
+full = ["svgz", "graphviz-rs/full"]
+core = ["graphviz-rs/core"]
+svgz = ["graphviz-rs/svgz"]
+layout-dot = ["graphviz-rs/layout-dot"]
+layout-neato = ["graphviz-rs/layout-neato"]
+layout-fdp = ["graphviz-rs/layout-fdp"]
+layout-sfdp = ["graphviz-rs/layout-sfdp"]
+layout-twopi = ["graphviz-rs/layout-twopi"]
+layout-circo = ["graphviz-rs/layout-circo"]
+layout-osage = ["graphviz-rs/layout-osage"]
+layout-patchwork = ["graphviz-rs/layout-patchwork"]
+render-extra = ["graphviz-rs/render-extra"]
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = ["-O", "--enable-bulk-memory", "--enable-nontrapping-float-to-int"]

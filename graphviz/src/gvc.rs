@@ -48,18 +48,90 @@ impl Engine {
             Engine::Nop2 => "nop2",
         }
     }
-    pub(crate) fn plugin(self) -> &'static dyn LayoutEngine {
+    pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
         match self {
-            Engine::Dot => &DOT_PLUGIN,
-            Engine::Nop1 => &NOP1_PLUGIN,
-            Engine::Nop2 => &NOP2_PLUGIN,
-            Engine::Neato => &NEATO_PLUGIN,
-            Engine::Fdp => &FDP_PLUGIN,
-            Engine::Sfdp => &SFDP_PLUGIN,
-            Engine::Twopi => &TWOPI_PLUGIN,
-            Engine::Circo => &CIRCO_PLUGIN,
-            Engine::Osage => &OSAGE_PLUGIN,
-            Engine::Patchwork => &PATCHWORK_PLUGIN,
+            Engine::Dot => {
+                #[cfg(feature = "layout-dot")]
+                {
+                    Some(&DOT_PLUGIN)
+                }
+                #[cfg(not(feature = "layout-dot"))]
+                {
+                    None
+                }
+            }
+            Engine::Nop1 => Some(&NOP1_PLUGIN),
+            Engine::Nop2 => Some(&NOP2_PLUGIN),
+            Engine::Neato => {
+                #[cfg(feature = "layout-neato")]
+                {
+                    Some(&NEATO_PLUGIN)
+                }
+                #[cfg(not(feature = "layout-neato"))]
+                {
+                    None
+                }
+            }
+            Engine::Fdp => {
+                #[cfg(feature = "layout-fdp")]
+                {
+                    Some(&FDP_PLUGIN)
+                }
+                #[cfg(not(feature = "layout-fdp"))]
+                {
+                    None
+                }
+            }
+            Engine::Sfdp => {
+                #[cfg(feature = "layout-sfdp")]
+                {
+                    Some(&SFDP_PLUGIN)
+                }
+                #[cfg(not(feature = "layout-sfdp"))]
+                {
+                    None
+                }
+            }
+            Engine::Twopi => {
+                #[cfg(feature = "layout-twopi")]
+                {
+                    Some(&TWOPI_PLUGIN)
+                }
+                #[cfg(not(feature = "layout-twopi"))]
+                {
+                    None
+                }
+            }
+            Engine::Circo => {
+                #[cfg(feature = "layout-circo")]
+                {
+                    Some(&CIRCO_PLUGIN)
+                }
+                #[cfg(not(feature = "layout-circo"))]
+                {
+                    None
+                }
+            }
+            Engine::Osage => {
+                #[cfg(feature = "layout-osage")]
+                {
+                    Some(&OSAGE_PLUGIN)
+                }
+                #[cfg(not(feature = "layout-osage"))]
+                {
+                    None
+                }
+            }
+            Engine::Patchwork => {
+                #[cfg(feature = "layout-patchwork")]
+                {
+                    Some(&PATCHWORK_PLUGIN)
+                }
+                #[cfg(not(feature = "layout-patchwork"))]
+                {
+                    None
+                }
+            }
         }
     }
 }
@@ -75,6 +147,58 @@ impl Engine {
 }
 pub const LAYOUT_PLUGIN_LIST: &str =
     " circo dot fdp neato nop nop1 nop2 osage patchwork sfdp twopi";
+/// Space-prefixed list of layout engines compiled into this build.
+pub fn layout_plugin_list() -> String {
+    let mut out = String::new();
+    #[cfg(feature = "layout-circo")]
+    out.push_str(" circo");
+    #[cfg(feature = "layout-dot")]
+    out.push_str(" dot");
+    #[cfg(feature = "layout-fdp")]
+    out.push_str(" fdp");
+    #[cfg(feature = "layout-neato")]
+    out.push_str(" neato");
+    out.push_str(" nop nop1 nop2");
+    #[cfg(feature = "layout-osage")]
+    out.push_str(" osage");
+    #[cfg(feature = "layout-patchwork")]
+    out.push_str(" patchwork");
+    #[cfg(feature = "layout-sfdp")]
+    out.push_str(" sfdp");
+    #[cfg(feature = "layout-twopi")]
+    out.push_str(" twopi");
+    out
+}
+/// Comma-separated engine names for the "not implemented" diagnostic.
+pub fn implemented_engines() -> String {
+    fn add(out: &mut String, name: &str) {
+        if !out.is_empty() {
+            out.push_str(", ");
+        }
+        out.push_str(name);
+    }
+    let mut out = String::new();
+    #[cfg(feature = "layout-circo")]
+    add(&mut out, "circo");
+    #[cfg(feature = "layout-dot")]
+    add(&mut out, "dot");
+    #[cfg(feature = "layout-fdp")]
+    add(&mut out, "fdp");
+    #[cfg(feature = "layout-neato")]
+    add(&mut out, "neato");
+    add(&mut out, "nop");
+    add(&mut out, "nop1");
+    add(&mut out, "nop2");
+    #[cfg(feature = "layout-osage")]
+    add(&mut out, "osage");
+    #[cfg(feature = "layout-patchwork")]
+    add(&mut out, "patchwork");
+    #[cfg(feature = "layout-sfdp")]
+    add(&mut out, "sfdp");
+    #[cfg(feature = "layout-twopi")]
+    add(&mut out, "twopi");
+    out
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Canon,
@@ -144,7 +268,28 @@ const RENDER_TYPES: &[&str] = &[
     "dot", "map", "json", "ps", "fig", "pic", "pov", "svg", "tk", "xdot",
 ];
 fn device_installed(typestr: &str) -> bool {
-    cfg!(feature = "svgz") || !typestr.starts_with("svgz:")
+    if !cfg!(feature = "svgz") && typestr.starts_with("svgz:") {
+        return false;
+    }
+    if !cfg!(feature = "render-extra") {
+        let fmt = typestr.split(':').next().unwrap_or("");
+        if matches!(
+            fmt,
+            "cmap"
+                | "cmapx"
+                | "cmapx_np"
+                | "imap"
+                | "imap_np"
+                | "ismap"
+                | "fig"
+                | "pic"
+                | "pov"
+                | "tk"
+        ) {
+            return false;
+        }
+    }
+    true
 }
 pub fn device_plugin_loadable(name: &str) -> bool {
     let mut parts = name.splitn(3, ':');
@@ -224,25 +369,35 @@ impl Format {
             "gv" => Some(Format::Gv),
             "svg" => Some(Format::Svg),
             "plain" => Some(Format::Plain),
+            #[cfg(feature = "render-extra")]
             "cmap" => Some(Format::Cmap),
+            #[cfg(feature = "render-extra")]
             "cmapx" => Some(Format::Cmapx),
+            #[cfg(feature = "render-extra")]
             "cmapx_np" => Some(Format::CmapxNp),
             "dot_json" => Some(Format::DotJson),
             "eps" => Some(Format::Other("eps")),
+            #[cfg(feature = "render-extra")]
             "fig" => Some(Format::Fig),
+            #[cfg(feature = "render-extra")]
             "imap" => Some(Format::Imap),
+            #[cfg(feature = "render-extra")]
             "imap_np" => Some(Format::ImapNp),
+            #[cfg(feature = "render-extra")]
             "ismap" => Some(Format::Ismap),
             "json" => Some(Format::Json),
             "json0" => Some(Format::Json0),
+            #[cfg(feature = "render-extra")]
             "pic" => Some(Format::Pic),
             "plain-ext" => Some(Format::PlainExt),
+            #[cfg(feature = "render-extra")]
             "pov" => Some(Format::Pov),
             "ps" => Some(Format::Other("ps")),
             "ps2" => Some(Format::Other("ps2")),
             "svg_inline" => Some(Format::SvgInline),
             "svgz" if cfg!(feature = "svgz") => Some(Format::Svgz),
             "svgz" => None,
+            #[cfg(feature = "render-extra")]
             "tk" => Some(Format::Tk),
             "vt" => Some(Format::Other("vt")),
             "vt-24bit" => Some(Format::Other("vt-24bit")),
@@ -296,7 +451,7 @@ pub struct Job {
     pub y_invert: bool,
     pub subgraph_layouts: bool,
 }
-pub(crate) fn plugin_for(engine: Engine) -> &'static dyn LayoutEngine {
+pub(crate) fn plugin_for(engine: Engine) -> Option<&'static dyn LayoutEngine> {
     engine.plugin()
 }
 impl Job {
@@ -317,7 +472,10 @@ impl Job {
                 g.attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
                     .unwrap_or_default(),
             );
-            self.engine.plugin().layout(g, &mut ctx)
+            match self.engine.plugin() {
+                Some(plugin) => plugin.layout(g, &mut ctx),
+                None => Err(LayoutFailure::Unimplemented(self.engine.name())),
+            }
         };
         *self.diagnostics.borrow_mut() = std::mem::take(&mut ctx.diagnostics);
         result
@@ -393,6 +551,7 @@ impl Job {
                 let published = crate::render::plain::publish_nop_geometry(g);
                 published?;
                 crate::render::plain::attach_attrs(g, self.y_invert);
+                #[cfg(feature = "layout-fdp")]
                 crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
                 write::Mode::Dot
             }
@@ -447,6 +606,7 @@ impl Job {
                 write_raw(w, &raw)?;
                 return write::agwrite_mode(g, w, write::Mode::Dot);
             }
+            #[cfg(feature = "render-extra")]
             Format::Cmap
             | Format::Cmapx
             | Format::CmapxNp
@@ -474,6 +634,7 @@ impl Job {
                 };
                 return crate::render::map::render_map(g, &rich, fmt, w);
             }
+            #[cfg(feature = "render-extra")]
             Format::Tk | Format::Fig | Format::Pic | Format::Pov => {
                 crate::render::plain::publish_nop_geometry(g)?;
                 let rich = if g.layout.nop_level == 0 {
@@ -508,6 +669,22 @@ impl Job {
                 }
                 return Ok(());
             }
+            #[cfg(not(feature = "render-extra"))]
+            Format::Cmap
+            | Format::Cmapx
+            | Format::CmapxNp
+            | Format::Imap
+            | Format::ImapNp
+            | Format::Ismap
+            | Format::Tk
+            | Format::Fig
+            | Format::Pic
+            | Format::Pov => {
+                return Err(io::Error::other(format!(
+                    "output format \"{}\" is not implemented in this build",
+                    self.format.name()
+                )));
+            }
             Format::Other(_) => {
                 return Err(io::Error::other(format!(
                     "output format \"{}\" is not implemented in this build \
@@ -519,6 +696,7 @@ impl Job {
                 )));
             }
         };
+        #[cfg(feature = "layout-fdp")]
         crate::layout::fdp::clustmap::undo_cluster_edges_emit(g);
         write_raw(w, &self.emit_walk(g))?;
         write::agwrite_mode(g, w, mode)
@@ -580,25 +758,42 @@ fn write_raw(w: &mut dyn io::Write, lines: &[String]) -> io::Result<()> {
     }
     Ok(())
 }
+#[cfg(feature = "layout-dot")]
 struct DotEngine;
 struct NopEngine(u8);
+#[cfg(feature = "layout-neato")]
 struct NeatoEngine;
+#[cfg(feature = "layout-patchwork")]
 struct PatchworkEngine;
+#[cfg(feature = "layout-osage")]
 struct OsageEngine;
+#[cfg(feature = "layout-twopi")]
 struct TwopiEngine;
+#[cfg(feature = "layout-circo")]
 struct CircoEngine;
+#[cfg(feature = "layout-fdp")]
 struct FdpEngine;
+#[cfg(feature = "layout-sfdp")]
 struct SfdpEngine;
+#[cfg(feature = "layout-dot")]
 static DOT_PLUGIN: DotEngine = DotEngine;
 static NOP1_PLUGIN: NopEngine = NopEngine(1);
 static NOP2_PLUGIN: NopEngine = NopEngine(2);
+#[cfg(feature = "layout-patchwork")]
 static PATCHWORK_PLUGIN: PatchworkEngine = PatchworkEngine;
+#[cfg(feature = "layout-osage")]
 static OSAGE_PLUGIN: OsageEngine = OsageEngine;
+#[cfg(feature = "layout-neato")]
 static NEATO_PLUGIN: NeatoEngine = NeatoEngine;
+#[cfg(feature = "layout-fdp")]
 static FDP_PLUGIN: FdpEngine = FdpEngine;
+#[cfg(feature = "layout-sfdp")]
 static SFDP_PLUGIN: SfdpEngine = SfdpEngine;
+#[cfg(feature = "layout-twopi")]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
+#[cfg(feature = "layout-circo")]
 static CIRCO_PLUGIN: CircoEngine = CircoEngine;
+#[cfg(feature = "layout-dot")]
 impl LayoutEngine for DotEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::dot::dotinit::dot_layout_entry(g, ctx)
@@ -612,42 +807,49 @@ impl LayoutEngine for NopEngine {
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(feature = "layout-neato")]
 impl LayoutEngine for NeatoEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::neato_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(feature = "layout-patchwork")]
 impl LayoutEngine for PatchworkEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::patchwork::patchwork_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(feature = "layout-osage")]
 impl LayoutEngine for OsageEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::osage::osage_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(feature = "layout-fdp")]
 impl LayoutEngine for FdpEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::fdp::fdp_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(feature = "layout-twopi")]
 impl LayoutEngine for TwopiEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::twopi::twopi_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(feature = "layout-circo")]
 impl LayoutEngine for CircoEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::circo::circo_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
+#[cfg(feature = "layout-sfdp")]
 impl LayoutEngine for SfdpEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::sfdp::sfdp_layout(g, ctx)
@@ -679,17 +881,8 @@ pub fn layout(g: &mut Graph, engine: Engine) -> Result<(), LayoutFailure> {
         g.attr(&[], crate::cgraph::model::AttrCat::Graph, "concentrate")
             .unwrap_or_default(),
     );
-    let plugin: &dyn LayoutEngine = match engine {
-        Engine::Dot => &DOT_PLUGIN,
-        Engine::Nop1 => &NOP1_PLUGIN,
-        Engine::Nop2 => &NOP2_PLUGIN,
-        Engine::Patchwork => &PATCHWORK_PLUGIN,
-        Engine::Osage => &OSAGE_PLUGIN,
-        Engine::Twopi => &TWOPI_PLUGIN,
-        Engine::Neato => &NEATO_PLUGIN,
-        Engine::Circo => &CIRCO_PLUGIN,
-        Engine::Fdp => &FDP_PLUGIN,
-        Engine::Sfdp => &SFDP_PLUGIN,
-    };
-    plugin.layout(g, &mut ctx)
+    match engine.plugin() {
+        Some(plugin) => plugin.layout(g, &mut ctx),
+        None => Err(LayoutFailure::Unimplemented(engine.name())),
+    }
 }

@@ -3,6 +3,7 @@
 use crate::common::ordered::OrderedSet;
 use crate::common::rng::GlibcRand;
 #[cfg(not(target_family = "wasm"))]
+#[cfg_attr(not(feature = "tool-gvmap"), allow(unused_imports))]
 pub(crate) use crate::gts::delaunay_triangles;
 pub(crate) use crate::gts::mk_surface;
 use crate::layout::sfdp::postprocess::{Smoother, stress_smoother_smooth};

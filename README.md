@@ -12,7 +12,7 @@ A pure-Rust port of [Graphviz](https://gitlab.com/graphviz/graphviz) **16.1.3**,
 - **Byte-exact details**: glibc-compatible `printf` transcription, x86/glibc-compatible `qsort` and `rand`, C-order stable iteration over hash tables, exact diagnostic text and exit codes.
 - **Tools**: `dot` plus compatible CLIs `gvgen`, `ccomps`, `edgepaint`, `gvmap`.
 - **WebAssembly**: `graphviz-rs-web` (`wasm-bindgen`), pure Rust with no C toolchain; full-engine release wasm stays under 2.3 MB (2 MB baseline + 0.3 MB exemption for the optional per-subgraph layout feature).
-- **No default heavy deps**: only pure-Rust `flate2` (`miniz_oxide`) for the `svgz` device, and it can be disabled with `--no-default-features`.
+- **No default heavy deps**: only pure-Rust `flate2` (`miniz_oxide`) for the `svgz` device; `--no-default-features --features core,svgz` builds the minimal core with svgz and no engines.
 
 ## Quick start
 
@@ -62,7 +62,40 @@ Reference Graphviz 16.1.3 only honours `layout=` on the root graph (subgraph `la
 - **Semantics**: each explicitly-declared subgraph `layout=` different from its parent engine is extracted and laid out independently with that engine (recursively for nested overrides), fitted/centered into its parent slot or cluster box, and external edges are re-routed to the new node positions. The root engine is still selected by the root `layout` attribute, `-K`, or argv[0]. An unknown subgraph engine reports `Error: Layout type: "..." not recognized`.
 - **Note**: outputs with the feature enabled are a deliberate extension and are not expected to be byte-identical to the C reference.
 
-Release wasm is CI-gated at `<= 2,300,000` bytes (2 MB baseline plus a 300 KB exemption for the optional per-subgraph layout feature) with all engines and formats compiled in.
+Release wasm is CI-gated at `<= 2,300,000` bytes (2 MB baseline plus a 300 KB exemption for the optional per-subgraph layout feature) with all engines and formats compiled in. Feature-split release sizes are listed in the Feature split section below.
+
+### Feature split (Phase 1)
+
+The crate is split into compile-time features; `full` (the default) preserves the complete reference-compatible build, while `core` is the minimal base without any layout engine:
+
+| Feature / group | Contents | Depends on |
+|---|---|---|
+| `core` | cgraph/model/parser/write, cdt, common, gvc dispatch, nop/nop1/nop2, rich SVG pipeline, canon/dot/gv/plain/svg/json/xdot, nop/render shared support | — |
+| `layout-dot` | dot engine (dot-exclusive files; shared `dot::state`/`dot::ns` stay in core) | — |
+| `layout-neato` | neato engine plugin (neato/sfdp shared support stays in core for now) | — |
+| `layout-fdp` / `layout-sfdp` / `layout-twopi` / `layout-osage` / `layout-patchwork` | corresponding engine plugins (modules gated) | `layout-neato` |
+| `layout-circo` | circo engine plugin/module | `layout-neato`, `layout-twopi` |
+| `render-extra` | fig, pic, pov, tk, map renderers | — |
+| `tool-gvgen` / `tool-ccomps` / `tool-edgepaint` / `tool-gvmap` | optional CLI tools (`tools` = all four) | — |
+| `svgz` | pure-Rust flate2 compressed SVG device (in `full`, can be disabled) | `dep:flate2` |
+| `full` | `svgz` + all `layout-*` + `render-extra` + `tools` | — |
+
+Examples:
+
+```bash
+cargo build -p graphviz-rs --no-default-features --features core          # parser + nop + base formats
+cargo build -p graphviz-rs --no-default-features --features core,layout-dot  # core + dot
+cargo build -p graphviz-rs --no-default-features --features core,layout-dot,render-extra
+cargo build -p graphviz-rs-web --no-default-features --features core     # slim wasm
+```
+
+With `core` alone, requesting an uncompiled engine fails with the normal loud error `Error: layout engine "dot" is not implemented in this build (implemented: nop, nop1, nop2)`; uncompiled `render-extra` formats are rejected as unrecognized formats. `dot` is split out first as `layout-dot`; it can later be made default-enabled or merged into `core` if it becomes the mandatory default engine. Measured release wasm sizes (same profile): `full` 2,015,460 B, `core` 871,647 B, `core,layout-dot` 1,322,417 B.
+
+`judge/gates/feature-matrix.sh` checks the core/dot/extra-render/full-engine feature combinations in CI.
+
+### Target architecture: core / engine / render with laid-out IR
+
+Phase 1 is the compile-time boundary only; the target architecture separates **core (parse → GraphIR)**, **engine (GraphIR → LayoutIR geometry only)** and **render (laid-out IR → backend)**, allowing additional text2graph frontends and PPT DrawingML as a renderer behind the same IR. See [docs/ARCHITECTURE-IR.md](docs/ARCHITECTURE-IR.md).
 
 ## Repository layout
 
