@@ -3093,12 +3093,20 @@ fn layer_references_are_id_based() {
 /// operands because they are genuine use-def dependencies, not containment.
 #[test]
 fn child_parent_references_are_id_based() {
+    /// Actionable context shared by every diagnostic in this test.
+    const POLICY: &str = "ownership policy: child->parent container edges \
+must be id-based weak refs (parent_id/owner_id/page_id/document_id), never \
+SSA operands; see docs/IR-COVERAGE.md section 8";
+    const CONTAINER_PORTS: [&str; 4] = ["parent", "owner", "page", "document"];
+
     for op in schema_gen::OPS {
         for port in op.operands {
             assert!(
-                !matches!(port.name, "parent" | "owner" | "page" | "document"),
-                "{} consumes container operand '{}' (child->parent must be an id attr)",
+                !CONTAINER_PORTS.contains(&port.name),
+                "{}: forbidden container operand '{}' (child->parent must be an \
+id attr, expected replacement '{}_id'). {POLICY}",
                 op.name,
+                port.name,
                 port.name
             );
         }
@@ -3127,16 +3135,33 @@ fn child_parent_references_are_id_based() {
         ("sysml.port", "owner_id"),
         ("sysml.state", "owner_id"),
     ] {
-        let info = schema_gen::lookup(op_name).unwrap_or_else(|| panic!("{op_name} missing"));
+        let info = schema_gen::lookup(op_name)
+            .unwrap_or_else(|| panic!("{op_name}: op missing from generated schema ({POLICY})"));
         let a = info
             .attrs
             .iter()
             .find(|a| a.name == attr)
-            .unwrap_or_else(|| panic!("{op_name} missing attr {attr}"));
-        assert!(a.optional, "{op_name}.{attr} must be optional");
-        assert_eq!(a.kind, "str", "{op_name}.{attr} must be an id string");
+            .unwrap_or_else(|| {
+                panic!(
+                    "{op_name}: missing id-ref attr '{attr}' - the container edge \
+has no id-based dual. {POLICY}"
+                )
+            });
+        assert!(
+            a.optional,
+            "{op_name}.{attr}: must be OptionalAttr<StrAttr> (optional), \
+found optional={}. {POLICY}",
+            a.optional
+        );
+        assert_eq!(
+            a.kind, "str",
+            "{op_name}.{attr}: must be a StrAttr id reference (kind \"str\"), \
+found kind '{}'. {POLICY}",
+            a.kind
+        );
     }
-    // Negative: a node still wired to its page by operand is rejected.
+    // Negative: a node still wired to its page by operand is rejected. The
+    // schema has no such port, so the verifier rejects via operand arity.
     let page = Operation::new("diagram.page")
         .with_attr("id", Attr::str("page-x"))
         .with_result(0, Type::new("diagram.page"));
@@ -3144,12 +3169,15 @@ fn child_parent_references_are_id_based() {
         .with_operand(0, Type::new("diagram.page"))
         .with_attr("id", Attr::str("n"))
         .with_result(1, Type::new("diagram.node"));
-    let errs = verify_module(&Module::new(vec![page, node]))
-        .expect_err("operand container edge must be rejected");
+    let errs = verify_module(&Module::new(vec![page, node])).expect_err(
+        "diagram.node wired to its page by operand must be rejected - \
+container edges are id attrs only",
+    );
     assert!(
         errs.iter().any(|e| e
             .message
             .contains("operand count 1 outside schema range 0..=0")),
-        "expected operand-count rejection in {errs:?}"
+        "expected the operand-arity rejection for the container edge \
+(schema has no such port), got {errs:?}. {POLICY}"
     );
 }
