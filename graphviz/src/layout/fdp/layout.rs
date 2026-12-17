@@ -63,6 +63,7 @@ pub(crate) struct DerivedGraph {
     pub de_count: Vec<i32>,
     pub de_real: Vec<Vec<usize>>,
     pub ports: Vec<Port>,
+    pub ports_allocated: bool,
     pub bb: Boxf,
     pub cc_bb: Vec<Boxf>,
 }
@@ -76,6 +77,7 @@ impl DerivedGraph {
             de_count: Vec::new(),
             de_real: Vec::new(),
             ports: Vec::new(),
+            ports_allocated: false,
             bb: ((0.0, 0.0), (0.0, 0.0)),
             cc_bb: Vec::new(),
         }
@@ -557,6 +559,10 @@ fn derive_graph(
     let ports: Vec<Port> = st.ports(path).to_vec();
     let _ = &locals;
     if !ports.is_empty() {
+        // C allocates PORTS(dg) whenever the source graph has a PORTS array,
+        // even if no derived port node is created (NPORTS(dg) == 0).  That
+        // non-NULL array still creates the empty first component in findCComp.
+        dg.ports_allocated = true;
         let mut sz = 0usize;
         for pp in ports.iter() {
             let Some(m) = st.dnode[pp.n] else {
