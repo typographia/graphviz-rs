@@ -645,3 +645,49 @@ fn layered_fixed_pos_and_orthogonal_routing() {
         "{bad_routing}"
     );
 }
+
+#[cfg(feature = "layout-layered")]
+#[test]
+fn layered_orthogonal_routing_avoids_other_nodes() {
+    // a at rank 0, b at rank 1, c at rank 2.  The a -> c shortcut would
+    // cross b straight through; the BFS router must go around its box.
+    let g = layered_run("digraph L { a -> b; b -> c; a -> c }", Engine::Layered);
+    let bbox = g.layout.node_geom[1].unwrap().bb;
+    let spl = g.layout.splines[2].as_ref().expect("shortcut spline");
+    let list = &spl.list[0].list;
+    // Polyline vertices are the segment ends of the cubic list.
+    let mut verts = vec![list[0]];
+    for p in list.iter().skip(3).step_by(3) {
+        verts.push(*p);
+    }
+    assert!(
+        verts.len() >= 4,
+        "shortcut needs at least one detour bend: {verts:?}"
+    );
+    let m = 4.0;
+    let (x0, y0) = (bbox.0.0 - m, bbox.0.1 - m);
+    let (x1, y1) = (bbox.1.0 + m, bbox.1.1 + m);
+    for w in verts.windows(2) {
+        let (p, q) = (w[0], w[1]);
+        // Skip the two endpoint stubs leaving a / entering c.
+        let near_b = p.1.min(q.1) <= y1 && p.1.max(q.1) >= y0;
+        if !near_b {
+            continue;
+        }
+        let horizontal = (p.1 - q.1).abs() < 1e-6;
+        let vertical = (p.0 - q.0).abs() < 1e-6;
+        assert!(
+            horizontal || vertical,
+            "segment {p:?}->{q:?} not axis aligned"
+        );
+        let hits = if horizontal {
+            p.1 > y0 && p.1 < y1 && p.0.max(q.0) > x0 && p.0.min(q.0) < x1
+        } else {
+            p.0 > x0 && p.0 < x1 && p.1.max(q.1) > y0 && p.1.min(q.1) < y1
+        };
+        assert!(
+            !hits,
+            "shortcut segment {p:?}->{q:?} crosses node b {bbox:?}"
+        );
+    }
+}

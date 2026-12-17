@@ -78,13 +78,15 @@ impl Side {
     fn normal(self) -> (f64, f64) {
         match self {
             Side::N => (0.0, 1.0),
-            Side::Ne => (0.7, 0.7),
+            // Corner sides leave horizontally so every stub stays
+            // axis-aligned (orthogonal routes need that).
+            Side::Ne => (1.0, 0.0),
             Side::E => (1.0, 0.0),
-            Side::Se => (0.7, -0.7),
+            Side::Se => (1.0, 0.0),
             Side::S => (0.0, -1.0),
-            Side::Sw => (-0.7, -0.7),
+            Side::Sw => (-1.0, 0.0),
             Side::W => (-1.0, 0.0),
-            Side::Nw => (-0.7, 0.7),
+            Side::Nw => (-1.0, 0.0),
         }
     }
     fn is_corner(self) -> bool {
@@ -437,7 +439,125 @@ fn dedupe(mut pts: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     }
     out
 }
-fn ortho_route(s: Anchor, t: Anchor, same_node: bool) -> Vec<(f64, f64)> {
+const OBSTACLE_MARGIN: f64 = 6.0;
+
+fn simplify(mut pts: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    pts = dedupe(pts);
+    let mut out: Vec<(f64, f64)> = Vec::with_capacity(pts.len());
+    for p in pts {
+        while out.len() >= 2 {
+            let a = out[out.len() - 2];
+            let b = out[out.len() - 1];
+            let collinear = ((a.0 - b.0).abs() < 1e-9 && (b.0 - p.0).abs() < 1e-9)
+                || ((a.1 - b.1).abs() < 1e-9 && (b.1 - p.1).abs() < 1e-9);
+            if collinear {
+                out.pop();
+            } else {
+                break;
+            }
+        }
+        out.push(p);
+    }
+    out
+}
+
+/// Breadth-first search over the Hanan grid of inflated node boxes: the
+/// shortest orthogonal path from s1 to e1 that never enters any obstacle
+/// interior.  Deterministic neighbour order and first-found parents.
+fn ortho_bfs(
+    s1: (f64, f64),
+    e1: (f64, f64),
+    boxes: &[((f64, f64), (f64, f64))],
+) -> Option<Vec<(f64, f64)>> {
+    let m = OBSTACLE_MARGIN;
+    let obstacles: Vec<((f64, f64), (f64, f64))> = boxes
+        .iter()
+        .map(|&((x0, y0), (x1, y1))| ((x0 - m, y0 - m), (x1 + m, y1 + m)))
+        .collect();
+    let inside = |p: (f64, f64)| -> bool {
+        obstacles.iter().any(|&((x0, y0), (x1, y1))| {
+            p.0 > x0 + 1e-9 && p.0 < x1 - 1e-9 && p.1 > y0 + 1e-9 && p.1 < y1 - 1e-9
+        })
+    };
+    let mut xs: Vec<f64> = vec![s1.0, e1.0];
+    let mut ys: Vec<f64> = vec![s1.1, e1.1];
+    for &((x0, y0), (x1, y1)) in &obstacles {
+        xs.push(x0);
+        xs.push(x1);
+        ys.push(y0);
+        ys.push(y1);
+    }
+    xs.sort_by(|a, b| a.total_cmp(b));
+    ys.sort_by(|a, b| a.total_cmp(b));
+    xs.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    ys.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+    let nx = xs.len();
+    let ny = ys.len();
+    let find = |v: &[f64], t: f64| -> Option<usize> { v.iter().position(|x| (x - t).abs() < 1e-7) };
+    let (sx, sy) = (find(&xs, s1.0)?, find(&ys, s1.1)?);
+    let (ex, ey) = (find(&xs, e1.0)?, find(&ys, e1.1)?);
+    let idx = |ix: usize, iy: usize| iy * nx + ix;
+    let mut prev: Vec<Option<usize>> = vec![None; nx * ny];
+    let mut seen = vec![false; nx * ny];
+    let mut queue: std::collections::VecDeque<usize> = std::collections::VecDeque::new();
+    let start = idx(sx, sy);
+    let goal = idx(ex, ey);
+    seen[start] = true;
+    queue.push_back(start);
+    // Deterministic order: east, north, west, south.
+    let dirs: [(isize, isize); 4] = [(1, 0), (0, 1), (-1, 0), (0, -1)];
+    while let Some(cur) = queue.pop_front() {
+        if cur == goal {
+            break;
+        }
+        let cx = (cur % nx) as isize;
+        let cy = (cur / nx) as isize;
+        for &(dx, dy) in &dirs {
+            let (tx, ty) = (cx + dx, cy + dy);
+            if tx < 0 || ty < 0 || tx >= nx as isize || ty >= ny as isize {
+                continue;
+            }
+            let (tx, ty) = (tx as usize, ty as usize);
+            let t = idx(tx, ty);
+            if seen[t] {
+                continue;
+            }
+            // The open segment must not cross an obstacle interior: sample
+            // its midpoint (adjacent grid coordinates share no box edge).
+            let mid = (
+                (xs[tx] + xs[cx as usize]) / 2.0,
+                (ys[ty] + ys[cy as usize]) / 2.0,
+            );
+            if inside(mid) || (t != goal && inside((xs[tx], ys[ty]))) {
+                continue;
+            }
+            seen[t] = true;
+            prev[t] = Some(cur);
+            queue.push_back(t);
+        }
+    }
+    if !seen[goal] {
+        return None;
+    }
+    let mut path = Vec::new();
+    let mut cur = goal;
+    loop {
+        path.push((xs[cur % nx], ys[cur / nx]));
+        if cur == start {
+            break;
+        }
+        cur = prev[cur]?;
+    }
+    path.reverse();
+    Some(simplify(path))
+}
+
+fn ortho_route(
+    s: Anchor,
+    t: Anchor,
+    same_node: bool,
+    boxes: &[((f64, f64), (f64, f64))],
+) -> Vec<(f64, f64)> {
     let stub = 10.0;
     let sn = s.side.normal();
     let tn = t.side.normal();
@@ -449,6 +569,9 @@ fn ortho_route(s: Anchor, t: Anchor, same_node: bool) -> Vec<(f64, f64)> {
         pts.push((s1.0 + ox, s1.1));
         pts.push((s1.0 + ox, e1.1));
         pts.push(e1);
+    } else if let Some(mid) = ortho_bfs(s1, e1, boxes) {
+        // Breadth-first obstacle-avoiding path on the Hanan grid.
+        pts.extend(mid.into_iter().skip(1));
     } else if (s1.0 - e1.0).abs() < 1e-9 || (s1.1 - e1.1).abs() < 1e-9 {
         pts.push(e1);
     } else if sn.1.abs() > sn.0.abs() {
@@ -463,7 +586,7 @@ fn ortho_route(s: Anchor, t: Anchor, same_node: bool) -> Vec<(f64, f64)> {
         pts.push(e1);
     }
     pts.push(t.p);
-    dedupe(pts)
+    simplify(pts)
 }
 
 fn set_endpoints(spl: &mut Spline, tail: &Anchor, head: &Anchor) {
@@ -506,6 +629,9 @@ pub(crate) fn apply(
     validate(g, &nodes, mode, ends)?;
     assign_anchors(g, &mut nodes);
     let n_edges = g.edges.len();
+    let boxes: Vec<((f64, f64), (f64, f64))> = (0..g.iter_nodes().count())
+        .map(|id| box_of(g, id))
+        .collect();
     let mut resolved: Vec<((f64, f64), Side, (f64, f64), Side, bool)> = Vec::with_capacity(n_edges);
     for (ei, e) in g.edges.iter().enumerate() {
         let tp = ends.get(ei).map(|x| x.0.as_str()).unwrap_or("");
@@ -539,7 +665,7 @@ pub(crate) fn apply(
         let tail = Anchor { p: tp, side: ts };
         let head = Anchor { p: hp, side: hs };
         if routing == Routing::Orthogonal {
-            let pts = ortho_route(tail, head, same);
+            let pts = ortho_route(tail, head, same, &boxes);
             let list = cubic(&pts);
             let mut spl = Spline {
                 list: vec![Bezier {
