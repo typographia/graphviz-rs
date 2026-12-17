@@ -20,7 +20,30 @@ graphviz-rs 移植所对应的参考版本。
 
 `d2` 在 `~/src.diagram-port/reference/d2` 另有一份检出。其余仓库只此一份。
 
-## 2. Graphviz 的能力基准
+## 2. 常用布局算法
+
+按类别列出常用算法，最后一列是本机仓库里已有的实现。标“无”的算法，
+本机索引里的仓库都没有实现。
+
+| 类别 | 代表算法 | 核心思想 | 本机实现 |
+|---|---|---|---|
+| 分层 | Sugiyama 框架 | 破环、分层、同层排序、坐标分配四步 | dot、dagre、dagro、ELK Layered、layout-rs |
+| 分层 | Brandes–Köpf 坐标分配 | 分层布局最后一步的坐标算法 | dagre、dagro、layout-rs |
+| 力导向 | Fruchterman–Reingold | 节点之间同时有引力和斥力，迭代到平衡 | fdp |
+| 力导向 | Kamada–Kawai | 让节点间的图上距离和画出来的距离尽量一致 | neato 的一种模式 |
+| 力导向 | ForceAtlas2、LinLog、d3-force | 力导向的变体，用于社交网络等场景 | 无 |
+| 应力最小化 | 应力优化（stress majorization） | 最小化所有节点对的距离误差 | neato（默认模式）、ELK Stress |
+| 大图 | 多尺度布局 | 先粗化图，再逐层细化 | sfdp |
+| 径向 | 径向布局 | 从中心节点向外一圈圈排布 | twopi、ELK Radial |
+| 环形 | 环形布局 | 节点排在同心圆上 | circo |
+| 树 | 整齐树布局（tidy tree） | 同层对齐，子树互不重叠 | ELK MR Tree |
+| 树图 | squarified treemap | 把矩形面积按权重分给子节点 | patchwork |
+| 装箱 | 矩形装箱 | 把互不重叠的矩形排进尽量小的区域 | osage、ELK Rectangle Packing |
+
+- **分层布局是同一套框架**：dot、dagre、ELK Layered 都是 Sugiyama 框架，区别在每一步用的策略不同，例如破环用贪心还是 DFS，分层用网络单纯形还是最长路径。
+- **neato 不只有 Kamada–Kawai**：它有多种模式，应力优化是默认模式。
+
+## 3. Graphviz 的能力基准
 
 - **引擎**：
   - dot：分层布局。
@@ -37,7 +60,7 @@ graphviz-rs 移植所对应的参考版本。
 - **约束**：rank=same/min/max/source/sink，`minlen`、`weight`、`constraint`，cluster 分组与 pack 组装。
 - **渲染**：大量形状、样式、箭头、配色方案，多种输出格式。
 
-## 3. 能力对比
+## 4. 能力对比
 
 | 能力 | Graphviz | dagre / dagro | ELK（elkjs、elk-go） | layout-rs | layout-core |
 |---|---|---|---|---|---|
@@ -60,7 +83,7 @@ graphviz-rs 移植所对应的参考版本。
 | 不连通分量处理 | pack | 无专门处理 | 有 compaction | 无 | 无 |
 | 渲染输出 | 多种格式 | 无 | 无 | SVG | 无 |
 
-## 4. 各仓库相对 Graphviz 需要补全的部分
+## 5. 各仓库相对 Graphviz 需要补全的部分
 
 **dagre**
 
@@ -85,7 +108,7 @@ graphviz-rs 移植所对应的参考版本。
 
 - 曲线边：没有 spline 和 curved。
 - 环形与大图：没有 circo 的环形布局，也没有 sfdp 那样的多尺度大图布局。
-- 树图：没有 osage、patchwork。
+- 树图与 cluster 装箱：没有 patchwork 的树图，也没有 osage 的 cluster 装箱。
 - 标签：没有 record 和 HTML，也没有文字度量。
 - elk-go 相对完整 ELK 还缺：
   - 两种破环策略（`SCC_CONNECTIVITY`、`BFS_NODE_ORDER`）
@@ -111,7 +134,7 @@ graphviz-rs 移植所对应的参考版本。
 - `EngineOptions` 只有 rankdir、nodesep、edgesep、ranksep，其余全部塞进 `engine_specific`。
 - `LayoutResult` 只记录节点位置、边点列和一个标签位置，表达不了正交路由、端口锚点或多标签。
 
-## 5. 反过来，Graphviz 缺少而它们有的
+## 6. 反过来，Graphviz 缺少而它们有的
 
 - **端口约束**：ELK 可以固定端口所在的边和位置，并围绕端口路由。Graphviz 的端口只能指定在节点的某个方向或 record 的某个字段上，不能约束端口在边上的位置。
 - **正交路由**：ELK 的正交路由比 Graphviz 的 ortho 选项可控性更强，分层间距、边与节点的间距都可以单独设置。
@@ -120,8 +143,8 @@ graphviz-rs 移植所对应的参考版本。
 - **其他布局**：装箱、重叠移除、位置固定这些，Graphviz 没有对应引擎。
 - **体量**：dagre 和 layout-rs 体量小，适合嵌入。
 
-## 6. 对本机这一套仓库的含义
+## 7. 对本机这一套仓库的含义
 
-- graphviz-rs 已经有全部 8 个引擎，能力上覆盖了第 3 节里除 ELK 端口约束、model order、装箱和重叠移除之外的所有项。
+- graphviz-rs 已经有全部 8 个引擎，能力上覆盖了第 4 节里除 ELK 端口约束、model order、装箱和重叠移除之外的所有项。
 - dagre、dagro、layout-rs 三者都只实现分层布局，彼此的能力接近，差距主要在 cluster 和 record 标签的有无。
 - 如果要让 d2-rs 和 dot2rust 通过 layout-core 接入 Graphviz 的能力，至少需要在接口里补上端口、rank 约束、边路由样式这三类表达，否则上层即使接了 graphviz-rs 也用不上这些能力。
