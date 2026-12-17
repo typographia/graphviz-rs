@@ -1,99 +1,202 @@
-# 目标架构：core / engine / render 与 laid-out IR
+# 统一绘图 IR 与目标架构（core / engine / render）
 
-> 状态：长期目标架构（2026-12-17 确认）。当前仓库已完成 Phase 1 的
-> Cargo feature 拆分（见 README "Feature split"）；Phase 2 起按本文
-> 的 IR 边界迁移，最终支持其他 text2graph 前端和 PPT DrawingML 等
-> 渲染后端。
+> 状态：设计对齐（2026-12-17）。本文件合并三条线的既有设计与约束：
+> - graphviz-rs 的 core / engine / render 目标架构（Phase 1 feature 拆分已落地）；
+> - `~/src.diagram-port` 的统一 Markdown 绘图工作区与
+>   `layout-core` v1（`LayoutGraph`/`LayoutResult`/`LayoutEngine` trait/契约测试，
+>   见 `~/src.diagram-port/layout-core` 与 `~/src.note/cardnote/docs/superpowers/specs/2026-09-27-crates-layout-core-v1-design.md`）；
+> - `~/src.note/ppt-master` 的规划 IR（`design-spec/v1`/`spec-lock/v1`）、canonical SVG
+>   语义规则和 `svg_to_pptx` DrawingML 编译器契约（`ppt-master-planning-ir-spec.md`、
+>   `ppt-master-svg-analysis.md`、`skills/ppt-master/references/*`）。
 
 ## 1. 分层与数据流
 
 ```
-text / markup 前端              parse / normalize        core
-  DOT / GV  ───────────────┐
-  Mermaid / PlantUML / ... ─┼──►  GraphIR（规范化图模型）
-  PPT DrawingML (import) ───┘              │
-                                           ▼
-                                 engine：只做布局，只回传几何
-                                           │
-                                           ▼
-                                  LayoutIR（laid-out IR）
-                        节点几何 / 边样条 / 簇 bb / 标签锚点 / 页面
-                                           │
-                                           ▼
-                 render：只接收 laid-out IR，不依赖 parser/engine
-                     ├─ SVG / DOT / plain / JSON / xdot / ...
-                     ├─ PPT DrawingML (DrawingML XML / pptx)
-                     └─ 其他图形后端（同构 DrawIR → backend）
+[可选] PlanIR（PPT/演示规划层：design_spec / spec_lock、绑定义务、deck 锚点）
+                        │  仅 PPT/演示类前端消费
+                        ▼
+text / markup 前端          DiagramIR / GraphIR（语义绘图 IR）
+  DOT / GV ───────────┐
+  Mermaid/PlantUML/D2 ┼──►  parse + normalize（core 只解析/规范化，不布局）
+  PPT DrawingML 导入 ─┘               │
+                                      ▼
+                       engine（只做布局，只回传几何）
+                                      │
+                                      ▼
+                         LayoutIR（laid-out 几何 IR；兼容并扩展 layout-core v1）
+                                      │
+                                      ▼
+        render 后端 ◄──────── DrawIR / SceneIR（绘制 IR：页面/元素树/primitive/语义元数据）
+          ├─ SVG / DOT / plain / JSON / xdot / fig / pic / pov / tk
+          ├─ PPT DrawingML / PPTX package（DrawingML + sidecar + package writer）
+          └─ 其他 text2graph / 图形后端
 ```
 
-核心原则：
+硬约束：
 
-1. **core 只解析/规范化**：不包含布局算法，也不绑定具体输出格式；
-   前端把 DOT 或其他 text2graph 语法解析为统一的 `GraphIR`。
-2. **engine 只回传几何**：输入 `GraphIR`，输出 `LayoutIR`
-   （节点中心/包围盒、边 Bezier 样条、簇包围盒、标签位置与尺寸、
-   画布 bb/viewport），不接触 render、不写文件、不依赖格式枚举。
-3. **render 只接收 laid-out IR**：消费 `LayoutIR`（及其样式/标签
-   属性）生成目标产物；PPT DrawingML 只是其中一个 render 后端。
-4. **同构 (isomorphism)**：不同前端共享 `GraphIR`，不同后端共享
-   `LayoutIR`/`DrawIR`；新增 text2graph 前端或 DrawingML 后端不需要
-   修改 engine。
+1. **core 只解析/规范化**：输入语法 → `DiagramIR`；不包含布局算法、不写文件、不依赖具体 render 后端。
+2. **engine 只回传几何**：`DiagramIR` + `EngineOptions` → `LayoutIR`；不接触 render/格式/主题解析。
+3. **render 只接收 laid-out IR**：`DrawIR`/`SceneIR` 或 `LayoutIR` → 目标字节/包；不依赖 parser/engine 内部类型。
+4. **同构 (isomorphism)**：不同 text2graph 前端共享语义 IR；不同布局引擎共享几何 IR；不同输出后端共享 `DrawIR`；PPT DrawingML 既是 render 后端也是（lossy）前端。
+5. **确定性/错误为值/无 panic**：沿用 `layout-core` contract 测试族的性质（有限性、确定性、非法输入、能力协商、无 panic）与 diagram-port 的错误行/列结构化输出。
 
-## 2. 三阶段 IR
+## 2. 四层 IR
 
-### GraphIR（前端 → core）
+### 2.1 PlanIR（可选，仅演示/文档规划类输入）
 
-- 节点、边、子图/簇、层级与顺序、属性表、标签（纯文本/HTML/record）、
-  端口/compass、样式（fill/color/pen/arrowhead/font）、布局约束
-  （rank/same/constraint/weight/pos/pin）、画布/页面属性。
-- 保留 Graphviz 的字节兼容语义所需细节（属性默认值、顺序、HTML
-  label 结构、数字/字符串 spelling）。
-- 其他 text2graph 前端只需产出同一 `GraphIR`；无法表达的特性在
-  normalize 阶段显式降级/报错，而不是偷偷丢弃。
+对应 `ppt-master` 的规划 IR，**不混入几何 IR**：
 
-### LayoutIR（engine → render）
+- `design-spec/v1`（Project/Canvas/Theme/Typography/Layout/Icon/Visualization/Images/Content Outline/Speaker Notes）
+  与 `spec-lock/v1`（跨页锚点与执行锁）两份投影；
+- 五类绑定语义：`Literal requirement` / `Semantic requirement` /
+  `Identity anchor` / `Reference` / `Permission/default`，支持 `(binding)` 强化；
+- 记录语义关系（`order/link/parent/membership/contrast/overlap`）、画布/字阶/色角色/间距锚点、
+  资源清单与 `Content Outline` 冻结的 ids/count/order；
+- 规划产物只声明"意图与约束"，不写死元素坐标；几何由执行/布局阶段产生。
+- graphviz-rs 这类 text2graph 管线不需要 PlanIR；未来 PPT/演示前端可选用它。
 
-- 节点：center/coord、width/height、shape/geometry、record rects、
-  polygon vertices、xlabel/anchor。
-- 边：Bezier 列表与箭头端（sflag/eflag/sp/ep）、
-  edge/head/tail/xlabel 位置与 set 标志。
-- 图/簇：cluster path、cluster bb、cluster label pos/dimen、
-  root label、页面 bb、viewport/zoom/rotation。
-- 可选诊断/错误列表；不包含渲染格式、不包含输出字节。
+### 2.2 DiagramIR / GraphIR（语义绘图 IR）
 
-### DrawIR（render 内部可选共享层）
+由前端 parse/normalize 产生，表达"画什么"，不含最终坐标：
 
-- 面向矢量后端的统一 drawing primitive：text run、ellipse、polygon、
-  polyline、bezier、image、clip/transform、style/paint。
-- 现有 `rich` 模块已接近这一形态（`Prim`/`Paint`/`Pen`）；
-  Phase 2 将其抽成不依赖 Graph 的 `DrawIR`，让 SVG、DrawingML、
-  PDF/fig/pov/pic 等后端同构渲染。
+- **通用图模型**（与 `layout-core` `LayoutGraph` 保持字段可映射/可扩展）：
+  - `DiagramDocument`：pages/boards（多页 PPT/多画布）、canvas、theme/style tokens、
+    metadata/source provenance（file/line/col）、warnings；
+  - `nodes`：id / parent（扁平 + parent 引用，容器层级）/ width / height / label /
+    shape / ports / style token refs / semantic role / data refs；
+  - `edges`：id / source / target / name（平行边）/ source_port / target_port /
+    label / style / routing hints（constraint/weight/rank）；
+  - **扩展面**：非纯节点图（sequence/activity/state/ER/甘特等）通过 `DiagramKind` +
+    extension payload 或专门布局适配器承载，不强迫所有语义压成普通 node/edge；
+  - **Graphviz 映射**：cgraph 的 DOT 属性、HTML/record label、cluster/subgraph、
+    compass/port、rankdir/rank/constraint/weight、fill/gradient、页面 viewport 等保留
+    字节兼容所需的属性默认值/顺序/spelling；前端需可输出 canonical/dot/plain 所需的原样信息。
+- **Markdown 围栏层**（参考 `src.diagram-port`）：`diagram-md`/fence routing 负责
+  `mermaid/plantuml/d2/dot` 及别名到前端的映射、缓存与错误展示；各前端只产出 DiagramIR。
+- **主题模式**：保持 `parity`（字节级参考，固定字体/主题/数值格式）与
+  `unified theme`（共享 Theme token，视觉一致但非字节 parity）两档，不把主题解析混入引擎。
 
-## 3. DrawingML / PPT 后端方向
+### 2.3 LayoutIR（laid-out 几何 IR）
 
-- 目标：把 `LayoutIR` → `DrawIR` → DrawingML（`a:` / `p:`
-  XML，坐标单位 EMU：1 pt = 12700 EMU 等）映射为独立 render 插件。
-- 共享绘制语义：shape/text/line/bezier/gradient/arrow/group/cluster，
-  映射到 `p:sp` / `p:cxnSp` / `a:ln` / `a:custGeom` / `a:blip`。
-- 保持不依赖 Graphviz 内部类型，便于被其他 engine/frontend 复用；
-  PPT 导入方向也可以把 DrawingML 解析回 `GraphIR`（显式标注为
-  lossy/结构化子集）。
+**复用并版本化扩展 `layout-core` v1 的 `LayoutGraph`/`LayoutResult`/`LayoutEngine`**，
+不另起炉灶。v1 已有字段（保留兼容）：
 
-## 4. 与 Phase 1 feature 拆分的关系
+- 输入：`LayoutNode { id, parent, width, height, label }`、
+  `LayoutEdge { id, source, target, name, label{text,width,height} }`、
+  `EngineOptions { rankdir, nodesep, edgesep, ranksep, engine_specific }`；
+- 输出：`PlacedNode { id,x,y,width,height }`（x/y 中心）、
+  `PlacedEdge { id,points,label_pos }`、`graph_size`；
+- 契约：`LayoutEngine { id, version, capabilities, layout } click`、
+  `Capabilities/Feature` 能力协商、`LayoutError`、`PostPassChain`、
+  `contract::run_full_suite`（有限/确定/非法输入/能力诚实/无 panic）。
 
-Phase 1 先落地编译面边界：
+Graphviz/DrawingML 需要的 v2 增量（additive，带默认值/可选字段）：
+
+- 节点：shape/record rects/polygon、node geometry bbox、xlabel anchor；
+- 边：Bezier 样条（非仅 polyline）、箭头端点 `sflag/eflag/sp/ep`、
+  edge/head/tail/xlabel 位置与 set 标志、orthogonal/curved 路由种类；
+- 容器/簇：cluster path、bbox、label pos/dimen、root graph label、页面 bb、
+  viewport/zoom/rotation；嵌套容器可映射为 parent 链；
+- 单位/坐标：逻辑单位（Graphviz pt、SVG px）在 IR 明确声明；后端负责换算
+  （PPT：`1 SVG px = 9,525 EMU`，`1 pt = 12,700 EMU`，Decimal + ROUND_HALF_UP），
+  IR 本身不做物理单位截断；
+- 能力 `Feature` 扩展：`Ports/Compass`、`Clusters/ContainerLabels`、
+  `OrthogonalRouting`、`CurvedSplines`、`OverlapRemoval`、`RankConstraints`、
+  `PageTransforms`、`Gradients` 等；引擎必须按能力声明，不支持时返回类型化
+  `UnsupportedFeature`（禁止静默降级/假装支持）。
+
+### 2.4 DrawIR / SceneIR（绘制 IR）
+
+render 后端的统一输入，与解析/布局引擎完全解耦：
+
+- **SceneIR**：pages/slides（多页）、每页 canvas（`viewBox`/物理尺寸/DPI）、
+  z-order、元素树（group/clip/transform）、主题 token（解析值 + 可选引用）、
+  per-page metadata；
+- **DrawIR 元素/primitive**：
+  - text：显式 line/run/frame 模型（兼容 DrawingML 的 run 模型；`tspan` 的
+    x/y/dy 在生成 DrawIR 时行化/升格，避免 "4-line dy block collapses onto a
+    single baseline"）、字体栈/回退、基线/锚点、text_policy；
+  - shape/path：rect/ellipse/polygon/polyline/Bezier/freeform/custom geometry，
+    统一绘制类型（参考 Graphviz rich 的 `Prim`/`Paint`/`Pen`）；
+  - paint/effect：solid/gradient/alpha/pattern/shadow/glow/clip；
+  - image：source/embedded bytes/href、crop policy（adaptive/no-crop）、shape clip；
+  - connector/arrow/group/placeholder/hyperlink；
+  - `metadata`：渲染中立的语义字段（类似 ppt-master `data-pptx-*`：
+    page-role/ master/layout/layer/placeholder/carrier/binding/role 等），
+    删除 metadata 不改变画面；group/`use` 展开不复制宿主语义 metadata；
+  - 稳定 `id` 与确定性编号；源 `element_id` 保留供 trace/反向链接。
+
+## 3. render 后端契约
+
+```rust
+pub trait RenderBackend {
+    fn id(&self) -> &'static str;
+    fn version(&self) -> &'static str;
+    fn capabilities(&self) -> RenderCapabilities;
+    fn render(&self, scene: &SceneIR, opts: &RenderOptions) -> Result<RenderOutput, RenderError>;
+}
+```
+
+- **能力/保真度声明**：每个能力按 PPT-master 的保真度词汇标注：
+  `NativeStable` / `NativeNormalized` / `Approximate` / `BakeRequired` /
+  `SidecarPackage` / `DirectPreservation` / `Unsupported`；未列能力不得猜测/静默跳过，
+  要么 fail-closed 报错，要么显式走 bake/sidecar 路径（参考 ppt-master
+  "没有列的能力不许猜"、"带病输入不降级、直接拒绝"）。
+- **文本/效果烘焙**：无法原生映射的文字/效果按 backend 能力输出
+  `BakeRequired`（字体轮廓 path / raster fallback），并标注 fidelity 与 trace。
+- **tables/charts/formulas**：PPT 原生对象通过 DrawIR metadata 中的显式
+  `data-pptx-replace-with` 等价引用 + sidecar/数据引用 opt-in；fallback 子树带
+  canonical sha256 新鲜度戳，源变更后拒绝静默替换（fallback freshness 契约）。
+- **package/结构**：多页 PPTX 的 master/layout/placeholder/notes/hyperlinks/
+  media/relationship/动画/过渡属于 package 层（`SidecarPackage`/`DirectPreservation`
+  语义），不是图形 primitive；`pptx_structure.mode`（flat/structured/baseline/preserve）
+  由声明决定，不从页面外观推断。
+- **trace/质量门**：转换产出逐元素 trace（tag/decision/id/bounds/fidelity），
+  质量门校验 schema/fingerprint/blocking/verdict；错误是可携带值。
+- **字节 parity vs 统一主题**：SVG/DOT/plain 等 Graphviz 参考后端保留独立 parity 模式；
+  DrawingML 等统一主题后端不承诺与 Graphviz 字节或 PowerPoint 像素一致。
+
+## 4. PPT / DrawingML 专项考虑（对齐 skill ppt-master）
+
+- **canonical SVG 作为页面真相**：ppt-master 主线是
+  `PPT intent ↔ project-canonical SVG (+ sidecar) ↔ DrawingML/PPTX package`；
+  DrawIR 可直接对接这一模型：SVG backend 渲染 DrawIR，DrawingML backend 从同一
+  DrawIR 生成 `p:sp/p:cxnSp/p:grpSp/p:pic/p:graphicFrame` + OOXML 包。
+- **画布/单位契约**：viewBox 零原点、正整数 W/H、支持的幻灯片尺寸范围
+  （914,400–51,206,400 EMU/边）；转换集中在一处，用 Decimal（≥28 精度）+ ROUND_HALF_UP，
+  保持 EMU 整数，不在各转换器里散落浮点换算。
+- **文本模型**：DrawingML run 模型不支持段内 x/y 跳变 → DrawIR text 生成时即区分
+  视觉行/run frame；text_flow 策略 `preserve|reflow|split` 在后端声明；
+  字体缺字/复杂效果走 text-outline bake；CJK/字体栈按 ppt-master 的
+  ≤1 拉丁 + ≤1 CJK 栈/角色锚点约定。
+- **语义标记**：Master/Layout/placeholder/layer/carrier/binding/role、
+  `data-pptx-replace-with`、native chart/table/formula、page-role 与
+  specialized metadata 的优先级（专门元数据胜出）；禁止用 `data-pptx-role`
+  重复表达已有专门语义；metadata 只声明不推断结构。
+- **保真度与拒绝**：`NativeStable/NativeNormalized/Approximate/BakeRequired/
+  SidecarPackage/DirectPreservation/Unsupported` 七级（skill references 用词），
+  生成端与导出端共享 validator；未知 inline 属性/未映射 conditional 契约报错，
+  不因"recipe"扩张支持面。
+- **import 边界**：PPTX→SVG/IR 是语义投影（semantic projection），不保证恢复原始
+  `<defs>`/`<use>`/path/tspan；源 PPTX 的精确保留走 direct-PPTX/edit-native 路径。
+- **规划 vs 执行**：PPT 规划（design_spec/spec_lock）只做语义/锚点/资源/页面职责，
+  不写坐标；执行层才产生 DrawIR/几何；这两个 IR 分离，避免把语义约束伪装成几何。
+
+## 5. 与 Phase 1 feature 拆分的关系
 
 | 层 | 当前 feature / 边界 |
 |---|---|
-| core + 解析 | 常驻库；`core` profile |
+| core + 解析 | 常驻库；`core` profile（不含布局引擎） |
 | 布局引擎 | `layout-dot`（已拆开，先不进 core）、`layout-neato`、`layout-fdp`、`layout-sfdp`、`layout-twopi`、`layout-circo`、`layout-osage`、`layout-patchwork` |
 | 渲染器 | core：canon/dot/gv/plain/svg（rich）/json/xdot；`render-extra`：fig/pic/pov/tk/map |
 | CLI 工具 | `tool-gvgen` / `tool-ccomps` / `tool-edgepaint` / `tool-gvmap`（`tools`） |
 
-Phase 1 仍是现有 `Graph`/`Layout` 结构的编译期裁剪：engine 仍读写
-`Graph.layout`，render 仍读取 `Graph + Layout`。Phase 2 才把
-`GraphIR` / `LayoutIR` / `DrawIR` 抽成独立 crate 与显式 DTO，并让
-wasm 侧模块只通过 IR envelope 通信（参考 rtcl 的侧模块 ABI 思路）。
-dot 在当前 feature 图中是独立 `layout-dot`；后续若确定作为默认
-必备引擎，可将其并入 `core` 或由 `full`/默认 profile 默认启用。
+Phase 1 已落地编译期边界；当前内部仍以 `Graph + Layout` 交互。Phase 2 起：
+1. 抽取 `DiagramIR / LayoutIR / DrawIR`（先与 `layout-core` 对齐字段，再增量扩展）；
+2. 增加 Graphviz `Graph ↔ DiagramIR`、`Graph.layout ↔ LayoutIR` 适配层，默认 full 构建
+   保持现有字节 parity 门；
+3. engine 只依赖 IR，renderer 只依赖 `LayoutIR/DrawIR`（或 `DrawIR` 中间的 rich），
+   wasm/原生可按 `core -> engine 模块 -> render 模块` 的数值/序列化 ABI 按需加载；
+4. 接入其他 text2graph 前端（`src.diagram-port` 的 mermaid/plantuml/d2 等）走同一
+   `DiagramIR`；新增 DrawingML renderer 走同一 `DrawIR`/SceneIR。
 
