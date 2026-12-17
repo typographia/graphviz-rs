@@ -2,12 +2,12 @@
 
 A pure-Rust port of [Graphviz](https://gitlab.com/graphviz/graphviz) **16.1.3**, built around one hard contract: **byte-for-byte compatibility with the pinned C reference**. The C source is the behavioral oracle; unported features fail loudly (exit 1, zero stdout) instead of silently producing different output.
 
-**Status: 1.1.0 — port complete.** All eight layout engines plus the `nop` reference family and every render/device format the C build exposes except the three PostScript cores are implemented and cross-validated at ε = 0.
+**Status: 1.1.0 — port complete.** All eight layout engines plus the `nop` reference family and every loadable render/device format of the reference build except the three PostScript cores are implemented and cross-validated at ε = 0. (`vt*` device names appear in the plugin list like C, but their `cairo` renderer dependency is absent, so they never load in either build.)
 
 ## Features
 
 - **Layout engines**: `dot`, `neato`, `fdp`, `sfdp`, `twopi`, `circo`, `osage`, `patchwork`, plus `nop`, `nop1`, `nop2`.
-- **Output formats**: `canon`, `cmap`, `cmapx`, `cmapx_np`, `dot`, `dot_json`, `fig`, `gv`, `imap`, `imap_np`, `ismap`, `json`, `json0`, `pic`, `plain`, `plain-ext`, `pov`, `svg`, `svg_inline`, `svgz`, `tk`, `vt`, `vt-24bit`, `vt-4up`, `vt-6up`, `vt-8up`, `vt-8up2`, `xdot`, `xdot1.2`, `xdot1.4`, `xdot_json`.
+- **Output formats**: `canon`, `cmap`, `cmapx`, `cmapx_np`, `dot`, `dot_json`, `fig`, `gv`, `imap`, `imap_np`, `ismap`, `json`, `json0`, `pic`, `plain`, `plain-ext`, `pov`, `svg`, `svg_inline`, `svgz`, `tk`, `xdot`, `xdot1.2`, `xdot1.4`, `xdot_json`.
 - **DOT language**: full cgraph lexer/parser/writer, HTML-like and record labels, clusters, ports, compass points, splines (`curved`, `ortho`, `polyline`, `line`), gradients, layers, map data, overlap removal (`voronoi`, `scale`, `compress`, `scaleXY`, `ortho*`/`portho*`, `vpsc`, `ipsep`, `prism`), `normalize`/`scale`, `viewport`/`size`/`ratio` page transforms.
 - **Byte-exact details**: glibc-compatible `printf` transcription, x86/glibc-compatible `qsort` and `rand`, C-order stable iteration over hash tables, exact diagnostic text and exit codes.
 - **Tools**: `dot` plus compatible CLIs `gvgen`, `ccomps`, `edgepaint`, `gvmap`.
@@ -123,14 +123,16 @@ DOT_ALLOC_STATS=1 target/perf/dot -Tsvg -o /dev/null bench.gv
 
 Everything not listed here is byte-identical or fails loudly with a named error and exit 1.
 
-- **`-Tsvgz` compressed bytes**: the gzip header, CRC/length trailer and decompressed SVG payload match the reference exactly, but the deflate payload differs because C zlib uses `MAX_MEM_LEVEL = 9` while pure-Rust encoders cap at 8 (`libz-sys` would require a C toolchain and block wasm). Classified as REF_EQUIV.
-- **PostScript**: `ps`, `ps2`, `eps` are registered but not ported; they return `Error: output format "ps" is not implemented in this build` with zero stdout.
-- **`-v` plugin dump**: the port prints the version banner but has no runtime plugin registry, since engines/formats/loaders are compiled in. `-V` is byte-identical; `-?`/`--help` differ only in program path.
-- **Allocator-dependent C output (REF_NONDET)**: C `fdp` and `IncVPSC::splitBlocks` iterate in raw pointer order, so changing malloc behavior (`GLIBC_TUNABLES`) moves the reference's own bytes. These legs are tracked as reference nondeterminism, not port failures.
-- **Freed-memory reference output (DEV-004)**: e.g. `-Tplain` after a non-ASCII first quoted character prints freed-buffer garbage in C; the port prints decoded text.
-- **Root `-Glayout=` injection**: lands after parse, so a subgraph's first `layout=` warning count can differ by one stderr line; stdout is unaffected.
+- **`-Tsvgz` compressed bytes (REF_EQUIV)**: the 10-byte gzip header, CRC-32/length trailer and decompressed SVG page match the reference exactly, but the deflate body differs because flate2's pure-Rust `miniz_oxide` encoder makes different match/block choices than C zlib. The sweep counts these as named `REF_EQUIV` passes. Pages large enough to hit C's 101-round finalize cap are classified `REF_TRUNCATED` (both members truncate at the same offset, or the port's encoder finishes inside the cap).
+- **PostScript**: `ps`, `ps2`, `eps` are registered formats but their render cores are not ported; they fail with `Error: output format "..." is not implemented in this build (...)`, exit 1 and zero stdout. With `-o file`, an empty `file` is left behind because C opens the output before rendering.
+- **`vt*` devices**: `vt`, `vt-24bit`, `vt-4up`, `vt-6up`, `vt-8up`, `vt-8up2` appear in the plugin list (and therefore in unknown-format messages), but their declared `cairo` renderer dependency is not an installed render type, so `-Tvt*` is rejected with `Format: "vt" not recognized...`. This mirrors the reference's `gvplugin_load` failure, not a missing port.
+- **`-v` verbose output**: the port prints the version banner only; C also dumps the loaded plugin registry (`Using layout: ...`, `Demand loading of plugins is disabled.` and the five plugin-category rows). Engines, formats and loaders are compiled in, so there is no runtime registry to dump. `-V` is byte-identical. `-?`/`--help` print C's usage block to stdout, differing only in the argv[0] program path.
+- **Reference crashes (CRASH_FOR_CRASH)**: where the reference dies silently by SIGSEGV (e.g. `twopi` on a single-node root graph), the port exits loudly with rc 101, empty stdout and a named abort message on stderr. These legs are compared by shape and counted as named passes, never byte-identical.
+- **Allocator-dependent reference output (REF_NONDET)**: `tk` prints raw `%p` pointers in `-tags` (the sweep masks `0x...` tokens against the port's stable synthetic addresses); C `fdp` derives edges in pointer order and `IncVPSC::splitBlocks` iterates a pointer-ordered `std::set`, so changing malloc behavior (`GLIBC_TUNABLES`) moves the reference's own bytes. These legs are named passes, not port failures.
+- **Freed-memory reference output (DEV-004)**: for `-Tplain`/`-Tplain-ext` on `Latin1.gv` (a non-ASCII first quoted label), C prints freed-buffer garbage with a different result on every run; the port prints decoded text. Tracked as named DEV-004 skips.
+- **Global `-Glayout=` override**: injecting `-Glayout=...` on a graph whose subgraphs carry `layout=` attributes makes the port print `Warning: layout attribute is invalid except on the root graph` twice where the reference prints it once (see `graphviz/tests/nop_c.rs`). stdout is identical.
 
-More detailed notes and probe counts are maintained in `docs/` and in the git history.
+Detailed probe counts and reports live under `docs/` and in the git history.
 
 ## License
 
