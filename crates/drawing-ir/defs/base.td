@@ -54,6 +54,25 @@ class DefaultValuedAttr<Attr a, string default> : Attr<"default"> {
   string defaultValue = default;
 }
 
+// Enumerated string attr.  A closed enum rejects undeclared values; an open
+// enum documents the known values but accepts others (extensible
+// vocabularies such as package kinds).
+class EnumAttr<string name, list<string> values = [], bit open = 0> : Attr<name> {
+  list<string> enumValues = values;
+  bit openWorld = open;
+}
+
+// Structured (dictionary) attr with a declared key schema.  Each key is a
+// `(key "name", kind, required)` dag where kind is a primitive ("str",
+// "i64", "f64", "bool", "bytes", "list", "dict", "any") or the name of an
+// EnumAttr.  Closed structs reject undeclared keys; `open = 1` documents the
+// known keys but still allows others.
+class StructAttr<string name, list<dag> keys = [], bit open = 0> : Attr<name> {
+  list<dag> keySchema = keys;
+  bit openWorld = open;
+}
+def key;
+
 // Traits encode lowering/ownership semantics; emitted into OpInfo.
 def Pure : Trait<"Pure">;
 def Effectful : Trait<"Effectful">;

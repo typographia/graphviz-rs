@@ -2,7 +2,7 @@
 // Frontends: DOT/GV, Mermaid, PlantUML, D2, PPTX/DrawingML import, etc.
 
 def DiagramDocumentOp : Op<DiagramDialect, "document", [Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins StrAttr:$kind,
                             OptionalAttr<StrAttr>:$name,
                             OptionalAttr<StrAttr>:$source_frontend),
@@ -13,17 +13,18 @@ let arguments = !con(
 }
 
 def DiagramPageOp : Op<DiagramDialect, "page", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_document_id.args,
                        arg_id.args,
                        (ins OptionalAttr<CanvasAttr>:$canvas,
                             OptionalAttr<StrAttr>:$theme_ref),
                        arg_provenance.args);
   let results = (outs DiagramPageType:$result);
+  let hasVerifier = 1;
 }
 
 def DiagramClusterOp : Op<DiagramDialect, "cluster", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
                        arg_parent_id.args,
@@ -38,10 +39,11 @@ let arguments = !con(
                             OptionalAttr<GeometryAttr>:$geometry_hint),
                        arg_provenance.args);
   let results = (outs DiagramClusterType:$result);
+  let hasVerifier = 1;
 }
 
 def DiagramNodeOp : Op<DiagramDialect, "node", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
                        arg_parent_id.args,
@@ -77,10 +79,11 @@ let arguments = !con(
                        (ins OptionalAttr<StrAttr>:$semantic_role),
                        arg_provenance.args);
   let results = (outs DiagramNodeType:$result);
+  let hasVerifier = 1;
 }
 
 def DiagramEdgeOp : Op<DiagramDialect, "edge", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_page_id.args,
                        (ins Optional<AnyOf<DiagramElementTypes.types>>:$tail,
                             Optional<AnyOf<DiagramElementTypes.types>>:$head),
@@ -105,16 +108,17 @@ let arguments = !con(
                        arg_metadata.args,
                        arg_provenance.args);
   let results = (outs DiagramEdgeType:$result);
+  let hasVerifier = 1;
 }
 
 def DiagramExtensionOp : Op<DiagramDialect, "extension", [Geometry]> {
-let arguments = !con((ins StrAttr:$kind, OptionalAttr<PayloadAttr>:$payload), arg_provenance.args);
+  let arguments = !con((ins StrAttr:$kind, OptionalAttr<PayloadAttr>:$payload), arg_provenance.args);
   let results = (outs DiagramExtensionType:$result);
 }
 
 // Non-graph content families used by Mermaid/PlantUML/D2/DrawingML import.
 def DiagramTextOp : Op<DiagramDialect, "text", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
                        (ins TextKindAttr:$text_kind,
@@ -124,10 +128,11 @@ let arguments = !con(
                        arg_metadata.args,
                        arg_provenance.args);
   let results = (outs DiagramTextType:$result);
+  let hasVerifier = 1;
 }
 
 def DiagramChartOp : Op<DiagramDialect, "chart", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
                        (ins StrAttr:$chart_kind,
@@ -137,10 +142,11 @@ let arguments = !con(
                        arg_metadata.args,
                        arg_provenance.args);
   let results = (outs DiagramChartType:$result);
+  let hasVerifier = 1;
 }
 
 def DiagramTableOp : Op<DiagramDialect, "table", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
                        (ins TableAttr:$table,
@@ -149,10 +155,11 @@ let arguments = !con(
                        arg_metadata.args,
                        arg_provenance.args);
   let results = (outs DiagramTableType:$result);
+  let hasVerifier = 1;
 }
 
 def DiagramFormulaOp : Op<DiagramDialect, "formula", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
                        (ins FormulaAttr:$formula,
@@ -160,10 +167,11 @@ let arguments = !con(
                        arg_metadata.args,
                        arg_provenance.args);
   let results = (outs DiagramFormulaType:$result);
+  let hasVerifier = 1;
 }
 
 def DiagramBoardOp : Op<DiagramDialect, "board", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
                        (ins BoardAttr:$board,
@@ -171,10 +179,11 @@ let arguments = !con(
                        arg_metadata.args,
                        arg_provenance.args);
   let results = (outs DiagramBoardType:$result);
+  let hasVerifier = 1;
 }
 
 def DiagramUiOp : Op<DiagramDialect, "ui", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
                        (ins UiAttr:$ui,
@@ -182,4 +191,5 @@ let arguments = !con(
                        arg_metadata.args,
                        arg_provenance.args);
   let results = (outs DiagramUiType:$result);
+  let hasVerifier = 1;
 }

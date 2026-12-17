@@ -331,3 +331,222 @@ fn bitcode_version_policy_reads_v1_and_v2_only() {
     assert!(!drawing_ir::bitcode::VERSION_POLICY.can_read(3));
     assert_eq!(drawing_ir::FORMAT_VERSION, 2);
 }
+
+fn normalize(options: Attr) -> Operation {
+    Operation::new("pipeline.normalize")
+        .with_attr("id", Attr::str("n"))
+        .with_attr("frontend", Attr::dict([("id", Attr::str("dot"))]))
+        .with_attr(
+            "rule",
+            Attr::dict([
+                ("name", Attr::str("dot-to-diagram")),
+                ("source", Attr::str("dot")),
+                ("target", Attr::str("diagram")),
+            ]),
+        )
+        .with_attr("options", options)
+        .with_result(0, Type::new("pipeline.artifact"))
+}
+
+/// StructAttr key schemas are generated from TableGen and enforced per key:
+/// undeclared keys, missing required keys and wrong value kinds are rejected;
+/// open structs (provenance) still accept dialect-specific keys.
+#[test]
+fn structured_attrs_enforce_their_key_schema() {
+    let ok = normalize(Attr::dict([
+        ("deterministic", Attr::Bool(true)),
+        ("diagnostics", Attr::str("fail-closed")),
+    ]));
+    verify_module(&Module::new(vec![ok])).expect("declared keys verify");
+
+    let unknown = normalize(Attr::dict([
+        ("deterministic", Attr::Bool(true)),
+        ("bogus", Attr::Bool(false)),
+    ]));
+    rejected(
+        &Module::new(vec![unknown]),
+        "attribute 'options' has undeclared key 'bogus' (declared keys of pipeline_options: deterministic, diagnostics)",
+    );
+    let missing = normalize(Attr::dict([("diagnostics", Attr::str("fail-closed"))]));
+    rejected(
+        &Module::new(vec![missing]),
+        "attribute 'options' is missing required key 'deterministic' of pipeline_options",
+    );
+    let wrong_kind = normalize(Attr::dict([("deterministic", Attr::str("yes"))]));
+    rejected(
+        &Module::new(vec![wrong_kind]),
+        "attribute 'options' key 'deterministic' expects bool, got Str(\"yes\")",
+    );
+    let not_a_dict = normalize(Attr::dict([("deterministic", Attr::Bool(true))]))
+        .with_attr("frontend", Attr::str("dot"));
+    rejected(
+        &Module::new(vec![not_a_dict]),
+        "attribute 'frontend' expects a dictionary with keys of frontend (id, aliases), got Str(\"dot\")",
+    );
+    // Open struct: provenance documents its keys but accepts others.
+    let open = normalize(Attr::dict([("deterministic", Attr::Bool(true))])).with_attr(
+        "provenance",
+        Attr::dict([("tool", Attr::str("x")), ("dialect_note", Attr::int(1))]),
+    );
+    verify_module(&Module::new(vec![open])).expect("open struct accepts extra keys");
+    // A key typed as an EnumAttr: fidelity.level is a closed vocabulary.
+    let shape = |level: &str| {
+        Operation::new("draw.shape")
+            .with_attr("id", Attr::str("s"))
+            .with_attr("fidelity", Attr::dict([("level", Attr::str(level))]))
+            .with_attr("geometry", Attr::dict([("preset", Attr::str("rect"))]))
+            .with_result(0, Type::new("draw.shape"))
+    };
+    verify_module(&Module::new(vec![shape("Approximate")])).expect("declared fidelity level");
+    rejected(
+        &Module::new(vec![shape("Perfect")]),
+        "attribute 'fidelity' key 'level' value 'Perfect' is not a declared fidelity_level",
+    );
+}
+
+/// Closed EnumAttrs reject undeclared values; open ones document known values
+/// but accept others.
+#[test]
+fn enum_attrs_reject_undeclared_values() {
+    let media = |kind: &str| {
+        Operation::new("draw.media")
+            .with_attr("id", Attr::str("m"))
+            .with_attr("media_kind", Attr::str(kind))
+            .with_attr("source", Attr::str("a.mp3"))
+            .with_attr(
+                "bbox",
+                Attr::dict([
+                    ("x", Attr::float(0.0)),
+                    ("y", Attr::float(0.0)),
+                    ("w", Attr::float(1.0)),
+                    ("h", Attr::float(1.0)),
+                ]),
+            )
+            .with_result(0, Type::new("draw.media"))
+    };
+    verify_module(&Module::new(vec![media("audio")])).expect("declared media kind");
+    rejected(
+        &Module::new(vec![media("hologram")]),
+        "attribute 'media_kind' value 'hologram' is not a declared media_kind (declared: audio, video)",
+    );
+    let slide = |mode: &str| {
+        Operation::new("pptx.slide")
+            .with_attr("id", Attr::str("s"))
+            .with_attr("index", Attr::int(0))
+            .with_attr("structure_mode", Attr::str(mode))
+            .with_region(vec![])
+            .with_result(0, Type::new("pptx.slide"))
+    };
+    verify_module(&Module::new(vec![slide("preserve")])).expect("declared structure mode");
+    rejected(
+        &Module::new(vec![slide("loose")]),
+        "is not a declared structure_mode",
+    );
+    let package = |kind: &str| {
+        Operation::new("pipeline.package")
+            .with_attr("id", Attr::str("p"))
+            .with_attr("package_kind", Attr::str(kind))
+            .with_attr("options", Attr::dict([("deterministic", Attr::Bool(true))]))
+            .with_result(0, Type::new("pipeline.artifact"))
+    };
+    verify_module(&Module::new(vec![package("pptx")])).expect("declared package kind");
+    verify_module(&Module::new(vec![package("docx")]))
+        .expect("open enum accepts values beyond the documented ones");
+}
+
+/// Ops with `hasVerifier` run op-level checks: no id reference may point at
+/// the op itself, and diagram.edge's two endpoint representations must agree.
+#[test]
+fn op_verifiers_reject_self_reference_and_endpoint_disagreement() {
+    let node = |id: &str, parent: Option<&str>| {
+        let mut op = Operation::new("diagram.node").with_attr("id", Attr::str(id));
+        if let Some(p) = parent {
+            op = op.with_attr("parent_id", Attr::str(p));
+        }
+        op.with_result(
+            match id {
+                "a" => 0,
+                _ => 1,
+            },
+            Type::new("diagram.node"),
+        )
+    };
+    verify_module(&Module::new(vec![node("a", None), node("b", Some("a"))]))
+        .expect("a node may reference another node's id");
+    rejected(
+        &Module::new(vec![node("b", Some("b"))]),
+        "attribute 'parent_id' references the op's own id 'b'",
+    );
+
+    let edge = |tail: Option<u32>, source_id: Option<&str>| {
+        let mut op = Operation::new("diagram.edge").with_attr("id", Attr::str("e"));
+        if let Some(t) = tail {
+            op = op.with_operand(t, Type::new("diagram.node"));
+        }
+        if let Some(s) = source_id {
+            op = op.with_attr("source_id", Attr::str(s));
+        }
+        op.with_result(2, Type::new("diagram.edge"))
+    };
+    verify_module(&Module::new(vec![
+        node("a", None),
+        node("b", Some("a")),
+        edge(Some(0), Some("a")),
+    ]))
+    .expect("operand and id name the same element");
+    rejected(
+        &Module::new(vec![
+            node("a", None),
+            node("b", Some("a")),
+            edge(Some(0), Some("b")),
+        ]),
+        "operand %0 is defined by element 'a' but source_id = 'b'",
+    );
+    // Either representation alone is fine.
+    verify_module(&Module::new(vec![node("a", None), edge(Some(0), None)])).expect("operand only");
+    verify_module(&Module::new(vec![node("a", None), edge(None, Some("zzz"))])).expect("id only");
+}
+
+/// Every op with an id-reference attr declares `hasVerifier` (so the
+/// self-reference check covers it), and every op with `hasVerifier` has an
+/// id reference.  Structured attrs without a key schema may only shrink in
+/// number: the ceiling below is a ratchet, lower it as schemas are added.
+#[test]
+fn verifier_declarations_are_consistent_and_key_schemas_ratchet() {
+    for op in schema_gen::OPS {
+        let has_id_ref = op
+            .attrs
+            .iter()
+            .any(|a| a.name != "id" && a.name.ends_with("_id") && a.kind == "str");
+        assert_eq!(
+            op.has_verifier, has_id_ref,
+            "{}: hasVerifier must be declared exactly on ops carrying id references",
+            op.name
+        );
+    }
+    let primitive = [
+        "str", "bytes", "i64", "f64", "bool", "unit", "type", "string", "any",
+    ];
+    let unschemaed: Vec<&str> = schema_gen::ATTRS
+        .iter()
+        .filter(|a| a.keys.is_empty() && a.values.is_empty() && !primitive.contains(&a.name))
+        .map(|a| a.name)
+        .collect();
+    let with_schema = schema_gen::ATTRS
+        .iter()
+        .filter(|a| !a.keys.is_empty() || !a.values.is_empty())
+        .count();
+    eprintln!(
+        "RATCHET unschemaed={} with_schema={with_schema}",
+        unschemaed.len()
+    );
+    assert!(
+        unschemaed.len() <= 97,
+        "structured attrs without a key schema grew to {}: {unschemaed:?}",
+        unschemaed.len()
+    );
+    assert!(
+        with_schema >= 23,
+        "only {with_schema} attrs declare a key schema or enum values"
+    );
+}

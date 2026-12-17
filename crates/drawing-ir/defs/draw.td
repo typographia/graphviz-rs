@@ -2,7 +2,7 @@
 // Render backends consume this dialect only (SVG, DrawingML, fig/pic/pov, ...).
 
 def DrawSceneOp : Op<DrawDialect, "scene", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins OptionalAttr<CanvasAttr>:$canvas,
                             OptionalAttr<I64Attr>:$page_index,
@@ -14,13 +14,13 @@ let arguments = !con(
 }
 
 def DrawPageOp : Op<DrawDialect, "page", [Scene]> {
-let arguments = !con(arg_id.args, (ins OptionalAttr<CanvasAttr>:$canvas), arg_metadata.args);
+  let arguments = !con(arg_id.args, (ins OptionalAttr<CanvasAttr>:$canvas), arg_metadata.args);
   let regions = (region AnyRegion:$body);
   let results = (outs DrawPageType:$result);
 }
 
 def DrawGroupOp : Op<DrawDialect, "group", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        arg_transform.args,
                        arg_clip.args,
@@ -32,7 +32,7 @@ let arguments = !con(
 }
 
 def DrawShapeOp : Op<DrawDialect, "shape", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins GeometryAttr:$geometry,
                             OptionalAttr<FillAttr>:$fill,
@@ -50,7 +50,7 @@ let arguments = !con(
 }
 
 def DrawPathOp : Op<DrawDialect, "path", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$d,
                             OptionalAttr<FillAttr>:$fill,
@@ -64,7 +64,7 @@ let arguments = !con(
 }
 
 def DrawTextOp : Op<DrawDialect, "text", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins TextLayoutAttr:$text_layout,
                             OptionalAttr<TextRunAttr>:$run_style,
@@ -81,7 +81,7 @@ let arguments = !con(
 }
 
 def DrawImageOp : Op<DrawDialect, "image", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$source,
                             OptionalAttr<BytesAttr>:$embedded,
@@ -102,7 +102,7 @@ let arguments = !con(
 }
 
 def DrawConnectorOp : Op<DrawDialect, "connector", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins OptionalAttr<SplineAttr>:$spline,
                             OptionalAttr<PointAttr>:$source_anchor,
@@ -115,12 +115,12 @@ let arguments = !con(
 }
 
 def DrawMetadataOp : Op<DrawDialect, "metadata", [SemanticMetadata]> {
-let arguments = !con(arg_id.args, (ins MetadataAttr:$metadata));
+  let arguments = !con(arg_id.args, (ins MetadataAttr:$metadata));
   let results = (outs DrawMetadataType:$result);
 }
 
 def DrawTableOp : Op<DrawDialect, "table", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins TableAttr:$table,
                             BoxAttr:$bbox),
@@ -135,7 +135,7 @@ let arguments = !con(
 }
 
 def DrawChartOp : Op<DrawDialect, "chart", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins ChartAttr:$chart,
                             BoxAttr:$bbox),
@@ -151,7 +151,7 @@ let arguments = !con(
 }
 
 def DrawFormulaOp : Op<DrawDialect, "formula", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins FormulaAttr:$formula,
                             BoxAttr:$bbox),
@@ -164,9 +164,9 @@ let arguments = !con(
 }
 
 def DrawMediaOp : Op<DrawDialect, "media", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
-                       (ins StrAttr:$media_kind,
+                       (ins MediaKindAttr:$media_kind,
                             StrAttr:$source,
                             BoxAttr:$bbox),
                        arg_transform.args,

@@ -17,7 +17,7 @@ def PlanDeckOp : Op<PlanDialect, "deck", [Planning, Symbol]> {
 }
 
 def PlanSlideOp : Op<PlanDialect, "slide", [Planning, Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins I64Attr:$index,
                             OptionalAttr<StrAttr>:$page_role,

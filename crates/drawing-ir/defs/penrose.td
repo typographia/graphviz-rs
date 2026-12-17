@@ -3,12 +3,12 @@
 def PenroseDomainDialect : Dialect<"penrose">;
 
 def PenroseDomainOp : Op<PenroseDomainDialect, "domain", [Pure, Symbol]> {
-let arguments = !con(arg_id.args, (ins PenroseDomainProgramAttr:$program), arg_provenance.args);
+  let arguments = !con(arg_id.args, (ins PenroseDomainProgramAttr:$program), arg_provenance.args);
   let results = (outs PenroseDomainType:$result);
 }
 
 def PenroseSubstanceOp : Op<PenroseDomainDialect, "substance", [Pure, Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<PenroseDomainType>:$domain),
                        arg_id.args,
                        (ins PenroseSubstanceProgramAttr:$program,
@@ -18,7 +18,7 @@ let arguments = !con(
 }
 
 def PenroseStyleOp : Op<PenroseDomainDialect, "style", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<PenroseSubstanceType>:$substance),
                        arg_id.args,
                        (ins PenroseStyleProgramAttr:$program,
@@ -30,7 +30,7 @@ let arguments = !con(
 }
 
 def PenroseStyleRuleOp : Op<PenroseDomainDialect, "style_rule", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<PenroseStyleType>:$style),
                        arg_id.args,
                        (ins PenroseSelectorAttr:$selector,
@@ -39,7 +39,7 @@ let arguments = !con(
 }
 
 def PenroseOptimizeOp : Op<PenroseDomainDialect, "optimize", [Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<PenroseStyleType>:$style),
                        arg_id.args,
                        (ins PenroseOptimizationAttr:$optimization,
@@ -48,7 +48,7 @@ let arguments = !con(
 }
 
 def PenroseShapeOp : Op<PenroseDomainDialect, "shape", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins PenroseShapeAttr:$shape,
                             OptionalAttr<StyleAttr>:$style),
@@ -59,7 +59,7 @@ let arguments = !con(
 }
 
 def PenroseLabelOp : Op<PenroseDomainDialect, "label", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins PenroseLabelAttr:$label,
                             OptionalAttr<PointAttr>:$center,
@@ -69,7 +69,7 @@ let arguments = !con(
 }
 
 def PenroseRenderOp : Op<PenroseDomainDialect, "render", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<PenroseOptimizationType>:$state),
                        arg_id.args,
                        (ins OptionalAttr<CanvasAttr>:$canvas,

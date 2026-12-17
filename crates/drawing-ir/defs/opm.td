@@ -3,7 +3,7 @@
 // states, structural/procedural links with modifiers, OPD views and OPL text.
 
 def OpmThingOp : Op<OpmDialect, "thing", [Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$name,
                             StrAttr:$kind,
@@ -20,7 +20,7 @@ let arguments = !con(
 }
 
 def OpmStateOp : Op<OpmDialect, "state", [Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_owner_id.args,
                        arg_id.args,
                        (ins StrAttr:$name,
@@ -31,10 +31,11 @@ let arguments = !con(
                             OptionalAttr<PayloadAttr>:$payload),
                        arg_provenance.args);
   let results = (outs OpmStateType:$result);
+  let hasVerifier = 1;
 }
 
 def OpmLinkOp : Op<OpmDialect, "link", [Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<OpmThingType>:$source,
                             Optional<OpmThingType>:$target,
                             Optional<OpmStateType>:$source_state_operand,
@@ -63,7 +64,7 @@ let arguments = !con(
 }
 
 def OpmOpdOp : Op<OpmDialect, "opd", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$name,
                             OptionalAttr<StrAttr>:$root_view),
@@ -73,10 +74,11 @@ let arguments = !con(
                             OptionalAttr<PayloadAttr>:$layout),
                        arg_provenance.args);
   let results = (outs OpmOpdType:$result);
+  let hasVerifier = 1;
 }
 
 def OpmOplOp : Op<OpmDialect, "opl", [Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$sentence,
                             OptionalAttr<StrAttr>:$source,

@@ -2,7 +2,7 @@
 // package-level structure stays explicit rather than inferred from appearance.
 
 def PptxDeckOp : Op<PptxDialect, "deck", [Presentation, Symbol]> {
-  let arguments = (ins StrAttr:$structure_mode,
+  let arguments = (ins StructureModeAttr:$structure_mode,
                        CanvasAttr:$canvas,
                        OptionalAttr<StrAttr>:$theme,
                        OptionalAttr<I64Attr>:$slide_width_emu,
@@ -12,13 +12,13 @@ def PptxDeckOp : Op<PptxDialect, "deck", [Presentation, Symbol]> {
 }
 
 def PptxSlideOp : Op<PptxDialect, "slide", [Presentation]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins I64Attr:$index,
                             OptionalAttr<StrAttr>:$master,
                             OptionalAttr<StrAttr>:$layout,
                             OptionalAttr<StrAttr>:$page_role,
-                            OptionalAttr<StrAttr>:$structure_mode,
+                            OptionalAttr<StructureModeAttr>:$structure_mode,
                             OptionalAttr<MotionAttr>:$motion,
                             OptionalAttr<TransitionAttr>:$transition,
                             OptionalAttr<StrAttr>:$notes_ref,
@@ -30,20 +30,21 @@ let arguments = !con(
 }
 
 def PptxMasterOp : Op<PptxDialect, "master", [Presentation]> {
-let arguments = !con(arg_id.args, (ins OptionalAttr<StrAttr>:$name));
+  let arguments = !con(arg_id.args, (ins OptionalAttr<StrAttr>:$name));
   let results = (outs PptxMasterType:$result);
 }
 
 def PptxLayoutOp : Op<PptxDialect, "layout", [Presentation]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins OptionalAttr<StrAttr>:$master_id,
                             OptionalAttr<StrAttr>:$name));
   let results = (outs PptxLayoutType:$result);
+  let hasVerifier = 1;
 }
 
 def PptxPlaceholderOp : Op<PptxDialect, "placeholder", [Presentation]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$kind,
                             BoxAttr:$bounds,
@@ -53,7 +54,7 @@ let arguments = !con(
 }
 
 def PptxNativeObjectOp : Op<PptxDialect, "native_object", [Presentation, Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$kind,
                             OptionalAttr<NativeDataRefAttr>:$data_ref),
@@ -67,16 +68,18 @@ def PptxNotesOp : Op<PptxDialect, "notes", [Presentation]> {
   let arguments = (ins StrAttr:$slide_id,
                        StrAttr:$content);
   let results = (outs PptxNotesType:$result);
+  let hasVerifier = 1;
 }
 
 def PptxMotionOp : Op<PptxDialect, "motion", [Presentation]> {
   let arguments = (ins StrAttr:$slide_id,
                        MotionAttr:$motion);
   let results = (outs PptxMotionType:$result);
+  let hasVerifier = 1;
 }
 
 def PptxThemeOp : Op<PptxDialect, "theme", [Presentation]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins ThemeAttr:$theme,
                             OptionalAttr<TypographyAttr>:$typography,
@@ -87,7 +90,7 @@ let arguments = !con(
 }
 
 def PptxHyperlinkOp : Op<PptxDialect, "hyperlink", [Presentation]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins HyperlinkAttr:$hyperlink,
                             OptionalAttr<StrAttr>:$text,
@@ -100,10 +103,11 @@ def PptxTransitionOp : Op<PptxDialect, "transition", [Presentation]> {
                        StrAttr:$transition,
                        OptionalAttr<MotionAttr>:$payload);
   let results = (outs PptxTransitionType:$result);
+  let hasVerifier = 1;
 }
 
 def PptxMediaOp : Op<PptxDialect, "media", [Presentation, Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$slide_id,
                             StrAttr:$media_kind,
@@ -112,4 +116,5 @@ let arguments = !con(
                             OptionalAttr<MotionAttr>:$narration,
                             OptionalAttr<StrAttr>:$timing));
   let results = (outs PptxMediaType:$result);
+  let hasVerifier = 1;
 }

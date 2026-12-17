@@ -3,7 +3,7 @@
 // from model elements to diagram/layout/draw ops.
 
 def SysmlPackageOp : Op<SysmlDialect, "package", [Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$name,
                             OptionalAttr<QualifiedNameAttr>:$qualified_name,
@@ -16,7 +16,7 @@ let arguments = !con(
 }
 
 def SysmlDefinitionOp : Op<SysmlDialect, "definition", [Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<SysmlPackageType>:$package),
                        arg_id.args,
                        (ins StrAttr:$name,
@@ -40,7 +40,7 @@ let arguments = !con(
 }
 
 def SysmlUsageOp : Op<SysmlDialect, "usage", [Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<SysmlDefinitionType>:$type),
                        arg_id.args,
                        (ins StrAttr:$name,
@@ -59,10 +59,11 @@ let arguments = !con(
                             OptionalAttr<PayloadAttr>:$payload),
                        arg_provenance.args);
   let results = (outs SysmlUsageType:$result);
+  let hasVerifier = 1;
 }
 
 def SysmlFeatureOp : Op<SysmlDialect, "feature"> {
-let arguments = !con(
+  let arguments = !con(
                        arg_owner_id.args,
                        arg_id.args,
                        (ins StrAttr:$name,
@@ -74,10 +75,11 @@ let arguments = !con(
                             OptionalAttr<PayloadAttr>:$payload),
                        arg_provenance.args);
   let results = (outs SysmlFeatureType:$result);
+  let hasVerifier = 1;
 }
 
 def SysmlPortOp : Op<SysmlDialect, "port"> {
-let arguments = !con(
+  let arguments = !con(
                        arg_owner_id.args,
                        arg_id.args,
                        (ins StrAttr:$name,
@@ -88,10 +90,11 @@ let arguments = !con(
                             OptionalAttr<PayloadAttr>:$payload),
                        arg_provenance.args);
   let results = (outs SysmlPortType:$result);
+  let hasVerifier = 1;
 }
 
 def SysmlConnectionOp : Op<SysmlDialect, "connection", [Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<AnyOf<SysmlFeatureLikeTypes.types>>:$source,
                             Optional<AnyOf<SysmlFeatureLikeTypes.types>>:$target),
                        arg_id.args,
@@ -106,7 +109,7 @@ let arguments = !con(
 }
 
 def SysmlRequirementOp : Op<SysmlDialect, "requirement", [Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$name,
                             OptionalAttr<StrAttr>:$req_id,
@@ -119,10 +122,11 @@ let arguments = !con(
                             OptionalAttr<RelationshipsAttr>:$relationships),
                        arg_provenance.args);
   let results = (outs SysmlRequirementType:$result);
+  let hasVerifier = 1;
 }
 
 def SysmlConstraintOp : Op<SysmlDialect, "constraint", [Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$name,
                             ExpressionAttr:$expression,
@@ -134,7 +138,7 @@ let arguments = !con(
 }
 
 def SysmlCalculationOp : Op<SysmlDialect, "calculation", [Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$name,
                             ExpressionAttr:$expression,
@@ -146,7 +150,7 @@ let arguments = !con(
 }
 
 def SysmlStateOp : Op<SysmlDialect, "state", [Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_owner_id.args,
                        arg_id.args,
                        (ins StrAttr:$name,
@@ -159,10 +163,11 @@ let arguments = !con(
                        arg_provenance.args);
   let regions = (region AnyRegion:$body);
   let results = (outs SysmlStateType:$result);
+  let hasVerifier = 1;
 }
 
 def SysmlTransitionOp : Op<SysmlDialect, "transition", [Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<SysmlStateType>:$source,
                             Optional<SysmlStateType>:$target),
                        arg_id.args,
@@ -175,7 +180,7 @@ let arguments = !con(
 }
 
 def SysmlViewOp : Op<SysmlDialect, "view", [Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<SysmlPackageType>:$package),
                        arg_id.args,
                        (ins StrAttr:$name,

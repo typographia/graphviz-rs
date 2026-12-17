@@ -14,7 +14,7 @@ def PipelineMaterializeSourceTypes : TypeGroup<!listconcat([PipelineArtifactType
 def PipelineRenderSourceTypes : TypeGroup<!listconcat([PipelineArtifactType, PipelineLayerStackType], DrawContentTypes.types, PptxPackageTypes.types)>;
 
 def PipelineDocumentOp : Op<PipelineDialect, "document", [Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins FrontendAttr:$frontend,
                             PipelineOptionsAttr:$options),
@@ -24,13 +24,13 @@ let arguments = !con(
 }
 
 def PipelineStageOp : Op<PipelineDialect, "stage", [Terminator]> {
-let arguments = !con(arg_id.args, (ins PipelineStageAttr:$stage), arg_provenance.args);
+  let arguments = !con(arg_id.args, (ins PipelineStageAttr:$stage), arg_provenance.args);
   let regions = (region AnyRegion:$body);
   let results = (outs PipelineStageType:$result);
 }
 
 def PipelineArtifactOp : Op<PipelineDialect, "artifact", [Pure]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$artifact_kind,
                             OptionalAttr<PayloadAttr>:$payload),
@@ -39,7 +39,7 @@ let arguments = !con(
 }
 
 def PipelineNormalizeOp : Op<PipelineDialect, "normalize", [Pure]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<AnyOf<PipelineNormalizeSourceTypes.types>>:$source),
                        arg_id.args,
                        (ins FrontendAttr:$frontend,
@@ -50,7 +50,7 @@ let arguments = !con(
 }
 
 def PipelineLowerOp : Op<PipelineDialect, "lower", [Pure]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<AnyOf<PipelineLowerSourceTypes.types>>:$source),
                        arg_id.args,
                        (ins LoweringRuleAttr:$rule,
@@ -60,7 +60,7 @@ let arguments = !con(
 }
 
 def PipelineLayoutOp : Op<PipelineDialect, "layout", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<AnyOf<PipelineLayoutSourceTypes.types>>:$source),
                        arg_id.args,
                        (ins StrAttr:$engine,
@@ -72,7 +72,7 @@ let arguments = !con(
 }
 
 def PipelineLayerizeOp : Op<PipelineDialect, "layerize", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<AnyOf<PipelineLayerizeSourceTypes.types>>:$source),
                        arg_id.args,
                        (ins LayerStackAttr:$stack,
@@ -82,7 +82,7 @@ let arguments = !con(
 }
 
 def PipelineMaterializeOp : Op<PipelineDialect, "materialize", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<AnyOf<PipelineMaterializeSourceTypes.types>>:$source),
                        arg_id.args,
                        (ins PipelineOptionsAttr:$options),
@@ -91,7 +91,7 @@ let arguments = !con(
 }
 
 def PipelineRenderOp : Op<PipelineDialect, "render", [Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<AnyOf<PipelineRenderSourceTypes.types>>:$source),
                        arg_id.args,
                        (ins StrAttr:$renderer,
@@ -103,10 +103,10 @@ let arguments = !con(
 }
 
 def PipelinePackageOp : Op<PipelineDialect, "package", [Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<AnyOf<PipelineRenderSourceTypes.types>>:$source),
                        arg_id.args,
-                       (ins StrAttr:$package_kind,
+                       (ins PackageKindAttr:$package_kind,
                             PipelineOptionsAttr:$options),
                        arg_provenance.args);
   let results = (outs PipelineArtifactType:$result);

@@ -1,7 +1,7 @@
 //! Structural + TableGen-schema verifier for Drawing IR.
 
 use crate::model::{Attr, Module, Operation, Type, ValueId};
-use crate::schema_gen::{self, AttrInfo, PortInfo};
+use crate::schema_gen::{self, AttrInfo, AttrTypeInfo, KeyInfo, OpInfo, PortInfo};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,7 +24,7 @@ pub fn verify_module(module: &Module) -> Result<(), Vec<VerifyError>> {
     // … but a use is only legal when the definition precedes it in the same
     // block or in an enclosing region (no use-before-def, no sibling/parent
     // escape of region-scoped values).
-    let mut scope: BTreeMap<ValueId, Type> = BTreeMap::new();
+    let mut scope: Scope = BTreeMap::new();
     verify_block(&module.ops, &mut scope, &mut defined, &mut errors);
     if errors.is_empty() {
         Ok(())
@@ -33,9 +33,13 @@ pub fn verify_module(module: &Module) -> Result<(), Vec<VerifyError>> {
     }
 }
 
+/// Values visible in a block: their type and, when the defining op has an
+/// `id` attr, that id (used to cross-check id references against operands).
+type Scope = BTreeMap<ValueId, (Type, Option<String>)>;
+
 fn verify_block(
     ops: &[Operation],
-    scope: &mut BTreeMap<ValueId, Type>,
+    scope: &mut Scope,
     defined: &mut BTreeMap<ValueId, Type>,
     errors: &mut Vec<VerifyError>,
 ) {
@@ -48,8 +52,17 @@ fn verify_block(
             }
             errors.append(&mut errs);
         }
+        if let Some(info) = schema_gen::lookup(&op.name) {
+            let mut errs = Vec::new();
+            verify_op_hooks(op, info, scope, &mut errs);
+            errors.append(&mut errs);
+        }
         // Results become visible only after the op itself has been checked:
         // an op cannot consume its own results.
+        let own_id = match op.attrs.get("id") {
+            Some(Attr::Str(s)) => Some(s.clone()),
+            _ => None,
+        };
         for (id, ty) in &op.results {
             if defined.insert(*id, ty.clone()).is_some() {
                 errors.push(VerifyError {
@@ -57,7 +70,7 @@ fn verify_block(
                     message: format!("duplicate SSA value %{id}"),
                 });
             }
-            scope.insert(*id, ty.clone());
+            scope.insert(*id, (ty.clone(), own_id.clone()));
         }
         for region in &op.regions {
             // Nested regions see enclosing definitions; definitions made
@@ -68,7 +81,7 @@ fn verify_block(
     }
 }
 
-fn verify_op(op: &Operation, scope: &BTreeMap<ValueId, Type>) -> Result<(), Vec<VerifyError>> {
+fn verify_op(op: &Operation, scope: &Scope) -> Result<(), Vec<VerifyError>> {
     let mut errors = Vec::new();
     let Some(info) = schema_gen::lookup(&op.name) else {
         return Err(vec![VerifyError {
@@ -85,7 +98,7 @@ fn verify_op(op: &Operation, scope: &BTreeMap<ValueId, Type>) -> Result<(), Vec<
             None => errors.push(err(&format!(
                 "operand %{id} is not defined (definitions must precede uses and live in this or an enclosing region)"
             ))),
-            Some(actual) => {
+            Some((actual, _)) => {
                 if let Some(ty) = op.operand_types.get(i)
                     && ty != actual
                 {
@@ -212,6 +225,17 @@ fn check_ports(
 
 fn check_attr_value(key: &str, value: &Attr, spec: &AttrInfo, errors: &mut Vec<VerifyError>) {
     let kind = spec.kind;
+    if let Some(t) = schema_gen::attr_type(kind) {
+        if !t.values.is_empty() {
+            check_enum(key, value, t, errors);
+            check_finite(key, value, errors);
+            return;
+        }
+        if !t.keys.is_empty() {
+            check_struct(key, value, t, errors);
+            return;
+        }
+    }
     let ok = match kind {
         "str" => matches!(value, Attr::Str(_)),
         "bytes" => matches!(value, Attr::Bytes(_)),
@@ -221,7 +245,8 @@ fn check_attr_value(key: &str, value: &Attr, spec: &AttrInfo, errors: &mut Vec<V
         "unit" => matches!(value, Attr::Unit),
         "type" => matches!(value, Attr::Type(_)),
         k if k.starts_with("list<") => matches!(value, Attr::Array(_)),
-        // structured attrs are dictionaries (or string/opaque payload)
+        // structured attrs without a declared key schema are dictionaries
+        // (or string/opaque payload)
         _ => matches!(
             value,
             Attr::Dict(_) | Attr::Str(_) | Attr::Array(_) | Attr::Bytes(_)
@@ -234,6 +259,146 @@ fn check_attr_value(key: &str, value: &Attr, spec: &AttrInfo, errors: &mut Vec<V
         )));
     }
     check_finite(key, value, errors);
+}
+
+/// EnumAttr: value must be a string; closed enums reject undeclared values.
+fn check_enum(key: &str, value: &Attr, t: &AttrTypeInfo, errors: &mut Vec<VerifyError>) {
+    match value {
+        Attr::Str(s) if t.open || t.values.contains(&s.as_str()) => {}
+        Attr::Str(s) => errors.push(err(&format!(
+            "attribute '{key}' value '{s}' is not a declared {} (declared: {})",
+            t.name,
+            t.values.join(", ")
+        ))),
+        other => errors.push(err(&format!(
+            "attribute '{key}' expects {} (string enum), got {other:?}",
+            t.name
+        ))),
+    }
+}
+
+/// StructAttr: dictionary keyed by the declared schema.  Undeclared keys are
+/// rejected unless the struct is open; required keys must be present.
+fn check_struct(key: &str, value: &Attr, t: &AttrTypeInfo, errors: &mut Vec<VerifyError>) {
+    let Attr::Dict(map) = value else {
+        errors.push(err(&format!(
+            "attribute '{key}' expects a dictionary with keys of {} ({}), got {value:?}",
+            t.name,
+            t.keys.iter().map(|k| k.name).collect::<Vec<_>>().join(", ")
+        )));
+        return;
+    };
+    for (k, v) in map {
+        match t.keys.iter().find(|ki| ki.name == k.as_str()) {
+            Some(ki) => check_key_value(key, k, v, ki, errors),
+            None if t.open => check_finite(&format!("{key}.{k}"), v, errors),
+            None => errors.push(err(&format!(
+                "attribute '{key}' has undeclared key '{k}' (declared keys of {}: {})",
+                t.name,
+                t.keys
+                    .iter()
+                    .map(|ki| ki.name)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))),
+        }
+    }
+    for ki in t.keys {
+        if ki.required && !map.contains_key(ki.name) {
+            errors.push(err(&format!(
+                "attribute '{key}' is missing required key '{}' of {}",
+                ki.name, t.name
+            )));
+        }
+    }
+}
+
+fn check_key_value(
+    attr: &str,
+    key: &str,
+    value: &Attr,
+    ki: &KeyInfo,
+    errors: &mut Vec<VerifyError>,
+) {
+    let ok = match ki.kind {
+        "str" => matches!(value, Attr::Str(_)),
+        "i64" => matches!(value, Attr::Int(_)),
+        "f64" => matches!(value, Attr::Float(_)),
+        "bool" => matches!(value, Attr::Bool(_)),
+        "bytes" => matches!(value, Attr::Bytes(_)),
+        "list" => matches!(value, Attr::Array(_)),
+        "dict" => matches!(value, Attr::Dict(_)),
+        "any" => true,
+        // a key may be typed as an EnumAttr by name
+        other => match schema_gen::attr_type(other) {
+            Some(t) if !t.values.is_empty() => {
+                if let Attr::Str(s) = value
+                    && !t.open
+                    && !t.values.contains(&s.as_str())
+                {
+                    errors.push(err(&format!(
+                        "attribute '{attr}' key '{key}' value '{s}' is not a declared {} (declared: {})",
+                        t.name,
+                        t.values.join(", ")
+                    )));
+                }
+                matches!(value, Attr::Str(_))
+            }
+            _ => true,
+        },
+    };
+    if !ok {
+        errors.push(err(&format!(
+            "attribute '{attr}' key '{key}' expects {}, got {value:?}",
+            ki.kind
+        )));
+    }
+    check_finite(&format!("{attr}.{key}"), value, errors);
+}
+
+/// Op-level verifiers run for ops declared with `hasVerifier = 1`.
+///
+/// Generic rule for every such op: an id reference never points at the op
+/// itself (a node cannot be its own parent, a slide cannot sit on itself).
+fn verify_op_hooks(op: &Operation, info: &OpInfo, scope: &Scope, errors: &mut Vec<VerifyError>) {
+    if !info.has_verifier {
+        return;
+    }
+    if let Some(Attr::Str(own)) = op.attrs.get("id") {
+        for (k, v) in &op.attrs {
+            if k.ends_with("_id") && k != "id" && matches!(v, Attr::Str(s) if s == own) {
+                errors.push(VerifyError {
+                    op: op.name.clone(),
+                    message: format!("attribute '{k}' references the op's own id '{own}'"),
+                });
+            }
+        }
+    }
+    if op.name == "diagram.edge" {
+        verify_edge_endpoints(op, scope, errors);
+    }
+}
+
+/// diagram.edge carries each endpoint twice (operand use-def and id weak
+/// reference); when both are present they must name the same element.
+fn verify_edge_endpoints(op: &Operation, scope: &Scope, errors: &mut Vec<VerifyError>) {
+    for (index, id_attr) in [(0usize, "source_id"), (1, "target_id")] {
+        let (Some(&operand), Some(Attr::Str(declared)), Some((_, Some(defining_id)))) = (
+            op.operands.get(index),
+            op.attrs.get(id_attr),
+            op.operands.get(index).and_then(|o| scope.get(o)),
+        ) else {
+            continue;
+        };
+        if defining_id != declared {
+            errors.push(VerifyError {
+                op: op.name.clone(),
+                message: format!(
+                    "operand %{operand} is defined by element '{defining_id}' but {id_attr} = '{declared}'"
+                ),
+            });
+        }
+    }
 }
 
 /// Non-finite floats are rejected everywhere, including inside nested

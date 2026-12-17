@@ -7,11 +7,11 @@ def UnitAttr : Attr<"unit"> { let summary = "unit marker"; }
 
 // Structured drawing/PPT attributes.
 def GeometryAttr : Attr<"geometry"> { let summary = "node/item geometry (bbox, shape, record rects, polygon)"; }
-def PointAttr : Attr<"point"> { let summary = "2D point (x,y) in logical units"; }
-def SizeAttr : Attr<"size"> { let summary = "width/height in logical units"; }
-def BoxAttr : Attr<"box"> { let summary = "axis-aligned bounding box"; }
+def PointAttr : StructAttr<"point", [(key "x", "f64", 1), (key "y", "f64", 1)]> { let summary = "2D point (x,y) in logical units"; }
+def SizeAttr : StructAttr<"size", [(key "width", "f64", 1), (key "height", "f64", 1)]> { let summary = "width/height in logical units"; }
+def BoxAttr : StructAttr<"box", [(key "x", "f64", 1), (key "y", "f64", 1), (key "w", "f64", 1), (key "h", "f64", 1)]> { let summary = "axis-aligned bounding box (x, y, w, h)"; }
 def TransformAttr : Attr<"transform"> { let summary = "affine transform (translate/rotate/scale/mirror)"; }
-def CanvasAttr : Attr<"canvas"> { let summary = "viewBox + physical size + unit (px/pt/emu)"; }
+def CanvasAttr : StructAttr<"canvas", [(key "width", "f64", 1), (key "height", "f64", 1), (key "unit", "str", 1), (key "dpi", "f64", 0)], open = 1> { let summary = "viewBox + physical size + unit (px/pt/emu); open: frontends may add viewBox/page attributes"; }
 def ColorAttr : Attr<"color"> { let summary = "color token or RGBA"; }
 def FillAttr : Attr<"fill"> { let summary = "solid/gradient/pattern fill"; }
 def StrokeAttr : Attr<"stroke"> { let summary = "stroke paint/width/dash/cap/join/arrows"; }
@@ -22,14 +22,18 @@ def SplineAttr : Attr<"spline"> { let summary = "Bezier spline list + arrow endp
 def PortAttr : Attr<"port"> { let summary = "port/compass anchor reference"; }
 def StyleAttr : Attr<"style"> { let summary = "resolved style tokens + optional theme references"; }
 def MetadataAttr : Attr<"metadata"> { let summary = "rendering-neutral semantic metadata (data-pptx-* equivalent)"; }
-def ProvenanceAttr : Attr<"provenance"> { let summary = "where a value came from: source file/line/col and frontend id for parsed content; input artifact, command and tool version for pipeline stages"; }
+def ProvenanceAttr : StructAttr<"provenance", [(key "file", "str", 0), (key "line", "i64", 0), (key "col", "i64", 0), (key "frontend", "str", 0), (key "input", "str", 0), (key "command", "str", 0), (key "tool", "str", 0)], open = 1> { let summary = "where a value came from: source file/line/col and frontend id for parsed content; input artifact, command and tool version for pipeline stages (open: dialects may add keys)"; }
 def BindingAttr : Attr<"binding"> { let summary = "PlanIR binding kind/target/required"; }
 def RelationshipsAttr : Attr<"relationships"> { let summary = "semantic relationships: order/link/parent/membership/contrast/overlap"; }
 def ImageResourceAttr : Attr<"image_resource"> { let summary = "image resource row: path/dimensions/purpose/type/crop/acquire/status"; }
 def ThemeAttr : Attr<"theme"> { let summary = "theme color roles + typography/spacing anchors"; }
 def TypographyAttr : Attr<"typography"> { let summary = "font stack + size hierarchy anchors"; }
 def CropPolicyAttr : Attr<"crop_policy"> { let summary = "adaptive | no-crop"; }
-def FidelityAttr : Attr<"fidelity"> { let summary = "fidelity label"; }
+def FidelityLevelAttr : EnumAttr<"fidelity_level", ["NativeStable", "NativeNormalized", "Approximate", "BakeRequired", "SidecarPackage", "DirectPreservation", "Unsupported"]> { let summary = "ppt-master fidelity vocabulary (closed)"; }
+def FidelityAttr : StructAttr<"fidelity", [(key "level", "fidelity_level", 1)]> { let summary = "render fidelity of an element; level is a closed fidelity_level"; }
+def MediaKindAttr : EnumAttr<"media_kind", ["audio", "video"]> { let summary = "media kind (closed)"; }
+def StructureModeAttr : EnumAttr<"structure_mode", ["flat", "structured", "baseline", "preserve"]> { let summary = "PPTX package structure mode (closed)"; }
+def PackageKindAttr : EnumAttr<"package_kind", ["pptx"], open = 1> { let summary = "package kind: pptx today, extensible (open)"; }
 def MotionAttr : Attr<"motion"> { let summary = "animation/transition semantic hints"; }
 def NativeDataRefAttr : Attr<"native_data_ref"> { let summary = "chart/table/formula sidecar data reference"; }
 def FallbackHashAttr : Attr<"fallback_hash"> { let summary = "canonical sha256 of the visible fallback subtree"; }
@@ -58,7 +62,7 @@ def HyperlinkAttr : Attr<"hyperlink"> { let summary = "hyperlink target (slide r
 def ClipAttr : Attr<"clip"> { let summary = "clip path/region and shape clip"; }
 def GradientAttr : Attr<"gradient"> { let summary = "linear/radial gradient stops/angle/focus"; }
 def PatternAttr : Attr<"pattern"> { let summary = "pattern/hatch/tile fill"; }
-def LayerAttr : Attr<"layer"> { let summary = "per-primitive layer attribution; stack/group keys are id references into the LayerIR tree (weak symbol refs, no SSA operand edge - keeps the Module a flat arena without ownership cycles); role is a soft fallback when no LayerIR tree exists"; }
+def LayerAttr : StructAttr<"layer", [(key "stack", "str", 0), (key "group", "str", 0), (key "role", "str", 0), (key "z", "i64", 0)]> { let summary = "per-primitive layer attribution; stack/group are id references into the LayerIR tree (weak symbol refs, no SSA operand edge); role is a soft fallback when no LayerIR tree exists"; }
 def UpgradeAttr : Attr<"upgrade"> { let summary = "typography/font upgrade reference (non-binding stack replacement)"; }
 def NoteAttr : Attr<"note"> { let summary = "speaker/annotator note and positioning"; }
 def CategoryAttr : Attr<"category"> { let summary = "category/classifier/section/group label"; }
@@ -120,21 +124,21 @@ def PaperDrawLaTeXSourceAttr : Attr<"paperdraw_latex_source"> { let summary = "L
 
 // Unified pipeline attributes.
 def PipelineStageAttr : Attr<"pipeline_stage"> { let summary = "pipeline stage: parse/normalize/lower/layout/layerize/materialize/render/package"; }
-def FrontendAttr : Attr<"frontend"> { let summary = "source frontend id and language aliases"; }
-def LoweringRuleAttr : Attr<"lowering_rule"> { let summary = "named lowering/rewrite rule and source/target dialect"; }
-def PipelineOptionsAttr : Attr<"pipeline_options"> { let summary = "pipeline options: deterministic ordering, diagnostics policy, cache/profile"; }
+def FrontendAttr : StructAttr<"frontend", [(key "id", "str", 1), (key "aliases", "list", 0)]> { let summary = "frontend id and aliases"; }
+def LoweringRuleAttr : StructAttr<"lowering_rule", [(key "name", "str", 1), (key "source", "str", 1), (key "target", "str", 1)]> { let summary = "named lowering pass with source and target dialects"; }
+def PipelineOptionsAttr : StructAttr<"pipeline_options", [(key "deterministic", "bool", 1), (key "diagnostics", "str", 0)]> { let summary = "pipeline stage options: deterministic is mandatory, diagnostics policy (fail-closed)"; }
 def BytesAttr : Attr<"bytes"> { let summary = "raw bytes payload (non-UTF-8 text, embedded media, opaque body); canonical text form bytes\"..\" (lowercase hex)"; }
 
 // Layer management attributes.
-def LayerStackAttr : Attr<"layer_stack"> { let summary = "layer stack order and defaults"; }
-def LayerGroupAttr : Attr<"layer_group"> { let summary = "layer group/tree metadata"; }
-def LayerItemAttr : Attr<"layer_item"> { let summary = "layer item binding to DrawIR/diagram element"; }
-def LayerRefAttr : Attr<"layer_ref"> { let summary = "shared layer reference/instance"; }
-def BlendAttr : Attr<"blend"> { let summary = "blend mode/opacity/isolation"; }
-def LayerVisibilityAttr : Attr<"layer_visibility"> { let summary = "visible/hidden/locked/printable/exportable flags"; }
-def CompositingAttr : Attr<"compositing"> { let summary = "clip/alpha/mask/composite mode and stacking context"; }
-def LayerInheritanceAttr : Attr<"layer_inheritance"> { let summary = "inherited transform/style/visibility/clip policy"; }
-def LayerOrderAttr : Attr<"layer_order"> { let summary = "explicit ordering constraint (before/after/inside/z)"; }
+def LayerStackAttr : StructAttr<"layer_stack", [(key "order", "str", 1), (key "default_visibility", "str", 0)]> { let summary = "layer stack order (comma-separated bottom-to-top) and default visibility"; }
+def LayerGroupAttr : StructAttr<"layer_group", [(key "expanded", "bool", 0)]> { let summary = "layer group tree metadata"; }
+def LayerItemAttr : StructAttr<"layer_item", [(key "element", "str", 1), (key "kind", "str", 1)]> { let summary = "layer item binding to a DrawIR/diagram element (element id and op kind)"; }
+def LayerRefAttr : StructAttr<"layer_ref", [(key "target", "str", 1), (key "instance", "str", 0)]> { let summary = "shared layer reference: target layer id and instance id"; }
+def BlendAttr : StructAttr<"blend", [(key "mode", "str", 1), (key "opacity", "f64", 0)]> { let summary = "blend mode and opacity"; }
+def LayerVisibilityAttr : StructAttr<"layer_visibility", [(key "visible", "bool", 0), (key "locked", "bool", 0), (key "printable", "bool", 0), (key "exportable", "bool", 0)]> { let summary = "visible/hidden/locked/printable/exportable flags"; }
+def CompositingAttr : StructAttr<"compositing", [(key "isolation", "bool", 0), (key "clip", "str", 0), (key "mask", "str", 0), (key "alpha", "f64", 0)]> { let summary = "isolation, clip, mask and alpha compositing"; }
+def LayerInheritanceAttr : StructAttr<"layer_inheritance", [(key "transform", "str", 0), (key "style", "str", 0), (key "clip", "str", 0)]> { let summary = "inherited transform/style/clip policy"; }
+def LayerOrderAttr : StructAttr<"layer_order", [(key "kind", "str", 1), (key "target", "str", 0), (key "z", "i64", 0)]> { let summary = "explicit ordering constraint (kind: before/after/inside; target layer; z)"; }
 
 // Shared argument fragments, composed with !con.  An op that has an id, a
 // provenance, or an id-based container reference pulls the same fragment, so

@@ -3,7 +3,7 @@
 def PaperDrawDialect : Dialect<"paperdraw">;
 
 def PaperDrawPlanOp : Op<PaperDrawDialect, "plan", [Planning]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<PaperDrawLaTeXSourceType>:$latex_source_operand),
                        arg_id.args,
                        (ins PaperDrawPlanAttr:$plan,
@@ -15,7 +15,7 @@ let arguments = !con(
 }
 
 def PaperDrawFigureOp : Op<PaperDrawDialect, "figure", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<PaperDrawPlanType>:$plan),
                        arg_id.args,
                        (ins PaperDrawKindAttr:$kind,
@@ -28,7 +28,7 @@ let arguments = !con(
 }
 
 def PaperDrawTableOp : Op<PaperDrawDialect, "table", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<PaperDrawPlanType>:$plan),
                        arg_id.args,
                        (ins PaperDrawKindAttr:$kind,
@@ -40,7 +40,7 @@ let arguments = !con(
 }
 
 def PaperDrawArtistOp : Op<PaperDrawDialect, "artist", [Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<PaperDrawFigureType>:$figure,
                             Optional<PaperDrawTableType>:$table),
                        arg_id.args,
@@ -51,7 +51,7 @@ let arguments = !con(
 }
 
 def PaperDrawProofreadOp : Op<PaperDrawDialect, "proofread", [Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<PaperDrawFigureType>:$figure,
                             Optional<PaperDrawTableType>:$table),
                        arg_id.args,
@@ -60,7 +60,7 @@ let arguments = !con(
 }
 
 def PaperDrawInstallOp : Op<PaperDrawDialect, "install", [Effectful]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<PaperDrawFigureType>:$figure,
                             Optional<PaperDrawTableType>:$table),
                        arg_id.args,
@@ -70,7 +70,7 @@ let arguments = !con(
 }
 
 def PaperDrawReferenceOp : Op<PaperDrawDialect, "reference", [Pure]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins PaperDrawReferenceAttr:$reference,
                             OptionalAttr<PaperDrawPreferenceAttr>:$preferences));
@@ -78,12 +78,12 @@ let arguments = !con(
 }
 
 def PaperDrawPreferenceOp : Op<PaperDrawDialect, "preference", [Planning]> {
-let arguments = !con(arg_id.args, (ins PaperDrawPreferenceAttr:$preferences));
+  let arguments = !con(arg_id.args, (ins PaperDrawPreferenceAttr:$preferences));
   let results = (outs PaperDrawPreferenceType:$result);
 }
 
 def PaperDrawLaTeXSourceOp : Op<PaperDrawDialect, "latex_source", [Pure]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        (ins PaperDrawLaTeXSourceAttr:$latex_source,
                             OptionalAttr<StrAttr>:$content));

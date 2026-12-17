@@ -6,14 +6,14 @@ def LayoutGraphOp : Op<LayoutDialect, "graph", [Geometry]> {
                        StrAttr:$engine,
                        StrAttr:$engine_version,
                        LayoutOptionsAttr:$options,
-                       OptionalAttr<BoxAttr>:$graph_size,
+                       OptionalAttr<SizeAttr>:$graph_size,
                        OptionalAttr<CanvasAttr>:$canvas);
   let regions = (region AnyRegion:$body);
   let results = (outs LayoutGraphType:$result);
 }
 
 def LayoutNodeOp : Op<LayoutDialect, "node", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<DiagramNodeType>:$source),
                        arg_id.args,
                        (ins F64Attr:$x,
@@ -29,7 +29,7 @@ let arguments = !con(
 }
 
 def LayoutEdgeOp : Op<LayoutDialect, "edge", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<DiagramEdgeType>:$source,
                             Optional<LayoutNodeType>:$tail,
                             Optional<LayoutNodeType>:$head),
@@ -45,7 +45,7 @@ let arguments = !con(
 }
 
 def LayoutClusterOp : Op<LayoutDialect, "cluster", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<DiagramClusterType>:$source),
                        arg_id.args,
                        (ins OptionalAttr<StrAttr>:$path,
@@ -56,7 +56,7 @@ let arguments = !con(
 }
 
 def LayoutPageOp : Op<LayoutDialect, "page", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins Optional<DiagramPageType>:$source),
                        arg_id.args,
                        (ins OptionalAttr<CanvasAttr>:$canvas,
@@ -77,7 +77,7 @@ def LayoutDiagnosticOp : Op<LayoutDialect, "diagnostic", [Effectful]> {
 }
 
 def LayoutItemOp : Op<LayoutDialect, "item", [Geometry]> {
-let arguments = !con(
+  let arguments = !con(
                        (ins AnyOf<DiagramElementTypes.types>:$source),
                        arg_id.args,
                        (ins StrAttr:$kind,

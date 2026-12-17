@@ -4,7 +4,7 @@
 // ownership rules.
 
 def LayerStackOp : Op<LayerDialect, "stack", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_id.args,
                        arg_owner_id.args,
                        (ins LayerStackAttr:$stack,
@@ -14,10 +14,11 @@ let arguments = !con(
                        arg_metadata.args);
   let regions = (region AnyRegion:$body);
   let results = (outs LayerStackType:$result);
+  let hasVerifier = 1;
 }
 
 def LayerGroupOp : Op<LayerDialect, "group", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_parent_id.args,
                        arg_id.args,
                        (ins StrAttr:$name,
@@ -33,10 +34,11 @@ let arguments = !con(
                        arg_metadata.args);
   let regions = (region AnyRegion:$body);
   let results = (outs LayerGroupType:$result);
+  let hasVerifier = 1;
 }
 
 def LayerItemOp : Op<LayerDialect, "item", [Scene]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_parent_id.args,
                        arg_id.args,
                        (ins AnyOf<[DrawShapeType, DrawPathType, DrawTextType, DrawImageType, DrawConnectorType, DrawTableType, DrawChartType, DrawFormulaType, DrawMediaType, DrawMetadataType, DiagramNodeType, DiagramEdgeType, DiagramClusterType, LayoutNodeType, LayoutEdgeType, LayoutClusterType, LayoutItemType]>:$item,
@@ -50,10 +52,11 @@ let arguments = !con(
                        arg_z.args,
                        arg_metadata.args);
   let results = (outs LayerItemType:$result);
+  let hasVerifier = 1;
 }
 
 def LayerRefOp : Op<LayerDialect, "ref", [Symbol]> {
-let arguments = !con(
+  let arguments = !con(
                        arg_parent_id.args,
                        arg_id.args,
                        (ins LayerRefAttr:$ref),
@@ -64,9 +67,11 @@ let arguments = !con(
                             OptionalAttr<LayerInheritanceAttr>:$inheritance),
                        arg_metadata.args);
   let results = (outs LayerRefType:$result);
+  let hasVerifier = 1;
 }
 
 def LayerOrderOp : Op<LayerDialect, "order", [Effectful]> {
-let arguments = !con(arg_parent_id.args, arg_id.args, (ins LayerOrderAttr:$order));
+  let arguments = !con(arg_parent_id.args, arg_id.args, (ins LayerOrderAttr:$order));
   let results = (outs LayerOrderType:$result);
+  let hasVerifier = 1;
 }

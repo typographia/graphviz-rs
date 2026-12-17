@@ -176,10 +176,20 @@ struct Op {
     has_verifier: bool,
 }
 
+/// Declared structure of a named attr: enum values and/or key schema.
+#[derive(Clone)]
+struct AttrType {
+    name: String,
+    summary: String,
+    values: Vec<String>,
+    open: bool,
+    keys: Vec<(String, String, bool)>,
+}
+
 struct Schema {
     ops: Vec<Op>,
     types: Vec<(String, String)>,
-    attrs: Vec<(String, String)>,
+    attrs: Vec<AttrType>,
     dialects: Vec<String>,
     source_hash: u32,
 }
@@ -260,9 +270,72 @@ fn parse_schema(json: &str) -> Result<Schema, String> {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        attrs.push((an.to_string(), summary));
+        let values = match rec.get("enumValues").and_then(Value::as_array) {
+            Some(list) => list
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            None => Vec::new(),
+        };
+        let flag = |field: &str| match rec.get(field) {
+            Some(Value::Bool(b)) => *b,
+            Some(Value::Number(n)) => n.as_i64().unwrap_or(0) != 0,
+            Some(Value::String(s)) => s == "1" || s == "true",
+            _ => false,
+        };
+        let mut keys = Vec::new();
+        if let Some(list) = rec.get("keySchema").and_then(Value::as_array) {
+            for dag in list {
+                let args = dag
+                    .get("args")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| format!("{an}: keySchema entry is not a dag"))?;
+                // dump-json renders `(key "a", "str", 1)` as pairs
+                // [[value, null], ...]; the value is the first element.
+                let mut fields: Vec<Option<String>> = Vec::new();
+                for pair in args {
+                    let v = pair
+                        .as_array()
+                        .and_then(|p| p.first())
+                        .ok_or_else(|| format!("{an}: keySchema arg is not a pair"))?;
+                    let text = match v {
+                        Value::String(s) => Some(s.clone()),
+                        Value::Number(n) => Some(n.to_string()),
+                        Value::Bool(b) => Some(b.to_string()),
+                        Value::Object(o) => o
+                            .get("value")
+                            .or_else(|| o.get("printable"))
+                            .and_then(Value::as_str)
+                            .map(str::to_string),
+                        _ => None,
+                    };
+                    fields.push(text);
+                }
+                if fields.len() != 3 {
+                    return Err(format!(
+                        "{an}: keySchema entries are (key \"name\", kind, required), got {fields:?}"
+                    ));
+                }
+                let name = fields[0]
+                    .clone()
+                    .ok_or_else(|| format!("{an}: keySchema key has no name"))?;
+                let kind = fields[1]
+                    .clone()
+                    .ok_or_else(|| format!("{an}: key '{name}' has no kind"))?;
+                let required = matches!(fields[2].as_deref(), Some("1") | Some("true"));
+                keys.push((name, kind, required));
+            }
+        }
+        attrs.push(AttrType {
+            name: an.to_string(),
+            summary,
+            values,
+            open: flag("openWorld"),
+            keys,
+        });
     }
-    attrs.sort();
+    attrs.sort_by(|a, b| a.name.cmp(&b.name));
     let mut ops = Vec::new();
     for rec_name in names("Op")? {
         let rec = record(root, &rec_name)?;
@@ -626,10 +699,24 @@ pub struct TypeInfo {
 }
 
 #[rustfmt::skip]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyInfo {
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub required: bool,
+}
+
+#[rustfmt::skip]
 #[derive(Debug, Clone, Copy)]
 pub struct AttrTypeInfo {
     pub name: &'static str,
     pub summary: &'static str,
+    /// Declared values for EnumAttr; empty for non-enum attrs.
+    pub values: &'static [&'static str],
+    /// Open enums accept undeclared values; open structs accept undeclared keys.
+    pub open: bool,
+    /// Declared key schema for StructAttr; empty when undeclared.
+    pub keys: &'static [KeyInfo],
 }
 "#,
     );
@@ -646,13 +733,48 @@ pub struct AttrTypeInfo {
             rstr(s)
         );
     }
-    out.push_str("];\n\n#[rustfmt::skip]\npub static ATTRS: &[AttrTypeInfo] = &[\n");
-    for (n, s) in &schema.attrs {
+    out.push_str("];\n\n");
+    let mut keyed: Vec<(String, &AttrType)> =
+        schema.attrs.iter().map(|a| (ident(&a.name), a)).collect();
+    keyed.retain(|(_, a)| !a.keys.is_empty());
+    for (id, a) in &keyed {
+        out.push_str("#[rustfmt::skip]\n");
+        let _ = writeln!(out, "static ATTR_KEYS_{id}: &[KeyInfo] = &[");
+        for (name, kind, required) in &a.keys {
+            let _ = writeln!(
+                out,
+                "    KeyInfo {{ name: {}, kind: {}, required: {} }},",
+                rstr(name),
+                rstr(kind),
+                required
+            );
+        }
+        out.push_str("];\n");
+    }
+    let _ = writeln!(
+        out,
+        "\n#[rustfmt::skip]\npub static ATTRS: &[AttrTypeInfo] = &["
+    );
+    for a in &schema.attrs {
+        let values = a
+            .values
+            .iter()
+            .map(|v| rstr(v))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let keys = if a.keys.is_empty() {
+            "&[]".to_string()
+        } else {
+            format!("ATTR_KEYS_{}", ident(&a.name))
+        };
         let _ = writeln!(
             out,
-            "    AttrTypeInfo {{ name: {}, summary: {} }},",
-            rstr(n),
-            rstr(s)
+            "    AttrTypeInfo {{ name: {}, summary: {}, values: &[{}], open: {}, keys: {} }},",
+            rstr(&a.name),
+            rstr(&a.summary),
+            values,
+            a.open,
+            keys
         );
     }
     out.push_str("];\n\n");
@@ -735,6 +857,7 @@ pub struct AttrTypeInfo {
         );
     }
     out.push_str("];\n\n#[rustfmt::skip]\npub fn lookup(name: &str) -> Option<&'static OpInfo> {\n    OPS.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| &OPS[i])\n}\n");
+    out.push_str("\n#[rustfmt::skip]\npub fn attr_type(kind: &str) -> Option<&'static AttrTypeInfo> {\n    ATTRS.binary_search_by(|a| a.name.cmp(kind)).ok().map(|i| &ATTRS[i])\n}\n");
     out
 }
 
