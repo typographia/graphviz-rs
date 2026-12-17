@@ -8,7 +8,7 @@ A pure-Rust port of [Graphviz](https://gitlab.com/graphviz/graphviz) **16.1.3**,
 
 - **Layout engines**: `dot`, `neato`, `fdp`, `sfdp`, `twopi`, `circo`, `osage`, `patchwork`, plus `nop`, `nop1`, `nop2`.
 - **Output formats**: `canon`, `cmap`, `cmapx`, `cmapx_np`, `dot`, `dot_json`, `fig`, `gv`, `imap`, `imap_np`, `ismap`, `json`, `json0`, `pic`, `plain`, `plain-ext`, `pov`, `svg`, `svg_inline`, `svgz`, `tk`, `vt`, `vt-24bit`, `vt-4up`, `vt-6up`, `vt-8up`, `vt-8up2`, `xdot`, `xdot1.2`, `xdot1.4`, `xdot_json`.
-- **DOT language**: full cgraph lexer/parser/writer, HTML-like and record labels, clusters, ports, compass points, splines (`curved`, `ortho`, `polyline`, `line`), gradients, layers, map data, overlap removal, `viewport`/`size`/`ratio` page transforms.
+- **DOT language**: full cgraph lexer/parser/writer, HTML-like and record labels, clusters, ports, compass points, splines (`curved`, `ortho`, `polyline`, `line`), gradients, layers, map data, overlap removal (`voronoi`, `scale`, `compress`, `scaleXY`, `ortho*`/`portho*`, `vpsc`, `ipsep`, `prism`), `normalize`/`scale`, `viewport`/`size`/`ratio` page transforms.
 - **Byte-exact details**: glibc-compatible `printf` transcription, x86/glibc-compatible `qsort` and `rand`, C-order stable iteration over hash tables, exact diagnostic text and exit codes.
 - **Tools**: `dot` plus compatible CLIs `gvgen`, `ccomps`, `edgepaint`, `gvmap`.
 - **WebAssembly**: `graphviz-rs-web` (`wasm-bindgen`), pure Rust with no C toolchain; full-engine release wasm stays under 2 MB.
@@ -129,7 +129,6 @@ Everything not listed here is byte-identical or fails loudly with a named error 
 - **Allocator-dependent C output (REF_NONDET)**: C `fdp` and `IncVPSC::splitBlocks` iterate in raw pointer order, so changing malloc behavior (`GLIBC_TUNABLES`) moves the reference's own bytes. These legs are tracked as reference nondeterminism, not port failures.
 - **Freed-memory reference output (DEV-004)**: e.g. `-Tplain` after a non-ASCII first quoted character prints freed-buffer garbage in C; the port prints decoded text.
 - **Root `-Glayout=` injection**: lands after parse, so a subgraph's first `layout=` warning count can differ by one stderr line; stdout is unaffected.
-- **`ortho*`/`portho*` overlap solver** and emit-side `-Tsvg` handling of `overlap`/`normalize`/`scale` are loud boundaries rather than silent approximations.
 
 More detailed notes and probe counts are maintained in `docs/` and in the git history.
 
