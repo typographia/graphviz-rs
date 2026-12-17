@@ -2,8 +2,11 @@
 //! algorithm registry (`drawing_ir::schema_gen::ALGORITHMS`) and the compiled
 //! engines must agree.
 use drawing_ir::schema_gen;
+#[cfg(feature = "layout-force")]
 use graphviz::cgraph::parser::parse_dot;
-use graphviz::gvc::{self, Engine};
+#[cfg(feature = "layout-force")]
+use graphviz::gvc;
+use graphviz::gvc::Engine;
 
 /// Every compiled engine name is registered in the IR algorithm registry,
 /// and engines the registry says are not provided by graphviz-rs stay
