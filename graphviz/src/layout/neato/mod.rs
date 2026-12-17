@@ -33,6 +33,8 @@ pub mod solve;
 pub mod splines;
 pub mod state;
 pub mod stress;
+#[cfg(feature = "layout-tala")]
+pub(crate) mod tala;
 pub mod tree;
 pub mod voronoi;
 pub mod vpsc;

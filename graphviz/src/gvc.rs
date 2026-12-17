@@ -53,6 +53,8 @@ pub enum Engine {
     ElkRadial,
     #[cfg(feature = "layout-elk-graph")]
     ElkMrTree,
+    #[cfg(feature = "layout-tala")]
+    Tala,
 }
 impl Engine {
     pub fn parse(name: &str) -> Option<Engine> {
@@ -103,6 +105,8 @@ impl Engine {
             "elk-radial" => Some(Engine::ElkRadial),
             #[cfg(feature = "layout-elk-graph")]
             "elk-mrtree" => Some(Engine::ElkMrTree),
+            #[cfg(feature = "layout-tala")]
+            "tala" => Some(Engine::Tala),
             _ => None,
         }
     }
@@ -154,6 +158,8 @@ impl Engine {
             Engine::ElkRadial => "elk-radial",
             #[cfg(feature = "layout-elk-graph")]
             Engine::ElkMrTree => "elk-mrtree",
+            #[cfg(feature = "layout-tala")]
+            Engine::Tala => "tala",
         }
     }
     pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
@@ -206,6 +212,8 @@ impl Engine {
             Engine::ElkRadial => Some(&ELK_RADIAL_PLUGIN),
             #[cfg(feature = "layout-elk-graph")]
             Engine::ElkMrTree => Some(&ELK_MRTREE_PLUGIN),
+            #[cfg(feature = "layout-tala")]
+            Engine::Tala => Some(&TALA_PLUGIN),
             Engine::Neato => {
                 #[cfg(feature = "layout-neato")]
                 {
@@ -1005,6 +1013,10 @@ static ELK_STRESS_PLUGIN: ElkStressEngine = ElkStressEngine;
 static ELK_RADIAL_PLUGIN: ElkRadialEngine = ElkRadialEngine;
 #[cfg(feature = "layout-elk-graph")]
 static ELK_MRTREE_PLUGIN: ElkMrTreeEngine = ElkMrTreeEngine;
+#[cfg(feature = "layout-tala")]
+struct TalaEngine;
+#[cfg(feature = "layout-tala")]
+static TALA_PLUGIN: TalaEngine = TalaEngine;
 #[cfg(feature = "layout-twopi")]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 #[cfg(feature = "layout-circo")]
@@ -1013,6 +1025,13 @@ static CIRCO_PLUGIN: CircoEngine = CircoEngine;
 impl LayoutEngine for DotEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::dot::dotinit::dot_layout_entry(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-tala")]
+impl LayoutEngine for TalaEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::tala_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }

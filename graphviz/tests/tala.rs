@@ -1,0 +1,490 @@
+#![cfg(feature = "layout-tala")]
+//! TALA engine tests (plain-graph core).  Pixel parity with D2's full TALA
+//! optimizer/OVG/labeling stack is out of scope; the fixture checks below
+//! assert the structural rank/direction/order relations from
+//! /home/nzinfo/gv-rs-work/tala-analysis/fixtures/*.seed1.json for equivalent
+//! DOT graphs with \`tala-seeds="1"\`.
+use drawing_ir::schema_gen;
+use graphviz::cgraph::model::Graph;
+use graphviz::cgraph::parser::parse_dot;
+use graphviz::gvc::{self, Engine};
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+type Pt = (f64, f64);
+
+fn run(source: &str) -> Graph {
+    let mut g = parse_dot(source).expect("parse");
+    gvc::layout(&mut g, Engine::Tala).expect("tala layout");
+    g
+}
+
+fn failure_message(source: &str) -> String {
+    let mut g = parse_dot(source).expect("parse");
+    match gvc::layout(&mut g, Engine::Tala).expect_err("layout must fail") {
+        gvc::LayoutFailure::Aborted { message, .. } => message.to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn centers(g: &Graph) -> BTreeMap<String, Pt> {
+    let mut out = BTreeMap::new();
+    for (id, node) in g.iter_nodes() {
+        let p = g.layout.pos[id].expect("placed");
+        assert!(p.0.is_finite() && p.1.is_finite(), "{}: {p:?}", node.name);
+        out.insert(node.name.clone(), p);
+    }
+    out
+}
+
+fn route_vertices(g: &Graph, ei: usize) -> Vec<Pt> {
+    let spline = g.layout.splines[ei].as_ref().expect("supplied spline");
+    let mut pts = Vec::new();
+    for bez in &spline.list {
+        let mut i = 0;
+        while i < bez.list.len() {
+            let p = bez.list[i];
+            if pts
+                .last()
+                .is_none_or(|last: &Pt| (last.0 - p.0).abs() > 1e-6 || (last.1 - p.1).abs() > 1e-6)
+            {
+                pts.push(p);
+            }
+            i += 3;
+        }
+        if let Some(&last) = bez.list.last() {
+            if pts
+                .last()
+                .is_none_or(|p: &Pt| (p.0 - last.0).abs() > 1e-6 || (p.1 - last.1).abs() > 1e-6)
+            {
+                pts.push(last);
+            }
+        }
+    }
+    pts
+}
+
+fn assert_same_positions(a: &Graph, b: &Graph) {
+    let (ca, cb) = (centers(a), centers(b));
+    assert_eq!(ca.len(), cb.len());
+    for (name, pa) in &ca {
+        let pb = cb.get(name).expect("node present in both");
+        assert!(
+            (pa.0 - pb.0).abs() < 1e-6 && (pa.1 - pb.1).abs() < 1e-6,
+            "node {name}: {pa:?} != {pb:?}"
+        );
+    }
+}
+
+fn assert_diff_positions(a: &Graph, b: &Graph) {
+    let (ca, cb) = (centers(a), centers(b));
+    let differs = ca.iter().any(|(name, pa)| {
+        let pb = cb.get(name).expect("node present in both");
+        (pa.0 - pb.0).abs() > 1e-6 || (pa.1 - pb.1).abs() > 1e-6
+    });
+    assert!(differs, "expected seed candidates to differ");
+}
+
+fn node_boxes(g: &Graph) -> Vec<(usize, (Pt, Pt))> {
+    (0..g.iter_nodes().count())
+        .map(|id| {
+            let geom = g.layout.node_geom[id].expect("node geometry");
+            (id, geom.bb)
+        })
+        .collect()
+}
+
+fn boxes_overlap(a: (Pt, Pt), b: (Pt, Pt)) -> bool {
+    a.0.0 < b.1.0 - 1e-6 && b.0.0 < a.1.0 - 1e-6 && a.0.1 < b.1.1 - 1e-6 && b.0.1 < a.1.1 - 1e-6
+}
+
+fn segment_enters_box(a: Pt, b: Pt, bb: (Pt, Pt)) -> bool {
+    let eps = 1e-5;
+    let (x0, x1) = (bb.0.0 + eps, bb.1.0 - eps);
+    let (y0, y1) = (bb.0.1 + eps, bb.1.1 - eps);
+    if x0 >= x1 || y0 >= y1 {
+        return false;
+    }
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let mut tmin = 0.0f64;
+    let mut tmax = 1.0f64;
+    for (p, q) in [
+        (dx, x1 - a.0),
+        (-dx, a.0 - x0),
+        (dy, y1 - a.1),
+        (-dy, a.1 - y0),
+    ] {
+        if p == 0.0 {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                if t > tmax {
+                    return false;
+                }
+                tmin = tmin.max(t);
+            } else {
+                if t < tmin {
+                    return false;
+                }
+                tmax = tmax.min(t);
+            }
+        }
+    }
+    tmax >= tmin
+}
+
+fn orientation(p: Pt, q: Pt, r: Pt) -> f64 {
+    (q.1 - p.1) * (r.0 - p.0) - (q.0 - p.0) * (r.1 - p.1)
+}
+
+fn equal_signs(a: f64, b: f64) -> bool {
+    (a > 0.0 && b > 0.0) || (a == 0.0 && b == 0.0) || (a < 0.0 && b < 0.0)
+}
+
+fn crossing(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
+    let abc = orientation(a, b, c);
+    let abd = orientation(a, b, d);
+    if equal_signs(abc, abd) {
+        return false;
+    }
+    let cda = orientation(c, d, a);
+    let cdb = orientation(c, d, b);
+    if equal_signs(cda, cdb) {
+        return false;
+    }
+    if abc != 0.0 && abd != 0.0 && cda != 0.0 && cdb != 0.0 {
+        return true;
+    }
+    if (a.0 == b.0 && (a.0 == c.0 || a.0 == d.0)) || (a.1 == b.1 && (a.1 == c.1 || a.1 == d.1)) {
+        return false;
+    }
+    true
+}
+
+/// Recompute the TALA soft route penalty from published geometry: 0.5 per
+/// extra bend, 3 per diagonal segment, 1 per segment-pair crossing.
+fn recompute_penalty(g: &Graph) -> f64 {
+    let routes: Vec<Vec<Pt>> = (0..g.edges.len()).map(|ei| route_vertices(g, ei)).collect();
+    let mut penalty = 0.0;
+    for route in &routes {
+        penalty += route.len().saturating_sub(2) as f64 * 0.5;
+        for seg in route.windows(2) {
+            if seg[0].0 != seg[1].0 && seg[0].1 != seg[1].1 {
+                penalty += 3.0;
+            }
+        }
+    }
+    for i in 0..routes.len() {
+        for j in i + 1..routes.len() {
+            let (ra, rb) = (&routes[i], &routes[j]);
+            for a in 1..ra.len() {
+                for b in 1..rb.len() {
+                    if crossing(ra[a - 1], ra[a], rb[b - 1], rb[b]) {
+                        penalty += 1.0;
+                    }
+                }
+            }
+        }
+    }
+    penalty
+}
+
+#[test]
+fn engine_and_registry_declare_tala() {
+    assert_eq!(Engine::parse("tala").map(Engine::name), Some("tala"));
+    let alg = schema_gen::algorithm("tala").expect("tala registered");
+    assert_eq!(alg.provider, "layout-tala");
+    assert_eq!(alg.family, "layered");
+    assert!(alg.open);
+    let seeds = alg
+        .options
+        .iter()
+        .find(|o| o.name == "tala-seeds")
+        .expect("tala-seeds option");
+    assert_eq!(seeds.kind, "str");
+    assert_eq!(seeds.default, "1,2,3");
+    let manifest = include_str!("../Cargo.toml");
+    assert!(manifest.contains("layout-tala = ["));
+    // Like the other opt-in engines, TALA stays out of the reference plugin list.
+    assert!(gvc::layout_plugin_list().split(' ').all(|n| n != "tala"));
+}
+
+#[test]
+fn seeds_defaults_parse_dedupe_and_limits() {
+    let plain = "digraph G { a -> b; a -> c; b -> d; c -> d }";
+    let default = run(plain);
+    let explicit = run("digraph G { \"tala-seeds\"=\"1,2,3\"; a -> b; a -> c; b -> d; c -> d }");
+    assert_same_positions(&default, &explicit);
+
+    let spaces =
+        run("digraph G { \"tala-seeds\"=\" 1 , 2 , 3 \"; a -> b; a -> c; b -> d; c -> d }");
+    assert_same_positions(&default, &spaces);
+
+    let dedup = run("digraph G { \"tala-seeds\"=\"1,1,2,2,3,1\"; a -> b; a -> c; b -> d; c -> d }");
+    assert_same_positions(&default, &dedup);
+
+    let negative = run("digraph G { \"tala-seeds\"=\"-1,2\"; a -> b }");
+    assert_eq!(negative.layout.pos.len(), 2);
+
+    let raw64 = vec!["1"; 65].join(",");
+    let msg = failure_message(&format!("digraph G {{ \"tala-seeds\"=\"{raw64}\"; a }}"));
+    assert!(msg.contains("at most 64 seed entries"), "{msg}");
+    let unique17 = (1..=17)
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(",");
+    let msg = failure_message(&format!("digraph G {{ \"tala-seeds\"=\"{unique17}\"; a }}"));
+    assert!(msg.contains("at most 16 unique seeds"), "{msg}");
+    let msg = failure_message("digraph G { \"tala-seeds\"=\"1,bogus\"; a }");
+    assert!(msg.contains("invalid tala seed at index 1"), "{msg}");
+    let msg = failure_message("digraph G { \"tala-seeds\"=\"\"; a }");
+    assert!(msg.contains("invalid tala seed"), "{msg}");
+
+    // 64 raw entries with at most 16 unique seeds is accepted.
+    let repeated64 = vec!["1"; 64].join(",");
+    let ok = run(&format!(
+        "digraph G {{ \"tala-seeds\"=\"{repeated64}\"; a -> b }}"
+    ));
+    assert_eq!(ok.layout.pos.len(), 2);
+}
+
+#[test]
+fn tala_layout_is_deterministic() {
+    let source = "digraph G { a -> b; a -> c; a -> d; b -> c; c -> e; d -> e; b -> e }";
+    let a = run(source);
+    let b = run(source);
+    assert_same_positions(&a, &b);
+    for ei in 0..a.edges.len() {
+        let (va, vb) = (route_vertices(&a, ei), route_vertices(&b, ei));
+        assert_eq!(va.len(), vb.len());
+        for (pa, pb) in va.iter().zip(vb.iter()) {
+            assert!((pa.0 - pb.0).abs() < 1e-6 && (pa.1 - pb.1).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn seeds_differ_and_lower_score_selected() {
+    // On this asymmetric branch graph seed 1 routes with fewer bends than
+    // seed 2; a multi-seed run must publish the better candidate.
+    let template = "digraph G { \"tala-seeds\"=\"SEEDS\"; a -> b; a -> c; a -> d; b [label=\"bbbbbbbb\"]; c -> f; b -> f; d -> g; f -> g }";
+    let s1 = run(&template.replace("SEEDS", "1"));
+    let s2 = run(&template.replace("SEEDS", "2"));
+    assert_diff_positions(&s1, &s2);
+    let p1 = recompute_penalty(&s1);
+    let p2 = recompute_penalty(&s2);
+    assert!(p1 < p2, "seed1 penalty {p1} should beat seed2 {p2}");
+    let chosen = run(&template.replace("SEEDS", "2,1"));
+    assert_same_positions(&chosen, &s1);
+    let chosen_penalty = recompute_penalty(&chosen);
+    assert_eq!(chosen_penalty, p1);
+    assert!(chosen_penalty <= p2);
+}
+
+#[test]
+fn tie_selection_favours_later_configured_seed() {
+    let template = "digraph G { \"tala-seeds\"=\"SEEDS\"; a -> b; a -> c; b -> d; c -> d }";
+    let s1 = run(&template.replace("SEEDS", "1"));
+    let s3 = run(&template.replace("SEEDS", "3"));
+    assert_diff_positions(&s1, &s3);
+    // Both symmetric candidates have equal score; later configured index wins.
+    let later_3 = run(&template.replace("SEEDS", "1,3"));
+    assert_same_positions(&later_3, &s3);
+    let later_1 = run(&template.replace("SEEDS", "3,1"));
+    assert_same_positions(&later_1, &s1);
+}
+
+#[test]
+fn direction_changes_axis_and_boxes_do_not_overlap() {
+    let down = run("digraph G { a -> b; a -> c; b -> d; c -> d }");
+    let up = run("digraph G { direction=up; \"tala-seeds\"=1; a -> b; a -> c; b -> d; c -> d }");
+    let right =
+        run("digraph G { direction=right; \"tala-seeds\"=1; a -> b; a -> c; b -> d; c -> d }");
+    let left =
+        run("digraph G { direction=left; \"tala-seeds\"=1; a -> b; a -> c; b -> d; c -> d }");
+    let cd = centers(&down);
+    let cu = centers(&up);
+    let cr = centers(&right);
+    let cl = centers(&left);
+    // down: ranks increase as y decreases (y-up); right: ranks increase in x.
+    assert!(cd["a"].1 > cd["b"].1 && cd["b"].1 > cd["d"].1);
+    assert!((cd["b"].1 - cd["c"].1).abs() < 1e-6);
+    assert!(cu["a"].1 < cu["b"].1 && cu["b"].1 < cu["d"].1);
+    assert!(cr["a"].0 < cr["b"].0 && cr["b"].0 < cr["d"].0);
+    assert!((cr["b"].0 - cr["c"].0).abs() < 1e-6);
+    assert!(cl["a"].0 > cl["b"].0 && cl["b"].0 > cl["d"].0);
+
+    // Node boxes from measured dimensions never overlap.
+    let g = run(
+        "digraph G { a [label=\"long label\"]; b; c; d; e; f; g; a -> b; a -> c; b -> d; c -> d; e -> f }",
+    );
+    let boxes = node_boxes(&g);
+    assert_eq!(boxes.len(), 7);
+    for i in 0..boxes.len() {
+        let (id_a, bb_a) = boxes[i];
+        assert!(
+            bb_a.1.0 > bb_a.0.0 && bb_a.1.1 > bb_a.0.1,
+            "valid box for node {id_a}"
+        );
+        for &(id_b, bb_b) in &boxes[i + 1..] {
+            assert!(
+                !boxes_overlap(bb_a, bb_b),
+                "nodes {id_a} and {id_b} overlap: {bb_a:?} {bb_b:?}"
+            );
+        }
+    }
+}
+
+fn check_routes_orthogonal_and_clear(g: &Graph) {
+    let boxes = node_boxes(g);
+    for (ei, edge) in g.edges.iter().enumerate() {
+        let pts = route_vertices(g, ei);
+        assert!(pts.len() >= 2, "edge {ei} has a route");
+        for seg in pts.windows(2) {
+            let axis_h = (seg[0].1 - seg[1].1).abs() < 1e-5;
+            let axis_v = (seg[0].0 - seg[1].0).abs() < 1e-5;
+            assert!(
+                axis_h || axis_v,
+                "edge {ei} segment not axis aligned: {:?}",
+                seg
+            );
+            for &(id, bb) in &boxes {
+                if id == edge.tail || id == edge.head {
+                    continue;
+                }
+                assert!(
+                    !segment_enters_box(seg[0], seg[1], bb),
+                    "edge {ei} enters non-endpoint node {id}: {:?} vs {bb:?}",
+                    seg
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn routes_are_orthogonal_and_avoid_non_endpoint_nodes() {
+    for source in [
+        "digraph G { a -> b; a -> c; b -> d; c -> d }",
+        "digraph G { \"tala-seeds\"=1; a -> b; a -> c; a -> d; b -> d; c -> d }",
+        "digraph G { direction=right; \"tala-seeds\"=1; a -> b; a -> c; b -> d; c -> d }",
+        "digraph G { a -> b; b -> c; c -> a; a -> d; d -> c }",
+        "digraph G { a [label=\"wide node\"]; a -> b [label=\"edge label\"]; b -> c }",
+    ] {
+        let g = run(source);
+        check_routes_orthogonal_and_clear(&g);
+    }
+}
+
+#[test]
+fn edge_labels_are_placed_and_supplied() {
+    let g = run("digraph G { a -> b [label=\"hello\"]; b -> c }");
+    assert!(g.layout.edge_label_set[0]);
+    let pos = g.layout.edge_label_pos[0].expect("label position");
+    assert!(pos.0.is_finite() && pos.1.is_finite());
+    assert!(!g.layout.edge_label_set[1]);
+    assert!(g.layout.edge_label_pos[1].is_none());
+}
+
+#[test]
+fn structural_fixture_chain() {
+    // fixtures/chain.seed1.json: a -> b -> c, straight vertical chain.
+    let g = run("digraph chain { \"tala-seeds\"=\"1\"; a -> b -> c }");
+    let c = centers(&g);
+    assert!(c["a"].1 > c["b"].1 && c["b"].1 > c["c"].1);
+    assert!((c["a"].0 - c["b"].0).abs() < 1e-6);
+    assert!((c["b"].0 - c["c"].0).abs() < 1e-6);
+    for ei in 0..g.edges.len() {
+        let pts = route_vertices(&g, ei);
+        assert_eq!(pts.len(), 2, "chain edge {ei} should stay straight");
+        assert!((pts[0].0 - pts[1].0).abs() < 1e-6);
+    }
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn structural_fixture_diamond() {
+    // fixtures/diamond.seed1.json: a above b/c above d, b left of c, d centered.
+    let g = run("digraph diamond { \"tala-seeds\"=\"1\"; a -> b; a -> c; b -> d; c -> d }");
+    let c = centers(&g);
+    assert!(c["a"].1 > c["b"].1 && c["b"].1 > c["d"].1);
+    assert!((c["b"].1 - c["c"].1).abs() < 1e-6);
+    assert!(c["b"].0 < c["c"].0, "b left of c for seed 1");
+    assert!((c["d"].0 - c["a"].0).abs() < 1e-6, "d aligned under a");
+    assert!((c["d"].0 - (c["b"].0 + c["c"].0) / 2.0).abs() < 1e-6);
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn structural_fixture_right_branch() {
+    // fixtures/right_branch.seed1.json: direction right, a -> b/c -> d along x.
+    let g = run(
+        "digraph right_branch { direction=right; \"tala-seeds\"=\"1\"; a -> b; a -> c; b -> d; c -> d }",
+    );
+    let c = centers(&g);
+    assert!(c["a"].0 < c["b"].0 && c["b"].0 < c["d"].0);
+    assert!((c["b"].0 - c["c"].0).abs() < 1e-6);
+    assert!(c["b"].1 > c["c"].1, "b above c for seed 1");
+    let ymid = (c["b"].1 + c["c"].1) / 2.0;
+    assert!((c["d"].1 - ymid).abs() < 1e-6, "d between b and c");
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn structural_fixture_fork_skip() {
+    // fixtures/fork_skip.seed1.json: diamond plus skip a -> d; 3 ranks and the
+    // skip route detours around the outside of the node boxes.
+    let g =
+        run("digraph fork_skip { \"tala-seeds\"=\"1\"; a -> b; a -> c; a -> d; b -> d; c -> d }");
+    let c = centers(&g);
+    assert!(c["a"].1 > c["b"].1 && c["b"].1 > c["d"].1);
+    assert!((c["b"].1 - c["c"].1).abs() < 1e-6);
+    assert!(c["b"].0 < c["c"].0);
+    let skip = route_vertices(&g, 2); // A -> D is the third input edge.
+    assert!(skip.len() >= 4, "skip edge detours: {skip:?}");
+    let boxes = node_boxes(&g);
+    let min_x = boxes
+        .iter()
+        .map(|(_, bb)| bb.0.0)
+        .fold(f64::INFINITY, f64::min);
+    let max_x = boxes
+        .iter()
+        .map(|(_, bb)| bb.1.0)
+        .fold(f64::NEG_INFINITY, f64::max);
+    assert!(
+        skip.iter()
+            .any(|p| p.0 < min_x - 1e-6 || p.0 > max_x + 1e-6),
+        "skip route goes around the outside: {skip:?} bounds {min_x}..{max_x}"
+    );
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn cli_renders_tala_svg() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Ktala", "-Tsvg"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn dot");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(b"digraph G { a -> b; a -> c; b -> d; c -> d }")
+        .expect("write dot");
+    let out = child.wait_with_output().expect("dot output");
+    assert!(
+        out.status.success(),
+        "dot failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let svg = String::from_utf8_lossy(&out.stdout);
+    assert!(svg.contains("<svg"), "expected SVG output");
+}

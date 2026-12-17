@@ -70,6 +70,7 @@ pub const MODE_ELK_RECTANGLE_PACKING: i32 = 15;
 pub const MODE_ELK_FORCE: i32 = 16;
 pub const MODE_ELK_RADIAL: i32 = 17;
 pub const MODE_ELK_MRTREE: i32 = 18;
+pub const MODE_TALA: i32 = 19;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitKind {
     Self_,
