@@ -946,6 +946,211 @@ pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), L
     dot_layout_entry(g, ctx)?;
     crate::layout::dot::layered::apply(g, mode, routing, &ends)
 }
+/// The ELK layered engine: translates the ELK option names onto the
+/// layered engine's attributes (when the target attribute is absent),
+/// validates the enumerated values, then runs layered_layout.
+#[cfg(feature = "layout-elk-layered")]
+pub(crate) fn elk_layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    use crate::cgraph::model::AttrCat as AC;
+    use crate::layout::dot::layered::PortMode;
+    let fail = |msg: String| LayoutFailure::Aborted {
+        message: msg.into(),
+        anchor: "layout/elk-layered",
+    };
+    let set_if_absent = |g: &mut Graph, name: &str, val: String| {
+        if g.attr(&[], AC::Graph, name).is_none() {
+            g.set_attr(&[], AC::Graph, name, &val);
+        }
+    };
+    let raw = g
+        .attr(&[], AC::Graph, "elk.direction")
+        .unwrap_or("DOWN")
+        .to_string();
+    let direction = match raw.to_ascii_uppercase().as_str() {
+        "DOWN" => "TB",
+        "UP" => "BT",
+        "RIGHT" => "LR",
+        "LEFT" => "RL",
+        _ => {
+            return Err(fail(format!(
+                "elk-layered: elk.direction '{raw}' is not one of DOWN, UP, RIGHT, LEFT"
+            )));
+        }
+    };
+    set_if_absent(g, "direction", direction.to_string());
+
+    let raw = g
+        .attr(&[], AC::Graph, "elk.edgeRouting")
+        .unwrap_or("ORTHOGONAL")
+        .to_string();
+    let routing = match raw.to_ascii_uppercase().as_str() {
+        "ORTHOGONAL" | "POLYLINE" => "orthogonal",
+        "SPLINES" => "spline",
+        _ => {
+            return Err(fail(format!(
+                "elk-layered: elk.edgeRouting '{raw}' is not one of ORTHOGONAL, POLYLINE, SPLINES"
+            )));
+        }
+    };
+    set_if_absent(g, "edge_routing", routing.to_string());
+
+    let raw = g
+        .attr(&[], AC::Graph, "elk.portConstraints")
+        .unwrap_or("FREE")
+        .to_string();
+    let port = raw.to_ascii_lowercase();
+    if PortMode::parse(&port).is_none() {
+        return Err(fail(format!(
+            "elk-layered: elk.portConstraints '{raw}' is not one of FREE, FIXED_SIDE, FIXED_ORDER, FIXED_POS"
+        )));
+    }
+    set_if_absent(g, "port_constraints", port);
+
+    for (elk, target, dflt) in [
+        ("elk.spacing.nodeNode", "spacing_node_node", 20.0),
+        (
+            "elk.layered.spacing.nodeNodeBetweenLayers",
+            "spacing_layer_layer",
+            20.0,
+        ),
+        ("elk.spacing.edgeNode", "spacing_edge_node", 15.0),
+    ] {
+        let value = match g.attr(&[], AC::Graph, elk).map(|s| s.to_string()) {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                match crate::common::strconv::c_strtod(trimmed) {
+                    Some((v, used)) if used == trimmed.len() && v.is_finite() && v >= 0.0 => v,
+                    _ => {
+                        return Err(fail(format!(
+                            "elk-layered: {elk} '{raw}' is not a non-negative finite number"
+                        )));
+                    }
+                }
+            }
+            None => dflt,
+        };
+        set_if_absent(g, target, format!("{value}"));
+    }
+    layered_layout(g, ctx)
+}
+
+/// Translate all published layout geometry by (dx, dy) points.
+#[cfg(feature = "layout-dagre")]
+fn translate_geometry(g: &mut Graph, dx: f64, dy: f64) {
+    fn shift_pt(p: &mut (f64, f64), dx: f64, dy: f64) {
+        p.0 += dx;
+        p.1 += dy;
+    }
+    fn shift_box(b: &mut ((f64, f64), (f64, f64)), dx: f64, dy: f64) {
+        shift_pt(&mut b.0, dx, dy);
+        shift_pt(&mut b.1, dx, dy);
+    }
+    fn shift_spline(s: &mut crate::cgraph::model::Spline, dx: f64, dy: f64) {
+        for b in &mut s.list {
+            for p in &mut b.list {
+                shift_pt(p, dx, dy);
+            }
+            shift_pt(&mut b.sp, dx, dy);
+            shift_pt(&mut b.ep, dx, dy);
+        }
+        shift_box(&mut s.bb, dx, dy);
+    }
+    fn shift_slots(slots: &mut [Option<(f64, f64)>], dx: f64, dy: f64) {
+        for p in slots.iter_mut().flatten() {
+            shift_pt(p, dx, dy);
+        }
+    }
+    shift_slots(&mut g.layout.pos, dx, dy);
+    for geom in g.layout.node_geom.iter_mut().flatten() {
+        shift_box(&mut geom.bb, dx, dy);
+    }
+    for s in g.layout.splines.iter_mut().flatten() {
+        shift_spline(s, dx, dy);
+    }
+    for s in g.layout.user_splines.iter_mut().flatten() {
+        shift_spline(s, dx, dy);
+    }
+    shift_slots(&mut g.layout.edge_label_pos, dx, dy);
+    shift_slots(&mut g.layout.head_label_pos, dx, dy);
+    shift_slots(&mut g.layout.tail_label_pos, dx, dy);
+    shift_slots(&mut g.layout.node_xlabel_pos, dx, dy);
+    shift_slots(&mut g.layout.edge_xlabel_pos, dx, dy);
+    if let Some(p) = &mut g.layout.root_label_pos {
+        shift_pt(p, dx, dy);
+    }
+    for c in &mut g.layout.clusters {
+        shift_box(&mut c.bb, dx, dy);
+        if let Some(p) = &mut c.label_pos {
+            shift_pt(p, dx, dy);
+        }
+    }
+    shift_box(&mut g.layout.bb, dx, dy);
+    for rects in g.layout.record_rects.iter_mut().flatten() {
+        for r in rects {
+            shift_box(r, dx, dy);
+        }
+    }
+    for poly in g.layout.polygon.iter_mut().flatten() {
+        for p in &mut poly.vertices {
+            shift_pt(p, dx, dy);
+        }
+    }
+}
+
+/// The dagre engine: maps dagre's point-valued spacing options onto the dot
+/// pipeline (converted to inches), validates rankdir, and translates the
+/// resulting geometry by marginx/marginy points. ranker, acyclicer, align
+/// and rankalign are accepted as no-ops.
+#[cfg(feature = "layout-dagre")]
+pub(crate) fn dagre_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    use crate::cgraph::model::AttrCat as AC;
+    let fail = |msg: String| LayoutFailure::Aborted {
+        message: msg.into(),
+        anchor: "layout/dagre",
+    };
+    let raw_rankdir = g
+        .attr(&[], AC::Graph, "rankdir")
+        .unwrap_or("TB")
+        .to_string();
+    let rankdir = match raw_rankdir.to_ascii_uppercase().as_str() {
+        "TB" | "BT" | "LR" | "RL" => raw_rankdir.to_ascii_uppercase(),
+        _ => {
+            return Err(fail(format!(
+                "dagre: rankdir '{raw_rankdir}' is not one of TB, BT, LR, RL"
+            )));
+        }
+    };
+    g.set_attr(&[], AC::Graph, "rankdir", &rankdir);
+    let points = |g: &Graph, name: &str, dflt: f64| -> Result<f64, LayoutFailure> {
+        match g.attr(&[], AC::Graph, name) {
+            None => Ok(dflt),
+            Some(raw) => {
+                let trimmed = raw.trim();
+                match crate::common::strconv::c_strtod(trimmed) {
+                    Some((v, used)) if used == trimmed.len() && v.is_finite() && v >= 0.0 => Ok(v),
+                    _ => Err(fail(format!(
+                        "dagre: {name} '{raw}' is not a non-negative finite number"
+                    ))),
+                }
+            }
+        }
+    };
+    let nodesep = points(g, "nodesep", 50.0)?;
+    let edgesep = points(g, "edgesep", 20.0)?;
+    let ranksep = points(g, "ranksep", 50.0)?;
+    let marginx = points(g, "marginx", 0.0)?;
+    let marginy = points(g, "marginy", 0.0)?;
+    let pt = crate::common::shape::POINTS_PER_INCH;
+    g.set_attr(&[], AC::Graph, "nodesep", &format!("{}", nodesep / pt));
+    g.set_attr(&[], AC::Graph, "esep", &format!("{}", edgesep / pt));
+    g.set_attr(&[], AC::Graph, "ranksep", &format!("{}", ranksep / pt));
+    dot_layout_entry(g, ctx)?;
+    if marginx != 0.0 || marginy != 0.0 {
+        translate_geometry(g, marginx, marginy);
+    }
+    Ok(())
+}
+
 pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut st = DotState::new();
     if state::agnnodes(g) > 0 {

@@ -118,17 +118,19 @@ def Nop2Algorithm : Algorithm<"nop2", "routing", [],
   let summary = "no placement and no routing; checks positions only";
 }
 
-// ---- Eclipse Layout Kernel (reference: elkjs 0.12.0, not implemented) ----
+// ---- Eclipse Layout Kernel (reference: elkjs 0.12.0) --------------------
 
 def ElkLayeredAlgorithm : Algorithm<"elk.layered", "layered", ["elk-layered"],
     [(opt "elk.direction", "str", "DOWN"),
      (opt "elk.edgeRouting", "str", "ORTHOGONAL"),
      (opt "elk.spacing.nodeNode", "f64", "20.0"),
-     (opt "elk.layered.spacing.nodeNodeBetweenLayers", "f64", "20.0")],
+     (opt "elk.layered.spacing.nodeNodeBetweenLayers", "f64", "20.0"),
+     (opt "elk.spacing.edgeNode", "f64", "15.0"),
+     (opt "elk.portConstraints", "str", "FREE")],
     ["clusters", "ports", "edge_labels", "rank_constraints"],
     ["layered", "ortho_routing", "port_anchors"],
-    "", 1> {
-  let summary = "ELK layered algorithm with ports, port constraints and orthogonal routing";
+    "layout-elk-layered", 1> {
+  let summary = "ELK layered algorithm mapped onto the layered engine: elk.direction, elk.edgeRouting, spacing and port constraints";
 }
 
 def ElkForceAlgorithm : Algorithm<"elk.force", "force", [],
@@ -182,7 +184,7 @@ def ElkRectanglePackingAlgorithm : Algorithm<"elk.rectangle-packing", "packing",
   let summary = "ELK rectangle packing of disconnected components";
 }
 
-// ---- dagre (reference: dagrejs/dagre 3.1.1, not implemented) ------------
+// ---- dagre (reference: dagrejs/dagre 3.1.1) ----------------------------
 
 def DagreAlgorithm : Algorithm<"dagre", "layered", ["sugiyama"],
     [(opt "rankdir", "str", "TB"),
@@ -197,8 +199,8 @@ def DagreAlgorithm : Algorithm<"dagre", "layered", ["sugiyama"],
      (opt "rankalign", "str", "center")],
     ["clusters", "edge_labels"],
     ["layered"],
-    "", 1> {
-  let summary = "dagre hierarchical layout (Sugiyama pipeline)";
+    "layout-dagre", 1> {
+  let summary = "dagre hierarchical layout mapped onto the dot pipeline: rankdir, point spacing and margins; ranker/acyclicer/align/rankalign accepted no-ops";
 }
 
 // ---- New algorithms implemented by graphviz-rs --------------------------
