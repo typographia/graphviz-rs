@@ -241,11 +241,12 @@ def LayeredAlgorithm : Algorithm<"layered", "layered", [],
      (opt "spacing_node_node", "f64", "20.0"),
      (opt "spacing_layer_layer", "f64", "40.0"),
      (opt "spacing_edge_node", "f64", "15.0"),
-     (opt "port_constraints", "str", "free")],
+     (opt "port_constraints", "str", "free"),
+     (opt "edge_routing", "str", "orthogonal")],
     ["clusters", "ports", "edge_labels"],
     ["layered"],
     "layout-layered", 0> {
-  let summary = "ELK-style layered layout; maps direction and spacing onto the dot layered pipeline; port_constraints fixes every edge to an explicitly named endpoint side (fixed_side) or leaves ports free; fixed order/position and orthogonal routing not implemented yet";
+  let summary = "ELK-style layered layout: direction and spacing on the dot pipeline, port_constraints free/fixed_side/fixed_order/fixed_pos with declared ordered ports, edge_routing spline/orthogonal";
 }
 
 def GridAlgorithm : Algorithm<"grid", "grid", [],

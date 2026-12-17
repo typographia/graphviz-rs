@@ -872,12 +872,13 @@ fn copy_cluster_info(st: &mut DotState, views: &[crate::layout::support::ccomps:
     root.n_cluster = n;
     root.clusters = top;
 }
-/// The layered engine (ELK-style layered layout), milestone 1: maps the
-/// layered options onto the dot layered pipeline.  Only direction and the
-/// three spacings are implemented; the registry rejects other options.
+/// The layered engine (ELK-style layered layout): maps direction and the
+/// three spacings onto the dot pipeline, then applies port constraints and
+/// the requested edge routing to the published geometry.
 #[cfg(feature = "layout-layered")]
 pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     use crate::cgraph::model::AttrCat as AC;
+    use crate::layout::dot::layered::{PortMode, Routing};
     let set_if_absent = |g: &mut Graph, name: &str, val: String| {
         if g.attr(&[], AC::Graph, name).is_none() {
             g.set_attr(&[], AC::Graph, name, &val);
@@ -893,43 +894,27 @@ pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), L
             anchor: "layout/layered",
         });
     }
-    set_if_absent(g, "rankdir", direction);
-    // port_constraints: free (default) or fixed_side.  fixed_side requires
-    // every edge endpoint to name a port side (compass point, optionally
-    // preceded by a record field); missing or malformed ports abort.
-    let port_mode = g
+    let port_mode_s = g
         .attr(&[], AC::Graph, "port_constraints")
         .unwrap_or("free")
         .to_ascii_lowercase();
-    if !matches!(port_mode.as_str(), "free" | "fixed_side") {
-        return Err(LayoutFailure::Aborted {
-            message: format!(
-                "layered port_constraints '{port_mode}' is not one of free, fixed_side"
-            )
+    let mode = PortMode::parse(&port_mode_s).ok_or_else(|| LayoutFailure::Aborted {
+        message: format!(
+            "layered port_constraints '{port_mode_s}' is not one of free, fixed_side, fixed_order, fixed_pos"
+        )
+        .into(),
+        anchor: "layout/layered",
+    })?;
+    let routing_s = g
+        .attr(&[], AC::Graph, "edge_routing")
+        .unwrap_or("orthogonal")
+        .to_ascii_lowercase();
+    let routing = Routing::parse(&routing_s).ok_or_else(|| LayoutFailure::Aborted {
+        message: format!("layered edge_routing '{routing_s}' is not one of spline, orthogonal")
             .into(),
-            anchor: "layout/layered",
-        });
-    }
-    if port_mode == "fixed_side" {
-        const SIDES: [&str; 8] = ["n", "ne", "e", "se", "s", "sw", "w", "nw"];
-        for (ei, e) in g.edges.iter().enumerate() {
-            for attr in ["tailport", "headport"] {
-                let raw = e.attrs.get(attr).unwrap_or("");
-                let side = raw.rsplit(':').next().unwrap_or("");
-                if raw.is_empty() || !SIDES.contains(&side.to_ascii_lowercase().as_str()) {
-                    let tail = g.node(e.tail).name.clone();
-                    let head = g.node(e.head).name.clone();
-                    return Err(LayoutFailure::Aborted {
-                        message: format!(
-                            "layered fixed_side: edge {ei} ({tail} -> {head}) needs a valid {attr} (compass side), got '{raw}'"
-                        )
-                        .into(),
-                        anchor: "layout/layered",
-                    });
-                }
-            }
-        }
-    }
+        anchor: "layout/layered",
+    })?;
+    set_if_absent(g, "rankdir", direction);
     let pt = crate::common::shape::POINTS_PER_INCH;
     for (option, dot_attr, dflt) in [
         ("spacing_node_node", "nodesep", 20.0),
@@ -941,7 +926,25 @@ pub(crate) fn layered_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), L
             .unwrap_or(dflt);
         set_if_absent(g, dot_attr, format!("{}", value / pt));
     }
-    dot_layout_entry(g, ctx)
+    // Snapshot tailport/headport for the layered port model and strip them
+    // during the dot pass (dot warns on ports that are not record fields);
+    // layered::apply reattaches endpoints to the resolved anchors.
+    let ends: Vec<(String, String)> = g
+        .edges
+        .iter()
+        .map(|e| {
+            (
+                e.attrs.get("tailport").unwrap_or("").to_string(),
+                e.attrs.get("headport").unwrap_or("").to_string(),
+            )
+        })
+        .collect();
+    for ei in 0..g.edges.len() {
+        g.set_edge_attr(&[], ei, "tailport", "");
+        g.set_edge_attr(&[], ei, "headport", "");
+    }
+    dot_layout_entry(g, ctx)?;
+    crate::layout::dot::layered::apply(g, mode, routing, &ends)
 }
 pub fn dot_layout_entry(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut st = DotState::new();

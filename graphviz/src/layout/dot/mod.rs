@@ -11,7 +11,6 @@ pub mod class2;
 pub mod cluster;
 #[cfg(feature = "layout-dot")]
 pub mod compound;
-#[cfg(feature = "layout-dot")]
 pub mod conc;
 #[cfg(feature = "layout-dot")]
 pub mod decomp;
@@ -21,6 +20,9 @@ pub mod dotinit;
 pub mod dotsplines;
 #[cfg(feature = "layout-dot")]
 pub mod flat;
+#[cfg(feature = "layout-dot")]
+#[cfg(feature = "layout-layered")]
+pub(crate) mod layered;
 #[cfg(feature = "layout-dot")]
 pub mod mincross;
 pub mod ns;

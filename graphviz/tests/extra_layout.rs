@@ -492,7 +492,8 @@ fn layered_engine_maps_direction_and_spacing() {
             "spacing_node_node",
             "spacing_layer_layer",
             "spacing_edge_node",
-            "port_constraints"
+            "port_constraints",
+            "edge_routing"
         ]
     );
     assert_eq!(alg.provider, "layout-layered");
@@ -506,32 +507,141 @@ fn layered_engine_maps_direction_and_spacing() {
 }
 
 #[cfg(feature = "layout-layered")]
+fn layered_run(source: &str, engine: Engine) -> graphviz::cgraph::model::Graph {
+    let mut g = parse_dot(source).expect("parse");
+    gvc::layout(&mut g, engine).expect("layout");
+    g
+}
+
+#[cfg(feature = "layout-layered")]
+fn layered_failure(source: &str) -> String {
+    let mut g = parse_dot(source).expect("parse");
+    match gvc::layout(&mut g, Engine::Layered).expect_err("rejected") {
+        gvc::LayoutFailure::Aborted { message, .. } => message.to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// First point of the first bezier of edge ei.
+#[cfg(feature = "layout-layered")]
+fn spline_start(g: &graphviz::cgraph::model::Graph, ei: usize) -> (f64, f64) {
+    g.layout.splines[ei].as_ref().expect("spline").list[0].list[0]
+}
+
+#[cfg(feature = "layout-layered")]
 #[test]
-fn layered_port_constraints_fixed_side_requires_edge_sides() {
-    let mut ok =
-        parse_dot("digraph L { port_constraints=fixed_side; a -> b [tailport=ne, headport=sw] }")
-            .unwrap();
-    gvc::layout(&mut ok, Engine::Layered).expect("named sides accepted");
-    let mut field = parse_dot(
-        r#"digraph L { port_constraints=fixed_side; a -> b [tailport="f0:n", headport="f1:s"] }"#,
-    )
-    .unwrap();
-    gvc::layout(&mut field, Engine::Layered).expect("record field + side accepted");
-    let msg = |source: &str| {
-        let mut g = parse_dot(source).unwrap();
-        match gvc::layout(&mut g, Engine::Layered).expect_err("rejected") {
-            gvc::LayoutFailure::Aborted { message, .. } => message.to_string(),
-            other => format!("{other:?}"),
+fn layered_port_constraints_fixed_side_and_fixed_order() {
+    // fixed_side: compass sides and declared ports.
+    let g = layered_run(
+        "digraph L { port_constraints=fixed_side; a -> b [tailport=ne, headport=sw] }",
+        Engine::Layered,
+    );
+    assert!(g.layout.splines[0].is_some());
+    let g2 = layered_run(
+        r#"digraph L { port_constraints=fixed_side; a [ports="p0:s"]; b [ports="p1:n"]; a -> b [tailport=p0, headport=p1] }"#,
+        Engine::Layered,
+    );
+    assert_ne!(spline_start(&g, 0), (0.0, 0.0));
+    let bb_a = g2.layout.node_geom[0].unwrap().bb;
+    let s0 = spline_start(&g2, 0);
+    assert!(
+        (s0.1 - bb_a.0.1).abs() < 1e-6,
+        "port on south side: {s0:?} {bb_a:?}"
+    );
+    let missing = layered_failure("digraph L { port_constraints=fixed_side; a -> b }");
+    assert!(missing.contains("needs a tailport"), "{missing}");
+    let bogus = layered_failure(
+        "digraph L { port_constraints=fixed_side; a -> b [tailport=n, headport=sideways] }",
+    );
+    assert!(bogus.contains("undeclared port 'sideways'"), "{bogus}");
+    let mode = layered_failure("digraph L { port_constraints=fixed_foo; a -> b }");
+    assert!(
+        mode.contains("not one of free, fixed_side, fixed_order, fixed_pos"),
+        "{mode}"
+    );
+
+    // fixed_order: declared ports on one side are spaced in declaration order
+    // regardless of which edge asks for them first.
+    let ord1 = layered_run(
+        r#"digraph L { port_constraints=fixed_order; edge_routing=spline; a [ports="p0:s p1:s"]; b; c; a -> b [tailport=p0]; a -> c [tailport=p1] }"#,
+        Engine::Layered,
+    );
+    let ord2 = layered_run(
+        r#"digraph L { port_constraints=fixed_order; edge_routing=spline; a [ports="p0:s p1:s"]; b; c; a -> b [tailport=p1]; a -> c [tailport=p0] }"#,
+        Engine::Layered,
+    );
+    let bb = ord1.layout.node_geom[0].unwrap().bb;
+    let (x_p0, x_p1) = (spline_start(&ord1, 0).0, spline_start(&ord1, 1).0);
+    assert!(x_p0 < x_p1, "declaration order p0 before p1: {x_p0} {x_p1}");
+    assert!((x_p1 - x_p0 - (bb.1.0 - bb.0.0) / 3.0).abs() < 1e-6);
+    for a in [&ord1, &ord2] {
+        for ei in 0..2 {
+            assert!((spline_start(a, ei).1 - bb.0.1).abs() < 1e-6);
         }
-    };
-    let missing = msg("digraph L { port_constraints=fixed_side; a -> b }");
-    assert!(missing.contains("needs a valid tailport"), "{missing}");
-    let bogus =
-        msg("digraph L { port_constraints=fixed_side; a -> b [tailport=n, headport=sideways] }");
-    assert!(bogus.contains("needs a valid headport"), "{bogus}");
-    let mode = msg("digraph L { port_constraints=fixed_order; a -> b }");
-    assert!(mode.contains("not one of free, fixed_side"), "{mode}");
-    // free keeps ports optional.
-    let mut free = parse_dot("digraph L { a -> b }").unwrap();
-    gvc::layout(&mut free, Engine::Layered).expect("free ports optional");
+    }
+    // p0 stays left of p1 even when edge 0 names p1.
+    let x_p1_swapped = spline_start(&ord2, 0).0;
+    let x_p0_swapped = spline_start(&ord2, 1).0;
+    assert!((x_p0_swapped - x_p0).abs() < 1e-6 && (x_p1_swapped - x_p1).abs() < 1e-6);
+    let undeclared = layered_failure(
+        r#"digraph L { port_constraints=fixed_order; a [ports="p0:s"]; a -> b [tailport=p0, headport=n] }"#,
+    );
+    assert!(
+        undeclared.contains("must name a declared port"),
+        "{undeclared}"
+    );
+    let no_side = layered_failure(
+        r#"digraph L { port_constraints=fixed_order; a [ports="p0"]; a -> b [tailport=p0] }"#,
+    );
+    assert!(no_side.contains("needs a side"), "{no_side}");
+}
+
+#[cfg(feature = "layout-layered")]
+#[test]
+fn layered_fixed_pos_and_orthogonal_routing() {
+    let g = layered_run(
+        r#"digraph L { port_constraints=fixed_pos; edge_routing=spline; a [ports="p0:s:0.25,0.0 p1:s:0.75,0.0"]; b [ports="q0:n:0.5,1.0"]; a -> b [tailport=p0, headport=q0]; a -> b [tailport=p1, headport=q0] }"#,
+        Engine::Layered,
+    );
+    let bb = g.layout.node_geom[0].unwrap().bb;
+    let w = bb.1.0 - bb.0.0;
+    let (s0, s1) = (spline_start(&g, 0), spline_start(&g, 1));
+    assert!((s0.0 - (bb.0.0 + 0.25 * w)).abs() < 1e-6, "{s0:?} {bb:?}");
+    assert!((s1.0 - (bb.0.0 + 0.75 * w)).abs() < 1e-6, "{s1:?}");
+    assert!((s0.1 - bb.0.1).abs() < 1e-6);
+    let no_pos = layered_failure(
+        r#"digraph L { port_constraints=fixed_pos; a [ports="p0:s"]; a -> b [tailport=p0] }"#,
+    );
+    assert!(no_pos.contains("needs a fixed x,y position"), "{no_pos}");
+    let bad_pos = layered_failure(
+        r#"digraph L { port_constraints=fixed_pos; a [ports="p0:s:1.5,0.0"]; a -> b [tailport=p0] }"#,
+    );
+    assert!(bad_pos.contains("invalid position"), "{bad_pos}");
+
+    // Orthogonal routing is the default: every segment of the produced
+    // cubic polyline is axis-aligned.
+    let ortho = layered_run(
+        "digraph L { a -> b; a -> c; b -> d; c -> d; a -> d }",
+        Engine::Layered,
+    );
+    assert!(ortho.layout.splines.len() >= 5);
+    for (ei, spl) in ortho.layout.splines.iter().enumerate() {
+        let Some(spl) = spl else { continue };
+        let list = &spl.list[0].list;
+        assert!(list.len() % 3 == 1, "edge {ei}: cubic point count");
+        let mut prev = list[0];
+        for p in list.iter().skip(3).step_by(3) {
+            let axis = (p.0 - prev.0).abs() < 1e-6 || (p.1 - prev.1).abs() < 1e-6;
+            assert!(
+                axis,
+                "edge {ei}: segment {prev:?} -> {p:?} is not orthogonal"
+            );
+            prev = *p;
+        }
+    }
+    let bad_routing = layered_failure("digraph L { edge_routing=diagonal; a -> b }");
+    assert!(
+        bad_routing.contains("not one of spline, orthogonal"),
+        "{bad_routing}"
+    );
 }
