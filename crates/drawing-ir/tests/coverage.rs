@@ -2629,3 +2629,143 @@ fn unified_pipeline_and_layers_are_encodable() {
     );
     check("pipeline-layers", b.module());
 }
+/// Fail-closed negative cases for the pipeline/layer dialects: stage
+/// boundaries, operand unions, required attrs and region counts are all
+/// enforced by the shared verifier, not by dialect-specific code.
+#[test]
+fn pipeline_layer_fail_closed_cases_are_rejected() {
+    fn assert_rejected(case: &str, module: Module, expected: &str) {
+        let errs = match verify_module(&module) {
+            Err(errs) => errs,
+            Ok(()) => panic!("{case}: expected rejection, got Ok"),
+        };
+        assert!(
+            errs.iter().any(|e| e.message.contains(expected)),
+            "{case}: expected '{expected}' in {errs:?}"
+        );
+        // Rejected IR must also refuse to encode (fail-closed at the boundary).
+        assert!(
+            encode_bitcode(&module).is_err(),
+            "{case}: encoding must fail for unverified IR"
+        );
+    }
+
+    // pipeline.normalize only consumes pipeline.document / pipeline.artifact /
+    // diagram.* sources; a layer.order source is outside the stage contract.
+    let mut b = B::new();
+    let order = b.emit(
+        Operation::new("layer.order")
+            .with_attr("id", Attr::str("o"))
+            .with_attr("order", vd(&[("kind", Attr::str("after"))])),
+        "layer.order",
+    );
+    let normalize = Operation::new("pipeline.normalize")
+        .with_operand(order, Type::new("layer.order"))
+        .with_attr("id", Attr::str("n"))
+        .with_attr("frontend", vd(&[("id", Attr::str("dot"))]))
+        .with_attr(
+            "rule",
+            vd(&[
+                ("name", Attr::str("x")),
+                ("source", Attr::str("dot")),
+                ("target", Attr::str("diagram")),
+            ]),
+        )
+        .with_attr("options", vd(&[("deterministic", Attr::bool(true))]))
+        .with_result(1, Type::new("pipeline.artifact"));
+    assert_rejected(
+        "normalize-source",
+        Module::new(vec![b.ops[0].clone(), normalize]),
+        "operand type !layer.order not allowed",
+    );
+
+    // layer.item references drawing primitives; a pipeline.artifact operand
+    // (neither parent nor item type) is rejected.
+    let mut b = B::new();
+    let artifact = b.emit(
+        Operation::new("pipeline.artifact")
+            .with_attr("id", Attr::str("a"))
+            .with_attr("artifact_kind", Attr::str("layout")),
+        "pipeline.artifact",
+    );
+    let item = Operation::new("layer.item")
+        .with_operand(artifact, Type::new("pipeline.artifact"))
+        .with_attr("id", Attr::str("i"))
+        .with_result(1, Type::new("layer.item"));
+    assert_rejected(
+        "item-operand",
+        Module::new(vec![b.ops[0].clone(), item]),
+        "operand type !pipeline.artifact not allowed",
+    );
+
+    // pipeline.document declares a stages region; dropping it is a schema error.
+    let doc = || {
+        Operation::new("pipeline.document")
+            .with_attr("id", Attr::str("d"))
+            .with_attr("frontend", vd(&[("id", Attr::str("dot"))]))
+            .with_attr("options", vd(&[("deterministic", Attr::bool(true))]))
+            .with_result(0, Type::new("pipeline.document"))
+    };
+    assert_rejected(
+        "document-region",
+        Module::new(vec![doc()]),
+        "expected at least 1 region",
+    );
+
+    // Required stage attrs (frontend) cannot be omitted.
+    let no_frontend = Operation::new("pipeline.document")
+        .with_attr("id", Attr::str("d"))
+        .with_attr("options", vd(&[("deterministic", Attr::bool(true))]))
+        .with_result(0, Type::new("pipeline.document"))
+        .with_region(vec![]);
+    assert_rejected(
+        "document-frontend",
+        Module::new(vec![no_frontend]),
+        "missing required attribute 'frontend'",
+    );
+
+    // pipeline.render always produces pipeline.artifact; any other result type
+    // breaks the stage contract.
+    let render = Operation::new("pipeline.render")
+        .with_attr("id", Attr::str("r"))
+        .with_attr("renderer", Attr::str("svg"))
+        .with_attr("format", Attr::str("svg"))
+        .with_attr("options", vd(&[("deterministic", Attr::bool(true))]))
+        .with_result(0, Type::new("layer.stack"));
+    assert_rejected(
+        "render-result",
+        Module::new(vec![render]),
+        "result type !layer.stack not allowed",
+    );
+
+    // layer.order requires its order attribute.
+    let bare_order = Operation::new("layer.order")
+        .with_attr("id", Attr::str("o"))
+        .with_result(0, Type::new("layer.order"));
+    assert_rejected(
+        "order-attr",
+        Module::new(vec![bare_order]),
+        "missing required attribute 'order'",
+    );
+
+    // layer.stack rejects unknown attrs outside discardable.*.
+    let mut b = B::new();
+    let stack = b.emit(
+        Operation::new("layer.stack")
+            .with_attr("id", Attr::str("s"))
+            .with_attr("stack", vd(&[("order", Attr::str("base"))]))
+            .with_attr("secret_note", Attr::str("private"))
+            .with_region(vec![]),
+        "layer.stack",
+    );
+    assert_rejected(
+        "stack-unknown-attr",
+        Module::new(vec![b.ops[0].clone()]),
+        "unknown attribute 'secret_note'",
+    );
+    let _ = stack;
+
+    // The same document with a *valid* frontend is accepted, proving the
+    // negative cases isolate the violation.
+    verify_module(&Module::new(vec![doc().with_region(vec![])])).expect("valid document verifies");
+}

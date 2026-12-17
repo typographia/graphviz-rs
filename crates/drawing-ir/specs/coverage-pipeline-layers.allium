@@ -132,3 +132,42 @@ rule LayerizeAndMaterializeBridgeLayers {
     ensures: coverage.deterministic = true
     ensures: coverage.test_ref = "drawing-ir:tests/coverage:unified_pipeline_and_layers_are_encodable"
 }
+
+rule StageTraitsPinSemantics {
+    when: coverage.case_name = "pipeline:traits"
+    requires: coverage.source_ref = "pipeline.td trait lists emitted into schema_gen OpInfo"
+    ensures: coverage.dialect = pipeline
+    ensures: coverage.ir_ops = "document=Symbol, stage=Terminator, normalize/lower=Pure, layout=Geometry, layerize/materialize=Scene, render/package=Effectful, artifact=Pure"
+    ensures: coverage.ir_attrs = "traits are schema data; reordering/rewriting passes read them without dialect-specific code"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:unified_pipeline_and_layers_are_encodable"
+}
+
+rule StageBoundariesAreFailClosed {
+    when: coverage.case_name = "pipeline:fail_closed"
+    requires: coverage.source_ref = "shared verifier rejects out-of-contract stage wiring"
+    ensures: coverage.dialect = pipeline
+    ensures: coverage.ir_ops = "normalize rejects layer.* source; render result type locked to pipeline.artifact; document requires stages region and frontend attr"
+    ensures: coverage.ir_attrs = "operand/result type unions, required attrs, region counts enforced; unverified IR refuses to encode"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:pipeline_layer_fail_closed_cases_are_rejected"
+}
+
+rule LayerOperandUnionsAreFailClosed {
+    when: coverage.case_name = "layer:fail_closed"
+    requires: coverage.source_ref = "layer.td operand unions + shared verifier unknown-attr check"
+    ensures: coverage.dialect = layer
+    ensures: coverage.ir_ops = "layer.item rejects non-drawing operand (pipeline.artifact); layer.order requires order attr; layer.stack rejects unknown attrs"
+    ensures: coverage.ir_attrs = "item union = draw./layout./diagram. types only; private metadata must go through discardable.* or declared OptionalAttr"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.deterministic = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:pipeline_layer_fail_closed_cases_are_rejected"
+}

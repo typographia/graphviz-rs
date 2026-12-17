@@ -32,6 +32,7 @@
 | `coverage.rs: penrose_content_is_encodable` | Penrose Domain/Substance/Style/optimize/shape/label/render 全套 |
 | `coverage.rs: paperdraw_content_is_encodable` | PaperDraw preference/plan/figure/table/reference/artist/proofread/install 全套 |
 | `coverage.rs: unified_pipeline_and_layers_are_encodable` | 统一流水线全链（document→normalize→lower→layout→layerize→materialize→render→package）+ 图层 stack/group/item/ref/order |
+| `coverage.rs: pipeline_layer_fail_closed_cases_are_rejected` | 流水线/图层 fail-closed 负面用例：normalize 拒绝 layer.* source、layer.item 拒绝 pipeline.* operand、缺 region/必需属性、render 结果类型锁定、未知属性、未验证 IR 拒绝编码 |
 
 运行：
 
@@ -184,7 +185,9 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
   PPTX package metadata/fidelity 七级。
 - coverage-pipeline-layers.allium：统一流水线阶段契约（document/normalize/lower/layout/
   layerize/materialize/render/package + artifact）、确定性选项、图层 stack/group/item/
-  ref/order 的可见性/继承/混合/z-order 契约、图层与 DrawIR 图元的引用正交性。
+  ref/order 的可见性/继承/混合/z-order 契约、图层与 DrawIR 图元的引用正交性；
+  另含 stage trait 语义（Symbol/Terminator/Pure/Geometry/Scene/Effectful）与
+  阶段边界/operand union 的 fail-closed 负面用例。
 
 验证命令（本地 allium CLI 已安装；CI/脚本无该工具时跳过并打印提示）：
 
