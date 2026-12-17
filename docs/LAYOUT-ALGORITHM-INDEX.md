@@ -29,7 +29,8 @@ graphviz-rs 移植所对应的参考版本。
   - sfdp：多尺度，面向大图。
   - twopi：径向。
   - circo：环形。
-  - osage、patchwork：树图。
+  - osage：递归排布 cluster，再把各 cluster 的矩形按网格装箱。
+  - patchwork：squarified 树图。
   - nop：不布局，只做路由。
 - **边路由**：spline、line、polyline、ortho、curved 五种样式的曲线或正交线路由，并支持 ports（罗盘方向）。
 - **标签**：record 与 HTML 标签，内置文字度量，自动换行，边上的 xlabel、headlabel、taillabel。
@@ -44,7 +45,8 @@ graphviz-rs 移植所对应的参考版本。
 | 力导向 / 应力 | neato、fdp | 无 | Force、Stress | 无 | 无 |
 | 大图多尺度 | sfdp | 无 | 无 | 无 | 无 |
 | 径向 / 环形 | twopi、circo | 无 | Radial | 无 | 无 |
-| 树图 | osage、patchwork | 无 | 无（Rectangle Packing 是装箱，不是树图） | 无 | 无 |
+| 树图 | patchwork | 无 | 无（Rectangle Packing 是装箱，不是树图） | 无 | 无 |
+| cluster 装箱 | osage | 无专门处理 | Rectangle Packing（按节点装箱） | 无 | 无 |
 | 树布局 | dot | 有 | MR Tree | 有 | 无 |
 | 其他布局 | nop | 无 | Fixed、Box、Random、SPOrE ×2、Rectangle Packing | 无 | 无 |
 | 曲线边 | spline、curved | 无，仅折线 | 无，折线或正交 | 有贝塞尔曲线 | 结果只记录点列 |
