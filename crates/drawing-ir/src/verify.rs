@@ -1,7 +1,7 @@
 //! Structural + TableGen-schema verifier for Drawing IR.
 
 use crate::model::{Attr, Module, Operation, Type, ValueId};
-use crate::schema_gen::{self, AttrInfo, AttrTypeInfo, KeyInfo, OpInfo, PortInfo};
+use crate::schema_gen::{self, AttrInfo, AttrTypeInfo, KeyInfo, OpInfo, PortInfo, Shape};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -226,16 +226,22 @@ fn check_ports(
 fn check_attr_value(key: &str, value: &Attr, spec: &AttrInfo, errors: &mut Vec<VerifyError>) {
     let kind = spec.kind;
     if let Some(t) = schema_gen::attr_type(kind) {
-        if !t.values.is_empty() {
-            check_enum(key, value, t, errors);
-            check_finite(key, value, errors);
-            return;
+        match t.shape {
+            Shape::Enum => {
+                check_enum(key, value, t, errors);
+                check_finite(key, value, errors);
+            }
+            Shape::Struct => check_struct(key, value, t, errors),
+            // plain Attr: no schema beyond the primitive kind below
+            Shape::Opaque => return check_attr_primitive(key, value, kind, errors),
         }
-        if !t.keys.is_empty() {
-            check_struct(key, value, t, errors);
-            return;
-        }
+        return;
     }
+    check_attr_primitive(key, value, kind, errors)
+}
+
+/// Primitive kind check shared by opaque attrs and undeclared kinds.
+fn check_attr_primitive(key: &str, value: &Attr, kind: &str, errors: &mut Vec<VerifyError>) {
     let ok = match kind {
         "str" => matches!(value, Attr::Str(_)),
         "bytes" => matches!(value, Attr::Bytes(_)),
@@ -255,7 +261,7 @@ fn check_attr_value(key: &str, value: &Attr, spec: &AttrInfo, errors: &mut Vec<V
     if !ok {
         errors.push(err(&format!(
             "attribute '{key}' expects {}, got {value:?}",
-            spec.kind
+            kind
         )));
     }
     check_finite(key, value, errors);

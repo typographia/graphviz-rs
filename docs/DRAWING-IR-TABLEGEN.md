@@ -70,8 +70,8 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
   --out crates/drawing-ir/src/schema_gen.rs --check
 ```
 
-当前生成规模：**98 ops / 95 named types / 126 named attrs**，schema hash
-`0x9d730352`（改写 `.td` 后 hash 与生成物都会更新）。
+当前生成规模：**98 ops / 95 named types / 140 named attrs**，schema hash
+`0x4b49c125`（改写 `.td` 后 hash 与生成物都会更新）。
 
 ## 3. 方言与 lowering 契约
 
@@ -119,8 +119,12 @@ verifier 校验。verifier 是 fail-closed 的：
   非有限浮点（递归到数组/字典内部）均报错；
 - **键 schema**：`StructAttr` 声明了键的结构化属性必须是字典，只允许声明的键，
   必需键必须存在，键值种类必须匹配（键也可用 `EnumAttr` 命名，如
-  `fidelity.level`）；`open = 1` 的结构体允许额外键；
+  `fidelity.level`、`spline.kind`）；`open = 1` 的结构体允许额外键，但已声明的
+  键仍然校验种类；
 - **枚举**：封闭的 `EnumAttr` 拒绝未声明的值，开放枚举只记录已知值；
+- **三态形状**：每个命名属性恰好是 `Opaque`（普通 `Attr`，只校验基础种类）、
+  `Enum` 或 `Struct` 之一。`EnumAttr`/`StructAttr` 即使没有声明任何值/键也是
+  严格的，不会退回宽松字典；
 - **op 级 verifier**：声明了 `hasVerifier` 的 op（当前 27 个携带 id 引用的 op）
   会运行额外检查：id 引用不能指向 op 自身；`diagram.edge` 的 operand 与
   `source_id`/`target_id` 两套表示必须指向同一元素。
@@ -131,8 +135,8 @@ verifier 校验。verifier 是 fail-closed 的：
 |---|---|
 | 每个 op 重复书写 `id`/`provenance`/`metadata`/`z`/`layer` 等属性 | `attrs.td` 的 `Fragment<dag>`（`arg_id`、`arg_provenance`、`arg_parent_id` …），op 用 `!con(arg_id.args, (ins …), arg_provenance.args)` 组合（88 个 op、242 处引用） |
 | 端口逐个枚举类型成员 | `types.td` 的 `TypeGroup`：`DiagramContentTypes`、`LayoutContentTypes`、`DrawContentTypes`、`LayerContentTypes` 等；pipeline 每个阶段的 source 是一个类型组，不再有七份各自漂移的手写列表 |
-| 结构化属性只有名字 | `StructAttr` 键 schema，由生成器输出 `KeyInfo` 并被 verifier 执行 |
-| 字符串充当枚举 | `EnumAttr`（封闭或开放） |
+| 结构化属性只有名字 | `StructAttr` 键 schema，由生成器输出 `KeyInfo` 并被 verifier 执行；字段集由 IR 规范固定的记录用封闭结构体（43 个），字段会随前端扩展的用开放结构体（36 个，已知键仍有类型） |
+| 字符串充当枚举 | `EnumAttr`（封闭或开放）：共享词汇（`direction`、`visibility`、`spline_kind`、`text_kind`…）与逐 op 的 `*kind`（`diagram.document.kind`、`opm.thing.kind`、`sysml.view.view_kind`…）都在各自 dialect 的 `.td` 里命名；词汇由标准固定的封闭，由前端扩展的开放 |
 | 容器层级用 operand 回边 | 统一为 `*_id` 弱引用片段（`arg_page_id`/`arg_parent_id`/`arg_owner_id`/`arg_document_id`） |
 
 ## 4. 统一 IR 与既有项目对齐

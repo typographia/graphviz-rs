@@ -1,4 +1,4 @@
-use drawing_ir::schema_gen;
+use drawing_ir::schema_gen::{self, Shape};
 use drawing_ir::{
     Attr, Module, Operation, Type, decode_bitcode, encode_bitcode, parse_generic, print_generic,
     semantic_hash, verify_module,
@@ -454,6 +454,80 @@ fn enum_attrs_reject_undeclared_values() {
         .expect("open enum accepts values beyond the documented ones");
 }
 
+/// An open struct still type-checks the keys it declares while accepting
+/// unknown ones; per-op `*kind` attrs are enums like the shared kinds.
+#[test]
+fn open_structs_type_known_keys_and_per_op_kinds_are_enums() {
+    let styled = |style: Attr| {
+        Operation::new("diagram.node")
+            .with_attr("id", Attr::str("n"))
+            .with_attr("label", Attr::str("n"))
+            .with_attr("style", style)
+            .with_result(0, Type::new("diagram.node"))
+    };
+    verify_module(&Module::new(vec![styled(Attr::dict([
+        ("opacity", Attr::float(0.5)),
+        ("stroke", Attr::str("#111")),
+        ("data-dialect-flag", Attr::int(1)),
+    ]))]))
+    .expect("open struct: declared keys typed, unknown key accepted");
+    rejected(
+        &Module::new(vec![styled(Attr::dict([("opacity", Attr::str("50%"))]))]),
+        "attribute 'style' key 'opacity' expects f64, got Str(\"50%\")",
+    );
+
+    let thing = |kind: &str| {
+        Operation::new("opm.thing")
+            .with_attr("id", Attr::str("t"))
+            .with_attr("name", Attr::str("T"))
+            .with_attr("kind", Attr::str(kind))
+            .with_result(0, Type::new("opm.thing"))
+    };
+    verify_module(&Module::new(vec![thing("process")])).expect("declared OPM thing kind");
+    rejected(
+        &Module::new(vec![thing("widget")]),
+        "attribute 'kind' value 'widget' is not a declared opm.thing.kind (declared: object, process)",
+    );
+    rejected(
+        &Module::new(vec![thing("object").with_attr("kind", Attr::int(1))]),
+        "attribute 'kind' expects opm.thing.kind (string enum), got Int(1)",
+    );
+
+    let usage = Operation::new("sysml.usage")
+        .with_attr("id", Attr::str("u"))
+        .with_attr("name", Attr::str("u"))
+        .with_attr("kind", Attr::str("front-end-specific"))
+        .with_result(0, Type::new("sysml.usage"));
+    verify_module(&Module::new(vec![usage])).expect("open per-op enum");
+
+    // A closed record rejects a misspelled key; a required key must be present.
+    let crop = |policy: Option<&str>| {
+        let dict = match policy {
+            Some(p) => Attr::dict([("policy", Attr::str(p))]),
+            None => Attr::dict([]),
+        };
+        Operation::new("draw.image")
+            .with_attr("id", Attr::str("i"))
+            .with_attr("source", Attr::str("a.png"))
+            .with_attr(
+                "bbox",
+                Attr::dict([
+                    ("x", Attr::float(0.0)),
+                    ("y", Attr::float(0.0)),
+                    ("w", Attr::float(1.0)),
+                    ("h", Attr::float(1.0)),
+                ]),
+            )
+            .with_attr("crop_policy", dict)
+            .with_result(0, Type::new("draw.image"))
+    };
+    verify_module(&Module::new(vec![crop(Some("no-crop"))])).expect("declared crop policy");
+    rejected(
+        &Module::new(vec![crop(None)]),
+        "attribute 'crop_policy' is missing required key 'policy' of crop_policy",
+    );
+}
+
 /// Ops with `hasVerifier` run op-level checks: no id reference may point at
 /// the op itself, and diagram.edge's two endpoint representations must agree.
 #[test]
@@ -509,10 +583,12 @@ fn op_verifiers_reject_self_reference_and_endpoint_disagreement() {
 
 /// Every op with an id-reference attr declares `hasVerifier` (so the
 /// self-reference check covers it), and every op with `hasVerifier` has an
-/// id reference.  Structured attrs without a key schema may only shrink in
-/// number: the ceiling below is a ratchet, lower it as schemas are added.
+/// id reference.  Every attr kind is then classified exactly once: a
+/// primitive, a reviewed opaque kind, or a declared Enum / Struct schema.
+/// A new structured attr must join the schema tables or this list, so
+/// staying opaque is always a deliberate decision.
 #[test]
-fn verifier_declarations_are_consistent_and_key_schemas_ratchet() {
+fn verifier_declarations_are_consistent_and_every_attr_is_classified() {
     for op in schema_gen::OPS {
         let has_id_ref = op
             .attrs
@@ -524,29 +600,82 @@ fn verifier_declarations_are_consistent_and_key_schemas_ratchet() {
             op.name
         );
     }
-    let primitive = [
-        "str", "bytes", "i64", "f64", "bool", "unit", "type", "string", "any",
+    let primitive = ["str", "bytes", "i64", "f64", "bool", "unit", "type"];
+    // Deliberately opaque: plain strings (qualified_name, penrose_selector) or
+    // metadata families whose dict shape no test exercises, so no schema is
+    // asserted for them yet.
+    let opaque = [
+        "activity",
+        "annotation",
+        "architecture",
+        "category",
+        "class_member",
+        "color",
+        "diagnostic",
+        "ebnf",
+        "entity",
+        "gitgraph",
+        "gradient",
+        "image_resource",
+        "journey",
+        "note",
+        "opm_attributes",
+        "opm_kind",
+        "opm_sentence",
+        "opm_state_marker",
+        "packet",
+        "penrose_selector",
+        "pipeline_stage",
+        "qualified_name",
+        "regex",
+        "requirement",
+        "screen",
+        "state",
+        "text_run",
+        "timeline",
+        "timing",
+        "upgrade",
     ];
-    let unschemaed: Vec<&str> = schema_gen::ATTRS
-        .iter()
-        .filter(|a| a.keys.is_empty() && a.values.is_empty() && !primitive.contains(&a.name))
-        .map(|a| a.name)
-        .collect();
-    let with_schema = schema_gen::ATTRS
-        .iter()
-        .filter(|a| !a.keys.is_empty() || !a.values.is_empty())
-        .count();
-    eprintln!(
-        "RATCHET unschemaed={} with_schema={with_schema}",
-        unschemaed.len()
+    let mut unclassified = Vec::new();
+    let mut schema_count = 0;
+    for a in schema_gen::ATTRS {
+        match a.shape {
+            Shape::Enum => {
+                schema_count += 1;
+                assert!(
+                    a.open || !a.values.is_empty(),
+                    "{}: a closed enum must declare its values",
+                    a.name
+                );
+                assert!(
+                    !a.open || !a.values.is_empty(),
+                    "{}: an open enum must still document its known values",
+                    a.name
+                );
+            }
+            Shape::Struct => {
+                schema_count += 1;
+                assert!(
+                    !a.keys.is_empty(),
+                    "{}: StructAttr must declare at least one key",
+                    a.name
+                );
+                assert!(
+                    a.keys.iter().any(|k| k.required) || a.open || a.keys.len() > 1,
+                    "{}: a closed record with a single optional key should be an enum or open",
+                    a.name
+                );
+            }
+            Shape::Opaque if primitive.contains(&a.name) || opaque.contains(&a.name) => {}
+            _ => unclassified.push(a.name),
+        }
+    }
+    assert!(
+        unclassified.is_empty(),
+        "attr kinds that are neither primitive, reviewed opaque nor schema'd: {unclassified:?}"
     );
     assert!(
-        unschemaed.len() <= 97,
-        "structured attrs without a key schema grew to {}: {unschemaed:?}",
-        unschemaed.len()
-    );
-    assert!(
-        with_schema >= 23,
-        "only {with_schema} attrs declare a key schema or enum values"
+        schema_count >= 100,
+        "only {schema_count} attr kinds declare an enum or struct schema"
     );
 }

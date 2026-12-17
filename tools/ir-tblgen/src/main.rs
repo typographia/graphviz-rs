@@ -183,6 +183,10 @@ struct AttrType {
     summary: String,
     values: Vec<String>,
     open: bool,
+    /// Some("enum") for EnumAttr, Some("struct") for StructAttr, None for
+    /// plain Attr (opaque).  Recorded separately from the value/key lists so
+    /// an EnumAttr or StructAttr with no entries stays strict.
+    shape: Option<&'static str>,
     keys: Vec<(String, String, bool)>,
 }
 
@@ -327,11 +331,19 @@ fn parse_schema(json: &str) -> Result<Schema, String> {
                 keys.push((name, kind, required));
             }
         }
+        let shape = if rec.contains_key("enumValues") {
+            Some("Enum")
+        } else if rec.contains_key("keySchema") {
+            Some("Struct")
+        } else {
+            None
+        };
         attrs.push(AttrType {
             name: an.to_string(),
             summary,
             values,
             open: flag("openWorld"),
+            shape,
             keys,
         });
     }
@@ -706,6 +718,15 @@ pub struct KeyInfo {
     pub required: bool,
 }
 
+/// How a named attr's values are shaped.  `Opaque` attrs are plain `Attr`
+/// definitions: the verifier only checks the primitive kind, if any.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Opaque,
+    Enum,
+    Struct,
+}
+
 #[rustfmt::skip]
 #[derive(Debug, Clone, Copy)]
 pub struct AttrTypeInfo {
@@ -715,6 +736,8 @@ pub struct AttrTypeInfo {
     pub values: &'static [&'static str],
     /// Open enums accept undeclared values; open structs accept undeclared keys.
     pub open: bool,
+    /// Enum / Struct for EnumAttr / StructAttr, Opaque for plain Attr.
+    pub shape: Shape,
     /// Declared key schema for StructAttr; empty when undeclared.
     pub keys: &'static [KeyInfo],
 }
@@ -769,11 +792,12 @@ pub struct AttrTypeInfo {
         };
         let _ = writeln!(
             out,
-            "    AttrTypeInfo {{ name: {}, summary: {}, values: &[{}], open: {}, keys: {} }},",
+            "    AttrTypeInfo {{ name: {}, summary: {}, values: &[{}], open: {}, shape: Shape::{}, keys: {} }},",
             rstr(&a.name),
             rstr(&a.summary),
             values,
             a.open,
+            a.shape.unwrap_or("Opaque"),
             keys
         );
     }

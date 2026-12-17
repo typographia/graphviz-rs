@@ -15,12 +15,16 @@ def SysmlPackageOp : Op<SysmlDialect, "package", [Symbol]> {
   let results = (outs SysmlPackageType:$result);
 }
 
+def DefinitionKindAttr : EnumAttr<"sysml.definition.kind", ["part_def", "item_def", "action_def", "port_def", "attribute_def", "package", "requirement"], open = 1> {
+  let summary = "SysML definition kind (open)";
+}
+
 def SysmlDefinitionOp : Op<SysmlDialect, "definition", [Symbol]> {
   let arguments = !con(
                        (ins Optional<SysmlPackageType>:$package),
                        arg_id.args,
                        (ins StrAttr:$name,
-                            StrAttr:$kind,
+                            DefinitionKindAttr:$kind,
                             OptionalAttr<QualifiedNameAttr>:$qualified_name,
                             OptionalAttr<VisibilityAttr>:$visibility,
                             OptionalAttr<BoolAttr>:$is_abstract,
@@ -39,12 +43,16 @@ def SysmlDefinitionOp : Op<SysmlDialect, "definition", [Symbol]> {
   let results = (outs SysmlDefinitionType:$result);
 }
 
+def UsageKindAttr : EnumAttr<"sysml.usage.kind", ["part_usage", "item_usage", "action_usage", "port_usage", "connection", "allocation"], open = 1> {
+  let summary = "SysML usage kind (open)";
+}
+
 def SysmlUsageOp : Op<SysmlDialect, "usage", [Symbol]> {
   let arguments = !con(
                        (ins Optional<SysmlDefinitionType>:$type),
                        arg_id.args,
                        (ins StrAttr:$name,
-                            StrAttr:$kind,
+                            UsageKindAttr:$kind,
                             OptionalAttr<StrAttr>:$type_ref),
                        arg_owner_id.args,
                        (ins OptionalAttr<VisibilityAttr>:$visibility,
@@ -62,12 +70,16 @@ def SysmlUsageOp : Op<SysmlDialect, "usage", [Symbol]> {
   let hasVerifier = 1;
 }
 
+def FeatureKindAttr : EnumAttr<"sysml.feature.kind", ["attribute", "reference", "enumeration", "literal"], open = 1> {
+  let summary = "SysML feature kind (open)";
+}
+
 def SysmlFeatureOp : Op<SysmlDialect, "feature"> {
   let arguments = !con(
                        arg_owner_id.args,
                        arg_id.args,
                        (ins StrAttr:$name,
-                            StrAttr:$kind,
+                            FeatureKindAttr:$kind,
                             OptionalAttr<StrAttr>:$type_ref,
                             OptionalAttr<MultiplicityAttr>:$multiplicity,
                             OptionalAttr<DirectionAttr>:$direction,
@@ -93,12 +105,16 @@ def SysmlPortOp : Op<SysmlDialect, "port"> {
   let hasVerifier = 1;
 }
 
+def ConnectionKindAttr : EnumAttr<"sysml.connection.kind", ["connection", "interface", "flow", "allocation"], open = 1> {
+  let summary = "SysML connection kind (open)";
+}
+
 def SysmlConnectionOp : Op<SysmlDialect, "connection", [Effectful]> {
   let arguments = !con(
                        (ins Optional<AnyOf<SysmlFeatureLikeTypes.types>>:$source,
                             Optional<AnyOf<SysmlFeatureLikeTypes.types>>:$target),
                        arg_id.args,
-                       (ins StrAttr:$kind,
+                       (ins ConnectionKindAttr:$kind,
                             OptionalAttr<StrAttr>:$source_port,
                             OptionalAttr<StrAttr>:$target_port,
                             OptionalAttr<StrAttr>:$interface_def,
@@ -179,12 +195,16 @@ def SysmlTransitionOp : Op<SysmlDialect, "transition", [Effectful]> {
   let results = (outs SysmlTransitionType:$result);
 }
 
+def ViewKindAttr : EnumAttr<"sysml.view.view_kind", ["BDD", "IBD", "state", "activity", "requirement", "parametric", "sequence", "use_case", "timing"], open = 1> {
+  let summary = "SysML view kind (open)";
+}
+
 def SysmlViewOp : Op<SysmlDialect, "view", [Symbol]> {
   let arguments = !con(
                        (ins Optional<SysmlPackageType>:$package),
                        arg_id.args,
                        (ins StrAttr:$name,
-                            StrAttr:$view_kind,
+                            ViewKindAttr:$view_kind,
                             OptionalAttr<StrAttr>:$frame,
                             OptionalAttr<StrAttr>:$exposes,
                             OptionalAttr<StrAttr>:$projection,

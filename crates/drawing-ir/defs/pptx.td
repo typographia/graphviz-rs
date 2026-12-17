@@ -43,20 +43,28 @@ def PptxLayoutOp : Op<PptxDialect, "layout", [Presentation]> {
   let hasVerifier = 1;
 }
 
+def PlaceholderKindAttr : EnumAttr<"pptx.placeholder.kind", ["title", "body", "subtitle", "ctrTitle", "pic", "obj"], open = 1> {
+  let summary = "slide placeholder kind (open)";
+}
+
 def PptxPlaceholderOp : Op<PptxDialect, "placeholder", [Presentation]> {
   let arguments = !con(
                        arg_id.args,
-                       (ins StrAttr:$kind,
+                       (ins PlaceholderKindAttr:$kind,
                             BoxAttr:$bounds,
                             OptionalAttr<StrAttr>:$binding,
                             OptionalAttr<StrAttr>:$carrier));
   let results = (outs PptxPlaceholderType:$result);
 }
 
+def NativeObjectKindAttr : EnumAttr<"pptx.native_object.kind", ["chart", "table", "formula"], open = 1> {
+  let summary = "kind of object preserved as native DrawingML (open)";
+}
+
 def PptxNativeObjectOp : Op<PptxDialect, "native_object", [Presentation, Effectful]> {
   let arguments = !con(
                        arg_id.args,
-                       (ins StrAttr:$kind,
+                       (ins NativeObjectKindAttr:$kind,
                             OptionalAttr<NativeDataRefAttr>:$data_ref),
                        arg_fidelity.args,
                        (ins OptionalAttr<FallbackHashAttr>:$fallback_hash,
@@ -110,7 +118,7 @@ def PptxMediaOp : Op<PptxDialect, "media", [Presentation, Effectful]> {
   let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$slide_id,
-                            StrAttr:$media_kind,
+                            MediaKindAttr:$media_kind,
                             StrAttr:$source,
                             OptionalAttr<StrAttr>:$poster,
                             OptionalAttr<MotionAttr>:$narration,

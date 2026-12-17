@@ -121,11 +121,31 @@ rule KeySchemasAndEnumsAreEnforced {
     requires: coverage.source_ref = "defs/base.td StructAttr + EnumAttr, schema_gen::attr_type, verify.rs check_struct/check_enum"
     ensures: coverage.dialect = pipeline
     ensures: coverage.ir_ops = "structured attrs with a declared key schema must be dictionaries of declared keys with required keys present; closed enums reject undeclared values"
-    ensures: coverage.ir_attrs = "pipeline_options keys deterministic/diagnostics, frontend, lowering_rule, layer/blend/compositing, fidelity.level enum, media_kind, structure_mode, package_kind open"
+    ensures: coverage.ir_attrs = "pipeline_options keys deterministic/diagnostics, frontend, lowering_rule, layer/blend/compositing, fidelity.level enum, media_kind, structure_mode, package_kind open, open structs type their known keys, per-op *kind enums"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
     ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:structured_attrs_enforce_their_key_schema"
+}
+
+rule AttrKindsAreClassified {
+    when: coverage.case_name = "core:attr_classification"
+    requires: coverage.source_ref = "defs/*.td EnumAttr/StructAttr/Attr, schema_gen::ATTRS shape, tests/roundtrip.rs opaque list"
+    ensures: coverage.dialect = pipeline
+    ensures: coverage.ir_ops = "every named attr kind is exactly one of a primitive, a reviewed opaque kind, a declared Enum or a declared Struct"
+    ensures: coverage.ir_attrs = "43 closed structs, 36 open structs, 7 closed enums, 18 open enums, 30 deliberately opaque structured attrs; closed enums declare values, StructAttrs declare keys"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:verifier_declarations_are_consistent_and_every_attr_is_classified"
+}
+
+rule OpenStructsTypeKnownKeys {
+    when: coverage.case_name = "core:open_structs"
+    requires: coverage.source_ref = "verify.rs check_struct/check_key_value, dialect *.td per-op *kind EnumAttrs"
+    ensures: coverage.dialect = diagram
+    ensures: coverage.ir_ops = "opm.thing.kind is a closed per-op enum; sysml.usage.kind is an open per-op enum; draw.image.crop_policy requires its policy key"
+    ensures: coverage.ir_attrs = "open structs type their declared keys and accept undeclared ones; per-op *kind attrs are EnumAttrs, not free strings"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:open_structs_type_known_keys_and_per_op_kinds_are_enums"
 }
 
 rule OpLevelVerifiersGuardIdReferences {
@@ -133,7 +153,7 @@ rule OpLevelVerifiersGuardIdReferences {
     requires: coverage.source_ref = "defs/*.td hasVerifier + verify.rs verify_op_hooks"
     ensures: coverage.dialect = diagram
     ensures: coverage.ir_ops = "ops carrying id references declare hasVerifier; an id reference never targets its own op; diagram.edge operand and source_id/target_id agree"
-    ensures: coverage.ir_attrs = "hasVerifier declared exactly on ops with *_id attrs; attrs without key schema may only decrease in number (ratchet)"
+    ensures: coverage.ir_attrs = "hasVerifier declared exactly on ops with *_id attrs; hasVerifier declared exactly on ops with *_id attrs"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true

@@ -2,11 +2,15 @@
 // Shared semantic model for OPM/SysML designer (~/src.opm): OPM things,
 // states, structural/procedural links with modifiers, OPD views and OPL text.
 
+def OpmThingKindAttr : EnumAttr<"opm.thing.kind", ["object", "process"]> {
+  let summary = "OPM thing kind (closed: OPM defines exactly these two)";
+}
+
 def OpmThingOp : Op<OpmDialect, "thing", [Symbol]> {
   let arguments = !con(
                        arg_id.args,
                        (ins StrAttr:$name,
-                            StrAttr:$kind,
+                            OpmThingKindAttr:$kind,
                             OptionalAttr<StrAttr>:$essence,
                             OptionalAttr<StrAttr>:$affiliation,
                             OptionalAttr<StrAttr>:$perseverance,
@@ -34,6 +38,10 @@ def OpmStateOp : Op<OpmDialect, "state", [Symbol]> {
   let hasVerifier = 1;
 }
 
+def OpmLinkKindAttr : EnumAttr<"opm.link.kind", ["agent", "instrument", "event", "consumption", "result", "effect"], open = 1> {
+  let summary = "OPM transformation link kind (open)";
+}
+
 def OpmLinkOp : Op<OpmDialect, "link", [Effectful]> {
   let arguments = !con(
                        (ins Optional<OpmThingType>:$source,
@@ -41,7 +49,7 @@ def OpmLinkOp : Op<OpmDialect, "link", [Effectful]> {
                             Optional<OpmStateType>:$source_state_operand,
                             Optional<OpmStateType>:$target_state_operand),
                        arg_id.args,
-                       (ins StrAttr:$kind,
+                       (ins OpmLinkKindAttr:$kind,
                             OptionalAttr<StrAttr>:$source_state,
                             OptionalAttr<StrAttr>:$target_state,
                             OptionalAttr<StrAttr>:$cardinality,

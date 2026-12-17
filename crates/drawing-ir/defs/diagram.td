@@ -1,9 +1,13 @@
 // DiagramIR / GraphIR: semantic drawing model produced by frontends.
 // Frontends: DOT/GV, Mermaid, PlantUML, D2, PPTX/DrawingML import, etc.
 
+def DocumentKindAttr : EnumAttr<"diagram.document.kind", ["dot", "d2", "mermaid", "plantuml"], open = 1> {
+  let summary = "source notation of a diagram document (frontend id; open)";
+}
+
 def DiagramDocumentOp : Op<DiagramDialect, "document", [Symbol]> {
   let arguments = !con(
-                       (ins StrAttr:$kind,
+                       (ins DocumentKindAttr:$kind,
                             OptionalAttr<StrAttr>:$name,
                             OptionalAttr<StrAttr>:$source_frontend),
                        arg_provenance.args,
@@ -111,8 +115,12 @@ def DiagramEdgeOp : Op<DiagramDialect, "edge", [Geometry]> {
   let hasVerifier = 1;
 }
 
+def ExtensionKindAttr : EnumAttr<"diagram.extension.kind", ["d2.image", "d2.sql_table", "d2.class", "d2.sequence"], open = 1> {
+  let summary = "frontend-specific extension kind (open)";
+}
+
 def DiagramExtensionOp : Op<DiagramDialect, "extension", [Geometry]> {
-  let arguments = !con((ins StrAttr:$kind, OptionalAttr<PayloadAttr>:$payload), arg_provenance.args);
+  let arguments = !con((ins ExtensionKindAttr:$kind, OptionalAttr<PayloadAttr>:$payload), arg_provenance.args);
   let results = (outs DiagramExtensionType:$result);
 }
 
@@ -131,11 +139,15 @@ def DiagramTextOp : Op<DiagramDialect, "text", [Geometry]> {
   let hasVerifier = 1;
 }
 
+def ChartKindAttr : EnumAttr<"diagram.chart.chart_kind", ["pie", "xy", "quadrant", "gantt", "timeline", "sankey", "radar", "treemap", "journey", "git", "bar", "Chronology", "Chart", "Pie"], open = 1> {
+  let summary = "chart kind (open)";
+}
+
 def DiagramChartOp : Op<DiagramDialect, "chart", [Geometry]> {
   let arguments = !con(
                        arg_page_id.args,
                        arg_id.args,
-                       (ins StrAttr:$chart_kind,
+                       (ins ChartKindAttr:$chart_kind,
                             ChartAttr:$chart,
                             OptionalAttr<StrAttr>:$title,
                             OptionalAttr<StrAttr>:$style),

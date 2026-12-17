@@ -6,62 +6,62 @@ def F64Attr : Attr<"f64"> { let summary = "IEEE-754 binary64"; }
 def UnitAttr : Attr<"unit"> { let summary = "unit marker"; }
 
 // Structured drawing/PPT attributes.
-def GeometryAttr : Attr<"geometry"> { let summary = "node/item geometry (bbox, shape, record rects, polygon)"; }
+def GeometryAttr : StructAttr<"geometry", [(key "fillcolor", "str", 0), (key "height", "f64", 0), (key "preset", "str", 0), (key "rankdir", "str", 0), (key "record_rects", "list", 0), (key "rects", "list", 0), (key "shape", "str", 0), (key "style", "str", 0), (key "width", "f64", 0), (key "x", "f64", 0), (key "y", "f64", 0)], open = 1> { let summary = "node/item geometry (bbox, shape, record rects, polygon)"; }
 def PointAttr : StructAttr<"point", [(key "x", "f64", 1), (key "y", "f64", 1)]> { let summary = "2D point (x,y) in logical units"; }
 def SizeAttr : StructAttr<"size", [(key "width", "f64", 1), (key "height", "f64", 1)]> { let summary = "width/height in logical units"; }
 def BoxAttr : StructAttr<"box", [(key "x", "f64", 1), (key "y", "f64", 1), (key "w", "f64", 1), (key "h", "f64", 1)]> { let summary = "axis-aligned bounding box (x, y, w, h)"; }
-def TransformAttr : Attr<"transform"> { let summary = "affine transform (translate/rotate/scale/mirror)"; }
-def CanvasAttr : StructAttr<"canvas", [(key "width", "f64", 1), (key "height", "f64", 1), (key "unit", "str", 1), (key "dpi", "f64", 0)], open = 1> { let summary = "viewBox + physical size + unit (px/pt/emu); open: frontends may add viewBox/page attributes"; }
+def TransformAttr : StructAttr<"transform", [(key "mirror", "bool", 0), (key "rotate", "f64", 0)], open = 1> { let summary = "affine transform (translate/rotate/scale/mirror)"; }
+def CanvasAttr : StructAttr<"canvas", [(key "emu_per_px", "i64", 0), (key "height", "f64", 1), (key "unit", "str", 1), (key "viewBox", "str", 0), (key "width", "f64", 1)], open = 1> { let summary = "viewBox + physical size + unit (px/pt/emu); open: frontends may add viewBox/page attributes"; }
 def ColorAttr : Attr<"color"> { let summary = "color token or RGBA"; }
-def FillAttr : Attr<"fill"> { let summary = "solid/gradient/pattern fill"; }
-def StrokeAttr : Attr<"stroke"> { let summary = "stroke paint/width/dash/cap/join/arrows"; }
-def FontAttr : Attr<"font"> { let summary = "font stack/roles/sizes/fallback"; }
+def FillAttr : StructAttr<"fill", [(key "kind", "str", 0), (key "stops", "list", 0)], open = 1> { let summary = "solid/gradient/pattern fill"; }
+def StrokeAttr : StructAttr<"stroke", [(key "color", "str", 0), (key "width", "f64", 0)], open = 1> { let summary = "stroke paint/width/dash/cap/join/arrows"; }
+def FontAttr : StructAttr<"font", [(key "fallback", "str", 0), (key "family", "str", 0)], open = 1> { let summary = "font stack/roles/sizes/fallback"; }
 def TextRunAttr : Attr<"text_run"> { let summary = "single text run: text + style + x/y baseline"; }
-def TextLayoutAttr : Attr<"text_layout"> { let summary = "text lines/frames + text_flow"; }
-def SplineAttr : Attr<"spline"> { let summary = "Bezier spline list + arrow endpoints"; }
-def PortAttr : Attr<"port"> { let summary = "port/compass anchor reference"; }
-def StyleAttr : Attr<"style"> { let summary = "resolved style tokens + optional theme references"; }
-def MetadataAttr : Attr<"metadata"> { let summary = "rendering-neutral semantic metadata (data-pptx-* equivalent)"; }
+def TextLayoutAttr : StructAttr<"text_layout", [(key "lines", "list", 0), (key "overflow", "str", 0), (key "text_flow", "str", 0)], open = 1> { let summary = "text lines/frames + text_flow"; }
+def SplineAttr : StructAttr<"spline", [(key "beziers", "list", 0), (key "eflag", "bool", 0), (key "kind", "spline_kind", 0), (key "points", "list", 0), (key "sflag", "bool", 0)], open = 1> { let summary = "Bezier spline list + arrow endpoints"; }
+def PortAttr : StructAttr<"port", [(key "compass", "str", 0), (key "n", "str", 0)]> { let summary = "port/compass anchor reference"; }
+def StyleAttr : StructAttr<"style", [(key "fill", "str", 0), (key "font", "str", 0), (key "opacity", "f64", 0), (key "stroke", "str", 0)], open = 1> { let summary = "resolved style tokens + optional theme references"; }
+def MetadataAttr : StructAttr<"metadata", [(key "URL", "str", 0), (key "bbox", "dict", 0), (key "data-pptx-bounds", "str", 0), (key "data-pptx-carrier", "bool", 0), (key "data-pptx-layer", "str", 0), (key "data-pptx-layout", "str", 0), (key "data-pptx-master", "str", 0), (key "data-pptx-placeholder", "str", 0), (key "data-pptx-replace-with", "str", 0), (key "data-pptx-role", "str", 0), (key "diagram_type", "str", 0), (key "fidelity", "str", 0), (key "headlabel", "str", 0), (key "native_data_ref", "str", 0), (key "page_role", "str", 0), (key "pts", "list", 0), (key "semantic_role", "str", 0), (key "taillabel", "str", 0), (key "text_policy", "str", 0), (key "tooltip", "str", 0), (key "variation", "str", 0), (key "xlabel", "str", 0)], open = 1> { let summary = "rendering-neutral semantic metadata (data-pptx-* equivalent)"; }
 def ProvenanceAttr : StructAttr<"provenance", [(key "file", "str", 0), (key "line", "i64", 0), (key "col", "i64", 0), (key "frontend", "str", 0), (key "input", "str", 0), (key "command", "str", 0), (key "tool", "str", 0)], open = 1> { let summary = "where a value came from: source file/line/col and frontend id for parsed content; input artifact, command and tool version for pipeline stages (open: dialects may add keys)"; }
-def BindingAttr : Attr<"binding"> { let summary = "PlanIR binding kind/target/required"; }
-def RelationshipsAttr : Attr<"relationships"> { let summary = "semantic relationships: order/link/parent/membership/contrast/overlap"; }
+def BindingAttr : StructAttr<"binding", [(key "kind", "str", 0), (key "required", "bool", 0), (key "target", "str", 0)]> { let summary = "PlanIR binding kind/target/required"; }
+def RelationshipsAttr : StructAttr<"relationships", [(key "order", "str", 0), (key "parent", "str", 0), (key "satisfy", "str", 0), (key "verify", "str", 0)], open = 1> { let summary = "semantic relationships: order/link/parent/membership/contrast/overlap"; }
 def ImageResourceAttr : Attr<"image_resource"> { let summary = "image resource row: path/dimensions/purpose/type/crop/acquire/status"; }
-def ThemeAttr : Attr<"theme"> { let summary = "theme color roles + typography/spacing anchors"; }
-def TypographyAttr : Attr<"typography"> { let summary = "font stack + size hierarchy anchors"; }
-def CropPolicyAttr : Attr<"crop_policy"> { let summary = "adaptive | no-crop"; }
+def ThemeAttr : StructAttr<"theme", [(key "colors", "str", 0), (key "roles", "str", 0)], open = 1> { let summary = "theme color roles + typography/spacing anchors"; }
+def TypographyAttr : StructAttr<"typography", [(key "body", "str", 0), (key "roles", "str", 0), (key "title", "str", 0)], open = 1> { let summary = "font stack + size hierarchy anchors"; }
+def CropPolicyAttr : StructAttr<"crop_policy", [(key "policy", "str", 1)]> { let summary = "adaptive | no-crop"; }
 def FidelityLevelAttr : EnumAttr<"fidelity_level", ["NativeStable", "NativeNormalized", "Approximate", "BakeRequired", "SidecarPackage", "DirectPreservation", "Unsupported"]> { let summary = "ppt-master fidelity vocabulary (closed)"; }
 def FidelityAttr : StructAttr<"fidelity", [(key "level", "fidelity_level", 1)]> { let summary = "render fidelity of an element; level is a closed fidelity_level"; }
 def MediaKindAttr : EnumAttr<"media_kind", ["audio", "video"]> { let summary = "media kind (closed)"; }
 def StructureModeAttr : EnumAttr<"structure_mode", ["flat", "structured", "baseline", "preserve"]> { let summary = "PPTX package structure mode (closed)"; }
 def PackageKindAttr : EnumAttr<"package_kind", ["pptx"], open = 1> { let summary = "package kind: pptx today, extensible (open)"; }
-def MotionAttr : Attr<"motion"> { let summary = "animation/transition semantic hints"; }
-def NativeDataRefAttr : Attr<"native_data_ref"> { let summary = "chart/table/formula sidecar data reference"; }
-def FallbackHashAttr : Attr<"fallback_hash"> { let summary = "canonical sha256 of the visible fallback subtree"; }
-def ConstraintAttr : Attr<"constraint"> { let summary = "layout constraints (rank/constraint/weight/align/pin)"; }
+def MotionAttr : StructAttr<"motion", [(key "autoplay", "bool", 0), (key "duration", "f64", 0), (key "effect", "str", 0), (key "order", "i64", 0), (key "purpose", "str", 0), (key "start", "f64", 0), (key "start_silence_ms", "i64", 0), (key "trigger", "str", 0)], open = 1> { let summary = "animation/transition semantic hints"; }
+def NativeDataRefAttr : StructAttr<"native_data_ref", [(key "kind", "str", 0), (key "sidecar", "str", 0)]> { let summary = "chart/table/formula sidecar data reference"; }
+def FallbackHashAttr : StructAttr<"fallback_hash", [(key "sha256", "str", 1)]> { let summary = "canonical sha256 of the visible fallback subtree"; }
+def ConstraintAttr : StructAttr<"constraint", [(key "constraint", "str", 0), (key "minlen", "i64", 0), (key "overlap", "str", 0), (key "rank", "str", 0), (key "splines", "str", 0), (key "weight", "i64", 0)], open = 1> { let summary = "layout constraints (rank/constraint/weight/align/pin)"; }
 def DiagnosticAttr : Attr<"diagnostic"> { let summary = "diagnostic level/message/anchor"; }
-def LayoutOptionsAttr : Attr<"layout_options"> { let summary = "engine options common denominator + engine_specific map"; }
-def SplineKindAttr : Attr<"spline_kind"> { let summary = "line/polyline/curved/ortho routing kind"; }
+def LayoutOptionsAttr : StructAttr<"layout_options", [(key "nodesep", "f64", 0), (key "overlap", "str", 0), (key "rankdir", "str", 0), (key "ranksep", "f64", 0), (key "splines", "str", 0)], open = 1> { let summary = "engine options common denominator + engine_specific map"; }
+def SplineKindAttr : EnumAttr<"spline_kind", ["line", "polyline", "curved", "ortho", "spline"]> { let summary = "line/polyline/curved/ortho routing kind"; }
 
 // Unified semantic/coverage attributes (all structured values are Attr::Dict).
-def ElementKindAttr : Attr<"element_kind"> { let summary = "semantic element kind (actor/class/state/entity/lifeline/note/task/...)" ; }
-def PayloadAttr : Attr<"payload"> { let summary = "structured semantic payload (fields/methods/actions/notes/attrs)" ; }
-def SequenceAttr : Attr<"sequence"> { let summary = "sequence message metadata (kind/arrow/activation/number/participant refs)" ; }
-def FragmentAttr : Attr<"fragment"> { let summary = "combined fragment (alt/opt/loop/par/ref/critical/break/rect) guards/operands" ; }
+def ElementKindAttr : EnumAttr<"element_kind", ["actor", "class", "state", "entity", "lifeline", "note", "task", "cluster", "container", "group", "combined_fragment", "connection", "message", "relation", "packet"], open = 1> { let summary = "semantic element kind (actor/class/state/entity/lifeline/note/task/...)" ; }
+def PayloadAttr : StructAttr<"payload", [(key "arrowhead", "str", 0), (key "attributes", "list", 0), (key "compound", "bool", 0), (key "direction", "str", 0), (key "features", "list", 0), (key "fields", "list", 0), (key "gradient", "str", 0), (key "height", "i64", 0), (key "href", "str", 0), (key "icon", "str", 0), (key "in_zoom", "str", 0), (key "kind", "str", 0), (key "label", "str", 0), (key "latex_source", "str", 0), (key "margin", "f64", 0), (key "multiplicity", "str", 0), (key "payload", "str", 0), (key "ports", "any", 0), (key "record_fields", "list", 0), (key "role", "str", 0), (key "tooltip", "str", 0), (key "variant_count", "i64", 0), (key "width", "i64", 0)], open = 1> { let summary = "structured semantic payload (fields/methods/actions/notes/attrs)" ; }
+def SequenceAttr : StructAttr<"sequence", [(key "activation", "any", 0), (key "arrow", "str", 0), (key "destroy", "any", 0), (key "kind", "str", 0), (key "number", "i64", 0), (key "participant", "any", 0), (key "reply", "bool", 0)], open = 1> { let summary = "sequence message metadata (kind/arrow/activation/number/participant refs)" ; }
+def FragmentAttr : StructAttr<"fragment", [(key "guards", "list", 0), (key "kind", "str", 0), (key "operands", "i64", 0)]> { let summary = "combined fragment (alt/opt/loop/par/ref/critical/break/rect) guards/operands" ; }
 def ActivityAttr : Attr<"activity"> { let summary = "activity/BPM node metadata (action/decision/fork/join/event/gateway/partition)" ; }
 def StateAttr : Attr<"state"> { let summary = "state/transition metadata (entry/exit/do/guard/effect/history/choice)" ; }
 def ClassMemberAttr : Attr<"class_member"> { let summary = "class/object/entity member (visibility/static/abstract/type/params/return)" ; }
-def RelationKindAttr : Attr<"relation_kind"> { let summary = "relation kind (association/aggregation/composition/generalization/include/extend/...)"; }
-def ChartAttr : Attr<"chart"> { let summary = "chart data/style (pie/xy/quadrant/gantt/timeline/sankey/radar/treemap/journey/git/...)"; }
-def TableAttr : Attr<"table"> { let summary = "table/grid/erd/strip/table-like UI data (columns/rows/cells/spans/styles)"; }
-def UiAttr : Attr<"ui"> { let summary = "salt/wireframe UI mockup tree (fields/buttons/tabs/trees/scroll/scrollable)"; }
-def BoardAttr : Attr<"board"> { let summary = "kanban/board columns/cards/actions"; }
-def FormulaAttr : Attr<"formula"> { let summary = "math/LaTeX/formula source and display mode"; }
-def TextKindAttr : Attr<"text_kind"> { let summary = "text/structured content kind (json/yaml/ebnf/regex/creole/hcl/code/markdown/plain)"; }
-def EffectAttr : Attr<"effect"> { let summary = "shadow/glow/reflection/blur/filter/mask effects + BakeRequired policy"; }
-def HyperlinkAttr : Attr<"hyperlink"> { let summary = "hyperlink target (slide ref or URI) + label/anchor"; }
-def ClipAttr : Attr<"clip"> { let summary = "clip path/region and shape clip"; }
+def RelationKindAttr : EnumAttr<"relation_kind", ["association", "aggregation", "composition", "generalization", "include", "extend", "realize", "dependency"], open = 1> { let summary = "relation kind (association/aggregation/composition/generalization/include/extend/...)"; }
+def ChartAttr : StructAttr<"chart", [(key "categories", "list", 0), (key "kind", "str", 0), (key "series", "list", 0)], open = 1> { let summary = "chart data/style (pie/xy/quadrant/gantt/timeline/sankey/radar/treemap/journey/git/...)"; }
+def TableAttr : StructAttr<"table", [(key "columns", "list", 0), (key "header", "bool", 0), (key "rows", "list", 0)], open = 1> { let summary = "table/grid/erd/strip/table-like UI data (columns/rows/cells/spans/styles)"; }
+def UiAttr : StructAttr<"ui", [(key "kind", "str", 0), (key "tree", "list", 0)], open = 1> { let summary = "salt/wireframe UI mockup tree (fields/buttons/tabs/trees/scroll/scrollable)"; }
+def BoardAttr : StructAttr<"board", [(key "columns", "list", 0)], open = 1> { let summary = "kanban/board columns/cards/actions"; }
+def FormulaAttr : StructAttr<"formula", [(key "display", "bool", 0), (key "engine", "str", 0), (key "omml", "str", 0), (key "source", "str", 0)]> { let summary = "math/LaTeX/formula source and display mode"; }
+def TextKindAttr : EnumAttr<"text_kind", ["json", "yaml", "ebnf", "regex", "creole", "hcl", "code", "markdown", "plain", "JSON", "YAML", "EBNF", "Regex", "HCL", "Creole", "Def", "DITAA", "JCCKit", "Project"], open = 1> { let summary = "text/structured content kind (json/yaml/ebnf/regex/creole/hcl/code/markdown/plain)"; }
+def EffectAttr : StructAttr<"effect", [(key "blur", "str", 0), (key "reflection", "str", 0), (key "shadow", "str", 0), (key "text_bake", "str", 0)], open = 1> { let summary = "shadow/glow/reflection/blur/filter/mask effects + BakeRequired policy"; }
+def HyperlinkAttr : StructAttr<"hyperlink", [(key "target", "str", 1), (key "text", "str", 0)], open = 1> { let summary = "hyperlink target (slide ref or URI) + label/anchor"; }
+def ClipAttr : StructAttr<"clip", [(key "bounds", "str", 0), (key "shape", "str", 0)]> { let summary = "clip path/region and shape clip"; }
 def GradientAttr : Attr<"gradient"> { let summary = "linear/radial gradient stops/angle/focus"; }
-def PatternAttr : Attr<"pattern"> { let summary = "pattern/hatch/tile fill"; }
+def PatternAttr : StructAttr<"pattern", [(key "kind", "str", 1)]> { let summary = "pattern/hatch/tile fill"; }
 def LayerAttr : StructAttr<"layer", [(key "stack", "str", 0), (key "group", "str", 0), (key "role", "str", 0), (key "z", "i64", 0)]> { let summary = "per-primitive layer attribution; stack/group are id references into the LayerIR tree (weak symbol refs, no SSA operand edge); role is a soft fallback when no LayerIR tree exists"; }
 def UpgradeAttr : Attr<"upgrade"> { let summary = "typography/font upgrade reference (non-binding stack replacement)"; }
 def NoteAttr : Attr<"note"> { let summary = "speaker/annotator note and positioning"; }
@@ -78,49 +78,49 @@ def JourneyAttr : Attr<"journey"> { let summary = "user journey task/score/actor
 def TimelineAttr : Attr<"timeline"> { let summary = "timeline period/events/sections metadata"; }
 def ScreenAttr : Attr<"screen"> { let summary = "UI screen/board/slide/canvas grouping metadata"; }
 def AnnotationAttr : Attr<"annotation"> { let summary = "visual annotation/comment/badge/tag"; }
-def TransitionAttr : Attr<"transition"> { let summary = "slide transition semantic hint"; }
+def TransitionAttr : StructAttr<"transition", [(key "duration", "f64", 0), (key "kind", "str", 0)]> { let summary = "slide transition semantic hint"; }
 
 def QualifiedNameAttr : Attr<"qualified_name"> { let summary = "qualified name / namespace path"; }
-def MultiplicityAttr : Attr<"multiplicity"> { let summary = "lower..upper multiplicity bounds"; }
-def ExpressionAttr : Attr<"expression"> { let summary = "expression/calculation/constraint source and evaluation metadata"; }
-def VisibilityAttr : Attr<"visibility"> { let summary = "public/protected/private/package visibility"; }
-def DirectionAttr : Attr<"direction"> { let summary = "in/out/inout direction for ports/flows"; }
-def UnitMeasureAttr : Attr<"unit_measure"> { let summary = "measurement unit and unit dimension"; }
-def RangeAttr : Attr<"range"> { let summary = "value/quantity range and oneOf/productOverParts expression metadata"; }
-def ViewAttr : Attr<"view"> { let summary = "SysML view/diagram kind (BDD/IBD/state/activity/requirement/parametric/sequence/use_case/timing) and projection rules"; }
-def ConnectionAttr : Attr<"connection"> { let summary = "connection/interface/flow/allocation endpoints, ports and payload"; }
-def StateMachineAttr : Attr<"state_machine"> { let summary = "state machine/transition entry/do/exit/trigger/guard/effect"; }
+def MultiplicityAttr : StructAttr<"multiplicity", [(key "lower", "i64", 0), (key "upper", "i64", 0)]> { let summary = "lower..upper multiplicity bounds"; }
+def ExpressionAttr : StructAttr<"expression", [(key "kind", "str", 0), (key "source", "str", 0), (key "unit", "str", 0)]> { let summary = "expression/calculation/constraint source and evaluation metadata"; }
+def VisibilityAttr : EnumAttr<"visibility", ["public", "protected", "private", "package"]> { let summary = "public/protected/private/package visibility"; }
+def DirectionAttr : EnumAttr<"direction", ["in", "out", "inout"]> { let summary = "in/out/inout direction for ports/flows"; }
+def UnitMeasureAttr : StructAttr<"unit_measure", [(key "unit", "str", 0)], open = 1> { let summary = "measurement unit and unit dimension"; }
+def RangeAttr : StructAttr<"range", [(key "expr", "str", 0), (key "lower", "str", 0), (key "unit", "str", 0), (key "upper", "str", 0)]> { let summary = "value/quantity range and oneOf/productOverParts expression metadata"; }
+def ViewAttr : StructAttr<"view", [(key "filters", "list", 0), (key "kind", "str", 0)], open = 1> { let summary = "SysML view/diagram kind (BDD/IBD/state/activity/requirement/parametric/sequence/use_case/timing) and projection rules"; }
+def ConnectionAttr : StructAttr<"connection", [(key "flow", "str", 0), (key "kind", "str", 0)], open = 1> { let summary = "connection/interface/flow/allocation endpoints, ports and payload"; }
+def StateMachineAttr : StructAttr<"state_machine", [(key "final", "str", 0), (key "initial", "str", 0), (key "owner", "str", 0)], open = 1> { let summary = "state machine/transition entry/do/exit/trigger/guard/effect"; }
 
 def OpmKindAttr : Attr<"opm_kind"> { let summary = "OPM thing/link kind (object/process; structural/procedural link)"; }
 def OpmAttributesAttr : Attr<"opm_attributes"> { let summary = "OPM essence/affiliation/perseverance/valueType/statesOpen/duration"; }
 def OpmStateMarkerAttr : Attr<"opm_state_marker"> { let summary = "OPM state markers (initial/final/default/successive/partial)"; }
-def OpmLinkModifiersAttr : Attr<"opm_link_modifiers"> { let summary = "OPM link modifiers (card/label/blabel/prob/where/path/cond/evt/not/bi/logic/duration)"; }
-def OpmDurationAttr : Attr<"opm_duration"> { let summary = "OPM duration bounds min/nominal/max/unit"; }
-def OpmZoomAttr : Attr<"opm_zoom"> { let summary = "OPM OPD zoom/unfold/fold/visible configuration"; }
+def OpmLinkModifiersAttr : StructAttr<"opm_link_modifiers", [(key "probability", "str", 0)], open = 1> { let summary = "OPM link modifiers (card/label/blabel/prob/where/path/cond/evt/not/bi/logic/duration)"; }
+def OpmDurationAttr : StructAttr<"opm_duration", [(key "max", "f64", 0), (key "min", "f64", 0), (key "nominal", "f64", 0), (key "unit", "str", 0)]> { let summary = "OPM duration bounds min/nominal/max/unit"; }
+def OpmZoomAttr : StructAttr<"opm_zoom", [(key "in_zoom", "str", 0), (key "unfold", "str", 0)], open = 1> { let summary = "OPM OPD zoom/unfold/fold/visible configuration"; }
 def OpmSentenceAttr : Attr<"opm_sentence"> { let summary = "OPM OPL sentence projection"; }
 
 // Penrose attributes.
-def PenroseDomainProgramAttr : Attr<"penrose_domain_program"> { let summary = "Penrose domain DSL: types/predicates/functions"; }
-def PenroseSubstanceProgramAttr : Attr<"penrose_substance_program"> { let summary = "Penrose substance DSL: declarations/predicates/autolabel"; }
-def PenroseStyleProgramAttr : Attr<"penrose_style_program"> { let summary = "Penrose style DSL: canvas/forall/where/shape assignments"; }
+def PenroseDomainProgramAttr : StructAttr<"penrose_domain_program", [(key "functions", "list", 0), (key "predicates", "list", 0), (key "types", "list", 0)]> { let summary = "Penrose domain DSL: types/predicates/functions"; }
+def PenroseSubstanceProgramAttr : StructAttr<"penrose_substance_program", [(key "autolabel", "str", 0), (key "declarations", "list", 0), (key "predicates", "list", 0)]> { let summary = "Penrose substance DSL: declarations/predicates/autolabel"; }
+def PenroseStyleProgramAttr : StructAttr<"penrose_style_program", [(key "canvas", "dict", 0), (key "selectors", "list", 0), (key "shape_kinds", "list", 0)], open = 1> { let summary = "Penrose style DSL: canvas/forall/where/shape assignments"; }
 def PenroseSelectorAttr : Attr<"penrose_selector"> { let summary = "Penrose style selector forall/where clause"; }
-def PenroseBlockAttr : Attr<"penrose_block"> { let summary = "Penrose style block: shape assignments/constraints/objectives/layering"; }
-def PenroseOptimizationAttr : Attr<"penrose_optimization"> { let summary = "Penrose ensure/encourage objective and optimizer state"; }
-def PenroseVariationAttr : Attr<"penrose_variation"> { let summary = "Penrose deterministic variation seed/name"; }
-def PenroseShapeAttr : Attr<"penrose_shape"> { let summary = "Penrose rendered shape properties (circle/rectangle/path/equation/group/image)"; }
-def PenroseLabelAttr : Attr<"penrose_label"> { let summary = "Penrose equation/text label and LaTeX/MathJax metadata"; }
+def PenroseBlockAttr : StructAttr<"penrose_block", [(key "ensure", "list", 0), (key "layer", "str", 0)], open = 1> { let summary = "Penrose style block: shape assignments/constraints/objectives/layering"; }
+def PenroseOptimizationAttr : StructAttr<"penrose_optimization", [(key "constraints", "list", 0), (key "method", "str", 0), (key "objectives", "list", 0)]> { let summary = "Penrose ensure/encourage objective and optimizer state"; }
+def PenroseVariationAttr : StructAttr<"penrose_variation", [(key "name", "str", 0), (key "seed", "i64", 0)]> { let summary = "Penrose deterministic variation seed/name"; }
+def PenroseShapeAttr : StructAttr<"penrose_shape", [(key "center", "list", 0), (key "kind", "str", 0), (key "r", "f64", 0)], open = 1> { let summary = "Penrose rendered shape properties (circle/rectangle/path/equation/group/image)"; }
+def PenroseLabelAttr : StructAttr<"penrose_label", [(key "A", "str", 0), (key "B", "str", 0), (key "fontSize", "str", 0), (key "kind", "str", 0), (key "string", "str", 0)], open = 1> { let summary = "Penrose equation/text label and LaTeX/MathJax metadata"; }
 
 // PaperDraw attributes.
-def PaperDrawKindAttr : Attr<"paperdraw_kind"> { let summary = "first-figure/experiment/table/appendix figure kind"; }
-def PaperDrawPlanAttr : Attr<"paperdraw_plan"> { let summary = "experiment figure/table overall plan: conclusion/data/type/width/color"; }
-def PaperDrawFigurePlanAttr : Attr<"paperdraw_figure_plan"> { let summary = "single figure plan: content/composition/colors/labels"; }
-def PaperDrawTablePlanAttr : Attr<"paperdraw_table_plan"> { let summary = "experiment table plan: columns/rows/caption/notes"; }
-def PaperDrawReferenceAttr : Attr<"paperdraw_reference"> { let summary = "reference figure(s) and learned aesthetic standard"; }
-def PaperDrawPreferenceAttr : Attr<"paperdraw_preference"> { let summary = "aesthetic preferences: color/typeface/icons/density/anti-AI-habits"; }
-def PaperDrawArtistVariantAttr : Attr<"paperdraw_artist_variant"> { let summary = "independent artist/model variant and selection status"; }
-def PaperDrawProofreadAttr : Attr<"paperdraw_proofread"> { let summary = "fact/technical proofread findings and fixes"; }
-def PaperDrawInstallAttr : Attr<"paperdraw_install"> { let summary = "LaTeX install target/source file/figure environment"; }
-def PaperDrawLaTeXSourceAttr : Attr<"paperdraw_latex_source"> { let summary = "LaTeX paper/source excerpt and figure environment metadata"; }
+def PaperDrawKindAttr : EnumAttr<"paperdraw_kind", ["first-figure", "experiment", "table", "appendix"], open = 1> { let summary = "first-figure/experiment/table/appendix figure kind"; }
+def PaperDrawPlanAttr : StructAttr<"paperdraw_plan", [(key "conclusion", "str", 0), (key "figure_type", "str", 0), (key "layout_width", "str", 0), (key "palette", "str", 0)]> { let summary = "experiment figure/table overall plan: conclusion/data/type/width/color"; }
+def PaperDrawFigurePlanAttr : StructAttr<"paperdraw_figure_plan", [(key "colors", "str", 0), (key "composition", "str", 0), (key "content", "str", 0), (key "labels", "list", 0)]> { let summary = "single figure plan: content/composition/colors/labels"; }
+def PaperDrawTablePlanAttr : StructAttr<"paperdraw_table_plan", [(key "caption", "str", 0), (key "columns", "list", 0), (key "notes", "str", 0), (key "rows", "list", 0)]> { let summary = "experiment table plan: columns/rows/caption/notes"; }
+def PaperDrawReferenceAttr : StructAttr<"paperdraw_reference", [(key "paths", "list", 0), (key "standard", "str", 0)]> { let summary = "reference figure(s) and learned aesthetic standard"; }
+def PaperDrawPreferenceAttr : StructAttr<"paperdraw_preference", [(key "avoid_ai_habits", "bool", 0), (key "colors", "list", 0), (key "density", "str", 0), (key "icons", "str", 0), (key "palette", "str", 0), (key "typefaces", "list", 0)]> { let summary = "aesthetic preferences: color/typeface/icons/density/anti-AI-habits"; }
+def PaperDrawArtistVariantAttr : StructAttr<"paperdraw_artist_variant", [(key "model", "str", 0), (key "selected", "bool", 0), (key "variant", "str", 0)]> { let summary = "independent artist/model variant and selection status"; }
+def PaperDrawProofreadAttr : StructAttr<"paperdraw_proofread", [(key "fact_errors", "list", 0), (key "technical_errors", "list", 0)]> { let summary = "fact/technical proofread findings and fixes"; }
+def PaperDrawInstallAttr : StructAttr<"paperdraw_install", [(key "figure_env", "str", 0), (key "installed", "bool", 0), (key "target", "str", 0)]> { let summary = "LaTeX install target/source file/figure environment"; }
+def PaperDrawLaTeXSourceAttr : StructAttr<"paperdraw_latex_source", [(key "figure_env", "str", 0), (key "file", "str", 0), (key "section", "str", 0)]> { let summary = "LaTeX paper/source excerpt and figure environment metadata"; }
 
 // Unified pipeline attributes.
 def PipelineStageAttr : Attr<"pipeline_stage"> { let summary = "pipeline stage: parse/normalize/lower/layout/layerize/materialize/render/package"; }
@@ -131,7 +131,7 @@ def BytesAttr : Attr<"bytes"> { let summary = "raw bytes payload (non-UTF-8 text
 
 // Layer management attributes.
 def LayerStackAttr : StructAttr<"layer_stack", [(key "order", "str", 1), (key "default_visibility", "str", 0)]> { let summary = "layer stack order (comma-separated bottom-to-top) and default visibility"; }
-def LayerGroupAttr : StructAttr<"layer_group", [(key "expanded", "bool", 0)]> { let summary = "layer group tree metadata"; }
+def LayerGroupAttr : StructAttr<"layer_group", [(key "expanded", "bool", 0)], open = 1> { let summary = "layer group tree metadata"; }
 def LayerItemAttr : StructAttr<"layer_item", [(key "element", "str", 1), (key "kind", "str", 1)]> { let summary = "layer item binding to a DrawIR/diagram element (element id and op kind)"; }
 def LayerRefAttr : StructAttr<"layer_ref", [(key "target", "str", 1), (key "instance", "str", 0)]> { let summary = "shared layer reference: target layer id and instance id"; }
 def BlendAttr : StructAttr<"blend", [(key "mode", "str", 1), (key "opacity", "f64", 0)]> { let summary = "blend mode and opacity"; }

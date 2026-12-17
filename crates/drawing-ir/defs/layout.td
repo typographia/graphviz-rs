@@ -76,11 +76,15 @@ def LayoutDiagnosticOp : Op<LayoutDialect, "diagnostic", [Effectful]> {
   let results = (outs LayoutDiagnosticType:$result);
 }
 
+def LayoutItemKindAttr : EnumAttr<"layout.item.kind", ["node", "edge", "cluster", "label"], open = 1> {
+  let summary = "layout item kind (open)";
+}
+
 def LayoutItemOp : Op<LayoutDialect, "item", [Geometry]> {
   let arguments = !con(
                        (ins AnyOf<DiagramElementTypes.types>:$source),
                        arg_id.args,
-                       (ins StrAttr:$kind,
+                       (ins LayoutItemKindAttr:$kind,
                             BoxAttr:$bbox,
                             OptionalAttr<GeometryAttr>:$geometry,
                             OptionalAttr<SplineAttr>:$spline,

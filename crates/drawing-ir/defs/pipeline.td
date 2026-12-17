@@ -29,10 +29,14 @@ def PipelineStageOp : Op<PipelineDialect, "stage", [Terminator]> {
   let results = (outs PipelineStageType:$result);
 }
 
+def ArtifactKindAttr : EnumAttr<"pipeline.artifact.artifact_kind", ["parse", "normalize", "lower", "layout", "layerize", "materialize", "render", "package"], open = 1> {
+  let summary = "producing pipeline stage (open)";
+}
+
 def PipelineArtifactOp : Op<PipelineDialect, "artifact", [Pure]> {
   let arguments = !con(
                        arg_id.args,
-                       (ins StrAttr:$artifact_kind,
+                       (ins ArtifactKindAttr:$artifact_kind,
                             OptionalAttr<PayloadAttr>:$payload),
                        arg_provenance.args);
   let results = (outs PipelineArtifactType:$result);
