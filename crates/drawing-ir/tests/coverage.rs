@@ -65,7 +65,7 @@ fn node(b: &mut B, kind: &str, extra: (&str, Attr)) -> u32 {
 
 fn graph_case(kind: &str, extra: (&str, Attr)) -> Module {
     let mut b = B::new();
-    let page = b.emit(
+    let _page = b.emit(
         Operation::new("diagram.page")
             .with_attr("id", Attr::str(format!("page-{kind}")))
             .with_attr(
@@ -78,9 +78,9 @@ fn graph_case(kind: &str, extra: (&str, Attr)) -> Module {
             ),
         "diagram.page",
     );
-    let c = b.emit(
+    let _c = b.emit(
         Operation::new("diagram.cluster")
-            .with_operand(page, Type::new("diagram.page"))
+            .with_attr("page_id", Attr::str(format!("page-{kind}")))
             .with_attr("id", Attr::str("cluster"))
             .with_attr("label", Attr::str(kind))
             .with_attr("cluster_kind", Attr::str("group"))
@@ -95,8 +95,8 @@ fn graph_case(kind: &str, extra: (&str, Attr)) -> Module {
     );
     let a = b.emit(
         Operation::new("diagram.node")
-            .with_operand(page, Type::new("diagram.page"))
-            .with_operand(c, Type::new("diagram.cluster"))
+            .with_attr("page_id", Attr::str(format!("page-{kind}")))
+            .with_attr("parent_id", Attr::str("cluster"))
             .with_attr("id", Attr::str("a"))
             .with_attr("label", Attr::str("A"))
             .with_attr("element_kind", Attr::str(kind))
@@ -205,7 +205,7 @@ fn chart_attr(kind: &str) -> Attr {
 #[test]
 fn graphviz_dot_content_is_encodable() {
     let mut b = B::new();
-    let doc = b.emit(
+    let _doc = b.emit(
         Operation::new("diagram.document")
             .with_attr("kind", Attr::str("dot"))
             .with_attr("source_frontend", Attr::str("graphviz-rs"))
@@ -223,7 +223,7 @@ fn graphviz_dot_content_is_encodable() {
     );
     let page = b.emit(
         Operation::new("diagram.page")
-            .with_operand(doc, Type::new("diagram.document"))
+            .with_attr("document_id", Attr::str("board"))
             .with_attr("id", Attr::str("page"))
             .with_attr(
                 "canvas",
@@ -237,7 +237,7 @@ fn graphviz_dot_content_is_encodable() {
     );
     let cluster = b.emit(
         Operation::new("diagram.cluster")
-            .with_operand(page, Type::new("diagram.page"))
+            .with_attr("page_id", Attr::str("page"))
             .with_attr("id", Attr::str("cluster_a"))
             .with_attr("label", Attr::str("<<TABLE>HTML table</TABLE>>"))
             .with_attr("cluster_kind", Attr::str("cluster"))
@@ -257,8 +257,8 @@ fn graphviz_dot_content_is_encodable() {
     );
     let a = b.emit(
         Operation::new("diagram.node")
-            .with_operand(page, Type::new("diagram.page"))
-            .with_operand(cluster, Type::new("diagram.cluster"))
+            .with_attr("page_id", Attr::str("page"))
+            .with_attr("parent_id", Attr::str("cluster_a"))
             .with_attr("id", Attr::str("a"))
             .with_attr("label", Attr::str("<<B>bold</B>>"))
             .with_attr("shape", Attr::str("record"))
@@ -299,7 +299,7 @@ fn graphviz_dot_content_is_encodable() {
     );
     let n = b.emit(
         Operation::new("diagram.node")
-            .with_operand(page, Type::new("diagram.page"))
+            .with_attr("page_id", Attr::str("page"))
             .with_attr("id", Attr::str("d"))
             .with_attr("shape", Attr::str("box"))
             .with_attr(
@@ -943,7 +943,7 @@ fn plantuml_all_supported_kinds_are_encodable() {
 #[test]
 fn d2_content_is_encodable() {
     let mut b = B::new();
-    let doc = b.emit(
+    let _doc = b.emit(
         Operation::new("diagram.document")
             .with_attr("kind", Attr::str("d2"))
             .with_attr("source_frontend", Attr::str("d2-rs"))
@@ -958,16 +958,16 @@ fn d2_content_is_encodable() {
             .with_region(vec![]),
         "diagram.document",
     );
-    let board = b.emit(
+    let _board = b.emit(
         Operation::new("diagram.page")
-            .with_operand(doc, Type::new("diagram.document"))
+            .with_attr("document_id", Attr::str("doc"))
             .with_attr("id", Attr::str("board"))
             .with_attr("theme_ref", Attr::str("dark")),
         "diagram.page",
     );
-    let cont = b.emit(
+    let _cont = b.emit(
         Operation::new("diagram.cluster")
-            .with_operand(board, Type::new("diagram.page"))
+            .with_attr("page_id", Attr::str("board"))
             .with_attr("id", Attr::str("container"))
             .with_attr("cluster_kind", Attr::str("container"))
             .with_attr(
@@ -982,8 +982,8 @@ fn d2_content_is_encodable() {
     );
     let n = b.emit(
         Operation::new("diagram.node")
-            .with_operand(board, Type::new("diagram.page"))
-            .with_operand(cont, Type::new("diagram.cluster"))
+            .with_attr("page_id", Attr::str("board"))
+            .with_attr("parent_id", Attr::str("container"))
             .with_attr("id", Attr::str("node"))
             .with_attr("shape", Attr::str("cylinder"))
             .with_attr("label", Attr::str("markdown/code label"))
@@ -1084,7 +1084,7 @@ fn sysml2_kerml_modeling_content_is_encodable() {
             .with_region(vec![]),
         "sysml.definition",
     );
-    let usage = b.emit(
+    let _usage = b.emit(
         Operation::new("sysml.usage")
             .with_operand(def, Type::new("sysml.definition"))
             .with_attr("id", Attr::str("myOpAmp"))
@@ -1112,7 +1112,7 @@ fn sysml2_kerml_modeling_content_is_encodable() {
     );
     let feature = b.emit(
         Operation::new("sysml.feature")
-            .with_operand(usage, Type::new("sysml.usage"))
+            .with_attr("owner_id", Attr::str("myOpAmp"))
             .with_attr("id", Attr::str("f_gain"))
             .with_attr("name", Attr::str("gain"))
             .with_attr("kind", Attr::str("attribute"))
@@ -1123,7 +1123,7 @@ fn sysml2_kerml_modeling_content_is_encodable() {
     );
     let port_in = b.emit(
         Operation::new("sysml.port")
-            .with_operand(usage, Type::new("sysml.usage"))
+            .with_attr("owner_id", Attr::str("myOpAmp"))
             .with_attr("id", Attr::str("p_in"))
             .with_attr("name", Attr::str("input"))
             .with_attr("direction", Attr::str("in"))
@@ -1133,7 +1133,7 @@ fn sysml2_kerml_modeling_content_is_encodable() {
     );
     let port_out = b.emit(
         Operation::new("sysml.port")
-            .with_operand(usage, Type::new("sysml.usage"))
+            .with_attr("owner_id", Attr::str("myOpAmp"))
             .with_attr("id", Attr::str("p_out"))
             .with_attr("name", Attr::str("output"))
             .with_attr("direction", Attr::str("out"))
@@ -1230,7 +1230,7 @@ fn sysml2_kerml_modeling_content_is_encodable() {
     );
     let st1 = b.emit(
         Operation::new("sysml.state")
-            .with_operand(def, Type::new("sysml.definition"))
+            .with_attr("owner_id", Attr::str("OpAmp"))
             .with_attr("id", Attr::str("state1"))
             .with_attr("name", Attr::str("state1"))
             .with_attr("kind", Attr::str("state"))
@@ -1239,7 +1239,7 @@ fn sysml2_kerml_modeling_content_is_encodable() {
     );
     let st2 = b.emit(
         Operation::new("sysml.state")
-            .with_operand(def, Type::new("sysml.definition"))
+            .with_attr("owner_id", Attr::str("OpAmp"))
             .with_attr("id", Attr::str("state2"))
             .with_attr("name", Attr::str("state2"))
             .with_attr("kind", Attr::str("state"))
@@ -1340,7 +1340,7 @@ fn opm_designer_content_is_encodable() {
     );
     let st = b.emit(
         Operation::new("opm.state")
-            .with_operand(obj, Type::new("opm.thing"))
+            .with_attr("owner_id", Attr::str("car"))
             .with_attr("id", Attr::str("moving"))
             .with_attr("name", Attr::str("moving"))
             .with_attr("ordinal", Attr::int(0))
@@ -2498,7 +2498,7 @@ fn unified_pipeline_and_layers_are_encodable() {
             .with_region(vec![]),
         "layer.stack",
     );
-    let group = b.emit(
+    let _group = b.emit(
         Operation::new("layer.group")
             .with_attr("id", Attr::str("layer-diagram"))
             .with_attr("name", Attr::str("Diagram"))
@@ -2544,7 +2544,7 @@ fn unified_pipeline_and_layers_are_encodable() {
     );
     let _item = b.emit(
         Operation::new("layer.item")
-            .with_operand(group, Type::new("layer.group"))
+            .with_attr("parent_id", Attr::str("layer-diagram"))
             .with_attr("id", Attr::str("item-shape"))
             .with_operand(shape, Type::new("draw.shape"))
             .with_attr(
@@ -2844,7 +2844,7 @@ fn draw_ops_carry_layer_attribution() {
             .with_region(vec![]),
         "layer.stack",
     );
-    let bg = b.emit(
+    let _bg = b.emit(
         Operation::new("layer.group")
             .with_attr("id", Attr::str("layer-background"))
             .with_attr("name", Attr::str("Background"))
@@ -2858,9 +2858,29 @@ fn draw_ops_carry_layer_attribution() {
             .with_region(vec![]),
         "layer.group",
     );
+    let bg_shape = b.emit(
+        Operation::new("draw.shape")
+            .with_attr("id", Attr::str("draw.shape-bg"))
+            .with_attr(
+                "layer",
+                layer("page-layers", "layer-background", "background", 0),
+            )
+            .with_attr(
+                "geometry",
+                vd(&[
+                    ("preset", Attr::str("rect")),
+                    ("x", Attr::float(0.0)),
+                    ("y", Attr::float(0.0)),
+                    ("width", Attr::float(10.0)),
+                    ("height", Attr::float(10.0)),
+                ]),
+            ),
+        "draw.shape",
+    );
     let _item = b.emit(
         Operation::new("layer.item")
-            .with_operand(bg, Type::new("layer.group"))
+            .with_operand(bg_shape, Type::new("draw.shape"))
+            .with_attr("parent_id", Attr::str("layer-background"))
             .with_attr("id", Attr::str("item-bg"))
             .with_attr(
                 "binding",
@@ -3064,5 +3084,72 @@ fn layer_references_are_id_based() {
         dangling_refs(&module),
         vec!["layer-missing".to_string()],
         "dangling ref must be detectable by id resolution"
+    );
+}
+
+/// Ownership policy, generalized: container edges (child -> parent) are
+/// always id-based weak references (`*_id` string attrs), never SSA operand
+/// edges. Relation/data edges (edge tail/head, layout/pipeline sources) stay
+/// operands because they are genuine use-def dependencies, not containment.
+#[test]
+fn child_parent_references_are_id_based() {
+    for op in schema_gen::OPS {
+        for port in op.operands {
+            assert!(
+                !matches!(port.name, "parent" | "owner" | "page" | "document"),
+                "{} consumes container operand '{}' (child->parent must be an id attr)",
+                op.name,
+                port.name
+            );
+        }
+    }
+    // The id-based duals exist as optional str attrs on the container ops.
+    for (op_name, attr) in [
+        ("diagram.page", "document_id"),
+        ("diagram.cluster", "page_id"),
+        ("diagram.cluster", "parent_id"),
+        ("diagram.node", "page_id"),
+        ("diagram.node", "parent_id"),
+        ("diagram.edge", "page_id"),
+        ("diagram.text", "page_id"),
+        ("diagram.chart", "page_id"),
+        ("diagram.table", "page_id"),
+        ("diagram.formula", "page_id"),
+        ("diagram.board", "page_id"),
+        ("diagram.ui", "page_id"),
+        ("layer.stack", "owner_id"),
+        ("layer.group", "parent_id"),
+        ("layer.item", "parent_id"),
+        ("layer.ref", "parent_id"),
+        ("layer.order", "parent_id"),
+        ("opm.state", "owner_id"),
+        ("sysml.feature", "owner_id"),
+        ("sysml.port", "owner_id"),
+        ("sysml.state", "owner_id"),
+    ] {
+        let info = schema_gen::lookup(op_name).unwrap_or_else(|| panic!("{op_name} missing"));
+        let a = info
+            .attrs
+            .iter()
+            .find(|a| a.name == attr)
+            .unwrap_or_else(|| panic!("{op_name} missing attr {attr}"));
+        assert!(a.optional, "{op_name}.{attr} must be optional");
+        assert_eq!(a.kind, "str", "{op_name}.{attr} must be an id string");
+    }
+    // Negative: a node still wired to its page by operand is rejected.
+    let page = Operation::new("diagram.page")
+        .with_attr("id", Attr::str("page-x"))
+        .with_result(0, Type::new("diagram.page"));
+    let node = Operation::new("diagram.node")
+        .with_operand(0, Type::new("diagram.page"))
+        .with_attr("id", Attr::str("n"))
+        .with_result(1, Type::new("diagram.node"));
+    let errs = verify_module(&Module::new(vec![page, node]))
+        .expect_err("operand container edge must be rejected");
+    assert!(
+        errs.iter().any(|e| e
+            .message
+            .contains("operand count 1 outside schema range 0..=0")),
+        "expected operand-count rejection in {errs:?}"
     );
 }

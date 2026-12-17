@@ -79,3 +79,15 @@ rule LoweringChainIsExpressible {
     ensures: coverage.bitcode_roundtrip = true
     ensures: coverage.test_ref = "drawing-ir:tests/roundtrip:demo_lowers_through_diagram_layout_draw_pptx"
 }
+
+rule ContainerReferencesAreIdBased {
+    when: coverage.case_name = "core:id_ownership"
+    requires: coverage.source_ref = "defs/*.td: container edges are *_id string attrs, never operands"
+    ensures: coverage.dialect = diagram
+    ensures: coverage.ir_ops = "no op consumes a parent/owner/page/document operand; relation and lowering edges (edge tail/head, layout/pipeline source) stay operands"
+    ensures: coverage.ir_attrs = "document_id/page_id/parent_id/owner_id optional str attrs on diagram/layer/opm/sysml container ops; Module is a flat arena with one-directional edges and no Rust ownership cycles"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:child_parent_references_are_id_based"
+}

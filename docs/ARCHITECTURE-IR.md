@@ -62,7 +62,7 @@ text / markup 前端          DiagramIR / GraphIR（语义绘图 IR）
 - **通用图模型**（与 `layout-core` `LayoutGraph` 保持字段可映射/可扩展）：
   - `DiagramDocument`：pages/boards（多页 PPT/多画布）、canvas、theme/style tokens、
     metadata/source provenance（file/line/col）、warnings；
-  - `nodes`：id / parent（扁平 + parent 引用，容器层级）/ width / height / label /
+  - `nodes`：id / parent_id（扁平结构，容器层级用 id 弱引用，无 operand 回边）/ width / height / label /
     shape / ports / style token refs / semantic role / data refs；
   - `edges`：id / source / target / name（平行边）/ source_port / target_port /
     label / style / routing hints（constraint/weight/rank）；

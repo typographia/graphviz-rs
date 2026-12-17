@@ -59,7 +59,7 @@ def SysmlUsageOp : Op<SysmlDialect, "usage", [Symbol]> {
 }
 
 def SysmlFeatureOp : Op<SysmlDialect, "feature"> {
-  let arguments = (ins Optional<SysmlUsageType>:$owner,
+  let arguments = (ins OptionalAttr<StrAttr>:$owner_id,
                        StrAttr:$id,
                        StrAttr:$name,
                        StrAttr:$kind,
@@ -73,7 +73,7 @@ def SysmlFeatureOp : Op<SysmlDialect, "feature"> {
 }
 
 def SysmlPortOp : Op<SysmlDialect, "port"> {
-  let arguments = (ins Optional<SysmlUsageType>:$owner,
+  let arguments = (ins OptionalAttr<StrAttr>:$owner_id,
                        StrAttr:$id,
                        StrAttr:$name,
                        OptionalAttr<DirectionAttr>:$direction,
@@ -137,7 +137,7 @@ def SysmlCalculationOp : Op<SysmlDialect, "calculation", [Effectful]> {
 }
 
 def SysmlStateOp : Op<SysmlDialect, "state", [Symbol]> {
-  let arguments = (ins Optional<SysmlDefinitionType>:$owner,
+  let arguments = (ins OptionalAttr<StrAttr>:$owner_id,
                        StrAttr:$id,
                        StrAttr:$name,
                        OptionalAttr<StrAttr>:$kind,

@@ -19,7 +19,7 @@ def OpmThingOp : Op<OpmDialect, "thing", [Symbol]> {
 }
 
 def OpmStateOp : Op<OpmDialect, "state", [Symbol]> {
-  let arguments = (ins Optional<OpmThingType>:$owner,
+  let arguments = (ins OptionalAttr<StrAttr>:$owner_id,
                        StrAttr:$id,
                        StrAttr:$name,
                        OptionalAttr<I64Attr>:$ordinal,

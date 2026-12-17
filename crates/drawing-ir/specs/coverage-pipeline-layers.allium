@@ -85,7 +85,7 @@ rule LayerStackDeclaresOrderAndDefaults {
     when: coverage.case_name = "layer:stack"
     requires: coverage.source_ref = "layer.td LayerStackOp"
     ensures: coverage.dialect = layer
-    ensures: coverage.ir_ops = "layer.stack with owner operand and body region"
+    ensures: coverage.ir_ops = "layer.stack with owner_id weak ref and body region"
     ensures: coverage.ir_attrs = "stack order background/diagram/annotation, defaults visible/locked/printable/exportable, compositing isolation, inheritance transform/style/clip"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true

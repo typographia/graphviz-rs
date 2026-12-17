@@ -12,7 +12,7 @@ def DiagramDocumentOp : Op<DiagramDialect, "document", [Symbol]> {
 }
 
 def DiagramPageOp : Op<DiagramDialect, "page", [Geometry]> {
-  let arguments = (ins Optional<DiagramDocumentType>:$document,
+  let arguments = (ins OptionalAttr<StrAttr>:$document_id,
                        StrAttr:$id,
                        OptionalAttr<CanvasAttr>:$canvas,
                        OptionalAttr<StrAttr>:$theme_ref,
@@ -21,7 +21,7 @@ def DiagramPageOp : Op<DiagramDialect, "page", [Geometry]> {
 }
 
 def DiagramClusterOp : Op<DiagramDialect, "cluster", [Geometry]> {
-  let arguments = (ins Optional<DiagramPageType>:$page,
+  let arguments = (ins OptionalAttr<StrAttr>:$page_id,
                        StrAttr:$id,
                        OptionalAttr<StrAttr>:$parent_id,
                        OptionalAttr<StrAttr>:$label,
@@ -38,8 +38,7 @@ def DiagramClusterOp : Op<DiagramDialect, "cluster", [Geometry]> {
 }
 
 def DiagramNodeOp : Op<DiagramDialect, "node", [Geometry]> {
-  let arguments = (ins Optional<DiagramPageType>:$page,
-                       Optional<DiagramClusterType>:$parent,
+  let arguments = (ins OptionalAttr<StrAttr>:$page_id,
                        StrAttr:$id,
                        OptionalAttr<StrAttr>:$parent_id,
                        OptionalAttr<StrAttr>:$label,
@@ -77,7 +76,7 @@ def DiagramNodeOp : Op<DiagramDialect, "node", [Geometry]> {
 }
 
 def DiagramEdgeOp : Op<DiagramDialect, "edge", [Geometry]> {
-  let arguments = (ins Optional<DiagramPageType>:$page,
+  let arguments = (ins OptionalAttr<StrAttr>:$page_id,
                        Optional<AnyOf<[DiagramNodeType, DiagramExtensionType, DiagramTextType, DiagramTableType, DiagramChartType, DiagramFormulaType, DiagramBoardType, DiagramUiType]>>:$tail,
                        Optional<AnyOf<[DiagramNodeType, DiagramExtensionType, DiagramTextType, DiagramTableType, DiagramChartType, DiagramFormulaType, DiagramBoardType, DiagramUiType]>>:$head,
                        StrAttr:$id,
@@ -112,7 +111,7 @@ def DiagramExtensionOp : Op<DiagramDialect, "extension", [Geometry]> {
 
 // Non-graph content families used by Mermaid/PlantUML/D2/DrawingML import.
 def DiagramTextOp : Op<DiagramDialect, "text", [Geometry]> {
-  let arguments = (ins Optional<DiagramPageType>:$page,
+  let arguments = (ins OptionalAttr<StrAttr>:$page_id,
                        StrAttr:$id,
                        TextKindAttr:$text_kind,
                        StrAttr:$content,
@@ -124,7 +123,7 @@ def DiagramTextOp : Op<DiagramDialect, "text", [Geometry]> {
 }
 
 def DiagramChartOp : Op<DiagramDialect, "chart", [Geometry]> {
-  let arguments = (ins Optional<DiagramPageType>:$page,
+  let arguments = (ins OptionalAttr<StrAttr>:$page_id,
                        StrAttr:$id,
                        StrAttr:$chart_kind,
                        ChartAttr:$chart,
@@ -136,7 +135,7 @@ def DiagramChartOp : Op<DiagramDialect, "chart", [Geometry]> {
 }
 
 def DiagramTableOp : Op<DiagramDialect, "table", [Geometry]> {
-  let arguments = (ins Optional<DiagramPageType>:$page,
+  let arguments = (ins OptionalAttr<StrAttr>:$page_id,
                        StrAttr:$id,
                        TableAttr:$table,
                        OptionalAttr<ElementKindAttr>:$table_kind,
@@ -147,7 +146,7 @@ def DiagramTableOp : Op<DiagramDialect, "table", [Geometry]> {
 }
 
 def DiagramFormulaOp : Op<DiagramDialect, "formula", [Geometry]> {
-  let arguments = (ins Optional<DiagramPageType>:$page,
+  let arguments = (ins OptionalAttr<StrAttr>:$page_id,
                        StrAttr:$id,
                        FormulaAttr:$formula,
                        OptionalAttr<StrAttr>:$style,
@@ -157,7 +156,7 @@ def DiagramFormulaOp : Op<DiagramDialect, "formula", [Geometry]> {
 }
 
 def DiagramBoardOp : Op<DiagramDialect, "board", [Geometry]> {
-  let arguments = (ins Optional<DiagramPageType>:$page,
+  let arguments = (ins OptionalAttr<StrAttr>:$page_id,
                        StrAttr:$id,
                        BoardAttr:$board,
                        OptionalAttr<StrAttr>:$style,
@@ -167,7 +166,7 @@ def DiagramBoardOp : Op<DiagramDialect, "board", [Geometry]> {
 }
 
 def DiagramUiOp : Op<DiagramDialect, "ui", [Geometry]> {
-  let arguments = (ins Optional<DiagramPageType>:$page,
+  let arguments = (ins OptionalAttr<StrAttr>:$page_id,
                        StrAttr:$id,
                        UiAttr:$ui,
                        OptionalAttr<StrAttr>:$style,

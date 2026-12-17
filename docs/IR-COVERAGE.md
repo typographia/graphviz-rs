@@ -47,7 +47,7 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
 | DOT 内容 | IR 编码 |
 |---|---|
 | graph/digraph、严格/非严格、多图流、canon 属性顺序/默认值 | `diagram.document/pages` + `body` 保存 raw attrs/order/spelling；`diagram.page.canvas` |
-| cluster/subgraph、嵌套、compound、cluster 边 | `diagram.cluster`（parent/operand 层级）+ `cluster_kind`/`body`/`metadata` |
+| cluster/subgraph、嵌套、compound、cluster 边 | `diagram.cluster`（`parent_id`/`page_id` id 弱引用层级）+ `cluster_kind`/`body`/`metadata` |
 | 节点 shape/box/record/HTML label、record fields/rects、gradient、xlabel | `diagram.node.shape/label/geometry/body=record_fields/gradient/metadata`；layout 侧 `layout.node.geometry` 保存 record_rects/polygon/bbox/xlabel_pos |
 | 边端口/compass、箭头、约束（rank/constraint/weight/minlen）、style | `diagram.edge.source_port/target_port/constraints/style`；layout 侧 `spline`（Bezier、sflag/eflag/sp/ep）、routing_kind（line/polyline/curved/ortho）、label/head/tail/xlabel pos |
 | 边标签/头尾标签/xlabel/root label/cluster label | `layout.edge.*_label_pos`、`layout.cluster.label_pos/label_dimen`、`layout.page` viewport/zoom/rotation |
@@ -161,6 +161,11 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 - 新类型/属性必须先加 `.td` 定义并重新生成 `schema_gen.rs`；`--check` 门禁防止 drift；
 - 语言私有/未知扩展只能通过已声明的结构化 `PayloadAttr/body` 或 `discardable.*` 携带，
   不允许绕过 schema 的任意字段；
+- **所有权方向策略**：容器层级（child → parent/page/document/owner）一律用
+  `*_id` 字符串弱引用表达，禁止 operand 回边；关系/数据依赖（edge 的
+  source/target 与 tail/head、layout/pipeline 的 `source` operand）保留 operand
+  use-def。Module 保持扁平 arena、单向边，Rust 侧无所有权环；
+  schema 测试 `child_parent_references_are_id_based` 钉住该约束；
 - 覆盖测试证明的是**可编码性 + IR 契约**（schema/verifier/序列化），不是各前端 parser 已完成；
   新前端（Mermaid/PlantUML/D2/SysML/OPM/DrawingML 导入）只需产出上述 op/attrs，
   engine/render 不需要了解输入语言。
@@ -258,8 +263,8 @@ DrawIR 中拆出，供 render 后端与编辑器共享。
 
 | 图层要素 | IR 编码 |
 |---|---|
-| 图层堆叠（order、visible/locked/printable/exportable 默认值、isolation、继承规则） | `layer.stack`（owner operand + stack/defaults/compositing/inheritance + body region） |
-| 图层分组（kind、expanded、blend/compositing、z） | `layer.group`（parent operand） |
+| 图层堆叠（order、visible/locked/printable/exportable 默认值、isolation、继承规则） | `layer.stack`（`owner_id` id 弱引用 + stack/defaults/compositing/inheritance + body region） |
+| 图层分组（kind、expanded、blend/compositing、z） | `layer.group`（`parent_id` id 弱引用） |
 | 图元归属（引用 draw./layout./diagram. 图元，不拥有绘制语义） | `layer.item`（parent + item operand + binding/visibility/blend/compositing/inheritance/transform/clip/z） |
 | 共享图层跨页实例化 | `layer.ref`（ref target/instance） |
 | 重排（before/after/z） | `layer.order`（Effectful） |
