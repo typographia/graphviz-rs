@@ -565,9 +565,24 @@ fn ortho_route(
     let e1 = (t.p.0 + tn.0 * stub, t.p.1 + tn.1 * stub);
     let mut pts = vec![s.p, s1];
     if same_node {
-        // Rectangle loop in the (normal, perpendicular) basis: out 20 along
-        // the normal, across 20 perpendicular, back to the stub, into E.
-        let (px, py) = (-sn.1, sn.0);
+        // Self loop: leave to the stub, route around obstacles by BFS to a
+        // second stub point 12 points further along the same node side,
+        // then return along the node boundary to the anchor.  Both sides of
+        // the side line are tried in a fixed order.
+        let perp = (-sn.1, sn.0);
+        for sign in [1.0f64, -1.0] {
+            let q0 = (s.p.0 + perp.0 * sign * 12.0, s.p.1 + perp.1 * sign * 12.0);
+            let q1 = (q0.0 + sn.0 * stub, q0.1 + sn.1 * stub);
+            if let Some(mid) = ortho_bfs(s1, q1, boxes) {
+                let mut loop_pts = vec![s.p, s1];
+                loop_pts.extend(mid.into_iter().skip(1));
+                loop_pts.push(q0);
+                loop_pts.push(s.p);
+                return simplify(loop_pts);
+            }
+        }
+        // Fallback rectangle loop when no grid path exists on either side.
+        let (px, py) = perp;
         let p1 = (s1.0 + sn.0 * 20.0, s1.1 + sn.1 * 20.0);
         let p2 = (p1.0 + px * 20.0, p1.1 + py * 20.0);
         let p3 = (s1.0 + px * 20.0, s1.1 + py * 20.0);

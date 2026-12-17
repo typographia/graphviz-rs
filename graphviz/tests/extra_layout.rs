@@ -837,3 +837,52 @@ fn layered_bfs_routing_detours_past_side_obstacle_and_self_loops() {
     }
     let _ = dbox;
 }
+
+#[cfg(feature = "layout-layered")]
+#[test]
+fn layered_self_loop_detours_around_adjacent_node() {
+    // d and e sit side by side at the bottom rank (nodesep gap 20).  d
+    // declares a port on its east side pointing at e and a self loop on it:
+    // the naive 30-point rectangle would reach into e's box, so the loop
+    // must route around it (BFS to a second stub point along d's side).
+    let g = layered_run(
+        r#"digraph L { a -> b; a -> c; b -> d; c -> e; d [ports="p:e"]; d -> d [tailport=p, headport=p] }"#,
+        Engine::Layered,
+    );
+    let d = g.layout.node_geom[3].unwrap().bb;
+    let e = g.layout.node_geom[4].unwrap().bb;
+    assert!(
+        d.1.0 <= e.0.0 + 1e-6,
+        "d should be left of e for this case: d={d:?} e={e:?}"
+    );
+    let verts = ortho_polyline(&g, 4);
+    assert!(
+        verts.len() >= 4,
+        "self loop must be a closed detour: {verts:?}"
+    );
+    assert!(
+        (verts[0].0 - verts[verts.len() - 1].0).abs() < 1e-6
+            && (verts[0].1 - verts[verts.len() - 1].1).abs() < 1e-6,
+        "loop must close on d's anchor: {verts:?}"
+    );
+    for w in verts.windows(2) {
+        assert!(
+            (w[0].0 - w[1].0).abs() < 1e-6 || (w[0].1 - w[1].1).abs() < 1e-6,
+            "self loop segment {:?} -> {:?} not orthogonal",
+            w[0],
+            w[1]
+        );
+        assert!(
+            !segment_hits_box(w[0], w[1], e, 4.0),
+            "self loop segment {:?} -> {:?} hits adjacent node e {e:?}",
+            w[0],
+            w[1]
+        );
+        assert!(
+            !segment_hits_box(w[0], w[1], d, 0.0),
+            "self loop segment {:?} -> {:?} enters d {d:?}",
+            w[0],
+            w[1]
+        );
+    }
+}
