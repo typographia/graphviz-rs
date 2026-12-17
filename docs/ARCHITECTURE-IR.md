@@ -200,3 +200,5 @@ Phase 1 已落地编译期边界；当前内部仍以 `Graph + Layout` 交互。
 4. 接入其他 text2graph 前端（`src.diagram-port` 的 mermaid/plantuml/d2 等）走同一
    `DiagramIR`；新增 DrawingML renderer 走同一 `DrawIR`/SceneIR。
 
+
+全量覆盖论证与自动化测试见 [docs/IR-COVERAGE.md](IR-COVERAGE.md)：覆盖 Graphviz DOT、Mermaid 23 图型、PlantUML 全支持面、D2、SysML v2/KerML（SysMD）、OPM 设计器与 PPT Master/DrawingML。

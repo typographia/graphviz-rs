@@ -1,0 +1,86 @@
+// Shared SSA value types.  Type names print as !<typeName>.
+def AnyType : Type<"any"> { let summary = "any value"; }
+def TokenType : Type<"token"> { let summary = "effect token"; }
+
+// PlanIR (presentation/document planning layer).
+def PlanDeckType : Type<"plan.deck">;
+def PlanSlideType : Type<"plan.slide">;
+def PlanThemeType : Type<"plan.theme">;
+def PlanResourceType : Type<"plan.resource">;
+def PlanBindingType : Type<"plan.binding">;
+
+// DiagramIR / GraphIR (DOT, Mermaid, PlantUML, D2, DrawingML import).
+def DiagramDocumentType : Type<"diagram.document">;
+def DiagramPageType : Type<"diagram.page">;
+def DiagramNodeType : Type<"diagram.node">;
+def DiagramEdgeType : Type<"diagram.edge">;
+def DiagramClusterType : Type<"diagram.cluster">;
+def DiagramExtensionType : Type<"diagram.extension">;
+
+// LayoutIR (engines return geometry only).
+def LayoutGraphType : Type<"layout.graph">;
+def LayoutPageType : Type<"layout.page">;
+def LayoutNodeType : Type<"layout.node">;
+def LayoutEdgeType : Type<"layout.edge">;
+def LayoutClusterType : Type<"layout.cluster">;
+def LayoutDiagnosticType : Type<"layout.diagnostic">;
+
+// DrawIR / SceneIR (render backends consume only laid-out drawing IR).
+def DrawSceneType : Type<"draw.scene">;
+def DrawPageType : Type<"draw.page">;
+def DrawGroupType : Type<"draw.group">;
+def DrawTextType : Type<"draw.text">;
+def DrawShapeType : Type<"draw.shape">;
+def DrawPathType : Type<"draw.path">;
+def DrawImageType : Type<"draw.image">;
+def DrawConnectorType : Type<"draw.connector">;
+def DrawMetadataType : Type<"draw.metadata">;
+def DrawItemType : Type<"draw.item">;
+
+// PPTX / DrawingML package layer.
+def PptxDeckType : Type<"pptx.deck">;
+def PptxSlideType : Type<"pptx.slide">;
+def PptxMasterType : Type<"pptx.master">;
+def PptxLayoutType : Type<"pptx.layout">;
+def PptxPlaceholderType : Type<"pptx.placeholder">;
+def PptxNativeObjectType : Type<"pptx.native_object">;
+def PptxNotesType : Type<"pptx.notes">;
+def PptxMotionType : Type<"pptx.motion">;
+
+// Semantic content types for non-graph diagram families.
+def DiagramTextType : Type<"diagram.text">;
+def DiagramChartType : Type<"diagram.chart">;
+def DiagramTableType : Type<"diagram.table">;
+def DiagramFormulaType : Type<"diagram.formula">;
+def DiagramBoardType : Type<"diagram.board">;
+def DiagramUiType : Type<"diagram.ui">;
+def LayoutItemType : Type<"layout.item">;
+def DrawTableType : Type<"draw.table">;
+def DrawChartType : Type<"draw.chart">;
+def DrawFormulaType : Type<"draw.formula">;
+def DrawMediaType : Type<"draw.media">;
+def PptxThemeType : Type<"pptx.theme">;
+def PptxHyperlinkType : Type<"pptx.hyperlink">;
+def PptxTransitionType : Type<"pptx.transition">;
+def PptxMediaType : Type<"pptx.media">;
+
+// SysML v2 / KerML modeling dialect (SysMD-style executable models).
+def SysmlPackageType : Type<"sysml.package">;
+def SysmlDefinitionType : Type<"sysml.definition">;
+def SysmlUsageType : Type<"sysml.usage">;
+def SysmlFeatureType : Type<"sysml.feature">;
+def SysmlPortType : Type<"sysml.port">;
+def SysmlConnectionType : Type<"sysml.connection">;
+def SysmlRequirementType : Type<"sysml.requirement">;
+def SysmlConstraintType : Type<"sysml.constraint">;
+def SysmlCalculationType : Type<"sysml.calculation">;
+def SysmlStateType : Type<"sysml.state">;
+def SysmlTransitionType : Type<"sysml.transition">;
+def SysmlViewType : Type<"sysml.view">;
+
+// OPM (Object-Process Methodology, ISO 19450) dialect shared with the OPM/SysML editor.
+def OpmThingType : Type<"opm.thing">;
+def OpmStateType : Type<"opm.state">;
+def OpmLinkType : Type<"opm.link">;
+def OpmOpdType : Type<"opm.opd">;
+def OpmOplType : Type<"opm.opl">;

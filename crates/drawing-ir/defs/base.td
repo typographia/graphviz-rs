@@ -1,0 +1,85 @@
+// Drawing IR ODS-like TableGen base schema (adapted from the dendro-ir
+// TableGen pattern: real TableGen classes/let/dag/anonymous records parsed
+// by llvm-tblgen --dump-json; the Rust backend emits schema_gen.rs).
+//
+// This mirrors the subset of MLIR OpBase.td the unified Drawing IR needs
+// without pulling in MLIR's C++ runtime.  Generated Rust is committed, so
+// normal builds do not need LLVM; regeneration uses llvm-tblgen from PATH.
+
+def ins;
+def outs;
+def region;
+def successor;
+
+class Dialect<string name> {
+  string dialectName = name;
+}
+
+class Type<string name> {
+  string typeName = name;
+  string summary = "";
+}
+
+class Attr<string name> {
+  string attrName = name;
+  string summary = "";
+}
+
+class Trait<string name> {
+  string traitName = name;
+}
+
+class Variadic<Type t> : Type<"variadic"> {
+  Type elem = t;
+}
+
+class Optional<Type t> : Type<"optional"> {
+  Type elem = t;
+}
+
+class AnyOf<list<Type> ts> : Type<"anyof"> {
+  list<Type> alts = ts;
+}
+
+class ListAttr<Attr a> : Attr<"list"> {
+  Attr elem = a;
+}
+
+class OptionalAttr<Attr a> : Attr<"optional"> {
+  Attr elem = a;
+}
+
+class DefaultValuedAttr<Attr a, string default> : Attr<"default"> {
+  Attr elem = a;
+  string defaultValue = default;
+}
+
+// Traits encode lowering/ownership semantics; emitted into OpInfo.
+def Pure : Trait<"Pure">;
+def Effectful : Trait<"Effectful">;
+def Terminator : Trait<"Terminator">;
+def Region : Trait<"Region">;
+def Symbol : Trait<"Symbol">;
+def Geometry : Trait<"Geometry">;
+def Scene : Trait<"Scene">;
+def Presentation : Trait<"Presentation">;
+def SemanticMetadata : Trait<"SemanticMetadata">;
+def Planning : Trait<"Planning">;
+def Lowerable : Trait<"Lowerable">;
+
+// Marker operands used in dag fields (same spelling as MLIR ODS).
+def AnyRegion;
+def AnySuccessor;
+
+class Op<Dialect d, string mnemonic, list<Trait> traits = []> {
+  Dialect dialect = d;
+  string opName = mnemonic;
+  list<Trait> opTraits = traits;
+  dag arguments = (ins);
+  dag results = (outs);
+  dag regions = (region);
+  dag successors = (successor);
+  string assemblyFormat = "";
+  string portability = "portable";
+  bit hasVerifier = 0;
+}

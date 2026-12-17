@@ -1,0 +1,28 @@
+//! drawing-ir: unified Drawing IR for graphviz-rs and the wider text2graph /
+//! presentation ecosystem.
+//!
+//! Layers (dialects) are defined in TableGen (crates/drawing-ir/defs/ir.td)
+//! and validated against a generated schema (src/schema_gen.rs):
+//! - plan.*     optional presentation planning IR (PPT design_spec/spec_lock)
+//! - diagram.*  semantic graph/drawing IR produced by frontends
+//! - layout.*   geometry-only output of layout engines
+//! - draw.*     backend-neutral primitives / SceneIR consumed by renderers
+//! - pptx.*     DrawingML/PPTX package structure (render backend contract)
+//!
+//! Runtime has zero external dependencies; llvm-tblgen is only used at
+//! generation time (cargo run -p drawing-ir-tblgen).  Canonical text is an
+//! MLIR-generic-style form and binary serialization is an LLVM-bitstream-style
+//! container (blocks/records/VBR, magic + format version).
+
+pub mod bitcode;
+pub mod model;
+pub mod schema_gen;
+pub mod text;
+pub mod verify;
+
+pub use bitcode::{decode as decode_bitcode, encode as encode_bitcode};
+pub use model::{Attr, Module, Operation, Region, Span, Type, ValueId};
+pub use text::{parse_generic, print_generic, semantic_hash};
+pub use verify::{VerifyError, verify_module};
+
+pub const FORMAT_VERSION: u32 = bitcode::FORMAT_VERSION;

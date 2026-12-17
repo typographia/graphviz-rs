@@ -1,0 +1,161 @@
+# Drawing IR 覆盖论证与验证
+
+> 结论：`crates/drawing-ir` 的 TableGen 方言（`plan/diagram/layout/draw/pptx/sysml/opm`，
+> 66 ops / 69 named types / 89 named attrs）可以编码当前本地生态中各类 text2graph /
+> 建模 / PPT 绘图的**全部语义内容**。本文件给出逐类映射论证与自动化验证入口；
+> 验证测试见 `crates/drawing-ir/tests/coverage.rs` 与 `tests/roundtrip.rs`。
+
+## 1. 验证方法与契约
+
+每个覆盖样例都走同一条闭合验证链：
+
+1. 构造 IR `Module`（全部通过 schema 定义的类型/属性/operand 表达）；
+2. `verify_module`：检查未知 op、SSA value 定义/类型、operand/result 数量与类型约束、
+   必需属性、未知属性（除 `discardable.*`）、二元/结构化属性值、region 数量；
+3. `print_generic` -> `parse_generic` -> 再 verify，断言 canonical 文本 round-trip；
+4. `encode_bitcode` -> `decode_bitcode`，断言结构完全相等（LLVM-bitstream 风格容器）；
+5. `semantic_hash` 对文本与解码结果一致。
+
+自动测试覆盖：
+
+| 测试 | 范围 |
+|---|---|
+| `roundtrip.rs: tablegen_schema_registry_is_generated` | generated schema 有 66 ops；关键 dialect/type/attr 可查 |
+| `coverage.rs: graphviz_dot_content_is_encodable` | DOT/cgraph 全部绘图要素 |
+| `coverage.rs: mermaid_all_23_kinds_are_encodable` | Mermaid 23 种图型逐一编码验证 |
+| `coverage.rs: plantuml_all_supported_kinds_are_encodable` | PlantUML FEATURES.md 全部行（含明确不支持项）逐一编码验证 |
+| `coverage.rs: d2_content_is_encodable` | D2 board/container/shape/style/image/connection/theme 等 |
+| `coverage.rs: sysml2_kerml_modeling_content_is_encodable` | SysML v2/KerML（SysMD）12 类建模 op + 9 种 view |
+| `coverage.rs: opm_designer_content_is_encodable` | OPM 设计器（`~/src.opm`）thing/state/link/opd/opl 全套语义 |
+| `coverage.rs: ppt_master_drawingml_content_is_encodable` | mix PlanIR + DrawIR + PPTX/DrawingML package 全套 |
+
+运行：
+
+```bash
+cargo test -p drawing-ir
+cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
+  --out crates/drawing-ir/src/schema_gen.rs --check
+```
+
+## 2. Graphviz DOT / graphviz-rs
+
+| DOT 内容 | IR 编码 |
+|---|---|
+| graph/digraph、严格/非严格、多图流、canon 属性顺序/默认值 | `diagram.document/pages` + `body` 保存 raw attrs/order/spelling；`diagram.page.canvas` |
+| cluster/subgraph、嵌套、compound、cluster 边 | `diagram.cluster`（parent/operand 层级）+ `cluster_kind`/`body`/`metadata` |
+| 节点 shape/box/record/HTML label、record fields/rects、gradient、xlabel | `diagram.node.shape/label/geometry/body=record_fields/gradient/metadata`；layout 侧 `layout.node.geometry` 保存 record_rects/polygon/bbox/xlabel_pos |
+| 边端口/compass、箭头、约束（rank/constraint/weight/minlen）、style | `diagram.edge.source_port/target_port/constraints/style`；layout 侧 `spline`（Bezier、sflag/eflag/sp/ep）、routing_kind（line/polyline/curved/ortho）、label/head/tail/xlabel pos |
+| 边标签/头尾标签/xlabel/root label/cluster label | `layout.edge.*_label_pos`、`layout.cluster.label_pos/label_dimen`、`layout.page` viewport/zoom/rotation |
+| fill/gradient/color/pen/arrowhead/字体/样式 | `style/fill/stroke/font/gradient/pattern/effect` 结构化属性 |
+| 页面/viewport/size/ratio/overlap/normalize/scale/页面方向 | `layout.options` + `layout.page` + 引擎产物几何；`layout.graph.graph_size` |
+| href/tooltip/URL/map/xdot/json | `metadata`（href/URL/tooltip/data 等结构化键）+ `draw.metadata` |
+| 多格式输出（canon/dot/gv/plain/json/xdot/svg/svgz/map/fig/pic/pov/tk） | `draw.scene/page` + 对应绘制图元/layout 属性；render 后端再投影 |
+
+测试覆盖了 cluster + HTML/record label + ports/compass + constraints + spline/labels +
+viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
+
+## 3. Mermaid（23 种图型，mermaid-rs-renderer/pele 12.1.0 全集）
+
+| 图型 | IR 编码（全部经测试） |
+|---|---|
+| Flowchart | `diagram.document/page/node/edge/cluster` + element_kind/relation_kind/style/body |
+| Class | node `element_kind=class` + `member`（fields/methods/visibility/static/abstract） + edge `relation_kind` + package/namespace cluster + note |
+| State | node `element_kind=state` + `state`（composite/entry/do/exit/history/choice） + transition edge guard/effect |
+| Sequence / ZenUML | participant/lifeline/activation node + `sequence`（sync/async/reply/self/create/destroy/delay/number）message edge + `fragment`（alt/opt/loop/par/ref/critical/break/rect）cluster + note/divider |
+| Er | node `entity`（fields/keys/types/nullable/relationships）+ edge cardinality/role + attribute/relationship shapes |
+| Pie / XYChart / Quadrant / Sankey / Radar / Treemap / Journey | `diagram.chart` + `chart_kind` + `chart`（categories/series/points/axes/quadrants/flows/hierarchy/journey sections/values/colors） |
+| Gantt / Timeline | `diagram.chart`（tasks/start/duration/status/after/milestone/sections/events/periods） |
+| Requirement | node `requirement`（req_id/text/risk/verify_method/rationale/relationships）+ cluster container |
+| GitGraph | node/edge `gitgraph`（branch/commit/parents/merge/cherry-pick/tags/type） + `category` |
+| C4 / Architecture | node/edge/cluster `architecture`（person/system/container/component/service/group/junction/technology/icon/boundary） |
+| Mindmap / Block | node/cluster `category`（root/branch/depth/icon/columns/block） + tree parent/edge |
+| Packet | `diagram.table`（columns/rows/packet fields/width） |
+| Kanban | `diagram.board`（columns/cards/actions） |
+
+所有 23 个字符串在 `tests/coverage.rs` 中逐一构造、verify、text/bitcode round-trip。
+
+## 4. PlantUML（plantuml-rs FEATURES.md 全部支持面）
+
+逐行覆盖（测试中逐一编码）：
+
+| PlantUML 行列 | IR 编码 |
+|---|---|
+| Class / Object / ERD (Chen) | graph ops + `member/entity/relation_kind/body`（字段、方法、可见性、多重度、泛化/组合/聚合/依赖、注释） |
+| Sequence / Timing | lifeline/participant node + message edge `sequence` + `timing`（lanes/intervals/values）+ fragment/note |
+| Activity v3 / BPM | node `activity`（action/decision/merge/fork/join/start/end/event/gateway/partition） + edge guard/effect + cluster swimlane |
+| State | `state/transition`（entry/do/exit/trigger/guard/effect/history/choice/composite） |
+| Component/Deployment / UseCase / NWDiag / Flow / Archimate / DOT | graph node/edge/cluster + `architecture/body/relation_kind`（component/interface/artifact/node/database/actor/usecase/system boundary/network/group/icon） |
+| Mindmap / WBS / Files | tree/cluster hierarchy + `category/body`（WBS parent/child/order/icon；files tree；mindmap branch/icon） |
+| Gantt / Chronology / Chart / Pie | `diagram.chart`（tasks/dates/dependencies/sections/events/series/pie slices） |
+| JSON / YAML / HCL / EBNF / Regex / Creole / Def | `diagram.text`（`text_kind`、content/language/style；EBNF/Regex 也可携带结构化 `ebnf/regex`） |
+| Salt/Wireframe / Wire | `diagram.ui`（`ui` 树：fields/tabs/buttons/trees/scroll/wireframe 元素） |
+| Board | `diagram.board` |
+| Packet | `diagram.table`（packet fields/offset/width） |
+| Math / LaTeX | `diagram.formula`（source/engine/display） |
+| Git | node/edge `gitgraph` + timeline |
+| DITAA / JCCKit / Project（上游不支持项） | `diagram.text` / `diagram.extension`（保留原始文本或错误说明，不静默丢弃） |
+
+## 5. D2（d2-rs v0.8.1）
+
+| D2 内容 | IR 编码 |
+|---|---|
+| board/pages、容器（container/class/package） | `diagram.document/pages/cluster`（cluster_kind/body/layer） |
+| 187 shapes/自定义形状、style/theme/class/vars | `diagram.node.shape/style/body` + `draw.shape geometry/style/theme` |
+| connection/arrowhead/multiplicity/ports/labels/sequence/class 图 | `diagram.edge.relation_kind/body/source_port/target_port`（箭头、1..1、方向、label、sequence message） |
+| markdown/code/text/icon/image | `diagram.node.label/icon` + `diagram.text` + `draw.text/image`（crop/scale） |
+| layout engines（dagre/elk/graphviz） | `diagram.page.layout_options` + `layout.*`（engine 无关几何） |
+
+## 6. SysML v2 / KerML（`~/src.note/SysMD`）与 OPM 设计器（`~/src.opm`）
+
+### SysML v2 / KerML（SysMD）
+
+`sysml` 方言提供 12 个建模 op，覆盖 SysMD README 的 supported subset：
+
+| 构造 | IR |
+|---|---|
+| package/import/alias/visibility | `sysml.package`（qualified_name/imports/doc/region） |
+| part/action/state/requirement/constraint/calculation/interface/item/attribute/block/part_def 等 definition/usage | `sysml.definition` + `sysml.usage`（specializes/redefines/subsets/multiplicity/visibility/value_type/unit/range/expression/body） |
+| feature/port/interface/flow/connection/allocation | `sysml.feature/sysml.port/sysml.connection`（direction/conjugates/multiplicity/source_port/target_port/interface_def/connection） |
+| requirement/satisfy/verify/derives | `sysml.requirement`（req_id/text/risk/verify_method/rationale/relationships）+ `sysml.view` |
+| constraint/calculation/expression/unit/range（可执行求解模型） | `sysml.constraint/sysml.calculation`（expression AST/原文、unit、range；`PayloadAttr` 保存 quantity/value 约束） |
+| state/transition/state machine | `sysml.state`（kind/entry/do/exit/state_machine/region）+ `sysml.transition`（trigger/guard/effect） |
+| SysML 图形视图（BDD/IBD/state/activity/requirement/parametric/sequence/use_case/timing） | `sysml.view`（view_kind/frame/exposes/projection/view）+ lowering 到 `diagram/layout/draw` |
+| KerML 表达式 | `ExpressionAttr` / `RangeAttr` / `UnitMeasureAttr` 结构化；`sysml.text`? `diagram.text`/formula 兜底 |
+
+### OPM（`~/src.opm`，ISO 19450）
+
+对齐 `~/src.opm/src/ir/types.ts` 的 `core/opm/sysml/view/expr` 方言：
+
+| OPM/OPMIR 构造 | IR |
+|---|---|
+| object/process thing、essence/affiliation/perseverance/valueType/statesOpen/duration | `opm.thing` + `opm_attributes`/`duration`/`body` |
+| state（ordinal/markers/duration/value，owner 层级） | `opm.state` |
+| structural/procedural link（aggregation/exhibition/characterization/generalization/classification；consumption/result/effect/agent/instrument/invocation/condition/event）、端点 state、card/label/blabel/prob/where/path/cond/evt/not/bi/logic/duration/tag | `opm.link`（operands + `modifiers` 展开字段） |
+| OPD 视图树、in-zoom/unfold/fold/visible、布局 sidecar | `opm.opd`（root_view/parent_opd/visible/zoom/layout） |
+| OPL 句子投影/导出文本 | `opm.opl`（sentence/source/projection） |
+| SysML aspect 共享模型/双向投影 | `sysml.*` 与 `opm.*` 共存于同一 `Module`，通过共享 id/value 引用；`discardable.*` 保存语言私有 metadata |
+
+## 7. PPT Master / DrawingML（`~/src.note/ppt-master`）
+
+| PPT/DrawingML 内容 | IR 编码 |
+|---|---|
+| design_spec/spec_lock 规划、五类绑定/冻结 roster/relationships/canvas/theme/typography/image resources/page role/notes/motion | `plan.deck/theme/slide/resource/binding` + structured attrs |
+| 画布/viewBox/EMU（9525/12700/Decimal half-up） | `plan.deck.canvas`、`pptx.deck.canvas/slide_width_emu/slide_height_emu`、`draw.scene.canvas` |
+| 形状/187 preset/custom geometry/freeform/connector/path/group | `draw.shape/path/connector/group` + `geometry/transform/clip/pattern` |
+| 文本 run/tspan 行升格/paragraph/alignment/font/fallback/underline/strike/color/size | `draw.text` + `text_layout`（lines/runs、text_flow preserve/reflow/split、overflow、spacing）+ `font` |
+| fill solid/gradient/alpha、stroke/dash/cap/join/arrows、shadow/glow/reflection/blur（含 BakeRequired） | `draw.shape/path/connector` 的 `fill/stroke/effect/gradient/pattern` 属性 |
+| image/crop adaptive/no-crop/shape clip/image scale/fit/poster/media | `draw.image`（crop_policy/shape_clip/image_fit/image_scale/effect）+ `draw.media`（audio/video/notes） |
+| table/grid、chart（bar/line/pie/...）、formula（LaTeX/OMML）、sidecar native object | `draw.table/chart/formula` + `pptx.native_object`（data_ref/replace_with_opt_in/fallback_hash/fidelity） |
+| Master/Layout/placeholder/layer/carrier/binding/page-role/metadata（`data-pptx-*`） | `pptx.master/layout/placeholder/slide` + `metadata/layer`（`draw.*` 元素 metadata 保留渲染中立语义） |
+| notes、hyperlink、transition、animation/motion、narration/media、package 结构 flat/structured/baseline/preserve | `pptx.notes/hyperlink/transition/motion/media/deck`（structure_mode）+ `plan.slide.speaker_notes` |
+| 保真度七级（NativeStable/NativeNormalized/Approximate/BakeRequired/SidecarPackage/DirectPreservation/Unsupported） | `FidelityAttr` 结构化值；renderer 能力/保真度契约 |
+| fallback 新鲜度哈希、trace、质量门 | `fallback_hash`（canonical sha256）+ `metadata`（trace/fidelity/quality）；不通过 verifier 的 IR 被拒绝编码 |
+
+## 8. 扩展与边界
+
+- 新类型/属性必须先加 `.td` 定义并重新生成 `schema_gen.rs`；`--check` 门禁防止 drift；
+- 语言私有/未知扩展只能通过已声明的结构化 `PayloadAttr/body` 或 `discardable.*` 携带，
+  不允许绕过 schema 的任意字段；
+- 覆盖测试证明的是**可编码性 + IR 契约**（schema/verifier/序列化），不是各前端 parser 已完成；
+  新前端（Mermaid/PlantUML/D2/SysML/OPM/DrawingML 导入）只需产出上述 op/attrs，
+  engine/render 不需要了解输入语言。

@@ -48,6 +48,8 @@ jobs:
       # strict Clippy on graphviz-rs (after host exclusions in perf-lint.toml),
       # relaxed Clippy on graphviz-rs-web, and L2 AST ratchet against
       # perf-lint-baseline.json.  See docs/PERF-TOOLBOX.md.
+      - name: drawing-ir tests + TableGen schema drift
+        run: bash judge/gates/ir-schema.sh
       - name: feature split matrix
         run: bash judge/gates/feature-matrix.sh
       - name: perf-lint gate

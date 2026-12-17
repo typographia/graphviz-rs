@@ -95,7 +95,7 @@ With `core` alone, requesting an uncompiled engine fails with the normal loud er
 
 ### Target architecture: core / engine / render with laid-out IR
 
-Phase 1 is the compile-time boundary only; the target architecture separates **core (parse → GraphIR)**, **engine (GraphIR → LayoutIR geometry only)** and **render (laid-out IR → backend)**, allowing additional text2graph frontends and PPT DrawingML as a renderer behind the same IR. See [docs/ARCHITECTURE-IR.md](docs/ARCHITECTURE-IR.md).
+Phase 1 is the compile-time boundary only; the target architecture separates **core (parse → GraphIR)**, **engine (GraphIR → LayoutIR geometry only)** and **render (laid-out IR → backend)**, allowing additional text2graph frontends and PPT DrawingML as a renderer behind the same IR. See [docs/ARCHITECTURE-IR.md](docs/ARCHITECTURE-IR.md), docs/DRAWING-IR-TABLEGEN.md and docs/IR-COVERAGE.md.
 
 ## Repository layout
 

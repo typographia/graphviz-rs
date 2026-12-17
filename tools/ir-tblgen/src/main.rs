@@ -1,0 +1,756 @@
+//! drawing-ir-tblgen: LLVM TableGen -> Rust schema generator for drawing-ir.
+//!
+//! Invokes llvm-tblgen --dump-json on the TableGen entry file (defs/ir.td) and
+//! commits a deterministic src/schema_gen.rs.  Normal builds need no LLVM;
+//! --check verifies the committed file is in sync.
+
+use serde_json::{Map, Value};
+use std::env;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const SCHEMA_VERSION: u32 = 1;
+const DEFAULT_TD: &str = "../../crates/drawing-ir/defs/ir.td";
+const DEFAULT_OUT: &str = "../../crates/drawing-ir/src/schema_gen.rs";
+
+fn main() {
+    if let Err(err) = run() {
+        eprintln!("drawing-ir-tblgen: {err}");
+        std::process::exit(1);
+    }
+}
+
+struct Options {
+    td: PathBuf,
+    include: Option<PathBuf>,
+    out: PathBuf,
+    tblgen: String,
+    check: bool,
+    stdout: bool,
+}
+
+fn run() -> Result<(), String> {
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let mut opts = Options {
+        td: manifest.join(DEFAULT_TD),
+        include: None,
+        out: manifest.join(DEFAULT_OUT),
+        tblgen: env::var("LLVM_TBLGEN").unwrap_or_else(|_| "llvm-tblgen".to_string()),
+        check: false,
+        stdout: false,
+    };
+    let mut args = env::args().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--td" => opts.td = PathBuf::from(next(&mut args, "--td")?),
+            "--include" => opts.include = Some(PathBuf::from(next(&mut args, "--include")?)),
+            "--out" => opts.out = PathBuf::from(next(&mut args, "--out")?),
+            "--tblgen" => opts.tblgen = next(&mut args, "--tblgen")?,
+            "--check" => opts.check = true,
+            "--stdout" => opts.stdout = true,
+            "--help" | "-h" => {
+                println!(
+                    "drawing-ir-tblgen [--td FILE] [--include DIR] [--out FILE] [--tblgen BIN] [--check|--stdout]"
+                );
+                return Ok(());
+            }
+            other => return Err(format!("unknown argument '{other}'")),
+        }
+    }
+    let include = opts
+        .include
+        .clone()
+        .unwrap_or_else(|| opts.td.parent().unwrap_or(Path::new(".")).to_path_buf());
+    let json = run_tblgen(&opts.tblgen, &include, &opts.td)?;
+    let schema = parse_schema(&json)?;
+    let rendered = render(&schema);
+    if opts.stdout {
+        print!("{rendered}");
+        return Ok(());
+    }
+    if opts.check {
+        let current = fs::read_to_string(&opts.out)
+            .map_err(|e| format!("cannot read {}: {e}", opts.out.display()))?;
+        if current != rendered {
+            return Err(format!(
+                "{} is stale; run: cargo run -p drawing-ir-tblgen -- --td {} --out {}",
+                opts.out.display(),
+                opts.td.display(),
+                opts.out.display()
+            ));
+        }
+        println!(
+            "drawing-ir-tblgen: {} up to date ({} ops, {} types, {} attrs)",
+            opts.out.display(),
+            schema.ops.len(),
+            schema.types.len(),
+            schema.attrs.len()
+        );
+        return Ok(());
+    }
+    if let Some(parent) = opts.out.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+    }
+    fs::write(&opts.out, rendered)
+        .map_err(|e| format!("cannot write {}: {e}", opts.out.display()))?;
+    println!(
+        "drawing-ir-tblgen: wrote {} ({} ops, {} types, {} attrs, hash 0x{:08x})",
+        opts.out.display(),
+        schema.ops.len(),
+        schema.types.len(),
+        schema.attrs.len(),
+        schema.source_hash
+    );
+    Ok(())
+}
+
+fn next(args: &mut impl Iterator<Item = String>, flag: &str) -> Result<String, String> {
+    args.next()
+        .ok_or_else(|| format!("{flag} requires a value"))
+}
+
+fn run_tblgen(bin: &str, include: &Path, td: &Path) -> Result<String, String> {
+    let output = Command::new(bin)
+        .arg("-I")
+        .arg(include)
+        .arg("-dump-json")
+        .arg(td)
+        .output()
+        .map_err(|e| format!("failed to run {bin}: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "{bin} failed for {}:\n{}",
+            td.display(),
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    String::from_utf8(output.stdout).map_err(|e| format!("non-UTF-8 TableGen JSON: {e}"))
+}
+
+fn fnv1a(bytes: &[u8]) -> u32 {
+    let mut hash: u32 = 0x811c_9dc5;
+    for &b in bytes {
+        hash ^= u32::from(b);
+        hash = hash.wrapping_mul(0x0100_0193);
+    }
+    hash
+}
+
+#[derive(Clone)]
+struct Port {
+    name: String,
+    types: Vec<String>,
+    optional: bool,
+    variadic: bool,
+}
+
+#[derive(Clone)]
+struct AttrPort {
+    name: String,
+    optional: bool,
+    default: Option<String>,
+    kind: String,
+}
+
+#[derive(Clone)]
+struct Region {
+    name: String,
+    kind: String,
+}
+
+struct Op {
+    name: String,
+    dialect: String,
+    mnemonic: String,
+    traits: Vec<String>,
+    operands: Vec<Port>,
+    results: Vec<Port>,
+    attrs: Vec<AttrPort>,
+    regions: Vec<Region>,
+    successors: Vec<Region>,
+    assembly_format: String,
+    portability: String,
+    has_verifier: bool,
+}
+
+struct Schema {
+    ops: Vec<Op>,
+    types: Vec<(String, String)>,
+    attrs: Vec<(String, String)>,
+    dialects: Vec<String>,
+    source_hash: u32,
+}
+
+fn parse_schema(json: &str) -> Result<Schema, String> {
+    let root: Value = serde_json::from_str(json).map_err(|e| format!("invalid JSON: {e}"))?;
+    let root = root
+        .as_object()
+        .ok_or_else(|| "TableGen JSON root is not an object".to_string())?;
+    let inst = root
+        .get("!instanceof")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "missing !instanceof".to_string())?;
+    let names = |class: &str| -> Result<Vec<String>, String> {
+        let list = inst
+            .get(class)
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("missing !instanceof.{class}"))?;
+        list.iter()
+            .map(|v| {
+                v.as_str()
+                    .map(str::to_string)
+                    .ok_or_else(|| format!("!instanceof.{class} contains non-string"))
+            })
+            .collect()
+    };
+    let mut dialects = Vec::new();
+    for name in names("Dialect")? {
+        let rec = record(root, &name)?;
+        let d = string_field(rec, "dialectName")?;
+        if !dialects.contains(&d) {
+            dialects.push(d);
+        }
+    }
+    dialects.sort();
+    let mut types = Vec::new();
+    for name in names("Type")? {
+        let rec = record(root, &name)?;
+        if rec
+            .get("!anonymous")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let Some(tn) = rec.get("typeName").and_then(Value::as_str) else {
+            continue;
+        };
+        if matches!(tn, "variadic" | "optional" | "anyof") {
+            continue;
+        }
+        let summary = rec
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        types.push((tn.to_string(), summary));
+    }
+    types.sort();
+    let mut attrs = Vec::new();
+    for name in names("Attr")? {
+        let rec = record(root, &name)?;
+        if rec
+            .get("!anonymous")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let Some(an) = rec.get("attrName").and_then(Value::as_str) else {
+            continue;
+        };
+        if matches!(an, "list" | "optional" | "default") {
+            continue;
+        }
+        let summary = rec
+            .get("summary")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        attrs.push((an.to_string(), summary));
+    }
+    attrs.sort();
+    let mut ops = Vec::new();
+    for rec_name in names("Op")? {
+        let rec = record(root, &rec_name)?;
+        ops.push(parse_op(root, &rec_name, rec)?);
+    }
+    ops.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(Schema {
+        ops,
+        types,
+        attrs,
+        dialects,
+        source_hash: fnv1a(json.as_bytes()),
+    })
+}
+
+fn parse_op(
+    root: &Map<String, Value>,
+    rec_name: &str,
+    rec: &Map<String, Value>,
+) -> Result<Op, String> {
+    let dialect_record = rec
+        .get("dialect")
+        .and_then(def_name)
+        .ok_or_else(|| format!("op {rec_name}: missing dialect"))?;
+    let dialect = string_field(record(root, &dialect_record)?, "dialectName")?;
+    let mnemonic = string_field(rec, "opName")?;
+    let name = format!("{dialect}.{mnemonic}");
+    let mut operands = Vec::new();
+    let mut attrs = Vec::new();
+    for (arg_name, def) in dag_args(rec, "arguments")? {
+        let rec_arg = record(root, &def)?;
+        if superclasses(rec_arg).contains(&"Attr") {
+            attrs.push(parse_attr_port(root, &arg_name, &def)?);
+        } else if superclasses(rec_arg).contains(&"Type") {
+            operands.push(parse_port(root, &arg_name, &def)?);
+        } else {
+            return Err(format!(
+                "op {name}: argument {arg_name} ({def}) is neither Type nor Attr"
+            ));
+        }
+    }
+    let mut results = Vec::new();
+    for (arg_name, def) in dag_args(rec, "results")? {
+        results.push(parse_port(root, &arg_name, &def)?);
+    }
+    let regions = dag_args(rec, "regions")?
+        .into_iter()
+        .map(|(name, kind)| Region { name, kind })
+        .collect();
+    let successors = dag_args(rec, "successors")?
+        .into_iter()
+        .map(|(name, kind)| Region { name, kind })
+        .collect();
+    let mut traits = Vec::new();
+    if let Some(list) = rec.get("opTraits").and_then(Value::as_array) {
+        for value in list {
+            let Some(def) = def_name(value) else {
+                continue;
+            };
+            let tr = record(root, &def)?;
+            traits.push(
+                tr.get("traitName")
+                    .and_then(Value::as_str)
+                    .unwrap_or(def.as_str())
+                    .to_string(),
+            );
+        }
+    }
+    Ok(Op {
+        name,
+        dialect,
+        mnemonic,
+        traits,
+        operands,
+        results,
+        attrs,
+        regions,
+        successors,
+        assembly_format: rec
+            .get("assemblyFormat")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        portability: rec
+            .get("portability")
+            .and_then(Value::as_str)
+            .unwrap_or("portable")
+            .to_string(),
+        has_verifier: rec.get("hasVerifier").and_then(Value::as_i64).unwrap_or(0) != 0,
+    })
+}
+
+fn parse_port(root: &Map<String, Value>, name: &str, def: &str) -> Result<Port, String> {
+    let (types, optional, variadic) = constraint_types(root, def)?;
+    Ok(Port {
+        name: name.to_string(),
+        types,
+        optional,
+        variadic,
+    })
+}
+
+fn constraint_types(
+    root: &Map<String, Value>,
+    def: &str,
+) -> Result<(Vec<String>, bool, bool), String> {
+    let rec = record(root, def)?;
+    let sup = superclasses(rec);
+    if sup.contains(&"Variadic") {
+        let elem = rec
+            .get("elem")
+            .and_then(def_name)
+            .ok_or_else(|| format!("{def}: no elem"))?;
+        let (types, optional, _) = constraint_types(root, &elem)?;
+        return Ok((types, optional, true));
+    }
+    if sup.contains(&"Optional") {
+        let elem = rec
+            .get("elem")
+            .and_then(def_name)
+            .ok_or_else(|| format!("{def}: no elem"))?;
+        let (types, _, variadic) = constraint_types(root, &elem)?;
+        return Ok((types, true, variadic));
+    }
+    if sup.contains(&"AnyOf") {
+        let alts = rec
+            .get("alts")
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("{def}: no alts"))?;
+        let mut out = Vec::new();
+        let mut optional = false;
+        let mut variadic = false;
+        for alt in alts {
+            let alt = def_name(alt).ok_or_else(|| format!("{def}: bad alt"))?;
+            let (types, o, v) = constraint_types(root, &alt)?;
+            for t in types {
+                if !out.contains(&t) {
+                    out.push(t);
+                }
+            }
+            optional |= o;
+            variadic |= v;
+        }
+        return Ok((out, optional, variadic));
+    }
+    let type_name = rec
+        .get("typeName")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{def}: not a Type constraint"))?;
+    Ok((vec![type_name.to_string()], false, false))
+}
+
+fn parse_attr_port(root: &Map<String, Value>, name: &str, def: &str) -> Result<AttrPort, String> {
+    let rec = record(root, def)?;
+    let sup = superclasses(rec);
+    if sup.contains(&"DefaultValuedAttr") {
+        let elem = rec
+            .get("elem")
+            .and_then(def_name)
+            .ok_or_else(|| format!("{def}: no elem"))?;
+        let elem_rec = record(root, &elem)?;
+        let inner = elem_rec
+            .get("attrName")
+            .and_then(Value::as_str)
+            .unwrap_or("attr");
+        return Ok(AttrPort {
+            name: name.to_string(),
+            optional: true,
+            default: Some(string_field(rec, "defaultValue")?),
+            kind: inner.to_string(),
+        });
+    }
+    if sup.contains(&"OptionalAttr") {
+        let elem = rec
+            .get("elem")
+            .and_then(def_name)
+            .ok_or_else(|| format!("{def}: no elem"))?;
+        let elem_rec = record(root, &elem)?;
+        let inner = elem_rec
+            .get("attrName")
+            .and_then(Value::as_str)
+            .unwrap_or("attr");
+        return Ok(AttrPort {
+            name: name.to_string(),
+            optional: true,
+            default: None,
+            kind: inner.to_string(),
+        });
+    }
+    if sup.contains(&"ListAttr") {
+        let elem = rec
+            .get("elem")
+            .and_then(def_name)
+            .ok_or_else(|| format!("{def}: no elem"))?;
+        let elem_rec = record(root, &elem)?;
+        let inner = elem_rec
+            .get("attrName")
+            .and_then(Value::as_str)
+            .unwrap_or("attr");
+        return Ok(AttrPort {
+            name: name.to_string(),
+            optional: false,
+            default: None,
+            kind: format!("list<{inner}>"),
+        });
+    }
+    let kind = rec
+        .get("attrName")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{def}: not an Attr constraint"))?
+        .to_string();
+    Ok(AttrPort {
+        name: name.to_string(),
+        optional: false,
+        default: None,
+        kind,
+    })
+}
+
+fn record<'a>(root: &'a Map<String, Value>, name: &str) -> Result<&'a Map<String, Value>, String> {
+    root.get(name)
+        .and_then(Value::as_object)
+        .ok_or_else(|| format!("missing record '{name}'"))
+}
+
+fn string_field(rec: &Map<String, Value>, field: &str) -> Result<String, String> {
+    rec.get(field)
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .ok_or_else(|| format!("record missing string field '{field}'"))
+}
+
+fn superclasses(rec: &Map<String, Value>) -> Vec<&str> {
+    rec.get("!superclasses")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+fn def_name(value: &Value) -> Option<String> {
+    match value {
+        Value::Object(obj) => obj.get("def").and_then(Value::as_str).map(str::to_string),
+        Value::String(s) if !s.is_empty() && !s.contains(' ') => Some(s.clone()),
+        _ => None,
+    }
+}
+
+fn dag_args(rec: &Map<String, Value>, field: &str) -> Result<Vec<(String, String)>, String> {
+    let Some(dag) = rec.get(field) else {
+        return Ok(Vec::new());
+    };
+    let Some(args) = dag.get("args").and_then(Value::as_array) else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for pair in args {
+        let pair = pair
+            .as_array()
+            .ok_or_else(|| format!("{field}: dag arg not pair"))?;
+        if pair.len() != 2 {
+            continue;
+        }
+        let def = def_name(&pair[0]).ok_or_else(|| format!("{field}: dag arg has no def"))?;
+        let name = match &pair[1] {
+            Value::String(s) => s.clone(),
+            Value::Object(obj) => obj
+                .get("value")
+                .and_then(Value::as_str)
+                .or_else(|| obj.get("printable").and_then(Value::as_str))
+                .unwrap_or("arg")
+                .to_string(),
+            _ => "arg".to_string(),
+        };
+        let name = name.trim_start_matches('$').to_string();
+        out.push((name, def));
+    }
+    Ok(out)
+}
+
+fn rstr(s: &str) -> String {
+    format!("{:?}", s)
+}
+
+fn ident(s: &str) -> String {
+    let mut out = String::new();
+    for ch in s.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_uppercase());
+        } else {
+            out.push('_');
+        }
+    }
+    out
+}
+
+fn render(schema: &Schema) -> String {
+    let mut out = String::new();
+    out.push_str(
+        "// @generated by drawing-ir-tblgen from crates/drawing-ir/defs/ir.td
+",
+    );
+    let _ = writeln!(out, "// SCHEMA_VERSION: {}", SCHEMA_VERSION);
+    let _ = writeln!(out, "// source_hash: 0x{:08x}", schema.source_hash);
+    out.push_str("// Do not edit by hand; run drawing-ir-tblgen to regenerate.\n\n");
+    out.push_str("#[rustfmt::skip]\n");
+    let _ = writeln!(out, "pub const SCHEMA_VERSION: u32 = {SCHEMA_VERSION};");
+    let _ = writeln!(
+        out,
+        "pub const SOURCE_HASH: u32 = 0x{:08x};",
+        schema.source_hash
+    );
+    out.push_str(
+        r#"
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
+pub struct PortInfo {
+    pub name: &'static str,
+    pub types: &'static [&'static str],
+    pub optional: bool,
+    pub variadic: bool,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
+pub struct AttrInfo {
+    pub name: &'static str,
+    pub kind: &'static str,
+    pub optional: bool,
+    pub default: Option<&'static str>,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
+pub struct RegionInfo {
+    pub name: &'static str,
+    pub kind: &'static str,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
+pub struct OpInfo {
+    pub name: &'static str,
+    pub dialect: &'static str,
+    pub mnemonic: &'static str,
+    pub traits: &'static [&'static str],
+    pub operands: &'static [PortInfo],
+    pub results: &'static [PortInfo],
+    pub attrs: &'static [AttrInfo],
+    pub regions: &'static [RegionInfo],
+    pub successors: &'static [RegionInfo],
+    pub assembly_format: &'static str,
+    pub portability: &'static str,
+    pub has_verifier: bool,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
+pub struct TypeInfo {
+    pub name: &'static str,
+    pub summary: &'static str,
+}
+
+#[rustfmt::skip]
+#[derive(Debug, Clone, Copy)]
+pub struct AttrTypeInfo {
+    pub name: &'static str,
+    pub summary: &'static str,
+}
+"#,
+    );
+    out.push_str("\n#[rustfmt::skip]\npub static DIALECTS: &[&str] = &[\n");
+    for d in &schema.dialects {
+        let _ = writeln!(out, "    {},", rstr(d));
+    }
+    out.push_str("];\n\n#[rustfmt::skip]\npub static TYPES: &[TypeInfo] = &[\n");
+    for (n, s) in &schema.types {
+        let _ = writeln!(
+            out,
+            "    TypeInfo {{ name: {}, summary: {} }},",
+            rstr(n),
+            rstr(s)
+        );
+    }
+    out.push_str("];\n\n#[rustfmt::skip]\npub static ATTRS: &[AttrTypeInfo] = &[\n");
+    for (n, s) in &schema.attrs {
+        let _ = writeln!(
+            out,
+            "    AttrTypeInfo {{ name: {}, summary: {} }},",
+            rstr(n),
+            rstr(s)
+        );
+    }
+    out.push_str("];\n\n");
+    for op in &schema.ops {
+        let id = ident(&op.name);
+        out.push_str("#[rustfmt::skip]\n");
+        let _ = writeln!(out, "static OP_{id}_OPERANDS: &[PortInfo] = &[");
+        for p in &op.operands {
+            render_port(&mut out, p);
+        }
+        out.push_str("];\n");
+        out.push_str("#[rustfmt::skip]\n");
+        let _ = writeln!(out, "static OP_{id}_RESULTS: &[PortInfo] = &[");
+        for p in &op.results {
+            render_port(&mut out, p);
+        }
+        out.push_str("];\n");
+        out.push_str("#[rustfmt::skip]\n");
+        let _ = writeln!(out, "static OP_{id}_ATTRS: &[AttrInfo] = &[");
+        for a in &op.attrs {
+            let default = a
+                .default
+                .as_ref()
+                .map(|d| format!("Some({})", rstr(d)))
+                .unwrap_or_else(|| "None".to_string());
+            let _ = writeln!(
+                out,
+                "    AttrInfo {{ name: {}, kind: {}, optional: {}, default: {} }},",
+                rstr(&a.name),
+                rstr(&a.kind),
+                a.optional,
+                default
+            );
+        }
+        out.push_str("];\n");
+        out.push_str("#[rustfmt::skip]\n");
+        let _ = writeln!(out, "static OP_{id}_REGIONS: &[RegionInfo] = &[");
+        for r in &op.regions {
+            let _ = writeln!(
+                out,
+                "    RegionInfo {{ name: {}, kind: {} }},",
+                rstr(&r.name),
+                rstr(&r.kind)
+            );
+        }
+        out.push_str("];\n");
+        out.push_str("#[rustfmt::skip]\n");
+        let _ = writeln!(out, "static OP_{id}_SUCCESSORS: &[RegionInfo] = &[");
+        for r in &op.successors {
+            let _ = writeln!(
+                out,
+                "    RegionInfo {{ name: {}, kind: {} }},",
+                rstr(&r.name),
+                rstr(&r.kind)
+            );
+        }
+        out.push_str("];\n#[rustfmt::skip]\n");
+        let _ = writeln!(
+            out,
+            "static OP_{id}_TRAITS: &[&str] = &[{}];",
+            op.traits
+                .iter()
+                .map(|t| rstr(t))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+    }
+    out.push_str("\n#[rustfmt::skip]\npub static OPS: &[OpInfo] = &[\n");
+    for op in &schema.ops {
+        let id = ident(&op.name);
+        let _ = writeln!(
+            out,
+            "    OpInfo {{ name: {}, dialect: {}, mnemonic: {}, traits: OP_{id}_TRAITS, operands: OP_{id}_OPERANDS, results: OP_{id}_RESULTS, attrs: OP_{id}_ATTRS, regions: OP_{id}_REGIONS, successors: OP_{id}_SUCCESSORS, assembly_format: {}, portability: {}, has_verifier: {} }},",
+            rstr(&op.name),
+            rstr(&op.dialect),
+            rstr(&op.mnemonic),
+            rstr(&op.assembly_format),
+            rstr(&op.portability),
+            op.has_verifier
+        );
+    }
+    out.push_str("];\n\n#[rustfmt::skip]\npub fn lookup(name: &str) -> Option<&'static OpInfo> {\n    OPS.binary_search_by(|op| op.name.cmp(name)).ok().map(|i| &OPS[i])\n}\n");
+    out
+}
+
+fn render_port(out: &mut String, p: &Port) {
+    let types = p
+        .types
+        .iter()
+        .map(|t| rstr(t))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let _ = writeln!(
+        out,
+        "    PortInfo {{ name: {}, types: &[{}], optional: {}, variadic: {} }},",
+        rstr(&p.name),
+        types,
+        p.optional,
+        p.variadic
+    );
+}

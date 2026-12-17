@@ -1,0 +1,1958 @@
+use drawing_ir::schema_gen;
+use drawing_ir::{
+    Attr, Module, Operation, Type, decode_bitcode, encode_bitcode, parse_generic, print_generic,
+    semantic_hash, verify_module,
+};
+
+struct B {
+    ops: Vec<Operation>,
+    next: u32,
+}
+impl B {
+    fn new() -> Self {
+        Self {
+            ops: Vec::new(),
+            next: 0,
+        }
+    }
+    fn push(&mut self, op: Operation) {
+        self.ops.push(op);
+    }
+    fn emit(&mut self, op: Operation, ty: &str) -> u32 {
+        let id = self.next;
+        self.next += 1;
+        self.ops.push(op.with_result(id, Type::new(ty)));
+        id
+    }
+    fn module(self) -> Module {
+        Module::new(self.ops)
+    }
+}
+
+fn vd(pairs: &[(&'static str, Attr)]) -> Attr {
+    let mut map = std::collections::BTreeMap::new();
+    for (k, v) in pairs {
+        map.insert((*k).to_string(), v.clone());
+    }
+    Attr::Dict(map)
+}
+
+fn check(case: &str, module: Module) {
+    verify_module(&module).unwrap_or_else(|e| panic!("{case}: verify failed: {e:?}"));
+    let text = print_generic(&module);
+    let parsed = parse_generic(&text).unwrap_or_else(|e| panic!("{case}: parse failed: {e}"));
+    verify_module(&parsed).unwrap_or_else(|e| panic!("{case}: parsed verify failed: {e:?}"));
+    assert_eq!(print_generic(&parsed), text, "{case}: text roundtrip");
+    let bytes = encode_bitcode(&module).unwrap_or_else(|e| panic!("{case}: encode: {e}"));
+    let decoded = decode_bitcode(&bytes).unwrap_or_else(|e| panic!("{case}: decode: {e}"));
+    assert_eq!(decoded, module, "{case}: bitcode roundtrip");
+    assert_eq!(
+        semantic_hash(&parsed),
+        semantic_hash(&decoded),
+        "{case}: semantic hash"
+    );
+}
+
+fn node(b: &mut B, kind: &str, extra: (&str, Attr)) -> u32 {
+    b.emit(
+        Operation::new("diagram.node")
+            .with_attr("id", Attr::str(kind))
+            .with_attr("element_kind", Attr::str(kind))
+            .with_attr(extra.0, extra.1),
+        "diagram.node",
+    )
+}
+
+fn graph_case(kind: &str, extra: (&str, Attr)) -> Module {
+    let mut b = B::new();
+    let page = b.emit(
+        Operation::new("diagram.page")
+            .with_attr("id", Attr::str(format!("page-{kind}")))
+            .with_attr(
+                "canvas",
+                vd(&[
+                    ("width", Attr::float(1280.0)),
+                    ("height", Attr::float(720.0)),
+                    ("unit", Attr::str("px")),
+                ]),
+            ),
+        "diagram.page",
+    );
+    let c = b.emit(
+        Operation::new("diagram.cluster")
+            .with_operand(page, Type::new("diagram.page"))
+            .with_attr("id", Attr::str("cluster"))
+            .with_attr("label", Attr::str(kind))
+            .with_attr("cluster_kind", Attr::str("group"))
+            .with_attr(
+                "body",
+                vd(&[
+                    ("kind", Attr::str(kind)),
+                    ("payload", Attr::str("semantic payload")),
+                ]),
+            ),
+        "diagram.cluster",
+    );
+    let a = b.emit(
+        Operation::new("diagram.node")
+            .with_operand(page, Type::new("diagram.page"))
+            .with_operand(c, Type::new("diagram.cluster"))
+            .with_attr("id", Attr::str("a"))
+            .with_attr("label", Attr::str("A"))
+            .with_attr("element_kind", Attr::str(kind))
+            .with_attr(extra.0, extra.1)
+            .with_attr(
+                "body",
+                vd(&[
+                    ("fields", Attr::Array(vec![Attr::str("id")])),
+                    ("payload", Attr::str("details")),
+                ]),
+            ),
+        "diagram.node",
+    );
+    let z = node(&mut b, "entity", ("category", Attr::str("child")));
+    b.emit(
+        Operation::new("diagram.edge")
+            .with_operand(a, Type::new("diagram.node"))
+            .with_operand(z, Type::new("diagram.node"))
+            .with_attr("id", Attr::str("e"))
+            .with_attr("edge_kind", Attr::str("relation"))
+            .with_attr("relation_kind", Attr::str("association"))
+            .with_attr("label", Attr::str("link"))
+            .with_attr(
+                "body",
+                vd(&[
+                    ("multiplicity", Attr::str("1..*")),
+                    ("role", Attr::str("target")),
+                ]),
+            ),
+        "diagram.edge",
+    );
+    b.module()
+}
+
+fn chart_attr(kind: &str) -> Attr {
+    let mut map = std::collections::BTreeMap::new();
+    map.insert("kind".to_string(), Attr::str(kind));
+    map.insert(
+        "categories".to_string(),
+        Attr::Array(vec![Attr::str("c1"), Attr::str("c2")]),
+    );
+    map.insert(
+        "series".to_string(),
+        Attr::Array(vec![vd(&[
+            ("name", Attr::str("s1")),
+            (
+                "values",
+                Attr::Array(vec![Attr::float(10.0), Attr::float(20.0)]),
+            ),
+            (
+                "points",
+                Attr::Array(vec![vd(&[
+                    ("label", Attr::str("p1")),
+                    ("x", Attr::float(1.0)),
+                    ("y", Attr::float(2.0)),
+                ])]),
+            ),
+            (
+                "tasks",
+                Attr::Array(vec![vd(&[
+                    ("label", Attr::str("task")),
+                    ("start", Attr::str("2026-01-01")),
+                    ("duration", Attr::str("7d")),
+                    ("status", Attr::str("done")),
+                    ("after", Attr::str("t0")),
+                    ("milestone", Attr::bool(false)),
+                ])]),
+            ),
+            ("events", Attr::Array(vec![Attr::str("ev")])),
+            ("periods", Attr::Array(vec![Attr::str("q1")])),
+            ("actors", Attr::Array(vec![Attr::str("user")])),
+            ("sections", Attr::Array(vec![Attr::str("sec")])),
+        ])]),
+    );
+    map.insert(
+        "flows".to_string(),
+        Attr::Array(vec![vd(&[
+            ("from", Attr::str("a")),
+            ("to", Attr::str("b")),
+            ("value", Attr::float(5.0)),
+        ])]),
+    );
+    map.insert(
+        "axes".to_string(),
+        vd(&[
+            ("x", Attr::str("x")),
+            ("y", Attr::str("y")),
+            ("x_left", Attr::str("low")),
+            ("x_right", Attr::str("high")),
+            ("y_bottom", Attr::str("low")),
+            ("y_top", Attr::str("high")),
+        ]),
+    );
+    map.insert("quadrants".to_string(), Attr::Array(vec![Attr::str("q1")]));
+    map.insert(
+        "hierarchy".to_string(),
+        Attr::Array(vec![vd(&[
+            ("name", Attr::str("root")),
+            ("value", Attr::float(1.0)),
+            ("children", Attr::Array(vec![])),
+        ])]),
+    );
+    Attr::Dict(map)
+}
+
+#[test]
+fn graphviz_dot_content_is_encodable() {
+    let mut b = B::new();
+    let doc = b.emit(
+        Operation::new("diagram.document")
+            .with_attr("kind", Attr::str("dot"))
+            .with_attr("source_frontend", Attr::str("graphviz-rs"))
+            .with_attr(
+                "canvas",
+                vd(&[
+                    ("width", Attr::float(640.0)),
+                    ("height", Attr::float(480.0)),
+                    ("unit", Attr::str("pt")),
+                    ("viewBox", Attr::str("0 0 640 480")),
+                ]),
+            )
+            .with_region(vec![]),
+        "diagram.document",
+    );
+    let page = b.emit(
+        Operation::new("diagram.page")
+            .with_operand(doc, Type::new("diagram.document"))
+            .with_attr("id", Attr::str("page"))
+            .with_attr(
+                "canvas",
+                vd(&[
+                    ("width", Attr::float(640.0)),
+                    ("height", Attr::float(480.0)),
+                    ("unit", Attr::str("pt")),
+                ]),
+            ),
+        "diagram.page",
+    );
+    let cluster = b.emit(
+        Operation::new("diagram.cluster")
+            .with_operand(page, Type::new("diagram.page"))
+            .with_attr("id", Attr::str("cluster_a"))
+            .with_attr("label", Attr::str("<<TABLE>HTML table</TABLE>>"))
+            .with_attr("cluster_kind", Attr::str("cluster"))
+            .with_attr(
+                "geometry_hint",
+                vd(&[
+                    ("rankdir", Attr::str("LR")),
+                    ("style", Attr::str("filled")),
+                    ("fillcolor", Attr::str("red:blue")),
+                ]),
+            )
+            .with_attr(
+                "body",
+                vd(&[("compound", Attr::bool(true)), ("margin", Attr::float(8.0))]),
+            ),
+        "diagram.cluster",
+    );
+    let a = b.emit(
+        Operation::new("diagram.node")
+            .with_operand(page, Type::new("diagram.page"))
+            .with_operand(cluster, Type::new("diagram.cluster"))
+            .with_attr("id", Attr::str("a"))
+            .with_attr("label", Attr::str("<<B>bold</B>>"))
+            .with_attr("shape", Attr::str("record"))
+            .with_attr(
+                "ports",
+                vd(&[("n", Attr::str("n")), ("compass", Attr::str("ne"))]),
+            )
+            .with_attr(
+                "body",
+                vd(&[
+                    (
+                        "record_fields",
+                        Attr::Array(vec![Attr::str("<f0>left"), Attr::str("<f1>right")]),
+                    ),
+                    ("tooltip", Attr::str("tip &amp; more")),
+                    ("href", Attr::str("https://example.test/a")),
+                    ("gradient", Attr::str("linear")),
+                ]),
+            )
+            .with_attr(
+                "metadata",
+                vd(&[
+                    ("tooltip", Attr::str("tip")),
+                    ("URL", Attr::str("https://example.test/a")),
+                ]),
+            )
+            .with_attr(
+                "geometry",
+                vd(&[(
+                    "rects",
+                    Attr::Array(vec![vd(&[
+                        ("x", Attr::float(0.0)),
+                        ("w", Attr::float(10.0)),
+                    ])]),
+                )]),
+            ),
+        "diagram.node",
+    );
+    let n = b.emit(
+        Operation::new("diagram.node")
+            .with_operand(page, Type::new("diagram.page"))
+            .with_attr("id", Attr::str("d"))
+            .with_attr("shape", Attr::str("box"))
+            .with_attr(
+                "geometry",
+                vd(&[("width", Attr::float(54.0)), ("height", Attr::float(36.0))]),
+            ),
+        "diagram.node",
+    );
+    let e = b.emit(
+        Operation::new("diagram.edge")
+            .with_operand(a, Type::new("diagram.node"))
+            .with_operand(n, Type::new("diagram.node"))
+            .with_attr("id", Attr::str("a->d"))
+            .with_attr("source_port", Attr::str("port:n"))
+            .with_attr("target_port", Attr::str("compass:sw"))
+            .with_attr("label", Attr::str("edge-label"))
+            .with_attr(
+                "constraints",
+                vd(&[
+                    ("rank", Attr::str("same")),
+                    ("constraint", Attr::str("false")),
+                    ("weight", Attr::int(2)),
+                    ("minlen", Attr::int(2)),
+                    ("splines", Attr::str("curved")),
+                    ("overlap", Attr::str("voronoi")),
+                ]),
+            )
+            .with_attr(
+                "metadata",
+                vd(&[
+                    ("headlabel", Attr::str("h")),
+                    ("taillabel", Attr::str("t")),
+                    ("xlabel", Attr::str("x")),
+                ]),
+            ),
+        "diagram.edge",
+    );
+    let graph = b.emit(
+        Operation::new("layout.graph")
+            .with_operand(page, Type::new("diagram.page"))
+            .with_attr("engine", Attr::str("dot"))
+            .with_attr("engine_version", Attr::str("16.1.3"))
+            .with_attr(
+                "options",
+                vd(&[
+                    ("rankdir", Attr::str("TB")),
+                    ("nodesep", Attr::float(18.0)),
+                    ("ranksep", Attr::float(36.0)),
+                    ("splines", Attr::str("curved")),
+                    ("overlap", Attr::str("voronoi")),
+                ]),
+            )
+            .with_attr(
+                "graph_size",
+                vd(&[
+                    ("width", Attr::float(640.0)),
+                    ("height", Attr::float(480.0)),
+                ]),
+            )
+            .with_region(vec![]),
+        "layout.graph",
+    );
+    let la = b.emit(
+        Operation::new("layout.node")
+            .with_operand(a, Type::new("diagram.node"))
+            .with_attr("id", Attr::str("a"))
+            .with_attr("x", Attr::float(10.0))
+            .with_attr("y", Attr::float(20.0))
+            .with_attr("width", Attr::float(54.0))
+            .with_attr("height", Attr::float(36.0))
+            .with_attr(
+                "bbox",
+                vd(&[
+                    ("x", Attr::float(0.0)),
+                    ("y", Attr::float(0.0)),
+                    ("w", Attr::float(54.0)),
+                    ("h", Attr::float(36.0)),
+                ]),
+            )
+            .with_attr(
+                "geometry",
+                vd(&[
+                    ("shape", Attr::str("record")),
+                    ("record_rects", Attr::Array(vec![])),
+                ]),
+            ),
+        "layout.node",
+    );
+    let ld = b.emit(
+        Operation::new("layout.node")
+            .with_operand(n, Type::new("diagram.node"))
+            .with_attr("id", Attr::str("d"))
+            .with_attr("x", Attr::float(100.0))
+            .with_attr("y", Attr::float(20.0))
+            .with_attr("width", Attr::float(54.0))
+            .with_attr("height", Attr::float(36.0)),
+        "layout.node",
+    );
+    let _le = b.emit(
+        Operation::new("layout.edge")
+            .with_operand(e, Type::new("diagram.edge"))
+            .with_operand(la, Type::new("layout.node"))
+            .with_operand(ld, Type::new("layout.node"))
+            .with_attr("id", Attr::str("a->d"))
+            .with_attr(
+                "spline",
+                vd(&[
+                    ("kind", Attr::str("curved")),
+                    (
+                        "beziers",
+                        Attr::Array(vec![vd(&[(
+                            "points",
+                            Attr::Array(vec![vd(&[
+                                ("x", Attr::float(37.0)),
+                                ("y", Attr::float(20.0)),
+                            ])]),
+                        )])]),
+                    ),
+                ]),
+            )
+            .with_attr("routing_kind", Attr::str("ortho"))
+            .with_attr(
+                "label_pos",
+                vd(&[("x", Attr::float(55.0)), ("y", Attr::float(10.0))]),
+            )
+            .with_attr(
+                "head_label_pos",
+                vd(&[("x", Attr::float(80.0)), ("y", Attr::float(20.0))]),
+            )
+            .with_attr(
+                "tail_label_pos",
+                vd(&[("x", Attr::float(30.0)), ("y", Attr::float(20.0))]),
+            )
+            .with_attr(
+                "xlabel_pos",
+                vd(&[("x", Attr::float(55.0)), ("y", Attr::float(40.0))]),
+            ),
+        "layout.edge",
+    );
+    let _lc = b.emit(
+        Operation::new("layout.cluster")
+            .with_operand(cluster, Type::new("diagram.cluster"))
+            .with_attr("id", Attr::str("cluster_a"))
+            .with_attr("path", Attr::str("0"))
+            .with_attr(
+                "bbox",
+                vd(&[
+                    ("x", Attr::float(0.0)),
+                    ("y", Attr::float(0.0)),
+                    ("w", Attr::float(140.0)),
+                    ("h", Attr::float(60.0)),
+                ]),
+            )
+            .with_attr(
+                "label_pos",
+                vd(&[("x", Attr::float(70.0)), ("y", Attr::float(55.0))]),
+            ),
+        "layout.cluster",
+    );
+    let _lp = b.emit(
+        Operation::new("layout.page")
+            .with_operand(page, Type::new("diagram.page"))
+            .with_attr("id", Attr::str("page-0"))
+            .with_attr(
+                "canvas",
+                vd(&[
+                    ("width", Attr::float(640.0)),
+                    ("height", Attr::float(480.0)),
+                    ("unit", Attr::str("pt")),
+                ]),
+            )
+            .with_attr("viewport", Attr::str("300x200"))
+            .with_attr("zoom", Attr::float(1.5))
+            .with_attr("rotation", Attr::float(0.0)),
+        "layout.page",
+    );
+    let _ = graph;
+    check("graphviz-dot", b.module());
+}
+
+#[test]
+fn mermaid_all_23_kinds_are_encodable() {
+    let kinds = [
+        "Flowchart",
+        "Class",
+        "State",
+        "Sequence",
+        "Er",
+        "Pie",
+        "Mindmap",
+        "Journey",
+        "Timeline",
+        "Gantt",
+        "Requirement",
+        "GitGraph",
+        "C4",
+        "Sankey",
+        "Quadrant",
+        "ZenUML",
+        "Block",
+        "Packet",
+        "Kanban",
+        "Architecture",
+        "Radar",
+        "Treemap",
+        "XYChart",
+    ];
+    assert_eq!(kinds.len(), 23);
+    for kind in kinds {
+        let m = match kind {
+            "Sequence" | "ZenUML" => {
+                let mut b = B::new();
+                let p = node(
+                    &mut b,
+                    "lifeline",
+                    (
+                        "sequence",
+                        vd(&[
+                            ("participant", Attr::str("Alice")),
+                            ("activation", Attr::str("0..1")),
+                            ("destroy", Attr::bool(false)),
+                        ]),
+                    ),
+                );
+                let q = node(&mut b, "lifeline", ("category", Attr::str("participant")));
+                let _frag = b.emit(
+                    Operation::new("diagram.cluster")
+                        .with_attr("id", Attr::str("alt"))
+                        .with_attr("cluster_kind", Attr::str("combined_fragment"))
+                        .with_attr(
+                            "fragment",
+                            vd(&[
+                                ("kind", Attr::str("alt")),
+                                (
+                                    "guards",
+                                    Attr::Array(vec![Attr::str("c"), Attr::str("else")]),
+                                ),
+                                ("operands", Attr::int(2)),
+                            ]),
+                        ),
+                    "diagram.cluster",
+                );
+                let _note = node(
+                    &mut b,
+                    "note",
+                    (
+                        "note",
+                        vd(&[("position", Attr::str("over")), ("text", Attr::str("note"))]),
+                    ),
+                );
+                b.emit(
+                    Operation::new("diagram.edge")
+                        .with_operand(p, Type::new("diagram.node"))
+                        .with_operand(q, Type::new("diagram.node"))
+                        .with_attr("id", Attr::str("m1"))
+                        .with_attr("edge_kind", Attr::str("message"))
+                        .with_attr("label", Attr::str("request"))
+                        .with_attr(
+                            "sequence",
+                            vd(&[
+                                ("kind", Attr::str("sync")),
+                                ("arrow", Attr::str("->>")),
+                                ("activation", Attr::bool(true)),
+                                ("number", Attr::int(1)),
+                                ("reply", Attr::bool(false)),
+                            ]),
+                        ),
+                    "diagram.edge",
+                );
+                b.module()
+            }
+            "Pie" | "XYChart" | "Quadrant" | "Sankey" | "Radar" | "Treemap" | "Journey"
+            | "Gantt" | "Timeline" => {
+                let mut b = B::new();
+                b.emit(
+                    Operation::new("diagram.chart")
+                        .with_attr("id", Attr::str(kind))
+                        .with_attr("chart_kind", Attr::str(kind))
+                        .with_attr("title", Attr::str(kind))
+                        .with_attr("chart", chart_attr(kind))
+                        .with_attr(
+                            "metadata",
+                            vd(&[
+                                ("native_data_ref", Attr::str("data")),
+                                ("fidelity", Attr::str("NativeStable")),
+                            ]),
+                        ),
+                    "diagram.chart",
+                );
+                b.module()
+            }
+            "Packet" => {
+                let mut b = B::new();
+                b.emit(
+                    Operation::new("diagram.table")
+                        .with_attr("id", Attr::str("packet"))
+                        .with_attr("table_kind", Attr::str("packet"))
+                        .with_attr(
+                            "table",
+                            vd(&[
+                                (
+                                    "columns",
+                                    Attr::Array(vec![vd(&[
+                                        ("name", Attr::str("bits")),
+                                        ("width", Attr::int(8)),
+                                    ])]),
+                                ),
+                                ("rows", Attr::Array(vec![Attr::str("field")])),
+                            ]),
+                        ),
+                    "diagram.table",
+                );
+                b.module()
+            }
+            "Kanban" => {
+                let mut b = B::new();
+                b.emit(
+                    Operation::new("diagram.board")
+                        .with_attr("id", Attr::str("kanban"))
+                        .with_attr(
+                            "board",
+                            vd(&[(
+                                "columns",
+                                Attr::Array(vec![Attr::str("todo"), Attr::str("done")]),
+                            )]),
+                        ),
+                    "diagram.board",
+                );
+                b.module()
+            }
+            "Class" => graph_case(
+                kind,
+                (
+                    "member",
+                    vd(&[
+                        ("fields", Attr::Array(vec![Attr::str("x:int")])),
+                        ("methods", Attr::Array(vec![Attr::str("m():void")])),
+                    ]),
+                ),
+            ),
+            "State" => graph_case(
+                kind,
+                (
+                    "state",
+                    vd(&[
+                        ("kind", Attr::str("composite")),
+                        ("entry", Attr::str("/entry")),
+                        ("do", Attr::str("/do")),
+                        ("exit", Attr::str("/exit")),
+                        ("history", Attr::bool(true)),
+                    ]),
+                ),
+            ),
+            "Er" => graph_case(
+                kind,
+                (
+                    "entity",
+                    vd(&[
+                        ("fields", Attr::Array(vec![Attr::str("id:PK")])),
+                        ("keys", Attr::Array(vec![Attr::str("id")])),
+                    ]),
+                ),
+            ),
+            "Requirement" => graph_case(
+                kind,
+                (
+                    "requirement",
+                    vd(&[
+                        ("req_id", Attr::str("R1")),
+                        ("text", Attr::str("must")),
+                        ("risk", Attr::str("high")),
+                        ("verify_method", Attr::str("test")),
+                        ("rationale", Attr::str("safe")),
+                    ]),
+                ),
+            ),
+            "GitGraph" => graph_case(
+                kind,
+                (
+                    "gitgraph",
+                    vd(&[
+                        ("branch", Attr::str("main")),
+                        ("commit", Attr::str("c1")),
+                        ("type", Attr::str("merge")),
+                        ("tags", Attr::Array(vec![Attr::str("v1")])),
+                    ]),
+                ),
+            ),
+            "C4" => graph_case(
+                kind,
+                (
+                    "architecture",
+                    vd(&[
+                        ("kind", Attr::str("container")),
+                        ("technology", Attr::str("Rust")),
+                        ("boundary", Attr::str("system")),
+                        ("icon", Attr::str("icon.svg")),
+                    ]),
+                ),
+            ),
+            "Architecture" => graph_case(
+                kind,
+                (
+                    "architecture",
+                    vd(&[
+                        ("kind", Attr::str("service")),
+                        ("group", Attr::str("g")),
+                        ("junction", Attr::bool(false)),
+                    ]),
+                ),
+            ),
+            "Mindmap" => graph_case(
+                kind,
+                (
+                    "category",
+                    vd(&[
+                        ("branch", Attr::str("root")),
+                        ("depth", Attr::int(1)),
+                        ("icon", Attr::str("star")),
+                    ]),
+                ),
+            ),
+            "Block" => graph_case(
+                kind,
+                (
+                    "category",
+                    vd(&[("columns", Attr::int(2)), ("block", Attr::str("A"))]),
+                ),
+            ),
+            _ => graph_case(kind, ("category", vd(&[("kind", Attr::str(kind))]))),
+        };
+        check(&format!("mermaid:{kind}"), m);
+    }
+}
+
+#[test]
+fn plantuml_all_supported_kinds_are_encodable() {
+    let kinds = [
+        "Class",
+        "Sequence",
+        "Activity v3",
+        "State",
+        "Component/Deployment",
+        "UseCase",
+        "Object",
+        "Timing",
+        "ERD (Chen)",
+        "Gantt",
+        "JSON",
+        "YAML",
+        "Mindmap",
+        "WBS",
+        "NWDiag",
+        "Salt/Wireframe",
+        "DOT",
+        "EBNF",
+        "Regex",
+        "BPM",
+        "Board",
+        "Chronology",
+        "Chart",
+        "Pie",
+        "HCL",
+        "Flow",
+        "Wire",
+        "Archimate",
+        "Packet",
+        "Creole",
+        "Def",
+        "Math",
+        "LaTeX",
+        "Git",
+        "Files",
+        "DITAA",
+        "JCCKit",
+        "Project",
+    ];
+    for kind in kinds {
+        let m = match kind {
+            "Sequence" | "Timing" => {
+                let mut b = B::new();
+                let p = node(
+                    &mut b,
+                    "participant",
+                    (
+                        "timing",
+                        vd(&[
+                            ("lifeline", Attr::bool(true)),
+                            ("interval", Attr::str("0..10")),
+                            ("value", Attr::str("0")),
+                        ]),
+                    ),
+                );
+                b.emit(
+                    Operation::new("diagram.edge")
+                        .with_operand(p, Type::new("diagram.node"))
+                        .with_attr("id", Attr::str("m"))
+                        .with_attr("edge_kind", Attr::str("message"))
+                        .with_attr(
+                            "sequence",
+                            vd(&[("kind", Attr::str("async")), ("arrow", Attr::str("->"))]),
+                        ),
+                    "diagram.edge",
+                );
+                b.module()
+            }
+            "Gantt" | "Chronology" | "Chart" | "Pie" => {
+                let mut b = B::new();
+                b.emit(
+                    Operation::new("diagram.chart")
+                        .with_attr("id", Attr::str(kind))
+                        .with_attr("chart_kind", Attr::str(kind))
+                        .with_attr("chart", chart_attr(kind)),
+                    "diagram.chart",
+                );
+                b.module()
+            }
+            "JSON" | "YAML" | "EBNF" | "Regex" | "HCL" | "Creole" | "Def" | "DITAA" | "JCCKit"
+            | "Project" => {
+                let mut b = B::new();
+                b.emit(
+                    Operation::new("diagram.text")
+                        .with_attr("id", Attr::str(kind))
+                        .with_attr("text_kind", Attr::str(kind))
+                        .with_attr("content", Attr::str("source content")),
+                    "diagram.text",
+                );
+                b.module()
+            }
+            "Salt/Wireframe" | "Wire" => {
+                let mut b = B::new();
+                b.emit(
+                    Operation::new("diagram.ui")
+                        .with_attr("id", Attr::str(kind))
+                        .with_attr(
+                            "ui",
+                            vd(&[
+                                ("kind", Attr::str(kind)),
+                                ("tree", Attr::Array(vec![Attr::str("field:input")])),
+                            ]),
+                        ),
+                    "diagram.ui",
+                );
+                b.module()
+            }
+            "Board" => {
+                let mut b = B::new();
+                b.emit(
+                    Operation::new("diagram.board")
+                        .with_attr("id", Attr::str("board"))
+                        .with_attr(
+                            "board",
+                            vd(&[("columns", Attr::Array(vec![Attr::str("todo")]))]),
+                        ),
+                    "diagram.board",
+                );
+                b.module()
+            }
+            "Packet" => {
+                let mut b = B::new();
+                b.emit(
+                    Operation::new("diagram.table")
+                        .with_attr("id", Attr::str("packet"))
+                        .with_attr("table_kind", Attr::str("packet"))
+                        .with_attr(
+                            "table",
+                            vd(&[
+                                ("columns", Attr::Array(vec![Attr::str("bits")])),
+                                ("rows", Attr::Array(vec![Attr::str("field")])),
+                            ]),
+                        ),
+                    "diagram.table",
+                );
+                b.module()
+            }
+            "Math" | "LaTeX" => {
+                let mut b = B::new();
+                b.emit(
+                    Operation::new("diagram.formula")
+                        .with_attr("id", Attr::str(kind))
+                        .with_attr(
+                            "formula",
+                            vd(&[
+                                ("source", Attr::str("x^2")),
+                                ("engine", Attr::str(kind)),
+                                ("display", Attr::bool(true)),
+                            ]),
+                        ),
+                    "diagram.formula",
+                );
+                b.module()
+            }
+            "Class" | "Activity v3" | "BPM" => graph_case(
+                kind,
+                (
+                    "activity",
+                    vd(&[
+                        ("action", Attr::str("act")),
+                        ("guard", Attr::str("ok")),
+                        ("event", Attr::str("e")),
+                        ("gateway", Attr::str("xor")),
+                        ("partition", Attr::str("p")),
+                    ]),
+                ),
+            ),
+            "State" => graph_case(
+                kind,
+                (
+                    "state",
+                    vd(&[
+                        ("kind", Attr::str("state")),
+                        ("entry", Attr::str("/e")),
+                        ("exit", Attr::str("/x")),
+                    ]),
+                ),
+            ),
+            "Component/Deployment"
+            | "Object"
+            | "UseCase"
+            | "ERD (Chen)"
+            | "Mindmap"
+            | "WBS"
+            | "NWDiag"
+            | "DOT"
+            | "Flow"
+            | "Archimate"
+            | "Git"
+            | "Files" => graph_case(
+                kind,
+                (
+                    "body",
+                    vd(&[("kind", Attr::str(kind)), ("payload", Attr::str("content"))]),
+                ),
+            ),
+            _ => graph_case(kind, ("category", vd(&[("kind", Attr::str(kind))]))),
+        };
+        check(&format!("plantuml:{kind}"), m);
+    }
+}
+
+#[test]
+fn d2_content_is_encodable() {
+    let mut b = B::new();
+    let doc = b.emit(
+        Operation::new("diagram.document")
+            .with_attr("kind", Attr::str("d2"))
+            .with_attr("source_frontend", Attr::str("d2-rs"))
+            .with_attr(
+                "canvas",
+                vd(&[
+                    ("unit", Attr::str("px")),
+                    ("width", Attr::float(1280.0)),
+                    ("height", Attr::float(720.0)),
+                ]),
+            )
+            .with_region(vec![]),
+        "diagram.document",
+    );
+    let board = b.emit(
+        Operation::new("diagram.page")
+            .with_operand(doc, Type::new("diagram.document"))
+            .with_attr("id", Attr::str("board"))
+            .with_attr("theme_ref", Attr::str("dark")),
+        "diagram.page",
+    );
+    let cont = b.emit(
+        Operation::new("diagram.cluster")
+            .with_operand(board, Type::new("diagram.page"))
+            .with_attr("id", Attr::str("container"))
+            .with_attr("cluster_kind", Attr::str("container"))
+            .with_attr(
+                "body",
+                vd(&[
+                    ("direction", Attr::str("right")),
+                    ("label", Attr::str("container")),
+                    ("icon", Attr::str("icon.svg")),
+                ]),
+            ),
+        "diagram.cluster",
+    );
+    let n = b.emit(
+        Operation::new("diagram.node")
+            .with_operand(board, Type::new("diagram.page"))
+            .with_operand(cont, Type::new("diagram.cluster"))
+            .with_attr("id", Attr::str("node"))
+            .with_attr("shape", Attr::str("cylinder"))
+            .with_attr("label", Attr::str("markdown/code label"))
+            .with_attr(
+                "style",
+                vd(&[
+                    ("fill", Attr::str("#fff")),
+                    ("stroke", Attr::str("#000")),
+                    ("font", Attr::str("mono")),
+                    ("opacity", Attr::float(0.9)),
+                ]),
+            ),
+        "diagram.node",
+    );
+    let img = b.emit(
+        Operation::new("diagram.extension")
+            .with_attr("kind", Attr::str("d2.image"))
+            .with_attr(
+                "payload",
+                vd(&[
+                    ("href", Attr::str("img.png")),
+                    ("width", Attr::int(64)),
+                    ("height", Attr::int(64)),
+                ]),
+            ),
+        "diagram.extension",
+    );
+    b.emit(
+        Operation::new("diagram.edge")
+            .with_operand(n, Type::new("diagram.node"))
+            .with_operand(img, Type::new("diagram.extension"))
+            .with_attr("id", Attr::str("conn"))
+            .with_attr("edge_kind", Attr::str("connection"))
+            .with_attr("relation_kind", Attr::str("association"))
+            .with_attr(
+                "body",
+                vd(&[
+                    ("arrowhead", Attr::str("triangle")),
+                    ("multiplicity", Attr::str("1..1")),
+                    ("label", Attr::str("uses")),
+                    ("ports", Attr::str("source: top")),
+                ]),
+            ),
+        "diagram.edge",
+    );
+    check("d2", b.module());
+}
+
+#[test]
+fn sysml2_kerml_modeling_content_is_encodable() {
+    for op_name in [
+        "sysml.package",
+        "sysml.definition",
+        "sysml.usage",
+        "sysml.feature",
+        "sysml.port",
+        "sysml.connection",
+        "sysml.requirement",
+        "sysml.constraint",
+        "sysml.calculation",
+        "sysml.state",
+        "sysml.transition",
+        "sysml.view",
+    ] {
+        assert!(schema_gen::lookup(op_name).is_some(), "missing {op_name}");
+    }
+    let mut b = B::new();
+    let pkg = b.emit(
+        Operation::new("sysml.package")
+            .with_attr("id", Attr::str("pkg"))
+            .with_attr("name", Attr::str("AmplifierModel"))
+            .with_attr("qualified_name", Attr::str("tutorial::sysml::amplifier"))
+            .with_attr("visibility", Attr::str("public"))
+            .with_attr("imports", Attr::str("ScalarValues::*; ISQ::*"))
+            .with_region(vec![]),
+        "sysml.package",
+    );
+    let def = b.emit(
+        Operation::new("sysml.definition")
+            .with_operand(pkg, Type::new("sysml.package"))
+            .with_attr("id", Attr::str("OpAmp"))
+            .with_attr("name", Attr::str("OpAmp"))
+            .with_attr("kind", Attr::str("part_def"))
+            .with_attr("is_abstract", Attr::bool(false))
+            .with_attr("specializes", Attr::str("Base::Anything"))
+            .with_attr(
+                "multiplicity",
+                vd(&[("lower", Attr::int(0)), ("upper", Attr::int(1))]),
+            )
+            .with_attr(
+                "body",
+                vd(&[
+                    ("features", Attr::Array(vec![Attr::str("slewRate")])),
+                    ("ports", Attr::Array(vec![Attr::str("p_in")])),
+                ]),
+            )
+            .with_attr("doc", Attr::str("op amp"))
+            .with_region(vec![]),
+        "sysml.definition",
+    );
+    let usage = b.emit(
+        Operation::new("sysml.usage")
+            .with_operand(def, Type::new("sysml.definition"))
+            .with_attr("id", Attr::str("myOpAmp"))
+            .with_attr("name", Attr::str("myOpAmp"))
+            .with_attr("kind", Attr::str("part_usage"))
+            .with_attr("type_ref", Attr::str("OpAmp"))
+            .with_attr(
+                "multiplicity",
+                vd(&[("lower", Attr::int(1)), ("upper", Attr::int(1))]),
+            )
+            .with_attr("redefines", Attr::str("slewRate"))
+            .with_attr(
+                "range",
+                vd(&[
+                    ("expr", Attr::str("oneOf(15.0..20.0 [dB])")),
+                    ("unit", Attr::str("dB")),
+                ]),
+            )
+            .with_attr("unit", vd(&[("unit", Attr::str("V/ms"))]))
+            .with_attr(
+                "expression",
+                vd(&[("source", Attr::str("productOverParts(gain)"))]),
+            ),
+        "sysml.usage",
+    );
+    let feature = b.emit(
+        Operation::new("sysml.feature")
+            .with_operand(usage, Type::new("sysml.usage"))
+            .with_attr("id", Attr::str("f_gain"))
+            .with_attr("name", Attr::str("gain"))
+            .with_attr("kind", Attr::str("attribute"))
+            .with_attr("type_ref", Attr::str("DimensionOneValue"))
+            .with_attr("direction", Attr::str("in"))
+            .with_attr("visibility", Attr::str("private")),
+        "sysml.feature",
+    );
+    let port_in = b.emit(
+        Operation::new("sysml.port")
+            .with_operand(usage, Type::new("sysml.usage"))
+            .with_attr("id", Attr::str("p_in"))
+            .with_attr("name", Attr::str("input"))
+            .with_attr("direction", Attr::str("in"))
+            .with_attr("type_ref", Attr::str("SignalPort"))
+            .with_attr("is_conjugated", Attr::bool(true)),
+        "sysml.port",
+    );
+    let port_out = b.emit(
+        Operation::new("sysml.port")
+            .with_operand(usage, Type::new("sysml.usage"))
+            .with_attr("id", Attr::str("p_out"))
+            .with_attr("name", Attr::str("output"))
+            .with_attr("direction", Attr::str("out"))
+            .with_attr("type_ref", Attr::str("SignalPort")),
+        "sysml.port",
+    );
+    let conn = b.emit(
+        Operation::new("sysml.connection")
+            .with_operand(port_in, Type::new("sysml.port"))
+            .with_operand(port_out, Type::new("sysml.port"))
+            .with_attr("id", Attr::str("c1"))
+            .with_attr("kind", Attr::str("connection"))
+            .with_attr("source_port", Attr::str("input"))
+            .with_attr("target_port", Attr::str("output"))
+            .with_attr("interface_def", Attr::str("SignalInterface"))
+            .with_attr(
+                "connection",
+                vd(&[
+                    ("kind", Attr::str("interface_connection")),
+                    ("flow", Attr::str("V/ms")),
+                ]),
+            ),
+        "sysml.connection",
+    );
+    let req = b.emit(
+        Operation::new("sysml.requirement")
+            .with_attr("id", Attr::str("req"))
+            .with_attr("name", Attr::str("SlewRateRequirement"))
+            .with_attr("req_id", Attr::str("R1"))
+            .with_attr("text", Attr::str("slewRate >= minSlewRate"))
+            .with_attr("risk", Attr::str("high"))
+            .with_attr("verify_method", Attr::str("test"))
+            .with_attr("rationale", Attr::str("design safety"))
+            .with_attr("constraint", Attr::str("dut::slewRate > minSlewRate"))
+            .with_attr(
+                "relationships",
+                vd(&[
+                    ("verify", Attr::str("verificationOfVolume")),
+                    ("satisfy", Attr::str("myOpAmp")),
+                ]),
+            ),
+        "sysml.requirement",
+    );
+    let cons = b.emit(
+        Operation::new("sysml.constraint")
+            .with_attr("id", Attr::str("c_slew"))
+            .with_attr("name", Attr::str("minSlewRateConstraint"))
+            .with_attr(
+                "expression",
+                vd(&[
+                    ("source", Attr::str("dut::slewRate > minSlewRate")),
+                    ("kind", Attr::str("set_constraint")),
+                ]),
+            )
+            .with_attr("unit", vd(&[("unit", Attr::str("V/ms"))]))
+            .with_attr(
+                "range",
+                vd(&[("lower", Attr::str("0.0")), ("upper", Attr::str("100.0"))]),
+            ),
+        "sysml.constraint",
+    );
+    let calc = b.emit(
+        Operation::new("sysml.calculation")
+            .with_attr("id", Attr::str("calc_gain"))
+            .with_attr("name", Attr::str("totalGain"))
+            .with_attr(
+                "expression",
+                vd(&[
+                    ("source", Attr::str("productOverParts(gain)")),
+                    ("unit", Attr::str("dB")),
+                ]),
+            )
+            .with_attr("inputs", Attr::str("lna.gain,stage2.gain,driver.gain"))
+            .with_attr("result", Attr::str("gain")),
+        "sysml.calculation",
+    );
+    let state = b.emit(
+        Operation::new("sysml.state")
+            .with_attr("id", Attr::str("status"))
+            .with_attr("name", Attr::str("status"))
+            .with_attr("kind", Attr::str("composite"))
+            .with_attr("entry", Attr::str("entryAction"))
+            .with_attr("do_action", Attr::str("doAction"))
+            .with_attr("exit", Attr::str("exitAction"))
+            .with_attr(
+                "state_machine",
+                vd(&[
+                    ("initial", Attr::str("state1")),
+                    ("final", Attr::str("state2")),
+                ]),
+            )
+            .with_region(vec![]),
+        "sysml.state",
+    );
+    let st1 = b.emit(
+        Operation::new("sysml.state")
+            .with_operand(def, Type::new("sysml.definition"))
+            .with_attr("id", Attr::str("state1"))
+            .with_attr("name", Attr::str("state1"))
+            .with_attr("kind", Attr::str("state"))
+            .with_region(vec![]),
+        "sysml.state",
+    );
+    let st2 = b.emit(
+        Operation::new("sysml.state")
+            .with_operand(def, Type::new("sysml.definition"))
+            .with_attr("id", Attr::str("state2"))
+            .with_attr("name", Attr::str("state2"))
+            .with_attr("kind", Attr::str("state"))
+            .with_region(vec![]),
+        "sysml.state",
+    );
+    let trans = b.emit(
+        Operation::new("sysml.transition")
+            .with_operand(st1, Type::new("sysml.state"))
+            .with_operand(st2, Type::new("sysml.state"))
+            .with_attr("id", Attr::str("tr1"))
+            .with_attr("trigger", Attr::str("accept e1"))
+            .with_attr("guard", Attr::str("e1 == true"))
+            .with_attr("effect", Attr::str("/update"))
+            .with_attr("state_machine", vd(&[("owner", Attr::str("status"))])),
+        "sysml.transition",
+    );
+    for kind in [
+        "BDD",
+        "IBD",
+        "state",
+        "activity",
+        "requirement",
+        "parametric",
+        "sequence",
+        "use_case",
+        "timing",
+    ] {
+        b.emit(
+            Operation::new("sysml.view")
+                .with_operand(pkg, Type::new("sysml.package"))
+                .with_attr("id", Attr::str(format!("view-{kind}")))
+                .with_attr("name", Attr::str(kind))
+                .with_attr("view_kind", Attr::str(kind))
+                .with_attr("frame", Attr::str("frame"))
+                .with_attr("exposes", Attr::str("all model elements"))
+                .with_attr("projection", Attr::str("semantic graph + layout rules"))
+                .with_attr(
+                    "view",
+                    vd(&[
+                        ("kind", Attr::str(kind)),
+                        (
+                            "filters",
+                            Attr::Array(vec![Attr::str("parts"), Attr::str("ports")]),
+                        ),
+                    ]),
+                )
+                .with_attr("metadata", vd(&[("diagram_type", Attr::str(kind))])),
+            "sysml.view",
+        );
+    }
+    let _ = (feature, conn, req, cons, calc, state, trans);
+    check("sysml2", b.module());
+}
+
+#[test]
+fn opm_designer_content_is_encodable() {
+    for op_name in ["opm.thing", "opm.state", "opm.link", "opm.opd", "opm.opl"] {
+        assert!(schema_gen::lookup(op_name).is_some(), "missing {op_name}");
+    }
+    let mut b = B::new();
+    let obj = b.emit(
+        Operation::new("opm.thing")
+            .with_attr("id", Attr::str("car"))
+            .with_attr("name", Attr::str("Car"))
+            .with_attr("kind", Attr::str("object"))
+            .with_attr("essence", Attr::str("physical"))
+            .with_attr("affiliation", Attr::str("systemic"))
+            .with_attr("perseverance", Attr::str("persistent"))
+            .with_attr("value_type", Attr::str("number"))
+            .with_attr("states_open", Attr::bool(true))
+            .with_attr(
+                "duration",
+                vd(&[
+                    ("min", Attr::float(0.0)),
+                    ("nominal", Attr::float(1.0)),
+                    ("max", Attr::float(2.0)),
+                    ("unit", Attr::str("s")),
+                ]),
+            )
+            .with_attr(
+                "body",
+                vd(&[
+                    ("attributes", Attr::Array(vec![Attr::str("speed")])),
+                    ("in_zoom", Attr::str("engine")),
+                ]),
+            ),
+        "opm.thing",
+    );
+    let proc = b.emit(
+        Operation::new("opm.thing")
+            .with_attr("id", Attr::str("drive"))
+            .with_attr("name", Attr::str("Drive"))
+            .with_attr("kind", Attr::str("process"))
+            .with_attr("essence", Attr::str("physical"))
+            .with_attr("body", vd(&[("in_zoom", Attr::str("ignite"))])),
+        "opm.thing",
+    );
+    let st = b.emit(
+        Operation::new("opm.state")
+            .with_operand(obj, Type::new("opm.thing"))
+            .with_attr("id", Attr::str("moving"))
+            .with_attr("name", Attr::str("moving"))
+            .with_attr("ordinal", Attr::int(0))
+            .with_attr("markers", Attr::Array(vec![Attr::str("initial")]))
+            .with_attr(
+                "duration",
+                vd(&[("nominal", Attr::float(1.0)), ("unit", Attr::str("s"))]),
+            ),
+        "opm.state",
+    );
+    let link = b.emit(
+        Operation::new("opm.link")
+            .with_operand(obj, Type::new("opm.thing"))
+            .with_operand(proc, Type::new("opm.thing"))
+            .with_attr("id", Attr::str("l1"))
+            .with_attr("kind", Attr::str("agent"))
+            .with_attr("source_state", Attr::str("stopped"))
+            .with_attr("target_state", Attr::str("moving"))
+            .with_attr("cardinality", Attr::str("1..1"))
+            .with_attr("label", Attr::str("drives"))
+            .with_attr("blabel", Attr::str("b"))
+            .with_attr("prob", Attr::str("0.9"))
+            .with_attr("where", Attr::str("speed > 0"))
+            .with_attr("path", Attr::str("path-tag"))
+            .with_attr("cond", Attr::bool(true))
+            .with_attr("evt", Attr::bool(false))
+            .with_attr("not", Attr::bool(false))
+            .with_attr("bi", Attr::bool(true))
+            .with_attr("logic", Attr::str("and"))
+            .with_attr(
+                "duration",
+                vd(&[
+                    ("min", Attr::float(1.0)),
+                    ("max", Attr::float(3.0)),
+                    ("unit", Attr::str("s")),
+                ]),
+            )
+            .with_attr("modifiers", vd(&[("probability", Attr::str("0.9"))])),
+        "opm.link",
+    );
+    let opd = b.emit(
+        Operation::new("opm.opd")
+            .with_attr("id", Attr::str("SD"))
+            .with_attr("name", Attr::str("System Diagram"))
+            .with_attr("root_view", Attr::str("car"))
+            .with_attr("visible", Attr::str("all"))
+            .with_attr(
+                "zoom",
+                vd(&[
+                    ("in_zoom", Attr::str("engine")),
+                    ("unfold", Attr::str("true")),
+                ]),
+            ),
+        "opm.opd",
+    );
+    let opl = b.emit(
+        Operation::new("opm.opl")
+            .with_attr("id", Attr::str("s1"))
+            .with_attr("sentence", Attr::str("Car handles Drive."))
+            .with_attr("source", Attr::str("opd:SD")),
+        "opm.opl",
+    );
+    let _ = (st, link, opd, opl);
+    check("opm", b.module());
+}
+
+#[test]
+fn ppt_master_drawingml_content_is_encodable() {
+    let mut b = B::new();
+    let deck = b.emit(
+        Operation::new("plan.deck")
+            .with_attr("title", Attr::str("Deck"))
+            .with_attr("canvas", Attr::str("PPT 16:9"))
+            .with_attr("primary_language", Attr::str("en-US"))
+            .with_attr("page_count", Attr::int(1))
+            .with_attr("reading_mode", Attr::str("balanced"))
+            .with_attr("theme", vd(&[("colors", Attr::str("8 roles"))]))
+            .with_attr(
+                "typography",
+                vd(&[
+                    ("title", Attr::str("Inter 42")),
+                    ("body", Attr::str("Inter 24")),
+                ]),
+            )
+            .with_region(vec![]),
+        "plan.deck",
+    );
+    let plan_theme = b.emit(
+        Operation::new("plan.theme")
+            .with_attr("mode", Attr::str("preset"))
+            .with_attr("visual_style", Attr::str("custom"))
+            .with_attr(
+                "theme",
+                vd(&[("roles", Attr::str("primary,accent,background"))]),
+            )
+            .with_attr("typography", vd(&[("roles", Attr::str("title/body"))]))
+            .with_attr("spacing_anchors", Attr::str("margin=72,gap=24")),
+        "plan.theme",
+    );
+    let binding = b.emit(
+        Operation::new("plan.binding")
+            .with_attr("name", Attr::str("core_message"))
+            .with_attr(
+                "binding",
+                vd(&[
+                    ("kind", Attr::str("Literal")),
+                    ("required", Attr::bool(true)),
+                    ("target", Attr::str("slide-title")),
+                ]),
+            ),
+        "plan.binding",
+    );
+    let res = b.emit(
+        Operation::new("plan.resource")
+            .with_attr("filename", Attr::str("hero.png"))
+            .with_attr("dimensions", Attr::str("1920x1080"))
+            .with_attr("crop_policy", vd(&[("policy", Attr::str("adaptive"))]))
+            .with_attr("acquire_via", Attr::str("ai"))
+            .with_attr("status", Attr::str("Ready")),
+        "plan.resource",
+    );
+    b.push(
+        Operation::new("plan.slide")
+            .with_attr("id", Attr::str("slide1"))
+            .with_attr("index", Attr::int(0))
+            .with_attr("page_role", Attr::str("content"))
+            .with_attr("title", Attr::str("Title"))
+            .with_attr("audience_move", Attr::str("know -> act"))
+            .with_attr("core_message", Attr::str("Message"))
+            .with_attr("content", Attr::str("content"))
+            .with_attr(
+                "relationships",
+                vd(&[
+                    ("order", Attr::str("left-to-right")),
+                    ("parent", Attr::str("section")),
+                ]),
+            )
+            .with_attr("motion_suggestion", Attr::str("fade")),
+    );
+    let shape = b.emit(
+        Operation::new("draw.shape")
+            .with_attr("id", Attr::str("title-shape"))
+            .with_attr(
+                "geometry",
+                vd(&[
+                    ("preset", Attr::str("roundRect")),
+                    ("x", Attr::float(72.0)),
+                    ("y", Attr::float(48.0)),
+                    ("width", Attr::float(1136.0)),
+                    ("height", Attr::float(72.0)),
+                ]),
+            )
+            .with_attr(
+                "fill",
+                vd(&[
+                    ("kind", Attr::str("gradient")),
+                    ("stops", Attr::Array(vec![Attr::str("#123456:1.0")])),
+                ]),
+            )
+            .with_attr(
+                "stroke",
+                vd(&[("color", Attr::str("#000")), ("width", Attr::float(1.5))]),
+            )
+            .with_attr(
+                "transform",
+                vd(&[("rotate", Attr::float(0.0)), ("mirror", Attr::bool(false))]),
+            )
+            .with_attr("clip", vd(&[("shape", Attr::str("roundRect"))]))
+            .with_attr(
+                "effect",
+                vd(&[
+                    ("shadow", Attr::str("outer")),
+                    ("reflection", Attr::str("BakeRequired")),
+                ]),
+            )
+            .with_attr("pattern", vd(&[("kind", Attr::str("hatch"))]))
+            .with_attr("hyperlink", vd(&[("target", Attr::str("#slide-2"))]))
+            .with_attr("layer", vd(&[("role", Attr::str("layout"))]))
+            .with_attr(
+                "metadata",
+                vd(&[
+                    ("data-pptx-master", Attr::str("master-default")),
+                    ("data-pptx-layout", Attr::str("content-two-column")),
+                    ("data-pptx-placeholder", Attr::str("title")),
+                    ("data-pptx-carrier", Attr::bool(true)),
+                    ("data-pptx-role", Attr::str("header")),
+                ]),
+            )
+            .with_attr("fidelity", vd(&[("level", Attr::str("NativeNormalized"))])),
+        "draw.shape",
+    );
+    let text = b.emit(
+        Operation::new("draw.text")
+            .with_attr("id", Attr::str("title-text"))
+            .with_attr(
+                "text_layout",
+                vd(&[
+                    ("lines", Attr::Array(vec![Attr::str("Title")])),
+                    ("text_flow", Attr::str("split")),
+                    ("overflow", Attr::str("reflow")),
+                ]),
+            )
+            .with_attr(
+                "font",
+                vd(&[
+                    ("family", Attr::str("Inter")),
+                    ("fallback", Attr::str("sans-serif")),
+                ]),
+            )
+            .with_attr("effect", vd(&[("text_bake", Attr::str("BakeRequired"))]))
+            .with_attr("hyperlink", vd(&[("target", Attr::str("#slide-2"))]))
+            .with_attr(
+                "metadata",
+                vd(&[
+                    ("semantic_role", Attr::str("title")),
+                    ("text_policy", Attr::str("verbatim")),
+                ]),
+            )
+            .with_attr("fidelity", vd(&[("level", Attr::str("NativeStable"))])),
+        "draw.text",
+    );
+    let path = b.emit(
+        Operation::new("draw.path")
+            .with_attr("id", Attr::str("rule"))
+            .with_attr("d", Attr::str("M72 132H1208"))
+            .with_attr(
+                "stroke",
+                vd(&[("color", Attr::str("#CBD5E1")), ("width", Attr::float(1.0))]),
+            )
+            .with_attr("metadata", vd(&[("data-pptx-layer", Attr::str("layout"))])),
+        "draw.path",
+    );
+    let image = b.emit(
+        Operation::new("draw.image")
+            .with_attr("id", Attr::str("hero"))
+            .with_attr("source", Attr::str("hero.png"))
+            .with_attr(
+                "bbox",
+                vd(&[
+                    ("x", Attr::float(72.0)),
+                    ("y", Attr::float(160.0)),
+                    ("w", Attr::float(1136.0)),
+                    ("h", Attr::float(480.0)),
+                ]),
+            )
+            .with_attr("crop_policy", vd(&[("policy", Attr::str("adaptive"))]))
+            .with_attr("shape_clip", Attr::str("roundRect"))
+            .with_attr("image_fit", Attr::str("cover"))
+            .with_attr("image_scale", Attr::str("slice"))
+            .with_attr("effect", vd(&[("blur", Attr::str("BakeRequired"))]))
+            .with_attr(
+                "metadata",
+                vd(&[("data-pptx-role", Attr::str("background"))]),
+            )
+            .with_attr("fidelity", vd(&[("level", Attr::str("NativeStable"))])),
+        "draw.image",
+    );
+    let conn = b.emit(
+        Operation::new("draw.connector")
+            .with_attr("id", Attr::str("conn1"))
+            .with_attr(
+                "spline",
+                vd(&[("beziers", Attr::Array(vec![Attr::str("M0 0")]))]),
+            )
+            .with_attr(
+                "source_anchor",
+                vd(&[("x", Attr::float(1.0)), ("y", Attr::float(2.0))]),
+            )
+            .with_attr(
+                "target_anchor",
+                vd(&[("x", Attr::float(3.0)), ("y", Attr::float(4.0))]),
+            )
+            .with_attr("arrows", Attr::str("triangle,oval")),
+        "draw.connector",
+    );
+    let table = b.emit(
+        Operation::new("draw.table")
+            .with_attr("id", Attr::str("tbl1"))
+            .with_attr(
+                "table",
+                vd(&[
+                    ("columns", Attr::Array(vec![Attr::str("A")])),
+                    ("rows", Attr::Array(vec![Attr::str("a1")])),
+                    ("header", Attr::bool(true)),
+                ]),
+            )
+            .with_attr(
+                "bbox",
+                vd(&[
+                    ("x", Attr::float(72.0)),
+                    ("y", Attr::float(480.0)),
+                    ("w", Attr::float(400.0)),
+                    ("h", Attr::float(120.0)),
+                ]),
+            )
+            .with_attr(
+                "metadata",
+                vd(&[("data-pptx-replace-with", Attr::str("table"))]),
+            )
+            .with_attr("fidelity", vd(&[("level", Attr::str("NativeStable"))])),
+        "draw.table",
+    );
+    let chart = b.emit(
+        Operation::new("draw.chart")
+            .with_attr("id", Attr::str("chart1"))
+            .with_attr(
+                "chart",
+                vd(&[
+                    ("kind", Attr::str("bar")),
+                    ("categories", Attr::Array(vec![Attr::str("Q1")])),
+                    ("series", Attr::Array(vec![Attr::str("Revenue:10")])),
+                ]),
+            )
+            .with_attr(
+                "bbox",
+                vd(&[
+                    ("x", Attr::float(500.0)),
+                    ("y", Attr::float(480.0)),
+                    ("w", Attr::float(400.0)),
+                    ("h", Attr::float(200.0)),
+                ]),
+            )
+            .with_attr(
+                "native_data_ref",
+                vd(&[
+                    ("kind", Attr::str("chart")),
+                    ("sidecar", Attr::str("chart1.json")),
+                ]),
+            )
+            .with_attr("fallback_hash", vd(&[("sha256", Attr::str("abcdef"))]))
+            .with_attr("fidelity", vd(&[("level", Attr::str("SidecarPackage"))])),
+        "draw.chart",
+    );
+    let formula = b.emit(
+        Operation::new("draw.formula")
+            .with_attr("id", Attr::str("formula1"))
+            .with_attr(
+                "formula",
+                vd(&[
+                    ("source", Attr::str("E=mc^2")),
+                    ("omml", Attr::str("<m:oMath/>")),
+                ]),
+            )
+            .with_attr(
+                "bbox",
+                vd(&[
+                    ("x", Attr::float(72.0)),
+                    ("y", Attr::float(640.0)),
+                    ("w", Attr::float(200.0)),
+                    ("h", Attr::float(60.0)),
+                ]),
+            )
+            .with_attr("fidelity", vd(&[("level", Attr::str("NativeStable"))])),
+        "draw.formula",
+    );
+    let media = b.emit(
+        Operation::new("draw.media")
+            .with_attr("id", Attr::str("audio1"))
+            .with_attr("media_kind", Attr::str("audio"))
+            .with_attr("source", Attr::str("narration.mp3"))
+            .with_attr(
+                "bbox",
+                vd(&[
+                    ("x", Attr::float(0.0)),
+                    ("y", Attr::float(0.0)),
+                    ("w", Attr::float(1.0)),
+                    ("h", Attr::float(1.0)),
+                ]),
+            )
+            .with_attr("poster", Attr::str("poster.png"))
+            .with_attr(
+                "timing",
+                vd(&[
+                    ("autoplay", Attr::bool(true)),
+                    ("start_silence_ms", Attr::int(500)),
+                ]),
+            ),
+        "draw.media",
+    );
+    let group = b.emit(
+        Operation::new("draw.group")
+            .with_attr("id", Attr::str("title-slot"))
+            .with_attr("clip", vd(&[("bounds", Attr::str("72 48 1136 72"))]))
+            .with_attr(
+                "metadata",
+                vd(&[
+                    ("data-pptx-placeholder", Attr::str("title")),
+                    ("data-pptx-bounds", Attr::str("72 48 1136 72")),
+                ]),
+            )
+            .with_region(vec![]),
+        "draw.group",
+    );
+    let meta = b.emit(
+        Operation::new("draw.metadata")
+            .with_attr("id", Attr::str("meta1"))
+            .with_attr(
+                "metadata",
+                vd(&[
+                    ("data-pptx-master", Attr::str("m1")),
+                    ("data-pptx-layout", Attr::str("l1")),
+                    ("data-pptx-carrier", Attr::bool(true)),
+                ]),
+            ),
+        "draw.metadata",
+    );
+    let scene = b.emit(
+        Operation::new("draw.scene")
+            .with_attr("id", Attr::str("scene1"))
+            .with_attr(
+                "canvas",
+                vd(&[
+                    ("width", Attr::float(1280.0)),
+                    ("height", Attr::float(720.0)),
+                    ("unit", Attr::str("px")),
+                    ("emu_per_px", Attr::int(9525)),
+                ]),
+            )
+            .with_attr("page_index", Attr::int(0))
+            .with_attr("theme_ref", Attr::str("theme1"))
+            .with_attr("page_role", Attr::str("content"))
+            .with_region(vec![]),
+        "draw.scene",
+    );
+    let pptx_deck = b.emit(
+        Operation::new("pptx.deck")
+            .with_attr("structure_mode", Attr::str("structured"))
+            .with_attr(
+                "canvas",
+                vd(&[
+                    ("width", Attr::float(1280.0)),
+                    ("height", Attr::float(720.0)),
+                    ("unit", Attr::str("px")),
+                ]),
+            )
+            .with_attr("theme", Attr::str("theme1"))
+            .with_attr("slide_width_emu", Attr::int(12192000))
+            .with_attr("slide_height_emu", Attr::int(6858000))
+            .with_region(vec![]),
+        "pptx.deck",
+    );
+    let slide = b.emit(
+        Operation::new("pptx.slide")
+            .with_attr("id", Attr::str("slide1"))
+            .with_attr("index", Attr::int(0))
+            .with_attr("master", Attr::str("master-default"))
+            .with_attr("layout", Attr::str("content-two-column"))
+            .with_attr("structure_mode", Attr::str("structured"))
+            .with_attr(
+                "motion",
+                vd(&[("purpose", Attr::str("fade-in")), ("order", Attr::int(1))]),
+            )
+            .with_attr(
+                "transition",
+                vd(&[("kind", Attr::str("fade")), ("duration", Attr::float(0.5))]),
+            )
+            .with_attr("notes_ref", Attr::str("notes/slide1.md"))
+            .with_attr(
+                "hyperlinks",
+                vd(&[
+                    ("target", Attr::str("#slide-2")),
+                    ("text", Attr::str("next")),
+                ]),
+            )
+            .with_attr("metadata", vd(&[("page_role", Attr::str("content"))]))
+            .with_region(vec![]),
+        "pptx.slide",
+    );
+    let master = b.emit(
+        Operation::new("pptx.master")
+            .with_attr("id", Attr::str("master-default"))
+            .with_attr("name", Attr::str("Default Master")),
+        "pptx.master",
+    );
+    let layout = b.emit(
+        Operation::new("pptx.layout")
+            .with_attr("id", Attr::str("content-two-column"))
+            .with_attr("master_id", Attr::str("master-default"))
+            .with_attr("name", Attr::str("Two Column")),
+        "pptx.layout",
+    );
+    let placeholder = b.emit(
+        Operation::new("pptx.placeholder")
+            .with_attr("id", Attr::str("title-slot"))
+            .with_attr("kind", Attr::str("title"))
+            .with_attr(
+                "bounds",
+                vd(&[
+                    ("x", Attr::float(72.0)),
+                    ("y", Attr::float(48.0)),
+                    ("w", Attr::float(1136.0)),
+                    ("h", Attr::float(72.0)),
+                ]),
+            )
+            .with_attr("binding", Attr::str("proxy"))
+            .with_attr("carrier", Attr::str("true")),
+        "pptx.placeholder",
+    );
+    let native = b.emit(
+        Operation::new("pptx.native_object")
+            .with_attr("id", Attr::str("chart-native"))
+            .with_attr("kind", Attr::str("chart"))
+            .with_attr("data_ref", vd(&[("sidecar", Attr::str("chart1.json"))]))
+            .with_attr("fidelity", vd(&[("level", Attr::str("SidecarPackage"))]))
+            .with_attr("fallback_hash", vd(&[("sha256", Attr::str("abcdef"))]))
+            .with_attr("replace_with_opt_in", Attr::bool(true)),
+        "pptx.native_object",
+    );
+    let pptx_theme = b.emit(
+        Operation::new("pptx.theme")
+            .with_attr("id", Attr::str("theme1"))
+            .with_attr(
+                "theme",
+                vd(&[("roles", Attr::str("primary,accent,background"))]),
+            )
+            .with_attr(
+                "typography",
+                vd(&[
+                    ("title", Attr::str("Inter 42")),
+                    ("body", Attr::str("Inter 24")),
+                ]),
+            )
+            .with_attr("font_plan", Attr::str("Title/Body")),
+        "pptx.theme",
+    );
+    let hyperlink = b.emit(
+        Operation::new("pptx.hyperlink")
+            .with_attr("id", Attr::str("h1"))
+            .with_attr("hyperlink", vd(&[("target", Attr::str("#slide-2"))]))
+            .with_attr("text", Attr::str("next"))
+            .with_attr("target", Attr::str("#slide-2")),
+        "pptx.hyperlink",
+    );
+    let transition = b.emit(
+        Operation::new("pptx.transition")
+            .with_attr("slide_id", Attr::str("slide1"))
+            .with_attr("transition", Attr::str("fade")),
+        "pptx.transition",
+    );
+    let pptx_media = b.emit(
+        Operation::new("pptx.media")
+            .with_attr("id", Attr::str("audio-native"))
+            .with_attr("slide_id", Attr::str("slide1"))
+            .with_attr("media_kind", Attr::str("audio"))
+            .with_attr("source", Attr::str("narration.mp3"))
+            .with_attr(
+                "narration",
+                vd(&[("start", Attr::float(0.0)), ("duration", Attr::float(12.0))]),
+            )
+            .with_attr("timing", Attr::str("after-previous")),
+        "pptx.media",
+    );
+    let notes = b.emit(
+        Operation::new("pptx.notes")
+            .with_attr("slide_id", Attr::str("slide1"))
+            .with_attr("content", Attr::str("speaker notes")),
+        "pptx.notes",
+    );
+    let motion = b.emit(
+        Operation::new("pptx.motion")
+            .with_attr("slide_id", Attr::str("slide1"))
+            .with_attr(
+                "motion",
+                vd(&[
+                    ("effect", Attr::str("fade")),
+                    ("trigger", Attr::str("after-previous")),
+                    ("order", Attr::int(1)),
+                ]),
+            ),
+        "pptx.motion",
+    );
+    for name in [
+        "NativeStable",
+        "NativeNormalized",
+        "Approximate",
+        "BakeRequired",
+        "SidecarPackage",
+        "DirectPreservation",
+        "Unsupported",
+    ] {
+        assert!(schema_gen::ATTRS.iter().any(|a| a.name == "fidelity"));
+        let _ = vd(&[("fidelity", Attr::str(name))]);
+    }
+    let _ = (
+        deck,
+        plan_theme,
+        binding,
+        res,
+        shape,
+        text,
+        path,
+        image,
+        conn,
+        table,
+        chart,
+        formula,
+        media,
+        group,
+        meta,
+        scene,
+        pptx_deck,
+        slide,
+        master,
+        layout,
+        placeholder,
+        native,
+        pptx_theme,
+        hyperlink,
+        transition,
+        pptx_media,
+        notes,
+        motion,
+    );
+    check("ppt-master", b.module());
+}

@@ -1,0 +1,673 @@
+//! MLIR-generic-style canonical text format for Drawing IR.
+//!
+//! Canonical form is deterministic: sorted attribute/dict keys, stable float
+//! spelling, explicit types, optional module wrapper.  This is a
+//! Drawing-IR-specific generic form in the spirit of MLIR generic syntax; it
+//! is not a claim of full MLIR compatibility.
+
+use crate::model::{Attr, Module, Operation, Region, Span, Type};
+use std::collections::BTreeMap;
+
+pub const HEADER_PREFIX: &str = "// drawing-ir ";
+
+pub fn print_generic(module: &Module) -> String {
+    let mut out = String::from("// drawing-ir 0.1\nmodule {\n");
+    for op in &module.ops {
+        print_op(&mut out, op, 1);
+    }
+    out.push_str("}\n");
+    out
+}
+
+pub fn parse_generic(input: &str) -> Result<Module, String> {
+    let mut p = Parser::new(input);
+    p.parse_module()
+}
+
+pub fn semantic_hash(module: &Module) -> u64 {
+    let text = print_generic(module);
+    let mut hash: u64 = 0xcbf29ce484222325;
+    for &b in text.as_bytes() {
+        hash ^= u64::from(b);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
+fn print_op(out: &mut String, op: &Operation, indent: usize) {
+    let pad = "  ".repeat(indent);
+    out.push_str(&pad);
+    if !op.results.is_empty() {
+        let ids: Vec<String> = op.results.iter().map(|(id, _)| format!("%{id}")).collect();
+        out.push_str(&ids.join(", "));
+        out.push_str(" = ");
+    }
+    out.push('"');
+    out.push_str(&escape_string(&op.name));
+    out.push('"');
+    out.push('(');
+    for (i, &id) in op.operands.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        out.push('%');
+        out.push_str(&id.to_string());
+    }
+    out.push(')');
+    for region in &op.regions {
+        out.push_str(" ({");
+        if region.ops.is_empty() {
+            out.push('}');
+        } else {
+            out.push('\n');
+            for nested in &region.ops {
+                print_op(out, nested, indent + 1);
+            }
+            out.push_str(&pad);
+            out.push_str("  }");
+        }
+        out.push(')');
+    }
+    if !op.attrs.is_empty() {
+        out.push_str(" {");
+        for (i, (key, value)) in op.attrs.iter().enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&print_key(key));
+            out.push_str(" = ");
+            out.push_str(&print_attr(value));
+        }
+        out.push('}');
+    }
+    out.push_str(" : (");
+    for (i, ty) in op.operand_types.iter().enumerate() {
+        if i > 0 {
+            out.push_str(", ");
+        }
+        out.push_str(&print_type(ty));
+    }
+    out.push_str(") -> ");
+    match op.results.len() {
+        0 => out.push_str("()"),
+        1 => out.push_str(&print_type(&op.results[0].1)),
+        _ => {
+            out.push('(');
+            for (i, (_, ty)) in op.results.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&print_type(ty));
+            }
+            out.push(')');
+        }
+    }
+    out.push('\n');
+}
+
+fn print_key(key: &str) -> String {
+    if key
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
+        && !key.is_empty()
+        && !key.as_bytes()[0].is_ascii_digit()
+    {
+        key.to_string()
+    } else {
+        format!("\"{}\"", escape_string(key))
+    }
+}
+
+fn print_type(ty: &Type) -> String {
+    format!("!{}", ty.name())
+}
+
+fn print_attr(attr: &Attr) -> String {
+    match attr {
+        Attr::Unit => "unit".to_string(),
+        Attr::Bool(v) => v.to_string(),
+        Attr::Int(v) => format!("{v} : i64"),
+        Attr::Float(v) => format!("{:?} : f64", v),
+        Attr::Str(s) => format!("\"{}\"", escape_string(s)),
+        Attr::Type(ty) => print_type(ty),
+        Attr::Array(items) => {
+            let inner: Vec<String> = items.iter().map(print_attr).collect();
+            format!("[{}]", inner.join(", "))
+        }
+        Attr::Dict(map) => {
+            let inner: Vec<String> = map
+                .iter()
+                .map(|(k, v)| format!("{} = {}", print_key(k), print_attr(v)))
+                .collect();
+            format!("{{{}}}", inner.join(", "))
+        }
+    }
+}
+
+fn escape_string(s: &str) -> String {
+    let mut out = String::new();
+    for ch in s.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+struct Parser<'a> {
+    src: &'a [u8],
+    pos: usize,
+    line: u32,
+    col: u32,
+}
+
+impl<'a> Parser<'a> {
+    fn new(src: &'a str) -> Parser<'a> {
+        Parser {
+            src: src.as_bytes(),
+            pos: 0,
+            line: 1,
+            col: 1,
+        }
+    }
+
+    fn err(&self, msg: impl Into<String>) -> String {
+        format!("line {} col {}: {}", self.line, self.col, msg.into())
+    }
+
+    fn skip_ws(&mut self) {
+        loop {
+            while self.pos < self.src.len() && self.src[self.pos].is_ascii_whitespace() {
+                self.bump();
+            }
+            if self.at_literal("//") {
+                while self.pos < self.src.len() && self.src[self.pos] != b'\n' {
+                    self.bump();
+                }
+                continue;
+            }
+            break;
+        }
+    }
+
+    fn bump(&mut self) {
+        if self.pos < self.src.len() {
+            if self.src[self.pos] == b'\n' {
+                self.line += 1;
+                self.col = 1;
+            } else {
+                self.col += 1;
+            }
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&self) -> Option<u8> {
+        self.src.get(self.pos).copied()
+    }
+
+    fn at_literal(&self, lit: &str) -> bool {
+        self.src[self.pos..].starts_with(lit.as_bytes())
+    }
+
+    fn consume_literal(&mut self, lit: &str) -> bool {
+        if self.at_literal(lit) {
+            for _ in lit.bytes() {
+                self.bump();
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    fn keyword(&mut self, word: &str) -> bool {
+        if !self.at_literal(word) {
+            return false;
+        }
+        let after = self.src.get(self.pos + word.len()).copied();
+        if after.is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.') {
+            return false;
+        }
+        for _ in word.bytes() {
+            self.bump();
+        }
+        true
+    }
+
+    fn expect_char(&mut self, ch: u8) -> Result<(), String> {
+        self.skip_ws();
+        if self.peek() == Some(ch) {
+            self.bump();
+            Ok(())
+        } else {
+            Err(self.err(format!("expected '{}'", ch as char)))
+        }
+    }
+
+    fn parse_ident(&mut self) -> Result<String, String> {
+        self.skip_ws();
+        let start = self.pos;
+        while let Some(b) = self.peek() {
+            if b.is_ascii_alphanumeric() || b == b'_' || b == b'.' || b == b'-' {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            return Err(self.err("expected identifier"));
+        }
+        Ok(String::from_utf8_lossy(&self.src[start..self.pos]).into_owned())
+    }
+
+    fn parse_module(&mut self) -> Result<Module, String> {
+        self.skip_ws();
+        if self.keyword("module") {
+            self.expect_char(b'{')?;
+            let mut ops = Vec::new();
+            loop {
+                self.skip_ws();
+                match self.peek() {
+                    None => return Err(self.err("unterminated module")),
+                    Some(b'}') => {
+                        self.bump();
+                        break;
+                    }
+                    Some(_) => ops.push(self.parse_op()?),
+                }
+            }
+            self.skip_ws();
+            if self.pos != self.src.len() {
+                return Err(self.err("trailing tokens after module"));
+            }
+            Ok(Module { ops })
+        } else {
+            let mut ops = Vec::new();
+            loop {
+                self.skip_ws();
+                if self.peek().is_none() {
+                    break;
+                }
+                ops.push(self.parse_op()?);
+            }
+            Ok(Module { ops })
+        }
+    }
+
+    fn parse_op(&mut self) -> Result<Operation, String> {
+        self.skip_ws();
+        let line = self.line;
+        let column = self.col;
+        let mut result_ids: Vec<u32> = Vec::new();
+        if self.peek() == Some(b'%') {
+            loop {
+                result_ids.push(self.parse_value_id()?);
+                self.skip_ws();
+                if self.peek() == Some(b',') {
+                    self.bump();
+                    self.skip_ws();
+                } else {
+                    break;
+                }
+            }
+            self.expect_char(b'=')?;
+        }
+        self.skip_ws();
+        let name = self.parse_string()?;
+        self.expect_char(b'(')?;
+        let mut operands = Vec::new();
+        loop {
+            self.skip_ws();
+            if self.peek() == Some(b')') {
+                self.bump();
+                break;
+            }
+            operands.push(self.parse_value_id()?);
+            self.skip_ws();
+            if self.peek() == Some(b',') {
+                self.bump();
+            } else if self.peek() == Some(b')') {
+                self.bump();
+                break;
+            } else {
+                return Err(self.err("expected ',' or ')' in operand list"));
+            }
+        }
+        let mut regions = Vec::new();
+        loop {
+            self.skip_ws();
+            if self.peek() == Some(b'(') {
+                self.bump();
+                self.expect_char(b'{')?;
+                let mut ops = Vec::new();
+                loop {
+                    self.skip_ws();
+                    match self.peek() {
+                        None => return Err(self.err("unterminated region")),
+                        Some(b'}') => {
+                            self.bump();
+                            break;
+                        }
+                        Some(_) => ops.push(self.parse_op()?),
+                    }
+                }
+                self.expect_char(b')')?;
+                regions.push(Region { ops });
+            } else {
+                break;
+            }
+        }
+        self.skip_ws();
+        let mut attrs = BTreeMap::new();
+        if self.peek() == Some(b'{') {
+            self.bump();
+            loop {
+                self.skip_ws();
+                if self.peek() == Some(b'}') {
+                    self.bump();
+                    break;
+                }
+                let key = if self.peek() == Some(b'"') {
+                    self.parse_string()?
+                } else {
+                    self.parse_ident()?
+                };
+                self.expect_char(b'=')?;
+                let value = self.parse_attr()?;
+                attrs.insert(key, value);
+                self.skip_ws();
+                if self.peek() == Some(b',') {
+                    self.bump();
+                } else if self.peek() == Some(b'}') {
+                    self.bump();
+                    break;
+                } else {
+                    return Err(self.err("expected ',' or '}' in attr dict"));
+                }
+            }
+        }
+        self.expect_char(b':')?;
+        self.expect_char(b'(')?;
+        let operand_types = self.parse_type_list(b')')?;
+        self.expect_char(b')')?;
+        self.skip_ws();
+        if !self.consume_literal("->") {
+            return Err(self.err("expected '->'"));
+        }
+        self.skip_ws();
+        let result_types = if self.peek() == Some(b'(') {
+            self.bump();
+            let types = self.parse_type_list(b')')?;
+            self.expect_char(b')')?;
+            types
+        } else {
+            vec![self.parse_type()?]
+        };
+        if result_ids.len() != result_types.len() {
+            return Err(self.err(format!(
+                "result prefix ids {} != result types {}",
+                result_ids.len(),
+                result_types.len()
+            )));
+        }
+        let results = result_ids.into_iter().zip(result_types).collect();
+        Ok(Operation {
+            name,
+            operands,
+            operand_types,
+            results,
+            attrs,
+            regions,
+            successors: Vec::new(),
+            span: Some(Span {
+                file: None,
+                line,
+                column,
+            }),
+        })
+    }
+
+    fn parse_type_list(&mut self, end: u8) -> Result<Vec<Type>, String> {
+        let mut types = Vec::new();
+        loop {
+            self.skip_ws();
+            if self.peek() == Some(end) {
+                break;
+            }
+            types.push(self.parse_type()?);
+            self.skip_ws();
+            if self.peek() == Some(b',') {
+                self.bump();
+            } else if self.peek() != Some(end) {
+                return Err(self.err("expected ',' in type list"));
+            }
+        }
+        Ok(types)
+    }
+
+    fn parse_type(&mut self) -> Result<Type, String> {
+        self.skip_ws();
+        if self.peek() != Some(b'!') {
+            return Err(self.err("expected type starting with '!'"));
+        }
+        self.bump();
+        let name = self.parse_ident()?;
+        Ok(Type::Named(name))
+    }
+
+    fn parse_value_id(&mut self) -> Result<u32, String> {
+        self.skip_ws();
+        if self.peek() != Some(b'%') {
+            return Err(self.err("expected SSA value id '%N'"));
+        }
+        self.bump();
+        let start = self.pos;
+        while let Some(b) = self.peek() {
+            if b.is_ascii_digit() {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        if self.pos == start {
+            return Err(self.err("expected digits after '%'"));
+        }
+        let text = String::from_utf8_lossy(&self.src[start..self.pos]);
+        text.parse::<u32>()
+            .map_err(|_| self.err("SSA value id out of range"))
+    }
+
+    fn parse_string(&mut self) -> Result<String, String> {
+        self.skip_ws();
+        if self.peek() != Some(b'"') {
+            return Err(self.err("expected string literal"));
+        }
+        self.bump();
+        let mut out = String::new();
+        loop {
+            let Some(b) = self.peek() else {
+                return Err(self.err("unterminated string literal"));
+            };
+            self.bump();
+            match b {
+                b'"' => return Ok(out),
+                b'\\' => {
+                    let Some(esc) = self.peek() else {
+                        return Err(self.err("unterminated string escape"));
+                    };
+                    self.bump();
+                    match esc {
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'u' => {
+                            if self.peek() != Some(b'{') {
+                                return Err(self.err("expected '{' after \\u"));
+                            }
+                            self.bump();
+                            let start = self.pos;
+                            while let Some(c) = self.peek() {
+                                if c == b'}' {
+                                    break;
+                                }
+                                self.bump();
+                            }
+                            let hex =
+                                String::from_utf8_lossy(&self.src[start..self.pos]).into_owned();
+                            self.expect_char(b'}')?;
+                            let code = u32::from_str_radix(&hex, 16)
+                                .map_err(|_| self.err("invalid unicode escape"))?;
+                            let ch = char::from_u32(code)
+                                .ok_or_else(|| self.err("invalid unicode scalar"))?;
+                            out.push(ch);
+                        }
+                        other => {
+                            return Err(self.err(format!("unknown escape \\{}", other as char)));
+                        }
+                    }
+                }
+                _ => {
+                    // Preserve UTF-8 bytes: collect continuation bytes as chars.
+                    if b < 0x80 {
+                        out.push(b as char);
+                    } else if b & 0xf0 == 0xf0 {
+                        let mut bytes = vec![b];
+                        for _ in 0..3 {
+                            bytes.push(self.peek().ok_or_else(|| self.err("bad utf8"))?);
+                            self.bump();
+                        }
+                        out.push_str(&String::from_utf8_lossy(&bytes));
+                    } else if b & 0xe0 == 0xe0 {
+                        let mut bytes = vec![b];
+                        for _ in 0..2 {
+                            bytes.push(self.peek().ok_or_else(|| self.err("bad utf8"))?);
+                            self.bump();
+                        }
+                        out.push_str(&String::from_utf8_lossy(&bytes));
+                    } else {
+                        let mut bytes = vec![b];
+                        bytes.push(self.peek().ok_or_else(|| self.err("bad utf8"))?);
+                        self.bump();
+                        out.push_str(&String::from_utf8_lossy(&bytes));
+                    }
+                }
+            }
+        }
+    }
+
+    fn parse_attr(&mut self) -> Result<Attr, String> {
+        self.skip_ws();
+        match self.peek() {
+            Some(b'"') => Ok(Attr::Str(self.parse_string()?)),
+            Some(b'[') => {
+                self.bump();
+                let mut items = Vec::new();
+                loop {
+                    self.skip_ws();
+                    if self.peek() == Some(b']') {
+                        self.bump();
+                        break;
+                    }
+                    items.push(self.parse_attr()?);
+                    self.skip_ws();
+                    if self.peek() == Some(b',') {
+                        self.bump();
+                    } else if self.peek() == Some(b']') {
+                        self.bump();
+                        break;
+                    } else {
+                        return Err(self.err("expected ',' or ']' in array attr"));
+                    }
+                }
+                Ok(Attr::Array(items))
+            }
+            Some(b'{') => {
+                self.bump();
+                let mut map = BTreeMap::new();
+                loop {
+                    self.skip_ws();
+                    if self.peek() == Some(b'}') {
+                        self.bump();
+                        break;
+                    }
+                    let key = if self.peek() == Some(b'"') {
+                        self.parse_string()?
+                    } else {
+                        self.parse_ident()?
+                    };
+                    self.expect_char(b'=')?;
+                    let value = self.parse_attr()?;
+                    map.insert(key, value);
+                    self.skip_ws();
+                    if self.peek() == Some(b',') {
+                        self.bump();
+                    } else if self.peek() == Some(b'}') {
+                        self.bump();
+                        break;
+                    } else {
+                        return Err(self.err("expected ',' or '}' in dict attr"));
+                    }
+                }
+                Ok(Attr::Dict(map))
+            }
+            Some(b'!') => Ok(Attr::Type(self.parse_type()?)),
+            Some(b'u') if self.keyword("unit") => Ok(Attr::Unit),
+            Some(b't') if self.keyword("true") => Ok(Attr::Bool(true)),
+            Some(b'f') if self.keyword("false") => Ok(Attr::Bool(false)),
+            Some(b) if b.is_ascii_digit() || b == b'-' || b == b'+' => self.parse_number_attr(),
+            _ => Err(self.err("expected attribute value")),
+        }
+    }
+
+    fn parse_number_attr(&mut self) -> Result<Attr, String> {
+        let start = self.pos;
+        while let Some(b) = self.peek() {
+            if b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'+' | b'_') {
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        let token = String::from_utf8_lossy(&self.src[start..self.pos]).into_owned();
+        self.skip_ws();
+        if self.peek() == Some(b':') {
+            self.bump();
+            let suffix = self.parse_ident()?;
+            match suffix.as_str() {
+                "i64" => {
+                    let v = token
+                        .parse::<i64>()
+                        .map_err(|_| self.err(format!("invalid i64 literal {token}")))?;
+                    return Ok(Attr::Int(v));
+                }
+                "f64" => {
+                    let v = token
+                        .parse::<f64>()
+                        .map_err(|_| self.err(format!("invalid f64 literal {token}")))?;
+                    return Ok(Attr::Float(v));
+                }
+                other => return Err(self.err(format!("unknown numeric suffix : {other}"))),
+            }
+        }
+        if token.contains('.') || token.contains('e') || token.contains('E') {
+            let v = token
+                .parse::<f64>()
+                .map_err(|_| self.err(format!("invalid float literal {token}")))?;
+            Ok(Attr::Float(v))
+        } else {
+            let v = token
+                .parse::<i64>()
+                .map_err(|_| self.err(format!("invalid integer literal {token}")))?;
+            Ok(Attr::Int(v))
+        }
+    }
+}

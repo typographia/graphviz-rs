@@ -1,0 +1,11 @@
+[package]
+name = "drawing-ir"
+version = "0.1.0"
+edition = "2024"
+license.workspace = true
+publish = false
+description = "Unified Drawing IR (Plan/Diagram/Layout/Draw/PPTX dialects): TableGen-generated schema, MLIR-style generic form, LLVM-bitstream-style serialization"
+
+[lib]
+name = "drawing_ir"
+path = "src/lib.rs"
