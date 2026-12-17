@@ -28,7 +28,7 @@ crates/drawing-ir/
   defs/
     ir.td             # 入口（include 所有定义）
     base.td           # ODS-like 基类：Op/Dialect/Type/Attr/Variadic/Optional/AnyOf/ListAttr...
-    dialects.td       # plan / diagram / layout / draw / pptx
+    dialects.td       # plan / diagram / layout / draw / pptx / sysml / opm
     types.td          # 43 个值类型（含匿名约束）
     attrs.td          # primitive + structured drawing/PPT attributes
     plan.td           # PlanIR ops（deck/slide/theme/resource/binding）
@@ -38,6 +38,8 @@ crates/drawing-ir/
     pptx.td           # PPTX/DrawingML package（deck/slide/master/layout/placeholder/native_object/notes/motion/hyperlink/transition/media/theme）
     sysml.td          # SysML v2/KerML modeling
     opm.td            # OPM（thing/state/link/opd/opl）
+    penrose.td        # Penrose（domain/substance/style/program/shape/label/render）
+    paperdraw.td      # PaperDraw（plan/figure/table/artist/proofread/install/reference/preference/latex_source）
   src/
     schema_gen.rs     # 生成器产物（提交）
     model.rs          # Module/Operation/Region/Type/Attr/Span（零依赖）
@@ -63,8 +65,8 @@ cargo run -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td \
   --out crates/drawing-ir/src/schema_gen.rs --check
 ```
 
-当前生成规模：**66 ops / 69 named types / 89 named attrs**，schema hash
-`0xeb1f45cd`（改写 `.td` 后 hash 与生成物都会更新）。
+当前生成规模：**83 ops / 86 named types / 108 named attrs**，schema hash
+`0xca1cdb74`（改写 `.td` 后 hash 与生成物都会更新）。
 
 ## 3. 方言与 lowering 契约
 
@@ -149,7 +151,7 @@ module {
 - 将来 wasm 插件/跨语言宿主可直接交换 bitcode（或 canonical 文本）而
   不暴露 Rust ABI；C ABI 侧只搬运字节 envelope。
 
-覆盖全部估算/验证见 docs/IR-COVERAGE.md。
+覆盖全部估算/验证见 docs/IR-COVERAGE.md；Penrose 与 PaperDraw 已纳入支持范围。
 
 ## 6. 后续工作
 

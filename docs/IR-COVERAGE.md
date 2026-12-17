@@ -185,3 +185,40 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
     allium analyse crates/drawing-ir/specs
 
 当前 5 份规格 allium check 与 allium analyse 均为 diagnostics=[] / findings=[]（exit 0）。
+
+
+## 10. Penrose 与 PaperDraw（新增参考范围）
+
+本地参考源码：
+
+- `/home/nzinfo/src.svg/penrose`（Penrose：Domain/Substance/Style 三段 DSL + optimizer/renderer）
+- `/home/nzinfo/src.svg/PaperDraw`（PaperDraw：研究论文图表的 agent harness）
+
+### Penrose
+
+| Penrose 内容 | IR 编码 |
+|---|---|
+| Domain DSL（types/predicates/functions） | `penrose.domain` + `PenroseDomainProgramAttr` |
+| Substance DSL（declarations/predicates/autolabel/labels） | `penrose.substance` + `PenroseSubstanceProgramAttr` / `PenroseLabelAttr` |
+| Style DSL（canvas/forall/where/block/layering） | `penrose.style` + `PenroseStyleProgramAttr` / `PenroseSelectorAttr` / `PenroseBlockAttr` |
+| ensure/encourage objectives、LBFGS/optimizer state | `penrose.optimize` + `PenroseOptimizationAttr` |
+| deterministic variation seed/name | `PenroseVariationAttr` |
+| rendered Circle/Ellipse/Rectangle/Path/Polyline/Equation/Group/Image | `penrose.shape` + `PenroseShapeAttr` |
+| equation/text label and LaTeX/MathJax | `penrose.label` + `PenroseLabelAttr` |
+| SVG render/scene assembly | `penrose.render` -> `draw.scene` |
+
+### PaperDraw
+
+| PaperDraw 内容 | IR 编码 |
+|---|---|
+| LaTeX paper/source and figure environment | `paperdraw.latex_source` + `PaperDrawLaTeXSourceAttr` |
+| aesthetic preferences（color/typeface/icons/density/anti-AI habits） | `paperdraw.preference` + `PaperDrawPreferenceAttr` |
+| experiment figure/table overall plan | `paperdraw.plan` + `PaperDrawPlanAttr` |
+| first figure / experiment figure / appendix figure | `paperdraw.figure` + `PaperDrawKindAttr` / `PaperDrawFigurePlanAttr` |
+| experiment table plan | `paperdraw.table` + `PaperDrawTablePlanAttr` |
+| reference figures and learned standard | `paperdraw.reference` + `PaperDrawReferenceAttr` |
+| independent artist/model variants | `paperdraw.artist` + `PaperDrawArtistVariantAttr` |
+| proofreading findings/fixes | `paperdraw.proofread` + `PaperDrawProofreadAttr` |
+| install into LaTeX paper | `paperdraw.install` + `PaperDrawInstallAttr` |
+
+测试：`coverage.rs: penrose_content_is_encodable`、`coverage.rs: paperdraw_content_is_encodable`。

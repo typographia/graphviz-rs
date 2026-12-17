@@ -1,0 +1,65 @@
+-- allium: 3
+-- Penrose and PaperDraw reference-tool coverage.
+-- Sources: /home/nzinfo/src.svg/penrose and /home/nzinfo/src.svg/PaperDraw;
+--          crates/drawing-ir/defs/{penrose,paperdraw}.td;
+--          crates/drawing-ir/tests/coverage.rs.
+
+enum Dialect {
+    diagram | draw
+}
+
+enum ReferenceTool {
+    penrose | paperdraw
+}
+
+entity ReferenceCoverage {
+    tool: ReferenceTool
+    case_name: String
+    dialect: Dialect
+    ir_ops: String
+    ir_attrs: String
+    schema_valid: Boolean
+    text_roundtrip: Boolean
+    bitcode_roundtrip: Boolean
+    test_ref: String
+}
+
+given {
+    coverage: ReferenceCoverage
+}
+
+rule PenroseDomainSubstanceStyle {
+    when: coverage.case_name = "penrose:domain-substance-style"
+    requires: coverage.tool = penrose
+    ensures: coverage.dialect = diagram
+    ensures: coverage.ir_ops = "penrose.domain/substance/style/style_rule"
+    ensures: coverage.ir_attrs = "PenroseDomainProgramAttr/PenroseSubstanceProgramAttr/PenroseStyleProgramAttr/PenroseSelectorAttr/PenroseBlockAttr"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:penrose_content_is_encodable"
+}
+
+rule PenroseOptimizerShapesLabelsAndRender {
+    when: coverage.case_name = "penrose:optimize-shapes-labels-render"
+    requires: coverage.tool = penrose
+    ensures: coverage.dialect = draw
+    ensures: coverage.ir_ops = "penrose.optimize/shape/label/render -> draw.scene"
+    ensures: coverage.ir_attrs = "PenroseOptimizationAttr/PenroseShapeAttr/PenroseLabelAttr/CanvasAttr/MetadataAttr"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:penrose_content_is_encodable"
+}
+
+rule PaperDrawPlanFigureTableAndWorkflow {
+    when: coverage.case_name = "paperdraw:plan-figure-table-workflow"
+    requires: coverage.tool = paperdraw
+    ensures: coverage.dialect = plan
+    ensures: coverage.ir_ops = "paperdraw.plan/figure/table/artist/proofread/install/reference/preference/latex_source"
+    ensures: coverage.ir_attrs = "PaperDrawPlanAttr/PaperDrawFigurePlanAttr/PaperDrawTablePlanAttr/PaperDrawReferenceAttr/PaperDrawPreferenceAttr/PaperDrawArtistVariantAttr/PaperDrawProofreadAttr/PaperDrawInstallAttr/PaperDrawLaTeXSourceAttr"
+    ensures: coverage.schema_valid = true
+    ensures: coverage.text_roundtrip = true
+    ensures: coverage.bitcode_roundtrip = true
+    ensures: coverage.test_ref = "drawing-ir:tests/coverage:paperdraw_content_is_encodable"
+}

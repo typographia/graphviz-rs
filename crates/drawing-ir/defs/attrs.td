@@ -94,3 +94,26 @@ def OpmLinkModifiersAttr : Attr<"opm_link_modifiers"> { let summary = "OPM link 
 def OpmDurationAttr : Attr<"opm_duration"> { let summary = "OPM duration bounds min/nominal/max/unit"; }
 def OpmZoomAttr : Attr<"opm_zoom"> { let summary = "OPM OPD zoom/unfold/fold/visible configuration"; }
 def OpmSentenceAttr : Attr<"opm_sentence"> { let summary = "OPM OPL sentence projection"; }
+
+// Penrose attributes.
+def PenroseDomainProgramAttr : Attr<"penrose_domain_program"> { let summary = "Penrose domain DSL: types/predicates/functions"; }
+def PenroseSubstanceProgramAttr : Attr<"penrose_substance_program"> { let summary = "Penrose substance DSL: declarations/predicates/autolabel"; }
+def PenroseStyleProgramAttr : Attr<"penrose_style_program"> { let summary = "Penrose style DSL: canvas/forall/where/shape assignments"; }
+def PenroseSelectorAttr : Attr<"penrose_selector"> { let summary = "Penrose style selector forall/where clause"; }
+def PenroseBlockAttr : Attr<"penrose_block"> { let summary = "Penrose style block: shape assignments/constraints/objectives/layering"; }
+def PenroseOptimizationAttr : Attr<"penrose_optimization"> { let summary = "Penrose ensure/encourage objective and optimizer state"; }
+def PenroseVariationAttr : Attr<"penrose_variation"> { let summary = "Penrose deterministic variation seed/name"; }
+def PenroseShapeAttr : Attr<"penrose_shape"> { let summary = "Penrose rendered shape properties (circle/rectangle/path/equation/group/image)"; }
+def PenroseLabelAttr : Attr<"penrose_label"> { let summary = "Penrose equation/text label and LaTeX/MathJax metadata"; }
+
+// PaperDraw attributes.
+def PaperDrawKindAttr : Attr<"paperdraw_kind"> { let summary = "first-figure/experiment/table/appendix figure kind"; }
+def PaperDrawPlanAttr : Attr<"paperdraw_plan"> { let summary = "experiment figure/table overall plan: conclusion/data/type/width/color"; }
+def PaperDrawFigurePlanAttr : Attr<"paperdraw_figure_plan"> { let summary = "single figure plan: content/composition/colors/labels"; }
+def PaperDrawTablePlanAttr : Attr<"paperdraw_table_plan"> { let summary = "experiment table plan: columns/rows/caption/notes"; }
+def PaperDrawReferenceAttr : Attr<"paperdraw_reference"> { let summary = "reference figure(s) and learned aesthetic standard"; }
+def PaperDrawPreferenceAttr : Attr<"paperdraw_preference"> { let summary = "aesthetic preferences: color/typeface/icons/density/anti-AI-habits"; }
+def PaperDrawArtistVariantAttr : Attr<"paperdraw_artist_variant"> { let summary = "independent artist/model variant and selection status"; }
+def PaperDrawProofreadAttr : Attr<"paperdraw_proofread"> { let summary = "fact/technical proofread findings and fixes"; }
+def PaperDrawInstallAttr : Attr<"paperdraw_install"> { let summary = "LaTeX install target/source file/figure environment"; }
+def PaperDrawLaTeXSourceAttr : Attr<"paperdraw_latex_source"> { let summary = "LaTeX paper/source excerpt and figure environment metadata"; }

@@ -1956,3 +1956,406 @@ fn ppt_master_drawingml_content_is_encodable() {
     );
     check("ppt-master", b.module());
 }
+
+#[test]
+fn penrose_content_is_encodable() {
+    let mut b = B::new();
+    let domain = b.emit(
+        Operation::new("penrose.domain")
+            .with_attr("id", Attr::str("set-theory"))
+            .with_attr(
+                "program",
+                vd(&[
+                    ("types", Attr::Array(vec![Attr::str("Set")])),
+                    (
+                        "predicates",
+                        Attr::Array(vec![
+                            Attr::str("Disjoint"),
+                            Attr::str("Intersecting"),
+                            Attr::str("Subset"),
+                        ]),
+                    ),
+                    ("functions", Attr::Array(vec![])),
+                ]),
+            )
+            .with_attr(
+                "provenance",
+                vd(&[("source", Attr::str("penrose/examples/setTheory.domain"))]),
+            ),
+        "penrose.domain",
+    );
+    let substance = b.emit(
+        Operation::new("penrose.substance")
+            .with_operand(domain, Type::new("penrose.domain"))
+            .with_attr("id", Attr::str("tree"))
+            .with_attr(
+                "program",
+                vd(&[
+                    ("declarations", Attr::Array(vec![Attr::str("Set A..G")])),
+                    (
+                        "predicates",
+                        Attr::Array(vec![Attr::str("Subset(B,A)"), Attr::str("Disjoint(E,D)")]),
+                    ),
+                    ("autolabel", Attr::str("All")),
+                ]),
+            )
+            .with_attr(
+                "labels",
+                vd(&[("A", Attr::str("A")), ("B", Attr::str("B"))]),
+            ),
+        "penrose.substance",
+    );
+    let style = b.emit(
+        Operation::new("penrose.style")
+            .with_operand(substance, Type::new("penrose.substance"))
+            .with_attr("id", Attr::str("euler"))
+            .with_attr(
+                "program",
+                vd(&[
+                    (
+                        "canvas",
+                        vd(&[
+                            ("width", Attr::float(800.0)),
+                            ("height", Attr::float(700.0)),
+                        ]),
+                    ),
+                    (
+                        "selectors",
+                        Attr::Array(vec![
+                            Attr::str("forall Set x"),
+                            Attr::str("forall Set x; Set y where Subset(x,y)"),
+                        ]),
+                    ),
+                    (
+                        "shape_kinds",
+                        Attr::Array(vec![Attr::str("Circle"), Attr::str("Equation")]),
+                    ),
+                ]),
+            )
+            .with_attr(
+                "canvas",
+                vd(&[
+                    ("width", Attr::float(800.0)),
+                    ("height", Attr::float(700.0)),
+                    ("unit", Attr::str("px")),
+                ]),
+            )
+            .with_attr(
+                "variation",
+                vd(&[
+                    ("name", Attr::str("MonsoonCaterpillar95943")),
+                    ("seed", Attr::int(1)),
+                ]),
+            )
+            .with_region(vec![]),
+        "penrose.style",
+    );
+    let selector = vd(&[
+        ("pattern", Attr::str("forall Set x; Set y")),
+        ("where", Attr::str("Subset(x,y)")),
+    ]);
+    let _rule = b.emit(
+        Operation::new("penrose.style_rule")
+            .with_operand(style, Type::new("penrose.style"))
+            .with_attr("id", Attr::str("subset-rule"))
+            .with_attr("selector", selector)
+            .with_attr(
+                "block",
+                vd(&[
+                    (
+                        "ensure",
+                        Attr::Array(vec![
+                            Attr::str("disjoint(y.text,x.icon,10)"),
+                            Attr::str("contains(y.icon,x.icon,5)"),
+                        ]),
+                    ),
+                    ("layer", Attr::str("x.icon above y.icon")),
+                ]),
+            ),
+        "penrose.style",
+    );
+    let _opt = b.emit(
+        Operation::new("penrose.optimize")
+            .with_operand(style, Type::new("penrose.style"))
+            .with_attr("id", Attr::str("lbfgs"))
+            .with_attr(
+                "optimization",
+                vd(&[
+                    ("method", Attr::str("LBFGS")),
+                    (
+                        "objectives",
+                        Attr::Array(vec![Attr::str("norm(x.text.center-x.icon.center)")]),
+                    ),
+                    (
+                        "constraints",
+                        Attr::Array(vec![Attr::str("contains(x.icon,x.text)")]),
+                    ),
+                ]),
+            )
+            .with_attr(
+                "variation",
+                vd(&[("name", Attr::str("MonsoonCaterpillar95943"))]),
+            ),
+        "penrose.optimization",
+    );
+    let _penrose_shape = b.emit(
+        Operation::new("penrose.shape")
+            .with_attr("id", Attr::str("A.icon"))
+            .with_attr(
+                "shape",
+                vd(&[
+                    ("kind", Attr::str("Circle")),
+                    (
+                        "center",
+                        Attr::Array(vec![Attr::float(100.0), Attr::float(200.0)]),
+                    ),
+                    ("r", Attr::float(40.0)),
+                ]),
+            )
+            .with_attr(
+                "style",
+                vd(&[("fill", Attr::str("#fff")), ("stroke", Attr::str("#000"))]),
+            ),
+        "penrose.shape",
+    );
+    let _label = b.emit(
+        Operation::new("penrose.label")
+            .with_attr("id", Attr::str("A.text"))
+            .with_attr(
+                "label",
+                vd(&[
+                    ("kind", Attr::str("Equation")),
+                    ("string", Attr::str("A")),
+                    ("fontSize", Attr::str("32px")),
+                ]),
+            )
+            .with_attr(
+                "center",
+                vd(&[("x", Attr::float(100.0)), ("y", Attr::float(200.0))]),
+            ),
+        "penrose.label",
+    );
+    b.emit(
+        Operation::new("penrose.render")
+            .with_attr("id", Attr::str("render"))
+            .with_attr(
+                "canvas",
+                vd(&[
+                    ("width", Attr::float(800.0)),
+                    ("height", Attr::float(700.0)),
+                    ("unit", Attr::str("px")),
+                ]),
+            )
+            .with_attr("renderer", Attr::str("svg"))
+            .with_attr(
+                "metadata",
+                vd(&[("variation", Attr::str("MonsoonCaterpillar95943"))]),
+            )
+            .with_region(vec![]),
+        "draw.scene",
+    );
+    check("penrose", b.module());
+}
+
+#[test]
+fn paperdraw_content_is_encodable() {
+    let mut b = B::new();
+    let latex = b.emit(
+        Operation::new("paperdraw.latex_source")
+            .with_attr("id", Attr::str("paper"))
+            .with_attr(
+                "latex_source",
+                vd(&[
+                    ("file", Attr::str("paper.tex")),
+                    ("figure_env", Attr::str("figure*")),
+                    ("section", Attr::str("Introduction")),
+                ]),
+            )
+            .with_attr(
+                "content",
+                Attr::str("\\includegraphics{attention-figure-1.pdf}"),
+            ),
+        "paperdraw.latex_source",
+    );
+    let prefs = b.emit(
+        Operation::new("paperdraw.preference")
+            .with_attr("id", Attr::str("author-prefs"))
+            .with_attr(
+                "preferences",
+                vd(&[
+                    (
+                        "colors",
+                        Attr::Array(vec![Attr::str("#123456"), Attr::str("#654321")]),
+                    ),
+                    ("typefaces", Attr::Array(vec![Attr::str("Source Sans Pro")])),
+                    ("icons", Attr::str("minimal")),
+                    ("density", Attr::str("medium")),
+                    ("avoid_ai_habits", Attr::bool(true)),
+                ]),
+            ),
+        "paperdraw.preference",
+    );
+    let plan = b.emit(
+        Operation::new("paperdraw.plan")
+            .with_operand(latex, Type::new("paperdraw.latex_source"))
+            .with_attr("id", Attr::str("experiment-plan"))
+            .with_attr(
+                "plan",
+                vd(&[
+                    ("conclusion", Attr::str("attention beats baselines")),
+                    ("figure_type", Attr::str("architecture")),
+                    ("layout_width", Attr::str("double-column")),
+                    ("palette", Attr::str("muted")),
+                ]),
+            )
+            .with_attr(
+                "preferences",
+                vd(&[
+                    ("palette", Attr::str("muted")),
+                    ("density", Attr::str("medium")),
+                ]),
+            )
+            .with_region(vec![]),
+        "paperdraw.plan",
+    );
+    let reference = b.emit(
+        Operation::new("paperdraw.reference")
+            .with_attr("id", Attr::str("reference-f1"))
+            .with_attr(
+                "reference",
+                vd(&[
+                    (
+                        "paths",
+                        Attr::Array(vec![Attr::str("kinds/first-figure/pool/trustgen-f1.png")]),
+                    ),
+                    ("standard", Attr::str("colour depth/layout density/detail")),
+                ]),
+            )
+            .with_attr("preferences", vd(&[("density", Attr::str("medium"))])),
+        "paperdraw.reference",
+    );
+    let figure = b.emit(
+        Operation::new("paperdraw.figure")
+            .with_operand(plan, Type::new("paperdraw.plan"))
+            .with_attr("id", Attr::str("figure-1"))
+            .with_attr("kind", Attr::str("first-figure"))
+            .with_attr(
+                "figure_plan",
+                vd(&[
+                    ("content", Attr::str("encoder/decoder attention")),
+                    ("composition", Attr::str("two-column")),
+                    ("colors", Attr::str("muted")),
+                    (
+                        "labels",
+                        Attr::Array(vec![Attr::str("Multi-Head Attention")]),
+                    ),
+                ]),
+            )
+            .with_attr(
+                "reference",
+                vd(&[(
+                    "paths",
+                    Attr::Array(vec![Attr::str("kinds/first-figure/pool/trustgen-f1.png")]),
+                )]),
+            )
+            .with_attr("preferences", vd(&[("density", Attr::str("medium"))]))
+            .with_attr(
+                "content",
+                vd(&[
+                    ("latex_source", Attr::str("paper.tex")),
+                    ("variant_count", Attr::int(4)),
+                ]),
+            )
+            .with_attr(
+                "provenance",
+                vd(&[("source", Attr::str("PaperDraw README example"))]),
+            ),
+        "paperdraw.figure",
+    );
+    let table = b.emit(
+        Operation::new("paperdraw.table")
+            .with_operand(plan, Type::new("paperdraw.plan"))
+            .with_attr("id", Attr::str("experiment-table"))
+            .with_attr("kind", Attr::str("experiment"))
+            .with_attr(
+                "table_plan",
+                vd(&[
+                    ("caption", Attr::str("BLEU scores")),
+                    (
+                        "columns",
+                        Attr::Array(vec![Attr::str("Model"), Attr::str("BLEU")]),
+                    ),
+                    (
+                        "rows",
+                        Attr::Array(vec![Attr::str("baseline"), Attr::str("ours")]),
+                    ),
+                    ("notes", Attr::str("best in bold")),
+                ]),
+            )
+            .with_attr("preferences", vd(&[("density", Attr::str("dense"))])),
+        "paperdraw.table",
+    );
+    let artist = b.emit(
+        Operation::new("paperdraw.artist")
+            .with_operand(figure, Type::new("paperdraw.figure"))
+            .with_operand(table, Type::new("paperdraw.table"))
+            .with_attr("id", Attr::str("artist-variant-1"))
+            .with_attr(
+                "variant",
+                vd(&[
+                    ("model", Attr::str("claude")),
+                    ("variant", Attr::str("1")),
+                    ("selected", Attr::bool(true)),
+                ]),
+            )
+            .with_attr("preferences", vd(&[("density", Attr::str("medium"))]))
+            .with_attr(
+                "reference",
+                vd(&[(
+                    "paths",
+                    Attr::Array(vec![Attr::str("kinds/first-figure/pool/trustgen-f1.png")]),
+                )]),
+            ),
+        "paperdraw.artist",
+    );
+    let proof = b.emit(
+        Operation::new("paperdraw.proofread")
+            .with_operand(figure, Type::new("paperdraw.figure"))
+            .with_attr("id", Attr::str("proof-1"))
+            .with_attr(
+                "proofread",
+                vd(&[
+                    ("fact_errors", Attr::Array(vec![])),
+                    (
+                        "technical_errors",
+                        Attr::Array(vec![Attr::str("arrow mismatch")]),
+                    ),
+                ]),
+            ),
+        "paperdraw.proofread",
+    );
+    b.emit(
+        Operation::new("paperdraw.install")
+            .with_operand(figure, Type::new("paperdraw.figure"))
+            .with_operand(table, Type::new("paperdraw.table"))
+            .with_attr("id", Attr::str("install-1"))
+            .with_attr(
+                "install",
+                vd(&[
+                    ("target", Attr::str("paper.tex")),
+                    ("figure_env", Attr::str("figure*")),
+                    ("installed", Attr::bool(true)),
+                ]),
+            )
+            .with_attr(
+                "latex_source",
+                vd(&[
+                    ("file", Attr::str("paper.tex")),
+                    ("section", Attr::str("Introduction")),
+                ]),
+            ),
+        "paperdraw.install",
+    );
+    let _ = (prefs, reference, artist, proof);
+    check("paperdraw", b.module());
+}

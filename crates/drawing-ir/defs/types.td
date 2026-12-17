@@ -84,3 +84,24 @@ def OpmStateType : Type<"opm.state">;
 def OpmLinkType : Type<"opm.link">;
 def OpmOpdType : Type<"opm.opd">;
 def OpmOplType : Type<"opm.opl">;
+
+// Penrose (domain/substance/style + optimizer/renderer).
+def PenroseDomainType : Type<"penrose.domain">;
+def PenroseSubstanceType : Type<"penrose.substance">;
+def PenroseStyleType : Type<"penrose.style">;
+def PenroseProgramType : Type<"penrose.program">;
+def PenroseShapeType : Type<"penrose.shape">;
+def PenroseLabelType : Type<"penrose.label">;
+def PenroseOptimizationType : Type<"penrose.optimization">;
+def PenroseVariationType : Type<"penrose.variation">;
+
+// PaperDraw (research-paper figures/tables harness).
+def PaperDrawPlanType : Type<"paperdraw.plan">;
+def PaperDrawFigureType : Type<"paperdraw.figure">;
+def PaperDrawTableType : Type<"paperdraw.table">;
+def PaperDrawArtistType : Type<"paperdraw.artist">;
+def PaperDrawProofreadType : Type<"paperdraw.proofread">;
+def PaperDrawInstallType : Type<"paperdraw.install">;
+def PaperDrawReferenceType : Type<"paperdraw.reference">;
+def PaperDrawPreferenceType : Type<"paperdraw.preference">;
+def PaperDrawLaTeXSourceType : Type<"paperdraw.latex_source">;
