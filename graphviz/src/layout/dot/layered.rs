@@ -461,6 +461,103 @@ fn simplify(mut pts: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     out
 }
 
+fn point_blocked(p: (f64, f64), boxes: &[((f64, f64), (f64, f64))]) -> bool {
+    let m = OBSTACLE_MARGIN;
+    boxes.iter().any(|&((x0, y0), (x1, y1))| {
+        p.0 > x0 - m + 1e-9 && p.0 < x1 + m - 1e-9 && p.1 > y0 - m + 1e-9 && p.1 < y1 + m - 1e-9
+    })
+}
+
+fn side_index(p: (f64, f64), bb: ((f64, f64), (f64, f64))) -> usize {
+    let ((x0, y0), (x1, y1)) = bb;
+    if (p.1 - y1).abs() < 1e-6 && p.0 < x1 - 1e-6 {
+        0
+    } else if (p.0 - x1).abs() < 1e-6 && p.1 > y0 + 1e-6 {
+        1
+    } else if (p.1 - y0).abs() < 1e-6 && p.0 > x0 + 1e-6 {
+        2
+    } else if (p.0 - x0).abs() < 1e-6 && p.1 < y1 - 1e-6 {
+        3
+    } else if (p.1 - y1).abs() < 1e-6 {
+        0
+    } else if (p.0 - x1).abs() < 1e-6 {
+        1
+    } else if (p.1 - y0).abs() < 1e-6 {
+        2
+    } else {
+        3
+    }
+}
+
+fn corner_of(bb: ((f64, f64), (f64, f64)), idx: usize) -> (f64, f64) {
+    let ((x0, y0), (x1, y1)) = bb;
+    match idx % 4 {
+        0 => (x1, y1),
+        1 => (x1, y0),
+        2 => (x0, y0),
+        _ => (x0, y1),
+    }
+}
+
+/// Clockwise boundary path along the node box between two boundary points.
+fn boundary_path(a: (f64, f64), b: (f64, f64), bb: ((f64, f64), (f64, f64))) -> Vec<(f64, f64)> {
+    let sa = side_index(a, bb);
+    let sb = side_index(b, bb);
+    if sa == sb {
+        return vec![a, b];
+    }
+    let mut pts = vec![a, corner_of(bb, sa)];
+    let mut cur = (sa + 1) % 4;
+    while cur != sb {
+        pts.push(corner_of(bb, cur));
+        cur = (cur + 1) % 4;
+    }
+    pts.push(b);
+    simplify(pts)
+}
+
+fn loop_from(
+    anchor: (f64, f64),
+    side: Side,
+    own: ((f64, f64), (f64, f64)),
+    boxes: &[((f64, f64), (f64, f64))],
+) -> Option<Vec<(f64, f64)>> {
+    let stub = 10.0;
+    let n = side.normal();
+    let perp = (-n.1, n.0);
+    let half = if perp.0 == 0.0 {
+        (own.1.0 - own.0.0) / 2.0
+    } else {
+        (own.1.1 - own.0.1) / 2.0
+    };
+    let delta = 12.0f64.min(half - 2.0);
+    if delta <= 0.0 {
+        return None;
+    }
+    let s1 = (anchor.0 + n.0 * stub, anchor.1 + n.1 * stub);
+    if point_blocked(s1, boxes) {
+        return None;
+    }
+    for sign in [1.0f64, -1.0] {
+        let q0 = (
+            anchor.0 + perp.0 * sign * delta,
+            anchor.1 + perp.1 * sign * delta,
+        );
+        let q1 = (q0.0 + n.0 * stub, q0.1 + n.1 * stub);
+        if point_blocked(q1, boxes) {
+            continue;
+        }
+        if let Some(mid) = ortho_bfs(s1, q1, boxes) {
+            let mut pts = vec![anchor, s1];
+            pts.extend(mid.into_iter().skip(1));
+            pts.push(q0);
+            pts.push(anchor);
+            return Some(simplify(pts));
+        }
+    }
+    None
+}
+
 /// Breadth-first search over the Hanan grid of inflated node boxes: the
 /// shortest orthogonal path from s1 to e1 that never enters any obstacle
 /// interior.  Deterministic neighbour order and first-found parents.
@@ -469,6 +566,9 @@ fn ortho_bfs(
     e1: (f64, f64),
     boxes: &[((f64, f64), (f64, f64))],
 ) -> Option<Vec<(f64, f64)>> {
+    if point_blocked(s1, boxes) || point_blocked(e1, boxes) {
+        return None;
+    }
     let m = OBSTACLE_MARGIN;
     let obstacles: Vec<((f64, f64), (f64, f64))> = boxes
         .iter()
@@ -556,6 +656,7 @@ fn ortho_route(
     s: Anchor,
     t: Anchor,
     same_node: bool,
+    tail_id: usize,
     boxes: &[((f64, f64), (f64, f64))],
 ) -> Vec<(f64, f64)> {
     let stub = 10.0;
@@ -565,24 +666,28 @@ fn ortho_route(
     let e1 = (t.p.0 + tn.0 * stub, t.p.1 + tn.1 * stub);
     let mut pts = vec![s.p, s1];
     if same_node {
-        // Self loop: leave to the stub, route around obstacles by BFS to a
-        // second stub point 12 points further along the same node side,
-        // then return along the node boundary to the anchor.  Both sides of
-        // the side line are tried in a fixed order.
-        let perp = (-sn.1, sn.0);
-        for sign in [1.0f64, -1.0] {
-            let q0 = (s.p.0 + perp.0 * sign * 12.0, s.p.1 + perp.1 * sign * 12.0);
-            let q1 = (q0.0 + sn.0 * stub, q0.1 + sn.1 * stub);
-            if let Some(mid) = ortho_bfs(s1, q1, boxes) {
-                let mut loop_pts = vec![s.p, s1];
-                loop_pts.extend(mid.into_iter().skip(1));
-                loop_pts.push(q0);
-                loop_pts.push(s.p);
-                return simplify(loop_pts);
+        let own = boxes[tail_id];
+        // Try the port side first, then other sides; a blocked side (tight
+        // rank gap or adjacent node) is reached along the node box boundary
+        // and the loop is drawn on a free side.
+        if let Some(lp) = loop_from(s.p, s.side, own, boxes) {
+            return lp;
+        }
+        for cand in [Side::E, Side::W, Side::N, Side::S] {
+            if cand == s.side {
+                continue;
+            }
+            let a2 = side_point(own, cand, 0.5);
+            if let Some(lp) = loop_from(a2, cand, own, boxes) {
+                let conn = boundary_path(s.p, a2, own);
+                let mut path = conn.clone();
+                path.extend(lp.iter().skip(1));
+                path.extend(conn.iter().rev().skip(1));
+                return simplify(path);
             }
         }
-        // Fallback rectangle loop when no grid path exists on either side.
-        let (px, py) = perp;
+        // Fallback rectangle loop when no side has a free BFS loop.
+        let (px, py) = (-sn.1, sn.0);
         let p1 = (s1.0 + sn.0 * 20.0, s1.1 + sn.1 * 20.0);
         let p2 = (p1.0 + px * 20.0, p1.1 + py * 20.0);
         let p3 = (s1.0 + px * 20.0, s1.1 + py * 20.0);
@@ -653,7 +758,8 @@ pub(crate) fn apply(
     let boxes: Vec<((f64, f64), (f64, f64))> = (0..g.iter_nodes().count())
         .map(|id| box_of(g, id))
         .collect();
-    let mut resolved: Vec<((f64, f64), Side, (f64, f64), Side, bool)> = Vec::with_capacity(n_edges);
+    let mut resolved: Vec<((f64, f64), Side, (f64, f64), Side, bool, usize)> =
+        Vec::with_capacity(n_edges);
     for (ei, e) in g.edges.iter().enumerate() {
         let tp = ends.get(ei).map(|x| x.0.as_str()).unwrap_or("");
         let hp = ends.get(ei).map(|x| x.1.as_str()).unwrap_or("");
@@ -677,16 +783,23 @@ pub(crate) fn apply(
         } else {
             resolve(g, &nodes, e.head, hp)?
         };
-        resolved.push((tail.p, tail.side, head.p, head.side, e.tail == e.head));
+        resolved.push((
+            tail.p,
+            tail.side,
+            head.p,
+            head.side,
+            e.tail == e.head,
+            e.tail,
+        ));
     }
-    for (ei, &(tp, ts, hp, hs, same)) in resolved.iter().enumerate() {
+    for (ei, &(tp, ts, hp, hs, same, tail_id)) in resolved.iter().enumerate() {
         if ei >= g.layout.splines.len() {
             break;
         }
         let tail = Anchor { p: tp, side: ts };
         let head = Anchor { p: hp, side: hs };
         if routing == Routing::Orthogonal {
-            let pts = ortho_route(tail, head, same, &boxes);
+            let pts = ortho_route(tail, head, same, tail_id, &boxes);
             let list = cubic(&pts);
             let mut spl = Spline {
                 list: vec![Bezier {

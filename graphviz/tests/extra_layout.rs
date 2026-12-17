@@ -886,3 +886,74 @@ fn layered_self_loop_detours_around_adjacent_node() {
         );
     }
 }
+
+#[cfg(feature = "layout-layered")]
+fn loop_is_clean(g: &graphviz::cgraph::model::Graph, ei: usize, others: &[usize], tight: bool) {
+    let verts = ortho_polyline(g, ei);
+    assert!(verts.len() >= 4, "loop needs a closed detour: {verts:?}");
+    assert!(
+        (verts[0].0 - verts[verts.len() - 1].0).abs() < 1e-6
+            && (verts[0].1 - verts[verts.len() - 1].1).abs() < 1e-6,
+        "loop must close on its anchor: {verts:?}"
+    );
+    for w in verts.windows(2) {
+        assert!(
+            (w[0].0 - w[1].0).abs() < 1e-6 || (w[0].1 - w[1].1).abs() < 1e-6,
+            "loop segment {:?} -> {:?} not orthogonal",
+            w[0],
+            w[1]
+        );
+        for &node in others {
+            let bb = g.layout.node_geom[node].unwrap().bb;
+            let margin = if tight { 0.0 } else { 4.0 };
+            assert!(
+                !segment_hits_box(w[0], w[1], bb, margin),
+                "loop segment {:?} -> {:?} hits node {node} {bb:?}",
+                w[0],
+                w[1]
+            );
+        }
+    }
+}
+
+#[cfg(feature = "layout-layered")]
+#[test]
+fn layered_self_loops_on_a_middle_layer_avoid_both_neighbours() {
+    // Chain a -> m -> c plus same-rank neighbours: m sits on the middle
+    // layer with nodes above, below and to both sides.  Every port side must
+    // give a closed, orthogonal loop clear of all four neighbours.
+    for port in ["n", "e", "s", "w"] {
+        let src = format!(
+            "digraph L {{ a -> m; a -> n; m -> c; n -> c; m [ports=\"p:{port}\"]; m -> m [tailport=p, headport=p] }}"
+        );
+        let g = layered_run(&src, Engine::Layered);
+        let my = g.layout.pos[1].expect("m placed").1;
+        let (ay, cy) = (g.layout.pos[0].expect("a").1, g.layout.pos[3].expect("c").1);
+        assert!(
+            ay > my && my > cy,
+            "m must be on the middle layer (port {port})"
+        );
+        loop_is_clean(&g, 4, &[0, 2, 3], false);
+    }
+}
+
+#[cfg(feature = "layout-layered")]
+#[test]
+fn layered_self_loops_reroute_when_rank_gap_is_tight() {
+    // With spacing_layer_layer 0 or 10 the loop side faces the adjacent rank
+    // node 8 or 10 points away: the stub cannot leave there, so the loop
+    // moves to a free side along the node boundary instead of cutting
+    // through a or c (the old fallback rectangle did).
+    for spacing in [0, 10] {
+        for port in ["n", "s"] {
+            let src = format!(
+                "digraph L {{ spacing_layer_layer={spacing}; a -> m; m -> c; m [ports=\"p:{port}\"]; m -> m [tailport=p, headport=p] }}"
+            );
+            let g = layered_run(&src, Engine::Layered);
+            let my = g.layout.pos[1].expect("m placed").1;
+            assert!(g.layout.pos[0].expect("a").1 > my);
+            assert!(g.layout.pos[2].expect("c").1 < my);
+            loop_is_clean(&g, 2, &[0, 2], true);
+        }
+    }
+}
