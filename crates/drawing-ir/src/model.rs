@@ -37,12 +37,19 @@ pub enum Attr {
     Int(i64),
     Float(f64),
     Str(String),
+    /// Raw bytes: carries non-UTF-8 payloads (DOT labels/ids are arbitrary
+    /// bytes in Graphviz; embedded media; opaque bodies) without lossy
+    /// conversion.  Prints as `bytes"…"`, never equal to a `Str`.
+    Bytes(Vec<u8>),
     Type(Type),
     Array(Vec<Attr>),
     Dict(BTreeMap<String, Attr>),
 }
 
 impl Attr {
+    pub fn bytes(value: impl Into<Vec<u8>>) -> Attr {
+        Attr::Bytes(value.into())
+    }
     pub fn str(value: impl Into<String>) -> Attr {
         Attr::Str(value.into())
     }

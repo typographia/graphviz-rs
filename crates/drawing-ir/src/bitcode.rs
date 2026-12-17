@@ -15,7 +15,9 @@ use crate::schema_gen::{SCHEMA_VERSION, SOURCE_HASH};
 use std::collections::BTreeMap;
 
 pub const MAGIC: [u8; 4] = [0x44, 0x52, 0xC0, 0xDE]; // "DR" + 0xC0DE (LLVM-bitstream style)
-pub const FORMAT_VERSION: u32 = 1;
+/// v2 adds the `bytes` attr tag (tag 9).  v1 streams remain readable.
+pub const FORMAT_VERSION: u32 = 2;
+const MIN_READ_FORMAT_VERSION: u32 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VersionPolicy {
@@ -30,7 +32,8 @@ impl VersionPolicy {
         version >= self.min_read && version <= self.current
     }
 }
-pub const VERSION_POLICY: VersionPolicy = VersionPolicy::new(FORMAT_VERSION, FORMAT_VERSION);
+pub const VERSION_POLICY: VersionPolicy =
+    VersionPolicy::new(FORMAT_VERSION, MIN_READ_FORMAT_VERSION);
 
 const ROOT_BLOCK: u32 = 8;
 const REC_HEADER: u32 = 1;
@@ -79,6 +82,18 @@ impl<'a> Cursor<'a> {
         }
         String::from_utf8(bytes).map_err(|e| format!("bitcode: invalid UTF-8 string: {e}"))
     }
+    fn bytes(&mut self) -> Result<Vec<u8>, String> {
+        let len = self.next()? as usize;
+        let mut out = Vec::with_capacity(len);
+        for _ in 0..len {
+            let v = self.next()?;
+            if v > 255 {
+                return Err("bitcode: byte out of range".to_string());
+            }
+            out.push(v as u8);
+        }
+        Ok(out)
+    }
     fn finish(&self) -> Result<(), String> {
         if self.pos == self.data.len() {
             Ok(())
@@ -108,6 +123,13 @@ fn encode_attr(out: &mut Vec<u32>, attr: &Attr) {
         Attr::Str(s) => {
             out.push(5);
             encode_string(out, s);
+        }
+        Attr::Bytes(b) => {
+            out.push(9);
+            out.push(b.len() as u32);
+            for &byte in b {
+                out.push(u32::from(byte));
+            }
         }
         Attr::Type(ty) => {
             out.push(6);
@@ -148,6 +170,7 @@ fn decode_attr(cur: &mut Cursor<'_>) -> Result<Attr, String> {
         }
         5 => Ok(Attr::Str(cur.string()?)),
         6 => Ok(Attr::Type(Type::new(cur.string()?))),
+        9 => Ok(Attr::Bytes(cur.bytes()?)),
         7 => {
             let n = cur.next()? as usize;
             let mut items = Vec::with_capacity(n);

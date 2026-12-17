@@ -80,6 +80,7 @@ def DrawTextOp : Op<DrawDialect, "text", [Scene]> {
 def DrawImageOp : Op<DrawDialect, "image", [Scene]> {
   let arguments = (ins StrAttr:$id,
                        StrAttr:$source,
+                       OptionalAttr<BytesAttr>:$embedded,
                        BoxAttr:$bbox,
                        OptionalAttr<CropPolicyAttr>:$crop_policy,
                        OptionalAttr<StrAttr>:$shape_clip,

@@ -129,6 +129,7 @@ fn print_attr(attr: &Attr) -> String {
         Attr::Int(v) => format!("{v} : i64"),
         Attr::Float(v) => format!("{:?} : f64", v),
         Attr::Str(s) => format!("\"{}\"", escape_string(s)),
+        Attr::Bytes(b) => print_bytes(b),
         Attr::Type(ty) => print_type(ty),
         Attr::Array(items) => {
             let inner: Vec<String> = items.iter().map(print_attr).collect();
@@ -142,6 +143,17 @@ fn print_attr(attr: &Attr) -> String {
             format!("{{{}}}", inner.join(", "))
         }
     }
+}
+
+/// Canonical bytes literal: lowercase hex between `bytes"…"`; empty bytes
+/// print as `bytes""`.
+fn print_bytes(bytes: &[u8]) -> String {
+    let mut out = String::from("bytes\"");
+    for b in bytes {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out.push('"');
+    out
 }
 
 fn escape_string(s: &str) -> String {
@@ -490,25 +502,30 @@ impl<'a> Parser<'a> {
             return Err(self.err("expected string literal"));
         }
         self.bump();
-        let mut out = String::new();
+        let mut out: Vec<u8> = Vec::new();
         loop {
             let Some(b) = self.peek() else {
                 return Err(self.err("unterminated string literal"));
             };
             self.bump();
             match b {
-                b'"' => return Ok(out),
+                b'"' => {
+                    // Fail closed: a string literal must be valid UTF-8.
+                    // Raw bytes belong in a `bytes"…"` literal instead.
+                    return String::from_utf8(out)
+                        .map_err(|_| self.err("invalid UTF-8 in string literal"));
+                }
                 b'\\' => {
                     let Some(esc) = self.peek() else {
                         return Err(self.err("unterminated string escape"));
                     };
                     self.bump();
                     match esc {
-                        b'n' => out.push('\n'),
-                        b'r' => out.push('\r'),
-                        b't' => out.push('\t'),
-                        b'"' => out.push('"'),
-                        b'\\' => out.push('\\'),
+                        b'n' => out.push(b'\n'),
+                        b'r' => out.push(b'\r'),
+                        b't' => out.push(b'\t'),
+                        b'"' => out.push(b'"'),
+                        b'\\' => out.push(b'\\'),
                         b'u' => {
                             if self.peek() != Some(b'{') {
                                 return Err(self.err("expected '{' after \\u"));
@@ -528,46 +545,56 @@ impl<'a> Parser<'a> {
                                 .map_err(|_| self.err("invalid unicode escape"))?;
                             let ch = char::from_u32(code)
                                 .ok_or_else(|| self.err("invalid unicode scalar"))?;
-                            out.push(ch);
+                            let mut buf = [0u8; 4];
+                            out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
                         }
                         other => {
                             return Err(self.err(format!("unknown escape \\{}", other as char)));
                         }
                     }
                 }
-                _ => {
-                    // Preserve UTF-8 bytes: collect continuation bytes as chars.
-                    if b < 0x80 {
-                        out.push(b as char);
-                    } else if b & 0xf0 == 0xf0 {
-                        let mut bytes = vec![b];
-                        for _ in 0..3 {
-                            bytes.push(self.peek().ok_or_else(|| self.err("bad utf8"))?);
-                            self.bump();
-                        }
-                        out.push_str(&String::from_utf8_lossy(&bytes));
-                    } else if b & 0xe0 == 0xe0 {
-                        let mut bytes = vec![b];
-                        for _ in 0..2 {
-                            bytes.push(self.peek().ok_or_else(|| self.err("bad utf8"))?);
-                            self.bump();
-                        }
-                        out.push_str(&String::from_utf8_lossy(&bytes));
-                    } else {
-                        let mut bytes = vec![b];
-                        bytes.push(self.peek().ok_or_else(|| self.err("bad utf8"))?);
-                        self.bump();
-                        out.push_str(&String::from_utf8_lossy(&bytes));
-                    }
-                }
+                _ => out.push(b),
             }
         }
+    }
+
+    /// `bytes"…"`: even number of hex digits, decoded to raw bytes.
+    fn parse_bytes(&mut self) -> Result<Attr, String> {
+        self.skip_ws();
+        if self.peek() != Some(b'"') {
+            return Err(self.err("expected '\"' after bytes"));
+        }
+        self.bump();
+        let mut out = Vec::new();
+        loop {
+            let Some(b) = self.peek() else {
+                return Err(self.err("unterminated bytes literal"));
+            };
+            self.bump();
+            if b == b'"' {
+                break;
+            }
+            let digit = |c: u8| match c {
+                b'0'..=b'9' => Some(c - b'0'),
+                b'a'..=b'f' => Some(c - b'a' + 10),
+                _ => None,
+            };
+            let hi = digit(b).ok_or_else(|| self.err("non-hex digit in bytes literal"))?;
+            let lo_byte = self
+                .peek()
+                .ok_or_else(|| self.err("odd number of hex digits"))?;
+            self.bump();
+            let lo = digit(lo_byte).ok_or_else(|| self.err("non-hex digit in bytes literal"))?;
+            out.push((hi << 4) | lo);
+        }
+        Ok(Attr::Bytes(out))
     }
 
     fn parse_attr(&mut self) -> Result<Attr, String> {
         self.skip_ws();
         match self.peek() {
             Some(b'"') => Ok(Attr::Str(self.parse_string()?)),
+            Some(b'b') if self.keyword("bytes") => self.parse_bytes(),
             Some(b'[') => {
                 self.bump();
                 let mut items = Vec::new();

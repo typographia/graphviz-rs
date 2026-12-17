@@ -161,3 +161,173 @@ fn verifier_rejects_unknown_ops_and_missing_attrs() {
     ]);
     assert!(verify_module(&missing).is_err());
 }
+
+fn rejected(module: &Module, expected: &str) {
+    let errs = verify_module(module)
+        .err()
+        .unwrap_or_else(|| panic!("expected rejection containing '{expected}'"));
+    assert!(
+        errs.iter().any(|e| e.message.contains(expected)),
+        "expected '{expected}' in {errs:?}"
+    );
+}
+
+fn layout_node(id: u32) -> Operation {
+    Operation::new("layout.node")
+        .with_attr("id", Attr::str(format!("n{id}")))
+        .with_attr("x", Attr::float(0.0))
+        .with_attr("y", Attr::float(0.0))
+        .with_attr("width", Attr::float(1.0))
+        .with_attr("height", Attr::float(1.0))
+        .with_result(id, Type::new("layout.node"))
+}
+
+/// Port constraints are positional.  layout.edge takes
+/// (source: !diagram.edge, tail: !layout.node, head: !layout.node); a lone
+/// node operand sits in the `source` slot and must be rejected even though
+/// !layout.node is in the union of the op's operand types.
+#[test]
+fn verifier_checks_port_types_positionally() {
+    let edge = Operation::new("layout.edge")
+        .with_attr("id", Attr::str("e"))
+        .with_operand(0, Type::new("layout.node"))
+        .with_result(1, Type::new("layout.edge"));
+    rejected(
+        &Module::new(vec![layout_node(0), edge]),
+        "operand type !layout.node not allowed at #0 (port 'source'",
+    );
+    // Same operand in the `tail` slot (after the diagram.edge source) is fine.
+    let diagram_edge = Operation::new("diagram.edge")
+        .with_attr("id", Attr::str("de"))
+        .with_result(0, Type::new("diagram.edge"));
+    let ok = Operation::new("layout.edge")
+        .with_attr("id", Attr::str("e"))
+        .with_operand(0, Type::new("diagram.edge"))
+        .with_operand(1, Type::new("layout.node"))
+        .with_result(2, Type::new("layout.edge"));
+    verify_module(&Module::new(vec![diagram_edge, layout_node(1), ok])).expect("positional ok");
+}
+
+#[test]
+fn verifier_enforces_definition_before_use() {
+    // %1 is used by the first op but only defined by the second.
+    let use_first = Operation::new("layout.edge")
+        .with_attr("id", Attr::str("e"))
+        .with_operand(1, Type::new("diagram.edge"))
+        .with_operand(0, Type::new("layout.node"))
+        .with_result(2, Type::new("layout.edge"));
+    let diagram_edge = Operation::new("diagram.edge")
+        .with_attr("id", Attr::str("de"))
+        .with_result(1, Type::new("diagram.edge"));
+    rejected(
+        &Module::new(vec![layout_node(0), use_first, diagram_edge]),
+        "operand %1 is not defined (definitions must precede uses",
+    );
+}
+
+#[test]
+fn verifier_scopes_values_to_enclosing_regions() {
+    // A value defined inside a region is not visible to the outer block,
+    // while outer values are visible inside the region.
+    let inner = layout_node(5);
+    let scene = Operation::new("draw.scene")
+        .with_attr("id", Attr::str("s"))
+        .with_region(vec![inner])
+        .with_result(0, Type::new("draw.scene"));
+    let outer_use = Operation::new("draw.connector")
+        .with_attr("id", Attr::str("c"))
+        .with_operand(5, Type::new("layout.node"))
+        .with_result(1, Type::new("draw.connector"));
+    rejected(
+        &Module::new(vec![scene, outer_use]),
+        "operand %5 is not defined (definitions must precede uses",
+    );
+}
+
+#[test]
+fn verifier_rejects_nested_non_finite_floats() {
+    let nan = layout_node(0).with_attr(
+        "metadata",
+        Attr::dict([("bbox", Attr::dict([("w", Attr::Float(f64::NAN))]))]),
+    );
+    rejected(&Module::new(vec![nan]), "has non-finite float");
+    let inf = layout_node(0).with_attr(
+        "metadata",
+        Attr::dict([("pts", Attr::Array(vec![Attr::Float(f64::INFINITY)]))]),
+    );
+    rejected(&Module::new(vec![inf]), "has non-finite float");
+}
+
+fn image(embedded: Option<Attr>) -> Operation {
+    let mut op = Operation::new("draw.image")
+        .with_attr("id", Attr::str("img"))
+        .with_attr("source", Attr::str("hero.png"))
+        .with_attr(
+            "bbox",
+            Attr::dict([
+                ("x", Attr::float(0.0)),
+                ("y", Attr::float(0.0)),
+                ("w", Attr::float(1.0)),
+                ("h", Attr::float(1.0)),
+            ]),
+        )
+        .with_result(0, Type::new("draw.image"));
+    if let Some(e) = embedded {
+        op = op.with_attr("embedded", e);
+    }
+    op
+}
+
+/// `BytesAttr` ports carry raw bytes losslessly through text and bitcode and
+/// are never confused with `StrAttr`.
+#[test]
+fn bytes_attr_roundtrips_and_stays_distinct_from_str() {
+    let module = Module::new(vec![image(Some(Attr::bytes([
+        0x68, 0x69, 0xff, 0x00, 0xfe,
+    ])))]);
+    verify_module(&module).expect("bytes attr verifies");
+    let text = print_generic(&module);
+    assert!(text.contains("embedded = bytes\"6869ff00fe\""), "{text}");
+    let parsed = parse_generic(&text).expect("parse bytes");
+    // Parsed ops carry source spans; compare canonically instead.
+    assert_eq!(print_generic(&parsed), text);
+    let decoded = decode_bitcode(&encode_bitcode(&module).expect("encode")).expect("decode");
+    assert_eq!(decoded, module);
+
+    let empty = print_generic(&Module::new(vec![image(Some(Attr::bytes([])))]));
+    assert!(empty.contains("embedded = bytes\"\""), "{empty}");
+    assert_ne!(
+        print_generic(&Module::new(vec![image(Some(Attr::bytes(b"ab".to_vec())))])),
+        print_generic(&Module::new(vec![image(Some(Attr::str("ab")))]))
+    );
+    // A bytes port rejects a string and vice versa.
+    rejected(
+        &Module::new(vec![image(Some(Attr::str("ab")))]),
+        "attribute 'embedded' expects bytes",
+    );
+    rejected(
+        &Module::new(vec![
+            image(None).with_attr("source", Attr::bytes(b"ab".to_vec())),
+        ]),
+        "attribute 'source' expects str",
+    );
+    assert!(
+        parse_generic("%0 = \"draw.image\"() {embedded = bytes\"abc\"} : () -> !draw.image")
+            .is_err(),
+        "odd hex digits rejected"
+    );
+    assert!(
+        parse_generic("%0 = \"draw.image\"() {embedded = bytes\"gg\"} : () -> !draw.image")
+            .is_err(),
+        "non-hex digits rejected"
+    );
+}
+
+#[test]
+fn bitcode_version_policy_reads_v1_and_v2_only() {
+    assert!(drawing_ir::bitcode::VERSION_POLICY.can_read(1));
+    assert!(drawing_ir::bitcode::VERSION_POLICY.can_read(2));
+    assert!(!drawing_ir::bitcode::VERSION_POLICY.can_read(0));
+    assert!(!drawing_ir::bitcode::VERSION_POLICY.can_read(3));
+    assert_eq!(drawing_ir::FORMAT_VERSION, 2);
+}

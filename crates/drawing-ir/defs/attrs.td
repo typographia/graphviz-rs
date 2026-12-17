@@ -123,6 +123,7 @@ def PipelineStageAttr : Attr<"pipeline_stage"> { let summary = "pipeline stage: 
 def FrontendAttr : Attr<"frontend"> { let summary = "source frontend id and language aliases"; }
 def LoweringRuleAttr : Attr<"lowering_rule"> { let summary = "named lowering/rewrite rule and source/target dialect"; }
 def PipelineOptionsAttr : Attr<"pipeline_options"> { let summary = "pipeline options: deterministic ordering, diagnostics policy, cache/profile"; }
+def BytesAttr : Attr<"bytes"> { let summary = "raw bytes payload (non-UTF-8 text, embedded media, opaque body); canonical text form bytes\"..\" (lowercase hex)"; }
 def StageProvenanceAttr : Attr<"stage_provenance"> { let summary = "stage provenance: input artifact, command, tool version"; }
 
 // Layer management attributes.
