@@ -2,170 +2,178 @@
 // Render backends consume this dialect only (SVG, DrawingML, fig/pic/pov, ...).
 
 def DrawSceneOp : Op<DrawDialect, "scene", [Scene]> {
-  let arguments = (ins StrAttr:$id,
-                       OptionalAttr<CanvasAttr>:$canvas,
-                       OptionalAttr<I64Attr>:$page_index,
-                       OptionalAttr<StrAttr>:$theme_ref,
-                       OptionalAttr<StrAttr>:$page_role,
-                       OptionalAttr<MetadataAttr>:$metadata);
+let arguments = !con(
+                       arg_id.args,
+                       (ins OptionalAttr<CanvasAttr>:$canvas,
+                            OptionalAttr<I64Attr>:$page_index,
+                            OptionalAttr<StrAttr>:$theme_ref,
+                            OptionalAttr<StrAttr>:$page_role),
+                       arg_metadata.args);
   let regions = (region AnyRegion:$body);
   let results = (outs DrawSceneType:$result);
 }
 
 def DrawPageOp : Op<DrawDialect, "page", [Scene]> {
-  let arguments = (ins StrAttr:$id,
-                       OptionalAttr<CanvasAttr>:$canvas,
-                       OptionalAttr<MetadataAttr>:$metadata);
+let arguments = !con(arg_id.args, (ins OptionalAttr<CanvasAttr>:$canvas), arg_metadata.args);
   let regions = (region AnyRegion:$body);
   let results = (outs DrawPageType:$result);
 }
 
 def DrawGroupOp : Op<DrawDialect, "group", [Scene]> {
-  let arguments = (ins StrAttr:$id,
-                       OptionalAttr<TransformAttr>:$transform,
-                       OptionalAttr<ClipAttr>:$clip,
-                       OptionalAttr<I64Attr>:$z,
-                       OptionalAttr<LayerAttr>:$layer,
-                       OptionalAttr<MetadataAttr>:$metadata);
+let arguments = !con(
+                       arg_id.args,
+                       arg_transform.args,
+                       arg_clip.args,
+                       arg_z.args,
+                       arg_layer.args,
+                       arg_metadata.args);
   let regions = (region AnyRegion:$body);
   let results = (outs DrawGroupType:$result);
 }
 
 def DrawShapeOp : Op<DrawDialect, "shape", [Scene]> {
-  let arguments = (ins StrAttr:$id,
-                       GeometryAttr:$geometry,
-                       OptionalAttr<FillAttr>:$fill,
-                       OptionalAttr<StrokeAttr>:$stroke,
-                       OptionalAttr<TransformAttr>:$transform,
-                       OptionalAttr<ClipAttr>:$clip,
-                       OptionalAttr<EffectAttr>:$effect,
-                       OptionalAttr<HyperlinkAttr>:$hyperlink,
-                       OptionalAttr<PatternAttr>:$pattern,
-                       OptionalAttr<I64Attr>:$z,
-                       OptionalAttr<LayerAttr>:$layer,
-                       OptionalAttr<MetadataAttr>:$metadata,
-                       OptionalAttr<FidelityAttr>:$fidelity);
+let arguments = !con(
+                       arg_id.args,
+                       (ins GeometryAttr:$geometry,
+                            OptionalAttr<FillAttr>:$fill,
+                            OptionalAttr<StrokeAttr>:$stroke),
+                       arg_transform.args,
+                       arg_clip.args,
+                       (ins OptionalAttr<EffectAttr>:$effect,
+                            OptionalAttr<HyperlinkAttr>:$hyperlink,
+                            OptionalAttr<PatternAttr>:$pattern),
+                       arg_z.args,
+                       arg_layer.args,
+                       arg_metadata.args,
+                       arg_fidelity.args);
   let results = (outs DrawShapeType:$result);
 }
 
 def DrawPathOp : Op<DrawDialect, "path", [Scene]> {
-  let arguments = (ins StrAttr:$id,
-                       StrAttr:$d,
-                       OptionalAttr<FillAttr>:$fill,
-                       OptionalAttr<StrokeAttr>:$stroke,
-                       OptionalAttr<TransformAttr>:$transform,
-                       OptionalAttr<I64Attr>:$z,
-                       OptionalAttr<LayerAttr>:$layer,
-                       OptionalAttr<MetadataAttr>:$metadata,
-                       OptionalAttr<FidelityAttr>:$fidelity);
+let arguments = !con(
+                       arg_id.args,
+                       (ins StrAttr:$d,
+                            OptionalAttr<FillAttr>:$fill,
+                            OptionalAttr<StrokeAttr>:$stroke),
+                       arg_transform.args,
+                       arg_z.args,
+                       arg_layer.args,
+                       arg_metadata.args,
+                       arg_fidelity.args);
   let results = (outs DrawPathType:$result);
 }
 
 def DrawTextOp : Op<DrawDialect, "text", [Scene]> {
-  let arguments = (ins StrAttr:$id,
-                       TextLayoutAttr:$text_layout,
-                       OptionalAttr<TextRunAttr>:$run_style,
-                       OptionalAttr<FontAttr>:$font,
-                       OptionalAttr<TransformAttr>:$transform,
-                       OptionalAttr<ClipAttr>:$clip,
-                       OptionalAttr<EffectAttr>:$effect,
-                       OptionalAttr<HyperlinkAttr>:$hyperlink,
-                       OptionalAttr<I64Attr>:$z,
-                       OptionalAttr<LayerAttr>:$layer,
-                       OptionalAttr<MetadataAttr>:$metadata,
-                       OptionalAttr<FidelityAttr>:$fidelity);
+let arguments = !con(
+                       arg_id.args,
+                       (ins TextLayoutAttr:$text_layout,
+                            OptionalAttr<TextRunAttr>:$run_style,
+                            OptionalAttr<FontAttr>:$font),
+                       arg_transform.args,
+                       arg_clip.args,
+                       (ins OptionalAttr<EffectAttr>:$effect,
+                            OptionalAttr<HyperlinkAttr>:$hyperlink),
+                       arg_z.args,
+                       arg_layer.args,
+                       arg_metadata.args,
+                       arg_fidelity.args);
   let results = (outs DrawTextType:$result);
 }
 
 def DrawImageOp : Op<DrawDialect, "image", [Scene]> {
-  let arguments = (ins StrAttr:$id,
-                       StrAttr:$source,
-                       OptionalAttr<BytesAttr>:$embedded,
-                       BoxAttr:$bbox,
-                       OptionalAttr<CropPolicyAttr>:$crop_policy,
-                       OptionalAttr<StrAttr>:$shape_clip,
-                       OptionalAttr<TransformAttr>:$transform,
-                       OptionalAttr<EffectAttr>:$effect,
-                       OptionalAttr<HyperlinkAttr>:$hyperlink,
-                       OptionalAttr<ClipAttr>:$clip,
-                       OptionalAttr<StrAttr>:$image_fit,
-                       OptionalAttr<StrAttr>:$image_scale,
-                       OptionalAttr<I64Attr>:$z,
-                       OptionalAttr<LayerAttr>:$layer,
-                       OptionalAttr<MetadataAttr>:$metadata,
-                       OptionalAttr<FidelityAttr>:$fidelity);
+let arguments = !con(
+                       arg_id.args,
+                       (ins StrAttr:$source,
+                            OptionalAttr<BytesAttr>:$embedded,
+                            BoxAttr:$bbox,
+                            OptionalAttr<CropPolicyAttr>:$crop_policy,
+                            OptionalAttr<StrAttr>:$shape_clip),
+                       arg_transform.args,
+                       (ins OptionalAttr<EffectAttr>:$effect,
+                            OptionalAttr<HyperlinkAttr>:$hyperlink),
+                       arg_clip.args,
+                       (ins OptionalAttr<StrAttr>:$image_fit,
+                            OptionalAttr<StrAttr>:$image_scale),
+                       arg_z.args,
+                       arg_layer.args,
+                       arg_metadata.args,
+                       arg_fidelity.args);
   let results = (outs DrawImageType:$result);
 }
 
 def DrawConnectorOp : Op<DrawDialect, "connector", [Scene]> {
-  let arguments = (ins StrAttr:$id,
-                       OptionalAttr<SplineAttr>:$spline,
-                       OptionalAttr<PointAttr>:$source_anchor,
-                       OptionalAttr<PointAttr>:$target_anchor,
-                       OptionalAttr<StrAttr>:$arrows,
-                       OptionalAttr<StrokeAttr>:$stroke,
-                       OptionalAttr<LayerAttr>:$layer,
-                       OptionalAttr<MetadataAttr>:$metadata);
+let arguments = !con(
+                       arg_id.args,
+                       (ins OptionalAttr<SplineAttr>:$spline,
+                            OptionalAttr<PointAttr>:$source_anchor,
+                            OptionalAttr<PointAttr>:$target_anchor,
+                            OptionalAttr<StrAttr>:$arrows,
+                            OptionalAttr<StrokeAttr>:$stroke),
+                       arg_layer.args,
+                       arg_metadata.args);
   let results = (outs DrawConnectorType:$result);
 }
 
 def DrawMetadataOp : Op<DrawDialect, "metadata", [SemanticMetadata]> {
-  let arguments = (ins StrAttr:$id,
-                       MetadataAttr:$metadata);
+let arguments = !con(arg_id.args, (ins MetadataAttr:$metadata));
   let results = (outs DrawMetadataType:$result);
 }
 
 def DrawTableOp : Op<DrawDialect, "table", [Scene]> {
-  let arguments = (ins StrAttr:$id,
-                       TableAttr:$table,
-                       BoxAttr:$bbox,
-                       OptionalAttr<TransformAttr>:$transform,
-                       OptionalAttr<ClipAttr>:$clip,
-                       OptionalAttr<StrAttr>:$style,
-                       OptionalAttr<I64Attr>:$z,
-                       OptionalAttr<LayerAttr>:$layer,
-                       OptionalAttr<MetadataAttr>:$metadata,
-                       OptionalAttr<FidelityAttr>:$fidelity);
+let arguments = !con(
+                       arg_id.args,
+                       (ins TableAttr:$table,
+                            BoxAttr:$bbox),
+                       arg_transform.args,
+                       arg_clip.args,
+                       (ins OptionalAttr<StrAttr>:$style),
+                       arg_z.args,
+                       arg_layer.args,
+                       arg_metadata.args,
+                       arg_fidelity.args);
   let results = (outs DrawTableType:$result);
 }
 
 def DrawChartOp : Op<DrawDialect, "chart", [Scene]> {
-  let arguments = (ins StrAttr:$id,
-                       ChartAttr:$chart,
-                       BoxAttr:$bbox,
-                       OptionalAttr<TransformAttr>:$transform,
-                       OptionalAttr<EffectAttr>:$effect,
-                       OptionalAttr<I64Attr>:$z,
-                       OptionalAttr<LayerAttr>:$layer,
-                       OptionalAttr<MetadataAttr>:$metadata,
-                       OptionalAttr<NativeDataRefAttr>:$native_data_ref,
-                       OptionalAttr<FallbackHashAttr>:$fallback_hash,
-                       OptionalAttr<FidelityAttr>:$fidelity);
+let arguments = !con(
+                       arg_id.args,
+                       (ins ChartAttr:$chart,
+                            BoxAttr:$bbox),
+                       arg_transform.args,
+                       (ins OptionalAttr<EffectAttr>:$effect),
+                       arg_z.args,
+                       arg_layer.args,
+                       arg_metadata.args,
+                       (ins OptionalAttr<NativeDataRefAttr>:$native_data_ref,
+                            OptionalAttr<FallbackHashAttr>:$fallback_hash),
+                       arg_fidelity.args);
   let results = (outs DrawChartType:$result);
 }
 
 def DrawFormulaOp : Op<DrawDialect, "formula", [Scene]> {
-  let arguments = (ins StrAttr:$id,
-                       FormulaAttr:$formula,
-                       BoxAttr:$bbox,
-                       OptionalAttr<TransformAttr>:$transform,
-                       OptionalAttr<I64Attr>:$z,
-                       OptionalAttr<LayerAttr>:$layer,
-                       OptionalAttr<MetadataAttr>:$metadata,
-                       OptionalAttr<FidelityAttr>:$fidelity);
+let arguments = !con(
+                       arg_id.args,
+                       (ins FormulaAttr:$formula,
+                            BoxAttr:$bbox),
+                       arg_transform.args,
+                       arg_z.args,
+                       arg_layer.args,
+                       arg_metadata.args,
+                       arg_fidelity.args);
   let results = (outs DrawFormulaType:$result);
 }
 
 def DrawMediaOp : Op<DrawDialect, "media", [Scene]> {
-  let arguments = (ins StrAttr:$id,
-                       StrAttr:$media_kind,
-                       StrAttr:$source,
-                       BoxAttr:$bbox,
-                       OptionalAttr<TransformAttr>:$transform,
-                       OptionalAttr<StrAttr>:$poster,
-                       OptionalAttr<MotionAttr>:$timing,
-                       OptionalAttr<I64Attr>:$z,
-                       OptionalAttr<LayerAttr>:$layer,
-                       OptionalAttr<MetadataAttr>:$metadata);
+let arguments = !con(
+                       arg_id.args,
+                       (ins StrAttr:$media_kind,
+                            StrAttr:$source,
+                            BoxAttr:$bbox),
+                       arg_transform.args,
+                       (ins OptionalAttr<StrAttr>:$poster,
+                            OptionalAttr<MotionAttr>:$timing),
+                       arg_z.args,
+                       arg_layer.args,
+                       arg_metadata.args);
   let results = (outs DrawMediaType:$result);
 }

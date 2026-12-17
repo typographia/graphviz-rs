@@ -17,22 +17,23 @@ def PlanDeckOp : Op<PlanDialect, "deck", [Planning, Symbol]> {
 }
 
 def PlanSlideOp : Op<PlanDialect, "slide", [Planning, Symbol]> {
-  let arguments = (ins StrAttr:$id,
-                       I64Attr:$index,
-                       OptionalAttr<StrAttr>:$page_role,
-                       OptionalAttr<StrAttr>:$title,
-                       OptionalAttr<StrAttr>:$audience_move,
-                       OptionalAttr<StrAttr>:$core_message,
-                       OptionalAttr<StrAttr>:$content,
-                       OptionalAttr<RelationshipsAttr>:$relationships,
-                       OptionalAttr<StrAttr>:$composition,
-                       OptionalAttr<StrAttr>:$visualization,
-                       OptionalAttr<StrAttr>:$images,
-                       OptionalAttr<StrAttr>:$motion_suggestion,
-                       OptionalAttr<StrAttr>:$hyperlinks,
-                       OptionalAttr<StrAttr>:$fact_ids,
-                       OptionalAttr<StrAttr>:$data_class,
-                       OptionalAttr<StrAttr>:$speaker_notes);
+let arguments = !con(
+                       arg_id.args,
+                       (ins I64Attr:$index,
+                            OptionalAttr<StrAttr>:$page_role,
+                            OptionalAttr<StrAttr>:$title,
+                            OptionalAttr<StrAttr>:$audience_move,
+                            OptionalAttr<StrAttr>:$core_message,
+                            OptionalAttr<StrAttr>:$content,
+                            OptionalAttr<RelationshipsAttr>:$relationships,
+                            OptionalAttr<StrAttr>:$composition,
+                            OptionalAttr<StrAttr>:$visualization,
+                            OptionalAttr<StrAttr>:$images,
+                            OptionalAttr<StrAttr>:$motion_suggestion,
+                            OptionalAttr<StrAttr>:$hyperlinks,
+                            OptionalAttr<StrAttr>:$fact_ids,
+                            OptionalAttr<StrAttr>:$data_class,
+                            OptionalAttr<StrAttr>:$speaker_notes));
 }
 
 def PlanThemeOp : Op<PlanDialect, "theme", [Planning]> {

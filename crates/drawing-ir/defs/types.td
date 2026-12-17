@@ -118,3 +118,15 @@ def LayerGroupType : Type<"layer.group">;
 def LayerItemType : Type<"layer.item">;
 def LayerRefType : Type<"layer.ref">;
 def LayerOrderType : Type<"layer.order">;
+
+// Type groups: one named definition per semantic family.  Ports reference a
+// group instead of re-enumerating its members, so contracts that must agree
+// (pipeline stage sources, edge endpoints, lowering inputs) cannot drift.
+class TypeGroup<list<Type> ts> { list<Type> types = ts; }
+def DiagramElementTypes : TypeGroup<[DiagramNodeType, DiagramExtensionType, DiagramTextType, DiagramTableType, DiagramChartType, DiagramFormulaType, DiagramBoardType, DiagramUiType]>;
+def DiagramContentTypes : TypeGroup<!listconcat([DiagramDocumentType, DiagramPageType, DiagramEdgeType, DiagramClusterType], DiagramElementTypes.types)>;
+def LayoutContentTypes : TypeGroup<[LayoutGraphType, LayoutPageType, LayoutNodeType, LayoutEdgeType, LayoutClusterType, LayoutItemType, LayoutDiagnosticType]>;
+def DrawContentTypes : TypeGroup<[DrawSceneType, DrawPageType, DrawGroupType, DrawShapeType, DrawPathType, DrawTextType, DrawImageType, DrawConnectorType, DrawTableType, DrawChartType, DrawFormulaType, DrawMediaType, DrawMetadataType]>;
+def LayerContentTypes : TypeGroup<[LayerStackType, LayerGroupType, LayerItemType, LayerRefType, LayerOrderType]>;
+def PptxPackageTypes : TypeGroup<[PptxDeckType, PptxSlideType]>;
+def SysmlFeatureLikeTypes : TypeGroup<[SysmlFeatureType, SysmlPortType, SysmlUsageType]>;

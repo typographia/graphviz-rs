@@ -22,7 +22,7 @@ def SplineAttr : Attr<"spline"> { let summary = "Bezier spline list + arrow endp
 def PortAttr : Attr<"port"> { let summary = "port/compass anchor reference"; }
 def StyleAttr : Attr<"style"> { let summary = "resolved style tokens + optional theme references"; }
 def MetadataAttr : Attr<"metadata"> { let summary = "rendering-neutral semantic metadata (data-pptx-* equivalent)"; }
-def ProvenanceAttr : Attr<"provenance"> { let summary = "source file/line/col and frontend id"; }
+def ProvenanceAttr : Attr<"provenance"> { let summary = "where a value came from: source file/line/col and frontend id for parsed content; input artifact, command and tool version for pipeline stages"; }
 def BindingAttr : Attr<"binding"> { let summary = "PlanIR binding kind/target/required"; }
 def RelationshipsAttr : Attr<"relationships"> { let summary = "semantic relationships: order/link/parent/membership/contrast/overlap"; }
 def ImageResourceAttr : Attr<"image_resource"> { let summary = "image resource row: path/dimensions/purpose/type/crop/acquire/status"; }
@@ -124,7 +124,6 @@ def FrontendAttr : Attr<"frontend"> { let summary = "source frontend id and lang
 def LoweringRuleAttr : Attr<"lowering_rule"> { let summary = "named lowering/rewrite rule and source/target dialect"; }
 def PipelineOptionsAttr : Attr<"pipeline_options"> { let summary = "pipeline options: deterministic ordering, diagnostics policy, cache/profile"; }
 def BytesAttr : Attr<"bytes"> { let summary = "raw bytes payload (non-UTF-8 text, embedded media, opaque body); canonical text form bytes\"..\" (lowercase hex)"; }
-def StageProvenanceAttr : Attr<"stage_provenance"> { let summary = "stage provenance: input artifact, command, tool version"; }
 
 // Layer management attributes.
 def LayerStackAttr : Attr<"layer_stack"> { let summary = "layer stack order and defaults"; }
@@ -136,3 +135,21 @@ def LayerVisibilityAttr : Attr<"layer_visibility"> { let summary = "visible/hidd
 def CompositingAttr : Attr<"compositing"> { let summary = "clip/alpha/mask/composite mode and stacking context"; }
 def LayerInheritanceAttr : Attr<"layer_inheritance"> { let summary = "inherited transform/style/visibility/clip policy"; }
 def LayerOrderAttr : Attr<"layer_order"> { let summary = "explicit ordering constraint (before/after/inside/z)"; }
+
+// Shared argument fragments, composed with !con.  An op that has an id, a
+// provenance, or an id-based container reference pulls the same fragment, so
+// spelling and kind are defined exactly once (the id-ref family also encodes
+// the ownership policy: child->parent is always an id weak reference).
+class Fragment<dag d> { dag args = d; }
+def arg_id          : Fragment<(ins StrAttr:$id)>;
+def arg_page_id     : Fragment<(ins OptionalAttr<StrAttr>:$page_id)>;
+def arg_parent_id   : Fragment<(ins OptionalAttr<StrAttr>:$parent_id)>;
+def arg_owner_id    : Fragment<(ins OptionalAttr<StrAttr>:$owner_id)>;
+def arg_document_id : Fragment<(ins OptionalAttr<StrAttr>:$document_id)>;
+def arg_metadata    : Fragment<(ins OptionalAttr<MetadataAttr>:$metadata)>;
+def arg_provenance  : Fragment<(ins OptionalAttr<ProvenanceAttr>:$provenance)>;
+def arg_z           : Fragment<(ins OptionalAttr<I64Attr>:$z)>;
+def arg_transform   : Fragment<(ins OptionalAttr<TransformAttr>:$transform)>;
+def arg_clip        : Fragment<(ins OptionalAttr<ClipAttr>:$clip)>;
+def arg_layer       : Fragment<(ins OptionalAttr<LayerAttr>:$layer)>;
+def arg_fidelity    : Fragment<(ins OptionalAttr<FidelityAttr>:$fidelity)>;

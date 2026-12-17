@@ -136,7 +136,7 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 | object/process thing、essence/affiliation/perseverance/valueType/statesOpen/duration | `opm.thing` + `opm_attributes`/`duration`/`body` |
 | state（ordinal/markers/duration/value，owner 层级） | `opm.state` |
 | structural/procedural link（aggregation/exhibition/characterization/generalization/classification；consumption/result/effect/agent/instrument/invocation/condition/event）、端点 state、card/label/blabel/prob/where/path/cond/evt/not/bi/logic/duration/tag | `opm.link`（operands + `modifiers` 展开字段） |
-| OPD 视图树、in-zoom/unfold/fold/visible、布局 sidecar | `opm.opd`（root_view/parent_opd/visible/zoom/layout） |
+| OPD 视图树、in-zoom/unfold/fold/visible、布局 sidecar | `opm.opd`（root_view/parent_id/visible/zoom/layout） |
 | OPL 句子投影/导出文本 | `opm.opl`（sentence/source/projection） |
 | SysML aspect 共享模型/双向投影 | `sysml.*` 与 `opm.*` 共存于同一 `Module`，通过共享 id/value 引用；`discardable.*` 保存语言私有 metadata |
 

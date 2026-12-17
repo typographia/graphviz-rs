@@ -3134,6 +3134,8 @@ id attr, expected replacement '{}_id'). {POLICY}",
         ("sysml.feature", "owner_id"),
         ("sysml.port", "owner_id"),
         ("sysml.state", "owner_id"),
+        ("sysml.usage", "owner_id"),
+        ("opm.opd", "parent_id"),
     ] {
         let info = schema_gen::lookup(op_name)
             .unwrap_or_else(|| panic!("{op_name}: op missing from generated schema ({POLICY})"));
@@ -3159,6 +3161,20 @@ found optional={}. {POLICY}",
 found kind '{}'. {POLICY}",
             a.kind
         );
+    }
+    // Generalized: every id-reference attr in the whole schema is a string
+    // (container edges and relation ids alike).  Whether it is required is
+    // per-op semantics (pptx.media.slide_id is required).
+    for op in schema_gen::OPS {
+        for a in op.attrs {
+            if a.name.ends_with("_id") {
+                assert_eq!(
+                    a.kind, "str",
+                    "{}.{}: id references must be StrAttr, found kind='{}'. {POLICY}",
+                    op.name, a.name, a.kind
+                );
+            }
+        }
     }
     // Negative: a node still wired to its page by operand is rejected. The
     // schema has no such port, so the verifier rejects via operand arity.

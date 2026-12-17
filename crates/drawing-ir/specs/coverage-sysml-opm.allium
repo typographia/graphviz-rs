@@ -143,7 +143,7 @@ rule OpmOpdAndOplProjection {
     requires: coverage.source_ref = "src.opm/src/ir + src.opm/docs/sysml2-opm-tool/m10-ir-p0-spec.md"
     ensures: coverage.dialect = opm
     ensures: coverage.ir_ops = "opm.opd/opl"
-    ensures: coverage.ir_attrs = "root_view, parent_opd, visible, zoom in-zoom/unfold/fold, layout, sentence/source/projection"
+    ensures: coverage.ir_attrs = "root_view, parent_id, visible, zoom in-zoom/unfold/fold, layout, sentence/source/projection"
     ensures: coverage.schema_valid = true
     ensures: coverage.text_roundtrip = true
     ensures: coverage.bitcode_roundtrip = true
