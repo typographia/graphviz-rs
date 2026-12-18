@@ -230,6 +230,7 @@ const ALGORITHM_FAMILIES: &[&str] = &[
     "routing",
     "grid",
     "sequence",
+    "near",
 ];
 
 const OPTION_KINDS: &[&str] = &["str", "i64", "f64", "bool", "bytes", "list", "dict", "any"];

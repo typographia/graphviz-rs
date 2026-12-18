@@ -55,6 +55,8 @@ pub enum Engine {
     ElkMrTree,
     #[cfg(feature = "layout-tala")]
     Tala,
+    #[cfg(feature = "layout-near")]
+    Near,
 }
 impl Engine {
     pub fn parse(name: &str) -> Option<Engine> {
@@ -107,6 +109,8 @@ impl Engine {
             "elk-mrtree" => Some(Engine::ElkMrTree),
             #[cfg(feature = "layout-tala")]
             "tala" => Some(Engine::Tala),
+            #[cfg(feature = "layout-near")]
+            "near" => Some(Engine::Near),
             _ => None,
         }
     }
@@ -160,6 +164,8 @@ impl Engine {
             Engine::ElkMrTree => "elk-mrtree",
             #[cfg(feature = "layout-tala")]
             Engine::Tala => "tala",
+            #[cfg(feature = "layout-near")]
+            Engine::Near => "near",
         }
     }
     pub(crate) fn plugin(self) -> Option<&'static dyn LayoutEngine> {
@@ -214,6 +220,8 @@ impl Engine {
             Engine::ElkMrTree => Some(&ELK_MRTREE_PLUGIN),
             #[cfg(feature = "layout-tala")]
             Engine::Tala => Some(&TALA_PLUGIN),
+            #[cfg(feature = "layout-near")]
+            Engine::Near => Some(&NEAR_PLUGIN),
             Engine::Neato => {
                 #[cfg(feature = "layout-neato")]
                 {
@@ -1017,6 +1025,10 @@ static ELK_MRTREE_PLUGIN: ElkMrTreeEngine = ElkMrTreeEngine;
 struct TalaEngine;
 #[cfg(feature = "layout-tala")]
 static TALA_PLUGIN: TalaEngine = TalaEngine;
+#[cfg(feature = "layout-near")]
+struct NearEngine;
+#[cfg(feature = "layout-near")]
+static NEAR_PLUGIN: NearEngine = NearEngine;
 #[cfg(feature = "layout-twopi")]
 static TWOPI_PLUGIN: TwopiEngine = TwopiEngine;
 #[cfg(feature = "layout-circo")]
@@ -1032,6 +1044,13 @@ impl LayoutEngine for DotEngine {
 impl LayoutEngine for TalaEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::tala_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-near")]
+impl LayoutEngine for NearEngine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::near_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }

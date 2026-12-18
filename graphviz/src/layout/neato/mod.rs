@@ -18,6 +18,8 @@ pub mod legal;
 pub mod lu;
 pub mod matrix;
 pub(crate) mod multispline;
+#[cfg(feature = "layout-near")]
+pub(crate) mod near;
 pub mod opt_arrangement;
 pub mod overlap;
 pub mod poly;

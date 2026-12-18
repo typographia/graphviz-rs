@@ -1,8 +1,9 @@
 //! Grid layout engine, ported from d2's `d2layouts/d2grid`
-//! (d2lang/d2 commit `01bc7ecdbdd04c13d6fe5df1967d2d9aa14ae579`,
-//! MPL-2.0; this file is a derivative and stays under MPL-2.0 terms).
+//! (d2lang/d2 commit `3c8f51c`, MPL-2.0; this file is a derivative and
+//! stays under MPL-2.0 terms).
 //!
-//! Children of the graph are arranged in a 2D grid:
+//! Children of the graph (direct nodes plus nested panel subgraphs) are
+//! arranged in a 2D grid:
 //!
 //! - both `grid-rows` and `grid-columns`: *evenly* layout, rows share one
 //!   height and columns share one width; extra children grow the grid
@@ -11,20 +12,78 @@
 //!   *dynamic* layout: a bounded search picks the row (column) cuts whose
 //!   total size is closest to the target size (`total / count`), with the
 //!   same threshold schedule and attempt/skip limits as d2;
-//! - neither: error (d2 only runs grid layout on containers that set one).
+//! - neither: error at the root (d2 only runs grid layout on containers that
+//!   set one); nested panel subgraphs default to one row.
 //!
 //! Difference from d2 (which resizes objects so every row has the same
 //! width): graphviz node sizes come from the rendered labels and are kept,
 //! so the leftover width of shorter rows is distributed into the gaps of
 //! that row instead.  Object order and row grouping are identical.
-use crate::cgraph::model::{AttrCat, Graph};
-use crate::common::strconv::c_strtol;
+//!
+//! Latest d2grid capabilities exposed as DOT attributes:
+//!
+//! Graph attributes:
+//! - `gap`, `grid-gap`, `horizontal-gap`, `vertical-gap`: cell gaps in
+//!   points (default 40).
+//! - `grid-bar-routes` (bool, default true): in a dynamic grid a cell alone in
+//!   its row (row-directed) or column (column-directed) spans that track and
+//!   simple connections to its immediate neighbours are reserved as straight
+//!   bar routes aligned to the neighbour's centre, matching d2 `bar_routes.go`.
+//! - `grid-blocked-routes` (bool, default true): straight links that would
+//!   cross another cell are rerouted orthogonally around the obstruction with
+//!   `grid-clearance` padding and a 32pt bend penalty (d2 `blocked_routes.go`).
+//! - `grid-captions` (bool, default true): edge `label` captions reserve
+//!   clearance in the facing gap and are placed along their route avoiding
+//!   cells and other captions (d2 `caption.go`, `caption_space.go`).
+//! - `grid-cell-labels` (bool, default true): node `xlabel` outside labels are
+//!   planned onto a free face and reserve margins/gutters (d2
+//!   `cell_labels.go`).
+//! - `grid-clearance` (f64, default 5): clearance in points used for captions
+//!   and blocked-route lanes (d2 `label.PADDING = 5`).
+//! - `grid-hints` (bool, default true): nested panel hosts are rigid cells
+//!   sized by their own layout and cross-panel edges are projected as proxy
+//!   edges for parent spacing (d2 `nestedhints` RigidHosts / ProxyEdge).
+//!
+//! Node attributes:
+//! - `xlabel`: text of the cell's outside label; its measured box drives
+//!   margin reservation.
+//! - `cell-label-pos`: `auto` (default), `top`, `bottom`, `left`, `right`,
+//!   `top-left`, `top-right`, `bottom-left`, `bottom-right`, `left-top`,
+//!   `left-bottom`, `right-top`, `right-bottom`; explicit faces never enter
+//!   auto planning.
+//!
+//! Edge attributes:
+//! - `label`: caption text and measured dimensions.
+//! - `grid-route`: `auto` (default; avoid blocking cells), `straight` (keep
+//!   the direct segment), `ortho`/`avoid` (force an orthogonal route search).
+//!
+//! Parallel/reciprocal links between facing cells reserve shared face space
+//! with d2 `gridspacing.Face` (16pt pitch, staggered captions for >2 lanes),
+//! growing the affected cell footprints without resizing the rendered nodes.
+//! Self loops, touching faces and parallel lanes follow d2 `routeEdge`.
+//!
+//! Nested panels: cluster subgraphs (name starting `cluster`, or
+//! `cluster=true`, or `grid-panel=true`) are laid out recursively with their
+//! own grid attributes and become single cells of the parent grid.  Cluster
+//! bounding boxes and labels are supplied to the geometry stage through
+//! `SuppliedRoutes.clusters`; routes are computed after all nested placement
+//! so cross-panel edges use their real endpoint boxes.  As in d2, node sizes
+//! stay natural rather than being stretched to their track.
+use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
+use crate::common::shape::POINTS_PER_INCH;
+use crate::common::shape::text::late_double_node;
+use crate::common::strconv::{c_strtod, c_strtol};
 use crate::layout::LayoutFailure;
-use crate::layout::neato::state::Scope;
-use std::collections::HashMap;
+use crate::layout::SuppliedCluster;
+use crate::layout::SuppliedRoutes;
+use crate::layout::neato::router::RouterTables;
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 const DEFAULT_GAP: f64 = 40.0;
 const CONTAINER_PADDING: f64 = 60.0;
+const LABEL_PADDING: f64 = 5.0;
+const DEFAULT_CLEARANCE: f64 = LABEL_PADDING;
 const STARTING_THRESHOLD: f64 = 1.2;
 const THRESHOLD_STEP_SIZE: f64 = 0.25;
 const MIN_THRESHOLD_ATTEMPTS: i32 = 1;
@@ -33,6 +92,13 @@ const ATTEMPT_LIMIT: usize = 100_000;
 const SKIP_LIMIT: usize = 10_000_000;
 const MAX_GRID_DIMENSION: i64 = 100;
 const MAX_GRID_CELLS: i64 = 10_000;
+const DEFAULT_PITCH: f64 = 16.0;
+const MINIMUM_BEND_OFFSET: f64 = 32.0;
+const CLUSTER_LABEL_PADDING: f64 = 5.0;
+const DEFAULT_MARKER_WIDTH: f64 = 7.0;
+const MAX_DETOUR_OBSTACLES: usize = 24;
+const MAX_DETOUR_LINES: usize = 56;
+const EPS: f64 = 1e-6;
 
 fn fail(reason: String) -> LayoutFailure {
     LayoutFailure::Aborted {
@@ -41,12 +107,27 @@ fn fail(reason: String) -> LayoutFailure {
     }
 }
 
-fn int_attr(g: &Graph, name: &str) -> Option<i64> {
-    let raw = g.attr(&[], AttrCat::Graph, name)?;
+fn int_attr(g: &Graph, path: &[usize], name: &str) -> Option<i64> {
+    let raw = g.attr(path, AttrCat::Graph, name)?;
     if raw.is_empty() {
         return None;
     }
     c_strtol(&raw)
+}
+
+fn f64_attr(g: &Graph, path: &[usize], name: &str) -> Option<f64> {
+    let raw = g.attr(path, AttrCat::Graph, name)?;
+    if raw.is_empty() {
+        return None;
+    }
+    c_strtod(raw).map(|(v, _)| v).filter(|v| v.is_finite())
+}
+
+fn bool_attr(g: &Graph, path: &[usize], name: &str, dflt: bool) -> bool {
+    match g.attr(path, AttrCat::Graph, name) {
+        Some(raw) if !raw.is_empty() => crate::layout::mapbool(raw),
+        _ => dflt,
+    }
 }
 
 fn divide_round_up(numerator: usize, denominator: usize) -> usize {
@@ -73,6 +154,171 @@ fn grid_capacity(rows: i64, columns: i64) -> Result<i64, LayoutFailure> {
     Ok(cap)
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct Margin {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl Margin {
+    fn is_zero(self) -> bool {
+        self.left == 0.0 && self.top == 0.0 && self.right == 0.0 && self.bottom == 0.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Rect {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+}
+
+impl Rect {
+    fn right(self) -> f64 {
+        self.x + self.w
+    }
+    fn bottom(self) -> f64 {
+        self.y + self.h
+    }
+    fn inflate(self, d: f64) -> Rect {
+        Rect {
+            x: self.x - d,
+            y: self.y - d,
+            w: self.w + 2.0 * d,
+            h: self.h + 2.0 * d,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CellPos {
+    TopLeft,
+    TopCenter,
+    TopRight,
+    LeftTop,
+    LeftMiddle,
+    LeftBottom,
+    RightTop,
+    RightMiddle,
+    RightBottom,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+}
+
+impl CellPos {
+    fn parse(raw: &str) -> Option<Self> {
+        let norm = raw.trim().to_ascii_lowercase().replace('_', "-");
+        let norm = norm.strip_prefix("outside-").unwrap_or(&norm);
+        match norm {
+            "top" | "center-top" => Some(Self::TopCenter),
+            "bottom" | "center-bottom" => Some(Self::BottomCenter),
+            "left" | "center-left" => Some(Self::LeftMiddle),
+            "right" | "center-right" => Some(Self::RightMiddle),
+            "top-left" => Some(Self::TopLeft),
+            "top-right" => Some(Self::TopRight),
+            "bottom-left" => Some(Self::BottomLeft),
+            "bottom-right" => Some(Self::BottomRight),
+            "left-top" => Some(Self::LeftTop),
+            "left-bottom" => Some(Self::LeftBottom),
+            "right-top" => Some(Self::RightTop),
+            "right-bottom" => Some(Self::RightBottom),
+            _ => None,
+        }
+    }
+    fn is_side(self) -> bool {
+        matches!(
+            self,
+            Self::LeftTop
+                | Self::LeftMiddle
+                | Self::LeftBottom
+                | Self::RightTop
+                | Self::RightMiddle
+                | Self::RightBottom
+        )
+    }
+    fn is_left(self) -> bool {
+        matches!(self, Self::LeftTop | Self::LeftMiddle | Self::LeftBottom)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BarHint {
+    bar_is_src: bool,
+    align_x: bool,
+}
+
+#[derive(Clone)]
+struct ClusterInfo {
+    path: Vec<usize>,
+    parent: Option<usize>,
+    children: Vec<usize>,
+    all_nodes: Vec<usize>,
+    direct_nodes: Vec<usize>,
+    label: Option<String>,
+    label_dimen: Option<(f64, f64)>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ItemKind {
+    Node(usize),
+    Cluster(usize),
+}
+
+#[derive(Clone, Copy, Debug)]
+struct LevelEdge {
+    ei: usize,
+    a: usize,
+    b: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+struct PanelOutcome {
+    bbox: Rect,
+    label_pos: Option<(f64, f64)>,
+    total_w: f64,
+    total_h: f64,
+    node_centers: HashMap<usize, (f64, f64)>,
+    cluster_boxes: HashMap<usize, Rect>,
+    cluster_labels: HashMap<usize, (f64, f64)>,
+}
+
+impl PanelOutcome {
+    fn empty() -> Self {
+        Self {
+            bbox: Rect {
+                x: 0.0,
+                y: 0.0,
+                w: 0.0,
+                h: 0.0,
+            },
+            ..Self::default()
+        }
+    }
+}
+
+struct GridCtx<'a> {
+    g: &'a Graph,
+    tables: &'a RouterTables,
+    nlist: &'a [usize],
+    node_w: Vec<f64>,
+    node_h: Vec<f64>,
+    node_xlabel: Vec<Option<(f64, f64)>>,
+    node_plain: Vec<bool>,
+    clusters: Vec<ClusterInfo>,
+    edge_label: Vec<Option<(f64, f64)>>,
+    bar_routes: bool,
+    blocked_routes: bool,
+    captions: bool,
+    cell_labels: bool,
+    hints: bool,
+    clearance: f64,
+    bar_hints: HashMap<usize, BarHint>,
+}
+
 struct Grid {
     w: Vec<f64>,
     h: Vec<f64>,
@@ -81,6 +327,8 @@ struct Grid {
     row_directed: bool,
     hgap: f64,
     vgap: f64,
+    col_gap_extra: Vec<f64>,
+    row_gap_extra: Vec<f64>,
 }
 
 impl Grid {
@@ -96,12 +344,49 @@ impl Grid {
             (n.min(self.rows), divide_round_up(n, self.rows))
         }
     }
+
+    fn hgap_after(&self, col: usize) -> f64 {
+        self.hgap + self.col_gap_extra.get(col).copied().unwrap_or(0.0)
+    }
+
+    fn vgap_after(&self, row: usize) -> f64 {
+        self.vgap + self.row_gap_extra.get(row).copied().unwrap_or(0.0)
+    }
+}
+
+/// Port of d2 `gridspacing.Face`: shared length needed on two facing sides.
+fn face_spacing(horizontal: bool, count: usize, pitch: f64, caption: f64) -> f64 {
+    let n = count as f64;
+    if horizontal {
+        n * pitch.max(caption + 3.0 * LABEL_PADDING)
+    } else {
+        let mut span = n * pitch;
+        if count > 2 && caption > 0.0 {
+            span = span.max(pitch.max(24.0) + (caption / 2.0 + 2.0 * LABEL_PADDING) * (n - 1.0));
+        }
+        span
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Placed {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
 }
 
 /// Port of d2 `newGridDiagram`: resolve rows/columns/gaps.
-fn new_grid(g: &Graph, n: usize, w: Vec<f64>, h: Vec<f64>) -> Result<Grid, LayoutFailure> {
+fn new_grid(
+    g: &Graph,
+    path: &[usize],
+    required: bool,
+    w: Vec<f64>,
+    h: Vec<f64>,
+) -> Result<Grid, LayoutFailure> {
+    let n = w.len();
     let parse_dim = |name: &str| -> Result<i64, LayoutFailure> {
-        match g.attr(&[], AttrCat::Graph, name) {
+        match g.attr(path, AttrCat::Graph, name) {
             None => Ok(0),
             Some(raw) => match c_strtol(raw) {
                 Some(v) if v > 0 => Ok(v),
@@ -125,6 +410,9 @@ fn new_grid(g: &Graph, n: usize, w: Vec<f64>, h: Vec<f64>) -> Result<Grid, Layou
         return Err(fail(format!(
             "grid object count {n} exceeds the limit of {MAX_GRID_CELLS} cells"
         )));
+    }
+    if rows == 0 && columns == 0 && !required {
+        rows = 1;
     }
     let mut row_directed = false;
     if rows != 0 && columns != 0 {
@@ -154,14 +442,14 @@ fn new_grid(g: &Graph, n: usize, w: Vec<f64>, h: Vec<f64>) -> Result<Grid, Layou
             "grid layout requires grid-rows or grid-columns".to_string(),
         ));
     }
-    let gap = int_attr(g, "gap")
-        .or_else(|| int_attr(g, "grid-gap"))
+    let gap = int_attr(g, path, "gap")
+        .or_else(|| int_attr(g, path, "grid-gap"))
         .map(|v| v.max(0) as f64)
         .unwrap_or(DEFAULT_GAP);
-    let hgap = int_attr(g, "horizontal-gap")
+    let hgap = int_attr(g, path, "horizontal-gap")
         .map(|v| v.max(0) as f64)
         .unwrap_or(gap);
-    let vgap = int_attr(g, "vertical-gap")
+    let vgap = int_attr(g, path, "vertical-gap")
         .map(|v| v.max(0) as f64)
         .unwrap_or(gap);
     Ok(Grid {
@@ -172,17 +460,9 @@ fn new_grid(g: &Graph, n: usize, w: Vec<f64>, h: Vec<f64>) -> Result<Grid, Layou
         row_directed,
         hgap,
         vgap,
+        col_gap_extra: vec![0.0; columns.max(1) as usize],
+        row_gap_extra: vec![0.0; rows.max(1) as usize],
     })
-}
-
-/// Layout of one object: top-left corner in the unshifted d2 coordinate
-/// system (y down), plus the box it occupies.
-#[derive(Clone, Copy)]
-struct Placed {
-    x: f64,
-    y: f64,
-    w: f64,
-    h: f64,
 }
 
 fn layout_evenly(grid: &Grid) -> (Vec<Placed>, f64, f64) {
@@ -225,10 +505,10 @@ fn layout_evenly(grid: &Grid) -> (Vec<Placed>, f64, f64) {
                     w: *cw,
                     h: *rh,
                 };
-                cx += cw + grid.hgap;
+                cx += cw + grid.hgap_after(c);
             }
             cx = 0.0;
-            cy += rh + grid.vgap;
+            cy += rh + grid.vgap_after(r);
         }
     } else {
         for (c, cw) in col_widths.iter().enumerate() {
@@ -240,14 +520,20 @@ fn layout_evenly(grid: &Grid) -> (Vec<Placed>, f64, f64) {
                     w: *cw,
                     h: *rh,
                 };
-                cy += rh + grid.vgap;
+                cy += rh + grid.vgap_after(r);
             }
-            cx += cw + grid.hgap;
+            cx += cw + grid.hgap_after(c);
             cy = 0.0;
         }
     }
-    let total_w = col_widths.iter().sum::<f64>() + grid.hgap * (occ_cols.max(1) - 1) as f64;
-    let total_h = row_heights.iter().sum::<f64>() + grid.vgap * (occ_rows.max(1) - 1) as f64;
+    let mut total_w = col_widths.iter().sum::<f64>();
+    for c in 0..occ_cols.saturating_sub(1) {
+        total_w += grid.hgap_after(c);
+    }
+    let mut total_h = row_heights.iter().sum::<f64>();
+    for r in 0..occ_rows.saturating_sub(1) {
+        total_h += grid.vgap_after(r);
+    }
     (placed, total_w, total_h)
 }
 
@@ -256,6 +542,9 @@ fn sum(values: &[f64]) -> f64 {
 }
 
 fn stddev(values: &[f64]) -> f64 {
+    if values.is_empty() {
+        return 0.0;
+    }
     let mean = sum(values) / values.len() as f64;
     let total: f64 = values.iter().map(|v| (mean - v).powi(2)).sum();
     (total / values.len() as f64).sqrt()
@@ -487,17 +776,26 @@ fn get_best_layout(grid: &Grid, target: f64, columns: bool) -> Vec<Vec<usize>> {
     search.best_layout.unwrap_or_else(|| gen_layout(n, &[]))
 }
 
-fn layout_dynamic(grid: &Grid) -> (Vec<Placed>, f64, f64) {
+fn dynamic_groups(grid: &Grid) -> Vec<Vec<usize>> {
     let n = grid.n();
     let total_w = sum(&grid.w) + grid.hgap * (n as f64 - grid.rows as f64);
     let total_h = sum(&grid.h) + grid.vgap * (n as f64 - grid.columns as f64);
-    let layout = if grid.row_directed {
+    if grid.row_directed {
         let target = total_w / grid.rows as f64;
         get_best_layout(grid, target, false)
     } else {
         let target = total_h / grid.columns as f64;
         get_best_layout(grid, target, true)
-    };
+    }
+}
+
+fn place_dynamic(
+    grid: &Grid,
+    layout: &[Vec<usize>],
+    track_gap: &[f64],
+    track_cross: &[f64],
+) -> (Vec<Placed>, f64, f64) {
+    let n = grid.n();
     let mut placed = vec![
         Placed {
             x: 0.0,
@@ -512,24 +810,26 @@ fn layout_dynamic(grid: &Grid) -> (Vec<Placed>, f64, f64) {
     if grid.row_directed {
         let row_widths: Vec<f64> = layout
             .iter()
-            .map(|row| {
-                let s: f64 = row.iter().map(|&o| grid.w[o] + grid.hgap).sum();
-                let w = s - grid.hgap;
-                w
+            .enumerate()
+            .map(|(r, row)| {
+                let gap = grid.hgap + track_gap.get(r).copied().unwrap_or(0.0);
+                let s: f64 = row.iter().map(|&o| grid.w[o] + gap).sum();
+                s - gap
             })
             .collect();
         max_x = row_widths.iter().copied().fold(0.0, f64::max);
         let mut cy = 0.0;
-        for (i, row) in layout.iter().enumerate() {
+        for (r, row) in layout.iter().enumerate() {
             let k = row.len();
             if k == 0 {
                 continue;
             }
-            let extra = (max_x - row_widths[i]).max(0.0);
+            let hgap = grid.hgap + track_gap.get(r).copied().unwrap_or(0.0);
+            let extra = (max_x - row_widths[r]).max(0.0);
             let (lead, gap) = if k == 1 {
-                (extra / 2.0, grid.hgap)
+                (extra / 2.0, hgap)
             } else {
-                (0.0, grid.hgap + extra / (k - 1) as f64)
+                (0.0, hgap + extra / (k - 1) as f64)
             };
             let row_height = row.iter().map(|&o| grid.h[o]).fold(0.0, f64::max);
             let mut cx = lead;
@@ -542,29 +842,37 @@ fn layout_dynamic(grid: &Grid) -> (Vec<Placed>, f64, f64) {
                 };
                 cx += grid.w[o] + gap;
             }
-            cy += row_height + grid.vgap;
-            max_y = cy - grid.vgap;
+            let after = if r + 1 < layout.len() {
+                grid.vgap + track_cross.get(r).copied().unwrap_or(0.0)
+            } else {
+                grid.vgap
+            };
+            cy += row_height + after;
+            max_y = cy - after;
         }
     } else {
         let col_heights: Vec<f64> = layout
             .iter()
-            .map(|col| {
-                let s: f64 = col.iter().map(|&o| grid.h[o] + grid.vgap).sum();
-                s - grid.vgap
+            .enumerate()
+            .map(|(c, col)| {
+                let gap = grid.vgap + track_gap.get(c).copied().unwrap_or(0.0);
+                let s: f64 = col.iter().map(|&o| grid.h[o] + gap).sum();
+                s - gap
             })
             .collect();
         max_y = col_heights.iter().copied().fold(0.0, f64::max);
         let mut cx = 0.0;
-        for (i, col) in layout.iter().enumerate() {
+        for (c, col) in layout.iter().enumerate() {
             let k = col.len();
             if k == 0 {
                 continue;
             }
-            let extra = (max_y - col_heights[i]).max(0.0);
+            let vgap = grid.vgap + track_gap.get(c).copied().unwrap_or(0.0);
+            let extra = (max_y - col_heights[c]).max(0.0);
             let (lead, gap) = if k == 1 {
-                (extra / 2.0, grid.vgap)
+                (extra / 2.0, vgap)
             } else {
-                (0.0, grid.vgap + extra / (k - 1) as f64)
+                (0.0, vgap + extra / (k - 1) as f64)
             };
             let col_width = col.iter().map(|&o| grid.w[o]).fold(0.0, f64::max);
             let mut cy = lead;
@@ -577,56 +885,1942 @@ fn layout_dynamic(grid: &Grid) -> (Vec<Placed>, f64, f64) {
                 };
                 cy += grid.h[o] + gap;
             }
-            cx += col_width + grid.hgap;
-            max_x = cx - grid.hgap;
+            let after = if c + 1 < layout.len() {
+                grid.hgap + track_cross.get(c).copied().unwrap_or(0.0)
+            } else {
+                grid.hgap
+            };
+            cx += col_width + after;
+            max_x = cx - after;
         }
     }
     (placed, max_x, max_y)
 }
 
+fn area_of(grid: &Grid, idx: usize) -> (usize, usize) {
+    if grid.row_directed {
+        (idx / grid.columns, idx % grid.columns)
+    } else {
+        (idx % grid.rows, idx / grid.rows)
+    }
+}
+
+fn is_plain_shape(g: &Graph, id: usize) -> bool {
+    match g.node_attr(id, "shape") {
+        None => true,
+        Some(raw) if raw.trim().is_empty() => true,
+        Some(raw) => matches!(
+            raw.trim().to_ascii_lowercase().as_str(),
+            "box" | "rect" | "rectangle"
+        ),
+    }
+}
+
+fn edge_label_dims(tables: &RouterTables, ei: usize) -> Option<(f64, f64)> {
+    let rec = tables.edge_labels.get(ei)?;
+    let label = rec.label.as_ref()?;
+    if label.text.is_empty() {
+        return None;
+    }
+    Some((label.dimen.0, label.dimen.1))
+}
+
+fn edge_stroke(g: &Graph, ei: usize) -> f64 {
+    g.edges[ei]
+        .attrs
+        .get("penwidth")
+        .and_then(|s| c_strtod(s).map(|(v, _)| v))
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .unwrap_or(1.0)
+}
+
+fn edge_arrowheads(g: &Graph, ei: usize) -> (bool, bool) {
+    let e = &g.edges[ei];
+    let dir = e.attrs.get("dir").unwrap_or("forward").to_ascii_lowercase();
+    let directed = matches!(g.kind, crate::cgraph::model::GraphKind::Digraph);
+    let has_head_attr = e.attrs.get("arrowhead").is_some();
+    let has_tail_attr = e.attrs.get("arrowtail").is_some();
+    let head_on = e
+        .attrs
+        .get("arrowhead")
+        .is_none_or(|v| !v.eq_ignore_ascii_case("none") && !v.is_empty());
+    let tail_on = e
+        .attrs
+        .get("arrowtail")
+        .is_none_or(|v| !v.eq_ignore_ascii_case("none") && !v.is_empty());
+    let (mut src, mut dst) = match dir.as_str() {
+        "none" => (false, false),
+        "back" => (true, false),
+        "both" => (true, true),
+        _ => (false, directed || has_head_attr || has_tail_attr),
+    };
+    if !head_on {
+        dst = false;
+    }
+    if !tail_on {
+        src = false;
+    }
+    if dir == "back" || dir == "both" {
+        src = has_tail_attr && tail_on || dir == "back" || dir == "both";
+    }
+    (src, dst)
+}
+
+fn edge_marker_height(g: &Graph, ei: usize) -> f64 {
+    let e = &g.edges[ei];
+    let custom = e.attrs.get("penwidth").is_some()
+        || e.attrs.get("arrowhead").is_some()
+        || e.attrs.get("arrowtail").is_some();
+    if !custom {
+        return 0.0;
+    }
+    let stroke = edge_stroke(g, ei).max(1.0);
+    4.0 + 4.0 * stroke
+}
+
+fn edge_has_custom_arrow(g: &Graph, ei: usize) -> bool {
+    let e = &g.edges[ei];
+    e.attrs.get("headlabel").is_some_and(|v| !v.is_empty())
+        || e.attrs.get("taillabel").is_some_and(|v| !v.is_empty())
+}
+
+fn minimum_link_gap(
+    g: &Graph,
+    ei: usize,
+    lw: f64,
+    lh: f64,
+    horizontal: bool,
+    centered: bool,
+) -> f64 {
+    let (src_arrow, dst_arrow) = edge_arrowheads(g, ei);
+    let left = if src_arrow { DEFAULT_MARKER_WIDTH } else { 0.0 };
+    let right = if dst_arrow { DEFAULT_MARKER_WIDTH } else { 0.0 };
+    let stroke = edge_stroke(g, ei);
+    let shaft = 4.0_f64.max(2.0 * stroke);
+    let a = 1.0;
+    let b = 1.0;
+    let mut need = left + right + (a + b) / 2.0 + shaft;
+    let caption = if horizontal { lw } else { lh };
+    if caption > 0.0 {
+        let mut space = caption + 4.0 * LABEL_PADDING;
+        if centered {
+            space += 2.0 * left.max(right);
+        }
+        let reach = (left + a / 2.0).max(right + b / 2.0).ceil();
+        space = space.max(caption + 2.0 * (LABEL_PADDING + reach + 1.0));
+        need = need.max(space);
+    }
+    need.ceil()
+}
+
+fn compute_margin(pos: CellPos, node_w: f64, node_h: f64, lw: f64, lh: f64) -> Margin {
+    let label_w = lw + LABEL_PADDING;
+    let label_h = lh + LABEL_PADDING;
+    let mut m = Margin::default();
+    match pos {
+        CellPos::TopLeft | CellPos::TopCenter | CellPos::TopRight => m.top = label_h,
+        CellPos::BottomLeft | CellPos::BottomCenter | CellPos::BottomRight => m.bottom = label_h,
+        CellPos::LeftTop | CellPos::LeftMiddle | CellPos::LeftBottom => m.left = label_w,
+        CellPos::RightTop | CellPos::RightMiddle | CellPos::RightBottom => m.right = label_w,
+    }
+    if label_w > node_w {
+        let dx = label_w - node_w;
+        match pos {
+            CellPos::TopLeft | CellPos::BottomLeft => m.right = dx,
+            CellPos::TopCenter | CellPos::BottomCenter => {
+                m.left = (dx / 2.0).ceil();
+                m.right = (dx / 2.0).ceil();
+            }
+            CellPos::TopRight | CellPos::BottomRight => m.left = dx,
+            _ => {}
+        }
+    }
+    if label_h > node_h {
+        let dy = label_h - node_h;
+        match pos {
+            CellPos::LeftTop | CellPos::RightTop => m.bottom = dy,
+            CellPos::LeftMiddle | CellPos::RightMiddle => {
+                m.top = (dy / 2.0).ceil();
+                m.bottom = (dy / 2.0).ceil();
+            }
+            CellPos::LeftBottom | CellPos::RightBottom => m.top = dy,
+            _ => {}
+        }
+    }
+    m
+}
+
+fn plan_cell_position(
+    ctx: &GridCtx<'_>,
+    grid: &Grid,
+    item_kinds: &[ItemKind],
+    item: usize,
+    level_edges: &[LevelEdge],
+) -> Result<Option<CellPos>, LayoutFailure> {
+    let ItemKind::Node(global) = item_kinds[item] else {
+        return Ok(None);
+    };
+    let Some((lw, lh)) = ctx.node_xlabel.get(global).copied().flatten() else {
+        return Ok(None);
+    };
+    if lw <= 0.0 && lh <= 0.0 {
+        return Ok(None);
+    }
+    let raw = ctx.g.node_attr(global, "cell-label-pos").unwrap_or("");
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("auto") {
+        let pos = CellPos::parse(trimmed).ok_or_else(|| {
+            fail(format!(
+                "node {}: invalid cell-label-pos \"{raw}\"",
+                ctx.g.node(global).name
+            ))
+        })?;
+        return Ok(Some(pos));
+    }
+    if grid.rows == 0 || grid.columns == 0 {
+        return Ok(Some(CellPos::BottomCenter));
+    }
+    let (a_row, a_col) = area_of(grid, item);
+    let mut sides = Sides::default();
+    for e in level_edges {
+        let other = if e.a == item {
+            e.b
+        } else if e.b == item {
+            e.a
+        } else {
+            continue;
+        };
+        let (b_row, b_col) = area_of(grid, other);
+        sides.calls += 1;
+        if b_row < a_row {
+            sides.top = true;
+        }
+        if b_row > a_row {
+            sides.bottom = true;
+        }
+        if b_col < a_col {
+            sides.left = true;
+        }
+        if b_col > a_col {
+            sides.right = true;
+        }
+    }
+    if sides.calls == 0 {
+        return Ok(Some(CellPos::BottomCenter));
+    }
+    let pos = if sides.top && !sides.bottom && sides.right != sides.left {
+        if sides.right {
+            CellPos::LeftMiddle
+        } else {
+            CellPos::RightMiddle
+        }
+    } else if !sides.bottom {
+        CellPos::BottomCenter
+    } else if !sides.top {
+        CellPos::TopCenter
+    } else if sides.left && sides.right {
+        CellPos::LeftTop
+    } else if sides.left || (!sides.right && sides.bias > 0) {
+        CellPos::RightMiddle
+    } else {
+        CellPos::LeftMiddle
+    };
+    let _ = (lw, lh);
+    Ok(Some(pos))
+}
+
+#[derive(Default)]
+struct Sides {
+    top: bool,
+    bottom: bool,
+    left: bool,
+    right: bool,
+    calls: usize,
+    bias: i32,
+}
+
+fn is_cluster_path(g: &Graph, path: &[usize]) -> bool {
+    let name = g.subgraph(path).name.as_bytes();
+    (name.len() >= 7 && name[..7].eq_ignore_ascii_case(b"cluster"))
+        || g.attr(path, AttrCat::Graph, "cluster")
+            .is_some_and(crate::layout::mapbool)
+        || g.attr(path, AttrCat::Graph, "grid-panel")
+            .is_some_and(crate::layout::mapbool)
+}
+
+fn discover_clusters(g: &Graph, nlist: &[usize], local_of: &[usize]) -> Vec<ClusterInfo> {
+    fn walk(g: &Graph, path: &[usize], parent: Option<usize>, out: &mut Vec<ClusterInfo>) {
+        for i in 0..g.subgraph(path).subgraphs.len() {
+            let mut child = path.to_vec();
+            child.push(i);
+            if is_cluster_path(g, &child) {
+                let idx = out.len();
+                out.push(ClusterInfo {
+                    path: child.clone(),
+                    parent,
+                    children: Vec::new(),
+                    all_nodes: Vec::new(),
+                    direct_nodes: Vec::new(),
+                    label: None,
+                    label_dimen: None,
+                });
+                if let Some(p) = parent {
+                    out[p].children.push(idx);
+                }
+                walk(g, &child, Some(idx), out);
+            } else {
+                walk(g, &child, parent, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(g, &[], None, &mut out);
+    if out.is_empty() {
+        return out;
+    }
+    let n_nodes = local_of.len();
+    let mut raw: Vec<Vec<usize>> = vec![Vec::new(); out.len()];
+    for (ci, c) in out.iter().enumerate() {
+        let mut nodes = Vec::new();
+        for (id, _) in g.iter_local_nodes(&c.path) {
+            if let Some(&li) = local_of.get(id)
+                && li != usize::MAX
+                && li < nlist.len()
+            {
+                nodes.push(id);
+            }
+        }
+        nodes.sort_unstable();
+        nodes.dedup();
+        raw[ci] = nodes;
+    }
+    for ci in 0..out.len() {
+        out[ci].all_nodes = raw[ci].clone();
+    }
+    let mut direct: Vec<Vec<usize>> = Vec::with_capacity(out.len());
+    for ci in 0..out.len() {
+        let mut excluded = vec![false; n_nodes];
+        for &ch in &out[ci].children {
+            for &n in &out[ch].all_nodes {
+                if n < n_nodes {
+                    excluded[n] = true;
+                }
+            }
+        }
+        let mut d: Vec<usize> = out[ci]
+            .all_nodes
+            .iter()
+            .copied()
+            .filter(|&n| n < n_nodes && !excluded[n])
+            .collect();
+        d.sort_unstable();
+        d.dedup();
+        direct.push(d);
+    }
+    for ci in 0..out.len() {
+        out[ci].direct_nodes = direct[ci].clone();
+        let raw_label = g
+            .subgraph(&out[ci].path)
+            .attrs
+            .own
+            .get("label")
+            .unwrap_or("")
+            .to_string();
+        if !raw_label.is_empty() {
+            let font = crate::common::shape::text::graph_font_at(g, &out[ci].path);
+            let mut quiet = crate::common::shape::html::HtmlDiag::new(false);
+            let label = crate::common::shape::text::make_graph_label_at(
+                g,
+                &out[ci].path,
+                &raw_label,
+                &font,
+                &mut quiet,
+            );
+            out[ci].label = Some(raw_label);
+            out[ci].label_dimen = Some(label.dimen);
+        }
+    }
+    out
+}
+
+fn root_direct_nodes(nlist: &[usize], clusters: &[ClusterInfo]) -> Vec<usize> {
+    let mut in_cluster = HashSet::new();
+    for c in clusters.iter().filter(|c| c.parent.is_none()) {
+        for &n in &c.all_nodes {
+            in_cluster.insert(n);
+        }
+    }
+    let mut nodes: Vec<usize> = nlist
+        .iter()
+        .copied()
+        .filter(|n| !in_cluster.contains(n))
+        .collect();
+    nodes.sort_unstable();
+    nodes.dedup();
+    nodes
+}
+
+fn panel_padding(g: &Graph, path: &[usize], hgap: f64, vgap: f64) -> (f64, f64) {
+    let layout_grid = g
+        .attr(path, AttrCat::Graph, "layout")
+        .is_some_and(|v| v.eq_ignore_ascii_case("grid"));
+    if layout_grid {
+        return (hgap, vgap);
+    }
+    let has_grid_gap = g
+        .attr(path, AttrCat::Graph, "grid-gap")
+        .is_some_and(|v| !v.is_empty());
+    let has_hgap = g
+        .attr(path, AttrCat::Graph, "horizontal-gap")
+        .is_some_and(|v| !v.is_empty());
+    let has_vgap = g
+        .attr(path, AttrCat::Graph, "vertical-gap")
+        .is_some_and(|v| !v.is_empty());
+    let mut px = CONTAINER_PADDING;
+    let mut py = CONTAINER_PADDING;
+    if has_grid_gap || has_hgap {
+        px = hgap;
+    }
+    if has_grid_gap || has_vgap {
+        py = vgap;
+    }
+    (px, py)
+}
+
+fn panel_items(ctx: &GridCtx<'_>, panel: Option<usize>) -> Vec<ItemKind> {
+    let (direct, children): (Vec<usize>, Vec<usize>) = match panel {
+        None => (
+            root_direct_nodes(ctx.nlist, &ctx.clusters),
+            ctx.clusters
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.parent.is_none())
+                .map(|(i, _)| i)
+                .collect(),
+        ),
+        Some(ci) => (
+            ctx.clusters[ci].direct_nodes.clone(),
+            ctx.clusters[ci].children.clone(),
+        ),
+    };
+    let mut keyed: Vec<(usize, u8, usize, ItemKind)> = Vec::new();
+    for &n in &direct {
+        keyed.push((n, 0, n, ItemKind::Node(n)));
+    }
+    for &ci in &children {
+        let key = ctx.clusters[ci]
+            .all_nodes
+            .first()
+            .copied()
+            .unwrap_or(usize::MAX);
+        keyed.push((key, 1, ci, ItemKind::Cluster(ci)));
+    }
+    keyed.sort_by_key(|(k, t, i, _)| (*k, *t, *i));
+    keyed.into_iter().map(|(_, _, _, kind)| kind).collect()
+}
+
+fn item_node_map(items: &[ItemKind], clusters: &[ClusterInfo]) -> HashMap<usize, usize> {
+    let mut map = HashMap::new();
+    for (i, item) in items.iter().enumerate() {
+        match *item {
+            ItemKind::Node(global) => {
+                map.insert(global, i);
+            }
+            ItemKind::Cluster(ci) => {
+                for &n in &clusters[ci].all_nodes {
+                    map.entry(n).or_insert(i);
+                }
+            }
+        }
+    }
+    map
+}
+
+fn build_level_edges(ctx: &GridCtx<'_>, items: &[ItemKind]) -> Vec<LevelEdge> {
+    let map = item_node_map(items, &ctx.clusters);
+    let mut out = Vec::new();
+    for (ei, e) in ctx.g.edges.iter().enumerate() {
+        let (Some(&a), Some(&b)) = (map.get(&e.tail), map.get(&e.head)) else {
+            continue;
+        };
+        if a == b {
+            continue;
+        }
+        if !ctx.hints
+            && (matches!(items[a], ItemKind::Cluster(_))
+                || matches!(items[b], ItemKind::Cluster(_)))
+        {
+            continue;
+        }
+        out.push(LevelEdge { ei, a, b });
+    }
+    out
+}
+
+fn item_plain(items: &[ItemKind], margins: &[Margin], ctx: &GridCtx<'_>, item: usize) -> bool {
+    match items[item] {
+        ItemKind::Node(global) => margins[item].is_zero() && is_plain_shape(ctx.g, global),
+        ItemKind::Cluster(_) => false,
+    }
+}
+
+fn pair_key(a: usize, b: usize) -> (usize, usize) {
+    if a < b { (a, b) } else { (b, a) }
+}
+
+#[derive(Default)]
+struct PairInfo {
+    count: usize,
+    max_lw: f64,
+    max_lh: f64,
+    marker_h: f64,
+}
+
+fn build_pairs(
+    ctx: &GridCtx<'_>,
+    level_edges: &[LevelEdge],
+    item_count: usize,
+) -> (HashMap<(usize, usize), PairInfo>, Vec<usize>) {
+    let mut pairs: HashMap<(usize, usize), PairInfo> = HashMap::new();
+    let mut neighbor_pairs: HashSet<(usize, usize)> = HashSet::new();
+    for le in level_edges {
+        let key = pair_key(le.a, le.b);
+        neighbor_pairs.insert(key);
+        let info = pairs.entry(key).or_default();
+        info.count += 1;
+        info.marker_h = info.marker_h.max(edge_marker_height(ctx.g, le.ei));
+        if let Some((lw, lh)) = ctx.edge_label.get(le.ei).copied().flatten() {
+            info.max_lw = info.max_lw.max(lw);
+            info.max_lh = info.max_lh.max(lh);
+        }
+    }
+    let mut neighbor_count = vec![0usize; item_count];
+    for &(a, b) in &neighbor_pairs {
+        neighbor_count[a] += 1;
+        neighbor_count[b] += 1;
+    }
+    (pairs, neighbor_count)
+}
+
+fn apply_face_spacing(
+    ctx: &GridCtx<'_>,
+    grid: &mut Grid,
+    pairs: &HashMap<(usize, usize), PairInfo>,
+    neighbor_count: &[usize],
+) {
+    if grid.rows == 0 || grid.columns == 0 {
+        return;
+    }
+    for (&(a, b), info) in pairs {
+        if info.count < 2 {
+            continue;
+        }
+        let (ar, ac) = area_of(grid, a);
+        let (br, bc) = area_of(grid, b);
+        let busy = neighbor_count[a] > 1 || neighbor_count[b] > 1;
+        let count = info.count.min(6);
+        let pitch = DEFAULT_PITCH.max(info.marker_h + 4.0);
+        let mut width = 0.0f64;
+        let mut height = 0.0f64;
+        if (ac + 1 == bc || bc + 1 == ac) && ar == br {
+            height = face_spacing(true, count, pitch, info.max_lh);
+            if busy {
+                height += 2.0 * pitch;
+            }
+        } else if (ar + 1 == br || br + 1 == ar) && ac == bc {
+            width = face_spacing(false, count, pitch, info.max_lw);
+            if busy {
+                width = width.max(info.max_lw + 24.0) + 2.0 * pitch + info.max_lw / 2.0;
+            }
+        } else if count <= 4 && (ar + 1 == br || br + 1 == ar) {
+            width = (count - 1) as f64 * pitch + 24.0;
+        } else if count <= 4 && (ac + 1 == bc || bc + 1 == ac) {
+            height = (count - 1) as f64 * pitch + 24.0;
+        } else {
+            continue;
+        }
+        if width > 0.0 {
+            grid.w[a] = grid.w[a].max(width);
+            grid.w[b] = grid.w[b].max(width);
+        }
+        if height > 0.0 {
+            grid.h[a] = grid.h[a].max(height);
+            grid.h[b] = grid.h[b].max(height);
+        }
+    }
+    let _ = ctx;
+}
+
+fn apply_evenly_caption_extras(
+    ctx: &GridCtx<'_>,
+    grid: &mut Grid,
+    items: &[ItemKind],
+    margins: &[Margin],
+    level_edges: &[LevelEdge],
+    pairs: &HashMap<(usize, usize), PairInfo>,
+) {
+    if !ctx.captions || grid.rows == 0 || grid.columns == 0 {
+        return;
+    }
+    for le in level_edges {
+        let Some((lw, lh)) = ctx.edge_label.get(le.ei).copied().flatten() else {
+            continue;
+        };
+        let (ar, ac) = area_of(grid, le.a);
+        let (br, bc) = area_of(grid, le.b);
+        let count = pairs
+            .get(&pair_key(le.a, le.b))
+            .map(|p| p.count)
+            .unwrap_or(1);
+        let simple = count < 2
+            && item_plain(items, margins, ctx, le.a)
+            && item_plain(items, margins, ctx, le.b);
+        if ar == br && (ac + 1 == bc || bc + 1 == ac) {
+            let left = ac.min(bc);
+            let need = minimum_link_gap(ctx.g, le.ei, lw, lh, true, !simple);
+            if need > grid.hgap && left < grid.col_gap_extra.len() {
+                grid.col_gap_extra[left] = grid.col_gap_extra[left].max(need - grid.hgap);
+            }
+        } else if ac == bc && (ar + 1 == br || br + 1 == ar) {
+            let top = ar.min(br);
+            let need = minimum_link_gap(ctx.g, le.ei, lw, lh, false, true);
+            if need > grid.vgap && top < grid.row_gap_extra.len() {
+                grid.row_gap_extra[top] = grid.row_gap_extra[top].max(need - grid.vgap);
+            }
+        }
+    }
+}
+
+fn dynamic_caption_extras(
+    ctx: &GridCtx<'_>,
+    grid: &Grid,
+    items: &[ItemKind],
+    margins: &[Margin],
+    level_edges: &[LevelEdge],
+    pairs: &HashMap<(usize, usize), PairInfo>,
+    groups: &[Vec<usize>],
+) -> (Vec<f64>, Vec<f64>) {
+    let mut track_gap = vec![0.0f64; groups.len()];
+    let mut track_cross = vec![0.0f64; groups.len()];
+    if !ctx.captions {
+        return (track_gap, track_cross);
+    }
+    let item_count = items.len();
+    let mut track_of = vec![usize::MAX; item_count];
+    let mut pos_in = vec![0usize; item_count];
+    for (ti, track) in groups.iter().enumerate() {
+        for (pi, &it) in track.iter().enumerate() {
+            track_of[it] = ti;
+            pos_in[it] = pi;
+        }
+    }
+    for le in level_edges {
+        let Some((lw, lh)) = ctx.edge_label.get(le.ei).copied().flatten() else {
+            continue;
+        };
+        let ta = track_of[le.a];
+        let tb = track_of[le.b];
+        if ta == usize::MAX || tb == usize::MAX {
+            continue;
+        }
+        let count = pairs
+            .get(&pair_key(le.a, le.b))
+            .map(|p| p.count)
+            .unwrap_or(1);
+        let simple = count < 2
+            && item_plain(items, margins, ctx, le.a)
+            && item_plain(items, margins, ctx, le.b);
+        if grid.row_directed {
+            if ta == tb {
+                if pos_in[le.a].abs_diff(pos_in[le.b]) != 1 {
+                    continue;
+                }
+                let need = minimum_link_gap(ctx.g, le.ei, lw, lh, true, !simple);
+                if need > grid.hgap {
+                    track_gap[ta] = track_gap[ta].max(need - grid.hgap);
+                }
+            } else if ta.abs_diff(tb) == 1 {
+                let t = ta.min(tb);
+                let need = minimum_link_gap(ctx.g, le.ei, lw, lh, false, true);
+                if need > grid.vgap {
+                    track_cross[t] = track_cross[t].max(need - grid.vgap);
+                }
+            }
+        } else if ta == tb {
+            if pos_in[le.a].abs_diff(pos_in[le.b]) != 1 {
+                continue;
+            }
+            let need = minimum_link_gap(ctx.g, le.ei, lw, lh, false, true);
+            if need > grid.vgap {
+                track_gap[ta] = track_gap[ta].max(need - grid.vgap);
+            }
+        } else if ta.abs_diff(tb) == 1 {
+            let t = ta.min(tb);
+            let need = minimum_link_gap(ctx.g, le.ei, lw, lh, true, !simple);
+            if need > grid.hgap {
+                track_cross[t] = track_cross[t].max(need - grid.hgap);
+            }
+        }
+    }
+    (track_gap, track_cross)
+}
+
+fn layout_panel(
+    ctx: &mut GridCtx<'_>,
+    panel: Option<usize>,
+) -> Result<PanelOutcome, LayoutFailure> {
+    let items = panel_items(ctx, panel);
+    let item_count = items.len();
+    let mut child_outcomes: HashMap<usize, PanelOutcome> = HashMap::new();
+    for item in &items {
+        if let ItemKind::Cluster(ci) = *item {
+            let out = layout_panel(ctx, Some(ci))?;
+            child_outcomes.insert(ci, out);
+        }
+    }
+    let path: Vec<usize> = match panel {
+        None => Vec::new(),
+        Some(ci) => ctx.clusters[ci].path.clone(),
+    };
+    if item_count == 0 {
+        if let Some(ci) = panel {
+            let (px, py) = panel_padding(ctx.g, &path, DEFAULT_GAP, DEFAULT_GAP);
+            let label_dimen = ctx.clusters[ci].label_dimen;
+            let pad_top = py
+                + label_dimen
+                    .map(|(_, lh)| lh + CLUSTER_LABEL_PADDING)
+                    .unwrap_or(0.0);
+            let mut bbox = Rect {
+                x: -px,
+                y: -pad_top,
+                w: 2.0 * px,
+                h: pad_top + py,
+            };
+            if let Some((lw, _)) = label_dimen
+                && lw + 2.0 * LABEL_PADDING > bbox.w
+            {
+                let extra = (lw + 2.0 * LABEL_PADDING - bbox.w) / 2.0;
+                bbox.x -= extra;
+                bbox.w += 2.0 * extra;
+            }
+            let label_pos = label_dimen.map(|_| (0.0, -pad_top / 2.0));
+            return Ok(PanelOutcome {
+                bbox,
+                label_pos,
+                total_w: 0.0,
+                total_h: 0.0,
+                ..PanelOutcome::default()
+            });
+        }
+        return Ok(PanelOutcome::empty());
+    }
+    let mut init_w = Vec::with_capacity(item_count);
+    let mut init_h = Vec::with_capacity(item_count);
+    for item in &items {
+        match *item {
+            ItemKind::Node(global) => {
+                init_w.push(ctx.node_w[global]);
+                init_h.push(ctx.node_h[global]);
+            }
+            ItemKind::Cluster(ci) => {
+                let bbox = child_outcomes.get(&ci).map(|o| o.bbox).unwrap_or(Rect {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 0.0,
+                    h: 0.0,
+                });
+                init_w.push(bbox.w);
+                init_h.push(bbox.h);
+            }
+        }
+    }
+    let required = panel.is_none();
+    let mut grid = new_grid(ctx.g, &path, required, init_w, init_h)?;
+    let level_edges = build_level_edges(ctx, &items);
+    let (pairs, neighbor_count) = build_pairs(ctx, &level_edges, item_count);
+
+    let mut margins = vec![Margin::default(); item_count];
+    let mut label_pos = vec![None; item_count];
+    if ctx.cell_labels {
+        for (i, item) in items.iter().enumerate() {
+            if let ItemKind::Node(global) = *item {
+                if let Some(pos) = plan_cell_position(ctx, &grid, &items, i, &level_edges)? {
+                    if let Some((lw, lh)) = ctx.node_xlabel.get(global).copied().flatten() {
+                        margins[i] =
+                            compute_margin(pos, ctx.node_w[global], ctx.node_h[global], lw, lh);
+                        label_pos[i] = Some(pos);
+                    }
+                }
+            }
+        }
+    }
+    for (i, item) in items.iter().enumerate() {
+        if let ItemKind::Node(global) = *item {
+            ctx.node_plain[global] = is_plain_shape(ctx.g, global) && margins[i].is_zero();
+        }
+    }
+    for i in 0..item_count {
+        let m = margins[i];
+        grid.w[i] += m.left + m.right;
+        grid.h[i] += m.top + m.bottom;
+    }
+    // Facing side labels share a gutter (d2 spaceNames).
+    if ctx.cell_labels && grid.rows != 0 && grid.columns != 0 {
+        let mut left_ext = vec![0.0f64; grid.columns];
+        let mut right_ext = vec![0.0f64; grid.columns];
+        for (i, item) in items.iter().enumerate() {
+            let (ItemKind::Node(global), Some(pos)) = (*item, label_pos[i]) else {
+                continue;
+            };
+            if !pos.is_side() {
+                continue;
+            }
+            let Some((lw, _)) = ctx.node_xlabel.get(global).copied().flatten() else {
+                continue;
+            };
+            let ext = lw + 2.0 * LABEL_PADDING;
+            let (_, col) = area_of(&grid, i);
+            if col < grid.columns {
+                if pos.is_left() {
+                    left_ext[col] = left_ext[col].max(ext);
+                } else {
+                    right_ext[col] = right_ext[col].max(ext);
+                }
+            }
+        }
+        for c in 0..grid.columns.saturating_sub(1) {
+            let required = right_ext[c] + left_ext[c + 1];
+            if required > grid.hgap && c < grid.col_gap_extra.len() {
+                let extra = required - grid.hgap;
+                grid.col_gap_extra[c] = grid.col_gap_extra[c].max(extra);
+            }
+        }
+    }
+    apply_face_spacing(ctx, &mut grid, &pairs, &neighbor_count);
+    apply_evenly_caption_extras(ctx, &mut grid, &items, &margins, &level_edges, &pairs);
+
+    let (placed, total_w, total_h, tracks) = if grid.rows != 0 && grid.columns != 0 {
+        let (placed, total_w, total_h) = layout_evenly(&grid);
+        (placed, total_w, total_h, None)
+    } else {
+        let groups = dynamic_groups(&grid);
+        let (track_gap, track_cross) =
+            dynamic_caption_extras(ctx, &grid, &items, &margins, &level_edges, &pairs, &groups);
+        let (placed, total_w, total_h) = place_dynamic(&grid, &groups, &track_gap, &track_cross);
+        (placed, total_w, total_h, Some(groups))
+    };
+
+    let mut node_centers: HashMap<usize, (f64, f64)> = HashMap::new();
+    let mut cluster_boxes: HashMap<usize, Rect> = HashMap::new();
+    let mut cluster_labels: HashMap<usize, (f64, f64)> = HashMap::new();
+    for (i, item) in items.iter().enumerate() {
+        let p = placed[i];
+        match *item {
+            ItemKind::Node(global) => {
+                let m = margins[i];
+                let cx = p.x + m.left + (p.w - m.left - m.right) / 2.0;
+                let cy = p.y + m.top + (p.h - m.top - m.bottom) / 2.0;
+                node_centers.insert(global, (cx, cy));
+            }
+            ItemKind::Cluster(ci) => {
+                let Some(child) = child_outcomes.get(&ci) else {
+                    continue;
+                };
+                let bbox = child.bbox;
+                let new_x = p.x + (p.w - bbox.w) / 2.0;
+                let new_y = p.y + (p.h - bbox.h) / 2.0;
+                let shift_x = new_x - bbox.x;
+                let shift_y = new_y - bbox.y;
+                for (&n, &(cx, cy)) in &child.node_centers {
+                    node_centers.insert(n, (cx + shift_x, cy + shift_y));
+                }
+                for (&cj, r) in &child.cluster_boxes {
+                    cluster_boxes.insert(
+                        cj,
+                        Rect {
+                            x: r.x + shift_x,
+                            y: r.y + shift_y,
+                            w: r.w,
+                            h: r.h,
+                        },
+                    );
+                }
+                for (&cj, &(lx, ly)) in &child.cluster_labels {
+                    cluster_labels.insert(cj, (lx + shift_x, ly + shift_y));
+                }
+                cluster_boxes.insert(
+                    ci,
+                    Rect {
+                        x: new_x,
+                        y: new_y,
+                        w: bbox.w,
+                        h: bbox.h,
+                    },
+                );
+                if let Some(lp) = child.label_pos {
+                    cluster_labels.insert(ci, (lp.0 + shift_x, lp.1 + shift_y));
+                }
+            }
+        }
+    }
+
+    // Bar-route hints for dynamic grids (d2 barNeighbors / barRoutes).
+    if ctx.bar_routes
+        && let Some(groups) = tracks.as_ref()
+    {
+        let mut bars: HashSet<(usize, usize)> = HashSet::new();
+        for (ti, track) in groups.iter().enumerate() {
+            if track.len() != 1 {
+                continue;
+            }
+            let bar = track[0];
+            if ti > 0 && groups[ti - 1].len() >= 2 {
+                for &cell in &groups[ti - 1] {
+                    bars.insert((bar, cell));
+                }
+            }
+            if ti + 1 < groups.len() && groups[ti + 1].len() >= 2 {
+                for &cell in &groups[ti + 1] {
+                    bars.insert((bar, cell));
+                }
+            }
+        }
+        if !bars.is_empty() {
+            let mut counts: HashMap<(usize, usize), usize> = HashMap::new();
+            for le in &level_edges {
+                if matches!(items[le.a], ItemKind::Node(_))
+                    && matches!(items[le.b], ItemKind::Node(_))
+                {
+                    *counts.entry(pair_key(le.a, le.b)).or_default() += 1;
+                }
+            }
+            for le in &level_edges {
+                let (ItemKind::Node(ga), ItemKind::Node(gb)) = (items[le.a], items[le.b]) else {
+                    continue;
+                };
+                if counts.get(&pair_key(le.a, le.b)).copied().unwrap_or(0) != 1 {
+                    continue;
+                }
+                if ctx.edge_label.get(le.ei).copied().flatten().is_some()
+                    || edge_has_custom_arrow(ctx.g, le.ei)
+                {
+                    continue;
+                }
+                if !item_plain(&items, &margins, ctx, le.a)
+                    || !item_plain(&items, &margins, ctx, le.b)
+                {
+                    continue;
+                }
+                let _ = (ga, gb);
+                let bar_is_src = if bars.contains(&(le.b, le.a)) {
+                    false
+                } else if bars.contains(&(le.a, le.b)) {
+                    true
+                } else {
+                    continue;
+                };
+                ctx.bar_hints.insert(
+                    le.ei,
+                    BarHint {
+                        bar_is_src,
+                        align_x: grid.row_directed,
+                    },
+                );
+            }
+        }
+    }
+
+    let mut bbox = Rect {
+        x: 0.0,
+        y: 0.0,
+        w: total_w,
+        h: total_h,
+    };
+    let mut label_pos_out = None;
+    if let Some(ci) = panel {
+        let (px, py) = panel_padding(ctx.g, &path, grid.hgap, grid.vgap);
+        let label_dimen = ctx.clusters[ci].label_dimen;
+        let pad_top = py
+            + label_dimen
+                .map(|(_, lh)| lh + CLUSTER_LABEL_PADDING)
+                .unwrap_or(0.0);
+        bbox = Rect {
+            x: -px,
+            y: -pad_top,
+            w: total_w + 2.0 * px,
+            h: total_h + pad_top + py,
+        };
+        if let Some((lw, _)) = label_dimen
+            && lw + 2.0 * LABEL_PADDING > total_w
+        {
+            let extra = (lw + 2.0 * LABEL_PADDING - total_w) / 2.0;
+            bbox.x -= extra;
+            bbox.w += 2.0 * extra;
+        }
+        label_pos_out = label_dimen.map(|_| (total_w / 2.0, -pad_top / 2.0));
+    }
+    Ok(PanelOutcome {
+        bbox,
+        label_pos: label_pos_out,
+        total_w,
+        total_h,
+        node_centers,
+        cluster_boxes,
+        cluster_labels,
+    })
+}
+
+fn to_gv(p: (f64, f64), total_w: f64, total_h: f64) -> (f64, f64) {
+    (p.0 - total_w / 2.0, total_h / 2.0 - p.1)
+}
+
+fn make_spline(pts: &[(f64, f64)]) -> Option<Spline> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let mut lo = (f64::MAX, f64::MAX);
+    let mut hi = (f64::MIN, f64::MIN);
+    for &p in pts {
+        lo = (lo.0.min(p.0), lo.1.min(p.1));
+        hi = (hi.0.max(p.0), hi.1.max(p.1));
+    }
+    let mut cubic: Vec<(f64, f64)> = vec![pts[0]];
+    for seg in pts.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        cubic.push((a.0 + (b.0 - a.0) / 3.0, a.1 + (b.1 - a.1) / 3.0));
+        cubic.push((a.0 + 2.0 * (b.0 - a.0) / 3.0, a.1 + 2.0 * (b.1 - a.1) / 3.0));
+        cubic.push(b);
+    }
+    Some(Spline {
+        list: vec![Bezier {
+            list: cubic,
+            sflag: 0,
+            eflag: 0,
+            sp: (0.0, 0.0),
+            ep: (0.0, 0.0),
+        }],
+        bb: (lo, hi),
+    })
+}
+
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    a.x < b.right() - EPS
+        && b.x < a.right() - EPS
+        && a.y < b.bottom() - EPS
+        && b.y < a.bottom() - EPS
+}
+
+fn seg_rect_intersect(a: (f64, f64), b: (f64, f64), r: Rect) -> bool {
+    let dx = b.0 - a.0;
+    let dy = b.1 - a.1;
+    let mut t0 = 0.0f64;
+    let mut t1 = 1.0f64;
+    let clip = |p: f64, q: f64, t0: &mut f64, t1: &mut f64| -> bool {
+        if p == 0.0 {
+            return q >= 0.0;
+        }
+        let t = q / p;
+        if p < 0.0 {
+            if t > *t1 {
+                return false;
+            }
+            if t > *t0 {
+                *t0 = t;
+            }
+        } else {
+            if t < *t0 {
+                return false;
+            }
+            if t < *t1 {
+                *t1 = t;
+            }
+        }
+        true
+    };
+    if !clip(-dx, a.0 - r.x, &mut t0, &mut t1)
+        || !clip(dx, r.right() - a.0, &mut t0, &mut t1)
+        || !clip(-dy, a.1 - r.y, &mut t0, &mut t1)
+        || !clip(dy, r.bottom() - a.1, &mut t0, &mut t1)
+    {
+        return false;
+    }
+    t0 <= t1
+}
+
+fn seg_hits_rect_open(a: (f64, f64), b: (f64, f64), r: Rect) -> bool {
+    if r.w <= 2.0 * EPS || r.h <= 2.0 * EPS {
+        return false;
+    }
+    let inner = Rect {
+        x: r.x + EPS,
+        y: r.y + EPS,
+        w: r.w - 2.0 * EPS,
+        h: r.h - 2.0 * EPS,
+    };
+    seg_rect_intersect(a, b, inner)
+}
+
+fn through_cell(points: &[(f64, f64)], r: Rect) -> bool {
+    if r.w <= 2.0 || r.h <= 2.0 {
+        return false;
+    }
+    let inner = Rect {
+        x: r.x + 1.0,
+        y: r.y + 1.0,
+        w: r.w - 2.0,
+        h: r.h - 2.0,
+    };
+    points
+        .windows(2)
+        .any(|w| seg_rect_intersect(w[0], w[1], inner))
+}
+
+fn clip_from_inside(p0: (f64, f64), toward: (f64, f64), r: Rect) -> (f64, f64) {
+    let dx = toward.0 - p0.0;
+    let dy = toward.1 - p0.1;
+    if dx == 0.0 && dy == 0.0 {
+        return p0;
+    }
+    let mut t = f64::INFINITY;
+    if dx > 0.0 {
+        t = t.min((r.right() - p0.0) / dx);
+    } else if dx < 0.0 {
+        t = t.min((r.x - p0.0) / dx);
+    }
+    if dy > 0.0 {
+        t = t.min((r.bottom() - p0.1) / dy);
+    } else if dy < 0.0 {
+        t = t.min((r.y - p0.1) / dy);
+    }
+    if t.is_finite() && t > 0.0 {
+        (p0.0 + dx * t, p0.1 + dy * t)
+    } else {
+        p0
+    }
+}
+
+fn simplify_route(points: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::new();
+    for p in points {
+        if out
+            .last()
+            .is_some_and(|l| (l.0 - p.0).abs() < EPS && (l.1 - p.1).abs() < EPS)
+        {
+            continue;
+        }
+        out.push(p);
+    }
+    let mut i = 1usize;
+    while out.len() >= 3 && i + 1 < out.len() {
+        let a = out[i - 1];
+        let b = out[i];
+        let c = out[i + 1];
+        let cross = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
+        let dot = (b.0 - a.0) * (c.0 - b.0) + (b.1 - a.1) * (c.1 - b.1);
+        if cross.abs() < 1e-4 && dot >= -EPS {
+            out.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    out
+}
+
+fn clip_route(route: Vec<(f64, f64)>, src: Rect, dst: Rect) -> Vec<(f64, f64)> {
+    let mut pts = simplify_route(route);
+    if pts.len() < 2 {
+        return pts;
+    }
+    let last = pts.len() - 1;
+    let start = clip_from_inside(pts[0], pts[1], src);
+    let end = clip_from_inside(pts[last], pts[last - 1], dst);
+    pts[0] = start;
+    pts[last] = end;
+    simplify_route(pts)
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-4
+}
+
+fn touching_faces(a: Rect, b: Rect) -> bool {
+    ((close(a.right(), b.x) || close(b.right(), a.x))
+        && a.y <= b.bottom() + EPS
+        && b.y <= a.bottom() + EPS)
+        || ((close(a.bottom(), b.y) || close(b.bottom(), a.y))
+            && a.x <= b.right() + EPS
+            && b.x <= a.right() + EPS)
+}
+
+fn route_anchor(route: &[(f64, f64)], fraction: f64) -> ((f64, f64), (f64, f64)) {
+    if route.is_empty() {
+        return ((0.0, 0.0), (1.0, 0.0));
+    }
+    if route.len() == 1 {
+        return (route[0], (1.0, 0.0));
+    }
+    let mut total = 0.0;
+    for w in route.windows(2) {
+        total += ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+    }
+    if total <= EPS {
+        return (route[0], (1.0, 0.0));
+    }
+    let target = (total * fraction).clamp(0.0, total);
+    let mut acc = 0.0;
+    for (i, w) in route.windows(2).enumerate() {
+        let dx = w[1].0 - w[0].0;
+        let dy = w[1].1 - w[0].1;
+        let len = (dx * dx + dy * dy).sqrt();
+        if len <= EPS {
+            continue;
+        }
+        let is_last = i + 2 == route.len();
+        if target <= acc + len + EPS || is_last {
+            let t = ((target - acc) / len).clamp(0.0, 1.0);
+            return ((w[0].0 + dx * t, w[0].1 + dy * t), (dx / len, dy / len));
+        }
+        acc += len;
+    }
+    let last = route[route.len() - 1];
+    (last, (1.0, 0.0))
+}
+
+fn place_caption(
+    route: &[(f64, f64)],
+    lw: f64,
+    lh: f64,
+    enabled: bool,
+    clearance: f64,
+    cell_boxes: &[Rect],
+    placed: &[Rect],
+) -> (f64, f64) {
+    let (mid, _) = route_anchor(route, 0.5);
+    if !enabled {
+        return mid;
+    }
+    let fractions = [0.5, 0.4, 0.6, 0.3, 0.7, 0.25, 0.75, 0.2, 0.8, 0.15, 0.85];
+    let offsets = [0.0, 1.0, -1.0, 2.0, -2.0];
+    for &f in &fractions {
+        let (anchor, tangent) = route_anchor(route, f);
+        let nx = -tangent.1;
+        let ny = tangent.0;
+        let step = if tangent.1.abs() <= EPS {
+            lh / 2.0 + clearance + 2.0
+        } else if tangent.0.abs() <= EPS {
+            lw / 2.0 + clearance + 2.0
+        } else {
+            lw.min(lh) / 2.0 + clearance + 2.0
+        };
+        for &off in &offsets {
+            let cx = anchor.0 + nx * off * step;
+            let cy = anchor.1 + ny * off * step;
+            let cand = Rect {
+                x: cx - lw / 2.0,
+                y: cy - lh / 2.0,
+                w: lw,
+                h: lh,
+            };
+            let cell_hit = cell_boxes
+                .iter()
+                .any(|c| rects_overlap(cand, c.inflate(clearance)));
+            if cell_hit {
+                continue;
+            }
+            let cap_hit = placed.iter().any(|p| rects_overlap(cand, p.inflate(1.0)));
+            if cap_hit {
+                continue;
+            }
+            return (cx, cy);
+        }
+    }
+    mid
+}
+
+struct HeapState {
+    cost: f64,
+    state: usize,
+    seq: u64,
+}
+impl PartialEq for HeapState {
+    fn eq(&self, other: &Self) -> bool {
+        self.cost.total_cmp(&other.cost) == Ordering::Equal && self.seq == other.seq
+    }
+}
+impl Eq for HeapState {}
+impl Ord for HeapState {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .cost
+            .total_cmp(&self.cost)
+            .then_with(|| other.seq.cmp(&self.seq))
+    }
+}
+impl PartialOrd for HeapState {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn sort_dedup_coords(v: &mut Vec<f64>) {
+    v.sort_by(|a, b| a.total_cmp(b));
+    v.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+}
+
+fn coord_index(v: &[f64], target: f64) -> Option<usize> {
+    v.iter().position(|x| (x - target).abs() < 1e-3)
+}
+
+fn point_in_rect_open(p: (f64, f64), r: Rect) -> bool {
+    p.0 > r.x + EPS && p.0 < r.right() - EPS && p.1 > r.y + EPS && p.1 < r.bottom() - EPS
+}
+
+fn detour_route(
+    src_rect: Rect,
+    dst_rect: Rect,
+    src_center: (f64, f64),
+    dst_center: (f64, f64),
+    obstacles: &[Rect],
+    clearance: f64,
+    inner: Option<Rect>,
+) -> Option<Vec<(f64, f64)>> {
+    let bx1 = src_center.0.min(dst_center.0) - 100.0 - clearance * 4.0;
+    let bx2 = src_center.0.max(dst_center.0) + 100.0 + clearance * 4.0;
+    let by1 = src_center.1.min(dst_center.1) - 100.0 - clearance * 4.0;
+    let by2 = src_center.1.max(dst_center.1) + 100.0 + clearance * 4.0;
+    let bbox = Rect {
+        x: bx1,
+        y: by1,
+        w: bx2 - bx1,
+        h: by2 - by1,
+    };
+    let mut rel: Vec<Rect> = if obstacles.len() <= MAX_DETOUR_OBSTACLES {
+        obstacles.to_vec()
+    } else {
+        obstacles
+            .iter()
+            .copied()
+            .filter(|r| rects_overlap(*r, bbox))
+            .collect()
+    };
+    if rel.len() > MAX_DETOUR_OBSTACLES {
+        return None;
+    }
+    rel.sort_by(|a, b| {
+        a.x.total_cmp(&b.x)
+            .then_with(|| a.y.total_cmp(&b.y))
+            .then_with(|| a.w.total_cmp(&b.w))
+            .then_with(|| a.h.total_cmp(&b.h))
+    });
+    let inflated: Vec<Rect> = rel.iter().map(|r| r.inflate(clearance)).collect();
+    let mut xs = vec![src_center.0, dst_center.0];
+    let mut ys = vec![src_center.1, dst_center.1];
+    for r in &inflated {
+        xs.push(r.x);
+        xs.push(r.right());
+        ys.push(r.y);
+        ys.push(r.bottom());
+    }
+    if let Some(inner) = inner {
+        xs.push(inner.x);
+        xs.push(inner.right());
+        ys.push(inner.y);
+        ys.push(inner.bottom());
+    }
+    if let Some(inner) = inner {
+        xs.retain(|x| *x >= inner.x - EPS && *x <= inner.right() + EPS);
+        ys.retain(|y| *y >= inner.y - EPS && *y <= inner.bottom() + EPS);
+    }
+    sort_dedup_coords(&mut xs);
+    sort_dedup_coords(&mut ys);
+    if xs.len() > MAX_DETOUR_LINES || ys.len() > MAX_DETOUR_LINES {
+        return None;
+    }
+    let nx = xs.len();
+    let ny = ys.len();
+    let Some(sxi) = coord_index(&xs, src_center.0) else {
+        return None;
+    };
+    let Some(syi) = coord_index(&ys, src_center.1) else {
+        return None;
+    };
+    let Some(dxi) = coord_index(&xs, dst_center.0) else {
+        return None;
+    };
+    let Some(dyi) = coord_index(&ys, dst_center.1) else {
+        return None;
+    };
+    let start_node = syi * nx + sxi;
+    let goal_node = dyi * nx + dxi;
+    let mut valid = vec![false; nx * ny];
+    for yi in 0..ny {
+        for xi in 0..nx {
+            let node = yi * nx + xi;
+            let p = (xs[xi], ys[yi]);
+            let blocked = inflated.iter().any(|r| point_in_rect_open(p, *r));
+            let in_src = node != start_node && point_in_rect_open(p, src_rect);
+            let in_dst = node != goal_node && point_in_rect_open(p, dst_rect);
+            valid[node] = !blocked && !in_src && !in_dst;
+        }
+    }
+    if !valid[start_node] || !valid[goal_node] {
+        return None;
+    }
+    let clear = |a: (f64, f64), b: (f64, f64)| -> bool {
+        !inflated.iter().any(|r| seg_hits_rect_open(a, b, *r))
+    };
+    let total_states = nx * ny * 3;
+    let mut dist = vec![f64::INFINITY; total_states];
+    let mut prev = vec![usize::MAX; total_states];
+    let start_state = start_node * 3;
+    dist[start_state] = 0.0;
+    let mut heap: BinaryHeap<HeapState> = BinaryHeap::new();
+    let mut seq = 0u64;
+    heap.push(HeapState {
+        cost: 0.0,
+        state: start_state,
+        seq,
+    });
+    let mut goal_state = None;
+    while let Some(hs) = heap.pop() {
+        if hs.cost > dist[hs.state] + 1e-9 {
+            continue;
+        }
+        let node = hs.state / 3;
+        let dir = hs.state % 3;
+        if node == goal_node {
+            goal_state = Some(hs.state);
+            break;
+        }
+        let xi = node % nx;
+        let yi = node / nx;
+        let p = (xs[xi], ys[yi]);
+        let mut relax = |n2: usize, newdir: u8, add: f64| {
+            if !valid[n2] {
+                return;
+            }
+            let q = (xs[n2 % nx], ys[n2 / nx]);
+            if !clear(p, q) {
+                return;
+            }
+            let turn = if dir != 0 && dir != newdir as usize {
+                MINIMUM_BEND_OFFSET
+            } else {
+                0.0
+            };
+            let nstate = n2 * 3 + newdir as usize;
+            let nd = hs.cost + add + turn;
+            if nd < dist[nstate] - 1e-9 {
+                dist[nstate] = nd;
+                prev[nstate] = hs.state;
+                seq += 1;
+                heap.push(HeapState {
+                    cost: nd,
+                    state: nstate,
+                    seq,
+                });
+            }
+        };
+        if xi > 0 {
+            relax(yi * nx + (xi - 1), 1, xs[xi] - xs[xi - 1]);
+        }
+        if xi + 1 < nx {
+            relax(yi * nx + (xi + 1), 1, xs[xi + 1] - xs[xi]);
+        }
+        if yi > 0 {
+            relax((yi - 1) * nx + xi, 2, ys[yi] - ys[yi - 1]);
+        }
+        if yi + 1 < ny {
+            relax((yi + 1) * nx + xi, 2, ys[yi + 1] - ys[yi]);
+        }
+    }
+    if let Some(gs) = goal_state {
+        let mut states = Vec::new();
+        let mut s = gs;
+        while s != usize::MAX {
+            states.push(s);
+            if s == start_state {
+                break;
+            }
+            s = prev[s];
+        }
+        if states.last() == Some(&start_state) {
+            states.reverse();
+            let mut pts: Vec<(f64, f64)> = states
+                .iter()
+                .map(|st| {
+                    let node = st / 3;
+                    (xs[node % nx], ys[node / nx])
+                })
+                .collect();
+            pts[0] = src_center;
+            let last = pts.len() - 1;
+            pts[last] = dst_center;
+            let route = clip_route(pts, src_rect, dst_rect);
+            if route.len() >= 2 {
+                return Some(route);
+            }
+        }
+    }
+    // Fallback: one-bend L routes checked against the unobstructed cells.
+    let candidates = [
+        vec![src_center, (dst_center.0, src_center.1), dst_center],
+        vec![src_center, (src_center.0, dst_center.1), dst_center],
+    ];
+    for cand in candidates {
+        let route = clip_route(cand, src_rect, dst_rect);
+        if route.len() < 2 {
+            continue;
+        }
+        let blocked = route
+            .windows(2)
+            .any(|w| obstacles.iter().any(|r| through_cell(&[w[0], w[1]], *r)));
+        if !blocked {
+            return Some(route);
+        }
+    }
+    None
+}
+
+fn cluster_depth(clusters: &[ClusterInfo], mut ci: usize) -> usize {
+    let mut d = 0;
+    while let Some(p) = clusters[ci].parent {
+        d += 1;
+        ci = p;
+    }
+    d
+}
+
+fn common_cluster_inner(
+    ctx: &GridCtx<'_>,
+    tail: usize,
+    head: usize,
+    cluster_boxes: &HashMap<usize, Rect>,
+) -> Option<Rect> {
+    let mut best: Option<(usize, usize)> = None;
+    for (ci, c) in ctx.clusters.iter().enumerate() {
+        if c.all_nodes.binary_search(&tail).is_ok() && c.all_nodes.binary_search(&head).is_ok() {
+            let depth = cluster_depth(&ctx.clusters, ci);
+            if best.is_none_or(|(_, d)| depth > d) {
+                best = Some((ci, depth));
+            }
+        }
+    }
+    best.and_then(|(ci, _)| cluster_boxes.get(&ci).copied())
+}
+
+fn text_dims(l: &Option<crate::common::shape::text::TextLabel>) -> Option<(f64, f64)> {
+    l.as_ref()
+        .filter(|l| !l.text.is_empty())
+        .map(|l| (l.dimen.0, l.dimen.1))
+}
+
+struct RouteOutput {
+    routes: SuppliedRoutes,
+    supplied_any: bool,
+}
+
+fn route_edges(ctx: &GridCtx<'_>, root: &PanelOutcome) -> RouteOutput {
+    let n_edges = ctx.g.edges.len();
+    let total_w = root.total_w;
+    let total_h = root.total_h;
+    let mut splines: Vec<Option<Spline>> = vec![None; n_edges];
+    let mut edge_label_pos: Vec<Option<(f64, f64)>> = vec![None; n_edges];
+    let mut edge_label_set: Vec<bool> = vec![false; n_edges];
+    let mut edge_xlabel_pos: Vec<Option<(f64, f64)>> = vec![None; n_edges];
+    let mut edge_xlabel_set: Vec<bool> = vec![false; n_edges];
+    let mut head_label_pos: Vec<Option<(f64, f64)>> = vec![None; n_edges];
+    let mut head_label_set: Vec<bool> = vec![false; n_edges];
+    let mut tail_label_pos: Vec<Option<(f64, f64)>> = vec![None; n_edges];
+    let mut tail_label_set: Vec<bool> = vec![false; n_edges];
+
+    let mut boxes: Vec<(usize, Rect)> = root
+        .node_centers
+        .iter()
+        .map(|(&g, &(cx, cy))| {
+            let w = ctx.node_w[g];
+            let h = ctx.node_h[g];
+            (
+                g,
+                Rect {
+                    x: cx - w / 2.0,
+                    y: cy - h / 2.0,
+                    w,
+                    h,
+                },
+            )
+        })
+        .collect();
+    boxes.sort_by_key(|(g, _)| *g);
+    let all_rects: Vec<Rect> = boxes.iter().map(|(_, r)| *r).collect();
+    let rect_of: HashMap<usize, Rect> = boxes.iter().copied().collect();
+
+    #[derive(Default)]
+    struct RouteGroup {
+        count: usize,
+        max_lw: f64,
+        max_lh: f64,
+    }
+    let mut groups: HashMap<(usize, usize), RouteGroup> = HashMap::new();
+    let mut group_index = vec![0usize; n_edges];
+    for (ei, e) in ctx.g.edges.iter().enumerate() {
+        if !root.node_centers.contains_key(&e.tail) || !root.node_centers.contains_key(&e.head) {
+            continue;
+        }
+        let key = pair_key(e.tail, e.head);
+        let info = groups.entry(key).or_default();
+        group_index[ei] = info.count;
+        info.count += 1;
+        if let Some((lw, lh)) = ctx.edge_label.get(ei).copied().flatten() {
+            info.max_lw = info.max_lw.max(lw);
+            info.max_lh = info.max_lh.max(lh);
+        }
+    }
+
+    let mut placed_captions: Vec<Rect> = Vec::new();
+    let mut any_spline = false;
+    for (ei, e) in ctx.g.edges.iter().enumerate() {
+        let (tail, head) = (e.tail, e.head);
+        let (Some(&src_c), Some(&dst_c)) =
+            (root.node_centers.get(&tail), root.node_centers.get(&head))
+        else {
+            continue;
+        };
+        let src_rect = rect_of[&tail];
+        let dst_rect = rect_of[&head];
+        let key = pair_key(tail, head);
+        let (count, max_lw, max_lh) = groups
+            .get(&key)
+            .map(|g| (g.count, g.max_lw, g.max_lh))
+            .unwrap_or((1, 0.0, 0.0));
+        let index = group_index[ei];
+        let mode = e
+            .attrs
+            .get("grid-route")
+            .unwrap_or("auto")
+            .trim()
+            .to_ascii_lowercase();
+        let straight_only = mode == "straight";
+        let force_ortho = mode == "ortho" || mode == "avoid";
+        let mut route: Vec<(f64, f64)> = Vec::new();
+        let mut bar_routed = false;
+        if tail != head
+            && ctx.bar_routes
+            && count == 1
+            && !straight_only
+            && !touching_faces(src_rect, dst_rect)
+            && let Some(hint) = ctx.bar_hints.get(&ei)
+        {
+            let (bar_rect, bar_center, cell_rect, cell_center) = if hint.bar_is_src {
+                (src_rect, src_c, dst_rect, dst_c)
+            } else {
+                (dst_rect, dst_c, src_rect, src_c)
+            };
+            if hint.align_x {
+                let x = cell_center.0;
+                if x >= bar_rect.x - EPS
+                    && x <= bar_rect.right() + EPS
+                    && (cell_center.1 - bar_center.1).abs() > EPS
+                {
+                    let (sy, ey) = if cell_center.1 > bar_center.1 {
+                        (bar_rect.bottom(), cell_rect.y)
+                    } else {
+                        (bar_rect.y, cell_rect.bottom())
+                    };
+                    route = vec![(x, sy), (x, ey)];
+                    bar_routed = true;
+                }
+            } else {
+                let y = cell_center.1;
+                if y >= bar_rect.y - EPS
+                    && y <= bar_rect.bottom() + EPS
+                    && (cell_center.0 - bar_center.0).abs() > EPS
+                {
+                    let (sx, ex) = if cell_center.0 > bar_center.0 {
+                        (bar_rect.right(), cell_rect.x)
+                    } else {
+                        (bar_rect.x, cell_rect.right())
+                    };
+                    route = vec![(sx, y), (ex, y)];
+                    bar_routed = true;
+                }
+            }
+        }
+        if !bar_routed {
+            if tail == head {
+                let reach = 24.0 + 16.0 * index as f64;
+                let y1 = src_c.1 - src_rect.h / 4.0;
+                let y2 = src_c.1 + src_rect.h / 4.0;
+                let right = src_rect.right() + reach;
+                route = vec![
+                    (src_rect.right(), y1),
+                    (right, y1),
+                    (right, y2),
+                    (src_rect.right(), y2),
+                ];
+            } else if touching_faces(src_rect, dst_rect) {
+                let horizontal =
+                    close(src_rect.right(), dst_rect.x) || close(dst_rect.right(), src_rect.x);
+                let raw = if horizontal {
+                    let label_dim = max_lh;
+                    let gap = 24.0
+                        + (DEFAULT_PITCH.max(label_dim + 2.0 * LABEL_PADDING)) * (index / 2) as f64;
+                    let y = if index % 2 == 0 {
+                        src_rect.y.min(dst_rect.y) - gap
+                    } else {
+                        src_rect.bottom().max(dst_rect.bottom()) + gap
+                    };
+                    vec![src_c, (src_c.0, y), (dst_c.0, y), dst_c]
+                } else {
+                    let label_dim = max_lw;
+                    let gap = 24.0
+                        + (DEFAULT_PITCH.max(label_dim + 2.0 * LABEL_PADDING)) * (index / 2) as f64;
+                    let x = if index % 2 == 0 {
+                        src_rect.right().max(dst_rect.right()) + gap
+                    } else {
+                        src_rect.x.min(dst_rect.x) - gap
+                    };
+                    vec![src_c, (x, src_c.1), (x, dst_c.1), dst_c]
+                };
+                route = clip_route(raw, src_rect, dst_rect);
+            } else if count > 1 {
+                let horizontal = (src_c.0 - dst_c.0).abs() >= (src_c.1 - dst_c.1).abs();
+                let span = if horizontal {
+                    src_rect.h.min(dst_rect.h)
+                } else {
+                    src_rect.w.min(dst_rect.w)
+                };
+                let lane = index as f64 - (count as f64 - 1.0) / 2.0;
+                let offset = lane * 30.0_f64.min(0.7 * span / (count - 1) as f64);
+                let mut a = src_c;
+                let mut b = dst_c;
+                if horizontal {
+                    a.1 += offset;
+                    b.1 += offset;
+                } else {
+                    a.0 += offset;
+                    b.0 += offset;
+                }
+                route = clip_route(vec![a, b], src_rect, dst_rect);
+            } else {
+                route = clip_route(vec![src_c, dst_c], src_rect, dst_rect);
+            }
+            if ctx.blocked_routes && tail != head && !straight_only && route.len() >= 2 {
+                let obstacles: Vec<(usize, Rect)> = boxes
+                    .iter()
+                    .filter(|(g, _)| *g != tail && *g != head)
+                    .copied()
+                    .collect();
+                let blocked = route.windows(2).any(|w| {
+                    obstacles
+                        .iter()
+                        .any(|(_, r)| through_cell(&[w[0], w[1]], *r))
+                });
+                if blocked || force_ortho {
+                    let obs: Vec<Rect> = obstacles.iter().map(|(_, r)| *r).collect();
+                    let inner = common_cluster_inner(ctx, tail, head, &root.cluster_boxes);
+                    if let Some(detour) =
+                        detour_route(src_rect, dst_rect, src_c, dst_c, &obs, ctx.clearance, inner)
+                    {
+                        route = detour;
+                    }
+                }
+            }
+            route = simplify_route(route);
+        }
+        if route.len() < 2 {
+            continue;
+        }
+        any_spline = true;
+        let gv_pts: Vec<(f64, f64)> = route.iter().map(|&p| to_gv(p, total_w, total_h)).collect();
+        splines[ei] = make_spline(&gv_pts);
+        // Captions and auxiliary labels.
+        if let Some((lw, lh)) = ctx.edge_label.get(ei).copied().flatten() {
+            let (cx, cy) = place_caption(
+                &route,
+                lw,
+                lh,
+                ctx.captions,
+                ctx.clearance,
+                &all_rects,
+                &placed_captions,
+            );
+            placed_captions.push(Rect {
+                x: cx - lw / 2.0,
+                y: cy - lh / 2.0,
+                w: lw,
+                h: lh,
+            });
+            let p = to_gv((cx, cy), total_w, total_h);
+            edge_label_pos[ei] = Some(p);
+            edge_label_set[ei] = true;
+        }
+        if let Some(rec) = ctx.tables.edge_labels.get(ei) {
+            if let Some((lw, lh)) = text_dims(&rec.head) {
+                let (p, _) = route_anchor(&route, 0.85);
+                let g = to_gv(p, total_w, total_h);
+                head_label_pos[ei] = Some(g);
+                head_label_set[ei] = true;
+                let _ = (lw, lh);
+            }
+            if let Some(_dims) = text_dims(&rec.tail) {
+                let (p, _) = route_anchor(&route, 0.15);
+                let g = to_gv(p, total_w, total_h);
+                tail_label_pos[ei] = Some(g);
+                tail_label_set[ei] = true;
+            }
+            if let Some((lw, lh)) = text_dims(&rec.xlabel) {
+                let (p, tangent) = route_anchor(&route, 0.5);
+                let nx = -tangent.1;
+                let ny = tangent.0;
+                let off = if tangent.1.abs() <= EPS {
+                    lh / 2.0 + ctx.clearance + 2.0
+                } else {
+                    lw / 2.0 + ctx.clearance + 2.0
+                };
+                let c = (p.0 + nx * off, p.1 + ny * off);
+                let g = to_gv(c, total_w, total_h);
+                edge_xlabel_pos[ei] = Some(g);
+                edge_xlabel_set[ei] = true;
+            }
+        }
+    }
+
+    let clusters = if ctx.clusters.is_empty() {
+        None
+    } else {
+        let mut out = Vec::with_capacity(ctx.clusters.len());
+        for (ci, c) in ctx.clusters.iter().enumerate() {
+            let Some(rect) = root.cluster_boxes.get(&ci).copied() else {
+                continue;
+            };
+            let x1 = rect.x - total_w / 2.0;
+            let x2 = rect.right() - total_w / 2.0;
+            let y1 = total_h / 2.0 - rect.bottom();
+            let y2 = total_h / 2.0 - rect.y;
+            let (label_pos, label_dimen) =
+                match (c.label_dimen, root.cluster_labels.get(&ci).copied()) {
+                    (Some(d), Some(lp)) => {
+                        (Some((lp.0 - total_w / 2.0, total_h / 2.0 - lp.1)), Some(d))
+                    }
+                    _ => (None, None),
+                };
+            out.push(SuppliedCluster {
+                path: c.path.clone(),
+                bb: ((x1, y1), (x2, y2)),
+                label_pos,
+                label_dimen,
+            });
+        }
+        Some(out)
+    };
+    let supplied_any = any_spline || clusters.is_some();
+    RouteOutput {
+        routes: SuppliedRoutes {
+            splines,
+            edge_label_pos,
+            edge_label_set,
+            edge_xlabel_pos: Some(edge_xlabel_pos),
+            edge_xlabel_set: Some(edge_xlabel_set),
+            head_label_pos: Some(head_label_pos),
+            head_label_set: Some(head_label_set),
+            tail_label_pos: Some(tail_label_pos),
+            tail_label_set: Some(tail_label_set),
+            clusters,
+        },
+        supplied_any,
+    }
+}
+
 pub(crate) fn grid_solve(
     g: &Graph,
-    _scope: &Scope,
+    tables: &RouterTables,
     nlist: &[usize],
     pos_by_id: &mut [Vec<f64>],
 ) -> Result<(), LayoutFailure> {
-    let n = nlist.len();
-    let pt = crate::common::shape::POINTS_PER_INCH;
-    let mut w = Vec::with_capacity(n);
-    let mut h = Vec::with_capacity(n);
-    for &id in nlist {
-        let width = crate::common::shape::text::late_double_node(
+    if nlist.is_empty() {
+        return Ok(());
+    }
+    let n_nodes = g.iter_nodes().count();
+    let mut local_of = vec![usize::MAX; n_nodes];
+    for (i, &global) in nlist.iter().enumerate() {
+        if global < n_nodes {
+            local_of[global] = i;
+        }
+    }
+    let pt = POINTS_PER_INCH;
+    let mut node_w = vec![0.0f64; n_nodes];
+    let mut node_h = vec![0.0f64; n_nodes];
+    let mut node_xlabel: Vec<Option<(f64, f64)>> = vec![None; n_nodes];
+    for &global in nlist {
+        if global >= n_nodes {
+            continue;
+        }
+        node_w[global] = late_double_node(
             g,
-            id,
+            global,
             "width",
             crate::common::shape::DEFAULT_NODE_WIDTH,
             crate::common::shape::MIN_NODE_WIDTH,
-        );
-        let height = crate::common::shape::text::late_double_node(
+        ) * pt;
+        node_h[global] = late_double_node(
             g,
-            id,
+            global,
             "height",
             crate::common::shape::DEFAULT_NODE_HEIGHT,
             crate::common::shape::MIN_NODE_HEIGHT,
-        );
-        w.push(width * pt);
-        h.push(height * pt);
-    }
-    let grid = new_grid(g, n, w, h)?;
-    let (placed, total_w, total_h) = if grid.rows != 0 && grid.columns != 0 {
-        layout_evenly(&grid)
-    } else {
-        layout_dynamic(&grid)
-    };
-    let _ = CONTAINER_PADDING;
-    for (i, p) in placed.iter().enumerate() {
-        if i >= pos_by_id.len() {
-            break;
+        ) * pt;
+        if let Some(info) = tables.nodes.get(global)
+            && let Some(label) = info.xlabel.as_ref()
+            && !label.text.is_empty()
+        {
+            node_xlabel[global] = Some((label.dimen.0, label.dimen.1));
         }
-        let cx = p.x + p.w / 2.0;
-        let cy = p.y + p.h / 2.0;
-        pos_by_id[i][0] = (cx - total_w / 2.0) / pt;
-        pos_by_id[i][1] = (total_h / 2.0 - cy) / pt;
+    }
+    let edge_label: Vec<Option<(f64, f64)>> = (0..g.edges.len())
+        .map(|ei| edge_label_dims(tables, ei))
+        .collect();
+    let clusters = discover_clusters(g, nlist, &local_of);
+    let bar_routes = bool_attr(g, &[], "grid-bar-routes", true);
+    let blocked_routes = bool_attr(g, &[], "grid-blocked-routes", true);
+    let captions = bool_attr(g, &[], "grid-captions", true);
+    let cell_labels = bool_attr(g, &[], "grid-cell-labels", true);
+    let hints = bool_attr(g, &[], "grid-hints", true);
+    let clearance = f64_attr(g, &[], "grid-clearance")
+        .unwrap_or(DEFAULT_CLEARANCE)
+        .max(0.0);
+    let mut ctx = GridCtx {
+        g,
+        tables,
+        nlist,
+        node_w,
+        node_h,
+        node_xlabel,
+        node_plain: vec![true; n_nodes],
+        clusters,
+        edge_label,
+        bar_routes,
+        blocked_routes,
+        captions,
+        cell_labels,
+        hints,
+        clearance,
+        bar_hints: HashMap::new(),
+    };
+    let root = layout_panel(&mut ctx, None)?;
+    for (local, &global) in nlist.iter().enumerate() {
+        if let Some(&(cx, cy)) = root.node_centers.get(&global) {
+            let gx = cx - root.total_w / 2.0;
+            let gy = root.total_h / 2.0 - cy;
+            if local < pos_by_id.len() {
+                pos_by_id[local][0] = gx / pt;
+                pos_by_id[local][1] = gy / pt;
+            }
+        }
+    }
+    let out = route_edges(&ctx, &root);
+    if out.supplied_any {
+        crate::layout::supply_routes(out.routes);
     }
     Ok(())
 }
