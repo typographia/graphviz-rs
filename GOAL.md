@@ -42,11 +42,11 @@
    - Markdown fence / wasm facade `render(frontend, source, options) -> {svg, error}` 可调用至少 DOT + 已接入外部前端；错误带结构化信息；wasm size/perf 基线门禁通过。
 4. **外部前端落地（按 PLAN 优先级）**
    - Mermaid、PlantUML、D2、Penrose、PaperDraw、TextUSM 各有 `TextFrontend`/适配层与夹具/测试；每个前端至少有 PLAN 规定数量的代表性图型产出验证通过的 IR 并渲染 SVG；共用的图/表格/序列/容器等经共享后端；源语义差异与未支持语法显式报错。
-6. **自动化 parser/IR 生成（LLVM 式）**
+5. **自动化 parser/IR 生成（LLVM 式）**
    - 形成解析器生成机会矩阵（哪些前端文法/词法/表达式/属性列表可由 `dendro-peg` PEG 文法生成，哪些必须手写语义层），记录在 PLAN/`docs/TEXT2IR.md`。
    - 以 `dendro-peg`（或从其中抽取/泛化的共享 crate）接入至少 DOT 的声明式文法/生成 parser 试点，并延续到后续前端的可行部分；生成产物提交入库且 `regen --check` 字节一致；生成 parser 通过合法性/错误定位/确定性/与基线语义一致测试。
    - IR/op/option/verifier/枚举/schema 持续由 TableGen 生成（`drawing-ir-tblgen --check`），TableGen/生成器脚本不放宽 verifier fail-closed。
-5. **工程质量与 CI**
+6. **工程质量与 CI**
    - `cargo fmt`/`cargo clippy`（默认与相关全部 feature，`--all-targets -D warnings`）通过；`cargo test -p graphviz-rs` 默认与全部 opt-in 特性 0 failed；`cargo test -p drawing-ir` 全绿。
    - `judge/gates/ir-schema.sh`、`feature-matrix.sh`、`layout-oracle.sh`、`perf-baseline.sh` 通过；新增 text2ir/conformance 门禁通过。
    - 最新提交的 GitHub Actions CI（`ci.yml`）全绿——修复当前 `cross_validate` 因缺少 reference build/goldens 导致的既有 CI 失败（通过生成/固化基线或按环境显式门控，不掩盖真实基线测试）。
