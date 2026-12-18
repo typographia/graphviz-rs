@@ -77,13 +77,15 @@ use crate::common::shape::POINTS_PER_INCH;
 use crate::layout::neato::router::RouterTables;
 use crate::layout::{LayoutFailure, SuppliedRoutes};
 use std::cmp::Ordering;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeMap, BinaryHeap};
 
 const NODE_GAP: f64 = 20.0;
 const CONNECTED_NODE_GAP: f64 = 60.0;
 #[allow(dead_code, reason = "TALA geometry policy constant kept for alignment")]
 const CONTAINER_PADDING: f64 = 60.0;
 const MIN_PORT_CLEARANCE: f64 = 20.0;
+const SIDE_EDGE_SPACING: f64 = 40.0;
+const POLISH_SNAP_TOLERANCE: f64 = 4.0;
 const MIN_ROUTE_NODE_CLEARANCE: f64 = 20.0;
 const IDEAL_GAP_SIZE: f64 = 150.0;
 const MAX_SEEDS: usize = 16;
@@ -562,22 +564,19 @@ fn layout_seed(
     let baseline_boxes = boxes.clone();
     let optimized_boxes =
         optimize_placement(&baseline_boxes, node_specs, edges, direction, &rank, seed);
-    let changed = optimized_boxes
-        .iter()
-        .zip(&baseline_boxes)
-        .any(|(a, b)| (a.x - b.x).abs() > 1e-6 || (a.y - b.y).abs() > 1e-6);
-    if !changed {
-        return finish_candidate(baseline_boxes, edges, direction);
-    }
-    // Keep the candidate score contract (hard defects, soft penalty, balanced
-    // area): only publish the optimized placement when it beats the unoptimized
-    // baseline for this seed (ties keep the baseline deterministically).
     let mut optimized_boxes = optimized_boxes;
     normalize_boxes(&mut optimized_boxes);
+    // P2 geometry polish runs after the P1 placement optimizer and before the
+    // final routing/scoring pass.  Every pass is deterministic and accepted
+    // only when the TALA candidate objective does not worsen; otherwise the
+    // best snapshot is kept (rollback).
+    let polished = polish_geometry(&optimized_boxes, edges, direction, &rank);
     let baseline = finish_candidate(baseline_boxes, edges, direction);
-    let optimized = finish_candidate(optimized_boxes, edges, direction);
-    if compare_scores(&optimized.score, &baseline.score) == Ordering::Less {
-        optimized
+    // Keep the candidate score contract (hard defects, soft penalty, balanced
+    // area): only publish the polished placement when it beats the unoptimized
+    // baseline for this seed (ties keep the baseline deterministically).
+    if compare_scores(&polished.score, &baseline.score) == Ordering::Less {
+        polished
     } else {
         baseline
     }
@@ -598,9 +597,11 @@ fn normalize_boxes(boxes: &mut [Rect]) {
 fn finish_candidate(boxes: Vec<Rect>, edges: &[EdgeSpec], direction: Direction) -> Candidate {
     let max_edge_len = max_edge_length(&boxes, edges);
     let turn_cost = 0.125 * edges.len() as f64 * max_edge_len;
+    let edge_ports = assign_edge_ports(&boxes, edges, direction);
     let routes: Vec<Vec<Pt>> = edges
         .iter()
-        .map(|edge| route_edge(&boxes, edge, direction, turn_cost))
+        .enumerate()
+        .map(|(ei, edge)| route_edge(&boxes, edge, &edge_ports[ei], direction, turn_cost))
         .collect();
     let labels = place_labels(&boxes, &routes, edges);
     let score = score_candidate(&boxes, &routes, &labels, edges);
@@ -610,6 +611,573 @@ fn finish_candidate(boxes: Vec<Rect>, edges: &[EdgeSpec], direction: Direction) 
         labels,
         score,
     }
+}
+
+fn flow_start(b: &Rect, vertical: bool) -> f64 {
+    if vertical { b.y } else { b.x }
+}
+
+fn flow_end(b: &Rect, vertical: bool) -> f64 {
+    if vertical { b.bottom() } else { b.right() }
+}
+
+fn cross_start(b: &Rect, vertical: bool) -> f64 {
+    if vertical { b.x } else { b.y }
+}
+
+fn cross_end(b: &Rect, vertical: bool) -> f64 {
+    if vertical { b.right() } else { b.bottom() }
+}
+
+fn cross_center(b: &Rect, vertical: bool) -> f64 {
+    if vertical { b.cx() } else { b.cy() }
+}
+
+fn cross_extent(b: &Rect, vertical: bool) -> f64 {
+    if vertical { b.w } else { b.h }
+}
+
+fn set_cross_center(b: &mut Rect, vertical: bool, center: f64) {
+    if vertical {
+        b.x = center - b.w / 2.0;
+    } else {
+        b.y = center - b.h / 2.0;
+    }
+}
+
+fn shift_box_flow(b: &mut Rect, vertical: bool, delta: f64) {
+    if vertical {
+        b.y += delta;
+    } else {
+        b.x += delta;
+    }
+}
+
+fn shift_box_cross(b: &mut Rect, vertical: bool, delta: f64) {
+    if vertical {
+        b.x += delta;
+    } else {
+        b.y += delta;
+    }
+}
+
+fn box_sane(r: &Rect) -> bool {
+    r.x.is_finite()
+        && r.y.is_finite()
+        && r.w.is_finite()
+        && r.h.is_finite()
+        && r.w >= 0.0
+        && r.h >= 0.0
+}
+
+/// Validate that boxes keep at least the TALA target gaps and preserve the
+/// sibling order of the input placement, rank bands staying separated along
+/// the flow axis.
+fn boxes_valid_in_order(old: &[Rect], new: &[Rect], ranks: &[usize], vertical: bool) -> bool {
+    let n = new.len();
+    if old.len() != n || ranks.len() != n {
+        return false;
+    }
+    for b in new {
+        if !box_sane(b) {
+            return false;
+        }
+    }
+    for i in 0..n {
+        for j in i + 1..n {
+            if ranks[i] == ranks[j] {
+                let i_first = {
+                    let (ci, cj) = (
+                        cross_center(&old[i], vertical),
+                        cross_center(&old[j], vertical),
+                    );
+                    ci < cj - EPS || ((ci - cj).abs() <= EPS && i < j)
+                };
+                let separated = if i_first {
+                    cross_end(&new[i], vertical) + NODE_GAP <= cross_start(&new[j], vertical) + EPS
+                } else {
+                    cross_end(&new[j], vertical) + NODE_GAP <= cross_start(&new[i], vertical) + EPS
+                };
+                if !separated {
+                    return false;
+                }
+            } else {
+                let separated = flow_end(&new[i], vertical) + CONNECTED_NODE_GAP
+                    <= flow_start(&new[j], vertical) + EPS
+                    || flow_end(&new[j], vertical) + CONNECTED_NODE_GAP
+                        <= flow_start(&new[i], vertical) + EPS;
+                if !separated {
+                    return false;
+                }
+            }
+        }
+    }
+    true
+}
+
+fn boxes_changed(a: &[Rect], b: &[Rect]) -> bool {
+    a.iter()
+        .zip(b)
+        .any(|(x, y)| (x.x - y.x).abs() > 1e-9 || (x.y - y.y).abs() > 1e-9)
+}
+
+/// Collapse excessive empty gaps toward the TALA targets: `ConnectedNodeGap`
+/// between adjacent rank bands along the flow axis and `NodeGap` between
+/// siblings within each rank, each without changing sibling order or
+/// introducing overlaps.  Rank rows are recentered after cross compaction so
+/// their original symmetry/alignment axis is preserved.
+fn polish_gap_normalization(boxes: &[Rect], ranks: &[usize], vertical: bool) -> Vec<Rect> {
+    let mut next = boxes.to_vec();
+    let n = next.len();
+    if n == 0 {
+        return next;
+    }
+    let rank_max = ranks.iter().copied().max().unwrap_or(0);
+    let mut rank_groups: Vec<Vec<usize>> = vec![Vec::new(); rank_max + 1];
+    for (u, &r) in ranks.iter().enumerate() {
+        if r < rank_groups.len() {
+            rank_groups[r].push(u);
+        }
+    }
+    // Flow-axis rank bands: collapse excessive gaps to ConnectedNodeGap.
+    let mut bands: Vec<(usize, f64, f64)> = Vec::new();
+    for (r, group) in rank_groups.iter().enumerate() {
+        if group.is_empty() {
+            continue;
+        }
+        let start = group
+            .iter()
+            .map(|&u| flow_start(&next[u], vertical))
+            .fold(f64::INFINITY, f64::min);
+        let end = group
+            .iter()
+            .map(|&u| flow_end(&next[u], vertical))
+            .fold(f64::NEG_INFINITY, f64::max);
+        bands.push((r, start, end));
+    }
+    bands.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)));
+    let mut prev_end: Option<f64> = None;
+    for (r, start, mut end) in bands {
+        if let Some(prev) = prev_end {
+            let target = prev + CONNECTED_NODE_GAP;
+            if start > target + EPS {
+                let delta = target - start;
+                for &u in &rank_groups[r] {
+                    shift_box_flow(&mut next[u], vertical, delta);
+                }
+                end += delta;
+            }
+        }
+        prev_end = Some(end);
+    }
+    // Cross-axis sibling gaps: collapse excessive gaps to NodeGap and keep
+    // the rank centred around its prior cross bounding-box centre.
+    for group in &rank_groups {
+        if group.len() < 2 {
+            continue;
+        }
+        let old_center = {
+            let lo = group
+                .iter()
+                .map(|&u| cross_start(&next[u], vertical))
+                .fold(f64::INFINITY, f64::min);
+            let hi = group
+                .iter()
+                .map(|&u| cross_end(&next[u], vertical))
+                .fold(f64::NEG_INFINITY, f64::max);
+            (lo + hi) / 2.0
+        };
+        let mut ordered = group.clone();
+        ordered.sort_by(|&a, &b| {
+            cross_start(&next[a], vertical)
+                .total_cmp(&cross_start(&next[b], vertical))
+                .then_with(|| {
+                    cross_center(&next[a], vertical).total_cmp(&cross_center(&next[b], vertical))
+                })
+                .then_with(|| a.cmp(&b))
+        });
+        let mut prev_edge: Option<f64> = None;
+        for &u in &ordered {
+            let start = cross_start(&next[u], vertical);
+            if let Some(prev) = prev_edge {
+                let desired = prev + NODE_GAP;
+                if start > desired + EPS {
+                    shift_box_cross(&mut next[u], vertical, desired - start);
+                }
+            }
+            prev_edge = Some(cross_end(&next[u], vertical));
+        }
+        let new_center = {
+            let lo = group
+                .iter()
+                .map(|&u| cross_start(&next[u], vertical))
+                .fold(f64::INFINITY, f64::min);
+            let hi = group
+                .iter()
+                .map(|&u| cross_end(&next[u], vertical))
+                .fold(f64::NEG_INFINITY, f64::max);
+            (lo + hi) / 2.0
+        };
+        let shift = old_center - new_center;
+        if shift.abs() > EPS {
+            for &u in group {
+                shift_box_cross(&mut next[u], vertical, shift);
+            }
+        }
+    }
+    next
+}
+
+/// Normalize spacing between consecutive non-empty rank bands (parallel bands)
+/// and collapse empty-rank slack; skipped rank indices or empty bands cannot
+/// leave oversized empty spacing behind.
+fn polish_parallel_bands(boxes: &[Rect], ranks: &[usize], vertical: bool) -> Vec<Rect> {
+    let mut next = boxes.to_vec();
+    let n = next.len();
+    if n == 0 {
+        return next;
+    }
+    let mut indices: Vec<usize> = (0..n).collect();
+    indices.sort_by(|&a, &b| {
+        flow_start(&next[a], vertical)
+            .total_cmp(&flow_start(&next[b], vertical))
+            .then_with(|| ranks[a].cmp(&ranks[b]))
+            .then_with(|| a.cmp(&b))
+    });
+    struct Band {
+        rank: usize,
+        members: Vec<usize>,
+        start: f64,
+        end: f64,
+    }
+    let mut bands: Vec<Band> = Vec::new();
+    for u in indices {
+        let r = ranks[u];
+        let start = flow_start(&next[u], vertical);
+        let end = flow_end(&next[u], vertical);
+        if let Some(last) = bands.last_mut() {
+            if last.rank == r && (start - last.end).abs() <= EPS * 100.0 + 1e-6 {
+                last.members.push(u);
+                last.end = last.end.max(end);
+                last.start = last.start.min(start);
+                continue;
+            }
+        }
+        bands.push(Band {
+            rank: r,
+            members: vec![u],
+            start,
+            end,
+        });
+    }
+    let mut prev_end: Option<f64> = None;
+    for band in bands {
+        let mut start = band.start;
+        let mut end = band.end;
+        if let Some(prev) = prev_end {
+            let target = prev + CONNECTED_NODE_GAP;
+            if start > target + EPS {
+                let delta = target - start;
+                for &u in &band.members {
+                    shift_box_flow(&mut next[u], vertical, delta);
+                }
+                start += delta;
+                end += delta;
+            }
+        }
+        let _ = start;
+        prev_end = Some(end);
+    }
+    next
+}
+
+/// Center each parent over its direct children along the perpendicular axis
+/// (bottom-up so single-child chains propagate to their root).
+fn polish_axis_alignment(
+    boxes: &[Rect],
+    edges: &[EdgeSpec],
+    ranks: &[usize],
+    vertical: bool,
+) -> Vec<Rect> {
+    let mut next = boxes.to_vec();
+    let n = next.len();
+    if n == 0 {
+        return next;
+    }
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for edge in edges {
+        if edge.u == edge.v {
+            continue;
+        }
+        if ranks[edge.v] == ranks[edge.u] + 1 && !children[edge.u].contains(&edge.v) {
+            children[edge.u].push(edge.v);
+        }
+    }
+    let max_rank = ranks.iter().copied().max().unwrap_or(0);
+    for r in (0..max_rank).rev() {
+        let mut rank_nodes: Vec<usize> = (0..n).filter(|&u| ranks[u] == r).collect();
+        rank_nodes.sort_unstable();
+        for u in rank_nodes {
+            let kids = &children[u];
+            if kids.is_empty() {
+                continue;
+            }
+            let lo = kids
+                .iter()
+                .map(|&v| cross_start(&next[v], vertical))
+                .fold(f64::INFINITY, f64::min);
+            let hi = kids
+                .iter()
+                .map(|&v| cross_end(&next[v], vertical))
+                .fold(f64::NEG_INFINITY, f64::max);
+            let target = (lo + hi) / 2.0;
+            if (cross_center(&next[u], vertical) - target).abs() <= EPS {
+                continue;
+            }
+            let mut candidate = next.clone();
+            set_cross_center(&mut candidate[u], vertical, target);
+            if boxes_valid_in_order(&next, &candidate, ranks, vertical) {
+                next = candidate;
+            }
+        }
+    }
+    next
+}
+
+/// Make sibling edge-to-edge gaps equal within each rank, preserving order,
+/// rank band and the outer span of the row.
+fn polish_equidistance(boxes: &[Rect], ranks: &[usize], vertical: bool) -> Vec<Rect> {
+    let mut next = boxes.to_vec();
+    let n = next.len();
+    if n < 3 {
+        return next;
+    }
+    let rank_max = ranks.iter().copied().max().unwrap_or(0);
+    for r in 0..=rank_max {
+        let mut group: Vec<usize> = (0..n).filter(|&u| ranks[u] == r).collect();
+        if group.len() < 3 {
+            continue;
+        }
+        group.sort_by(|&a, &b| {
+            cross_start(&next[a], vertical)
+                .total_cmp(&cross_start(&next[b], vertical))
+                .then_with(|| a.cmp(&b))
+        });
+        let first_start = cross_start(&next[group[0]], vertical);
+        let last_end = cross_end(&next[*group.last().unwrap()], vertical);
+        let widths: f64 = group
+            .iter()
+            .map(|&u| cross_extent(&next[u], vertical))
+            .sum();
+        let gap = ((last_end - first_start - widths) / (group.len() - 1) as f64).max(NODE_GAP);
+        let mut cursor = first_start;
+        let mut candidate = next.clone();
+        for &u in &group {
+            let w = cross_extent(&candidate[u], vertical);
+            set_cross_center(&mut candidate[u], vertical, cursor + w / 2.0);
+            cursor += w + gap;
+        }
+        if boxes_valid_in_order(&next, &candidate, ranks, vertical) {
+            next = candidate;
+        }
+    }
+    next
+}
+
+/// Snap near-aligned cross coordinates within a small tolerance (clusters of
+/// cross centres up to `POLISH_SNAP_TOLERANCE` apart collapse to their mean).
+fn polish_snap_alignment(boxes: &[Rect], ranks: &[usize], vertical: bool) -> Vec<Rect> {
+    let mut next = boxes.to_vec();
+    let n = next.len();
+    if n < 2 {
+        return next;
+    }
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| {
+        cross_center(&next[a], vertical)
+            .total_cmp(&cross_center(&next[b], vertical))
+            .then_with(|| a.cmp(&b))
+    });
+    let mut i = 0usize;
+    while i < order.len() {
+        let mut j = i + 1;
+        while j < order.len()
+            && cross_center(&next[order[j]], vertical) - cross_center(&next[order[j - 1]], vertical)
+                <= POLISH_SNAP_TOLERANCE + EPS
+        {
+            j += 1;
+        }
+        if j - i >= 2 {
+            let sum: f64 = order[i..j]
+                .iter()
+                .map(|&u| cross_center(&next[u], vertical))
+                .sum();
+            let target = sum / (j - i) as f64;
+            let mut candidate = next.clone();
+            let mut moved = false;
+            for &u in &order[i..j] {
+                if (cross_center(&candidate[u], vertical) - target).abs() > EPS {
+                    set_cross_center(&mut candidate[u], vertical, target);
+                    moved = true;
+                }
+            }
+            if moved && boxes_valid_in_order(&next, &candidate, ranks, vertical) {
+                next = candidate;
+            }
+        }
+        i = j;
+    }
+    next
+}
+
+/// Probe simple mirror-symmetric sibling subtrees: siblings whose node sizes
+/// and descendant subtrees match pairwise are laid out with equal edge gaps
+/// mirrored around the parent's perpendicular axis.
+fn polish_symmetry_probe(
+    boxes: &[Rect],
+    edges: &[EdgeSpec],
+    ranks: &[usize],
+    vertical: bool,
+) -> Vec<Rect> {
+    let mut next = boxes.to_vec();
+    let n = next.len();
+    if n == 0 {
+        return next;
+    }
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for edge in edges {
+        if edge.u == edge.v {
+            continue;
+        }
+        if ranks[edge.v] == ranks[edge.u] + 1 && !children[edge.u].contains(&edge.v) {
+            children[edge.u].push(edge.v);
+        }
+    }
+    // Bottom-up subtree signatures: node dimensions + ordered-multiset of
+    // child signature ids.
+    let mut sig = vec![0usize; n];
+    let mut sig_keys: Vec<(i64, i64, Vec<usize>)> = Vec::new();
+    let max_rank = ranks.iter().copied().max().unwrap_or(0);
+    for r in (0..=max_rank).rev() {
+        let mut rank_nodes: Vec<usize> = (0..n).filter(|&u| ranks[u] == r).collect();
+        rank_nodes.sort_unstable();
+        for u in rank_nodes {
+            let mut kid_sigs: Vec<usize> = children[u].iter().map(|&v| sig[v]).collect();
+            kid_sigs.sort_unstable();
+            let key = (
+                (next[u].w * 1000.0).round() as i64,
+                (next[u].h * 1000.0).round() as i64,
+                kid_sigs,
+            );
+            let id = sig_keys.iter().position(|k| *k == key).unwrap_or_else(|| {
+                sig_keys.push(key.clone());
+                sig_keys.len() - 1
+            });
+            sig[u] = id;
+        }
+    }
+    for u in 0..n {
+        let kids = &children[u];
+        if kids.len() < 2 {
+            continue;
+        }
+        let mut ordered = kids.clone();
+        ordered.sort_by(|&a, &b| {
+            cross_start(&next[a], vertical)
+                .total_cmp(&cross_start(&next[b], vertical))
+                .then_with(|| a.cmp(&b))
+        });
+        let k = ordered.len();
+        let symmetric = (0..k / 2).all(|i| {
+            let a = ordered[i];
+            let b = ordered[k - 1 - i];
+            sig[a] == sig[b]
+                && (next[a].w - next[b].w).abs() <= EPS
+                && (next[a].h - next[b].h).abs() <= EPS
+        });
+        if !symmetric {
+            continue;
+        }
+        let axis = cross_center(&next[u], vertical);
+        let first_start = cross_start(&next[ordered[0]], vertical);
+        let last_end = cross_end(&next[ordered[k - 1]], vertical);
+        let widths: f64 = ordered
+            .iter()
+            .map(|&v| cross_extent(&next[v], vertical))
+            .sum();
+        let gap = ((last_end - first_start - widths) / (k - 1) as f64).max(NODE_GAP);
+        let total = widths + gap * (k - 1) as f64;
+        let mut cursor = axis - total / 2.0;
+        let mut candidate = next.clone();
+        for &v in &ordered {
+            let w = cross_extent(&candidate[v], vertical);
+            set_cross_center(&mut candidate[v], vertical, cursor + w / 2.0);
+            cursor += w + gap;
+        }
+        if boxes_valid_in_order(&next, &candidate, ranks, vertical) {
+            next = candidate;
+        }
+    }
+    next
+}
+
+fn consider_polish_candidate(
+    current: &mut Vec<Rect>,
+    best: &mut Candidate,
+    candidate: Vec<Rect>,
+    edges: &[EdgeSpec],
+    direction: Direction,
+    ranks: &[usize],
+    vertical: bool,
+) {
+    if candidate.len() != current.len() || !boxes_changed(current, &candidate) {
+        return;
+    }
+    if !boxes_valid_in_order(current, &candidate, ranks, vertical) {
+        return;
+    }
+    let scored = finish_candidate(candidate.clone(), edges, direction);
+    if compare_scores(&scored.score, &best.score) != Ordering::Greater {
+        *current = candidate;
+        *best = scored;
+    }
+}
+
+/// Deterministic per-seed geometry polish chain.  Runs after P1 placement
+/// optimization, before final routing/scoring, and accepts each pass only when
+/// the candidate score does not worsen (otherwise rolls back to the best
+/// snapshot kept so far).
+fn polish_geometry(
+    boxes: &[Rect],
+    edges: &[EdgeSpec],
+    direction: Direction,
+    ranks: &[usize],
+) -> Candidate {
+    let vertical = direction.vertical();
+    let mut current = boxes.to_vec();
+    let mut best = finish_candidate(current.clone(), edges, direction);
+    let passes: [fn(&[Rect], &[EdgeSpec], &[usize], bool) -> Vec<Rect>; 7] = [
+        |b, _e, r, v| polish_gap_normalization(b, r, v),
+        |b, _e, r, v| polish_parallel_bands(b, r, v),
+        polish_symmetry_probe,
+        |b, _e, r, v| polish_equidistance(b, r, v),
+        polish_axis_alignment,
+        |b, _e, r, v| polish_snap_alignment(b, r, v),
+        |b, _e, r, v| polish_gap_normalization(b, r, v),
+    ];
+    for pass in passes {
+        let candidate = pass(&current, edges, ranks, vertical);
+        consider_polish_candidate(
+            &mut current,
+            &mut best,
+            candidate,
+            edges,
+            direction,
+            ranks,
+            vertical,
+        );
+    }
+    best
 }
 
 fn derive_stream_seed(seed: i64, tag: u64) -> i64 {
@@ -1786,6 +2354,26 @@ impl Side {
             Side::Top | Side::Bottom => 1,
         }
     }
+    fn along_start(self, r: &Rect) -> f64 {
+        match self {
+            Side::Top | Side::Bottom => r.x,
+            Side::Left | Side::Right => r.y,
+        }
+    }
+    fn along_len(self, r: &Rect) -> f64 {
+        match self {
+            Side::Top | Side::Bottom => r.w,
+            Side::Left | Side::Right => r.h,
+        }
+    }
+    fn point_at(self, r: &Rect, along: f64) -> Pt {
+        match self {
+            Side::Top => (along, r.y),
+            Side::Right => (r.right(), along),
+            Side::Bottom => (along, r.bottom()),
+            Side::Left => (r.x, along),
+        }
+    }
 }
 
 fn facing_sides(a: &Rect, b: &Rect, direction: Direction) -> (Side, Side) {
@@ -1821,15 +2409,144 @@ fn facing_sides(a: &Rect, b: &Rect, direction: Direction) -> (Side, Side) {
     }
 }
 
-fn route_edge(boxes: &[Rect], edge: &EdgeSpec, direction: Direction, turn_cost: f64) -> Vec<Pt> {
+#[derive(Clone, Copy)]
+struct EdgePort {
+    src_side: Side,
+    dst_side: Side,
+    src_port: Pt,
+    dst_port: Pt,
+}
+
+/// Prescale multi-edge port spreading following TALA's side spacing rule:
+/// `(edgesPerSide + 1) * SideEdgeSpacing` target length with ports pitched at
+/// `SideEdgeSpacing` (40pt), constrained to the measured node side and keeping
+/// `MinPortClearance` (20pt) corner clearance whenever the side allows it.
+fn port_offsets(side_len: f64, count: usize) -> Vec<f64> {
+    if count == 0 {
+        return Vec::new();
+    }
+    if count == 1 {
+        return vec![side_len / 2.0];
+    }
+    let available = side_len - 2.0 * MIN_PORT_CLEARANCE;
+    if available > EPS {
+        let pitch = (available / (count - 1) as f64).min(SIDE_EDGE_SPACING);
+        let span = pitch * (count - 1) as f64;
+        let start = (side_len - span) / 2.0;
+        (0..count).map(|i| start + pitch * i as f64).collect()
+    } else {
+        // Side shorter than two MinPortClearance margins: compress evenly
+        // with equal corner margins so every port stays distinct and inset.
+        (1..=count)
+            .map(|i| side_len * i as f64 / (count + 1) as f64)
+            .collect()
+    }
+}
+
+fn assign_edge_ports(boxes: &[Rect], edges: &[EdgeSpec], direction: Direction) -> Vec<EdgePort> {
+    let mut ports = vec![
+        EdgePort {
+            src_side: Side::Bottom,
+            dst_side: Side::Top,
+            src_port: (0.0, 0.0),
+            dst_port: (0.0, 0.0),
+        };
+        edges.len()
+    ];
+    #[derive(Clone, Copy)]
+    struct Slot {
+        edge: usize,
+        is_src: bool,
+        other: usize,
+        side: Side,
+    }
+    let mut groups: BTreeMap<(usize, u8), Vec<Slot>> = BTreeMap::new();
+    for (ei, edge) in edges.iter().enumerate() {
+        if edge.u == edge.v {
+            continue;
+        }
+        let (src_side, dst_side) = facing_sides(&boxes[edge.u], &boxes[edge.v], direction);
+        ports[ei] = EdgePort {
+            src_side,
+            dst_side,
+            src_port: src_side.point(&boxes[edge.u]),
+            dst_port: dst_side.point(&boxes[edge.v]),
+        };
+        let side_key = |s: Side| -> u8 {
+            match s {
+                Side::Top => 0,
+                Side::Right => 1,
+                Side::Bottom => 2,
+                Side::Left => 3,
+            }
+        };
+        groups
+            .entry((edge.u, side_key(src_side)))
+            .or_default()
+            .push(Slot {
+                edge: ei,
+                is_src: true,
+                other: edge.v,
+                side: src_side,
+            });
+        groups
+            .entry((edge.v, side_key(dst_side)))
+            .or_default()
+            .push(Slot {
+                edge: ei,
+                is_src: false,
+                other: edge.u,
+                side: dst_side,
+            });
+    }
+    for ((node, _), mut slots) in groups {
+        let side = slots[0].side;
+        let node_box = &boxes[node];
+        slots.sort_by(|a, b| {
+            let oa = &boxes[a.other];
+            let ob = &boxes[b.other];
+            let ca = match side {
+                Side::Top | Side::Bottom => oa.cx(),
+                Side::Left | Side::Right => oa.cy(),
+            };
+            let cb = match side {
+                Side::Top | Side::Bottom => ob.cx(),
+                Side::Left | Side::Right => ob.cy(),
+            };
+            ca.total_cmp(&cb)
+                .then_with(|| a.other.cmp(&b.other))
+                .then_with(|| a.edge.cmp(&b.edge))
+                .then_with(|| a.is_src.cmp(&b.is_src))
+        });
+        let offsets = port_offsets(side.along_len(node_box), slots.len());
+        let base = side.along_start(node_box);
+        for (slot, off) in slots.iter().zip(offsets) {
+            let p = side.point_at(node_box, base + off);
+            if slot.is_src {
+                ports[slot.edge].src_port = p;
+            } else {
+                ports[slot.edge].dst_port = p;
+            }
+        }
+    }
+    ports
+}
+
+fn route_edge(
+    boxes: &[Rect],
+    edge: &EdgeSpec,
+    ports: &EdgePort,
+    direction: Direction,
+    turn_cost: f64,
+) -> Vec<Pt> {
     let src = &boxes[edge.u];
-    let dst = &boxes[edge.v];
     if edge.u == edge.v {
         return simplify_polyline(self_loop_route(src));
     }
-    let (src_side, dst_side) = facing_sides(src, dst, direction);
-    let port_s = src_side.point(src);
-    let port_t = dst_side.point(dst);
+    let src_side = ports.src_side;
+    let dst_side = ports.dst_side;
+    let port_s = ports.src_port;
+    let port_t = ports.dst_port;
     let normal_s = src_side.normal();
     let normal_t = dst_side.normal();
     let stub = MIN_PORT_CLEARANCE;

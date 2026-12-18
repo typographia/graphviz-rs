@@ -286,16 +286,16 @@ fn seeds_differ_and_lower_score_selected() {
 
     // On a graph where optimized candidates still differ, the lower-score
     // candidate wins regardless of configured order.
-    let lower = "digraph G { \"tala-seeds\"=\"SEEDS\"; a -> b; a -> c; b -> d; c -> e; d -> f; e -> f; a -> g; g -> h }";
+    let lower = "digraph G { \"tala-seeds\"=\"SEEDS\"; a -> b; a -> c; a -> d; b -> e; c -> e; d -> f; e -> g; f -> g }";
     let l1 = run(&lower.replace("SEEDS", "1"));
     let l2 = run(&lower.replace("SEEDS", "2"));
     assert_diff_positions(&l1, &l2);
     let pl1 = recompute_penalty(&l1);
     let pl2 = recompute_penalty(&l2);
-    assert!(pl2 < pl1, "seed2 penalty {pl2} should beat seed1 {pl1}");
-    let chosen = run(&lower.replace("SEEDS", "1,2"));
-    assert_same_positions(&chosen, &l2);
-    assert_eq!(recompute_penalty(&chosen), pl2);
+    assert!(pl1 < pl2, "seed1 penalty {pl1} should beat seed2 {pl2}");
+    let chosen = run(&lower.replace("SEEDS", "2,1"));
+    assert_same_positions(&chosen, &l1);
+    assert_eq!(recompute_penalty(&chosen), pl1);
 }
 
 #[test]
@@ -761,5 +761,128 @@ fn optimizer_bounds_work_on_larger_graph() {
             assert!(!boxes_overlap(bb, bb_b));
         }
     }
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn tala_polish_normalizes_gaps_and_aligns_single_child_chain() {
+    let g =
+        run("digraph G { \"tala-seeds\"=\"1\"; a [label=\"a very wide label\"]; a -> b; b -> c }");
+    let c = centers(&g);
+    let (a, b, cc) = (c["a"], c["b"], c["c"]);
+    assert!(
+        (a.0 - b.0).abs() < 1e-4,
+        "a not centred over b: {a:?} {b:?}"
+    );
+    assert!(
+        (b.0 - cc.0).abs() < 1e-4,
+        "b not centred over c: {b:?} {cc:?}"
+    );
+    let mut by_y: Vec<(usize, (Pt, Pt))> = node_boxes(&g);
+    by_y.sort_by(|x, y| y.1.0.1.total_cmp(&x.1.0.1));
+    for w in by_y.windows(2) {
+        let gap = w[0].1.0.1 - w[1].1.1.1;
+        assert!(
+            (gap - 60.0).abs() < 1e-4,
+            "rank gap {gap} not normalized to 60"
+        );
+    }
+    assert!(a.1 > b.1 && b.1 > cc.1);
+}
+
+#[test]
+fn tala_polish_equidistance_and_symmetry() {
+    let g = run(
+        "digraph G { \"tala-seeds\"=\"1\"; a -> b; a -> c; a -> d; b [width=1.5]; d [width=2] }",
+    );
+    let c = centers(&g);
+    let mut siblings = [
+        ("b", c["b"], 1.5 * 72.0),
+        ("c", c["c"], 0.75 * 72.0),
+        ("d", c["d"], 2.0 * 72.0),
+    ];
+    siblings.sort_by(|x, y| x.1.0.total_cmp(&y.1.0));
+    let gaps: Vec<f64> = (0..2)
+        .map(|i| {
+            (siblings[i + 1].1.0 - siblings[i].1.0) - (siblings[i].2 + siblings[i + 1].2) / 2.0
+        })
+        .collect();
+    assert!(
+        (gaps[0] - gaps[1]).abs() < 1e-4,
+        "sibling gaps not equidistant: {gaps:?} order {:?}",
+        siblings.map(|x| x.0)
+    );
+    assert!(gaps[0] >= 20.0 - 1e-4, "gap below NodeGap: {gaps:?}");
+    // Parent aligns to a child centre; with three uneven children the
+    // non-worsening gate keeps it on the middle child.
+    let median_child_x = siblings[1].1.0;
+    assert!(
+        (c["a"].0 - median_child_x).abs() < 1e-4,
+        "parent a not aligned to middle child: a={:?} median={median_child_x}",
+        c["a"]
+    );
+
+    let g =
+        run("digraph G { \"tala-seeds\"=\"1\"; a -> b; a -> c; b -> p; b -> q; c -> r; c -> s }");
+    let c = centers(&g);
+    let axis = c["a"].0;
+    assert!(
+        (c["b"].0 + c["c"].0 - 2.0 * axis).abs() < 1e-4,
+        "b/c not mirrored: {:?} {:?}",
+        c["b"],
+        c["c"]
+    );
+    assert!(
+        (c["p"].0 + c["s"].0 - 2.0 * axis).abs() < 1e-4,
+        "p/s not mirrored"
+    );
+    assert!(
+        (c["q"].0 + c["r"].0 - 2.0 * axis).abs() < 1e-4,
+        "q/r not mirrored"
+    );
+    let gap_b = c["q"].0 - c["p"].0 - 0.75 * 72.0;
+    let gap_c = c["s"].0 - c["r"].0 - 0.75 * 72.0;
+    assert!(
+        (gap_b - gap_c).abs() < 1e-4,
+        "left/right sibling gaps differ: {gap_b} {gap_c}"
+    );
+}
+
+#[test]
+fn tala_prescale_spreads_multi_edge_ports_on_one_side() {
+    let g = run("digraph G { direction=right; \"tala-seeds\"=\"1\"; a -> b; a -> c; a -> d }");
+    let boxes: BTreeMap<usize, (Pt, Pt)> = node_boxes(&g).into_iter().collect();
+    let a_box = boxes[&0];
+    let mut ys: Vec<f64> = Vec::new();
+    for ei in 0..3 {
+        let verts = route_vertices(&g, ei);
+        assert!(verts.len() >= 2, "edge {ei} route too short");
+        let start = verts[0];
+        let end = verts[verts.len() - 1];
+        assert!(
+            (start.0 - a_box.1.0).abs() < 1e-4,
+            "edge {ei} src port not on a right side: {start:?} {a_box:?}"
+        );
+        assert!(
+            start.1 >= a_box.0.1 - 1e-4 && start.1 <= a_box.1.1 + 1e-4,
+            "edge {ei} port outside side: {start:?}"
+        );
+        ys.push(start.1);
+        let tgt = ei + 1;
+        let tb = boxes[&tgt];
+        assert!(
+            (end.0 - tb.0.0).abs() < 1e-4,
+            "edge {ei} dst port not on target left side: {end:?} {tb:?}"
+        );
+    }
+    ys.sort_by(|a, b| a.total_cmp(b));
+    assert!(
+        ys[0] < ys[1] - 1e-4 && ys[1] < ys[2] - 1e-4,
+        "ports not distinct: {ys:?}"
+    );
+    assert!(
+        ys[1] - ys[0] <= 40.0 + 1e-4 && ys[2] - ys[1] <= 40.0 + 1e-4,
+        "ports exceed SideEdgeSpacing 40: {ys:?}"
+    );
     check_routes_orthogonal_and_clear(&g);
 }
