@@ -999,3 +999,35 @@ fn extended_kinds_semantic_details() {
     assert_eq!(ops_named(&zops, "diagram.node").len(), 2);
     assert_eq!(ops_named(&zops, "diagram.edge").len(), 1);
 }
+
+#[test]
+fn generated_header_parser_drives_classification_and_preserves_rest() {
+    use graphviz::mermaid_syntax::{header_keywords, parse_header};
+
+    assert_eq!(header_keywords().len(), 31);
+    let module = parse("  FLOWCHART LR\n  A --> B\n");
+    let ops = all_ops(&module);
+    let payload = extension_payload(&ops);
+    assert_eq!(payload.get("kind"), Some(&Attr::str("flowchart")));
+    assert_eq!(payload.get("header_rest"), Some(&Attr::str("LR")));
+    assert_eq!(ops_named(&ops, "diagram.edge").len(), 1);
+
+    let parsed = parse_header("C4Container title Banking").expect("generated header parse");
+    assert_eq!(parsed.keyword_rule, "C4");
+    assert_eq!(parsed.rest, "title Banking");
+
+    for bad in ["bogus", "flowchartX TD", "classDiagramFoo"] {
+        let err = parse_mermaid_to_module(&format!("{bad}\nA --> B"))
+            .expect_err("unsupported header must fail with a span");
+        let span = err.span.expect("header error span");
+        assert_eq!((span.line, span.column), (1, 1), "{bad}");
+        assert!(
+            err.message.contains("unrecognized Mermaid diagram header"),
+            "{bad}: {}",
+            err.message
+        );
+    }
+    let err = parse_header("flowchartX TD").expect_err("mutated header fails generated parser");
+    assert_eq!(err.column, 1);
+    assert!(!err.expected.is_empty());
+}

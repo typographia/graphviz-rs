@@ -712,58 +712,42 @@ fn prepare_lines(source: &str) -> Result<(Vec<PrepLine>, String), FrontendError>
     Ok((lines, raw_body))
 }
 
+fn kind_from_header_rule(rule: &str) -> Option<MermaidKind> {
+    match rule {
+        "Requirement" => Some(MermaidKind::Requirement),
+        "Quadrant" => Some(MermaidKind::Quadrant),
+        "Sequence" => Some(MermaidKind::Sequence),
+        "State" => Some(MermaidKind::State),
+        "Class" => Some(MermaidKind::Class),
+        "Er" => Some(MermaidKind::Er),
+        "C4" => Some(MermaidKind::C4),
+        "Architecture" => Some(MermaidKind::Architecture),
+        "XYChart" => Some(MermaidKind::XYChart),
+        "Treemap" => Some(MermaidKind::Treemap),
+        "Flowchart" => Some(MermaidKind::Flowchart),
+        "GitGraph" => Some(MermaidKind::GitGraph),
+        "Sankey" => Some(MermaidKind::Sankey),
+        "Mindmap" => Some(MermaidKind::Mindmap),
+        "Timeline" => Some(MermaidKind::Timeline),
+        "Journey" => Some(MermaidKind::Journey),
+        "ZenUml" => Some(MermaidKind::ZenUml),
+        "Packet" => Some(MermaidKind::Packet),
+        "Kanban" => Some(MermaidKind::Kanban),
+        "Radar" => Some(MermaidKind::Radar),
+        "Gantt" => Some(MermaidKind::Gantt),
+        "Block" => Some(MermaidKind::Block),
+        "Pie" => Some(MermaidKind::Pie),
+        _ => None,
+    }
+}
+
+/// Classify a Mermaid header with the grammar-generated header parser
+/// (`tools/parser-gen/grammars/mermaid.gram` -> `mermaid_syntax_gen.rs`);
+/// only the semantic rule-to-kind lowering stays hand-written here.
 fn classify_header(text: &str) -> Option<(MermaidKind, String)> {
-    let text = text.trim();
-    if text.is_empty() {
-        return None;
-    }
-    let lower = text.to_ascii_lowercase();
-    const TABLE: &[(&str, MermaidKind)] = &[
-        ("requirementdiagram", MermaidKind::Requirement),
-        ("quadrantchart", MermaidKind::Quadrant),
-        ("sequencediagram", MermaidKind::Sequence),
-        ("statediagram", MermaidKind::State),
-        ("classdiagram", MermaidKind::Class),
-        ("erdiagram", MermaidKind::Er),
-        ("c4context", MermaidKind::C4),
-        ("c4container", MermaidKind::C4),
-        ("c4component", MermaidKind::C4),
-        ("c4dynamic", MermaidKind::C4),
-        ("c4deployment", MermaidKind::C4),
-        ("c4", MermaidKind::C4),
-        ("architecture", MermaidKind::Architecture),
-        ("xychart", MermaidKind::XYChart),
-        ("treemap", MermaidKind::Treemap),
-        ("flowchart", MermaidKind::Flowchart),
-        ("graph", MermaidKind::Flowchart),
-        ("gitgraph", MermaidKind::GitGraph),
-        ("sankey", MermaidKind::Sankey),
-        ("mindmap", MermaidKind::Mindmap),
-        ("timeline", MermaidKind::Timeline),
-        ("journey", MermaidKind::Journey),
-        ("zenuml", MermaidKind::ZenUml),
-        ("packet", MermaidKind::Packet),
-        ("kanban", MermaidKind::Kanban),
-        ("radar", MermaidKind::Radar),
-        ("gantt", MermaidKind::Gantt),
-        ("block", MermaidKind::Block),
-        ("class", MermaidKind::Class),
-        ("state", MermaidKind::State),
-        ("pie", MermaidKind::Pie),
-    ];
-    for &(kw, kind) in TABLE {
-        if let Some(rest) = lower.strip_prefix(kw) {
-            let boundary = rest
-                .chars()
-                .next()
-                .is_none_or(|c| !c.is_ascii_alphanumeric());
-            if boundary {
-                let rest_orig = text.get(kw.len()..).unwrap_or("").trim().to_string();
-                return Some((kind, rest_orig));
-            }
-        }
-    }
-    None
+    let parsed = crate::mermaid_syntax::parse_header(text).ok()?;
+    let kind = kind_from_header_rule(parsed.keyword_rule)?;
+    Some((kind, parsed.rest))
 }
 
 pub(crate) fn strip_keyword<'a>(text: &'a str, kw: &str) -> Option<&'a str> {
