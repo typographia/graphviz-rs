@@ -100,6 +100,9 @@ full = [
 # `--without-libz` build: the device disappears from both lists and
 # `-Tsvgz` is rejected exactly as C rejects it.
 svgz = ["dep:flate2"]
+# Opt-in Mermaid text2ir frontend (G-T2I-04): zero extra dependencies,
+# never in default/full; enables `graphviz::frontends::mermaid`.
+text-mermaid = []
 # Opt-in allocation accounting for the `dot` binary (counting global
 # allocator from the shared toolbox; see src/bin/dot.rs).  Profiling-only:
 # never in default features, so shipped lib/wasm artifacts are untouched.

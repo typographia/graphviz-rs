@@ -11,12 +11,16 @@ pub mod cli;
 pub mod common;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-edgepaint"))]
 pub mod edgepaint;
+#[cfg(feature = "text-mermaid")]
+pub mod frontends;
 mod gts;
 pub mod gvc;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-gvmap"))]
 pub mod gvmap;
 pub mod ir_frontend;
 pub mod ir_pipeline;
+#[cfg(feature = "text-mermaid")]
+pub use frontends::{MermaidFrontend, register_mermaid_frontend};
 pub mod layout;
 pub(crate) mod plugins;
 pub mod render;

@@ -44,6 +44,23 @@ cargo check -q -p graphviz-rs --no-default-features --features core,layout-neato
 # All opt-in engines together (without default full).
 ALL_OPT_IN="core,layout-dot,layout-neato,layout-fdp,layout-sfdp,layout-twopi,layout-circo,layout-osage,layout-patchwork,layout-force,layout-tree,layout-structured,layout-layered,layout-elk-layered,layout-dagre,layout-elk-pack,layout-elk-graph,layout-tala,layout-sequence2,layout-d2-ports,layout-near,layout-stress-extra,layout-tree-extra,layout-treemap-extra,layout-fm3"
 cargo check -q -p graphviz-rs --no-default-features --features "$ALL_OPT_IN"
+# Opt-in text2ir frontend features (library-only, zero extra deps) build on
+# core alone and stay out of default/full; default wasm/core lists unchanged.
+cargo check -q -p graphviz-rs --no-default-features --features core,text-mermaid
+python3 - <<'PY'
+import json, subprocess, sys
+meta = json.loads(subprocess.check_output(['cargo', 'metadata', '--no-deps', '--format-version', '1']))
+pkg = next(p for p in meta['packages'] if p['name'] == 'graphviz-rs')
+features = pkg['features']
+full = set(features.get('full', []))
+default = set(features.get('default', []))
+if 'text-mermaid' not in features:
+    sys.exit('feature-matrix: text-mermaid feature missing')
+leaked = sorted({'text-mermaid'} & (full | default))
+if leaked:
+    sys.exit(f'opt-in text feature leaked into default/full: {leaked}')
+print('feature-matrix: opt-in text-mermaid core-only, excluded from default/full')
+PY
 # Web core still builds without layout engines.
 cargo check -q -p graphviz-rs-web --no-default-features --features core
 # Default `full` and `default` must not pull in opt-in layout engines.

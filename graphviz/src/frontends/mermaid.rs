@@ -1,0 +1,1442 @@
+//! Mermaid TextFrontend (id `mermaid`, alias `mmd`) — G-T2I-04.
+//!
+//! Source text (optionally wrapped in a ```mermaid / ```mmd Markdown fence
+//! and optional YAML frontmatter) is parsed into a verified Drawing IR
+//! `Module`:
+//! - one `diagram.document` (`kind="mermaid"`, `source_frontend="mermaid"`,
+//!   `canvas=1280x720 px`) whose body region holds, in deterministic order:
+//!   one `diagram.page`, explicit `diagram.cluster` groups, `diagram.node`
+//!   constructs in first-appearance order, `diagram.edge` constructs in source
+//!   order, semantic `diagram.chart` payloads for chart-like diagrams, and a
+//!   final `diagram.extension` (`kind="mermaid.<kind>"`) carrying the raw body,
+//!   directives and header metadata for lossless provenance.
+//! - all 23 Mermaid diagram kinds detected by the reference mmdr family are
+//!   recognized: flowchart/graph, classDiagram, stateDiagram(-v2),
+//!   sequenceDiagram, erDiagram, pie, mindmap, journey, timeline, gantt,
+//!   requirementDiagram, gitGraph, C4Context/Container/Component/Dynamic/
+//!   Deployment, sankey-beta, quadrantChart, zenuml, block-beta, packet-beta,
+//!   kanban, architecture-beta, radar-beta, treemap-beta, xychart-beta.
+//!   The five priority graph kinds and seven lightweight kinds produce
+//!   structured semantic nodes/edges/clusters/charts; the remaining kinds are
+//!   encoded as verified chart/node/extension IR (documented limitations in
+//!   each parser module).
+//! - constructs carry source spans: every op has `span` and a `provenance`
+//!   dict `{frontend:"mermaid", line, col}`; syntax failures return
+//!   `FrontendError` with line/column and never panic.
+//!
+//! Shared SVG preview: `render_preview_svg` materializes the parsed diagram's
+//! nodes/edges into a deterministic DrawIR/SceneIR (`draw.scene` + shapes +
+//! text + connectors) and renders it with `drawing_ir::render_svg`, exercising
+//! the shared rendering path (no Graphviz rich-SVG dependency).
+
+mod core_kinds;
+mod extra_kinds;
+
+use drawing_ir::{
+    Attr, FrontendError, FrontendOptions, FrontendRegistry, Module, Operation, Span, TextFrontend,
+    Type, ValueId, render_svg_str, verify_module,
+};
+use std::collections::BTreeMap;
+
+pub(crate) const FRONTEND_ID: &str = "mermaid";
+const PAGE_ID: &str = "page:0";
+const CANVAS_WIDTH: f64 = 1280.0;
+const CANVAS_HEIGHT: f64 = 720.0;
+
+/// The Mermaid text2ir frontend.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MermaidFrontend;
+
+impl TextFrontend for MermaidFrontend {
+    fn id(&self) -> &'static str {
+        FRONTEND_ID
+    }
+
+    fn aliases(&self) -> &'static [&'static str] {
+        &["mmd"]
+    }
+
+    fn dialect(&self) -> &'static str {
+        "diagram"
+    }
+
+    fn parse(&self, source: &str, _options: &FrontendOptions) -> Result<Module, FrontendError> {
+        let (lines, raw_body) = prepare_lines(source)?;
+        let Some(header) = lines.first() else {
+            return Err(parse_error(1, 1, "empty Mermaid input"));
+        };
+        let Some((kind, rest)) = classify_header(&header.text) else {
+            return Err(parse_error(
+                header.no,
+                header.col,
+                format!("unrecognized Mermaid diagram header '{}'", header.text),
+            ));
+        };
+        let mut diagram = SemanticDiagram::new(kind, header.no, header.col, rest.clone());
+        if kind == MermaidKind::Flowchart {
+            let first = rest.split_whitespace().next().unwrap_or("");
+            if matches!(
+                first.to_ascii_uppercase().as_str(),
+                "TD" | "TB" | "BT" | "RL" | "LR"
+            ) {
+                diagram.direction = Some(first.to_ascii_uppercase());
+            }
+        }
+        let body = &lines[1..];
+        match kind {
+            MermaidKind::Flowchart => core_kinds::parse_flowchart(&mut diagram, body)?,
+            MermaidKind::Class => core_kinds::parse_class(&mut diagram, body)?,
+            MermaidKind::State => core_kinds::parse_state(&mut diagram, body)?,
+            MermaidKind::Sequence => core_kinds::parse_sequence(&mut diagram, body)?,
+            MermaidKind::Er => core_kinds::parse_er(&mut diagram, body)?,
+            MermaidKind::Pie
+            | MermaidKind::Gantt
+            | MermaidKind::Timeline
+            | MermaidKind::Mindmap
+            | MermaidKind::Journey
+            | MermaidKind::GitGraph
+            | MermaidKind::Requirement
+            | MermaidKind::C4
+            | MermaidKind::Sankey
+            | MermaidKind::Quadrant
+            | MermaidKind::ZenUml
+            | MermaidKind::Block
+            | MermaidKind::Packet
+            | MermaidKind::Kanban
+            | MermaidKind::Architecture
+            | MermaidKind::Radar
+            | MermaidKind::Treemap
+            | MermaidKind::XYChart => extra_kinds::parse_extra(&mut diagram, body)?,
+        }
+        let module = encode_diagram(&diagram, &raw_body)?;
+        verify_module(&module).map_err(|errors| {
+            let details = errors
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join("; ");
+            FrontendError::new(
+                FRONTEND_ID,
+                format!("mermaid frontend produced invalid Drawing IR: {details}"),
+            )
+        })?;
+        Ok(module)
+    }
+}
+
+/// Register the Mermaid frontend (canonical id `mermaid`, alias `mmd`).
+pub fn register_mermaid_frontend(registry: &mut FrontendRegistry) -> Result<(), FrontendError> {
+    registry.register(Box::new(MermaidFrontend))
+}
+
+/// Parse Mermaid source and return a verified Drawing IR module.
+pub fn parse_mermaid_to_module(source: &str) -> Result<Module, FrontendError> {
+    MermaidFrontend.parse(source, &FrontendOptions::default())
+}
+
+// ---------------------------------------------------------------------------
+// Shared document model
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MermaidKind {
+    Flowchart,
+    Class,
+    State,
+    Sequence,
+    Er,
+    Pie,
+    Mindmap,
+    Journey,
+    Timeline,
+    Gantt,
+    Requirement,
+    GitGraph,
+    C4,
+    Sankey,
+    Quadrant,
+    ZenUml,
+    Block,
+    Packet,
+    Kanban,
+    Architecture,
+    Radar,
+    Treemap,
+    XYChart,
+}
+
+impl MermaidKind {
+    pub(crate) fn canonical(self) -> &'static str {
+        match self {
+            MermaidKind::Flowchart => "flowchart",
+            MermaidKind::Class => "classDiagram",
+            MermaidKind::State => "stateDiagram",
+            MermaidKind::Sequence => "sequenceDiagram",
+            MermaidKind::Er => "erDiagram",
+            MermaidKind::Pie => "pie",
+            MermaidKind::Mindmap => "mindmap",
+            MermaidKind::Journey => "journey",
+            MermaidKind::Timeline => "timeline",
+            MermaidKind::Gantt => "gantt",
+            MermaidKind::Requirement => "requirementDiagram",
+            MermaidKind::GitGraph => "gitGraph",
+            MermaidKind::C4 => "C4Context",
+            MermaidKind::Sankey => "sankey-beta",
+            MermaidKind::Quadrant => "quadrantChart",
+            MermaidKind::ZenUml => "zenuml",
+            MermaidKind::Block => "block-beta",
+            MermaidKind::Packet => "packet-beta",
+            MermaidKind::Kanban => "kanban",
+            MermaidKind::Architecture => "architecture-beta",
+            MermaidKind::Radar => "radar-beta",
+            MermaidKind::Treemap => "treemap-beta",
+            MermaidKind::XYChart => "xychart-beta",
+        }
+    }
+
+    pub(crate) fn extension_token(self) -> &'static str {
+        match self {
+            MermaidKind::Flowchart => "flowchart",
+            MermaidKind::Class => "class",
+            MermaidKind::State => "state",
+            MermaidKind::Sequence => "sequence",
+            MermaidKind::Er => "er",
+            MermaidKind::Pie => "pie",
+            MermaidKind::Mindmap => "mindmap",
+            MermaidKind::Journey => "journey",
+            MermaidKind::Timeline => "timeline",
+            MermaidKind::Gantt => "gantt",
+            MermaidKind::Requirement => "requirement",
+            MermaidKind::GitGraph => "gitgraph",
+            MermaidKind::C4 => "c4",
+            MermaidKind::Sankey => "sankey",
+            MermaidKind::Quadrant => "quadrant",
+            MermaidKind::ZenUml => "zenuml",
+            MermaidKind::Block => "block",
+            MermaidKind::Packet => "packet",
+            MermaidKind::Kanban => "kanban",
+            MermaidKind::Architecture => "architecture",
+            MermaidKind::Radar => "radar",
+            MermaidKind::Treemap => "treemap",
+            MermaidKind::XYChart => "xychart",
+        }
+    }
+
+    pub(crate) fn default_element_kind(self) -> &'static str {
+        match self {
+            MermaidKind::Class => "class",
+            MermaidKind::State => "state",
+            MermaidKind::Sequence => "lifeline",
+            MermaidKind::Er => "entity",
+            MermaidKind::Requirement => "element",
+            MermaidKind::Packet => "packet",
+            MermaidKind::Architecture => "architecture",
+            _ => "task",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct PrepLine {
+    pub no: u32,
+    pub indent: usize,
+    pub col: u32,
+    pub text: String,
+}
+
+impl PrepLine {
+    pub(crate) fn col_at(&self, byte_idx: usize) -> u32 {
+        column_offset(self.col, &self.text, byte_idx)
+    }
+}
+
+pub(crate) fn column_offset(base_col: u32, text: &str, byte_idx: usize) -> u32 {
+    let prefix_len = text.get(..byte_idx).map(|s| s.chars().count()).unwrap_or(0);
+    base_col + prefix_len as u32
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct NodeSpec {
+    pub key: String,
+    pub label: String,
+    pub element_kind: String,
+    pub shape: Option<String>,
+    pub parent: Option<String>,
+    pub body: BTreeMap<String, Attr>,
+    pub extra_attrs: BTreeMap<String, Attr>,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ClusterSpec {
+    pub key: String,
+    pub label: Option<String>,
+    pub kind: String,
+    pub parent: Option<String>,
+    pub fragment_kind: Option<String>,
+    pub fragment_guards: Vec<String>,
+    pub body: BTreeMap<String, Attr>,
+    pub line: u32,
+    pub col: u32,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct EdgeSpec {
+    pub from: String,
+    pub to: String,
+    pub label: Option<String>,
+    pub edge_kind: String,
+    pub relation_kind: String,
+    pub source_port: Option<String>,
+    pub target_port: Option<String>,
+    pub style: Option<String>,
+    pub body: BTreeMap<String, Attr>,
+    pub extra_attrs: BTreeMap<String, Attr>,
+    pub line: u32,
+    pub col: u32,
+}
+
+impl EdgeSpec {
+    pub(crate) fn new(from: String, to: String, line: u32, col: u32) -> Self {
+        EdgeSpec {
+            from,
+            to,
+            label: None,
+            edge_kind: "directed".to_string(),
+            relation_kind: "association".to_string(),
+            source_port: None,
+            target_port: None,
+            style: None,
+            body: BTreeMap::new(),
+            extra_attrs: BTreeMap::new(),
+            line,
+            col,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum ExtraOp {
+    Chart {
+        chart_kind: String,
+        chart: Attr,
+        title: Option<String>,
+        style: Option<String>,
+        line: u32,
+        col: u32,
+    },
+}
+
+pub(crate) struct SemanticDiagram {
+    pub kind: MermaidKind,
+    pub title: Option<String>,
+    pub header_line: u32,
+    pub header_col: u32,
+    pub direction: Option<String>,
+    pub header_rest: String,
+    pub nodes: Vec<NodeSpec>,
+    pub node_index: BTreeMap<String, usize>,
+    pub clusters: Vec<ClusterSpec>,
+    pub cluster_index: BTreeMap<String, usize>,
+    pub edges: Vec<EdgeSpec>,
+    pub extras: Vec<ExtraOp>,
+    pub directives: Vec<String>,
+    pub metadata: BTreeMap<String, Attr>,
+}
+
+impl SemanticDiagram {
+    pub(crate) fn new(
+        kind: MermaidKind,
+        header_line: u32,
+        header_col: u32,
+        header_rest: String,
+    ) -> Self {
+        SemanticDiagram {
+            kind,
+            title: None,
+            header_line,
+            header_col,
+            direction: None,
+            header_rest,
+            nodes: Vec::new(),
+            node_index: BTreeMap::new(),
+            clusters: Vec::new(),
+            cluster_index: BTreeMap::new(),
+            edges: Vec::new(),
+            extras: Vec::new(),
+            directives: Vec::new(),
+            metadata: BTreeMap::new(),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn add_or_update_node(
+        &mut self,
+        key: &str,
+        label: Option<String>,
+        shape: Option<String>,
+        element_kind: Option<&str>,
+        parent: Option<&str>,
+        line: u32,
+        col: u32,
+    ) -> usize {
+        if let Some(&idx) = self.node_index.get(key) {
+            let node = &mut self.nodes[idx];
+            if let Some(label) = label
+                && !label.is_empty()
+            {
+                node.label = label;
+            }
+            if let Some(shape) = shape {
+                node.shape = Some(shape);
+            }
+            if let Some(kind) = element_kind {
+                node.element_kind = kind.to_string();
+            }
+            if let Some(parent) = parent {
+                node.parent = Some(parent.to_string());
+            }
+            return idx;
+        }
+        let idx = self.nodes.len();
+        let mut body = BTreeMap::new();
+        body.insert("mermaid_id".to_string(), Attr::str(key));
+        let node = NodeSpec {
+            key: key.to_string(),
+            label: label
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| key.to_string()),
+            element_kind: element_kind
+                .unwrap_or_else(|| self.kind.default_element_kind())
+                .to_string(),
+            shape,
+            parent: parent.map(str::to_string),
+            body,
+            extra_attrs: BTreeMap::new(),
+            line,
+            col,
+        };
+        self.nodes.push(node);
+        self.node_index.insert(key.to_string(), idx);
+        idx
+    }
+
+    pub(crate) fn ensure_node(&mut self, key: &str, line: u32, col: u32) -> usize {
+        self.add_or_update_node(key, None, None, None, None, line, col)
+    }
+
+    pub(crate) fn node_mut(&mut self, key: &str) -> Option<&mut NodeSpec> {
+        let &idx = self.node_index.get(key)?;
+        self.nodes.get_mut(idx)
+    }
+
+    pub(crate) fn add_or_update_cluster(
+        &mut self,
+        key: &str,
+        label: Option<String>,
+        kind: Option<&str>,
+        parent: Option<&str>,
+        line: u32,
+        col: u32,
+    ) -> usize {
+        if let Some(&idx) = self.cluster_index.get(key) {
+            let cluster = &mut self.clusters[idx];
+            if let Some(label) = label
+                && !label.is_empty()
+            {
+                cluster.label = Some(label);
+            }
+            if let Some(kind) = kind {
+                cluster.kind = kind.to_string();
+            }
+            if let Some(parent) = parent {
+                cluster.parent = Some(parent.to_string());
+            }
+            return idx;
+        }
+        let idx = self.clusters.len();
+        let mut body = BTreeMap::new();
+        body.insert("mermaid_id".to_string(), Attr::str(key));
+        let cluster = ClusterSpec {
+            key: key.to_string(),
+            label,
+            kind: kind.unwrap_or("group").to_string(),
+            parent: parent.map(str::to_string),
+            fragment_kind: None,
+            fragment_guards: Vec::new(),
+            body,
+            line,
+            col,
+        };
+        self.clusters.push(cluster);
+        self.cluster_index.insert(key.to_string(), idx);
+        idx
+    }
+
+    pub(crate) fn cluster_mut(&mut self, key: &str) -> Option<&mut ClusterSpec> {
+        let &idx = self.cluster_index.get(key)?;
+        self.clusters.get_mut(idx)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Parsing primitives / fencing / comments
+// ---------------------------------------------------------------------------
+
+pub(crate) fn parse_error(line: u32, col: u32, message: impl Into<String>) -> FrontendError {
+    FrontendError::at(
+        FRONTEND_ID,
+        message,
+        Span {
+            file: None,
+            line,
+            column: col,
+        },
+    )
+}
+
+pub(crate) fn line_error(
+    line: &PrepLine,
+    byte_idx: usize,
+    message: impl Into<String>,
+) -> FrontendError {
+    parse_error(line.no, line.col_at(byte_idx), message)
+}
+
+pub(crate) fn sub_error(
+    line: &PrepLine,
+    base_idx: usize,
+    rel_idx: usize,
+    message: impl Into<String>,
+) -> FrontendError {
+    parse_error(
+        line.no,
+        line.col_at(base_idx.saturating_add(rel_idx)),
+        message,
+    )
+}
+
+pub(crate) fn starts_quote(bytes: &[u8], i: usize) -> Option<u8> {
+    let b = bytes.get(i).copied()?;
+    if b == b'"' {
+        return Some(b);
+    }
+    if b == b'\'' && (i == 0 || !bytes[i - 1].is_ascii_alphanumeric()) {
+        return Some(b);
+    }
+    None
+}
+
+fn strip_comment(line: &str) -> &str {
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    let mut quote: Option<u8> = None;
+    let mut escape = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escape {
+            escape = false;
+            i += 1;
+            continue;
+        }
+        if let Some(q) = quote {
+            if b == b'\\' {
+                escape = true;
+            } else if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(q) = starts_quote(bytes, i) {
+            quote = Some(q);
+            i += 1;
+            continue;
+        }
+        if b == b'%' && i + 1 < bytes.len() && bytes[i + 1] == b'%' {
+            return line.get(..i).unwrap_or("");
+        }
+        i += 1;
+    }
+    line
+}
+
+fn leading_whitespace_chars(line: &str) -> usize {
+    line.chars().take_while(|c| c.is_whitespace()).count()
+}
+
+fn strip_indent_chars(line: &str, max_chars: usize) -> String {
+    if max_chars == 0 {
+        return line.to_string();
+    }
+    let mut count = 0;
+    let mut byte_idx = 0;
+    for (idx, ch) in line.char_indices() {
+        if count >= max_chars || !ch.is_whitespace() {
+            byte_idx = idx;
+            return line.get(byte_idx..).unwrap_or("").to_string();
+        }
+        count += 1;
+        byte_idx = idx + ch.len_utf8();
+    }
+    if count >= max_chars {
+        line.get(byte_idx..).unwrap_or("").to_string()
+    } else {
+        String::new()
+    }
+}
+
+fn prepare_lines(source: &str) -> Result<(Vec<PrepLine>, String), FrontendError> {
+    let src = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let mut numbered: Vec<(u32, String)> = src
+        .split('\n')
+        .enumerate()
+        .map(|(i, l)| {
+            (
+                (i + 1) as u32,
+                l.strip_suffix('\r').unwrap_or(l).to_string(),
+            )
+        })
+        .collect();
+    if numbered.is_empty() {
+        numbered.push((1, String::new()));
+    }
+
+    let first_nonblank = numbered
+        .iter()
+        .position(|(_, l)| !l.trim().is_empty())
+        .unwrap_or(0);
+    let first_line = numbered
+        .get(first_nonblank)
+        .map(|(_, l)| l.as_str())
+        .unwrap_or("");
+    let trimmed_first = first_line.trim_start();
+    let mut body_lines: Vec<(u32, String)> = Vec::new();
+    if trimmed_first.starts_with("```") || trimmed_first.starts_with("~~~") {
+        let fence_char = trimmed_first.chars().next().unwrap_or('`');
+        let run_len = trimmed_first
+            .chars()
+            .take_while(|&c| c == fence_char)
+            .count();
+        let info = trimmed_first
+            .get(run_len..)
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let language = info
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if language != "mermaid" && language != "mmd" {
+            let col = leading_whitespace_chars(first_line) as u32 + 1;
+            return Err(parse_error(
+                (first_nonblank + 1) as u32,
+                col,
+                format!("unsupported code fence language '{language}' (expected mermaid or mmd)"),
+            ));
+        }
+        let open_indent = leading_whitespace_chars(first_line);
+        let mut close_idx: Option<usize> = None;
+        for (idx, (_, line)) in numbered.iter().enumerate().skip(first_nonblank + 1) {
+            let t = line.trim();
+            if t.is_empty() {
+                continue;
+            }
+            let run = t.chars().take_while(|&c| c == fence_char).count();
+            let rest = t.get(run..).unwrap_or("").trim();
+            if run >= run_len && rest.is_empty() {
+                close_idx = Some(idx);
+                break;
+            }
+        }
+        let Some(close_idx) = close_idx else {
+            let col = leading_whitespace_chars(first_line) as u32 + 1;
+            return Err(parse_error(
+                (first_nonblank + 1) as u32,
+                col,
+                "unterminated mermaid code fence",
+            ));
+        };
+        for (no, line) in numbered.iter().take(close_idx).skip(first_nonblank + 1) {
+            body_lines.push((*no, strip_indent_chars(line, open_indent)));
+        }
+    } else {
+        body_lines = numbered;
+    }
+
+    let raw_body = body_lines
+        .iter()
+        .map(|(_, l)| l.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let mut lines = Vec::new();
+    let mut in_frontmatter = false;
+    let mut frontmatter_start: Option<(u32, u32)> = None;
+    let mut seen_code = false;
+    for (no, raw) in &body_lines {
+        let trimmed_raw = raw.trim();
+        if in_frontmatter {
+            if trimmed_raw == "---" {
+                in_frontmatter = false;
+            }
+            continue;
+        }
+        if !seen_code && trimmed_raw == "---" {
+            in_frontmatter = true;
+            frontmatter_start = Some((*no, leading_whitespace_chars(raw) as u32 + 1));
+            continue;
+        }
+        let cleaned = strip_comment(raw);
+        let cleaned = cleaned.trim_end();
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let indent = leading_whitespace_chars(cleaned);
+        let col = indent as u32 + 1;
+        lines.push(PrepLine {
+            no: *no,
+            indent,
+            col,
+            text: trimmed.to_string(),
+        });
+        seen_code = true;
+    }
+    if in_frontmatter {
+        let (no, col) = frontmatter_start.unwrap_or((1, 1));
+        return Err(parse_error(no, col, "unterminated YAML frontmatter"));
+    }
+    Ok((lines, raw_body))
+}
+
+fn classify_header(text: &str) -> Option<(MermaidKind, String)> {
+    let text = text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let lower = text.to_ascii_lowercase();
+    const TABLE: &[(&str, MermaidKind)] = &[
+        ("requirementdiagram", MermaidKind::Requirement),
+        ("quadrantchart", MermaidKind::Quadrant),
+        ("sequencediagram", MermaidKind::Sequence),
+        ("statediagram", MermaidKind::State),
+        ("classdiagram", MermaidKind::Class),
+        ("erdiagram", MermaidKind::Er),
+        ("c4context", MermaidKind::C4),
+        ("c4container", MermaidKind::C4),
+        ("c4component", MermaidKind::C4),
+        ("c4dynamic", MermaidKind::C4),
+        ("c4deployment", MermaidKind::C4),
+        ("c4", MermaidKind::C4),
+        ("architecture", MermaidKind::Architecture),
+        ("xychart", MermaidKind::XYChart),
+        ("treemap", MermaidKind::Treemap),
+        ("flowchart", MermaidKind::Flowchart),
+        ("graph", MermaidKind::Flowchart),
+        ("gitgraph", MermaidKind::GitGraph),
+        ("sankey", MermaidKind::Sankey),
+        ("mindmap", MermaidKind::Mindmap),
+        ("timeline", MermaidKind::Timeline),
+        ("journey", MermaidKind::Journey),
+        ("zenuml", MermaidKind::ZenUml),
+        ("packet", MermaidKind::Packet),
+        ("kanban", MermaidKind::Kanban),
+        ("radar", MermaidKind::Radar),
+        ("gantt", MermaidKind::Gantt),
+        ("block", MermaidKind::Block),
+        ("class", MermaidKind::Class),
+        ("state", MermaidKind::State),
+        ("pie", MermaidKind::Pie),
+    ];
+    for &(kw, kind) in TABLE {
+        if let Some(rest) = lower.strip_prefix(kw) {
+            let boundary = rest
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_ascii_alphanumeric());
+            if boundary {
+                let rest_orig = text.get(kw.len()..).unwrap_or("").trim().to_string();
+                return Some((kind, rest_orig));
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn strip_keyword<'a>(text: &'a str, kw: &str) -> Option<&'a str> {
+    let t = text.trim_start();
+    if t.len() < kw.len() {
+        return None;
+    }
+    let (head, rest) = t.split_at(kw.len());
+    if !head.eq_ignore_ascii_case(kw) {
+        return None;
+    }
+    if rest
+        .chars()
+        .next()
+        .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+    {
+        return None;
+    }
+    Some(rest.trim_start())
+}
+
+pub(crate) fn unquote(raw: &str) -> String {
+    let t = raw.trim();
+    let bytes = t.as_bytes();
+    if bytes.len() >= 2 {
+        let first = bytes[0];
+        let last = bytes[bytes.len() - 1];
+        if (first == b'"' && last == b'"')
+            || (first == b'\'' && last == b'\'')
+            || (first == b'`' && last == b'`')
+        {
+            let inner = t.get(1..t.len() - 1).unwrap_or("");
+            return inner.replace("\\\"", "\"").replace("\\'", "'");
+        }
+    }
+    t.to_string()
+}
+
+pub(crate) fn find_seq_outside_quotes(s: &str, from: usize, seq: &str) -> Option<usize> {
+    let bytes = s.as_bytes();
+    let seqb = seq.as_bytes();
+    if seqb.is_empty() || from >= bytes.len() {
+        return None;
+    }
+    let mut i = from;
+    let mut quote: Option<u8> = None;
+    let mut escape = false;
+    while i + seqb.len() <= bytes.len() {
+        let b = bytes[i];
+        if escape {
+            escape = false;
+            i += 1;
+            continue;
+        }
+        if let Some(q) = quote {
+            if b == b'\\' {
+                escape = true;
+            } else if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(q) = starts_quote(bytes, i) {
+            quote = Some(q);
+            i += 1;
+            continue;
+        }
+        if bytes.get(i..i + seqb.len()) == Some(seqb) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+pub(crate) fn find_char_outside_quotes(s: &str, from: usize, ch: char) -> Option<usize> {
+    find_seq_outside_quotes(s, from, &ch.to_string())
+}
+
+pub(crate) fn split_top_level<'a>(s: &'a str, delim: char) -> Vec<(usize, &'a str)> {
+    let mut out = Vec::new();
+    let bytes = s.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut escape = false;
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escape {
+            escape = false;
+            i += 1;
+            continue;
+        }
+        if let Some(q) = quote {
+            if b == b'\\' {
+                escape = true;
+            } else if b == q {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if let Some(q) = starts_quote(bytes, i) {
+            quote = Some(q);
+            i += 1;
+            continue;
+        }
+        match b {
+            b'[' | b'(' | b'{' => depth += 1,
+            b']' | b')' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 && b == delim as u8 {
+            out.push((start, s.get(start..i).unwrap_or("")));
+            start = i + 1;
+        }
+        i += 1;
+    }
+    out.push((start, s.get(start..).unwrap_or("")));
+    out
+}
+
+pub(crate) fn parse_f64_token(raw: &str) -> Option<f64> {
+    let v: f64 = raw.trim().parse().ok()?;
+    if v.is_finite() { Some(v) } else { None }
+}
+
+pub(crate) fn parse_i64_token(raw: &str) -> Option<i64> {
+    raw.trim().parse().ok()
+}
+
+pub(crate) fn dict_from<const N: usize>(entries: [(&str, Attr); N]) -> Attr {
+    let mut map = BTreeMap::new();
+    for (k, v) in entries {
+        map.insert(k.to_string(), v);
+    }
+    Attr::Dict(map)
+}
+
+pub(crate) fn provenance(line: u32, col: u32) -> Attr {
+    dict_from([
+        ("frontend", Attr::str(FRONTEND_ID)),
+        ("line", Attr::int(line as i64)),
+        ("col", Attr::int(col as i64)),
+    ])
+}
+
+fn canvas_attr() -> Attr {
+    dict_from([
+        ("width", Attr::float(CANVAS_WIDTH)),
+        ("height", Attr::float(CANVAS_HEIGHT)),
+        ("unit", Attr::str("px")),
+        (
+            "viewBox",
+            Attr::str(format!(
+                "0 0 {} {}",
+                CANVAS_WIDTH as i64, CANVAS_HEIGHT as i64
+            )),
+        ),
+    ])
+}
+
+fn op_span(line: u32, col: u32) -> Option<Span> {
+    Some(Span {
+        file: None,
+        line,
+        column: col,
+    })
+}
+
+struct ModuleBuilder {
+    ops: Vec<Operation>,
+    next: ValueId,
+}
+
+impl ModuleBuilder {
+    fn new() -> Self {
+        ModuleBuilder {
+            ops: Vec::new(),
+            next: 0,
+        }
+    }
+
+    fn emit(&mut self, mut op: Operation, ty: &str) -> ValueId {
+        let id = self.next;
+        self.next += 1;
+        op.results.push((id, Type::new(ty)));
+        self.ops.push(op);
+        id
+    }
+}
+
+fn encode_diagram(diagram: &SemanticDiagram, raw_body: &str) -> Result<Module, FrontendError> {
+    let mut builder = ModuleBuilder::new();
+    let page_id = builder.emit(
+        Operation::new("diagram.page")
+            .with_attr("id", Attr::str(PAGE_ID))
+            .with_attr("canvas", canvas_attr())
+            .with_attr(
+                "provenance",
+                provenance(diagram.header_line, diagram.header_col),
+            ),
+        "diagram.page",
+    );
+    let _ = page_id;
+    if let Some(op) = builder.ops.last_mut() {
+        op.span = op_span(diagram.header_line, diagram.header_col);
+    }
+
+    for cluster in &diagram.clusters {
+        if let Some(parent) = &cluster.parent
+            && !diagram.cluster_index.contains_key(parent)
+        {
+            return Err(parse_error(
+                cluster.line,
+                cluster.col,
+                format!(
+                    "cluster '{}' references unknown parent cluster '{parent}'",
+                    cluster.key
+                ),
+            ));
+        }
+        let mut body = cluster.body.clone();
+        body.entry("kind".to_string())
+            .or_insert_with(|| Attr::str("mermaid-cluster"));
+        if let Some(parent) = &cluster.parent {
+            body.entry("mermaid_parent".to_string())
+                .or_insert_with(|| Attr::str(parent.clone()));
+        }
+        let mut op = Operation::new("diagram.cluster")
+            .with_attr("page_id", Attr::str(PAGE_ID))
+            .with_attr("id", Attr::str(format!("cluster:{}", cluster.key)))
+            .with_attr("cluster_kind", Attr::str(cluster.kind.clone()))
+            .with_attr("body", Attr::Dict(body))
+            .with_attr("provenance", provenance(cluster.line, cluster.col));
+        if let Some(parent) = &cluster.parent {
+            op = op.with_attr("parent_id", Attr::str(format!("cluster:{parent}")));
+        }
+        if let Some(label) = &cluster.label
+            && !label.is_empty()
+        {
+            op = op.with_attr("label", Attr::str(label.clone()));
+        }
+        if let Some(fkind) = &cluster.fragment_kind {
+            let mut fmap = BTreeMap::new();
+            fmap.insert("kind".to_string(), Attr::str(fkind.clone()));
+            if !cluster.fragment_guards.is_empty() {
+                fmap.insert(
+                    "guards".to_string(),
+                    Attr::Array(
+                        cluster
+                            .fragment_guards
+                            .iter()
+                            .map(|g| Attr::str(g.clone()))
+                            .collect(),
+                    ),
+                );
+            }
+            op = op.with_attr("fragment", Attr::Dict(fmap));
+        }
+        op.span = op_span(cluster.line, cluster.col);
+        builder.emit(op, "diagram.cluster");
+    }
+
+    let mut node_ssa: BTreeMap<String, ValueId> = BTreeMap::new();
+    for node in &diagram.nodes {
+        if let Some(parent) = &node.parent
+            && !diagram.cluster_index.contains_key(parent)
+        {
+            return Err(parse_error(
+                node.line,
+                node.col,
+                format!(
+                    "node '{}' references unknown parent cluster '{parent}'",
+                    node.key
+                ),
+            ));
+        }
+        let mut body = node.body.clone();
+        body.entry("kind".to_string())
+            .or_insert_with(|| Attr::str("mermaid-node"));
+        body.entry("mermaid_kind".to_string())
+            .or_insert_with(|| Attr::str(diagram.kind.canonical()));
+        let mut op = Operation::new("diagram.node")
+            .with_attr("page_id", Attr::str(PAGE_ID))
+            .with_attr("id", Attr::str(format!("node:{}", node.key)))
+            .with_attr("label", Attr::str(node.label.clone()))
+            .with_attr("element_kind", Attr::str(node.element_kind.clone()))
+            .with_attr("body", Attr::Dict(body))
+            .with_attr("provenance", provenance(node.line, node.col));
+        if let Some(parent) = &node.parent {
+            op = op.with_attr("parent_id", Attr::str(format!("cluster:{parent}")));
+        }
+        if let Some(shape) = &node.shape {
+            op = op.with_attr("shape", Attr::str(shape.clone()));
+        }
+        for (key, value) in &node.extra_attrs {
+            op = op.with_attr(key.clone(), value.clone());
+        }
+        op.span = op_span(node.line, node.col);
+        let ssa = builder.emit(op, "diagram.node");
+        node_ssa.insert(node.key.clone(), ssa);
+    }
+
+    for (idx, edge) in diagram.edges.iter().enumerate() {
+        let Some(&tail) = node_ssa.get(&edge.from) else {
+            return Err(parse_error(
+                edge.line,
+                edge.col,
+                format!("edge references unknown source node '{}'", edge.from),
+            ));
+        };
+        let Some(&head) = node_ssa.get(&edge.to) else {
+            return Err(parse_error(
+                edge.line,
+                edge.col,
+                format!("edge references unknown target node '{}'", edge.to),
+            ));
+        };
+        let mut body = edge.body.clone();
+        body.entry("kind".to_string())
+            .or_insert_with(|| Attr::str("mermaid-edge"));
+        body.entry("mermaid_kind".to_string())
+            .or_insert_with(|| Attr::str(diagram.kind.canonical()));
+        body.entry("mermaid_from".to_string())
+            .or_insert_with(|| Attr::str(edge.from.clone()));
+        body.entry("mermaid_to".to_string())
+            .or_insert_with(|| Attr::str(edge.to.clone()));
+        let mut op = Operation::new("diagram.edge")
+            .with_attr("page_id", Attr::str(PAGE_ID))
+            .with_operand(tail, Type::new("diagram.node"))
+            .with_operand(head, Type::new("diagram.node"))
+            .with_attr("id", Attr::str(format!("edge:{idx}")))
+            .with_attr("source_id", Attr::str(format!("node:{}", edge.from)))
+            .with_attr("target_id", Attr::str(format!("node:{}", edge.to)))
+            .with_attr("edge_kind", Attr::str(edge.edge_kind.clone()))
+            .with_attr("relation_kind", Attr::str(edge.relation_kind.clone()))
+            .with_attr("body", Attr::Dict(body))
+            .with_attr("provenance", provenance(edge.line, edge.col));
+        if let Some(label) = &edge.label
+            && !label.is_empty()
+        {
+            op = op.with_attr("label", Attr::str(label.clone()));
+        }
+        if let Some(port) = &edge.source_port {
+            op = op.with_attr("source_port", Attr::str(port.clone()));
+        }
+        if let Some(port) = &edge.target_port {
+            op = op.with_attr("target_port", Attr::str(port.clone()));
+        }
+        if let Some(style) = &edge.style {
+            op = op.with_attr("style", Attr::str(style.clone()));
+        }
+        for (key, value) in &edge.extra_attrs {
+            op = op.with_attr(key.clone(), value.clone());
+        }
+        op.span = op_span(edge.line, edge.col);
+        builder.emit(op, "diagram.edge");
+    }
+
+    let mut chart_index = 0usize;
+    for extra in &diagram.extras {
+        match extra {
+            ExtraOp::Chart {
+                chart_kind,
+                chart,
+                title,
+                style,
+                line,
+                col,
+            } => {
+                let mut op = Operation::new("diagram.chart")
+                    .with_attr("page_id", Attr::str(PAGE_ID))
+                    .with_attr("id", Attr::str(format!("chart:{chart_index}")))
+                    .with_attr("chart_kind", Attr::str(chart_kind.clone()))
+                    .with_attr("chart", chart.clone())
+                    .with_attr("provenance", provenance(*line, *col));
+                if let Some(title) = title
+                    && !title.is_empty()
+                {
+                    op = op.with_attr("title", Attr::str(title.clone()));
+                }
+                if let Some(style) = style {
+                    op = op.with_attr("style", Attr::str(style.clone()));
+                }
+                op.span = op_span(*line, *col);
+                builder.emit(op, "diagram.chart");
+                chart_index += 1;
+            }
+        }
+    }
+
+    // Lossless raw source / directives / header metadata extension.
+    let mut payload = BTreeMap::new();
+    payload.insert(
+        "kind".to_string(),
+        Attr::str(diagram.kind.extension_token()),
+    );
+    payload.insert("payload".to_string(), Attr::str(raw_body));
+    if let Some(title) = &diagram.title {
+        payload.insert("title".to_string(), Attr::str(title.clone()));
+    }
+    if let Some(direction) = &diagram.direction {
+        payload.insert("direction".to_string(), Attr::str(direction.clone()));
+    }
+    if !diagram.header_rest.is_empty() {
+        payload.insert(
+            "header_rest".to_string(),
+            Attr::str(diagram.header_rest.clone()),
+        );
+    }
+    if !diagram.directives.is_empty() {
+        payload.insert(
+            "attributes".to_string(),
+            Attr::Array(
+                diagram
+                    .directives
+                    .iter()
+                    .map(|d| Attr::str(d.clone()))
+                    .collect(),
+            ),
+        );
+    }
+    if !diagram.metadata.is_empty() {
+        payload.insert(
+            "mermaid_metadata".to_string(),
+            Attr::Dict(diagram.metadata.clone()),
+        );
+    }
+    let mut ext = Operation::new("diagram.extension")
+        .with_attr(
+            "kind",
+            Attr::str(format!("mermaid.{}", diagram.kind.extension_token())),
+        )
+        .with_attr("payload", Attr::Dict(payload))
+        .with_attr(
+            "provenance",
+            provenance(diagram.header_line, diagram.header_col),
+        );
+    ext.span = op_span(diagram.header_line, diagram.header_col);
+    builder.emit(ext, "diagram.extension");
+
+    let doc_id = builder.next;
+    let doc_name = diagram
+        .title
+        .clone()
+        .unwrap_or_else(|| diagram.kind.canonical().to_string());
+    let mut document = Operation::new("diagram.document")
+        .with_attr("kind", Attr::str(FRONTEND_ID))
+        .with_attr("name", Attr::str(doc_name))
+        .with_attr("source_frontend", Attr::str(FRONTEND_ID))
+        .with_attr("canvas", canvas_attr())
+        .with_attr(
+            "provenance",
+            provenance(diagram.header_line, diagram.header_col),
+        )
+        .with_region(builder.ops)
+        .with_result(doc_id, Type::new("diagram.document"));
+    document.span = op_span(diagram.header_line, diagram.header_col);
+    Ok(Module::new(vec![document]))
+}
+
+// ---------------------------------------------------------------------------
+// Shared preview: Diagram IR -> materialized DrawIR/SceneIR -> SVG
+// ---------------------------------------------------------------------------
+
+fn attr_str<'a>(attr: Option<&'a Attr>) -> Option<&'a str> {
+    match attr {
+        Some(Attr::Str(s)) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+fn collect_preview_ops(
+    ops: &[Operation],
+    nodes: &mut Vec<(String, String)>,
+    edges: &mut Vec<(String, String)>,
+) {
+    for op in ops {
+        match op.name.as_str() {
+            "diagram.node" => {
+                if let Some(id) = attr_str(op.attrs.get("id")) {
+                    let label = attr_str(op.attrs.get("label")).unwrap_or(id).to_string();
+                    nodes.push((id.to_string(), label));
+                }
+            }
+            "diagram.edge" => {
+                if let (Some(from), Some(to)) = (
+                    attr_str(op.attrs.get("source_id")),
+                    attr_str(op.attrs.get("target_id")),
+                ) {
+                    edges.push((from.to_string(), to.to_string()));
+                }
+            }
+            _ => {}
+        }
+        for region in &op.regions {
+            collect_preview_ops(&region.ops, nodes, edges);
+        }
+    }
+}
+
+fn format_num(v: f64) -> String {
+    if (v - v.round()).abs() < 1e-9 {
+        format!("{:.0}", v.round())
+    } else {
+        format!("{v}")
+    }
+}
+
+fn preview_geom(id: &str, x: f64, y: f64, w: f64, h: f64) -> Operation {
+    Operation::new("draw.shape")
+        .with_attr("id", Attr::str(id))
+        .with_attr(
+            "geometry",
+            dict_from([
+                ("shape", Attr::str("rect")),
+                ("x", Attr::float(x)),
+                ("y", Attr::float(y)),
+                ("width", Attr::float(w)),
+                ("height", Attr::float(h)),
+            ]),
+        )
+        .with_attr(
+            "fill",
+            dict_from([
+                ("kind", Attr::str("solid")),
+                ("color", Attr::str("#ffffff")),
+            ]),
+        )
+        .with_attr(
+            "stroke",
+            dict_from([("color", Attr::str("#333333")), ("width", Attr::float(1.0))]),
+        )
+}
+
+fn preview_text(id: &str, x: f64, y: f64, label: &str) -> Operation {
+    Operation::new("draw.text")
+        .with_attr("id", Attr::str(id))
+        .with_attr(
+            "text_layout",
+            dict_from([
+                (
+                    "lines",
+                    Attr::Array(
+                        label
+                            .lines()
+                            .map(|l| Attr::str(l.to_string()))
+                            .collect::<Vec<_>>(),
+                    ),
+                ),
+                ("x", Attr::float(x)),
+                ("y", Attr::float(y)),
+                ("size", Attr::float(12.0)),
+                ("anchor", Attr::str("middle")),
+                ("color", Attr::str("#111111")),
+            ]),
+        )
+}
+
+fn preview_connector(id: &str, x1: f64, y1: f64, x2: f64, y2: f64) -> Operation {
+    Operation::new("draw.connector")
+        .with_attr("id", Attr::str(id))
+        .with_attr(
+            "source_anchor",
+            dict_from([("x", Attr::float(x1)), ("y", Attr::float(y1))]),
+        )
+        .with_attr(
+            "target_anchor",
+            dict_from([("x", Attr::float(x2)), ("y", Attr::float(y2))]),
+        )
+        .with_attr(
+            "stroke",
+            dict_from([("color", Attr::str("#333333")), ("width", Attr::float(1.0))]),
+        )
+}
+
+/// Materialize parsed Mermaid diagram nodes/edges into a deterministic
+/// grid-laid-out DrawIR scene and render it with the shared
+/// `drawing_ir::render_svg` backend.  Intended as a backend-neutral SVG smoke
+/// path for graph-like kinds (flowchart, class, state, sequence, ER, ...).
+/// Chart-only kinds without diagram nodes return a structured error; full
+/// Mermaid layout fidelity is out of scope for this preview (positions are a
+/// deterministic grid, edges are straight anchor connectors).
+pub fn render_preview_svg(module: &Module) -> Result<String, FrontendError> {
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    collect_preview_ops(&module.ops, &mut nodes, &mut edges);
+    if nodes.is_empty() {
+        return Err(FrontendError::new(
+            FRONTEND_ID,
+            "preview SVG requires at least one diagram node",
+        ));
+    }
+    let n = nodes.len();
+    let cols = if n <= 4 {
+        n
+    } else {
+        (n as f64).sqrt().ceil() as usize
+    };
+    let rows = n.div_ceil(cols.max(1));
+    let margin = 24.0;
+    let node_w = 140.0;
+    let node_h = 48.0;
+    let gap_x = 50.0;
+    let gap_y = 50.0;
+    let width =
+        (margin * 2.0 + cols as f64 * node_w + (cols.saturating_sub(1)) as f64 * gap_x).max(640.0);
+    let height =
+        (margin * 2.0 + rows as f64 * node_h + (rows.saturating_sub(1)) as f64 * gap_y).max(480.0);
+    let mut positions: Vec<(f64, f64)> = Vec::with_capacity(n);
+    for index in 0..n {
+        let col = index % cols.max(1);
+        let row = index / cols.max(1);
+        positions.push((
+            margin + col as f64 * (node_w + gap_x),
+            margin + row as f64 * (node_h + gap_y),
+        ));
+    }
+    let mut next = 0u32;
+    let mut children = Vec::new();
+    for (index, ((id, label), (x, y))) in nodes.iter().zip(positions.iter()).enumerate() {
+        let shape = preview_geom(&format!("preview-shape-{index}"), *x, *y, node_w, node_h);
+        let mut shape = shape;
+        shape.results.push((next, Type::new("draw.shape")));
+        next += 1;
+        children.push(shape);
+        let text = preview_text(
+            &format!("preview-text-{index}"),
+            x + node_w / 2.0,
+            y + node_h / 2.0 + 4.0,
+            label,
+        );
+        let mut text = text;
+        text.results.push((next, Type::new("draw.text")));
+        next += 1;
+        children.push(text);
+        let _ = id;
+    }
+    for (edge_index, (from, to)) in edges.iter().enumerate() {
+        let from_idx = nodes.iter().position(|(id, _)| id == from);
+        let to_idx = nodes.iter().position(|(id, _)| id == to);
+        if let (Some(fi), Some(ti)) = (from_idx, to_idx)
+            && let (Some((fx, fy)), Some((tx, ty))) = (positions.get(fi), positions.get(ti))
+        {
+            let (x1, y1) = (fx + node_w / 2.0, fy + node_h / 2.0);
+            let (x2, y2) = (tx + node_w / 2.0, ty + node_h / 2.0);
+            let (x2, y2) = if fi == ti { (x2, y2 - 4.0) } else { (x2, y2) };
+            let mut conn = preview_connector(&format!("preview-edge-{edge_index}"), x1, y1, x2, y2);
+            conn.results.push((next, Type::new("draw.connector")));
+            next += 1;
+            children.push(conn);
+        }
+    }
+    let mut scene = Operation::new("draw.scene")
+        .with_attr("id", Attr::str("mermaid-preview"))
+        .with_attr(
+            "canvas",
+            dict_from([
+                ("width", Attr::float(width)),
+                ("height", Attr::float(height)),
+                ("unit", Attr::str("px")),
+                (
+                    "viewBox",
+                    Attr::str(format!("0 0 {} {}", format_num(width), format_num(height))),
+                ),
+            ]),
+        )
+        .with_region(children);
+    scene.results.push((next, Type::new("draw.scene")));
+    let scene_module = Module::new(vec![scene]);
+    render_svg_str(&scene_module)
+        .map_err(|e| FrontendError::new(FRONTEND_ID, format!("shared SVG preview failed: {e}")))
+}
