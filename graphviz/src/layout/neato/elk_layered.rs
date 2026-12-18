@@ -3954,6 +3954,7 @@ pub(crate) fn solve(
         } else {
             Some(supplied_clusters)
         },
+        ..Default::default()
     });
     Ok(())
 }

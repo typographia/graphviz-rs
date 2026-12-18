@@ -322,7 +322,7 @@ def LinLogAlgorithm : Algorithm<"linlog", "force", [],
 // byte/pixel baselines; none is part of the default `full` feature.
 
 def PivotMdsAlgorithm : Algorithm<"pivot-mds", "stress", [],
-    [(opt "profile", "str", "d2"),
+    [(opt "profile", "profile", "d2"),
      (opt "pivots", "i64", "20"),
      (opt "iterations", "i64", "100"),
      (opt "prevent_overlap", "bool", "true")],
@@ -333,7 +333,7 @@ def PivotMdsAlgorithm : Algorithm<"pivot-mds", "stress", [],
 }
 
 def MaxentStressAlgorithm : Algorithm<"maxent-stress", "stress", [],
-    [(opt "profile", "str", "d2"),
+    [(opt "profile", "profile", "d2"),
      (opt "iterations", "i64", "300"),
      (opt "entropy", "f64", "0.1"),
      (opt "spacing", "f64", "72.0"),
@@ -345,7 +345,7 @@ def MaxentStressAlgorithm : Algorithm<"maxent-stress", "stress", [],
 }
 
 def RadialTreeAlgorithm : Algorithm<"radial-tree", "tree", [],
-    [(opt "profile", "str", "d2"),
+    [(opt "profile", "profile", "d2"),
      (opt "root", "str", ""),
      (opt "ring_gap", "f64", "60.0"),
      (opt "node_gap", "f64", "20.0"),
@@ -357,7 +357,7 @@ def RadialTreeAlgorithm : Algorithm<"radial-tree", "tree", [],
 }
 
 def StripTreemapAlgorithm : Algorithm<"strip-treemap", "treemap", [],
-    [(opt "profile", "str", "d2"),
+    [(opt "profile", "profile", "d2"),
      (opt "orientation", "str", "horizontal"),
      (opt "aspect", "f64", "1.0"),
      (opt "padding", "f64", "0.0"),
@@ -369,7 +369,7 @@ def StripTreemapAlgorithm : Algorithm<"strip-treemap", "treemap", [],
 }
 
 def Fm3Algorithm : Algorithm<"fm3", "force", [],
-    [(opt "profile", "str", "d2"),
+    [(opt "profile", "profile", "d2"),
      (opt "iterations", "i64", "200"),
      (opt "scale", "f64", "1.0"),
      (opt "max_levels", "i64", "8"),
