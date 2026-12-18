@@ -936,6 +936,7 @@ pub(crate) fn sequence_solve(
         tail_label_pos: None,
         tail_label_set: None,
         clusters,
+        ..crate::layout::SuppliedRoutes::default()
     });
     Ok(())
 }

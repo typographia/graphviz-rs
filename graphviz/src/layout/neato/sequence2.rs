@@ -1834,6 +1834,7 @@ pub(crate) fn sequence2_solve(
         tail_label_pos: None,
         tail_label_set: None,
         clusters: None,
+        ..crate::layout::SuppliedRoutes::default()
     });
     Ok(())
 }

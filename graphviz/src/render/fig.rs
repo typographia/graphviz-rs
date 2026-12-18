@@ -258,7 +258,7 @@ impl Fig<'_> {
                 }
                 (self.depth, self.pen, self.fill, self.edge) = saved;
             }
-            Prim::Anchor { children, .. } => {
+            Prim::Anchor { children, .. } | Prim::Channel { children, .. } => {
                 for c in children {
                     self.prim(c);
                 }

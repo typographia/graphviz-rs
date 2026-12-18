@@ -2637,6 +2637,45 @@ pub(crate) struct GeometryOutcome {
     pub xlabel_set: Vec<bool>,
     pub clusters: Vec<crate::layout::SuppliedCluster>,
 }
+fn apply_supplied_label_anchors(
+    anchors: Vec<Option<crate::cgraph::model::LabelAnchor>>,
+    splines: &[Option<crate::cgraph::model::Spline>],
+    pos: &mut [Option<Pt>],
+    set: &mut [bool],
+    dims: impl Fn(usize) -> Option<Pt>,
+    mk: impl Fn(Pt) -> Pt,
+    bb: &mut (Pt, Pt),
+) {
+    for (ei, anchor) in anchors.into_iter().enumerate() {
+        if ei >= pos.len() {
+            break;
+        }
+        let Some(anchor) = anchor else { continue };
+        if pos[ei].is_some() {
+            // Explicit supplied positions keep precedence over anchors.
+            continue;
+        }
+        let resolved = if let Some(fixed) = anchor.fixed {
+            Some(mk(fixed))
+        } else if let Some(percent) = anchor.percent {
+            splines
+                .get(ei)
+                .and_then(|s| s.as_ref())
+                .and_then(|s| crate::layout::spline_point_at_fraction(s, percent))
+        } else {
+            None
+        };
+        let Some(p) = resolved else { continue };
+        pos[ei] = Some(p);
+        if ei < set.len() {
+            set[ei] = true;
+        }
+        if let Some(dimen) = dims(ei) {
+            *bb = crate::common::postproc::add_label_bb(*bb, p, dimen, false);
+        }
+    }
+}
+
 pub(crate) fn geometry_stage(
     g: &mut Graph,
     scope: &Scope,
@@ -2835,6 +2874,115 @@ pub(crate) fn geometry_stage(
         apply_extra(&mut outcome, sup.edge_xlabel_pos, sup.edge_xlabel_set, 0);
         apply_extra(&mut outcome, sup.head_label_pos, sup.head_label_set, 1);
         apply_extra(&mut outcome, sup.tail_label_pos, sup.tail_label_set, 2);
+        // Publishing channels and label anchors (G-INF-02).  Absent fields
+        // leave the layout defaults (None/empty) untouched.
+        let translate_anchor =
+            |a: crate::cgraph::model::LabelAnchor| crate::cgraph::model::LabelAnchor {
+                percent: a.percent,
+                fixed: a.fixed.map(mk),
+            };
+        if let Some(v) = sup.node_channels {
+            g.layout.node_channel = v;
+        }
+        if let Some(v) = sup.edge_channels {
+            g.layout.edge_channel = v;
+        }
+        if let Some(v) = sup.node_label_channels {
+            g.layout.node_label_channel = v;
+        }
+        if let Some(v) = sup.edge_label_channels {
+            g.layout.edge_label_channel = v;
+        }
+        if let Some(v) = sup.node_label_anchors {
+            g.layout.node_label_anchor = v.into_iter().map(|a| a.map(translate_anchor)).collect();
+        }
+        if let Some(v) = sup.node_xlabel_anchors {
+            g.layout.node_xlabel_anchor = v.into_iter().map(|a| a.map(translate_anchor)).collect();
+        }
+        if let Some(v) = sup.edge_label_anchors {
+            g.layout.edge_label_anchor = v.iter().map(|a| a.map(translate_anchor)).collect();
+            apply_supplied_label_anchors(
+                v,
+                &outcome.splines,
+                &mut outcome.label_pos,
+                &mut outcome.label_set,
+                |ei| {
+                    tables
+                        .edge_labels
+                        .get(ei)
+                        .and_then(|r| r.label.as_ref())
+                        .map(|l| l.dimen)
+                },
+                mk,
+                &mut outcome.bb,
+            );
+        }
+        if let Some(v) = sup.edge_xlabel_anchors {
+            g.layout.edge_xlabel_anchor = v.iter().map(|a| a.map(translate_anchor)).collect();
+            apply_supplied_label_anchors(
+                v,
+                &outcome.splines,
+                &mut outcome.xlabel_pos,
+                &mut outcome.xlabel_set,
+                |ei| {
+                    tables
+                        .edge_labels
+                        .get(ei)
+                        .and_then(|r| r.xlabel.as_ref())
+                        .map(|l| l.dimen)
+                },
+                mk,
+                &mut outcome.bb,
+            );
+        }
+        if let Some(v) = sup.head_label_anchors {
+            g.layout.head_label_anchor = v.iter().map(|a| a.map(translate_anchor)).collect();
+            apply_supplied_label_anchors(
+                v,
+                &outcome.splines,
+                &mut outcome.head_label_pos,
+                &mut outcome.head_label_set,
+                |ei| {
+                    tables
+                        .edge_labels
+                        .get(ei)
+                        .and_then(|r| r.head.as_ref())
+                        .map(|l| l.dimen)
+                },
+                mk,
+                &mut outcome.bb,
+            );
+        }
+        if let Some(v) = sup.tail_label_anchors {
+            g.layout.tail_label_anchor = v.iter().map(|a| a.map(translate_anchor)).collect();
+            apply_supplied_label_anchors(
+                v,
+                &outcome.splines,
+                &mut outcome.tail_label_pos,
+                &mut outcome.tail_label_set,
+                |ei| {
+                    tables
+                        .edge_labels
+                        .get(ei)
+                        .and_then(|r| r.tail.as_ref())
+                        .map(|l| l.dimen)
+                },
+                mk,
+                &mut outcome.bb,
+            );
+        }
+        if let Some(a) = sup.root_label_anchor {
+            g.layout.root_label_anchor = Some(translate_anchor(a));
+        }
+        if let Some(ch) = sup.root_label_channel {
+            g.layout.root_label_channel = Some(ch);
+        }
+        if let Some(v) = sup.cluster_label_anchors {
+            g.layout.cluster_label_anchors = v.iter().map(|a| a.map(translate_anchor)).collect();
+        }
+        if let Some(v) = sup.cluster_label_channels {
+            g.layout.cluster_label_channels = v;
+        }
     }
     Ok(GeometryOutcome {
         bb: outcome.bb,

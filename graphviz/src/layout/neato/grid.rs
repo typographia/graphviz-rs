@@ -2727,6 +2727,7 @@ fn route_edges(ctx: &GridCtx<'_>, root: &PanelOutcome) -> RouteOutput {
             tail_label_pos: Some(tail_label_pos),
             tail_label_set: Some(tail_label_set),
             clusters,
+            ..crate::layout::SuppliedRoutes::default()
         },
         supplied_any,
     }

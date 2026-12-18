@@ -1,6 +1,7 @@
 //! The engine contract (RULEBOOK §6, Ruling P25): one pluggable trait every
 #[cfg(feature = "layout-circo")]
 pub(crate) mod circo;
+pub mod conventions;
 pub mod dot;
 #[cfg(feature = "layout-fdp")]
 pub(crate) mod fdp;
@@ -26,6 +27,7 @@ pub(crate) mod twopi;
 /// before the geometry stage's translation; supplied splines and label
 /// positions are translated together with the node positions.  Aspect
 /// scaling (`ratio`/`size`) is rejected while routes are supplied.
+#[derive(Default)]
 pub(crate) struct SuppliedRoutes {
     pub splines: Vec<Option<crate::cgraph::model::Spline>>,
     pub edge_label_pos: Vec<Option<(f64, f64)>>,
@@ -41,6 +43,105 @@ pub(crate) struct SuppliedRoutes {
     // Optional cluster geometry (P6) in the same point frame as the
     // supplied node positions/routes before the scaffold's translation.
     pub clusters: Option<Vec<SuppliedCluster>>,
+    // Publishing channels (G-INF-02), same point frame for fixed anchors;
+    // percent anchors resolve along the final (supplied or routed) spline.
+    pub node_channels: Option<Vec<Option<crate::cgraph::model::RenderChannel>>>,
+    pub edge_channels: Option<Vec<Option<crate::cgraph::model::RenderChannel>>>,
+    pub node_label_channels: Option<Vec<Option<crate::cgraph::model::RenderChannel>>>,
+    pub edge_label_channels: Option<Vec<Option<crate::cgraph::model::RenderChannel>>>,
+    pub node_label_anchors: Option<Vec<Option<crate::cgraph::model::LabelAnchor>>>,
+    pub node_xlabel_anchors: Option<Vec<Option<crate::cgraph::model::LabelAnchor>>>,
+    pub edge_label_anchors: Option<Vec<Option<crate::cgraph::model::LabelAnchor>>>,
+    pub edge_xlabel_anchors: Option<Vec<Option<crate::cgraph::model::LabelAnchor>>>,
+    pub head_label_anchors: Option<Vec<Option<crate::cgraph::model::LabelAnchor>>>,
+    pub tail_label_anchors: Option<Vec<Option<crate::cgraph::model::LabelAnchor>>>,
+    pub root_label_anchor: Option<crate::cgraph::model::LabelAnchor>,
+    pub root_label_channel: Option<crate::cgraph::model::RenderChannel>,
+    pub cluster_label_anchors: Option<Vec<Option<crate::cgraph::model::LabelAnchor>>>,
+    pub cluster_label_channels: Option<Vec<Option<crate::cgraph::model::RenderChannel>>>,
+}
+
+/// Point at arc-length fraction [0, 1] along a cubic Bezier spline.
+pub(crate) fn spline_point_at_fraction(
+    spline: &crate::cgraph::model::Spline,
+    fraction: f64,
+) -> Option<(f64, f64)> {
+    let mut pts: Vec<(f64, f64)> = Vec::new();
+    for bz in &spline.list {
+        let n = bz.list.len();
+        if n == 0 {
+            continue;
+        }
+        if n <= 2 {
+            for p in &bz.list {
+                pts.push(*p);
+            }
+            continue;
+        }
+        let mut i = 0;
+        while i + 3 < n {
+            let (p0, p1, p2, p3) = (bz.list[i], bz.list[i + 1], bz.list[i + 2], bz.list[i + 3]);
+            for step in 0..=12 {
+                let t = step as f64 / 12.0;
+                let u = 1.0 - t;
+                let x = u * u * u * p0.0
+                    + 3.0 * u * u * t * p1.0
+                    + 3.0 * u * t * t * p2.0
+                    + t * t * t * p3.0;
+                let y = u * u * u * p0.1
+                    + 3.0 * u * u * t * p1.1
+                    + 3.0 * u * t * t * p2.1
+                    + t * t * t * p3.1;
+                if pts
+                    .last()
+                    .is_none_or(|q| (q.0 - x).abs() > 1e-9 || (q.1 - y).abs() > 1e-9)
+                {
+                    pts.push((x, y));
+                }
+            }
+            i += 3;
+        }
+    }
+    if pts.is_empty() {
+        return None;
+    }
+    if pts.len() == 1 {
+        return Some(pts[0]);
+    }
+    let mut total = 0.0;
+    for w in pts.windows(2) {
+        total += ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+    }
+    if total <= 1e-12 {
+        return Some(pts[0]);
+    }
+    let target = total * fraction.clamp(0.0, 1.0);
+    let mut acc = 0.0;
+    for w in pts.windows(2) {
+        let len = ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt();
+        if acc + len >= target - 1e-12 && len > 1e-12 {
+            let t = ((target - acc) / len).clamp(0.0, 1.0);
+            return Some((
+                w[0].0 + (w[1].0 - w[0].0) * t,
+                w[0].1 + (w[1].1 - w[0].1) * t,
+            ));
+        }
+        acc += len;
+    }
+    pts.last().copied()
+}
+
+/// Resolve a LabelAnchor: fixed position wins, otherwise percent along spline.
+pub(crate) fn resolve_label_anchor(
+    anchor: &crate::cgraph::model::LabelAnchor,
+    spline: Option<&crate::cgraph::model::Spline>,
+) -> Option<(f64, f64)> {
+    if let Some(p) = anchor.fixed {
+        return Some(p);
+    }
+    let pct = anchor.percent?;
+    let spline = spline?;
+    spline_point_at_fraction(spline, pct)
 }
 /// Precomputed cluster geometry an engine hands to the neato scaffold.
 /// Paths follow the renderer's preorder (`g.layout.cluster_paths` order).
@@ -59,6 +160,74 @@ pub(crate) fn supply_routes(routes: SuppliedRoutes) {
 }
 pub(crate) fn take_supplied_routes() -> Option<SuppliedRoutes> {
     SUPPLIED_ROUTES.with(|slot| slot.borrow_mut().take())
+}
+
+#[cfg_attr(not(feature = "layout-tala"), allow(dead_code))]
+fn style_has_invis(raw: Option<&str>) -> bool {
+    raw.is_some_and(|s| {
+        s.split(',').any(|p| {
+            matches!(
+                p.trim().to_ascii_lowercase().as_str(),
+                "invis" | "invisible" | "hidden"
+            )
+        })
+    })
+}
+
+#[cfg_attr(not(feature = "layout-tala"), allow(dead_code))]
+fn channel_from_attrs(
+    opacity: Option<&str>,
+    style: Option<&str>,
+    visible: Option<&str>,
+) -> Option<crate::cgraph::model::RenderChannel> {
+    let opacity = opacity
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.0, 1.0));
+    let hidden = style_has_invis(style)
+        || visible
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .is_some_and(|v| !mapbool(v));
+    if opacity.is_none() && !hidden {
+        return None;
+    }
+    Some(crate::cgraph::model::RenderChannel {
+        opacity,
+        visible: hidden.then_some(false),
+    })
+}
+
+/// Optional graph-attribute visual channels for opt-in engines (G-INF-02):
+/// reads node/edge opacity, visible and style=invis.  Engines publish these
+/// only when they opt in, so default Graphviz byte output is unchanged.
+#[cfg_attr(not(feature = "layout-tala"), allow(dead_code))]
+pub(crate) fn attr_visual_channels(
+    g: &Graph,
+) -> (
+    Vec<Option<crate::cgraph::model::RenderChannel>>,
+    Vec<Option<crate::cgraph::model::RenderChannel>>,
+) {
+    let n_nodes = g.iter_nodes().count();
+    let mut nodes = Vec::with_capacity(n_nodes);
+    for id in 0..n_nodes {
+        let ch = channel_from_attrs(
+            g.node_attr(id, "opacity"),
+            g.node_attr(id, "style"),
+            g.node_attr(id, "visible"),
+        );
+        nodes.push(ch);
+    }
+    let mut edges = Vec::with_capacity(g.edges.len());
+    for ei in 0..g.edges.len() {
+        let ch = channel_from_attrs(
+            g.edge_attr(&[], ei, "opacity"),
+            g.edge_attr(&[], ei, "style"),
+            g.edge_attr(&[], ei, "visible"),
+        );
+        edges.push(ch);
+    }
+    (nodes, edges)
 }
 
 /// Shared dot boolean-attribute parser (also used by neato and dot state).

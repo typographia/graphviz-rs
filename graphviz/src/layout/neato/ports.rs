@@ -2276,6 +2276,7 @@ pub(crate) fn d2_ports_solve(
         tail_label_pos: Some(tail_pos),
         tail_label_set: Some(tail_set),
         clusters: None,
+        ..crate::layout::SuppliedRoutes::default()
     });
     Ok(())
 }

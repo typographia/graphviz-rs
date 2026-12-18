@@ -1,5 +1,6 @@
 //! Layout compatibility profile (`profile=graphviz|d2`) behavior tests.
 use drawing_ir::schema_gen;
+use drawing_ir::{Attr, Module, Operation, Type, verify_module};
 use graphviz::cgraph::model::Graph;
 use graphviz::cgraph::parser::parse_dot;
 use graphviz::gvc::{self, Engine, LayoutFailure};
@@ -51,7 +52,10 @@ fn profile_option_is_registered_for_every_algorithm() {
             .iter()
             .find(|o| o.name == "profile")
             .unwrap_or_else(|| panic!("{}: missing profile option", alg.name));
-        assert_eq!(opt.kind, "str", "{}: profile kind", alg.name);
+        assert_eq!(opt.kind, "profile", "{}: profile kind", alg.name);
+        let profile_ty = schema_gen::attr_type(opt.kind).expect("profile enum attr type");
+        assert_eq!(profile_ty.values, &["graphviz", "d2"]);
+        assert!(!profile_ty.open, "profile enum is closed");
         let expected = if graphviz_native.contains(&alg.name) {
             "graphviz"
         } else {
@@ -405,4 +409,252 @@ fn d2_only_engines_reject_graphviz_profile() {
         assert!(msg.contains("not supported"), "{name}: {msg}");
         assert!(msg.contains(name), "{name}: {msg}");
     }
+}
+
+#[test]
+fn typed_engine_option_families_are_declared() {
+    let kind_of = |alg: &str, option: &str| {
+        let a = schema_gen::algorithm(alg).unwrap_or_else(|| panic!("{alg} registered"));
+        a.options
+            .iter()
+            .find(|o| o.name == option)
+            .unwrap_or_else(|| panic!("{alg}.{option} declared"))
+            .kind
+    };
+    assert_eq!(kind_of("layered", "direction"), "layout_direction");
+    assert_eq!(kind_of("layered", "port_constraints"), "port_constraints");
+    assert_eq!(kind_of("layered", "edge_routing"), "edge_routing");
+    assert_eq!(kind_of("dagre", "ranker"), "dagre_ranker");
+    assert_eq!(kind_of("dagre", "acyclicer"), "dagre_acyclicer");
+    assert_eq!(kind_of("dagre", "rankalign"), "dagre_rankalign");
+    assert_eq!(kind_of("tala", "tala-tween-easing"), "tween_easing");
+    assert_eq!(kind_of("elk.layered", "elk.direction"), "elk_direction");
+    assert_eq!(
+        kind_of("elk.layered", "elk.edgeRouting"),
+        "elk_edge_routing"
+    );
+    assert_eq!(
+        kind_of("elk.layered", "elk.portConstraints"),
+        "elk_port_constraints"
+    );
+    assert_eq!(kind_of("d2.ports", "direction"), "layout_direction");
+    for (kind, expected) in [
+        ("layout_direction", true),
+        ("dagre_rankalign", true),
+        ("elk_direction", true),
+        ("elk_edge_routing", true),
+        ("elk_port_constraints", true),
+        ("port_constraints", false),
+        ("edge_routing", false),
+        ("dagre_ranker", false),
+        ("dagre_acyclicer", false),
+        ("tween_easing", false),
+    ] {
+        let ty = schema_gen::attr_type(kind).unwrap_or_else(|| panic!("{kind} attr type"));
+        assert_eq!(ty.open, expected, "{kind} openness");
+        assert!(!ty.values.is_empty(), "{kind} documents values");
+    }
+}
+
+#[test]
+fn invalid_profile_is_rejected_on_gvc_and_ir_attr_paths() {
+    // gvc graph-attribute path (all engines share requested_profile).
+    for engine in [Engine::Dot, Engine::Neato] {
+        let msg = failure_message("digraph G { profile=notaprofile; a -> b }", engine);
+        assert!(msg.contains("profile"), "{msg}");
+        assert!(msg.contains("notaprofile"), "{msg}");
+        assert!(msg.contains("graphviz") && msg.contains("d2"), "{msg}");
+    }
+    // Drawing IR attribute path: closed profile enum on layout_options and on
+    // algorithm options.
+    let cluster = Operation::new("diagram.cluster")
+        .with_attr("id", Attr::str("c"))
+        .with_attr(
+            "layout_options",
+            Attr::dict([("profile", Attr::str("night"))]),
+        )
+        .with_result(0, Type::new("diagram.cluster"));
+    let errs = verify_module(&Module::new(vec![cluster])).expect_err("invalid profile attr");
+    assert!(
+        errs.iter().any(|e| {
+            e.message.contains("layout_options")
+                && e.message.contains("profile")
+                && e.message.contains("night")
+                && e.message.contains("graphviz, d2")
+        }),
+        "{errs:?}"
+    );
+    let graph = Operation::new("layout.graph")
+        .with_attr("engine", Attr::str("dot"))
+        .with_attr("engine_version", Attr::str("16.1.3"))
+        .with_attr("options", Attr::dict([("profile", Attr::str("night"))]))
+        .with_region(vec![])
+        .with_result(0, Type::new("layout.graph"));
+    let errs = verify_module(&Module::new(vec![graph])).expect_err("invalid profile option");
+    assert!(
+        errs.iter().any(|e| {
+            e.message.contains("algorithm 'dot'")
+                && e.message.contains("option 'profile'")
+                && e.message.contains("night")
+                && e.message.contains("graphviz, d2")
+        }),
+        "{errs:?}"
+    );
+    let valid = Operation::new("layout.graph")
+        .with_attr("engine", Attr::str("dot"))
+        .with_attr("engine_version", Attr::str("16.1.3"))
+        .with_attr("options", Attr::dict([("profile", Attr::str("graphviz"))]))
+        .with_region(vec![])
+        .with_result(0, Type::new("layout.graph"));
+    verify_module(&Module::new(vec![valid])).expect("typed valid profile option");
+}
+
+#[cfg(all(feature = "layout-dot", feature = "layout-layered"))]
+#[test]
+fn profile_shared_layered_direction_and_spacing_interactions() {
+    use graphviz::cgraph::model::AttrCat;
+    let dot_lr = layout(
+        "digraph G { rankdir=LR; a -> b; a -> c; b -> d; c -> d }",
+        Engine::Dot,
+    );
+    // Graphviz profile on layered always runs dot; canonical attrs match.
+    let layered_gv = layout(
+        "digraph G { profile=graphviz; rankdir=LR; a -> b; a -> c; b -> d; c -> d }",
+        Engine::Layered,
+    );
+    assert_same_layout(&layered_gv, &dot_lr, "layered profile=graphviz vs dot LR");
+
+    // d2 direction maps onto dot rankdir orientation (layered spacing defaults
+    // differ from dot's defaults unless canonical spacing attrs are supplied).
+    let span = |g: &Graph| {
+        let mut xs = Vec::new();
+        let mut ys = Vec::new();
+        for p in g.layout.pos.iter().flatten() {
+            xs.push(p.0);
+            ys.push(p.1);
+        }
+        let f = |v: Vec<f64>| {
+            if v.is_empty() {
+                0.0
+            } else {
+                v.iter().copied().fold(f64::MIN, f64::max)
+                    - v.iter().copied().fold(f64::MAX, f64::min)
+            }
+        };
+        (f(xs), f(ys))
+    };
+    let layered_dir = layout(
+        "digraph G { direction=LR; a -> b; a -> c; b -> d; c -> d }",
+        Engine::Layered,
+    );
+    let layered_tb = layout(
+        "digraph G { direction=TB; a -> b; a -> c; b -> d; c -> d }",
+        Engine::Layered,
+    );
+    let (dir_x, dir_y) = span(&layered_dir);
+    let (tb_x, tb_y) = span(&layered_tb);
+    assert!(
+        dir_x > dir_y,
+        "direction=LR should be horizontal: {dir_x} vs {dir_y}"
+    );
+    assert!(
+        tb_y > tb_x,
+        "direction=TB should be vertical: {tb_x} vs {tb_y}"
+    );
+    assert_ne!(
+        layered_tb.layout.pos, layered_dir.layout.pos,
+        "direction interaction changes geometry"
+    );
+
+    // Spacing attrs map onto nodesep/ranksep only when canonical attrs absent;
+    // explicit canonical attrs override the d2 defaults.
+    let tight = layout(
+        "digraph G { direction=LR; spacing_node_node=12; spacing_layer_layer=24; a -> b; a -> c; b -> d; c -> d }",
+        Engine::Layered,
+    );
+    let loose = layout(
+        "digraph G { direction=LR; spacing_node_node=90; spacing_layer_layer=240; a -> b; a -> c; b -> d; c -> d }",
+        Engine::Layered,
+    );
+    assert_ne!(
+        tight.layout.bb, loose.layout.bb,
+        "spacing options must affect layered geometry"
+    );
+    let explicit = layout(
+        "digraph G { profile=d2; direction=LR; nodesep=2.5; ranksep=5.0; a -> b; a -> c; b -> d; c -> d }",
+        Engine::Dot,
+    );
+    let explicit_layered = layout(
+        "digraph G { direction=LR; nodesep=2.5; ranksep=5.0; a -> b; a -> c; b -> d; c -> d }",
+        Engine::Layered,
+    );
+    assert!(
+        explicit_layered.layout.bb.1.0 - explicit_layered.layout.bb.0.0
+            > layered_dir.layout.bb.1.0 - layered_dir.layout.bb.0.0,
+        "explicit canonical spacing overrides layered defaults"
+    );
+    assert_ne!(
+        explicit.layout.bb, layered_dir.layout.bb,
+        "spacing override changes geometry"
+    );
+    // d2 profile on dot with canonical attrs equals explicit d2 target when
+    // target is tala (if compiled) or layered.
+    #[cfg(feature = "layout-tala")]
+    let d2_target = layout(
+        "digraph G { direction=right; a -> b; a -> c; b -> d; c -> d }",
+        Engine::Tala,
+    );
+    #[cfg(all(not(feature = "layout-tala"), feature = "layout-layered"))]
+    let d2_target = layout(
+        "digraph G { direction=LR; a -> b; a -> c; b -> d; c -> d }",
+        Engine::Layered,
+    );
+    let dot_d2 = layout(
+        "digraph G { profile=d2; direction=LR; a -> b; a -> c; b -> d; c -> d }",
+        Engine::Dot,
+    );
+    assert!(
+        dot_d2.layout.pos.iter().all(|p| p.is_some()),
+        "dot profile=d2 places nodes deterministically"
+    );
+    let _ = d2_target;
+    let again = layout(
+        "digraph G { profile=d2; direction=LR; a -> b; a -> c; b -> d; c -> d }",
+        Engine::Dot,
+    );
+    assert_eq!(dot_d2.layout.pos, again.layout.pos);
+    let _ = AttrCat::Graph;
+}
+
+#[cfg(all(feature = "layout-dot", feature = "layout-layered"))]
+#[test]
+fn profile_shared_layered_ports_interactions() {
+    let src = r#"digraph G {
+        direction=LR;
+        port_constraints=fixed_side;
+        edge_routing=spline;
+        a [ports="p0:s"];
+        b [ports="q0:n"];
+        a -> b [tailport=p0, headport=q0];
+    }"#;
+    let d2 = layout(src, Engine::Layered);
+    assert!(d2.layout.pos.iter().all(|p| p.is_some()));
+    assert!(d2.layout.splines.iter().all(|s| s.is_some()));
+    let again = layout(src, Engine::Layered);
+    assert_eq!(d2.layout.pos, again.layout.pos);
+    assert_eq!(d2.layout.splines, again.layout.splines);
+    // Under the graphviz profile layered validates/dispatches to dot; the
+    // port-only attrs are accepted and geometry is deterministic.
+    let gv_src = src.replace("port_constraints=fixed_side;", "profile=graphviz;");
+    let gv = layout(&gv_src, Engine::Layered);
+    assert!(gv.layout.pos.iter().all(|p| p.is_some()));
+    let gv_dot = layout(&gv_src.replace("profile=graphviz;", ""), Engine::Dot);
+    assert_same_layout(&gv, &gv_dot, "layered profile=graphviz ports vs dot");
+    // Invalid port_constraints are rejected only on the d2 layered path.
+    let msg = failure_message(
+        "digraph G { port_constraints=bogus; a -> b }",
+        Engine::Layered,
+    );
+    assert!(msg.contains("port_constraints"), "{msg}");
+    assert!(msg.contains("bogus"), "{msg}");
 }

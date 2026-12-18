@@ -502,7 +502,9 @@ impl Collector<'_> {
                     self.node_shape = outer_shape;
                     self.raw = outer_raw;
                 }
-                Prim::Anchor { children, .. } => self.walk(children),
+                Prim::Anchor { children, .. } | Prim::Channel { children, .. } => {
+                    self.walk(children)
+                }
                 Prim::Ellipse {
                     p0,
                     p1,
