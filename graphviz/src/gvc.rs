@@ -1162,7 +1162,7 @@ impl LayoutEngine for LayeredEngine {
 #[cfg(feature = "layout-elk-layered")]
 impl LayoutEngine for ElkLayeredEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
-        crate::layout::dot::dotinit::elk_layered_layout(g, ctx)
+        crate::layout::neato::engine::elk_layered_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }
