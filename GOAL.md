@@ -65,13 +65,13 @@
 ## 里程碑（对应 PLAN.md 工作包）
 
 - **M0 基线**：现有 37 算法/16 opt-in 特性/TALA+ELK+dagre+d2 布局与 oracle 已交付；`TextFrontend`/`FrontendRegistry` 契约初版与参考范围（Penrose/PaperDraw）已落地。
-- **M1 共享 IR 主链（P0）**：实现通用 pipeline 执行/适配与 `DotFrontend`；DOT → Drawing IR → Layout IR → DrawIR → SVG 通路与 Graphviz 基线 parity 门禁通过（G-T2I-01/02/03 关闭）。
-- **M2 共享渲染/wasm/门禁（P1）**：DrawIR→SVG 统一渲染、fence/wasm `render(frontend, source, options)`、text2ir conformance 门禁与 CI 修复（G-T2I-10/11 关闭）。
+- **M1 共享 IR 主链（P0）**：G-T2I-01/03 已关闭（a3bf4b8/cefc85c）；G-T2I-02 部分关闭（b8ee776 `render_dot_via_ir` 全链路与 parity 10 测试；默认 CLI/Job 切 IR 主路径待 G-T2I-10）。
+- **M2 共享渲染/wasm/门禁（P1）**：DrawIR→SVG 渲染器已交付（408542d，G-T2I-10 部分：rich parity 切换/wasm/fence 入口待接）；CI 环境门控/llvm 门控/perf-lint 清理已交付（51ece4a/a215b11/c4256ed/a53323d，G-T2I-11 待 CI 确认）。
 - **M3 Mermaid / PlantUML 接入（P2）**：适配器/前端与共享链路落地（G-T2I-04/05 关闭）。
-- **M4 D2 接入（P3）**：D2 语法前端→Drawing IR→共享布局/渲染，划分 profile/参考差异（G-T2I-06 关闭）。
-- **M5 Penrose / PaperDraw / TextUSM（P4）**：三个参考/前端的 IR/适配/共享渲染落地（G-T2I-07/08/09 关闭）。
+- **M4 D2 接入（P3）**：待做（G-T2I-06）。
+- **M5 Penrose / PaperDraw / TextUSM（P4）**：待做（G-T2I-07/08/09）。
 - **M6 收敛验收（P5）**：文档/测试/性能/wasm/CI 全绿、全部 G-T2I 关闭、文档同步（G-T2I-12 关闭）。
-- **M7 自动化解析器生成（P6）**：LLVM/TableGen 参考对齐与 `dendro-peg` 集成落地、解析器生成机会矩阵、DOT（及可行前端）生成 parser 试点与确定性 `regen --check` 门禁（G-T2I-13 关闭）。
+- **M7 已达成（d2c960b、a53323d）**：LLVM/TableGen 参考对齐与 `dendro-peg` 集成决策、解析器生成机会矩阵、DOT 生成语法表/预检试点与 `--check` 门禁落地（G-T2I-13 关闭）。
 
 ## 完成定义（每个 G-T2I 缺口关闭）
 

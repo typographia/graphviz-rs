@@ -519,6 +519,18 @@ pub fn parse_peg_rules(contents: &str) -> Result<Vec<Rule>, GrammarError> {
     Ok(rules)
 }
 
+/// Parses a single rule definition (used by overlays/tests).  Returns an error
+/// unless the text contains exactly one rule.
+pub fn parse_single_rule(definition: &str) -> Result<Rule, GrammarError> {
+    let mut rules = parse_peg_rules(definition)?;
+    if rules.len() != 1 {
+        return Err(GrammarError::new(
+            "Expected exactly one PEG rule definition",
+        ));
+    }
+    Ok(rules.remove(0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -586,16 +598,4 @@ mod tests {
     fn parse_peg_grammar_for_test(text: &str) -> Vec<Rule> {
         parse_peg_rules(text).unwrap()
     }
-}
-
-/// Parses a single rule definition (used by overlays/tests).  Returns an error
-/// unless the text contains exactly one rule.
-pub fn parse_single_rule(definition: &str) -> Result<Rule, GrammarError> {
-    let mut rules = parse_peg_rules(definition)?;
-    if rules.len() != 1 {
-        return Err(GrammarError::new(
-            "Expected exactly one PEG rule definition",
-        ));
-    }
-    Ok(rules.remove(0))
 }

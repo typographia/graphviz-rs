@@ -13,3 +13,5 @@ MIT); see `NOTICE` for the upstream DuckDB notice.
 generic PEG grammar IR/parser (no DuckDB loader, keyword maps, overlays,
 filesystem access, or runtime).  No files are read at runtime by the generated
 parser; the generator tool runs only at development/check time.
+
+Local adaptation: moved the existing `#[cfg(test)] mod tests` block to the end of `src/grammar.rs` (items unchanged) so workspace clippy `--all-targets -D warnings` accepts the vendored crate; see harness clippy gate.
