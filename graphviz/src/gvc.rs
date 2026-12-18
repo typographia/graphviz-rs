@@ -27,6 +27,8 @@ pub enum Engine {
     Grid,
     #[cfg(feature = "layout-structured")]
     Sequence,
+    #[cfg(feature = "layout-sequence2")]
+    Sequence2,
     #[cfg(feature = "layout-layered")]
     Layered,
     #[cfg(feature = "layout-elk-layered")]
@@ -79,6 +81,8 @@ impl Engine {
             "grid" => Some(Engine::Grid),
             #[cfg(feature = "layout-structured")]
             "sequence" => Some(Engine::Sequence),
+            #[cfg(feature = "layout-sequence2")]
+            "sequence2" => Some(Engine::Sequence2),
             #[cfg(feature = "layout-layered")]
             "layered" => Some(Engine::Layered),
             #[cfg(feature = "layout-elk-layered")]
@@ -132,6 +136,8 @@ impl Engine {
             Engine::Grid => "grid",
             #[cfg(feature = "layout-structured")]
             Engine::Sequence => "sequence",
+            #[cfg(feature = "layout-sequence2")]
+            Engine::Sequence2 => "sequence2",
             #[cfg(feature = "layout-layered")]
             Engine::Layered => "layered",
             #[cfg(feature = "layout-elk-layered")]
@@ -186,6 +192,8 @@ impl Engine {
             Engine::Grid => Some(&GRID_PLUGIN),
             #[cfg(feature = "layout-structured")]
             Engine::Sequence => Some(&SEQUENCE_PLUGIN),
+            #[cfg(feature = "layout-sequence2")]
+            Engine::Sequence2 => Some(&SEQUENCE2_PLUGIN),
             #[cfg(feature = "layout-layered")]
             Engine::Layered => Some(&LAYERED_PLUGIN),
             #[cfg(feature = "layout-elk-layered")]
@@ -937,6 +945,8 @@ struct TreeEngine;
 struct GridEngine;
 #[cfg(feature = "layout-structured")]
 struct SequenceEngine;
+#[cfg(feature = "layout-sequence2")]
+struct Sequence2Engine;
 #[cfg(feature = "layout-layered")]
 struct LayeredEngine;
 #[cfg(feature = "layout-elk-layered")]
@@ -987,6 +997,8 @@ static TREE_PLUGIN: TreeEngine = TreeEngine;
 static GRID_PLUGIN: GridEngine = GridEngine;
 #[cfg(feature = "layout-structured")]
 static SEQUENCE_PLUGIN: SequenceEngine = SequenceEngine;
+#[cfg(feature = "layout-sequence2")]
+static SEQUENCE2_PLUGIN: Sequence2Engine = Sequence2Engine;
 #[cfg(feature = "layout-layered")]
 static LAYERED_PLUGIN: LayeredEngine = LayeredEngine;
 #[cfg(feature = "layout-elk-layered")]
@@ -1095,6 +1107,13 @@ impl LayoutEngine for GridEngine {
 impl LayoutEngine for SequenceEngine {
     fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
         crate::layout::neato::engine::sequence_layout(g, ctx)
+    }
+    fn cleanup(&self, _g: &mut Graph) {}
+}
+#[cfg(feature = "layout-sequence2")]
+impl LayoutEngine for Sequence2Engine {
+    fn layout(&self, g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+        crate::layout::neato::engine::sequence2_layout(g, ctx)
     }
     fn cleanup(&self, _g: &mut Graph) {}
 }

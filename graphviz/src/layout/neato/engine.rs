@@ -12,12 +12,14 @@ use crate::layout::neato::grid;
 use crate::layout::neato::kk::{self, KkTables};
 use crate::layout::neato::radial;
 use crate::layout::neato::sequence;
+#[cfg(feature = "layout-sequence2")]
+use crate::layout::neato::sequence2;
 use crate::layout::neato::state::{
     self, InitKind, MODE_ELK_BOX, MODE_ELK_FIXED, MODE_ELK_FORCE, MODE_ELK_MRTREE, MODE_ELK_RADIAL,
     MODE_ELK_RANDOM, MODE_ELK_RECTANGLE_PACKING, MODE_ELK_SPORE_COMPACTION, MODE_ELK_SPORE_OVERLAP,
     MODE_FORCEATLAS2, MODE_GRID, MODE_HIER, MODE_IPSEP, MODE_KK, MODE_LINLOG, MODE_MAJOR,
-    MODE_SEQUENCE, MODE_SGD, MODE_TALA, MODE_TREE, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH,
-    MODEL_SUBSET, NeatoState, Scope, graph_name, is_fixed, make_graph_data_scoped,
+    MODE_SEQUENCE, MODE_SEQUENCE2, MODE_SGD, MODE_TALA, MODE_TREE, MODEL_CIRCUIT, MODEL_MDS,
+    MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope, graph_name, is_fixed, make_graph_data_scoped,
     scan_graph_mode_scoped, scope_graph_display_name,
 };
 use crate::layout::neato::stress::{NodeView, OPT_SMART_INIT, stress_majorization_kd_mkernel};
@@ -134,6 +136,20 @@ pub(crate) fn sequence_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), 
     };
     let mut streams = ProcessStreams::take();
     let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_SEQUENCE), overlap_default);
+    streams.store();
+    r
+}
+/// Extended sequence engine (d2 `d2sequence2` feature subset): concurrent
+/// in-flight messages, interval brackets, inward lanes, lifetimes, overtaking,
+/// captions, slanted edges, shared rows and width fitting.
+#[cfg(feature = "layout-sequence2")]
+pub(crate) fn sequence2_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let overlap_default = match g.attr(&[], AttrCat::Graph, "overlap") {
+        Some(_) => None,
+        None => Some("true"),
+    };
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_SEQUENCE2), overlap_default);
     streams.store();
     r
 }
@@ -261,6 +277,7 @@ fn neato_layout_inner(
                 layout_mode,
                 MODE_GRID
                     | MODE_SEQUENCE
+                    | MODE_SEQUENCE2
                     | MODE_TALA
                     | MODE_ELK_MRTREE
                     | MODE_ELK_BOX
@@ -630,6 +647,7 @@ pub(crate) fn neato_layout_component(
             MODE_TREE
             | MODE_GRID
             | MODE_SEQUENCE
+            | MODE_SEQUENCE2
             | MODE_TALA
             | MODE_ELK_RADIAL
             | MODE_ELK_MRTREE
@@ -654,6 +672,7 @@ pub(crate) fn neato_layout_component(
                 MODE_TREE
                     | MODE_GRID
                     | MODE_SEQUENCE
+                    | MODE_SEQUENCE2
                     | MODE_TALA
                     | MODE_ELK_RADIAL
                     | MODE_ELK_MRTREE
@@ -701,6 +720,8 @@ pub(crate) fn neato_layout_component(
         MODE_TREE => tree::tidy_tree(g, &scope, &nlist, &mut pos_by_id)?,
         MODE_GRID => grid::grid_solve(g, &scope, &nlist, &mut pos_by_id)?,
         MODE_SEQUENCE => sequence::sequence_solve(g, tables, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-sequence2")]
+        MODE_SEQUENCE2 => sequence2::sequence2_solve(g, tables, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-tala")]
         MODE_TALA => tala::tala_solve(g, tables, &nlist, &mut pos_by_id)?,
         MODE_ELK_BOX

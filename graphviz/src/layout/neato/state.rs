@@ -71,6 +71,7 @@ pub const MODE_ELK_FORCE: i32 = 16;
 pub const MODE_ELK_RADIAL: i32 = 17;
 pub const MODE_ELK_MRTREE: i32 = 18;
 pub const MODE_TALA: i32 = 19;
+pub const MODE_SEQUENCE2: i32 = 20;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitKind {
     Self_,

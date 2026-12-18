@@ -27,6 +27,8 @@ pub mod quad_prog_vpsc;
 pub mod radial;
 pub mod router;
 pub mod sequence;
+#[cfg(feature = "layout-sequence2")]
+pub mod sequence2;
 pub mod sgd;
 pub mod smart_ini_x;
 pub mod solve;

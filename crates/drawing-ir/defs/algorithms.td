@@ -298,3 +298,14 @@ def SequenceAlgorithm : Algorithm<"sequence", "sequence", [],
     "layout-structured", 0> {
   let summary = "sequence diagram layout: lifelines left to right, messages down (d2 sequence layout)";
 }
+
+def Sequence2Algorithm : Algorithm<"sequence2", "sequence", [],
+    [(opt "actor_gap", "f64", "16.0"),
+     (opt "message_gap", "f64", "12.0"),
+     (opt "lane_step", "f64", "122.0"),
+     (opt "max_width", "f64", "0.0")],
+    ["ports", "edge_labels"],
+    ["sequence", "ortho_routing"],
+    "layout-sequence2", 1> {
+  let summary = "extended sequence diagram layout (d2 d2sequence2): concurrent/in-flight messages, intervals, inward lanes, lifetimes, overtaking, captions, slanted edges, shared rows and width fitting";
+}
