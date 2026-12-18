@@ -26,7 +26,7 @@ while [ $# -gt 0 ]; do
     *) echo "layout-oracle: unknown argument $1" >&2; exit 2 ;;
   esac
 done
-FEATURES="core,layout-dot,layout-neato,layout-fdp,layout-sfdp,layout-twopi,layout-circo,layout-osage,layout-patchwork,layout-force,layout-tree,layout-structured,layout-layered,layout-elk-layered,layout-dagre,layout-elk-pack,layout-elk-graph,layout-tala,layout-sequence2,layout-d2-ports,layout-near"
+FEATURES="core,layout-dot,layout-neato,layout-fdp,layout-sfdp,layout-twopi,layout-circo,layout-osage,layout-patchwork,layout-force,layout-tree,layout-structured,layout-layered,layout-elk-layered,layout-dagre,layout-elk-pack,layout-elk-graph,layout-tala,layout-sequence2,layout-d2-ports,layout-near,layout-stress-extra,layout-tree-extra,layout-treemap-extra,layout-fm3"
 ART="$ROOT/target/layout-oracle"
 CAND="$ART/candidates"
 rm -rf "$CAND"

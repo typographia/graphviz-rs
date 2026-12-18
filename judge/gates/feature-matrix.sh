@@ -25,6 +25,10 @@ OPT_IN_LAYOUTS=(
   layout-sequence2
   layout-d2-ports
   layout-near
+  layout-stress-extra
+  layout-tree-extra
+  layout-treemap-extra
+  layout-fm3
 )
 for f in "${OPT_IN_LAYOUTS[@]}"; do
   cargo check -q -p graphviz-rs --no-default-features --features "core,$f"
@@ -36,8 +40,9 @@ cargo check -q -p graphviz-rs --no-default-features --features core,layout-neato
 cargo check -q -p graphviz-rs --no-default-features --features core,layout-dot,layout-layered,layout-elk-layered,layout-dagre
 cargo check -q -p graphviz-rs --no-default-features --features core,layout-neato,layout-elk-pack,layout-elk-graph
 cargo check -q -p graphviz-rs --no-default-features --features core,layout-neato,layout-force,layout-tree
+cargo check -q -p graphviz-rs --no-default-features --features core,layout-neato,layout-stress-extra,layout-tree-extra,layout-treemap-extra,layout-fm3
 # All opt-in engines together (without default full).
-ALL_OPT_IN="core,layout-dot,layout-neato,layout-fdp,layout-sfdp,layout-twopi,layout-circo,layout-osage,layout-patchwork,layout-force,layout-tree,layout-structured,layout-layered,layout-elk-layered,layout-dagre,layout-elk-pack,layout-elk-graph,layout-tala,layout-sequence2,layout-d2-ports,layout-near"
+ALL_OPT_IN="core,layout-dot,layout-neato,layout-fdp,layout-sfdp,layout-twopi,layout-circo,layout-osage,layout-patchwork,layout-force,layout-tree,layout-structured,layout-layered,layout-elk-layered,layout-dagre,layout-elk-pack,layout-elk-graph,layout-tala,layout-sequence2,layout-d2-ports,layout-near,layout-stress-extra,layout-tree-extra,layout-treemap-extra,layout-fm3"
 cargo check -q -p graphviz-rs --no-default-features --features "$ALL_OPT_IN"
 # Web core still builds without layout engines.
 cargo check -q -p graphviz-rs-web --no-default-features --features core
