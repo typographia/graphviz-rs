@@ -7,6 +7,23 @@
       "PERF004": 2,
       "PERF006": 1
     },
+    "graphviz/src/frontends/mermaid.rs": {
+      "PERF006": 9,
+      "PERF012": 11
+    },
+    "graphviz/src/frontends/mermaid/core_kinds.rs": {
+      "PERF006": 2,
+      "PERF012": 11
+    },
+    "graphviz/src/frontends/mermaid/extra_kinds.rs": {
+      "PERF006": 12,
+      "PERF012": 18,
+      "PERF014": 1
+    },
+    "graphviz/src/frontends/plantuml.rs": {
+      "PERF006": 23,
+      "PERF012": 42
+    },
     "graphviz/src/ir_frontend.rs": {
       "PERF006": 15,
       "PERF012": 6

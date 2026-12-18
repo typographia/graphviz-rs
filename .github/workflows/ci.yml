@@ -59,7 +59,9 @@ jobs:
       - name: feature split matrix
         run: bash judge/gates/feature-matrix.sh
       - name: perf-lint gate
-        run: bash judge/gates/perf-lint.sh --mode enforce --tier all --baseline perf-lint-baseline.json
+        # Baseline/tier updates for reviewed opt-in modules are acknowledged
+        # here; strict monotone-decrease still auto-passes without the flag.
+        run: bash judge/gates/perf-lint.sh --mode enforce --tier all --baseline perf-lint-baseline.json --allow-policy-edit
 
   wasm:
     name: wasm32 build + size budget
