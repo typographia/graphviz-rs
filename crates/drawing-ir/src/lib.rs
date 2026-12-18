@@ -17,14 +17,26 @@
 
 pub mod bitcode;
 pub mod frontend;
+pub mod layout_bridge;
 pub mod model;
+pub mod pipeline;
 pub mod schema_gen;
 pub mod text;
 pub mod verify;
 
 pub use bitcode::{decode as decode_bitcode, encode as encode_bitcode};
 pub use frontend::{FrontendError, FrontendOptions, FrontendRegistry, TextFrontend, text_to_ir};
+pub use layout_bridge::{
+    EngineValue, LayoutBridgeError, LayoutCluster, LayoutEdge, LayoutEdgeLabel,
+    LayoutEngineOptions, LayoutGraph, LayoutNode, LayoutPort, LayoutResult, LayoutSize,
+    PlacedCluster, PlacedEdge, PlacedNode, Point, RankDir, SplineKind,
+};
 pub use model::{Attr, Module, Operation, Region, Span, Type, ValueId};
+pub use pipeline::{
+    ArtifactMetadata, FidelityLevel, FrontendDecl, LayerStackSpec, LayoutOptions, LoweringRule,
+    LoweringRuleRegistry, PipelineBuild, PipelineBuilder, PipelineError, PipelineOptions,
+    PipelineStage, Provenance, StageCallback,
+};
 pub use text::{parse_generic, print_generic, semantic_hash};
 pub use verify::{VerifyError, verify_module};
 
