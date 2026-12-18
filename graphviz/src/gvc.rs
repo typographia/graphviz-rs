@@ -769,7 +769,12 @@ impl Job {
                 write::Mode::Dot
             }
             Format::Svg | Format::SvgInline | Format::Svgz => {
-                let seen = crate::render::svg::render_svg(g, w, self.format == Format::SvgInline)?;
+                let seen = crate::render::svg::render_svg_with_engine(
+                    g,
+                    w,
+                    self.format == Format::SvgInline,
+                    self.engine.name(),
+                )?;
                 if seen {
                     self.diagnostics
                         .borrow_mut()

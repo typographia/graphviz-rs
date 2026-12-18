@@ -6,15 +6,18 @@ use drawing_ir::{
 };
 use graphviz::cgraph::model::Graph;
 use graphviz::cgraph::parser::parse_dot;
-use graphviz::gvc::{self, Engine};
+use graphviz::gvc::{self, Engine, Format, Job};
 use graphviz::ir_pipeline::{
     DOT_FRONTEND, DotIrOptions, IrPipelineError, META_LAYOUT_STATE, SvgRenderBackend,
-    layout_dot_via_ir, reconstruct_graph, render_dot_via_ir, render_dot_via_ir_with_artifacts,
+    default_svg_ir_projection_count, layout_dot_via_ir, project_layered_graph_through_ir,
+    reconstruct_graph, render_dot_via_ir, render_dot_via_ir_with_artifacts,
     render_dot_via_ir_with_options, render_from_artifacts, render_from_artifacts_with_backend,
     run_dot_pipeline, run_dot_pipeline_with_callback, run_dot_pipeline_with_options,
 };
 use graphviz::render::svg::render_svg;
 use std::cell::RefCell;
+use std::io::Write;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 
 const MINIMAL: &str = r#"digraph G { a -> b }"#;
@@ -781,4 +784,205 @@ fn drawir_backend_geometry_and_text_diff_diagnostics() {
     assert!(!draw.svg.contains("<!DOCTYPE svg"));
     assert!(!draw.svg.contains("transform=\"scale(1 1)"));
     assert!(draw.svg.contains("id=\"node-shape_u3A_node_u3A_0\""));
+}
+
+fn rich_baseline_from_graph(graph: &Graph, inline: bool) -> String {
+    let rich = if graph.layout.nop_level == 0 {
+        graphviz::rich::from_graph_post_dot(graph, graphviz::rich::ImageTarget::Svg)
+    } else {
+        graphviz::rich::from_graph_post_nop(graph, graphviz::rich::ImageTarget::Svg, true)
+    };
+    let mut bytes = Vec::new();
+    rich.to_svg_compat(&mut bytes, inline)
+        .expect("rich to_svg_compat");
+    String::from_utf8(bytes).expect("utf8 svg")
+}
+
+#[allow(
+    clippy::vec_init_then_push,
+    reason = "engine list is assembled from feature-gated entries"
+)]
+fn feature_engines() -> Vec<&'static str> {
+    let mut engines = Vec::new();
+    #[cfg(feature = "layout-dot")]
+    engines.push("dot");
+    #[cfg(feature = "layout-neato")]
+    engines.push("neato");
+    #[cfg(feature = "layout-fdp")]
+    engines.push("fdp");
+    #[cfg(feature = "layout-sfdp")]
+    engines.push("sfdp");
+    #[cfg(feature = "layout-twopi")]
+    engines.push("twopi");
+    #[cfg(feature = "layout-circo")]
+    engines.push("circo");
+    #[cfg(feature = "layout-osage")]
+    engines.push("osage");
+    #[cfg(feature = "layout-patchwork")]
+    engines.push("patchwork");
+    engines
+}
+
+fn engine_source(engine_name: &str) -> &'static str {
+    if engine_name == "patchwork" || engine_name == "osage" {
+        r#"graph { a -- b; a -- c; }"#
+    } else if engine_name == "circo" || engine_name == "twopi" {
+        r#"digraph { a -> b; b -> c; c -> a; d -> a; }"#
+    } else {
+        DIAMOND
+    }
+}
+
+#[test]
+fn default_svg_render_projects_layered_graph_through_verified_ir() {
+    for engine_name in feature_engines() {
+        let engine = Engine::parse(engine_name).expect("engine parses");
+        let source = engine_source(engine_name);
+        let mut graph = parse_dot(source).expect("parse dot");
+        gvc::layout(&mut graph, engine).expect("layout");
+        let baseline = rich_baseline_from_graph(&graph, false);
+
+        let projection =
+            project_layered_graph_through_ir(&graph, engine_name, &DotIrOptions::new(engine_name))
+                .expect("project graph through IR");
+        assert_eq!(projection.engine, engine_name);
+        verify_module(&projection.text_module).expect("text module verifies");
+        verify_module(&projection.layout_module).expect("layout module verifies");
+        verify_module(&projection.draw_module).expect("draw module verifies");
+        verify_module(&projection.pipeline_module).expect("pipeline module verifies");
+        assert_eq!(
+            projection
+                .stages
+                .iter()
+                .map(|s| s.kind.as_str())
+                .collect::<Vec<_>>(),
+            vec!["normalize", "lower", "layout", "materialize"]
+        );
+        let reconstructed = projection.reconstruct_graph().expect("reconstruct");
+        assert_eq!(reconstructed.layout, graph.layout);
+        assert_eq!(rich_baseline_from_graph(&reconstructed, false), baseline);
+
+        // Public render_svg routes through the verified IR projection.
+        let before = default_svg_ir_projection_count();
+        let mut out = Vec::new();
+        render_svg(&graph, &mut out, false).expect("render_svg");
+        assert_eq!(out, baseline.as_bytes(), "{engine_name}: render_svg bytes");
+        assert_eq!(
+            default_svg_ir_projection_count(),
+            before + 1,
+            "{engine_name}: render_svg must project through IR"
+        );
+
+        // Default Job::render(SVG) routes through the verified IR projection.
+        let mut job_graph = parse_dot(source).expect("parse dot");
+        gvc::layout(&mut job_graph, engine).expect("layout");
+        let job = Job {
+            engine,
+            format: Format::Svg,
+            diagnostics: Default::default(),
+            y_invert: false,
+            subgraph_layouts: false,
+        };
+        let before = default_svg_ir_projection_count();
+        let mut job_out = Vec::new();
+        job.render(&mut job_graph, &mut job_out)
+            .expect("job render");
+        assert_eq!(
+            job_out,
+            baseline.as_bytes(),
+            "{engine_name}: Job::render bytes"
+        );
+        assert_eq!(
+            default_svg_ir_projection_count(),
+            before + 1,
+            "{engine_name}: Job::render must project through IR"
+        );
+    }
+}
+
+#[test]
+fn default_library_svg_parity_across_fixtures() {
+    for (name, source) in source_fixtures() {
+        for engine_name in feature_engines() {
+            let engine = Engine::parse(engine_name).expect("engine parses");
+            let mut graph = parse_dot(source).expect("parse dot");
+            gvc::layout(&mut graph, engine).expect("layout");
+            let baseline = rich_baseline_from_graph(&graph, false);
+            let before = default_svg_ir_projection_count();
+            let mut job_out = Vec::new();
+            let job = Job {
+                engine,
+                format: Format::Svg,
+                diagnostics: Default::default(),
+                y_invert: false,
+                subgraph_layouts: false,
+            };
+            job.render(&mut graph, &mut job_out).expect("job render");
+            assert_eq!(
+                job_out,
+                baseline.as_bytes(),
+                "{name}/{engine_name}: default SVG bytes differ"
+            );
+            assert_eq!(
+                default_svg_ir_projection_count(),
+                before + 1,
+                "{name}/{engine_name}: default render bypassed IR"
+            );
+        }
+    }
+}
+
+#[test]
+fn default_cli_svg_matches_rich_baseline_and_invalid_input_errors_unchanged() {
+    let fixtures = [
+        ("minimal", MINIMAL),
+        ("diamond", DIAMOND),
+        ("labels", LABELS),
+    ];
+    for (name, source) in fixtures {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
+            .args(["-Tsvg"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn dot");
+        child
+            .stdin
+            .take()
+            .expect("piped stdin")
+            .write_all(source.as_bytes())
+            .expect("write stdin");
+        let out = child.wait_with_output().expect("wait dot");
+        assert_eq!(out.status.code(), Some(0), "{name}: exit code");
+        assert!(out.stderr.is_empty(), "{name}: stderr: {:?}", out.stderr);
+        let graph = existing_layout(source, Engine::Dot);
+        let baseline = rich_baseline_from_graph(&graph, false);
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            baseline,
+            "{name}: CLI dot -Tsvg bytes differ from rich baseline"
+        );
+    }
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_dot"))
+        .args(["-Tsvg"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn dot");
+    child
+        .stdin
+        .take()
+        .expect("piped stdin")
+        .write_all(b"digraph { a -> }")
+        .expect("write stdin");
+    let out = child.wait_with_output().expect("wait dot");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(out.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stderr),
+        "Error: <stdin>: syntax error in line 1 near '}'\n"
+    );
 }

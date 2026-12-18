@@ -60,8 +60,8 @@ use crate::cgraph::model::{
     PolyEmit, Pt, RenderChannel, Spline,
 };
 use crate::gvc::{self, Engine};
-use crate::ir_frontend::{module_to_graph, register_dot_frontend};
-use crate::render::svg::render_svg;
+use crate::ir_frontend::{graph_to_module, module_to_graph, register_dot_frontend};
+use crate::render::svg::render_svg_raw;
 use drawing_ir::pipeline::{
     ArtifactMetadata, FidelityLevel, LayoutOptions, PipelineBuilder, PipelineError,
     PipelineOptions, PipelineStage, StageCallback,
@@ -470,7 +470,7 @@ pub fn render_from_artifacts_with_backend(
         SvgRenderBackend::RichParity => {
             let graph = reconstruct_graph(&artifacts.text_module, &artifacts.layout_module)?;
             let mut bytes = Vec::new();
-            render_svg(&graph, &mut bytes, inline_svg)?;
+            render_svg_raw(&graph, &mut bytes, inline_svg)?;
             String::from_utf8(bytes).map_err(|err| IrPipelineError::Render {
                 message: format!("SVG output is not valid UTF-8: {err}"),
             })
@@ -497,6 +497,113 @@ pub fn render_drawir_module(
         svg = rest.to_string();
     }
     Ok(svg)
+}
+
+/// Verified IR artifacts for an already-parsed/layered cgraph Graph.
+///
+/// Produced by [`project_layered_graph_through_ir`] for the default DOT SVG
+/// path: the semantic graph is projected to Drawing IR, the post-layout state
+/// to LayoutIR and DrawIR/SceneIR, and all stages are verified before the
+/// graph is reconstructed from the IR artifacts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GraphIrProjection {
+    /// Canonical layout algorithm name recorded in LayoutIR.
+    pub engine: String,
+    /// Verified Drawing IR of the semantic graph.
+    pub text_module: Module,
+    /// Verified LayoutIR (layout.graph/layout.page/layout.node/...).
+    pub layout_module: Module,
+    /// Verified DrawIR/SceneIR materialization.
+    pub draw_module: Module,
+    /// Verified pipeline.document recording the executed stages.
+    pub pipeline_module: Module,
+    /// Stage artifact metadata reported by the pipeline builder.
+    pub stages: Vec<ArtifactMetadata>,
+}
+
+impl GraphIrProjection {
+    /// Reconstruct the cgraph Graph from the verified Text IR + LayoutIR
+    /// artifacts (lossless layout and post-layout attribute state).
+    pub fn reconstruct_graph(&self) -> Result<Graph, IrPipelineError> {
+        reconstruct_graph(&self.text_module, &self.layout_module)
+    }
+}
+
+thread_local! {
+    static DEFAULT_SVG_IR_PROJECTIONS: std::cell::Cell<u64> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Number of default SVG render calls that were routed through the verified
+/// Drawing IR / LayoutIR / DrawIR projection on the current thread.
+///
+/// This is diagnostics-only instrumentation used by tests to prove the
+/// default `Job::render` / `render_svg` path passes through the IR pipeline.
+pub fn default_svg_ir_projection_count() -> u64 {
+    DEFAULT_SVG_IR_PROJECTIONS.with(|count| count.get())
+}
+
+/// Project an already parsed (and optionally laid out) cgraph Graph through
+/// verified Drawing IR -> LayoutIR -> DrawIR/SceneIR artifacts.
+///
+/// The projection reuses the same builders, schema verifier and lossless
+/// layout/attribute state channels as [`run_dot_pipeline`], without reparsing
+/// the DOT source.  `Graph::layout` and the post-layout attribute tables are
+/// preserved exactly so reconstructing the graph from the returned artifacts
+/// yields byte-identical rendering to the input graph.
+pub fn project_layered_graph_through_ir(
+    graph: &Graph,
+    engine: &str,
+    options: &DotIrOptions,
+) -> Result<GraphIrProjection, IrPipelineError> {
+    let algorithm = resolve_engine(engine)
+        .map(|resolved| resolved.algorithm)
+        .unwrap_or_else(|_| {
+            schema_gen::algorithm(engine.trim())
+                .map(|alg| alg.name.to_string())
+                .unwrap_or_else(|| "dot".to_string())
+        });
+
+    // Stage 1: cgraph semantic graph -> verified Drawing IR.
+    let text_module = graph_to_module(graph);
+    verify_stage(&text_module)?;
+
+    // Stage 2: post-layout geometry/state -> verified LayoutIR.
+    let layout_module =
+        build_layout_module(graph, &text_module, &options.layout_options, &algorithm)?;
+    verify_stage(&layout_module)?;
+
+    // Stage 3: verified DrawIR/SceneIR materialization.
+    let draw_module = build_draw_module(graph, &text_module)?;
+    verify_stage(&draw_module)?;
+
+    // Stage 4: record the executed pipeline stages.
+    let (pipeline_module, stages) = build_pipeline_document(&algorithm, options, None, false)?;
+
+    Ok(GraphIrProjection {
+        engine: algorithm,
+        text_module,
+        layout_module,
+        draw_module,
+        pipeline_module,
+        stages,
+    })
+}
+
+/// Render a laid-out Graph to SVG through verified Drawing IR -> LayoutIR ->
+/// DrawIR artifacts and the byte-compatible rich SVG backend (default DOT SVG
+/// path).  Records a projection in [`default_svg_ir_projection_count`].
+pub fn render_svg_through_ir(
+    graph: &Graph,
+    w: &mut dyn std::io::Write,
+    inline_svg: bool,
+    engine: &str,
+) -> Result<bool, IrPipelineError> {
+    let options = DotIrOptions::new(engine);
+    let projection = project_layered_graph_through_ir(graph, engine, &options)?;
+    let reconstructed = projection.reconstruct_graph()?;
+    DEFAULT_SVG_IR_PROJECTIONS.with(|count| count.set(count.get() + 1));
+    render_svg_raw(&reconstructed, w, inline_svg).map_err(IrPipelineError::from)
 }
 
 /// Reconstruct the cgraph Graph from a DOT Drawing IR module and a LayoutIR
@@ -549,7 +656,12 @@ fn run_pipeline_impl(
     }
 
     // Stage 3: LayoutIR.
-    let layout_module = build_layout_module(&graph, &text_module, options, &resolved)?;
+    let layout_module = build_layout_module(
+        &graph,
+        &text_module,
+        &options.layout_options,
+        &resolved.algorithm,
+    )?;
     verify_stage(&layout_module)?;
     let layout = LayoutResult::from_layout_module(&layout_module)?;
 
@@ -558,6 +670,27 @@ fn run_pipeline_impl(
     verify_stage(&draw_module)?;
 
     // Stage 5: record the executable pipeline stages in the shared builder.
+    let (pipeline_module, stages) =
+        build_pipeline_document(&resolved.algorithm, options, callback, record_render)?;
+
+    Ok(DotPipelineArtifacts {
+        engine: resolved.algorithm,
+        engine_version: crate::VERSION.to_string(),
+        text_module,
+        layout_module,
+        draw_module,
+        pipeline_module,
+        layout,
+        stages,
+    })
+}
+
+fn build_pipeline_document(
+    algorithm: &str,
+    options: &DotIrOptions,
+    callback: Option<Box<dyn StageCallback>>,
+    record_render: bool,
+) -> Result<(Module, Vec<ArtifactMetadata>), IrPipelineError> {
     let mut builder = PipelineBuilder::new(DOT_FRONTEND, PipelineOptions::new())?
         .with_aliases(["graphviz", "gv"])?
         .with_callback(match callback {
@@ -568,7 +701,7 @@ fn run_pipeline_impl(
         .normalize("dot-to-diagram")?
         .lower("diagram-to-layout")?
         .layout(
-            &resolved.algorithm,
+            algorithm,
             crate::VERSION.to_string(),
             options.layout_options.clone(),
         )?
@@ -582,29 +715,23 @@ fn run_pipeline_impl(
     }
     let build = builder.build_with_artifacts()?;
     verify_stage(&build.module)?;
-
-    Ok(DotPipelineArtifacts {
-        engine: resolved.algorithm,
-        engine_version: crate::VERSION.to_string(),
-        text_module,
-        layout_module,
-        draw_module,
-        pipeline_module: build.module,
-        layout,
-        stages: build.artifacts,
-    })
+    Ok((build.module, build.artifacts))
 }
 
 // ---------------------------------------------------------------------------
 // LayoutIR construction
 // ---------------------------------------------------------------------------
 
+fn ir_float(value: f64) -> Attr {
+    Attr::float(if value.is_finite() { value } else { 0.0 })
+}
+
 fn canvas_attr(bb: Boxf) -> Attr {
     let width = bb.1.0 - bb.0.0;
     let height = bb.1.1 - bb.0.1;
     Attr::dict([
-        ("width", Attr::float(width)),
-        ("height", Attr::float(height)),
+        ("width", ir_float(width)),
+        ("height", ir_float(height)),
         ("unit", Attr::str("pt")),
         (
             "viewBox",
@@ -615,22 +742,19 @@ fn canvas_attr(bb: Boxf) -> Attr {
 
 fn box_attr(bb: Boxf) -> Attr {
     Attr::dict([
-        ("x", Attr::float(bb.0.0)),
-        ("y", Attr::float(bb.0.1)),
-        ("w", Attr::float(bb.1.0 - bb.0.0)),
-        ("h", Attr::float(bb.1.1 - bb.0.1)),
+        ("x", ir_float(bb.0.0)),
+        ("y", ir_float(bb.0.1)),
+        ("w", ir_float(bb.1.0 - bb.0.0)),
+        ("h", ir_float(bb.1.1 - bb.0.1)),
     ])
 }
 
 fn point_attr(p: Pt) -> Attr {
-    Attr::dict([("x", Attr::float(p.0)), ("y", Attr::float(p.1))])
+    Attr::dict([("x", ir_float(p.0)), ("y", ir_float(p.1))])
 }
 
 fn size_attr(width: f64, height: f64) -> Attr {
-    Attr::dict([
-        ("width", Attr::float(width)),
-        ("height", Attr::float(height)),
-    ])
+    Attr::dict([("width", ir_float(width)), ("height", ir_float(height))])
 }
 
 fn cluster_id_for_path(path: &[usize]) -> String {
@@ -716,7 +840,7 @@ fn encode_point_array(points: &[Pt]) -> Attr {
     Attr::Array(
         points
             .iter()
-            .map(|&(x, y)| Attr::Array(vec![Attr::float(x), Attr::float(y)]))
+            .map(|&(x, y)| Attr::Array(vec![ir_float(x), ir_float(y)]))
             .collect(),
     )
 }
@@ -728,11 +852,11 @@ fn encode_bezier(bezier: &Bezier) -> Attr {
         ("eflag", Attr::int(i64::from(bezier.eflag))),
         (
             "sp",
-            Attr::Array(vec![Attr::float(bezier.sp.0), Attr::float(bezier.sp.1)]),
+            Attr::Array(vec![ir_float(bezier.sp.0), ir_float(bezier.sp.1)]),
         ),
         (
             "ep",
-            Attr::Array(vec![Attr::float(bezier.ep.0), Attr::float(bezier.ep.1)]),
+            Attr::Array(vec![ir_float(bezier.ep.0), ir_float(bezier.ep.1)]),
         ),
     ])
 }
@@ -758,8 +882,8 @@ fn spline_attr(spline: &Spline, routing_kind: Option<&str>) -> Attr {
 fn build_layout_module(
     graph: &Graph,
     text_module: &Module,
-    options: &DotIrOptions,
-    resolved: &ResolvedEngine,
+    layout_options: &LayoutOptions,
+    algorithm: &str,
 ) -> Result<Module, IrPipelineError> {
     let mut next_ssa: ValueId = 2;
     let mut alloc = || {
@@ -776,10 +900,7 @@ fn build_layout_module(
         encode_layout_state(&graph.layout),
     );
     page_meta.insert(META_ATTRS_STATE.to_string(), encode_attrs_state(graph));
-    page_meta.insert(
-        META_ENGINE.to_string(),
-        Attr::str(resolved.algorithm.clone()),
-    );
+    page_meta.insert(META_ENGINE.to_string(), Attr::str(algorithm));
     page_meta.insert(META_ENGINE_VERSION.to_string(), Attr::str(crate::VERSION));
     let page = Operation::new("layout.page")
         .with_attr("id", Attr::str("page"))
@@ -864,10 +985,10 @@ fn build_layout_module(
         };
         let shape = node.attrs.get("shape").unwrap_or("ellipse").to_string();
         let mut geometry = BTreeMap::new();
-        geometry.insert("x".to_string(), Attr::float(x));
-        geometry.insert("y".to_string(), Attr::float(y));
-        geometry.insert("width".to_string(), Attr::float(width));
-        geometry.insert("height".to_string(), Attr::float(height));
+        geometry.insert("x".to_string(), ir_float(x));
+        geometry.insert("y".to_string(), ir_float(y));
+        geometry.insert("width".to_string(), ir_float(width));
+        geometry.insert("height".to_string(), ir_float(height));
         geometry.insert("shape".to_string(), Attr::str(shape.clone()));
         if let Some(fillcolor) = node.attrs.get("fillcolor") {
             geometry.insert("fillcolor".to_string(), Attr::str(fillcolor));
@@ -883,10 +1004,10 @@ fn build_layout_module(
                         .iter()
                         .map(|bb| {
                             Attr::dict([
-                                ("x", Attr::float(bb.0.0)),
-                                ("y", Attr::float(bb.0.1)),
-                                ("w", Attr::float(bb.1.0 - bb.0.0)),
-                                ("h", Attr::float(bb.1.1 - bb.0.1)),
+                                ("x", ir_float(bb.0.0)),
+                                ("y", ir_float(bb.0.1)),
+                                ("w", ir_float(bb.1.0 - bb.0.0)),
+                                ("h", ir_float(bb.1.1 - bb.0.1)),
                             ])
                         })
                         .collect(),
@@ -909,10 +1030,10 @@ fn build_layout_module(
         metadata.insert("ir_index".to_string(), Attr::int(id as i64));
         let mut op = Operation::new("layout.node")
             .with_attr("id", Attr::str(diagram_id))
-            .with_attr("x", Attr::float(x))
-            .with_attr("y", Attr::float(y))
-            .with_attr("width", Attr::float(width))
-            .with_attr("height", Attr::float(height))
+            .with_attr("x", ir_float(x))
+            .with_attr("y", ir_float(y))
+            .with_attr("width", ir_float(width))
+            .with_attr("height", ir_float(height))
             .with_attr("bbox", box_attr(((x, y), (x + width, y + height))))
             .with_attr("shape", Attr::str(shape))
             .with_attr("geometry", Attr::Dict(geometry))
@@ -952,9 +1073,9 @@ fn build_layout_module(
     }
 
     let graph_op = Operation::new("layout.graph")
-        .with_attr("engine", Attr::str(resolved.algorithm.clone()))
+        .with_attr("engine", Attr::str(algorithm))
         .with_attr("engine_version", Attr::str(crate::VERSION))
-        .with_attr("options", options.layout_options.to_attr())
+        .with_attr("options", layout_options.to_attr())
         .with_attr(
             "graph_size",
             size_attr(
@@ -1017,7 +1138,7 @@ fn style_stroke(color: Option<&str>, width: Option<&str>, default_color: &str) -
         .and_then(|v| v.trim().parse::<f64>().ok())
         .filter(|v| v.is_finite())
         .unwrap_or(1.0);
-    Attr::dict([("color", Attr::str(color)), ("width", Attr::float(width))])
+    Attr::dict([("color", Attr::str(color)), ("width", ir_float(width))])
 }
 
 fn path_data(spline: Option<&Spline>) -> String {
@@ -1084,10 +1205,10 @@ fn text_op(
     );
     layout.insert("overflow".to_string(), Attr::str("clip"));
     layout.insert("text_flow".to_string(), Attr::str("left-to-right"));
-    layout.insert("x".to_string(), Attr::float(x));
-    layout.insert("y".to_string(), Attr::float(y));
-    layout.insert("width".to_string(), Attr::float(width));
-    layout.insert("height".to_string(), Attr::float(height));
+    layout.insert("x".to_string(), ir_float(x));
+    layout.insert("y".to_string(), ir_float(y));
+    layout.insert("width".to_string(), ir_float(width));
+    layout.insert("height".to_string(), ir_float(height));
     let mut op = Operation::new("draw.text")
         .with_attr("id", Attr::str(id))
         .with_attr("text_layout", Attr::Dict(layout))
@@ -1098,7 +1219,7 @@ fn text_op(
         if let Some(size) = size {
             if let Ok(parsed) = size.trim().parse::<f64>() {
                 if parsed.is_finite() {
-                    f.insert("size".to_string(), Attr::float(parsed));
+                    f.insert("size".to_string(), ir_float(parsed));
                 }
             } else {
                 f.insert("size".to_string(), Attr::str(size));
@@ -1139,10 +1260,10 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
             ("element_id".to_string(), Attr::str(cid.clone())),
         ]);
         let geometry = Attr::dict([
-            ("x", Attr::float(x)),
-            ("y", Attr::float(y)),
-            ("width", Attr::float(width)),
-            ("height", Attr::float(height)),
+            ("x", ir_float(x)),
+            ("y", ir_float(y)),
+            ("width", ir_float(width)),
+            ("height", ir_float(height)),
             ("shape", Attr::str("box")),
         ]);
         let op = Operation::new("draw.shape")
@@ -1273,10 +1394,10 @@ fn build_draw_module(graph: &Graph, text_module: &Module) -> Result<Module, IrPi
         };
         if let Some(draw_shape) = draw_shape {
             let mut geometry = BTreeMap::new();
-            geometry.insert("x".to_string(), Attr::float(x));
-            geometry.insert("y".to_string(), Attr::float(y));
-            geometry.insert("width".to_string(), Attr::float(width));
-            geometry.insert("height".to_string(), Attr::float(height));
+            geometry.insert("x".to_string(), ir_float(x));
+            geometry.insert("y".to_string(), ir_float(y));
+            geometry.insert("width".to_string(), ir_float(width));
+            geometry.insert("height".to_string(), ir_float(height));
             geometry.insert("shape".to_string(), Attr::str(draw_shape));
             if let Some(color) = fillcolor {
                 geometry.insert("fillcolor".to_string(), Attr::str(color));
@@ -1394,8 +1515,18 @@ fn enc_opt<T>(value: &Option<T>, f: impl Fn(&T) -> Attr) -> Attr {
     }
 }
 
+const NONFINITE_F64_PREFIX: &str = "nonfinite-f64:";
+
+fn enc_f64(value: f64) -> Attr {
+    if value.is_finite() {
+        Attr::float(value)
+    } else {
+        Attr::str(format!("{NONFINITE_F64_PREFIX}{:016x}", value.to_bits()))
+    }
+}
+
 fn enc_f64_opt(value: Option<f64>) -> Attr {
-    enc_opt(&value, |v| Attr::float(*v))
+    enc_opt(&value, |v| enc_f64(*v))
 }
 
 fn enc_bool_opt(value: Option<bool>) -> Attr {
@@ -1403,11 +1534,11 @@ fn enc_bool_opt(value: Option<bool>) -> Attr {
 }
 
 fn enc_point(p: Pt) -> Attr {
-    Attr::Array(vec![Attr::float(p.0), Attr::float(p.1)])
+    Attr::Array(vec![enc_f64(p.0), enc_f64(p.1)])
 }
 
 fn enc_point2(p: [f64; 2]) -> Attr {
-    Attr::Array(vec![Attr::float(p[0]), Attr::float(p[1])])
+    Attr::Array(vec![enc_f64(p[0]), enc_f64(p[1])])
 }
 
 fn enc_boxf(bb: &Boxf) -> Attr {
@@ -1454,9 +1585,9 @@ fn enc_cluster_geom(c: &ClusterGeom) -> Attr {
 fn enc_node_geom(n: &NodeGeom) -> Attr {
     Attr::Dict(BTreeMap::from([
         ("bb".to_string(), enc_boxf(&n.bb)),
-        ("ht".to_string(), Attr::float(n.ht)),
-        ("lw".to_string(), Attr::float(n.lw)),
-        ("rw".to_string(), Attr::float(n.rw)),
+        ("ht".to_string(), enc_f64(n.ht)),
+        ("lw".to_string(), enc_f64(n.lw)),
+        ("rw".to_string(), enc_f64(n.rw)),
     ]))
 }
 
@@ -1467,8 +1598,8 @@ fn enc_poly(p: &PolyEmit) -> Attr {
             Attr::Array(p.vertices.iter().copied().map(enc_point).collect()),
         ),
         ("sides".to_string(), Attr::int(p.sides as i64)),
-        ("width".to_string(), Attr::float(p.width)),
-        ("height".to_string(), Attr::float(p.height)),
+        ("width".to_string(), enc_f64(p.width)),
+        ("height".to_string(), enc_f64(p.height)),
     ]))
 }
 
@@ -1694,6 +1825,17 @@ fn dec_f64(value: &Attr, what: &str) -> Result<f64, IrPipelineError> {
     match value {
         Attr::Float(v) if v.is_finite() => Ok(*v),
         Attr::Int(v) => Ok(*v as f64),
+        Attr::Str(s) => {
+            if let Some(bits) = s.strip_prefix(NONFINITE_F64_PREFIX)
+                && bits.len() == 16
+                && let Ok(bits) = u64::from_str_radix(bits, 16)
+            {
+                return Ok(f64::from_bits(bits));
+            }
+            Err(invalid_ir(format!(
+                "{what}: expected finite float, got {value:?}"
+            )))
+        }
         other => Err(invalid_ir(format!(
             "{what}: expected finite float, got {other:?}"
         ))),
