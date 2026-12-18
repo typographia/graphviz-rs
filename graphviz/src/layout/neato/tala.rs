@@ -59,16 +59,33 @@
 //! ComputeCellSize.  Optimized positions are accepted only when improving or
 //! by Metropolis acceptance at the current temperature.
 //!
+//! 5. Connected-component bin packing and cleanup (P3): the graph is split into
+//!    weakly connected components in deterministic input order (self loops do
+//!    not connect nodes).  A single-component graph keeps the existing
+//!    single-frame path.  Multi-component graphs lay out each component with
+//!    the same per-seed pipeline, then pack component content bounding boxes
+//!    with shelves using TALA's `IdealGapSize = 150` gap and
+//!    `ContainerPadding = 60` outer padding.  Several deterministic orderings
+//!    (height/width/area descending, input order) and width limits derived from
+//!    aspect-ratio targets around 1.0 are tried; the best near-square footprint
+//!    under a TALA-style footprint score wins, then the unified frame is
+//!    recentered and normalized.  A deterministic swap/transpose pass traverses
+//!    same-rank sibling pairs and adjacent-rank edge pairs, validates rank
+//!    spacing/no overlaps, re-routes/scoring, and only commits strictly
+//!    improving candidates (ties roll back like the polish passes).
+//!
 //! Honest deviations from full TALA (documented scope): the free 2D point-grid
 //! annealing optimizer is adapted to rank bands (nodes move along the cross
 //! axis; rank bands shift along flow axis during compaction), prescale/side-port
-//! spreading (multiple edges from one side share a centre port), gap
-//! normalization, alignment/symmetry/equidistance passes, bin packing of
-//! disconnected components, labels' padding/collision repair optimizer, OVG port
-//! grids with 3 ports/side, slingshot/quick-route accelerators, crossing-aware
-//! routing cost, curve/spline post-processing, containers/clusters/sequences/
-//! grids/tables/icons, loops beyond a simple right-side rectangular loop, and
-//! exact D2 pixel parity are not ported.
+//! spreading (multiple edges from one side share a centre port), component
+//! packing uses deterministic shelf layouts with aspect-target sweeps rather
+//! than TALA's full corner-candidate 2D packer, swap/transpose is a conservative
+//! single-node sibling/corner pass without full subtree relocation, labels'
+//! padding/collision repair optimizer, OVG port grids with 3 ports/side,
+//! slingshot/quick-route accelerators, crossing-aware routing cost, curve/spline
+//! post-processing, containers/clusters/sequences/grids/tables/icons, loops
+//! beyond a simple right-side rectangular loop, and exact D2 pixel parity are
+//! not ported.
 //! Rendering goes through the neato scaffold with supplied splines/labels and
 //! \`overlap=true\` so graphviz does not move the TALA coordinates.
 use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
@@ -81,7 +98,6 @@ use std::collections::{BTreeMap, BinaryHeap};
 
 const NODE_GAP: f64 = 20.0;
 const CONNECTED_NODE_GAP: f64 = 60.0;
-#[allow(dead_code, reason = "TALA geometry policy constant kept for alignment")]
 const CONTAINER_PADDING: f64 = 60.0;
 const MIN_PORT_CLEARANCE: f64 = 20.0;
 const SIDE_EDGE_SPACING: f64 = 40.0;
@@ -116,6 +132,13 @@ const OPT_BENT_EDGE_WEIGHT: f64 = 1.0;
 const STREAM_PLACEMENT: u64 = 0x5441_4c41_0000_0001;
 const STREAM_COMPACTION: u64 = 0x5441_4c41_0000_0002;
 const STREAM_JITTER: u64 = 0x5441_4c41_0000_0003;
+// Packing / swap footprint tuning (P3).
+const PACK_ASPECT_TARGETS: [f64; 5] = [0.65, 0.8, 1.0, 1.25, 1.6];
+const PACK_WIDTH_FACTORS: [f64; 3] = [0.85, 1.0, 1.15];
+const PACK_FOOTPRINT_TARGET: f64 = 1.0;
+const PACK_FREE_ASPECT: f64 = 1.25;
+const PACK_GENTLE_SLOPE: f64 = 0.08;
+const PACK_EXCESS_WEIGHT: f64 = 0.50;
 
 type Pt = (f64, f64);
 
@@ -237,6 +260,7 @@ struct EdgeSpec {
     label: Option<(f64, f64)>,
 }
 
+#[derive(Clone)]
 struct Candidate {
     boxes: Vec<Rect>,
     routes: Vec<Vec<Pt>>,
@@ -335,9 +359,10 @@ pub(crate) fn tala_solve(
         });
     }
 
+    let components = connected_components(n_nodes, &edges);
     let mut best: Option<Candidate> = None;
     for &seed in &seeds {
-        let candidate = layout_seed(&node_specs, &edges, direction, seed);
+        let candidate = layout_attempt(&node_specs, &edges, direction, seed, &components);
         let replace = match &best {
             None => true,
             Some(current) => compare_scores(&candidate.score, &current.score) != Ordering::Greater,
@@ -575,10 +600,372 @@ fn layout_seed(
     // Keep the candidate score contract (hard defects, soft penalty, balanced
     // area): only publish the polished placement when it beats the unoptimized
     // baseline for this seed (ties keep the baseline deterministically).
-    if compare_scores(&polished.score, &baseline.score) == Ordering::Less {
+    let chosen = if compare_scores(&polished.score, &baseline.score) == Ordering::Less {
         polished
     } else {
         baseline
+    };
+    // P3 swap/transpose cleanup runs after optimization/polish.  Every trial is
+    // re-routed and validated for rank spacing/no overlaps; only strictly
+    // improving candidates are published, otherwise the input is kept.
+    apply_swap_transpose(chosen, edges, direction, &rank)
+}
+
+fn connected_components(n: usize, edges: &[EdgeSpec]) -> Vec<Vec<usize>> {
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for edge in edges {
+        if edge.u != edge.v {
+            adj[edge.u].push(edge.v);
+            adj[edge.v].push(edge.u);
+        }
+    }
+    let mut seen = vec![false; n];
+    let mut components = Vec::new();
+    for start in 0..n {
+        if seen[start] {
+            continue;
+        }
+        let mut stack = vec![start];
+        seen[start] = true;
+        let mut comp = Vec::new();
+        while let Some(u) = stack.pop() {
+            comp.push(u);
+            for &v in &adj[u] {
+                if !seen[v] {
+                    seen[v] = true;
+                    stack.push(v);
+                }
+            }
+        }
+        comp.sort_unstable();
+        components.push(comp);
+    }
+    components
+}
+
+struct ComponentLayout {
+    nodes: Vec<usize>,
+    edge_slots: Vec<usize>,
+    candidate: Candidate,
+    bounds: Rect,
+}
+
+fn layout_attempt(
+    node_specs: &[NodeSpec],
+    edges: &[EdgeSpec],
+    direction: Direction,
+    seed: i64,
+    components: &[Vec<usize>],
+) -> Candidate {
+    if components.len() <= 1 {
+        return layout_seed(node_specs, edges, direction, seed);
+    }
+    let n = node_specs.len();
+    let mut remap = vec![usize::MAX; n];
+    let mut layouts = Vec::with_capacity(components.len());
+    for comp in components {
+        for (li, &global) in comp.iter().enumerate() {
+            remap[global] = li;
+        }
+        let comp_specs: Vec<NodeSpec> = comp.iter().map(|&global| node_specs[global]).collect();
+        let mut comp_edges = Vec::new();
+        let mut edge_slots = Vec::new();
+        for (slot, edge) in edges.iter().enumerate() {
+            if remap[edge.u] != usize::MAX && remap[edge.v] != usize::MAX {
+                comp_edges.push(EdgeSpec {
+                    global: edge.global,
+                    u: remap[edge.u],
+                    v: remap[edge.v],
+                    label: edge.label,
+                });
+                edge_slots.push(slot);
+            }
+        }
+        let candidate = layout_seed(&comp_specs, &comp_edges, direction, seed);
+        let bounds = candidate_content_bounds(&candidate);
+        layouts.push(ComponentLayout {
+            nodes: comp.clone(),
+            edge_slots,
+            candidate,
+            bounds,
+        });
+        for &global in comp {
+            remap[global] = usize::MAX;
+        }
+    }
+    pack_component_layouts(layouts, edges)
+}
+
+fn candidate_content_bounds(candidate: &Candidate) -> Rect {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut include = |p: Pt| {
+        min_x = min_x.min(p.0);
+        max_x = max_x.max(p.0);
+        min_y = min_y.min(p.1);
+        max_y = max_y.max(p.1);
+    };
+    for b in &candidate.boxes {
+        include((b.x, b.y));
+        include((b.right(), b.bottom()));
+    }
+    for route in &candidate.routes {
+        for &p in route {
+            include(p);
+        }
+    }
+    for label in candidate.labels.iter().flatten() {
+        include((label.x, label.y));
+        include((label.right(), label.bottom()));
+    }
+    if !min_x.is_finite() || !min_y.is_finite() {
+        return Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        };
+    }
+    Rect {
+        x: min_x,
+        y: min_y,
+        w: (max_x - min_x).max(0.0),
+        h: (max_y - min_y).max(0.0),
+    }
+}
+
+fn component_orderings(layouts: &[ComponentLayout]) -> Vec<Vec<usize>> {
+    let count = layouts.len();
+    let mut orders = Vec::new();
+    let mut push = |order: Vec<usize>| {
+        if !orders.contains(&order) {
+            orders.push(order);
+        }
+    };
+    let mut by_height: Vec<usize> = (0..count).collect();
+    by_height.sort_by(|&a, &b| {
+        layouts[b]
+            .bounds
+            .h
+            .total_cmp(&layouts[a].bounds.h)
+            .then_with(|| a.cmp(&b))
+    });
+    push(by_height);
+    let mut by_width: Vec<usize> = (0..count).collect();
+    by_width.sort_by(|&a, &b| {
+        layouts[b]
+            .bounds
+            .w
+            .total_cmp(&layouts[a].bounds.w)
+            .then_with(|| a.cmp(&b))
+    });
+    push(by_width);
+    let mut by_area: Vec<usize> = (0..count).collect();
+    by_area.sort_by(|&a, &b| {
+        let area_a = layouts[a].bounds.w * layouts[a].bounds.h;
+        let area_b = layouts[b].bounds.w * layouts[b].bounds.h;
+        area_b.total_cmp(&area_a).then_with(|| a.cmp(&b))
+    });
+    push(by_area);
+    push((0..count).collect());
+    orders
+}
+
+fn shelf_pack(
+    order: &[usize],
+    layouts: &[ComponentLayout],
+    width_limit: f64,
+) -> (Vec<(f64, f64)>, f64, f64) {
+    let count = layouts.len();
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let mut row_widths: Vec<f64> = Vec::new();
+    for &idx in order {
+        let w = layouts[idx].bounds.w;
+        let mut placed = false;
+        for r in 0..rows.len() {
+            let needed = if rows[r].is_empty() {
+                w
+            } else {
+                row_widths[r] + IDEAL_GAP_SIZE + w
+            };
+            if needed <= width_limit + EPS {
+                rows[r].push(idx);
+                row_widths[r] = needed;
+                placed = true;
+                break;
+            }
+        }
+        if !placed {
+            rows.push(vec![idx]);
+            row_widths.push(w);
+        }
+    }
+    let max_row_w = row_widths.iter().copied().fold(0.0f64, f64::max);
+    let mut positions = vec![(0.0, 0.0); count];
+    let mut y = CONTAINER_PADDING;
+    for (r, row) in rows.iter().enumerate() {
+        let row_h = row
+            .iter()
+            .map(|&idx| layouts[idx].bounds.h)
+            .fold(0.0f64, f64::max);
+        let mut x = CONTAINER_PADDING;
+        for &idx in row {
+            positions[idx] = (x, y);
+            x += layouts[idx].bounds.w + IDEAL_GAP_SIZE;
+        }
+        y += row_h;
+        if r + 1 < rows.len() {
+            y += IDEAL_GAP_SIZE;
+        }
+    }
+    let frame_w = max_row_w + 2.0 * CONTAINER_PADDING;
+    let frame_h = y + CONTAINER_PADDING;
+    (positions, frame_w, frame_h)
+}
+
+/// TALA-style footprint score with an aspect target near 1.0: area is primary
+/// and extreme landscape/portrait ratios get a smooth log-slope plus squared
+/// excess penalty so disconnected packing prefers compact near-square frames.
+fn packing_footprint_score(w: f64, h: f64) -> f64 {
+    if !w.is_finite() || !h.is_finite() || w < 0.0 || h < 0.0 {
+        return f64::INFINITY;
+    }
+    if w == 0.0 || h == 0.0 {
+        return w + h;
+    }
+    let area = w * h;
+    let ratio = w / h;
+    let d = (ratio / PACK_FOOTPRINT_TARGET).ln();
+    let extreme = ratio.max(1.0 / ratio);
+    let excess = (extreme - PACK_FREE_ASPECT).max(0.0);
+    area * (1.0 + PACK_GENTLE_SLOPE * d.abs() + PACK_EXCESS_WEIGHT * excess * excess)
+}
+
+fn rescale_packed_geometry(
+    boxes: &mut [Rect],
+    routes: &mut [Vec<Pt>],
+    labels: &mut [Option<Rect>],
+) {
+    let mut min_x = f64::INFINITY;
+    let mut max_x = f64::NEG_INFINITY;
+    let mut min_y = f64::INFINITY;
+    let mut max_y = f64::NEG_INFINITY;
+    let mut include = |p: Pt| {
+        min_x = min_x.min(p.0);
+        max_x = max_x.max(p.0);
+        min_y = min_y.min(p.1);
+        max_y = max_y.max(p.1);
+    };
+    for b in boxes.iter() {
+        include((b.x, b.y));
+        include((b.right(), b.bottom()));
+    }
+    for route in routes.iter() {
+        for &p in route {
+            include(p);
+        }
+    }
+    for label in labels.iter().flatten() {
+        include((label.x, label.y));
+        include((label.right(), label.bottom()));
+    }
+    if !min_x.is_finite() {
+        return;
+    }
+    let dx = -(min_x + max_x) / 2.0;
+    let dy = -(min_y + max_y) / 2.0;
+    for b in boxes.iter_mut() {
+        b.x += dx;
+        b.y += dy;
+    }
+    for route in routes.iter_mut() {
+        for p in route.iter_mut() {
+            p.0 += dx;
+            p.1 += dy;
+        }
+    }
+    for label in labels.iter_mut().flatten() {
+        label.x += dx;
+        label.y += dy;
+    }
+}
+
+fn pack_component_layouts(layouts: Vec<ComponentLayout>, edges: &[EdgeSpec]) -> Candidate {
+    let count = layouts.len();
+    let orders = component_orderings(&layouts);
+    let total_area: f64 = layouts
+        .iter()
+        .map(|l| (l.bounds.w + IDEAL_GAP_SIZE) * (l.bounds.h + IDEAL_GAP_SIZE))
+        .sum::<f64>()
+        .max(1.0);
+    let base = total_area.sqrt();
+    let mut best: Option<(f64, Vec<(f64, f64)>)> = None;
+    for order in &orders {
+        for &aspect in &PACK_ASPECT_TARGETS {
+            for &factor in &PACK_WIDTH_FACTORS {
+                let limit = base * aspect.sqrt() * factor;
+                let (positions, frame_w, frame_h) = shelf_pack(order, &layouts, limit);
+                let footprint = packing_footprint_score(frame_w, frame_h);
+                let better = match &best {
+                    None => true,
+                    Some((current, _)) => footprint < *current - 1e-9,
+                };
+                if better {
+                    best = Some((footprint, positions));
+                }
+            }
+        }
+    }
+    let positions = best
+        .map(|(_, positions)| positions)
+        .unwrap_or_else(|| vec![(0.0, 0.0); count]);
+    let n_nodes: usize = layouts.iter().map(|l| l.nodes.len()).sum();
+    let mut boxes = vec![
+        Rect {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+        };
+        n_nodes
+    ];
+    let mut routes: Vec<Vec<Pt>> = vec![Vec::new(); edges.len()];
+    let mut labels: Vec<Option<Rect>> = vec![None; edges.len()];
+    for (ci, layout) in layouts.iter().enumerate() {
+        let (target_x, target_y) = positions[ci];
+        let dx = target_x - layout.bounds.x;
+        let dy = target_y - layout.bounds.y;
+        for (li, &global) in layout.nodes.iter().enumerate() {
+            let b = layout.candidate.boxes[li];
+            boxes[global] = Rect {
+                x: b.x + dx,
+                y: b.y + dy,
+                w: b.w,
+                h: b.h,
+            };
+        }
+        for (k, &slot) in layout.edge_slots.iter().enumerate() {
+            routes[slot] = layout.candidate.routes[k]
+                .iter()
+                .map(|&(x, y)| (x + dx, y + dy))
+                .collect();
+            labels[slot] = layout.candidate.labels[k].map(|l| Rect {
+                x: l.x + dx,
+                y: l.y + dy,
+                w: l.w,
+                h: l.h,
+            });
+        }
+    }
+    rescale_packed_geometry(&mut boxes, &mut routes, &mut labels);
+    let score = score_candidate(&boxes, &routes, &labels, edges);
+    Candidate {
+        boxes,
+        routes,
+        labels,
+        score,
     }
 }
 
@@ -1176,6 +1563,162 @@ fn polish_geometry(
             ranks,
             vertical,
         );
+    }
+    best
+}
+
+fn route_total_length(routes: &[Vec<Pt>]) -> f64 {
+    let mut total = 0.0;
+    for route in routes {
+        for seg in route.windows(2) {
+            total += (seg[1].0 - seg[0].0).abs() + (seg[1].1 - seg[0].1).abs();
+        }
+    }
+    total
+}
+
+/// Unordered TALA spacing validation for swap/transpose trials: rank siblings
+/// keep at least NodeGap on the cross axis and distinct ranks keep at least
+/// ConnectedNodeGap on the flow axis (which also guarantees no node overlap).
+fn boxes_valid_spacing(boxes: &[Rect], ranks: &[usize], vertical: bool) -> bool {
+    if boxes.len() != ranks.len() {
+        return false;
+    }
+    for b in boxes {
+        if !box_sane(b) {
+            return false;
+        }
+    }
+    for i in 0..boxes.len() {
+        for j in i + 1..boxes.len() {
+            let separated = if ranks[i] == ranks[j] {
+                cross_end(&boxes[i], vertical) + NODE_GAP <= cross_start(&boxes[j], vertical) + EPS
+                    || cross_end(&boxes[j], vertical) + NODE_GAP
+                        <= cross_start(&boxes[i], vertical) + EPS
+            } else {
+                flow_end(&boxes[i], vertical) + CONNECTED_NODE_GAP
+                    <= flow_start(&boxes[j], vertical) + EPS
+                    || flow_end(&boxes[j], vertical) + CONNECTED_NODE_GAP
+                        <= flow_start(&boxes[i], vertical) + EPS
+            };
+            if !separated {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn swap_cross_centers(boxes: &mut [Rect], a: usize, b: usize, vertical: bool) {
+    let ca = cross_center(&boxes[a], vertical);
+    let cb = cross_center(&boxes[b], vertical);
+    set_cross_center(&mut boxes[a], vertical, cb);
+    set_cross_center(&mut boxes[b], vertical, ca);
+}
+
+fn swap_top_left(boxes: &mut [Rect], a: usize, b: usize) {
+    let (xa, ya) = (boxes[a].x, boxes[a].y);
+    let (xb, yb) = (boxes[b].x, boxes[b].y);
+    boxes[a].x = xb;
+    boxes[a].y = yb;
+    boxes[b].x = xa;
+    boxes[b].y = ya;
+}
+
+fn improves_without_worsening(trial: &Candidate, best: &Candidate) -> bool {
+    match compare_scores(&trial.score, &best.score) {
+        Ordering::Less => true,
+        Ordering::Equal => {
+            route_total_length(&trial.routes) + EPS < route_total_length(&best.routes)
+        }
+        Ordering::Greater => false,
+    }
+}
+
+/// Deterministic swap/transpose cleanup (P3):
+/// - same-rank sibling swaps try each node's nearest same-rank neighbours (up
+///   to OPT_SWAP_NEIGHBOURHOOD) with both a cross-centre exchange and a plain
+///   top-left exchange, accepting only spacing-valid strictly improving trials;
+/// - adjacent-rank transpose tries the parent/child pair of each edge whose
+///   ranks differ by one, exchanging cross positions while preserving flow
+///   band coordinates (rank-preserving corner transpose) under the same gate.
+/// Trials are re-routed/scored; rejected or tied moves roll back to the last
+/// published candidate.
+fn apply_swap_transpose(
+    candidate: Candidate,
+    edges: &[EdgeSpec],
+    direction: Direction,
+    ranks: &[usize],
+) -> Candidate {
+    let n = candidate.boxes.len();
+    if n <= 1 || edges.is_empty() {
+        return candidate;
+    }
+    let vertical = direction.vertical();
+    let mut current = candidate.boxes.clone();
+    let mut best = candidate;
+    let mut seen_pairs: Vec<(usize, usize)> = Vec::new();
+    for i in 0..n {
+        let mut candidates: Vec<(f64, usize)> = (0..n)
+            .filter(|&j| j != i && ranks[j] == ranks[i])
+            .map(|j| {
+                let dx = current[j].cx() - current[i].cx();
+                let dy = current[j].cy() - current[i].cy();
+                (dx * dx + dy * dy, j)
+            })
+            .collect();
+        candidates.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        for (_, j) in candidates.into_iter().take(OPT_SWAP_NEIGHBOURHOOD) {
+            let pair = (i.min(j), i.max(j));
+            if seen_pairs.contains(&pair) {
+                continue;
+            }
+            seen_pairs.push(pair);
+            for variant in 0..2 {
+                let mut trial_boxes = current.clone();
+                if variant == 0 {
+                    swap_cross_centers(&mut trial_boxes, i, j, vertical);
+                } else {
+                    swap_top_left(&mut trial_boxes, i, j);
+                }
+                if !boxes_changed(&current, &trial_boxes)
+                    || !boxes_valid_spacing(&trial_boxes, ranks, vertical)
+                {
+                    continue;
+                }
+                let trial = finish_candidate(trial_boxes.clone(), edges, direction);
+                if improves_without_worsening(&trial, &best) {
+                    current = trial_boxes;
+                    best = trial;
+                }
+            }
+        }
+    }
+    let mut seen_transpose: Vec<(usize, usize)> = Vec::new();
+    for edge in edges {
+        if edge.u == edge.v {
+            continue;
+        }
+        if ranks[edge.u].abs_diff(ranks[edge.v]) != 1 {
+            continue;
+        }
+        let pair = (edge.u.min(edge.v), edge.u.max(edge.v));
+        if seen_transpose.contains(&pair) {
+            continue;
+        }
+        seen_transpose.push(pair);
+        let mut trial_boxes = current.clone();
+        swap_cross_centers(&mut trial_boxes, edge.u, edge.v, vertical);
+        if !boxes_changed(&current, &trial_boxes)
+            || !boxes_valid_spacing(&trial_boxes, ranks, vertical)
+        {
+            continue;
+        }
+        let trial = finish_candidate(trial_boxes.clone(), edges, direction);
+        if improves_without_worsening(&trial, &best) {
+            current = trial_boxes;
+            best = trial;
+        }
     }
     best
 }
@@ -3236,5 +3779,64 @@ mod optimizer_tests {
         let after = opt.global_cost(&result);
         assert!(after <= before + EPS, "objective {after} > {before}");
         assert!(opt.all_valid(&result));
+    }
+
+    #[test]
+    fn swap_transpose_phase_never_worsens_score_or_spacing() {
+        let ranks = vec![0usize, 1, 1, 2];
+        let edges: Vec<EdgeSpec> = [(0, 1), (0, 2), (1, 3), (2, 3)]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (u, v))| EdgeSpec {
+                global: i,
+                u,
+                v,
+                label: None,
+            })
+            .collect();
+        let boxes = vec![
+            Rect {
+                x: 60.0,
+                y: 0.0,
+                w: 54.0,
+                h: 36.0,
+            },
+            Rect {
+                x: 0.0,
+                y: 96.0,
+                w: 90.0,
+                h: 36.0,
+            },
+            Rect {
+                x: 160.0,
+                y: 96.0,
+                w: 54.0,
+                h: 36.0,
+            },
+            Rect {
+                x: 40.0,
+                y: 192.0,
+                w: 54.0,
+                h: 36.0,
+            },
+        ];
+        let before = finish_candidate(boxes.clone(), &edges, Direction::Down);
+        let after = apply_swap_transpose(before.clone(), &edges, Direction::Down, &ranks);
+        assert_ne!(
+            compare_scores(&after.score, &before.score),
+            Ordering::Greater,
+            "swap/transpose pass worsened candidate score"
+        );
+        assert!(boxes_valid_spacing(&after.boxes, &ranks, true));
+        for i in 0..after.boxes.len() {
+            for j in i + 1..after.boxes.len() {
+                assert!(!after.boxes[i].overlaps(&after.boxes[j]));
+            }
+        }
+        let again = apply_swap_transpose(before, &edges, Direction::Down, &ranks);
+        assert_eq!(
+            after.boxes.iter().map(|b| (b.x, b.y)).collect::<Vec<_>>(),
+            again.boxes.iter().map(|b| (b.x, b.y)).collect::<Vec<_>>()
+        );
     }
 }

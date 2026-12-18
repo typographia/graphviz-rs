@@ -886,3 +886,180 @@ fn tala_prescale_spreads_multi_edge_ports_on_one_side() {
     );
     check_routes_orthogonal_and_clear(&g);
 }
+
+fn node_bboxes_by_name(g: &Graph) -> BTreeMap<String, (Pt, Pt)> {
+    let mut out = BTreeMap::new();
+    for (id, node) in g.iter_nodes() {
+        let geom = g.layout.node_geom[id].expect("node geometry");
+        out.insert(node.name.clone(), geom.bb);
+    }
+    out
+}
+
+fn union_bbox(boxes: &[(Pt, Pt)]) -> (Pt, Pt) {
+    assert!(!boxes.is_empty());
+    let mut lo = (f64::INFINITY, f64::INFINITY);
+    let mut hi = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for &(a, b) in boxes {
+        lo.0 = lo.0.min(a.0);
+        lo.1 = lo.1.min(a.1);
+        hi.0 = hi.0.max(b.0);
+        hi.1 = hi.1.max(b.1);
+    }
+    (lo, hi)
+}
+
+fn assert_components_separated(by_name: &BTreeMap<String, (Pt, Pt)>, components: &[&[&str]]) {
+    let component_boxes: Vec<(Pt, Pt)> = components
+        .iter()
+        .map(|names| {
+            let boxes: Vec<(Pt, Pt)> = names.iter().map(|name| by_name[*name]).collect();
+            union_bbox(&boxes)
+        })
+        .collect();
+    for i in 0..component_boxes.len() {
+        for j in i + 1..component_boxes.len() {
+            let gap = box_gap(component_boxes[i], component_boxes[j]);
+            assert!(
+                gap >= 150.0 - 1e-4,
+                "components {i}/{j} gap {gap} < IdealGapSize 150"
+            );
+        }
+    }
+}
+
+#[test]
+fn bin_pack_disconnected_components_compact_near_square() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; a -> b; c -> d; e -> f }");
+    let c = centers(&g);
+    for comp in [["a", "b"], ["c", "d"], ["e", "f"]] {
+        assert!(
+            c[comp[0]].1 > c[comp[1]].1,
+            "component chain {} -> {} keeps downward rank direction",
+            comp[0],
+            comp[1]
+        );
+    }
+    let by_name = node_bboxes_by_name(&g);
+    assert_components_separated(&by_name, &[&["a", "b"], &["c", "d"], &["e", "f"]]);
+    let all: Vec<(Pt, Pt)> = by_name.values().copied().collect();
+    for i in 0..all.len() {
+        for j in i + 1..all.len() {
+            assert!(!boxes_overlap(all[i], all[j]), "boxes {i}/{j} overlap");
+        }
+    }
+    let (lo, hi) = union_bbox(&all);
+    let (w, h) = (hi.0 - lo.0, hi.1 - lo.1);
+    let ratio = w.max(h) / w.min(h);
+    assert!(
+        ratio <= 1.7,
+        "packed three-component frame should be near-square, got {w}x{h} ratio {ratio}"
+    );
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn bin_pack_mixes_isolated_nodes_and_connected_chain() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; i1; i2; a -> b; a -> c; i3; b -> d }");
+    let c = centers(&g);
+    assert!(c["a"].1 > c["b"].1 && c["b"].1 > c["d"].1);
+    assert!(c["a"].1 > c["c"].1);
+    assert!(
+        (c["b"].1 - c["c"].1).abs() < 1e-6,
+        "same-rank siblings keep one band"
+    );
+    let by_name = node_bboxes_by_name(&g);
+    assert_components_separated(
+        &by_name,
+        &[&["i1"], &["i2"], &["a", "b", "c", "d"], &["i3"]],
+    );
+    let all: Vec<(Pt, Pt)> = by_name.values().copied().collect();
+    for i in 0..all.len() {
+        for j in i + 1..all.len() {
+            assert!(!boxes_overlap(all[i], all[j]), "boxes {i}/{j} overlap");
+        }
+    }
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn bin_pack_is_deterministic_and_seed_selection_is_sound() {
+    let template = "digraph G { direction=right; \"tala-seeds\"=\"SEEDS\"; a -> b; a -> c; a -> d; b -> e; c -> e; d -> f; e -> f; x -> y; m }";
+    let combined_a = run(&template.replace("SEEDS", "1,2,3"));
+    let combined_b = run(&template.replace("SEEDS", "1,2,3"));
+    assert_same_positions(&combined_a, &combined_b);
+    for ei in 0..combined_a.edges.len() {
+        let (va, vb) = (
+            route_vertices(&combined_a, ei),
+            route_vertices(&combined_b, ei),
+        );
+        assert_eq!(va.len(), vb.len());
+        for (pa, pb) in va.iter().zip(vb.iter()) {
+            assert!((pa.0 - pb.0).abs() < 1e-6 && (pa.1 - pb.1).abs() < 1e-6);
+        }
+    }
+    let seed1 = run(&template.replace("SEEDS", "1"));
+    let seed2 = run(&template.replace("SEEDS", "2"));
+    let seed3 = run(&template.replace("SEEDS", "3"));
+    assert_diff_positions(&seed1, &seed2);
+    let candidates = [&seed1, &seed2, &seed3];
+    let combined_centers = centers(&combined_a);
+    assert!(
+        candidates.iter().any(|candidate| {
+            let c = centers(candidate);
+            c.iter().all(|(name, p)| {
+                let q = combined_centers[name];
+                (p.0 - q.0).abs() < 1e-6 && (p.1 - q.1).abs() < 1e-6
+            })
+        }),
+        "combined seed result should coincide with one of its seed attempts"
+    );
+    check_routes_orthogonal_and_clear(&combined_a);
+}
+
+#[test]
+fn swap_transpose_pass_keeps_layout_valid_and_nonworsening() {
+    let source = "digraph G { direction=right; \"tala-seeds\"=\"1\"; a -> b; a -> c; a -> d; b -> e; c -> e; d -> e; e -> f; f -> g; g -> h }";
+    let g = run(source);
+    let boxes = node_boxes(&g);
+    for i in 0..boxes.len() {
+        for &(_, bb_b) in &boxes[i + 1..] {
+            assert!(
+                !boxes_overlap(boxes[i].1, bb_b),
+                "swap pass introduced overlap {} / {:?}",
+                boxes[i].0,
+                bb_b
+            );
+        }
+    }
+    check_routes_orthogonal_and_clear(&g);
+    let again = run(source);
+    assert_same_positions(&g, &again);
+    // Rank bands are preserved: a, b/c/d, e, f, g, h progress along +x.
+    let c = centers(&g);
+    assert!(c["a"].0 < c["b"].0 && c["b"].0 < c["e"].0);
+    assert!(c["e"].0 < c["f"].0 && c["f"].0 < c["g"].0 && c["g"].0 < c["h"].0);
+}
+
+#[test]
+fn single_connected_component_keeps_pre_p3_single_frame_contract() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; a -> b -> c }");
+    let c = centers(&g);
+    assert!(c["a"].1 > c["b"].1 && c["b"].1 > c["c"].1);
+    assert!((c["a"].0 - c["b"].0).abs() < 1e-6);
+    assert!((c["b"].0 - c["c"].0).abs() < 1e-6);
+    let by_name = node_bboxes_by_name(&g);
+    let gap_ab = by_name["a"].0.1 - by_name["b"].1.1;
+    let gap_bc = by_name["b"].0.1 - by_name["c"].1.1;
+    assert!((gap_ab - 60.0).abs() < 1e-4, "rank gap a-b {gap_ab}");
+    assert!((gap_bc - 60.0).abs() < 1e-4, "rank gap b-c {gap_bc}");
+    let (lo, hi) = union_bbox(&by_name.values().copied().collect::<Vec<_>>());
+    let (w, h) = (hi.0 - lo.0, hi.1 - lo.1);
+    let node_w = by_name["a"].1.0 - by_name["a"].0.0;
+    let node_h = by_name["a"].1.1 - by_name["a"].0.1;
+    assert!(
+        (w - node_w).abs() < 1e-4 && (h - (3.0 * node_h + 120.0)).abs() < 1e-4,
+        "single-component frame keeps existing tight bounds: {w}x{h}"
+    );
+    check_routes_orthogonal_and_clear(&g);
+}
