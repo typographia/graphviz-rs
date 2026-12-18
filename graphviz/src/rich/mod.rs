@@ -1109,8 +1109,8 @@ pub struct NodeRt {
     pub epsf: Option<crate::common::epsf::Desc>,
     pub tala_lines: Vec<(Pt, Pt)>,
     pub tala_label_center: Option<Pt>,
-    pub tala_icon: Option<TalaIcon>,
-    pub tala_table: Option<TalaTable>,
+    pub tala_icon: Option<Box<TalaIcon>>,
+    pub tala_table: Option<Box<TalaTable>>,
     pub label_anchor: Option<LabelAnchor>,
 }
 #[derive(Clone, Debug)]
@@ -2043,8 +2043,8 @@ fn setup_node(
     let tala_label_center = graph
         .node_attr(id, "tala-label-box")
         .and_then(parse_tala_box_center);
-    let tala_icon = parse_tala_icon(graph, id, lw + rw, ht);
-    let tala_table = parse_tala_table(graph, id);
+    let tala_icon = parse_tala_icon(graph, id, lw + rw, ht).map(Box::new);
+    let tala_table = parse_tala_table(graph, id).map(Box::new);
     NodeRt {
         coord: (0.0, 0.0),
         lw,

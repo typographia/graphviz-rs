@@ -46,10 +46,11 @@
 
 - **M0 已达成**：32 个算法注册并实现初版；默认 Graphviz 基线通过；TALA P1-P6 + profile + Tween + 容器/表格/序列初版；d2 layouts 初版接入；全量回归 1321 通过/0 失败。
 - **M1 已达成**（d5baab7）：oracle 夹具/金样/对比门禁落地；100 夹具结构 100/100，pass=7 resolved=9 known-gap=84 fail=0。
-- **M2 部分达成**（741c60b）：TALA shape/table 渲染落地（G-TALA-05/06 部分，G-TALA-09 关闭）；G-TALA-01..04/07/08 仍待补齐。
-- **M3 部分达成**（a5462d7、09993aa）：ELK Layered 与 dagre 独立引擎落地（G-ELK-01、G-DAGRE-01 关闭）；G-ELK-02/03 仍待补齐。
-- **M4 部分达成**（852903f）：d2grid/near/sequence/sequence2/d2ports/talapaint 大部分缺口补齐，G-* 标注部分关闭。
-- **M5 部分达成**（599bc09）：类型化选项、发布通道、conventions、profile 矩阵落地；G-INF-01/04 关闭，G-INF-02/03 与 G-PROF-01 部分关闭。
+- **M2 已达成**（741c60b、ece9877、1391550）：TALA G-TALA-01..09 全部关闭（shape/table 渲染、自由 2D 放置/完整 OVG/标签、嵌套容器路由、嵌套状态 API、N 帧 tween）；残余几何/主题差异记入 oracle known-gaps 与测试限制。
+- **M3 已达成**（a5462d7、09993aa、d3c3973）：ELK 11 个算法与 dagre 独立实现落地；G-ELK-01/02/03 与 G-DAGRE-01 全部关闭；oracle 中 elk_force/elk_stress 10/10、elk_layered chain 精确、dagre 9/10 resolved。
+- **M4 已达成**（852903f、3c57d41）：d2grid/near/sequence/sequence2/d2ports/talapaint 残余缺口关闭（G-GRID/NEAR/SEQ/SEQ2/PORTS/PAINT）。
+- **M5 已达成**（599bc09、70d3b32、1391550）：类型化选项、发布通道、簇标签锚点、图标/表格样式渲染、conventions、profile 矩阵与 perf-baseline 门禁落地；G-INF-01..04 与 G-PROF-01 关闭。
+- **M0-M6 全部达成**：37/37 算法注册、16 个 opt-in 特性、oracle 100 夹具 fail=0、SVG 快照 7 项、全部默认与特性测试/门禁通过。
 - **M6 已达成**（c7bc4a2）：新增 pivot-mds、maxent-stress、radial-tree、strip-treemap、fm3 与 Barnes-Hut 选项，注册表 37 项。
 - **M1（P0）**：Oracle/夹具/CI 基础设施落地（d2 Go harness、elkjs/dagre 脚本、对比规则、门禁扩展）。
 - **M2（P1）**：TALA G-TALA-01..09 关闭，oracle 差分与 SVG 快照通过。
