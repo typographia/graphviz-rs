@@ -59,7 +59,7 @@ text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipe
 
 ### 2.2 共享渲染、wasm/fence 与工程门禁（M2）
 
-- **G-T2I-10 DrawIR/SceneIR → SVG 共享渲染器与统一入口** [状态：部分关闭（408542d）：drawing-ir 零依赖 DrawIR/SceneIR→SVG 渲染器（11 测试）+ ir_pipeline DrawIR materialize；rich parity 迁移到该渲染器、wasm/fence `render(frontend,source,options)` 别名路由仍待接。]
+- **G-T2I-10 DrawIR/SceneIR → SVG 共享渲染器与统一入口** [状态：部分关闭（408542d、80e0480）：drawing-ir DrawIR/SceneIR→SVG 渲染器（11 tests）、ir_pipeline DrawIr backend、graphviz text2ir 统一 facade/fence 别名/DOT facade、web wasm render_text JSON facade；wasm 因 2.3MB 预算上限在 wasm 内回落既有 rich DOT 路径（文档记录），外部前端注册到 facade/wasm 与默认 DOT 切 IR 路径仍待 G-T2I-10 收尾]。 [状态：部分关闭（408542d）：drawing-ir 零依赖 DrawIR/SceneIR→SVG 渲染器（11 测试）+ ir_pipeline DrawIR materialize；rich parity 迁移到该渲染器、wasm/fence `render(frontend,source,options)` 别名路由仍待接。]
   - 现状：rich SVG 消费 `Graph`/`Layout`；draw dialect 有 schema/coverage，但没有 DrawIR 渲染器；无 `render(frontend, source, options)` wasm/fence 入口；现有 wasm 仅 Graphviz 基线。
   - 缺口：实现 DrawIR/SceneIR→SVG 渲染（text line/run/frame、shape/path/paint、connector/group/metadata/layer，parity 与 unified theme 两档）；把 Graphviz rich 输出迁到/对齐该渲染器（或经 DrawIR 适配）；提供 JSON/错误结构化的 wasm/API facade；Markdown fence 别名路由（dot/graphviz/gv、d2、mermaid、plantuml/puml、penrose、paperdraw、textusm）。
   - 验收：DOT parity 快照通过；DrawIR 直接单测/SVG 快照；wasm 构建与 size/perf 基线通过；fence 路由/错误 JSON/未知前端测试通过；不破坏现有 `graphviz` API。
