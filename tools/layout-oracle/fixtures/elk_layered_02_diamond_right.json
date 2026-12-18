@@ -1,0 +1,67 @@
+{
+  "id": "elk_layered_02_diamond_right",
+  "family": "elk-layered",
+  "engine": "elk-layered",
+  "description": "ELK layered diamond_right (RIGHT/ORTHOGONAL)",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "elk.direction": "RIGHT",
+      "elk.edgeRouting": "ORTHOGONAL"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "a",
+        "head": "c"
+      },
+      {
+        "tail": "b",
+        "head": "d"
+      },
+      {
+        "tail": "c",
+        "head": "d"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "layered",
+      "elk.direction": "RIGHT",
+      "elk.edgeRouting": "ORTHOGONAL",
+      "elk.spacing.nodeNode": 20,
+      "elk.layered.spacing.nodeNodeBetweenLayers": 20
+    }
+  },
+  "acyclic": true,
+  "schema": 1
+}

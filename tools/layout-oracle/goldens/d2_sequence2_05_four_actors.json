@@ -1,0 +1,159 @@
+{
+  "fixture": "d2_sequence2_05_four_actors",
+  "family": "d2-sequence2",
+  "tool": "d2",
+  "version": "d2@3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+  "engine": "sequence2",
+  "nodes": {
+    "a": {
+      "x": 60,
+      "y": 42,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "port": "actor",
+      "x0": 24,
+      "y0": 24,
+      "x1": 96,
+      "y1": 60
+    },
+    "b": {
+      "x": 182,
+      "y": 42,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "port": "actor",
+      "x0": 146,
+      "y0": 24,
+      "x1": 218,
+      "y1": 60
+    },
+    "c": {
+      "x": 304,
+      "y": 42,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "port": "actor",
+      "x0": 268,
+      "y0": 24,
+      "x1": 340,
+      "y1": 60
+    },
+    "d": {
+      "x": 426,
+      "y": 42,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "port": "actor",
+      "x0": 390,
+      "y0": 24,
+      "x1": 462,
+      "y1": 60
+    }
+  },
+  "edges": [
+    {
+      "id": "(a -> b)[0]",
+      "tail": "a",
+      "head": "b",
+      "kind": "message",
+      "label": {
+        "text": "m1",
+        "x": 121,
+        "y": 83.5,
+        "width": 46,
+        "height": 23,
+        "position": "OUTSIDE_TOP_CENTER",
+        "has_position": true
+      },
+      "route": [
+        [
+          60,
+          100.75
+        ],
+        [
+          182,
+          100.75
+        ]
+      ]
+    },
+    {
+      "id": "(b -> c)[0]",
+      "tail": "b",
+      "head": "c",
+      "kind": "message",
+      "label": {
+        "text": "m2",
+        "x": 243.5,
+        "y": 129.5,
+        "width": 47,
+        "height": 23,
+        "position": "OUTSIDE_TOP_CENTER",
+        "has_position": true
+      },
+      "route": [
+        [
+          182,
+          146.75
+        ],
+        [
+          304,
+          146.75
+        ]
+      ]
+    },
+    {
+      "id": "(c -> d)[0]",
+      "tail": "c",
+      "head": "d",
+      "kind": "message",
+      "label": {
+        "text": "m3",
+        "x": 365.5,
+        "y": 175.5,
+        "width": 47,
+        "height": 23,
+        "position": "OUTSIDE_TOP_CENTER",
+        "has_position": true
+      },
+      "route": [
+        [
+          304,
+          192.75
+        ],
+        [
+          426,
+          192.75
+        ]
+      ]
+    },
+    {
+      "id": "(d -> a)[0]",
+      "tail": "d",
+      "head": "a",
+      "kind": "message",
+      "label": {
+        "text": "m4",
+        "x": 243.5,
+        "y": 221.5,
+        "width": 47,
+        "height": 23,
+        "position": "OUTSIDE_BOTTOM_CENTER",
+        "has_position": true
+      },
+      "route": [
+        [
+          426,
+          238.75
+        ],
+        [
+          60,
+          238.75
+        ]
+      ]
+    }
+  ]
+}

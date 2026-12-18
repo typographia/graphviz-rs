@@ -1,0 +1,62 @@
+{
+  "id": "dagre_02_diamond_lr",
+  "family": "dagre",
+  "engine": "dagre",
+  "description": "dagre diamond_lr rankdir=LR",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "rankdir": "LR"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "a",
+        "head": "c"
+      },
+      {
+        "tail": "b",
+        "head": "d"
+      },
+      {
+        "tail": "c",
+        "head": "d"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "dagre",
+    "version": "3.1.1",
+    "options": {
+      "rankdir": "LR"
+    }
+  },
+  "acyclic": true,
+  "schema": 1
+}

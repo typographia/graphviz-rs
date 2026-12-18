@@ -1,0 +1,53 @@
+{
+  "id": "elk_packing_01_box6",
+  "family": "elk-packing",
+  "engine": "elk-box",
+  "description": "ELK packing box6 (elk-box)",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "f",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": []
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "box"
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

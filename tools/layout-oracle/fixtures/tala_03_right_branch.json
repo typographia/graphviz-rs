@@ -1,0 +1,62 @@
+{
+  "id": "tala_03_right_branch",
+  "family": "tala",
+  "engine": "tala",
+  "description": "TALA right_branch graph, direction=right",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "tala-seeds": "1",
+      "direction": "right"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "a",
+        "head": "c"
+      },
+      {
+        "tail": "b",
+        "head": "d"
+      },
+      {
+        "tail": "c",
+        "head": "d"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "direction: right\nvars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n}\n\"b\": {\n  width: 72\n  height: 36\n}\n\"c\": {\n  width: 72\n  height: 36\n}\n\"d\": {\n  width: 72\n  height: 36\n}\n\"a\" -> \"b\"\n\"a\" -> \"c\"\n\"b\" -> \"d\"\n\"c\" -> \"d\"\n"
+  },
+  "acyclic": true,
+  "schema": 1
+}

@@ -1,0 +1,68 @@
+{
+  "id": "d2_ports_10_four_ports",
+  "family": "d2-ports",
+  "engine": "d2-ports",
+  "description": "d2ports four_ports",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "ports": "l:left r:right t:top d:bottom"
+        }
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a:l",
+        "head": "b"
+      },
+      {
+        "tail": "a:r",
+        "head": "c"
+      },
+      {
+        "tail": "a:t",
+        "head": "d"
+      },
+      {
+        "tail": "a:d",
+        "head": "e"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "direction: down\nvars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n  l: {shape: port {side: left}}\n  r: {shape: port {side: right}}\n  t: {shape: port {side: top}}\n  d: {shape: port {side: bottom}}\n}\n\"b\": {\n  width: 72\n  height: 36\n}\n\"c\": {\n  width: 72\n  height: 36\n}\n\"d\": {\n  width: 72\n  height: 36\n}\n\"e\": {\n  width: 72\n  height: 36\n}\na.l -> b\na.r -> c\na.t -> d\na.d -> e\n"
+  },
+  "acyclic": true,
+  "orthogonal": true,
+  "schema": 1
+}

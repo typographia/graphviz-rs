@@ -1,0 +1,59 @@
+{
+  "id": "elk_packing_05_fixed_grid",
+  "family": "elk-packing",
+  "engine": "elk-fixed",
+  "description": "ELK packing fixed_grid (elk-fixed)",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "pos": "72,72",
+          "pin": "true"
+        }
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "pos": "180,72",
+          "pin": "true"
+        }
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "pos": "72,144",
+          "pin": "true"
+        }
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "pos": "180,144",
+          "pin": "true"
+        }
+      }
+    ],
+    "edges": []
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "fixed"
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

@@ -1,0 +1,63 @@
+{
+  "fixture": "elk_layered_07_parallel",
+  "family": "elk-layered",
+  "tool": "elkjs",
+  "version": "0.12.0",
+  "engine": "elk-layered",
+  "nodes": {
+    "a": {
+      "x": 48,
+      "y": 30,
+      "width": 72,
+      "height": 36,
+      "x0": 12,
+      "y0": 12,
+      "x1": 84,
+      "y1": 48
+    },
+    "b": {
+      "x": 48,
+      "y": 86,
+      "width": 72,
+      "height": 36,
+      "x0": 12,
+      "y0": 68,
+      "x1": 84,
+      "y1": 104
+    }
+  },
+  "edges": [
+    {
+      "id": "e0",
+      "tail": "a",
+      "head": "b",
+      "label": null,
+      "route": [
+        [
+          60,
+          48
+        ],
+        [
+          60,
+          68
+        ]
+      ]
+    },
+    {
+      "id": "e1",
+      "tail": "a",
+      "head": "b",
+      "label": null,
+      "route": [
+        [
+          36,
+          48
+        ],
+        [
+          36,
+          68
+        ]
+      ]
+    }
+  ]
+}

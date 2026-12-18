@@ -1,0 +1,65 @@
+{
+  "fixture": "elk_packing_02_box4_edges",
+  "family": "elk-packing",
+  "tool": "elkjs",
+  "version": "0.12.0",
+  "engine": "elk-box",
+  "nodes": {
+    "a": {
+      "x": 51,
+      "y": 33,
+      "width": 72,
+      "height": 36,
+      "x0": 15,
+      "y0": 15,
+      "x1": 87,
+      "y1": 51
+    },
+    "b": {
+      "x": 51,
+      "y": 84,
+      "width": 72,
+      "height": 36,
+      "x0": 15,
+      "y0": 66,
+      "x1": 87,
+      "y1": 102
+    },
+    "c": {
+      "x": 51,
+      "y": 135,
+      "width": 72,
+      "height": 36,
+      "x0": 15,
+      "y0": 117,
+      "x1": 87,
+      "y1": 153
+    },
+    "d": {
+      "x": 51,
+      "y": 186,
+      "width": 72,
+      "height": 36,
+      "x0": 15,
+      "y0": 168,
+      "x1": 87,
+      "y1": 204
+    }
+  },
+  "edges": [
+    {
+      "id": "e0",
+      "tail": "a",
+      "head": "b",
+      "label": null,
+      "route": []
+    },
+    {
+      "id": "e1",
+      "tail": "b",
+      "head": "c",
+      "label": null,
+      "route": []
+    }
+  ]
+}

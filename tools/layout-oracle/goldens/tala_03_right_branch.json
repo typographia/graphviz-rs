@@ -1,0 +1,134 @@
+{
+  "fixture": "tala_03_right_branch",
+  "family": "tala",
+  "tool": "d2",
+  "version": "d2@3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+  "engine": "tala",
+  "nodes": {
+    "a": {
+      "x": 54,
+      "y": 66,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 18,
+      "y0": 48,
+      "x1": 90,
+      "y1": 84
+    },
+    "b": {
+      "x": 198,
+      "y": 18,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 162,
+      "x1": 234,
+      "y1": 36
+    },
+    "c": {
+      "x": 198,
+      "y": 114,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 162,
+      "y0": 96,
+      "x1": 234,
+      "y1": 132
+    },
+    "d": {
+      "x": 342,
+      "y": 66,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 306,
+      "y0": 48,
+      "x1": 378,
+      "y1": 84
+    }
+  },
+  "edges": [
+    {
+      "id": "(a -> b)[0]",
+      "tail": "a",
+      "head": "b",
+      "label": null,
+      "route": [
+        [
+          54,
+          48
+        ],
+        [
+          54,
+          18
+        ],
+        [
+          162,
+          18
+        ]
+      ]
+    },
+    {
+      "id": "(a -> c)[0]",
+      "tail": "a",
+      "head": "c",
+      "label": null,
+      "route": [
+        [
+          54,
+          84
+        ],
+        [
+          54,
+          114
+        ],
+        [
+          162,
+          114
+        ]
+      ]
+    },
+    {
+      "id": "(b -> d)[0]",
+      "tail": "b",
+      "head": "d",
+      "label": null,
+      "route": [
+        [
+          234,
+          18
+        ],
+        [
+          342,
+          18
+        ],
+        [
+          342,
+          48
+        ]
+      ]
+    },
+    {
+      "id": "(c -> d)[0]",
+      "tail": "c",
+      "head": "d",
+      "label": null,
+      "route": [
+        [
+          234,
+          114
+        ],
+        [
+          342,
+          114
+        ],
+        [
+          342,
+          84
+        ]
+      ]
+    }
+  ]
+}

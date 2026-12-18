@@ -1,0 +1,49 @@
+{
+  "id": "dagre_01_chain_tb",
+  "family": "dagre",
+  "engine": "dagre",
+  "description": "dagre chain_tb rankdir=TB",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "rankdir": "TB"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "b",
+        "head": "c"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "dagre",
+    "version": "3.1.1",
+    "options": {
+      "rankdir": "TB"
+    }
+  },
+  "acyclic": true,
+  "schema": 1
+}

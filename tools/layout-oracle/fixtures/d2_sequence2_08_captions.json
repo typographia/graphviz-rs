@@ -1,0 +1,62 @@
+{
+  "id": "d2_sequence2_08_captions",
+  "family": "d2-sequence2",
+  "engine": "sequence2",
+  "description": "d2 sequence2 captions",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b",
+        "label": "above",
+        "attrs": {
+          "sequence-caption-position": "above"
+        }
+      },
+      {
+        "tail": "b",
+        "head": "c",
+        "label": "below",
+        "attrs": {
+          "sequence-caption-position": "below"
+        }
+      },
+      {
+        "tail": "c",
+        "head": "a",
+        "label": "center",
+        "attrs": {
+          "sequence-caption-position": "center"
+        }
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "layout: sequence\nvars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n}\n\"b\": {\n  width: 72\n  height: 36\n}\n\"c\": {\n  width: 72\n  height: 36\n}\n\"a\" -> \"b\": \"above\"\n\"b\" -> \"c\": \"below\"\n\"c\" -> \"a\": \"center\"\n"
+  },
+  "orthogonal": false,
+  "schema": 1
+}

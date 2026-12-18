@@ -1,0 +1,85 @@
+{
+  "id": "dagre_04_tree_rl",
+  "family": "dagre",
+  "engine": "dagre",
+  "description": "dagre tree_rl rankdir=RL",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "rankdir": "RL"
+    },
+    "nodes": [
+      {
+        "id": "r",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "f",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "r",
+        "head": "a"
+      },
+      {
+        "tail": "r",
+        "head": "b"
+      },
+      {
+        "tail": "a",
+        "head": "c"
+      },
+      {
+        "tail": "a",
+        "head": "d"
+      },
+      {
+        "tail": "b",
+        "head": "e"
+      },
+      {
+        "tail": "b",
+        "head": "f"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "dagre",
+    "version": "3.1.1",
+    "options": {
+      "rankdir": "RL"
+    }
+  },
+  "acyclic": true,
+  "schema": 1
+}

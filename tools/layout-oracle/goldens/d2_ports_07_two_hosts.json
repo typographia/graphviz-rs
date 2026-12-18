@@ -1,0 +1,62 @@
+{
+  "fixture": "d2_ports_07_two_hosts",
+  "family": "d2-ports",
+  "tool": "d2",
+  "version": "d2@3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+  "engine": "d2-ports",
+  "nodes": {
+    "a": {
+      "x": 72,
+      "y": 47.5,
+      "width": 144,
+      "height": 95,
+      "kind": "rectangle",
+      "x1": 144,
+      "y1": 95
+    },
+    "b": {
+      "x": 72,
+      "y": 202.5,
+      "width": 144,
+      "height": 95,
+      "kind": "rectangle",
+      "y0": 155,
+      "x1": 144,
+      "y1": 250
+    }
+  },
+  "edges": [
+    {
+      "id": "(a.out -> b.in)[0]",
+      "tail": "a.out",
+      "head": "b.in",
+      "label": null,
+      "route": [
+        [
+          149,
+          66
+        ],
+        [
+          169,
+          66
+        ],
+        [
+          169,
+          143
+        ],
+        [
+          -25,
+          143
+        ],
+        [
+          -25,
+          221
+        ],
+        [
+          -5,
+          221
+        ]
+      ]
+    }
+  ]
+}

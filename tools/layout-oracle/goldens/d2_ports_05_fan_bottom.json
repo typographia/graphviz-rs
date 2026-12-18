@@ -1,0 +1,118 @@
+{
+  "fixture": "d2_ports_05_fan_bottom",
+  "family": "d2-ports",
+  "tool": "d2",
+  "version": "d2@3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+  "engine": "d2-ports",
+  "nodes": {
+    "a": {
+      "x": 158,
+      "y": 56.5,
+      "width": 144,
+      "height": 113,
+      "kind": "rectangle",
+      "x0": 86,
+      "x1": 230,
+      "y1": 113
+    },
+    "b": {
+      "x": 58,
+      "y": 212,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 22,
+      "y0": 194,
+      "x1": 94,
+      "y1": 230
+    },
+    "c": {
+      "x": 158,
+      "y": 212,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 122,
+      "y0": 194,
+      "x1": 194,
+      "y1": 230
+    },
+    "d": {
+      "x": 258,
+      "y": 212,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 222,
+      "y0": 194,
+      "x1": 294,
+      "y1": 230
+    }
+  },
+  "edges": [
+    {
+      "id": "(a.p -> b)[0]",
+      "tail": "a.p",
+      "head": "b",
+      "label": null,
+      "route": [
+        [
+          158,
+          118
+        ],
+        [
+          158,
+          156
+        ],
+        [
+          58,
+          156
+        ],
+        [
+          58,
+          194
+        ]
+      ]
+    },
+    {
+      "id": "(a.p -> c)[0]",
+      "tail": "a.p",
+      "head": "c",
+      "label": null,
+      "route": [
+        [
+          158,
+          118
+        ],
+        [
+          158,
+          194
+        ]
+      ]
+    },
+    {
+      "id": "(a.p -> d)[0]",
+      "tail": "a.p",
+      "head": "d",
+      "label": null,
+      "route": [
+        [
+          158,
+          118
+        ],
+        [
+          158,
+          156
+        ],
+        [
+          258,
+          156
+        ],
+        [
+          258,
+          194
+        ]
+      ]
+    }
+  ]
+}

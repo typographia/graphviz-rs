@@ -1,0 +1,41 @@
+{
+  "id": "d2_grid_02_2x1",
+  "family": "d2-grid",
+  "engine": "grid",
+  "description": "d2grid 2x1 2x1",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "grid-rows": "2",
+      "grid-columns": "1"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "grid-rows: 2\ngrid-columns: 1\nvars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n}\n\"b\": {\n  width: 72\n  height: 36\n}\n\"a\" -> \"b\"\n"
+  },
+  "acyclic": true,
+  "orthogonal": true,
+  "schema": 1
+}

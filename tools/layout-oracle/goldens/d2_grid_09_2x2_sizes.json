@@ -1,0 +1,75 @@
+{
+  "fixture": "d2_grid_09_2x2_sizes",
+  "family": "d2-grid",
+  "tool": "d2",
+  "version": "d2@3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+  "engine": "grid",
+  "nodes": {
+    "a": {
+      "x": 54,
+      "y": 27,
+      "width": 108,
+      "height": 54,
+      "kind": "rectangle",
+      "x1": 108,
+      "y1": 54
+    },
+    "b": {
+      "x": 184,
+      "y": 27,
+      "width": 72,
+      "height": 54,
+      "kind": "rectangle",
+      "x0": 148,
+      "x1": 220,
+      "y1": 54
+    },
+    "c": {
+      "x": 54,
+      "y": 112,
+      "width": 108,
+      "height": 36,
+      "kind": "rectangle",
+      "y0": 94,
+      "x1": 108,
+      "y1": 130
+    },
+    "d": {
+      "x": 184,
+      "y": 112,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 148,
+      "y0": 94,
+      "x1": 220,
+      "y1": 130
+    }
+  },
+  "edges": [
+    {
+      "id": "(a -> d)[0]",
+      "tail": "a",
+      "head": "d",
+      "label": null,
+      "route": [
+        [
+          108,
+          27
+        ],
+        [
+          128,
+          27
+        ],
+        [
+          128,
+          112
+        ],
+        [
+          148,
+          112
+        ]
+      ]
+    }
+  ]
+}

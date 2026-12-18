@@ -1,0 +1,45 @@
+{
+  "id": "d2_ports_04_two_sides",
+  "family": "d2-ports",
+  "engine": "d2-ports",
+  "description": "d2ports two_sides",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "ports": "p0:left p1:right"
+        }
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a:p0",
+        "head": "b"
+      },
+      {
+        "tail": "a:p1",
+        "head": "b"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "direction: down\nvars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n  p0: {shape: port {side: left}}\n  p1: {shape: port {side: right}}\n}\n\"b\": {\n  width: 72\n  height: 36\n}\na.p0 -> b\na.p1 -> b\n"
+  },
+  "acyclic": true,
+  "orthogonal": true,
+  "schema": 1
+}

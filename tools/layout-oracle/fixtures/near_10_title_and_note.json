@@ -1,0 +1,63 @@
+{
+  "id": "near_10_title_and_note",
+  "family": "near",
+  "engine": "near",
+  "description": "d2near title_and_note",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "title",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "near": "top-center"
+        }
+      },
+      {
+        "id": "footer",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "near": "bottom-center"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "b",
+        "head": "c"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "vars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n}\n\"b\": {\n  width: 72\n  height: 36\n}\n\"c\": {\n  width: 72\n  height: 36\n}\n\"title\": {near: top-center; width: 72; height: 36}\n\"footer\": {near: bottom-center; width: 72; height: 36}\n\"a\" -> \"b\"\n\"b\" -> \"c\"\n"
+  },
+  "acyclic": true,
+  "orthogonal": false,
+  "schema": 1
+}

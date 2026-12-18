@@ -1,0 +1,53 @@
+{
+  "id": "dagre_05_cycle_tb",
+  "family": "dagre",
+  "engine": "dagre",
+  "description": "dagre cycle_tb rankdir=TB",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "rankdir": "TB"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "b",
+        "head": "c"
+      },
+      {
+        "tail": "c",
+        "head": "a"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "dagre",
+    "version": "3.1.1",
+    "options": {
+      "rankdir": "TB"
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}

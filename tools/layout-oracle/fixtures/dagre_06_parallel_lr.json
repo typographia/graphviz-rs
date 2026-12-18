@@ -1,0 +1,44 @@
+{
+  "id": "dagre_06_parallel_lr",
+  "family": "dagre",
+  "engine": "dagre",
+  "description": "dagre parallel_lr rankdir=LR",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "rankdir": "LR"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "a",
+        "head": "b"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "dagre",
+    "version": "3.1.1",
+    "options": {
+      "rankdir": "LR"
+    }
+  },
+  "acyclic": true,
+  "schema": 1
+}

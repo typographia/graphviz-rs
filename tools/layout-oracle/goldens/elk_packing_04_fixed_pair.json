@@ -1,0 +1,40 @@
+{
+  "fixture": "elk_packing_04_fixed_pair",
+  "family": "elk-packing",
+  "tool": "elkjs",
+  "version": "0.12.0",
+  "engine": "elk-fixed",
+  "nodes": {
+    "a": {
+      "x": 72,
+      "y": 72,
+      "width": 72,
+      "height": 36,
+      "x0": 36,
+      "y0": 54,
+      "x1": 108,
+      "y1": 90
+    },
+    "b": {
+      "x": 180,
+      "y": 108,
+      "width": 72,
+      "height": 36,
+      "x0": 144,
+      "y0": 90,
+      "x1": 216,
+      "y1": 126
+    },
+    "c": {
+      "x": 288,
+      "y": 72,
+      "width": 72,
+      "height": 36,
+      "x0": 252,
+      "y0": 54,
+      "x1": 324,
+      "y1": 90
+    }
+  },
+  "edges": []
+}

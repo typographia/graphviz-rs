@@ -1,0 +1,96 @@
+{
+  "id": "d2_grid_06_3x3_edges",
+  "family": "d2-grid",
+  "engine": "grid",
+  "description": "d2grid 3x3 3x3_edges",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "grid-rows": "3",
+      "grid-columns": "3"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "f",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "g",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "h",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "i",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "b",
+        "head": "c"
+      },
+      {
+        "tail": "d",
+        "head": "e"
+      },
+      {
+        "tail": "e",
+        "head": "f"
+      },
+      {
+        "tail": "g",
+        "head": "h"
+      },
+      {
+        "tail": "h",
+        "head": "i"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "grid-rows: 3\ngrid-columns: 3\nvars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n}\n\"b\": {\n  width: 72\n  height: 36\n}\n\"c\": {\n  width: 72\n  height: 36\n}\n\"d\": {\n  width: 72\n  height: 36\n}\n\"e\": {\n  width: 72\n  height: 36\n}\n\"f\": {\n  width: 72\n  height: 36\n}\n\"g\": {\n  width: 72\n  height: 36\n}\n\"h\": {\n  width: 72\n  height: 36\n}\n\"i\": {\n  width: 72\n  height: 36\n}\n\"a\" -> \"b\"\n\"b\" -> \"c\"\n\"d\" -> \"e\"\n\"e\" -> \"f\"\n\"g\" -> \"h\"\n\"h\" -> \"i\"\n"
+  },
+  "acyclic": true,
+  "orthogonal": true,
+  "schema": 1
+}

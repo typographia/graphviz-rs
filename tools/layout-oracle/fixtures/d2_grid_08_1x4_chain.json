@@ -1,0 +1,59 @@
+{
+  "id": "d2_grid_08_1x4_chain",
+  "family": "d2-grid",
+  "engine": "grid",
+  "description": "d2grid 1x4 1x4_chain",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "grid-rows": "1",
+      "grid-columns": "4"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      },
+      {
+        "tail": "b",
+        "head": "c"
+      },
+      {
+        "tail": "c",
+        "head": "d"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "grid-rows: 1\ngrid-columns: 4\nvars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n}\n\"b\": {\n  width: 72\n  height: 36\n}\n\"c\": {\n  width: 72\n  height: 36\n}\n\"d\": {\n  width: 72\n  height: 36\n}\n\"a\" -> \"b\"\n\"b\" -> \"c\"\n\"c\" -> \"d\"\n"
+  },
+  "acyclic": true,
+  "orthogonal": true,
+  "schema": 1
+}

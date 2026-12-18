@@ -1,0 +1,129 @@
+{
+  "fixture": "d2_ports_10_four_ports",
+  "family": "d2-ports",
+  "tool": "d2",
+  "version": "d2@3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+  "engine": "d2-ports",
+  "nodes": {
+    "a": {
+      "x": 219,
+      "y": 78,
+      "width": 144,
+      "height": 156,
+      "kind": "rectangle",
+      "x0": 147,
+      "x1": 291,
+      "y1": 156
+    },
+    "b": {
+      "x": 10,
+      "y": 78,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": -26,
+      "y0": 60,
+      "x1": 46,
+      "y1": 96
+    },
+    "c": {
+      "x": 428,
+      "y": 78,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 392,
+      "y0": 60,
+      "x1": 464,
+      "y1": 96
+    },
+    "d": {
+      "x": 219,
+      "y": -99,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 183,
+      "y0": -117,
+      "x1": 255,
+      "y1": -81
+    },
+    "e": {
+      "x": 219,
+      "y": 255,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 183,
+      "y0": 237,
+      "x1": 255,
+      "y1": 273
+    }
+  },
+  "edges": [
+    {
+      "id": "(a.l -> b)[0]",
+      "tail": "a.l",
+      "head": "b",
+      "label": null,
+      "route": [
+        [
+          142,
+          78
+        ],
+        [
+          46,
+          78
+        ]
+      ]
+    },
+    {
+      "id": "(a.r -> c)[0]",
+      "tail": "a.r",
+      "head": "c",
+      "label": null,
+      "route": [
+        [
+          296,
+          78
+        ],
+        [
+          392,
+          78
+        ]
+      ]
+    },
+    {
+      "id": "(a.t -> d)[0]",
+      "tail": "a.t",
+      "head": "d",
+      "label": null,
+      "route": [
+        [
+          219,
+          -5
+        ],
+        [
+          219,
+          -81
+        ]
+      ]
+    },
+    {
+      "id": "(a.d -> e)[0]",
+      "tail": "a.d",
+      "head": "e",
+      "label": null,
+      "route": [
+        [
+          219,
+          161
+        ],
+        [
+          219,
+          237
+        ]
+      ]
+    }
+  ]
+}

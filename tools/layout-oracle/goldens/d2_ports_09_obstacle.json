@@ -1,0 +1,110 @@
+{
+  "fixture": "d2_ports_09_obstacle",
+  "family": "d2-ports",
+  "tool": "d2",
+  "version": "d2@3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+  "engine": "d2-ports",
+  "nodes": {
+    "a": {
+      "x": 80,
+      "y": 56.5,
+      "width": 144,
+      "height": 113,
+      "kind": "rectangle",
+      "x0": 8,
+      "x1": 152,
+      "y1": 113
+    },
+    "b": {
+      "x": 80,
+      "y": 286,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "x0": 44,
+      "y0": 268,
+      "x1": 116,
+      "y1": 304
+    },
+    "c": {
+      "x": 36,
+      "y": 190,
+      "width": 72,
+      "height": 36,
+      "kind": "rectangle",
+      "y0": 172,
+      "x1": 72,
+      "y1": 208
+    }
+  },
+  "edges": [
+    {
+      "id": "(a -> c)[0]",
+      "tail": "a",
+      "head": "c",
+      "label": null,
+      "route": [
+        [
+          40,
+          113
+        ],
+        [
+          40,
+          172
+        ]
+      ]
+    },
+    {
+      "id": "(c -> b)[0]",
+      "tail": "c",
+      "head": "b",
+      "label": null,
+      "route": [
+        [
+          22,
+          208
+        ],
+        [
+          22,
+          238
+        ],
+        [
+          68,
+          238
+        ],
+        [
+          68,
+          268
+        ]
+      ]
+    },
+    {
+      "id": "(a.out -> b)[0]",
+      "tail": "a.out",
+      "head": "b",
+      "label": null,
+      "route": [
+        [
+          157,
+          75
+        ],
+        [
+          177,
+          75
+        ],
+        [
+          177,
+          220
+        ],
+        [
+          80,
+          220
+        ],
+        [
+          80,
+          268
+        ]
+      ]
+    }
+  ]
+}

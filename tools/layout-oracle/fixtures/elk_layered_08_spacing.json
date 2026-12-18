@@ -1,0 +1,67 @@
+{
+  "id": "elk_layered_08_spacing",
+  "family": "elk-layered",
+  "engine": "elk-layered",
+  "description": "ELK layered spacing (DOWN/ORTHOGONAL)",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {
+      "elk.direction": "DOWN",
+      "elk.edgeRouting": "ORTHOGONAL",
+      "elk.spacing.nodeNode": "35",
+      "elk.layered.spacing.nodeNodeBetweenLayers": "48",
+      "elk.spacing.edgeNode": "20"
+    },
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "c"
+      },
+      {
+        "tail": "b",
+        "head": "c"
+      },
+      {
+        "tail": "c",
+        "head": "d"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "layered",
+      "elk.direction": "DOWN",
+      "elk.edgeRouting": "ORTHOGONAL",
+      "elk.spacing.nodeNode": 35,
+      "elk.layered.spacing.nodeNodeBetweenLayers": 48,
+      "elk.spacing.edgeNode": 20
+    }
+  },
+  "acyclic": true,
+  "schema": 1
+}

@@ -1,0 +1,46 @@
+{
+  "id": "near_05_center_right",
+  "family": "near",
+  "engine": "near",
+  "description": "d2near center_right",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "note",
+        "width": 72,
+        "height": 36,
+        "attrs": {
+          "near": "center-right"
+        }
+      }
+    ],
+    "edges": [
+      {
+        "tail": "a",
+        "head": "b"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "d2-go-harness",
+    "version": "3c8f51c680eb46ef77df3c001bdef6d8070c4fb7",
+    "layout": "tala",
+    "d2_source": "vars: {d2-config: {layout-engine: tala}}\n\"a\": {\n  width: 72\n  height: 36\n}\n\"b\": {\n  width: 72\n  height: 36\n}\n\"note\": {near: center-right; width: 72; height: 36}\n\"a\" -> \"b\"\n"
+  },
+  "acyclic": true,
+  "orthogonal": false,
+  "schema": 1
+}

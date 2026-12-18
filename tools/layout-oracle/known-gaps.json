@@ -1,0 +1,1043 @@
+{
+  "schema": 1,
+  "description": "Documented current deviations between graphviz-rs opt-in layout engines and pinned reference oracles. Structural rules are never waived except the explicit overlap pair baselines listed here; geometry may not regress beyond max_regression_pct/max_regression_abs from each baseline. Regenerate baselines with compare.py --update-known-gaps after an intentional improvement.",
+  "max_regression_pct": 10.0,
+  "max_regression_abs": 2.0,
+  "entries": {
+    "d2_grid_04_2x3": {
+      "reason": "d2grid geometry differs from the pinned d2 reference in cell padding/edge detours/labels; row/column alignment and orientation rules pass.",
+      "baseline": {
+        "node_center_max_delta": 0.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 33.2211593621126,
+        "route_endpoint_max_delta": 26.5263157894737,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 40.75482073632635
+      }
+    },
+    "d2_grid_07_2x2_labels": {
+      "reason": "d2grid geometry differs from the pinned d2 reference in cell padding/edge detours/labels; row/column alignment and orientation rules pass.",
+      "baseline": {
+        "node_center_max_delta": 5.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 5.0,
+        "route_endpoint_max_delta": 5.0,
+        "label_max_delta": 14.713938969562161,
+        "total_route_length_delta_pct": 8.620689655172415
+      }
+    },
+    "d2_grid_09_2x2_sizes": {
+      "reason": "d2grid geometry differs from the pinned d2 reference in cell padding/edge detours/labels; row/column alignment and orientation rules pass.",
+      "baseline": {
+        "node_center_max_delta": 0.0,
+        "node_size_max_delta": 36.0,
+        "route_hausdorff_max": 40.49645286072002,
+        "route_endpoint_max_delta": 29.840232009265314,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 41.525742806554106
+      }
+    },
+    "d2_grid_10_3x2_diag": {
+      "reason": "d2grid geometry differs from the pinned d2 reference in cell padding/edge detours/labels; row/column alignment and orientation rules pass.",
+      "baseline": {
+        "node_center_max_delta": 0.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 31.444079426886827,
+        "route_endpoint_max_delta": 20.34086262971105,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 29.81724917995586
+      }
+    },
+    "d2_ports_01_single_right": {
+      "reason": "the d2 reference declares ports as child shapes so the host expands around them; graphviz-rs keeps the fixed host box with boundary ports, so normalized sizes/positions/routes differ.",
+      "baseline": {
+        "node_center_max_delta": 252.0039682227246,
+        "node_size_max_delta": 77.0,
+        "route_hausdorff_max": 153.20900756809309,
+        "route_endpoint_max_delta": 212.98356744124652,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 81.25
+      }
+    },
+    "d2_ports_02_single_left": {
+      "reason": "the d2 reference declares ports as child shapes so the host expands around them; graphviz-rs keeps the fixed host box with boundary ports, so normalized sizes/positions/routes differ.",
+      "baseline": {
+        "node_center_max_delta": 212.51646994997822,
+        "node_size_max_delta": 77.0,
+        "route_hausdorff_max": 132.0,
+        "route_endpoint_max_delta": 177.40631330367023,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 81.25
+      }
+    },
+    "d2_ports_03_single_top": {
+      "reason": "the d2 reference declares ports as child shapes so the host expands around them; graphviz-rs keeps the fixed host box with boundary ports, so normalized sizes/positions/routes differ.",
+      "baseline": {
+        "node_center_max_delta": 159.61281276890023,
+        "node_size_max_delta": 77.0,
+        "route_hausdorff_max": 100.9554357129917,
+        "route_endpoint_max_delta": 117.64352935882194,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 231.57894736842107
+      }
+    },
+    "d2_ports_04_two_sides": {
+      "reason": "the d2 reference declares ports as child shapes so the host expands around them; graphviz-rs keeps the fixed host box with boundary ports, so normalized sizes/positions/routes differ.",
+      "baseline": {
+        "node_center_max_delta": 81.39410298049853,
+        "node_size_max_delta": 77.0,
+        "route_hausdorff_max": 100.7670581092849,
+        "route_endpoint_max_delta": 95.80187889597991,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 25.675675675675674
+      }
+    },
+    "d2_ports_05_fan_bottom": {
+      "reason": "the d2 reference declares ports as child shapes so the host expands around them; graphviz-rs keeps the fixed host box with boundary ports, so normalized sizes/positions/routes differ.",
+      "baseline": {
+        "node_center_max_delta": 100.89598604503551,
+        "node_size_max_delta": 77.0,
+        "route_hausdorff_max": 102.44998779892558,
+        "route_endpoint_max_delta": 100.89598604503551,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 17.75700934579439
+      }
+    },
+    "d2_ports_06_incoming_top": {
+      "reason": "the d2 reference declares ports as child shapes so the host expands around them; graphviz-rs keeps the fixed host box with boundary ports, so normalized sizes/positions/routes differ.",
+      "baseline": {
+        "node_center_max_delta": 53.44389581607987,
+        "node_size_max_delta": 77.0,
+        "route_hausdorff_max": 36.22154055254967,
+        "route_endpoint_max_delta": 36.22154055254967,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 5.263157894736842
+      }
+    },
+    "d2_ports_07_two_hosts": {
+      "reason": "the d2 reference declares ports as child shapes so the host expands around them; graphviz-rs keeps the fixed host box with boundary ports, so normalized sizes/positions/routes differ.",
+      "baseline": {
+        "node_center_max_delta": 77.38378383098102,
+        "node_size_max_delta": 72.0,
+        "route_hausdorff_max": 102.06860437960343,
+        "route_endpoint_max_delta": 90.7358804442873,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 31.10539845758355
+      }
+    },
+    "d2_ports_08_labels_port": {
+      "reason": "the d2 reference declares ports as child shapes so the host expands around them; graphviz-rs keeps the fixed host box with boundary ports, so normalized sizes/positions/routes differ.",
+      "baseline": {
+        "node_center_max_delta": 252.0039682227246,
+        "node_size_max_delta": 77.0,
+        "route_hausdorff_max": 153.0130713370593,
+        "route_endpoint_max_delta": 212.98356744124652,
+        "label_max_delta": 133.51351991465134,
+        "total_route_length_delta_pct": 68.75
+      }
+    },
+    "d2_ports_09_obstacle": {
+      "reason": "the d2 reference declares ports as child shapes so the host expands around them; graphviz-rs keeps the fixed host box with boundary ports, so normalized sizes/positions/routes differ.",
+      "baseline": {
+        "node_center_max_delta": 58.46580197004057,
+        "node_size_max_delta": 77.0,
+        "route_hausdorff_max": 102.34256201600583,
+        "route_endpoint_max_delta": 102.34256201600583,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 5.263157894736842
+      }
+    },
+    "d2_ports_10_four_ports": {
+      "reason": "the d2 reference declares ports as child shapes so the host expands around them; graphviz-rs keeps the fixed host box with boundary ports, so normalized sizes/positions/routes differ.",
+      "baseline": {
+        "node_center_max_delta": 302.67639485100256,
+        "node_size_max_delta": 120.0,
+        "route_hausdorff_max": 278.0,
+        "route_endpoint_max_delta": 302.67639485100256,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 185.46511627906978
+      }
+    },
+    "d2_sequence2_01_two_sync": {
+      "reason": "graphviz-rs sequence2 uses its own header/row spacing and label metrics compared with pinned d2 v2 sequence; lifeline and horizontal-route rules pass.",
+      "baseline": {
+        "node_center_max_delta": 0.0,
+        "node_size_max_delta": 7.105427357601002e-15,
+        "route_hausdorff_max": 8.349999999999994,
+        "route_endpoint_max_delta": 8.349999999999994,
+        "label_max_delta": 8.900000000000006,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "d2_sequence2_02_roundtrip": {
+      "reason": "graphviz-rs sequence2 uses its own header/row spacing and label metrics compared with pinned d2 v2 sequence; lifeline and horizontal-route rules pass.",
+      "baseline": {
+        "node_center_max_delta": 18.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 19.84244188601796,
+        "route_endpoint_max_delta": 19.84244188601796,
+        "label_max_delta": 19.50102561405426,
+        "total_route_length_delta_pct": 12.857142857142856
+      }
+    },
+    "d2_sequence2_03_self_call": {
+      "reason": "graphviz-rs sequence2 uses its own header/row spacing and label metrics compared with pinned d2 v2 sequence; lifeline and horizontal-route rules pass.",
+      "baseline": {
+        "node_center_max_delta": 0.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 30.00004166663773,
+        "route_endpoint_max_delta": 13.050000000000011,
+        "label_max_delta": 42.532810864084695,
+        "total_route_length_delta_pct": 9.475806451612904
+      }
+    },
+    "d2_sequence2_04_three_actors": {
+      "reason": "graphviz-rs sequence2 uses its own header/row spacing and label metrics compared with pinned d2 v2 sequence; lifeline and horizontal-route rules pass.",
+      "baseline": {
+        "node_center_max_delta": 0.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 8.450000000000017,
+        "route_endpoint_max_delta": 8.450000000000017,
+        "label_max_delta": 25.704863353069996,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "d2_sequence2_05_four_actors": {
+      "reason": "graphviz-rs sequence2 uses its own header/row spacing and label metrics compared with pinned d2 v2 sequence; lifeline and horizontal-route rules pass.",
+      "baseline": {
+        "node_center_max_delta": 4.0194366942304644e-14,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 16.849999999999994,
+        "route_endpoint_max_delta": 16.849999999999994,
+        "label_max_delta": 34.10366549214321,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "d2_sequence2_06_async_pair": {
+      "reason": "graphviz-rs sequence2 uses its own header/row spacing and label metrics compared with pinned d2 v2 sequence; lifeline and horizontal-route rules pass.",
+      "baseline": {
+        "node_center_max_delta": 0.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 81.65,
+        "route_endpoint_max_delta": 81.65,
+        "label_max_delta": 53.902319059572946,
+        "total_route_length_delta_pct": 12.133093961466324
+      }
+    },
+    "d2_sequence2_07_fan_messages": {
+      "reason": "graphviz-rs sequence2 uses its own header/row spacing and label metrics compared with pinned d2 v2 sequence; lifeline and horizontal-route rules pass.",
+      "baseline": {
+        "node_center_max_delta": 2.842170943040401e-14,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 8.450000000000017,
+        "route_endpoint_max_delta": 8.450000000000017,
+        "label_max_delta": 25.700000000000017,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "d2_sequence2_08_captions": {
+      "reason": "graphviz-rs sequence2 uses its own header/row spacing and label metrics compared with pinned d2 v2 sequence; lifeline and horizontal-route rules pass.",
+      "baseline": {
+        "node_center_max_delta": 0.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 12.450000000000017,
+        "route_endpoint_max_delta": 12.450000000000017,
+        "label_max_delta": 33.69999999999999,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "d2_sequence2_09_long_labels": {
+      "reason": "graphviz-rs sequence2 uses its own header/row spacing and label metrics compared with pinned d2 v2 sequence; lifeline and horizontal-route rules pass.",
+      "baseline": {
+        "node_center_max_delta": 105.419921875,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 105.75803717983378,
+        "route_endpoint_max_delta": 105.75803717983378,
+        "label_max_delta": 81.99857610123347,
+        "total_route_length_delta_pct": 23.95907315340909
+      }
+    },
+    "d2_sequence2_10_interleaved": {
+      "reason": "graphviz-rs sequence2 uses its own header/row spacing and label metrics compared with pinned d2 v2 sequence; lifeline and horizontal-route rules pass.",
+      "baseline": {
+        "node_center_max_delta": 2.842170943040401e-14,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 16.849999999999994,
+        "route_endpoint_max_delta": 16.849999999999994,
+        "label_max_delta": 34.099999999999994,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "dagre_01_chain_tb": {
+      "reason": "graphviz-rs dagre maps spacing/rankdir onto the dot pipeline; routes carry dot arrowhead trimming and alternate ordering compared with dagre 3.1.1.",
+      "baseline": {
+        "node_center_max_delta": 0.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 11.734342826311973,
+        "route_endpoint_max_delta": 11.734342826311973,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 24.278394247899826
+      }
+    },
+    "dagre_02_diamond_lr": {
+      "reason": "graphviz-rs dagre maps spacing/rankdir onto the dot pipeline; routes carry dot arrowhead trimming and alternate ordering compared with dagre 3.1.1.",
+      "baseline": {
+        "node_center_max_delta": 86.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 75.82481531526491,
+        "route_endpoint_max_delta": 75.82481531526491,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 19.940298679763615
+      }
+    },
+    "dagre_03_fanout_bt": {
+      "reason": "graphviz-rs dagre maps spacing/rankdir onto the dot pipeline; routes carry dot arrowhead trimming and alternate ordering compared with dagre 3.1.1.",
+      "baseline": {
+        "node_center_max_delta": 366.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 215.98903335880303,
+        "route_endpoint_max_delta": 330.0011326235026,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 24.015436197193583
+      }
+    },
+    "dagre_04_tree_rl": {
+      "reason": "graphviz-rs dagre maps spacing/rankdir onto the dot pipeline; routes carry dot arrowhead trimming and alternate ordering compared with dagre 3.1.1.",
+      "baseline": {
+        "node_center_max_delta": 258.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 221.9315567273027,
+        "route_endpoint_max_delta": 236.9531981115939,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 26.99807952755529
+      }
+    },
+    "dagre_05_cycle_tb": {
+      "reason": "graphviz-rs dagre maps spacing/rankdir onto the dot pipeline; routes carry dot arrowhead trimming and alternate ordering compared with dagre 3.1.1.",
+      "baseline": {
+        "node_center_max_delta": 56.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 96.94682942169908,
+        "route_endpoint_max_delta": 74.42151455602747,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 15.69859749073322
+      }
+    },
+    "dagre_06_parallel_lr": {
+      "reason": "graphviz-rs dagre maps spacing/rankdir onto the dot pipeline; routes carry dot arrowhead trimming and alternate ordering compared with dagre 3.1.1.",
+      "baseline": {
+        "node_center_max_delta": 0.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 16.580973637867444,
+        "route_endpoint_max_delta": 16.580973637867444,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 32.84931052059887
+      }
+    },
+    "dagre_07_labels_tb": {
+      "reason": "graphviz-rs dagre maps spacing/rankdir onto the dot pipeline; routes carry dot arrowhead trimming and alternate ordering compared with dagre 3.1.1.",
+      "baseline": {
+        "node_center_max_delta": 122.00262292262408,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 105.55119668473765,
+        "route_endpoint_max_delta": 117.42553737014325,
+        "label_max_delta": 113.49609010192309,
+        "total_route_length_delta_pct": 19.613938080712167
+      }
+    },
+    "dagre_08_spacing_custom": {
+      "reason": "graphviz-rs dagre maps spacing/rankdir onto the dot pipeline; routes carry dot arrowhead trimming and alternate ordering compared with dagre 3.1.1.",
+      "baseline": {
+        "node_center_max_delta": 97.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 73.11414635274664,
+        "route_endpoint_max_delta": 86.34917210127298,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 28.334789039492385
+      }
+    },
+    "dagre_09_ranker": {
+      "reason": "graphviz-rs dagre maps spacing/rankdir onto the dot pipeline; routes carry dot arrowhead trimming and alternate ordering compared with dagre 3.1.1.",
+      "baseline": {
+        "node_center_max_delta": 122.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 90.39974385672393,
+        "route_endpoint_max_delta": 110.24151795454418,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 23.548255798716077
+      }
+    },
+    "dagre_10_skip_tb": {
+      "reason": "graphviz-rs dagre maps spacing/rankdir onto the dot pipeline; routes carry dot arrowhead trimming and alternate ordering compared with dagre 3.1.1.",
+      "baseline": {
+        "node_center_max_delta": 56.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 98.01425526242465,
+        "route_endpoint_max_delta": 74.42151455602747,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 13.397942402449184
+      }
+    },
+    "elk-force_01_chain": {
+      "reason": "graphviz-rs elk-force uses its own deterministic force/overlap pass with different spacing and route trimming than elkjs 0.12.0 force.",
+      "baseline": {
+        "node_center_max_delta": 332.48846851549735,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 287.0993917568493,
+        "route_endpoint_max_delta": 298.4242218960544,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 88.64814379707943
+      }
+    },
+    "elk-force_02_triangle": {
+      "reason": "graphviz-rs elk-force uses its own deterministic force/overlap pass with different spacing and route trimming than elkjs 0.12.0 force. Known overlap pair(s) recorded as baseline; new overlap pairs fail the gate.",
+      "baseline": {
+        "node_center_max_delta": 176.87471408039443,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 133.68685358922409,
+        "route_endpoint_max_delta": 134.10142003507764,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 86.02963242333182
+      },
+      "allowed_overlap_pairs": [
+        [
+          "a",
+          "c"
+        ]
+      ]
+    },
+    "elk-force_03_diamond": {
+      "reason": "graphviz-rs elk-force uses its own deterministic force/overlap pass with different spacing and route trimming than elkjs 0.12.0 force.",
+      "baseline": {
+        "node_center_max_delta": 207.39140575495856,
+        "node_size_max_delta": 1.4210854715202004e-14,
+        "route_hausdorff_max": 207.79106003837552,
+        "route_endpoint_max_delta": 207.79106003837552,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 82.03627758706845
+      }
+    },
+    "elk-force_04_fanout": {
+      "reason": "graphviz-rs elk-force uses its own deterministic force/overlap pass with different spacing and route trimming than elkjs 0.12.0 force.",
+      "baseline": {
+        "node_center_max_delta": 413.9081020088025,
+        "node_size_max_delta": 1.4210854715202004e-14,
+        "route_hausdorff_max": 333.90551124145946,
+        "route_endpoint_max_delta": 363.4806924333063,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 79.36883587610633
+      }
+    },
+    "elk-force_05_star6": {
+      "reason": "graphviz-rs elk-force uses its own deterministic force/overlap pass with different spacing and route trimming than elkjs 0.12.0 force.",
+      "baseline": {
+        "node_center_max_delta": 524.918163280886,
+        "node_size_max_delta": 2.842170943040401e-14,
+        "route_hausdorff_max": 535.8632658217804,
+        "route_endpoint_max_delta": 535.8632658217804,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 81.3843730912292
+      }
+    },
+    "elk-force_06_tree7": {
+      "reason": "graphviz-rs elk-force uses its own deterministic force/overlap pass with different spacing and route trimming than elkjs 0.12.0 force.",
+      "baseline": {
+        "node_center_max_delta": 496.3286657630137,
+        "node_size_max_delta": 1.4210854715202004e-14,
+        "route_hausdorff_max": 465.23466954603526,
+        "route_endpoint_max_delta": 468.49820127181465,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 71.01798546673386
+      }
+    },
+    "elk-force_07_mesh": {
+      "reason": "graphviz-rs elk-force uses its own deterministic force/overlap pass with different spacing and route trimming than elkjs 0.12.0 force.",
+      "baseline": {
+        "node_center_max_delta": 297.0006802203676,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 274.904519021165,
+        "route_endpoint_max_delta": 274.904519021165,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 79.12475522398367
+      }
+    },
+    "elk-force_08_ring5": {
+      "reason": "graphviz-rs elk-force uses its own deterministic force/overlap pass with different spacing and route trimming than elkjs 0.12.0 force.",
+      "baseline": {
+        "node_center_max_delta": 271.7341342138984,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 279.9344429206823,
+        "route_endpoint_max_delta": 279.9344429206823,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 80.70999982585163
+      }
+    },
+    "elk-force_09_bipartite": {
+      "reason": "graphviz-rs elk-force uses its own deterministic force/overlap pass with different spacing and route trimming than elkjs 0.12.0 force.",
+      "baseline": {
+        "node_center_max_delta": 289.6537852649823,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 293.56788970399236,
+        "route_endpoint_max_delta": 293.56788970399236,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 78.25189707053582
+      }
+    },
+    "elk-force_10_pairs": {
+      "reason": "graphviz-rs elk-force uses its own deterministic force/overlap pass with different spacing and route trimming than elkjs 0.12.0 force. Known overlap pair(s) recorded as baseline; new overlap pairs fail the gate.",
+      "baseline": {
+        "node_center_max_delta": 432.15516729650517,
+        "node_size_max_delta": 7.105427357601002e-15,
+        "route_hausdorff_max": 426.15438413703555,
+        "route_endpoint_max_delta": 426.15438413703555,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 89.93117471044765
+      },
+      "allowed_overlap_pairs": [
+        [
+          "e",
+          "f"
+        ]
+      ]
+    },
+    "elk-stress_01_chain": {
+      "reason": "graphviz-rs elk-stress has different stress-majorization solver geometry and edge trimming than elkjs 0.12.0 stress.",
+      "baseline": {
+        "node_center_max_delta": 190.93707208160885,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 155.43664426829218,
+        "route_endpoint_max_delta": 156.00996083483037,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 94.60684288852825
+      }
+    },
+    "elk-stress_02_triangle": {
+      "reason": "graphviz-rs elk-stress has different stress-majorization solver geometry and edge trimming than elkjs 0.12.0 stress.",
+      "baseline": {
+        "node_center_max_delta": 292.2070818506296,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 233.19821135233698,
+        "route_endpoint_max_delta": 243.59575717310955,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 440.6658010005398
+      }
+    },
+    "elk-stress_03_diamond": {
+      "reason": "graphviz-rs elk-stress has different stress-majorization solver geometry and edge trimming than elkjs 0.12.0 stress.",
+      "baseline": {
+        "node_center_max_delta": 190.74312894249923,
+        "node_size_max_delta": 1.4210854715202004e-14,
+        "route_hausdorff_max": 132.69736753823955,
+        "route_endpoint_max_delta": 147.54411947506557,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 58.15804996381804
+      }
+    },
+    "elk-stress_04_star5": {
+      "reason": "graphviz-rs elk-stress has different stress-majorization solver geometry and edge trimming than elkjs 0.12.0 stress.",
+      "baseline": {
+        "node_center_max_delta": 319.5924659431692,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 204.26740818300232,
+        "route_endpoint_max_delta": 249.3749737395538,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 71.70251984838332
+      }
+    },
+    "elk-stress_05_tree6": {
+      "reason": "graphviz-rs elk-stress has different stress-majorization solver geometry and edge trimming than elkjs 0.12.0 stress.",
+      "baseline": {
+        "node_center_max_delta": 505.2894241786115,
+        "node_size_max_delta": 2.842170943040401e-14,
+        "route_hausdorff_max": 496.5611417800058,
+        "route_endpoint_max_delta": 496.5611417800058,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 232.5184411430127
+      }
+    },
+    "elk-stress_06_grid4": {
+      "reason": "graphviz-rs elk-stress has different stress-majorization solver geometry and edge trimming than elkjs 0.12.0 stress.",
+      "baseline": {
+        "node_center_max_delta": 190.74312894249923,
+        "node_size_max_delta": 1.4210854715202004e-14,
+        "route_hausdorff_max": 132.69736753823955,
+        "route_endpoint_max_delta": 147.54411947506557,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 58.15804996381804
+      }
+    },
+    "elk-stress_07_mesh5": {
+      "reason": "graphviz-rs elk-stress has different stress-majorization solver geometry and edge trimming than elkjs 0.12.0 stress.",
+      "baseline": {
+        "node_center_max_delta": 293.03187583272506,
+        "node_size_max_delta": 1.4210854715202004e-14,
+        "route_hausdorff_max": 226.53625118203942,
+        "route_endpoint_max_delta": 257.77629948669477,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 44.92913369114484
+      }
+    },
+    "elk-stress_08_ring4": {
+      "reason": "graphviz-rs elk-stress has different stress-majorization solver geometry and edge trimming than elkjs 0.12.0 stress.",
+      "baseline": {
+        "node_center_max_delta": 375.6403379425726,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 330.4039532182485,
+        "route_endpoint_max_delta": 338.44727069201554,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 282.37274955985544
+      }
+    },
+    "elk-stress_09_pairs": {
+      "reason": "graphviz-rs elk-stress has different stress-majorization solver geometry and edge trimming than elkjs 0.12.0 stress.",
+      "baseline": {
+        "node_center_max_delta": 234.03271784018006,
+        "node_size_max_delta": 2.842170943040401e-14,
+        "route_hausdorff_max": 193.8556952481223,
+        "route_endpoint_max_delta": 194.03593685938174,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 16.123523463061094
+      }
+    },
+    "elk-stress_10_ladder": {
+      "reason": "graphviz-rs elk-stress has different stress-majorization solver geometry and edge trimming than elkjs 0.12.0 stress.",
+      "baseline": {
+        "node_center_max_delta": 417.17483495076516,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 363.88348414468044,
+        "route_endpoint_max_delta": 380.90309105815635,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 147.53724447296406
+      }
+    },
+    "elk_layered_02_diamond_right": {
+      "reason": "graphviz-rs elk-layered maps ELK options onto the dot layered pipeline rather than the ELK 0.12.0 layered engine; rank/placement/routing geometry differs.",
+      "baseline": {
+        "node_center_max_delta": 56.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 56.0,
+        "route_endpoint_max_delta": 56.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 14.285714285714285
+      }
+    },
+    "elk_layered_03_fanout_left": {
+      "reason": "graphviz-rs elk-layered maps ELK options onto the dot layered pipeline rather than the ELK 0.12.0 layered engine; rank/placement/routing geometry differs.",
+      "baseline": {
+        "node_center_max_delta": 112.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 94.20026326927118,
+        "route_endpoint_max_delta": 112.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 23.223210060013738
+      }
+    },
+    "elk_layered_04_tree_up": {
+      "reason": "graphviz-rs elk-layered maps ELK options onto the dot layered pipeline rather than the ELK 0.12.0 layered engine; rank/placement/routing geometry differs.",
+      "baseline": {
+        "node_center_max_delta": 184.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 184.37950712062363,
+        "route_endpoint_max_delta": 184.37950712062363,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 60.17976416966491
+      }
+    },
+    "elk_layered_05_cycle": {
+      "reason": "graphviz-rs elk-layered maps ELK options onto the dot layered pipeline rather than the ELK 0.12.0 layered engine; rank/placement/routing geometry differs.",
+      "baseline": {
+        "node_center_max_delta": 33.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 73.53910524340094,
+        "route_endpoint_max_delta": 45.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 23.456790123456788
+      }
+    },
+    "elk_layered_06_rankskip": {
+      "reason": "graphviz-rs elk-layered maps ELK options onto the dot layered pipeline rather than the ELK 0.12.0 layered engine; rank/placement/routing geometry differs.",
+      "baseline": {
+        "node_center_max_delta": 25.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 48.0,
+        "route_endpoint_max_delta": 31.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 5.369127516778524
+      }
+    },
+    "elk_layered_07_parallel": {
+      "reason": "graphviz-rs elk-layered maps ELK options onto the dot layered pipeline rather than the ELK 0.12.0 layered engine; rank/placement/routing geometry differs.",
+      "baseline": {
+        "node_center_max_delta": 0.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 12.0,
+        "route_endpoint_max_delta": 12.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "elk_layered_08_spacing": {
+      "reason": "graphviz-rs elk-layered maps ELK options onto the dot layered pipeline rather than the ELK 0.12.0 layered engine; rank/placement/routing geometry differs.",
+      "baseline": {
+        "node_center_max_delta": 107.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 107.0,
+        "route_endpoint_max_delta": 107.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 10.572687224669604
+      }
+    },
+    "elk_layered_09_labels": {
+      "reason": "graphviz-rs elk-layered maps ELK options onto the dot layered pipeline rather than the ELK 0.12.0 layered engine; rank/placement/routing geometry differs.",
+      "baseline": {
+        "node_center_max_delta": 62.4075412252576,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 62.4075412252576,
+        "route_endpoint_max_delta": 62.4075412252576,
+        "label_max_delta": 75.34424498891632,
+        "total_route_length_delta_pct": 6.611287240622682
+      }
+    },
+    "elk_layered_10_mesh": {
+      "reason": "graphviz-rs elk-layered maps ELK options onto the dot layered pipeline rather than the ELK 0.12.0 layered engine; rank/placement/routing geometry differs.",
+      "baseline": {
+        "node_center_max_delta": 104.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 104.0,
+        "route_endpoint_max_delta": 104.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 14.457831325301203
+      }
+    },
+    "elk_packing_01_box6": {
+      "reason": "graphviz-rs packing engines pack with different padding/size/algorithm semantics than elkjs 0.12.0; normalized box coordinates differ.",
+      "baseline": {
+        "node_center_max_delta": 11.180339887498949,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 0.0,
+        "route_endpoint_max_delta": 0.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "elk_packing_02_box4_edges": {
+      "reason": "graphviz-rs packing engines pack with different padding/size/algorithm semantics than elkjs 0.12.0; normalized box coordinates differ.",
+      "baseline": {
+        "node_center_max_delta": 133.6899397860587,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 0.0,
+        "route_endpoint_max_delta": 0.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "elk_packing_03_box_sizes": {
+      "reason": "graphviz-rs packing engines pack with different padding/size/algorithm semantics than elkjs 0.12.0; normalized box coordinates differ.",
+      "baseline": {
+        "node_center_max_delta": 147.27525250360293,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 0.0,
+        "route_endpoint_max_delta": 0.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "elk_packing_04_fixed_pair": {
+      "reason": "graphviz-rs packing engines pack with different padding/size/algorithm semantics than elkjs 0.12.0; normalized box coordinates differ.",
+      "baseline": {
+        "node_center_max_delta": 15553.499927669014,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 0.0,
+        "route_endpoint_max_delta": 0.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "elk_packing_05_fixed_grid": {
+      "reason": "graphviz-rs packing engines pack with different padding/size/algorithm semantics than elkjs 0.12.0; normalized box coordinates differ.",
+      "baseline": {
+        "node_center_max_delta": 9255.921347980438,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 0.0,
+        "route_endpoint_max_delta": 0.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "elk_packing_06_random_seed1": {
+      "reason": "graphviz-rs packing engines pack with different padding/size/algorithm semantics than elkjs 0.12.0; normalized box coordinates differ.",
+      "baseline": {
+        "node_center_max_delta": 143.91371843303006,
+        "node_size_max_delta": 7.105427357601002e-15,
+        "route_hausdorff_max": 65.28384309254588,
+        "route_endpoint_max_delta": 105.21553399843387,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 111.87334521608486
+      }
+    },
+    "elk_packing_07_random_seed7": {
+      "reason": "graphviz-rs packing engines pack with different padding/size/algorithm semantics than elkjs 0.12.0; normalized box coordinates differ.",
+      "baseline": {
+        "node_center_max_delta": 145.69197672379389,
+        "node_size_max_delta": 1.4210854715202004e-14,
+        "route_hausdorff_max": 67.6841931732661,
+        "route_endpoint_max_delta": 67.6841931732661,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 99.61913661881393
+      }
+    },
+    "elk_packing_08_spore_overlap": {
+      "reason": "graphviz-rs packing engines pack with different padding/size/algorithm semantics than elkjs 0.12.0; normalized box coordinates differ.",
+      "baseline": {
+        "node_center_max_delta": 163.1686244359351,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 0.0,
+        "route_endpoint_max_delta": 0.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "elk_packing_09_spore_compaction": {
+      "reason": "graphviz-rs packing engines pack with different padding/size/algorithm semantics than elkjs 0.12.0; normalized box coordinates differ.",
+      "baseline": {
+        "node_center_max_delta": 144.94060084560942,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 0.0,
+        "route_endpoint_max_delta": 0.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "elk_packing_10_rect_packing": {
+      "reason": "graphviz-rs packing engines pack with different padding/size/algorithm semantics than elkjs 0.12.0; normalized box coordinates differ.",
+      "baseline": {
+        "node_center_max_delta": 158.09174551506476,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 0.0,
+        "route_endpoint_max_delta": 0.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 0.0
+      }
+    },
+    "near_01_top_center": {
+      "reason": "graphviz-rs near lays out the base graph deterministically (grid when pos is absent) while the d2 reference uses TALA base placement; relative near constraints pass.",
+      "baseline": {
+        "node_center_max_delta": 20.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 31.448168061717638,
+        "route_endpoint_max_delta": 31.448168061717638,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 53.018930790398336
+      }
+    },
+    "near_02_top_left": {
+      "reason": "graphviz-rs near lays out the base graph deterministically (grid when pos is absent) while the d2 reference uses TALA base placement; relative near constraints pass.",
+      "baseline": {
+        "node_center_max_delta": 20.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 31.44816806171761,
+        "route_endpoint_max_delta": 31.44816806171761,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 53.01893079039829
+      }
+    },
+    "near_03_top_right": {
+      "reason": "graphviz-rs near lays out the base graph deterministically (grid when pos is absent) while the d2 reference uses TALA base placement; relative near constraints pass.",
+      "baseline": {
+        "node_center_max_delta": 20.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 31.44816806171761,
+        "route_endpoint_max_delta": 31.44816806171761,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 53.01893079039831
+      }
+    },
+    "near_04_center_left": {
+      "reason": "graphviz-rs near lays out the base graph deterministically (grid when pos is absent) while the d2 reference uses TALA base placement; relative near constraints pass.",
+      "baseline": {
+        "node_center_max_delta": 20.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 31.44816806171761,
+        "route_endpoint_max_delta": 31.44816806171761,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 53.01893079039829
+      }
+    },
+    "near_05_center_right": {
+      "reason": "graphviz-rs near lays out the base graph deterministically (grid when pos is absent) while the d2 reference uses TALA base placement; relative near constraints pass.",
+      "baseline": {
+        "node_center_max_delta": 20.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 31.44816806171761,
+        "route_endpoint_max_delta": 31.44816806171761,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 53.01893079039831
+      }
+    },
+    "near_06_bottom_left": {
+      "reason": "graphviz-rs near lays out the base graph deterministically (grid when pos is absent) while the d2 reference uses TALA base placement; relative near constraints pass.",
+      "baseline": {
+        "node_center_max_delta": 20.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 31.44816806171761,
+        "route_endpoint_max_delta": 31.44816806171761,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 53.01893079039829
+      }
+    },
+    "near_07_bottom_center": {
+      "reason": "graphviz-rs near lays out the base graph deterministically (grid when pos is absent) while the d2 reference uses TALA base placement; relative near constraints pass.",
+      "baseline": {
+        "node_center_max_delta": 20.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 31.448168061717638,
+        "route_endpoint_max_delta": 31.448168061717638,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 53.018930790398336
+      }
+    },
+    "near_08_bottom_right": {
+      "reason": "graphviz-rs near lays out the base graph deterministically (grid when pos is absent) while the d2 reference uses TALA base placement; relative near constraints pass.",
+      "baseline": {
+        "node_center_max_delta": 20.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 31.44816806171761,
+        "route_endpoint_max_delta": 31.44816806171761,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 53.01893079039831
+      }
+    },
+    "near_09_pair_corners": {
+      "reason": "graphviz-rs near lays out the base graph deterministically (grid when pos is absent) while the d2 reference uses TALA base placement; relative near constraints pass.",
+      "baseline": {
+        "node_center_max_delta": 20.0,
+        "node_size_max_delta": 2.842170943040401e-14,
+        "route_hausdorff_max": 31.448168061717638,
+        "route_endpoint_max_delta": 31.448168061717638,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 53.018930790398336
+      }
+    },
+    "near_10_title_and_note": {
+      "reason": "graphviz-rs near lays out the base graph deterministically (grid when pos is absent) while the d2 reference uses TALA base placement; relative near constraints pass.",
+      "baseline": {
+        "node_center_max_delta": 274.7216773390844,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 147.71852888613773,
+        "route_endpoint_max_delta": 204.6248395605923,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 16.595039311403497
+      }
+    },
+    "tala_01_chain": {
+      "reason": "graphviz-rs TALA is an approximate port of d2 TALA (placement/OVG/font metrics differ from pinned d2 commit); topology and direction rules pass.",
+      "baseline": {
+        "node_center_max_delta": 32.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 32.0,
+        "route_endpoint_max_delta": 32.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 21.052631578947366
+      }
+    },
+    "tala_02_diamond": {
+      "reason": "graphviz-rs TALA is an approximate port of d2 TALA (placement/OVG/font metrics differ from pinned d2 commit); topology and direction rules pass.",
+      "baseline": {
+        "node_center_max_delta": 0.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 43.86342439892262,
+        "route_endpoint_max_delta": 26.90724809414742,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 8.16326530612245
+      }
+    },
+    "tala_03_right_branch": {
+      "reason": "graphviz-rs TALA is an approximate port of d2 TALA (placement/OVG/font metrics differ from pinned d2 commit); topology and direction rules pass.",
+      "baseline": {
+        "node_center_max_delta": 41.7612260356422,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 84.1486779456457,
+        "route_endpoint_max_delta": 66.64082832618455,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 42.7536231884058
+      }
+    },
+    "tala_04_fork_skip": {
+      "reason": "graphviz-rs TALA is an approximate port of d2 TALA (placement/OVG/font metrics differ from pinned d2 commit); topology and direction rules pass.",
+      "baseline": {
+        "node_center_max_delta": 61.71709649683789,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 218.35979483412234,
+        "route_endpoint_max_delta": 101.25709851659784,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 7.928388746803069
+      }
+    },
+    "tala_05_fanout": {
+      "reason": "graphviz-rs TALA is an approximate port of d2 TALA (placement/OVG/font metrics differ from pinned d2 commit); topology and direction rules pass.",
+      "baseline": {
+        "node_center_max_delta": 274.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 234.18890760333727,
+        "route_endpoint_max_delta": 274.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 28.619528619528616
+      }
+    },
+    "tala_06_cycle": {
+      "reason": "graphviz-rs TALA is an approximate port of d2 TALA (placement/OVG/font metrics differ from pinned d2 commit); topology and direction rules pass.",
+      "baseline": {
+        "node_center_max_delta": 35.0,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 73.0,
+        "route_endpoint_max_delta": 44.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 7.6190476190476195
+      }
+    },
+    "tala_07_tree": {
+      "reason": "graphviz-rs TALA is an approximate port of d2 TALA (placement/OVG/font metrics differ from pinned d2 commit); topology and direction rules pass.",
+      "baseline": {
+        "node_center_max_delta": 122.05326705991938,
+        "node_size_max_delta": 0.0,
+        "route_hausdorff_max": 122.05326705991938,
+        "route_endpoint_max_delta": 137.93114224133723,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 36.016949152542374
+      }
+    },
+    "tala_08_mesh": {
+      "reason": "graphviz-rs TALA is an approximate port of d2 TALA (placement/OVG/font metrics differ from pinned d2 commit); topology and direction rules pass.",
+      "baseline": {
+        "node_center_max_delta": 92.0,
+        "node_size_max_delta": 1.4210854715202004e-14,
+        "route_hausdorff_max": 104.0,
+        "route_endpoint_max_delta": 104.0,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 7.453416149068323
+      }
+    },
+    "tala_09_labels": {
+      "reason": "graphviz-rs TALA is an approximate port of d2 TALA (placement/OVG/font metrics differ from pinned d2 commit); topology and direction rules pass.",
+      "baseline": {
+        "node_center_max_delta": 147.6787053031005,
+        "node_size_max_delta": 7.105427357601002e-15,
+        "route_hausdorff_max": 147.49237268414933,
+        "route_endpoint_max_delta": 147.49237268414933,
+        "label_max_delta": 99.06184936694852,
+        "total_route_length_delta_pct": 51.38461538461539
+      }
+    },
+    "tala_10_sizes": {
+      "reason": "graphviz-rs TALA is an approximate port of d2 TALA (placement/OVG/font metrics differ from pinned d2 commit); topology and direction rules pass.",
+      "baseline": {
+        "node_center_max_delta": 244.5240274492468,
+        "node_size_max_delta": 1.4210854715202004e-14,
+        "route_hausdorff_max": 187.55532517100121,
+        "route_endpoint_max_delta": 244.5240274492468,
+        "label_max_delta": 0.0,
+        "total_route_length_delta_pct": 34.32203389830508
+      }
+    }
+  }
+}

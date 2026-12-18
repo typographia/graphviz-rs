@@ -1,0 +1,65 @@
+{
+  "id": "elk-stress_04_star5",
+  "family": "elk-stress",
+  "engine": "elk-stress",
+  "description": "ELK stress star5",
+  "graph": {
+    "name": "G",
+    "directed": true,
+    "attrs": {},
+    "nodes": [
+      {
+        "id": "c",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "a",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "b",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "d",
+        "width": 72,
+        "height": 36
+      },
+      {
+        "id": "e",
+        "width": 72,
+        "height": 36
+      }
+    ],
+    "edges": [
+      {
+        "tail": "c",
+        "head": "a"
+      },
+      {
+        "tail": "c",
+        "head": "b"
+      },
+      {
+        "tail": "c",
+        "head": "d"
+      },
+      {
+        "tail": "c",
+        "head": "e"
+      }
+    ]
+  },
+  "oracle": {
+    "tool": "elkjs",
+    "version": "0.12.0",
+    "options": {
+      "elk.algorithm": "stress"
+    }
+  },
+  "acyclic": false,
+  "schema": 1
+}
