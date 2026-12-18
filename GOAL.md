@@ -1,67 +1,74 @@
-# GOAL（布局能力目标）
+# GOAL（统一 Text → IR → SVG 绘图后端）
 
 ## 目标
 
-把 graphviz-rs 建成覆盖 Graphviz 16.1.3 与 d2/TALA/ELK/dagre 全生态的统一布局后端：在**保持默认 Graphviz 字节/像素基线不变**的前提下，以 Drawing IR 注册表统一描述全部布局算法、选项与 profile，按参考实现补齐移植缺口，并通过可重复的 oracle/快照/结构测试验证对齐程度。
+把 graphviz-rs 建成绘图界的 **LLVM 式统一后端**：所有文本绘图方案（先是从当前 Graphviz DOT 兼容路径本身开始，再到 D2、Mermaid、PlantUML、Penrose、PaperDraw、TextUSM 等）都统一走 **Text → Drawing IR（可验证）→ Layout IR → DrawIR/SceneIR → SVG** 的主流程。
+
+关键点：**Graphviz / DOT 本身也必须遵从 Text → IR → SVG 流程**——不是保留一条绕过 IR 的 Graph/rich 旁路，而是把 DOT 解析、布局、渲染都接入共享 Drawing IR 与流水线；同时默认 Graphviz 16.1.3 的字节/像素兼容基线保持不变。
+
+多个不同绘图工具包共享同一套 IR、布局引擎（37 个已注册算法与 `profile=graphviz|d2`）和渲染后端；前端只需实现自己的 `TextFrontend`，不再各自重复布局/渲染基础设施。
 
 ## 范围
 
-- 覆盖算法：注册表全部 37 个（Graphviz 10、ELK 11、dagre、tala、forceatlas2/linlog、pivot-mds、maxent-stress、radial-tree、strip-treemap、fm3、tree、layered、grid、near、sequence、sequence2、d2.ports），以及后续扩展的大图力导向、应力/降维、树/径向/树图变体等。
-- 覆盖特性：TALA P1-P6 + nested hints/continuity/talapaint/TweenResize/容器端点/表格类/序列；d2grid 与 near；sequence/sequence2；d2ports；profile=graphviz|d2；IR 类型化选项/属性；发布通道与渲染支持。
-- 所有布局引擎以 opt-in feature 提供，不在默认 full；默认构建的引擎列表和字节/像素输出与参考 Graphviz 保持一致。
+- **统一 text2ir 契约**：`crates/drawing-ir/src/frontend.rs` 的 `TextFrontend` / `FrontendRegistry` / `FrontendOptions` / `FrontendError`（含 span）/ `text_to_ir`；注册表完成 alias 归一化、原子注册、`verify_module` fail-closed。
+- **DOT 自身进入主流程**：实现 `dot` TextFrontend（别名 `graphviz`/`gv`），DOT 文本解析为验证通过的 Drawing IR；桥接现有 cgraph/布局引擎/rich SVG 渲染器；默认 DOT→SVG 走同一 pipeline，同时保持 Graphviz 16.1.3 字节/像素基线。
+- **共享流水线**：`pipeline.document / normalize / lower / layout / layerize / materialize / render` 的可执行驱动；DiagramIR ↔ cgraph Graph、LayoutIR ↔ 布局结果、DrawIR/SceneIR ↔ rich/SVG 适配；能力协商、诊断、确定性、错误 fail-closed。
+- **共享布局后端**：布局只经 Drawing IR / 算法注册表消费，覆盖既有 Graphviz 10 引擎与 27 个扩展算法（37 个注册算法、`profile=graphviz|d2`），不破坏默认 `full` 特性列表与基线。
+- **共享渲染后端**：DrawIR/SceneIR → SVG 统一渲染路径与主题/parity 模式，wasm 与 Markdown fence 入口 `render(frontend, source, options)`（返回 `{svg, error}`），同时兼容现有 `dot` CLI / library API。
+- **外部前端/参考范围**：Mermaid、PlantUML、D2、Penrose（`~/src.svg/penrose` @ `d46d92b7b`）、PaperDraw（`~/src.svg/PaperDraw` @ `5de7daa`）、TextUSM（`~/src.diagram-port/textusm`）纳入参考范围与适配路线；其余见 `~/src.diagram-port`（mermaid-rs-renderer/pele/ondine/mermaid-little、plantuml-rs/plantuml-little、d2-rs/d2-little、graphviz-anywhere）。
+- **质量与门禁**：schema/Allium、default/all-feature tests、clippy/fmt、feature-matrix、layout-oracle、perf-baseline、以及 CI 全绿。
 
 ## 非目标（当前不做）
 
-- 商业化/闭源 TALA 二进制内部实现（只对齐 d2 内嵌开源 TALA 引擎）。
-- 即时交互式 GUI 动画渲染管线（只提供几何 Tween/帧 API 与可选的帧输出）。
-- 与 Graphviz/d2 语义无关的图表类型（纯绘图/配色/主题生成等）和不改变布局拓扑的业务逻辑。
-- 在不兼容许可证下搬运代码；不引入运行时外部依赖或非确定性全局状态。
+- 不重写闭源/商业实现；不搬运不兼容许可证代码；不引入运行时外部服务/网络依赖。
+- 不要求各外部前端与参考实现像素级逐字节一致（除 Graphviz 16.1.3 兼容 profile 外）；差异需以 golden/known-gaps/容差明确记录。
+- 不做交互式 GUI 动画编辑器；只提供确定性 SVG/IR/wasm 入口（PPTX/DrawingML 保留扩展边界，不作为本轮主验收）。
+- 不破坏默认 Graphviz 输出、不把 opt-in 布局/前端能力泄漏进默认 `full` 特性列表。
+- 不做与绘图语义无关的业务逻辑。
 
 ## 成功标准（可度量）
 
-1. **注册完整性**：defs/algorithms.td 覆盖所有目标算法，provider 全部非空（当前 37/37）；每个算法有 family、别名、选项表、requires/provides；ir-schema.sh 通过；schema hash 与文档同步。
-2. **基线不回退**：默认构建 cargo test -p graphviz-rs 与 feature-matrix.sh 全部通过，Graphviz 引擎保持字节/像素基线；新增特性开关不影响默认输出。
-3. **对齐验证**：
-   - Oracle 差分：TALA、ELK 11、dagre、d2grid/near、sequence2、d2ports 均有可重跑 oracle 夹具与对比报告；结构约束 100% 通过，几何/像素差异在既定容差或记录清单内。
-   - 视觉/快照：关键场景（自环、标签、容器、表格、tween 帧）有 SVG 快照回归；差异可定位。
-   - 每项缺口在 PLAN.md 标记关闭并附测试名与基线数据。
-4. **特性完整**：
-   - TALA：P1-P6 + hints/continuity/talapaint/tween/容器端点/表格类/序列角色通过验收；PLAN.md 的 G-TALA-01..09 关闭。
-   - ELK：11 个算法按 elkjs 0.12.0 对齐；G-ELK-01..03 关闭。
-   - dagre：ranker/acyclicer/align/rankalign/margin 行为落地；G-DAGRE-01 关闭。
-   - d2grid/near/sequence2/d2ports：G-GRID/G-NEAR/G-SEQ2/G-PORTS/G-PAINT 关闭。
-   - profile：共享算法 profile=graphviz|d2 均有对应行为与差分测试；G-PROF-01 关闭。
-   - 基础设施：G-INF 与 G-ORACLE 关闭（类型化选项、发布通道、渲染支持、oracle/CI 门禁）。
-5. **工程质量**：cargo fmt/clippy（默认与全部相关 feature）零警告；全量测试（含新 oracle）无失败；确定性（同输入同几何）；所有几何有限；大图工作预算有界；wasm/包大小通过既有门禁。
+1. **DOT 全流程（核心）**
+   - `dot` TextFrontend 已注册（id `dot`，别名 `graphviz`/`gv`），任意受支持 DOT 输入经 `TextFrontend::parse` 产出通过 `verify_module` 的 Drawing IR（含 pipeline/provenance）。
+   - 新增 IR pipeline 执行路径：DOT → Drawing IR → Layout IR → DrawIR/SceneIR → SVG；默认 `dot` 输出/SVG 经该主流程或在修复期间以 parity 适配层等价，最终默认路径不绕过 IR。
+   - 现有 Graphviz 16.1.3 基线语料与 `self_loop_snapshots`、SVG/默认测试保持字节/像素基线，无回归。
+2. **通用 text2ir 机制**
+   - `crates/drawing-ir/src/frontend.rs` 契约完善：注册/解析/别名/重复冲突/错误 span/options 透传/verify fail-closed 全部有回归测试。
+   - 新前端只需实现 `TextFrontend` 并注册即可接入共享后端；前端实现纯函数、确定性、无 panic、错误为值。
+3. **共享流水线与布局/渲染**
+   - `pipeline.normalize/lower/layout/layerize/materialize/render` 存在可执行 API 与测试；`layout.graph` 只引用算法注册表，37 个算法与 `profile` 能力协商继续通过；不支持能力返回类型化 Aborted/Unsupported。
+   - DrawIR/SceneIR → SVG 渲染路径可被多个前端复用；parity 模式保持 Graphviz 输出不变；统一主题/SVG 快照可验证。
+   - Markdown fence / wasm facade `render(frontend, source, options) -> {svg, error}` 可调用至少 DOT + 已接入外部前端；错误带结构化信息；wasm size/perf 基线门禁通过。
+4. **外部前端落地（按 PLAN 优先级）**
+   - Mermaid、PlantUML、D2、Penrose、PaperDraw、TextUSM 各有 `TextFrontend`/适配层与夹具/测试；每个前端至少有 PLAN 规定数量的代表性图型产出验证通过的 IR 并渲染 SVG；共用的图/表格/序列/容器等经共享后端；源语义差异与未支持语法显式报错。
+5. **工程质量与 CI**
+   - `cargo fmt`/`cargo clippy`（默认与相关全部 feature，`--all-targets -D warnings`）通过；`cargo test -p graphviz-rs` 默认与全部 opt-in 特性 0 failed；`cargo test -p drawing-ir` 全绿。
+   - `judge/gates/ir-schema.sh`、`feature-matrix.sh`、`layout-oracle.sh`、`perf-baseline.sh` 通过；新增 text2ir/conformance 门禁通过。
+   - 最新提交的 GitHub Actions CI（`ci.yml`）全绿——修复当前 `cross_validate` 因缺少 reference build/goldens 导致的既有 CI 失败（通过生成/固化基线或按环境显式门控，不掩盖真实基线测试）。
+   - 工作区干净、提交已推送；`PLAN.md` 的每个 G-T2I-* 标注关闭证据（commit/测试名/指标）；相关 docs 与 schema hash 同步。
 
 ## 约束
 
-- 默认 Graphviz 行为优先；opt-in 特性不得改变默认 full 的引擎列表/输出。
-- 确定性优先：禁止时间/线程/系统随机；种子由算法参数/种子流决定。
-- 修改同步：TableGen 定义、生成 schema_gen.rs（--check 通过）、Allium 规格、docs/LAYOUT-ALGORITHM-INDEX.md、docs/PLAN-TALA-OPTIMIZERS.md、PLAN.md、GOAL.md。
-- 提交规则：分阶段独立提交；每次提交前 fmt、相关测试、clippy、ir-schema gate；不得修改未授权子模块内容。
-- 参考源码位置固定记录在 PLAN.md §0；新参考实现需记录版本/commit hash 与许可证声明。
+- **Graphviz 基线优先**：默认 Graphviz 16.1.3 行为/字节/像素不变；opt-in 特性（布局与前端）不进入默认 `full` 引擎列表。
+- **IR 为唯一边界**：前端只产出 Drawing IR；布局只消费/产出 IR（经算法注册表）；渲染只消费 DrawIR/SceneIR；禁止继续新增绕过 IR 的 Graph→SVG 旁路。
+- **确定性/安全**：无时间/线程/系统随机依赖；种子显式；几何有限；verifier fail-closed；错误为值无 panic；不引入外部运行时依赖。
+- **修改同步**：改动 TableGen defs 后重新生成 `schema_gen.rs` 且 `--check` 通过；更新 `docs/TEXT2IR.md`、`docs/ARCHITECTURE-IR.md`、`docs/IR-COVERAGE.md`、`docs/LAYOUT-ALGORITHM-INDEX.md`、`docs/PLAN-TALA-OPTIMIZERS.md`、`PLAN.md`、`GOAL.md` 中受影响内容。
+- **提交规则**：小步提交并推送；每次提交前 fmt、相关测试、clippy、schema gate；不得修改 `tools/rust-perf-lint` 等未授权子模块内容；worktree/子 agent 改动合并后由 lead 复核全量测试。
+- **参考位置固定**：Graphviz 16.1.3、d2 `3c8f51c`、elkjs 0.12.0、dagre 3.1.1、Penrose `d46d92b7b`、PaperDraw `5de7daa`、`~/src.diagram-port` 家族；新增参考须记录版本/commit/许可证。
 
 ## 里程碑（对应 PLAN.md 工作包）
 
-- **M0 已达成**：32 个算法注册并实现初版；默认 Graphviz 基线通过；TALA P1-P6 + profile + Tween + 容器/表格/序列初版；d2 layouts 初版接入；全量回归 1321 通过/0 失败。
-- **M1 已达成**（d5baab7）：oracle 夹具/金样/对比门禁落地；100 夹具结构 100/100，pass=7 resolved=9 known-gap=84 fail=0。
-- **M2 已达成**（741c60b、ece9877、1391550）：TALA G-TALA-01..09 全部关闭（shape/table 渲染、自由 2D 放置/完整 OVG/标签、嵌套容器路由、嵌套状态 API、N 帧 tween）；残余几何/主题差异记入 oracle known-gaps 与测试限制。
-- **M3 已达成**（a5462d7、09993aa、d3c3973）：ELK 11 个算法与 dagre 独立实现落地；G-ELK-01/02/03 与 G-DAGRE-01 全部关闭；oracle 中 elk_force/elk_stress 10/10、elk_layered chain 精确、dagre 9/10 resolved。
-- **M4 已达成**（852903f、3c57d41）：d2grid/near/sequence/sequence2/d2ports/talapaint 残余缺口关闭（G-GRID/NEAR/SEQ/SEQ2/PORTS/PAINT）。
-- **M5 已达成**（599bc09、70d3b32、1391550）：类型化选项、发布通道、簇标签锚点、图标/表格样式渲染、conventions、profile 矩阵与 perf-baseline 门禁落地；G-INF-01..04 与 G-PROF-01 关闭。
-- **M0-M6 全部达成**：37/37 算法注册、16 个 opt-in 特性、oracle 100 夹具 fail=0、SVG 快照 7 项、全部默认与特性测试/门禁通过。
-- **M6 已达成**（c7bc4a2）：新增 pivot-mds、maxent-stress、radial-tree、strip-treemap、fm3 与 Barnes-Hut 选项，注册表 37 项。
-- **M1（P0）**：Oracle/夹具/CI 基础设施落地（d2 Go harness、elkjs/dagre 脚本、对比规则、门禁扩展）。
-- **M2（P1）**：TALA G-TALA-01..09 关闭，oracle 差分与 SVG 快照通过。
-- **M3（P2/P3）**：ELK 11 与 dagre 选项/算法对齐，oracle 通过。
-- **M4（P4）**：d2grid/near/sequence2/d2ports/talapaint 缺口关闭。
-- **M5（P5）**：profile 矩阵、IR 类型化属性/发布通道/渲染器支持关闭。
-- **M6（P6）**：注册表外扩展算法族（大图力导向、应力/降维、树/径向/树图变体、一般图正交/边捆绑等）按新增注册项逐个交付。
+- **M0 基线**：现有 37 算法/16 opt-in 特性/TALA+ELK+dagre+d2 布局与 oracle 已交付；`TextFrontend`/`FrontendRegistry` 契约初版与参考范围（Penrose/PaperDraw）已落地。
+- **M1 共享 IR 主链（P0）**：实现通用 pipeline 执行/适配与 `DotFrontend`；DOT → Drawing IR → Layout IR → DrawIR → SVG 通路与 Graphviz 基线 parity 门禁通过（G-T2I-01/02/03 关闭）。
+- **M2 共享渲染/wasm/门禁（P1）**：DrawIR→SVG 统一渲染、fence/wasm `render(frontend, source, options)`、text2ir conformance 门禁与 CI 修复（G-T2I-10/11 关闭）。
+- **M3 Mermaid / PlantUML 接入（P2）**：适配器/前端与共享链路落地（G-T2I-04/05 关闭）。
+- **M4 D2 接入（P3）**：D2 语法前端→Drawing IR→共享布局/渲染，划分 profile/参考差异（G-T2I-06 关闭）。
+- **M5 Penrose / PaperDraw / TextUSM（P4）**：三个参考/前端的 IR/适配/共享渲染落地（G-T2I-07/08/09 关闭）。
+- **M6 收敛验收（P5）**：文档/测试/性能/wasm/CI 全绿、全部 G-T2I 关闭、文档同步（G-T2I-12 关闭）。
 
-## 完成定义（每项移植/缺口关闭）
+## 完成定义（每个 G-T2I 缺口关闭）
 
-- 注册表/选项/provider 更新并重新生成 schema；特性 opt-in 并可渲染。
-- 新增或扩展的针对性测试 + oracle/快照验证；既有测试全绿。
-- PLAN.md 对应 G-xx 标注关闭（附 commit/测试名/基线数据）；文档同步。
-- clippy（默认与特性）、fmt、drawing-ir、相关 graphviz 套件、ir-schema.sh、oracle gate 全部通过。
+- 对应前端/流水线/渲染代码落地，opt-in/feature 边界正确，默认基线无回归。
+- 新增或扩展针对性测试 + 夹具/快照/差分验证；既有测试与门禁全绿。
+- `PLAN.md` 中该 G-T2I 项标注关闭（附 commit、测试名、指标/基线数据）；`docs/*` 与 schema hash 同步。
+- clippy（默认与 all-feature）、fmt、drawing-ir、graphviz 全量（默认与全部 opt-in）、ir-schema、layout-oracle、perf-baseline、feature-matrix 通过；最新提交 CI 可见并确认结果。
