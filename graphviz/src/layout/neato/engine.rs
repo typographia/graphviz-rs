@@ -167,7 +167,14 @@ pub(crate) fn sequence2_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(),
         None => Some("true"),
     };
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_SEQUENCE2), overlap_default);
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(MODE_SEQUENCE2),
+        overlap_default,
+        false,
+    );
     streams.store();
     r
 }
@@ -205,7 +212,7 @@ fn elk_graph_layout(g: &mut Graph, ctx: &mut LayoutCtx, mode: i32) -> Result<(),
 #[cfg(feature = "layout-near")]
 pub(crate) fn near_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_NEAR), Some("true"));
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_NEAR), Some("true"), false);
     streams.store();
     r
 }
@@ -252,7 +259,14 @@ pub(crate) fn d2_ports_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), 
         ports::set_pending_ends(ends);
     }
     let mut streams = ProcessStreams::take();
-    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_D2_PORTS), Some("true"));
+    let r = neato_layout_inner(
+        g,
+        ctx,
+        &mut streams,
+        Some(MODE_D2_PORTS),
+        Some("true"),
+        false,
+    );
     streams.store();
     ports::clear_pending_ends();
     r

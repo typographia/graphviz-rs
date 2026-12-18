@@ -32,13 +32,19 @@ graphviz-rs 移植所对应的参考版本。
 | elk.layered | layered | graphviz-rs layout-elk-layered（已实现：ELK 选项映射到 layered/dot 管线） | 开放 |
 | elk.force、elk.stress、elk.radial、elk.mrtree | force、stress、radial、tree | graphviz-rs layout-elk-graph（已实现：FR 力导向、neato 应力、同心环径向、森林多根树） | 开放 |
 | elk.box、elk.fixed、elk.random、elk.spore-overlap、elk.spore-compaction、elk.rectangle-packing | packing | graphviz-rs layout-elk-pack（已实现：货架装箱、保留 pos、确定性随机、迭代分离、向心紧缩、按高排序矩形装箱） | 开放 |
-| tala | layered | graphviz-rs `layout-tala`（已实现 P1-P6：多 seed 评分选择、退火+紧缩放置、几何修整、连通分量装箱、完整 OVG 端口/转向/交叉/偏心代价路由、4 类标签放置与多自环、嵌套 cluster 容器盒与跨簇路由；容器端点/表格/序列与交互连续性未移植） | 开放 |
+| tala | layered | graphviz-rs `layout-tala`（P1-P6 + nested hints / 无状态布局连续性 / talapaint 可见性：多 seed 评分选择、退火+紧缩放置、几何修整、连通分量装箱、完整 OVG 端口/转向/交叉/偏心代价路由、4 类标签与多自环、嵌套 cluster 容器盒与跨簇路由；容器端点/表格/SQL 形状与像素级一致未移植） | 开放 |
 | dagre（别名 sugiyama） | layered | graphviz-rs layout-dagre（已实现：rankdir/间距/边距映射到 dot 管线，ranker/acyclicer/align/rankalign 为已声明的空操作） | 开放 |
 | forceatlas2（别名 fa2）、linlog | force | graphviz-rs `layout-force`（已实现） | 封闭 |
 | tree | tree | graphviz-rs `layout-tree`（已实现） | 封闭 |
 | layered | layered | graphviz-rs `layout-layered`（direction、三种间距、端口约束 free/fixed_side/fixed_order/fixed_pos 与 edge_routing spline/orthogonal 均可用，正交路由在膨胀节点盒的 Hanan 网格上做 BFS 避障，自环绕行有 SVG 快照回归（graphviz/tests/data/self_loop_snapshots/，含 index.html）；分层阶段仍用 dot 管线） | 封闭 |
-| grid | grid | graphviz-rs `layout-structured`（已实现，移植自 d2 原仓库 `d2layouts/d2grid`） | 封闭 |
-| sequence | sequence | graphviz-rs `layout-structured`（已实现，移植自 d2 原仓库 `d2layouts/d2sequence` 的演员与消息子集） | 封闭 |
+| grid | grid | graphviz-rs `layout-structured`（已实现并扩展至最新 d2grid：行/列均匀与动态搜索 + bar routes、blocked routes、captions、cell labels、clearance、gridspacing 面间距、嵌套面板/簇与 grid-hints） | 封闭 |
+| sequence | sequence | graphviz-rs `layout-structured`（已实现 d2sequence：演员与消息 + 注释、span、分组簇、生命线几何） | 封闭 |
+| near | near | graphviz-rs `layout-near`（已实现 d2near 常量近邻布局：中心近邻顺序、组 bbox、外部标签偏移与确定性基网格） | 封闭 |
+| sequence2 | sequence | graphviz-rs `layout-sequence2`（已实现 d2sequence2 核心：并发/in-flight、区间括号、内向泳道、生命周期、超车、captions、斜边、共享行、宽度压缩） | 封闭 |
+| d2.ports | ports | graphviz-rs `layout-d2-ports`（已实现 d2ports 核心：命名端口与 PAVA 放置、branch 对齐、cycle 环、可见性网格正交路由、端口标签、talapaint 可见性） | 封闭 |
+
+最新 d2 `internal/d2layouts/` 的布局组件已全部接入 graphviz-rs（`near`、扩展 `grid` 与 `gridspacing`、`sequence`/`sequence2`、`d2.ports`、`nestedhints`、`talapaint`、无状态布局连续性与 TALA P1-P6）；仍属简化/非像素级对齐的部分与各模块文档一致。
+
 
 封闭指 `open = 0`：引擎实际会读的参数才登记，多写一个参数 verifier 就拒绝，避免上层写了引擎不认识的选项。开放是 graphviz、ELK、dagre 这类本身属性繁多的引擎。
 
