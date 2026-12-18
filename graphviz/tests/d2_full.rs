@@ -359,6 +359,88 @@ mod near {
             "icon grows near footprint: {rel_p:?} vs {rel_i:?}"
         );
     }
+
+    #[test]
+    fn near_cluster_group_moves_members_and_hint_footprint() {
+        let plain = run(r#"digraph G {
+            a [pos="0,0", width=1, height=0.5];
+            b [pos="200,0", width=1, height=0.5];
+            subgraph cluster_near {
+                near="top-left";
+                m1 [pos="0,100", width=1, height=0.5];
+                m2 [pos="80,100", width=1, height=0.5];
+            }
+        }"#);
+        let c = centers(&plain);
+        // Cluster members are placed as a unit at the top-left, keeping their
+        // internal relative offset and not defining the main graph bounds.
+        assert!(c["m1"].0 < c["a"].0, "cluster near goes left: {c:?}");
+        assert!(c["m1"].1 > c["a"].1, "cluster near goes up: {c:?}");
+        assert!(
+            (c["m2"].0 - c["m1"].0 - 80.0).abs() < 1.0,
+            "cluster members keep relative offset: {c:?}"
+        );
+        assert!(
+            (c["m2"].1 - c["m1"].1).abs() < 1e-6,
+            "cluster members share row: {c:?}"
+        );
+
+        let hinted = run(r#"digraph G {
+            a [pos="0,0", width=1, height=0.5];
+            b [pos="200,0", width=1, height=0.5];
+            subgraph cluster_near {
+                near="top-left";
+                "tala-hint-width"=320;
+                "tala-hint-height"=140;
+                m1 [pos="0,100", width=1, height=0.5];
+                m2 [pos="80,100", width=1, height=0.5];
+            }
+        }"#);
+        let h = centers(&hinted);
+        let c_sep_x = c["a"].0 - c["m1"].0;
+        let h_sep_x = h["a"].0 - h["m1"].0;
+        let c_sep_y = c["m1"].1 - c["a"].1;
+        let h_sep_y = h["m1"].1 - h["a"].1;
+        assert!(
+            h_sep_x > c_sep_x + 100.0,
+            "hint width expands the near footprint: {h_sep_x} vs {c_sep_x}"
+        );
+        assert!(
+            h_sep_y > c_sep_y + 50.0,
+            "hint height expands the near footprint: {h_sep_y} vs {c_sep_y}"
+        );
+    }
+
+    #[test]
+    fn near_container_host_moves_members_as_one_footprint() {
+        let alone = run(r#"digraph G {
+            a [pos="0,0", width=1, height=0.5];
+            b [pos="200,0", width=1, height=0.5];
+            c [near="top-right", width=1, height=0.5];
+        }"#);
+        let with_members = run(r#"digraph G {
+            a [pos="0,0", width=1, height=0.5];
+            b [pos="200,0", width=1, height=0.5];
+            c [near="top-right", width=1, height=0.5];
+            m1 [container="c", width=1, height=0.5];
+            m2 [container="c", width=1, height=0.5];
+        }"#);
+        let ca = centers(&alone);
+        let cm = centers(&with_members);
+        assert!(
+            cm["c"].0 > ca["c"].0 + 10.0 || cm["c"].1 > ca["c"].1 + 10.0,
+            "container footprint grows the near unit: {:?} vs {:?}",
+            ca["c"],
+            cm["c"]
+        );
+        assert!(
+            (cm["m1"].0 - cm["c"].0).abs() < 1.0,
+            "members stay under host center: {:?}",
+            cm
+        );
+        assert!(cm["m1"].1 < cm["c"].1, "m1 below container host: {cm:?}");
+        assert!(cm["m2"].1 < cm["m1"].1, "m2 stacks below m1: {cm:?}");
+    }
 }
 
 #[cfg(feature = "layout-structured")]
@@ -419,6 +501,111 @@ mod sequence {
                 .parse::<usize>()
                 .unwrap()
                 > 1
+        );
+    }
+
+    #[test]
+    fn sequence_caption_nodes_measure_and_synthetic_lifelines() {
+        let g = run(r#"digraph S {
+            a; b; c;
+            a -> b [label="m1", "source-line"="1"];
+            b -> c [label="m2", "source-line"="2"];
+            cap ["sequence-role"="caption", label="phase one caption", "sequence-lanes"="a,c", "sequence-row"="0"];
+        }"#);
+        assert_eq!(node_attr(&g, "cap", "sequence-role-resolved"), "caption");
+        let cw: f64 = node_attr(&g, "cap", "sequence-caption-width")
+            .parse()
+            .unwrap();
+        let ch: f64 = node_attr(&g, "cap", "sequence-caption-height")
+            .parse()
+            .unwrap();
+        assert!(
+            cw >= 80.0 && ch >= 20.0,
+            "measured caption metrics: {cw} x {ch}"
+        );
+        let cap_id = g.iter_nodes().find(|(_, n)| n.name == "cap").unwrap().0;
+        let cap_pos = g.layout.pos[cap_id].expect("caption placed");
+        assert!(cap_pos.0.is_finite() && cap_pos.1.is_finite());
+        let a_pos = g.layout.pos[g.iter_nodes().find(|(_, n)| n.name == "a").unwrap().0].unwrap();
+        let b_pos = g.layout.pos[g.iter_nodes().find(|(_, n)| n.name == "b").unwrap().0].unwrap();
+        let c_pos = g.layout.pos[g.iter_nodes().find(|(_, n)| n.name == "c").unwrap().0].unwrap();
+        // Caption spans a..c, so its center aligns with the middle lane.
+        let span_mid = (a_pos.0 + c_pos.0) / 2.0;
+        assert!(
+            (cap_pos.0 - span_mid).abs() < 1.0,
+            "caption centered over lane span: {cap_pos:?} vs mid {span_mid}"
+        );
+        // Caption sits above the first message row in graphviz's y-up frame.
+        let first_route = g.layout.splines[0].as_ref().expect("message spline");
+        let msg_y = first_route.list[0].list[0].1;
+        assert!(
+            cap_pos.1 > msg_y,
+            "caption above message timeline: {:?} vs {msg_y}",
+            cap_pos
+        );
+        // Synthetic lifeline edges: one per actor, vertical, dir=none.
+        let lifelines: Vec<usize> = (0..g.edges.len())
+            .filter(|&ei| g.edges[ei].attrs.get("sequence-lifeline") == Some("true"))
+            .collect();
+        assert_eq!(lifelines.len(), 3, "one synthetic lifeline per actor");
+        for &ei in &lifelines {
+            let actor = g.edges[ei]
+                .attrs
+                .get("sequence-lifeline-actor")
+                .unwrap_or("");
+            assert!(!actor.is_empty());
+            assert_eq!(g.edges[ei].attrs.get("dir"), Some("none"));
+            let spline = g.layout.splines[ei].as_ref().expect("lifeline spline");
+            let list = &spline.list[0].list;
+            let first = list[0];
+            let last = *list.last().unwrap();
+            assert!(
+                (first.0 - last.0).abs() < 1e-6,
+                "lifeline vertical: {first:?} {last:?}"
+            );
+            assert!(
+                first.1 > last.1,
+                "lifeline descends in gv frame: {first:?} {last:?}"
+            );
+        }
+        assert!(b_pos.0 > a_pos.0);
+    }
+
+    #[test]
+    fn sequence_group_bounds_include_caption_nodes() {
+        let g = run(r#"digraph S {
+            subgraph cluster_phase {
+                label="Phase";
+                a; b; c;
+                cap ["sequence-role"="caption", label="wide group caption", "sequence-lanes"="a,c"];
+                a -> b [label="m1", "source-line"="1"];
+                b -> c [label="m2", "source-line"="2"];
+            }
+        }"#);
+        let ix = g
+            .layout
+            .cluster_paths
+            .iter()
+            .position(|p| g.subgraph(p).name == "cluster_phase")
+            .expect("cluster_phase");
+        let bb = g.layout.clusters[ix].bb;
+        let cw: f64 = node_attr(&g, "cap", "sequence-caption-width")
+            .parse()
+            .unwrap();
+        let ch: f64 = node_attr(&g, "cap", "sequence-caption-height")
+            .parse()
+            .unwrap();
+        let cap_id = g.iter_nodes().find(|(_, n)| n.name == "cap").unwrap().0;
+        let cp = g.layout.pos[cap_id].expect("caption placed");
+        let (cx0, cx1) = (cp.0 - cw / 2.0, cp.0 + cw / 2.0);
+        let (cy0, cy1) = (cp.1 - ch / 2.0, cp.1 + ch / 2.0);
+        assert!(
+            bb.0.0 <= cx0 + 1.0 && bb.1.0 >= cx1 - 1.0,
+            "group contains caption width: bb={bb:?} cap=[{cx0},{cx1}]"
+        );
+        assert!(
+            bb.0.1 <= cy0 + 1.0 && bb.1.1 >= cy1 - 1.0,
+            "group contains caption height: bb={bb:?} cap=[{cy0},{cy1}]"
         );
     }
 }
@@ -565,6 +752,101 @@ mod sequence2 {
             }
             pts.push(p);
         }
+    }
+
+    #[test]
+    fn sequence2_frame_nesting_insets_z_index_and_activation_clearance() {
+        let src = r#"digraph S {
+            a; b; c;
+            a -> b [label="outer frame", "sequence-kind"="frame", "sequence-start-row"="0", "sequence-end-row"="1"];
+            a -> b [label="inner frame", "sequence-kind"="frame", "sequence-start-row"="0", "sequence-end-row"="1", "z-index"="9"];
+            a -> b [label="act", "sequence-activation"="true", "sequence-activation-width"="12"];
+            sp ["sequence-role"="span", "sequence-actor"="a", "sequence-start"="0", "sequence-end"="1", label="bar", labelposition="outside-top"];
+            nt ["sequence-role"="note", label="note"];
+        }"#;
+        let g = run(src);
+        let x0 = |ei: usize| {
+            edge_attr(&g, ei, "sequence-frame-x0")
+                .parse::<f64>()
+                .unwrap()
+        };
+        let x1 = |ei: usize| {
+            edge_attr(&g, ei, "sequence-frame-x1")
+                .parse::<f64>()
+                .unwrap()
+        };
+        let y0 = |ei: usize| {
+            edge_attr(&g, ei, "sequence-frame-y0")
+                .parse::<f64>()
+                .unwrap()
+        };
+        let y1 = |ei: usize| {
+            edge_attr(&g, ei, "sequence-frame-y1")
+                .parse::<f64>()
+                .unwrap()
+        };
+        // Outer frame contains the inner frame and extends on every side.
+        assert!(
+            x0(0) < x0(1) && x1(0) > x1(1),
+            "nested frame x: {} {} vs {} {}",
+            x0(0),
+            x1(0),
+            x0(1),
+            x1(1)
+        );
+        assert!(
+            y0(0) < y0(1) && y1(0) > y1(1),
+            "nested frame y: {} {} vs {} {}",
+            y0(0),
+            y1(0),
+            y0(1),
+            y1(1)
+        );
+        assert_eq!(edge_attr(&g, 0, "sequence-frame-nesting"), "1");
+        assert_eq!(edge_attr(&g, 1, "sequence-frame-nesting"), "0");
+        let inset0: f64 = edge_attr(&g, 0, "sequence-frame-inset").parse().unwrap();
+        assert!(inset0 > 10.0, "title band inset reserved: {inset0}");
+        let lx: f64 = edge_attr(&g, 0, "sequence-frame-label-x").parse().unwrap();
+        let ly: f64 = edge_attr(&g, 0, "sequence-frame-label-y").parse().unwrap();
+        let ly_inner: f64 = edge_attr(&g, 1, "sequence-frame-label-y").parse().unwrap();
+        assert!(lx > x0(0) && lx < x1(0), "frame label inside x: {lx}");
+        assert!(ly > y0(0) && ly < y1(0), "frame label inside y: {ly}");
+        assert!(
+            ly > (y0(0) + y1(0)) / 2.0,
+            "title band sits at the top: {ly} in {}..{}",
+            y0(0),
+            y1(0)
+        );
+        assert!(
+            ly > ly_inner,
+            "outer frame title sits above nested frame: {ly} vs {ly_inner}"
+        );
+
+        // Default z-index layering with authored override preserved.
+        assert_eq!(node_attr(&g, "a", "sequence-z-index"), "3");
+        assert_eq!(node_attr(&g, "sp", "sequence-z-index"), "3");
+        assert_eq!(node_attr(&g, "nt", "sequence-z-index"), "6");
+        assert_eq!(edge_attr(&g, 0, "sequence-z-index"), "2");
+        assert_eq!(edge_attr(&g, 1, "sequence-z-index"), "9");
+        assert_eq!(edge_attr(&g, 2, "sequence-z-index"), "5");
+
+        // Activation span label insets grow the bar beyond the plain case.
+        let plain = run(r#"digraph S {
+            a; b;
+            a -> b ["sequence-row"="0"];
+            sp ["sequence-role"="span", "sequence-actor"="a", "sequence-start"="0", "sequence-end"="1"];
+        }"#);
+        let span_h = |gr: &Graph| -> f64 {
+            let y0: f64 = node_attr(gr, "sp", "sequence-span-y0").parse().unwrap();
+            let y1: f64 = node_attr(gr, "sp", "sequence-span-y1").parse().unwrap();
+            (y1 - y0).abs()
+        };
+        assert!(
+            span_h(&g) > span_h(&plain) + 10.0,
+            "activation label inset adds clearance: {} vs {}",
+            span_h(&g),
+            span_h(&plain)
+        );
     }
 }
 
@@ -753,6 +1035,132 @@ mod ports {
             "transparent label hidden: attr={:?} pos={:?}",
             g.edges[2].attrs.get("ports-paint-label-hidden"),
             g.layout.edge_label_pos[2]
+        );
+    }
+
+    #[test]
+    fn ports_direct_wire_snaps_facing_contacts() {
+        let g = run(r#"digraph G {
+            direction=right;
+            a [ports="p0:right p1:right p2:right"];
+            b [ports="q0:left q1:left"];
+            a:p1 -> b:q0;
+        }"#);
+        assert_eq!(
+            edge_attr(&g, 0, "ports-direct-wire"),
+            "true",
+            "facing misaligned contacts should snap into a direct wire"
+        );
+        let pts = route_vertices(&g, 0);
+        assert_eq!(pts.len(), 2, "direct wire is one straight segment: {pts:?}");
+        assert!(
+            (pts[0].1 - pts[1].1).abs() < 1e-6,
+            "direct wire is axis-aligned: {pts:?}"
+        );
+        let abb = node_bb(&g, "a");
+        let bbb = node_bb(&g, "b");
+        assert!(
+            (pts[0].0 - abb.1.0).abs() < 0.6,
+            "starts on a right face: {pts:?} {abb:?}"
+        );
+        assert!(
+            (pts[1].0 - bbb.0.0).abs() < 0.6,
+            "ends on b left face: {pts:?} {bbb:?}"
+        );
+        assert!(pts[0].1 > abb.0.1 && pts[0].1 < abb.1.1);
+        assert!(pts[1].1 > bbb.0.1 && pts[1].1 < bbb.1.1);
+    }
+
+    #[test]
+    fn ports_cycle_ring_uses_outer_faces_and_contact_fallback() {
+        let g = run(r#"digraph G {
+            cycle_radius=110;
+            r0 [cycle=ring]; r1 [cycle=ring]; r2 [cycle=ring]; r3 [cycle=ring];
+            r0 -> r1; r1 -> r2; r2 -> r3; r3 -> r0;
+            x1 -> r0 [cycle=true]; x2 -> r0 [cycle=true];
+        }"#);
+        // Ring starts at the top (r0) going clockwise: r0 uses its top face
+        // and r1 its right face, routing the arc on the rim.
+        let r0bb = node_bb(&g, "r0");
+        let r1bb = node_bb(&g, "r1");
+        let pts = route_vertices(&g, 0);
+        let start = pts[0];
+        let end = *pts.last().unwrap();
+        assert!(
+            (start.1 - r0bb.1.1).abs() < 0.6,
+            "r0 contacts outer top face: {start:?} vs {r0bb:?}"
+        );
+        assert!(
+            (end.0 - r1bb.1.0).abs() < 0.6,
+            "r1 contacts outer right face: {end:?} vs {r1bb:?}"
+        );
+        for ei in 0..g.edges.len() {
+            let pts = route_vertices(&g, ei);
+            for seg in pts.windows(2) {
+                assert!(
+                    (seg[0].0 - seg[1].0).abs() < 1e-6 || (seg[0].1 - seg[1].1).abs() < 1e-6,
+                    "route {ei} orthogonal: {pts:?}"
+                );
+            }
+        }
+        // External contacts on a crowded ring face spread to free faces.
+        let mut starts: Vec<Pt> = Vec::new();
+        for ei in 4..g.edges.len() {
+            let p = route_vertices(&g, ei);
+            let end = *p.last().unwrap();
+            assert!(
+                starts
+                    .iter()
+                    .all(|q| (q.0 - end.0).abs() > 1e-3 || (q.1 - end.1).abs() > 1e-3),
+                "cycle contacts must not coincide: {:?} vs {:?}",
+                starts,
+                end
+            );
+            starts.push(end);
+        }
+    }
+
+    #[test]
+    fn ports_paint_opacity_and_frame_visibility() {
+        let g = run(r#"digraph G {
+            paint=visibility;
+            c [shape="container", style="invis", label="Frame"];
+            m [container="c"];
+            a; b;
+            a -> b [label="ghost", "font-opacity"="0"];
+        }"#);
+        assert_eq!(node_attr(&g, "c", "ports-frame-paint-hidden"), "true");
+        assert_eq!(edge_attr(&g, 0, "ports-paint-label-hidden"), "true");
+        assert!(
+            !g.layout.edge_label_set[0],
+            "zero font-opacity hides the edge label"
+        );
+        // A fill-opacity=0 body is unpainted, and a leaf camouflage against
+        // its enclosing cluster background is a spacer.
+        let g2 = run(r#"digraph G {
+            paint=visibility;
+            bgcolor=white;
+            subgraph cluster_bg {
+                bgcolor=white;
+                a; b; c;
+                a -> c;
+                b [fillcolor=white, color=white];
+            }
+        }"#);
+        assert!(g2.layout.splines[0].is_some());
+        let g3 = run(r#"digraph G {
+            paint=visibility;
+            bgcolor=white;
+            a; b; c;
+            a -> b;
+            b -> c;
+            a -> c;
+            b [opacity="0"];
+        }"#);
+        assert!(g3.layout.splines[2].is_some());
+        assert!(
+            edge_attr(&g3, 2, "ports-paint-hidden").is_empty(),
+            "opacity-zero node is skipped as an obstacle, route stays visible"
         );
     }
 }

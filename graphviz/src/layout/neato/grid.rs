@@ -341,6 +341,8 @@ struct Grid {
     vgap: f64,
     col_gap_extra: Vec<f64>,
     row_gap_extra: Vec<f64>,
+    trailing_w: f64,
+    trailing_h: f64,
 }
 
 impl Grid {
@@ -545,66 +547,85 @@ fn layout_mapped(grid: &Grid, areas: &[MapArea]) -> (Vec<Placed>, f64, f64) {
             row_h[area.row] = row_h[area.row].max(grid.h[i]);
         }
     }
-    for _ in 0..2 {
+    // Refit spanning rows/columns together with per-track gutter extras.
+    // Deficits are shared across spanned tracks and iterated until stable so
+    // gap gutters (caption/loop clearances) are included in the refit.
+    for _ in 0..8 {
+        let mut changed = false;
         for (i, area) in areas.iter().enumerate() {
             let c0 = area.col.min(cols.saturating_sub(1));
             let c1 = (area.col + area.cols).min(cols);
             let span = c1.saturating_sub(c0);
             if span > 1 {
-                let gaps = grid.hgap * (span - 1) as f64;
+                let gaps: f64 = (c0..c1.saturating_sub(1)).map(|c| grid.hgap_after(c)).sum();
                 let have: f64 = col_w[c0..c1].iter().sum::<f64>() + gaps;
                 let need = (grid.w[i] - have).max(0.0);
-                if need > 0.0 {
+                if need > 1e-9 {
                     let share = need / span as f64;
                     for w in &mut col_w[c0..c1] {
                         *w += share;
                     }
+                    changed = true;
                 }
             }
             let r0 = area.row.min(rows.saturating_sub(1));
             let r1 = (area.row + area.rows).min(rows);
             let span = r1.saturating_sub(r0);
             if span > 1 {
-                let gaps = grid.vgap * (span - 1) as f64;
+                let gaps: f64 = (r0..r1.saturating_sub(1)).map(|r| grid.vgap_after(r)).sum();
                 let have: f64 = row_h[r0..r1].iter().sum::<f64>() + gaps;
                 let need = (grid.h[i] - have).max(0.0);
-                if need > 0.0 {
+                if need > 1e-9 {
                     let share = need / span as f64;
                     for h in &mut row_h[r0..r1] {
                         *h += share;
                     }
+                    changed = true;
                 }
             }
+        }
+        if !changed {
+            break;
         }
     }
     let mut xs = vec![0.0f64; cols];
     let mut x = 0.0;
     for c in 0..cols {
         xs[c] = x;
-        x += col_w[c] + grid.hgap;
+        x += col_w[c];
+        if c + 1 < cols {
+            x += grid.hgap_after(c);
+        }
     }
-    let total_w = (x - grid.hgap).max(0.0);
+    let total_w = (x + grid.trailing_w).max(0.0);
     let mut ys = vec![0.0f64; rows];
     let mut y = 0.0;
     for r in 0..rows {
         ys[r] = y;
-        y += row_h[r] + grid.vgap;
+        y += row_h[r];
+        if r + 1 < rows {
+            y += grid.vgap_after(r);
+        }
     }
-    let total_h = (y - grid.vgap).max(0.0);
+    let total_h = (y + grid.trailing_h).max(0.0);
     let mut placed = Vec::with_capacity(areas.len());
     for (i, area) in areas.iter().enumerate() {
         let c0 = area.col.min(cols.saturating_sub(1));
         let c1 = (area.col + area.cols).min(cols);
         let ax = xs[c0];
         let aw = (col_w[c0..c1].iter().sum::<f64>()
-            + grid.hgap * (c1 - c0).saturating_sub(1) as f64)
-            .max(grid.w[i]);
+            + (c0..c1.saturating_sub(1))
+                .map(|c| grid.hgap_after(c))
+                .sum::<f64>())
+        .max(grid.w[i]);
         let r0 = area.row.min(rows.saturating_sub(1));
         let r1 = (area.row + area.rows).min(rows);
         let ay = ys[r0];
         let ah = (row_h[r0..r1].iter().sum::<f64>()
-            + grid.vgap * (r1 - r0).saturating_sub(1) as f64)
-            .max(grid.h[i]);
+            + (r0..r1.saturating_sub(1))
+                .map(|r| grid.vgap_after(r))
+                .sum::<f64>())
+        .max(grid.h[i]);
         placed.push(Placed {
             x: ax + (aw - grid.w[i]) / 2.0,
             y: ay + (ah - grid.h[i]) / 2.0,
@@ -737,6 +758,8 @@ fn new_grid(
         vgap,
         col_gap_extra: vec![0.0; columns.max(1) as usize],
         row_gap_extra: vec![0.0; rows.max(1) as usize],
+        trailing_w: 0.0,
+        trailing_h: 0.0,
     })
 }
 
@@ -805,10 +828,12 @@ fn layout_evenly(grid: &Grid) -> (Vec<Placed>, f64, f64) {
     for c in 0..occ_cols.saturating_sub(1) {
         total_w += grid.hgap_after(c);
     }
+    total_w += grid.trailing_w;
     let mut total_h = row_heights.iter().sum::<f64>();
     for r in 0..occ_rows.saturating_sub(1) {
         total_h += grid.vgap_after(r);
     }
+    total_h += grid.trailing_h;
     (placed, total_w, total_h)
 }
 
@@ -1125,6 +1150,8 @@ fn place_dynamic(
             cy += row_height + after;
             max_y = cy - after;
         }
+        max_x += grid.trailing_w;
+        max_y += grid.trailing_h;
     } else {
         let col_heights: Vec<f64> = layout
             .iter()
@@ -1168,6 +1195,8 @@ fn place_dynamic(
             cx += col_width + after;
             max_x = cx - after;
         }
+        max_x += grid.trailing_w;
+        max_y += grid.trailing_h;
     }
     (placed, max_x, max_y)
 }
@@ -1809,6 +1838,102 @@ fn apply_evenly_caption_extras(
     }
 }
 
+/// Horizontal clearance needed to the right of an item for its self loops.
+fn loop_overhang(ctx: &GridCtx<'_>, items: &[ItemKind], item: usize) -> f64 {
+    let ItemKind::Node(global) = items[item] else {
+        return 0.0;
+    };
+    let mut ordinal = 0usize;
+    let mut best = 0.0f64;
+    for (ei, e) in ctx.g.edges.iter().enumerate() {
+        if e.tail != global || e.head != global {
+            continue;
+        }
+        let reach = 24.0 + 16.0 * ordinal as f64;
+        let mut over = reach + ctx.clearance;
+        if let Some((lw, _)) = ctx.edge_label.get(ei).copied().flatten() {
+            // Self-loop captions are placed along the loop; keep half a
+            // caption clear of a following cell as well.
+            over = over.max(reach + lw / 2.0 + ctx.clearance);
+        }
+        best = best.max(over);
+        ordinal += 1;
+    }
+    best
+}
+
+/// Reserve self-loop gutters in fixed/even and grid-map layouts before
+/// tracks are placed.  Spanning areas refit against the expanded gaps.
+fn apply_loop_gutters(
+    ctx: &GridCtx<'_>,
+    grid: &mut Grid,
+    items: &[ItemKind],
+    map_areas: Option<&[MapArea]>,
+) {
+    let n = items.len();
+    if n == 0 {
+        return;
+    }
+    if let Some(areas) = map_areas {
+        let cols = grid.columns.max(1);
+        for (i, area) in areas.iter().enumerate() {
+            let over = loop_overhang(ctx, items, i);
+            if over <= 0.0 {
+                continue;
+            }
+            let c_end = (area.col + area.cols.saturating_sub(1)).min(cols - 1);
+            if c_end + 1 < cols {
+                if c_end < grid.col_gap_extra.len() {
+                    let need = (over - grid.hgap).max(0.0);
+                    grid.col_gap_extra[c_end] = grid.col_gap_extra[c_end].max(need);
+                }
+            } else {
+                grid.trailing_w = grid.trailing_w.max(over);
+            }
+        }
+        return;
+    }
+    if grid.rows == 0 || grid.columns == 0 {
+        return;
+    }
+    let (occ_rows, occ_cols) = grid.occupied_dimensions();
+    let mut col_over = vec![0.0f64; occ_cols];
+    for i in 0..n {
+        let over = loop_overhang(ctx, items, i);
+        if over <= 0.0 {
+            continue;
+        }
+        let col = if grid.row_directed {
+            if grid.columns == 0 {
+                continue;
+            }
+            i % grid.columns
+        } else {
+            if grid.rows == 0 {
+                continue;
+            }
+            i / grid.rows
+        };
+        if col < occ_cols {
+            col_over[col] = col_over[col].max(over);
+        }
+    }
+    let _ = occ_rows;
+    for (c, over) in col_over.into_iter().enumerate() {
+        if over <= 0.0 {
+            continue;
+        }
+        if c + 1 < occ_cols {
+            if c < grid.col_gap_extra.len() {
+                let need = (over - grid.hgap).max(0.0);
+                grid.col_gap_extra[c] = grid.col_gap_extra[c].max(need);
+            }
+        } else {
+            grid.trailing_w = grid.trailing_w.max(over);
+        }
+    }
+}
+
 fn dynamic_caption_extras(
     ctx: &GridCtx<'_>,
     grid: &Grid,
@@ -2038,6 +2163,7 @@ fn layout_panel(
     apply_face_spacing(ctx, &mut grid, &pairs, &neighbor_count);
     apply_evenly_caption_extras(ctx, &mut grid, &items, &margins, &level_edges, &pairs);
 
+    apply_loop_gutters(ctx, &mut grid, &items, map_areas.as_deref());
     let (placed, total_w, total_h, tracks) = if let Some(areas) = map_areas.as_ref() {
         let (placed, total_w, total_h) = layout_mapped(&grid, areas);
         (placed, total_w, total_h, None)
@@ -2046,8 +2172,44 @@ fn layout_panel(
         (placed, total_w, total_h, None)
     } else {
         let groups = dynamic_groups(&grid);
-        let (track_gap, track_cross) =
+        let (mut track_gap, mut track_cross) =
             dynamic_caption_extras(ctx, &grid, &items, &margins, &level_edges, &pairs, &groups);
+        if grid.row_directed {
+            for (r, row) in groups.iter().enumerate() {
+                for (pos, &it) in row.iter().enumerate() {
+                    let over = loop_overhang(ctx, &items, it);
+                    if over <= 0.0 {
+                        continue;
+                    }
+                    if pos + 1 < row.len() {
+                        if r < track_gap.len() {
+                            let need = (over - grid.hgap).max(0.0);
+                            track_gap[r] = track_gap[r].max(need);
+                        }
+                    } else {
+                        grid.trailing_w = grid.trailing_w.max(over);
+                    }
+                }
+            }
+        } else {
+            for (c, col) in groups.iter().enumerate() {
+                let over = col
+                    .iter()
+                    .map(|&it| loop_overhang(ctx, &items, it))
+                    .fold(0.0f64, f64::max);
+                if over <= 0.0 {
+                    continue;
+                }
+                if c + 1 < groups.len() {
+                    if c < track_cross.len() {
+                        let need = (over - grid.hgap).max(0.0);
+                        track_cross[c] = track_cross[c].max(need);
+                    }
+                } else {
+                    grid.trailing_w = grid.trailing_w.max(over);
+                }
+            }
+        }
         let (placed, total_w, total_h) = place_dynamic(&grid, &groups, &track_gap, &track_cross);
         (placed, total_w, total_h, Some(groups))
     };

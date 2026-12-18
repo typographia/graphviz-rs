@@ -534,6 +534,234 @@ fn refine_bent_route(
     None
 }
 
+fn box_same(a: &Box2, b: &Box2) -> bool {
+    (a.x - b.x).abs() < 1e-9
+        && (a.y - b.y).abs() < 1e-9
+        && (a.w - b.w).abs() < 1e-9
+        && (a.h - b.h).abs() < 1e-9
+}
+
+fn node_has_unplaced_icon(g: &Graph, global: usize) -> bool {
+    let has_icon = ["icon", "image", "avatar"].iter().any(|name| {
+        g.node_attr(global, name)
+            .is_some_and(|v| !v.trim().is_empty())
+    });
+    if !has_icon {
+        return false;
+    }
+    !["icon-position", "iconposition", "icon_pos"]
+        .iter()
+        .any(|name| {
+            g.node_attr(global, name)
+                .is_some_and(|v| !v.trim().is_empty())
+        })
+}
+
+/// d2 `directWire` contact refinement: slide facing contacts minimally to a
+/// shared orthogonal track and return a straight route when markers stay
+/// clear of host corners, sibling pins and existing wires.
+#[allow(clippy::too_many_arguments)]
+fn direct_wire_candidate(
+    g: &Graph,
+    nodes: &[NodeInfo],
+    node_boxes: &[Box2],
+    pins: &[Pin],
+    u: usize,
+    v: usize,
+    start: Pt,
+    end: Pt,
+    from: Side,
+    to: Side,
+    tail_pin: Option<usize>,
+    head_pin: Option<usize>,
+    obstacles: &[Box2],
+    sockets: &[Box2],
+    existing: &[Vec<Pt>],
+) -> Option<(Vec<Pt>, Vec<(usize, Pt)>)> {
+    if tail_pin.is_none() && head_pin.is_none() {
+        return None;
+    }
+    let dir_from = route_direction(from);
+    let dir_to = route_direction(to) ^ 1;
+    if dir_from != dir_to || from == to {
+        return None;
+    }
+    if u == v {
+        return None;
+    }
+    let lateral = from.lateral();
+    let along = |p: Pt| if lateral { p.1 } else { p.0 };
+    let set_along = |mut p: Pt, val: f64| -> Pt {
+        if lateral {
+            p.1 = val;
+        } else {
+            p.0 = val;
+        }
+        p
+    };
+    let x = along(start);
+    let y = along(end);
+    if (x - y).abs() < 1e-9 {
+        return None;
+    }
+    struct Contact {
+        pin: Option<usize>,
+        host: usize,
+        lo: f64,
+        hi: f64,
+        exact: bool,
+    }
+    let cont = |node: usize, pin: Option<usize>, cur: f64| -> Option<Contact> {
+        let host = pin.map(|pi| pins[pi].host).unwrap_or(node);
+        if pin.is_none() {
+            if nodes[pin.unwrap_or(host)].is_port_node {
+                return None;
+            }
+        }
+        let nd = &nodes[host];
+        if nd.shape.contains("sql") || nd.shape.contains("table") {
+            return None;
+        }
+        let nb = node_boxes[host];
+        let (face_lo, face_hi) = if lateral {
+            (nb.y, nb.bottom())
+        } else {
+            (nb.x, nb.right())
+        };
+        let len = (face_hi - face_lo).max(0.0);
+        if let Some(pi) = pin {
+            let p = &pins[pi];
+            let marker_span = if lateral { p.box_.h } else { p.box_.w };
+            let half = marker_span / 2.0 + 2.0;
+            let movable = p.fixed.is_none()
+                && p.node.is_none()
+                && p.outside_peers.len() == 1
+                && !nd.shape.contains("diamond")
+                && !node_has_unplaced_icon(g, nd.global);
+            if !movable {
+                return Some(Contact {
+                    pin: Some(pi),
+                    host,
+                    lo: cur,
+                    hi: cur,
+                    exact: true,
+                });
+            }
+            let room = (len * 0.25).clamp(12.0, 96.0);
+            let lo = (cur - room).max(face_lo + half);
+            let hi = (cur + room).min(face_hi - half);
+            Some(Contact {
+                pin: Some(pi),
+                host,
+                lo: lo.min(cur),
+                hi: hi.max(cur),
+                exact: false,
+            })
+        } else {
+            let room = (len / 3.0).min(len / 2.0 - 12.0).max(0.0);
+            let lo = (cur - room).max(face_lo + 8.0);
+            let hi = (cur + room).min(face_hi - 8.0);
+            Some(Contact {
+                pin: None,
+                host,
+                lo: lo.min(cur),
+                hi: hi.max(cur),
+                exact: false,
+            })
+        }
+    };
+    let a = cont(u, tail_pin, x)?;
+    let b = cont(v, head_pin, y)?;
+    let lo = a.lo.max(b.lo);
+    let hi = a.hi.min(b.hi);
+    if lo > hi + 0.5 {
+        return None;
+    }
+    let mut track = ((x + y) / 2.0).round();
+    if a.exact && b.exact && (x - y).abs() > 0.5 {
+        return None;
+    }
+    if a.exact {
+        track = x;
+    } else if b.exact {
+        track = y;
+    }
+    let track = track.clamp(lo, hi);
+    let mut new_pins: Vec<(usize, Pt)> = Vec::new();
+    let mut new_boxes: Vec<(usize, Box2)> = Vec::new();
+    for (contact, cur) in [(&a, x), (&b, y)] {
+        if let Some(pi) = contact.pin {
+            let delta = track - cur;
+            if delta.abs() > 1e-9 {
+                let p = &pins[pi];
+                let mut box_ = p.box_;
+                let anchor = set_along(p.anchor, along(p.anchor) + delta);
+                if lateral {
+                    box_.y += delta;
+                } else {
+                    box_.x += delta;
+                }
+                let marker_box = Box2 {
+                    x: box_.x,
+                    y: box_.y,
+                    w: box_.w,
+                    h: box_.h,
+                };
+                // Clear the marker against obstacles (except its own host),
+                // sockets and sibling pins.
+                let host_box = node_boxes[contact.host];
+                for list in [obstacles, sockets] {
+                    for ob in list {
+                        if box_same(ob, &host_box) {
+                            continue;
+                        }
+                        if marker_box.overlaps(ob) {
+                            return None;
+                        }
+                    }
+                }
+                for (pi2, p2) in pins.iter().enumerate() {
+                    if pi2 == pi {
+                        continue;
+                    }
+                    if marker_box.overlaps(&p2.box_) {
+                        return None;
+                    }
+                }
+                for line in existing {
+                    for seg in line.windows(2) {
+                        if seg_hits_box2(seg[0], seg[1], &marker_box) {
+                            return None;
+                        }
+                    }
+                }
+                let offset_marker =
+                    p.node.is_some() || matches!(p.marker, Marker::Square | Marker::Tab);
+                let route_anchor = if offset_marker {
+                    marker_box.boundary(p.side)
+                } else {
+                    anchor
+                };
+                new_pins.push((pi, anchor));
+                new_boxes.push((pi, marker_box));
+                let _ = route_anchor;
+            }
+        }
+    }
+    let s = set_along(start, track);
+    let t = set_along(end, track);
+    let route = straight_route(s, t, dir_from, dir_to, 0.0, obstacles, sockets, existing)?;
+    // Ensure moved pins do not collide with each other's new marker boxes.
+    for (i, (pi, b1)) in new_boxes.iter().enumerate() {
+        for (pj, b2) in new_boxes.iter().skip(i + 1) {
+            if pi != pj && b1.overlaps(b2) {
+                return None;
+            }
+        }
+    }
+    Some((route, new_pins))
+}
+
 fn route_point_at(pts: &[Pt], frac: f64) -> Pt {
     if pts.is_empty() {
         return (0.0, 0.0);
@@ -2254,27 +2482,21 @@ pub(crate) fn d2_ports_solve(
             }
             return pin.side;
         }
-        if let Some(group) = &nodes[node].cycle_group {
-            let peer_same = nodes[peer]
-                .cycle_group
-                .as_ref()
-                .is_some_and(|pg| pg == group)
-                || nodes[peer]
-                    .port_owner
-                    .is_some_and(|owner| nodes[owner].cycle_group.as_ref() == Some(group));
-            if !peer_same {
-                if let Some((cx, cy)) = cycle_centers[node] {
-                    let c = node_boxes[node].center();
-                    let dx = c.0 - cx;
-                    let dy = c.1 - cy;
-                    return if dx.abs() >= dy.abs() {
-                        if dx >= 0.0 { Side::Right } else { Side::Left }
-                    } else if dy >= 0.0 {
-                        Side::Bottom
-                    } else {
-                        Side::Top
-                    };
-                }
+        if nodes[node].cycle_group.is_some() {
+            // Ring members prefer their outward face for every incident edge
+            // (both external callers and same-ring arcs), so cycle wiring
+            // travels along the rim instead of cutting through the ring.
+            if let Some((cx, cy)) = cycle_centers[node] {
+                let c = node_boxes[node].center();
+                let dx = c.0 - cx;
+                let dy = c.1 - cy;
+                return if dx.abs() >= dy.abs() {
+                    if dx >= 0.0 { Side::Right } else { Side::Left }
+                } else if dy >= 0.0 {
+                    Side::Bottom
+                } else {
+                    Side::Top
+                };
             }
         }
         let a = node_boxes[node].center();
@@ -2397,9 +2619,9 @@ pub(crate) fn d2_ports_solve(
             p.0 = (p.0 + off).clamp(nb.x + pad, nb.right() - pad);
         }
     };
-    let adjust_cycle_contact = |p: &mut Pt, side: Side, nb: Box2, used: &[(f64, f64)]| -> () {
+    let adjust_cycle_contact = |p: &mut Pt, side: Side, nb: Box2, used: &[(f64, f64)]| -> bool {
         if used.is_empty() {
-            return;
+            return true;
         }
         let (coord, lo, hi, size) = if side.lateral() {
             (&mut p.1, nb.y, nb.bottom(), nb.h)
@@ -2410,7 +2632,7 @@ pub(crate) fn d2_ports_solve(
         let lo = lo + inset;
         let hi = hi - inset;
         if lo > hi {
-            return;
+            return false;
         }
         let mut slots: Vec<(f64, f64)> = used.to_vec();
         slots.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(Ordering::Equal));
@@ -2429,16 +2651,37 @@ pub(crate) fn d2_ports_solve(
                 *best_d = d;
             }
         };
-        for (s0, s1) in slots {
+        for &(s0, s1) in &slots {
             consider(cur, s0, &mut best, &mut best_d);
             cur = cur.max(s1);
         }
         consider(cur, hi, &mut best, &mut best_d);
         *coord = best;
+        !slots
+            .iter()
+            .any(|&(a, b)| best >= a - 1e-9 && best <= b + 1e-9)
+    };
+    let cycle_faces_order = |node: usize, cur_side: Side| -> [Side; 3] {
+        let c = node_boxes[node].center();
+        let (mut a, mut b) = if cur_side.lateral() {
+            (Side::Top, Side::Bottom)
+        } else {
+            (Side::Left, Side::Right)
+        };
+        if let Some((cx, cy)) = cycle_centers[node] {
+            let (dx, dy) = (c.0 - cx, c.1 - cy);
+            if cur_side.lateral() && dy < 0.0 {
+                std::mem::swap(&mut a, &mut b);
+            } else if !cur_side.lateral() && dx > 0.0 {
+                std::mem::swap(&mut a, &mut b);
+            }
+        }
+        [a, b, cur_side.opposite()]
     };
 
     let mut hidden_edges: Vec<usize> = Vec::new();
     let mut hidden_labels: Vec<usize> = Vec::new();
+    let mut direct_wire_edges: Vec<usize> = Vec::new();
     if opts.paint_visibility {
         for ei in 0..g.edges.len() {
             if !talapaint::edge_label_visible(g, ei) {
@@ -2643,15 +2886,59 @@ pub(crate) fn d2_ports_solve(
         let cycle_mode = info.cycle
             || nodes[info.u].cycle_group.is_some()
             || nodes[info.v].cycle_group.is_some();
+        let mut from = from;
+        let mut to = to;
         if cycle_mode {
             if !tail_pin_used && !nodes[info.u].is_port_node {
                 if let Some(used) = used_contacts.get(&(info.u, from.index())) {
-                    adjust_cycle_contact(&mut start, from, node_boxes[info.u], used);
+                    let ok = adjust_cycle_contact(&mut start, from, node_boxes[info.u], used);
+                    if !ok {
+                        for alt in cycle_faces_order(info.u, from) {
+                            let mut cand = attach(info.u, alt, &node_boxes, &side_lists, &pins);
+                            match used_contacts.get(&(info.u, alt.index())) {
+                                Some(u)
+                                    if !adjust_cycle_contact(
+                                        &mut cand,
+                                        alt,
+                                        node_boxes[info.u],
+                                        u,
+                                    ) =>
+                                {
+                                    continue;
+                                }
+                                _ => {}
+                            }
+                            from = alt;
+                            start = cand;
+                            break;
+                        }
+                    }
                 }
             }
             if !head_pin_used && !nodes[info.v].is_port_node {
                 if let Some(used) = used_contacts.get(&(info.v, to.index())) {
-                    adjust_cycle_contact(&mut end, to, node_boxes[info.v], used);
+                    let ok = adjust_cycle_contact(&mut end, to, node_boxes[info.v], used);
+                    if !ok {
+                        for alt in cycle_faces_order(info.v, to) {
+                            let mut cand = attach(info.v, alt, &node_boxes, &side_lists, &pins);
+                            match used_contacts.get(&(info.v, alt.index())) {
+                                Some(u)
+                                    if !adjust_cycle_contact(
+                                        &mut cand,
+                                        alt,
+                                        node_boxes[info.v],
+                                        u,
+                                    ) =>
+                                {
+                                    continue;
+                                }
+                                _ => {}
+                            }
+                            to = alt;
+                            end = cand;
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -2665,7 +2952,43 @@ pub(crate) fn d2_ports_solve(
             (start.0 - end.0).abs() <= 1.0
         };
         let mut route_pts: Option<Vec<Pt>> = None;
-        if p_count > 1 && from == to.opposite() && aligned {
+        let mut direct_wire = false;
+        if p_count == 1
+            && info.branch.is_none()
+            && let Some((cand, moved)) = direct_wire_candidate(
+                g,
+                &nodes,
+                &node_boxes,
+                &pins,
+                info.u,
+                info.v,
+                start,
+                end,
+                from,
+                to,
+                info.tail_pin,
+                info.head_pin,
+                &obstacles,
+                &sockets,
+                &existing,
+            )
+        {
+            for (pi, anchor) in moved {
+                let p = &mut pins[pi];
+                p.box_ = Box2::new(anchor.0, anchor.1, p.box_.w, p.box_.h);
+                let offset_marker =
+                    p.node.is_some() || matches!(p.marker, Marker::Square | Marker::Tab);
+                p.anchor = anchor;
+                p.route_anchor = if offset_marker {
+                    p.box_.boundary(p.side)
+                } else {
+                    anchor
+                };
+            }
+            route_pts = Some(cand);
+            direct_wire = true;
+        }
+        if !direct_wire && p_count > 1 && from == to.opposite() && aligned {
             if let Some(cand) = parallel_lane_route(start, end, from, p_idx, p_count) {
                 if parallel_lane_clear(&cand, &obstacles, &sockets, &existing) {
                     route_pts = Some(cand);
@@ -2676,6 +2999,9 @@ pub(crate) fn d2_ports_solve(
             Some(cand) => cand,
             None => route(start, end, from, to, &obstacles, &sockets, &existing),
         };
+        if direct_wire {
+            direct_wire_edges.push(ei);
+        }
         if let Some(refined) =
             refine_bent_route(&pts, start, end, from, to, &obstacles, &sockets, &existing)
         {
@@ -3037,6 +3363,9 @@ pub(crate) fn d2_ports_solve(
                 ("ports-host-height", format!("{}", b.h)),
                 ("ports-host-expanded", "true".to_string()),
             ];
+            if opts.paint_visibility && !talapaint::frame_visible_node(g, nodes[host].global) {
+                attrs.push(("ports-frame-paint-hidden", "true".to_string()));
+            }
             if inset > 0.0 {
                 attrs.push(("ports-frame-title-inset", format!("{inset}")));
                 attrs.push(("ports-frame-title-x0", format!("{x0}")));
@@ -3054,6 +3383,11 @@ pub(crate) fn d2_ports_solve(
             edge.attrs.set("ports-tap-fraction", &format!("{frac}"));
             edge.attrs.set("ports-tap-x", &format!("{}", gv.0));
             edge.attrs.set("ports-tap-y", &format!("{}", gv.1));
+        }
+    }
+    for &ei in &direct_wire_edges {
+        if let Some(edge) = g.edges.get_mut(ei) {
+            edge.attrs.set("ports-direct-wire", "true");
         }
     }
     for &ei in &hidden_edges {
