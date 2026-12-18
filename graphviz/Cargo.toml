@@ -19,6 +19,10 @@ tag = "16.1.0"
 commit = "e41c710710be080ad37af1b51c6e2f8beffa9ee5"
 
 [dependencies]
+# Unified Drawing IR (TextFrontend contract + schema/verifier) for the
+# opt-in text2ir bridge (`crate::ir_frontend`).  Normal dependency: the DOT
+# frontend is part of the library surface; feature lists are unchanged.
+drawing-ir = { path = "../crates/drawing-ir" }
 # The one runtime dependency: `-Tsvgz`'s deflate stream.  C gets it from
 # zlib (`HAVE_LIBZ`, gvdevice.c:170-186); the port reuses flate2 instead.
 # `rust_backend` is miniz_oxide — pure Rust, no C toolchain, builds for
@@ -185,5 +189,3 @@ explicit_counter_loop = "allow"
 empty_line_after_doc_comments = "allow"
 doc_lazy_continuation = "allow"
 
-[dev-dependencies]
-drawing-ir = { path = "../crates/drawing-ir" }

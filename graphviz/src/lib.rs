@@ -15,6 +15,7 @@ mod gts;
 pub mod gvc;
 #[cfg(all(not(target_family = "wasm"), feature = "tool-gvmap"))]
 pub mod gvmap;
+pub mod ir_frontend;
 pub mod layout;
 pub(crate) mod plugins;
 pub mod render;
