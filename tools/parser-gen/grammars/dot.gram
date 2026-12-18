@@ -1,0 +1,51 @@
+# Declarative DOT (Graphviz) PEG grammar for the generated syntax pre-scan.
+#
+# Syntax: dendro-peg / DuckDB PEG rule syntax (`Rule <- expr`, ordered choice
+# `/`, sequence, `?`, `*`, `+`, single-quoted literals).  This file is parsed
+# by the vendored dendro-peg-grammar crate at generator time only; generated
+# Rust tables/code are committed and the runtime never reads this file.
+#
+# Lexical boundary (terminal references implemented over cgraph lexer tokens):
+#   Id          identifier token whose spelling is not a DOT keyword
+#   Num         numeric literal token
+#   Str         quoted string token (plain or concatenated with `+`)
+#   Html        HTML-like string token (`<...>` placeholder / nested markup)
+#   EndOfInput  end-of-input sentinel
+# Word literals below become the generated DOT keyword table (matched
+# case-insensitively on Id tokens); punctuation and edge operators become
+# generated literal-to-token tables.  Semantic actions (scopes, ports,
+# defaults, attribute inheritance, HTML/record byte semantics, Graphviz error
+# spelling) stay in the hand-written cgraph parser.
+
+Document <- Strict? GraphKind Atom? Body EndOfInput
+
+Strict <- 'strict'
+GraphKind <- 'graph' / 'digraph'
+Body <- '{' Stmt* '}'
+
+Stmt <- AttrStmt ';'? / SubgraphStmt ';'? / CompoundStmt ';'?
+
+AttrStmt <- AttrKeyword (Atom '=')? AttrList
+AttrKeyword <- 'graph' / 'node' / 'edge'
+
+SubgraphStmt <- 'subgraph' Atom? Body / Body
+
+CompoundStmt <- Assignment / NodeOrEdge
+Assignment <- Atom '=' Atom
+
+NodeOrEdge <- Simple (EdgeOp Simple)* AttrList*
+Simple <- SubgraphOrNode (',' Node)*
+SubgraphOrNode <- SubgraphStmt / Node
+
+Node <- Atom Port?
+Port <- ':' Atom (':' Atom)?
+
+EdgeOp <- '->' / '--'
+
+AttrList <- '[' (AttrEntry (Sep? AttrEntry)* Sep?)? ']'
+Sep <- ',' / ';'
+AttrEntry <- Atom '=' Atom
+
+Atom <- Id / Num / Concat
+Concat <- Quoted ('+' Quoted)*
+Quoted <- Str / Html

@@ -2,7 +2,7 @@
 # cross-validate/ 为非 crate 基建目录。
 [workspace]
 resolver = "2"
-members = ["graphviz", "web", "crates/drawing-ir", "tools/ir-tblgen"]
+members = ["graphviz", "web", "crates/drawing-ir", "tools/ir-tblgen", "tools/parser-gen"]
 
 [workspace.package]
 edition = "2024"
