@@ -139,7 +139,7 @@ fn saturating_u32(value: usize) -> u32 {
     u32::try_from(value).unwrap_or(u32::MAX)
 }
 
-fn lexical_error(err: LexError) -> DotSyntaxError {
+fn lexical_error(err: &LexError) -> DotSyntaxError {
     let message = if err.msg.is_empty() {
         "DOT lexical error".to_string()
     } else {
@@ -158,7 +158,7 @@ fn tokenize(source: &str) -> Result<Vec<DotToken>, DotSyntaxError> {
     let mut lexer = Lexer::new(source);
     let mut tokens = Vec::new();
     loop {
-        let tok = lexer.next_tok().map_err(lexical_error)?;
+        let tok = lexer.next_tok().map_err(|e| lexical_error(&e))?;
         let is_eof = tok == Tok::Eof;
         let line = saturating_u32(lexer.token_line()).max(1);
         let column = saturating_u32(lexer.token_column()).max(1);

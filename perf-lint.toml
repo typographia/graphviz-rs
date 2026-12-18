@@ -20,6 +20,8 @@ excluded = [
     "crates/drawing-ir",
     # tools/ir-tblgen: build-time TableGen schema generator, not shipped.
     "tools/ir-tblgen",
+    # tools/parser-gen: build-time dendro-peg grammar codegen tool, not shipped.
+    "tools/parser-gen",
 ]
 
 [clippy]

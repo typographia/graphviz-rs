@@ -3,6 +3,10 @@
     "graphviz/src/cdt.rs": {
       "PERF001": 1
     },
+    "graphviz/src/dot_syntax.rs": {
+      "PERF004": 2,
+      "PERF006": 1
+    },
     "graphviz/src/ir_frontend.rs": {
       "PERF006": 15,
       "PERF012": 6
