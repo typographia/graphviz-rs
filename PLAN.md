@@ -71,32 +71,32 @@ text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipe
 
 ### 2.3 外部 text2ir 前端（M3-M5）
 
-- **G-T2I-04 Mermaid 前端适配**
+- **G-T2I-04 Mermaid 前端适配** [状态：已关闭（5141f08）：Mermaid TextFrontend（id=mermaid/mmd，feature text-mermaid）解析全部 23 图型为验证 IR（5 图型结构化语义 + 轻量图型/extension），12 测试，确定性与错误 span，preview SVG 经 drawing_ir::render_svg；默认/full 不泄漏。]
   - 现状：Drawing IR 文档 kind/23 图型可编码覆盖；`~/src.diagram-port` 有 mermaid-rs-renderer(mmdr)/pele/ondine/mermaid-little，但 graphviz-rs 无 Mermaid parser/adapter。
   - 缺口：优先用/dendro-peg 声明式 grammar 生成 Mermaid 可行语法部分的 parser（或复用参考语义解析并明确生成边界），实现/桥接 Mermaid `TextFrontend`（id=`mermaid`，别名 `mmd`）；优先覆盖图类 Flowchart、Class、State、ER、Sequence（以及至少 Pie/Gantt/Timeline/Mindmap 等扩展）+ 其余 23 类以 `diagram.kind`/extension payload 显式承载；错误带行号；输出经验证 Module。
   - 目标/验收：至少 8 个优先级图型夹具从 Mermaid 源码 → 验证通过 IR → SVG（经共享布局/渲染或保留参考后端校验）；全部 23 图型至少能编码/解析为验证通过 IR 或有结构化 unsupported 错误；确定性/错误测试；与 mermaid 参考 crate 的语义/视觉对比记录。
 
-- **G-T2I-05 PlantUML 前端适配**
+- **G-T2I-05 PlantUML 前端适配** [状态：已关闭（089ed9e）：PlantUML TextFrontend（id=plantuml/puml，feature text-plantuml）核心 8+ 图型语义 lowering + 29 图型验证/扩展，13 测试，类/序列等经 DrawIR 共享 SVG，默认/full 不泄漏。]
   - 现状：文档 kind/29 图型 IR 覆盖；`plantuml-rs`/`plantuml-little` 在 diagram-port；本仓无 PlantUML parser。
   - 缺口：优先用 dendro-peg 生成 PlantUML 可声明化语法 parser（或复用参考语义解析），实现 `plantuml` TextFrontend（别名 `puml`）适配/桥接；优先 Class/Sequence/Activity/State/Component/Deployment/UseCase/Object/ERD（及 Table/JSON/YAML?）转 `diagram.*`；输出验证 Module；共享 SVG/表格/序列后端或参考 parity 校验。
   - 验收：至少 8 个核心图型端到端 SVG 通过新主链；全部 29 类可解析编码或有显式 unsupported 错误；夹具/错误/确定性测试；参考差异记录。
 
-- **G-T2I-06 D2 前端与共享布局集成**
+- **G-T2I-06 D2 前端与共享布局集成** [状态：进行中：D2 前端适配（d2-frontend 子任务）。]
   - 现状：d2 布局算法（TALA/ELK/dagre/grid/near/sequence2/d2ports + profile）已在 graphviz-rs 实现；D2 语法前端在 `~/src.diagram-port/d2-rs`/`d2-little`，本仓无 D2 parser。
   - 缺口：优先用 dendro-peg 生成 D2 可声明化语法 parser（手写/桥接仅 lowering/语义层），实现/桥接 D2 `TextFrontend`（id=`d2`）；D2 对象/容器/连接/样式/sequence/table 语法 → `diagram.*`；经共享布局注册表（默认 `profile=d2`，TALA/ELK/dagre/grid/sequence2 等）与 DrawIR→SVG 渲染；编排参考 oracle/golden。
   - 验收：D2 代表性夹具（flow/container/sequence/table/ports）端到端 IR→SVG；结构约束与 known-gaps 记录；D2 布局引擎通过 IR 路径调用的测试；确定性/错误 span。
 
-- **G-T2I-07 Penrose 参考与前端/IR 桥**
+- **G-T2I-07 Penrose 参考与前端/IR 桥** [状态：进行中：Penrose 前端/IR 桥（penrose-frontend 子任务）。]
   - 现状：`penrose.*` dialect/类型/coverage 已建模；参考 `~/src.svg/penrose` @ `d46d92b7b`；无 TextFrontend/adapter/optimizer 桥。
   - 缺口：优先用 dendro-peg 生成 Penrose 三语法可声明化 parser，Penrose `domain/substance/style` trio → `penrose.*` Module（保留程序文本/selector/optimization/variation），并提供 shape/label/optimize → DiagramIR/DrawIR lowering 的适配层（可选外部 Penrose optimizer 或已有 IR 结果导入；不要求复刻完整 OCaml/TS solver）。
   - 验收：至少 3 个参考示例（set theory/Euler、graph/edgeworth 类）解析为验证通过 `penrose.*` IR；形状/标签/约束投影到 DiagramIR/DrawIR 并渲染 SVG；确定性/错误测试；参考版本与许可证记录。
 
-- **G-T2I-08 PaperDraw 参考与前端/IR 桥**
+- **G-T2I-08 PaperDraw 参考与前端/IR 桥** [状态：待做（PaperDraw）。]
   - 现状：`paperdraw.*` dialect/类型/coverage 已建模；参考 `~/src.svg/PaperDraw` @ `5de7daa`；无 adapter。
   - 缺口：优先用 dendro-peg 生成 PaperDraw 声明式语法 parser（或明确结构化导入边界），PaperDraw plan/figure/table/artist/proofread/install 的 `TextFrontend`/桥接（JSON/YAML/规划文件格式按参考实现定）；figure/table 规划 → DiagramIR/DrawIR（复用表格/渲染能力）；保留 paperdraw kinds/provenance。
   - 验收：至少 plan/first-figure/experiment/table 4 类夹具导入验证通过的 `paperdraw.*` Module；table/figure lowering → DrawIR/SVG；错误/确定性测试；与参考规格映射文档。
 
-- **G-T2I-09 TextUSM 前端（缩进文本）**
+- **G-T2I-09 TextUSM 前端（缩进文本）** [状态：待做（TextUSM）。]
   - 现状：`~/src.diagram-port/textusm` 仅作交互/语法参考（Elm/TS/Go，非 Rust）；本仓无缩进文本前端。
   - 缺口：优先用 dendro-peg 生成缩进文本 grammar parser，实现 TextUSM 风格缩进文本 `TextFrontend`（id=`textusm`）；优先覆盖 User Story Map/Mind Map/Sequence/Table/ER Diagram/Kanban 等至少 6 类图型 → DiagramIR；输出验证 Module；未知图型/缩进错误结构化报错。
   - 验收：至少 6 类样例端到端 IR→SVG；错误 span/确定性/roundtrip 测试；限制（其余图型 unsupported 清单）文档化。

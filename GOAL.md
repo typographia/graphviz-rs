@@ -66,8 +66,8 @@
 
 - **M0 基线**：现有 37 算法/16 opt-in 特性/TALA+ELK+dagre+d2 布局与 oracle 已交付；`TextFrontend`/`FrontendRegistry` 契约初版与参考范围（Penrose/PaperDraw）已落地。
 - **M1 共享 IR 主链（P0）**：G-T2I-01/03 已关闭（a3bf4b8/cefc85c）；G-T2I-02 部分关闭（b8ee776 `render_dot_via_ir` 全链路与 parity 10 测试；默认 CLI/Job 切 IR 主路径待 G-T2I-10）。
-- **M2 共享渲染/wasm/门禁（P1）**：DrawIR→SVG 渲染器已交付（408542d，G-T2I-10 部分：rich parity 切换/wasm/fence 入口待接）；CI 环境门控/llvm 门控/perf-lint 清理已交付（51ece4a/a215b11/c4256ed/a53323d，G-T2I-11 待 CI 确认）。
-- **M3 Mermaid / PlantUML 接入（P2）**：适配器/前端与共享链路落地（G-T2I-04/05 关闭）。
+- **M2 共享渲染/wasm/门禁（P1）**：DrawIR→SVG 渲染器已交付（408542d，G-T2I-10 部分：rich parity 切换/wasm/fence 入口待接）；G-T2I-11 已关闭：CI run 50339614108 在 767a82a 上 test(linux)+wasm 两 job 均 success（环境门控/llvm/perf-lint/checkout 修复）。
+- **M3 已达成（5141f08、089ed9e）**：Mermaid 23 图型与 PlantUML 29 图型 TextFrontend 落地（opt-in `text-mermaid`/`text-plantuml`，12+13 测试，共享 render_svg smoke）；G-T2I-04/05 关闭。
 - **M4 D2 接入（P3）**：待做（G-T2I-06）。
 - **M5 Penrose / PaperDraw / TextUSM（P4）**：待做（G-T2I-07/08/09）。
 - **M6 收敛验收（P5）**：文档/测试/性能/wasm/CI 全绿、全部 G-T2I 关闭、文档同步（G-T2I-12 关闭）。
