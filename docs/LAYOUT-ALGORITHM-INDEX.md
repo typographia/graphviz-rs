@@ -32,7 +32,7 @@ graphviz-rs 移植所对应的参考版本。
 | elk.layered | layered | graphviz-rs layout-elk-layered（已实现：ELK 选项映射到 layered/dot 管线） | 开放 |
 | elk.force、elk.stress、elk.radial、elk.mrtree | force、stress、radial、tree | graphviz-rs layout-elk-graph（已实现：FR 力导向、neato 应力、同心环径向、森林多根树） | 开放 |
 | elk.box、elk.fixed、elk.random、elk.spore-overlap、elk.spore-compaction、elk.rectangle-packing | packing | graphviz-rs layout-elk-pack（已实现：货架装箱、保留 pos、确定性随机、迭代分离、向心紧缩、按高排序矩形装箱） | 开放 |
-| tala | layered | graphviz-rs `layout-tala`（P1-P6 + nested hints / 无状态布局连续性 / talapaint 可见性：多 seed 评分选择、退火+紧缩放置、几何修整、连通分量装箱、完整 OVG 端口/转向/交叉/偏心代价路由、4 类标签与多自环、嵌套 cluster 容器盒与跨簇路由；容器端点/表格/SQL 形状与像素级一致未移植） | 开放 |
+| tala | layered | graphviz-rs `layout-tala`（P1-P6 + nested hints / 无状态布局连续性 / talapaint 可见性 / TweenResize 插值 API 与 `tala-tween` 属性 / 容器端点边 tail-cluster/head-cluster / table、sql_table、class 单元格几何与列端口 / sequence role、note、span、group、caption；容器端点走外框路由，表格分隔线以 record_rects/tala-table-* 属性发布，渲染器不画内部线，像素级一致未移植） | 开放 |
 | dagre（别名 sugiyama） | layered | graphviz-rs layout-dagre（已实现：rankdir/间距/边距映射到 dot 管线，ranker/acyclicer/align/rankalign 为已声明的空操作） | 开放 |
 | forceatlas2（别名 fa2）、linlog | force | graphviz-rs `layout-force`（已实现） | 封闭 |
 | tree | tree | graphviz-rs `layout-tree`（已实现） | 封闭 |
@@ -51,6 +51,14 @@ graphviz-rs 移植所对应的参考版本。
 别名的用途是工具层查询（`schema_gen::algorithm("fa2")`），IR 里的 `engine` 值必须是规范名。
 
 graphviz-rs 新增的引擎都放在默认关闭的 feature 后面，不进 `full`，保证引擎列表输出与参考 Graphviz 逐字节一致。`graphviz/tests/extra_layout.rs` 检查两边一致：编进当前构建的引擎名必须出现在注册表里，注册表里 `provider` 非空的算法必须对应 Cargo.toml 里声明的 feature。
+
+### 兼容 profile（graphviz / d2）
+
+共用算法统一提供 profile 选项（graph 属性，取值 graphviz 或 d2，非法值报错；layout_options 也声明该键），默认值：Graphviz 原生引擎为 graphviz（保持参考字节/像素一致），ELK/TALA/d2 派生引擎为 d2。
+
+- profile=d2：dot→tala/layered、neato→elk-stress、fdp→elk-force、twopi→elk-radial、osage→elk-box；sfdp/circo/patchwork/nop 无对应实现时明确拒绝。
+- profile=graphviz：layered/elk-layered/dagre/tala→dot、elk-force/forceatlas2/linlog→fdp、elk-stress→neato、elk-radial→twopi、elk-mrtree/tree→dot、ELK 装箱族→osage；grid/sequence/sequence2/near/d2-ports 无对应实现时拒绝。
+- 目标 feature 未编译时返回指明 feature 的错误；目标插件直接调用，不递归分派。elk-stress 默认 overlap=false 以便与 neato 区分（显式 overlap 优先）。
 
 ## 3. 常用布局算法
 
