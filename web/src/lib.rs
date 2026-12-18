@@ -342,13 +342,26 @@ mod tests {
         );
         assert!(unknown.ends_with("}}"), "{unknown}");
 
-        let reserved = native_render_text("puml", "whatever");
-        assert!(reserved.contains("\"frontend\":\"plantuml\""), "{reserved}");
+        if graphviz::text2ir::default_registry()
+            .resolve("puml")
+            .is_none()
+        {
+            let reserved = native_render_text("puml", "whatever");
+            assert!(reserved.contains("\"frontend\":\"plantuml\""), "{reserved}");
+            assert!(
+                reserved.contains("\"code\":\"unsupported_frontend\""),
+                "{reserved}"
+            );
+            assert!(reserved.contains("\"line\":0,\"column\":0"), "{reserved}");
+        }
+        let available = graphviz::text2ir::default_registry()
+            .canonical_ids()
+            .join(", ");
+        let unknown = native_render_text("nope", "x");
         assert!(
-            reserved.contains("\"code\":\"unsupported_frontend\""),
-            "{reserved}"
+            unknown.contains(&format!("available: {available}")),
+            "{unknown}"
         );
-        assert!(reserved.contains("\"line\":0,\"column\":0"), "{reserved}");
 
         let malformed = native_render_text("dot", "digraph { a -> }");
         assert!(malformed.contains("\"frontend\":\"dot\""), "{malformed}");

@@ -47,3 +47,62 @@ pub use textusm::{
     register_textusm_frontend, render_diagram_module_svg as render_textusm_module_svg,
     render_preview_svg as render_textusm_preview_svg,
 };
+
+use drawing_ir::{FrontendError, Module};
+
+/// Canonical ids of the external frontends compiled into this build, sorted.
+pub fn compiled_external_frontend_ids() -> Vec<&'static str> {
+    let mut ids: Vec<&'static str> = Vec::new();
+    #[cfg(feature = "text-d2")]
+    ids.extend(std::iter::once(d2::FRONTEND_ID));
+    #[cfg(feature = "text-mermaid")]
+    ids.extend(std::iter::once(mermaid::FRONTEND_ID));
+    #[cfg(feature = "text-paperdraw")]
+    ids.extend(std::iter::once(paperdraw::FRONTEND_ID));
+    #[cfg(feature = "text-penrose")]
+    ids.extend(std::iter::once(penrose::FRONTEND_ID));
+    #[cfg(feature = "text-plantuml")]
+    ids.extend(std::iter::once(plantuml::FRONTEND_ID));
+    #[cfg(feature = "text-textusm")]
+    ids.extend(std::iter::once(textusm::FRONTEND_ID));
+    ids.sort_unstable();
+    ids
+}
+
+fn apply_inline_svg(svg: String, inline_svg: bool) -> String {
+    if inline_svg
+        && let Some(rest) = svg.strip_prefix("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
+    {
+        return rest.to_string();
+    }
+    svg
+}
+
+/// Render a parsed, verified external-frontend `Module` to SVG through that
+/// frontend's shared DrawIR materializer/renderer.
+///
+/// Returns `None` when `frontend_id` is not a compiled external frontend so
+/// the facade can fall back to the generic `draw.*` module renderer for
+/// caller-provided (custom registry) frontends.
+pub fn render_module_svg(
+    frontend_id: &str,
+    module: &Module,
+    inline_svg: bool,
+) -> Option<Result<String, FrontendError>> {
+    let rendered = match frontend_id {
+        #[cfg(feature = "text-d2")]
+        "d2" => d2::render_diagram_module_svg(module),
+        #[cfg(feature = "text-mermaid")]
+        "mermaid" => mermaid::render_preview_svg(module),
+        #[cfg(feature = "text-paperdraw")]
+        "paperdraw" => paperdraw::render_paperdraw_svg(module),
+        #[cfg(feature = "text-penrose")]
+        "penrose" => penrose::render_penrose_module_svg(module),
+        #[cfg(feature = "text-plantuml")]
+        "plantuml" => plantuml::render_diagram_module_svg(module),
+        #[cfg(feature = "text-textusm")]
+        "textusm" => textusm::render_preview_svg(module),
+        _ => return None,
+    };
+    Some(rendered.map(|svg| apply_inline_svg(svg, inline_svg)))
+}

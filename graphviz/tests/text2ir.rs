@@ -19,6 +19,38 @@ use std::collections::BTreeMap;
 
 const MINIMAL: &str = "digraph G { a -> b }";
 
+fn expected_builtin_ids() -> Vec<&'static str> {
+    let mut ids: Vec<&'static str> = Vec::new();
+    ids.extend(std::iter::once("dot"));
+    #[cfg(feature = "text-d2")]
+    ids.extend(std::iter::once("d2"));
+    #[cfg(feature = "text-mermaid")]
+    ids.extend(std::iter::once("mermaid"));
+    #[cfg(feature = "text-paperdraw")]
+    ids.extend(std::iter::once("paperdraw"));
+    #[cfg(feature = "text-penrose")]
+    ids.extend(std::iter::once("penrose"));
+    #[cfg(feature = "text-plantuml")]
+    ids.extend(std::iter::once("plantuml"));
+    #[cfg(feature = "text-textusm")]
+    ids.extend(std::iter::once("textusm"));
+    ids.sort_unstable();
+    ids
+}
+
+#[allow(clippy::match_like_matches_macro)]
+fn frontend_compiled(canonical: &str) -> bool {
+    match canonical {
+        "d2" => cfg!(feature = "text-d2"),
+        "mermaid" => cfg!(feature = "text-mermaid"),
+        "paperdraw" => cfg!(feature = "text-paperdraw"),
+        "penrose" => cfg!(feature = "text-penrose"),
+        "plantuml" => cfg!(feature = "text-plantuml"),
+        "textusm" => cfg!(feature = "text-textusm"),
+        _ => false,
+    }
+}
+
 fn vd(entries: Vec<(&str, Attr)>) -> Attr {
     let mut map = BTreeMap::new();
     for (key, value) in entries {
@@ -141,7 +173,7 @@ fn registry_with_mock() -> FrontendRegistry {
 fn default_registry_registers_dot_and_aliases() {
     let mut registry = FrontendRegistry::new();
     register_builtin_frontends(&mut registry).expect("builtin registration");
-    assert_eq!(registry.canonical_ids(), vec!["dot"]);
+    assert_eq!(registry.canonical_ids(), expected_builtin_ids());
     assert_eq!(
         resolve_frontend(&registry, "dot").map(|f| f.id()),
         Some("dot")
@@ -157,8 +189,8 @@ fn default_registry_registers_dot_and_aliases() {
     assert!(resolve_frontend(&registry, "nope").is_none());
 
     let default = default_registry();
-    assert_eq!(default.canonical_ids(), vec!["dot"]);
-    assert_eq!(default.len(), 1);
+    assert_eq!(default.canonical_ids(), expected_builtin_ids());
+    assert_eq!(default.len(), expected_builtin_ids().len());
 }
 
 #[test]
@@ -189,7 +221,10 @@ fn fence_extraction_handles_info_body_prose_and_errors() {
 #[test]
 fn mock_frontend_parses_verifies_serializes_and_renders_svg() {
     let registry = registry_with_mock();
-    assert_eq!(registry.canonical_ids(), vec!["diamond", "dot"]);
+    let mut expected_ids = expected_builtin_ids();
+    expected_ids.push("diamond");
+    expected_ids.sort_unstable();
+    assert_eq!(registry.canonical_ids(), expected_ids);
 
     let options = Text2IrOptions::default();
     let module =
@@ -326,31 +361,36 @@ fn dot_facade_drawir_backend_route_and_inline() {
 #[test]
 fn unknown_and_reserved_frontends_return_structured_errors() {
     let options = Text2IrOptions::default();
+    let available = format!("available: {}", expected_builtin_ids().join(", "));
     let err = render_text("does-not-exist", "x", &options).expect_err("unknown");
     assert_eq!(err.code, ERROR_UNKNOWN_FRONTEND);
     assert_eq!(err.frontend, "does-not-exist");
     assert!(err.span.is_none());
-    assert!(
-        err.message.contains("available: dot"),
-        "message: {}",
-        err.message
-    );
+    assert!(err.message.contains(&available), "message: {}", err.message);
 
     let err = parse_text("", MINIMAL, &options).expect_err("empty frontend");
     assert_eq!(err.code, ERROR_UNKNOWN_FRONTEND);
     assert_eq!(err.frontend, "");
     assert!(err.message.contains("must not be empty"));
+    assert!(err.message.contains(&available), "message: {}", err.message);
 
     for (canonical, aliases) in RESERVED_FRONTEND_ALIASES {
         for alias in std::iter::once(canonical).chain(aliases.iter()) {
             let expected_frontend = reserved_frontend_canonical(alias).expect("reserved canonical");
             assert_eq!(expected_frontend, *canonical);
+            if frontend_compiled(canonical) {
+                let default = default_registry();
+                let resolved = resolve_frontend(&default, alias)
+                    .unwrap_or_else(|| panic!("compiled alias {alias} must resolve"));
+                assert_eq!(resolved.id(), *canonical, "{alias}");
+                continue;
+            }
             let err = render_text(alias, "whatever", &options).expect_err("reserved");
             assert_eq!(err.code, ERROR_UNSUPPORTED_FRONTEND, "{alias}: {err:?}");
             assert_eq!(err.frontend, expected_frontend, "{alias}");
             assert!(err.span.is_none());
             assert!(err.message.contains("not compiled"), "{}", err.message);
-            assert!(err.message.contains("available: dot"), "{}", err.message);
+            assert!(err.message.contains(&available), "{}", err.message);
 
             let fenced = format!("```{canonical}\nwhatever\n```");
             let err = parse_text("dot", &fenced, &options).expect_err("reserved fence");
@@ -359,8 +399,258 @@ fn unknown_and_reserved_frontends_return_structured_errors() {
         }
     }
     assert_eq!(reserved_frontend_canonical("PUML"), Some("plantuml"));
+    assert_eq!(reserved_frontend_canonical("MMD"), Some("mermaid"));
+    assert_eq!(reserved_frontend_canonical("d2lang"), Some("d2"));
+    assert_eq!(reserved_frontend_canonical("Pdraw"), Some("paperdraw"));
+    assert_eq!(reserved_frontend_canonical("pen"), Some("penrose"));
+    assert_eq!(reserved_frontend_canonical("usm"), Some("textusm"));
     assert_eq!(reserved_frontend_canonical(" GraphViz "), None);
     assert_eq!(reserved_frontend_canonical("unknown"), None);
+}
+
+#[cfg(any(
+    feature = "text-plantuml",
+    feature = "text-mermaid",
+    feature = "text-d2",
+    feature = "text-paperdraw",
+    feature = "text-penrose",
+    feature = "text-textusm"
+))]
+const MERMAID_SOURCE: &str = "flowchart TD\n    A[Start] --> B{Decide}\n    B --> C[Done]\n";
+#[cfg(any(
+    feature = "text-plantuml",
+    feature = "text-mermaid",
+    feature = "text-d2",
+    feature = "text-paperdraw",
+    feature = "text-penrose",
+    feature = "text-textusm"
+))]
+const PLANTUML_SOURCE: &str =
+    "@startuml\nclass Animal\nclass Dog\nAnimal <|-- Dog : inherits\n@enduml\n";
+#[cfg(any(
+    feature = "text-plantuml",
+    feature = "text-mermaid",
+    feature = "text-d2",
+    feature = "text-paperdraw",
+    feature = "text-penrose",
+    feature = "text-textusm"
+))]
+const D2_SOURCE: &str = "direction: right\na: Alpha -> b: Beta\n";
+#[cfg(any(
+    feature = "text-plantuml",
+    feature = "text-mermaid",
+    feature = "text-d2",
+    feature = "text-paperdraw",
+    feature = "text-penrose",
+    feature = "text-textusm"
+))]
+const PAPERDRAW_SOURCE: &str = include_str!("fixtures/paperdraw/plan.json");
+#[cfg(any(
+    feature = "text-plantuml",
+    feature = "text-mermaid",
+    feature = "text-d2",
+    feature = "text-paperdraw",
+    feature = "text-penrose",
+    feature = "text-textusm"
+))]
+const TEXTUSM_SOURCE: &str = "#userstorymap\n# title: Demo\nRoot\n    Child\n";
+#[cfg(any(
+    feature = "text-plantuml",
+    feature = "text-mermaid",
+    feature = "text-d2",
+    feature = "text-paperdraw",
+    feature = "text-penrose",
+    feature = "text-textusm"
+))]
+const PENROSE_SOURCE: &str = r####"--- domain ---
+type Set
+predicate Subset(Set, Set)
+--- substance ---
+Set A, B
+Subset(B, A)
+AutoLabel All
+--- style ---
+canvas {
+  width = 400
+  height = 400
+}
+forall Set x {
+  shape x.icon = Circle { }
+  shape x.text = Equation {
+    string : x.label
+    fontSize : "20px"
+  }
+}
+"####;
+
+#[cfg(any(
+    feature = "text-plantuml",
+    feature = "text-mermaid",
+    feature = "text-d2",
+    feature = "text-paperdraw",
+    feature = "text-penrose",
+    feature = "text-textusm"
+))]
+fn check_compiled_frontend(
+    registry: &FrontendRegistry,
+    canonical: &str,
+    aliases: &[&str],
+    source: &str,
+    malformed: &str,
+) {
+    let options = Text2IrOptions::default();
+    for alias in aliases {
+        let resolved = registry
+            .resolve(alias)
+            .unwrap_or_else(|| panic!("resolve {alias}"));
+        assert_eq!(resolved.id(), canonical, "alias {alias}");
+    }
+    let parsed = parse_text(aliases[0], source, &options)
+        .unwrap_or_else(|err| panic!("parse {canonical}: {err}"));
+    verify_module(&parsed).unwrap_or_else(|err| panic!("verify {canonical}: {err:?}"));
+
+    let rendered = render_text(aliases[0], source, &options)
+        .unwrap_or_else(|err| panic!("render {canonical}: {err}"));
+    assert_eq!(rendered.frontend, canonical);
+    assert!(
+        rendered
+            .svg
+            .starts_with("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg "),
+        "{canonical}: {}",
+        rendered.svg
+    );
+    assert!(
+        rendered.svg.contains("http://www.w3.org/2000/svg"),
+        "{canonical}: {}",
+        rendered.svg
+    );
+    assert!(rendered.svg.trim_end().ends_with("</svg>"), "{canonical}");
+    assert!(
+        !rendered.svg.contains("NaN") && !rendered.svg.contains("inf"),
+        "{canonical}"
+    );
+
+    for alias in &aliases[1..] {
+        let via_alias = render_text(alias, source, &options)
+            .unwrap_or_else(|err| panic!("render {canonical} alias {alias}: {err}"));
+        assert_eq!(via_alias.frontend, canonical);
+        assert_eq!(via_alias.svg, rendered.svg, "alias {alias}");
+    }
+
+    let fenced = format!("prose\n```{}\n{source}\n```\n", aliases[1]);
+    let fenced_rendered = render_text("", &fenced, &options)
+        .unwrap_or_else(|err| panic!("fenced {canonical}: {err}"));
+    assert_eq!(fenced_rendered.frontend, canonical);
+    assert_eq!(fenced_rendered.svg, rendered.svg);
+
+    let inline = render_text(aliases[0], source, &options.clone().with_inline_svg(true))
+        .unwrap_or_else(|err| panic!("inline {canonical}: {err}"));
+    assert!(
+        inline.svg.starts_with("<svg "),
+        "{canonical}: {}",
+        inline.svg
+    );
+    assert!(!inline.svg.starts_with("<?xml"), "{canonical}");
+
+    let repeat = render_text(aliases[0], source, &options).expect("repeat");
+    assert_eq!(repeat, rendered, "deterministic {canonical}");
+
+    let err = render_text(aliases[0], malformed, &options).expect_err("malformed input must fail");
+    assert_eq!(err.frontend, canonical);
+    assert_eq!(err.code, ERROR_PARSE, "{canonical}: {err:?}");
+    assert!(!err.message.is_empty(), "{canonical}");
+    let span = err
+        .span
+        .unwrap_or_else(|| panic!("{canonical}: missing span"));
+    assert!(span.line >= 1 && span.column >= 1, "{canonical}: {span:?}");
+}
+
+#[cfg(any(
+    feature = "text-plantuml",
+    feature = "text-mermaid",
+    feature = "text-d2",
+    feature = "text-paperdraw",
+    feature = "text-penrose",
+    feature = "text-textusm"
+))]
+#[test]
+fn compiled_frontends_register_route_render_and_report_errors() {
+    let registry = default_registry();
+    #[cfg(feature = "text-mermaid")]
+    {
+        check_compiled_frontend(
+            &registry,
+            "mermaid",
+            &["mermaid", "mmd", "MMD"],
+            MERMAID_SOURCE,
+            "bogus\nA --> B",
+        );
+    }
+    #[cfg(feature = "text-plantuml")]
+    {
+        check_compiled_frontend(
+            &registry,
+            "plantuml",
+            &["plantuml", "puml", "PUML"],
+            PLANTUML_SOURCE,
+            "@startbogus\nfoo\n@endbogus",
+        );
+    }
+    #[cfg(feature = "text-d2")]
+    {
+        check_compiled_frontend(
+            &registry,
+            "d2",
+            &["d2", "d2lang", "d2-lang", "D2Lang"],
+            D2_SOURCE,
+            "a: {\n",
+        );
+    }
+    #[cfg(feature = "text-paperdraw")]
+    {
+        check_compiled_frontend(
+            &registry,
+            "paperdraw",
+            &["paperdraw", "pdraw", "paper-draw", "PDRAW"],
+            PAPERDRAW_SOURCE,
+            "{\n  \"plan\": [1,\n}",
+        );
+    }
+    #[cfg(feature = "text-penrose")]
+    {
+        check_compiled_frontend(
+            &registry,
+            "penrose",
+            &["penrose", "pen", "penrose-dsl", "PEN"],
+            PENROSE_SOURCE,
+            "--- domain ---\ntype A\n--- substance ---\nA x\n",
+        );
+    }
+    #[cfg(feature = "text-textusm")]
+    {
+        check_compiled_frontend(
+            &registry,
+            "textusm",
+            &["textusm", "usm", "text-usm", "USM"],
+            TEXTUSM_SOURCE,
+            "#mindmap\nRoot\n  Child\n",
+        );
+    }
+}
+
+#[cfg(feature = "text-mermaid")]
+#[test]
+fn mermaid_render_stage_errors_are_structured_and_spanned() {
+    let options = Text2IrOptions::default();
+    let chart_only = "pie\n  \"A\" : 1\n  \"B\" : 2\n";
+    let err = render_text("mermaid", chart_only, &options).expect_err("chart-only render");
+    assert_eq!(err.frontend, "mermaid");
+    assert_eq!(err.code, graphviz::text2ir::ERROR_RENDER);
+    assert!(
+        err.message.contains("at least one diagram node"),
+        "{}",
+        err.message
+    );
 }
 
 #[test]

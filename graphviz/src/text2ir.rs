@@ -26,17 +26,22 @@
 //! backends share the same verified IR artifacts but are not byte-identical;
 //! default DOT output remains unchanged.
 //!
-//! Reserved external frontend names (`d2`, `mermaid`, `plantuml`/`puml`,
-//! `penrose`, `paperdraw`, `textusm`) are recognized by the fence router
-//! and return a structured `unsupported_frontend` error until a compiled
-//! adapter is registered.  No stub implementation is fabricated here.
+//! External frontend names (`d2`/`d2lang`, `mermaid`/`mmd`,
+//! `plantuml`/`puml`, `penrose`/`pen`/`penrose-dsl`,
+//! `paperdraw`/`pdraw`, `textusm`/`usm`) resolve to the compiled adapter for
+//! their opt-in Cargo feature and render through the frontend's shared
+//! DrawIR/SVG materializer (`frontends::render_module_svg`).  Recognized names
+//! whose feature is not compiled return a structured `unsupported_frontend`
+//! error; no stub implementation is fabricated here.
 //!
 //! Wasm size-budget path: in `wasm32` builds the default `render_text`
 //! convenience keeps the same facade contract (fences, alias/reserved
 //! routing, structured errors, byte-identical rich SVG for DOT) but routes
 //! DOT through the already-linked cgraph parser/layout/rich renderer instead
 //! of instantiating the full Drawing IR pipeline + DrawIR SVG renderer, which
-//! would blow the wasm size budget.  Native builds use the full
+//! would blow the wasm size budget.  When an external text feature is
+//! compiled in, wasm routes that frontend through the same shared renderer
+//! as native builds; the default wasm build remains dot-only.  Native builds use the full
 //! registry/IR-pipeline/DrawIR-backend facade; `render_text_with_registry`
 //! and `parse_text` remain the full custom-frontend APIs.
 
@@ -62,12 +67,12 @@ pub const DOT_FRONTEND: &str = "dot";
 /// registered in the registry; resolving one without a registered adapter
 /// fails with [`ERROR_UNSUPPORTED_FRONTEND`].
 pub const RESERVED_FRONTEND_ALIASES: &[(&str, &[&str])] = &[
-    ("d2", &["d2"]),
-    ("mermaid", &["mermaid"]),
+    ("d2", &["d2", "d2lang", "d2-lang"]),
+    ("mermaid", &["mermaid", "mmd"]),
     ("plantuml", &["plantuml", "puml"]),
-    ("penrose", &["penrose"]),
-    ("paperdraw", &["paperdraw"]),
-    ("textusm", &["textusm"]),
+    ("penrose", &["penrose", "pen", "penrose-dsl"]),
+    ("paperdraw", &["paperdraw", "pdraw", "paper-draw"]),
+    ("textusm", &["textusm", "usm", "text-usm"]),
 ];
 
 /// Error code: frontend name is unknown (not registered and not reserved).
@@ -220,9 +225,23 @@ pub struct RenderedText {
     pub svg: String,
 }
 
-/// Register the built-in frontends (currently `dot`) in `registry`.
+/// Register the built-in frontends in `registry`: `dot` plus every external
+/// frontend whose Cargo feature is compiled into this build.
 pub fn register_builtin_frontends(registry: &mut FrontendRegistry) -> Result<(), FrontendError> {
-    register_dot_frontend(registry)
+    register_dot_frontend(registry)?;
+    #[cfg(feature = "text-d2")]
+    crate::frontends::d2::register_d2(registry)?;
+    #[cfg(feature = "text-mermaid")]
+    crate::frontends::mermaid::register_mermaid_frontend(registry)?;
+    #[cfg(feature = "text-paperdraw")]
+    crate::frontends::paperdraw::register_paperdraw(registry)?;
+    #[cfg(feature = "text-penrose")]
+    crate::frontends::penrose::register_penrose(registry)?;
+    #[cfg(feature = "text-plantuml")]
+    crate::frontends::plantuml::register_plantuml(registry)?;
+    #[cfg(feature = "text-textusm")]
+    crate::frontends::textusm::register_textusm_frontend(registry)?;
+    Ok(())
 }
 
 /// Build the default registry with all built-in frontends registered.
@@ -444,6 +463,50 @@ fn map_pipeline_error(err: IrPipelineError, frontend: &str, line_offset: u32) ->
     }
 }
 
+fn map_render_frontend_error(err: FrontendError, frontend: &str, line_offset: u32) -> Text2IrError {
+    let error_frontend = if err.frontend.trim().is_empty() {
+        frontend.to_string()
+    } else {
+        err.frontend
+    };
+    Text2IrError {
+        frontend: error_frontend,
+        message: err.message,
+        span: adjust_span(err.span, line_offset),
+        code: ERROR_RENDER,
+    }
+}
+
+fn render_module_svg_by_frontend(
+    frontend_id: &str,
+    module: &Module,
+    inline_svg: bool,
+) -> Option<Result<String, FrontendError>> {
+    #[cfg(any(
+        feature = "text-plantuml",
+        feature = "text-mermaid",
+        feature = "text-d2",
+        feature = "text-paperdraw",
+        feature = "text-penrose",
+        feature = "text-textusm"
+    ))]
+    {
+        crate::frontends::render_module_svg(frontend_id, module, inline_svg)
+    }
+    #[cfg(not(any(
+        feature = "text-plantuml",
+        feature = "text-mermaid",
+        feature = "text-d2",
+        feature = "text-paperdraw",
+        feature = "text-penrose",
+        feature = "text-textusm"
+    )))]
+    {
+        let _ = (frontend_id, module, inline_svg);
+        None
+    }
+}
+
 /// Parse `source` with `frontend` using the built-in registry.
 pub fn parse_text(
     frontend: &str,
@@ -500,9 +563,84 @@ pub fn render_text(
     render_text_wasm(frontend, source, options)
 }
 
-#[cfg(any(target_family = "wasm", test))]
+#[cfg(all(
+    any(target_family = "wasm", test),
+    not(any(
+        feature = "text-plantuml",
+        feature = "text-mermaid",
+        feature = "text-d2",
+        feature = "text-paperdraw",
+        feature = "text-penrose",
+        feature = "text-textusm"
+    ))
+))]
 fn wasm_available_frontends() -> &'static str {
     "dot"
+}
+
+#[cfg(all(
+    any(target_family = "wasm", test),
+    any(
+        feature = "text-plantuml",
+        feature = "text-mermaid",
+        feature = "text-d2",
+        feature = "text-paperdraw",
+        feature = "text-penrose",
+        feature = "text-textusm"
+    )
+))]
+fn wasm_available_frontends() -> String {
+    let mut ids = vec!["dot"];
+    ids.extend(crate::frontends::compiled_external_frontend_ids());
+    ids.sort_unstable();
+    ids.join(", ")
+}
+
+#[cfg(all(
+    any(target_family = "wasm", test),
+    any(
+        feature = "text-plantuml",
+        feature = "text-mermaid",
+        feature = "text-d2",
+        feature = "text-paperdraw",
+        feature = "text-penrose",
+        feature = "text-textusm"
+    )
+))]
+fn render_text_wasm_compiled_external(
+    effective: &str,
+    body: &str,
+    options: &Text2IrOptions,
+    line_offset: u32,
+) -> Option<Result<RenderedText, Text2IrError>> {
+    let registry = default_registry();
+    let frontend = registry.resolve(effective)?;
+    let canonical = frontend.id().to_string();
+    if canonical == DOT_FRONTEND {
+        return None;
+    }
+    let result = registry
+        .parse(&canonical, body, &options.frontend_options)
+        .map_err(|err| map_frontend_error(err, &canonical, line_offset))
+        .and_then(|module| {
+            match crate::frontends::render_module_svg(&canonical, &module, options.inline_svg) {
+                Some(Ok(svg)) => Ok(svg),
+                Some(Err(err)) => Err(map_render_frontend_error(err, &canonical, line_offset)),
+                None => Err(Text2IrError::new(
+                    &canonical,
+                    ERROR_UNSUPPORTED_FRONTEND,
+                    format!(
+                        "frontend '{canonical}' has no shared wasm renderer in this build; available: {}",
+                        wasm_available_frontends()
+                    ),
+                )),
+            }
+        })
+        .map(|svg| RenderedText {
+            frontend: canonical,
+            svg,
+        });
+    Some(result)
 }
 
 #[cfg(any(target_family = "wasm", test))]
@@ -540,6 +678,19 @@ fn render_text_wasm(
         || effective.eq_ignore_ascii_case("graphviz")
         || effective.eq_ignore_ascii_case("gv");
     if !is_dot {
+        #[cfg(any(
+            feature = "text-plantuml",
+            feature = "text-mermaid",
+            feature = "text-d2",
+            feature = "text-paperdraw",
+            feature = "text-penrose",
+            feature = "text-textusm"
+        ))]
+        if let Some(result) =
+            render_text_wasm_compiled_external(effective, body, options, line_offset)
+        {
+            return result;
+        }
         if let Some(canonical) = reserved_frontend_canonical(effective) {
             return Err(Text2IrError::new(
                 canonical,
@@ -670,8 +821,14 @@ pub fn render_text_with_registry(
             &options.frontend_options,
         )
         .map_err(|err| map_frontend_error(err, &prepared.canonical, prepared.line_offset))?;
-    let svg = render_drawir_module(&module, options.inline_svg)
-        .map_err(|err| map_pipeline_error(err, &prepared.canonical, prepared.line_offset))?;
+    let svg = match render_module_svg_by_frontend(&prepared.canonical, &module, options.inline_svg)
+    {
+        Some(result) => result.map_err(|err| {
+            map_render_frontend_error(err, &prepared.canonical, prepared.line_offset)
+        })?,
+        None => render_drawir_module(&module, options.inline_svg)
+            .map_err(|err| map_pipeline_error(err, &prepared.canonical, prepared.line_offset))?,
+    };
     Ok(RenderedText {
         frontend: prepared.canonical,
         svg,
@@ -704,12 +861,31 @@ mod tests {
             native
         );
 
-        let reserved = render_text_wasm("puml", "x", &options).expect_err("reserved");
-        assert_eq!(reserved.code, ERROR_UNSUPPORTED_FRONTEND);
-        assert_eq!(reserved.frontend, "plantuml");
+        #[cfg(not(feature = "text-plantuml"))]
+        {
+            let reserved = render_text_wasm("puml", "x", &options).expect_err("reserved");
+            assert_eq!(reserved.code, ERROR_UNSUPPORTED_FRONTEND);
+            assert_eq!(reserved.frontend, "plantuml");
+        }
+        let mut ids: Vec<&str> = Vec::new();
+        ids.extend(std::iter::once("dot"));
+        #[cfg(feature = "text-d2")]
+        ids.extend(std::iter::once("d2"));
+        #[cfg(feature = "text-mermaid")]
+        ids.extend(std::iter::once("mermaid"));
+        #[cfg(feature = "text-paperdraw")]
+        ids.extend(std::iter::once("paperdraw"));
+        #[cfg(feature = "text-penrose")]
+        ids.extend(std::iter::once("penrose"));
+        #[cfg(feature = "text-plantuml")]
+        ids.extend(std::iter::once("plantuml"));
+        #[cfg(feature = "text-textusm")]
+        ids.extend(std::iter::once("textusm"));
+        ids.sort_unstable();
+        let available = format!("available: {}", ids.join(", "));
         let unknown = render_text_wasm("nope", "x", &options).expect_err("unknown");
         assert_eq!(unknown.code, ERROR_UNKNOWN_FRONTEND);
-        assert!(unknown.message.contains("available: dot"));
+        assert!(unknown.message.contains(&available), "{}", unknown.message);
 
         let malformed = "intro\n```dot\ndigraph { a -> }\n```\n";
         let err = render_text_wasm("dot", malformed, &options).expect_err("malformed");
@@ -723,5 +899,79 @@ mod tests {
         )
         .expect_err("drawir unavailable in wasm");
         assert_eq!(drawir.code, ERROR_PIPELINE);
+    }
+
+    #[test]
+    fn wasm_render_path_routes_compiled_external_frontends() {
+        let options = Text2IrOptions::default();
+        assert_eq!(options.engine, "dot");
+        #[cfg(feature = "text-mermaid")]
+        {
+            let src = "flowchart TD\n    A[Start] --> B[Done]\n";
+            let wasm = render_text_wasm("mmd", src, &options).expect("wasm mermaid");
+            let native = render_text("mmd", src, &options).expect("native mermaid");
+            assert_eq!(wasm, native);
+            assert_eq!(wasm.frontend, "mermaid");
+        }
+        #[cfg(feature = "text-plantuml")]
+        {
+            let src = "@startuml\nclass A\n@enduml\n";
+            let wasm = render_text_wasm("puml", src, &options).expect("wasm plantuml");
+            let native = render_text("puml", src, &options).expect("native plantuml");
+            assert_eq!(wasm, native);
+            assert_eq!(wasm.frontend, "plantuml");
+        }
+        #[cfg(feature = "text-d2")]
+        {
+            let src = "a -> b\n";
+            let wasm = render_text_wasm("d2lang", src, &options).expect("wasm d2");
+            let native = render_text("d2lang", src, &options).expect("native d2");
+            assert_eq!(wasm, native);
+            assert_eq!(wasm.frontend, "d2");
+        }
+        #[cfg(feature = "text-paperdraw")]
+        {
+            let src = include_str!("../tests/fixtures/paperdraw/plan.json");
+            let wasm = render_text_wasm("pdraw", src, &options).expect("wasm paperdraw");
+            let native = render_text("pdraw", src, &options).expect("native paperdraw");
+            assert_eq!(wasm, native);
+            assert_eq!(wasm.frontend, "paperdraw");
+        }
+        #[cfg(feature = "text-penrose")]
+        {
+            let src = concat!(
+                "--- domain ---\n",
+                "type Set\n",
+                "predicate Subset(Set, Set)\n",
+                "--- substance ---\n",
+                "Set A, B\n",
+                "Subset(B, A)\n",
+                "AutoLabel All\n",
+                "--- style ---\n",
+                "canvas {\n",
+                "  width = 400\n",
+                "  height = 400\n",
+                "}\n",
+                "forall Set x {\n",
+                "  shape x.icon = Circle { }\n",
+                "  shape x.text = Equation {\n",
+                "    string : x.label\n",
+                "    fontSize : \"20px\"\n",
+                "  }\n",
+                "}\n",
+            );
+            let wasm = render_text_wasm("pen", src, &options).expect("wasm penrose");
+            let native = render_text("pen", src, &options).expect("native penrose");
+            assert_eq!(wasm, native);
+            assert_eq!(wasm.frontend, "penrose");
+        }
+        #[cfg(feature = "text-textusm")]
+        {
+            let src = "#userstorymap\n# title: Demo\nRoot\n    Child\n";
+            let wasm = render_text_wasm("usm", src, &options).expect("wasm textusm");
+            let native = render_text("usm", src, &options).expect("native textusm");
+            assert_eq!(wasm, native);
+            assert_eq!(wasm.frontend, "textusm");
+        }
     }
 }
