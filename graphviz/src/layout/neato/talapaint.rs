@@ -131,7 +131,7 @@ pub(crate) fn invisible_label(g: &Graph, id: usize) -> bool {
 }
 
 fn has_non_body_visuals(g: &Graph, id: usize) -> bool {
-    for attr in ["image", "href", "URL", "tooltip"] {
+    for attr in ["image", "icon", "avatar", "href", "URL", "tooltip"] {
         if g.node_attr(id, attr).is_some_and(|v| !v.is_empty()) {
             return true;
         }
@@ -231,6 +231,18 @@ fn solid_rgba(raw: Option<&str>) -> Option<(u8, u8, u8)> {
         "blue" => Some((0, 0, 255)),
         "gray" | "grey" => Some((128, 128, 128)),
         "lightgray" | "lightgrey" => Some((211, 211, 211)),
+        "darkgray" | "darkgrey" => Some((169, 169, 169)),
+        "silver" => Some((192, 192, 192)),
+        "yellow" => Some((255, 255, 0)),
+        "orange" => Some((255, 165, 0)),
+        "purple" => Some((128, 0, 128)),
+        "navy" => Some((0, 0, 128)),
+        "teal" => Some((0, 128, 128)),
+        "lime" => Some((0, 255, 0)),
+        "aqua" | "cyan" => Some((0, 255, 255)),
+        "maroon" => Some((128, 0, 0)),
+        "olive" => Some((128, 128, 0)),
+        "fuchsia" | "magenta" => Some((255, 0, 255)),
         _ => None,
     };
     named
@@ -254,6 +266,77 @@ pub(crate) fn matching_background(g: &Graph, id: usize) -> bool {
         return false;
     };
     bg == fill
+}
+
+/// Edge visibility from `style=invis`, transparent `color` or `opacity=0`.
+pub(crate) fn edge_visible(g: &Graph, ei: usize) -> bool {
+    let Some(e) = g.edges.get(ei) else {
+        return false;
+    };
+    if e.attrs.get("style").is_some_and(|s| {
+        s.split(',').any(|p| {
+            matches!(
+                p.trim().to_ascii_lowercase().as_str(),
+                "invis" | "invisible" | "hidden"
+            )
+        })
+    }) {
+        return false;
+    }
+    if let Some(op) = e
+        .attrs
+        .get("opacity")
+        .and_then(|s| s.trim().parse::<f64>().ok())
+    {
+        if op <= 0.0 {
+            return false;
+        }
+    }
+    let (_, high) = alpha_range(e.attrs.get("color"));
+    high > 0
+}
+
+/// Label visibility from `fontcolor` alpha and `style=invis`.
+pub(crate) fn edge_label_visible(g: &Graph, ei: usize) -> bool {
+    let Some(e) = g.edges.get(ei) else {
+        return false;
+    };
+    if e.attrs.get("style").is_some_and(|s| {
+        s.split(',').any(|p| {
+            matches!(
+                p.trim().to_ascii_lowercase().as_str(),
+                "invis" | "invisible" | "hidden"
+            )
+        })
+    }) {
+        return false;
+    }
+    let (_, high) = alpha_range(e.attrs.get("fontcolor"));
+    high > 0
+}
+
+/// Cluster/frame visibility from subgraph paint attributes.
+#[allow(dead_code)]
+pub(crate) fn cluster_visible(g: &Graph, path: &[usize]) -> bool {
+    let get = |name: &str| {
+        g.attr(path, AttrCat::Graph, name)
+            .or_else(|| g.subgraph(path).attrs.own.get(name))
+    };
+    if let Some(style) = get("style") {
+        if style.split(',').any(|p| {
+            matches!(
+                p.trim().to_ascii_lowercase().as_str(),
+                "invis" | "invisible" | "hidden"
+            )
+        }) {
+            return false;
+        }
+    }
+    let (_, color_hi) = alpha_range(get("color"));
+    let (_, fill_hi) = alpha_range(get("fillcolor"));
+    let (_, font_hi) = alpha_range(get("fontcolor"));
+    let has_label = get("label").is_some_and(|v| !v.trim().is_empty());
+    color_hi > 0 || fill_hi > 0 || (has_label && font_hi > 0)
 }
 
 /// Visibility reads paint in the context of one measured graph.

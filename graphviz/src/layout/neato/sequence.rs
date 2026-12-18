@@ -97,6 +97,104 @@ fn node_bool(g: &Graph, id: usize, names: &[&str]) -> bool {
     node_attr(g, id, names).is_some_and(crate::common::map_bool)
 }
 
+fn order_key(raw: Option<&str>) -> Option<usize> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    raw.parse::<i64>()
+        .ok()
+        .filter(|v| *v >= 0)
+        .map(|v| v as usize)
+        .or_else(|| {
+            crate::common::strconv::c_strtol(raw)
+                .filter(|v| *v >= 0)
+                .map(|v| v as usize)
+        })
+}
+
+fn wrap_text_lines(text: &str, max_chars: usize) -> Vec<String> {
+    let max_chars = max_chars.max(1);
+    let mut out = Vec::new();
+    let text = text
+        .replace("\\n", "\n")
+        .replace("\\l", "\n")
+        .replace("\\r", "\n");
+    for para in text.split('\n') {
+        if para.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        for word in para.split_whitespace() {
+            if word.chars().count() > max_chars {
+                if !line.is_empty() {
+                    out.push(std::mem::take(&mut line));
+                }
+                let mut cur = String::new();
+                for ch in word.chars() {
+                    cur.push(ch);
+                    if cur.chars().count() >= max_chars {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                }
+                line = cur;
+                continue;
+            }
+            let extra = if line.is_empty() { 0 } else { 1 };
+            if line.chars().count() + extra + word.chars().count() > max_chars {
+                out.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        if !line.is_empty() {
+            out.push(line);
+        }
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
+fn wrap_entity_text(
+    g: &Graph,
+    explicit_wrap: bool,
+    explicit_width: Option<&str>,
+    raw: &str,
+) -> Option<Vec<String>> {
+    let global_wrap = ["sequence-wrap", "wrap"].iter().any(|name| {
+        g.attr(&[], AttrCat::Graph, name)
+            .is_some_and(crate::common::map_bool)
+    });
+    let global_width = [
+        "sequence-wrap-width",
+        "wrap-width",
+        "sequence-width",
+        "max-width",
+    ]
+    .iter()
+    .find_map(|name| {
+        g.attr(&[], AttrCat::Graph, name)
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+    });
+    let width = explicit_width
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .or(global_width);
+    if raw.is_empty() || (!explicit_wrap && width.is_none() && !global_wrap) {
+        return None;
+    }
+    let px = width.unwrap_or(24.0 * 7.0);
+    let max_chars = ((px / 7.0).floor() as usize).max(1);
+    let lines = wrap_text_lines(raw, max_chars);
+    (lines.len() > 1 || lines.join(" ") != raw).then_some(lines)
+}
+
 fn edge_bool(g: &Graph, ei: usize, names: &[&str]) -> bool {
     edge_attr(g, ei, names).is_some_and(crate::common::map_bool)
 }
@@ -201,6 +299,7 @@ struct NoteSpec {
     slot: usize,
     side_left: bool,
     side_right: bool,
+    wrapped: Option<Vec<String>>,
 }
 
 struct SpanSpec {
@@ -227,6 +326,7 @@ struct PlacedSpan {
     bottom: f64,
 }
 
+#[derive(Clone)]
 struct Msg {
     ei: usize,
     src_node: usize,
@@ -238,6 +338,7 @@ struct Msg {
     has_label: bool,
     src_span_w: f64,
     dst_span_w: f64,
+    wrapped: Option<Vec<String>>,
 }
 
 struct Route {
@@ -350,6 +451,27 @@ pub(crate) fn sequence_solve(
             Role::Span => span_ids.push(id),
         }
     }
+    let order_names = [
+        "source-line",
+        "source-line-number",
+        "sequence-line",
+        "sequence-order",
+        "source-order",
+        "order",
+    ];
+    if actor_ids
+        .iter()
+        .any(|&id| order_key(node_attr(g, id, &order_names)).is_some())
+    {
+        let orig = actor_ids;
+        let mut order: Vec<(usize, usize)> = orig
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| (order_key(node_attr(g, id, &order_names)).unwrap_or(i), i))
+            .collect();
+        order.sort_by_key(|&(k, i)| (k, i));
+        actor_ids = order.into_iter().map(|(_, i)| orig[i]).collect();
+    }
     let n = actor_ids.len();
     if n == 0 {
         return Ok(());
@@ -363,10 +485,40 @@ pub(crate) fn sequence_solve(
     let mut w = Vec::with_capacity(n);
     let mut h = Vec::with_capacity(n);
     let mut max_h = 0.0f64;
+    let mut actor_wrapped: HashMap<usize, Vec<String>> = HashMap::new();
+    let mut actor_icons: HashMap<usize, (f64, f64)> = HashMap::new();
     for &id in &actor_ids {
         let dims = &tables.nodes[id].dims;
-        let aw = dims.width.max(MIN_ACTOR_WIDTH);
-        let ah = dims.height;
+        let mut aw = dims.width.max(MIN_ACTOR_WIDTH);
+        let mut ah = dims.height;
+        let raw_label = g.node(id).attrs.get("label").unwrap_or("");
+        let wrap_width = node_attr(g, id, &["wrap-width", "sequence-wrap-width"]);
+        if let Some(lines) = wrap_entity_text(
+            g,
+            node_bool(g, id, &["wrap", "sequence-wrap"]),
+            wrap_width,
+            raw_label,
+        ) {
+            let max_line = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            aw = (max_line as f64 * 7.0 + 2.0 * LABEL_PADDING).max(MIN_ACTOR_WIDTH);
+            ah = ah.max(lines.len() as f64 * 16.0 + 2.0 * LABEL_PADDING);
+            actor_wrapped.insert(id, lines);
+        }
+        let has_icon = ["icon", "image", "avatar"]
+            .iter()
+            .any(|name| g.node_attr(id, name).is_some_and(|v| !v.trim().is_empty()));
+        if has_icon {
+            let parse_dim = |name: &str| {
+                g.node_attr(id, name)
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .filter(|v| v.is_finite() && *v > 0.0)
+            };
+            let iw = parse_dim("icon-width").unwrap_or(28.0);
+            let ih = parse_dim("icon-height").unwrap_or(28.0);
+            aw = aw.max(iw);
+            ah = ah.max(ih + 8.0);
+            actor_icons.insert(id, (iw, ih));
+        }
         w.push(aw);
         h.push(ah);
         max_h = max_h.max(ah);
@@ -426,8 +578,25 @@ pub(crate) fn sequence_solve(
             continue;
         };
         let label = tables.edge_labels.get(ei).and_then(|r| r.label.as_ref());
-        let (lw, lh) = label.map(|l| l.dimen).unwrap_or((0.0, 0.0));
+        let (orig_lw, orig_lh) = label.map(|l| l.dimen).unwrap_or((0.0, 0.0));
         let has_label = label.is_some_and(|l| !l.text.is_empty());
+        let mut lw = orig_lw;
+        let mut lh = orig_lh;
+        let mut wrapped = None;
+        if let Some(lbl) = label.filter(|l| !l.text.is_empty()) {
+            let wraw = edge_attr(g, ei, &["wrap-width", "sequence-wrap-width"]);
+            if let Some(lines) = wrap_entity_text(
+                g,
+                edge_bool(g, ei, &["wrap", "sequence-wrap"]),
+                wraw,
+                &lbl.text,
+            ) {
+                let max_line = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+                lw = max_line as f64 * 7.0 + 2.0 * LABEL_PADDING;
+                lh = lines.len() as f64 * 16.0 + 2.0 * LABEL_PADDING;
+                wrapped = Some(lines);
+            }
+        }
         msgs.push(Msg {
             ei,
             src_node: e.tail,
@@ -439,7 +608,21 @@ pub(crate) fn sequence_solve(
             has_label,
             src_span_w: span_width.get(&e.tail).copied().unwrap_or(0.0),
             dst_span_w: span_width.get(&e.head).copied().unwrap_or(0.0),
+            wrapped,
         });
+    }
+    if msgs
+        .iter()
+        .any(|m| order_key(edge_attr(g, m.ei, &order_names)).is_some())
+    {
+        let orig = msgs;
+        let mut order: Vec<(usize, usize)> = orig
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (order_key(edge_attr(g, m.ei, &order_names)).unwrap_or(i), i))
+            .collect();
+        order.sort_by_key(|&(k, i)| (k, i));
+        msgs = order.into_iter().map(|(_, i)| orig[i].clone()).collect();
     }
 
     let mut steps = vec![0.0f64; n.saturating_sub(1)];
@@ -502,6 +685,21 @@ pub(crate) fn sequence_solve(
         let side = node_attr(g, id, &["sequence-side", "sequence-note-side"])
             .unwrap_or("")
             .to_ascii_lowercase();
+        let raw_label = g.node(id).attrs.get("label").unwrap_or("");
+        let wrap_width = node_attr(g, id, &["wrap-width", "sequence-wrap-width"]);
+        let mut nw = nw;
+        let mut nh = nh;
+        let wrapped = wrap_entity_text(
+            g,
+            node_bool(g, id, &["wrap", "sequence-wrap"]),
+            wrap_width,
+            raw_label,
+        );
+        if let Some(lines) = wrapped.as_ref() {
+            let max_line = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            nw = (max_line as f64 * 7.0 + 2.0 * LABEL_PADDING).max(60.0);
+            nh = (lines.len() as f64 * 16.0 + 2.0 * LABEL_PADDING).max(30.0);
+        }
         note_specs.push(NoteSpec {
             id,
             lane,
@@ -510,6 +708,7 @@ pub(crate) fn sequence_solve(
             slot,
             side_left: side == "left",
             side_right: side == "right",
+            wrapped,
         });
     }
 
@@ -840,36 +1039,47 @@ pub(crate) fn sequence_solve(
         let gv_x = cx[r] - mid_x;
         let header_bottom = mid_y - max_h;
         let life_bottom = mid_y - content_max_y;
-        node_attr_updates.push((
-            id,
-            vec![
-                ("sequence-role-resolved", "actor".to_string()),
-                ("sequence-lane-index", r.to_string()),
-                ("sequence-lifeline-x", num(gv_x)),
-                ("sequence-lifeline-y0", num(header_bottom)),
-                ("sequence-lifeline-y1", num(life_bottom)),
-                ("sequence-lifeline-top", num(header_bottom)),
-                ("sequence-lifeline-bottom", num(life_bottom)),
-                ("sequence-life-top", num(header_bottom)),
-                ("sequence-life-bottom", num(life_bottom)),
-            ],
-        ));
+        let mut attrs = vec![
+            ("sequence-role-resolved", "actor".to_string()),
+            ("sequence-lane-index", r.to_string()),
+            ("sequence-lifeline-x", num(gv_x)),
+            ("sequence-lifeline-y0", num(header_bottom)),
+            ("sequence-lifeline-y1", num(life_bottom)),
+            ("sequence-lifeline-top", num(header_bottom)),
+            ("sequence-lifeline-bottom", num(life_bottom)),
+            ("sequence-life-top", num(header_bottom)),
+            ("sequence-life-bottom", num(life_bottom)),
+        ];
+        if let Some(lines) = actor_wrapped.get(&id) {
+            attrs.push(("sequence-wrapped-label", lines.join("\\n")));
+            attrs.push(("sequence-label-lines", lines.len().to_string()));
+        }
+        if let Some((iw, ih)) = actor_icons.get(&id) {
+            attrs.push(("sequence-icon-width", num(*iw)));
+            attrs.push(("sequence-icon-height", num(*ih)));
+            attrs.push(("sequence-icon-reserved", "true".to_string()));
+        }
+        node_attr_updates.push((id, attrs));
     }
     for note in &placed_notes {
         let a = to_gv((note.x - note.w / 2.0, note.y + note.h / 2.0));
         let b = to_gv((note.x + note.w / 2.0, note.y - note.h / 2.0));
-        node_attr_updates.push((
-            note.id,
-            vec![
-                ("sequence-role-resolved", "note".to_string()),
-                ("sequence-note-x", num((a.0 + b.0) / 2.0)),
-                ("sequence-note-y", num((a.1 + b.1) / 2.0)),
-                ("sequence-note-x0", num(a.0.min(b.0))),
-                ("sequence-note-x1", num(a.0.max(b.0))),
-                ("sequence-note-y0", num(a.1.min(b.1))),
-                ("sequence-note-y1", num(a.1.max(b.1))),
-            ],
-        ));
+        let mut attrs = vec![
+            ("sequence-role-resolved", "note".to_string()),
+            ("sequence-note-x", num((a.0 + b.0) / 2.0)),
+            ("sequence-note-y", num((a.1 + b.1) / 2.0)),
+            ("sequence-note-x0", num(a.0.min(b.0))),
+            ("sequence-note-x1", num(a.0.max(b.0))),
+            ("sequence-note-y0", num(a.1.min(b.1))),
+            ("sequence-note-y1", num(a.1.max(b.1))),
+        ];
+        if let Some(spec) = note_specs.iter().find(|s| s.id == note.id)
+            && let Some(lines) = spec.wrapped.as_ref()
+        {
+            attrs.push(("sequence-wrapped-label", lines.join("\\n")));
+            attrs.push(("sequence-label-lines", lines.len().to_string()));
+        }
+        node_attr_updates.push((note.id, attrs));
     }
     for span in &placed_spans {
         let a = to_gv((span.cx - span.width / 2.0, span.bottom));
@@ -895,6 +1105,15 @@ pub(crate) fn sequence_solve(
         }
     }
     for m in &msgs {
+        if let Some(lines) = m.wrapped.as_ref()
+            && let Some(edge) = g.edges.get_mut(m.ei)
+        {
+            edge.attrs.set("sequence-wrapped-label", &lines.join("\\n"));
+            edge.attrs
+                .set("sequence-label-lines", &lines.len().to_string());
+            edge.attrs.set("sequence-label-width", &num(m.lw));
+            edge.attrs.set("sequence-label-height", &num(m.lh));
+        }
         if edge_bool(g, m.ei, &["sequence-activation", "sequence-span"]) {
             if let Some(route) = routes.iter().find(|r| r.ei == m.ei) {
                 let lane_x = cx[m.src];

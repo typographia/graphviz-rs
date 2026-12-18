@@ -465,6 +465,8 @@ fn neato_layout_inner(
         &cluster_paths,
         &pos_inches,
     )?;
+    #[cfg(feature = "layout-d2-ports")]
+    crate::layout::neato::ports::clear_paint_hidden_layout(g);
     let _ = &outcomes;
     Ok(())
 }
@@ -2391,6 +2393,8 @@ fn postprocess(
             rw: info.rw,
         })
     });
+    #[cfg(feature = "layout-d2-ports")]
+    crate::layout::neato::ports::apply_host_geometry(g);
     g.layout.splines = (0..n_edges).map_collect(|i| {
         st.edges[i]
             .spl
@@ -2692,6 +2696,50 @@ pub(crate) fn geometry_stage(
         apply_extra(&mut outcome, sup.edge_xlabel_pos, sup.edge_xlabel_set, 0);
         apply_extra(&mut outcome, sup.head_label_pos, sup.head_label_set, 1);
         apply_extra(&mut outcome, sup.tail_label_pos, sup.tail_label_set, 2);
+    }
+    #[cfg(feature = "layout-d2-ports")]
+    {
+        crate::layout::neato::ports::translate_published_geometry(g, translate.0, translate.1);
+        for (ei, edge) in g.edges.iter().enumerate() {
+            let hidden_route = edge
+                .attrs
+                .get("ports-paint-hidden")
+                .is_some_and(crate::common::map_bool);
+            let hidden_label = hidden_route
+                || edge
+                    .attrs
+                    .get("ports-paint-label-hidden")
+                    .is_some_and(crate::common::map_bool);
+            if hidden_route && let Some(slot) = outcome.splines.get_mut(ei) {
+                *slot = None;
+            }
+            if hidden_label {
+                if let Some(slot) = outcome.label_pos.get_mut(ei) {
+                    *slot = None;
+                }
+                if let Some(slot) = outcome.label_set.get_mut(ei) {
+                    *slot = false;
+                }
+                if let Some(slot) = outcome.xlabel_pos.get_mut(ei) {
+                    *slot = None;
+                }
+                if let Some(slot) = outcome.xlabel_set.get_mut(ei) {
+                    *slot = false;
+                }
+                if let Some(slot) = outcome.head_label_pos.get_mut(ei) {
+                    *slot = None;
+                }
+                if let Some(slot) = outcome.head_label_set.get_mut(ei) {
+                    *slot = false;
+                }
+                if let Some(slot) = outcome.tail_label_pos.get_mut(ei) {
+                    *slot = None;
+                }
+                if let Some(slot) = outcome.tail_label_set.get_mut(ei) {
+                    *slot = false;
+                }
+            }
+        }
     }
     Ok(GeometryOutcome {
         bb: outcome.bb,

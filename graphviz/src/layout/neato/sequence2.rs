@@ -186,6 +186,121 @@ fn node_bool(g: &Graph, id: usize, names: &[&str]) -> bool {
     node_attr(g, id, names).is_some_and(crate::common::map_bool)
 }
 
+fn order_key(raw: Option<&str>) -> Option<usize> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    raw.parse::<i64>()
+        .ok()
+        .filter(|v| *v >= 0)
+        .map(|v| v as usize)
+        .or_else(|| {
+            crate::common::strconv::c_strtol(raw)
+                .filter(|v| *v >= 0)
+                .map(|v| v as usize)
+        })
+}
+
+fn wrap_text_lines(text: &str, max_chars: usize) -> Vec<String> {
+    let max_chars = max_chars.max(1);
+    let mut out = Vec::new();
+    let text = text
+        .replace("\\n", "\n")
+        .replace("\\l", "\n")
+        .replace("\\r", "\n");
+    for para in text.split('\n') {
+        if para.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        for word in para.split_whitespace() {
+            if word.chars().count() > max_chars {
+                if !line.is_empty() {
+                    out.push(std::mem::take(&mut line));
+                }
+                let mut cur = String::new();
+                for ch in word.chars() {
+                    cur.push(ch);
+                    if cur.chars().count() >= max_chars {
+                        out.push(std::mem::take(&mut cur));
+                    }
+                }
+                line = cur;
+                continue;
+            }
+            let extra = if line.is_empty() { 0 } else { 1 };
+            if line.chars().count() + extra + word.chars().count() > max_chars {
+                out.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        if !line.is_empty() {
+            out.push(line);
+        }
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
+fn wrap_entity_text(
+    g: &Graph,
+    explicit_wrap: bool,
+    explicit_width: Option<&str>,
+    raw: &str,
+) -> Option<Vec<String>> {
+    let global_wrap = ["sequence-wrap", "wrap"].iter().any(|name| {
+        g.attr(&[], AttrCat::Graph, name)
+            .is_some_and(crate::common::map_bool)
+    });
+    let global_width = [
+        "sequence-wrap-width",
+        "wrap-width",
+        "sequence-width",
+        "max-width",
+    ]
+    .iter()
+    .find_map(|name| {
+        g.attr(&[], AttrCat::Graph, name)
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+    });
+    let width = explicit_width
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .or(global_width);
+    if raw.is_empty() || (!explicit_wrap && width.is_none() && !global_wrap) {
+        return None;
+    }
+    let px = width.unwrap_or(24.0 * 7.0);
+    let max_chars = ((px / 7.0).floor() as usize).max(1);
+    let lines = wrap_text_lines(raw, max_chars);
+    (lines.len() > 1 || lines.join(" ") != raw).then_some(lines)
+}
+
+fn z_style_attrs(attrs: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Some(z) = attrs("z-index")
+        .or_else(|| attrs("zindex"))
+        .or_else(|| attrs("layer"))
+    {
+        out.push(("sequence-z-index".to_string(), z));
+    }
+    if let Some(style) = attrs("style") {
+        out.push(("sequence-style".to_string(), style));
+    }
+    if let Some(class) = attrs("class") {
+        out.push(("sequence-class".to_string(), class));
+    }
+    out
+}
+
 fn num(v: f64) -> String {
     if v == 0.0 {
         "0".to_string()
@@ -205,6 +320,7 @@ enum Role {
     Note,
     Span,
     Interval,
+    Checkpoint,
 }
 
 fn node_role(g: &Graph, id: usize) -> Role {
@@ -222,6 +338,7 @@ fn node_role(g: &Graph, id: usize) -> Role {
             "note" => return Role::Note,
             "span" | "activation" => return Role::Span,
             "interval" | "bracket" | "brace" => return Role::Interval,
+            "checkpoint" => return Role::Checkpoint,
             _ => return Role::Actor,
         }
     }
@@ -254,6 +371,7 @@ enum Kind {
     Delete,
     Interval,
     Bracket,
+    Branch,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -276,6 +394,7 @@ fn parse_side(raw: &str) -> Option<Side> {
     }
 }
 
+#[derive(Clone)]
 struct Msg {
     ei: usize,
     src_node: usize,
@@ -302,8 +421,30 @@ struct Msg {
     ortho: bool,
     loop_left_attr: bool,
     overtaking: bool,
+    activation: bool,
+    activation_width: f64,
+    wrapped: Option<Vec<String>>,
+    message_icon: Option<(f64, f64)>,
 }
 
+struct FrameSpec {
+    ei: usize,
+    src_lane: usize,
+    dst_lane: usize,
+    start_row: Option<usize>,
+    end_row: Option<usize>,
+    label: Option<(String, (f64, f64))>,
+}
+
+struct CheckpointSpec {
+    id: usize,
+    lane: usize,
+    slot: Option<usize>,
+    w: f64,
+    h: f64,
+}
+
+#[derive(Clone)]
 struct IntervalSpec {
     ei: usize,
     src_lane: usize,
@@ -315,6 +456,7 @@ struct IntervalSpec {
     lh: f64,
     has_label: bool,
     label_shift: f64,
+    branch: bool,
 }
 
 struct SpanSpec {
@@ -332,6 +474,7 @@ struct NoteSpec {
     h: f64,
     slot: Option<usize>,
     side: Side,
+    wrapped: Option<Vec<String>>,
 }
 
 struct IntervalNodeSpec {
@@ -483,13 +626,36 @@ fn layout_attempt(
     let mut note_ids = Vec::new();
     let mut span_ids = Vec::new();
     let mut interval_ids = Vec::new();
+    let mut checkpoint_ids = Vec::new();
     for &id in nlist {
         match node_role(g, id) {
             Role::Actor => actor_ids.push(id),
             Role::Note => note_ids.push(id),
             Role::Span => span_ids.push(id),
             Role::Interval => interval_ids.push(id),
+            Role::Checkpoint => checkpoint_ids.push(id),
         }
+    }
+    let order_names = [
+        "source-line",
+        "source-line-number",
+        "sequence-line",
+        "sequence-order",
+        "source-order",
+        "order",
+    ];
+    if actor_ids
+        .iter()
+        .any(|&id| order_key(node_attr(g, id, &order_names)).is_some())
+    {
+        let orig = actor_ids;
+        let mut order: Vec<(usize, usize)> = orig
+            .iter()
+            .enumerate()
+            .map(|(i, &id)| (order_key(node_attr(g, id, &order_names)).unwrap_or(i), i))
+            .collect();
+        order.sort_by_key(|&(k, i)| (k, i));
+        actor_ids = order.into_iter().map(|(_, i)| orig[i]).collect();
     }
     let n = actor_ids.len();
     if n == 0 {
@@ -509,10 +675,40 @@ fn layout_attempt(
     let mut w = Vec::with_capacity(n);
     let mut h = Vec::with_capacity(n);
     let mut max_h = 0.0f64;
+    let mut actor_wrapped: HashMap<usize, Vec<String>> = HashMap::new();
+    let mut actor_icons: HashMap<usize, (f64, f64)> = HashMap::new();
     for &id in &actor_ids {
         let dims = &tables.nodes[id].dims;
-        let aw = (dims.width * pt).max(MIN_ACTOR_WIDTH);
-        let ah = (dims.height * pt).max(30.0);
+        let mut aw = (dims.width * pt).max(MIN_ACTOR_WIDTH);
+        let mut ah = (dims.height * pt).max(30.0);
+        let raw_label = g.node(id).attrs.get("label").unwrap_or("");
+        let wrap_width = node_attr(g, id, &["wrap-width", "sequence-wrap-width"]);
+        if let Some(lines) = wrap_entity_text(
+            g,
+            node_bool(g, id, &["wrap", "sequence-wrap"]),
+            wrap_width,
+            raw_label,
+        ) {
+            let max_line = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            aw = (max_line as f64 * 7.0 + 2.0 * LABEL_PADDING).max(MIN_ACTOR_WIDTH);
+            ah = ah.max(lines.len() as f64 * 16.0 + 2.0 * LABEL_PADDING);
+            actor_wrapped.insert(id, lines);
+        }
+        let has_icon = ["icon", "image", "avatar"]
+            .iter()
+            .any(|name| g.node_attr(id, name).is_some_and(|v| !v.trim().is_empty()));
+        if has_icon {
+            let parse_dim = |name: &str| {
+                g.node_attr(id, name)
+                    .and_then(|v| v.trim().parse::<f64>().ok())
+                    .filter(|v| v.is_finite() && *v > 0.0)
+            };
+            let iw = parse_dim("icon-width").unwrap_or(28.0);
+            let ih = parse_dim("icon-height").unwrap_or(28.0);
+            aw = aw.max(iw);
+            ah = ah.max(ih + 10.0);
+            actor_icons.insert(id, (iw, ih));
+        }
         w.push(aw);
         h.push(ah);
         max_h = max_h.max(ah);
@@ -596,6 +792,21 @@ fn layout_attempt(
         let side = node_attr(g, id, &["sequence-side", "sequence-note-side"])
             .and_then(parse_side)
             .unwrap_or(Side::Center);
+        let raw_label = g.node(id).attrs.get("label").unwrap_or("");
+        let wrap_width = node_attr(g, id, &["wrap-width", "sequence-wrap-width"]);
+        let mut nw = nw;
+        let mut nh = nh;
+        let wrapped = wrap_entity_text(
+            g,
+            node_bool(g, id, &["wrap", "sequence-wrap"]),
+            wrap_width,
+            raw_label,
+        );
+        if let Some(lines) = wrapped.as_ref() {
+            let max_line = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            nw = (max_line as f64 * 7.0 + 2.0 * LABEL_PADDING).max(40.0);
+            nh = (lines.len() as f64 * 16.0 + 2.0 * LABEL_PADDING).max(24.0);
+        }
         notes_spec.push(NoteSpec {
             id,
             lane,
@@ -603,6 +814,7 @@ fn layout_attempt(
             h: nh,
             slot,
             side,
+            wrapped,
         });
     }
     let mut interval_node_specs: Vec<IntervalNodeSpec> = Vec::new();
@@ -635,6 +847,33 @@ fn layout_attempt(
             start_row,
             end_row,
             tick_left,
+        });
+    }
+
+    let mut checkpoint_specs: Vec<CheckpointSpec> = Vec::new();
+    for &id in &checkpoint_ids {
+        let lane = resolve_lane(
+            g,
+            &actor_ids,
+            id,
+            &["sequence-actor", "sequence-lane", "sequence-checkpoint-for"],
+        )
+        .unwrap_or(0);
+        let dims = &tables.nodes[id].dims;
+        let cw = (dims.width * pt).max(24.0);
+        let ch = (dims.height * pt).max(16.0);
+        let slot = node_attr(
+            g,
+            id,
+            &["sequence-row", "sequence-at", "sequence-checkpoint-row"],
+        )
+        .and_then(to_usize);
+        checkpoint_specs.push(CheckpointSpec {
+            id,
+            lane,
+            slot,
+            w: cw,
+            h: ch,
         });
     }
 
@@ -674,14 +913,50 @@ fn layout_attempt(
 
     let mut msgs: Vec<Msg> = Vec::new();
     let mut intervals: Vec<IntervalSpec> = Vec::new();
+    let mut frames: Vec<FrameSpec> = Vec::new();
     for (ei, e) in g.edges.iter().enumerate() {
         let (Some(&src_lane), Some(&dst_lane)) = (node_lane.get(&e.tail), node_lane.get(&e.head))
         else {
             continue;
         };
         let label = tables.edge_labels.get(ei).and_then(|r| r.label.as_ref());
-        let (lw, lh) = label.map(|l| l.dimen).unwrap_or((0.0, 0.0));
+        let (orig_lw, orig_lh) = label.map(|l| l.dimen).unwrap_or((0.0, 0.0));
         let has_label = label.is_some_and(|l| !l.text.is_empty());
+        let mut lw = orig_lw;
+        let mut lh = orig_lh;
+        let mut wrapped = None;
+        if let Some(lbl) = label.filter(|l| !l.text.is_empty()) {
+            let wraw = edge_attr(g, ei, &["wrap-width", "sequence-wrap-width"]);
+            if let Some(lines) = wrap_entity_text(
+                g,
+                edge_bool(g, ei, &["wrap", "sequence-wrap"]).unwrap_or(false),
+                wraw,
+                &lbl.text,
+            ) {
+                let max_line = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+                lw = max_line as f64 * 7.0 + 2.0 * LABEL_PADDING;
+                lh = lines.len() as f64 * 16.0 + 2.0 * LABEL_PADDING;
+                wrapped = Some(lines);
+            }
+        }
+        let message_icon = {
+            let has_icon = ["icon", "image", "avatar"].iter().any(|name| {
+                g.edges[ei]
+                    .attrs
+                    .get(name)
+                    .is_some_and(|v| !v.trim().is_empty())
+            });
+            if has_icon {
+                let parse_dim = |name: &str| edge_f64(g, ei, &[name], 0.0).filter(|v| *v > 0.0);
+                let iw = parse_dim("icon-width").unwrap_or(18.0);
+                let ih = parse_dim("icon-height").unwrap_or(18.0);
+                lw = lw.max(iw + 2.0 * LABEL_PADDING);
+                lh = lh.max(ih);
+                Some((iw, ih))
+            } else {
+                None
+            }
+        };
         let kind_raw = edge_attr(
             g,
             ei,
@@ -700,11 +975,38 @@ fn layout_attempt(
         let kind = match kind_raw.as_str() {
             "interval" => Kind::Interval,
             "bracket" | "brace" => Kind::Bracket,
+            "branch" | "branch-lifetime" | "lifetime-branch" => Kind::Branch,
             "create" | "birth" => Kind::Create,
             "delete" | "destroy" | "deletion" => Kind::Delete,
             _ => Kind::Message,
         };
-        if matches!(kind, Kind::Interval | Kind::Bracket) {
+        if kind_raw == "frame" || edge_bool(g, ei, &["sequence-frame", "frame"]).unwrap_or(false) {
+            let start_row = edge_attr(
+                g,
+                ei,
+                &["sequence-start-row", "sequence-start", "sequence-from-row"],
+            )
+            .and_then(to_usize);
+            let end_row = edge_attr(
+                g,
+                ei,
+                &["sequence-end-row", "sequence-end", "sequence-to-row"],
+            )
+            .and_then(to_usize);
+            let flabel = label
+                .filter(|l| !l.text.is_empty())
+                .map(|l| (l.text.clone(), (lw, lh)));
+            frames.push(FrameSpec {
+                ei,
+                src_lane,
+                dst_lane,
+                start_row,
+                end_row,
+                label: flabel,
+            });
+            continue;
+        }
+        if matches!(kind, Kind::Interval | Kind::Bracket | Kind::Branch) {
             let start_row = edge_attr(
                 g,
                 ei,
@@ -752,6 +1054,7 @@ fn layout_attempt(
                 lh,
                 has_label,
                 label_shift,
+                branch: kind == Kind::Branch,
             });
             continue;
         }
@@ -873,6 +1176,24 @@ fn layout_attempt(
             &["sequence-shared-row", "shared-row", "sequence-share-row"],
         )
         .unwrap_or(false);
+        let activation = edge_bool(g, ei, &["sequence-activation", "sequence-span"])
+            .unwrap_or(false)
+            || ["sequence-activation", "sequence-span", "activation"]
+                .iter()
+                .any(|name| {
+                    g.edges[ei]
+                        .attrs
+                        .get(name)
+                        .is_some_and(crate::common::map_bool)
+                });
+        let activation_width = edge_f64(
+            g,
+            ei,
+            &["sequence-activation-width", "activation-width"],
+            SPAN_WIDTH,
+        )
+        .unwrap_or(SPAN_WIDTH)
+        .max(4.0);
         msgs.push(Msg {
             ei,
             src_node: e.tail,
@@ -899,7 +1220,37 @@ fn layout_attempt(
             ortho,
             loop_left_attr: loop_side_left,
             overtaking: false,
+            activation,
+            activation_width,
+            wrapped,
+            message_icon,
         });
+    }
+    if msgs
+        .iter()
+        .any(|m| order_key(edge_attr(g, m.ei, &order_names)).is_some())
+    {
+        let orig = msgs;
+        let mut order: Vec<(usize, usize)> = orig
+            .iter()
+            .enumerate()
+            .map(|(i, m)| (order_key(edge_attr(g, m.ei, &order_names)).unwrap_or(i), i))
+            .collect();
+        order.sort_by_key(|&(k, i)| (k, i));
+        msgs = order.into_iter().map(|(_, i)| orig[i].clone()).collect();
+    }
+    if intervals
+        .iter()
+        .any(|iv| order_key(edge_attr(g, iv.ei, &order_names)).is_some())
+    {
+        let orig = intervals;
+        let mut order: Vec<(usize, usize)> = orig
+            .iter()
+            .enumerate()
+            .map(|(i, iv)| (order_key(edge_attr(g, iv.ei, &order_names)).unwrap_or(i), i))
+            .collect();
+        order.sort_by_key(|&(k, i)| (k, i));
+        intervals = order.into_iter().map(|(_, i)| orig[i].clone()).collect();
     }
 
     // Row assignment: explicit rows, shared rows and consecutive concurrent
@@ -962,6 +1313,11 @@ fn layout_attempt(
         if m.kind == Kind::Delete {
             top = top.max(DELETE_SIZE / 2.0);
             bot = bot.max(DELETE_SIZE / 2.0);
+        }
+        if m.activation {
+            let reserve = (m.activation_width / 2.0).max(SPAN_PADDING);
+            top = top.max(reserve);
+            bot = bot.max(reserve);
         }
         if is_self {
             let loop_h = if m.has_drop_attr && m.drop > 0.0 {
@@ -1138,8 +1494,15 @@ fn layout_attempt(
         c.sort_by_key(|&(from, _)| from);
     }
 
-    let left: Vec<f64> = w.iter().map(|v| v / 2.0).collect();
-    let right: Vec<f64> = w.iter().map(|v| v / 2.0).collect();
+    let mut left: Vec<f64> = w.iter().map(|v| v / 2.0).collect();
+    let mut right: Vec<f64> = w.iter().map(|v| v / 2.0).collect();
+    for m in &msgs {
+        if m.activation && m.src_lane < n {
+            let half = m.activation_width / 2.0 + SPAN_PADDING;
+            left[m.src_lane] = left[m.src_lane].max(half);
+            right[m.src_lane] = right[m.src_lane].max(half);
+        }
+    }
     let centers = lane_centers(&left, &right, &incoming, hgap, step.max(0.0), balance);
 
     // Build message routes.
@@ -1313,7 +1676,13 @@ fn layout_attempt(
             ei: iv.ei,
             pts,
             label,
-            kind: if iv.tick_left {
+            kind: if iv.branch {
+                if iv.tick_left {
+                    "branch-left"
+                } else {
+                    "branch"
+                }
+            } else if iv.tick_left {
                 "bracket-left"
             } else {
                 "bracket"
@@ -1330,42 +1699,73 @@ fn layout_attempt(
         });
     }
 
-    // Deterministic caption collision pass: move overlapping labels apart
-    // along x, then below, keeping every position finite.
+    // Deterministic caption packing pass: try the nominal spot first, then
+    // deterministic horizontal/vertical candidate slots until the label
+    // clears actor headers and earlier captions (pipeline caption packing).
     let label_margin = 2.0;
+    let mut occupied: Vec<(f64, f64, f64, f64)> = (0..n)
+        .map(|r| {
+            (
+                centers[r] - w[r] / 2.0,
+                actor_y[r] - h[r] / 2.0,
+                centers[r] + w[r] / 2.0,
+                actor_y[r] + h[r] / 2.0,
+            )
+        })
+        .collect();
+    let overlaps = |occ: &[(f64, f64, f64, f64)], cx: f64, cy: f64, lw: f64, lh: f64| -> bool {
+        let x0 = cx - lw / 2.0 - label_margin;
+        let y0 = cy - lh / 2.0 - label_margin;
+        let x1 = cx + lw / 2.0 + label_margin;
+        let y1 = cy + lh / 2.0 + label_margin;
+        occ.iter()
+            .any(|&(ox0, oy0, ox1, oy1)| x0 < ox1 && ox0 < x1 && y0 < oy1 && oy0 < y1)
+    };
     for i in 0..routes.len() {
-        if routes[i].label.is_none() {
+        let Some((lx, ly)) = routes[i].label else {
             continue;
-        }
+        };
         let (lw, lh) = (routes[i].label_lw, routes[i].label_lh);
         if lw <= 0.0 && lh <= 0.0 {
+            occupied.push((lx, ly, lx, ly));
             continue;
         }
-        let (mut lx, ly) = routes[i].label.unwrap();
-        let mut adjusted = false;
-        for _ in 0..routes.len().min(16) {
-            let mut conflict = false;
-            for j in 0..i {
-                let Some((ox, oy)) = routes[j].label else {
-                    continue;
-                };
-                let (olw, olh) = (routes[j].label_lw, routes[j].label_lh);
-                if (lx - ox).abs() < (lw + olw) / 2.0 + label_margin
-                    && (ly - oy).abs() < (lh + olh) / 2.0 + label_margin
-                {
-                    conflict = true;
-                    break;
+        let step_x = lw / 2.0 + label_margin + 8.0;
+        let step_y = lh + label_margin + 6.0;
+        let mut chosen = (lx, ly);
+        if overlaps(&occupied, lx, ly, lw, lh) {
+            let mut found = false;
+            'search: for k in 1..=12 {
+                let kf = k as f64;
+                let cand = [
+                    (lx + kf * step_x, ly),
+                    (lx - kf * step_x, ly),
+                    (lx, ly + kf * step_y),
+                    (lx, ly - kf * step_y),
+                    (lx + kf * step_x, ly + kf * step_y),
+                    (lx - kf * step_x, ly - kf * step_y),
+                ];
+                for (cx, cy) in cand {
+                    if !overlaps(&occupied, cx, cy, lw, lh) {
+                        chosen = (cx, cy);
+                        found = true;
+                        break 'search;
+                    }
                 }
             }
-            if !conflict {
-                break;
+            if !found {
+                // Guaranteed free fallback far to the right of everything.
+                let max_x = occupied.iter().map(|&(_, _, x1, _)| x1).fold(lx, f64::max);
+                chosen = (max_x + lw / 2.0 + label_margin + 8.0, ly);
             }
-            adjusted = true;
-            lx += lw / 2.0 + label_margin + 8.0;
         }
-        if adjusted {
-            routes[i].label = Some((lx, ly));
-        }
+        routes[i].label = Some(chosen);
+        occupied.push((
+            chosen.0 - lw / 2.0,
+            chosen.1 - lh / 2.0,
+            chosen.0 + lw / 2.0,
+            chosen.1 + lh / 2.0,
+        ));
     }
 
     // Place note and span role nodes around their lanes / rows.
@@ -1436,6 +1836,121 @@ fn layout_attempt(
         let x0 = x.min(x + sign * BRACKET_TICK);
         let x1 = x.max(x + sign * BRACKET_TICK);
         bracket_nodes.push((spec.id, x0, y0, x1, y1));
+        extra_boxes.push((x0, y0, x1, y1));
+    }
+
+    // Frame routes (d2 sequence frames: a rectangle around a lane/row range).
+    for frame in &frames {
+        let lo = frame.src_lane.min(frame.dst_lane);
+        let hi = frame.src_lane.max(frame.dst_lane).min(n.saturating_sub(1));
+        if lo >= n {
+            continue;
+        }
+        let r0 = frame.start_row.unwrap_or(0).min(nrows.saturating_sub(1));
+        let r1 = frame
+            .end_row
+            .unwrap_or(nrows.saturating_sub(1))
+            .min(nrows.saturating_sub(1));
+        let x0 = centers[lo..=hi]
+            .iter()
+            .enumerate()
+            .map(|(k, c)| c - w[lo + k] / 2.0)
+            .fold(f64::INFINITY, f64::min)
+            - PADDING;
+        let x1 = centers[lo..=hi]
+            .iter()
+            .enumerate()
+            .map(|(k, c)| c + w[lo + k] / 2.0)
+            .fold(f64::NEG_INFINITY, f64::max)
+            + PADDING;
+        let mut y0 = if nrows > 0 {
+            row_y.get(r0.min(r1)).copied().unwrap_or(max_h + PADDING)
+        } else {
+            max_h + PADDING
+        } - PADDING;
+        let mut y1 = if nrows > 0 {
+            row_y.get(r0.max(r1)).copied().unwrap_or(max_h + PADDING)
+        } else {
+            max_h + PADDING + row_step
+        } + PADDING;
+        if r0 == r1 || nrows <= 1 {
+            y1 = y1.max(y0 + row_step + 2.0 * PADDING);
+        }
+        if y1 < y0 {
+            std::mem::swap(&mut y0, &mut y1);
+        }
+        let label = frame.label.as_ref().map(|(_text, (lw, lh))| {
+            (x0 + lw / 2.0 + PADDING / 2.0, y0 + lh / 2.0 + PADDING / 2.0)
+        });
+        let (lw, lh) = frame.label.as_ref().map(|(_, d)| *d).unwrap_or((0.0, 0.0));
+        routes.push(Route {
+            ei: frame.ei,
+            pts: vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)],
+            label,
+            kind: "frame",
+            label_lw: lw,
+            label_lh: lh,
+            overtaking: false,
+            inflight: false,
+            concurrent: false,
+            async_: false,
+            row: r0,
+            interval_rows: Some((r0, r1)),
+            delete_at: None,
+        });
+    }
+
+    // Checkpoint markers sit on a lane at a row snapshot.
+    let mut checkpoint_positions: Vec<(usize, usize, f64, f64, f64, f64)> = Vec::new();
+    for cp in &checkpoint_specs {
+        let row = cp.slot.unwrap_or(0).min(nrows.saturating_sub(1));
+        let y = if nrows > 0 {
+            row_y.get(row).copied().unwrap_or(max_h + PADDING)
+        } else {
+            max_h + PADDING
+        };
+        let x = centers.get(cp.lane).copied().unwrap_or(0.0);
+        extra_boxes.push((
+            x - cp.w / 2.0,
+            y - cp.h / 2.0,
+            x + cp.w / 2.0,
+            y + cp.h / 2.0,
+        ));
+        checkpoint_positions.push((cp.id, row, x, y, cp.w, cp.h));
+    }
+
+    // Actor groups: reserve header bounds and publish group boxes.
+    let mut group_members: Vec<(String, Vec<usize>)> = Vec::new();
+    for r in 0..n {
+        let id = actor_ids[r];
+        let group = ["sequence-group", "actor-group", "sequence_group"]
+            .iter()
+            .find_map(|name| g.node(id).attrs.get(name).filter(|v| !v.trim().is_empty()));
+        if let Some(name) = group {
+            if let Some(entry) = group_members.iter_mut().find(|(n, _)| n == name) {
+                entry.1.push(r);
+            } else {
+                group_members.push((name.to_string(), vec![r]));
+            }
+        }
+    }
+    let mut group_boxes_internal: Vec<(String, f64, f64, f64, f64)> = Vec::new();
+    for (name, members) in &group_members {
+        let mut x0 = f64::INFINITY;
+        let mut x1 = f64::NEG_INFINITY;
+        let mut y0 = f64::INFINITY;
+        let mut y1 = f64::NEG_INFINITY;
+        for &r in members {
+            x0 = x0.min(centers[r] - w[r] / 2.0);
+            x1 = x1.max(centers[r] + w[r] / 2.0);
+            y0 = y0.min(actor_y[r] - h[r] / 2.0);
+            y1 = y1.max(actor_y[r] + h[r] / 2.0);
+        }
+        x0 -= PADDING / 2.0;
+        x1 += PADDING / 2.0;
+        y0 -= PADDING / 2.0 + 18.0;
+        y1 += PADDING / 2.0;
+        group_boxes_internal.push((name.clone(), x0, y0, x1, y1));
         extra_boxes.push((x0, y0, x1, y1));
     }
 
@@ -1536,6 +2051,80 @@ fn layout_attempt(
                 num(mid_y - row_y.get(row).copied().unwrap_or(life_end_internal)),
             ));
         }
+        if let Some(lines) = actor_wrapped.get(&id) {
+            attrs.push(("sequence-wrapped-label".to_string(), lines.join("\\n")));
+            attrs.push(("sequence-label-lines".to_string(), lines.len().to_string()));
+            let max_line = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            attrs.push((
+                "sequence-label-width".to_string(),
+                num(max_line as f64 * 7.0 + 2.0 * LABEL_PADDING),
+            ));
+            attrs.push((
+                "sequence-label-height".to_string(),
+                num(lines.len() as f64 * 16.0 + 2.0 * LABEL_PADDING),
+            ));
+        }
+        if let Some((iw, ih)) = actor_icons.get(&id) {
+            attrs.push(("sequence-icon-width".to_string(), num(*iw)));
+            attrs.push(("sequence-icon-height".to_string(), num(*ih)));
+            attrs.push(("sequence-icon-reserved".to_string(), "true".to_string()));
+        }
+        if let Some(name) = ["sequence-group", "actor-group", "sequence_group"]
+            .iter()
+            .find_map(|n| g.node(id).attrs.get(n).filter(|v| !v.trim().is_empty()))
+        {
+            attrs.push(("sequence-group".to_string(), name.to_string()));
+            if let Some((_, x0, y0, x1, y1)) = group_boxes_internal.iter().find(|(n, ..)| n == name)
+            {
+                let ga = to_gv((*x0, *y1));
+                let gb = to_gv((*x1, *y0));
+                attrs.push(("sequence-group-x0".to_string(), num(ga.0.min(gb.0))));
+                attrs.push(("sequence-group-y0".to_string(), num(ga.1.min(gb.1))));
+                attrs.push(("sequence-group-x1".to_string(), num(ga.0.max(gb.0))));
+                attrs.push(("sequence-group-y1".to_string(), num(ga.1.max(gb.1))));
+            }
+        }
+        let is_branch = [
+            "sequence-branch",
+            "branch-lifetime",
+            "sequence-branch-lifetime",
+        ]
+        .iter()
+        .any(|name| {
+            g.node(id)
+                .attrs
+                .get(name)
+                .is_some_and(crate::common::map_bool)
+        });
+        if is_branch {
+            let r0 = node_attr(
+                g,
+                id,
+                &[
+                    "sequence-start-row",
+                    "sequence-start",
+                    "sequence-branch-start",
+                ],
+            )
+            .and_then(to_usize)
+            .unwrap_or(0);
+            let r1 = node_attr(
+                g,
+                id,
+                &["sequence-end-row", "sequence-end", "sequence-branch-end"],
+            )
+            .and_then(to_usize)
+            .unwrap_or(nrows.saturating_sub(1));
+            let y0 = mid_y - row_y.get(r0.min(r1)).copied().unwrap_or(content_max_y);
+            let y1 = mid_y - row_y.get(r0.max(r1)).copied().unwrap_or(content_max_y);
+            attrs.push(("sequence-branch-lifetime".to_string(), "true".to_string()));
+            attrs.push(("sequence-branch-life-x".to_string(), num(gv_x)));
+            attrs.push(("sequence-branch-life-y0".to_string(), num(y0.max(y1))));
+            attrs.push(("sequence-branch-life-y1".to_string(), num(y0.min(y1))));
+        }
+        attrs.extend(z_style_attrs(|name| {
+            g.node(id).attrs.get(name).map(str::to_string)
+        }));
         node_attrs.push((id, attrs));
     }
     for (id, (x, y)) in &note_positions {
@@ -1543,14 +2132,43 @@ fn layout_attempt(
             let gv = to_gv((*x, *y));
             pos_by_id[idx][0] = gv.0 / pt;
             pos_by_id[idx][1] = gv.1 / pt;
-            node_attrs.push((
-                *id,
-                vec![
-                    ("sequence-role-resolved".to_string(), "note".to_string()),
-                    ("sequence-note-x".to_string(), num(gv.0)),
-                    ("sequence-note-y".to_string(), num(gv.1)),
-                ],
-            ));
+            let mut attrs = vec![
+                ("sequence-role-resolved".to_string(), "note".to_string()),
+                ("sequence-note-x".to_string(), num(gv.0)),
+                ("sequence-note-y".to_string(), num(gv.1)),
+            ];
+            if let Some(spec) = notes_spec.iter().find(|n| n.id == *id)
+                && let Some(lines) = spec.wrapped.as_ref()
+            {
+                attrs.push(("sequence-wrapped-label".to_string(), lines.join("\\n")));
+                attrs.push(("sequence-label-lines".to_string(), lines.len().to_string()));
+            }
+            attrs.extend(z_style_attrs(|name| {
+                g.node(*id).attrs.get(name).map(str::to_string)
+            }));
+            node_attrs.push((*id, attrs));
+        }
+    }
+    for (id, row, x, y, cw, ch) in &checkpoint_positions {
+        if let Some(&idx) = nlist_pos.get(id) {
+            let gv = to_gv((*x, *y));
+            pos_by_id[idx][0] = gv.0 / pt;
+            pos_by_id[idx][1] = gv.1 / pt;
+            let mut attrs = vec![
+                (
+                    "sequence-role-resolved".to_string(),
+                    "checkpoint".to_string(),
+                ),
+                ("sequence-checkpoint-row".to_string(), row.to_string()),
+                ("sequence-checkpoint-x".to_string(), num(gv.0)),
+                ("sequence-checkpoint-y".to_string(), num(gv.1)),
+                ("sequence-checkpoint-width".to_string(), num(*cw)),
+                ("sequence-checkpoint-height".to_string(), num(*ch)),
+            ];
+            attrs.extend(z_style_attrs(|name| {
+                g.node(*id).attrs.get(name).map(str::to_string)
+            }));
+            node_attrs.push((*id, attrs));
         }
     }
     for (id, x0, y0, x1, y1) in &span_rects {
@@ -1662,6 +2280,9 @@ fn layout_attempt(
         if r.async_ {
             attrs.push(("sequence-async".to_string(), "true".to_string()));
         }
+        if r.kind.starts_with("branch") {
+            attrs.push(("sequence-branch".to_string(), "true".to_string()));
+        }
         let sy = r.pts[0].1;
         let ey = r.pts.last().map(|p| p.1).unwrap_or(sy);
         if (r.inflight || r.async_) && (ey - sy).abs() > 1e-6 {
@@ -1689,29 +2310,56 @@ fn layout_attempt(
             attrs.push(("sequence-delete-y".to_string(), num(gv.1)));
             attrs.push(("sequence-marker-size".to_string(), num(DELETE_SIZE)));
         }
-        // Optional activation span around a message.
-        let activation = g.edges[r.ei]
-            .attrs
-            .get("sequence-activation")
-            .map(crate::common::map_bool)
-            .unwrap_or(false)
-            || g.edges[r.ei]
-                .attrs
-                .get("sequence-span")
-                .map(crate::common::map_bool)
-                .unwrap_or(false);
-        if activation {
-            let start_lane = msgs
-                .iter()
-                .find(|m| m.ei == r.ei)
-                .map(|m| m.src_lane)
-                .unwrap_or(0);
-            let x = centers.get(start_lane).copied().unwrap_or(0.0);
+        if r.kind == "frame" {
+            let pts: Vec<(f64, f64)> = r.pts.iter().map(|&p| to_gv(p)).collect();
+            let x0 = pts.iter().map(|p| p.0).fold(f64::INFINITY, f64::min);
+            let x1 = pts.iter().map(|p| p.0).fold(f64::NEG_INFINITY, f64::max);
+            let y0 = pts.iter().map(|p| p.1).fold(f64::INFINITY, f64::min);
+            let y1 = pts.iter().map(|p| p.1).fold(f64::NEG_INFINITY, f64::max);
+            attrs.push(("sequence-frame".to_string(), "true".to_string()));
+            attrs.push(("sequence-frame-x0".to_string(), num(x0)));
+            attrs.push(("sequence-frame-y0".to_string(), num(y0)));
+            attrs.push(("sequence-frame-x1".to_string(), num(x1)));
+            attrs.push(("sequence-frame-y1".to_string(), num(y1)));
+        }
+        if let Some(m) = msgs.iter().find(|m| m.ei == r.ei) {
+            if let Some(lines) = m.wrapped.as_ref() {
+                attrs.push(("sequence-wrapped-label".to_string(), lines.join("\\n")));
+                attrs.push(("sequence-label-lines".to_string(), lines.len().to_string()));
+                attrs.push(("sequence-label-width".to_string(), num(m.lw)));
+                attrs.push(("sequence-label-height".to_string(), num(m.lh)));
+            }
+            if let Some((iw, ih)) = m.message_icon {
+                attrs.push(("sequence-message-icon-width".to_string(), num(iw)));
+                attrs.push(("sequence-message-icon-height".to_string(), num(ih)));
+                attrs.push((
+                    "sequence-message-icon-reserved".to_string(),
+                    "true".to_string(),
+                ));
+            }
+            if m.activation {
+                attrs.push(("sequence-activation".to_string(), "true".to_string()));
+            }
+        }
+        attrs.extend(z_style_attrs(|name| {
+            g.edges[r.ei].attrs.get(name).map(str::to_string)
+        }));
+        // Optional activation span around a message (exact reserved width).
+        if let Some(m) = msgs.iter().find(|m| m.ei == r.ei)
+            && m.activation
+        {
+            let x = centers.get(m.src_lane).copied().unwrap_or(0.0);
             let ys: Vec<f64> = r.pts.iter().map(|p| p.1).collect();
             let min_y = ys.iter().cloned().fold(f64::INFINITY, f64::min) - SPAN_PADDING;
             let max_y = ys.iter().cloned().fold(f64::NEG_INFINITY, f64::max) + SPAN_PADDING;
-            let a = to_gv((x - SPAN_WIDTH / 2.0, max_y));
-            let b = to_gv((x + SPAN_WIDTH / 2.0, min_y));
+            let half = m.activation_width / 2.0;
+            let a = to_gv((x - half, max_y));
+            let b = to_gv((x + half, min_y));
+            attrs.push(("sequence-activation".to_string(), "true".to_string()));
+            attrs.push((
+                "sequence-activation-width".to_string(),
+                num(m.activation_width),
+            ));
             attrs.push(("sequence-span-x0".to_string(), num(a.0.min(b.0))));
             attrs.push(("sequence-span-x1".to_string(), num(a.0.max(b.0))));
             attrs.push(("sequence-span-y0".to_string(), num(a.1.min(b.1))));
@@ -1720,7 +2368,7 @@ fn layout_attempt(
         edge_attrs.push((r.ei, attrs));
     }
 
-    let graph_attrs = vec![
+    let mut graph_attrs = vec![
         ("sequence-rows".to_string(), nrows.to_string()),
         ("sequence-layout-width".to_string(), num(width)),
         ("sequence-layout-height".to_string(), num(height)),
@@ -1735,6 +2383,26 @@ fn layout_attempt(
             ),
         ),
     ];
+    if !group_boxes_internal.is_empty() {
+        let mut parts = Vec::new();
+        for (name, x0, y0, x1, y1) in &group_boxes_internal {
+            let a = to_gv((*x0, *y1));
+            let b = to_gv((*x1, *y0));
+            parts.push(format!(
+                "{}:{},{},{},{}",
+                name,
+                num(a.0.min(b.0)),
+                num(a.1.min(b.1)),
+                num(a.0.max(b.0)),
+                num(a.1.max(b.1))
+            ));
+        }
+        graph_attrs.push(("sequence-groups".to_string(), parts.join(";")));
+        graph_attrs.push((
+            "sequence-group-count".to_string(),
+            group_boxes_internal.len().to_string(),
+        ));
+    }
 
     Ok(LayoutAttempt {
         pos_by_id,

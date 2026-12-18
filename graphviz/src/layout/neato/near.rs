@@ -28,7 +28,7 @@
 //!   computed from shapes and outside labels (d2 also unions existing edge
 //!   routes).  Final positions are finite, deterministic and centered on the
 //!   combined bounding box.
-use crate::cgraph::model::Graph;
+use crate::cgraph::model::{AttrCat, Graph};
 use crate::common::shape::POINTS_PER_INCH;
 use crate::common::strconv::c_strtod;
 use crate::layout::LayoutFailure;
@@ -97,8 +97,73 @@ struct NearNode {
     label_w: f64,
     label_h: f64,
     label_pos: Option<String>,
+    pinned: bool,
     x: f64,
     y: f64,
+}
+
+fn node_truthy(g: &Graph, id: usize, name: &str) -> bool {
+    g.node_attr(id, name).is_some_and(|raw| {
+        matches!(
+            raw.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        )
+    })
+}
+
+fn estimate_label_dims(raw: &str) -> (f64, f64) {
+    let mut lines = 0usize;
+    let mut max_chars = 0usize;
+    for line in raw
+        .replace("\\n", "\n")
+        .replace("\\l", "\n")
+        .replace("\\r", "\n")
+        .split('\n')
+    {
+        lines += 1;
+        max_chars = max_chars.max(line.chars().count());
+    }
+    if lines == 0 || max_chars == 0 {
+        return (0.0, 0.0);
+    }
+    (
+        max_chars as f64 * 7.0 + 2.0 * LABEL_PADDING,
+        lines as f64 * 16.0 + 2.0 * LABEL_PADDING,
+    )
+}
+
+fn icon_dims(g: &Graph, id: usize) -> (f64, f64) {
+    let has_icon = ["icon", "image"]
+        .iter()
+        .any(|a| g.node_attr(id, a).is_some_and(|v| !v.trim().is_empty()));
+    if !has_icon {
+        return (0.0, 0.0);
+    }
+    let parse_dim = |name: &str| -> Option<f64> {
+        g.node_attr(id, name)
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .filter(|v| v.is_finite() && *v > 0.0)
+    };
+    let w = parse_dim("icon-width")
+        .or_else(|| parse_dim("icon_width"))
+        .or_else(|| {
+            g.node_attr(id, "icon-size").and_then(|v| {
+                let mut it = v.split([',', 'x']);
+                it.next().and_then(|s| s.trim().parse::<f64>().ok())
+            })
+        })
+        .unwrap_or(24.0);
+    let h = parse_dim("icon-height")
+        .or_else(|| parse_dim("icon_height"))
+        .or_else(|| {
+            g.node_attr(id, "icon-size").and_then(|v| {
+                let mut it = v.split([',', 'x']);
+                it.next();
+                it.next().and_then(|s| s.trim().parse::<f64>().ok())
+            })
+        })
+        .unwrap_or(24.0);
+    (w, h)
 }
 
 fn fail(message: String) -> LayoutFailure {
@@ -314,25 +379,46 @@ pub(crate) fn near_solve(
                 ))
             })?)
         };
-        let (label_w, label_h) = info
-            .xlabel
-            .as_ref()
-            .filter(|l| !l.text.is_empty())
-            .map(|l| (l.dimen.0, l.dimen.1))
-            .unwrap_or((0.0, 0.0));
+        let mut label_w = 0.0;
+        let mut label_h = 0.0;
+        if let Some(l) = info.xlabel.as_ref().filter(|l| !l.text.is_empty()) {
+            label_w = l.dimen.0;
+            label_h = l.dimen.1;
+        }
         let label_pos = g
             .node_attr(global, "labelposition")
             .filter(|s| !s.trim().is_empty())
             .map(str::to_string);
+        // Outside main labels also shift a near object even when no xlabel is
+        // measured (d2 places `obj.LabelDimensions` here).
+        if label_w <= 0.0 && label_h <= 0.0 && label_pos.as_deref().is_some_and(is_outside_label) {
+            if let Some(raw) = g.node_attr(global, "label").filter(|s| !s.is_empty()) {
+                let (w, h) = estimate_label_dims(raw);
+                label_w = w;
+                label_h = h;
+            }
+        }
+        let (icon_w, icon_h) = icon_dims(g, global);
+        let mut w = info.dims.width * POINTS_PER_INCH;
+        let mut h = info.dims.height * POINTS_PER_INCH;
+        if icon_w > 0.0 || icon_h > 0.0 {
+            w = w.max(icon_w);
+            h = h.max(icon_h);
+        }
+        let pinned = (node_truthy(g, global, "near-pin")
+            || node_truthy(g, global, "tala-pin")
+            || node_truthy(g, global, "pin"))
+            && g.node_attr(global, "pos").and_then(parse_pos).is_some();
         nodes.push(NearNode {
             global,
             local,
-            w: info.dims.width * POINTS_PER_INCH,
-            h: info.dims.height * POINTS_PER_INCH,
+            w,
+            h,
             near,
             label_w,
             label_h,
             label_pos,
+            pinned,
             x: 0.0,
             y: 0.0,
         });
@@ -343,23 +429,66 @@ pub(crate) fn near_solve(
         .filter(|(_, n)| n.near.is_none())
         .map(|(i, _)| i)
         .collect();
-    let mut explicit = true;
-    let mut parsed: Vec<(f64, f64)> = vec![(0.0, 0.0); base.len()];
-    for (k, &i) in base.iter().enumerate() {
-        let Some((x, y)) = g.node_attr(nodes[i].global, "pos").and_then(parse_pos) else {
-            explicit = false;
-            break;
-        };
-        parsed[k] = (x, y);
-    }
-    if !base.is_empty() && explicit {
+    let continuity = ["near-continuity", "tala-continuity"].iter().any(|name| {
+        g.attr(&[], AttrCat::Graph, name).is_some_and(|raw| {
+            matches!(
+                raw.trim().to_ascii_lowercase().as_str(),
+                "1" | "true" | "yes" | "on"
+            )
+        })
+    });
+    let parse_node_pos = |id: usize| -> Option<(f64, f64)> {
+        g.node_attr(id, "pos").and_then(parse_pos).or_else(|| {
+            continuity
+                .then(|| g.node_attr(id, "tala-prev-pos").and_then(parse_pos))
+                .flatten()
+        })
+    };
+    let parsed: Vec<Option<(f64, f64)>> = base
+        .iter()
+        .map(|&i| parse_node_pos(nodes[i].global))
+        .collect();
+    let all_explicit = !base.is_empty() && parsed.iter().all(|p| p.is_some());
+    let any_explicit = parsed.iter().any(|p| p.is_some());
+    if all_explicit {
         for (k, &i) in base.iter().enumerate() {
-            let (gx, gy) = parsed[k];
+            let (gx, gy) = parsed[k].expect("explicit pos");
             // graphviz pos is y-up points; internal d2 frame is y-down.
             let cx = gx;
             let cy = -gy;
             nodes[i].x = cx - nodes[i].w / 2.0;
             nodes[i].y = cy - nodes[i].h / 2.0;
+        }
+    } else if any_explicit {
+        // Mixed input: keep every explicit position and fall back to the
+        // deterministic base grid for the remaining nodes, placed to the
+        // right of the explicit group so nothing overlaps.
+        let mut explicit_right = f64::NEG_INFINITY;
+        let mut loose: Vec<usize> = Vec::new();
+        for (k, &i) in base.iter().enumerate() {
+            if let Some((gx, gy)) = parsed[k] {
+                let cy = -gy;
+                nodes[i].x = gx - nodes[i].w / 2.0;
+                nodes[i].y = cy - nodes[i].h / 2.0;
+                explicit_right = explicit_right.max(nodes[i].x + nodes[i].w);
+            } else {
+                loose.push(i);
+            }
+        }
+        if !loose.is_empty() {
+            grid_base(&mut nodes, &loose);
+            let min_x = loose
+                .iter()
+                .map(|&i| nodes[i].x)
+                .fold(f64::INFINITY, f64::min);
+            let shift = if explicit_right.is_finite() {
+                explicit_right + BASE_GAP - min_x
+            } else {
+                0.0
+            };
+            for &i in &loose {
+                nodes[i].x += shift;
+            }
         }
     } else {
         grid_base(&mut nodes, &base);
@@ -372,6 +501,16 @@ pub(crate) fn near_solve(
         .filter(|&i| nodes[i].near.is_some())
         .collect();
     near_order.sort_by_key(|&i| nodes[i].local);
+    for &i in &near_order {
+        if nodes[i].pinned
+            && let Some((gx, gy)) = parse_node_pos(nodes[i].global)
+        {
+            nodes[i].x = gx - nodes[i].w / 2.0;
+            nodes[i].y = -gy - nodes[i].h / 2.0;
+            active.push(nodes[i].clone());
+        }
+    }
+    near_order.retain(|&i| !nodes[i].pinned);
     for group in 0..3u8 {
         let group_indices: Vec<usize> = near_order
             .iter()
