@@ -217,6 +217,7 @@ enum Role {
     Actor,
     Note,
     Span,
+    Caption,
 }
 
 fn node_role(g: &Graph, id: usize) -> Role {
@@ -233,6 +234,9 @@ fn node_role(g: &Graph, id: usize) -> Role {
         match role.trim().to_ascii_lowercase().as_str() {
             "note" => return Role::Note,
             "span" | "activation" => return Role::Span,
+            "caption" | "group-caption" | "group_caption" | "group" => {
+                return Role::Caption;
+            }
             _ => return Role::Actor,
         }
     }
@@ -299,6 +303,16 @@ struct NoteSpec {
     slot: usize,
     side_left: bool,
     side_right: bool,
+    wrapped: Option<Vec<String>>,
+}
+
+struct CaptionSpec {
+    id: usize,
+    lane0: usize,
+    lane1: usize,
+    w: f64,
+    h: f64,
+    slot: usize,
     wrapped: Option<Vec<String>>,
 }
 
@@ -444,11 +458,13 @@ pub(crate) fn sequence_solve(
     let mut actor_ids = Vec::new();
     let mut note_ids = Vec::new();
     let mut span_ids = Vec::new();
+    let mut caption_ids = Vec::new();
     for &id in nlist {
         match node_role(g, id) {
             Role::Actor => actor_ids.push(id),
             Role::Note => note_ids.push(id),
             Role::Span => span_ids.push(id),
+            Role::Caption => caption_ids.push(id),
         }
     }
     let order_names = [
@@ -574,6 +590,9 @@ pub(crate) fn sequence_solve(
 
     let mut msgs: Vec<Msg> = Vec::new();
     for (ei, e) in g.edges.iter().enumerate() {
+        if e.attrs.get("sequence-lifeline") == Some("true") {
+            continue;
+        }
         let (Some(&src), Some(&dst)) = (node_lane.get(&e.tail), node_lane.get(&e.head)) else {
             continue;
         };
@@ -712,9 +731,97 @@ pub(crate) fn sequence_solve(
         });
     }
 
+    let mut caption_specs: Vec<CaptionSpec> = Vec::new();
+    for &id in &caption_ids {
+        let mut lane0 = 0usize;
+        let mut lane1 = n.saturating_sub(1);
+        let mut explicit = false;
+        for name in ["sequence-lanes", "sequence-actors", "sequence-span-actors"] {
+            if let Some(raw) = node_attr(g, id, &[name]) {
+                let mut lanes: Vec<usize> = Vec::new();
+                for tok in raw.split([',', ' ', ';']) {
+                    let tok = tok.trim();
+                    if tok.is_empty() {
+                        continue;
+                    }
+                    if let Some(idx) = to_usize(tok).filter(|&i| i < n) {
+                        lanes.push(idx);
+                    } else if let Some(idx) =
+                        actor_ids.iter().position(|&aid| g.node(aid).name == tok)
+                    {
+                        lanes.push(idx);
+                    }
+                }
+                if !lanes.is_empty() {
+                    lane0 = *lanes.iter().min().unwrap_or(&0);
+                    lane1 = *lanes.iter().max().unwrap_or(&lane0);
+                    explicit = true;
+                }
+                break;
+            }
+        }
+        if !explicit {
+            if let Some(lane) = resolve_lane(
+                g,
+                &actor_ids,
+                id,
+                &["sequence-actor", "sequence-lane", "sequence-caption-for"],
+            ) {
+                lane0 = lane;
+                lane1 = lane;
+            }
+        }
+        if let Some(a) = node_attr(g, id, &["sequence-lane-start", "sequence-from-lane"])
+            .and_then(to_usize)
+            .filter(|&i| i < n)
+        {
+            lane0 = lane0.min(a);
+        }
+        if let Some(b) = node_attr(g, id, &["sequence-lane-end", "sequence-to-lane"])
+            .and_then(to_usize)
+            .filter(|&i| i < n)
+        {
+            lane1 = lane1.max(b);
+        }
+        let dims = &tables.nodes[id].dims;
+        let mut cw = (dims.width * pt).max(80.0);
+        let mut ch = (dims.height * pt).max(20.0);
+        let raw_label = g.node(id).attrs.get("label").unwrap_or("");
+        let wrap_width = node_attr(g, id, &["wrap-width", "sequence-wrap-width"]);
+        let wrapped = wrap_entity_text(
+            g,
+            node_bool(g, id, &["wrap", "sequence-wrap"]),
+            wrap_width,
+            raw_label,
+        );
+        if let Some(lines) = wrapped.as_ref() {
+            let max_line = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+            cw = (max_line as f64 * 7.0 + 2.0 * LABEL_PADDING).max(80.0);
+            ch = (lines.len() as f64 * 16.0 + 2.0 * LABEL_PADDING).max(20.0);
+        }
+        let slot = node_attr(
+            g,
+            id,
+            &["sequence-row", "sequence-at", "sequence-caption-row"],
+        )
+        .and_then(to_usize)
+        .unwrap_or(0)
+        .min(msgs.len());
+        caption_specs.push(CaptionSpec {
+            id,
+            lane0,
+            lane1,
+            w: cw,
+            h: ch,
+            slot,
+            wrapped,
+        });
+    }
+
     let y_step = MIN_MESSAGE_DISTANCE + VERTICAL_PAD;
     let mut offset = max_h + y_step;
     let mut placed_notes: Vec<PlacedNote> = Vec::new();
+    let mut placed_captions: Vec<(usize, f64, f64, f64, f64)> = Vec::new();
     let mut routes: Vec<Route> = Vec::with_capacity(msgs.len());
     let mut span_pending: HashMap<usize, Vec<usize>> = HashMap::new();
 
@@ -736,8 +843,18 @@ pub(crate) fn sequence_solve(
             h: note.h,
         });
     };
+    let place_caption =
+        |cap: &CaptionSpec, top: f64, placed: &mut Vec<(usize, f64, f64, f64, f64)>| {
+            let x = (cx[cap.lane0] + cx[cap.lane1]) / 2.0;
+            let y = top + cap.h / 2.0;
+            placed.push((cap.id, x, y, cap.w, cap.h));
+        };
 
     for (mi, m) in msgs.iter().enumerate() {
+        for cap in caption_specs.iter().filter(|cp| cp.slot == mi) {
+            place_caption(cap, offset, &mut placed_captions);
+            offset += cap.h + y_step;
+        }
         for note in note_specs.iter().filter(|nt| nt.slot == mi) {
             place_note(note, offset, &mut placed_notes);
             offset += note.h + y_step;
@@ -804,6 +921,10 @@ pub(crate) fn sequence_solve(
             span_pending.entry(m.dst_node).or_default().push(mi);
         }
     }
+    for cap in caption_specs.iter().filter(|cp| cp.slot >= msgs.len()) {
+        place_caption(cap, offset, &mut placed_captions);
+        offset += cap.h + y_step;
+    }
     for note in note_specs.iter().filter(|nt| nt.slot >= msgs.len()) {
         place_note(note, offset, &mut placed_notes);
         offset += note.h + y_step;
@@ -866,6 +987,12 @@ pub(crate) fn sequence_solve(
         min_y = min_y.min(note.y - note.h / 2.0);
         max_y = max_y.max(note.y + note.h / 2.0);
     }
+    for (_, x, y, cw, ch) in &placed_captions {
+        min_x = min_x.min(*x - *cw / 2.0);
+        max_x = max_x.max(*x + *cw / 2.0);
+        min_y = min_y.min(*y - *ch / 2.0);
+        max_y = max_y.max(*y + *ch / 2.0);
+    }
     for span in &placed_spans {
         min_x = min_x.min(span.cx - span.width / 2.0);
         max_x = max_x.max(span.cx + span.width / 2.0);
@@ -883,7 +1010,11 @@ pub(crate) fn sequence_solve(
     if let Some(last) = routes.last() {
         max_y = max_y.max(last.pts.last().map(|p| p.1).unwrap_or(max_y) + y_step);
     }
-    if placed_notes.is_empty() && placed_spans.is_empty() && msgs.is_empty() {
+    if placed_notes.is_empty()
+        && placed_captions.is_empty()
+        && placed_spans.is_empty()
+        && msgs.is_empty()
+    {
         max_y = max_y.max(max_h + y_step);
     }
     let content_max_y = max_y;
@@ -904,6 +1035,12 @@ pub(crate) fn sequence_solve(
         pos_by_id[idx][0] = p.0 / pt;
         pos_by_id[idx][1] = p.1 / pt;
     }
+    for (id, x, y, _, _) in &placed_captions {
+        let idx = nlist_pos[id];
+        let p = to_gv((*x, *y));
+        pos_by_id[idx][0] = p.0 / pt;
+        pos_by_id[idx][1] = p.1 / pt;
+    }
     for span in &placed_spans {
         let idx = nlist_pos[&span.id];
         let mid = (span.top + span.bottom) / 2.0;
@@ -912,6 +1049,40 @@ pub(crate) fn sequence_solve(
         pos_by_id[idx][1] = p.1 / pt;
     }
 
+    // Synthetic lifeline edges: d2 appends a vertical lifeline edge per actor
+    // from the actor bottom to the end of the sequence timeline.
+    let mut lifeline_specs: Vec<(usize, (f64, f64), (f64, f64))> = Vec::new();
+    for r in 0..n {
+        let id = actor_ids[r];
+        let name = g.node(id).name.clone();
+        let key = format!("__lifeline_{name}");
+        if g.edges
+            .iter()
+            .any(|e| e.key == key && e.attrs.get("sequence-lifeline") == Some("true"))
+        {
+            continue;
+        }
+        let gv_x = cx[r] - mid_x;
+        let y_top = mid_y - max_h;
+        let y_bottom = mid_y - content_max_y;
+        let mut attrs = crate::cgraph::model::AttrList::default();
+        attrs.set("sequence-lifeline", "true");
+        attrs.set("sequence-lifeline-actor", &name);
+        attrs.set("sequence-role", "lifeline");
+        attrs.set("dir", "none");
+        attrs.set("arrowhead", "none");
+        attrs.set("sequence-lifeline-x", &num(gv_x));
+        attrs.set("sequence-lifeline-y0", &num(y_top));
+        attrs.set("sequence-lifeline-y1", &num(y_bottom));
+        let ei = g.edges.len();
+        g.edges.push(crate::cgraph::model::Edge {
+            tail: id,
+            head: id,
+            key,
+            attrs,
+        });
+        lifeline_specs.push((ei, (gv_x, y_top), (gv_x, y_bottom)));
+    }
     let n_edges = g.edges.len();
     let mut splines: Vec<Option<Spline>> = vec![None; n_edges];
     let mut label_pos: Vec<Option<(f64, f64)>> = vec![None; n_edges];
@@ -951,6 +1122,25 @@ pub(crate) fn sequence_solve(
         let last = to_gv(*r.pts.last().unwrap_or(&r.pts[0]));
         edge_route_info.push((r.ei, r.kind, first, last));
     }
+    for &(ei, a, b) in &lifeline_specs {
+        let lo = (a.0.min(b.0), a.1.min(b.1));
+        let hi = (a.0.max(b.0), a.1.max(b.1));
+        splines[ei] = Some(Spline {
+            list: vec![Bezier {
+                list: vec![
+                    a,
+                    (a.0 + (b.0 - a.0) / 3.0, a.1 + (b.1 - a.1) / 3.0),
+                    (a.0 + 2.0 * (b.0 - a.0) / 3.0, a.1 + 2.0 * (b.1 - a.1) / 3.0),
+                    b,
+                ],
+                sflag: 0,
+                eflag: 0,
+                sp: (0.0, 0.0),
+                ep: (0.0, 0.0),
+            }],
+            bb: (lo, hi),
+        });
+    }
 
     let groups = discover_groups(g, &nlist_pos);
     let mut supplied_clusters: Vec<SuppliedCluster> = Vec::new();
@@ -958,6 +1148,8 @@ pub(crate) fn sequence_solve(
         let actor_box = |r: usize| (cx[r] - w[r] / 2.0, max_h - h[r], cx[r] + w[r] / 2.0, max_h);
         let note_by_id: HashMap<usize, &PlacedNote> =
             placed_notes.iter().map(|p| (p.id, p)).collect();
+        let caption_by_id: HashMap<usize, &(usize, f64, f64, f64, f64)> =
+            placed_captions.iter().map(|p| (p.0, p)).collect();
         let span_by_id: HashMap<usize, &PlacedSpan> =
             placed_spans.iter().map(|p| (p.id, p)).collect();
         for grp in &groups {
@@ -990,6 +1182,8 @@ pub(crate) fn sequence_solve(
                         span.cx + span.width / 2.0,
                         span.bottom,
                     );
+                } else if let Some((_, x, y, cw, ch)) = caption_by_id.get(&id) {
+                    include(x - cw / 2.0, y - ch / 2.0, x + cw / 2.0, y + ch / 2.0);
                 }
             }
             for m in &msgs {
@@ -997,6 +1191,14 @@ pub(crate) fn sequence_solve(
                     if let Some(route) = routes.iter().find(|r| r.ei == m.ei) {
                         for &(x, y) in &route.pts {
                             include(x, y, x, y);
+                        }
+                        if let Some((lx, ly)) = route.label.filter(|_| m.has_label) {
+                            include(
+                                lx - m.lw / 2.0,
+                                ly - m.lh / 2.0,
+                                lx + m.lw / 2.0,
+                                ly + m.lh / 2.0,
+                            );
                         }
                     }
                 }
@@ -1096,6 +1298,29 @@ pub(crate) fn sequence_solve(
                 ("sequence-span-y1", num(a.1.max(b.1))),
             ],
         ));
+    }
+    for &(id, x, y, cw, ch) in &placed_captions {
+        let a = to_gv((x - cw / 2.0, y + ch / 2.0));
+        let b = to_gv((x + cw / 2.0, y - ch / 2.0));
+        let center = to_gv((x, y));
+        let mut attrs = vec![
+            ("sequence-role-resolved", "caption".to_string()),
+            ("sequence-caption-x", num(center.0)),
+            ("sequence-caption-y", num(center.1)),
+            ("sequence-caption-x0", num(a.0.min(b.0))),
+            ("sequence-caption-x1", num(a.0.max(b.0))),
+            ("sequence-caption-y0", num(a.1.min(b.1))),
+            ("sequence-caption-y1", num(a.1.max(b.1))),
+            ("sequence-caption-width", num(cw)),
+            ("sequence-caption-height", num(ch)),
+        ];
+        if let Some(spec) = caption_specs.iter().find(|c| c.id == id)
+            && let Some(lines) = spec.wrapped.as_ref()
+        {
+            attrs.push(("sequence-wrapped-label", lines.join("\n")));
+            attrs.push(("sequence-label-lines", lines.len().to_string()));
+        }
+        node_attr_updates.push((id, attrs));
     }
     for (ei, kind, first, last) in &edge_route_info {
         if let Some(edge) = g.edges.get_mut(*ei) {

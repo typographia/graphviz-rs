@@ -1971,6 +1971,15 @@ fn pack_path(
                 &mut st0,
                 router_tables,
             )?;
+            if router_tables.edge_labels.len() != g.edges.len() {
+                router_tables.init_edge_records(g, &mut ctx.diagnostics);
+                while router_tables.ports.len() < g.edges.len() {
+                    router_tables.ports.push((
+                        crate::common::shape::Port::center(),
+                        crate::common::shape::Port::center(),
+                    ));
+                }
+            }
             let _et = state::set_edge_type(g, state::EDGETYPE_LINE);
             let outcome = geometry_stage(
                 g,
@@ -2196,6 +2205,15 @@ fn single_path(
         &mut st0,
         router_tables,
     )?;
+    if router_tables.edge_labels.len() != g.edges.len() {
+        router_tables.init_edge_records(g, &mut ctx.diagnostics);
+        while router_tables.ports.len() < g.edges.len() {
+            router_tables.ports.push((
+                crate::common::shape::Port::center(),
+                crate::common::shape::Port::center(),
+            ));
+        }
+    }
     sync_z(&mut st0);
     add_z_engine(g, ndim, &st0);
     let outcome = geometry_stage(

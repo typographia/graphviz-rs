@@ -106,9 +106,62 @@ fn style_has_invis(g: &Graph, id: usize) -> bool {
 }
 
 fn opacity_of(g: &Graph, id: usize) -> f64 {
-    g.node_attr(id, "opacity")
-        .and_then(|s| s.trim().parse::<f64>().ok())
+    attr_opacity(g.node_attr(id, "opacity"))
+}
+
+fn attr_opacity(raw: Option<&str>) -> f64 {
+    raw.and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|v| v.is_finite())
+        .map(|v| v.clamp(0.0, 1.0))
         .unwrap_or(1.0)
+}
+
+/// Effective alpha range after applying a `*-opacity` multiplier.
+fn scaled_alpha(raw: Option<&str>, opacity: f64) -> (u8, u8) {
+    let (low, high) = alpha_range(raw);
+    let low = (low as f64 * opacity).round().clamp(0.0, 255.0) as u8;
+    let high = (high as f64 * opacity).round().clamp(0.0, 255.0) as u8;
+    (low.min(high), low.max(high))
+}
+
+fn node_paint_alpha(g: &Graph, id: usize, color: &str, opacity: &str) -> (u8, u8) {
+    scaled_alpha(
+        g.node_attr(id, color),
+        attr_opacity(g.node_attr(id, opacity)),
+    )
+}
+
+fn deepest_node_path(g: &Graph, id: usize) -> Vec<usize> {
+    fn rec(g: &Graph, key: &str, path: &[usize], best: &mut Vec<usize>) {
+        let scope = g.subgraph(path);
+        if scope.nodes.contains_key(key) {
+            *best = path.to_vec();
+        }
+        for j in 0..scope.subgraphs.len() {
+            let mut child = path.to_vec();
+            child.push(j);
+            rec(g, key, &child, best);
+        }
+    }
+    let key = g.node_key(id).into_owned();
+    let mut best = Vec::new();
+    rec(g, &key, &[], &mut best);
+    best
+}
+
+/// Background paint of the nearest enclosing painted graph/subgraph.
+fn background_rgba(g: &Graph, path: &[usize]) -> Option<(u8, u8, u8)> {
+    for len in (0..=path.len()).rev() {
+        let prefix = &path[..len];
+        let raw = g.subgraph(prefix).attrs.own.get("bgcolor");
+        if let Some(raw) = raw {
+            if raw.trim().is_empty() {
+                continue;
+            }
+            return solid_rgba(Some(raw));
+        }
+    }
+    None
 }
 
 /// Invisible label: empty, transparent font color, or hidden style.
@@ -117,16 +170,20 @@ pub(crate) fn invisible_label(g: &Graph, id: usize) -> bool {
         return true;
     }
     let label = g.node_attr(id, "label").unwrap_or("");
-    if label.is_empty() {
+    if label.trim().is_empty() {
         return true;
     }
-    if g.node_attr(id, "label")
-        .map(|s| s.starts_with('<'))
-        .unwrap_or(false)
-    {
+    if label.starts_with('<') {
         return false;
     }
-    let (_, high) = alpha_range(g.node_attr(id, "fontcolor"));
+    let font_op = attr_opacity(
+        g.node_attr(id, "font-opacity")
+            .or_else(|| g.node_attr(id, "label-opacity")),
+    );
+    if font_op <= 0.0 {
+        return true;
+    }
+    let (_, high) = scaled_alpha(g.node_attr(id, "fontcolor"), font_op);
     high == 0
 }
 
@@ -163,7 +220,10 @@ pub(crate) fn invisible_outline(g: &Graph, id: usize) -> bool {
     let stroke = g
         .node_attr(id, "color")
         .or_else(|| g.node_attr(id, "stroke"));
-    let (_, high) = alpha_range(stroke);
+    let stroke_op = g
+        .node_attr(id, "stroke-opacity")
+        .or_else(|| g.node_attr(id, "color-opacity"));
+    let (_, high) = scaled_alpha(stroke, attr_opacity(stroke_op));
     high == 0
 }
 
@@ -185,10 +245,10 @@ fn has_fill_pattern(g: &Graph, id: usize) -> bool {
 
 /// Neither fill nor outline paints the body.
 pub(crate) fn unpainted_body(g: &Graph, id: usize) -> bool {
-    if style_has_invis(g, id) {
+    if style_has_invis(g, id) || opacity_of(g, id) <= 0.0 {
         return true;
     }
-    let (_, high) = alpha_range(g.node_attr(id, "fillcolor"));
+    let (_, high) = node_paint_alpha(g, id, "fillcolor", "fill-opacity");
     high == 0 && invisible_outline(g, id) && !has_fill_pattern(g, id)
 }
 
@@ -251,10 +311,21 @@ fn solid_rgba(raw: Option<&str>) -> Option<(u8, u8, u8)> {
 /// Matching background: opaque fill and invisible/same outline matching the
 /// enclosing painted background (graph `bgcolor` in graphviz-rs's flat model).
 pub(crate) fn matching_background(g: &Graph, id: usize) -> bool {
+    let fill_op = attr_opacity(g.node_attr(id, "fill-opacity"));
+    if fill_op < 0.999 || opacity_of(g, id) < 0.999 {
+        return false;
+    }
     let Some(fill) = solid_rgba(g.node_attr(id, "fillcolor")) else {
         return false;
     };
     if !invisible_outline(g, id) {
+        let stroke_op = attr_opacity(
+            g.node_attr(id, "stroke-opacity")
+                .or_else(|| g.node_attr(id, "color-opacity")),
+        );
+        if stroke_op < 0.999 {
+            return false;
+        }
         let Some(stroke) = solid_rgba(g.node_attr(id, "color")) else {
             return false;
         };
@@ -262,10 +333,25 @@ pub(crate) fn matching_background(g: &Graph, id: usize) -> bool {
             return false;
         }
     }
-    let Some(bg) = solid_rgba(g.attr(&[], AttrCat::Graph, "bgcolor")) else {
+    let path = deepest_node_path(g, id);
+    let Some(bg) = background_rgba(g, &path) else {
         return false;
     };
     bg == fill
+}
+
+/// Visibility of a container/frame outline, fill or title label.
+pub(crate) fn frame_visible_node(g: &Graph, id: usize) -> bool {
+    if style_has_invis(g, id) || opacity_of(g, id) <= 0.0 {
+        return false;
+    }
+    let (_, stroke_hi) = node_paint_alpha(g, id, "color", "stroke-opacity");
+    let (_, fill_hi) = node_paint_alpha(g, id, "fillcolor", "fill-opacity");
+    let (_, font_hi) = node_paint_alpha(g, id, "fontcolor", "font-opacity");
+    let has_label = g
+        .node_attr(id, "label")
+        .is_some_and(|v| !v.trim().is_empty());
+    stroke_hi > 0 || fill_hi > 0 || (has_label && font_hi > 0)
 }
 
 /// Edge visibility from `style=invis`, transparent `color` or `opacity=0`.
@@ -311,7 +397,15 @@ pub(crate) fn edge_label_visible(g: &Graph, ei: usize) -> bool {
     }) {
         return false;
     }
-    let (_, high) = alpha_range(e.attrs.get("fontcolor"));
+    let font_op = attr_opacity(
+        e.attrs
+            .get("font-opacity")
+            .or_else(|| e.attrs.get("label-opacity")),
+    );
+    if font_op <= 0.0 {
+        return false;
+    }
+    let (_, high) = scaled_alpha(e.attrs.get("fontcolor"), font_op);
     high > 0
 }
 
@@ -319,8 +413,11 @@ pub(crate) fn edge_label_visible(g: &Graph, ei: usize) -> bool {
 #[allow(dead_code)]
 pub(crate) fn cluster_visible(g: &Graph, path: &[usize]) -> bool {
     let get = |name: &str| {
-        g.attr(path, AttrCat::Graph, name)
-            .or_else(|| g.subgraph(path).attrs.own.get(name))
+        g.subgraph(path)
+            .attrs
+            .own
+            .get(name)
+            .or_else(|| g.attr(path, AttrCat::Graph, name))
     };
     if let Some(style) = get("style") {
         if style.split(',').any(|p| {
@@ -332,9 +429,17 @@ pub(crate) fn cluster_visible(g: &Graph, path: &[usize]) -> bool {
             return false;
         }
     }
-    let (_, color_hi) = alpha_range(get("color"));
-    let (_, fill_hi) = alpha_range(get("fillcolor"));
-    let (_, font_hi) = alpha_range(get("fontcolor"));
+    if attr_opacity(get("opacity")) <= 0.0 {
+        return false;
+    }
+    if let Some(raw) = get("penwidth") {
+        if raw.trim().parse::<f64>().is_ok_and(|w| w <= 0.0) {
+            return false;
+        }
+    }
+    let (_, color_hi) = scaled_alpha(get("color"), attr_opacity(get("stroke-opacity")));
+    let (_, fill_hi) = scaled_alpha(get("fillcolor"), attr_opacity(get("fill-opacity")));
+    let (_, font_hi) = scaled_alpha(get("fontcolor"), attr_opacity(get("font-opacity")));
     let has_label = get("label").is_some_and(|v| !v.trim().is_empty());
     color_hi > 0 || fill_hi > 0 || (has_label && font_hi > 0)
 }
@@ -381,10 +486,14 @@ impl<'a> Visibility<'a> {
     /// d2 `Step`: (opaque face covers adjacent decorations, unpainted body).
     #[allow(dead_code)]
     pub(crate) fn step(&self, id: usize) -> (bool, bool) {
-        let (low, high) = alpha_range(self.g.node_attr(id, "fillcolor"));
+        let fill_op = attr_opacity(self.g.node_attr(id, "fill-opacity"));
+        let (low, high) = scaled_alpha(self.g.node_attr(id, "fillcolor"), fill_op);
         let opacity = opacity_of(self.g, id);
         let covers = 255.0 - low as f64 * opacity <= 3.0;
-        let unpainted = high == 0 && invisible_outline(self.g, id) && !has_fill_pattern(self.g, id);
+        let unpainted = high == 0
+            && opacity > 0.0
+            && invisible_outline(self.g, id)
+            && !has_fill_pattern(self.g, id);
         (covers, unpainted)
     }
 }

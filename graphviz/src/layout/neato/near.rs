@@ -33,6 +33,7 @@ use crate::common::shape::POINTS_PER_INCH;
 use crate::common::strconv::c_strtod;
 use crate::layout::LayoutFailure;
 use crate::layout::neato::router::RouterTables;
+use std::collections::HashMap;
 
 const PAD: f64 = 20.0;
 const BASE_GAP: f64 = 40.0;
@@ -355,6 +356,116 @@ fn grid_base(nodes: &mut [NearNode], indices: &[usize]) {
     }
 }
 
+fn graph_own_attr<'a>(g: &'a Graph, path: &[usize], name: &str) -> Option<&'a str> {
+    g.subgraph(path)
+        .attrs
+        .own
+        .get(name)
+        .map(|v| v.trim())
+        .filter(|v| !v.is_empty())
+}
+
+fn parse_graph_dim(g: &Graph, path: &[usize], names: &[&str]) -> Option<f64> {
+    for name in names {
+        if let Some(raw) = graph_own_attr(g, path, name)
+            && let Ok(v) = raw.parse::<f64>()
+            && v.is_finite()
+            && v > 0.0
+        {
+            return Some(v);
+        }
+    }
+    None
+}
+
+fn collect_subtree_nodes(
+    g: &Graph,
+    path: &[usize],
+    global_to_local: &HashMap<usize, usize>,
+    out: &mut Vec<usize>,
+) {
+    for (id, _) in g.iter_local_nodes(path) {
+        if let Some(&local) = global_to_local.get(&id) {
+            out.push(local);
+        }
+    }
+    for j in 0..g.subgraph(path).subgraphs.len() {
+        let mut child = path.to_vec();
+        child.push(j);
+        collect_subtree_nodes(g, &child, global_to_local, out);
+    }
+}
+
+fn walk_near_subgraphs(
+    g: &Graph,
+    path: &[usize],
+    global_to_local: &HashMap<usize, usize>,
+    out: &mut Vec<(Vec<usize>, NearPos)>,
+) -> Result<(), LayoutFailure> {
+    let subs = g.subgraph(path).subgraphs.len();
+    for i in 0..subs {
+        let mut child = path.to_vec();
+        child.push(i);
+        if let Some(raw) = graph_own_attr(g, &child, "near") {
+            let pos = NearPos::parse(raw).ok_or_else(|| {
+                fail(format!(
+                    "subgraph {}: invalid near value \"{raw}\" (expected top-left, top-center, top-right, center-left, center-right, bottom-left, bottom-center or bottom-right)",
+                    g.subgraph(&child).name
+                ))
+            })?;
+            out.push((child.clone(), pos));
+        }
+        walk_near_subgraphs(g, &child, global_to_local, out)?;
+    }
+    Ok(())
+}
+
+#[derive(Clone)]
+struct NearGroup {
+    near: NearPos,
+    members: Vec<usize>,
+    host: Option<usize>,
+    label_w: f64,
+    label_h: f64,
+    label_pos: Option<String>,
+    pinned_target: Option<(f64, f64)>,
+    sort_key: usize,
+}
+
+struct NearUnit {
+    near: NearPos,
+    members: Vec<usize>,
+    fx: f64,
+    fy: f64,
+    fw: f64,
+    fh: f64,
+    label_w: f64,
+    label_h: f64,
+    label_pos: Option<String>,
+    pinned_target: Option<(f64, f64)>,
+    sort_key: usize,
+    group_host: Option<usize>,
+    is_group: bool,
+}
+
+impl NearUnit {
+    fn as_node(&self) -> NearNode {
+        NearNode {
+            global: usize::MAX,
+            local: self.sort_key,
+            w: self.fw,
+            h: self.fh,
+            near: Some(self.near),
+            label_w: self.label_w,
+            label_h: self.label_h,
+            label_pos: self.label_pos.clone(),
+            pinned: self.pinned_target.is_some(),
+            x: self.fx,
+            y: self.fy,
+        }
+    }
+}
+
 pub(crate) fn near_solve(
     g: &Graph,
     tables: &RouterTables,
@@ -423,12 +534,6 @@ pub(crate) fn near_solve(
             y: 0.0,
         });
     }
-    let base: Vec<usize> = nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| n.near.is_none())
-        .map(|(i, _)| i)
-        .collect();
     let continuity = ["near-continuity", "tala-continuity"].iter().any(|name| {
         g.attr(&[], AttrCat::Graph, name).is_some_and(|raw| {
             matches!(
@@ -444,6 +549,260 @@ pub(crate) fn near_solve(
                 .flatten()
         })
     };
+
+    let global_to_local: HashMap<usize, usize> = nlist
+        .iter()
+        .enumerate()
+        .map(|(local, &global)| (global, local))
+        .collect();
+    let name_to_local: HashMap<String, usize> = nlist
+        .iter()
+        .enumerate()
+        .map(|(local, &global)| (g.node(global).name.clone(), local))
+        .collect();
+
+    // Gather near units declared on cluster subgraphs and on container hosts
+    // whose members carry `container="<host>"`.  Members move with their
+    // near unit and do not participate in the main graph bounding box.
+    let mut claimed = vec![false; nodes.len()];
+    let mut groups: Vec<NearGroup> = Vec::new();
+    let mut near_paths: Vec<(Vec<usize>, NearPos)> = Vec::new();
+    walk_near_subgraphs(g, &[], &global_to_local, &mut near_paths)?;
+    for (path, near) in near_paths {
+        let mut members = Vec::new();
+        collect_subtree_nodes(g, &path, &global_to_local, &mut members);
+        members.sort_unstable();
+        members.dedup();
+        members.retain(|&m| !claimed[m]);
+        if members.is_empty() {
+            continue;
+        }
+        for &m in &members {
+            claimed[m] = true;
+        }
+        let hint_w = parse_graph_dim(g, &path, &["tala-hint-width", "hint-width"]);
+        let hint_h = parse_graph_dim(g, &path, &["tala-hint-height", "hint-height"]);
+        let mut group = NearGroup {
+            near,
+            sort_key: members.iter().copied().min().unwrap_or(0),
+            members,
+            host: None,
+            label_w: 0.0,
+            label_h: 0.0,
+            label_pos: None,
+            pinned_target: None,
+        };
+        // Hint dimensions are applied as a minimum footprint during layout.
+        // Store them by extending a synthetic label?  Use members' hint
+        // dimensions below via a dedicated field on the unit.
+        group.label_w = hint_w.unwrap_or(0.0);
+        group.label_h = hint_h.unwrap_or(0.0);
+        groups.push(group);
+    }
+
+    // Container membership graph: member -> host near node.
+    let mut container_members: HashMap<usize, Vec<usize>> = HashMap::new();
+    for (local, &global) in nlist.iter().enumerate() {
+        if claimed[local] {
+            continue;
+        }
+        let raw = ["container", "tala-container"]
+            .iter()
+            .find_map(|name| g.node_attr(global, name))
+            .map(str::trim)
+            .filter(|v| !v.is_empty());
+        let Some(host_name) = raw else { continue };
+        let Some(&host_local) = name_to_local.get(host_name) else {
+            continue;
+        };
+        if host_local == local {
+            continue;
+        }
+        container_members.entry(host_local).or_default().push(local);
+    }
+    for (&host_local, direct) in &container_members {
+        if claimed[host_local] {
+            continue;
+        }
+        let Some(near) = nodes[host_local].near else {
+            continue;
+        };
+        let mut members = vec![host_local];
+        let mut stack: Vec<usize> = direct.clone();
+        while let Some(m) = stack.pop() {
+            if claimed[m] || members.contains(&m) {
+                continue;
+            }
+            if nodes[m].near.is_some() {
+                // Nested near children remain independent near units.
+                continue;
+            }
+            members.push(m);
+            if let Some(children) = container_members.get(&m) {
+                stack.extend(children.iter().copied());
+            }
+        }
+        if members.len() <= 1 {
+            continue;
+        }
+        for &m in &members {
+            claimed[m] = true;
+        }
+        let host = host_local;
+        let pinned_target = if nodes[host].pinned {
+            parse_node_pos(nodes[host].global).map(|(gx, gy)| {
+                let hx = gx - nodes[host].w / 2.0;
+                let hy = -gy - nodes[host].h / 2.0;
+                (hx, hy)
+            })
+        } else {
+            None
+        };
+        groups.push(NearGroup {
+            near,
+            sort_key: host,
+            members,
+            host: Some(host),
+            label_w: nodes[host].label_w,
+            label_h: nodes[host].label_h,
+            label_pos: nodes[host].label_pos.clone(),
+            pinned_target,
+        });
+    }
+
+    // Initial geometry for each group before near placement.
+    let mut group_units: Vec<NearUnit> = Vec::with_capacity(groups.len());
+    for grp in &groups {
+        let host = grp.host;
+        let all_explicit = grp
+            .members
+            .iter()
+            .all(|&m| parse_node_pos(nodes[m].global).is_some());
+        let any_explicit = grp
+            .members
+            .iter()
+            .any(|&m| parse_node_pos(nodes[m].global).is_some());
+        if let Some(h) = host {
+            let host_explicit = parse_node_pos(nodes[h].global).is_some();
+            if !any_explicit {
+                // Host at the top-left of the unit; members stack below it.
+                nodes[h].x = 0.0;
+                nodes[h].y = 0.0;
+                let mut y = nodes[h].h + BASE_GAP;
+                let mut others: Vec<usize> =
+                    grp.members.iter().copied().filter(|&m| m != h).collect();
+                others.sort_unstable();
+                for m in others {
+                    nodes[m].x = (nodes[h].w - nodes[m].w) / 2.0;
+                    nodes[m].y = y;
+                    y += nodes[m].h + BASE_GAP;
+                }
+            } else {
+                if let Some((gx, gy)) = parse_node_pos(nodes[h].global) {
+                    nodes[h].x = gx - nodes[h].w / 2.0;
+                    nodes[h].y = -gy - nodes[h].h / 2.0;
+                } else if !host_explicit {
+                    nodes[h].x = 0.0;
+                    nodes[h].y = 0.0;
+                }
+                let loose: Vec<usize> = grp
+                    .members
+                    .iter()
+                    .copied()
+                    .filter(|&m| m != h && parse_node_pos(nodes[m].global).is_none())
+                    .collect();
+                if !loose.is_empty() {
+                    let mut y = nodes[h].y + nodes[h].h + BASE_GAP;
+                    for m in loose {
+                        nodes[m].x = nodes[h].x + (nodes[h].w - nodes[m].w) / 2.0;
+                        nodes[m].y = y;
+                        y += nodes[m].h + BASE_GAP;
+                    }
+                }
+            }
+        } else if all_explicit {
+            for &m in &grp.members {
+                if let Some((gx, gy)) = parse_node_pos(nodes[m].global) {
+                    nodes[m].x = gx - nodes[m].w / 2.0;
+                    nodes[m].y = -gy - nodes[m].h / 2.0;
+                }
+            }
+        } else {
+            let mut rest: Vec<usize> = Vec::new();
+            let mut right = f64::NEG_INFINITY;
+            for &m in &grp.members {
+                if let Some((gx, gy)) = parse_node_pos(nodes[m].global) {
+                    nodes[m].x = gx - nodes[m].w / 2.0;
+                    nodes[m].y = -gy - nodes[m].h / 2.0;
+                    right = right.max(nodes[m].x + nodes[m].w);
+                } else {
+                    rest.push(m);
+                }
+            }
+            if !rest.is_empty() {
+                grid_base(&mut nodes, &rest);
+                let shift = if right.is_finite() {
+                    let min_x = rest
+                        .iter()
+                        .map(|&m| nodes[m].x)
+                        .fold(f64::INFINITY, f64::min);
+                    right + BASE_GAP - min_x
+                } else {
+                    0.0
+                };
+                for m in rest {
+                    nodes[m].x += shift;
+                }
+            }
+        }
+        let mut x0 = f64::INFINITY;
+        let mut y0 = f64::INFINITY;
+        let mut x1 = f64::NEG_INFINITY;
+        let mut y1 = f64::NEG_INFINITY;
+        for &m in &grp.members {
+            x0 = x0.min(nodes[m].x);
+            y0 = y0.min(nodes[m].y);
+            x1 = x1.max(nodes[m].x + nodes[m].w);
+            y1 = y1.max(nodes[m].y + nodes[m].h);
+        }
+        let mut fw = (x1 - x0).max(0.0);
+        let mut fh = (y1 - y0).max(0.0);
+        if grp.host.is_none() {
+            // Cluster hints reserve a minimum rigid footprint (nested hints).
+            fw = fw.max(grp.label_w);
+            fh = fh.max(grp.label_h);
+        }
+        let mut pinned_target = grp.pinned_target;
+        if let (Some(h), Some((hx, hy))) = (grp.host, pinned_target) {
+            let dx = hx - nodes[h].x;
+            let dy = hy - nodes[h].y;
+            pinned_target = Some((x0 + dx, y0 + dy));
+        }
+        group_units.push(NearUnit {
+            near: grp.near,
+            members: grp.members.clone(),
+            fx: x0,
+            fy: y0,
+            fw,
+            fh,
+            label_w: if grp.host.is_some() { grp.label_w } else { 0.0 },
+            label_h: if grp.host.is_some() { grp.label_h } else { 0.0 },
+            label_pos: grp.label_pos.clone(),
+            pinned_target,
+            sort_key: grp.sort_key,
+            group_host: grp.host,
+            is_group: true,
+        });
+    }
+
+    // Base main-graph nodes exclude all near units (single near nodes and
+    // group members).
+    let base: Vec<usize> = nodes
+        .iter()
+        .enumerate()
+        .filter(|(i, n)| n.near.is_none() && !claimed[*i])
+        .map(|(i, _)| i)
+        .collect();
     let parsed: Vec<Option<(f64, f64)>> = base
         .iter()
         .map(|&i| parse_node_pos(nodes[i].global))
@@ -453,16 +812,11 @@ pub(crate) fn near_solve(
     if all_explicit {
         for (k, &i) in base.iter().enumerate() {
             let (gx, gy) = parsed[k].expect("explicit pos");
-            // graphviz pos is y-up points; internal d2 frame is y-down.
-            let cx = gx;
             let cy = -gy;
-            nodes[i].x = cx - nodes[i].w / 2.0;
+            nodes[i].x = gx - nodes[i].w / 2.0;
             nodes[i].y = cy - nodes[i].h / 2.0;
         }
     } else if any_explicit {
-        // Mixed input: keep every explicit position and fall back to the
-        // deterministic base grid for the remaining nodes, placed to the
-        // right of the explicit group so nothing overlaps.
         let mut explicit_right = f64::NEG_INFINITY;
         let mut loose: Vec<usize> = Vec::new();
         for (k, &i) in base.iter().enumerate() {
@@ -494,41 +848,147 @@ pub(crate) fn near_solve(
         grid_base(&mut nodes, &base);
     }
 
-    // d2near appends each near group only after placing the whole group, so
-    // every near in one group sees the same bounding box.
-    let mut active: Vec<NearNode> = base.iter().map(|&i| nodes[i].clone()).collect();
-    let mut near_order: Vec<usize> = (0..nodes.len())
-        .filter(|&i| nodes[i].near.is_some())
-        .collect();
-    near_order.sort_by_key(|&i| nodes[i].local);
-    for &i in &near_order {
-        if nodes[i].pinned
-            && let Some((gx, gy)) = parse_node_pos(nodes[i].global)
-        {
-            nodes[i].x = gx - nodes[i].w / 2.0;
-            nodes[i].y = -gy - nodes[i].h / 2.0;
-            active.push(nodes[i].clone());
-        }
-    }
-    near_order.retain(|&i| !nodes[i].pinned);
-    for group in 0..3u8 {
-        let group_indices: Vec<usize> = near_order
-            .iter()
-            .copied()
-            .filter(|&i| nodes[i].near.is_some_and(|n| n.group() == group))
-            .collect();
-        if group_indices.is_empty() {
+    // Build layout units: one per near node not in a group, plus each group.
+    let mut units: Vec<NearUnit> = Vec::new();
+    for (i, n) in nodes.iter().enumerate() {
+        if claimed[i] {
             continue;
         }
-        let mut placed: Vec<(usize, f64, f64)> = Vec::with_capacity(group_indices.len());
-        for &i in &group_indices {
-            let (x, y) = place(&nodes[i], &active);
-            placed.push((i, x, y));
+        if let Some(near) = n.near {
+            let pinned_target = if n.pinned {
+                parse_node_pos(n.global).map(|(gx, gy)| (gx - n.w / 2.0, -gy - n.h / 2.0))
+            } else {
+                None
+            };
+            units.push(NearUnit {
+                near,
+                members: vec![i],
+                fx: n.x,
+                fy: n.y,
+                fw: n.w,
+                fh: n.h,
+                label_w: n.label_w,
+                label_h: n.label_h,
+                label_pos: n.label_pos.clone(),
+                pinned_target,
+                sort_key: i,
+                group_host: None,
+                is_group: false,
+            });
         }
-        for (i, x, y) in placed {
-            nodes[i].x = x;
-            nodes[i].y = y;
-            active.push(nodes[i].clone());
+    }
+    units.extend(group_units);
+    units.sort_by_key(|u| u.sort_key);
+
+    let mut active: Vec<NearNode> = base.iter().map(|&i| nodes[i].clone()).collect();
+
+    // Pinned near units keep their authored position and seed the base
+    // bounding box, matching prior single-node behavior.
+    let mut unpinned: Vec<NearUnit> = Vec::new();
+    for mut unit in units {
+        if let Some((tx, ty)) = unit.pinned_target {
+            let dx = tx - unit.fx;
+            let dy = ty - unit.fy;
+            for &m in &unit.members {
+                nodes[m].x += dx;
+                nodes[m].y += dy;
+            }
+            unit.fx = tx;
+            unit.fy = ty;
+            if unit.is_group {
+                if let Some(h) = unit.group_host {
+                    let mut host_node = unit.as_node();
+                    host_node.x = nodes[h].x;
+                    host_node.y = nodes[h].y;
+                    host_node.w = nodes[h].w;
+                    host_node.h = nodes[h].h;
+                    host_node.label_w = nodes[h].label_w;
+                    host_node.label_h = nodes[h].label_h;
+                    host_node.label_pos = nodes[h].label_pos.clone();
+                    host_node.near = Some(unit.near);
+                    active.push(host_node);
+                    for &m in &unit.members {
+                        if m == h {
+                            continue;
+                        }
+                        let mut mc = nodes[m].clone();
+                        mc.near = None;
+                        active.push(mc);
+                    }
+                } else {
+                    for &m in &unit.members {
+                        let mut mc = nodes[m].clone();
+                        mc.near = None;
+                        active.push(mc);
+                    }
+                }
+            } else {
+                let mut nc = nodes[unit.members[0]].clone();
+                nc.near = Some(unit.near);
+                active.push(nc);
+            }
+        } else {
+            unpinned.push(unit);
+        }
+    }
+
+    // Process near groups in d2 order: vertical center, horizontal center,
+    // then corners.  Every unit in one group sees the same active bounding
+    // box; placements are committed after the whole group is measured.
+    for group in 0..3u8 {
+        let mut placed: Vec<(PredictedUnit, f64, f64)> = Vec::new();
+        for (ui, unit) in unpinned.iter().enumerate() {
+            if unit.near.group() != group {
+                continue;
+            }
+            let obj = unit.as_node();
+            let (x, y) = place(&obj, &active);
+            placed.push((PredictedUnit(ui), x, y));
+        }
+        if placed.is_empty() {
+            continue;
+        }
+        for (PredictedUnit(ui), x, y) in placed {
+            let unit = &mut unpinned[ui];
+            let dx = x - unit.fx;
+            let dy = y - unit.fy;
+            for &m in &unit.members {
+                nodes[m].x += dx;
+                nodes[m].y += dy;
+            }
+            unit.fx = x;
+            unit.fy = y;
+            if unit.is_group {
+                if let Some(h) = unit.group_host {
+                    let mut host_node = unit.as_node();
+                    host_node.x = nodes[h].x;
+                    host_node.y = nodes[h].y;
+                    host_node.w = nodes[h].w;
+                    host_node.h = nodes[h].h;
+                    host_node.label_w = nodes[h].label_w;
+                    host_node.label_h = nodes[h].label_h;
+                    host_node.label_pos = nodes[h].label_pos.clone();
+                    active.push(host_node);
+                    for &m in &unit.members {
+                        if m == h {
+                            continue;
+                        }
+                        let mut mc = nodes[m].clone();
+                        mc.near = None;
+                        active.push(mc);
+                    }
+                } else {
+                    for &m in &unit.members {
+                        let mut mc = nodes[m].clone();
+                        mc.near = None;
+                        active.push(mc);
+                    }
+                }
+            } else {
+                let mut nc = nodes[unit.members[0]].clone();
+                nc.near = Some(unit.near);
+                active.push(nc);
+            }
         }
     }
 
@@ -559,3 +1019,7 @@ pub(crate) fn near_solve(
     }
     Ok(())
 }
+
+/// Small newtype so the grouped placement loop can look up an unpinned unit
+/// by index without cloning it before all same-group placements are known.
+struct PredictedUnit(usize);

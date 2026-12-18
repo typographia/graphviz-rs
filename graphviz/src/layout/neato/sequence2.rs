@@ -289,16 +289,62 @@ fn z_style_attrs(attrs: impl Fn(&str) -> Option<String>) -> Vec<(String, String)
     if let Some(z) = attrs("z-index")
         .or_else(|| attrs("zindex"))
         .or_else(|| attrs("layer"))
+        .filter(|v| !v.trim().is_empty())
     {
         out.push(("sequence-z-index".to_string(), z));
     }
-    if let Some(style) = attrs("style") {
+    if let Some(style) = attrs("style").filter(|v| !v.trim().is_empty()) {
         out.push(("sequence-style".to_string(), style));
     }
-    if let Some(class) = attrs("class") {
+    if let Some(class) = attrs("class").filter(|v| !v.trim().is_empty()) {
         out.push(("sequence-class".to_string(), class));
     }
     out
+}
+
+fn push_default_z(attrs: &mut Vec<(String, String)>, z: &str) {
+    if !attrs.iter().any(|(k, _)| k == "sequence-z-index") {
+        attrs.push(("sequence-z-index".to_string(), z.to_string()));
+    }
+}
+
+/// Label/icon end insets for activation bars (d2 `activationInsets`).
+fn activation_insets(attrs: impl Fn(&str) -> Option<String>) -> (f64, f64) {
+    let mut top = SPAN_PADDING;
+    let mut bottom = SPAN_PADDING;
+    let has_label = attrs("label").is_some_and(|v| !v.trim().is_empty());
+    if has_label {
+        let pos = attrs("labelposition")
+            .or_else(|| attrs("label-position"))
+            .unwrap_or_default()
+            .to_ascii_uppercase()
+            .replace('-', "_");
+        let lines = attrs("label")
+            .map(|v| v.matches('\n').count() + 1)
+            .unwrap_or(1);
+        let lh = lines as f64 * 16.0 + 2.0 * LABEL_PADDING;
+        if pos.contains("TOP") {
+            top += lh + 2.0 * LABEL_PADDING;
+        } else if pos.contains("BOTTOM") {
+            bottom += lh + 2.0 * LABEL_PADDING;
+        }
+    }
+    let has_icon = ["icon", "image", "avatar"]
+        .iter()
+        .any(|name| attrs(name).is_some_and(|v| !v.trim().is_empty()));
+    if has_icon {
+        let pos = attrs("icon-position")
+            .or_else(|| attrs("iconposition"))
+            .unwrap_or_default()
+            .to_ascii_uppercase()
+            .replace('-', "_");
+        if pos.contains("TOP") {
+            top += 24.0 + 2.0 * LABEL_PADDING;
+        } else if pos.contains("BOTTOM") {
+            bottom += 24.0 + 2.0 * LABEL_PADDING;
+        }
+    }
+    (top, bottom)
 }
 
 fn num(v: f64) -> String {
@@ -1342,6 +1388,23 @@ fn layout_attempt(
             row_bot[m.row] = row_bot[m.row].max(bot);
         }
     }
+    // Activation/span bars reserve their label/icon end insets in the rows
+    // they occupy so bars never cross into the header or neighboring rows.
+    for span in &spans_spec {
+        if nrows == 0 {
+            continue;
+        }
+        let r0 = span.start_row.unwrap_or(0).min(nrows - 1);
+        let r1 = span
+            .end_row
+            .unwrap_or(nrows.saturating_sub(1))
+            .min(nrows - 1);
+        let (ra, rb) = if r0 <= r1 { (r0, r1) } else { (r1, r0) };
+        let (top_inset, bot_inset) =
+            activation_insets(|name| g.node(span.id).attrs.get(name).map(str::to_string));
+        row_top[ra] = row_top[ra].max(top_inset);
+        row_bot[rb] = row_bot[rb].max(bot_inset);
+    }
 
     let mut row_y = vec![0.0f64; nrows];
     let mut prev_y = 0.0f64;
@@ -1804,8 +1867,10 @@ fn layout_attempt(
             .unwrap_or(nrows.saturating_sub(1))
             .min(nrows.saturating_sub(1));
         let (ra, rb) = if r0 <= r1 { (r0, r1) } else { (r1, r0) };
-        let y0 = row_y.get(ra).copied().unwrap_or(max_h + PADDING) - SPAN_PADDING;
-        let mut y1 = row_y.get(rb).copied().unwrap_or(max_h + PADDING) + SPAN_PADDING;
+        let (top_inset, bot_inset) =
+            activation_insets(|name| g.node(span.id).attrs.get(name).map(str::to_string));
+        let y0 = row_y.get(ra).copied().unwrap_or(max_h + PADDING) - top_inset;
+        let mut y1 = row_y.get(rb).copied().unwrap_or(max_h + PADDING) + bot_inset;
         if y1 <= y0 {
             y1 = y0 + 32.0;
         }
@@ -1840,7 +1905,23 @@ fn layout_attempt(
     }
 
     // Frame routes (d2 sequence frames: a rectangle around a lane/row range).
-    for frame in &frames {
+    // Outer frames containing nested frames extend outward by nesting depth;
+    // labelled frames reserve a title band above their first row.
+    let frame_ranges: Vec<(usize, usize, usize, usize)> = frames
+        .iter()
+        .map(|f| {
+            let lo = f.src_lane.min(f.dst_lane);
+            let hi = f.src_lane.max(f.dst_lane).min(n.saturating_sub(1));
+            let r0 = f.start_row.unwrap_or(0).min(nrows.saturating_sub(1));
+            let r1 = f
+                .end_row
+                .unwrap_or(nrows.saturating_sub(1))
+                .min(nrows.saturating_sub(1));
+            (lo, hi, r0.min(r1), r0.max(r1))
+        })
+        .collect();
+    let mut frame_meta: HashMap<usize, (f64, f64, usize)> = HashMap::new();
+    for (fi, frame) in frames.iter().enumerate() {
         let lo = frame.src_lane.min(frame.dst_lane);
         let hi = frame.src_lane.max(frame.dst_lane).min(n.saturating_sub(1));
         if lo >= n {
@@ -1851,30 +1932,52 @@ fn layout_attempt(
             .end_row
             .unwrap_or(nrows.saturating_sub(1))
             .min(nrows.saturating_sub(1));
+        let (fr0, fr1) = (r0.min(r1), r0.max(r1));
+        let mut contains = 0usize;
+        let (ilo, ihi, ir0, ir1) = frame_ranges[fi];
+        for (fj, &(jlo, jhi, jr0, jr1)) in frame_ranges.iter().enumerate() {
+            if fj == fi {
+                continue;
+            }
+            let inside = ilo <= jlo && ihi >= jhi && ir0 <= jr0 && ir1 >= jr1;
+            let strict = ilo < jlo || ihi > jhi || ir0 < jr0 || ir1 > jr1;
+            if inside && (strict || fi < fj) {
+                contains += 1;
+            }
+        }
+        let contains = contains.min(4);
+        let pad = PADDING + 8.0 * contains as f64;
+        let (lw, lh) = frame.label.as_ref().map(|(_, d)| *d).unwrap_or((0.0, 0.0));
+        let title_band = if frame.label.is_some() {
+            lh + PADDING / 2.0
+        } else {
+            0.0
+        };
         let x0 = centers[lo..=hi]
             .iter()
             .enumerate()
             .map(|(k, c)| c - w[lo + k] / 2.0)
             .fold(f64::INFINITY, f64::min)
-            - PADDING;
+            - pad;
         let x1 = centers[lo..=hi]
             .iter()
             .enumerate()
             .map(|(k, c)| c + w[lo + k] / 2.0)
             .fold(f64::NEG_INFINITY, f64::max)
-            + PADDING;
+            + pad;
         let mut y0 = if nrows > 0 {
-            row_y.get(r0.min(r1)).copied().unwrap_or(max_h + PADDING)
+            row_y.get(fr0).copied().unwrap_or(max_h + PADDING)
         } else {
             max_h + PADDING
-        } - PADDING;
+        } - pad
+            - title_band;
         let mut y1 = if nrows > 0 {
-            row_y.get(r0.max(r1)).copied().unwrap_or(max_h + PADDING)
+            row_y.get(fr1).copied().unwrap_or(max_h + PADDING)
         } else {
             max_h + PADDING + row_step
-        } + PADDING;
-        if r0 == r1 || nrows <= 1 {
-            y1 = y1.max(y0 + row_step + 2.0 * PADDING);
+        } + pad;
+        if fr0 == fr1 || nrows <= 1 {
+            y1 = y1.max(y0 + row_step + 2.0 * pad);
         }
         if y1 < y0 {
             std::mem::swap(&mut y0, &mut y1);
@@ -1882,7 +1985,7 @@ fn layout_attempt(
         let label = frame.label.as_ref().map(|(_text, (lw, lh))| {
             (x0 + lw / 2.0 + PADDING / 2.0, y0 + lh / 2.0 + PADDING / 2.0)
         });
-        let (lw, lh) = frame.label.as_ref().map(|(_, d)| *d).unwrap_or((0.0, 0.0));
+        frame_meta.insert(frame.ei, (title_band, pad, contains));
         routes.push(Route {
             ei: frame.ei,
             pts: vec![(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)],
@@ -2125,6 +2228,7 @@ fn layout_attempt(
         attrs.extend(z_style_attrs(|name| {
             g.node(id).attrs.get(name).map(str::to_string)
         }));
+        push_default_z(&mut attrs, "3");
         node_attrs.push((id, attrs));
     }
     for (id, (x, y)) in &note_positions {
@@ -2146,6 +2250,7 @@ fn layout_attempt(
             attrs.extend(z_style_attrs(|name| {
                 g.node(*id).attrs.get(name).map(str::to_string)
             }));
+            push_default_z(&mut attrs, "6");
             node_attrs.push((*id, attrs));
         }
     }
@@ -2168,6 +2273,7 @@ fn layout_attempt(
             attrs.extend(z_style_attrs(|name| {
                 g.node(*id).attrs.get(name).map(str::to_string)
             }));
+            push_default_z(&mut attrs, "6");
             node_attrs.push((*id, attrs));
         }
     }
@@ -2182,18 +2288,20 @@ fn layout_attempt(
         let gb = to_gv((*x1, *y0));
         let (bx0, bx1) = (ga.0.min(gb.0), ga.0.max(gb.0));
         let (by0, by1) = (ga.1.min(gb.1), ga.1.max(gb.1));
-        node_attrs.push((
-            *id,
-            vec![
-                ("sequence-role-resolved".to_string(), "span".to_string()),
-                ("sequence-span-x0".to_string(), num(bx0)),
-                ("sequence-span-x1".to_string(), num(bx1)),
-                ("sequence-span-y0".to_string(), num(by0)),
-                ("sequence-span-y1".to_string(), num(by1)),
-                ("sequence-span-x".to_string(), num((bx0 + bx1) / 2.0)),
-                ("sequence-span-width".to_string(), num(bx1 - bx0)),
-            ],
-        ));
+        let mut attrs = vec![
+            ("sequence-role-resolved".to_string(), "span".to_string()),
+            ("sequence-span-x0".to_string(), num(bx0)),
+            ("sequence-span-x1".to_string(), num(bx1)),
+            ("sequence-span-y0".to_string(), num(by0)),
+            ("sequence-span-y1".to_string(), num(by1)),
+            ("sequence-span-x".to_string(), num((bx0 + bx1) / 2.0)),
+            ("sequence-span-width".to_string(), num(bx1 - bx0)),
+        ];
+        attrs.extend(z_style_attrs(|name| {
+            g.node(*id).attrs.get(name).map(str::to_string)
+        }));
+        push_default_z(&mut attrs, "3");
+        node_attrs.push((*id, attrs));
     }
     for (id, x0, y0, x1, y1) in &bracket_nodes {
         let center = ((*x0 + *x1) / 2.0, (*y0 + *y1) / 2.0);
@@ -2206,18 +2314,20 @@ fn layout_attempt(
         let gb = to_gv((*x1, *y0));
         let (bx0, bx1) = (ga.0.min(gb.0), ga.0.max(gb.0));
         let (by0, by1) = (ga.1.min(gb.1), ga.1.max(gb.1));
-        node_attrs.push((
-            *id,
-            vec![
-                ("sequence-role-resolved".to_string(), "interval".to_string()),
-                ("sequence-bracket-x0".to_string(), num(bx0)),
-                ("sequence-bracket-x1".to_string(), num(bx1)),
-                ("sequence-bracket-y0".to_string(), num(by0)),
-                ("sequence-bracket-y1".to_string(), num(by1)),
-                ("sequence-interval-y0".to_string(), num(by0)),
-                ("sequence-interval-y1".to_string(), num(by1)),
-            ],
-        ));
+        let mut attrs = vec![
+            ("sequence-role-resolved".to_string(), "interval".to_string()),
+            ("sequence-bracket-x0".to_string(), num(bx0)),
+            ("sequence-bracket-x1".to_string(), num(bx1)),
+            ("sequence-bracket-y0".to_string(), num(by0)),
+            ("sequence-bracket-y1".to_string(), num(by1)),
+            ("sequence-interval-y0".to_string(), num(by0)),
+            ("sequence-interval-y1".to_string(), num(by1)),
+        ];
+        attrs.extend(z_style_attrs(|name| {
+            g.node(*id).attrs.get(name).map(str::to_string)
+        }));
+        push_default_z(&mut attrs, "6");
+        node_attrs.push((*id, attrs));
     }
 
     let mut splines: Vec<Option<Spline>> = vec![None; n_edges];
@@ -2344,6 +2454,23 @@ fn layout_attempt(
         attrs.extend(z_style_attrs(|name| {
             g.edges[r.ei].attrs.get(name).map(str::to_string)
         }));
+        if r.kind == "frame" {
+            if let Some((title_band, pad, nesting)) = frame_meta.get(&r.ei) {
+                attrs.push(("sequence-frame-inset".to_string(), num(*title_band)));
+                attrs.push(("sequence-frame-padding".to_string(), num(*pad)));
+                attrs.push(("sequence-frame-nesting".to_string(), nesting.to_string()));
+            }
+            if let Some((lx, ly)) = r.label {
+                let gv = to_gv((lx, ly));
+                attrs.push(("sequence-frame-label-x".to_string(), num(gv.0)));
+                attrs.push(("sequence-frame-label-y".to_string(), num(gv.1)));
+                attrs.push(("sequence-frame-label-width".to_string(), num(r.label_lw)));
+                attrs.push(("sequence-frame-label-height".to_string(), num(r.label_lh)));
+            }
+            push_default_z(&mut attrs, "2");
+        } else {
+            push_default_z(&mut attrs, "5");
+        }
         // Optional activation span around a message (exact reserved width).
         if let Some(m) = msgs.iter().find(|m| m.ei == r.ei)
             && m.activation

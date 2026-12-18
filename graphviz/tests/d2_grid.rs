@@ -614,6 +614,61 @@ mod grid {
     }
 
     #[test]
+    fn grid_loop_gutters_and_mapped_track_refit() {
+        let g = run(r#"digraph G {
+            "grid-rows"=1; gap=10;
+            a; b;
+            a -> a [label="loop"];
+        }"#);
+        let abb = node_bb(&g, "a");
+        let bbb = node_bb(&g, "b");
+        assert!(
+            bbb.0.0 - abb.1.0 >= 24.0 + 5.0 - 1e-6,
+            "loop gutter widened the column gap: a={abb:?} b={bbb:?}"
+        );
+        let loop_pts = spline_vertices(&g, 0);
+        assert!(!loop_pts.is_empty());
+        assert!(
+            loop_pts.iter().all(|p| p.0 <= bbb.0.0 - 4.0),
+            "loop route stays outside neighbor: {loop_pts:?} b={bbb:?}"
+        );
+        assert!(
+            !route_hits_box(&loop_pts, bbb),
+            "loop route does not enter neighbor cell: {loop_pts:?}"
+        );
+
+        // Mapped grid: a self-loop in column 0 widens the tracked gap and the
+        // spanning area in the next row refits against it.
+        let mapped = run(r#"digraph G {
+            "grid-map"="a b; c c";
+            gap=10;
+            a; b; c;
+            a -> a;
+        }"#);
+        let mabb = node_bb(&mapped, "a");
+        let mbbb = node_bb(&mapped, "b");
+        assert!(
+            mbbb.0.0 - mabb.1.0 >= 24.0 + 5.0 - 1e-6,
+            "mapped loop gutter widens track gap: a={mabb:?} b={mbbb:?}"
+        );
+        let loop2 = spline_vertices(&mapped, 0);
+        assert!(
+            !route_hits_box(&loop2, mbbb),
+            "mapped loop route clears neighbor: {loop2:?}"
+        );
+        let cbb = node_bb(&mapped, "c");
+        for bb in [mabb, mbbb, cbb] {
+            assert!(
+                bb.0.0.is_finite()
+                    && bb.0.1.is_finite()
+                    && bb.1.0.is_finite()
+                    && bb.1.1.is_finite(),
+                "finite mapped geometry"
+            );
+        }
+    }
+
+    #[test]
     fn grid_is_deterministic_with_routes_and_captions() {
         let src = r#"digraph G {
             "grid-rows"=2; "grid-columns"=2;
