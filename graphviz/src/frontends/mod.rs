@@ -17,3 +17,12 @@ pub use mermaid::{
 
 #[cfg(feature = "text-d2")]
 pub mod d2;
+
+#[cfg(feature = "text-paperdraw")]
+pub mod paperdraw;
+
+#[cfg(feature = "text-paperdraw")]
+pub use paperdraw::{
+    PaperDrawFrontend, lower_paperdraw_to_diagram, lower_paperdraw_to_draw,
+    parse_paperdraw_to_module, register_paperdraw, render_paperdraw_svg,
+};

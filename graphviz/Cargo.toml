@@ -117,6 +117,10 @@ text-plantuml = []
 # `crate::frontends::d2`.  Never in default/full; default builds/wasm remain
 # byte-identical.
 text-d2 = []
+# Opt-in PaperDraw text2ir frontend (G-T2I-08): PaperDraw manifest/markdown
+# plan -> verified paperdraw.* Drawing IR + DiagramIR/DrawIR/SVG bridge in
+# `crate::frontends::paperdraw`.  Never in default/full.
+text-paperdraw = []
 
 [lib]
 name = "graphviz"

@@ -1,0 +1,47 @@
+{
+  "schema": "paperdraw/v1",
+  "id": "first-figure-plan",
+  "kind": "first-figure",
+  "plan": {
+    "conclusion": "the attention encoder-decoder is the main contribution",
+    "figure_type": "architecture",
+    "layout_width": "double-column",
+    "palette": "muted"
+  },
+  "preferences": {
+    "avoid_ai_habits": true,
+    "colors": ["#123456"],
+    "density": "medium",
+    "typefaces": ["Lexend"]
+  },
+  "reference": {
+    "paths": ["kinds/first-figure/pool/trustgen-f1.png"],
+    "standard": "colour depth/layout density/detail"
+  },
+  "figures": [
+    {
+      "id": "figure-1",
+      "kind": "first-figure",
+      "figure_plan": {
+        "content": "encoder/decoder attention",
+        "composition": "two-column",
+        "colors": "muted",
+        "labels": [
+          "Input Embedding",
+          "Multi-Head Attention",
+          "Output Probabilities"
+        ]
+      },
+      "caption": "The Transformer attention architecture.",
+      "nodes": [
+        {"id": "input", "label": "Input Embedding"},
+        {"id": "attn", "label": "Multi-Head Attention"},
+        {"id": "out", "label": "Output Probabilities"}
+      ],
+      "edges": [
+        {"from": "input", "to": "attn", "label": "queries/keys/values"},
+        {"from": "attn", "to": "out"}
+      ]
+    }
+  ]
+}

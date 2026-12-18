@@ -1,0 +1,40 @@
+{
+  "schema": "paperdraw/v1",
+  "id": "experiment-plan",
+  "kind": "experiment",
+  "metadata": {
+    "source": "PaperDraw planner guide",
+    "paper": "attention"
+  },
+  "plan": {
+    "conclusion": "attention beats baselines",
+    "figure_type": "architecture",
+    "layout_width": "double-column",
+    "palette": "muted"
+  },
+  "preferences": {
+    "avoid_ai_habits": true,
+    "colors": ["#123456", "#654321"],
+    "density": "medium",
+    "icons": "minimal",
+    "palette": "muted",
+    "typefaces": ["Source Sans Pro", "Lexend"]
+  },
+  "reference": {
+    "id": "reference-f1",
+    "reference": {
+      "paths": ["kinds/first-figure/pool/trustgen-f1.png"],
+      "standard": "colour depth/layout density/detail"
+    },
+    "preferences": {"density": "medium"}
+  },
+  "latex_source": {
+    "id": "paper-source",
+    "latex_source": {
+      "file": "paper.tex",
+      "figure_env": "figure*",
+      "section": "Introduction"
+    },
+    "content": "\\includegraphics{attention-figure-1.pdf}"
+  }
+}

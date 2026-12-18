@@ -17,7 +17,8 @@ pub mod edgepaint;
 #[cfg(any(
     feature = "text-plantuml",
     feature = "text-mermaid",
-    feature = "text-d2"
+    feature = "text-d2",
+    feature = "text-paperdraw"
 ))]
 pub mod frontends;
 mod gts;
@@ -28,6 +29,8 @@ pub mod ir_frontend;
 pub mod ir_pipeline;
 #[cfg(feature = "text-mermaid")]
 pub use frontends::{MermaidFrontend, register_mermaid_frontend};
+#[cfg(feature = "text-paperdraw")]
+pub use frontends::{PaperDrawFrontend, register_paperdraw};
 pub mod layout;
 pub(crate) mod plugins;
 pub mod render;
