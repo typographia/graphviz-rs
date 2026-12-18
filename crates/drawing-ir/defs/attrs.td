@@ -36,8 +36,23 @@ def MotionAttr : StructAttr<"motion", [(key "autoplay", "bool", 0), (key "durati
 def NativeDataRefAttr : StructAttr<"native_data_ref", [(key "kind", "str", 0), (key "sidecar", "str", 0)]> { let summary = "chart/table/formula sidecar data reference"; }
 def FallbackHashAttr : StructAttr<"fallback_hash", [(key "sha256", "str", 1)]> { let summary = "canonical sha256 of the visible fallback subtree"; }
 def ConstraintAttr : StructAttr<"constraint", [(key "constraint", "str", 0), (key "minlen", "i64", 0), (key "overlap", "str", 0), (key "rank", "str", 0), (key "splines", "str", 0), (key "weight", "i64", 0)], open = 1> { let summary = "layout constraints (rank/constraint/weight/align/pin)"; }
-def LayoutOptionsAttr : StructAttr<"layout_options", [(key "nodesep", "f64", 0), (key "overlap", "str", 0), (key "profile", "str", 0), (key "rankdir", "str", 0), (key "ranksep", "f64", 0), (key "splines", "str", 0)], open = 1> { let summary = "engine options common denominator + engine_specific map (profile: graphviz | d2)"; }
+def LayoutOptionsAttr : StructAttr<"layout_options", [(key "nodesep", "f64", 0), (key "overlap", "str", 0), (key "profile", "profile", 0), (key "rankdir", "str", 0), (key "ranksep", "f64", 0), (key "splines", "str", 0)], open = 1> { let summary = "engine options common denominator + engine_specific map (profile: graphviz | d2)"; }
 def SplineKindAttr : EnumAttr<"spline_kind", ["line", "polyline", "curved", "ortho", "spline"]> { let summary = "line/polyline/curved/ortho routing kind"; }
+
+// Typed layout option vocabularies (G-INF-01).  Algorithms may name any
+// declared EnumAttr as an option kind so verifier errors report the declared
+// vocabulary (open enums still accept extra values).
+def ProfileAttr : EnumAttr<"profile", ["graphviz", "d2"]> { let summary = "layout compatibility profile: graphviz (pixel/byte baseline) or d2 (d2/ELK/TALA behavior)"; }
+def LayoutDirectionAttr : EnumAttr<"layout_direction", ["TB", "BT", "LR", "RL", "down", "right", "up", "left", "DOWN", "RIGHT", "UP", "LEFT", "UNDEFINED"], open = 1> { let summary = "layout direction vocabulary across dot/dagre/layered/TALA/d2-ports"; }
+def PortConstraintsAttr : EnumAttr<"port_constraints", ["free", "fixed_side", "fixed_order", "fixed_pos"]> { let summary = "layered port constraint mode"; }
+def EdgeRoutingAttr : EnumAttr<"edge_routing", ["spline", "orthogonal"]> { let summary = "layered edge routing mode"; }
+def DagreRankerAttr : EnumAttr<"dagre_ranker", ["network-simplex", "tight-tree", "longest-path"]> { let summary = "dagre ranker algorithm"; }
+def DagreAcyclicerAttr : EnumAttr<"dagre_acyclicer", ["greedy", "dfs"]> { let summary = "dagre cycle-breaking mode"; }
+def DagreRankalignAttr : EnumAttr<"dagre_rankalign", ["center", "top", "bottom", "left", "right", "TL", "TR", "BL", "BR"], open = 1> { let summary = "dagre rank alignment vocabulary (open for graphviz/dagre extensions)"; }
+def TweenEasingAttr : EnumAttr<"tween_easing", ["linear", "ease-in-out"]> { let summary = "deterministic tween easing function"; }
+def ElkDirectionAttr : EnumAttr<"elk_direction", ["DOWN", "RIGHT", "UP", "LEFT", "UNDEFINED"], open = 1> { let summary = "ELK direction vocabulary (open for ELK extensions)"; }
+def ElkEdgeRoutingAttr : EnumAttr<"elk_edge_routing", ["ORTHOGONAL", "POLYLINE", "SPLINES"], open = 1> { let summary = "ELK edge routing vocabulary"; }
+def ElkPortConstraintsAttr : EnumAttr<"elk_port_constraints", ["FREE", "FIXED_SIDE", "FIXED_ORDER", "FIXED_POS"], open = 1> { let summary = "ELK port constraint vocabulary"; }
 
 // Unified semantic/coverage attributes (all structured values are Attr::Dict).
 def ElementKindAttr : EnumAttr<"element_kind", ["actor", "class", "state", "entity", "lifeline", "note", "task", "cluster", "container", "group", "combined_fragment", "connection", "message", "relation", "packet"], open = 1> { let summary = "semantic element kind (actor/class/state/entity/lifeline/note/task/...)" ; }

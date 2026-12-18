@@ -11,6 +11,7 @@ pub mod class2;
 pub mod cluster;
 #[cfg(feature = "layout-dot")]
 pub mod compound;
+#[cfg(feature = "layout-dot")]
 pub mod conc;
 #[cfg(feature = "layout-dot")]
 pub mod decomp;

@@ -124,7 +124,7 @@ impl Ctx<'_> {
                 self.window = saved.1;
                 self.role = saved.2;
             }
-            Prim::Anchor { children, .. } => {
+            Prim::Anchor { children, .. } | Prim::Channel { children, .. } => {
                 for c in children {
                     self.prim(c);
                 }

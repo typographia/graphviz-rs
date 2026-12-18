@@ -5,6 +5,7 @@
 //! --check verifies the committed file is in sync.
 
 use serde_json::{Map, Value};
+use std::collections::BTreeSet;
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
@@ -262,7 +263,41 @@ fn dag_operand_strings(dag: &Value, what: &str) -> Result<Vec<Option<String>>, S
     Ok(fields)
 }
 
-fn parse_algorithms(root: &Map<String, Value>) -> Result<Vec<Algorithm>, String> {
+/// Names (`attrName`) of all non-anonymous EnumAttr definitions.  Algorithms
+/// may use these as option kinds alongside the primitive kinds, so option
+/// values are validated against the enum's declared vocabulary/openedness.
+fn enum_attr_names(root: &Map<String, Value>) -> Result<BTreeSet<String>, String> {
+    let list = root
+        .get("!instanceof")
+        .and_then(Value::as_object)
+        .and_then(|m| m.get("Attr"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| "missing !instanceof.Attr".to_string())?;
+    let mut out = BTreeSet::new();
+    for name in list {
+        let rec_name = name
+            .as_str()
+            .ok_or_else(|| "!instanceof.Attr contains non-string".to_string())?;
+        let rec = record(root, rec_name)?;
+        if rec
+            .get("!anonymous")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let has_enum = rec.contains_key("enumValues");
+        if has_enum && let Some(an) = rec.get("attrName").and_then(Value::as_str) {
+            out.insert(an.to_string());
+        }
+    }
+    Ok(out)
+}
+
+fn parse_algorithms(
+    root: &Map<String, Value>,
+    enum_kinds: &BTreeSet<String>,
+) -> Result<Vec<Algorithm>, String> {
     let names = |class: &str| -> Result<Vec<String>, String> {
         let list = root
             .get("!instanceof")
@@ -323,9 +358,9 @@ fn parse_algorithms(root: &Map<String, Value>) -> Result<Vec<Algorithm>, String>
                     .clone()
                     .ok_or_else(|| format!("algorithm {name}: option '{oname}' has no kind"))?;
                 let default = fields[2].clone().unwrap_or_default();
-                if !OPTION_KINDS.contains(&kind.as_str()) {
+                if !OPTION_KINDS.contains(&kind.as_str()) && !enum_kinds.contains(&kind) {
                     return Err(format!(
-                        "algorithm {name}: option '{oname}' kind '{kind}' is not one of {}",
+                        "algorithm {name}: option '{oname}' kind '{kind}' is not one of {} or a declared EnumAttr",
                         OPTION_KINDS.join(", ")
                     ));
                 }
@@ -430,7 +465,8 @@ fn parse_schema(json: &str) -> Result<Schema, String> {
         types.push((tn.to_string(), summary));
     }
     types.sort();
-    let algorithms = parse_algorithms(root)?;
+    let enum_kinds = enum_attr_names(root)?;
+    let algorithms = parse_algorithms(root, &enum_kinds)?;
     let mut attrs = Vec::new();
     for name in names("Attr")? {
         let rec = record(root, &name)?;

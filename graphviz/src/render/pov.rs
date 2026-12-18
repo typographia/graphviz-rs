@@ -257,7 +257,7 @@ right x * image_width / image_height\n         angle {}\n}}\n",
                     }
                 }
             },
-            Prim::Anchor { children, .. } => {
+            Prim::Anchor { children, .. } | Prim::Channel { children, .. } => {
                 for c in children {
                     self.prim(c);
                 }

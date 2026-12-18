@@ -704,6 +704,52 @@ fn lerp_opt_pt(a: Option<Pt>, b: Option<Pt>, u: f64) -> Option<Pt> {
     }
 }
 
+fn lerp_opt_f64(a: Option<f64>, b: Option<f64>, u: f64) -> Option<f64> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(lerp_f64(a, b, u)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    }
+}
+
+fn lerp_channel(
+    a: Option<crate::cgraph::model::RenderChannel>,
+    b: Option<crate::cgraph::model::RenderChannel>,
+    u: f64,
+) -> Option<crate::cgraph::model::RenderChannel> {
+    match (a, b) {
+        (None, None) => None,
+        (Some(a), Some(b)) => Some(crate::cgraph::model::RenderChannel {
+            opacity: lerp_opt_f64(a.opacity, b.opacity, u),
+            visible: b.visible.or(a.visible),
+        }),
+        (None, Some(b)) => Some(b),
+        (Some(a), None) => Some(a),
+    }
+}
+
+fn lerp_anchor(
+    a: Option<crate::cgraph::model::LabelAnchor>,
+    b: Option<crate::cgraph::model::LabelAnchor>,
+    u: f64,
+) -> Option<crate::cgraph::model::LabelAnchor> {
+    match (a, b) {
+        (None, None) => None,
+        (Some(a), Some(b)) => Some(crate::cgraph::model::LabelAnchor {
+            percent: lerp_opt_f64(a.percent, b.percent, u),
+            fixed: match (a.fixed, b.fixed) {
+                (Some(a), Some(b)) => Some(lerp_pt(a, b, u)),
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                (None, None) => None,
+            },
+        }),
+        (None, Some(b)) => Some(b),
+        (Some(a), None) => Some(a),
+    }
+}
+
 fn box_size(bb: ((f64, f64), (f64, f64))) -> (f64, f64) {
     ((bb.1.0 - bb.0.0).max(0.0), (bb.1.1 - bb.0.1).max(0.0))
 }
@@ -1639,6 +1685,11 @@ fn tween_layout_geometries(
     out.node_xlabel_pos = vec![None; n_nodes];
     out.record_rects = vec![None; n_nodes];
     out.polygon = vec![None; n_nodes];
+    out.node_channel = vec![None; n_nodes];
+    out.node_label_channel = vec![None; n_nodes];
+    out.node_label_anchor = vec![None; n_nodes];
+    out.node_xlabel_anchor = vec![None; n_nodes];
+    let enter_opacity = TweenEasing::EaseInOut.fraction((progress / 0.32).clamp(0.0, 1.0));
     for eid in 0..n_nodes {
         let end_pos = end_layout.pos.get(eid).copied().flatten();
         let end_geom = end_layout.node_geom.get(eid).copied().flatten();
@@ -1669,6 +1720,26 @@ fn tween_layout_geometries(
                     end_layout.polygon.get(eid).and_then(|p| p.as_ref()),
                     u,
                 );
+                out.node_channel[eid] = lerp_channel(
+                    start_layout.node_channel.get(s).copied().flatten(),
+                    end_layout.node_channel.get(eid).copied().flatten(),
+                    u,
+                );
+                out.node_label_channel[eid] = lerp_channel(
+                    start_layout.node_label_channel.get(s).copied().flatten(),
+                    end_layout.node_label_channel.get(eid).copied().flatten(),
+                    u,
+                );
+                out.node_label_anchor[eid] = lerp_anchor(
+                    start_layout.node_label_anchor.get(s).copied().flatten(),
+                    end_layout.node_label_anchor.get(eid).copied().flatten(),
+                    u,
+                );
+                out.node_xlabel_anchor[eid] = lerp_anchor(
+                    start_layout.node_xlabel_anchor.get(s).copied().flatten(),
+                    end_layout.node_xlabel_anchor.get(eid).copied().flatten(),
+                    u,
+                );
             }
             _ => {
                 // Entering node (or a node without previous geometry): final
@@ -1678,6 +1749,16 @@ fn tween_layout_geometries(
                 out.node_xlabel_pos[eid] = end_layout.node_xlabel_pos.get(eid).copied().flatten();
                 out.record_rects[eid] = end_layout.record_rects.get(eid).cloned().flatten();
                 out.polygon[eid] = end_layout.polygon.get(eid).cloned().flatten();
+                out.node_channel[eid] = Some(crate::cgraph::model::RenderChannel {
+                    opacity: Some(enter_opacity),
+                    visible: Some(true),
+                });
+                out.node_label_channel[eid] =
+                    end_layout.node_label_channel.get(eid).copied().flatten();
+                out.node_label_anchor[eid] =
+                    end_layout.node_label_anchor.get(eid).copied().flatten();
+                out.node_xlabel_anchor[eid] =
+                    end_layout.node_xlabel_anchor.get(eid).copied().flatten();
             }
         }
     }
@@ -1689,6 +1770,12 @@ fn tween_layout_geometries(
     out.head_label_set = vec![false; n_edges];
     out.tail_label_pos = vec![None; n_edges];
     out.tail_label_set = vec![false; n_edges];
+    out.edge_channel = vec![None; n_edges];
+    out.edge_label_channel = vec![None; n_edges];
+    out.edge_label_anchor = vec![None; n_edges];
+    out.edge_xlabel_anchor = vec![None; n_edges];
+    out.head_label_anchor = vec![None; n_edges];
+    out.tail_label_anchor = vec![None; n_edges];
     for ei in 0..n_edges {
         let si = matches.end_to_start_edge.get(ei).copied().flatten();
         let start_spline = si.and_then(|s| start_layout.splines.get(s).and_then(|x| x.as_ref()));
@@ -1775,8 +1862,40 @@ fn tween_layout_geometries(
         out.head_label_set[ei] = labels[2].1;
         out.tail_label_pos[ei] = labels[3].0;
         out.tail_label_set[ei] = labels[3].1;
+        out.edge_channel[ei] = lerp_channel(
+            si.and_then(|s| start_layout.edge_channel.get(s).copied().flatten()),
+            end_layout.edge_channel.get(ei).copied().flatten(),
+            u,
+        );
+        out.edge_label_channel[ei] = lerp_channel(
+            si.and_then(|s| start_layout.edge_label_channel.get(s).copied().flatten()),
+            end_layout.edge_label_channel.get(ei).copied().flatten(),
+            u,
+        );
+        out.edge_label_anchor[ei] = lerp_anchor(
+            si.and_then(|s| start_layout.edge_label_anchor.get(s).copied().flatten()),
+            end_layout.edge_label_anchor.get(ei).copied().flatten(),
+            u,
+        );
+        out.edge_xlabel_anchor[ei] = lerp_anchor(
+            si.and_then(|s| start_layout.edge_xlabel_anchor.get(s).copied().flatten()),
+            end_layout.edge_xlabel_anchor.get(ei).copied().flatten(),
+            u,
+        );
+        out.head_label_anchor[ei] = lerp_anchor(
+            si.and_then(|s| start_layout.head_label_anchor.get(s).copied().flatten()),
+            end_layout.head_label_anchor.get(ei).copied().flatten(),
+            u,
+        );
+        out.tail_label_anchor[ei] = lerp_anchor(
+            si.and_then(|s| start_layout.tail_label_anchor.get(s).copied().flatten()),
+            end_layout.tail_label_anchor.get(ei).copied().flatten(),
+            u,
+        );
     }
     out.clusters = end_layout.clusters.clone();
+    out.cluster_label_channels = vec![None; n_clusters];
+    out.cluster_label_anchors = vec![None; n_clusters];
     for ci in 0..n_clusters {
         let end_cluster = match end_layout.clusters.get(ci) {
             Some(c) => c,
@@ -1791,9 +1910,27 @@ fn tween_layout_geometries(
                     label_pos: lerp_opt_pt(sc_start.label_pos, end_cluster.label_pos, u),
                     label_dimen: end_cluster.label_dimen.or(sc_start.label_dimen),
                 };
+                out.cluster_label_channels[ci] = lerp_channel(
+                    start_layout
+                        .cluster_label_channels
+                        .get(s)
+                        .copied()
+                        .flatten(),
+                    end_layout.cluster_label_channels.get(ci).copied().flatten(),
+                    u,
+                );
+                out.cluster_label_anchors[ci] = lerp_anchor(
+                    start_layout.cluster_label_anchors.get(s).copied().flatten(),
+                    end_layout.cluster_label_anchors.get(ci).copied().flatten(),
+                    u,
+                );
             }
             None => {
                 out.clusters[ci] = end_cluster.clone();
+                out.cluster_label_channels[ci] =
+                    end_layout.cluster_label_channels.get(ci).copied().flatten();
+                out.cluster_label_anchors[ci] =
+                    end_layout.cluster_label_anchors.get(ci).copied().flatten();
             }
         }
     }
@@ -1805,6 +1942,16 @@ fn tween_layout_geometries(
     out.root_label_dimen = end_layout
         .root_label_dimen
         .or(start_layout.root_label_dimen);
+    out.root_label_channel = lerp_channel(
+        start_layout.root_label_channel,
+        end_layout.root_label_channel,
+        u,
+    );
+    out.root_label_anchor = lerp_anchor(
+        start_layout.root_label_anchor,
+        end_layout.root_label_anchor,
+        u,
+    );
     out
 }
 
@@ -2018,12 +2165,11 @@ fn edge_attr_any<'a>(g: &'a Graph, ei: usize, names: &[&str]) -> Option<&'a str>
 }
 
 fn node_kind_value(raw: &str) -> Option<TableKind> {
-    let norm = raw.trim().to_ascii_lowercase().replace(['-', ' '], "_");
-    match norm.as_str() {
-        "table" | "table_node" | "table_node_shape" => Some(TableKind::Table),
-        "sql_table" | "sqltable" | "sql" | "sql_table_shape" => Some(TableKind::SqlTable),
-        "class" | "class_box" | "classbox" | "uml_class" | "class_shape" => Some(TableKind::Class),
-        _ => None,
+    match crate::layout::conventions::special_shape(raw)? {
+        crate::layout::conventions::SpecialShape::Table => Some(TableKind::Table),
+        crate::layout::conventions::SpecialShape::SqlTable => Some(TableKind::SqlTable),
+        crate::layout::conventions::SpecialShape::Class => Some(TableKind::Class),
+        crate::layout::conventions::SpecialShape::Container => None,
     }
 }
 
@@ -2990,7 +3136,7 @@ enum ContainerResolved {
 
 fn is_container_node(g: &Graph, id: usize) -> bool {
     if let Some(shape) = g.node_attr(id, "shape") {
-        if shape.trim().eq_ignore_ascii_case("container") {
+        if crate::layout::conventions::is_container_shape(shape) {
             return true;
         }
     }
@@ -3308,6 +3454,14 @@ fn tala_solve_impl(
     let mut head_label_set: Vec<bool> = vec![false; n_edges_all];
     let mut tail_label_pos: Vec<Option<Pt>> = (0..n_edges_all).map(|_| None).collect();
     let mut tail_label_set: Vec<bool> = vec![false; n_edges_all];
+    let mut edge_label_anchor: Vec<Option<crate::cgraph::model::LabelAnchor>> =
+        (0..n_edges_all).map(|_| None).collect();
+    let mut edge_xlabel_anchor: Vec<Option<crate::cgraph::model::LabelAnchor>> =
+        (0..n_edges_all).map(|_| None).collect();
+    let mut head_label_anchor: Vec<Option<crate::cgraph::model::LabelAnchor>> =
+        (0..n_edges_all).map(|_| None).collect();
+    let mut tail_label_anchor: Vec<Option<crate::cgraph::model::LabelAnchor>> =
+        (0..n_edges_all).map(|_| None).collect();
     for (li, edge) in edges.iter().enumerate() {
         let route = &best.routes[li];
         if route.len() >= 2 {
@@ -3342,26 +3496,42 @@ fn tala_solve_impl(
             };
             let center = to_gv((label.cx(), label.cy()));
             let gi = edge.global;
+            let percent = match kind {
+                LabelKind::Head => Some(1.0),
+                LabelKind::Tail => Some(0.0),
+                LabelKind::Main | LabelKind::XLabel => {
+                    route_nearest_fraction(route, (label.cx(), label.cy()))
+                }
+            };
+            let anchor = crate::cgraph::model::LabelAnchor {
+                percent,
+                fixed: Some(center),
+            };
             match kind {
                 LabelKind::Main => {
                     edge_label_pos[gi] = Some(center);
                     edge_label_set[gi] = true;
+                    edge_label_anchor[gi] = Some(anchor);
                 }
                 LabelKind::XLabel => {
                     edge_xlabel_pos[gi] = Some(center);
                     edge_xlabel_set[gi] = true;
+                    edge_xlabel_anchor[gi] = Some(anchor);
                 }
                 LabelKind::Head => {
                     head_label_pos[gi] = Some(center);
                     head_label_set[gi] = true;
+                    head_label_anchor[gi] = Some(anchor);
                 }
                 LabelKind::Tail => {
                     tail_label_pos[gi] = Some(center);
                     tail_label_set[gi] = true;
+                    tail_label_anchor[gi] = Some(anchor);
                 }
             }
         }
     }
+    let (attr_node_channels, attr_edge_channels) = crate::layout::attr_visual_channels(g);
     crate::layout::supply_routes(SuppliedRoutes {
         splines,
         edge_label_pos,
@@ -3372,7 +3542,14 @@ fn tala_solve_impl(
         head_label_set: Some(head_label_set),
         tail_label_pos: Some(tail_label_pos),
         tail_label_set: Some(tail_label_set),
+        edge_label_anchors: Some(edge_label_anchor),
+        edge_xlabel_anchors: Some(edge_xlabel_anchor),
+        head_label_anchors: Some(head_label_anchor),
+        tail_label_anchors: Some(tail_label_anchor),
+        node_channels: Some(attr_node_channels.clone()),
+        edge_channels: Some(attr_edge_channels.clone()),
         clusters: None,
+        ..crate::layout::SuppliedRoutes::default()
     });
     let export_pt = |p: Pt| -> Pt {
         if reused_previous {
@@ -8749,6 +8926,41 @@ fn loop_outer_anchor(route: &[Pt], host: &Rect) -> Option<(Pt, bool)> {
     best.map(|(_, v)| v)
 }
 
+fn route_nearest_fraction(route: &[Pt], p: Pt) -> Option<f64> {
+    if route.len() < 2 {
+        return None;
+    }
+    let mut total = 0.0;
+    for seg in route.windows(2) {
+        total += ((seg[1].0 - seg[0].0).powi(2) + (seg[1].1 - seg[0].1).powi(2)).sqrt();
+    }
+    if total <= EPS {
+        return None;
+    }
+    let mut acc = 0.0;
+    let mut best: Option<(f64, f64)> = None;
+    for seg in route.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        let dx = b.0 - a.0;
+        let dy = b.1 - a.1;
+        let len2 = dx * dx + dy * dy;
+        let len = len2.sqrt();
+        let t = if len2 > EPS * EPS {
+            (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let q = (a.0 + dx * t, a.1 + dy * t);
+        let d2 = (p.0 - q.0).powi(2) + (p.1 - q.1).powi(2);
+        let frac = (acc + len * t) / total;
+        if best.is_none_or(|(bd, _)| d2 < bd) {
+            best = Some((d2, frac));
+        }
+        acc += len;
+    }
+    best.map(|(_, f)| f.clamp(0.0, 1.0))
+}
+
 fn route_point_at_fraction(route: &[Pt], fraction: f64) -> Option<(Pt, bool)> {
     if route.is_empty() {
         return None;
@@ -11374,6 +11586,14 @@ fn tala_solve_clustered(
     let mut head_label_set: Vec<bool> = vec![false; n_edges_all];
     let mut tail_label_pos: Vec<Option<Pt>> = (0..n_edges_all).map(|_| None).collect();
     let mut tail_label_set: Vec<bool> = vec![false; n_edges_all];
+    let mut edge_label_anchor: Vec<Option<crate::cgraph::model::LabelAnchor>> =
+        (0..n_edges_all).map(|_| None).collect();
+    let mut edge_xlabel_anchor: Vec<Option<crate::cgraph::model::LabelAnchor>> =
+        (0..n_edges_all).map(|_| None).collect();
+    let mut head_label_anchor: Vec<Option<crate::cgraph::model::LabelAnchor>> =
+        (0..n_edges_all).map(|_| None).collect();
+    let mut tail_label_anchor: Vec<Option<crate::cgraph::model::LabelAnchor>> =
+        (0..n_edges_all).map(|_| None).collect();
     for (li, edge) in edges.iter().enumerate() {
         let route = &best.routes[li];
         if route.len() >= 2 {
@@ -11408,22 +11628,37 @@ fn tala_solve_clustered(
             };
             let center = to_gv((label.cx(), label.cy()));
             let gi = edge.global;
+            let percent = match kind {
+                LabelKind::Head => Some(1.0),
+                LabelKind::Tail => Some(0.0),
+                LabelKind::Main | LabelKind::XLabel => {
+                    route_nearest_fraction(route, (label.cx(), label.cy()))
+                }
+            };
+            let anchor = crate::cgraph::model::LabelAnchor {
+                percent,
+                fixed: Some(center),
+            };
             match kind {
                 LabelKind::Main => {
                     edge_label_pos[gi] = Some(center);
                     edge_label_set[gi] = true;
+                    edge_label_anchor[gi] = Some(anchor);
                 }
                 LabelKind::XLabel => {
                     edge_xlabel_pos[gi] = Some(center);
                     edge_xlabel_set[gi] = true;
+                    edge_xlabel_anchor[gi] = Some(anchor);
                 }
                 LabelKind::Head => {
                     head_label_pos[gi] = Some(center);
                     head_label_set[gi] = true;
+                    head_label_anchor[gi] = Some(anchor);
                 }
                 LabelKind::Tail => {
                     tail_label_pos[gi] = Some(center);
                     tail_label_set[gi] = true;
+                    tail_label_anchor[gi] = Some(anchor);
                 }
             }
         }
@@ -11447,6 +11682,7 @@ fn tala_solve_clustered(
             label_dimen,
         });
     }
+    let (attr_node_channels, attr_edge_channels) = crate::layout::attr_visual_channels(g);
     crate::layout::supply_routes(SuppliedRoutes {
         splines,
         edge_label_pos,
@@ -11457,7 +11693,14 @@ fn tala_solve_clustered(
         head_label_set: Some(head_label_set),
         tail_label_pos: Some(tail_label_pos),
         tail_label_set: Some(tail_label_set),
+        edge_label_anchors: Some(edge_label_anchor),
+        edge_xlabel_anchors: Some(edge_xlabel_anchor),
+        head_label_anchors: Some(head_label_anchor),
+        tail_label_anchors: Some(tail_label_anchor),
+        node_channels: Some(attr_node_channels),
+        edge_channels: Some(attr_edge_channels),
         clusters: Some(supplied_clusters),
+        ..crate::layout::SuppliedRoutes::default()
     });
     let export_pt = |p: Pt| -> Pt {
         if reused_previous {

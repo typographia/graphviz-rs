@@ -3,7 +3,7 @@ pub mod color;
 pub mod color_names;
 pub mod layers;
 pub mod spline;
-use crate::cgraph::model::{AttrCat, Graph, GraphKind, NodeId};
+use crate::cgraph::model::{AttrCat, Graph, GraphKind, LabelAnchor, NodeId, RenderChannel};
 use crate::common::shape::{self, Pt, html, text};
 use crate::common::textspan::Font;
 use crate::common::warn_stderr;
@@ -142,6 +142,13 @@ pub enum Prim {
     PushObjId,
     PopObjId,
     CloseGraphAnchor,
+    /// Optional rendering channel wrapper (opacity/visibility); emitted only
+    /// when a layout engine publishes a non-default channel (G-INF-02).
+    Channel {
+        opacity: Option<f64>,
+        visible: Option<bool>,
+        children: Vec<Prim>,
+    },
     Anchor {
         id: Option<String>,
         href: Option<String>,
@@ -236,7 +243,9 @@ impl RichResult {
             for p in prims {
                 match p {
                     Prim::Raw(text) => out.push(text.clone()),
-                    Prim::Group { children, .. } | Prim::Anchor { children, .. } => {
+                    Prim::Group { children, .. }
+                    | Prim::Anchor { children, .. }
+                    | Prim::Channel { children, .. } => {
                         walk(children, out);
                     }
                     _ => {}
@@ -1049,6 +1058,28 @@ fn write_prim(out: &mut Vec<u8>, prim: &Prim, st: &mut SvgState) {
             }
             out.extend_from_slice(b"</a>\n</g>\n");
         }
+        Prim::Channel {
+            opacity,
+            visible,
+            children,
+        } => {
+            if matches!(visible, Some(false)) {
+                return;
+            }
+            if let Some(opacity) = opacity {
+                out.extend_from_slice(b"<g opacity=\"");
+                out.extend_from_slice(fmt_g(opacity.clamp(0.0, 1.0), 6).as_bytes());
+                out.extend_from_slice(b"\">\n");
+                for child in children {
+                    write_prim(out, child, st);
+                }
+                out.extend_from_slice(b"</g>\n");
+            } else {
+                for child in children {
+                    write_prim(out, child, st);
+                }
+            }
+        }
         Prim::CloseGraphAnchor => {}
     }
 }
@@ -1076,6 +1107,7 @@ pub struct NodeRt {
     pub fill_name: String,
     pub image: Option<NodeImage>,
     pub epsf: Option<crate::common::epsf::Desc>,
+    pub label_anchor: Option<LabelAnchor>,
 }
 #[derive(Clone, Debug)]
 pub struct NodeImage {
@@ -1823,6 +1855,7 @@ fn setup_node(
         } else {
             node_image(graph, id, &shape_name)
         },
+        label_anchor: None,
     }
 }
 fn edge_continuation(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
@@ -2865,6 +2898,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
         &mut boundary,
         &mut error_seen,
     );
+    apply_layout_node_anchors(graph, &mut nodes);
     for (i, e) in graph.edges.iter().enumerate() {
         let tailport = e.attrs.get("tailport").unwrap_or("");
         let headport = e.attrs.get("headport").unwrap_or("");
@@ -2920,6 +2954,7 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
             e.spl = spls;
         }
     }
+    apply_layout_edge_anchors(graph, &mut edges);
     let mut cluster_labels: Vec<Option<GraphLabel>> = clusters
         .iter()
         .map_collect(|(path, _)| make_cluster_label(graph, path));
@@ -3137,8 +3172,22 @@ pub fn from_graph_post_nop(graph: &Graph, target: ImageTarget, adjust_loud: bool
         crate::render::size_points(graph.attr(&[], AttrCat::Graph, "size")),
     );
     let mut base_prefix: Vec<Prim> = Vec::new();
-    let root_label_text = if let Some((pos, dimen)) = glabel {
-        graph_label_prims(graph, pos, dimen, &mut base_prefix)
+    let root_glabel = glabel.map(|(mut pos, dimen)| {
+        if let Some(anchor) = graph.layout.root_label_anchor
+            && let Some(p) = anchor.fixed
+        {
+            pos = p;
+        }
+        (pos, dimen)
+    });
+    let root_label_text = if let Some((pos, dimen)) = root_glabel {
+        let mut label_prims = Vec::new();
+        let text = graph_label_prims(graph, pos, dimen, &mut label_prims);
+        base_prefix.extend(wrap_render_channel(
+            label_prims,
+            graph.layout.root_label_channel,
+        ));
+        text
     } else {
         None
     };
@@ -3276,6 +3325,7 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
             xl.set = true;
         }
     }
+    apply_layout_node_anchors(graph, &mut nodes);
     for (ei, e) in edges.iter_mut().enumerate() {
         if graph
             .layout
@@ -3284,6 +3334,12 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
             .copied()
             .flatten()
             .is_none()
+            && graph
+                .layout
+                .edge_label_anchor
+                .get(ei)
+                .and_then(|a| a.as_ref())
+                .is_none()
         {
             e.label = None;
         }
@@ -3294,6 +3350,12 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
             .copied()
             .flatten()
             .is_none()
+            && graph
+                .layout
+                .edge_xlabel_anchor
+                .get(ei)
+                .and_then(|a| a.as_ref())
+                .is_none()
         {
             e.xlabel = None;
         }
@@ -3348,12 +3410,28 @@ pub fn from_graph_post_dot(graph: &Graph, target: ImageTarget) -> RichResult {
                 .unwrap_or(false);
         }
     }
+    apply_layout_edge_anchors(graph, &mut edges);
     let bb = graph.layout.bb;
     let mut base_prefix: Vec<Prim> = Vec::new();
-    let root_label_text = if let (Some(pos), Some(dimen)) =
-        (graph.layout.root_label_pos, graph.layout.root_label_dimen)
-    {
-        graph_label_prims(graph, pos, dimen, &mut base_prefix)
+    let dot_root = match (graph.layout.root_label_pos, graph.layout.root_label_dimen) {
+        (Some(mut pos), Some(dimen)) => {
+            if let Some(anchor) = graph.layout.root_label_anchor
+                && let Some(p) = anchor.fixed
+            {
+                pos = p;
+            }
+            Some((pos, dimen))
+        }
+        _ => None,
+    };
+    let root_label_text = if let Some((pos, dimen)) = dot_root {
+        let mut label_prims = Vec::new();
+        let text = graph_label_prims(graph, pos, dimen, &mut label_prims);
+        base_prefix.extend(wrap_render_channel(
+            label_prims,
+            graph.layout.root_label_channel,
+        ));
+        text
     } else {
         None
     };
@@ -5664,7 +5742,7 @@ fn emit_node_prims(
         styled: !matches!(n.shape, Shape::Epsf) && n.shape.name() != "point",
     }];
     let mut label = n.label.clone();
-    label.pos = n.coord;
+    label.pos = n.label_anchor.and_then(|a| a.fixed).unwrap_or(n.coord);
     let (xsize, ysize) = node_scale(n);
     let is_point = n.shape.name() == "point";
     let (penwidth, pen) = if is_point {
@@ -8070,6 +8148,98 @@ fn emit_layer_pages(
     }
     pages
 }
+fn wrap_render_channel(prims: Vec<Prim>, channel: Option<RenderChannel>) -> Vec<Prim> {
+    match channel {
+        Some(ch) if !ch.is_default() => vec![Prim::Channel {
+            opacity: ch.opacity,
+            visible: ch.visible,
+            children: prims,
+        }],
+        _ => prims,
+    }
+}
+
+fn wrap_node_label_channel(prims: Vec<Prim>, channel: Option<RenderChannel>) -> Vec<Prim> {
+    let Some(ch) = channel.filter(|c| !c.is_default()) else {
+        return prims;
+    };
+    let mut out = Vec::with_capacity(prims.len());
+    let mut pending: Vec<Prim> = Vec::new();
+    let mut in_label = false;
+    for prim in prims {
+        match &prim {
+            Prim::Role(Role::NLabel) if !in_label => {
+                in_label = true;
+                out.push(prim);
+            }
+            Prim::Role(Role::NDraw) if in_label => {
+                out.extend(wrap_render_channel(std::mem::take(&mut pending), Some(ch)));
+                out.push(prim);
+                in_label = false;
+            }
+            _ if in_label => pending.push(prim),
+            _ => out.push(prim),
+        }
+    }
+    if !pending.is_empty() {
+        out.extend(wrap_render_channel(pending, Some(ch)));
+    }
+    out
+}
+
+fn apply_layout_node_anchors(graph: &Graph, nodes: &mut [NodeRt]) {
+    for (id, n) in nodes.iter_mut().enumerate() {
+        if let Some(anchor) = graph.layout.node_label_anchor.get(id).copied().flatten() {
+            n.label_anchor = Some(anchor);
+        }
+        if let Some(pos) = graph
+            .layout
+            .node_xlabel_anchor
+            .get(id)
+            .and_then(|a| a.as_ref())
+            .and_then(|a| a.fixed)
+            && let Some(xl) = n.xlabel.as_mut()
+        {
+            xl.pos = pos;
+            xl.set = true;
+        }
+    }
+}
+
+fn apply_layout_edge_anchors(graph: &Graph, edges: &mut [EdgeRt]) {
+    for (ei, e) in edges.iter_mut().enumerate() {
+        let spline = graph.layout.splines.get(ei).and_then(|s| s.as_ref());
+        if let Some(anchor) = graph.layout.edge_label_anchor.get(ei).copied().flatten()
+            && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
+            && let Some(l) = e.label.as_mut()
+        {
+            l.pos = pos;
+            l.set = true;
+        }
+        if let Some(anchor) = graph.layout.edge_xlabel_anchor.get(ei).copied().flatten()
+            && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
+            && let Some(l) = e.xlabel.as_mut()
+        {
+            l.pos = pos;
+            l.set = true;
+        }
+        if let Some(anchor) = graph.layout.head_label_anchor.get(ei).copied().flatten()
+            && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
+            && let Some(l) = e.head_label.as_mut()
+        {
+            l.pos = pos;
+            l.set = true;
+        }
+        if let Some(anchor) = graph.layout.tail_label_anchor.get(ei).copied().flatten()
+            && let Some(pos) = crate::layout::resolve_label_anchor(&anchor, spline)
+            && let Some(l) = e.tail_label.as_mut()
+        {
+            l.pos = pos;
+            l.set = true;
+        }
+    }
+}
+
 fn emit_node(
     out: &mut Vec<Prim>,
     graph: &Graph,
@@ -8128,13 +8298,17 @@ fn emit_node(
         }];
     }
     emit_node_xlabel(&mut children, n, &ctx);
-    out.push(Prim::Group {
+    let label_channel = graph.layout.node_label_channel.get(id).copied().flatten();
+    let children = wrap_node_label_channel(children, label_channel);
+    let group = Prim::Group {
         id: obj_id,
         class: group_class("node", attrs.get("class")),
         title: Some(graph.node(id).name.clone()),
         xdot: XdotTarget::Node(id),
         children,
-    });
+    };
+    let channel = graph.layout.node_channel.get(id).copied().flatten();
+    out.extend(wrap_render_channel(vec![group], channel));
 }
 fn edge_title(graph: &Graph, e: &crate::cgraph::model::Edge) -> String {
     text::subst_obj_edge(graph, e, "\\E", None, true)
@@ -8194,6 +8368,13 @@ fn emit_edge(
         subst: &subst,
     };
     let (spline_prims, label_prims) = emit_edge_prims(e, &ctx, &st);
+    let label_channel = graph
+        .layout
+        .edge_label_channel
+        .get(index)
+        .copied()
+        .flatten();
+    let label_prims = wrap_render_channel(label_prims, label_channel);
     let mut children = spline_prims;
     if st.obj_url.is_some() || st.explicit_tooltip {
         children = vec![Prim::Anchor {
@@ -8206,13 +8387,15 @@ fn emit_edge(
         }];
     }
     children.extend(label_prims);
-    out.push(Prim::Group {
+    let group = Prim::Group {
         id: obj_id,
         class: group_class("edge", ge.attrs.get("class")),
         title: Some(title),
         xdot: XdotTarget::Edge(index),
         children,
-    });
+    };
+    let channel = graph.layout.edge_channel.get(index).copied().flatten();
+    out.extend(wrap_render_channel(vec![group], channel));
 }
 #[cfg(test)]
 mod spline_bb_tests {

@@ -203,7 +203,9 @@ linethick = 0; oldlinethick = linethick\n\
     }
     fn prim(&mut self, prim: &Prim) {
         match prim {
-            Prim::Group { children, .. } | Prim::Anchor { children, .. } => {
+            Prim::Group { children, .. }
+            | Prim::Anchor { children, .. }
+            | Prim::Channel { children, .. } => {
                 for c in children {
                     self.prim(c);
                 }

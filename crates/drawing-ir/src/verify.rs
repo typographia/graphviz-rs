@@ -395,7 +395,25 @@ fn check_algorithm_options(op: &Operation, info: &OpInfo, errors: &mut Vec<Verif
     for (k, v) in map {
         match alg.options.iter().find(|o| o.name == k.as_str()) {
             Some(o) => {
-                if !option_kind_ok(o.kind, v) {
+                if let Some(t) = schema_gen::attr_type(o.kind)
+                    && t.shape == Shape::Enum
+                {
+                    match v {
+                        Attr::Str(s) if t.open || t.values.contains(&s.as_str()) => {}
+                        Attr::Str(s) => errors.push(err(&format!(
+                            "algorithm '{}' option '{k}' value '{s}' is not a declared {} (declared: {})",
+                            alg.name,
+                            t.name,
+                            t.values.join(", ")
+                        ))),
+                        _ => errors.push(err(&format!(
+                            "algorithm '{}' option '{k}' expects {} (string enum; declared: {}), got {v:?}",
+                            alg.name,
+                            t.name,
+                            t.values.join(", ")
+                        ))),
+                    }
+                } else if !option_kind_ok(o.kind, v) {
                     errors.push(err(&format!(
                         "algorithm '{}' option '{k}' expects {}, got {v:?}",
                         alg.name, o.kind

@@ -232,7 +232,9 @@ fn walk_one(p: &Prim, ctx: &Ctx<'_>, out: &mut String) {
                 walk(children, ctx, out);
             }
         }
-        Prim::Group { children, .. } | Prim::Anchor { children, .. } => {
+        Prim::Group { children, .. }
+        | Prim::Anchor { children, .. }
+        | Prim::Channel { children, .. } => {
             walk(children, ctx, out);
         }
         _ => {}

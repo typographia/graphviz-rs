@@ -794,3 +794,80 @@ fn layout_algorithms_are_registered_and_options_checked() {
         "algorithm 'tree' option 'layer_gap' expects f64, got Int(40)",
     );
 }
+
+/// G-INF-01: options may use declared EnumAttr kinds; closed enums reject
+/// undeclared option values with algorithm/option/allowed vocabulary, open
+/// enums accept extras, and typed keys in layout_options are validated too.
+#[test]
+fn algorithm_enum_option_kinds_are_validated() {
+    let profile = |alg: &str, value: &str| {
+        Operation::new("layout.graph")
+            .with_attr("engine", Attr::str(alg))
+            .with_attr("engine_version", Attr::str("16.1.3"))
+            .with_attr("options", Attr::dict([("profile", Attr::str(value))]))
+            .with_region(vec![])
+            .with_result(0, Type::new("layout.graph"))
+    };
+    verify_module(&Module::new(vec![profile("dot", "graphviz")]))
+        .expect("closed profile enum accepts declared value");
+    verify_module(&Module::new(vec![profile("tala", "d2")]))
+        .expect("closed profile enum accepts d2");
+    rejected(
+        &Module::new(vec![profile("dot", "bogus")]),
+        "algorithm 'dot' option 'profile' value 'bogus' is not a declared profile (declared: graphviz, d2)",
+    );
+    rejected(
+        &Module::new(vec![profile("dot", "")]),
+        "algorithm 'dot' option 'profile' value '' is not a declared profile",
+    );
+
+    // Open enum option kind: documented values pass, extras are accepted.
+    let layered_direction = |value: &str| {
+        Operation::new("layout.graph")
+            .with_attr("engine", Attr::str("layered"))
+            .with_attr("engine_version", Attr::str("0.1.0"))
+            .with_attr("options", Attr::dict([("direction", Attr::str(value))]))
+            .with_region(vec![])
+            .with_result(0, Type::new("layout.graph"))
+    };
+    verify_module(&Module::new(vec![layered_direction("LR")]))
+        .expect("documented layout direction");
+    verify_module(&Module::new(vec![layered_direction("diagonal")]))
+        .expect("open enum accepts extra value");
+
+    // Closed dagre option vocabulary and wrong value type.
+    let dagre = |name: &'static str, value: Attr| {
+        Operation::new("layout.graph")
+            .with_attr("engine", Attr::str("dagre"))
+            .with_attr("engine_version", Attr::str("0.1.0"))
+            .with_attr("options", Attr::dict([(name, value)]))
+            .with_region(vec![])
+            .with_result(0, Type::new("layout.graph"))
+    };
+    verify_module(&Module::new(vec![dagre("ranker", Attr::str("tight-tree"))]))
+        .expect("dagre ranker enum");
+    rejected(
+        &Module::new(vec![dagre("ranker", Attr::str("magic"))]),
+        "algorithm 'dagre' option 'ranker' value 'magic' is not a declared dagre_ranker (declared: network-simplex, tight-tree, longest-path)",
+    );
+    rejected(
+        &Module::new(vec![dagre("ranker", Attr::Int(1))]),
+        "algorithm 'dagre' option 'ranker' expects dagre_ranker (string enum",
+    );
+
+    // Attr path: layout_options.profile is typed as the same closed enum.
+    let cluster = |value: &str| {
+        Operation::new("diagram.cluster")
+            .with_attr("id", Attr::str("c"))
+            .with_attr(
+                "layout_options",
+                Attr::dict([("profile", Attr::str(value))]),
+            )
+            .with_result(0, Type::new("diagram.cluster"))
+    };
+    verify_module(&Module::new(vec![cluster("d2")])).expect("typed layout_options profile");
+    rejected(
+        &Module::new(vec![cluster("night")]),
+        "attribute 'layout_options' key 'profile' value 'night' is not a declared profile (declared: graphviz, d2)",
+    );
+}

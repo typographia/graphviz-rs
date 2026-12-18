@@ -22,6 +22,31 @@
 //! - packing: osage <-> elk-box; other elk pack engines + graphviz -> osage
 //! - missing counterparts (sfdp/circo/patchwork/nop + d2; grid/sequence/
 //!   sequence2/near/d2.ports + graphviz) fail closed with an Aborted message.
+//!
+//! Code-level profile matrix (G-PROF-01):
+//!
+//! | engine family / engine                         | default  | d2 target                         | graphviz target |
+//! |------------------------------------------------|----------|-----------------------------------|-----------------|
+//! | layered: dot                                   | graphviz | tala (else layered)               | dot             |
+//! | layered: layered/elk-layered/dagre/tala        | d2       | same engine                       | dot             |
+//! | force: fdp                                     | graphviz | elk.force                         | fdp             |
+//! | force: elk.force/forceatlas2/linlog            | d2       | same engine                       | fdp             |
+//! | stress: neato / elk.stress                     | gv / d2  | elk.stress                        | neato           |
+//! | radial: twopi / elk.radial                     | gv / d2  | elk.radial                        | twopi           |
+//! | tree: tree / elk.mrtree                        | d2       | same engine                       | dot             |
+//! | packing: osage / elk.box..elk.rectangle-packing| gv / d2  | elk.box                           | osage           |
+//! | sfdp/circo/patchwork/nop1/nop2                 | graphviz | unsupported (Aborted)             | same engine     |
+//! | grid/sequence/sequence2/near/d2.ports          | d2       | same engine                       | unsupported     |
+//!
+//! Option interactions under a redirected profile: options are read from the
+//! target engine's attribute vocabulary after dispatch.  Shared layered-family
+//! engines map direction/rankdir and spacing_node_node/ranksep/nodesep onto dot
+//! canonical attributes (set only when absent), so explicit canonical dot attrs
+//! win and graphviz-profile output matches direct dot.  Port-constrained
+//! layered layouts use tailport/headport/ports under the d2 profile; redirecting
+//! to graphviz runs dot's own port handling.  Invalid profile values are
+//! rejected before dispatch (gvc graph attr path) and typed as the closed
+//! ProfileAttr enum in Drawing IR algorithm options/layout_options (attr path).
 use crate::cgraph::model::{AttrCat, Graph};
 use crate::gvc::Engine;
 use crate::layout::{LayoutCtx, LayoutFailure};

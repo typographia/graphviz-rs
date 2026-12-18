@@ -146,7 +146,7 @@ fn registry_declares_tween_options() {
         .iter()
         .find(|o| o.name == "tala-tween-easing")
         .expect("tala-tween-easing option");
-    assert_eq!(easing.kind, "str");
+    assert_eq!(easing.kind, "tween_easing");
     assert_eq!(easing.default, "ease-in-out");
     assert!(
         alg.summary.contains("tween"),

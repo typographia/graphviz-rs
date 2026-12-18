@@ -214,6 +214,70 @@ impl Charset {
         }
     }
 }
+/// Optional rendering channel published by a layout engine (G-INF-02).
+/// None keeps the renderer's existing default (fully opaque, visible) and
+/// preserves byte-identical SVG output for graphs that do not set channels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderChannel {
+    /// Group opacity multiplier in [0, 1].
+    pub opacity: Option<f64>,
+    /// Visibility flag; Some(false) hides the object/label.
+    pub visible: Option<bool>,
+}
+impl RenderChannel {
+    pub fn opacity(value: f64) -> Self {
+        RenderChannel {
+            opacity: Some(value),
+            visible: None,
+        }
+    }
+    pub fn hidden() -> Self {
+        RenderChannel {
+            opacity: None,
+            visible: Some(false),
+        }
+    }
+    pub fn is_hidden(&self) -> bool {
+        self.visible == Some(false)
+    }
+    pub fn opacity_or(&self, default: f64) -> f64 {
+        self.opacity.unwrap_or(default).clamp(0.0, 1.0)
+    }
+    pub fn is_default(&self) -> bool {
+        self.opacity.is_none() && self.visible.is_none()
+    }
+}
+
+/// Optional label placement channel published by a layout engine (G-INF-02):
+/// a fraction along the owning edge route and/or an explicit fixed anchor.
+/// When both are present, fixed wins for placement while percent keeps the
+/// semantic route fraction for downstream animation/continuity.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LabelAnchor {
+    pub percent: Option<f64>,
+    pub fixed: Option<Pt>,
+}
+impl LabelAnchor {
+    pub fn percent(value: f64) -> Self {
+        LabelAnchor {
+            percent: Some(value),
+            fixed: None,
+        }
+    }
+    pub fn fixed(point: Pt) -> Self {
+        LabelAnchor {
+            percent: None,
+            fixed: Some(point),
+        }
+    }
+    pub fn both(percent: f64, point: Pt) -> Self {
+        LabelAnchor {
+            percent: Some(percent),
+            fixed: Some(point),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
     pub pos_attr: Vec<Option<[f64; 2]>>,
@@ -246,6 +310,22 @@ pub struct Layout {
     pub clust_node: Vec<bool>,
     pub has_clust_edge: bool,
     pub clust_compound: Vec<bool>,
+    // Rendering/publishing channels (G-INF-02); empty/None by default so
+    // existing renderers and byte baselines are untouched.
+    pub node_channel: Vec<Option<RenderChannel>>,
+    pub edge_channel: Vec<Option<RenderChannel>>,
+    pub node_label_channel: Vec<Option<RenderChannel>>,
+    pub edge_label_channel: Vec<Option<RenderChannel>>,
+    pub root_label_channel: Option<RenderChannel>,
+    pub cluster_label_channels: Vec<Option<RenderChannel>>,
+    pub node_label_anchor: Vec<Option<LabelAnchor>>,
+    pub node_xlabel_anchor: Vec<Option<LabelAnchor>>,
+    pub edge_label_anchor: Vec<Option<LabelAnchor>>,
+    pub edge_xlabel_anchor: Vec<Option<LabelAnchor>>,
+    pub head_label_anchor: Vec<Option<LabelAnchor>>,
+    pub tail_label_anchor: Vec<Option<LabelAnchor>>,
+    pub root_label_anchor: Option<LabelAnchor>,
+    pub cluster_label_anchors: Vec<Option<LabelAnchor>>,
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PolyEmit {
