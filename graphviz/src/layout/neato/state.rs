@@ -74,6 +74,7 @@ pub const MODE_TALA: i32 = 19;
 pub const MODE_SEQUENCE2: i32 = 20;
 pub const MODE_D2_PORTS: i32 = 21;
 pub const MODE_NEAR: i32 = 22;
+pub const MODE_DAGRE: i32 = 23;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitKind {
     Self_,

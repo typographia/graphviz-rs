@@ -1,6 +1,8 @@
 //! The engine contract (RULEBOOK §6, Ruling P25): one pluggable trait every
 #[cfg(feature = "layout-circo")]
 pub(crate) mod circo;
+#[cfg(feature = "layout-dagre")]
+pub(crate) mod dagre;
 pub mod dot;
 #[cfg(feature = "layout-fdp")]
 pub(crate) mod fdp;

@@ -19,12 +19,13 @@ use crate::layout::neato::sequence;
 #[cfg(feature = "layout-sequence2")]
 use crate::layout::neato::sequence2;
 use crate::layout::neato::state::{
-    self, InitKind, MODE_D2_PORTS, MODE_ELK_BOX, MODE_ELK_FIXED, MODE_ELK_FORCE, MODE_ELK_MRTREE,
-    MODE_ELK_RADIAL, MODE_ELK_RANDOM, MODE_ELK_RECTANGLE_PACKING, MODE_ELK_SPORE_COMPACTION,
-    MODE_ELK_SPORE_OVERLAP, MODE_FORCEATLAS2, MODE_GRID, MODE_HIER, MODE_IPSEP, MODE_KK,
-    MODE_LINLOG, MODE_MAJOR, MODE_NEAR, MODE_SEQUENCE, MODE_SEQUENCE2, MODE_SGD, MODE_TALA,
-    MODE_TREE, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET, NeatoState, Scope,
-    graph_name, is_fixed, make_graph_data_scoped, scan_graph_mode_scoped, scope_graph_display_name,
+    self, InitKind, MODE_D2_PORTS, MODE_DAGRE, MODE_ELK_BOX, MODE_ELK_FIXED, MODE_ELK_FORCE,
+    MODE_ELK_MRTREE, MODE_ELK_RADIAL, MODE_ELK_RANDOM, MODE_ELK_RECTANGLE_PACKING,
+    MODE_ELK_SPORE_COMPACTION, MODE_ELK_SPORE_OVERLAP, MODE_FORCEATLAS2, MODE_GRID, MODE_HIER,
+    MODE_IPSEP, MODE_KK, MODE_LINLOG, MODE_MAJOR, MODE_NEAR, MODE_SEQUENCE, MODE_SEQUENCE2,
+    MODE_SGD, MODE_TALA, MODE_TREE, MODEL_CIRCUIT, MODEL_MDS, MODEL_SHORTPATH, MODEL_SUBSET,
+    NeatoState, Scope, graph_name, is_fixed, make_graph_data_scoped, scan_graph_mode_scoped,
+    scope_graph_display_name,
 };
 use crate::layout::neato::stress::{NodeView, OPT_SMART_INIT, stress_majorization_kd_mkernel};
 #[cfg(feature = "layout-tala")]
@@ -257,6 +258,49 @@ pub(crate) fn tala_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layo
     tala::publish_tala_geometry(g);
     Ok(())
 }
+/// Dagre 3.1.1 engine: complete geometry computed by the dagre pipeline;
+/// routes and labels are supplied and graphviz's overlap adjustment is
+/// disabled (overlap=true).
+#[cfg(feature = "layout-dagre")]
+pub(crate) fn dagre_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
+    let mut streams = ProcessStreams::take();
+    let r = neato_layout_inner(g, ctx, &mut streams, Some(MODE_DAGRE), Some("true"), true);
+    streams.store();
+    if let Err(err) = r {
+        let _ = crate::layout::dagre::take_pending_edge_labels();
+        return Err(err);
+    }
+    if let Some(pending) = crate::layout::dagre::take_pending_edge_labels() {
+        for (ei, pos) in pending.into_iter().enumerate() {
+            let Some(pos) = pos else { continue };
+            if ei >= g.layout.edge_label_pos.len() {
+                continue;
+            }
+            if g.layout.edge_label_pos[ei].is_none() {
+                g.layout.edge_label_pos[ei] = Some(pos);
+            }
+            if ei < g.layout.edge_label_set.len() {
+                g.layout.edge_label_set[ei] = true;
+            }
+        }
+    }
+    // The neato scaffold publishes supplied splines with an empty bbox; keep
+    // the spline bounding box in sync with its points.
+    for spline in g.layout.splines.iter_mut().flatten() {
+        let mut lo = (f64::MAX, f64::MAX);
+        let mut hi = (f64::MIN, f64::MIN);
+        for bez in &spline.list {
+            for p in &bez.list {
+                lo = (lo.0.min(p.0), lo.1.min(p.1));
+                hi = (hi.0.max(p.0), hi.1.max(p.1));
+            }
+        }
+        if lo.0 <= hi.0 {
+            spline.bb = (lo, hi);
+        }
+    }
+    Ok(())
+}
 /// d2 port-aware layout/routing engine (d2ports + talapaint helpers):
 /// computes complete geometry and supplies splines/labels itself.
 #[cfg(feature = "layout-d2-ports")]
@@ -396,6 +440,7 @@ fn neato_layout_inner(
                     | MODE_SEQUENCE
                     | MODE_SEQUENCE2
                     | MODE_TALA
+                    | MODE_DAGRE
                     | MODE_D2_PORTS
                     | MODE_NEAR
                     | MODE_ELK_MRTREE
@@ -768,6 +813,7 @@ pub(crate) fn neato_layout_component(
             | MODE_SEQUENCE
             | MODE_SEQUENCE2
             | MODE_TALA
+            | MODE_DAGRE
             | MODE_D2_PORTS
             | MODE_NEAR
             | MODE_ELK_RADIAL
@@ -795,6 +841,7 @@ pub(crate) fn neato_layout_component(
                     | MODE_SEQUENCE
                     | MODE_SEQUENCE2
                     | MODE_TALA
+                    | MODE_DAGRE
                     | MODE_D2_PORTS
                     | MODE_NEAR
                     | MODE_ELK_RADIAL
@@ -847,6 +894,8 @@ pub(crate) fn neato_layout_component(
         MODE_SEQUENCE2 => sequence2::sequence2_solve(g, tables, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-tala")]
         MODE_TALA => tala::tala_solve(g, tables, &nlist, &mut pos_by_id)?,
+        #[cfg(feature = "layout-dagre")]
+        MODE_DAGRE => crate::layout::dagre::dagre_solve(g, tables, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-d2-ports")]
         MODE_D2_PORTS => ports::d2_ports_solve(g, tables, &nlist, &mut pos_by_id)?,
         #[cfg(feature = "layout-near")]

@@ -242,7 +242,7 @@ def DagreAlgorithm : Algorithm<"dagre", "layered", ["sugiyama"],
     ["clusters", "edge_labels"],
     ["layered"],
     "layout-dagre", 1> {
-  let summary = "dagre hierarchical layout mapped onto the dot pipeline: rankdir, point spacing and margins; ranker/acyclicer/align/rankalign accepted no-ops";
+  let summary = "dagre 3.1.1 hierarchical layout: greedy/DFS cycle removal, network-simplex/tight-tree/longest-path ranking, barycenter crossing minimization, Brandes-Koepf positioning with align/rankalign, edge labels/self-loops/multigraph/compound clusters, rankdir TB/BT/LR/RL and point spacing/margins";
 }
 
 // ---- TALA (terrastruct/TALA, open-sourced; vendored in d2 refer-src under
