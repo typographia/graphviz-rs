@@ -12,6 +12,8 @@
 | Penrose | `~/src.svg/penrose` | github.com/penrose/penrose @ `d46d92b7b` | TypeScript/Node monorepo（core/roger/edgeworth/solids/bloom…）：Domain/Substance/Style 三段 DSL + 数值能量优化与渲染；无 Graphviz 式布局引擎；对应 Drawing IR `penrose.*` dialect |
 | PaperDraw | `~/src.svg/PaperDraw` | git@github.com:xzx34/PaperDraw.git @ `5de7daa` | Python agent harness：论文 Figure 1 / experiment figures & tables / appendix 的规划、绘制、校订与 LaTeX 安装；kinds=`first-figure/experiment/table/appendix`；无布局引擎；对应 `paperdraw.*` dialect |
 | diagram-port 家族 | `~/src.diagram-port/` | 见该目录 README | Mermaid（mmdr/pele/ondine/mermaid-little）、PlantUML（plantuml-rs/plantuml-little）、D2（d2-rs/d2-little）、graphviz-anywhere、TextUSM 等现有前端/引擎 |
+| LLVM / MLIR | github.com/llvm/llvm-project | TableGen → IR/op/option/verifier/枚举/codegen 与声明式语法工具链；`drawing-ir-tblgen` 已使用 `llvm-tblgen` 生成 schema | 自动生成 parser/IR 的架构与 TableGen 参考 |
+| dendro-peg | `~/src.db/dendro-db/dendro-peg` | github.com/dendrodb/dendro-peg @ `494a8bb`（自有项目，Apache-2.0） | PEG grammar IR/loader/overlay/profile → Rust/C++ codegen → 纯 Rust runtime（tokenizer/matcher/packrat parse tree/offset 错误）；`regen.sh --check` 字节复现 |
 
 Penrose/PaperDraw 的 Drawing IR dialect 定义见 `crates/drawing-ir/defs/penrose.td`、
 `paperdraw.td`，覆盖测试见 `docs/IR-COVERAGE.md` §10。
@@ -101,3 +103,27 @@ text 前端（TextFrontend）──► Module（Drawing IR：diagram.* / penrose
 - `crates/drawing-ir/tests/frontend.rs`：别名/大小写解析、模块解析并验证、
   带 span 错误传播、非法 IR fail-closed、options 透传、未知 frontend 列表、原子重复/空名字注册。
 - `cargo test -p drawing-ir`、`bash judge/gates/ir-schema.sh`。
+
+
+## 7. LLVM 参考与自动解析器生成机会（G-T2I-13）
+
+架构参考 LLVM/MLIR：TableGen 生成 IR/op/option/枚举/verifier/schema（现有 `drawing-ir-tblgen`），以及可声明式语法工具链。自有项目 `dendro-peg` 可直接复用（`~/src.db/dendro-db/dendro-peg` @ `494a8bb`）：
+
+- `crates/grammar`：PEG 文法 IR/loader/关键字/overlay/profile 展开；
+- `crates/codegen`：`Backend` trait + Rust/C++ backend，固定 profile 生成确定产物与 `--check`；
+- `crates/runtime`：纯 std、`#![forbid(unsafe_code)]` tokenizer/matcher/packrat PEG 引擎/parse tree/错误 byte offset；
+- `crates/parser`：生成的 Rust parser 示例与 `peg-cli-rust`。
+
+基本原则：**能声明式生成的前端 parser 不手写**；手写仅保留语义作用域/端口/属性回填/跨节点解析/HTML- record 等生成器难覆盖边界；生成器仅在开发/构建期运行，生成产物提交且 `--check` 字节一致，运行时不得读取 `.gram` 文件。
+
+| 前端 | 可自动生成机会 | 手写边界/语义层 |
+|---|---|---|
+| DOT / Graphviz | token/关键字/属性列表/端口/子图/edge/rank 约束/引号与转义/record 字面量 | HTML/record 复杂标签字节语义、Graphviz 历史拼写/defaults 保真、cgraph 错误消息兼容 |
+| Mermaid | 图型头/关键字/缩进与块结构、flowchart/class/state/sequence/ER 核心规则、overlay 方言 | 模板字符串/CSS 主题/表达式、部分非图型 payload 与布局属性回填 |
+| PlantUML | `@startuml` 外壳、关键字/块、成员/箭头修饰、核心图型规则、overlay | preprocessor/macro/脚本/主题与 29 图型中复杂扩展语义 |
+| D2 | 对象/容器/连接/属性/描述/sequence/table 块、词法/缩进与字符串 | D2 语义继承/布局属性/容器解析后的 lowering 与布局 profile |
+| Penrose | domain/substance/style 词法/程序块/where 子句语法 | 类型检查/语义求解/optimizer 与数值优化 |
+| PaperDraw | 若输入为 JSON/YAML/固定规划格式，schema 驱动解析/结构化导入 | 自由文本/agent 指令语义、图表规划与 proofread 流程 |
+| TextUSM | 缩进层级/列表项/图表类型头/表格/序列块 | 图型语义映射与共享渲染 geometry |
+
+落地门禁：机会矩阵与集成决策文档；DOT（及至少 1 个外部前端）的生成 parser 试点与 `regen --check` 字节一致；合法性/错误 span/确定性/Graphviz 基线不回归；TableGen schema `--check` 持续通过。

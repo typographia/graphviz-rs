@@ -14,6 +14,7 @@
     - `~/src.svg/penrose`：github.com/penrose/penrose @ `d46d92b7b`；Domain/Substance/Style 三段文本 DSL + 优化器/渲染器；Drawing IR `penrose.*` dialect。
     - `~/src.svg/PaperDraw`：git@github.com:xzx34/PaperDraw.git @ `5de7daa`；研究论文 Figure/Table 规划-绘制-校订-安装 agent harness；Drawing IR `paperdraw.*` dialect。
     - 通用 text2ir 契约（`crates/drawing-ir/src/frontend.rs`）与接入路线见 `docs/TEXT2IR.md`。
+    - LLVM/MLIR：TableGen→IR/verifier/codegen 与声明式语法参考；自有 `dendro-peg`（`~/src.db/dendro-db/dendro-peg` @ `494a8bb`，github.com/dendrodb/dendro-peg）可直接复用其 grammar/codegen/runtime 做 PEG parser 自动生成（G-T2I-13）。
   - PPT 参考
     - ~/src.note/ppt-master-planning-ir-spec.md：design-spec/v1 / spec-lock/v1 规划 IR、五类绑定语义、冻结 roster、Canvas/Typography/Theme/Content Outline/Speaker Notes 字段。
     - ~/src.note/ppt-master-svg-analysis.md：SVG 唯一页面真相、semantic metadata、svg→pptx 三级流水线、契约网。

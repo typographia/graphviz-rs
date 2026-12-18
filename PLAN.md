@@ -13,10 +13,14 @@
 - Text2IR：`crates/drawing-ir/src/frontend.rs` 已实现 `TextFrontend`（id/aliases/dialect/parse）、`FrontendRegistry`（归一化/原子注册/解析列表）、`FrontendOptions`、`FrontendError`（span）、`text_to_ir`，解析后强制 `verify_module`；当前仅有 mock 测试，尚无任何真实前端注册。
 - 当前 DOT 路径：`graphviz` crate 仍是 `parse_dot → cgraph::Graph → gvc::layout → rich SVG` 直连；`drawing-ir` 与 `graphviz` 之间还没有 Graph↔DiagramIR、Layout↔LayoutIR、DrawIR↔rich 适配层；DOT 尚未经过 Drawing IR，rich SVG 也不是 DrawIR 渲染器。
 - 外部参考：`~/src.svg/penrose`（`d46d92b7b`）、`~/src.svg/PaperDraw`（`5de7daa`）、`~/src.diagram-port`（mermaid-rs-renderer/pele/ondine/mermaid-little、plantuml-rs/plantuml-little、d2-rs/d2-little、graphviz-anywhere、textusm）、d2 `3c8f51c`、elkjs 0.12.0、dagre 3.1.1、Graphviz 16.1.3。
+- 生成/codegen 参考：LLVM/MLIR（TableGen → IR/op/option/verifier/codegen 的声明式 schema，当前 `drawing-ir-tblgen` 已使用 `llvm-tblgen`）；`dendro-peg`（`~/src.db/dendro-db/dendro-peg` @ `494a8bb`，github.com/dendrodb/dendro-peg，Apache-2.0，自有项目）：`crates/grammar`（PEG 文法 IR/loader/overlay/profile）、`crates/codegen`（Backend trait + Rust/C++ backend + `--check` 字节复现）、`crates/runtime`（纯 std、`#![forbid(unsafe_code)]` tokenizer/matcher/packrat PEG 引擎/parse tree/错误 offset）、`crates/parser`（生成 Rust parser 示例）。
 
 ## 1. 架构约定（本轮必须遵守）
 
 ```
+声明式文法(TableGen/dendro-peg .gram + overlays) ──codegen──► generated parser/runtime tables
+        │ (parse tree + spans)
+        ▼
 text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipeline.normalize/lower
                                                             │
                         算法注册表 + profile ──► layout ──► LayoutIR（几何）
@@ -30,6 +34,7 @@ text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipe
 - `pipeline` dialect op 表达阶段边界；`layout.graph`/`pipeline.layout` 的 `engine` 仍必须来自 37 个注册算法表；`profile=graphviz|d2` 能力协商不降级。
 - 默认 Graphviz 16.1.3 输出基线是硬约束：新增 opt-in 能力不进默认 `full` 引擎列表；IR 主路径的 parity 模式必须通过既有字节/像素与快照门禁。
 - 前端/IR/布局/渲染都需确定性、有限几何、错误为值、verifier fail-closed。
+- **识别并优先自动生成**：每个前端先评估 PEG/TableGen 可声明化部分（词法 token、语法规则、表达式/属性列表、子图/容器、overlay profile），优先用 `dendro-peg` 生成 parser 与解析树，再手写 parse-tree→Drawing IR lowering/语义校验；生成器输入（grammar/.gram/overlay/TableGen defs）与生成产物都入库且 `--check` 字节一致；生成 parser 运行时不得读 grammar 文件。
 
 ## 2. 缺口清单（G-T2I-*）
 
@@ -37,7 +42,7 @@ text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipe
 
 - **G-T2I-01 DOT TextFrontend 与 DOT→Drawing IR 投影**
   - 现状：`TextFrontend` 契约已有，但无注册的真实前端；`parse_dot` 只产出 cgraph `Graph`。
-  - 缺口：实现 `DotFrontend`（id=`dot`，aliases=`graphviz`,`gv`），把 DOT 解析结果投影为经验证的 Drawing IR（`pipeline.document`/`diagram.*`，保留 graph/node/edge 属性、默认值/顺序/spelling、cluster/subgraph、rank 约束、ports、record/HTML 标签、provenance span）；提供 Graph↔DiagramIR 双向/保真适配与语义哈希/一致性测试。
+  - 缺口：评估/落地 `dendro-peg` 声明式 DOT grammar 生成 parser（G-T2I-13 试点；手写 parser 仅在生成不可行处保留），并实现 `DotFrontend`（id=`dot`，aliases=`graphviz`,`gv`），把 DOT 解析结果投影为经验证的 Drawing IR（`pipeline.document`/`diagram.*`，保留 graph/node/edge 属性、默认值/顺序/spelling、cluster/subgraph、rank 约束、ports、record/HTML 标签、provenance span）；提供 Graph↔DiagramIR 双向/保真适配与语义哈希/一致性测试。
   - 目标：`FrontendRegistry` 注册 dot；`text_to_ir(registry,"dot",src)` 返回通过 verifier 的 Module；无效 DOT 返回带 span 的 `FrontendError`；关键语义不可丢失（有字段映射表与 roundtrip 测试）。
   - 验收：DOT 语料（含 cluster/ports/record/HTML/rank/属性默认值/字节标签）全量投影与 verifier 通过；`cargo test -p drawing-ir` 新增回归；错误用例无 panic。
 
@@ -68,32 +73,32 @@ text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipe
 
 - **G-T2I-04 Mermaid 前端适配**
   - 现状：Drawing IR 文档 kind/23 图型可编码覆盖；`~/src.diagram-port` 有 mermaid-rs-renderer(mmdr)/pele/ondine/mermaid-little，但 graphviz-rs 无 Mermaid parser/adapter。
-  - 缺口：实现/桥接 Mermaid `TextFrontend`（id=`mermaid`，别名 `mmd`）；优先覆盖图类 Flowchart、Class、State、ER、Sequence（以及至少 Pie/Gantt/Timeline/Mindmap 等扩展）+ 其余 23 类以 `diagram.kind`/extension payload 显式承载；错误带行号；输出经验证 Module。
+  - 缺口：优先用/dendro-peg 声明式 grammar 生成 Mermaid 可行语法部分的 parser（或复用参考语义解析并明确生成边界），实现/桥接 Mermaid `TextFrontend`（id=`mermaid`，别名 `mmd`）；优先覆盖图类 Flowchart、Class、State、ER、Sequence（以及至少 Pie/Gantt/Timeline/Mindmap 等扩展）+ 其余 23 类以 `diagram.kind`/extension payload 显式承载；错误带行号；输出经验证 Module。
   - 目标/验收：至少 8 个优先级图型夹具从 Mermaid 源码 → 验证通过 IR → SVG（经共享布局/渲染或保留参考后端校验）；全部 23 图型至少能编码/解析为验证通过 IR 或有结构化 unsupported 错误；确定性/错误测试；与 mermaid 参考 crate 的语义/视觉对比记录。
 
 - **G-T2I-05 PlantUML 前端适配**
   - 现状：文档 kind/29 图型 IR 覆盖；`plantuml-rs`/`plantuml-little` 在 diagram-port；本仓无 PlantUML parser。
-  - 缺口：`plantuml` TextFrontend（别名 `puml`）适配/桥接；优先 Class/Sequence/Activity/State/Component/Deployment/UseCase/Object/ERD（及 Table/JSON/YAML?）转 `diagram.*`；输出验证 Module；共享 SVG/表格/序列后端或参考 parity 校验。
+  - 缺口：优先用 dendro-peg 生成 PlantUML 可声明化语法 parser（或复用参考语义解析），实现 `plantuml` TextFrontend（别名 `puml`）适配/桥接；优先 Class/Sequence/Activity/State/Component/Deployment/UseCase/Object/ERD（及 Table/JSON/YAML?）转 `diagram.*`；输出验证 Module；共享 SVG/表格/序列后端或参考 parity 校验。
   - 验收：至少 8 个核心图型端到端 SVG 通过新主链；全部 29 类可解析编码或有显式 unsupported 错误；夹具/错误/确定性测试；参考差异记录。
 
 - **G-T2I-06 D2 前端与共享布局集成**
   - 现状：d2 布局算法（TALA/ELK/dagre/grid/near/sequence2/d2ports + profile）已在 graphviz-rs 实现；D2 语法前端在 `~/src.diagram-port/d2-rs`/`d2-little`，本仓无 D2 parser。
-  - 缺口：实现/桥接 D2 `TextFrontend`（id=`d2`）；D2 对象/容器/连接/样式/sequence/table 语法 → `diagram.*`；经共享布局注册表（默认 `profile=d2`，TALA/ELK/dagre/grid/sequence2 等）与 DrawIR→SVG 渲染；编排参考 oracle/golden。
+  - 缺口：优先用 dendro-peg 生成 D2 可声明化语法 parser（手写/桥接仅 lowering/语义层），实现/桥接 D2 `TextFrontend`（id=`d2`）；D2 对象/容器/连接/样式/sequence/table 语法 → `diagram.*`；经共享布局注册表（默认 `profile=d2`，TALA/ELK/dagre/grid/sequence2 等）与 DrawIR→SVG 渲染；编排参考 oracle/golden。
   - 验收：D2 代表性夹具（flow/container/sequence/table/ports）端到端 IR→SVG；结构约束与 known-gaps 记录；D2 布局引擎通过 IR 路径调用的测试；确定性/错误 span。
 
 - **G-T2I-07 Penrose 参考与前端/IR 桥**
   - 现状：`penrose.*` dialect/类型/coverage 已建模；参考 `~/src.svg/penrose` @ `d46d92b7b`；无 TextFrontend/adapter/optimizer 桥。
-  - 缺口：Penrose `domain/substance/style` trio → `penrose.*` Module（保留程序文本/selector/optimization/variation），并提供 shape/label/optimize → DiagramIR/DrawIR lowering 的适配层（可选外部 Penrose optimizer 或已有 IR 结果导入；不要求复刻完整 OCaml/TS solver）。
+  - 缺口：优先用 dendro-peg 生成 Penrose 三语法可声明化 parser，Penrose `domain/substance/style` trio → `penrose.*` Module（保留程序文本/selector/optimization/variation），并提供 shape/label/optimize → DiagramIR/DrawIR lowering 的适配层（可选外部 Penrose optimizer 或已有 IR 结果导入；不要求复刻完整 OCaml/TS solver）。
   - 验收：至少 3 个参考示例（set theory/Euler、graph/edgeworth 类）解析为验证通过 `penrose.*` IR；形状/标签/约束投影到 DiagramIR/DrawIR 并渲染 SVG；确定性/错误测试；参考版本与许可证记录。
 
 - **G-T2I-08 PaperDraw 参考与前端/IR 桥**
   - 现状：`paperdraw.*` dialect/类型/coverage 已建模；参考 `~/src.svg/PaperDraw` @ `5de7daa`；无 adapter。
-  - 缺口：PaperDraw plan/figure/table/artist/proofread/install 的 `TextFrontend`/桥接（JSON/YAML/规划文件格式按参考实现定）；figure/table 规划 → DiagramIR/DrawIR（复用表格/渲染能力）；保留 paperdraw kinds/provenance。
+  - 缺口：优先用 dendro-peg 生成 PaperDraw 声明式语法 parser（或明确结构化导入边界），PaperDraw plan/figure/table/artist/proofread/install 的 `TextFrontend`/桥接（JSON/YAML/规划文件格式按参考实现定）；figure/table 规划 → DiagramIR/DrawIR（复用表格/渲染能力）；保留 paperdraw kinds/provenance。
   - 验收：至少 plan/first-figure/experiment/table 4 类夹具导入验证通过的 `paperdraw.*` Module；table/figure lowering → DrawIR/SVG；错误/确定性测试；与参考规格映射文档。
 
 - **G-T2I-09 TextUSM 前端（缩进文本）**
   - 现状：`~/src.diagram-port/textusm` 仅作交互/语法参考（Elm/TS/Go，非 Rust）；本仓无缩进文本前端。
-  - 缺口：实现 TextUSM 风格缩进文本 `TextFrontend`（id=`textusm`）；优先覆盖 User Story Map/Mind Map/Sequence/Table/ER Diagram/Kanban 等至少 6 类图型 → DiagramIR；输出验证 Module；未知图型/缩进错误结构化报错。
+  - 缺口：优先用 dendro-peg 生成缩进文本 grammar parser，实现 TextUSM 风格缩进文本 `TextFrontend`（id=`textusm`）；优先覆盖 User Story Map/Mind Map/Sequence/Table/ER Diagram/Kanban 等至少 6 类图型 → DiagramIR；输出验证 Module；未知图型/缩进错误结构化报错。
   - 验收：至少 6 类样例端到端 IR→SVG；错误 span/确定性/roundtrip 测试；限制（其余图型 unsupported 清单）文档化。
 
 ### 2.4 文档/验收（M6）
@@ -101,6 +106,27 @@ text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipe
 - **G-T2I-12 文档、参考登记与最终验收**
   - 现状：`docs/TEXT2IR.md`/`ARCHITECTURE-IR.md`/`IR-COVERAGE.md`/`NOTE.md`/`LAYOUT-ALGORITHM-INDEX.md` 已更新到本轮启动状态；旧版 PLAN/GOAL 已由本文件覆盖。
   - 缺口/验收：每完成一个缺口更新对应 docs、schema hash、测试/夹具清单；`GOAL.md` 成功标准逐项有 transcript 证据；最终全量回归 + 门禁 + CI 绿色 + 推送。
+
+
+### 2.5 LLVM 参考与自动解析器生成（M7）
+
+- **G-T2I-13 解析器生成机会识别与 dendro-peg 集成**
+  - 现状：DOT/D2/Mermaid/PlantUML/Penrose/PaperDraw/TextUSM 均无统一声明式文法生成链路；`drawing-ir` 的 IR/op/option/verifier 由 TableGen 生成（已用 `llvm-tblgen`）；自有 `dendro-peg` 已具备完整 PEG grammar IR→codegen(Rust/C++)→纯 Rust runtime/generated parser、overlay profile、parse tree/offset 错误、确定性 `regen --check` 与 4628 语料 0 mismatch 的验证方法，但尚未接入本 workspace。
+  - 缺口/机会矩阵（需在 PLAN 更新或 `docs/TEXT2IR.md` 记录评估结论）：
+    - **DOT**：token/关键字/属性列表/端口/子图/edge/record 字面量等可声明式 PEG；复杂 HTML/record 标签与属性字节语义可作为生成 parser 的 token 回调/手写子解析器边界；作为第一个生成试点；
+    - **Mermaid**：flowchart/class/state/sequence/ER 等关键字+缩进/分隔结构适合 PEG+overlay；JS 模板/表达式/主题等保留手写或显式拒绝；
+    - **PlantUML**：`@startuml` 包裹、关键字、块结构、成员/箭头修饰可生成；preprocessor/macro/脚本/样式扩展评估为可选手写边界；
+    - **D2**：对象/容器/连接/属性/序列/表格块可生成；语义继承/布局属性回填在 lowering；
+    - **Penrose**：domain/substance/style 词法/程序块/where 子句可生成；语义类型检查/优化器不在 parser 生成范围；
+    - **PaperDraw**：若输入为 JSON/YAML/固定 markdown 规划格式，优先 schema 驱动解析/结构化导入；自由文本指令评估生成边界；
+    - **TextUSM**：缩进层级/列表/图表类型头可用 PEG/缩进规则生成；布局语义在 lowering。
+  - 集成方式：二选一并记录决策——将 `dendro-peg` 的 grammar/codegen/runtime 作为共享 Rust crate 依赖（锁定 commit/本地 path 或 vendor 到 workspace，保证 CI 可离线构建），或抽取必要模块最小 vendor；生成器仅在开发/构建期运行，运行时使用生成表/解析树，不读 grammar 文件；生成脚本提供 `--check` 字节复现；需避免外部绝对路径/网络依赖。
+  - 目标/验收：
+    1. 产出一份机会矩阵与集成决策文档（后端复用 rust codegen、grammar IR/overlay、packrat runtime/parse tree/error offset；安全 `#![forbid(unsafe_code)]`）；
+    2. 至少 DOT 使用生成 parser（或生成词法/语法表）通过 `DotFrontend` 测试：合法/非法/错误 span/确定性/字节基线不回归；生成产物与 `--check` 一致；
+    3. 至少 1 个外部前端（如 Mermaid 或 D2）的可行子集采用生成 grammar；其余前端记录生成/手写边界与理由；
+    4. TableGen 继续生成 IR schema/verifier/枚举/布局注册表；新增 TableGen 驱动的生成物（如 lowering/dispatch/测试数据）须保持 `ir-schema.sh` 与 `--check` 通过；
+    5. 新增 parser-generation 门禁脚本（生成复现 + 基线/错误/确定性测试）并接入全量验证命令。
 
 ## 3. 工作计划与优先级
 
@@ -126,6 +152,9 @@ text 前端(TextFrontend) ──► Drawing IR Module ──verify──► pipe
 ### P5（M6）：收敛与验收
 实施 G-T2I-12；逐项关闭 G-T2I 清单、同步文档、跑全量门禁/CI、更新 PLAN 状态并推送。
 
+### P6（M7）：LLVM 参考与自动解析器生成
+按 G-T2I-13 先产出机会矩阵与 `dendro-peg` 集成决策；落地 DOT 生成 parser 试点与 `--check` 门禁，再逐步替换/补充 Mermaid/PlantUML/D2/Penrose/PaperDraw/TextUSM 的可声明式语法；保持手写 lowering/语义层边界清晰与 Graphviz 基线不回归。
+
 ## 4. 每阶段必须通过的验证命令
 
 ```bash
@@ -141,7 +170,7 @@ bash judge/gates/ir-schema.sh
 bash judge/gates/feature-matrix.sh
 bash judge/gates/layout-oracle.sh
 bash judge/gates/perf-baseline.sh
-# 以及本轮新增的 text2ir/pipeline/DrawIR 门禁
+# 以及本轮新增的 text2ir/pipeline/DrawIR/parser-generation 门禁（生成物 --check）
 ```
 
 并在每轮结束时检查最新提交的 GitHub Actions `ci.yml` 状态（目标：全部 success；若仍失败须记录 job/日志/原因与修复计划）。
