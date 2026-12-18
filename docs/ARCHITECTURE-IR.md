@@ -230,5 +230,10 @@ Phase 1 已落地编译期边界；当前内部仍以 `Graph + Layout` 交互。
 4. 接入其他 text2graph 前端（`src.diagram-port` 的 mermaid/plantuml/d2 等）走同一
    `DiagramIR`；新增 DrawingML renderer 走同一 `DrawIR`/SceneIR。
 
+通用 text2ir 前端机制已落地为 `crates/drawing-ir/src/frontend.rs`
+（`TextFrontend` / `FrontendRegistry` / `text_to_ir`，注册表解析后强制 `verify_module`
+fail-closed）；参考范围与接入矩阵（含 Penrose、PaperDraw、Mermaid、PlantUML、D2、TextUSM）
+见 [docs/TEXT2IR.md](TEXT2IR.md)。
+
 
 全量覆盖论证与自动化测试见 [docs/IR-COVERAGE.md](IR-COVERAGE.md)：覆盖 Graphviz DOT、Mermaid 23 图型、PlantUML 全支持面、D2、SysML v2/KerML（SysMD）、OPM 设计器、PPT Master/DrawingML、Penrose、PaperDraw，以及统一 `pipeline` 流水线与 `layer` 图层 IR 本身。

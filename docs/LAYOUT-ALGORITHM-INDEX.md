@@ -21,6 +21,15 @@ graphviz-rs 移植所对应的参考版本。
 
 `d2` 在 `~/src.diagram-port/reference/d2` 另有一份检出。其余仓库只此一份。
 
+布局算法之外，text2ir / 绘图 IR 参考范围还包括：
+
+| 参考 | 本机路径 | 上游 / 版本 | 定位 |
+|---|---|---|---|
+| Penrose | `~/src.svg/penrose` | github.com/penrose/penrose @ `d46d92b7b` | Domain/Substance/Style 三段 DSL + 能量优化/渲染；无独立图布局引擎；`penrose.*` IR dialect |
+| PaperDraw | `~/src.svg/PaperDraw` | git@github.com:xzx34/PaperDraw.git @ `5de7daa` | 研究论文图表（first-figure/experiment/table/appendix）agent harness；无布局引擎；`paperdraw.*` IR dialect |
+
+通用 text2ir 机制与接入矩阵见 [docs/TEXT2IR.md](TEXT2IR.md)。
+
 ## 2. IR 算法注册表
 
 `crates/drawing-ir/defs/algorithms.td` 是 IR 里布局算法的唯一名单。`layout.graph.engine` 和 `pipeline.layout.engine` 只接受登记的规范名，`options` 按被引用算法的参数表校验。

@@ -229,8 +229,8 @@ viewport/zoom/rotation + layout.node/edge/cluster/page 的完整链。
 
 本地参考源码：
 
-- `/home/nzinfo/src.svg/penrose`（Penrose：Domain/Substance/Style 三段 DSL + optimizer/renderer）
-- `/home/nzinfo/src.svg/PaperDraw`（PaperDraw：研究论文图表的 agent harness）
+- `/home/nzinfo/src.svg/penrose`（Penrose：Domain/Substance/Style 三段 DSL + optimizer/renderer；github.com/penrose/penrose @ `d46d92b7b`）
+- `/home/nzinfo/src.svg/PaperDraw`（PaperDraw：研究论文图表的 agent harness；git@github.com:xzx34/PaperDraw.git @ `5de7daa`）
 
 ### Penrose
 

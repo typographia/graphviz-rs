@@ -8,6 +8,7 @@
 //! - layout.*   geometry-only output of layout engines
 //! - draw.*     backend-neutral primitives / SceneIR consumed by renderers
 //! - pptx.*     DrawingML/PPTX package structure (render backend contract)
+//! - frontend:: generic text2ir contract/registry (`TextFrontend`, `FrontendRegistry`).
 //!
 //! Runtime has zero external dependencies; llvm-tblgen is only used at
 //! generation time (cargo run -p drawing-ir-tblgen).  Canonical text is an
@@ -15,12 +16,14 @@
 //! container (blocks/records/VBR, magic + format version).
 
 pub mod bitcode;
+pub mod frontend;
 pub mod model;
 pub mod schema_gen;
 pub mod text;
 pub mod verify;
 
 pub use bitcode::{decode as decode_bitcode, encode as encode_bitcode};
+pub use frontend::{FrontendError, FrontendOptions, FrontendRegistry, TextFrontend, text_to_ir};
 pub use model::{Attr, Module, Operation, Region, Span, Type, ValueId};
 pub use text::{parse_generic, print_generic, semantic_hash};
 pub use verify::{VerifyError, verify_module};

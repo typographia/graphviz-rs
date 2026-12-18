@@ -10,6 +10,10 @@
       - contract::run_full_suite 契约测试（有限性/确定性/非法输入/能力诚实/无 panic）
     - 引擎集合：mermaid（mermaid-rs-renderer / pele / ondine / mermaid-little）、plantuml-rs、d2-rs、graphviz-anywhere、supramark 等。
     - 相关设计：~/src.note/cardnote/docs/superpowers/specs/2026-09-27-crates-layout-core-v1-design.md。
+  - Penrose / PaperDraw（新增参考范围）
+    - `~/src.svg/penrose`：github.com/penrose/penrose @ `d46d92b7b`；Domain/Substance/Style 三段文本 DSL + 优化器/渲染器；Drawing IR `penrose.*` dialect。
+    - `~/src.svg/PaperDraw`：git@github.com:xzx34/PaperDraw.git @ `5de7daa`；研究论文 Figure/Table 规划-绘制-校订-安装 agent harness；Drawing IR `paperdraw.*` dialect。
+    - 通用 text2ir 契约（`crates/drawing-ir/src/frontend.rs`）与接入路线见 `docs/TEXT2IR.md`。
   - PPT 参考
     - ~/src.note/ppt-master-planning-ir-spec.md：design-spec/v1 / spec-lock/v1 规划 IR、五类绑定语义、冻结 roster、Canvas/Typography/Theme/Content Outline/Speaker Notes 字段。
     - ~/src.note/ppt-master-svg-analysis.md：SVG 唯一页面真相、semantic metadata、svg→pptx 三级流水线、契约网。
