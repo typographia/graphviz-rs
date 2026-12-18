@@ -74,18 +74,40 @@
 //!    spacing/no overlaps, re-routes/scoring, and only commits strictly
 //!    improving candidates (ties roll back like the polish passes).
 //!
+//! 6. Full OVG edge routing (P4): each node side exposes TALA-like snap ports
+//!    (quarter/midpoint/three-quarter, pulled to MinPortClearance=20 from
+//!    corners when the side allows), with P2 multi-edge slot assignment ordered
+//!    by neighbour target coordinate then id.  The OVG visibility grid is built
+//!    from node boxes expanded by MinRouteNodeClearance=20, all snap/assigned
+//!    port coordinates, node centres, edge halfway lines and three outer
+//!    boundary layers (OVG padding 20); points strictly inside expanded node
+//!    boxes are blocked and visibility edges connect consecutive open points on
+//!    each line.  Routing searches Dijkstra over (grid point, arrival axis)
+//!    with cost = Manhattan length + turnCost (0.125*E*maxEdgeLength) per turn
+//!    + crossingCost (max(0.110592*E*maxEdgeLength, 1.5*turnCost)) per proper
+//!    crossing with routed edges + nonCenterPortCost
+//!    (max(0.042875*E*maxEdgeLength, minNodeDim/3)) at non-midpoint ports.
+//!    quickRoute straight segments for aligned facing ports (>20 clearance)
+//!    and L/slingshot candidates run first; Dijkstra resolves crossing trades,
+//!    then a relaxed zero-clearance grid retry, orthogonal L fallback and
+//!    obstacle-blind straight fallback (tracked as blind fallbacks).  Three
+//!    deterministic edge orders (shortest-to-longest, longest-to-shortest,
+//!    default input) are tried and the better blind-count/total-cost candidate
+//!    wins.  Postprocessing simplifies collinear points, swaps same-side ports
+//!    when length improves, converts unobstructed aligned edges to straight
+//!    segments, spreads overlapping parallel interior segments and traces
+//!    endpoints to node borders; self loops stay right-side rectangles.
+//!
 //! Honest deviations from full TALA (documented scope): the free 2D point-grid
 //! annealing optimizer is adapted to rank bands (nodes move along the cross
-//! axis; rank bands shift along flow axis during compaction), prescale/side-port
-//! spreading (multiple edges from one side share a centre port), component
-//! packing uses deterministic shelf layouts with aspect-target sweeps rather
-//! than TALA's full corner-candidate 2D packer, swap/transpose is a conservative
+//! axis; rank bands shift along flow axis during compaction), component packing
+//! uses deterministic shelf layouts with aspect-target sweeps rather than
+//! TALA's full corner-candidate 2D packer, swap/transpose is a conservative
 //! single-node sibling/corner pass without full subtree relocation, labels'
-//! padding/collision repair optimizer, OVG port grids with 3 ports/side,
-//! slingshot/quick-route accelerators, crossing-aware routing cost, curve/spline
-//! post-processing, containers/clusters/sequences/grids/tables/icons, loops
-//! beyond a simple right-side rectangular loop, and exact D2 pixel parity are
-//! not ported.
+//! padding/collision repair optimizer, full tunnel/corridor/container/label
+//! routing, directed face/elastic multiports, curve/spline post-processing,
+//! containers/clusters/sequences/grids/tables/icons, loops beyond a simple
+//! right-side rectangular loop, and exact D2 pixel parity are not ported.
 //! Rendering goes through the neato scaffold with supplied splines/labels and
 //! \`overlap=true\` so graphviz does not move the TALA coordinates.
 use crate::cgraph::model::{AttrCat, Bezier, Graph, Spline};
@@ -139,6 +161,14 @@ const PACK_FOOTPRINT_TARGET: f64 = 1.0;
 const PACK_FREE_ASPECT: f64 = 1.25;
 const PACK_GENTLE_SLOPE: f64 = 0.08;
 const PACK_EXCESS_WEIGHT: f64 = 0.50;
+// Full OVG edge-routing tuning (P4, d2 internal/routing).
+const ROUTING_TURN_COST_FACTOR: f64 = 0.125;
+const ROUTING_CROSSING_COST_WEIGHT: f64 = 0.110592;
+const ROUTING_CENTER_PORT_MULTIPLIER: f64 = 0.042875;
+const ROUTING_CROSSING_TURN_FLOOR: f64 = 1.5;
+const OVG_PADDING: f64 = 20.0;
+const OVG_BOUNDARY_LAYERS: usize = 3;
+const BALANCE_SEGMENT_SPACING: f64 = 10.0;
 
 type Pt = (f64, f64);
 
@@ -982,14 +1012,7 @@ fn normalize_boxes(boxes: &mut [Rect]) {
 }
 
 fn finish_candidate(boxes: Vec<Rect>, edges: &[EdgeSpec], direction: Direction) -> Candidate {
-    let max_edge_len = max_edge_length(&boxes, edges);
-    let turn_cost = 0.125 * edges.len() as f64 * max_edge_len;
-    let edge_ports = assign_edge_ports(&boxes, edges, direction);
-    let routes: Vec<Vec<Pt>> = edges
-        .iter()
-        .enumerate()
-        .map(|(ei, edge)| route_edge(&boxes, edge, &edge_ports[ei], direction, turn_cost))
-        .collect();
+    let routes = route_all_edges(&boxes, edges, direction);
     let labels = place_labels(&boxes, &routes, edges);
     let score = score_candidate(&boxes, &routes, &labels, edges);
     Candidate {
@@ -2866,7 +2889,7 @@ fn max_edge_length(boxes: &[Rect], edges: &[EdgeSpec]) -> f64 {
     max_len.max(CONNECTED_NODE_GAP)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
     Top,
     Right,
@@ -2919,6 +2942,24 @@ impl Side {
     }
 }
 
+fn side_key(s: Side) -> u8 {
+    match s {
+        Side::Top => 0,
+        Side::Right => 1,
+        Side::Bottom => 2,
+        Side::Left => 3,
+    }
+}
+
+fn side_from_key(k: u8) -> Side {
+    match k {
+        0 => Side::Top,
+        1 => Side::Right,
+        2 => Side::Bottom,
+        _ => Side::Left,
+    }
+}
+
 fn facing_sides(a: &Rect, b: &Rect, direction: Direction) -> (Side, Side) {
     match direction {
         Direction::Down => {
@@ -2960,16 +3001,44 @@ struct EdgePort {
     dst_port: Pt,
 }
 
-/// Prescale multi-edge port spreading following TALA's side spacing rule:
-/// `(edgesPerSide + 1) * SideEdgeSpacing` target length with ports pitched at
-/// `SideEdgeSpacing` (40pt), constrained to the measured node side and keeping
-/// `MinPortClearance` (20pt) corner clearance whenever the side allows it.
+/// TALA-like snap positions on one node side: quarter, midpoint and
+/// three-quarter positions, pulled inward to keep MinPortClearance from the
+/// corners whenever the side is long enough for three distinct snap ports.
+fn side_snap_offsets(side_len: f64) -> [f64; 3] {
+    let raw = [side_len * 0.25, side_len * 0.5, side_len * 0.75];
+    let avail = side_len - 2.0 * MIN_PORT_CLEARANCE;
+    if avail > EPS {
+        let lo = MIN_PORT_CLEARANCE;
+        let hi = side_len - MIN_PORT_CLEARANCE;
+        let clamped = [
+            raw[0].clamp(lo, hi),
+            raw[1].clamp(lo, hi),
+            raw[2].clamp(lo, hi),
+        ];
+        if clamped[0] < clamped[1] - EPS && clamped[1] < clamped[2] - EPS {
+            return clamped;
+        }
+    }
+    raw
+}
+
+/// Slot assignment follows TALA's side spacing rule: single edges use the
+/// midpoint, up to three edges use the side snap ports (ordered slots), and
+/// larger fan-outs spread at most SideEdgeSpacing (40pt) apart while keeping
+/// MinPortClearance (20pt) corner clearance whenever the side allows it.
 fn port_offsets(side_len: f64, count: usize) -> Vec<f64> {
     if count == 0 {
         return Vec::new();
     }
     if count == 1 {
         return vec![side_len / 2.0];
+    }
+    if count == 2 {
+        let snap = side_snap_offsets(side_len);
+        return vec![snap[0], snap[2]];
+    }
+    if count == 3 {
+        return side_snap_offsets(side_len).to_vec();
     }
     let available = side_len - 2.0 * MIN_PORT_CLEARANCE;
     if available > EPS {
@@ -2978,8 +3047,6 @@ fn port_offsets(side_len: f64, count: usize) -> Vec<f64> {
         let start = (side_len - span) / 2.0;
         (0..count).map(|i| start + pitch * i as f64).collect()
     } else {
-        // Side shorter than two MinPortClearance margins: compress evenly
-        // with equal corner margins so every port stays distinct and inset.
         (1..=count)
             .map(|i| side_len * i as f64 / (count + 1) as f64)
             .collect()
@@ -3014,14 +3081,6 @@ fn assign_edge_ports(boxes: &[Rect], edges: &[EdgeSpec], direction: Direction) -
             dst_side,
             src_port: src_side.point(&boxes[edge.u]),
             dst_port: dst_side.point(&boxes[edge.v]),
-        };
-        let side_key = |s: Side| -> u8 {
-            match s {
-                Side::Top => 0,
-                Side::Right => 1,
-                Side::Bottom => 2,
-                Side::Left => 3,
-            }
         };
         groups
             .entry((edge.u, side_key(src_side)))
@@ -3075,41 +3134,1027 @@ fn assign_edge_ports(boxes: &[Rect], edges: &[EdgeSpec], direction: Direction) -
     ports
 }
 
-fn route_edge(
-    boxes: &[Rect],
-    edge: &EdgeSpec,
-    ports: &EdgePort,
-    direction: Direction,
-    turn_cost: f64,
-) -> Vec<Pt> {
-    let src = &boxes[edge.u];
-    if edge.u == edge.v {
-        return simplify_polyline(self_loop_route(src));
+#[derive(Clone, Copy)]
+struct RouteCosts {
+    turn: f64,
+    crossing: f64,
+    non_center: f64,
+}
+
+fn routing_costs(boxes: &[Rect], edges: &[EdgeSpec]) -> RouteCosts {
+    let max_len = max_edge_length(boxes, edges);
+    let e = edges.len() as f64;
+    let turn = ROUTING_TURN_COST_FACTOR * e * max_len;
+    let crossing =
+        (ROUTING_CROSSING_COST_WEIGHT * e * max_len).max(ROUTING_CROSSING_TURN_FLOOR * turn);
+    let mut min_dim = f64::INFINITY;
+    for b in boxes {
+        if b.w > EPS {
+            min_dim = min_dim.min(b.w);
+        }
+        if b.h > EPS {
+            min_dim = min_dim.min(b.h);
+        }
     }
-    let src_side = ports.src_side;
-    let dst_side = ports.dst_side;
-    let port_s = ports.src_port;
-    let port_t = ports.dst_port;
-    let normal_s = src_side.normal();
-    let normal_t = dst_side.normal();
-    let stub = MIN_PORT_CLEARANCE;
-    let off_s = (port_s.0 + normal_s.0 * stub, port_s.1 + normal_s.1 * stub);
-    let off_t = (port_t.0 + normal_t.0 * stub, port_t.1 + normal_t.1 * stub);
-    let inflated: Vec<Rect> = boxes
-        .iter()
-        .map(|b| b.inflated(MIN_ROUTE_NODE_CLEARANCE))
-        .collect();
-    if let Some(route) = visibility_route(
-        &inflated, port_s, off_s, port_t, off_t, src_side, dst_side, turn_cost,
-    ) {
-        return simplify_polyline(route);
-    }
-    let mid = if direction.vertical() {
-        (port_s.0, port_t.1)
+    let base = ROUTING_CENTER_PORT_MULTIPLIER * e * max_len;
+    let non_center = if min_dim.is_finite() {
+        base.max(min_dim / 3.0)
     } else {
-        (port_t.0, port_s.1)
+        base
     };
-    simplify_polyline(vec![port_s, mid, port_t])
+    RouteCosts {
+        turn,
+        crossing,
+        non_center,
+    }
+}
+
+fn port_is_center(box_: &Rect, side: Side, p: Pt) -> bool {
+    let mid = side.point(box_);
+    (mid.0 - p.0).abs() < 1e-6 && (mid.1 - p.1).abs() < 1e-6
+}
+
+fn noncenter_penalty(box_: &Rect, side: Side, p: Pt, costs: &RouteCosts) -> f64 {
+    if port_is_center(box_, side, p) {
+        0.0
+    } else {
+        costs.non_center
+    }
+}
+
+fn route_length(points: &[Pt]) -> f64 {
+    points
+        .windows(2)
+        .map(|w| (w[1].0 - w[0].0).abs() + (w[1].1 - w[0].1).abs())
+        .sum()
+}
+
+fn route_bends(points: &[Pt]) -> usize {
+    points.len().saturating_sub(2)
+}
+
+fn point_nearly_equal(a: Pt, b: Pt) -> bool {
+    (a.0 - b.0).abs() <= 1e-7 && (a.1 - b.1).abs() <= 1e-7
+}
+
+fn routing_segments_cross(a: Pt, b: Pt, c: Pt, d: Pt) -> bool {
+    if point_nearly_equal(a, c)
+        || point_nearly_equal(a, d)
+        || point_nearly_equal(b, c)
+        || point_nearly_equal(b, d)
+    {
+        return false;
+    }
+    let abc = orientation(a, b, c);
+    let abd = orientation(a, b, d);
+    if equal_signs(abc, abd) {
+        return false;
+    }
+    let cda = orientation(c, d, a);
+    let cdb = orientation(c, d, b);
+    if equal_signs(cda, cdb) {
+        return false;
+    }
+    if (a.0 - b.0).abs() < EPS && (a.0 - c.0).abs() < EPS && (a.0 - d.0).abs() < EPS {
+        return false;
+    }
+    if (a.1 - b.1).abs() < EPS && (a.1 - c.1).abs() < EPS && (a.1 - d.1).abs() < EPS {
+        return false;
+    }
+    true
+}
+
+fn crossing_count_polyline(points: &[Pt], routed_segments: &[(Pt, Pt)]) -> usize {
+    let mut count = 0usize;
+    for seg in points.windows(2) {
+        for &(c, d) in routed_segments {
+            if routing_segments_cross(seg[0], seg[1], c, d) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+struct OvgGrid {
+    xs: Vec<f64>,
+    ys: Vec<f64>,
+    nx: usize,
+    ny: usize,
+    open: Vec<bool>,
+    neighbors: Vec<[u32; 4]>,
+}
+
+impl OvgGrid {
+    fn build(boxes: &[Rect], edges: &[EdgeSpec], ports: &[EdgePort], clearance: f64) -> Self {
+        let mut xs: Vec<f64> = Vec::new();
+        let mut ys: Vec<f64> = Vec::new();
+        for b in boxes {
+            let xsnap = side_snap_offsets(b.w);
+            xs.push(b.x);
+            for off in xsnap {
+                xs.push(b.x + off);
+            }
+            xs.push(b.right());
+            let ysnap = side_snap_offsets(b.h);
+            ys.push(b.y);
+            for off in ysnap {
+                ys.push(b.y + off);
+            }
+            ys.push(b.bottom());
+            xs.push(b.cx());
+            ys.push(b.cy());
+        }
+        for (ei, edge) in edges.iter().enumerate() {
+            if edge.u == edge.v {
+                continue;
+            }
+            let p = &ports[ei];
+            let ns = p.src_side.normal();
+            let nt = p.dst_side.normal();
+            let off_s = (
+                p.src_port.0 + ns.0 * MIN_PORT_CLEARANCE,
+                p.src_port.1 + ns.1 * MIN_PORT_CLEARANCE,
+            );
+            let off_t = (
+                p.dst_port.0 + nt.0 * MIN_PORT_CLEARANCE,
+                p.dst_port.1 + nt.1 * MIN_PORT_CLEARANCE,
+            );
+            for pt in [p.src_port, p.dst_port, off_s, off_t] {
+                xs.push(pt.0);
+                ys.push(pt.1);
+            }
+            let a = &boxes[edge.u];
+            let b = &boxes[edge.v];
+            if a.right() < b.x - EPS {
+                xs.push((a.right() + b.x) / 2.0);
+            } else if b.right() < a.x - EPS {
+                xs.push((b.right() + a.x) / 2.0);
+            }
+            if a.bottom() < b.y - EPS {
+                ys.push((a.bottom() + b.y) / 2.0);
+            } else if b.bottom() < a.y - EPS {
+                ys.push((b.bottom() + a.y) / 2.0);
+            }
+        }
+        sort_dedup(&mut xs);
+        sort_dedup(&mut ys);
+        let (min_x, max_x) = (xs[0], *xs.last().unwrap());
+        let (min_y, max_y) = (ys[0], *ys.last().unwrap());
+        for layer in 1..=OVG_BOUNDARY_LAYERS {
+            let d = OVG_PADDING * layer as f64;
+            xs.push(min_x - d);
+            xs.push(max_x + d);
+            ys.push(min_y - d);
+            ys.push(max_y + d);
+        }
+        sort_dedup(&mut xs);
+        sort_dedup(&mut ys);
+        let nx = xs.len();
+        let ny = ys.len();
+        let obstacles: Vec<Rect> = boxes.iter().map(|b| b.inflated(clearance)).collect();
+        let mut open = vec![true; nx * ny];
+        for o in &obstacles {
+            for ix in 0..nx {
+                let x = xs[ix];
+                if !(x > o.x + EPS && x < o.right() - EPS) {
+                    continue;
+                }
+                for iy in 0..ny {
+                    let y = ys[iy];
+                    if y > o.y + EPS && y < o.bottom() - EPS {
+                        open[ix * ny + iy] = false;
+                    }
+                }
+            }
+        }
+        let mut neighbors = vec![[u32::MAX; 4]; nx * ny];
+        for iy in 0..ny {
+            let y = ys[iy];
+            let mut prev: Option<(usize, f64)> = None;
+            for ix in 0..nx {
+                let id = ix * ny + iy;
+                if !open[id] {
+                    continue;
+                }
+                let x = xs[ix];
+                if let Some((pid, px)) = prev {
+                    if segment_clear((px, y), (x, y), &obstacles) {
+                        neighbors[pid][1] = id as u32;
+                        neighbors[id][0] = pid as u32;
+                    }
+                }
+                prev = Some((id, x));
+            }
+        }
+        for ix in 0..nx {
+            let x = xs[ix];
+            let mut prev: Option<(usize, f64)> = None;
+            for iy in 0..ny {
+                let id = ix * ny + iy;
+                if !open[id] {
+                    continue;
+                }
+                let y = ys[iy];
+                if let Some((pid, py)) = prev {
+                    if segment_clear((x, py), (x, y), &obstacles) {
+                        neighbors[pid][3] = id as u32;
+                        neighbors[id][2] = pid as u32;
+                    }
+                }
+                prev = Some((id, y));
+            }
+        }
+        OvgGrid {
+            xs,
+            ys,
+            nx,
+            ny,
+            open,
+            neighbors,
+        }
+    }
+}
+
+struct CrossingIndex {
+    crossed_by_v: Vec<u16>,
+    crossed_by_h: Vec<u16>,
+    segments: Vec<(Pt, Pt)>,
+}
+
+impl CrossingIndex {
+    fn new(nodes: usize) -> Self {
+        CrossingIndex {
+            crossed_by_v: vec![0; nodes],
+            crossed_by_h: vec![0; nodes],
+            segments: Vec::new(),
+        }
+    }
+    fn add_route(&mut self, grid: &OvgGrid, route: &[Pt]) {
+        for seg in route.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            if (a.0 - b.0).abs() < EPS && (a.1 - b.1).abs() > EPS {
+                if let (Some(ix), Some(iy0), Some(iy1)) = (
+                    coord_index(&grid.xs, a.0),
+                    coord_index(&grid.ys, a.1),
+                    coord_index(&grid.ys, b.1),
+                ) {
+                    let (lo, hi) = if iy0 < iy1 { (iy0, iy1) } else { (iy1, iy0) };
+                    for iy in lo + 1..hi {
+                        let id = ix * grid.ny + iy;
+                        self.crossed_by_v[id] = self.crossed_by_v[id].saturating_add(1);
+                    }
+                }
+                self.segments.push((a, b));
+            } else if (a.1 - b.1).abs() < EPS && (a.0 - b.0).abs() > EPS {
+                if let (Some(iy), Some(ix0), Some(ix1)) = (
+                    coord_index(&grid.ys, a.1),
+                    coord_index(&grid.xs, a.0),
+                    coord_index(&grid.xs, b.0),
+                ) {
+                    let (lo, hi) = if ix0 < ix1 { (ix0, ix1) } else { (ix1, ix0) };
+                    for ix in lo + 1..hi {
+                        let id = ix * grid.ny + iy;
+                        self.crossed_by_h[id] = self.crossed_by_h[id].saturating_add(1);
+                    }
+                }
+                self.segments.push((a, b));
+            } else if !point_nearly_equal(a, b) {
+                self.segments.push((a, b));
+            }
+        }
+    }
+    fn crossing_at_vertex(&self, id: usize, arrival_axis: u8) -> u32 {
+        if arrival_axis == 0 {
+            self.crossed_by_v[id] as u32
+        } else {
+            self.crossed_by_h[id] as u32
+        }
+    }
+}
+
+struct SearchScratch {
+    dist: Vec<f64>,
+    bends: Vec<u32>,
+    parent: Vec<usize>,
+    touched: Vec<usize>,
+}
+
+impl SearchScratch {
+    fn new(nodes: usize) -> Self {
+        let states = nodes * 2;
+        SearchScratch {
+            dist: vec![f64::INFINITY; states],
+            bends: vec![u32::MAX; states],
+            parent: vec![usize::MAX; states],
+            touched: Vec::new(),
+        }
+    }
+    fn reset(&mut self) {
+        for &st in &self.touched {
+            self.dist[st] = f64::INFINITY;
+            self.bends[st] = u32::MAX;
+            self.parent[st] = usize::MAX;
+        }
+        self.touched.clear();
+    }
+}
+
+#[derive(Clone, Copy)]
+struct HeapItem {
+    cost: f64,
+    priority: f64,
+    bends: u32,
+    state: usize,
+}
+
+impl PartialEq for HeapItem {
+    fn eq(&self, other: &Self) -> bool {
+        self.cost == other.cost
+            && self.priority == other.priority
+            && self.bends == other.bends
+            && self.state == other.state
+    }
+}
+impl Eq for HeapItem {}
+impl Ord for HeapItem {
+    fn cmp(&self, other: &Self) -> Ordering {
+        other
+            .priority
+            .total_cmp(&self.priority)
+            .then_with(|| other.cost.total_cmp(&self.cost))
+            .then_with(|| other.bends.cmp(&self.bends))
+            .then_with(|| other.state.cmp(&self.state))
+    }
+}
+impl PartialOrd for HeapItem {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+fn route_respects_port_directions(route: &[Pt], p: &EdgePort) -> bool {
+    if route.len() < 2 {
+        return false;
+    }
+    let ns = p.src_side.normal();
+    let nt = p.dst_side.normal();
+    let d0 = (route[1].0 - route[0].0, route[1].1 - route[0].1);
+    if d0.0 * ns.0 + d0.1 * ns.1 <= EPS {
+        return false;
+    }
+    let last = route.len() - 1;
+    let dl = (
+        route[last].0 - route[last - 1].0,
+        route[last].1 - route[last - 1].1,
+    );
+    dl.0 * nt.0 + dl.1 * nt.1 < -EPS
+}
+
+fn route_orthogonal_and_clear(
+    route: &[Pt],
+    boxes: &[Rect],
+    edge_u: usize,
+    edge_v: usize,
+    inflate_non_endpoints: bool,
+) -> bool {
+    if route.len() < 2 {
+        return false;
+    }
+    for seg in route.windows(2) {
+        if (seg[0].0 - seg[1].0).abs() > EPS && (seg[0].1 - seg[1].1).abs() > EPS {
+            return false;
+        }
+        if (seg[0].0 - seg[1].0).abs() < EPS && (seg[0].1 - seg[1].1).abs() < EPS {
+            return false;
+        }
+    }
+    for (ni, b) in boxes.iter().enumerate() {
+        let check_box = if inflate_non_endpoints && ni != edge_u && ni != edge_v {
+            b.inflated(MIN_ROUTE_NODE_CLEARANCE)
+        } else {
+            *b
+        };
+        for seg in route.windows(2) {
+            if segment_enters_box(seg[0], seg[1], &check_box) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+fn quick_straight_route(
+    boxes: &[Rect],
+    edge_u: usize,
+    edge_v: usize,
+    p: &EdgePort,
+    costs: &RouteCosts,
+    routed_segments: &[(Pt, Pt)],
+) -> Option<(Vec<Pt>, f64)> {
+    if edge_u == edge_v {
+        return None;
+    }
+    let ns = p.src_side.normal();
+    let nt = p.dst_side.normal();
+    if (ns.0 + nt.0).abs() > EPS || (ns.1 + nt.1).abs() > EPS {
+        return None;
+    }
+    let ps = p.src_port;
+    let pt = p.dst_port;
+    let horizontal = ns.0 != 0.0;
+    if horizontal {
+        if (ps.1 - pt.1).abs() > 1e-6 {
+            return None;
+        }
+    } else if (ps.0 - pt.0).abs() > 1e-6 {
+        return None;
+    }
+    let dx = pt.0 - ps.0;
+    let dy = pt.1 - ps.1;
+    let dist = dx.abs() + dy.abs();
+    if dist <= MIN_PORT_CLEARANCE + EPS {
+        return None;
+    }
+    if dx * ns.0 + dy * ns.1 <= EPS {
+        return None;
+    }
+    for (ni, b) in boxes.iter().enumerate() {
+        if ni == edge_u || ni == edge_v {
+            if segment_enters_box(ps, pt, b) {
+                return None;
+            }
+            continue;
+        }
+        if segment_enters_box(ps, pt, &b.inflated(MIN_ROUTE_NODE_CLEARANCE)) {
+            return None;
+        }
+    }
+    let route = vec![ps, pt];
+    let crossings = crossing_count_polyline(&route, routed_segments);
+    let non_center = noncenter_penalty(&boxes[edge_u], p.src_side, ps, costs)
+        + noncenter_penalty(&boxes[edge_v], p.dst_side, pt, costs);
+    let cost = dist + crossings as f64 * costs.crossing + non_center;
+    Some((route, cost))
+}
+
+fn l_route_candidates(ps: Pt, off_s: Pt, pt: Pt, off_t: Pt) -> Vec<Vec<Pt>> {
+    let mut out = Vec::new();
+    let elbow1 = (off_t.0, off_s.1);
+    out.push(simplify_polyline(vec![ps, off_s, elbow1, off_t, pt]));
+    let elbow2 = (off_s.0, off_t.1);
+    out.push(simplify_polyline(vec![ps, off_s, elbow2, off_t, pt]));
+    out
+}
+
+fn points_lex_less(a: &[Pt], b: &[Pt]) -> bool {
+    for (pa, pb) in a.iter().zip(b.iter()) {
+        if pa.0 != pb.0 {
+            return pa.0 < pb.0;
+        }
+        if pa.1 != pb.1 {
+            return pa.1 < pb.1;
+        }
+    }
+    a.len() < b.len()
+}
+
+fn best_l_route(
+    boxes: &[Rect],
+    edge_u: usize,
+    edge_v: usize,
+    p: &EdgePort,
+    costs: &RouteCosts,
+    routed_segments: &[(Pt, Pt)],
+    inflate_non_endpoints: bool,
+) -> Option<(Vec<Pt>, f64, usize)> {
+    if edge_u == edge_v {
+        return None;
+    }
+    let ns = p.src_side.normal();
+    let nt = p.dst_side.normal();
+    let off_s = (
+        p.src_port.0 + ns.0 * MIN_PORT_CLEARANCE,
+        p.src_port.1 + ns.1 * MIN_PORT_CLEARANCE,
+    );
+    let off_t = (
+        p.dst_port.0 + nt.0 * MIN_PORT_CLEARANCE,
+        p.dst_port.1 + nt.1 * MIN_PORT_CLEARANCE,
+    );
+    let mut best: Option<(Vec<Pt>, f64, usize)> = None;
+    for cand in l_route_candidates(p.src_port, off_s, p.dst_port, off_t) {
+        if !route_respects_port_directions(&cand, p) {
+            continue;
+        }
+        if !route_orthogonal_and_clear(&cand, boxes, edge_u, edge_v, inflate_non_endpoints) {
+            continue;
+        }
+        let crossings = crossing_count_polyline(&cand, routed_segments);
+        let non_center = noncenter_penalty(&boxes[edge_u], p.src_side, p.src_port, costs)
+            + noncenter_penalty(&boxes[edge_v], p.dst_side, p.dst_port, costs);
+        let cost = route_length(&cand)
+            + route_bends(&cand) as f64 * costs.turn
+            + crossings as f64 * costs.crossing
+            + non_center;
+        let better = match &best {
+            None => true,
+            Some((bc, bcost, _)) => {
+                cost < *bcost - 1e-9
+                    || ((cost - *bcost).abs() <= 1e-9 && points_lex_less(&cand, bc))
+            }
+        };
+        if better {
+            best = Some((cand, cost, crossings));
+        }
+    }
+    best
+}
+
+fn fallback_route(
+    boxes: &[Rect],
+    edge_u: usize,
+    edge_v: usize,
+    p: &EdgePort,
+    direction: Direction,
+    costs: &RouteCosts,
+) -> (Vec<Pt>, f64) {
+    let ps = p.src_port;
+    let pt = p.dst_port;
+    let ns = p.src_side.normal();
+    let nt = p.dst_side.normal();
+    let off_s = (
+        ps.0 + ns.0 * MIN_PORT_CLEARANCE,
+        ps.1 + ns.1 * MIN_PORT_CLEARANCE,
+    );
+    let off_t = (
+        pt.0 + nt.0 * MIN_PORT_CLEARANCE,
+        pt.1 + nt.1 * MIN_PORT_CLEARANCE,
+    );
+    let mut route = if (ps.0 - pt.0).abs() < EPS || (ps.1 - pt.1).abs() < EPS {
+        vec![ps, pt]
+    } else {
+        let mid = if direction.vertical() {
+            (ps.0, pt.1)
+        } else {
+            (pt.0, ps.1)
+        };
+        simplify_polyline(vec![ps, mid, pt])
+    };
+    if route.len() < 2 {
+        let mid = (off_s.0, off_t.1);
+        route = simplify_polyline(vec![ps, off_s, mid, off_t, pt]);
+    }
+    if route.len() < 2 {
+        route = vec![ps, pt];
+    }
+    let non_center = noncenter_penalty(&boxes[edge_u], p.src_side, ps, costs)
+        + noncenter_penalty(&boxes[edge_v], p.dst_side, pt, costs);
+    let cost = route_length(&route) + route_bends(&route) as f64 * costs.turn + non_center;
+    (route, cost)
+}
+
+fn dijkstra_route(
+    grid: &OvgGrid,
+    crossing: &CrossingIndex,
+    scratch: &mut SearchScratch,
+    edge_u: usize,
+    edge_v: usize,
+    p: &EdgePort,
+    boxes: &[Rect],
+    costs: &RouteCosts,
+) -> Option<(Vec<Pt>, f64)> {
+    let ps = p.src_port;
+    let pt = p.dst_port;
+    let ns = p.src_side.normal();
+    let nt = p.dst_side.normal();
+    let off_s = (
+        ps.0 + ns.0 * MIN_PORT_CLEARANCE,
+        ps.1 + ns.1 * MIN_PORT_CLEARANCE,
+    );
+    let off_t = (
+        pt.0 + nt.0 * MIN_PORT_CLEARANCE,
+        pt.1 + nt.1 * MIN_PORT_CLEARANCE,
+    );
+    let ix_s = coord_index(&grid.xs, off_s.0)?;
+    let iy_s = coord_index(&grid.ys, off_s.1)?;
+    let id_s = ix_s * grid.ny + iy_s;
+    if !grid.open[id_s] {
+        return None;
+    }
+    let ix_t = coord_index(&grid.xs, off_t.0)?;
+    let iy_t = coord_index(&grid.ys, off_t.1)?;
+    let id_t = ix_t * grid.ny + iy_t;
+    if !grid.open[id_t] {
+        return None;
+    }
+    let start_axis = p.src_side.axis();
+    let goal_axis = p.dst_side.axis();
+    let start_state = id_s * 2 + start_axis as usize;
+    let start_cost = MIN_PORT_CLEARANCE
+        + noncenter_penalty(&boxes[edge_u], p.src_side, ps, costs)
+        + crossing.crossing_at_vertex(id_s, start_axis) as f64 * costs.crossing;
+    scratch.dist[start_state] = start_cost;
+    scratch.bends[start_state] = 0;
+    scratch.parent[start_state] = usize::MAX;
+    scratch.touched.push(start_state);
+    let mut heap: BinaryHeap<HeapItem> = BinaryHeap::new();
+    heap.push(HeapItem {
+        cost: start_cost,
+        priority: start_cost + (off_t.0 - off_s.0).abs() + (off_t.1 - off_s.1).abs(),
+        bends: 0,
+        state: start_state,
+    });
+    let mut best_total = f64::INFINITY;
+    let mut best_bends = u32::MAX;
+    let mut best_state = usize::MAX;
+    while let Some(item) = heap.pop() {
+        let st = item.state;
+        let cur_cost = scratch.dist[st];
+        if item.cost > cur_cost + 1e-9 {
+            continue;
+        }
+        if (item.cost - cur_cost).abs() <= 1e-9 && item.bends > scratch.bends[st] {
+            continue;
+        }
+        if item.priority > best_total + 1e-9 {
+            break;
+        }
+        let id = st / 2;
+        let cur_axis = (st % 2) as u8;
+        if id == id_t {
+            let turn = if cur_axis == goal_axis {
+                0.0
+            } else {
+                costs.turn
+            };
+            let bend_add = u32::from(cur_axis != goal_axis);
+            let total = item.cost
+                + turn
+                + MIN_PORT_CLEARANCE
+                + noncenter_penalty(&boxes[edge_v], p.dst_side, pt, costs);
+            let total_bends = item.bends + bend_add;
+            if total < best_total - 1e-9
+                || ((total - best_total).abs() <= 1e-9 && total_bends < best_bends)
+            {
+                best_total = total;
+                best_bends = total_bends;
+                best_state = st;
+            }
+            continue;
+        }
+        let ix = id / grid.ny;
+        let iy = id % grid.ny;
+        for slot in 0..4usize {
+            let nid = grid.neighbors[id][slot];
+            if nid == u32::MAX {
+                continue;
+            }
+            let nid = nid as usize;
+            let axis: u8 = if slot < 2 { 0 } else { 1 };
+            let nix = nid / grid.ny;
+            let niy = nid % grid.ny;
+            let len = (grid.xs[nix] - grid.xs[ix]).abs() + (grid.ys[niy] - grid.ys[iy]).abs();
+            let turn = if axis == cur_axis { 0.0 } else { costs.turn };
+            let bend_add = u32::from(axis != cur_axis);
+            let cross = crossing.crossing_at_vertex(nid, axis) as f64 * costs.crossing;
+            let nd = item.cost + len + turn + cross;
+            let nb = item.bends + bend_add;
+            let ns_state = nid * 2 + axis as usize;
+            let old = scratch.dist[ns_state];
+            let better = old.is_infinite()
+                || nd < old - 1e-9
+                || ((nd - old).abs() <= 1e-9 && nb < scratch.bends[ns_state]);
+            if better {
+                if old.is_infinite() {
+                    scratch.touched.push(ns_state);
+                }
+                scratch.dist[ns_state] = nd;
+                scratch.bends[ns_state] = nb;
+                scratch.parent[ns_state] = st;
+                let h = (off_t.0 - grid.xs[nix]).abs() + (off_t.1 - grid.ys[niy]).abs();
+                heap.push(HeapItem {
+                    cost: nd,
+                    priority: nd + h,
+                    bends: nb,
+                    state: ns_state,
+                });
+            }
+        }
+    }
+    if best_state == usize::MAX {
+        scratch.reset();
+        return None;
+    }
+    let mut states_path = Vec::new();
+    let mut cur = best_state;
+    loop {
+        states_path.push(cur);
+        if cur == start_state {
+            break;
+        }
+        let parent = scratch.parent[cur];
+        if parent == usize::MAX {
+            scratch.reset();
+            return None;
+        }
+        cur = parent;
+    }
+    states_path.reverse();
+    let mut pts = Vec::with_capacity(states_path.len() + 2);
+    pts.push(ps);
+    for st in states_path {
+        let id = st / 2;
+        let ix = id / grid.ny;
+        let iy = id % grid.ny;
+        pts.push((grid.xs[ix], grid.ys[iy]));
+    }
+    pts.push(pt);
+    let route = simplify_polyline(pts);
+    scratch.reset();
+    Some((route, best_total))
+}
+
+#[derive(Clone, Copy)]
+enum RouteFlavor {
+    ShortestToLongest,
+    LongestToShortest,
+    Default,
+}
+
+fn edge_euclidean_distance(boxes: &[Rect], edge: &EdgeSpec) -> f64 {
+    if edge.u == edge.v {
+        return 0.0;
+    }
+    let a = &boxes[edge.u];
+    let b = &boxes[edge.v];
+    let dx = a.cx() - b.cx();
+    let dy = a.cy() - b.cy();
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn flavor_order(boxes: &[Rect], edges: &[EdgeSpec], flavor: RouteFlavor) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..edges.len()).collect();
+    match flavor {
+        RouteFlavor::Default => {}
+        RouteFlavor::ShortestToLongest => {
+            order.sort_by(|&a, &b| {
+                edge_euclidean_distance(boxes, &edges[a])
+                    .total_cmp(&edge_euclidean_distance(boxes, &edges[b]))
+                    .then_with(|| a.cmp(&b))
+            });
+        }
+        RouteFlavor::LongestToShortest => {
+            order.sort_by(|&a, &b| {
+                edge_euclidean_distance(boxes, &edges[b])
+                    .total_cmp(&edge_euclidean_distance(boxes, &edges[a]))
+                    .then_with(|| a.cmp(&b))
+            });
+        }
+    }
+    order
+}
+
+struct OvgRouter<'a> {
+    boxes: &'a [Rect],
+    edges: &'a [EdgeSpec],
+    ports: &'a [EdgePort],
+    direction: Direction,
+    costs: RouteCosts,
+    strict: Option<OvgGrid>,
+    strict_crossing: Option<CrossingIndex>,
+    strict_scratch: Option<SearchScratch>,
+    relaxed: Option<OvgGrid>,
+    relaxed_crossing: Option<CrossingIndex>,
+    relaxed_scratch: Option<SearchScratch>,
+    routed_routes: Vec<Vec<Pt>>,
+    routed_segments: Vec<(Pt, Pt)>,
+}
+
+impl<'a> OvgRouter<'a> {
+    fn new(
+        boxes: &'a [Rect],
+        edges: &'a [EdgeSpec],
+        ports: &'a [EdgePort],
+        direction: Direction,
+        costs: RouteCosts,
+    ) -> Self {
+        OvgRouter {
+            boxes,
+            edges,
+            ports,
+            direction,
+            costs,
+            strict: None,
+            strict_crossing: None,
+            strict_scratch: None,
+            relaxed: None,
+            relaxed_crossing: None,
+            relaxed_scratch: None,
+            routed_routes: Vec::new(),
+            routed_segments: Vec::new(),
+        }
+    }
+
+    fn ensure_strict(&mut self) {
+        if self.strict.is_some() {
+            return;
+        }
+        let grid = OvgGrid::build(self.boxes, self.edges, self.ports, MIN_ROUTE_NODE_CLEARANCE);
+        let nodes = grid.nx * grid.ny;
+        let mut crossing = CrossingIndex::new(nodes);
+        for route in &self.routed_routes {
+            crossing.add_route(&grid, route);
+        }
+        self.strict_scratch = Some(SearchScratch::new(nodes));
+        self.strict = Some(grid);
+        self.strict_crossing = Some(crossing);
+    }
+
+    fn ensure_relaxed(&mut self) {
+        if self.relaxed.is_some() {
+            return;
+        }
+        let grid = OvgGrid::build(self.boxes, self.edges, self.ports, 0.0);
+        let nodes = grid.nx * grid.ny;
+        let mut crossing = CrossingIndex::new(nodes);
+        for route in &self.routed_routes {
+            crossing.add_route(&grid, route);
+        }
+        self.relaxed_scratch = Some(SearchScratch::new(nodes));
+        self.relaxed = Some(grid);
+        self.relaxed_crossing = Some(crossing);
+    }
+
+    fn add_route(&mut self, route: &[Pt]) {
+        self.routed_routes.push(route.to_vec());
+        for seg in route.windows(2) {
+            if !point_nearly_equal(seg[0], seg[1]) {
+                self.routed_segments.push((seg[0], seg[1]));
+            }
+        }
+        if let (Some(grid), Some(crossing)) = (&self.strict, &mut self.strict_crossing) {
+            crossing.add_route(grid, route);
+        }
+        if let (Some(grid), Some(crossing)) = (&self.relaxed, &mut self.relaxed_crossing) {
+            crossing.add_route(grid, route);
+        }
+    }
+
+    fn route_edge(&mut self, ei: usize) -> (Vec<Pt>, f64, bool) {
+        let edge = &self.edges[ei];
+        let edge_u = edge.u;
+        let edge_v = edge.v;
+        if edge_u == edge_v {
+            let route = simplify_polyline(self_loop_route(&self.boxes[edge_u]));
+            let cost = route_length(&route);
+            return (route, cost, false);
+        }
+        let p = self.ports[ei];
+        if let Some((route, cost)) = quick_straight_route(
+            self.boxes,
+            edge_u,
+            edge_v,
+            &p,
+            &self.costs,
+            &self.routed_segments,
+        ) {
+            return (route, cost, false);
+        }
+        let l_strict = best_l_route(
+            self.boxes,
+            edge_u,
+            edge_v,
+            &p,
+            &self.costs,
+            &self.routed_segments,
+            true,
+        );
+        if let Some((route, cost, crossings)) = l_strict {
+            if crossings == 0 || self.routed_segments.is_empty() {
+                return (route, cost, false);
+            }
+            self.ensure_strict();
+            let dijkstra = {
+                let grid = self.strict.as_ref().unwrap();
+                let crossing = self.strict_crossing.as_ref().unwrap();
+                let scratch = self.strict_scratch.as_mut().unwrap();
+                dijkstra_route(
+                    grid,
+                    crossing,
+                    scratch,
+                    edge_u,
+                    edge_v,
+                    &p,
+                    self.boxes,
+                    &self.costs,
+                )
+            };
+            if let Some((droute, dcost)) = dijkstra {
+                if dcost < cost - 1e-9 {
+                    return (droute, dcost, false);
+                }
+            }
+            return (route, cost, false);
+        }
+        self.ensure_strict();
+        let dijkstra = {
+            let grid = self.strict.as_ref().unwrap();
+            let crossing = self.strict_crossing.as_ref().unwrap();
+            let scratch = self.strict_scratch.as_mut().unwrap();
+            dijkstra_route(
+                grid,
+                crossing,
+                scratch,
+                edge_u,
+                edge_v,
+                &p,
+                self.boxes,
+                &self.costs,
+            )
+        };
+        if let Some((route, cost)) = dijkstra {
+            return (route, cost, false);
+        }
+        self.ensure_relaxed();
+        let relaxed = {
+            let grid = self.relaxed.as_ref().unwrap();
+            let crossing = self.relaxed_crossing.as_ref().unwrap();
+            let scratch = self.relaxed_scratch.as_mut().unwrap();
+            dijkstra_route(
+                grid,
+                crossing,
+                scratch,
+                edge_u,
+                edge_v,
+                &p,
+                self.boxes,
+                &self.costs,
+            )
+        };
+        if let Some((route, cost)) = relaxed {
+            return (route, cost, false);
+        }
+        if let Some((route, cost, _)) = best_l_route(
+            self.boxes,
+            edge_u,
+            edge_v,
+            &p,
+            &self.costs,
+            &self.routed_segments,
+            false,
+        ) {
+            return (route, cost, false);
+        }
+        let (route, cost) =
+            fallback_route(self.boxes, edge_u, edge_v, &p, self.direction, &self.costs);
+        (route, cost, true)
+    }
+}
+
+fn route_all_edges(boxes: &[Rect], edges: &[EdgeSpec], direction: Direction) -> Vec<Vec<Pt>> {
+    if edges.is_empty() {
+        return Vec::new();
+    }
+    let costs = routing_costs(boxes, edges);
+    let ports = assign_edge_ports(boxes, edges, direction);
+    let flavors: Vec<RouteFlavor> = if edges.len() < 2 {
+        vec![RouteFlavor::ShortestToLongest]
+    } else {
+        vec![
+            RouteFlavor::ShortestToLongest,
+            RouteFlavor::LongestToShortest,
+            RouteFlavor::Default,
+        ]
+    };
+    let mut best: Option<(usize, f64, Vec<Vec<Pt>>)> = None;
+    for flavor in flavors {
+        let order = flavor_order(boxes, edges, flavor);
+        let mut router = OvgRouter::new(boxes, edges, &ports, direction, costs);
+        let mut routes: Vec<Vec<Pt>> = vec![Vec::new(); edges.len()];
+        let mut blind = 0usize;
+        let mut total_cost = 0.0f64;
+        for &ei in &order {
+            let (route, cost, is_blind) = router.route_edge(ei);
+            router.add_route(&route);
+            total_cost += cost;
+            if is_blind {
+                blind += 1;
+            }
+            routes[ei] = route;
+        }
+        let better = match &best {
+            None => true,
+            Some((best_blind, best_cost, _)) => {
+                blind < *best_blind || (blind == *best_blind && total_cost < *best_cost - 1e-6)
+            }
+        };
+        if better {
+            best = Some((blind, total_cost, routes));
+        }
+    }
+    let mut routes = best.unwrap().2;
+    postprocess_routes(boxes, edges, &ports, &costs, &mut routes);
+    routes
 }
 
 fn self_loop_route(r: &Rect) -> Vec<Pt> {
@@ -3120,192 +4165,315 @@ fn self_loop_route(r: &Rect) -> Vec<Pt> {
     vec![(x, y0), (out, y0), (out, y1), (x, y1)]
 }
 
-fn visibility_route(
-    obstacles: &[Rect],
-    port_s: Pt,
-    off_s: Pt,
-    port_t: Pt,
-    off_t: Pt,
-    src_side: Side,
-    dst_side: Side,
-    turn_cost: f64,
-) -> Option<Vec<Pt>> {
-    let mut xs = Vec::new();
-    let mut ys = Vec::new();
-    for o in obstacles {
-        xs.push(o.x);
-        xs.push(o.right());
-        ys.push(o.y);
-        ys.push(o.bottom());
+fn endpoint_side(p: Pt, r: &Rect) -> Option<Side> {
+    let eps = 1e-4;
+    if (p.0 - r.x).abs() <= eps && p.1 >= r.y - eps && p.1 <= r.bottom() + eps {
+        return Some(Side::Left);
     }
-    for p in [port_s, port_t, off_s, off_t] {
-        xs.push(p.0);
-        ys.push(p.1);
+    if (p.0 - r.right()).abs() <= eps && p.1 >= r.y - eps && p.1 <= r.bottom() + eps {
+        return Some(Side::Right);
     }
-    let min_x = xs.iter().copied().fold(f64::INFINITY, f64::min);
-    let max_x = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let min_y = ys.iter().copied().fold(f64::INFINITY, f64::min);
-    let max_y = ys.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    xs.push(min_x - IDEAL_GAP_SIZE);
-    xs.push(max_x + IDEAL_GAP_SIZE);
-    ys.push(min_y - IDEAL_GAP_SIZE);
-    ys.push(max_y + IDEAL_GAP_SIZE);
-    sort_dedup(&mut xs);
-    sort_dedup(&mut ys);
+    if (p.1 - r.y).abs() <= eps && p.0 >= r.x - eps && p.0 <= r.right() + eps {
+        return Some(Side::Top);
+    }
+    if (p.1 - r.bottom()).abs() <= eps && p.0 >= r.x - eps && p.0 <= r.right() + eps {
+        return Some(Side::Bottom);
+    }
+    None
+}
 
-    let nx = xs.len();
-    let ny = ys.len();
-    let mut open = vec![true; nx * ny];
-    for (ix, &x) in xs.iter().enumerate() {
-        for (iy, &y) in ys.iter().enumerate() {
-            let blocked = obstacles.iter().any(|o| {
-                x > o.x + EPS && x < o.right() - EPS && y > o.y + EPS && y < o.bottom() - EPS
-            });
-            open[ix * ny + iy] = !blocked;
+fn swap_same_side_ports(boxes: &[Rect], edges: &[EdgeSpec], routes: &mut [Vec<Pt>]) {
+    let mut groups: BTreeMap<(usize, u8), Vec<(usize, bool)>> = BTreeMap::new();
+    for (ei, edge) in edges.iter().enumerate() {
+        if edge.u == edge.v || routes[ei].len() < 3 {
+            continue;
+        }
+        let route = &routes[ei];
+        if let Some(side) = endpoint_side(route[0], &boxes[edge.u]) {
+            groups
+                .entry((edge.u, side_key(side)))
+                .or_default()
+                .push((ei, true));
+        }
+        if let Some(side) = endpoint_side(route[route.len() - 1], &boxes[edge.v]) {
+            groups
+                .entry((edge.v, side_key(side)))
+                .or_default()
+                .push((ei, false));
         }
     }
-    let point_id = |p: Pt| -> Option<usize> {
-        let ix = coord_index(&xs, p.0)?;
-        let iy = coord_index(&ys, p.1)?;
-        let id = ix * ny + iy;
-        open[id].then_some(id)
+    for ((_node, sk), mut endpoints) in groups {
+        if endpoints.len() < 2 {
+            continue;
+        }
+        let side = side_from_key(sk);
+        let vertical_side = matches!(side, Side::Left | Side::Right);
+        endpoints.sort_by(|&(ea, sa), &(eb, sb)| {
+            let pa = if sa {
+                routes[ea][0]
+            } else {
+                routes[ea][routes[ea].len() - 1]
+            };
+            let pb = if sb {
+                routes[eb][0]
+            } else {
+                routes[eb][routes[eb].len() - 1]
+            };
+            let ca = if vertical_side { pa.1 } else { pa.0 };
+            let cb = if vertical_side { pb.1 } else { pb.0 };
+            ca.total_cmp(&cb)
+                .then_with(|| ea.cmp(&eb))
+                .then_with(|| sa.cmp(&sb))
+        });
+        for k in 0..endpoints.len().saturating_sub(1) {
+            let (ea, sa) = endpoints[k];
+            let (eb, sb) = endpoints[k + 1];
+            if ea == eb || routes[ea].len() < 3 || routes[eb].len() < 3 {
+                continue;
+            }
+            let mut ra = routes[ea].clone();
+            let mut rb = routes[eb].clone();
+            let ia1 = if sa { 0 } else { ra.len() - 1 };
+            let ia2 = if sa { 1 } else { ra.len() - 2 };
+            let ib1 = if sb { 0 } else { rb.len() - 1 };
+            let ib2 = if sb { 1 } else { rb.len() - 2 };
+            if vertical_side {
+                let a1 = ra[ia1].1;
+                let a2 = ra[ia2].1;
+                let b1 = rb[ib1].1;
+                let b2 = rb[ib2].1;
+                ra[ia1].1 = b1;
+                ra[ia2].1 = b2;
+                rb[ib1].1 = a1;
+                rb[ib2].1 = a2;
+            } else {
+                let a1 = ra[ia1].0;
+                let a2 = ra[ia2].0;
+                let b1 = rb[ib1].0;
+                let b2 = rb[ib2].0;
+                ra[ia1].0 = b1;
+                ra[ia2].0 = b2;
+                rb[ib1].0 = a1;
+                rb[ib2].0 = a2;
+            }
+            let old_len = route_length(&routes[ea]) + route_length(&routes[eb]);
+            let new_len = route_length(&ra) + route_length(&rb);
+            if new_len >= old_len - 1e-9 {
+                continue;
+            }
+            if !route_orthogonal_and_clear(&ra, boxes, edges[ea].u, edges[ea].v, false)
+                || !route_orthogonal_and_clear(&rb, boxes, edges[eb].u, edges[eb].v, false)
+            {
+                continue;
+            }
+            routes[ea] = ra;
+            routes[eb] = rb;
+        }
+    }
+}
+
+fn straight_fallback_routes(boxes: &[Rect], edges: &[EdgeSpec], routes: &mut [Vec<Pt>]) {
+    for (ei, edge) in edges.iter().enumerate() {
+        if edge.u == edge.v || routes[ei].len() <= 2 {
+            continue;
+        }
+        let first = routes[ei][0];
+        let last = routes[ei][routes[ei].len() - 1];
+        let Some(src_side) = endpoint_side(first, &boxes[edge.u]) else {
+            continue;
+        };
+        let Some(dst_side) = endpoint_side(last, &boxes[edge.v]) else {
+            continue;
+        };
+        let ns = src_side.normal();
+        let nt = dst_side.normal();
+        if (ns.0 + nt.0).abs() > EPS || (ns.1 + nt.1).abs() > EPS {
+            continue;
+        }
+        let horizontal = ns.0 != 0.0;
+        if horizontal {
+            if (first.1 - last.1).abs() > 1e-6 {
+                continue;
+            }
+        } else if (first.0 - last.0).abs() > 1e-6 {
+            continue;
+        }
+        let dx = last.0 - first.0;
+        let dy = last.1 - first.1;
+        if dx * ns.0 + dy * ns.1 <= EPS {
+            continue;
+        }
+        let cand = vec![first, last];
+        let pp = EdgePort {
+            src_side,
+            dst_side,
+            src_port: first,
+            dst_port: last,
+        };
+        if !route_respects_port_directions(&cand, &pp) {
+            continue;
+        }
+        if !route_orthogonal_and_clear(&cand, boxes, edge.u, edge.v, true) {
+            continue;
+        }
+        if route_length(&cand) < route_length(&routes[ei]) - 1e-9 {
+            routes[ei] = cand;
+        }
+    }
+}
+
+fn balance_parallel_segments(boxes: &[Rect], edges: &[EdgeSpec], routes: &mut [Vec<Pt>]) {
+    let mut groups: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (ei, edge) in edges.iter().enumerate() {
+        if edge.u == edge.v || routes[ei].len() < 4 {
+            continue;
+        }
+        let key = (edge.u.min(edge.v), edge.u.max(edge.v));
+        groups.entry(key).or_default().push(ei);
+    }
+    for members in groups.values() {
+        if members.len() < 2 {
+            continue;
+        }
+        for a in 0..members.len() {
+            for b in a + 1..members.len() {
+                let ea = members[a];
+                let eb = members[b];
+                let mut moved = false;
+                for sa in 1..routes[ea].len().saturating_sub(2) {
+                    let a0 = routes[ea][sa];
+                    let a1 = routes[ea][sa + 1];
+                    let a_h = (a0.1 - a1.1).abs() < EPS;
+                    let a_v = (a0.0 - a1.0).abs() < EPS;
+                    if !a_h && !a_v {
+                        continue;
+                    }
+                    for sb in 1..routes[eb].len().saturating_sub(2) {
+                        let b0 = routes[eb][sb];
+                        let b1 = routes[eb][sb + 1];
+                        let b_h = (b0.1 - b1.1).abs() < EPS;
+                        let b_v = (b0.0 - b1.0).abs() < EPS;
+                        let overlap = if a_h && b_h && (a0.1 - b0.1).abs() < EPS {
+                            a0.0.min(a1.0) < b0.0.max(b1.0) - EPS
+                                && b0.0.min(b1.0) < a0.0.max(a1.0) - EPS
+                        } else if a_v && b_v && (a0.0 - b0.0).abs() < EPS {
+                            a0.1.min(a1.1) < b0.1.max(b1.1) - EPS
+                                && b0.1.min(b1.1) < a0.1.max(a1.1) - EPS
+                        } else {
+                            false
+                        };
+                        if !overlap {
+                            continue;
+                        }
+                        let base_delta = if a_h {
+                            if b0.1 >= a0.1 {
+                                BALANCE_SEGMENT_SPACING
+                            } else {
+                                -BALANCE_SEGMENT_SPACING
+                            }
+                        } else if b0.0 >= a0.0 {
+                            BALANCE_SEGMENT_SPACING
+                        } else {
+                            -BALANCE_SEGMENT_SPACING
+                        };
+                        for sign in [1.0, -1.0] {
+                            let delta = base_delta * sign;
+                            let mut cand = routes[eb].clone();
+                            if a_h {
+                                cand[sb].1 += delta;
+                                cand[sb + 1].1 += delta;
+                            } else {
+                                cand[sb].0 += delta;
+                                cand[sb + 1].0 += delta;
+                            }
+                            if route_orthogonal_and_clear(
+                                &cand,
+                                boxes,
+                                edges[eb].u,
+                                edges[eb].v,
+                                false,
+                            ) {
+                                routes[eb] = cand;
+                                moved = true;
+                                break;
+                            }
+                        }
+                        if moved {
+                            break;
+                        }
+                    }
+                    if moved {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn trace_route_endpoints(boxes: &[Rect], edges: &[EdgeSpec], routes: &mut [Vec<Pt>]) {
+    let snap = |p: Pt, r: &Rect| -> Pt {
+        let dl = (p.0 - r.x).abs();
+        let dr = (p.0 - r.right()).abs();
+        let dt = (p.1 - r.y).abs();
+        let db = (p.1 - r.bottom()).abs();
+        let m = dl.min(dr).min(dt).min(db);
+        if m > 1e-3 {
+            return p;
+        }
+        if (m - dl).abs() < 1e-9 {
+            (r.x, p.1.clamp(r.y, r.bottom()))
+        } else if (m - dr).abs() < 1e-9 {
+            (r.right(), p.1.clamp(r.y, r.bottom()))
+        } else if (m - dt).abs() < 1e-9 {
+            (p.0.clamp(r.x, r.right()), r.y)
+        } else {
+            (p.0.clamp(r.x, r.right()), r.bottom())
+        }
     };
-    let start_id = point_id(off_s)?;
-    let goal_id = point_id(off_t)?;
-
-    let mut adj: Vec<Vec<(usize, f64, u8)>> = vec![Vec::new(); nx * ny];
-    for (iy, &y) in ys.iter().enumerate() {
-        let mut prev: Option<(usize, f64)> = None;
-        for (ix, &x) in xs.iter().enumerate() {
-            let id = ix * ny + iy;
-            if !open[id] {
-                continue;
-            }
-            if let Some((pid, px)) = prev {
-                if segment_clear((px, y), (x, y), obstacles) {
-                    let len = x - px;
-                    adj[pid].push((id, len, 0));
-                    adj[id].push((pid, len, 0));
-                }
-            }
-            prev = Some((id, x));
-        }
-    }
-    for (ix, &x) in xs.iter().enumerate() {
-        let mut prev: Option<(usize, f64)> = None;
-        for (iy, &y) in ys.iter().enumerate() {
-            let id = ix * ny + iy;
-            if !open[id] {
-                continue;
-            }
-            if let Some((pid, py)) = prev {
-                if segment_clear((x, py), (x, y), obstacles) {
-                    let len = y - py;
-                    adj[pid].push((id, len, 1));
-                    adj[id].push((pid, len, 1));
-                }
-            }
-            prev = Some((id, y));
-        }
-    }
-
-    let states = nx * ny * 2;
-    let mut dist = vec![f64::INFINITY; states];
-    let mut parent = vec![usize::MAX; states];
-    let start_state = start_id * 2 + src_side.axis() as usize;
-    let mut heap: BinaryHeap<HeapItem> = BinaryHeap::new();
-    dist[start_state] = MIN_PORT_CLEARANCE;
-    heap.push(HeapItem {
-        cost: MIN_PORT_CLEARANCE,
-        state: start_state,
-    });
-    while let Some(item) = heap.pop() {
-        if item.cost > dist[item.state] + 1e-9 {
+    for (ei, edge) in edges.iter().enumerate() {
+        if edge.u == edge.v || routes[ei].len() < 2 {
             continue;
         }
-        let id = item.state / 2;
-        let cur_axis = (item.state % 2) as u8;
-        for &(next, len, axis) in &adj[id] {
-            let turn = if axis == cur_axis { 0.0 } else { turn_cost };
-            let nd = item.cost + len + turn;
-            let ns = next * 2 + axis as usize;
-            if nd + 1e-9 < dist[ns] {
-                dist[ns] = nd;
-                parent[ns] = item.state;
-                heap.push(HeapItem {
-                    cost: nd,
-                    state: ns,
-                });
+        let n = routes[ei].len();
+        let new_first = snap(routes[ei][0], &boxes[edge.u]);
+        if !point_nearly_equal(new_first, routes[ei][0]) {
+            if (routes[ei][0].0 - routes[ei][1].0).abs() < EPS {
+                routes[ei][1].0 = new_first.0;
+            } else if (routes[ei][0].1 - routes[ei][1].1).abs() < EPS {
+                routes[ei][1].1 = new_first.1;
             }
+            routes[ei][0] = new_first;
+        }
+        let new_last = snap(routes[ei][n - 1], &boxes[edge.v]);
+        if !point_nearly_equal(new_last, routes[ei][n - 1]) {
+            if (routes[ei][n - 1].0 - routes[ei][n - 2].0).abs() < EPS {
+                routes[ei][n - 2].0 = new_last.0;
+            } else if (routes[ei][n - 1].1 - routes[ei][n - 2].1).abs() < EPS {
+                routes[ei][n - 2].1 = new_last.1;
+            }
+            routes[ei][n - 1] = new_last;
         }
     }
-    let goal_axis = dst_side.axis();
-    let mut best_total = f64::INFINITY;
-    let mut best_state = usize::MAX;
-    for axis in 0..2u8 {
-        let st = goal_id * 2 + axis as usize;
-        if !dist[st].is_finite() {
-            continue;
-        }
-        let turn = if axis == goal_axis { 0.0 } else { turn_cost };
-        let total = dist[st] + turn + MIN_PORT_CLEARANCE;
-        if total + 1e-9 < best_total {
-            best_total = total;
-            best_state = st;
-        }
-    }
-    if best_state == usize::MAX {
-        return None;
-    }
-    let mut states_path = Vec::new();
-    let mut cur = best_state;
-    loop {
-        states_path.push(cur);
-        if cur == start_state {
-            break;
-        }
-        cur = parent[cur];
-        if cur == usize::MAX {
-            return None;
-        }
-    }
-    states_path.reverse();
-    let mut pts = Vec::with_capacity(states_path.len() + 2);
-    pts.push(port_s);
-    for st in states_path {
-        let id = st / 2;
-        let ix = id / ny;
-        let iy = id % ny;
-        pts.push((xs[ix], ys[iy]));
-    }
-    pts.push(port_t);
-    Some(pts)
 }
 
-#[derive(Clone, Copy)]
-struct HeapItem {
-    cost: f64,
-    state: usize,
-}
-
-impl PartialEq for HeapItem {
-    fn eq(&self, other: &Self) -> bool {
-        self.cost == other.cost && self.state == other.state
+fn postprocess_routes(
+    boxes: &[Rect],
+    edges: &[EdgeSpec],
+    _ports: &[EdgePort],
+    _costs: &RouteCosts,
+    routes: &mut [Vec<Pt>],
+) {
+    for route in routes.iter_mut() {
+        if route.len() > 2 {
+            let simplified = simplify_polyline(std::mem::take(route));
+            *route = simplified;
+        }
     }
-}
-impl Eq for HeapItem {}
-impl Ord for HeapItem {
-    fn cmp(&self, other: &Self) -> Ordering {
-        other
-            .cost
-            .total_cmp(&self.cost)
-            .then_with(|| other.state.cmp(&self.state))
-    }
-}
-impl PartialOrd for HeapItem {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
+    swap_same_side_ports(boxes, edges, routes);
+    straight_fallback_routes(boxes, edges, routes);
+    balance_parallel_segments(boxes, edges, routes);
+    trace_route_endpoints(boxes, edges, routes);
 }
 
 fn sort_dedup(values: &mut Vec<f64>) {
@@ -3314,13 +4482,22 @@ fn sort_dedup(values: &mut Vec<f64>) {
 }
 
 fn coord_index(coords: &[f64], value: f64) -> Option<usize> {
-    let mut best = None;
+    if coords.is_empty() {
+        return None;
+    }
+    let idx = coords.partition_point(|&c| c < value);
+    let mut best: Option<usize> = None;
     let mut best_d = f64::INFINITY;
-    for (i, &c) in coords.iter().enumerate() {
-        let d = (c - value).abs();
+    if idx > 0 {
+        let d = (coords[idx - 1] - value).abs();
+        best_d = d;
+        best = Some(idx - 1);
+    }
+    if idx < coords.len() {
+        let d = (coords[idx] - value).abs();
         if d < best_d {
             best_d = d;
-            best = Some(i);
+            best = Some(idx);
         }
     }
     if best_d <= 1e-6 { best } else { None }
@@ -3372,7 +4549,6 @@ fn simplify_polyline(points: Vec<Pt>) -> Vec<Pt> {
     }
     pts
 }
-
 fn place_labels(boxes: &[Rect], routes: &[Vec<Pt>], edges: &[EdgeSpec]) -> Vec<Option<Rect>> {
     let mut labels: Vec<Option<Rect>> = vec![None; edges.len()];
     let mut placed: Vec<Rect> = Vec::new();
@@ -3838,5 +5014,104 @@ mod optimizer_tests {
             after.boxes.iter().map(|b| (b.x, b.y)).collect::<Vec<_>>(),
             again.boxes.iter().map(|b| (b.x, b.y)).collect::<Vec<_>>()
         );
+    }
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+
+    fn box_(x: f64, y: f64, w: f64, h: f64) -> Rect {
+        Rect { x, y, w, h }
+    }
+
+    fn edge(u: usize, v: usize) -> EdgeSpec {
+        EdgeSpec {
+            global: 0,
+            u,
+            v,
+            label: None,
+        }
+    }
+
+    #[test]
+    fn routing_cost_formulas_match_tala() {
+        let boxes = vec![box_(0.0, 0.0, 40.0, 20.0), box_(140.0, 0.0, 40.0, 30.0)];
+        let edges = vec![edge(0, 1), edge(0, 1)];
+        let costs = routing_costs(&boxes, &edges);
+        let max_len = max_edge_length(&boxes, &edges);
+        assert!((max_len - 100.0).abs() < 1e-9);
+        assert!((costs.turn - 0.125 * 2.0 * 100.0).abs() < 1e-9);
+        assert!((costs.crossing - (0.110592_f64 * 2.0 * 100.0).max(1.5 * costs.turn)).abs() < 1e-9);
+        let expected_nc = (0.042875_f64 * 2.0 * 100.0).max(20.0 / 3.0);
+        assert!((costs.non_center - expected_nc).abs() < 1e-9);
+    }
+
+    #[test]
+    fn snap_ports_and_spacing_follow_policy() {
+        assert_eq!(port_offsets(36.0, 1), vec![18.0]);
+        assert_eq!(port_offsets(36.0, 3), vec![9.0, 18.0, 27.0]);
+        let wide = port_offsets(236.0, 3);
+        assert!((wide[0] - 59.0).abs() < 1e-9);
+        assert!((wide[1] - 118.0).abs() < 1e-9);
+        assert!((wide[2] - 177.0).abs() < 1e-9);
+        let fan = port_offsets(200.0, 5);
+        assert!(fan[0] >= MIN_PORT_CLEARANCE - 1e-9);
+        assert!(fan[4] <= 200.0 - MIN_PORT_CLEARANCE + 1e-9);
+        for pair in fan.windows(2) {
+            assert!(pair[1] - pair[0] <= SIDE_EDGE_SPACING + 1e-9);
+        }
+    }
+
+    #[test]
+    fn ovg_grid_blocks_expanded_node_interiors() {
+        let boxes = vec![box_(0.0, 0.0, 54.0, 36.0), box_(0.0, 100.0, 54.0, 36.0)];
+        let edges = vec![edge(0, 1)];
+        let ports = assign_edge_ports(&boxes, &edges, Direction::Down);
+        let grid = OvgGrid::build(&boxes, &edges, &ports, MIN_ROUTE_NODE_CLEARANCE);
+        let ix_mid = coord_index(&grid.xs, 27.0).expect("mid x line");
+        let iy_inside = coord_index(&grid.ys, 18.0).expect("node interior y line");
+        let iy_between = coord_index(&grid.ys, 68.0).expect("corridor y line");
+        assert!(!grid.open[ix_mid * grid.ny + iy_inside]);
+        assert!(grid.open[ix_mid * grid.ny + iy_between]);
+        let p = ports[0];
+        let off_s = (
+            p.src_port.0,
+            p.src_port.1 + p.src_side.normal().1 * MIN_PORT_CLEARANCE,
+        );
+        let ix = coord_index(&grid.xs, off_s.0).expect("port x");
+        let iy = coord_index(&grid.ys, off_s.1).expect("expanded boundary y");
+        assert!(grid.open[ix * grid.ny + iy]);
+    }
+
+    #[test]
+    fn postprocess_swaps_ports_and_balances_parallel_segments() {
+        let boxes = vec![
+            box_(0.0, 0.0, 54.0, 36.0),
+            box_(100.0, -60.0, 54.0, 36.0),
+            box_(100.0, 60.0, 54.0, 36.0),
+        ];
+        let edges = vec![edge(0, 1), edge(0, 2)];
+        let mut routes = vec![
+            vec![(54.0, 27.0), (74.0, 27.0), (74.0, -42.0), (100.0, -42.0)],
+            vec![(54.0, 9.0), (74.0, 9.0), (74.0, 78.0), (100.0, 78.0)],
+        ];
+        let before: f64 = routes.iter().map(|r| route_length(r)).sum();
+        swap_same_side_ports(&boxes, &edges, &mut routes);
+        let after: f64 = routes.iter().map(|r| route_length(r)).sum();
+        assert!(after < before - 1e-6, "port swap should shorten routes");
+        assert!((routes[0][0].1 - 9.0).abs() < 1e-6);
+        assert!((routes[1][0].1 - 27.0).abs() < 1e-6);
+
+        let boxes = vec![box_(0.0, 0.0, 54.0, 36.0), box_(200.0, -60.0, 54.0, 36.0)];
+        let edges = vec![edge(0, 1), edge(0, 1)];
+        let mut routes = vec![
+            vec![(54.0, 9.0), (74.0, 9.0), (74.0, -40.0), (200.0, -40.0)],
+            vec![(54.0, 27.0), (74.0, 27.0), (74.0, -20.0), (200.0, -20.0)],
+        ];
+        balance_parallel_segments(&boxes, &edges, &mut routes);
+        assert!((routes[0][1].0 - 74.0).abs() < 1e-6);
+        assert!((routes[1][1].0 - 74.0).abs() > 1e-6);
+        assert!((routes[0][2].0 - routes[1][2].0).abs() > 1e-6);
     }
 }

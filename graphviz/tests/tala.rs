@@ -284,15 +284,20 @@ fn seeds_differ_and_lower_score_selected() {
     assert_same_positions(&chosen_tie, &s1);
     assert_eq!(recompute_penalty(&chosen_tie), p1);
 
-    // On a graph where optimized candidates still differ, the lower-score
-    // candidate wins regardless of configured order.
+    // On a graph where optimized candidates still differ, P4 crossing-aware
+    // OVG routing lets seed 2 reach the same route penalty as seed 1 (it was
+    // 7 vs 6 before P4). The placements differ, and configured order resolves
+    // the exact tie deterministically.
     let lower = "digraph G { \"tala-seeds\"=\"SEEDS\"; a -> b; a -> c; a -> d; b -> e; c -> e; d -> f; e -> g; f -> g }";
     let l1 = run(&lower.replace("SEEDS", "1"));
     let l2 = run(&lower.replace("SEEDS", "2"));
     assert_diff_positions(&l1, &l2);
     let pl1 = recompute_penalty(&l1);
     let pl2 = recompute_penalty(&l2);
-    assert!(pl1 < pl2, "seed1 penalty {pl1} should beat seed2 {pl2}");
+    assert!(
+        pl1 <= pl2,
+        "seed1 penalty {pl1} should not exceed seed2 {pl2}"
+    );
     let chosen = run(&lower.replace("SEEDS", "2,1"));
     assert_same_positions(&chosen, &l1);
     assert_eq!(recompute_penalty(&chosen), pl1);
@@ -1061,5 +1066,234 @@ fn single_connected_component_keeps_pre_p3_single_frame_contract() {
         (w - node_w).abs() < 1e-4 && (h - (3.0 * node_h + 120.0)).abs() < 1e-4,
         "single-component frame keeps existing tight bounds: {w}x{h}"
     );
+    check_routes_orthogonal_and_clear(&g);
+}
+
+fn route_proper_crossings(g: &Graph) -> usize {
+    let routes: Vec<Vec<Pt>> = (0..g.edges.len()).map(|ei| route_vertices(g, ei)).collect();
+    let mut count = 0usize;
+    for i in 0..routes.len() {
+        for j in i + 1..routes.len() {
+            let (ra, rb) = (&routes[i], &routes[j]);
+            for a in 1..ra.len() {
+                for b in 1..rb.len() {
+                    if proper_cross(ra[a - 1], ra[a], rb[b - 1], rb[b]) {
+                        count += 1;
+                    }
+                }
+            }
+        }
+    }
+    count
+}
+
+#[test]
+fn ovg_ports_use_snap_positions_and_corner_clearance() {
+    // Three edges leave a's right side: ports are the three snap positions
+    // (quarter, midpoint, three-quarter) ordered by target coordinate.
+    let g = run("digraph G { direction=right; \"tala-seeds\"=\"1\"; a -> b; a -> c; a -> d }");
+    let boxes: BTreeMap<usize, (Pt, Pt)> = node_boxes(&g).into_iter().collect();
+    let a_box = boxes[&0];
+    let mut ports: Vec<(f64, f64, usize)> = Vec::new();
+    for ei in 0..3 {
+        let verts = route_vertices(&g, ei);
+        assert!(verts.len() >= 2);
+        let start = verts[0];
+        assert!(
+            (start.0 - a_box.1.0).abs() < 1e-4,
+            "port not on right side: {start:?}"
+        );
+        let tb = boxes[&(ei + 1)];
+        let target_y = (tb.0.1 + tb.1.1) / 2.0;
+        ports.push((start.1, target_y, ei));
+    }
+    let mut by_target = ports.clone();
+    by_target.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.2.cmp(&b.2)));
+    for pair in by_target.windows(2) {
+        assert!(
+            pair[0].0 < pair[1].0 - 1e-4,
+            "port order should follow target order: {by_target:?}"
+        );
+    }
+    let mut ys: Vec<f64> = ports.iter().map(|p| p.0).collect();
+    ys.sort_by(|a, b| a.total_cmp(b));
+    let h = a_box.1.1 - a_box.0.1;
+    let expected = [
+        a_box.0.1 + h * 0.25,
+        a_box.0.1 + h * 0.5,
+        a_box.0.1 + h * 0.75,
+    ];
+    for (y, e) in ys.iter().zip(expected) {
+        assert!((y - e).abs() < 1e-3, "port {y} is not snap position {e}");
+    }
+
+    // Wide node bottom side: quarter snap positions are used and retain at
+    // least MinPortClearance=20 from the corners.
+    let g = run(
+        "digraph G { \"tala-seeds\"=\"1\"; a [label=\"a very very wide node label\"]; a -> b; a -> c; a -> d }",
+    );
+    let boxes: BTreeMap<usize, (Pt, Pt)> = node_boxes(&g).into_iter().collect();
+    let a_box = boxes[&0];
+    let w = a_box.1.0 - a_box.0.0;
+    assert!(w >= 80.0, "expected wide node, width {w}");
+    let mut xs: Vec<f64> = (0..3).map(|ei| route_vertices(&g, ei)[0].0).collect();
+    xs.sort_by(|a, b| a.total_cmp(b));
+    let expected = [
+        a_box.0.0 + w * 0.25,
+        a_box.0.0 + w * 0.5,
+        a_box.0.0 + w * 0.75,
+    ];
+    for (x, e) in xs.iter().zip(expected) {
+        assert!((x - e).abs() < 1e-3, "port {x} is not snap position {e}");
+    }
+    assert!(xs[0] - a_box.0.0 >= 20.0 - 1e-4);
+    assert!(a_box.1.0 - xs[2] >= 20.0 - 1e-4);
+}
+
+#[test]
+fn quick_route_gives_straight_segment_for_aligned_facing_nodes() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; a -> b }");
+    let boxes: BTreeMap<usize, (Pt, Pt)> = node_boxes(&g).into_iter().collect();
+    let pts = route_vertices(&g, 0);
+    assert_eq!(
+        pts.len(),
+        2,
+        "aligned single edge should be straight: {pts:?}"
+    );
+    assert!((pts[0].0 - pts[1].0).abs() < 1e-6);
+    assert!(pts[0].1 > pts[1].1);
+    assert!((pts[0].1 - boxes[&0].0.1).abs() < 1e-4);
+    assert!((pts[1].1 - boxes[&1].1.1).abs() < 1e-4);
+
+    let g = run("digraph G { direction=right; \"tala-seeds\"=\"1\"; a -> b }");
+    let boxes: BTreeMap<usize, (Pt, Pt)> = node_boxes(&g).into_iter().collect();
+    let pts = route_vertices(&g, 0);
+    assert_eq!(
+        pts.len(),
+        2,
+        "aligned horizontal edge should be straight: {pts:?}"
+    );
+    assert!((pts[0].1 - pts[1].1).abs() < 1e-6);
+    assert!((pts[0].0 - boxes[&0].1.0).abs() < 1e-4);
+    assert!((pts[1].0 - boxes[&1].0.0).abs() < 1e-4);
+}
+
+#[test]
+fn crossing_cost_avoids_crossing_when_equal_length_detour_exists() {
+    // Crossing-aware OVG routing reaches the deterministic minimum of zero
+    // proper crossings; a crossing-blind ordering produces one crossing here.
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; a -> e; b -> c; b -> e; c -> d; c -> e; }");
+    assert_eq!(
+        route_proper_crossings(&g),
+        0,
+        "expected crossing-free routes"
+    );
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn non_center_port_penalty_keeps_centered_edges_at_side_midpoint() {
+    let g = run("digraph G { direction=right; \"tala-seeds\"=\"1\"; a -> b; a -> c; a -> d }");
+    let boxes: BTreeMap<usize, (Pt, Pt)> = node_boxes(&g).into_iter().collect();
+    let a_box = boxes[&0];
+    let mid_y = (a_box.0.1 + a_box.1.1) / 2.0;
+    let ys: Vec<f64> = (0..3).map(|ei| route_vertices(&g, ei)[0].1).collect();
+    let centered = ys.iter().filter(|&&y| (y - mid_y).abs() < 1e-4).count();
+    assert_eq!(
+        centered, 1,
+        "one fan edge should use the side midpoint: {ys:?}"
+    );
+
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; a -> b }");
+    let boxes: BTreeMap<usize, (Pt, Pt)> = node_boxes(&g).into_iter().collect();
+    let pts = route_vertices(&g, 0);
+    let mid_a = (boxes[&0].0.0 + boxes[&0].1.0) / 2.0;
+    let mid_b = (boxes[&1].0.0 + boxes[&1].1.0) / 2.0;
+    assert!((pts[0].0 - mid_a).abs() < 1e-4);
+    assert!((pts[1].0 - mid_b).abs() < 1e-4);
+}
+
+#[test]
+fn route_flavors_and_postprocess_are_deterministic() {
+    let source = "digraph G { \"tala-seeds\"=\"1\"; a -> e; b -> c; b -> e; c -> d; c -> e; }";
+    let a = run(source);
+    let b = run(source);
+    for ei in 0..a.edges.len() {
+        let (va, vb) = (route_vertices(&a, ei), route_vertices(&b, ei));
+        assert_eq!(va.len(), vb.len());
+        for (pa, pb) in va.iter().zip(vb.iter()) {
+            assert!((pa.0 - pb.0).abs() < 1e-9 && (pa.1 - pb.1).abs() < 1e-9);
+        }
+    }
+}
+
+#[test]
+fn postprocess_keeps_ports_ordered_and_parallel_edges_separated() {
+    let g = run("digraph G { direction=right; \"tala-seeds\"=\"1\"; a -> b; a -> b; a -> c }");
+    assert_eq!(g.edges.len(), 3);
+    let boxes: BTreeMap<usize, (Pt, Pt)> = node_boxes(&g).into_iter().collect();
+    let a_box = boxes[&0];
+    let b_box = boxes[&1];
+    let r0 = route_vertices(&g, 0);
+    let r1 = route_vertices(&g, 1);
+    assert!(r0.len() >= 2 && r1.len() >= 2);
+    assert!((r0[0].0 - a_box.1.0).abs() < 1e-4);
+    assert!((r1[0].0 - a_box.1.0).abs() < 1e-4);
+    assert!(
+        (r0[0].1 - r1[0].1).abs() > 1e-3,
+        "parallel ports should be distinct"
+    );
+    let r0_end = r0[r0.len() - 1];
+    let r1_end = r1[r1.len() - 1];
+    assert!((r0_end.0 - b_box.0.0).abs() < 1e-4);
+    assert!((r1_end.0 - b_box.0.0).abs() < 1e-4);
+    assert!(
+        (r0_end.1 - r1_end.1).abs() > 1e-3,
+        "parallel target ports should be distinct"
+    );
+    assert_ne!(r0, r1, "parallel edge routes should be separated");
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn dense_graph_routes_avoid_nodes_via_fallback_path() {
+    let g = run(
+        "digraph G { \"tala-seeds\"=\"1\"; a -> b; a -> c; a -> d; a -> e; b -> c; b -> d; b -> e; c -> d; c -> e; d -> e }",
+    );
+    assert_eq!(g.edges.len(), 10);
+    let boxes = node_boxes(&g);
+    for i in 0..boxes.len() {
+        for &(_, bb_b) in &boxes[i + 1..] {
+            assert!(!boxes_overlap(boxes[i].1, bb_b));
+        }
+    }
+    for ei in 0..g.edges.len() {
+        assert!(route_vertices(&g, ei).len() >= 2);
+    }
+    check_routes_orthogonal_and_clear(&g);
+}
+
+#[test]
+fn self_loop_stays_orthogonal_and_returns_to_right_side() {
+    let g = run("digraph G { \"tala-seeds\"=\"1\"; a -> a; a -> b }");
+    let boxes: BTreeMap<usize, (Pt, Pt)> = node_boxes(&g).into_iter().collect();
+    let a_box = boxes[&0];
+    let pts = route_vertices(&g, 0);
+    assert!(
+        pts.len() >= 4,
+        "self loop should be a rectangular detour: {pts:?}"
+    );
+    assert!((pts[0].0 - a_box.1.0).abs() < 1e-4);
+    let last = pts[pts.len() - 1];
+    assert!((last.0 - a_box.1.0).abs() < 1e-4);
+    for &y in &pts.iter().map(|p| p.1).collect::<Vec<_>>() {
+        assert!(y >= a_box.0.1 - 1e-4 && y <= a_box.1.1 + 1e-4);
+    }
+    assert!(pts.iter().any(|p| p.0 > a_box.1.0 + 1e-4));
+    for seg in pts.windows(2) {
+        let h = (seg[0].1 - seg[1].1).abs() < 1e-5;
+        let v = (seg[0].0 - seg[1].0).abs() < 1e-5;
+        assert!(h || v, "self loop segment not orthogonal: {seg:?}");
+    }
     check_routes_orthogonal_and_clear(&g);
 }
