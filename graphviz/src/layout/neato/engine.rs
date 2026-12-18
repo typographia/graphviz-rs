@@ -233,11 +233,13 @@ pub(crate) fn near_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layo
 pub(crate) fn tala_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), LayoutFailure> {
     // TALA computes complete finite geometry and supplies its own splines;
     // graphviz overlap=true freezes the computed positions (no adjustment).
+    tala::prepare_tala_shapes(g);
     let tween = tala::tween_request(g)?;
     let prev = match tween {
         Some(_) => Some(tala::capture_previous_geometry(g)?),
         None => None,
     };
+    let no_translate = tala::continuity_notranslate(g);
     let mut streams = ProcessStreams::take();
     let r = neato_layout_inner(
         g,
@@ -245,13 +247,14 @@ pub(crate) fn tala_layout(g: &mut Graph, ctx: &mut LayoutCtx) -> Result<(), Layo
         &mut streams,
         Some(MODE_TALA),
         Some("true"),
-        tala::continuity_notranslate(g),
+        no_translate,
     );
     streams.store();
     r?;
     if let (Some(req), Some(prev)) = (tween, prev.as_ref()) {
         tala::apply_saved_tween(g, prev, req)?;
     }
+    tala::publish_tala_geometry(g);
     Ok(())
 }
 /// d2 port-aware layout/routing engine (d2ports + talapaint helpers):
