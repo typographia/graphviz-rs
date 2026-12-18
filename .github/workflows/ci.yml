@@ -49,7 +49,12 @@ jobs:
       # relaxed Clippy on graphviz-rs-web, and L2 AST ratchet against
       # perf-lint-baseline.json.  See docs/PERF-TOOLBOX.md.
       - name: drawing-ir tests + TableGen schema drift
-        run: bash judge/gates/ir-schema.sh
+        run: |
+          if ! command -v llvm-tblgen >/dev/null 2>&1 && ! ls /usr/lib/llvm-*/bin/llvm-tblgen >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y llvm
+          fi
+          bash judge/gates/ir-schema.sh
       - name: feature split matrix
         run: bash judge/gates/feature-matrix.sh
       - name: perf-lint gate

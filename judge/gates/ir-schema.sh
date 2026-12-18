@@ -5,9 +5,21 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 cargo test -p drawing-ir
-cargo run -q -p drawing-ir-tblgen -- --td crates/drawing-ir/defs/ir.td --out crates/drawing-ir/src/schema_gen.rs --check
-if command -v llvm-tblgen >/dev/null 2>&1; then
-  cargo run -p drawing-ir-tblgen -- \
+TBLGEN="${LLVM_TBLGEN:-}"
+if [ -z "$TBLGEN" ] && command -v llvm-tblgen >/dev/null 2>&1; then
+  TBLGEN="$(command -v llvm-tblgen)"
+fi
+if [ -z "$TBLGEN" ]; then
+  for cand in /usr/lib/llvm-*/bin/llvm-tblgen /usr/local/opt/llvm/bin/llvm-tblgen; do
+    if [ -x "$cand" ]; then
+      TBLGEN="$cand"
+      break
+    fi
+  done
+fi
+if [ -n "$TBLGEN" ]; then
+  echo "ir-schema: checking TableGen drift with $TBLGEN"
+  LLVM_TBLGEN="$TBLGEN" cargo run -q -p drawing-ir-tblgen -- \
     --td crates/drawing-ir/defs/ir.td \
     --out crates/drawing-ir/src/schema_gen.rs --check
 else
